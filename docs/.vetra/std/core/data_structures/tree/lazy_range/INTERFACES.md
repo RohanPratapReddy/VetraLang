@@ -1,0 +1,9 @@
+# tree/lazy_range
+
+`beats.vtra` - `SegmentTreeBeats` over int64: `beats_build(t, n, vals)`, `beats_chmin`, `beats_chmax`, `beats_add`, `beats_range_sum(t, n, l, r, out)`, `beats_range_max`. Table `t`: stride 10 per node (sum, max, strict second max, count of max, min, strict second min, count of min, tag add, tag low, tag high), 40 n + 10 entries. A pending tag is the clamp function x -> min(max(x + add, low), high); it is pushed to a child through the child's max / min groups, exact because tags are only attached when they touch the extreme groups (or add to all). Amortized O(log n) per chmin/chmax, O(log^2 n) with add. Values and range sums must stay below 2^60 in magnitude. Status: 0, `ERR_TREE_INDEX_OUT_OF_RANGE` (l..r inclusive).
+
+`lazy.vtra` - generic lazy segment tree over a value type T and a tag type F with closures `op(T,T)->T`, `mapping(F,T,len)->T`, `compose(F new, F old)->F`, identity tag `fid`: `lazy_build[T,F]`, `lazy_range_apply[T,F]` (`range_apply`), `lazy_range_fold[T,F]` (`range_fold`, `Result[T,int64]`), `lazy_point_get`, `lazy_max_right[T,F]` and `lazy_min_left[T,F]` (`Result[int64,int64]`, monotone predicate closure, `acc` is a one element scratch slice). Instances are named explicitly, e.g. `lazy_range_fold[int64, int64](...)`. Tables `t` and `lz` need 4 n entries.
+
+`sparse_dynamic.vtra` - `DynamicSparseSegmentTree` over a coordinate range [lo, hi] up to 2^62 wide: `dynseg_init` (`with_bounds`), `dynseg_point_add` (nodes allocated lazily on the update path, an unsuccessful add changes no sum), `dynseg_range_sum` (parts outside the bounds count as zero), `dynseg_node_count`.
+
+Doc method to function: `from_slice` -> `beats_build` / `lazy_build`; `range_chmin|chmax|add|sum` -> `beats_*`; `range_apply|range_fold|max_right|min_left` -> `lazy_*`; `with_bounds` -> `dynseg_init`; `point_add|range_sum` -> `dynseg_*`.

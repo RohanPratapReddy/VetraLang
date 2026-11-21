@@ -1,0 +1,192 @@
+$lang: 8;
+# trie_family : general prefix trie, compressed radix tree (with its ART export), ternary search tree (near search), burst trie and Aho-Corasick against model implementations written in awk (same generator, fixed seeds).
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[uint8:16] kbuf; $buf[uint8:16] qbuf; $buf[uint8:16] kscr; $buf[uint8:16] pbuf;
+$buf[int64:12000] pnd; $buf[int64:8] phd; $buf[int64:64] pit; $buf[uint8:4000] pob; $buf[int64:700] poo; $buf[uint8:64] pkb; $buf[int64:8] cnt; $buf[int64:8] old; $buf[int64:8] outv; $buf[int64:8] st4;
+$buf[int64:16000] rnd; $buf[uint8:6000] rlb; $buf[int64:8] rhd; $buf[int64:6400] rec;
+$buf[int64:16000] tnd; $buf[int64:8] thd; $buf[uint8:4000] tob; $buf[int64:700] too; $buf[int64:700] tov;
+$buf[int64:307200] bch; $buf[int64:2400] btv; $buf[int64:3600] bbk; $buf[int64:3000] ben; $buf[uint8:6000] bpb; $buf[int64:16] bhd; $buf[uint8:4000] bob; $buf[int64:700] boo; $buf[int64:700] bov;
+$buf[uint8:64] apb; $buf[int64:16] apo; $buf[int64:400] and_; $buf[int64:64] aq; $buf[int64:16] ahd; $buf[uint8:64] hay; $buf[int64:600] aout; $buf[uint8:64] arb; $buf[int64:16] aro; $buf[uint8:400] aob; $buf[int64:4] alen;
+$static: int64 seed <- 1;
+$static: int64 chk <- 0;
+$fn:"next_rand"() -> int64 { seed <- (seed * 48271) % 2147483647; $ret seed; }
+$fn:"fold"(int64 r) { chk <- (chk * 131 + r + 2) % 1000000007; $ret; }
+$fn:"gen_key"(int64 maxlen, int64 k) -> int64 {
+    $var: int64 len <- next_rand() % (maxlen + 1);
+    $var: int64 i <- 0;
+    $while (i < len) { kbuf[i as uint64] <- (97 + next_rand() % k) as uint8; i += 1; }
+    $ret len;
+}
+$fn:"fold_bytes"(&[uint8] b, int64 from, int64 to) {
+    $var: int64 i <- from;
+    $while (i < to) { fold(b[i as uint64] as int64); i += 1; }
+    $ret;
+}
+$fn:"do_insert"(int64 kind, int64 len, int64 val) -> int64 {
+    $if (kind == 0) { $ret ptrie_insert(pnd[0:12000], phd[0:8], kbuf[0:len as uint64], val, old[0:8]); }
+    $if (kind == 1) { $ret radix_insert(rnd[0:16000], rlb[0:6000], rhd[0:8], kbuf[0:len as uint64], val, old[0:8]); }
+    $if (kind == 2) { $ret tst_insert(tnd[0:16000], thd[0:8], kbuf[0:len as uint64], val, old[0:8]); }
+    $ret burst_insert(bch[0:307200], btv[0:2400], bbk[0:3600], ben[0:3000], bpb[0:6000], bhd[0:16], kbuf[0:len as uint64], val, old[0:8]);
+}
+$fn:"do_get"(int64 kind, int64 len) -> int64 {
+    $if (kind == 0) { $ret ptrie_get(pnd[0:12000], phd[0:8], kbuf[0:len as uint64], outv[0:8]); }
+    $if (kind == 1) { $ret radix_get(rnd[0:16000], rlb[0:6000], rhd[0:8], kbuf[0:len as uint64], outv[0:8]); }
+    $if (kind == 2) { $ret tst_get(tnd[0:16000], thd[0:8], kbuf[0:len as uint64], outv[0:8]); }
+    $ret burst_get(bch[0:307200], btv[0:2400], bbk[0:3600], ben[0:3000], bpb[0:6000], bhd[0:16], kbuf[0:len as uint64], outv[0:8]);
+}
+$fn:"keys_fill"(int64 kind, int64 sd) {
+    $var: int64 i <- 0; $var: int64 r <- 0; $var: int64 len <- 0; $var: int64 st <- 0;
+    seed <- sd; chk <- 0;
+    $while (i < 300) {
+        r <- next_rand(); len <- gen_key(6, 3);
+        $if (r % 10 < 7) { st <- do_insert(kind, len, i); fold(st); $if (st == 1) { fold(old[0]); } }
+        $else { st <- do_get(kind, len); fold(st); $if (st == 0) { fold(outv[0]); } }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"run_prefix"() {
+    $var: int64 i <- 0; $var: int64 n <- 0; $var: int64 plen <- 0; $var: int64 q <- 0; $var: int64 st <- 0;
+    ptrie_init(pnd[0:12000], phd[0:8]);
+    keys_fill(0, 11);
+    fold(ptrie_len(phd[0:8]));
+    st <- ptrie_starts_with_keys(pnd[0:12000], phd[0:8], pbuf[0:0], pit[0:64], pkb[0:64], pob[0:4000], poo[0:700], cnt[0:8]);
+    fold(st); fold(cnt[0]);
+    i <- 0; $while (i < cnt[0]) { fold(poo[(i + 1) as uint64] - poo[i as uint64]); fold_bytes(pob[0:4000], poo[i as uint64], poo[(i + 1) as uint64]); i += 1; }
+    q <- 0;
+    $while (q < 12) {
+        plen <- next_rand() % 4;
+        i <- 0; $while (i < plen) { pbuf[i as uint64] <- (97 + next_rand() % 3) as uint8; i += 1; }
+        ptrie_starts_with_keys(pnd[0:12000], phd[0:8], pbuf[0:plen as uint64], pit[0:64], pkb[0:64], pob[0:4000], poo[0:700], cnt[0:8]);
+        fold(cnt[0]);
+        i <- 0; $while (i < cnt[0]) { fold(poo[(i + 1) as uint64] - poo[i as uint64]); fold_bytes(pob[0:4000], poo[i as uint64], poo[(i + 1) as uint64]); i += 1; }
+        q += 1;
+    }
+    q <- 0;
+    $while (q < 12) {
+        plen <- next_rand() % 9;
+        i <- 0; $while (i < plen) { qbuf[i as uint64] <- (97 + next_rand() % 4) as uint8; i += 1; }
+        fold(ptrie_longest_common_prefix(pnd[0:12000], phd[0:8], qbuf[0:plen as uint64]));
+        q += 1;
+    }
+    tk_i64(chk); tk_nl();
+    $ret;
+}
+$fn:"run_radix"() {
+    $var: int64 i <- 0; $var: int64 plen <- 0; $var: int64 q <- 0; $var: int64 st <- 0; $var: int64 b <- 0;
+    radix_init(rnd[0:16000], rlb[0:6000], rhd[0:8]);
+    keys_fill(1, 22);
+    fold(radix_len(rhd[0:8]));
+    q <- 0;
+    $while (q < 12) {
+        plen <- next_rand() % 9;
+        i <- 0; $while (i < plen) { qbuf[i as uint64] <- (97 + next_rand() % 4) as uint8; i += 1; }
+        st <- radix_longest_prefix_match(rnd[0:16000], rlb[0:6000], rhd[0:8], qbuf[0:plen as uint64], outv[0:8]);
+        fold(st); $if (st == 0) { fold(outv[0]); fold(outv[1]); }
+        q += 1;
+    }
+    st <- radix_to_art_export(rnd[0:16000], rlb[0:6000], rhd[0:8], rec[0:6400], cnt[0:8]);
+    fold(st); fold(cnt[0]);
+    i <- 0;
+    $while (i < cnt[0]) {
+        b <- i * 8;
+        fold(rec[b as uint64]); fold(rec[(b + 1) as uint64]); fold(rec[(b + 2) as uint64]); fold(rec[(b + 4) as uint64]); fold(rec[(b + 5) as uint64]); fold(rec[(b + 6) as uint64]); fold(rec[(b + 7) as uint64]);
+        i += 1;
+    }
+    tk_i64(chk); tk_nl();
+    $ret;
+}
+$fn:"run_ternary"() {
+    $var: int64 i <- 0; $var: int64 plen <- 0; $var: int64 q <- 0; $var: int64 st <- 0; $var: int64 maxh <- 0;
+    tst_init(tnd[0:16000], thd[0:8]);
+    keys_fill(2, 33);
+    fold(tst_len(thd[0:8]));
+    q <- 0;
+    $while (q < 24) {
+        plen <- 1 + next_rand() % 5;
+        i <- 0; $while (i < plen) { qbuf[i as uint64] <- (97 + next_rand() % 3) as uint8; i += 1; }
+        maxh <- next_rand() % 3;
+        st <- tst_near_search(tnd[0:16000], thd[0:8], qbuf[0:plen as uint64], maxh, kscr[0:16], tob[0:4000], too[0:700], tov[0:700], st4[0:8]);
+        fold(st); fold(st4[0]);
+        i <- 0; $while (i < st4[0]) { fold_bytes(tob[0:4000], too[i as uint64], too[(i + 1) as uint64]); fold(tov[i as uint64]); i += 1; }
+        q += 1;
+    }
+    tk_i64(chk); tk_nl();
+    $ret;
+}
+$fn:"run_burst"(int64 limit, int64 sd) {
+    $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 len <- 0;
+    burst_with_threshold(bch[0:307200], btv[0:2400], bbk[0:3600], ben[0:3000], bpb[0:6000], bhd[0:16], limit);
+    keys_fill(3, sd);
+    fold(burst_len(bhd[0:16]));
+    st <- burst_sorted_items(bch[0:307200], btv[0:2400], bbk[0:3600], ben[0:3000], bpb[0:6000], bhd[0:16], pkb[0:64], bob[0:4000], boo[0:700], bov[0:700], st4[0:8]);
+    fold(st); fold(st4[0]);
+    i <- 0; $while (i < st4[0]) { fold(boo[(i + 1) as uint64] - boo[i as uint64]); fold_bytes(bob[0:4000], boo[i as uint64], boo[(i + 1) as uint64]); fold(bov[i as uint64]); i += 1; }
+    i <- 0;
+    $while (i < 12) { len <- gen_key(6, 3); st <- do_get(3, len); fold(st); $if (st == 0) { fold(outv[0]); } i += 1; }
+    tk_i64(chk); tk_nl();
+    $if (limit == 3) { tk_check("burst trie grew trie nodes", burst_node_count(bhd[0:16]) > 5); }
+    $ret;
+}
+$fn:"run_aho"(int64 foldcase, int64 sd) {
+    $var: int64 round <- 0; $var: int64 np <- 0; $var: int64 p <- 0; $var: int64 plen <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 used <- 0; $var: int64 hl <- 0; $var: int64 c <- 0; $var: int64 dup <- 0; $var: int64 q <- 0; $var: int64 st <- 0; $var: int64 same <- 0;
+    seed <- sd; chk <- 0;
+    $while (round < 40) {
+        np <- 1 + next_rand() % 6; used <- 0; q <- 0; apo[0] <- 0;
+        p <- 0;
+        $while (p < np) {
+            plen <- 1 + next_rand() % 4;
+            i <- 0; $while (i < plen) { kbuf[i as uint64] <- (97 + next_rand() % 3) as uint8; i += 1; }
+            dup <- 0; j <- 0;
+            $while (j < q) {
+                $if (apo[(j + 1) as uint64] - apo[j as uint64] == plen) {
+                    same <- 1; i <- 0;
+                    $while (i < plen) { $if (apb[(apo[j as uint64] + i) as uint64] != kbuf[i as uint64]) { same <- 0; } i += 1; }
+                    $if (same == 1) { dup <- 1; }
+                }
+                j += 1;
+            }
+            $if (dup == 0) {
+                i <- 0; $while (i < plen) { apb[(used + i) as uint64] <- kbuf[i as uint64]; i += 1; }
+                used += plen; q += 1; apo[q as uint64] <- used;
+            }
+            p += 1;
+        }
+        hl <- next_rand() % 40;
+        i <- 0;
+        $while (i < hl) {
+            c <- 97 + next_rand() % 4;
+            $if (foldcase == 1 && next_rand() % 2 == 1) { c -= 32; }
+            hay[i as uint64] <- c as uint8; i += 1;
+        }
+        i <- 0; $while (i < q) { arb[(i * 3) as uint64] <- 91; arb[(i * 3 + 1) as uint64] <- (48 + i) as uint8; arb[(i * 3 + 2) as uint64] <- 93; aro[i as uint64] <- i * 3; i += 1; }
+        aro[q as uint64] <- q * 3;
+        st <- ac_build(apb[0:64], apo[0:16], q, and_[0:400], aq[0:64], ahd[0:16], foldcase);
+        fold(st);
+        fold(ac_find_all(and_[0:400], ahd[0:16], hay[0:hl as uint64], aout[0:600], cnt[0:8])); fold(cnt[0]);
+        i <- 0; $while (i < cnt[0] * 3) { fold(aout[i as uint64]); i += 1; }
+        fold(ac_find_leftmost_longest(and_[0:400], ahd[0:16], hay[0:hl as uint64], aout[0:600], cnt[0:8])); fold(cnt[0]);
+        i <- 0; $while (i < cnt[0] * 3) { fold(aout[i as uint64]); i += 1; }
+        fold(ac_replace_all(and_[0:400], ahd[0:16], hay[0:hl as uint64], arb[0:64], aro[0:16], aob[0:400], alen[0:4])); fold(alen[0]);
+        fold_bytes(aob[0:400], 0, alen[0]);
+        round += 1;
+    }
+    tk_i64(chk); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0;
+    tk_init();
+    run_prefix();
+    run_radix();
+    run_ternary();
+    run_burst(1, 44); run_burst(3, 55); run_burst(8, 66); run_burst(64, 77);
+    run_aho(0, 88); run_aho(1, 99);
+    # fixed cases
+    ptrie_init(pnd[0:12000], phd[0:8]);
+    tk_i64(ptrie_from_str(pnd[0:12000], phd[0:8], "ab,abc,,b,abd", 44)); tk_str(" "); tk_i64(ptrie_len(phd[0:8])); tk_str(" ");
+    tk_i64(ptrie_get(pnd[0:12000], phd[0:8], "abc", outv[0:8])); tk_i64(outv[0]); tk_str(" "); tk_i64(ptrie_get(pnd[0:12000], phd[0:8], "abd", outv[0:8])); tk_i64(outv[0]); tk_str(" "); tk_i64(ptrie_get(pnd[0:12000], phd[0:8], "a", outv[0:8])); tk_str(" ");
+    tk_i64(ptrie_longest_common_prefix(pnd[0:12000], phd[0:8], "abx")); tk_str(" "); tk_i64(ptrie_longest_common_prefix(pnd[0:12000], phd[0:8], "xyz")); tk_str(" "); tk_i64(ptrie_longest_common_prefix(pnd[0:12000], phd[0:8], "abdd")); tk_nl();
+    $ret tk_finish();
+}

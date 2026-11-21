@@ -1,0 +1,63 @@
+$lang: 8;
+# forest.vtra : disjoint set forest (doc section 39 DisjointSetForest) over caller tables: parent p, component size sz (both n entries) and st (2 entries: n, number of components).
+#   Union by size with full path compression. Out of range elements answer ERR_TREE_INDEX_OUT_OF_RANGE (the doc's DisjointSetOutOfBounds); a result goes through the last slice or reference parameter.
+#   dsf_with_size(p, sz, st, n) -> int64                      0 or ERR_TREE_CAPACITY_EXCEEDED (tables shorter than n) / ERR_TREE_INVALID_PARAM (n < 0)
+#   dsf_find(p, st, x, out) -> int64                          root of x (out[0])
+#   dsf_union_sets(p, sz, st, a, b, merged) -> int64          merged[0] = 1 when two components were joined, 0 when they were one
+#   dsf_same_set(p, st, a, b, same) -> int64                  same[0] = 1 or 0
+#   dsf_component_size(p, sz, st, x, out) -> int64            number of elements in the component of x
+#   dsf_num_components(st) -> int64
+$import: ../errors;
+
+$fn:"dsf_with_size"(&[int64] p, &[int64] sz, &[int64] st, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $if (n < 0) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((p.len as int64) < n || (sz.len as int64) < n || st.len < 2) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i < n) { p[i as uint64] <- i; sz[i as uint64] <- 1; i += 1; }
+    st[0] <- n; st[1] <- n;
+    $ret TREE_OK;
+}
+
+$fn:"dsf_root"(&[int64] p, int64 x) -> int64 {
+    $var: int64 r <- x;
+    $var: int64 c <- x;
+    $var: int64 nx <- 0;
+    $while (p[r as uint64] != r) { r <- p[r as uint64]; }
+    $while (p[c as uint64] != r) { nx <- p[c as uint64]; p[c as uint64] <- r; c <- nx; }
+    $ret r;
+}
+
+$fn:"dsf_find"(&[int64] p, &[int64] st, int64 x, &[int64] out) -> int64 {
+    $if (x < 0 || x >= st[0] || out.len < 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    out[0] <- dsf_root(p, x);
+    $ret TREE_OK;
+}
+
+$fn:"dsf_union_sets"(&[int64] p, &[int64] sz, &[int64] st, int64 a, int64 b, &[int64] merged) -> int64 {
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: int64 t <- 0;
+    $if (a < 0 || a >= st[0] || b < 0 || b >= st[0] || merged.len < 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    x <- dsf_root(p, a); y <- dsf_root(p, b);
+    merged[0] <- 0;
+    $if (x == y) { $ret TREE_OK; }
+    $if (sz[x as uint64] < sz[y as uint64]) { t <- x; x <- y; y <- t; }
+    p[y as uint64] <- x; sz[x as uint64] <- sz[x as uint64] + sz[y as uint64]; st[1] <- st[1] - 1;
+    merged[0] <- 1;
+    $ret TREE_OK;
+}
+
+$fn:"dsf_same_set"(&[int64] p, &[int64] st, int64 a, int64 b, &[int64] same) -> int64 {
+    $if (a < 0 || a >= st[0] || b < 0 || b >= st[0] || same.len < 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    same[0] <- 0;
+    $if (dsf_root(p, a) == dsf_root(p, b)) { same[0] <- 1; }
+    $ret TREE_OK;
+}
+
+$fn:"dsf_component_size"(&[int64] p, &[int64] sz, &[int64] st, int64 x, &[int64] out) -> int64 {
+    $if (x < 0 || x >= st[0] || out.len < 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    out[0] <- sz[dsf_root(p, x) as uint64];
+    $ret TREE_OK;
+}
+
+$fn:"dsf_num_components"(&[int64] st) -> int64 { $ret st[1]; }

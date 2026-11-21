@@ -1,0 +1,191 @@
+$lang: 8;
+# hld.vtra : heavy-light decomposition of a rooted tree given by a parent array (parent[root] = -1, exactly one root); vertex values with path and subtree range add and range sum.
+#   Table h: 11 blocks of n + 2 entries (block k starts at k * (n + 2)): 0 parent, 1 depth, 2 subtree size, 3 heavy child (-1 none), 4 chain head, 5 position (preorder, heavy child first),
+#   6 child start, 7 child list, 8 work stack, 9 first Fenwick table, 10 second Fenwick table (range add / range sum). h needs 11 * (n + 2) entries. Vertex values start at 0.
+#   hld_build(h, n, parent) -> int64                 0, ERR_TREE_INVALID_PARAM (n < 1), ERR_TREE_CAPACITY_EXCEEDED or ERR_TREE_NOT_A_TREE (not exactly one root, a cycle, or a vertex out of range)
+#   hld_lca(h, n, u, v) -> int64                     lowest common ancestor (-1 for an invalid vertex)
+#   hld_path_update(h, n, u, v, delta) -> int64      adds delta to every vertex on the u .. v path
+#   hld_path_query(h, n, u, v, out) -> int64         0 and *out = sum of the vertex values on the path
+#   hld_subtree_update(h, n, u, delta) -> int64      hld_subtree_query(h, n, u, out) -> int64      hld_vertex_add(h, n, u, delta) -> int64
+#   hld_position(h, n, u) -> int64                   preorder position of u (a chain occupies consecutive positions, a subtree is the range position .. position + size - 1)
+$import: ../errors;
+$import: ../cell_access;
+
+$fn:"hld_at"(int64 n, int64 k, int64 i) -> int64 { $ret k * (n + 2) + i; }
+
+$fn:"hld_build"(&[int64] h, int64 n, &[int64] parent) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 roots <- 0;
+    $var: int64 root <- 0 - 1;
+    $var: int64 p <- 0;
+    $var: int64 qh <- 0;
+    $var: int64 qt <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: int64 c <- 0;
+    $var: int64 sp <- 0;
+    $var: int64 cnt <- 0;
+    $if (n < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((h.len as int64) < 11 * (n + 2) || (parent.len as int64) < n) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    i <- 0;
+    $while (i < 11 * (n + 2)) { cell_set(h, i, 0); i += 1; }
+    i <- 0;
+    $while (i < n) {
+        p <- cell_get(parent, i);
+        $if (p < 0 - 1 || p >= n || p == i) { $ret ERR_TREE_NOT_A_TREE; }
+        $if (p < 0) { roots += 1; root <- i; }
+        cell_set(h, hld_at(n, 0, i), p); cell_set(h, hld_at(n, 3, i), 0 - 1);
+        $if (p >= 0) { cell_add(h, hld_at(n, 6, p + 1), 1); }
+        i += 1;
+    }
+    $if (roots != 1) { $ret ERR_TREE_NOT_A_TREE; }
+    i <- 1;
+    $while (i <= n) { cell_add(h, hld_at(n, 6, i), cell_get(h, hld_at(n, 6, i - 1))); i += 1; }
+    i <- 0;
+    $while (i < n) {
+        p <- cell_get(h, hld_at(n, 0, i));
+        $if (p >= 0) {
+            cell_set(h, hld_at(n, 7, cell_get(h, hld_at(n, 6, p)) + cell_get(h, hld_at(n, 8, p))), i);
+            cell_add(h, hld_at(n, 8, p), 1);
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < n) { cell_set(h, hld_at(n, 8, i), 0); i += 1; }
+    cell_set(h, hld_at(n, 8, 0), root); qh <- 0; qt <- 1;
+    $while (qh < qt) {
+        v <- cell_get(h, hld_at(n, 8, qh)); qh += 1;
+        cell_set(h, hld_at(n, 2, v), 1);
+        k <- cell_get(h, hld_at(n, 6, v));
+        $while (k < cell_get(h, hld_at(n, 6, v + 1))) {
+            c <- cell_get(h, hld_at(n, 7, k));
+            cell_set(h, hld_at(n, 1, c), cell_get(h, hld_at(n, 1, v)) + 1);
+            cell_set(h, hld_at(n, 8, qt), c); qt += 1;
+            k += 1;
+        }
+    }
+    $if (qt != n) { $ret ERR_TREE_NOT_A_TREE; }
+    i <- n - 1;
+    $while (i > 0) {
+        v <- cell_get(h, hld_at(n, 8, i)); p <- cell_get(h, hld_at(n, 0, v));
+        cell_add(h, hld_at(n, 2, p), cell_get(h, hld_at(n, 2, v)));
+        $if (cell_get(h, hld_at(n, 3, p)) < 0 || cell_get(h, hld_at(n, 2, v)) > cell_get(h, hld_at(n, 2, cell_get(h, hld_at(n, 3, p))))) { cell_set(h, hld_at(n, 3, p), v); }
+        i -= 1;
+    }
+    cell_set(h, hld_at(n, 4, root), root);
+    cell_set(h, hld_at(n, 8, 0), root); sp <- 1; cnt <- 0;
+    $while (sp > 0) {
+        sp -= 1; v <- cell_get(h, hld_at(n, 8, sp));
+        cell_set(h, hld_at(n, 5, v), cnt); cnt += 1;
+        k <- cell_get(h, hld_at(n, 6, v));
+        $while (k < cell_get(h, hld_at(n, 6, v + 1))) {
+            c <- cell_get(h, hld_at(n, 7, k));
+            $if (c != cell_get(h, hld_at(n, 3, v))) { cell_set(h, hld_at(n, 4, c), c); cell_set(h, hld_at(n, 8, sp), c); sp += 1; }
+            k += 1;
+        }
+        c <- cell_get(h, hld_at(n, 3, v));
+        $if (c >= 0) { cell_set(h, hld_at(n, 4, c), cell_get(h, hld_at(n, 4, v))); cell_set(h, hld_at(n, 8, sp), c); sp += 1; }
+    }
+    $ret TREE_OK;
+}
+
+$fn:"hld_bit_add"(&[int64] h, int64 n, int64 blk, int64 i0, int64 d) {
+    $var: int64 i <- i0;
+    $while (i <= n) { cell_add(h, hld_at(n, blk, i), d); i += i & (0 - i); }
+    $ret;
+}
+
+$fn:"hld_bit_sum"(&[int64] h, int64 n, int64 blk, int64 i0) -> int64 {
+    $var: int64 i <- i0;
+    $var: int64 s <- 0;
+    $while (i > 0) { s += cell_get(h, hld_at(n, blk, i)); i -= i & (0 - i); }
+    $ret s;
+}
+
+# adds d on positions a .. b (0 based, inclusive)
+$fn:"hld_range_add"(&[int64] h, int64 n, int64 a, int64 b, int64 d) {
+    hld_bit_add(h, n, 9, a + 1, d); hld_bit_add(h, n, 9, b + 2, 0 - d);
+    hld_bit_add(h, n, 10, a + 1, d * a); hld_bit_add(h, n, 10, b + 2, 0 - d * (b + 1));
+    $ret;
+}
+
+$fn:"hld_prefix_sum"(&[int64] h, int64 n, int64 i) -> int64 {
+    $if (i < 0) { $ret 0; }
+    $ret hld_bit_sum(h, n, 9, i + 1) * (i + 1) - hld_bit_sum(h, n, 10, i + 1);
+}
+
+$fn:"hld_range_sum"(&[int64] h, int64 n, int64 a, int64 b) -> int64 {
+    $ret hld_prefix_sum(h, n, b) - hld_prefix_sum(h, n, a - 1);
+}
+
+$fn:"hld_lca"(&[int64] h, int64 n, int64 u0, int64 v0) -> int64 {
+    $var: int64 u <- u0;
+    $var: int64 v <- v0;
+    $var: int64 t <- 0;
+    $if (u < 0 || u >= n || v < 0 || v >= n) { $ret 0 - 1; }
+    $while (cell_get(h, hld_at(n, 4, u)) != cell_get(h, hld_at(n, 4, v))) {
+        $if (cell_get(h, hld_at(n, 1, cell_get(h, hld_at(n, 4, u)))) < cell_get(h, hld_at(n, 1, cell_get(h, hld_at(n, 4, v))))) { t <- u; u <- v; v <- t; }
+        u <- cell_get(h, hld_at(n, 0, cell_get(h, hld_at(n, 4, u))));
+    }
+    $if (cell_get(h, hld_at(n, 1, u)) > cell_get(h, hld_at(n, 1, v))) { $ret v; }
+    $ret u;
+}
+
+$fn:"hld_path_update"(&[int64] h, int64 n, int64 u0, int64 v0, int64 delta) -> int64 {
+    $var: int64 u <- u0;
+    $var: int64 v <- v0;
+    $var: int64 t <- 0;
+    $var: int64 hu <- 0;
+    $if (u < 0 || u >= n || v < 0 || v >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $while (cell_get(h, hld_at(n, 4, u)) != cell_get(h, hld_at(n, 4, v))) {
+        $if (cell_get(h, hld_at(n, 1, cell_get(h, hld_at(n, 4, u)))) < cell_get(h, hld_at(n, 1, cell_get(h, hld_at(n, 4, v))))) { t <- u; u <- v; v <- t; }
+        hu <- cell_get(h, hld_at(n, 4, u));
+        hld_range_add(h, n, cell_get(h, hld_at(n, 5, hu)), cell_get(h, hld_at(n, 5, u)), delta);
+        u <- cell_get(h, hld_at(n, 0, hu));
+    }
+    $if (cell_get(h, hld_at(n, 1, u)) > cell_get(h, hld_at(n, 1, v))) { t <- u; u <- v; v <- t; }
+    hld_range_add(h, n, cell_get(h, hld_at(n, 5, u)), cell_get(h, hld_at(n, 5, v)), delta);
+    $ret TREE_OK;
+}
+
+$fn:"hld_path_query"(&[int64] h, int64 n, int64 u0, int64 v0, &int64 out) -> int64 {
+    $var: int64 u <- u0;
+    $var: int64 v <- v0;
+    $var: int64 t <- 0;
+    $var: int64 hu <- 0;
+    $var: int64 s <- 0;
+    $if (u < 0 || u >= n || v < 0 || v >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $while (cell_get(h, hld_at(n, 4, u)) != cell_get(h, hld_at(n, 4, v))) {
+        $if (cell_get(h, hld_at(n, 1, cell_get(h, hld_at(n, 4, u)))) < cell_get(h, hld_at(n, 1, cell_get(h, hld_at(n, 4, v))))) { t <- u; u <- v; v <- t; }
+        hu <- cell_get(h, hld_at(n, 4, u));
+        s += hld_range_sum(h, n, cell_get(h, hld_at(n, 5, hu)), cell_get(h, hld_at(n, 5, u)));
+        u <- cell_get(h, hld_at(n, 0, hu));
+    }
+    $if (cell_get(h, hld_at(n, 1, u)) > cell_get(h, hld_at(n, 1, v))) { t <- u; u <- v; v <- t; }
+    s += hld_range_sum(h, n, cell_get(h, hld_at(n, 5, u)), cell_get(h, hld_at(n, 5, v)));
+    *out <- s;
+    $ret TREE_OK;
+}
+
+$fn:"hld_subtree_update"(&[int64] h, int64 n, int64 u, int64 delta) -> int64 {
+    $if (u < 0 || u >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    hld_range_add(h, n, cell_get(h, hld_at(n, 5, u)), cell_get(h, hld_at(n, 5, u)) + cell_get(h, hld_at(n, 2, u)) - 1, delta);
+    $ret TREE_OK;
+}
+
+$fn:"hld_subtree_query"(&[int64] h, int64 n, int64 u, &int64 out) -> int64 {
+    $if (u < 0 || u >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    *out <- hld_range_sum(h, n, cell_get(h, hld_at(n, 5, u)), cell_get(h, hld_at(n, 5, u)) + cell_get(h, hld_at(n, 2, u)) - 1);
+    $ret TREE_OK;
+}
+
+$fn:"hld_vertex_add"(&[int64] h, int64 n, int64 u, int64 delta) -> int64 {
+    $if (u < 0 || u >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    hld_range_add(h, n, cell_get(h, hld_at(n, 5, u)), cell_get(h, hld_at(n, 5, u)), delta);
+    $ret TREE_OK;
+}
+
+$fn:"hld_position"(&[int64] h, int64 n, int64 u) -> int64 {
+    $if (u < 0 || u >= n) { $ret 0 - 1; }
+    $ret cell_get(h, hld_at(n, 5, u));
+}

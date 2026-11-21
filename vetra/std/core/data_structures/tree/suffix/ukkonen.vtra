@@ -1,0 +1,245 @@
+$lang: 8;
+# ukkonen.vtra : SuffixTree built online in O(n) by Ukkonen's algorithm over caller tables (bytes 1 .. 255; byte 0 is the implicit end marker and byte 1 the separator of the generalized tree).
+#   txt  the text bytes (the tree refers to them, keep them alive and unchanged)   nd  node table, stride 10: edge start, edge end (exclusive, -1 while a leaf is open), suffix link, first child, next sibling,
+#        leaf count, string depth, parent, flags (1 suffix of the first text part, 2 of the second), smallest suffix start below the node. Node 0 is the root. At most 2 * (n + 1) nodes besides the root are used.
+#   hd  header of at least 8 words: 0 nodes used, 1 text length n, 2 node capacity, 3 leaf count (n + 1 including the end marker suffix), 4 split position of the generalized tree (-1 otherwise)
+#   stree_words(n) -> int64                            node table words needed for n bytes: 10 * (2 * (n + 1) + 1)
+#   stree_build(txt, n, nd, hd) -> int64               0, ERR_TREE_SYMBOL_OUT_OF_ALPHABET (a 0 byte), ERR_TREE_CAPACITY_EXCEEDED (short nd, hd or txt), ERR_TREE_INVALID_PARAM (n negative)
+#   stree_contains(txt, nd, hd, pat) -> bool           true for every substring (also the empty one); O(|pattern|) (a pattern with a 0 byte never matches)
+#   stree_count(txt, nd, hd, pat) -> int64             occurrences (overlapping ones counted; the empty pattern counts n + 1)
+#   stree_distinct(nd, hd) -> int64                    number of distinct non-empty substrings
+#   stree_longest_repeat(txt, nd, hd, out) -> int64    0 with out[0] the first start and out[1] the length of the longest substring that occurs twice or more (ties: the smallest first start); length 0 when none
+#   stree_longest_common(a, b, buf, nd, hd, out) -> int64   generalized tree of a, a separator byte 1 and b built in buf (at least a.len + b.len + 1 bytes): out[0] the start in a, out[1] the length of the longest common substring (0 when none); nd must hold stree_words(a.len + b.len + 1)
+$import: ../errors;
+
+$const: int64 SU_STRIDE <- 10;
+
+$fn:"stree_words"(int64 n) -> int64 { $ret SU_STRIDE * (2 * (n + 1) + 1); }
+
+$fn:"su_ch"(&[uint8] txt, int64 n, int64 i) -> int64 {
+    $if (i >= n) { $ret 0; }
+    $ret txt[i as uint64] as int64;
+}
+
+$fn:"su_new"(&[int64] nd, &[int64] hd, int64 start, int64 end, int64 parent) -> int64 {
+    $var: int64 id <- hd[0];
+    $var: int64 b <- id * SU_STRIDE;
+    hd[0] <- id + 1;
+    nd[b as uint64] <- start; nd[(b + 1) as uint64] <- end; nd[(b + 2) as uint64] <- 0; nd[(b + 3) as uint64] <- 0 - 1; nd[(b + 4) as uint64] <- 0 - 1;
+    nd[(b + 5) as uint64] <- 0; nd[(b + 6) as uint64] <- 0; nd[(b + 7) as uint64] <- parent; nd[(b + 8) as uint64] <- 0; nd[(b + 9) as uint64] <- 0;
+    $ret id;
+}
+
+$fn:"su_edge_len"(&[int64] nd, int64 id, int64 cur) -> int64 {
+    $var: int64 e <- nd[(id * SU_STRIDE + 1) as uint64];
+    $if (e < 0) { $ret cur + 1 - nd[(id * SU_STRIDE) as uint64]; }
+    $ret e - nd[(id * SU_STRIDE) as uint64];
+}
+
+$fn:"su_find"(&[uint8] txt, int64 n, &[int64] nd, int64 node, int64 c) -> int64 {
+    $var: int64 k <- nd[(node * SU_STRIDE + 3) as uint64];
+    $while (k >= 0 && su_ch(txt, n, nd[(k * SU_STRIDE) as uint64]) != c) { k <- nd[(k * SU_STRIDE + 4) as uint64]; }
+    $ret k;
+}
+
+$fn:"su_add_child"(&[int64] nd, int64 node, int64 c) {
+    nd[(c * SU_STRIDE + 4) as uint64] <- nd[(node * SU_STRIDE + 3) as uint64];
+    nd[(node * SU_STRIDE + 3) as uint64] <- c;
+    nd[(c * SU_STRIDE + 7) as uint64] <- node;
+    $ret;
+}
+
+$fn:"su_replace_child"(&[int64] nd, int64 node, int64 old, int64 nw) {
+    $var: int64 k <- nd[(node * SU_STRIDE + 3) as uint64];
+    nd[(nw * SU_STRIDE + 4) as uint64] <- nd[(old * SU_STRIDE + 4) as uint64];
+    nd[(nw * SU_STRIDE + 7) as uint64] <- node;
+    $if (k == old) { nd[(node * SU_STRIDE + 3) as uint64] <- nw; $ret; }
+    $while (nd[(k * SU_STRIDE + 4) as uint64] != old) { k <- nd[(k * SU_STRIDE + 4) as uint64]; }
+    nd[(k * SU_STRIDE + 4) as uint64] <- nw;
+    $ret;
+}
+
+# depth, leaf counts, flags and smallest start for every node, by an iterative walk over first child, next sibling and parent
+$fn:"su_finish"(&[int64] nd, &[int64] hd, int64 m) {
+    $var: int64 v <- 0;
+    $var: int64 p <- 0;
+    $var: bool entering <- true;
+    $var: int64 b <- 0;
+    $var: int64 big <- m + 1;
+    nd[6] <- 0; nd[5] <- 0; nd[8] <- 0; nd[9] <- big;
+    $while (v >= 0) {
+        b <- v * SU_STRIDE;
+        $if (entering) {
+            $if (v != 0) {
+                p <- nd[(b + 7) as uint64];
+                $if (nd[(b + 1) as uint64] < 0) { nd[(b + 1) as uint64] <- m; }
+                nd[(b + 6) as uint64] <- nd[(p * SU_STRIDE + 6) as uint64] + nd[(b + 1) as uint64] - nd[b as uint64];
+                nd[(b + 5) as uint64] <- 0; nd[(b + 8) as uint64] <- 0; nd[(b + 9) as uint64] <- big;
+            }
+            $if (nd[(b + 3) as uint64] >= 0) { v <- nd[(b + 3) as uint64]; }
+            $else {
+                nd[(b + 5) as uint64] <- 1; nd[(b + 9) as uint64] <- m - nd[(b + 6) as uint64];
+                $if (hd[4] >= 0) { $if (nd[(b + 9) as uint64] <= hd[4]) { nd[(b + 8) as uint64] <- 1; } $else { nd[(b + 8) as uint64] <- 2; } }
+                entering <- false;
+            }
+        } $else {
+            $if (v == 0) { v <- 0 - 1; }
+            $else {
+                p <- nd[(b + 7) as uint64];
+                nd[(p * SU_STRIDE + 5) as uint64] += nd[(b + 5) as uint64];
+                nd[(p * SU_STRIDE + 8) as uint64] <- nd[(p * SU_STRIDE + 8) as uint64] | nd[(b + 8) as uint64];
+                $if (nd[(b + 9) as uint64] < nd[(p * SU_STRIDE + 9) as uint64]) { nd[(p * SU_STRIDE + 9) as uint64] <- nd[(b + 9) as uint64]; }
+                $if (nd[(b + 4) as uint64] >= 0) { v <- nd[(b + 4) as uint64]; entering <- true; }
+                $else { v <- p; }
+            }
+        }
+    }
+    $ret;
+}
+
+$fn:"stree_build"(&[uint8] txt, int64 n, &[int64] nd, &[int64] hd) -> int64 {
+    $var: int64 m <- n + 1;
+    $var: int64 i <- 0;
+    $var: int64 an <- 0;
+    $var: int64 ae <- 0;
+    $var: int64 al <- 0;
+    $var: int64 rem <- 0;
+    $var: int64 last <- 0 - 1;
+    $var: int64 c <- 0;
+    $var: int64 child <- 0;
+    $var: int64 el <- 0;
+    $var: int64 sp <- 0;
+    $var: int64 leaf <- 0;
+    $var: bool brk <- false;
+    $if (n < 0) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((txt.len as int64) < n || (hd.len as int64) < 8 || (nd.len as int64) < stree_words(n)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    i <- 0; $while (i < n) { $if (txt[i as uint64] == 0) { $ret ERR_TREE_SYMBOL_OUT_OF_ALPHABET; } i += 1; }
+    hd[0] <- 0; hd[1] <- n; hd[2] <- (nd.len as int64) // SU_STRIDE; hd[3] <- m; hd[4] <- 0 - 1;
+    su_new(nd, hd, 0, 0, 0 - 1);
+    i <- 0;
+    $while (i < m) {
+        last <- 0 - 1; rem += 1; brk <- false;
+        $while (rem > 0 && !brk) {
+            $if (al == 0) { ae <- i; }
+            c <- su_ch(txt, n, ae);
+            child <- su_find(txt, n, nd, an, c);
+            $if (child < 0) {
+                leaf <- su_new(nd, hd, i, 0 - 1, an);
+                su_add_child(nd, an, leaf);
+                $if (last >= 0) { nd[(last * SU_STRIDE + 2) as uint64] <- an; last <- 0 - 1; }
+                rem -= 1;
+                $if (an == 0 && al > 0) { al -= 1; ae <- i - rem + 1; }
+                $else { $if (an != 0) { an <- nd[(an * SU_STRIDE + 2) as uint64]; } }
+            } $else {
+                el <- su_edge_len(nd, child, i);
+                $if (al >= el) { ae += el; al -= el; an <- child; }
+                $else {
+                    $if (su_ch(txt, n, nd[(child * SU_STRIDE) as uint64] + al) == su_ch(txt, n, i)) {
+                        $if (last >= 0 && an != 0) { nd[(last * SU_STRIDE + 2) as uint64] <- an; last <- 0 - 1; }
+                        al += 1; brk <- true;
+                    } $else {
+                        sp <- su_new(nd, hd, nd[(child * SU_STRIDE) as uint64], nd[(child * SU_STRIDE) as uint64] + al, an);
+                        su_replace_child(nd, an, child, sp);
+                        leaf <- su_new(nd, hd, i, 0 - 1, sp);
+                        su_add_child(nd, sp, leaf);
+                        nd[(child * SU_STRIDE) as uint64] += al;
+                        su_add_child(nd, sp, child);
+                        $if (last >= 0) { nd[(last * SU_STRIDE + 2) as uint64] <- sp; }
+                        last <- sp;
+                        rem -= 1;
+                        $if (an == 0 && al > 0) { al -= 1; ae <- i - rem + 1; }
+                        $else { $if (an != 0) { an <- nd[(an * SU_STRIDE + 2) as uint64]; } }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    su_finish(nd, hd, m);
+    $ret TREE_OK;
+}
+
+# the node whose edge the walk of pat ends on (or ends at), 0 for the empty pattern, -1 when pat is not a substring
+$fn:"su_locate"(&[uint8] txt, &[int64] nd, &[int64] hd, &[uint8] pat) -> int64 {
+    $var: int64 n <- hd[1];
+    $var: int64 node <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 child <- 0;
+    $var: int64 s <- 0;
+    $var: int64 e <- 0;
+    $var: int64 k <- 0;
+    $while (i < pat.len) {
+        $if (pat[i] == 0) { $ret 0 - 1; }
+        child <- su_find(txt, n, nd, node, pat[i] as int64);
+        $if (child < 0) { $ret 0 - 1; }
+        s <- nd[(child * SU_STRIDE) as uint64]; e <- nd[(child * SU_STRIDE + 1) as uint64];
+        k <- 0;
+        $while (k < e - s && i < pat.len) {
+            $if (su_ch(txt, n, s + k) != (pat[i] as int64)) { $ret 0 - 1; }
+            k += 1; i += 1;
+        }
+        node <- child;
+    }
+    $ret node;
+}
+
+$fn:"stree_contains"(&[uint8] txt, &[int64] nd, &[int64] hd, &[uint8] pat) -> bool { $ret su_locate(txt, nd, hd, pat) >= 0; }
+
+$fn:"stree_count"(&[uint8] txt, &[int64] nd, &[int64] hd, &[uint8] pat) -> int64 {
+    $var: int64 v <- su_locate(txt, nd, hd, pat);
+    $if (v < 0) { $ret 0; }
+    $ret nd[(v * SU_STRIDE + 5) as uint64];
+}
+
+$fn:"stree_distinct"(&[int64] nd, &[int64] hd) -> int64 {
+    $var: int64 total <- 0;
+    $var: int64 v <- 1;
+    $while (v < hd[0]) {
+        total += nd[(v * SU_STRIDE + 1) as uint64] - nd[(v * SU_STRIDE) as uint64];
+        $if (nd[(v * SU_STRIDE + 3) as uint64] < 0) { total -= 1; }
+        v += 1;
+    }
+    $ret total;
+}
+
+# deepest internal node, ties by the smallest first start; flags 0 asks no flag, 3 needs leaves of both parts
+$fn:"su_deepest"(&[int64] nd, &[int64] hd, int64 flags, &[int64] out) {
+    $var: int64 v <- 1;
+    $var: int64 d <- 0;
+    $var: int64 st <- 0;
+    $var: int64 bd <- 0;
+    $var: int64 bs <- 0;
+    $while (v < hd[0]) {
+        $if (nd[(v * SU_STRIDE + 3) as uint64] >= 0 && (flags == 0 || nd[(v * SU_STRIDE + 8) as uint64] == flags)) {
+            d <- nd[(v * SU_STRIDE + 6) as uint64]; st <- nd[(v * SU_STRIDE + 9) as uint64];
+            $if (d > bd || (d == bd && d > 0 && st < bs)) { bd <- d; bs <- st; }
+        }
+        v += 1;
+    }
+    out[0] <- bs; out[1] <- bd;
+    $if (bd == 0) { out[0] <- 0; }
+    $ret;
+}
+
+$fn:"stree_longest_repeat"(&[uint8] txt, &[int64] nd, &[int64] hd, &[int64] out) -> int64 {
+    su_deepest(nd, hd, 0, out);
+    $ret TREE_OK;
+}
+
+$fn:"stree_longest_common"(&[uint8] a, &[uint8] b, &[uint8] buf, &[int64] nd, &[int64] hd, &[int64] out) -> int64 {
+    $var: int64 na <- a.len as int64;
+    $var: int64 nb <- b.len as int64;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if ((buf.len as int64) < na + nb + 1) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i < a.len) { $if (a[i] <= 1) { $ret ERR_TREE_SYMBOL_OUT_OF_ALPHABET; } buf[i] <- a[i]; i += 1; }
+    buf[a.len] <- 1;
+    i <- 0; $while (i < b.len) { $if (b[i] <= 1) { $ret ERR_TREE_SYMBOL_OUT_OF_ALPHABET; } buf[a.len + 1 + i] <- b[i]; i += 1; }
+    # the split is registered before the finishing walk, so the build is done in two steps: build, then flag the leaves
+    st <- stree_build(buf[0:(na + nb + 1) as uint64], na + nb + 1, nd, hd);
+    $if (st != TREE_OK) { $ret st; }
+    hd[4] <- na;
+    su_finish(nd, hd, na + nb + 2);
+    su_deepest(nd, hd, 3, out);
+    $ret TREE_OK;
+}

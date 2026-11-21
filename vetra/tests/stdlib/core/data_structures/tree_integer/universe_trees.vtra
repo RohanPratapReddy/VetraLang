@@ -1,0 +1,79 @@
+$lang: 8;
+# universe_trees : van Emde Boas, x-fast and y-fast trees against a bitmap model (the same generator and model are written in awk to produce the expectation).
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:12000] vt; $buf[int64:100] hd; $buf[int64:16384] hh; $buf[int64:300000] nd; $buf[int64:4000] bk;
+$buf[int64:100] hdy; $buf[int64:1024] hhy; $buf[int64:30000] ndy;
+$static: int64 seed <- 12345;
+$static: int64 chk <- 0;
+$fn:"next_rand"() -> int64 { seed <- (seed * 48271) % 2147483647; $ret seed; }
+$fn:"fold"(int64 r) { chk <- (chk * 131 + r + 2) % 1000000007; $ret; }
+$fn:"b2i"(bool b) -> int64 { $if (b) { $ret 1; } $ret 0; }
+
+$fn:"run_veb"() {
+    $var: int64 i <- 0; $var: int64 r <- 0; $var: int64 op <- 0; $var: int64 k <- 0;
+    seed <- 777; chk <- 0;
+    tk_i64(veb_init(vt[0:12000], 10)); tk_nl();
+    $while (i < 3000) {
+        r <- next_rand(); op <- r % 10; k <- (r // 16) % 1024;
+        $if (op < 4) { fold(veb_insert(vt[0:12000], k)); }
+        $else { $if (op < 6) { fold(veb_delete(vt[0:12000], k)); }
+        $else { $if (op == 6) { fold(b2i(veb_contains(vt[0:12000], k))); }
+        $else { $if (op == 7) { fold(veb_successor(vt[0:12000], k)); }
+        $else { $if (op == 8) { fold(veb_predecessor(vt[0:12000], k)); }
+        $else { fold(veb_min_elem(vt[0:12000]) * 7 + veb_max_elem(vt[0:12000])); } } } } }
+        $if (i % 500 == 499) { tk_i64(chk); tk_str(" "); }
+        i += 1;
+    }
+    tk_nl();
+    $ret;
+}
+
+$fn:"run_xfast"(int64 w, int64 mul, int64 nkeys) {
+    $var: int64 i <- 0; $var: int64 r <- 0; $var: int64 op <- 0; $var: int64 k <- 0;
+    seed <- 4242; chk <- 0;
+    tk_i64(xfast_init(hd[0:100], hh[0:16384], nd[0:300000], w)); tk_nl();
+    $while (i < 3000) {
+        r <- next_rand(); op <- r % 10; k <- ((r // 16) % nkeys) * mul;
+        $if (op < 4) { fold(xfast_insert(hd[0:100], hh[0:16384], nd[0:300000], k)); }
+        $else { $if (op < 6) { fold(xfast_delete(hd[0:100], hh[0:16384], nd[0:300000], k)); }
+        $else { $if (op == 6) { fold(b2i(xfast_contains(hd[0:100], hh[0:16384], nd[0:300000], k))); }
+        $else { $if (op == 7) { fold(xfast_successor(hd[0:100], hh[0:16384], nd[0:300000], k + 3)); }
+        $else { $if (op == 8) { fold(xfast_predecessor(hd[0:100], hh[0:16384], nd[0:300000], k + 3)); }
+        $else { fold(xfast_min_elem(hd[0:100], hh[0:16384], nd[0:300000]) * 7 + xfast_max_elem(hd[0:100], hh[0:16384], nd[0:300000]) + xfast_len(hd[0:100])); } } } } }
+        $if (i % 500 == 499) { tk_i64(chk); tk_str(" "); }
+        i += 1;
+    }
+    tk_nl();
+    $ret;
+}
+
+$fn:"run_yfast"() {
+    $var: int64 i <- 0; $var: int64 r <- 0; $var: int64 op <- 0; $var: int64 k <- 0; $var: int64 bad <- 0;
+    seed <- 99; chk <- 0;
+    tk_i64(yfast_init(hdy[0:100], hhy[0:1024], ndy[0:30000], bk[0:4000], 8)); tk_nl();
+    $while (i < 4000) {
+        r <- next_rand(); op <- r % 12; k <- (r // 16) % 256;
+        $if (i > 2000 && i < 3200) { op <- (r % 12) % 6 + 4 * ((r // 7) % 2); }
+        $if (op < 4) { fold(yfast_insert(hdy[0:100], hhy[0:1024], ndy[0:30000], bk[0:4000], k)); }
+        $else { $if (op < 7) { fold(b2i(yfast_delete(hdy[0:100], hhy[0:1024], ndy[0:30000], bk[0:4000], k))); }
+        $else { $if (op == 7) { fold(b2i(yfast_contains(hdy[0:100], hhy[0:1024], ndy[0:30000], bk[0:4000], k))); }
+        $else { $if (op == 8) { fold(yfast_successor(hdy[0:100], hhy[0:1024], ndy[0:30000], bk[0:4000], k)); }
+        $else { $if (op == 9) { fold(yfast_predecessor(hdy[0:100], hhy[0:1024], ndy[0:30000], bk[0:4000], k)); }
+        $else { fold(yfast_min_elem(hdy[0:100], hhy[0:1024], ndy[0:30000]) * 7 + yfast_max_elem(hdy[0:100], hhy[0:1024], ndy[0:30000], bk[0:4000]) + yfast_len(hdy[0:100])); } } } } }
+        $if (yfast_validate(hdy[0:100], hhy[0:1024], ndy[0:30000], bk[0:4000]) != 0) { bad += 1; }
+        $if (i % 500 == 499) { tk_i64(chk); tk_str(" "); }
+        i += 1;
+    }
+    tk_nl(); tk_i64(bad); tk_nl();
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    tk_init();
+    run_veb();
+    run_xfast(10, 1, 1024);
+    run_xfast(40, 1099511, 700);
+    run_yfast();
+    $ret tk_finish();
+}

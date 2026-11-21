@@ -1,0 +1,281 @@
+$lang: 8;
+# yfast.vtra : y-fast trie. Keys live in sorted buckets of at most 2w keys (bk); the smallest key of every bucket is its representative, and the representatives sit in an x-fast trie (xfast.vtra) whose leaf value is the bucket id.
+#   Space is O(n + w) words; a query is one x-fast level search (O(log w)) plus a binary search inside one bucket (O(log w)); an update shifts at most 2w words of one bucket (the doc's balanced tree bucket is a sorted array here).
+#   Tables: hd, hh, nd as for xfast_init (hd also holds the bucket header: 80 bucket capacity 2w, 81 bucket high water, 82 free bucket list head, 83 element count, 84 bucket stride, 85 bucket slots); bk bucket pool, stride 2w + 3: count, free link, then the sorted keys (one slot above 2w for the key that triggers the split).
+#   yfast_init(hd, hh, nd, bk, w) -> int64    0, ERR_TREE_INVALID_PARAM, ERR_TREE_CAPACITY_EXCEEDED (as xfast_init; bk must hold one bucket)
+#   yfast_insert(hd, hh, nd, bk, x) -> int64  0 inserted, 1 present, ERR_TREE_UNIVERSE_OVERFLOW, ERR_TREE_CAPACITY_EXCEEDED (checked before any change)
+#   yfast_delete(hd, hh, nd, bk, x) -> bool   true when the key was stored (the doc's bool)
+#   yfast_contains / yfast_successor / yfast_predecessor (strict, -1 when none) / yfast_min_elem / yfast_max_elem / yfast_len
+#   yfast_validate(hd, hh, nd, bk) -> int64   0 or ERR_TREE_NOT_SORTED: bucket order, representatives, counts
+$import: ../errors;
+$import: ./xfast;
+
+$fn:"yf_stride"(&[int64] hd) -> int64 { $ret hd[84]; }
+
+$fn:"yfast_init"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk, int64 w) -> int64 {
+    $var: int64 st <- xfast_init(hd, hh, nd, w);
+    $if (st != TREE_OK) { $ret st; }
+    $if ((bk.len as int64) < 2 * w + 3) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    hd[80] <- 2 * w; hd[81] <- 0; hd[82] <- 0 - 1; hd[83] <- 0; hd[84] <- 2 * w + 3; hd[85] <- (bk.len as int64) // (2 * w + 3);
+    $ret TREE_OK;
+}
+
+$fn:"yf_new_bucket"(&[int64] hd, &[int64] bk) -> int64 {
+    $var: int64 id <- 0 - 1;
+    $if (hd[82] >= 0) { id <- hd[82]; hd[82] <- bk[(id * hd[84] + 1) as uint64]; }
+    $else {
+        $if (hd[81] >= hd[85]) { $ret 0 - 1; }
+        id <- hd[81]; hd[81] += 1;
+    }
+    bk[(id * hd[84]) as uint64] <- 0;
+    $ret id;
+}
+
+$fn:"yf_free_bucket"(&[int64] hd, &[int64] bk, int64 id) {
+    bk[(id * hd[84] + 1) as uint64] <- hd[82]; hd[82] <- id;
+    $ret;
+}
+
+$fn:"yf_buckets_free"(&[int64] hd, &[int64] bk) -> int64 {
+    $var: int64 n <- hd[85] - hd[81];
+    $var: int64 id <- hd[82];
+    $while (id >= 0) { n += 1; id <- bk[(id * hd[84] + 1) as uint64]; }
+    $ret n;
+}
+
+# index of the first key >= x in bucket b
+$fn:"yf_lower"(&[int64] hd, &[int64] bk, int64 b, int64 x) -> int64 {
+    $var: int64 base <- b * hd[84] + 2;
+    $var: int64 lo <- 0;
+    $var: int64 hi <- bk[(b * hd[84]) as uint64];
+    $var: int64 mid <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        $if (bk[(base + mid) as uint64] < x) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+# bucket id of the largest representative <= x, or of the smallest representative when none is, or -1 when empty
+$fn:"yf_bucket_of"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> int64 {
+    $var: int64 leaf <- xf_leaf_le(hd, hh, nd, x);
+    $if (leaf < 0) { leaf <- xf_find(hd, hh, nd, hd[0], xfast_min_elem(hd, hh, nd)); }
+    $if (leaf < 0) { $ret 0 - 1; }
+    $ret nd[(leaf * XF_STRIDE + 7) as uint64];
+}
+
+$fn:"yf_key"(&[int64] hd, &[int64] bk, int64 b, int64 i) -> int64 { $ret bk[(b * hd[84] + 2 + i) as uint64]; }
+$fn:"yf_count"(&[int64] hd, &[int64] bk, int64 b) -> int64 { $ret bk[(b * hd[84]) as uint64]; }
+
+$fn:"yf_insert_at"(&[int64] hd, &[int64] bk, int64 b, int64 pos, int64 x) {
+    $var: int64 base <- b * hd[84] + 2;
+    $var: int64 n <- bk[(b * hd[84]) as uint64];
+    $var: int64 i <- n;
+    $while (i > pos) { bk[(base + i) as uint64] <- bk[(base + i - 1) as uint64]; i -= 1; }
+    bk[(base + pos) as uint64] <- x;
+    bk[(b * hd[84]) as uint64] <- n + 1;
+    $ret;
+}
+
+$fn:"yf_remove_at"(&[int64] hd, &[int64] bk, int64 b, int64 pos) {
+    $var: int64 base <- b * hd[84] + 2;
+    $var: int64 n <- bk[(b * hd[84]) as uint64];
+    $var: int64 i <- pos;
+    $while (i + 1 < n) { bk[(base + i) as uint64] <- bk[(base + i + 1) as uint64]; i += 1; }
+    bk[(b * hd[84]) as uint64] <- n - 1;
+    $ret;
+}
+
+$fn:"yfast_len"(&[int64] hd) -> int64 { $ret hd[83]; }
+
+$fn:"yfast_contains"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk, int64 x) -> bool {
+    $var: int64 leaf <- xf_leaf_le(hd, hh, nd, x);
+    $var: int64 b <- 0;
+    $var: int64 i <- 0;
+    $if (leaf < 0) { $ret false; }
+    b <- nd[(leaf * XF_STRIDE + 7) as uint64];
+    i <- yf_lower(hd, bk, b, x);
+    $ret i < yf_count(hd, bk, b) && yf_key(hd, bk, b, i) == x;
+}
+
+$fn:"yfast_insert"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk, int64 x) -> int64 {
+    $var: int64 w <- hd[0];
+    $var: int64 b <- 0;
+    $var: int64 i <- 0;
+    $var: int64 n <- 0;
+    $var: int64 nb <- 0;
+    $var: int64 half <- 0;
+    $var: int64 j <- 0;
+    $if (x < 0 || x >= xf_pow(hd, w)) { $ret ERR_TREE_UNIVERSE_OVERFLOW; }
+    $if (hd[83] == 0) {
+        $if (xf_avail(hd) < w + 1 || yf_buckets_free(hd, bk) < 1) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        b <- yf_new_bucket(hd, bk);
+        xf_put(hd, hh, nd, x, b);
+        yf_insert_at(hd, bk, b, 0, x);
+        hd[83] <- 1;
+        $ret TREE_OK;
+    }
+    b <- yf_bucket_of(hd, hh, nd, x);
+    i <- yf_lower(hd, bk, b, x);
+    n <- yf_count(hd, bk, b);
+    $if (i < n && yf_key(hd, bk, b, i) == x) { $ret 1; }
+    $if (xf_avail(hd) < w + 1) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $if (n >= hd[80] && yf_buckets_free(hd, bk) < 1) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $if (i == 0) {
+        xfast_delete(hd, hh, nd, yf_key(hd, bk, b, 0));
+        xf_put(hd, hh, nd, x, b);
+    }
+    yf_insert_at(hd, bk, b, i, x);
+    hd[83] += 1;
+    $if (yf_count(hd, bk, b) > hd[80]) {
+        n <- yf_count(hd, bk, b);
+        half <- n // 2;
+        nb <- yf_new_bucket(hd, bk);
+        j <- half;
+        $while (j < n) { yf_insert_at(hd, bk, nb, j - half, yf_key(hd, bk, b, j)); j += 1; }
+        bk[(b * hd[84]) as uint64] <- half;
+        xf_put(hd, hh, nd, yf_key(hd, bk, nb, 0), nb);
+    }
+    $ret TREE_OK;
+}
+
+# moves the first k keys of right to the end of left
+$fn:"yf_shift_left"(&[int64] hd, &[int64] bk, int64 left, int64 right, int64 k) {
+    $var: int64 j <- 0;
+    $while (j < k) { yf_insert_at(hd, bk, left, yf_count(hd, bk, left), yf_key(hd, bk, right, 0)); yf_remove_at(hd, bk, right, 0); j += 1; }
+    $ret;
+}
+
+# moves the last k keys of left to the front of right
+$fn:"yf_shift_right"(&[int64] hd, &[int64] bk, int64 left, int64 right, int64 k) {
+    $var: int64 j <- 0;
+    $while (j < k) {
+        yf_insert_at(hd, bk, right, 0, yf_key(hd, bk, left, yf_count(hd, bk, left) - 1));
+        yf_remove_at(hd, bk, left, yf_count(hd, bk, left) - 1);
+        j += 1;
+    }
+    $ret;
+}
+
+$fn:"yf_rebalance"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk, int64 left, int64 right) {
+    $var: int64 total <- yf_count(hd, bk, left) + yf_count(hd, bk, right);
+    $var: int64 oldrep <- yf_key(hd, bk, right, 0);
+    $var: int64 target <- 0;
+    $if (total <= hd[80]) {
+        yf_shift_left(hd, bk, left, right, yf_count(hd, bk, right));
+        xfast_delete(hd, hh, nd, oldrep);
+        yf_free_bucket(hd, bk, right);
+        $ret;
+    }
+    target <- total // 2;
+    $if (yf_count(hd, bk, left) < target) { yf_shift_left(hd, bk, left, right, target - yf_count(hd, bk, left)); }
+    $else { yf_shift_right(hd, bk, left, right, yf_count(hd, bk, left) - target); }
+    xfast_delete(hd, hh, nd, oldrep);
+    xf_put(hd, hh, nd, yf_key(hd, bk, right, 0), right);
+    $ret;
+}
+
+$fn:"yfast_delete"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk, int64 x) -> bool {
+    $var: int64 leaf <- xf_leaf_le(hd, hh, nd, x);
+    $var: int64 b <- 0;
+    $var: int64 i <- 0;
+    $var: int64 n <- 0;
+    $var: int64 rep <- 0;
+    $var: int64 nl <- 0;
+    $if (leaf < 0) { $ret false; }
+    b <- nd[(leaf * XF_STRIDE + 7) as uint64];
+    i <- yf_lower(hd, bk, b, x);
+    n <- yf_count(hd, bk, b);
+    $if (i >= n || yf_key(hd, bk, b, i) != x) { $ret false; }
+    rep <- yf_key(hd, bk, b, 0);
+    yf_remove_at(hd, bk, b, i);
+    hd[83] -= 1;
+    $if (i == 0) {
+        xfast_delete(hd, hh, nd, rep);
+        $if (n == 1) { yf_free_bucket(hd, bk, b); $ret true; }
+        xf_put(hd, hh, nd, yf_key(hd, bk, b, 0), b);
+        rep <- yf_key(hd, bk, b, 0);
+    }
+    $if (yf_count(hd, bk, b) * 4 < hd[80]) {
+        nl <- xf_leaf_ge(hd, hh, nd, rep + 1);
+        $if (nl >= 0) { yf_rebalance(hd, hh, nd, bk, b, nd[(nl * XF_STRIDE + 7) as uint64]); }
+        $else {
+            nl <- xf_leaf_le(hd, hh, nd, rep - 1);
+            $if (nl >= 0) { yf_rebalance(hd, hh, nd, bk, nd[(nl * XF_STRIDE + 7) as uint64], b); }
+        }
+    }
+    $ret true;
+}
+
+$fn:"yfast_successor"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk, int64 x) -> int64 {
+    $var: int64 leaf <- 0;
+    $var: int64 b <- 0;
+    $var: int64 i <- 0;
+    $var: int64 nx <- 0;
+    $if (hd[83] == 0) { $ret 0 - 1; }
+    $if (x >= xf_pow(hd, hd[0]) - 1) { $ret 0 - 1; }
+    leaf <- xf_leaf_le(hd, hh, nd, x);
+    $if (leaf < 0) { $ret xfast_min_elem(hd, hh, nd); }
+    b <- nd[(leaf * XF_STRIDE + 7) as uint64];
+    i <- yf_lower(hd, bk, b, x + 1);
+    $if (i < yf_count(hd, bk, b)) { $ret yf_key(hd, bk, b, i); }
+    nx <- nd[(leaf * XF_STRIDE + 5) as uint64];
+    $if (nx < 0) { $ret 0 - 1; }
+    $ret nd[(nx * XF_STRIDE + 1) as uint64];
+}
+
+$fn:"yfast_predecessor"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk, int64 x) -> int64 {
+    $var: int64 leaf <- 0;
+    $var: int64 b <- 0;
+    $var: int64 i <- 0;
+    $var: int64 pv <- 0;
+    $if (hd[83] == 0 || x <= 0) { $ret 0 - 1; }
+    leaf <- xf_leaf_le(hd, hh, nd, x);
+    $if (leaf < 0) { $ret 0 - 1; }
+    b <- nd[(leaf * XF_STRIDE + 7) as uint64];
+    i <- yf_lower(hd, bk, b, x);
+    $if (i > 0) { $ret yf_key(hd, bk, b, i - 1); }
+    pv <- nd[(leaf * XF_STRIDE + 4) as uint64];
+    $if (pv < 0) { $ret 0 - 1; }
+    b <- nd[(pv * XF_STRIDE + 7) as uint64];
+    $ret yf_key(hd, bk, b, yf_count(hd, bk, b) - 1);
+}
+
+$fn:"yfast_min_elem"(&[int64] hd, &[int64] hh, &[int64] nd) -> int64 { $ret xfast_min_elem(hd, hh, nd); }
+
+$fn:"yfast_max_elem"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk) -> int64 {
+    $var: int64 leaf <- 0;
+    $var: int64 b <- 0;
+    $if (hd[83] == 0) { $ret 0 - 1; }
+    leaf <- xf_find(hd, hh, nd, hd[0], xfast_max_elem(hd, hh, nd));
+    b <- nd[(leaf * XF_STRIDE + 7) as uint64];
+    $ret yf_key(hd, bk, b, yf_count(hd, bk, b) - 1);
+}
+
+$fn:"yfast_validate"(&[int64] hd, &[int64] hh, &[int64] nd, &[int64] bk) -> int64 {
+    $var: int64 leaf <- 0;
+    $var: int64 b <- 0;
+    $var: int64 i <- 0;
+    $var: int64 n <- 0;
+    $var: int64 total <- 0;
+    $var: int64 prev <- 0 - 1;
+    $var: int64 nx <- 0;
+    $if (hd[83] == 0) { $ret TREE_OK; }
+    leaf <- xf_find(hd, hh, nd, hd[0], xfast_min_elem(hd, hh, nd));
+    $while (leaf >= 0) {
+        b <- nd[(leaf * XF_STRIDE + 7) as uint64];
+        n <- yf_count(hd, bk, b);
+        $if (n < 1 || n > hd[80]) { $ret ERR_TREE_NOT_SORTED; }
+        $if (yf_key(hd, bk, b, 0) != nd[(leaf * XF_STRIDE + 1) as uint64]) { $ret ERR_TREE_NOT_SORTED; }
+        i <- 0;
+        $while (i < n) {
+            $if (yf_key(hd, bk, b, i) <= prev) { $ret ERR_TREE_NOT_SORTED; }
+            prev <- yf_key(hd, bk, b, i);
+            i += 1;
+        }
+        total += n;
+        leaf <- nd[(leaf * XF_STRIDE + 5) as uint64];
+    }
+    $if (total != hd[83]) { $ret ERR_TREE_NOT_SORTED; }
+    $ret TREE_OK;
+}

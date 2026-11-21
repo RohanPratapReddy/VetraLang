@@ -1,0 +1,44 @@
+$lang: 8;
+# btree.vtra : the doc's BTree[K, V] over the allocator B-tree of btree_core.vtra (uint64 keys and values, minimum degree t 2 .. 64, doc default 32).
+#   btree_default_degree() -> uint64                         32
+#   btree_with_degree(&BTreeCore c, &Allocator a, uint64 t) -> int64     0 or ERR_TREE_INVALID_PARAM (t outside 2 .. 64)
+#   btree_insert(&BTreeCore c, uint64 key, uint64 val) -> Result[Option[uint64], int64]    Ok(Some(old)) when the key was present (value replaced), Ok(None) when new, Err(code) when the allocator failed
+#   btree_get(&BTreeCore c, uint64 key) -> Option[uint64]
+#   btree_delete(&BTreeCore c, uint64 key) -> Option[uint64]           Some(old value) when the key was present
+#   btree_len(&BTreeCore c) -> uint64    btree_check(&BTreeCore c) -> int64     0 or the first invariant violation of bt_validate
+$import: $stdlib::mem;
+$import: ../errors;
+$import: ../generic;
+$import: ../btree_core;
+
+$fn:"btree_default_degree"() -> uint64 { $ret 32; }
+
+$fn:"btree_with_degree"(&BTreeCore c, &Allocator a, uint64 t) -> int64 {
+    $if (t < 2 || t > 64) { $ret ERR_TREE_INVALID_PARAM; }
+    $if (bt_init(c, a, t, false) != 0) { $ret ERR_TREE_INVALID_PARAM; }
+    $ret TREE_OK;
+}
+
+$fn:"btree_insert"(&BTreeCore c, uint64 key, uint64 val) -> Result[Option[uint64], int64] {
+    $var: uint64 old <- 0;
+    $var: int64 st <- bt_insert(c, key, val, &old);
+    $if (st == 0) { $ret Result[Option[uint64], int64]::Ok(Option[uint64]::None); }
+    $if (st == 1) { $ret Result[Option[uint64], int64]::Ok(Option[uint64]::Some(old)); }
+    $ret Result[Option[uint64], int64]::Err(st);
+}
+
+$fn:"btree_get"(&BTreeCore c, uint64 key) -> Option[uint64] {
+    $var: uint64 v <- 0;
+    $if (bt_get(c, key, &v)) { $ret Option[uint64]::Some(v); }
+    $ret Option[uint64]::None;
+}
+
+$fn:"btree_delete"(&BTreeCore c, uint64 key) -> Option[uint64] {
+    $var: uint64 v <- 0;
+    $if (bt_remove(c, key, &v)) { $ret Option[uint64]::Some(v); }
+    $ret Option[uint64]::None;
+}
+
+$fn:"btree_len"(&BTreeCore c) -> uint64 { $ret c.len; }
+
+$fn:"btree_check"(&BTreeCore c) -> int64 { $ret bt_validate(c); }

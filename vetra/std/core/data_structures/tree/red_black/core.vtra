@@ -1,0 +1,172 @@
+$lang: 8;
+# core.vtra : RedBlackTree (doc 33) over a caller node table, stride 6 = key, value, left, right, colour (1 red, 0 black), parent (-1 for the root); header st as in search_tree/node_table.vtra.
+#   Insertion and deletion follow the classical parent pointer algorithm (recolour and at most two rotations per insert, three per delete).
+#   rbtree_init(st)   rbtree_insert(nd, st, k, v) -> 0 (replaces the value of an existing key) or ERR_TREE_CAPACITY_EXCEEDED
+#   rbtree_find(nd, st, k) -> slot or -1   rbtree_erase(nd, st, k, kv) -> 0 and kv[0] = key, kv[1] = value, or ERR_TREE_KEY_NOT_FOUND (kv has 2 entries)
+#   rbtree_black_height(nd, st) -> black nodes on every root to leaf path   verify_red_black_invariant(nd, st) -> 0 or ERR_TREE_NOT_SORTED
+#   lookups and bounds: bst_* of search_tree/navigate.vtra with w = 6
+$import: ../errors;
+$import: ../search_tree;
+
+$fn:"rbtree_init"(&[int64] st) { ttab_init(st); $ret; }
+$fn:"rb_get"(&[int64] nd, int64 t, int64 f) -> int64 { $ret nd[(t * 6 + f) as uint64]; }
+$fn:"rb_put"(&[int64] nd, int64 t, int64 f, int64 v) { nd[(t * 6 + f) as uint64] <- v; $ret; }
+$fn:"rb_is_red"(&[int64] nd, int64 t) -> bool { $if (t < 0) { $ret false; } $ret nd[(t * 6 + 4) as uint64] == 1; }
+$fn:"rb_left_of"(&[int64] nd, int64 t) -> int64 { $ret nd[(t * 6 + 2) as uint64]; }
+$fn:"rb_right_of"(&[int64] nd, int64 t) -> int64 { $ret nd[(t * 6 + 3) as uint64]; }
+$fn:"rb_parent_of"(&[int64] nd, int64 t) -> int64 { $ret nd[(t * 6 + 5) as uint64]; }
+$fn:"rb_replace_child"(&[int64] nd, &[int64] st, int64 p, int64 old, int64 nw) {
+    $if (p < 0) { st[0] <- nw; $ret; }
+    $if (rb_left_of(nd, p) == old) { rb_put(nd, p, 2, nw); } $else { rb_put(nd, p, 3, nw); }
+    $ret;
+}
+$fn:"rb_rotate_left"(&[int64] nd, &[int64] st, int64 x) {
+    $var: int64 y <- rb_right_of(nd, x); $var: int64 b <- rb_left_of(nd, y); $var: int64 p <- rb_parent_of(nd, x);
+    rb_put(nd, x, 3, b); $if (b >= 0) { rb_put(nd, b, 5, x); }
+    rb_replace_child(nd, st, p, x, y); rb_put(nd, y, 5, p);
+    rb_put(nd, y, 2, x); rb_put(nd, x, 5, y);
+    $ret;
+}
+$fn:"rb_rotate_right"(&[int64] nd, &[int64] st, int64 x) {
+    $var: int64 y <- rb_left_of(nd, x); $var: int64 b <- rb_right_of(nd, y); $var: int64 p <- rb_parent_of(nd, x);
+    rb_put(nd, x, 2, b); $if (b >= 0) { rb_put(nd, b, 5, x); }
+    rb_replace_child(nd, st, p, x, y); rb_put(nd, y, 5, p);
+    rb_put(nd, y, 3, x); rb_put(nd, x, 5, y);
+    $ret;
+}
+$fn:"rb_insert_fix"(&[int64] nd, &[int64] st, int64 z0) {
+    $var: int64 z <- z0;
+    $while (rb_is_red(nd, rb_parent_of(nd, z))) {
+        $var: int64 p <- rb_parent_of(nd, z); $var: int64 g <- rb_parent_of(nd, p);
+        $if (p == rb_left_of(nd, g)) {
+            $var: int64 u <- rb_right_of(nd, g);
+            $if (rb_is_red(nd, u)) { rb_put(nd, p, 4, 0); rb_put(nd, u, 4, 0); rb_put(nd, g, 4, 1); z <- g; }
+            $else {
+                $if (z == rb_right_of(nd, p)) { z <- p; rb_rotate_left(nd, st, z); p <- rb_parent_of(nd, z); }
+                rb_put(nd, p, 4, 0); rb_put(nd, g, 4, 1); rb_rotate_right(nd, st, g);
+            }
+        } $else {
+            $var: int64 u <- rb_left_of(nd, g);
+            $if (rb_is_red(nd, u)) { rb_put(nd, p, 4, 0); rb_put(nd, u, 4, 0); rb_put(nd, g, 4, 1); z <- g; }
+            $else {
+                $if (z == rb_left_of(nd, p)) { z <- p; rb_rotate_right(nd, st, z); p <- rb_parent_of(nd, z); }
+                rb_put(nd, p, 4, 0); rb_put(nd, g, 4, 1); rb_rotate_left(nd, st, g);
+            }
+        }
+    }
+    rb_put(nd, st[0], 4, 0);
+    $ret;
+}
+$fn:"rbtree_insert"(&[int64] nd, &[int64] st, int64 k, int64 v) -> int64 {
+    $var: int64 t <- st[0]; $var: int64 p <- 0 - 1; $var: bool lft <- false;
+    $while (t >= 0) {
+        $var: int64 c <- rb_get(nd, t, 0);
+        $if (k == c) { rb_put(nd, t, 1, v); $ret TREE_OK; }
+        p <- t;
+        $if (k < c) { lft <- true; t <- rb_left_of(nd, t); } $else { lft <- false; t <- rb_right_of(nd, t); }
+    }
+    $var: int64 s <- ttab_alloc(nd, st, 6);
+    $if (s < 0) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    rb_put(nd, s, 0, k); rb_put(nd, s, 1, v); rb_put(nd, s, 2, 0 - 1); rb_put(nd, s, 3, 0 - 1); rb_put(nd, s, 4, 1); rb_put(nd, s, 5, p);
+    $if (p < 0) { st[0] <- s; } $else { $if (lft) { rb_put(nd, p, 2, s); } $else { rb_put(nd, p, 3, s); } }
+    rb_insert_fix(nd, st, s);
+    $ret TREE_OK;
+}
+$fn:"rbtree_find"(&[int64] nd, &[int64] st, int64 k) -> int64 {
+    $var: int64 t <- st[0];
+    $while (t >= 0) {
+        $var: int64 c <- rb_get(nd, t, 0);
+        $if (k == c) { $ret t; }
+        $if (k < c) { t <- rb_left_of(nd, t); } $else { t <- rb_right_of(nd, t); }
+    }
+    $ret 0 - 1;
+}
+$fn:"rb_transplant"(&[int64] nd, &[int64] st, int64 u, int64 v) {
+    $var: int64 p <- rb_parent_of(nd, u);
+    rb_replace_child(nd, st, p, u, v);
+    $if (v >= 0) { rb_put(nd, v, 5, p); }
+    $ret;
+}
+$fn:"rb_erase_fix"(&[int64] nd, &[int64] st, int64 x0, int64 xp0) {
+    $var: int64 x <- x0; $var: int64 xp <- xp0;
+    $while (x != st[0] && (!rb_is_red(nd, x))) {
+        $if (x == rb_left_of(nd, xp)) {
+            $var: int64 w <- rb_right_of(nd, xp);
+            $if (rb_is_red(nd, w)) { rb_put(nd, w, 4, 0); rb_put(nd, xp, 4, 1); rb_rotate_left(nd, st, xp); w <- rb_right_of(nd, xp); }
+            $if ((!rb_is_red(nd, rb_left_of(nd, w))) && (!rb_is_red(nd, rb_right_of(nd, w)))) { rb_put(nd, w, 4, 1); x <- xp; xp <- rb_parent_of(nd, x); }
+            $else {
+                $if (!rb_is_red(nd, rb_right_of(nd, w))) { rb_put(nd, rb_left_of(nd, w), 4, 0); rb_put(nd, w, 4, 1); rb_rotate_right(nd, st, w); w <- rb_right_of(nd, xp); }
+                rb_put(nd, w, 4, rb_get(nd, xp, 4)); rb_put(nd, xp, 4, 0); rb_put(nd, rb_right_of(nd, w), 4, 0); rb_rotate_left(nd, st, xp);
+                x <- st[0]; xp <- 0 - 1;
+            }
+        } $else {
+            $var: int64 w <- rb_left_of(nd, xp);
+            $if (rb_is_red(nd, w)) { rb_put(nd, w, 4, 0); rb_put(nd, xp, 4, 1); rb_rotate_right(nd, st, xp); w <- rb_left_of(nd, xp); }
+            $if ((!rb_is_red(nd, rb_left_of(nd, w))) && (!rb_is_red(nd, rb_right_of(nd, w)))) { rb_put(nd, w, 4, 1); x <- xp; xp <- rb_parent_of(nd, x); }
+            $else {
+                $if (!rb_is_red(nd, rb_left_of(nd, w))) { rb_put(nd, rb_right_of(nd, w), 4, 0); rb_put(nd, w, 4, 1); rb_rotate_left(nd, st, w); w <- rb_left_of(nd, xp); }
+                rb_put(nd, w, 4, rb_get(nd, xp, 4)); rb_put(nd, xp, 4, 0); rb_put(nd, rb_left_of(nd, w), 4, 0); rb_rotate_right(nd, st, xp);
+                x <- st[0]; xp <- 0 - 1;
+            }
+        }
+    }
+    $if (x >= 0) { rb_put(nd, x, 4, 0); }
+    $ret;
+}
+$fn:"rbtree_erase"(&[int64] nd, &[int64] st, int64 k, &[int64] kv) -> int64 {
+    $var: int64 z <- rbtree_find(nd, st, k);
+    $if (z < 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    kv[0] <- rb_get(nd, z, 0); kv[1] <- rb_get(nd, z, 1);
+    $var: int64 y <- 0; $var: int64 ycol <- 0; $var: int64 x <- 0 - 1; $var: int64 xp <- 0 - 1;
+    y <- z; ycol <- rb_get(nd, y, 4);
+    $if (rb_left_of(nd, z) < 0) { x <- rb_right_of(nd, z); xp <- rb_parent_of(nd, z); rb_transplant(nd, st, z, x); }
+    $else {
+        $if (rb_right_of(nd, z) < 0) { x <- rb_left_of(nd, z); xp <- rb_parent_of(nd, z); rb_transplant(nd, st, z, x); }
+        $else {
+            y <- rb_right_of(nd, z);
+            $while (rb_left_of(nd, y) >= 0) { y <- rb_left_of(nd, y); }
+            ycol <- rb_get(nd, y, 4); x <- rb_right_of(nd, y);
+            $if (rb_parent_of(nd, y) == z) { xp <- y; }
+            $else {
+                xp <- rb_parent_of(nd, y); rb_transplant(nd, st, y, x);
+                rb_put(nd, y, 3, rb_right_of(nd, z)); rb_put(nd, rb_right_of(nd, y), 5, y);
+            }
+            rb_transplant(nd, st, z, y);
+            rb_put(nd, y, 2, rb_left_of(nd, z)); rb_put(nd, rb_left_of(nd, y), 5, y); rb_put(nd, y, 4, rb_get(nd, z, 4));
+        }
+    }
+    ttab_release(nd, st, 6, z);
+    $if (ycol == 0) { rb_erase_fix(nd, st, x, xp); }
+    $ret TREE_OK;
+}
+# black height of a subtree, or -1 when order, colours or heights are wrong; the last two flags carry the open key bounds
+$fn:"rb_check_node"(&[int64] nd, int64 t, int64 p, int64 lo, int64 hi, bool hlo, bool hhi, &[int64] cnt) -> int64 {
+    $if (t < 0) { $ret 1; }
+    $var: int64 k <- rb_get(nd, t, 0);
+    $if ((hlo && k <= lo) || (hhi && k >= hi)) { $ret 0 - 1; }
+    $if (rb_parent_of(nd, t) != p) { $ret 0 - 1; }
+    $var: int64 col <- rb_get(nd, t, 4);
+    $if (col != 0 && col != 1) { $ret 0 - 1; }
+    $if (col == 1 && (rb_is_red(nd, rb_left_of(nd, t)) || rb_is_red(nd, rb_right_of(nd, t)))) { $ret 0 - 1; }
+    cnt[0] += 1;
+    $var: int64 a <- rb_check_node(nd, rb_left_of(nd, t), t, lo, k, hlo, true, cnt);
+    $var: int64 b <- rb_check_node(nd, rb_right_of(nd, t), t, k, hi, true, hhi, cnt);
+    $if (a < 0 || b < 0 || a != b) { $ret 0 - 1; }
+    $if (col == 0) { $ret a + 1; }
+    $ret a;
+}
+# the cnt scratch has one entry
+$fn:"rbtree_black_height"(&[int64] nd, &[int64] st, &[int64] cnt) -> int64 {
+    cnt[0] <- 0;
+    $var: int64 h <- rb_check_node(nd, st[0], 0 - 1, 0, 0, false, false, cnt);
+    $if (h < 0) { $ret ERR_TREE_NOT_SORTED; }
+    $ret h - 1;
+}
+# root black, no red node with a red child, equal black height on all paths, parent links, key order, live count; cnt scratch has one entry
+$fn:"verify_red_black_invariant"(&[int64] nd, &[int64] st, &[int64] cnt) -> int64 {
+    cnt[0] <- 0;
+    $if (rb_is_red(nd, st[0])) { $ret ERR_TREE_NOT_SORTED; }
+    $if (rb_check_node(nd, st[0], 0 - 1, 0, 0, false, false, cnt) < 0) { $ret ERR_TREE_NOT_SORTED; }
+    $if (cnt[0] != st[1]) { $ret ERR_TREE_NOT_SORTED; }
+    $ret TREE_OK;
+}

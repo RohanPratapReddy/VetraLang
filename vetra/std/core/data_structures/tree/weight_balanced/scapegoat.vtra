@@ -1,0 +1,123 @@
+$lang: 8;
+# scapegoat.vtra : ScapegoatTree (doc 33) over a caller node table, stride 5 = key, value, left, right, subtree size; header st has 9 entries: st[0 .. 3] as in search_tree/node_table.vtra, st[4] alpha in permille, st[5] the largest count since the last full rebuild, st[6 .. 8] scratch.
+#   An insert deeper than floor(log base 1/alpha of count) climbs to the first ancestor whose child holds more than alpha of its nodes (the scapegoat) and rebuilds that subtree perfectly balanced; an erase rebuilds the whole tree when count < alpha * largest count. Amortised O(log n).
+#   sgtree_with_alpha(st, alpha) -> 0 : float64 alpha in (0.5, 1.0) (rounded to permille, so alpha must stay within 0.501 .. 0.999) else ERR_TREE_INVALID_PARAM; initialises the table header
+#   sgtree_init(st) = sgtree_with_alpha(st, 0.70)
+#   sgtree_insert(nd, st, scr, k, v) -> 0 (replaces the value of an existing key), ERR_TREE_CAPACITY_EXCEEDED (also when scr has fewer entries than the table nodes + 1); scr is the rebuild scratch
+#   sgtree_erase(nd, st, scr, k, kv) -> 0 and kv[0] = key, kv[1] = value, or ERR_TREE_KEY_NOT_FOUND   verify_scapegoat_invariant(nd, st) -> 0 or ERR_TREE_NOT_SORTED (order, sizes, alpha height bound)
+#   lookups and bounds: bst_* of search_tree/navigate.vtra with w = 5; rank and select: order_statistic (same size field)
+$import: ../errors;
+$import: ../search_tree;
+
+$fn:"sg_get"(&[int64] nd, int64 t, int64 f) -> int64 { $ret nd[(t * 5 + f) as uint64]; }
+$fn:"sg_put"(&[int64] nd, int64 t, int64 f, int64 v) { nd[(t * 5 + f) as uint64] <- v; $ret; }
+$fn:"sg_size_of"(&[int64] nd, int64 t) -> int64 { $if (t < 0) { $ret 0; } $ret nd[(t * 5 + 4) as uint64]; }
+$fn:"sgtree_with_alpha"(&[int64] st, float64 alpha) -> int64 {
+    $if (!(alpha > 0.5 && alpha < 1.0)) { $ret ERR_TREE_INVALID_PARAM; }
+    $var: int64 a <- (alpha * 1000.0 + 0.5) as int64;
+    $if (a <= 500 || a >= 1000) { $ret ERR_TREE_INVALID_PARAM; }
+    ttab_init(st);
+    st[4] <- a; st[5] <- 0; st[6] <- 0; st[7] <- 0; st[8] <- 0;
+    $ret TREE_OK;
+}
+$fn:"sgtree_init"(&[int64] st) -> int64 { $ret sgtree_with_alpha(st, 0.70); }
+# floor of the logarithm of n to the base 1000 / a
+$fn:"sg_limit"(int64 n, int64 a) -> int64 {
+    $var: float64 q <- 1000.0 / (a as float64); $var: float64 cur <- q; $var: int64 h <- 0;
+    $while (cur <= (n as float64)) { h += 1; cur <- cur * q; }
+    $ret h;
+}
+$fn:"sg_flatten"(&[int64] nd, int64 t, &[int64] scr, &[int64] st) {
+    $if (t < 0) { $ret; }
+    sg_flatten(nd, sg_get(nd, t, 2), scr, st);
+    scr[st[8] as uint64] <- t; st[8] += 1;
+    sg_flatten(nd, sg_get(nd, t, 3), scr, st);
+    $ret;
+}
+$fn:"sg_build"(&[int64] nd, &[int64] scr, int64 lo, int64 hi) -> int64 {
+    $if (lo >= hi) { $ret 0 - 1; }
+    $var: int64 mid <- lo + (hi - lo) // 2; $var: int64 s <- scr[mid as uint64];
+    sg_put(nd, s, 2, sg_build(nd, scr, lo, mid)); sg_put(nd, s, 3, sg_build(nd, scr, mid + 1, hi)); sg_put(nd, s, 4, hi - lo);
+    $ret s;
+}
+$fn:"sg_rebuild"(&[int64] nd, &[int64] st, &[int64] scr, int64 t) -> int64 {
+    st[8] <- 0;
+    sg_flatten(nd, t, scr, st);
+    $ret sg_build(nd, scr, 0, st[8]);
+}
+$fn:"sg_ins"(&[int64] nd, &[int64] st, &[int64] scr, int64 t, int64 k, int64 v, int64 depth) -> int64 {
+    $if (t < 0) {
+        $var: int64 s <- ttab_alloc(nd, st, 5);
+        $if (s < 0) { $ret 0 - 2; }
+        sg_put(nd, s, 0, k); sg_put(nd, s, 1, v); sg_put(nd, s, 2, 0 - 1); sg_put(nd, s, 3, 0 - 1); sg_put(nd, s, 4, 1);
+        $if (depth > st[7]) { st[6] <- 1; }
+        $ret s;
+    }
+    $var: int64 sub <- 0; $var: int64 root <- t;
+    $if (k < sg_get(nd, t, 0)) { sub <- sg_ins(nd, st, scr, sg_get(nd, t, 2), k, v, depth + 1); $if (sub == 0 - 2) { $ret sub; } sg_put(nd, t, 2, sub); }
+    $else { sub <- sg_ins(nd, st, scr, sg_get(nd, t, 3), k, v, depth + 1); $if (sub == 0 - 2) { $ret sub; } sg_put(nd, t, 3, sub); }
+    sg_put(nd, t, 4, sg_get(nd, t, 4) + 1);
+    $if (st[6] == 1 && sg_size_of(nd, sub) * 1000 > st[4] * sg_size_of(nd, t)) { root <- sg_rebuild(nd, st, scr, t); st[6] <- 2; }
+    $ret root;
+}
+$fn:"sgtree_insert"(&[int64] nd, &[int64] st, &[int64] scr, int64 k, int64 v) -> int64 {
+    $var: int64 s <- bst_find(nd, st, 5, k);
+    $if (s >= 0) { sg_put(nd, s, 1, v); $ret TREE_OK; }
+    $if ((scr.len as int64) < st[1] + 1) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    st[6] <- 0; st[7] <- sg_limit(st[1] + 1, st[4]);
+    $var: int64 r <- sg_ins(nd, st, scr, st[0], k, v, 0);
+    $if (r == 0 - 2) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    st[0] <- r;
+    $if (st[1] > st[5]) { st[5] <- st[1]; }
+    $ret TREE_OK;
+}
+$fn:"sg_cut_min"(&[int64] nd, &[int64] st, int64 t, &[int64] kv) -> int64 {
+    $var: int64 l <- sg_get(nd, t, 2);
+    $if (l < 0) {
+        kv[0] <- sg_get(nd, t, 0); kv[1] <- sg_get(nd, t, 1);
+        $var: int64 r <- sg_get(nd, t, 3);
+        ttab_release(nd, st, 5, t);
+        $ret r;
+    }
+    sg_put(nd, t, 2, sg_cut_min(nd, st, l, kv)); sg_put(nd, t, 4, sg_get(nd, t, 4) - 1);
+    $ret t;
+}
+$fn:"sg_del"(&[int64] nd, &[int64] st, int64 t, int64 k, &[int64] kv) -> int64 {
+    $var: int64 c <- sg_get(nd, t, 0);
+    $if (k < c) { sg_put(nd, t, 2, sg_del(nd, st, sg_get(nd, t, 2), k, kv)); }
+    $else {
+        $if (k > c) { sg_put(nd, t, 3, sg_del(nd, st, sg_get(nd, t, 3), k, kv)); }
+        $else {
+            $var: int64 l <- sg_get(nd, t, 2); $var: int64 r <- sg_get(nd, t, 3);
+            $if (l < 0) { ttab_release(nd, st, 5, t); $ret r; }
+            $if (r < 0) { ttab_release(nd, st, 5, t); $ret l; }
+            sg_put(nd, t, 3, sg_cut_min(nd, st, r, kv[2:4]));
+            sg_put(nd, t, 0, kv[2]); sg_put(nd, t, 1, kv[3]);
+        }
+    }
+    sg_put(nd, t, 4, sg_get(nd, t, 4) - 1);
+    $ret t;
+}
+$fn:"sgtree_erase"(&[int64] nd, &[int64] st, &[int64] scr, int64 k, &[int64] kv) -> int64 {
+    $var: int64 s <- bst_find(nd, st, 5, k);
+    $if (s < 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    $if ((scr.len as int64) < st[1]) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    kv[0] <- sg_get(nd, s, 0); kv[1] <- sg_get(nd, s, 1);
+    st[0] <- sg_del(nd, st, st[0], k, kv);
+    $if (st[1] * 1000 < st[4] * st[5]) { st[0] <- sg_rebuild(nd, st, scr, st[0]); st[5] <- st[1]; }
+    $ret TREE_OK;
+}
+$fn:"sg_check_rec"(&[int64] nd, int64 t) -> int64 {
+    $if (t < 0) { $ret 0; }
+    $var: int64 x <- sg_check_rec(nd, sg_get(nd, t, 2)); $var: int64 y <- sg_check_rec(nd, sg_get(nd, t, 3));
+    $if (x < 0 || y < 0 || sg_get(nd, t, 4) != x + y + 1) { $ret 0 - 1; }
+    $ret x + y + 1;
+}
+$fn:"verify_scapegoat_invariant"(&[int64] nd, &[int64] st) -> int64 {
+    $var: int64 m <- st[5];
+    $if (st[1] > m) { m <- st[1]; }
+    $if (bst_check_order(nd, st, 5) != TREE_OK) { $ret ERR_TREE_NOT_SORTED; }
+    $if (sg_check_rec(nd, st[0]) != st[1]) { $ret ERR_TREE_NOT_SORTED; }
+    $if (bst_height(nd, st, 5) - 1 > sg_limit(m, st[4]) + 1) { $ret ERR_TREE_NOT_SORTED; }
+    $ret TREE_OK;
+}

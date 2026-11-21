@@ -1,0 +1,57 @@
+$lang: 8;
+# cartesian.vtra : cartesian tree (min-heap on values, in-order equals the array order; ties keep the leftmost equal value as the ancestor) built by the linear stack algorithm.
+#   cart_build(vals, n, lc, rc, par, st) -> int64    lc, rc, par: n entries each (-1 none); st: n + 1 entries (st[0] receives the root, the rest is the build stack); 0, ERR_TREE_INVALID_PARAM or ERR_TREE_CAPACITY_EXCEEDED
+#   cart_root_index(st, n) -> Option[int64]          Some(root) or None for an empty tree
+#   cart_verify(vals, n, lc, rc, par, pos, root) -> int64    pos: 1 scratch entry; 0 or ERR_TREE_NOT_SORTED (heap order, in-order sequence equals 0 .. n-1, parent links)
+$import: ../errors;
+$import: ../generic;
+$import: ../cell_access;
+
+$fn:"cart_build"(&[int64] vals, int64 n, &[int64] lc, &[int64] rc, &[int64] par, &[int64] st) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 sp <- 0;
+    $var: int64 last <- 0 - 1;
+    $if (n < 1) { st[0] <- 0 - 1; $ret ERR_TREE_INVALID_PARAM; }
+    $if ((st.len as int64) < n + 1 || (lc.len as int64) < n || (rc.len as int64) < n || (par.len as int64) < n || (vals.len as int64) < n) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    i <- 0;
+    $while (i < n) { cell_set(lc, i, 0 - 1); cell_set(rc, i, 0 - 1); cell_set(par, i, 0 - 1); i += 1; }
+    i <- 0;
+    $while (i < n) {
+        last <- 0 - 1;
+        $while (sp > 0 && cell_get(vals, cell_get(st, sp)) > cell_get(vals, i)) { last <- cell_get(st, sp); sp -= 1; }
+        $if (last >= 0) { cell_set(lc, i, last); cell_set(par, last, i); }
+        $if (sp > 0) { cell_set(rc, cell_get(st, sp), i); cell_set(par, i, cell_get(st, sp)); }
+        sp += 1; cell_set(st, sp, i);
+        i += 1;
+    }
+    cell_set(st, 0, cell_get(st, 1));
+    $ret TREE_OK;
+}
+
+$fn:"cart_root_index"(&[int64] st, int64 n) -> Option[int64] {
+    $if (n < 1 || cell_get(st, 0) < 0) { $ret Option[int64]::None; }
+    $ret Option[int64]::Some(cell_get(st, 0));
+}
+
+$fn:"cart_walk"(&[int64] vals, &[int64] lc, &[int64] rc, &[int64] par, int64 x, int64 from, &[int64] pos) -> int64 {
+    $var: int64 l <- cell_get(lc, x);
+    $var: int64 r <- cell_get(rc, x);
+    $if (l >= 0) {
+        $if (cell_get(par, l) != x || cell_get(vals, l) < cell_get(vals, x)) { $ret 1; }
+        $if (cart_walk(vals, lc, rc, par, l, x, pos) != 0) { $ret 1; }
+    }
+    $if (cell_get(pos, 0) != x) { $ret 1; }
+    cell_set(pos, 0, x + 1);
+    $if (r >= 0) {
+        $if (cell_get(par, r) != x || cell_get(vals, r) < cell_get(vals, x)) { $ret 1; }
+        $if (cart_walk(vals, lc, rc, par, r, x, pos) != 0) { $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn:"cart_verify"(&[int64] vals, int64 n, &[int64] lc, &[int64] rc, &[int64] par, &[int64] pos, int64 root) -> int64 {
+    $if (root < 0 || root >= n || cell_get(par, root) >= 0) { $ret ERR_TREE_NOT_SORTED; }
+    cell_set(pos, 0, 0);
+    $if (cart_walk(vals, lc, rc, par, root, 0 - 1, pos) != 0 || cell_get(pos, 0) != n) { $ret ERR_TREE_NOT_SORTED; }
+    $ret TREE_OK;
+}

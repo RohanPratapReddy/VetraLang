@@ -1,0 +1,101 @@
+$lang: 8;
+# kth.vtra : online k-th smallest of a subarray with a persistent count tree over value ranks (version i holds the first i elements).
+#   kth_build(nd, st, roots, uq, arr, n) -> int64     0, ERR_TREE_INVALID_PARAM (n < 1) or ERR_TREE_CAPACITY_EXCEEDED.
+#       uq: scratch for n int64 (receives the sorted distinct values), roots: n + 1 slots, nd: 3 * (n * (ceil(log2 n) + 2) + 2) entries, st: 4 entries (next node, element count n, distinct count m, unused).
+#   kth_smallest(nd, st, roots, uq, l, r, k, out) -> int64    0 and *out = k-th smallest (k = 1 is the minimum) of arr[l .. r], ERR_TREE_INDEX_OUT_OF_RANGE for bad l, r or k
+$import: ../errors;
+$import: ../cell_access;
+$import: ./persistent;
+
+$fn:"kth_sift"(&[int64] a, int64 n, int64 i0) {
+    $var: int64 i <- i0;
+    $var: int64 c <- 0;
+    $var: int64 t <- 0;
+    $while (2 * i + 1 < n) {
+        c <- 2 * i + 1;
+        $if (c + 1 < n && cell_get(a, c + 1) > cell_get(a, c)) { c += 1; }
+        $if (cell_get(a, c) <= cell_get(a, i)) { $break; }
+        t <- cell_get(a, c); cell_set(a, c, cell_get(a, i)); cell_set(a, i, t);
+        i <- c;
+    }
+    $ret;
+}
+
+$fn:"kth_sort"(&[int64] a, int64 n) {
+    $var: int64 i <- n // 2 - 1;
+    $var: int64 t <- 0;
+    $while (i >= 0) { kth_sift(a, n, i); i -= 1; }
+    i <- n - 1;
+    $while (i > 0) { t <- cell_get(a, 0); cell_set(a, 0, cell_get(a, i)); cell_set(a, i, t); kth_sift(a, i, 0); i -= 1; }
+    $ret;
+}
+
+$fn:"kth_rank"(&[int64] uq, int64 m, int64 v) -> int64 {
+    $var: int64 lo <- 0;
+    $var: int64 hi <- m - 1;
+    $var: int64 mid <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        $if (cell_get(uq, mid) < v) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+# adds one to the count of rank in a copy of tree x over [l, r]
+$fn:"kth_rec_add"(&[int64] nd, &[int64] st, int64 x, int64 l, int64 r, int64 rank) -> int64 {
+    $var: int64 m <- (l + r) // 2;
+    $var: int64 a <- cell_get(nd, x * 3 + 1);
+    $var: int64 b <- cell_get(nd, x * 3 + 2);
+    $if (l == r) { $ret pseg_node(nd, st, cell_get(nd, x * 3) + 1, 0, 0); }
+    $if (rank <= m) { a <- kth_rec_add(nd, st, a, l, m, rank); } $else { b <- kth_rec_add(nd, st, b, m + 1, r, rank); }
+    $ret pseg_node(nd, st, cell_get(nd, a * 3) + cell_get(nd, b * 3), a, b);
+}
+
+$fn:"kth_build"(&[int64] nd, &[int64] st, &[int64] roots, &[int64] uq, &[int64] arr, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 m <- 0;
+    $var: int64 per <- 0;
+    $var: int64 len <- 0;
+    $if (n < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    len <- n; per <- 2;
+    $while (len > 1) { len <- (len + 1) // 2; per += 1; }
+    $if ((nd.len as int64) < (n * per + 2) * 3 || (roots.len as int64) < n + 1 || (uq.len as int64) < n || (arr.len as int64) < n || st.len < 4) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    i <- 0;
+    $while (i < n) { cell_set(uq, i, cell_get(arr, i)); i += 1; }
+    kth_sort(uq, n);
+    i <- 0;
+    $while (i < n) {
+        $if (m == 0 || cell_get(uq, i) != cell_get(uq, m - 1)) { cell_set(uq, m, cell_get(uq, i)); m += 1; }
+        i += 1;
+    }
+    cell_set(nd, 0, 0); cell_set(nd, 1, 0); cell_set(nd, 2, 0);
+    st[0] <- 1; st[1] <- n; st[2] <- m; st[3] <- 0;
+    cell_set(roots, 0, 0);
+    i <- 0;
+    $while (i < n) {
+        cell_set(roots, i + 1, kth_rec_add(nd, st, cell_get(roots, i), 0, m - 1, kth_rank(uq, m, cell_get(arr, i))));
+        i += 1;
+    }
+    $ret TREE_OK;
+}
+
+$fn:"kth_smallest"(&[int64] nd, &[int64] st, &[int64] roots, &[int64] uq, int64 l, int64 r, int64 k, &int64 out) -> int64 {
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 lo <- 0;
+    $var: int64 hi <- 0;
+    $var: int64 m <- 0;
+    $var: int64 cl <- 0;
+    $var: int64 kk <- k;
+    $if (l < 0 || r >= st[1] || l > r || k < 1 || k > r - l + 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    a <- cell_get(roots, r + 1); b <- cell_get(roots, l);
+    lo <- 0; hi <- st[2] - 1;
+    $while (lo < hi) {
+        m <- (lo + hi) // 2;
+        cl <- cell_get(nd, cell_get(nd, a * 3 + 1) * 3) - cell_get(nd, cell_get(nd, b * 3 + 1) * 3);
+        $if (kk <= cl) { a <- cell_get(nd, a * 3 + 1); b <- cell_get(nd, b * 3 + 1); hi <- m; }
+        $else { kk -= cl; a <- cell_get(nd, a * 3 + 2); b <- cell_get(nd, b * 3 + 2); lo <- m + 1; }
+    }
+    *out <- cell_get(uq, lo);
+    $ret TREE_OK;
+}

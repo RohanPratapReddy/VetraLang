@@ -1,0 +1,134 @@
+$lang: 8;
+# tst.vtra : TernarySearchTree over any byte keys with int64 values in caller tables, with the near neighbour search (Hamming distance).
+#   nd  node table, stride 6: byte, lo child, eq child, hi child, value, ends a key (1). -1 is no child. Node 0 is the first node; the empty key lives in the header.
+#   hd  header of at least 8 words: 0 nodes used (starts at 0), 1 node capacity, 2 key count, 3 root node (-1 empty), 4 empty key present, 5 its value
+#   tst_init(nd, hd) -> int64                          0 or ERR_TREE_CAPACITY_EXCEEDED
+#   tst_insert(nd, hd, key, val, old) -> int64         0 new key, 1 replaced (old[0] receives the previous value), ERR_TREE_CAPACITY_EXCEEDED (key length nodes are required free, checked before any change)
+#   tst_get(nd, hd, key, out) -> int64                 0 and out[0], or ERR_TREE_KEY_NOT_FOUND
+#   tst_near_search(nd, hd, query, max_hamming, kb, ob, oo, ov, st) -> int64   the keys of the same length as query that differ from it in at most max_hamming bytes, in byte order.
+#       kb is a scratch of at least query.len bytes; ob receives the keys concatenated, oo[i] .. oo[i + 1] the bytes of match i (oo holds count + 1 entries), ov[i] its value; st[0] is the match count (st has 4 words).
+#       0, ERR_TREE_INVALID_PARAM (max_hamming negative or kb short), ERR_TREE_CAPACITY_EXCEEDED (an output table is full: the matches written are complete)
+#   tst_len(hd) -> int64
+$import: ../errors;
+
+$const: int64 TS_STRIDE <- 6;
+
+$fn:"tst_init"(&[int64] nd, &[int64] hd) -> int64 {
+    $if ((nd.len as int64) < TS_STRIDE || (hd.len as int64) < 8) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    hd[0] <- 0; hd[1] <- (nd.len as int64) // TS_STRIDE; hd[2] <- 0; hd[3] <- 0 - 1; hd[4] <- 0; hd[5] <- 0;
+    $ret TREE_OK;
+}
+
+$fn:"ts_new"(&[int64] nd, &[int64] hd, int64 b) -> int64 {
+    $var: int64 id <- hd[0];
+    hd[0] <- id + 1;
+    nd[(id * TS_STRIDE) as uint64] <- b; nd[(id * TS_STRIDE + 1) as uint64] <- 0 - 1; nd[(id * TS_STRIDE + 2) as uint64] <- 0 - 1; nd[(id * TS_STRIDE + 3) as uint64] <- 0 - 1;
+    nd[(id * TS_STRIDE + 4) as uint64] <- 0; nd[(id * TS_STRIDE + 5) as uint64] <- 0;
+    $ret id;
+}
+
+$fn:"tst_insert"(&[int64] nd, &[int64] hd, &[uint8] key, int64 val, &[int64] old) -> int64 {
+    $var: int64 node <- 0;
+    $var: int64 parent <- 0 - 1;
+    $var: int64 slot <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 b <- 0;
+    $var: int64 nn <- 0;
+    $if (key.len == 0) {
+        $if (hd[4] == 1) { old[0] <- hd[5]; hd[5] <- val; $ret 1; }
+        hd[4] <- 1; hd[5] <- val; hd[2] += 1; $ret TREE_OK;
+    }
+    $if (hd[0] + (key.len as int64) > hd[1]) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    node <- hd[3];
+    $while (true) {
+        b <- key[i] as int64;
+        $if (node < 0) {
+            nn <- ts_new(nd, hd, b);
+            $if (parent < 0) { hd[3] <- nn; } $else { nd[(parent * TS_STRIDE + slot) as uint64] <- nn; }
+            node <- nn;
+        }
+        $if (b < nd[(node * TS_STRIDE) as uint64]) { parent <- node; slot <- 1; node <- nd[(node * TS_STRIDE + 1) as uint64]; }
+        $else {
+            $if (b > nd[(node * TS_STRIDE) as uint64]) { parent <- node; slot <- 3; node <- nd[(node * TS_STRIDE + 3) as uint64]; }
+            $else {
+                $if (i + 1 == key.len) {
+                    $if (nd[(node * TS_STRIDE + 5) as uint64] == 1) { old[0] <- nd[(node * TS_STRIDE + 4) as uint64]; nd[(node * TS_STRIDE + 4) as uint64] <- val; $ret 1; }
+                    nd[(node * TS_STRIDE + 4) as uint64] <- val; nd[(node * TS_STRIDE + 5) as uint64] <- 1; hd[2] += 1;
+                    $ret TREE_OK;
+                }
+                i += 1; parent <- node; slot <- 2; node <- nd[(node * TS_STRIDE + 2) as uint64];
+            }
+        }
+    }
+    $ret TREE_OK;
+}
+
+$fn:"tst_get"(&[int64] nd, &[int64] hd, &[uint8] key, &[int64] out) -> int64 {
+    $var: int64 node <- hd[3];
+    $var: uint64 i <- 0;
+    $var: int64 b <- 0;
+    $if (key.len == 0) {
+        $if (hd[4] == 1) { out[0] <- hd[5]; $ret TREE_OK; }
+        $ret ERR_TREE_KEY_NOT_FOUND;
+    }
+    $while (node >= 0) {
+        b <- key[i] as int64;
+        $if (b < nd[(node * TS_STRIDE) as uint64]) { node <- nd[(node * TS_STRIDE + 1) as uint64]; }
+        $else {
+            $if (b > nd[(node * TS_STRIDE) as uint64]) { node <- nd[(node * TS_STRIDE + 3) as uint64]; }
+            $else {
+                $if (i + 1 == key.len) {
+                    $if (nd[(node * TS_STRIDE + 5) as uint64] == 1) { out[0] <- nd[(node * TS_STRIDE + 4) as uint64]; $ret TREE_OK; }
+                    $ret ERR_TREE_KEY_NOT_FOUND;
+                }
+                i += 1; node <- nd[(node * TS_STRIDE + 2) as uint64];
+            }
+        }
+    }
+    $ret ERR_TREE_KEY_NOT_FOUND;
+}
+
+$fn:"tst_len"(&[int64] hd) -> int64 { $ret hd[2] + 0; }
+
+# st: 0 match count, 1 bytes written, 2 status; the walk is recursive over lo, eq, hi so matches come out in byte order
+$fn:"ts_near"(&[int64] nd, &[uint8] query, int64 maxh, &[uint8] kb, &[uint8] ob, &[int64] oo, &[int64] ov, &[int64] st, int64 node, int64 pos, int64 dist) {
+    $var: int64 b <- 0;
+    $var: int64 q <- 0;
+    $var: int64 nd2 <- 0;
+    $var: int64 j <- 0;
+    $var: int64 n <- 0;
+    $if (node < 0 || st[2] != 0) { $ret; }
+    b <- nd[(node * TS_STRIDE) as uint64]; q <- query[pos as uint64] as int64;
+    $if (dist < maxh || q < b) { ts_near(nd, query, maxh, kb, ob, oo, ov, st, nd[(node * TS_STRIDE + 1) as uint64], pos, dist); }
+    $if (st[2] != 0) { $ret; }
+    nd2 <- dist;
+    $if (b != q) { nd2 <- dist + 1; }
+    $if (nd2 <= maxh) {
+        kb[pos as uint64] <- b as uint8;
+        $if (pos + 1 == (query.len as int64)) {
+            $if (nd[(node * TS_STRIDE + 5) as uint64] == 1) {
+                n <- st[0];
+                $if (n + 2 > (oo.len as int64) || n + 1 > (ov.len as int64) || st[1] + (query.len as int64) > (ob.len as int64)) { st[2] <- ERR_TREE_CAPACITY_EXCEEDED; $ret; }
+                j <- 0; $while (j < (query.len as int64)) { ob[(st[1] + j) as uint64] <- kb[j as uint64]; j += 1; }
+                st[1] += query.len as int64; oo[(n + 1) as uint64] <- st[1]; ov[n as uint64] <- nd[(node * TS_STRIDE + 4) as uint64]; st[0] <- n + 1;
+            }
+        } $else { ts_near(nd, query, maxh, kb, ob, oo, ov, st, nd[(node * TS_STRIDE + 2) as uint64], pos + 1, nd2); }
+    }
+    $if (st[2] != 0) { $ret; }
+    $if (dist < maxh || q > b) { ts_near(nd, query, maxh, kb, ob, oo, ov, st, nd[(node * TS_STRIDE + 3) as uint64], pos, dist); }
+    $ret;
+}
+
+$fn:"tst_near_search"(&[int64] nd, &[int64] hd, &[uint8] query, int64 maxh, &[uint8] kb, &[uint8] ob, &[int64] oo, &[int64] ov, &[int64] st) -> int64 {
+    $if (maxh < 0 || (kb.len < query.len) || st.len < 4 || oo.len < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    st[0] <- 0; st[1] <- 0; st[2] <- 0; oo[0] <- 0;
+    $if (query.len == 0) {
+        $if (hd[4] == 1) {
+            $if (ov.len < 1 || oo.len < 2) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+            oo[1] <- 0; ov[0] <- hd[5]; st[0] <- 1;
+        }
+        $ret TREE_OK;
+    }
+    ts_near(nd, query, maxh, kb, ob, oo, ov, st, hd[3], 0, 0);
+    $ret st[2];
+}

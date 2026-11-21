@@ -1,0 +1,130 @@
+$lang: 8;
+# core.vtra : SplayTree (doc 33) by top down splaying over a caller node table, stride 5 = key, value, left, right, unused; header st as in search_tree/node_table.vtra.
+#   splaytree_init(st)
+#   splay_top(nd, t, k) -> new root of the subtree t after splaying the node nearest to k to the top (-1 for an empty subtree)
+#   splaytree_find_and_splay(nd, st, k) -> slot (the new root) or -1 (the last node touched is still splayed to the root)
+#   splaytree_insert(nd, st, k, v) -> 0 (replaces the value of an existing key) or ERR_TREE_CAPACITY_EXCEEDED   the new key becomes the root
+#   splaytree_erase(nd, st, k, kv) -> 0 and kv[0] = key, kv[1] = value, or ERR_TREE_KEY_NOT_FOUND (kv has 2 entries)
+#   splaytree_split(nd, st, k, out) -> 0 : out[0] = root of the keys < k, out[1] = root of the keys >= k; the tree st is left empty (st[0] = -1, st[1] still counts the table nodes)
+#   splaytree_join(nd, st, a, b) -> 0 : a and b are roots with every key of a below every key of b else ERR_TREE_NOT_SORTED; st[0] becomes the joined root
+#   splay_subtree_check(nd, root) -> node count of a subtree in key order, or ERR_TREE_NOT_SORTED
+$import: ../errors;
+$import: ../search_tree;
+
+$fn:"splaytree_init"(&[int64] st) { ttab_init(st); $ret; }
+$fn:"splay_get"(&[int64] nd, int64 t, int64 f) -> int64 { $ret nd[(t * 5 + f) as uint64]; }
+$fn:"splay_put"(&[int64] nd, int64 t, int64 f, int64 v) { nd[(t * 5 + f) as uint64] <- v; $ret; }
+$fn:"splay_top"(&[int64] nd, int64 t0, int64 k) -> int64 {
+    $var: int64 t <- t0; $var: int64 lroot <- 0 - 1; $var: int64 ltail <- 0 - 1; $var: int64 rroot <- 0 - 1; $var: int64 rtail <- 0 - 1;
+    $if (t < 0) { $ret t; }
+    $var: bool go <- true;
+    $while (go) {
+        $var: int64 c <- splay_get(nd, t, 0);
+        $if (k < c) {
+            $var: int64 l <- splay_get(nd, t, 2);
+            $if (l < 0) { go <- false; }
+            $else {
+                $if (k < splay_get(nd, l, 0)) {
+                    splay_put(nd, t, 2, splay_get(nd, l, 3)); splay_put(nd, l, 3, t); t <- l;
+                    $if (splay_get(nd, t, 2) < 0) { go <- false; }
+                }
+                $if (go) {
+                    $var: int64 nxt <- splay_get(nd, t, 2);
+                    $if (rtail < 0) { rroot <- t; } $else { splay_put(nd, rtail, 2, t); }
+                    rtail <- t; t <- nxt;
+                }
+            }
+        } $else {
+            $if (k > c) {
+                $var: int64 r <- splay_get(nd, t, 3);
+                $if (r < 0) { go <- false; }
+                $else {
+                    $if (k > splay_get(nd, r, 0)) {
+                        splay_put(nd, t, 3, splay_get(nd, r, 2)); splay_put(nd, r, 2, t); t <- r;
+                        $if (splay_get(nd, t, 3) < 0) { go <- false; }
+                    }
+                    $if (go) {
+                        $var: int64 nxt <- splay_get(nd, t, 3);
+                        $if (ltail < 0) { lroot <- t; } $else { splay_put(nd, ltail, 3, t); }
+                        ltail <- t; t <- nxt;
+                    }
+                }
+            } $else { go <- false; }
+        }
+    }
+    $var: int64 lf <- splay_get(nd, t, 2); $var: int64 rf <- splay_get(nd, t, 3);
+    $if (ltail >= 0) { splay_put(nd, ltail, 3, lf); lf <- lroot; }
+    $if (rtail >= 0) { splay_put(nd, rtail, 2, rf); rf <- rroot; }
+    splay_put(nd, t, 2, lf); splay_put(nd, t, 3, rf);
+    $ret t;
+}
+$fn:"splaytree_find_and_splay"(&[int64] nd, &[int64] st, int64 k) -> int64 {
+    $if (st[0] < 0) { $ret 0 - 1; }
+    st[0] <- splay_top(nd, st[0], k);
+    $if (splay_get(nd, st[0], 0) == k) { $ret st[0]; }
+    $ret 0 - 1;
+}
+$fn:"splaytree_insert"(&[int64] nd, &[int64] st, int64 k, int64 v) -> int64 {
+    $var: int64 t <- st[0];
+    $if (t >= 0) {
+        t <- splay_top(nd, t, k); st[0] <- t;
+        $if (splay_get(nd, t, 0) == k) { splay_put(nd, t, 1, v); $ret TREE_OK; }
+    }
+    $var: int64 s <- ttab_alloc(nd, st, 5);
+    $if (s < 0) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    splay_put(nd, s, 0, k); splay_put(nd, s, 1, v); splay_put(nd, s, 4, 0);
+    $if (t < 0) { splay_put(nd, s, 2, 0 - 1); splay_put(nd, s, 3, 0 - 1); }
+    $else {
+        $if (k < splay_get(nd, t, 0)) { splay_put(nd, s, 2, splay_get(nd, t, 2)); splay_put(nd, s, 3, t); splay_put(nd, t, 2, 0 - 1); }
+        $else { splay_put(nd, s, 3, splay_get(nd, t, 3)); splay_put(nd, s, 2, t); splay_put(nd, t, 3, 0 - 1); }
+    }
+    st[0] <- s;
+    $ret TREE_OK;
+}
+$fn:"splay_tree_max_node"(&[int64] nd, int64 t) -> int64 {
+    $var: int64 x <- t;
+    $while (splay_get(nd, x, 3) >= 0) { x <- splay_get(nd, x, 3); }
+    $ret x;
+}
+$fn:"splay_tree_min_node"(&[int64] nd, int64 t) -> int64 {
+    $var: int64 x <- t;
+    $while (splay_get(nd, x, 2) >= 0) { x <- splay_get(nd, x, 2); }
+    $ret x;
+}
+$fn:"splaytree_erase"(&[int64] nd, &[int64] st, int64 k, &[int64] kv) -> int64 {
+    $if (splaytree_find_and_splay(nd, st, k) < 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    $var: int64 t <- st[0]; $var: int64 l <- splay_get(nd, t, 2); $var: int64 r <- splay_get(nd, t, 3);
+    kv[0] <- splay_get(nd, t, 0); kv[1] <- splay_get(nd, t, 1);
+    $if (l < 0) { st[0] <- r; }
+    $else {
+        l <- splay_top(nd, l, k);
+        splay_put(nd, l, 3, r); st[0] <- l;
+    }
+    ttab_release(nd, st, 5, t);
+    $ret TREE_OK;
+}
+$fn:"splaytree_split"(&[int64] nd, &[int64] st, int64 k, &[int64] out) -> int64 {
+    $var: int64 t <- st[0];
+    out[0] <- 0 - 1; out[1] <- 0 - 1;
+    $if (t >= 0) {
+        t <- splay_top(nd, t, k);
+        $if (splay_get(nd, t, 0) < k) { out[0] <- t; out[1] <- splay_get(nd, t, 3); splay_put(nd, t, 3, 0 - 1); }
+        $else { out[1] <- t; out[0] <- splay_get(nd, t, 2); splay_put(nd, t, 2, 0 - 1); }
+    }
+    st[0] <- 0 - 1;
+    $ret TREE_OK;
+}
+$fn:"splaytree_join"(&[int64] nd, &[int64] st, int64 a, int64 b) -> int64 {
+    $if (a < 0) { st[0] <- b; $ret TREE_OK; }
+    $if (b < 0) { st[0] <- a; $ret TREE_OK; }
+    $var: int64 m <- splay_tree_max_node(nd, a);
+    $if (splay_get(nd, m, 0) >= splay_get(nd, splay_tree_min_node(nd, b), 0)) { $ret ERR_TREE_NOT_SORTED; }
+    $var: int64 t <- splay_top(nd, a, splay_get(nd, m, 0));
+    splay_put(nd, t, 3, b); st[0] <- t;
+    $ret TREE_OK;
+}
+$fn:"splay_subtree_check"(&[int64] nd, int64 root) -> int64 {
+    $var: int64 n <- bst_order_of(nd, 5, root, 0, 0, false, false);
+    $if (n < 0) { $ret ERR_TREE_NOT_SORTED; }
+    $ret n;
+}

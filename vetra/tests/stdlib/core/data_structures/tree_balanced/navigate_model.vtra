@@ -1,0 +1,28 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:800] nd; $buf[int64:24] st; $buf[int64:4] kv; $buf[int64:2] cnt; $buf[int64:200] out;
+$fn:"pk"(int64 slot) { $if (slot < 0) { tk_str("n "); } $else { tk_i64(bst_key_at(nd[0:800], 6, slot)); tk_str(" "); } $ret; }
+# a red black tree built from a fixed pseudo random stream (150 operations); lower_bound, upper_bound, floor, lower, min and max for every 7th probe key are compared with the awk model of the sorted key set
+$fn:"main"() -> int64 {
+    $var: int64 seed <- 777; $var: int64 i <- 0; $var: int64 k <- 0; $var: int64 p <- 0; $var: int64 n <- 0;
+    tk_init();
+    rbtree_init(st[0:24]);
+    $while (i < 150) {
+        seed <- (seed * 48271) % 2147483647; k <- seed % 200;
+        seed <- (seed * 48271) % 2147483647;
+        $if (seed % 4 < 3) { rbtree_insert(nd[0:800], st[0:24], k, i); } $else { rbtree_erase(nd[0:800], st[0:24], k, kv[0:4]); }
+        i += 1;
+    }
+    p <- 0 - 3;
+    $while (p < 205) {
+        tk_i64(p); tk_str(": ");
+        pk(bst_lower_bound(nd[0:800], st[0:24], 6, p)); pk(bst_upper_bound(nd[0:800], st[0:24], 6, p)); pk(bst_floor(nd[0:800], st[0:24], 6, p)); pk(bst_lower(nd[0:800], st[0:24], 6, p));
+        tk_nl();
+        p += 7;
+    }
+    pk(bst_min(nd[0:800], st[0:24], 6)); pk(bst_max(nd[0:800], st[0:24], 6)); tk_nl();
+    n <- bst_inorder(nd[0:800], st[0:24], 6, out[0:200], cnt[0:2]);
+    tk_i64(n); tk_str(" "); tk_i64(out[0]); tk_str(" "); tk_i64(out[(n - 1) as uint64]); tk_str(" "); tk_i64(bst_height(nd[0:800], st[0:24], 6) <= 2 * 8); tk_nl();
+    $ret tk_finish();
+}

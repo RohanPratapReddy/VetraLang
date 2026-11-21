@@ -1,0 +1,47 @@
+$lang: 8;
+# order.vtra : deterministic ordering helper shared by the spatial trees.
+#   sp_sort_by_key(idx, key, lo, hi)   heap sort of idx[lo..hi) by key[idx[i]] ascending, ties by the smaller index value; O(n log n), no recursion
+#   sp_less_key(key, a, b) -> bool     the comparison used by the sort
+#   sp_inf() -> float64                the pruning sentinel (about 1e308, larger than any coordinate or distance of the trees)
+
+$fn:"sp_inf"() -> float64 { $ret 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22 * 1.0e22; }
+
+$fn:"sp_less_key"(&[float64] key, int64 a, int64 b) -> bool {
+    $var: float64 ka <- key[a as uint64];
+    $var: float64 kb <- key[b as uint64];
+    $if (ka < kb) { $ret true; }
+    $if (ka > kb) { $ret false; }
+    $ret a < b;
+}
+
+$fn:"sp_sift_down"(&[int64] idx, &[float64] key, int64 lo, int64 root, int64 cnt) {
+    $var: int64 r <- root;
+    $var: int64 c <- 0;
+    $var: int64 t <- 0;
+    $while (true) {
+        c <- 2 * r + 1;
+        $if (c >= cnt) { $ret; }
+        $if (c + 1 < cnt && sp_less_key(key, idx[(lo + c) as uint64], idx[(lo + c + 1) as uint64])) { c += 1; }
+        $if (sp_less_key(key, idx[(lo + r) as uint64], idx[(lo + c) as uint64])) {
+            t <- idx[(lo + r) as uint64]; idx[(lo + r) as uint64] <- idx[(lo + c) as uint64]; idx[(lo + c) as uint64] <- t;
+            r <- c;
+        } $else { $ret; }
+    }
+    $ret;
+}
+
+$fn:"sp_sort_by_key"(&[int64] idx, &[float64] key, int64 lo, int64 hi) {
+    $var: int64 cnt <- hi - lo;
+    $var: int64 i <- 0;
+    $var: int64 t <- 0;
+    $if (cnt < 2) { $ret; }
+    i <- cnt // 2 - 1;
+    $while (i >= 0) { sp_sift_down(idx, key, lo, i, cnt); i -= 1; }
+    i <- cnt - 1;
+    $while (i > 0) {
+        t <- idx[lo as uint64]; idx[lo as uint64] <- idx[(lo + i) as uint64]; idx[(lo + i) as uint64] <- t;
+        sp_sift_down(idx, key, lo, 0, i);
+        i -= 1;
+    }
+    $ret;
+}

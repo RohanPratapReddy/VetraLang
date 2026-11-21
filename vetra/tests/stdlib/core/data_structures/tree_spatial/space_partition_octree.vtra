@@ -1,0 +1,46 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:1600] ni; $buf[float64:2400] nf; $buf[int64:320] pi; $buf[float64:480] pf; $buf[int64:4] hdr; $buf[int64:200] out; $buf[int64:2] cnt;
+$fn:"nextr"(int64 s) -> int64 { $ret (s * 75 + 74) % 65537; }
+$fn:"sort_ids"(&[int64] v, int64 n) {
+    $var: int64 i <- 1; $var: int64 j <- 0; $var: int64 t <- 0;
+    $while (i < n) { t <- v[i as uint64]; j <- i - 1; $while (j >= 0 && v[j as uint64] > t) { v[(j + 1) as uint64] <- v[j as uint64]; j -= 1; } v[(j + 1) as uint64] <- t; i += 1; }
+    $ret;
+}
+$fn:"run_set"(int64 n, int64 depth, int64 bucket, int64 nodecap, int64 seed) {
+    $var: int64 s <- seed; $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 z <- 0; $var: int64 qi <- 0; $var: int64 r <- 0; $var: int64 w <- 0; $var: int64 psum <- 0;
+    tk_i64(oct_with_bounds(ni[0:1600], nf[0:2400], pi[0:320], pf[0:480], hdr[0:4], 0.0, 0.0, 0.0, 8.0, 8.0, 8.0, depth, bucket)); tk_nl();
+    $while (i < n) {
+        s <- nextr(s); x <- s % 9; s <- nextr(s); y <- s % 9; s <- nextr(s); z <- s % 9;
+        r <- oct_insert(ni[0:nodecap * 4], nf[0:nodecap * 6], pi[0:320], pf[0:480], hdr[0:4], (x as float64), (y as float64), (z as float64), i * 7 + 1);
+        $if (r != 0) { tk_i64(r); tk_str(" "); }
+        i += 1;
+    }
+    tk_nl(); tk_i64(oct_point_count(hdr[0:4])); tk_nl();
+    qi <- 0;
+    $while (qi < 10) {
+        s <- nextr(s); x <- s % 9; s <- nextr(s); y <- s % 9; s <- nextr(s); z <- s % 9; s <- nextr(s); w <- s % 6;
+        r <- oct_query_aabb(ni[0:nodecap * 4], nf[0:nodecap * 6], pi[0:320], pf[0:480], hdr[0:4], (x as float64), (y as float64), (z as float64), ((x + w) as float64), ((y + w + qi % 3) as float64), ((z + w) as float64), out[0:200], cnt[0:2]);
+        sort_ids(out[0:200], r); i <- 0; psum <- 0;
+        tk_i64(r); tk_str(": "); $while (i < r) { tk_i64(out[i as uint64]); tk_str(" "); psum += oct_payload(pi[0:320], out[i as uint64]); i += 1; } tk_i64(psum); tk_nl();
+        qi += 1;
+    }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    run_set(120, 4, 3, 400, 31);
+    run_set(100, 1, 1, 400, 37);
+    run_set(100, 5, 2, 17, 41);
+    run_set(160, 6, 1, 400, 43);
+    tk_i64(oct_with_bounds(ni[0:1600], nf[0:2400], pi[0:320], pf[0:480], hdr[0:4], 4.0, 0.0, 0.0, 1.0, 1.0, 1.0, 3, 2));
+    tk_i64(oct_with_bounds(ni[0:1600], nf[0:2400], pi[0:320], pf[0:480], hdr[0:4], 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 3, 0));
+    oct_with_bounds(ni[0:1600], nf[0:2400], pi[0:320], pf[0:480], hdr[0:4], 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, 3, 2);
+    tk_i64(oct_insert(ni[0:1600], nf[0:2400], pi[0:320], pf[0:480], hdr[0:4], 4.5, 1.0, 1.0, 1));
+    tk_i64(oct_insert(ni[0:1600], nf[0:2400], pi[0:320], pf[0:480], hdr[0:4], 4.0, 4.0, 4.0, 1));
+    tk_i64(oct_insert(ni[0:1600], nf[0:2400], pi[0:2], pf[0:480], hdr[0:4], 1.0, 1.0, 1.0, 1));
+    tk_i64(oct_query_aabb(ni[0:1600], nf[0:2400], pi[0:320], pf[0:480], hdr[0:4], 3.0, 0.0, 0.0, 1.0, 1.0, 1.0, out[0:200], cnt[0:2]));
+    tk_i64(oct_query_aabb(ni[0:1600], nf[0:2400], pi[0:320], pf[0:480], hdr[0:4], 0.0, 0.0, 0.0, 4.0, 4.0, 4.0, out[0:0], cnt[0:2])); tk_nl();
+    $ret tk_finish();
+}

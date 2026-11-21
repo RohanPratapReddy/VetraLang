@@ -1,0 +1,282 @@
+$lang: 8;
+# euler_tour.vtra : euler tour tree (splay sequence of vertex nodes and directed edge arcs) over caller tables; vertex values are int64 and subtree sums are exact.
+#   A tree is the cyclic sequence: vertex node of u sits right after the first arc that enters u; linking u - v concatenates tour(u), arc u->v, tour(v), arc v->u after rerooting both.
+#   Node table nd: stride 7 = left, right, parent, value, sum, twin arc (-1 for vertices), subtree size; vertices are nodes 0 .. n-1, arcs follow (2 per edge). State st (4 entries): n, next unused node, free arc list head (linked through left), edge count.
+#   Edge table eh: open addressing, stride 2 = key (from * n + to, -1 empty, -2 deleted), arc node; eh needs at least 8 * max_edges + 8 entries (load stays at most one half).
+#   ett_init(nd, st, eh, n) -> int64                    0 or ERR_TREE_CAPACITY_EXCEEDED (nd needs 7 * (n + 2 * max_edges) entries)
+#   ett_set_value(nd, st, u, val) -> int64              0 or ERR_TREE_INDEX_OUT_OF_RANGE
+#   ett_link(nd, st, eh, u, v) -> int64                 0, ERR_TREE_NOT_A_TREE (already connected or equal) or ERR_TREE_CAPACITY_EXCEEDED
+#   ett_cut(nd, st, eh, u, v) -> int64                  0 or ERR_TREE_KEY_NOT_FOUND
+#   ett_connected(nd, u, v) -> bool
+#   ett_subtree_sum(nd, root, u, out) -> int64          0 and *out = sum of vertex values in the subtree of u when the tree is rooted at root; ERR_TREE_NOT_A_TREE when disconnected
+#   ett_component_sum(nd, u, out) -> int64              sum of the values of the whole tree of u
+$import: ../errors;
+$import: ../cell_access;
+
+$fn:"ett_init"(&[int64] nd, &[int64] st, &[int64] eh, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $if (n < 1 || (nd.len as int64) < 7 * n || (eh.len as int64) < 8) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i < n) {
+        cell_set(nd, i * 7, 0 - 1); cell_set(nd, i * 7 + 1, 0 - 1); cell_set(nd, i * 7 + 2, 0 - 1); cell_set(nd, i * 7 + 3, 0); cell_set(nd, i * 7 + 4, 0); cell_set(nd, i * 7 + 5, 0 - 1); cell_set(nd, i * 7 + 6, 1);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < (eh.len as int64) // 2) { cell_set(eh, i * 2, 0 - 1); cell_set(eh, i * 2 + 1, 0 - 1); i += 1; }
+    st[0] <- n; st[1] <- n; st[2] <- 0 - 1; st[3] <- 0;
+    $ret TREE_OK;
+}
+
+$fn:"ett_pull"(&[int64] nd, int64 x) {
+    $var: int64 s <- cell_get(nd, x * 7 + 3);
+    $var: int64 z <- 1;
+    $var: int64 l <- cell_get(nd, x * 7);
+    $var: int64 r <- cell_get(nd, x * 7 + 1);
+    $if (l >= 0) { s += cell_get(nd, l * 7 + 4); z += cell_get(nd, l * 7 + 6); }
+    $if (r >= 0) { s += cell_get(nd, r * 7 + 4); z += cell_get(nd, r * 7 + 6); }
+    cell_set(nd, x * 7 + 4, s); cell_set(nd, x * 7 + 6, z);
+    $ret;
+}
+
+$fn:"ett_rotate"(&[int64] nd, int64 x) {
+    $var: int64 p <- cell_get(nd, x * 7 + 2);
+    $var: int64 g <- cell_get(nd, p * 7 + 2);
+    $var: int64 c <- 0;
+    $if (g >= 0) { $if (cell_get(nd, g * 7) == p) { cell_set(nd, g * 7, x); } $else { cell_set(nd, g * 7 + 1, x); } }
+    cell_set(nd, x * 7 + 2, g);
+    $if (cell_get(nd, p * 7) == x) {
+        c <- cell_get(nd, x * 7 + 1);
+        cell_set(nd, p * 7, c); $if (c >= 0) { cell_set(nd, c * 7 + 2, p); }
+        cell_set(nd, x * 7 + 1, p);
+    } $else {
+        c <- cell_get(nd, x * 7);
+        cell_set(nd, p * 7 + 1, c); $if (c >= 0) { cell_set(nd, c * 7 + 2, p); }
+        cell_set(nd, x * 7, p);
+    }
+    cell_set(nd, p * 7 + 2, x);
+    ett_pull(nd, p);
+    $ret;
+}
+
+$fn:"ett_splay"(&[int64] nd, int64 x) {
+    $var: int64 p <- 0;
+    $var: int64 g <- 0;
+    $while (cell_get(nd, x * 7 + 2) >= 0) {
+        p <- cell_get(nd, x * 7 + 2); g <- cell_get(nd, p * 7 + 2);
+        $if (g >= 0) {
+            $if ((cell_get(nd, g * 7) == p) == (cell_get(nd, p * 7) == x)) { ett_rotate(nd, p); } $else { ett_rotate(nd, x); }
+        }
+        ett_rotate(nd, x);
+    }
+    ett_pull(nd, x);
+    $ret;
+}
+
+# detaches the part before x; x becomes the root of the rest; returns the root of the part before (or -1)
+$fn:"ett_split_before"(&[int64] nd, int64 x) -> int64 {
+    $var: int64 l <- 0;
+    ett_splay(nd, x);
+    l <- cell_get(nd, x * 7);
+    $if (l >= 0) { cell_set(nd, x * 7, 0 - 1); cell_set(nd, l * 7 + 2, 0 - 1); ett_pull(nd, x); }
+    $ret l;
+}
+
+# detaches the part after x; x becomes the root of the first part; returns the root of the part after (or -1)
+$fn:"ett_split_after"(&[int64] nd, int64 x) -> int64 {
+    $var: int64 r <- 0;
+    ett_splay(nd, x);
+    r <- cell_get(nd, x * 7 + 1);
+    $if (r >= 0) { cell_set(nd, x * 7 + 1, 0 - 1); cell_set(nd, r * 7 + 2, 0 - 1); ett_pull(nd, x); }
+    $ret r;
+}
+
+$fn:"ett_merge"(&[int64] nd, int64 a, int64 b) -> int64 {
+    $var: int64 x <- a;
+    $if (a < 0) { $ret b; }
+    $if (b < 0) { $ret a; }
+    ett_splay(nd, a);
+    $while (cell_get(nd, x * 7 + 1) >= 0) { x <- cell_get(nd, x * 7 + 1); }
+    ett_splay(nd, x);
+    cell_set(nd, x * 7 + 1, b); cell_set(nd, b * 7 + 2, x);
+    ett_pull(nd, x);
+    $ret x;
+}
+
+# makes the sequence of u start at its vertex node; returns the new splay root
+$fn:"ett_reroot"(&[int64] nd, int64 u) -> int64 {
+    $var: int64 l <- ett_split_before(nd, u);
+    $ret ett_merge(nd, u, l);
+}
+
+$fn:"ett_top"(&[int64] nd, int64 x) -> int64 {
+    $var: int64 y <- x;
+    $while (cell_get(nd, y * 7 + 2) >= 0) { y <- cell_get(nd, y * 7 + 2); }
+    $ret y;
+}
+
+$fn:"ett_connected"(&[int64] nd, int64 u, int64 v) -> bool {
+    $var: int64 t <- 0;
+    $if (u == v) { $ret true; }
+    ett_splay(nd, u);
+    t <- ett_top(nd, v);
+    ett_splay(nd, v);
+    $ret t == u;
+}
+
+$fn:"ett_set_value"(&[int64] nd, &[int64] st, int64 u, int64 val) -> int64 {
+    $if (u < 0 || u >= st[0]) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    ett_splay(nd, u);
+    cell_set(nd, u * 7 + 3, val);
+    ett_pull(nd, u);
+    $ret TREE_OK;
+}
+
+$fn:"ett_hash_slot"(&[int64] eh, int64 key, bool for_insert) -> int64 {
+    $var: int64 cap <- (eh.len as int64) // 2;
+    $var: int64 h <- key % cap;
+    $var: int64 k <- 0;
+    $var: int64 tomb <- 0 - 1;
+    $var: int64 steps <- 0;
+    $if (h < 0) { h += cap; }
+    $while (steps < cap) {
+        k <- cell_get(eh, h * 2);
+        $if (k == key) { $ret h; }
+        $if (k == 0 - 1) { $if (for_insert && tomb >= 0) { $ret tomb; } $if (for_insert) { $ret h; } $ret 0 - 1; }
+        $if (k == 0 - 2 && tomb < 0) { tomb <- h; }
+        h += 1; $if (h >= cap) { h <- 0; }
+        steps += 1;
+    }
+    $if (for_insert) { $ret tomb; }
+    $ret 0 - 1;
+}
+
+$fn:"ett_arc"(&[int64] nd, &[int64] st, &[int64] eh, int64 u, int64 v) -> int64 {
+    $var: int64 s <- ett_hash_slot(eh, u * st[0] + v, false);
+    $if (s < 0) { $ret 0 - 1; }
+    $ret cell_get(eh, s * 2 + 1);
+}
+
+$fn:"ett_new_arc"(&[int64] nd, &[int64] st) -> int64 {
+    $var: int64 a <- 0;
+    $if (st[2] >= 0) { a <- st[2]; st[2] <- cell_get(nd, a * 7); }
+    $else {
+        $if ((st[1] + 1) * 7 > (nd.len as int64)) { $ret 0 - 1; }
+        a <- st[1]; st[1] += 1;
+    }
+    cell_set(nd, a * 7, 0 - 1); cell_set(nd, a * 7 + 1, 0 - 1); cell_set(nd, a * 7 + 2, 0 - 1); cell_set(nd, a * 7 + 3, 0); cell_set(nd, a * 7 + 4, 0); cell_set(nd, a * 7 + 5, 0 - 1); cell_set(nd, a * 7 + 6, 1);
+    $ret a;
+}
+
+$fn:"ett_link"(&[int64] nd, &[int64] st, &[int64] eh, int64 u, int64 v) -> int64 {
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 s <- 0;
+    $var: int64 ru <- 0;
+    $var: int64 rv <- 0;
+    $if (u < 0 || u >= st[0] || v < 0 || v >= st[0]) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $if (u == v || ett_connected(nd, u, v)) { $ret ERR_TREE_NOT_A_TREE; }
+    a <- ett_new_arc(nd, st);
+    $if (a < 0) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    b <- ett_new_arc(nd, st);
+    $if (b < 0) { cell_set(nd, a * 7, st[2]); st[2] <- a; $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    s <- ett_hash_slot(eh, u * st[0] + v, true);
+    $if (s < 0 || ett_hash_slot(eh, v * st[0] + u, true) < 0 || st[3] * 8 >= (eh.len as int64)) {
+        cell_set(nd, a * 7, st[2]); st[2] <- a; cell_set(nd, b * 7, st[2]); st[2] <- b;
+        $ret ERR_TREE_CAPACITY_EXCEEDED;
+    }
+    cell_set(eh, s * 2, u * st[0] + v); cell_set(eh, s * 2 + 1, a);
+    s <- ett_hash_slot(eh, v * st[0] + u, true);
+    cell_set(eh, s * 2, v * st[0] + u); cell_set(eh, s * 2 + 1, b);
+    cell_set(nd, a * 7 + 5, b); cell_set(nd, b * 7 + 5, a);
+    ru <- ett_reroot(nd, u);
+    rv <- ett_reroot(nd, v);
+    ru <- ett_merge(nd, ru, a);
+    ru <- ett_merge(nd, ru, rv);
+    ru <- ett_merge(nd, ru, b);
+    st[3] += 1;
+    $ret TREE_OK;
+}
+
+$fn:"ett_cut"(&[int64] nd, &[int64] st, &[int64] eh, int64 u, int64 v) -> int64 {
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: int64 sx <- 0;
+    $var: int64 sy <- 0;
+    $var: int64 ra <- 0;
+    $var: int64 rb <- 0;
+    $var: int64 mid <- 0;
+    $var: int64 left <- 0;
+    $if (u < 0 || u >= st[0] || v < 0 || v >= st[0] || u == v) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    x <- ett_arc(nd, st, eh, u, v);
+    y <- ett_arc(nd, st, eh, v, u);
+    $if (x < 0 || y < 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    ett_reroot(nd, u);
+    left <- ett_split_before(nd, x);
+    ra <- ett_split_after(nd, x);
+    mid <- ett_split_before(nd, y);
+    rb <- ett_split_after(nd, y);
+    ett_merge(nd, left, rb);
+    sx <- ett_hash_slot(eh, u * st[0] + v, false); sy <- ett_hash_slot(eh, v * st[0] + u, false);
+    cell_set(eh, sx * 2, 0 - 2); cell_set(eh, sx * 2 + 1, 0 - 1); cell_set(eh, sy * 2, 0 - 2); cell_set(eh, sy * 2 + 1, 0 - 1);
+    cell_set(nd, x * 7, st[2]); st[2] <- x; cell_set(nd, y * 7, st[2]); st[2] <- y;
+    st[3] -= 1;
+    $ret TREE_OK;
+}
+
+$fn:"ett_component_sum"(&[int64] nd, int64 u, &int64 out) -> int64 {
+    ett_splay(nd, u);
+    *out <- cell_get(nd, u * 7 + 4);
+    $ret TREE_OK;
+}
+
+# prefix sum through node z (z is splayed)
+$fn:"ett_prefix"(&[int64] nd, int64 z) -> int64 {
+    $var: int64 l <- 0;
+    ett_splay(nd, z);
+    l <- cell_get(nd, z * 7);
+    $if (l >= 0) { $ret cell_get(nd, l * 7 + 4) + cell_get(nd, z * 7 + 3); }
+    $ret cell_get(nd, z * 7 + 3);
+}
+
+# zero based position of z in its sequence
+$fn:"ett_rank"(&[int64] nd, int64 z) -> int64 {
+    $var: int64 l <- 0;
+    ett_splay(nd, z);
+    l <- cell_get(nd, z * 7);
+    $if (l >= 0) { $ret cell_get(nd, l * 7 + 6); }
+    $ret 0;
+}
+
+# node before z in its sequence, or -1
+$fn:"ett_pred"(&[int64] nd, int64 z) -> int64 {
+    $var: int64 x <- 0;
+    ett_splay(nd, z);
+    x <- cell_get(nd, z * 7);
+    $if (x < 0) { $ret 0 - 1; }
+    $while (cell_get(nd, x * 7 + 1) >= 0) { x <- cell_get(nd, x * 7 + 1); }
+    $ret x;
+}
+
+# the arc (p -> u) that enters u from its parent, in the tour rooted at the start of the sequence; walks back over the return arcs of the children of u
+$fn:"ett_parent_arc"(&[int64] nd, int64 u) -> int64 {
+    $var: int64 e <- ett_pred(nd, u);
+    $var: int64 t <- 0;
+    $while (e >= 0) {
+        $if (cell_get(nd, e * 7 + 5) < 0) { e <- ett_pred(nd, e); }
+        $if (e < 0) { $ret 0 - 1; }
+        t <- cell_get(nd, e * 7 + 5);
+        $if (ett_rank(nd, t) > ett_rank(nd, e)) { $ret e; }
+        e <- ett_pred(nd, t);
+    }
+    $ret 0 - 1;
+}
+
+$fn:"ett_subtree_sum"(&[int64] nd, int64 root, int64 u, &int64 out) -> int64 {
+    $var: int64 e <- 0;
+    $if (!ett_connected(nd, root, u)) { $ret ERR_TREE_NOT_A_TREE; }
+    $if (root == u) { $ret ett_component_sum(nd, u, out); }
+    ett_reroot(nd, root);
+    e <- ett_parent_arc(nd, u);
+    $if (e < 0) { $ret ERR_TREE_NOT_A_TREE; }
+    *out <- ett_prefix(nd, cell_get(nd, e * 7 + 5)) - ett_prefix(nd, e);
+    $ret TREE_OK;
+}

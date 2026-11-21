@@ -1,0 +1,7 @@
+# tree/dynamic_forest
+
+`link_cut.vtra` - `LinkCutTree` (splay based, node values and path aggregate are int64 sums): `lct_init(nd, n)` (`with_nodes`; stride 7 per node plus an n entry scratch stack, 8 n entries), `lct_make_root`, `lct_link` (`ERR_TREE_NOT_A_TREE` on a cycle or equal ends, the doc's `CycleDetectedError`), `lct_cut` (`ERR_TREE_KEY_NOT_FOUND` when the edge is absent, the doc's `EdgeNotFound`), `lct_connected`, `lct_lca_rooted(nd, n, root, u, v)` -> `Option[int64]`, `lct_path_aggregate(nd, n, u, v, out)`, `lct_set_node_value`. O(log n) amortized.
+
+`euler_tour.vtra` - `EulerTourTree` as a splay sequence of vertex nodes and directed edge arcs: `ett_init(nd, st, eh, n)` (nodes: n vertices plus 2 per edge, stride 7; `eh` open addressing table of the arcs, at least 8 * max edges + 8 entries), `ett_link`, `ett_cut`, `ett_connected`, `ett_set_value`, `ett_subtree_sum(nd, root, u, out)` (sum of vertex values below u when the tree is rooted at root), `ett_component_sum`. link, cut and connectivity are O(log n) amortized. `ett_subtree_sum` locates the arc entering u by walking back over the return arcs of the children of u, so it costs O(log n) per step and up to the number of children of u steps (the doc gives no parent-edge argument).
+
+Doc method to function: `with_nodes` -> `lct_init` / `ett_init`; `make_root|link|cut|connected|lca_rooted|path_aggregate|set_node_value` -> `lct_*`; `link|cut|subtree_sum` -> `ett_*`.

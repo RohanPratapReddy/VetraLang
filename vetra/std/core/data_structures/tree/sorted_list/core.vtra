@@ -1,0 +1,69 @@
+$lang: 8;
+# core.vtra : SortedList (doc 41.2): a sorted int64 sequence in a caller slice a with the element count in a one entry header hd (hd[0]); duplicates are kept in insertion order. Search is O(log n); add and remove shift the tail (O(n) moves, contiguous memory).
+#   sorted_list_bisect_left(a, n, v) -> first index with a[i] >= v   sorted_list_bisect_right(a, n, v) -> first index with a[i] > v
+#   sorted_list_add(a, hd, v) -> 0 or ERR_TREE_CAPACITY_EXCEEDED   sorted_list_remove(a, hd, v) -> 0 (removes one equal element) or ERR_TREE_KEY_NOT_FOUND
+#   sorted_list_at(a, hd, i, out) -> 0 and out[0] = element, or ERR_TREE_INDEX_OUT_OF_RANGE
+#   sorted_list_irange(a, n, lo, hi, incl_lo, incl_hi, out) -> count of the elements between the bounds copied to out in order, or ERR_TREE_CAPACITY_EXCEEDED
+#   sorted_list_islice(a, n, start, stop, out) -> count of the elements at the positions start .. stop (exclusive; both clamped to 0 ..= n, stop <= start gives 0) copied to out, or ERR_TREE_CAPACITY_EXCEEDED
+#   sorted_list_verify(a, n) -> 0 or ERR_TREE_NOT_SORTED
+$import: ../errors;
+
+$fn:"sorted_list_bisect_left"(&[int64] a, int64 n, int64 v) -> int64 {
+    $var: int64 lo <- 0; $var: int64 hi <- n;
+    $while (lo < hi) {
+        $var: int64 mid <- lo + (hi - lo) // 2;
+        $if (a[mid as uint64] < v) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+$fn:"sorted_list_bisect_right"(&[int64] a, int64 n, int64 v) -> int64 {
+    $var: int64 lo <- 0; $var: int64 hi <- n;
+    $while (lo < hi) {
+        $var: int64 mid <- lo + (hi - lo) // 2;
+        $if (a[mid as uint64] <= v) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+$fn:"sorted_list_add"(&[int64] a, &[int64] hd, int64 v) -> int64 {
+    $var: int64 n <- hd[0];
+    $if (n >= (a.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $var: int64 i <- n; $var: int64 at <- sorted_list_bisect_right(a, n, v);
+    $while (i > at) { a[i as uint64] <- a[(i - 1) as uint64]; i -= 1; }
+    a[at as uint64] <- v; hd[0] <- n + 1;
+    $ret TREE_OK;
+}
+$fn:"sorted_list_remove"(&[int64] a, &[int64] hd, int64 v) -> int64 {
+    $var: int64 n <- hd[0]; $var: int64 at <- sorted_list_bisect_left(a, n, v);
+    $if (at >= n || a[at as uint64] != v) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    $while (at + 1 < n) { a[at as uint64] <- a[(at + 1) as uint64]; at += 1; }
+    hd[0] <- n - 1;
+    $ret TREE_OK;
+}
+$fn:"sorted_list_at"(&[int64] a, &[int64] hd, int64 i, &[int64] out) -> int64 {
+    $if (i < 0 || i >= hd[0]) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    out[0] <- a[i as uint64];
+    $ret TREE_OK;
+}
+$fn:"sorted_list_irange"(&[int64] a, int64 n, int64 lo, int64 hi, bool incl_lo, bool incl_hi, &[int64] out) -> int64 {
+    $var: int64 from <- 0; $var: int64 to <- 0; $var: int64 i <- 0;
+    $if (incl_lo) { from <- sorted_list_bisect_left(a, n, lo); } $else { from <- sorted_list_bisect_right(a, n, lo); }
+    $if (incl_hi) { to <- sorted_list_bisect_right(a, n, hi); } $else { to <- sorted_list_bisect_left(a, n, hi); }
+    $if (to <= from) { $ret 0; }
+    $if ((out.len as int64) < to - from) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (from + i < to) { out[i as uint64] <- a[(from + i) as uint64]; i += 1; }
+    $ret to - from;
+}
+$fn:"sorted_list_islice"(&[int64] a, int64 n, int64 start, int64 stop, &[int64] out) -> int64 {
+    $var: int64 s <- start; $var: int64 e <- stop; $var: int64 i <- 0;
+    $if (s < 0) { s <- 0; }
+    $if (e > n) { e <- n; }
+    $if (e <= s) { $ret 0; }
+    $if ((out.len as int64) < e - s) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (s + i < e) { out[i as uint64] <- a[(s + i) as uint64]; i += 1; }
+    $ret e - s;
+}
+$fn:"sorted_list_verify"(&[int64] a, int64 n) -> int64 {
+    $var: int64 i <- 1;
+    $while (i < n) { $if (a[i as uint64] < a[(i - 1) as uint64]) { $ret ERR_TREE_NOT_SORTED; } i += 1; }
+    $ret TREE_OK;
+}

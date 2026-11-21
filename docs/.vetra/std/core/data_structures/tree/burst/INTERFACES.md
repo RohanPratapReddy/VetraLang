@@ -1,0 +1,5 @@
+# tree/burst : BurstTrie
+
+Code: `vetra/std/core/data_structures/tree/burst/burst.vtra`. Doc section 35. 256-way trie nodes on top, unsorted suffix buckets below that burst into a trie node when they exceed the threshold (offsets move, suffix bytes stay in the pool; a burst cascades while a child bucket is still over the threshold; a burst that finds no free node or bucket is skipped and leaves a correct, over-threshold bucket). Tables `ch tv bk en pb hd` as described in the file header.
+`burst_with_threshold(..., limit)` (doc default 64; limit 1 .. 4096 else `ERR_TREE_INVALID_PARAM`), `burst_insert` (0 new, 1 replaced, `ERR_TREE_CAPACITY_EXCEEDED` counted before any change), `burst_get`, `burst_sorted_items(..., kb, ob, oo, ov, st)` (byte order, a key before its extensions; `ERR_TREE_CAPACITY_EXCEEDED` when an output is full), `burst_len`, `burst_node_count`. Doc: `with_threshold`, `insert`, `sorted_items`.
+Tests: `tree_strings/trie_family` (awk model, thresholds 1, 3, 8, 64), `string_hostile` (hand derived burst cascade and sorted order).

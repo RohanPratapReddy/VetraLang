@@ -1,0 +1,20 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:500] nd; $buf[int64:8] st; $buf[int64:4] kv; $buf[int64:25] tiny; $buf[int64:8] stt; $buf[int64:60] out; $buf[int64:2] cnt;
+# ascending inserts 1 to 7 give the perfect tree with root 4 at level 3; capacity limit, missing keys, duplicate replacement, erase of every key in ascending order with the invariant checked after each step, empty tree queries
+$fn:"main"() -> int64 {
+    $var: int64 i <- 1; $var: int64 viol <- 0;
+    tk_init();
+    aatree_init(st[0:8]);
+    $while (i <= 7) { aatree_insert(nd[0:500], st[0:8], i, i * 11); i += 1; }
+    tk_i64(bst_key_at(nd[0:500], 5, st[0])); tk_str(" "); tk_i64(nd[(st[0] * 5 + 4) as uint64]); tk_str(" "); tk_i64(bst_height(nd[0:500], st[0:8], 5)); tk_str(" "); tk_i64(verify_aa_invariant(nd[0:500], st[0:8])); tk_nl();
+    tk_i64(aatree_insert(nd[0:500], st[0:8], 4, 999)); tk_str(" "); tk_i64(st[1]); tk_str(" "); tk_i64(bst_value_at(nd[0:500], 5, bst_find(nd[0:500], st[0:8], 5, 4))); tk_str(" "); tk_i64(aatree_erase(nd[0:500], st[0:8], 40, kv[0:4])); tk_nl();
+    i <- 1;
+    $while (i <= 7) { $if (aatree_erase(nd[0:500], st[0:8], i, kv[0:4]) != 0 || kv[0] != i) { viol += 1; } $if (verify_aa_invariant(nd[0:500], st[0:8]) != 0) { viol += 1; } i += 1; }
+    tk_i64(viol); tk_str(" "); tk_i64(st[1]); tk_str(" "); tk_i64(st[0]); tk_str(" "); tk_i64(bst_find(nd[0:500], st[0:8], 5, 3)); tk_str(" "); tk_i64(bst_min(nd[0:500], st[0:8], 5)); tk_str(" "); tk_i64(bst_lower_bound(nd[0:500], st[0:8], 5, 1)); tk_nl();
+    aatree_init(stt[0:8]);
+    tk_i64(aatree_insert(tiny[0:25], stt[0:8], 1, 1)); tk_i64(aatree_insert(tiny[0:25], stt[0:8], 2, 2)); tk_i64(aatree_insert(tiny[0:25], stt[0:8], 3, 3)); tk_i64(aatree_insert(tiny[0:25], stt[0:8], 4, 4)); tk_i64(aatree_insert(tiny[0:25], stt[0:8], 5, 5)); tk_str(" ");
+    tk_i64(aatree_insert(tiny[0:25], stt[0:8], 6, 6)); tk_str(" "); tk_i64(stt[1]); tk_str(" "); tk_i64(verify_aa_invariant(tiny[0:25], stt[0:8])); tk_str(" "); tk_i64(bst_inorder(tiny[0:25], stt[0:8], 5, out[0:60], cnt[0:2])); tk_nl();
+    $ret tk_finish();
+}

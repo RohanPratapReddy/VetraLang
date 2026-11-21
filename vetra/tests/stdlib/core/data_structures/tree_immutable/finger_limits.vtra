@@ -1,0 +1,31 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:800000] fl_nd; $buf[int64:2] fl_st; $buf[int64:2400] fl_out; $buf[int64:1] fl_cnt; $buf[int64:1] fl_g;
+$buf[int64:2800] sm_nd; $buf[int64:2] sm_st;
+$fn:"main"() -> int64 {
+    $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 c <- 0; $var: int64 i <- 0; $var: int64 bad <- 0; $var: int64 s <- 0;
+    tk_init(); ft_init(fl_nd[0:800000], fl_st[0:2]);
+    # a: 0 .. 999 by push_back; b: 1999 down to 1000 by push_front
+    $while (i < 1000) { a <- ft_push_back(fl_nd[0:800000], fl_st[0:2], a, i); i += 1; }
+    $while (i < 2000) { b <- ft_push_front(fl_nd[0:800000], fl_st[0:2], b, i); i += 1; }
+    c <- ft_concat(fl_nd[0:800000], fl_st[0:2], a, b);
+    tk_i64(ft_len(fl_nd[0:800000], a)); tk_str(" "); tk_i64(ft_len(fl_nd[0:800000], b)); tk_str(" "); tk_i64(ft_len(fl_nd[0:800000], c)); tk_nl();
+    tk_i64(ft_to_array(fl_nd[0:800000], c, fl_out[0:2400], fl_cnt[0:1])); tk_str(" "); tk_i64(fl_cnt[0]); tk_str(" ");
+    i <- 0; bad <- 0;
+    $while (i < 1000) { $if (fl_out[i as uint64] != i) { bad += 1; } i += 1; }
+    $while (i < 2000) { $if (fl_out[i as uint64] != 2999 - i) { bad += 1; } i += 1; }
+    tk_i64(bad); tk_nl();
+    i <- 0; bad <- 0;
+    $while (i < 2000) { s <- ft_get(fl_nd[0:800000], c, i, fl_g[0:1]); $if (s != 0 || fl_g[0] != fl_out[i as uint64]) { bad += 1; } i += 1; }
+    tk_i64(bad); tk_str(" "); tk_i64(ft_get(fl_nd[0:800000], c, 2000, fl_g[0:1])); tk_str(" "); tk_i64(ft_get(fl_nd[0:800000], c, 0 - 1, fl_g[0:1])); tk_str(" "); tk_i64(ft_get(fl_nd[0:800000], 0, 0, fl_g[0:1])); tk_nl();
+    tk_i64(ft_to_array(fl_nd[0:800000], c, fl_out[0:100], fl_cnt[0:1])); tk_nl();
+    # concat with empty is the other side; the old handles are unchanged
+    tk_i64(ft_concat(fl_nd[0:800000], fl_st[0:2], 0, a) == a); tk_i64(ft_concat(fl_nd[0:800000], fl_st[0:2], a, 0) == a); tk_nl();
+    # a small table fills up: -2, and the handles built before still read back correctly
+    ft_init(sm_nd[0:2800], sm_st[0:2]); a <- 0; i <- 0;
+    $while (i < 100 && a >= 0) { b <- a; a <- ft_push_back(sm_nd[0:2800], sm_st[0:2], a, i); i += 1; }
+    tk_i64(a); tk_str(" "); tk_i64(i); tk_str(" "); tk_i64(ft_len(sm_nd[0:2800], b)); tk_str(" ");
+    tk_i64(ft_to_array(sm_nd[0:2800], b, fl_out[0:2400], fl_cnt[0:1])); tk_str(" "); tk_i64(fl_cnt[0]); tk_str(" "); tk_i64(fl_out[(fl_cnt[0] - 1) as uint64]); tk_nl();
+    $ret tk_finish();
+}

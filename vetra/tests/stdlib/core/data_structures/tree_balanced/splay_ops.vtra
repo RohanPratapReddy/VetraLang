@@ -1,0 +1,27 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:100] nd; $buf[int64:8] st; $buf[int64:15] tiny; $buf[int64:8] stt; $buf[int64:4] kv; $buf[int64:2] out; $buf[int64:20] keys; $buf[int64:2] cnt;
+$fn:"main"() -> int64 {
+    $var: int64 i <- 1; $var: int64 s <- 0; $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 n <- 0;
+    tk_init();
+    splaytree_init(st[0:8]);
+    $while (i <= 10) { splaytree_insert(nd[0:100], st[0:8], i, i * 100); i += 1; }
+    tk_i64(bst_key_at(nd[0:100], 5, st[0])); tk_str(" "); tk_i64(bst_height(nd[0:100], st[0:8], 5)); tk_nl();
+    s <- splaytree_find_and_splay(nd[0:100], st[0:8], 3);
+    tk_i64(s == st[0]); tk_str(" "); tk_i64(bst_key_at(nd[0:100], 5, st[0])); tk_str(" "); tk_i64(bst_value_at(nd[0:100], 5, s)); tk_str(" "); tk_i64(bst_check_order(nd[0:100], st[0:8], 5)); tk_nl();
+    s <- splaytree_find_and_splay(nd[0:100], st[0:8], 50);
+    tk_i64(s); tk_str(" "); tk_i64(bst_key_at(nd[0:100], 5, st[0])); tk_nl();
+    s <- splaytree_find_and_splay(nd[0:100], st[0:8], 0);
+    tk_i64(s); tk_str(" "); tk_i64(bst_key_at(nd[0:100], 5, st[0])); tk_nl();
+    tk_i64(splaytree_split(nd[0:100], st[0:8], 5, out[0:2])); tk_str(" "); tk_i64(st[0]); tk_str(" "); a <- splay_subtree_check(nd[0:100], out[0]); b <- splay_subtree_check(nd[0:100], out[1]); tk_i64(a); tk_str(" "); tk_i64(b); tk_nl();
+    tk_i64(splaytree_join(nd[0:100], st[0:8], out[1], out[0])); tk_str(" ");
+    tk_i64(splaytree_join(nd[0:100], st[0:8], out[0], out[1])); tk_str(" "); tk_i64(splay_subtree_check(nd[0:100], st[0])); tk_str(" "); tk_i64(st[1]); tk_nl();
+    tk_i64(splaytree_erase(nd[0:100], st[0:8], 5, kv[0:4])); tk_str(" "); tk_i64(kv[0]); tk_str(" "); tk_i64(kv[1]); tk_str(" "); tk_i64(splay_subtree_check(nd[0:100], st[0])); tk_str(" "); tk_i64(splaytree_erase(nd[0:100], st[0:8], 5, kv[0:4])); tk_nl();
+    i <- 1; $while (i <= 10) { splaytree_erase(nd[0:100], st[0:8], i, kv[0:4]); i += 1; }
+    tk_i64(st[0]); tk_str(" "); tk_i64(st[1]); tk_str(" "); tk_i64(splaytree_find_and_splay(nd[0:100], st[0:8], 1)); tk_nl();
+    splaytree_init(stt[0:8]);
+    tk_i64(splaytree_insert(tiny[0:15], stt[0:8], 5, 1)); tk_i64(splaytree_insert(tiny[0:15], stt[0:8], 3, 1)); tk_i64(splaytree_insert(tiny[0:15], stt[0:8], 8, 1)); tk_str(" "); tk_i64(splaytree_insert(tiny[0:15], stt[0:8], 9, 1)); tk_str(" ");
+    tk_i64(splaytree_insert(tiny[0:15], stt[0:8], 3, 77)); tk_str(" "); tk_i64(stt[1]); tk_str(" "); tk_i64(bst_value_at(tiny[0:15], 5, splaytree_find_and_splay(tiny[0:15], stt[0:8], 3))); tk_nl();
+    $ret tk_finish();
+}

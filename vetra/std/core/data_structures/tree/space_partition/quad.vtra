@@ -1,0 +1,113 @@
+$lang: 8;
+# quad.vtra : point QuadTree over a closed world box (float64), payload int64 per point; a leaf splits when it holds `bucket` points and the depth is below max_depth.
+# Tables (caller slices): ni 4 words per node (child base (-1 leaf, else four consecutive nodes), first point, point count, depth), nf 4 floats per node (x0, y0, x1, y1),
+#   pi 2 words per point (next point of the leaf list, payload), pf 2 floats per point (x, y), hdr 4 words (nodes used, points used, max depth, bucket).
+# Child index = (x >= mid x) + 2 * (y >= mid y). Points on the world border belong to the world. A leaf that cannot split (depth limit or no free nodes) just keeps growing.
+#   quad_with_bounds(ni, nf, pi, pf, hdr, x0, y0, x1, y1, max_depth, bucket) -> int64   0, ERR_TREE_BOUNDS_INVALID (empty, reversed or non finite box), ERR_TREE_INVALID_PARAM, ERR_TREE_CAPACITY_EXCEEDED
+#   quad_insert(ni, nf, pi, pf, hdr, x, y, payload) -> int64                              0 (the point id is hdr[1] - 1), ERR_TREE_BOUNDS_INVALID (outside the world or NaN), ERR_TREE_CAPACITY_EXCEEDED (point table full)
+#   quad_query_rect(ni, nf, pi, pf, hdr, x0, y0, x1, y1, out, cnt) -> int64               number of points inside the closed rectangle; out receives point ids (ERR_TREE_CAPACITY_EXCEEDED when out is short)
+#   quad_payload(pi, id) -> int64     quad_point_count(hdr) -> int64     quad_node_count(hdr) -> int64
+$import: ../errors;
+
+$fn:"quad_finite"(float64 v) -> bool { $ret v == v && v < 1.0e22 * 1.0e22 && v > 0.0 - 1.0e22 * 1.0e22; }
+
+$fn:"quad_with_bounds"(&[int64] ni, &[float64] nf, &[int64] pi, &[float64] pf, &[int64] hdr, float64 x0, float64 y0, float64 x1, float64 y1, int64 max_depth, int64 bucket) -> int64 {
+    $if (max_depth < 0 || max_depth > 60 || bucket < 1 || hdr.len < 4) { $ret ERR_TREE_INVALID_PARAM; }
+    $if (!quad_finite(x0) || !quad_finite(y0) || !quad_finite(x1) || !quad_finite(y1) || x0 >= x1 || y0 >= y1) { $ret ERR_TREE_BOUNDS_INVALID; }
+    $if (ni.len < 4 || nf.len < 4) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    ni[0] <- 0 - 1; ni[1] <- 0 - 1; ni[2] <- 0; ni[3] <- 0;
+    nf[0] <- x0; nf[1] <- y0; nf[2] <- x1; nf[3] <- y1;
+    hdr[0] <- 1; hdr[1] <- 0; hdr[2] <- max_depth; hdr[3] <- bucket;
+    $ret TREE_OK;
+}
+
+$fn:"quad_child_of"(&[float64] nf, int64 node, float64 x, float64 y) -> int64 {
+    $var: int64 c <- 0;
+    $if (x >= (nf[(node * 4) as uint64] + nf[(node * 4 + 2) as uint64]) / 2.0) { c += 1; }
+    $if (y >= (nf[(node * 4 + 1) as uint64] + nf[(node * 4 + 3) as uint64]) / 2.0) { c += 2; }
+    $ret c;
+}
+
+$fn:"quad_split"(&[int64] ni, &[float64] nf, &[int64] pi, &[float64] pf, &[int64] hdr, int64 node) {
+    $var: int64 b <- hdr[0];
+    $var: int64 i <- 0;
+    $var: int64 p <- 0;
+    $var: int64 nx <- 0;
+    $var: int64 c <- 0;
+    $var: float64 x0 <- nf[(node * 4) as uint64];
+    $var: float64 y0 <- nf[(node * 4 + 1) as uint64];
+    $var: float64 x1 <- nf[(node * 4 + 2) as uint64];
+    $var: float64 y1 <- nf[(node * 4 + 3) as uint64];
+    $var: float64 mx <- (x0 + x1) / 2.0;
+    $var: float64 my <- (y0 + y1) / 2.0;
+    hdr[0] <- b + 4;
+    $while (i < 4) {
+        ni[((b + i) * 4) as uint64] <- 0 - 1; ni[((b + i) * 4 + 1) as uint64] <- 0 - 1; ni[((b + i) * 4 + 2) as uint64] <- 0; ni[((b + i) * 4 + 3) as uint64] <- ni[(node * 4 + 3) as uint64] + 1;
+        $if (i % 2 == 0) { nf[((b + i) * 4) as uint64] <- x0; nf[((b + i) * 4 + 2) as uint64] <- mx; } $else { nf[((b + i) * 4) as uint64] <- mx; nf[((b + i) * 4 + 2) as uint64] <- x1; }
+        $if (i < 2) { nf[((b + i) * 4 + 1) as uint64] <- y0; nf[((b + i) * 4 + 3) as uint64] <- my; } $else { nf[((b + i) * 4 + 1) as uint64] <- my; nf[((b + i) * 4 + 3) as uint64] <- y1; }
+        i += 1;
+    }
+    p <- ni[(node * 4 + 1) as uint64];
+    $while (p >= 0) {
+        nx <- pi[(p * 2) as uint64];
+        c <- b + quad_child_of(nf, node, pf[(p * 2) as uint64], pf[(p * 2 + 1) as uint64]);
+        pi[(p * 2) as uint64] <- ni[(c * 4 + 1) as uint64]; ni[(c * 4 + 1) as uint64] <- p; ni[(c * 4 + 2) as uint64] <- ni[(c * 4 + 2) as uint64] + 1;
+        p <- nx;
+    }
+    ni[(node * 4) as uint64] <- b; ni[(node * 4 + 1) as uint64] <- 0 - 1; ni[(node * 4 + 2) as uint64] <- 0;
+    $ret;
+}
+
+$fn:"quad_insert"(&[int64] ni, &[float64] nf, &[int64] pi, &[float64] pf, &[int64] hdr, float64 x, float64 y, int64 payload) -> int64 {
+    $var: int64 node <- 0;
+    $var: int64 id <- hdr[1];
+    $var: bool again <- true;
+    $if (x != x || y != y || x < nf[0] || x > nf[2] || y < nf[1] || y > nf[3]) { $ret ERR_TREE_BOUNDS_INVALID; }
+    $if (id * 2 + 2 > (pi.len as int64) || id * 2 + 2 > (pf.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (again) {
+        $while (ni[(node * 4) as uint64] >= 0) { node <- ni[(node * 4) as uint64] + quad_child_of(nf, node, x, y); }
+        again <- false;
+        $if (ni[(node * 4 + 2) as uint64] >= hdr[3] && ni[(node * 4 + 3) as uint64] < hdr[2] && (hdr[0] + 4) * 4 <= (ni.len as int64) && (hdr[0] + 4) * 4 <= (nf.len as int64)) {
+            quad_split(ni, nf, pi, pf, hdr, node);
+            node <- ni[(node * 4) as uint64] + quad_child_of(nf, node, x, y);
+            again <- true;
+        }
+    }
+    pf[(id * 2) as uint64] <- x; pf[(id * 2 + 1) as uint64] <- y; pi[(id * 2 + 1) as uint64] <- payload;
+    pi[(id * 2) as uint64] <- ni[(node * 4 + 1) as uint64];
+    ni[(node * 4 + 1) as uint64] <- id; ni[(node * 4 + 2) as uint64] <- ni[(node * 4 + 2) as uint64] + 1;
+    hdr[1] <- id + 1;
+    $ret TREE_OK;
+}
+
+$fn:"quad_rect_rec"(&[int64] ni, &[float64] nf, &[int64] pi, &[float64] pf, int64 node, float64 x0, float64 y0, float64 x1, float64 y1, &[int64] out, &[int64] cnt) {
+    $var: int64 p <- 0;
+    $var: int64 c <- ni[(node * 4) as uint64];
+    $var: int64 i <- 0;
+    $if (nf[(node * 4) as uint64] > x1 || nf[(node * 4 + 2) as uint64] < x0 || nf[(node * 4 + 1) as uint64] > y1 || nf[(node * 4 + 3) as uint64] < y0) { $ret; }
+    $if (c >= 0) {
+        $while (i < 4) { quad_rect_rec(ni, nf, pi, pf, c + i, x0, y0, x1, y1, out, cnt); i += 1; }
+        $ret;
+    }
+    p <- ni[(node * 4 + 1) as uint64];
+    $while (p >= 0) {
+        $if (pf[(p * 2) as uint64] >= x0 && pf[(p * 2) as uint64] <= x1 && pf[(p * 2 + 1) as uint64] >= y0 && pf[(p * 2 + 1) as uint64] <= y1) {
+            $if ((cnt[0] as uint64) < out.len) { out[cnt[0] as uint64] <- p; }
+            cnt[0] += 1;
+        }
+        p <- pi[(p * 2) as uint64];
+    }
+    $ret;
+}
+
+$fn:"quad_query_rect"(&[int64] ni, &[float64] nf, &[int64] pi, &[float64] pf, &[int64] hdr, float64 x0, float64 y0, float64 x1, float64 y1, &[int64] out, &[int64] cnt) -> int64 {
+    $if (x0 != x0 || y0 != y0 || x1 != x1 || y1 != y1 || x0 > x1 || y0 > y1) { $ret ERR_TREE_BOUNDS_INVALID; }
+    cnt[0] <- 0;
+    quad_rect_rec(ni, nf, pi, pf, 0, x0, y0, x1, y1, out, cnt);
+    $if (cnt[0] > (out.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $ret cnt[0];
+}
+
+$fn:"quad_payload"(&[int64] pi, int64 id) -> int64 { $ret pi[(id * 2 + 1) as uint64]; }
+$fn:"quad_point_count"(&[int64] hdr) -> int64 { $ret hdr[1]; }
+$fn:"quad_node_count"(&[int64] hdr) -> int64 { $ret hdr[0]; }

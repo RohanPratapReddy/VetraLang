@@ -1,0 +1,183 @@
+$lang: 8;
+# bvh.vtra : BvhTree over n rectangles (float64, boxes[4 * i .. 4 * i + 3] = xmin, ymin, xmax, ymax) built with the surface area heuristic (half perimeter in two dimensions).
+# Node cost: split = 1 + (A_left * N_left + A_right * N_right) / A_node against a leaf cost N; every split position of both axes (rectangles sorted by center) is evaluated; a node of at most 4 rectangles becomes a leaf when that is cheaper; a node of zero extent is split in the middle.
+# Tables: idx n words, key n floats (scratch), sa n floats (scratch), ni 4 words per node (lo, hi, left, right; left -1 = leaf), nf 4 floats per node (rectangle), hdr 2 words (n, nodes used); nodes needed: at most 2 n - 1.
+#   bvh_build_sah(boxes, n, idx, key, sa, ni, nf, hdr) -> int64    0, ERR_TREE_INVALID_PARAM (n < 1, NaN or reversed rectangle), ERR_TREE_DIMENSION_MISMATCH, ERR_TREE_CAPACITY_EXCEEDED
+#   bvh_ray_intersect_first(boxes, idx, ni, nf, hdr, ox, oy, dx, dy, outi, outt) -> int64    1 hit (rectangle index in outi[0], entry parameter t >= 0 in outt[0]; the smallest t, ties by the smaller index), 0 miss, ERR_TREE_INVALID_PARAM (zero or NaN direction)
+#   bvh_box_hit(boxes, i, ox, oy, dx, dy) -> float64               entry parameter of the ray on rectangle i, or -1.0 on a miss (the same slab test the traversal uses)
+$import: ../errors;
+$import: ../spatial_util;
+
+$fn:"bvh_measure"(&[float64] b, int64 o) -> float64 { $ret (b[(o + 2) as uint64] - b[o as uint64]) + (b[(o + 3) as uint64] - b[(o + 1) as uint64]); }
+
+$fn:"bvh_grow"(&[float64] dst, int64 d, &[float64] src, int64 s) {
+    $if (src[s as uint64] < dst[d as uint64]) { dst[d as uint64] <- src[s as uint64]; }
+    $if (src[(s + 1) as uint64] < dst[(d + 1) as uint64]) { dst[(d + 1) as uint64] <- src[(s + 1) as uint64]; }
+    $if (src[(s + 2) as uint64] > dst[(d + 2) as uint64]) { dst[(d + 2) as uint64] <- src[(s + 2) as uint64]; }
+    $if (src[(s + 3) as uint64] > dst[(d + 3) as uint64]) { dst[(d + 3) as uint64] <- src[(s + 3) as uint64]; }
+    $ret;
+}
+
+$fn:"bvh_set_box"(&[float64] dst, int64 d, &[float64] src, int64 s) {
+    dst[d as uint64] <- src[s as uint64]; dst[(d + 1) as uint64] <- src[(s + 1) as uint64]; dst[(d + 2) as uint64] <- src[(s + 2) as uint64]; dst[(d + 3) as uint64] <- src[(s + 3) as uint64];
+    $ret;
+}
+
+$fn:"bvh_sort_axis"(&[float64] boxes, &[int64] idx, &[float64] key, int64 lo, int64 hi, int64 axis) {
+    $var: int64 i <- lo;
+    $while (i < hi) {
+        key[idx[i as uint64] as uint64] <- (boxes[(idx[i as uint64] * 4 + axis) as uint64] + boxes[(idx[i as uint64] * 4 + axis + 2) as uint64]) / 2.0;
+        i += 1;
+    }
+    sp_sort_by_key(idx, key, lo, hi);
+    $ret;
+}
+
+# node id (>= 0) or a negative error code
+$fn:"bvh_rec_build"(&[float64] boxes, &[int64] idx, &[float64] key, &[float64] sa, int64 lo, int64 hi, &[int64] ni, &[float64] nf, &[int64] hdr) -> int64 {
+    $var: int64 node <- hdr[1];
+    $var: int64 i <- 0;
+    $var: int64 axis <- 0;
+    $var: int64 bi <- 0 - 1;
+    $var: int64 baxis <- 0;
+    $var: int64 cnt <- hi - lo;
+    $var: int64 l <- 0;
+    $var: int64 r <- 0;
+    $var: int64 mid <- 0;
+    $var: float64 pm <- 0.0;
+    $var: float64 cost <- 0.0;
+    $var: float64 bcost <- 0.0;
+    $var: float64 acc <- 0.0;
+    $var: float64 nb <- 0.0;
+    hdr[1] <- node + 1;
+    bvh_set_box(nf, node * 4, boxes, idx[lo as uint64] * 4);
+    i <- lo + 1;
+    $while (i < hi) { bvh_grow(nf, node * 4, boxes, idx[i as uint64] * 4); i += 1; }
+    ni[(node * 4) as uint64] <- lo; ni[(node * 4 + 1) as uint64] <- hi; ni[(node * 4 + 2) as uint64] <- 0 - 1; ni[(node * 4 + 3) as uint64] <- 0 - 1;
+    $if (cnt == 1) { $ret node; }
+    pm <- bvh_measure(nf, node * 4);
+    mid <- (lo + hi) // 2;
+    $if (pm <= 0.0) {
+        $if (cnt <= 4) { $ret node; }
+        bvh_sort_axis(boxes, idx, key, lo, hi, 0);
+    } $else {
+        bi <- 0 - 1; axis <- 0;
+        $while (axis < 2) {
+            bvh_sort_axis(boxes, idx, key, lo, hi, axis);
+            # sa[i] = measure of the union of the rectangles i .. hi - 1; the scratch is indexed by position
+            nb <- 0.0;
+            $var: float64 ux0 <- 0.0; $var: float64 uy0 <- 0.0; $var: float64 ux1 <- 0.0; $var: float64 uy1 <- 0.0;
+            i <- hi - 1;
+            ux0 <- boxes[(idx[i as uint64] * 4) as uint64]; uy0 <- boxes[(idx[i as uint64] * 4 + 1) as uint64]; ux1 <- boxes[(idx[i as uint64] * 4 + 2) as uint64]; uy1 <- boxes[(idx[i as uint64] * 4 + 3) as uint64];
+            sa[i as uint64] <- (ux1 - ux0) + (uy1 - uy0);
+            i -= 1;
+            $while (i > lo) {
+                $if (boxes[(idx[i as uint64] * 4) as uint64] < ux0) { ux0 <- boxes[(idx[i as uint64] * 4) as uint64]; }
+                $if (boxes[(idx[i as uint64] * 4 + 1) as uint64] < uy0) { uy0 <- boxes[(idx[i as uint64] * 4 + 1) as uint64]; }
+                $if (boxes[(idx[i as uint64] * 4 + 2) as uint64] > ux1) { ux1 <- boxes[(idx[i as uint64] * 4 + 2) as uint64]; }
+                $if (boxes[(idx[i as uint64] * 4 + 3) as uint64] > uy1) { uy1 <- boxes[(idx[i as uint64] * 4 + 3) as uint64]; }
+                sa[i as uint64] <- (ux1 - ux0) + (uy1 - uy0);
+                i -= 1;
+            }
+            ux0 <- boxes[(idx[lo as uint64] * 4) as uint64]; uy0 <- boxes[(idx[lo as uint64] * 4 + 1) as uint64]; ux1 <- boxes[(idx[lo as uint64] * 4 + 2) as uint64]; uy1 <- boxes[(idx[lo as uint64] * 4 + 3) as uint64];
+            i <- lo + 1;
+            $while (i < hi) {
+                acc <- (ux1 - ux0) + (uy1 - uy0);
+                cost <- 1.0 + (acc * ((i - lo) as float64) + sa[i as uint64] * ((hi - i) as float64)) / pm;
+                $if (bi < 0 || cost < bcost) { bi <- i; bcost <- cost; baxis <- axis; }
+                $if (boxes[(idx[i as uint64] * 4) as uint64] < ux0) { ux0 <- boxes[(idx[i as uint64] * 4) as uint64]; }
+                $if (boxes[(idx[i as uint64] * 4 + 1) as uint64] < uy0) { uy0 <- boxes[(idx[i as uint64] * 4 + 1) as uint64]; }
+                $if (boxes[(idx[i as uint64] * 4 + 2) as uint64] > ux1) { ux1 <- boxes[(idx[i as uint64] * 4 + 2) as uint64]; }
+                $if (boxes[(idx[i as uint64] * 4 + 3) as uint64] > uy1) { uy1 <- boxes[(idx[i as uint64] * 4 + 3) as uint64]; }
+                i += 1;
+            }
+            axis += 1;
+        }
+        $if (cnt <= 4 && bcost >= (cnt as float64)) { $ret node; }
+        bvh_sort_axis(boxes, idx, key, lo, hi, baxis);
+        mid <- bi;
+    }
+    l <- bvh_rec_build(boxes, idx, key, sa, lo, mid, ni, nf, hdr);
+    $if (l < 0) { $ret l; }
+    r <- bvh_rec_build(boxes, idx, key, sa, mid, hi, ni, nf, hdr);
+    $if (r < 0) { $ret r; }
+    ni[(node * 4 + 2) as uint64] <- l; ni[(node * 4 + 3) as uint64] <- r;
+    $ret node;
+}
+
+$fn:"bvh_build_sah"(&[float64] boxes, int64 n, &[int64] idx, &[float64] key, &[float64] sa, &[int64] ni, &[float64] nf, &[int64] hdr) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 r <- 0;
+    $if (n < 1 || hdr.len < 2) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((boxes.len as int64) < 4 * n || (idx.len as int64) < n || (key.len as int64) < n || (sa.len as int64) < n) { $ret ERR_TREE_DIMENSION_MISMATCH; }
+    $if ((ni.len as int64) < 4 * (2 * n - 1) || (nf.len as int64) < 4 * (2 * n - 1)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i < n) {
+        $if (boxes[(i * 4) as uint64] != boxes[(i * 4) as uint64] || boxes[(i * 4 + 1) as uint64] != boxes[(i * 4 + 1) as uint64] || boxes[(i * 4 + 2) as uint64] != boxes[(i * 4 + 2) as uint64] || boxes[(i * 4 + 3) as uint64] != boxes[(i * 4 + 3) as uint64]) { $ret ERR_TREE_INVALID_PARAM; }
+        $if (boxes[(i * 4) as uint64] > boxes[(i * 4 + 2) as uint64] || boxes[(i * 4 + 1) as uint64] > boxes[(i * 4 + 3) as uint64]) { $ret ERR_TREE_INVALID_PARAM; }
+        idx[i as uint64] <- i;
+        i += 1;
+    }
+    hdr[0] <- n; hdr[1] <- 0;
+    r <- bvh_rec_build(boxes, idx, key, sa, 0, n, ni, nf, hdr);
+    $if (r < 0) { hdr[0] <- 0; hdr[1] <- 0; $ret 0 - r; }
+    $ret TREE_OK;
+}
+
+# entry parameter of the ray (ox, oy) + t (dx, dy), t >= 0, on the rectangle at boxes[o ..]; -1.0 on a miss
+$fn:"bvh_slab"(&[float64] boxes, int64 o, float64 ox, float64 oy, float64 dx, float64 dy) -> float64 {
+    $var: float64 tn <- 0.0;
+    $var: float64 tf <- sp_inf();
+    $var: float64 t1 <- 0.0;
+    $var: float64 t2 <- 0.0;
+    $var: float64 sw <- 0.0;
+    $if (dx == 0.0) {
+        $if (ox < boxes[o as uint64] || ox > boxes[(o + 2) as uint64]) { $ret 0.0 - 1.0; }
+    } $else {
+        t1 <- (boxes[o as uint64] - ox) / dx; t2 <- (boxes[(o + 2) as uint64] - ox) / dx;
+        $if (t1 > t2) { sw <- t1; t1 <- t2; t2 <- sw; }
+        $if (t1 > tn) { tn <- t1; }
+        $if (t2 < tf) { tf <- t2; }
+    }
+    $if (dy == 0.0) {
+        $if (oy < boxes[(o + 1) as uint64] || oy > boxes[(o + 3) as uint64]) { $ret 0.0 - 1.0; }
+    } $else {
+        t1 <- (boxes[(o + 1) as uint64] - oy) / dy; t2 <- (boxes[(o + 3) as uint64] - oy) / dy;
+        $if (t1 > t2) { sw <- t1; t1 <- t2; t2 <- sw; }
+        $if (t1 > tn) { tn <- t1; }
+        $if (t2 < tf) { tf <- t2; }
+    }
+    $if (tn > tf) { $ret 0.0 - 1.0; }
+    $ret tn;
+}
+
+$fn:"bvh_box_hit"(&[float64] boxes, int64 i, float64 ox, float64 oy, float64 dx, float64 dy) -> float64 { $ret bvh_slab(boxes, i * 4, ox, oy, dx, dy); }
+
+$fn:"bvh_ray_rec"(&[float64] boxes, &[int64] idx, &[int64] ni, &[float64] nf, int64 node, float64 ox, float64 oy, float64 dx, float64 dy, &[int64] outi, &[float64] outt) {
+    $var: int64 i <- 0;
+    $var: int64 id <- 0;
+    $var: float64 t <- bvh_slab(nf, node * 4, ox, oy, dx, dy);
+    $if (t < 0.0) { $ret; }
+    $if (outi[0] >= 0 && t > outt[0]) { $ret; }
+    $if (ni[(node * 4 + 2) as uint64] < 0) {
+        i <- ni[(node * 4) as uint64];
+        $while (i < ni[(node * 4 + 1) as uint64]) {
+            id <- idx[i as uint64];
+            t <- bvh_slab(boxes, id * 4, ox, oy, dx, dy);
+            $if (t >= 0.0 && (outi[0] < 0 || t < outt[0] || (t == outt[0] && id < outi[0]))) { outi[0] <- id; outt[0] <- t; }
+            i += 1;
+        }
+        $ret;
+    }
+    bvh_ray_rec(boxes, idx, ni, nf, ni[(node * 4 + 2) as uint64], ox, oy, dx, dy, outi, outt);
+    bvh_ray_rec(boxes, idx, ni, nf, ni[(node * 4 + 3) as uint64], ox, oy, dx, dy, outi, outt);
+    $ret;
+}
+
+$fn:"bvh_ray_intersect_first"(&[float64] boxes, &[int64] idx, &[int64] ni, &[float64] nf, &[int64] hdr, float64 ox, float64 oy, float64 dx, float64 dy, &[int64] outi, &[float64] outt) -> int64 {
+    $if (ox != ox || oy != oy || dx != dx || dy != dy || (dx == 0.0 && dy == 0.0) || outi.len < 1 || outt.len < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    outi[0] <- 0 - 1; outt[0] <- 0.0;
+    $if (hdr[0] < 1) { $ret 0; }
+    bvh_ray_rec(boxes, idx, ni, nf, 0, ox, oy, dx, dy, outi, outt);
+    $if (outi[0] < 0) { $ret 0; }
+    $ret 1;
+}

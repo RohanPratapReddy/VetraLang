@@ -1,0 +1,73 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:2400] ri; $buf[float64:8000] rf; $buf[float64:400] bx; $buf[int64:400] out; $buf[int64:2] cnt; $buf[int64:16] op; $buf[float64:16] od;
+$fn:"nextr"(int64 s) -> int64 { $ret (s * 75 + 74) % 65537; }
+$fn:"sort_ids"(&[int64] v, int64 n) {
+    $var: int64 i <- 1; $var: int64 j <- 0; $var: int64 t <- 0;
+    $while (i < n) { t <- v[i as uint64]; j <- i - 1; $while (j >= 0 && v[j as uint64] > t) { v[(j + 1) as uint64] <- v[j as uint64]; j -= 1; } v[(j + 1) as uint64] <- t; i += 1; }
+    $ret;
+}
+$fn:"queries"(int64 n, int64 seed) {
+    $var: int64 s <- seed; $var: int64 qi <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 w <- 0; $var: int64 r <- 0; $var: int64 i <- 0;
+    $while (qi < 10) {
+        s <- nextr(s); x <- s % 34; s <- nextr(s); y <- s % 34; s <- nextr(s); w <- s % 12;
+        r <- rstar_query_overlapping(ri[0:2400], rf[0:8000], (x as float64), (y as float64), ((x + w) as float64), ((y + w // 2) as float64), out[0:400], cnt[0:2]);
+        sort_ids(out[0:400], r); i <- 0;
+        tk_i64(r); tk_str(": "); $while (i < r) { tk_i64(out[i as uint64]); tk_str(" "); i += 1; } tk_nl();
+        qi += 1;
+    }
+    qi <- 0;
+    $while (qi < 8) {
+        s <- nextr(s); x <- s % 40; s <- nextr(s); y <- s % 40;
+        r <- rstar_nearest_k(ri[0:2400], rf[0:8000], (x as float64), (y as float64), 5, op[0:16], od[0:16], cnt[0:2]);
+        tk_i64(r); tk_str(": "); i <- 0; $while (i < r) { tk_i64(od[i as uint64] as int64); tk_str(" "); i += 1; } tk_nl();
+        qi += 1;
+    }
+    $ret;
+}
+$fn:"run_set"(int64 mm, int64 maxn, int64 n, int64 seed) {
+    $var: int64 s <- seed; $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 w <- 0; $var: int64 h <- 0; $var: int64 bad <- 0; $var: int64 r <- 0;
+    tk_i64(rstar_init(ri[0:2400], rf[0:8000], mm, maxn)); tk_nl();
+    $while (i < n) {
+        s <- nextr(s); x <- s % 32; s <- nextr(s); y <- s % 32; s <- nextr(s); w <- s % 5; s <- nextr(s); h <- s % 4;
+        r <- rstar_insert(ri[0:2400], rf[0:8000], (x as float64), (y as float64), ((x + w) as float64), ((y + h) as float64), i);
+        $if (r != 0) { tk_i64(r); tk_str(" "); }
+        $if (rstar_verify(ri[0:2400], rf[0:8000]) != 0) { bad += 1; }
+        i += 1;
+    }
+    tk_nl(); tk_i64(rstar_size(ri[0:2400])); tk_str(" "); tk_i64(bad); tk_str(" "); tk_check("height", rstar_height(ri[0:2400]) >= 2); tk_nl();
+    queries(n, seed + 1);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0; $var: int64 r <- 0; $var: int64 s <- 5; $var: int64 ok <- 0; $var: int64 last <- 0;
+    tk_init();
+    run_set(5, 200, 150, 3);
+    run_set(16, 100, 300, 9);
+    run_set(4, 200, 120, 21);
+    # empty tree and hostile input
+    rstar_init(ri[0:2400], rf[0:8000], 4, 10);
+    tk_i64(rstar_nearest_k(ri[0:2400], rf[0:8000], 1.0, 1.0, 3, op[0:16], od[0:16], cnt[0:2]));
+    tk_i64(rstar_query_overlapping(ri[0:2400], rf[0:8000], 0.0, 0.0, 9.0, 9.0, out[0:400], cnt[0:2]));
+    tk_i64(rstar_verify(ri[0:2400], rf[0:8000]));
+    tk_i64(rstar_insert(ri[0:2400], rf[0:8000], 3.0, 0.0, 1.0, 1.0, 1));
+    tk_i64(rstar_query_overlapping(ri[0:2400], rf[0:8000], 3.0, 0.0, 1.0, 1.0, out[0:400], cnt[0:2]));
+    tk_i64(rstar_nearest_k(ri[0:2400], rf[0:8000], 1.0, 1.0, 0, op[0:16], od[0:16], cnt[0:2]));
+    tk_i64(rstar_init(ri[0:2400], rf[0:8000], 3, 10));
+    tk_i64(rstar_init(ri[0:2400], rf[0:8000], 4, 4000)); tk_nl();
+    # node capacity: inserts fail cleanly with the capacity code, the tree stays valid and answers match a scan of the accepted rectangles
+    rstar_init(ri[0:2400], rf[0:8000], 4, 12);
+    i <- 0; last <- 0; ok <- 0;
+    $while (i < 60) {
+        s <- nextr(s); bx[(i * 4) as uint64] <- ((s % 20) as float64); s <- nextr(s); bx[(i * 4 + 1) as uint64] <- ((s % 20) as float64);
+        bx[(i * 4 + 2) as uint64] <- bx[(i * 4) as uint64] + 1.0; bx[(i * 4 + 3) as uint64] <- bx[(i * 4 + 1) as uint64] + 2.0;
+        r <- rstar_insert(ri[0:2400], rf[0:8000], bx[(i * 4) as uint64], bx[(i * 4 + 1) as uint64], bx[(i * 4 + 2) as uint64], bx[(i * 4 + 3) as uint64], i);
+        $if (r == 0) { $if (last == 0) { ok += 1; } } $else { $if (last == 0) { last <- r; } }
+        i += 1;
+    }
+    tk_i64(last); tk_str(" "); tk_check("some accepted", ok >= 10 && ok < 60); tk_i64(rstar_size(ri[0:2400]) - ok); tk_i64(rstar_verify(ri[0:2400], rf[0:8000])); tk_nl();
+    r <- rstar_query_overlapping(ri[0:2400], rf[0:8000], 0.0, 0.0, 30.0, 30.0, out[0:400], cnt[0:2]);
+    tk_i64(r - ok); tk_nl();
+    $ret tk_finish();
+}

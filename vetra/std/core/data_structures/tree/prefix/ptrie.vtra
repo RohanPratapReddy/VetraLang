@@ -1,0 +1,189 @@
+$lang: 8;
+# ptrie.vtra : general PrefixTrie over any byte alphabet with int64 values, in caller tables (the a .. z counting trie of trie.vtra stays as the fast path for lower case words).
+#   nd  node table, stride 5: byte, first child, next sibling (children sorted by byte), value, has value. Node 0 is the root.   hd  header of at least 4 words: 0 nodes used, 1 key count, 2 node capacity.
+#   ptrie_init(nd, hd) -> int64                        0 or ERR_TREE_CAPACITY_EXCEEDED (nd shorter than one node or hd shorter than 4)
+#   ptrie_insert(nd, hd, key, val, old) -> int64       0 new key, 1 replaced (old[0] receives the previous value), ERR_TREE_CAPACITY_EXCEEDED (counted before any change). The empty key is allowed.
+#   ptrie_get(nd, hd, key, out) -> int64               0 and out[0], or ERR_TREE_KEY_NOT_FOUND
+#   ptrie_longest_common_prefix(nd, hd, query) -> int64   length of the longest prefix of query that is a prefix of a stored key (query[0 : n] is the doc's str)
+#   ptrie_iter_begin(nd, hd, it, kb, prefix) -> int64  starts the iterator over the keys with the prefix, in byte order, a shorter key before its extensions; 0 or ERR_TREE_CAPACITY_EXCEEDED (it shorter than 16 words or kb shorter than the prefix)
+#   ptrie_iter_next(nd, hd, it, kb, out) -> int64      1 a key was produced (out[0] its length in kb, out[1] its value), 0 the iterator is done, ERR_TREE_CAPACITY_EXCEEDED when kb or the stack in it is too short
+#   ptrie_starts_with_keys(nd, hd, prefix, it, kb, ob, oo, cnt) -> int64   all keys with the prefix concatenated into ob, oo[i] .. oo[i + 1] the bytes of key i (oo has cnt + 1 entries); cnt[0] keys; 0 or ERR_TREE_CAPACITY_EXCEEDED (the keys that fit are complete)
+#   ptrie_from_str(nd, hd, text, sep) -> int64         inserts the pieces of text between sep bytes (empty pieces skipped), the value of a key being its piece number; the number of pieces, or a negative error code
+#   ptrie_len(hd) -> int64
+$import: ../errors;
+
+$const: int64 PT_STRIDE <- 5;
+
+$fn:"ptrie_init"(&[int64] nd, &[int64] hd) -> int64 {
+    $if ((nd.len as int64) < PT_STRIDE || (hd.len as int64) < 4) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    nd[0] <- 0; nd[1] <- 0 - 1; nd[2] <- 0 - 1; nd[3] <- 0; nd[4] <- 0;
+    hd[0] <- 1; hd[1] <- 0; hd[2] <- (nd.len as int64) // PT_STRIDE;
+    $ret TREE_OK;
+}
+
+$fn:"pt_child"(&[int64] nd, int64 node, int64 b) -> int64 {
+    $var: int64 c <- nd[(node * PT_STRIDE + 1) as uint64];
+    $while (c >= 0 && nd[(c * PT_STRIDE) as uint64] < b) { c <- nd[(c * PT_STRIDE + 2) as uint64]; }
+    $if (c >= 0 && nd[(c * PT_STRIDE) as uint64] == b) { $ret c; }
+    $ret 0 - 1;
+}
+
+# node of the key, or -1
+$fn:"pt_walk"(&[int64] nd, &[uint8] key) -> int64 {
+    $var: int64 node <- 0;
+    $var: uint64 i <- 0;
+    $while (i < key.len) {
+        node <- pt_child(nd, node, key[i] as int64);
+        $if (node < 0) { $ret 0 - 1; }
+        i += 1;
+    }
+    $ret node;
+}
+
+$fn:"pt_add_child"(&[int64] nd, &[int64] hd, int64 node, int64 b) -> int64 {
+    $var: int64 id <- hd[0];
+    $var: int64 c <- nd[(node * PT_STRIDE + 1) as uint64];
+    $var: int64 prev <- 0 - 1;
+    hd[0] <- id + 1;
+    nd[(id * PT_STRIDE) as uint64] <- b; nd[(id * PT_STRIDE + 1) as uint64] <- 0 - 1; nd[(id * PT_STRIDE + 3) as uint64] <- 0; nd[(id * PT_STRIDE + 4) as uint64] <- 0;
+    $while (c >= 0 && nd[(c * PT_STRIDE) as uint64] < b) { prev <- c; c <- nd[(c * PT_STRIDE + 2) as uint64]; }
+    nd[(id * PT_STRIDE + 2) as uint64] <- c;
+    $if (prev < 0) { nd[(node * PT_STRIDE + 1) as uint64] <- id; } $else { nd[(prev * PT_STRIDE + 2) as uint64] <- id; }
+    $ret id;
+}
+
+$fn:"ptrie_insert"(&[int64] nd, &[int64] hd, &[uint8] key, int64 val, &[int64] old) -> int64 {
+    $var: int64 node <- 0;
+    $var: int64 c <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 need <- 0;
+    $var: bool fresh <- false;
+    # nodes still missing on the path of the key
+    $while (i < key.len) {
+        $if (!fresh) { c <- pt_child(nd, node, key[i] as int64); $if (c < 0) { fresh <- true; } $else { node <- c; } }
+        $if (fresh) { need += 1; }
+        i += 1;
+    }
+    $if (hd[0] + need > hd[2]) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    node <- 0; i <- 0;
+    $while (i < key.len) {
+        c <- pt_child(nd, node, key[i] as int64);
+        $if (c < 0) { c <- pt_add_child(nd, hd, node, key[i] as int64); }
+        node <- c; i += 1;
+    }
+    $if (nd[(node * PT_STRIDE + 4) as uint64] == 1) { old[0] <- nd[(node * PT_STRIDE + 3) as uint64]; nd[(node * PT_STRIDE + 3) as uint64] <- val; $ret 1; }
+    nd[(node * PT_STRIDE + 3) as uint64] <- val; nd[(node * PT_STRIDE + 4) as uint64] <- 1; hd[1] += 1;
+    $ret TREE_OK;
+}
+
+$fn:"ptrie_get"(&[int64] nd, &[int64] hd, &[uint8] key, &[int64] out) -> int64 {
+    $var: int64 node <- pt_walk(nd, key);
+    $if (node < 0 || nd[(node * PT_STRIDE + 4) as uint64] != 1) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    out[0] <- nd[(node * PT_STRIDE + 3) as uint64];
+    $ret TREE_OK;
+}
+
+$fn:"ptrie_len"(&[int64] hd) -> int64 { $ret hd[1]; }
+
+$fn:"ptrie_longest_common_prefix"(&[int64] nd, &[int64] hd, &[uint8] query) -> int64 {
+    $var: int64 node <- 0;
+    $var: uint64 i <- 0;
+    $while (i < query.len) {
+        node <- pt_child(nd, node, query[i] as int64);
+        $if (node < 0) { $ret i as int64; }
+        i += 1;
+    }
+    $ret i as int64;
+}
+
+# iterator state it: 0 state (0 fresh, 1 running, 2 done), 1 stack size, 2 prefix length, 8 .. stack of nodes (stack[0] is the prefix node)
+$fn:"ptrie_iter_begin"(&[int64] nd, &[int64] hd, &[int64] it, &[uint8] kb, &[uint8] prefix) -> int64 {
+    $var: int64 node <- pt_walk(nd, prefix);
+    $var: uint64 i <- 0;
+    $if (it.len < 16 || kb.len < prefix.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    it[0] <- 0; it[1] <- 1; it[2] <- prefix.len as int64;
+    $if (node < 0) { it[0] <- 2; $ret TREE_OK; }
+    it[8] <- node;
+    $while (i < prefix.len) { kb[i] <- prefix[i]; i += 1; }
+    $ret TREE_OK;
+}
+
+$fn:"ptrie_iter_next"(&[int64] nd, &[int64] hd, &[int64] it, &[uint8] kb, &[int64] out) -> int64 {
+    $var: int64 cur <- 0;
+    $var: int64 sp <- it[1];
+    $var: int64 base <- it[2];
+    $var: int64 v <- 0;
+    $var: int64 s <- 0;
+    $var: bool advanced <- true;
+    $if (it[0] == 2) { $ret 0; }
+    $if (it[0] == 0) { it[0] <- 1; advanced <- false; }
+    $while (true) {
+        $if (advanced) {
+            cur <- it[(8 + sp - 1) as uint64];
+            $if (nd[(cur * PT_STRIDE + 1) as uint64] >= 0) {
+                v <- nd[(cur * PT_STRIDE + 1) as uint64];
+                $if ((8 + sp) >= (it.len as int64) || base + sp - 1 >= (kb.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+                it[(8 + sp) as uint64] <- v; kb[(base + sp - 1) as uint64] <- nd[(v * PT_STRIDE) as uint64] as uint8; sp += 1;
+            } $else {
+                v <- 0 - 1;
+                $while (sp > 1 && v < 0) {
+                    s <- it[(8 + sp - 1) as uint64]; sp -= 1;
+                    $if (nd[(s * PT_STRIDE + 2) as uint64] >= 0) {
+                        v <- nd[(s * PT_STRIDE + 2) as uint64];
+                        it[(8 + sp) as uint64] <- v; kb[(base + sp - 1) as uint64] <- nd[(v * PT_STRIDE) as uint64] as uint8; sp += 1;
+                    }
+                }
+                $if (v < 0) { it[0] <- 2; it[1] <- sp; $ret 0; }
+            }
+        }
+        advanced <- true;
+        cur <- it[(8 + sp - 1) as uint64];
+        $if (nd[(cur * PT_STRIDE + 4) as uint64] == 1) {
+            it[1] <- sp; out[0] <- base + sp - 1; out[1] <- nd[(cur * PT_STRIDE + 3) as uint64];
+            $ret 1;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"ptrie_starts_with_keys"(&[int64] nd, &[int64] hd, &[uint8] prefix, &[int64] it, &[uint8] kb, &[uint8] ob, &[int64] oo, &[int64] cnt) -> int64 {
+    $var: int64 st <- ptrie_iter_begin(nd, hd, it, kb, prefix);
+    $var: Arr[int64:2] r;
+    $var: int64 n <- 0;
+    $var: int64 used <- 0;
+    $var: int64 j <- 0;
+    cnt[0] <- 0;
+    $if (st != TREE_OK) { $ret st; }
+    $if (oo.len < 1) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    oo[0] <- 0;
+    $while (true) {
+        st <- ptrie_iter_next(nd, hd, it, kb, r[0:2]);
+        $if (st < 0) { $ret st; }
+        $if (st == 0) { $break; }
+        $if ((n + 2) > (oo.len as int64) || used + r[0] > (ob.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        j <- 0;
+        $while (j < r[0]) { ob[(used + j) as uint64] <- kb[j as uint64]; j += 1; }
+        used += r[0]; n += 1; oo[n as uint64] <- used; cnt[0] <- n;
+    }
+    $ret TREE_OK;
+}
+
+$fn:"ptrie_from_str"(&[int64] nd, &[int64] hd, &[uint8] text, int64 sep) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: int64 piece <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[int64:1] old;
+    $while (i <= text.len) {
+        $if (i == text.len || text[i] as int64 == sep) {
+            $if (i > s) {
+                st <- ptrie_insert(nd, hd, text[s:i], piece, old[0:1]);
+                $if (st < 0 || st > 1) { $ret 0 - st; }
+                piece += 1;
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret piece;
+}

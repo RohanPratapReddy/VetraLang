@@ -1,0 +1,112 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:2400] pn; $buf[int64:4] ps; $buf[int64:80] pr; $buf[int64:32] pv; $buf[int64:2560] vers;
+$buf[int64:2400] kn; $buf[int64:4] ks; $buf[int64:48] kr; $buf[int64:40] ku; $buf[int64:40] ka; $buf[int64:40] kt;
+$buf[int64:80] ft; $buf[int64:80] fm; $buf[int64:700] f2; $buf[int64:100] f2m;
+$static: int64 seed <- 5;
+$fn:"rnd"(int64 m) -> int64 { seed <- (seed * 1103515245 + 12345) % 2147483648; $ret (seed // 65536) % m; }
+$fn:"t_version_run"() -> int64 {
+    $var: int64 n <- 20; $var: int64 bad <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 l <- 0; $var: int64 r <- 0; $var: int64 v <- 0; $var: int64 s <- 0; $var: int64 o <- 0; $var: int64 base <- 0; $var: int64 vc <- 1; $var: int64 chk <- 0; $var: int64 idx <- 0;
+    $while (i < n) { pv[i as uint64] <- rnd(100); vers[i as uint64] <- pv[i as uint64]; i += 1; }
+    pseg_build(pn[0:2400], ps[0:4], pr[0:80], n, pv[0:32]);
+    i <- 0;
+    $while (i < 60) {
+        base <- rnd(vc); idx <- rnd(n); v <- rnd(100);
+        $match: pseg_update_version(pn[0:2400], ps[0:4], pr[0:80], base, idx, v) {
+            Result[int64, int64]::Ok(id) => {
+                $if (id != vc) { bad += 1; }
+                j <- 0; $while (j < n) { vers[(vc * 32 + j) as uint64] <- vers[(base * 32 + j) as uint64]; j += 1; }
+                vers[(vc * 32 + idx) as uint64] <- v; vc += 1;
+            },
+            Result[int64, int64]::Err(e) => { bad += 1; }
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 400) {
+        base <- rnd(vc); l <- rnd(n); r <- rnd(n); $if (l > r) { j <- l; l <- r; r <- j; }
+        s <- 0; j <- l; $while (j <= r) { s += vers[(base * 32 + j) as uint64]; j += 1; }
+        pseg_query_version(pn[0:2400], ps[0:4], pr[0:80], base, l, r, &o); $if (o != s) { bad += 1; } chk += s;
+        i += 1;
+    }
+    $ret bad * 1000000 + chk % 1000000;
+}
+$fn:"t_kth_run"() -> int64 {
+    $var: int64 n <- 37; $var: int64 bad <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 l <- 0; $var: int64 r <- 0; $var: int64 k <- 0; $var: int64 o <- 0; $var: int64 t <- 0; $var: int64 cnt <- 0; $var: int64 chk <- 0;
+    $while (i < n) { ka[i as uint64] <- rnd(15) - 5; i += 1; }
+    kth_build(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], ka[0:40], n);
+    i <- 0;
+    $while (i < 300) {
+        l <- rnd(n); r <- rnd(n); $if (l > r) { j <- l; l <- r; r <- j; }
+        cnt <- r - l + 1; k <- 1 + rnd(cnt);
+        j <- 0; $while (j < cnt) { kt[j as uint64] <- ka[(l + j) as uint64]; j += 1; }
+        j <- 1; $while (j < cnt) { t <- kt[j as uint64]; $var: int64 q <- j - 1; $while (q >= 0 && kt[q as uint64] > t) { kt[(q + 1) as uint64] <- kt[q as uint64]; q -= 1; } kt[(q + 1) as uint64] <- t; j += 1; }
+        kth_smallest(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], l, r, k, &o);
+        $if (o != kt[(k - 1) as uint64]) { bad += 1; } chk += o + 10;
+        i += 1;
+    }
+    $ret bad * 1000000 + chk;
+}
+$fn:"t_fenwick_run"() -> int64 {
+    $var: int64 n <- 50; $var: int64 bad <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 l <- 0; $var: int64 r <- 0; $var: int64 v <- 0; $var: int64 s <- 0; $var: int64 want <- 0; $var: int64 tg <- 0; $var: int64 chk <- 0;
+    $while (i < 300) {
+        j <- rnd(n);
+        $if (rnd(2) == 0) { v <- rnd(10); fenwick_set(ft[0:80], n, j, v); fm[j as uint64] <- v; }
+        $else { v <- rnd(7); fenwick_add(ft[0:80], n, j, v); fm[j as uint64] += v; }
+        tg <- rnd(200);
+        s <- 0; want <- n; j <- 0; $while (j < n) { s += fm[j as uint64]; $if (s >= tg) { want <- j; j <- n; } j += 1; }
+        $if (tg <= 0) { want <- 0; }
+        $if (fenwick_lower_bound(ft[0:80], n, tg) != want) { bad += 1; } chk += want;
+        l <- rnd(n); r <- rnd(n); $if (l > r) { j <- l; l <- r; r <- j; }
+        s <- 0; j <- l; $while (j <= r) { s += fm[j as uint64]; j += 1; }
+        $if (fenwick_range(ft[0:80], l, r) != s) { bad += 1; }
+        i += 1;
+    }
+    $ret bad * 1000000 + chk;
+}
+$fn:"t_fenwick_two_run"() -> int64 {
+    $var: int64 bad <- 0; $var: int64 i <- 0; $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 c <- 0; $var: int64 d <- 0; $var: int64 t <- 0; $var: int64 v <- 0; $var: int64 s <- 0; $var: int64 o <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 chk <- 0;
+    $while (i < 400) {
+        a <- rnd(8); b <- rnd(11);
+        $if (rnd(3) == 0) { v <- rnd(21) - 10; fenwick2_add(f2[0:700], 8, 11, a, b, v); f2m[(a * 11 + b) as uint64] += v; }
+        $else {
+            a <- rnd(8); c <- rnd(8); b <- rnd(11); d <- rnd(11);
+            $if (a > c) { t <- a; a <- c; c <- t; } $if (b > d) { t <- b; b <- d; d <- t; }
+            s <- 0; x <- a; $while (x <= c) { y <- b; $while (y <= d) { s += f2m[(x * 11 + y) as uint64]; y += 1; } x += 1; }
+            fenwick2_rect_sum(f2[0:700], 8, 11, a, b, c, d, &o); $if (o != s) { bad += 1; } chk += s;
+        }
+        i += 1;
+    }
+    $ret bad * 1000000 + (chk + 500000000) % 1000000;
+}
+$fn:"main"() -> int64 {
+    $var: int64 o <- 0;
+    $var: int64 id <- 0;
+    tk_init();
+    tk_i64(t_version_run()); tk_str(" "); tk_i64(t_kth_run()); tk_str(" "); tk_i64(t_fenwick_run()); tk_str(" "); tk_i64(t_fenwick_two_run()); tk_nl();
+    # hand answers: values 4 8 15 16 23 42; version 1 sets index 2 to 100
+    pv[0] <- 4; pv[1] <- 8; pv[2] <- 15; pv[3] <- 16; pv[4] <- 23; pv[5] <- 42;
+    pseg_build(pn[0:2400], ps[0:4], pr[0:80], 6, pv[0:32]);
+    $match: pseg_update_version(pn[0:2400], ps[0:4], pr[0:80], 0, 2, 100) { Result[int64, int64]::Ok(x) => { tk_i64(x); }, Result[int64, int64]::Err(e) => { tk_i64(e); } }
+    tk_str(" "); pseg_query_version(pn[0:2400], ps[0:4], pr[0:80], 0, 0, 5, &o); tk_i64(o); tk_str(" "); pseg_query_version(pn[0:2400], ps[0:4], pr[0:80], 1, 0, 5, &o); tk_i64(o); tk_str(" "); pseg_query_version(pn[0:2400], ps[0:4], pr[0:80], 1, 2, 3, &o); tk_i64(o); tk_str(" ");
+    tk_i64(pseg_query_version(pn[0:2400], ps[0:4], pr[0:80], 2, 0, 1, &o)); tk_str(" "); tk_i64(pseg_query_version(pn[0:2400], ps[0:4], pr[0:80], 0, 0, 6, &o)); tk_str(" ");
+    $match: pseg_update_version(pn[0:2400], ps[0:4], pr[0:80], 5, 0, 1) { Result[int64, int64]::Ok(x) => { tk_i64(x); }, Result[int64, int64]::Err(e) => { tk_i64(e); } }
+    tk_str(" ");
+    $match: pseg_update_version(pn[0:2400], ps[0:4], pr[0:80], 0, 6, 1) { Result[int64, int64]::Ok(x) => { tk_i64(x); }, Result[int64, int64]::Err(e) => { tk_i64(e); } }
+    tk_nl();
+    # node pool exhaustion leaves the versions untouched
+    pseg_build(pn[0:45], ps[0:4], pr[0:80], 6, pv[0:32]); tk_i64(pseg_node_count(ps[0:4])); tk_str(" ");
+    $match: pseg_update_version(pn[0:45], ps[0:4], pr[0:80], 0, 2, 100) { Result[int64, int64]::Ok(x) => { tk_i64(x); }, Result[int64, int64]::Err(e) => { tk_i64(e); } }
+    tk_str(" "); tk_i64(pseg_version_count(ps[0:4])); tk_nl();
+    # k-th smallest of 5 1 4 1 5 9 2 6: whole array 1 1 2 4 5 5 6 9 ; subarray 2..5 (4 1 5 9) 3rd = 5
+    ka[0] <- 5; ka[1] <- 1; ka[2] <- 4; ka[3] <- 1; ka[4] <- 5; ka[5] <- 9; ka[6] <- 2; ka[7] <- 6;
+    kth_build(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], ka[0:40], 8);
+    kth_smallest(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], 0, 7, 3, &o); tk_i64(o); tk_str(" "); kth_smallest(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], 0, 7, 8, &o); tk_i64(o); tk_str(" "); kth_smallest(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], 2, 5, 3, &o); tk_i64(o); tk_str(" ");
+    tk_i64(kth_smallest(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], 2, 5, 5, &o)); tk_str(" "); tk_i64(kth_smallest(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], 2, 5, 0, &o)); tk_str(" "); tk_i64(kth_build(kn[0:2400], ks[0:4], kr[0:48], ku[0:40], ka[0:40], 0)); tk_nl();
+    # fenwick: lower bound over 1 2 3 4 : prefix sums 1 3 6 10
+    id <- 0; $while (id < 80) { ft[id as uint64] <- 0; id += 1; } fenwick_add(ft[0:80], 4, 0, 1); fenwick_add(ft[0:80], 4, 1, 2); fenwick_add(ft[0:80], 4, 2, 3); fenwick_add(ft[0:80], 4, 3, 4);
+    tk_i64(fenwick_lower_bound(ft[0:80], 4, 1)); tk_str(" "); tk_i64(fenwick_lower_bound(ft[0:80], 4, 4)); tk_str(" "); tk_i64(fenwick_lower_bound(ft[0:80], 4, 10)); tk_str(" "); tk_i64(fenwick_lower_bound(ft[0:80], 4, 11)); tk_str(" ");
+    tk_i64(fenwick_set(ft[0:80], 4, 4, 1)); tk_str(" "); tk_i64(fenwick2_add(f2[0:700], 8, 11, 8, 0, 1)); tk_str(" "); tk_i64(fenwick2_rect_sum(f2[0:700], 8, 11, 3, 0, 2, 0, &o)); tk_nl();
+    $ret tk_finish();
+}

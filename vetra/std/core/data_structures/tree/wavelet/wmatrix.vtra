@@ -1,0 +1,119 @@
+$lang: 8;
+# wmatrix.vtra : WaveletMatrix over tables of common.vtra (every level is one stable partition of the whole level: zero bit entries first, hd[8 + d] the zero count).
+#   wmatrix_build(hd, rk, seq, n, bits, tmp) -> int64   as wtree_build
+#   wmatrix_access(hd, rk, i)   wmatrix_rank(hd, rk, sym, upto)   wmatrix_count_less(hd, rk, l, r, v)   wmatrix_range_quantile(hd, rk, l, r, k)   wmatrix_range_freq(hd, rk, l, r, lo, hi)   semantics of the wtree_ functions
+$import: ../errors;
+$import: ./common;
+
+$fn:"wmatrix_build"(&[int64] hd, &[int64] rk, &[int64] seq, int64 n, int64 bits, &[int64] tmp) -> int64 {
+    $var: int64 st <- wv_check_build(hd, rk, seq, n, bits, tmp);
+    $var: int64 i <- 0;
+    $var: int64 d <- 0;
+    $var: int64 w <- 0;
+    $var: int64 ones <- 0;
+    $if (st != TREE_OK) { $ret st; }
+    hd[0] <- n; hd[1] <- bits; hd[2] <- 1;
+    i <- 0; $while (i < n) { tmp[i as uint64] <- seq[i as uint64]; i += 1; }
+    $while (d < bits) {
+        i <- 0; ones <- 0;
+        rk[(d * (n + 1)) as uint64] <- 0;
+        $while (i < n) {
+            ones += wv_bit_of(tmp[i as uint64], bits, d);
+            rk[(d * (n + 1) + i + 1) as uint64] <- ones;
+            i += 1;
+        }
+        hd[(8 + d) as uint64] <- n - ones;
+        w <- 0;
+        i <- 0; $while (i < n) { $if (wv_bit_of(tmp[i as uint64], bits, d) == 0) { tmp[(n + w) as uint64] <- tmp[i as uint64]; w += 1; } i += 1; }
+        i <- 0; $while (i < n) { $if (wv_bit_of(tmp[i as uint64], bits, d) == 1) { tmp[(n + w) as uint64] <- tmp[i as uint64]; w += 1; } i += 1; }
+        i <- 0; $while (i < n) { tmp[i as uint64] <- tmp[(n + i) as uint64]; i += 1; }
+        d += 1;
+    }
+    $ret TREE_OK;
+}
+
+$fn:"wmatrix_access"(&[int64] hd, &[int64] rk, int64 i) -> int64 {
+    $var: int64 n <- hd[0];
+    $var: int64 bits <- hd[1];
+    $var: int64 pos <- i;
+    $var: int64 d <- 0;
+    $var: int64 val <- 0;
+    $if (i < 0 || i >= n) { $ret 0 - 1; }
+    $while (d < bits) {
+        val *= 2;
+        $if (wv_one(rk, n, d, pos + 1) - wv_one(rk, n, d, pos) == 0) { pos <- pos - wv_one(rk, n, d, pos); }
+        $else { val += 1; pos <- hd[(8 + d) as uint64] + wv_one(rk, n, d, pos); }
+        d += 1;
+    }
+    $ret val;
+}
+
+$fn:"wmatrix_rank"(&[int64] hd, &[int64] rk, int64 sym, int64 upto0) -> int64 {
+    $var: int64 n <- hd[0];
+    $var: int64 bits <- hd[1];
+    $var: int64 l <- 0;
+    $var: int64 r <- upto0;
+    $var: int64 d <- 0;
+    $if (r > n) { r <- n; }
+    $if (sym < 0 || sym >= wv_pow2(bits) || r <= 0) { $ret 0; }
+    $while (d < bits && l < r) {
+        $if (wv_bit_of(sym, bits, d) == 0) { l <- l - wv_one(rk, n, d, l); r <- r - wv_one(rk, n, d, r); }
+        $else { l <- hd[(8 + d) as uint64] + wv_one(rk, n, d, l); r <- hd[(8 + d) as uint64] + wv_one(rk, n, d, r); }
+        d += 1;
+    }
+    $ret r - l;
+}
+
+$fn:"wmatrix_count_less"(&[int64] hd, &[int64] rk, int64 l0, int64 r0, int64 v) -> int64 {
+    $var: int64 n <- hd[0];
+    $var: int64 bits <- hd[1];
+    $var: int64 l <- l0;
+    $var: int64 r <- r0;
+    $var: int64 d <- 0;
+    $var: int64 res <- 0;
+    $var: int64 nl <- 0;
+    $var: int64 nr <- 0;
+    $if (l < 0) { l <- 0; }
+    $if (r > n) { r <- n; }
+    $if (l >= r || v <= 0) { $ret 0; }
+    $if (v >= wv_pow2(bits)) { $ret r - l; }
+    $while (d < bits && l < r) {
+        nl <- l - wv_one(rk, n, d, l); nr <- r - wv_one(rk, n, d, r);
+        $if (wv_bit_of(v, bits, d) == 0) { l <- nl; r <- nr; }
+        $else {
+            res += nr - nl;
+            l <- hd[(8 + d) as uint64] + wv_one(rk, n, d, l); r <- hd[(8 + d) as uint64] + wv_one(rk, n, d, r);
+        }
+        d += 1;
+    }
+    $ret res;
+}
+
+$fn:"wmatrix_range_quantile"(&[int64] hd, &[int64] rk, int64 l0, int64 r0, int64 k0) -> int64 {
+    $var: int64 n <- hd[0];
+    $var: int64 bits <- hd[1];
+    $var: int64 l <- l0;
+    $var: int64 r <- r0;
+    $var: int64 k <- k0;
+    $var: int64 d <- 0;
+    $var: int64 val <- 0;
+    $var: int64 nl <- 0;
+    $var: int64 nr <- 0;
+    $if (l < 0 || r > n || l >= r || k < 0 || k >= r - l) { $ret 0 - 1; }
+    $while (d < bits) {
+        nl <- l - wv_one(rk, n, d, l); nr <- r - wv_one(rk, n, d, r);
+        val *= 2;
+        $if (k < nr - nl) { l <- nl; r <- nr; }
+        $else {
+            k -= nr - nl; val += 1;
+            l <- hd[(8 + d) as uint64] + wv_one(rk, n, d, l); r <- hd[(8 + d) as uint64] + wv_one(rk, n, d, r);
+        }
+        d += 1;
+    }
+    $ret val;
+}
+
+$fn:"wmatrix_range_freq"(&[int64] hd, &[int64] rk, int64 l, int64 r, int64 lo, int64 hi) -> int64 {
+    $if (lo > hi) { $ret 0; }
+    $ret wmatrix_count_less(hd, rk, l, r, hi + 1) - wmatrix_count_less(hd, rk, l, r, lo);
+}

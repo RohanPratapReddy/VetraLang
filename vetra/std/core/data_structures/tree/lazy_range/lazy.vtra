@@ -1,0 +1,129 @@
+$lang: 8;
+# lazy.vtra : generic lazy segment tree (monoid of values T, monoid of tags F) over caller tables; recursive 1-based layout with 4 * n nodes (t and lz need 4 * n entries).
+#   Callbacks: op(T, T) -> T associative combine with identity e; mapping(F, T, int64 len) -> T applies a tag to a node value of len elements; compose(F new, F old) -> F; fid is the identity tag (compared with !=).
+#   lazy_build[T, F](t, lz, n, vals, fid, op) -> int64              0, ERR_TREE_INVALID_PARAM or ERR_TREE_CAPACITY_EXCEEDED
+#   lazy_range_apply[T, F](t, lz, n, l, r, f, fid, op, mapping, compose) -> int64     0 or ERR_TREE_INDEX_OUT_OF_RANGE (l .. r inclusive)
+#   lazy_range_fold[T, F](t, lz, n, l, r, e, fid, op, mapping, compose) -> Result[T, int64]
+#   lazy_point_get[T, F](t, lz, n, i, e, fid, op, mapping, compose) -> Result[T, int64]
+#   lazy_max_right[T, F](t, lz, acc, n, l, e, fid, op, mapping, compose, pred) -> Result[int64, int64]    largest r in l .. n such that pred(fold(l .. r - 1)) holds (pred(e) must hold); acc is a caller slice of at least one T used as scratch
+#   lazy_min_left[T, F](t, lz, acc, n, r, e, fid, op, mapping, compose, pred) -> Result[int64, int64]     smallest l in 0 .. r such that pred(fold(l .. r - 1)) holds
+#   Instances are named explicitly, e.g. lazy_range_fold[int64, int64](...).
+$import: ../errors;
+$import: ../generic;
+
+$fn:"lazy_pull"[T, F](&[T] t, int64 x, fn(T, T) -> T op) {
+    t[x as uint64] <- op(t[(2 * x) as uint64], t[(2 * x + 1) as uint64]);
+    $ret;
+}
+
+$fn:"lazy_rec_build"[T, F](&[T] t, &[F] lz, int64 x, int64 l, int64 r, &[T] vals, F fid, fn(T, T) -> T op) {
+    $var: int64 m <- (l + r) // 2;
+    lz[x as uint64] <- fid;
+    $if (l == r) { t[x as uint64] <- vals[l as uint64]; $ret; }
+    lazy_rec_build[T, F](t, lz, 2 * x, l, m, vals, fid, op);
+    lazy_rec_build[T, F](t, lz, 2 * x + 1, m + 1, r, vals, fid, op);
+    lazy_pull[T, F](t, x, op);
+    $ret;
+}
+
+$fn:"lazy_build"[T, F](&[T] t, &[F] lz, int64 n, &[T] vals, F fid, fn(T, T) -> T op) -> int64 {
+    $if (n < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((t.len as int64) < 4 * n || (lz.len as int64) < 4 * n || (vals.len as int64) < n) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    lazy_rec_build[T, F](t, lz, 1, 0, n - 1, vals, fid, op);
+    $ret TREE_OK;
+}
+
+$fn:"lazy_all_apply"[T, F](&[T] t, &[F] lz, int64 x, int64 len, F f, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose) {
+    t[x as uint64] <- mapping(f, t[x as uint64], len);
+    lz[x as uint64] <- compose(f, lz[x as uint64]);
+    $ret;
+}
+
+$fn:"lazy_push"[T, F](&[T] t, &[F] lz, int64 x, int64 len, F fid, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose) {
+    $var: int64 ll <- (len + 1) // 2;
+    $if (lz[x as uint64] != fid) {
+        lazy_all_apply[T, F](t, lz, 2 * x, ll, lz[x as uint64], mapping, compose);
+        lazy_all_apply[T, F](t, lz, 2 * x + 1, len - ll, lz[x as uint64], mapping, compose);
+        lz[x as uint64] <- fid;
+    }
+    $ret;
+}
+
+$fn:"lazy_rec_apply"[T, F](&[T] t, &[F] lz, int64 x, int64 l, int64 r, int64 ql, int64 qr, F f, F fid, fn(T, T) -> T op, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose) {
+    $var: int64 m <- (l + r) // 2;
+    $if (qr < l || r < ql) { $ret; }
+    $if (ql <= l && r <= qr) { lazy_all_apply[T, F](t, lz, x, r - l + 1, f, mapping, compose); $ret; }
+    lazy_push[T, F](t, lz, x, r - l + 1, fid, mapping, compose);
+    lazy_rec_apply[T, F](t, lz, 2 * x, l, m, ql, qr, f, fid, op, mapping, compose);
+    lazy_rec_apply[T, F](t, lz, 2 * x + 1, m + 1, r, ql, qr, f, fid, op, mapping, compose);
+    lazy_pull[T, F](t, x, op);
+    $ret;
+}
+
+$fn:"lazy_range_apply"[T, F](&[T] t, &[F] lz, int64 n, int64 l, int64 r, F f, F fid, fn(T, T) -> T op, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose) -> int64 {
+    $if (l < 0 || r >= n || l > r) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    lazy_rec_apply[T, F](t, lz, 1, 0, n - 1, l, r, f, fid, op, mapping, compose);
+    $ret TREE_OK;
+}
+
+$fn:"lazy_rec_fold"[T, F](&[T] t, &[F] lz, int64 x, int64 l, int64 r, int64 ql, int64 qr, T e, F fid, fn(T, T) -> T op, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose) -> T {
+    $var: int64 m <- (l + r) // 2;
+    $if (qr < l || r < ql) { $ret e; }
+    $if (ql <= l && r <= qr) { $ret t[x as uint64]; }
+    lazy_push[T, F](t, lz, x, r - l + 1, fid, mapping, compose);
+    $ret op(lazy_rec_fold[T, F](t, lz, 2 * x, l, m, ql, qr, e, fid, op, mapping, compose), lazy_rec_fold[T, F](t, lz, 2 * x + 1, m + 1, r, ql, qr, e, fid, op, mapping, compose));
+}
+
+$fn:"lazy_range_fold"[T, F](&[T] t, &[F] lz, int64 n, int64 l, int64 r, T e, F fid, fn(T, T) -> T op, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose) -> Result[T, int64] {
+    $if (l < 0 || r >= n || l > r) { $ret Result[T, int64]::Err(ERR_TREE_INDEX_OUT_OF_RANGE); }
+    $ret Result[T, int64]::Ok(lazy_rec_fold[T, F](t, lz, 1, 0, n - 1, l, r, e, fid, op, mapping, compose));
+}
+
+$fn:"lazy_point_get"[T, F](&[T] t, &[F] lz, int64 n, int64 i, T e, F fid, fn(T, T) -> T op, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose) -> Result[T, int64] {
+    $ret lazy_range_fold[T, F](t, lz, n, i, i, e, fid, op, mapping, compose);
+}
+
+# walks left to right; acc holds the fold of the absorbed nodes; returns the failing leaf position or -1 when everything absorbed
+$fn:"lazy_rec_right"[T, F](&[T] t, &[F] lz, int64 x, int64 l, int64 r, int64 ql, &[T] acc, fn(T, T) -> T op, F fid, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose, fn(T) -> bool pred) -> int64 {
+    $var: int64 m <- (l + r) // 2;
+    $var: int64 res <- 0 - 1;
+    $if (r < ql) { $ret 0 - 1; }
+    $if (l >= ql && pred(op(acc[0], t[x as uint64]))) { acc[0] <- op(acc[0], t[x as uint64]); $ret 0 - 1; }
+    $if (l == r) { $ret l; }
+    lazy_push[T, F](t, lz, x, r - l + 1, fid, mapping, compose);
+    res <- lazy_rec_right[T, F](t, lz, 2 * x, l, m, ql, acc, op, fid, mapping, compose, pred);
+    $if (res != 0 - 1) { $ret res; }
+    $ret lazy_rec_right[T, F](t, lz, 2 * x + 1, m + 1, r, ql, acc, op, fid, mapping, compose, pred);
+}
+
+$fn:"lazy_max_right"[T, F](&[T] t, &[F] lz, &[T] acc, int64 n, int64 l, T e, F fid, fn(T, T) -> T op, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose, fn(T) -> bool pred) -> Result[int64, int64] {
+    $var: int64 res <- 0 - 1;
+    $if (l < 0 || l > n) { $ret Result[int64, int64]::Err(ERR_TREE_INDEX_OUT_OF_RANGE); }
+    $if (l == n) { $ret Result[int64, int64]::Ok(n); }
+    acc[0] <- e;
+    res <- lazy_rec_right[T, F](t, lz, 1, 0, n - 1, l, acc, op, fid, mapping, compose, pred);
+    $if (res == 0 - 1) { $ret Result[int64, int64]::Ok(n); }
+    $ret Result[int64, int64]::Ok(res);
+}
+
+$fn:"lazy_rec_left"[T, F](&[T] t, &[F] lz, int64 x, int64 l, int64 r, int64 qr, &[T] acc, fn(T, T) -> T op, F fid, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose, fn(T) -> bool pred) -> int64 {
+    $var: int64 m <- (l + r) // 2;
+    $var: int64 res <- 0 - 1;
+    $if (l >= qr) { $ret 0 - 1; }
+    $if (r < qr && pred(op(t[x as uint64], acc[0]))) { acc[0] <- op(t[x as uint64], acc[0]); $ret 0 - 1; }
+    $if (l == r) { $ret l + 1; }
+    lazy_push[T, F](t, lz, x, r - l + 1, fid, mapping, compose);
+    res <- lazy_rec_left[T, F](t, lz, 2 * x + 1, m + 1, r, qr, acc, op, fid, mapping, compose, pred);
+    $if (res != 0 - 1) { $ret res; }
+    $ret lazy_rec_left[T, F](t, lz, 2 * x, l, m, qr, acc, op, fid, mapping, compose, pred);
+}
+
+$fn:"lazy_min_left"[T, F](&[T] t, &[F] lz, &[T] acc, int64 n, int64 r, T e, F fid, fn(T, T) -> T op, fn(F, T, int64) -> T mapping, fn(F, F) -> F compose, fn(T) -> bool pred) -> Result[int64, int64] {
+    $var: int64 res <- 0 - 1;
+    $if (r < 0 || r > n) { $ret Result[int64, int64]::Err(ERR_TREE_INDEX_OUT_OF_RANGE); }
+    $if (r == 0) { $ret Result[int64, int64]::Ok(0); }
+    acc[0] <- e;
+    res <- lazy_rec_left[T, F](t, lz, 1, 0, n - 1, r, acc, op, fid, mapping, compose, pred);
+    $if (res == 0 - 1) { $ret Result[int64, int64]::Ok(0); }
+    $ret Result[int64, int64]::Ok(res);
+}

@@ -1,0 +1,97 @@
+$lang: 8;
+# r_star_core.vtra : table layout and box arithmetic of the R*-tree (rectangles (xmin, ymin, xmax, ymax), float64; entries carry an int64 payload).
+# The tree lives in two caller slices ri (int64) and rf (float64) sized by rstar_ri_len and rstar_rf_len for max_entries M (4 .. 16) and a node capacity maxn.
+# ri header (24 words): 0 M, 1 maxn, 2 root, 3 nodes used, 4 entry count, 5 height, 6 queue head, 7 queue tail, 8 reinsertion enabled,
+#   9 entry id base, 10 path node base, 11 path slot base, 12 level flag base, 13 queue id base, 14 queue level base, 15 scratch base, 16 queue box base (rf), 17 scratch box base (rf), 18 distance base (rf), 19 temp base (rf)
+# Then per node 2 words (level, count; leaves are level 0), per node M + 1 entry ids, path stacks, flags, the reinsertion queue (128 entries) and split scratch.
+# rf holds (M + 1) * 4 floats per node (the entry rectangles), the queue rectangles, the split scratch and 32 temporaries.
+$import: ../errors;
+
+$fn:"rstar_ri_len"(int64 m, int64 maxn) -> int64 { $ret 24 + 2 * maxn + maxn * (m + 1) + 96 + 256 + 96; }
+$fn:"rstar_rf_len"(int64 m, int64 maxn) -> int64 { $ret maxn * (m + 1) * 4 + 512 + 68 + 20 + 32; }
+
+$fn:"rs_lvl"(&[int64] ri, int64 n) -> int64 { $ret ri[(24 + 2 * n) as uint64]; }
+$fn:"rs_cnt"(&[int64] ri, int64 n) -> int64 { $ret ri[(25 + 2 * n) as uint64]; }
+$fn:"rs_eidx"(&[int64] ri, int64 n, int64 j) -> int64 { $ret ri[9] + n * (ri[0] + 1) + j; }
+$fn:"rs_eid"(&[int64] ri, int64 n, int64 j) -> int64 { $ret ri[(ri[9] + n * (ri[0] + 1) + j) as uint64]; }
+$fn:"rs_bo"(&[int64] ri, int64 n, int64 j) -> int64 { $ret (n * (ri[0] + 1) + j) * 4; }
+
+$fn:"rs_area"(&[float64] rf, int64 a) -> float64 { $ret (rf[(a + 2) as uint64] - rf[a as uint64]) * (rf[(a + 3) as uint64] - rf[(a + 1) as uint64]); }
+$fn:"rs_margin"(&[float64] rf, int64 a) -> float64 { $ret (rf[(a + 2) as uint64] - rf[a as uint64]) + (rf[(a + 3) as uint64] - rf[(a + 1) as uint64]); }
+
+$fn:"rs_inter_area"(&[float64] rf, int64 a, int64 b) -> float64 {
+    $var: float64 lx <- rf[a as uint64];
+    $var: float64 ly <- rf[(a + 1) as uint64];
+    $var: float64 hx <- rf[(a + 2) as uint64];
+    $var: float64 hy <- rf[(a + 3) as uint64];
+    $if (rf[b as uint64] > lx) { lx <- rf[b as uint64]; }
+    $if (rf[(b + 1) as uint64] > ly) { ly <- rf[(b + 1) as uint64]; }
+    $if (rf[(b + 2) as uint64] < hx) { hx <- rf[(b + 2) as uint64]; }
+    $if (rf[(b + 3) as uint64] < hy) { hy <- rf[(b + 3) as uint64]; }
+    $if (hx <= lx || hy <= ly) { $ret 0.0; }
+    $ret (hx - lx) * (hy - ly);
+}
+
+$fn:"rs_copy_box"(&[float64] rf, int64 dst, int64 src) {
+    rf[dst as uint64] <- rf[src as uint64]; rf[(dst + 1) as uint64] <- rf[(src + 1) as uint64];
+    rf[(dst + 2) as uint64] <- rf[(src + 2) as uint64]; rf[(dst + 3) as uint64] <- rf[(src + 3) as uint64];
+    $ret;
+}
+
+# dst = union of the boxes at a and b
+$fn:"rs_union"(&[float64] rf, int64 dst, int64 a, int64 b) {
+    $var: float64 x0 <- rf[a as uint64];
+    $var: float64 y0 <- rf[(a + 1) as uint64];
+    $var: float64 x1 <- rf[(a + 2) as uint64];
+    $var: float64 y1 <- rf[(a + 3) as uint64];
+    $if (rf[b as uint64] < x0) { x0 <- rf[b as uint64]; }
+    $if (rf[(b + 1) as uint64] < y0) { y0 <- rf[(b + 1) as uint64]; }
+    $if (rf[(b + 2) as uint64] > x1) { x1 <- rf[(b + 2) as uint64]; }
+    $if (rf[(b + 3) as uint64] > y1) { y1 <- rf[(b + 3) as uint64]; }
+    rf[dst as uint64] <- x0; rf[(dst + 1) as uint64] <- y0; rf[(dst + 2) as uint64] <- x1; rf[(dst + 3) as uint64] <- y1;
+    $ret;
+}
+
+# dst = minimum bounding rectangle of the entries of node n (zeros for an empty node)
+$fn:"rs_mbr"(&[int64] ri, &[float64] rf, int64 n, int64 dst) {
+    $var: int64 j <- 1;
+    $var: int64 c <- rs_cnt(ri, n);
+    $if (c == 0) { rf[dst as uint64] <- 0.0; rf[(dst + 1) as uint64] <- 0.0; rf[(dst + 2) as uint64] <- 0.0; rf[(dst + 3) as uint64] <- 0.0; $ret; }
+    rs_copy_box(rf, dst, rs_bo(ri, n, 0));
+    $while (j < c) { rs_union(rf, dst, dst, rs_bo(ri, n, j)); j += 1; }
+    $ret;
+}
+
+# append an entry (id, rectangle at rf[boxoff]) to node n; the node holds at most M + 1 entries
+$fn:"rs_add_entry"(&[int64] ri, &[float64] rf, int64 n, int64 id, int64 boxoff) {
+    $var: int64 j <- rs_cnt(ri, n);
+    ri[rs_eidx(ri, n, j) as uint64] <- id;
+    rs_copy_box(rf, rs_bo(ri, n, j), boxoff);
+    ri[(25 + 2 * n) as uint64] <- j + 1;
+    $ret;
+}
+
+$fn:"rstar_init"(&[int64] ri, &[float64] rf, int64 m, int64 maxn) -> int64 {
+    $var: int64 i <- 0;
+    $if (m < 4 || m > 16 || maxn < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((ri.len as int64) < rstar_ri_len(m, maxn) || (rf.len as int64) < rstar_rf_len(m, maxn)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    ri[0] <- m; ri[1] <- maxn; ri[2] <- 0; ri[3] <- 1; ri[4] <- 0; ri[5] <- 1; ri[6] <- 0; ri[7] <- 0; ri[8] <- 0;
+    ri[9] <- 24 + 2 * maxn;
+    ri[10] <- ri[9] + maxn * (m + 1);
+    ri[11] <- ri[10] + 32;
+    ri[12] <- ri[11] + 32;
+    ri[13] <- ri[12] + 32;
+    ri[14] <- ri[13] + 128;
+    ri[15] <- ri[14] + 128;
+    ri[16] <- maxn * (m + 1) * 4;
+    ri[17] <- ri[16] + 512;
+    ri[18] <- ri[17] + 68;
+    ri[19] <- ri[18] + 20;
+    ri[24] <- 0; ri[25] <- 0;
+    $while (i < 32) { ri[(ri[12] + i) as uint64] <- 0; i += 1; }
+    $ret TREE_OK;
+}
+
+$fn:"rstar_size"(&[int64] ri) -> int64 { $ret ri[4]; }
+$fn:"rstar_height"(&[int64] ri) -> int64 { $ret ri[5]; }
+$fn:"rstar_node_count"(&[int64] ri) -> int64 { $ret ri[3]; }

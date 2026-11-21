@@ -1,0 +1,40 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[float64:128] px; $buf[float64:128] py; $buf[int64:128] rk; $buf[int64:128] inv; $buf[float64:128] key; $buf[int64:1024] lid; $buf[int64:1024] cl; $buf[int64:4] hdr; $buf[int64:128] out; $buf[int64:2] cnt;
+$fn:"nextr"(int64 s) -> int64 { $ret (s * 75 + 74) % 65537; }
+$fn:"sort_ids"(&[int64] v, int64 n) {
+    $var: int64 i <- 1; $var: int64 j <- 0; $var: int64 t <- 0;
+    $while (i < n) { t <- v[i as uint64]; j <- i - 1; $while (j >= 0 && v[j as uint64] > t) { v[(j + 1) as uint64] <- v[j as uint64]; j -= 1; } v[(j + 1) as uint64] <- t; i += 1; }
+    $ret;
+}
+$fn:"run_set"(int64 n, int64 spread, int64 seed) {
+    $var: int64 s <- seed; $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 w <- 0; $var: int64 h <- 0; $var: int64 r <- 0; $var: int64 qi <- 0;
+    $while (i < n) { s <- nextr(s); px[i as uint64] <- ((s % spread) as float64); s <- nextr(s); py[i as uint64] <- ((s % spread) as float64); i += 1; }
+    tk_i64(frt_build(px[0:128], py[0:128], n, rk[0:128], inv[0:128], key[0:128], lid[0:1024], cl[0:1024], hdr[0:4])); tk_str(" "); tk_i64(hdr[1]); tk_nl();
+    $while (qi < 30) {
+        s <- nextr(s); x <- s % (spread + 2) - 1; s <- nextr(s); y <- s % (spread + 2) - 1; s <- nextr(s); w <- s % (spread // 2 + 1); s <- nextr(s); h <- s % (spread // 2 + 1);
+        r <- frt_report_window(px[0:128], py[0:128], rk[0:128], lid[0:1024], cl[0:1024], hdr[0:4], (x as float64), ((x + w) as float64), (y as float64), ((y + h) as float64), out[0:128], cnt[0:2]);
+        sort_ids(out[0:128], r); i <- 0;
+        tk_i64(r); tk_str(": "); $while (i < r) { tk_i64(out[i as uint64]); tk_str(" "); i += 1; } tk_nl();
+        qi += 1;
+    }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    run_set(100, 20, 3);
+    run_set(77, 6, 5);
+    run_set(1, 4, 7);
+    run_set(2, 4, 9);
+    run_set(33, 1, 11);
+    tk_i64(frt_build(px[0:128], py[0:128], 0, rk[0:128], inv[0:128], key[0:128], lid[0:1024], cl[0:1024], hdr[0:4]));
+    tk_i64(frt_report_window(px[0:128], py[0:128], rk[0:128], lid[0:1024], cl[0:1024], hdr[0:4], 0.0, 1.0, 0.0, 1.0, out[0:128], cnt[0:2]));
+    tk_i64(frt_build(px[0:128], py[0:128], 0 - 1, rk[0:128], inv[0:128], key[0:128], lid[0:1024], cl[0:1024], hdr[0:4]));
+    tk_i64(frt_build(px[0:128], py[0:128], 200, rk[0:128], inv[0:128], key[0:128], lid[0:1024], cl[0:1024], hdr[0:4]));
+    tk_i64(frt_build(px[0:128], py[0:128], 100, rk[0:128], inv[0:128], key[0:128], lid[0:100], cl[0:1024], hdr[0:4]));
+    tk_i64(frt_build(px[0:128], py[0:128], 20, rk[0:128], inv[0:128], key[0:128], lid[0:1024], cl[0:1024], hdr[0:4]));
+    tk_i64(frt_report_window(px[0:128], py[0:128], rk[0:128], lid[0:1024], cl[0:1024], hdr[0:4], 5.0, 1.0, 0.0, 1.0, out[0:128], cnt[0:2]));
+    tk_i64(frt_report_window(px[0:128], py[0:128], rk[0:128], lid[0:1024], cl[0:1024], hdr[0:4], 0.0, 100.0, 0.0, 100.0, out[0:5], cnt[0:2])); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,70 @@
+$lang: 8;
+# sparse_dynamic.vtra : dynamic sparse segment tree over a coordinate range [lo, hi] (int64 sums); nodes are allocated lazily along the O(log range) update path.
+#   Node table nd: stride 3 = sum, left, right (-1 absent). State st (4 entries): root (-1 none yet), next unused slot, lo, hi.
+#   dynseg_init(nd, st, lo, hi) -> int64            0, ERR_TREE_BOUNDS_INVALID (lo > hi or range wider than 2^62)
+#   dynseg_point_add(nd, st, idx, delta) -> int64   0, ERR_TREE_INDEX_OUT_OF_RANGE or ERR_TREE_CAPACITY_EXCEEDED (an unsuccessful add changes no sum)
+#   dynseg_range_sum(nd, st, l, r, out) -> int64    0 and *out = sum over l .. r inclusive (parts outside [lo, hi] count as zero), or ERR_TREE_INVALID_PARAM when l > r
+#   dynseg_node_count(st) -> int64                  nodes allocated so far
+$import: ../errors;
+$import: ../cell_access;
+
+$fn:"dynseg_init"(&[int64] nd, &[int64] st, int64 lo, int64 hi) -> int64 {
+    $if (lo > hi || hi - lo >= 4611686018427387904 || hi - lo < 0) { $ret ERR_TREE_BOUNDS_INVALID; }
+    st[0] <- 0 - 1; st[1] <- 0; st[2] <- lo; st[3] <- hi;
+    $ret TREE_OK;
+}
+
+$fn:"dynseg_alloc"(&[int64] nd, &[int64] st) -> int64 {
+    $var: int64 s <- 0;
+    $if ((st[1] + 1) * 3 > (nd.len as int64)) { $ret 0 - 1; }
+    s <- st[1]; st[1] += 1;
+    cell_set(nd, s * 3, 0); cell_set(nd, s * 3 + 1, 0 - 1); cell_set(nd, s * 3 + 2, 0 - 1);
+    $ret s;
+}
+
+$fn:"dynseg_point_add"(&[int64] nd, &[int64] st, int64 idx, int64 delta) -> int64 {
+    $var: int64 lo <- st[2];
+    $var: int64 hi <- st[3];
+    $var: int64 x <- 0;
+    $var: int64 m <- 0;
+    $var: int64 c <- 0;
+    $if (idx < st[2] || idx > st[3]) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $if (st[0] < 0) { st[0] <- dynseg_alloc(nd, st); $if (st[0] < 0) { $ret ERR_TREE_CAPACITY_EXCEEDED; } }
+    x <- st[0];
+    $while (lo < hi) {
+        m <- lo + (hi - lo) // 2;
+        $if (idx <= m) {
+            c <- cell_get(nd, x * 3 + 1);
+            $if (c < 0) { c <- dynseg_alloc(nd, st); $if (c < 0) { $ret ERR_TREE_CAPACITY_EXCEEDED; } cell_set(nd, x * 3 + 1, c); }
+            hi <- m;
+        } $else {
+            c <- cell_get(nd, x * 3 + 2);
+            $if (c < 0) { c <- dynseg_alloc(nd, st); $if (c < 0) { $ret ERR_TREE_CAPACITY_EXCEEDED; } cell_set(nd, x * 3 + 2, c); }
+            lo <- m + 1;
+        }
+        x <- c;
+    }
+    lo <- st[2]; hi <- st[3]; x <- st[0];
+    $while (true) {
+        cell_add(nd, x * 3, delta);
+        $if (lo >= hi) { $break; }
+        m <- lo + (hi - lo) // 2;
+        $if (idx <= m) { x <- cell_get(nd, x * 3 + 1); hi <- m; } $else { x <- cell_get(nd, x * 3 + 2); lo <- m + 1; }
+    }
+    $ret TREE_OK;
+}
+
+$fn:"dynseg_rec_sum"(&[int64] nd, int64 x, int64 lo, int64 hi, int64 l, int64 r) -> int64 {
+    $var: int64 m <- lo + (hi - lo) // 2;
+    $if (x < 0 || r < lo || hi < l) { $ret 0; }
+    $if (l <= lo && hi <= r) { $ret cell_get(nd, x * 3); }
+    $ret dynseg_rec_sum(nd, cell_get(nd, x * 3 + 1), lo, m, l, r) + dynseg_rec_sum(nd, cell_get(nd, x * 3 + 2), m + 1, hi, l, r);
+}
+
+$fn:"dynseg_range_sum"(&[int64] nd, &[int64] st, int64 l, int64 r, &int64 out) -> int64 {
+    $if (l > r) { $ret ERR_TREE_INVALID_PARAM; }
+    *out <- dynseg_rec_sum(nd, st[0], st[2], st[3], l, r);
+    $ret TREE_OK;
+}
+
+$fn:"dynseg_node_count"(&[int64] st) -> int64 { $ret st[1]; }

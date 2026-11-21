@@ -1,0 +1,54 @@
+$lang: 8;
+# art_export.vtra : the DbEngine bridge of the CompressedRadixTree (doc: to_db_engine_art, a conversion that keeps the values).
+#   radix_to_art_export(nd, lb, hd, rec, cnt) -> int64   flattens the tree in preorder (children in byte order) into rec, 8 words per adaptive radix node:
+#       0 node kind (4, 16, 48 or 256: the smallest ART node type that holds the child count), 1 parent record index (-1 for the root), 2 partial key (the first label byte, -1 for the root),
+#       3 prefix offset in lb (the label bytes after the partial key), 4 prefix length, 5 child count, 6 has value, 7 value
+#   cnt[0] receives the record count. 0 or ERR_TREE_CAPACITY_EXCEEDED (rec too short; the records written are complete, in preorder). The walk uses word 7 of the node records as scratch.
+#   The export carries everything an ART builder needs (node kinds, edge keys, compressed prefixes, values) without copying a value; the engine's own page type is outside the language (see GAPS.md).
+#   radix_art_kind(children) -> int64                  4 / 16 / 48 / 256
+$import: ../errors;
+$import: ./patricia;
+
+$fn:"radix_art_kind"(int64 children) -> int64 {
+    $if (children <= 4) { $ret 4; }
+    $if (children <= 16) { $ret 16; }
+    $if (children <= 48) { $ret 48; }
+    $ret 256;
+}
+
+$fn:"radix_to_art_export"(&[int64] nd, &[uint8] lb, &[int64] hd, &[int64] rec, &[int64] cnt) -> int64 {
+    $var: int64 node <- 0;
+    $var: int64 n <- 0;
+    $var: int64 cap <- (rec.len as int64) // 8;
+    $var: int64 c <- 0;
+    $var: int64 k <- 0;
+    $var: int64 ri <- 0;
+    $var: int64 par <- 0;
+    $var: int64 nextn <- 0;
+    $var: int64 base <- 0;
+    cnt[0] <- 0;
+    $while (node >= 0) {
+        $if (n >= cap) { cnt[0] <- n; $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        ri <- n; n += 1; base <- ri * 8;
+        nd[(node * RX_STRIDE + 7) as uint64] <- ri;
+        c <- nd[(node * RX_STRIDE + 2) as uint64]; k <- 0;
+        $while (c >= 0) { k += 1; c <- nd[(c * RX_STRIDE + 3) as uint64]; }
+        par <- nd[(node * RX_STRIDE + 6) as uint64];
+        rec[base as uint64] <- radix_art_kind(k);
+        $if (node == 0) { rec[(base + 1) as uint64] <- 0 - 1; rec[(base + 2) as uint64] <- 0 - 1; rec[(base + 3) as uint64] <- 0; rec[(base + 4) as uint64] <- 0; }
+        $else {
+            rec[(base + 1) as uint64] <- nd[(par * RX_STRIDE + 7) as uint64];
+            rec[(base + 2) as uint64] <- lb[nd[(node * RX_STRIDE) as uint64] as uint64] as int64;
+            rec[(base + 3) as uint64] <- nd[(node * RX_STRIDE) as uint64] + 1; rec[(base + 4) as uint64] <- nd[(node * RX_STRIDE + 1) as uint64] - 1;
+        }
+        rec[(base + 5) as uint64] <- k; rec[(base + 6) as uint64] <- nd[(node * RX_STRIDE + 5) as uint64]; rec[(base + 7) as uint64] <- nd[(node * RX_STRIDE + 4) as uint64];
+        nextn <- nd[(node * RX_STRIDE + 2) as uint64];
+        $while (nextn < 0 && node > 0) {
+            $if (nd[(node * RX_STRIDE + 3) as uint64] >= 0) { nextn <- nd[(node * RX_STRIDE + 3) as uint64]; }
+            $else { node <- nd[(node * RX_STRIDE + 6) as uint64]; }
+        }
+        node <- nextn;
+    }
+    cnt[0] <- n;
+    $ret TREE_OK;
+}

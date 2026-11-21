@@ -1,0 +1,131 @@
+$lang: 8;
+# pairing.vtra : pairing min heap over a shared node pool (int64 keys).
+#   Pool nd: stride 6 = key, child, sibling, prev, generation, live. Pool state ps (4 entries): free list head, next unused slot, live node count, unused.
+#   Heap header hh (2 entries): root slot (-1 empty), element count. Several headers may share one pool, which is what makes meld O(1).
+#   pairing_init_pool(nd, ps)   pairing_init_heap(hh)
+#   pairing_insert(nd, ps, hh, key) -> int64     handle = generation * 4294967296 + slot (always above the error band), or ERR_TREE_CAPACITY_EXCEEDED
+#   pairing_peek(nd, hh, out) -> int64           0 or ERR_TREE_EMPTY
+#   pairing_extract_min(nd, ps, hh, out) -> int64    0 or ERR_TREE_EMPTY (two pass pairing)
+#   pairing_decrease_key(nd, ps, hh, handle, key) -> int64    0, ERR_TREE_STALE_HANDLE (handle freed or never issued) or ERR_TREE_KEY_INCREASE; hh must be the header of the heap that holds the node
+#   pairing_meld(nd, hh, other) -> int64         moves every element of other into hh in O(1); both headers must use the same pool
+#   pairing_verify(nd, hh) -> int64              0 or ERR_TREE_NOT_SORTED (heap order, link consistency, element count)
+$import: ../errors;
+$import: ../cell_access;
+
+$fn:"pairing_init_pool"(&[int64] nd, &[int64] ps) { ps[0] <- 0 - 1; ps[1] <- 0; ps[2] <- 0; ps[3] <- 0; $ret; }
+$fn:"pairing_init_heap"(&[int64] hh) { hh[0] <- 0 - 1; hh[1] <- 0; $ret; }
+
+$fn:"pairing_link"(&[int64] nd, int64 a0, int64 b0) -> int64 {
+    $var: int64 a <- a0;
+    $var: int64 b <- b0;
+    $var: int64 t <- 0;
+    $var: int64 c <- 0;
+    $if (cell_get(nd, b * 6) < cell_get(nd, a * 6)) { t <- a; a <- b; b <- t; }
+    c <- cell_get(nd, a * 6 + 1);
+    cell_set(nd, b * 6 + 2, c);
+    $if (c >= 0) { cell_set(nd, c * 6 + 3, b); }
+    cell_set(nd, a * 6 + 1, b);
+    cell_set(nd, b * 6 + 3, a);
+    $ret a;
+}
+
+$fn:"pairing_insert"(&[int64] nd, &[int64] ps, &[int64] hh, int64 key) -> int64 {
+    $var: int64 s <- 0;
+    $if (ps[0] >= 0) { s <- ps[0]; ps[0] <- cell_get(nd, s * 6 + 2); }
+    $else {
+        $if ((ps[1] + 1) * 6 > (nd.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        s <- ps[1]; ps[1] += 1; cell_set(nd, s * 6 + 4, 1);
+    }
+    cell_set(nd, s * 6, key); cell_set(nd, s * 6 + 1, 0 - 1); cell_set(nd, s * 6 + 2, 0 - 1); cell_set(nd, s * 6 + 3, 0 - 1); cell_set(nd, s * 6 + 5, 1);
+    ps[2] += 1; hh[1] += 1;
+    $if (hh[0] < 0) { hh[0] <- s; } $else { hh[0] <- pairing_link(nd, hh[0], s); }
+    $ret cell_get(nd, s * 6 + 4) * 4294967296 + s;
+}
+
+$fn:"pairing_peek"(&[int64] nd, &[int64] hh, &int64 out) -> int64 {
+    $if (hh[0] < 0) { $ret ERR_TREE_EMPTY; }
+    *out <- cell_get(nd, hh[0] * 6);
+    $ret TREE_OK;
+}
+
+$fn:"pairing_extract_min"(&[int64] nd, &[int64] ps, &[int64] hh, &int64 out) -> int64 {
+    $var: int64 r <- hh[0];
+    $var: int64 c <- 0;
+    $var: int64 chain <- 0 - 1;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 nx <- 0;
+    $var: int64 t <- 0;
+    $var: int64 res <- 0 - 1;
+    $if (r < 0) { $ret ERR_TREE_EMPTY; }
+    *out <- cell_get(nd, r * 6);
+    c <- cell_get(nd, r * 6 + 1);
+    $while (c >= 0) {
+        a <- c; b <- cell_get(nd, a * 6 + 2);
+        $if (b < 0) { nx <- 0 - 1; cell_set(nd, a * 6 + 2, 0 - 1); cell_set(nd, a * 6 + 3, 0 - 1); t <- a; }
+        $else {
+            nx <- cell_get(nd, b * 6 + 2);
+            cell_set(nd, a * 6 + 2, 0 - 1); cell_set(nd, a * 6 + 3, 0 - 1); cell_set(nd, b * 6 + 2, 0 - 1); cell_set(nd, b * 6 + 3, 0 - 1);
+            t <- pairing_link(nd, a, b);
+        }
+        cell_set(nd, t * 6 + 2, chain); chain <- t; c <- nx;
+    }
+    $while (chain >= 0) {
+        nx <- cell_get(nd, chain * 6 + 2); cell_set(nd, chain * 6 + 2, 0 - 1);
+        $if (res < 0) { res <- chain; } $else { res <- pairing_link(nd, chain, res); }
+        chain <- nx;
+    }
+    $if (res >= 0) { cell_set(nd, res * 6 + 3, 0 - 1); cell_set(nd, res * 6 + 2, 0 - 1); }
+    hh[0] <- res; hh[1] -= 1;
+    cell_set(nd, r * 6 + 5, 0); cell_add(nd, r * 6 + 4, 1); cell_set(nd, r * 6 + 2, ps[0]); ps[0] <- r; ps[2] -= 1;
+    $ret TREE_OK;
+}
+
+$fn:"pairing_decrease_key"(&[int64] nd, &[int64] ps, &[int64] hh, int64 handle, int64 key) -> int64 {
+    $var: int64 s <- handle % 4294967296;
+    $var: int64 g <- handle // 4294967296;
+    $var: int64 p <- 0;
+    $var: int64 sb <- 0;
+    $if (handle < 4294967296 || s >= ps[1]) { $ret ERR_TREE_STALE_HANDLE; }
+    $if (cell_get(nd, s * 6 + 5) != 1 || cell_get(nd, s * 6 + 4) != g) { $ret ERR_TREE_STALE_HANDLE; }
+    $if (key > cell_get(nd, s * 6)) { $ret ERR_TREE_KEY_INCREASE; }
+    cell_set(nd, s * 6, key);
+    $if (s == hh[0]) { $ret TREE_OK; }
+    p <- cell_get(nd, s * 6 + 3); sb <- cell_get(nd, s * 6 + 2);
+    $if (cell_get(nd, p * 6 + 1) == s) { cell_set(nd, p * 6 + 1, sb); } $else { cell_set(nd, p * 6 + 2, sb); }
+    $if (sb >= 0) { cell_set(nd, sb * 6 + 3, p); }
+    cell_set(nd, s * 6 + 2, 0 - 1); cell_set(nd, s * 6 + 3, 0 - 1);
+    hh[0] <- pairing_link(nd, hh[0], s);
+    $ret TREE_OK;
+}
+
+$fn:"pairing_meld"(&[int64] nd, &[int64] hh, &[int64] other) -> int64 {
+    $if (other[0] < 0) { $ret TREE_OK; }
+    $if (hh[0] < 0) { hh[0] <- other[0]; } $else { hh[0] <- pairing_link(nd, hh[0], other[0]); }
+    hh[1] += other[1]; other[0] <- 0 - 1; other[1] <- 0;
+    $ret TREE_OK;
+}
+
+# counts the nodes below s (children and their siblings), checking heap order and links; -1 on a violation
+$fn:"pairing_walk"(&[int64] nd, int64 s) -> int64 {
+    $var: int64 c <- cell_get(nd, s * 6 + 1);
+    $var: int64 cnt <- 1;
+    $var: int64 sub <- 0;
+    $var: int64 prev <- s;
+    $while (c >= 0) {
+        $if (cell_get(nd, c * 6) < cell_get(nd, s * 6) || cell_get(nd, c * 6 + 3) != prev) { $ret 0 - 1; }
+        sub <- pairing_walk(nd, c);
+        $if (sub < 0) { $ret 0 - 1; }
+        cnt += sub; prev <- c; c <- cell_get(nd, c * 6 + 2);
+    }
+    $ret cnt;
+}
+
+$fn:"pairing_verify"(&[int64] nd, &[int64] hh) -> int64 {
+    $var: int64 k <- 0;
+    $if (hh[0] < 0) { $if (hh[1] == 0) { $ret TREE_OK; } $ret ERR_TREE_NOT_SORTED; }
+    $if (cell_get(nd, hh[0] * 6 + 3) >= 0 || cell_get(nd, hh[0] * 6 + 2) >= 0) { $ret ERR_TREE_NOT_SORTED; }
+    k <- pairing_walk(nd, hh[0]);
+    $if (k != hh[1]) { $ret ERR_TREE_NOT_SORTED; }
+    $ret TREE_OK;
+}

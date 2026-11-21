@@ -1,0 +1,84 @@
+$lang: 8;
+# cover.vtra : CoverTree (simplified cover tree) over items of any type T with a caller metric `dist: fn(T, T) -> float64`.
+# Node i holds items[i] (insertion order). Covering: every child c of p has dist(p, c) <= 2^level(p); every descendant of p lies within 2^(level(p) + 1) of p.
+# Tables (all caller slices of the same capacity): lvl (level), fc (first child, -1 none), ns (next sibling, -1 none); st holds 2 words: root (-1 empty) and count.
+#   cover_init(st) -> int64
+#   cover_insert[T](items, lvl, fc, ns, st, x, dist) -> int64    0, ERR_TREE_CAPACITY_EXCEEDED, ERR_TREE_METRIC_VIOLATION (negative or NaN distance)
+#   cover_nearest[T](items, lvl, fc, ns, st, query, outi, outd, dist) -> int64   index of the nearest item (also outi[0], distance in outd[0]) or ERR_TREE_EMPTY
+#   cover_pow_two(level) -> float64                               2^level for any integer level (levels may be negative)
+$import: ../errors;
+$import: ../spatial_util;
+
+$fn:"cover_init"(&[int64] st) -> int64 {
+    $if (st.len < 2) { $ret ERR_TREE_INVALID_PARAM; }
+    st[0] <- 0 - 1; st[1] <- 0;
+    $ret TREE_OK;
+}
+
+$fn:"cover_pow_two"(int64 level) -> float64 {
+    $var: float64 v <- 1.0;
+    $var: int64 i <- 0;
+    $if (level >= 0) { $while (i < level && v < sp_inf()) { v *= 2.0; i += 1; } $ret v; }
+    $while (i > level && v > 0.0) { v /= 2.0; i -= 1; }
+    $ret v;
+}
+
+$fn:"cover_insert"[T](&[T] items, &[int64] lvl, &[int64] fc, &[int64] ns, &[int64] st, T x, fn(T, T) -> float64 dist) -> int64 {
+    $var: int64 n <- st[1];
+    $var: int64 root <- st[0];
+    $var: int64 p <- 0;
+    $var: int64 q <- 0;
+    $var: int64 l2 <- 0;
+    $var: bool found <- false;
+    $var: float64 d <- 0.0;
+    $if (n >= (items.len as int64) || n >= (lvl.len as int64) || n >= (fc.len as int64) || n >= (ns.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $if (n == 0) {
+        items[0] <- x; lvl[0] <- 0; fc[0] <- 0 - 1; ns[0] <- 0 - 1;
+        st[0] <- 0; st[1] <- 1;
+        $ret TREE_OK;
+    }
+    d <- dist(items[root as uint64], x);
+    $if (d != d || d < 0.0) { $ret ERR_TREE_METRIC_VIOLATION; }
+    $if (d > cover_pow_two(lvl[root as uint64])) {
+        l2 <- lvl[root as uint64] + 1;
+        $while (cover_pow_two(l2) < d) { l2 += 1; }
+        items[n as uint64] <- x; lvl[n as uint64] <- l2; fc[n as uint64] <- root; ns[n as uint64] <- 0 - 1;
+        st[0] <- n; st[1] <- n + 1;
+        $ret TREE_OK;
+    }
+    p <- root;
+    $while (true) {
+        found <- false; q <- fc[p as uint64];
+        $while (q >= 0) {
+            d <- dist(items[q as uint64], x);
+            $if (d != d || d < 0.0) { $ret ERR_TREE_METRIC_VIOLATION; }
+            $if (d <= cover_pow_two(lvl[q as uint64])) { found <- true; $break; }
+            q <- ns[q as uint64];
+        }
+        $if (found) { p <- q; } $else { $break; }
+    }
+    items[n as uint64] <- x; lvl[n as uint64] <- lvl[p as uint64] - 1; fc[n as uint64] <- 0 - 1; ns[n as uint64] <- fc[p as uint64];
+    fc[p as uint64] <- n;
+    st[1] <- n + 1;
+    $ret TREE_OK;
+}
+
+$fn:"cover_nn_rec"[T](&[T] items, &[int64] lvl, &[int64] fc, &[int64] ns, int64 p, float64 dp, T query, &[float64] best, &[int64] besti, fn(T, T) -> float64 dist) {
+    $var: int64 c <- fc[p as uint64];
+    $var: float64 dc <- 0.0;
+    $if (besti[0] < 0 || dp < best[0]) { best[0] <- dp; besti[0] <- p; }
+    $while (c >= 0) {
+        dc <- dist(query, items[c as uint64]);
+        $if (dc - 2.0 * cover_pow_two(lvl[c as uint64]) < best[0]) { cover_nn_rec[T](items, lvl, fc, ns, c, dc, query, best, besti, dist); }
+        c <- ns[c as uint64];
+    }
+    $ret;
+}
+
+$fn:"cover_nearest"[T](&[T] items, &[int64] lvl, &[int64] fc, &[int64] ns, &[int64] st, T query, &[int64] outi, &[float64] outd, fn(T, T) -> float64 dist) -> int64 {
+    $if (st[1] == 0) { $ret ERR_TREE_EMPTY; }
+    $if (outd.len < 1 || outi.len < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    outi[0] <- 0 - 1; outd[0] <- 0.0;
+    cover_nn_rec[T](items, lvl, fc, ns, st[0], dist(query, items[st[0] as uint64]), query, outd, outi, dist);
+    $ret outi[0];
+}

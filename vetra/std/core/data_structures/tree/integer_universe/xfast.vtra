@@ -1,0 +1,224 @@
+$lang: 8;
+# xfast.vtra : x-fast trie over keys 0 .. 2^w - 1 (w 1 .. 62) in three caller tables.
+#   hd  header of at least 96 words: 0 word bits w, 1 node high water, 2 free node list head, 3 element count, 4 hash mask, 5 node capacity, 6 free node count, 16 .. 79 powers of two, 80 .. 95 reserved for yfast.vtra
+#   nd  node table, stride 8: level, prefix, min leaf key, max leaf key, prev leaf, next leaf, hash chain link, value. Level 0 is the root, level w the leaves (a leaf's prefix is its key).
+#   hh  hash heads, a power of two number of entries (chains hold node ids, -1 ends a chain); one node exists per (level, prefix) of every stored key.
+#   Every node keeps the smallest and the largest key below it, so the level search (binary search over the levels by prefix presence) ends on the node that decides the neighbour in O(log w) probes.
+#   xfast_init(hd, hh, nd, w) -> int64        0, ERR_TREE_INVALID_PARAM (w outside 1 .. 62 or hh.len not a power of two), ERR_TREE_CAPACITY_EXCEEDED (nd shorter than w + 1 nodes or hd shorter than 96)
+#   xfast_insert(hd, hh, nd, x) -> int64      0 inserted, 1 already present, ERR_TREE_UNIVERSE_OVERFLOW, ERR_TREE_CAPACITY_EXCEEDED (checked before any change)
+#   xfast_delete(hd, hh, nd, x) -> int64      0 or ERR_TREE_KEY_NOT_FOUND
+#   xfast_contains(hd, hh, nd, x) -> bool     xfast_successor / xfast_predecessor (strict, -1 when none)   xfast_min_elem / xfast_max_elem   xfast_len(hd)
+$import: ../errors;
+
+$const: int64 XF_STRIDE <- 8;
+$const: int64 XF_HEADER_WORDS <- 96;
+
+$fn:"xf_pow"(&[int64] hd, int64 j) -> int64 { $ret hd[(16 + j) as uint64]; }
+
+$fn:"xfast_init"(&[int64] hd, &[int64] hh, &[int64] nd, int64 w) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 n <- hh.len as int64;
+    $if (w < 1 || w > 62 || n < 1 || (n & (n - 1)) != 0) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((hd.len as int64) < XF_HEADER_WORDS || (nd.len as int64) < (w + 1) * XF_STRIDE) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    i <- 0; $while (i < XF_HEADER_WORDS) { hd[i as uint64] <- 0; i += 1; }
+    hd[0] <- w; hd[1] <- 0; hd[2] <- 0 - 1; hd[3] <- 0; hd[4] <- n - 1; hd[5] <- (nd.len as int64) // XF_STRIDE; hd[6] <- 0;
+    hd[16] <- 1; i <- 1; $while (i <= w) { hd[(16 + i) as uint64] <- hd[(15 + i) as uint64] * 2; i += 1; }
+    i <- 0; $while (i < n) { hh[i as uint64] <- 0 - 1; i += 1; }
+    $ret TREE_OK;
+}
+
+$fn:"xf_slot"(&[int64] hd, int64 level, int64 prefix) -> int64 {
+    $var: int64 m <- 1000000007;
+    $ret (((prefix % m) * 31 + (prefix // m) * 17 + level * 7) % 2147483647) & hd[4];
+}
+
+$fn:"xf_find"(&[int64] hd, &[int64] hh, &[int64] nd, int64 level, int64 prefix) -> int64 {
+    $var: int64 id <- hh[xf_slot(hd, level, prefix) as uint64];
+    $while (id >= 0) {
+        $if (nd[(id * XF_STRIDE) as uint64] == level && nd[(id * XF_STRIDE + 1) as uint64] == prefix) { $ret id; }
+        id <- nd[(id * XF_STRIDE + 6) as uint64];
+    }
+    $ret 0 - 1;
+}
+
+$fn:"xf_new_node"(&[int64] hd, &[int64] hh, &[int64] nd, int64 level, int64 prefix, int64 key) -> int64 {
+    $var: int64 id <- 0 - 1;
+    $var: int64 b <- 0;
+    $var: int64 s <- 0;
+    $if (hd[2] >= 0) { id <- hd[2]; hd[2] <- nd[(id * XF_STRIDE + 6) as uint64]; hd[6] -= 1; }
+    $else {
+        $if (hd[1] >= hd[5]) { $ret 0 - 1; }
+        id <- hd[1]; hd[1] += 1;
+    }
+    b <- id * XF_STRIDE;
+    nd[b as uint64] <- level; nd[(b + 1) as uint64] <- prefix; nd[(b + 2) as uint64] <- key; nd[(b + 3) as uint64] <- key;
+    nd[(b + 4) as uint64] <- 0 - 1; nd[(b + 5) as uint64] <- 0 - 1; nd[(b + 7) as uint64] <- 0;
+    s <- xf_slot(hd, level, prefix);
+    nd[(b + 6) as uint64] <- hh[s as uint64]; hh[s as uint64] <- id;
+    $ret id;
+}
+
+$fn:"xf_drop_node"(&[int64] hd, &[int64] hh, &[int64] nd, int64 id) {
+    $var: int64 b <- id * XF_STRIDE;
+    $var: int64 s <- xf_slot(hd, nd[b as uint64], nd[(b + 1) as uint64]);
+    $var: int64 cur <- hh[s as uint64];
+    $if (cur == id) { hh[s as uint64] <- nd[(b + 6) as uint64]; }
+    $else {
+        $while (cur >= 0 && nd[(cur * XF_STRIDE + 6) as uint64] != id) { cur <- nd[(cur * XF_STRIDE + 6) as uint64]; }
+        $if (cur >= 0) { nd[(cur * XF_STRIDE + 6) as uint64] <- nd[(b + 6) as uint64]; }
+    }
+    nd[(b + 6) as uint64] <- hd[2]; hd[2] <- id; hd[6] += 1;
+    $ret;
+}
+
+$fn:"xf_avail"(&[int64] hd) -> int64 { $ret hd[5] - hd[1] + hd[6]; }
+
+# the node of the longest stored prefix of x (the root when the trie holds anything)
+$fn:"xf_deepest"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> int64 {
+    $var: int64 w <- hd[0];
+    $var: int64 lo <- 0;
+    $var: int64 hi <- w;
+    $var: int64 mid <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi + 1) // 2;
+        $if (xf_find(hd, hh, nd, mid, x // xf_pow(hd, w - mid)) >= 0) { lo <- mid; } $else { hi <- mid - 1; }
+    }
+    $ret xf_find(hd, hh, nd, lo, x // xf_pow(hd, w - lo));
+}
+
+# leaf node id of the smallest key >= x, or -1
+$fn:"xf_leaf_ge"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> int64 {
+    $var: int64 w <- hd[0];
+    $var: int64 u <- 0;
+    $var: int64 lv <- 0;
+    $var: int64 bit <- 0;
+    $var: int64 k <- 0;
+    $if (hd[3] == 0) { $ret 0 - 1; }
+    $if (x >= xf_pow(hd, w)) { $ret 0 - 1; }
+    $if (x < 0) { x <- 0; }
+    u <- xf_deepest(hd, hh, nd, x);
+    lv <- nd[(u * XF_STRIDE) as uint64];
+    $if (lv == w) { $ret u; }
+    bit <- (x // xf_pow(hd, w - lv - 1)) % 2;
+    $if (bit == 0) { k <- nd[(u * XF_STRIDE + 2) as uint64]; $ret xf_find(hd, hh, nd, w, k); }
+    k <- nd[(u * XF_STRIDE + 3) as uint64];
+    $ret nd[(xf_find(hd, hh, nd, w, k) * XF_STRIDE + 5) as uint64];
+}
+
+# leaf node id of the largest key <= x, or -1
+$fn:"xf_leaf_le"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> int64 {
+    $var: int64 w <- hd[0];
+    $var: int64 u <- 0;
+    $var: int64 lv <- 0;
+    $var: int64 bit <- 0;
+    $var: int64 k <- 0;
+    $if (hd[3] == 0 || x < 0) { $ret 0 - 1; }
+    $if (x >= xf_pow(hd, w)) { x <- xf_pow(hd, w) - 1; }
+    u <- xf_deepest(hd, hh, nd, x);
+    lv <- nd[(u * XF_STRIDE) as uint64];
+    $if (lv == w) { $ret u; }
+    bit <- (x // xf_pow(hd, w - lv - 1)) % 2;
+    $if (bit == 1) { k <- nd[(u * XF_STRIDE + 3) as uint64]; $ret xf_find(hd, hh, nd, w, k); }
+    k <- nd[(u * XF_STRIDE + 2) as uint64];
+    $ret nd[(xf_find(hd, hh, nd, w, k) * XF_STRIDE + 4) as uint64];
+}
+
+$fn:"xf_put"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x, int64 val) -> int64 {
+    $var: int64 w <- hd[0];
+    $var: int64 leaf <- 0;
+    $var: int64 s <- 0;
+    $var: int64 p <- 0;
+    $var: int64 lv <- 0;
+    $var: int64 id <- 0;
+    $var: int64 b <- 0;
+    $if (x < 0 || x >= xf_pow(hd, w)) { $ret ERR_TREE_UNIVERSE_OVERFLOW; }
+    leaf <- xf_find(hd, hh, nd, w, x);
+    $if (leaf >= 0) { nd[(leaf * XF_STRIDE + 7) as uint64] <- val; $ret 1; }
+    $if (xf_avail(hd) < w + 1) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    s <- xf_leaf_ge(hd, hh, nd, x);
+    $if (s >= 0) { p <- nd[(s * XF_STRIDE + 4) as uint64]; }
+    $else { p <- 0 - 1; $if (hd[3] > 0) { p <- xf_find(hd, hh, nd, w, nd[(xf_find(hd, hh, nd, 0, 0) * XF_STRIDE + 3) as uint64]); } }
+    leaf <- xf_new_node(hd, hh, nd, w, x, x);
+    nd[(leaf * XF_STRIDE + 4) as uint64] <- p; nd[(leaf * XF_STRIDE + 5) as uint64] <- s; nd[(leaf * XF_STRIDE + 7) as uint64] <- val;
+    $if (p >= 0) { nd[(p * XF_STRIDE + 5) as uint64] <- leaf; }
+    $if (s >= 0) { nd[(s * XF_STRIDE + 4) as uint64] <- leaf; }
+    lv <- 0;
+    $while (lv < w) {
+        id <- xf_find(hd, hh, nd, lv, x // xf_pow(hd, w - lv));
+        $if (id < 0) { xf_new_node(hd, hh, nd, lv, x // xf_pow(hd, w - lv), x); }
+        $else {
+            b <- id * XF_STRIDE;
+            $if (x < nd[(b + 2) as uint64]) { nd[(b + 2) as uint64] <- x; }
+            $if (x > nd[(b + 3) as uint64]) { nd[(b + 3) as uint64] <- x; }
+        }
+        lv += 1;
+    }
+    hd[3] += 1;
+    $ret TREE_OK;
+}
+
+$fn:"xfast_insert"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> int64 { $ret xf_put(hd, hh, nd, x, 0); }
+
+$fn:"xfast_contains"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> bool {
+    $if (x < 0 || x >= xf_pow(hd, hd[0])) { $ret false; }
+    $ret xf_find(hd, hh, nd, hd[0], x) >= 0;
+}
+
+$fn:"xfast_delete"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> int64 {
+    $var: int64 w <- hd[0];
+    $var: int64 leaf <- 0;
+    $var: int64 p <- 0;
+    $var: int64 s <- 0;
+    $var: int64 lv <- 0;
+    $var: int64 id <- 0;
+    $var: int64 b <- 0;
+    $if (x < 0 || x >= xf_pow(hd, w)) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    leaf <- xf_find(hd, hh, nd, w, x);
+    $if (leaf < 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    p <- nd[(leaf * XF_STRIDE + 4) as uint64]; s <- nd[(leaf * XF_STRIDE + 5) as uint64];
+    lv <- 0;
+    $while (lv < w) {
+        id <- xf_find(hd, hh, nd, lv, x // xf_pow(hd, w - lv));
+        b <- id * XF_STRIDE;
+        $if (nd[(b + 2) as uint64] == x && nd[(b + 3) as uint64] == x) { xf_drop_node(hd, hh, nd, id); }
+        $else {
+            $if (nd[(b + 2) as uint64] == x) { nd[(b + 2) as uint64] <- nd[(s * XF_STRIDE + 1) as uint64]; }
+            $if (nd[(b + 3) as uint64] == x) { nd[(b + 3) as uint64] <- nd[(p * XF_STRIDE + 1) as uint64]; }
+        }
+        lv += 1;
+    }
+    $if (p >= 0) { nd[(p * XF_STRIDE + 5) as uint64] <- s; }
+    $if (s >= 0) { nd[(s * XF_STRIDE + 4) as uint64] <- p; }
+    xf_drop_node(hd, hh, nd, leaf);
+    hd[3] -= 1;
+    $ret TREE_OK;
+}
+
+$fn:"xfast_successor"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> int64 {
+    $var: int64 l <- 0;
+    $if (x >= xf_pow(hd, hd[0]) - 1) { $ret 0 - 1; }
+    $if (x < 0) { x <- 0 - 1; }
+    l <- xf_leaf_ge(hd, hh, nd, x + 1);
+    $if (l < 0) { $ret 0 - 1; }
+    $ret nd[(l * XF_STRIDE + 1) as uint64];
+}
+
+$fn:"xfast_predecessor"(&[int64] hd, &[int64] hh, &[int64] nd, int64 x) -> int64 {
+    $var: int64 l <- 0;
+    $if (x <= 0) { $ret 0 - 1; }
+    l <- xf_leaf_le(hd, hh, nd, x - 1);
+    $if (l < 0) { $ret 0 - 1; }
+    $ret nd[(l * XF_STRIDE + 1) as uint64];
+}
+
+$fn:"xfast_min_elem"(&[int64] hd, &[int64] hh, &[int64] nd) -> int64 {
+    $if (hd[3] == 0) { $ret 0 - 1; }
+    $ret nd[(xf_find(hd, hh, nd, 0, 0) * XF_STRIDE + 2) as uint64];
+}
+
+$fn:"xfast_max_elem"(&[int64] hd, &[int64] hh, &[int64] nd) -> int64 {
+    $if (hd[3] == 0) { $ret 0 - 1; }
+    $ret nd[(xf_find(hd, hh, nd, 0, 0) * XF_STRIDE + 3) as uint64];
+}
+
+$fn:"xfast_len"(&[int64] hd) -> int64 { $ret hd[3]; }

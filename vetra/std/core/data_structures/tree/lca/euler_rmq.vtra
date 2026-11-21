@@ -1,0 +1,66 @@
+$lang: 8;
+# euler_rmq.vtra : lowest common ancestor by an Euler tour and a range minimum sparse table (doc section 40 euler_rmq_lca_query): O(n log n) build, O(1) per query.
+#   euler_rmq_work_len(n) -> int64                                              size of the work slice: 5 n + m + m * L with m = 2 n - 1 and L = floor(log2 m) + 1
+#   euler_rmq_lca_query(n, off, cols, root, qa, qb, nq, out, work) -> int64     out[i] = lca(qa[i], qb[i]); status as csr_tree_bfs, ERR_TREE_INDEX_OUT_OF_RANGE for a query vertex outside 0 .. n-1, ERR_TREE_CAPACITY_EXCEEDED for short slices
+$import: ../errors;
+$import: ../range;
+$import: ./rooted;
+
+$fn:"euler_rmq_work_len"(int64 n) -> int64 {
+    $var: int64 m <- 2 * n - 1;
+    $var: int64 l <- 1;
+    $while (pow_two(l) <= m) { l += 1; }
+    $ret 5 * n + m + m * l;
+}
+
+$fn:"euler_rmq_lca_query"(int64 n, &[int64] off, &[int64] cols, int64 root, &[int64] qa, &[int64] qb, int64 nq, &[int64] out, &[int64] work) -> int64 {
+    $var: int64 m <- 2 * n - 1;
+    $var: int64 st <- 0;
+    $var: int64 i <- 0;
+    $var: int64 sp <- 0;
+    $var: int64 u <- 0;
+    $var: int64 c <- 0;
+    $var: int64 e <- 0;
+    $var: int64 l <- 0;
+    $var: int64 r <- 0;
+    $var: int64 t <- 0;
+    $if (n < 1) { $ret ERR_TREE_EMPTY; }
+    $if ((work.len as int64) < euler_rmq_work_len(n) || (qa.len as int64) < nq || (qb.len as int64) < nq || (out.len as int64) < nq || nq < 0) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    # work: depth [0, n), parent [n, 2n), order then stack [2n, 3n), itpos [3n, 4n), first [4n, 5n), tour keys [5n, 5n + m), sparse table after
+    st <- csr_tree_bfs(n, off, cols, root, work[n as uint64:(2 * n) as uint64], work[0:n as uint64], work[(2 * n) as uint64:(3 * n) as uint64]);
+    $if (st != TREE_OK) { $ret st; }
+    i <- 0;
+    $while (i < nq) { $if (qa[i as uint64] < 0 || qa[i as uint64] >= n || qb[i as uint64] < 0 || qb[i as uint64] >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; } i += 1; }
+    i <- 0;
+    $while (i < n) { work[(3 * n + i) as uint64] <- off[i as uint64]; i += 1; }
+    work[(2 * n) as uint64] <- root; sp <- 1; e <- 0;
+    work[(4 * n + root) as uint64] <- 0;
+    work[(5 * n) as uint64] <- work[root as uint64] * n + root; e <- 1;
+    $while (sp > 0) {
+        u <- work[(2 * n + sp - 1) as uint64];
+        $if (work[(3 * n + u) as uint64] < off[(u + 1) as uint64]) {
+            c <- cols[work[(3 * n + u) as uint64] as uint64];
+            work[(3 * n + u) as uint64] <- work[(3 * n + u) as uint64] + 1;
+            $if (c != work[(n + u) as uint64]) {
+                work[(4 * n + c) as uint64] <- e;
+                work[(5 * n + e) as uint64] <- work[c as uint64] * n + c; e += 1;
+                work[(2 * n + sp) as uint64] <- c; sp += 1;
+            }
+        } $else {
+            sp -= 1;
+            $if (sp > 0) {
+                c <- work[(2 * n + sp - 1) as uint64];
+                work[(5 * n + e) as uint64] <- work[c as uint64] * n + c; e += 1;
+            }
+        }
+    }
+    sparse_build(work[(5 * n + m) as uint64:work.len], m, work[(5 * n) as uint64:(5 * n + m) as uint64]);
+    i <- 0;
+    $while (i < nq) {
+        l <- work[(4 * n + qa[i as uint64]) as uint64]; r <- work[(4 * n + qb[i as uint64]) as uint64];
+        $if (l > r) { t <- l; l <- r; r <- t; }
+        out[i as uint64] <- sparse_min(work[(5 * n + m) as uint64:work.len], m, l, r) % n;
+        i += 1;
+    }
+    $ret TREE_OK;
+}

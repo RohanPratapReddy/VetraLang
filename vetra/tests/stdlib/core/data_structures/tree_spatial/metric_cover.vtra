@@ -1,0 +1,66 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:48] items; $buf[float64:48] fitems; $buf[int64:48] lvl; $buf[int64:48] fc; $buf[int64:48] ns; $buf[int64:4] st;
+$buf[int64:2] oi; $buf[float64:2] od;
+$fn:"nextr"(int64 s) -> int64 { $ret (s * 75 + 74) % 65537; }
+# number of parent child links, and number of links that break the covering rule
+$fn:"links_ok"(int64 n, int64 mode) -> int64 {
+    $var: int64 p <- 0; $var: int64 c <- 0; $var: int64 links <- 0; $var: int64 bad <- 0; $var: float64 d <- 0.0;
+    $while (p < n) {
+        c <- fc[p as uint64];
+        $while (c >= 0) {
+            $if (mode == 0) {
+                d <- sqrt(((items[p as uint64] // 100 - items[c as uint64] // 100) * (items[p as uint64] // 100 - items[c as uint64] // 100) + (items[p as uint64] % 100 - items[c as uint64] % 100) * (items[p as uint64] % 100 - items[c as uint64] % 100)) as float64);
+            } $else { d <- fitems[p as uint64] - fitems[c as uint64]; $if (d < 0.0) { d <- 0.0 - d; } }
+            $if (d > cover_pow_two(lvl[p as uint64])) { bad += 1; }
+            $if (lvl[c as uint64] >= lvl[p as uint64]) { bad += 1; }
+            links += 1; c <- ns[c as uint64];
+        }
+        p += 1;
+    }
+    $ret links * 1000 + bad;
+}
+$fn:"main"() -> int64 {
+    $var: int64 s <- 3; $var: int64 i <- 0; $var: int64 qi <- 0; $var: int64 x <- 0; $var: int64 r <- 0; $var: int64 q <- 0;
+    tk_init();
+    tk_i64(cover_nearest[int64](items[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], 5, oi[0:2], od[0:2], |int64 a, int64 b| -> float64 1.0)); tk_nl();
+    cover_init(st[0:4]);
+    tk_i64(cover_nearest[int64](items[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], 5, oi[0:2], od[0:2], |int64 a, int64 b| -> float64 1.0)); tk_nl();
+    $while (i < 48) {
+        s <- nextr(s); x <- s % 16; s <- nextr(s);
+        r <- cover_insert[int64](items[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], x * 100 + s % 16, |int64 a, int64 b| -> float64 sqrt((((a // 100) - (b // 100)) * ((a // 100) - (b // 100)) + ((a % 100) - (b % 100)) * ((a % 100) - (b % 100))) as float64));
+        $if (r != 0) { tk_i64(r); tk_nl(); }
+        i += 1;
+    }
+    tk_i64(st[1]); tk_str(" "); tk_i64(links_ok(st[1], 0)); tk_nl();
+    $while (qi < 12) {
+        s <- nextr(s); x <- s % 16; s <- nextr(s); q <- x * 100 + s % 16;
+        r <- cover_nearest[int64](items[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], q, oi[0:2], od[0:2], |int64 a, int64 b| -> float64 sqrt((((a // 100) - (b // 100)) * ((a // 100) - (b // 100)) + ((a % 100) - (b % 100)) * ((a % 100) - (b % 100))) as float64));
+        tk_i64((od[0] * 1000.0 + 0.5) as int64); tk_str(" "); tk_check("index", r == oi[0] && r >= 0 && r < 48);
+        qi += 1;
+    }
+    # full table, then one more insert
+    tk_i64(cover_insert[int64](items[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], 7, |int64 a, int64 b| -> float64 1.0)); tk_nl();
+    # float64 items with many duplicates and widely spread values (root raised several times)
+    cover_init(st[0:4]); i <- 0;
+    $while (i < 40) {
+        s <- nextr(s);
+        cover_insert[float64](fitems[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], ((s % 7) as float64) * ((s % 5 + 1) as float64) * 0.5 * ((s % 3 + 1) as float64) * ((s % 11 + 1) as float64), |float64 a, float64 b| -> float64 sqrt((a - b) * (a - b)));
+        i += 1;
+    }
+    tk_i64(st[1]); tk_str(" "); tk_i64(links_ok(st[1], 1)); tk_nl();
+    qi <- 0;
+    $while (qi < 10) {
+        s <- nextr(s);
+        cover_nearest[float64](fitems[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], ((s % 40) as float64) * 0.75, oi[0:2], od[0:2], |float64 a, float64 b| -> float64 sqrt((a - b) * (a - b)));
+        tk_i64((od[0] * 1000.0 + 0.5) as int64); tk_str(" ");
+        qi += 1;
+    }
+    tk_nl();
+    tk_i64(cover_insert[int64](items[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], 7, |int64 a, int64 b| -> float64 (0.0 - 1.0)));
+    cover_init(st[0:4]);
+    cover_insert[int64](items[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], 7, |int64 a, int64 b| -> float64 (0.0 - 1.0));
+    tk_i64(cover_insert[int64](items[0:48], lvl[0:48], fc[0:48], ns[0:48], st[0:4], 8, |int64 a, int64 b| -> float64 (0.0 - 1.0))); tk_i64(st[1]); tk_nl();
+    $ret tk_finish();
+}

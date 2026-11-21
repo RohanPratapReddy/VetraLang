@@ -200,3 +200,22 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **the shortest float text (rung 2f)**: `pickletools.dis` prints the arguments of FLOAT and BINFLOAT with the shortest round trip text; `optimize` needs a pickler that re-encodes the memo and the frames.
 * **threads for the queue listener and for timers**: `QueueListener.start` runs a worker, `dump_traceback_later` and the `logging.config` listener run a timer or server thread (rung 8); the library provides a synchronous `pump` and a one connection `serve_one`.
 * **a Windows event log call**: `NTEventLogHandler.emit` needs `ReportEvent` through the Windows call table (see the host access wave above).
+
+## Requests recorded by the spatial tree build (std-data-structures-library section 38)
+
+* **float64 constants**: `$const: float64 NAME <- 1.5;` is rejected ("a constant must have an integer or bool type"), so the pruning infinity of the spatial trees is the function `sp_inf()`; float constants (and `inf`/`nan` literals) would replace it.
+* **float literals beyond e22**: a literal with a decimal exponent above 22 is rejected, so an infinity or a large sentinel is a product of 1.0e22 factors.
+* **shift operators**: `1 << a` is not parsed (expected an expression); the octree child bit walk uses repeated `// 2`.
+* **tuple, `$list` and `Option[(&T, f64)]` results and `BoundingBox2D`/`Mat[f64]` records**: the section 38 classes return `$list[(u64, f64)]`, `Option[(&T, f64)]` and take `BoundingBox2D`; the flat forms answer through caller out slices and status codes. Classes with methods and generic payload tables (`QuadTree[T]`, `RStarTree[T]`, `VPTree[T]` storing owned T) need the classes and generic records requests above.
+* **default arguments** (`leaf_size <- 40u`, `max_depth <- 12u`, `max_entries <- 16u`): the flat functions take the value explicitly.
+
+## Requests recorded by the heap and range tree build (std-data-structures-library sections 36 and 37)
+
+* **a trap or abort operation**: `RadixHeap.push` must abort with `ERR_TREE_NOT_MONOTONE`; with no way for a library function to stop the program, only the status returning `rheap_try_push` exists.
+* **statements inside closure bodies**: a closure body is one expression (`|int64 a, int64 b| -> int64 $if (...) {...}` is rejected), so max and assign tags are written with `(cond as int64) * (a - b)` arithmetic; a conditional expression or a block body would make the callbacks of the lazy segment tree readable.
+* **local `$buf` of a generic element type**: `$buf[T:1] acc;` inside a generic function is not available, so `lazy_max_right` and `lazy_min_left` take a one entry scratch slice from the caller.
+* **a const generic parameter with a default** (`DAryHeap[T, D: u32 <- 4u]`): the arity is a runtime state entry (`dary_new_min(st, d)`).
+* **`Graph[u32, f64]` values** for `HeavyLightDecomposition.build` and `CentroidDecomposition.build`: both take a parent array.
+* **generic key or payload types on the node-table heaps and trees** (everything except `DAryHeap` and the lazy segment tree is int64), `Result[void, TreeContainerError]` signatures (status integers are used), tuples for `RadixHeap.pop_min` (two out slots) and async twins (`$async` is not available).
+* **section 39 and 40 containers** (MerkleTree, FingerTree, RopeTree, RoseTree, tree algorithms): generic element types (the finger tree and rope store int64), `Result[void, MerkleProofVerificationError]` (the TreeContainerError band is full; proof mismatch uses ERR_TREE_SNAPSHOT_CORRUPT), `u128` (kirchhoff_spanning_tree_count is int64 with checked overflow), a Blake3 digest and KZG/IPA group arithmetic in std/core for `build_blake3` and `VerkleTree`, and `$async` for the `*_async` twins.
+* **async twins and a worker pool for the string and sequence trees (section 34, 35, 41.3)**: `suffix_tree_async`, `sa_is_async`, `wavelet_async` (bulk builds above 2^20 elements on the `$worker_pool` in fixed blocks) and `TreeSnapshot.save_async` / `load_async` (.vtree snapshots with per page CRC32C) return `$handle[Result[T, TreeContainerError]]`: the language has `$async $fn` with `$await` (level nine, single thread polling) but no `$handle[T]` type, no worker pool and no file I/O completion; their stubs stay. The synchronous builders (`stree_build`, `salcp_build`, `wtree_build`, `wmatrix_build`) are complete.

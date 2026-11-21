@@ -1,0 +1,26 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:16] src;
+$buf[int64:16] dst;
+$buf[uint8:128] txt;
+$buf[uint8:128] scr;
+$buf[uint8:8] tiny;
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: uint64 cnt <- 0; $var: uint64 len <- 0; $var: int64 i <- 0;
+    tk_init();
+    tk_i64(graph_format_id("edgelist")); tk_i64(graph_format_id("adjlist")); tk_i64(graph_format_id("csv")); tk_i64(graph_format_id("dot")); tk_i64(graph_format_id("gml")); tk_nl();
+    src[0] <- 0; dst[0] <- 1; src[1] <- 0; dst[1] <- 2; src[2] <- 2; dst[2] <- 3; src[3] <- 5; dst[3] <- 5;
+    st <- csv_edge_write(src[0:16], dst[0:16], 4, txt[0:128], &len); tk_i64(st); tk_str(" "); tk_bytes(txt[0:len]);
+    st <- csv_edge_read(txt[0:len], scr[0:128], src[8:16], dst[8:16], &cnt); tk_i64(st); tk_str(" "); tk_u64(cnt); tk_nl();
+    i <- 0; $while (i < 4) { tk_i64(src[(8 + i) as uint64] * 10 + dst[(8 + i) as uint64]); tk_str(" "); i += 1; } tk_nl();
+    st <- adjlist_write(src[0:16], dst[0:16], 4, 6, txt[0:128], &len); tk_i64(st); tk_str(" "); tk_bytes(txt[0:len]);
+    st <- adjlist_read("# c\n0 1 2\n2 3\n5 5\n", src[8:16], dst[8:16], &cnt); tk_i64(st); tk_str(" "); tk_u64(cnt); tk_nl();
+    i <- 0; $while (i < 4) { tk_i64(src[(8 + i) as uint64] * 10 + dst[(8 + i) as uint64]); tk_str(" "); i += 1; } tk_nl();
+    st <- dot_write(src[0:16], dst[0:16], 2, true, txt[0:128], &len); tk_i64(st); tk_str(" "); tk_bytes(txt[0:len]);
+    st <- dot_write(src[0:16], dst[0:16], 1, false, txt[0:128], &len); tk_i64(st); tk_str(" "); tk_bytes(txt[0:len]);
+    tk_i64(dot_write(src[0:16], dst[0:16], 4, true, tiny[0:8], &len)); tk_i64(csv_edge_write(src[0:16], dst[0:16], 4, tiny[0:8], &len)); tk_i64(adjlist_read("0 x\n", src[8:16], dst[8:16], &cnt)); tk_nl();
+    src[4] <- 0 - 1; dst[4] <- 1;
+    tk_i64(csv_edge_write(src[4:16], dst[4:16], 1, txt[0:128], &len)); tk_i64(csv_edge_read("1,2\n", scr[0:2], src[8:16], dst[8:16], &cnt)); tk_nl();
+    $ret tk_finish();
+}

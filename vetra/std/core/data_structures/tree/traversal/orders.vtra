@@ -1,0 +1,141 @@
+$lang: 8;
+# orders.vtra : classical traversals (doc section 40) over a rose tree table (tree/rose) and over binary link tables (the AVL and treap node tables, or two parallel slices).
+#   Results are node indices. Every function returns 0 or ERR_TREE_CAPACITY_EXCEEDED (an output slice is too short) / ERR_TREE_INDEX_OUT_OF_RANGE (bad root); cnt[0] is the number of results.
+#   preorder_traversal(nd, root, out, cnt)    postorder_traversal(nd, root, out, cnt)     both use only the parent links (no stack)
+#   levelorder_bfs(nd, root, order, lvl, cnt) order holds the nodes level by level; lvl[k] is the start of level k in order and lvl[levels] = node count; cnt[0] = number of levels
+#   euler_tour_flatten(nd, root, tin, tout, flat, cnt)   tin and tout are indexed by node (rows of the table), flat[tin[x]] = x, tout[x] is the last tin inside the subtree of x; cnt[0] = node count
+#   inorder_traversal(tab, stride, loff, roff, root, stack, out, cnt)   binary tree whose node n keeps its left child at tab[n * stride + loff] and right child at tab[n * stride + roff] (-1 none); stack needs the tree height + 1 entries
+#   morris_inorder_o1_space(tab, stride, loff, roff, root, out, cnt)    the same order with O(1) extra space: links are threaded while walking and restored before the return
+$import: ../errors;
+$import: ../rose;
+
+$fn:"orders_leftmost_deepest"(&[int64] nd, int64 x) -> int64 {
+    $var: int64 y <- x;
+    $while (nd[(y * 6 + 1) as uint64] >= 0) { y <- nd[(y * 6 + 1) as uint64]; }
+    $ret y;
+}
+
+$fn:"preorder_traversal"(&[int64] nd, int64 root, &[int64] out, &[int64] cnt) -> int64 {
+    $var: int64 x <- root;
+    $var: int64 n <- 0;
+    $if (root < 0 || (root * 6 + 6) as uint64 > nd.len || cnt.len < 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $while (x >= 0) {
+        $if ((n as uint64) >= out.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        out[n as uint64] <- x; n += 1;
+        x <- rose_next_preorder(nd, x, root);
+    }
+    cnt[0] <- n;
+    $ret TREE_OK;
+}
+
+$fn:"postorder_traversal"(&[int64] nd, int64 root, &[int64] out, &[int64] cnt) -> int64 {
+    $var: int64 x <- 0;
+    $var: int64 n <- 0;
+    $if (root < 0 || (root * 6 + 6) as uint64 > nd.len || cnt.len < 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    x <- orders_leftmost_deepest(nd, root);
+    $while (true) {
+        $if ((n as uint64) >= out.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        out[n as uint64] <- x; n += 1;
+        $if (x == root) { cnt[0] <- n; $ret TREE_OK; }
+        $if (nd[(x * 6 + 3) as uint64] >= 0) { x <- orders_leftmost_deepest(nd, nd[(x * 6 + 3) as uint64]); }
+        $else { x <- nd[(x * 6) as uint64]; }
+    }
+    $ret TREE_OK;
+}
+
+$fn:"levelorder_bfs"(&[int64] nd, int64 root, &[int64] order, &[int64] lvl, &[int64] cnt) -> int64 {
+    $var: int64 n <- 1;
+    $var: int64 head <- 0;
+    $var: int64 end <- 0;
+    $var: int64 level <- 0;
+    $var: int64 x <- 0;
+    $var: int64 c <- 0;
+    $if (root < 0 || (root * 6 + 6) as uint64 > nd.len || cnt.len < 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $if (order.len < 1) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    order[0] <- root;
+    $while (head < n) {
+        $if ((level as uint64) + 1 >= lvl.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        lvl[level as uint64] <- head; end <- n;
+        $while (head < end) {
+            x <- order[head as uint64]; head += 1;
+            c <- nd[(x * 6 + 1) as uint64];
+            $while (c >= 0) {
+                $if ((n as uint64) >= order.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+                order[n as uint64] <- c; n += 1;
+                c <- nd[(c * 6 + 3) as uint64];
+            }
+        }
+        level += 1;
+    }
+    lvl[level as uint64] <- n;
+    cnt[0] <- level;
+    $ret TREE_OK;
+}
+
+$fn:"euler_tour_flatten"(&[int64] nd, int64 root, &[int64] tin, &[int64] tout, &[int64] flat, &[int64] cnt) -> int64 {
+    $var: int64 x <- root;
+    $var: int64 n <- 0;
+    $var: int64 p <- 0;
+    $if (root < 0 || (root * 6 + 6) as uint64 > nd.len || cnt.len < 1) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $while (x >= 0) {
+        $if ((n as uint64) >= flat.len || (x as uint64) >= tin.len || (x as uint64) >= tout.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        tin[x as uint64] <- n; tout[x as uint64] <- n; flat[n as uint64] <- x; n += 1;
+        x <- rose_next_preorder(nd, x, root);
+    }
+    cnt[0] <- n;
+    n -= 1;
+    $while (n > 0) {
+        x <- flat[n as uint64]; p <- nd[(x * 6) as uint64];
+        $if (tout[x as uint64] > tout[p as uint64]) { tout[p as uint64] <- tout[x as uint64]; }
+        n -= 1;
+    }
+    $ret TREE_OK;
+}
+
+$fn:"inorder_traversal"(&[int64] tab, int64 stride, int64 loff, int64 roff, int64 root, &[int64] stack, &[int64] out, &[int64] cnt) -> int64 {
+    $var: int64 x <- root;
+    $var: int64 sp <- 0;
+    $var: int64 n <- 0;
+    $if (stride < 1 || cnt.len < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    $while (x >= 0 || sp > 0) {
+        $while (x >= 0) {
+            $if ((sp as uint64) >= stack.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+            stack[sp as uint64] <- x; sp += 1; x <- tab[(x * stride + loff) as uint64];
+        }
+        sp -= 1; x <- stack[sp as uint64];
+        $if ((n as uint64) >= out.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        out[n as uint64] <- x; n += 1;
+        x <- tab[(x * stride + roff) as uint64];
+    }
+    cnt[0] <- n;
+    $ret TREE_OK;
+}
+
+$fn:"morris_inorder_o1_space"(&[int64] tab, int64 stride, int64 loff, int64 roff, int64 root, &[int64] out, &[int64] cnt) -> int64 {
+    $var: int64 x <- root;
+    $var: int64 pre <- 0;
+    $var: int64 n <- 0;
+    $var: int64 st <- TREE_OK;
+    $if (stride < 1 || cnt.len < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    $while (x >= 0) {
+        $if (tab[(x * stride + loff) as uint64] < 0) {
+            $if ((n as uint64) >= out.len) { st <- ERR_TREE_CAPACITY_EXCEEDED; }
+            $else { out[n as uint64] <- x; n += 1; }
+            x <- tab[(x * stride + roff) as uint64];
+        } $else {
+            pre <- tab[(x * stride + loff) as uint64];
+            $while (tab[(pre * stride + roff) as uint64] >= 0 && tab[(pre * stride + roff) as uint64] != x) { pre <- tab[(pre * stride + roff) as uint64]; }
+            $if (tab[(pre * stride + roff) as uint64] < 0) {
+                tab[(pre * stride + roff) as uint64] <- x;
+                x <- tab[(x * stride + loff) as uint64];
+            } $else {
+                tab[(pre * stride + roff) as uint64] <- 0 - 1;
+                $if ((n as uint64) >= out.len) { st <- ERR_TREE_CAPACITY_EXCEEDED; }
+                $else { out[n as uint64] <- x; n += 1; }
+                x <- tab[(x * stride + roff) as uint64];
+            }
+        }
+    }
+    cnt[0] <- n;
+    $ret st;
+}

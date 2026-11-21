@@ -1,0 +1,56 @@
+$lang: 8;
+# argmin.vtra : sparse table of positions (leftmost minimum) over n int64 values, O(n log n) build and O(1) idempotent query. Values-only form: sparse_build / sparse_min in range_trees.
+#   Table tab: levels of n entries (level j at j * n, entry i = position of the leftmost minimum of i .. i + 2^j - 1); tab needs n * (floor(log2 n) + 1) entries.
+#   rmq_levels(n) -> int64                              number of levels
+#   rmq_build(tab, n, vals) -> int64                    0, ERR_TREE_INVALID_PARAM (n < 1) or ERR_TREE_CAPACITY_EXCEEDED
+#   rmq_query_index(tab, n, vals, l, r, out) -> int64   0 and *out = position of the leftmost minimum of l .. r, or ERR_TREE_INDEX_OUT_OF_RANGE
+#   rmq_query_min(tab, n, vals, l, r, out) -> int64     0 and *out = the minimum value
+$import: ../errors;
+$import: ../cell_access;
+
+$fn:"rmq_levels"(int64 n) -> int64 {
+    $var: int64 j <- 1;
+    $var: int64 w <- 1;
+    $while (w * 2 <= n) { w *= 2; j += 1; }
+    $ret j;
+}
+
+$fn:"rmq_pick"(&[int64] vals, int64 a, int64 b) -> int64 {
+    $if (cell_get(vals, b) < cell_get(vals, a)) { $ret b; }
+    $ret a;
+}
+
+$fn:"rmq_build"(&[int64] tab, int64 n, &[int64] vals) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 1;
+    $var: int64 w <- 1;
+    $if (n < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((tab.len as int64) < n * rmq_levels(n) || (vals.len as int64) < n) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i < n) { cell_set(tab, i, i); i += 1; }
+    $while (w * 2 <= n) {
+        i <- 0;
+        $while (i + w * 2 <= n) {
+            cell_set(tab, j * n + i, rmq_pick(vals, cell_get(tab, (j - 1) * n + i), cell_get(tab, (j - 1) * n + i + w)));
+            i += 1;
+        }
+        w *= 2; j += 1;
+    }
+    $ret TREE_OK;
+}
+
+$fn:"rmq_query_index"(&[int64] tab, int64 n, &[int64] vals, int64 l, int64 r, &int64 out) -> int64 {
+    $var: int64 j <- 0;
+    $var: int64 w <- 1;
+    $if (l < 0 || r >= n || l > r) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $while (w * 2 <= r - l + 1) { w *= 2; j += 1; }
+    *out <- rmq_pick(vals, cell_get(tab, j * n + l), cell_get(tab, j * n + r - w + 1));
+    $ret TREE_OK;
+}
+
+$fn:"rmq_query_min"(&[int64] tab, int64 n, &[int64] vals, int64 l, int64 r, &int64 out) -> int64 {
+    $var: int64 idx <- 0;
+    $var: int64 rc <- rmq_query_index(tab, n, vals, l, r, &idx);
+    $if (rc != TREE_OK) { $ret rc; }
+    *out <- cell_get(vals, idx);
+    $ret TREE_OK;
+}

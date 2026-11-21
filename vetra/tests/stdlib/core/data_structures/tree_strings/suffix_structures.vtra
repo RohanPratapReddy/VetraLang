@@ -1,0 +1,47 @@
+$lang: 8;
+# suffix_structures : Ukkonen suffix tree, SA-IS suffix array with LCP and range minimum queries, and the generalized longest common substring, against brute force models (awk with the same generator).
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[uint8:64] txt; $buf[uint8:64] txtb; $buf[uint8:200] comb; $buf[uint8:8] pat;
+$buf[int64:3000] nd; $buf[int64:16] hd; $buf[int64:4000] w; $buf[int64:64] sa; $buf[int64:64] rk; $buf[int64:64] lcp; $buf[int64:512] sp; $buf[int64:4] out;
+$static: int64 seed <- 1;
+$static: int64 chk <- 0;
+$fn:"next_rand"() -> int64 { seed <- (seed * 48271) % 2147483647; $ret seed; }
+$fn:"fold"(int64 r) { chk <- (chk * 131 + r + 2) % 1000000007; $ret; }
+$fn:"b2i"(bool b) -> int64 { $if (b) { $ret 1; } $ret 0; }
+$fn:"main"() -> int64 {
+    $var: int64 t <- 0; $var: int64 r <- 0; $var: int64 n <- 0; $var: int64 k <- 0; $var: int64 i <- 0; $var: int64 p <- 0; $var: int64 plen <- 0; $var: int64 nb <- 0; $var: int64 j <- 0;
+    tk_init();
+    seed <- 2024; chk <- 0;
+    $while (t < 60) {
+        r <- next_rand(); n <- 1 + r % 40; k <- 2 + (r // 64) % 3;
+        i <- 0; $while (i < n) { txt[i as uint64] <- (97 + next_rand() % k) as uint8; i += 1; }
+        fold(stree_build(txt[0:64], n, nd[0:3000], hd[0:16]));
+        fold(stree_distinct(nd[0:3000], hd[0:16]));
+        stree_longest_repeat(txt[0:64], nd[0:3000], hd[0:16], out[0:4]); fold(out[1]); fold(out[0]);
+        p <- 0;
+        $while (p < 12) {
+            r <- next_rand(); plen <- r % 5;
+            i <- 0; $while (i < plen) { pat[i as uint64] <- (97 + next_rand() % (k + 1)) as uint8; i += 1; }
+            fold(b2i(stree_contains(txt[0:64], nd[0:3000], hd[0:16], pat[0:plen as uint64])));
+            fold(stree_count(txt[0:64], nd[0:3000], hd[0:16], pat[0:plen as uint64]));
+            p += 1;
+        }
+        fold(salcp_build(txt[0:64], n, w[0:4000], sa[0:64], rk[0:64], lcp[0:64], sp[0:512]));
+        i <- 0; $while (i < n) { fold(sa[i as uint64]); i += 1; }
+        i <- 0; $while (i < n) { fold(lcp[i as uint64]); i += 1; }
+        p <- 0;
+        $while (p < 8) {
+            i <- next_rand() % n; j <- next_rand() % n;
+            fold(salcp_lcp_of_suffixes(sa[0:64], rk[0:64], lcp[0:64], sp[0:512], n, i, j));
+            p += 1;
+        }
+        fold(salcp_count_distinct(lcp[0:64], n));
+        nb <- 1 + next_rand() % 40;
+        i <- 0; $while (i < nb) { txtb[i as uint64] <- (97 + next_rand() % k) as uint8; i += 1; }
+        fold(stree_longest_common(txt[0:n as uint64], txtb[0:nb as uint64], comb[0:200], nd[0:3000], hd[0:16], out[0:4])); fold(out[1]); fold(out[0]);
+        $if (t % 10 == 9) { tk_i64(chk); tk_nl(); }
+        t += 1;
+    }
+    $ret tk_finish();
+}

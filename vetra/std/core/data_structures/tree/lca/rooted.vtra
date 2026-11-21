@@ -1,0 +1,39 @@
+$lang: 8;
+# rooted.vtra : rooting of an undirected tree stored as a compressed sparse row graph (tree/ graph csr layout: off has n + 1 entries, cols one entry per arc, an edge is two arcs).
+#   csr_tree_bfs(n, off, cols, root, parent, depth, order) -> int64
+#       0 when the graph is a tree on the vertices 0 .. n-1 (n - 1 edges, connected, no loop or repeated edge); parent[root] = -1, depth[root] = 0, order lists the vertices in BFS order.
+#       ERR_TREE_NOT_A_TREE otherwise, ERR_TREE_INDEX_OUT_OF_RANGE for a bad root, ERR_TREE_CAPACITY_EXCEEDED when a slice is shorter than n (off: n + 1).
+$import: ../errors;
+
+$fn:"csr_tree_bfs"(int64 n, &[int64] off, &[int64] cols, int64 root, &[int64] parent, &[int64] depth, &[int64] order) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 1;
+    $var: int64 u <- 0;
+    $var: int64 k <- 0;
+    $var: int64 v <- 0;
+    $var: bool skipped <- false;
+    $if (n < 1) { $ret ERR_TREE_EMPTY; }
+    $if (root < 0 || root >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $if ((off.len as int64) < n + 1 || (parent.len as int64) < n || (depth.len as int64) < n || (order.len as int64) < n) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $if (off[0] != 0 || off[n as uint64] != 2 * (n - 1) || (cols.len as int64) < 2 * (n - 1)) { $ret ERR_TREE_NOT_A_TREE; }
+    $while (i < n) { depth[i as uint64] <- 0 - 1; parent[i as uint64] <- 0 - 1; i += 1; }
+    depth[root as uint64] <- 0; order[0] <- root;
+    $while (head < tail) {
+        u <- order[head as uint64]; head += 1;
+        k <- off[u as uint64]; skipped <- false;
+        $while (k < off[(u + 1) as uint64]) {
+            v <- cols[k as uint64];
+            $if (v < 0 || v >= n) { $ret ERR_TREE_NOT_A_TREE; }
+            $if (v == parent[u as uint64] && !skipped) { skipped <- true; }
+            $else {
+                $if (depth[v as uint64] >= 0) { $ret ERR_TREE_NOT_A_TREE; }
+                depth[v as uint64] <- depth[u as uint64] + 1; parent[v as uint64] <- u;
+                order[tail as uint64] <- v; tail += 1;
+            }
+            k += 1;
+        }
+    }
+    $if (tail != n) { $ret ERR_TREE_NOT_A_TREE; }
+    $ret TREE_OK;
+}

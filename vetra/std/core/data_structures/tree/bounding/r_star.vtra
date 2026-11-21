@@ -1,0 +1,127 @@
+$lang: 8;
+# r_star.vtra : RStarTree insertion (R*: ChooseSubtree by overlap enlargement above the leaves and area enlargement elsewhere, forced reinsertion once per level, R* split).
+#   rstar_insert(ri, rf, x0, y0, x1, y1, payload) -> int64   0, ERR_TREE_BOUNDS_INVALID (NaN or reversed rectangle), ERR_TREE_CAPACITY_EXCEEDED (not enough free nodes: checked before any change)
+# Forced reinsertion is skipped (the node splits at once) when the free nodes do not cover the worst case of the reinsertions of one insert.
+# The leaf entries are (payload, rectangle); the payload is any int64.
+$import: ../errors;
+$import: ./r_star_core;
+$import: ./r_star_split;
+
+# slot of the child of node n that should receive the rectangle at rf[boxoff]
+$fn:"rs_choose"(&[int64] ri, &[float64] rf, int64 n, int64 boxoff) -> int64 {
+    $var: int64 c <- rs_cnt(ri, n);
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 best <- 0;
+    $var: int64 tb <- ri[19];
+    $var: float64 a <- 0.0;
+    $var: float64 ae <- 0.0;
+    $var: float64 oe <- 0.0;
+    $var: float64 bae <- 0.0;
+    $var: float64 boe <- 0.0;
+    $var: float64 ba <- 0.0;
+    $while (i < c) {
+        rs_union(rf, tb, rs_bo(ri, n, i), boxoff);
+        a <- rs_area(rf, rs_bo(ri, n, i));
+        ae <- rs_area(rf, tb) - a;
+        oe <- 0.0;
+        $if (rs_lvl(ri, n) == 1) {
+            j <- 0;
+            $while (j < c) {
+                $if (j != i) { oe += rs_inter_area(rf, tb, rs_bo(ri, n, j)) - rs_inter_area(rf, rs_bo(ri, n, i), rs_bo(ri, n, j)); }
+                j += 1;
+            }
+        }
+        $if (i == 0 || oe < boe || (oe == boe && (ae < bae || (ae == bae && a < ba)))) { best <- i; boe <- oe; bae <- ae; ba <- a; }
+        i += 1;
+    }
+    $ret best;
+}
+
+# insert the entry (id, rectangle at rf[boxoff]) into a node of level lvl
+$fn:"rs_insert_level"(&[int64] ri, &[float64] rf, int64 id, int64 boxoff, int64 lvl) -> int64 {
+    $var: int64 mm <- ri[0];
+    $var: int64 n <- ri[2];
+    $var: int64 h <- 0;
+    $var: int64 slot <- 0;
+    $var: int64 c <- 0;
+    $var: int64 cur <- 0;
+    $var: int64 nn <- 0;
+    $var: int64 parent <- 0;
+    $var: int64 child <- 0;
+    $var: int64 rt <- 0;
+    $var: int64 j <- 0;
+    $var: int64 tb <- ri[19];
+    $var: bool run <- true;
+    $while (rs_lvl(ri, n) > lvl) {
+        slot <- rs_choose(ri, rf, n, boxoff);
+        ri[(ri[10] + h) as uint64] <- n; ri[(ri[11] + h) as uint64] <- slot;
+        h += 1; n <- rs_eid(ri, n, slot);
+    }
+    ri[(ri[10] + h) as uint64] <- n;
+    rs_add_entry(ri, rf, n, id, boxoff);
+    c <- h;
+    $while (run) {
+        cur <- ri[(ri[10] + c) as uint64];
+        $if (rs_cnt(ri, cur) <= mm) { run <- false; }
+        $else {
+            $if (c > 0 && ri[(ri[12] + rs_lvl(ri, cur)) as uint64] == 0) {
+                ri[(ri[12] + rs_lvl(ri, cur)) as uint64] <- 1;
+                rs_reinsert(ri, rf, cur);
+                run <- false;
+            } $else {
+                nn <- rs_split(ri, rf, cur);
+                $if (nn < 0) { $ret 0 - nn; }
+                $if (c == 0) {
+                    rt <- ri[3];
+                    $if (rt >= ri[1]) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+                    ri[(24 + 2 * rt) as uint64] <- rs_lvl(ri, cur) + 1; ri[(25 + 2 * rt) as uint64] <- 0;
+                    rs_mbr(ri, rf, cur, tb + 8); rs_add_entry(ri, rf, rt, cur, tb + 8);
+                    rs_mbr(ri, rf, nn, tb + 8); rs_add_entry(ri, rf, rt, nn, tb + 8);
+                    ri[3] <- rt + 1; ri[2] <- rt; ri[5] <- ri[5] + 1;
+                    run <- false;
+                } $else {
+                    parent <- ri[(ri[10] + c - 1) as uint64]; slot <- ri[(ri[11] + c - 1) as uint64];
+                    rs_mbr(ri, rf, cur, rs_bo(ri, parent, slot));
+                    rs_mbr(ri, rf, nn, tb + 8); rs_add_entry(ri, rf, parent, nn, tb + 8);
+                    c -= 1;
+                }
+            }
+        }
+    }
+    j <- c - 1;
+    $while (j >= 0) {
+        parent <- ri[(ri[10] + j) as uint64]; slot <- ri[(ri[11] + j) as uint64];
+        child <- rs_eid(ri, parent, slot);
+        rs_mbr(ri, rf, child, rs_bo(ri, parent, slot));
+        j -= 1;
+    }
+    $ret TREE_OK;
+}
+
+$fn:"rstar_insert"(&[int64] ri, &[float64] rf, float64 x0, float64 y0, float64 x1, float64 y1, int64 payload) -> int64 {
+    $var: int64 mm <- ri[0];
+    $var: int64 h <- ri[5];
+    $var: int64 free <- ri[1] - ri[3];
+    $var: int64 pp <- (mm * 3) // 10;
+    $var: int64 i <- 0;
+    $var: int64 s <- 0;
+    $var: int64 qi <- 0;
+    $var: int64 tb <- ri[19];
+    $if (x0 != x0 || y0 != y0 || x1 != x1 || y1 != y1 || x0 > x1 || y0 > y1) { $ret ERR_TREE_BOUNDS_INVALID; }
+    $if (pp < 1) { pp <- 1; }
+    $if (h > 26 || free < h + 3) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i < 32) { ri[(ri[12] + i) as uint64] <- 0; i += 1; }
+    $if (free < (1 + (h + 1) * pp) * (h + 3)) { i <- 0; $while (i < 32) { ri[(ri[12] + i) as uint64] <- 1; i += 1; } }
+    ri[6] <- 0; ri[7] <- 0;
+    rf[(tb + 12) as uint64] <- x0; rf[(tb + 13) as uint64] <- y0; rf[(tb + 14) as uint64] <- x1; rf[(tb + 15) as uint64] <- y1;
+    s <- rs_insert_level(ri, rf, payload, tb + 12, 0);
+    $if (s != TREE_OK) { $ret s; }
+    $while (ri[6] < ri[7]) {
+        qi <- ri[6]; ri[6] <- qi + 1;
+        s <- rs_insert_level(ri, rf, ri[(ri[13] + qi) as uint64], ri[16] + qi * 4, ri[(ri[14] + qi) as uint64]);
+        $if (s != TREE_OK) { $ret s; }
+    }
+    ri[4] <- ri[4] + 1;
+    $ret TREE_OK;
+}

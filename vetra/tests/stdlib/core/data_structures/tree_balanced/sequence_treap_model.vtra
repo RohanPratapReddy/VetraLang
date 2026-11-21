@@ -1,0 +1,33 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:1] sd; $buf[int64:600] nd; $buf[int64:9] st; $buf[int64:30] items; $buf[int64:100] out; $buf[int64:2] cnt; $buf[int64:2] two; $buf[int64:1] one;
+# an implicit treap holding 20 items, then 240 operations of a fixed pseudo random stream (insert_at, remove_at, reverse_range, split_at plus merge_with in swapped order = rotation, at); the whole sequence is summarised every 20 operations and compared with the awk array model; the invariant is checked after every operation
+$fn:"nextr"(&[int64] seed) -> int64 { seed[0] <- (seed[0] * 48271) % 2147483647; $ret seed[0]; }
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0; $var: int64 viol <- 0; $var: int64 bad <- 0; $var: int64 op <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 n <- 0; $var: int64 len <- 0; $var: int64 sum <- 0; $var: int64 j <- 0; $var: int64 l <- 0; $var: int64 r <- 0;
+    $var: int64 acc <- 0;
+    tk_init();
+    sd[0] <- 31337;
+    $while (i < 20) { items[i as uint64] <- 100 + i; i += 1; }
+    tk_i64(seqtreap_from_slice(nd[0:600], st[0:9], items[0:30], 20)); tk_str(" "); tk_i64(seqtreap_len(nd[0:600], st[0:9])); tk_nl();
+    i <- 0;
+    $while (i < 240) {
+        op <- nextr(sd[0:1]) % 5; x <- nextr(sd[0:1]); y <- nextr(sd[0:1]); len <- seqtreap_len(nd[0:600], st[0:9]);
+        $if (op == 0) { $if (seqtreap_insert_at(nd[0:600], st[0:9], x % (len + 1), 1000 + i) != 0) { bad += 1; } }
+        $if (op == 1 && len > 0) { $if (seqtreap_remove_at(nd[0:600], st[0:9], x % len, one[0:1]) != 0) { bad += 1; } acc += one[0]; }
+        $if (op == 2) { l <- x % (len + 1); r <- l + y % (len - l + 1); $if (seqtreap_reverse_range(nd[0:600], st[0:9], l, r) != 0) { bad += 1; } }
+        $if (op == 3) { l <- x % (len + 1); $if (seqtreap_split_at(nd[0:600], st[0:9], l, two[0:2]) != 0) { bad += 1; } seqtreap_merge_with(nd[0:600], st[0:9], two[1], two[0]); }
+        $if (op == 4 && len > 0) { $if (seqtreap_at(nd[0:600], st[0:9], x % len, one[0:1]) != 0) { bad += 1; } acc += one[0]; }
+        $if (seqtreap_verify(nd[0:600], st[0:9]) != 0) { viol += 1; }
+        $if (i % 20 == 19) {
+            n <- seqtreap_to_slice(nd[0:600], st[0:9], out[0:100], cnt[0:2]); sum <- 0; j <- 0;
+            $while (j < n) { sum += (j + 1) * out[j as uint64]; j += 1; }
+            tk_i64(n); tk_str(" "); tk_i64(sum); tk_str(" "); tk_i64(acc); tk_nl();
+        }
+        i += 1;
+    }
+    tk_check("invariant", viol == 0); tk_check("status", bad == 0);
+    tk_i64(seqtreap_at(nd[0:600], st[0:9], 0 - 1, one[0:1])); tk_str(" "); tk_i64(seqtreap_insert_at(nd[0:600], st[0:9], seqtreap_len(nd[0:600], st[0:9]) + 1, 5)); tk_str(" "); tk_i64(seqtreap_reverse_range(nd[0:600], st[0:9], 3, 2)); tk_nl();
+    $ret tk_finish();
+}

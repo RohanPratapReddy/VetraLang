@@ -1,0 +1,203 @@
+$lang: 8;
+# fibonacci.vtra : fibonacci min heap over a shared node pool (int64 keys), O(1) amortized insert, meld and decrease_key.
+#   Pool nd: stride 9 = key, parent, child, left, right, degree, mark, generation, live (circular sibling lists). Pool state ps: free list head, next unused slot, live count, unused, then a degree table of 96 entries at 8 (ps needs 104 entries).
+#   Heap header hh (2 entries): minimum slot (-1 empty), element count. Several headers may share one pool.
+#   fib_init_pool(nd, ps)   fib_init_heap(hh)
+#   fib_insert(nd, ps, hh, key) -> int64          handle = generation * 4294967296 + slot, or ERR_TREE_CAPACITY_EXCEEDED
+#   fib_peek(nd, hh, out) -> int64                0 or ERR_TREE_EMPTY
+#   fib_extract_min(nd, ps, hh, out) -> int64     0 or ERR_TREE_EMPTY
+#   fib_decrease_key(nd, ps, hh, handle, key) -> int64    0, ERR_TREE_STALE_HANDLE or ERR_TREE_KEY_INCREASE; hh is the header of the heap that holds the node
+#   fib_meld(nd, hh, other) -> int64              O(1) concatenation of the root lists (same pool)
+#   fib_verify(nd, hh) -> int64                   0 or ERR_TREE_NOT_SORTED (order, parent links, degrees, count)
+$import: ../errors;
+$import: ../cell_access;
+
+$fn:"fib_init_pool"(&[int64] nd, &[int64] ps) { $var: int64 i <- 0; $while (i < 104) { ps[i as uint64] <- 0; i += 1; } ps[0] <- 0 - 1; $ret; }
+$fn:"fib_init_heap"(&[int64] hh) { hh[0] <- 0 - 1; hh[1] <- 0; $ret; }
+
+# splices circular list b next to node a (both non-empty circles)
+$fn:"fib_splice"(&[int64] nd, int64 a, int64 b) {
+    $var: int64 ar <- cell_get(nd, a * 9 + 4);
+    $var: int64 bl <- cell_get(nd, b * 9 + 3);
+    cell_set(nd, a * 9 + 4, b); cell_set(nd, b * 9 + 3, a);
+    cell_set(nd, bl * 9 + 4, ar); cell_set(nd, ar * 9 + 3, bl);
+    $ret;
+}
+
+$fn:"fib_insert"(&[int64] nd, &[int64] ps, &[int64] hh, int64 key) -> int64 {
+    $var: int64 s <- 0;
+    $if (ps[0] >= 0) { s <- ps[0]; ps[0] <- cell_get(nd, s * 9 + 4); }
+    $else {
+        $if ((ps[1] + 1) * 9 > (nd.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        s <- ps[1]; ps[1] += 1; cell_set(nd, s * 9 + 7, 1);
+    }
+    cell_set(nd, s * 9, key); cell_set(nd, s * 9 + 1, 0 - 1); cell_set(nd, s * 9 + 2, 0 - 1); cell_set(nd, s * 9 + 3, s); cell_set(nd, s * 9 + 4, s);
+    cell_set(nd, s * 9 + 5, 0); cell_set(nd, s * 9 + 6, 0); cell_set(nd, s * 9 + 8, 1);
+    ps[2] += 1; hh[1] += 1;
+    $if (hh[0] < 0) { hh[0] <- s; }
+    $else {
+        fib_splice(nd, hh[0], s);
+        $if (key < cell_get(nd, hh[0] * 9)) { hh[0] <- s; }
+    }
+    $ret cell_get(nd, s * 9 + 7) * 4294967296 + s;
+}
+
+$fn:"fib_peek"(&[int64] nd, &[int64] hh, &int64 out) -> int64 {
+    $if (hh[0] < 0) { $ret ERR_TREE_EMPTY; }
+    *out <- cell_get(nd, hh[0] * 9);
+    $ret TREE_OK;
+}
+
+$fn:"fib_meld"(&[int64] nd, &[int64] hh, &[int64] other) -> int64 {
+    $if (other[0] < 0) { $ret TREE_OK; }
+    $if (hh[0] < 0) { hh[0] <- other[0]; }
+    $else {
+        fib_splice(nd, hh[0], other[0]);
+        $if (cell_get(nd, other[0] * 9) < cell_get(nd, hh[0] * 9)) { hh[0] <- other[0]; }
+    }
+    hh[1] += other[1]; other[0] <- 0 - 1; other[1] <- 0;
+    $ret TREE_OK;
+}
+
+$fn:"fib_extract_min"(&[int64] nd, &[int64] ps, &[int64] hh, &int64 out) -> int64 {
+    $var: int64 z <- hh[0];
+    $var: int64 c <- 0;
+    $var: int64 start <- 0;
+    $var: int64 last <- 0;
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: int64 d <- 0;
+    $var: int64 t <- 0;
+    $var: int64 head <- 0;
+    $var: int64 cc <- 0;
+    $if (z < 0) { $ret ERR_TREE_EMPTY; }
+    *out <- cell_get(nd, z * 9);
+    c <- cell_get(nd, z * 9 + 2);
+    $if (c >= 0) {
+        cc <- c;
+        $while (true) { cell_set(nd, cc * 9 + 1, 0 - 1); cc <- cell_get(nd, cc * 9 + 4); $if (cc == c) { $break; } }
+        fib_splice(nd, z, c);
+    }
+    start <- cell_get(nd, z * 9 + 4);
+    hh[1] -= 1;
+    cell_set(nd, z * 9 + 8, 0); cell_add(nd, z * 9 + 7, 1); cell_set(nd, z * 9 + 4, ps[0]); ps[0] <- z; ps[2] -= 1;
+    $if (start == z) { hh[0] <- 0 - 1; $ret TREE_OK; }
+    last <- cell_get(nd, z * 9 + 3);
+    cell_set(nd, last * 9 + 4, start); cell_set(nd, start * 9 + 3, last);
+    d <- 0;
+    $while (d < 96) { ps[(8 + d) as uint64] <- 0 - 1; d += 1; }
+    last <- cell_get(nd, start * 9 + 3);
+    cell_set(nd, last * 9 + 4, 0 - 1);
+    head <- start;
+    $while (head >= 0) {
+        x <- head; head <- cell_get(nd, x * 9 + 4);
+        cell_set(nd, x * 9 + 3, x); cell_set(nd, x * 9 + 4, x);
+        d <- cell_get(nd, x * 9 + 5);
+        $while (ps[(8 + d) as uint64] >= 0) {
+            y <- ps[(8 + d) as uint64]; ps[(8 + d) as uint64] <- 0 - 1;
+            $if (cell_get(nd, y * 9) < cell_get(nd, x * 9)) { t <- x; x <- y; y <- t; }
+            cell_set(nd, y * 9 + 1, x); cell_set(nd, y * 9 + 6, 0);
+            $if (cell_get(nd, x * 9 + 2) < 0) { cell_set(nd, y * 9 + 3, y); cell_set(nd, y * 9 + 4, y); cell_set(nd, x * 9 + 2, y); }
+            $else { fib_splice(nd, cell_get(nd, x * 9 + 2), y); }
+            cell_set(nd, x * 9 + 5, cell_get(nd, x * 9 + 5) + 1);
+            d += 1;
+        }
+        ps[(8 + d) as uint64] <- x;
+    }
+    start <- 0 - 1; d <- 0;
+    $while (d < 96) {
+        x <- ps[(8 + d) as uint64];
+        $if (x >= 0) {
+            $if (start < 0) { start <- x; cell_set(nd, x * 9 + 3, x); cell_set(nd, x * 9 + 4, x); }
+            $else {
+                cell_set(nd, x * 9 + 3, x); cell_set(nd, x * 9 + 4, x);
+                fib_splice(nd, start, x);
+                $if (cell_get(nd, x * 9) < cell_get(nd, start * 9)) { start <- x; }
+            }
+        }
+        d += 1;
+    }
+    hh[0] <- start;
+    $ret TREE_OK;
+}
+
+# detaches x from its parent p and makes it a root next to the minimum
+$fn:"fib_cut"(&[int64] nd, &[int64] hh, int64 x, int64 p) {
+    $var: int64 r <- cell_get(nd, x * 9 + 4);
+    $if (r == x) { cell_set(nd, p * 9 + 2, 0 - 1); }
+    $else {
+        $var: int64 l <- cell_get(nd, x * 9 + 3);
+        cell_set(nd, l * 9 + 4, r); cell_set(nd, r * 9 + 3, l);
+        $if (cell_get(nd, p * 9 + 2) == x) { cell_set(nd, p * 9 + 2, r); }
+    }
+    cell_set(nd, p * 9 + 5, cell_get(nd, p * 9 + 5) - 1);
+    cell_set(nd, x * 9 + 1, 0 - 1); cell_set(nd, x * 9 + 6, 0); cell_set(nd, x * 9 + 3, x); cell_set(nd, x * 9 + 4, x);
+    fib_splice(nd, hh[0], x);
+    $ret;
+}
+
+$fn:"fib_decrease_key"(&[int64] nd, &[int64] ps, &[int64] hh, int64 handle, int64 key) -> int64 {
+    $var: int64 s <- handle % 4294967296;
+    $var: int64 g <- handle // 4294967296;
+    $var: int64 p <- 0;
+    $var: int64 y <- 0;
+    $var: int64 q <- 0;
+    $if (handle < 4294967296 || s >= ps[1]) { $ret ERR_TREE_STALE_HANDLE; }
+    $if (cell_get(nd, s * 9 + 8) != 1 || cell_get(nd, s * 9 + 7) != g) { $ret ERR_TREE_STALE_HANDLE; }
+    $if (key > cell_get(nd, s * 9)) { $ret ERR_TREE_KEY_INCREASE; }
+    cell_set(nd, s * 9, key);
+    p <- cell_get(nd, s * 9 + 1);
+    $if (p >= 0 && key < cell_get(nd, p * 9)) {
+        fib_cut(nd, hh, s, p);
+        y <- p;
+        $while (cell_get(nd, y * 9 + 1) >= 0) {
+            $if (cell_get(nd, y * 9 + 6) == 0) { cell_set(nd, y * 9 + 6, 1); $break; }
+            q <- cell_get(nd, y * 9 + 1);
+            fib_cut(nd, hh, y, q);
+            y <- q;
+        }
+    }
+    $if (cell_get(nd, s * 9 + 1) < 0 && key < cell_get(nd, hh[0] * 9)) { hh[0] <- s; }
+    $ret TREE_OK;
+}
+
+# counts the nodes of the circle holding s (and below), checking order, parent and degree; -1 on a violation
+$fn:"fib_walk"(&[int64] nd, int64 s, int64 parent) -> int64 {
+    $var: int64 x <- s;
+    $var: int64 cnt <- 0;
+    $var: int64 k <- 0;
+    $var: int64 deg <- 0;
+    $var: int64 sub <- 0;
+    $while (true) {
+        $if (cell_get(nd, x * 9 + 1) != parent) { $ret 0 - 1; }
+        $if (parent >= 0 && cell_get(nd, x * 9) < cell_get(nd, parent * 9)) { $ret 0 - 1; }
+        $if (cell_get(nd, cell_get(nd, x * 9 + 4) * 9 + 3) != x) { $ret 0 - 1; }
+        cnt += 1;
+        $if (cell_get(nd, x * 9 + 2) >= 0) {
+            sub <- fib_walk(nd, cell_get(nd, x * 9 + 2), x);
+            $if (sub < 0) { $ret 0 - 1; }
+            cnt += sub;
+            k <- cell_get(nd, x * 9 + 2); deg <- 0;
+            $while (true) { deg += 1; k <- cell_get(nd, k * 9 + 4); $if (k == cell_get(nd, x * 9 + 2)) { $break; } }
+        } $else { deg <- 0; }
+        $if (deg != cell_get(nd, x * 9 + 5)) { $ret 0 - 1; }
+        x <- cell_get(nd, x * 9 + 4);
+        $if (x == s) { $break; }
+    }
+    $ret cnt;
+}
+
+$fn:"fib_verify"(&[int64] nd, &[int64] hh) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 x <- 0;
+    $if (hh[0] < 0) { $if (hh[1] == 0) { $ret TREE_OK; } $ret ERR_TREE_NOT_SORTED; }
+    k <- fib_walk(nd, hh[0], 0 - 1);
+    $if (k != hh[1]) { $ret ERR_TREE_NOT_SORTED; }
+    x <- hh[0];
+    $while (true) {
+        $if (cell_get(nd, x * 9) < cell_get(nd, hh[0] * 9)) { $ret ERR_TREE_NOT_SORTED; }
+        x <- cell_get(nd, x * 9 + 4);
+        $if (x == hh[0]) { $break; }
+    }
+    $ret TREE_OK;
+}

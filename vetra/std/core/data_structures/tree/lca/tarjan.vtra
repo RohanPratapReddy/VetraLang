@@ -1,0 +1,61 @@
+$lang: 8;
+# tarjan.vtra : offline lowest common ancestors by Tarjan's method (doc section 40 tarjan_offline_lca): one depth first walk with a union find, O(n + q alpha(n)) (path compression only here: O(log n) amortized).
+#   tarjan_work_len(n, nq) -> int64                                               6 n + 4 nq
+#   tarjan_offline_lca(n, off, cols, root, qa, qb, nq, out, work) -> int64        out[i] = lca(qa[i], qb[i]); 0, ERR_TREE_NOT_A_TREE (graph is not a tree), ERR_TREE_INDEX_OUT_OF_RANGE, ERR_TREE_CAPACITY_EXCEEDED
+$import: ../errors;
+$import: ./rooted;
+
+$fn:"tarjan_work_len"(int64 n, int64 nq) -> int64 { $ret 6 * n + 4 * nq; }
+
+$fn:"tarjan_find"(&[int64] uf, int64 x) -> int64 {
+    $var: int64 r <- x;
+    $var: int64 c <- x;
+    $var: int64 nx <- 0;
+    $while (uf[r as uint64] != r) { r <- uf[r as uint64]; }
+    $while (uf[c as uint64] != r) { nx <- uf[c as uint64]; uf[c as uint64] <- r; c <- nx; }
+    $ret r;
+}
+
+$fn:"tarjan_offline_lca"(int64 n, &[int64] off, &[int64] cols, int64 root, &[int64] qa, &[int64] qb, int64 nq, &[int64] out, &[int64] work) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 sp <- 0;
+    $var: int64 u <- 0;
+    $var: int64 c <- 0;
+    $var: int64 q <- 0;
+    $var: int64 v <- 0;
+    $var: int64 st <- 0;
+    $if (n < 1) { $ret ERR_TREE_EMPTY; }
+    $if (nq < 0 || (work.len as int64) < tarjan_work_len(n, nq) || (qa.len as int64) < nq || (qb.len as int64) < nq || (out.len as int64) < nq) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    # work: parent [0, n), uf [n, 2n), itpos [2n, 3n), stack [3n, 4n), color [4n, 5n), query head [5n, 6n), next [6n, 6n + 2 nq), other end [6n + 2 nq, 6n + 4 nq)
+    st <- csr_tree_bfs(n, off, cols, root, work[0:n as uint64], work[(4 * n) as uint64:(5 * n) as uint64], work[(3 * n) as uint64:(4 * n) as uint64]);
+    $if (st != TREE_OK) { $ret st; }
+    i <- 0;
+    $while (i < n) { work[(n + i) as uint64] <- i; work[(2 * n + i) as uint64] <- off[i as uint64]; work[(4 * n + i) as uint64] <- 0; work[(5 * n + i) as uint64] <- 0 - 1; i += 1; }
+    i <- 0;
+    $while (i < nq) {
+        $if (qa[i as uint64] < 0 || qa[i as uint64] >= n || qb[i as uint64] < 0 || qb[i as uint64] >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+        work[(6 * n + 2 * i) as uint64] <- work[(5 * n + qa[i as uint64]) as uint64]; work[(6 * n + 2 * nq + 2 * i) as uint64] <- qb[i as uint64]; work[(5 * n + qa[i as uint64]) as uint64] <- 2 * i;
+        work[(6 * n + 2 * i + 1) as uint64] <- work[(5 * n + qb[i as uint64]) as uint64]; work[(6 * n + 2 * nq + 2 * i + 1) as uint64] <- qa[i as uint64]; work[(5 * n + qb[i as uint64]) as uint64] <- 2 * i + 1;
+        i += 1;
+    }
+    work[(3 * n) as uint64] <- root; sp <- 1;
+    $while (sp > 0) {
+        u <- work[(3 * n + sp - 1) as uint64];
+        $if (work[(2 * n + u) as uint64] < off[(u + 1) as uint64]) {
+            c <- cols[work[(2 * n + u) as uint64] as uint64];
+            work[(2 * n + u) as uint64] <- work[(2 * n + u) as uint64] + 1;
+            $if (c != work[u as uint64]) { work[(3 * n + sp) as uint64] <- c; sp += 1; }
+        } $else {
+            work[(4 * n + u) as uint64] <- 1;
+            q <- work[(5 * n + u) as uint64];
+            $while (q >= 0) {
+                v <- work[(6 * n + 2 * nq + q) as uint64];
+                $if (work[(4 * n + v) as uint64] == 1) { out[(q // 2) as uint64] <- tarjan_find(work[n as uint64:(2 * n) as uint64], v); }
+                q <- work[(6 * n + q) as uint64];
+            }
+            sp -= 1;
+            $if (sp > 0) { work[(n + u) as uint64] <- work[(3 * n + sp - 1) as uint64]; }
+        }
+    }
+    $ret TREE_OK;
+}

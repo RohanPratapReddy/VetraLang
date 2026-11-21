@@ -1,0 +1,182 @@
+$lang: 8;
+# link_cut.vtra : link-cut tree (splay based, path aggregate = sum of int64 node values) over a caller table; O(log n) amortized.
+#   Table nd: stride 7 per node = left, right, parent (path-parent when a splay root), reversal flag, value, aggregate, unused; nodes 0 .. n-1; then a scratch stack of n entries at 7 * n. nd needs 8 * n entries.
+#   lct_init(nd, n) -> int64                     every node alone with value 0; 0 or ERR_TREE_CAPACITY_EXCEEDED
+#   lct_set_node_value(nd, n, u, val) -> int64   0 or ERR_TREE_INDEX_OUT_OF_RANGE
+#   lct_make_root(nd, n, u) -> int64             reroots the tree of u at u
+#   lct_link(nd, n, u, v) -> int64               adds edge u - v; ERR_TREE_NOT_A_TREE when u and v are already connected (cycle) or equal
+#   lct_cut(nd, n, u, v) -> int64                removes edge u - v; ERR_TREE_KEY_NOT_FOUND when it does not exist
+#   lct_connected(nd, n, u, v) -> bool
+#   lct_lca_rooted(nd, n, root, u, v) -> Option[int64]    lowest common ancestor of u and v in the tree rooted at root; None when they are not all connected
+#   lct_path_aggregate(nd, n, u, v, out) -> int64         0 and *out = sum of the node values on the u .. v path, or ERR_TREE_NOT_A_TREE when disconnected
+$import: ../errors;
+$import: ../generic;
+$import: ../cell_access;
+
+$fn:"lct_init"(&[int64] nd, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $if ((nd.len as int64) < 8 * n) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i < n) {
+        cell_set(nd, i * 7, 0 - 1); cell_set(nd, i * 7 + 1, 0 - 1); cell_set(nd, i * 7 + 2, 0 - 1); cell_set(nd, i * 7 + 3, 0); cell_set(nd, i * 7 + 4, 0); cell_set(nd, i * 7 + 5, 0);
+        i += 1;
+    }
+    $ret TREE_OK;
+}
+
+$fn:"lct_is_root"(&[int64] nd, int64 x) -> bool {
+    $var: int64 p <- cell_get(nd, x * 7 + 2);
+    $if (p < 0) { $ret true; }
+    $ret cell_get(nd, p * 7) != x && cell_get(nd, p * 7 + 1) != x;
+}
+
+$fn:"lct_pull"(&[int64] nd, int64 x) {
+    $var: int64 s <- cell_get(nd, x * 7 + 4);
+    $var: int64 l <- cell_get(nd, x * 7);
+    $var: int64 r <- cell_get(nd, x * 7 + 1);
+    $if (l >= 0) { s += cell_get(nd, l * 7 + 5); }
+    $if (r >= 0) { s += cell_get(nd, r * 7 + 5); }
+    cell_set(nd, x * 7 + 5, s);
+    $ret;
+}
+
+$fn:"lct_push"(&[int64] nd, int64 x) {
+    $var: int64 l <- cell_get(nd, x * 7);
+    $var: int64 r <- cell_get(nd, x * 7 + 1);
+    $if (cell_get(nd, x * 7 + 3) != 0) {
+        cell_set(nd, x * 7, r); cell_set(nd, x * 7 + 1, l);
+        $if (l >= 0) { cell_set(nd, l * 7 + 3, 1 - cell_get(nd, l * 7 + 3)); }
+        $if (r >= 0) { cell_set(nd, r * 7 + 3, 1 - cell_get(nd, r * 7 + 3)); }
+        cell_set(nd, x * 7 + 3, 0);
+    }
+    $ret;
+}
+
+$fn:"lct_rotate"(&[int64] nd, int64 x) {
+    $var: int64 p <- cell_get(nd, x * 7 + 2);
+    $var: int64 g <- cell_get(nd, p * 7 + 2);
+    $var: int64 c <- 0;
+    $if (!lct_is_root(nd, p)) { $if (cell_get(nd, g * 7) == p) { cell_set(nd, g * 7, x); } $else { cell_set(nd, g * 7 + 1, x); } }
+    cell_set(nd, x * 7 + 2, g);
+    $if (cell_get(nd, p * 7) == x) {
+        c <- cell_get(nd, x * 7 + 1);
+        cell_set(nd, p * 7, c); $if (c >= 0) { cell_set(nd, c * 7 + 2, p); }
+        cell_set(nd, x * 7 + 1, p);
+    } $else {
+        c <- cell_get(nd, x * 7);
+        cell_set(nd, p * 7 + 1, c); $if (c >= 0) { cell_set(nd, c * 7 + 2, p); }
+        cell_set(nd, x * 7, p);
+    }
+    cell_set(nd, p * 7 + 2, x);
+    lct_pull(nd, p);
+    $ret;
+}
+
+$fn:"lct_splay"(&[int64] nd, int64 n, int64 x) {
+    $var: int64 top <- 0;
+    $var: int64 y <- x;
+    $var: int64 p <- 0;
+    $var: int64 g <- 0;
+    cell_set(nd, 7 * n, y); top <- 1;
+    $while (!lct_is_root(nd, y)) { y <- cell_get(nd, y * 7 + 2); cell_set(nd, 7 * n + top, y); top += 1; }
+    $while (top > 0) { top -= 1; lct_push(nd, cell_get(nd, 7 * n + top)); }
+    $while (!lct_is_root(nd, x)) {
+        p <- cell_get(nd, x * 7 + 2);
+        $if (!lct_is_root(nd, p)) {
+            g <- cell_get(nd, p * 7 + 2);
+            $if ((cell_get(nd, g * 7) == p) == (cell_get(nd, p * 7) == x)) { lct_rotate(nd, p); } $else { lct_rotate(nd, x); }
+        }
+        lct_rotate(nd, x);
+    }
+    lct_pull(nd, x);
+    $ret;
+}
+
+# makes the root path of x preferred; returns the last path-parent jump (the junction when called after another access)
+$fn:"lct_access"(&[int64] nd, int64 n, int64 x) -> int64 {
+    $var: int64 last <- 0 - 1;
+    $var: int64 y <- x;
+    $while (y >= 0) {
+        lct_splay(nd, n, y);
+        cell_set(nd, y * 7 + 1, last);
+        lct_pull(nd, y);
+        last <- y;
+        y <- cell_get(nd, y * 7 + 2);
+    }
+    lct_splay(nd, n, x);
+    $ret last;
+}
+
+$fn:"lct_make_root_node"(&[int64] nd, int64 n, int64 u) {
+    lct_access(nd, n, u);
+    cell_set(nd, u * 7 + 3, 1 - cell_get(nd, u * 7 + 3));
+    lct_push(nd, u);
+    $ret;
+}
+
+$fn:"lct_make_root"(&[int64] nd, int64 n, int64 u) -> int64 {
+    $if (u < 0 || u >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    lct_make_root_node(nd, n, u);
+    $ret TREE_OK;
+}
+
+$fn:"lct_find_root"(&[int64] nd, int64 n, int64 x) -> int64 {
+    $var: int64 y <- x;
+    lct_access(nd, n, x);
+    lct_push(nd, y);
+    $while (cell_get(nd, y * 7) >= 0) { y <- cell_get(nd, y * 7); lct_push(nd, y); }
+    lct_splay(nd, n, y);
+    $ret y;
+}
+
+$fn:"lct_connected"(&[int64] nd, int64 n, int64 u, int64 v) -> bool {
+    $if (u < 0 || u >= n || v < 0 || v >= n) { $ret false; }
+    $if (u == v) { $ret true; }
+    $ret lct_find_root(nd, n, u) == lct_find_root(nd, n, v);
+}
+
+$fn:"lct_set_node_value"(&[int64] nd, int64 n, int64 u, int64 val) -> int64 {
+    $if (u < 0 || u >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    lct_access(nd, n, u);
+    cell_set(nd, u * 7 + 4, val);
+    lct_pull(nd, u);
+    $ret TREE_OK;
+}
+
+$fn:"lct_link"(&[int64] nd, int64 n, int64 u, int64 v) -> int64 {
+    $if (u < 0 || u >= n || v < 0 || v >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $if (u == v || lct_connected(nd, n, u, v)) { $ret ERR_TREE_NOT_A_TREE; }
+    lct_make_root_node(nd, n, u);
+    cell_set(nd, u * 7 + 2, v);
+    $ret TREE_OK;
+}
+
+$fn:"lct_cut"(&[int64] nd, int64 n, int64 u, int64 v) -> int64 {
+    $if (u < 0 || u >= n || v < 0 || v >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $if (u == v || !lct_connected(nd, n, u, v)) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    lct_make_root_node(nd, n, u);
+    lct_access(nd, n, v);
+    lct_push(nd, u);
+    $if (cell_get(nd, v * 7) != u || cell_get(nd, u * 7 + 1) >= 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    cell_set(nd, v * 7, 0 - 1); cell_set(nd, u * 7 + 2, 0 - 1);
+    lct_pull(nd, v);
+    $ret TREE_OK;
+}
+
+$fn:"lct_lca_rooted"(&[int64] nd, int64 n, int64 root, int64 u, int64 v) -> Option[int64] {
+    $var: int64 l <- 0;
+    $if (root < 0 || root >= n || u < 0 || u >= n || v < 0 || v >= n) { $ret Option[int64]::None; }
+    $if (!lct_connected(nd, n, root, u) || !lct_connected(nd, n, root, v)) { $ret Option[int64]::None; }
+    lct_make_root_node(nd, n, root);
+    lct_access(nd, n, u);
+    l <- lct_access(nd, n, v);
+    $ret Option[int64]::Some(l);
+}
+
+$fn:"lct_path_aggregate"(&[int64] nd, int64 n, int64 u, int64 v, &int64 out) -> int64 {
+    $if (u < 0 || u >= n || v < 0 || v >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $if (!lct_connected(nd, n, u, v)) { $ret ERR_TREE_NOT_A_TREE; }
+    lct_make_root_node(nd, n, u);
+    lct_access(nd, n, v);
+    *out <- cell_get(nd, v * 7 + 5);
+    $ret TREE_OK;
+}

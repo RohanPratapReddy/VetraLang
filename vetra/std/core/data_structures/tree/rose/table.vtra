@@ -1,0 +1,83 @@
+$lang: 8;
+# table.vtra : rose tree (arbitrary branching AST / DOM / phylogeny tree, doc section 39 RoseTree) as a parent-index node table.
+#   nd: int64 table, 6 entries per node: parent (-1 for a root), first child, last child, next sibling (-1 for none), value, has branch length (0 or 1); bl: float64 branch length per node; st: 1 entry (node count).
+#   A node is its index. Children keep insertion order. Nothing is copied: a subtree is moved by add_child of a detached root.
+#   rose_init(st)   rose_leaf(nd, bl, st, value, has_len, len) -> int64        new detached node index, or -1 when the table is full
+#   rose_add_child(nd, st, parent, child) -> int64                            0, ERR_TREE_INDEX_OUT_OF_RANGE, ERR_TREE_NOT_A_TREE (child already has a parent, or child is parent / an ancestor of parent)
+#   rose_node_count(nd, root) -> int64     number of nodes of the subtree        rose_depth(nd, root) -> int64     edges on the longest downward path (a leaf has depth 0)
+#   rose_parent / rose_first_child / rose_next_sibling / rose_value (nd, i)     rose_branch_length(nd, bl, i, out) -> int64 (0, or ERR_TREE_EMPTY when the node has none)
+#   rose_next_preorder(nd, i, root) -> int64      the node after i in preorder inside the subtree of root, or -1 (O(1) extra space, uses the parent links)
+$import: ../errors;
+
+$fn:"rose_init"(&[int64] st) { st[0] <- 0; $ret; }
+$fn:"rose_parent"(&[int64] nd, int64 i) -> int64 { $ret nd[(i * 6) as uint64]; }
+$fn:"rose_first_child"(&[int64] nd, int64 i) -> int64 { $ret nd[(i * 6 + 1) as uint64]; }
+$fn:"rose_next_sibling"(&[int64] nd, int64 i) -> int64 { $ret nd[(i * 6 + 3) as uint64]; }
+$fn:"rose_value"(&[int64] nd, int64 i) -> int64 { $ret nd[(i * 6 + 4) as uint64]; }
+
+$fn:"rose_leaf"(&[int64] nd, &[float64] bl, &[int64] st, int64 value, int64 has_len, float64 len) -> int64 {
+    $var: int64 id <- st[0];
+    $var: int64 b <- id * 6;
+    $if ((id + 1) * 6 > (nd.len as int64) || (id as uint64) >= bl.len) { $ret 0 - 1; }
+    nd[b as uint64] <- 0 - 1; nd[(b + 1) as uint64] <- 0 - 1; nd[(b + 2) as uint64] <- 0 - 1; nd[(b + 3) as uint64] <- 0 - 1;
+    nd[(b + 4) as uint64] <- value; nd[(b + 5) as uint64] <- 0;
+    bl[id as uint64] <- 0.0;
+    $if (has_len != 0) { nd[(b + 5) as uint64] <- 1; bl[id as uint64] <- len; }
+    st[0] <- id + 1;
+    $ret id;
+}
+
+$fn:"rose_branch_length"(&[int64] nd, &[float64] bl, int64 i, &[float64] out) -> int64 {
+    $if (nd[(i * 6 + 5) as uint64] == 0) { $ret ERR_TREE_EMPTY; }
+    out[0] <- bl[i as uint64];
+    $ret TREE_OK;
+}
+
+$fn:"rose_add_child"(&[int64] nd, &[int64] st, int64 parent, int64 child) -> int64 {
+    $var: int64 x <- parent;
+    $var: int64 last <- 0;
+    $if (parent < 0 || parent >= st[0] || child < 0 || child >= st[0]) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $if (nd[(child * 6) as uint64] >= 0) { $ret ERR_TREE_NOT_A_TREE; }
+    $while (x >= 0) { $if (x == child) { $ret ERR_TREE_NOT_A_TREE; } x <- nd[(x * 6) as uint64]; }
+    last <- nd[(parent * 6 + 2) as uint64];
+    $if (last < 0) { nd[(parent * 6 + 1) as uint64] <- child; } $else { nd[(last * 6 + 3) as uint64] <- child; }
+    nd[(parent * 6 + 2) as uint64] <- child; nd[(child * 6) as uint64] <- parent;
+    $ret TREE_OK;
+}
+
+$fn:"rose_next_preorder"(&[int64] nd, int64 i, int64 root) -> int64 {
+    $var: int64 x <- i;
+    $if (nd[(x * 6 + 1) as uint64] >= 0) { $ret nd[(x * 6 + 1) as uint64]; }
+    $while (x != root && x >= 0) {
+        $if (nd[(x * 6 + 3) as uint64] >= 0) { $ret nd[(x * 6 + 3) as uint64]; }
+        x <- nd[(x * 6) as uint64];
+    }
+    $ret 0 - 1;
+}
+
+$fn:"rose_node_count"(&[int64] nd, int64 root) -> int64 {
+    $var: int64 x <- root;
+    $var: int64 n <- 0;
+    $while (x >= 0) { n += 1; x <- rose_next_preorder(nd, x, root); }
+    $ret n;
+}
+
+$fn:"rose_depth"(&[int64] nd, int64 root) -> int64 {
+    $var: int64 x <- root;
+    $var: int64 d <- 0;
+    $var: int64 best <- 0;
+    $var: int64 nx <- 0;
+    $while (x >= 0) {
+        $if (d > best) { best <- d; }
+        $if (nd[(x * 6 + 1) as uint64] >= 0) { x <- nd[(x * 6 + 1) as uint64]; d += 1; }
+        $else {
+            nx <- 0 - 1;
+            $while (x != root && x >= 0 && nx < 0) {
+                $if (nd[(x * 6 + 3) as uint64] >= 0) { nx <- nd[(x * 6 + 3) as uint64]; }
+                $else { x <- nd[(x * 6) as uint64]; d -= 1; }
+            }
+            x <- nx;
+        }
+    }
+    $ret best;
+}

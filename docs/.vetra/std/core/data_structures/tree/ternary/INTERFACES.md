@@ -1,0 +1,5 @@
+# tree/ternary : TernarySearchTree
+
+Code: `vetra/std/core/data_structures/tree/ternary/tst.vtra`. Doc section 35. Byte keys (the empty key lives in the header), `int64` values, tables `nd` (stride 6: byte, lo, eq, hi, value, end flag), `hd`.
+`tst_init`, `tst_insert(nd, hd, key, val, old)` (0 new, 1 replaced, `ERR_TREE_CAPACITY_EXCEEDED` when fewer free nodes than key bytes), `tst_get`, `tst_len`, `tst_near_search(nd, hd, query, max_hamming, kb, ob, oo, ov, st)`: the keys of the query's length within `max_hamming` differing bytes, in byte order (Bentley-Sedgewick near neighbour search with pruning); keys concatenated in `ob`, offsets `oo`, values `ov`, count `st[0]`; `ERR_TREE_INVALID_PARAM` for a negative distance or short scratch, `ERR_TREE_CAPACITY_EXCEEDED` when an output table is full (matches written so far are complete). Doc: `new` = `tst_init`, `insert`, `near_search`.
+Tests: `tree_strings/trie_family` (awk model, 24 near queries with distances 0 .. 2), `string_hostile` (worked example cat / car / cut / dog, limits).

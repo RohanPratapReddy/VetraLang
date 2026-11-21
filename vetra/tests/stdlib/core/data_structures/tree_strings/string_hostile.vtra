@@ -1,0 +1,98 @@
+$lang: 8;
+# string_hostile : argument errors, capacity limits and classic worked examples (hand derived) of the string trees and the Aho-Corasick automaton.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:400] nd; $buf[int64:16] hd; $buf[int64:64] it; $buf[uint8:64] kb; $buf[int64:8] out; $buf[int64:8] old; $buf[int64:400] rec;
+$buf[uint8:200] lb; $buf[uint8:200] ob; $buf[int64:40] oo; $buf[int64:40] ov; $buf[int64:8] st;
+$buf[int64:3000] bch; $buf[int64:40] btv; $buf[int64:60] bbk; $buf[int64:80] ben; $buf[uint8:80] bpb; $buf[int64:16] bhd; $buf[uint8:16] scr;
+$buf[uint8:64] apb; $buf[int64:16] apo; $buf[int64:400] and_; $buf[int64:64] aq; $buf[int64:16] ahd; $buf[int64:60] aout; $buf[uint8:64] arb; $buf[int64:16] aro; $buf[uint8:100] aob; $buf[int64:4] alen; $buf[int64:8] cnt;
+$fn:"sp"() { tk_str(" "); $ret; }
+$fn:"show_items"(&[uint8] b, &[int64] o, &[int64] v, int64 n) {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        tk_bytes(b[o[i as uint64] as uint64:o[(i + 1) as uint64] as uint64]); tk_str("="); tk_i64(v[i as uint64]); sp();
+        i += 1;
+    }
+    tk_nl();
+    $ret;
+}
+$fn:"show_matches"(&[int64] a, int64 n) {
+    $var: int64 i <- 0;
+    $while (i < n) { tk_i64(a[(i * 3) as uint64]); tk_str(":"); tk_i64(a[(i * 3 + 1) as uint64]); tk_str("-"); tk_i64(a[(i * 3 + 2) as uint64]); sp(); i += 1; }
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0;
+    tk_init();
+    # prefix trie
+    tk_i64(ptrie_init(nd[0:3], hd[0:16])); sp(); tk_i64(ptrie_init(nd[0:400], hd[0:2])); tk_nl();
+    ptrie_init(nd[0:20], hd[0:16]);
+    tk_i64(ptrie_insert(nd[0:20], hd[0:16], "abc", 1, old[0:8])); sp(); tk_i64(ptrie_insert(nd[0:20], hd[0:16], "abd", 2, old[0:8])); sp(); tk_i64(ptrie_insert(nd[0:20], hd[0:16], "ab", 3, old[0:8])); sp();
+    tk_i64(ptrie_insert(nd[0:20], hd[0:16], "", 4, old[0:8])); sp(); tk_i64(ptrie_insert(nd[0:20], hd[0:16], "ab", 5, old[0:8])); tk_i64(old[0]); sp(); tk_i64(ptrie_get(nd[0:20], hd[0:16], "", out[0:8])); tk_i64(out[0]); sp(); tk_i64(ptrie_get(nd[0:20], hd[0:16], "abc", out[0:8])); tk_i64(out[0]); sp(); tk_i64(ptrie_len(hd[0:16])); tk_nl();
+    tk_i64(ptrie_iter_begin(nd[0:20], hd[0:16], it[0:64], kb[0:1], "ab")); sp(); tk_i64(ptrie_iter_begin(nd[0:20], hd[0:16], it[0:4], kb[0:64], "ab")); sp();
+    ptrie_iter_begin(nd[0:20], hd[0:16], it[0:64], kb[0:2], "");
+    tk_i64(ptrie_iter_next(nd[0:20], hd[0:16], it[0:64], kb[0:2], out[0:8])); tk_i64(out[0]); tk_i64(out[1]); sp();
+    tk_i64(ptrie_iter_next(nd[0:20], hd[0:16], it[0:64], kb[0:2], out[0:8])); tk_i64(out[0]); tk_i64(out[1]); sp();
+    tk_i64(ptrie_iter_next(nd[0:20], hd[0:16], it[0:64], kb[0:2], out[0:8])); tk_nl();
+    # radix
+    tk_i64(radix_init(nd[0:5], lb[0:200], hd[0:16])); sp(); tk_i64(radix_init(nd[0:400], lb[0:200], hd[0:4])); sp();
+    radix_init(nd[0:400], lb[0:4], hd[0:16]);
+    tk_i64(radix_insert(nd[0:400], lb[0:4], hd[0:16], "abcde", 1, old[0:8])); sp(); tk_i64(radix_longest_prefix_match(nd[0:400], lb[0:4], hd[0:16], "abc", out[0:8])); sp();
+    radix_init(nd[0:24], lb[0:200], hd[0:16]);
+    tk_i64(radix_insert(nd[0:24], lb[0:200], hd[0:16], "a", 1, old[0:8])); sp(); tk_i64(radix_insert(nd[0:24], lb[0:200], hd[0:16], "b", 2, old[0:8])); tk_nl();
+    radix_init(nd[0:400], lb[0:200], hd[0:16]);
+    radix_insert(nd[0:400], lb[0:200], hd[0:16], "romane", 1, old[0:8]); radix_insert(nd[0:400], lb[0:200], hd[0:16], "romanus", 2, old[0:8]); radix_insert(nd[0:400], lb[0:200], hd[0:16], "romulus", 3, old[0:8]);
+    radix_insert(nd[0:400], lb[0:200], hd[0:16], "rubens", 4, old[0:8]); radix_insert(nd[0:400], lb[0:200], hd[0:16], "ruber", 5, old[0:8]); radix_insert(nd[0:400], lb[0:200], hd[0:16], "rubicon", 6, old[0:8]); radix_insert(nd[0:400], lb[0:200], hd[0:16], "rubicundus", 7, old[0:8]);
+    tk_i64(radix_len(hd[0:16])); sp(); tk_i64(radix_node_count(hd[0:16])); sp(); tk_i64(radix_to_art_export(nd[0:400], lb[0:200], hd[0:16], rec[0:400], cnt[0:8])); sp(); tk_i64(cnt[0]); sp();
+    tk_i64(radix_to_art_export(nd[0:400], lb[0:200], hd[0:16], rec[0:40], cnt[0:8])); sp(); tk_i64(cnt[0]); sp();
+    tk_i64(radix_longest_prefix_match(nd[0:400], lb[0:200], hd[0:16], "rubicons", out[0:8])); tk_i64(out[0]); tk_i64(out[1]); sp(); tk_i64(radix_longest_prefix_match(nd[0:400], lb[0:200], hd[0:16], "rom", out[0:8])); sp();
+    tk_i64(radix_get(nd[0:400], lb[0:200], hd[0:16], "ruber", out[0:8])); tk_i64(out[0]); sp(); tk_i64(radix_get(nd[0:400], lb[0:200], hd[0:16], "rube", out[0:8])); tk_nl();
+    # ternary
+    tk_i64(tst_init(nd[0:5], hd[0:16])); sp();
+    tst_init(nd[0:12], hd[0:16]); tk_i64(tst_insert(nd[0:12], hd[0:16], "abc", 1, old[0:8])); sp();
+    tst_init(nd[0:400], hd[0:16]);
+    tst_insert(nd[0:400], hd[0:16], "cat", 1, old[0:8]); tst_insert(nd[0:400], hd[0:16], "car", 2, old[0:8]); tst_insert(nd[0:400], hd[0:16], "cut", 3, old[0:8]); tst_insert(nd[0:400], hd[0:16], "dog", 4, old[0:8]); tst_insert(nd[0:400], hd[0:16], "", 5, old[0:8]);
+    tk_i64(tst_len(hd[0:16])); sp(); tk_i64(tst_get(nd[0:400], hd[0:16], "cut", out[0:8])); tk_i64(out[0]); sp(); tk_i64(tst_get(nd[0:400], hd[0:16], "ca", out[0:8])); sp(); tk_i64(tst_get(nd[0:400], hd[0:16], "", out[0:8])); tk_i64(out[0]); sp();
+    tk_i64(tst_near_search(nd[0:400], hd[0:16], "cat", 0 - 1, scr[0:16], ob[0:200], oo[0:40], ov[0:40], st[0:8])); sp(); tk_i64(tst_near_search(nd[0:400], hd[0:16], "cat", 1, scr[0:2], ob[0:200], oo[0:40], ov[0:40], st[0:8])); tk_nl();
+    tk_i64(tst_near_search(nd[0:400], hd[0:16], "cat", 1, scr[0:16], ob[0:200], oo[0:40], ov[0:40], st[0:8])); sp(); show_items(ob[0:200], oo[0:40], ov[0:40], st[0]);
+    tk_i64(tst_near_search(nd[0:400], hd[0:16], "cat", 0, scr[0:16], ob[0:200], oo[0:40], ov[0:40], st[0:8])); sp(); show_items(ob[0:200], oo[0:40], ov[0:40], st[0]);
+    tk_i64(tst_near_search(nd[0:400], hd[0:16], "cog", 1, scr[0:16], ob[0:200], oo[0:40], ov[0:40], st[0:8])); sp(); show_items(ob[0:200], oo[0:40], ov[0:40], st[0]);
+    tk_i64(tst_near_search(nd[0:400], hd[0:16], "zzz", 2, scr[0:16], ob[0:200], oo[0:40], ov[0:40], st[0:8])); sp(); tk_i64(st[0]); sp();
+    tk_i64(tst_near_search(nd[0:400], hd[0:16], "cat", 3, scr[0:16], ob[0:200], oo[0:3], ov[0:40], st[0:8])); sp(); tk_i64(st[0]); sp();
+    tk_i64(tst_near_search(nd[0:400], hd[0:16], "", 0, scr[0:16], ob[0:200], oo[0:40], ov[0:40], st[0:8])); sp(); tk_i64(st[0]); tk_i64(ov[0]); tk_nl();
+    # burst
+    tk_i64(burst_with_threshold(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], 0)); sp(); tk_i64(burst_with_threshold(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], 5000)); sp();
+    tk_i64(burst_with_threshold(bch[0:100], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], 4)); sp(); tk_i64(burst_with_threshold(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:4], 4)); tk_nl();
+    burst_with_threshold(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], 2);
+    tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], "banana", 0, old[0:8])); tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], "band", 1, old[0:8])); tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], "ban", 2, old[0:8]));
+    tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], "apple", 3, old[0:8])); tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], "app", 4, old[0:8])); tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], "b", 5, old[0:8]));
+    tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], "", 6, old[0:8])); tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], "ban", 7, old[0:8])); tk_i64(old[0]); sp();
+    tk_i64(burst_len(bhd[0:16])); sp();
+    tk_i64(burst_sorted_items(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], scr[0:16], ob[0:200], oo[0:40], ov[0:40], st[0:8])); sp(); show_items(ob[0:200], oo[0:40], ov[0:40], st[0]);
+    tk_i64(burst_sorted_items(bch[0:3000], btv[0:40], bbk[0:60], ben[0:80], bpb[0:80], bhd[0:16], scr[0:16], ob[0:200], oo[0:4], ov[0:40], st[0:8])); sp(); tk_i64(st[0]); tk_nl();
+    burst_with_threshold(bch[0:3000], btv[0:40], bbk[0:60], ben[0:8], bpb[0:80], bhd[0:16], 2);
+    tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:8], bpb[0:80], bhd[0:16], "ab", 1, old[0:8])); tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:8], bpb[0:80], bhd[0:16], "ac", 2, old[0:8])); sp();
+    tk_i64(burst_insert(bch[0:3000], btv[0:40], bbk[0:60], ben[0:8], bpb[0:80], bhd[0:16], "ad", 3, old[0:8])); sp(); tk_i64(burst_len(bhd[0:16])); tk_nl();
+    # Aho-Corasick
+    apb[0] <- 'h'; apb[1] <- 'e'; apb[2] <- 's'; apb[3] <- 'h'; apb[4] <- 'e'; apb[5] <- 'h'; apb[6] <- 'i'; apb[7] <- 's'; apb[8] <- 'h'; apb[9] <- 'e'; apb[10] <- 'r'; apb[11] <- 's';
+    apo[0] <- 0; apo[1] <- 2; apo[2] <- 5; apo[3] <- 8; apo[4] <- 12;
+    tk_i64(ac_build(apb[0:64], apo[0:16], 0, and_[0:400], aq[0:64], ahd[0:16], 0)); sp(); tk_i64(ac_build(apb[0:64], apo[0:2], 4, and_[0:400], aq[0:64], ahd[0:16], 0)); sp(); tk_i64(ac_build(apb[0:64], apo[0:16], 4, and_[0:40], aq[0:64], ahd[0:16], 0)); sp(); tk_i64(ac_build(apb[0:64], apo[0:16], 4, and_[0:400], aq[0:3], ahd[0:16], 0)); sp();
+    apo[2] <- 2; tk_i64(ac_build(apb[0:64], apo[0:16], 4, and_[0:400], aq[0:64], ahd[0:16], 0)); apo[2] <- 5; tk_nl();
+    tk_i64(ac_build(apb[0:64], apo[0:16], 4, and_[0:400], aq[0:64], ahd[0:16], 0)); sp(); tk_i64(ac_pattern_count(ahd[0:16])); tk_nl();
+    tk_i64(ac_find_all(and_[0:400], ahd[0:16], "ushers", aout[0:60], cnt[0:8])); sp(); show_matches(aout[0:60], cnt[0]);
+    tk_i64(ac_find_leftmost_longest(and_[0:400], ahd[0:16], "ushers", aout[0:60], cnt[0:8])); sp(); show_matches(aout[0:60], cnt[0]);
+    tk_i64(ac_find_all(and_[0:400], ahd[0:16], "ushers", aout[0:3], cnt[0:8])); sp(); tk_i64(cnt[0]); tk_nl();
+    i <- 0; $while (i < 4) { arb[(i * 3) as uint64] <- '['; arb[(i * 3 + 1) as uint64] <- (48 + i) as uint8; arb[(i * 3 + 2) as uint64] <- ']'; aro[i as uint64] <- i * 3; i += 1; } aro[4] <- 12;
+    tk_i64(ac_replace_all(and_[0:400], ahd[0:16], "ushers", arb[0:64], aro[0:16], aob[0:100], alen[0:4])); sp(); tk_bytes(aob[0:alen[0] as uint64]); sp(); tk_i64(ac_replace_all(and_[0:400], ahd[0:16], "ushers", arb[0:64], aro[0:3], aob[0:100], alen[0:4])); sp(); tk_i64(ac_replace_all(and_[0:400], ahd[0:16], "ushers", arb[0:64], aro[0:16], aob[0:3], alen[0:4])); tk_nl();
+    apb[0] <- 'a'; apb[1] <- 'b'; apb[2] <- 'c'; apb[3] <- 'd'; apb[4] <- 'b'; apb[5] <- 'c'; apo[0] <- 0; apo[1] <- 4; apo[2] <- 6;
+    ac_build(apb[0:64], apo[0:16], 2, and_[0:400], aq[0:64], ahd[0:16], 0);
+    tk_i64(ac_find_all(and_[0:400], ahd[0:16], "abcd", aout[0:60], cnt[0:8])); sp(); show_matches(aout[0:60], cnt[0]);
+    tk_i64(ac_find_leftmost_longest(and_[0:400], ahd[0:16], "abcd", aout[0:60], cnt[0:8])); sp(); show_matches(aout[0:60], cnt[0]);
+    apb[0] <- 'H'; apb[1] <- 'e'; apb[2] <- 'L'; apo[0] <- 0; apo[1] <- 3;
+    ac_build(apb[0:64], apo[0:16], 1, and_[0:400], aq[0:64], ahd[0:16], 1);
+    tk_i64(ac_find_leftmost_longest(and_[0:400], ahd[0:16], "xxHELxhelXHeL", aout[0:60], cnt[0:8])); sp(); show_matches(aout[0:60], cnt[0]);
+    ac_build(apb[0:64], apo[0:16], 1, and_[0:400], aq[0:64], ahd[0:16], 0);
+    tk_i64(ac_find_leftmost_longest(and_[0:400], ahd[0:16], "xxHELxhelXHeL", aout[0:60], cnt[0:8])); sp(); show_matches(aout[0:60], cnt[0]);
+    $ret tk_finish();
+}

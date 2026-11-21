@@ -1,0 +1,34 @@
+$lang: 8;
+# common.vtra : shared tables of WaveletTree and WaveletMatrix (wtree.vtra, wmatrix.vtra) over a sequence of int64 symbols in 0 .. 2^bits - 1 (bits 1 .. 56).
+#   hd  header of at least 64 words: 0 length n, 1 bits, 2 kind (0 tree, 1 matrix), 8 + d the zero count of matrix level d
+#   rk  rank tables, bits * (n + 1) words: rk[d * (n + 1) + i] counts the one bits among the first i entries of level d (level 0 splits on the top bit)
+#   Each level holds the sequence reordered: the matrix puts the zero bit entries first over the whole level; the tree reorders inside the groups of equal higher bits, so every tree node is one contiguous range.
+#   wv_pow2(j) -> int64     wv_bit_of(v, bits, d) -> int64 (the bit of v that level d splits on)     wv_one(rk, n, d, i) -> int64 ones among the first i entries of level d
+$import: ../errors;
+
+$const: int64 WV_HEADER_WORDS <- 64;
+
+$fn:"wv_pow2"(int64 j) -> int64 {
+    $var: int64 r <- 1;
+    $var: int64 i <- 0;
+    $while (i < j) { r *= 2; i += 1; }
+    $ret r;
+}
+
+$fn:"wv_bit_of"(int64 v, int64 bits, int64 d) -> int64 { $ret (v // wv_pow2(bits - 1 - d)) % 2; }
+
+$fn:"wv_one"(&[int64] rk, int64 n, int64 d, int64 i) -> int64 { $ret rk[(d * (n + 1) + i) as uint64]; }
+
+# validates the build arguments: n symbols in seq, scratch of 2n words, rank tables of bits * (n + 1) words
+$fn:"wv_check_build"(&[int64] hd, &[int64] rk, &[int64] seq, int64 n, int64 bits, &[int64] tmp) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 lim <- 0;
+    $if (bits < 1 || bits > 56 || n < 0 || (seq.len as int64) < n) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((hd.len as int64) < WV_HEADER_WORDS || (rk.len as int64) < bits * (n + 1) || (tmp.len as int64) < 2 * n) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    lim <- wv_pow2(bits);
+    $while (i < n) {
+        $if (seq[i as uint64] < 0 || seq[i as uint64] >= lim) { $ret ERR_TREE_SYMBOL_OUT_OF_ALPHABET; }
+        i += 1;
+    }
+    $ret TREE_OK;
+}

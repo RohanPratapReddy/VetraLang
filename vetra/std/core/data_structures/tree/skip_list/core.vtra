@@ -1,0 +1,126 @@
+$lang: 8;
+# core.vtra : SkipList (doc 41.2, Pugh) over a caller node table, stride 19 = key, value, level, 16 forward links (slot of the next node on each level, -1 for none). Slot 0 is the head. Level choice uses a deterministic splitmix stream from the caller seed with promotion probability 1/4 (two bits per level), so equal seeds and operations give equal structures.
+#   Header st has 24 entries: st[0] = 0 (head slot), st[1] live count, st[2] free list head (chained through link 0), st[3] next unused slot, st[4] current level, st[5] rng state, st[6] maximum level (1 .. 16), st[7 .. 8] unused, st[8 .. 23] scratch predecessors per level.
+#   skiplist_new(nd, st, max_level, seed) -> 0, ERR_TREE_INVALID_PARAM unless 1 <= max_level <= 16, ERR_TREE_CAPACITY_EXCEEDED when nd holds fewer than 2 nodes
+#   skiplist_insert(nd, st, k, v) -> 0 (replaces the value of an existing key) or ERR_TREE_CAPACITY_EXCEEDED   skiplist_find(nd, st, k) -> slot or -1
+#   skiplist_erase(nd, st, k, kv) -> 0 and kv[0] = key, kv[1] = value, or ERR_TREE_KEY_NOT_FOUND (kv has 2 entries)
+#   skiplist_lower_bound(nd, st, k) -> slot of the least key >= k   skiplist_upper_bound(nd, st, k) -> least key > k (-1 when none)
+#   skiplist_first(nd, st) -> slot or -1 when empty   skiplist_next(nd, slot) -> slot of the next larger key or -1   skiplist_key_at(nd, slot)   skiplist_value_at(nd, slot)
+#   skiplist_inorder(nd, st, out) -> key count (ERR_TREE_CAPACITY_EXCEEDED when out is short)   skiplist_rank_of(nd, st, k) -> keys below k (linear walk on the bottom level)   verify_skip_list_invariant(nd, st) -> 0 or ERR_TREE_NOT_SORTED
+$import: ../errors;
+
+$fn:"skip_link"(&[int64] nd, int64 s, int64 lv) -> int64 { $ret nd[(s * 19 + 3 + lv) as uint64]; }
+$fn:"skip_set_link"(&[int64] nd, int64 s, int64 lv, int64 v) { nd[(s * 19 + 3 + lv) as uint64] <- v; $ret; }
+$fn:"skip_key"(&[int64] nd, int64 s) -> int64 { $ret nd[(s * 19) as uint64]; }
+$fn:"skiplist_key_at"(&[int64] nd, int64 s) -> int64 { $ret nd[(s * 19) as uint64]; }
+$fn:"skiplist_value_at"(&[int64] nd, int64 s) -> int64 { $ret nd[(s * 19 + 1) as uint64]; }
+$fn:"skiplist_next"(&[int64] nd, int64 s) -> int64 { $ret skip_link(nd, s, 0); }
+$fn:"skiplist_new"(&[int64] nd, &[int64] st, int64 max_level, int64 seed) -> int64 {
+    $var: int64 i <- 0;
+    $if (max_level < 1 || max_level > 16) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((nd.len as int64) < 2 * 19) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    st[0] <- 0; st[1] <- 0; st[2] <- 0 - 1; st[3] <- 1; st[4] <- 1; st[5] <- seed; st[6] <- max_level;
+    nd[0] <- 0; nd[1] <- 0; nd[2] <- max_level;
+    $while (i < 16) { skip_set_link(nd, 0, i, 0 - 1); i += 1; }
+    $ret TREE_OK;
+}
+$fn:"skip_random_level"(&[int64] st) -> int64 {
+    $var: uint64 z <- (st[5] as uint64) + 11400714819323198485;
+    st[5] <- z as int64;
+    z <- (z ^ (z >&s 30)) * 13787848793156543929; z <- (z ^ (z >&s 27)) * 10723151780598845931; z <- z ^ (z >&s 31);
+    $var: int64 lv <- 1;
+    $while (lv < st[6] && (z & 3) == 0) { lv += 1; z <- z >&s 2; }
+    $ret lv;
+}
+# fills the predecessor scratch st[8 + lv] for key k on every level and returns the bottom level successor slot (or -1)
+$fn:"skip_search"(&[int64] nd, &[int64] st, int64 k) -> int64 {
+    $var: int64 x <- 0; $var: int64 lv <- st[4] - 1;
+    $while (lv >= 0) {
+        $while (skip_link(nd, x, lv) >= 0 && skip_key(nd, skip_link(nd, x, lv)) < k) { x <- skip_link(nd, x, lv); }
+        st[(8 + lv) as uint64] <- x;
+        lv -= 1;
+    }
+    $ret skip_link(nd, x, 0);
+}
+$fn:"skiplist_find"(&[int64] nd, &[int64] st, int64 k) -> int64 {
+    $var: int64 c <- skip_search(nd, st, k);
+    $if (c >= 0 && skip_key(nd, c) == k) { $ret c; }
+    $ret 0 - 1;
+}
+$fn:"skiplist_insert"(&[int64] nd, &[int64] st, int64 k, int64 v) -> int64 {
+    $var: int64 c <- skip_search(nd, st, k); $var: int64 s <- 0; $var: int64 lv <- 0; $var: int64 i <- 0;
+    $if (c >= 0 && skip_key(nd, c) == k) { nd[(c * 19 + 1) as uint64] <- v; $ret TREE_OK; }
+    $if (st[2] >= 0) { s <- st[2]; st[2] <- skip_link(nd, s, 0); }
+    $else {
+        $if ((st[3] + 1) * 19 > (nd.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        s <- st[3]; st[3] += 1;
+    }
+    lv <- skip_random_level(st);
+    $while (st[4] < lv) { st[(8 + st[4]) as uint64] <- 0; st[4] += 1; }
+    nd[(s * 19) as uint64] <- k; nd[(s * 19 + 1) as uint64] <- v; nd[(s * 19 + 2) as uint64] <- lv;
+    $while (i < lv) {
+        $var: int64 p <- st[(8 + i) as uint64];
+        skip_set_link(nd, s, i, skip_link(nd, p, i)); skip_set_link(nd, p, i, s);
+        i += 1;
+    }
+    st[1] += 1;
+    $ret TREE_OK;
+}
+$fn:"skiplist_erase"(&[int64] nd, &[int64] st, int64 k, &[int64] kv) -> int64 {
+    $var: int64 c <- skip_search(nd, st, k); $var: int64 i <- 0;
+    $if (c < 0 || skip_key(nd, c) != k) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    kv[0] <- skip_key(nd, c); kv[1] <- nd[(c * 19 + 1) as uint64];
+    $while (i < st[4]) {
+        $var: int64 p <- st[(8 + i) as uint64];
+        $if (skip_link(nd, p, i) == c) { skip_set_link(nd, p, i, skip_link(nd, c, i)); }
+        i += 1;
+    }
+    $while (st[4] > 1 && skip_link(nd, 0, st[4] - 1) < 0) { st[4] -= 1; }
+    skip_set_link(nd, c, 0, st[2]); st[2] <- c; st[1] -= 1;
+    $ret TREE_OK;
+}
+$fn:"skiplist_lower_bound"(&[int64] nd, &[int64] st, int64 k) -> int64 {
+    $var: int64 c <- skip_search(nd, st, k);
+    $if (c < 0) { $ret 0 - 1; }
+    $ret c;
+}
+$fn:"skiplist_upper_bound"(&[int64] nd, &[int64] st, int64 k) -> int64 {
+    $var: int64 c <- skip_search(nd, st, k);
+    $if (c >= 0 && skip_key(nd, c) == k) { c <- skip_link(nd, c, 0); }
+    $if (c < 0) { $ret 0 - 1; }
+    $ret c;
+}
+$fn:"skiplist_first"(&[int64] nd, &[int64] st) -> int64 {
+    $if (skip_link(nd, 0, 0) < 0) { $ret 0 - 1; }
+    $ret skip_link(nd, 0, 0);
+}
+$fn:"skiplist_inorder"(&[int64] nd, &[int64] st, &[int64] out) -> int64 {
+    $var: int64 n <- 0; $var: int64 x <- skip_link(nd, 0, 0);
+    $if ((out.len as int64) < st[1]) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (x >= 0) { out[n as uint64] <- skip_key(nd, x); n += 1; x <- skip_link(nd, x, 0); }
+    $ret n;
+}
+$fn:"skiplist_rank_of"(&[int64] nd, &[int64] st, int64 k) -> int64 {
+    $var: int64 n <- 0; $var: int64 x <- skip_link(nd, 0, 0);
+    $while (x >= 0 && skip_key(nd, x) < k) { n += 1; x <- skip_link(nd, x, 0); }
+    $ret n;
+}
+# every level chain is strictly increasing and holds exactly the bottom level nodes whose level is above it
+$fn:"verify_skip_list_invariant"(&[int64] nd, &[int64] st) -> int64 {
+    $var: int64 lv <- 0; $var: int64 n <- 0;
+    $while (lv < 16) {
+        $var: int64 x <- skip_link(nd, 0, lv); $var: int64 prev <- 0; $var: int64 cnt <- 0; $var: int64 want <- 0; $var: int64 y <- skip_link(nd, 0, 0);
+        $if (lv >= st[4] && x >= 0) { $ret ERR_TREE_NOT_SORTED; }
+        $while (x >= 0) {
+            $if (cnt > 0 && skip_key(nd, x) <= skip_key(nd, prev)) { $ret ERR_TREE_NOT_SORTED; }
+            $if (nd[(x * 19 + 2) as uint64] <= lv) { $ret ERR_TREE_NOT_SORTED; }
+            prev <- x; cnt += 1; x <- skip_link(nd, x, lv);
+        }
+        $while (y >= 0) { $if (nd[(y * 19 + 2) as uint64] > lv) { want += 1; } y <- skip_link(nd, y, 0); }
+        $if (want != cnt) { $ret ERR_TREE_NOT_SORTED; }
+        $if (lv == 0) { n <- cnt; }
+        lv += 1;
+    }
+    $if (n != st[1]) { $ret ERR_TREE_NOT_SORTED; }
+    $ret TREE_OK;
+}

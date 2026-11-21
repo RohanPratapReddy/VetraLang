@@ -1,0 +1,47 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:2400] nd; $buf[int64:8] st; $buf[int64:300] hs; $buf[int64:300] alive; $buf[int64:400] hits; $buf[int64:2] cnt; $buf[int64:1] one; $buf[int64:1] sd;
+# 300 operations of a fixed pseudo random stream on the interval tree (insert of [lo, lo + d], remove of an earlier handle); every 50 operations stab, overlapping (count and a weighted sum of the answers) and any_overlap are compared with the awk brute force over the live intervals; the invariant is checked after every operation
+$fn:"nextr"(&[int64] seed) -> int64 { seed[0] <- (seed[0] * 48271) % 2147483647; $ret seed[0]; }
+$fn:"weigh"(int64 n) -> int64 {
+    $var: int64 j <- 0; $var: int64 s <- 0;
+    $while (j < n && j < 400) { s += ivtree_lo(nd[0:2400], hits[j as uint64]) * 7 + ivtree_hi(nd[0:2400], hits[j as uint64]); j += 1; }
+    $ret s;
+}
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0; $var: int64 viol <- 0; $var: int64 bad <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 lo <- 0; $var: int64 p <- 0; $var: int64 made <- 0; $var: int64 victim <- 0;
+    tk_init();
+    sd[0] <- 2024; ivtree_init(st[0:8]);
+    $while (i < 300) {
+        x <- nextr(sd[0:1]); y <- nextr(sd[0:1]);
+        $if (x % 4 < 3 || made == 0) {
+            lo <- y % 100;
+            $if (ivtree_insert(nd[0:2400], st[0:8], lo, lo + (x // 4) % 30, i, one[0:1]) != 0) { bad += 1; }
+            hs[made as uint64] <- one[0]; alive[made as uint64] <- 1; made += 1;
+        } $else {
+            victim <- y % made;
+            $if (alive[victim as uint64] == 1) {
+                $if (ivtree_remove(nd[0:2400], st[0:8], hs[victim as uint64], one[0:1]) != 0) { bad += 1; }
+                alive[victim as uint64] <- 0;
+                $if (ivtree_remove(nd[0:2400], st[0:8], hs[victim as uint64], one[0:1]) != ERR_TREE_STALE_HANDLE) { bad += 1; }
+            }
+        }
+        $if (verify_interval_invariant(nd[0:2400], st[0:8]) != 0) { viol += 1; }
+        $if (i % 50 == 49) {
+            tk_i64(st[1]); tk_str(" |");
+            p <- 0;
+            $while (p < 130) {
+                ivtree_stab(nd[0:2400], st[0:8], p, hits[0:400], cnt[0:2]); tk_str(" "); tk_i64(cnt[0]); tk_str("/"); tk_i64(weigh(cnt[0]));
+                ivtree_overlapping(nd[0:2400], st[0:8], p, p + 10, hits[0:400], cnt[0:2]); tk_str("/"); tk_i64(cnt[0]); tk_str("/"); tk_i64(weigh(cnt[0]));
+                tk_str("/"); tk_i64(ivtree_any_overlap(nd[0:2400], st[0:8], p, p + 10, one[0:1]) == 0);
+                p += 13;
+            }
+            tk_nl();
+        }
+        i += 1;
+    }
+    tk_check("invariant", viol == 0); tk_check("status", bad == 0);
+    tk_i64(ivtree_insert(nd[0:2400], st[0:8], 5, 4, 0, one[0:1])); tk_str(" "); tk_i64(ivtree_overlapping(nd[0:2400], st[0:8], 5, 4, hits[0:400], cnt[0:2])); tk_str(" "); tk_i64(ivtree_remove(nd[0:2400], st[0:8], 0 - 1, one[0:1])); tk_str(" "); tk_i64(ivtree_any_overlap(nd[0:2400], st[0:8], 1000, 1001, one[0:1])); tk_nl();
+    $ret tk_finish();
+}

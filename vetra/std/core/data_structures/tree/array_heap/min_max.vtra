@@ -1,0 +1,136 @@
+$lang: 8;
+# min_max.vtra : min-max heap (double ended priority queue) in a caller int64 slice h; *n is the element count. Even levels hold minima, odd levels maxima.
+#   minmax_push(h, n, x) -> int64            0 or ERR_TREE_CAPACITY_EXCEEDED
+#   minmax_peek_min(h, n, out) -> int64      0 or ERR_TREE_EMPTY        minmax_peek_max(h, n, out) -> int64
+#   minmax_pop_min(h, n, out) -> int64       0 or ERR_TREE_EMPTY        minmax_pop_max(h, n, out) -> int64
+#   minmax_verify(h, n) -> int64             0 or ERR_TREE_NOT_SORTED (min levels not above their descendants, max levels not below)
+$import: ../errors;
+$import: ../cell_access;
+
+$fn:"minmax_is_min_level"(int64 i) -> bool {
+    $var: int64 v <- i + 1;
+    $var: int64 lv <- 0;
+    $while (v > 1) { v //= 2; lv += 1; }
+    $ret lv % 2 == 0;
+}
+
+# true when slot a is better than slot b for the requested side (smaller for the min side, larger for the max side)
+$fn:"minmax_better"(&[int64] h, int64 a, int64 b, bool want_min) -> bool {
+    $if (want_min) { $ret cell_get(h, a) < cell_get(h, b); }
+    $ret cell_get(h, a) > cell_get(h, b);
+}
+
+$fn:"minmax_swap"(&[int64] h, int64 a, int64 b) { $var: int64 t <- cell_get(h, a); cell_set(h, a, cell_get(h, b)); cell_set(h, b, t); $ret; }
+
+$fn:"minmax_up_side"(&[int64] h, int64 i0, bool want_min) {
+    $var: int64 i <- i0;
+    $var: int64 gp <- 0;
+    $while (i > 2) {
+        gp <- ((i - 1) // 2 - 1) // 2;
+        $if (minmax_better(h, i, gp, want_min)) { minmax_swap(h, i, gp); i <- gp; } $else { $break; }
+    }
+    $ret;
+}
+
+$fn:"minmax_up"(&[int64] h, int64 i) {
+    $var: int64 p <- 0;
+    $if (i == 0) { $ret; }
+    p <- (i - 1) // 2;
+    $if (minmax_is_min_level(i)) {
+        $if (cell_get(h, i) > cell_get(h, p)) { minmax_swap(h, i, p); minmax_up_side(h, p, false); } $else { minmax_up_side(h, i, true); }
+    } $else {
+        $if (cell_get(h, i) < cell_get(h, p)) { minmax_swap(h, i, p); minmax_up_side(h, p, true); } $else { minmax_up_side(h, i, false); }
+    }
+    $ret;
+}
+
+$fn:"minmax_down"(&[int64] h, int64 n, int64 i0) {
+    $var: int64 i <- i0;
+    $var: bool want_min <- minmax_is_min_level(i0);
+    $var: int64 m <- 0;
+    $var: int64 c <- 0;
+    $var: int64 p <- 0;
+    $while (2 * i + 1 < n) {
+        m <- 2 * i + 1;
+        $if (2 * i + 2 < n && minmax_better(h, 2 * i + 2, m, want_min)) { m <- 2 * i + 2; }
+        c <- 4 * i + 3;
+        $while (c <= 4 * i + 6 && c < n) { $if (minmax_better(h, c, m, want_min)) { m <- c; } c += 1; }
+        $if (m >= 4 * i + 3) {
+            $if (minmax_better(h, m, i, want_min)) {
+                minmax_swap(h, m, i);
+                p <- (m - 1) // 2;
+                $if (minmax_better(h, p, m, want_min)) { minmax_swap(h, m, p); }
+                i <- m;
+            } $else { $break; }
+        } $else {
+            $if (minmax_better(h, m, i, want_min)) { minmax_swap(h, m, i); }
+            $break;
+        }
+    }
+    $ret;
+}
+
+$fn:"minmax_push"(&[int64] h, &int64 n, int64 x) -> int64 {
+    $if ((*n as uint64) >= h.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    cell_set(h, *n, x); *n <- *n + 1;
+    minmax_up(h, *n - 1);
+    $ret TREE_OK;
+}
+
+$fn:"minmax_peek_min"(&[int64] h, int64 n, &int64 out) -> int64 {
+    $if (n <= 0) { $ret ERR_TREE_EMPTY; }
+    *out <- cell_get(h, 0);
+    $ret TREE_OK;
+}
+
+$fn:"minmax_max_slot"(&[int64] h, int64 n) -> int64 {
+    $if (n == 1) { $ret 0; }
+    $if (n == 2) { $ret 1; }
+    $if (cell_get(h, 1) >= cell_get(h, 2)) { $ret 1; }
+    $ret 2;
+}
+
+$fn:"minmax_peek_max"(&[int64] h, int64 n, &int64 out) -> int64 {
+    $if (n <= 0) { $ret ERR_TREE_EMPTY; }
+    *out <- cell_get(h, minmax_max_slot(h, n));
+    $ret TREE_OK;
+}
+
+$fn:"minmax_remove_slot"(&[int64] h, &int64 n, int64 s) {
+    $var: int64 last <- *n - 1;
+    *n <- last;
+    $if (s < last) { cell_set(h, s, cell_get(h, last)); minmax_down(h, *n, s); minmax_up(h, s); }
+    $ret;
+}
+
+$fn:"minmax_pop_min"(&[int64] h, &int64 n, &int64 out) -> int64 {
+    $if (*n <= 0) { $ret ERR_TREE_EMPTY; }
+    *out <- cell_get(h, 0);
+    minmax_remove_slot(h, n, 0);
+    $ret TREE_OK;
+}
+
+$fn:"minmax_pop_max"(&[int64] h, &int64 n, &int64 out) -> int64 {
+    $var: int64 s <- 0;
+    $if (*n <= 0) { $ret ERR_TREE_EMPTY; }
+    s <- minmax_max_slot(h, *n);
+    *out <- cell_get(h, s);
+    minmax_remove_slot(h, n, s);
+    $ret TREE_OK;
+}
+
+$fn:"minmax_verify"(&[int64] h, int64 n) -> int64 {
+    $var: int64 i <- 1;
+    $var: int64 a <- 0;
+    $while (i < n) {
+        a <- (i - 1) // 2;
+        $while (true) {
+            $if (minmax_is_min_level(a)) { $if (cell_get(h, i) < cell_get(h, a)) { $ret ERR_TREE_NOT_SORTED; } }
+            $else { $if (cell_get(h, i) > cell_get(h, a)) { $ret ERR_TREE_NOT_SORTED; } }
+            $if (a == 0) { $break; }
+            a <- (a - 1) // 2;
+        }
+        i += 1;
+    }
+    $ret TREE_OK;
+}

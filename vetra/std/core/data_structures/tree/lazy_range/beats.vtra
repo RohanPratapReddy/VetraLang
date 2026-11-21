@@ -1,0 +1,169 @@
+$lang: 8;
+# beats.vtra : segment tree beats over int64: range chmin, range chmax, range add and range sum (amortized O(log n) per update, O(log^2 n) with add).
+#   Table t: stride 10 per node (1-based heap numbering, 4 * n nodes, so t needs 40 * n + 10 entries) = sum, max, strict second max, count of max, min, strict second min, count of min, tag add, tag low, tag high.
+#   A pending tag is the function x -> min(max(x + add, low), high); it is applied to a child through the child's max / min groups, which is exact because the tags are only applied when
+#   they touch the extreme groups (or all elements for add). Values must keep |value| and every range sum below 2^60.
+#   beats_build(t, n, vals) -> int64               0, ERR_TREE_INVALID_PARAM (n < 1) or ERR_TREE_CAPACITY_EXCEEDED
+#   beats_chmin(t, n, l, r, v) -> int64            a[i] <- min(a[i], v) on l .. r inclusive; 0 or ERR_TREE_INDEX_OUT_OF_RANGE
+#   beats_chmax(t, n, l, r, v) -> int64            a[i] <- max(a[i], v)
+#   beats_add(t, n, l, r, d) -> int64
+#   beats_range_sum(t, n, l, r, out) -> int64      0 and *out = sum, or ERR_TREE_INDEX_OUT_OF_RANGE
+#   beats_range_max(t, n, l, r, out) -> int64      0 and *out = maximum
+$import: ../errors;
+$import: ../cell_access;
+
+$const: int64 BEATS_INF <- 2305843009213693952;
+
+$fn:"beats_clamp"(int64 v, int64 lo, int64 hi) -> int64 {
+    $if (v < lo) { $ret lo; }
+    $if (v > hi) { $ret hi; }
+    $ret v;
+}
+
+# applies x -> clamp(x + a, lo, hi) to a node of len elements through its statistics and records the tag
+$fn:"beats_apply"(&[int64] t, int64 x, int64 len, int64 a, int64 lo, int64 hi) {
+    $var: int64 b <- x * 10;
+    $var: int64 mx <- cell_get(t, b + 1);
+    $var: int64 mn <- cell_get(t, b + 4);
+    $var: int64 nmx <- 0;
+    $var: int64 nmn <- 0;
+    $if (mx == mn) {
+        nmx <- beats_clamp(mx + a, lo, hi);
+        cell_set(t, b, nmx * len); cell_set(t, b + 1, nmx); cell_set(t, b + 4, nmx); cell_set(t, b + 3, len); cell_set(t, b + 6, len);
+    } $else {
+        nmx <- beats_clamp(mx + a, lo, hi); nmn <- beats_clamp(mn + a, lo, hi);
+        cell_add(t, b, a * len + (nmx - (mx + a)) * cell_get(t, b + 3) + (nmn - (mn + a)) * cell_get(t, b + 6));
+        cell_set(t, b + 2, beats_clamp(cell_get(t, b + 2) + a, lo, hi)); cell_set(t, b + 5, beats_clamp(cell_get(t, b + 5) + a, lo, hi));
+        cell_set(t, b + 1, nmx); cell_set(t, b + 4, nmn);
+    }
+    cell_set(t, b + 8, beats_clamp(beats_clamp(cell_get(t, b + 8) + a, lo, hi), 0 - BEATS_INF, BEATS_INF));
+    cell_set(t, b + 9, beats_clamp(beats_clamp(cell_get(t, b + 9) + a, lo, hi), 0 - BEATS_INF, BEATS_INF));
+    cell_add(t, b + 7, a);
+    $ret;
+}
+
+$fn:"beats_push"(&[int64] t, int64 x, int64 len) {
+    $var: int64 b <- x * 10;
+    $var: int64 ll <- (len + 1) // 2;
+    $if (cell_get(t, b + 7) != 0 || cell_get(t, b + 8) != 0 - BEATS_INF || cell_get(t, b + 9) != BEATS_INF) {
+        beats_apply(t, 2 * x, ll, cell_get(t, b + 7), cell_get(t, b + 8), cell_get(t, b + 9));
+        beats_apply(t, 2 * x + 1, len - ll, cell_get(t, b + 7), cell_get(t, b + 8), cell_get(t, b + 9));
+        cell_set(t, b + 7, 0); cell_set(t, b + 8, 0 - BEATS_INF); cell_set(t, b + 9, BEATS_INF);
+    }
+    $ret;
+}
+
+$fn:"beats_pull"(&[int64] t, int64 x) {
+    $var: int64 b <- x * 10;
+    $var: int64 l <- 20 * x;
+    $var: int64 r <- 20 * x + 10;
+    cell_set(t, b, cell_get(t, l) + cell_get(t, r));
+    $if (cell_get(t, l + 1) > cell_get(t, r + 1)) {
+        cell_set(t, b + 1, cell_get(t, l + 1)); cell_set(t, b + 3, cell_get(t, l + 3));
+        cell_set(t, b + 2, cell_get(t, l + 2)); $if (cell_get(t, r + 1) > cell_get(t, b + 2)) { cell_set(t, b + 2, cell_get(t, r + 1)); }
+    } $else {
+        $if (cell_get(t, l + 1) < cell_get(t, r + 1)) {
+            cell_set(t, b + 1, cell_get(t, r + 1)); cell_set(t, b + 3, cell_get(t, r + 3));
+            cell_set(t, b + 2, cell_get(t, r + 2)); $if (cell_get(t, l + 1) > cell_get(t, b + 2)) { cell_set(t, b + 2, cell_get(t, l + 1)); }
+        } $else {
+            cell_set(t, b + 1, cell_get(t, l + 1)); cell_set(t, b + 3, cell_get(t, l + 3) + cell_get(t, r + 3));
+            cell_set(t, b + 2, cell_get(t, l + 2)); $if (cell_get(t, r + 2) > cell_get(t, b + 2)) { cell_set(t, b + 2, cell_get(t, r + 2)); }
+        }
+    }
+    $if (cell_get(t, l + 4) < cell_get(t, r + 4)) {
+        cell_set(t, b + 4, cell_get(t, l + 4)); cell_set(t, b + 6, cell_get(t, l + 6));
+        cell_set(t, b + 5, cell_get(t, l + 5)); $if (cell_get(t, r + 4) < cell_get(t, b + 5)) { cell_set(t, b + 5, cell_get(t, r + 4)); }
+    } $else {
+        $if (cell_get(t, l + 4) > cell_get(t, r + 4)) {
+            cell_set(t, b + 4, cell_get(t, r + 4)); cell_set(t, b + 6, cell_get(t, r + 6));
+            cell_set(t, b + 5, cell_get(t, r + 5)); $if (cell_get(t, l + 4) < cell_get(t, b + 5)) { cell_set(t, b + 5, cell_get(t, l + 4)); }
+        } $else {
+            cell_set(t, b + 4, cell_get(t, l + 4)); cell_set(t, b + 6, cell_get(t, l + 6) + cell_get(t, r + 6));
+            cell_set(t, b + 5, cell_get(t, l + 5)); $if (cell_get(t, r + 5) < cell_get(t, b + 5)) { cell_set(t, b + 5, cell_get(t, r + 5)); }
+        }
+    }
+    $ret;
+}
+
+$fn:"beats_rec_build"(&[int64] t, int64 x, int64 l, int64 r, &[int64] vals) {
+    $var: int64 b <- x * 10;
+    $var: int64 m <- (l + r) // 2;
+    cell_set(t, b + 7, 0); cell_set(t, b + 8, 0 - BEATS_INF); cell_set(t, b + 9, BEATS_INF);
+    $if (l == r) {
+        cell_set(t, b, cell_get(vals, l)); cell_set(t, b + 1, cell_get(vals, l)); cell_set(t, b + 2, 0 - BEATS_INF); cell_set(t, b + 3, 1);
+        cell_set(t, b + 4, cell_get(vals, l)); cell_set(t, b + 5, BEATS_INF); cell_set(t, b + 6, 1);
+        $ret;
+    }
+    beats_rec_build(t, 2 * x, l, m, vals); beats_rec_build(t, 2 * x + 1, m + 1, r, vals);
+    beats_pull(t, x);
+    $ret;
+}
+
+$fn:"beats_build"(&[int64] t, int64 n, &[int64] vals) -> int64 {
+    $if (n < 1) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((t.len as int64) < 40 * n + 10 || (vals.len as int64) < n) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    beats_rec_build(t, 1, 0, n - 1, vals);
+    $ret TREE_OK;
+}
+
+# mode 0 chmin, 1 chmax, 2 add
+$fn:"beats_rec_update"(&[int64] t, int64 x, int64 l, int64 r, int64 ql, int64 qr, int64 v, int64 mode) {
+    $var: int64 b <- x * 10;
+    $var: int64 m <- (l + r) // 2;
+    $if (qr < l || r < ql) { $ret; }
+    $if (mode == 0) {
+        $if (cell_get(t, b + 1) <= v) { $ret; }
+        $if (ql <= l && r <= qr && cell_get(t, b + 2) < v) { beats_apply(t, x, r - l + 1, 0, 0 - BEATS_INF, v); $ret; }
+    }
+    $if (mode == 1) {
+        $if (cell_get(t, b + 4) >= v) { $ret; }
+        $if (ql <= l && r <= qr && cell_get(t, b + 5) > v) { beats_apply(t, x, r - l + 1, 0, v, BEATS_INF); $ret; }
+    }
+    $if (mode == 2 && ql <= l && r <= qr) { beats_apply(t, x, r - l + 1, v, 0 - BEATS_INF, BEATS_INF); $ret; }
+    beats_push(t, x, r - l + 1);
+    beats_rec_update(t, 2 * x, l, m, ql, qr, v, mode); beats_rec_update(t, 2 * x + 1, m + 1, r, ql, qr, v, mode);
+    beats_pull(t, x);
+    $ret;
+}
+
+$fn:"beats_update"(&[int64] t, int64 n, int64 l, int64 r, int64 v, int64 mode) -> int64 {
+    $if (l < 0 || r >= n || l > r) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    beats_rec_update(t, 1, 0, n - 1, l, r, v, mode);
+    $ret TREE_OK;
+}
+
+$fn:"beats_chmin"(&[int64] t, int64 n, int64 l, int64 r, int64 v) -> int64 { $ret beats_update(t, n, l, r, v, 0); }
+$fn:"beats_chmax"(&[int64] t, int64 n, int64 l, int64 r, int64 v) -> int64 { $ret beats_update(t, n, l, r, v, 1); }
+$fn:"beats_add"(&[int64] t, int64 n, int64 l, int64 r, int64 d) -> int64 { $ret beats_update(t, n, l, r, d, 2); }
+
+$fn:"beats_rec_sum"(&[int64] t, int64 x, int64 l, int64 r, int64 ql, int64 qr) -> int64 {
+    $var: int64 m <- (l + r) // 2;
+    $if (qr < l || r < ql) { $ret 0; }
+    $if (ql <= l && r <= qr) { $ret cell_get(t, x * 10); }
+    beats_push(t, x, r - l + 1);
+    $ret beats_rec_sum(t, 2 * x, l, m, ql, qr) + beats_rec_sum(t, 2 * x + 1, m + 1, r, ql, qr);
+}
+
+$fn:"beats_rec_max"(&[int64] t, int64 x, int64 l, int64 r, int64 ql, int64 qr) -> int64 {
+    $var: int64 m <- (l + r) // 2;
+    $var: int64 a <- 0 - BEATS_INF;
+    $var: int64 c <- 0 - BEATS_INF;
+    $if (qr < l || r < ql) { $ret 0 - BEATS_INF; }
+    $if (ql <= l && r <= qr) { $ret cell_get(t, x * 10 + 1); }
+    beats_push(t, x, r - l + 1);
+    a <- beats_rec_max(t, 2 * x, l, m, ql, qr); c <- beats_rec_max(t, 2 * x + 1, m + 1, r, ql, qr);
+    $if (a > c) { $ret a; }
+    $ret c;
+}
+
+$fn:"beats_range_sum"(&[int64] t, int64 n, int64 l, int64 r, &int64 out) -> int64 {
+    $if (l < 0 || r >= n || l > r) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    *out <- beats_rec_sum(t, 1, 0, n - 1, l, r);
+    $ret TREE_OK;
+}
+
+$fn:"beats_range_max"(&[int64] t, int64 n, int64 l, int64 r, &int64 out) -> int64 {
+    $if (l < 0 || r >= n || l > r) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    *out <- beats_rec_max(t, 1, 0, n - 1, l, r);
+    $ret TREE_OK;
+}

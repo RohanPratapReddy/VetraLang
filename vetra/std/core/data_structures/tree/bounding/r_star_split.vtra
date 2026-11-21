@@ -1,0 +1,169 @@
+$lang: 8;
+# r_star_split.vtra : overflow treatment of the R*-tree: the R* split (axis by margin sum, distribution by overlap then area) and forced reinsertion (the far 30 percent of the entries).
+#   rs_split(ri, rf, n) -> int64         splits the overflowing node n (M + 1 entries) in two; n keeps the first group, the new node (returned, or a negative error code) the second
+#   rs_reinsert(ri, rf, n)               removes the p = max(1, 3 M / 10) entries whose centers are farthest from the node center and queues them (closest first) for reinsertion
+$import: ../errors;
+$import: ./r_star_core;
+
+# scratch: ids at ri[15], position orders at ri[15] + 17 * (1 + o); boxes at rf[ri[17]] (4 floats per position)
+$fn:"rs_key"(&[int64] ri, &[float64] rf, int64 pos, int64 o) -> float64 {
+    $var: int64 axis <- o // 2;
+    $var: int64 kind <- o % 2;
+    $ret rf[(ri[17] + pos * 4 + axis + kind * 2) as uint64];
+}
+
+$fn:"rs_sort_order"(&[int64] ri, &[float64] rf, int64 o, int64 e) {
+    $var: int64 base <- ri[15] + 17 * (1 + o);
+    $var: int64 i <- 1;
+    $var: int64 j <- 0;
+    $var: int64 t <- 0;
+    $var: bool before <- false;
+    $while (i < e) {
+        t <- ri[(base + i) as uint64]; j <- i - 1;
+        $while (j >= 0) {
+            before <- rs_key(ri, rf, ri[(base + j) as uint64], o) > rs_key(ri, rf, t, o);
+            $if (!before) { $break; }
+            ri[(base + j + 1) as uint64] <- ri[(base + j) as uint64]; j -= 1;
+        }
+        ri[(base + j + 1) as uint64] <- t;
+        i += 1;
+    }
+    $ret;
+}
+
+# rf[dst..] = union of the scratch boxes of the positions order[o][from .. to)
+$fn:"rs_range_box"(&[int64] ri, &[float64] rf, int64 o, int64 from, int64 to, int64 dst) {
+    $var: int64 base <- ri[15] + 17 * (1 + o);
+    $var: int64 i <- from + 1;
+    $var: int64 pos <- ri[(base + from) as uint64];
+    rs_copy_box(rf, dst, ri[17] + pos * 4);
+    $while (i < to) { rs_union(rf, dst, dst, ri[17] + ri[(base + i) as uint64] * 4); i += 1; }
+    $ret;
+}
+
+$fn:"rs_split"(&[int64] ri, &[float64] rf, int64 n) -> int64 {
+    $var: int64 mm <- ri[0];
+    $var: int64 e <- mm + 1;
+    $var: int64 nn <- ri[3];
+    $var: int64 tb <- ri[19];
+    $var: int64 j <- 0;
+    $var: int64 o <- 0;
+    $var: int64 k <- 0;
+    $var: int64 axis <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 m <- 0;
+    $var: int64 bo <- 0 - 1;
+    $var: int64 bk <- 0;
+    $var: int64 pos <- 0;
+    $var: int64 base <- 0;
+    $var: float64 s0 <- 0.0;
+    $var: float64 s1 <- 0.0;
+    $var: float64 ov <- 0.0;
+    $var: float64 ar <- 0.0;
+    $var: float64 bov <- 0.0;
+    $var: float64 bar <- 0.0;
+    $if (nn >= ri[1]) { $ret 0 - ERR_TREE_CAPACITY_EXCEEDED; }
+    m <- (mm * 4) // 10; $if (m < 2) { m <- 2; }
+    j <- 0;
+    $while (j < e) {
+        ri[(ri[15] + j) as uint64] <- rs_eid(ri, n, j);
+        rs_copy_box(rf, ri[17] + j * 4, rs_bo(ri, n, j));
+        o <- 0;
+        $while (o < 4) { ri[(ri[15] + 17 * (1 + o) + j) as uint64] <- j; o += 1; }
+        j += 1;
+    }
+    o <- 0;
+    $while (o < 4) { rs_sort_order(ri, rf, o, e); o += 1; }
+    o <- 0;
+    $while (o < 4) {
+        k <- m;
+        $while (k <= e - m) {
+            rs_range_box(ri, rf, o, 0, k, tb); rs_range_box(ri, rf, o, k, e, tb + 4);
+            $if (o < 2) { s0 += rs_margin(rf, tb) + rs_margin(rf, tb + 4); } $else { s1 += rs_margin(rf, tb) + rs_margin(rf, tb + 4); }
+            k += 1;
+        }
+        o += 1;
+    }
+    $if (s1 < s0) { axis <- 1; }
+    kind <- 0;
+    $while (kind < 2) {
+        o <- axis * 2 + kind; k <- m;
+        $while (k <= e - m) {
+            rs_range_box(ri, rf, o, 0, k, tb); rs_range_box(ri, rf, o, k, e, tb + 4);
+            ov <- rs_inter_area(rf, tb, tb + 4); ar <- rs_area(rf, tb) + rs_area(rf, tb + 4);
+            $if (bo < 0 || ov < bov || (ov == bov && ar < bar)) { bo <- o; bk <- k; bov <- ov; bar <- ar; }
+            k += 1;
+        }
+        kind += 1;
+    }
+    base <- ri[15] + 17 * (1 + bo);
+    ri[(24 + 2 * n + 1) as uint64] <- 0;
+    ri[(24 + 2 * nn) as uint64] <- rs_lvl(ri, n); ri[(25 + 2 * nn) as uint64] <- 0;
+    j <- 0;
+    $while (j < e) {
+        pos <- ri[(base + j) as uint64];
+        $if (j < bk) { rs_add_entry(ri, rf, n, ri[(ri[15] + pos) as uint64], ri[17] + pos * 4); }
+        $else { rs_add_entry(ri, rf, nn, ri[(ri[15] + pos) as uint64], ri[17] + pos * 4); }
+        j += 1;
+    }
+    ri[3] <- nn + 1;
+    $ret nn;
+}
+
+$fn:"rs_reinsert"(&[int64] ri, &[float64] rf, int64 n) {
+    $var: int64 mm <- ri[0];
+    $var: int64 e <- mm + 1;
+    $var: int64 p <- (mm * 3) // 10;
+    $var: int64 tb <- ri[19];
+    $var: int64 j <- 0;
+    $var: int64 i <- 0;
+    $var: int64 t <- 0;
+    $var: int64 base <- ri[15] + 17;
+    $var: int64 pos <- 0;
+    $var: int64 q <- 0;
+    $var: float64 cx <- 0.0;
+    $var: float64 cy <- 0.0;
+    $var: float64 dx <- 0.0;
+    $var: float64 dy <- 0.0;
+    $var: float64 lv <- 0.0;
+    $if (p < 1) { p <- 1; }
+    rs_mbr(ri, rf, n, tb);
+    cx <- (rf[tb as uint64] + rf[(tb + 2) as uint64]) / 2.0; cy <- (rf[(tb + 1) as uint64] + rf[(tb + 3) as uint64]) / 2.0;
+    lv <- 0.0;
+    j <- 0;
+    $while (j < e) {
+        ri[(ri[15] + j) as uint64] <- rs_eid(ri, n, j);
+        rs_copy_box(rf, ri[17] + j * 4, rs_bo(ri, n, j));
+        dx <- (rf[(ri[17] + j * 4) as uint64] + rf[(ri[17] + j * 4 + 2) as uint64]) / 2.0 - cx;
+        dy <- (rf[(ri[17] + j * 4 + 1) as uint64] + rf[(ri[17] + j * 4 + 3) as uint64]) / 2.0 - cy;
+        rf[(ri[18] + j) as uint64] <- dx * dx + dy * dy;
+        ri[(base + j) as uint64] <- j;
+        j += 1;
+    }
+    i <- 1;
+    $while (i < e) {
+        t <- ri[(base + i) as uint64]; j <- i - 1;
+        $while (j >= 0 && rf[(ri[18] + ri[(base + j) as uint64]) as uint64] > rf[(ri[18] + t) as uint64]) { ri[(base + j + 1) as uint64] <- ri[(base + j) as uint64]; j -= 1; }
+        ri[(base + j + 1) as uint64] <- t;
+        i += 1;
+    }
+    # the p farthest entries (the tail of the ascending order) go to the queue, closest of them first
+    i <- e - p;
+    $while (i < e) {
+        pos <- ri[(base + i) as uint64];
+        q <- ri[7];
+        ri[(ri[13] + q) as uint64] <- ri[(ri[15] + pos) as uint64];
+        ri[(ri[14] + q) as uint64] <- rs_lvl(ri, n);
+        rs_copy_box(rf, ri[16] + q * 4, ri[17] + pos * 4);
+        ri[7] <- q + 1;
+        i += 1;
+    }
+    ri[(25 + 2 * n) as uint64] <- 0;
+    i <- 0;
+    $while (i < e - p) {
+        pos <- ri[(base + i) as uint64];
+        rs_add_entry(ri, rf, n, ri[(ri[15] + pos) as uint64], ri[17] + pos * 4);
+        i += 1;
+    }
+    $ret;
+}

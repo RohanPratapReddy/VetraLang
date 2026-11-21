@@ -1,0 +1,336 @@
+$lang: 8;
+# paged.vtra : B+ tree and B* tree over one page table in caller slices (int64 keys and values, data only in the leaves, leaves chained left to right).
+#   pg  page table, stride S = 2K + 7 words per page, K = order - 1 keys per page; pages 0 .. 3 are scratch, page ids start at 4, -1 is nil.
+#       Page words: 0 kind (1 leaf, 0 inner), 1 key count n, 2 next leaf, 3 spare, 4 .. 4 + K keys (one slack slot), 5 + K .. payload (leaf values, inner children; one slack slot more than the keys).
+#   hd  header of at least 96 words: 0 root, 1 entry count, 2 next unused page, 3 K, 4 policy (0 B+ tree, 1 B* tree), 5 stride, 6 height, 7 first leaf, 8 page capacity, 16 .. 47 descent path pages, 48 .. 79 descent child slots, 90 leaf depth scratch of paged_validate
+#   Inner pages hold n keys and n + 1 children; child i covers the keys k with key[i-1] <= k < key[i]. Keys are unique; an insert of a present key replaces the value.
+#   An overflowing page (K + 1 keys) is regrouped with its parent: the B+ policy splits one page into two (1 to 2); the B* policy first shifts keys into a sibling that has room (2 to 2) and splits two full pages into three (2 to 3), so
+#   pages stay at least two thirds full; only a split of the root is the plain 1 to 2 split (the root has no sibling).
+#   paged_init(pg, hd, order, policy) -> int64         0, ERR_TREE_INVALID_PARAM (order outside 4 .. 255, policy outside 0, 1), ERR_TREE_CAPACITY_EXCEEDED (short pg, hd)
+#   paged_insert(pg, hd, key, val, old) -> int64       0 new key, 1 replaced (old[0] receives the previous value), ERR_TREE_CAPACITY_EXCEEDED (the pages the split chain needs are counted before any change)
+#   paged_get(pg, hd, key, out) -> int64               0 and out[0], or ERR_TREE_KEY_NOT_FOUND
+#   paged_range_scan(pg, hd, lo, hi, outk, outv, cnt) -> int64   entries with lo <= key <= hi in key order (walks the leaf chain); 0, ERR_TREE_BOUNDS_INVALID (lo > hi), ERR_TREE_CAPACITY_EXCEEDED (outk or outv full: cnt[0] entries were written)
+#   paged_len(hd) -> int64   paged_height(hd) -> int64   paged_pages_used(hd) -> int64   paged_leaf_fill(pg, hd) -> int64 (percent of leaf slots in use, 0 when empty)
+#   paged_page_index(pg, hd, lo, hi, cnt, ids, leaves) -> int64  one row per leaf in chain order: first key, last key, entry count, page id; 0 or ERR_TREE_CAPACITY_EXCEEDED (rows written: leaves[0])
+#   paged_validate(pg, hd) -> int64                    0 or ERR_TREE_NOT_SORTED (key order, separators, depth, fill, chain, count)
+$import: ../errors;
+
+$const: int64 PAGED_FIRST_PAGE <- 4;
+
+$fn:"paged_init"(&[int64] pg, &[int64] hd, int64 order, int64 policy) -> int64 {
+    $var: int64 k <- order - 1;
+    $var: int64 i <- 0;
+    $if (order < 4 || order > 255 || policy < 0 || policy > 1) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((hd.len as int64) < 96 || (pg.len as int64) < (2 * k + 7) * (PAGED_FIRST_PAGE + 1)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i < 96) { hd[i as uint64] <- 0; i += 1; }
+    hd[0] <- 0 - 1; hd[1] <- 0; hd[2] <- PAGED_FIRST_PAGE; hd[3] <- k; hd[4] <- policy; hd[5] <- 2 * k + 7; hd[6] <- 0; hd[7] <- 0 - 1;
+    hd[8] <- (pg.len as int64) // (2 * k + 7);
+    $ret TREE_OK;
+}
+
+$fn:"pg_get"(&[int64] pg, &[int64] hd, int64 p, int64 off) -> int64 { $ret pg[(p * hd[5] + off) as uint64]; }
+$fn:"pg_set"(&[int64] pg, &[int64] hd, int64 p, int64 off, int64 v) { pg[(p * hd[5] + off) as uint64] <- v; $ret; }
+$fn:"pg_key"(&[int64] pg, &[int64] hd, int64 p, int64 i) -> int64 { $ret pg[(p * hd[5] + 4 + i) as uint64]; }
+$fn:"pg_pay"(&[int64] pg, &[int64] hd, int64 p, int64 i) -> int64 { $ret pg[(p * hd[5] + 5 + hd[3] + i) as uint64]; }
+$fn:"pg_set_key"(&[int64] pg, &[int64] hd, int64 p, int64 i, int64 v) { pg[(p * hd[5] + 4 + i) as uint64] <- v; $ret; }
+$fn:"pg_set_pay"(&[int64] pg, &[int64] hd, int64 p, int64 i, int64 v) { pg[(p * hd[5] + 5 + hd[3] + i) as uint64] <- v; $ret; }
+$fn:"pg_n"(&[int64] pg, &[int64] hd, int64 p) -> int64 { $ret pg[(p * hd[5] + 1) as uint64]; }
+
+$fn:"pg_alloc"(&[int64] pg, &[int64] hd, int64 kind) -> int64 {
+    $var: int64 p <- hd[2];
+    $if (p >= hd[8]) { $ret 0 - 1; }
+    hd[2] <- p + 1;
+    pg_set(pg, hd, p, 0, kind); pg_set(pg, hd, p, 1, 0); pg_set(pg, hd, p, 2, 0 - 1); pg_set(pg, hd, p, 3, 0);
+    $ret p;
+}
+
+# number of keys <= key (the child slot of an inner page) when upper, else the number of keys < key
+$fn:"pg_count_keys"(&[int64] pg, &[int64] hd, int64 p, int64 key, bool upper) -> int64 {
+    $var: int64 lo <- 0;
+    $var: int64 hi <- pg_n(pg, hd, p);
+    $var: int64 mid <- 0;
+    $var: int64 kk <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2; kk <- pg_key(pg, hd, p, mid);
+        $if (kk < key || (upper && kk == key)) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+# leaf page whose range holds key
+$fn:"pg_find_leaf"(&[int64] pg, &[int64] hd, int64 key) -> int64 {
+    $var: int64 p <- hd[0];
+    $while (p >= 0 && pg_get(pg, hd, p, 0) == 0) { p <- pg_pay(pg, hd, p, pg_count_keys(pg, hd, p, key, true)); }
+    $ret p;
+}
+
+$fn:"paged_get"(&[int64] pg, &[int64] hd, int64 key, &[int64] out) -> int64 {
+    $var: int64 p <- pg_find_leaf(pg, hd, key);
+    $var: int64 i <- 0;
+    $if (p < 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    i <- pg_count_keys(pg, hd, p, key, false);
+    $if (i < pg_n(pg, hd, p) && pg_key(pg, hd, p, i) == key) { out[0] <- pg_pay(pg, hd, p, i); $ret TREE_OK; }
+    $ret ERR_TREE_KEY_NOT_FOUND;
+}
+
+# the group of cin consecutive children of parent pp starting at a is spread over cout pages (cout = cin or cin + 1), parent keys and children updated
+$fn:"pg_regroup"(&[int64] pg, &[int64] hd, int64 pp, int64 a, int64 cin, int64 cout) {
+    $var: int64 s <- hd[5];
+    $var: int64 leaf <- 0;
+    $var: int64 j <- 0;
+    $var: int64 i <- 0;
+    $var: int64 tk <- 0;
+    $var: int64 tc <- 0;
+    $var: int64 c <- 0;
+    $var: int64 m <- 0;
+    $var: int64 total <- 0;
+    $var: int64 rem <- 0;
+    $var: int64 sz <- 0;
+    $var: int64 after <- 0 - 1;
+    $var: int64 pn <- pg_n(pg, hd, pp);
+    $var: int64 delta <- cout - cin;
+    $var: int64 out0 <- 0;
+    $var: int64 sk <- 0;
+    $var: int64 sp <- 2 * s;
+    $var: int64 np <- 0;
+    $var: int64 oldc <- 0;
+    c <- pg_pay(pg, hd, pp, a);
+    leaf <- pg_get(pg, hd, c, 0);
+    # gather into scratch: keys at 0, payload at 2s
+    j <- 0;
+    $while (j < cin) {
+        c <- pg_pay(pg, hd, pp, a + j);
+        $if (leaf == 0 && j > 0) { pg[(sk + m) as uint64] <- pg_key(pg, hd, pp, a + j - 1); m += 1; }
+        i <- 0;
+        $while (i < pg_n(pg, hd, c)) {
+            pg[(sk + m + i) as uint64] <- pg_key(pg, hd, c, i);
+            pg[(sp + tc + i) as uint64] <- pg_pay(pg, hd, c, i);
+            i += 1;
+        }
+        $if (leaf == 1) { m += pg_n(pg, hd, c); tc += pg_n(pg, hd, c); after <- pg_get(pg, hd, c, 2); }
+        $else {
+            pg[(sp + tc + pg_n(pg, hd, c)) as uint64] <- pg_pay(pg, hd, c, pg_n(pg, hd, c));
+            m += pg_n(pg, hd, c); tc += pg_n(pg, hd, c) + 1;
+        }
+        j += 1;
+    }
+    # m keys now sit in scratch (for inner pages including the pulled down separators), the payload count is tc
+    $if (leaf == 1) { total <- m; } $else { total <- m - (cout - 1); }
+    # new page ids
+    j <- 0;
+    $while (j < cout) {
+        $if (j < cin) { oldc <- pg_pay(pg, hd, pp, a + j); pg[(3 * s + j) as uint64] <- oldc; }
+        $else { np <- pg_alloc(pg, hd, leaf); pg[(3 * s + j) as uint64] <- np; }
+        j += 1;
+    }
+    # parent room for the extra child
+    $if (delta == 1) {
+        i <- pn - 1;
+        $while (i >= a + cin - 1) { pg_set_key(pg, hd, pp, i + 1, pg_key(pg, hd, pp, i)); i -= 1; }
+        i <- pn;
+        $while (i >= a + cin) { pg_set_pay(pg, hd, pp, i + 1, pg_pay(pg, hd, pp, i)); i -= 1; }
+        pg_set(pg, hd, pp, 1, pn + 1);
+    }
+    # distribute
+    rem <- total % cout; tk <- 0; tc <- 0;
+    j <- 0;
+    $while (j < cout) {
+        c <- pg[(3 * s + j) as uint64];
+        sz <- total // cout; $if (j < rem) { sz += 1; }
+        pg_set(pg, hd, c, 1, sz);
+        i <- 0;
+        $while (i < sz) { pg_set_key(pg, hd, c, i, pg[(sk + tk + i) as uint64]); pg_set_pay(pg, hd, c, i, pg[(sp + tc + i) as uint64]); i += 1; }
+        $if (leaf == 1) {
+            tk += sz; tc += sz;
+            $if (j + 1 < cout) { pg_set(pg, hd, c, 2, pg[(3 * s + j + 1) as uint64]); } $else { pg_set(pg, hd, c, 2, after); }
+        } $else {
+            pg_set_pay(pg, hd, c, sz, pg[(sp + tc + sz) as uint64]);
+            $if (j + 1 < cout) { pg_set_key(pg, hd, pp, a + j, pg[(sk + tk + sz) as uint64]); }
+            tk += sz + 1; tc += sz + 1;
+        }
+        pg_set_pay(pg, hd, pp, a + j, c);
+        j += 1;
+    }
+    $if (leaf == 1) {
+        j <- 0;
+        $while (j + 1 < cout) { pg_set_key(pg, hd, pp, a + j, pg_key(pg, hd, pg[(3 * s + j + 1) as uint64], 0)); j += 1; }
+    }
+    $ret;
+}
+
+$fn:"paged_insert"(&[int64] pg, &[int64] hd, int64 key, int64 val, &[int64] old) -> int64 {
+    $var: int64 p <- 0;
+    $var: int64 d <- 0;
+    $var: int64 i <- 0;
+    $var: int64 n <- 0;
+    $var: int64 kk <- hd[3];
+    $var: int64 root <- 0;
+    $var: int64 pp <- 0;
+    $var: int64 ii <- 0;
+    $var: int64 x <- 0;
+    $var: int64 sib <- 0;
+    $var: int64 start <- 0;
+    $var: int64 j <- 0;
+    $var: int64 need <- 0;
+    $if (hd[0] < 0) {
+        $if (hd[2] >= hd[8]) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        p <- pg_alloc(pg, hd, 1);
+        hd[0] <- p; hd[7] <- p; hd[6] <- 1;
+    }
+    p <- hd[0]; d <- 0;
+    $while (pg_get(pg, hd, p, 0) == 0) {
+        i <- pg_count_keys(pg, hd, p, key, true);
+        hd[(16 + d) as uint64] <- p; hd[(48 + d) as uint64] <- i;
+        p <- pg_pay(pg, hd, p, i); d += 1;
+    }
+    i <- pg_count_keys(pg, hd, p, key, false); n <- pg_n(pg, hd, p);
+    $if (i < n && pg_key(pg, hd, p, i) == key) { old[0] <- pg_pay(pg, hd, p, i); pg_set_pay(pg, hd, p, i, val); $ret 1; }
+    x <- p; j <- d; need <- 0;
+    $while (pg_n(pg, hd, x) >= kk) {
+        need += 1;
+        $if (j == 0) { need += 1; $break; }
+        x <- hd[(16 + j - 1) as uint64]; j -= 1;
+    }
+    $if (hd[8] - hd[2] < need) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $if (d >= 30) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    x <- n;
+    $while (x > i) { pg_set_key(pg, hd, p, x, pg_key(pg, hd, p, x - 1)); pg_set_pay(pg, hd, p, x, pg_pay(pg, hd, p, x - 1)); x -= 1; }
+    pg_set_key(pg, hd, p, i, key); pg_set_pay(pg, hd, p, i, val); pg_set(pg, hd, p, 1, n + 1);
+    hd[1] += 1;
+    x <- p;
+    $while (pg_n(pg, hd, x) > kk) {
+        $if (d == 0) {
+            root <- pg_alloc(pg, hd, 0);
+            pg_set_pay(pg, hd, root, 0, x);
+            hd[0] <- root; hd[6] += 1;
+            pg_regroup(pg, hd, root, 0, 1, 2);
+            x <- root;
+        } $else {
+            pp <- hd[(16 + d - 1) as uint64]; ii <- hd[(48 + d - 1) as uint64];
+            $if (hd[4] == 0) { pg_regroup(pg, hd, pp, ii, 1, 2); }
+            $else {
+                $if (ii > 0 && pg_n(pg, hd, pg_pay(pg, hd, pp, ii - 1)) < kk) { pg_regroup(pg, hd, pp, ii - 1, 2, 2); }
+                $else {
+                    $if (ii < pg_n(pg, hd, pp) && pg_n(pg, hd, pg_pay(pg, hd, pp, ii + 1)) < kk) { pg_regroup(pg, hd, pp, ii, 2, 2); }
+                    $else {
+                        $if (ii > 0) { start <- ii - 1; } $else { start <- ii; }
+                        pg_regroup(pg, hd, pp, start, 2, 3);
+                    }
+                }
+            }
+            x <- pp; d -= 1;
+        }
+    }
+    $ret TREE_OK;
+}
+
+$fn:"paged_len"(&[int64] hd) -> int64 { $ret hd[1]; }
+$fn:"paged_height"(&[int64] hd) -> int64 { $ret hd[6]; }
+$fn:"paged_pages_used"(&[int64] hd) -> int64 { $ret hd[2] - PAGED_FIRST_PAGE; }
+
+$fn:"paged_range_scan"(&[int64] pg, &[int64] hd, int64 lo, int64 hi, &[int64] outk, &[int64] outv, &[int64] cnt) -> int64 {
+    $var: int64 p <- 0;
+    $var: int64 i <- 0;
+    $var: int64 w <- 0;
+    $var: int64 kk <- 0;
+    cnt[0] <- 0;
+    $if (lo > hi) { $ret ERR_TREE_BOUNDS_INVALID; }
+    p <- pg_find_leaf(pg, hd, lo);
+    $if (p < 0) { $ret TREE_OK; }
+    i <- pg_count_keys(pg, hd, p, lo, false);
+    $while (p >= 0) {
+        $while (i < pg_n(pg, hd, p)) {
+            kk <- pg_key(pg, hd, p, i);
+            $if (kk > hi) { cnt[0] <- w; $ret TREE_OK; }
+            $if (w >= (outk.len as int64) || w >= (outv.len as int64)) { cnt[0] <- w; $ret ERR_TREE_CAPACITY_EXCEEDED; }
+            outk[w as uint64] <- kk; outv[w as uint64] <- pg_pay(pg, hd, p, i);
+            w += 1; i += 1;
+        }
+        p <- pg_get(pg, hd, p, 2); i <- 0;
+    }
+    cnt[0] <- w;
+    $ret TREE_OK;
+}
+
+$fn:"paged_leaf_fill"(&[int64] pg, &[int64] hd) -> int64 {
+    $var: int64 p <- hd[7];
+    $var: int64 leaves <- 0;
+    $if (hd[1] == 0) { $ret 0; }
+    $while (p >= 0) { leaves += 1; p <- pg_get(pg, hd, p, 2); }
+    $ret (hd[1] * 100) // (leaves * hd[3]);
+}
+
+$fn:"paged_page_index"(&[int64] pg, &[int64] hd, &[int64] lo, &[int64] hi, &[int64] cnt, &[int64] ids, &[int64] leaves) -> int64 {
+    $var: int64 p <- hd[7];
+    $var: int64 w <- 0;
+    leaves[0] <- 0;
+    $while (p >= 0) {
+        $if (w >= (lo.len as int64) || w >= (hi.len as int64) || w >= (cnt.len as int64) || w >= (ids.len as int64)) { leaves[0] <- w; $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        lo[w as uint64] <- pg_key(pg, hd, p, 0); hi[w as uint64] <- pg_key(pg, hd, p, pg_n(pg, hd, p) - 1);
+        cnt[w as uint64] <- pg_n(pg, hd, p); ids[w as uint64] <- p;
+        w += 1; p <- pg_get(pg, hd, p, 2);
+    }
+    leaves[0] <- w;
+    $ret TREE_OK;
+}
+
+# returns the total entry count below p, or -1 on a violation; lo and hi bound the keys (has flags)
+$fn:"pg_check"(&[int64] pg, &[int64] hd, int64 p, bool is_root, int64 depth, int64 lo, bool has_lo, int64 hi, bool has_hi) -> int64 {
+    $var: int64 n <- pg_n(pg, hd, p);
+    $var: int64 kk <- hd[3];
+    $var: int64 i <- 0;
+    $var: int64 total <- 0;
+    $var: int64 sub <- 0;
+    $var: int64 minfill <- 0;
+    $var: int64 clo <- 0;
+    $var: int64 chi <- 0;
+    $if (n > kk || n < 0) { $ret 0 - 1; }
+    $if (pg_get(pg, hd, p, 0) == 1) { minfill <- (kk + 1) // 2; } $else { minfill <- kk // 2; }
+    $if (!is_root && n < minfill) { $ret 0 - 1; }
+    $if (is_root && n < 1) { $ret 0 - 1; }
+    i <- 0;
+    $while (i < n) {
+        $if (i > 0 && pg_key(pg, hd, p, i) <= pg_key(pg, hd, p, i - 1)) { $ret 0 - 1; }
+        $if (has_lo && pg_key(pg, hd, p, i) < lo) { $ret 0 - 1; }
+        $if (has_hi && pg_key(pg, hd, p, i) >= hi) { $ret 0 - 1; }
+        i += 1;
+    }
+    $if (pg_get(pg, hd, p, 0) == 1) {
+        $if (hd[90] < 0) { hd[90] <- depth; }
+        $if (hd[90] != depth) { $ret 0 - 1; }
+        $ret n;
+    }
+    i <- 0;
+    $while (i <= n) {
+        $if (i > 0) { clo <- pg_key(pg, hd, p, i - 1); } $else { clo <- lo; }
+        $if (i < n) { chi <- pg_key(pg, hd, p, i); } $else { chi <- hi; }
+        sub <- pg_check(pg, hd, pg_pay(pg, hd, p, i), false, depth + 1, clo, i > 0 || has_lo, chi, i < n || has_hi);
+        $if (sub < 0) { $ret 0 - 1; }
+        total += sub;
+        i += 1;
+    }
+    $ret total;
+}
+
+$fn:"paged_validate"(&[int64] pg, &[int64] hd) -> int64 {
+    $var: int64 total <- 0;
+    $var: int64 p <- hd[7];
+    $var: int64 seen <- 0;
+    $var: int64 prev <- 0;
+    $var: bool have <- false;
+    $var: int64 i <- 0;
+    hd[90] <- 0 - 1;
+    $if (hd[0] < 0) { $if (hd[1] == 0) { $ret TREE_OK; } $ret ERR_TREE_NOT_SORTED; }
+    total <- pg_check(pg, hd, hd[0], true, 1, 0, false, 0, false);
+    $if (total < 0 || total != hd[1] || hd[90] != hd[6]) { $ret ERR_TREE_NOT_SORTED; }
+    $while (p >= 0) {
+        i <- 0;
+        $while (i < pg_n(pg, hd, p)) {
+            $if (have && pg_key(pg, hd, p, i) <= prev) { $ret ERR_TREE_NOT_SORTED; }
+            prev <- pg_key(pg, hd, p, i); have <- true; seen += 1; i += 1;
+        }
+        p <- pg_get(pg, hd, p, 2);
+    }
+    $if (seen != hd[1]) { $ret ERR_TREE_NOT_SORTED; }
+    $ret TREE_OK;
+}

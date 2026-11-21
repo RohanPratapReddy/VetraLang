@@ -1,0 +1,56 @@
+$lang: 8;
+# plain.vtra : BinarySearchTree (doc 33): the unbalanced search tree over the node table of node_table.vtra, stride 5 (key, value, left, right, unused).
+#   bstree_init(st)   bstree_insert(nd, st, k, v) -> 0 (value replaced when the key exists) or ERR_TREE_CAPACITY_EXCEEDED
+#   bstree_remove(nd, st, k, kv) -> 0 and kv[0] = key, kv[1] = removed value, or ERR_TREE_KEY_NOT_FOUND   (kv has 4 entries, the last two are scratch)
+#   lookups and bounds: bst_find, bst_lower_bound, bst_upper_bound ... of navigate.vtra with w = 5
+$import: ../errors;
+$import: ./node_table;
+
+$fn:"bstree_init"(&[int64] st) { ttab_init(st); $ret; }
+$fn:"bstree_insert"(&[int64] nd, &[int64] st, int64 k, int64 v) -> int64 {
+    $var: int64 t <- st[0]; $var: int64 p <- 0 - 1; $var: bool lft <- false;
+    $while (t >= 0) {
+        $var: int64 c <- nd[(t * 5) as uint64];
+        $if (k == c) { nd[(t * 5 + 1) as uint64] <- v; $ret TREE_OK; }
+        p <- t;
+        $if (k < c) { lft <- true; t <- nd[(t * 5 + 2) as uint64]; } $else { lft <- false; t <- nd[(t * 5 + 3) as uint64]; }
+    }
+    $var: int64 s <- ttab_alloc(nd, st, 5);
+    $if (s < 0) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    nd[(s * 5) as uint64] <- k; nd[(s * 5 + 1) as uint64] <- v; nd[(s * 5 + 2) as uint64] <- 0 - 1; nd[(s * 5 + 3) as uint64] <- 0 - 1; nd[(s * 5 + 4) as uint64] <- 0;
+    $if (p < 0) { st[0] <- s; $ret TREE_OK; }
+    $if (lft) { nd[(p * 5 + 2) as uint64] <- s; } $else { nd[(p * 5 + 3) as uint64] <- s; }
+    $ret TREE_OK;
+}
+# detaches the minimum of subtree t, leaves its key and value in kv, returns the new subtree root
+$fn:"bstree_cut_min"(&[int64] nd, &[int64] st, int64 t, &[int64] kv) -> int64 {
+    $var: int64 l <- nd[(t * 5 + 2) as uint64];
+    $if (l < 0) {
+        kv[0] <- nd[(t * 5) as uint64]; kv[1] <- nd[(t * 5 + 1) as uint64];
+        $var: int64 r <- nd[(t * 5 + 3) as uint64];
+        ttab_release(nd, st, 5, t);
+        $ret r;
+    }
+    nd[(t * 5 + 2) as uint64] <- bstree_cut_min(nd, st, l, kv);
+    $ret t;
+}
+$fn:"bstree_remove"(&[int64] nd, &[int64] st, int64 k, &[int64] kv) -> int64 {
+    $var: int64 t <- st[0]; $var: int64 p <- 0 - 1; $var: bool lft <- false;
+    $while (t >= 0 && nd[(t * 5) as uint64] != k) {
+        p <- t;
+        $if (k < nd[(t * 5) as uint64]) { lft <- true; t <- nd[(t * 5 + 2) as uint64]; } $else { lft <- false; t <- nd[(t * 5 + 3) as uint64]; }
+    }
+    $if (t < 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    kv[0] <- nd[(t * 5) as uint64]; kv[1] <- nd[(t * 5 + 1) as uint64];
+    $var: int64 l <- nd[(t * 5 + 2) as uint64]; $var: int64 r <- nd[(t * 5 + 3) as uint64]; $var: int64 repl <- 0 - 1;
+    $if (l >= 0 && r >= 0) {
+        nd[(t * 5 + 3) as uint64] <- bstree_cut_min(nd, st, r, kv[2:4]);
+        nd[(t * 5) as uint64] <- kv[2]; nd[(t * 5 + 1) as uint64] <- kv[3];
+        $ret TREE_OK;
+    }
+    $if (l >= 0) { repl <- l; } $else { repl <- r; }
+    ttab_release(nd, st, 5, t);
+    $if (p < 0) { st[0] <- repl; $ret TREE_OK; }
+    $if (lft) { nd[(p * 5 + 2) as uint64] <- repl; } $else { nd[(p * 5 + 3) as uint64] <- repl; }
+    $ret TREE_OK;
+}

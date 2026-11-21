@@ -1,0 +1,223 @@
+$lang: 8;
+# sparse_tree.vtra : sparse Merkle tree over a 256 bit key space (doc section 39 SparseMerkleTree) with inclusion and non-membership proofs.
+#   Leaf hash of a present key = sha256(0x00 || key || value); an empty leaf is 32 zero bytes; node hash = sha256(0x01 || left || right); key bit 0 is the most significant bit of key[0].
+#   The tree lives in two caller tables kept sorted by key: keys (32 bytes per entry) and lh (32 byte leaf hash per entry); st[0] is the entry count. Capacity is lh.len // 32.
+#   smt_init(st)   smt_update(keys, lh, st, key, value, root) -> int64      insert or replace; writes the new 32 byte root to root; 0, ERR_TREE_INVALID_PARAM, ERR_TREE_CAPACITY_EXCEEDED
+#   smt_erase(keys, lh, st, key, root) -> int64                             0 or ERR_TREE_KEY_NOT_FOUND (root is the new root)
+#   smt_root(keys, lh, st, out)                                             root of the current entries (the empty tree has a root too)
+#   smt_prove(keys, lh, st, key, sibs) -> int64                             fills 256 sibling hashes (8192 bytes, sibs[d * 32] is the sibling at depth d) for a present or an absent key; 0 or ERR_TREE_CAPACITY_EXCEEDED
+#   smt_verify_inclusion(key, value, sibs, root) -> int64                   0 or ERR_TREE_SNAPSHOT_CORRUPT
+#   smt_verify_exclusion(key, sibs, root) -> int64                          0 when the proof shows an empty leaf at key under root, else ERR_TREE_SNAPSHOT_CORRUPT
+#   smt_contains(keys, st, key) -> bool
+$import: ../errors;
+$import: ./hash_tree;
+$import: $sc::hash::digest::sha256;
+
+$fn:"smt_init"(&[int64] st) { st[0] <- 0; $ret; }
+
+$fn:"smt_bit"(&[uint8] key, int64 d) -> int64 {
+    $ret ((key[(d // 8) as uint64] as int64) >&s (7 - d % 8)) & 1;
+}
+
+# key order: 0 equal, negative smaller, positive larger
+$fn:"smt_cmp"(&[uint8] keys, int64 i, &[uint8] key) -> int64 {
+    $var: int64 k <- 0;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $while (k < 32) {
+        a <- keys[(i * 32 + k) as uint64] as int64; b <- key[k as uint64] as int64;
+        $if (a != b) { $ret a - b; }
+        k += 1;
+    }
+    $ret 0;
+}
+
+# first entry index with key >= given key
+$fn:"smt_lower"(&[uint8] keys, int64 n, &[uint8] key) -> int64 {
+    $var: int64 lo <- 0;
+    $var: int64 hi <- n;
+    $var: int64 mid <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        $if (smt_cmp(keys, mid, key) < 0) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn:"smt_contains"(&[uint8] keys, &[int64] st, &[uint8] key) -> bool {
+    $var: int64 i <- smt_lower(keys, st[0], key);
+    $if (i >= st[0]) { $ret false; }
+    $ret smt_cmp(keys, i, key) == 0;
+}
+
+# defaults: def[h * 32 ..] is the hash of an empty subtree of height h (0 .. 256)
+$fn:"smt_defaults"(&[uint8] def) {
+    $var: int64 h <- 0;
+    $var: int64 k <- 0;
+    $while (k < 32) { def[k as uint64] <- 0; k += 1; }
+    $while (h < 256) {
+        merkle_node_hash(def[(h * 32) as uint64:(h * 32 + 32) as uint64], def[(h * 32) as uint64:(h * 32 + 32) as uint64], def[((h + 1) * 32) as uint64:((h + 1) * 32 + 32) as uint64]);
+        h += 1;
+    }
+    $ret;
+}
+
+# first index in [lo, hi) whose key has bit d set (entries in the range share the first d bits and are sorted)
+$fn:"smt_split"(&[uint8] keys, int64 lo, int64 hi, int64 d) -> int64 {
+    $var: int64 a <- lo;
+    $var: int64 b <- hi;
+    $var: int64 mid <- 0;
+    $while (a < b) {
+        mid <- (a + b) // 2;
+        $if (smt_bit(keys[(mid * 32) as uint64:(mid * 32 + 32) as uint64], d) == 1) { b <- mid; } $else { a <- mid + 1; }
+    }
+    $ret a;
+}
+
+$fn:"smt_copy32"(&[uint8] src, int64 so, &[uint8] dst, int64 dofs) {
+    $var: int64 k <- 0;
+    $while (k < 32) { dst[(dofs + k) as uint64] <- src[(so + k) as uint64]; k += 1; }
+    $ret;
+}
+
+# hash of the subtree at depth d holding entries [lo, hi); out gets 32 bytes
+$fn:"smt_sub"(&[uint8] keys, &[uint8] lh, int64 lo, int64 hi, int64 d, &[uint8] def, &[uint8] out) {
+    $var: Arr[uint8:96] t;
+    $var: int64 mid <- 0;
+    $var: int64 e <- 0;
+    $if (hi <= lo) { smt_copy32(def, (256 - d) * 32, out, 0); $ret; }
+    $if (hi - lo == 1) {
+        smt_copy32(lh, lo * 32, t[0:96], 0);
+        e <- 255;
+        $while (e >= d) {
+            $if (smt_bit(keys[(lo * 32) as uint64:(lo * 32 + 32) as uint64], e) == 1) { merkle_node_hash(def[((255 - e) * 32) as uint64:((255 - e) * 32 + 32) as uint64], t[0:32], t[32:64]); }
+            $else { merkle_node_hash(t[0:32], def[((255 - e) * 32) as uint64:((255 - e) * 32 + 32) as uint64], t[32:64]); }
+            smt_copy32(t[0:96], 32, t[0:96], 0);
+            e -= 1;
+        }
+        smt_copy32(t[0:96], 0, out, 0);
+        $ret;
+    }
+    mid <- smt_split(keys, lo, hi, d);
+    smt_sub(keys, lh, lo, mid, d + 1, def, t[0:32]);
+    smt_sub(keys, lh, mid, hi, d + 1, def, t[32:64]);
+    merkle_node_hash(t[0:32], t[32:64], out);
+    $ret;
+}
+
+$fn:"smt_root"(&[uint8] keys, &[uint8] lh, &[int64] st, &[uint8] out) {
+    $var: Arr[uint8:8224] def;
+    smt_defaults(def[0:8224]);
+    smt_sub(keys, lh, 0, st[0], 0, def[0:8224], out);
+    $ret;
+}
+
+$fn:"smt_leaf_hash"(&[uint8] key, &[uint8] value, &[uint8] out) {
+    $var: Sha256 s;
+    $var: Arr[uint8:1] p;
+    p[0] <- 0;
+    hash_sha256_init(&s); hash_sha256_update(&s, p[0:1]); hash_sha256_update(&s, key[0:32]); hash_sha256_update(&s, value); hash_sha256_finish(&s, out);
+    $ret;
+}
+
+$fn:"smt_update"(&[uint8] keys, &[uint8] lh, &[int64] st, &[uint8] key, &[uint8] value, &[uint8] root) -> int64 {
+    $var: int64 n <- st[0];
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $var: int64 k <- 0;
+    $if (key.len != 32 || root.len < 32) { $ret ERR_TREE_INVALID_PARAM; }
+    i <- smt_lower(keys, n, key);
+    $if (!(i < n && smt_cmp(keys, i, key) == 0)) {
+        $if ((n + 1) * 32 > (keys.len as int64) || (n + 1) * 32 > (lh.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+        j <- n;
+        $while (j > i) {
+            k <- 0;
+            $while (k < 32) { keys[(j * 32 + k) as uint64] <- keys[((j - 1) * 32 + k) as uint64]; lh[(j * 32 + k) as uint64] <- lh[((j - 1) * 32 + k) as uint64]; k += 1; }
+            j -= 1;
+        }
+        k <- 0;
+        $while (k < 32) { keys[(i * 32 + k) as uint64] <- key[k as uint64]; k += 1; }
+        st[0] <- n + 1;
+    }
+    smt_leaf_hash(key, value, lh[(i * 32) as uint64:(i * 32 + 32) as uint64]);
+    smt_root(keys, lh, st, root);
+    $ret TREE_OK;
+}
+
+$fn:"smt_erase"(&[uint8] keys, &[uint8] lh, &[int64] st, &[uint8] key, &[uint8] root) -> int64 {
+    $var: int64 n <- st[0];
+    $var: int64 i <- smt_lower(keys, n, key);
+    $var: int64 k <- 0;
+    $if (key.len != 32 || root.len < 32) { $ret ERR_TREE_INVALID_PARAM; }
+    $if (i >= n || smt_cmp(keys, i, key) != 0) { $ret ERR_TREE_KEY_NOT_FOUND; }
+    $while (i + 1 < n) {
+        k <- 0;
+        $while (k < 32) { keys[(i * 32 + k) as uint64] <- keys[((i + 1) * 32 + k) as uint64]; lh[(i * 32 + k) as uint64] <- lh[((i + 1) * 32 + k) as uint64]; k += 1; }
+        i += 1;
+    }
+    st[0] <- n - 1;
+    smt_root(keys, lh, st, root);
+    $ret TREE_OK;
+}
+
+$fn:"smt_prove"(&[uint8] keys, &[uint8] lh, &[int64] st, &[uint8] key, &[uint8] sibs) -> int64 {
+    $var: Arr[uint8:8224] def;
+    $var: int64 lo <- 0;
+    $var: int64 hi <- st[0];
+    $var: int64 mid <- 0;
+    $var: int64 d <- 0;
+    $if (key.len != 32 || sibs.len < 8192) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    smt_defaults(def[0:8224]);
+    $while (d < 256) {
+        mid <- smt_split(keys, lo, hi, d);
+        $if (smt_bit(key, d) == 1) {
+            smt_sub(keys, lh, lo, mid, d + 1, def[0:8224], sibs[(d * 32) as uint64:(d * 32 + 32) as uint64]);
+            lo <- mid;
+        } $else {
+            smt_sub(keys, lh, mid, hi, d + 1, def[0:8224], sibs[(d * 32) as uint64:(d * 32 + 32) as uint64]);
+            hi <- mid;
+        }
+        d += 1;
+    }
+    $ret TREE_OK;
+}
+
+# folds a leaf hash (in cur) up the 256 siblings; the result is left in cur
+$fn:"smt_fold"(&[uint8] key, &[uint8] sibs, &[uint8] cur) {
+    $var: Arr[uint8:32] nxt;
+    $var: int64 d <- 255;
+    $var: int64 k <- 0;
+    $while (d >= 0) {
+        $if (smt_bit(key, d) == 1) { merkle_node_hash(sibs[(d * 32) as uint64:(d * 32 + 32) as uint64], cur[0:32], nxt[0:32]); }
+        $else { merkle_node_hash(cur[0:32], sibs[(d * 32) as uint64:(d * 32 + 32) as uint64], nxt[0:32]); }
+        k <- 0;
+        $while (k < 32) { cur[k as uint64] <- nxt[k as uint64]; k += 1; }
+        d -= 1;
+    }
+    $ret;
+}
+
+$fn:"smt_same32"(&[uint8] a, &[uint8] b) -> bool {
+    $var: int64 k <- 0;
+    $while (k < 32) { $if (a[k as uint64] != b[k as uint64]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"smt_verify_inclusion"(&[uint8] key, &[uint8] value, &[uint8] sibs, &[uint8] root) -> int64 {
+    $var: Arr[uint8:32] cur;
+    $if (key.len != 32 || sibs.len < 8192 || root.len < 32) { $ret ERR_TREE_INVALID_PARAM; }
+    smt_leaf_hash(key, value, cur[0:32]);
+    smt_fold(key, sibs, cur[0:32]);
+    $if (smt_same32(cur[0:32], root)) { $ret TREE_OK; }
+    $ret ERR_TREE_SNAPSHOT_CORRUPT;
+}
+
+$fn:"smt_verify_exclusion"(&[uint8] key, &[uint8] sibs, &[uint8] root) -> int64 {
+    $var: Arr[uint8:32] cur;
+    $var: int64 k <- 0;
+    $if (key.len != 32 || sibs.len < 8192 || root.len < 32) { $ret ERR_TREE_INVALID_PARAM; }
+    $while (k < 32) { cur[k as uint64] <- 0; k += 1; }
+    smt_fold(key, sibs, cur[0:32]);
+    $if (smt_same32(cur[0:32], root)) { $ret TREE_OK; }
+    $ret ERR_TREE_SNAPSHOT_CORRUPT;
+}

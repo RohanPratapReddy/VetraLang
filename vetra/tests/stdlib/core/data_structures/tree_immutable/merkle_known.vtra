@@ -1,0 +1,20 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[uint8:64] md; $buf[int64:16] moffs; $buf[uint8:1024] mtab; $buf[uint8:32] mroot; $buf[uint8:512] mph; $buf[int64:16] mpd;
+$fn:"mk_tree"(int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n) { md[i as uint64] <- (97 + i) as uint8; moffs[i as uint64] <- i; i += 1; }
+    moffs[n as uint64] <- n;
+    $ret merkle_build_sha256(md[0:64], moffs[0:16], n, mtab[0:1024]);
+}
+$fn:"main"() -> int64 {
+    $var: int64 n <- 1;
+    tk_init();
+    $while (n <= 7) {
+        tk_i64(mk_tree(n)); tk_str(" "); tk_i64(merkle_memory_bytes(n)); tk_str(" ");
+        merkle_root(mtab[0:1024], n, mroot[0:32]); tk_hexbytes(mroot[0:32]); tk_nl();
+        n += 1;
+    }
+    $ret tk_finish();
+}

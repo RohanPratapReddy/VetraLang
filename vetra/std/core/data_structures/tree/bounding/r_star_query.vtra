@@ -1,0 +1,116 @@
+$lang: 8;
+# r_star_query.vtra : RStarTree queries and the invariant checker.
+#   rstar_query_overlapping(ri, rf, x0, y0, x1, y1, out, cnt) -> int64   number of entries whose rectangle intersects the closed query rectangle (touching counts); payloads in out (ERR_TREE_CAPACITY_EXCEEDED when out is short)
+#   rstar_nearest_k(ri, rf, x, y, k, outp, outd, cnt) -> int64            found count (<= k); payloads nearest first in outp, squared distances point to rectangle in outd (0 inside)
+#   rstar_verify(ri, rf) -> int64                                         0 or ERR_TREE_NOT_A_TREE: parent rectangles are the exact union of their children, levels step by one, fill between the minimum and M (the root may hold 2 .. M, a leaf root 0 .. M), entry and node counts match
+$import: ../errors;
+$import: ../spatial_util;
+$import: ./r_star_core;
+
+$fn:"rs_overlap_rec"(&[int64] ri, &[float64] rf, int64 n, float64 x0, float64 y0, float64 x1, float64 y1, &[int64] out, &[int64] cnt) {
+    $var: int64 j <- 0;
+    $var: int64 c <- rs_cnt(ri, n);
+    $var: int64 b <- 0;
+    $while (j < c) {
+        b <- rs_bo(ri, n, j);
+        $if (rf[b as uint64] <= x1 && rf[(b + 2) as uint64] >= x0 && rf[(b + 1) as uint64] <= y1 && rf[(b + 3) as uint64] >= y0) {
+            $if (rs_lvl(ri, n) == 0) {
+                $if ((cnt[0] as uint64) < out.len) { out[cnt[0] as uint64] <- rs_eid(ri, n, j); }
+                cnt[0] += 1;
+            } $else { rs_overlap_rec(ri, rf, rs_eid(ri, n, j), x0, y0, x1, y1, out, cnt); }
+        }
+        j += 1;
+    }
+    $ret;
+}
+
+$fn:"rstar_query_overlapping"(&[int64] ri, &[float64] rf, float64 x0, float64 y0, float64 x1, float64 y1, &[int64] out, &[int64] cnt) -> int64 {
+    $if (x0 != x0 || y0 != y0 || x1 != x1 || y1 != y1 || x0 > x1 || y0 > y1) { $ret ERR_TREE_BOUNDS_INVALID; }
+    cnt[0] <- 0;
+    rs_overlap_rec(ri, rf, ri[2], x0, y0, x1, y1, out, cnt);
+    $if (cnt[0] > (out.len as int64)) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $ret cnt[0];
+}
+
+$fn:"rs_point_dist"(&[float64] rf, int64 b, float64 x, float64 y) -> float64 {
+    $var: float64 dx <- 0.0;
+    $var: float64 dy <- 0.0;
+    $if (x < rf[b as uint64]) { dx <- rf[b as uint64] - x; }
+    $if (x > rf[(b + 2) as uint64]) { dx <- x - rf[(b + 2) as uint64]; }
+    $if (y < rf[(b + 1) as uint64]) { dy <- rf[(b + 1) as uint64] - y; }
+    $if (y > rf[(b + 3) as uint64]) { dy <- y - rf[(b + 3) as uint64]; }
+    $ret dx * dx + dy * dy;
+}
+
+$fn:"rs_pow_two"(int64 e) -> int64 { $var: int64 v <- 1; $var: int64 i <- 0; $while (i < e) { v *= 2; i += 1; } $ret v; }
+
+$fn:"rs_nearest_rec"(&[int64] ri, &[float64] rf, int64 n, float64 x, float64 y, int64 k, &[int64] outp, &[float64] outd, &[int64] cnt) {
+    $var: int64 c <- rs_cnt(ri, n);
+    $var: int64 j <- 0;
+    $var: int64 pick <- 0 - 1;
+    $var: int64 seen <- 0;
+    $var: float64 d <- 0.0;
+    $var: float64 bd <- 0.0;
+    $if (rs_lvl(ri, n) == 0) {
+        j <- 0;
+        $while (j < c) { sp_list_offer(outp, outd, cnt, k, rs_eid(ri, n, j), rs_point_dist(rf, rs_bo(ri, n, j), x, y)); j += 1; }
+        $ret;
+    }
+    $while (true) {
+        pick <- 0 - 1; j <- 0;
+        $while (j < c) {
+            $if (((seen // rs_pow_two(j)) % 2) == 0) {
+                d <- rs_point_dist(rf, rs_bo(ri, n, j), x, y);
+                $if (pick < 0 || d < bd) { pick <- j; bd <- d; }
+            }
+            j += 1;
+        }
+        $if (pick < 0 || bd > sp_list_worst(outd, cnt, k)) { $ret; }
+        seen += rs_pow_two(pick);
+        rs_nearest_rec(ri, rf, rs_eid(ri, n, pick), x, y, k, outp, outd, cnt);
+    }
+    $ret;
+}
+
+$fn:"rstar_nearest_k"(&[int64] ri, &[float64] rf, float64 x, float64 y, int64 k, &[int64] outp, &[float64] outd, &[int64] cnt) -> int64 {
+    $if (k < 1 || (outp.len as int64) < k || (outd.len as int64) < k || x != x || y != y) { $ret ERR_TREE_INVALID_PARAM; }
+    cnt[0] <- 0;
+    $if (ri[4] == 0) { $ret 0; }
+    rs_nearest_rec(ri, rf, ri[2], x, y, k, outp, outd, cnt);
+    $ret cnt[0];
+}
+
+
+# verification of the subtree of n: returns the number of leaf entries below it, or a negative value on a violation; nodes counts the nodes visited
+$fn:"rs_verify_rec"(&[int64] ri, &[float64] rf, int64 n, int64 expect_level, bool is_root, &int64 nodes) -> int64 {
+    $var: int64 c <- rs_cnt(ri, n);
+    $var: int64 j <- 0;
+    $var: int64 total <- 0;
+    $var: int64 r <- 0;
+    $var: int64 mm <- ri[0];
+    $var: int64 lo <- (mm * 4) // 10;
+    $var: int64 tb <- ri[19] + 20;
+    $if (lo < 2) { lo <- 2; }
+    *nodes <- *nodes + 1;
+    $if (rs_lvl(ri, n) != expect_level || c > mm) { $ret 0 - 1; }
+    $if (!is_root && c < lo) { $ret 0 - 1; }
+    $if (is_root && expect_level > 0 && c < 2) { $ret 0 - 1; }
+    $if (expect_level == 0) { $ret c; }
+    $while (j < c) {
+        r <- rs_verify_rec(ri, rf, rs_eid(ri, n, j), expect_level - 1, false, nodes);
+        $if (r < 0) { $ret r; }
+        rs_mbr(ri, rf, rs_eid(ri, n, j), tb);
+        $if (rf[tb as uint64] != rf[rs_bo(ri, n, j) as uint64] || rf[(tb + 1) as uint64] != rf[(rs_bo(ri, n, j) + 1) as uint64] || rf[(tb + 2) as uint64] != rf[(rs_bo(ri, n, j) + 2) as uint64] || rf[(tb + 3) as uint64] != rf[(rs_bo(ri, n, j) + 3) as uint64]) { $ret 0 - 1; }
+        total += r;
+        j += 1;
+    }
+    $ret total;
+}
+
+$fn:"rstar_verify"(&[int64] ri, &[float64] rf) -> int64 {
+    $var: int64 nodes <- 0;
+    $var: int64 total <- 0;
+    total <- rs_verify_rec(ri, rf, ri[2], ri[5] - 1, true, &nodes);
+    $if (total < 0 || total != ri[4] || nodes != ri[3]) { $ret ERR_TREE_NOT_A_TREE; }
+    $ret TREE_OK;
+}

@@ -1,0 +1,85 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[int64:300] ro_nd; $buf[float64:50] ro_bl; $buf[int64:2] ro_st; $buf[int64:50] ro_out; $buf[int64:50] ro_lvl; $buf[int64:1] ro_c; $buf[int64:50] ro_tin; $buf[int64:50] ro_tout; $buf[int64:50] ro_flat; $buf[float64:1] ro_f;
+$buf[int64:400] av_nd; $buf[int64:4] av_st; $buf[int64:64] av_stack; $buf[int64:64] av_out; $buf[int64:64] av_out2; $buf[int64:4] av_fd; $buf[int64:2] av_c;
+$fn:"pv"(&[int64] v, int64 k) { $var: int64 i <- 0; $while (i < k) { tk_str(" "); tk_i64(v[i as uint64]); i += 1; } tk_nl(); $ret; }
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0; $var: int64 s <- 0;
+    tk_init(); rose_init(ro_st[0:2]);
+    $while (i < 40) { rose_leaf(ro_nd[0:300], ro_bl[0:50], ro_st[0:2], i * 3, i % 2, (i as float64) * 0.5); i += 1; }
+    tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 3, 7));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 0, 26));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 4, 18));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 17, 21));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 1, 19));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 25, 30));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 7, 9));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 1, 4));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 0, 3));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 17, 28));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 9, 33));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 3, 6));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 12, 22));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 26, 27));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 16, 25));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 11, 14));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 27, 29));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 8, 10));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 33, 36));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 1, 2));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 2, 15));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 30, 31));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 3, 24));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 18, 23));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 1, 12));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 10, 11));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 10, 17));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 7, 20));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 0, 1));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 6, 8));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 12, 16));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 11, 13));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 14, 34));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 2, 5));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 12, 39));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 35, 38));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 23, 35));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 3, 37));     tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 12, 32));     tk_nl();
+    tk_i64(rose_node_count(ro_nd[0:300], 0)); tk_str(" "); tk_i64(rose_depth(ro_nd[0:300], 0)); tk_nl();
+    tk_i64(rose_node_count(ro_nd[0:300], 0)); tk_str(" "); tk_i64(rose_depth(ro_nd[0:300], 0)); tk_nl();
+    tk_i64(preorder_traversal(ro_nd[0:300], 0, ro_out[0:50], ro_c[0:1])); pv(ro_out[0:50], ro_c[0]);
+    tk_i64(postorder_traversal(ro_nd[0:300], 0, ro_out[0:50], ro_c[0:1])); pv(ro_out[0:50], ro_c[0]);
+    tk_i64(levelorder_bfs(ro_nd[0:300], 0, ro_out[0:50], ro_lvl[0:50], ro_c[0:1])); tk_str(" "); tk_i64(ro_c[0]); pv(ro_out[0:50], ro_lvl[ro_c[0] as uint64]); pv(ro_lvl[0:50], ro_c[0] + 1);
+    tk_i64(euler_tour_flatten(ro_nd[0:300], 0, ro_tin[0:50], ro_tout[0:50], ro_flat[0:50], ro_c[0:1])); tk_str(" "); tk_i64(ro_c[0]); pv(ro_flat[0:50], ro_c[0]);
+    i <- 0; $while (i < 40) { $if (ro_tin[i as uint64] >= 0) { } i += 1; }
+    tk_i64(rose_node_count(ro_nd[0:300], 20)); tk_str(" "); tk_i64(rose_depth(ro_nd[0:300], 20)); tk_nl();
+    tk_i64(preorder_traversal(ro_nd[0:300], 20, ro_out[0:50], ro_c[0:1])); pv(ro_out[0:50], ro_c[0]);
+    tk_i64(postorder_traversal(ro_nd[0:300], 20, ro_out[0:50], ro_c[0:1])); pv(ro_out[0:50], ro_c[0]);
+    tk_i64(levelorder_bfs(ro_nd[0:300], 20, ro_out[0:50], ro_lvl[0:50], ro_c[0:1])); tk_str(" "); tk_i64(ro_c[0]); pv(ro_out[0:50], ro_lvl[ro_c[0] as uint64]); pv(ro_lvl[0:50], ro_c[0] + 1);
+    tk_i64(euler_tour_flatten(ro_nd[0:300], 20, ro_tin[0:50], ro_tout[0:50], ro_flat[0:50], ro_c[0:1])); tk_str(" "); tk_i64(ro_c[0]); pv(ro_flat[0:50], ro_c[0]);
+    i <- 0; $while (i < 40) { $if (ro_tin[i as uint64] >= 0) { } i += 1; }
+    tk_i64(rose_node_count(ro_nd[0:300], 30)); tk_str(" "); tk_i64(rose_depth(ro_nd[0:300], 30)); tk_nl();
+    tk_i64(preorder_traversal(ro_nd[0:300], 30, ro_out[0:50], ro_c[0:1])); pv(ro_out[0:50], ro_c[0]);
+    tk_i64(postorder_traversal(ro_nd[0:300], 30, ro_out[0:50], ro_c[0:1])); pv(ro_out[0:50], ro_c[0]);
+    tk_i64(levelorder_bfs(ro_nd[0:300], 30, ro_out[0:50], ro_lvl[0:50], ro_c[0:1])); tk_str(" "); tk_i64(ro_c[0]); pv(ro_out[0:50], ro_lvl[ro_c[0] as uint64]); pv(ro_lvl[0:50], ro_c[0] + 1);
+    tk_i64(euler_tour_flatten(ro_nd[0:300], 30, ro_tin[0:50], ro_tout[0:50], ro_flat[0:50], ro_c[0:1])); tk_str(" "); tk_i64(ro_c[0]); pv(ro_flat[0:50], ro_c[0]);
+    i <- 0; $while (i < 40) { $if (ro_tin[i as uint64] >= 0) { } i += 1; }
+    tk_i64(rose_node_count(ro_nd[0:300], 2)); tk_str(" "); tk_i64(rose_depth(ro_nd[0:300], 2)); tk_nl();
+    tk_i64(preorder_traversal(ro_nd[0:300], 2, ro_out[0:50], ro_c[0:1])); pv(ro_out[0:50], ro_c[0]);
+    tk_i64(postorder_traversal(ro_nd[0:300], 2, ro_out[0:50], ro_c[0:1])); pv(ro_out[0:50], ro_c[0]);
+    tk_i64(levelorder_bfs(ro_nd[0:300], 2, ro_out[0:50], ro_lvl[0:50], ro_c[0:1])); tk_str(" "); tk_i64(ro_c[0]); pv(ro_out[0:50], ro_lvl[ro_c[0] as uint64]); pv(ro_lvl[0:50], ro_c[0] + 1);
+    tk_i64(euler_tour_flatten(ro_nd[0:300], 2, ro_tin[0:50], ro_tout[0:50], ro_flat[0:50], ro_c[0:1])); tk_str(" "); tk_i64(ro_c[0]); pv(ro_flat[0:50], ro_c[0]);
+    i <- 0; $while (i < 40) { $if (ro_tin[i as uint64] >= 0) { } i += 1; }
+    euler_tour_flatten(ro_nd[0:300], 0, ro_tin[0:50], ro_tout[0:50], ro_flat[0:50], ro_c[0:1]); pv(ro_tin[0:50], 40); pv(ro_tout[0:50], 40);
+    tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 3, 0)); tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 3, 5)); tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 99, 5)); tk_i64(rose_add_child(ro_nd[0:300], ro_st[0:2], 0 - 1, 5)); tk_nl();
+    tk_i64(rose_branch_length(ro_nd[0:300], ro_bl[0:50], 4, ro_f[0:1])); tk_i64(rose_branch_length(ro_nd[0:300], ro_bl[0:50], 5, ro_f[0:1])); tk_i64((ro_f[0] * 2.0) as int64); tk_nl();
+    avl_init(av_nd[0:400], av_st[0:4]);
+    avl_insert(av_nd[0:400], av_st[0:4], 9, 0);
+    avl_insert(av_nd[0:400], av_st[0:4], 56, 1);
+    avl_insert(av_nd[0:400], av_st[0:4], 34, 2);
+    avl_insert(av_nd[0:400], av_st[0:4], 58, 3);
+    avl_insert(av_nd[0:400], av_st[0:4], 0, 4);
+    avl_insert(av_nd[0:400], av_st[0:4], 46, 5);
+    avl_insert(av_nd[0:400], av_st[0:4], 57, 6);
+    avl_insert(av_nd[0:400], av_st[0:4], 21, 7);
+    avl_insert(av_nd[0:400], av_st[0:4], 6, 8);
+    avl_insert(av_nd[0:400], av_st[0:4], 54, 9);
+    avl_insert(av_nd[0:400], av_st[0:4], 45, 10);
+    avl_insert(av_nd[0:400], av_st[0:4], 45, 11);
+    avl_insert(av_nd[0:400], av_st[0:4], 13, 12);
+    avl_insert(av_nd[0:400], av_st[0:4], 15, 13);
+    avl_insert(av_nd[0:400], av_st[0:4], 22, 14);
+    avl_insert(av_nd[0:400], av_st[0:4], 10, 15);
+    avl_insert(av_nd[0:400], av_st[0:4], 8, 16);
+    avl_insert(av_nd[0:400], av_st[0:4], 58, 17);
+    avl_insert(av_nd[0:400], av_st[0:4], 16, 18);
+    avl_insert(av_nd[0:400], av_st[0:4], 29, 19);
+    avl_insert(av_nd[0:400], av_st[0:4], 33, 20);
+    avl_insert(av_nd[0:400], av_st[0:4], 23, 21);
+    avl_insert(av_nd[0:400], av_st[0:4], 21, 22);
+    avl_insert(av_nd[0:400], av_st[0:4], 49, 23);
+    avl_insert(av_nd[0:400], av_st[0:4], 20, 24);
+    avl_insert(av_nd[0:400], av_st[0:4], 19, 25);
+    avl_insert(av_nd[0:400], av_st[0:4], 41, 26);
+    avl_insert(av_nd[0:400], av_st[0:4], 17, 27);
+    avl_insert(av_nd[0:400], av_st[0:4], 29, 28);
+    avl_insert(av_nd[0:400], av_st[0:4], 30, 29);
+    avl_insert(av_nd[0:400], av_st[0:4], 10, 30);
+    avl_insert(av_nd[0:400], av_st[0:4], 32, 31);
+    avl_insert(av_nd[0:400], av_st[0:4], 50, 32);
+    avl_insert(av_nd[0:400], av_st[0:4], 59, 33);
+    avl_insert(av_nd[0:400], av_st[0:4], 42, 34);
+    avl_insert(av_nd[0:400], av_st[0:4], 11, 35);
+    avl_insert(av_nd[0:400], av_st[0:4], 32, 36);
+    avl_insert(av_nd[0:400], av_st[0:4], 27, 37);
+    avl_insert(av_nd[0:400], av_st[0:4], 16, 38);
+    avl_insert(av_nd[0:400], av_st[0:4], 12, 39);
+    tk_i64(inorder_traversal(av_nd[0:400], 5, 2, 3, av_st[0], av_stack[0:64], av_out[0:64], av_c[0:2])); tk_str(" "); tk_i64(av_c[0]); s <- av_c[0]; i <- 0; $while (i < s) { tk_str(" "); tk_i64(av_nd[(av_out[i as uint64] * 5) as uint64]); i += 1; } tk_nl();
+    tk_i64(morris_inorder_o1_space(av_nd[0:400], 5, 2, 3, av_st[0], av_out2[0:64], av_c[0:2])); tk_str(" "); tk_i64(av_c[0]); i <- 0; s <- 0; $while (i < av_c[0]) { $if (av_out[i as uint64] != av_out2[i as uint64]) { s += 1; } i += 1; } tk_str(" "); tk_i64(s); tk_str(" "); tk_i64(verify_avl_invariant(av_nd[0:400], av_st[0:4])); tk_nl();
+    tk_i64(inorder_traversal(av_nd[0:400], 5, 2, 3, av_st[0], av_stack[0:1], av_out[0:64], av_c[0:2])); tk_str(" "); tk_i64(morris_inorder_o1_space(av_nd[0:400], 5, 2, 3, av_st[0], av_out2[0:3], av_c[0:2])); tk_str(" "); tk_i64(verify_avl_invariant(av_nd[0:400], av_st[0:4])); tk_nl();
+    $ret tk_finish();
+}

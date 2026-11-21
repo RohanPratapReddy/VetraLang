@@ -1,0 +1,73 @@
+$lang: 8;
+# dary.vtra : generic d-ary min heap over any ordered element type T (anything with <), in a caller slice h. State st (2 entries): element count, arity d.
+#   dary_new_min(st, d) -> int64                       st[0] = 0, st[1] = d; ERR_TREE_INVALID_PARAM when d < 2
+#   dary_push[T](h, st, x) -> int64                    0, ERR_TREE_CAPACITY_EXCEEDED or ERR_TREE_INVALID_PARAM (state not initialised)
+#   dary_pop[T](h, st) -> Result[T, int64]             Ok(smallest) or Err(ERR_TREE_EMPTY)
+#   dary_peek[T](h, st) -> Option[T]                   Some(smallest) or None
+#   dary_verify[T](h, st) -> int64                     0 or ERR_TREE_NOT_SORTED (every child at least its parent)
+#   Instances are named explicitly, e.g. dary_push[int64](h, st, 5) or dary_pop[float64](h, st).
+$import: ../errors;
+$import: ../generic;
+
+$fn:"dary_new_min"(&[int64] st, int64 d) -> int64 {
+    $if (d < 2) { $ret ERR_TREE_INVALID_PARAM; }
+    st[0] <- 0; st[1] <- d;
+    $ret TREE_OK;
+}
+
+$fn:"dary_push"[T](&[T] h, &[int64] st, T x) -> int64 {
+    $var: int64 i <- st[0];
+    $var: int64 p <- 0;
+    $var: bool go <- true;
+    $if (st[1] < 2) { $ret ERR_TREE_INVALID_PARAM; }
+    $if ((i as uint64) >= h.len) { $ret ERR_TREE_CAPACITY_EXCEEDED; }
+    $while (i > 0 && go) {
+        p <- (i - 1) // st[1];
+        $if (x < h[p as uint64]) { h[i as uint64] <- h[p as uint64]; i <- p; } $else { go <- false; }
+    }
+    h[i as uint64] <- x;
+    st[0] += 1;
+    $ret TREE_OK;
+}
+
+$fn:"dary_pop"[T](&[T] h, &[int64] st) -> Result[T, int64] {
+    $var: int64 n <- st[0] - 1;
+    $var: int64 i <- 0;
+    $var: int64 best <- 0;
+    $var: int64 k <- 1;
+    $var: int64 c <- 0;
+    $var: bool go <- true;
+    $if (st[0] <= 0) { $ret Result[T, int64]::Err(ERR_TREE_EMPTY); }
+    $var: T top <- h[0];
+    $var: T x <- h[0];
+    st[0] <- n;
+    $if (n == 0) { $ret Result[T, int64]::Ok(top); }
+    x <- h[n as uint64];
+    $while (go) {
+        best <- 0 - 1; k <- 1;
+        $while (k <= st[1]) {
+            c <- i * st[1] + k;
+            $if (c < n) {
+                $if (best < 0) { best <- c; } $else { $if (h[c as uint64] < h[best as uint64]) { best <- c; } }
+            }
+            k += 1;
+        }
+        $if (best >= 0 && h[best as uint64] < x) { h[i as uint64] <- h[best as uint64]; i <- best; } $else { go <- false; }
+    }
+    h[i as uint64] <- x;
+    $ret Result[T, int64]::Ok(top);
+}
+
+$fn:"dary_peek"[T](&[T] h, &[int64] st) -> Option[T] {
+    $if (st[0] <= 0) { $ret Option[T]::None; }
+    $ret Option[T]::Some(h[0]);
+}
+
+$fn:"dary_verify"[T](&[T] h, &[int64] st) -> int64 {
+    $var: int64 i <- 1;
+    $while (i < st[0]) {
+        $if (h[i as uint64] < h[((i - 1) // st[1]) as uint64]) { $ret ERR_TREE_NOT_SORTED; }
+        i += 1;
+    }
+    $ret TREE_OK;
+}

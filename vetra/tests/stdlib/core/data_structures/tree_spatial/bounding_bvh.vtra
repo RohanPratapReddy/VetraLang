@@ -1,0 +1,58 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[float64:400] bx; $buf[int64:100] idx; $buf[float64:100] key; $buf[float64:100] sa; $buf[int64:800] ni; $buf[float64:800] nf; $buf[int64:4] hdr; $buf[int64:2] oi; $buf[float64:2] ot;
+$fn:"nextr"(int64 s) -> int64 { $ret (s * 75 + 74) % 65537; }
+$fn:"check_tree"(int64 n) -> int64 {
+    $var: int64 node <- 0; $var: int64 bad <- 0; $var: int64 i <- 0; $var: int64 lo <- 0; $var: int64 hi <- 0; $var: int64 l <- 0; $var: int64 r <- 0; $var: int64 id <- 0;
+    $while (node < hdr[1]) {
+        lo <- ni[(node * 4) as uint64]; hi <- ni[(node * 4 + 1) as uint64]; l <- ni[(node * 4 + 2) as uint64]; r <- ni[(node * 4 + 3) as uint64];
+        i <- lo;
+        $while (i < hi) {
+            id <- idx[i as uint64];
+            $if (bx[(id * 4) as uint64] < nf[(node * 4) as uint64] || bx[(id * 4 + 1) as uint64] < nf[(node * 4 + 1) as uint64] || bx[(id * 4 + 2) as uint64] > nf[(node * 4 + 2) as uint64] || bx[(id * 4 + 3) as uint64] > nf[(node * 4 + 3) as uint64]) { bad += 1; }
+            i += 1;
+        }
+        $if (l >= 0) {
+            $if (ni[(l * 4) as uint64] != lo || ni[(r * 4 + 1) as uint64] != hi || ni[(l * 4 + 1) as uint64] != ni[(r * 4) as uint64] || ni[(l * 4 + 1) as uint64] <= lo || ni[(l * 4 + 1) as uint64] >= hi) { bad += 1; }
+        } $else { $if (hi - lo > 4 && nf[(node * 4 + 2) as uint64] > nf[(node * 4) as uint64]) { bad += 1; } }
+        node += 1;
+    }
+    $if (hdr[1] > 2 * n - 1) { bad += 1; }
+    $ret bad;
+}
+$fn:"run_set"(int64 n, int64 seed, int64 spread) {
+    $var: int64 s <- seed; $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 w <- 0; $var: int64 h <- 0; $var: int64 r <- 0; $var: int64 qi <- 0;
+    $var: int64 ox <- 0; $var: int64 oy <- 0; $var: int64 dx <- 0; $var: int64 dy <- 0;
+    $while (i < n) {
+        s <- nextr(s); x <- s % spread; s <- nextr(s); y <- s % spread; s <- nextr(s); w <- s % 4; s <- nextr(s); h <- s % 3;
+        bx[(i * 4) as uint64] <- (x as float64); bx[(i * 4 + 1) as uint64] <- (y as float64); bx[(i * 4 + 2) as uint64] <- ((x + w) as float64); bx[(i * 4 + 3) as uint64] <- ((y + h) as float64);
+        i += 1;
+    }
+    tk_i64(bvh_build_sah(bx[0:400], n, idx[0:100], key[0:100], sa[0:100], ni[0:800], nf[0:800], hdr[0:4])); tk_str(" "); tk_i64(check_tree(n)); tk_nl();
+    $while (qi < 40) {
+        s <- nextr(s); ox <- s % (spread + 6) - 3; s <- nextr(s); oy <- s % (spread + 6) - 3; s <- nextr(s); dx <- s % 5 - 2; s <- nextr(s); dy <- s % 5 - 2;
+        r <- bvh_ray_intersect_first(bx[0:400], idx[0:100], ni[0:800], nf[0:800], hdr[0:4], (ox as float64), (oy as float64), (dx as float64), (dy as float64), oi[0:2], ot[0:2]);
+        tk_i64(r);
+        $if (r == 1) { tk_str(" "); tk_i64(oi[0]); tk_str(" "); tk_i64((ot[0] * 1000.0 + 0.5) as int64); }
+        tk_nl();
+        qi += 1;
+    }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    run_set(60, 3, 24);
+    run_set(40, 7, 6);
+    run_set(1, 11, 5);
+    run_set(90, 13, 60);
+    tk_i64(bvh_build_sah(bx[0:400], 0, idx[0:100], key[0:100], sa[0:100], ni[0:800], nf[0:800], hdr[0:4]));
+    tk_i64(bvh_build_sah(bx[0:400], 101, idx[0:100], key[0:100], sa[0:100], ni[0:800], nf[0:800], hdr[0:4]));
+    tk_i64(bvh_build_sah(bx[0:400], 60, idx[0:100], key[0:100], sa[0:100], ni[0:100], nf[0:800], hdr[0:4]));
+    bx[2] <- 0.0 - 1.0;
+    tk_i64(bvh_build_sah(bx[0:400], 3, idx[0:100], key[0:100], sa[0:100], ni[0:800], nf[0:800], hdr[0:4]));
+    bx[2] <- 5.0;
+    bvh_build_sah(bx[0:400], 3, idx[0:100], key[0:100], sa[0:100], ni[0:800], nf[0:800], hdr[0:4]);
+    tk_i64(bvh_ray_intersect_first(bx[0:400], idx[0:100], ni[0:800], nf[0:800], hdr[0:4], 0.0, 0.0, 0.0, 0.0, oi[0:2], ot[0:2])); tk_nl();
+    $ret tk_finish();
+}

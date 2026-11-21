@@ -1,0 +1,62 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$buf[float64:64] planes; $buf[int64:48] nodes; $buf[int64:4] hdr;
+$fn:"nextr"(int64 s) -> int64 { $ret (s * 75 + 74) % 65537; }
+$fn:"setp"(int64 i, int64 a, int64 b, int64 c, int64 d) {
+    planes[(i * 4) as uint64] <- (a as float64); planes[(i * 4 + 1) as uint64] <- (b as float64); planes[(i * 4 + 2) as uint64] <- (c as float64); planes[(i * 4 + 3) as uint64] <- (d as float64);
+    $ret;
+}
+$fn:"scan"(int64 lo, int64 hi, int64 eps2) {
+    $var: int64 x <- lo; $var: int64 y <- 0; $var: int64 z <- 0; $var: int64 c <- 0; $var: int64 k <- 0; $var: int64 sum <- 0; $var: int64 n1 <- 0; $var: int64 n0 <- 0; $var: int64 nm <- 0;
+    $while (x <= hi) {
+        y <- lo;
+        $while (y <= hi) {
+            z <- lo;
+            $while (z <= hi) {
+                c <- bsp_classify_point(planes[0:64], nodes[0:48], hdr[0:4], (x as float64), (y as float64), (z as float64), ((eps2 as float64) / 2.0));
+                $if (c == 1) { n1 += 1; } $else { $if (c == 0) { n0 += 1; } $else { nm += 1; } }
+                sum += (c + 1) * (k % 97 + 1); k += 1; z += 1;
+            }
+            y += 1;
+        }
+        x += 1;
+    }
+    tk_i64(n1); tk_str(" "); tk_i64(n0); tk_str(" "); tk_i64(nm); tk_str(" "); tk_i64(sum); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 s <- 59; $var: int64 i <- 0; $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 c <- 0; $var: int64 d <- 0;
+    tk_init();
+    setp(0, 1, 0, 0, 0 - 8); setp(1, 0 - 1, 0, 0, 0); setp(2, 0, 1, 0, 0 - 8); setp(3, 0, 0 - 1, 0, 0); setp(4, 0, 0, 1, 0 - 8); setp(5, 0, 0, 0 - 1, 0); setp(6, 1, 1, 1, 0 - 18);
+    tk_i64(bsp_build_from_planes(planes[0:64], 7, nodes[0:48], hdr[0:4])); tk_nl();
+    scan(0 - 2, 10, 0); scan(0 - 2, 10, 1);
+    # random plane sets
+    $while (i < 3) {
+        s <- nextr(s); a <- s % 5 - 2; s <- nextr(s); b <- s % 5 - 2; s <- nextr(s); c <- s % 5 - 2; s <- nextr(s); d <- 0 - (s % 6 + 1);
+        $if (a == 0 && b == 0 && c == 0) { c <- 1; }
+        setp(i, a, b, c, d); i += 1;
+    }
+    tk_i64(bsp_build_from_planes(planes[0:64], 3, nodes[0:48], hdr[0:4])); tk_nl();
+    scan(0 - 4, 4, 0); scan(0 - 4, 4, 3);
+    $while (i < 9) {
+        s <- nextr(s); a <- s % 5 - 2; s <- nextr(s); b <- s % 5 - 2; s <- nextr(s); c <- s % 5 - 2; s <- nextr(s); d <- 0 - (s % 6 + 1);
+        $if (a == 0 && b == 0 && c == 0) { b <- 1; }
+        setp(i, a, b, c, d); i += 1;
+    }
+    tk_i64(bsp_build_from_planes(planes[0:64], 9, nodes[0:48], hdr[0:4])); tk_nl();
+    scan(0 - 4, 4, 0);
+    # hostile
+    setp(0, 0, 0, 0, 5);
+    tk_i64(bsp_build_from_planes(planes[0:64], 1, nodes[0:48], hdr[0:4]));
+    tk_i64(bsp_build_from_planes(planes[0:64], 0, nodes[0:48], hdr[0:4]));
+    tk_i64(bsp_build_from_planes(planes[0:8], 3, nodes[0:48], hdr[0:4]));
+    tk_i64(bsp_build_from_planes(planes[0:64], 3, nodes[0:4], hdr[0:4]));
+    setp(0, 1, 0, 0, 0);
+    bsp_build_from_planes(planes[0:64], 1, nodes[0:48], hdr[0:4]);
+    tk_i64(bsp_classify_point(planes[0:64], nodes[0:48], hdr[0:4], 0.0, 0.0, 0.0, 0.0 - 1.0));
+    tk_i64(bsp_classify_point(planes[0:64], nodes[0:48], hdr[0:4], 0.0, 0.0, 0.0, 0.0));
+    tk_i64(bsp_classify_point(planes[0:64], nodes[0:48], hdr[0:4], 2.0, 0.0, 0.0, 0.0));
+    tk_i64(bsp_classify_point(planes[0:64], nodes[0:48], hdr[0:4], 0.0 - 2.0, 0.0, 0.0, 0.0)); tk_nl();
+    $ret tk_finish();
+}
