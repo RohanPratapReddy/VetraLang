@@ -1021,9 +1021,9 @@ Per [`dunder-variables-and-special-identifiers.md`](../../../conventions/dunder-
 
 | Dunder (`__xxx__`) | Inner Len | SIMD Slot Format | Unique Phase-0 Engine Target |
 | :--- | :-: | :-: | :--- |
-| **`__autograd_mod__`** | `9` | `128-bit` (`<= 12` ch) | Active credit-assignment paradigm (`vjp_ppl`, `ckpt_vjp`, `reversible`, `dni_unlock`, `dfa`, `ff_dual`, `pc`, `ep`) |
-| **`__autograd_clp__`** | `9` | `128-bit` (`<= 12` ch) | Phase-0 global gradient clipping policy (`l2_norm`, `agc`, `value`, `agc_rate`) & initial AMP `GradScaler` factor |
-| **`__autograd_ckp__`** | `9` | `128-bit` (`<= 12` ch) | Phase-0 selective checkpoint policy (`sqrt_l`, `selective`, `reversible`) & async tier offload threshold |
+| **`__ag_mode__`** | `9` | `128-bit` (`<= 12` ch) | Active credit-assignment paradigm (`vjp_ppl`, `ckpt_vjp`, `reversible`, `dni_unlock`, `dfa`, `ff_dual`, `pc`, `ep`) |
+| **`__ag_clip__`** | `9` | `128-bit` (`<= 12` ch) | Phase-0 global gradient clipping policy (`l2_norm`, `agc`, `value`, `agc_rate`) & initial AMP `GradScaler` factor |
+| **`__ag_ckpt__`** | `9` | `128-bit` (`<= 12` ch) | Phase-0 selective checkpoint policy (`sqrt_l`, `selective`, `reversible`) & async tier offload threshold |
 | **`__autograd_dni__`** | `8` | `128-bit` (`<= 12` ch) | Phase-0 Synthetic Gradient (`DNI`) critic warmup steps, target EMA decay, and `UpdateUnlocked` / `BackwardUnlocked` mode |
 | **`__autograd_ff__`** | `7` | `128-bit` (`<= 12` ch) | Phase-0 Forward-Forward goodness threshold $\theta$, dual-pass pairing policy, and unit L2 strip-norm toggle |
 | **`__autograd_jit__`** | `8` | `128-bit` (`<= 12` ch) | Phase-0 Tier-2/3 JIT immediate OSR bypass & ahead-of-step pre-compilation for fused VJP + `@param.chg` kernels |
@@ -1036,9 +1036,9 @@ Per [`dunder-variables-and-special-identifiers.md`](../../../conventions/dunder-
 # ==============================================================================
 # TOP-LEVEL PHASE-0 ENGINE BOOTSTRAP (Executed BEFORE step 0, JIT & $main)
 # ==============================================================================
-__autograd_mod__             <- { $paradigm: "ckpt_vjp"; $locking: "LockedSequential"; };
-__autograd_clp__             <- { $policy: "agc"; $agc_rate: 0.01; $init_scale: 65536.0; };
-__autograd_ckp__             <- { $strategy: "selective"; $sqrt_segments: true; $offload_tier: $tier2_dram; };
+__ag_mode__             <- { $paradigm: "ckpt_vjp"; $locking: "LockedSequential"; };
+__ag_clip__             <- { $policy: "agc"; $agc_rate: 0.01; $init_scale: 65536.0; };
+__ag_ckpt__             <- { $strategy: "selective"; $sqrt_segments: true; $offload_tier: $tier2_dram; };
 __autograd_jit__              <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; $fuse_param_chg: true; };
 __autograd_preg_slot_map__    <- [ ($slot: "grad", $tier: $tier1_vram), ($slot: "adam_m_v", $tier: $tier2_dram), ($slot: "ckpt_boundary", $tier: $tier3_cxl) ];
 __autograd_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw_param_chg", "agc_norm_reduce" ];

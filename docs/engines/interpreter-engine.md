@@ -803,7 +803,7 @@ $pl: ($name <- "vbc_dispatch_pipeline"; $threading <- SISE; $pipelining <- seria
 
 # 15. WEIGHTS-UPDATE STARTUP JIT PRE-COMPILATION (`__autograd_jit__` & `__autograd_jit_kernel_table__`)
 
-When [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) activates Phase-0 controls (`__autograd_jit__`, `__autograd_jit_kernel_table__`, `__autograd_mod__`, `__autograd_clp__`), the Interpreter/JIT engine **bypasses Tier-0/Tier-1 warmup heat thresholds** (`__vm_tierup__`) and directly pre-compiles fused VJP backward + `@param.chg` weight-update micro-kernels (`fused_rms_vjp`, `fused_swiglu_vjp`, `fused_adamw_param_chg`, `agc_norm_reduce`) into executable code caches *before* step `0` executes, mapping `$preg` optimizer slots pre-bound by `__autograd_preg_slot_map__`.
+When [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) activates Phase-0 controls (`__autograd_jit__`, `__autograd_jit_kernel_table__`, `__ag_mode__`, `__ag_clip__`), the Interpreter/JIT engine **bypasses Tier-0/Tier-1 warmup heat thresholds** (`__vm_tierup__`) and directly pre-compiles fused VJP backward + `@param.chg` weight-update micro-kernels (`fused_rms_vjp`, `fused_swiglu_vjp`, `fused_adamw_param_chg`, `agc_norm_reduce`) into executable code caches *before* step `0` executes, mapping `$preg` optimizer slots pre-bound by `__autograd_preg_slot_map__`.
 
 ```vetra
 # Top-level Phase-0 Interpreter/JIT startup binding for Weights Update Engine
@@ -813,7 +813,7 @@ __autograd_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_a
 
 ## 15.1 Pre-Compilation Sequence, Cost and Failure Modes
 
-1. **Collect**: the Phase-0 table `__autograd_jit_kernel_table__` is read once at session start; each name is resolved to a VJP/update kernel descriptor (shape-polymorphic, specialised on `dtype` and `__autograd_mod__`).
+1. **Collect**: the Phase-0 table `__autograd_jit_kernel_table__` is read once at session start; each name is resolved to a VJP/update kernel descriptor (shape-polymorphic, specialised on `dtype` and `__ag_mode__`).
 2. **Compile (ASYNC)**: kernels are compiled concurrently, one `$routine` per kernel on the `$worker_pool`; the session's first `step()` awaits the join handle (`$handle[()]`), not a thread join. Tier is `3` (optimizing) because `$tier: 3` is requested; there is no Tier-1 profile, so type feedback is replaced by the static `dtype` and shape attributes of the model graph.
 3. **Publish (SYNC-GATE class)**: each code blob is written RW, sealed RX (W^X), instruction-cache-synchronised (`ISB` + `DC CVAU`/`IC IVAU` on AArch64, nothing on x86-64), then its entry is stored with release semantics into the kernel table consulted by `__vm_tierup__` dispatch.
 4. **Fallback**: a kernel that fails to compile reports `ERR_INTERP_JIT_COMPILE_FAILED` (degrade-level); the step runs the same kernel at Tier 1 (bytecode) and `TierStats.deopts` is not incremented, because no optimized code was ever entered.
@@ -821,7 +821,7 @@ __autograd_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_a
 | Property | Value |
 | :--- | :--- |
 | Warm-up time | one compile per kernel, bounded by the JIT compile budget; paid once per process (cacheable on disk by content hash) |
-| Determinism | fused and unfused kernels are bit-identical unless `__autograd_mod__` permits reassociation; otherwise the compile fails closed |
+| Determinism | fused and unfused kernels are bit-identical unless `__ag_mode__` permits reassociation; otherwise the compile fails closed |
 | Steady state | zero tier transitions in the training loop; `osr_entries == 0` is expected (`$osr_bypass: true`) |
 
 ```vetra

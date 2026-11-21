@@ -229,7 +229,7 @@ $cls: "SyntheticGradDivergenceError" {
     $mtd: "message"() -> str;
 }
 
-# Weights Update & Backpropagation Engine Integration Surface (backed by weights-update-and-backpropagation-engine.md)
+# Weights Update & Backpropagation Engine Integration Surface (backed by ../../adv-math-calc/calculus/grad/autograd-engine.md)
 $cls: "GradientFlowAuditor" {
     $field: float64 vanish_floor;
     $field: float64 explode_ceiling;
@@ -2055,7 +2055,7 @@ $cls: "Adadelta" { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1.
 $cls: "Adagrad"  { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 1e-2, float64 lr_decay <- 0.0, float64 weight_decay <- 0.0) -> Adagrad; }
 $cls: "Muon"     { $mtd: "new"(&$plist[$param[float32]] params, float64 lr <- 0.02, float64 weight_decay <- 0.01, float64 momentum <- 0.95, bool nesterov <- true, u32 ns_steps <- 5u) -> Muon; }
 
-# Adaptive Gradient Clipping, Curvature-Aware & Strict-Saddle Escape Optimizers (backed by weights-update-and-backpropagation-engine.md)
+# Adaptive Gradient Clipping, Curvature-Aware & Strict-Saddle Escape Optimizers (backed by ../../adv-math-calc/calculus/grad/autograd-engine.md)
 $cls: "AdaptiveGradClipper" {
     $field: float64 clip_factor;
     $field: float64 eps;
@@ -2696,7 +2696,7 @@ $cls: "ActivationCheckpoint" {
     $static $method: "checkpoint_selective"(Fn[$preg[float32]($preg[float32])] fn_block, $preg[float32] x, &$static $arr[str] save_ops <- ["aten.mm", "aten.scaled_dot_product_attention"]) -> $preg[float32];
 }
 
-# Selective Rematerialization & O(1) Reversible Checkpointing (backed by weights-update-and-backpropagation-engine.md)
+# Selective Rematerialization & O(1) Reversible Checkpointing (backed by ../../adv-math-calc/calculus/grad/autograd-engine.md)
 $cls: "SelectiveCheckpointPlan" {
     $field: bool binomial_sqrt_schedule;
     $field: float64 max_vram_fraction;
@@ -3863,7 +3863,7 @@ $struct: DlCompileReport { u32 graph_count; u32 graph_break_count; $list[str] br
 
 - **Guards**: a compiled artifact is valid for a tuple of guards (tensor dtype/device/rank, static dims, symbolic-shape constraints, `$param` identity, Python-level constants, global config). A failed guard triggers recompilation; after `cache_size_limit` specialisations the function runs eagerly (or `ERR_DLDIST_COMPILE_RECOMPILE_LIMIT` when `fail_on_recompile`). `dynamic <- true` (or `mark_dynamic`) makes dims symbolic (`s0`, `s1`, ...) with `0/1` specialisation unless a range excludes them.
 - **Graph breaks** come from: data-dependent control flow (`if t.sum() > 0`), `.item()`/`.tolist()` on tensors, unsupported builtins, mutation of non-tracked globals, calls into disabled functions. `fullgraph <- true` turns any break into `ERR_DLDIST_COMPILE_GRAPH_BREAK` whose message names the offending construct and source location; `explain` lists all breaks without failing.
-- **Execution class**: `torch_compile` returns the wrapped `Module` immediately; the *first call* compiles on a background `$tc` lane (<= 15% CPU budget, same cap as the WUBE shadow ring) while that call runs the eager path, then installs the compiled artifact with a single atomic pointer store. A caller that needs the compiled code before proceeding awaits `DlCompiler::warmup(&compiled, &inputs)` (ASYNC).
+- **Execution class**: `torch_compile` returns the wrapped `Module` immediately; the *first call* compiles on a background `$tc` lane (<= 15% CPU budget, same cap as the autograd engine shadow ring) while that call runs the eager path, then installs the compiled artifact with a single atomic pointer store. A caller that needs the compiled code before proceeding awaits `DlCompiler::warmup(&compiled, &inputs)` (ASYNC).
 - **`DlCompileConfig` compatibility**: the fields of the original struct (`mode`, `fullgraph`, `dynamic`, `backend`) keep their meaning; the options of this section ride in `DlCompileOptions` passed through `DlCompiler::torch_compile_with(model, &cfg, &opts)`.
 
 ## 26.2 FX: graph IR, transformation and interpretation
@@ -28130,7 +28130,7 @@ $bench: "muon_newton_schulz_orthogonalize_512x512" {
   2. **Barrier-Free Heterogeneous `CPU + GPU + MPU/NPU` Co-Execution** ([`execution-engine.md`](../../engines/execution-engine.md)): `MIME` superscalar `$pl` / `$ppl` stages overlap `$tier5_storage` NVMe `io_uring` / GPUDirect Storage DMA prefetch + decompression on CPU/DMA workers concurrently with TensorCore/AMX layer `$fw` execution on `$tier1_vram`.
   3. **Succinct Compressed `$vmem` Stores & Fused On-The-Fly Register Dequant-GEMM** ([`vmem-compressed-succinct-store-note.md`](../../engines/vmem-compressed-succinct-store-note.md), [`tensor-engine.md`](../../engines/tensor-engine.md), [`std-deep-learning-library.md`](std-deep-learning-library.md)): Streams `NF4`, `NVFP4`, `MXFP4`, `FP8` (`float8-4e3m`), `GGUF` k-quants, `EXL2`, and `SuccinctCodebookLut4Bit` shards across PCIe at $4\times\text{--}8\times$ lower bandwidth, dequantizing directly inside `$tier0_cache` registers/shared-memory tiles during fused GEMM/GEMV.
   4. **Sparse MoE Expert-Selective Streaming & Tiered Paged KV/Model-State Cache** ([`cache-engine.md`](../../engines/cache-engine.md), [`caching-and-model-state-cache-conventions.md`](../../conventions/caching-and-model-state-cache-conventions.md)): Evaluates MoE gates before DMA, streaming only the top-$k$ routed experts ($2/8$ or $8/256$ experts) per layer, while co-streaming `PagedStateCache` / `LatentStateCache` (`MLA`) / `LinearDeltaStateCache` (`Kimi`) / `SsmRecurrentCache` (`Mamba`) blocks between `$tier2_dram`/`$tier3_cxl`/`$tier4_zram` and `$tier1_vram`.
-  5. **Ultra-Low-VRAM Layer-Wise Training (`CheckpointedVJP`, QLoRA `.vtd`, and Backprop-Free `FF`/`DNI`/`DFA`)** ([`weights-update-and-backpropagation-engine.md`](../../engines/weights-update-and-backpropagation-engine.md)): Extends AirLLM from inference-only to layer-streamed fine-tuning inside `$ppl` over Vetra's 9-member parametric family (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl`).
+  5. **Ultra-Low-VRAM Layer-Wise Training (`CheckpointedVJP`, QLoRA `.vtd`, and Backprop-Free `FF`/`DNI`/`DFA`)** ([`autograd-engine.md`](../../adv-math-calc/calculus/grad/autograd-engine.md)): Extends AirLLM from inference-only to layer-streamed fine-tuning inside `$ppl` over Vetra's 9-member parametric family (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl`).
 - **NOTE (Conventions Compliance)**:
   - Forward pass & evaluation follow `R3`: `$mtd: $fw(...)` (`obj(x)`) and `$mtd: $eval() -> &$cslf`; implicit `$cslf` receiver (`R3-1`); square-bracket generics `[T]` (`R3-2`); repeat arrays `[0u8; N]` (`R3-3`); `$lambda{...}(...)?: ...` (`R3-4`); `<-` assignment; `#` / `/? ... ?/` comments; `$ret` / `$yld` / `$yield`.
   - Phase-0 engine dunders (`__xxx__`) are strictly confined to Section 80.1's top-level Phase-0 configuration block (`E0801`–`E0808`), while class-internal helpers use anti-dunders (`$_`, `_$`, `$_..._$`).
@@ -28169,7 +28169,7 @@ Classical Python `AirLLM` proved that a 70B or 405B LLM can run on a 4 GB GPU by
 | **Full-Materialized Weights Over PCIe** | Decompressing 4-bit/8-bit blocks on CPU or transferring FP16 weights doubles/quadruples PCIe traffic. | **`SuccinctVmemStore[T]`** (`$tier0_cache` 512 B LUTs) + blockwise **`NF4`/`NVFP4`/`MXFP4`/`FP8`** shards decompressed directly inside TensorCore/AMX/SIME registers via fused **`fused_dequant_matmul`**. | $4\times\text{--}8\times$ lower NVMe $\to$ DRAM $\to$ VRAM byte volume; zero extra VRAM expansion slab. |
 | **MoE Wasted Expert I/O** | Streaming all $E$ experts ($E=8..256$) per MoE layer when each token activates only top-$k$ ($k=2..8$) experts. | **Two-Phase Sparse MoE Expert-Selective Prefetch**: evaluate small router logits in `$tier0_cache`/`$tier1_vram` first, then `$tc` DMA-streams **only** active expert shards `{e_1..e_k}`. | Cuts NVMe/PCIe MoE bandwidth by **$75\%\text{--}96.8\%$**. |
 | **KV-Cache VRAM OOM on Long Context** | Holding all $L$ layers' FP16 KV caches simultaneously in 4 GB VRAM quickly exceeds the budget as context $S$ grows. | **`AirLlmTieredStateCache`** backed by `CacheEngine` (`PagedStateCache` 16-token COW blocks, `LatentStateCache` MLA, `LinearDeltaStateCache`, `SsmRecurrentCache`, `FP8`/`INT4` KV quantization) streaming inactive layer KV slabs `$tier1_vram <-> $tier2_dram/$tier3_cxl`. | Constant $O(2 \cdot \text{layer\_kv})$ VRAM residency regardless of model depth $L$. |
-| **Inference-Only Constraint** | Python AirLLM discards intermediate activations immediately and cannot coordinate optimizer states or checkpointed backward streaming. | **`$ppl` + `WUBE`** Layer-Wise Fine-Tuning supporting both **Checkpointed VJP + QLoRA `.vtd` (`Origin ± Delta`)** with `$tier2_dram` `PagedAdamW8bit` and **Single-Pass Forward-Only Unlocked Training** (`ForwardForwardFF`, `SyntheticGradientDNI`, `DirectFeedbackAlignmentDFA`). | Full 70B+ fine-tuning on a single 4 GB/8 GB `$tier1_vram` GPU without backward pass OOM. |
+| **Inference-Only Constraint** | Python AirLLM discards intermediate activations immediately and cannot coordinate optimizer states or checkpointed backward streaming. | **`$ppl` + autograd engine** Layer-Wise Fine-Tuning supporting both **Checkpointed VJP + QLoRA `.vtd` (`Origin ± Delta`)** with `$tier2_dram` `PagedAdamW8bit` and **Single-Pass Forward-Only Unlocked Training** (`ForwardForwardFF`, `SyntheticGradientDNI`, `DirectFeedbackAlignmentDFA`). | Full 70B+ fine-tuning on a single 4 GB/8 GB `$tier1_vram` GPU without backward pass OOM. |
 
 ```text
 +============================================================================================================+
@@ -28186,7 +28186,7 @@ Classical Python `AirLLM` proved that a 70B or 405B LLM can run on a 4 GB GPU by
 |          │       ├── Slot_B (DMA PREFETCH)   : Async H2D / GDS copy Layer (l + 1)      Dequant-GEMM/Flash  |
 |          │       └── Slot_C (EVICT / DFRAG)  : Release/flush Layer (l - 1) & $dfrag    ($cross_fetchMesh)  |
 |          │                                                                                                 |
-|          ▼  Training ($ppl + WUBE): Either Checkpointed Reverse Stream (l: L-1..0) OR Unlocked Single-Pass  |
+|          ▼  Training ($ppl + autograd engine): Either Checkpointed Reverse Stream (l: L-1..0) OR Unlocked Single-Pass  |
 |  [$boot_hot_ckpt_zone (.vckpt) & LoRA Adapter Delta (.vtd Origin±Delta)] ──► $preg Optimizer ($tier2_dram) |
 +============================================================================================================+
 ```
@@ -28202,7 +28202,7 @@ Every single one of the 23 engine documents in `/root/projects/Vetra/docs/engine
 | 3 | [`vmem-compressed-succinct-store-note.md`](../../engines/vmem-compressed-succinct-store-note.md) | `SuccinctVmemStore[T]`, frequency-ranked `id_to_float` / `char_to_id` 512 B LUTs in `$tier0_cache`, demand-paged `$pslice` views, zero-decompression `SIME` LUT GEMV. | `SuccinctLayerStore[T]` for quantized embedding tables, LUT-compressed weights, and zero-decompression tensor slicing across `$tier5_storage`. |
 | 4 | [`tensor-engine.md`](../../engines/tensor-engine.md) | VIR op fusion, `$matmul` (`@`), `$elemul` (`@*`), `$tprod` (`@@`), `$dotprod` (`*@`), `$diagconv` (0-memory diagonal scale views), `$einsum`, `AsyncScalarFuture`, FlashAttention online-softmax `$tier0_cache` tiling, small-$M$ decode GEMV weight-only dequant-in-register, `Philox4x32-10` RNG. | `AirLlmCompressionEngine::fused_dequant_matmul`, `AirLlmDecodeFlashAttention`, zero-alloc RoPE/RMSNorm `$diagconv` scaling, non-blocking scalar stopping via `AsyncScalarFuture`. |
 | 5 | [`cache-engine.md`](../../engines/cache-engine.md) | `AiModelStateCacheEngine`, `PagedStateKernel` (16-token COW blocks), `LatentStateKernel` (DeepSeek MLA), `LinearDeltaAndMobaKernel` (Kimi DeltaNet/MoBA), `SsmRecurrentAndCheckpointKernel`, `HybridHeterogeneousRouter`, `QuantizedStateKernel`, `OffloadedStateKernel`, BPE & RoPE guards. | `AirLlmTieredStateCache` co-streaming per-layer KV/recurrent states across `$tier1_vram <-> $tier2_dram/$tier3_cxl/$tier4_zram/$tier5_storage`. |
-| 6 | [`weights-update-and-backpropagation-engine.md`](../../engines/weights-update-and-backpropagation-engine.md) | 9 parametric containers (`$param`..`$ppl`), `CheckpointTierPolicy`, `SelectiveCheckpointPlan`, `ReversibleResidualBlock`, `SyntheticGradientDNI`, `DirectFeedbackAlignmentDFA`, `ForwardForwardFF`, `PredictiveCodingPC`, `PagedAdamW8bit`, `Muon`, `SophiaG`, `SAM`, `AGC`, `GradScaler` (`E6001`–`E6007`). | `AirLlmLayerWiseTrainer` supporting Checkpointed VJP + QLoRA `.vtd` reverse streaming and Single-Pass Backprop-Free (`FF`/`DNI`/`DFA`) layer updates. |
+| 6 | [`autograd-engine.md`](../../adv-math-calc/calculus/grad/autograd-engine.md) | 9 parametric containers (`$param`..`$ppl`), `CheckpointTierPolicy`, `SelectiveCheckpointPlan`, `ReversibleResidualBlock`, `SyntheticGradientDNI`, `DirectFeedbackAlignmentDFA`, `ForwardForwardFF`, `PredictiveCodingPC`, `PagedAdamW8bit`, `Muon`, `SophiaG`, `SAM`, `AGC`, `GradScaler` (`E6001`–`E6007`). | `AirLlmLayerWiseTrainer` supporting Checkpointed VJP + QLoRA `.vtd` reverse streaming and Single-Pass Backprop-Free (`FF`/`DNI`/`DFA`) layer updates. |
 | 7 | [`compilation-engine.md`](../../engines/compilation-engine.md) | 3-tier VIR SSA IR with explicit `!tier(k)` pointer tags and effect regions, `verify_ppl_static_coercion` (`E6002`), `verify_ppl_gradient_continuity` (`E6003`), modulo pipelining of `$pl` stages, cache-topology & non-temporal `$stream_store` passes. | Compile-time layer-boundary slicing pass, automatic insertion of `vmem.migrate %w_next, tier1` lookahead instructions at loop distance $d=1$, AOT/JIT kernel fusion per layer arch. |
 | 8 | [`interpreter-engine.md`](../../engines/interpreter-engine.md) | Tier-0/1/2/3 JIT OSR (`__vm_tierup__`), inline polymorphic caches (`__vm_icache__`), dynamic layer graph dispatch (`$inptreval`/`$inptrexec`), `$@` runtime hook patching. | Hot-patching MoE expert routing paths, speculative draft layer skipping, dynamic PEFT `.vtd` adapter hot-swap without recompiling base shard graph. |
 | 9 | [`process-and-hardware-control.md`](../../engines/process-and-hardware-control.md) | `$process` isolation, `realtime`/`high` priority pinning, `$counter`/`clock`/`trigger`, `$intr` DMA completion interrupts, bounded `$giveaway_us`, `checkpoint`/`resume_ckpt`/`migrate_hw`, `$tny-ptr` embedded handles. | DMA completion IRQ handling for async layer loads, hardware thermal/power-cap pacing across long multi-hour 405B batch runs, embedded edge `$tny-ptr` descriptor cursors. |
@@ -28287,14 +28287,14 @@ __cachee_state_quant_mode__  <- "fp8_int8_int4_nf4_group";
 __cachee_state_offload_dma__ <- "dual_stream_vram_dram";
 __cachee_rope_guard__        <- "strict_tail_crop_only";
 
-# 4. DbEngine Shard Index & WUBE Layer-Streamed Training JIT
+# 4. DbEngine Shard Index & AUTOGRAD ENGINE Layer-Streamed Training JIT
 __dbe_bpool__     <- "s3fifo_huge2m_shard_pool";
 __dbe_idx__       <- "simd_btree_art_layer_manifest";
-__wube_mode__     <- "ckpt_vjp_qlora_or_ff_unlocked";
-__wube_ckpt__     <- "layer_boundary_dram_zram_offload";
-__wube_clip__     <- "agc_0p01_fp32_acc_scaler";
-__wube_jit__      <- "osr_fused_dequant_vjp_param_chg";
-__wube_preg_slot_map__ <- "t1_grad_t2_paged_adamw8bit_moments";
+__ag_mode__     <- "ckpt_vjp_qlora_or_ff_unlocked";
+__ag_ckpt__     <- "layer_boundary_dram_zram_offload";
+__ag_clip__     <- "agc_0p01_fp32_acc_scaler";
+__autograd_jit__      <- "osr_fused_dequant_vjp_param_chg";
+__autograd_preg_slot_map__ <- "t1_grad_t2_paged_adamw8bit_moments";
 ```
 
 ## 80.2 Declarative `$vmem`, `$pu`, `$mem`, `$store`, and `$traffic_controller` Topology
@@ -28321,7 +28321,7 @@ $vmem: ($name <- "airllm_unified_vmem") {
 $pu: ($name <- "airllm_hetero_mesh") {
     $type: "hetero_mesh";
     $units: ["cpu", "gpu", "mpu", "npu"];
-    $handles: ["h_nvme_dma", "h_decompress", "h_gpu_layer_fw", "h_kv_migrate", "h_wube_opt"];
+    $handles: ["h_nvme_dma", "h_decompress", "h_gpu_layer_fw", "h_kv_migrate", "h_autograd_opt"];
     $cross_fetch: barrier_free;      # GPU reads pinned DRAM LUTs/router logits directly; CPU/DMA fills next ring slot
     $affinity: adaptive_coexec;
 }
@@ -28987,7 +28987,7 @@ $cls: "AirLlmTieredStateCache" {
 
 # 87. AIRLLM-STYLE ULTRA-LOW-VRAM TRAINING & FINE-TUNING (`AirLlmLayerWiseTrainer`)
 
-Conventional AirLLM stops at inference. Grounded in Vetra's **`WeightsUpdateAndBackpropagationEngine` (`WUBE`)** ([`weights-update-and-backpropagation-engine.md`](../../engines/weights-update-and-backpropagation-engine.md)) and the **9-Member Parametric Training Family** (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl`), `$std::dl::airllm` unlocks **full 70B+ parameter fine-tuning inside a 4 GB–8 GB `$tier1_vram` GPU** through two complementary paradigms:
+Conventional AirLLM stops at inference. Grounded in Vetra's **`AutogradEngine`** ([`autograd-engine.md`](../../adv-math-calc/calculus/grad/autograd-engine.md)) and the **9-Member Parametric Training Family** (`$param`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray`, `$ppl`), `$std::dl::airllm` unlocks **full 70B+ parameter fine-tuning inside a 4 GB–8 GB `$tier1_vram` GPU** through two complementary paradigms:
 
 ## 87.1 Paradigm A — Differentiable `$ppl` Layer-Streamed Checkpointed VJP + QLoRA (`.vtd` `Origin ± Delta`)
 
@@ -28996,11 +28996,11 @@ Conventional AirLLM stops at inference. Grounded in Vetra's **`WeightsUpdateAndB
   - Instead of retaining intermediate activations inside `$tier1_vram`, saves **only layer-boundary activations $h_l$** via `CheckpointTierPolicy::AsyncMigrateToDramTier2` / `CompressToZramTier4`.
 - **Reverse Backward Streaming Pass ($l = L-1 \to 0$)**:
   - Streams layers in reverse order $L-1 \to 0$ with $d=1$ lookahead prefetch of $(W_{l-1}^{\text{NF4}}, h_{l-1})$ (`Schedule1F1B` / checkpoint rematerialization inside `$ppl`).
-  - Rematerializes layer $l$'s internal attention/MLP graph from $(h_l, W_l, A_l, B_l)$, propagates $\nabla_{h_l}\mathcal{L}$ into $\nabla_{A_l, B_l}\mathcal{L}$ (`$preg`), and steps `PagedAdamW8bit` / `Muon` / `SophiaG` whose 8-bit/32-bit moments live in `$tier2_dram` HugePages (`__wube_preg_slot_map__`)—leaving **zero optimizer state permanently resident in `$tier1_vram`**.
+  - Rematerializes layer $l$'s internal attention/MLP graph from $(h_l, W_l, A_l, B_l)$, propagates $\nabla_{h_l}\mathcal{L}$ into $\nabla_{A_l, B_l}\mathcal{L}$ (`$preg`), and steps `PagedAdamW8bit` / `Muon` / `SophiaG` whose 8-bit/32-bit moments live in `$tier2_dram` HugePages (`__autograd_preg_slot_map__`)—leaving **zero optimizer state permanently resident in `$tier1_vram`**.
 
 ## 87.2 Paradigm B — Single-Pass Backprop-Free / Unlocked Layer Streaming (`ForwardForwardFF`, `SyntheticGradientDNI`, `DirectFeedbackAlignmentDFA`)
 
-For scenarios where streaming every layer twice per step ($0 \to L-1$, then $L-1 \to 0$) is too NVMe-bandwidth bound, Vetra's `WUBE` unlocks **single-pass layer-wise parameter updates**:
+For scenarios where streaming every layer twice per step ($0 \to L-1$, then $L-1 \to 0$) is too NVMe-bandwidth bound, Vetra's autograd engine unlocks **single-pass layer-wise parameter updates**:
 - **`ForwardForwardFF`**: Runs dual Positive vs Negative micro-batches in the same layer activation window, measures layer Goodness $\theta$, and commits local adapter/layer `@param.chg` updates **immediately before layer $l$ leaves `$tier1_vram`** (`LockingSemantics::BackpropFreeLocal`)—cutting NVMe I/O by **$2\times$**!
 - **`SyntheticGradientDNI` (`UpdateUnlocked`)**: Pairs each layer with a tiny local critic $\hat{\delta}_l = \psi_l(h_l)$ that predicts downstream error gradients on the fly so layer $l$ updates without waiting on downstream layers $l+1 \dots L-1$ (`E6007` safety bound monitored).
 
@@ -29033,7 +29033,7 @@ $struct: AirLlmTrainConfig {
     float64 learning_rate;
     float64 agc_clip_factor;             # Adaptive Gradient Clipping threshold (default 0.01)
     bool use_paged_adamw_8bit;           # Host $tier2_dram HugePages optimizer moments
-    $std::dl::wube::CheckpointTierPolicy activation_ckpt_policy;
+    $std::dl::autograd::CheckpointTierPolicy activation_ckpt_policy;
     float64 dni_divergence_ceiling;      # E6007 fallback threshold -> revert cleanly to CheckpointedVjpQloraVtd
 }
 
@@ -29437,7 +29437,7 @@ $async $fn:"finetune_70b_qlora_on_4gb_vram"(
         learning_rate: 2.0e-4,
         agc_clip_factor: 0.01,
         use_paged_adamw_8bit: true,
-        activation_ckpt_policy: $std::dl::wube::CheckpointTierPolicy::AsyncMigrateToDramTier2,
+        activation_ckpt_policy: $std::dl::autograd::CheckpointTierPolicy::AsyncMigrateToDramTier2,
         dni_divergence_ceiling: 0.25
     };
     $var: AirLlmLayerWiseTrainer trainer <- AirLlmLayerWiseTrainer::new(base_70b, tcfg)?;

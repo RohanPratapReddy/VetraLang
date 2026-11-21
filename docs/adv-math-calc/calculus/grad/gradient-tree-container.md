@@ -667,7 +667,7 @@ A patch (new rule, corrected derivative, retired alias) copies **only the 4 bran
 | `AdaptiveGradClipper`, `GradScaler` | Read `CostClass`/`JacobianKind` to place clipping after the correct fused kernel |
 | `ActivationKind` enum | Each member resolves to a leaf by registry name: `Sigmoid, Tanh, ReLU, LeakyReLU, ELU, SELU, GELU, SiLU, Mish, SwiGLU, GeGLU` |
 | Sentinel activation library registry | `lookup_name("<RegistryName>")` for the base and costly activations in the catalog; skipped (cheap-alias / `Parametric*`) names resolve through their base leaf plus `ArgShape::Affine/Parametric` |
-| `__autograd_mod__` / `__autograd_clp__` / `__autograd_ckp__` Phase-0 engine dunders (registered in [`dunder-variables-and-special-identifiers.md`](../../../conventions/dunder-variables-and-special-identifiers.md)) | `warm_subtree(chapter)` may be called from the top-level Phase-0 bootstrap to pre-compile the activation/loss/softmax chapters before step 0 |
+| `__ag_mode__` / `__ag_clip__` / `__ag_ckpt__` Phase-0 engine dunders (registered in [`dunder-variables-and-special-identifiers.md`](../../../conventions/dunder-variables-and-special-identifiers.md)) | `warm_subtree(chapter)` may be called from the top-level Phase-0 bootstrap to pre-compile the activation/loss/softmax chapters before step 0 |
 
 ---
 
