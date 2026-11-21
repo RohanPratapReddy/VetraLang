@@ -7,6 +7,7 @@ $lang: 1;
 #   cmp_match_fse_build(&MatchFse f)                      spread, cumulative table, symbol transforms and state table of f.norm, f.al, f.nsyms
 #   cmp_match_fse_write(&MatchFse f, &[uint8] out) -> uint64   the table description (bytes), 0 when out is too short
 #   cmp_match_fse_cost(&MatchFse f, &[uint32] cnt, nsyms) -> uint64   bits (fixed point, 8 fractional bits) the symbols cost without the extra bits
+#   cmp_match_fse_copy(&MatchFse d, &MatchFse s)           whole table copy
 #   cmp_match_fse_first(f, sym) -> uint64 (state value of the first occurrence)   cmp_match_fse_nb(f, sym, x) -> uint64 (bits written by a step)   cmp_match_fse_next(f, sym, x, nb) -> uint64 (state value after the step)
 #   A state value is the table position plus 2^al; the stream of a sequence section is written in reverse order of reading (sequence_write.vtra).
 $import: ../errors;
@@ -153,4 +154,13 @@ $fn:"cmp_match_fse_cost"(&MatchFse f, &[uint32] cnt, uint64 nsyms) -> uint64 {
         s += 1;
     }
     $ret acc;
+}
+# copy of a table (accuracy, counts, symbol transforms, state table)
+$fn:"cmp_match_fse_copy"(&MatchFse d, &MatchFse s) {
+    $var: uint64 k <- 0;
+    d.al <- s.al; d.nsyms <- s.nsyms;
+    $while (k < 64) { d.norm[k] <- s.norm[k]; d.dnb[k] <- s.dnb[k]; d.cum[k] <- s.cum[k]; d.cnt[k] <- s.cnt[k]; k += 1; }
+    k <- 0;
+    $while (k < 512) { d.st[k] <- s.st[k]; d.spread[k] <- s.spread[k]; k += 1; }
+    $ret;
 }

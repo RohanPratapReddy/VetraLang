@@ -1,0 +1,115 @@
+$lang: 1;
+# tensor_tile.vtra (module stores): tensor and matrix store of docs/platform/vvm/18 section 4 as a store image of kind 4: row major tiles of tile_rows whole rows, each tile one frame (cmp_store_best). Segment 0 is the meta frame (raw: magic 0x54534E52 u32, unit u8, three zero bytes, rows u32, cols u32, tile_rows u32); tile t has elem_first 1 + t * tile_rows. Limits: tile_rows * cols * unit at most seg_bytes, so a row must fit a segment.
+#   cmp_tensor_tile_build(&CmpCtx cx, &[uint8] vals, unit, signed, rows, cols, tile_rows, seg_bytes, align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64   vals row major little endian elements (rows * cols * unit bytes); work cmp_store_need_ext(seg_bytes); r.n = image bytes
+#   cmp_tensor_tile_save(...)   build, then the image is mounted and every segment decoded
+#   $struct:CmpTensorTile { CmpMount m; unit; rows; cols; tile_rows }   cmp_tensor_tile_open(&CmpCtx cx, &[uint8] image, align, &[uint8] work, &CmpTensorTile T) -> int64 (work of at least seg_bytes; segment count, raw_total, elem_first of every tile and the tile sizes are checked)
+#   cmp_tensor_tile_get(cx, T, row, col, work, &r)   r.n = element bits   cmp_tensor_tile_rows(cx, T, row0, nrows, work, &[uint8] out)   whole rows decoded (nrows * cols * unit bytes), only the tiles of the window; ERR_CMP_OUT_OF_RANGE, ERR_CMP_DST_TOO_SMALL
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../ctx;
+$import: ../codecs;
+$import: ../store_image/image;
+$import: ./common;
+
+$const: uint64 CMP_TENSOR_MAGIC <- 0x54534E52;
+$struct:CmpTensorTile { CmpMount m; uint64 unit; uint64 rows; uint64 cols; uint64 tile_rows; }
+
+$fn:"cmp_tensor_tile_build"(&CmpCtx cx, &[uint8] vals, uint64 unit, uint64 signed, uint64 rows, uint64 cols, uint64 tile_rows, uint64 seg_bytes, uint64 align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64 {
+    $var: CmpImgW w; $var: CmpRes q; $var: int64 st <- 0; $var: uint64 f <- seg_bytes + 1024; $var: uint64 tiles <- 0; $var: uint64 t <- 0; $var: uint64 rb <- 0; $var: uint64 nr <- 0;
+    $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || signed > 1 || rows == 0 || cols == 0 || tile_rows == 0 || rows > 0xFFFFFFFF || cols > 0xFFFFFFFF || tile_rows > 0xFFFFFFFF || cmp_img_pow2_ok(seg_bytes) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (cols > seg_bytes // unit || tile_rows > seg_bytes // (cols * unit)) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (rows > 0xFFFFFFFFFFFF // (cols * unit) || vals.len != rows * cols * unit) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (work.len < 4 * f) { $ret ERR_CMP_DST_TOO_SMALL; }
+    rb <- cols * unit; tiles <- (rows + tile_rows - 1) // tile_rows;
+    st <- cmp_img_begin(&w, dst, 4, seg_bytes, 1 + tiles, align, 0, 0, vals[0:0]);
+    $if (st != 0) { $ret st; }
+    cmp_put32(work, 2 * f, CMP_TENSOR_MAGIC); cmp_put32(work, 2 * f + 4, unit); cmp_put32(work, 2 * f + 8, rows); cmp_put32(work, 2 * f + 12, cols); cmp_put32(work, 2 * f + 16, tile_rows);
+    st <- cmp_store_raw_frame(cx, work[2 * f:2 * f + 20], work[3 * f:4 * f], &q);
+    $if (st != 0) { $ret st; }
+    st <- cmp_img_add(&w, work[3 * f:3 * f + q.n], 0);
+    $if (st != 0) { $ret st; }
+    $while (t < tiles) {
+        nr <- rows - t * tile_rows;
+        $if (nr > tile_rows) { nr <- tile_rows; }
+        st <- cmp_store_best(cx, vals[t * tile_rows * rb:t * tile_rows * rb + nr * rb], unit, signed, 255, work[0:2 * f], &q);
+        $if (st != 0) { $ret st; }
+        st <- cmp_img_add(&w, work[f:f + q.n], 1 + t * tile_rows);
+        $if (st != 0) { $ret st; }
+        t += 1;
+    }
+    $ret cmp_img_finish(&w, r);
+}
+$fn:"cmp_tensor_tile_save"(&CmpCtx cx, &[uint8] vals, uint64 unit, uint64 signed, uint64 rows, uint64 cols, uint64 tile_rows, uint64 seg_bytes, uint64 align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64 {
+    $var: int64 st <- cmp_tensor_tile_build(cx, vals, unit, signed, rows, cols, tile_rows, seg_bytes, align, dst, work, r);
+    $if (st != 0) { $ret st; }
+    $ret cmp_store_verify(cx, dst[0:r.n], align, work[0:seg_bytes]);
+}
+$fn:"cmp_tensor_tile_seg"(&CmpCtx cx, &CmpMount m, uint64 k, uint64 want, &[uint8] out) -> int64 {
+    $var: CmpImgSeg s; $var: CmpRes q; $var: int64 st <- 0;
+    st <- cmp_mount_seg(m, k, &s);
+    $if (st != 0) { $ret st; }
+    $if (s.raw_len != want || out.len < want) { $ret ERR_CMP_BAD_FRAME; }
+    st <- cmp_mount_seg_check(&s);
+    $if (st != 0) { $ret st; }
+    st <- cmp_decode_ctx(cx, s.frame, out[0:want], &q);
+    $if (st != 0) { $ret st; }
+    $if (q.n != want) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}
+$fn:"cmp_tensor_tile_open"(&CmpCtx cx, &[uint8] image, uint64 align, &[uint8] work, &CmpTensorTile t) -> int64 {
+    $var: int64 st <- 0; $var: uint64 k <- 0; $var: uint64 tiles <- 0; $var: uint64 rb <- 0; $var: CmpImgSeg s;
+    st <- cmp_mount_open(image, align, &t.m);
+    $if (st != 0) { $ret st; }
+    $if (t.m.kind != 4 || t.m.seg_count < 2 || work.len < t.m.seg_bytes) { $ret ERR_CMP_BAD_FRAME; }
+    st <- cmp_tensor_tile_seg(cx, &t.m, 0, 20, work);
+    $if (st != 0) { $ret st; }
+    t.unit <- cmp_get32(work, 4); t.rows <- cmp_get32(work, 8); t.cols <- cmp_get32(work, 12); t.tile_rows <- cmp_get32(work, 16);
+    $if (cmp_get32(work, 0) != CMP_TENSOR_MAGIC || (t.unit != 1 && t.unit != 2 && t.unit != 4 && t.unit != 8) || t.rows == 0 || t.cols == 0 || t.tile_rows == 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (t.cols > t.m.seg_bytes // t.unit) { $ret ERR_CMP_BAD_FRAME; }
+    rb <- t.cols * t.unit;
+    $if (t.tile_rows > t.m.seg_bytes // rb) { $ret ERR_CMP_BAD_FRAME; }
+    tiles <- (t.rows + t.tile_rows - 1) // t.tile_rows;
+    $if (t.m.seg_count != 1 + tiles || t.m.raw_total != 20 + t.rows * rb) { $ret ERR_CMP_BAD_FRAME; }
+    k <- 0;
+    $while (k < tiles) {
+        st <- cmp_mount_seg(&t.m, 1 + k, &s);
+        $if (st != 0) { $ret st; }
+        $if (s.elem_first != 1 + k * t.tile_rows) { $ret ERR_CMP_BAD_FRAME; }
+        k += 1;
+    }
+    $ret 0;
+}
+# decodes tile k into work; returns its row count in *nr (0 on error status)
+$fn:"cmp_tensor_tile_load"(&CmpCtx cx, &CmpTensorTile t, uint64 k, &[uint8] work) -> int64 {
+    $var: uint64 nr <- t.rows - k * t.tile_rows;
+    $if (nr > t.tile_rows) { nr <- t.tile_rows; }
+    $ret cmp_tensor_tile_seg(cx, &t.m, 1 + k, nr * t.cols * t.unit, work);
+}
+$fn:"cmp_tensor_tile_get"(&CmpCtx cx, &CmpTensorTile t, uint64 row, uint64 col, &[uint8] work, &CmpRes r) -> int64 {
+    $var: int64 st <- 0; $var: uint64 k <- 0;
+    $if (row >= t.rows || col >= t.cols) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (work.len < t.m.seg_bytes) { $ret ERR_CMP_DST_TOO_SMALL; }
+    k <- row // t.tile_rows;
+    st <- cmp_tensor_tile_load(cx, t, k, work);
+    $if (st != 0) { $ret st; }
+    r.n <- cmp_store_rd(work, ((row - k * t.tile_rows) * t.cols + col) * t.unit, t.unit); r.aux <- 0;
+    $ret 0;
+}
+$fn:"cmp_tensor_tile_rows"(&CmpCtx cx, &CmpTensorTile t, uint64 row0, uint64 nrows, &[uint8] work, &[uint8] out) -> int64 {
+    $var: int64 st <- 0; $var: uint64 rb <- t.cols * t.unit; $var: uint64 row <- row0; $var: uint64 k <- 0; $var: uint64 a <- 0; $var: uint64 z <- 0; $var: uint64 o <- 0; $var: uint64 i <- 0;
+    $if (row0 > t.rows || nrows > t.rows - row0) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (out.len < nrows * rb || work.len < t.m.seg_bytes) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (row < row0 + nrows) {
+        k <- row // t.tile_rows;
+        st <- cmp_tensor_tile_load(cx, t, k, work);
+        $if (st != 0) { $ret st; }
+        a <- row - k * t.tile_rows;
+        z <- t.tile_rows - a;
+        $if (z > row0 + nrows - row) { z <- row0 + nrows - row; }
+        i <- 0;
+        $while (i < z * rb) { out[o + i] <- work[a * rb + i]; i += 1; }
+        o += z * rb; row += z;
+    }
+    $ret 0;
+}

@@ -263,7 +263,9 @@ $fn:"cmp_bv_prefix"(&[uint8] b, uint64 base, uint64 nbits) -> uint64 {
     $if ((nbits & 7) != 0) { c += cmp_popcount8((b[base + full] as uint64) & ((1 <&s (nbits & 7)) - 1)); }
     $ret c;
 }
-$fn:"cmp_bitvector_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
+$fn:"cmp_bitvector_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 { $ret cmp_bitvector_encode_as(CMP_C_BITVECTOR, s, d, opt, r); }
+# the same layout under another catalog id (balanced_parens uses 36): codec is the id written into the frame header
+$fn:"cmp_bitvector_encode_as"(uint64 codec, &[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
     $var: uint64 stride <- opt & 65535; $var: uint64 nb <- opt >&s 16; $var: uint64 dir <- 0; $var: uint64 i <- 0; $var: uint64 pl <- 0; $var: uint64 c <- 0; $var: uint64 k <- 0;
     $if (nb == 0) { nb <- s.len * 8; }
     $if (s.len == 0 || ((nb + 7) >&s 3) != s.len || nb > 536870912) { $ret ERR_CMP_BAD_PARAMS; }
@@ -282,7 +284,7 @@ $fn:"cmp_bitvector_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int
         cmp_put32(d, 26 + s.len + k * 4, c);
         k += 1;
     }
-    $ret cmp_frame_seal(d, 7, 255, 1, s.len, nb, 2, pl, r);
+    $ret cmp_frame_seal(d, codec, 255, 1, s.len, nb, 2, pl, r);
 }
 $fn:"cmp_bitvector_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
     $var: uint64 a <- fr.params_off; $var: uint64 po <- fr.payload_off; $var: uint64 stride <- 0; $var: uint64 dir <- 0; $var: uint64 i <- 0; $var: uint64 c <- 0; $var: uint64 nb <- fr.elem_count;
@@ -423,5 +425,32 @@ $fn:"cmp_xor_stride_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
         $if (i >= g) { out[i] <- (f[po + i] ^ out[i - g]) as uint8; } $else { out[i] <- f[po + i]; }
         i += 1;
     }
+    $ret 0;
+}
+
+# ---- catalog id 36 (balanced_parens; the tree queries are in balanced_parens/parens): the bitvector layout (params dir_stride u16, payload bits then the sampled count directory) under its own id, with the balance rules as decode rules
+# true when the nbits packed bits at b[base ..] are a balanced sequence (bit 1 open): even count, no prefix with more closes than opens, equal in the end
+$fn:"cmp_bp_check_bits"(&[uint8] b, uint64 base, uint64 nbits) -> bool {
+    $var: uint64 i <- 0; $var: uint64 e <- 0;
+    $if (nbits == 0 || nbits % 2 != 0) { $ret false; }
+    $while (i < nbits) {
+        $if ((((b[base + (i >&s 3)] as uint64) >&s (i & 7)) & 1) != 0) { e += 1; }
+        $else { $if (e == 0) { $ret false; } e -= 1; }
+        i += 1;
+    }
+    $ret e == 0;
+}
+# cmp_encode(36, dtype, opt, bits, dst): src packed bits (LSB first), opt = dir_stride | (bit_count << 16) as for the bitvector (stride 0 means 512, else a multiple of 64; bit_count 0 means src.len * 8); an unbalanced sequence is ERR_CMP_BAD_PARAMS
+$fn:"cmp_bp_codec_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
+    $var: uint64 nb <- opt >&s 16; $var: uint64 o <- opt;
+    $if (nb == 0) { nb <- s.len * 8; }
+    $if ((opt & 65535) == 0) { o <- (nb <&s 16) | 512; }
+    $if (s.len == 0 || ((nb + 7) >&s 3) != s.len || cmp_bp_check_bits(s, 0, nb) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $ret cmp_bitvector_encode_as(CMP_C_BALANCED_PARENS, s, d, o, r);
+}
+$fn:"cmp_bp_codec_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+    $var: int64 st <- cmp_bitvector_decode(f, fr, out);
+    $if (st != 0) { $ret st; }
+    $if (cmp_bp_check_bits(out, 0, fr.elem_count) == false) { $ret ERR_CMP_BAD_FRAME; }
     $ret 0;
 }

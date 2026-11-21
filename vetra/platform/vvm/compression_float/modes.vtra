@@ -1,0 +1,105 @@
+$lang: 6;
+# modes.vtra (module compression_float): the rounding mode argument and the helpers the directed operations share. Native float arithmetic rounds to nearest even only, so every other mode is derived from that result and the exact sign of the rounding error (the error of a sum, product or quotient of binary32 values is exactly representable in the native types used here).
+#   modes: 0 to nearest ties to even, 1 toward zero, 2 toward positive infinity, 3 toward negative infinity, 4 to nearest ties away from zero (mode above 4 is treated as 0)
+#   cmpf_next_up(bits) / cmpf_next_down(bits)   the neighbouring binary32 value (an infinity or NaN stays)
+#   cmpf_fix(s, esg, tie, mode) -> bits         s the nearest even result, esg the sign (-1, 0, 1) of exact minus s, tie true when the exact value is half way to the neighbour in the direction of esg
+#   cmpf_tie(s, esg, lhs, scale) -> bool        tie test: 2 * lhs == spacing * scale (lhs the magnitude of the exact remainder)
+#   cmpf_over(s, mode) -> bits                  the result of an overflow whose nearest even result is the infinity s: the infinity or the largest finite value of that sign
+#   cmpf_int_mode(float64 y, mode) -> int64     y rounded to an integer in the mode (saturates at +-2^62 as cmpf_rne)
+#   cmpf_mag_mode(mode, sign) -> mode           the mode for the magnitude of a value of that sign: 1 truncate, 2 round up, 0 and 4 unchanged
+$import: ./bits;
+$import: ./convert;
+
+$const: uint64 CMPF_RM_EVEN <- 0;
+$const: uint64 CMPF_RM_ZERO <- 1;
+$const: uint64 CMPF_RM_UP <- 2;
+$const: uint64 CMPF_RM_DOWN <- 3;
+$const: uint64 CMPF_RM_AWAY <- 4;
+
+$fn:"cmpf_next_up"(uint64 b) -> uint64 {
+    $var: uint64 m <- b & 0x7FFFFFFF;
+    $if (m > 0x7F800000) { $ret b; }
+    $if (m == 0) { $ret 1; }
+    $if ((b >&s 31) == 0) { $if (m == 0x7F800000) { $ret b; } $ret b + 1; }
+    $ret b - 1;
+}
+$fn:"cmpf_next_down"(uint64 b) -> uint64 {
+    $var: uint64 m <- b & 0x7FFFFFFF;
+    $if (m > 0x7F800000) { $ret b; }
+    $if (m == 0) { $ret 0x80000001; }
+    $if ((b >&s 31) == 0) { $ret b - 1; }
+    $if (m == 0x7F800000) { $ret b; }
+    $ret b + 1;
+}
+$fn:"cmpf_sign_of"(float64 x) -> int64 {
+    $if (x > 0.0) { $ret 1; }
+    $if (x < 0.0) { $ret 0 - 1; }
+    $ret 0;
+}
+$fn:"cmpf_abs64"(float64 x) -> float64 {
+    $if (x < 0.0) { $ret 0.0 - x; }
+    $ret x;
+}
+$fn:"cmpf_tie"(uint64 s, int64 esg, float64 lhs, float64 scale) -> bool {
+    $var: uint64 n <- 0; $var: float64 sp <- 0.0;
+    $if (esg == 0) { $ret false; }
+    $if (esg > 0) { n <- cmpf_next_up(s); } $else { n <- cmpf_next_down(s); }
+    $if ((n & 0x7FFFFFFF) == 0x7F800000) { sp <- cmpf_pow_two(104); }
+    $else { sp <- cmpf_wide(n) - cmpf_wide(s); sp <- cmpf_abs64(sp); }
+    $ret 2.0 * lhs == sp * scale;
+}
+$fn:"cmpf_over"(uint64 s, uint64 mode) -> uint64 {
+    $var: uint64 neg <- (s >&s 31) & 1;
+    $if (mode == 0 || mode >= 4) { $ret s; }
+    $if (mode == 1) { $ret (neg <&s 31) | 0x7F7FFFFF; }
+    $if (mode == 2) { $if (neg == 0) { $ret s; } $ret 0xFF7FFFFF; }
+    $if (neg == 1) { $ret s; }
+    $ret 0x7F7FFFFF;
+}
+$fn:"cmpf_fix"(uint64 s, int64 esg, bool tie, uint64 mode) -> uint64 {
+    $var: uint64 neg <- (s >&s 31) & 1;
+    $var: bool zero <- (s & 0x7FFFFFFF) == 0;
+    $if ((s & 0x7FFFFFFF) > 0x7F800000) { $ret s; }
+    $if ((s & 0x7FFFFFFF) == 0x7F800000) { $ret cmpf_over(s, mode); }
+    $if (mode == 0 || mode > 4 || esg == 0) { $ret s; }
+    $if (mode == 1) {
+        $if (zero) { $ret s; }
+        $if (neg == 0 && esg < 0) { $ret cmpf_next_down(s); }
+        $if (neg == 1 && esg > 0) { $ret cmpf_next_up(s); }
+        $ret s;
+    }
+    $if (mode == 2) { $if (esg > 0) { $ret cmpf_next_up(s); } $ret s; }
+    $if (mode == 3) { $if (esg < 0) { $ret cmpf_next_down(s); } $ret s; }
+    $if (tie == false) { $ret s; }
+    $if (zero || (neg == 0 && esg > 0) || (neg == 1 && esg < 0)) {
+        $if (esg > 0) { $ret cmpf_next_up(s); }
+        $ret cmpf_next_down(s);
+    }
+    $ret s;
+}
+$fn:"cmpf_mag_mode"(uint64 mode, uint64 sign) -> uint64 {
+    $if (mode == 2) { $if (sign == 0) { $ret 2; } $ret 1; }
+    $if (mode == 3) { $if (sign == 1) { $ret 2; } $ret 1; }
+    $if (mode > 4) { $ret 0; }
+    $ret mode;
+}
+$fn:"cmpf_int_mode"(float64 y, uint64 mode) -> int64 {
+    $var: int64 r <- cmpf_rne(y);
+    $var: float64 d <- 0.0;
+    $if (mode == 0 || mode > 4) { $ret r; }
+    $if (cmpf_abs64(y) >= 4503599627370496.0) { $ret r; }
+    d <- y - (r as float64);
+    $if (d == 0.0) { $ret r; }
+    $if (mode == 2) { $if (d > 0.0) { $ret r + 1; } $ret r; }
+    $if (mode == 3) { $if (d < 0.0) { $ret r - 1; } $ret r; }
+    $if (mode == 1) {
+        $if (y > 0.0 && d < 0.0) { $ret r - 1; }
+        $if (y < 0.0 && d > 0.0) { $ret r + 1; }
+        $ret r;
+    }
+    $if (cmpf_abs64(d) == 0.5) {
+        $if (y > 0.0 && d > 0.0) { $ret r + 1; }
+        $if (y < 0.0 && d < 0.0) { $ret r - 1; }
+    }
+    $ret r;
+}

@@ -1,0 +1,276 @@
+$lang: 9;
+# cmp_float_modes : the rounding modes of compression_float (toward zero, toward positive infinity, toward negative infinity, to nearest ties away, nearest even) against two references. Known answers come from an independent exact rational oracle (python fractions, throwaway, rounding the exact result with integer arithmetic; the constants are embedded below: 275 binary32 operation cases, 270 half conversion cases, 80 float to integer and 80 integer to float cases, all five modes, ties, overflow edges, subnormals, signed zeros); the differential part compares the native-float path with the integer path (soft_float, the _m functions) bit for bit over generated vectors rich in exact ties, plus order and adjacency properties that need no reference, group rules in every mode, and the level six quant_block frames (mode 0 byte identical with the engine).
+$import: $tk::testkit;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::bit_util;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::llm_weights;
+$import: $vvm::compression::soft_float;
+$import: $vvm::compression_float;
+
+$static: uint64 f_x;
+$buf[uint8:1024] g_x;
+$buf[int64:256] g_q;
+$buf[uint64:256] g_u;
+$buf[uint8:2048] t_src;
+$buf[uint8:8192] t_f1;
+$buf[uint8:8192] t_f2;
+$buf[uint8:2048] t_w;
+$buf[uint8:2048] t_o;
+$static: CmpRes t_r1;
+$static: CmpRes t_r2;
+$static: Arr[uint64:1375] k_ar <- [0, 0x4B800000, 0x3F800000, 0, 0x4B800000, 0, 0x3F800000, 0x40400000, 0, 0x40800000, 0, 0x4B800001, 0x3F800000, 0, 0x4B800002, 0, 0x1, 0x3F000000, 0, 0x3F000000, 0, 0x7F7FFFFF, 0x7F7FFFFF, 0, 0x7F800000, 0, 0x7F7FFFFF, 0x3F800001, 0, 0x7F7FFFFF, 0, 0x800000, 0x3F000000, 0, 0x3F000000, 0, 0xBF800000, 0x3F800000, 0, 0x0, 0, 0x80000000, 0x0, 0, 0x0, 0, 0x81328993, 0x430B2F33, 0, 0x430B2F33, 0, 0x449DC9F8, 0xC2625D94, 0, 0x4496B70B, 0, 0x378B0000, 0x798B9C7B, 0, 0x798B9C7B, 0, 0x7EC860C9, 0xB90C105D, 0, 0x7EC860C9, 0, 0xC4BD04CF, 0x7985F66B, 0, 0x7985F66B, 0, 0x4B800000, 0x3F800000, 1, 0x4B800000, 0, 0x3F800000, 0x40400000, 1, 0x40800000, 0, 0x4B800001, 0x3F800000, 1, 0x4B800001, 0, 0x1, 0x3F000000, 1, 0x3F000000, 0, 0x7F7FFFFF, 0x7F7FFFFF, 1, 0x7F7FFFFF, 0, 0x7F7FFFFF, 0x3F800001, 1, 0x7F7FFFFF, 0, 0x800000, 0x3F000000, 1, 0x3F000000, 0, 0xBF800000, 0x3F800000, 1, 0x0, 0, 0x80000000, 0x0, 1, 0x0, 0, 0x3BB5A000, 0xBBA76658, 1, 0x39E39A80, 0, 0xB8CA6000, 0xBC8C6000, 1, 0xBC8D2A60, 0, 0xB3FA70C3, 0xBED70000, 1, 0xBED70003, 0, 0xFABB98D7, 0x7A1FCC71, 1, 0xFA57653D, 0, 0x4263C000, 0xBB8D6EAF, 1, 0x4263BB94, 0, 0x4B800000, 0x3F800000, 2, 0x4B800001, 0, 0x3F800000, 0x40400000, 2, 0x40800000, 0, 0x4B800001, 0x3F800000, 2, 0x4B800002, 0, 0x1, 0x3F000000, 2, 0x3F000001, 0, 0x7F7FFFFF, 0x7F7FFFFF, 2, 0x7F800000, 0, 0x7F7FFFFF, 0x3F800001, 2, 0x7F800000, 0, 0x800000, 0x3F000000, 2, 0x3F000001, 0, 0xBF800000, 0x3F800000, 2, 0x0, 0, 0x80000000, 0x0, 2, 0x0, 0, 0xFADD5E76, 0x7CFD765E, 2, 0x7CEFA077, 0, 0x42398F10, 0x7E2BC87C, 2, 0x7E2BC87D, 0, 0x45BE8000, 0xC746E1F4, 2, 0xC72F11F4, 0, 0xC3BAEA9E, 0x5ACD2A5, 2, 0xC3BAEA9D, 0, 0xFE3A64EF, 0xB48820FE, 2, 0xFE3A64EF, 0, 0x4B800000, 0x3F800000, 3, 0x4B800000, 0, 0x3F800000, 0x40400000, 3, 0x40800000, 0, 0x4B800001, 0x3F800000, 3, 0x4B800001, 0, 0x1, 0x3F000000, 3, 0x3F000000, 0, 0x7F7FFFFF, 0x7F7FFFFF, 3, 0x7F7FFFFF, 0, 0x7F7FFFFF, 0x3F800001, 3, 0x7F7FFFFF, 0, 0x800000, 0x3F000000, 3, 0x3F000000, 0, 0xBF800000, 0x3F800000, 3, 0x80000000, 0, 0x80000000, 0x0, 3, 0x80000000, 0, 0x5D502F0, 0x4908080B, 3, 0x4908080B, 0, 0x84FF1DC4, 0x7DB1619D, 3, 0x7DB1619C, 0, 0x3AD7FD9, 0x408EE000, 3, 0x408EE000, 0, 0x4ADC76FB, 0x59FB1D7, 3, 0x4ADC76FB, 0, 0x7F6F8AC1, 0x79397EF9, 3, 0x7F6F9658, 0, 0x4B800000, 0x3F800000, 4, 0x4B800001, 0, 0x3F800000, 0x40400000, 4, 0x40800000, 0, 0x4B800001, 0x3F800000, 4, 0x4B800002, 0, 0x1, 0x3F000000, 4, 0x3F000000, 0, 0x7F7FFFFF, 0x7F7FFFFF, 4, 0x7F800000, 0, 0x7F7FFFFF, 0x3F800001, 4, 0x7F7FFFFF, 0, 0x800000, 0x3F000000, 4, 0x3F000000, 0, 0xBF800000, 0x3F800000, 4, 0x0, 0, 0x80000000, 0x0, 4, 0x0, 0, 0xFA7112B8, 0xC4370000, 4, 0xFA7112B8, 0, 0x837E448D, 0x837A96EF, 4, 0x83FC6DBE, 0, 0x390A8000, 0x3AD44000, 4, 0x3AE59000, 0, 0x44A6847F, 0x3B240000, 4, 0x44A68494, 0, 0x3DC46000, 0x81586218, 4, 0x3DC46000, 1, 0x4B800000, 0x3F800000, 0, 0x4B7FFFFF, 1, 0x3F800000, 0x40400000, 0, 0xC0000000, 1, 0x4B800001, 0x3F800000, 0, 0x4B800000, 1, 0x1, 0x3F000000, 0, 0xBF000000, 1, 0x7F7FFFFF, 0x7F7FFFFF, 0, 0x0, 1, 0x7F7FFFFF, 0x3F800001, 0, 0x7F7FFFFF, 1, 0x800000, 0x3F000000, 0, 0xBF000000, 1, 0xBF800000, 0x3F800000, 0, 0xC0000000, 1, 0x80000000, 0x0, 0, 0x80000000, 1, 0x4AE69A5D, 0x7B327286, 0, 0xFB327286, 1, 0x4645145C, 0x79889ED8, 0, 0xF9889ED8, 1, 0x3E14C000, 0x800D1AC6, 0, 0x3E14C000, 1, 0xB698BB16, 0xBDEE4E45, 0, 0x3DEE4BE2, 1, 0x3880339D, 0x7D2049FB, 0, 0xFD2049FB, 1, 0x4B800000, 0x3F800000, 1, 0x4B7FFFFF, 1, 0x3F800000, 0x40400000, 1, 0xC0000000, 1, 0x4B800001, 0x3F800000, 1, 0x4B800000, 1, 0x1, 0x3F000000, 1, 0xBEFFFFFF, 1, 0x7F7FFFFF, 0x7F7FFFFF, 1, 0x0, 1, 0x7F7FFFFF, 0x3F800001, 1, 0x7F7FFFFE, 1, 0x800000, 0x3F000000, 1, 0xBEFFFFFF, 1, 0xBF800000, 0x3F800000, 1, 0xC0000000, 1, 0x80000000, 0x0, 1, 0x80000000, 1, 0x82BCB0FE, 0x4187CEC3, 1, 0xC187CEC3, 1, 0x7BA7EAC6, 0x3564E25A, 1, 0x7BA7EAC5, 1, 0x823D437B, 0x3F02E000, 1, 0xBF02E000, 1, 0x5C586AC, 0xC295A82A, 1, 0x4295A82A, 1, 0x856E816F, 0xBA39F3C7, 1, 0x3A39F3C6, 1, 0x4B800000, 0x3F800000, 2, 0x4B7FFFFF, 1, 0x3F800000, 0x40400000, 2, 0xC0000000, 1, 0x4B800001, 0x3F800000, 2, 0x4B800001, 1, 0x1, 0x3F000000, 2, 0xBEFFFFFF, 1, 0x7F7FFFFF, 0x7F7FFFFF, 2, 0x0, 1, 0x7F7FFFFF, 0x3F800001, 2, 0x7F7FFFFF, 1, 0x800000, 0x3F000000, 2, 0xBEFFFFFF, 1, 0xBF800000, 0x3F800000, 2, 0xC0000000, 1, 0x80000000, 0x0, 2, 0x80000000, 1, 0x812D8773, 0xBFC54000, 2, 0x3FC54000, 1, 0x81CE7E43, 0xC39EA000, 2, 0x439EA000, 1, 0xFE1D05CC, 0x3F3F0000, 2, 0xFE1D05CC, 1, 0xB2D6A926, 0x218C95B, 2, 0xB2D6A926, 1, 0x677F04F, 0x828A4F12, 2, 0x67904EE, 1, 0x4B800000, 0x3F800000, 3, 0x4B7FFFFF, 1, 0x3F800000, 0x40400000, 3, 0xC0000000, 1, 0x4B800001, 0x3F800000, 3, 0x4B800000, 1, 0x1, 0x3F000000, 3, 0xBF000000, 1, 0x7F7FFFFF, 0x7F7FFFFF, 3, 0x80000000, 1, 0x7F7FFFFF, 0x3F800001, 3, 0x7F7FFFFE, 1, 0x800000, 0x3F000000, 3, 0xBF000000, 1, 0xBF800000, 0x3F800000, 3, 0xC0000000, 1, 0x80000000, 0x0, 3, 0x80000000, 1, 0x389D0000, 0x3C1A2000, 3, 0xBC18E600, 1, 0x46BEC539, 0x850ADA05, 3, 0x46BEC539, 1, 0xBE672789, 0x3EF1C000, 3, 0xBF32A9E3, 1, 0xFD2A8FEC, 0xC902C5E1, 3, 0xFD2A8FEC, 1, 0x7B5F262E, 0xB70C67C2, 3, 0x7B5F262E, 1, 0x4B800000, 0x3F800000, 4, 0x4B7FFFFF, 1, 0x3F800000, 0x40400000, 4, 0xC0000000, 1, 0x4B800001, 0x3F800000, 4, 0x4B800001, 1, 0x1, 0x3F000000, 4, 0xBF000000, 1, 0x7F7FFFFF, 0x7F7FFFFF, 4, 0x0, 1, 0x7F7FFFFF, 0x3F800001, 4, 0x7F7FFFFF, 1, 0x800000, 0x3F000000, 4, 0xBF000000, 1, 0xBF800000, 0x3F800000, 4, 0xC0000000, 1, 0x80000000, 0x0, 4, 0x80000000, 1, 0x39038000, 0xFD12B5D6, 4, 0x7D12B5D6, 1, 0xFF2CDA27, 0x3FC62000, 4, 0xFF2CDA27, 1, 0x49256CC1, 0xC9CE03F9, 4, 0x4A105D2D, 1, 0xBDFE4000, 0x446FC000, 4, 0xC46FC7F2, 1, 0x38F83F0A, 0x81E1C042, 4, 0x38F83F0A, 2, 0x4B800000, 0x3F800000, 0, 0x4B800000, 2, 0x3F800000, 0x40400000, 0, 0x40400000, 2, 0x4B800001, 0x3F800000, 0, 0x4B800001, 2, 0x1, 0x3F000000, 0, 0x0, 2, 0x7F7FFFFF, 0x7F7FFFFF, 0, 0x7F800000, 2, 0x7F7FFFFF, 0x3F800001, 0, 0x7F800000, 2, 0x800000, 0x3F000000, 0, 0x400000, 2, 0xBF800000, 0x3F800000, 0, 0xBF800000, 2, 0x80000000, 0x0, 0, 0x80000000, 2, 0x435A234, 0xB7F46000, 0, 0x8000AD63, 2, 0x83D4CBF9, 0xFF7067D5, 0, 0x43C7D589, 2, 0xBF936000, 0xC0703017, 0, 0x408A45AF, 2, 0xC0808000, 0x39920000, 0, 0xBA929200, 2, 0xB3F52FDF, 0x8443EED7, 0, 0xBC, 2, 0x4B800000, 0x3F800000, 1, 0x4B800000, 2, 0x3F800000, 0x40400000, 1, 0x40400000, 2, 0x4B800001, 0x3F800000, 1, 0x4B800001, 2, 0x1, 0x3F000000, 1, 0x0, 2, 0x7F7FFFFF, 0x7F7FFFFF, 1, 0x7F7FFFFF, 2, 0x7F7FFFFF, 0x3F800001, 1, 0x7F7FFFFF, 2, 0x800000, 0x3F000000, 1, 0x400000, 2, 0xBF800000, 0x3F800000, 1, 0xBF800000, 2, 0x80000000, 0x0, 1, 0x80000000, 2, 0xFE0D94FE, 0x381D52F9, 1, 0xF6AE0486, 2, 0x60C82EA, 0xF8614774, 1, 0xBEF74C8F, 2, 0x3C78BA0A, 0x42236000, 1, 0x3F1EBBBA, 2, 0xF9D97FF8, 0x847245CB, 1, 0x3ECDD644, 2, 0x44394000, 0x7B389753, 1, 0x7F7FFFFF, 2, 0x4B800000, 0x3F800000, 2, 0x4B800000, 2, 0x3F800000, 0x40400000, 2, 0x40400000, 2, 0x4B800001, 0x3F800000, 2, 0x4B800001, 2, 0x1, 0x3F000000, 2, 0x1, 2, 0x7F7FFFFF, 0x7F7FFFFF, 2, 0x7F800000, 2, 0x7F7FFFFF, 0x3F800001, 2, 0x7F800000, 2, 0x800000, 0x3F000000, 2, 0x400000, 2, 0xBF800000, 0x3F800000, 2, 0xBF800000, 2, 0x80000000, 0x0, 2, 0x80000000, 2, 0x51ECD40, 0x79D5B143, 2, 0x3F848EBC, 2, 0x80F2D1C3, 0xC65BA000, 2, 0x7D05135, 2, 0x27100AA, 0x463BC000, 2, 0x930C03D, 2, 0x41F42986, 0x41EA8000, 2, 0x445FA80A, 2, 0xC2372000, 0x7B190E29, 2, 0xFDDAF882, 2, 0x4B800000, 0x3F800000, 3, 0x4B800000, 2, 0x3F800000, 0x40400000, 3, 0x40400000, 2, 0x4B800001, 0x3F800000, 3, 0x4B800001, 2, 0x1, 0x3F000000, 3, 0x0, 2, 0x7F7FFFFF, 0x7F7FFFFF, 3, 0x7F7FFFFF, 2, 0x7F7FFFFF, 0x3F800001, 3, 0x7F7FFFFF, 2, 0x800000, 0x3F000000, 3, 0x400000, 2, 0xBF800000, 0x3F800000, 3, 0xBF800000, 2, 0x80000000, 0x0, 3, 0x80000000, 2, 0xDC6F70, 0x2C6EB1E, 3, 0x0, 2, 0x7D825082, 0x7C4FDCD7, 3, 0x7F7FFFFF, 2, 0x808E71DE, 0x450D6000, 3, 0x861D5444, 2, 0x73F47C, 0x3B60A000, 3, 0x65BE, 2, 0xFF56864D, 0x144AF45, 3, 0xC124D1B3, 2, 0x4B800000, 0x3F800000, 4, 0x4B800000, 2, 0x3F800000, 0x40400000, 4, 0x40400000, 2, 0x4B800001, 0x3F800000, 4, 0x4B800001, 2, 0x1, 0x3F000000, 4, 0x1, 2, 0x7F7FFFFF, 0x7F7FFFFF, 4, 0x7F800000, 2, 0x7F7FFFFF, 0x3F800001, 4, 0x7F800000, 2, 0x800000, 0x3F000000, 4, 0x400000, 2, 0xBF800000, 0x3F800000, 4, 0xBF800000, 2, 0x80000000, 0x0, 4, 0x80000000, 2, 0xFA8B737F, 0x658171E, 4, 0xC16B6C16, 2, 0x3DF28000, 0x80513550, 4, 0x80099DA0, 2, 0xBA37880E, 0xB93183E1, 4, 0x33FE873B, 2, 0x35B30F66, 0x7AFF456A, 4, 0x71328CE4, 2, 0xFF22493A, 0xB7C36000, 4, 0x7777B545, 3, 0x4B800000, 0x3F800000, 0, 0x4B800000, 3, 0x3F800000, 0x40400000, 0, 0x3EAAAAAB, 3, 0x4B800001, 0x3F800000, 0, 0x4B800001, 3, 0x1, 0x3F000000, 0, 0x2, 3, 0x7F7FFFFF, 0x7F7FFFFF, 0, 0x3F800000, 3, 0x7F7FFFFF, 0x3F800001, 0, 0x7F7FFFFD, 3, 0x800000, 0x3F000000, 0, 0x1000000, 3, 0xBF800000, 0x3F800000, 0, 0xBF800000, 3, 0xC60E0000, 0x3B066000, 0, 0xCA874365, 3, 0xC5A7E000, 0x861A59FF, 0, 0x7F0B36F5, 3, 0x456093F, 0xBB2C6000, 0, 0x889EEFA9, 3, 0xBA177C56, 0x32EDB920, 0, 0xC6A321E2, 3, 0x3F3CC000, 0x7D68D260, 0, 0x14F8A6D, 3, 0x4B800000, 0x3F800000, 1, 0x4B800000, 3, 0x3F800000, 0x40400000, 1, 0x3EAAAAAA, 3, 0x4B800001, 0x3F800000, 1, 0x4B800001, 3, 0x1, 0x3F000000, 1, 0x2, 3, 0x7F7FFFFF, 0x7F7FFFFF, 1, 0x3F800000, 3, 0x7F7FFFFF, 0x3F800001, 1, 0x7F7FFFFD, 3, 0x800000, 0x3F000000, 1, 0x1000000, 3, 0xBF800000, 0x3F800000, 1, 0xBF800000, 3, 0xFBC5E041, 0xFC27656F, 1, 0x3F174E72, 3, 0x3AABC000, 0x3D7EA000, 1, 0x3CACAD6E, 3, 0xB644DE2F, 0x461AE3E6, 1, 0xAFA2B0A4, 3, 0x1071762, 0xBE4C5C60, 1, 0x82293A20, 3, 0x81D8A9EB, 0x397B99D, 1, 0xBDB6C8C8, 3, 0x4B800000, 0x3F800000, 2, 0x4B800000, 3, 0x3F800000, 0x40400000, 2, 0x3EAAAAAB, 3, 0x4B800001, 0x3F800000, 2, 0x4B800001, 3, 0x1, 0x3F000000, 2, 0x2, 3, 0x7F7FFFFF, 0x7F7FFFFF, 2, 0x3F800000, 3, 0x7F7FFFFF, 0x3F800001, 2, 0x7F7FFFFE, 3, 0x800000, 0x3F000000, 2, 0x1000000, 3, 0xBF800000, 0x3F800000, 2, 0xBF800000, 3, 0x3B390000, 0x2FC7EE9, 2, 0x77BB9149, 3, 0x7B9AF7, 0x2976B2A, 2, 0x3D50FA0B, 3, 0x3E585E8D, 0x3A823EB2, 2, 0x4354A3D7, 3, 0xBAC08000, 0x3A420E94, 2, 0xBFFDF232, 3, 0x3ED4589C, 0x32DBC8D3, 2, 0x4B775604, 3, 0x4B800000, 0x3F800000, 3, 0x4B800000, 3, 0x3F800000, 0x40400000, 3, 0x3EAAAAAA, 3, 0x4B800001, 0x3F800000, 3, 0x4B800001, 3, 0x1, 0x3F000000, 3, 0x2, 3, 0x7F7FFFFF, 0x7F7FFFFF, 3, 0x3F800000, 3, 0x7F7FFFFF, 0x3F800001, 3, 0x7F7FFFFD, 3, 0x800000, 0x3F000000, 3, 0x1000000, 3, 0xBF800000, 0x3F800000, 3, 0xBF800000, 3, 0x51DCCB4, 0xC2E8C93E, 3, 0x81AD8925, 3, 0xC1F24000, 0xFADC3F27, 3, 0x68CC99F, 3, 0x7A5CB122, 0xB7E98000, 3, 0xFF800000, 3, 0xFDE7F6CA, 0xC5C30000, 3, 0x77984378, 3, 0xC78F8C45, 0x3803E000, 3, 0xCF0B5477, 3, 0x4B800000, 0x3F800000, 4, 0x4B800000, 3, 0x3F800000, 0x40400000, 4, 0x3EAAAAAB, 3, 0x4B800001, 0x3F800000, 4, 0x4B800001, 3, 0x1, 0x3F000000, 4, 0x2, 3, 0x7F7FFFFF, 0x7F7FFFFF, 4, 0x3F800000, 3, 0x7F7FFFFF, 0x3F800001, 4, 0x7F7FFFFD, 3, 0x800000, 0x3F000000, 4, 0x1000000, 3, 0xBF800000, 0x3F800000, 4, 0xBF800000, 3, 0xC12E2000, 0x406A0DEB, 4, 0xC03E7394, 3, 0xB2B55864, 0x3EA1C000, 4, 0xB38F81B2, 3, 0xF8DFC728, 0xC2C7D9E0, 4, 0x758F531A, 3, 0xC9E80626, 0x7E098793, 4, 0x8B57F262, 3, 0x5E0D312, 0xBADEA000, 4, 0x8A8143BE];
+$static: Arr[uint64:1080] k_h <- [0x477FEFFF, 0, 0x7BFF, 1, 0x477FEFFF, 1, 0x7BFF, 1, 0x477FEFFF, 2, 0x7C00, 0, 0x477FEFFF, 3, 0x7BFF, 1, 0x477FEFFF, 4, 0x7BFF, 1, 0xC77FEFFF, 0, 0xFBFF, 1, 0xC77FEFFF, 1, 0xFBFF, 1, 0xC77FEFFF, 2, 0xFBFF, 1, 0xC77FEFFF, 3, 0xFC00, 0, 0xC77FEFFF, 4, 0xFBFF, 1, 0x477FF000, 0, 0x7C00, 0, 0x477FF000, 1, 0x7BFF, 1, 0x477FF000, 2, 0x7C00, 0, 0x477FF000, 3, 0x7BFF, 1, 0x477FF000, 4, 0x7C00, 0, 0xC77FF000, 0, 0xFC00, 0, 0xC77FF000, 1, 0xFBFF, 1, 0xC77FF000, 2, 0xFBFF, 1, 0xC77FF000, 3, 0xFC00, 0, 0xC77FF000, 4, 0xFC00, 0, 0x477FF001, 0, 0x7C00, 0, 0x477FF001, 1, 0x7BFF, 1, 0x477FF001, 2, 0x7C00, 0, 0x477FF001, 3, 0x7BFF, 1, 0x477FF001, 4, 0x7C00, 0, 0xC77FF001, 0, 0xFC00, 0, 0xC77FF001, 1, 0xFBFF, 1, 0xC77FF001, 2, 0xFBFF, 1, 0xC77FF001, 3, 0xFC00, 0, 0xC77FF001, 4, 0xFC00, 0, 0x47800000, 0, 0x7C00, 0, 0x47800000, 1, 0x7BFF, 1, 0x47800000, 2, 0x7C00, 0, 0x47800000, 3, 0x7BFF, 1, 0x47800000, 4, 0x7C00, 0, 0xC7800000, 0, 0xFC00, 0, 0xC7800000, 1, 0xFBFF, 1, 0xC7800000, 2, 0xFBFF, 1, 0xC7800000, 3, 0xFC00, 0, 0xC7800000, 4, 0xFC00, 0, 0x3F800000, 0, 0x3C00, 1, 0x3F800000, 1, 0x3C00, 1, 0x3F800000, 2, 0x3C00, 1, 0x3F800000, 3, 0x3C00, 1, 0x3F800000, 4, 0x3C00, 1, 0xBF800000, 0, 0xBC00, 1, 0xBF800000, 1, 0xBC00, 1, 0xBF800000, 2, 0xBC00, 1, 0xBF800000, 3, 0xBC00, 1, 0xBF800000, 4, 0xBC00, 1, 0x3F801000, 0, 0x3C00, 1, 0x3F801000, 1, 0x3C00, 1, 0x3F801000, 2, 0x3C01, 1, 0x3F801000, 3, 0x3C00, 1, 0x3F801000, 4, 0x3C01, 1, 0xBF801000, 0, 0xBC00, 1, 0xBF801000, 1, 0xBC00, 1, 0xBF801000, 2, 0xBC00, 1, 0xBF801000, 3, 0xBC01, 1, 0xBF801000, 4, 0xBC01, 1, 0x3F800800, 0, 0x3C00, 1, 0x3F800800, 1, 0x3C00, 1, 0x3F800800, 2, 0x3C01, 1, 0x3F800800, 3, 0x3C00, 1, 0x3F800800, 4, 0x3C00, 1, 0xBF800800, 0, 0xBC00, 1, 0xBF800800, 1, 0xBC00, 1, 0xBF800800, 2, 0xBC00, 1, 0xBF800800, 3, 0xBC01, 1, 0xBF800800, 4, 0xBC00, 1, 0x33000000, 0, 0x0, 1, 0x33000000, 1, 0x0, 1, 0x33000000, 2, 0x1, 1, 0x33000000, 3, 0x0, 1, 0x33000000, 4, 0x1, 1, 0xB3000000, 0, 0x8000, 1, 0xB3000000, 1, 0x8000, 1, 0xB3000000, 2, 0x8000, 1, 0xB3000000, 3, 0x8001, 1, 0xB3000000, 4, 0x8001, 1, 0x33800000, 0, 0x1, 1, 0x33800000, 1, 0x1, 1, 0x33800000, 2, 0x1, 1, 0x33800000, 3, 0x1, 1, 0x33800000, 4, 0x1, 1, 0xB3800000, 0, 0x8001, 1, 0xB3800000, 1, 0x8001, 1, 0xB3800000, 2, 0x8001, 1, 0xB3800000, 3, 0x8001, 1, 0xB3800000, 4, 0x8001, 1, 0x33400000, 0, 0x1, 1, 0x33400000, 1, 0x0, 1, 0x33400000, 2, 0x1, 1, 0x33400000, 3, 0x0, 1, 0x33400000, 4, 0x1, 1, 0xB3400000, 0, 0x8001, 1, 0xB3400000, 1, 0x8000, 1, 0xB3400000, 2, 0x8000, 1, 0xB3400000, 3, 0x8001, 1, 0xB3400000, 4, 0x8001, 1, 0x38800000, 0, 0x400, 1, 0x38800000, 1, 0x400, 1, 0x38800000, 2, 0x400, 1, 0x38800000, 3, 0x400, 1, 0x38800000, 4, 0x400, 1, 0xB8800000, 0, 0x8400, 1, 0xB8800000, 1, 0x8400, 1, 0xB8800000, 2, 0x8400, 1, 0xB8800000, 3, 0x8400, 1, 0xB8800000, 4, 0x8400, 1, 0x387FC000, 0, 0x3FF, 1, 0x387FC000, 1, 0x3FF, 1, 0x387FC000, 2, 0x3FF, 1, 0x387FC000, 3, 0x3FF, 1, 0x387FC000, 4, 0x3FF, 1, 0xB87FC000, 0, 0x83FF, 1, 0xB87FC000, 1, 0x83FF, 1, 0xB87FC000, 2, 0x83FF, 1, 0xB87FC000, 3, 0x83FF, 1, 0xB87FC000, 4, 0x83FF, 1, 0x3A7FE000, 0, 0x13FF, 1, 0x3A7FE000, 1, 0x13FF, 1, 0x3A7FE000, 2, 0x13FF, 1, 0x3A7FE000, 3, 0x13FF, 1, 0x3A7FE000, 4, 0x13FF, 1, 0xBA7FE000, 0, 0x93FF, 1, 0xBA7FE000, 1, 0x93FF, 1, 0xBA7FE000, 2, 0x93FF, 1, 0xBA7FE000, 3, 0x93FF, 1, 0xBA7FE000, 4, 0x93FF, 1, 0x47FFFFFF, 0, 0x7C00, 0, 0x47FFFFFF, 1, 0x7BFF, 1, 0x47FFFFFF, 2, 0x7C00, 0, 0x47FFFFFF, 3, 0x7BFF, 1, 0x47FFFFFF, 4, 0x7C00, 0, 0xC7FFFFFF, 0, 0xFC00, 0, 0xC7FFFFFF, 1, 0xFBFF, 1, 0xC7FFFFFF, 2, 0xFBFF, 1, 0xC7FFFFFF, 3, 0xFC00, 0, 0xC7FFFFFF, 4, 0xFC00, 0, 0x477FE000, 0, 0x7BFF, 1, 0x477FE000, 1, 0x7BFF, 1, 0x477FE000, 2, 0x7BFF, 1, 0x477FE000, 3, 0x7BFF, 1, 0x477FE000, 4, 0x7BFF, 1, 0xC77FE000, 0, 0xFBFF, 1, 0xC77FE000, 1, 0xFBFF, 1, 0xC77FE000, 2, 0xFBFF, 1, 0xC77FE000, 3, 0xFBFF, 1, 0xC77FE000, 4, 0xFBFF, 1, 0x477FE800, 0, 0x7BFF, 1, 0x477FE800, 1, 0x7BFF, 1, 0x477FE800, 2, 0x7C00, 0, 0x477FE800, 3, 0x7BFF, 1, 0x477FE800, 4, 0x7BFF, 1, 0xC77FE800, 0, 0xFBFF, 1, 0xC77FE800, 1, 0xFBFF, 1, 0xC77FE800, 2, 0xFBFF, 1, 0xC77FE800, 3, 0xFC00, 0, 0xC77FE800, 4, 0xFBFF, 1, 0x477FD000, 0, 0x7BFE, 1, 0x477FD000, 1, 0x7BFE, 1, 0x477FD000, 2, 0x7BFF, 1, 0x477FD000, 3, 0x7BFE, 1, 0x477FD000, 4, 0x7BFF, 1, 0xC77FD000, 0, 0xFBFE, 1, 0xC77FD000, 1, 0xFBFE, 1, 0xC77FD000, 2, 0xFBFE, 1, 0xC77FD000, 3, 0xFBFF, 1, 0xC77FD000, 4, 0xFBFF, 1, 0xC0C9C679, 0, 0xC64E, 1, 0xC0C9C679, 1, 0xC64E, 1, 0xC0C9C679, 2, 0xC64E, 1, 0xC0C9C679, 3, 0xC64F, 1, 0xC0C9C679, 4, 0xC64E, 1, 0xC0C9C679, 0, 0xC64E, 1, 0xC0C9C679, 1, 0xC64E, 1, 0xC0C9C679, 2, 0xC64E, 1, 0xC0C9C679, 3, 0xC64F, 1, 0xC0C9C679, 4, 0xC64E, 1, 0x3E736D5F, 0, 0x339B, 1, 0x3E736D5F, 1, 0x339B, 1, 0x3E736D5F, 2, 0x339C, 1, 0x3E736D5F, 3, 0x339B, 1, 0x3E736D5F, 4, 0x339B, 1, 0xBE736D5F, 0, 0xB39B, 1, 0xBE736D5F, 1, 0xB39B, 1, 0xBE736D5F, 2, 0xB39B, 1, 0xBE736D5F, 3, 0xB39C, 1, 0xBE736D5F, 4, 0xB39B, 1, 0x4125397F, 0, 0x492A, 1, 0x4125397F, 1, 0x4929, 1, 0x4125397F, 2, 0x492A, 1, 0x4125397F, 3, 0x4929, 1, 0x4125397F, 4, 0x492A, 1, 0xC125397F, 0, 0xC92A, 1, 0xC125397F, 1, 0xC929, 1, 0xC125397F, 2, 0xC929, 1, 0xC125397F, 3, 0xC92A, 1, 0xC125397F, 4, 0xC92A, 1, 0xBB1457DB, 0, 0x98A3, 1, 0xBB1457DB, 1, 0x98A2, 1, 0xBB1457DB, 2, 0x98A2, 1, 0xBB1457DB, 3, 0x98A3, 1, 0xBB1457DB, 4, 0x98A3, 1, 0xBB1457DB, 0, 0x98A3, 1, 0xBB1457DB, 1, 0x98A2, 1, 0xBB1457DB, 2, 0x98A2, 1, 0xBB1457DB, 3, 0x98A3, 1, 0xBB1457DB, 4, 0x98A3, 1, 0xB358272F, 0, 0x8001, 1, 0xB358272F, 1, 0x8000, 1, 0xB358272F, 2, 0x8000, 1, 0xB358272F, 3, 0x8001, 1, 0xB358272F, 4, 0x8001, 1, 0xB358272F, 0, 0x8001, 1, 0xB358272F, 1, 0x8000, 1, 0xB358272F, 2, 0x8000, 1, 0xB358272F, 3, 0x8001, 1, 0xB358272F, 4, 0x8001, 1, 0xC672025F, 0, 0xF390, 1, 0xC672025F, 1, 0xF390, 1, 0xC672025F, 2, 0xF390, 1, 0xC672025F, 3, 0xF391, 1, 0xC672025F, 4, 0xF390, 1, 0xC672025F, 0, 0xF390, 1, 0xC672025F, 1, 0xF390, 1, 0xC672025F, 2, 0xF390, 1, 0xC672025F, 3, 0xF391, 1, 0xC672025F, 4, 0xF390, 1, 0xB80C1D5C, 0, 0x8230, 1, 0xB80C1D5C, 1, 0x8230, 1, 0xB80C1D5C, 2, 0x8230, 1, 0xB80C1D5C, 3, 0x8231, 1, 0xB80C1D5C, 4, 0x8230, 1, 0xB80C1D5C, 0, 0x8230, 1, 0xB80C1D5C, 1, 0x8230, 1, 0xB80C1D5C, 2, 0x8230, 1, 0xB80C1D5C, 3, 0x8231, 1, 0xB80C1D5C, 4, 0x8230, 1, 0x4555316F, 0, 0x6AAA, 1, 0x4555316F, 1, 0x6AA9, 1, 0x4555316F, 2, 0x6AAA, 1, 0x4555316F, 3, 0x6AA9, 1, 0x4555316F, 4, 0x6AAA, 1, 0xC555316F, 0, 0xEAAA, 1, 0xC555316F, 1, 0xEAA9, 1, 0xC555316F, 2, 0xEAA9, 1, 0xC555316F, 3, 0xEAAA, 1, 0xC555316F, 4, 0xEAAA, 1, 0x3CBDA659, 0, 0x25ED, 1, 0x3CBDA659, 1, 0x25ED, 1, 0x3CBDA659, 2, 0x25EE, 1, 0x3CBDA659, 3, 0x25ED, 1, 0x3CBDA659, 4, 0x25ED, 1, 0xBCBDA659, 0, 0xA5ED, 1, 0xBCBDA659, 1, 0xA5ED, 1, 0xBCBDA659, 2, 0xA5ED, 1, 0xBCBDA659, 3, 0xA5EE, 1, 0xBCBDA659, 4, 0xA5ED, 1, 0x3B823AED, 0, 0x1C12, 1, 0x3B823AED, 1, 0x1C11, 1, 0x3B823AED, 2, 0x1C12, 1, 0x3B823AED, 3, 0x1C11, 1, 0x3B823AED, 4, 0x1C12, 1, 0xBB823AED, 0, 0x9C12, 1, 0xBB823AED, 1, 0x9C11, 1, 0xBB823AED, 2, 0x9C11, 1, 0xBB823AED, 3, 0x9C12, 1, 0xBB823AED, 4, 0x9C12, 1];
+$static: Arr[uint64:240] k_ti <- [0x3F000000, 0, 0, 0x3F000000, 1, 0, 0x3F000000, 2, 1, 0x3F000000, 3, 0, 0x3F000000, 4, 1, 0x3FC00000, 0, 2, 0x3FC00000, 1, 1, 0x3FC00000, 2, 2, 0x3FC00000, 3, 1, 0x3FC00000, 4, 2, 0x40200000, 0, 2, 0x40200000, 1, 2, 0x40200000, 2, 3, 0x40200000, 3, 2, 0x40200000, 4, 3, 0xBF000000, 0, 0, 0xBF000000, 1, 0, 0xBF000000, 2, 0, 0xBF000000, 3, 0xFFFFFFFFFFFFFFFF, 0xBF000000, 4, 0xFFFFFFFFFFFFFFFF, 0xBFC00000, 0, 0xFFFFFFFFFFFFFFFE, 0xBFC00000, 1, 0xFFFFFFFFFFFFFFFF, 0xBFC00000, 2, 0xFFFFFFFFFFFFFFFF, 0xBFC00000, 3, 0xFFFFFFFFFFFFFFFE, 0xBFC00000, 4, 0xFFFFFFFFFFFFFFFE, 0xC0200000, 0, 0xFFFFFFFFFFFFFFFE, 0xC0200000, 1, 0xFFFFFFFFFFFFFFFE, 0xC0200000, 2, 0xFFFFFFFFFFFFFFFE, 0xC0200000, 3, 0xFFFFFFFFFFFFFFFD, 0xC0200000, 4, 0xFFFFFFFFFFFFFFFD, 0x3E800000, 0, 0, 0x3E800000, 1, 0, 0x3E800000, 2, 1, 0x3E800000, 3, 0, 0x3E800000, 4, 0, 0xBE800000, 0, 0, 0xBE800000, 1, 0, 0xBE800000, 2, 0, 0xBE800000, 3, 0xFFFFFFFFFFFFFFFF, 0xBE800000, 4, 0, 0x3F800000, 0, 1, 0x3F800000, 1, 1, 0x3F800000, 2, 1, 0x3F800000, 3, 1, 0x3F800000, 4, 1, 0x40490FDB, 0, 3, 0x40490FDB, 1, 3, 0x40490FDB, 2, 4, 0x40490FDB, 3, 3, 0x40490FDB, 4, 3, 0xC0490FDB, 0, 0xFFFFFFFFFFFFFFFD, 0xC0490FDB, 1, 0xFFFFFFFFFFFFFFFD, 0xC0490FDB, 2, 0xFFFFFFFFFFFFFFFD, 0xC0490FDB, 3, 0xFFFFFFFFFFFFFFFC, 0xC0490FDB, 4, 0xFFFFFFFFFFFFFFFD, 0x1, 0, 0, 0x1, 1, 0, 0x1, 2, 1, 0x1, 3, 0, 0x1, 4, 0, 0x80000001, 0, 0, 0x80000001, 1, 0, 0x80000001, 2, 0, 0x80000001, 3, 0xFFFFFFFFFFFFFFFF, 0x80000001, 4, 0, 0x4B800001, 0, 16777218, 0x4B800001, 1, 16777218, 0x4B800001, 2, 16777218, 0x4B800001, 3, 16777218, 0x4B800001, 4, 16777218, 0x3FA00000, 0, 1, 0x3FA00000, 1, 1, 0x3FA00000, 2, 2, 0x3FA00000, 3, 1, 0x3FA00000, 4, 1, 0xBFA00000, 0, 0xFFFFFFFFFFFFFFFF, 0xBFA00000, 1, 0xFFFFFFFFFFFFFFFF, 0xBFA00000, 2, 0xFFFFFFFFFFFFFFFF, 0xBFA00000, 3, 0xFFFFFFFFFFFFFFFE, 0xBFA00000, 4, 0xFFFFFFFFFFFFFFFF];
+$static: Arr[uint64:240] k_fi <- [16777217, 0, 0x4B800000, 16777217, 1, 0x4B800000, 16777217, 2, 0x4B800001, 16777217, 3, 0x4B800000, 16777217, 4, 0x4B800001, 16777219, 0, 0x4B800002, 16777219, 1, 0x4B800001, 16777219, 2, 0x4B800002, 16777219, 3, 0x4B800001, 16777219, 4, 0x4B800002, 0xFFFFFFFFFEFFFFFF, 0, 0xCB800000, 0xFFFFFFFFFEFFFFFF, 1, 0xCB800000, 0xFFFFFFFFFEFFFFFF, 2, 0xCB800000, 0xFFFFFFFFFEFFFFFF, 3, 0xCB800001, 0xFFFFFFFFFEFFFFFF, 4, 0xCB800001, 0xFFFFFFFFFEFFFFFD, 0, 0xCB800002, 0xFFFFFFFFFEFFFFFD, 1, 0xCB800001, 0xFFFFFFFFFEFFFFFD, 2, 0xCB800001, 0xFFFFFFFFFEFFFFFD, 3, 0xCB800002, 0xFFFFFFFFFEFFFFFD, 4, 0xCB800002, 33554435, 0, 0x4C000001, 33554435, 1, 0x4C000000, 33554435, 2, 0x4C000001, 33554435, 3, 0x4C000000, 33554435, 4, 0x4C000001, 33554433, 0, 0x4C000000, 33554433, 1, 0x4C000000, 33554433, 2, 0x4C000001, 33554433, 3, 0x4C000000, 33554433, 4, 0x4C000000, 0xFFFFFFFFFDFFFFFF, 0, 0xCC000000, 0xFFFFFFFFFDFFFFFF, 1, 0xCC000000, 0xFFFFFFFFFDFFFFFF, 2, 0xCC000000, 0xFFFFFFFFFDFFFFFF, 3, 0xCC000001, 0xFFFFFFFFFDFFFFFF, 4, 0xCC000000, 1234567890123, 0, 0x538FB8FE, 1234567890123, 1, 0x538FB8FD, 1234567890123, 2, 0x538FB8FE, 1234567890123, 3, 0x538FB8FD, 1234567890123, 4, 0x538FB8FE, 0xFFFFFEE08E04FB35, 0, 0xD38FB8FE, 0xFFFFFEE08E04FB35, 1, 0xD38FB8FD, 0xFFFFFEE08E04FB35, 2, 0xD38FB8FD, 0xFFFFFEE08E04FB35, 3, 0xD38FB8FE, 0xFFFFFEE08E04FB35, 4, 0xD38FB8FE, 5, 0, 0x40A00000, 5, 1, 0x40A00000, 5, 2, 0x40A00000, 5, 3, 0x40A00000, 5, 4, 0x40A00000, 0xFFFFFFFFFFFFFFF9, 0, 0xC0E00000, 0xFFFFFFFFFFFFFFF9, 1, 0xC0E00000, 0xFFFFFFFFFFFFFFF9, 2, 0xC0E00000, 0xFFFFFFFFFFFFFFF9, 3, 0xC0E00000, 0xFFFFFFFFFFFFFFF9, 4, 0xC0E00000, 36028797018963967, 0, 0x5B000000, 36028797018963967, 1, 0x5AFFFFFF, 36028797018963967, 2, 0x5B000000, 36028797018963967, 3, 0x5AFFFFFF, 36028797018963967, 4, 0x5B000000, 18014398509481985, 0, 0x5A800000, 18014398509481985, 1, 0x5A800000, 18014398509481985, 2, 0x5A800001, 18014398509481985, 3, 0x5A800000, 18014398509481985, 4, 0x5A800000, 16777218, 0, 0x4B800001, 16777218, 1, 0x4B800001, 16777218, 2, 0x4B800001, 16777218, 3, 0x4B800001, 16777218, 4, 0x4B800001, 0xFFFFFFFFFEFFFFFE, 0, 0xCB800001, 0xFFFFFFFFFEFFFFFE, 1, 0xCB800001, 0xFFFFFFFFFEFFFFFE, 2, 0xCB800001, 0xFFFFFFFFFEFFFFFE, 3, 0xCB800001, 0xFFFFFFFFFEFFFFFE, 4, 0xCB800001, 16777221, 0, 0x4B800002, 16777221, 1, 0x4B800002, 16777221, 2, 0x4B800003, 16777221, 3, 0x4B800002, 16777221, 4, 0x4B800003];
+
+$fn:"f_next"() -> uint64 {
+    f_x <- f_x * 6364136223846793005 + 1442695040888963407;
+    $ret (f_x >&s 33) & 0x7FFFFFFF;
+}
+# finite pattern: zero, subnormal, tiny, ordinary and huge exponents, some with few mantissa bits so sums, products and quotients are often exact or exact ties
+$fn:"f_gen"() -> uint64 {
+    $var: uint64 a <- f_next(); $var: uint64 b <- f_next(); $var: uint64 c <- f_next(); $var: uint64 sg <- a & 1; $var: uint64 kind <- (a >&s 1) & 15; $var: uint64 ex <- 0; $var: uint64 mt <- 0;
+    $if (kind == 0) { ex <- 0; }
+    $if (kind == 1) { ex <- 1 + (b % 24); }
+    $if (kind == 2) { ex <- 230 + (b % 25); }
+    $if (kind >= 3 && kind < 6) { ex <- 1 + (b % 254); }
+    $if (kind >= 6) { ex <- 100 + (b % 55); }
+    mt <- (c * 7919 + (b >&s 8)) & 0x7FFFFF;
+    $if (kind == 3) { mt <- 0; }
+    $if (kind >= 6 && kind < 10) { mt <- (mt & 0x7FF) <&s 12; }
+    $if (ex == 0 && mt == 0 && kind == 0) { mt <- 1; }
+    $ret (sg <&s 31) | (ex <&s 23) | mt;
+}
+$fn:"f_op_soft"(uint64 o, uint64 a, uint64 b, uint64 m) -> uint64 {
+    $if (o == 0) { $ret cmp_f32_add_m(a, b, m); }
+    $if (o == 1) { $ret cmp_f32_sub_m(a, b, m); }
+    $if (o == 2) { $ret cmp_f32_mul_m(a, b, m); }
+    $ret cmp_f32_div_m(a, b, m);
+}
+$fn:"f_op_float"(uint64 o, uint64 a, uint64 b, uint64 m) -> uint64 {
+    $if (o == 0) { $ret cmpf_add_m(a, b, m); }
+    $if (o == 1) { $ret cmpf_sub_m(a, b, m); }
+    $if (o == 2) { $ret cmpf_mul_m(a, b, m); }
+    $ret cmpf_div_m(a, b, m);
+}
+$fn:"f_op_plain"(uint64 o, uint64 a, uint64 b) -> uint64 {
+    $if (o == 0) { $ret cmpf_add(a, b); }
+    $if (o == 1) { $ret cmpf_sub(a, b); }
+    $if (o == 2) { $ret cmpf_mul(a, b); }
+    $ret cmpf_div(a, b);
+}
+$fn:"f_op_soft_plain"(uint64 o, uint64 a, uint64 b) -> uint64 {
+    $if (o == 0) { $ret cmp_f32_add(a, b); }
+    $if (o == 1) { $ret cmp_f32_sub(a, b); }
+    $if (o == 2) { $ret cmp_f32_mul(a, b); }
+    $ret cmp_f32_div(a, b);
+}
+$fn:"f_bad_div"(uint64 o, uint64 b) -> bool { $ret o == 3 && (b & 0x7FFFFFFF) == 0; }
+
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 o <- 0; $var: uint64 m <- 0; $var: uint64 bad1 <- 0; $var: uint64 bad2 <- 0; $var: uint64 n <- 0; $var: bool ok1 <- true; $var: bool ok2 <- true;
+    $var: uint64 k <- 0; $var: uint64 e <- 0; $var: uint64 ev <- 0; $var: uint64 zr <- 0; $var: uint64 up <- 0; $var: uint64 dn <- 0; $var: uint64 aw <- 0; $var: uint64 h <- 0; $var: uint64 mid <- 0;
+    $var: uint64 sh1 <- 0; $var: uint64 sh2 <- 0; $var: uint64 zh1 <- 0; $var: uint64 zh2 <- 0; $var: uint64 am <- 0; $var: uint64 sd <- 0; $var: int64 q2 <- 0; $var: int64 st1 <- 0; $var: int64 st2 <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0;
+    $var: uint64 tier <- 0; $var: uint64 gl <- 0; $var: uint64 fl <- 0; $var: uint64 same <- 0; $var: uint64 pos <- 0;
+    tk_init();
+    # known answers from the independent oracle
+    bad1 <- 0; bad2 <- 0; i <- 0;
+    $while (i < 275) {
+        o <- k_ar[5 * i]; a <- k_ar[5 * i + 1]; b <- k_ar[5 * i + 2]; m <- k_ar[5 * i + 3]; e <- k_ar[5 * i + 4];
+        $if (f_op_soft(o, a, b, m) != e) { bad1 += 1; }
+        $if (f_op_float(o, a, b, m) != e) { bad2 += 1; }
+        i += 1;
+    }
+    tk_check("known_arith_soft_path", bad1 == 0);
+    tk_check("known_arith_float_path", bad2 == 0);
+    bad1 <- 0; bad2 <- 0; i <- 0;
+    $while (i < 270) {
+        a <- k_h[4 * i]; m <- k_h[4 * i + 1]; e <- k_h[4 * i + 2];
+        $if (cmp_f16_from_f32_m(a, m, &ok1) != e || (ok1 != (k_h[4 * i + 3] == 1))) { bad1 += 1; }
+        $if (cmpf_f16_from_f32_m(a, m, &ok2) != e || (ok2 != (k_h[4 * i + 3] == 1))) { bad2 += 1; }
+        i += 1;
+    }
+    tk_check("known_half_conversion_soft_path", bad1 == 0);
+    tk_check("known_half_conversion_float_path", bad2 == 0);
+    bad1 <- 0; bad2 <- 0; i <- 0;
+    $while (i < 80) {
+        a <- k_ti[3 * i]; m <- k_ti[3 * i + 1]; e <- k_ti[3 * i + 2];
+        $if (cmp_f32_to_int_m(a, m) != e) { bad1 += 1; }
+        $if (cmpf_f32_to_int_m(a, m) != e) { bad2 += 1; }
+        a <- k_fi[3 * i]; m <- k_fi[3 * i + 1]; e <- k_fi[3 * i + 2];
+        $if (cmp_f32_from_int_m(a, m) != e) { bad1 += 1; }
+        $if (cmpf_f32_from_int_m(a, m) != e) { bad2 += 1; }
+        i += 1;
+    }
+    tk_check("known_integer_conversion_soft_path", bad1 == 0);
+    tk_check("known_integer_conversion_float_path", bad2 == 0);
+    # mode zero is the default path in both implementations
+    bad1 <- 0; bad2 <- 0; i <- 0; f_x <- 99;
+    $while (i < 4000) {
+        a <- f_gen(); b <- f_gen(); o <- f_next() & 3;
+        $if (!f_bad_div(o, b)) {
+            $if (f_op_soft(o, a, b, 0) != f_op_soft_plain(o, a, b)) { bad1 += 1; }
+            $if (f_op_float(o, a, b, 0) != f_op_plain(o, a, b)) { bad2 += 1; }
+        }
+        i += 1;
+    }
+    tk_check("mode_zero_equals_default_soft_path", bad1 == 0);
+    tk_check("mode_zero_equals_default_float_path", bad2 == 0);
+    # differential, every mode, ties rich vectors
+    bad1 <- 0; n <- 0; i <- 0; f_x <- 31337;
+    $while (i < 5000) {
+        a <- f_gen(); b <- f_gen();
+        o <- 0;
+        $while (o < 4) {
+            $if (!f_bad_div(o, b)) {
+                m <- 1;
+                $while (m < 5) {
+                    $if (f_op_float(o, a, b, m) != f_op_soft(o, a, b, m)) { bad1 += 1; }
+                    n += 1; m += 1;
+                }
+            }
+            o += 1;
+        }
+        i += 1;
+    }
+    tk_check("directed_arith_matches_soft_path", bad1 == 0 && n > 79000);
+    # properties without a reference: toward negative <= nearest <= toward positive, adjacent when inexact, toward zero is one of them, away is nearest or its neighbour
+    bad1 <- 0; n <- 0; i <- 0;
+    $while (i < 4000) {
+        a <- f_gen(); b <- f_gen(); o <- f_next() & 3;
+        $if (!f_bad_div(o, b)) {
+            ev <- f_op_float(o, a, b, 0); dn <- f_op_float(o, a, b, 3); up <- f_op_float(o, a, b, 2); zr <- f_op_float(o, a, b, 1); aw <- f_op_float(o, a, b, 4);
+            $if (cmpf_lt(ev, dn) || cmpf_lt(up, ev) || cmpf_lt(up, dn)) { bad1 += 1; }
+            $if (up != dn && cmpf_next_up(dn) != up && !((dn & 0x7FFFFFFF) == 0 && (up & 0x7FFFFFFF) == 0)) { bad1 += 1; }
+            $if (zr != dn && zr != up) { bad1 += 1; }
+            $if ((ev != dn && ev != up) || (aw != dn && aw != up)) { bad1 += 1; }
+            $if (up == dn && (zr != up || ev != up || aw != up) && !((up & 0x7FFFFFFF) == 0)) { bad1 += 1; }
+            n += 1;
+        }
+        i += 1;
+    }
+    tk_check("directed_order_properties", bad1 == 0 && n > 3000);
+    # half conversion: random, midpoints and their neighbours, every mode, both signs
+    bad1 <- 0; n <- 0; i <- 0;
+    $while (i < 3000) {
+        a <- f_gen(); m <- 0;
+        $while (m < 5) {
+            $if (cmpf_f16_from_f32_m(a, m, &ok1) != cmp_f16_from_f32_m(a, m, &ok2) || ok1 != ok2) { bad1 += 1; }
+            n += 1; m += 1;
+        }
+        i += 1;
+    }
+    h <- 0;
+    $while (h < 31743) {
+        mid <- cmp_f32_mul(cmp_f32_add(cmp_f16_to_f32(h), cmp_f16_to_f32(h + 1)), 0x3F000000);
+        k <- 0;
+        $while (k < 3) {
+            a <- mid + k - 1; m <- 1;
+            $while (m < 5) {
+                $if (cmpf_f16_from_f32_m(a, m, &ok1) != cmp_f16_from_f32_m(a, m, &ok2) || ok1 != ok2) { bad1 += 1; }
+                $if (cmpf_f16_from_f32_m(a | 0x80000000, m, &ok1) != cmp_f16_from_f32_m(a | 0x80000000, m, &ok2) || ok1 != ok2) { bad1 += 1; }
+                n += 2; m += 1;
+            }
+            k += 1;
+        }
+        h += 13;
+    }
+    tk_check("directed_half_matches_soft_path", bad1 == 0 && n > 20000);
+    # integer conversions, every mode
+    bad1 <- 0; n <- 0; i <- 0;
+    $while (i < 3000) {
+        a <- f_next() * 4294967296 + f_next(); $if ((i & 3) != 0) { a <- a >&s (f_next() & 63); } $if ((i & 4) != 0) { a <- 0 - a; }
+        b <- f_gen(); m <- 0;
+        $while (m < 5) {
+            $if (cmpf_f32_from_int_m(a, m) != cmp_f32_from_int_m(a, m)) { bad1 += 1; }
+            $if (((b >&s 23) & 255) < 190 && cmpf_f32_to_int_m(b, m) != cmp_f32_to_int_m(b, m)) { bad1 += 1; }
+            n += 1; m += 1;
+        }
+        i += 1;
+    }
+    tk_check("directed_integer_conversions_match_soft_path", bad1 == 0 && n == 15000);
+    # groups of 32 in every mode against a mirror built from the integer path
+    bad1 <- 0; n <- 0; i <- 0;
+    $while (i < 150) {
+        k <- 0;
+        $while (k < 32) {
+            a <- f_gen(); a <- (a & 0x807FFFFF) | ((100 + (a >&s 24) % 40) <&s 23);
+            cmp_unit_put(g_x[0:1024], 4 * k, 4, a); k += 1;
+        }
+        m <- 0;
+        $while (m < 5) {
+            st1 <- cmpf_sym_group_m(g_x[0:1024], 32, 7, m, g_q[0:256], &sh1);
+            am <- 0; k <- 0;
+            $while (k < 32) { a <- cmp_unit_get(g_x[0:1024], 4 * k, 4) & 0x7FFFFFFF; $if (cmp_f32_lt(am, a)) { am <- a; } k += 1; }
+            sh2 <- cmp_f16_from_f32_m(cmp_f32_div_m(am, cmp_f32_from_int_m(7, m), m), m, &ok2);
+            sd <- cmp_f16_to_f32(sh2);
+            $if (st1 != 0 || sh1 != sh2) { bad1 += 1; }
+            k <- 0;
+            $while (k < 32) {
+                q2 <- cmp_f32_to_int_m(cmp_f32_div_m(cmp_unit_get(g_x[0:1024], 4 * k, 4), sd, m), m) as int64;
+                $if (q2 > 7) { q2 <- 7; }
+                $if (q2 < 0 - 7) { q2 <- 0 - 7; }
+                $if ((sd & 0x7FFFFFFF) != 0 && g_q[k] != q2) { bad1 += 1; }
+                n += 1; k += 1;
+            }
+            st2 <- cmpf_asym_group_m(g_x[0:1024], 32, 15, m, g_u[0:256], &sh1, &zh1);
+            lo <- cmp_unit_get(g_x[0:1024], 0, 4); hi <- lo; k <- 0;
+            $while (k < 32) { a <- cmp_unit_get(g_x[0:1024], 4 * k, 4); $if (cmp_f32_lt(a, lo)) { lo <- a; } $if (cmp_f32_lt(hi, a)) { hi <- a; } k += 1; }
+            sh2 <- cmp_f16_from_f32_m(cmp_f32_div_m(cmp_f32_sub_m(hi, lo, m), cmp_f32_from_int_m(15, m), m), m, &ok2);
+            zh2 <- cmp_f16_from_f32_m(lo, m, &ok2);
+            sd <- cmp_f16_to_f32(sh2); mid <- cmp_f16_to_f32(zh2);
+            $if (st2 != 0 || sh1 != sh2 || zh1 != zh2) { bad1 += 1; }
+            k <- 0;
+            $while (k < 32) {
+                q2 <- cmp_f32_to_int_m(cmp_f32_div_m(cmp_f32_sub_m(cmp_unit_get(g_x[0:1024], 4 * k, 4), mid, m), sd, m), m) as int64;
+                $if (q2 < 0) { q2 <- 0; }
+                $if (q2 > 15) { q2 <- 15; }
+                $if ((sd & 0x7FFFFFFF) != 0 && (g_u[k] as int64) != q2) { bad1 += 1; }
+                n += 1; k += 1;
+            }
+            m += 1;
+        }
+        i += 1;
+    }
+    tk_check("directed_groups_match_integer_mirror", bad1 == 0 && n == 48000);
+    # level six quant_block encoder: mode 0 writes the bytes of the engine encoder, other modes write frames the stock decoder accepts
+    f_x <- 5150; k <- 0;
+    $while (k < 111) { a <- f_gen(); a <- (a & 0x807FFFFF) | ((110 + (a >&s 24) % 25) <&s 23); cmp_unit_put(t_src[0:2048], 4 * k, 4, a); k += 1; }
+    same <- 0; n <- 0; bad1 <- 0; bad2 <- 0;
+    tier <- 1;
+    $while (tier <= 6) {
+        gl <- 2;
+        $while (gl <= 5) {
+            fl <- 0;
+            $while (fl < 4) {
+                st1 <- cmp_quant_block_encode(t_src[0:444], t_f1[0:8192], tier | (gl <&s 8) | (fl <&s 16) | (3 <&s 32), t_w[0:2048], &t_r1);
+                st2 <- cmpf_quant_block_encode(t_src[0:444], t_f2[0:8192], tier | (gl <&s 8) | (fl <&s 16) | (3 <&s 32), t_w[0:2048], 0, &t_r2);
+                n += 1;
+                $if (st1 != st2) { bad1 += 1; }
+                $if (st1 == 0 && st2 == 0) {
+                    pos <- 0;
+                    $if (t_r1.n != t_r2.n) { bad1 += 1; } $else {
+                        $while (pos < t_r1.n) { $if (t_f1[pos] != t_f2[pos]) { bad1 += 1; $break; } pos += 1; }
+                        same += 1;
+                    }
+                    m <- 1;
+                    $while (m < 5) {
+                        st2 <- cmpf_quant_block_encode(t_src[0:444], t_f2[0:8192], tier | (gl <&s 8) | (fl <&s 16) | (3 <&s 32), t_w[0:2048], m, &t_r2);
+                        $if (st2 == 0 && cmp_decode(t_f2[0:t_r2.n], t_o[0:2048], &t_r1) != 0) { bad2 += 1; }
+                        m += 1;
+                    }
+                }
+                fl += 1;
+            }
+            gl += 1;
+        }
+        tier += 1;
+    }
+    tk_check("level_six_quant_block_mode_zero_matches_engine", bad1 == 0 && n == 96 && same > 60);
+    tk_check("level_six_quant_block_directed_frames_decode", bad2 == 0);
+    tk_check("level_six_quant_block_rejects_bad_mode", cmpf_quant_block_encode(t_src[0:444], t_f2[0:8192], 1 | (2 <&s 8) | (3 <&s 32), t_w[0:2048], 5, &t_r2) == ERR_CMP_BAD_PARAMS);
+    $ret tk_finish();
+}

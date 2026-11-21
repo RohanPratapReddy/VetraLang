@@ -21,21 +21,23 @@ $const: uint64 CMP_BP_BIG <- 0xFFFFFFFFFFFF;
 $struct:CmpBp { CmpBv bv; uint64 nbits; uint64 nblk; uint64 leaves; &[uint64] tab; }
 
 $fn:"cmp_bp_pow_two"(uint64 n) -> uint64 { $var: uint64 p <- 1; $while (p < n) { p <- p * 2; } $ret p; }
-$fn:"cmp_bp_slab_words"(uint64 nbits) -> uint64 { $ret 2 * cmp_bp_pow_two((nbits + 63) // 64); }
+$fn:"cmp_bp_slab_words"(uint64 nbits) -> uint64 { $ret 4 * cmp_bp_pow_two((nbits + 63) // 64); }
 $fn:"cmp_bp_bit"(&CmpBp t, uint64 p) -> uint64 { $ret ((t.bv.image[t.bv.bits_off + (p >&s 3)] as uint64) >&s (p & 7)) & 1; }
 $fn:"cmp_bp_excess"(&CmpBp t, uint64 p) -> uint64 { $ret 2 * cmp_bv_rank1(&t.bv, p) - p; }
 
 $fn:"cmp_bp_open"(&[uint8] f, &[uint64] slab, &CmpBp t) -> int64 {
-    $var: int64 st <- 0; $var: uint64 n <- 0; $var: uint64 nblk <- 0; $var: uint64 pw <- 0; $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 mn <- 0; $var: uint64 b <- 0; $var: uint64 bit <- 0;
-    st <- cmp_bv_open(f, &t.bv);
+    $var: int64 st <- 0; $var: uint64 n <- 0; $var: uint64 nblk <- 0; $var: uint64 pw <- 0; $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 mn <- 0; $var: uint64 b <- 0; $var: uint64 bit <- 0; $var: uint64 mc <- 0;
+    st <- cmp_bv_open_codec(f, &t.bv, CMP_C_BALANCED_PARENS);
+    $if (st == ERR_CMP_NOT_SCAN_CAPABLE) { st <- cmp_bv_open_codec(f, &t.bv, CMP_C_BITVECTOR); }
     $if (st != 0) { $ret st; }
     n <- t.bv.nbits;
     $if (n % 2 != 0 || t.bv.ones * 2 != n) { $ret ERR_CMP_BAD_FRAME; }
     nblk <- (n + 63) // 64; pw <- cmp_bp_pow_two(nblk);
-    $if (slab.len < 2 * pw) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (slab.len < 4 * pw) { $ret ERR_CMP_DST_TOO_SMALL; }
     i <- 0;
     $while (i < 2 * pw) { slab[i] <- CMP_BP_BIG; i += 1; }
-    i <- 0; e <- 0; mn <- CMP_BP_BIG;
+    $while (i < 4 * pw) { slab[i] <- 0; i += 1; }
+    i <- 0; e <- 0; mn <- CMP_BP_BIG; mc <- 0;
     $while (i < n) {
         bit <- ((f[t.bv.bits_off + (i >&s 3)] as uint64) >&s (i & 7)) & 1;
         $if (bit != 0) { e += 1; }
@@ -43,16 +45,17 @@ $fn:"cmp_bp_open"(&[uint8] f, &[uint64] slab, &CmpBp t) -> int64 {
             $if (e == 0) { $ret ERR_CMP_BAD_FRAME; }
             e -= 1;
         }
-        $if (e < mn) { mn <- e; }
+        $if (e < mn) { mn <- e; mc <- 1; } $else $if (e == mn) { mc += 1; }
         i += 1;
-        $if ((i & 63) == 0 || i == n) { b <- (i - 1) // 64; slab[pw + b] <- mn; mn <- CMP_BP_BIG; }
+        $if ((i & 63) == 0 || i == n) { b <- (i - 1) // 64; slab[pw + b] <- mn; slab[2 * pw + pw + b] <- mc; mn <- CMP_BP_BIG; mc <- 0; }
     }
     $if (e != 0) { $ret ERR_CMP_BAD_FRAME; }
     i <- pw;
     $while (i > 1) {
         i -= 1;
-        slab[i] <- slab[2 * i];
-        $if (slab[2 * i + 1] < slab[i]) { slab[i] <- slab[2 * i + 1]; }
+        slab[i] <- slab[2 * i]; slab[2 * pw + i] <- slab[2 * pw + 2 * i];
+        $if (slab[2 * i + 1] < slab[i]) { slab[i] <- slab[2 * i + 1]; slab[2 * pw + i] <- slab[2 * pw + 2 * i + 1]; }
+        $else $if (slab[2 * i + 1] == slab[i]) { slab[2 * pw + i] <- slab[2 * pw + i] + slab[2 * pw + 2 * i + 1]; }
     }
     t.nbits <- n; t.nblk <- nblk; t.leaves <- pw; t.tab <- slab;
     $ret 0;
@@ -60,7 +63,7 @@ $fn:"cmp_bp_open"(&[uint8] f, &[uint64] slab, &CmpBp t) -> int64 {
 
 $fn:"cmp_bp_encode_bits"(&[uint8] bits, uint64 nbits, &[uint8] dst, &CmpRes r) -> int64 {
     $if (nbits == 0 || bits.len < (nbits + 7) // 8) { $ret ERR_CMP_BAD_PARAMS; }
-    $ret cmp_bitvector_encode(bits[0:(nbits + 7) // 8], dst, 512 | (nbits <&s 16), r);
+    $ret cmp_bitvector_encode_as(CMP_C_BALANCED_PARENS, bits[0:(nbits + 7) // 8], dst, 512 | (nbits <&s 16), r);
 }
 $fn:"cmp_bp_encode"(&[uint8] text, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64 {
     $var: uint64 n <- text.len; $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 nb <- (text.len + 7) // 8;
@@ -221,18 +224,46 @@ $fn:"cmp_bp_subtree_size"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
     r.n <- (c.n - i + 1) // 2;
     $ret 0;
 }
-$fn:"cmp_bp_degree"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
-    $var: CmpRes c; $var: int64 st <- 0; $var: uint64 d <- 0; $var: uint64 x <- 0;
-    st <- cmp_bp_first_child(t, i, &c);
-    $if (st == ERR_CMP_NOT_FOUND) { r.n <- 0; $ret 0; }
-    $if (st != 0) { $ret st; }
-    x <- c.n; d <- 1;
-    $while (true) {
-        st <- cmp_bp_next_sibling(t, x, &c);
-        $if (st == ERR_CMP_NOT_FOUND) { r.n <- d; $ret 0; }
-        $if (st != 0) { $ret st; }
-        x <- c.n; d += 1;
+# merges a candidate minimum (v, c) into (*mn, *cnt)
+$fn:"cmp_bp_merge"(&uint64 mn, &uint64 cnt, uint64 v, uint64 c) {
+    $if (v < *mn) { *mn <- v; *cnt <- c; $ret; }
+    $if (v == *mn) { *cnt <- *cnt + c; }
+    $ret;
+}
+# least value of E(q + 1) over the bits q in [from, end) and how many times it is reached (scan of one partial block)
+$fn:"cmp_bp_scan_min"(&CmpBp t, uint64 from, uint64 end, &uint64 mn, &uint64 cnt) {
+    $var: uint64 e <- cmp_bp_excess(t, from); $var: uint64 q <- from;
+    $while (q < end) {
+        $if (cmp_bp_bit(t, q) != 0) { e += 1; } $else { e -= 1; }
+        cmp_bp_merge(mn, cnt, e, 1);
+        q += 1;
     }
+    $ret;
+}
+# least value of E(q + 1) over the bits q in [lo, hi] and its multiplicity: two partial blocks by scan, the blocks between by the minimum tree (count of the minimum kept per node), O(log n) nodes
+$fn:"cmp_bp_range_min"(&CmpBp t, uint64 lo, uint64 hi, &uint64 mn, &uint64 cnt) {
+    $var: uint64 bl <- lo // 64; $var: uint64 bh <- hi // 64; $var: uint64 l <- 0; $var: uint64 r <- 0; $var: uint64 cb <- 2 * t.leaves;
+    *mn <- CMP_BP_BIG; *cnt <- 0;
+    $if (bl == bh) { cmp_bp_scan_min(t, lo, hi + 1, mn, cnt); $ret; }
+    cmp_bp_scan_min(t, lo, (bl + 1) * 64, mn, cnt);
+    cmp_bp_scan_min(t, bh * 64, hi + 1, mn, cnt);
+    l <- t.leaves + bl + 1; r <- t.leaves + bh;
+    $while (l < r) {
+        $if ((l & 1) == 1) { cmp_bp_merge(mn, cnt, t.tab[l], t.tab[cb + l]); l += 1; }
+        $if ((r & 1) == 1) { r -= 1; cmp_bp_merge(mn, cnt, t.tab[r], t.tab[cb + r]); }
+        l <- l >&s 1; r <- r >&s 1;
+    }
+    $ret;
+}
+# number of children: the closes of the children are the positions of the range (i, close) where E(q + 1) is the minimum E(i) + 1, so the degree is the multiplicity of the minimum over that range: O(log n) with the minimum tree, no walk over the siblings
+$fn:"cmp_bp_degree"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $var: CmpRes c; $var: int64 st <- 0; $var: uint64 mn <- 0; $var: uint64 cnt <- 0;
+    st <- cmp_bp_find_close(t, i, &c);
+    $if (st != 0) { $ret st; }
+    $if (c.n == i + 1) { r.n <- 0; $ret 0; }
+    cmp_bp_range_min(t, i + 1, c.n - 1, &mn, &cnt);
+    $if (mn != cmp_bp_excess(t, i) + 1) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- cnt;
     $ret 0;
 }
 $fn:"cmp_bp_is_leaf"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {

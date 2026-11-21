@@ -1,13 +1,20 @@
 $lang: 6;
-# compression_float (level six sub-module of the compression engine): the float steps of the engine (binary32 and binary16 conversion, add, subtract, multiply, divide, round to nearest even, the quant_block scale and group rules of docs/platform/vvm/19 section 3) written with the language's native float types. Every function takes and returns bit patterns (uint64) exactly like compression/soft_float, so the two paths are interchangeable and differential tests compare them bit for bit. Rounding mode: round to nearest even only (the only mode the native operations and the soft path have). Non finite results are the canonical quiet NaN 0x7FC00000 or the signed infinity.
+# compression_float (level six sub-module of the compression engine): the float steps of the engine (binary32 and binary16 conversion, add, subtract, multiply, divide, round to nearest even, the quant_block scale and group rules of docs/platform/vvm/19 section 3) written with the language's native float types. Every function takes and returns bit patterns (uint64) exactly like compression/soft_float, so the two paths are interchangeable and differential tests compare them bit for bit. Rounding mode: round to nearest even by default; the directed modes (toward zero, toward positive infinity, toward negative infinity, to nearest ties away) are the functions with the suffix _m (modes, directed_arith, directed_convert, directed_quant), derived from the nearest even result and the exact rounding error, and the level six quant_block encoder is quant_block. Non finite results are the canonical quiet NaN 0x7FC00000 or the signed infinity.
 # Import: $import: $vvm::compression_float;   (roots vvm, sc, bt; parts need language level six)
 #   bits   cmpf_from_bits, cmpf_to_bits, cmpf_wide, cmpf_pow_two        arith  cmpf_add, cmpf_sub, cmpf_mul, cmpf_div, cmpf_lt
 #   convert  cmpf_rne, cmpf_f16_from_f32, cmpf_f16_to_f32, cmpf_f32_from_int, cmpf_f32_to_int_rne
+#   modes  CMPF_RM_*, cmpf_next_up, cmpf_next_down, cmpf_fix, cmpf_int_mode      directed_arith  cmpf_add_m, cmpf_sub_m, cmpf_mul_m, cmpf_div_m
+#   directed_convert  cmpf_f32_to_int_m, cmpf_f32_from_int_m, cmpf_f16_from_f32_m      directed_quant  cmpf_*_m scale, code, value, group      quant_block  cmpf_quant_block_encode
 #   quant  cmpf_sym_scale, cmpf_sym_code, cmpf_sym_value, cmpf_asym_scale, cmpf_asym_zero, cmpf_asym_code, cmpf_asym_value, cmpf_sym_group, cmpf_asym_group
 $pub $module: bits;
 $pub $module: arith;
 $pub $module: convert;
 $pub $module: quant;
+$pub $module: modes;
+$pub $module: directed_arith;
+$pub $module: directed_convert;
+$pub $module: directed_quant;
+$pub $module: quant_block;
 # exports: begin
 $export: $all;
 # exports: end

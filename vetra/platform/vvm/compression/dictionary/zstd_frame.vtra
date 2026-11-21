@@ -1,7 +1,7 @@
 $lang: 1;
-# zstd_frame.vtra (module dictionary): zstd frames that use a tenant raw content dictionary (docs/platform/vvm/17 section 5.3 and 8). Frame: codec 17, flags checksum and dict_used, params 13 bytes: level u8, dict_id u32, dict_xxh_sixty_four u64 (registry entry kind 0); payload one zstd frame with content size equal to raw_len, window at most 8 MiB, checksum flag clear, the dictionary id field either absent or equal to dict_id, frame end equals payload end. The stock decoder (cmp_decode) refuses such a frame with ERR_CMP_DICT_MISMATCH.
+# zstd_frame.vtra (module dictionary): zstd frames that use a tenant raw content dictionary (docs/platform/vvm/17 section 5.3 and 8). Frame: codec 17, flags checksum and dict_used, params 13 bytes: level u8, dict_id u32, dict_xxh_sixty_four u64 (registry entry kind 0 raw content or kind 2 entropy format dictionary); payload one zstd frame with content size equal to raw_len, window at most 8 MiB, checksum flag clear, the dictionary id field either absent or equal to dict_id, frame end equals payload end. The stock decoder without a registry (cmp_decode) refuses such a frame with ERR_CMP_DICT_MISMATCH; the registry taking decoder is cmp_decode_tenant (codecs.vtra).
 #   cmp_dict_zstd_decode(&CmpCtx cx, &CmpDictTable t, tenant, &[uint8] frame, &[uint8] out, &CmpRes r) -> int64   requires the zstd provider active in cx (cmp_provider_register); wrong tenant, unknown id or hash differing from the registry: ERR_CMP_DICT_MISMATCH
-#   cmp_dict_zstd_encode(&CmpCtx cx, &CmpDictTable t, tenant, dict_id, level, &MatchWs w, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64   entry (tenant, dict_id) of kind 0 (else ERR_CMP_DICT_MISMATCH), level 1..22 (0 or 255 means 3, else ERR_CMP_BAD_PARAMS), the compressing encoder of match_encoder with the dictionary as history and its id in the frame header; dst of 24 + 13 + cmp_match_bound(src.len) + 4 bytes always suffices; a frame the decoder would refuse (ratio cap) is not returned; deterministic
+#   cmp_dict_zstd_encode(&CmpCtx cx, &CmpDictTable t, tenant, dict_id, level, &MatchWs w, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64   entry (tenant, dict_id) of kind 0 or 2 (else ERR_CMP_DICT_MISMATCH; kind 2 uses the Huffman table, sequence tables and repeat offsets of the dictionary for the first block), level 1..22 (0 or 255 means 3, else ERR_CMP_BAD_PARAMS), the compressing encoder of match_encoder with the dictionary as history and its id in the frame header; dst of 24 + 13 + cmp_match_bound(src.len) + 4 bytes always suffices; a frame the decoder would refuse (ratio cap) is not returned; deterministic
 #   cmp_dict_zstd_end(&[uint8] s, raw_len, dict_id) -> uint64   end of the one zstd frame (0 when malformed or a rule above is broken)
 $import: $sc::compress::errors;
 $import: $sc::compress::zstd_decoder;
@@ -75,7 +75,7 @@ $fn:"cmp_dict_zstd_decode"(&CmpCtx cx, &CmpDictTable t, uint64 tenant, &[uint8] 
     id <- cmp_get32(f, fr.params_off + 1); h <- cmp_get32(f, fr.params_off + 5) | (cmp_get32(f, fr.params_off + 9) <&s 32);
     st <- cmp_dict_check(t, tenant, id, h, &q);
     $if (st != 0) { $ret st; }
-    $if (cmp_dict_kind(t, q.n) != 0) { $ret ERR_CMP_DICT_MISMATCH; }
+    $if (cmp_dict_kind(t, q.n) == 1) { $ret ERR_CMP_DICT_MISMATCH; }
     $if (cmp_dict_zstd_end(f[fr.payload_off:fr.payload_off + fr.payload_len], fr.raw_len, id) != fr.payload_len) { $ret ERR_CMP_BAD_FRAME; }
     $if (out.len < fr.raw_len) { $ret ERR_CMP_DST_TOO_SMALL; }
     dl <- cmp_dict_len(t, q.n); o <- cmp_dict_off(q.n);
@@ -86,14 +86,15 @@ $fn:"cmp_dict_zstd_decode"(&CmpCtx cx, &CmpDictTable t, uint64 tenant, &[uint8] 
     $ret 0;
 }
 $fn:"cmp_dict_zstd_encode"(&CmpCtx cx, &CmpDictTable t, uint64 tenant, uint64 id, uint64 level, &MatchWs w, &[uint8] s, &[uint8] d, &CmpRes r) -> int64 {
-    $var: CmpRes q; $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 lv <- level; $var: uint64 o <- 0; $var: uint64 dl <- 0; $var: uint64 h <- 0;
+    $var: uint64 qs <- 0; $var: CmpRes q; $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 lv <- level; $var: uint64 o <- 0; $var: uint64 dl <- 0; $var: uint64 h <- 0;
     $if (lv == 0 || lv == 255) { lv <- 3; }
     $if (lv > 22 || s.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
     st <- cmp_dict_lookup(t, tenant, id, &q);
-    $if (st != 0 || cmp_dict_kind(t, q.n) != 0) { $ret ERR_CMP_DICT_MISMATCH; }
+    $if (st != 0 || cmp_dict_kind(t, q.n) == 1) { $ret ERR_CMP_DICT_MISMATCH; }
     $if (d.len < 24 + 13 + 4 + 8) { $ret ERR_CMP_DST_TOO_SMALL; }
-    h <- q.aux; dl <- cmp_dict_len(t, q.n); o <- cmp_dict_off(q.n);
-    st <- cmp_match_compress(w, s, t.arena[o:o + dl], id, lv, d[37:d.len - 4], &q);
+    h <- q.aux; qs <- q.n; dl <- cmp_dict_len(t, q.n); o <- cmp_dict_off(q.n);
+    $if (cmp_dict_kind(t, qs) == 2) { st <- cmp_match_compress_entropy(w, s, t.arena[o:o + dl], lv, d[37:d.len - 4], &q); }
+    $else { st <- cmp_match_compress(w, s, t.arena[o:o + dl], id, lv, d[37:d.len - 4], &q); }
     $if (st != 0) { $ret st; }
     cmp_put8(d, 24, lv); cmp_put32(d, 25, id); cmp_put32(d, 29, h & 0xFFFFFFFF); cmp_put32(d, 33, h >&s 32);
     st <- cmp_frame_seal(d, 17, 255, 3, s.len, s.len, 13, q.n, r);

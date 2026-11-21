@@ -7,7 +7,7 @@ $lang: 1;
 #   compress_zstd_decompress(&CompZstd z, &[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64        every frame of src, no dictionary
 #   compress_zstd_decompress_dict(&CompZstd z, &[uint8] src, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 out_len) -> int64
 #         dict is a raw content dictionary (history before the first byte of every frame); a frame that names a dictionary id needs a nonempty dict
-#         (ERR_COMP_DICTIONARY_MISMATCH otherwise); an entropy dictionary (magic EC30A437) is ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD
+#         (ERR_COMP_DICTIONARY_MISMATCH otherwise); an entropy format dictionary (magic EC30A437, see compress_zs_dict_parse) primes the Huffman table, the three FSE tables and the repeat offsets at the start of every frame, and a frame that names another id is ERR_COMP_DICTIONARY_MISMATCH; a malformed one is ERR_COMP_CORRUPT_HEADER_OR_MAGIC
 #   compress_zstd_frame_content_size(&[uint8] src, &uint64 size) -> int64    0 with *size, or 1 when the frame header does not carry it; error statuses as usual
 # Limits: a window above 128 MiB (1 << 27) is ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; block sizes above 128 KiB are corrupt; the declared content size must match.
 # Corruption is always reported as ERR_COMP_CORRUPT_HEADER_OR_MAGIC (structure), ERR_COMP_TRUNCATED_STREAM (data ends early) or ERR_COMP_CHECKSUM_MISMATCH.
@@ -305,6 +305,70 @@ $fn:"compress_zs_huf_stream"(&CompZstd z, &[uint8] src, uint64 count, uint64 o) 
     $if (b.left != 0) { $ret 1; }
     $ret 0;
 }
+# the Huffman tree description (header byte, then direct 4 bit weights or an FSE coded weight list) at src[pin .. q]: fills z.wts[0 .. *nwo] (the last weight is implied) and sets *pout to the first byte after it; status 0 or an error
+$fn:"compress_zs_huf_desc"(&CompZstd z, &[uint8] src, uint64 pin, uint64 q, &uint64 nwo, &uint64 pout) -> int64 {
+    $var: uint64 p <- pin; $var: uint64 h0 <- 0; $var: uint64 nw <- 0; $var: uint64 tl <- 0; $var: uint64 k <- 0; $var: uint64 u <- 0; $var: uint64 al <- 0; $var: uint64 nsy <- 0;
+    $var: CompBack wb; $var: uint64 st1 <- 0; $var: uint64 st2 <- 0; $var: uint64 e1 <- 0; $var: uint64 e2 <- 0; $var: bool stop <- false; $var: uint64 which <- 0;
+    $if (p >= q) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    h0 <- src[p] as uint64;
+    p += 1;
+    $if (h0 >= 128) {
+        nw <- h0 - 127;
+        $if (nw > 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        tl <- (nw + 1) // 2;
+        $if (p + tl > q) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        k <- 0;
+        $while (k < nw) {
+            $if ((k & 1) == 0) { z.wts[k] <- (src[p + k // 2] >&s 4) as uint8; } $else { z.wts[k] <- (src[p + k // 2] & 15) as uint8; }
+            k += 1;
+        }
+        p += tl;
+    } $else {
+        tl <- h0;
+        $if (tl == 0 || p + tl > q) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        u <- compress_zs_fse_read(z, src[p:p + tl], 0, 12, 6, &al, &nsy);
+        $if (u == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        compress_zs_fse_build(z, z.wt[0:64], nsy, al);
+        $if (!compress_back_init(&wb, src[p + u:p + tl])) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        st1 <- compress_back_get(&wb, al);
+        st2 <- compress_back_get(&wb, al);
+        nw <- 0;
+        stop <- false;
+        which <- 0;
+        $while (!stop) {
+            $if (nw >= 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $if (which == 0) {
+                e1 <- z.wt[st1] as uint64;
+                z.wts[nw] <- (e1 & 255) as uint8;
+                nw += 1;
+                st1 <- (e1 >&s 16) + compress_back_get(&wb, (e1 >&s 8) & 255);
+                $if (wb.over != 0) {
+                    $if (nw >= 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                    z.wts[nw] <- (z.wt[st2] & 255) as uint8;
+                    nw += 1;
+                    stop <- true;
+                }
+                which <- 1;
+            } $else {
+                e2 <- z.wt[st2] as uint64;
+                z.wts[nw] <- (e2 & 255) as uint8;
+                nw += 1;
+                st2 <- (e2 >&s 16) + compress_back_get(&wb, (e2 >&s 8) & 255);
+                $if (wb.over != 0) {
+                    $if (nw >= 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                    z.wts[nw] <- (z.wt[st1] & 255) as uint8;
+                    nw += 1;
+                    stop <- true;
+                }
+                which <- 0;
+            }
+        }
+        p += tl;
+    }
+    *nwo <- nw; *pout <- p;
+    $ret 0;
+}
+
 
 # decodes the literals section at src[at ..]; sets *lsize (regenerated size) and *used (bytes of the section); status 0 or an error
 $fn:"compress_zs_literals"(&CompZstd z, &[uint8] src, uint64 at, uint64 block_end, uint64 bmax, &uint64 lsize, &uint64 used) -> int64 {
@@ -405,62 +469,8 @@ $fn:"compress_zs_literals"(&CompZstd z, &[uint8] src, uint64 at, uint64 block_en
     q <- p + cs;
     $if (typ == 2) {
         # tree description
-        $if (p >= q) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-        h0 <- src[p] as uint64;
-        p += 1;
-        $if (h0 >= 128) {
-            nw <- h0 - 127;
-            $if (nw > 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-            tl <- (nw + 1) // 2;
-            $if (p + tl > q) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-            k <- 0;
-            $while (k < nw) {
-                $if ((k & 1) == 0) { z.wts[k] <- (src[p + k // 2] >&s 4) as uint8; } $else { z.wts[k] <- (src[p + k // 2] & 15) as uint8; }
-                k += 1;
-            }
-            p += tl;
-        } $else {
-            tl <- h0;
-            $if (tl == 0 || p + tl > q) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-            u <- compress_zs_fse_read(z, src[p:p + tl], 0, 12, 6, &al, &nsy);
-            $if (u == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-            compress_zs_fse_build(z, z.wt[0:64], nsy, al);
-            $if (!compress_back_init(&wb, src[p + u:p + tl])) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-            st1 <- compress_back_get(&wb, al);
-            st2 <- compress_back_get(&wb, al);
-            nw <- 0;
-            stop <- false;
-            which <- 0;
-            $while (!stop) {
-                $if (nw >= 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-                $if (which == 0) {
-                    e1 <- z.wt[st1] as uint64;
-                    z.wts[nw] <- (e1 & 255) as uint8;
-                    nw += 1;
-                    st1 <- (e1 >&s 16) + compress_back_get(&wb, (e1 >&s 8) & 255);
-                    $if (wb.over != 0) {
-                        $if (nw >= 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-                        z.wts[nw] <- (z.wt[st2] & 255) as uint8;
-                        nw += 1;
-                        stop <- true;
-                    }
-                    which <- 1;
-                } $else {
-                    e2 <- z.wt[st2] as uint64;
-                    z.wts[nw] <- (e2 & 255) as uint8;
-                    nw += 1;
-                    st2 <- (e2 >&s 16) + compress_back_get(&wb, (e2 >&s 8) & 255);
-                    $if (wb.over != 0) {
-                        $if (nw >= 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-                        z.wts[nw] <- (z.wt[st1] & 255) as uint8;
-                        nw += 1;
-                        stop <- true;
-                    }
-                    which <- 0;
-                }
-            }
-            p += tl;
-        }
+        st <- compress_zs_huf_desc(z, src, p, q, &nw, &p);
+        $if (st != 0) { $ret st; }
         $if (compress_zs_huf_build(z, nw) != 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
     } $else {
         $if (z.hf_ok == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
@@ -701,6 +711,86 @@ $fn:"compress_zs_sequences"(&CompZstd z, &[uint8] src, uint64 at, uint64 end, ui
     $ret 0;
 }
 
+# ---- entropy format dictionaries (RFC 8878 section 5): magic EC30A437, dictionary id, Huffman table, offset, match length and literal length FSE tables, three repeat offsets, content
+$struct:CompZstdDict {
+    uint64 id;
+    uint64 off;
+    uint64 nw;
+    Arr[uint8:256] wts;
+    Arr[int32:64] ll_norm;
+    Arr[int32:64] of_norm;
+    Arr[int32:64] ml_norm;
+    uint64 ll_al;
+    uint64 ll_ns;
+    uint64 of_al;
+    uint64 of_ns;
+    uint64 ml_al;
+    uint64 ml_ns;
+    uint64 rep1;
+    uint64 rep2;
+    uint64 rep3;
+}
+
+# true when dict starts with the entropy dictionary magic
+$fn:"compress_zs_dict_is_entropy"(&[uint8] dict) -> bool {
+    $ret dict.len >= 4 && compress_le32(dict, 0) == 0xEC30A437;
+}
+
+# parses and validates an entropy dictionary into d (z is scratch): id nonzero, a valid Huffman table, three FSE tables, three nonzero repeat offsets no larger than the content, content of at least one byte; d.off is the first content byte; status 0 or ERR_COMP_CORRUPT_HEADER_OR_MAGIC / ERR_COMP_TRUNCATED_STREAM
+$fn:"compress_zs_dict_parse"(&CompZstd z, &[uint8] dict, &CompZstdDict d) -> int64 {
+    $var: uint64 p <- 8; $var: uint64 nw <- 0; $var: uint64 k <- 0; $var: uint64 u <- 0; $var: uint64 al <- 0; $var: uint64 ns <- 0; $var: int64 st <- 0;
+    $if (dict.len < 8 || compress_le32(dict, 0) != 0xEC30A437) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    d.id <- compress_le32(dict, 4);
+    $if (d.id == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    st <- compress_zs_huf_desc(z, dict, p, dict.len, &nw, &p);
+    $if (st != 0) { $ret st; }
+    k <- 0;
+    $while (k < nw) { d.wts[k] <- z.wts[k]; k += 1; }
+    d.nw <- nw;
+    $if (compress_zs_huf_build(z, nw) != 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    u <- compress_zs_fse_read(z, dict, p, 31, 8, &al, &ns);
+    $if (u == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    k <- 0;
+    $while (k < ns) { d.of_norm[k] <- z.norm[k]; k += 1; }
+    d.of_al <- al; d.of_ns <- ns; p += u;
+    u <- compress_zs_fse_read(z, dict, p, 52, 9, &al, &ns);
+    $if (u == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    k <- 0;
+    $while (k < ns) { d.ml_norm[k] <- z.norm[k]; k += 1; }
+    d.ml_al <- al; d.ml_ns <- ns; p += u;
+    u <- compress_zs_fse_read(z, dict, p, 35, 9, &al, &ns);
+    $if (u == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    k <- 0;
+    $while (k < ns) { d.ll_norm[k] <- z.norm[k]; k += 1; }
+    d.ll_al <- al; d.ll_ns <- ns; p += u;
+    $if (p + 12 >= dict.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    d.rep1 <- compress_le32(dict, p); d.rep2 <- compress_le32(dict, p + 4); d.rep3 <- compress_le32(dict, p + 8);
+    p += 12;
+    d.off <- p;
+    $if (d.rep1 == 0 || d.rep2 == 0 || d.rep3 == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $if (d.rep1 > dict.len - p || d.rep2 > dict.len - p || d.rep3 > dict.len - p) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $ret 0;
+}
+
+# installs the tables and repeat offsets of a parsed dictionary as the decoder state at the start of a frame
+$fn:"compress_zs_dict_prime"(&CompZstd z, &CompZstdDict d) {
+    $var: uint64 k <- 0;
+    k <- 0;
+    $while (k < d.nw) { z.wts[k] <- d.wts[k]; k += 1; }
+    compress_zs_huf_build(z, d.nw);
+    k <- 0;
+    $while (k < d.of_ns) { z.norm[k] <- d.of_norm[k]; k += 1; }
+    compress_zs_fse_build(z, z.of_t[0:256], d.of_ns, d.of_al); z.of_al <- d.of_al; z.of_ok <- 1;
+    k <- 0;
+    $while (k < d.ml_ns) { z.norm[k] <- d.ml_norm[k]; k += 1; }
+    compress_zs_fse_build(z, z.ml_t[0:512], d.ml_ns, d.ml_al); z.ml_al <- d.ml_al; z.ml_ok <- 1;
+    k <- 0;
+    $while (k < d.ll_ns) { z.norm[k] <- d.ll_norm[k]; k += 1; }
+    compress_zs_fse_build(z, z.ll_t[0:512], d.ll_ns, d.ll_al); z.ll_al <- d.ll_al; z.ll_ok <- 1;
+    z.rep1 <- d.rep1; z.rep2 <- d.rep2; z.rep3 <- d.rep3;
+    $ret;
+}
+
 # frame header parse; returns bytes used or 0 on error. *window, *csize (0xFFFFFFFFFFFFFFFF when absent), *flags (bit0 checksum), *dictid
 $fn:"compress_zs_header"(&[uint8] src, uint64 at, &uint64 window, &uint64 csize, &uint64 flags, &uint64 dictid, &int64 err) -> uint64 {
     $var: uint64 d <- 0;
@@ -799,9 +889,16 @@ $fn:"compress_zstd_decompress_dict"(&CompZstd z, &[uint8] src, &[uint8] dst, &[u
     $var: int64 st <- 0;
     $var: uint64 q <- 0;
     $var: uint64 byte <- 0;
+    $var: CompZstdDict dd;
+    $var: uint64 ed <- 0;
+    $var: uint64 doff <- 0;
     *out_len <- 0;
     $if (src.len == 0) { $ret ERR_COMP_TRUNCATED_STREAM; }
-    $if (dict.len >= 4 && compress_le32(dict, 0) == 0xEC30A437) { $ret ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD; }
+    $if (compress_zs_dict_is_entropy(dict)) {
+        st <- compress_zs_dict_parse(z, dict, &dd);
+        $if (st != 0) { $ret st; }
+        ed <- 1; doff <- dd.off;
+    }
     $while (at < src.len) {
         $if (at + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
         magic <- compress_le32(src, at);
@@ -817,12 +914,14 @@ $fn:"compress_zstd_decompress_dict"(&CompZstd z, &[uint8] src, &[uint8] dst, &[u
         $if (u == 0) { $ret err; }
         $if (window > 134217728) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
         $if (did != 0 && dict.len == 0) { $ret ERR_COMP_DICTIONARY_MISMATCH; }
+        $if (ed != 0 && did != 0 && did != dd.id) { $ret ERR_COMP_DICTIONARY_MISMATCH; }
         $if (csize != 0xFFFFFFFFFFFFFFFF && max_out != 0 && csize > max_out - oe && csize + oe > max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
         $if (csize != 0xFFFFFFFFFFFFFFFF && csize > 1099511627776) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
         at += u;
         fstart <- oe;
         z.ll_ok <- 0; z.of_ok <- 0; z.ml_ok <- 0; z.hf_ok <- 0;
         z.rep1 <- 1; z.rep2 <- 4; z.rep3 <- 8;
+        $if (ed != 0) { compress_zs_dict_prime(z, &dd); }
         bmax <- 131072;
         $if (window < bmax) { bmax <- window; }
         $if (window == 0) { bmax <- 131072; }
@@ -859,7 +958,7 @@ $fn:"compress_zstd_decompress_dict"(&CompZstd z, &[uint8] src, &[uint8] dst, &[u
                 q <- at + bsz;
                 st <- compress_zs_literals(z, src, at, q, bmax, &lsize, &used);
                 $if (st != 0) { $ret st; }
-                st <- compress_zs_sequences(z, src, at + used, q, lsize, dst, dict, fstart, window, max_out, &oe);
+                st <- compress_zs_sequences(z, src, at + used, q, lsize, dst, dict[doff:dict.len], fstart, window, max_out, &oe);
                 $if (st != 0) { $ret st; }
                 at <- q;
             }

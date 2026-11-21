@@ -5,7 +5,6 @@ $lang: 1;
 #       samples = the concatenation of the tenant's segments, lens[i] = byte length of segment i (sum must equal samples.len), meta[i] = (owner_tenant << 1) | secret_bit of segment i; a segment of another tenant or a secret one is VMEM_ERR_POLICY_VIOLATION (nothing is read); cap at most 65536, out at least cap bytes (ERR_CMP_DST_TOO_SMALL)
 #       Units: tokens = maximal runs of one byte class (identifier bytes 0-9 A-Z a-z _ $, or all others), split at 32 bytes, never crossing a segment; only tokens of 3 bytes or more seen at least twice are candidates; at most 16384 distinct tokens are tracked (later new ones are ignored, in input order)
 #       Selection order: count descending, then the token bytes ascending (a shorter token before its extension), taken while the total stays within cap; layout: the selected tokens in reverse selection order (the most frequent last, nearest to the data, so its offsets are the smallest); r.n = bytes written, r.aux = tokens used
-$import: $vvm::memory::errors;
 $import: ../errors;
 $import: ../frame;
 
@@ -47,7 +46,7 @@ $fn:"cmp_dict_train"(&CmpDictTrain w, uint64 tenant, &[uint8] s, &[uint64] lens,
     $if (lens.len != meta.len || cap == 0 || cap > 65536) { $ret ERR_CMP_BAD_PARAMS; }
     i <- 0;
     $while (i < lens.len) {
-        $if ((meta[i] & 1) != 0 || (meta[i] >&s 1) != tenant) { $ret VMEM_ERR_POLICY_VIOLATION; }
+        $if ((meta[i] & 1) != 0 || (meta[i] >&s 1) != tenant) { $ret CMP_DICT_POLICY_VIOLATION; }
         sum += lens[i]; i += 1;
     }
     $if (sum != s.len) { $ret ERR_CMP_BAD_PARAMS; }

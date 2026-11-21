@@ -1,0 +1,147 @@
+$lang: 1;
+# map_store.vtra (module stores): the map store of docs/platform/vvm/18 section 4 (keys column, values column, index) as a store image of kind 5, for 64 bit keys and values. Segments: 0 meta (raw frame: magic 0x5350414D u32, n u32, slots u32), 1 keys (n * 8 bytes, cmp_store_best), 2 values (n * 8 bytes), 3 index (slots * 4 bytes, raw: the hot path stays uncompressed). The index is open addressing with linear probing over a multiplicative hash of the key (slot = (key * 0x9E3779B97F4A7C15) >> (64 - log2 slots)); an entry is the key id plus one, zero is empty; slots is the power of two at least 2 * n (at least 8); keys are distinct. Limits: n * 8 and slots * 4 at most seg_bytes. elem_first of segment k is k.
+#   cmp_map_build(&CmpCtx cx, &[uint8] keys, &[uint8] vals, n, seg_bytes, align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64   keys and vals little endian uint64 arrays of n entries; a duplicate key is ERR_CMP_BAD_PARAMS; work cmp_store_need_ext(seg_bytes); r.n = image bytes
+#   cmp_map_save(...)   build, then the image is mounted and every segment decoded
+#   $struct:CmpMapT { &[uint8] slab; n; slots; shift }   cmp_map_slab_need(n, slots) -> uint64 = 16 * n + 4 * slots
+#   cmp_map_load(&CmpCtx cx, &[uint8] image, align, &[uint8] slab, &CmpMapT M) -> int64   decodes keys, values and index into the caller slab (ERR_CMP_DST_TOO_SMALL when it is shorter than the need; the image's segment sizes are checked before anything is decoded) and checks the index: every slot is zero or a valid id, every key is reached by its own probe sequence, the slot count equals n (this rejects duplicates and foreign ids)
+#   cmp_map_get(&CmpMapT M, key, &CmpRes r) -> int64   r.n = value, r.aux = key id; ERR_CMP_NOT_FOUND   cmp_map_entry(&CmpMapT M, i, &CmpRes r)   r.n = key, r.aux = value, column order; ERR_CMP_OUT_OF_RANGE
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../ctx;
+$import: ../codecs;
+$import: ../store_image/image;
+$import: ./common;
+
+$const: uint64 CMP_MAP_MAGIC <- 0x5350414D;
+$const: uint64 CMP_MAP_MUL <- 0x9E3779B97F4A7C15;
+$struct:CmpMapT { &[uint8] slab; uint64 n; uint64 slots; uint64 shift; }
+
+$fn:"cmp_map_slab_need"(uint64 n, uint64 slots) -> uint64 { $ret 16 * n + 4 * slots; }
+$fn:"cmp_map_slots_for"(uint64 n) -> uint64 {
+    $var: uint64 s <- 8;
+    $while (s < 2 * n) { s <- s * 2; }
+    $ret s;
+}
+$fn:"cmp_map_lg"(uint64 slots) -> uint64 {
+    $var: uint64 l <- 0; $var: uint64 t <- slots;
+    $while (t > 1) { t <- t >&s 1; l += 1; }
+    $ret l;
+}
+$fn:"cmp_map_hash"(uint64 key, uint64 shift) -> uint64 { $ret (key * CMP_MAP_MUL) >&s shift; }
+$fn:"cmp_map_build"(&CmpCtx cx, &[uint8] keys, &[uint8] vals, uint64 n, uint64 seg_bytes, uint64 align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64 {
+    $var: CmpImgW w; $var: CmpRes q; $var: int64 st <- 0; $var: uint64 f <- seg_bytes + 1024; $var: uint64 slots <- 0; $var: uint64 shift <- 0; $var: uint64 i <- 0; $var: uint64 h <- 0; $var: uint64 e <- 0; $var: uint64 k <- 0;
+    $if (n == 0 || n > 0xFFFFFF || keys.len != 8 * n || vals.len != 8 * n || cmp_img_pow2_ok(seg_bytes) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    slots <- cmp_map_slots_for(n);
+    $if (8 * n > seg_bytes || 4 * slots > seg_bytes) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (work.len < 4 * f) { $ret ERR_CMP_DST_TOO_SMALL; }
+    shift <- 64 - cmp_map_lg(slots);
+    i <- 0;
+    $while (i < 4 * slots) { work[2 * f + i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        k <- cmp_get64(keys, 8 * i);
+        h <- cmp_map_hash(k, shift);
+        $while (cmp_get32(work, 2 * f + 4 * h) != 0) {
+            e <- cmp_get32(work, 2 * f + 4 * h) - 1;
+            $if (cmp_get64(keys, 8 * e) == k) { $ret ERR_CMP_BAD_PARAMS; }
+            h <- (h + 1) & (slots - 1);
+        }
+        cmp_put32(work, 2 * f + 4 * h, i + 1);
+        i += 1;
+    }
+    st <- cmp_img_begin(&w, dst, 5, seg_bytes, 4, align, 0, 0, keys[0:0]);
+    $if (st != 0) { $ret st; }
+    cmp_put32(work, 3 * f, CMP_MAP_MAGIC); cmp_put32(work, 3 * f + 4, n); cmp_put32(work, 3 * f + 8, slots);
+    st <- cmp_store_raw_frame(cx, work[3 * f:3 * f + 12], work[3 * f + 64:4 * f], &q);
+    $if (st != 0) { $ret st; }
+    st <- cmp_img_add(&w, work[3 * f + 64:3 * f + 64 + q.n], 0);
+    $if (st != 0) { $ret st; }
+    st <- cmp_store_best(cx, keys, 8, 0, 255, work[0:2 * f], &q);
+    $if (st != 0) { $ret st; }
+    st <- cmp_img_add(&w, work[f:f + q.n], 1);
+    $if (st != 0) { $ret st; }
+    st <- cmp_store_best(cx, vals, 8, 0, 255, work[0:2 * f], &q);
+    $if (st != 0) { $ret st; }
+    st <- cmp_img_add(&w, work[f:f + q.n], 2);
+    $if (st != 0) { $ret st; }
+    st <- cmp_store_raw_frame(cx, work[2 * f:2 * f + 4 * slots], work[3 * f:4 * f], &q);
+    $if (st != 0) { $ret st; }
+    st <- cmp_img_add(&w, work[3 * f:3 * f + q.n], 3);
+    $if (st != 0) { $ret st; }
+    $ret cmp_img_finish(&w, r);
+}
+$fn:"cmp_map_save"(&CmpCtx cx, &[uint8] keys, &[uint8] vals, uint64 n, uint64 seg_bytes, uint64 align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64 {
+    $var: int64 st <- cmp_map_build(cx, keys, vals, n, seg_bytes, align, dst, work, r);
+    $if (st != 0) { $ret st; }
+    $ret cmp_store_verify(cx, dst[0:r.n], align, work[0:seg_bytes]);
+}
+$fn:"cmp_map_dec"(&CmpCtx cx, &CmpMount m, uint64 k, uint64 want, &[uint8] out) -> int64 {
+    $var: CmpImgSeg s; $var: CmpRes q; $var: int64 st <- 0;
+    st <- cmp_mount_seg(m, k, &s);
+    $if (st != 0) { $ret st; }
+    $if (s.raw_len != want || out.len < want) { $ret ERR_CMP_BAD_FRAME; }
+    st <- cmp_mount_seg_check(&s);
+    $if (st != 0) { $ret st; }
+    st <- cmp_decode_ctx(cx, s.frame, out[0:want], &q);
+    $if (st != 0) { $ret st; }
+    $if (q.n != want) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}
+$fn:"cmp_map_load"(&CmpCtx cx, &[uint8] image, uint64 align, &[uint8] slab, &CmpMapT t) -> int64 {
+    $var: CmpMount m; $var: CmpImgSeg s; $var: int64 st <- 0; $var: uint64 n <- 0; $var: uint64 slots <- 0; $var: uint64 shift <- 0; $var: uint64 i <- 0; $var: uint64 h <- 0; $var: uint64 e <- 0; $var: uint64 used <- 0; $var: uint64 ix <- 0; $var: uint64 k <- 0; $var: Arr[uint8:16] meta;
+    st <- cmp_mount_open(image, align, &m);
+    $if (st != 0) { $ret st; }
+    $if (m.kind != 5 || m.seg_count != 4) { $ret ERR_CMP_BAD_FRAME; }
+    st <- cmp_mount_seg(&m, 0, &s);
+    $if (st != 0) { $ret st; }
+    $if (s.raw_len != 12) { $ret ERR_CMP_BAD_FRAME; }
+    st <- cmp_map_dec(cx, &m, 0, 12, meta[0:16]);
+    $if (st != 0) { $ret st; }
+    n <- cmp_get32(meta[0:16], 4); slots <- cmp_get32(meta[0:16], 8);
+    $if (cmp_get32(meta[0:16], 0) != CMP_MAP_MAGIC || n == 0 || slots < 8 || slots != cmp_map_slots_for(n) || 8 * n > m.seg_bytes || 4 * slots > m.seg_bytes) { $ret ERR_CMP_BAD_FRAME; }
+    $if (m.raw_total != 12 + 16 * n + 4 * slots) { $ret ERR_CMP_BAD_FRAME; }
+    $if (slab.len < cmp_map_slab_need(n, slots)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_map_dec(cx, &m, 1, 8 * n, slab[0:8 * n]);
+    $if (st != 0) { $ret st; }
+    st <- cmp_map_dec(cx, &m, 2, 8 * n, slab[8 * n:16 * n]);
+    $if (st != 0) { $ret st; }
+    st <- cmp_map_dec(cx, &m, 3, 4 * slots, slab[16 * n:16 * n + 4 * slots]);
+    $if (st != 0) { $ret st; }
+    shift <- 64 - cmp_map_lg(slots);
+    ix <- 16 * n;
+    i <- 0;
+    $while (i < slots) {
+        e <- cmp_get32(slab, ix + 4 * i);
+        $if (e > n) { $ret ERR_CMP_BAD_FRAME; }
+        $if (e != 0) { used += 1; }
+        i += 1;
+    }
+    $if (used != n) { $ret ERR_CMP_BAD_FRAME; }
+    i <- 0;
+    $while (i < n) {
+        k <- cmp_get64(slab, 8 * i);
+        h <- cmp_map_hash(k, shift);
+        e <- cmp_get32(slab, ix + 4 * h);
+        $while (e != 0 && e != i + 1) { h <- (h + 1) & (slots - 1); e <- cmp_get32(slab, ix + 4 * h); }
+        $if (e != i + 1) { $ret ERR_CMP_BAD_FRAME; }
+        i += 1;
+    }
+    t.slab <- slab; t.n <- n; t.slots <- slots; t.shift <- shift;
+    $ret 0;
+}
+$fn:"cmp_map_get"(&CmpMapT t, uint64 key, &CmpRes r) -> int64 {
+    $var: uint64 h <- cmp_map_hash(key, t.shift); $var: uint64 ix <- 16 * t.n; $var: uint64 e <- 0;
+    e <- cmp_get32(t.slab, ix + 4 * h);
+    $while (e != 0) {
+        $if (cmp_get64(t.slab, 8 * (e - 1)) == key) { r.n <- cmp_get64(t.slab, 8 * t.n + 8 * (e - 1)); r.aux <- e - 1; $ret 0; }
+        h <- (h + 1) & (t.slots - 1);
+        e <- cmp_get32(t.slab, ix + 4 * h);
+    }
+    $ret ERR_CMP_NOT_FOUND;
+}
+$fn:"cmp_map_entry"(&CmpMapT t, uint64 i, &CmpRes r) -> int64 {
+    $if (i >= t.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    r.n <- cmp_get64(t.slab, 8 * i); r.aux <- cmp_get64(t.slab, 8 * t.n + 8 * i);
+    $ret 0;
+}

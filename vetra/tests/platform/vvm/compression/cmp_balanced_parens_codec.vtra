@@ -1,0 +1,164 @@
+$lang: 9;
+# cmp_balanced_parens_codec : the catalog id of the balanced parentheses form (codec 36 through cmp_encode and cmp_decode) and the degree query over the minimum tree. Oracles: the layout of the bitvector codec (same bytes after the header), a stack scan in the test for every degree, hand made star and chain trees.
+$import: $tk::testkit;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::balanced_parens;
+
+$buf[uint8:16384] c_bits;
+$buf[uint8:16384] c_f;
+$buf[uint8:16384] c_g;
+$buf[uint8:16384] c_out;
+$buf[uint8:65536] c_txt;
+$buf[uint8:65536] c_bits_big;
+$buf[uint8:65536] c_f_big;
+$buf[uint64:8192] c_slab;
+$buf[uint64:65536] c_deg;
+$buf[uint64:65536] c_stk;
+$static: CmpBp c_t;
+$static: CmpRes c_r;
+$static: uint64 c_seed;
+
+$fn:"c_next"() -> uint64 { c_seed <- tk_lcg(c_seed); $ret (c_seed >&s 16) & 0xFFFFFFFF; }
+# packs the '(' ')' text c_txt[0:n] into bits (1 for open) in out
+$fn:"c_pack"(&[uint8] out, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < (n + 7) // 8) { out[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) { $if (c_txt[i] == 40) { out[i >&s 3] <- ((out[i >&s 3] as uint64) | (1 <&s (i & 7))) as uint8; } i += 1; }
+    $ret;
+}
+$fn:"c_reseal"(&[uint8] f, uint64 n) { cmp_put32(f, n - 4, cmp_crc(f[0:n - 4])); $ret; }
+$fn:"c_eq"(&[uint8] a, &[uint8] b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# random balanced text of n characters (n even) into c_txt
+$fn:"c_random"(uint64 n) {
+    $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 open <- 0;
+    $while (i < n) {
+        $if (e == 0) { open <- 1; }
+        $else $if (e >= n - i) { open <- 0; }
+        $else { open <- 0; $if (c_next() % 100 < 52) { open <- 1; } }
+        $if (open == 1) { c_txt[i] <- 40; e += 1; } $else { c_txt[i] <- 41; e -= 1; }
+        i += 1;
+    }
+    $ret;
+}
+# degree of every open by a stack scan: c_deg[position of the open] = children count
+$fn:"c_degrees"(uint64 n) {
+    $var: uint64 i <- 0; $var: uint64 sp <- 0;
+    i <- 0;
+    $while (i < n) { c_deg[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        $if (c_txt[i] == 40) {
+            $if (sp > 0) { c_deg[c_stk[sp - 1]] <- c_deg[c_stk[sp - 1]] + 1; }
+            c_stk[sp] <- i; sp += 1;
+        } $else { sp -= 1; }
+        i += 1;
+    }
+    $ret;
+}
+# true when every open of c_txt[0:n] has the degree the query answers
+$fn:"c_all_degrees"(uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    c_degrees(n);
+    $while (i < n) {
+        $if (c_txt[i] == 40) {
+            $if (cmp_bp_degree(&c_t, i, &c_r) != 0 || c_r.n != c_deg[i]) { $ret false; }
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 fl <- 0; $var: uint64 i <- 0; $var: int64 st <- 0; $var: uint64 round <- 0; $var: bool ok <- true; $var: uint64 cnt <- 0;
+    tk_init();
+    tk_check("catalog_row", cmp_codec_known(36) && cmp_codec_built(36) && cmp_codec_scan(36) && cmp_codec_name(36) == "balanced_parens" && cmp_codec_ratio(36) == 8 && cmp_codec_known(37) == false);
+    # "(()(()))" : bits 1 1 0 1 1 0 0 0 -> 0b00011011 = 0x1b
+    c_bits[0] <- 0x1b;
+    st <- cmp_encode(36, 255, 0, c_bits[0:1], c_f[0:16384], &c_r); fl <- c_r.n;
+    tk_check("encode_header_id", st == 0 && cmp_get8(c_f[0:fl], 5) == 36);
+    st <- cmp_decode(c_f[0:fl], c_out[0:16384], &c_r);
+    tk_check("decode_round_trip", st == 0 && c_r.n == 1 && c_out[0] == 0x1b);
+    st <- cmp_encode(7, 255, 512 | (8 <&s 16), c_bits[0:1], c_g[0:16384], &c_r);
+    tk_check("same_size_as_bitvector", st == 0 && c_r.n == fl);
+    tk_check("bitvector_layout_bytes_equal", c_eq(c_f[24:16384], c_g[24:16384], fl - 28));
+    # directory stride and bit count through opt
+    st <- cmp_encode(36, 255, 128 | (8 <&s 16), c_bits[0:1], c_g[0:16384], &c_r);
+    tk_check("encode_with_stride", st == 0 && cmp_decode(c_g[0:c_r.n], c_out[0:16384], &c_r) == 0 && c_out[0] == 0x1b);
+    # open and queries on the codec frame
+    tk_check("bp_open_accepts_codec_frame", cmp_bp_open(c_f[0:fl], c_slab[0:8192], &c_t) == 0 && cmp_bp_find_close(&c_t, 0, &c_r) == 0 && c_r.n == 7);
+    # legacy frames of the bitvector codec are still opened as trees
+    cmp_encode(7, 255, 512 | (8 <&s 16), c_bits[0:1], c_g[0:16384], &c_r);
+    tk_check("bp_open_accepts_bitvector_frame", cmp_bp_open(c_g[0:c_r.n], c_slab[0:8192], &c_t) == 0 && cmp_bp_depth(&c_t, 3, &c_r) == 0 && c_r.n == 2);
+    # refusals on encode
+    c_bits[0] <- 0x0b;
+    tk_check("encode_unbalanced_refused", cmp_encode(36, 255, 0, c_bits[0:1], c_g[0:16384], &c_r) == ERR_CMP_BAD_PARAMS);
+    c_bits[0] <- 0xd8;
+    tk_check("encode_negative_prefix_refused", cmp_encode(36, 255, 0, c_bits[0:1], c_g[0:16384], &c_r) == ERR_CMP_BAD_PARAMS);
+    c_bits[0] <- 0x1b;
+    tk_check("encode_odd_bit_count_refused", cmp_encode(36, 255, (7 <&s 16), c_bits[0:1], c_g[0:16384], &c_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("encode_empty_refused", cmp_encode(36, 255, 0, c_bits[0:0], c_g[0:16384], &c_r) == ERR_CMP_BAD_PARAMS);
+    # an unbalanced bitvector frame retagged as codec 36 is refused by decode and by open
+    c_bits[0] <- 0x0b;
+    cmp_encode(7, 255, 512 | (8 <&s 16), c_bits[0:1], c_g[0:16384], &c_r); n <- c_r.n;
+    cmp_put8(c_g[0:16384], 5, 36); c_reseal(c_g[0:16384], n);
+    tk_check("decode_unbalanced_refused", cmp_decode(c_g[0:n], c_out[0:16384], &c_r) == ERR_CMP_BAD_FRAME && cmp_bp_open(c_g[0:n], c_slab[0:8192], &c_t) == ERR_CMP_BAD_FRAME);
+    # a codec frame is not a plain bitvector for the directory open
+    tk_check("bitvector_open_refuses_codec_frame", cmp_bv_open(c_f[0:fl], &c_t.bv) == ERR_CMP_NOT_SCAN_CAPABLE);
+    # every bit flip of the frame is refused, every truncation too
+    cnt <- 0; i <- 0;
+    $while (i < fl) {
+        c_f[i] <- (c_f[i] as uint64 ^ 1) as uint8;
+        $if (cmp_decode(c_f[0:fl], c_out[0:16384], &c_r) != 0) { cnt += 1; }
+        c_f[i] <- (c_f[i] as uint64 ^ 1) as uint8;
+        i += 1;
+    }
+    tk_check("frame_flips_refused", cnt == fl);
+    cnt <- 0; i <- 0;
+    $while (i < fl) { $if (cmp_decode(c_f[0:i], c_out[0:16384], &c_r) != 0) { cnt += 1; } i += 1; }
+    tk_check("frame_truncations_refused", cnt == fl);
+    # degree against the stack scan: random trees, forests included
+    ok <- true; round <- 0;
+    $while (round < 12) {
+        c_seed <- 100 + round;
+        n <- 2 * (50 + c_next() % 9000);
+        c_random(n);
+        c_pack(c_bits_big[0:65536], n);
+        st <- cmp_encode(36, 255, 512 | (n <&s 16), c_bits_big[0:(n + 7) // 8], c_f_big[0:65536], &c_r);
+        $if (st != 0 || cmp_bp_open(c_f_big[0:c_r.n], c_slab[0:8192], &c_t) != 0 || c_all_degrees(n) == false) { ok <- false; }
+        round += 1;
+    }
+    tk_check("degree_equals_stack_scan_random_trees", ok);
+    # star: one root with 20000 children, then a chain of 20000 nested nodes
+    c_txt[0] <- 40; i <- 0;
+    $while (i < 20000) { c_txt[1 + 2 * i] <- 40; c_txt[2 + 2 * i] <- 41; i += 1; }
+    c_txt[40001] <- 41; n <- 40002;
+    c_pack(c_bits_big[0:65536], n);
+    st <- cmp_encode(36, 255, 512 | (n <&s 16), c_bits_big[0:(n + 7) // 8], c_f_big[0:65536], &c_r);
+    tk_check("star_degree_root", st == 0 && cmp_bp_open(c_f_big[0:c_r.n], c_slab[0:8192], &c_t) == 0 && cmp_bp_degree(&c_t, 0, &c_r) == 0 && c_r.n == 20000);
+    tk_check("star_degree_leaf_zero", cmp_bp_degree(&c_t, 1, &c_r) == 0 && c_r.n == 0 && cmp_bp_degree(&c_t, 20001, &c_r) == 0 && c_r.n == 0);
+    i <- 0;
+    $while (i < 20000) { c_txt[i] <- 40; c_txt[39999 - i] <- 41; i += 1; }
+    n <- 40000;
+    c_pack(c_bits_big[0:65536], n);
+    st <- cmp_encode(36, 255, 512 | (n <&s 16), c_bits_big[0:(n + 7) // 8], c_f_big[0:65536], &c_r);
+    fl <- c_r.n;
+    ok <- st == 0 && cmp_bp_open(c_f_big[0:fl], c_slab[0:8192], &c_t) == 0;
+    i <- 0;
+    $while (i < 20000 && ok) {
+        $if (cmp_bp_degree(&c_t, i, &c_r) != 0) { ok <- false; }
+        $if (i < 19999 && c_r.n != 1) { ok <- false; }
+        i += 997;
+    }
+    tk_check("chain_degree", ok);
+    tk_check("degree_hostile_positions", cmp_bp_degree(&c_t, 40000, &c_r) == ERR_CMP_OUT_OF_RANGE && cmp_bp_degree(&c_t, 39999, &c_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("slab_too_small_refused", cmp_bp_open(c_f_big[0:fl], c_slab[0:cmp_bp_slab_words(40000) - 1], &c_t) == ERR_CMP_DST_TOO_SMALL);
+    $ret tk_finish();
+}

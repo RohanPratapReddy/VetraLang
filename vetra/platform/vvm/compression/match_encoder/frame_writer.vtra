@@ -1,6 +1,7 @@
 $lang: 1;
 # frame_writer.vtra (module match_encoder): blocks and the frame of the compressing Zstandard writer (RFC 8878). One frame: content size present, no checksum, window at most 8 MiB, optional dictionary (raw content history) with its id in the header; blocks of at most 131072 bytes (and at most the window), each raw, run length or compressed, whichever is valid and smallest; the first block has the history of the dictionary, later blocks the history of the earlier blocks.
 #   cmp_match_compress(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 dict_id, uint64 level, &[uint8] dst, &CmpRes r) -> int64
+#   cmp_match_compress_entropy(&MatchWs w, &[uint8] src, &[uint8] blob, uint64 level, &[uint8] dst, &CmpRes r) -> int64   as above with a whole entropy format dictionary (see below)
 #       level 1 .. 22 sets the work budget: candidates per position (1, 2, 4, 8, 12, 16, 24, 32, 48, 64 for levels 10 to 14, 96 for 15 to 18, 128 above) and lazy matching from level 4; every candidate is compared at most 2048 bytes, so the work is bounded by n * candidates * 2048 byte compares in the worst case and by about n * candidates in practice; the output is a function of (src, dict, dict_id, level) only
 #       src at most 8 MiB (ERR_CMP_OUTPUT_LIMIT), dict at most 1 MiB, dict_id nonzero needs a nonempty dict (ERR_CMP_BAD_PARAMS); dst of cmp_match_bound(src.len) bytes always suffices, else ERR_CMP_DST_TOO_SMALL; r.n = frame bytes
 #       dict_id zero with a nonempty dict writes a frame without dictionary id (the decoder is told the dictionary out of band)
@@ -11,6 +12,8 @@ $import: ./fse_write;
 $import: ./huffman_write;
 $import: ./chain_finder;
 $import: ./sequence_write;
+$import: ./dict_state;
+$import: $sc::compress::zstd_decoder;
 
 $fn:"cmp_match_depth"(uint64 level) -> uint64 {
     $if (level <= 3) { $if (level == 1) { $ret 1; } $if (level == 2) { $ret 2; } $ret 4; }
@@ -79,6 +82,7 @@ $fn:"cmp_match_block"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 bs, uint64
         cmp_match_block_header(dst, op, last, 2, tot);
         k <- 0;
         $while (k < tot) { dst[op + 3 + k] <- w.blk[k]; k += 1; }
+        cmp_match_commit(w);
         $ret op + 3 + tot;
     }
     w.rep1 <- r1; w.rep2 <- r2; w.rep3 <- r3;
@@ -88,14 +92,15 @@ $fn:"cmp_match_block"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 bs, uint64
     $ret op + 3 + bsz;
 }
 
-$fn:"cmp_match_compress"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 dict_id, uint64 level, &[uint8] dst, &CmpRes r) -> int64 {
+$fn:"cmp_match_run"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 dict_id, uint64 level, &[uint8] dst, &CmpRes r, uint64 primed) -> int64 {
     $var: uint64 n <- src.len; $var: uint64 op <- 0; $var: uint64 fhd <- 0; $var: uint64 fcsf <- 0; $var: uint64 single <- 0; $var: uint64 dflag <- 0; $var: uint64 dbytes <- 0; $var: uint64 e <- 0; $var: uint64 win <- 0; $var: uint64 bmax <- MATCH_BLOCK; $var: uint64 pos <- 0; $var: uint64 bsz <- 0; $var: uint64 last <- 0; $var: uint64 k <- 0; $var: uint64 need <- 0;
     r.n <- 0;
     $if (level < 1 || level > 22 || dict.len > MATCH_MAX_DICT || (dict_id != 0 && dict.len == 0) || dict_id > 0xFFFFFFFF) { $ret ERR_CMP_BAD_PARAMS; }
     $if (n > MATCH_MAX_RAW) { $ret ERR_CMP_OUTPUT_LIMIT; }
     w.level <- level; w.depth <- cmp_match_depth(level); w.lazy <- 0;
     $if (level >= 4) { w.lazy <- 1; }
-    w.rep1 <- 1; w.rep2 <- 4; w.rep3 <- 8; w.nseq <- 0; w.nlit <- 0;
+    w.nseq <- 0; w.nlit <- 0;
+    $if (primed == 0) { cmp_match_state_reset(w); }
     $if (dict_id != 0) { dflag <- 1; dbytes <- 1; $if (dict_id > 255) { dflag <- 2; dbytes <- 2; } $if (dict_id > 65535) { dflag <- 3; dbytes <- 4; } }
     single <- 0; $if (dict.len == 0) { single <- 1; }
     $if (single != 0) {
@@ -141,4 +146,14 @@ $fn:"cmp_match_compress"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 dict_id
     }
     r.n <- op;
     $ret 0;
+}
+$fn:"cmp_match_compress"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 dict_id, uint64 level, &[uint8] dst, &CmpRes r) -> int64 {
+    $ret cmp_match_run(w, src, dict, dict_id, level, dst, r, 0);
+}
+# cmp_match_compress_entropy: the dictionary is a whole entropy format dictionary (magic EC30A437): its content is the history, its id goes into the frame header, its Huffman table and sequence tables serve the first block (treeless literals, repeat mode) and its repeat offsets start the offset history; ERR_CMP_BAD_PARAMS for a malformed dictionary
+$fn:"cmp_match_compress_entropy"(&MatchWs w, &[uint8] src, &[uint8] blob, uint64 level, &[uint8] dst, &CmpRes r) -> int64 {
+    r.n <- 0;
+    $if (compress_zs_dict_parse(&w.zs, blob, &w.dd) != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    cmp_match_state_from_dict(w);
+    $ret cmp_match_run(w, src, blob[w.dd.off:blob.len], w.dd.id, level, dst, r, 1);
 }

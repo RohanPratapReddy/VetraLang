@@ -1,0 +1,50 @@
+$lang: 6;
+# directed_convert.vtra (module compression_float): the binary16 and integer conversions in a rounding mode (modes.vtra). The values rounded here are exact in binary64, so the integer rounding is a decision on the exact remainder.
+#   cmpf_f32_to_int_m(bits, mode) -> int64 pattern   cmpf_f32_from_int_m(int64 pattern, mode) -> bits   cmpf_f16_from_f32_m(bits, mode, &ok) -> 16 bits
+#   cmpf_f16_from_f32_m: ok false and the signed infinity when the result in the mode exceeds 65504; a mode that rounds the magnitude down returns 65504 with ok true for any finite larger input; finite input only; mode 0 equals cmpf_f16_from_f32. cmpf_f16_to_f32 is exact and has no mode.
+$import: $vvm::compression::bit_util;
+$import: ./bits;
+$import: ./convert;
+$import: ./modes;
+
+$fn:"cmpf_f32_to_int_m"(uint64 b, uint64 mode) -> uint64 { $ret cmpf_int_mode(cmpf_wide(b), mode) as uint64; }
+$fn:"cmpf_f32_from_int_m"(uint64 v, uint64 mode) -> uint64 {
+    $var: uint64 sg <- (v >&s 63) & 1; $var: uint64 mag <- v; $var: uint64 mm <- 0;
+    $var: uint64 len <- 0; $var: uint64 sh <- 0; $var: uint64 q <- 0; $var: uint64 low <- 0; $var: uint64 half <- 0; $var: bool up <- false;
+    $var: float32 f <- 0.0;
+    $if (sg == 1) { mag <- 0 - v; }
+    mm <- cmpf_mag_mode(mode, sg);
+    len <- cmp_bitlen(mag);
+    $if (len > 24) {
+        sh <- len - 24; q <- mag >&s sh; low <- mag & ((1 <&s sh) - 1); half <- 1 <&s (sh - 1);
+        $if (low != 0) {
+            $if (mm == 2) { up <- true; }
+            $if (mm == 0) { up <- low > half || (low == half && (q & 1) != 0); }
+            $if (mm == 4) { up <- low >= half; }
+        }
+        $if (up) { q += 1; }
+        mag <- q <&s sh;
+    }
+    f <- (mag as float64) as float32;
+    $if (sg == 1) { f <- 0.0 - f; }
+    $ret cmpf_to_bits(f);
+}
+$fn:"cmpf_f16_from_f32_m"(uint64 b, uint64 mode, &bool ok) -> uint64 {
+    $var: uint64 sg <- (b >&s 31) & 1; $var: uint64 mm <- cmpf_mag_mode(mode, sg); $var: float64 ax <- cmpf_wide(b & 0x7FFFFFFF);
+    $var: int64 ue <- 0; $var: int64 q <- 0; $var: uint64 pat <- 0;
+    *ok <- true;
+    $if (ax == 0.0) { $ret sg <&s 15; }
+    $if (ax >= 65536.0) {
+        $if (mm == 1) { $ret (sg <&s 15) | 0x7BFF; }
+        *ok <- false; $ret (sg <&s 15) | 0x7C00;
+    }
+    $if (ax < cmpf_pow_two(0 - 14)) {
+        q <- cmpf_int_mode(ax * 16777216.0, mm);
+        $ret (sg <&s 15) | (q as uint64);
+    }
+    ue <- (((b >&s 23) & 255) as int64) - 127;
+    q <- cmpf_int_mode(ax * cmpf_pow_two(10 - ue), mm);
+    pat <- (((ue + 15) as uint64) <&s 10) + ((q - 1024) as uint64);
+    $if (pat > 0x7BFF) { *ok <- false; $ret (sg <&s 15) | 0x7C00; }
+    $ret (sg <&s 15) | pat;
+}

@@ -1,0 +1,382 @@
+$lang: 9;
+# cmp_stores : lane, record, tensor tile, map and graph store images (kinds 2 to 6). Oracles: brute force scans over the source arrays computed in the test, hand worked sums, the probe rule re-run through the public get. Hostile: every bit of a small image of each kind flipped (open plus decode of every segment must refuse), every truncation, forged frames with their checksum recomputed, refused builds.
+$import: $tk::testkit;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::ctx;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::graph_store;
+$import: $vvm::compression::store_image;
+$import: $vvm::compression::stores;
+
+$buf[uint8:65536] s_src;
+$buf[uint8:65536] s_src2;
+$buf[uint8:131072] s_img;
+$buf[uint8:131072] s_img2;
+$buf[uint8:90000] s_work;
+$buf[uint8:70000] s_dec;
+$buf[uint8:65536] s_out;
+$buf[uint8:2048] s_defs;
+$buf[uint8:80000] s_slab;
+$buf[uint64:4096] s_ids;
+$static: CmpCtx s_cx;
+$static: CmpRes s_r;
+$static: CmpLanes s_l;
+$static: CmpRecord s_rc;
+$static: CmpTensorTile s_t;
+$static: CmpMapT s_m;
+$static: CmpMount s_mt;
+$static: CmpImgSeg s_sg;
+$static: CmpCsr s_g;
+$static: uint64 s_seed;
+$static: uint64 s_len;
+
+$fn:"s_next"() -> uint64 { s_seed <- tk_lcg(s_seed); $ret (s_seed >&s 16) & 0xFFFFFFFF; }
+$fn:"s_rd"(&[uint8] b, uint64 at, uint64 u) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 k <- 0;
+    $while (k < u) { v |= (b[at + k] as uint64) <&s (8 * k); k += 1; }
+    $ret v;
+}
+$fn:"s_wr"(&[uint8] b, uint64 at, uint64 u, uint64 v) {
+    $var: uint64 k <- 0;
+    $while (k < u) { b[at + k] <- ((v >&s (8 * k)) & 255) as uint8; k += 1; }
+    $ret;
+}
+# signed value of a unit pattern, as int64
+$fn:"s_sv"(uint64 v, uint64 u) -> int64 {
+    $if (u == 8) { $ret v as int64; }
+    $if (v >= (1 <&s (8 * u - 1))) { $ret (v as int64) - ((1 <&s (8 * u)) as int64); }
+    $ret v as int64;
+}
+$fn:"s_same"(&[uint8] a, &[uint8] b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# lane source: kind 0 small range, 1 sorted ramp with noise, 2 few distinct values, 3 random
+$fn:"s_fill_lanes"(uint64 n, uint64 u, uint64 kind) {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
+    s_seed <- 77 + kind;
+    $if (u < 8) { mask <- (1 <&s (8 * u)) - 1; }
+    $while (i < n) {
+        $if (kind == 0) { v <- (s_next() % 200) + 1000; }
+        $if (kind == 1) { v <- 5000 + i * 3 + (s_next() % 3); }
+        $if (kind == 2) { v <- (s_next() % 4) * 77; }
+        $if (kind == 3) { v <- (s_next() <&s 32) | s_next(); }
+        s_wr(s_src[0:65536], i * u, u, v & mask);
+        i += 1;
+    }
+    $ret;
+}
+# reject test for an image of s_img[0:n]: structure plus every segment decode; true when refused
+$fn:"s_refused"(uint64 n) -> bool { $ret cmp_store_verify(&s_cx, s_img[0:n], 64, s_dec[0:70000]) != 0; }
+$fn:"s_sweep"(uint64 n) -> uint64 {
+    $var: uint64 bad <- 0; $var: uint64 i <- 0; $var: uint64 b <- 0;
+    $while (i < n) {
+        b <- 0;
+        $while (b < 8) {
+            s_img[i] <- (s_img[i] ^ (1 <&s b)) as uint8;
+            $if (s_refused(n)) { bad += 1; }
+            s_img[i] <- (s_img[i] ^ (1 <&s b)) as uint8;
+            b += 1;
+        }
+        i += 1;
+    }
+    $ret bad;
+}
+$fn:"s_trunc"(uint64 n) -> uint64 {
+    $var: uint64 bad <- 0; $var: uint64 i <- 0;
+    $while (i < n) { $if (cmp_store_verify(&s_cx, s_img[0:i], 64, s_dec[0:70000]) != 0) { bad += 1; } i += 1; }
+    $ret bad;
+}
+
+$fn:"s_lanes_case"(str name, uint64 n, uint64 u, uint64 sg, uint64 kind, uint64 codec) -> bool {
+    $var: int64 st <- 0; $var: bool ok <- true; $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 cnt <- 0; $var: uint64 cr <- 0; $var: int64 sum <- 0; $var: int64 mn <- 0; $var: int64 mx <- 0; $var: int64 sv <- 0; $var: uint64 mnb <- 0; $var: uint64 mxb <- 0; $var: uint64 lob <- 0; $var: uint64 hib <- 0; $var: uint64 pick <- 0; $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF; $var: uint64 hi <- 0; $var: uint64 lo <- 0;
+    $if (u < 8) { mask <- (1 <&s (8 * u)) - 1; }
+    s_fill_lanes(n, u, kind);
+    st <- cmp_lanes_save(&s_cx, s_src[0:n * u], u, sg, codec, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    $if (st != 0) { $ret false; }
+    s_len <- s_r.n;
+    st <- cmp_lanes_open(s_img[0:s_len], 64, u, sg, &s_l);
+    $if (st != 0 || s_l.count != n) { $ret false; }
+    pick <- s_rd(s_src[0:65536], (n // 3) * u, u);
+    mn <- s_sv(s_rd(s_src[0:65536], 0, u), u); mx <- mn; mnb <- s_rd(s_src[0:65536], 0, u); mxb <- mnb;
+    i <- 0;
+    $while (i < n) {
+        v <- s_rd(s_src[0:65536], i * u, u);
+        sv <- s_sv(v, u);
+        $if (sg == 0) { sv <- v as int64; }
+        $if (v == pick) { cnt += 1; }
+        $if (sg == 1) {
+            $if (sv >= (0 - 300) && sv <= 1500) { cr += 1; }
+            sum += sv;
+            $if (sv < mn) { mn <- sv; mnb <- v; }
+            $if (sv > mx) { mx <- sv; mxb <- v; }
+        } $else {
+            $if (v >= 1000 && v <= 1500) { cr += 1; }
+            lo <- lo + v; $if (lo < v) { hi += 1; }
+            $if (i == 0 || v < mnb) { mnb <- v; }
+            $if (i == 0 || v > mxb) { mxb <- v; }
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        st <- cmp_lanes_get(&s_cx, &s_l, i, s_dec[0:4096], &s_r);
+        $if (st != 0 || s_r.n != s_rd(s_src[0:65536], i * u, u)) { ok <- false; }
+        i += 997 % 53 + 1;
+    }
+    st <- cmp_lanes_get(&s_cx, &s_l, n - 1, s_dec[0:4096], &s_r);
+    $if (st != 0 || s_r.n != s_rd(s_src[0:65536], (n - 1) * u, u)) { ok <- false; }
+    st <- cmp_lanes_count_eq(&s_cx, &s_l, pick, s_dec[0:4096], &s_r);
+    $if (st != 0 || s_r.n != cnt) { ok <- false; }
+    st <- cmp_lanes_count_range(&s_cx, &s_l, (1000 as uint64) & mask, 1500, s_dec[0:4096], &s_r);
+    $if (sg == 0 && (st != 0 || s_r.n != cr)) { ok <- false; }
+    $if (sg == 1) {
+        st <- cmp_lanes_count_range(&s_cx, &s_l, ((0 - 300) as uint64) & mask, 1500, s_dec[0:4096], &s_r);
+        $if (st != 0 || s_r.n != cr) { ok <- false; }
+    }
+    st <- cmp_lanes_sum(&s_cx, &s_l, s_dec[0:4096], &s_r);
+    $if (sg == 0 && (st != 0 || s_r.n != lo || s_r.aux != hi)) { ok <- false; }
+    $if (sg == 1) {
+        $if (st != 0 || s_r.n != (sum as uint64)) { ok <- false; }
+        $if (sum < 0 && s_r.aux != 0xFFFFFFFFFFFFFFFF) { ok <- false; }
+        $if (sum >= 0 && s_r.aux != 0) { ok <- false; }
+    }
+    st <- cmp_lanes_min(&s_cx, &s_l, s_dec[0:4096], &s_r);
+    $if (st != 0 || s_r.n != mnb) { ok <- false; }
+    st <- cmp_lanes_max(&s_cx, &s_l, s_dec[0:4096], &s_r);
+    $if (st != 0 || s_r.n != mxb) { ok <- false; }
+    st <- cmp_lanes_decode_slice(&s_cx, &s_l, 3, n - 5, s_dec[0:4096], s_out[0:65536]);
+    $if (st != 0 || s_same(s_out[0:65536], s_src[3 * u:n * u], (n - 5) * u) == false) { ok <- false; }
+    $ret ok;
+}
+
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 n <- 0; $var: uint64 v <- 0; $var: bool ok <- true; $var: uint64 fo <- 0; $var: uint64 fl <- 0; $var: uint64 c <- 0; $var: uint64 rows <- 0; $var: uint64 tot <- 0; $var: uint64 j <- 0;
+    tk_init();
+    # ---- lanes
+    tk_check("lanes_auto_u4_signed_ramp", s_lanes_case("a", 2000, 4, 1, 1, 255));
+    tk_check("lanes_auto_u2_few_values", s_lanes_case("b", 3000, 2, 0, 2, 255));
+    tk_check("lanes_auto_u8_random_unsigned", s_lanes_case("c", 1000, 8, 0, 3, 255));
+    tk_check("lanes_auto_u1_small_range", s_lanes_case("d", 5000, 1, 0, 0, 255));
+    tk_check("lanes_forced_for_pack", s_lanes_case("e", 2000, 4, 0, 0, 4));
+    tk_check("lanes_forced_delta_pack_signed", s_lanes_case("f", 2000, 4, 1, 1, 5));
+    tk_check("lanes_forced_codebook", s_lanes_case("g", 2000, 2, 0, 2, 6));
+    # known sum: eight lanes of 2^64 - 1 give low word 2^64 - 4 and high word 3
+    i <- 0;
+    $while (i < 8) { s_wr(s_src[0:65536], 8 * i, 8, 0xFFFFFFFFFFFFFFFF); i += 1; }
+    st <- cmp_lanes_save(&s_cx, s_src[0:64], 8, 0, 255, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    ok <- st == 0 && cmp_lanes_open(s_img[0:s_r.n], 64, 8, 0, &s_l) == 0 && cmp_lanes_sum(&s_cx, &s_l, s_dec[0:4096], &s_r) == 0;
+    tk_check("lanes_sum_two_word_known", ok && s_r.n == 0xFFFFFFFFFFFFFFF8 && s_r.aux == 7);
+    # hostile lanes
+    s_fill_lanes(1024, 4, 0);
+    st <- cmp_lanes_build(&s_cx, s_src[0:4096], 4, 0, 255, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    s_len <- s_r.n;
+    tk_check("lanes_image_small", st == 0 && s_len < 2500);
+    tk_check("lanes_every_bit_flip_refused", s_sweep(s_len) == s_len * 8);
+    tk_check("lanes_every_truncation_refused", s_trunc(s_len) == s_len);
+    tk_check("lanes_get_out_of_range", cmp_lanes_open(s_img[0:s_len], 64, 4, 0, &s_l) == 0 && cmp_lanes_get(&s_cx, &s_l, 1024, s_dec[0:4096], &s_r) == ERR_CMP_OUT_OF_RANGE && cmp_lanes_decode_slice(&s_cx, &s_l, 1000, 25, s_dec[0:4096], s_out[0:65536]) == ERR_CMP_OUT_OF_RANGE);
+    tk_check("lanes_work_too_small", cmp_lanes_get(&s_cx, &s_l, 0, s_dec[0:100], &s_r) == ERR_CMP_DST_TOO_SMALL);
+    tk_check("lanes_build_refusals", cmp_lanes_build(&s_cx, s_src[0:4100], 4, 0, 255, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS && cmp_lanes_build(&s_cx, s_src[0:4096], 3, 0, 255, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS && cmp_lanes_build(&s_cx, s_src[0:4096], 4, 0, 255, 5000, 64, s_img[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS && cmp_lanes_build(&s_cx, s_src[0:4096], 4, 0, 3, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("lanes_image_is_not_a_record", cmp_record_open(&s_cx, s_img[0:s_len], 64, s_dec[0:70000], &s_rc) == ERR_CMP_BAD_FRAME);
+
+    # ---- record: u32 signed nullable, u8 enum, u64 key; 1001 rows
+    rows <- 1001;
+    s_defs[0] <- 4; s_defs[1] <- 3; s_defs[2] <- 1; s_defs[3] <- 0; s_defs[4] <- 8; s_defs[5] <- 0;
+    s_seed <- 5; tot <- 0;
+    i <- 0;
+    $while (i < rows) { s_wr(s_src[0:65536], 4 * i, 4, ((s_next() % 90) as uint64 + 4294967200) & 0xFFFFFFFF); i += 1; }
+    tot <- 4 * rows;
+    i <- 0;
+    $while (i < (rows + 7) // 8) { s_src[tot + i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < rows) { $if (i % 7 != 3) { s_src[tot + i // 8] <- (s_src[tot + i // 8] | (1 <&s (i % 8))) as uint8; } i += 1; }
+    tot += (rows + 7) // 8;
+    i <- 0;
+    $while (i < rows) { s_src[tot + i] <- (i % 5) as uint8; i += 1; }
+    tot += rows;
+    i <- 0;
+    $while (i < rows) { s_wr(s_src[0:65536], tot + 8 * i, 8, i * 1000003 + 11); i += 1; }
+    tot += 8 * rows;
+    st <- cmp_record_save(&s_cx, s_defs[0:6], 3, rows, s_src[0:tot], 16384, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    tk_check("record_save", st == 0);
+    s_len <- s_r.n;
+    st <- cmp_record_open(&s_cx, s_img[0:s_len], 64, s_dec[0:70000], &s_rc);
+    tk_check("record_open", st == 0 && s_rc.ncols == 3 && s_rc.rows == rows);
+    ok <- true; i <- 0;
+    $while (i < rows) {
+        st <- cmp_record_get(&s_cx, &s_rc, 0, i, s_dec[0:70000], &s_r);
+        $if (st != 0 || s_r.n != s_rd(s_src[0:65536], 4 * i, 4) || (s_r.aux == 1) != (i % 7 != 3)) { ok <- false; }
+        st <- cmp_record_get(&s_cx, &s_rc, 1, i, s_dec[0:70000], &s_r);
+        $if (st != 0 || s_r.n != i % 5 || s_r.aux != 1) { ok <- false; }
+        st <- cmp_record_get(&s_cx, &s_rc, 2, i, s_dec[0:70000], &s_r);
+        $if (st != 0 || s_r.n != i * 1000003 + 11) { ok <- false; }
+        i += 97;
+    }
+    tk_check("record_get_all_columns", ok);
+    # find equal on the nullable column against a brute force over the source (null rows never match)
+    v <- s_rd(s_src[0:65536], 4 * 10, 4);
+    n <- 0; i <- 0;
+    $while (i < rows) { $if (s_rd(s_src[0:65536], 4 * i, 4) == v && i % 7 != 3) { n += 1; } i += 1; }
+    st <- cmp_record_find_eq(&s_cx, &s_rc, 0, v, s_dec[0:70000], s_ids[0:4096], &s_r);
+    ok <- st == 0 && s_r.n == n && n > 0;
+    k <- 0; i <- 0;
+    $while (i < rows && k < n) {
+        $if (s_rd(s_src[0:65536], 4 * i, 4) == v && i % 7 != 3) { $if (s_ids[k] != i) { ok <- false; } k += 1; }
+        i += 1;
+    }
+    tk_check("record_find_equal_skips_nulls", ok);
+    st <- cmp_record_count_eq(&s_cx, &s_rc, 1, 3, s_dec[0:70000], &s_r);
+    tk_check("record_count_equal_enum", st == 0 && s_r.n == 200);
+    tk_check("record_out_of_range", cmp_record_get(&s_cx, &s_rc, 3, 0, s_dec[0:70000], &s_r) == ERR_CMP_OUT_OF_RANGE && cmp_record_get(&s_cx, &s_rc, 0, rows, s_dec[0:70000], &s_r) == ERR_CMP_OUT_OF_RANGE);
+    # refusals
+    s_src[(4 * rows) + (rows + 7) // 8 - 1] <- 255;
+    tk_check("record_pad_bits_refused", cmp_record_build(&s_cx, s_defs[0:6], 3, rows, s_src[0:tot], 16384, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("record_length_mismatch_refused", cmp_record_build(&s_cx, s_defs[0:6], 3, rows, s_src[0:tot - 1], 16384, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS);
+    s_defs[4] <- 3;
+    tk_check("record_bad_unit_refused", cmp_record_build(&s_cx, s_defs[0:6], 3, rows, s_src[0:tot], 16384, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS);
+    # small record, every bit
+    s_defs[0] <- 2; s_defs[1] <- 2; s_defs[2] <- 1; s_defs[3] <- 0;
+    i <- 0; $while (i < 40) { s_src[i] <- 0; i += 1; }
+    i <- 0; $while (i < 10) { s_wr(s_src[0:65536], 2 * i, 2, 300 + i % 3); i += 1; }
+    s_src[20] <- 0xFF; s_src[21] <- 0x01;
+    i <- 0; $while (i < 10) { s_src[22 + i] <- (i % 2) as uint8; i += 1; }
+    st <- cmp_record_build(&s_cx, s_defs[0:4], 2, 10, s_src[0:32], 4096, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    s_len <- s_r.n;
+    tk_check("record_small_every_bit_flip_refused", st == 0 && s_sweep(s_len) == s_len * 8);
+    tk_check("record_small_every_truncation_refused", s_trunc(s_len) == s_len);
+    tk_check("record_wrong_kind_open_refused", cmp_record_open(&s_cx, s_img[0:s_len], 64, s_dec[0:70000], &s_rc) == 0 && cmp_lanes_open(s_img[0:s_len], 64, 4, 0, &s_l) == ERR_CMP_BAD_FRAME);
+
+    # ---- tensor tiles: 37 x 11 of 2 byte elements, 5 rows per tile
+    s_fill_lanes(37 * 11, 2, 1);
+    st <- cmp_tensor_tile_save(&s_cx, s_src[0:37 * 11 * 2], 2, 0, 37, 11, 5, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    s_len <- s_r.n;
+    tk_check("tensor_save", st == 0);
+    st <- cmp_tensor_tile_open(&s_cx, s_img[0:s_len], 64, s_dec[0:70000], &s_t);
+    tk_check("tensor_open", st == 0 && s_t.rows == 37 && s_t.cols == 11 && s_t.tile_rows == 5 && s_t.m.seg_count == 9);
+    ok <- true; i <- 0;
+    $while (i < 37) {
+        k <- 0;
+        $while (k < 11) {
+            st <- cmp_tensor_tile_get(&s_cx, &s_t, i, k, s_dec[0:70000], &s_r);
+            $if (st != 0 || s_r.n != s_rd(s_src[0:65536], (i * 11 + k) * 2, 2)) { ok <- false; }
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("tensor_every_element", ok);
+    st <- cmp_tensor_tile_rows(&s_cx, &s_t, 3, 30, s_dec[0:70000], s_out[0:65536]);
+    tk_check("tensor_row_slice_across_tiles", st == 0 && s_same(s_out[0:65536], s_src[3 * 22:33 * 22], 30 * 22));
+    st <- cmp_tensor_tile_rows(&s_cx, &s_t, 0, 37, s_dec[0:70000], s_out[0:65536]);
+    tk_check("tensor_all_rows", st == 0 && s_same(s_out[0:65536], s_src[0:65536], 37 * 22));
+    tk_check("tensor_out_of_range", cmp_tensor_tile_get(&s_cx, &s_t, 37, 0, s_dec[0:70000], &s_r) == ERR_CMP_OUT_OF_RANGE && cmp_tensor_tile_get(&s_cx, &s_t, 0, 11, s_dec[0:70000], &s_r) == ERR_CMP_OUT_OF_RANGE && cmp_tensor_tile_rows(&s_cx, &s_t, 30, 8, s_dec[0:70000], s_out[0:65536]) == ERR_CMP_OUT_OF_RANGE);
+    tk_check("tensor_build_refusals", cmp_tensor_tile_build(&s_cx, s_src[0:37 * 22], 2, 0, 37, 11, 300, 4096, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS && cmp_tensor_tile_build(&s_cx, s_src[0:37 * 22 - 2], 2, 0, 37, 11, 5, 4096, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS && cmp_tensor_tile_build(&s_cx, s_src[0:37 * 22], 2, 0, 37, 3000, 1, 4096, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS);
+    s_fill_lanes(6 * 4, 1, 2);
+    st <- cmp_tensor_tile_build(&s_cx, s_src[0:24], 1, 0, 6, 4, 3, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    s_len <- s_r.n;
+    tk_check("tensor_small_every_bit_flip_refused", st == 0 && s_sweep(s_len) == s_len * 8);
+    tk_check("tensor_small_every_truncation_refused", s_trunc(s_len) == s_len);
+
+    # ---- map: 200 entries
+    n <- 200; s_seed <- 9;
+    i <- 0;
+    $while (i < n) { s_wr(s_src[0:65536], 8 * i, 8, i * 2654435761 + 12345); s_wr(s_src2[0:65536], 8 * i, 8, i * i + 7); i += 1; }
+    st <- cmp_map_save(&s_cx, s_src[0:8 * n], s_src2[0:8 * n], n, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    s_len <- s_r.n;
+    tk_check("map_save", st == 0);
+    st <- cmp_map_load(&s_cx, s_img[0:s_len], 64, s_slab[0:80000], &s_m);
+    tk_check("map_load", st == 0 && s_m.n == n && s_m.slots == 512);
+    ok <- true; i <- 0;
+    $while (i < n) {
+        st <- cmp_map_get(&s_m, i * 2654435761 + 12345, &s_r);
+        $if (st != 0 || s_r.n != i * i + 7 || s_r.aux != i) { ok <- false; }
+        st <- cmp_map_entry(&s_m, i, &s_r);
+        $if (st != 0 || s_r.n != i * 2654435761 + 12345 || s_r.aux != i * i + 7) { ok <- false; }
+        i += 1;
+    }
+    tk_check("map_every_key_found_with_value", ok);
+    # absent keys: values not in the key set (checked by brute force)
+    ok <- true; k <- 0; i <- 0;
+    $while (i < 300) {
+        v <- i * 40503 + 99991; c <- 0;
+
+        $while (j < n) { $if (s_rd(s_src[0:65536], 8 * j, 8) == v) { c <- 1; } j += 1; }
+        $if (c == 0) {
+            $if (cmp_map_get(&s_m, v, &s_r) != ERR_CMP_NOT_FOUND) { ok <- false; }
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("map_absent_keys_not_found", ok && k > 250);
+    tk_check("map_entry_out_of_range", cmp_map_entry(&s_m, n, &s_r) == ERR_CMP_OUT_OF_RANGE);
+    tk_check("map_slab_too_small", cmp_map_load(&s_cx, s_img[0:s_len], 64, s_slab[0:100], &s_m) == ERR_CMP_DST_TOO_SMALL);
+    s_wr(s_src[0:65536], 8 * 50, 8, s_rd(s_src[0:65536], 8 * 7, 8));
+    tk_check("map_duplicate_key_refused", cmp_map_build(&s_cx, s_src[0:8 * n], s_src2[0:8 * n], n, 4096, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("map_size_refusals", cmp_map_build(&s_cx, s_src[0:8 * 600], s_src2[0:8 * 600], 600, 4096, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS && cmp_map_build(&s_cx, s_src[0:8], s_src2[0:16], 1, 4096, 64, s_img2[0:131072], s_work[0:90000], &s_r) == ERR_CMP_BAD_PARAMS);
+    # forged index frames (checksum recomputed): id above n, a zeroed slot, a duplicated id
+    st <- cmp_mount_open(s_img[0:s_len], 64, &s_mt);
+    st <- cmp_mount_seg(&s_mt, 3, &s_sg);
+    fo <- s_sg.offset; fl <- s_sg.frame.len;
+    k <- 0; i <- 0;
+    $while (i < 512 && s_rd(s_img[0:131072], fo + 24 + 4 * i, 4) == 0) { i += 1; }
+    v <- s_rd(s_img[0:131072], fo + 24 + 4 * i, 4);
+    s_wr(s_img[0:131072], fo + 24 + 4 * i, 4, 201);
+    cmp_put32(s_img[0:s_len], fo + fl - 4, cmp_crc(s_img[fo:fo + fl - 4]));
+    tk_check("map_forged_id_above_count_refused", cmp_map_load(&s_cx, s_img[0:s_len], 64, s_slab[0:80000], &s_m) == ERR_CMP_BAD_FRAME);
+    s_wr(s_img[0:131072], fo + 24 + 4 * i, 4, 0);
+    cmp_put32(s_img[0:s_len], fo + fl - 4, cmp_crc(s_img[fo:fo + fl - 4]));
+    tk_check("map_forged_zeroed_slot_refused", cmp_map_load(&s_cx, s_img[0:s_len], 64, s_slab[0:80000], &s_m) == ERR_CMP_BAD_FRAME);
+    s_wr(s_img[0:131072], fo + 24 + 4 * i, 4, v);
+    cmp_put32(s_img[0:s_len], fo + fl - 4, cmp_crc(s_img[fo:fo + fl - 4]));
+    tk_check("map_restored_loads", cmp_map_load(&s_cx, s_img[0:s_len], 64, s_slab[0:80000], &s_m) == 0);
+    # swap two index entries
+    c <- i + 1;
+    $while (c < 512 && s_rd(s_img[0:131072], fo + 24 + 4 * c, 4) == 0) { c += 1; }
+    k <- s_rd(s_img[0:131072], fo + 24 + 4 * c, 4);
+    s_wr(s_img[0:131072], fo + 24 + 4 * i, 4, k); s_wr(s_img[0:131072], fo + 24 + 4 * c, 4, v);
+    cmp_put32(s_img[0:s_len], fo + fl - 4, cmp_crc(s_img[fo:fo + fl - 4]));
+    tk_check("map_forged_swapped_slots_refused_or_still_valid", cmp_map_load(&s_cx, s_img[0:s_len], 64, s_slab[0:80000], &s_m) == ERR_CMP_BAD_FRAME || cmp_map_get(&s_m, 12345, &s_r) == 0);
+    # small map, every bit
+    i <- 0;
+    $while (i < 5) { s_wr(s_src[0:65536], 8 * i, 8, i * 11 + 1); s_wr(s_src2[0:65536], 8 * i, 8, i + 100); i += 1; }
+    st <- cmp_map_build(&s_cx, s_src[0:40], s_src2[0:40], 5, 4096, 64, s_img[0:131072], s_work[0:90000], &s_r);
+    s_len <- s_r.n;
+    ok <- st == 0;
+    i <- 0;
+    $while (i < s_len) {
+        c <- 0;
+        $while (c < 8) {
+            s_img[i] <- (s_img[i] ^ (1 <&s c)) as uint8;
+            $if (cmp_map_load(&s_cx, s_img[0:s_len], 64, s_slab[0:80000], &s_m) == 0) { ok <- false; }
+            s_img[i] <- (s_img[i] ^ (1 <&s c)) as uint8;
+            c += 1;
+        }
+        i += 1;
+    }
+    tk_check("map_small_every_bit_flip_refused", ok);
+    k <- 0; i <- 0;
+    $while (i < s_len) { $if (cmp_map_load(&s_cx, s_img[0:i], 64, s_slab[0:80000], &s_m) != 0) { k += 1; } i += 1; }
+    tk_check("map_small_every_truncation_refused", k == s_len);
+
+    # ---- graph: offsets 0 2 3 3, edges 1 2 0
+    s_wr(s_src[0:65536], 0, 4, 0); s_wr(s_src[0:65536], 4, 4, 2); s_wr(s_src[0:65536], 8, 4, 3); s_wr(s_src[0:65536], 12, 4, 3); s_wr(s_src[0:65536], 16, 4, 1); s_wr(s_src[0:65536], 20, 4, 2); s_wr(s_src[0:65536], 24, 4, 0);
+    st <- cmp_encode_ctx(&s_cx, CMP_C_CSR_DELTA, 255, 3, s_src[0:28], s_img2[0:4096], &s_r);
+    tk_check("graph_frame_built", st == 0);
+    n <- s_r.n;
+    st <- cmp_graph_save(&s_cx, s_img2[0:n], 4096, 64, s_img[0:131072], s_dec[0:70000], &s_r);
+    s_len <- s_r.n;
+    tk_check("graph_save", st == 0);
+    st <- cmp_graph_mount(s_img[0:s_len], 64, &s_mt, &s_g);
+    tk_check("graph_mount", st == 0 && s_mt.kind == 6 && s_g.n == 3 && s_g.e == 3);
+    st <- cmp_csr_neighbors(&s_g, 0, s_out[0:64], &s_r);
+    tk_check("graph_neighbors_on_mounted_frame", st == 0 && s_r.n == 2 && s_rd(s_out[0:65536], 0, 4) == 1 && s_rd(s_out[0:65536], 4, 4) == 2);
+    st <- cmp_csr_degree(&s_g, 2, &s_r);
+    tk_check("graph_degree_zero_node", st == 0 && s_r.n == 0);
+    tk_check("graph_every_bit_flip_refused", s_sweep(s_len) == s_len * 8);
+    tk_check("graph_every_truncation_refused", s_trunc(s_len) == s_len);
+    tk_check("graph_wrong_frame_refused", cmp_graph_build(&s_cx, s_src[0:28], 4096, 64, s_img2[0:4096], &s_r) != 0);
+    tk_check("graph_too_large_for_segment", cmp_graph_build(&s_cx, s_img2[0:n], 4096, 63, s_img[0:131072], &s_r) == ERR_CMP_BAD_PARAMS);
+    $ret tk_finish();
+}

@@ -4,6 +4,7 @@ $import: $tk::testkit;
 $import: $vvm::compression::errors;
 $import: $vvm::compression::frame;
 $import: $vvm::compression::match_encoder;
+$import: $ex::cmp_edict_data;
 
 $buf[uint8:300000] m_src;
 $buf[uint8:300000] m_enc;
@@ -57,6 +58,17 @@ $fn:"m_emit"(uint64 kind, uint64 n, uint64 level, uint64 dict_len) {
     tk_str("FRM "); $if (st != 0) { tk_str("error"); } $else { tk_hexbytes(m_enc[0:m_r.n]); } tk_nl();
     $ret;
 }
+# same with the entropy format dictionary of cmp_edict_data (the system tool checks the dictionary id and decodes with its tables)
+$fn:"m_emit_entropy"(uint64 kind, uint64 n, uint64 level) {
+    $var: int64 st <- 0; $var: uint64 dl <- ed_blob(m_dict[0:65536]);
+    m_fill(kind, n);
+    tk_str("CASE entropy kind"); tk_u64(kind); tk_str(" size"); tk_u64(n); tk_str(" level"); tk_u64(level); tk_nl();
+    tk_str("SRC "); tk_hexbytes(m_src[0:n]); tk_nl();
+    tk_str("DCT "); tk_hexbytes(m_dict[0:dl]); tk_nl();
+    st <- cmp_match_compress_entropy(&m_ws, m_src[0:n], m_dict[0:dl], level, m_enc[0:cmp_match_bound(n)], &m_r);
+    tk_str("FRM "); $if (st != 0) { tk_str("error"); } $else { tk_hexbytes(m_enc[0:m_r.n]); } tk_nl();
+    $ret;
+}
 $fn:"main"() -> int64 {
     $var: uint64 kind <- 0; $var: uint64 si <- 0; $var: uint64 li <- 0; $var: uint64 n <- 0; $var: uint64 lv <- 0; $var: uint64 i <- 0;
     tk_init();
@@ -80,5 +92,6 @@ $fn:"main"() -> int64 {
     i <- 0;
     $while (i < 20000) { m_dict[i] <- m_src[i]; i += 1; }
     m_emit(8, 6000, 3, 20000); m_emit(8, 6000, 12, 20000); m_emit(10, 3000, 3, 20000);
+    m_emit_entropy(8, 1000, 1); m_emit_entropy(8, 1000, 19); m_emit_entropy(8, 5000, 3); m_emit_entropy(8, 5000, 19); m_emit_entropy(4, 3000, 3); m_emit_entropy(10, 3000, 12); m_emit_entropy(8, 140000, 3); m_emit_entropy(10, 140000, 9); m_emit_entropy(11, 2000, 4); m_emit_entropy(0, 700, 3); m_emit_entropy(3, 400, 3); m_emit_entropy(8, 40, 3);
     $ret tk_finish();
 }

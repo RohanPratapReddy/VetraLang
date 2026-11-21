@@ -109,3 +109,15 @@ Still open: weight image and store image save and mount, import_legacy, compress
 | 29 | KV residual windows and sink tokens (`compression/kvcache/window`) |
 
 Still open after the third round: the lane, record, tensor and map store builders, directed float rounding modes, a measured cross-device run of the predictor, zstd entropy format dictionaries and stock-decoder acceptance of dictionary frames.
+
+## Closed items, fourth round (add-only, 2026-11-21)
+
+| Row | Closed |
+| :-: | :-- |
+| 11, 31 | zstd treeless literals and repeated FSE tables across blocks; entropy format dictionaries (encoder, library decoder, registry kind 2, system tool cross check); `cmp_decode_tenant` accepts dictionary bound zstd and VLZ dictionary two frames against a caller owned registry |
+| 15 | balanced parentheses catalog id (`24` hex), wired into `cmp_encode` and `cmp_decode`; `degree` in `O(log n)` |
+| 16, 17, 19 | lane, record, tensor tile and map store builders, `*_save` wrappers for image kinds 3 to 6, a pager over a mount (caller slabs; no real `$vmem` map service) |
+| 29 | directed float rounding modes (`compression_float`, `soft_float`); codec 17 hook workspace in the context; `quant_block` level six sibling encoder (the level-one engine encoder stays integer) |
+| 30 | predictor loader with digest check (weights not shipped) |
+
+Still open: trained predictor weights and a cross-device measurement, a real `$vmem` map service, entropy dictionary training, dictionary frames nested in `chain` or `soa_split`.

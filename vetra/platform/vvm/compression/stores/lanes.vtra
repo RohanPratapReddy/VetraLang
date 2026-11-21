@@ -1,0 +1,159 @@
+$lang: 1;
+# lanes.vtra (module stores): lane stores of docs/platform/vvm/18 section 3 as a store image of kind 2. A lane is one integer of unit bytes (1, 2, 4, 8); the image holds the lanes as segments of seg_bytes (the last one shorter), each segment one frame chosen by cmp_store_best (raw, zero, rle, for_pack, delta_pack, codebook, or the codec the caller forces). Kind 2 images count elements in 8 byte lanes, so the total byte length must be a multiple of 8. The unit and the signedness are not in the image: the caller passes them to cmp_lanes_open.
+#   $struct:CmpLanes { CmpMount m; unit; signed; count }
+#   cmp_lanes_work(seg_bytes) -> uint64   build work: cmp_store_need(seg_bytes); every query needs a work slice of seg_bytes (m.seg_bytes)
+#   cmp_lanes_build(&CmpCtx cx, &[uint8] vals, unit, signed, codec, seg_bytes, align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64   vals little endian lanes; codec 255 automatic; the written image is validated by cmp_mount_open (r.n = image bytes)
+#   cmp_lanes_save(...)   the same arguments, then every segment is decoded and compared with its source (a full verify): the image a caller stores
+#   cmp_lanes_open(&[uint8] image, align, unit, signed, &CmpLanes L) -> int64   kind 2 only (ERR_CMP_BAD_FRAME otherwise), raw_total a multiple of unit
+#   cmp_lanes_get(&CmpCtx cx, &CmpLanes L, i, &[uint8] work, &CmpRes r)   r.n = the lane (zero extended), r.aux = sign extended when signed; one segment is decoded
+#   cmp_lanes_count_eq(cx, L, v, work, &r)   cmp_lanes_count_range(cx, L, lo, hi, work, &r) (inclusive, compared in the lane order)   r.n = count
+#   cmp_lanes_sum(cx, L, work, &r)   r.n = low word, r.aux = high word of the 128 bit two's complement sum (signed lanes are sign extended)   cmp_lanes_min / cmp_lanes_max(cx, L, work, &r)   r.n = bits, r.aux = sign extended
+#   cmp_lanes_decode_slice(cx, L, start, len, work, &[uint8] out)   len lanes from start; only the segments of the window are decoded; ERR_CMP_OUT_OF_RANGE, ERR_CMP_DST_TOO_SMALL
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../ctx;
+$import: ../codecs;
+$import: ../store_image/image;
+$import: ./common;
+
+$struct:CmpLanes { CmpMount m; uint64 unit; uint64 signed; uint64 count; }
+
+$fn:"cmp_lanes_work"(uint64 seg_bytes) -> uint64 { $ret cmp_store_need(seg_bytes); }
+$fn:"cmp_lanes_build"(&CmpCtx cx, &[uint8] vals, uint64 unit, uint64 signed, uint64 codec, uint64 seg_bytes, uint64 align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64 {
+    $var: CmpImgW w; $var: CmpRes q; $var: int64 st <- 0; $var: uint64 cnt <- 0; $var: uint64 k <- 0; $var: uint64 at <- 0; $var: uint64 len <- 0; $var: uint64 f <- seg_bytes + 1024;
+    $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || signed > 1 || vals.len == 0 || vals.len % 8 != 0 || vals.len % unit != 0 || cmp_img_pow2_ok(seg_bytes) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (work.len < 2 * f) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cnt <- (vals.len + seg_bytes - 1) // seg_bytes;
+    st <- cmp_img_begin(&w, dst, 2, seg_bytes, cnt, align, 0, 0, vals[0:0]);
+    $if (st != 0) { $ret st; }
+    $while (k < cnt) {
+        at <- k * seg_bytes; len <- vals.len - at;
+        $if (len > seg_bytes) { len <- seg_bytes; }
+        st <- cmp_store_best(cx, vals[at:at + len], unit, signed, codec, work[0:2 * f], &q);
+        $if (st != 0) { $ret st; }
+        st <- cmp_img_add(&w, work[f:f + q.n], at // 8);
+        $if (st != 0) { $ret st; }
+        k += 1;
+    }
+    $ret cmp_img_finish(&w, r);
+}
+$fn:"cmp_lanes_open"(&[uint8] image, uint64 align, uint64 unit, uint64 signed, &CmpLanes l) -> int64 {
+    $var: int64 st <- 0;
+    $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || signed > 1) { $ret ERR_CMP_BAD_PARAMS; }
+    st <- cmp_mount_open(image, align, &l.m);
+    $if (st != 0) { $ret st; }
+    $if (l.m.kind != 2 || l.m.raw_total % unit != 0) { $ret ERR_CMP_BAD_FRAME; }
+    l.unit <- unit; l.signed <- signed; l.count <- l.m.raw_total // unit;
+    $ret 0;
+}
+$fn:"cmp_lanes_seg"(&CmpCtx cx, &CmpLanes l, uint64 k, &[uint8] work) -> int64 {
+    $var: CmpImgSeg s; $var: CmpRes q; $var: int64 st <- 0;
+    $if (work.len < l.m.seg_bytes) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_mount_seg(&l.m, k, &s);
+    $if (st != 0) { $ret st; }
+    st <- cmp_mount_seg_check(&s);
+    $if (st != 0) { $ret st; }
+    st <- cmp_decode_ctx(cx, s.frame, work[0:s.raw_len], &q);
+    $if (st != 0) { $ret st; }
+    $if (q.n != s.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}
+$fn:"cmp_lanes_ext"(&CmpLanes l, uint64 v) -> uint64 {
+    $var: uint64 bits <- 8 * l.unit;
+    $if (l.signed != 0 && bits < 64 && ((v >&s (bits - 1)) & 1) != 0) { $ret v | (0xFFFFFFFFFFFFFFFF <&s bits); }
+    $if (l.signed != 0 && bits == 64) { $ret v; }
+    $ret v;
+}
+$fn:"cmp_lanes_key"(&CmpLanes l, uint64 v) -> uint64 {
+    $var: uint64 bits <- 8 * l.unit;
+    $if (l.signed != 0) { $ret v ^ (1 <&s (bits - 1)); }
+    $ret v;
+}
+$fn:"cmp_lanes_get"(&CmpCtx cx, &CmpLanes l, uint64 i, &[uint8] work, &CmpRes r) -> int64 {
+    $var: uint64 b <- 0; $var: uint64 k <- 0; $var: int64 st <- 0; $var: uint64 v <- 0;
+    $if (i >= l.count) { $ret ERR_CMP_OUT_OF_RANGE; }
+    b <- i * l.unit; k <- b // l.m.seg_bytes;
+    st <- cmp_lanes_seg(cx, l, k, work);
+    $if (st != 0) { $ret st; }
+    v <- cmp_store_rd(work, b - k * l.m.seg_bytes, l.unit);
+    r.n <- v; r.aux <- cmp_lanes_ext(l, v);
+    $ret 0;
+}
+# op 0 count equal a, 1 count in [a, b], 2 sum, 3 min, 4 max
+$fn:"cmp_lanes_fold"(&CmpCtx cx, &CmpLanes l, uint64 op, uint64 a, uint64 b, &[uint8] work, &CmpRes r) -> int64 {
+    $var: uint64 k <- 0; $var: uint64 n <- 0; $var: uint64 j <- 0; $var: uint64 v <- 0; $var: uint64 cnt <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 e <- 0; $var: uint64 t <- 0;
+    $var: uint64 mn <- 0xFFFFFFFFFFFFFFFF; $var: uint64 mx <- 0; $var: uint64 key <- 0; $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF; $var: int64 st <- 0; $var: uint64 ka <- 0; $var: uint64 kb <- 0; $var: uint64 mnv <- 0; $var: uint64 mxv <- 0;
+    $if (l.unit < 8) { mask <- (1 <&s (8 * l.unit)) - 1; }
+    ka <- cmp_lanes_key(l, a & mask); kb <- cmp_lanes_key(l, b & mask);
+    $if (l.count == 0) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $while (k < l.m.seg_count) {
+        st <- cmp_lanes_seg(cx, l, k, work);
+        $if (st != 0) { $ret st; }
+        n <- 0;
+        $if (k + 1 < l.m.seg_count) { n <- l.m.seg_bytes; } $else { n <- l.m.raw_total - k * l.m.seg_bytes; }
+        j <- 0;
+        $while (j < n) {
+            v <- cmp_store_rd(work, j, l.unit);
+            key <- cmp_lanes_key(l, v);
+            $if (op == 0 && v == (a & mask)) { cnt += 1; }
+            $if (op == 1 && key >= ka && key <= kb) { cnt += 1; }
+            $if (op == 2) {
+                e <- 0;
+                $if (cmp_lanes_ext(l, v) != v) { e <- 0xFFFFFFFFFFFFFFFF; }
+                $if (l.signed != 0 && l.unit == 8 && (v >&s 63) != 0) { e <- 0xFFFFFFFFFFFFFFFF; }
+                t <- lo + cmp_lanes_ext(l, v);
+                $if (t < lo) { hi += 1; }
+                hi += e; lo <- t;
+            }
+            $if (key < mn || (j == 0 && k == 0)) { mn <- key; mnv <- v; }
+            $if (key > mx || (j == 0 && k == 0)) { mx <- key; mxv <- v; }
+            j += l.unit;
+        }
+        k += 1;
+    }
+    $if (op <= 1) { r.n <- cnt; r.aux <- 0; $ret 0; }
+    $if (op == 2) { r.n <- lo; r.aux <- hi; $ret 0; }
+    $if (op == 3) { r.n <- mnv; r.aux <- cmp_lanes_ext(l, mnv); $ret 0; }
+    r.n <- mxv; r.aux <- cmp_lanes_ext(l, mxv);
+    $ret 0;
+}
+$fn:"cmp_lanes_count_eq"(&CmpCtx cx, &CmpLanes l, uint64 v, &[uint8] work, &CmpRes r) -> int64 { $ret cmp_lanes_fold(cx, l, 0, v, 0, work, r); }
+$fn:"cmp_lanes_count_range"(&CmpCtx cx, &CmpLanes l, uint64 lo, uint64 hi, &[uint8] work, &CmpRes r) -> int64 { $ret cmp_lanes_fold(cx, l, 1, lo, hi, work, r); }
+$fn:"cmp_lanes_sum"(&CmpCtx cx, &CmpLanes l, &[uint8] work, &CmpRes r) -> int64 { $ret cmp_lanes_fold(cx, l, 2, 0, 0, work, r); }
+$fn:"cmp_lanes_min"(&CmpCtx cx, &CmpLanes l, &[uint8] work, &CmpRes r) -> int64 { $ret cmp_lanes_fold(cx, l, 3, 0, 0, work, r); }
+$fn:"cmp_lanes_max"(&CmpCtx cx, &CmpLanes l, &[uint8] work, &CmpRes r) -> int64 { $ret cmp_lanes_fold(cx, l, 4, 0, 0, work, r); }
+$fn:"cmp_lanes_decode_slice"(&CmpCtx cx, &CmpLanes l, uint64 start, uint64 len, &[uint8] work, &[uint8] out) -> int64 {
+    $var: uint64 b <- 0; $var: uint64 e <- 0; $var: uint64 k <- 0; $var: uint64 o <- 0; $var: uint64 a <- 0; $var: uint64 z <- 0; $var: uint64 i <- 0; $var: int64 st <- 0;
+    $if (start > l.count || len > l.count - start) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (out.len < len * l.unit) { $ret ERR_CMP_DST_TOO_SMALL; }
+    b <- start * l.unit; e <- b + len * l.unit;
+    $while (b < e) {
+        k <- b // l.m.seg_bytes;
+        st <- cmp_lanes_seg(cx, l, k, work);
+        $if (st != 0) { $ret st; }
+        a <- b - k * l.m.seg_bytes; z <- l.m.seg_bytes - a;
+        $if (z > e - b) { z <- e - b; }
+        i <- 0;
+        $while (i < z) { out[o + i] <- work[a + i]; i += 1; }
+        o += z; b += z;
+    }
+    $ret 0;
+}
+$fn:"cmp_lanes_save"(&CmpCtx cx, &[uint8] vals, uint64 unit, uint64 signed, uint64 codec, uint64 seg_bytes, uint64 align, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64 {
+    $var: CmpLanes l; $var: int64 st <- 0; $var: uint64 k <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 f <- seg_bytes + 1024;
+    st <- cmp_lanes_build(cx, vals, unit, signed, codec, seg_bytes, align, dst, work, r);
+    $if (st != 0) { $ret st; }
+    st <- cmp_lanes_open(dst[0:r.n], align, unit, signed, &l);
+    $if (st != 0) { $ret st; }
+    $while (k < l.m.seg_count) {
+        st <- cmp_lanes_seg(cx, &l, k, work[0:seg_bytes]);
+        $if (st != 0) { $ret st; }
+        n <- l.m.seg_bytes;
+        $if (k + 1 == l.m.seg_count) { n <- l.m.raw_total - k * seg_bytes; }
+        i <- 0;
+        $while (i < n) { $if (work[i] != vals[k * seg_bytes + i]) { $ret ERR_CMP_BAD_FRAME; } i += 1; }
+        k += 1;
+    }
+    $ret 0;
+}

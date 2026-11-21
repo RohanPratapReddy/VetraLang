@@ -67,6 +67,7 @@ $fn:"main"() -> int64 {
     st <- cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r);
     tk_check("zstd_dictionary_frame_known_answer", st == 0 && d_r.n == 88 && d_eq(d_tr[0:4096], d_o[0:4096], 88));
     tk_check("zstd_stock_decoder_refuses", cmp_decode_ctx(&d_cx, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH);
+    tk_check("zstd_tenant_decoder_accepts", cmp_decode_tenant_ctx(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) == 0 && d_r.n == 88 && d_eq(d_tr[0:4096], d_o[0:4096], 88) && cmp_decode_tenant_ctx(&d_cx, &d_t, 2, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH);
     tk_check("zstd_other_tenant_mismatch", cmp_dict_zstd_decode(&d_cx, &d_t, 2, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH);
     fl <- d_zframe("28b52ffd20589d0000382878783b207d0a03006a1854182350250504", 88, 6, 0x1eaeb7bd734fa006);
     tk_check("zstd_unknown_id_mismatch", cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH);
@@ -207,6 +208,8 @@ $fn:"main"() -> int64 {
     tk_check("vlz_two_smaller_than_without", fl < 24 + 4 + 12 + sn);
     tk_check("vlz_two_stock_decoder_refuses", cmp_decode_ctx(&d_cx, d_f[0:fl], d_tr[0:4096], &d_r) != 0);
     tk_check("vlz_two_other_tenant_mismatch", cmp_dict_vlz_decode(&d_cx, &d_t, 3, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH);
+    tk_check("vlz_two_tenant_decoder_accepts", cmp_decode_tenant(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r) == 0 && d_r.n == sn && d_eq(d_tr[0:4096], d_txt[0:4096], sn));
+    tk_check("vlz_two_tenant_decoder_isolation", cmp_decode_tenant(&d_cx, &d_t, 3, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH && cmp_decode_tenant(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], d_work[0:100], &d_r) == ERR_CMP_OUTPUT_LIMIT);
     cmp_dict_lookup(&d_t, 2, 21, &d_r);
     tk_check("vlz_two_same_id_other_content_mismatch", d_r.aux != cmp_get32(d_f[0:fl], 28) + (cmp_get32(d_f[0:fl], 32) <&s 32) && cmp_dict_vlz_decode(&d_cx, &d_t, 2, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH);
     tk_check("vlz_two_kind_zero_entry_refused", cmp_dict_register(&d_t, 1, 22, 0, 0, d_rtx[0:tn], &d_r) == 0 && cmp_dict_vlz_encode(&d_cx, &d_t, 1, 22, 3, d_txt[0:sn], d_f[0:4096], d_work[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH);

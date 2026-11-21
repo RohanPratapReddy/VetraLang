@@ -3,6 +3,7 @@ $lang: 1;
 #   cmp_encode(codec, dtype, opt, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64     whole frame with checksum into dst, r.n = frame size; a frame its own decoder would refuse (raw_len above the codec ratio cap times the payload) is answered ERR_CMP_OUTPUT_LIMIT: the caller picks another codec
 #       opt: rank_pack pack_mode (0 tight, 1 aligned); for_pack unit_bytes | (signed << 8); others ignored
 #   cmp_decode(&[uint8] frame, &[uint8] out, &CmpRes r) -> int64                     validates (frame.vtra order) then decodes; r.n = raw_len; every write is bounded by raw_len
+#   cmp_decode_tenant(&CmpCtx cx, &CmpDictTable t, tenant, &[uint8] frame, &[uint8] out, &[uint8] work, &CmpRes r) -> int64   the decoder that accepts dictionary bound frames: a zstd frame with dict_used (raw content or entropy format dictionary) and a VLZ dictionary two frame are decoded against the registry t and the tenant the CALLER names (another tenant, an unknown id or a hash that differs from the registry: ERR_CMP_DICT_MISMATCH); every other frame goes the stock way; work as in cmp_decode_work (VLZ dictionary two: dictionary plus raw_len bytes). cmp_decode_tenant_ctx uses the work area of cx. cmp_decode and cmp_decode_ctx hold no registry and keep refusing such frames with ERR_CMP_DICT_MISMATCH (tenant isolation); frames nested in chain or soa_split are stock only
 #   cmp_rle_size(&[uint8] src) -> uint64        payload size of the rle encoder (dry run)
 #   cmp_rank_pack_size(&[uint8] src, mode) -> uint64    frame size of the rank_pack encoder, 0 when src is empty
 #   cmp_bits_get(&[uint8] b, base, pos, n) -> uint64      cmp_bits_put(&[uint8] b, base, pos, n, v)    LSB first bit packing at byte offset base
@@ -24,6 +25,9 @@ $import: ./neural/neural_ac;
 $import: ./weights/outlier;
 $import: ./weights/codebook;
 $import: ./weights/micro;
+$import: ./dictionary/tenant;
+$import: ./dictionary/zstd_frame;
+$import: ./dictionary/vlz_dict;
 
 
 # ---- rle
@@ -230,6 +234,7 @@ $fn:"cmp_encode_inner"(&CmpCtx cx, uint64 codec, uint64 dtype, uint64 opt, &[uin
     $if (codec == CMP_C_DELTA_PACK) { $ret cmp_delta_pack_encode(src, dst, opt, r); }
     $if (codec == CMP_C_CODEBOOK) { $ret cmp_codebook_encode(cx, src, dst, opt, r); }
     $if (codec == CMP_C_BITVECTOR) { $ret cmp_bitvector_encode(src, dst, opt, r); }
+    $if (codec == CMP_C_BALANCED_PARENS) { $ret cmp_bp_codec_encode(src, dst, opt, r); }
     $if (codec == CMP_C_SPARSE_BITMASK) { $ret cmp_sparse_bitmask_encode(src, dst, opt, r); }
     $if (codec == CMP_C_BYTE_SHUFFLE) { $ret cmp_byte_shuffle_encode(src, dst, opt, r); }
     $if (codec == CMP_C_XOR_STRIDE) { $ret cmp_xor_stride_encode(src, dst, opt, r); }
@@ -317,6 +322,7 @@ $fn:"cmp_decode_work"(&CmpCtx cx, &[uint8] f, &[uint8] out, &[uint8] work, &CmpR
     $if (fr.codec == CMP_C_DELTA_PACK) { $ret cmp_delta_pack_decode(f, &fr, out); }
     $if (fr.codec == CMP_C_CODEBOOK) { $ret cmp_codebook_decode(cx, f, &fr, out); }
     $if (fr.codec == CMP_C_BITVECTOR) { $ret cmp_bitvector_decode(f, &fr, out); }
+    $if (fr.codec == CMP_C_BALANCED_PARENS) { $ret cmp_bp_codec_decode(f, &fr, out); }
     $if (fr.codec == CMP_C_SPARSE_BITMASK) { $ret cmp_sparse_bitmask_decode(f, &fr, out); }
     $if (fr.codec == CMP_C_BYTE_SHUFFLE) { $ret cmp_byte_shuffle_decode(f, &fr, out); }
     $if (fr.codec == CMP_C_XOR_STRIDE) { $ret cmp_xor_stride_decode(f, &fr, out); }
@@ -338,6 +344,19 @@ $fn:"cmp_decode_work"(&CmpCtx cx, &[uint8] f, &[uint8] out, &[uint8] work, &CmpR
     $if (fr.codec == 51) { $ret cmp_micro_float_decode(f, &fr, out); }
     $if (fr.codec == 56) { $ret cmp_neural_decode(cmp_nn_ready(cx), &cx.tf, f, &fr, out); }
     $ret ERR_CMP_NOT_IMPLEMENTED;
+}
+$fn:"cmp_decode_tenant"(&CmpCtx cx, &CmpDictTable t, uint64 tenant, &[uint8] f, &[uint8] out, &[uint8] work, &CmpRes r) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0;
+    st <- cmp_frame_read(f, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    $if ((fr.flags & 2) != 0) {
+        $if (fr.codec == CMP_C_ZSTD) { $ret cmp_dict_zstd_decode(cx, t, tenant, f, out, r); }
+        $if (fr.codec == CMP_C_VLZ && fr.params_len == 12) { $ret cmp_dict_vlz_decode(cx, t, tenant, f, out, work, r); }
+    }
+    $ret cmp_decode_work(cx, f, out, work, r);
+}
+$fn:"cmp_decode_tenant_ctx"(&CmpCtx cx, &CmpDictTable t, uint64 tenant, &[uint8] f, &[uint8] out, &CmpRes r) -> int64 {
+    $ret cmp_decode_tenant(cx, t, tenant, f, out, cx.work[0:294912], r);
 }
 $fn:"cmp_decode_ctx"(&CmpCtx cx, &[uint8] f, &[uint8] out, &CmpRes r) -> int64 {
     $ret cmp_decode_work(cx, f, out, cx.work[0:294912], r);

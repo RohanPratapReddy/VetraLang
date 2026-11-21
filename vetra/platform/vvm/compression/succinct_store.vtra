@@ -27,6 +27,7 @@ $fn:"cmp_succinct_select"(&[uint8] b, uint64 nbits, uint64 k, &CmpRes r) -> int6
 # ---- directory form over a bitvector frame (codec 7, docs/platform/vvm/17 section 4.7): sampled counts every dir_stride bits
 #   $struct:CmpBv { image, nbits, stride, bits_off, dir_off, ones }
 #   cmp_bv_open(&[uint8] frame, &CmpBv b) -> int64     frame rules, params, pad bits and every directory entry are checked (the decode rules of the codec); a missing directory (stride 0) is allowed and falls back to the linear scan
+#   cmp_bv_open_codec(&[uint8] frame, &CmpBv b, codec) -> int64     the same for the bitvector layout under catalog id codec
 #   cmp_bv_rank1(&CmpBv b, uint64 i) -> uint64         i clamped to nbits; directory entry plus at most stride / 8 popcounts
 #   cmp_bv_rank0(&CmpBv b, uint64 i) -> uint64
 #   cmp_bv_select1(&CmpBv b, uint64 k, &CmpRes r) -> int64     binary search over the directory then one block (ERR_CMP_NOT_FOUND when fewer than k + 1 ones)
@@ -37,11 +38,13 @@ $import: ./pack_more;
 
 $struct:CmpBv { &[uint8] image; uint64 nbits; uint64 stride; uint64 bits_off; uint64 dir_off; uint64 ones; }
 
-$fn:"cmp_bv_open"(&[uint8] frame, &CmpBv b) -> int64 {
+$fn:"cmp_bv_open"(&[uint8] frame, &CmpBv b) -> int64 { $ret cmp_bv_open_codec(frame, b, CMP_C_BITVECTOR); }
+# the same open for a frame of the bitvector layout under another catalog id (balanced_parens, 36); another codec in the header is ERR_CMP_NOT_SCAN_CAPABLE
+$fn:"cmp_bv_open_codec"(&[uint8] frame, &CmpBv b, uint64 codec) -> int64 {
     $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 dir <- 0; $var: uint64 i <- 0; $var: uint64 c <- 0; $var: uint64 stride <- 0;
     st <- cmp_frame_read(frame, CMP_MAX_RAW, &fr);
     $if (st != 0) { $ret st; }
-    $if (fr.codec != CMP_C_BITVECTOR) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
+    $if (fr.codec != codec) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
     $if (fr.params_len != 2) { $ret ERR_CMP_BAD_FRAME; }
     stride <- cmp_get16(frame, fr.params_off);
     $if (stride % 64 != 0 || fr.elem_count == 0 || fr.raw_len != (fr.elem_count + 7) >&s 3) { $ret ERR_CMP_BAD_FRAME; }

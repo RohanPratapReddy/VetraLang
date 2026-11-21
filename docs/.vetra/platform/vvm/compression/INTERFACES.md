@@ -12,7 +12,7 @@ Parts and names:
 - `select`: `cmp_select` (zero, raw, rle, rank_pack).
 - `hybrid_store`: `CmpStore`, `cmp_hybrid_build/open/get/decode_slice/translate/count/find`.
 - `succinct_store`: `cmp_succinct_rank/select` (no directory).
-- `stubs`: `cmp_*` entry points answering `ERR_CMP_NOT_IMPLEMENTED`.
+- `stubs`: removed (see the fourth round below).
 
 Added parts: `bit_util` (bit and unit helpers), `pack_more` (delta_pack, codebook, bitvector, sparse_bitmask, byte_shuffle, xor_stride; opt layouts in its header), `entropy` (rans, lz_four, vlz), `views` (CmpView, cmp_view_*). `codecs` also holds the chain. `succinct_store` adds `CmpBv`, `cmp_bv_open/rank1/rank0/select1/select0`. `cmp_encode` refuses a frame the decoder would refuse (`ERR_CMP_OUTPUT_LIMIT`). Scratch is module level, so encode and decode are not reentrant. Cases: `tests/platform/vvm/compression/{cmp_vectors,cmp_pack_more,cmp_entropy,cmp_views_succinct}`.
 
@@ -40,3 +40,15 @@ Added parts: `bit_util` (bit and unit helpers), `pack_more` (delta_pack, codeboo
 - `kvcache/window.vtra`: `CmpKvPolicy`, `CmpKvw`, `cmp_kvw_policy_default/ok`, `cmp_kvw_groups_ready`, `cmp_kvw_layer_tier`, `cmp_kvw_max_len`, `cmp_kvw_work_need`, `cmp_kvw_build`, `cmp_kvw_append`, `cmp_kvw_open`, `cmp_kvw_get`, `cmp_kvw_is_exact`.
 - `$vvm::compression_float` (sibling of `compression`, language level six): `cmpf_from_bits/to_bits/wide/pow_two`, `cmpf_add/sub/mul/div/lt`, `cmpf_rne`, `cmpf_f16_from_f32/to_f32`, `cmpf_f32_from_int/to_int_rne`, `cmpf_sym_scale/code/value`, `cmpf_asym_scale/zero/code/value`, `cmpf_sym_group/asym_group`; the same bit pattern interface as `soft_float`.
 - `stubs.vtra` no longer holds `cmp_weight_image_build`, `cmp_ac_encode/decode`, `cmp_dictionary_register`.
+
+## Round of 2026-11-21 (fourth)
+- `codecs`: `cmp_decode_tenant(&CmpCtx cx, &CmpDictTable t, tenant, frame, out, work, &CmpRes r)` and `cmp_decode_tenant_ctx(cx, t, tenant, frame, out, r)`: decoders that accept dictionary bound frames (zstd with dict_used, kinds 0 and 2 of the registry; VLZ dictionary two) against the caller's registry and tenant; every other frame is decoded as `cmp_decode_work` does. `cmp_decode` and `cmp_decode_ctx` stay registry free and refuse dictionary frames (ERR_CMP_DICT_MISMATCH). `cmp_encode(36, ...)` and the decoder handle catalog id 36.
+- `dictionary/tenant`: registry kind 2 = zstd entropy format dictionary (registered only when it parses strictly and its embedded id equals the registered id; kind 0 content that starts with the entropy magic is refused). `CmpDictTable` is about 1.3 MiB. The policy refusal code is `CMP_DICT_POLICY_VIOLATION` (8345, the value of `VMEM_ERR_POLICY_VIOLATION`; the memory module imports compression, so the constant is repeated).
+- `match_encoder`: `dict_state` (`cmp_match_state_reset/from_dict`, `cmp_match_commit`), `cmp_match_compress_entropy(&MatchWs, src, blob, level, dst, &CmpRes)`, `cmp_match_run` (the common body). `MatchWs` now holds a decoder workspace and the state carried between blocks (about 2.2 MiB). `cmp_match_pick` takes the table of the previous block and answers mode 3 (repeat).
+- `std/core/compress/zstd_decoder`: `CompZstdDict`, `compress_zs_dict_is_entropy/parse/prime`, `compress_zs_huf_desc` (the Huffman description reader, shared by literals and dictionaries); `compress_zstd_decompress_dict` accepts entropy dictionaries (id check, tables and repeat offsets primed at every frame start).
+- `registry`: `CMP_C_BALANCED_PARENS` (36); `pack_more`: `cmp_bitvector_encode_as`, `cmp_bp_check_bits`, `cmp_bp_codec_encode/decode`; `succinct_store`: `cmp_bv_open_codec`; `balanced_parens/parens`: slab of `cmp_bp_slab_words` (4 words per leaf pair), `cmp_bp_range_min`, O(log n) `cmp_bp_degree`.
+- `ctx`: `CmpCtx.mws` (the match workspace of the codec 17 hook); `CmpCtx` about 35 MiB.
+- `neural/loader`: `cmp_tf_default_path`, `cmp_tf_inspect(blob,&CmpRes)`, `cmp_tf_mount(&CmpTf, blob, model_id)` (32 byte SHA-256; `ERR_CMP_MODEL_MISMATCH` leaves it unmounted), `cmp_tf_section(&CmpTf, which, &CmpRes)`; the blob is borrowed. Doc: `neural/LOADER.md`.
+- `stubs` is removed. `stores/` (`$vvm::compression::stores`): `common`, `lanes`, `record`, `tensor_tile`, `map_store`, `graph_image`; `store_image/paging` (`CmpPager`, `cmp_pager_*`). Doc: `stores/INTERFACES.md`.
+- `soft_float` additions: `CMP_RND_EVEN/ZERO/UP/DOWN/AWAY`, `cmp_f32_add_m/sub_m/mul_m/div_m(a, b, mode)`, `cmp_f32_from_int_m`, `cmp_f32_to_int_m`, `cmp_f16_from_f32_m`; the level six path with modes and `cmpf_quant_block_encode`: `docs/.vetra/platform/vvm/compression_float/INTERFACES.md`.
+- Tests: `cmp_dictionary_entropy`, `cmp_balanced_parens_codec`, `cmp_hook_context`, `cmp_neural_loader`, `cmp_float_modes`, `cmp_stores`, `cmp_mount_paging`; known answer bytes in `cmp_edict_data` (dictionary and frames made by the system zstd tool); `run.sh` runs the whole suite and `cmp_match_cross.sh`.

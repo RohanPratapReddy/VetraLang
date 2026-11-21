@@ -5,6 +5,7 @@ $lang: 1;
 #   cmp_match_bound(n) -> uint64   dst bytes that always suffice for an input of n bytes
 $import: ../errors;
 $import: ../frame;
+$import: $sc::compress::zstd_decoder;
 
 $const: uint64 MATCH_BLOCK <- 131072;
 $const: uint64 MATCH_MAX_RAW <- 8388608;
@@ -53,6 +54,25 @@ $struct:MatchWs {
     uint64 lazy;
     uint64 level;
     uint64 ins;
+    Arr[uint32:256] lcnt;
+    Arr[uint8:256] plen;
+    Arr[uint32:256] pcode;
+    uint64 pmb;
+    uint64 pok;
+    Arr[uint8:256] nlen;
+    Arr[uint32:256] ncode;
+    uint64 nmb;
+    uint64 lit_kind;
+    MatchFse p_ll;
+    MatchFse p_of;
+    MatchFse p_ml;
+    Arr[uint64:3] pk;
+    Arr[uint64:3] prs;
+    Arr[uint64:3] stg_mode;
+    Arr[uint64:3] stg_rsym;
+    Arr[uint64:3] stg_rle;
+    CompZstd zs;
+    CompZstdDict dd;
 }
 
 $fn:"cmp_match_bound"(uint64 n) -> uint64 { $ret n + n // 128 + 64; }
