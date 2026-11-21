@@ -461,7 +461,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | Specification Document | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`compilation-engine.md`](../engines/compilation-engine.md) | `compiler/{diagnostics,lexer,ast,parser,sema,vir,backends,obj,driver}/src/*.vtra`, `platform/vdk/compilation.vtra` (the engine facade built beside `compiler/`), `compiler/vir/src/async_lowering.vtra` (asynchronous compilation passes, non-blocking pipeline lowering & deterministic codegen) |
-| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `engines/advmath/{common,calculus,series_algebra,transforms,discrete}/src/*.vtra` (advanced math engine modules built from the catalogs; an engine folder per family) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `engines/advmath/{common,calculus,series_algebra,transforms,discrete}/*.vtra` (advanced math engine modules built from the catalogs; an engine folder per family) |
 | [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `engines/advmath/float_methods/` (float method helper package of the advmath engine) |
 | [`database-engine.md`](../engines/database-engine.md) | `engines/database/*.vtra` (non-blocking async I/O, zero-wait B+Tree/LSM writes over free `$vmem`, async MVCC transaction commit) |
 | [`debug-engine.md`](../engines/debug-engine.md) | `platform/vvm/debugger/*.vtra` (asynchronous TTD tracing, Ring-0 `__pipeline__` state inspector, hardware watchpoint non-blocking monitors) |
