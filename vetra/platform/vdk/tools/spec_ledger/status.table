@@ -4,12 +4,13 @@ sec	^18\.(1|8|9)$	-	out_of_scope		informational table or cross-link list
 sec	^17\.7$	-	out_of_scope		migration table of other languages
 sec	^1\.4$	-	out_of_scope		informational glossary
 # hardware realisations: need bare metal (this host is a virtual guest)
-sec	^(2\.5\.2|13|13\.1|13\.2)$	platform/vvm/memory/address	blocked	mem_vectors:compact_pack	hardware tag, key and ISA mapping; software colour model only (vmem_ptr_word)
+# hardware realisations: a portable software backend exists for every tier (docs/engines/memory-safety.md section 19); hardware features are optional layers reported by the capability probe and exercised with injected capability records
+sec	^(2\.5\.2|13|13\.1|13\.2)$	platform/vvm/memory/backend_fake	subset	fake_matrix_vectors:matrix_all_combinations	portable software model built (colour tags in vmem_ptr_word, software bounds, permission and epoch checks); the hardware realisation is an optional layer found by the probe and simulated by the fake capability backend
 # not built operations of section 17
-text	^vmem_alloc_async( |$)	-	not_started		async population not built (wave E)
-text	^vmem_fill_async( |$)	-	not_started		async fill not built (wave E)
-text	^vmem_(checkpoint|restore)( |$)	-	not_started		wave D
-text	^PinGuard\.(bus_handle|into_shared)( |$)	-	not_started		needs RAII guards and device handles
+text	^vmem_alloc_async( |$)	platform/vvm/memory/async_ops	subset	async_vectors:submit_alloc	request and completion queue model; ticket and poll instead of a handle
+text	^vmem_fill_async( |$)	platform/vvm/memory/async_ops	subset	async_vectors:fill_pump	request and completion queue model; extents are a byte value or another buffer; exclusive borrow of the handle
+text	^vmem_(checkpoint|restore)( |$)	platform/vvm/memory/checkpoint	subset	checkpoint_vectors:restore_highest	slot pair in caller buffers, crc32c and sha256 integrity, epoch bump on restore; no AEAD sealing or boot zone
+text	^PinGuard\.(bus_handle|into_shared)( |$)	platform/vvm/memory/store	subset	store_real_vectors:bus_handle	opaque bus handle tied to the pin slot and epoch (vmem_pin_bus_handle, vmem_bus_resolve); counted shares (vmem_pin_into_shared, vmem_pin_share)
 text	^\$drop	platform/vvm/memory/store	subset	store_vectors:free_ok_quarantines	explicit vmem_free and vmem_unpin instead of implicit drop
 # built API rows (subset: simulated store, status values instead of Result)
 text	^vmem_alloc( |$)	platform/vvm/memory/store	subset	store_vectors:alloc_basic	status plus handle out parameter; no generics
@@ -40,7 +41,7 @@ text	^vmem_alloc_free_4k_tier2	-	not_started		benchmark (wave F)
 text	^(E0382|E0502|E2104|ERR_BORROW_)	-	not_started		borrow checker (wave B)
 text	^E0401	platform/vvm/memory/store	subset	store_vectors:index_bounds	runtime form VMEM_E_INDEX_BOUNDS
 text	^(VmemFaultCode|VmemEngineError|VmemFailure)( |$)	platform/vvm/memory/errors	subset	mem_vectors:error_codes	status int64 values instead of struct and enum types
-text	^(E83(0[1-9]|1[0-7])|E834[0-9]|E835[0-5]|ERR_VMEM_|StaleAddrRefError|IllegalRelocatedAccessError|AddrTransMissError|CompactionOom|ElasticRoute|ForbiddenVetraGot|ForbiddenPhysical|GotEpochExpired|CatastrophicVmemFallback|HostSingletonCollision|ClonePool|HardwareEcc|CatastrophicShutdown|CheckpointRestoreCorrupt)	platform/vvm/memory/errors	built	mem_vectors:error_codes	code defined; raised where the owning wave exists (see notes of API rows)
+text	^(E83(0[1-9]|1[0-7])|E834[0-9]|E835[0-8]|ERR_VMEM_|StaleAddrRefError|IllegalRelocatedAccessError|AddrTransMissError|CompactionOom|ElasticRoute|ForbiddenVetraGot|ForbiddenPhysical|GotEpochExpired|CatastrophicVmemFallback|HostSingletonCollision|ClonePool|HardwareEcc|CatastrophicShutdown|CheckpointRestoreCorrupt)	platform/vvm/memory/errors	built	mem_vectors:error_codes	code defined; raised where the owning wave exists (see notes of API rows)
 # address and tiers
 sec	^2\.1(\.[12])?$	platform/vvm/memory/address	built	mem_vectors:extended_round_trip	
 sec	^2\.5\.1$	platform/vvm/memory/address	built	mem_vectors:compact_round_trip	
@@ -50,10 +51,16 @@ sec	^2\.[234]$	engine_controls/vmem_startup	subset		controller keys and validati
 sec	^1\.3$	platform/vvm/memory/tiers	built	mem_vectors:tier_numbers	design point numbers
 sec	^1\.3\.1$	platform/vvm/memory/tiers	built	mem_vectors:permission_matrix	
 sec	^4\.4$	platform/vvm/memory/tiers	built	mem_vectors:fallback_chains	
+# ECC, checkpointing and the portable backends
+sec	^10\.1$	platform/vvm/memory/resilience	subset	resilience_vectors:tmr_region_repairs_one_copy	crc32c per page, triple redundancy for control words and regions, bit flip injection; scrub daemon and page retirement not built
+sec	^10\.5$	platform/vvm/memory/resilience	subset	capability_vectors:fake_full	software end to end crc and triple redundancy always on; hardware ecc layers are optional, reported by the probe and simulated by injected capability records
+sec	^10\.(3|6\.[123])$	platform/vvm/memory/checkpoint	subset	checkpoint_vectors:every_byte_damage_falls_back	ping pong slot pair with crc32c and sha256; torn write keeps the previous slot; no AEAD sealing, no boot zone, no hypercompression chain
+sec	^10\.4$	platform/vvm/memory/checkpoint	subset	checkpoint_vectors:retier_absent_tier	restore re-tiers to the tiers that exist; ISA neutral frames are not part of the memory store
+sec	^19(\.[1-8])?$	platform/vvm/memory/capability	built	capability_vectors:probe_consistent	portable backends and capability discovery
 # tables, invariants, gates
-sec	^8\.4\.1$	platform/vvm/memory/tables	subset	store_vectors:table_widths	linear rows, no CRC or TMR protection
+sec	^8\.4\.1$	platform/vvm/memory/tables	built	table_index_vectors:rehash_larger	open addressing index with load limit and rebuild by attaching a larger array; row crc and triple redundancy words in resilience
 sec	^8\.4\.2$	platform/vvm/memory/store	subset	store_vectors:migrate_bumps_epoch_and_keeps_address	commit and back-patch modelled; staging copy and shootdown are wave C and E
-sec	^8\.4\.3$	platform/vvm/memory/tables	subset	store_vectors:invariant_secret_tier	I1 and I3 to I6 checked; I2 and I7 not modelled
+sec	^8\.4\.3$	platform/vvm/memory/tables	built	table_index_vectors:i2_overlap_detected	I1 to I7 modelled and checked (I2 no overlapping live placements, I7 delta rows keep a shared origin and relocation keeps the meaning flags)
 sec	^8\.2$	platform/vvm/memory/tables	subset	store_vectors:ref_survives_relocation	
 sec	^16\.1$	platform/vvm/memory/store	subset	store_vectors:map_physical_filter	foreign range model
 sec	^16\.6$	platform/vvm/memory/gates	subset	store_vectors:gate_classes	classification table built; the async pipeline is wave E

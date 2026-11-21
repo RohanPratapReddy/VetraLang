@@ -1,0 +1,146 @@
+$lang: 9;
+# store_real_vectors : the section 17 functions over real regions (vms_use_backend) and over the simulation: byte access, protection, migration through every tier with the bytes kept, realloc, free and release, secrets, pins and bus handles, hostile cases, a model checked operation sequence with a shadow of every byte.
+$import: $tk::testkit;
+$import: $vvm::memory::errors;
+$import: $vvm::memory::tiers;
+$import: $vvm::memory::address;
+$import: $vvm::memory::tables;
+$import: $vvm::memory::host_calls;
+$import: $vvm::memory::capability;
+$import: $vvm::memory::backend_portable;
+$import: $vvm::memory::backend_fake;
+$import: $vvm::memory::store;
+$import: $vvm::memory::gates;
+$buf[uint64:2048] trans;
+$buf[uint64:512] refs;
+$buf[uint64:60] regs;
+$buf[uint64:32] caps;
+$buf[uint64:1400] rows;
+$buf[uint8:65536] scratch;
+$buf[uint64:1024] ixs;
+$buf[uint64:1024] rxs;
+$buf[uint8:64] pat;
+$buf[uint8:64] got;
+$buf[uint8:300] shadow;
+$buf[uint64:64] hs;
+$static: VmemStore s;
+$static: Backend b;
+$fn:"fresh"(bool real) {
+    fk_caps_none(caps[0:32]);
+    pb_init(&b, caps[0:32], rows[0:1400], 100);
+    pb_attach_scratch(&b, scratch[0:65536]);
+    vms_init(&s, trans[0:2048], 128, refs[0:512], 64, regs[0:60], 10);
+    $if (real) { vms_use_backend(&s, &b); }
+    vms_set_tier(&s, 0, 65536); vms_set_tier(&s, 1, 1048576); vms_set_tier(&s, 2, 4194304); vms_set_tier(&s, 3, 1048576); vms_set_tier(&s, 4, 1048576); vms_set_tier(&s, 5, 16777216);
+    vms_set_quotas(&s, 65536, 32768);
+    $ret;
+}
+$fn:"fill"(uint64 n, uint64 seed) {
+    $var: uint64 i <- 0;
+    $while (i < n) { pat[i] <- ((i * 5 + seed) & 255) as uint8; i += 1; }
+    $ret;
+}
+$fn:"same"(uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (got[i] != pat[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 h <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 moved <- 0; $var: uint64 slot <- 0; $var: uint64 slot2 <- 0; $var: uint64 bus <- 0; $var: uint64 bus2 <- 0; $var: uint64 hh <- 0; $var: uint64 holders <- 0;
+    $var: uint64 t <- 0; $var: uint64 i <- 0; $var: uint64 seed <- 777; $var: uint64 op <- 0; $var: uint64 k <- 0; $var: uint64 bad <- 0; $var: uint64 live <- 0; $var: int64 st <- 0; $var: uint64 r <- 0; $var: uint64 n <- 0; $var: uint64 tier <- 0;
+    tk_init();
+    # simulation: checks run, bytes are not available
+    fresh(false);
+    vmem_alloc(&s, 1, 100, 1, 1, 2, 16, &h);
+    tk_check("sim_no_bytes", vmem_read(&s, 1, h, 0, got[0:8]) == VMEM_ERR_TIER_UNAVAILABLE && vmem_write(&s, 1, h, 0, pat[0:8]) == VMEM_ERR_TIER_UNAVAILABLE && vmem_read(&s, 1, h, 96, got[0:8]) == VMEM_E_INDEX_BOUNDS && vmem_read(&s, 2, h, 0, got[0:8]) == VMEM_ERR_NOT_OWNER);
+    # growth in place must not leave the next placement overlapping (invariant I2)
+    fresh(false);
+    vmem_alloc(&s, 1, 100, 1, 1, 2, 16, &h); vmem_realloc(&s, 1, h, 9000, 1, &moved); vmem_alloc(&s, 1, 100, 1, 1, 2, 16, &h2);
+    tk_check("realloc_growth_no_overlap", vmem_check_invariants(&s) == 0 && vtab_get(&s.t, vtab_find(&s.t, h2), TR_F_PHYS) >= vtab_get(&s.t, vtab_find(&s.t, h), TR_F_PHYS) + 9000);
+    # real backend
+    fresh(true);
+    tk_check("real_alloc", vmem_alloc(&s, 1, 100, 1, 1, 2, 16, &h) == 0 && b.live_bytes == 100 && pb_find(&b, h) != PB_NONE && vms_real_row(&s, h) == pb_find(&b, h));
+    fill(64, 1);
+    tk_check("real_rw", vmem_write(&s, 1, h, 30, pat[0:64]) == 0 && vmem_read(&s, 1, h, 30, got[0:64]) == 0 && same(64));
+    tk_check("real_hostile_access", vmem_write(&s, 1, h, 37, pat[0:64]) == VMEM_E_INDEX_BOUNDS && vmem_read(&s, 1, h, 0xFFFFFFFFFFFFFFFF, got[0:64]) == VMEM_E_INDEX_BOUNDS && vmem_write(&s, 2, h, 0, pat[0:1]) == VMEM_ERR_NOT_OWNER && vmem_read(&s, 1, 99, 0, got[0:1]) == VMEM_FAULT_ADDR_TRANS_MISS);
+    tk_check("real_zero_alloc", vmem_alloc(&s, 1, 0, 4, 4, 2, 64, &h2) == 0 && vms_real_row(&s, h2) == PB_NONE && vmem_read(&s, 1, h2, 0, got[0:1]) == VMEM_E_INDEX_BOUNDS && vmem_free(&s, 1, h2) == 0);
+    tk_check("real_protect", vmem_protect(&s, 1, h, 1) == 0 && vmem_write(&s, 1, h, 0, pat[0:1]) == VMEM_ERR_PROTECTION_CONFLICT && vmem_read(&s, 1, h, 30, got[0:64]) == 0 && same(64) && vmem_protect(&s, 1, h, 6) == VMEM_ERR_WX_VIOLATION && vmem_protect(&s, 1, h, 3) == 0);
+    tk_check("real_freeze", vmem_alloc(&s, 1, 64, 1, 1, 2, 16, &h2) == 0 && vmem_write(&s, 1, h2, 0, pat[0:64]) == 0 && vmem_freeze(&s, 1, h2) == 0 && vmem_write(&s, 1, h2, 0, pat[0:1]) == VMEM_ERR_FROZEN_SLAB_WRITE && vmem_read(&s, 1, h2, 0, got[0:64]) == 0 && same(64) && vmem_protect(&s, 1, h2, 3) == VMEM_ERR_PROTECTION_CONFLICT);
+    # migration keeps the bytes through every tier (tier four packs, tier five is a file backed region)
+    tier <- 1;
+    tk_check("migrate_to_vram", vmem_migrate(&s, 1, h, 1) == 0 && vtab_get(&s.t, vtab_find(&s.t, h), TR_F_TIER) == 1 && vmem_read(&s, 1, h, 30, got[0:64]) == 0 && same(64) && pb_rget(&b, vms_real_row(&s, h), RB_TIER) == 1);
+    tk_check("migrate_to_zram", vmem_migrate(&s, 1, h, 4) == 0 && pb_rget(&b, vms_real_row(&s, h), RB_TIER) == 4 && vmem_read(&s, 1, h, 30, got[0:64]) == 0 && same(64));
+    tk_check("migrate_to_storage", vmem_migrate(&s, 1, h, 5) == 0 && pb_rget(&b, vms_real_row(&s, h), RB_TIER) == 5 && vmem_read(&s, 1, h, 30, got[0:64]) == 0 && same(64));
+    tk_check("migrate_back_dram", vmem_migrate(&s, 1, h, 2) == 0 && vmem_read(&s, 1, h, 30, got[0:64]) == 0 && same(64) && vmem_pack(&s, 1, h) == VMEM_ERR_POLICY_VIOLATION);
+    tk_check("migrate_old_regions_quarantined", b.quarantined_bytes == 400 && vmem_ebr_advance(&s) != 0 && b.quarantined_bytes == 0 && b.released >= 400);
+    tk_check("migrate_zram_pack", vmem_migrate(&s, 1, h, 4) == 0 && vmem_pack(&s, 1, h) == 0 && vmem_read(&s, 1, h, 30, got[0:64]) == 0 && same(64) && vmem_migrate(&s, 1, h, 2) == 0);
+    tk_check("migrate_pinned_refused", vmem_pin(&s, 1, h, &slot) == 0 && vmem_migrate(&s, 1, h, 1) == VMEM_ERR_PINNED_RELOCATION && vmem_realloc(&s, 1, h, 200, 1, &moved) == VMEM_ERR_PINNED_RELOCATION && vmem_free(&s, 1, h) == VMEM_ERR_POLICY_VIOLATION && vmem_unpin(&s, slot) == 0);
+    # realloc keeps the prefix, zeroes the cut tail, grows into a new region
+    tk_check("realloc_grow", vmem_realloc(&s, 1, h, 3000, 1, &moved) == 0 && vmem_read(&s, 1, h, 30, got[0:64]) == 0 && same(64) && vmem_read(&s, 1, h, 2990, got[0:10]) == 0 && got[0] == 0 && vmem_read(&s, 1, h, 2995, got[0:10]) == VMEM_E_INDEX_BOUNDS);
+    tk_check("realloc_shrink", vmem_realloc(&s, 1, h, 40, 1, &moved) == 0 && vmem_read(&s, 1, h, 30, got[0:10]) == 0 && got[0] == pat[0] && vmem_read(&s, 1, h, 30, got[0:11]) == VMEM_E_INDEX_BOUNDS && vmem_realloc(&s, 1, h, 4000, 1, &moved) == 0 && vmem_read(&s, 1, h, 3000, got[0:8]) == 0 && got[0] == 0 && got[7] == 0);
+    tk_check("realloc_sentinel_grows", vmem_alloc(&s, 1, 0, 1, 1, 2, 64, &h3) == 0 && vmem_realloc(&s, 1, h3, 64, 1, &moved) == 0 && vms_real_row(&s, h3) != PB_NONE && vmem_write(&s, 1, h3, 0, pat[0:64]) == 0 && vmem_read(&s, 1, h3, 0, got[0:64]) == 0 && same(64));
+    tk_check("realloc_overflow", vmem_realloc(&s, 1, h3, 0xFFFFFFFFFFFFFFFF, 2, &moved) == VMEM_ERR_SIZE_OVERFLOW && vmem_read(&s, 1, h3, 0, got[0:64]) == 0 && same(64));
+    # free: zeroize, stale, release
+    n <- b.zeroized;
+    tk_check("free_real", vmem_free(&s, 1, h3) == 0 && b.zeroized == n + 64 && vmem_read(&s, 1, h3, 0, got[0:1]) == VMEM_FAULT_STALE_ADDR_REF && vmem_write(&s, 1, h3, 0, pat[0:1]) == VMEM_FAULT_STALE_ADDR_REF && vmem_free(&s, 1, h3) == VMEM_FAULT_STALE_ADDR_REF && vms_real_row(&s, h3) == PB_NONE);
+    tk_check("invariants_hold", vmem_check_invariants(&s) == 0 && s.relocation_violations == 0);
+    # secrets are locked (hard or soft), live in tier two, zero on creation
+    tk_check("secret_real", vmem_alloc_secret(&s, 1, 100, &h3) == 0 && (pb_rget(&b, vms_real_row(&s, h3), RB_FLAGS) & (RBF_LOCKED | RBF_SOFT_LOCK)) != 0 && (pb_rget(&b, vms_real_row(&s, h3), RB_FLAGS) & RBF_SECRET) != 0 && vmem_read(&s, 1, h3, 0, got[0:8]) == 0 && got[0] == 0 && vmem_migrate(&s, 1, h3, 5) == VMEM_ERR_POLICY_VIOLATION);
+    # advice and lock go through the host or are skipped
+    tk_check("advise_lock_real", vmem_advise(&s, 1, h2, 0) == 0 && vmem_advise(&s, 1, h2, 8) == 0 && vmem_advise(&s, 1, h2, 12) == VMEM_ERR_POLICY_INVALID && vmem_lock(&s, 1, h2) == 0 && vmem_unlock(&s, 1, h2) == 0);
+    # shared pins and bus handles: opaque, tied to the pin and to the epoch
+    tk_check("pin_shared", vmem_pin(&s, 1, h2, &slot) == 0 && vmem_pin_share(&s, slot, &holders) == VMEM_ERR_POLICY_VIOLATION && vmem_pin_into_shared(&s, slot) == 0 && vmem_pin_share(&s, slot, &holders) == 0 && holders == 2 && vmem_unpin(&s, slot) == 0 && vtab_get(&s.t, vtab_find(&s.t, h2), TR_F_PINS) == 1 && vmem_migrate(&s, 1, h2, 1) == VMEM_ERR_PINNED_RELOCATION && vmem_unpin(&s, slot) == 0 && vtab_get(&s.t, vtab_find(&s.t, h2), TR_F_PINS) == 0 && vmem_unpin(&s, slot) == VMEM_FAULT_STALE_ADDR_REF);
+    tk_check("bus_handle", vmem_pin(&s, 1, h2, &slot) == 0 && vmem_pin_bus_handle(&s, slot, 1, &bus) == 0 && vmem_pin_bus_handle(&s, slot, 2, &bus2) == 0 && bus != bus2 && vmem_bus_resolve(&s, bus, &hh) == 0 && hh == h2 && vmem_bus_resolve(&s, bus2, &hh) == 0 && vmem_pin_bus_handle(&s, slot, 9, &bus2) == VMEM_ERR_POLICY_INVALID && vmem_pin_bus_handle(&s, 9999, 1, &bus2) == VMEM_FAULT_ADDR_TRANS_MISS);
+    tk_check("bus_handle_forged", vmem_bus_resolve(&s, bus + 1, &hh) == VMEM_ERR_TAG_MISMATCH && vmem_bus_resolve(&s, 0, &hh) == VMEM_FAULT_ADDR_TRANS_MISS && vmem_bus_resolve(&s, 3 * 1048576, &hh) == VMEM_FAULT_ADDR_TRANS_MISS && vmem_bus_resolve(&s, slot * 1048576, &hh) == VMEM_FAULT_ADDR_TRANS_MISS);
+    tk_check("bus_handle_dies_with_pin", vmem_unpin(&s, slot) == 0 && vmem_bus_resolve(&s, bus, &hh) == VMEM_FAULT_STALE_ADDR_REF && vmem_pin_bus_handle(&s, slot, 1, &bus2) == VMEM_FAULT_STALE_ADDR_REF);
+    vmem_pin(&s, 1, h2, &slot); vmem_pin_bus_handle(&s, slot, 3, &bus);
+    tk_check("bus_handle_needs_pin_slot", vmem_pin_bus_handle(&s, slot, 3, &bus2) == 0 && vmem_unpin(&s, slot) == 0);
+    # model checked operation sequence over real regions: every handle carries a pattern byte; reads must always see it
+    fresh(true);
+    k <- 0;
+    $while (k < 12) { hs[k] <- 0; k += 1; }
+    op <- 0;
+    $while (op < 400 && bad == 0) {
+        seed <- (seed * 6364136223846793005 + 1442695040888963407) & 0x7FFFFFFFFFFFFFFF;
+        k <- (seed >&s 33) % 12;
+        t <- (seed >&s 20) % 6;
+        $if (hs[k] == 0) {
+            n <- 8 + (seed >&s 40) % 200;
+            tier <- 2;
+            $if (t == 1) { tier <- 1; } $if (t == 2) { tier <- 3; }
+            st <- vmem_alloc(&s, 1, n, 1, 1, tier, 16, &h);
+            $if (st == 0) {
+                hs[k] <- h; hs[k + 16] <- n;
+                i <- 0; $while (i < n) { shadow[i] <- ((h * 31 + i) & 255) as uint8; i += 1; }
+                $if (vmem_write(&s, 1, h, 0, shadow[0:n]) != 0) { bad += 1; }
+            }
+        } $else {
+            h <- hs[k]; n <- hs[k + 16];
+            $if (t == 0) { $if (vmem_free(&s, 1, h) != 0) { bad += 1; } hs[k] <- 0; }
+            $if (t == 1) { st <- vmem_migrate(&s, 1, h, (seed >&s 12) % 6); $if (st != 0 && st != VMEM_ERR_POLICY_VIOLATION && st != VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED) { bad += 1; } }
+            $if (t == 2) { st <- vmem_realloc(&s, 1, h, n, 1, &moved); $if (st != 0) { bad += 1; } }
+            $if (t == 3) { vmem_ebr_advance(&s); }
+            $if (t >= 4) {
+                st <- vmem_read(&s, 1, h, 0, shadow[0:n]);
+                $if (st != 0) { bad += 1; }
+                i <- 0; $while (i < n) { $if (shadow[i] != ((h * 31 + i) & 255) as uint8) { bad += 1; } i += 1; }
+            }
+        }
+        $if (vmem_check_invariants(&s) != 0) { bad += 1; }
+        op += 1;
+    }
+    tk_check("model_sequence_real", bad == 0 && op == 400 && s.relocation_violations == 0);
+    k <- 0;
+    $while (k < 12) { $if (hs[k] != 0) { vmem_free(&s, 1, hs[k]); } k += 1; }
+    vmem_ebr_advance(&s);
+    tk_check("model_sequence_drains", b.live_bytes == 0 && b.quarantined_bytes == 0 && s.used[2] == 0);
+    # a refused backend allocation leaves the tables unchanged
+    fresh(true); hc_set_deny(&b.h, HC_MMAP, 12);
+    tk_check("alloc_backend_failure_clean", vmem_alloc(&s, 1, 100, 1, 1, 2, 16, &h) == VMEM_ERR_BACKEND_CALL_FAILED && s.t.tn == 0 && s.used[2] == 0);
+    pb_attach_arena(&b, scratch[0:65536]);
+    tk_check("alloc_arena_fallback_through_store", vmem_alloc(&s, 1, 100, 1, 1, 2, 16, &h) == 0 && vmem_write(&s, 1, h, 0, pat[0:8]) == 0 && vmem_read(&s, 1, h, 0, got[0:8]) == 0 && pb_rget(&b, vms_real_row(&s, h), RB_KIND) == RBK_ARENA);
+    tk_check("backend_after_rows_refused", (vms_use_backend(&s, &b) == VMEM_ERR_POLICY_VIOLATION));
+    # I2 and I7 over the store
+    tk_check("gate_async_classes", vmg_class(VMG_OP_ALLOC_ASYNC) == VMG_ASYNC && vmg_class(VMG_OP_FILL_ASYNC) == VMG_ASYNC);
+    $ret tk_finish();
+}

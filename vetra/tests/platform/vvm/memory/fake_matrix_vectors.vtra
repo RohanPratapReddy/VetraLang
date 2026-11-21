@@ -1,0 +1,82 @@
+$lang: 9;
+# fake_matrix_vectors : every combination of present and absent hardware (injected records, 256 combinations) runs the same store operations over real regions: allocation in every tier, byte access, migration, free and release, the placement record that the record implies, and the fallback chain when every host call is denied.
+$import: $tk::testkit;
+$import: $vvm::memory::errors;
+$import: $vvm::memory::tiers;
+$import: $vvm::memory::tables;
+$import: $vvm::memory::host_calls;
+$import: $vvm::memory::capability;
+$import: $vvm::memory::backend_portable;
+$import: $vvm::memory::backend_fake;
+$import: $vvm::memory::store;
+$buf[uint64:512] trans;
+$buf[uint64:128] refs;
+$buf[uint64:60] regs;
+$buf[uint64:32] caps;
+$buf[uint64:280] rows;
+$buf[uint64:6] place;
+$buf[uint8:65536] scratch;
+$buf[uint8:16384] arena;
+$buf[uint8:32] pat;
+$buf[uint8:32] got;
+$static: VmemStore s;
+$static: Backend b;
+$fn:"setup"(uint64 combo) {
+    fk_caps_combo(caps[0:32], combo);
+    pb_init(&b, caps[0:32], rows[0:280], 20);
+    pb_attach_scratch(&b, scratch[0:65536]);
+    vms_init(&s, trans[0:512], 32, refs[0:128], 16, regs[0:60], 10);
+    vms_use_backend(&s, &b);
+    vms_set_tier(&s, 0, 65536); vms_set_tier(&s, 1, 1048576); vms_set_tier(&s, 2, 4194304); vms_set_tier(&s, 3, 1048576); vms_set_tier(&s, 4, 1048576); vms_set_tier(&s, 5, 16777216);
+    vms_set_quotas(&s, 65536, 32768);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 combo <- 0; $var: uint64 bad <- 0; $var: uint64 t <- 0; $var: uint64 h <- 0; $var: uint64 i <- 0; $var: uint64 row <- 0; $var: uint64 want <- 0; $var: uint64 npl <- 0; $var: uint64 backends <- 0; $var: int64 st <- 0;
+    tk_init();
+    i <- 0; $while (i < 32) { pat[i] <- (i * 9 + 4) as uint8; i += 1; }
+    combo <- 0;
+    $while (combo < 256) {
+        setup(combo);
+        t <- 0;
+        $while (t < 6) {
+            st <- vmem_alloc_exact(&s, 1, 32, 1, 1, t, 16, &h);
+            $if (st != 0) { bad += 1; }
+            $else {
+                row <- vms_real_row(&s, h);
+                $if (row == PB_NONE || pb_rget(&b, row, RB_TIER) != t) { bad += 1; }
+                $if (cap_tier_accelerated(caps[0:32], t)) { want <- 1; } $else { want <- 0; }
+                $if (pb_rget(&b, row, RB_BACKEND) != want) { bad += 1; }
+                backends += want;
+                $if (fk_place(caps[0:32], t, 32, 0, place[0:6]) != 0 || place[0] != want || place[3] != cap_tier_class(caps[0:32], t)) { bad += 1; }
+                $if (vmem_write(&s, 1, h, 0, pat[0:32]) != 0 || vmem_read(&s, 1, h, 0, got[0:32]) != 0 || got[31] != pat[31] || got[0] != pat[0]) { bad += 1; }
+                $if (t != 4 && vmem_migrate(&s, 1, h, (t + 1) % 6) != 0) { bad += 1; }
+                $if (t != 4 && (vmem_read(&s, 1, h, 0, got[0:32]) != 0 || got[17] != pat[17])) { bad += 1; }
+                $if (vmem_free(&s, 1, h) != 0) { bad += 1; }
+            }
+            t += 1;
+        }
+        vmem_ebr_advance(&s);
+        $if (vmem_check_invariants(&s) != 0 || b.live_bytes != 0 || b.quarantined_bytes != 0) { bad += 1; }
+        combo += 1;
+    }
+    tk_check("matrix_all_combinations", bad == 0 && backends != 0);
+    # every host call denied: static arena is the backend, the section 17 functions still hold
+    setup(255);
+    hc_set_deny(&b.h, HC_ALL, 38);
+    pb_attach_arena(&b, arena[0:16384]);
+    tk_check("denied_all_arena", vmem_alloc(&s, 1, 32, 1, 1, 2, 16, &h) == 0 && vmem_write(&s, 1, h, 0, pat[0:32]) == 0 && vmem_read(&s, 1, h, 0, got[0:32]) == 0 && got[5] == pat[5] && pb_rget(&b, vms_real_row(&s, h), RB_KIND) == RBK_ARENA);
+    tk_check("denied_all_protect_software", vmem_protect(&s, 1, h, 1) == 0 && vmem_write(&s, 1, h, 0, pat[0:1]) == VMEM_ERR_PROTECTION_CONFLICT && vmem_protect(&s, 1, h, 6) == VMEM_ERR_WX_VIOLATION && vmem_protect(&s, 1, h, 3) == 0);
+    tk_check("denied_all_migrate_arena", vmem_migrate(&s, 1, h, 1) == 0 && vmem_read(&s, 1, h, 0, got[0:32]) == 0 && got[31] == pat[31] && vmem_migrate(&s, 1, h, 5) == 0 && vmem_read(&s, 1, h, 0, got[0:32]) == 0 && got[31] == pat[31]);
+    tk_check("denied_all_free_zeroizes", vmem_free(&s, 1, h) == 0 && vmem_read(&s, 1, h, 0, got[0:1]) == VMEM_FAULT_STALE_ADDR_REF && vmem_check_invariants(&s) == 0);
+    tk_check("denied_all_exhaustion_is_a_status", vmem_alloc(&s, 1, 20000, 1, 1, 2, 16, &h) == VMEM_ERR_BACKEND_CALL_FAILED && s.t.tn == 1);
+    setup(0);
+    hc_set_deny(&b.h, HC_ALL, 1);
+    tk_check("denied_all_no_arena", vmem_alloc(&s, 1, 32, 1, 1, 2, 16, &h) == VMEM_ERR_BACKEND_CALL_FAILED && s.t.tn == 0 && vmem_check_invariants(&s) == 0);
+    # a call that fails later in the life of the store is tolerated
+    setup(255);
+    vmem_alloc(&s, 1, 32, 1, 1, 2, 16, &h); vmem_write(&s, 1, h, 0, pat[0:32]);
+    hc_set_deny(&b.h, HC_MPROTECT | HC_MADVISE | HC_MLOCK, 1);
+    tk_check("late_denial", vmem_protect(&s, 1, h, 1) == 0 && vmem_lock(&s, 1, h) == 0 && vmem_advise(&s, 1, h, 0) == 0 && vmem_read(&s, 1, h, 0, got[0:32]) == 0 && got[3] == pat[3] && vmem_write(&s, 1, h, 0, pat[0:1]) == VMEM_ERR_PROTECTION_CONFLICT && vmem_free(&s, 1, h) == 0);
+    $ret tk_finish();
+}

@@ -1727,7 +1727,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | Band (namespace 0) | Domain | Rows | Status |
 | :-- | :-- | --: | :-- |
 | `E0001`-`E0299` | Lexical scanning, literals, tokens | 50 | assigned |
-| `E0300`-`E0599` | Memory-safety parity (Rust-style): E0382 use-after-move, E0401 index bounds, E0502 aliasing-xor-mutability | 0 | assigned |
+| `E0300`-`E0599` | Memory-safety parity (Rust-style): E0382 use-after-move, E0401 index bounds, E0502 aliasing-xor-mutability | 1 | assigned |
 | `E0600`-`E0800` | Syntax / declaration / parse (E0800 reserved) | 0 | assigned |
 | `E0801`-`E0810` | Dunder rules (E_DUNDER_, E_FORBIDDEN_) | 4 | assigned |
 | `E0811`-`E0815` | Lexical/bootstrap codes: E0811 legacy ret/yld/yield/$return:, E0812 unterminated /? ?/, E0813 unterminated t | 1 | assigned |
@@ -1751,7 +1751,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E8000`-`E8099` | Relational DB / DB-API / ORM-NoSQL driver structs (E8001-E8022) + DB enums | 48 | assigned |
 | `E8100`-`E8199` | Graphs, trees, constraints, store formats (E8101-E8116 legacy set) + graph enums | 78 | assigned |
 | `E8200`-`E8299` | Interrupts, traps, hardware faults (E8201-E8218); E8230-E8239 reserved for async-plan names | 20 | assigned |
-| `E8300`-`E8399` | $vmem safety, ECC, checkpoint (E8301-E8317) + VmemErrc + VmemEngineError | 37 | assigned |
+| `E8300`-`E8399` | $vmem safety, ECC, checkpoint (E8301-E8317) + VmemErrc + VmemEngineError | 43 | assigned |
 | `E8400`-`E8499` | DataLoader / TensorData / sharding (E8401-E8408) + DataLoaderError | 3 | assigned |
 | `E8500`-`E8599` | ORM, NoSQL, dataframe, DB-engine enums (DB family overflow) | 77 | assigned |
 | `E8600`-`E8899` | File formats, serialization, archives, codecs, models, external stores | 194 | assigned |
@@ -1759,7 +1759,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E9000`-`E9199` | Tensor engine / vector / matrix / polynomial (E9001-E9007, E9101-E9109) + enums | 24 | assigned |
 | `E9200`-`E9299` | Compiler / driver / test toolchain engines (E9201) + enums | 68 | assigned |
 | `E9300`-`E9399` | Bootstrap targets & backend gates (E9301, E9302) | 38 | assigned |
-| `E9400`-`E9499` | Debug, execution and interpreter engine enums | 45 | assigned |
+| `E9400`-`E9499` | Debug, execution and interpreter engine enums | 50 | assigned |
 | `E9500`-`E9599` | Accelerator target gates (E9501 NEFF partition bounds) + ML dispatch / preprocessing / cluster-manifold over | 35 | assigned |
 | `E9600`-`E9699` | ML/DL runtime (MlError E9600..E9619; E9600 NotFitted, E9601 ConvergenceWarning) | 25 | assigned |
 | `E9700`-`E9899` | Network / process / security / distribution engines (E9701 TinyPtrOutOfRange) | 107 | assigned |
@@ -1827,146 +1827,148 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 46 | `platform/vdk/backends/targets` | 8 | 5 | 9900-9982 |
 | 47 | `platform/vdk/compilation` | 10 | 10 | 9220-9229 |
 | 48 | `platform/vdk/dictionary/errors` | 24 | 24 | 9320-9343 |
-| 49 | `platform/vdk/frontend/diagnostics` | 31 | 17 | 1-33 |
+| 49 | `platform/vdk/frontend/diagnostics` | 34 | 19 | 1-33 |
 | 50 | `platform/vdk/layout` | 22 | 21 | 1-9300 |
 | 51 | `platform/vdk/lowering` | 6 | 6 | 9344-9349 |
 | 52 | `platform/vdk/pipeline/chain` | 2 | 2 | 9350-9351 |
 | 53 | `platform/vdk/translational` | 19 | 19 | 9880-9899 |
 | 54 | `platform/vdk/typed` | 4 | 4 | 9301-9304 |
 | 55 | `platform/vre/hosting` | 2 | 0 | 1-2 |
-| 56 | `platform/vre/layout` | 34 | 3 | 1-34 |
+| 56 | `platform/vre/layout` | 34 | 1 | 1-34 |
 | 57 | `platform/vre/modules` | 7 | 7 | 64-70 |
 | 58 | `platform/vre/registry` | 24 | 0 | 1-24 |
 | 59 | `platform/vvm/compression` | 20 | 20 | 8380-8399 |
 | 60 | `platform/vvm/debugger` | 20 | 20 | 9400-9439 |
 | 61 | `platform/vvm/executor` | 19 | 19 | 9440-9459 |
 | 62 | `platform/vvm/jit` | 16 | 0 | 1-16 |
-| 63 | `platform/vvm/routing` | 29 | 22 | 9900-9928 |
-| 64 | `platform/vvm/traps` | 7 | 5 | 9230-9477 |
-| 65 | `std/backend/api` | 21 | 21 | 10410-10430 |
-| 66 | `std/backend/backend` | 31 | 30 | 10380-10410 |
-| 67 | `std/backend/desktop` | 21 | 21 | 10500-10520 |
-| 68 | `std/backend/fullstack` | 16 | 16 | 10480-10495 |
-| 69 | `std/backend/orm_auth` | 31 | 30 | 10430-10460 |
-| 70 | `std/backend/workers` | 21 | 19 | 10460-10480 |
-| 71 | `std/cache/cache` | 13 | 13 | 14600-14699 |
-| 72 | `std/core/algorithms` | 58 | 56 | 3-13394 |
-| 73 | `std/core/algorithms_topological` | 6 | 0 | 1-6 |
-| 74 | `std/core/annotationlib` | 1 | 0 | 1-1 |
-| 75 | `std/core/application_dirs` | 3 | 0 | 1-3 |
-| 76 | `std/core/bit_fields` | 1 | 0 | 1-1 |
-| 77 | `std/core/builtins_ref` | 7 | 0 | 1-7 |
-| 78 | `std/core/compress` | 10 | 10 | 8860-8869 |
-| 79 | `std/core/concurrency` | 20 | 15 | 14400-14419 |
-| 80 | `std/core/config_readers` | 9 | 0 | 1-9 |
-| 81 | `std/core/contextvars` | 4 | 0 | 1-4 |
-| 82 | `std/core/data_structures` | 72 | 69 | 1-14599 |
-| 83 | `std/core/debug` | 1 | 0 | 14599-14599 |
-| 84 | `std/core/encoding` | 14 | 14 | 14000-14013 |
-| 85 | `std/core/fs` | 8 | 2 | 1-1003 |
-| 86 | `std/core/future_typing_annotations` | 10 | 10 | 14040-14049 |
-| 87 | `std/core/generic_programming` | 22 | 22 | 3800-13378 |
-| 88 | `std/core/higher_order_functions` | 25 | 25 | 14020-14065 |
-| 89 | `std/core/hooks` | 16 | 16 | 14460-14475 |
-| 90 | `std/core/html_entities` | 2 | 0 | 1-2 |
-| 91 | `std/core/http_servers` | 36 | 0 | 7830-7865 |
-| 92 | `std/core/identifiers` | 12 | 0 | 1-12 |
-| 93 | `std/core/io` | 1 | 1 | 1001-1001 |
-| 94 | `std/core/legacy_net_clients` | 13 | 0 | 7910-7922 |
-| 95 | `std/core/mail_protocols` | 24 | 0 | 7870-7893 |
-| 96 | `std/core/mem` | 1 | 1 | 13972-13972 |
-| 97 | `std/core/operator_funcs` | 8 | 0 | 1-8 |
-| 98 | `std/core/os_services` | 6 | 0 | 1-6 |
-| 99 | `std/core/platform_info` | 5 | 0 | 1-5 |
-| 100 | `std/core/pretty_print` | 3 | 0 | 1-3 |
-| 101 | `std/core/regex` | 20 | 20 | 14200-14219 |
-| 102 | `std/core/routines` | 20 | 18 | 22-13997 |
-| 103 | `std/core/scalar_dtypes` | 28 | 0 | 1-28 |
-| 104 | `std/core/sched` | 3 | 0 | 1-3 |
-| 105 | `std/core/schema_rules` | 3 | 0 | 1-3 |
-| 106 | `std/core/serialization_marshal` | 8 | 8 | 8821-8846 |
-| 107 | `std/core/stats_basic` | 8 | 0 | 1-8 |
-| 108 | `std/core/streams` | 10 | 10 | 14220-14229 |
-| 109 | `std/core/string_methods` | 1 | 1 | 13332-13332 |
-| 110 | `std/core/strings_format` | 12 | 11 | 13321-13332 |
-| 111 | `std/core/sys_runtime` | 13 | 0 | 1-13 |
-| 112 | `std/core/testing` | 2 | 0 | 9203-9211 |
-| 113 | `std/core/text_locale` | 9 | 0 | 1-9 |
-| 114 | `std/core/time` | 19 | 19 | 13920-13938 |
-| 115 | `std/core/unix_services` | 7 | 0 | 1-7 |
-| 116 | `std/core/url_tools` | 27 | 0 | 7800-7826 |
-| 117 | `std/core/value_container` | 22 | 22 | 14900-14921 |
-| 118 | `std/core/zoneinfo` | 1 | 0 | 1-1 |
-| 119 | `std/crypto/advanced_schemes` | 114 | 113 | 7490-7635 |
-| 120 | `std/crypto/core` | 16 | 16 | 7020-7035 |
-| 121 | `std/crypto/primitives` | 40 | 40 | 7450-7549 |
-| 122 | `std/crypto/secure_transport` | 67 | 67 | 7120-7421 |
-| 123 | `std/db/core` | 28 | 28 | 8001-8047 |
-| 124 | `std/db/dataframe` | 20 | 20 | 8540-8559 |
-| 125 | `std/db/nosql` | 20 | 20 | 8520-8539 |
-| 126 | `std/db/orm` | 40 | 40 | 8050-8519 |
-| 127 | `std/db/time_series` | 3 | 0 | 1-3 |
-| 128 | `std/db/vector_index` | 3 | 0 | 1-3 |
-| 129 | `std/devtools/cli` | 20 | 20 | 10540-10559 |
-| 130 | `std/devtools/code_quality` | 110 | 110 | 11580-11767 |
-| 131 | `std/devtools/debugger` | 48 | 48 | 11400-11447 |
-| 132 | `std/devtools/devtools` | 20 | 19 | 10520-10539 |
-| 133 | `std/devtools/editor_support` | 22 | 22 | 11870-11955 |
-| 134 | `std/devtools/firmware` | 20 | 20 | 10580-10599 |
-| 135 | `std/devtools/gui` | 20 | 20 | 10600-10619 |
-| 136 | `std/devtools/profiler` | 41 | 41 | 11456-11831 |
-| 137 | `std/devtools/source_parsing` | 18 | 18 | 11644-11665 |
-| 138 | `std/devtools/sysdev` | 20 | 20 | 10560-10579 |
-| 139 | `std/devtools/terminal_ui` | 40 | 40 | 11448-11931 |
-| 140 | `std/devtools/testing` | 76 | 76 | 11470-11775 |
-| 141 | `std/devtools/tui` | 15 | 15 | 10620-10634 |
-| 142 | `std/devtools/type_checker` | 40 | 40 | 11588-11627 |
-| 143 | `std/devtools/webui` | 20 | 20 | 10640-10659 |
-| 144 | `std/file/archive_bundle` | 15 | 15 | 8740-8757 |
-| 145 | `std/file/csv_tsv` | 10 | 10 | 8620-8638 |
-| 146 | `std/file/excel` | 21 | 21 | 8760-8780 |
-| 147 | `std/file/external_store_formats` | 11 | 10 | 8890-8900 |
-| 148 | `std/file/geospatial_formats` | 4 | 0 | 1-4 |
-| 149 | `std/file/json_jsonl` | 9 | 9 | 8600-8614 |
-| 150 | `std/file/lakehouse_tables` | 2 | 0 | 1-2 |
-| 151 | `std/file/media_formats` | 21 | 21 | 8800-8820 |
-| 152 | `std/file/model_formats` | 3 | 0 | 1-3 |
-| 153 | `std/file/notebook_cells` | 2 | 0 | 1-2 |
-| 154 | `std/file/object_store` | 4 | 0 | 1-4 |
-| 155 | `std/file/parquet_arrow` | 21 | 21 | 8700-8720 |
-| 156 | `std/file/pdf_docx` | 21 | 19 | 8780-8800 |
-| 157 | `std/file/sqlite_hdf_five_binary` | 21 | 19 | 8720-8740 |
-| 158 | `std/file/text_markdown` | 4 | 4 | 8680-8691 |
-| 159 | `std/file/xml_html` | 7 | 7 | 8640-8656 |
-| 160 | `std/file/yaml_toml_ini` | 12 | 12 | 8660-8679 |
-| 161 | `std/graphics_flow/charts` | 4 | 0 | 1-4 |
-| 162 | `std/graphics_flow/disp` | 31 | 31 | 9510-9540 |
-| 163 | `std/graphics_flow/graphics` | 20 | 20 | 11040-11059 |
-| 164 | `std/graphs/vgr` | 33 | 0 | 1-33 |
-| 165 | `std/loom/errors` | 200 | 0 | 10700-10899 |
-| 166 | `std/loom/sysdgn` | 13 | 0 | 15728641-15728896 |
-| 167 | `std/math/advanced_math_common/gate` | 15 | 15 | 12000-12364 |
-| 168 | `std/ml_dl/deep_learning` | 150 | 144 | 6001-9699 |
-| 169 | `std/ml_dl/deep_learning_data_loading` | 3 | 3 | 8410-8449 |
-| 170 | `std/ml_dl/machine_learning` | 14 | 9 | 9540-9699 |
-| 171 | `std/ml_dl/machine_learning_estimator` | 4 | 4 | 9600-9619 |
-| 172 | `std/net/directory_services` | 30 | 0 | 1-30 |
-| 173 | `std/net/message_queue` | 3 | 0 | 1-3 |
-| 174 | `std/net/net` | 95 | 90 | 2-536870912 |
-| 175 | `std/net/remote_shell` | 3 | 0 | 1-3 |
-| 176 | `std/net/web_platform` | 8 | 0 | 1-8 |
-| 177 | `std/science/physics` | 17 | 17 | 12420-12559 |
-| 178 | `std/science/physics_float` | 2 | 1 | 12480-12481 |
-| 179 | `std/systems/bus` | 34 | 34 | 10280-10313 |
-| 180 | `std/systems/container_images` | 3 | 0 | 1-3 |
-| 181 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
-| 182 | `std/systems/driver` | 30 | 30 | 10230-10259 |
-| 183 | `std/systems/engine` | 20 | 20 | 10360-10379 |
-| 184 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
-| 185 | `std/systems/interrupts` | 20 | 20 | 8240-8259 |
-| 186 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
-| 187 | `std/systems/process` | 30 | 30 | 10101-10130 |
-| 188 | `std/systems/simd` | 16 | 16 | 10980-10995 |
+| 63 | `platform/vvm/memory` | 23 | 7 | 401-8358 |
+| 64 | `platform/vvm/routing` | 29 | 22 | 9900-9928 |
+| 65 | `platform/vvm/traps` | 7 | 5 | 9230-9477 |
+| 66 | `platform/vvm/vbf_interpreter` | 10 | 5 | 9460-9469 |
+| 67 | `std/backend/api` | 21 | 21 | 10410-10430 |
+| 68 | `std/backend/backend` | 31 | 30 | 10380-10410 |
+| 69 | `std/backend/desktop` | 21 | 21 | 10500-10520 |
+| 70 | `std/backend/fullstack` | 16 | 16 | 10480-10495 |
+| 71 | `std/backend/orm_auth` | 31 | 30 | 10430-10460 |
+| 72 | `std/backend/workers` | 21 | 19 | 10460-10480 |
+| 73 | `std/cache/cache` | 13 | 13 | 14600-14699 |
+| 74 | `std/core/algorithms` | 58 | 56 | 3-13394 |
+| 75 | `std/core/algorithms_topological` | 6 | 0 | 1-6 |
+| 76 | `std/core/annotationlib` | 1 | 0 | 1-1 |
+| 77 | `std/core/application_dirs` | 3 | 0 | 1-3 |
+| 78 | `std/core/bit_fields` | 1 | 0 | 1-1 |
+| 79 | `std/core/builtins_ref` | 7 | 0 | 1-7 |
+| 80 | `std/core/compress` | 10 | 10 | 8860-8869 |
+| 81 | `std/core/concurrency` | 20 | 15 | 14400-14419 |
+| 82 | `std/core/config_readers` | 9 | 0 | 1-9 |
+| 83 | `std/core/contextvars` | 4 | 0 | 1-4 |
+| 84 | `std/core/data_structures` | 72 | 69 | 1-14599 |
+| 85 | `std/core/debug` | 1 | 0 | 14599-14599 |
+| 86 | `std/core/encoding` | 14 | 14 | 14000-14013 |
+| 87 | `std/core/fs` | 8 | 2 | 1-1003 |
+| 88 | `std/core/future_typing_annotations` | 10 | 10 | 14040-14049 |
+| 89 | `std/core/generic_programming` | 22 | 22 | 3800-13378 |
+| 90 | `std/core/higher_order_functions` | 25 | 25 | 14020-14065 |
+| 91 | `std/core/hooks` | 16 | 16 | 14460-14475 |
+| 92 | `std/core/html_entities` | 2 | 0 | 1-2 |
+| 93 | `std/core/http_servers` | 36 | 0 | 7830-7865 |
+| 94 | `std/core/identifiers` | 12 | 0 | 1-12 |
+| 95 | `std/core/io` | 1 | 1 | 1001-1001 |
+| 96 | `std/core/legacy_net_clients` | 13 | 0 | 7910-7922 |
+| 97 | `std/core/mail_protocols` | 24 | 0 | 7870-7893 |
+| 98 | `std/core/mem` | 1 | 1 | 13972-13972 |
+| 99 | `std/core/operator_funcs` | 8 | 0 | 1-8 |
+| 100 | `std/core/os_services` | 6 | 0 | 1-6 |
+| 101 | `std/core/platform_info` | 5 | 0 | 1-5 |
+| 102 | `std/core/pretty_print` | 3 | 0 | 1-3 |
+| 103 | `std/core/regex` | 20 | 20 | 14200-14219 |
+| 104 | `std/core/routines` | 20 | 18 | 22-13997 |
+| 105 | `std/core/scalar_dtypes` | 28 | 0 | 1-28 |
+| 106 | `std/core/sched` | 3 | 0 | 1-3 |
+| 107 | `std/core/schema_rules` | 3 | 0 | 1-3 |
+| 108 | `std/core/serialization_marshal` | 8 | 8 | 8821-8846 |
+| 109 | `std/core/stats_basic` | 8 | 0 | 1-8 |
+| 110 | `std/core/streams` | 10 | 10 | 14220-14229 |
+| 111 | `std/core/string_methods` | 1 | 1 | 13332-13332 |
+| 112 | `std/core/strings_format` | 12 | 11 | 13321-13332 |
+| 113 | `std/core/sys_runtime` | 13 | 0 | 1-13 |
+| 114 | `std/core/testing` | 2 | 0 | 9203-9211 |
+| 115 | `std/core/text_locale` | 9 | 0 | 1-9 |
+| 116 | `std/core/time` | 19 | 19 | 13920-13938 |
+| 117 | `std/core/unix_services` | 7 | 0 | 1-7 |
+| 118 | `std/core/url_tools` | 27 | 0 | 7800-7826 |
+| 119 | `std/core/value_container` | 22 | 22 | 14900-14921 |
+| 120 | `std/core/zoneinfo` | 1 | 0 | 1-1 |
+| 121 | `std/crypto/advanced_schemes` | 114 | 113 | 7490-7635 |
+| 122 | `std/crypto/core` | 16 | 16 | 7020-7035 |
+| 123 | `std/crypto/primitives` | 40 | 40 | 7450-7549 |
+| 124 | `std/crypto/secure_transport` | 67 | 67 | 7120-7421 |
+| 125 | `std/db/core` | 28 | 28 | 8001-8047 |
+| 126 | `std/db/dataframe` | 20 | 20 | 8540-8559 |
+| 127 | `std/db/nosql` | 20 | 20 | 8520-8539 |
+| 128 | `std/db/orm` | 40 | 40 | 8050-8519 |
+| 129 | `std/db/time_series` | 3 | 0 | 1-3 |
+| 130 | `std/db/vector_index` | 3 | 0 | 1-3 |
+| 131 | `std/devtools/cli` | 20 | 20 | 10540-10559 |
+| 132 | `std/devtools/code_quality` | 110 | 110 | 11580-11767 |
+| 133 | `std/devtools/debugger` | 48 | 48 | 11400-11447 |
+| 134 | `std/devtools/devtools` | 20 | 19 | 10520-10539 |
+| 135 | `std/devtools/editor_support` | 22 | 22 | 11870-11955 |
+| 136 | `std/devtools/firmware` | 20 | 20 | 10580-10599 |
+| 137 | `std/devtools/gui` | 20 | 20 | 10600-10619 |
+| 138 | `std/devtools/profiler` | 41 | 41 | 11456-11831 |
+| 139 | `std/devtools/source_parsing` | 18 | 18 | 11644-11665 |
+| 140 | `std/devtools/sysdev` | 20 | 20 | 10560-10579 |
+| 141 | `std/devtools/terminal_ui` | 40 | 40 | 11448-11931 |
+| 142 | `std/devtools/testing` | 76 | 76 | 11470-11775 |
+| 143 | `std/devtools/tui` | 15 | 15 | 10620-10634 |
+| 144 | `std/devtools/type_checker` | 40 | 40 | 11588-11627 |
+| 145 | `std/devtools/webui` | 20 | 20 | 10640-10659 |
+| 146 | `std/file/archive_bundle` | 15 | 15 | 8740-8757 |
+| 147 | `std/file/csv_tsv` | 10 | 10 | 8620-8638 |
+| 148 | `std/file/excel` | 21 | 21 | 8760-8780 |
+| 149 | `std/file/external_store_formats` | 11 | 10 | 8890-8900 |
+| 150 | `std/file/geospatial_formats` | 4 | 0 | 1-4 |
+| 151 | `std/file/json_jsonl` | 9 | 9 | 8600-8614 |
+| 152 | `std/file/lakehouse_tables` | 2 | 0 | 1-2 |
+| 153 | `std/file/media_formats` | 21 | 21 | 8800-8820 |
+| 154 | `std/file/model_formats` | 3 | 0 | 1-3 |
+| 155 | `std/file/notebook_cells` | 2 | 0 | 1-2 |
+| 156 | `std/file/object_store` | 4 | 0 | 1-4 |
+| 157 | `std/file/parquet_arrow` | 21 | 21 | 8700-8720 |
+| 158 | `std/file/pdf_docx` | 21 | 19 | 8780-8800 |
+| 159 | `std/file/sqlite_hdf_five_binary` | 21 | 19 | 8720-8740 |
+| 160 | `std/file/text_markdown` | 4 | 4 | 8680-8691 |
+| 161 | `std/file/xml_html` | 7 | 7 | 8640-8656 |
+| 162 | `std/file/yaml_toml_ini` | 12 | 12 | 8660-8679 |
+| 163 | `std/graphics_flow/charts` | 4 | 0 | 1-4 |
+| 164 | `std/graphics_flow/disp` | 31 | 31 | 9510-9540 |
+| 165 | `std/graphics_flow/graphics` | 20 | 20 | 11040-11059 |
+| 166 | `std/graphs/vgr` | 33 | 0 | 1-33 |
+| 167 | `std/loom/errors` | 200 | 0 | 10700-10899 |
+| 168 | `std/loom/sysdgn` | 13 | 0 | 15728641-15728896 |
+| 169 | `std/math/advanced_math_common/gate` | 15 | 15 | 12000-12364 |
+| 170 | `std/ml_dl/deep_learning` | 150 | 144 | 6001-9699 |
+| 171 | `std/ml_dl/deep_learning_data_loading` | 3 | 3 | 8410-8449 |
+| 172 | `std/ml_dl/machine_learning` | 14 | 9 | 9540-9699 |
+| 173 | `std/ml_dl/machine_learning_estimator` | 4 | 4 | 9600-9619 |
+| 174 | `std/net/directory_services` | 30 | 0 | 1-30 |
+| 175 | `std/net/message_queue` | 3 | 0 | 1-3 |
+| 176 | `std/net/net` | 95 | 90 | 2-536870912 |
+| 177 | `std/net/remote_shell` | 3 | 0 | 1-3 |
+| 178 | `std/net/web_platform` | 8 | 0 | 1-8 |
+| 179 | `std/science/physics` | 17 | 17 | 12420-12559 |
+| 180 | `std/science/physics_float` | 2 | 1 | 12480-12481 |
+| 181 | `std/systems/bus` | 34 | 34 | 10280-10313 |
+| 182 | `std/systems/container_images` | 3 | 0 | 1-3 |
+| 183 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
+| 184 | `std/systems/driver` | 30 | 30 | 10230-10259 |
+| 185 | `std/systems/engine` | 20 | 20 | 10360-10379 |
+| 186 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
+| 187 | `std/systems/interrupts` | 20 | 20 | 8240-8259 |
+| 188 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
+| 189 | `std/systems/process` | 30 | 30 | 10101-10130 |
+| 190 | `std/systems/simd` | 16 | 16 | 10980-10995 |
 <!-- err.vrg table: end -->
 
 ---

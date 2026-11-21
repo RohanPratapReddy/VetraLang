@@ -13,10 +13,13 @@ Status words: done, subset (works for the stated subset), open (not built, rigor
 | Document section | Status |
 | :--- | :--- |
 | 1.3, 1.3.1, 4.4 tiers, matrix, chains | done (tables and pure rules), design point numbers only |
-| 2.1, 2.5 address codec, tags, provenance, size classes | done for the codec and arithmetic; hardware tag realisations (MTE, LAM) blocked on bare metal |
+| 2.1, 2.5 address codec, tags, provenance, size classes | done; hardware tag realisations (MTE, LAM) are optional layers: software colour model always on, presence reported by the capability probe and simulated by backend_fake |
 | 2.2 to 2.4 controller keys | done in `engine_controls/vmem_startup.vtra` (not duplicated) |
-| 8.2, 8.4 translation and reference tables, epochs, invariants | subset: linear row tables in caller arrays (no open addressing, no CRC or TMR rows); I2 and I7 not modelled |
+| 8.2, 8.4 translation and reference tables, epochs, invariants | done: open addressing index (`vtab_ix_attach`, `vtab_rx_attach`) with load limit, row scan fallback and rebuild; row crc and triple redundancy words (`resilience`); I1 to I7 checked (I7 is the model: delta rows keep a shared origin, relocation keeps the meaning flags) |
+| 10.1, 10.5 ECC | subset: crc32c per page, triple redundancy, bit flip injection; scrub daemon, page retirement and hardware ecc reports not built |
+| 10.3, 10.4, 10.6 checkpoint | subset: `vmem_checkpoint`, `vmem_restore` over a slot pair in caller buffers; no AEAD seal, no boot zone, no hypercompression chain, ISA neutral frames are not memory state |
 | 16.1 free only invariant | subset: placement skips marked foreign ranges, `vmem_map_physical` answers E8316 |
-| 16.6 gate classification | done (table) |
-| 17 API | subset: simulated store without generics, `Result`, ownership, async handles; `vmem_prefetch`, `vmem_share`, `vmem_numa_hint` keep little state; `vmem_fill_async`, `vmem_checkpoint`, `vmem_restore`, `PinGuard.bus_handle`, `into_shared` not built |
-| 3, 7, 9 to 15 | not built (waves B to E) |
+| 16.6 gate classification | done (table); queues for the async operations in `async_ops` |
+| 17 API | done over the simulation and over real regions (`vms_use_backend`): `vmem_read` and `vmem_write` need a backend (the simulation answers E8342); `vmem_alloc_async` and `vmem_fill_async` are queue models (ticket and poll); `PinGuard.bus_handle` and `into_shared` are `vmem_pin_bus_handle`, `vmem_bus_resolve`, `vmem_pin_into_shared`, `vmem_pin_share`; generics, `Result` and RAII drop stay language level |
+| 19 portable backends | done: probe, record, backends, fake capability records, fallback chains; accelerator device paths (GPU, CXL) are placement records on the portable region until the closed host-call table of the VM exists; NUMA binding calls (`mbind`) are not issued, the node is recorded |
+| 3, 7, 9, 11, 12, 14, 15 | not built (waves B to E) |

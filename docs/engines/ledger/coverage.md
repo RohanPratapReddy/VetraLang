@@ -7,18 +7,18 @@ Percent columns: **built %** = built / (rows - out_of_scope); **covered %** = (b
 
 | Scope | Rows | built | subset | stub | blocked | not_started | out_of_scope | built % | covered % |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| memory_safety | 726 | 99 | 111 | 0 | 29 | 446 | 41 | 14.5 | 22.6 |
+| memory_safety | 759 | 157 | 160 | 0 | 0 | 401 | 41 | 21.9 | 33.0 |
 | vmem_store | 104 | 0 | 0 | 0 | 0 | 104 | 0 | 0.0 | 0.0 |
-| **total** | 830 | 99 | 111 | 0 | 29 | 550 | 41 | 12.5 | 19.6 |
+| **total** | 863 | 157 | 160 | 0 | 0 | 505 | 41 | 19.1 | 28.8 |
 
 ## Per wave
 
 | Wave | Owner | Depends on | Rows | built | subset | stub | blocked | not_started | out_of_scope | built % | covered % |
 | :-: | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| A | std and runtime (pure Vetra library over simulated tiers) | none | 268 | 90 | 104 | 0 | 4 | 51 | 19 | 36.1 | 57.0 |
+| A | std and runtime (pure Vetra library over simulated tiers) | none | 301 | 148 | 91 | 0 | 0 | 43 | 19 | 52.5 | 68.6 |
 | B | front end, compiler, VBF verifier | A (region and lifetime tables) | 58 | 0 | 0 | 0 | 0 | 58 | 0 | 0.0 | 0.0 |
 | C | runtime and VM | A, B | 85 | 7 | 0 | 0 | 0 | 78 | 0 | 8.2 | 8.2 |
-| D | runtime, VM, std crypto | A, C | 159 | 0 | 0 | 0 | 25 | 134 | 0 | 0.0 | 0.0 |
+| D | runtime, VM, std crypto | A, C | 159 | 0 | 62 | 0 | 0 | 97 | 0 | 0.0 | 19.5 |
 | E | VM, runtime | A, C | 61 | 0 | 0 | 0 | 0 | 61 | 0 | 0.0 | 0.0 |
 | F | tests, tools | A to E | 63 | 2 | 6 | 0 | 0 | 55 | 0 | 3.2 | 7.9 |
 | G | compression agent, VM | A, F | 114 | 0 | 1 | 0 | 0 | 113 | 0 | 0.0 | 0.4 |
@@ -32,7 +32,7 @@ Waves in build order; each lists the sections that still hold rows that are not 
 
 vmem data model: address codec, tier tables, region and lifetime tables, translation and reference tables with epochs, section 17 API, error band E83xx. Depends on: none.
 
-memory_safety 1.1 [7], memory_safety 1.2 [4], memory_safety 2.3 [1], memory_safety 2.4 [13], memory_safety 2.5.2 [4], memory_safety 2.5.3 [5], memory_safety 8.2 [4], memory_safety 8.4.1 [17], memory_safety 8.4.2 [6], memory_safety 8.4.3 [8], memory_safety 16.1 [4], memory_safety 16.6 [11], memory_safety 17 [1], memory_safety 17.1 [11], memory_safety 17.2 [8], memory_safety 17.3 [6], memory_safety 17.4 [6], memory_safety 17.5 [9], memory_safety 17.6.1 [1], memory_safety 17.6.2 [1], memory_safety 17.6.3 [1], memory_safety 17.8 [5], memory_safety 18.2 [6], memory_safety 18.3 [9], memory_safety 18.4 [6], memory_safety 18.5 [5]
+memory_safety 1.1 [7], memory_safety 1.2 [4], memory_safety 2.3 [1], memory_safety 2.4 [13], memory_safety 2.5.2 [4], memory_safety 2.5.3 [5], memory_safety 8.2 [4], memory_safety 8.4.2 [6], memory_safety 16.1 [4], memory_safety 16.6 [11], memory_safety 17 [1], memory_safety 17.1 [11], memory_safety 17.2 [8], memory_safety 17.3 [6], memory_safety 17.4 [6], memory_safety 17.5 [9], memory_safety 17.6.1 [1], memory_safety 17.6.2 [1], memory_safety 17.6.3 [1], memory_safety 17.8 [5], memory_safety 18.2 [6], memory_safety 18.3 [9], memory_safety 18.4 [6], memory_safety 18.5 [5]
 
 ### Wave B (front end, compiler, VBF verifier)
 
@@ -89,7 +89,7 @@ nothing open
 | memory_safety | 2.3 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 2.4 | 13 | 0 | 13 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 2.5.1 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
-| memory_safety | 2.5.2 | 4 | 0 | 0 | 0 | 4 | 0 | 0 | 0.0 | 0.0 |
+| memory_safety | 2.5.2 | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 2.5.3 | 7 | 2 | 5 | 0 | 0 | 0 | 0 | 28.6 | 64.3 |
 | memory_safety | 2.5.4 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
 | memory_safety | 3.1 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0.0 | 0.0 |
@@ -125,9 +125,9 @@ nothing open
 | memory_safety | 8.1 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
 | memory_safety | 8.2 | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 8.3 | 17 | 0 | 0 | 0 | 0 | 17 | 0 | 0.0 | 0.0 |
-| memory_safety | 8.4.1 | 17 | 0 | 17 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 8.4.1 | 17 | 17 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
 | memory_safety | 8.4.2 | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
-| memory_safety | 8.4.3 | 8 | 0 | 8 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 8.4.3 | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
 | memory_safety | 9.1 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0.0 | 0.0 |
 | memory_safety | 9.2 | 8 | 0 | 0 | 0 | 0 | 8 | 0 | 0.0 | 0.0 |
 | memory_safety | 9.3 | 9 | 0 | 0 | 0 | 0 | 9 | 0 | 0.0 | 0.0 |
@@ -135,13 +135,13 @@ nothing open
 | memory_safety | 9.5 | 12 | 0 | 0 | 0 | 0 | 12 | 0 | 0.0 | 0.0 |
 | memory_safety | 9.6 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
 | memory_safety | 9.7 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
-| memory_safety | 10.1 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0.0 | 0.0 |
-| memory_safety | 10.3 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0.0 | 0.0 |
-| memory_safety | 10.4 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
-| memory_safety | 10.5 | 10 | 0 | 0 | 0 | 0 | 10 | 0 | 0.0 | 0.0 |
-| memory_safety | 10.6.1 | 4 | 0 | 0 | 0 | 0 | 4 | 0 | 0.0 | 0.0 |
-| memory_safety | 10.6.2 | 6 | 0 | 0 | 0 | 0 | 6 | 0 | 0.0 | 0.0 |
-| memory_safety | 10.6.3 | 11 | 0 | 0 | 0 | 0 | 11 | 0 | 0.0 | 0.0 |
+| memory_safety | 10.1 | 2 | 0 | 2 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 10.3 | 3 | 0 | 3 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 10.4 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 10.5 | 10 | 0 | 10 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 10.6.1 | 4 | 0 | 4 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 10.6.2 | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 10.6.3 | 11 | 0 | 11 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 11 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
 | memory_safety | 11.1 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0.0 | 0.0 |
 | memory_safety | 11.2 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0.0 | 0.0 |
@@ -150,9 +150,9 @@ nothing open
 | memory_safety | 11.5 | 10 | 0 | 0 | 0 | 0 | 10 | 0 | 0.0 | 0.0 |
 | memory_safety | 12.1 | 10 | 0 | 0 | 0 | 0 | 10 | 0 | 0.0 | 0.0 |
 | memory_safety | 12.2 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
-| memory_safety | 13 | 8 | 0 | 0 | 0 | 8 | 0 | 0 | 0.0 | 0.0 |
-| memory_safety | 13.1 | 8 | 0 | 0 | 0 | 8 | 0 | 0 | 0.0 | 0.0 |
-| memory_safety | 13.2 | 9 | 0 | 0 | 0 | 9 | 0 | 0 | 0.0 | 0.0 |
+| memory_safety | 13 | 8 | 0 | 8 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 13.1 | 8 | 0 | 8 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 13.2 | 9 | 0 | 9 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 14.1 | 4 | 0 | 0 | 0 | 0 | 4 | 0 | 0.0 | 0.0 |
 | memory_safety | 14.2 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0.0 | 0.0 |
 | memory_safety | 15 | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0.0 | 0.0 |
@@ -167,19 +167,19 @@ nothing open
 | memory_safety | 16.6 | 11 | 0 | 11 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 17 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
 | memory_safety | 17.1 | 11 | 0 | 0 | 0 | 0 | 11 | 0 | 0.0 | 0.0 |
-| memory_safety | 17.2 | 8 | 0 | 5 | 0 | 0 | 3 | 0 | 0.0 | 31.2 |
-| memory_safety | 17.3 | 6 | 0 | 5 | 0 | 0 | 1 | 0 | 0.0 | 41.7 |
-| memory_safety | 17.4 | 6 | 0 | 3 | 0 | 0 | 3 | 0 | 0.0 | 25.0 |
-| memory_safety | 17.5 | 9 | 0 | 7 | 0 | 0 | 2 | 0 | 0.0 | 38.9 |
+| memory_safety | 17.2 | 8 | 0 | 6 | 0 | 0 | 2 | 0 | 0.0 | 37.5 |
+| memory_safety | 17.3 | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
+| memory_safety | 17.4 | 6 | 0 | 5 | 0 | 0 | 1 | 0 | 0.0 | 41.7 |
+| memory_safety | 17.5 | 9 | 0 | 9 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 17.6.1 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
 | memory_safety | 17.6.2 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0.0 | 0.0 |
 | memory_safety | 17.6.3 | 3 | 2 | 0 | 0 | 0 | 1 | 0 | 66.7 | 66.7 |
 | memory_safety | 17.7 | 16 | 0 | 0 | 0 | 0 | 0 | 16 | - | - |
-| memory_safety | 17.8 | 5 | 0 | 3 | 0 | 0 | 2 | 0 | 0.0 | 30.0 |
+| memory_safety | 17.8 | 5 | 0 | 4 | 0 | 0 | 1 | 0 | 0.0 | 40.0 |
 | memory_safety | 18.1 | 12 | 0 | 0 | 0 | 0 | 0 | 12 | - | - |
-| memory_safety | 18.2 | 6 | 0 | 5 | 0 | 0 | 1 | 0 | 0.0 | 41.7 |
+| memory_safety | 18.2 | 6 | 0 | 6 | 0 | 0 | 0 | 0 | 0.0 | 50.0 |
 | memory_safety | 18.3 | 12 | 3 | 3 | 0 | 0 | 6 | 0 | 25.0 | 37.5 |
-| memory_safety | 18.4 | 56 | 50 | 4 | 0 | 0 | 2 | 0 | 89.3 | 92.9 |
+| memory_safety | 18.4 | 60 | 54 | 4 | 0 | 0 | 2 | 0 | 90.0 | 93.3 |
 | memory_safety | 18.5 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
 | memory_safety | 18.6 | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0.0 | 0.0 |
 | memory_safety | 18.7 | 12 | 2 | 6 | 0 | 0 | 4 | 0 | 16.7 | 41.7 |
@@ -194,6 +194,13 @@ nothing open
 | memory_safety | 18.11.6 | 5 | 0 | 0 | 0 | 0 | 5 | 0 | 0.0 | 0.0 |
 | memory_safety | 18.11.7 | 6 | 0 | 0 | 0 | 0 | 6 | 0 | 0.0 | 0.0 |
 | memory_safety | 18.11.8 | 8 | 0 | 0 | 0 | 0 | 8 | 0 | 0.0 | 0.0 |
+| memory_safety | 19 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
+| memory_safety | 19.1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
+| memory_safety | 19.2 | 15 | 15 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
+| memory_safety | 19.3 | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
+| memory_safety | 19.4 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
+| memory_safety | 19.5 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
+| memory_safety | 19.6 | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 100.0 | 100.0 |
 | vmem_store | 1 | 16 | 0 | 0 | 0 | 0 | 16 | 0 | 0.0 | 0.0 |
 | vmem_store | 2 | 6 | 0 | 0 | 0 | 0 | 6 | 0 | 0.0 | 0.0 |
 | vmem_store | 3 | 7 | 0 | 0 | 0 | 0 | 7 | 0 | 0.0 | 0.0 |

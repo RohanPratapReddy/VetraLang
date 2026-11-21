@@ -1741,7 +1741,7 @@ All `$vmem` codes live in the `VMEM` band `E8300`-`E8399` of [`error-handling-an
 | `E8315` | `ERR_VMEM_FROZEN_SLAB_WRITE` | Backward/optimizer write targets a frozen quantized slab | Deterministic fault before shared weights are corrupted; write rejected |
 | `E8316` | `ERR_VMEM_ALLOCATED_SPACE_VIOLATION` | Mapping touches OS/foreign-allocated physical memory | MMU boundary filter rejects insertion; halts offending op cleanly |
 | `E8317` | `ERR_VMEM_CHECKPOINT_QUOTA_EXCEEDED` | Single-slot hypercompressed checkpoint exceeds reserved boot zone | Compacts dead gaps via `__stackpointer__` and retries once before returning `Err` |
-| `E8340`-`E8379` | `VmemEngineError` variants (below) | see enum | see enum |
+| `E8340`-`E8379` | `VmemEngineError` variants (below; `E8356`-`E8358` added by Section 19) | see enum | see enum |
 
 ```vetra
 # Legacy fault set E8301..E8317: struct-style, codes kept verbatim (registry sec. 8.6).
@@ -1786,7 +1786,10 @@ $enum: VmemEngineError : uint16 {
     ERR_VMEM_POISONED_POINTER,              # 8352  dereference of a pointer that left its provenance range
     ERR_VMEM_MAP_FAILED,                    # 8353  file/shared mapping failed
     ERR_VMEM_CHECKPOINT_NOT_FOUND,          # 8354  restore found no valid superblock
-    ERR_VMEM_QUARANTINED_BANK               # 8355  request insists on a retired/quarantined frame
+    ERR_VMEM_QUARANTINED_BANK,              # 8355  request insists on a retired/quarantined frame
+    ERR_VMEM_CAPABILITY_INVALID,            # 8356  capability record malformed or inconsistent (Section 19.2)
+    ERR_VMEM_ASYNC_QUEUE_FULL,              # 8357  request queue of an async operation is full (Section 19.8)
+    ERR_VMEM_BACKEND_CALL_FAILED            # 8358  every backend of the chain refused the call (Section 19.3)
 }
 
 # Umbrella error of every fallible $vmem operation (cf. AlgebraFailure in the tensor/container docs).
@@ -2003,3 +2006,73 @@ The header does not protect by itself. A header is data supplied by the sender, 
 4. **Nothing in memory is changed through the header.** The decoder writes only to buffers it sized from checked values; the header never supplies an address or a function to call. The address domain carries a reference (relative offset, content hash, store reference) that is resolved through the capability rules of 18.11.5, and an absolute address is refused unless the profile allows it.
 
 Stated plainly: the fixed 64-bit part makes every length, width and type explicit and early, which is what makes the checks above cheap and uniform; it is the checks, the limits, the canonical rule and the seal that prevent a malicious value from reading or changing memory.
+
+
+---
+
+# 19. PORTABLE BACKENDS AND CAPABILITY DISCOVERY (add-only, 2026-11-21)
+
+`$vmem` works on every host that lets a program run: any CPU architecture, any operating system that exposes memory calls, with or without NUMA, huge pages, CXL, an accelerator, compressed swap or fast storage. Every tier has a **portable software backend**; hardware features are **optional accelerators** found at run time and used when present. A missing feature is never an error and never changes a guarantee.
+
+## 19.1 Principle: the exposed topology is the topology
+
+The capability probe reads what the operating system exposes (`/sys/devices/system/node`, `/proc/meminfo`, `/proc/swaps`, `/sys/fs/cgroup` limits, `sched_getaffinity`, `get_mempolicy` and `mbind` where permitted, `getrlimit`) and that **is** the topology of `$vmem`. Whether the host is physical or virtual, a container or not, is irrelevant and is **never branched on**: a hypervisor that masks NUMA ids or addresses changes nothing, because the visible node ids, memory ranges and page sizes are taken as the real values and the `$vmem` address space is the abstract 256-bit space of Section 1.2 (no physical-address access exists). There is no "degraded mode" for any host kind. A host that exposes less (one NUMA node, no huge pages, a denied system call, a read-only file system, a memory limit) is described by the same capability record and handled by the same fallback chains.
+
+## 19.2 What is probed
+
+| Capability | Source | Record field | Absent means |
+| :--- | :--- | :--- | :--- |
+| page size | `AT_PAGESZ`, default 4096 | `page_size` | default 4096 |
+| huge pages | `Hugepagesize:` in `/proc/meminfo`, `madvise(MADV_HUGEPAGE)` result | `huge_size` (0 absent) | normal pages |
+| NUMA nodes | `/sys/devices/system/node/online` (list syntax) | `numa_nodes` (at least 1) | one node |
+| mlock limit | `getrlimit(RLIMIT_MEMLOCK)` | `mlock_limit` | secrets use soft lock (zeroize, no-dump) |
+| userfault and madvise | probe call on a scratch page | `madvise_mask`, `uffd` | advice is skipped |
+| memfd | `memfd_create` probe | `memfd` | file in a scratch directory, else anonymous |
+| compressed swap | `/proc/swaps` line with `zram` | `zram` | tier 4 is software only (always) |
+| NVMe and DAX files | `/sys/block/nvme*`, mount of a `dax` file system | `nvme`, `dax` | tier 5 uses ordinary files |
+| accelerator memory | closed host-call table of the VVM (device count) | `gpu` | tier 1 is a pinned host region |
+| CXL regions | `/sys/bus/cxl/devices`, memory-only NUMA nodes | `cxl` | tier 3 is a second DRAM region |
+| MPK/PKU, MTE, CHERI | `/proc/cpuinfo` flags `pku` `ospke`, `Features` `mte`, host-call answer | `mpk`, `mte`, `cheri` | optional hardening layer is skipped |
+| memory limit | `memory.max` (v2) or `memory/memory.limit_in_bytes` (v1); `max` or a huge value means unlimited | `limit_bytes` (0 none) | tier capacities are not clamped |
+| denied calls | every call returns `-ENOSYS` or `-EPERM` | `denied_mask` | all calls are available |
+| latency class per tier | table of Section 1.3 or measured | `lat_class[0..5]` | typical value of the tier |
+
+The **capability record** is a fixed array of 64-bit words (`CAP_*` indices in `memory/capability`): the fields above, a `source` word (0 probed, 1 injected), and a derived `tier_mask` (bit t set when tier t has a real accelerator behind it; tiers without one are served by the portable backend and are always usable). Probing never faults: each probe is one call or one file read whose failure is a recorded absence.
+
+## 19.3 Backend selection per tier
+
+| Tier | Accelerated backend (when the record shows it) | Portable backend (always) |
+| :--- | :--- | :--- |
+| 0 cache | none needed | software cache over tier 2 (a small anonymous region with the tier-0 API); no hardware dependence |
+| 1 vram | accelerator memory through the closed host-call table | pinned (best effort) and aligned host region with the same API |
+| 2 dram | huge pages and NUMA bind hints when present | anonymous mapping with guard pages |
+| 3 cxl | CXL region when exposed | second DRAM region, latency class recorded in the allocation |
+| 4 zram | host compressed swap is not used for `$vmem` pages | pages packed by the compression engine in DRAM (software) |
+| 5 storage | DAX or NVMe files | `memfd`, else an unlinked file in a scratch directory (sparse), else anonymous memory flagged not durable |
+
+Selection walks the chains of Section 4.4: the preferred tier first, then its fallbacks. Within one tier the order is accelerated, then portable. A backend that answers `ENOSYS`, `EPERM`, `ENOMEM` or `EROFS` is skipped and the next one is tried; the actual backend is reported with the allocation (`backend_kind`). When every mapping call is denied the last backend is a caller-provided static arena.
+
+## 19.4 Guarantees hold on the portable backend
+
+Isolation (a region belongs to one tenant, ranges never overlap), W^X (no region is writable and executable), zeroization (bytes are cleared before a region is released, always, not only for secrets), bounds (every read and write is checked against the length of the allocation in software; guard pages are an additional layer), epochs (a free or a move bumps the epoch of the translation row), quarantine until the grace period, and the free-only invariant of Section 16.1 are enforced by `$vmem` itself. A denied `mprotect` falls back to software permission checks; a denied `mlock` falls back to zeroize plus `MADV_DONTDUMP` where available and is reported as a soft lock.
+
+## 19.5 Optional hardening layers
+
+MPK, MTE, CHERI, hardware ECC reporting and DMA bypass are **layers on top**. The probe reports them; when absent they are skipped silently (never `E8351`, never `E8312` for a missing feature). The software equivalents are always on: colour tags in the compact pointer word (Section 2.5), CRC32C per page and the triple redundancy option (Section 10), epoch checks.
+
+## 19.6 Hosts that expose less
+
+- **Memory limits**: the probe reads the cgroup files; tier capacities are clamped to the limit.
+- **Denied calls**: each host call wrapper accepts a deny mask in tests and maps `ENOSYS` and `EPERM` to a recorded absence plus the next backend.
+- **Read-only file systems**: tier 5 file creation fails with `EROFS`; the chain continues with `memfd` or anonymous memory.
+- **Scratch directory for tier 5**: the caller names a directory (`cap_probe_scratch` checks that a file can be created there); a region that ended up in anonymous memory because no file backend worked carries the `not durable` flag. Which file system the directory lives on is not interpreted.
+
+## 19.7 Test strategy
+
+Every requirement is tested twice: on the portable backend (real Linux x86_64 mappings, no real fault is ever triggered: bounds and probes only) and on a **fake capability backend** that builds capability records with NUMA nodes, huge pages, CXL regions and an accelerator present, and with every combination present or absent. Fallback chains are tested by injecting denial of single calls and of all calls.
+
+## 19.8 Implementation map
+
+`platform/vvm/memory`: `capability` (record, probe, parsers), `backend_portable` (real regions), `backend_fake` (injected records, latency classes, placement records), `resilience` (CRC, triple redundancy, checkpoint, async queues), `store` (same section 17 functions over the simulation or, when a backend is attached, over real regions). Errors: `E8356` capability record invalid, `E8357` async queue full, `E8358` backend call failed with no further backend.
+
+Current limits of the implementation: the node count comes from `/sys/devices/system/node/online`; `sched_getaffinity`, `get_mempolicy` and `mbind` are not issued yet (the node is recorded in the allocation); accelerator and CXL devices appear as placement records on the portable region until the closed host-call table of the VVM provides device memory.

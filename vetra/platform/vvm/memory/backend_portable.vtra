@@ -1,0 +1,366 @@
+$lang: 1;
+# backend_portable.vtra : real memory regions for the tiers of $vmem on Linux x86_64 through the host calls (host_calls), with a portable answer for every call that can be denied (docs/engines/memory-safety.md section 19).
+# A region is one mapping: a guard page, the user pages, a guard page (anonymous memory, tiers 0 to 4), a memfd or file mapping (tier 5, sparse), or a slice of an attached static arena when mapping calls are denied. Hardware features are optional: huge pages, locking, advice and protection
+# calls that fail are recorded (soft lock, soft protection, skipped advice) and the software checks of this part keep the guarantee: bounds, permission, W^X, zeroize on free, quarantine until pb_release.
+# Rows (RB_*, 14 words) live in a caller array. Status values are those of errors.vtra. No test or caller ever touches a guard page: reads and writes are bounds and permission checked before any access.
+#   pb_init(&Backend b, &[uint64] caps, &[uint64] rows, cap)   pb_attach_arena(&b, &[uint8] arena)   pb_attach_scratch(&b, &[uint8] scratch)   pb_set_scratch_dir(&b, &[uint8] dir0)   pb_host(&b) -> &MemHost
+#   pb_region_new(&b, handle, tier, len, align, flags, node, &row) -> status      pb_find(&b, handle) -> row or PB_NONE (live rows only)      pb_free(&b, row) -> status (zeroize, no access, quarantine)      pb_release(&b) -> bytes returned to the host
+#   pb_peek(&b, row, off, &[uint8] dst)   pb_poke(&b, row, off, &[uint8] src)   pb_copy(&b, from, to, n)   pb_protect(&b, row, perm)   pb_lock(&b, row)   pb_unlock(&b, row)   pb_advise(&b, row, advice)
+#   pb_pack(&b, row) / pb_unpack(&b, row): tier four pages packed by the compression engine in memory      pb_layout(&b, row, off) -> 0 user bytes, 1 slack of the last page, 2 guard page, 3 outside (arithmetic only)      pb_probe_mapped(addr) -> 0 mapped, negated errno otherwise (mincore)
+$import: ./errors;
+$import: ./host_calls;
+$import: ./capability;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::select;
+$const: uint64 PB_NONE <- 0xFFFFFFFF;
+$const: uint64 PB_STRIDE <- 14;
+$const: uint64 PB_PAGE <- 4096;
+$const: uint64 RB_HANDLE <- 0;
+$const: uint64 RB_BASE <- 1;
+$const: uint64 RB_TOTAL <- 2;
+$const: uint64 RB_ADDR <- 3;
+$const: uint64 RB_LEN <- 4;
+$const: uint64 RB_PROT <- 5;
+$const: uint64 RB_FD <- 6;
+$const: uint64 RB_KIND <- 7;
+$const: uint64 RB_STATE <- 8;
+$const: uint64 RB_FLAGS <- 9;
+$const: uint64 RB_TIER <- 10;
+$const: uint64 RB_NODE <- 11;
+$const: uint64 RB_PACKED <- 12;
+$const: uint64 RB_BACKEND <- 13;
+$const: uint64 RBK_ANON <- 0;
+$const: uint64 RBK_MEMFD <- 1;
+$const: uint64 RBK_FILE <- 2;
+$const: uint64 RBK_ARENA <- 3;
+$const: uint64 RBS_FREE <- 0;
+$const: uint64 RBS_LIVE <- 1;
+$const: uint64 RBS_QUARANTINE <- 2;
+$const: uint64 RBS_RELEASED <- 3;
+$const: uint64 RBF_LOCKED <- 1;
+$const: uint64 RBF_SOFT_LOCK <- 2;
+$const: uint64 RBF_GUARDED <- 4;
+$const: uint64 RBF_SOFT_PROT <- 8;
+$const: uint64 RBF_NOT_DURABLE <- 16;
+$const: uint64 RBF_HUGE <- 32;
+$const: uint64 RBF_SECRET <- 64;
+$const: uint64 PB_MAX_REGION <- 1099511627776;
+
+$struct:Backend {
+    MemHost h;
+    &[uint64] caps; &[uint64] rows; uint64 n; uint64 cap;
+    &[uint8] arena; uint64 arena_used; &[uint8] scratch;
+    Arr[uint8:208] dir; uint64 dir_len; uint64 serial;
+    uint64 live_bytes; uint64 quarantined_bytes; uint64 soft_locks; uint64 soft_prot; uint64 advice_skipped; uint64 fallbacks; uint64 zeroized; uint64 released; uint64 packed_saved;
+}
+$buf[uint8:8] pb_empty;
+
+$fn:"pb_init"(&Backend b, &[uint64] caps, &[uint64] rows, uint64 cap) {
+    hc_init(&b.h);
+    b.caps <- caps; b.rows <- rows; b.n <- 0; b.cap <- cap;
+    b.arena <- pb_empty[0:0]; b.arena_used <- 0; b.scratch <- pb_empty[0:0];
+    b.dir_len <- 0; b.serial <- 0;
+    b.live_bytes <- 0; b.quarantined_bytes <- 0; b.soft_locks <- 0; b.soft_prot <- 0; b.advice_skipped <- 0; b.fallbacks <- 0; b.zeroized <- 0; b.released <- 0; b.packed_saved <- 0;
+    $ret;
+}
+$fn:"pb_attach_arena"(&Backend b, &[uint8] arena) { b.arena <- arena; b.arena_used <- 0; $ret; }
+$fn:"pb_attach_scratch"(&Backend b, &[uint8] scratch) { b.scratch <- scratch; $ret; }
+$fn:"pb_set_scratch_dir"(&Backend b, &[uint8] dir0) {
+    $var: uint64 i <- 0;
+    $if (dir0.len == 0 || dir0.len > 190) { b.dir_len <- 0; $ret; }
+    $while (i < dir0.len && dir0[i] != 0) { b.dir[i] <- dir0[i]; i += 1; }
+    b.dir_len <- i;
+    $ret;
+}
+$fn:"pb_rget"(&Backend b, uint64 row, uint64 f) -> uint64 { $ret b.rows[row * PB_STRIDE + f]; }
+$fn:"pb_rset"(&Backend b, uint64 row, uint64 f, uint64 v) { b.rows[row * PB_STRIDE + f] <- v; $ret; }
+$fn:"pb_round"(uint64 v) -> uint64 { $ret (v + 4095) & 0xFFFFFFFFFFFFF000; }
+$fn:"pb_find"(&Backend b, uint64 handle) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < b.n) { $if (pb_rget(b, i, RB_HANDLE) == handle && pb_rget(b, i, RB_STATE) == RBS_LIVE) { $ret i; } i += 1; }
+    $ret PB_NONE;
+}
+$fn:"pb_probe_mapped"(uint64 addr) -> int64 {
+    $var: Arr[uint8:8] vec;
+    $ret $sys_call(27, addr, 4096, &vec[0]);
+}
+$fn:"pb_new_row"(&Backend b) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < b.n) { $if (pb_rget(b, i, RB_STATE) == RBS_RELEASED || pb_rget(b, i, RB_STATE) == RBS_FREE) { $ret i; } i += 1; }
+    $if (b.n >= b.cap) { $ret PB_NONE; }
+    b.n += 1;
+    pb_rset(b, b.n - 1, RB_STATE, RBS_FREE);
+    $ret b.n - 1;
+}
+$fn:"pb_failed"(int64 r) -> bool { $ret r < 0 && r > -4096; }
+
+# anonymous mapping with guard pages; falls back to a mapping without guards when protection calls are denied
+$fn:"pb_map_anon"(&Backend b, uint64 pages, uint64 align, &uint64 base, &uint64 total, &uint64 addr, &uint64 flags) -> int64 {
+    $var: int64 r <- 0; $var: uint64 a <- 0; $var: uint64 slack <- 0;
+    $if (align <= PB_PAGE) {
+        r <- hc_mmap(&b.h, (pages + 2) * PB_PAGE, 0, 0x4022, -1, 0);
+        $if (pb_failed(r)) { $ret r; }
+        a <- r as uint64;
+        $if (hc_mprotect(&b.h, a + PB_PAGE, pages * PB_PAGE, 3) == 0) {
+            *base <- a; *total <- (pages + 2) * PB_PAGE; *addr <- a + PB_PAGE; *flags <- RBF_GUARDED; $ret 0;
+        }
+        hc_munmap(&b.h, a, (pages + 2) * PB_PAGE);
+        b.fallbacks += 1;
+    }
+    slack <- 0;
+    $if (align > PB_PAGE) { slack <- align; }
+    r <- hc_mmap(&b.h, pages * PB_PAGE + slack, 3, 0x4022, -1, 0);
+    $if (pb_failed(r)) { $ret r; }
+    a <- r as uint64;
+    *base <- a; *total <- pages * PB_PAGE + slack; *flags <- 0;
+    $if (align > PB_PAGE) { *addr <- (a + align - 1) & (0xFFFFFFFFFFFFFFFF - (align - 1)); } $else { *addr <- a; }
+    $ret 0;
+}
+$fn:"pb_path"(&Backend b, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 s <- b.serial; $var: uint64 k <- 0;
+    $while (i < b.dir_len) { out[i] <- b.dir[i]; i += 1; }
+    out[i] <- 47; out[i + 1] <- 118; out[i + 2] <- 109; out[i + 3] <- 45; i += 4;
+    k <- 0;
+    $while (k < 8) { out[i + k] <- (97 + ((s >&s (k * 4)) & 15)) as uint8; k += 1; }
+    i += 8; out[i] <- 0;
+    $ret i + 1;
+}
+# tier five: memfd, else an unlinked file in the scratch directory, else anonymous memory (not durable)
+$fn:"pb_map_file"(&Backend b, uint64 pages, &uint64 base, &uint64 total, &uint64 addr, &uint64 kind, &int64 fdout) -> int64 {
+    $var: int64 fd <- 0 - 1; $var: int64 r <- 0; $var: Arr[uint8:256] p; $var: uint64 pl <- 0; $var: uint64 k <- RBK_MEMFD; $var: uint64 len <- pages * PB_PAGE;
+    $if (b.caps[CAP_MEMFD] != 0) { fd <- hc_memfd_create(&b.h, "vmem\0"); }
+    $if (fd < 0 && b.dir_len != 0) {
+        b.serial += 1;
+        pl <- pb_path(b, p[0:256]);
+        fd <- hc_open(&b.h, p[0:pl], 0xC2, 0x180);
+        $if (fd >= 0) { hc_unlink(&b.h, p[0:pl]); k <- RBK_FILE; }
+    }
+    $if (fd < 0) { $ret 0 - 1; }
+    r <- hc_ftruncate(&b.h, fd, len);
+    $if (r == 0) { r <- hc_mmap(&b.h, len, 3, 1, fd, 0); }
+    $if (pb_failed(r)) { hc_close(&b.h, fd); $ret r; }
+    *base <- r as uint64; *total <- len; *addr <- r as uint64; *kind <- k; *fdout <- fd;
+    $ret 0;
+}
+$fn:"pb_region_new"(&Backend b, uint64 handle, uint64 tier, uint64 len, uint64 align, uint64 flags, uint64 node, &uint64 rowout) -> int64 {
+    $var: uint64 row <- 0; $var: uint64 pages <- 0; $var: uint64 base <- 0; $var: uint64 total <- 0; $var: uint64 addr <- 0; $var: uint64 fl <- 0; $var: uint64 kind <- RBK_ANON;
+    $var: int64 fd <- 0 - 1; $var: int64 r <- 0; $var: uint64 i <- 0; $var: uint64 nodes <- b.caps[CAP_NUMA_NODES]; $var: uint64 ap <- 0;
+    $if (tier >= 6) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if (len == 0 || len > PB_MAX_REGION) { $ret VMEM_ERR_SIZE_OVERFLOW; }
+    $if (align == 0 || (align & (align - 1)) != 0 || align > 1073741824) { $ret VMEM_ERR_INVALID_ALIGNMENT; }
+    row <- pb_new_row(b);
+    $if (row == PB_NONE) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+    pages <- pb_round(len) // PB_PAGE;
+    r <- 0 - 1;
+    $if (tier == 5) { r <- pb_map_file(b, pages, &base, &total, &addr, &kind, &fd); }
+    $if (tier == 5 && r < 0) { b.fallbacks += 1; fl |= RBF_NOT_DURABLE; }
+    $if (tier != 5 || r < 0) {
+        fd <- 0 - 1; kind <- RBK_ANON;
+        r <- pb_map_anon(b, pages, align, &base, &total, &addr, &ap);
+        fl |= ap;
+    }
+    $if (r < 0) {
+        # every mapping call is denied or the host refuses: the attached static arena is the last backend
+        $if (b.arena.len == 0) { $ret VMEM_ERR_BACKEND_CALL_FAILED; }
+        $var: uint64 st <- (b.arena_used + align - 1) & (0xFFFFFFFFFFFFFFFF - (align - 1));
+        $if (st > b.arena.len || len > b.arena.len - st) { $ret VMEM_ERR_BACKEND_CALL_FAILED; }
+        i <- 0;
+        $while (i < len) { b.arena[st + i] <- 0; i += 1; }
+        b.arena_used <- st + len;
+        base <- b.arena.ptr as uint64 + st; total <- len; addr <- base; kind <- RBK_ARENA; fl <- RBF_SOFT_PROT | (fl & RBF_NOT_DURABLE);
+        b.fallbacks += 1; b.soft_prot += 1;
+    }
+    pb_rset(b, row, RB_HANDLE, handle); pb_rset(b, row, RB_BASE, base); pb_rset(b, row, RB_TOTAL, total); pb_rset(b, row, RB_ADDR, addr);
+    pb_rset(b, row, RB_LEN, len); pb_rset(b, row, RB_PROT, 3); pb_rset(b, row, RB_FD, fd as uint64); pb_rset(b, row, RB_KIND, kind);
+    pb_rset(b, row, RB_TIER, tier); pb_rset(b, row, RB_PACKED, 0);
+    pb_rset(b, row, RB_NODE, node % nodes);
+    $if (cap_tier_accelerated(b.caps, tier)) { pb_rset(b, row, RB_BACKEND, 1); } $else { pb_rset(b, row, RB_BACKEND, 0); }
+    $if (kind != RBK_ARENA && b.caps[CAP_HUGE_SIZE] != 0 && (b.caps[CAP_MADVISE_MASK] & CAP_ADV_HUGE) != 0 && len >= b.caps[CAP_HUGE_SIZE]) {
+        $if (hc_madvise(&b.h, addr, pages * PB_PAGE, 14) == 0) { fl |= RBF_HUGE; } $else { b.advice_skipped += 1; }
+    }
+    pb_rset(b, row, RB_FLAGS, fl | (flags & RBF_SECRET));
+    pb_rset(b, row, RB_STATE, RBS_LIVE);
+    b.live_bytes += len;
+    $if ((flags & RBF_SECRET) != 0 || tier == 1) { pb_lock(b, row); }
+    *rowout <- row;
+    $ret VMEM_OK;
+}
+$fn:"pb_pages_bytes"(&Backend b, uint64 row) -> uint64 { $ret pb_round(pb_rget(b, row, RB_LEN)); }
+$fn:"pb_lock"(&Backend b, uint64 row) -> int64 {
+    $var: uint64 fl <- pb_rget(b, row, RB_FLAGS); $var: int64 r <- 0 - 1; $var: uint64 lim <- b.caps[CAP_MLOCK_LIMIT];
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if ((fl & (RBF_LOCKED | RBF_SOFT_LOCK)) != 0) { $ret VMEM_OK; }
+    $if (pb_rget(b, row, RB_KIND) != RBK_ARENA && (lim == CAP_UNLIMITED || pb_pages_bytes(b, row) <= lim)) {
+        r <- hc_mlock(&b.h, pb_rget(b, row, RB_ADDR), pb_pages_bytes(b, row));
+    }
+    $if (r == 0) { pb_rset(b, row, RB_FLAGS, fl | RBF_LOCKED); $ret VMEM_OK; }
+    # soft lock: the pages stay out of dumps where advice exists and are zeroized on release
+    hc_madvise(&b.h, pb_rget(b, row, RB_ADDR), pb_pages_bytes(b, row), 16);
+    pb_rset(b, row, RB_FLAGS, fl | RBF_SOFT_LOCK);
+    b.soft_locks += 1;
+    $ret VMEM_OK;
+}
+$fn:"pb_unlock"(&Backend b, uint64 row) -> int64 {
+    $var: uint64 fl <- pb_rget(b, row, RB_FLAGS);
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if ((fl & RBF_LOCKED) != 0) { hc_munlock(&b.h, pb_rget(b, row, RB_ADDR), pb_pages_bytes(b, row)); }
+    pb_rset(b, row, RB_FLAGS, fl & (0xFFFF ^ (RBF_LOCKED | RBF_SOFT_LOCK)));
+    $ret VMEM_OK;
+}
+$fn:"pb_advise"(&Backend b, uint64 row, uint64 advice) -> int64 {
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (advice > 31) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if (pb_rget(b, row, RB_KIND) == RBK_ARENA || hc_madvise(&b.h, pb_rget(b, row, RB_ADDR), pb_pages_bytes(b, row), advice) != 0) { b.advice_skipped += 1; }
+    $ret VMEM_OK;
+}
+$fn:"pb_protect"(&Backend b, uint64 row, uint64 perm) -> int64 {
+    $var: uint64 fl <- pb_rget(b, row, RB_FLAGS);
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (perm > 7) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if ((perm & 6) == 6) { $ret VMEM_ERR_WX_VIOLATION; }
+    $if (pb_rget(b, row, RB_KIND) == RBK_ARENA || (fl & RBF_SOFT_PROT) != 0) { }
+    $else {
+        $if (hc_mprotect(&b.h, pb_rget(b, row, RB_ADDR), pb_pages_bytes(b, row), perm) != 0) {
+            # protection is kept in software from now on: every access of this part checks it
+            fl |= RBF_SOFT_PROT; b.soft_prot += 1; pb_rset(b, row, RB_FLAGS, fl);
+        }
+    }
+    pb_rset(b, row, RB_PROT, perm);
+    $ret VMEM_OK;
+}
+$fn:"pb_check_range"(&Backend b, uint64 row, uint64 off, uint64 n, uint64 want) -> int64 {
+    $var: uint64 len <- pb_rget(b, row, RB_LEN);
+    $if (row >= b.n) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (off > len || n > len - off) { $ret VMEM_E_INDEX_BOUNDS; }
+    $if ((pb_rget(b, row, RB_PROT) & want) != want) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    $ret VMEM_OK;
+}
+$fn:"pb_peek"(&Backend b, uint64 row, uint64 off, &[uint8] dst) -> int64 {
+    $var: int64 st <- pb_check_range(b, row, off, dst.len, 1); $var: uint64 a <- 0; $var: uint64 i <- 0; $var: &uint8 p <- 0 as &uint8;
+    $if (st != 0) { $ret st; }
+    $if (pb_rget(b, row, RB_PACKED) != 0) { st <- pb_unpack(b, row); $if (st != 0) { $ret st; } }
+    a <- pb_rget(b, row, RB_ADDR) + off;
+    $while (i < dst.len) { p <- (a + i) as &uint8; dst[i] <- *p; i += 1; }
+    $ret VMEM_OK;
+}
+$fn:"pb_poke"(&Backend b, uint64 row, uint64 off, &[uint8] src) -> int64 {
+    $var: int64 st <- pb_check_range(b, row, off, src.len, 2); $var: uint64 a <- 0; $var: uint64 i <- 0; $var: &uint8 p <- 0 as &uint8;
+    $if (st != 0) { $ret st; }
+    $if (pb_rget(b, row, RB_PACKED) != 0) { st <- pb_unpack(b, row); $if (st != 0) { $ret st; } }
+    a <- pb_rget(b, row, RB_ADDR) + off;
+    $while (i < src.len) { p <- (a + i) as &uint8; *p <- src[i]; i += 1; }
+    $ret VMEM_OK;
+}
+# whole region copy of n bytes (migration and growth): both regions must be live; the source needs read, the destination write
+$fn:"pb_copy"(&Backend b, uint64 from, uint64 to, uint64 n) -> int64 {
+    $var: int64 st <- pb_check_range(b, from, 0, n, 1); $var: uint64 i <- 0; $var: uint64 sa <- 0; $var: uint64 da <- 0; $var: &uint8 p <- 0 as &uint8; $var: &uint8 q <- 0 as &uint8;
+    $if (st != 0) { $ret st; }
+    st <- pb_check_range(b, to, 0, n, 2);
+    $if (st != 0) { $ret st; }
+    $if (pb_rget(b, from, RB_PACKED) != 0) { st <- pb_unpack(b, from); $if (st != 0) { $ret st; } }
+    $if (pb_rget(b, to, RB_PACKED) != 0) { st <- pb_unpack(b, to); $if (st != 0) { $ret st; } }
+    sa <- pb_rget(b, from, RB_ADDR); da <- pb_rget(b, to, RB_ADDR);
+    $while (i < n) { p <- (sa + i) as &uint8; q <- (da + i) as &uint8; *q <- *p; i += 1; }
+    $ret VMEM_OK;
+}
+$fn:"pb_zero_row"(&Backend b, uint64 row) {
+    $var: uint64 a <- pb_rget(b, row, RB_ADDR); $var: uint64 n <- pb_rget(b, row, RB_LEN); $var: uint64 i <- 0; $var: &uint8 p <- 0 as &uint8;
+    $while (i < n) { p <- (a + i) as &uint8; *p <- 0; i += 1; }
+    b.zeroized += n;
+    $ret;
+}
+$fn:"pb_free"(&Backend b, uint64 row) -> int64 {
+    $var: uint64 fl <- 0;
+    $if (row >= b.n) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    fl <- pb_rget(b, row, RB_FLAGS);
+    # the bytes are cleared before the region is closed to every access
+    $if ((fl & RBF_SOFT_PROT) == 0 && pb_rget(b, row, RB_KIND) != RBK_ARENA && (pb_rget(b, row, RB_PROT) & 2) == 0) {
+        hc_mprotect(&b.h, pb_rget(b, row, RB_ADDR), pb_pages_bytes(b, row), 3);
+    }
+    pb_zero_row(b, row);
+    $if ((fl & RBF_LOCKED) != 0) { hc_munlock(&b.h, pb_rget(b, row, RB_ADDR), pb_pages_bytes(b, row)); }
+    $if ((fl & RBF_SOFT_PROT) == 0 && pb_rget(b, row, RB_KIND) != RBK_ARENA) { hc_mprotect(&b.h, pb_rget(b, row, RB_ADDR), pb_pages_bytes(b, row), 0); }
+    pb_rset(b, row, RB_PROT, 0); pb_rset(b, row, RB_PACKED, 0); pb_rset(b, row, RB_HANDLE, 0);
+    pb_rset(b, row, RB_STATE, RBS_QUARANTINE);
+    b.live_bytes -= pb_rget(b, row, RB_LEN);
+    b.quarantined_bytes += pb_rget(b, row, RB_LEN);
+    $ret VMEM_OK;
+}
+$fn:"pb_release"(&Backend b) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: int64 fd <- 0;
+    $while (i < b.n) {
+        $if (pb_rget(b, i, RB_STATE) == RBS_QUARANTINE) {
+            $if (pb_rget(b, i, RB_KIND) != RBK_ARENA) { hc_munmap(&b.h, pb_rget(b, i, RB_BASE), pb_rget(b, i, RB_TOTAL)); }
+            fd <- pb_rget(b, i, RB_FD) as int64;
+            $if (fd >= 0) { hc_close(&b.h, fd); }
+            n += pb_rget(b, i, RB_LEN);
+            pb_rset(b, i, RB_STATE, RBS_RELEASED);
+        }
+        i += 1;
+    }
+    $if (n <= b.quarantined_bytes) { b.quarantined_bytes -= n; } $else { b.quarantined_bytes <- 0; }
+    b.released += n;
+    $ret n;
+}
+$fn:"pb_layout"(&Backend b, uint64 row, uint64 off) -> uint64 {
+    $if (row >= b.n) { $ret 3; }
+    $if (off < pb_rget(b, row, RB_LEN)) { $ret 0; }
+    $if (off < pb_pages_bytes(b, row)) { $ret 1; }
+    $if ((pb_rget(b, row, RB_FLAGS) & RBF_GUARDED) != 0 && off < pb_pages_bytes(b, row) + PB_PAGE) { $ret 2; }
+    $ret 3;
+}
+
+# tier four: pages are packed in place by the compression engine (the frame sits at the start of the region, the rest of the pages are given back with advice)
+$fn:"pb_pack"(&Backend b, uint64 row) -> int64 {
+    $var: uint64 len <- pb_rget(b, row, RB_LEN); $var: uint64 i <- 0; $var: uint64 a <- pb_rget(b, row, RB_ADDR); $var: &uint8 p <- 0 as &uint8;
+    $var: CmpRes cr; $var: uint64 n <- 0; $var: uint64 codec <- 0; $var: uint64 opt <- 0; $var: int64 st <- 0;
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (pb_rget(b, row, RB_PACKED) != 0) { $ret VMEM_OK; }
+    $if (b.scratch.len < 2 * len + 128 || (pb_rget(b, row, RB_PROT) & 3) != 3) { $ret VMEM_OK; }
+    $while (i < len) { p <- (a + i) as &uint8; b.scratch[i] <- *p; i += 1; }
+    st <- cmp_select(b.scratch[0:len], &cr);
+    $if (st != 0) { $ret VMEM_OK; }
+    codec <- cr.n; opt <- cr.aux;
+    st <- cmp_encode(codec, 0, opt, b.scratch[0:len], b.scratch[len:2 * len + 128], &cr);
+    $if (st != 0) { $ret VMEM_OK; }
+    n <- cr.n;
+    $if (n >= len) { $ret VMEM_OK; }
+    i <- 0;
+    $while (i < len) { p <- (a + i) as &uint8; $if (i < n) { *p <- b.scratch[len + i]; } $else { *p <- 0; } i += 1; }
+    pb_rset(b, row, RB_PACKED, n);
+    $if (pb_rget(b, row, RB_KIND) != RBK_ARENA && pb_round(n) < pb_pages_bytes(b, row)) {
+        hc_madvise(&b.h, a + pb_round(n), pb_pages_bytes(b, row) - pb_round(n), 4);
+    }
+    b.packed_saved += len - n;
+    $ret VMEM_OK;
+}
+$fn:"pb_unpack"(&Backend b, uint64 row) -> int64 {
+    $var: uint64 n <- pb_rget(b, row, RB_PACKED); $var: uint64 len <- pb_rget(b, row, RB_LEN); $var: uint64 a <- pb_rget(b, row, RB_ADDR); $var: uint64 i <- 0;
+    $var: &uint8 p <- 0 as &uint8; $var: CmpRes cr; $var: int64 st <- 0;
+    $if (n == 0) { $ret VMEM_OK; }
+    $if (b.scratch.len < 2 * len + 128 || n > len) { $ret VMEM_FAULT_ECC_UNCORRECTABLE; }
+    $while (i < n) { p <- (a + i) as &uint8; b.scratch[i] <- *p; i += 1; }
+    st <- cmp_decode(b.scratch[0:n], b.scratch[len:2 * len + 128], &cr);
+    $if (st != 0 || cr.n != len) { $ret VMEM_FAULT_ECC_UNCORRECTABLE; }
+    i <- 0;
+    $while (i < len) { p <- (a + i) as &uint8; *p <- b.scratch[len + i]; i += 1; }
+    pb_rset(b, row, RB_PACKED, 0);
+    b.packed_saved -= len - n;
+    $ret VMEM_OK;
+}
+# shrink in place: the cut tail is zeroized
+$fn:"pb_shrink"(&Backend b, uint64 row, uint64 newlen) -> int64 {
+    $var: uint64 a <- pb_rget(b, row, RB_ADDR); $var: uint64 i <- newlen; $var: uint64 n <- pb_rget(b, row, RB_LEN); $var: &uint8 p <- 0 as &uint8;
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (newlen > n) { $ret VMEM_E_INDEX_BOUNDS; }
+    $if (pb_rget(b, row, RB_PACKED) != 0) { pb_unpack(b, row); }
+    $while (i < n) { p <- (a + i) as &uint8; *p <- 0; i += 1; }
+    b.zeroized += n - newlen; b.live_bytes -= n - newlen;
+    pb_rset(b, row, RB_LEN, newlen);
+    $ret VMEM_OK;
+}
+# read of a live region that does not unpack it (checkpoint of a packed tier four region reads the unpacked bytes, so this is the same as pb_peek)
+$fn:"pb_peek_raw"(&Backend b, uint64 row, uint64 off, &[uint8] dst) -> int64 { $ret pb_peek(b, row, off, dst); }

@@ -1,0 +1,121 @@
+$lang: 1;
+# async_ops.vtra : vmem_alloc_async and vmem_fill_async (docs/engines/memory-safety.md sections 16.6 and 17) as a request and completion queue model. A submit validates the synchronous part at once (alignment, size overflow, tier, owner, bounds, borrow), queues one request and returns a ticket;
+# vmq_pump executes requests in order against a store and posts completions; vmq_poll reads one completion. Requests of the async class never complete inside the submit call (the classification of gates.vtra), except an allocation below the async threshold, which completes in the pump like the others but is classed compute.
+# A fill holds an exclusive borrow of its handle (TR_F_LOCKS) from submit to completion: free, realloc, migrate and a second fill of that handle answer VMEM_ERR_POLICY_VIOLATION meanwhile.
+#   vmq_init(&VmemQueue q, &[uint64] reqs, cap, &[uint64] done, dcap)
+#   vmem_alloc_async(&q, tenant, count, elem_size, tier, align, &ticket) -> status      vmem_fill_async(&q, &VmemStore s, tenant, handle, off, kind, value, n, &ticket) -> status
+#       kind 0: n bytes of the byte value; kind 1: n bytes copied from the buffer whose handle is value (source offset 0)
+#   vmq_pump(&q, &VmemStore s, budget) -> completions posted     vmq_poll(&q, ticket, &status, &result) -> 0 done (result is the new handle for an allocation, the byte count for a fill), 1 pending, VMEM_FAULT_ADDR_TRANS_MISS unknown ticket
+#   vmq_pending(&q) -> requests waiting
+$import: ./errors;
+$import: ./tables;
+$import: ./address;
+$import: ./store;
+$const: uint64 VMQ_ALLOC <- 1;
+$const: uint64 VMQ_FILL <- 2;
+$const: uint64 VMQ_STRIDE <- 8;
+$const: uint64 VMQ_DONE_STRIDE <- 3;
+$const: uint64 VMQ_ASYNC_THRESHOLD <- 2097152;
+$buf[uint8:1024] vmq_chunk;
+
+$struct:VmemQueue { &[uint64] reqs; uint64 cap; uint64 head; uint64 count; &[uint64] done; uint64 dcap; uint64 dn; uint64 next_ticket; uint64 submitted; uint64 completed; }
+
+$fn:"vmq_init"(&VmemQueue q, &[uint64] reqs, uint64 cap, &[uint64] done, uint64 dcap) {
+    q.reqs <- reqs; q.cap <- cap; q.head <- 0; q.count <- 0; q.done <- done; q.dcap <- dcap; q.dn <- 0; q.next_ticket <- 1; q.submitted <- 0; q.completed <- 0;
+    $ret;
+}
+$fn:"vmq_pending"(&VmemQueue q) -> uint64 { $ret q.count; }
+$fn:"vmq_push"(&VmemQueue q, uint64 op, uint64 a, uint64 b, uint64 c, uint64 d, uint64 e, uint64 f, &uint64 ticket) -> int64 {
+    $var: uint64 at <- 0;
+    $if (q.count >= q.cap) { $ret VMEM_ERR_ASYNC_QUEUE_FULL; }
+    at <- ((q.head + q.count) % q.cap) * VMQ_STRIDE;
+    q.reqs[at] <- q.next_ticket; q.reqs[at + 1] <- op; q.reqs[at + 2] <- a; q.reqs[at + 3] <- b; q.reqs[at + 4] <- c; q.reqs[at + 5] <- d; q.reqs[at + 6] <- e; q.reqs[at + 7] <- f;
+    *ticket <- q.next_ticket;
+    q.next_ticket += 1; q.count += 1; q.submitted += 1;
+    $ret VMEM_OK;
+}
+$fn:"vmem_alloc_async"(&VmemQueue q, uint64 tenant, uint64 count, uint64 elem_size, uint64 tier, uint64 align, &uint64 ticket) -> int64 {
+    $var: uint64 bytes <- 0; $var: int64 st <- vma_align_check(align, 1);
+    $if (st != 0) { $ret st; }
+    $if (tier >= 6) { $ret VMEM_ERR_POLICY_INVALID; }
+    st <- vma_size_mul(count, elem_size, &bytes);
+    $if (st != 0) { $ret st; }
+    $ret vmq_push(q, VMQ_ALLOC, tenant, count, elem_size, tier, align, 0, ticket);
+}
+$fn:"vmem_fill_async"(&VmemQueue q, &VmemStore s, uint64 tenant, uint64 h, uint64 off, uint64 kind, uint64 value, uint64 n, &uint64 ticket) -> int64 {
+    $var: uint64 r <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (kind > 1 || (kind == 0 && value > 255)) { $ret VMEM_ERR_POLICY_INVALID; }
+    st <- vmem_check_access(s, tenant, h, VMS_PERM_WRITE);
+    $if (st != 0) { $ret st; }
+    st <- vmem_check_index(s, tenant, h, off, n);
+    $if (st != 0) { $ret st; }
+    $if (kind == 1) {
+        st <- vmem_check_index(s, tenant, value, 0, n);
+        $if (st != 0) { $ret st; }
+        $if (value == h) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    }
+    $if (vtab_get(&s.t, r, TR_F_LOCKS) != 0) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    st <- vmq_push(q, VMQ_FILL, tenant, h, off, kind, value, n, ticket);
+    $if (st != 0) { $ret st; }
+    vtab_set(&s.t, r, TR_F_LOCKS, 1);
+    $ret VMEM_OK;
+}
+$fn:"vmq_post"(&VmemQueue q, uint64 ticket, int64 status, uint64 result) -> bool {
+    $var: uint64 i <- 0; $var: uint64 at <- 0;
+    $while (i < q.dn) { $if (q.done[i * VMQ_DONE_STRIDE] == 0) { at <- i * VMQ_DONE_STRIDE; q.done[at] <- ticket; q.done[at + 1] <- status as uint64; q.done[at + 2] <- result; q.completed += 1; $ret true; } i += 1; }
+    $if (q.dn >= q.dcap) { $ret false; }
+    at <- q.dn * VMQ_DONE_STRIDE;
+    q.done[at] <- ticket; q.done[at + 1] <- status as uint64; q.done[at + 2] <- result;
+    q.dn += 1; q.completed += 1;
+    $ret true;
+}
+$fn:"vmq_done_room"(&VmemQueue q) -> bool {
+    $var: uint64 i <- 0;
+    $if (q.dn < q.dcap) { $ret true; }
+    $while (i < q.dn) { $if (q.done[i * VMQ_DONE_STRIDE] == 0) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"vmq_run_fill"(&VmemStore s, uint64 tenant, uint64 h, uint64 off, uint64 kind, uint64 value, uint64 n) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 c <- 0; $var: uint64 i <- 0; $var: int64 st <- 0;
+    $while (pos < n) {
+        c <- n - pos;
+        $if (c > 1024) { c <- 1024; }
+        $if (kind == 0) { i <- 0; $while (i < c) { vmq_chunk[i] <- value as uint8; i += 1; } }
+        $else { st <- vmem_read(s, tenant, value, pos, vmq_chunk[0:c]); $if (st != 0) { $ret st; } }
+        st <- vmem_write(s, tenant, h, off + pos, vmq_chunk[0:c]);
+        $if (st != 0) { $ret st; }
+        pos += c;
+    }
+    $ret VMEM_OK;
+}
+$fn:"vmq_pump"(&VmemQueue q, &VmemStore s, uint64 budget) -> uint64 {
+    $var: uint64 done <- 0; $var: uint64 at <- 0; $var: uint64 ticket <- 0; $var: uint64 handle <- 0; $var: uint64 r <- 0; $var: int64 st <- 0;
+    $while (done < budget && q.count > 0 && vmq_done_room(q)) {
+        at <- q.head * VMQ_STRIDE; ticket <- q.reqs[at];
+        $if (q.reqs[at + 1] == VMQ_ALLOC) {
+            handle <- 0;
+            st <- vmem_alloc(s, q.reqs[at + 2], q.reqs[at + 3], q.reqs[at + 4], 1, q.reqs[at + 5], q.reqs[at + 6], &handle);
+            vmq_post(q, ticket, st, handle);
+        } $else {
+            st <- vmq_run_fill(s, q.reqs[at + 2], q.reqs[at + 3], q.reqs[at + 4], q.reqs[at + 5], q.reqs[at + 6], q.reqs[at + 7]);
+            r <- vtab_find(&s.t, q.reqs[at + 3]);
+            $if (r != VTAB_NONE) { vtab_set(&s.t, r, TR_F_LOCKS, 0); }
+            vmq_post(q, ticket, st, q.reqs[at + 7]);
+        }
+        q.head <- (q.head + 1) % q.cap; q.count -= 1; done += 1;
+    }
+    $ret done;
+}
+$fn:"vmq_poll"(&VmemQueue q, uint64 ticket, &int64 status, &uint64 result) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 at <- 0;
+    $if (ticket == 0 || ticket >= q.next_ticket) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $while (i < q.dn) {
+        at <- i * VMQ_DONE_STRIDE;
+        $if (q.done[at] == ticket) { *status <- q.done[at + 1] as int64; *result <- q.done[at + 2]; q.done[at] <- 0; $ret 0; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < q.count) { $if (q.reqs[((q.head + i) % q.cap) * VMQ_STRIDE] == ticket) { $ret 1; } i += 1; }
+    $ret VMEM_FAULT_ADDR_TRANS_MISS;
+}

@@ -1,0 +1,127 @@
+$lang: 1;
+# host_calls.vtra : the memory related host calls of the portable backends (Linux x86_64 through $sys_call) behind one gate that can deny any call.
+# Every wrapper returns the result of the call or the negated errno (ENOSYS 38, EPERM 1 or the errno set for a test). A denied call is never made.
+#   MemHost { deny, errno, calls, denied }      hc_init(&h)   hc_set_deny(&h, mask, errno)   mask bits HC_*   (a host that exposes less is the same thing as a denied call)
+#   hc_mmap(&h, len, prot, flags, fd, off)   hc_munmap(&h, addr, len)   hc_mprotect(&h, addr, len, prot)   hc_madvise(&h, addr, len, advice)   hc_mlock(&h, addr, len)   hc_munlock(&h, addr, len)
+#   hc_memfd_create(&h, name0)   hc_open(&h, path0, flags, mode)   hc_close(&h, fd)   hc_ftruncate(&h, fd, len)   hc_unlink(&h, path0)   hc_getrlimit(&h, resource, &cur)
+#   hc_read_file(&h, path0, &[uint8] buf) -> bytes read   hc_dir_count(&h, path0, prefix, &[uint8] scratch) -> entries whose name starts with prefix (names with a leading dot are skipped)
+$import: $sc::os_services;
+$const: uint64 HC_MMAP <- 1;
+$const: uint64 HC_MUNMAP <- 2;
+$const: uint64 HC_MPROTECT <- 4;
+$const: uint64 HC_MADVISE <- 8;
+$const: uint64 HC_MLOCK <- 16;
+$const: uint64 HC_MEMFD <- 32;
+$const: uint64 HC_OPEN <- 64;
+$const: uint64 HC_FTRUNCATE <- 128;
+$const: uint64 HC_GETRLIMIT <- 256;
+$const: uint64 HC_READ <- 512;
+$const: uint64 HC_ALL <- 1023;
+$const: int64 HC_ENOSYS <- 38;
+$const: int64 HC_EPERM <- 1;
+$const: uint64 HC_NR_MADVISE <- 28;
+$const: uint64 HC_NR_FTRUNCATE <- 77;
+$const: uint64 HC_NR_GETRLIMIT <- 97;
+$const: uint64 HC_NR_MLOCK <- 149;
+$const: uint64 HC_NR_MUNLOCK <- 150;
+$const: uint64 HC_NR_GETDENTS <- 217;
+$const: uint64 HC_NR_MEMFD <- 319;
+
+$struct:MemHost { uint64 deny; uint64 errno; uint64 calls; uint64 denied; }
+
+$fn:"hc_init"(&MemHost h) { h.deny <- 0; h.errno <- 38; h.calls <- 0; h.denied <- 0; $ret; }
+$fn:"hc_set_deny"(&MemHost h, uint64 mask, uint64 errno) { h.deny <- mask; h.errno <- errno; $ret; }
+# 0 when the call may proceed, the negated errno when it is denied
+$fn:"hc_gate"(&MemHost h, uint64 bit) -> int64 {
+    h.calls += 1;
+    $if ((h.deny & bit) != 0) { h.denied += 1; $ret 0 - (h.errno as int64); }
+    $ret 0;
+}
+$fn:"hc_mmap"(&MemHost h, uint64 len, uint64 prot, uint64 flags, int64 fd, uint64 off) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_MMAP);
+    $if (g != 0) { $ret g; }
+    $ret os_sys_mmap(len, prot, flags, fd, off);
+}
+$fn:"hc_munmap"(&MemHost h, uint64 addr, uint64 len) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_MUNMAP);
+    $if (g != 0) { $ret g; }
+    $ret os_sys_munmap(addr, len);
+}
+$fn:"hc_mprotect"(&MemHost h, uint64 addr, uint64 len, uint64 prot) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_MPROTECT);
+    $if (g != 0) { $ret g; }
+    $ret os_sys_mprotect(addr, len, prot);
+}
+$fn:"hc_madvise"(&MemHost h, uint64 addr, uint64 len, uint64 advice) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_MADVISE);
+    $if (g != 0) { $ret g; }
+    $ret $sys_call(HC_NR_MADVISE, addr, len, advice);
+}
+$fn:"hc_mlock"(&MemHost h, uint64 addr, uint64 len) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_MLOCK);
+    $if (g != 0) { $ret g; }
+    $ret $sys_call(HC_NR_MLOCK, addr, len);
+}
+$fn:"hc_munlock"(&MemHost h, uint64 addr, uint64 len) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_MLOCK);
+    $if (g != 0) { $ret g; }
+    $ret $sys_call(HC_NR_MUNLOCK, addr, len);
+}
+$fn:"hc_memfd_create"(&MemHost h, &[uint8] name0) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_MEMFD);
+    $if (g != 0) { $ret g; }
+    $ret $sys_call(HC_NR_MEMFD, name0.ptr, 0);
+}
+$fn:"hc_open"(&MemHost h, &[uint8] path0, uint64 flags, uint64 mode) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_OPEN);
+    $if (g != 0) { $ret g; }
+    $ret os_sys_open(path0, flags, mode);
+}
+$fn:"hc_close"(&MemHost h, int64 fd) -> int64 { $ret os_sys_close(fd); }
+$fn:"hc_ftruncate"(&MemHost h, int64 fd, uint64 len) -> int64 {
+    $var: int64 g <- hc_gate(h, HC_FTRUNCATE);
+    $if (g != 0) { $ret g; }
+    $ret $sys_call(HC_NR_FTRUNCATE, fd, len);
+}
+$fn:"hc_unlink"(&MemHost h, &[uint8] path0) -> int64 { $ret os_sys_unlink(path0); }
+$fn:"hc_getrlimit"(&MemHost h, uint64 resource, &uint64 cur) -> int64 {
+    $var: Arr[uint64:2] lim; $var: int64 r <- 0;
+    $var: int64 g <- hc_gate(h, HC_GETRLIMIT);
+    $if (g != 0) { $ret g; }
+    lim[0] <- 0; lim[1] <- 0;
+    r <- $sys_call(HC_NR_GETRLIMIT, resource, &lim[0]);
+    $if (r < 0) { $ret r; }
+    *cur <- lim[0];
+    $ret 0;
+}
+$fn:"hc_read_file"(&MemHost h, &[uint8] path0, &[uint8] buf) -> int64 {
+    $var: int64 fd <- 0; $var: int64 n <- 0;
+    $var: int64 g <- hc_gate(h, HC_READ);
+    $if (g != 0) { $ret g; }
+    fd <- os_sys_open(path0, 0, 0);
+    $if (fd < 0) { $ret fd; }
+    n <- os_sys_read(fd, buf);
+    os_sys_close(fd);
+    $ret n;
+}
+$fn:"hc_dir_count"(&MemHost h, &[uint8] path0, &[uint8] prefix, &[uint8] scratch) -> int64 {
+    $var: int64 fd <- 0; $var: int64 n <- 0; $var: uint64 pos <- 0; $var: uint64 rl <- 0; $var: uint64 count <- 0; $var: uint64 k <- 0; $var: uint64 ok <- 0;
+    $var: int64 g <- hc_gate(h, HC_READ);
+    $if (g != 0) { $ret g; }
+    fd <- os_sys_open(path0, 0x10000, 0);
+    $if (fd < 0) { $ret fd; }
+    n <- $sys_call(HC_NR_GETDENTS, fd, scratch.ptr, scratch.len);
+    os_sys_close(fd);
+    $if (n < 0) { $ret n; }
+    $while (pos + 19 < (n as uint64)) {
+        rl <- (scratch[pos + 16] as uint64) | ((scratch[pos + 17] as uint64) <&s 8);
+        $if (rl < 20 || pos + rl > (n as uint64)) { $ret count as int64; }
+        $if (scratch[pos + 19] != 46) {
+            ok <- 1; k <- 0;
+            $while (k < prefix.len) { $if (scratch[pos + 19 + k] != prefix[k]) { ok <- 0; } k += 1; }
+            $if (ok == 1) { count += 1; }
+        }
+        pos += rl;
+    }
+    $ret count as int64;
+}

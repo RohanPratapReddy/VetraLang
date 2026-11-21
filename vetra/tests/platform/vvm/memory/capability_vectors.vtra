@@ -1,0 +1,85 @@
+$lang: 9;
+# capability_vectors : the capability record, its parsers, the probe on this host (checked for consistency, never for a host kind), the probe with every call denied, and the injected records of backend_fake.
+$import: $tk::testkit;
+$import: $vvm::memory::errors;
+$import: $vvm::memory::tiers;
+$import: $vvm::memory::host_calls;
+$import: $vvm::memory::capability;
+$import: $vvm::memory::backend_fake;
+$buf[uint64:32] rec;
+$buf[uint64:32] rec2;
+$static: MemHost h;
+$fn:"main"() -> int64 {
+    $var: uint64 combo <- 0; $var: uint64 bad <- 0; $var: uint64 t <- 0; $var: uint64 acc <- 0;
+    tk_init();
+    tk_check("parse_limit", cap_parse_limit("max\n") == 0 && cap_parse_limit("1073741824\n") == 1073741824 && cap_parse_limit("9223372036854771712\n") == 0 && cap_parse_limit("") == 0 && cap_parse_limit("x") == 0);
+    tk_check("parse_huge", cap_parse_huge("MemTotal: 5 kB\nHugepagesize:       2048 kB\n") == 2097152 && cap_parse_huge("Hugepagesize: 1048576 kB") == 1073741824 && cap_parse_huge("nothing") == 0 && cap_parse_huge("Hugepagesize: kB") == 0);
+    tk_check("parse_nodes", cap_parse_nodes("0\n") == 1 && cap_parse_nodes("0-3\n") == 4 && cap_parse_nodes("0-1,4,6-7\n") == 5 && cap_parse_nodes("") == 1 && cap_parse_nodes("3-1") == 1 && cap_parse_nodes("0-99999") == 1);
+    tk_check("parse_contains", cap_contains("swap zram0 partition", "zram") && !cap_contains("swap sda", "zram") && cap_contains("a b", "a b") && !cap_contains("a", "ab") && !cap_contains("a", ""));
+    tk_check("parse_dax", cap_parse_dax("/dev/pmem0 /mnt ext4 rw,dax,noatime 0 0") && !cap_parse_dax("/dev/sda / ext4 rw 0 0"));
+    cap_clear(rec[0:32]);
+    cap_derive(rec[0:32]);
+    tk_check("clear_valid", cap_valid(rec[0:32]) == 0 && rec[CAP_PAGE_SIZE] == 4096 && rec[CAP_NUMA_NODES] == 1 && rec[CAP_TIER_MASK] == 0 && cap_tier_class(rec[0:32], 1) == 2 && cap_tier_class(rec[0:32], 3) == 2 && cap_tier_class(rec[0:32], 5) == 5);
+    rec[CAP_PAGE_SIZE] <- 3000;
+    tk_check("invalid_page", cap_valid(rec[0:32]) == VMEM_ERR_CAPABILITY_INVALID);
+    cap_clear(rec[0:32]); rec[CAP_NUMA_NODES] <- 0;
+    tk_check("invalid_nodes", cap_valid(rec[0:32]) == VMEM_ERR_CAPABILITY_INVALID);
+    cap_clear(rec[0:32]); rec[CAP_HUGE_SIZE] <- 3000;
+    tk_check("invalid_huge", cap_valid(rec[0:32]) == VMEM_ERR_CAPABILITY_INVALID);
+    cap_clear(rec[0:32]); rec[CAP_SOURCE] <- 2;
+    tk_check("invalid_source", cap_valid(rec[0:32]) == VMEM_ERR_CAPABILITY_INVALID && cap_valid(rec2[0:10]) == VMEM_ERR_CAPABILITY_INVALID);
+    cap_clear(rec[0:32]); rec[CAP_LIMIT_BYTES] <- 1000;
+    tk_check("clamp", cap_clamp(rec[0:32], 5000) == 1000 && cap_clamp(rec[0:32], 500) == 500);
+    cap_clear(rec[0:32]);
+    tk_check("clamp_none", cap_clamp(rec[0:32], 5000) == 5000);
+    # probe on this host: the numbers are whatever the host exposes; only consistency is required
+    hc_init(&h);
+    cap_probe(&h, rec[0:32]);
+    tk_check("probe_consistent", cap_valid(rec[0:32]) == 0 && rec[CAP_SOURCE] == 0 && rec[CAP_PAGE_SIZE] == 4096 && rec[CAP_NUMA_NODES] >= 1 && h.denied == 0);
+    tk_check("probe_mapping", rec[CAP_MMAP_OK] == 1 && (rec[CAP_MADVISE_MASK] & CAP_ADV_NORMAL) != 0 && rec[CAP_DENIED_MASK] == 0);
+    tk_check("probe_memfd", rec[CAP_MEMFD] == 1 || rec[CAP_MEMFD] == 0);
+    tk_check("probe_tiers", cap_tier_accelerated(rec[0:32], 0) == false && cap_tier_accelerated(rec[0:32], 4) == false && cap_tier_class(rec[0:32], 2) == 2);
+    # every call denied (ENOSYS), then (EPERM): the record is valid, nothing is available, the denied calls are noted
+    hc_init(&h); hc_set_deny(&h, HC_ALL, 38);
+    cap_probe(&h, rec[0:32]);
+    tk_check("probe_denied_enosys", cap_valid(rec[0:32]) == 0 && rec[CAP_MMAP_OK] == 0 && rec[CAP_MADVISE_MASK] == 0 && rec[CAP_MEMFD] == 0 && rec[CAP_NUMA_NODES] == 1 && rec[CAP_HUGE_SIZE] == 0 && rec[CAP_CXL] == 0 && rec[CAP_NVME] == 0 && (rec[CAP_DENIED_MASK] & HC_MMAP) != 0 && (rec[CAP_DENIED_MASK] & HC_MEMFD) != 0 && (rec[CAP_DENIED_MASK] & HC_READ) != 0);
+    hc_init(&h); hc_set_deny(&h, HC_ALL, 1);
+    cap_probe(&h, rec[0:32]);
+    tk_check("probe_denied_eperm", cap_valid(rec[0:32]) == 0 && rec[CAP_MMAP_OK] == 0 && (rec[CAP_DENIED_MASK] & HC_MMAP) != 0 && rec[CAP_LIMIT_BYTES] == 0);
+    hc_init(&h); hc_set_deny(&h, HC_MADVISE | HC_MLOCK, 38);
+    cap_probe(&h, rec[0:32]);
+    tk_check("probe_partial", rec[CAP_MMAP_OK] == 1 && rec[CAP_MADVISE_MASK] == 0 && rec[CAP_MEMFD] != 2 && (rec[CAP_DENIED_MASK] & HC_MMAP) == 0);
+    hc_init(&h);
+    cap_clear(rec[0:32]);
+    cap_probe_scratch(&h, rec[0:32], "/proc/self\0");
+    tk_check("scratch_unwritable", rec[CAP_FILE_OK] == 0);
+    hc_set_deny(&h, HC_OPEN, 38);
+    cap_probe_scratch(&h, rec[0:32], "/root/.tmp\0");
+    tk_check("scratch_denied", rec[CAP_FILE_OK] == 0);
+    # injected records
+    fk_caps_none(rec[0:32]);
+    tk_check("fake_none", cap_valid(rec[0:32]) == 0 && rec[CAP_SOURCE] == 1 && rec[CAP_TIER_MASK] == 0 && fk_numa_distance(rec[0:32], 0, 0) == 10 && fk_numa_distance(rec[0:32], 0, 1) == 0);
+    fk_caps_full(rec[0:32]);
+    tk_check("fake_full", cap_valid(rec[0:32]) == 0 && rec[CAP_NUMA_NODES] == 4 && rec[CAP_HUGE_SIZE] == 2097152 && rec[CAP_CXL] == 2 && rec[CAP_GPU] == 1 && cap_tier_accelerated(rec[0:32], 1) && cap_tier_accelerated(rec[0:32], 2) && cap_tier_accelerated(rec[0:32], 3) && cap_tier_accelerated(rec[0:32], 5) && cap_tier_class(rec[0:32], 1) == 1 && cap_tier_class(rec[0:32], 3) == 3);
+    tk_check("fake_numa_distance", fk_numa_distance(rec[0:32], 1, 1) == 10 && fk_numa_distance(rec[0:32], 0, 3) == 21 && fk_numa_distance(rec[0:32], 0, 4) == 0);
+    tk_check("fake_latency", fk_latency_ns(rec[0:32], 2, 0, 0) == vmt_lat_typ_ns(2) && fk_latency_ns(rec[0:32], 2, 0, 1) == vmt_lat_typ_ns(2) * 21 // 10 && fk_latency_ns(rec[0:32], 1, 0, 0) == vmt_lat_typ_ns(1) && fk_latency_ns(rec[0:32], 2, 0, 9) == 0);
+    fk_caps_none(rec[0:32]);
+    tk_check("fake_latency_standin", fk_latency_ns(rec[0:32], 1, 0, 0) == vmt_lat_typ_ns(2) && fk_latency_ns(rec[0:32], 3, 0, 0) == vmt_lat_typ_ns(2));
+    # all 256 combinations are valid and the derived mask follows the present features
+    combo <- 0;
+    $while (combo < 256) {
+        fk_caps_combo(rec[0:32], combo);
+        $if (cap_valid(rec[0:32]) != 0) { bad += 1; }
+        $if (cap_tier_accelerated(rec[0:32], 1) != ((combo & 8) != 0)) { bad += 1; }
+        $if (cap_tier_accelerated(rec[0:32], 3) != ((combo & 4) != 0)) { bad += 1; }
+        $if (cap_tier_accelerated(rec[0:32], 5) != ((combo & 32) != 0)) { bad += 1; }
+        $if (cap_tier_accelerated(rec[0:32], 2) != ((combo & 3) != 0)) { bad += 1; }
+        $if (cap_tier_accelerated(rec[0:32], 0) || cap_tier_accelerated(rec[0:32], 4)) { bad += 1; }
+        $if (rec[CAP_NUMA_NODES] != 1 + 3 * (combo & 1)) { bad += 1; }
+        t <- 0;
+        $while (t < 6) { $if (cap_tier_class(rec[0:32], t) > 5) { bad += 1; } acc += cap_tier_class(rec[0:32], t); t += 1; }
+        combo += 1;
+    }
+    tk_check("fake_matrix_all", bad == 0 && acc != 0);
+    $ret tk_finish();
+}

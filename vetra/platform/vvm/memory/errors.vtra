@@ -1,6 +1,6 @@
 $lang: 1;
 # errors.vtra : the VMEM error band E8300..E8399 of docs/engines/memory-safety.md section 18.4 as int64 status values (the number of the error is the status; 0 is success).
-#   legacy fault set E8301..E8317 (VMEM_FAULT_*), engine slot E8340..E8355 (VMEM_ERR_*, the ERR_VMEM_* names), VMEM_ERRC_FIRST..LAST is the std errors band E8320..E8339 (not defined here).
+#   legacy fault set E8301..E8317 (VMEM_FAULT_*), engine slot E8340..E8358 (VMEM_ERR_*, the ERR_VMEM_* names), VMEM_ERRC_FIRST..LAST is the std errors band E8320..E8339 (not defined here).
 #   vmem_error_band(code) -> 0 fault set, 1 std errors band, 2 engine slot, 3 reserved or free (E8318 E8319 E8356..E8399), 4 outside the band
 #   vmem_error_symbol(code) -> str   the documented symbol, "" when none;   vmem_error_is_engine(code) -> bool
 # Borrow checker diagnostics (E0382, E0401, E0502, E2104) are not members of the umbrella error: VMEM_E_INDEX_BOUNDS (401) is the runtime form of E0401.
@@ -39,13 +39,16 @@ $const: int64 VMEM_ERR_POISONED_POINTER <- 8352;
 $const: int64 VMEM_ERR_MAP_FAILED <- 8353;
 $const: int64 VMEM_ERR_CHECKPOINT_NOT_FOUND <- 8354;
 $const: int64 VMEM_ERR_QUARANTINED_BANK <- 8355;
+$const: int64 VMEM_ERR_CAPABILITY_INVALID <- 8356;
+$const: int64 VMEM_ERR_ASYNC_QUEUE_FULL <- 8357;
+$const: int64 VMEM_ERR_BACKEND_CALL_FAILED <- 8358;
 
 $fn:"vmem_error_band"(int64 code) -> uint64 {
     $if (code < 8301 || code > 8399) { $ret 4; }
     $if (code <= 8317) { $ret 0; }
     $if (code <= 8319) { $ret 3; }
     $if (code <= 8339) { $ret 1; }
-    $if (code <= 8355) { $ret 2; }
+    $if (code <= 8358) { $ret 2; }
     $ret 3;
 }
 $fn:"vmem_error_is_engine"(int64 code) -> bool { $ret vmem_error_band(code) == 2; }
@@ -85,6 +88,9 @@ $fn:"vmem_error_symbol"(int64 code) -> str {
         $case 8353: { $ret "ERR_VMEM_MAP_FAILED"; }
         $case 8354: { $ret "ERR_VMEM_CHECKPOINT_NOT_FOUND"; }
         $case 8355: { $ret "ERR_VMEM_QUARANTINED_BANK"; }
+        $case 8356: { $ret "ERR_VMEM_CAPABILITY_INVALID"; }
+        $case 8357: { $ret "ERR_VMEM_ASYNC_QUEUE_FULL"; }
+        $case 8358: { $ret "ERR_VMEM_BACKEND_CALL_FAILED"; }
         else: { $ret ""; }
     }
     $ret "";

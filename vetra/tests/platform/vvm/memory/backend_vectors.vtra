@@ -1,0 +1,135 @@
+$lang: 9;
+# backend_vectors : real regions of backend_portable: layout, guard arithmetic, read and write, protection, W^X, zeroize on free, quarantine and release, denied calls and the fallback chain, tier four packing, tier five files. No guard page is ever touched: access goes through bounds checks and the mapping probe only.
+$import: $tk::testkit;
+$import: $vvm::memory::errors;
+$import: $vvm::memory::host_calls;
+$import: $vvm::memory::capability;
+$import: $vvm::memory::backend_portable;
+$import: $vvm::memory::backend_fake;
+$buf[uint64:32] caps;
+$buf[uint64:560] rows;
+$buf[uint8:65536] scratch;
+$buf[uint8:8192] arena;
+$buf[uint8:64] pat;
+$buf[uint8:64] got;
+$buf[uint8:4096] big;
+$buf[uint8:4096] big2;
+$static: Backend b;
+$fn:"fresh"() {
+    fk_caps_none(caps[0:32]);
+    pb_init(&b, caps[0:32], rows[0:560], 40);
+    pb_attach_scratch(&b, scratch[0:65536]);
+    $ret;
+}
+$fn:"fill"(uint64 n, uint64 seed) {
+    $var: uint64 i <- 0;
+    $while (i < n) { pat[i] <- ((i * 7 + seed) & 255) as uint8; i += 1; }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 r <- 0; $var: uint64 r2 <- 0; $var: uint64 r3 <- 0; $var: uint64 i <- 0; $var: uint64 same <- 1; $var: int64 st <- 0; $var: uint64 a <- 0; $var: uint64 n <- 0;
+    $var: &uint8 p <- 0 as &uint8;
+    tk_init();
+    fresh();
+    tk_check("region_new", pb_region_new(&b, 1, 2, 10000, 16, 0, 0, &r) == 0 && pb_rget(&b, r, RB_LEN) == 10000 && pb_rget(&b, r, RB_TOTAL) == 5 * 4096 && pb_rget(&b, r, RB_ADDR) == pb_rget(&b, r, RB_BASE) + 4096 && pb_rget(&b, r, RB_KIND) == RBK_ANON && (pb_rget(&b, r, RB_FLAGS) & RBF_GUARDED) != 0 && pb_rget(&b, r, RB_ADDR) % 4096 == 0);
+    tk_check("layout_guards", pb_layout(&b, r, 0) == 0 && pb_layout(&b, r, 9999) == 0 && pb_layout(&b, r, 10000) == 1 && pb_layout(&b, r, 12287) == 1);
+    tk_check("layout_guard_page", pb_layout(&b, r, 12288) == 2 && pb_layout(&b, r, 12288 + 4095) == 2 && pb_layout(&b, r, 12288 + 4096) == 3 && pb_layout(&b, 99, 0) == 3);
+    tk_check("mapped_probe", pb_probe_mapped(pb_rget(&b, r, RB_ADDR)) == 0 && pb_probe_mapped(pb_rget(&b, r, RB_BASE)) == 0 && pb_probe_mapped(pb_rget(&b, r, RB_ADDR) + 12288) == 0);
+    tk_check("fresh_is_zero", pb_peek(&b, r, 0, got[0:64]) == 0 && got[0] == 0 && got[63] == 0 && pb_peek(&b, r, 9936, got[0:64]) == 0);
+    fill(64, 3);
+    tk_check("write_read", pb_poke(&b, r, 100, pat[0:64]) == 0 && pb_peek(&b, r, 100, got[0:64]) == 0 && got[0] == pat[0] && got[63] == pat[63] && pb_poke(&b, r, 9936, pat[0:64]) == 0);
+    tk_check("bounds", pb_peek(&b, r, 9937, got[0:64]) == VMEM_E_INDEX_BOUNDS && pb_poke(&b, r, 10000, pat[0:1]) == VMEM_E_INDEX_BOUNDS && pb_peek(&b, r, 0xFFFFFFFFFFFFFFFF, got[0:2]) == VMEM_E_INDEX_BOUNDS && pb_peek(&b, r, 10001, got[0:0]) == VMEM_E_INDEX_BOUNDS && pb_peek(&b, r, 10000, got[0:0]) == 0 && pb_peek(&b, 7, 0, got[0:1]) == VMEM_FAULT_ADDR_TRANS_MISS);
+    tk_check("find_live", pb_find(&b, 1) == r && pb_find(&b, 2) == PB_NONE);
+    tk_check("protect_read", pb_protect(&b, r, 1) == 0 && pb_poke(&b, r, 0, pat[0:1]) == VMEM_ERR_PROTECTION_CONFLICT && pb_peek(&b, r, 0, got[0:1]) == 0);
+    tk_check("protect_none", pb_protect(&b, r, 0) == 0 && pb_peek(&b, r, 0, got[0:1]) == VMEM_ERR_PROTECTION_CONFLICT && pb_poke(&b, r, 0, pat[0:1]) == VMEM_ERR_PROTECTION_CONFLICT);
+    tk_check("protect_wx", pb_protect(&b, r, 6) == VMEM_ERR_WX_VIOLATION && pb_protect(&b, r, 7) == VMEM_ERR_WX_VIOLATION && pb_protect(&b, r, 8) == VMEM_ERR_POLICY_INVALID && pb_protect(&b, r, 5) == 0 && pb_protect(&b, r, 3) == 0);
+    tk_check("data_kept_by_protect", pb_peek(&b, r, 100, got[0:64]) == 0 && got[10] == pat[10]);
+    tk_check("advise_lock", pb_advise(&b, r, 3) == 0 && pb_advise(&b, r, 40) == VMEM_ERR_POLICY_INVALID && pb_lock(&b, r) == 0 && (pb_rget(&b, r, RB_FLAGS) & (RBF_LOCKED | RBF_SOFT_LOCK)) != 0 && pb_unlock(&b, r) == 0 && (pb_rget(&b, r, RB_FLAGS) & (RBF_LOCKED | RBF_SOFT_LOCK)) == 0);
+    a <- pb_rget(&b, r, RB_BASE);
+    tk_check("free_quarantines", pb_free(&b, r) == 0 && pb_peek(&b, r, 0, got[0:1]) == VMEM_FAULT_STALE_ADDR_REF && pb_find(&b, 1) == PB_NONE && b.quarantined_bytes == 10000 && b.zeroized == 10000 && pb_probe_mapped(a) == 0);
+    tk_check("double_free", pb_free(&b, r) == VMEM_FAULT_STALE_ADDR_REF && pb_poke(&b, r, 0, pat[0:1]) == VMEM_FAULT_STALE_ADDR_REF && pb_free(&b, 77) == VMEM_FAULT_ADDR_TRANS_MISS);
+    tk_check("release_unmaps", pb_release(&b) == 10000 && pb_probe_mapped(a) != 0 && pb_probe_mapped(a + 4096) != 0 && b.quarantined_bytes == 0 && pb_release(&b) == 0);
+    tk_check("row_reused", pb_region_new(&b, 5, 2, 100, 16, 0, 0, &r2) == 0 && r2 == r && pb_find(&b, 5) == r2 && pb_find(&b, 1) == PB_NONE);
+    pb_free(&b, r2); pb_release(&b);
+    # hostile arguments
+    fresh();
+    tk_check("hostile_args", pb_region_new(&b, 1, 6, 10, 16, 0, 0, &r) == VMEM_ERR_POLICY_INVALID && pb_region_new(&b, 1, 2, 0, 16, 0, 0, &r) == VMEM_ERR_SIZE_OVERFLOW && pb_region_new(&b, 1, 2, 0xFFFFFFFFFFFFFFFF, 16, 0, 0, &r) == VMEM_ERR_SIZE_OVERFLOW && pb_region_new(&b, 1, 2, 10, 3, 0, 0, &r) == VMEM_ERR_INVALID_ALIGNMENT && pb_region_new(&b, 1, 2, 10, 0, 0, 0, &r) == VMEM_ERR_INVALID_ALIGNMENT && pb_region_new(&b, 1, 2, 10, 2147483648, 0, 0, &r) == VMEM_ERR_INVALID_ALIGNMENT);
+    tk_check("row_capacity", b.n == 0);
+    pb_init(&b, caps[0:32], rows[0:560], 3);
+    tk_check("rows_exhausted", pb_region_new(&b, 1, 2, 10, 16, 0, 0, &r) == 0 && pb_region_new(&b, 2, 2, 10, 16, 0, 0, &r) == 0 && pb_region_new(&b, 3, 2, 10, 16, 0, 0, &r) == 0 && pb_region_new(&b, 4, 2, 10, 16, 0, 0, &r) == VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED);
+    # large alignment keeps the address aligned
+    fresh();
+    tk_check("align_large", pb_region_new(&b, 1, 2, 5000, 65536, 0, 0, &r) == 0 && pb_rget(&b, r, RB_ADDR) % 65536 == 0 && pb_poke(&b, r, 4999, pat[0:1]) == 0 && pb_free(&b, r) == 0 && pb_release(&b) == 5000);
+    # copy and shrink
+    fresh();
+    pb_region_new(&b, 1, 2, 300, 16, 0, 0, &r); pb_region_new(&b, 2, 5, 300, 16, 0, 0, &r2);
+    fill(64, 9); pb_poke(&b, r, 0, pat[0:64]); pb_poke(&b, r, 236, pat[0:64]);
+    tk_check("copy", pb_copy(&b, r, r2, 300) == 0 && pb_peek(&b, r2, 236, got[0:64]) == 0 && got[5] == pat[5] && pb_copy(&b, r, r2, 301) == VMEM_E_INDEX_BOUNDS);
+    tk_check("shrink_zeroes_tail", pb_shrink(&b, r, 100) == 0 && pb_peek(&b, r, 0, got[0:64]) == 0 && got[3] == pat[3] && pb_peek(&b, r, 0, big[0:101]) == VMEM_E_INDEX_BOUNDS && pb_shrink(&b, r, 200) == VMEM_E_INDEX_BOUNDS);
+    # tier five: memfd or a file or anonymous memory, never an error
+    tk_check("tier_five_backend", pb_rget(&b, r2, RB_KIND) <= RBK_ANON && (pb_rget(&b, r2, RB_KIND) == RBK_MEMFD || (pb_rget(&b, r2, RB_FLAGS) & RBF_NOT_DURABLE) != 0 || pb_rget(&b, r2, RB_KIND) == RBK_FILE) && pb_peek(&b, r2, 236, got[0:64]) == 0 && got[5] == pat[5]);
+    # denied memfd and no scratch directory: anonymous memory, flagged not durable
+    fresh(); caps[CAP_MEMFD] <- 1;
+    hc_set_deny(&b.h, HC_MEMFD, 38);
+    tk_check("tier_five_no_memfd", pb_region_new(&b, 1, 5, 8192, 16, 0, 0, &r) == 0 && pb_rget(&b, r, RB_KIND) == RBK_ANON && (pb_rget(&b, r, RB_FLAGS) & RBF_NOT_DURABLE) != 0 && pb_poke(&b, r, 8191, pat[0:1]) == 0);
+    pb_set_scratch_dir(&b, "/root/.tmp\0");
+    tk_check("tier_five_file", pb_region_new(&b, 2, 5, 8192, 16, 0, 0, &r2) == 0 && (pb_rget(&b, r2, RB_KIND) == RBK_FILE || (pb_rget(&b, r2, RB_FLAGS) & RBF_NOT_DURABLE) != 0) && pb_poke(&b, r2, 8191, pat[0:1]) == 0 && pb_peek(&b, r2, 8191, got[0:1]) == 0 && got[0] == pat[0]);
+    hc_set_deny(&b.h, HC_MEMFD | HC_OPEN | HC_FTRUNCATE, 1);
+    tk_check("tier_five_all_denied", pb_region_new(&b, 3, 5, 4096, 16, 0, 0, &r3) == 0 && pb_rget(&b, r3, RB_KIND) == RBK_ANON);
+    fresh(); caps[CAP_MEMFD] <- 1;
+    tk_check("tier_five_memfd", pb_region_new(&b, 1, 5, 20000, 16, 0, 0, &r) == 0 && pb_rget(&b, r, RB_KIND) == RBK_MEMFD && (pb_rget(&b, r, RB_FLAGS) & RBF_NOT_DURABLE) == 0 && pb_rget(&b, r, RB_FD) < 1000 && pb_poke(&b, r, 19999, pat[0:1]) == 0 && pb_free(&b, r) == 0 && pb_release(&b) == 20000);
+    # denied protection: software permissions keep the guarantee
+    fresh(); hc_set_deny(&b.h, HC_MPROTECT, 1);
+    tk_check("mprotect_denied_alloc", pb_region_new(&b, 1, 2, 5000, 16, 0, 0, &r) == 0 && (pb_rget(&b, r, RB_FLAGS) & RBF_GUARDED) == 0 && b.fallbacks == 1 && pb_poke(&b, r, 4999, pat[0:1]) == 0);
+    tk_check("mprotect_denied_soft", pb_protect(&b, r, 1) == 0 && (pb_rget(&b, r, RB_FLAGS) & RBF_SOFT_PROT) != 0 && b.soft_prot == 1 && pb_poke(&b, r, 0, pat[0:1]) == VMEM_ERR_PROTECTION_CONFLICT && pb_peek(&b, r, 0, got[0:1]) == 0 && pb_protect(&b, r, 6) == VMEM_ERR_WX_VIOLATION && pb_free(&b, r) == 0 && pb_release(&b) == 5000);
+    # denied advice and lock: recorded, never an error
+    fresh(); caps[CAP_MLOCK_LIMIT] <- 4096; caps[CAP_HUGE_SIZE] <- 0;
+    hc_set_deny(&b.h, HC_MADVISE | HC_MLOCK, 38);
+    tk_check("lock_denied_soft", pb_region_new(&b, 1, 2, 8192, 16, RBF_SECRET, 0, &r) == 0 && (pb_rget(&b, r, RB_FLAGS) & RBF_SOFT_LOCK) != 0 && (pb_rget(&b, r, RB_FLAGS) & RBF_LOCKED) == 0 && b.soft_locks == 1 && pb_advise(&b, r, 3) == 0 && b.advice_skipped >= 1);
+    tk_check("lock_over_limit_soft", pb_region_new(&b, 2, 1, 8192, 16, 0, 0, &r2) == 0 && (pb_rget(&b, r2, RB_FLAGS) & RBF_SOFT_LOCK) != 0);
+    # errors other than ENOSYS and EPERM still fall through the chain
+    fresh(); hc_set_deny(&b.h, HC_MMAP, 12);
+    tk_check("mmap_denied_no_arena", pb_region_new(&b, 1, 2, 100, 16, 0, 0, &r) == VMEM_ERR_BACKEND_CALL_FAILED && b.live_bytes == 0);
+    pb_attach_arena(&b, arena[0:8192]);
+    tk_check("mmap_denied_arena", pb_region_new(&b, 1, 2, 100, 16, 0, 0, &r) == 0 && pb_rget(&b, r, RB_KIND) == RBK_ARENA && pb_rget(&b, r, RB_ADDR) % 16 == 0 && (pb_rget(&b, r, RB_FLAGS) & RBF_SOFT_PROT) != 0);
+    fill(64, 5);
+    tk_check("arena_rw", pb_poke(&b, r, 10, pat[0:64]) == 0 && pb_peek(&b, r, 10, got[0:64]) == 0 && got[7] == pat[7] && pb_peek(&b, r, 37, got[0:64]) == VMEM_E_INDEX_BOUNDS);
+    tk_check("arena_protect_soft", pb_protect(&b, r, 1) == 0 && pb_poke(&b, r, 0, pat[0:1]) == VMEM_ERR_PROTECTION_CONFLICT && pb_protect(&b, r, 3) == 0);
+    a <- pb_rget(&b, r, RB_ADDR);
+    p <- (a + 10) as &uint8;
+    tk_check("arena_content_before_free", *p == pat[0]);
+    pb_free(&b, r);
+    p <- (a + 10) as &uint8;
+    n <- 0; i <- 0;
+    $while (i < 100) { p <- (a + i) as &uint8; $if (*p != 0) { n += 1; } i += 1; }
+    tk_check("zeroize_on_free", n == 0 && b.zeroized == 100);
+    tk_check("arena_exhausted", pb_region_new(&b, 2, 2, 9000, 16, 0, 0, &r2) == VMEM_ERR_BACKEND_CALL_FAILED && pb_region_new(&b, 3, 2, 7000, 16, 0, 0, &r2) == 0 && pb_release(&b) == 100);
+    # tier four: packed in place by the compression engine, unpacked on touch, damage is E8312
+    fresh();
+    tk_check("pack_region", pb_region_new(&b, 1, 4, 4096, 16, 0, 0, &r) == 0);
+    i <- 0; $while (i < 4096) { big[i] <- 0; i += 1; }
+    big[0] <- 7; big[4000] <- 9; big[4095] <- 1;
+    pb_poke(&b, r, 0, big[0:4096]);
+    tk_check("pack_shrinks", pb_pack(&b, r) == 0 && pb_rget(&b, r, RB_PACKED) != 0 && pb_rget(&b, r, RB_PACKED) < 4096 && b.packed_saved > 0);
+    tk_check("pack_unpack_roundtrip", pb_peek(&b, r, 0, big2[0:4096]) == 0 && big2[0] == 7 && big2[4000] == 9 && big2[4095] == 1 && big2[1] == 0 && pb_rget(&b, r, RB_PACKED) == 0 && b.packed_saved == 0);
+    pb_pack(&b, r);
+    n <- pb_rget(&b, r, RB_PACKED);
+    p <- (pb_rget(&b, r, RB_ADDR) + 5) as &uint8; *p <- *p ^ 255;
+    st <- pb_peek(&b, r, 0, big2[0:16]);
+    tk_check("pack_damage_detected", n != 0 && st == VMEM_FAULT_ECC_UNCORRECTABLE);
+    fresh();
+    pb_region_new(&b, 1, 4, 4096, 16, 0, 0, &r);
+    i <- 0; $while (i < 4096) { big[i] <- (i * 131 + 17) as uint8; i += 1; }
+    pb_poke(&b, r, 0, big[0:4096]);
+    tk_check("pack_incompressible_stays_raw", pb_pack(&b, r) == 0 && pb_rget(&b, r, RB_PACKED) == 0 && pb_peek(&b, r, 100, got[0:8]) == 0 && got[0] == big[100]);
+    pb_attach_scratch(&b, scratch[0:100]);
+    pb_poke(&b, r, 0, big[0:4]);
+    tk_check("pack_without_scratch_is_noop", pb_pack(&b, r) == 0 && pb_rget(&b, r, RB_PACKED) == 0);
+    # fake capabilities: huge pages and accelerators change placement records, never the guarantees
+    fresh(); fk_caps_full(caps[0:32]);
+    tk_check("fake_placement_record", pb_region_new(&b, 1, 1, 8192, 16, 0, 5, &r) == 0 && pb_rget(&b, r, RB_BACKEND) == 1 && pb_rget(&b, r, RB_NODE) == 1 && pb_region_new(&b, 2, 0, 8192, 16, 0, 0, &r2) == 0 && pb_rget(&b, r2, RB_BACKEND) == 0);
+    tk_check("fake_huge_region", pb_region_new(&b, 3, 2, 2097152, 16, 0, 0, &r3) == 0 && pb_poke(&b, r3, 2097151, pat[0:1]) == 0 && pb_peek(&b, r3, 2097151, got[0:1]) == 0 && got[0] == pat[0] && pb_free(&b, r3) == 0);
+    pb_release(&b);
+    tk_check("counters", b.live_bytes == 16384 && b.released == 2097152);
+    $ret tk_finish();
+}
