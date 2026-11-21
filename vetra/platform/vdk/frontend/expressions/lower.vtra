@@ -62,13 +62,14 @@ $fn:"cv_binprec"() -> uint64 {
     $if (cv_is("<&s") || cv_is(">&s")) { $ret 7; }
     $if (cv_is("+") || cv_is("-")) { $ret 8; }
     $if (cv_is("*") || cv_is("//") || cv_is("%") || cv_is("/")) { $ret 9; }
+    $if (cv_is("**")) { $ret 10; }
     $ret 0;
 }
 $fn:"cv_binop_id"() -> uint64 {
     $if (cv_is("==")) { $ret 12; } $if (cv_is("!=")) { $ret 13; } $if (cv_is("<")) { $ret 14; } $if (cv_is("<=")) { $ret 15; } $if (cv_is(">")) { $ret 16; } $if (cv_is(">=")) { $ret 17; }
     $if (cv_is("&&")) { $ret 18; } $if (cv_is("||")) { $ret 19; }
     $if (cv_is("+")) { $ret 1; } $if (cv_is("-")) { $ret 2; } $if (cv_is("*")) { $ret 3; } $if (cv_is("&")) { $ret 4; } $if (cv_is("|")) { $ret 5; }
-    $if (cv_is("^")) { $ret 6; } $if (cv_is("<&s")) { $ret 7; } $if (cv_is(">&s")) { $ret 8; } $if (cv_is("//")) { $ret 9; } $if (cv_is("/")) { $ret 11; } $ret 10;
+    $if (cv_is("^")) { $ret 6; } $if (cv_is("<&s")) { $ret 7; } $if (cv_is(">&s")) { $ret 8; } $if (cv_is("//")) { $ret 9; } $if (cv_is("/")) { $ret 11; } $if (cv_is("**")) { $ret 20; } $ret 10;
 }
 
 # the tokens from the cursor to the end of the right operand of && or || have no effect and cannot trap (no call, index, division or memory access), so evaluating them eagerly equals short circuit
@@ -96,6 +97,7 @@ $fn:"cv_apply_cmp"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0; $var: uint64 id <- 0; $var: uint64 sg <- 0;
     $var: uint64 bt <- cv_ty_int(8, 0); $var: uint64 code <- op - 12; $var: str pn <- "eq"; $var: uint64 val <- 0; $var: uint64 imm <- 0;
     $if (lk == 2 || rk == 2) { cv_fail("a void value is used"); $ret; }
+    $if ((lk == 0 && cv_lk[cv_ty_lt(lt)] == 16) || (rk == 0 && cv_lk[cv_ty_lt(rt)] == 16)) { cv_fail("comparison of callables is not defined"); $ret; }
     $if (lk >= 3 || rk >= 3) { cv_fail("comparison of slice or str values not in the converted subset"); $ret; }
     $if (op >= 18) {
         $if (cv_ty_bits(lt) != 8 || cv_ty_bits(rt) != 8 || (lk == 0 && cv_lk[cv_ty_lt(lt)] != 0) || (rk == 0 && cv_lk[cv_ty_lt(rt)] != 0)) { cv_fail("operand of a logical operator is not a bool"); $ret; }
@@ -223,7 +225,11 @@ $fn:"cv_expr"(uint64 minp, uint64 want, uint64 parent) {
         op <- cv_binop_id();
         lk <- cv_c[8]; lv <- cv_c[9]; lt <- cv_c[10];
         cv_adv();
-        $if (op >= 18 && !cv_sc_safe()) { cv_sc_value(op, p, parent); $continue; }
+        $if ((op == 18 || op == 19) && !cv_sc_safe()) { cv_sc_value(op, p, parent); $continue; }
+        $if (op == 20) {
+            $if (lk == 0 && cv_is_float(lt)) { cv_expr(p, lt, parent); } $else { cv_expr(p, 0, parent); }
+            cv_pow_apply(lk, lv, lt, parent); $continue;
+        }
         $if (lk == 0) { cv_expr(p + 1, lt, parent); } $else { cv_expr(p + 1, want, parent); }
         cv_apply(op, lk, lv, lt, parent);
     }
@@ -282,7 +288,8 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
         $if (cv_tkn(1) == FL_T_PUNCT && cv_isn(1, "(")) {
             f <- cv_find_fn(cv_c[0]);
             $if (f < 0) {
-                $if (cv_intr_mem(parent) || cv_intr_float(parent) || cv_intr_fmath(parent) || cv_intr_simd(parent)) { $ret; }
+                $if (cv_call_callable(parent)) { $ret; }
+                $if (cv_intr_mem(parent) || cv_intr_float(parent) || cv_intr_fmath(parent) || cv_intr_named(parent) || cv_intr_simd(parent)) { $ret; }
                 f <- cv_ext_find(cv_c[0]);
                 $if (f < 0 && cv_intr_find(cv_c[0]) >= 0) { cv_fail("intrinsic not in the converted subset"); $ret; }
                 $if (f < 0) { cv_fail("call of an unknown function"); $ret; }
@@ -296,6 +303,7 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
                 $if (k >= np) { cv_fail("too many arguments"); $ret; }
                 cv_expr(1, cv_fpt[(f as uint64) * 16 + k], parent);
                 cv_coerce(cv_fpt[(f as uint64) * 16 + k]);
+                cv_callable_arg(cv_fpt[(f as uint64) * 16 + k]);
                 k <- cv_arg_push(base, k);
                 $if (cv_is(",")) { cv_adv(); }
             }
@@ -324,11 +332,14 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
             $if (f >= 0) { $if (ty == 0) { ty <- cv_type_word(cv_kty[f as uint64]) as uint64; } cv_set(1, cv_kv[f as uint64], ty); cv_adv(); $ret; }
             f <- cv_xconst_find(cv_c[0]);
             $if (f >= 0) { $if (ty == 0) { ty <- cv_unpack_ty(cv_xct[f as uint64]); } cv_set(1, cv_xcv[f as uint64], ty); cv_adv(); $ret; }
+            $if (cv_fn_value(parent) || cv_math_const(ty, parent)) { $ret; }
             cv_fail("name not in the converted subset"); $ret;
         }
         cv_nd(57, parent);
         cv_var_ref(f as uint64); cv_adv(); $ret;
     }
+    $if (cv_tk() == FL_T_DOLLAR && (cv_is("$obj") || cv_is("$ins"))) { cv_objins(parent); $ret; }
+    $if (cv_tk() == FL_T_DOLLAR && cv_is("$lambda")) { cv_fail("lambda bound to a callable not in the converted subset"); $ret; }
     cv_fail("expression form not in the converted subset");
     $ret;
 }

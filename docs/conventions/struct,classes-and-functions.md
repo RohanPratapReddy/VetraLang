@@ -2391,6 +2391,72 @@ $fn: "lambda_showcase"() -> int32 {
 
 ---
 
+## 30.3 `$callable`: First-Class Value-Producing Call Targets (add-only, 2026-11-20)
+
+A `$callable` is a value that, when called, ALWAYS returns a value. It can be a function, a class method, a lambda, the output of an FSM, the output of a pipeline, the output of a process, a routine, or a similar value-producing call target. It can NOT be an object, an FSM itself, a struct or a plain variable (those are `$obj` references, Section 30.4, or ordinary values). `$callable` is distinct from the trait family of 30.1: `Fn`/`FnMut`/`FnOnce` classify closures by what they capture; `$callable` is the one type that ranges over every kind of call target below.
+
+- **Syntax.** In parameters, locals and struct fields: `$callable f` (signature inferred), `$callable[(float64, float64) -> float64] f` (declared signature), and in generic spelling `Container[$callable]` (30.5). Untyped value parameters are written `$var x` (float64 unless a call context or a `$var: T x` declaration says otherwise). Example: `$fn:"const_rule"($var c, $callable f, $var x) { $ret c * f(x); }`. The older spelling `fn(float64) -> float64 f`, used by generated rule rows, means the same as `$callable[(float64) -> float64] f` and is accepted as an alias.
+- **Signature (decision).** A declared signature wins. Without one, a parameter takes the signature from its call sites in the body: every call `f(a, b)` fixes the argument count (all arguments `float64`, result `float64` for the derivative rule rows; calls with different argument counts are an error); a callable that is only passed on takes the signature of the receiving parameter of the callee; otherwise the default is `(float64) -> float64`. A local `$callable` without a signature has the default signature. Typing is structural: two callables are interchangeable when their signatures are equal.
+- **Call.** `f(x)`, `f(x, y)`, `tbl[i](x)`, `f(g(x))`: the call syntax is the ordinary call syntax; the value of the call is the produced value. A `$callable` is never `void`-returning in this section; a void call target is not a callable.
+- **What may be bound, and the conversion rule for each kind.**
+
+| Bound kind | Conversion | Status in the bootstrap front end |
+| :--- | :--- | :--- |
+| named `$fn` | the function address (`faddr`); call through it is `call.ind` | built |
+| non-capturing `$lambda` | the address of the function the lambda body is lifted to | refused: `lambda bound to a callable not in the converted subset` |
+| capturing lambda or closure, bound method | a pair `(function address, environment pointer)`; the environment is a struct of the captures (30.1 capture modes); a bound method captures the receiver as its environment | specified, refused |
+| FSM output, pipeline output, process output, routine | a thunk adapter: a generated non-capturing function over the state or handle that yields the produced value (one produced value per call; a producer that has none yet blocks or returns `Err` per its own contract) | specified, refused |
+
+- **Not bindable.** An object, an FSM itself, a struct, a plain variable, a container, a class reference: `E2107` `E_CALLABLE_BIND_NOT_CALLABLE`. The front end message is `value bound to a callable is not a function or a callable of the same signature`.
+- **Identity.** `$callable` has no equality, no ordering and no hash (`E2108` `E_CALLABLE_NOT_COMPARABLE`; front end: `comparison of callables is not defined`). Pointer identity of function addresses is unspecified (inlining and merging, 30.1).
+- **Ownership.** A function address is a plain copyable value. A callable with an environment owns its environment: copying it is `$move` unless the environment is `Copy`; a callable never outlives the objects its environment references (`E2105` rules of 30.1 apply).
+- **Storage.** `$callable` values are in the address domain of the process: they are not serializable by name from untrusted data (30.5 rule d).
+
+## 30.4 `$obj` and `$ins`: First-Class References to Objects and Classes (add-only, 2026-11-20)
+
+Interpretation (confirmed by the owner 2026-11-20): `$obj::"object-name"` and the short form `$obj object_name` are a first-class reference to the EXISTING object named `object-name`: a handle usable as an argument, a return value, a field of a class or struct, an element of a container, a stage input of a pipeline, a state variable or an event payload of an `$stmac`. `$ins::"class-name"` and the short form `$ins class_name` are a first-class reference to the CLASS named `class-name`, as a value: the class itself passed around, used to instantiate, to read static members, to check `is`/subclass relations and to select a trait implementation. A callable (30.3) returns a value; an object or class reference is not a callable.
+
+- **Two spellings, one construct.** The quoted form `$obj::"name"` may carry names that are not plain identifiers; the bare form `$obj name` takes a snake_case identifier. Resolution rules are identical. Both resolve at compile time: `$obj` against the bindings in scope, `$ins` against the closed table of classes of the build. Neither is ever resolved from a runtime string.
+- **Types in parameter lists, fields, results, containers.** `$obj Account acct` (a reference to an `Account` object), `$ins Account kind` or `$ins kind` (a class reference), the quoted forms `$obj::"Account"`/`$ins::"Account"` as type words, and `Container[$obj Account]`, `Container[$ins]`.
+- **Representation.** An object reference is the address of the object's slot (a pointer to the struct layout). A class reference is a constant: the address of the immutable class descriptor in constant data; one descriptor per class, so equal classes give equal addresses.
+- **Ownership and borrowing** (docs/engines/memory-safety.md section 3). The default passing mode of an object reference is a shared borrow (`$ref`); `$mut_ref` is an exclusive borrow; `$move` transfers the object into the callee; `$own` makes the callee the owner. A reference may not outlive the object (`E2109` `E_OBJ_REF_OUTLIVES_OBJECT`). The borrow checker is not implemented in the bootstrap profile: these checks are language rules and are UNENFORCED there.
+- **Mutability.** Through a shared reference the object is read-only; through `$mut_ref` it is writable. A class reference is immutable.
+- **Null.** A reference is never null; absence is `Option[$obj T]`. A class reference is never null.
+- **Identity.** `==` on two object references compares identity (the same object); value equality is the object's own `==` on the dereferenced values. Class references compare by identity of the descriptor (`==` is exact class equality; subclass tests are `$is`/`$sub_of` operations on the descriptor).
+- **Boundaries.** `$stmac` state variables and event payloads hold object references by reference, and a reference may not escape the machine that owns the object (`E2110` `E_OBJ_REF_ESCAPES_BOUNDARY`); handing an object across a machine boundary is `$move` or a copy of its value. `$pl`/`$ppl` stage inputs take a reference only inside one pipeline instance; across a stage that runs on another core the object is moved or copied, never aliased.
+- **Exploit classes** (docs/engines/memory-safety.md section 18.11): no instantiation by a wire-supplied name; `$ins` names are resolved at build time against the closed table and a name that is not in the table is a build error (`E2111` `E_INS_NAME_NOT_IN_CLOSED_TABLE`; front end: `class name is not in the closed table`); an object or class reference decoded from untrusted data does not exist.
+- **Cross-language reading.** C++ reference or `T*` to a live object and `typeid`/class descriptor; Java object reference and `Class<T>`; Python object and class objects (`type`); Rust `&T`/`&mut T` and `TypeId` plus a registry of constructors; Vetra: `$obj` and `$ins`, reference semantics with compile-time resolution.
+- **Diagnostics.** `object name is not defined`, `object reference to a variable that is not an object`, `object parameter needs a struct type`, `class name is not in the closed table`, `class reference not in the converted subset` (bootstrap front end) and `E2109` to `E2111` above.
+
+## 30.5 Containers of `$obj`, `$ins` and `$callable` (add-only, 2026-11-20)
+
+Rules for every container type. (a) Holding: a container may hold `$obj` references, `$ins` class references and `$callable` values as elements or values; as KEYS (dictionary, set, hash table, ordered tree, priority order) an `$obj` uses identity hash and identity equality, an `$ins` uses descriptor identity, a `$callable` is not hashable and not comparable and is refused as a key (`E2108`); an ordered container of references needs an explicit comparator (no default order). (b) Ownership: a container of references BORROWS the objects (it never frees them; every element reference must not outlive its object); `$move` of an object into a container makes the container the owner (the element type is then `$own` of the class, not `$obj`); a callable with an environment is owned by the container; growth that moves the backing store invalidates element references taken with `&`, not the stored `$obj`/`$ins`/`$callable` values. (c) The container itself is an ordinary value: passed, returned and stored in structs, classes, pipeline stages and `$stmac` state or events like any variable (copy for small fixed arrays of copyable elements, `$move` for owning containers, `$ref`/`$mut_ref` borrow otherwise). (d) Serialization: object, class and callable references are NOT serializable by name from untrusted data (docs/engines/memory-safety.md 18.11); in the unified value container they map to the address domain only through closed compile-time tables (class descriptor index, function table index); a stored form without such a table is refused. (e) Generic spelling: `Container[$obj T]`, `Container[$ins T]`, `Container[$callable]`, `Container[$callable[(float64) -> float64]]`.
+
+| Container | holds `$obj` | holds `$ins` | holds `$callable` | passed as value | notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| fixed array `[T:N]`, `Arr[T:N]` | yes | yes | yes | copy (elements are copyable references) | bootstrap front end: built (`tbl[i](x)`, `$for`, parameters) |
+| slice `&[T]` | yes | yes | yes | reference (pointer and length) | specified; bootstrap front end refuses slices of references |
+| `$buf` | yes | yes | yes | reference | local `$buf[T:N]` of references built |
+| list `$list[T]`, `DynamicArray[T]` | yes | yes | yes | `$move` or borrow | growth invalidates `&` of elements |
+| tuple | yes | yes | yes | copy or move per fields | specified |
+| dict / map (ordered, unordered) | value: yes; key: `$obj`, `$ins` by identity; callable key refused | yes | value only | `$move` or borrow | ordered variants need a comparator for keys |
+| set (ordered, unordered) | yes (identity) | yes (identity) | no (not hashable) | `$move` or borrow | |
+| stack, queue, deque | yes | yes | yes | `$move` or borrow | |
+| heap / priority queue | yes with a comparator | yes with a comparator | yes (payload, never the priority) | `$move` or borrow | |
+| ring buffer | yes | yes | yes | `$move` or borrow | single-producer rules unchanged |
+| linked list, tree, graph nodes | yes (node payload) | yes | yes | `$move` or borrow | payload only; node links stay owned by the structure |
+| hash table `$ht` | value yes; key by identity | yes | value only | `$move` or borrow | |
+| matrix / tensor / polynomial | no (numeric element types only) | no | no | per element dtype | refused |
+| string, bytes buffers | no | no | no | per dtype | refused |
+| `$stmac` state, event payload | yes (by reference, no escape) | yes | yes (thunk adapters) | per 30.4 boundaries | |
+| `$pl` / `$ppl` stage inputs and outputs | yes (no aliasing across cores) | yes | yes | move or copy across stages | |
+| parametric family `$param` .. `$ppl` | no (numeric element types only) | no | no | per element dtype | refused |
+| user `$struct` / `$cls` containers | yes as fields | yes as fields | yes as fields | per field rules | `$struct` fields of reference type built for `$obj` |
+
+## 30.6 Diagnostics added by 30.3 to 30.5 (add-only)
+
+`E2107` `E_CALLABLE_BIND_NOT_CALLABLE`, `E2108` `E_CALLABLE_NOT_COMPARABLE` (also callable as a key or in an ordered container), `E2109` `E_OBJ_REF_OUTLIVES_OBJECT`, `E2110` `E_OBJ_REF_ESCAPES_BOUNDARY`, `E2111` `E_INS_NAME_NOT_IN_CLOSED_TABLE`, `E2112` `E_CALLABLE_SIGNATURE_CONFLICT` (calls of one callable with different argument counts or a bound value of another signature).
+
 # 31. CROSS-LANGUAGE COMPARISON, MIGRATION, EDGE CASES & TESTING
 
 ## 31.1 Cross-Language Struct, Class & Function Comparison

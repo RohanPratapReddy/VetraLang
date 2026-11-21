@@ -20,6 +20,7 @@ function body(rest, params,    k, st, parts, np, i, s, out, name, expr, ids, nid
     # names assigned before use are locals
     for (i = 1; i <= k; i++) {
         s = ST[i]
+        if (i == k && s ~ /^d?y <- /) continue   # the result name is a local only when an earlier statement assigns it
         if (s ~ /^(float64|int64) [A-Za-z_][A-Za-z0-9_]* <- /) { nm = s; sub(/^(float64|int64) /, "", nm); sub(/ <-.*$/, "", nm); LOC[nm] = 1 }
         else if (s ~ /^[A-Za-z_][A-Za-z0-9_]* <- /) { nm = s; sub(/ <-.*$/, "", nm); LOC[nm] = 1 }
     }

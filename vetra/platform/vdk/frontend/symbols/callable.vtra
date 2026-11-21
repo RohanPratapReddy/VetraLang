@@ -1,0 +1,80 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# callable.vtra : signature of a `$callable` parameter written without one: the number of arguments of its calls in the body (all float64, result float64); when the body only passes it on, the
+# type of the matching callable parameter of the (already declared) callee; else one argument. Calls with different argument counts are refused.
+
+# argument count of the calls `name(...)` in tokens [j0, end): 0 - 1 none, 0 - 2 conflicting counts
+$fn:"cv_cb_arity"(uint64 j0, uint64 end, uint64 nm) -> int64 {
+    $var: uint64 j <- j0; $var: int64 found <- 0 - 1; $var: uint64 d <- 0; $var: uint64 q <- 0; $var: uint64 a <- 0; $var: bool any <- false; $var: int64 ar <- 0;
+    $while (j + 1 < end) {
+        $if (fl_tk_kind[j] == FL_T_IDENT && cv_same(j, nm) && j != nm && fl_tk_kind[j + 1] == FL_T_PUNCT && cv_teq_at(j + 1, "(")) {
+            q <- j + 2; d <- 0; a <- 0; any <- false;
+            $while (q < end) {
+                $if (fl_tk_kind[q] == FL_T_PUNCT && (cv_teq_at(q, "(") || cv_teq_at(q, "[") || cv_teq_at(q, "{"))) { d += 1; any <- true; }
+                $else $if (fl_tk_kind[q] == FL_T_PUNCT && (cv_teq_at(q, ")") || cv_teq_at(q, "]") || cv_teq_at(q, "}"))) { $if (d == 0) { $break; } d -= 1; }
+                $else $if (d == 0 && fl_tk_kind[q] == FL_T_PUNCT && cv_teq_at(q, ",")) { a += 1; }
+                $else { any <- true; }
+                q += 1;
+            }
+            $if (any) { ar <- a as int64 + 1; } $else { ar <- 0; }
+            $if (found >= 0 && found != ar) { $ret 0 - 2; }
+            found <- ar;
+        }
+        j += 1;
+    }
+    $ret found;
+}
+
+# the callable type of the callee parameter that receives the name nm as a plain argument; 0 - 1 none
+$fn:"cv_cb_pass"(uint64 j0, uint64 end, uint64 nm) -> int64 {
+    $var: uint64 j <- j0; $var: uint64 i <- 0; $var: uint64 pos <- 0; $var: uint64 d <- 0; $var: bool stop <- false; $var: int64 fc <- 0;
+    $while (j + 1 < end) {
+        $if (j > 0 && j != nm && fl_tk_kind[j] == FL_T_IDENT && cv_same(j, nm) && fl_tk_kind[j - 1] == FL_T_PUNCT && (cv_teq_at(j - 1, "(") || cv_teq_at(j - 1, ","))
+            && fl_tk_kind[j + 1] == FL_T_PUNCT && (cv_teq_at(j + 1, ",") || cv_teq_at(j + 1, ")"))) {
+            i <- j; pos <- 0; d <- 0; stop <- false;
+            $while (i > 0 && !stop) {
+                i -= 1;
+                $if (fl_tk_kind[i] == FL_T_PUNCT) {
+                    $if (cv_teq_at(i, ")")) { d += 1; }
+                    $else $if (cv_teq_at(i, "(")) { $if (d == 0) { stop <- true; } $else { d -= 1; } }
+                    $else $if (cv_teq_at(i, ",") && d == 0) { pos += 1; }
+                }
+            }
+            $if (stop && i > 0 && fl_tk_kind[i - 1] == FL_T_IDENT) {
+                fc <- cv_find_fn(i - 1);
+                $if (fc >= 0 && pos < cv_fnp[fc as uint64] && cv_lk[cv_fpt[(fc as uint64) * 16 + pos] & 0xFFFFFFFF] == 16 && cv_fpt[(fc as uint64) * 16 + pos] != 0x1FFFFFFFFFFFFFFF) { $ret cv_fpt[(fc as uint64) * 16 + pos] as int64; }
+            }
+        }
+        j += 1;
+    }
+    $ret 0 - 1;
+}
+
+# fix the signatures of the bare callable parameters of function fi; the cursor is at the body
+$fn:"cv_callable_resolve"(uint64 fi, uint64 np) {
+    $var: uint64 k <- 0; $var: uint64 start <- cv_c[0]; $var: uint64 end <- 0; $var: int64 a <- 0; $var: int64 t <- 0;
+    $if (!cv_is("{")) { $ret; }
+    end <- cv_skip_braces(start);
+    $while (k < np) {
+        $if (cv_fpt[fi * 16 + k] == 0x1FFFFFFFFFFFFFFF) {
+            a <- cv_cb_arity(start, end, cv_fpa[fi * 16 + k]);
+            $if (a == 0 - 2) { cv_fail("callable called with different argument counts"); $ret; }
+            $if (a >= 0) { cv_fpt[fi * 16 + k] <- cv_fr_fptr(cv_cb_float_fn(a as uint64)); }
+            $else {
+                t <- cv_cb_pass(start, end, cv_fpa[fi * 16 + k]);
+                $if (t >= 0) { cv_fpt[fi * 16 + k] <- t as uint64; } $else { cv_fpt[fi * 16 + k] <- cv_fr_fptr(cv_cb_float_fn(1)); }
+            }
+        }
+        k += 1;
+    }
+    $ret;
+}

@@ -1,0 +1,86 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# objins.vtra : `$obj name` / `$obj::"name"` (a reference to the existing object `name`: the address of its struct slot, or the pointer parameter that already is one) and `$ins Name` /
+# `$ins::"Name"` (a reference to the class `Name` as a constant: the address of the constant data blob that holds the class name, one blob per name, so equal names give equal addresses and the
+# references compare with ==). Spec: docs/conventions/struct,classes-and-functions.md sections 30.4 and 30.5. Names resolve at compile time against the variables in scope and the struct table
+# (the closed table); nothing is looked up from a runtime string. Refused: objects that are not struct values, classes that are not structs of the unit, `$ins` in level zero units.
+
+# the struct table index of the name given by the token at nt (an identifier or a string); minus one when absent
+$fn:"cv_ins_find"(uint64 nt, bool quoted) -> int64 {
+    $var: uint64 i <- cv_stz[0];
+    $while (i > 0) {
+        i -= 1;
+        $if (quoted) { $if (cv_name_is(nt, cv_stn[i])) { $ret i as int64; } }
+        $else { $if (cv_same(nt, cv_stn[i])) { $ret i as int64; } }
+    }
+    $ret 0 - 1;
+}
+
+# intern the bytes of the identifier token tok as a data blob; the string number or 99999
+$fn:"cv_ins_blob"(uint64 tok) -> uint64 {
+    $var: uint64 off <- cv_sn[1]; $var: uint64 a <- fl_tk_a[tok] as uint64; $var: uint64 n <- (fl_tk_b[tok] as uint64) - a; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: bool same <- true;
+    $if (off + n >= 262144) { $ret 99999; }
+    k <- 0; $while (k < n) { cv_sd[off + k] <- cv_src[a + k]; k += 1; }
+    $while (i < cv_sn[0]) {
+        $if (cv_sl[i] == n) {
+            same <- true; k <- 0;
+            $while (k < n) { $if (cv_sd[cv_so[i] + k] != cv_sd[off + k]) { same <- false; } k += 1; }
+            $if (same) { $ret i; }
+        }
+        i += 1;
+    }
+    $if (cv_sn[0] >= 2000) { $ret 99999; }
+    cv_so[i] <- off; cv_sl[i] <- n; cv_sn[0] <- i + 1; cv_sn[1] <- off + n;
+    $ret i;
+}
+
+# the construct at the cursor (`$obj` or `$ins`, either spelling)
+$fn:"cv_objins"(uint64 parent) {
+    $var: bool isobj <- cv_is("$obj"); $var: bool quoted <- false; $var: uint64 nt <- 0; $var: int64 f <- 0; $var: uint64 v <- 0; $var: uint64 lt <- 0; $var: uint64 s <- 0;
+    $var: uint64 u8 <- cv_ty_int(8, 0); $var: uint64 pt <- cv_fr_ptrto(u8); $var: uint64 r <- 0; $var: uint64 p <- 0; $var: uint64 elem <- 0;
+    cv_adv();
+    $if (cv_tk() == FL_T_PUNCT && cv_is("::")) {
+        cv_adv(); quoted <- true;
+        $if (cv_tk() != FL_T_STRING) { cv_fail("expected the quoted name"); $ret; }
+    } $else $if (cv_tk() != FL_T_IDENT) { cv_fail("expected the object or class name"); $ret; }
+    nt <- cv_c[0];
+    cv_nd(54, parent);
+    $if (isobj) {
+        v <- cv_c[4]; f <- 0 - 1;
+        $while (v > 0 && f < 0) {
+            v -= 1;
+            $if (quoted) { $if (cv_name_is(nt, cv_va[v])) { f <- v as int64; } } $else { $if (cv_same(nt, cv_va[v])) { f <- v as int64; } }
+        }
+        $if (f < 0) { cv_fail("object name is not defined"); $ret; }
+        v <- f as uint64; lt <- cv_ty_lt(cv_vt[v]);
+        $if (cv_vm[v] == 1 && cv_lk[lt] == 5) { cv_adv(); cv_set(0, cv_vcur[v], cv_fr_ptrto(cv_vt[v])); $ret; }
+        $if (cv_vm[v] == 0 && cv_lk[lt] == 3 && !cv_fr_slice(cv_vt[v])) {
+            elem <- cv_fr_elem(cv_vt[v]);
+            $if (cv_lk[cv_ty_lt(elem)] == 5) { cv_adv(); cv_set(0, cv_vcur[v], cv_vt[v]); $ret; }
+        }
+        cv_fail("object reference to a variable that is not an object"); $ret;
+    }
+    $if (cv_stat[12] == 1) { cv_fail("class reference not in the converted subset"); $ret; }
+    f <- cv_ins_find(nt, quoted);
+    $if (f < 0) { cv_fail("class name is not in the closed table"); $ret; }
+    s <- cv_ins_blob(cv_stn[f as uint64]);
+    $if (s == 99999) { cv_fail("class reference blob not in the converted subset"); $ret; }
+    r <- cv_newv(pt);
+    cv_put("  (%c"); cv_putn(s); cv_put(") -> "); cv_putv(r); cv_put(" : cref\n");
+    p <- cv_op1(r, cv_ty_int(64, 0), "ptrtoint");
+    p <- cv_opt(pt, p, pt, "inttoptr");
+    cv_adv(); cv_set(0, p, pt);
+    $ret;
+}

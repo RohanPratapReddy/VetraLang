@@ -1,0 +1,82 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# power.vtra : the power operator `**` (docs/conventions/constants,notations-and-operators.md section 14: right associative, one level above `*`, unary operators bind tighter, so `-a ** b` is `(-a) ** b`).
+# Float base: one `fpow` operation (docs/platform/vbf/29: fpow(x, 2) equals x * x exactly and the canonical pass unifies the two, so no multiply is written here); the exponent is a float value or an
+# integer (a constant becomes an exact float constant, an integer value is converted with sitofp or uitofp). Integer base: a constant exponent from 0 to 64 by square and multiply with wrapping
+# products (both operands constant: folded). A negative or variable integer exponent is refused (the document makes it a float result).
+
+# a float constant of float type ty with the bit pattern v (a fconst value)
+$fn:"cv_fconst_emit"(uint64 ty, uint64 v) -> uint64 {
+    $var: uint64 id <- cv_newv(ty); $var: str hx <- "0123456789abcdef"; $var: uint64 n <- cv_ty_bits(ty) // 4;
+    cv_put("  ("); cv_putt(cv_ty_lt(ty)); cv_put(", 0x");
+    $while (n > 0) { n -= 1; cv_putc(hx[(v >&s (n * 4)) & 15] as uint64); }
+    cv_put(") -> "); cv_putv(id); cv_put(" : fconst\n");
+    $ret id;
+}
+
+# bit pattern of the integer of magnitude n (sign neg) as a float of bits width (32 or 64); exact only: a latched failure when n needs more bits than the significand
+$fn:"cv_fbits_int"(uint64 n, bool neg, uint64 bits) -> uint64 {
+    $var: uint64 lead <- 0; $var: uint64 t <- n; $var: uint64 mb <- 52; $var: uint64 bias <- 1023; $var: uint64 sgn <- 0; $var: uint64 m <- 0;
+    $if (n == 0) { $ret 0; }
+    $if (bits == 32) { mb <- 23; bias <- 127; }
+    $while (t > 1) { t <- t >&s 1; lead += 1; }
+    $if (lead > mb) { cv_fail("integer constant too large for an exact float constant"); $ret 0; }
+    m <- (n <&s (mb - lead)) & ((1 <&s mb) - 1);
+    $if (neg) { sgn <- 1 <&s (bits - 1); }
+    $ret sgn | ((lead + bias) <&s mb) | m;
+}
+
+# the left operand is (lk, lv, lt); the right operand is the current result
+$fn:"cv_pow_apply"(uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
+    $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 b <- 0; $var: uint64 id <- 0; $var: uint64 n <- 0; $var: uint64 acc <- 0; $var: uint64 base <- 0;
+    $var: bool neg <- false; $var: bool have <- false; $var: uint64 r <- 1; $var: uint64 i <- 0;
+    $if (cv_c[11] != 0) { $ret; }
+    $if (lk >= 2 || rk >= 2) { cv_fail("operand of the power operator not in the converted subset"); $ret; }
+    $if (lk == 0 && cv_is_float(lt)) {
+        $if (rk == 1) {
+            neg <- (rv as int64) < 0; n <- rv; $if (neg) { n <- 0 - rv; }
+            b <- cv_fconst_emit(lt, cv_fbits_int(n, neg, cv_ty_bits(lt)));
+            $if (cv_c[11] != 0) { $ret; }
+        } $else {
+            $if (cv_is_float(rt)) {
+                $if (rt != lt) { cv_fail("float operands of different types not in the converted subset"); $ret; }
+                b <- rv;
+            } $else {
+                $if (cv_lk[cv_ty_lt(rt)] != 0) { cv_fail("exponent type not in the converted subset"); $ret; }
+                $if (cv_ty_sg(rt) == 1) { b <- cv_opt(lt, rv, lt, "sitofp"); } $else { b <- cv_opt(lt, rv, lt, "uitofp"); }
+            }
+        }
+        id <- cv_op2(lv, b, lt, "fpow");
+        cv_nd(51, parent); cv_set(0, id, lt); $ret;
+    }
+    $if ((lk == 0 && cv_lk[cv_ty_lt(lt)] != 0) || cv_is_float(rt)) { cv_fail("operand of the power operator not in the converted subset"); $ret; }
+    $if (rk != 1 || (rv as int64) < 0 || rv > 64) { cv_fail("integer power needs a constant exponent from zero to sixty four"); $ret; }
+    n <- rv;
+    $if (lk == 1) {
+        i <- 0; $while (i < n) { r <- r * lv; i += 1; }
+        cv_set(1, cv_wrap_imm(r, cv_ty_bits(lt), cv_ty_sg(lt)), lt); $ret;
+    }
+    $if (n == 0) { cv_set(1, 1, lt); $ret; }
+    base <- lv;
+    $while (n > 0) {
+        $if ((n & 1) == 1) {
+            $if (have) { acc <- cv_op2(acc, base, lt, "mul.wrap"); } $else { acc <- base; have <- true; }
+        }
+        n <- n >&s 1;
+        $if (n > 0) { base <- cv_op2(base, base, lt, "mul.wrap"); }
+    }
+    cv_nd(51, parent); cv_set(0, acc, lt);
+    $ret;
+}

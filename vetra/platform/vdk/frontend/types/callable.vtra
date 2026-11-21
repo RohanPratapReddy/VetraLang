@@ -1,0 +1,90 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+# callable.vtra : the type of a `$callable` (docs/conventions/struct,classes-and-functions.md section 30.3): a pointer to a function (listing kind 16, printed ptr(fn type, tier 2), the
+# result type of faddr). Spellings: `$callable[(T, ...) -> R]` declared signature; `fn(T, ...) -> R` the same (older spelling of the generated rule rows); `$callable` alone: the signature is inferred
+# from the calls in the body (symbols/callable.vtra, parameters) or is `(float64) -> float64` (locals). Parameters: `$callable f`, `$var x` (float64) and `$var: T x`.
+$buf[uint64:16] cv_cb_st;
+$buf[uint64:4] cv_cb_z;
+
+$fn:"cv_fr_fptr"(uint64 fty) -> uint64 { $ret cv_lt_intern(16, 0, fty, 0); }
+
+# the function type (listing id) of n float64 parameters and a float64 result
+$fn:"cv_cb_float_fn"(uint64 n) -> uint64 {
+    $var: uint64 k <- 0; $var: uint64 f <- cv_ty_lt(cv_fr_float(64));
+    $while (k < n) { cv_tmpp[k] <- f; k += 1; }
+    $ret cv_lt_intern(2, 0, f, n);
+}
+
+$fn:"cv_cb_is"(uint64 i) -> bool {
+    $ret (fl_tk_kind[i] == FL_T_DOLLAR && cv_teq_at(i, "$callable")) || (fl_tk_kind[i] == FL_T_IDENT && cv_teq_at(i, "fn") && cv_teq_at(i + 1, "(") && fl_tk_kind[i + 1] == FL_T_PUNCT);
+}
+
+# true when the callable at token i has no declared signature
+$fn:"cv_cb_bare"(uint64 i) -> bool { $ret fl_tk_kind[i] == FL_T_DOLLAR && !(cv_teq_at(i + 1, "[") && fl_tk_kind[i + 1] == FL_T_PUNCT); }
+
+# the front type of the callable type at token i; minus one outside the supported space; the index after it is left in cv_tq[0]
+$fn:"cv_callable_type"(uint64 i) -> int64 {
+    $var: uint64 p <- i + 1; $var: uint64 n <- 0; $var: int64 t <- 0; $var: uint64 rl <- 0; $var: bool br <- false; $var: uint64 k <- 0;
+    $if (fl_tk_kind[i] == FL_T_DOLLAR) {
+        $if (!(cv_teq_at(p, "[") && fl_tk_kind[p] == FL_T_PUNCT)) { cv_tq[0] <- p; $ret cv_fr_fptr(cv_cb_float_fn(1)) as int64; }
+        br <- true; p += 1;
+    }
+    $if (!cv_teq_at(p, "(")) { $ret 0 - 1; }
+    p += 1;
+    $while (!cv_teq_at(p, ")")) {
+        $if (n >= 15 || p >= fl_stat[0]) { $ret 0 - 1; }
+        t <- cv_ty_front(p);
+        $if (t < 0) { $ret 0 - 1; }
+        cv_cb_st[n] <- cv_ty_lt(t as uint64); n += 1;
+        p <- cv_tq[0];
+        $if (cv_teq_at(p, ",")) { p += 1; }
+    }
+    p += 1;
+    $if (cv_teq_at(p, "->")) {
+        t <- cv_ty_front(p + 1);
+        $if (t < 0) { $ret 0 - 1; }
+        rl <- cv_ty_lt(t as uint64); p <- cv_tq[0];
+    } $else { rl <- cv_ty_lt(cv_ty_void()); }
+    $if (br) { $if (!cv_teq_at(p, "]")) { $ret 0 - 1; } p += 1; }
+    $while (k < n) { cv_tmpp[k] <- cv_cb_st[k]; k += 1; }
+    cv_tq[0] <- p;
+    $ret cv_fr_fptr(cv_lt_intern(2, 0, rl, n)) as int64;
+}
+
+# parameter forms of this file at the cursor: `$callable ...`, `fn(...) -> R name`, `$var name`, `$var: T name`; returns the new parameter count, 99 when refused, and 0 - 1 when the parameter is not one of them
+$fn:"cv_param_ext_is"() -> bool {
+    $ret cv_cb_is(cv_c[0]) || (fl_tk_kind[cv_c[0]] == FL_T_DOLLAR && (cv_teq_at(cv_c[0], "$var") || cv_teq_at(cv_c[0], "$obj") || cv_teq_at(cv_c[0], "$ins")));
+}
+
+$fn:"cv_decl_param_ext"(uint64 fi, uint64 np) -> uint64 {
+    $var: int64 t <- 0; $var: uint64 e <- 0; $var: uint64 ft <- 0; $var: uint64 s <- cv_c[0];
+    $if (cv_c[12] != 0) { cv_fail("parameter type not in the converted subset"); $ret 99; }
+    $if (fl_tk_kind[s] == FL_T_DOLLAR && cv_teq_at(s, "$obj")) {
+        t <- cv_ty_front(s + 1);
+        $if (t < 0 || cv_lk[cv_ty_lt(t as uint64)] != 5) { cv_fail("object parameter needs a struct type"); $ret 99; }
+        ft <- cv_fr_ptrto(t as uint64); e <- cv_tq[0];
+    } $else $if (fl_tk_kind[s] == FL_T_DOLLAR && cv_teq_at(s, "$ins")) {
+        ft <- cv_fr_ptrto(cv_ty_int(8, 0));
+        $if (cv_teq_at(s + 1, "::") && fl_tk_kind[s + 1] == FL_T_PUNCT && fl_tk_kind[s + 2] == FL_T_STRING) { e <- s + 3; }
+        $else $if (fl_tk_kind[s + 1] == FL_T_IDENT && fl_tk_kind[s + 2] == FL_T_IDENT) { e <- s + 2; }
+        $else { e <- s + 1; }
+    } $else $if (cv_cb_is(s)) {
+        t <- cv_callable_type(s);
+        $if (t < 0) { cv_fail("callable signature not in the converted subset"); $ret 99; }
+        ft <- t as uint64; e <- cv_tq[0];
+        $if (cv_cb_bare(s)) { ft <- 0x1FFFFFFFFFFFFFFF; }
+    } $else {
+        $if (cv_teq_at(s + 1, ":") && fl_tk_kind[s + 1] == FL_T_PUNCT) {
+            t <- cv_ty_front(s + 2);
+            $if (t < 0) { cv_fail("parameter type not in the converted subset"); $ret 99; }
+            ft <- t as uint64; e <- cv_tq[0];
+        } $else { ft <- cv_fr_float(64); e <- s + 1; }
+    }
+    $if (e >= fl_stat[0] || fl_tk_kind[e] != FL_T_IDENT) { cv_fail("parameter shape not in the converted subset"); $ret 99; }
+    $if (np >= 15 || cv_fr_slice(ft)) { cv_fail("more than fifteen parameters"); $ret 99; }
+    cv_fpt[fi * 16 + np] <- ft; cv_fpa[fi * 16 + np] <- e; np += 1;
+    cv_c[0] <- e + 1;
+    $ret np;
+}

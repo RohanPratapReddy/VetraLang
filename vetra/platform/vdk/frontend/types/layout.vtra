@@ -32,7 +32,7 @@ $fn:"cv_fr_float"(uint64 bits) -> uint64 { $ret cv_lt_intern(6, bits, 0, 0); }
 # scalar front types: integer, float or pointer (a value of one SSA register)
 $fn:"cv_fr_scalar"(uint64 f) -> bool {
     $var: uint64 k <- cv_lk[f & 0xFFFFFFFF];
-    $ret k == 0 || k == 3 || k == 6 || k == 7;
+    $ret k == 0 || k == 3 || k == 6 || k == 7 || k == 16;
 }
 # a type kept in a memory slot (aggregate)
 $fn:"cv_fr_aggr"(uint64 f) -> bool {
@@ -128,7 +128,19 @@ $fn:"cv_enum_scan"() {
 
 # the front type of the type at token i (0 - 1 when outside the supported space); the index after the type is left in cv_tq[0]
 $fn:"cv_ty_front"(uint64 i) -> int64 {
-    $var: uint64 e <- cv_ty_parse(i); $var: uint64 k <- cv_tp[0]; $var: uint64 cnt <- cv_tp[3]; $var: int64 el <- 0; $var: int64 s <- 0; $var: uint64 f <- 0; $var: uint64 p <- 0; $var: uint64 n <- 0;
+    $var: uint64 e <- 0; $var: uint64 k <- 0; $var: uint64 cnt <- 0; $var: int64 el <- 0; $var: int64 s <- 0; $var: uint64 f <- 0; $var: uint64 p <- 0; $var: uint64 n <- 0;
+    $if (cv_cb_is(i)) { $ret cv_callable_type(i); }
+    $if (fl_tk_kind[i] == FL_T_DOLLAR && cv_teq_at(i, "$obj")) {
+        el <- cv_ty_front(i + 1);
+        $if (el < 0 || cv_lk[cv_ty_lt(el as uint64)] != 5) { $ret 0 - 1; }
+        cv_tq[0] <- cv_tq[0]; $ret cv_fr_ptrto(el as uint64) as int64;
+    }
+    $if (fl_tk_kind[i] == FL_T_DOLLAR && cv_teq_at(i, "$ins")) {
+        e <- i + 1;
+        $if (cv_teq_at(e, "::") && fl_tk_kind[e] == FL_T_PUNCT && fl_tk_kind[e + 1] == FL_T_STRING) { e += 2; }
+        cv_tq[0] <- e; $ret cv_fr_ptrto(cv_ty_int(8, 0)) as int64;
+    }
+    e <- cv_ty_parse(i); k <- cv_tp[0]; cnt <- cv_tp[3];
     $if (e == 0) { $ret 0 - 1; }
     $if (cv_simd_word(i) >= 0) { cv_tq[0] <- e; $ret cv_simd_word(i); }
     $if (cv_stat[12] == 1 && cv_teq_at(i, "ptr")) { cv_tq[0] <- e; $ret cv_ty_int(64, 1) as int64; }
@@ -208,7 +220,7 @@ $fn:"cv_struct_scan_a"() {
 $fn:"cv_ty_ncomp"(uint64 t) -> uint64 {
     $var: uint64 k <- cv_lk[t];
     $if (k == 2) { $ret cv_ln[t] + 1; }
-    $if (k == 3 || k == 4 || k == 7) { $ret 1; }
+    $if (k == 3 || k == 4 || k == 7 || k == 16) { $ret 1; }
     $if (k == 5) { $ret cv_ln[t]; }
     $ret 0;
 }
@@ -237,7 +249,9 @@ $fn:"cv_ext_ok"(uint64 f) -> bool {
 # one parameter of function fi at the cursor (type, then name); returns the new parameter count, 99 when refused (failure latched). A slice or str parameter is two parameters (pointer, length).
 # Imported units (tolerant mode) keep integer parameters only.
 $fn:"cv_decl_param"(uint64 fi, uint64 np) -> uint64 {
-    $var: int64 t <- cv_ty_front(cv_c[0]); $var: uint64 e <- 0; $var: uint64 ft <- 0;
+    $var: int64 t <- 0; $var: uint64 e <- 0; $var: uint64 ft <- 0;
+    $if (cv_param_ext_is()) { $ret cv_decl_param_ext(fi, np); }
+    t <- cv_ty_front(cv_c[0]);
     $if (t < 0) {
         e <- cv_ty_parse(cv_c[0]);
         $if (e != 0) { cv_fail_ty("parameter", cv_tp[0]); } $else { cv_fail("parameter shape not in the converted subset"); }

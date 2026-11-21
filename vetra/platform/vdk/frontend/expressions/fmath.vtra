@@ -15,7 +15,7 @@ $fn:"cv_intr_fmath"(uint64 parent) -> bool {
     $var: uint64 n <- cv_fmath_find(cv_c[0], &mn);
     $var: uint64 ty <- 0;
     $var: uint64 k <- 0;
-    $var: uint64 id <- 0;
+    $var: uint64 id <- 0; $var: uint64 a0 <- 0; $var: uint64 a1 <- 0;
     $if (n == 0) { $ret false; }
     cv_nd(50, parent);
     cv_adv(); cv_adv();
@@ -25,12 +25,12 @@ $fn:"cv_intr_fmath"(uint64 parent) -> bool {
         $if (cv_c[8] == 4) { cv_load_place(); }
         $if (cv_c[8] != 0 || !cv_is_float(cv_c[10]) || (k > 0 && cv_c[10] != ty)) { cv_fail("float math operand not in the converted subset"); $ret true; }
         ty <- cv_c[10];
-        cv_fm_v[k] <- cv_c[9];
+        $if (k == 0) { a0 <- cv_c[9]; } $else { a1 <- cv_c[9]; }
         k += 1;
         $if (k < n) { cv_expect(","); $if (cv_c[11] != 0) { $ret true; } }
     }
-    $if (n == 1) { id <- cv_op1(cv_fm_v[0], ty, mn); }
-    $else $if (n == 2) { id <- cv_op2(cv_fm_v[0], cv_fm_v[1], ty, mn); }
+    $if (n == 1) { id <- cv_op1(a0, ty, mn); }
+    $else $if (n == 2) { id <- cv_op2(a0, a1, ty, mn); }
     $else { cv_fail("float math operation with three operands not in the converted subset"); $ret true; }
     cv_set(0, id, ty);
     cv_expect(")");
