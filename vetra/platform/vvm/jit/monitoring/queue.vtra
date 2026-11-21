@@ -1,0 +1,61 @@
+$lang: 1;
+# queue.vtra : the compile queue. Requests carry (uid, tier, hotness, sequence); the next request is the hottest, ties by publication order. A queued
+# uid can be upgraded to a higher tier, cancelled, and is rejected when duplicate or when the queue is full. Every change pushes an event.
+#   jit_q_push(&JitCtx c, uint64 uid, uint64 tier, uint64 hot) -> 0 or ERR_JIT_QUEUE_FULL / ERR_JIT_QUEUE_DUPLICATE / ERR_JIT_UNKNOWN_FUNCTION / ERR_JIT_BAD_TIER
+#   jit_q_pop(&JitCtx c, &uint64 uid, &uint64 tier) -> 0 or ERR_JIT_QUEUE_EMPTY
+#   jit_q_cancel(&JitCtx c, uint64 uid) -> 0 or ERR_JIT_UNKNOWN_FUNCTION (not queued)
+$import: ../errors;
+$import: ../model;
+
+$fn:"jit_q_find"(&JitCtx c, uint64 uid) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < JIT_QCAP) {
+        $if (c.q_state[i] == JQ_PENDING && c.q_uid[i] == uid) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"jit_q_push"(&JitCtx c, uint64 uid, uint64 tier, uint64 hot) -> int64 {
+    $var: int64 at <- 0;
+    $var: uint64 i <- 0;
+    $if (uid >= JIT_MAXF || c.f_present[uid] == 0) { $ret ERR_JIT_UNKNOWN_FUNCTION; }
+    $if (tier < 1 || tier > 2) { $ret ERR_JIT_BAD_TIER; }
+    at <- jit_q_find(c, uid);
+    $if (at >= 0) {
+        $if (tier > c.q_tier[at as uint64]) { c.q_tier[at as uint64] <- tier; c.q_hot[at as uint64] <- hot; $ret 0; }
+        $ret ERR_JIT_QUEUE_DUPLICATE;
+    }
+    $while (i < JIT_QCAP && c.q_state[i] == JQ_PENDING) { i += 1; }
+    $if (i == JIT_QCAP) { $ret ERR_JIT_QUEUE_FULL; }
+    c.q_uid[i] <- uid; c.q_tier[i] <- tier; c.q_hot[i] <- hot; c.q_seq[i] <- c.q_next_seq; c.q_state[i] <- JQ_PENDING;
+    c.q_next_seq += 1; c.q_pending += 1;
+    c.s_state[uid] <- JS_QUEUED;
+    jit_event_push(c, JE_QUEUED, uid, tier);
+    $ret 0;
+}
+
+$fn:"jit_q_pop"(&JitCtx c, &uint64 uid, &uint64 tier) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 best <- -1;
+    $while (i < JIT_QCAP) {
+        $if (c.q_state[i] == JQ_PENDING) {
+            $if (best < 0) { best <- i as int64; }
+            $else $if (c.q_hot[i] > c.q_hot[best as uint64] || (c.q_hot[i] == c.q_hot[best as uint64] && c.q_seq[i] < c.q_seq[best as uint64])) { best <- i as int64; }
+        }
+        i += 1;
+    }
+    $if (best < 0) { $ret ERR_JIT_QUEUE_EMPTY; }
+    *uid <- c.q_uid[best as uint64]; *tier <- c.q_tier[best as uint64];
+    c.q_state[best as uint64] <- JQ_FREE; c.q_pending -= 1;
+    $ret 0;
+}
+
+$fn:"jit_q_cancel"(&JitCtx c, uint64 uid) -> int64 {
+    $var: int64 at <- jit_q_find(c, uid);
+    $if (at < 0) { $ret ERR_JIT_UNKNOWN_FUNCTION; }
+    c.q_state[at as uint64] <- JQ_FREE; c.q_pending -= 1;
+    c.s_state[uid] <- JS_NONE;
+    jit_event_push(c, JE_CANCELLED, uid, 0);
+    $ret 0;
+}

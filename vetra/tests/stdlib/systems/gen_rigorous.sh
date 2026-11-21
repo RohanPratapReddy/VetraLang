@@ -3,8 +3,9 @@
 # Every call line has the shape  tk_u64(f(args)); tk_nl();  (a bool result is wrapped in b2u). The expectations are written by an independent oracle, not by this script.
 # Spec line: NAME RESULT(u|i|b) COUNT ARGKIND...   ARGKIND: u8 u16 u32 u64 s:MAX r:LO:HI c:v1,v2,...   (edge values are mixed into the random ones)
 HERE=$(cd "$(dirname "$0")" && pwd)
-OUT=$HERE
-[ "$1" = "--check" ] && { OUT=$(mktemp -d "${TMPDIR:-/tmp}/genrig.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; CHECK=1; }
+. "$HERE/../../tools/nest_name.sh"
+OUT=$(mktemp -d "${TMPDIR:-/tmp}/genrig.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT
+[ "$1" = "--check" ] && CHECK=1
 spec() { # case module seed
 awk -v seed="$3" -v mod="$2" '
 function nxt() { x = (x * 48271) % 2147483647; return x }
@@ -51,6 +52,8 @@ errcase() { # module first_code last_code : every code of the band and one past 
 }
 . "$HERE/gen_rigorous.specs"
 if [ -n "${CHECK:-}" ]; then
-    for f in "$OUT"/*.vtra; do cmp -s "$f" "$HERE/$(basename "$f")" || { echo "gen_rigorous: $(basename "$f") differs"; exit 1; }; done
+    nest_install "$OUT" "$HERE" check || { echo "gen_rigorous: differs"; exit 1; }
     echo "gen_rigorous: ok"
+else
+    nest_install "$OUT" "$HERE"
 fi

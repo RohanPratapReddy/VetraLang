@@ -1,0 +1,26 @@
+$lang: 1;
+# deopt.vtra : deoptimization: reasons (JD_*), the interpreter frame rebuilt at the entry anchor (pc 0, arguments in v0.., other registers zero: guards run
+# before the first instruction of the compiled code, so no register or pending operation is lost), the debugger switch and the notification events.
+#   $struct:JitFrame{pc, nregs, reason, regs}     jit_deopt_frame(&JitCtx c, uint64 uid, &[int64] args, uint64 reason, &JitFrame f) -> 0
+#   jit_debug_force(&JitCtx c, uint64 uid, uint64 on) -> 0     breakpoints in a function force the interpreter (entry kept, calls skip it); off restores
+$import: ../errors;
+$import: ../model;
+
+$struct:JitFrame { uint64 pc; uint64 nregs; uint64 reason; Arr[int64:200] regs; }
+
+$fn:"jit_deopt_frame"(&JitCtx c, uint64 uid, &[int64] args, uint64 reason, &JitFrame f) -> int64 {
+    $var: uint64 i <- 0;
+    $if (uid >= JIT_MAXF || c.f_present[uid] == 0) { $ret ERR_JIT_UNKNOWN_FUNCTION; }
+    f.pc <- 0; f.nregs <- c.f_nregs[uid]; f.reason <- reason;
+    $while (i < 200) { f.regs[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < c.f_argc[uid] && i < args.len) { f.regs[i] <- args[i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"jit_debug_force"(&JitCtx c, uint64 uid, uint64 on) -> int64 {
+    $if (uid >= JIT_MAXF || c.f_present[uid] == 0) { $ret ERR_JIT_UNKNOWN_FUNCTION; }
+    $if (on != 0 && c.s_dbg[uid] == 0 && c.s_kind[uid] != JK_INTERP) { jit_event_push(c, JE_DEOPT, uid, JD_DEBUGGER); c.st_deopts += 1; }
+    c.s_dbg[uid] <- on;
+    $ret 0;
+}

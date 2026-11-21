@@ -15,7 +15,7 @@ fi
 export BOOT_COMPILER
 export VTEST_PATH_A="sh $HERE/build_unit.sh"
 unset VTEST_PATH_B
-CASES=${MUTATION_CASES:-"csv_tsv/csv_fuzz json_jsonl/json_fuzz json_jsonl/json_corpus archive_bundle/archive_writer excel/excel_diff media_formats/binfmt_diff"}
+CASES=${MUTATION_CASES:-"csv_tsv/csv_fuzz json_jsonl/json_fuzz json_jsonl/json_corpus archive_bundle/archive_writer excel/diff media_formats/binfmt_diff"}
 rc=0
 for c in $CASES; do
     S=$RUN/suite_$(echo $c | tr / _); mkdir -p "$S/$(dirname $c)"

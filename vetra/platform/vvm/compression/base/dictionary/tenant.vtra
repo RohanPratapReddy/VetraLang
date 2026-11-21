@@ -10,11 +10,11 @@ $lang: 1;
 #   cmp_dict_off(slot) -> uint64, cmp_dict_len(&CmpDictTable t, slot) -> uint64, cmp_dict_kind(&CmpDictTable t, slot) -> uint64: the content is t.arena[off : off + len]
 #   cmp_dict_evict(&CmpDictTable t, tenant, dict_id) -> int64 (content zeroed, ERR_CMP_NOT_FOUND)   cmp_dict_evict_tenant(&CmpDictTable t, tenant, &CmpRes r) (r.n = evicted)   cmp_dict_count(&CmpDictTable t, tenant) -> uint64
 #   Image (export and import, the import path): magic 0x54434456 u32, version u8 (1), kind u8, reserved u16 (0), dict_id u32, len u32, xxh_sixty_four u64, content, crc32c u32 of everything before it; cmp_dict_export(&CmpDictTable t, tenant, dict_id, &[uint8] dst, &CmpRes r) -> int64 (r.n = length)   cmp_dict_import(&CmpDictTable t, tenant, &[uint8] image, &CmpRes r) -> int64 (strict: length, crc, hash, kind rules, then register)
-$import: $sc::compress::checksum;
+$import: $sc::compress::support::checksum;
 $import: $sc::compress::vlz::dictionary;
 $import: $sc::compress::zstd::decoder;
 $import: ../errors;
-$import: ../frame;
+$import: ../foundation/frame;
 
 $const: int64 CMP_DICT_POLICY_VIOLATION <- 8345;
 $const: uint64 CMP_DICT_SLOTS <- 16;

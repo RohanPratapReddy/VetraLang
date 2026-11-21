@@ -1,0 +1,160 @@
+$lang: 1;
+# safety.vtra : the safety rules of docs/platform/vvm/21 section 9 and docs/engines/memory-safety.md 18.10 and 18.11 as checked functions: capability bounded access objects, zeroization states, per-tenant live scratch accounting hooks, and the MSX rules that can be written as pure checks.
+#   Authenticated frames live in the separate module compression_sealed (crypto root needed): see compression_sealed/auth.vtra.
+#   Capability: $struct:CmpCap { region, base, len, rights, tenant }; CMP_R_READ 1, CMP_R_WRITE 2, CMP_R_MAP 4, CMP_R_EXEC 8 (never granted together with write); cmp_cap_make(&CmpCap c, region, base, len, rights, tenant) -> int64 (ERR_CMP_BAD_PARAMS for write with exec, unknown rights, base + len overflow); cmp_cap_narrow(&CmpCap c, off, len, rights, &CmpCap out) -> int64 (only shrinks: the window must lie inside, rights a subset, ERR_CMP_OUT_OF_RANGE or ERR_CMP_BAD_PARAMS); cmp_cap_check(&CmpCap c, off, len, need) -> int64 (subtraction form, ERR_CMP_OUT_OF_RANGE, ERR_CMP_BAD_PARAMS when a needed right is missing); cmp_cap_read(&CmpCap c, &[uint8] mem, off, len, &[uint8] out) -> int64 reads through the capability only
+#   Zeroization: $struct:CmpZ { state, bytes, tenant }; CMP_Z_LIVE 0, CMP_Z_RELEASED 1, CMP_Z_ZEROED 2; cmp_z_new(&CmpZ z, bytes, tenant), cmp_z_release(&CmpZ z, &[uint8] buf) (zeroes the buffer, state ZEROED; a buffer shorter than the declared bytes is ERR_CMP_BAD_PARAMS), cmp_z_reuse(&CmpZ z, new_tenant) -> int64 (another tenant may take the slab only when it is ZEROED, ERR_CMP_TIER_STATE otherwise; the same tenant may reuse a released slab). The wipe is a store loop followed by a read back that must find zero (the pattern of std/core secure_zero; importing memory_ops_casting would force a root every importer of this facade lacks); the bootstrap compiler has no optimizer, so a code inspection test is not possible: the test reads the bytes back through another path after release.
+#   Policy: cmp_policy_class_ok(value_class) -> int64: secret classes (CMP_VC_SECRET 4, CMP_VC_MIXED 7) answer CMP_VMEM_POLICY_VIOLATION (8345, the existing E8345), others 0
+#   MSX rules: cmp_msx_range_ok(pos, len, n) (MSX-1: len <= n - pos, pos <= n), cmp_msx_add(a, b, &sum) -> bool and cmp_msx_mul(a, b, &prod) -> bool (MSX-2, false on overflow), cmp_msx_exact(pos, end) (MSX-4: all bytes consumed), cmp_msx_limit_first(declared, limit) -> int64 (MSX-5: ERR_CMP_OUTPUT_LIMIT before work), cmp_msx_backref_ok(distance, produced, len, declared_end_gap) (MSX-15), cmp_msx_work_bound(codec, raw_len) -> uint64 (MSX-16: 64 * raw_len for LZ class codecs, raw_len otherwise), cmp_msx_rules_ok(&[uint8] pairs, count, sym_bytes, depth_cap, expand_cap, limit_out) -> int64 (MSX-13: operands smaller than their own rule id, so acyclic; depth and total expansion bounded, saturating), cmp_msx_trust_ok(crossing, authenticated) -> bool (MSX-17: a frame crossing a trust boundary needs authentication, crc32c alone never), cmp_msx_parse_uint(&[uint8] s, &uint64 v) -> bool (MSX-7: strict decimal, no sign, no space, no leading zero except 0, overflow is false), cmp_msx_escape(&[uint8] s, &[uint8] out, &CmpRes r) -> int64 (MSX-6: control bytes and backslash printed as \xNN, other bytes unchanged, DST_TOO_SMALL), cmp_msx_inert_key_ok(&[uint8] key) -> bool (MSX-11: always true: keys of decoded maps are only compared as bytes; the function exists so that tests state the rule; it rejects nothing)
+$import: ../errors;
+$import: ../foundation/registry;
+$import: ../foundation/frame;
+$import: ../foundation/bit_util;
+$import: ./pack_more;
+
+$const: uint64 CMP_R_READ <- 1;
+$const: uint64 CMP_R_WRITE <- 2;
+$const: uint64 CMP_R_MAP <- 4;
+$const: uint64 CMP_R_EXEC <- 8;
+$const: uint64 CMP_Z_LIVE <- 0;
+$const: uint64 CMP_Z_RELEASED <- 1;
+$const: uint64 CMP_Z_ZEROED <- 2;
+$const: uint64 CMP_VC_SECRET <- 4;
+$const: uint64 CMP_VC_MIXED <- 7;
+$const: int64 CMP_VMEM_POLICY_VIOLATION <- 8345;
+
+# ---- capabilities
+$struct:CmpCap { uint64 region; uint64 base; uint64 len; uint64 rights; uint64 tenant; }
+$fn:"cmp_cap_make"(&CmpCap c, uint64 region, uint64 base, uint64 len, uint64 rights, uint64 tenant) -> int64 {
+    $if (rights > 15 || (rights & 2) != 0 && (rights & 8) != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (base > 0xFFFFFFFFFFFFFFFF - len) { $ret ERR_CMP_BAD_PARAMS; }
+    c.region <- region; c.base <- base; c.len <- len; c.rights <- rights; c.tenant <- tenant;
+    $ret 0;
+}
+$fn:"cmp_cap_narrow"(&CmpCap c, uint64 off, uint64 len, uint64 rights, &CmpCap out) -> int64 {
+    $if (off > c.len || len > c.len - off) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if ((rights & c.rights) != rights) { $ret ERR_CMP_BAD_PARAMS; }
+    out.region <- c.region; out.base <- c.base + off; out.len <- len; out.rights <- rights; out.tenant <- c.tenant;
+    $ret 0;
+}
+$fn:"cmp_cap_check"(&CmpCap c, uint64 off, uint64 len, uint64 need) -> int64 {
+    $if ((need & c.rights) != need) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (off > c.len || len > c.len - off) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $ret 0;
+}
+$fn:"cmp_cap_read"(&CmpCap c, &[uint8] mem, uint64 off, uint64 len, &[uint8] out) -> int64 {
+    $var: int64 st <- cmp_cap_check(c, off, len, CMP_R_READ); $var: uint64 i <- 0;
+    $if (st != 0) { $ret st; }
+    $if (c.base > mem.len || c.base + off > mem.len || len > mem.len - (c.base + off)) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (out.len < len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (i < len) { out[i] <- mem[c.base + off + i]; i += 1; }
+    $ret 0;
+}
+
+# ---- zeroization
+$struct:CmpZ { uint64 state; uint64 bytes; uint64 tenant; }
+$fn:"cmp_z_new"(&CmpZ z, uint64 bytes, uint64 tenant) { z.state <- CMP_Z_LIVE; z.bytes <- bytes; z.tenant <- tenant; $ret; }
+$fn:"cmp_z_release"(&CmpZ z, &[uint8] buf) -> int64 {
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $if (z.state != CMP_Z_LIVE) { $ret ERR_CMP_TIER_STATE; }
+    $if (buf.len < z.bytes) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (i < buf.len) { buf[i] <- 0; i += 1; }
+    i <- 0; acc <- 0;
+    $while (i < buf.len) { acc <- acc | (buf[i] as uint64); i += 1; }
+    $if (acc != 0) { $ret ERR_CMP_TIER_STATE; }
+    z.state <- CMP_Z_ZEROED;
+    $ret 0;
+}
+$fn:"cmp_z_release_dirty"(&CmpZ z) -> int64 {
+    $if (z.state != CMP_Z_LIVE) { $ret ERR_CMP_TIER_STATE; }
+    z.state <- CMP_Z_RELEASED;
+    $ret 0;
+}
+$fn:"cmp_z_reuse"(&CmpZ z, uint64 new_tenant) -> int64 {
+    $if (z.state == CMP_Z_LIVE) { $ret ERR_CMP_TIER_STATE; }
+    $if (z.state == CMP_Z_ZEROED || z.tenant == new_tenant) { $ret 0; }
+    $ret ERR_CMP_TIER_STATE;
+}
+$fn:"cmp_policy_class_ok"(uint64 value_class) -> int64 {
+    $if (value_class == CMP_VC_SECRET || value_class == CMP_VC_MIXED) { $ret CMP_VMEM_POLICY_VIOLATION; }
+    $ret 0;
+}
+
+# ---- MSX checks
+$fn:"cmp_msx_range_ok"(uint64 pos, uint64 len, uint64 n) -> bool { $ret pos <= n && len <= n - pos; }
+$fn:"cmp_msx_add"(uint64 a, uint64 b, &uint64 sum) -> bool {
+    $if (a > 0xFFFFFFFFFFFFFFFF - b) { $ret false; }
+    *sum <- a + b;
+    $ret true;
+}
+$fn:"cmp_msx_mul"(uint64 a, uint64 b, &uint64 prod) -> bool {
+    $if (a != 0 && b > 0xFFFFFFFFFFFFFFFF // a) { $ret false; }
+    *prod <- a * b;
+    $ret true;
+}
+$fn:"cmp_msx_exact"(uint64 pos, uint64 end) -> bool { $ret pos == end; }
+$fn:"cmp_msx_limit_first"(uint64 declared, uint64 limit) -> int64 {
+    $if (declared > limit) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    $ret 0;
+}
+$fn:"cmp_msx_backref_ok"(uint64 distance, uint64 produced, uint64 len, uint64 remaining) -> bool { $ret distance >= 1 && distance <= produced && len <= remaining; }
+$fn:"cmp_msx_work_bound"(uint64 codec, uint64 raw_len) -> uint64 {
+    $if (codec == 2 || codec == 16 || codec == 17 || codec == 18 || codec == 19 || codec == 20 || codec == 24) { $ret 64 * raw_len; }
+    $ret raw_len;
+}
+# rule pairs of sym_bytes each (left, right); rule k has id 256 + k; depth and expansion computed with saturation at expand_cap + 1
+$fn:"cmp_msx_rules_ok"(&[uint8] pairs, uint64 count, uint64 sb, uint64 depth_cap, uint64 expand_cap, &[uint64] work) -> int64 {
+    $var: uint64 k <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 la <- 0; $var: uint64 lb <- 0; $var: uint64 da <- 0; $var: uint64 db <- 0; $var: uint64 t <- 0; $var: uint64 d <- 0;
+    $if ((sb != 2 && sb != 4) || pairs.len < 2 * sb * count || work.len < 2 * count) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (k < count) {
+        a <- cmp_unit_get(pairs, 2 * k * sb, sb); b <- cmp_unit_get(pairs, (2 * k + 1) * sb, sb);
+        $if (a >= 256 + k || b >= 256 + k) { $ret ERR_CMP_BAD_FRAME; }
+        la <- 1; da <- 0; lb <- 1; db <- 0;
+        $if (a >= 256) { la <- work[2 * (a - 256)]; da <- work[2 * (a - 256) + 1]; }
+        $if (b >= 256) { lb <- work[2 * (b - 256)]; db <- work[2 * (b - 256) + 1]; }
+        t <- la + lb;
+        $if (t > expand_cap) { $ret ERR_CMP_OUTPUT_LIMIT; }
+        d <- da;
+        $if (db > d) { d <- db; }
+        d += 1;
+        $if (d > depth_cap) { $ret ERR_CMP_OUTPUT_LIMIT; }
+        work[2 * k] <- t; work[2 * k + 1] <- d;
+        k += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_msx_trust_ok"(bool crossing, bool authenticated) -> bool { $ret !crossing || authenticated; }
+$fn:"cmp_msx_parse_uint"(&[uint8] s, &uint64 v) -> bool {
+    $var: uint64 i <- 0; $var: uint64 x <- 0; $var: uint64 c <- 0;
+    $if (s.len == 0 || s.len > 20) { $ret false; }
+    $if (s[0] == 48 && s.len > 1) { $ret false; }
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c < 48 || c > 57) { $ret false; }
+        $if (x > (0xFFFFFFFFFFFFFFFF - (c - 48)) // 10) { $ret false; }
+        x <- x * 10 + (c - 48);
+        i += 1;
+    }
+    *v <- x;
+    $ret true;
+}
+$fn:"cmp_msx_escape"(&[uint8] s, &[uint8] out, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 o <- 0; $var: uint64 c <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c < 32 || c == 127 || c == 92) {
+            $if (o + 4 > out.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+            out[o] <- 92; out[o + 1] <- 120;
+            out[o + 2] <- (48 + (c >&s 4) + ((c >&s 4) // 10) * 39) as uint8;
+            out[o + 3] <- (48 + (c & 15) + ((c & 15) // 10) * 39) as uint8;
+            o += 4;
+        } $else {
+            $if (o + 1 > out.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+            out[o] <- c as uint8; o += 1;
+        }
+        i += 1;
+    }
+    r.n <- o;
+    $ret 0;
+}
+$fn:"cmp_msx_inert_key_ok"(&[uint8] key) -> bool { $ret true; }

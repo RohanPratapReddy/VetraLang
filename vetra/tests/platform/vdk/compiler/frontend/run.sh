@@ -36,7 +36,7 @@ build_unit() {
     for bu_p in $bu_parts; do echo "$bu_p"; done > "$bu_dir/order.txt"
     sh "$ROOT/platform/vdk/tools/amalgam.sh" --dir "$bu_dir" --out "$bu_dir/unit.vtra" > "$bu_dir/amalgam.log" 2>&1 || { cat "$bu_dir/amalgam.log"; return 1; }
     cp "$bu_dir/unit.vtra" "$bu_out"
-    awk -f "$ROOT/platform/vdk/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$HERE/../aggregate_types/probes/forward_stubs_front.vtra" >> "$bu_out" || return 1
+    awk -f "$ROOT/platform/vdk/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$HERE/../aggregate/types/probes/forward_stubs_front.vtra" >> "$bu_out" || return 1
     awk -f "$ROOT/platform/vdk/tools/subst_consts.awk" -v table="$SRC/constants.tbl" "$bu_main" >> "$bu_out" || return 1
     rm -rf "$bu_dir"
 }

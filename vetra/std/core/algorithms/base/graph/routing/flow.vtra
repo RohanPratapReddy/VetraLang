@@ -1,0 +1,90 @@
+$lang: 8;
+# graph_flow.vtra : max flow and bipartite matching.
+#   max_flow(n, cap, s, t, prev, queue) -> int64      Edmonds Karp on an n*n capacity matrix, cap becomes the residual; flow value, or E_GRAPH_UNFEASIBLE (s == t) / ERR_GALGO_CAPACITY_INVALID (negative capacity)
+#   min_cut_side(n, cap, s, side, queue) -> int64     after max_flow: side[v] 1 when v is reachable from s in the residual graph; returns that count
+#   bipartite_matching(nl, nr, off, cols, matchl, matchr, seen) -> int64   size of a maximum matching (left vertices 0 .. nl-1, cols hold right ids); Kuhn augmenting paths
+$import: $sc::data_structures;
+$import: ../errors;
+
+$fn:"max_flow"(int64 n, &[int64] cap, int64 s, int64 t, &[int64] prev, &[int64] queue) -> int64 {
+    $var: int64 flow <- 0;
+    $var: int64 i <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 b <- 0;
+    $if (s == t) { $ret E_GRAPH_UNFEASIBLE; }
+    $if (s < 0 || s >= n || t < 0 || t >= n) { $ret E_GRAPH_NODE_NOT_FOUND; }
+    $while (i < n * n) { $if (cap[i as uint64] < 0) { $ret ERR_GALGO_CAPACITY_INVALID; } i += 1; }
+    $while (true) {
+        i <- 0;
+        $while (i < n) { prev[i as uint64] <- 0 - 1; i += 1; }
+        prev[s as uint64] <- s; queue[0] <- s; head <- 0; tail <- 1;
+        $while (head < tail && prev[t as uint64] < 0) {
+            u <- queue[head as uint64]; head += 1;
+            v <- 0;
+            $while (v < n) {
+                $if (prev[v as uint64] < 0 && cap[(u * n + v) as uint64] > 0) { prev[v as uint64] <- u; queue[tail as uint64] <- v; tail += 1; }
+                v += 1;
+            }
+        }
+        $if (prev[t as uint64] < 0) { $ret flow; }
+        b <- GALGO_INF; v <- t;
+        $while (v != s) { u <- prev[v as uint64]; $if (cap[(u * n + v) as uint64] < b) { b <- cap[(u * n + v) as uint64]; } v <- u; }
+        v <- t;
+        $while (v != s) { u <- prev[v as uint64]; cap[(u * n + v) as uint64] -= b; cap[(v * n + u) as uint64] += b; v <- u; }
+        flow += b;
+    }
+    $ret flow;
+}
+
+$fn:"min_cut_side"(int64 n, &[int64] cap, int64 s, &[int64] side, &[int64] queue) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 head <- 0;
+    $var: int64 tail <- 1;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $while (i < n) { side[i as uint64] <- 0; i += 1; }
+    side[s as uint64] <- 1; queue[0] <- s;
+    $while (head < tail) {
+        u <- queue[head as uint64]; head += 1; v <- 0;
+        $while (v < n) {
+            $if (side[v as uint64] == 0 && cap[(u * n + v) as uint64] > 0) { side[v as uint64] <- 1; queue[tail as uint64] <- v; tail += 1; }
+            v += 1;
+        }
+    }
+    $ret tail;
+}
+
+$fn:"match_try"(int64 u, &[int64] off, &[int64] cols, &[int64] matchl, &[int64] matchr, &[int64] seen) -> bool {
+    $var: int64 k <- off[u as uint64];
+    $while (k < off[(u + 1) as uint64]) {
+        $var: int64 r <- cols[k as uint64];
+        $if (seen[r as uint64] == 0) {
+            seen[r as uint64] <- 1;
+            $if (matchr[r as uint64] < 0 || match_try(matchr[r as uint64], off, cols, matchl, matchr, seen)) {
+                matchr[r as uint64] <- u; matchl[u as uint64] <- r;
+                $ret true;
+            }
+        }
+        k += 1;
+    }
+    $ret false;
+}
+
+$fn:"bipartite_matching"(int64 nl, int64 nr, &[int64] off, &[int64] cols, &[int64] matchl, &[int64] matchr, &[int64] seen) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 size <- 0;
+    $while (i < nl) { matchl[i as uint64] <- 0 - 1; i += 1; }
+    i <- 0;
+    $while (i < nr) { matchr[i as uint64] <- 0 - 1; i += 1; }
+    i <- 0;
+    $while (i < nl) {
+        $var: int64 j <- 0;
+        $while (j < nr) { seen[j as uint64] <- 0; j += 1; }
+        $if (match_try(i, off, cols, matchl, matchr, seen)) { size += 1; }
+        i += 1;
+    }
+    $ret size;
+}

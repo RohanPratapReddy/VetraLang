@@ -20,7 +20,7 @@ else
 fi
 sh "$HERE/sysrows.sh" "$tgt" "$W/sys" "$DICT"
 cpu=$T_CPU
-mkdir -p "$DICT/$tgt"
-awk -v dir="$W" -v cat="$DICT/catalog.table" -v app="$DICT/applicability.table" -v arch="$T_ARCH" -v os="$T_OS" -v cpu="$cpu" -v abi="$T_ABI" -v tgt="$tgt" -v out="$DICT/$tgt/dictionary.table" -v rep="$DICT/$tgt/report.table" -f "$HERE/applic.awk" -f "$HERE/dict_build.awk" "$W/rows"
-cat "$DICT/$tgt/report.table" | head -1
+mkdir -p "$DICT/$(target_path "$tgt")"
+awk -v dir="$W" -v cat="$DICT/catalog.table" -v app="$DICT/applicability.table" -v arch="$T_ARCH" -v os="$T_OS" -v cpu="$cpu" -v abi="$T_ABI" -v tgt="$tgt" -v out="$DICT/$(target_path "$tgt")/dictionary.table" -v rep="$DICT/$(target_path "$tgt")/report.table" -f "$HERE/applic.awk" -f "$HERE/dict_build.awk" "$W/rows"
+cat "$DICT/$(target_path "$tgt")/report.table" | head -1
 [ -n "$KEEP" ] || clean_work

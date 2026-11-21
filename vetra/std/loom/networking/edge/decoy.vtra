@@ -1,0 +1,46 @@
+$lang: 1;
+# decoy.vtra : Decoy / Honeypot / Canary-token & Deception Tripwire Engine (docs/std/loom, section 6.10): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_DCY_FAULT.
+# Functions: loom_dcy_fsm_next(st, ev) -> next state or -1; loom_dcy_symbol_count(); loom_dcy_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_DCY_DECOYINTERACTIONTIER_LOWCANARYPORT <- 0;
+$const: int64 LOOM_DCY_DECOYINTERACTIONTIER_MEDIUMEMULATEDSHELL <- 1;
+$const: int64 LOOM_DCY_DECOYINTERACTIONTIER_HIGHMICROVMFAKETARGET <- 2;
+$const: int64 LOOM_DCY_CANARYARTIFACTKIND_HPKESEALEDCRED <- 0;
+$const: int64 LOOM_DCY_CANARYARTIFACTKIND_HONEYAPIKEY <- 1;
+$const: int64 LOOM_DCY_CANARYARTIFACTKIND_FAKECONFIGFILE <- 2;
+$const: int64 LOOM_DCY_CANARYARTIFACTKIND_CANARYDNSBEACON <- 3;
+$const: int64 LOOM_DCY_ST_PROBING_CONTAINMENT <- 0;
+$const: int64 LOOM_DCY_ST_ARMED_LISTENING <- 1;
+$const: int64 LOOM_DCY_ST_CAPTURING_EVIDENCE <- 2;
+$const: int64 LOOM_DCY_ST_QUARANTINE_ESCALATED <- 3;
+$const: int64 LOOM_DCY_ST_CONTAINMENT_FAILED_DISARMED <- 4;
+$const: int64 LOOM_DCY_EV_ALL__PROBES_OK <- 0;
+$const: int64 LOOM_DCY_EV_FIRST_PACKET_OR_CANARY_HIT <- 1;
+$const: int64 LOOM_DCY_EV_SEALED_AND_ALERTED <- 2;
+$const: int64 LOOM_DCY_EV_PERSONA_ROTATED <- 3;
+$const: int64 LOOM_DCY_EV_RULESET_REPAIRED <- 4;
+$fn:"loom_dcy_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_DCY_ST_PROBING_CONTAINMENT && ev == LOOM_DCY_EV_ALL__PROBES_OK) { $ret LOOM_DCY_ST_ARMED_LISTENING; }
+    $if (st == LOOM_DCY_ST_ARMED_LISTENING && ev == LOOM_DCY_EV_FIRST_PACKET_OR_CANARY_HIT) { $ret LOOM_DCY_ST_CAPTURING_EVIDENCE; }
+    $if (st == LOOM_DCY_ST_CAPTURING_EVIDENCE && ev == LOOM_DCY_EV_SEALED_AND_ALERTED) { $ret LOOM_DCY_ST_QUARANTINE_ESCALATED; }
+    $if (st == LOOM_DCY_ST_QUARANTINE_ESCALATED && ev == LOOM_DCY_EV_PERSONA_ROTATED) { $ret LOOM_DCY_ST_PROBING_CONTAINMENT; }
+    $if (st == LOOM_DCY_ST_CONTAINMENT_FAILED_DISARMED && ev == LOOM_DCY_EV_RULESET_REPAIRED) { $ret LOOM_DCY_ST_PROBING_CONTAINMENT; }
+    $ret -1;
+}
+$fn:"loom_dcy_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_dcy_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_dcy_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomDecoyDeceptionTripwireConfig"; }
+    $if (i == 1) { $ret "LoomDecoyDeceptionTripwireTicket"; }
+    $if (i == 2) { $ret "LoomDecoyDeceptionTripwireTelemetry"; }
+    $if (i == 3) { $ret "DecoyDeceptionTripwireExtension"; }
+    $if (i == 4) { $ret "LoomDecoyDeceptionTripwire"; }
+    $ret "";
+}
+$fn:"loom_dcy_run_five_containment_probes"() -> int64 { $ret ERR_LOOM_DCY_FAULT; }
+$fn:"loom_dcy_seal_contact_evidence"() -> int64 { $ret ERR_LOOM_DCY_FAULT; }
+$fn:"loom_dcy_recommend_peer_quarantine"() -> int64 { $ret ERR_LOOM_DCY_FAULT; }
+$fn:"loom_dcy_arm_decoy_persona"() -> int64 { $ret ERR_LOOM_DCY_FAULT; }
+$fn:"loom_dcy_mint_hpke_canary"() -> int64 { $ret ERR_LOOM_DCY_FAULT; }
+$fn:"loom_dcy_rotate_compromised_persona"() -> int64 { $ret ERR_LOOM_DCY_FAULT; }
+$fn:"loom_dcy_gc_evidence_dry_or_live"() -> int64 { $ret ERR_LOOM_DCY_FAULT; }

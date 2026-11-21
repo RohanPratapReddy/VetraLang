@@ -1,0 +1,61 @@
+$lang: 1;
+# vlz_vectors : the test vectors of the VLZ section of the VBF v2 chapter (typed from the document table): the reference encoder must write exactly these bytes, the decoder must
+# read them back, dictionary 1 must have the frozen SHA-256, and the decoder limits (props, canonical end, ratio, truncation, unknown dictionary) must fail as stated.
+$import: $ck::ckit;
+$import: $sc::compress;
+$import: $sc::hash::digest::sha256;
+$static: CompLzma vm;
+$static: CompVlzEnc vw;
+$buf[uint8:16384] vwork;
+$buf[uint8:16384] vdst;
+$buf[uint8:16384] vdict;
+$buf[uint8:16384] vsrc;
+$fn:"vec"(str name, str raw, str want_hex, uint64 dict_id, uint64 lc, uint64 lp, uint64 pb) {
+    $var: uint64 ol <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $var: bool ok <- true;
+    $var: &[uint8] dict <- vdict[0:0];
+    $if (dict_id != 0) { dict <- vdict[0:8780]; }
+    st <- compress_vlz_encode(&vm, &vw, raw, dict, dict_id, lc, lp, pb, vwork[0:16384], vdst[0:1000], &ol);
+    $if (st != 0 || !tk_hexeq(vdst[0:ol], want_hex)) { ok <- false; }
+    n <- ck_unhex(want_hex, vsrc[0:16384]);
+    st <- compress_vlz_decode(&vm, vsrc[0:n], vwork[0:16384], dict, raw.len, &at, &ol);
+    $if (st != 0 || !ck_same(vwork[at:at + ol], raw)) { ok <- false; }
+    tk_str(name); tk_str(" ");
+    $if (ok) { tk_str("OK"); } $else { tk_str("FAIL"); }
+    tk_nl();
+    $ret;
+}
+$fn:"neg"(str name, str hex, int64 want) {
+    $var: uint64 n <- ck_unhex(hex, vsrc[0:16384]);
+    $var: uint64 at <- 0;
+    $var: uint64 ol <- 0;
+    $var: int64 st <- compress_vlz_decode(&vm, vsrc[0:n], vwork[0:16384], vdict[0:8780], 0, &at, &ol);
+    tk_str(name); tk_str(" "); ck_status(st); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:32] dg;
+    tk_init();
+    compress_vlz_dict_one(vdict[0:16384]);
+    hash_sha256_digest(vdict[0:8780], dg[0:32]);
+    tk_str("dict1_sha256 "); tk_hexbytes(dg[0:32]); tk_nl();
+    tk_str("dict1_length "); tk_u64(compress_vlz_dict_one_length()); tk_nl();
+    vec("empty", "", "030000", 0, 3, 0, 0);
+    vec("a", "a", "0300013080", 0, 3, 0, 0);
+    vec("aaaa", "aaaa", "03000430e980", 0, 3, 0, 0);
+    vec("abcabcabc", "abcabcabc", "03000930994dda66", 0, 3, 0, 0);
+    vec("names", "sum_to\0n\0acc\0i\0demo_sum.vtra\0", "03001d399e352e19094016a7f3d0dfcfa307f9e77bf467ae96417194d2a6dfa0", 0, 3, 0, 0);
+    vec("names_dict1", "sum_to\0n\0acc\0i\0demo_sum.vtra\0", "03011d899bdb0b646064f2b45eac9bc44fa76230c5c7e97728585df0", 1, 3, 0, 0);
+    vec("trailing_zero_kept", "1\0 \0", "6e0004188000", 0, 2, 2, 2);
+    neg("props_out_of_range", "e10000", ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
+    neg("props_lc_five", "0500013080", ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
+    neg("short_stream", "0300", ERR_COMP_TRUNCATED_STREAM);
+    neg("uleb_not_minimal", "038000013080", ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
+    neg("trailing_zero_byte", "030001308000", ERR_COMP_CORRUPT_HEADER_OR_MAGIC);
+    neg("ratio_over_1024", "0300ffff03308000", ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED);
+    neg("raw_len_too_large", "0300ffffffff0f3080", ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED);
+    $ret tk_finish();
+}

@@ -1,0 +1,120 @@
+# checked.stamp : <stdckdint.h> and <stdbit.h> of doc section 8 as concrete instances for every integer width. Expanded by tests/tools/stamp.awk with
+# stamp.list into checked.vtra (committed, drift checked); at the generic rung the regions become the generic functions of the doc and the suffixed
+# names stay as aliases. The stdc_ functions delegate to memory_ops_casting/bits.
+#   ckd_add_<s>(a, b, &slot) -> bool, ckd_sub_<s>, ckd_mul_<s>      true when the exact result does not fit the result type <s>; the slot always receives the
+#       result wrapped to the type (C23). Operands and slot follow the class of <s>: int64 operands and an &int64 slot for the signed types, uint64
+#       operands and an &uint64 slot for the unsigned ones (narrow slots cannot be addressed at this rung); mixed signedness needs the generic rung
+#   stdc_leading_zeros_<s> stdc_leading_ones stdc_trailing_zeros stdc_trailing_ones stdc_count_zeros stdc_count_ones (x) -> uint32, stdc_has_single_bit (x) -> bool,
+#   stdc_bit_width (x) -> uint32, stdc_bit_floor (x) -> T, stdc_bit_ceil (x) -> T (0 on overflow, as C), stdc_first_leading_zero stdc_first_leading_one
+#   stdc_first_trailing_zero stdc_first_trailing_one (x) -> uint32 : the 1-based index, 0 when there is none; the unsigned types only
+$import: ../system/status;
+$import: $stdlib::memory::ops_casting::bits;
+
+# stamp:begin each sint
+$fn:"clib_fits_@S@"(int64 v) -> bool {
+    $if (@W@ == 8) {
+        $ret true;
+    }
+    $ret v >= 0 - (1 <&s (@W@ * 8 - 1)) as int64 && v < (1 <&s (@W@ * 8 - 1)) as int64;
+}
+
+$fn:"clib_wrap_@S@"(int64 v) -> int64 {
+    $ret (v as @T@) as int64;
+}
+
+$fn:"ckd_add_@S@"(int64 a, int64 b, &int64 slot) -> bool {
+    $var: int64 r <- a + b;
+    $var: bool wide <- ((a ^ r) & (b ^ r)) < 0;
+    *slot <- clib_wrap_@S@(r);
+    $ret wide || !clib_fits_@S@(r);
+}
+
+$fn:"ckd_sub_@S@"(int64 a, int64 b, &int64 slot) -> bool {
+    $var: int64 r <- a - b;
+    $var: bool wide <- ((a ^ b) & (a ^ r)) < 0;
+    *slot <- clib_wrap_@S@(r);
+    $ret wide || !clib_fits_@S@(r);
+}
+
+$fn:"ckd_mul_@S@"(int64 a, int64 b, &int64 slot) -> bool {
+    $var: int64 r <- 0;
+    $var: bool wide <- false;
+    $if (a != 0 && b != 0) {
+        $if ((a == 0 - 1 && b == INT64_MIN) || (b == 0 - 1 && a == INT64_MIN)) {
+            wide <- true;
+        } $else {
+            r <- a * b;
+            $if (a == 0 - 1) { wide <- (r != 0 - b); } $else { wide <- (r // a != b); }
+        }
+    }
+    r <- a * b;
+    *slot <- clib_wrap_@S@(r);
+    $ret wide || !clib_fits_@S@(r);
+}
+# stamp:end
+# stamp:begin each uint
+$fn:"clib_fits_@S@"(uint64 v) -> bool {
+    $if (@W@ == 8) {
+        $ret true;
+    }
+    $ret v < (1 <&s (@W@ * 8));
+}
+
+$fn:"ckd_add_@S@"(uint64 a, uint64 b, &uint64 slot) -> bool {
+    $var: uint64 r <- a + b;
+    *slot <- (r as @T@) as uint64;
+    $ret r < a || !clib_fits_@S@(r);
+}
+
+$fn:"ckd_sub_@S@"(uint64 a, uint64 b, &uint64 slot) -> bool {
+    $var: uint64 r <- a - b;
+    *slot <- (r as @T@) as uint64;
+    $ret a < b || !clib_fits_@S@(r);
+}
+
+$fn:"ckd_mul_@S@"(uint64 a, uint64 b, &uint64 slot) -> bool {
+    $var: uint64 r <- a * b;
+    $var: bool wide <- false;
+    $if (a != 0) { wide <- (r // a != b); }
+    *slot <- (r as @T@) as uint64;
+    $ret wide || !clib_fits_@S@(r);
+}
+
+$fn:"stdc_leading_zeros_@S@"(@T@ x) -> uint32 { $ret countl_zero_@S@(x); }
+$fn:"stdc_leading_ones_@S@"(@T@ x) -> uint32 { $ret countl_one_@S@(x); }
+$fn:"stdc_trailing_zeros_@S@"(@T@ x) -> uint32 { $ret countr_zero_@S@(x); }
+$fn:"stdc_trailing_ones_@S@"(@T@ x) -> uint32 { $ret countr_one_@S@(x); }
+$fn:"stdc_count_ones_@S@"(@T@ x) -> uint32 { $ret popcount_@S@(x); }
+$fn:"stdc_count_zeros_@S@"(@T@ x) -> uint32 { $ret @W@ * 8 - popcount_@S@(x); }
+$fn:"stdc_has_single_bit_@S@"(@T@ x) -> bool { $ret has_single_bit_@S@(x); }
+$fn:"stdc_bit_width_@S@"(@T@ x) -> uint32 { $ret bit_width_@S@(x); }
+$fn:"stdc_bit_floor_@S@"(@T@ x) -> @T@ { $ret bit_floor_@S@(x); }
+
+$fn:"stdc_bit_ceil_@S@"(@T@ x) -> @T@ {
+    $var: uint64 out <- 0;
+    $if (bit_ceil_@S@(x, &out) != 0) {
+        $ret 0;
+    }
+    $ret out as @T@;
+}
+
+$fn:"stdc_first_leading_zero_@S@"(@T@ x) -> uint32 {
+    $if (countl_one_@S@(x) == @W@ * 8) { $ret 0; }
+    $ret countl_one_@S@(x) + 1;
+}
+
+$fn:"stdc_first_leading_one_@S@"(@T@ x) -> uint32 {
+    $if (x == 0) { $ret 0; }
+    $ret countl_zero_@S@(x) + 1;
+}
+
+$fn:"stdc_first_trailing_zero_@S@"(@T@ x) -> uint32 {
+    $if (countr_one_@S@(x) == @W@ * 8) { $ret 0; }
+    $ret countr_one_@S@(x) + 1;
+}
+
+$fn:"stdc_first_trailing_one_@S@"(@T@ x) -> uint32 {
+    $if (x == 0) { $ret 0; }
+    $ret countr_zero_@S@(x) + 1;
+}
+# stamp:end

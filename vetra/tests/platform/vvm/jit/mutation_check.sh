@@ -10,9 +10,9 @@ trap 'rm -rf "$T"' EXIT
 export VTEST_PATH_A="sh $HERE/build_unit.sh"
 unset VTEST_PATH_B
 mkdir -p "$T/suite" && cp "$HERE"/*.vtra "$HERE"/*.expect "$T/suite/" || exit 99
-sh "$VETRA/tests/tools/vtest.sh" "$T/suite" jit_hot_path > "$T/clean.out" 2>&1 || { echo "mutation_check: untouched case should pass"; cat "$T/clean.out"; exit 1; }
-{ echo "mutated expectation"; sed '1d' "$T/suite/jit_hot_path.expect"; } > "$T/mut" && mv "$T/mut" "$T/suite/jit_hot_path.expect"
-if sh "$VETRA/tests/tools/vtest.sh" "$T/suite" jit_hot_path > "$T/m.out" 2>&1; then echo "mutation_check: FAILED to detect a corrupted expectation"; exit 1; fi
+sh "$VETRA/tests/tools/vtest.sh" "$T/suite" hot_path > "$T/clean.out" 2>&1 || { echo "mutation_check: untouched case should pass"; cat "$T/clean.out"; exit 1; }
+{ echo "mutated expectation"; sed '1d' "$T/suite/hot_path.expect"; } > "$T/mut" && mv "$T/mut" "$T/suite/hot_path.expect"
+if sh "$VETRA/tests/tools/vtest.sh" "$T/suite" hot_path > "$T/m.out" 2>&1; then echo "mutation_check: FAILED to detect a corrupted expectation"; exit 1; fi
 echo "mutation_check: expectation row ok"
 rc=0
 while IFS='|' read -r file expr case; do

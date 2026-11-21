@@ -1,0 +1,272 @@
+$lang: 1;
+# fm_index.vtra : fm_index (codec 33, docs/platform/vvm/17 section 6.2): suffix array by prefix doubling, BWT in a wavelet_matrix sub-frame, C array, text position samples; count, locate and extract without decoding the text.
+#   Frame: raw_len = n = the text bytes (elem_count = n). params (16): n u32, sigma u32 (largest byte + 1), sample u32 (power of two, default 32), primary u32 (the row of the suffix at text position 0). The text is followed by an implicit sentinel smaller than every symbol: rows 0 .. n, row 0 is the sentinel suffix, the BWT sentinel is removed from the stored sequence (n symbols, the wavelet sub-frame) and re-inserted at row `primary`. Payload: C array (sigma + 1 u32, C[c] = text symbols below c, C[sigma] = n), the wavelet_matrix sub-frame (checksum on), the samples (ceil(n / sample) u32: sample k is the row of the suffix at text position k * sample).
+#   cmp_fm_encode(&[uint8] s, &[uint8] d, uint64 opt, &[uint8] w, &CmpRes r) -> int64     opt = sample (0 means 32); w is a work slice of cmp_fm_work_need(n) bytes (ERR_CMP_OUTPUT_LIMIT when shorter)
+#   cmp_fm_decode(&[uint8] f, &CmpFrame fr, &[uint8] out, &[uint8] w) -> int64   rebuilds the text by LF steps from row 0, checks C, every sample, that the walk ends at the primary row after n steps, then re-encodes the text into the work slice and requires the same params and payload bytes (a frame that is not the encoding of its own text is ERR_CMP_BAD_FRAME); work: cmp_fm_decode_need(n)
+#   $struct:CmpFm { image, n, sigma, sample, primary, c_off, samp_off, ns, hslots, wm, slab }
+#   cmp_fm_open(&[uint8] frame, &[uint8] slab, &CmpFm m) -> int64    structure checks (sub-frame, C against the wavelet counts); slab (cmp_fm_slab_need(n, sample) bytes, may be empty: then locate answers ERR_CMP_OUTPUT_LIMIT) holds the row to sample hash
+#   cmp_fm_count(&CmpFm m, &[uint8] pat, &CmpRes r)   cmp_fm_locate(&CmpFm m, &[uint8] pat, &[uint64] out, &CmpRes r) (r.n = matches, out holds at most out.len positions, in row order)   cmp_fm_extract(&CmpFm m, start, len, &[uint8] out)
+#   count costs O(|pattern| * levels); locate walks LF at most sample - 1 steps per match; extract walks LF backward from the next sampled position.
+$import: ../errors;
+$import: ../foundation/registry;
+$import: ../foundation/frame;
+$import: ../foundation/bit_util;
+$import: ./wavelet;
+
+$struct:CmpFm { &[uint8] image; uint64 n; uint64 sigma; uint64 sample; uint64 primary; uint64 c_off; uint64 samp_off; uint64 ns; uint64 hslots; CmpWm wm; &[uint8] slab; }
+
+$fn:"cmp_fm_wcap"(uint64 n) -> uint64 { $ret n + n // 8 + 4096; }
+$fn:"cmp_fm_work_need"(uint64 n) -> uint64 { $ret 16 * (n + 1) + n + cmp_fm_wcap(n) + 8 * n; }
+$fn:"cmp_fm_decode_need"(uint64 n) -> uint64 { $ret cmp_fm_work_need(n) + 7 * n + 8192; }
+$fn:"cmp_fm_slab_need"(uint64 n, uint64 sample) -> uint64 {
+    $var: uint64 ns <- (n + sample - 1) // sample; $var: uint64 s <- 8;
+    $while (s < 2 * ns) { s <- s * 2; }
+    $ret 8 * s;
+}
+# suffix comparison at doubling distance k over the current ranks (array rk at byte offset rb of w), m suffixes
+$fn:"cmp_fm_less"(&[uint8] w, uint64 rb, uint64 m, uint64 a, uint64 b, uint64 k) -> bool {
+    $var: uint64 ra <- cmp_get32(w, rb + 4 * a); $var: uint64 rr <- cmp_get32(w, rb + 4 * b); $var: uint64 xa <- 0; $var: uint64 xb <- 0;
+    $if (ra != rr) { $ret ra < rr; }
+    $if (k == 0) { $ret false; }
+    $if (a + k < m) { xa <- cmp_get32(w, rb + 4 * (a + k)) + 1; }
+    $if (b + k < m) { xb <- cmp_get32(w, rb + 4 * (b + k)) + 1; }
+    $ret xa < xb;
+}
+$fn:"cmp_fm_sort"(&[uint8] w, uint64 sab, uint64 rb, uint64 mtb, uint64 m, uint64 k) {
+    $var: uint64 wd <- 1; $var: uint64 lo <- 0; $var: uint64 mid <- 0; $var: uint64 hi <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 q <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0;
+    $while (wd < m) {
+        lo <- 0;
+        $while (lo < m) {
+            mid <- lo + wd; hi <- lo + 2 * wd;
+            $if (mid > m) { mid <- m; }
+            $if (hi > m) { hi <- m; }
+            i <- lo; j <- mid; q <- lo;
+            $while (i < mid && j < hi) {
+                a <- cmp_get32(w, sab + 4 * i); b <- cmp_get32(w, sab + 4 * j);
+                $if (cmp_fm_less(w, rb, m, b, a, k)) { cmp_put32(w, mtb + 4 * q, b); j += 1; }
+                $else { cmp_put32(w, mtb + 4 * q, a); i += 1; }
+                q += 1;
+            }
+            $while (i < mid) { cmp_put32(w, mtb + 4 * q, cmp_get32(w, sab + 4 * i)); i += 1; q += 1; }
+            $while (j < hi) { cmp_put32(w, mtb + 4 * q, cmp_get32(w, sab + 4 * j)); j += 1; q += 1; }
+            q <- lo;
+            $while (q < hi) { cmp_put32(w, sab + 4 * q, cmp_get32(w, mtb + 4 * q)); q += 1; }
+            lo <- lo + 2 * wd;
+        }
+        wd <- wd * 2;
+    }
+    $ret;
+}
+$fn:"cmp_fm_encode"(&[uint8] s, &[uint8] d, uint64 opt, &[uint8] w, &CmpRes r) -> int64 {
+    $var: uint64 n <- s.len; $var: uint64 m <- s.len + 1; $var: uint64 sample <- opt & 0xFFFFFF; $var: uint64 sab <- 0; $var: uint64 rb <- 4 * (s.len + 1); $var: uint64 tb <- 8 * (s.len + 1); $var: uint64 mtb <- 12 * (s.len + 1);
+    $var: uint64 bwb <- 16 * (s.len + 1); $var: uint64 wfb <- 16 * (s.len + 1) + s.len; $var: uint64 wwb <- 16 * (s.len + 1) + s.len + cmp_fm_wcap(s.len);
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 sigma <- 0; $var: uint64 c <- 0; $var: uint64 p <- 0; $var: uint64 j <- 0; $var: uint64 acc <- 0; $var: uint64 ns <- 0; $var: uint64 co <- 0; $var: uint64 wo <- 0; $var: uint64 primary <- 0;
+    $var: uint64 prev <- 0; $var: uint64 differ <- 0; $var: int64 st <- 0; $var: CmpRes rr; $var: uint64 pl <- 0;
+    $if (sample == 0) { sample <- 32; }
+    $if (n == 0 || sample > 1048576 || (sample & (sample - 1)) != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (w.len < cmp_fm_work_need(n)) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    i <- 0;
+    $while (i < n) { c <- s[i] as uint64; $if (c + 1 > sigma) { sigma <- c + 1; } i += 1; }
+    # ranks start as the symbols, the sentinel (row index n) is 0
+    i <- 0;
+    $while (i < n) { cmp_put32(w, rb + 4 * i, (s[i] as uint64) + 1); i += 1; }
+    cmp_put32(w, rb + 4 * n, 0);
+    i <- 0;
+    $while (i < m) { cmp_put32(w, sab + 4 * i, i); i += 1; }
+    k <- 0;
+    $while (true) {
+        cmp_fm_sort(w, sab, rb, mtb, m, k);
+        cmp_put32(w, tb + 4 * cmp_get32(w, sab), 0);
+        i <- 1;
+        $while (i < m) {
+            p <- cmp_get32(w, sab + 4 * i); prev <- cmp_get32(w, sab + 4 * (i - 1));
+            differ <- 0;
+            $if (cmp_fm_less(w, rb, m, prev, p, k) || cmp_fm_less(w, rb, m, p, prev, k)) { differ <- 1; }
+            cmp_put32(w, tb + 4 * p, cmp_get32(w, tb + 4 * prev) + differ);
+            i += 1;
+        }
+        i <- 0;
+        $while (i < m) { cmp_put32(w, rb + 4 * i, cmp_get32(w, tb + 4 * i)); i += 1; }
+        $if (cmp_get32(w, rb + 4 * cmp_get32(w, sab + 4 * (m - 1))) == m - 1) { $break; }
+        $if (k == 0) { k <- 1; } $else { k <- k * 2; }
+    }
+    primary <- cmp_get32(w, rb);
+    # BWT without the sentinel
+    j <- 0; i <- 0;
+    $while (i < m) {
+        p <- cmp_get32(w, sab + 4 * i);
+        $if (p != 0) { w[bwb + j] <- s[p - 1]; j += 1; }
+        i += 1;
+    }
+    ns <- (n + sample - 1) // sample;
+    co <- 24 + 16; wo <- co + 4 * (sigma + 1);
+    $if (d.len < wo + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
+    i <- 0;
+    $while (i <= sigma) { cmp_put32(d, co + 4 * i, 0); i += 1; }
+    i <- 0;
+    $while (i < n) { c <- s[i] as uint64; cmp_put32(d, co + 4 * (c + 1), cmp_get32(d, co + 4 * (c + 1)) + 1); i += 1; }
+    acc <- 0; i <- 0;
+    $while (i <= sigma) { acc += cmp_get32(d, co + 4 * i); cmp_put32(d, co + 4 * i, acc); i += 1; }
+    st <- cmp_wavelet_encode(w[bwb:bwb + n], d[wo:d.len], 1, w[wwb:w.len], &rr);
+    $if (st != 0) { $ret st; }
+    $if (d.len < wo + rr.n + 4 * ns + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
+    i <- 0;
+    $while (i < ns) { cmp_put32(d, wo + rr.n + 4 * i, cmp_get32(w, rb + 4 * (i * sample))); i += 1; }
+    cmp_put32(d, 24, n); cmp_put32(d, 28, sigma); cmp_put32(d, 32, sample); cmp_put32(d, 36, primary);
+    pl <- 4 * (sigma + 1) + rr.n + 4 * ns;
+    $ret cmp_frame_seal(d, 33, 255, 1, n, n, 16, pl, r);
+}
+
+# ---- operations
+$fn:"cmp_fm_hash"(uint64 row, uint64 slots) -> uint64 { $ret (row * 0x9E3779B1) & (slots - 1); }
+$fn:"cmp_fm_open"(&[uint8] f, &[uint8] slab, &CmpFm m) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 a <- 0; $var: uint64 wl <- 0; $var: uint64 wo <- 0; $var: uint64 c <- 0; $var: uint64 cnt <- 0; $var: uint64 k <- 0; $var: uint64 h <- 0; $var: uint64 row <- 0; $var: uint64 slots <- 8;
+    $var: uint64 prevc <- 0;
+    st <- cmp_frame_read(f, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    $if (fr.codec != 33) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
+    $if (fr.params_len != 16) { $ret ERR_CMP_BAD_FRAME; }
+    a <- fr.params_off;
+    m.n <- cmp_get32(f, a); m.sigma <- cmp_get32(f, a + 4); m.sample <- cmp_get32(f, a + 8); m.primary <- cmp_get32(f, a + 12);
+    $if (m.n == 0 || m.n != fr.raw_len || m.n != fr.elem_count || m.sigma == 0 || m.sigma > 256 || m.sample == 0 || m.sample > 1048576 || (m.sample & (m.sample - 1)) != 0 || m.primary > m.n) { $ret ERR_CMP_BAD_FRAME; }
+    m.ns <- (m.n + m.sample - 1) // m.sample;
+    m.c_off <- fr.payload_off; wo <- m.c_off + 4 * (m.sigma + 1);
+    $if (wo + 24 > fr.payload_off + fr.payload_len) { $ret ERR_CMP_BAD_FRAME; }
+    wl <- 24 + cmp_get16(f, wo + 16) + cmp_get32(f, wo + 20) + 4;
+    $if (fr.payload_len != 4 * (m.sigma + 1) + wl + 4 * m.ns || wo + wl > fr.payload_off + fr.payload_len) { $ret ERR_CMP_BAD_FRAME; }
+    st <- cmp_wm_open(f[wo:wo + wl], &m.wm);
+    $if (st != 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (m.wm.n != m.n || m.wm.unit != 1 || m.wm.sigma > m.sigma) { $ret ERR_CMP_BAD_FRAME; }
+    m.image <- f; m.samp_off <- wo + wl; m.slab <- slab; m.hslots <- 0;
+    # C against the wavelet counts
+    $if (cmp_get32(f, m.c_off) != 0 || cmp_get32(f, m.c_off + 4 * m.sigma) != m.n) { $ret ERR_CMP_BAD_FRAME; }
+    c <- 0;
+    $while (c < m.sigma) {
+        cnt <- cmp_wm_rank_at(&m.wm, c, m.n);
+        $if (cmp_get32(f, m.c_off + 4 * (c + 1)) != cmp_get32(f, m.c_off + 4 * c) + cnt) { $ret ERR_CMP_BAD_FRAME; }
+        c += 1;
+    }
+    $if (slab.len >= cmp_fm_slab_need(m.n, m.sample)) {
+        slots <- cmp_fm_slab_need(m.n, m.sample) // 8;
+        k <- 0;
+        $while (k < 8 * slots) { slab[k] <- 0; k += 1; }
+        k <- 0;
+        $while (k < m.ns) {
+            row <- cmp_get32(f, m.samp_off + 4 * k);
+            $if (row > m.n) { $ret ERR_CMP_BAD_FRAME; }
+            h <- cmp_fm_hash(row, slots);
+            $while (cmp_get32(slab, 8 * h) != 0) { h <- (h + 1) & (slots - 1); }
+            cmp_put32(slab, 8 * h, row + 1); cmp_put32(slab, 8 * h + 4, k);
+            k += 1;
+        }
+        m.hslots <- slots;
+    }
+    $ret 0;
+}
+# row after one LF step from row i (the BWT symbol at row i must not be the sentinel); the symbol is returned through sym
+$fn:"cmp_fm_lf"(&CmpFm m, uint64 row, &uint64 sym) -> uint64 {
+    $var: uint64 idx <- row; $var: uint64 c <- 0;
+    $if (row > m.primary) { idx <- row - 1; }
+    c <- cmp_wm_access_at(&m.wm, idx);
+    *sym <- c;
+    $ret 1 + cmp_get32(m.image, m.c_off + 4 * c) + cmp_wm_rank_at(&m.wm, c, idx);
+}
+# rows [lo, hi) of the suffixes that start with pat (hi - lo matches)
+$fn:"cmp_fm_range"(&CmpFm m, &[uint8] pat, &uint64 lo, &uint64 hi) {
+    $var: uint64 a <- 0; $var: uint64 b <- m.n + 1; $var: uint64 i <- pat.len; $var: uint64 c <- 0; $var: uint64 ia <- 0; $var: uint64 ib <- 0; $var: uint64 base <- 0;
+    $while (i > 0 && a < b) {
+        i -= 1; c <- pat[i] as uint64;
+        $if (c >= m.sigma) { a <- 0; b <- 0; }
+        $else {
+            ia <- a; ib <- b;
+            $if (a > m.primary) { ia <- a - 1; }
+            $if (b > m.primary) { ib <- b - 1; }
+            base <- 1 + cmp_get32(m.image, m.c_off + 4 * c);
+            a <- base + cmp_wm_rank_at(&m.wm, c, ia); b <- base + cmp_wm_rank_at(&m.wm, c, ib);
+        }
+    }
+    $if (a >= b) { a <- 0; b <- 0; }
+    *lo <- a; *hi <- b;
+    $ret;
+}
+$fn:"cmp_fm_count"(&CmpFm m, &[uint8] pat, &CmpRes r) -> int64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- 0;
+    $if (pat.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    cmp_fm_range(m, pat, &lo, &hi);
+    r.n <- hi - lo;
+    $ret 0;
+}
+# text position of the suffix at row (walks LF to a sampled position)
+$fn:"cmp_fm_position"(&CmpFm m, uint64 row0, &uint64 pos) -> int64 {
+    $var: uint64 row <- row0; $var: uint64 t <- 0; $var: uint64 h <- 0; $var: uint64 v <- 0; $var: uint64 sym <- 0;
+    $while (t < m.sample + 1) {
+        h <- cmp_fm_hash(row, m.hslots);
+        $while (true) {
+            v <- cmp_get32(m.slab, 8 * h);
+            $if (v == 0) { $break; }
+            $if (v - 1 == row) { *pos <- cmp_get32(m.slab, 8 * h + 4) * m.sample + t; $ret 0; }
+            h <- (h + 1) & (m.hslots - 1);
+        }
+        $if (row == m.primary || row == 0) { $ret ERR_CMP_BAD_FRAME; }
+        row <- cmp_fm_lf(m, row, &sym);
+        t += 1;
+    }
+    $ret ERR_CMP_BAD_FRAME;
+}
+$fn:"cmp_fm_locate"(&CmpFm m, &[uint8] pat, &[uint64] out, &CmpRes r) -> int64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 i <- 0; $var: uint64 pos <- 0; $var: int64 st <- 0;
+    $if (pat.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (m.hslots == 0) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    cmp_fm_range(m, pat, &lo, &hi);
+    r.n <- hi - lo;
+    i <- lo;
+    $while (i < hi && i - lo < out.len) {
+        st <- cmp_fm_position(m, i, &pos);
+        $if (st != 0) { $ret st; }
+        out[i - lo] <- pos;
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_fm_extract"(&CmpFm m, uint64 start, uint64 len, &[uint8] out) -> int64 {
+    $var: uint64 q <- 0; $var: uint64 row <- 0; $var: uint64 p <- 0; $var: uint64 sym <- 0; $var: uint64 end <- start + len;
+    $if (start > m.n || len > m.n - start) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (out.len < len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (len == 0) { $ret 0; }
+    q <- ((end + m.sample - 1) // m.sample) * m.sample;
+    $if (q >= m.n) { q <- m.n; row <- 0; }
+    $else { row <- cmp_get32(m.image, m.samp_off + 4 * (q // m.sample)); }
+    p <- q;
+    $while (p > start) {
+        $if (row == m.primary) { $ret ERR_CMP_BAD_FRAME; }
+        row <- cmp_fm_lf(m, row, &sym);
+        p -= 1;
+        $if (p < end) { out[p - start] <- sym as uint8; }
+    }
+    $ret 0;
+}
+$fn:"cmp_fm_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out, &[uint8] w) -> int64 {
+    $var: CmpFm m; $var: int64 st <- 0; $var: uint64 n <- fr.raw_len; $var: uint64 row <- 0; $var: uint64 p <- 0; $var: uint64 sym <- 0; $var: uint64 i <- 0; $var: CmpRes rr; $var: uint64 fb <- 0;
+    $var: uint64 sp <- 0; $var: uint64 tl <- 0;
+    st <- cmp_fm_open(f, w[0:0], &m);
+    $if (st != 0) { $ret st; }
+    $if (w.len < cmp_fm_decode_need(n)) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    p <- n; row <- 0;
+    $while (p > 0) {
+        $if (row == m.primary) { $ret ERR_CMP_BAD_FRAME; }
+        row <- cmp_fm_lf(&m, row, &sym);
+        p -= 1;
+        out[p] <- sym as uint8;
+        $if ((p % m.sample) == 0 && cmp_get32(f, m.samp_off + 4 * (p // m.sample)) != row) { $ret ERR_CMP_BAD_FRAME; }
+    }
+    $if (row != m.primary) { $ret ERR_CMP_BAD_FRAME; }
+    # canonical form: the encoding of the decoded text is this frame
+    fb <- cmp_fm_work_need(n);
+    st <- cmp_fm_encode(out[0:n], w[fb:w.len], m.sample, w[0:fb], &rr);
+    $if (st != 0) { $ret st; }
+    tl <- fr.params_len + fr.payload_len;
+    $if (rr.n != 24 + tl + 4) { $ret ERR_CMP_BAD_FRAME; }
+    i <- 0;
+    $while (i < tl) { $if (w[fb + 24 + i] != f[24 + i]) { $ret ERR_CMP_BAD_FRAME; } i += 1; }
+    $ret 0;
+}

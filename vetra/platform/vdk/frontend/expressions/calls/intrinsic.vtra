@@ -1,0 +1,109 @@
+$lang: 1;
+$import: ../../lexer;
+$import: ../../diagnostics;
+$import: ../../cursor;
+$import: ../../types;
+$import: ../../symbols;
+$import: ../../emit;
+$import: ../../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# intrinsic.vtra : the memory intrinsics load_u8 load_u16 load_u32 load_i8 load_i16 load_i32 load_i64 store_u8 store_u16 store_u32 store_i64 and addr_of.
+# The address operand is a pointer or an integer address; a load yields the loaded integer type, a store truncates its value to the width, addr_of gives the byte pointer of a place.
+
+# 1 to 7 loads, 8 to 11 stores, 12 addr_of, 0 no memory intrinsic
+$fn:"cv_intr_mem_kind"(uint64 tok) -> uint64 {
+    $if (cv_teq_at(tok, "load_u8")) { $ret 1; } $if (cv_teq_at(tok, "load_u16")) { $ret 2; } $if (cv_teq_at(tok, "load_u32")) { $ret 3; }
+    $if (cv_teq_at(tok, "load_i8")) { $ret 4; } $if (cv_teq_at(tok, "load_i16")) { $ret 5; } $if (cv_teq_at(tok, "load_i32")) { $ret 6; } $if (cv_teq_at(tok, "load_i64")) { $ret 7; }
+    $if (cv_teq_at(tok, "store_u8")) { $ret 8; } $if (cv_teq_at(tok, "store_u16")) { $ret 9; } $if (cv_teq_at(tok, "store_u32")) { $ret 10; } $if (cv_teq_at(tok, "store_i64")) { $ret 11; }
+    $if (cv_teq_at(tok, "addr_of")) { $ret 12; }
+    $ret 0;
+}
+
+# the integer type of intrinsic kind k
+$fn:"cv_intr_mem_type"(uint64 k) -> uint64 {
+    $switch (k) {
+        $case 1: { $ret cv_ty_int(8, 0); } $case 2: { $ret cv_ty_int(16, 0); } $case 3: { $ret cv_ty_int(32, 0); }
+        $case 4: { $ret cv_ty_int(8, 1); } $case 5: { $ret cv_ty_int(16, 1); } $case 6: { $ret cv_ty_int(32, 1); } $case 7: { $ret cv_ty_int(64, 1); }
+        $case 8: { $ret cv_ty_int(8, 0); } $case 9: { $ret cv_ty_int(16, 0); } $case 10: { $ret cv_ty_int(32, 0); }
+        else: { $ret cv_ty_int(64, 1); }
+    }
+    $ret 0;
+}
+
+# the current result as a pointer to the integer type tt (a pointer is cast, an integer address converted)
+$fn:"cv_intr_addr"(uint64 tt) -> uint64 {
+    $var: uint64 pt <- cv_fr_ptrto(tt); $var: uint64 v <- 0; $var: uint64 t <- 0; $var: uint64 i64t <- cv_ty_int(64, 0);
+    $if (cv_c[8] == 3) { cv_set(0, cv_c[9], cv_c[10] - (1 <&s 62)); }
+    $if (cv_c[8] == 4) { cv_decay_or_load(); }
+    $if (cv_c[8] == 1) { v <- cv_mat(); cv_set(0, v, cv_c[10]); }
+    $if (cv_c[8] != 0) { cv_fail("memory intrinsic address not in the converted subset"); $ret 0; }
+    v <- cv_c[9]; t <- cv_c[10];
+    $if (cv_lk[cv_ty_lt(t)] == 3) { $ret cv_opt(pt, v, pt, "ptrcast"); }
+    $if (cv_lk[cv_ty_lt(t)] != 0) { cv_fail("memory intrinsic address not in the converted subset"); $ret 0; }
+    $if (cv_ty_bits(t) != 64) { $if (cv_ty_sg(t) == 1) { v <- cv_opt(i64t, v, i64t, "sext"); } $else { v <- cv_opt(i64t, v, i64t, "zext"); } }
+    $ret cv_opt(pt, v, pt, "inttoptr");
+}
+
+# the intrinsic call at the cursor; false when the identifier is not a memory intrinsic
+$fn:"cv_intr_mem"(uint64 parent) -> bool {
+    $var: uint64 k <- cv_intr_mem_kind(cv_c[0]); $var: uint64 tt <- 0; $var: uint64 a <- 0; $var: uint64 v <- 0; $var: uint64 id <- 0; $var: uint64 vb <- 0; $var: uint64 u8p <- 0;
+    $if (k == 0) { $ret false; }
+    cv_nd(50, parent);
+    cv_adv(); cv_adv();
+    $if (k == 12) {
+        cv_place(0, parent);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (cv_c[8] != 4) { cv_fail("address of a value"); $ret true; }
+        u8p <- cv_fr_ptrto(cv_ty_int(8, 0)); a <- cv_c[9];
+        id <- cv_opt(u8p, a, u8p, "ptrcast");
+        cv_set(0, id, u8p);
+        $if (cv_stat[12] == 1) { cv_set(0, cv_opt(cv_ty_int(64, 1), cv_op1(id, cv_ty_int(64, 1), "ptrtoint"), cv_ty_int(64, 1), "trunc"), cv_ty_int(64, 1)); }
+        cv_expect(")"); $ret true;
+    }
+    tt <- cv_intr_mem_type(k);
+    cv_expr(1, 0, parent);
+    $if (cv_c[11] != 0) { $ret true; }
+    a <- cv_intr_addr(tt);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (k <= 7) {
+        id <- cv_op1(a, tt, "load.n");
+        cv_set(0, id, tt); cv_expect(")"); $ret true;
+    }
+    $if (!cv_is(",")) { cv_fail("wrong number of arguments"); $ret true; }
+    cv_adv();
+    cv_expr(1, tt, parent);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (cv_c[8] == 1) { cv_set(1, cv_wrap_imm(cv_c[9], cv_ty_bits(tt), 1), tt); cv_store_imm(a, cv_c[9] as int64); }
+    $else {
+        $if (cv_c[8] == 4) { cv_load_place(); }
+        $if (cv_c[8] != 0 || cv_lk[cv_ty_lt(cv_c[10])] != 0) { cv_fail("memory intrinsic value not in the converted subset"); $ret true; }
+        v <- cv_c[9]; vb <- cv_ty_bits(cv_c[10]);
+        $if (vb > cv_ty_bits(tt)) { v <- cv_opt(tt, v, tt, "trunc"); }
+        $else { $if (vb < cv_ty_bits(tt)) { $if (cv_ty_sg(cv_c[10]) == 1) { v <- cv_opt(tt, v, tt, "sext"); } $else { v <- cv_opt(tt, v, tt, "zext"); } } }
+        cv_store(v, a);
+    }
+    cv_set(2, 0, 0);
+    cv_expect(")");
+    $ret true;
+}
+
+# sqrt(x) and fabs(x) on a float value (fsqrt, fabs); false when the call is not one of them
+$fn:"cv_intr_float"(uint64 parent) -> bool {
+    $var: bool sq <- cv_teq_at(cv_c[0], "sqrt"); $var: uint64 ty <- 0; $var: uint64 id <- 0;
+    $if (!sq && !cv_teq_at(cv_c[0], "fabs")) { $ret false; }
+    cv_nd(50, parent);
+    cv_adv(); cv_adv();
+    cv_expr(1, 0, parent);
+    $if (cv_c[11] != 0) { $ret true; }
+    ty <- cv_c[10];
+    $if (cv_c[8] != 0 || !cv_is_float(ty)) { cv_fail("float intrinsic operand not in the converted subset"); $ret true; }
+    $if (sq) { id <- cv_op1(cv_c[9], ty, "fsqrt"); } $else { id <- cv_op1(cv_c[9], ty, "fabs"); }
+    cv_set(0, id, ty);
+    cv_expect(")");
+    $ret true;
+}

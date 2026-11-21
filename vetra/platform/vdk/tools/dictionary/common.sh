@@ -4,6 +4,7 @@ CLANG=${CLANG:-clang}
 HERE=$(cd "$(dirname "$0")" && pwd)
 DICT=$(cd "$HERE/../../dictionary" 2>/dev/null && pwd || echo "$HERE/../../dictionary")
 TARGETS=${TARGETS:-$DICT/targets.table}
+[ -f "$HERE/target_path.sh" ] && . "$HERE/target_path.sh"
 export LC_ALL=C
 
 # new_work : private temporary directory (removed by clean_work, files only)

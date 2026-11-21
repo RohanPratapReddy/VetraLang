@@ -1,0 +1,74 @@
+$lang: 1;
+# views.vtra : slice views and scan windows over a HybridStore (docs/platform/vvm/21 section 5): a view is a window clamped to the frame plus the epoch it was opened at; every access re-checks the epoch (ERR_CMP_VIEW_STALE) and stays inside the window.
+#   $struct:CmpView { uint64 start; uint64 len; uint64 epoch; }
+#   cmp_view_open(&CmpStore s, uint64 start, uint64 len, uint64 epoch, &CmpView v) -> int64     start above the store: ERR_CMP_OUT_OF_RANGE; len is clamped to the bytes left
+#   cmp_view_sub(&CmpView parent, uint64 off, uint64 len, &CmpView child) -> int64               a window inside a window (clamped; off above the parent: ERR_CMP_OUT_OF_RANGE), same epoch
+#   cmp_view_check(&CmpView v, uint64 epoch) -> int64                                             ERR_CMP_VIEW_STALE when the epoch differs
+#   cmp_view_get(&CmpStore s, &CmpView v, uint64 epoch, uint64 i, &CmpRes r) -> int64             byte i of the window
+#   cmp_view_decode(&CmpStore s, &CmpView v, uint64 epoch, uint64 off, uint64 len, &[uint8] out) -> int64   window bytes off .. off + len (ERR_CMP_OUT_OF_RANGE beyond the window)
+#   cmp_view_count(&CmpStore s, &CmpView v, uint64 epoch, &[uint8] pat, &CmpRes r) -> int64       overlapping matches that lie wholly inside the window; a pattern byte outside the alphabet gives zero without a scan
+#   cmp_view_find(&CmpStore s, &CmpView v, uint64 epoch, &[uint8] pat, &[uint64] out, &CmpRes r) -> int64   offsets relative to the window start (r.n total, out holds at most out.len)
+$import: ../errors;
+$import: ../foundation/frame;
+$import: ./hybrid_store;
+
+$struct:CmpView { uint64 start; uint64 len; uint64 epoch; }
+
+$buf[uint64:1] cmp_view_none;
+$fn:"cmp_view_open"(&CmpStore s, uint64 start, uint64 len, uint64 epoch, &CmpView v) -> int64 {
+    $if (start > s.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    v.start <- start; v.len <- len; v.epoch <- epoch;
+    $if (len > s.n - start) { v.len <- s.n - start; }
+    $ret 0;
+}
+$fn:"cmp_view_sub"(&CmpView parent, uint64 off, uint64 len, &CmpView child) -> int64 {
+    $if (off > parent.len) { $ret ERR_CMP_OUT_OF_RANGE; }
+    child.start <- parent.start + off; child.len <- len; child.epoch <- parent.epoch;
+    $if (len > parent.len - off) { child.len <- parent.len - off; }
+    $ret 0;
+}
+$fn:"cmp_view_check"(&CmpView v, uint64 epoch) -> int64 {
+    $if (v.epoch != epoch) { $ret ERR_CMP_VIEW_STALE; }
+    $ret 0;
+}
+$fn:"cmp_view_get"(&CmpStore s, &CmpView v, uint64 epoch, uint64 i, &CmpRes r) -> int64 {
+    $if (v.epoch != epoch) { $ret ERR_CMP_VIEW_STALE; }
+    $if (i >= v.len || v.start + v.len > s.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $ret cmp_hybrid_get(s, v.start + i, r);
+}
+$fn:"cmp_view_decode"(&CmpStore s, &CmpView v, uint64 epoch, uint64 off, uint64 len, &[uint8] out) -> int64 {
+    $if (v.epoch != epoch) { $ret ERR_CMP_VIEW_STALE; }
+    $if (off > v.len || len > v.len - off || v.start + v.len > s.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $ret cmp_hybrid_decode_slice(s, v.start + off, len, out);
+}
+$fn:"cmp_view_present"(&CmpStore s, &[uint8] pat) -> bool {
+    $var: uint64 j <- 0; $var: uint64 k <- 0; $var: bool hit <- true;
+    $if (s.codec != 3) { $ret true; }
+    $while (j < pat.len) {
+        k <- 0; hit <- false;
+        $while (k < s.alen) { $if (s.image[s.params_off + 8 + k] == pat[j]) { hit <- true; k <- s.alen; } k += 1; }
+        $if (hit == false) { $ret false; }
+        j += 1;
+    }
+    $ret true;
+}
+$fn:"cmp_view_find"(&CmpStore s, &CmpView v, uint64 epoch, &[uint8] pat, &[uint64] out, &CmpRes r) -> int64 {
+    $var: uint64 at <- 0; $var: uint64 total <- 0;
+    r.n <- 0;
+    $if (v.epoch != epoch) { $ret ERR_CMP_VIEW_STALE; }
+    $if (pat.len == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (v.start + v.len > s.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_view_present(s, pat) == false || pat.len > v.len) { $ret 0; }
+    $while (at + pat.len <= v.len) {
+        $if (cmp_hybrid_match_at(s, pat, v.start + at)) {
+            $if (total < out.len) { out[total] <- at; }
+            total += 1;
+        }
+        at += 1;
+    }
+    r.n <- total;
+    $ret 0;
+}
+$fn:"cmp_view_count"(&CmpStore s, &CmpView v, uint64 epoch, &[uint8] pat, &CmpRes r) -> int64 {
+    $ret cmp_view_find(s, v, epoch, pat, cmp_view_none[0:0], r);
+}

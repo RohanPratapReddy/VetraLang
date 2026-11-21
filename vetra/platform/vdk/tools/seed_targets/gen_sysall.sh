@@ -13,23 +13,23 @@ gen() {  # dir prefix hi note
         awk -v prefix="$2" -v hi="$3" -f "$HERE/sysall.awk" "$CSV"
     } > "$d/sysall.inc"
 }
-gen x86_64/linux   'Linux x86_64 syscall #' 0 'Linux x86_64 kernel numbers.'
-gen x86_64/android 'Linux x86_64 syscall #' 0 'Android uses the Linux kernel numbers unchanged; the app seccomp filter allows a subset (see syscalls.s).'
-gen x86_64/freebsd 'FreeBSD amd64 syscall #' 0 'FreeBSD amd64 numbers (syscall instruction, CF=1 error).'
-gen x86_64/openbsd 'OpenBSD amd64 syscall #' 0 'OpenBSD amd64 numbers.'
-gen x86_64/netbsd  'NetBSD amd64 syscall #' 0 'NetBSD amd64 numbers.'
-gen x86_64/macos   'macOS x86_64 (class 2 = BSD) syscall #' 33554432 'macOS BSD class: numbers already OR-ed with 0x2000000.'
-gen x86_32/linux   'Linux i386 int 0x80 syscall #' 0 'Linux i386 numbers (int 0x80 / vdso).'
-gen x86_32/android 'Linux i386 int 0x80 syscall #' 0 'Android x86 uses the Linux i386 numbers; sysenter via vdso.'
-gen x86_32/freebsd 'FreeBSD i386 (int 0x80) syscall #' 0 'FreeBSD i386 numbers (int 0x80, args on the stack, CF=1 error).'
+gen x86/sixtyfour/linux   'Linux x86_64 syscall #' 0 'Linux x86_64 kernel numbers.'
+gen x86/sixtyfour/android 'Linux x86_64 syscall #' 0 'Android uses the Linux kernel numbers unchanged; the app seccomp filter allows a subset (see syscalls.s).'
+gen x86/sixtyfour/freebsd 'FreeBSD amd64 syscall #' 0 'FreeBSD amd64 numbers (syscall instruction, CF=1 error).'
+gen x86/sixtyfour/openbsd 'OpenBSD amd64 syscall #' 0 'OpenBSD amd64 numbers.'
+gen x86/sixtyfour/netbsd  'NetBSD amd64 syscall #' 0 'NetBSD amd64 numbers.'
+gen x86/sixtyfour/macos   'macOS x86_64 (class 2 = BSD) syscall #' 33554432 'macOS BSD class: numbers already OR-ed with 0x2000000.'
+gen x86/thirtytwo/linux   'Linux i386 int 0x80 syscall #' 0 'Linux i386 numbers (int 0x80 / vdso).'
+gen x86/thirtytwo/android 'Linux i386 int 0x80 syscall #' 0 'Android x86 uses the Linux i386 numbers; sysenter via vdso.'
+gen x86/thirtytwo/freebsd 'FreeBSD i386 (int 0x80) syscall #' 0 'FreeBSD i386 numbers (int 0x80, args on the stack, CF=1 error).'
 # Windows: NT native numbers (volatile between builds: reference only; the kit calls ntdll/kernel32 exports resolved by hash).
-d=$OUT/x86_64/windows; mkdir -p "$d"
+d=$OUT/x86/sixtyfour/windows; mkdir -p "$d"
 {
     echo "# sysall.inc : GENERATED. Windows x64 NT native service numbers (SSDT index in eax). VOLATILE per build: reference only, never issued directly."
     awk 'BEGIN{FS="\n"} { l=$0; if (match(l,/Windows x64 NT native syscall 0x[0-9a-fA-F]+ Nt[A-Za-z0-9_]+/)==0) next
         split(substr(l,RSTART,RLENGTH),f," "); n=f[6]; nm=f[7]; if (nm in s) next; s[nm]=1; printf ".set NT_%s, %s\n", nm, n }' "$CSV"
 } > "$d/sysall.inc"
-d=$OUT/x86_32/windows; mkdir -p "$d"
+d=$OUT/x86/thirtytwo/windows; mkdir -p "$d"
 echo "# sysall.inc : Windows x86 has no stable public syscall numbers (WOW64 thunks via fs:[0xc0]); nothing is generated." > "$d/sysall.inc"
 # ARM family. Windows kits issue no raw service numbers (kernel32 / ntdll exports resolved by hash), so their files only say so.
 gen aarch64/linux   'Linux ARM_64 syscall #' 0 'Linux aarch64 (asm-generic) kernel numbers, svc #0, x8 = number.'
@@ -47,14 +47,14 @@ for d in aarch64/windows thumb/windows; do
     echo "# sysall.inc : Windows on ARM issues no raw service numbers (they change per build); kernel32 / ntdll exports are resolved by hash. Nothing is generated." > "$OUT/$d/sysall.inc"
 done
 # Wide family (riscv, loongarch, ppc64le, s390x, mips, sparcv9). FreeBSD numbers are machine independent: ppc64le borrows the amd64 rows.
-gen riscv64/linux     'Linux RISCV_64 syscall #' 0 'Linux riscv64 (asm-generic) kernel numbers, ecall, a7 = number.'
-gen riscv64/freebsd   'FreeBSD riscv64 syscall #' 0 'FreeBSD riscv64 numbers (ecall, t0 = number, t0 != 0 error flag).'
-gen riscv64/openbsd   'OpenBSD riscv64 syscall #' 0 'OpenBSD riscv64 numbers (ecall, t0 = number; convention follows the FreeBSD model, reference).'
-gen riscv32/linux     'Linux RISCV_32 syscall #' 0 'Linux riscv32 kernel numbers (time64 calls only).'
+gen riscv/sixtyfour/linux     'Linux RISCV_64 syscall #' 0 'Linux riscv64 (asm-generic) kernel numbers, ecall, a7 = number.'
+gen riscv/sixtyfour/freebsd   'FreeBSD riscv64 syscall #' 0 'FreeBSD riscv64 numbers (ecall, t0 = number, t0 != 0 error flag).'
+gen riscv/sixtyfour/openbsd   'OpenBSD riscv64 syscall #' 0 'OpenBSD riscv64 numbers (ecall, t0 = number; convention follows the FreeBSD model, reference).'
+gen riscv/thirtytwo/linux     'Linux RISCV_32 syscall #' 0 'Linux riscv32 kernel numbers (time64 calls only).'
 gen loongarch64/linux 'Linux LoongArch64 syscall #' 0 'Linux loongarch64 (asm-generic) kernel numbers, syscall 0, a7 = number.'
 gen ppc64le/linux     'Linux PPC64LE syscall #' 0 'Linux powerpc64le kernel numbers (sc, r0 = number, CR0.SO error flag).'
 gen ppc64le/freebsd   'FreeBSD amd64 syscall #' 0 'FreeBSD machine independent numbers (rows of the amd64 table; powerpc64le uses sc with CR0.SO error flag).'
 gen s390x/linux       'Linux S390X syscall #' 0 'Linux s390x kernel numbers (svc 0 with r1 = number).'
-gen mips64/linux      'Linux n64 syscall #' 0 'Linux MIPS n64 kernel numbers (syscall, v0 = number, a3 != 0 error flag).'
-gen mips32/linux      'Linux o32 syscall #' 0 'Linux MIPS o32 kernel numbers (syscall, v0 = number, a3 != 0 error flag).'
+gen mips/sixtyfour/linux      'Linux n64 syscall #' 0 'Linux MIPS n64 kernel numbers (syscall, v0 = number, a3 != 0 error flag).'
+gen mips/thirtytwo/linux      'Linux o32 syscall #' 0 'Linux MIPS o32 kernel numbers (syscall, v0 = number, a3 != 0 error flag).'
 gen sparcv9/linux     'Linux SPARCV9 syscall #' 0 'Linux sparc64 kernel numbers (ta 0x6d, g1 = number, carry error flag).'

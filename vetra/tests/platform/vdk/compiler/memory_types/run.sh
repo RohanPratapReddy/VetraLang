@@ -13,7 +13,7 @@ t_primitive || { echo "FAIL memory_types/primitive: the primitive compiler is no
 B=$T_DIR/bin; W=$T_DIR/work
 mkdir -p "$B" "$W"
 
-if ! PARTS_DIR=$PARTS sh "$HERE/../core/mkunit.sh" -q -o "$B/probe.vtra" -p memory_types,memory_conversions,prescan,constants_evaluator,units_loader,aggregate_types,aggregate_conversions,sum_types,sum_conversions,overload_sets "$HERE/../aggregate_types/probes/forward_stubs.vtra" "$HERE/probes/type_probe.vtra" 2>"$B/probe.log"; then
+if ! PARTS_DIR=$PARTS sh "$HERE/../core/mkunit.sh" -q -o "$B/probe.vtra" -p memory_types,memory_conversions,prescan,constants_evaluator,units_loader,aggregate_types,aggregate_conversions,sum_types,sum_conversions,overload_sets "$HERE/../aggregate/types/probes/forward_stubs.vtra" "$HERE/probes/type_probe.vtra" 2>"$B/probe.log"; then
     t_fail build.probe "mkunit failed: $(head -c 300 "$B/probe.log" | tr '\n' '|')"; t_summary; exit 1
 fi
 if ! "$PRIMITIVE" "$B/probe.vtra" -o "$B/probe" --arena-mb 48 2>>"$B/probe.log"; then

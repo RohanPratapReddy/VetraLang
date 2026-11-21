@@ -14,6 +14,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 DRIVER=${VBFX_DRIVER:?VBFX_DRIVER is not set}
 DD=${DICT_DIR:-$VETRA/platform/vdk/dictionary}
+. "$VETRA/platform/vdk/tools/dictionary/target_path.sh"
 TARGET=${TARGET:-x86_64_linux_gnu}
 export VBFX_DICT_DIR=${VBFX_DICT_DIR:-$DD}
 CACHE=${VETRA_CACHE_DIR:+$VETRA_CACHE_DIR/native}
@@ -59,8 +60,8 @@ if [ ! -x "$ELF" ]; then
     [ -n "$BIND" ] || BIND=/dev/null
     case $TARGET in aarch64*) ARCH=1 ;; riscv64*) ARCH=2 ;; *) ARCH=0 ;; esac
     { cat "$BIND" 2>/dev/null; echo "arch $ARCH"; } > "$T/bind"
-    { printf 'LW %s %s %s %s\n' "$(wc -c < "$DD/catalog.table")" "$(wc -c < "$DD/$TARGET/dictionary.table")" "$(wc -c < "$T/bind")" "$(wc -c < "$T/list")"
-      cat "$DD/catalog.table" "$DD/$TARGET/dictionary.table" "$T/bind" "$T/list"; } > "$T/in"
+    { printf 'LW %s %s %s %s\n' "$(wc -c < "$DD/catalog.table")" "$(wc -c < "$DD/$(target_path "$TARGET")/dictionary.table")" "$(wc -c < "$T/bind")" "$(wc -c < "$T/list")"
+      cat "$DD/catalog.table" "$DD/$(target_path "$TARGET")/dictionary.table" "$T/bind" "$T/list"; } > "$T/in"
     if "${VBFX_LOWER:?VBFX_LOWER is not set}" < "$T/in" > "$T/elf" 2> "$T/lerr"; then
         chmod +x "$T/elf"; mv "$T/elf" "$ELF"
     else

@@ -1,0 +1,713 @@
+$lang: 1;
+# vector.vtra : the vec.* operations (docs/platform/vbf/27-vector-and-atomic-operations.md). A vector value is a frame slot holding its lanes contiguously (a type read from `vec(%tE, L)` is an array like type with
+# the vector flag lw_tv). Two ways to lower an operation: (1) on x86_64, for a 16 byte vector, a dictionary row of the catalog kind simd_op (names simd.<op>.<type>, operands xmm0 and xmm1, result xmm0) when the row exists
+# without a relocation slot and its semantics are the ones of the specification; (2) the universal expansion: every lane is copied to a zeroed eight byte scratch slot, the existing scalar rows (or the float rows) compute the lane
+# and the result lane is copied back, so any operation lowers on every target that lowers its scalar lane operation. The listing line `vecscalar` (lw_st[37]) forces the expansion for every operation.
+#   lw_vec_dispatch() -> bool : true when the current mnemonic is a vec.* operation (lowered or failed through lw_fail).
+$import: $vdk::lowering::unit::state;
+$import: $vdk::lowering::unit::module;
+$import: $vdk::lowering::unit::table;
+$import: $vdk::lowering::encoding::encode;
+$import: $vdk::lowering::operations::ops;
+
+# scratch slots: 0 to 2 operand lanes, 3 accumulator, 4 result lane buffer
+$buf[uint64:8] lw_vsc;
+# 0 code, 1 vector type, 2 element type, 3 lane bytes, 4 lane bits, 5 lane count, 6 element kind, 7 result slot
+$buf[uint64:16] lw_vst;
+
+$fn:"lw_sfx"(str s) -> bool { $ret lw_st[28] > 4 && lw_str_eq_at(lw_st[27] + 4, lw_st[28] - 4, s); }
+
+# the operation code of the current mnemonic (the opcode numbers of the specification), zero when it is not a vec operation
+$fn:"lw_vec_code"() -> uint64 {
+    $if (!lw_str_eq_at(lw_st[27], 4, "vec.")) { $ret 0; }
+    $if (lw_sfx("splat")) { $ret 0xB0; } $if (lw_sfx("extract")) { $ret 0xB1; } $if (lw_sfx("insert")) { $ret 0xB2; }
+    $if (lw_sfx("shuffle")) { $ret 0xB3; } $if (lw_sfx("reduce")) { $ret 0xB4; } $if (lw_sfx("gather")) { $ret 0xB5; }
+    $if (lw_sfx("scatter")) { $ret 0xB6; } $if (lw_sfx("maskedload")) { $ret 0xB7; } $if (lw_sfx("maskedstore")) { $ret 0xB8; }
+    $if (lw_sfx("select")) { $ret 0xB9; }
+    $if (lw_sfx("add")) { $ret 0x100; } $if (lw_sfx("sub")) { $ret 0x101; } $if (lw_sfx("mul")) { $ret 0x102; } $if (lw_sfx("div")) { $ret 0x103; }
+    $if (lw_sfx("smin")) { $ret 0x104; } $if (lw_sfx("smax")) { $ret 0x105; } $if (lw_sfx("umin")) { $ret 0x106; } $if (lw_sfx("umax")) { $ret 0x107; }
+    $if (lw_sfx("fmin")) { $ret 0x108; } $if (lw_sfx("fmax")) { $ret 0x109; }
+    $if (lw_sfx("and")) { $ret 0x10A; } $if (lw_sfx("or")) { $ret 0x10B; } $if (lw_sfx("xor")) { $ret 0x10C; }
+    $if (lw_sfx("shl")) { $ret 0x10D; } $if (lw_sfx("lshr")) { $ret 0x10E; } $if (lw_sfx("ashr")) { $ret 0x10F; }
+    $if (lw_sfx("sadd_sat")) { $ret 0x110; } $if (lw_sfx("uadd_sat")) { $ret 0x111; } $if (lw_sfx("ssub_sat")) { $ret 0x112; } $if (lw_sfx("usub_sat")) { $ret 0x113; }
+    $if (lw_sfx("smulhi")) { $ret 0x114; } $if (lw_sfx("umulhi")) { $ret 0x115; } $if (lw_sfx("addc_sum")) { $ret 0x116; } $if (lw_sfx("addc_carry")) { $ret 0x117; }
+    $if (lw_sfx("neg")) { $ret 0x118; } $if (lw_sfx("abs")) { $ret 0x119; } $if (lw_sfx("not")) { $ret 0x11A; } $if (lw_sfx("sqrt")) { $ret 0x11B; }
+    $if (lw_sfx("popcnt")) { $ret 0x11C; } $if (lw_sfx("fma")) { $ret 0x11D; }
+    $if (lw_sfx("eq")) { $ret 0x120; } $if (lw_sfx("ne")) { $ret 0x121; } $if (lw_sfx("slt")) { $ret 0x122; } $if (lw_sfx("sle")) { $ret 0x123; }
+    $if (lw_sfx("sgt")) { $ret 0x124; } $if (lw_sfx("sge")) { $ret 0x125; } $if (lw_sfx("ult")) { $ret 0x126; } $if (lw_sfx("ule")) { $ret 0x127; }
+    $if (lw_sfx("ugt")) { $ret 0x128; } $if (lw_sfx("uge")) { $ret 0x129; } $if (lw_sfx("feq")) { $ret 0x12A; } $if (lw_sfx("fne")) { $ret 0x12B; }
+    $if (lw_sfx("flt")) { $ret 0x12C; } $if (lw_sfx("fle")) { $ret 0x12D; } $if (lw_sfx("fgt")) { $ret 0x12E; } $if (lw_sfx("fge")) { $ret 0x12F; }
+    $if (lw_sfx("movemask")) { $ret 0x130; }
+    $if (lw_sfx("widen_lo_s")) { $ret 0x131; } $if (lw_sfx("widen_hi_s")) { $ret 0x132; } $if (lw_sfx("widen_lo_u")) { $ret 0x133; } $if (lw_sfx("widen_hi_u")) { $ret 0x134; }
+    $if (lw_sfx("sitofp")) { $ret 0x138; } $if (lw_sfx("uitofp")) { $ret 0x139; } $if (lw_sfx("fptosi")) { $ret 0x13A; } $if (lw_sfx("fptoui")) { $ret 0x13B; }
+    $if (lw_sfx("fcvt")) { $ret 0x13C; } $if (lw_sfx("trunc")) { $ret 0x13D; } $if (lw_sfx("zext")) { $ret 0x13E; } $if (lw_sfx("sext")) { $ret 0x13F; }
+    $if (lw_sfx("bitcast")) { $ret 0x140; }
+    $if (lw_sfx("smul_wide_lo")) { $ret 0x141; } $if (lw_sfx("smul_wide_hi")) { $ret 0x142; } $if (lw_sfx("umul_wide_lo")) { $ret 0x143; } $if (lw_sfx("umul_wide_hi")) { $ret 0x144; }
+    $if (lw_sfx("dot4_s")) { $ret 0x145; } $if (lw_sfx("dot4_u")) { $ret 0x146; } $if (lw_sfx("dot2_s")) { $ret 0x147; } $if (lw_sfx("dot2_u")) { $ret 0x148; }
+    $if (lw_sfx("fdot")) { $ret 0x149; } $if (lw_sfx("hadd")) { $ret 0x14A; }
+    $if (lw_sfx("zip_lo")) { $ret 0x150; } $if (lw_sfx("zip_hi")) { $ret 0x151; } $if (lw_sfx("unzip_even")) { $ret 0x152; } $if (lw_sfx("unzip_odd")) { $ret 0x153; }
+    $if (lw_sfx("trn_even")) { $ret 0x154; } $if (lw_sfx("trn_odd")) { $ret 0x155; } $if (lw_sfx("reverse")) { $ret 0x156; } $if (lw_sfx("lane_splat")) { $ret 0x157; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- types
+$fn:"lw_vec_match"(uint64 i, uint64 kind, uint64 bits, uint64 lanes) -> bool {
+    $ret lw_tk[i] == 4 && lw_tv[i] != 0 && lw_tb[i] == lanes && lw_tk[lw_ta[i] as uint64] as uint64 == kind && lw_bits(lw_ta[i] as uint64) == bits;
+}
+
+# the vector type of an element kind (1 integer, 2 float), lane bits and lane count: a declared one or a new synthetic entry
+$fn:"lw_vec_find"(uint64 kind, uint64 bits, uint64 lanes) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- lw_st[12];
+    $var: uint64 e <- 0;
+    $var: uint64 sz <- bits // 8 * lanes;
+    $var: bool found <- false;
+    $while (i < 60000) { $if (lw_vec_match(i, kind, bits, lanes)) { $ret i; } i += 1; }
+    i <- 60100;
+    $while (i < n) { $if (lw_vec_match(i, kind, bits, lanes)) { $ret i; } i += 1; }
+    $if (kind == 1) { e <- lw_ty_int(bits); }
+    $else {
+        i <- 0;
+        $while (i < 60000 && !found) { $if (lw_tk[i] == 2 && lw_ta[i] as uint64 == bits) { e <- i; found <- true; } i += 1; }
+        $if (!found) {
+            $if (n >= 65000) { lw_fail(9349, "synthetic type table full"); $ret 0; }
+            lw_ty_set(n, LK_FLOAT, bits, 0, bits // 8, bits // 8); e <- n; n += 1;
+        }
+    }
+    $if (n >= 65000) { lw_fail(9349, "synthetic type table full"); $ret 0; }
+    lw_ty_set(n, LK_ARRAY, e, lanes, sz, 1);
+    lw_tal[n] <- sz; $if (sz > 64) { lw_tal[n] <- 64; }
+    lw_tv[n] <- 1; lw_td[n] <- 1;
+    lw_st[12] <- n + 1;
+    $ret n;
+}
+
+$fn:"lw_vec_setup"(uint64 vt) {
+    $var: uint64 e <- lw_ta[vt] as uint64;
+    lw_vst[1] <- vt; lw_vst[2] <- e; lw_vst[3] <- lw_tsz[e]; lw_vst[4] <- lw_bits(e); lw_vst[5] <- lw_tb[vt]; lw_vst[6] <- lw_tk[e] as uint64;
+    $if (lw_tk[vt] != 4 || lw_tv[vt] == 0 || lw_vst[3] == 0) { lw_fail(9348, "vector operand type not lowered"); }
+    $ret;
+}
+
+$fn:"lw_vec_scratch"() {
+    $var: uint64 k <- 0;
+    $while (k < 5) { lw_vsc[k] <- lw_new_slot(8, 8); k += 1; }
+    $ret;
+}
+
+# ---------------------------------------------------------------- lane access
+# lane of w bytes at src + off, zero extended into the eight byte scratch slot scr
+$fn:"lw_vl_cp"(uint64 scr, uint64 src, uint64 off, uint64 w) {
+    lw_movi(0, 0); lw_stm(scr, 0);
+    lw_lea(6, src + off); lw_lea(7, scr); lw_movi(1, w); lw_rep_movsb();
+    $ret;
+}
+
+# rax (normalised to wd bytes) into the result lane at off
+$fn:"lw_vl_put"(uint64 off, uint64 wd) {
+    lw_norm(wd * 8); lw_stm(lw_vsc[4], 0);
+    lw_lea(6, lw_vsc[4]); lw_lea(7, lw_vst[7] + off); lw_movi(1, wd); lw_rep_movsb();
+    $ret;
+}
+
+# bytes of operand k lane to the result lane
+$fn:"lw_vl_move"(uint64 k, uint64 lane, uint64 dst) {
+    $var: uint64 w <- lw_vst[3];
+    lw_lea(6, lw_vs[lw_ov[k]] + lane * w); lw_lea(7, lw_vst[7] + dst * w); lw_movi(1, w); lw_rep_movsb();
+    $ret;
+}
+
+$fn:"lw_vl_wr"(str cat) { lw_wrow(cat, lw_vst[4]); $ret; }
+$fn:"lw_vl_icmp"(str cat) { lw_vn_start("v_w"); lw_vn_num(lw_wvar(lw_vst[4])); lw_need_row(cat, false, 0); $ret; }
+$fn:"lw_vl_frow"(str cat, uint64 n) {
+    $var: uint64 k <- 0;
+    $while (k < n) { lw_ldx(k, lw_vsc[k]); k += 1; }
+    lw_vn_start("v_f"); lw_vn_num(lw_vst[4]); lw_need_row(cat, false, 0);
+    lw_rax_from_xmm0();
+    $ret;
+}
+
+# float condition of scratch lanes 0 and 1 (a, b) into rax as zero or one: pred 0 eq, 1 ne, 2 lt, 3 le, 4 gt, 5 ge (ordered except ne)
+$fn:"lw_vl_setcc"(uint64 cc) { lw_b(0x0F); lw_b(0x90 + cc); lw_b(0xC0); $ret; }
+
+$fn:"lw_vl_fcond"(uint64 pred) {
+    $var: bool swap <- pred == 2 || pred == 3;
+    lw_xonly("floating point");
+    lw_b(0x31); lw_b(0xC0); lw_b(0x31); lw_b(0xC9);
+    $if (swap) { lw_ldx(0, lw_vsc[1]); lw_ldx(1, lw_vsc[0]); } $else { lw_ldx(0, lw_vsc[0]); lw_ldx(1, lw_vsc[1]); }
+    $if (lw_vst[4] == 64) { lw_b(0x66); }
+    lw_b(0x0F); lw_b(0x2E); lw_b(0xC1);
+    $if (pred == 0) { lw_vl_setcc(4); lw_b(0x0F); lw_b(0x9B); lw_b(0xC1); lw_b(0x20); lw_b(0xC8); }
+    $else $if (pred == 1) { lw_vl_setcc(5); lw_b(0x0F); lw_b(0x9A); lw_b(0xC1); lw_b(0x08); lw_b(0xC8); }
+    $else $if (pred == 2 || pred == 4) { lw_vl_setcc(7); }
+    $else { lw_vl_setcc(3); }
+    $ret;
+}
+
+# rax = condition (zero or one) selects scratch lane x else lane y
+$fn:"lw_vl_pick"(uint64 x, uint64 y) {
+    lw_mov(7, 0); lw_ld(6, lw_vsc[x]); lw_ld(2, lw_vsc[y]);
+    lw_wrow("select", lw_vst[4]);
+    $ret;
+}
+
+$fn:"lw_vl_icat"(uint64 code) -> str {
+    $if (code == 0x100) { $ret "add.wrap"; } $if (code == 0x101) { $ret "sub.wrap"; } $if (code == 0x102) { $ret "mul.wrap"; }
+    $if (code == 0x10A) { $ret "and"; } $if (code == 0x10B) { $ret "or"; } $if (code == 0x10C) { $ret "xor"; }
+    $if (code == 0x10D) { $ret "shl.def"; } $if (code == 0x10E) { $ret "lshr.def"; } $if (code == 0x10F) { $ret "ashr.def"; }
+    $if (code == 0x110) { $ret "add.sat.s"; } $if (code == 0x111) { $ret "add.sat.u"; } $if (code == 0x112) { $ret "sub.sat.s"; } $if (code == 0x113) { $ret "sub.sat.u"; }
+    $if (code == 0x114) { $ret "mulhi.s"; } $if (code == 0x115) { $ret "mulhi.u"; }
+    $ret "";
+}
+
+# shifts with the specified counts: a count of at least the lane bits gives zero (shl, lshr) or the sign fill (ashr); the rows mask the count, so it is clamped here
+$fn:"lw_vl_shift"(uint64 code) {
+    $var: uint64 bits <- lw_vst[4];
+    $if (code == 0x10F) {
+        lw_movi(0, bits - 1); lw_stm(lw_vsc[3], 0);
+        lw_ld(7, lw_vsc[1]); lw_movi(6, bits - 1); lw_vl_icmp("icmp.ult");
+        lw_vl_pick(1, 3); lw_stm(lw_vsc[1], 0);
+        lw_ld(7, lw_vsc[0]); lw_ld(6, lw_vsc[1]); lw_vl_wr("ashr.def"); $ret;
+    }
+    lw_ld(7, lw_vsc[0]); lw_ld(6, lw_vsc[1]);
+    $if (code == 0x10D) { lw_vl_wr("shl.def"); } $else { lw_vl_wr("lshr.def"); }
+    lw_stm(lw_vsc[3], 0);
+    lw_ld(7, lw_vsc[1]); lw_movi(6, bits); lw_vl_icmp("icmp.ult");
+    lw_mov(7, 0); lw_ld(6, lw_vsc[3]); lw_movi(2, 0); lw_vl_wr("select");
+    $ret;
+}
+
+# binary lane operation on scratch lanes 0 and 1, result in rax (integer or float lanes by the element kind)
+$fn:"lw_vl_bin"(uint64 code) {
+    $var: str cat <- "";
+    $if (lw_vst[6] == 2) {
+        $if (code == 0x100) { lw_vl_frow("fadd", 2); $ret; } $if (code == 0x101) { lw_vl_frow("fsub", 2); $ret; }
+        $if (code == 0x102) { lw_vl_frow("fmul", 2); $ret; } $if (code == 0x103) { lw_vl_frow("fdiv", 2); $ret; }
+        $if (code == 0x108) { lw_vl_fcond(2); lw_vl_pick(0, 1); $ret; }
+        $if (code == 0x109) { lw_vl_fcond(4); lw_vl_pick(0, 1); $ret; }
+        lw_fail(9345, "vector operation on float lanes not lowered"); $ret;
+    }
+    $if (code >= 0x10D && code <= 0x10F) { lw_vl_shift(code); $ret; }
+    lw_ld(7, lw_vsc[0]); lw_ld(6, lw_vsc[1]);
+    cat <- lw_vl_icat(code);
+    $if (cat.len > 0) { lw_vl_wr(cat); $ret; }
+    $if (code == 0x104) { lw_vl_icmp("icmp.slt"); lw_vl_pick(0, 1); $ret; }
+    $if (code == 0x105) { lw_vl_icmp("icmp.sgt"); lw_vl_pick(0, 1); $ret; }
+    $if (code == 0x106) { lw_vl_icmp("icmp.ult"); lw_vl_pick(0, 1); $ret; }
+    $if (code == 0x107) { lw_vl_icmp("icmp.ugt"); lw_vl_pick(0, 1); $ret; }
+    lw_fail(9345, "vector operation on integer lanes not lowered");
+    $ret;
+}
+
+$fn:"lw_vl_icmp_cat"(uint64 code) -> str {
+    $if (code == 0x120) { $ret "icmp.eq"; } $if (code == 0x121) { $ret "icmp.ne"; } $if (code == 0x122) { $ret "icmp.slt"; } $if (code == 0x123) { $ret "icmp.sle"; }
+    $if (code == 0x124) { $ret "icmp.sgt"; } $if (code == 0x125) { $ret "icmp.sge"; } $if (code == 0x126) { $ret "icmp.ult"; } $if (code == 0x127) { $ret "icmp.ule"; }
+    $if (code == 0x128) { $ret "icmp.ugt"; }
+    $ret "icmp.uge";
+}
+
+# the lane computation of an element wise operation on the scratch lanes, result in rax
+$fn:"lw_vl_calc"(uint64 code) {
+    $var: bool fl <- lw_vst[6] == 2;
+    $var: uint64 bits <- lw_vst[4];
+    $if (code >= 0x120 && code <= 0x129) {
+        lw_ld(7, lw_vsc[0]); lw_ld(6, lw_vsc[1]); lw_vl_icmp(lw_vl_icmp_cat(code));
+        lw_mov(7, 0); lw_vl_wr("neg.wrap"); $ret;
+    }
+    $if (code >= 0x12A && code <= 0x12F) { lw_vl_fcond(code - 0x12A); lw_mov(7, 0); lw_vl_wr("neg.wrap"); $ret; }
+    $if (code == 0xB9) {
+        lw_ld(7, lw_vsc[0]); lw_movi(6, 0); lw_vl_icmp("icmp.ne");
+        lw_mov(7, 0); lw_ld(6, lw_vsc[1]); lw_ld(2, lw_vsc[2]); lw_vl_wr("select"); $ret;
+    }
+    $if (code == 0x116 || code == 0x117) {
+        lw_ld(7, lw_vsc[2]); lw_movi(6, 1); lw_vl_wr("and"); lw_mov(2, 0);
+        lw_ld(7, lw_vsc[0]); lw_ld(6, lw_vsc[1]);
+        $if (code == 0x116) { lw_vl_wr("add.carry.sum"); } $else { lw_vl_wr("add.carry.out"); }
+        $ret;
+    }
+    $if (code == 0x11D) {
+        lw_xonly("floating point");
+        lw_ldx(0, lw_vsc[0]); lw_ldx(1, lw_vsc[1]); lw_ldx(2, lw_vsc[2]);
+        lw_b(0xC4); lw_b(0xE2); $if (bits == 64) { lw_b(0xE9); } $else { lw_b(0x69); } lw_b(0x99); lw_b(0xC1);
+        lw_rax_from_xmm0(); $ret;
+    }
+    $if (code == 0x118) { $if (fl) { lw_vl_frow("fneg", 1); } $else { lw_ld(7, lw_vsc[0]); lw_vl_wr("neg.wrap"); } $ret; }
+    $if (code == 0x119) {
+        $if (fl) { lw_ld(7, lw_vsc[0]); lw_movi(6, lw_mask(bits - 1)); lw_vl_wr("and"); $ret; }
+        lw_ld(7, lw_vsc[0]); lw_vl_wr("neg.wrap"); lw_stm(lw_vsc[3], 0);
+        lw_ld(7, lw_vsc[0]); lw_movi(6, 0); lw_vl_icmp("icmp.slt");
+        lw_mov(7, 0); lw_ld(6, lw_vsc[3]); lw_ld(2, lw_vsc[0]); lw_vl_wr("select"); $ret;
+    }
+    $if (code == 0x11A) { lw_ld(7, lw_vsc[0]); lw_vl_wr("not"); $ret; }
+    $if (code == 0x11C) { lw_ld(7, lw_vsc[0]); lw_vl_wr("popcnt"); $ret; }
+    $if (code == 0x11B) {
+        lw_xonly("floating point");
+        lw_ldx(0, lw_vsc[0]);
+        $if (bits == 32) { lw_b(0xF3); } $else { lw_b(0xF2); }
+        lw_b(0x0F); lw_b(0x51); lw_b(0xC0);
+        lw_rax_from_xmm0(); $ret;
+    }
+    lw_vl_bin(code);
+    $ret;
+}
+
+$fn:"lw_vl_elem"(uint64 code, uint64 nops, uint64 rt) {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 w <- lw_vst[3];
+    lw_vec_scratch();
+    lw_vst[7] <- lw_define(rt);
+    $while (i < lw_vst[5]) {
+        off <- i * w; k <- 0;
+        $while (k < nops) { lw_vl_cp(lw_vsc[k], lw_vs[lw_ov[k]], off, w); k += 1; }
+        lw_vl_calc(code);
+        lw_vl_put(off, w);
+        i += 1;
+    }
+    $ret;
+}
+
+# ---------------------------------------------------------------- dictionary rows (x86_64, 16 byte vectors)
+# the catalog name of the first variant (i8) of the row family for an operation whose row matches the specification, "" when there is none
+$fn:"lw_vl_rowname"(uint64 code, uint64 ekind, uint64 bits) -> str {
+    $var: bool fi <- ekind == 1;
+    $var: bool ff <- ekind == 2;
+    $if (code == 0x100 && true) { $ret "simd.add.i8"; }
+    $if (code == 0x101) { $ret "simd.sub.i8"; }
+    $if (code == 0x102) { $ret "simd.mul.i8"; }
+    $if (code == 0x103 && ff) { $ret "simd.div.i8"; }
+    $if (code == 0x10A && fi) { $ret "simd.and.i8"; }
+    $if (code == 0x10B && fi) { $ret "simd.or.i8"; }
+    $if (code == 0x10C && fi) { $ret "simd.xor.i8"; }
+    $if (code == 0x11A && fi) { $ret "simd.not.i8"; }
+    $if (code == 0x118 && fi) { $ret "simd.neg.i8"; }
+    $if (code == 0x120 && fi) { $ret "simd.eq.i8"; }
+    $if (code == 0x121 && fi) { $ret "simd.ne.i8"; }
+    $if (code == 0x122 && fi && bits <= 32) { $ret "simd.lt.i8"; }
+    $if (code == 0x123 && fi && bits <= 32) { $ret "simd.le.i8"; }
+    $if (code == 0x124 && fi && bits <= 32) { $ret "simd.gt.i8"; }
+    $if (code == 0x125 && fi && bits <= 32) { $ret "simd.ge.i8"; }
+    $if (code == 0x12A && ff) { $ret "simd.eq.i8"; }
+    $if (code == 0x12B && ff) { $ret "simd.ne.i8"; }
+    $if (code == 0x12C && ff) { $ret "simd.lt.i8"; }
+    $if (code == 0x12D && ff) { $ret "simd.le.i8"; }
+    $if (code == 0x12E && ff) { $ret "simd.gt.i8"; }
+    $if (code == 0x12F && ff) { $ret "simd.ge.i8"; }
+    $if (code == 0x110 && fi && bits <= 16) { $ret "simd.sat_add.i8"; }
+    $if (code == 0x112 && fi && bits <= 16) { $ret "simd.sat_sub.i8"; }
+    $if (code == 0x114 && fi && bits == 16) { $ret "simd.mulhi.i8"; }
+    $ret "";
+}
+
+$fn:"lw_vl_try_row"(uint64 code, uint64 nops, uint64 rt) -> bool {
+    $var: str nm <- "";
+    $var: int64 base <- 0;
+    $var: int64 li <- 0;
+    $var: uint64 ti <- 0;
+    $var: uint64 bits <- lw_vst[4];
+    $var: uint64 k <- 0;
+    $if (lw_arch() != 0 || lw_st[37] != 0 || lw_tsz[lw_vst[1]] != 16) { $ret false; }
+    nm <- lw_vl_rowname(code, lw_vst[6], bits);
+    $if (nm.len == 0) { $ret false; }
+    $if (lw_vst[6] == 2) { $if (bits == 32) { ti <- 5; } $else { ti <- 6; } }
+    $else $if (bits == 16) { ti <- 1; } $else $if (bits == 32) { ti <- 2; } $else $if (bits == 64) { ti <- 3; }
+    base <- lw_cat_idk("simd_op", nm);
+    $if (base < 0) { $ret false; }
+    lw_vn_start("x");
+    li <- lw_row_find(base as uint64 + ti, false);
+    $if (li < 0) { $ret false; }
+    $while (k < nops) { lw_b(0x0F); lw_b(0x10); lw_modrm_bp(k, lw_vs[lw_ov[k]]); k += 1; }
+    lw_call_fx(2, lw_helper(li as uint64, 0));
+    lw_vst[7] <- lw_define(rt);
+    lw_b(0x0F); lw_b(0x11); lw_modrm_bp(0, lw_vst[7]);
+    $ret true;
+}
+
+# ---------------------------------------------------------------- lane maps, reductions, widening, dot products
+# source of result lane j of the two operand lane maps: operand index * 256 + lane
+$fn:"lw_vl_map"(uint64 code, uint64 j, uint64 n) -> uint64 {
+    $var: uint64 h <- n // 2;
+    $var: uint64 m <- j // 2;
+    $if (code == 0x150) { $if (j % 2 == 0) { $ret m; } $ret 256 + m; }
+    $if (code == 0x151) { $if (j % 2 == 0) { $ret h + m; } $ret 256 + h + m; }
+    $if (code == 0x152) { $if (j < h) { $ret 2 * j; } $ret 256 + 2 * (j - h); }
+    $if (code == 0x153) { $if (j < h) { $ret 2 * j + 1; } $ret 256 + 2 * (j - h) + 1; }
+    $if (code == 0x154) { $if (j % 2 == 0) { $ret j; } $ret 256 + j - 1; }
+    $ret 0;
+}
+
+$fn:"lw_vl_reduce_code"() -> uint64 {
+    $var: uint64 s <- lw_ows[0] as uint64;
+    $var: uint64 n <- lw_owl[0] as uint64;
+    $if (lw_str_eq_at(s, n, "add") || lw_str_eq_at(s, n, "fadd") || lw_str_eq_at(s, n, "fadd.fast")) { $ret 0x100; }
+    $if (lw_str_eq_at(s, n, "mul") || lw_str_eq_at(s, n, "fmul")) { $ret 0x102; }
+    $if (lw_str_eq_at(s, n, "and")) { $ret 0x10A; } $if (lw_str_eq_at(s, n, "or")) { $ret 0x10B; } $if (lw_str_eq_at(s, n, "xor")) { $ret 0x10C; }
+    $if (lw_str_eq_at(s, n, "smin")) { $ret 0x104; } $if (lw_str_eq_at(s, n, "smax")) { $ret 0x105; }
+    $if (lw_str_eq_at(s, n, "umin")) { $ret 0x106; } $if (lw_str_eq_at(s, n, "umax")) { $ret 0x107; }
+    $if (lw_str_eq_at(s, n, "fmin")) { $ret 0x108; } $if (lw_str_eq_at(s, n, "fmax")) { $ret 0x109; }
+    lw_fail(9347, "reduction word not lowered");
+    $ret 0;
+}
+
+$fn:"lw_vl_reduce"() {
+    $var: uint64 code <- lw_vl_reduce_code();
+    $var: uint64 i <- 1;
+    $var: uint64 w <- lw_vst[3];
+    lw_vec_scratch();
+    lw_vl_cp(lw_vsc[0], lw_vs[lw_ov[1]], 0, w);
+    $while (i < lw_vst[5]) {
+        lw_vl_cp(lw_vsc[1], lw_vs[lw_ov[1]], i * w, w);
+        lw_vl_bin(code); lw_norm(lw_vst[4]); lw_stm(lw_vsc[0], 0);
+        i += 1;
+    }
+    lw_ld(0, lw_vsc[0]);
+    lw_result(lw_vst[2]);
+    $ret;
+}
+
+# widening, widening product and conversion: lanes of the source are read at lane s, written to lane j of the result (wd bytes)
+$fn:"lw_vl_widen"(uint64 code) {
+    $var: uint64 n <- lw_vst[5] // 2;
+    $var: uint64 w <- lw_vst[3];
+    $var: uint64 bits <- lw_vst[4];
+    $var: uint64 rt <- lw_vec_find(1, bits * 2, n);
+    $var: uint64 j <- 0;
+    $var: uint64 s <- 0;
+    $var: bool hi <- code == 0x132 || code == 0x134 || code == 0x142 || code == 0x144;
+    $var: bool sg <- code == 0x131 || code == 0x132 || code == 0x141 || code == 0x142;
+    $var: bool prod <- code >= 0x141;
+    $if (bits > 32) { lw_fail(9348, "widening of 64 bit lanes not lowered"); $ret; }
+    lw_vec_scratch();
+    lw_vst[7] <- lw_define(rt);
+    $while (j < n) {
+        s <- j; $if (hi) { s <- j + n; }
+        lw_vl_cp(lw_vsc[0], lw_vs[lw_ov[0]], s * w, w);
+        $if (prod) {
+            lw_vl_cp(lw_vsc[1], lw_vs[lw_ov[1]], s * w, w);
+            lw_ld(7, lw_vsc[0]); lw_ld(6, lw_vsc[1]);
+            $if (sg) { lw_sext_reg(7, bits); lw_sext_reg(6, bits); }
+            lw_wrow("mul.wrap", 64);
+        } $else {
+            lw_ld(0, lw_vsc[0]);
+            $if (sg) { lw_sext_rax(bits); }
+        }
+        lw_vl_put(j * 2 * w, 2 * w);
+        j += 1;
+    }
+    $ret;
+}
+
+$fn:"lw_vl_dot"(uint64 code) {
+    $var: uint64 g <- 4;
+    $var: uint64 n <- 0;
+    $var: uint64 w <- lw_vst[3];
+    $var: uint64 bits <- lw_vst[4];
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: bool sg <- code == 0x145 || code == 0x147;
+    $var: uint64 rt <- 0;
+    $if (code == 0x147 || code == 0x148) { g <- 2; }
+    n <- lw_vst[5] // g;
+    rt <- lw_vec_find(1, 32, n);
+    $if ((g == 4 && bits != 8) || (g == 2 && bits != 16)) { lw_fail(9348, "dot product lane type not lowered"); $ret; }
+    lw_vec_scratch();
+    lw_vst[7] <- lw_define(rt);
+    $while (j < n) {
+        lw_movi(0, 0); lw_stm(lw_vsc[3], 0);
+        k <- 0;
+        $while (k < g) {
+            lw_vl_cp(lw_vsc[0], lw_vs[lw_ov[0]], (g * j + k) * w, w);
+            lw_vl_cp(lw_vsc[1], lw_vs[lw_ov[1]], (g * j + k) * w, w);
+            lw_ld(7, lw_vsc[0]); lw_ld(6, lw_vsc[1]);
+            $if (sg) { lw_sext_reg(7, bits); lw_sext_reg(6, bits); }
+            lw_wrow("mul.wrap", 64);
+            lw_mov(6, 0); lw_ld(7, lw_vsc[3]); lw_wrow("add.wrap", 64); lw_stm(lw_vsc[3], 0);
+            k += 1;
+        }
+        lw_ld(0, lw_vsc[3]);
+        lw_vl_put(j * 4, 4);
+        j += 1;
+    }
+    $ret;
+}
+
+$fn:"lw_vl_fdot"() {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- lw_vst[3];
+    $if (lw_vst[6] != 2) { lw_fail(9348, "fdot needs float lanes"); $ret; }
+    lw_vec_scratch();
+    lw_movi(0, 0); lw_stm(lw_vsc[3], 0);
+    $while (i < lw_vst[5]) {
+        lw_vl_cp(lw_vsc[0], lw_vs[lw_ov[0]], i * w, w);
+        lw_vl_cp(lw_vsc[1], lw_vs[lw_ov[1]], i * w, w);
+        lw_vl_frow("fmul", 2); lw_stm(lw_vsc[1], 0);
+        lw_ld(0, lw_vsc[3]); lw_stm(lw_vsc[0], 0);
+        lw_vl_frow("fadd", 2); lw_stm(lw_vsc[3], 0);
+        i += 1;
+    }
+    lw_ld(0, lw_vsc[3]);
+    lw_result(lw_vst[2]);
+    $ret;
+}
+
+$fn:"lw_vl_hadd"() {
+    $var: uint64 j <- 0;
+    $var: uint64 h <- lw_vst[5] // 2;
+    $var: uint64 w <- lw_vst[3];
+    $var: uint64 k <- 0;
+    $var: uint64 m <- 0;
+    lw_vec_scratch();
+    lw_vst[7] <- lw_define(lw_vst[1]);
+    $while (j < lw_vst[5]) {
+        k <- 0; m <- j;
+        $if (j >= h) { k <- 1; m <- j - h; }
+        lw_vl_cp(lw_vsc[0], lw_vs[lw_ov[k]], 2 * m * w, w);
+        lw_vl_cp(lw_vsc[1], lw_vs[lw_ov[k]], (2 * m + 1) * w, w);
+        lw_vl_bin(0x100);
+        lw_vl_put(j * w, w);
+        j += 1;
+    }
+    $ret;
+}
+
+# saturating float to integer of the same width (the rows with that name need relocations): the plain conversion row, then the range fixes with float compares. The lane is scratch 0.
+$fn:"lw_vl_fk"(uint64 slot, uint64 pat) { lw_movi(0, pat); lw_stm(slot, 0); $ret; }
+
+$fn:"lw_vl_f2i"(bool sg, uint64 fb) {
+    $var: uint64 big <- 0;
+    $var: uint64 top <- 0;
+    $var: uint64 lim <- 0;
+    lw_xonly("floating point");
+    $if (sg) {
+        $if (fb == 32) { lim <- 0x4F000000; } $else { lim <- 0x43E0000000000000; }
+        lw_ldx(0, lw_vsc[0]); lw_vn_start("v_f"); lw_vn_num(fb); lw_vn_str("_i"); lw_vn_num(fb); lw_need_row("fptosi", false, 0); lw_stm(lw_vsc[2], 0);
+        lw_movi(0, lw_mask(fb - 1)); lw_stm(lw_vsc[3], 0);
+        lw_vl_fk(lw_vsc[1], lim); lw_vl_fcond(5); lw_vl_pick(3, 2); lw_stm(lw_vsc[2], 0);
+        lw_ld(0, lw_vsc[0]); lw_stm(lw_vsc[1], 0); lw_movi(0, 0); lw_stm(lw_vsc[3], 0);
+        lw_vl_fcond(0); lw_vl_pick(2, 3);
+        $ret;
+    }
+    $if (fb == 64) {
+        lw_vl_fk(lw_vsc[1], 0x43E0000000000000); lw_vl_fcond(5); lw_stm(lw_vsc[3], 0);
+        lw_vl_frow("fsub", 2); lw_stm(lw_vsc[2], 0);
+        lw_ldx(0, lw_vsc[2]); lw_vn_start("v_f64_i64"); lw_need_row("fptosi", false, 0);
+        lw_mov(7, 0); lw_movi(6, 0x8000000000000000); lw_wrow("xor", 64); lw_stm(lw_vsc[2], 0);
+        lw_ldx(0, lw_vsc[0]); lw_vn_start("v_f64_i64"); lw_need_row("fptosi", false, 0); lw_stm(lw_vsc[4], 0);
+        lw_ld(0, lw_vsc[3]); lw_vl_pick(2, 4); lw_stm(lw_vsc[2], 0);
+        lw_movi(0, 0xFFFFFFFFFFFFFFFF); lw_stm(lw_vsc[3], 0); lw_vl_fk(lw_vsc[1], 0x43F0000000000000); lw_vl_fcond(5); lw_vl_pick(3, 2); lw_stm(lw_vsc[2], 0);
+        lw_movi(0, 0); lw_stm(lw_vsc[3], 0); lw_vl_fk(lw_vsc[1], 0); lw_vl_fcond(4); lw_vl_pick(2, 3);
+        $ret;
+    }
+    lw_ldx(0, lw_vsc[0]); lw_vn_start("v_f32_i64"); lw_need_row("fptosi", false, 0); lw_stm(lw_vsc[2], 0);
+    lw_movi(0, 0xFFFFFFFF); lw_stm(lw_vsc[3], 0); lw_vl_fk(lw_vsc[1], 0x4F800000); lw_vl_fcond(5); lw_vl_pick(3, 2); lw_stm(lw_vsc[2], 0);
+    lw_movi(0, 0); lw_stm(lw_vsc[3], 0); lw_vl_fk(lw_vsc[1], 0); lw_vl_fcond(4); lw_vl_pick(2, 3);
+    $ret;
+}
+
+# unsigned 64 bit integer to f64 (the row needs a relocation): halve with the low bit kept, convert, double, choose by the sign bit
+$fn:"lw_vl_u2f"() {
+    lw_xonly("floating point");
+    lw_ld(7, lw_vsc[0]); lw_movi(6, 1); lw_wrow("lshr.def", 64); lw_stm(lw_vsc[1], 0);
+    lw_ld(7, lw_vsc[0]); lw_movi(6, 1); lw_wrow("and", 64); lw_mov(6, 0); lw_ld(7, lw_vsc[1]); lw_wrow("or", 64);
+    lw_mov(7, 0); lw_vn_start("v_f64_i64"); lw_need_row("sitofp", false, 0); lw_rax_from_xmm0(); lw_stm(lw_vsc[1], 0);
+    lw_ldx(0, lw_vsc[1]); lw_ldx(1, lw_vsc[1]); lw_vn_start("v_f64"); lw_need_row("fadd", false, 0); lw_rax_from_xmm0(); lw_stm(lw_vsc[1], 0);
+    lw_ld(7, lw_vsc[0]); lw_vn_start("v_f64_i64"); lw_need_row("sitofp", false, 0); lw_rax_from_xmm0(); lw_stm(lw_vsc[2], 0);
+    lw_ld(7, lw_vsc[0]); lw_movi(6, 0); lw_vn_start("v_w64"); lw_need_row("icmp.slt", false, 0);
+    lw_mov(7, 0); lw_ld(6, lw_vsc[1]); lw_ld(2, lw_vsc[2]); lw_wrow("select", 64);
+    $ret;
+}
+
+$fn:"lw_vl_convert"(uint64 code) {
+    $var: uint64 rt <- lw_ov[0];
+    $var: uint64 de <- lw_ta[rt] as uint64;
+    $var: uint64 wd <- lw_tsz[de];
+    $var: uint64 db <- lw_bits(de);
+    $var: uint64 w <- 0;
+    $var: uint64 sb <- 0;
+    $var: uint64 sv <- 0;
+    $var: uint64 i <- 0;
+    lw_vec_setup(lw_tov(1));
+    $if (lw_failed()) { $ret; }
+    w <- lw_vst[3]; sb <- lw_vst[4];
+    $if (code == 0x140) {
+        lw_vst[7] <- lw_define(rt);
+        lw_lea(6, lw_vs[lw_ov[1]]); lw_lea(7, lw_vst[7]); lw_movi(1, lw_tsz[rt]); lw_rep_movsb();
+        $ret;
+    }
+    lw_vec_scratch();
+    lw_vst[7] <- lw_define(rt);
+    $while (i < lw_vst[5]) {
+        lw_vl_cp(lw_vsc[0], lw_vs[lw_ov[1]], i * w, w);
+        $if (code == 0x13D || code == 0x13E) { lw_ld(0, lw_vsc[0]); }
+        $else $if (code == 0x13F) { lw_ld(0, lw_vsc[0]); lw_sext_rax(sb); }
+        $else $if (code == 0x139 && sb == 64) { lw_vl_u2f(); }
+        $else $if (code == 0x13A || code == 0x13B) { lw_vl_f2i(code == 0x13A, sb); }
+        $else $if (code == 0x138 || code == 0x139) {
+            sv <- 64; $if (sb == 32) { sv <- 32; }
+            lw_ld(7, lw_vsc[0]);
+            lw_vn_start("v_f"); lw_vn_num(db); lw_vn_str("_i"); lw_vn_num(sv);
+            $if (code == 0x138) { lw_need_row("sitofp", false, 0); } $else { lw_need_row("uitofp", false, 0); }
+            lw_rax_from_xmm0();
+        }
+        $else {
+            lw_ldx(0, lw_vsc[0]);
+            lw_vn_start("v_f"); lw_vn_num(sb); lw_need_row("fcvt", false, 0);
+            lw_rax_from_xmm0();
+        }
+        lw_vl_put(i * wd, wd);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"lw_vl_movemask"() {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- lw_vst[3];
+    lw_vec_scratch();
+    lw_movi(0, 0); lw_stm(lw_vsc[3], 0);
+    $while (i < lw_vst[5]) {
+        lw_vl_cp(lw_vsc[0], lw_vs[lw_ov[0]], i * w, w);
+        lw_ld(7, lw_vsc[0]); lw_movi(6, 0); lw_vl_icmp("icmp.slt");
+        $if (i > 0) { lw_mov(7, 0); lw_movi(6, i); lw_wrow("shl.def", 64); }
+        lw_mov(6, 0); lw_ld(7, lw_vsc[3]); lw_wrow("or", 64); lw_stm(lw_vsc[3], 0);
+        i += 1;
+    }
+    lw_ld(0, lw_vsc[3]);
+    lw_result(LW_T64);
+    $ret;
+}
+
+# lanes moved by index: splat, insert, extract and the shuffles
+$fn:"lw_vl_shuffle"(uint64 code, uint64 rt) {
+    $var: uint64 n <- lw_tb[rt];
+    $var: uint64 j <- 0;
+    $var: uint64 src <- 0;
+    $var: uint64 big <- lw_vst[5];
+    $var: uint64 idx <- 0;
+    lw_vst[7] <- lw_define(rt);
+    $while (j < n) {
+        $if (code == 0xB3) {
+            idx <- lw_ea[lw_oe0[3] as uint64 + j] as uint64;
+            $if (idx < big) { src <- idx; } $else { src <- 256 + idx - big; }
+        }
+        $else $if (code == 0x155) { $if (j % 2 == 0) { src <- j + 1; } $else { src <- 256 + j; } }
+        $else $if (code == 0x156) { src <- big - 1 - j; }
+        $else $if (code == 0x157) { src <- lw_ov[1]; }
+        $else { src <- lw_vl_map(code, j, n); }
+        lw_vl_move(src // 256, src % 256, j);
+        j += 1;
+    }
+    $ret;
+}
+
+# ---------------------------------------------------------------- memory operations
+# test lane i of the mask operand, the body follows when it is nonzero; returns the hole to patch
+$fn:"lw_vl_mask_test"(uint64 maskop, uint64 i) -> uint64 {
+    lw_vl_cp(lw_vsc[0], lw_vs[lw_ov[maskop]], i * lw_vst[3], lw_vst[3]);
+    lw_ld(7, lw_vsc[0]); lw_movi(6, 0); lw_vl_icmp("icmp.ne");
+    lw_test_eax();
+    $ret lw_jcc_hole(4);
+}
+
+# rax = base operand + signed index lane i (scaled), or + i * w when idxop is 99
+$fn:"lw_vl_addr"(uint64 baseop, uint64 idxop, uint64 i) {
+    $var: uint64 wi <- 0;
+    $var: uint64 w <- lw_vst[3];
+    $if (idxop == 99) { lw_movi(6, i * w); }
+    $else {
+        wi <- lw_tsz[lw_ta[lw_tov(idxop)] as uint64];
+        lw_vl_cp(lw_vsc[1], lw_vs[lw_ov[idxop]], i * wi, wi);
+        lw_ld(7, lw_vsc[1]); lw_sext_reg(7, wi * 8); lw_movi(6, w); lw_wrow("mul.wrap", 64);
+        lw_mov(6, 0);
+    }
+    lw_arg(baseop, 7, 64);
+    lw_vn_start("v_o"); lw_need_row("gep.byte", false, 0);
+    $ret;
+}
+
+$fn:"lw_vl_memory"(uint64 code, uint64 rt) {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- lw_vst[3];
+    $var: uint64 hole <- 0;
+    $var: uint64 mask <- 3;
+    $var: uint64 idx <- 2;
+    $var: uint64 pass <- 4;
+    $var: uint64 base <- 1;
+    $var: uint64 valop <- 0;
+    lw_vec_scratch();
+    $if (code == 0xB7) { mask <- 2; idx <- 99; pass <- 3; }
+    $if (code == 0xB8) { mask <- 2; idx <- 99; valop <- 0; }
+    $if (code == 0xB6) { valop <- 0; }
+    $if (code == 0xB5 || code == 0xB7) {
+        lw_vst[7] <- lw_define(rt);
+        lw_lea(6, lw_vs[lw_ov[pass]]); lw_lea(7, lw_vst[7]); lw_movi(1, lw_tsz[rt]); lw_rep_movsb();
+    }
+    $while (i < lw_vst[5]) {
+        hole <- lw_vl_mask_test(mask, i);
+        lw_vl_addr(base, idx, i);
+        $if (code == 0xB5 || code == 0xB7) { lw_mov(6, 0); lw_lea(7, lw_vst[7] + i * w); }
+        $else { lw_mov(7, 0); lw_lea(6, lw_vs[lw_ov[valop]] + i * w); }
+        lw_movi(1, w); lw_rep_movsb();
+        lw_hole_here(hole);
+        i += 1;
+    }
+    $ret;
+}
+
+# ---------------------------------------------------------------- dispatch
+$fn:"lw_vec_dispatch"() -> bool {
+    $var: uint64 code <- lw_vec_code();
+    $var: uint64 vt <- 0;
+    $var: uint64 rt <- 0;
+    $var: uint64 nops <- 2;
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $if (code == 0) { $ret false; }
+    $if (code == 0xB0) {
+        rt <- lw_ov[0]; lw_vec_setup(rt); $if (lw_failed()) { $ret true; }
+        lw_vst[7] <- lw_define(rt);
+        $while (i < lw_vst[5]) {
+            lw_lea(6, lw_vs[lw_ov[1]]); lw_lea(7, lw_vst[7] + i * lw_vst[3]); lw_movi(1, lw_vst[3]); lw_rep_movsb(); i += 1;
+        }
+        $ret true;
+    }
+    $if (code == 0xB4) { lw_vec_setup(lw_tov(1)); $if (!lw_failed()) { lw_vl_reduce(); } $ret true; }
+    $if (code == 0xB6 || code == 0xB8) { lw_vec_setup(lw_tov(0)); $if (!lw_failed()) { lw_vl_memory(code, LW_TNONE); } $ret true; }
+    $if (code == 0xB5 || code == 0xB7) { rt <- lw_ov[0]; lw_vec_setup(rt); $if (!lw_failed()) { lw_vl_memory(code, rt); } $ret true; }
+    $if (code >= 0x138 && code <= 0x140) { lw_vl_convert(code); $ret true; }
+    $if (code == 0xB9) {
+        lw_vec_setup(lw_tov(1)); $if (lw_failed()) { $ret true; }
+        lw_vl_elem(code, 3, lw_tov(1)); $ret true;
+    }
+    lw_vec_setup(lw_tov(0));
+    $if (lw_failed()) { $ret true; }
+    vt <- lw_vst[1]; w <- lw_vst[3];
+    $if (code == 0xB1) {
+        lw_vec_scratch();
+        lw_vst[7] <- lw_define(lw_vst[2]);
+        lw_movi(0, 0); lw_stm(lw_vst[7], 0);
+        lw_lea(6, lw_vs[lw_ov[0]] + lw_ov[1] * w); lw_lea(7, lw_vst[7]); lw_movi(1, w); lw_rep_movsb();
+        $ret true;
+    }
+    $if (code == 0xB2) {
+        lw_vst[7] <- lw_define(vt);
+        lw_lea(6, lw_vs[lw_ov[0]]); lw_lea(7, lw_vst[7]); lw_movi(1, lw_tsz[vt]); lw_rep_movsb();
+        lw_lea(6, lw_vs[lw_ov[1]]); lw_lea(7, lw_vst[7] + lw_ov[2] * w); lw_movi(1, w); lw_rep_movsb();
+        $ret true;
+    }
+    $if (code == 0xB3) { lw_vl_shuffle(code, lw_ov[2]); $ret true; }
+    $if (code >= 0x150 && code <= 0x157) { lw_vl_shuffle(code, vt); $ret true; }
+    $if (code == 0x130) { lw_vl_movemask(); $ret true; }
+    $if ((code >= 0x131 && code <= 0x134) || (code >= 0x141 && code <= 0x144)) { lw_vl_widen(code); $ret true; }
+    $if (code >= 0x145 && code <= 0x148) { lw_vl_dot(code); $ret true; }
+    $if (code == 0x149) { lw_vl_fdot(); $ret true; }
+    $if (code == 0x14A) { lw_vl_hadd(); $ret true; }
+    rt <- vt;
+    $if (code >= 0x120 && code <= 0x12F) { rt <- lw_vec_find(1, lw_vst[4], lw_vst[5]); }
+    $if (code == 0x116 || code == 0x117 || code == 0x11D) { nops <- 3; }
+    $if ((code >= 0x118 && code <= 0x11C)) { nops <- 1; }
+    $if (lw_vl_try_row(code, nops, rt)) { $ret true; }
+    lw_vl_elem(code, nops, rt);
+    $ret true;
+}

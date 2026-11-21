@@ -1,0 +1,93 @@
+$lang: 1;
+# fuzz : fixed seed mutations (byte replaced, byte inserted, byte deleted, tail truncated, block duplicated) of one valid stream per codec, 400 variants each. Every
+# variant must end without a trap and with status 0 or a registered CompressError, and a successful decode must stay inside the 8192 byte destination. Generated from
+# fuzz.tpl by gen.sh, do not edit.
+$import: $ck::ckit;
+$import: $sc::compress::flate::zlib_gzip;
+$import: $sc::compress::block::lz_four;
+$import: $sc::compress::block::snappy;
+$import: $sc::compress::lzma::xz;
+$import: $sc::compress::bzip_two::decoder;
+$import: $sc::compress::zstd::decoder;
+$import: $sc::compress::vlz::decoder;
+# shared body of the corruption and fuzz units: one decode entry for every codec of the module (codec ids as in gen.sh)
+$static: CompLzma dz_lz;
+$static: CompBz dz_bz;
+$static: CompZstd dz_zs;
+$static: CompLzma dz_vm;
+$buf[uint8:8192] dz_out;
+$fn:"dec"(uint64 codec, &[uint8] src, &uint64 ol) -> int64 {
+    $var: uint64 ie <- 0;
+    $var: int64 st <- 0;
+    *ol <- 0;
+    $if (codec == 1) { st <- compress_gzip_decompress(src, dz_out[0:8192], 8192, ol); }
+    $if (codec == 2) { st <- compress_zlib_decompress(src, dz_out[0:8192], "", 8192, &ie, ol); }
+    $if (codec == 3) { st <- compress_lz4_frame_decompress(src, dz_out[0:8192], "", 8192, ol); }
+    $if (codec == 6) { st <- compress_snappy_uncompress_framed(src, dz_out[0:8192], 8192, ol); }
+    $if (codec == 7) { st <- compress_xz_decompress(&dz_lz, src, dz_out[0:8192], 8192, 0, ol); }
+    $if (codec == 9) { st <- compress_bzip_two_decompress(&dz_bz, src, dz_out[0:8192], 8192, ol); }
+    $if (codec == 10) { st <- compress_zstd_decompress(&dz_zs, src, dz_out[0:8192], 8192, ol); }
+    $if (codec == 11) { st <- compress_vlz_decode(&dz_vm, src, dz_out[0:8192], "", 0, &ie, ol); }
+    $ret st;
+}
+$fn:"known"(int64 st) -> bool {
+    $ret st == 0 || (st >= 8860 && st <= 8869);
+}
+$buf[uint8:4096] fz_orig;
+$buf[uint8:4096] fz_var;
+$fn:"fuzz"(str name, str hex, uint64 codec) {
+    $var: uint64 n <- ck_unhex(hex, fz_orig[0:4096]);
+    $var: uint64 x <- 777;
+    $var: uint64 it <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 oks <- 0;
+    $var: int64 st <- 0;
+    $while (it < 400) {
+        x <- ck_lcg(x); pos <- (x >&s 8) % n;
+        x <- ck_lcg(x); kind <- (x >&s 16) % 5;
+        k <- 0;
+        $while (k < n) { fz_var[k] <- fz_orig[k]; k += 1; }
+        m <- n;
+        $if (kind == 0) {
+            x <- ck_lcg(x); fz_var[pos] <- (x >&s 24) as uint8;
+        } $else $if (kind == 1) {
+            k <- m;
+            $while (k > pos) { fz_var[k] <- fz_var[k - 1]; k -= 1; }
+            x <- ck_lcg(x); fz_var[pos] <- (x >&s 24) as uint8;
+            m += 1;
+        } $else $if (kind == 2) {
+            k <- pos;
+            $while (k + 1 < m) { fz_var[k] <- fz_var[k + 1]; k += 1; }
+            m -= 1;
+        } $else $if (kind == 3) {
+            m <- pos;
+        } $else {
+            k <- 0;
+            $while (k < 16 && pos + k < n && m + k < 4096) { fz_var[m + k] <- fz_orig[pos + k]; k += 1; }
+            m += k;
+        }
+        st <- dec(codec, fz_var[0:m], &ol);
+        $if (!known(st) || ol > 8192) { bad += 1; }
+        $if (st == 0) { oks += 1; }
+        it += 1;
+    }
+    tk_str(name); tk_str(" variants 400 bad "); tk_u64(bad); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    fuzz("gz", "1f8b0800000000000003cb2f4b2d52c82acd2d285648c94fe7ca49acaa847221245820393fb7a028b5b8180ba3b8a42835311746018d80e848cac94fce56c8c94c2a4a2caa54c807590226400ad2f22b14920013e343d078000000", 1);
+    fuzz("zlib", "785ecb2f4b2d52c82acd2d285648c94fe7ca49acaa847221245820393fb7a028b5b8180ba3b8a42835311746018d80e848cac94fce56c8c94c2a4a2caa54c807590226400ad2f22b149200c8882d25", 2);
+    fuzz("lz4f", "04224d1844405e56000000f3046f766572206a756d707320646f670a6c617a790f000206000111008f636f6d70726573730900006473747265616d070032646f673200e1626c6f636b206c69627261727920650001050090646f6720666f7820620000000016728d72", 3);
+    fuzz("snappyf", "ff060000734e61507059005a00008aed377178486f766572206a756d707320646f670a6c617a790d0f091505111c636f6d70726573734a09001473747265616d110708646f67093234626c6f636b206c696272617279200565346f76657220646f6720666f782062", 6);
+    fuzz("xz", "fd377a585a0000016922de3604c05178210116000000000000000000eeb0af8ee0007700495d00379d88cedd7bde8e415360d6391042e2640d86340cbb6f11a3b4973510971bab1fd0dac9696d9be6bce6b57c01721faf29d40591d0bdfec4ffd8cbcd2edd294535daebe4c42cf6dc000000000013e343d000016978cb9c67ca9042990d010000000001595a", 7);
+    fuzz("bz2", "425a683931415926535946537fde0000255180001040003fbedf70200050a0d1a341901a0da8a7a53ca0da9fa4d47ea8c5536cdeacf11c34c45a3951a3c29e9d10a861f82ce4b2cb4caec517e8c17bb6fda32452a3d6938d6309d5194bf1ac1fc5dc914e14241194dff780", 9);
+    fuzz("zstd", "28b52ffd0458a50200f4036f766572206a756d707320646f670a6c617a79636f6d707265737373747265616d646f67626c6f636b206c696272617279206f766572646f6720666f78206207005046a86a381502b264d0bc8b73d892cd302bc306c2", 10);
+    fuzz("vlz", "030078379e760623558e6fd4014c9a375e1534fe7c608b4fe3a10b4ff65193c0d75c4f039235069566fa83216827c27dbeb5dc64e0d87a59b8ded90e9274c62243f0f8e527a3bf2980", 11);
+    $ret tk_finish();
+}

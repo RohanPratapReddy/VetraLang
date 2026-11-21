@@ -28,7 +28,7 @@ w() { # path title body-file-from-stdin
     mkdir -p "$(dirname "$1")"
     { printf '# %s\n' "$2"; cat; common_files; } > "$1"
 }
-d=$T/x86_64/linux
+d=$T/x86/sixtyfour/linux
 w "$d/README.md" "x86_64 Linux seed kit" <<'EOF'
 
 Static, libc-free ELF64 programs. Triple `x86_64-unknown-linux-gnu`.
@@ -47,7 +47,7 @@ Static, libc-free ELF64 programs. Triple `x86_64-unknown-linux-gnu`.
 
 Executed natively: the full selftest (getpid, open/write/close, mmap/munmap, clock, getrandom, atomics, cmpxchg16b, futex, pipe, signal delivery, TLS, coroutine switch, eight-argument C call, JIT, thread). The container writers run here and the ELF output executes. `hdrtest.s` (container writers) and `wintest.s` (Windows text helpers) are native test programs that live next to the kit but are not part of its image. See `GAPS.md` in `../..`.
 EOF
-d=$T/x86_64/android
+d=$T/x86/sixtyfour/android
 w "$d/README.md" "x86_64 Android seed kit" <<'EOF'
 
 Linux kernel ABI as used by Android, assembled for `x86_64-unknown-linux-android`. Same code path as the Linux kit.
@@ -64,7 +64,7 @@ Linux kernel ABI as used by Android, assembled for `x86_64-unknown-linux-android
 
 Assembled for the triple, symbol closure and link checked with GNU ld; behaviour shares the Linux kit's code and is executed there. No Android device or emulator was available.
 EOF
-d=$T/x86_64/freebsd
+d=$T/x86/sixtyfour/freebsd
 w "$d/README.md" "x86_64 FreeBSD seed kit" <<'EOF'
 
 Static ELF64, triple `x86_64-unknown-freebsd`.
@@ -81,7 +81,7 @@ Static ELF64, triple `x86_64-unknown-freebsd`.
 
 Assembled and link-checked for the triple. Numbers not present in the reference table (`_umtx_op`, `thr_new`, `thr_exit`, `thr_self`, `getrandom`, `sysarch`, `fstat`, `fstatat`) are filled from the platform headers (see `GAPS.md`). Not executed.
 EOF
-d=$T/x86_64/netbsd
+d=$T/x86/sixtyfour/netbsd
 w "$d/README.md" "x86_64 NetBSD seed kit" <<'EOF'
 
 Static ELF64, triple `x86_64-unknown-netbsd`.
@@ -97,7 +97,7 @@ Static ELF64, triple `x86_64-unknown-netbsd`.
 
 Assembled and link-checked. The `ucontext_t` register indices, the signal frame layout seen by the trampoline and the numbers of `getrandom`, `futex`, `setcontext`, `__sigprocmask14`, `__sigaltstack14`, the `_lwp_*` family are taken from memory of the NetBSD headers and are listed in `GAPS.md`. Not executed.
 EOF
-d=$T/x86_64/openbsd
+d=$T/x86/sixtyfour/openbsd
 w "$d/README.md" "x86_64 OpenBSD seed kit" <<'EOF'
 
 Static ELF64, triple `x86_64-unknown-openbsd`.
@@ -113,7 +113,7 @@ Static ELF64, triple `x86_64-unknown-openbsd`.
 
 Assembled and link-checked; the `.openbsd.syscalls` record format and the `sysarch` TLS constant are reconstructed (see `GAPS.md`). Not executed.
 EOF
-d=$T/x86_64/macos
+d=$T/x86/sixtyfour/macos
 w "$d/README.md" "x86_64 macOS seed kit" <<'EOF'
 
 Mach-O x86_64, triple `x86_64-apple-macos`. Static executable with `LC_UNIXTHREAD` (no dyld) where the OS allows it; `vt_c_main_entry(argc, argv, envp)` is the `LC_MAIN` shape for dyld-launched programs.
@@ -131,7 +131,7 @@ Mach-O x86_64, triple `x86_64-apple-macos`. Static executable with `LC_UNIXTHREA
 
 Assembled for the triple, Mach-O structure checked (`__text`, `__data`, class-2 numbers); the container writer's Mach-O output parses with llvm-objdump. Not executed (no macOS host).
 EOF
-d=$T/x86_64/windows
+d=$T/x86/sixtyfour/windows
 w "$d/README.md" "x86_64 Windows seed kit" <<'EOF'
 
 PE32+ (COFF objects), triple `x86_64-pc-windows-msvc`, no libc, no import table.
@@ -152,7 +152,7 @@ PE32+ (COFF objects), triple `x86_64-pc-windows-msvc`, no libc, no import table.
 
 Assembled for the triple; COFF sections, `.pdata`/`.xdata` records, hash constants (independent awk computation) and the container writer's PE32+ output (headers, sections, import table) are checked. The UTF-8/UTF-16, command-line and environment helpers run natively on Linux (`wintest.s`). The PEB walk, export resolution and the API wrappers cannot execute without Windows (see `GAPS.md`).
 EOF
-d=$T/x86_32/linux
+d=$T/x86/thirtytwo/linux
 w "$d/README.md" "x86_32 Linux seed kit" <<'EOF'
 
 Static ELF32, triple `i686-unknown-linux-gnu`.
@@ -169,7 +169,7 @@ Static ELF32, triple `i686-unknown-linux-gnu`.
 
 The full selftest executes natively on this host in 32-bit mode (syscalls, atomics, cmpxchg8b, futex, pipe, signal, TLS, coroutine, JIT, thread). The ELF32 container writer output executes and exits 42; the PE32 output parses. `hdrtest.s` and `wintest.s` are native test programs next to the kit, not part of its image.
 EOF
-d=$T/x86_32/android
+d=$T/x86/thirtytwo/android
 w "$d/README.md" "x86_32 Android seed kit" <<'EOF'
 
 Linux i386 ABI as used by Android x86, triple `i686-unknown-linux-android`. Same code as the Linux kit.
@@ -184,7 +184,7 @@ Linux i386 ABI as used by Android x86, triple `i686-unknown-linux-android`. Same
 
 Assembled and link-checked for the triple; the shared code is executed by the Linux kit. No Android device available.
 EOF
-d=$T/x86_32/freebsd
+d=$T/x86/thirtytwo/freebsd
 w "$d/README.md" "x86_32 FreeBSD seed kit" <<'EOF'
 
 Static ELF32, triple `i686-unknown-freebsd`.
@@ -199,7 +199,7 @@ Static ELF32, triple `i686-unknown-freebsd`.
 
 Assembled and link-checked. The `thr_param` size, `I386_SET_GSBASE` constant and the numbers missing in the reference table are from memory (see `GAPS.md`). Not executed.
 EOF
-d=$T/x86_32/windows
+d=$T/x86/thirtytwo/windows
 w "$d/README.md" "x86_32 Windows seed kit" <<'EOF'
 
 PE32 (COFF objects), triple `i686-pc-windows-msvc`, no libc, no import table.
@@ -216,7 +216,7 @@ PE32 (COFF objects), triple `i686-pc-windows-msvc`, no libc, no import table.
 
 Assembled for the triple; the PE32 container (imports included) parses with llvm-readobj; the text helpers run natively on 32-bit Linux. The PEB walk and API wrappers cannot execute here (see `GAPS.md`).
 EOF
-d=$T/x86_16/bios
+d=$T/x86/sixteen/bios
 w "$d/README.md" "x86_16 BIOS boot-sector seed kit" <<'EOF'
 
 Real-mode 16-bit kit for a BIOS boot sector, triple `i386-pc-none-elf` with `.code16`. Linked with `link.ld` (`ld -m elf_i386 -T link.ld --oformat binary`).

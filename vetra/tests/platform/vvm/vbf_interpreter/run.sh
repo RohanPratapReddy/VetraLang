@@ -18,7 +18,7 @@ passes=0; fails=0; skips=0
 ok() { passes=$((passes+1)); [ -n "${VERBOSE:-}" ] && echo "ok $1"; return 0; }
 bad() { fails=$((fails+1)); echo "FAIL $1"; }
 runout() { # binary-or-command... : stdout in $RUN/o, stderr in $RUN/e, status in $RUN/rc
-    ( ulimit -v 2097152; timeout 20 "$@" > "$RUN/o" 2> "$RUN/e"; echo $? > "$RUN/rc" ) 2>/dev/null
+    ( cd "$RUN" && ulimit -v 2097152; timeout 20 "$@" > "$RUN/o" 2> "$RUN/e"; echo $? > "$RUN/rc" ) 2>/dev/null
 }
 same() { [ "$(cat "$RUN/rc")" = "$1" ] && cmp -s "$RUN/o" "$2" && cmp -s "$RUN/e" "$3"; }
 # 1

@@ -1,0 +1,327 @@
+$lang: 1;
+# soft_float.vtra : IEEE binary32, binary16 and the micro floats of docs/conventions/datatypes,buffers,registers-and-containers.md (float4-2e1m, float8-3e4m, float8-4e3m) in exact integer arithmetic, so the quantization formats of docs/platform/vvm/19 are bit exact on every host and need no floating point rung (no level six module is needed: every value is a bit pattern in a uint64). All operations round to nearest even.
+#   Values: f32 as its 32 bit pattern, f16 as 16 bits. Finite operands only (an infinity or NaN operand is the caller's ERR_CMP_BAD_PARAMS; cmp_f32_finite tests).
+#   cmp_f32_finite(b) -> bool        cmp_f32_neg(b)        cmp_f32_abs(b)        cmp_f32_is_zero(b)
+#   cmp_f32_lt(a, b) -> bool         total order of finite values (-0 equals +0)
+#   cmp_f32_add(a, b) / cmp_f32_sub(a, b) / cmp_f32_mul(a, b) / cmp_f32_div(a, b) -> bits     correctly rounded, results below the subnormal range round to zero or subnormal as IEEE does; division by zero returns the infinity pattern of the sign (callers test first)
+#   cmp_f32_from_int(v) (v an int64 pattern) -> bits       cmp_f32_to_int_rne(b) -> int64 pattern (saturates at +-2^62)
+#   cmp_f16_from_f32(b, &ok) -> 16 bits (ok false when the magnitude exceeds 65504 after rounding)     cmp_f16_to_f32(h) -> bits (an f16 infinity or NaN pattern returns 0x7FC00000)
+#   cmp_micro_format(fmt) fields by cmp_micro_*(fmt): fmt 1 float4-2e1m (1 sign, 2 exponent bits bias 1, 1 mantissa bit, magnitudes 0 0.5 1 1.5 2 3 4 6), 2 float8-3e4m (bias 3, 4 mantissa bits, all ones exponent reserved, max 15.5), 3 float8-4e3m (bias 7, 3 mantissa bits, S.1111.111 is NaN, max 448)
+#   cmp_micro_from_f32(fmt, b) -> code      round to nearest even, saturating at the largest finite magnitude (a NaN or infinity input is saturated by its sign: callers reject them first)      cmp_micro_to_f32(fmt, code, &ok) -> bits (ok false for a NaN or infinity code)
+$import: ../errors;
+$import: ./bit_util;
+
+# magnitude bits of m * 2^e in a format (frac mantissa bits, bias, largest exponent field xm, largest mantissa mm at that field); *ovf = 1 when the rounded value exceeds the largest finite magnitude (the result is then that largest finite magnitude); subnormals are produced
+$fn:"cmp_sf_pack"(uint64 m, int64 e, uint64 sticky, uint64 frac, int64 bias, uint64 xm, uint64 mm, &uint64 ovf) -> uint64 {
+    $var: int64 t <- 0; $var: int64 field <- 0; $var: int64 shift <- 0; $var: uint64 q <- 0; $var: uint64 low <- 0; $var: uint64 half <- 0; $var: uint64 bits <- 0; $var: uint64 mant <- 0;
+    *ovf <- 0;
+    $if (m == 0) { $ret 0; }
+    t <- (cmp_bitlen(m) as int64) - 1;
+    field <- e + t + bias;
+    $if (field >= 1) { shift <- t - (frac as int64); } $else { shift <- t - (frac as int64) + (1 - field); }
+    $if (shift <= 0) { q <- m <&s ((0 - shift) as uint64); }
+    $else $if (shift > 64) { q <- 0; }
+    $else $if (shift == 64) {
+        q <- 0; low <- m; half <- 0x8000000000000000;
+        $if (low > half || (low == half && sticky != 0)) { q <- 1; }
+    } $else {
+        q <- m >&s (shift as uint64); low <- m & ((1 <&s (shift as uint64)) - 1); half <- 1 <&s ((shift - 1) as uint64);
+        $if (low > half || (low == half && (sticky != 0 || (q & 1) != 0))) { q += 1; }
+    }
+    $if (field >= 1) {
+        $if (q >= (2 <&s frac)) { q <- q >&s 1; field += 1; }
+        mant <- q & ((1 <&s frac) - 1);
+        $if (field > (xm as int64) || (field == (xm as int64) && mant > mm)) { *ovf <- 1; $ret (xm <&s frac) | mm; }
+        $ret ((field as uint64) <&s frac) | mant;
+    }
+    bits <- q;
+    $ret bits;
+}
+$fn:"cmp_f32_finite"(uint64 b) -> bool { $ret ((b >&s 23) & 255) != 255; }
+$fn:"cmp_f32_neg"(uint64 b) -> uint64 { $ret (b ^ 0x80000000) & 0xFFFFFFFF; }
+$fn:"cmp_f32_abs"(uint64 b) -> uint64 { $ret b & 0x7FFFFFFF; }
+$fn:"cmp_f32_is_zero"(uint64 b) -> bool { $ret (b & 0x7FFFFFFF) == 0; }
+$fn:"cmp_f32_lt"(uint64 a, uint64 b) -> bool {
+    $var: uint64 sa <- a >&s 31; $var: uint64 sb <- b >&s 31; $var: uint64 ma <- a & 0x7FFFFFFF; $var: uint64 mb <- b & 0x7FFFFFFF;
+    $if (ma == 0 && mb == 0) { $ret false; }
+    $if (sa != sb) { $ret sa == 1; }
+    $if (sa == 0) { $ret ma < mb; }
+    $ret ma > mb;
+}
+# mantissa (with the implicit bit) and the exponent of the least significant bit of a finite nonzero value
+$fn:"cmp_f32_mant"(uint64 b) -> uint64 {
+    $var: uint64 ex <- (b >&s 23) & 255; $var: uint64 fr <- b & 0x7FFFFF;
+    $if (ex == 0) { $ret fr; }
+    $ret fr | 0x800000;
+}
+$fn:"cmp_f32_lsb"(uint64 b) -> int64 {
+    $var: uint64 ex <- (b >&s 23) & 255;
+    $if (ex == 0) { $ret 0 - 149; }
+    $ret (ex as int64) - 150;
+}
+$fn:"cmp_f32_round"(uint64 sign, uint64 m, int64 e, uint64 sticky) -> uint64 {
+    $var: uint64 ovf <- 0; $var: uint64 mag <- cmp_sf_pack(m, e, sticky, 23, 127, 254, 0x7FFFFF, &ovf);
+    $if (ovf != 0) { mag <- 0x7F800000; }
+    $ret (sign <&s 31) | mag;
+}
+$fn:"cmp_f32_mul"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 sg <- (a ^ b) >&s 31;
+    $if (cmp_f32_is_zero(a) || cmp_f32_is_zero(b)) { $ret sg <&s 31; }
+    $ret cmp_f32_round(sg, cmp_f32_mant(a) * cmp_f32_mant(b), cmp_f32_lsb(a) + cmp_f32_lsb(b), 0);
+}
+$fn:"cmp_f32_div"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 sg <- (a ^ b) >&s 31; $var: uint64 ma <- 0; $var: uint64 mb <- 0; $var: uint64 q <- 0; $var: uint64 rem <- 0; $var: uint64 sha <- 0; $var: uint64 shb <- 0;
+    $if (cmp_f32_is_zero(b)) { $ret (sg <&s 31) | 0x7F800000; }
+    $if (cmp_f32_is_zero(a)) { $ret sg <&s 31; }
+    ma <- cmp_f32_mant(a); mb <- cmp_f32_mant(b);
+    $while (ma < 0x800000) { ma <- ma <&s 1; sha += 1; }
+    $while (mb < 0x800000) { mb <- mb <&s 1; shb += 1; }
+    q <- (ma <&s 38) // mb; rem <- (ma <&s 38) % mb;
+    $ret cmp_f32_round(sg, q, (cmp_f32_lsb(a) - (sha as int64)) - (cmp_f32_lsb(b) - (shb as int64)) - 38, rem);
+}
+# a + b: aligned with 38 guard bits and a sticky bit; sub is add with the sign of b flipped
+$fn:"cmp_f32_add"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 big <- a; $var: uint64 small <- b; $var: uint64 mbg <- 0; $var: uint64 msm <- 0; $var: int64 eb <- 0; $var: int64 es <- 0; $var: int64 d <- 0; $var: uint64 sticky <- 0;
+    $var: uint64 m <- 0; $var: uint64 sg <- 0; $var: uint64 sub <- 0; $var: int64 ex <- 0;
+    $if (cmp_f32_is_zero(a)) { $if (cmp_f32_is_zero(b)) { $ret (a & b) & 0x80000000; } $ret b; }
+    $if (cmp_f32_is_zero(b)) { $ret a; }
+    $if ((a & 0x7FFFFFFF) < (b & 0x7FFFFFFF)) { big <- b; small <- a; }
+    mbg <- cmp_f32_mant(big) <&s 38; eb <- cmp_f32_lsb(big) - 38;
+    msm <- cmp_f32_mant(small); es <- cmp_f32_lsb(small);
+    sg <- big >&s 31; sub <- (big ^ small) >&s 31;
+    d <- eb - es;
+    $if (d < 0) { msm <- msm <&s ((0 - d) as uint64); }
+    $if (d > 0) {
+        $if (d >= 64) { sticky <- 1; msm <- 0; }
+        $else { $if ((msm & ((1 <&s (d as uint64)) - 1)) != 0) { sticky <- 1; } msm <- msm >&s (d as uint64); }
+    }
+    ex <- eb;
+    $if (sub == 0) { m <- mbg + msm; }
+    $else {
+        m <- mbg - msm;
+        $if (sticky != 0) { m <- m - 1; }
+    }
+    $if (m == 0 && sticky == 0) { $ret 0; }
+    $ret cmp_f32_round(sg, m, ex, sticky);
+}
+$fn:"cmp_f32_sub"(uint64 a, uint64 b) -> uint64 { $ret cmp_f32_add(a, cmp_f32_neg(b)); }
+$fn:"cmp_f32_from_int"(uint64 v) -> uint64 {
+    $var: uint64 sg <- v >&s 63; $var: uint64 mag <- v;
+    $if (sg == 1) { mag <- 0 - v; }
+    $if (mag == 0) { $ret 0; }
+    $ret cmp_f32_round(sg, mag, 0, 0);
+}
+$fn:"cmp_f32_to_int_rne"(uint64 b) -> uint64 {
+    $var: uint64 m <- cmp_f32_mant(b); $var: int64 e <- cmp_f32_lsb(b); $var: uint64 q <- 0; $var: uint64 low <- 0; $var: uint64 half <- 0; $var: uint64 s <- 0; $var: uint64 sh <- 0;
+    $if (m == 0) { $ret 0; }
+    $if (e >= 0) {
+        $if (e > 38) { q <- 0x4000000000000000; } $else { q <- m <&s (e as uint64); }
+    } $else {
+        sh <- (0 - e) as uint64;
+        $if (sh >= 40) { q <- 0; }
+        $else {
+            q <- m >&s sh; low <- m & ((1 <&s sh) - 1); half <- 1 <&s (sh - 1);
+            $if (low > half || (low == half && (q & 1) != 0)) { q += 1; }
+        }
+    }
+    $if (q > 0x4000000000000000) { q <- 0x4000000000000000; }
+    $if ((b >&s 31) == 1) { $ret 0 - q; }
+    $ret q;
+}
+$fn:"cmp_f16_to_f32"(uint64 h) -> uint64 {
+    $var: uint64 sg <- (h >&s 15) & 1; $var: uint64 ex <- (h >&s 10) & 31; $var: uint64 fr <- h & 1023;
+    $if (ex == 31) { $ret 0x7FC00000; }
+    $if (ex == 0 && fr == 0) { $ret sg <&s 31; }
+    $if (ex == 0) { $ret cmp_f32_round(sg, fr, 0 - 24, 0); }
+    $ret cmp_f32_round(sg, fr | 1024, (ex as int64) - 25, 0);
+}
+$fn:"cmp_f16_from_f32"(uint64 b, &bool ok) -> uint64 {
+    $var: uint64 ovf <- 0; $var: uint64 mag <- 0; $var: uint64 sg <- (b >&s 31) & 1;
+    *ok <- true;
+    $if (cmp_f32_is_zero(b)) { $ret sg <&s 15; }
+    mag <- cmp_sf_pack(cmp_f32_mant(b), cmp_f32_lsb(b), 0, 10, 15, 30, 1023, &ovf);
+    $if (ovf != 0) { *ok <- false; $ret (sg <&s 15) | 0x7C00; }
+    $ret (sg <&s 15) | mag;
+}
+# ---- micro floats
+$fn:"cmp_micro_frac"(uint64 fmt) -> uint64 {
+    $if (fmt == 1) { $ret 1; }
+    $if (fmt == 2) { $ret 4; }
+    $ret 3;
+}
+$fn:"cmp_micro_ebits"(uint64 fmt) -> uint64 {
+    $if (fmt == 1) { $ret 2; }
+    $if (fmt == 2) { $ret 3; }
+    $ret 4;
+}
+$fn:"cmp_micro_bias"(uint64 fmt) -> int64 {
+    $if (fmt == 1) { $ret 1; }
+    $if (fmt == 2) { $ret 3; }
+    $ret 7;
+}
+$fn:"cmp_micro_xm"(uint64 fmt) -> uint64 {
+    $if (fmt == 1) { $ret 3; }
+    $if (fmt == 2) { $ret 6; }
+    $ret 15;
+}
+$fn:"cmp_micro_mm"(uint64 fmt) -> uint64 {
+    $if (fmt == 1) { $ret 1; }
+    $if (fmt == 2) { $ret 15; }
+    $ret 6;
+}
+$fn:"cmp_micro_from_f32"(uint64 fmt, uint64 b) -> uint64 {
+    $var: uint64 ovf <- 0; $var: uint64 sg <- (b >&s 31) & 1; $var: uint64 mag <- 0; $var: uint64 fr <- cmp_micro_frac(fmt); $var: uint64 eb <- cmp_micro_ebits(fmt);
+    $if (fmt < 1 || fmt > 3) { $ret 0; }
+    $if (!cmp_f32_finite(b)) { $ret (sg <&s (fr + eb)) | ((cmp_micro_xm(fmt) <&s fr) | cmp_micro_mm(fmt)); }
+    $if (cmp_f32_is_zero(b)) { $ret sg <&s (fr + eb); }
+    mag <- cmp_sf_pack(cmp_f32_mant(b), cmp_f32_lsb(b), 0, fr, cmp_micro_bias(fmt), cmp_micro_xm(fmt), cmp_micro_mm(fmt), &ovf);
+    $ret (sg <&s (fr + eb)) | mag;
+}
+$fn:"cmp_micro_to_f32"(uint64 fmt, uint64 code, &bool ok) -> uint64 {
+    $var: uint64 fr <- cmp_micro_frac(fmt); $var: uint64 eb <- cmp_micro_ebits(fmt); $var: uint64 sg <- (code >&s (fr + eb)) & 1; $var: uint64 ef <- (code >&s fr) & ((1 <&s eb) - 1); $var: uint64 mt <- code & ((1 <&s fr) - 1);
+    *ok <- true;
+    $if (fmt == 2 && ef == 7) { *ok <- false; $ret 0x7FC00000; }
+    $if (fmt == 3 && ef == 15 && mt == 7) { *ok <- false; $ret 0x7FC00000; }
+    $if (ef == 0 && mt == 0) { $ret sg <&s 31; }
+    $if (ef == 0) { $ret cmp_f32_round(sg, mt, 1 - cmp_micro_bias(fmt) - (fr as int64), 0); }
+    $ret cmp_f32_round(sg, mt | (1 <&s fr), (ef as int64) - cmp_micro_bias(fmt) - (fr as int64), 0);
+}
+# ---- directed rounding modes (add-only): the same operations with a rounding mode argument; mode 0 is bit identical to the functions above
+#   mode 0 to nearest, ties to even   1 toward zero   2 toward positive infinity   3 toward negative infinity   4 to nearest, ties away from zero
+#   cmp_f32_add_m / cmp_f32_sub_m / cmp_f32_mul_m / cmp_f32_div_m (a, b, mode)   cmp_f32_from_int_m(v, mode)   cmp_f32_to_int_m(b, mode)   cmp_f16_from_f32_m(b, mode, &ok)
+#   An overflowing result is the signed infinity for the modes that round away from zero for that sign (0, 4, and 2 or 3 toward their infinity) and the largest finite value otherwise; an exact zero sum of opposite signs is -0 in mode 3 and +0 in the others; mode above 4 is treated as 0.
+$const: uint64 CMP_RND_EVEN <- 0;
+$const: uint64 CMP_RND_ZERO <- 1;
+$const: uint64 CMP_RND_UP <- 2;
+$const: uint64 CMP_RND_DOWN <- 3;
+$const: uint64 CMP_RND_AWAY <- 4;
+
+# class of the dropped part: 0 exact, 1 below half, 2 exactly half, 3 above half; true when the magnitude rounds up
+$fn:"cmp_sf_up"(uint64 mode, uint64 sign, uint64 cls, uint64 odd) -> bool {
+    $if (cls == 0) { $ret false; }
+    $if (mode == 1) { $ret false; }
+    $if (mode == 2) { $ret sign == 0; }
+    $if (mode == 3) { $ret sign == 1; }
+    $if (mode == 4) { $ret cls >= 2; }
+    $ret cls == 3 || (cls == 2 && odd != 0);
+}
+$fn:"cmp_sf_trunc"(uint64 mode, uint64 sign) -> bool {
+    $if (mode == 1) { $ret true; }
+    $if (mode == 2) { $ret sign == 1; }
+    $if (mode == 3) { $ret sign == 0; }
+    $ret false;
+}
+$fn:"cmp_sf_pack_m"(uint64 m, int64 e, uint64 sticky, uint64 frac, int64 bias, uint64 xm, uint64 mm, &uint64 ovf, uint64 mode, uint64 sign) -> uint64 {
+    $var: int64 t <- 0; $var: int64 field <- 0; $var: int64 shift <- 0; $var: uint64 q <- 0; $var: uint64 low <- 0; $var: uint64 half <- 0; $var: uint64 mant <- 0; $var: uint64 cls <- 0;
+    *ovf <- 0;
+    $if (m == 0) { $ret 0; }
+    t <- (cmp_bitlen(m) as int64) - 1;
+    field <- e + t + bias;
+    $if (field >= 1) { shift <- t - (frac as int64); } $else { shift <- t - (frac as int64) + (1 - field); }
+    $if (shift <= 0) { q <- m <&s ((0 - shift) as uint64); $if (sticky != 0) { cls <- 1; } }
+    $else $if (shift > 64) { q <- 0; cls <- 1; }
+    $else $if (shift == 64) {
+        q <- 0; low <- m; half <- 0x8000000000000000;
+        $if (low > half) { cls <- 3; } $else $if (low == half) { cls <- 2; $if (sticky != 0) { cls <- 3; } } $else { cls <- 1; }
+    } $else {
+        q <- m >&s (shift as uint64); low <- m & ((1 <&s (shift as uint64)) - 1); half <- 1 <&s ((shift - 1) as uint64);
+        $if (low == 0) { $if (sticky != 0) { cls <- 1; } }
+        $else $if (low < half) { cls <- 1; }
+        $else $if (low == half) { cls <- 2; $if (sticky != 0) { cls <- 3; } }
+        $else { cls <- 3; }
+    }
+    $if (cmp_sf_up(mode, sign, cls, q & 1)) { q += 1; }
+    $if (field >= 1) {
+        $if (q >= (2 <&s frac)) { q <- q >&s 1; field += 1; }
+        mant <- q & ((1 <&s frac) - 1);
+        $if (field > (xm as int64) || (field == (xm as int64) && mant > mm)) {
+            $if (!cmp_sf_trunc(mode, sign)) { *ovf <- 1; }
+            $ret (xm <&s frac) | mm;
+        }
+        $ret ((field as uint64) <&s frac) | mant;
+    }
+    $ret q;
+}
+$fn:"cmp_f32_round_m"(uint64 sign, uint64 m, int64 e, uint64 sticky, uint64 mode) -> uint64 {
+    $var: uint64 ovf <- 0; $var: uint64 mag <- cmp_sf_pack_m(m, e, sticky, 23, 127, 254, 0x7FFFFF, &ovf, mode, sign);
+    $if (ovf != 0) { mag <- 0x7F800000; }
+    $ret (sign <&s 31) | mag;
+}
+$fn:"cmp_f32_mul_m"(uint64 a, uint64 b, uint64 mode) -> uint64 {
+    $var: uint64 sg <- (a ^ b) >&s 31;
+    $if (cmp_f32_is_zero(a) || cmp_f32_is_zero(b)) { $ret sg <&s 31; }
+    $ret cmp_f32_round_m(sg, cmp_f32_mant(a) * cmp_f32_mant(b), cmp_f32_lsb(a) + cmp_f32_lsb(b), 0, mode);
+}
+$fn:"cmp_f32_div_m"(uint64 a, uint64 b, uint64 mode) -> uint64 {
+    $var: uint64 sg <- (a ^ b) >&s 31; $var: uint64 ma <- 0; $var: uint64 mb <- 0; $var: uint64 q <- 0; $var: uint64 rem <- 0; $var: uint64 sha <- 0; $var: uint64 shb <- 0;
+    $if (cmp_f32_is_zero(b)) { $ret (sg <&s 31) | 0x7F800000; }
+    $if (cmp_f32_is_zero(a)) { $ret sg <&s 31; }
+    ma <- cmp_f32_mant(a); mb <- cmp_f32_mant(b);
+    $while (ma < 0x800000) { ma <- ma <&s 1; sha += 1; }
+    $while (mb < 0x800000) { mb <- mb <&s 1; shb += 1; }
+    q <- (ma <&s 38) // mb; rem <- (ma <&s 38) % mb;
+    $ret cmp_f32_round_m(sg, q, (cmp_f32_lsb(a) - (sha as int64)) - (cmp_f32_lsb(b) - (shb as int64)) - 38, rem, mode);
+}
+$fn:"cmp_f32_add_m"(uint64 a, uint64 b, uint64 mode) -> uint64 {
+    $var: uint64 big <- a; $var: uint64 small <- b; $var: uint64 mbg <- 0; $var: uint64 msm <- 0; $var: int64 eb <- 0; $var: int64 es <- 0; $var: int64 d <- 0; $var: uint64 sticky <- 0;
+    $var: uint64 m <- 0; $var: uint64 sg <- 0; $var: uint64 sub <- 0;
+    $if (cmp_f32_is_zero(a)) {
+        $if (cmp_f32_is_zero(b)) {
+            $if (((a ^ b) & 0x80000000) != 0) { $if (mode == 3) { $ret 0x80000000; } $ret 0; }
+            $ret a & 0x80000000;
+        }
+        $ret b;
+    }
+    $if (cmp_f32_is_zero(b)) { $ret a; }
+    $if ((a & 0x7FFFFFFF) < (b & 0x7FFFFFFF)) { big <- b; small <- a; }
+    mbg <- cmp_f32_mant(big) <&s 38; eb <- cmp_f32_lsb(big) - 38;
+    msm <- cmp_f32_mant(small); es <- cmp_f32_lsb(small);
+    sg <- big >&s 31; sub <- (big ^ small) >&s 31;
+    d <- eb - es;
+    $if (d < 0) { msm <- msm <&s ((0 - d) as uint64); }
+    $if (d > 0) {
+        $if (d >= 64) { sticky <- 1; msm <- 0; }
+        $else { $if ((msm & ((1 <&s (d as uint64)) - 1)) != 0) { sticky <- 1; } msm <- msm >&s (d as uint64); }
+    }
+    $if (sub == 0) { m <- mbg + msm; }
+    $else {
+        m <- mbg - msm;
+        $if (sticky != 0) { m <- m - 1; }
+    }
+    $if (m == 0 && sticky == 0) { $if (mode == 3) { $ret 0x80000000; } $ret 0; }
+    $ret cmp_f32_round_m(sg, m, eb, sticky, mode);
+}
+$fn:"cmp_f32_sub_m"(uint64 a, uint64 b, uint64 mode) -> uint64 { $ret cmp_f32_add_m(a, cmp_f32_neg(b), mode); }
+$fn:"cmp_f32_from_int_m"(uint64 v, uint64 mode) -> uint64 {
+    $var: uint64 sg <- v >&s 63; $var: uint64 mag <- v;
+    $if (sg == 1) { mag <- 0 - v; }
+    $if (mag == 0) { $ret 0; }
+    $ret cmp_f32_round_m(sg, mag, 0, 0, mode);
+}
+$fn:"cmp_f32_to_int_m"(uint64 b, uint64 mode) -> uint64 {
+    $var: uint64 m <- cmp_f32_mant(b); $var: int64 e <- cmp_f32_lsb(b); $var: uint64 q <- 0; $var: uint64 low <- 0; $var: uint64 half <- 0; $var: uint64 sh <- 0; $var: uint64 sg <- (b >&s 31) & 1; $var: uint64 cls <- 0;
+    $if (m == 0) { $ret 0; }
+    $if (e >= 0) {
+        $if (e > 38) { q <- 0x4000000000000000; } $else { q <- m <&s (e as uint64); }
+    } $else {
+        sh <- (0 - e) as uint64;
+        $if (sh >= 40) { q <- 0; cls <- 1; }
+        $else {
+            q <- m >&s sh; low <- m & ((1 <&s sh) - 1); half <- 1 <&s (sh - 1);
+            $if (low == 0) { cls <- 0; } $else $if (low < half) { cls <- 1; } $else $if (low == half) { cls <- 2; } $else { cls <- 3; }
+            $if (cmp_sf_up(mode, sg, cls, q & 1)) { q += 1; }
+        }
+        $if (sh >= 40 && cmp_sf_up(mode, sg, cls, 0)) { q <- 1; }
+    }
+    $if (q > 0x4000000000000000) { q <- 0x4000000000000000; }
+    $if (sg == 1) { $ret 0 - q; }
+    $ret q;
+}
+$fn:"cmp_f16_from_f32_m"(uint64 b, uint64 mode, &bool ok) -> uint64 {
+    $var: uint64 ovf <- 0; $var: uint64 mag <- 0; $var: uint64 sg <- (b >&s 31) & 1;
+    *ok <- true;
+    $if (cmp_f32_is_zero(b)) { $ret sg <&s 15; }
+    mag <- cmp_sf_pack_m(cmp_f32_mant(b), cmp_f32_lsb(b), 0, 10, 15, 30, 1023, &ovf, mode, sg);
+    $if (ovf != 0) { *ok <- false; $ret (sg <&s 15) | 0x7C00; }
+    $ret (sg <&s 15) | mag;
+}

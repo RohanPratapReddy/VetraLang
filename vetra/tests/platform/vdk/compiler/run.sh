@@ -33,7 +33,7 @@ export PRIMITIVE PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 if [ "$#" -gt 0 ]; then
     LAYERS=$*
 else
-    LAYERS=$(cd "$HERE" && for d in */; do [ -f "$d/run.sh" ] && echo "${d%/}"; done)
+    LAYERS=$(cd "$HERE" && find . -mindepth 2 -name run.sh | sed 's|^\./||; s|/run\.sh$||' | LC_ALL=C sort | awk '{ for (i = 1; i <= n; i++) if (index($0, d[i] "/") == 1) next; d[++n] = $0; print }')
 fi
 
 ran=0

@@ -1,0 +1,400 @@
+$lang: 1;
+# xxhash.vtra : xxHash3 of the hash module (doc section 3.1, `$std::hash::xxh3`): 64 bit and 128 bit hashes for every length class
+# (0..16, 17..128, 129..240, above 240 with the 1024 byte stripe loop), with a seed or with a caller secret. Scalar (SWAR) form only.
+# The default secret is the 192 byte constant of the algorithm.
+#
+#   hash_xxh3_hash64(&[uint8] data) -> uint64                     hash64(empty) is 0x2D06800538D394C2
+#   hash_xxh3_hash64_seed(&[uint8] data, uint64 seed) -> uint64
+#   hash_xxh3_hash64_secret(&[uint8] data, &[uint8] secret, &uint64 out) -> int64   0 on success; 1 when the secret is shorter than 136 bytes
+#   hash_xxh3_hash128(&[uint8] data) -> Hash128
+#   hash_xxh3_hash128_seed(&[uint8] data, uint64 seed) -> Hash128
+#   hash_xxh3_derive_secret(uint64 seed, &[uint8] out)            the 192 byte secret derived from a seed (out holds at least 192 bytes)
+# The result of the 128 bit form is a Hash128 (low64, high64) as printed by xxh128sum (high64 first).
+
+$import: ../bytes;
+
+$const: uint64 HASH_XXH3_SECRET_MIN <- 136;
+$const: uint64 HASH_XXH3_SECRET_DEFAULT <- 192;
+$const: uint64 HASH_XXH3_PRIME32_1 <- 0x9E3779B1;
+$const: uint64 HASH_XXH3_PRIME32_2 <- 0x85EBCA77;
+$const: uint64 HASH_XXH3_PRIME32_3 <- 0xC2B2AE3D;
+$const: uint64 HASH_XXH3_PRIME64_1 <- 0x9E3779B185EBCA87;
+$const: uint64 HASH_XXH3_PRIME64_2 <- 0xC2B2AE3D27D4EB4F;
+$const: uint64 HASH_XXH3_PRIME64_3 <- 0x165667B19E3779F9;
+$const: uint64 HASH_XXH3_PRIME64_4 <- 0x85EBCA77C2B2AE63;
+$const: uint64 HASH_XXH3_PRIME64_5 <- 0x27D4EB2F165667C5;
+$const: uint64 HASH_XXH3_PRIME_MX1 <- 0x165667919E3779F9;
+$const: uint64 HASH_XXH3_PRIME_MX2 <- 0x9FB21C651E98DF25;
+
+$static: Arr[uint8:192] hash_xxh3_default_secret <- [
+    0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c,
+    0xf7, 0x21, 0xad, 0x1c, 0xde, 0xd4, 0x6d, 0xe9, 0x83, 0x90, 0x97, 0xdb,
+    0x72, 0x40, 0xa4, 0xa4, 0xb7, 0xb3, 0x67, 0x1f, 0xcb, 0x79, 0xe6, 0x4e,
+    0xcc, 0xc0, 0xe5, 0x78, 0x82, 0x5a, 0xd0, 0x7d, 0xcc, 0xff, 0x72, 0x21,
+    0xb8, 0x08, 0x46, 0x74, 0xf7, 0x43, 0x24, 0x8e, 0xe0, 0x35, 0x90, 0xe6,
+    0x81, 0x3a, 0x26, 0x4c, 0x3c, 0x28, 0x52, 0xbb, 0x91, 0xc3, 0x00, 0xcb,
+    0x88, 0xd0, 0x65, 0x8b, 0x1b, 0x53, 0x2e, 0xa3, 0x71, 0x64, 0x48, 0x97,
+    0xa2, 0x0d, 0xf9, 0x4e, 0x38, 0x19, 0xef, 0x46, 0xa9, 0xde, 0xac, 0xd8,
+    0xa8, 0xfa, 0x76, 0x3f, 0xe3, 0x9c, 0x34, 0x3f, 0xf9, 0xdc, 0xbb, 0xc7,
+    0xc7, 0x0b, 0x4f, 0x1d, 0x8a, 0x51, 0xe0, 0x4b, 0xcd, 0xb4, 0x59, 0x31,
+    0xc8, 0x9f, 0x7e, 0xc9, 0xd9, 0x78, 0x73, 0x64, 0xea, 0xc5, 0xac, 0x83,
+    0x34, 0xd3, 0xeb, 0xc3, 0xc5, 0x81, 0xa0, 0xff, 0xfa, 0x13, 0x63, 0xeb,
+    0x17, 0x0d, 0xdd, 0x51, 0xb7, 0xf0, 0xda, 0x49, 0xd3, 0x16, 0x55, 0x26,
+    0x29, 0xd4, 0x68, 0x9e, 0x2b, 0x16, 0xbe, 0x58, 0x7d, 0x47, 0xa1, 0xfc,
+    0x8f, 0xf8, 0xb8, 0xd1, 0x7a, 0xd0, 0x31, 0xce, 0x45, 0xcb, 0x3a, 0x8f,
+    0x95, 0x16, 0x04, 0x28, 0xaf, 0xd7, 0xfb, 0xca, 0xbb, 0x4b, 0x40, 0x7e
+];
+
+$fn:"hash_xxh3_swap32"(uint64 x) -> uint64 {
+    $ret ((x & 0xFF) <&s 24) | (((x >&s 8) & 0xFF) <&s 16) | (((x >&s 16) & 0xFF) <&s 8) | ((x >&s 24) & 0xFF);
+}
+
+$fn:"hash_xxh3_swap64"(uint64 x) -> uint64 {
+    $ret (hash_xxh3_swap32(x & 0xFFFFFFFF) <&s 32) | hash_xxh3_swap32(x >&s 32);
+}
+
+$fn:"hash_xxh3_fold"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 hi <- 0;
+    $var: uint64 lo <- hash_mul128(a, b, &hi);
+    $ret lo ^ hi;
+}
+
+$fn:"hash_xxh3_avalanche64"(uint64 h) -> uint64 {
+    $var: uint64 x <- h ^ (h >&s 33);
+    x <- x * HASH_XXH3_PRIME64_2;
+    x <- x ^ (x >&s 29);
+    x <- x * HASH_XXH3_PRIME64_3;
+    $ret x ^ (x >&s 32);
+}
+
+$fn:"hash_xxh3_avalanche"(uint64 h) -> uint64 {
+    $var: uint64 x <- h ^ (h >&s 37);
+    x <- x * HASH_XXH3_PRIME_MX1;
+    $ret x ^ (x >&s 32);
+}
+
+$fn:"hash_xxh3_rrmxmx"(uint64 h, uint64 len) -> uint64 {
+    $var: uint64 x <- h ^ hash_rotl64(h, 49) ^ hash_rotl64(h, 24);
+    x <- x * HASH_XXH3_PRIME_MX2;
+    x <- x ^ ((x >&s 35) + len);
+    x <- x * HASH_XXH3_PRIME_MX2;
+    $ret x ^ (x >&s 28);
+}
+
+$fn:"hash_xxh3_mix16"(&[uint8] d, uint64 at, &[uint8] sec, uint64 sat, uint64 seed) -> uint64 {
+    $var: uint64 lo <- hash_load_le64(d, at);
+    $var: uint64 hi <- hash_load_le64(d, at + 8);
+    $ret hash_xxh3_fold(lo ^ (hash_load_le64(sec, sat) + seed), hi ^ (hash_load_le64(sec, sat + 8) - seed));
+}
+
+$fn:"hash_xxh3_derive_secret"(uint64 seed, &[uint8] out) {
+    $var: uint64 i <- 0;
+    $var: &[uint8] base <- hash_xxh3_default_secret[0:192];
+    $while (i < 12) {
+        hash_store_le64(out, i * 16, hash_load_le64(base, i * 16) + seed);
+        hash_store_le64(out, i * 16 + 8, hash_load_le64(base, i * 16 + 8) - seed);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hash_xxh3_accumulate"(&[uint64] acc, &[uint8] d, uint64 at, &[uint8] sec, uint64 sat) {
+    $var: uint64 i <- 0;
+    $var: uint64 val <- 0;
+    $var: uint64 key <- 0;
+    $while (i < 8) {
+        val <- hash_load_le64(d, at + i * 8);
+        key <- val ^ hash_load_le64(sec, sat + i * 8);
+        acc[i ^ 1] <- acc[i ^ 1] + val;
+        acc[i] <- acc[i] + (key & 0xFFFFFFFF) * (key >&s 32);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hash_xxh3_scramble"(&[uint64] acc, &[uint8] sec, uint64 sat) {
+    $var: uint64 i <- 0;
+    $var: uint64 a <- 0;
+    $while (i < 8) {
+        a <- acc[i];
+        a <- a ^ (a >&s 47);
+        a <- a ^ hash_load_le64(sec, sat + i * 8);
+        acc[i] <- a * HASH_XXH3_PRIME32_1;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hash_xxh3_merge"(&[uint64] acc, &[uint8] sec, uint64 sat, uint64 start) -> uint64 {
+    $var: uint64 r <- start;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        r <- r + hash_xxh3_fold(acc[i * 2] ^ hash_load_le64(sec, sat + i * 16), acc[i * 2 + 1] ^ hash_load_le64(sec, sat + i * 16 + 8));
+        i += 1;
+    }
+    $ret hash_xxh3_avalanche(r);
+}
+
+# hash_xxh3_long(d, sec, acc): the stripe loop over data longer than 240 bytes; leaves the eight accumulators in acc.
+$fn:"hash_xxh3_long"(&[uint8] d, &[uint8] sec, &[uint64] acc) {
+    $var: uint64 len <- d.len;
+    $var: uint64 per <- (sec.len - 64) >&s 3;
+    $var: uint64 blocklen <- per * 64;
+    $var: uint64 blocks <- (len - 1) // blocklen;
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    acc[0] <- HASH_XXH3_PRIME32_3;
+    acc[1] <- HASH_XXH3_PRIME64_1;
+    acc[2] <- HASH_XXH3_PRIME64_2;
+    acc[3] <- HASH_XXH3_PRIME64_3;
+    acc[4] <- HASH_XXH3_PRIME64_4;
+    acc[5] <- HASH_XXH3_PRIME32_2;
+    acc[6] <- HASH_XXH3_PRIME64_5;
+    acc[7] <- HASH_XXH3_PRIME32_1;
+    $while (b < blocks) {
+        n <- 0;
+        $while (n < per) {
+            hash_xxh3_accumulate(acc, d, b * blocklen + n * 64, sec, n * 8);
+            n += 1;
+        }
+        hash_xxh3_scramble(acc, sec, sec.len - 64);
+        b += 1;
+    }
+    n <- 0;
+    $var: uint64 last <- ((len - 1) - blocklen * blocks) // 64;
+    $while (n < last) {
+        hash_xxh3_accumulate(acc, d, blocks * blocklen + n * 64, sec, n * 8);
+        n += 1;
+    }
+    hash_xxh3_accumulate(acc, d, len - 64, sec, sec.len - 64 - 7);
+    $ret;
+}
+
+# hash_xxh3_core64(d, sec, seed): the 64 bit hash with a secret of at least 136 bytes; for data longer than 240 bytes with a nonzero seed the
+# caller passes the derived secret.
+$fn:"hash_xxh3_core64"(&[uint8] d, &[uint8] sec, uint64 seed) -> uint64 {
+    $var: uint64 len <- d.len;
+    $var: uint64 acc <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 rounds <- 0;
+    $var: uint64 c1 <- 0;
+    $var: uint64 c2 <- 0;
+    $var: uint64 c3 <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 flip <- 0;
+    $var: Arr[uint64:8] lanes;
+    $if (len == 0) {
+        $ret hash_xxh3_avalanche64(seed ^ (hash_load_le64(sec, 56) ^ hash_load_le64(sec, 64)));
+    }
+    $if (len <= 3) {
+        c1 <- d[0] as uint64;
+        c2 <- d[len >&s 1] as uint64;
+        c3 <- d[len - 1] as uint64;
+        acc <- (c1 <&s 16) | (c2 <&s 24) | c3 | (len <&s 8);
+        flip <- ((hash_load_le32(sec, 0) ^ hash_load_le32(sec, 4)) + seed);
+        $ret hash_xxh3_avalanche64(acc ^ flip);
+    }
+    $if (len <= 8) {
+        s <- seed ^ (hash_xxh3_swap32(seed & 0xFFFFFFFF) <&s 32);
+        lo <- hash_load_le32(d, 0);
+        hi <- hash_load_le32(d, len - 4);
+        flip <- (hash_load_le64(sec, 8) ^ hash_load_le64(sec, 16)) - s;
+        $ret hash_xxh3_rrmxmx((hi + (lo <&s 32)) ^ flip, len);
+    }
+    $if (len <= 16) {
+        flip <- (hash_load_le64(sec, 24) ^ hash_load_le64(sec, 32)) + seed;
+        c1 <- (hash_load_le64(sec, 40) ^ hash_load_le64(sec, 48)) - seed;
+        lo <- hash_load_le64(d, 0) ^ flip;
+        hi <- hash_load_le64(d, len - 8) ^ c1;
+        acc <- len + hash_xxh3_swap64(lo) + hi + hash_xxh3_fold(lo, hi);
+        $ret hash_xxh3_avalanche(acc);
+    }
+    $if (len <= 128) {
+        acc <- len * HASH_XXH3_PRIME64_1;
+        $if (len > 32) {
+            $if (len > 64) {
+                $if (len > 96) {
+                    acc <- acc + hash_xxh3_mix16(d, 48, sec, 96, seed) + hash_xxh3_mix16(d, len - 64, sec, 112, seed);
+                }
+                acc <- acc + hash_xxh3_mix16(d, 32, sec, 64, seed) + hash_xxh3_mix16(d, len - 48, sec, 80, seed);
+            }
+            acc <- acc + hash_xxh3_mix16(d, 16, sec, 32, seed) + hash_xxh3_mix16(d, len - 32, sec, 48, seed);
+        }
+        acc <- acc + hash_xxh3_mix16(d, 0, sec, 0, seed) + hash_xxh3_mix16(d, len - 16, sec, 16, seed);
+        $ret hash_xxh3_avalanche(acc);
+    }
+    $if (len <= 240) {
+        acc <- len * HASH_XXH3_PRIME64_1;
+        rounds <- len >&s 4;
+        i <- 0;
+        $while (i < 8) {
+            acc <- acc + hash_xxh3_mix16(d, i * 16, sec, i * 16, seed);
+            i += 1;
+        }
+        acc <- hash_xxh3_avalanche(acc);
+        $while (i < rounds) {
+            acc <- acc + hash_xxh3_mix16(d, i * 16, sec, (i - 8) * 16 + 3, seed);
+            i += 1;
+        }
+        acc <- acc + hash_xxh3_mix16(d, len - 16, sec, 136 - 17, seed);
+        $ret hash_xxh3_avalanche(acc);
+    }
+    hash_xxh3_long(d, sec, lanes[0:8]);
+    $ret hash_xxh3_merge(lanes[0:8], sec, 11, len * HASH_XXH3_PRIME64_1);
+}
+
+$fn:"hash_xxh3_hash64_seed"(&[uint8] data, uint64 seed) -> uint64 {
+    $var: Arr[uint8:192] sec;
+    $if (seed == 0 || data.len <= 240) {
+        $if (seed == 0) {
+            $ret hash_xxh3_core64(data, hash_xxh3_default_secret[0:192], 0);
+        }
+        $ret hash_xxh3_core64(data, hash_xxh3_default_secret[0:192], seed);
+    }
+    hash_xxh3_derive_secret(seed, sec[0:192]);
+    $ret hash_xxh3_core64(data, sec[0:192], seed);
+}
+
+$fn:"hash_xxh3_hash64"(&[uint8] data) -> uint64 {
+    $ret hash_xxh3_hash64_seed(data, 0);
+}
+
+$fn:"hash_xxh3_hash64_secret"(&[uint8] data, &[uint8] secret, &uint64 out) -> int64 {
+    $if (secret.len < HASH_XXH3_SECRET_MIN) {
+        $ret 1;
+    }
+    *out <- hash_xxh3_core64(data, secret, 0);
+    $ret 0;
+}
+
+$fn:"hash_xxh3_mix32"(&Hash128 acc, &[uint8] d, uint64 a1, uint64 a2, &[uint8] sec, uint64 sat, uint64 seed) {
+    acc.low64 <- acc.low64 + hash_xxh3_mix16(d, a1, sec, sat, seed);
+    acc.low64 <- acc.low64 ^ (hash_load_le64(d, a2) + hash_load_le64(d, a2 + 8));
+    acc.high64 <- acc.high64 + hash_xxh3_mix16(d, a2, sec, sat + 16, seed);
+    acc.high64 <- acc.high64 ^ (hash_load_le64(d, a1) + hash_load_le64(d, a1 + 8));
+    $ret;
+}
+
+$fn:"hash_xxh3_finish128"(&Hash128 acc, uint64 len, uint64 seed) -> Hash128 {
+    $var: uint64 low <- acc.low64 + acc.high64;
+    $var: uint64 high <- acc.low64 * HASH_XXH3_PRIME64_1 + acc.high64 * HASH_XXH3_PRIME64_4 + (len - seed) * HASH_XXH3_PRIME64_2;
+    $ret Hash128 { low64: hash_xxh3_avalanche(low), high64: 0 - hash_xxh3_avalanche(high) };
+}
+
+$fn:"hash_xxh3_core128"(&[uint8] d, &[uint8] sec, uint64 seed) -> Hash128 {
+    $var: uint64 len <- d.len;
+    $var: Hash128 acc;
+    $var: Hash128 m;
+    $var: Hash128 h;
+    $var: uint64 i <- 0;
+    $var: uint64 rounds <- 0;
+    $var: uint64 c1 <- 0;
+    $var: uint64 c2 <- 0;
+    $var: uint64 c3 <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 ch <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 fl <- 0;
+    $var: uint64 fh <- 0;
+    $var: uint64 t <- 0;
+    $var: Arr[uint64:8] lanes;
+    $if (len == 0) {
+        fl <- hash_load_le64(sec, 64) ^ hash_load_le64(sec, 72);
+        fh <- hash_load_le64(sec, 80) ^ hash_load_le64(sec, 88);
+        $ret Hash128 { low64: hash_xxh3_avalanche64(seed ^ fl), high64: hash_xxh3_avalanche64(seed ^ fh) };
+    }
+    $if (len <= 3) {
+        c1 <- d[0] as uint64;
+        c2 <- d[len >&s 1] as uint64;
+        c3 <- d[len - 1] as uint64;
+        cl <- (c1 <&s 16) | (c2 <&s 24) | c3 | (len <&s 8);
+        ch <- hash_rotl32(hash_xxh3_swap32(cl), 13);
+        fl <- (hash_load_le32(sec, 0) ^ hash_load_le32(sec, 4)) + seed;
+        fh <- (hash_load_le32(sec, 8) ^ hash_load_le32(sec, 12)) - seed;
+        $ret Hash128 { low64: hash_xxh3_avalanche64(cl ^ fl), high64: hash_xxh3_avalanche64(ch ^ fh) };
+    }
+    $if (len <= 8) {
+        s <- seed ^ (hash_xxh3_swap32(seed & 0xFFFFFFFF) <&s 32);
+        lo <- hash_load_le32(d, 0);
+        hi <- hash_load_le32(d, len - 4);
+        fl <- (hash_load_le64(sec, 16) ^ hash_load_le64(sec, 24)) + s;
+        t <- (hi <&s 32) + lo;
+        t <- t ^ fl;
+        m.low64 <- hash_mul128(t, HASH_XXH3_PRIME64_1 + (len <&s 2), &m.high64);
+        m.high64 <- m.high64 + (m.low64 <&s 1);
+        m.low64 <- m.low64 ^ (m.high64 >&s 3);
+        m.low64 <- m.low64 ^ (m.low64 >&s 35);
+        m.low64 <- m.low64 * HASH_XXH3_PRIME_MX2;
+        m.low64 <- m.low64 ^ (m.low64 >&s 28);
+        m.high64 <- hash_xxh3_avalanche(m.high64);
+        $ret m;
+    }
+    $if (len <= 16) {
+        fl <- (hash_load_le64(sec, 32) ^ hash_load_le64(sec, 40)) - seed;
+        fh <- (hash_load_le64(sec, 48) ^ hash_load_le64(sec, 56)) + seed;
+        lo <- hash_load_le64(d, 0);
+        hi <- hash_load_le64(d, len - 8);
+        m.low64 <- hash_mul128(lo ^ hi ^ fl, HASH_XXH3_PRIME64_1, &m.high64);
+        m.low64 <- m.low64 + ((len - 1) <&s 54);
+        hi <- hi ^ fh;
+        m.high64 <- m.high64 + hi + (hi & 0xFFFFFFFF) * (HASH_XXH3_PRIME32_2 - 1);
+        m.low64 <- m.low64 ^ hash_xxh3_swap64(m.high64);
+        h.low64 <- hash_mul128(m.low64, HASH_XXH3_PRIME64_2, &h.high64);
+        h.high64 <- h.high64 + m.high64 * HASH_XXH3_PRIME64_2;
+        $ret Hash128 { low64: hash_xxh3_avalanche(h.low64), high64: hash_xxh3_avalanche(h.high64) };
+    }
+    $if (len <= 128) {
+        acc.low64 <- len * HASH_XXH3_PRIME64_1;
+        acc.high64 <- 0;
+        $if (len > 32) {
+            $if (len > 64) {
+                $if (len > 96) {
+                    hash_xxh3_mix32(&acc, d, 48, len - 64, sec, 96, seed);
+                }
+                hash_xxh3_mix32(&acc, d, 32, len - 48, sec, 64, seed);
+            }
+            hash_xxh3_mix32(&acc, d, 16, len - 32, sec, 32, seed);
+        }
+        hash_xxh3_mix32(&acc, d, 0, len - 16, sec, 0, seed);
+        $ret hash_xxh3_finish128(&acc, len, seed);
+    }
+    $if (len <= 240) {
+        acc.low64 <- len * HASH_XXH3_PRIME64_1;
+        acc.high64 <- 0;
+        rounds <- len >&s 5;
+        i <- 0;
+        $while (i < 4) {
+            hash_xxh3_mix32(&acc, d, i * 32, i * 32 + 16, sec, i * 32, seed);
+            i += 1;
+        }
+        acc.low64 <- hash_xxh3_avalanche(acc.low64);
+        acc.high64 <- hash_xxh3_avalanche(acc.high64);
+        $while (i < rounds) {
+            hash_xxh3_mix32(&acc, d, i * 32, i * 32 + 16, sec, 3 + (i - 4) * 32, seed);
+            i += 1;
+        }
+        hash_xxh3_mix32(&acc, d, len - 16, len - 32, sec, 136 - 17 - 16, 0 - seed);
+        $ret hash_xxh3_finish128(&acc, len, seed);
+    }
+    hash_xxh3_long(d, sec, lanes[0:8]);
+    h.low64 <- hash_xxh3_merge(lanes[0:8], sec, 11, len * HASH_XXH3_PRIME64_1);
+    h.high64 <- hash_xxh3_merge(lanes[0:8], sec, sec.len - 64 - 11, ~(len * HASH_XXH3_PRIME64_2));
+    $ret h;
+}
+
+$fn:"hash_xxh3_hash128_seed"(&[uint8] data, uint64 seed) -> Hash128 {
+    $var: Arr[uint8:192] sec;
+    $if (seed == 0 || data.len <= 240) {
+        $ret hash_xxh3_core128(data, hash_xxh3_default_secret[0:192], seed);
+    }
+    hash_xxh3_derive_secret(seed, sec[0:192]);
+    $ret hash_xxh3_core128(data, sec[0:192], seed);
+}
+
+$fn:"hash_xxh3_hash128"(&[uint8] data) -> Hash128 {
+    $ret hash_xxh3_hash128_seed(data, 0);
+}

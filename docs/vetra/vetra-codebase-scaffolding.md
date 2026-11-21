@@ -863,8 +863,8 @@ The platform documents specify the products that sit on top of the language: the
 | Specification | `vetra/` Implementation Target |
 | :--- | :--- |
 | [`1-architecture-and-goals.md`](../platform/vvm/1-architecture-and-goals.md) | `platform/vvm/loader.vtra`, `platform/vvm/exec.vtra` |
-| [`2-bytecode-and-vmar-image-format.md`](../platform/vvm/2-bytecode-and-vmar-image-format.md) | `platform/vvm/image.vtra`, `platform/vvm/interpreter/container.vtra` |
-| [`3-instruction-set-reference.md`](../platform/vvm/3-instruction-set-reference.md) | `platform/vvm/image.vtra`, `platform/vvm/interpreter/isa_tables.vtra`, `platform/vvm/interpreter/dispatch_tree.vtra` |
+| [`2-bytecode-and-vmar-image-format.md`](../platform/vvm/2-bytecode-and-vmar-image-format.md) | `platform/vvm/image.vtra`, `platform/vvm/interpreter/foundation/container.vtra` |
+| [`3-instruction-set-reference.md`](../platform/vvm/3-instruction-set-reference.md) | `platform/vvm/image.vtra`, `platform/vvm/interpreter/tables/isa_tables.vtra`, `platform/vvm/interpreter/tables/dispatch_tree.vtra` |
 | [`4-loading-linking-verification-and-initialization.md`](../platform/vvm/4-loading-linking-verification-and-initialization.md) | `platform/vvm/loader.vtra`, `platform/vvm/verifier.vtra`, `platform/vvm/interpreter/verify/verify_driver.vtra` |
 | [`5-execution-engine-interpreter-and-tiered-jit.md`](../platform/vvm/5-execution-engine-interpreter-and-tiered-jit.md) | `platform/vvm/exec.vtra`, `platform/vvm/interpreter/machine/machine_run.vtra` |
 | [`6-memory-model-vmem-heap-stacks-and-safety.md`](../platform/vvm/6-memory-model-vmem-heap-stacks-and-safety.md) | `platform/vvm/memory.vtra` |
@@ -872,17 +872,17 @@ The platform documents specify the products that sit on top of the language: the
 | [`8-native-interface-and-system-call-bridge.md`](../platform/vvm/8-native-interface-and-system-call-bridge.md) | `platform/vvm/native.vtra` |
 | [`9-exceptions-traps-and-error-enums.md`](../platform/vvm/9-exceptions-traps-and-error-enums.md) | `platform/vvm/traps.vtra` |
 | [`10-security-sandboxing-and-capabilities.md`](../platform/vvm/10-security-sandboxing-and-capabilities.md) | `platform/vvm/sandbox.vtra` |
-| [`11-debugging-profiling-and-checkpoint-interfaces.md`](../platform/vvm/11-debugging-profiling-and-checkpoint-interfaces.md) | `platform/vvm/debug.vtra`, `platform/vvm/interpreter/monitor.vtra` |
+| [`11-debugging-profiling-and-checkpoint-interfaces.md`](../platform/vvm/11-debugging-profiling-and-checkpoint-interfaces.md) | `platform/vvm/debug.vtra`, `platform/vvm/interpreter/inspection/monitor.vtra` |
 | [`12-launcher-command-line-and-environment.md`](../platform/vvm/12-launcher-command-line-and-environment.md) | `platform/vvm/launcher.vtra` |
 | [`13-conformance-and-testing.md`](../platform/vvm/13-conformance-and-testing.md) | `platform/vvm/exec.vtra`, `tests/platform/vvm/` |
 | [`14-versioning-and-compatibility.md`](../platform/vvm/14-versioning-and-compatibility.md) | `platform/vvm/image.vtra` |
 | [`15-jvm-comparison.md`](../platform/vvm/15-jvm-comparison.md) | none (comparison, status or index document; no module) |
 | [`16-compression-engine-scope-and-layering.md`](../platform/vvm/16-compression-engine-scope-and-layering.md) | `platform/vvm/compression/base/vpi.vtra` (facade), `docs/.vetra/platform/vvm/compression/base/INTERFACES.md`, `docs/.vetra/platform/vvm/compression/base/GAPS.md` |
-| [`17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) | `platform/vvm/compression/base/codecs.vtra`, `platform/vvm/compression/base/registry.vtra`, `platform/vvm/compression/base/errors.vtra` |
-| [`18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) | `platform/vvm/compression/base/hybrid_store.vtra`, `platform/vvm/compression/base/succinct_store.vtra`, `platform/vvm/compression/base/columnar/store.vtra`, `platform/vvm/compression/base/registry.vtra` (selection) |
-| [`19-compression-llm-weights-kv-and-neural-codec.md`](../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md) | `platform/vvm/compression/base/llm_weights.vtra`, `platform/vvm/compression/base/neural/codec.vtra` |
+| [`17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) | `platform/vvm/compression/base/codecs.vtra`, `platform/vvm/compression/base/foundation/registry.vtra`, `platform/vvm/compression/base/errors.vtra` |
+| [`18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) | `platform/vvm/compression/base/storage/hybrid_store.vtra`, `platform/vvm/compression/base/succinct/store.vtra`, `platform/vvm/compression/base/columnar/store.vtra`, `platform/vvm/compression/base/foundation/registry.vtra` (selection) |
+| [`19-compression-llm-weights-kv-and-neural-codec.md`](../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md) | `platform/vvm/compression/base/weights/llm_weights.vtra`, `platform/vvm/compression/base/neural/codec.vtra` |
 | [`20-compression-text-code-vlz-and-sealed-interplay.md`](../platform/vvm/20-compression-text-code-vlz-and-sealed-interplay.md) | `platform/vvm/compression/base/text/code.vtra` (VLZ hosting; the VLZ parts move here from `std/core/compress`) |
-| [`21-compression-vmem-integration.md`](../platform/vvm/21-compression-vmem-integration.md) | `platform/vvm/compression/base/vmem_tiers.vtra`, `platform/vvm/compression/base/views.vtra`, `platform/vvm/compression/base/safety.vtra`, `platform/vvm/compression/base/async_io.vtra` |
+| [`21-compression-vmem-integration.md`](../platform/vvm/21-compression-vmem-integration.md) | `platform/vvm/compression/base/store_image/vmem_tiers.vtra`, `platform/vvm/compression/base/storage/views.vtra`, `platform/vvm/compression/base/encoding/safety.vtra`, `platform/vvm/compression/base/foundation/async_io.vtra` |
 | [`22-compression-determinism-errors-performance-and-tests.md`](../platform/vvm/22-compression-determinism-errors-performance-and-tests.md) | `platform/vvm/compression/base/errors.vtra`, `tests/platform/vvm/compression/` |
 | [`23-compression-prototype-port-and-module-parts.md`](../platform/vvm/23-compression-prototype-port-and-module-parts.md) | none (mapping document; parts listed in its Section 4) |
 | [`24-compression-gap-list.md`](../platform/vvm/24-compression-gap-list.md) | none (status document; no module) |

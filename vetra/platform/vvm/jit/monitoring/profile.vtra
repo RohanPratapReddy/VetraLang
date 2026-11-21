@@ -1,0 +1,40 @@
+$lang: 1;
+# profile.vtra : call and back edge counters and argument feedback, and the tier decision from the heat (calls) against the thresholds of the context:
+# baseline at cfg_base (10, the fixed engine constant), optimizing at cfg_opt (the first --tierup value, 1000), OSR at cfg_osr back edges (the second, 10000).
+#   jit_prof_call(&JitCtx c, uint64 uid, &[int64] args) -> hint: 0 none, 1 queue the baseline, 2 queue the optimizing tier
+#   jit_prof_back(&JitCtx c, uint64 uid, uint64 n) -> 3 when the back edge count first crosses cfg_osr (OSR candidate), else 0
+#   jit_stable_mask(&JitCtx c, uint64 uid) -> bit i set: argument i never varied (needs at least one call)
+$import: ../errors;
+$import: ../model;
+
+$fn:"jit_prof_call"(&JitCtx c, uint64 uid, &[int64] args) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 argc <- c.f_argc[uid];
+    $if (uid >= JIT_MAXF) { $ret 0; }
+    c.p_calls[uid] += 1;
+    $while (i < argc && i < args.len) {
+        $if ((c.p_seen[uid] & (1 <&s i)) == 0) { c.p_seen[uid] |= (1 <&s i); c.p_val[uid * 6 + i] <- args[i]; }
+        $else $if (c.p_val[uid * 6 + i] != args[i]) { c.p_vary[uid] |= (1 <&s i); }
+        i += 1;
+    }
+    $if (c.cfg_on == 0 || c.cfg_tier == JT_ZERO || c.s_pin[uid] > c.tick) { $ret 0; }
+    $if (c.s_state[uid] == JS_NONE && c.p_calls[uid] >= c.cfg_base) {
+        $if (c.cfg_tier == JT_TWO) { $ret 2; }
+        $ret 1;
+    }
+    $if (c.s_state[uid] == JS_COMPILED && c.s_tier[uid] == 1 && c.cfg_tier != JT_ONE && c.p_calls[uid] >= c.cfg_opt) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"jit_prof_back"(&JitCtx c, uint64 uid, uint64 n) -> uint64 {
+    $var: uint64 before <- c.p_back[uid];
+    c.p_back[uid] += n;
+    $if (before < c.cfg_osr && c.p_back[uid] >= c.cfg_osr && c.cfg_osr_on != 0 && c.cfg_on != 0) { $ret 3; }
+    $ret 0;
+}
+
+$fn:"jit_stable_mask"(&JitCtx c, uint64 uid) -> uint64 {
+    $var: uint64 all <- (1 <&s c.f_argc[uid]) - 1;
+    $if (c.p_calls[uid] == 0) { $ret 0; }
+    $ret c.p_seen[uid] & all & (all ^ c.p_vary[uid]);
+}

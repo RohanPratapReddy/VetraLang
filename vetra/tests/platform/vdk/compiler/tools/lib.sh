@@ -9,7 +9,7 @@ T_SKIP=0
 
 t_init() {
     T_LAYER=$1
-    ROOT=$(cd "$HERE/../../../../.." && pwd)
+    ROOT=$HERE; while [ ! -f "$ROOT/platform/vdk/seed/build.sh" ] && [ "$ROOT" != / ]; do ROOT=$(dirname "$ROOT"); done
     TOOLS=${BOOTSTRAP_TOOLS:-$ROOT/platform/vdk/tools}   # override: run the tests against a mutated copy of the tools
     case ${TMPDIR:-} in "") TMPDIR=/tmp ;; esac
     mkdir -p "$TMPDIR" || exit 99

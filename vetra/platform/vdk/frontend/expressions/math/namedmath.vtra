@@ -1,0 +1,86 @@
+$lang: 1;
+$import: ../../lexer;
+$import: ../../diagnostics;
+$import: ../../cursor;
+$import: ../../types;
+$import: ../../symbols;
+$import: ../../emit;
+$import: ../../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# namedmath.vtra : the named mathematical constants of docs/conventions/constants,notations-and-operators.md (pi, e, tau, inf, nan) as float constants of the wanted float width (float64 when none;
+# exact bit patterns of the correctly rounded value), and the calls whose definition is a short expression of other operations: sec = 1 / cos, csc = 1 / sin, cot = cos / sin (docs/std/math
+# std-math-library.md), relu = fmax(x, 0.0). A variable, constant or function of the same name wins (the callers look those up first).
+
+# the identifier at the cursor is a named constant: sets the result (a fconst value) and returns true
+$fn:"cv_math_const"(uint64 want, uint64 parent) -> bool {
+    $var: uint64 ty <- want; $var: uint64 b64 <- 0; $var: uint64 b32 <- 0; $var: bool hit <- true; $var: uint64 id <- 0;
+    $if (cv_is("pi")) { b64 <- 0x400921FB54442D18; b32 <- 0x40490FDB; }
+    $else $if (cv_is("e")) { b64 <- 0x4005BF0A8B145769; b32 <- 0x402DF854; }
+    $else $if (cv_is("tau")) { b64 <- 0x401921FB54442D18; b32 <- 0x40C90FDB; }
+    $else $if (cv_is("inf")) { b64 <- 0x7FF0000000000000; b32 <- 0x7F800000; }
+    $else $if (cv_is("nan")) { b64 <- 0x7FF8000000000000; b32 <- 0x7FC00000; }
+    $else { hit <- false; }
+    $if (!hit) { $ret false; }
+    $if (cv_lk[cv_ty_lt(ty)] != 6) { ty <- cv_fr_float(64); }
+    $if (cv_ty_bits(ty) != 32 && cv_ty_bits(ty) != 64) { cv_fail("float width not in the converted subset"); $ret true; }
+    cv_nd(54, parent);
+    $if (cv_ty_bits(ty) == 32) { id <- cv_fconst_emit(ty, b32); } $else { id <- cv_fconst_emit(ty, b64); }
+    cv_adv(); cv_set(0, id, ty);
+    $ret true;
+}
+
+# calls of names that map to one float operation or a short expression of float operations; false when the call is not one of them (or an imported function of the same name exists).
+# abs, min, max, Gamma and the library names lay_sigmoid, lay_softplus, num_atan_two map to fabs, fmin, fmax, fgamma, flogistic, fsoftplus, fatan2; sec, csc, cot and lay_relu are expressions
+$fn:"cv_intr_named"(uint64 parent) -> bool {
+    $var: uint64 kind <- 0; $var: uint64 n <- 1; $var: str mn <- ""; $var: uint64 ty <- 0; $var: uint64 id <- 0; $var: uint64 k <- 0; $var: uint64 s <- 0; $var: uint64 one <- 0; $var: uint64 a0 <- 0; $var: uint64 a1 <- 0;
+    $if (cv_tkn(1) != FL_T_PUNCT || !cv_isn(1, "(")) { $ret false; }
+    $if (cv_is("abs")) { mn <- "fabs"; }
+    $else $if (cv_is("min")) { mn <- "fmin"; n <- 2; }
+    $else $if (cv_is("max")) { mn <- "fmax"; n <- 2; }
+    $else $if (cv_is("Gamma")) { mn <- "fgamma"; }
+    $else $if (cv_is("lay_sigmoid")) { mn <- "flogistic"; }
+    $else $if (cv_is("lay_softplus")) { mn <- "fsoftplus"; }
+    $else $if (cv_is("num_atan_two")) { mn <- "fatan2"; n <- 2; }
+    $else $if (cv_is("sec")) { kind <- 1; }
+    $else $if (cv_is("csc")) { kind <- 2; }
+    $else $if (cv_is("cot")) { kind <- 3; }
+    $else $if (cv_is("lay_relu")) { kind <- 4; }
+    $else { $ret false; }
+    $if (cv_ext_find(cv_c[0]) >= 0) { $ret false; }
+    cv_nd(50, parent);
+    cv_adv(); cv_adv();
+    k <- 0;
+    $while (k < n) {
+        cv_expr(1, ty, parent);
+        $if (cv_c[11] != 0) { $ret true; }
+        $if (cv_c[8] == 4) { cv_load_place(); }
+        $if (cv_c[8] != 0 || !cv_is_float(cv_c[10]) || (k > 0 && cv_c[10] != ty)) { cv_fail("float math operand not in the converted subset"); $ret true; }
+        ty <- cv_c[10];
+        $if (k == 0) { a0 <- cv_c[9]; } $else { a1 <- cv_c[9]; }
+        k += 1;
+        $if (k < n) { cv_expect(","); $if (cv_c[11] != 0) { $ret true; } }
+    }
+    cv_expect(")");
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (cv_ty_bits(ty) == 32) { one <- 0x3F800000; } $else { one <- 0x3FF0000000000000; }
+    $if (kind == 0 && n == 1) { id <- cv_op1(a0, ty, mn); }
+    $else $if (kind == 0) { id <- cv_op2(a0, a1, ty, mn); }
+    $else $if (kind == 4) {
+        k <- cv_fconst_emit(ty, 0);
+        id <- cv_op2(a0, k, ty, "fmax");
+    } $else $if (kind == 3) {
+        k <- cv_op1(a0, ty, "fcos"); s <- cv_op1(a0, ty, "fsin");
+        id <- cv_op2(k, s, ty, "fdiv");
+    } $else {
+        $if (kind == 1) { k <- cv_op1(a0, ty, "fcos"); } $else { k <- cv_op1(a0, ty, "fsin"); }
+        s <- cv_fconst_emit(ty, one);
+        id <- cv_op2(s, k, ty, "fdiv");
+    }
+    cv_set(0, id, ty);
+    $ret true;
+}

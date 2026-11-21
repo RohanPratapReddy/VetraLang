@@ -46,7 +46,7 @@ t_assert_eq fixture_error_rows "$(kindcount error)" 3
 t_assert_eq fixture_open_item_rows "$(kindcount open_item)" 2
 t_assert_eq fixture_toc_skipped "$(awk -F'\t' 'NR > 1 && $6 ~ /skipped/ { c++ } END { print c + 0 }' "$M")" 0
 t_assert_eq fixture_rule_rows "$(kindcount rule)" 3
-t_assert_eq fixture_evidence_status "$(awk -F'\t' '$4 == "vmem_alloc" && $5 == "api" { print $8 " " $7 }' "$M")" "subset platform/vvm/memory/store"
+t_assert_eq fixture_evidence_status "$(awk -F'\t' '$4 == "vmem_alloc" && $5 == "api" { print $8 " " $7 }' "$M")" "subset platform/vvm/memory/operations/store"
 t_assert_eq fixture_unknown_name_not_started "$(awk -F'\t' '$4 == "vmem_free" { print $8 }' "$M")" not_started
 t_assert_eq fixture_rule_row_not_started "$(awk -F'\t' '$5 == "rule" && $8 != "not_started" { c++ } END { print c + 0 }' "$M")" 0
 # determinism

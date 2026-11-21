@@ -45,9 +45,9 @@ vetra/
 EOT
 build() {
     rm -rf "$V"
-    for d in cli compiler/ast/src engines/alpha engines/beta engines/regex_parser/rules std/core/mem tests/stdlib/mem; do mkdir -p "$V/$d"; done
+    for d in cli compiler/ast/src engines/alpha engines/beta engines/regex_parser/rules std/core/mem tests/stdlib/core/mem; do mkdir -p "$V/$d"; done
     for f in cli/cli_main cli/pkg compiler/ast/src/exprs engines/alpha/one engines/beta/other engines/regex_parser/rules/table std/core/mem std/core/mem/part; do printf '$fn:"f"() -> int32 { <- 0; }\n' > "$V/$f.vtra"; done
-    : > "$V/tests/stdlib/mem/case.expect"
+    : > "$V/tests/stdlib/core/mem/case.expect"
 }
 chk() { t_exec sh "$TOOLS/check_layout.sh" -r "$V" -s "$SC" "$@"; }
 want() {   # name code [args]
@@ -70,21 +70,21 @@ build; mkdir "$V/weird"; want extra_folder EXTRADIR
 build; touch "$V/std/core/Mem.vtra"; want case_collision CASE
 build; touch "$V/std/core/mem/part2.vtra"; want digit_in_name DIGITS
 build; echo x > "$V/std/core/mem/sha256.vtra"; chk; t_assert_rc spec_mandated_digits_ok 0
-build; : > "$V/tests/stdlib/mem/case1.expect"; want digit_in_test_name DIGITS
+build; : > "$V/tests/stdlib/core/mem/case1.expect"; want digit_in_test_name DIGITS
 build; printf '%s%s/x\n' '.d' 'mp' > "$V/std/core/mem/note.txt"; want notes_folder_reference DMPREF
-build; printf 'path .d%s/x\n' mp > "$V/tests/stdlib/mem/case.expect"; want notes_reference_in_tests DMPREF
+build; printf 'path .d%s/x\n' mp > "$V/tests/stdlib/core/mem/case.expect"; want notes_reference_in_tests DMPREF
 build; touch "$V/compiler/ast/src/exprs.vtra" "$V/compiler/ast/src/other.vtra"; want extra_compiler_file EXTRAFILE
 build; touch "$V/std/core/mem/helper.py"; want python_file PYFILE
 build; touch "$V/std/core/mem/helper.c"; want c_source_file CFILE
 build; touch "$V/std/core/mem/helper.h"; want c_header_file CFILE
 build; touch "$V/std/core/mem/long-name.sh"; want hyphen_in_file_name KEBAB
-build; mkdir "$V/tests/stdlib/mem/sub-dir"; want hyphen_in_folder_name KEBAB
-build; touch "$V/tests/stdlib/mem/case-one.expect"; want hyphen_in_test_name KEBAB
+build; mkdir "$V/tests/stdlib/core/mem/sub-dir"; want hyphen_in_folder_name KEBAB
+build; touch "$V/tests/stdlib/core/mem/case-one.expect"; want hyphen_in_test_name KEBAB
 build; touch "$V/tests/primitive-x.sh"; want hyphen_in_tests_root_name KEBAB
 build; touch "$V/stray.txt"; want stray_file_at_root STRAYROOT
 build; echo x > "$V/README.md"; want root_readme_stray STRAYROOT
 build; : > "$V/std/core/mem/empty.txt"; want empty_file_outside_tests EMPTYFILE
-build; : > "$V/tests/stdlib/mem/empty_case.expect"; chk; t_assert_rc empty_file_in_tests_ok 0
+build; : > "$V/tests/stdlib/core/mem/empty_case.expect"; chk; t_assert_rc empty_file_in_tests_ok 0
 build; mkdir -p "$V/tests/platform/vdk/seed"; touch "$V/tests/platform/vdk/seed/ok-name.vtra"; want hyphen_name_in_tests_primitive KEBAB
 build; mkdir -p "$V/tests/platform/vdk/seed"; touch "$V/tests/platform/vdk/seed/case_7.vtra"; want digit_name_in_tests_primitive DIGITS
 build; mkdir -p "$V/tests/other"; touch "$V/tests/other/case_7.vtra"; want digits_in_any_tests_folder DIGITS

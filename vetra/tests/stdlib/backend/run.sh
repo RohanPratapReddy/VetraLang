@@ -14,4 +14,5 @@ fi
 export BOOT_COMPILER
 export VTEST_PATH_A="sh $HERE/build_unit.sh"
 unset VTEST_PATH_B
+export VTEST_NESTED=1
 exec sh "$VETRA/tests/tools/vtest.sh" "$HERE" "$@"

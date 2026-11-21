@@ -5,9 +5,12 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:-$HERE/../../seed/targets}
 RD=${2:-$HERE/../../../../../docs/.vetra/platform/vdk/seed/targets}
+adir() {  # architecture id -> folder below seed/targets (families nest by architecture family)
+    case $1 in riscv64) echo riscv/sixtyfour ;; riscv32) echo riscv/thirtytwo ;; mips64) echo mips/sixtyfour ;; mips32) echo mips/thirtytwo ;; *) echo "$1" ;; esac
+}
 mk() {  # arch os isa_file sysmap flags...
     arch=$1; os=$2; isa=$3; map=$4; shift 4
-    d=$OUT/$arch/$os; mkdir -p "$d"
+    d=$OUT/$(adir "$arch")/$os; mkdir -p "$d"
     {
         echo "// target.inc : flags of the $arch $os kit."
         for f in "$@"; do echo "#define $f 1"; done
@@ -46,7 +49,7 @@ mkw wasi WASM_WASI
 mkw browser WASM_BROWSER
 # READMEs
 readme() {  # arch os triple title abi-line gate-line
-    arch=$1; os=$2; d=$RD/$arch/$os; mkdir -p "$d"
+    arch=$1; os=$2; d=$RD/$(adir "$arch")/$os; mkdir -p "$d"
     cat > "$d/README.md" <<EOT
 # $4 seed kit
 

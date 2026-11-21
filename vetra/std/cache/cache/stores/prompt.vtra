@@ -1,0 +1,19 @@
+$lang: 8;
+# prompt.vtra : prompt caching patterns and guards of sections 5 and 6: BPE boundary check of a cached prefix, prefix reuse length, multi turn append, and the disk save and load stubs.
+$import: ../errors;
+$import: ../control/lifecycle;
+# a cached prefix must end with a newline, or with the chat end marker followed by a newline
+$fn:"prefix_boundary_ok"(&[uint8] prefix) -> bool { $if (prefix.len == 0) { $ret false; } $ret prefix[prefix.len - 1] == 10; }
+$fn:"prefix_check"(&[uint8] prefix) -> int64 { $if (!prefix_boundary_ok(prefix)) { $ret ERR_CACHE_BPE_BOUNDARY_MERGE; } $ret 0; }
+# longest common token prefix of the cached ids and a new request: the length to crop the cache to
+$fn:"common_prefix_len"(&[uint64] cached, &[uint64] request) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- cached.len;
+    $if (request.len < n) { n <- request.len; }
+    $while (i < n && cached[i] == request[i]) { i += 1; }
+    $ret i;
+}
+# multi turn: tokens still to prefill after the cache holds cached_len tokens of the conversation; the last emitted token is not yet in the cache
+$fn:"turn_prefill_start"(uint64 cached_len, uint64 conversation_len) -> uint64 { $if (cached_len > conversation_len) { $ret conversation_len; } $ret cached_len; }
+$fn:"state_save"(&[uint8] path) -> int64 { $ret ERR_CACHE_NOT_IMPLEMENTED; }
+$fn:"state_load"(&[uint8] path) -> int64 { $ret ERR_CACHE_NOT_IMPLEMENTED; }
+$fn:"offload_async"(uint64 layer) -> int64 { $ret ERR_CACHE_NOT_IMPLEMENTED; }

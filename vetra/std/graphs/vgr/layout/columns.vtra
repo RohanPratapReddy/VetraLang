@@ -1,0 +1,274 @@
+$lang: 8;
+# columns.vtra : per column codecs of the struct of arrays layout (doc section 9). Every column is: codec u8, width u8, zero u8, zero u8, body_len u32, body.
+#   codec 0 raw    n * width bytes little endian
+#   codec 1 for    base u64, bits u8, 7 zero, packed (v - base), LSB first bit packing
+#   codec 2 delta  bits u8, 3 zero, blocks u32, anchors u64[blocks] (first value of each block of 32), packed zigzag deltas (first of a block is zero)
+#   codec 3 rle    runs u32, 4 zero, values u64[runs], starts u32[runs]
+#   codec 4 dict   count u32, bits u8, 3 zero, sorted dictionary u64[count], packed indexes
+# The writer picks the codec of the smallest body (ties: lower id); every codec answers vgr_col_get(i) without decoding the rest.
+$import: ./header;
+$import: ../errors;
+
+$fn:"vgr_bits_for"(uint64 v) -> uint64 {
+    $var: uint64 b <- 0;
+    $var: uint64 x <- v;
+    $while (x > 0) { b += 1; x <- x >&s 1; }
+    $ret b;
+}
+$fn:"vgr_zig"(uint64 d) -> uint64 {
+    $var: uint64 z <- d <&s 1;
+    $if ((d >&s 63) == 1) { z <- z ^ VGR_ALL; }
+    $ret z;
+}
+$fn:"vgr_unzig"(uint64 z) -> uint64 {
+    $var: uint64 d <- z >&s 1;
+    $if ((z & 1) == 1) { d <- d ^ VGR_ALL; }
+    $ret d;
+}
+$fn:"vgr_pack_put"(&[uint8] b, uint64 at, uint64 i, uint64 bits, uint64 v) {
+    $var: uint64 k <- 0;
+    $var: uint64 pos <- 0;
+    $while (k < bits) {
+        $if (((v >&s k) & 1) == 1) { pos <- i * bits + k; b[at + (pos >&s 3)] <- ((b[at + (pos >&s 3)] as uint64) | (1 <&s (pos & 7))) as uint8; }
+        k += 1;
+    }
+    $ret;
+}
+$fn:"vgr_pack_get"(&[uint8] b, uint64 at, uint64 i, uint64 bits) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 v <- 0;
+    $while (k < bits) {
+        pos <- i * bits + k;
+        $if ((((b[at + (pos >&s 3)] as uint64) >&s (pos & 7)) & 1) == 1) { v <- v | (1 <&s k); }
+        k += 1;
+    }
+    $ret v;
+}
+$fn:"vgr_pack_len"(uint64 n, uint64 bits) -> uint64 { $ret (n * bits + 7) >&s 3; }
+$fn:"vgr_zero"(&[uint8] b, uint64 at, uint64 len) {
+    $var: uint64 i <- 0;
+    $while (i < len) { b[at + i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"vgr_put_val"(&[uint8] b, uint64 at, uint64 w, uint64 v) {
+    $var: uint64 k <- 0;
+    $while (k < w) { b[at + k] <- ((v >&s (8 * k)) & 255) as uint8; k += 1; }
+    $ret;
+}
+$fn:"vgr_get_val"(&[uint8] b, uint64 at, uint64 w) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $while (k < w) { v <- v | ((b[at + k] as uint64) <&s (8 * k)); k += 1; }
+    $ret v;
+}
+
+# vgr_col_encode(vals, n, w, force, scratch, out, at) -> total length written (header plus body); force = 255 lets the policy choose, else the codec id
+# scratch: a slice of at least n + 8 uint64 words (dictionary work area)
+$fn:"vgr_col_encode"(&[uint64] vals, uint64 n, uint64 w, uint64 force, &[uint64] scratch, &[uint8] out, uint64 at) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 mn <- VGR_ALL;
+    $var: uint64 mx <- 0;
+    $var: uint64 zmax <- 0;
+    $var: uint64 runs <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $var: uint64 z <- 0;
+    $var: bool dok <- true;
+    $var: uint64 sz_raw <- n * w;
+    $var: uint64 sz_for <- VGR_ALL;
+    $var: uint64 sz_delta <- VGR_ALL;
+    $var: uint64 sz_rle <- VGR_ALL;
+    $var: uint64 sz_dict <- VGR_ALL;
+    $var: uint64 best <- 0;
+    $var: uint64 bsz <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 nb <- (n + 31) >&s 5;
+    $var: uint64 body <- at + 8;
+    $var: uint64 prev <- 0;
+    $var: uint64 r <- 0;
+    $if (n > 0) {
+        i <- 0;
+        $while (i < n) {
+            $if (vals[i] < mn) { mn <- vals[i]; }
+            $if (vals[i] > mx) { mx <- vals[i]; }
+            $if (i > 0) {
+                $if (vals[i] != vals[i - 1]) { runs += 1; }
+                $if ((i & 31) != 0) { z <- vgr_zig(vals[i] - vals[i - 1]); $if (z > zmax) { zmax <- z; } }
+            }
+            i += 1;
+        }
+        runs += 1;
+        sz_for <- 16 + vgr_pack_len(n, vgr_bits_for(mx - mn));
+        sz_delta <- 8 + nb * 8 + vgr_pack_len(n, vgr_bits_for(zmax));
+        sz_rle <- 8 + runs * 12;
+        # dictionary candidate
+        d <- 0; i <- 0;
+        $while (i < n && dok) {
+            lo <- 0; hi <- d;
+            $while (lo < hi) { j <- (lo + hi) >&s 1; $if (scratch[j] < vals[i]) { lo <- j + 1; } $else { hi <- j; } }
+            $if (lo < d && scratch[lo] == vals[i]) { i += 1; }
+            $else {
+                $if (d >= 256) { dok <- false; }
+                $else {
+                    j <- d;
+                    $while (j > lo) { scratch[j] <- scratch[j - 1]; j -= 1; }
+                    scratch[lo] <- vals[i]; d += 1; i += 1;
+                }
+            }
+        }
+        $if (dok) { sz_dict <- 8 + d * 8 + vgr_pack_len(n, vgr_bits_for(d - 1)); }
+    }
+    best <- 0; bsz <- sz_raw;
+    $if (sz_for < bsz) { best <- 1; bsz <- sz_for; }
+    $if (sz_delta < bsz) { best <- 2; bsz <- sz_delta; }
+    $if (sz_rle < bsz) { best <- 3; bsz <- sz_rle; }
+    $if (sz_dict < bsz) { best <- 4; bsz <- sz_dict; }
+    $if (force != 255) { best <- force; }
+    $if (best == 0) { bsz <- sz_raw; }
+    $else $if (best == 1) { bsz <- sz_for; }
+    $else $if (best == 2) { bsz <- sz_delta; }
+    $else $if (best == 3) { bsz <- sz_rle; }
+    $else { bsz <- sz_dict; }
+    vgr_zero(out, at, 8 + bsz);
+    out[at] <- best as uint8; out[at + 1] <- w as uint8;
+    vgr_put32(out, at + 4, bsz);
+    $if (best == 0) {
+        i <- 0; $while (i < n) { vgr_put_val(out, body + i * w, w, vals[i]); i += 1; }
+    } $else $if (best == 1) {
+        bits <- vgr_bits_for(mx - mn);
+        vgr_put64(out, body, mn); out[body + 8] <- bits as uint8;
+        i <- 0; $while (i < n) { vgr_pack_put(out, body + 16, i, bits, vals[i] - mn); i += 1; }
+    } $else $if (best == 2) {
+        bits <- vgr_bits_for(zmax);
+        out[body] <- bits as uint8; vgr_put32(out, body + 4, nb);
+        i <- 0;
+        $while (i < n) {
+            $if ((i & 31) == 0) { vgr_put64(out, body + 8 + (i >&s 5) * 8, vals[i]); }
+            $else { vgr_pack_put(out, body + 8 + nb * 8, i, bits, vgr_zig(vals[i] - vals[i - 1])); }
+            i += 1;
+        }
+    } $else $if (best == 3) {
+        vgr_put32(out, body, runs);
+        i <- 0; r <- 0;
+        $while (i < n) {
+            $if (i == 0 || vals[i] != vals[i - 1]) {
+                vgr_put64(out, body + 8 + r * 8, vals[i]); vgr_put32(out, body + 8 + runs * 8 + r * 4, i); r += 1;
+            }
+            i += 1;
+        }
+    } $else {
+        $if (!dok) { $ret 0; }
+        bits <- vgr_bits_for(d - 1);
+        vgr_put32(out, body, d); out[body + 4] <- bits as uint8;
+        i <- 0; $while (i < d) { vgr_put64(out, body + 8 + i * 8, scratch[i]); i += 1; }
+        i <- 0;
+        $while (i < n) {
+            lo <- 0; hi <- d;
+            $while (lo < hi) { j <- (lo + hi) >&s 1; $if (scratch[j] < vals[i]) { lo <- j + 1; } $else { hi <- j; } }
+            vgr_pack_put(out, body + 8 + d * 8, i, bits, lo);
+            i += 1;
+        }
+    }
+    $ret 8 + bsz;
+}
+
+$fn:"vgr_col_total"(&[uint8] b, uint64 at) -> uint64 { $ret 8 + vgr_get32(b, at + 4); }
+
+$fn:"vgr_col_get"(&[uint8] b, uint64 at, uint64 i) -> uint64 {
+    $var: uint64 codec <- b[at] as uint64;
+    $var: uint64 w <- b[at + 1] as uint64;
+    $var: uint64 body <- at + 8;
+    $var: uint64 bits <- 0;
+    $var: uint64 nb <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 runs <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- 0;
+    $if (codec == 0) { $ret vgr_get_val(b, body + i * w, w); }
+    $else $if (codec == 1) {
+        bits <- b[body + 8] as uint64;
+        $ret vgr_get64(b, body) + vgr_pack_get(b, body + 16, i, bits);
+    } $else $if (codec == 2) {
+        bits <- b[body] as uint64; nb <- vgr_get32(b, body + 4);
+        j <- (i >&s 5) <&s 5;
+        v <- vgr_get64(b, body + 8 + (i >&s 5) * 8);
+        k <- j + 1;
+        $while (k <= i) { v <- v + vgr_unzig(vgr_pack_get(b, body + 8 + nb * 8, k, bits)); k += 1; }
+        $ret v;
+    } $else $if (codec == 3) {
+        runs <- vgr_get32(b, body);
+        lo <- 0; hi <- runs;
+        $while (hi - lo > 1) {
+            j <- (lo + hi) >&s 1;
+            $if (vgr_get32(b, body + 8 + runs * 8 + j * 4) <= i) { lo <- j; } $else { hi <- j; }
+        }
+        $ret vgr_get64(b, body + 8 + lo * 8);
+    }
+    bits <- b[body + 4] as uint64; nb <- vgr_get32(b, body);
+    j <- vgr_pack_get(b, body + 8 + nb * 8, i, bits);
+    $ret vgr_get64(b, body + 8 + j * 8);
+}
+
+# vgr_col_check(b, at, limit, n) -> status: shape of one column of n values inside b[at .. limit]
+$fn:"vgr_col_check"(&[uint8] b, uint64 at, uint64 limit, uint64 n) -> int64 {
+    $var: uint64 codec <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 body <- at + 8;
+    $var: uint64 bits <- 0;
+    $var: uint64 runs <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 nb <- 0;
+    $if (at + 8 > limit) { $ret ERR_VGR_TRUNCATED; }
+    codec <- b[at] as uint64; w <- b[at + 1] as uint64;
+    $if (b[at + 2] != 0 || b[at + 3] != 0) { $ret ERR_VGR_RESERVED_NONZERO; }
+    bl <- vgr_get32(b, at + 4);
+    $if (codec > 4) { $ret ERR_VGR_CODEC; }
+    $if (w == 0 || w > 8) { $ret ERR_VGR_CODEC; }
+    $if (body + bl > limit) { $ret ERR_VGR_TRUNCATED; }
+    $if (codec == 0) { $if (bl != n * w) { $ret ERR_VGR_CODEC; } }
+    $else $if (codec == 1) {
+        $if (bl < 16) { $ret ERR_VGR_CODEC; }
+        bits <- b[body + 8] as uint64;
+        $if (bits > 64 || bl != 16 + vgr_pack_len(n, bits)) { $ret ERR_VGR_CODEC; }
+    } $else $if (codec == 2) {
+        $if (bl < 8) { $ret ERR_VGR_CODEC; }
+        bits <- b[body] as uint64; nb <- vgr_get32(b, body + 4);
+        $if (bits > 64 || nb != (n + 31) >&s 5 || bl != 8 + nb * 8 + vgr_pack_len(n, bits)) { $ret ERR_VGR_CODEC; }
+    } $else $if (codec == 3) {
+        $if (bl < 8) { $ret ERR_VGR_CODEC; }
+        runs <- vgr_get32(b, body);
+        $if (bl != 8 + runs * 12 || (n > 0 && runs == 0) || runs > n) { $ret ERR_VGR_CODEC; }
+        i <- 0;
+        $while (i < runs) {
+            $if (i == 0 && vgr_get32(b, body + 8 + runs * 8) != 0) { $ret ERR_VGR_CODEC; }
+            $if (i > 0 && vgr_get32(b, body + 8 + runs * 8 + i * 4) <= vgr_get32(b, body + 8 + runs * 8 + i * 4 - 4)) { $ret ERR_VGR_CODEC; }
+            $if (vgr_get32(b, body + 8 + runs * 8 + i * 4) >= n) { $ret ERR_VGR_CODEC; }
+            i += 1;
+        }
+    } $else {
+        $if (bl < 8) { $ret ERR_VGR_CODEC; }
+        d <- vgr_get32(b, body); bits <- b[body + 4] as uint64;
+        $if (d == 0 && n > 0) { $ret ERR_VGR_CODEC; }
+        $if (d > 256 || bits != vgr_bits_for(d - 1) || bl != 8 + d * 8 + vgr_pack_len(n, bits)) { $ret ERR_VGR_CODEC; }
+        i <- 1;
+        $while (i < d) { $if (vgr_get64(b, body + 8 + i * 8) <= vgr_get64(b, body + 8 + i * 8 - 8)) { $ret ERR_VGR_CODEC; } i += 1; }
+        i <- 0;
+        $while (i < n) { $if (vgr_pack_get(b, body + 8 + d * 8, i, bits) >= d) { $ret ERR_VGR_CODEC; } i += 1; }
+    }
+    $ret VGR_OK;
+}
+
+# zero the gap from p up to the next multiple of 8 and return that position
+$fn:"vgr_pad"(&[uint8] b, uint64 p) -> uint64 {
+    $var: uint64 e <- vgr_align8(p);
+    $var: uint64 k <- p;
+    $while (k < e) { b[k] <- 0; k += 1; }
+    $ret e;
+}

@@ -1,0 +1,43 @@
+$lang: 1;
+# transport.vtra : Transport / Wire / Codec Layer (docs/std/loom, section 6.4): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_TX_FAULT.
+# Functions: loom_tx_fsm_next(st, ev) -> next state or -1; loom_tx_symbol_count(); loom_tx_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_TX_WIRETRANSPORTMEDIA_QUICMULTIPLEX <- 0;
+$const: int64 LOOM_TX_WIRETRANSPORTMEDIA_MTLSTCPSTREAM <- 1;
+$const: int64 LOOM_TX_WIRETRANSPORTMEDIA_UNIXDOMAINSOCPEERCRED <- 2;
+$const: int64 LOOM_TX_WIRETRANSPORTMEDIA_SHMRDMARING <- 3;
+$const: int64 LOOM_TX_WIRETRANSPORTMEDIA_STUNDERPDATAGRAM <- 4;
+$const: int64 LOOM_TX_WIREHANDSHAKESUITE_HYBRIDPOSTQUANTUM <- 1;
+$const: int64 LOOM_TX_WIREHANDSHAKESUITE_NOISEIKZERORTT <- 2;
+$const: int64 LOOM_TX_WIREHANDSHAKESUITE_EPHEMERALUDSTICKET <- 3;
+$const: int64 LOOM_TX_ST_HANDSHAKING <- 0;
+$const: int64 LOOM_TX_ST_STREAMING <- 1;
+$const: int64 LOOM_TX_ST_HALF_CLOSED <- 2;
+$const: int64 LOOM_TX_ST_RECONNECTING <- 3;
+$const: int64 LOOM_TX_ST_CORRUPT_REJECTED <- 4;
+$const: int64 LOOM_TX_EV_AUTH_VERIFIED <- 0;
+$const: int64 LOOM_TX_EV_GOAWAY_OR_IDLE <- 1;
+$const: int64 LOOM_TX_EV_EOF_FLUSHED <- 2;
+$const: int64 LOOM_TX_EV_CONNECTED <- 3;
+$const: int64 LOOM_TX_EV_CLOSED <- 4;
+$fn:"loom_tx_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_TX_ST_HANDSHAKING && ev == LOOM_TX_EV_AUTH_VERIFIED) { $ret LOOM_TX_ST_STREAMING; }
+    $if (st == LOOM_TX_ST_STREAMING && ev == LOOM_TX_EV_GOAWAY_OR_IDLE) { $ret LOOM_TX_ST_HALF_CLOSED; }
+    $if (st == LOOM_TX_ST_HALF_CLOSED && ev == LOOM_TX_EV_EOF_FLUSHED) { $ret LOOM_TX_ST_HANDSHAKING; }
+    $if (st == LOOM_TX_ST_RECONNECTING && ev == LOOM_TX_EV_CONNECTED) { $ret LOOM_TX_ST_HANDSHAKING; }
+    $if (st == LOOM_TX_ST_CORRUPT_REJECTED && ev == LOOM_TX_EV_CLOSED) { $ret LOOM_TX_ST_HANDSHAKING; }
+    $ret -1;
+}
+$fn:"loom_tx_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_tx_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_tx_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomWireTransportCodecConfig"; }
+    $if (i == 1) { $ret "LoomWireTransportCodecTicket"; }
+    $if (i == 2) { $ret "LoomWireTransportCodecTelemetry"; }
+    $if (i == 3) { $ret "WireTransportCodecExtension"; }
+    $if (i == 4) { $ret "LoomWireTransportCodec"; }
+    $ret "";
+}
+$fn:"loom_tx_verify_spki_pin_set"() -> int64 { $ret ERR_LOOM_TX_FAULT; }
+$fn:"loom_tx_dial_multiplexed"() -> int64 { $ret ERR_LOOM_TX_FAULT; }
+$fn:"loom_tx_send_vectored_iovec"() -> int64 { $ret ERR_LOOM_TX_FAULT; }

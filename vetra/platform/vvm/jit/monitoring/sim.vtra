@@ -1,0 +1,62 @@
+$lang: 1;
+# sim.vtra : the deterministic simulated back-end (targets without a machine code emitter here, and determinism mode): the operation records are evaluated
+# directly. Same results as the machine code of the x86-64 emitter by construction of the records; no executable memory.
+#   jit_sim_run(&JitCtx c, uint64 uid, uint64 osr, &[int64] regs, uint64 start) -> int64
+#     regs: the register file (arguments first); osr 1 evaluates the OSR variant records
+$import: ../errors;
+$import: ../model;
+$import: $be::select;
+
+$fn:"jit_sim_get"(&JitCtx c, &[int64] regs, uint64 nregs, uint64 v) -> uint64 {
+    $if (v >= nregs) { $ret c.scratch[1024 + 250 + (v - nregs)] as uint64; }
+    $ret regs[v] as uint64;
+}
+
+$fn:"jit_sim_put"(&JitCtx c, &[int64] regs, uint64 nregs, uint64 v, uint64 x) {
+    $if (v >= nregs) { c.scratch[1024 + 250 + (v - nregs)] <- x; $ret; }
+    regs[v] <- x as int64;
+    $ret;
+}
+
+$fn:"jit_sim_run"(&JitCtx c, uint64 uid, uint64 osr, &[int64] regs, uint64 start) -> int64 {
+    $var: uint64 nregs <- c.f_nregs[uid];
+    $var: uint64 pc <- start;
+    $var: uint64 k <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $while (pc < JIT_MAXR) {
+        k <- uid * 1280 + pc * 5;
+        $if (osr == 0) { op <- c.recs[k]; } $else { op <- c.osrecs[k]; }
+        d <- c.recs[k + 1];
+        a <- c.recs[k + 2];
+        b <- c.recs[k + 3];
+        $if (osr != 0) { d <- c.osrecs[k + 1]; a <- c.osrecs[k + 2]; b <- c.osrecs[k + 3]; }
+        pc += 1;
+        $if (op == VOP_RET) { $ret jit_sim_get(c, regs, nregs, a) as int64; }
+        $if (op == VOP_ICONST) { jit_sim_put(c, regs, nregs, d, a); $continue; }
+        $if (op == VOP_BR) { pc <- a; $continue; }
+        $if (op == VOP_BRIF) { $if (jit_sim_get(c, regs, nregs, a) != 0) { pc <- b; } $continue; }
+        x <- jit_sim_get(c, regs, nregs, a);
+        y <- jit_sim_get(c, regs, nregs, b);
+        r <- 0;
+        $if (op == VOP_ADD) { r <- x + y; }
+        $else $if (op == VOP_SUB) { r <- x - y; }
+        $else $if (op == VOP_MUL) { r <- x * y; }
+        $else $if (op == VOP_AND) { r <- x & y; }
+        $else $if (op == VOP_OR) { r <- x | y; }
+        $else $if (op == VOP_XOR) { r <- x ^ y; }
+        $else $if (op == VOP_EQ) { $if (x == y) { r <- 1; } }
+        $else $if (op == VOP_NE) { $if (x != y) { r <- 1; } }
+        $else $if (op == VOP_ULT) { $if (x < y) { r <- 1; } }
+        $else $if (op == VOP_SLT) { $if ((x as int64) < (y as int64)) { r <- 1; } }
+        $else $if (op == VOP_SLE) { $if ((x as int64) <= (y as int64)) { r <- 1; } }
+        $else { $ret 0; }
+        jit_sim_put(c, regs, nregs, d, r);
+    }
+    $ret 0;
+}

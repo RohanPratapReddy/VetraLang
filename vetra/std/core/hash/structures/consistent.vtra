@@ -1,0 +1,113 @@
+$lang: 1;
+# consistent.vtra : consistent hashing of the hash module (doc section 5, `$std::hash::consistent`).
+#
+#   hash_consistent_jump(uint64 key, uint64 buckets) -> uint64        jump consistent hash (Lamping and Veach); buckets 0 traps with $panic
+#   hash_consistent_try_jump(uint64 key, uint64 buckets, &uint64 out) -> int64     0, or 1 (ERR_HASH_INVALID_PARAMS) when buckets is 0 or above 2^31
+# The reference computes the jump with a double precision division; this form uses the exact integer quotient
+# floor((b + 1) * 2^31 / ((key >> 33) + 1)), which equals the double result except when the double rounding crosses an integer.
+#   hash_consistent_rendezvous(uint64 key, &[uint64] nodes, &[uint64] weights) -> uint64   index of the node with the highest weighted score
+#       (score = weight * (hash(key, node) >> 11) comparison in 53 bit integers; ties go to the lower index); nodes must not be empty
+#   hash_consistent_ring_build(&[uint64] points, &[uint64] owners, &[uint64] nodes, uint64 virtual) -> int64
+#       fills the sorted ring: nodes.len * virtual points (point hash, owner index) sorted by point; 0 or 1 when the storage is too small
+#   hash_consistent_ring_lookup(&[uint64] points, &[uint64] owners, uint64 key) -> uint64    owner of the first point at or after hash(key), wrapping
+
+$import: ../bytes;
+$import: ../checksum/murmur;
+
+$fn:"hash_consistent_jump"(uint64 key, uint64 buckets) -> uint64 {
+    $var: uint64 k <- key;
+    $var: uint64 b <- 0;
+    $var: uint64 j <- 0;
+    $assert(buckets > 0, "jump hash: zero buckets");
+    $while (j < buckets) {
+        b <- j;
+        k <- k * 2862933555777941757 + 1;
+        j <- ((b + 1) <&s 31) // ((k >&s 33) + 1);
+    }
+    $ret b;
+}
+
+$fn:"hash_consistent_try_jump"(uint64 key, uint64 buckets, &uint64 out) -> int64 {
+    $if (buckets == 0 || buckets > 2147483648) {
+        $ret 1;
+    }
+    *out <- hash_consistent_jump(key, buckets);
+    $ret 0;
+}
+
+$fn:"hash_consistent_score"(uint64 key, uint64 node) -> uint64 {
+    $ret hash_murmur_fmix64(key ^ hash_murmur_fmix64(node + 0x9e3779b97f4a7c15));
+}
+
+$fn:"hash_consistent_rendezvous"(uint64 key, &[uint64] nodes, &[uint64] weights) -> uint64 {
+    $var: uint64 best <- 0;
+    $var: uint64 bestscore <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $assert(nodes.len > 0, "rendezvous: no nodes");
+    $while (i < nodes.len) {
+        s <- (hash_consistent_score(key, nodes[i]) >&s 11) * weights[i];
+        $if (i == 0 || s > bestscore) {
+            best <- i;
+            bestscore <- s;
+        }
+        i += 1;
+    }
+    $ret best;
+}
+
+$fn:"hash_consistent_ring_build"(&[uint64] points, &[uint64] owners, &[uint64] nodes, uint64 virtual) -> int64 {
+    $var: uint64 total <- nodes.len * virtual;
+    $var: uint64 n <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 o <- 0;
+    $if (points.len < total || owners.len < total) {
+        $ret 1;
+    }
+    $while (n < nodes.len) {
+        v <- 0;
+        $while (v < virtual) {
+            points[n * virtual + v] <- hash_consistent_score(nodes[n], v);
+            owners[n * virtual + v] <- n;
+            v += 1;
+        }
+        n += 1;
+    }
+    i <- 1;
+    $while (i < total) {
+        p <- points[i];
+        o <- owners[i];
+        j <- i;
+        $while (j > 0 && (points[j - 1] > p || (points[j - 1] == p && owners[j - 1] > o))) {
+            points[j] <- points[j - 1];
+            owners[j] <- owners[j - 1];
+            j -= 1;
+        }
+        points[j] <- p;
+        owners[j] <- o;
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"hash_consistent_ring_lookup"(&[uint64] points, &[uint64] owners, uint64 key) -> uint64 {
+    $var: uint64 h <- hash_murmur_fmix64(key);
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- points.len;
+    $var: uint64 mid <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi) >&s 1;
+        $if (points[mid] < h) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $if (lo == points.len) {
+        lo <- 0;
+    }
+    $ret owners[lo];
+}

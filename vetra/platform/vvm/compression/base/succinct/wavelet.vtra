@@ -1,0 +1,238 @@
+$lang: 1;
+# wavelet.vtra : wavelet_matrix (codec 32, docs/platform/vvm/17 section 6.1) with the 512 bit rank directory, access, rank, select (through the directory samples) and count_range.
+#   Frame: raw_len = n * unit (unit 1, 2 or 4, taken from raw_len / elem_count), elem_count = n. params (9): sigma u32 (alphabet size = largest id + 1), levels u8 (max(1, bit length of sigma - 1)), n u32. payload, per level l = 0 .. levels - 1 (most significant bit first): zeros_l u32, the bit array (n bits padded to a multiple of 64 bits with zero bits, little endian bytes), the directory (one u32 per 512 bits: ones before the block). Construction per level: stable partition of the current order, zeros first.
+#   cmp_wavelet_encode(&[uint8] s, &[uint8] d, uint64 opt, &[uint8] w, &CmpRes r) -> int64     opt = unit (1, 2, 4; 0 means 1); w is a work slice of cmp_wavelet_work_need(n) = 8 * n bytes (shorter: ERR_CMP_OUTPUT_LIMIT)
+#   cmp_wavelet_decode(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64      strict: levels canonical, zeros counts, zero padding, every directory entry, every id below sigma, largest id + 1 == sigma
+#   $struct:CmpWm { image, n, sigma, levels, unit, zeros[32], boff[32], doff[32] }
+#   cmp_wm_open(&[uint8] frame, &CmpWm m) -> int64   frame rules and every directory check of the decode (no full decode)
+#   cmp_wm_access(&CmpWm m, i, &CmpRes r)   cmp_wm_rank(&CmpWm m, c, i, &CmpRes r) occurrences of c before position i   cmp_wm_select(&CmpWm m, c, k, &CmpRes r) position of the k-th (zero based) occurrence, ERR_CMP_NOT_FOUND   cmp_wm_count_range(&CmpWm m, from, to, vlo, vhi, &CmpRes r) positions in [from, to) with a value in [vlo, vhi)
+#   Every operation costs O(levels) rank steps (select adds a binary search over the directory samples and one block scan); ERR_CMP_OUT_OF_RANGE for an index above n.
+$import: ../errors;
+$import: ../foundation/registry;
+$import: ../foundation/frame;
+$import: ../foundation/bit_util;
+$import: ../encoding/pack_more;
+
+$struct:CmpWm { &[uint8] image; uint64 n; uint64 sigma; uint64 levels; uint64 unit; Arr[uint64:32] zeros; Arr[uint64:32] boff; Arr[uint64:32] doff; }
+
+$fn:"cmp_wavelet_levels"(uint64 sigma) -> uint64 {
+    $var: uint64 l <- cmp_bitlen(sigma - 1);
+    $if (l == 0) { $ret 1; }
+    $ret l;
+}
+$fn:"cmp_wavelet_work_need"(uint64 n) -> uint64 { $ret 8 * n; }
+$fn:"cmp_wavelet_stride"(uint64 n) -> uint64 { $ret 4 + 8 * ((n + 63) // 64) + 4 * ((n + 511) // 512); }
+$fn:"cmp_wavelet_encode"(&[uint8] s, &[uint8] d, uint64 opt, &[uint8] w, &CmpRes r) -> int64 {
+    $var: uint64 unit <- opt & 255; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 sigma <- 0; $var: uint64 levels <- 0; $var: uint64 l <- 0; $var: uint64 v <- 0; $var: uint64 b <- 0;
+    $var: uint64 ones <- 0; $var: uint64 base <- 0; $var: uint64 bb <- 0; $var: uint64 db <- 0; $var: uint64 z <- 0; $var: uint64 o <- 0; $var: uint64 stride <- 0; $var: uint64 pl <- 0; $var: uint64 curb <- 0; $var: uint64 nxtb <- 0;
+    $if (unit == 0) { unit <- 1; }
+    $if (unit != 1 && unit != 2 && unit != 4) { $ret ERR_CMP_UNSUPPORTED_DTYPE; }
+    $if (s.len == 0 || s.len % unit != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    n <- s.len // unit;
+    $if (w.len < 8 * n) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    i <- 0;
+    $while (i < n) {
+        v <- cmp_unit_get(s, i * unit, unit);
+        $if (v + 1 > sigma) { sigma <- v + 1; }
+        cmp_put32(w, 4 * i, v);
+        i += 1;
+    }
+    levels <- cmp_wavelet_levels(sigma); stride <- cmp_wavelet_stride(n);
+    pl <- levels * stride;
+    $if (d.len < 24 + 9 + pl + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_put32(d, 24, sigma); cmp_put8(d, 28, levels); cmp_put32(d, 29, n);
+    curb <- 0; nxtb <- 4 * n;
+    l <- 0;
+    $while (l < levels) {
+        base <- 24 + 9 + l * stride; bb <- base + 4; db <- bb + 8 * ((n + 63) // 64);
+        i <- 0;
+        $while (i < stride) { d[base + i] <- 0; i += 1; }
+        ones <- 0; i <- 0;
+        $while (i < n) {
+            $if ((i & 511) == 0) { cmp_put32(d, db + 4 * (i // 512), ones); }
+            v <- cmp_get32(w, curb + 4 * i); b <- (v >&s (levels - 1 - l)) & 1;
+            $if (b != 0) { d[bb + (i >&s 3)] <- ((d[bb + (i >&s 3)] as uint64) | (1 <&s (i & 7))) as uint8; ones += 1; }
+            i += 1;
+        }
+        z <- n - ones; cmp_put32(d, base, z);
+        o <- 0; i <- 0; ones <- z;
+        # stable partition into the next order: zeros first, then ones
+        i <- 0; o <- 0;
+        $while (i < n) {
+            v <- cmp_get32(w, curb + 4 * i);
+            $if (((v >&s (levels - 1 - l)) & 1) == 0) { cmp_put32(w, nxtb + 4 * o, v); o += 1; }
+            i += 1;
+        }
+        i <- 0; o <- z;
+        $while (i < n) {
+            v <- cmp_get32(w, curb + 4 * i);
+            $if (((v >&s (levels - 1 - l)) & 1) != 0) { cmp_put32(w, nxtb + 4 * o, v); o += 1; }
+            i += 1;
+        }
+        b <- curb; curb <- nxtb; nxtb <- b;
+        l += 1;
+    }
+    $ret cmp_frame_seal(d, 32, 255, 1, s.len, n, 9, pl, r);
+}
+
+# ---- level helpers
+$fn:"cmp_wm_rank1_at"(&CmpWm m, uint64 l, uint64 i) -> uint64 {
+    $var: uint64 nd <- (m.n + 511) // 512; $var: uint64 blk <- i // 512; $var: uint64 c <- 0;
+    $if (m.n == 0) { $ret 0; }
+    $if (blk >= nd) { blk <- nd - 1; }
+    c <- cmp_get32(m.image, m.doff[l] + 4 * blk);
+    $ret c + cmp_bv_prefix_range(m.image, m.boff[l] + blk * 64, i - blk * 512);
+}
+$fn:"cmp_bv_prefix_range"(&[uint8] b, uint64 base, uint64 nbits) -> uint64 {
+    $var: uint64 full <- nbits >&s 3; $var: uint64 c <- 0; $var: uint64 i <- 0;
+    $while (i < full) { c += cmp_popcount8(b[base + i] as uint64); i += 1; }
+    $if ((nbits & 7) != 0) { c += cmp_popcount8((b[base + full] as uint64) & ((1 <&s (nbits & 7)) - 1)); }
+    $ret c;
+}
+$fn:"cmp_wm_bit"(&CmpWm m, uint64 l, uint64 i) -> uint64 { $ret ((m.image[m.boff[l] + (i >&s 3)] as uint64) >&s (i & 7)) & 1; }
+# position of the k-th (zero based) bit equal to bit in level l; n when absent
+$fn:"cmp_wm_select_at"(&CmpWm m, uint64 l, uint64 bit, uint64 k) -> uint64 {
+    $var: uint64 nd <- (m.n + 511) // 512; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 mid <- 0; $var: uint64 cnt <- 0; $var: uint64 p <- 0; $var: uint64 d <- 0; $var: uint64 e <- 0;
+    lo <- 0; hi <- nd;
+    $while (hi - lo > 1) {
+        mid <- (lo + hi) >&s 1;
+        d <- cmp_get32(m.image, m.doff[l] + 4 * mid);
+        $if (bit == 0) { e <- mid * 512 - d; } $else { e <- d; }
+        $if (e <= k) { lo <- mid; } $else { hi <- mid; }
+    }
+    d <- cmp_get32(m.image, m.doff[l] + 4 * lo);
+    $if (bit == 0) { cnt <- lo * 512 - d; } $else { cnt <- d; }
+    p <- lo * 512;
+    $while (p < m.n) {
+        $if (cmp_wm_bit(m, l, p) == bit) {
+            $if (cnt == k) { $ret p; }
+            cnt += 1;
+        }
+        p += 1;
+    }
+    $ret m.n;
+}
+# frame rules, directory and counts of every level; fills the struct
+$fn:"cmp_wm_open"(&[uint8] f, &CmpWm m) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 a <- 0; $var: uint64 l <- 0; $var: uint64 stride <- 0; $var: uint64 base <- 0; $var: uint64 c <- 0; $var: uint64 k <- 0; $var: uint64 nd <- 0; $var: uint64 q <- 0;
+    st <- cmp_frame_read(f, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    $if (fr.codec != 32) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
+    $if (fr.params_len != 9) { $ret ERR_CMP_BAD_FRAME; }
+    a <- fr.params_off;
+    m.sigma <- cmp_get32(f, a); m.levels <- cmp_get8(f, a + 4); m.n <- cmp_get32(f, a + 5);
+    $if (m.sigma == 0 || m.n == 0 || m.n != fr.elem_count || m.levels != cmp_wavelet_levels(m.sigma) || m.levels > 32) { $ret ERR_CMP_BAD_FRAME; }
+    $if (fr.raw_len % m.n != 0) { $ret ERR_CMP_BAD_FRAME; }
+    m.unit <- fr.raw_len // m.n;
+    $if (m.unit != 1 && m.unit != 2 && m.unit != 4) { $ret ERR_CMP_BAD_FRAME; }
+    $if (m.unit < 4 && m.sigma > (1 <&s (8 * m.unit))) { $ret ERR_CMP_BAD_FRAME; }
+    stride <- cmp_wavelet_stride(m.n); nd <- (m.n + 511) // 512;
+    $if (fr.payload_len != m.levels * stride) { $ret ERR_CMP_BAD_FRAME; }
+    m.image <- f;
+    l <- 0;
+    $while (l < m.levels) {
+        base <- fr.payload_off + l * stride;
+        m.zeros[l] <- cmp_get32(f, base); m.boff[l] <- base + 4; m.doff[l] <- base + 4 + 8 * ((m.n + 63) // 64);
+        $if (cmp_pad_zero(f, m.boff[l], m.n, 8 * ((m.n + 63) // 64)) == false) { $ret ERR_CMP_BAD_FRAME; }
+        c <- 0; k <- 0;
+        $while (k < nd) {
+            $if (cmp_get32(f, m.doff[l] + 4 * k) != c) { $ret ERR_CMP_BAD_FRAME; }
+            q <- m.n - k * 512;
+            $if (q > 512) { q <- 512; }
+            c += cmp_bv_prefix_range(f, m.boff[l] + k * 64, q);
+            k += 1;
+        }
+        $if (m.zeros[l] != m.n - c) { $ret ERR_CMP_BAD_FRAME; }
+        l += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_wm_access_at"(&CmpWm m, uint64 i) -> uint64 {
+    $var: uint64 l <- 0; $var: uint64 v <- 0; $var: uint64 b <- 0; $var: uint64 p <- i;
+    $while (l < m.levels) {
+        b <- cmp_wm_bit(m, l, p);
+        v <- (v <&s 1) | b;
+        $if (b == 0) { p <- p - cmp_wm_rank1_at(m, l, p); } $else { p <- m.zeros[l] + cmp_wm_rank1_at(m, l, p); }
+        l += 1;
+    }
+    $ret v;
+}
+$fn:"cmp_wm_access"(&CmpWm m, uint64 i, &CmpRes r) -> int64 {
+    $if (i >= m.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    r.n <- cmp_wm_access_at(m, i);
+    $ret 0;
+}
+# occurrences of value c in positions [0, i)
+$fn:"cmp_wm_rank_at"(&CmpWm m, uint64 c, uint64 i) -> uint64 {
+    $var: uint64 l <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- i; $var: uint64 b <- 0; $var: uint64 r1 <- 0;
+    $if (c >= m.sigma) { $ret 0; }
+    $while (l < m.levels) {
+        b <- (c >&s (m.levels - 1 - l)) & 1;
+        $if (b == 0) { lo <- lo - cmp_wm_rank1_at(m, l, lo); hi <- hi - cmp_wm_rank1_at(m, l, hi); }
+        $else { lo <- m.zeros[l] + cmp_wm_rank1_at(m, l, lo); hi <- m.zeros[l] + cmp_wm_rank1_at(m, l, hi); }
+        l += 1;
+    }
+    $ret hi - lo;
+}
+$fn:"cmp_wm_rank"(&CmpWm m, uint64 c, uint64 i, &CmpRes r) -> int64 {
+    $if (i > m.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    r.n <- cmp_wm_rank_at(m, c, i);
+    $ret 0;
+}
+$fn:"cmp_wm_select"(&CmpWm m, uint64 c, uint64 k, &CmpRes r) -> int64 {
+    $var: uint64 l <- 0; $var: uint64 lo <- 0; $var: uint64 b <- 0; $var: uint64 p <- 0; $var: uint64 cnt <- 0;
+    $if (c >= m.sigma) { $ret ERR_CMP_NOT_FOUND; }
+    cnt <- cmp_wm_rank_at(m, c, m.n);
+    $if (k >= cnt) { $ret ERR_CMP_NOT_FOUND; }
+    # start of the range of c at the last level
+    $while (l < m.levels) {
+        b <- (c >&s (m.levels - 1 - l)) & 1;
+        $if (b == 0) { lo <- lo - cmp_wm_rank1_at(m, l, lo); } $else { lo <- m.zeros[l] + cmp_wm_rank1_at(m, l, lo); }
+        l += 1;
+    }
+    p <- lo + k;
+    l <- m.levels;
+    $while (l > 0) {
+        l -= 1;
+        b <- (c >&s (m.levels - 1 - l)) & 1;
+        $if (b == 0) { p <- cmp_wm_select_at(m, l, 0, p); }
+        $else { p <- cmp_wm_select_at(m, l, 1, p - m.zeros[l]); }
+    }
+    r.n <- p;
+    $ret 0;
+}
+# positions in [0, i) with value below x
+$fn:"cmp_wm_less"(&CmpWm m, uint64 from, uint64 i, uint64 x) -> uint64 {
+    $var: uint64 l <- 0; $var: uint64 lo <- from; $var: uint64 hi <- i; $var: uint64 b <- 0; $var: uint64 cnt <- 0; $var: uint64 rl <- 0; $var: uint64 rh <- 0;
+    $if (x >= (1 <&s m.levels)) { $ret i - from; }
+    $while (l < m.levels) {
+        b <- (x >&s (m.levels - 1 - l)) & 1;
+        rl <- cmp_wm_rank1_at(m, l, lo); rh <- cmp_wm_rank1_at(m, l, hi);
+        $if (b == 0) { lo <- lo - rl; hi <- hi - rh; }
+        $else { cnt += (hi - lo) - (rh - rl); lo <- m.zeros[l] + rl; hi <- m.zeros[l] + rh; }
+        l += 1;
+    }
+    $ret cnt;
+}
+$fn:"cmp_wm_count_range"(&CmpWm m, uint64 from, uint64 to, uint64 vlo, uint64 vhi, &CmpRes r) -> int64 {
+    $if (from > to || to > m.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (vlo >= vhi) { r.n <- 0; $ret 0; }
+    r.n <- cmp_wm_less(m, from, to, vhi) - cmp_wm_less(m, from, to, vlo);
+    $ret 0;
+}
+$fn:"cmp_wavelet_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+    $var: CmpWm m; $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 mx <- 0;
+    st <- cmp_wm_open(f, &m);
+    $if (st != 0) { $ret st; }
+    $if (m.n != fr.elem_count || m.unit * m.n != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+    i <- 0;
+    $while (i < m.n) {
+        v <- cmp_wm_access_at(&m, i);
+        $if (v >= m.sigma) { $ret ERR_CMP_BAD_FRAME; }
+        $if (v + 1 > mx) { mx <- v + 1; }
+        cmp_unit_put(out, i * m.unit, m.unit, v);
+        i += 1;
+    }
+    $if (mx != m.sigma) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}

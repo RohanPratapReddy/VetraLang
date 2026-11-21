@@ -11,7 +11,7 @@ trap 'rm -rf "$RUN"' EXIT
 passes=0; fails=0
 ok() { passes=$((passes+1)); echo "ok $1"; }
 bad() { fails=$((fails+1)); echo "FAIL $1"; }
-if [ ! -f "$VETRA/platform/vdk/dictionary/x86_64_linux_gnu/dictionary.table" ]; then echo "skip all: no generated dictionary.table"; exit 0; fi
+if [ ! -f "$VETRA/platform/vdk/dictionary/x86_64/linux/gnu/dictionary.table" ]; then echo "skip all: no generated dictionary.table"; exit 0; fi
 if [ -z "${BOOT_COMPILER:-}" ]; then
     PRIM=$(sh "$VETRA/platform/vdk/seed/build.sh" release "$RUN/prim" | tail -n 1) || { echo "run.sh: primitive build failed"; exit 1; }
     "$PRIM" "$VETRA/platform/vdk/compiler/unit/compiler.vtra" -o "$RUN/boot" --arena-mb 64 || { echo "run.sh: compiler build failed"; exit 1; }

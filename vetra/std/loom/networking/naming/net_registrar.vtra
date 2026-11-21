@@ -1,0 +1,43 @@
+$lang: 1;
+# net_registrar.vtra : Network-registrar / Urid-allocator / Sealed-record & Routing-layout Engine (docs/std/loom, section 6.14): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_NREG_FAULT.
+# Functions: loom_nreg_fsm_next(st, ev) -> next state or -1; loom_nreg_symbol_count(); loom_nreg_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_NREG_REGISTRARSTORAGEMODE_EMBEDDEDSTRICTSQLITEWAL <- 0;
+$const: int64 LOOM_NREG_REGISTRARSTORAGEMODE_HADISTRIBUTEDETCD <- 1;
+$const: int64 LOOM_NREG_REGISTRARSTORAGEMODE_DUALSYNCMIRROR <- 2;
+$const: int64 LOOM_NREG_URIDTIERBAND_BANDROOTSYSTEM <- 0;
+$const: int64 LOOM_NREG_URIDTIERBAND_BANDDOMAININFRA <- 1;
+$const: int64 LOOM_NREG_URIDTIERBAND_BANDCELLCOMPUTE <- 2;
+$const: int64 LOOM_NREG_URIDTIERBAND_BANDEPHEMERALTASK <- 3;
+$const: int64 LOOM_NREG_ST_BOOTING_STRICT_WAL <- 0;
+$const: int64 LOOM_NREG_ST_ACTIVE_SERVING <- 1;
+$const: int64 LOOM_NREG_ST_VALIDATING_WHOLE_LAYOUT <- 2;
+$const: int64 LOOM_NREG_ST_ROLLING_BACK_LAYOUT <- 3;
+$const: int64 LOOM_NREG_ST_COMPACTING_VERIFYING <- 4;
+$const: int64 LOOM_NREG_EV_LAYOUT_LOADED <- 0;
+$const: int64 LOOM_NREG_EV_LAYOUT_IMPORT <- 1;
+$const: int64 LOOM_NREG_EV_COMMITTED_WITH_PREV <- 2;
+$const: int64 LOOM_NREG_EV_ROLLBACK_COMPLETE <- 3;
+$const: int64 LOOM_NREG_EV_COMPACTED <- 4;
+$fn:"loom_nreg_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_NREG_ST_BOOTING_STRICT_WAL && ev == LOOM_NREG_EV_LAYOUT_LOADED) { $ret LOOM_NREG_ST_ACTIVE_SERVING; }
+    $if (st == LOOM_NREG_ST_ACTIVE_SERVING && ev == LOOM_NREG_EV_LAYOUT_IMPORT) { $ret LOOM_NREG_ST_VALIDATING_WHOLE_LAYOUT; }
+    $if (st == LOOM_NREG_ST_VALIDATING_WHOLE_LAYOUT && ev == LOOM_NREG_EV_COMMITTED_WITH_PREV) { $ret LOOM_NREG_ST_ACTIVE_SERVING; }
+    $if (st == LOOM_NREG_ST_ROLLING_BACK_LAYOUT && ev == LOOM_NREG_EV_ROLLBACK_COMPLETE) { $ret LOOM_NREG_ST_ACTIVE_SERVING; }
+    $if (st == LOOM_NREG_ST_COMPACTING_VERIFYING && ev == LOOM_NREG_EV_COMPACTED) { $ret LOOM_NREG_ST_ACTIVE_SERVING; }
+    $ret -1;
+}
+$fn:"loom_nreg_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_nreg_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_nreg_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomNetworkRegistrarDataPlaneConfig"; }
+    $if (i == 1) { $ret "LoomNetworkRegistrarDataPlaneTicket"; }
+    $if (i == 2) { $ret "LoomNetworkRegistrarDataPlaneTelemetry"; }
+    $if (i == 3) { $ret "NetworkRegistrarDataPlaneExtension"; }
+    $if (i == 4) { $ret "LoomNetworkRegistrarDataPlane"; }
+    $ret "";
+}
+$fn:"loom_nreg_allocate_urid_from_band"() -> int64 { $ret ERR_LOOM_NREG_FAULT; }
+$fn:"loom_nreg_append_hmac_elevation_entry"() -> int64 { $ret ERR_LOOM_NREG_FAULT; }
+$fn:"loom_nreg_import_layout_keep_rollback"() -> int64 { $ret ERR_LOOM_NREG_FAULT; }
+$fn:"loom_nreg_track_orchestrator_sync_ack"() -> int64 { $ret ERR_LOOM_NREG_FAULT; }

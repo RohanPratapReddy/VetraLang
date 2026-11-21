@@ -1,0 +1,426 @@
+$lang: 1;
+# crc.vtra : the CRC families and Adler-32 of the hash module (doc section 4, `$std::hash::crc`).
+# One engine implements every CRC of the Rocksoft model (width 1..64, poly, init, refin, refout, xorout); the named catalogue entries are
+# preset models with the check values of the doc table. Widths of at least 8 with refin = refout use a 256 entry table; every other
+# model runs bit by bit.
+#
+#   $struct:CrcModel { width poly init refin refout xorout mask table }
+#   hash_crc_new(&CrcModel m, uint64 width, uint64 poly, uint64 init, bool refin, bool refout, uint64 xorout) -> int64
+#         0 on success; 1 when width is outside 1..64 (ERR_HASH_INVALID_PARAMS); poly, init and xorout are cut to width bits
+#   hash_crc_compute(&CrcModel m, &[uint8] data) -> uint64
+#   hash_crc_update(&CrcModel m, uint64 prev, &[uint8] data) -> uint64      prev is a finalized value; re-enters the stream
+#   hash_crc_combine(&CrcModel m, uint64 a, uint64 b, uint64 lenb) -> uint64   CRC(A ++ B) from CRC(A), CRC(B), |B|; refin must equal refout
+#   hash_crc_catalogue(&CrcModel m, uint64 id)                              fills m with a preset (the HASH_CRC_* ids)
+#   hash_crc_crc32(&[uint8] d) -> uint64, hash_crc_crc32_update(prev, d), hash_crc_crc32_combine(a, b, lenb)           IEEE 802.3
+#   hash_crc_crc32c(&[uint8] d) -> uint64, hash_crc_crc32c_update(prev, d), hash_crc_crc32c_combine(a, b, lenb)        Castagnoli
+#   hash_crc_crc64(&[uint8] d) -> uint64 (the Nvme variant), hash_crc_crc64_variant(uint64 variant, &[uint8] d) -> uint64,
+#   hash_crc_crc64_update(prev, d), hash_crc_crc64_combine(a, b, lenb)       variants: HASH_CRC64_NVME, HASH_CRC64_XZ, HASH_CRC64_ECMA182
+#   hash_crc_crc16_hqx(&[uint8] d, uint64 init) -> uint64                    CRC-16/XMODEM continued from init (binascii.crc_hqx)
+#   hash_crc_crc32c_hardware_available() -> bool                             always false at this language level
+#   hash_adler32(&[uint8] d) -> uint64, hash_adler32_update(prev, d), hash_adler32_combine(a, b, lenb)                  RFC 1950
+
+$import: ../bytes;
+
+$const: uint64 HASH_CRC_CRC32 <- 0;
+$const: uint64 HASH_CRC_CRC32C <- 1;
+$const: uint64 HASH_CRC_CRC64_XZ <- 2;
+$const: uint64 HASH_CRC_CRC64_ECMA182 <- 3;
+$const: uint64 HASH_CRC_CRC64_NVME <- 4;
+$const: uint64 HASH_CRC_CRC16_ARC <- 5;
+$const: uint64 HASH_CRC_CRC16_CCITT_FALSE <- 6;
+$const: uint64 HASH_CRC_CRC16_XMODEM <- 7;
+$const: uint64 HASH_CRC_CRC8 <- 8;
+$const: uint64 HASH_CRC_CRC8_MAXIM <- 9;
+$const: uint64 HASH_CRC_CRC32_BZIP2 <- 10;
+$const: uint64 HASH_CRC_CRC32_CKSUM <- 11;
+$const: uint64 HASH_CRC64_NVME <- 0;
+$const: uint64 HASH_CRC64_XZ <- 1;
+$const: uint64 HASH_CRC64_ECMA182 <- 2;
+$const: uint64 HASH_CRC_CATALOGUE_SIZE <- 12;
+
+$struct:CrcModel {
+    uint64 width;
+    uint64 poly;
+    uint64 init;
+    uint64 refin;
+    uint64 refout;
+    uint64 xorout;
+    uint64 mask;
+    uint64 mode;
+    Arr[uint64:256] table;
+}
+
+# hash_crc_reflect(v, n) -> the low n bits of v in reverse order
+$fn:"hash_crc_reflect"(uint64 v, uint64 n) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        r <- (r <&s 1) | ((v >&s i) & 1);
+        i += 1;
+    }
+    $ret r;
+}
+
+$fn:"hash_crc_new"(&CrcModel m, uint64 width, uint64 poly, uint64 init, bool refin, bool refout, uint64 xorout) -> int64 {
+    $var: uint64 mask <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 rpoly <- 0;
+    $if (width < 1 || width > 64) {
+        $ret 1;
+    }
+    $if (width == 64) {
+        mask <- 0xFFFFFFFFFFFFFFFF;
+    } $else {
+        mask <- (1 <&s width) - 1;
+    }
+    m.width <- width;
+    m.poly <- poly & mask;
+    m.init <- init & mask;
+    m.refin <- 0;
+    m.refout <- 0;
+    $if (refin) {
+        m.refin <- 1;
+    }
+    $if (refout) {
+        m.refout <- 1;
+    }
+    m.xorout <- xorout & mask;
+    m.mask <- mask;
+    m.mode <- 0;
+    $if (width >= 8 && refin && refout) {
+        m.mode <- 1;
+        rpoly <- hash_crc_reflect(m.poly, width);
+        $while (i < 256) {
+            c <- i;
+            j <- 0;
+            $while (j < 8) {
+                $if ((c & 1) != 0) {
+                    c <- (c >&s 1) ^ rpoly;
+                } $else {
+                    c <- c >&s 1;
+                }
+                j += 1;
+            }
+            m.table[i] <- c;
+            i += 1;
+        }
+    }
+    $if (width >= 8 && !refin && !refout) {
+        m.mode <- 2;
+        $while (i < 256) {
+            c <- (i <&s (width - 8)) & mask;
+            j <- 0;
+            $while (j < 8) {
+                $if (((c >&s (width - 1)) & 1) != 0) {
+                    c <- ((c <&s 1) & mask) ^ m.poly;
+                } $else {
+                    c <- (c <&s 1) & mask;
+                }
+                j += 1;
+            }
+            m.table[i] <- c;
+            i += 1;
+        }
+    }
+    $ret 0;
+}
+
+# The register is kept in the domain of the engine: reflected for mode 1, plain otherwise.
+$fn:"hash_crc_start"(&CrcModel m) -> uint64 {
+    $if (m.mode == 1) {
+        $ret hash_crc_reflect(m.init, m.width);
+    }
+    $ret m.init;
+}
+
+$fn:"hash_crc_run"(&CrcModel m, uint64 reg, &[uint8] data) -> uint64 {
+    $var: uint64 r <- reg;
+    $var: uint64 b <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 top <- 0;
+    $if (m.mode == 1) {
+        $for (x in data) {
+            r <- m.table[(r ^ (x as uint64)) & 255] ^ (r >&s 8);
+        }
+        $ret r;
+    }
+    $if (m.mode == 2) {
+        $for (x in data) {
+            r <- ((r <&s 8) & m.mask) ^ m.table[((r >&s (m.width - 8)) ^ (x as uint64)) & 255];
+        }
+        $ret r;
+    }
+    $for (x in data) {
+        b <- x as uint64;
+        $if (m.refin != 0) {
+            b <- hash_crc_reflect(b, 8);
+        }
+        k <- 0;
+        $while (k < 8) {
+            top <- ((r >&s (m.width - 1)) ^ (b >&s (7 - k))) & 1;
+            r <- (r <&s 1) & m.mask;
+            $if (top != 0) {
+                r <- r ^ m.poly;
+            }
+            k += 1;
+        }
+    }
+    $ret r;
+}
+
+$fn:"hash_crc_finish"(&CrcModel m, uint64 reg) -> uint64 {
+    $var: uint64 r <- reg;
+    $if (m.mode == 0 && m.refout != 0) {
+        r <- hash_crc_reflect(r, m.width);
+    }
+    $ret (r ^ m.xorout) & m.mask;
+}
+
+$fn:"hash_crc_compute"(&CrcModel m, &[uint8] data) -> uint64 {
+    $ret hash_crc_finish(m, hash_crc_run(m, hash_crc_start(m), data));
+}
+
+$fn:"hash_crc_update"(&CrcModel m, uint64 prev, &[uint8] data) -> uint64 {
+    $var: uint64 r <- (prev ^ m.xorout) & m.mask;
+    $if (m.mode == 0 && m.refout != 0) {
+        r <- hash_crc_reflect(r, m.width);
+    }
+    $ret hash_crc_finish(m, hash_crc_run(m, r, data));
+}
+
+# Polynomial arithmetic modulo the generator, in the register domain of the model (combine only).
+$fn:"hash_crc_mulx"(&CrcModel m, uint64 r) -> uint64 {
+    $if (m.refin != 0) {
+        $if ((r & 1) != 0) {
+            $ret (r >&s 1) ^ hash_crc_reflect(m.poly, m.width);
+        }
+        $ret r >&s 1;
+    }
+    $if (((r >&s (m.width - 1)) & 1) != 0) {
+        $ret ((r <&s 1) & m.mask) ^ m.poly;
+    }
+    $ret (r <&s 1) & m.mask;
+}
+
+$fn:"hash_crc_polymul"(&CrcModel m, uint64 a, uint64 b) -> uint64 {
+    $var: uint64 res <- 0;
+    $var: uint64 i <- 0;
+    $if (m.refin != 0) {
+        $while (i < m.width) {
+            res <- hash_crc_mulx(m, res);
+            $if (((a >&s i) & 1) != 0) {
+                res <- res ^ b;
+            }
+            i += 1;
+        }
+        $ret res;
+    }
+    i <- m.width;
+    $while (i > 0) {
+        i -= 1;
+        res <- hash_crc_mulx(m, res);
+        $if (((a >&s i) & 1) != 0) {
+            res <- res ^ b;
+        }
+    }
+    $ret res;
+}
+
+# hash_crc_xpow8(m, n) -> x^(8 n) modulo the generator
+$fn:"hash_crc_xpow8"(&CrcModel m, uint64 n) -> uint64 {
+    $var: uint64 one <- 1;
+    $var: uint64 base <- 0;
+    $var: uint64 res <- 0;
+    $var: uint64 e <- n;
+    $var: uint64 i <- 0;
+    $if (m.refin != 0) {
+        one <- 1 <&s (m.width - 1);
+    }
+    base <- one;
+    $while (i < 8) {
+        base <- hash_crc_mulx(m, base);
+        i += 1;
+    }
+    res <- one;
+    $while (e > 0) {
+        $if ((e & 1) != 0) {
+            res <- hash_crc_polymul(m, res, base);
+        }
+        base <- hash_crc_polymul(m, base, base);
+        e <- e >&s 1;
+    }
+    $ret res;
+}
+
+$fn:"hash_crc_combine"(&CrcModel m, uint64 a, uint64 b, uint64 lenb) -> uint64 {
+    $var: uint64 shift <- 0;
+    $var: uint64 sa <- (a ^ m.xorout) & m.mask;
+    $var: uint64 start <- 0;
+    $if (lenb == 0) {
+        $ret a & m.mask;
+    }
+    start <- hash_crc_start(m);
+    shift <- hash_crc_xpow8(m, lenb);
+    $ret (b ^ hash_crc_polymul(m, shift, sa ^ start)) & m.mask;
+}
+
+$fn:"hash_crc_catalogue"(&CrcModel m, uint64 id) {
+    $if (id == HASH_CRC_CRC32) {
+        hash_crc_new(m, 32, 0x04C11DB7, 0xFFFFFFFF, true, true, 0xFFFFFFFF);
+    } $else $if (id == HASH_CRC_CRC32C) {
+        hash_crc_new(m, 32, 0x1EDC6F41, 0xFFFFFFFF, true, true, 0xFFFFFFFF);
+    } $else $if (id == HASH_CRC_CRC64_XZ) {
+        hash_crc_new(m, 64, 0x42F0E1EBA9EA3693, 0xFFFFFFFFFFFFFFFF, true, true, 0xFFFFFFFFFFFFFFFF);
+    } $else $if (id == HASH_CRC_CRC64_ECMA182) {
+        hash_crc_new(m, 64, 0x42F0E1EBA9EA3693, 0, false, false, 0);
+    } $else $if (id == HASH_CRC_CRC64_NVME) {
+        hash_crc_new(m, 64, 0xAD93D23594C93659, 0xFFFFFFFFFFFFFFFF, true, true, 0xFFFFFFFFFFFFFFFF);
+    } $else $if (id == HASH_CRC_CRC16_ARC) {
+        hash_crc_new(m, 16, 0x8005, 0, true, true, 0);
+    } $else $if (id == HASH_CRC_CRC16_CCITT_FALSE) {
+        hash_crc_new(m, 16, 0x1021, 0xFFFF, false, false, 0);
+    } $else $if (id == HASH_CRC_CRC16_XMODEM) {
+        hash_crc_new(m, 16, 0x1021, 0, false, false, 0);
+    } $else $if (id == HASH_CRC_CRC8) {
+        hash_crc_new(m, 8, 0x07, 0, false, false, 0);
+    } $else $if (id == HASH_CRC_CRC8_MAXIM) {
+        hash_crc_new(m, 8, 0x31, 0, true, true, 0);
+    } $else $if (id == HASH_CRC_CRC32_BZIP2) {
+        hash_crc_new(m, 32, 0x04C11DB7, 0xFFFFFFFF, false, false, 0xFFFFFFFF);
+    } $else $if (id == HASH_CRC_CRC32_CKSUM) {
+        hash_crc_new(m, 32, 0x04C11DB7, 0, false, false, 0xFFFFFFFF);
+    } $else {
+        hash_crc_new(m, 32, 0x04C11DB7, 0xFFFFFFFF, true, true, 0xFFFFFFFF);
+    }
+    $ret;
+}
+
+$fn:"hash_crc_crc32"(&[uint8] d) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC32);
+    $ret hash_crc_compute(&m, d);
+}
+
+$fn:"hash_crc_crc32_update"(uint64 prev, &[uint8] d) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC32);
+    $ret hash_crc_update(&m, prev, d);
+}
+
+$fn:"hash_crc_crc32_combine"(uint64 a, uint64 b, uint64 lenb) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC32);
+    $ret hash_crc_combine(&m, a, b, lenb);
+}
+
+$fn:"hash_crc_crc32c"(&[uint8] d) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC32C);
+    $ret hash_crc_compute(&m, d);
+}
+
+$fn:"hash_crc_crc32c_update"(uint64 prev, &[uint8] d) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC32C);
+    $ret hash_crc_update(&m, prev, d);
+}
+
+$fn:"hash_crc_crc32c_combine"(uint64 a, uint64 b, uint64 lenb) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC32C);
+    $ret hash_crc_combine(&m, a, b, lenb);
+}
+
+$fn:"hash_crc_crc64_id"(uint64 variant) -> uint64 {
+    $if (variant == HASH_CRC64_XZ) {
+        $ret HASH_CRC_CRC64_XZ;
+    }
+    $if (variant == HASH_CRC64_ECMA182) {
+        $ret HASH_CRC_CRC64_ECMA182;
+    }
+    $ret HASH_CRC_CRC64_NVME;
+}
+
+$fn:"hash_crc_crc64_variant"(uint64 variant, &[uint8] d) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, hash_crc_crc64_id(variant));
+    $ret hash_crc_compute(&m, d);
+}
+
+$fn:"hash_crc_crc64"(&[uint8] d) -> uint64 {
+    $ret hash_crc_crc64_variant(HASH_CRC64_NVME, d);
+}
+
+$fn:"hash_crc_crc64_update"(uint64 prev, &[uint8] d) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC64_NVME);
+    $ret hash_crc_update(&m, prev, d);
+}
+
+$fn:"hash_crc_crc64_combine"(uint64 a, uint64 b, uint64 lenb) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC64_NVME);
+    $ret hash_crc_combine(&m, a, b, lenb);
+}
+
+$fn:"hash_crc_crc16_hqx"(&[uint8] d, uint64 init) -> uint64 {
+    $var: CrcModel m;
+    hash_crc_catalogue(&m, HASH_CRC_CRC16_XMODEM);
+    $ret hash_crc_update(&m, init & 0xFFFF, d);
+}
+
+$const: uint64 HASH_ADLER_BASE <- 65521;
+$const: uint64 HASH_ADLER_NMAX <- 5552;
+
+$fn:"hash_adler32_update"(uint64 prev, &[uint8] d) -> uint64 {
+    $var: uint64 a <- prev & 0xFFFF;
+    $var: uint64 b <- (prev >&s 16) & 0xFFFF;
+    $var: uint64 i <- 0;
+    $var: uint64 run <- 0;
+    $while (i < d.len) {
+        a <- a + (d[i] as uint64);
+        b <- b + a;
+        i += 1;
+        run += 1;
+        $if (run == HASH_ADLER_NMAX) {
+            a <- a % HASH_ADLER_BASE;
+            b <- b % HASH_ADLER_BASE;
+            run <- 0;
+        }
+    }
+    a <- a % HASH_ADLER_BASE;
+    b <- b % HASH_ADLER_BASE;
+    $ret (b <&s 16) | a;
+}
+
+$fn:"hash_adler32"(&[uint8] d) -> uint64 {
+    $ret hash_adler32_update(1, d);
+}
+
+$fn:"hash_adler32_combine"(uint64 a, uint64 b, uint64 lenb) -> uint64 {
+    $var: uint64 rem <- lenb % HASH_ADLER_BASE;
+    $var: uint64 sum1 <- a & 0xFFFF;
+    $var: uint64 sum2 <- (rem * sum1) % HASH_ADLER_BASE;
+    sum1 <- sum1 + (b & 0xFFFF) + HASH_ADLER_BASE - 1;
+    sum2 <- sum2 + ((a >&s 16) & 0xFFFF) + ((b >&s 16) & 0xFFFF) + HASH_ADLER_BASE - rem;
+    $if (sum1 >= HASH_ADLER_BASE) {
+        sum1 <- sum1 - HASH_ADLER_BASE;
+    }
+    $if (sum1 >= HASH_ADLER_BASE) {
+        sum1 <- sum1 - HASH_ADLER_BASE;
+    }
+    $if (sum2 >= (HASH_ADLER_BASE <&s 1)) {
+        sum2 <- sum2 - (HASH_ADLER_BASE <&s 1);
+    }
+    $if (sum2 >= HASH_ADLER_BASE) {
+        sum2 <- sum2 - HASH_ADLER_BASE;
+    }
+    $ret sum1 | (sum2 <&s 16);
+}
+
+# hash_crc_crc32c_hardware_available() -> false: no CPU feature intrinsic exists at this language level; the table form is always used.
+$fn:"hash_crc_crc32c_hardware_available"() -> bool {
+    $ret false;
+}

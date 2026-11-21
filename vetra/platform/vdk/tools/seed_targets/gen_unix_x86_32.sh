@@ -4,7 +4,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:-$HERE/../../seed/targets}
 mk() {  # os flags sysmap
     os=$1; flags=$2; map=$3
-    d=$OUT/x86_32/$os; mkdir -p "$d"
+    d=$OUT/x86/thirtytwo/$os; mkdir -p "$d"
     { echo "# target.inc : flags of the x86_32 $os kit."; echo ".set FMT_ELF, 1"; echo ".set ARCH_X86_32, 1"; for f in $flags; do echo ".set $f, 1"; done; } > "$d/target.inc"
     h() { printf '# %s : x86_32 %s kit.\n.include "target.inc"\n.include "common/x86_32.inc"\n' "$1" "$os"; }
     { h start.s; echo '.include "common/unix_x86_32_start.inc"'; } > "$d/start.s"

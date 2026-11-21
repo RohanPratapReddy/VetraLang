@@ -1,0 +1,41 @@
+$lang: 1;
+# polyglot_ipc.vtra : Multi-plane-ipc / Polyglot-lane-bridge & Colocation-isolation Supervisor (docs/std/loom, section 6.12): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_IPC_FAULT.
+# Functions: loom_ipc_fsm_next(st, ev) -> next state or -1; loom_ipc_symbol_count(); loom_ipc_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_IPC_POLYGLOTLANEROLE_SYSTEMSDAEMONKERNELLANE <- 0;
+$const: int64 LOOM_IPC_POLYGLOTLANEROLE_BACKENDENGINELANE <- 1;
+$const: int64 LOOM_IPC_POLYGLOTLANEROLE_CONCURRENTWORKERLANE <- 2;
+$const: int64 LOOM_IPC_POLYGLOTLANEROLE_LOCALIPCKERNELLANE <- 3;
+$const: int64 LOOM_IPC_COLOCATIONISOLATIONTIER_SHAREDUNIT <- 0;
+$const: int64 LOOM_IPC_COLOCATIONISOLATIONTIER_CONTAINERNAMESPACE <- 1;
+$const: int64 LOOM_IPC_COLOCATIONISOLATIONTIER_HARDWAREMICROVMESCALATED <- 2;
+$const: int64 LOOM_IPC_ST_BOOTSTRAPPING <- 0;
+$const: int64 LOOM_IPC_ST_MEDIATING <- 1;
+$const: int64 LOOM_IPC_ST_DENYING_AUDIT <- 2;
+$const: int64 LOOM_IPC_ST_ESCALATING_VM <- 3;
+$const: int64 LOOM_IPC_ST_HOT_RELOADING <- 4;
+$const: int64 LOOM_IPC_EV_KERNEL_SOCKET_READY <- 0;
+$const: int64 LOOM_IPC_EV_TICKET_OR_MATRIX_FAIL <- 1;
+$const: int64 LOOM_IPC_EV_LOGGED <- 2;
+$const: int64 LOOM_IPC_EV_MICROVM_LAUNCHED <- 3;
+$const: int64 LOOM_IPC_EV_NEW_DAEMON_READY <- 4;
+$fn:"loom_ipc_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_IPC_ST_BOOTSTRAPPING && ev == LOOM_IPC_EV_KERNEL_SOCKET_READY) { $ret LOOM_IPC_ST_MEDIATING; }
+    $if (st == LOOM_IPC_ST_MEDIATING && ev == LOOM_IPC_EV_TICKET_OR_MATRIX_FAIL) { $ret LOOM_IPC_ST_DENYING_AUDIT; }
+    $if (st == LOOM_IPC_ST_DENYING_AUDIT && ev == LOOM_IPC_EV_LOGGED) { $ret LOOM_IPC_ST_MEDIATING; }
+    $if (st == LOOM_IPC_ST_ESCALATING_VM && ev == LOOM_IPC_EV_MICROVM_LAUNCHED) { $ret LOOM_IPC_ST_MEDIATING; }
+    $if (st == LOOM_IPC_ST_HOT_RELOADING && ev == LOOM_IPC_EV_NEW_DAEMON_READY) { $ret LOOM_IPC_ST_MEDIATING; }
+    $ret -1;
+}
+$fn:"loom_ipc_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_ipc_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_ipc_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomMultiPlaneIpcBridgeConfig"; }
+    $if (i == 1) { $ret "LoomMultiPlaneIpcBridgeTicket"; }
+    $if (i == 2) { $ret "LoomMultiPlaneIpcBridgeTelemetry"; }
+    $if (i == 3) { $ret "MultiPlaneIpcBridgeExtension"; }
+    $if (i == 4) { $ret "LoomMultiPlaneIpcBridge"; }
+    $ret "";
+}
+$fn:"loom_ipc_on_hot_restart_pass_fds"() -> int64 { $ret ERR_LOOM_IPC_FAULT; }
+$fn:"loom_ipc_call_cross_lane_via_kernel"() -> int64 { $ret ERR_LOOM_IPC_FAULT; }

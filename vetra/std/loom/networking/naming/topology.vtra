@@ -1,0 +1,45 @@
+$lang: 1;
+# topology.vtra : Topology / Mesh / Overlay Manager (docs/std/loom, section 6.6): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_TOP_FAULT.
+# Functions: loom_top_fsm_next(st, ev) -> next state or -1; loom_top_symbol_count(); loom_top_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_TOP_TOPOLOGYFAMILYKIND_CLASSICLANWAN <- 0;
+$const: int64 LOOM_TOP_TOPOLOGYFAMILYKIND_DATACENTERCLOSHPC <- 1;
+$const: int64 LOOM_TOP_TOPOLOGYFAMILYKIND_PEERTOPEERDHT <- 2;
+$const: int64 LOOM_TOP_TOPOLOGYFAMILYKIND_SERVICEMESHMULTICLUSTER <- 3;
+$const: int64 LOOM_TOP_TOPOLOGYFAMILYKIND_PHYSICALLOGICALMEDIA <- 4;
+$const: int64 LOOM_TOP_OVERLAYPATHPRIORITY_DIRECTRDMA <- 0;
+$const: int64 LOOM_TOP_OVERLAYPATHPRIORITY_DIRECTWIREGUARDUDP <- 1;
+$const: int64 LOOM_TOP_OVERLAYPATHPRIORITY_MULTIHOPRELAYED <- 2;
+$const: int64 LOOM_TOP_OVERLAYPATHPRIORITY_SPLITMGMTINTERFACE <- 3;
+$const: int64 LOOM_TOP_ST_DISCOVERING <- 0;
+$const: int64 LOOM_TOP_ST_CONVERGED <- 1;
+$const: int64 LOOM_TOP_ST_HEALING_ROUTE <- 2;
+$const: int64 LOOM_TOP_ST_PARTITIONED <- 3;
+$const: int64 LOOM_TOP_ST_DECOMMISSIONED <- 4;
+$const: int64 LOOM_TOP_EV_MESH_FORMED <- 0;
+$const: int64 LOOM_TOP_EV_GRAY_FAILURE_DETECTED <- 1;
+$const: int64 LOOM_TOP_EV_PATH_RECOVERED <- 2;
+$const: int64 LOOM_TOP_EV_ANTI_ENTROPY_MERGED <- 3;
+$const: int64 LOOM_TOP_EV_RE_JOINED <- 4;
+$fn:"loom_top_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_TOP_ST_DISCOVERING && ev == LOOM_TOP_EV_MESH_FORMED) { $ret LOOM_TOP_ST_CONVERGED; }
+    $if (st == LOOM_TOP_ST_CONVERGED && ev == LOOM_TOP_EV_GRAY_FAILURE_DETECTED) { $ret LOOM_TOP_ST_HEALING_ROUTE; }
+    $if (st == LOOM_TOP_ST_HEALING_ROUTE && ev == LOOM_TOP_EV_PATH_RECOVERED) { $ret LOOM_TOP_ST_CONVERGED; }
+    $if (st == LOOM_TOP_ST_PARTITIONED && ev == LOOM_TOP_EV_ANTI_ENTROPY_MERGED) { $ret LOOM_TOP_ST_CONVERGED; }
+    $if (st == LOOM_TOP_ST_DECOMMISSIONED && ev == LOOM_TOP_EV_RE_JOINED) { $ret LOOM_TOP_ST_DISCOVERING; }
+    $ret -1;
+}
+$fn:"loom_top_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_top_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_top_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomMeshTopologyManagerConfig"; }
+    $if (i == 1) { $ret "LoomMeshTopologyManagerTicket"; }
+    $if (i == 2) { $ret "LoomMeshTopologyManagerTelemetry"; }
+    $if (i == 3) { $ret "MeshTopologyManagerExtension"; }
+    $if (i == 4) { $ret "LoomMeshTopologyManager"; }
+    $ret "";
+}
+$fn:"loom_top_on_asymmetric_link_grayfail"() -> int64 { $ret ERR_LOOM_TOP_FAULT; }
+$fn:"loom_top_negotiate_overlay_or_relay"() -> int64 { $ret ERR_LOOM_TOP_FAULT; }
+$fn:"loom_top_apply_atomic_nft_peer_set"() -> int64 { $ret ERR_LOOM_TOP_FAULT; }
+$fn:"loom_top_switch_nic_bond_failover"() -> int64 { $ret ERR_LOOM_TOP_FAULT; }

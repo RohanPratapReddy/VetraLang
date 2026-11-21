@@ -1,0 +1,61 @@
+$lang: 1;
+# graph_store.vtra : operations on a csr_delta frame (codec 35, layout in codecs.vtra) without expanding it: degree and neighbors read the for_pack offsets and the delta_pack payload entries directly (the payload entry of an edge is zigzag(target - ref), so one row decodes without a prefix sum).
+#   $struct:CmpCsr { image, n, e, o_base, o_bits, o_po, d_base, d_bits, d_po }
+#   cmp_csr_open(&[uint8] frame, &CmpCsr g) -> int64     frame rules, the two sub-frame headers and their params (the full canonical check is the decode)
+#   cmp_csr_degree(&CmpCsr g, v, &CmpRes r) -> int64     cmp_csr_neighbors(&CmpCsr g, v, &[uint32] ... as &[uint8] out (4 bytes per target, little endian), &CmpRes r): r.n = the degree; ERR_CMP_DST_TOO_SMALL when out is shorter; ERR_CMP_OUT_OF_RANGE for v >= node_count
+$import: ../errors;
+$import: ../foundation/registry;
+$import: ../foundation/frame;
+$import: ../foundation/bit_util;
+$import: ../encoding/pack_more;
+
+$struct:CmpCsr { &[uint8] image; uint64 n; uint64 e; uint64 o_base; uint64 o_bits; uint64 o_po; uint64 d_base; uint64 d_bits; uint64 d_po; }
+
+$fn:"cmp_csr_open"(&[uint8] f, &CmpCsr g) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 at <- 0; $var: uint64 end <- 0; $var: uint64 l1 <- 0; $var: uint64 l2 <- 0; $var: uint64 a <- 0;
+    st <- cmp_frame_read(f, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    $if (fr.codec != 35) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
+    $if (fr.params_len != 8) { $ret ERR_CMP_BAD_FRAME; }
+    g.n <- cmp_get32(f, fr.params_off); g.e <- cmp_get32(f, fr.params_off + 4); g.image <- f;
+    $if (g.n == 0 || fr.elem_count != g.n + 1 + g.e || fr.raw_len != 4 * (g.n + 1 + g.e)) { $ret ERR_CMP_BAD_FRAME; }
+    at <- fr.payload_off; end <- fr.payload_off + fr.payload_len;
+    $if (at + 24 > end) { $ret ERR_CMP_BAD_FRAME; }
+    l1 <- 24 + cmp_get16(f, at + 16) + cmp_get32(f, at + 20) + 4;
+    $if (at + l1 > end || cmp_get8(f, at + 5) != CMP_C_FOR_PACK || cmp_get16(f, at + 16) != 12 || cmp_get32(f, at + 12) != g.n + 1) { $ret ERR_CMP_BAD_FRAME; }
+    a <- at + 24;
+    $if (cmp_get8(f, a) != 4 || cmp_get8(f, a + 1) != 0 || cmp_get8(f, a + 2) == 0 || cmp_get8(f, a + 2) > 32) { $ret ERR_CMP_BAD_FRAME; }
+    g.o_bits <- cmp_get8(f, a + 2); g.o_base <- cmp_get32(f, a + 4); g.o_po <- a + 12;
+    $if (g.e == 0) { $if (at + l1 != end) { $ret ERR_CMP_BAD_FRAME; } $ret 0; }
+    at += l1;
+    $if (at + 24 > end) { $ret ERR_CMP_BAD_FRAME; }
+    l2 <- 24 + cmp_get16(f, at + 16) + cmp_get32(f, at + 20) + 4;
+    $if (at + l2 != end || cmp_get8(f, at + 5) != CMP_C_DELTA_PACK || cmp_get16(f, at + 16) != 12 || cmp_get32(f, at + 12) != g.e) { $ret ERR_CMP_BAD_FRAME; }
+    a <- at + 24;
+    $if (cmp_get8(f, a) != 4 || cmp_get8(f, a + 2) == 0 || cmp_get8(f, a + 2) > 32) { $ret ERR_CMP_BAD_FRAME; }
+    g.d_bits <- cmp_get8(f, a + 2); g.d_base <- cmp_get32(f, a + 4); g.d_po <- a + 12;
+    $ret 0;
+}
+$fn:"cmp_csr_off"(&CmpCsr g, uint64 i) -> uint64 { $ret g.o_base + cmp_bits_get(g.image, g.o_po, i * g.o_bits, g.o_bits); }
+$fn:"cmp_csr_degree"(&CmpCsr g, uint64 v, &CmpRes r) -> int64 {
+    $if (v >= g.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    r.n <- cmp_csr_off(g, v + 1) - cmp_csr_off(g, v);
+    $ret 0;
+}
+$fn:"cmp_csr_neighbors"(&CmpCsr g, uint64 v, &[uint8] out, &CmpRes r) -> int64 {
+    $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 i <- 0; $var: uint64 dl <- 0; $var: uint64 ref <- 0; $var: uint64 t <- 0;
+    $if (v >= g.n) { $ret ERR_CMP_OUT_OF_RANGE; }
+    s <- cmp_csr_off(g, v); e <- cmp_csr_off(g, v + 1);
+    $if (e < s || e > g.e) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- e - s;
+    $if (out.len < 4 * (e - s)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    i <- s;
+    $while (i < e) {
+        $if (i == 0) { dl <- g.d_base; } $else { dl <- cmp_unzigzag(cmp_bits_get(g.image, g.d_po, (i - 1) * g.d_bits, g.d_bits), 0xFFFFFFFF); }
+        $if (i == s) { ref <- v; } $else { ref <- t; }
+        t <- (ref + dl) & 0xFFFFFFFF;
+        cmp_unit_put(out, 4 * (i - s), 4, t);
+        i += 1;
+    }
+    $ret 0;
+}

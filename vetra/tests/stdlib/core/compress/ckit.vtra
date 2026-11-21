@@ -1,0 +1,146 @@
+$lang: 1;
+# ckit.vtra : helpers of the compress test units (language level 1c). Import: $import: $ck::ckit;  (build_unit.sh supplies --root ck)
+#
+#   ck_gen(uint64 kind, uint64 n, &[uint8] out)    fills out[0 .. n] with the generator `kind` (a character): z zeros, a the byte 61 repeated, s (i * 7 + 3) mod 256,
+#                                                  r random (the 32 bit generator x = x * 1664525 + 1013904223 from seed 12345, high byte), t words of a fixed list,
+#                                                  m alternating 200 random bytes and 300 zeros, w a random block of 32768 bytes repeated, v a random block of 65536 bytes repeated.
+#                                                  tests/stdlib/compress/gendata.awk implements the same definitions independently.
+#   ck_unhex(str hex, &[uint8] out) -> uint64      decodes hexadecimal text, returns the number of bytes
+#   ck_status(int64 st)                            prints the registered name of a status
+#   ck_line_start(str name)                        begins an output line with the name
+$import: $tk::testkit;
+$import: $sc::compress::errors;
+$import: $sc::compress::support::checksum;
+
+$static: Arr[str:12] ck_words;
+$static: bool ck_words_ready;
+
+$fn:"ck_lcg"(uint64 x) -> uint64 {
+    $ret (x * 1664525 + 1013904223) & 0xFFFFFFFF;
+}
+
+$fn:"ck_word_init"() {
+    $if (ck_words_ready) { $ret; }
+    ck_words[0] <- "the"; ck_words[1] <- "quick"; ck_words[2] <- "brown"; ck_words[3] <- "fox";
+    ck_words[4] <- "jumps"; ck_words[5] <- "over"; ck_words[6] <- "lazy"; ck_words[7] <- "dog";
+    ck_words[8] <- "compress"; ck_words[9] <- "library"; ck_words[10] <- "stream"; ck_words[11] <- "block";
+    ck_words_ready <- true;
+    $ret;
+}
+
+$fn:"ck_gen"(uint64 kind, uint64 n, &[uint8] out) {
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 12345;
+    $var: uint64 w <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 blk <- 0;
+    $var: str word <- "";
+    $if (kind == 'z') {
+        $while (i < n) { out[i] <- 0; i += 1; }
+    } $else $if (kind == 'a') {
+        $while (i < n) { out[i] <- 0x61; i += 1; }
+    } $else $if (kind == 's') {
+        $while (i < n) { out[i] <- ((i * 7 + 3) & 255) as uint8; i += 1; }
+    } $else $if (kind == 'r') {
+        $while (i < n) { x <- ck_lcg(x); out[i] <- (x >&s 24) as uint8; i += 1; }
+    } $else $if (kind == 't') {
+        ck_word_init();
+        $while (i < n) {
+            x <- ck_lcg(x);
+            word <- ck_words[(x >&s 24) % 12];
+            k <- 0;
+            $while (k < word.len && i < n) { out[i] <- word[k]; i += 1; k += 1; }
+            $if (i < n) {
+                $if (((x >&s 20) & 15) == 0) { out[i] <- 10; } $else { out[i] <- 32; }
+                i += 1;
+            }
+        }
+    } $else $if (kind == 'm') {
+        $while (i < n) {
+            w <- i % 500;
+            $if (w < 200) { x <- ck_lcg(x); out[i] <- (x >&s 24) as uint8; } $else { out[i] <- 0; }
+            i += 1;
+        }
+    } $else {
+        blk <- 32768;
+        $if (kind == 'v') { blk <- 65536; }
+        $while (i < n) {
+            $if (i < blk) { x <- ck_lcg(x); out[i] <- (x >&s 24) as uint8; } $else { out[i] <- out[i - blk]; }
+            i += 1;
+        }
+    }
+    $ret;
+}
+
+$fn:"ck_unhex"(str hex, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 + 1 < hex.len) {
+        out[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+
+$fn:"ck_status"(int64 st) {
+    tk_str(compress_error_name(st));
+    $ret;
+}
+
+$fn:"ck_line_start"(str name) {
+    tk_str(name);
+    $ret;
+}
+
+# ck_report(name, status, len, data): "name STATUS len crc32" (the crc32 is zero for an error)
+$fn:"ck_report"(str name, int64 st, &[uint8] data) {
+    tk_str(name); tk_str(" "); ck_status(st); tk_str(" "); tk_u64(data.len); tk_str(" ");
+    tk_hex(compress_crc32(0, data), 8);
+    tk_nl();
+    $ret;
+}
+
+# ck_rt(name, ok, data): "name OK len crc32" when ok, else "name FAIL"; used by the round trip units (the expectation carries the CRC-32 of the generator bytes)
+$fn:"ck_rt"(str name, bool ok, &[uint8] data) {
+    tk_str(name); tk_str(" ");
+    $if (ok) {
+        tk_str("OK "); tk_u64(data.len); tk_str(" "); tk_hex(compress_crc32(0, data), 8);
+    } $else {
+        tk_str("FAIL");
+    }
+    tk_nl();
+    $ret;
+}
+
+# ck_same(a, b, n) true when the first n bytes of a and b are equal
+$fn:"ck_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) {
+        $if (a[i] != b[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# ck_name(tag, kind, n, variant) -> "<tag>_<kind><n>_<variant>" in a static buffer (the name of a round trip case)
+$buf[uint8:64] ck_namebuf;
+$fn:"ck_dec"(uint64 p, uint64 v) -> uint64 {
+    $var: uint64 d <- 1;
+    $var: uint64 t <- v;
+    $var: uint64 q <- p;
+    $while (t >= 10) { d <- d * 10; t <- t // 10; }
+    t <- v;
+    $while (d > 0) { ck_namebuf[q] <- ('0' + (t // d) % 10) as uint8; q += 1; d <- d // 10; }
+    $ret q;
+}
+$fn:"ck_name"(str tag, uint64 kind, uint64 n, uint64 variant) -> str {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $while (i < tag.len) { ck_namebuf[p] <- tag[i]; p += 1; i += 1; }
+    ck_namebuf[p] <- '_' as uint8; p += 1;
+    ck_namebuf[p] <- kind as uint8; p += 1;
+    p <- ck_dec(p, n);
+    ck_namebuf[p] <- '_' as uint8; p += 1;
+    p <- ck_dec(p, variant);
+    $ret ck_namebuf[0:p];
+}

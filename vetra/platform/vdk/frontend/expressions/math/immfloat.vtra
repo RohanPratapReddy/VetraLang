@@ -1,0 +1,47 @@
+$lang: 1;
+$import: ../../lexer;
+$import: ../../diagnostics;
+$import: ../../cursor;
+$import: ../../types;
+$import: ../../symbols;
+$import: ../../emit;
+$import: ../../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# immfloat.vtra : an integer immediate stored into a float variable, parameter or result becomes an exact float constant (`$var out <- 0;` with a float64 variable). Refused when the integer needs more bits than the significand (cv_fbits_int).
+$fn:"cv_fimm"(uint64 want) {
+    $var: uint64 v <- cv_c[9]; $var: bool neg <- false; $var: uint64 bits <- cv_ty_bits(want); $var: uint64 b <- 0; $var: uint64 id <- 0;
+    $if (cv_c[11] != 0 || cv_c[8] != 1 || !cv_is_float(want)) { $ret; }
+    $if (bits != 32 && bits != 64) { cv_fail("float width not in the converted subset"); $ret; }
+    $if ((v as int64) < 0) { neg <- true; v <- 0 - v; }
+    b <- cv_fbits_int(v, neg, bits);
+    $if (cv_c[11] != 0) { $ret; }
+    id <- cv_fconst_emit(want, b);
+    cv_set(0, id, want);
+    $ret;
+}
+
+# `$var name <- expr;` and `$var name = expr;` without a type: the type of the initializer value; an integer immediate makes a float64 variable (docs/conventions/struct,classes-and-functions.md section 30.3: `$var x` is float64)
+$fn:"cv_var_untyped"(uint64 parent) -> bool {
+    $var: uint64 node <- 0; $var: uint64 ty <- 0; $var: uint64 vi <- 0; $var: uint64 a <- 0; $var: uint64 v <- 0; $var: uint64 f64 <- cv_fr_float(64);
+    $if (!(cv_tkn(1) == FL_T_IDENT && cv_isn(2, "<-"))) { $ret false; }
+    node <- cv_nd(44, parent);
+    vi <- cv_c[0] + 1;
+    cv_adv(); cv_adv(); cv_adv();
+    cv_expr(1, f64, node);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (cv_c[8] == 1) { cv_fimm(f64); }
+    $if (cv_c[8] != 0 || (cv_lk[cv_ty_lt(cv_c[10])] != 0 && !cv_is_float(cv_c[10]))) { cv_fail("declaration shape not in the converted subset"); $ret true; }
+    ty <- cv_c[10];
+    a <- cv_mat();
+    cv_expect(";");
+    $if (cv_c[4] >= 500) { cv_fail("too many variables"); $ret true; }
+    v <- cv_c[4];
+    cv_va[v] <- vi; cv_vt[v] <- ty; cv_vcur[v] <- a; cv_c[4] <- v + 1;
+    cv_nd(11, node);
+    $ret true;
+}

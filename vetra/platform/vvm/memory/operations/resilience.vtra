@@ -1,0 +1,133 @@
+$lang: 1;
+# resilience.vtra : section 10 ECC modelled in software (docs/engines/memory-safety.md): CRC32C per page of a region, triple modular redundancy for control words and for regions, and bit flip injection for tests. Hardware ECC reporting is an optional layer (section 19.5): these checks are always on.
+# A mismatch that cannot be repaired is VMEM_FAULT_ECC_UNCORRECTABLE (E8312); a single bad copy is repaired and counted.
+#   rs_crc(&[uint8]) -> crc32c            rs_flip_bit(&Backend b, row, bit) -> status (injection: flips one bit of the region bytes, bypassing the permission check)
+#   rs_seal_pages(&b, row, &[uint64] crcs) -> status        rs_verify_pages(&b, row, &[uint64] crcs, &uint64 bad_count, &uint64 first_bad) -> status (E8312 when a page differs)
+#   rs_tmr_put(&[uint64] a, i, v)   rs_tmr_get(&[uint64] a, i, &uint64 v, &uint64 corrected) -> status       (word i lives in a[3i], a[3i + 1], a[3i + 2])
+#   rs_tmr_region_write(&b, r0, r1, r2, off, &[uint8] src) -> status       rs_tmr_region_read(&b, r0, r1, r2, off, &[uint8] dst, &uint64 corrected) -> status (byte vote, repairs the odd copy)
+#   rs_row_crc(&VmsTables t, row) -> crc of the 16 words of a translation row    rs_table_seal(&t, &[uint64] crcs) / rs_table_verify(&t, &[uint64] crcs, &uint64 bad_row) -> status (E8312)
+$import: $sc::hash;
+$import: ../errors;
+$import: ../model/tables;
+$import: ../backend/portable;
+$buf[uint8:4096] rs_page;
+$buf[uint8:1024] rs_c0;
+$buf[uint8:1024] rs_c1;
+$buf[uint8:1024] rs_c2;
+$buf[uint8:1024] rs_vote;
+$buf[uint8:256] rs_words;
+
+$fn:"rs_crc"(&[uint8] b) -> uint64 { $ret hash_crc_crc32c(b); }
+$fn:"rs_flip_bit"(&Backend b, uint64 row, uint64 bit) -> int64 {
+    $var: &uint8 p <- 0 as &uint8; $var: uint64 off <- bit // 8;
+    $if (row >= b.n) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (off >= pb_rget(b, row, RB_LEN)) { $ret VMEM_E_INDEX_BOUNDS; }
+    $if (pb_rget(b, row, RB_PACKED) != 0) { pb_unpack(b, row); }
+    p <- (pb_rget(b, row, RB_ADDR) + off) as &uint8;
+    *p <- *p ^ ((1 <&s (bit % 8)) as uint8);
+    $ret VMEM_OK;
+}
+$fn:"rs_page_crc"(&Backend b, uint64 row, uint64 page) -> uint64 {
+    $var: uint64 len <- pb_rget(b, row, RB_LEN); $var: uint64 off <- page * 4096; $var: uint64 n <- 4096;
+    $if (len - off < n) { n <- len - off; }
+    pb_peek(b, row, off, rs_page[0:n]);
+    $ret hash_crc_crc32c(rs_page[0:n]);
+}
+$fn:"rs_pages"(&Backend b, uint64 row) -> uint64 { $ret (pb_rget(b, row, RB_LEN) + 4095) // 4096; }
+$fn:"rs_seal_pages"(&Backend b, uint64 row, &[uint64] crcs) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $if (row >= b.n) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    n <- rs_pages(b, row);
+    $if (crcs.len < n) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if ((pb_rget(b, row, RB_PROT) & 1) == 0) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    $while (i < n) { crcs[i] <- rs_page_crc(b, row, i); i += 1; }
+    $ret VMEM_OK;
+}
+$fn:"rs_verify_pages"(&Backend b, uint64 row, &[uint64] crcs, &uint64 bad_count, &uint64 first_bad) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 bad <- 0; $var: uint64 first <- 0xFFFFFFFF;
+    $if (row >= b.n) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (pb_rget(b, row, RB_STATE) != RBS_LIVE) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    n <- rs_pages(b, row);
+    $if (crcs.len < n) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if ((pb_rget(b, row, RB_PROT) & 1) == 0) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    $while (i < n) {
+        $if (rs_page_crc(b, row, i) != crcs[i]) { bad += 1; $if (first == 0xFFFFFFFF) { first <- i; } }
+        i += 1;
+    }
+    *bad_count <- bad; *first_bad <- first;
+    $if (bad != 0) { $ret VMEM_FAULT_ECC_UNCORRECTABLE; }
+    $ret VMEM_OK;
+}
+$fn:"rs_tmr_put"(&[uint64] a, uint64 i, uint64 v) { a[i * 3] <- v; a[i * 3 + 1] <- v; a[i * 3 + 2] <- v; $ret; }
+$fn:"rs_tmr_get"(&[uint64] a, uint64 i, &uint64 v, &uint64 corrected) -> int64 {
+    $var: uint64 x <- a[i * 3]; $var: uint64 y <- a[i * 3 + 1]; $var: uint64 z <- a[i * 3 + 2]; $var: uint64 m <- 0;
+    $if (x == y) { m <- x; } $else {
+        $if (x == z) { m <- x; } $else {
+            $if (y == z) { m <- y; } $else { $ret VMEM_FAULT_ECC_UNCORRECTABLE; }
+        }
+    }
+    $if (x != m || y != m || z != m) { a[i * 3] <- m; a[i * 3 + 1] <- m; a[i * 3 + 2] <- m; *corrected += 1; }
+    *v <- m;
+    $ret VMEM_OK;
+}
+$fn:"rs_tmr_region_write"(&Backend b, uint64 r0, uint64 r1, uint64 r2, uint64 off, &[uint8] src) -> int64 {
+    $var: int64 st <- pb_poke(b, r0, off, src);
+    $if (st != 0) { $ret st; }
+    st <- pb_poke(b, r1, off, src);
+    $if (st != 0) { $ret st; }
+    $ret pb_poke(b, r2, off, src);
+}
+$fn:"rs_tmr_region_read"(&Backend b, uint64 r0, uint64 r1, uint64 r2, uint64 off, &[uint8] dst, &uint64 corrected) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 fixed <- 0; $var: int64 st <- 0; $var: uint8 x <- 0; $var: uint8 y <- 0; $var: uint8 z <- 0; $var: uint8 m <- 0;
+    $while (pos < dst.len) {
+        n <- dst.len - pos;
+        $if (n > 1024) { n <- 1024; }
+        st <- pb_peek(b, r0, off + pos, rs_c0[0:n]); $if (st != 0) { $ret st; }
+        st <- pb_peek(b, r1, off + pos, rs_c1[0:n]); $if (st != 0) { $ret st; }
+        st <- pb_peek(b, r2, off + pos, rs_c2[0:n]); $if (st != 0) { $ret st; }
+        fixed <- 0; i <- 0;
+        $while (i < n) {
+            x <- rs_c0[i]; y <- rs_c1[i]; z <- rs_c2[i];
+            $if (x == y) { m <- x; } $else {
+                $if (x == z) { m <- x; } $else {
+                    $if (y == z) { m <- y; } $else { $ret VMEM_FAULT_ECC_UNCORRECTABLE; }
+                }
+            }
+            $if (x != m || y != m || z != m) { fixed += 1; }
+            rs_vote[i] <- m; dst[pos + i] <- m;
+            i += 1;
+        }
+        $if (fixed != 0) {
+            pb_poke(b, r0, off + pos, rs_vote[0:n]); pb_poke(b, r1, off + pos, rs_vote[0:n]); pb_poke(b, r2, off + pos, rs_vote[0:n]);
+            *corrected += fixed;
+        }
+        pos += n;
+    }
+    $ret VMEM_OK;
+}
+$fn:"rs_row_crc"(&VmsTables t, uint64 row) -> uint64 {
+    $var: uint64 f <- 0; $var: uint64 k <- 0; $var: uint64 v <- 0;
+    $while (f < TR_STRIDE) {
+        v <- vtab_get(t, row, f); k <- 0;
+        $while (k < 8) { rs_words[f * 8 + k] <- ((v >&s (k * 8)) & 255) as uint8; k += 1; }
+        f += 1;
+    }
+    $ret hash_crc_crc32c(rs_words[0:128]);
+}
+$fn:"rs_table_seal"(&VmsTables t, &[uint64] crcs) -> int64 {
+    $var: uint64 i <- 0;
+    $if (crcs.len < t.tn) { $ret VMEM_ERR_POLICY_INVALID; }
+    $while (i < t.tn) { crcs[i] <- rs_row_crc(t, i); i += 1; }
+    $ret VMEM_OK;
+}
+$fn:"rs_table_verify"(&VmsTables t, &[uint64] crcs, &uint64 bad_row) -> int64 {
+    $var: uint64 i <- 0;
+    $if (crcs.len < t.tn) { $ret VMEM_ERR_POLICY_INVALID; }
+    $while (i < t.tn) {
+        $if (crcs[i] != rs_row_crc(t, i)) { *bad_row <- i; $ret VMEM_FAULT_ECC_UNCORRECTABLE; }
+        i += 1;
+    }
+    $ret VMEM_OK;
+}

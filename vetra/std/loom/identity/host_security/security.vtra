@@ -1,0 +1,43 @@
+$lang: 1;
+# security.vtra : Security / Capability / Vault Enforcer (docs/std/loom, section 5.1): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_SEC_FAULT.
+# Functions: loom_sec_fsm_next(st, ev) -> next state or -1; loom_sec_symbol_count(); loom_sec_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_SEC_AUTHPOLICYENGINE_RBACSTRICT <- 0;
+$const: int64 LOOM_SEC_AUTHPOLICYENGINE_ABACATTRIBUTE <- 1;
+$const: int64 LOOM_SEC_AUTHPOLICYENGINE_REBACRELATIONGRAPH <- 2;
+$const: int64 LOOM_SEC_AUTHPOLICYENGINE_HYBRIDDEFAULTDENY <- 3;
+$const: int64 LOOM_SEC_ACCESSELEVATIONKIND_STANDARDATTENUATED <- 0;
+$const: int64 LOOM_SEC_ACCESSELEVATIONKIND_JITTIMEDGRANT <- 1;
+$const: int64 LOOM_SEC_ACCESSELEVATIONKIND_BREAKGLASSDUALCONTROL <- 2;
+$const: int64 LOOM_SEC_ACCESSELEVATIONKIND_DURESSSILENTABORT <- 3;
+$const: int64 LOOM_SEC_ST_LOCKED_DENIED <- 0;
+$const: int64 LOOM_SEC_ST_ENFORCING <- 1;
+$const: int64 LOOM_SEC_ST_ELEVATED_RECORDED <- 2;
+$const: int64 LOOM_SEC_ST_DURESS_ABORTED <- 3;
+$const: int64 LOOM_SEC_ST_FAIL_CLOSED <- 4;
+$const: int64 LOOM_SEC_EV_ATTESTED_UNSEALED <- 0;
+$const: int64 LOOM_SEC_EV_JIT_APPROVED <- 1;
+$const: int64 LOOM_SEC_EV_LEASE_EXPIRED_OR_REVOKED <- 2;
+$const: int64 LOOM_SEC_EV_CUSTODIAN_RESET <- 3;
+$const: int64 LOOM_SEC_EV_RECOVERED <- 4;
+$fn:"loom_sec_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_SEC_ST_LOCKED_DENIED && ev == LOOM_SEC_EV_ATTESTED_UNSEALED) { $ret LOOM_SEC_ST_ENFORCING; }
+    $if (st == LOOM_SEC_ST_ENFORCING && ev == LOOM_SEC_EV_JIT_APPROVED) { $ret LOOM_SEC_ST_ELEVATED_RECORDED; }
+    $if (st == LOOM_SEC_ST_ELEVATED_RECORDED && ev == LOOM_SEC_EV_LEASE_EXPIRED_OR_REVOKED) { $ret LOOM_SEC_ST_ENFORCING; }
+    $if (st == LOOM_SEC_ST_DURESS_ABORTED && ev == LOOM_SEC_EV_CUSTODIAN_RESET) { $ret LOOM_SEC_ST_LOCKED_DENIED; }
+    $if (st == LOOM_SEC_ST_FAIL_CLOSED && ev == LOOM_SEC_EV_RECOVERED) { $ret LOOM_SEC_ST_ENFORCING; }
+    $ret -1;
+}
+$fn:"loom_sec_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_sec_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_sec_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomSecurityVaultEnforcerConfig"; }
+    $if (i == 1) { $ret "LoomSecurityVaultEnforcerTicket"; }
+    $if (i == 2) { $ret "LoomSecurityVaultEnforcerTelemetry"; }
+    $if (i == 3) { $ret "SecurityVaultEnforcerExtension"; }
+    $if (i == 4) { $ret "LoomSecurityVaultEnforcer"; }
+    $ret "";
+}
+$fn:"loom_sec_on_duress_asserted"() -> int64 { $ret ERR_LOOM_SEC_FAULT; }
+$fn:"loom_sec_verify_hardware_tpm_pcr"() -> int64 { $ret ERR_LOOM_SEC_FAULT; }
+$fn:"loom_sec_issue_jit_or_breakglass_lease"() -> int64 { $ret ERR_LOOM_SEC_FAULT; }

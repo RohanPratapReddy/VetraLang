@@ -5,6 +5,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$HERE/../../seed/targets
 arch=${1:?arch}; os=${2:?os}; out=${3:?outdir}
+case $arch in x86_64) adir=x86/sixtyfour ;; x86_32) adir=x86/thirtytwo ;; x86_16) adir=x86/sixteen ;; riscv64) adir=riscv/sixtyfour ;; riscv32) adir=riscv/thirtytwo ;; mips64) adir=mips/sixtyfour ;; mips32) adir=mips/thirtytwo ;; *) adir=$arch ;; esac
 case "$arch-$os" in
     x86_64-linux)   tr=x86_64-unknown-linux-gnu ;;
     x86_64-android) tr=x86_64-unknown-linux-android ;;
@@ -48,8 +49,8 @@ esac
 case "$arch" in riscv64|riscv32|loongarch64|ppc64le|s390x|mips64|mips32|sparcv9|wasm32) lang=assembler-with-cpp ;; *) lang=assembler ;; esac
 wflags=; [ "$arch" = wasm32 ] && wflags="-matomics -mbulk-memory"
 mkdir -p "$out" || exit 2
-for f in "$T/$arch/$os"/*.s; do
+for f in "$T/$adir/$os"/*.s; do
     b=$(basename "$f" .s)
-    clang --target=$tr $wflags -c -x $lang -I"$T" -I"$T/$arch/$os" "$f" -o "$out/$b.o" 2>"$out/$b.err" || { cat "$out/$b.err" >&2; echo "FAIL $arch/$os/$b" >&2; exit 1; }
+    clang --target=$tr $wflags -c -x $lang -I"$T" -I"$T/$adir/$os" "$f" -o "$out/$b.o" 2>"$out/$b.err" || { cat "$out/$b.err" >&2; echo "FAIL $arch/$os/$b" >&2; exit 1; }
     echo "ok $arch/$os/$b"
 done

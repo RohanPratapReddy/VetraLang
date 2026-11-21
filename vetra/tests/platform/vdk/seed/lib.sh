@@ -33,7 +33,7 @@ t_need_binaries() {
     if [ -n "${PRIMITIVE:-}" ] && [ -n "${PRIMITIVE_DEBUG:-}" ] && [ -n "${PRIMITIVE_SELFTEST:-}" ]; then
         return 0
     fi
-    T_ROOT=$(cd "$T_LIB_DIR/../.." && pwd)            # .../vetra
+    T_ROOT=$(cd "$T_LIB_DIR/../../../.." && pwd)            # .../vetra
     T_BUILD=$T_ROOT/platform/vdk/seed/build.sh
     [ -f "$T_BUILD" ] || { echo "FAIL $T_LAYER: build.sh not found at $T_BUILD"; exit 99; }
     [ -n "${PRIMITIVE:-}" ]          || PRIMITIVE=$(sh "$T_BUILD" release  "$T_DIR/build") || { echo "FAIL build release"; exit 99; }

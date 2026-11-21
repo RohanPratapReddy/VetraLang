@@ -1,0 +1,211 @@
+$lang: 1;
+# inflate.vtra : RFC 1951 DEFLATE decoder over caller buffers, with full validation and output bounds.
+#
+#   compress_inflate_raw(&[uint8] src, uint64 start, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64
+#       decodes the DEFLATE stream that begins at src[start] into dst. dict is the preset dictionary (empty when none).
+#       0 on success: *in_end is the index of the byte after the last block, *out_len the produced bytes.
+#       ERR_COMP_TRUNCATED_STREAM, ERR_COMP_CORRUPT_HEADER_OR_MAGIC (invalid block type, stored length check, invalid Huffman set, invalid
+#       symbol or distance), ERR_COMP_DST_BUFFER_TOO_SMALL, ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED (max_out nonzero and exceeded, or an
+#       output larger than the format can produce from the bytes consumed: no stream expands more than 1032 to 1).
+#   compress_inflate(&[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64        raw stream from offset 0, no dictionary
+# Memory: two CompHuff tables on the stack (about 1.3 KiB); the window is the destination buffer.
+$import: ../errors;
+$import: ./bitio;
+$import: ./huffman;
+
+$static: Arr[uint16:32] compress_len_base <- [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258, 0, 0, 0];
+$static: Arr[uint8:32] compress_len_extra <- [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0, 0, 0, 0];
+$static: Arr[uint16:32] compress_dist_base <- [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577, 0, 0];
+$static: Arr[uint8:32] compress_dist_extra <- [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13, 0, 0];
+$static: Arr[uint8:19] compress_clen_order <- [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+$static: CompHuff compress_fixed_lit;
+$static: CompHuff compress_fixed_dist;
+$static: bool compress_fixed_ready;
+
+$fn:"compress_fixed_init"() {
+    $var: Arr[uint8:288] l;
+    $var: Arr[uint8:30] d;
+    $var: uint64 i <- 0;
+    $if (compress_fixed_ready) { $ret; }
+    $while (i < 288) {
+        $if (i < 144) { l[i] <- 8; } $else $if (i < 256) { l[i] <- 9; } $else $if (i < 280) { l[i] <- 7; } $else { l[i] <- 8; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 30) { d[i] <- 5; i += 1; }
+    compress_huff_build(&compress_fixed_lit, l[0:288], 288);
+    compress_huff_build(&compress_fixed_dist, d[0:30], 30);
+    compress_fixed_ready <- true;
+    $ret;
+}
+
+# one compressed block body; returns 0, or an error status
+$fn:"compress_inflate_codes"(&CompBits b, &CompHuff lit, &CompHuff dist, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 op) -> int64 {
+    $var: int64 sym <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 dd <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 p <- 0;
+    $var: int64 ds <- 0;
+    $var: uint64 i <- 0;
+    $while (true) {
+        sym <- compress_huff_decode_lsb(b, lit);
+        $if (compress_bits_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        $if (sym < 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        $if (sym < 256) {
+            $if (max_out != 0 && *op >= max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+            $if (*op >= dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            dst[*op] <- sym as uint8;
+            *op <- *op + 1;
+        } $else $if (sym == 256) {
+            $ret 0;
+        } $else {
+            sym <- sym - 257;
+            $if (sym >= 29) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            len <- (compress_len_base[sym as uint64] as uint64) + compress_bits_get(b, compress_len_extra[sym as uint64] as uint64);
+            ds <- compress_huff_decode_lsb(b, dist);
+            $if (compress_bits_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (ds < 0 || ds >= 30) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            dd <- (compress_dist_base[ds as uint64] as uint64) + compress_bits_get(b, compress_dist_extra[ds as uint64] as uint64);
+            $if (compress_bits_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (dd > *op + dict.len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $if (max_out != 0 && *op + len > max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+            $if (*op + len > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            k <- 0;
+            $while (k < len) {
+                p <- *op;
+                $if (dd <= p) {
+                    dst[p] <- dst[p - dd];
+                } $else {
+                    i <- dd - p;
+                    dst[p] <- dict[dict.len - i];
+                }
+                *op <- p + 1;
+                k += 1;
+            }
+        }
+    }
+    $ret 0;
+}
+
+$fn:"compress_inflate_dynamic"(&CompBits b, &CompHuff lit, &CompHuff dist) -> int64 {
+    $var: Arr[uint8:320] lens;
+    $var: Arr[uint8:19] cl;
+    $var: CompHuff clh;
+    $var: uint64 nlen <- compress_bits_get(b, 5) + 257;
+    $var: uint64 ndist <- compress_bits_get(b, 5) + 1;
+    $var: uint64 ncode <- compress_bits_get(b, 4) + 4;
+    $var: uint64 i <- 0;
+    $var: int64 err <- 0;
+    $var: int64 sym <- 0;
+    $var: uint64 rep <- 0;
+    $var: uint64 prev <- 0;
+    $if (nlen > 286 || ndist > 30) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $while (i < 19) { cl[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < ncode) {
+        cl[compress_clen_order[i] as uint64] <- compress_bits_get(b, 3) as uint8;
+        i += 1;
+    }
+    $if (compress_bits_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    err <- compress_huff_build(&clh, cl[0:19], 19);
+    $if (err != 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    i <- 0;
+    $while (i < nlen + ndist) {
+        sym <- compress_huff_decode_lsb(b, &clh);
+        $if (compress_bits_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        $if (sym < 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        $if (sym < 16) {
+            lens[i] <- sym as uint8;
+            i += 1;
+        } $else {
+            prev <- 0;
+            rep <- 0;
+            $if (sym == 16) {
+                $if (i == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                prev <- lens[i - 1] as uint64;
+                rep <- 3 + compress_bits_get(b, 2);
+            } $else $if (sym == 17) {
+                rep <- 3 + compress_bits_get(b, 3);
+            } $else {
+                rep <- 11 + compress_bits_get(b, 7);
+            }
+            $if (compress_bits_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if (i + rep > nlen + ndist) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $while (rep > 0) {
+                lens[i] <- prev as uint8;
+                i += 1;
+                rep -= 1;
+            }
+        }
+    }
+    $if (lens[256] == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    err <- compress_huff_build(lit, lens[0:nlen], nlen);
+    $if (err < 0 || (err > 0 && nlen - (lit.count[0] as uint64) != 1)) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    err <- compress_huff_build(dist, lens[nlen:nlen + ndist], ndist);
+    $if (err < 0 || (err > 0 && ndist - (dist.count[0] as uint64) != 1)) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $ret 0;
+}
+
+$fn:"compress_inflate_raw"(&[uint8] src, uint64 start, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64 {
+    $var: CompBits b;
+    $var: CompHuff lit;
+    $var: CompHuff dist;
+    $var: uint64 op <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 typ <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 nn <- 0;
+    $var: uint64 bp <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (start > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    compress_fixed_init();
+    compress_bits_init(&b, src, start);
+    *out_len <- 0;
+    *in_end <- start;
+    $while (last == 0) {
+        last <- compress_bits_get(&b, 1);
+        typ <- compress_bits_get(&b, 2);
+        $if (compress_bits_truncated(&b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        $if (typ == 0) {
+            compress_bits_align(&b);
+            n <- compress_bits_get(&b, 16);
+            nn <- compress_bits_get(&b, 16);
+            $if (compress_bits_truncated(&b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            $if ((n ^ 0xFFFF) != nn) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $if (max_out != 0 && op + n > max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+            $if (op + n > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            bp <- compress_bits_bytepos(&b);
+            $if (bp + n > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            i <- 0;
+            $while (i < n) {
+                dst[op + i] <- src[bp + i];
+                i += 1;
+            }
+            op += n;
+            compress_bits_init(&b, src, bp + n);
+        } $else $if (typ == 1) {
+            st <- compress_inflate_codes(&b, &compress_fixed_lit, &compress_fixed_dist, dst, dict, max_out, &op);
+            $if (st != 0) { $ret st; }
+        } $else $if (typ == 2) {
+            st <- compress_inflate_dynamic(&b, &lit, &dist);
+            $if (st != 0) { $ret st; }
+            st <- compress_inflate_codes(&b, &lit, &dist, dst, dict, max_out, &op);
+            $if (st != 0) { $ret st; }
+        } $else {
+            $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC;
+        }
+        $if (op > 1032 * (compress_bits_bytepos(&b) - start + 4) + 1024) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+    }
+    compress_bits_align(&b);
+    *in_end <- compress_bits_bytepos(&b);
+    *out_len <- op;
+    $ret 0;
+}
+
+$fn:"compress_inflate"(&[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64 {
+    $var: uint64 e <- 0;
+    $ret compress_inflate_raw(src, 0, dst, "", max_out, &e, out_len);
+}

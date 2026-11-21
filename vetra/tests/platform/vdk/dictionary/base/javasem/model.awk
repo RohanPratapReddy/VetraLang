@@ -1,5 +1,5 @@
 # model.awk : dictionary driven evaluation model of the integer, float and control constructs (gawk -M, exact 64 bit arithmetic).
-# usage: gawk -M -v dict=x86_64_linux_gnu/dictionary.table -v cat=catalog.table -f model.awk
+# usage: gawk -M -v dict=x86_64/linux/gnu/dictionary.table -v cat=catalog.table -f model.awk
 # Only constructs that the dictionary holds (variant w32 / w64 / f32 / f64 with a c_two row) are evaluated; output lines are the same as Semantics.java prints for them.
 function pow2(n) { return 2 ^ n }
 function mask(w) { return pow2(w) - 1 }

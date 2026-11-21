@@ -1,0 +1,268 @@
+$lang: 1;
+# checkpoint.vtra : vmem_checkpoint and vmem_restore (docs/engines/memory-safety.md section 10.6) over two caller owned slot buffers (slot A and slot B, the ping pong pair). The checkpoint stores logical state only: translation, reference and region rows, the counters, and the bytes of the live regions of a real backend
+# (secret regions are never written: they restore as zero). Slot layout: a 256 byte header (magic, format version, sequence number, body length, row counts, counters, crc32c of the body, sha256 of the body, crc32c of the header) and the body (rows, then data chunks of
+# handle, length, crc32c and the bytes). The header is written last, so an interrupted write leaves the other slot as the recovery point. Restore verifies everything before the first change of the store, bumps the epoch of every row (stale references fail with E8302), clears pins and
+# references, re-tiers rows to the tiers that exist and places them again.
+#   vmem_checkpoint(&VmemStore s, &[uint8] slot_a, &[uint8] slot_b, &uint64 seq) -> status      E8317 when the body does not fit, the sequence number is the previous highest plus one
+#   vmem_checkpoint_mode(&s, slot_a, slot_b, mode, &seq)  mode 1 stops before the header (power loss after the data, used by tests)
+#   vmem_restore(&s, slot_a, slot_b, &uint64 seq) -> status    s is freshly initialised (no rows); E8354 when neither slot holds a checkpoint, E8314 when a slot is damaged or incompatible and no other slot is valid
+#   vmem_checkpoint_check(&[uint8] slot, &uint64 seq) -> 0 valid, E8354 blank, E8314 damaged
+$import: $sc::hash;
+$import: ../errors;
+$import: ../model/tiers;
+$import: ../model/address;
+$import: ../model/tables;
+$import: ../backend/portable;
+$import: ./store;
+$const: uint64 CK_MAGIC <- 1347240790;
+$const: uint64 CK_VERSION <- 1;
+$const: uint64 CK_HDR <- 256;
+$const: uint64 CK_MAX_ROWS <- 16777216;
+$buf[uint8:1024] ck_chunk;
+$buf[uint8:32] ck_digest;
+
+$fn:"ck_put"(&[uint8] b, uint64 at, uint64 v) {
+    $var: uint64 k <- 0;
+    $while (k < 8) { b[at + k] <- ((v >&s (k * 8)) & 255) as uint8; k += 1; }
+    $ret;
+}
+$fn:"ck_get"(&[uint8] b, uint64 at) -> uint64 {
+    $var: uint64 k <- 0; $var: uint64 v <- 0;
+    $while (k < 8) { v <- v | ((b[at + k] as uint64) <&s (k * 8)); k += 1; }
+    $ret v;
+}
+$fn:"ck_up8"(uint64 n) -> uint64 { $ret (n + 7) & 0xFFFFFFFFFFFFFFF8; }
+# walk the chunk area: 0 when every chunk header and crc is consistent and the area is used exactly
+$fn:"ck_walk"(&[uint8] slot, uint64 start, uint64 end, uint64 count) -> int64 {
+    $var: uint64 at <- start; $var: uint64 n <- 0; $var: uint64 len <- 0; $var: uint64 k <- 0;
+    $while (k < count) {
+        $if (at > end || end - at < 32) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+        len <- ck_get(slot, at + 8);
+        $if (len == 0 || len > end - at - 32 || ck_up8(len) > end - at - 32) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+        $if (hash_crc_crc32c(slot[at + 32:at + 32 + len]) != ck_get(slot, at + 16)) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+        at += 32 + ck_up8(len); n += 1; k += 1;
+    }
+    $if (at != end) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+    $ret VMEM_OK;
+}
+$fn:"vmem_checkpoint_check"(&[uint8] slot, &uint64 seq) -> int64 {
+    $var: uint64 body <- 0; $var: uint64 nt <- 0; $var: uint64 nr <- 0; $var: uint64 ng <- 0; $var: uint64 nc <- 0; $var: uint64 fixed <- 0; $var: uint64 k <- 0;
+    *seq <- 0;
+    $if (slot.len < CK_HDR || ck_get(slot, 0) != CK_MAGIC) { $ret VMEM_ERR_CHECKPOINT_NOT_FOUND; }
+    $if (hash_crc_crc32c(slot[0:224]) != ck_get(slot, 224)) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+    $if (ck_get(slot, 8) != CK_VERSION || ck_get(slot, 16) == 0) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+    k <- 232;
+    $while (k < CK_HDR) { $if (slot[k] != 0) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; } k += 1; }
+    body <- ck_get(slot, 24); nt <- ck_get(slot, 32); nr <- ck_get(slot, 40); ng <- ck_get(slot, 48); nc <- ck_get(slot, 56);
+    $if (body > slot.len - CK_HDR || nt > CK_MAX_ROWS || nr > CK_MAX_ROWS || ng > CK_MAX_ROWS || nc > CK_MAX_ROWS) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+    fixed <- nt * 128 + nr * 64 + ng * 48;
+    $if (fixed > body) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+    $if (hash_crc_crc32c(slot[CK_HDR:CK_HDR + body]) != ck_get(slot, 184)) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+    hash_sha256_digest(slot[CK_HDR:CK_HDR + body], ck_digest[0:32]);
+    k <- 0;
+    $while (k < 32) { $if (ck_digest[k] != slot[192 + k]) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; } k += 1; }
+    $if (ck_walk(slot, CK_HDR + fixed, CK_HDR + body, nc) != 0) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+    *seq <- ck_get(slot, 16);
+    $ret VMEM_OK;
+}
+# bytes of the chunk area of the store: live, non-secret rows with a real region
+$fn:"ck_chunks"(&VmemStore s, &uint64 count) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 c <- 0; $var: uint64 fl <- 0;
+    $if (s.real == 0) { *count <- 0; $ret 0; }
+    $while (i < s.t.tn) {
+        fl <- vtab_get(&s.t, i, TR_F_FLAGS);
+        $if (vtab_get(&s.t, i, TR_F_LIVE) == 1 && vtab_get(&s.t, i, TR_F_LEN) != 0 && (fl & VF_SECRET) == 0 && vms_real_row(s, vtab_get(&s.t, i, TR_F_HANDLE)) != PB_NONE) { n += 32 + ck_up8(vtab_get(&s.t, i, TR_F_LEN)); c += 1; }
+        i += 1;
+    }
+    *count <- c;
+    $ret n;
+}
+$fn:"ck_write_chunks"(&VmemStore s, &[uint8] t, uint64 at0) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 at <- at0; $var: uint64 len <- 0; $var: uint64 pos <- 0; $var: uint64 c <- 0; $var: uint64 h <- 0; $var: int64 st <- 0; $var: uint64 fl <- 0;
+    $if (s.real == 0) { $ret VMEM_OK; }
+    $while (i < s.t.tn) {
+        fl <- vtab_get(&s.t, i, TR_F_FLAGS); h <- vtab_get(&s.t, i, TR_F_HANDLE); len <- vtab_get(&s.t, i, TR_F_LEN);
+        $if (vtab_get(&s.t, i, TR_F_LIVE) == 1 && len != 0 && (fl & VF_SECRET) == 0 && vms_real_row(s, h) != PB_NONE) {
+            ck_put(t, at, h); ck_put(t, at + 8, len); ck_put(t, at + 24, 0);
+            pos <- 0;
+            $while (pos < len) {
+                c <- len - pos;
+                $if (c > 1024) { c <- 1024; }
+                st <- pb_peek_raw(s.be, vms_real_row(s, h), pos, ck_chunk[0:c]);
+                $if (st != 0) { $ret st; }
+                c <- 0;
+                $while (c < len - pos && c < 1024) { t[at + 32 + pos + c] <- ck_chunk[c]; c += 1; }
+                pos += c;
+            }
+            c <- ck_up8(len) - len;
+            pos <- 0;
+            $while (pos < c) { t[at + 32 + len + pos] <- 0; pos += 1; }
+            ck_put(t, at + 16, hash_crc_crc32c(t[at + 32:at + 32 + len]));
+            at += 32 + ck_up8(len);
+        }
+        i += 1;
+    }
+    $ret VMEM_OK;
+}
+$fn:"ck_write"(&VmemStore s, &[uint8] t, uint64 seq, uint64 mode) -> int64 {
+    $var: uint64 nt <- s.t.tn; $var: uint64 nr <- s.t.rn; $var: uint64 ng <- s.t.gn; $var: uint64 nc <- 0; $var: uint64 cb <- ck_chunks(s, &nc); $var: uint64 fixed <- 0; $var: uint64 at <- CK_HDR;
+    $var: uint64 i <- 0; $var: uint64 f <- 0; $var: uint64 body <- 0; $var: int64 st <- 0;
+    fixed <- nt * 128 + nr * 64 + ng * 48;
+    body <- fixed + cb;
+    $if (t.len < CK_HDR || body > t.len - CK_HDR) { $ret VMEM_ERR_CHECKPOINT_QUOTA_EXCEEDED; }
+    i <- 0;
+    $while (i < CK_HDR) { t[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < nt) { f <- 0; $while (f < TR_STRIDE) { ck_put(t, at, vtab_get(&s.t, i, f)); at += 8; f += 1; } i += 1; }
+    i <- 0;
+    $while (i < nr) { f <- 0; $while (f < RF_STRIDE) { ck_put(t, at, vtab_ref_get(&s.t, i, f)); at += 8; f += 1; } i += 1; }
+    i <- 0;
+    $while (i < ng) { f <- 0; $while (f < RG_STRIDE) { ck_put(t, at, s.t.regions[i * RG_STRIDE + f]); at += 8; f += 1; } i += 1; }
+    st <- ck_write_chunks(s, t, at);
+    $if (st != 0) { $ret st; }
+    $if (mode == 1) { $ret VMEM_OK; }
+    ck_put(t, 8, CK_VERSION); ck_put(t, 16, seq); ck_put(t, 24, body); ck_put(t, 32, nt); ck_put(t, 40, nr); ck_put(t, 48, ng); ck_put(t, 56, nc);
+    ck_put(t, 64, s.next_handle); ck_put(t, 72, s.next_logical); ck_put(t, 80, s.t.next_slot);
+    i <- 0;
+    $while (i < 6) { ck_put(t, 88 + i * 8, s.bump[i]); i += 1; }
+    ck_put(t, 184, hash_crc_crc32c(t[CK_HDR:CK_HDR + body]));
+    hash_sha256_digest(t[CK_HDR:CK_HDR + body], ck_digest[0:32]);
+    i <- 0;
+    $while (i < 32) { t[192 + i] <- ck_digest[i]; i += 1; }
+    ck_put(t, 0, CK_MAGIC);
+    ck_put(t, 224, hash_crc_crc32c(t[0:224]));
+    $ret VMEM_OK;
+}
+$fn:"vmem_checkpoint_mode"(&VmemStore s, &[uint8] slot_a, &[uint8] slot_b, uint64 mode, &uint64 seq) -> int64 {
+    $var: uint64 sa <- 0; $var: uint64 sb <- 0; $var: uint64 hi <- 0; $var: int64 st <- 0;
+    vmem_checkpoint_check(slot_a, &sa); vmem_checkpoint_check(slot_b, &sb);
+    hi <- sa; $if (sb > hi) { hi <- sb; }
+    $if (hi == 0xFFFFFFFFFFFFFFFF) { $ret VMEM_ERR_SIZE_OVERFLOW; }
+    $if (sa <= sb) { st <- ck_write(s, slot_a, hi + 1, mode); } $else { st <- ck_write(s, slot_b, hi + 1, mode); }
+    $if (st == 0) { *seq <- hi + 1; }
+    $ret st;
+}
+$fn:"vmem_checkpoint"(&VmemStore s, &[uint8] slot_a, &[uint8] slot_b, &uint64 seq) -> int64 { $ret vmem_checkpoint_mode(s, slot_a, slot_b, 0, seq); }
+
+# validation of the rows of a verified slot against the store they restore into
+$fn:"ck_rows_ok"(&VmemStore s, &[uint8] slot) -> int64 {
+    $var: uint64 nt <- ck_get(slot, 32); $var: uint64 nr <- ck_get(slot, 40); $var: uint64 ng <- ck_get(slot, 48); $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 b <- 0; $var: uint64 perm <- 0; $var: uint64 fl <- 0; $var: uint64 al <- 0;
+    $if (nt > s.t.tcap || nr > s.t.rcap || ng > s.t.gcap) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+    $while (i < nt) {
+        b <- CK_HDR + i * 128;
+        perm <- ck_get(slot, b + 13 * 8); fl <- ck_get(slot, b + 8 * 8); al <- ck_get(slot, b + 10 * 8);
+        $if (ck_get(slot, b) == 0 || ck_get(slot, b + 4 * 8) >= 6 || fl >= 65536 || ck_get(slot, b + 7 * 8) == 0 || ck_get(slot, b + 3 * 8) >= 281474976710656 || perm > 7 || (perm & 6) == 6 || ck_get(slot, b + 14 * 8) > 1) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+        $if (al != 0 && (al & (al - 1)) != 0) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; }
+        j <- 0;
+        $while (j < i) { $if (ck_get(slot, CK_HDR + j * 128) == ck_get(slot, b)) { $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT; } j += 1; }
+        i += 1;
+    }
+    $ret VMEM_OK;
+}
+$fn:"vmem_restore"(&VmemStore s, &[uint8] slot_a, &[uint8] slot_b, &uint64 seq) -> int64 {
+    $var: uint64 sa <- 0; $var: uint64 sb <- 0; $var: int64 ea <- vmem_checkpoint_check(slot_a, &sa); $var: int64 eb <- vmem_checkpoint_check(slot_b, &sb); $var: int64 st <- 0;
+    $if (s.t.tn != 0 || s.t.rn != 0 || s.t.gn != 0) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    $if (ea == 0 && (eb != 0 || sa > sb)) { st <- ck_apply(s, slot_a); $if (st == 0) { *seq <- sa; $ret 0; } $if (eb != 0) { $ret st; } }
+    $if (eb == 0) {
+        st <- ck_apply(s, slot_b);
+        $if (st == 0) { *seq <- sb; $ret 0; }
+        $if (ea == 0) { st <- ck_apply(s, slot_a); $if (st == 0) { *seq <- sa; } $ret st; }
+        $ret st;
+    }
+    $if (ea == 0) { st <- ck_apply(s, slot_a); $if (st == 0) { *seq <- sa; } $ret st; }
+    $if (ea == VMEM_ERR_CHECKPOINT_NOT_FOUND && eb == VMEM_ERR_CHECKPOINT_NOT_FOUND) { $ret VMEM_ERR_CHECKPOINT_NOT_FOUND; }
+    $ret VMEM_FAULT_CHECKPOINT_RESTORE_CORRUPT;
+}
+$fn:"ck_tier_present"(&VmemStore s, uint64 tier) -> int64 {
+    $var: uint64 k <- 0; $var: int64 nx <- 0; $var: uint64 t <- tier;
+    $if (s.cap[t] != 0) { $ret t as int64; }
+    $while (k < 6) {
+        nx <- vmt_chain_next(tier, k, false);
+        $if (nx < 0) { $ret 0 - 1; }
+        $if (s.cap[nx as uint64] != 0) { $ret nx; }
+        k += 1;
+    }
+    $ret 0 - 1;
+}
+$fn:"ck_apply"(&VmemStore s, &[uint8] slot) -> int64 {
+    $var: uint64 nt <- 0; $var: uint64 nr <- 0; $var: uint64 ng <- 0; $var: uint64 nc <- 0; $var: uint64 i <- 0; $var: uint64 f <- 0; $var: uint64 at <- CK_HDR; $var: int64 st <- 0;
+    $var: uint64 tier <- 0; $var: uint64 len <- 0; $var: uint64 phys <- 0; $var: uint64 size <- 0; $var: uint64 maxslot <- 0; $var: uint64 fl <- 0; $var: int64 pt <- 0; $var: uint64 row <- 0; $var: uint64 h <- 0; $var: uint64 pos <- 0; $var: uint64 rr <- 0;
+    st <- ck_rows_ok(s, slot);
+    $if (st != 0) { $ret st; }
+    nt <- ck_get(slot, 32); nr <- ck_get(slot, 40); ng <- ck_get(slot, 48); nc <- ck_get(slot, 56);
+    i <- 0;
+    $while (i < nt) {
+        f <- 0;
+        $while (f < TR_STRIDE) { vtab_set(&s.t, i, f, ck_get(slot, at)); at += 8; f += 1; }
+        i += 1;
+    }
+    s.t.tn <- nt;
+    i <- 0;
+    $while (i < nr) {
+        f <- 0;
+        $while (f < RF_STRIDE) { vtab_ref_set(&s.t, i, f, ck_get(slot, at)); at += 8; f += 1; }
+        vtab_ref_set(&s.t, i, RF_F_VALID, 0);
+        $if (vtab_ref_get(&s.t, i, RF_F_SLOT) > maxslot) { maxslot <- vtab_ref_get(&s.t, i, RF_F_SLOT); }
+        i += 1;
+    }
+    s.t.rn <- nr;
+    $if (ck_get(slot, 80) > maxslot) { s.t.next_slot <- ck_get(slot, 80); } $else { s.t.next_slot <- maxslot + 1; }
+    i <- 0;
+    $while (i < ng) {
+        f <- 0;
+        $while (f < RG_STRIDE) { s.t.regions[i * RG_STRIDE + f] <- ck_get(slot, at); at += 8; f += 1; }
+        s.t.regions[i * RG_STRIDE + RG_F_REFS] <- 0;
+        s.t.regions[i * RG_STRIDE + RG_F_GEN] <- s.t.regions[i * RG_STRIDE + RG_F_GEN] + 1;
+        i += 1;
+    }
+    s.t.gn <- ng;
+    s.next_handle <- ck_get(slot, 64); s.next_logical <- ck_get(slot, 72);
+    i <- 0;
+    $while (i < 6) { s.used[i] <- 0; s.quarantined[i] <- 0; s.pinned[i] <- 0; s.bump[i] <- 0; i += 1; }
+    s.pin_used <- 0; s.lock_used <- 0;
+    i <- 0;
+    $while (i < nt) {
+        # fresh epoch: every reference taken before the checkpoint fails its epoch check; pins and migrations do not survive a restart
+        vtab_bump_epoch(&s.t, i);
+        fl <- vtab_get(&s.t, i, TR_F_FLAGS) & (0xFFFF ^ (VF_PINNED | VF_MIGRATING));
+        vtab_set(&s.t, i, TR_F_FLAGS, fl); vtab_set(&s.t, i, TR_F_PINS, 0); vtab_set(&s.t, i, TR_F_LOCKS, 0);
+        len <- vtab_get(&s.t, i, TR_F_LEN); tier <- vtab_get(&s.t, i, TR_F_TIER);
+        $if (vtab_get(&s.t, i, TR_F_LIVE) == 0 || len == 0) { vtab_set(&s.t, i, TR_F_PHYS, 0); $if (vtab_get(&s.t, i, TR_F_LIVE) == 0) { i += 1; } $else { i += 1; } }
+        $else {
+            pt <- ck_tier_present(s, tier);
+            $if (pt < 0) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+            $if (pt as uint64 != tier) { tier <- pt as uint64; vtab_set(&s.t, i, TR_F_TIER, tier); vtab_set(&s.t, i, TR_F_COH, vmt_coherence(tier)); }
+            size <- vma_size_class(len);
+            st <- vms_place(s, tier, size, vtab_get(&s.t, i, TR_F_ALIGN), &phys);
+            $if (st != 0) { $ret st; }
+            vtab_set(&s.t, i, TR_F_PHYS, phys); s.used[tier] += size;
+            $if ((fl & VF_LOCKED) != 0) { s.lock_used += len; }
+            $if (s.real != 0) {
+                st <- vms_real_new(s, vtab_get(&s.t, i, TR_F_HANDLE), tier, len, vtab_get(&s.t, i, TR_F_ALIGN), fl & VF_SECRET, &row);
+                $if (st != 0) { $ret st; }
+            }
+            i += 1;
+        }
+    }
+    # data chunks, then the saved protection of every restored region
+    at <- CK_HDR + nt * 128 + nr * 64 + ng * 48;
+    i <- 0;
+    $while (i < nc) {
+        h <- ck_get(slot, at); len <- ck_get(slot, at + 8);
+        rr <- vms_real_row(s, h);
+        $if (rr != PB_NONE && len <= pb_rget(s.be, rr, RB_LEN)) {
+            st <- pb_poke(s.be, rr, 0, slot[at + 32:at + 32 + len]);
+            $if (st != 0) { $ret st; }
+        }
+        at += 32 + ck_up8(len); i += 1;
+    }
+    i <- 0;
+    $while (i < nt && s.real != 0) {
+        rr <- vms_real_row(s, vtab_get(&s.t, i, TR_F_HANDLE));
+        $if (rr != PB_NONE && vtab_get(&s.t, i, TR_F_PERM) != 3) { pb_protect(s.be, rr, vtab_get(&s.t, i, TR_F_PERM)); }
+        i += 1;
+    }
+    $if (s.t.ixon == 1) { vtab_ix_attach(&s.t, s.t.ix); }
+    $if (s.t.rxon == 1) { vtab_rx_attach(&s.t, s.t.rx); }
+    $ret VMEM_OK;
+}

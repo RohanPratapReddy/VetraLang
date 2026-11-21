@@ -5,7 +5,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:-$HERE/../../seed/targets}
 mk() {  # os fmt extra-flags sysmap
     os=$1; fmt=$2; flags=$3; map=$4
-    d=$OUT/x86_64/$os; mkdir -p "$d"
+    d=$OUT/x86/sixtyfour/$os; mkdir -p "$d"
     {
         echo "# target.inc : flags of the x86_64 $os kit."
         echo ".set FMT_$fmt, 1"

@@ -1,0 +1,46 @@
+$lang: 3;
+# handoff.vtra : the verifier to JIT hand-off over the async protocol of platform/vbf/async_pipeline. The verifier side publishes a verified function record
+# (body bytes: argc u8, nregs u8, then the instruction words little endian, 4 bytes each) into the stream and the pipe; the JIT side polls the pipe by uid:
+# READY queues the function (body decoded into the function store), PENDING answers "not yet", POISONED and CANCELLED are refused with a JIT error.
+#   jit_handoff_poll(&JitCtx c, &VbfPipe p, uint64 uid, uint64 tier, uint64 hot) -> 0 queued, 1 pending, or ERR_JIT_POISONED / ERR_JIT_CANCELLED / ERR_JIT_NOT_VERIFIED
+#   jit_handoff_body(&[uint64] words, &[uint8] out) -> length: encodes a function body for the stream
+$import: ../errors;
+$import: ../model;
+$import: ../monitoring/queue;
+$import: $vbf::async_pipeline;
+
+$fn:"jit_handoff_body"(uint64 argc, uint64 nregs, &[uint64] words, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    out[0] <- argc as uint8; out[1] <- nregs as uint8;
+    $while (i < words.len) {
+        out[2 + i * 4] <- (words[i] & 255) as uint8; out[3 + i * 4] <- ((words[i] >&s 8) & 255) as uint8;
+        out[4 + i * 4] <- ((words[i] >&s 16) & 255) as uint8; out[5 + i * 4] <- ((words[i] >&s 24) & 255) as uint8;
+        i += 1;
+    }
+    $ret 2 + words.len * 4;
+}
+
+$fn:"jit_handoff_poll"(&JitCtx c, &VbfPipe p, uint64 uid, uint64 tier, uint64 hot) -> int64 {
+    $var: VbfAwait aw;
+    $var: &[uint8] body <- vbf_pipe_body(p, uid);
+    $var: Arr[uint64:128] w;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    vbf_pipe_poll_uid(p, uid, &aw);
+    $if (aw.status == VBF_AW_PENDING) { $ret 1; }
+    $if (aw.status == VBF_AW_POISONED) { $ret ERR_JIT_POISONED; }
+    $if (aw.status == VBF_AW_CANCELLED) { $ret ERR_JIT_CANCELLED; }
+    $if (aw.status != VBF_AW_READY || body.len < 2 || (body.len - 2) % 4 != 0) { $ret ERR_JIT_NOT_VERIFIED; }
+    n <- (body.len - 2) // 4;
+    $if (n > JIT_MAXW) { $ret ERR_JIT_NOT_COMPILABLE; }
+    $while (i < n) {
+        w[i] <- body[2 + i * 4] as uint64 | (body[3 + i * 4] as uint64 <&s 8) | (body[4 + i * 4] as uint64 <&s 16) | (body[5 + i * 4] as uint64 <&s 24);
+        i += 1;
+    }
+    st <- jit_add_function(c, uid, body[0] as uint64, body[1] as uint64, w[0:n]);
+    $if (st != 0) { $ret st; }
+    st <- jit_q_push(c, uid, tier, hot);
+    $if (st != 0) { $ret st; }
+    $ret 0;
+}

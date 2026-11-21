@@ -1,0 +1,45 @@
+$lang: 1;
+# store.vtra : Store / Cache / Journal (wal) (docs/std/loom, section 8.1): enums as constants, FSM transition table, symbol registry, stubs returning ERR_LOOM_STO_FAULT.
+# Functions: loom_sto_fsm_next(st, ev) -> next state or -1; loom_sto_symbol_count(); loom_sto_symbol(i); one stub per documented method.
+$import: ../../errors/codes;
+$const: int64 LOOM_STO_CACHEEVICTIONPOLICY_TINYLFU <- 0;
+$const: int64 LOOM_STO_CACHEEVICTIONPOLICY_LRUBOUNDED <- 2;
+$const: int64 LOOM_STO_CACHEEVICTIONPOLICY_TTLSTRICTEXPIRY <- 3;
+$const: int64 LOOM_STO_WALDURABILITYTIER_EPHEMERALSHM <- 0;
+$const: int64 LOOM_STO_WALDURABILITYTIER_LOCALDIRECTIOFSYNC <- 1;
+$const: int64 LOOM_STO_WALDURABILITYTIER_REPLICATEDQUORUMWAL <- 2;
+$const: int64 LOOM_STO_WALDURABILITYTIER_THREETIERKVSPLIT <- 3;
+$const: int64 LOOM_STO_ST_REPLAYING_WAL <- 0;
+$const: int64 LOOM_STO_ST_SERVING_HEALTHY <- 1;
+$const: int64 LOOM_STO_ST_TOMBSTONE_BUSTING <- 2;
+$const: int64 LOOM_STO_ST_STREAM_DEGRADED <- 3;
+$const: int64 LOOM_STO_ST_WRITE_STALLED <- 4;
+$const: int64 LOOM_STO_EV_WAL_RECOVERED <- 0;
+$const: int64 LOOM_STO_EV_INVALIDATION_RECEIVED <- 1;
+$const: int64 LOOM_STO_EV_TOMBSTONES_APPLIED <- 2;
+$const: int64 LOOM_STO_EV_STREAM_RESYNCED <- 3;
+$const: int64 LOOM_STO_EV_COMPACTED_OK <- 4;
+$fn:"loom_sto_fsm_next"(int64 st, int64 ev) -> int64 {
+    $if (st == LOOM_STO_ST_REPLAYING_WAL && ev == LOOM_STO_EV_WAL_RECOVERED) { $ret LOOM_STO_ST_SERVING_HEALTHY; }
+    $if (st == LOOM_STO_ST_SERVING_HEALTHY && ev == LOOM_STO_EV_INVALIDATION_RECEIVED) { $ret LOOM_STO_ST_TOMBSTONE_BUSTING; }
+    $if (st == LOOM_STO_ST_TOMBSTONE_BUSTING && ev == LOOM_STO_EV_TOMBSTONES_APPLIED) { $ret LOOM_STO_ST_SERVING_HEALTHY; }
+    $if (st == LOOM_STO_ST_STREAM_DEGRADED && ev == LOOM_STO_EV_STREAM_RESYNCED) { $ret LOOM_STO_ST_SERVING_HEALTHY; }
+    $if (st == LOOM_STO_ST_WRITE_STALLED && ev == LOOM_STO_EV_COMPACTED_OK) { $ret LOOM_STO_ST_SERVING_HEALTHY; }
+    $ret -1;
+}
+$fn:"loom_sto_fsm_error"(int64 st, int64 ev) -> int64 { $ret ERR_LOOM_FSM_INVALID_TRANSITION; }
+$fn:"loom_sto_symbol_count"() -> uint64 { $ret 5; }
+$fn:"loom_sto_symbol"(uint64 i) -> &[uint8] {
+    $if (i == 0) { $ret "LoomWalCacheStoreConfig"; }
+    $if (i == 1) { $ret "LoomWalCacheStoreTicket"; }
+    $if (i == 2) { $ret "LoomWalCacheStoreTelemetry"; }
+    $if (i == 3) { $ret "WalCacheStoreExtension"; }
+    $if (i == 4) { $ret "LoomWalCacheStore"; }
+    $ret "";
+}
+$fn:"loom_sto_on_read_through_load"() -> int64 { $ret ERR_LOOM_STO_FAULT; }
+$fn:"loom_sto_on_invalidate_fanout"() -> int64 { $ret ERR_LOOM_STO_FAULT; }
+$fn:"loom_sto_write_ordered_put"() -> int64 { $ret ERR_LOOM_STO_FAULT; }
+$fn:"loom_sto_get_with_tombstone_guard"() -> int64 { $ret ERR_LOOM_STO_FAULT; }
+$fn:"loom_sto_safety_flush_namespace"() -> int64 { $ret ERR_LOOM_STO_FAULT; }
+$fn:"loom_sto_degrade_fail_safe_on_stream_loss"() -> int64 { $ret ERR_LOOM_STO_FAULT; }

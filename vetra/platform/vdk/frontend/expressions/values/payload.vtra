@@ -1,0 +1,117 @@
+$lang: 1;
+$import: ../../lexer;
+$import: ../../diagnostics;
+$import: ../../cursor;
+$import: ../../types;
+$import: ../../symbols;
+$import: ../../emit;
+$import: ../../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# payload.vtra : payload enum construction (layout in types/payload.vtra): fields stored through byte offsets, temporaries for constructors used as expressions.
+# a zero value of type ty stored at addr
+$fn:"cv_pe_zero"(uint64 addr, uint64 ty) {
+    $var: uint64 id <- cv_newv(ty);
+    cv_put("  ("); cv_putt(cv_ty_lt(ty)); cv_put(") -> "); cv_putv(id); cv_put(" : zero\n");
+    cv_store(id, addr);
+    $ret;
+}
+# store the current result (immediate or value) of scalar type vt at addr
+$fn:"cv_pe_put"(uint64 addr, uint64 vt) {
+    $var: uint64 v <- 0;
+    $if (cv_c[8] == 1 && cv_lk[cv_ty_lt(vt)] == 0 && cv_ty_bits(vt) <= 64) { cv_store_imm(addr, cv_wrap_imm(cv_c[9], cv_ty_bits(vt), 1) as int64); $ret; }
+    cv_coerce(vt);
+    v <- cv_mat();
+    $if (cv_c[11] != 0) { $ret; }
+    cv_store(v, addr);
+    $ret;
+}
+# temporary slots of constructors used as expressions: token of the enum name, slot address; filled by the entry block prologue
+$buf[uint64:128] cv_pt_tok;
+$buf[uint64:128] cv_pt_val;
+$buf[uint64:4] cv_pt_n;
+$fn:"cv_pt_find"(uint64 tok) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < cv_pt_n[0]) { $if (cv_pt_tok[i] == tok) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+# a constructor at the cursor used as an expression: built in its temporary slot, the result is the place of the slot
+$fn:"cv_pe_ctor"(uint64 parent) -> bool {
+    $var: int64 st <- cv_st_find(cv_c[0]); $var: int64 slot <- 0; $var: uint64 ft <- 0; $var: uint64 tok <- cv_c[0];
+    $if (st < 0 || cv_pe_of_st(st as uint64) < 0) { $ret false; }
+    slot <- cv_pt_find(tok);
+    $if (slot < 0) { cv_fail("payload constructor without a slot"); $ret true; }
+    ft <- cv_st_lt(st as uint64); cv_nd(50, parent);
+    $if (!cv_pe_init(cv_pt_val[slot as uint64], ft, parent)) { cv_fail("payload constructor not in the converted subset"); $ret true; }
+    cv_set(4, cv_pt_val[slot as uint64], ft);
+    $ret true;
+}
+# pointer to the payload field at byte offset off (from the payload start) typed &fty, from the address addr of the enum
+$fn:"cv_pe_ptr"(uint64 addr, uint64 off, uint64 fty) -> uint64 {
+    $var: uint64 u8p <- cv_fr_ptrto(cv_ty_int(8, 0)); $var: uint64 pt <- cv_fr_ptrto(fty); $var: uint64 b <- 0; $var: uint64 p <- 0;
+    b <- cv_opt(cv_ty_int(8, 0), addr, u8p, "ptrcast");
+    p <- cv_op2(b, cv_const(cv_ty_u64(), (8 + off) as int64), u8p, "gep.elem.pu");
+    $ret cv_opt(fty, p, pt, "ptrcast");
+}
+
+# store the value of the payload field fi (global field index) of an enum at addr: the expression at the cursor
+$fn:"cv_pe_store_field"(uint64 addr, uint64 fi, uint64 node) {
+    $var: uint64 ty <- cv_pf_ty[fi]; $var: uint64 fp <- cv_pe_ptr(addr, cv_pf_off[fi], ty);
+    $if (cv_fr_aggr(ty)) {
+        $if (!cv_pe_init(fp, ty, node)) { cv_fail("payload field of this type not in the converted subset"); }
+        $ret;
+    }
+    $if (!cv_fr_scalar(ty) || cv_fr_slice(ty)) { cv_fail("payload field of this type not in the converted subset"); $ret; }
+    cv_expr(1, ty, node);
+    $if (cv_c[8] == 1 && cv_lk[cv_ty_lt(ty)] == 3) {
+        $if (cv_c[9] != 0) { cv_fail("payload field of this type not in the converted subset"); $ret; }
+        cv_pe_zero(fp, ty); $ret;
+    }
+    cv_pe_put(fp, ty);
+    $ret;
+}
+
+# E::V, E::V(a, b) and E::V { f: a } as the initializer of the slot at addr of type ft; false when the cursor is not at a constructor of that enum
+$fn:"cv_pe_init"(uint64 addr, uint64 ft, uint64 node) -> bool {
+    $var: uint64 s <- 0; $var: int64 e <- 0; $var: int64 vi <- 0; $var: uint64 v <- 0; $var: uint64 k <- 0; $var: int64 fi <- 0; $var: uint64 tp <- 0; $var: uint64 id <- 0;
+    $if (cv_lk[cv_ty_lt(ft)] != 5 || cv_tk() != FL_T_IDENT || cv_tkn(1) != FL_T_PUNCT || !cv_isn(1, "::")) { $ret false; }
+    s <- cv_lb[cv_ty_lt(ft)]; e <- cv_pe_of_st(s);
+    $if (e < 0 || !cv_same(cv_c[0], cv_stn[s])) { $ret false; }
+    cv_adv(); cv_adv();
+    vi <- cv_pe_var(e as uint64, cv_c[0]);
+    $if (vi < 0) { cv_fail("unknown enum variant"); $ret true; }
+    v <- vi as uint64; cv_adv();
+    cv_pe_zero(addr, ft);
+    tp <- cv_op2i(addr, 0, cv_fr_ptrto(cv_ty_int(32, 0)), "gep.field.p");
+    cv_store_imm(tp, (v - cv_pe_v0[e as uint64]) as int64);
+    $if (cv_pv_kind[v] == 1) {
+        cv_expect("(");
+        $while (!cv_is(")") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
+            $if (k >= cv_pv_fc[v]) { cv_fail("too many arguments"); $ret true; }
+            cv_pe_store_field(addr, cv_pv_f0[v] + k, node);
+            k += 1;
+            $if (cv_is(",")) { cv_adv(); }
+        }
+        cv_expect(")");
+        $if (cv_c[11] == 0 && k != cv_pv_fc[v]) { cv_fail("wrong number of arguments"); }
+        $ret true;
+    }
+    $if (cv_pv_kind[v] == 2) {
+        cv_expect("{");
+        $while (!cv_is("}") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
+            fi <- cv_pe_field(v, cv_c[0]);
+            $if (fi < 0) { cv_fail("unknown field"); $ret true; }
+            cv_adv(); cv_expect(":");
+            cv_pe_store_field(addr, fi as uint64, node);
+            $if (cv_is(",")) { cv_adv(); }
+        }
+        cv_expect("}");
+        $ret true;
+    }
+    $ret true;
+}
+

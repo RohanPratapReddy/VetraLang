@@ -4,8 +4,10 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 quiet=0; [ "$1" = --quiet ] && quiet=1
+OUT=${COVERAGE_OUT:-$HERE/../../../../docs/.vetra/platform/vdk/dictionary/COVERAGE.md}
+. "$HERE/../tools/dictionary/target_path.sh"
 for t in $(awk -F'|' '!/^#/ && $9=="yes"{print $1}' "$HERE/targets.table"); do
-  f=$HERE/$t/dictionary.table
+  f=$HERE/$(target_path "$t")/dictionary.table
   [ -f "$f" ] || { echo "MISSING_TARGET $t" >&2; echo "$t|x|MISSING|0"; continue; }
   awk -F'|' -v t="$t" -v cat="$HERE/catalog.table" '
     BEGIN { while ((getline l < cat) > 0) { if (l ~ /^#/) continue; split(l, c, "|"); kind[c[1]] = c[2]; lay[c[1]] = c[9]; ids[++n] = c[1] } }
@@ -16,7 +18,7 @@ for t in $(awk -F'|' '!/^#/ && $9=="yes"{print $1}' "$HERE/targets.table"); do
 done > "${TMPDIR:-/tmp}/cov.$$"
 fam() { case $1 in x86_64_*) echo x86_64;; ia_*) echo x86_32;; aarch64_*) echo aarch64;; arm_*|thumb_*) echo arm;; riscv*) echo riscv;; loongarch*) echo loongarch;; ppc_*) echo ppc;; systemz*) echo s390x;; mips*) echo mips;; sparc*) echo sparc;; wasm*) echo wasm;; amdgcn*|nvptx*|spirv*) echo gpu;; *) echo other;; esac; }
 for t in $(awk -F'|' '!/^#/ && $9=="yes"{print $1}' "$HERE/targets.table"); do echo "$t|$(fam $t)"; done > "${TMPDIR:-/tmp}/fam.$$"
-awk -F'|' -v quiet=$quiet -v out="$HERE/../../../../docs/.vetra/platform/vdk/dictionary/COVERAGE.md" '
+awk -F'|' -v quiet=$quiet -v out="$OUT" '
   FILENAME ~ /fam\./ { family[$1] = $2; next }
   { f = family[$1]; k = $2; s = $3; cell[k, f, s]++; kinds[k] = 1; fams[f] = 1; tot[s]++; if (s == "MISSING") { miss++; if (!quiet && miss <= 40) print "MISSING " $1 " id " $4 " (" k ")" } }
   END { n = 0; for (k in kinds) kl[++n] = k; for (i = 2; i <= n; i++) { t = kl[i]; for (j = i - 1; j >= 1 && kl[j] > t; j--) kl[j + 1] = kl[j]; kl[j + 1] = t }
@@ -30,7 +32,7 @@ awk -F'|' -v quiet=$quiet -v out="$HERE/../../../../docs/.vetra/platform/vdk/dic
     exit miss > 0 ? 1 : 0 }' "${TMPDIR:-/tmp}/fam.$$" "${TMPDIR:-/tmp}/cov.$$"
 rc=$?
 { printf '\n## Round-trip mismatch per target\n\nRows that neither re-assemble to the compiler bytes nor classify as equivalent (padding, relaxation, constant pool hole, trailing padding) are left out of the dictionary and counted here: target, entries, normalized, mismatch, rate.\n\n| target | entries | normalized | mismatch | rate |\n|:---|---:|---:|---:|---:|\n'
-  for r in "$HERE"/*/report.table; do t=$(basename "$(dirname "$r")"); head -1 "$r" | tr ' ' '\n' | awk -F= -v t="$t" '{v[$1]=$2} END { n = v["ok"] + v["normalized"] + v["mismatch"]; printf "| %s | %d | %d | %d | %.2f%% |\n", t, v["ok"], v["normalized"], v["mismatch"], n ? 100 * v["mismatch"] / n : 0 }'; done
-  printf '\n## Listed gaps\n\nHigh-mismatch targets accepted as gaps of this version: bpf, xtensa, wasm (all four), msp_four_thirty, hexagon (instruction encodings that llvm-mc chooses differently from the compiler or that disassemble differently), riscv64 and riscv_thirtytwo (linker-relaxation pairs), x86_64_macos and the Windows targets (position dependent data in text). Accelerator targets nvptx and spirv have no C function granularity (PTX text and SPIR-V modules): every row is NOT_APPLICABLE with the reason accelerator_kernel_form_required. systemz_linux: the harvest hung in the compiler backend and was skipped, every row is NOT_APPLICABLE with the reason harvest_timed_out_listed_gap.\n'; } >> "$HERE/COVERAGE.md"
+  for t in $(awk -F'|' '!/^#/ { print $1 }' "$HERE/targets.table" | sort); do r=$HERE/$(target_path "$t")/report.table; [ -f "$r" ] || continue; head -1 "$r" | tr ' ' '\n' | awk -F= -v t="$t" '{v[$1]=$2} END { n = v["ok"] + v["normalized"] + v["mismatch"]; printf "| %s | %d | %d | %d | %.2f%% |\n", t, v["ok"], v["normalized"], v["mismatch"], n ? 100 * v["mismatch"] / n : 0 }'; done
+  printf '\n## Listed gaps\n\nHigh-mismatch targets accepted as gaps of this version: bpf, xtensa, wasm (all four), msp_four_thirty, hexagon (instruction encodings that llvm-mc chooses differently from the compiler or that disassemble differently), riscv64 and riscv_thirtytwo (linker-relaxation pairs), x86_64_macos and the Windows targets (position dependent data in text). Accelerator targets nvptx and spirv have no C function granularity (PTX text and SPIR-V modules): every row is NOT_APPLICABLE with the reason accelerator_kernel_form_required. systemz_linux: the harvest hung in the compiler backend and was skipped, every row is NOT_APPLICABLE with the reason harvest_timed_out_listed_gap.\n'; } >> "$OUT"
 rm -f "${TMPDIR:-/tmp}/cov.$$" "${TMPDIR:-/tmp}/fam.$$"
 exit $rc

@@ -4,7 +4,7 @@
 # (memory_cases/negative: exact diagnostic) and source corruptions (each mutated program must be refused).
 CF=$1; VETRA=$2
 HERE=$(cd "$(dirname "$0")" && pwd)
-LAD=$VETRA/tests/platform/vdk/compiler/ladder_levels/cases
+LAD=$VETRA/tests/platform/vdk/compiler/ladder/levels/cases
 T=$(mktemp -d "${TMPDIR:-/tmp}/femem.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT
 bad=0; pass=0

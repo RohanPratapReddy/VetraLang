@@ -1,0 +1,219 @@
+$lang: 1;
+# zlib_gzip.vtra : the RFC 1950 zlib and RFC 1952 gzip containers around the DEFLATE parts, and the wbits dispatcher of the document (3.3).
+#
+#   compress_zlib_compress(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, &uint64 out_len) -> int64          header 78 xx, Adler-32 trailer
+#   compress_zlib_decompress(&[uint8] src, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64
+#         header validated (method 8, window <= 32 KiB, FCHECK), FDICT needs dict whose Adler-32 equals DICTID (ERR_COMP_DICTIONARY_MISMATCH),
+#         the Adler-32 trailer is verified (ERR_COMP_CHECKSUM_MISMATCH); *in_end is the index after the trailer (unused data starts there)
+#   compress_gzip_compress(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, uint64 mtime, &uint64 out_len) -> int64   one member, OS 255
+#   compress_gzip_decompress(&[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64
+#         every member is decoded and appended (RFC 1952 section 2.2); FEXTRA, FNAME, FCOMMENT and FHCRC are parsed; trailing zero bytes are accepted,
+#         any other trailing byte sequence that is not a member is ERR_COMP_CORRUPT_HEADER_OR_MAGIC; CRC-32 and ISIZE are verified
+#   compress_gzip_member(&[uint8] src, uint64 start, &[uint8] dst, uint64 dst_at, uint64 max_out, &uint64 in_end, &uint64 out_end) -> int64     one member
+#   compress_inflate_wbits(&[uint8] src, &[uint8] dst, int64 wbits, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64
+#         -15..-8 raw DEFLATE, 8..15 zlib, 24..31 gzip, 40..47 zlib or gzip by the first bytes; anything else ERR_COMP_INVALID_LEVEL_OR_WBITS
+$import: ../errors;
+$import: ../support/checksum;
+$import: ./bitio;
+$import: ./inflate;
+$import: ./deflate;
+
+$fn:"compress_zlib_compress"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, &uint64 out_len) -> int64 {
+    $var: uint64 flevel <- 2;
+    $var: uint64 flg <- 0;
+    $var: uint64 body <- 0;
+    $var: uint64 ad <- 0;
+    $var: int64 st <- 0;
+    $if (level < -1 || level > 9) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
+    *out_len <- 0;
+    $if (dst.len < 6) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $if (level == 0 || level == 1) { flevel <- 0; }
+    $if (level >= 2 && level <= 5) { flevel <- 1; }
+    $if (level == 6 || level == -1) { flevel <- 2; }
+    $if (level >= 7) { flevel <- 3; }
+    flg <- flevel <&s 6;
+    flg <- flg + (31 - ((0x7800 + flg) % 31)) % 31;
+    dst[0] <- 0x78;
+    dst[1] <- flg as uint8;
+    st <- compress_deflate_raw(ws, src, dst[2:dst.len], level, COMP_DEFLATE_DEFAULT, &body);
+    $if (st != 0) { $ret st; }
+    $if (2 + body + 4 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    ad <- compress_adler32(1, src);
+    dst[2 + body] <- ((ad >&s 24) & 255) as uint8;
+    dst[3 + body] <- ((ad >&s 16) & 255) as uint8;
+    dst[4 + body] <- ((ad >&s 8) & 255) as uint8;
+    dst[5 + body] <- (ad & 255) as uint8;
+    *out_len <- 6 + body;
+    $ret 0;
+}
+
+$fn:"compress_zlib_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64 {
+    $var: uint64 cmf <- 0;
+    $var: uint64 flg <- 0;
+    $var: uint64 at <- 2;
+    $var: uint64 did <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 ad <- 0;
+    $var: uint64 want <- 0;
+    $var: int64 st <- 0;
+    *out_len <- 0;
+    *in_end <- 0;
+    $if (src.len < 2) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    cmf <- src[0] as uint64;
+    flg <- src[1] as uint64;
+    $if ((cmf & 15) != 8 || (cmf >&s 4) > 7 || ((cmf * 256 + flg) % 31) != 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $if ((flg & 32) != 0) {
+        $if (src.len < 6) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        did <- ((src[2] as uint64) <&s 24) | ((src[3] as uint64) <&s 16) | ((src[4] as uint64) <&s 8) | (src[5] as uint64);
+        $if (dict.len == 0 || compress_adler32(1, dict) != did) { $ret ERR_COMP_DICTIONARY_MISMATCH; }
+        at <- 6;
+        st <- compress_inflate_raw(src, at, dst, dict, max_out, &e, &ol);
+    } $else {
+        st <- compress_inflate_raw(src, at, dst, "", max_out, &e, &ol);
+    }
+    $if (st != 0) { $ret st; }
+    $if (e + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    want <- ((src[e] as uint64) <&s 24) | ((src[e + 1] as uint64) <&s 16) | ((src[e + 2] as uint64) <&s 8) | (src[e + 3] as uint64);
+    ad <- compress_adler32(1, dst[0:ol]);
+    $if (ad != want) { $ret ERR_COMP_CHECKSUM_MISMATCH; }
+    *in_end <- e + 4;
+    *out_len <- ol;
+    $ret 0;
+}
+
+$fn:"compress_gzip_compress"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, uint64 mtime, &uint64 out_len) -> int64 {
+    $var: uint64 body <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 xfl <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 st <- 0;
+    $if (level < -1 || level > 9) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
+    *out_len <- 0;
+    $if (dst.len < 18) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $if (level == 9) { xfl <- 2; }
+    $if (level == 1) { xfl <- 4; }
+    dst[0] <- 0x1F; dst[1] <- 0x8B; dst[2] <- 8; dst[3] <- 0;
+    dst[4] <- (mtime & 255) as uint8; dst[5] <- ((mtime >&s 8) & 255) as uint8;
+    dst[6] <- ((mtime >&s 16) & 255) as uint8; dst[7] <- ((mtime >&s 24) & 255) as uint8;
+    dst[8] <- xfl as uint8;
+    dst[9] <- 255;
+    st <- compress_deflate_raw(ws, src, dst[10:dst.len], level, COMP_DEFLATE_DEFAULT, &body);
+    $if (st != 0) { $ret st; }
+    $if (10 + body + 8 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    c <- compress_crc32(0, src);
+    t <- 10 + body;
+    dst[t] <- (c & 255) as uint8; dst[t + 1] <- ((c >&s 8) & 255) as uint8; dst[t + 2] <- ((c >&s 16) & 255) as uint8; dst[t + 3] <- ((c >&s 24) & 255) as uint8;
+    c <- src.len & 0xFFFFFFFF;
+    dst[t + 4] <- (c & 255) as uint8; dst[t + 5] <- ((c >&s 8) & 255) as uint8; dst[t + 6] <- ((c >&s 16) & 255) as uint8; dst[t + 7] <- ((c >&s 24) & 255) as uint8;
+    *out_len <- t + 8;
+    $ret 0;
+}
+
+$fn:"compress_gzip_member"(&[uint8] src, uint64 start, &[uint8] dst, uint64 dst_at, uint64 max_out, &uint64 in_end, &uint64 out_end) -> int64 {
+    $var: uint64 flg <- 0;
+    $var: uint64 at <- start + 10;
+    $var: uint64 xlen <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 crc <- 0;
+    $var: uint64 isz <- 0;
+    $var: uint64 hcrc <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 room <- 0;
+    $var: uint64 lim <- 0;
+    $if (start + 10 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    $if (src[start] != 0x1F || src[start + 1] != 0x8B || src[start + 2] != 8) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    flg <- src[start + 3] as uint64;
+    $if ((flg & 0xE0) != 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $if ((flg & 4) != 0) {
+        $if (at + 2 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        xlen <- (src[at] as uint64) | ((src[at + 1] as uint64) <&s 8);
+        at += 2;
+        $if (at + xlen > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        at += xlen;
+    }
+    $if ((flg & 8) != 0) {
+        $while (true) {
+            $if (at >= src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            at += 1;
+            $if (src[at - 1] == 0) { $break; }
+        }
+    }
+    $if ((flg & 16) != 0) {
+        $while (true) {
+            $if (at >= src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+            at += 1;
+            $if (src[at - 1] == 0) { $break; }
+        }
+    }
+    $if ((flg & 2) != 0) {
+        $if (at + 2 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+        hcrc <- (src[at] as uint64) | ((src[at + 1] as uint64) <&s 8);
+        $if ((compress_crc32(0, src[start:at]) & 0xFFFF) != hcrc) { $ret ERR_COMP_CHECKSUM_MISMATCH; }
+        at += 2;
+    }
+    $if (dst_at > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    lim <- 0;
+    $if (max_out != 0) {
+        $if (dst_at >= max_out) { lim <- 0; } $else { lim <- max_out - dst_at; }
+        $if (dst_at >= max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+    }
+    st <- compress_inflate_raw(src, at, dst[dst_at:dst.len], "", lim, &e, &ol);
+    $if (st != 0) { $ret st; }
+    $if (e + 8 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    crc <- (src[e] as uint64) | ((src[e + 1] as uint64) <&s 8) | ((src[e + 2] as uint64) <&s 16) | ((src[e + 3] as uint64) <&s 24);
+    isz <- (src[e + 4] as uint64) | ((src[e + 5] as uint64) <&s 8) | ((src[e + 6] as uint64) <&s 16) | ((src[e + 7] as uint64) <&s 24);
+    $if (compress_crc32(0, dst[dst_at:dst_at + ol]) != crc) { $ret ERR_COMP_CHECKSUM_MISMATCH; }
+    $if ((ol & 0xFFFFFFFF) != isz) { $ret ERR_COMP_CHECKSUM_MISMATCH; }
+    *in_end <- e + 8;
+    *out_end <- dst_at + ol;
+    $ret 0;
+}
+
+$fn:"compress_gzip_decompress"(&[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 oe <- 0;
+    $var: uint64 ie <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    *out_len <- 0;
+    $if (src.len == 0) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    $while (true) {
+        st <- compress_gzip_member(src, at, dst, oe, max_out, &ie, &oe);
+        $if (st != 0) { $ret st; }
+        at <- ie;
+        $if (at >= src.len) { $break; }
+        $if (src[at] == 0) {
+            k <- at;
+            $while (k < src.len && src[k] == 0) { k += 1; }
+            $if (k == src.len) { $break; }
+            $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC;
+        }
+    }
+    *out_len <- oe;
+    $ret 0;
+}
+
+$fn:"compress_inflate_wbits"(&[uint8] src, &[uint8] dst, int64 wbits, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64 {
+    $var: int64 w <- wbits;
+    $var: uint64 e <- 0;
+    $var: uint64 ol <- 0;
+    $var: int64 st <- 0;
+    $if (w >= 40 && w <= 47) {
+        $if (src.len >= 2 && src[0] == 0x1F && src[1] == 0x8B) { w <- 31; } $else { w <- 15; }
+    }
+    $if (w >= -15 && w <= -8) {
+        $ret compress_inflate_raw(src, 0, dst, dict, max_out, in_end, out_len);
+    }
+    $if (w >= 8 && w <= 15) {
+        $ret compress_zlib_decompress(src, dst, dict, max_out, in_end, out_len);
+    }
+    $if (w >= 24 && w <= 31) {
+        st <- compress_gzip_decompress(src, dst, max_out, &ol);
+        *out_len <- ol;
+        *in_end <- src.len;
+        $ret st;
+    }
+    $ret ERR_COMP_INVALID_LEVEL_OR_WBITS;
+}

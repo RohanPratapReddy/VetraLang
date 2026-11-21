@@ -8,6 +8,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../../.." && pwd)
 DD=$VETRA/platform/vdk/dictionary
+. "$VETRA/platform/vdk/tools/dictionary/target_path.sh"
 export LC_ALL=C
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/lowertest.XXXXXX") || exit 99
 trap 'rm -rf "$RUN"' EXIT
@@ -22,7 +23,7 @@ fi
 sh "$VETRA/tests/platform/vdk/frontend/build_unit.sh" "$VETRA/tests/platform/vdk/frontend/convert_file.vtra" "$RUN/convert_file" || { echo "run.sh: converter build failed"; exit 1; }
 sh "$HERE/build_unit.sh" "$HERE/lower_file.vtra" "$RUN/lower_file" || { echo "run.sh: lowering driver build failed"; exit 1; }
 CONVERT=$RUN/convert_file; LOWER=$RUN/lower_file; export CONVERT LOWER
-if [ ! -f "$DD/x86_64_linux_gnu/dictionary.table" ]; then echo "skip all: no generated dictionary.table (tools/dictionary/build_all.sh --targets x86_64_linux_gnu)"; exit 0; fi
+if [ ! -f "$DD/x86_64/linux/gnu/dictionary.table" ]; then echo "skip all: no generated dictionary.table (tools/dictionary/build_all.sh --targets x86_64_linux_gnu)"; exit 0; fi
 runout() { # binary stdout stderr -> status in $RUN/rc
     ( ulimit -v 1048576; timeout 10 "$1" > "$2" 2> "$3"; echo $? > "$RUN/rc" ) 2>/dev/null
 }
@@ -60,7 +61,7 @@ while IFS= read -r rel; do
 done < "$HERE/programs.list"
 [ "$n" -ge 30 ] && ok "differential layer covers $n programs ($good equal)" || bad "differential layer covers only $n programs"
 # 5 a second kit with the same code
-if [ -f "$DD/x86_64_linux_musl/dictionary.table" ]; then
+if [ -f "$DD/x86_64/linux/musl/dictionary.table" ]; then
     if TARGET=x86_64_linux_musl sh "$HERE/lower_listing.sh" "$HERE/cases/recursive_call.vbfs" "$HERE/cases/recursive_call.bind" "$RUN/m.elf" 2> "$RUN/lerr"; then
         runout "$RUN/m.elf" "$RUN/m.out" "$RUN/m.err"; [ "$(cat "$RUN/rc")" = 55 ] && ok "second kit (x86_64_linux_musl) gives the same result" || bad "second kit status $(cat "$RUN/rc")"
     else bad "second kit refused: $(cat "$RUN/lerr")"; fi
@@ -71,7 +72,7 @@ LLVM=${LLVM_BIN:-/usr/lib/llvm-21/bin}
 [ -x "$LLVM/llvm-objdump" ] || LLVM=$(dirname "$(command -v llvm-objdump 2>/dev/null || echo /nonexistent/x)")
 for tk in aarch64_linux:EM_AARCH64:80:+v8a riscv64_linux:EM_RISCV:88:+c,+m,+a,+f,+d,+zbb,+zba,+zicond,+zcb,+zbs,+zbc,+zbkb; do
     t=${tk%%:*}; rest=${tk#*:}; mach=${rest%%:*}; rest=${rest#*:}; skip=${rest%%:*}; attr=${rest#*:}
-    if [ ! -f "$DD/$t/dictionary.table" ] || [ ! -x "$LLVM/llvm-objdump" ]; then skips=$((skips+1)); echo "skip $t: no dictionary.table or no llvm-objdump"; continue; fi
+    if [ ! -f "$DD/$(target_path "$t")/dictionary.table" ] || [ ! -x "$LLVM/llvm-objdump" ]; then skips=$((skips+1)); echo "skip $t: no dictionary.table or no llvm-objdump"; continue; fi
     for n in recursive_call integer_forms bounds_trap narrow_widths struct_insert_extract switch_branches atomic_forms atomic_narrow saturating_forms overflow_trap data_text_write named_entry global_array ptrtoint_roundtrip; do
         v=$HERE/cases/$n.vbfs
         if ! TARGET=$t sh "$HERE/lower_listing.sh" "$v" "${v%.vbfs}.bind" "$RUN/t.elf" 2> "$RUN/lerr"; then bad "target $t $n: lowering refused: $(cat "$RUN/lerr")"; continue; fi
@@ -113,7 +114,7 @@ if command -v cc > /dev/null 2>&1 && cc -O0 -ffp-contract=off -o "$RUN/vec_oracl
     [ "$nv" -ge 130 ] && ok "vector layer: $nv listing runs equal the oracle (rows and expansion)" || bad "vector layer: only $nv runs equal the oracle"
     for tk in aarch64_linux:EM_AARCH64:80:+v8a riscv64_linux:EM_RISCV:88:+c,+m,+a,+f,+d,+zbb,+zba,+zicond,+zcb,+zbs,+zbc,+zbkb; do
         t=${tk%%:*}; rest=${tk#*:}; mach=${rest%%:*}; rest=${rest#*:}; skip=${rest%%:*}; attr=${rest#*:}
-        if [ ! -f "$DD/$t/dictionary.table" ] || [ ! -x "$LLVM/llvm-objdump" ]; then skips=$((skips+1)); echo "skip vec $t: no dictionary.table or no llvm-objdump"; continue; fi
+        if [ ! -f "$DD/$(target_path "$t")/dictionary.table" ] || [ ! -x "$LLVM/llvm-objdump" ]; then skips=$((skips+1)); echo "skip vec $t: no dictionary.table or no llvm-objdump"; continue; fi
         if ! TARGET=$t sh "$HERE/lower_listing.sh" "$RUN/vec/xtarget_int.vbfs" "$RUN/vec/xtarget_int.bind" "$RUN/t.elf" 2> "$RUN/lerr"; then bad "vec $t: lowering refused: $(cat "$RUN/lerr")"; continue; fi
         entry=$("$LLVM/llvm-readobj" --file-headers "$RUN/t.elf" | awk '/Entry:/{print $2}')
         nbad=$("$LLVM/llvm-objdump" -d --mattr="$attr" --start-address="$(printf '0x%x' $((entry + skip)))" "$RUN/t.elf" 2>&1 | grep -c "unknown\|udf")

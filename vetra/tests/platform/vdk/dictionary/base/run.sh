@@ -7,6 +7,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../../../.." && pwd)
 TL=$VETRA/platform/vdk/tools/dictionary
 DD=$VETRA/platform/vdk/dictionary
+. "$VETRA/platform/vdk/tools/dictionary/target_path.sh"
 export LC_ALL=C
 T=$(mktemp -d "${TMPDIR:-/tmp}/dicttests.XXXXXX") || exit 99
 cleanup() { find "$T" -type f -exec rm -f {} + 2>/dev/null; find "$T" -depth -type d -exec rmdir {} + 2>/dev/null; }
@@ -29,17 +30,17 @@ targets=$(awk -F'|' '!/^#/ && $9=="yes"{print $1}' "$DD/targets.table")
 nt=$(echo $targets | wc -w); [ "$nt" -ge 50 ]; check $? "fifty or more compiling targets ($nt)"
 shape=0
 for t in $targets; do
-  f=$DD/$t/dictionary.table
+  f=$DD/$(target_path "$t")/dictionary.table
   [ -f "$f" ] || { echo "no table for $t"; shape=1; continue; }
   awk -F'|' '!/^#/ { if (NF != 10) e = 1; if ($4 != "ok" && $4 != "NOT_APPLICABLE") e = 2; if ($4 == "ok" && ($6 == "" || $6 !~ /^([0-9a-f][0-9a-f])+$/)) e = 3; if ($4 == "NOT_APPLICABLE" && $9 == "") e = 4; if ($4 == "ok" && $9 == "") e = 5 } END { exit e }' "$f" || { echo "bad shape: $t"; shape=1; }
 done
 check $shape "dictionary.table of every target: ten columns, hex bytes, source check, reasons"
-for t in $targets; do for d in lowering combos abi interrupts signals errors; do [ -f "$DD/$t/$d/vpi.vtra" ] && [ -f "$DD/$t/$d/access.vtra" ] || { echo "missing module $t/$d"; shape=1; }; done; [ -f "$DD/$t/vpi.vtra" ] || shape=1; done
+for t in $targets; do for d in lowering combos abi interrupts signals errors; do [ -f "$DD/$(target_path "$t")/$d/vpi.vtra" ] && [ -f "$DD/$(target_path "$t")/$d/access.vtra" ] || { echo "missing module $t/$d"; shape=1; }; done; [ -f "$DD/$(target_path "$t")/vpi.vtra" ] || shape=1; done
 check $shape "every target has the six module packages and the facade"
-grep -q 'llvm-round-trip' "$DD/x86_64_linux_gnu/dictionary.table" && grep -q 'gcc-diff' "$DD/x86_64_linux_gnu/dictionary.table" && grep -q 'sysins' "$DD/x86_64_linux_gnu/dictionary.table"; check $? "x86_64 Linux provenance: llvm round trip, gcc diff, system table rows"
+grep -q 'llvm-round-trip' "$DD/x86_64/linux/gnu/dictionary.table" && grep -q 'gcc-diff' "$DD/x86_64/linux/gnu/dictionary.table" && grep -q 'sysins' "$DD/x86_64/linux/gnu/dictionary.table"; check $? "x86_64 Linux provenance: llvm round trip, gcc diff, system table rows"
 
 # 3 coverage gate
-( cd "$DD" && TMPDIR=$T sh check_coverage.sh --quiet ) > "$T/cov" 2>&1; rc=$?; tail -1 "$T/cov"
+( cd "$DD" && TMPDIR=$T COVERAGE_OUT=$T/COVERAGE.md sh check_coverage.sh --quiet ) > "$T/cov" 2>&1; rc=$?; tail -1 "$T/cov"
 check $rc "coverage gate: every catalog id has an entry or a reasoned NOT_APPLICABLE for every target"
 
 # 4 re-assembly of a sample
@@ -58,7 +59,7 @@ sh "$TL/gcc_clang_diff.sh" > "$T/diff" 2>&1; check $? "gcc and clang agree on th
 if command -v javac >/dev/null 2>&1 && command -v java >/dev/null 2>&1 && gawk -M 'BEGIN { exit !(2^64 + 1 == 18446744073709551617) }' 2>/dev/null; then
   mkdir -p "$T/java" && javac -d "$T/java" "$HERE/javasem/Semantics.java" 2> "$T/javac.err"; check $? "javac compiles the semantics program"
   java -cp "$T/java" Semantics > "$T/java.out" 2>&1; check $? "java runs the semantics program"
-  gawk -M -v dict="$DD/x86_64_linux_gnu/dictionary.table" -v cat="$DD/catalog.table" -f "$HERE/javasem/model.awk" > "$T/model.out" 2> "$T/model.err"; check $? "awk model runs"
+  gawk -M -v dict="$DD/x86_64/linux/gnu/dictionary.table" -v cat="$DD/catalog.table" -f "$HERE/javasem/model.awk" > "$T/model.out" 2> "$T/model.err"; check $? "awk model runs"
   sort -u "$T/model.out" > "$T/m.sorted"; sort -u "$T/java.out" > "$T/j.sorted"
   nm=$(wc -l < "$T/m.sorted")
   [ "$nm" -ge 3000 ]; check $? "model covers at least three thousand lines ($nm)"
@@ -81,8 +82,8 @@ if [ "${SKIP_KITS:-0}" != 1 ]; then
     [ -x "$T/kit_vectors" ] && "$T/kit_vectors" > "$T/kit.out" 2>&1; grep -q '^FAIL' "$T/kit.out" 2>/dev/null; [ $? -ne 0 ] && [ -s "$T/kit.out" ]; check $? "kit vectors pass"
     grep -c '^ok' "$T/kit.out" 2>/dev/null | sed 's/^/kit checks passed: /'
     for t in aarch64_macos riscv64_linux wasm_thirtytwo_wasi x86_64_windows_msvc sparc_vnine_linux; do
-      [ -f "$DD/$t/vpi.vtra" ] || continue
-      printf '$lang: 5;\n$import: $vdk::dictionary::%s;\n$fn:"main"() -> int64 { $if (dict_%s_lowering_count() > 100 && dict_%s_abi_count() > 10) { $ret 0; } $ret 1; }\n' "$t" "$t" "$t" > "$T/probe_$t.vtra"
+      [ -f "$DD/$(target_path "$t")/vpi.vtra" ] || continue
+      printf '$lang: 5;\n$import: $vdk::dictionary::%s;\n$fn:"main"() -> int64 { $if (dict_%s_lowering_count() > 100 && dict_%s_abi_count() > 10) { $ret 0; } $ret 1; }\n' "$(target_ns "$t")" "$t" "$t" > "$T/probe_$t.vtra"
       $BOOT "$T/probe_$t.vtra" -o "$T/probe_$t" --arena-mb 64 $ROOTS > "$T/probe_$t.log" 2>&1 && "$T/probe_$t"; check $? "kit $t compiles and answers"
     done
   else echo "skip: no bootstrap compiler"; fi

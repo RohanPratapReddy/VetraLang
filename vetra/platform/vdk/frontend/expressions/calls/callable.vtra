@@ -1,0 +1,83 @@
+$lang: 1;
+$import: ../../lexer;
+$import: ../../diagnostics;
+$import: ../../cursor;
+$import: ../../types;
+$import: ../../symbols;
+$import: ../../emit;
+$import: ../../intrinsics;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# callable.vtra : values of a `$callable` (docs/conventions/struct,classes-and-functions.md section 30.3). A named `$fn` used as a value is `faddr @eN` (type: pointer to the function type, tier 2);
+# a call `f(args)` through a variable or parameter of a callable type is `call.ind` (function pointer, function type, arguments). Refused with named diagnostics: lambdas, closures, bound methods.
+
+# the identifier at the cursor names a declared function and is not called: its address
+$fn:"cv_fn_value"(uint64 parent) -> bool {
+    $var: int64 f <- cv_find_fn(cv_c[0]); $var: uint64 id <- 0; $var: uint64 ty <- 0;
+    $if (f < 0) { $ret false; }
+    ty <- cv_fr_fptr(cv_fty[f as uint64]);
+    id <- cv_newv(ty);
+    cv_nd(54, parent);
+    cv_put("  () -> "); cv_putv(id); cv_put(" : faddr @e"); cv_putn(f as uint64); cv_putc('\n');
+    cv_adv(); cv_set(0, id, ty);
+    $ret true;
+}
+
+# a value bound to a parameter of a callable type must be a function address or a callable of the same signature
+$fn:"cv_callable_arg"(uint64 pty) {
+    $if (cv_c[11] != 0 || cv_lk[pty & 0xFFFFFFFF] != 16) { $ret; }
+    $if (cv_c[8] != 0 || cv_c[10] != pty) { cv_fail("value bound to a callable is not a function or a callable of the same signature"); }
+    $ret;
+}
+
+# the call `(args)` at the cursor (on the open parenthesis) through the function pointer value fp of function type fl
+$fn:"cv_call_ind"(uint64 fp, uint64 fl, uint64 parent) {
+    $var: uint64 np <- cv_ln[fl]; $var: uint64 rl <- cv_lr[fl]; $var: uint64 base <- 0; $var: uint64 k <- 0; $var: uint64 t0 <- 0; $var: uint64 id <- 0;
+    cv_nd(50, parent);
+    cv_adv();
+    base <- cv_sp[0];
+    $while (!cv_is(")") && cv_tk() != FL_T_EOF && cv_c[11] == 0) {
+        $if (k >= np) { cv_fail("too many arguments"); $ret; }
+        cv_expr(1, cv_lp[fl * 16 + k], parent);
+        cv_coerce(cv_lp[fl * 16 + k]);
+        k <- cv_arg_push(base, k);
+        $if (cv_is(",")) { cv_adv(); }
+    }
+    cv_expect(")");
+    cv_sp[0] <- base;
+    $if (cv_c[11] != 0) { $ret; }
+    $if (k != np) { cv_fail("wrong number of arguments"); $ret; }
+    cv_put("  ("); cv_putv(fp); cv_put(", "); cv_putt(fl);
+    $while (t0 < np) { cv_put(", "); cv_putv(cv_stk[base + t0]); t0 += 1; }
+    cv_put(") -> ");
+    $if (cv_lk[rl] == 1) { cv_put("- : call.ind\n"); cv_set(2, 0, 0); $ret; }
+    id <- cv_newv(rl);
+    cv_putv(id); cv_put(" : call.ind\n");
+    cv_set(0, id, rl);
+    $ret;
+}
+
+# `name(args)` where name is a variable or parameter of a callable type
+$fn:"cv_call_callable"(uint64 parent) -> bool {
+    $var: int64 vi <- 0;
+    $if (cv_tk() != FL_T_IDENT || cv_tkn(1) != FL_T_PUNCT || !cv_isn(1, "(")) { $ret false; }
+    vi <- cv_var_find(cv_c[0]);
+    $if (vi < 0 || cv_lk[cv_ty_lt(cv_vt[vi as uint64])] != 16) { $ret false; }
+    cv_var_ref(vi as uint64);
+    $if (cv_c[8] == 4) { cv_load_place(); }
+    cv_adv();
+    cv_call_ind(cv_c[9], cv_lr[cv_ty_lt(cv_vt[vi as uint64])], parent);
+    $ret true;
+}
+
+# `value(args)` after an index or member expression whose value is a callable: `tbl[i](x)`
+$fn:"cv_call_postfix"(uint64 parent) {
+    $var: uint64 t <- cv_c[10];
+    $if (cv_c[11] != 0 || cv_c[8] != 0 || cv_lk[cv_ty_lt(t)] != 16 || cv_tk() != FL_T_PUNCT || !cv_is("(")) { $ret; }
+    cv_call_ind(cv_c[9], cv_lr[cv_ty_lt(t)], parent);
+    $ret;
+}

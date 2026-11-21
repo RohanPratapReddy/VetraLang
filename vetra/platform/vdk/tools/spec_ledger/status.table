@@ -5,75 +5,75 @@ sec	^17\.7$	-	out_of_scope		migration table of other languages
 sec	^1\.4$	-	out_of_scope		informational glossary
 # hardware realisations: need bare metal (this host is a virtual guest)
 # hardware realisations: a portable software backend exists for every tier (docs/engines/memory-safety.md section 19); hardware features are optional layers reported by the capability probe and exercised with injected capability records
-sec	^(2\.5\.2|13|13\.1|13\.2)$	platform/vvm/memory/backend_fake	subset	fake_matrix_vectors:matrix_all_combinations	portable software model built (colour tags in vmem_ptr_word, software bounds, permission and epoch checks); the hardware realisation is an optional layer found by the probe and simulated by the fake capability backend
+sec	^(2\.5\.2|13|13\.1|13\.2)$	platform/vvm/memory/backend/fake	subset	fake_matrix_vectors:matrix_all_combinations	portable software model built (colour tags in vmem_ptr_word, software bounds, permission and epoch checks); the hardware realisation is an optional layer found by the probe and simulated by the fake capability backend
 # not built operations of section 17
-text	^vmem_alloc_async( |$)	platform/vvm/memory/async_ops	subset	async_vectors:submit_alloc	request and completion queue model; ticket and poll instead of a handle
-text	^vmem_fill_async( |$)	platform/vvm/memory/async_ops	subset	async_vectors:fill_pump	request and completion queue model; extents are a byte value or another buffer; exclusive borrow of the handle
-text	^vmem_(checkpoint|restore)( |$)	platform/vvm/memory/checkpoint	subset	checkpoint_vectors:restore_highest	slot pair in caller buffers, crc32c and sha256 integrity, epoch bump on restore; no AEAD sealing or boot zone
-text	^PinGuard\.(bus_handle|into_shared)( |$)	platform/vvm/memory/store	subset	store_real_vectors:bus_handle	opaque bus handle tied to the pin slot and epoch (vmem_pin_bus_handle, vmem_bus_resolve); counted shares (vmem_pin_into_shared, vmem_pin_share)
-text	^\$drop	platform/vvm/memory/store	subset	store_vectors:free_ok_quarantines	explicit vmem_free and vmem_unpin instead of implicit drop
+text	^vmem_alloc_async( |$)	platform/vvm/memory/operations/async_ops	subset	async_vectors:submit_alloc	request and completion queue model; ticket and poll instead of a handle
+text	^vmem_fill_async( |$)	platform/vvm/memory/operations/async_ops	subset	async_vectors:fill_pump	request and completion queue model; extents are a byte value or another buffer; exclusive borrow of the handle
+text	^vmem_(checkpoint|restore)( |$)	platform/vvm/memory/operations/checkpoint	subset	checkpoint_vectors:restore_highest	slot pair in caller buffers, crc32c and sha256 integrity, epoch bump on restore; no AEAD sealing or boot zone
+text	^PinGuard\.(bus_handle|into_shared)( |$)	platform/vvm/memory/operations/store	subset	store_real_vectors:bus_handle	opaque bus handle tied to the pin slot and epoch (vmem_pin_bus_handle, vmem_bus_resolve); counted shares (vmem_pin_into_shared, vmem_pin_share)
+text	^\$drop	platform/vvm/memory/operations/store	subset	store_vectors:free_ok_quarantines	explicit vmem_free and vmem_unpin instead of implicit drop
 # built API rows (subset: simulated store, status values instead of Result)
-text	^vmem_alloc( |$)	platform/vvm/memory/store	subset	store_vectors:alloc_basic	status plus handle out parameter; no generics
-text	^vmem_alloc_zeroed( |$)	platform/vvm/memory/store	subset	store_vectors:alloc_basic	flag only, no bytes
-text	^vmem_alloc_exact( |$)	platform/vvm/memory/store	subset	store_vectors:exact_has_no_fallback	
-text	^vmem_alloc_secret( |$)	platform/vvm/memory/store	subset	store_vectors:secret_in_locked_dram_without_secure_region	zeroize is a counter
-text	^vmem_realloc( |$)	platform/vvm/memory/store	subset	store_vectors:realloc_buried_relocates	
-text	^vmem_migrate( |$)	platform/vvm/memory/store	subset	store_vectors:migrate_bumps_epoch_and_keeps_address	accounting and epochs, no data movement (wave C)
-text	^vmem_prefetch( |$)	platform/vvm/memory/store	subset	store_vectors:hint_miss_is_not_an_error	counter only
-text	^vmem_lock( |$)	platform/vvm/memory/store	subset	store_vectors:lock_rules	
-text	^vmem_advise( |$)	platform/vvm/memory/store	subset	store_vectors:advise_secret_is_one_way	
-text	^vmem_numa_hint( |$)	platform/vvm/memory/store	subset	store_vectors:pin_blocks_relocation	node recorded only
-text	^vmem_pin( |$)	platform/vvm/memory/store	subset	store_vectors:pin_counts_pages	
-text	^PinGuard\.slot_id( |$)	platform/vvm/memory/store	subset	store_vectors:pin_counts_pages	the slot id returned by vmem_pin
-text	^vmem_protect( |$)	platform/vvm/memory/store	subset	store_vectors:wx_rejected	
-text	^vmem_freeze( |$)	platform/vvm/memory/store	subset	store_vectors:freeze_makes_read_only	
-text	^vmem_share( |$)	platform/vvm/memory/store	subset	store_vectors:share_needs_frozen_and_reachable_tier	visibility set not stored
-text	^vmem_map_file( |$)	platform/vvm/memory/store	subset	store_vectors:map_file	extent only
-text	^vmem_sync( |$)	platform/vvm/memory/store	subset	store_vectors:sync_modes	fence counter
-text	^vmem_stats( |$)	platform/vvm/memory/store	subset	store_vectors:stats_words	
-text	^vmem_tier_info( |$)	platform/vvm/memory/store	subset	store_vectors:tier_info	
-text	^slot_ptr_roundtrip	platform/vvm/memory/address	built	mem_vectors:slot_round_trip	vma_slot_ptr
-text	^oob_pointer_is_poisoned	platform/vvm/memory/address	built	mem_vectors:slot_round_trip	
-text	^alloc_reports_actual_tier	platform/vvm/memory/store	built	store_vectors:fallback_to_next_tier	
-text	^pinned_buffer_refuses_migration	platform/vvm/memory/store	built	store_vectors:pin_blocks_relocation	
+text	^vmem_alloc( |$)	platform/vvm/memory/operations/store	subset	store_vectors:alloc_basic	status plus handle out parameter; no generics
+text	^vmem_alloc_zeroed( |$)	platform/vvm/memory/operations/store	subset	store_vectors:alloc_basic	flag only, no bytes
+text	^vmem_alloc_exact( |$)	platform/vvm/memory/operations/store	subset	store_vectors:exact_has_no_fallback	
+text	^vmem_alloc_secret( |$)	platform/vvm/memory/operations/store	subset	store_vectors:secret_in_locked_dram_without_secure_region	zeroize is a counter
+text	^vmem_realloc( |$)	platform/vvm/memory/operations/store	subset	store_vectors:realloc_buried_relocates	
+text	^vmem_migrate( |$)	platform/vvm/memory/operations/store	subset	store_vectors:migrate_bumps_epoch_and_keeps_address	accounting and epochs, no data movement (wave C)
+text	^vmem_prefetch( |$)	platform/vvm/memory/operations/store	subset	store_vectors:hint_miss_is_not_an_error	counter only
+text	^vmem_lock( |$)	platform/vvm/memory/operations/store	subset	store_vectors:lock_rules	
+text	^vmem_advise( |$)	platform/vvm/memory/operations/store	subset	store_vectors:advise_secret_is_one_way	
+text	^vmem_numa_hint( |$)	platform/vvm/memory/operations/store	subset	store_vectors:pin_blocks_relocation	node recorded only
+text	^vmem_pin( |$)	platform/vvm/memory/operations/store	subset	store_vectors:pin_counts_pages	
+text	^PinGuard\.slot_id( |$)	platform/vvm/memory/operations/store	subset	store_vectors:pin_counts_pages	the slot id returned by vmem_pin
+text	^vmem_protect( |$)	platform/vvm/memory/operations/store	subset	store_vectors:wx_rejected	
+text	^vmem_freeze( |$)	platform/vvm/memory/operations/store	subset	store_vectors:freeze_makes_read_only	
+text	^vmem_share( |$)	platform/vvm/memory/operations/store	subset	store_vectors:share_needs_frozen_and_reachable_tier	visibility set not stored
+text	^vmem_map_file( |$)	platform/vvm/memory/operations/store	subset	store_vectors:map_file	extent only
+text	^vmem_sync( |$)	platform/vvm/memory/operations/store	subset	store_vectors:sync_modes	fence counter
+text	^vmem_stats( |$)	platform/vvm/memory/operations/store	subset	store_vectors:stats_words	
+text	^vmem_tier_info( |$)	platform/vvm/memory/operations/store	subset	store_vectors:tier_info	
+text	^slot_ptr_roundtrip	platform/vvm/memory/model/address	built	mem_vectors:slot_round_trip	vma_slot_ptr
+text	^oob_pointer_is_poisoned	platform/vvm/memory/model/address	built	mem_vectors:slot_round_trip	
+text	^alloc_reports_actual_tier	platform/vvm/memory/operations/store	built	store_vectors:fallback_to_next_tier	
+text	^pinned_buffer_refuses_migration	platform/vvm/memory/operations/store	built	store_vectors:pin_blocks_relocation	
 text	^vmem_alloc_free_4k_tier2	-	not_started		benchmark (wave F)
 # error band
 text	^(E0382|E0502|E2104|ERR_BORROW_)	-	not_started		borrow checker (wave B)
-text	^E0401	platform/vvm/memory/store	subset	store_vectors:index_bounds	runtime form VMEM_E_INDEX_BOUNDS
+text	^E0401	platform/vvm/memory/operations/store	subset	store_vectors:index_bounds	runtime form VMEM_E_INDEX_BOUNDS
 text	^(VmemFaultCode|VmemEngineError|VmemFailure)( |$)	platform/vvm/memory/errors	subset	mem_vectors:error_codes	status int64 values instead of struct and enum types
 text	^(E83(0[1-9]|1[0-7])|E834[0-9]|E835[0-8]|ERR_VMEM_|StaleAddrRefError|IllegalRelocatedAccessError|AddrTransMissError|CompactionOom|ElasticRoute|ForbiddenVetraGot|ForbiddenPhysical|GotEpochExpired|CatastrophicVmemFallback|HostSingletonCollision|ClonePool|HardwareEcc|CatastrophicShutdown|CheckpointRestoreCorrupt)	platform/vvm/memory/errors	built	mem_vectors:error_codes	code defined; raised where the owning wave exists (see notes of API rows)
 # address and tiers
-sec	^2\.1(\.[12])?$	platform/vvm/memory/address	built	mem_vectors:extended_round_trip	
-sec	^2\.5\.1$	platform/vvm/memory/address	built	mem_vectors:compact_round_trip	
-sec	^2\.5\.3$	platform/vvm/memory/address	subset	mem_vectors:arith_past_end_poisoned	arithmetic and comparison built; integer to pointer cast rules need the compiler (wave B)
-sec	^2\.5\.4$	platform/vvm/memory/address	built	mem_vectors:size_class_small	
+sec	^2\.1(\.[12])?$	platform/vvm/memory/model/address	built	mem_vectors:extended_round_trip	
+sec	^2\.5\.1$	platform/vvm/memory/model/address	built	mem_vectors:compact_round_trip	
+sec	^2\.5\.3$	platform/vvm/memory/model/address	subset	mem_vectors:arith_past_end_poisoned	arithmetic and comparison built; integer to pointer cast rules need the compiler (wave B)
+sec	^2\.5\.4$	platform/vvm/memory/model/address	built	mem_vectors:size_class_small	
 sec	^2\.[234]$	engine_controls/vmem_startup	subset		controller keys and validation in vmem_startup.vtra; applying to a running controller not built
-sec	^1\.3$	platform/vvm/memory/tiers	built	mem_vectors:tier_numbers	design point numbers
-sec	^1\.3\.1$	platform/vvm/memory/tiers	built	mem_vectors:permission_matrix	
-sec	^4\.4$	platform/vvm/memory/tiers	built	mem_vectors:fallback_chains	
+sec	^1\.3$	platform/vvm/memory/model/tiers	built	mem_vectors:tier_numbers	design point numbers
+sec	^1\.3\.1$	platform/vvm/memory/model/tiers	built	mem_vectors:permission_matrix	
+sec	^4\.4$	platform/vvm/memory/model/tiers	built	mem_vectors:fallback_chains	
 # ECC, checkpointing and the portable backends
-sec	^10\.1$	platform/vvm/memory/resilience	subset	resilience_vectors:tmr_region_repairs_one_copy	crc32c per page, triple redundancy for control words and regions, bit flip injection; scrub daemon and page retirement not built
-sec	^10\.5$	platform/vvm/memory/resilience	subset	capability_vectors:fake_full	software end to end crc and triple redundancy always on; hardware ecc layers are optional, reported by the probe and simulated by injected capability records
-sec	^10\.(3|6\.[123])$	platform/vvm/memory/checkpoint	subset	checkpoint_vectors:every_byte_damage_falls_back	ping pong slot pair with crc32c and sha256; torn write keeps the previous slot; no AEAD sealing, no boot zone, no hypercompression chain
-sec	^10\.4$	platform/vvm/memory/checkpoint	subset	checkpoint_vectors:retier_absent_tier	restore re-tiers to the tiers that exist; ISA neutral frames are not part of the memory store
-sec	^19(\.[1-8])?$	platform/vvm/memory/capability	built	capability_vectors:probe_consistent	portable backends and capability discovery
+sec	^10\.1$	platform/vvm/memory/operations/resilience	subset	resilience_vectors:tmr_region_repairs_one_copy	crc32c per page, triple redundancy for control words and regions, bit flip injection; scrub daemon and page retirement not built
+sec	^10\.5$	platform/vvm/memory/operations/resilience	subset	capability_vectors:fake_full	software end to end crc and triple redundancy always on; hardware ecc layers are optional, reported by the probe and simulated by injected capability records
+sec	^10\.(3|6\.[123])$	platform/vvm/memory/operations/checkpoint	subset	checkpoint_vectors:every_byte_damage_falls_back	ping pong slot pair with crc32c and sha256; torn write keeps the previous slot; no AEAD sealing, no boot zone, no hypercompression chain
+sec	^10\.4$	platform/vvm/memory/operations/checkpoint	subset	checkpoint_vectors:retier_absent_tier	restore re-tiers to the tiers that exist; ISA neutral frames are not part of the memory store
+sec	^19(\.[1-8])?$	platform/vvm/memory/backend/capability	built	capability_vectors:probe_consistent	portable backends and capability discovery
 # tables, invariants, gates
-sec	^8\.4\.1$	platform/vvm/memory/tables	built	table_index_vectors:rehash_larger	open addressing index with load limit and rebuild by attaching a larger array; row crc and triple redundancy words in resilience
-sec	^8\.4\.2$	platform/vvm/memory/store	subset	store_vectors:migrate_bumps_epoch_and_keeps_address	commit and back-patch modelled; staging copy and shootdown are wave C and E
-sec	^8\.4\.3$	platform/vvm/memory/tables	built	table_index_vectors:i2_overlap_detected	I1 to I7 modelled and checked (I2 no overlapping live placements, I7 delta rows keep a shared origin and relocation keeps the meaning flags)
-sec	^8\.2$	platform/vvm/memory/tables	subset	store_vectors:ref_survives_relocation	
-sec	^16\.1$	platform/vvm/memory/store	subset	store_vectors:map_physical_filter	foreign range model
-sec	^16\.6$	platform/vvm/memory/gates	subset	store_vectors:gate_classes	classification table built; the async pipeline is wave E
+sec	^8\.4\.1$	platform/vvm/memory/model/tables	built	table_index_vectors:rehash_larger	open addressing index with load limit and rebuild by attaching a larger array; row crc and triple redundancy words in resilience
+sec	^8\.4\.2$	platform/vvm/memory/operations/store	subset	store_vectors:migrate_bumps_epoch_and_keeps_address	commit and back-patch modelled; staging copy and shootdown are wave C and E
+sec	^8\.4\.3$	platform/vvm/memory/model/tables	built	table_index_vectors:i2_overlap_detected	I1 to I7 modelled and checked (I2 no overlapping live placements, I7 delta rows keep a shared origin and relocation keeps the meaning flags)
+sec	^8\.2$	platform/vvm/memory/model/tables	subset	store_vectors:ref_survives_relocation	
+sec	^16\.1$	platform/vvm/memory/operations/store	subset	store_vectors:map_physical_filter	foreign range model
+sec	^16\.6$	platform/vvm/memory/model/gates	subset	store_vectors:gate_classes	classification table built; the async pipeline is wave E
 # edge cases of 18.3 and tests of 18.7
-text	^Zero-byte allocation	platform/vvm/memory/store	built	store_vectors:zero_count_sentinel	
-text	^Non-power-of-two alignment	platform/vvm/memory/address	built	store_vectors:alignment_hostile	
-text	^ABA problem	platform/vvm/memory/tables	subset	store_vectors:handles_never_reused	epoch tags and quarantine period
-text	^Concurrent migrate	platform/vvm/memory/store	built	store_vectors:free_wins_over_migration	
-text	^Huge page splits	platform/vvm/memory/store	subset	store_vectors:pin_counts_pages	whole pages counted
-text	^Tier absent	platform/vvm/memory/store	subset	store_vectors:exact_has_no_fallback	
-text	^Alignment/size	platform/vvm/memory/store	built	store_vectors:alignment_hostile	
-text	^Fallback chain	platform/vvm/memory/store	built	store_vectors:fallback_to_next_tier	
-text	^Pinning	platform/vvm/memory/store	subset	store_vectors:pin_blocks_relocation	dfrag storm needs wave C
+text	^Zero-byte allocation	platform/vvm/memory/operations/store	built	store_vectors:zero_count_sentinel	
+text	^Non-power-of-two alignment	platform/vvm/memory/model/address	built	store_vectors:alignment_hostile	
+text	^ABA problem	platform/vvm/memory/model/tables	subset	store_vectors:handles_never_reused	epoch tags and quarantine period
+text	^Concurrent migrate	platform/vvm/memory/operations/store	built	store_vectors:free_wins_over_migration	
+text	^Huge page splits	platform/vvm/memory/operations/store	subset	store_vectors:pin_counts_pages	whole pages counted
+text	^Tier absent	platform/vvm/memory/operations/store	subset	store_vectors:exact_has_no_fallback	
+text	^Alignment/size	platform/vvm/memory/operations/store	built	store_vectors:alignment_hostile	
+text	^Fallback chain	platform/vvm/memory/operations/store	built	store_vectors:fallback_to_next_tier	
+text	^Pinning	platform/vvm/memory/operations/store	subset	store_vectors:pin_blocks_relocation	dfrag storm needs wave C
 # compression engine (platform/vvm/compression): rows covered by built parts with tests (tests/platform/vvm/compression)
 sec	^(4|5|9)$	platform/vvm/compression/hybrid_store	subset	cmp_succinct:hybrid_shifted_scan_vs_naive	ranked byte store with the shifted image scan, packers, entropy, extension codecs and succinct structures built; see platform/vvm/compression/GAPS.md for the remaining limits
 sec	^10$	platform/vvm/compression/louds	subset	cmp_succinct:louds_navigation_vs_degrees	louds and csr_delta frames with navigation built; balanced parentheses form not built

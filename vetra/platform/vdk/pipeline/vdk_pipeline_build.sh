@@ -9,7 +9,8 @@ TARGET=x86_64_linux_gnu
 [ "$1" = -t ] && { TARGET=$2; shift 2; }
 [ "$#" -eq 2 ] || { echo "usage: vdk_pipeline_build.sh [-t TARGET] SOURCE OUTPUT" >&2; exit 64; }
 DD=${DICT_DIR:-$VETRA/platform/vdk/dictionary}
-[ -f "$DD/$TARGET/dictionary.table" ] || { echo "err 9344 0 no dictionary.table for $TARGET" >&2; exit 2; }
+. "$VETRA/platform/vdk/tools/dictionary/target_path.sh"
+[ -f "$DD/$(target_path "$TARGET")/dictionary.table" ] || { echo "err 9344 0 no dictionary.table for $TARGET" >&2; exit 2; }
 BIN=${VDK_PIPELINE_BIN:-}
 if [ -z "$BIN" ] || [ ! -x "$BIN" ]; then
     [ -x "${BOOT_COMPILER:-}" ] || { echo "vdk_pipeline_build.sh: neither VDK_PIPELINE_BIN nor BOOT_COMPILER is usable" >&2; exit 64; }
@@ -22,8 +23,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/vdkpipe.XXXXXX") || exit 99
 trap 'rm -rf "$T"; [ -n "${VDK_PIPELINE_BIN:-}" ] || rm -f "$BIN"' EXIT
 VETRA_FLAT=1 sh "$VETRA/platform/vdk/frontend/units/resolve.sh" "$1" > "$T/flat" || exit 1
 awk -f "$HERE/bind.awk" "$T/flat" > "$T/bind"
-{ printf 'PB %s %s %s %s\n' "$(wc -c < "$DD/catalog.table")" "$(wc -c < "$DD/$TARGET/dictionary.table")" "$(wc -c < "$T/bind")" "$(wc -c < "$T/flat")"
-  cat "$DD/catalog.table" "$DD/$TARGET/dictionary.table" "$T/bind" "$T/flat"; } | "$BIN" > "$T/out" 2> "$T/err"
+{ printf 'PB %s %s %s %s\n' "$(wc -c < "$DD/catalog.table")" "$(wc -c < "$DD/$(target_path "$TARGET")/dictionary.table")" "$(wc -c < "$T/bind")" "$(wc -c < "$T/flat")"
+  cat "$DD/catalog.table" "$DD/$(target_path "$TARGET")/dictionary.table" "$T/bind" "$T/flat"; } | "$BIN" > "$T/out" 2> "$T/err"
 rc=$?
 if [ "$rc" -ne 0 ]; then
     cat "$T/err" >&2
