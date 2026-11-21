@@ -248,7 +248,7 @@ $fn:"cmp_encode_inner"(&CmpCtx cx, uint64 codec, uint64 dtype, uint64 opt, &[uin
     $if (codec == 48) { $ret cmp_quant_block_encode(src, dst, opt, work, r); }
     $if (codec == 49) { $ret cmp_quant_outlier_encode(src, dst, opt, 0, work, r); }
     $if (codec == 51) { $ret cmp_micro_float_pack(src, dst, opt, r); }
-    $if (codec == 56) { $ret cmp_neural_encode(cmp_nn_ready(cx), src, dst, opt, r); }
+    $if (codec == 56) { $ret cmp_neural_encode(cmp_nn_ready(cx), &cx.tf, src, dst, opt, work, r); }
     $ret ERR_CMP_NOT_IMPLEMENTED;
 }
 # cmp_encode_work: the encoder with a caller work slice (chain intermediates, VLZ history); cmp_work_need says how much a call needs
@@ -277,6 +277,10 @@ $fn:"cmp_work_need"(uint64 codec, uint64 raw_len, uint64 opt) -> uint64 {
     $if (codec == CMP_C_CHAIN) { $ret 3 * (raw_len + 4096); }
     $if (codec == CMP_C_SOA_SPLIT) { $ret 3 * (raw_len + raw_len // 32 + 4096); }
     $if (codec == CMP_C_TOKEN_RANK) { $ret cmp_token_rank_work_need(raw_len); }
+    $if (codec == 56) {
+        $if (((opt >&s 32) & 255) != 0) { $ret raw_len; }
+        $ret 0;
+    }
     $if (codec == 48) { $ret raw_len; }
     $if (codec == 49) { $ret raw_len // 4; }
     $if (codec == 32) {
@@ -332,7 +336,7 @@ $fn:"cmp_decode_work"(&CmpCtx cx, &[uint8] f, &[uint8] out, &[uint8] work, &CmpR
     $if (fr.codec == 49) { $ret cmp_quant_outlier_decode(f, &fr, out); }
     $if (fr.codec == 50) { $ret cmp_quant_codebook_decode(f, &fr, out); }
     $if (fr.codec == 51) { $ret cmp_micro_float_decode(f, &fr, out); }
-    $if (fr.codec == 56) { $ret cmp_neural_decode(cmp_nn_ready(cx), f, &fr, out); }
+    $if (fr.codec == 56) { $ret cmp_neural_decode(cmp_nn_ready(cx), &cx.tf, f, &fr, out); }
     $ret ERR_CMP_NOT_IMPLEMENTED;
 }
 $fn:"cmp_decode_ctx"(&CmpCtx cx, &[uint8] f, &[uint8] out, &CmpRes r) -> int64 {

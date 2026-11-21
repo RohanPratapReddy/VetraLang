@@ -1,0 +1,286 @@
+$lang: 9;
+# cmp_dictionary : tenant dictionaries and VLZ dictionary two. Known answers: xxHash64 of a dictionary and a zstd frame made with the dictionary by the system zstd tool plus a private xxHash64 oracle (both outside the repository); hand derived trainer layouts; registry rules, isolation between tenants, export and import with hostile walks, VLZ dictionary two frames with their identity binding.
+$import: $tk::testkit;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::ctx;
+$import: $vvm::compression::ext_codecs;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::dictionary;
+$import: $vvm::compression::match_encoder;
+
+$static: CmpCtx d_cx;
+$static: CmpDictTable d_t;
+$static: CmpDictTrain d_w;
+$static: CmpRes d_r;
+$static: MatchWs d_mw;
+$buf[uint8:12288] d_e1;
+$buf[uint8:12288] d_e2;
+$buf[uint8:8192] d_corp;
+$buf[uint8:70000] d_big;
+$buf[uint8:4096] d_a;
+$buf[uint8:4096] d_f;
+$buf[uint8:4096] d_o;
+$buf[uint8:4096] d_img;
+$buf[uint8:4096] d_tr;
+$buf[uint8:12288] d_work;
+$buf[uint8:65536] d_two;
+$buf[uint8:4096] d_rtx;
+$buf[uint8:4096] d_txt;
+$buf[uint64:8] d_lens;
+$buf[uint64:8] d_meta;
+
+$fn:"d_nib"(uint64 c) -> uint64 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+$fn:"d_unhex"(&[uint8] dst, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len // 2) { dst[i] <- (d_nib(s[2 * i] as uint64) * 16 + d_nib(s[2 * i + 1] as uint64)) as uint8; i += 1; }
+    $ret s.len // 2;
+}
+$fn:"d_put"(&[uint8] dst, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { dst[i] <- s[i]; i += 1; }
+    $ret s.len;
+}
+$fn:"d_eq"(&[uint8] a, &[uint8] b, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"d_reseal"(&[uint8] f, uint64 n) { cmp_put32(f, n - 4, cmp_crc(f[0:n - 4])); $ret; }
+# frame around a zstd frame given as hex, with params level 3, id, hash
+$fn:"d_zframe"(str hex, uint64 raw, uint64 id, uint64 h) -> uint64 {
+    $var: uint64 n <- d_unhex(d_f[37:4096], hex);
+    cmp_put8(d_f[0:4096], 24, 3); cmp_put32(d_f[0:4096], 25, id); cmp_put32(d_f[0:4096], 29, h & 0xFFFFFFFF); cmp_put32(d_f[0:4096], 33, h >&s 32);
+    cmp_frame_seal(d_f[0:4096], 17, 255, 3, raw, raw, 13, n, &d_r);
+    $ret d_r.n;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 dn <- 0; $var: uint64 sn <- 0; $var: uint64 fl <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 cnt <- 0; $var: uint64 en <- 0; $var: uint64 tn <- 0; $var: uint64 s1 <- 0; $var: uint64 s2 <- 0;
+    $var: int64 st <- 0; $var: bool ok <- true;
+    tk_init(); cmp_dict_table_init(&d_t); cmp_provider_register_all(&d_cx);
+    dn <- d_unhex(d_a[0:4096], "616c7068615f626574612067616d6d615f64656c74612072657475726e2076616c75653b2066756e6374696f6e2068656c7065722861726729207b2072657475726e20617267202b20616c7068615f626574613b207d0a");
+    tk_check("dict_register_hash_known_answer", cmp_dict_register(&d_t, 1, 5, 0, 0, d_a[0:dn], &d_r) == 0 && d_r.aux == 0x1eaeb7bd734fa006);
+    sn <- d_unhex(d_o[0:4096], "66756e6374696f6e2068656c7065722861726729207b2072657475726e20617267202b20616c7068615f626574613b207d0a66756e6374696f6e2067616d6d615f64656c7461287829207b2072657475726e20783b207d0a");
+    fl <- d_zframe("28b52ffd20589d0000382878783b207d0a03006a1854182350250504", 88, 5, 0x1eaeb7bd734fa006);
+    st <- cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r);
+    tk_check("zstd_dictionary_frame_known_answer", st == 0 && d_r.n == 88 && d_eq(d_tr[0:4096], d_o[0:4096], 88));
+    tk_check("zstd_stock_decoder_refuses", cmp_decode_ctx(&d_cx, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH);
+    tk_check("zstd_other_tenant_mismatch", cmp_dict_zstd_decode(&d_cx, &d_t, 2, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH);
+    fl <- d_zframe("28b52ffd20589d0000382878783b207d0a03006a1854182350250504", 88, 6, 0x1eaeb7bd734fa006);
+    tk_check("zstd_unknown_id_mismatch", cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH);
+    fl <- d_zframe("28b52ffd20589d0000382878783b207d0a03006a1854182350250504", 88, 5, 0x1eaeb7bd734fa007);
+    tk_check("zstd_hash_differs_mismatch", cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH);
+    # dictionary id in the zstd header (raw block, hand built)
+    fl <- d_zframe("28b52ffd23070000000529000068656c6c6f", 5, 5, 0x1eaeb7bd734fa006);
+    tk_check("zstd_header_id_must_equal", cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_BAD_FRAME);
+    cmp_dict_register(&d_t, 1, 7, 0, 0, d_a[0:dn], &d_r);
+    fl <- d_zframe("28b52ffd23070000000529000068656c6c6f", 5, 7, 0x1eaeb7bd734fa006);
+    tk_check("zstd_header_id_accepted", cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) == 0 && d_tr[0] == 104 && d_tr[4] == 111);
+    cmp_provider_unregister(&d_cx, 17);
+    tk_check("zstd_needs_provider", cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_UNKNOWN_CODEC);
+    cmp_provider_register_all(&d_cx);
+    # hostile walk over the dictionary frame
+    fl <- d_zframe("28b52ffd20589d0000382878783b207d0a03006a1854182350250504", 88, 5, 0x1eaeb7bd734fa006);
+    cnt <- 0; i <- 0;
+    $while (i < fl) {
+        k <- 0;
+        $while (k < 8) {
+            d_f[i] <- (d_f[i] as uint64 ^ (1 <&s k)) as uint8;
+            $if (cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) != 0) { cnt += 1; }
+            d_f[i] <- (d_f[i] as uint64 ^ (1 <&s k)) as uint8;
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("zstd_dictionary_frame_flips_rejected", cnt == fl * 8);
+    cnt <- 0; i <- 0;
+    $while (i < fl) { $if (cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:i], d_tr[0:4096], &d_r) != 0) { cnt += 1; } i += 1; }
+    tk_check("zstd_dictionary_frame_truncations_rejected", cnt == fl);
+    cnt <- 0; i <- 24 + 13;
+    $while (i < fl - 4) {
+        d_f[i] <- (d_f[i] as uint64 ^ 0x55) as uint8; d_reseal(d_f[0:4096], fl);
+        $if (cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) != 0) { cnt += 1; }
+        d_f[i] <- (d_f[i] as uint64 ^ 0x55) as uint8; d_reseal(d_f[0:4096], fl);
+        i += 1;
+    }
+    tk_check("zstd_dictionary_resealed_mutations_mostly_rejected", cnt >= (fl - 41) // 2);
+
+    # ---- registry rules and isolation
+    tk_check("dict_id_zero_refused", cmp_dict_register(&d_t, 3, 0, 0, 0, d_a[0:dn], &d_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("dict_empty_refused", cmp_dict_register(&d_t, 3, 1, 0, 0, d_a[0:0], &d_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("dict_oversize_refused", cmp_dict_register(&d_t, 3, 1, 0, 0, d_big[0:65537], &d_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("dict_secret_refused", cmp_dict_register(&d_t, 3, 1, 0, 1, d_a[0:dn], &d_r) == 8345 && cmp_dict_count(&d_t, 3) == 0);
+    tk_check("dict_vlz_kind_needs_dictionary_one", cmp_dict_register(&d_t, 3, 1, 1, 0, d_big[0:9000], &d_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("dict_same_content_again_ok", cmp_dict_register(&d_t, 1, 5, 0, 0, d_a[0:dn], &d_r) == 0 && cmp_dict_count(&d_t, 1) == 2);
+    tk_check("dict_released_never_changes", cmp_dict_register(&d_t, 1, 5, 0, 0, d_a[0:dn - 1], &d_r) == ERR_CMP_DICT_MISMATCH);
+    tk_check("dict_other_tenant_not_found", cmp_dict_lookup(&d_t, 2, 5, &d_r) == ERR_CMP_NOT_FOUND);
+    cmp_dict_register(&d_t, 2, 5, 0, 0, d_a[0:dn - 3], &d_r); s2 <- d_r.n;
+    cmp_dict_lookup(&d_t, 1, 5, &d_r); s1 <- d_r.n;
+    tk_check("dict_same_id_two_tenants_distinct", s1 != s2 && cmp_dict_len(&d_t, s1) == dn && cmp_dict_len(&d_t, s2) == dn - 3);
+    tk_check("dict_check_hash", cmp_dict_check(&d_t, 1, 5, 0x1eaeb7bd734fa006, &d_r) == 0 && cmp_dict_check(&d_t, 2, 5, 0x1eaeb7bd734fa006, &d_r) == ERR_CMP_DICT_MISMATCH);
+    cmp_dict_register(&d_t, 1, 8, 0, 0, d_a[0:dn - 1], &d_r);
+    cmp_dict_register(&d_t, 1, 9, 0, 0, d_a[0:dn - 2], &d_r);
+    tk_check("dict_tenant_quota", cmp_dict_register(&d_t, 1, 10, 0, 0, d_a[0:dn - 4], &d_r) == ERR_CMP_QUOTA_EXCEEDED);
+    # evict tenant 1 id 5: zeroed, tenant 2 unaffected
+    cmp_dict_lookup(&d_t, 1, 5, &d_r); s1 <- d_r.n;
+    tk_check("dict_evict_ok", cmp_dict_evict(&d_t, 1, 5) == 0 && cmp_dict_lookup(&d_t, 1, 5, &d_r) == ERR_CMP_NOT_FOUND && cmp_dict_evict(&d_t, 1, 5) == ERR_CMP_NOT_FOUND);
+    ok <- true; i <- 0;
+    $while (i < dn) { $if (d_t.arena[cmp_dict_off(s1) + i] != 0) { ok <- false; } i += 1; }
+    tk_check("dict_evict_zeroizes", ok);
+    tk_check("dict_evict_keeps_other_tenant", cmp_dict_lookup(&d_t, 2, 5, &d_r) == 0 && d_t.arena[cmp_dict_off(d_r.n)] == 97);
+    cmp_dict_evict_tenant(&d_t, 1, &d_r);
+    tk_check("dict_evict_tenant_counts", d_r.n == 3 && cmp_dict_count(&d_t, 1) == 0 && cmp_dict_count(&d_t, 2) == 1);
+    cmp_dict_register(&d_t, 1, 5, 0, 0, d_a[0:dn], &d_r);
+    fl <- d_zframe("28b52ffd20589d0000382878783b207d0a03006a1854182350250504", 88, 5, 0x1eaeb7bd734fa006);
+    tk_check("zstd_tenant_two_cannot_use_tenant_one_frame", cmp_dict_zstd_decode(&d_cx, &d_t, 2, d_f[0:fl], d_tr[0:4096], &d_r) == ERR_CMP_DICT_MISMATCH && cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], &d_r) == 0);
+
+    # ---- export and import
+    st <- cmp_dict_export(&d_t, 1, 5, d_img[0:4096], &d_r); en <- d_r.n;
+    tk_check("dict_export_shape", st == 0 && en == 28 + dn && cmp_get32(d_img[0:en], 0) == 0x54434456 && cmp_get32(d_img[0:en], 8) == 5);
+    tk_check("dict_export_small_dst", cmp_dict_export(&d_t, 1, 5, d_img[0:en - 1], &d_r) == ERR_CMP_DST_TOO_SMALL && cmp_dict_export(&d_t, 1, 77, d_img[0:4096], &d_r) == ERR_CMP_NOT_FOUND);
+    tk_check("dict_import_other_tenant", cmp_dict_import(&d_t, 4, d_img[0:en], &d_r) == 0 && cmp_dict_lookup(&d_t, 4, 5, &d_r) == 0 && d_r.aux == 0x1eaeb7bd734fa006);
+    cnt <- 0; i <- 0;
+    $while (i < en) {
+        k <- 0;
+        $while (k < 8) {
+            d_img[i] <- (d_img[i] as uint64 ^ (1 <&s k)) as uint8;
+            $if (cmp_dict_import(&d_t, 6, d_img[0:en], &d_r) != 0) { cnt += 1; }
+            d_img[i] <- (d_img[i] as uint64 ^ (1 <&s k)) as uint8;
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("dict_import_flips_rejected", cnt == en * 8 && cmp_dict_count(&d_t, 6) == 0);
+    cnt <- 0; i <- 0;
+    $while (i < en) { $if (cmp_dict_import(&d_t, 6, d_img[0:i], &d_r) != 0) { cnt += 1; } i += 1; }
+    tk_check("dict_import_truncations_rejected", cnt == en && cmp_dict_import(&d_t, 6, d_img[0:en + 1], &d_r) != 0);
+    # image whose hash field is wrong but crc recomputed
+    d_img[16] <- (d_img[16] as uint64 ^ 1) as uint8; d_reseal(d_img[0:4096], en);
+    tk_check("dict_import_hash_lie_mismatch", cmp_dict_import(&d_t, 6, d_img[0:en], &d_r) == ERR_CMP_DICT_MISMATCH);
+
+    # ---- trainer
+    cmp_dict_table_init(&d_t);
+    sn <- d_put(d_a[0:4096], "foo_bar foo_bar foo_bar baz_qux baz_qux");
+    d_lens[0] <- sn; d_meta[0] <- 2;
+    st <- cmp_dict_train(&d_w, 1, d_a[0:sn], d_lens[0:1], d_meta[0:1], 65536, d_big[0:65536], &d_r);
+    d_unhex(d_tr[0:4096], "62617a5f717578666f6f5f626172");
+    d_unhex(d_tr[0:4096], "62617a5f717578666f6f5f626172");
+    tk_check("train_known_layout", st == 0 && d_r.n == 14 && d_eq(d_big[0:4096], d_tr[0:4096], 14));
+    sn <- d_put(d_a[0:4096], "bbbb_ccc bbbb_ccc aaaa_ddd aaaa_ddd");
+    d_lens[0] <- sn;
+    st <- cmp_dict_train(&d_w, 1, d_a[0:sn], d_lens[0:1], d_meta[0:1], 65536, d_big[0:65536], &d_r);
+    sn <- d_unhex(d_tr[0:4096], "626262625f636363616161615f646464");
+    tk_check("train_ties_bytes_ascending", st == 0 && d_r.n == 16 && d_eq(d_big[0:4096], d_tr[0:4096], 16));
+    st <- cmp_dict_train(&d_w, 1, d_a[0:34], d_lens[0:1], d_meta[0:1], 65536, d_big[0:65536], &d_r);
+    tk_check("train_length_sum_checked", st == ERR_CMP_BAD_PARAMS);
+    sn <- d_put(d_a[0:4096], "bbbb_ccc bbbb_ccc aaaa_ddd aaaa_ddd");
+    st <- cmp_dict_train(&d_w, 1, d_a[0:sn], d_lens[0:1], d_meta[0:1], 8, d_big[0:65536], &d_r);
+    tk_check("train_cap_respected", st == 0 && d_r.n == 8 && d_r.aux == 1 && d_big[0] == 97);
+    st <- cmp_dict_train(&d_w, 1, d_a[0:sn], d_lens[0:1], d_meta[0:1], 65536, d_tr[0:4096], &d_r);
+    tk_check("train_out_too_small", st == ERR_CMP_DST_TOO_SMALL);
+    d_meta[0] <- 3;
+    tk_check("train_secret_segment_refused", cmp_dict_train(&d_w, 1, d_a[0:sn], d_lens[0:1], d_meta[0:1], 65536, d_big[0:65536], &d_r) == 8345);
+    d_meta[0] <- 4;
+    tk_check("train_other_tenant_segment_refused", cmp_dict_train(&d_w, 1, d_a[0:sn], d_lens[0:1], d_meta[0:1], 65536, d_big[0:65536], &d_r) == 8345);
+    # two segments: a token does not span segments; counts add across segments; deterministic
+    d_meta[0] <- 2; d_meta[1] <- 2;
+    d_put(d_a[0:4096], "one_two one_two  one_two three_x one_two");
+    d_lens[0] <- 17; d_lens[1] <- 23;
+    st <- cmp_dict_train(&d_w, 1, d_a[0:40], d_lens[0:2], d_meta[0:2], 65536, d_big[0:65536], &d_r);
+    tk_check("train_two_segments", st == 0 && d_r.n == 7 && d_big[0] == 111 && d_big[6] == 111);
+    tk_check("train_trained_dictionary_registers", cmp_dict_train(&d_w, 1, d_a[0:40], d_lens[0:2], d_meta[0:2], 65536, d_big[0:65536], &d_r) == 0 && cmp_dict_register(&d_t, 1, 1, 0, 0, d_big[0:d_r.n], &d_r) == 0);
+
+    # ---- VLZ dictionary two
+    tn <- d_put(d_rtx[0:4096], "alpha_beta gamma_delta convert_module std_core hash_module compress_vlz");
+    tk_check("vlz_two_build", cmp_vlz_dict_two_build(d_rtx[0:tn], d_two[0:65536], &d_r) == 0 && d_r.n == 8780 + tn && d_two[8780] == 97);
+    en <- d_r.n;
+    tk_check("vlz_two_build_rules", cmp_vlz_dict_two_build(d_rtx[0:0], d_two[0:65536], &d_r) == ERR_CMP_BAD_PARAMS && cmp_vlz_dict_two_build(d_rtx[0:tn], d_two[0:100], &d_r) == ERR_CMP_DST_TOO_SMALL);
+    tk_check("vlz_two_register", cmp_dict_register(&d_t, 1, 21, 1, 0, d_two[0:en], &d_r) == 0 && cmp_dict_register(&d_t, 2, 21, 1, 0, d_two[0:en - 5], &d_r) == 0);
+    sn <- d_put(d_txt[0:4096], "alpha_beta gamma_delta std_core hash_module convert_module alpha_beta compress_vlz hash_module gamma_delta");
+    st <- cmp_dict_vlz_encode(&d_cx, &d_t, 1, 21, 3, d_txt[0:sn], d_f[0:4096], d_work[0:12288], &d_r);
+    fl <- d_r.n;
+    tk_check("vlz_two_frame_shape", st == 0 && cmp_get8(d_f[0:fl], 5) == 24 && (cmp_get8(d_f[0:fl], 7) & 3) == 3 && cmp_get16(d_f[0:fl], 16) == 12 && cmp_get32(d_f[0:fl], 24) == 21);
+    st <- cmp_dict_vlz_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r);
+    tk_check("vlz_two_round_trip", st == 0 && d_r.n == sn && d_eq(d_tr[0:4096], d_txt[0:4096], sn));
+    tk_check("vlz_two_smaller_than_without", fl < 24 + 4 + 12 + sn);
+    tk_check("vlz_two_stock_decoder_refuses", cmp_decode_ctx(&d_cx, d_f[0:fl], d_tr[0:4096], &d_r) != 0);
+    tk_check("vlz_two_other_tenant_mismatch", cmp_dict_vlz_decode(&d_cx, &d_t, 3, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH);
+    cmp_dict_lookup(&d_t, 2, 21, &d_r);
+    tk_check("vlz_two_same_id_other_content_mismatch", d_r.aux != cmp_get32(d_f[0:fl], 28) + (cmp_get32(d_f[0:fl], 32) <&s 32) && cmp_dict_vlz_decode(&d_cx, &d_t, 2, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH);
+    tk_check("vlz_two_kind_zero_entry_refused", cmp_dict_register(&d_t, 1, 22, 0, 0, d_rtx[0:tn], &d_r) == 0 && cmp_dict_vlz_encode(&d_cx, &d_t, 1, 22, 3, d_txt[0:sn], d_f[0:4096], d_work[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH);
+    tk_check("vlz_two_work_limit", cmp_dict_vlz_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], d_work[0:100], &d_r) == ERR_CMP_OUTPUT_LIMIT);
+    cnt <- 0; i <- 0;
+    $while (i < fl) {
+        k <- 0;
+        $while (k < 8) {
+            d_f[i] <- (d_f[i] as uint64 ^ (1 <&s k)) as uint8;
+            $if (cmp_dict_vlz_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r) != 0) { cnt += 1; }
+            d_f[i] <- (d_f[i] as uint64 ^ (1 <&s k)) as uint8;
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("vlz_two_flips_rejected", cnt == fl * 8);
+    cnt <- 0; i <- 0;
+    $while (i < fl) { $if (cmp_dict_vlz_decode(&d_cx, &d_t, 1, d_f[0:i], d_tr[0:4096], d_work[0:12288], &d_r) != 0) { cnt += 1; } i += 1; }
+    tk_check("vlz_two_truncations_rejected", cnt == fl);
+    cnt <- 0; i <- 36;
+    $while (i < fl - 4) {
+        d_f[i] <- (d_f[i] as uint64 ^ 0x55) as uint8; d_reseal(d_f[0:4096], fl);
+        cmp_dict_vlz_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r); cnt += 1;
+        d_f[i] <- (d_f[i] as uint64 ^ 0x55) as uint8; d_reseal(d_f[0:4096], fl);
+        i += 1;
+    }
+    tk_check("vlz_two_resealed_mutations_finish", cnt == fl - 40);
+    tk_check("vlz_two_evicted_entry_mismatch", cmp_dict_evict(&d_t, 1, 21) == 0 && cmp_dict_vlz_decode(&d_cx, &d_t, 1, d_f[0:fl], d_tr[0:4096], d_work[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH);
+    # ---- zstd encode with a tenant dictionary (compressing encoder of match_encoder)
+    cmp_dict_table_init(&d_t); cmp_provider_register_all(&d_cx);
+    dn <- d_unhex(d_a[0:4096], "616c7068615f626574612067616d6d615f64656c74612072657475726e2076616c75653b2066756e6374696f6e2068656c7065722861726729207b2072657475726e20617267202b20616c7068615f626574613b207d0a");
+    sn <- d_unhex(d_o[0:4096], "66756e6374696f6e2068656c7065722861726729207b2072657475726e20617267202b20616c7068615f626574613b207d0a66756e6374696f6e2067616d6d615f64656c7461287829207b2072657475726e20783b207d0a");
+    cmp_dict_register(&d_t, 1, 5, 0, 0, d_a[0:dn], &d_r);
+    st <- cmp_dict_zstd_encode(&d_cx, &d_t, 1, 5, 3, &d_mw, d_o[0:sn], d_e1[0:12288], &d_r); fl <- d_r.n;
+    tk_check("zstd_encode_frame_shape", st == 0 && cmp_get8(d_e1[0:fl], 5) == 17 && (cmp_get8(d_e1[0:fl], 7) & 3) == 3 && cmp_get16(d_e1[0:fl], 16) == 13 && cmp_get32(d_e1[0:fl], 25) == 5);
+    st <- cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_e1[0:fl], d_tr[0:4096], &d_r);
+    tk_check("zstd_encode_round_trip", st == 0 && d_r.n == sn && d_eq(d_tr[0:4096], d_o[0:4096], sn));
+    cmp_match_compress(&d_mw, d_o[0:sn], d_a[0:0], 0, 3, d_e2[0:12288], &d_r);
+    tk_check("zstd_dictionary_beats_none", fl - 24 - 13 - 4 < d_r.n);
+    cmp_dict_zstd_encode(&d_cx, &d_t, 1, 5, 3, &d_mw, d_o[0:sn], d_e2[0:12288], &d_r);
+    tk_check("zstd_encode_deterministic", d_r.n == fl && d_eq(d_e1[0:4096], d_e2[0:4096], fl));
+    tk_check("zstd_encode_refusals", cmp_dict_zstd_encode(&d_cx, &d_t, 2, 5, 3, &d_mw, d_o[0:sn], d_e2[0:12288], &d_r) == ERR_CMP_DICT_MISMATCH && cmp_dict_zstd_encode(&d_cx, &d_t, 1, 5, 23, &d_mw, d_o[0:sn], d_e2[0:12288], &d_r) == ERR_CMP_BAD_PARAMS && cmp_dict_zstd_encode(&d_cx, &d_t, 1, 5, 3, &d_mw, d_o[0:0], d_e2[0:12288], &d_r) == ERR_CMP_BAD_PARAMS && cmp_dict_zstd_encode(&d_cx, &d_t, 1, 5, 3, &d_mw, d_o[0:sn], d_e2[0:20], &d_r) != 0);
+    cnt <- 0; i <- 0;
+    $while (i < fl) {
+        k <- 0;
+        $while (k < 8) {
+            d_e1[i] <- (d_e1[i] as uint64 ^ (1 <&s k)) as uint8;
+            $if (cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_e1[0:fl], d_tr[0:4096], &d_r) != 0) { cnt += 1; }
+            d_e1[i] <- (d_e1[i] as uint64 ^ (1 <&s k)) as uint8;
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("zstd_encode_flips_rejected", cnt == fl * 8);
+    # trained dictionary on a corpus, then encode the corpus with it at several levels
+    i <- 0; tn <- 0;
+    $while (tn < 3000) {
+        tn += d_put(d_corp[tn:8192], "alpha_beta gamma_delta return value; ");
+        tn += d_put(d_corp[tn:8192], "function helper(arg) { return arg + alpha_beta; }\n");
+        i += 1;
+    }
+    d_lens[0] <- tn; d_meta[0] <- 2;
+    st <- cmp_dict_train(&d_w, 1, d_corp[0:tn], d_lens[0:1], d_meta[0:1], 65536, d_big[0:65536], &d_r);
+    tk_check("train_corpus_dictionary_small", st == 0 && d_r.n > 0 && d_r.n < 200);
+    cmp_dict_register(&d_t, 1, 11, 0, 0, d_big[0:d_r.n], &d_r);
+    ok <- true; k <- 1;
+    $while (k <= 22) {
+        st <- cmp_dict_zstd_encode(&d_cx, &d_t, 1, 11, k, &d_mw, d_corp[0:tn], d_e1[0:12288], &d_r); fl <- d_r.n;
+        $if (st != 0) { ok <- false; }
+        $else {
+            $if (cmp_dict_zstd_decode(&d_cx, &d_t, 1, d_e1[0:fl], d_e2[0:12288], &d_r) != 0 || d_r.n != tn || d_eq(d_e2[0:12288], d_corp[0:8192], tn) == false) { ok <- false; }
+        }
+        k += 3;
+    }
+    tk_check("zstd_encode_levels_round_trip", ok);
+    $ret tk_finish();
+}

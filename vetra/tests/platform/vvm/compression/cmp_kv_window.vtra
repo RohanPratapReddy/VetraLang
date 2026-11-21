@@ -1,0 +1,183 @@
+$lang: 9;
+# cmp_kv_window : residual windows and sink tokens of the KV cache image (docs/platform/vvm/19 section 8): policy arithmetic derived by hand, structure of the image (sink and tail exact, groups quantized), append equal to a fresh build byte for byte (a group is never re-encoded), per token reads across the sink, group and tail regions, error bound of the quantized tokens (exact binary32 subtraction of the native float path), hostile images (every bit flip, every truncation, resealed lies).
+$import: $tk::testkit;
+$import: $vvm::compression_float;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::ctx;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::kvcache;
+
+$buf[uint8:131072] k_src;
+$buf[uint8:131072] k_img;
+$buf[uint8:131072] k_img2;
+$buf[uint8:131072] k_out;
+$buf[uint8:131072] k_work;
+$static: CmpCtx k_cx;
+$static: CmpRes k_r;
+$static: uint64 k_seed;
+
+$fn:"k_val"(uint64 i) -> uint64 {
+    $switch (i & 7) {
+        $case 0: { $ret 0x3F800000; } $case 1: { $ret 0x3F000000; } $case 2: { $ret 0xBF800000; } $case 3: { $ret 0x40000000; }
+        $case 4: { $ret 0x3E800000; } $case 5: { $ret 0; } $case 6: { $ret 0xBF000000; }
+        else: { $ret 0x3FC00000; }
+    }
+    $ret 0;
+}
+$fn:"k_fill"(uint64 tokens, uint64 dim, uint64 seed) {
+    $var: uint64 i <- 0;
+    k_seed <- seed;
+    $while (i < tokens * dim) { k_seed <- tk_lcg(k_seed); cmp_put32(k_src[0:131072], 4 * i, k_val(k_seed >&s 20)); i += 1; }
+    $ret;
+}
+$fn:"k_eq"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# every element of out[0:count*dim] is within 0.02 of src[first ...]
+$fn:"k_close"(uint64 first, uint64 count, uint64 dim) -> bool {
+    $var: uint64 i <- 0; $var: uint64 d <- 0;
+    $while (i < count * dim) {
+        d <- cmpf_sub(cmp_get32(k_out[0:131072], 4 * i), cmp_get32(k_src[0:131072], 4 * (first * dim + i))) & 0x7FFFFFFF;
+        $if (cmpf_lt(d, 0x3CA3D70A) == false) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"k_reseal"(uint64 n) { cmp_put32(k_img[0:n], n - 4, cmp_crc(k_img[0:n - 4])); $ret; }
+$fn:"k_rehead"() { cmp_put32(k_img[0:131072], 44, cmp_crc(k_img[0:44])); $ret; }
+$fn:"main"() -> int64 {
+    $var: CmpKvPolicy p; $var: CmpKvPolicy q; $var: CmpKvw w; $var: int64 st <- 0; $var: uint64 n <- 0; $var: uint64 n2 <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: bool good <- true; $var: uint64 sw <- 0; $var: uint64 tr <- 0; $var: uint64 t <- 0; $var: uint64 cur <- 0;
+    tk_init();
+    # policy arithmetic (defaults 4, 128, 32)
+    cmp_kvw_policy_default(&p);
+    tk_check("policy_defaults", p.sink == 4 && p.residual == 128 && p.group == 32 && cmp_kvw_policy_ok(&p));
+    tk_check("groups_none_until_window_and_sink_fill", cmp_kvw_groups_ready(0, &p) == 0 && cmp_kvw_groups_ready(132, &p) == 0 && cmp_kvw_groups_ready(163, &p) == 0);
+    tk_check("groups_one_at_first_full_group", cmp_kvw_groups_ready(164, &p) == 1 && cmp_kvw_groups_ready(195, &p) == 1 && cmp_kvw_groups_ready(196, &p) == 2 && cmp_kvw_groups_ready(300, &p) == 5 && cmp_kvw_groups_ready(1000, &p) == 27);
+    q.sink <- 4; q.residual <- 128; q.group <- 33;
+    tk_check("policy_group_power_of_two", cmp_kvw_policy_ok(&q) == false);
+    q.group <- 2;
+    tk_check("policy_group_range", cmp_kvw_policy_ok(&q) == false);
+    q.group <- 512;
+    tk_check("policy_group_upper_range", cmp_kvw_policy_ok(&q) == false);
+    q.group <- 256; q.sink <- 65537;
+    tk_check("policy_sink_range", cmp_kvw_policy_ok(&q) == false);
+    tk_check("layer_tiers_first_and_last_eight_bit", cmp_kvw_layer_tier(0, 4, 4) == 1 && cmp_kvw_layer_tier(1, 4, 4) == 4 && cmp_kvw_layer_tier(2, 4, 4) == 4 && cmp_kvw_layer_tier(3, 4, 4) == 1 && cmp_kvw_layer_tier(0, 1, 4) == 1);
+    # structure: 300 tokens, dim 4, default policy: sink 4, 5 groups of 32, tail 136
+    k_fill(300, 4, 11);
+    st <- cmp_kvw_build(0, 1, 5, &p, k_src[0:4800], 300, 4, k_img[0:131072], k_work[0:131072], &k_r);
+    n <- k_r.n;
+    tk_check("build_keys_default_policy", st == 0 && n <= cmp_kvw_max_len(300, 4, &p) && n < 4800 + 2000);
+    st <- cmp_kvw_open(k_img[0:n], &w);
+    tk_check("open_fields", st == 0 && w.tokens == 300 && w.groups == 5 && w.sink_n == 4 && w.tail_n == 136 && w.kind == 0 && w.glog == 5 && w.dim == 4);
+    tk_check("sink_and_tail_are_exact", cmp_kvw_is_exact(&w, 0) && cmp_kvw_is_exact(&w, 3) && cmp_kvw_is_exact(&w, 4) == false && cmp_kvw_is_exact(&w, 163) == false && cmp_kvw_is_exact(&w, 164) && cmp_kvw_is_exact(&w, 299));
+    st <- cmp_kvw_get(&k_cx, &w, 0, 4, k_out[0:131072], k_work[0:131072]);
+    tk_check("sink_tokens_bytes_equal", st == 0 && k_eq(k_out[0:131072], k_src[0:131072], 64));
+    st <- cmp_kvw_get(&k_cx, &w, 164, 136, k_out[0:131072], k_work[0:131072]);
+    tk_check("tail_tokens_bytes_equal", st == 0 && k_eq(k_out[0:131072], k_src[2624:131072], 2176));
+    st <- cmp_kvw_get(&k_cx, &w, 0, 300, k_out[0:131072], k_work[0:131072]);
+    tk_check("whole_range_within_bound", st == 0 && k_close(0, 300, 4));
+    st <- cmp_kvw_get(&k_cx, &w, 100, 80, k_out[0:131072], k_work[0:131072]);
+    tk_check("range_across_group_and_tail_boundaries", st == 0 && k_close(100, 80, 4));
+    cmp_kvw_get(&k_cx, &w, 4, 160, k_out[0:131072], k_work[0:131072]);
+    tk_check("quantized_tokens_are_not_bit_exact", k_eq(k_out[0:131072], k_src[16:131072], 640) == false);
+    tk_check("read_bounds", cmp_kvw_get(&k_cx, &w, 301, 0, k_out[0:131072], k_work[0:131072]) == ERR_CMP_OUT_OF_RANGE && cmp_kvw_get(&k_cx, &w, 299, 2, k_out[0:131072], k_work[0:131072]) == ERR_CMP_OUT_OF_RANGE
+        && cmp_kvw_get(&k_cx, &w, 0, 300, k_out[0:100], k_work[0:131072]) == ERR_CMP_DST_TOO_SMALL && cmp_kvw_get(&k_cx, &w, 300, 0, k_out[0:131072], k_work[0:131072]) == 0);
+    # append equals a fresh build, byte for byte (200 tokens plus 100)
+    st <- cmp_kvw_build(0, 1, 5, &p, k_src[0:3200], 200, 4, k_img2[0:131072], k_work[0:131072], &k_r);
+    n2 <- k_r.n;
+    st <- cmp_kvw_append(k_img2[0:n2], k_src[3200:4800], 100, k_img[0:131072], k_work[0:131072], &k_r);
+    tk_check("append_equals_build_keys", st == 0 && k_r.n == n && cmp_kvw_build(0, 1, 5, &p, k_src[0:4800], 300, 4, k_img2[0:131072], k_work[0:131072], &k_r) == 0 && k_r.n == n && k_eq(k_img[0:131072], k_img2[0:131072], n));
+    # token by token appends up to 400 tokens equal one build
+    k_fill(400, 4, 23);
+    st <- cmp_kvw_build(0, 4, 5, &p, k_src[0:0], 0, 4, k_img[0:131072], k_work[0:131072], &k_r);
+    n <- k_r.n;
+    t <- 0;
+    $while (t < 400 && st == 0) {
+        i <- 7;
+        $if (t + i > 400) { i <- 400 - t; }
+        st <- cmp_kvw_append(k_img[0:n], k_src[16 * t:16 * (t + i)], i, k_img2[0:131072], k_work[0:131072], &k_r);
+        n <- k_r.n; k <- 0;
+        $while (k < n) { k_img[k] <- k_img2[k]; k += 1; }
+        t += i;
+    }
+    cmp_kvw_build(0, 4, 5, &p, k_src[0:6400], 400, 4, k_img2[0:131072], k_work[0:131072], &k_r);
+    tk_check("append_in_steps_equals_build", st == 0 && n == k_r.n && k_eq(k_img[0:131072], k_img2[0:131072], n));
+    st <- cmp_kvw_open(k_img[0:n], &w);
+    tk_check("steps_image_fields", st == 0 && w.tokens == 400 && w.groups == 8 && w.tier == 4);
+    # values (glog along the head dimension) with a small policy
+    q.sink <- 2; q.residual <- 8; q.group <- 4;
+    k_fill(30, 8, 5);
+    st <- cmp_kvw_build(1, 1, 3, &q, k_src[0:960], 30, 8, k_img[0:131072], k_work[0:131072], &k_r);
+    n <- k_r.n;
+    st <- cmp_kvw_open(k_img[0:n], &w);
+    tk_check("values_open", st == 0 && w.kind == 1 && w.groups == 5 && w.sink_n == 2 && w.tail_n == 8 && w.glog == 3);
+    st <- cmp_kvw_get(&k_cx, &w, 0, 30, k_out[0:131072], k_work[0:131072]);
+    tk_check("values_within_bound", st == 0 && k_close(0, 30, 8));
+    st <- cmp_kvw_build(1, 1, 3, &q, k_src[0:960], 30, 8, k_img2[0:131072], k_work[0:131072], &k_r);
+    st <- cmp_kvw_append(k_img2[0:k_r.n], k_src[960:960], 0, k_img[0:131072], k_work[0:131072], &k_r);
+    tk_check("append_nothing_is_identity", st == 0 && k_r.n == n && k_eq(k_img[0:131072], k_img2[0:131072], n));
+    # fewer tokens than the sink and the window: everything exact
+    st <- cmp_kvw_build(0, 1, 2, &q, k_src[0:96], 3, 8, k_img[0:131072], k_work[0:131072], &k_r);
+    st <- cmp_kvw_open(k_img[0:k_r.n], &w);
+    tk_check("small_cache_is_all_exact", st == 0 && w.groups == 0 && w.sink_n == 2 && w.tail_n == 1 && k_r.n == 52 + 96);
+    # argument rules
+    q.sink <- 2; q.residual <- 8; q.group <- 4;
+    tk_check("build_argument_rules", cmp_kvw_build(2, 1, 2, &q, k_src[0:96], 3, 8, k_img[0:131072], k_work[0:131072], &k_r) == ERR_CMP_BAD_PARAMS
+        && cmp_kvw_build(0, 0, 2, &q, k_src[0:96], 3, 8, k_img[0:131072], k_work[0:131072], &k_r) == ERR_CMP_BAD_PARAMS
+        && cmp_kvw_build(0, 7, 2, &q, k_src[0:96], 3, 8, k_img[0:131072], k_work[0:131072], &k_r) == ERR_CMP_BAD_PARAMS
+        && cmp_kvw_build(0, 1, 2, &q, k_src[0:95], 3, 8, k_img[0:131072], k_work[0:131072], &k_r) == ERR_CMP_BAD_PARAMS
+        && cmp_kvw_build(1, 1, 9, &q, k_src[0:96], 3, 8, k_img[0:131072], k_work[0:131072], &k_r) == ERR_CMP_BAD_PARAMS
+        && cmp_kvw_build(0, 1, 2, &q, k_src[0:0], 0, 0, k_img[0:131072], k_work[0:131072], &k_r) == ERR_CMP_BAD_PARAMS);
+    k_fill(30, 8, 5);
+    tk_check("build_buffer_rules", cmp_kvw_build(0, 1, 2, &q, k_src[0:960], 30, 8, k_img[0:100], k_work[0:131072], &k_r) == ERR_CMP_DST_TOO_SMALL
+        && cmp_kvw_build(0, 1, 2, &q, k_src[0:960], 30, 8, k_img[0:131072], k_work[0:100], &k_r) == ERR_CMP_DST_TOO_SMALL && cmp_kvw_work_need(&q, 8) == 12 * 4 * 8);
+    # hostile images: every bit flip and truncation of a small image is refused
+    st <- cmp_kvw_build(0, 1, 2, &q, k_src[0:960], 30, 8, k_img[0:131072], k_work[0:131072], &k_r);
+    n <- k_r.n;
+    sw <- 0; i <- 0;
+    $while (i < n) {
+        k <- 0;
+        $while (k < 8) {
+            k_img[i] <- (k_img[i] as uint64 ^ (1 <&s k)) as uint8;
+            $if (cmp_kvw_open(k_img[0:n], &w) != 0) { sw += 1; }
+            k_img[i] <- (k_img[i] as uint64 ^ (1 <&s k)) as uint8;
+            k += 1;
+        }
+        i += 1;
+    }
+    tr <- 0; i <- 0;
+    $while (i < n) { $if (cmp_kvw_open(k_img[0:i], &w) != 0) { tr += 1; } i += 1; }
+    tk_check("hostile_flips_and_truncations", sw == n * 8 && tr == n && cmp_kvw_open(k_img[0:n], &w) == 0);
+    # resealed lies (header and trailer checksums recomputed): the policy, the derived group count, the directory, the frame fields
+    k_img[28] <- 4; k_rehead(); k_reseal(n);
+    tk_check("lie_group_count", cmp_kvw_open(k_img[0:n], &w) == ERR_CMP_BAD_FRAME);
+    k_img[28] <- 5; k_img[24] <- 5; k_rehead(); k_reseal(n);
+    tk_check("lie_group_not_power_of_two", cmp_kvw_open(k_img[0:n], &w) == ERR_CMP_BAD_FRAME);
+    k_img[24] <- 4; k_img[7] <- 3; k_rehead(); k_reseal(n);
+    tk_check("lie_key_glog_differs_from_group", cmp_kvw_open(k_img[0:n], &w) == ERR_CMP_BAD_FRAME);
+    k_img[7] <- 2; k_img[6] <- 4; k_rehead(); k_reseal(n);
+    tk_check("lie_tier_differs_from_frames", cmp_kvw_open(k_img[0:n], &w) == ERR_CMP_BAD_FRAME);
+    k_img[6] <- 1; k_img[32] <- 1; k_rehead(); k_reseal(n);
+    tk_check("lie_reserved_nonzero", cmp_kvw_open(k_img[0:n], &w) == ERR_CMP_BAD_FRAME);
+    k_img[32] <- 0; k_img[4] <- 2; k_rehead(); k_reseal(n);
+    tk_check("lie_version", cmp_kvw_open(k_img[0:n], &w) == ERR_CMP_BAD_FRAME);
+    k_img[4] <- 1; k_rehead(); k_reseal(n);
+    cmp_kvw_open(k_img[0:n], &w);
+    cur <- w.dir_off;
+    k_img[cur] <- (k_img[cur] as uint64 + 1) as uint8; k_reseal(n);
+    tk_check("lie_directory_length", cmp_kvw_open(k_img[0:n], &w) == ERR_CMP_BAD_FRAME);
+    k_img[cur] <- (k_img[cur] as uint64 - 1) as uint8; k_reseal(n);
+    tk_check("restored_image_opens", cmp_kvw_open(k_img[0:n], &w) == 0);
+    sw <- 0; i <- 48;
+    $while (i < n - 4) {
+        k_img[i] <- (k_img[i] as uint64 ^ 0x55) as uint8; k_reseal(n);
+        $if (cmp_kvw_open(k_img[0:n], &w) == 0) { cmp_kvw_get(&k_cx, &w, 0, 30, k_out[0:131072], k_work[0:131072]); }
+        sw += 1;
+        k_img[i] <- (k_img[i] as uint64 ^ 0x55) as uint8; i += 1;
+    }
+    tk_check("resealed_mutations_finish", sw == n - 52);
+    $ret tk_finish();
+}

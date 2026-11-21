@@ -1,0 +1,102 @@
+$lang: 1;
+# convert.vtra (module balanced_parens): trees to the balanced parentheses frame (preorder, children in index order). Nodes of the input are numbered 0 .. n - 1.
+#   cmp_bp_from_parents(&[uint8] parents, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64   parents = n u32 little endian; the parent of a root is 0xFFFFFFFF (several roots make a forest, in index order), every other parent is a smaller index (else ERR_CMP_BAD_PARAMS); work >= cmp_bp_work_parents(n) bytes
+#   cmp_bp_from_degrees(&[uint8] degrees, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64   degrees = n u32 of a tree in level order (the louds input rule: sum n - 1, every node announced before it is reached, else ERR_CMP_BAD_PARAMS); work >= cmp_bp_work_degrees(n)
+#   cmp_bp_from_louds(&[uint8] louds_frame, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64  the louds frame is validated (cmp_louds_open rules) then converted; work >= cmp_bp_work_louds(n)
+#   cmp_bp_work_parents(n) = 21 * n + 16   cmp_bp_work_degrees(n) = 25 * n + 16   cmp_bp_work_louds(n) = 29 * n + 16   (n = node count; the louds work must also hold the degrees)
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../bit_util;
+$import: ../codecs;
+$import: ../louds;
+$import: ./parens;
+
+$fn:"cmp_bp_work_parents"(uint64 n) -> uint64 { $ret 21 * n + 16; }
+$fn:"cmp_bp_work_degrees"(uint64 n) -> uint64 { $ret 25 * n + 16; }
+$fn:"cmp_bp_work_louds"(uint64 n) -> uint64 { $ret 29 * n + 16; }
+$fn:"cmp_bp_w4"(&[uint8] w, uint64 idx) -> uint64 { $ret cmp_unit_get(w, 4 * idx, 4); }
+$fn:"cmp_bp_w4_put"(&[uint8] w, uint64 idx, uint64 v) { cmp_unit_put(w, 4 * idx, 4, v); $ret; }
+
+# parents come as a u32 array at src (may live in work); layout of work: deg, first, cnt, kids, stack (n u32 each), then the bit buffer
+$fn:"cmp_bp_build"(&[uint8] par, uint64 n, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 acc <- 0; $var: uint64 pos <- 0; $var: uint64 sp <- 0; $var: uint64 x <- 0; $var: uint64 c <- 0; $var: uint64 nb <- (2 * n + 7) // 8;
+    $var: &[uint8] deg <- work[0:4 * n]; $var: &[uint8] first <- work[4 * n:8 * n]; $var: &[uint8] cnt <- work[8 * n:12 * n]; $var: &[uint8] kids <- work[12 * n:16 * n]; $var: &[uint8] stack <- work[16 * n:20 * n]; $var: &[uint8] bits <- work[20 * n:20 * n + nb + 1];
+    $if (n == 0 || work.len < cmp_bp_work_parents(n) || 2 * n >= 65536 * 65536) { $ret ERR_CMP_BAD_PARAMS; }
+    i <- 0;
+    $while (i < n) { cmp_bp_w4_put(deg, i, 0); cmp_bp_w4_put(cnt, i, 0); i += 1; }
+    i <- 0;
+    $while (i < nb + 1) { bits[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        p <- cmp_bp_w4(par, i);
+        $if (p != 0xFFFFFFFF) {
+            $if (p >= i) { $ret ERR_CMP_BAD_PARAMS; }
+            cmp_bp_w4_put(deg, p, cmp_bp_w4(deg, p) + 1);
+        }
+        i += 1;
+    }
+    i <- 0; acc <- 0;
+    $while (i < n) { cmp_bp_w4_put(first, i, acc); acc += cmp_bp_w4(deg, i); i += 1; }
+    i <- 0;
+    $while (i < n) {
+        p <- cmp_bp_w4(par, i);
+        $if (p != 0xFFFFFFFF) {
+            cmp_bp_w4_put(kids, cmp_bp_w4(first, p) + cmp_bp_w4(cnt, p), i);
+            cmp_bp_w4_put(cnt, p, cmp_bp_w4(cnt, p) + 1);
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < n) { cmp_bp_w4_put(cnt, i, 0); i += 1; }
+    i <- 0;
+    $while (i < n) {
+        $if (cmp_bp_w4(par, i) == 0xFFFFFFFF) {
+            bits[pos >&s 3] <- ((bits[pos >&s 3] as uint64) | (1 <&s (pos & 7))) as uint8; pos += 1;
+            cmp_bp_w4_put(stack, 0, i); sp <- 1;
+            $while (sp > 0) {
+                x <- cmp_bp_w4(stack, sp - 1); c <- cmp_bp_w4(cnt, x);
+                $if (c < cmp_bp_w4(deg, x)) {
+                    cmp_bp_w4_put(cnt, x, c + 1);
+                    bits[pos >&s 3] <- ((bits[pos >&s 3] as uint64) | (1 <&s (pos & 7))) as uint8; pos += 1;
+                    cmp_bp_w4_put(stack, sp, cmp_bp_w4(kids, cmp_bp_w4(first, x) + c)); sp += 1;
+                } $else { pos += 1; sp -= 1; }
+            }
+        }
+        i += 1;
+    }
+    $if (pos != 2 * n) { $ret ERR_CMP_BAD_PARAMS; }
+    $ret cmp_bp_encode_bits(bits, 2 * n, dst, r);
+}
+$fn:"cmp_bp_from_parents"(&[uint8] parents, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64 {
+    $if (parents.len == 0 || parents.len % 4 != 0 || work.len < cmp_bp_work_parents(parents.len // 4)) { $ret ERR_CMP_BAD_PARAMS; }
+    $ret cmp_bp_build(parents, parents.len // 4, work, dst, r);
+}
+# work layout of the degree forms: the parent array first (4 n bytes), then the build area
+$fn:"cmp_bp_from_degrees"(&[uint8] degrees, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: uint64 n <- degrees.len // 4; $var: uint64 x <- 0; $var: uint64 k <- 0; $var: uint64 next <- 1; $var: uint64 d <- 0;
+    $if (degrees.len == 0 || degrees.len % 4 != 0 || work.len < cmp_bp_work_degrees(n)) { $ret ERR_CMP_BAD_PARAMS; }
+    cmp_bp_w4_put(work, 0, 0xFFFFFFFF);
+    $while (x < n) {
+        $if (x >= next) { $ret ERR_CMP_BAD_PARAMS; }
+        d <- cmp_unit_get(degrees, 4 * x, 4);
+        $if (d > n - next) { $ret ERR_CMP_BAD_PARAMS; }
+        k <- 0;
+        $while (k < d) { cmp_bp_w4_put(work, next, x); next += 1; k += 1; }
+        x += 1;
+    }
+    $if (next != n) { $ret ERR_CMP_BAD_PARAMS; }
+    $ret cmp_bp_build(work[0:4 * n], n, work[4 * n:work.len], dst, r);
+}
+$fn:"cmp_bp_from_louds"(&[uint8] f, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: CmpLouds t; $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 n <- 0;
+    st <- cmp_louds_open(f, &t);
+    $if (st != 0) { $ret st; }
+    n <- t.nodes;
+    $if (work.len < cmp_bp_work_louds(n)) { $ret ERR_CMP_BAD_PARAMS; }
+    st <- cmp_frame_read(f, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    st <- cmp_louds_decode(f, &fr, work[0:4 * n]);
+    $if (st != 0) { $ret st; }
+    $ret cmp_bp_from_degrees(work[0:4 * n], work[4 * n:work.len], dst, r);
+}

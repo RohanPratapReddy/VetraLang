@@ -1,0 +1,73 @@
+$lang: 1;
+# filters.vtra (module neural): the reversible pre-filters of neural_ac (docs/platform/vvm/19 section 13), applied to the whole input before blocking; every filter is a bijection on arbitrary bytes and keeps the length.
+#   filter 1 (branch, x86 class): at every offset i with a call or jump opcode (E8 or E9) and i + 5 <= n whose 32 bit little endian operand is a sign extended 25 bit value, the operand (a relative target) becomes the absolute target (rel + i + 5) wrapped into the same signed 25 bit range; other operands stay. Every offset is a step that changes only the operand; encode runs from the highest offset down and decode from offset zero up, which makes the pair an exact inverse even for overlapping instructions.
+#   filter 2 (branch, ARM64 class): every aligned 32 bit little endian word with the top six bits 100101 (BL) has its 26 bit word offset replaced by (offset + word index) mod 2^26.
+#   filter 3 (channel or row delta): out[i] = in[i] - in[i - d] (bytes, mod 256) for i >= d, with d = arg in 1..255 (the frame byte after filter_id).
+#   cmp_nf_valid(filter, arg) -> bool       filter 0 (arg 0), 1 (arg 0), 2 (arg 0), 3 (arg 1..255)
+#   cmp_nf_apply(filter, arg, &[uint8] src, &[uint8] dst) -> int64     dst.len >= src.len (ERR_CMP_DST_TOO_SMALL), copies and filters; ERR_CMP_BAD_PARAMS for an invalid filter
+#   cmp_nf_invert(filter, arg, &[uint8] buf)                            in place inverse over the whole buffer
+$import: ../errors;
+$import: ../frame;
+
+$fn:"cmp_nf_valid"(uint64 filter, uint64 arg) -> bool {
+    $if (filter == 3) { $ret arg >= 1 && arg <= 255; }
+    $ret filter <= 2 && arg == 0;
+}
+$fn:"cmp_nf_branch_x86_at"(&[uint8] b, uint64 i, uint64 dir) {
+    $var: uint64 v <- 0; $var: uint64 u <- 0; $var: uint64 pos <- 0; $var: uint64 op <- b[i] as uint64;
+    $if (op != 232 && op != 233) { $ret; }
+    v <- cmp_get32(b, i + 1);
+    $if ((((v + 0x01000000) & 0xFFFFFFFF) >&s 25) != 0) { $ret; }
+    u <- (v + 0x01000000) & 0x1FFFFFF;
+    pos <- (i + 5) & 0x1FFFFFF;
+    $if (dir == 0) { u <- (u + pos) & 0x1FFFFFF; } $else { u <- (u + 0x2000000 - pos) & 0x1FFFFFF; }
+    cmp_put32(b, i + 1, (u + 0xFF000000) & 0xFFFFFFFF);
+    $ret;
+}
+# encode runs from the highest offset down, decode from offset zero up: each step is a bijection of the whole buffer (the opcode byte is never changed and an operand maps within the 25 bit range), so the decode steps undo the encode steps in reverse order even when instructions overlap
+$fn:"cmp_nf_branch_x86"(&[uint8] b, uint64 dir) {
+    $var: uint64 i <- 0; $var: uint64 n <- b.len;
+    $if (n < 5) { $ret; }
+    $if (dir == 0) {
+        i <- n - 5;
+        $while (true) { cmp_nf_branch_x86_at(b, i, 0); $if (i == 0) { $ret; } i -= 1; }
+    }
+    $while (i + 5 <= n) { cmp_nf_branch_x86_at(b, i, 1); i += 1; }
+    $ret;
+}
+$fn:"cmp_nf_branch_arm"(&[uint8] b, uint64 dir) {
+    $var: uint64 i <- 0; $var: uint64 w <- 0; $var: uint64 o <- 0; $var: uint64 n <- b.len;
+    $while (i + 4 <= n) {
+        w <- cmp_get32(b, i);
+        $if ((w & 0xFC000000) == 0x94000000) {
+            o <- w & 0x3FFFFFF;
+            $if (dir == 0) { o <- (o + (i >&s 2)) & 0x3FFFFFF; } $else { o <- (o + 0x4000000 - ((i >&s 2) & 0x3FFFFFF)) & 0x3FFFFFF; }
+            cmp_put32(b, i, 0x94000000 | o);
+        }
+        i += 4;
+    }
+    $ret;
+}
+$fn:"cmp_nf_apply"(uint64 filter, uint64 arg, &[uint8] src, &[uint8] dst) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- src.len;
+    $if (cmp_nf_valid(filter, arg) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (dst.len < n) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (i < n) { dst[i] <- src[i]; i += 1; }
+    $if (filter == 1) { cmp_nf_branch_x86(dst[0:n], 0); }
+    $if (filter == 2) { cmp_nf_branch_arm(dst[0:n], 0); }
+    $if (filter == 3) {
+        i <- n;
+        $while (i > arg) { i -= 1; dst[i] <- ((dst[i] as uint64) + 256 - (dst[i - arg] as uint64)) as uint8; }
+    }
+    $ret 0;
+}
+$fn:"cmp_nf_invert"(uint64 filter, uint64 arg, &[uint8] buf) {
+    $var: uint64 i <- 0;
+    $if (filter == 1) { cmp_nf_branch_x86(buf, 1); }
+    $if (filter == 2) { cmp_nf_branch_arm(buf, 1); }
+    $if (filter == 3) {
+        i <- arg;
+        $while (i < buf.len) { buf[i] <- ((buf[i] as uint64) + (buf[i - arg] as uint64)) as uint8; i += 1; }
+    }
+    $ret;
+}

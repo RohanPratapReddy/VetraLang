@@ -1,0 +1,251 @@
+$lang: 1;
+# parens.vtra (module balanced_parens): balanced parentheses form of a tree or forest over a bitvector frame (codec 7, docs/platform/vvm/17 section 4.7, 512 bit directory). Bit 1 is an open parenthesis, bit 0 a close one; positions are bit indices (a node is the position of its open parenthesis).
+#   Decode rules (checked by cmp_bp_open on top of every rule of cmp_bv_open): even bit count, ones == zeros, no prefix with more closes than opens (excess never negative). Excess E(p) = opens - closes among the first p bits, E(0) = 0, E(n) = 0.
+#   Derived index (nothing stored, so it cannot lie): a minimum tree over blocks of 64 bits, built into a caller slab of cmp_bp_slab_words(nbits) words; leaf b holds the least excess reached after any bit of block b. Forward and backward search descend that tree (O(log n) blocks) then scan one block.
+#   $struct:CmpBp { CmpBv bv; nbits; nblk; leaves; tab (slab) }
+#   cmp_bp_slab_words(nbits) -> uint64       cmp_bp_open(&[uint8] frame, &[uint64] slab, &CmpBp t) -> int64   ERR_CMP_BAD_FRAME on any broken rule, ERR_CMP_DST_TOO_SMALL for a short slab
+#   cmp_bp_encode(&[uint8] text, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64   text of '(' and ')' bytes (balanced, else ERR_CMP_BAD_PARAMS) to a frame; work >= nbits / 8 + 1 bytes
+#   cmp_bp_encode_bits(&[uint8] bits, nbits, &[uint8] dst, &CmpRes r) -> int64   packed bits (LSB first) to a frame (balance is checked by cmp_bp_open, not here)
+#   Queries (results in r.n; ERR_CMP_OUT_OF_RANGE for a position outside, ERR_CMP_BAD_PARAMS when the bit kind is wrong, ERR_CMP_NOT_FOUND when there is none):
+#     cmp_bp_excess(t, p)  cmp_bp_rank_open(t, i)  cmp_bp_rank_close(t, i)  cmp_bp_select_open(t, k, r)  cmp_bp_select_close(t, k, r)  cmp_bp_depth(t, i, r) (open i: enclosing nodes counting itself, root 1)
+#     cmp_bp_find_close(t, i, r) (open i)   cmp_bp_find_open(t, j, r) (close j)   cmp_bp_enclose(t, i, r) (open i: the open parenthesis of the parent)
+#     cmp_bp_parent  cmp_bp_first_child  cmp_bp_last_child  cmp_bp_next_sibling  cmp_bp_prev_sibling  cmp_bp_subtree_size (nodes)  cmp_bp_degree  cmp_bp_is_leaf  cmp_bp_node_rank (preorder number)  cmp_bp_node_select (preorder number to position)
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../bit_util;
+$import: ../pack_more;
+$import: ../succinct_store;
+
+$const: uint64 CMP_BP_BIG <- 0xFFFFFFFFFFFF;
+$struct:CmpBp { CmpBv bv; uint64 nbits; uint64 nblk; uint64 leaves; &[uint64] tab; }
+
+$fn:"cmp_bp_pow_two"(uint64 n) -> uint64 { $var: uint64 p <- 1; $while (p < n) { p <- p * 2; } $ret p; }
+$fn:"cmp_bp_slab_words"(uint64 nbits) -> uint64 { $ret 2 * cmp_bp_pow_two((nbits + 63) // 64); }
+$fn:"cmp_bp_bit"(&CmpBp t, uint64 p) -> uint64 { $ret ((t.bv.image[t.bv.bits_off + (p >&s 3)] as uint64) >&s (p & 7)) & 1; }
+$fn:"cmp_bp_excess"(&CmpBp t, uint64 p) -> uint64 { $ret 2 * cmp_bv_rank1(&t.bv, p) - p; }
+
+$fn:"cmp_bp_open"(&[uint8] f, &[uint64] slab, &CmpBp t) -> int64 {
+    $var: int64 st <- 0; $var: uint64 n <- 0; $var: uint64 nblk <- 0; $var: uint64 pw <- 0; $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 mn <- 0; $var: uint64 b <- 0; $var: uint64 bit <- 0;
+    st <- cmp_bv_open(f, &t.bv);
+    $if (st != 0) { $ret st; }
+    n <- t.bv.nbits;
+    $if (n % 2 != 0 || t.bv.ones * 2 != n) { $ret ERR_CMP_BAD_FRAME; }
+    nblk <- (n + 63) // 64; pw <- cmp_bp_pow_two(nblk);
+    $if (slab.len < 2 * pw) { $ret ERR_CMP_DST_TOO_SMALL; }
+    i <- 0;
+    $while (i < 2 * pw) { slab[i] <- CMP_BP_BIG; i += 1; }
+    i <- 0; e <- 0; mn <- CMP_BP_BIG;
+    $while (i < n) {
+        bit <- ((f[t.bv.bits_off + (i >&s 3)] as uint64) >&s (i & 7)) & 1;
+        $if (bit != 0) { e += 1; }
+        $else {
+            $if (e == 0) { $ret ERR_CMP_BAD_FRAME; }
+            e -= 1;
+        }
+        $if (e < mn) { mn <- e; }
+        i += 1;
+        $if ((i & 63) == 0 || i == n) { b <- (i - 1) // 64; slab[pw + b] <- mn; mn <- CMP_BP_BIG; }
+    }
+    $if (e != 0) { $ret ERR_CMP_BAD_FRAME; }
+    i <- pw;
+    $while (i > 1) {
+        i -= 1;
+        slab[i] <- slab[2 * i];
+        $if (slab[2 * i + 1] < slab[i]) { slab[i] <- slab[2 * i + 1]; }
+    }
+    t.nbits <- n; t.nblk <- nblk; t.leaves <- pw; t.tab <- slab;
+    $ret 0;
+}
+
+$fn:"cmp_bp_encode_bits"(&[uint8] bits, uint64 nbits, &[uint8] dst, &CmpRes r) -> int64 {
+    $if (nbits == 0 || bits.len < (nbits + 7) // 8) { $ret ERR_CMP_BAD_PARAMS; }
+    $ret cmp_bitvector_encode(bits[0:(nbits + 7) // 8], dst, 512 | (nbits <&s 16), r);
+}
+$fn:"cmp_bp_encode"(&[uint8] text, &[uint8] work, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: uint64 n <- text.len; $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 nb <- (text.len + 7) // 8;
+    $if (n == 0 || work.len < nb + 1) { $ret ERR_CMP_BAD_PARAMS; }
+    i <- 0;
+    $while (i < nb) { work[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        $if (text[i] == 40) { e += 1; work[i >&s 3] <- ((work[i >&s 3] as uint64) | (1 <&s (i & 7))) as uint8; }
+        $else { $if (text[i] == 41) { $if (e == 0) { $ret ERR_CMP_BAD_PARAMS; } e -= 1; } $else { $ret ERR_CMP_BAD_PARAMS; } }
+        i += 1;
+    }
+    $if (e != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $ret cmp_bp_encode_bits(work, n, dst, r);
+}
+
+# ---- searches: first q >= from with A(q) <= target, A(q) = E(q + 1); result q or CMP_BP_BIG
+$fn:"cmp_bp_scan_fwd"(&CmpBp t, uint64 from, uint64 end, uint64 target) -> uint64 {
+    $var: uint64 e <- cmp_bp_excess(t, from); $var: uint64 q <- from;
+    $while (q < end) {
+        $if (cmp_bp_bit(t, q) != 0) { e += 1; } $else { e -= 1; }
+        $if (e <= target) { $ret q; }
+        q += 1;
+    }
+    $ret CMP_BP_BIG;
+}
+$fn:"cmp_bp_fwd"(&CmpBp t, uint64 from, uint64 target) -> uint64 {
+    $var: uint64 b0 <- from // 64; $var: uint64 end <- (b0 + 1) * 64; $var: uint64 q <- 0; $var: uint64 i <- 0; $var: bool go <- true;
+    $if (from >= t.nbits) { $ret CMP_BP_BIG; }
+    $if (end > t.nbits) { end <- t.nbits; }
+    q <- cmp_bp_scan_fwd(t, from, end, target);
+    $if (q != CMP_BP_BIG) { $ret q; }
+    $if (end >= t.nbits) { $ret CMP_BP_BIG; }
+    i <- t.leaves + b0 + 1;
+    $while (go) {
+        $if (i < 2 * t.leaves && t.tab[i] <= target) {
+            $while (i < t.leaves) { i <- 2 * i; $if (t.tab[i] > target) { i += 1; } }
+            go <- false;
+        } $else {
+            $while (i != 0 && (i & 1) == 1) { i <- i >&s 1; }
+            $if (i == 0) { $ret CMP_BP_BIG; }
+            i += 1;
+        }
+    }
+    $ret cmp_bp_scan_fwd(t, (i - t.leaves) * 64, ((i - t.leaves) + 1) * 64, target);
+}
+# last q <= from with A(q) <= target (scanning down), block aligned lower bound lo
+$fn:"cmp_bp_scan_bwd"(&CmpBp t, uint64 from, uint64 lo, uint64 target) -> uint64 {
+    $var: uint64 q <- from; $var: uint64 e <- cmp_bp_excess(t, from + 1); $var: bool run <- true;
+    $while (run) {
+        $if (e <= target) { $ret q; }
+        $if (cmp_bp_bit(t, q) != 0) { e -= 1; } $else { e += 1; }
+        $if (q == lo) { run <- false; } $else { q -= 1; }
+    }
+    $ret CMP_BP_BIG;
+}
+# largest q <= from with A(q) <= target
+$fn:"cmp_bp_bwd"(&CmpBp t, uint64 from, uint64 target) -> uint64 {
+    $var: uint64 b1 <- from // 64; $var: uint64 q <- 0; $var: uint64 i <- 0; $var: bool go <- true;
+    q <- cmp_bp_scan_bwd(t, from, b1 * 64, target);
+    $if (q != CMP_BP_BIG) { $ret q; }
+    $if (b1 == 0) { $ret CMP_BP_BIG; }
+    i <- t.leaves + b1 - 1;
+    $while (go) {
+        $if (i == 1 && t.leaves == 1) { $ret CMP_BP_BIG; }
+        $if (t.tab[i] <= target) {
+            $while (i < t.leaves) { i <- 2 * i + 1; $if (t.tab[i] > target) { i -= 1; } }
+            go <- false;
+        } $else {
+            $while (i > 1 && (i & 1) == 0) { i <- i >&s 1; }
+            $if (i == 1) { $ret CMP_BP_BIG; }
+            i -= 1;
+        }
+    }
+    $ret cmp_bp_scan_bwd(t, (i - t.leaves) * 64 + 63, (i - t.leaves) * 64, target);
+}
+# largest p < limit with E(p) <= target (target >= 0); BIG when limit == 0
+$fn:"cmp_bp_back_le"(&CmpBp t, uint64 limit, uint64 target) -> uint64 {
+    $var: uint64 q <- 0;
+    $if (limit == 0) { $ret CMP_BP_BIG; }
+    $if (limit >= 2) {
+        q <- cmp_bp_bwd(t, limit - 2, target);
+        $if (q != CMP_BP_BIG) { $ret q + 1; }
+    }
+    $ret 0;
+}
+
+$fn:"cmp_bp_rank_open"(&CmpBp t, uint64 i) -> uint64 { $ret cmp_bv_rank1(&t.bv, i); }
+$fn:"cmp_bp_rank_close"(&CmpBp t, uint64 i) -> uint64 { $ret cmp_bv_rank0(&t.bv, i); }
+$fn:"cmp_bp_select_open"(&CmpBp t, uint64 k, &CmpRes r) -> int64 { $ret cmp_bv_select1(&t.bv, k, r); }
+$fn:"cmp_bp_select_close"(&CmpBp t, uint64 k, &CmpRes r) -> int64 { $ret cmp_bv_select0(&t.bv, k, r); }
+$fn:"cmp_bp_depth"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $if (i >= t.nbits) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_bp_bit(t, i) == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    r.n <- cmp_bp_excess(t, i + 1);
+    $ret 0;
+}
+$fn:"cmp_bp_find_close"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $var: uint64 q <- 0;
+    $if (i >= t.nbits) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_bp_bit(t, i) == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    q <- cmp_bp_fwd(t, i + 1, cmp_bp_excess(t, i));
+    $if (q == CMP_BP_BIG) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- q;
+    $ret 0;
+}
+$fn:"cmp_bp_find_open"(&CmpBp t, uint64 j, &CmpRes r) -> int64 {
+    $var: uint64 p <- 0;
+    $if (j >= t.nbits) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_bp_bit(t, j) != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    p <- cmp_bp_back_le(t, j, cmp_bp_excess(t, j + 1));
+    $if (p == CMP_BP_BIG) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- p;
+    $ret 0;
+}
+$fn:"cmp_bp_enclose"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $var: uint64 e <- 0; $var: uint64 p <- 0;
+    $if (i >= t.nbits) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_bp_bit(t, i) == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    e <- cmp_bp_excess(t, i);
+    $if (e == 0) { $ret ERR_CMP_NOT_FOUND; }
+    p <- cmp_bp_back_le(t, i, e - 1);
+    $if (p == CMP_BP_BIG) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- p;
+    $ret 0;
+}
+$fn:"cmp_bp_parent"(&CmpBp t, uint64 i, &CmpRes r) -> int64 { $ret cmp_bp_enclose(t, i, r); }
+$fn:"cmp_bp_first_child"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $if (i >= t.nbits) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_bp_bit(t, i) == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (i + 1 < t.nbits && cmp_bp_bit(t, i + 1) != 0) { r.n <- i + 1; $ret 0; }
+    $ret ERR_CMP_NOT_FOUND;
+}
+$fn:"cmp_bp_last_child"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $var: CmpRes c; $var: int64 st <- 0;
+    st <- cmp_bp_find_close(t, i, &c);
+    $if (st != 0) { $ret st; }
+    $if (c.n >= 1 && c.n - 1 > i && cmp_bp_bit(t, c.n - 1) == 0) { $ret cmp_bp_find_open(t, c.n - 1, r); }
+    $ret ERR_CMP_NOT_FOUND;
+}
+$fn:"cmp_bp_next_sibling"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $var: CmpRes c; $var: int64 st <- 0;
+    st <- cmp_bp_find_close(t, i, &c);
+    $if (st != 0) { $ret st; }
+    $if (c.n + 1 < t.nbits && cmp_bp_bit(t, c.n + 1) != 0) { r.n <- c.n + 1; $ret 0; }
+    $ret ERR_CMP_NOT_FOUND;
+}
+$fn:"cmp_bp_prev_sibling"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $if (i >= t.nbits) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_bp_bit(t, i) == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (i >= 1 && cmp_bp_bit(t, i - 1) == 0) { $ret cmp_bp_find_open(t, i - 1, r); }
+    $ret ERR_CMP_NOT_FOUND;
+}
+$fn:"cmp_bp_subtree_size"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $var: CmpRes c; $var: int64 st <- 0;
+    st <- cmp_bp_find_close(t, i, &c);
+    $if (st != 0) { $ret st; }
+    r.n <- (c.n - i + 1) // 2;
+    $ret 0;
+}
+$fn:"cmp_bp_degree"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $var: CmpRes c; $var: int64 st <- 0; $var: uint64 d <- 0; $var: uint64 x <- 0;
+    st <- cmp_bp_first_child(t, i, &c);
+    $if (st == ERR_CMP_NOT_FOUND) { r.n <- 0; $ret 0; }
+    $if (st != 0) { $ret st; }
+    x <- c.n; d <- 1;
+    $while (true) {
+        st <- cmp_bp_next_sibling(t, x, &c);
+        $if (st == ERR_CMP_NOT_FOUND) { r.n <- d; $ret 0; }
+        $if (st != 0) { $ret st; }
+        x <- c.n; d += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_bp_is_leaf"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $if (i >= t.nbits) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_bp_bit(t, i) == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    r.n <- 0;
+    $if (i + 1 < t.nbits && cmp_bp_bit(t, i + 1) == 0) { r.n <- 1; }
+    $ret 0;
+}
+$fn:"cmp_bp_node_rank"(&CmpBp t, uint64 i, &CmpRes r) -> int64 {
+    $if (i >= t.nbits) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (cmp_bp_bit(t, i) == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    r.n <- cmp_bv_rank1(&t.bv, i);
+    $ret 0;
+}
+$fn:"cmp_bp_node_select"(&CmpBp t, uint64 k, &CmpRes r) -> int64 { $ret cmp_bv_select1(&t.bv, k, r); }

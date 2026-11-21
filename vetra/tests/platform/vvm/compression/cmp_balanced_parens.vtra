@@ -1,0 +1,310 @@
+$lang: 9;
+# cmp_balanced_parens : balanced parentheses form over the bitvector frame. Known answers derived by hand on small trees (bit bytes, matches, parents, preorder ranks), differential checks of every operation against a stack based brute force over generated sequences (random, deep, flat, comb) that cross many 64 bit blocks, conversions from parent arrays, level order degrees and louds frames, hostile frames (unbalanced, odd, negative prefix, short slab, directory lies, bit flips, truncations, resealed byte mutations).
+$import: $tk::testkit;
+$import: $ex::cmp_helpers;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::louds;
+$import: $vvm::compression::balanced_parens;
+
+$buf[uint8:32768] b_txt;
+$buf[uint8:8192] b_f;
+$buf[uint8:8192] b_f2;
+$buf[uint8:8192] b_bits;
+$buf[uint8:262144] b_w;
+$buf[uint64:2048] b_slab;
+$buf[uint64:20480] b_mate;
+$buf[uint64:20480] b_par;
+$buf[uint64:20480] b_dep;
+$buf[uint64:20480] b_sz;
+$buf[uint64:20480] b_stk;
+$buf[uint64:512] b_hist;
+$buf[uint64:512] b_hist2;
+$buf[uint8:4096] b_u;
+$buf[uint8:4096] b_lf;
+$static: CmpBp b_t;
+$static: CmpRes b_r;
+$static: CmpRes b_r2;
+
+$fn:"b_set"(str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { b_txt[i] <- s[i]; i += 1; }
+    $ret s.len;
+}
+$fn:"b_u32"(uint64 idx, uint64 v) { cmp_put32(b_u[0:4096], 4 * idx, v); $ret; }
+# frame of b_txt[0:n]; returns the frame length, 0 when something refused
+$fn:"b_build"(uint64 n) -> uint64 {
+    $if (cmp_bp_encode(b_txt[0:n], b_w[0:262144], b_f[0:8192], &b_r) != 0) { $ret 0; }
+    $if (cmp_bp_open(b_f[0:b_r.n], b_slab[0:2048], &b_t) != 0) { $ret 0; }
+    $ret b_r.n;
+}
+# brute force tables over b_txt[0:n]: mate, parent (0xFFFFFF for none), depth, subtree size
+$fn:"b_brute"(uint64 n) {
+    $var: uint64 i <- 0; $var: uint64 sp <- 0; $var: uint64 top <- 0;
+    $while (i < n) {
+        $if (b_txt[i] == 40) {
+            b_dep[i] <- sp + 1;
+            $if (sp == 0) { b_par[i] <- 0xFFFFFF; } $else { b_par[i] <- b_stk[sp - 1]; }
+            b_stk[sp] <- i; sp += 1;
+        } $else {
+            sp -= 1; top <- b_stk[sp];
+            b_mate[top] <- i; b_mate[i] <- top; b_sz[top] <- (i - top + 1) // 2;
+        }
+        i += 1;
+    }
+    $ret;
+}
+# deterministic sequence of n pairs: kind 0 random (bias percent of opens when allowed), 1 deep, 2 flat, 3 comb ((()) repeated)
+$fn:"b_gen"(uint64 kind, uint64 pairs, uint64 bias) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 e <- 0; $var: uint64 opens <- 0; $var: uint64 n <- 2 * pairs; $var: uint64 rem <- 0; $var: uint64 k <- 0;
+    $if (kind == 1) { $while (i < pairs) { b_txt[i] <- 40; b_txt[pairs + i] <- 41; i += 1; } $ret n; }
+    $if (kind == 2) { $while (i < pairs) { b_txt[2 * i] <- 40; b_txt[2 * i + 1] <- 41; i += 1; } $ret n; }
+    $if (kind == 3) {
+        k <- pairs // 3; i <- 0;
+        $while (i < k) { b_txt[3 * i] <- 40; b_txt[3 * i + 1] <- 40; b_txt[3 * i + 2] <- 41; b_txt[3 * k + i] <- 41; i += 1; }
+        $ret 4 * k;
+    }
+    i <- 0; e <- 0; opens <- 0;
+    $while (i < n) {
+        rem <- n - i;
+        $if (e == 0) { b_txt[i] <- 40; e += 1; opens += 1; }
+        $else {
+            $if (rem == e) { b_txt[i] <- 41; e -= 1; }
+            $else {
+                $if (opens < pairs && (h_next() % 100) < bias) { b_txt[i] <- 40; e += 1; opens += 1; }
+                $else { b_txt[i] <- 41; e -= 1; }
+            }
+        }
+        i += 1;
+    }
+    $ret n;
+}
+# compares every operation with the brute force tables; returns the count of wrong answers
+$fn:"b_check_all"(uint64 n) -> uint64 {
+    $var: uint64 bad <- 0; $var: uint64 i <- 0; $var: int64 st <- 0; $var: uint64 opens <- 0; $var: uint64 closes <- 0; $var: uint64 k <- 0; $var: uint64 d <- 0; $var: uint64 j <- 0;
+    $var: uint64 e1 <- 0; $var: bool open <- false;
+    b_brute(n);
+    i <- 0;
+    $while (i < n) {
+        open <- b_txt[i] == 40;
+        e1 <- opens - closes;
+        $if (open) { e1 += 1; } $else { e1 -= 1; }
+        $if (cmp_bp_excess(&b_t, i + 1) != e1) { bad += 1; }
+        $if (cmp_bp_rank_open(&b_t, i) != opens || cmp_bp_rank_close(&b_t, i) != closes) { bad += 1; }
+        $if (open) {
+            st <- cmp_bp_find_close(&b_t, i, &b_r);
+            $if (st != 0 || b_r.n != b_mate[i]) { bad += 1; }
+            st <- cmp_bp_depth(&b_t, i, &b_r);
+            $if (st != 0 || b_r.n != b_dep[i]) { bad += 1; }
+            st <- cmp_bp_enclose(&b_t, i, &b_r);
+            $if (b_par[i] == 0xFFFFFF) { $if (st != ERR_CMP_NOT_FOUND) { bad += 1; } }
+            $else { $if (st != 0 || b_r.n != b_par[i]) { bad += 1; } }
+            st <- cmp_bp_subtree_size(&b_t, i, &b_r);
+            $if (st != 0 || b_r.n != b_sz[i]) { bad += 1; }
+            st <- cmp_bp_select_open(&b_t, opens, &b_r);
+            $if (st != 0 || b_r.n != i) { bad += 1; }
+            st <- cmp_bp_node_rank(&b_t, i, &b_r);
+            $if (st != 0 || b_r.n != opens) { bad += 1; }
+            # first child / next sibling / degree against the tables
+            st <- cmp_bp_first_child(&b_t, i, &b_r);
+            $if (b_txt[i + 1] == 40 && i + 1 < n) { $if (st != 0 || b_r.n != i + 1) { bad += 1; } } $else { $if (st != ERR_CMP_NOT_FOUND) { bad += 1; } }
+            st <- cmp_bp_next_sibling(&b_t, i, &b_r);
+            j <- b_mate[i] + 1;
+            $if (j < n && b_txt[j] == 40) { $if (st != 0 || b_r.n != j) { bad += 1; } } $else { $if (st != ERR_CMP_NOT_FOUND) { bad += 1; } }
+            opens += 1;
+        } $else {
+            st <- cmp_bp_find_open(&b_t, i, &b_r);
+            $if (st != 0 || b_r.n != b_mate[i]) { bad += 1; }
+            st <- cmp_bp_select_close(&b_t, closes, &b_r);
+            $if (st != 0 || b_r.n != i) { bad += 1; }
+            closes += 1;
+        }
+        i += 1;
+    }
+    $ret bad;
+}
+
+$fn:"b_reseal"(uint64 fl) { cmp_put32(b_f[0:fl], fl - 4, cmp_crc(b_f[0:fl - 4])); $ret; }
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 fl <- 0; $var: uint64 i <- 0; $var: int64 st <- 0; $var: uint64 bad <- 0; $var: uint64 k <- 0; $var: uint64 seed <- 0; $var: uint64 sw <- 0; $var: uint64 tr <- 0; $var: uint64 acc <- 0; $var: uint64 fl2 <- 0;
+    $var: uint64 m <- 0; $var: uint64 x <- 0;
+    tk_init();
+    # ---- known answers by hand: "(()())" is bits 1 1 0 1 0 0, LSB first byte 0x0B
+    n <- b_set("(()())");
+    fl <- b_build(n);
+    tk_check("bp_encode_open", fl != 0 && b_f[26] == 11 && cmp_get16(b_f[0:fl], 24) == 512);
+    tk_check("bp_find_close_known", cmp_bp_find_close(&b_t, 0, &b_r) == 0 && b_r.n == 5 && cmp_bp_find_close(&b_t, 1, &b_r) == 0 && b_r.n == 2 && cmp_bp_find_close(&b_t, 3, &b_r) == 0 && b_r.n == 4);
+    tk_check("bp_find_open_known", cmp_bp_find_open(&b_t, 5, &b_r) == 0 && b_r.n == 0 && cmp_bp_find_open(&b_t, 2, &b_r) == 0 && b_r.n == 1 && cmp_bp_find_open(&b_t, 4, &b_r) == 0 && b_r.n == 3);
+    tk_check("bp_enclose_known", cmp_bp_enclose(&b_t, 3, &b_r) == 0 && b_r.n == 0 && cmp_bp_enclose(&b_t, 1, &b_r) == 0 && b_r.n == 0 && cmp_bp_enclose(&b_t, 0, &b_r) == ERR_CMP_NOT_FOUND);
+    tk_check("bp_depth_known", cmp_bp_depth(&b_t, 0, &b_r) == 0 && b_r.n == 1 && cmp_bp_depth(&b_t, 1, &b_r) == 0 && b_r.n == 2 && cmp_bp_depth(&b_t, 2, &b_r) == ERR_CMP_BAD_PARAMS);
+    n <- b_set("((())())");
+    fl <- b_build(n);
+    tk_check("bp_tree_known_bits", fl != 0 && b_f[26] == 39);
+    tk_check("bp_tree_known_matches", cmp_bp_find_close(&b_t, 0, &b_r) == 0 && b_r.n == 7 && cmp_bp_find_close(&b_t, 1, &b_r) == 0 && b_r.n == 4 && cmp_bp_find_close(&b_t, 2, &b_r) == 0 && b_r.n == 3 && cmp_bp_find_close(&b_t, 5, &b_r) == 0 && b_r.n == 6);
+    tk_check("bp_tree_known_tree_ops", cmp_bp_subtree_size(&b_t, 0, &b_r) == 0 && b_r.n == 4 && cmp_bp_subtree_size(&b_t, 1, &b_r) == 0 && b_r.n == 2 && cmp_bp_degree(&b_t, 0, &b_r) == 0 && b_r.n == 2 && cmp_bp_degree(&b_t, 2, &b_r) == 0 && b_r.n == 0);
+    tk_check("bp_tree_known_navigation", cmp_bp_first_child(&b_t, 0, &b_r) == 0 && b_r.n == 1 && cmp_bp_first_child(&b_t, 2, &b_r) == ERR_CMP_NOT_FOUND && cmp_bp_next_sibling(&b_t, 1, &b_r) == 0 && b_r.n == 5 && cmp_bp_prev_sibling(&b_t, 5, &b_r) == 0 && b_r.n == 1 && cmp_bp_last_child(&b_t, 0, &b_r) == 0 && b_r.n == 5 && cmp_bp_parent(&b_t, 5, &b_r) == 0 && b_r.n == 0 && cmp_bp_next_sibling(&b_t, 5, &b_r) == ERR_CMP_NOT_FOUND);
+    tk_check("bp_tree_known_ranks", cmp_bp_node_rank(&b_t, 5, &b_r) == 0 && b_r.n == 3 && cmp_bp_node_select(&b_t, 3, &b_r) == 0 && b_r.n == 5 && cmp_bp_rank_open(&b_t, 5) == 3 && cmp_bp_rank_close(&b_t, 5) == 2 && cmp_bp_select_close(&b_t, 1, &b_r) == 0 && b_r.n == 4 && cmp_bp_excess(&b_t, 5) == 1 && cmp_bp_depth(&b_t, 2, &b_r) == 0 && b_r.n == 3);
+    tk_check("bp_out_of_range_and_kind", cmp_bp_find_close(&b_t, 8, &b_r) == ERR_CMP_OUT_OF_RANGE && cmp_bp_find_close(&b_t, 3, &b_r) == ERR_CMP_BAD_PARAMS && cmp_bp_find_open(&b_t, 0, &b_r) == ERR_CMP_BAD_PARAMS && cmp_bp_select_open(&b_t, 4, &b_r) == ERR_CMP_NOT_FOUND);
+    # ---- encode refusals
+    n <- b_set("(()");
+    tk_check("bp_encode_unbalanced_refused", cmp_bp_encode(b_txt[0:n], b_w[0:262144], b_f[0:8192], &b_r) == ERR_CMP_BAD_PARAMS);
+    n <- b_set("())(");
+    tk_check("bp_encode_negative_prefix_refused", cmp_bp_encode(b_txt[0:n], b_w[0:262144], b_f[0:8192], &b_r) == ERR_CMP_BAD_PARAMS);
+    n <- b_set("(a)");
+    tk_check("bp_encode_bad_symbol_refused", cmp_bp_encode(b_txt[0:n], b_w[0:262144], b_f[0:8192], &b_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("bp_encode_empty_refused", cmp_bp_encode(b_txt[0:0], b_w[0:262144], b_f[0:8192], &b_r) == ERR_CMP_BAD_PARAMS);
+    # ---- differential against brute force
+    h_seed <- 4242; bad <- 0; sw <- 0;
+    k <- 0;
+    $while (k < 24) {
+        m <- 1 + (h_next() % 60);
+        n <- b_gen(0, m, 50 + (k % 4) * 10);
+        fl <- b_build(n);
+        $if (fl == 0) { bad += 1000; } $else { bad += b_check_all(n); }
+        k += 1;
+    }
+    tk_check("bp_small_random_matches_brute_force", bad == 0);
+    bad <- 0; k <- 0;
+    $while (k < 6) {
+        m <- 800 + (h_next() % 4000);
+        n <- b_gen(0, m, 48 + 3 * k);
+        fl <- b_build(n);
+        $if (fl == 0) { bad += 1000; } $else { bad += b_check_all(n); }
+        k += 1;
+    }
+    tk_check("bp_large_random_matches_brute_force", bad == 0);
+    n <- b_gen(1, 5000, 0); fl <- b_build(n);
+    tk_check("bp_deep_matches_brute_force", fl != 0 && b_check_all(n) == 0);
+    n <- b_gen(2, 5000, 0); fl <- b_build(n);
+    tk_check("bp_flat_matches_brute_force", fl != 0 && b_check_all(n) == 0);
+    n <- b_gen(3, 4000, 0); fl <- b_build(n);
+    tk_check("bp_comb_matches_brute_force", fl != 0 && b_check_all(n) == 0);
+    n <- b_gen(1, 1, 0); fl <- b_build(n);
+    tk_check("bp_single_pair", fl != 0 && b_check_all(n) == 0);
+    # block boundaries: pairs around 32 and 64 pair counts
+    bad <- 0; k <- 30;
+    $while (k < 36) { n <- b_gen(1, k, 0); fl <- b_build(n); $if (fl == 0) { bad += 1; } $else { bad += b_check_all(n); } n <- b_gen(2, k + 33, 0); fl <- b_build(n); $if (fl == 0) { bad += 1; } $else { bad += b_check_all(n); } k += 1; }
+    tk_check("bp_block_boundaries", bad == 0);
+    # ---- conversions
+    b_u32(0, 0xFFFFFFFF); b_u32(1, 0); b_u32(2, 0); b_u32(3, 1);
+    st <- cmp_bp_from_parents(b_u[0:16], b_w[0:262144], b_f[0:8192], &b_r);
+    tk_check("bp_from_parents_known", st == 0 && b_f[26] == 39 && b_r.n == 24 + 2 + 1 + 4 + 4);
+    b_u32(0, 2); b_u32(1, 1); b_u32(2, 0); b_u32(3, 0);
+    st <- cmp_bp_from_degrees(b_u[0:16], b_w[0:262144], b_f2[0:8192], &b_r2);
+    tk_check("bp_from_degrees_known_equal_to_parents", st == 0 && b_r2.n == b_r.n && b_f2[26] == 39);
+    st <- cmp_louds_encode(b_u[0:16], b_lf[0:4096], 0, &b_r2);
+    fl2 <- b_r2.n;
+    st <- cmp_bp_from_louds(b_lf[0:fl2], b_w[0:262144], b_f2[0:8192], &b_r2);
+    tk_check("bp_from_louds_known", st == 0 && b_f2[26] == 39);
+    # forest: two roots, second has two children: parents [NONE, NONE, 1, 1] -> "()(())" wait second root has children 2 and 3: "()(()())"
+    b_u32(0, 0xFFFFFFFF); b_u32(1, 0xFFFFFFFF); b_u32(2, 1); b_u32(3, 1);
+    st <- cmp_bp_from_parents(b_u[0:16], b_w[0:262144], b_f[0:8192], &b_r);
+    tk_check("bp_from_parents_forest", st == 0 && cmp_bp_open(b_f[0:b_r.n], b_slab[0:2048], &b_t) == 0 && b_f[26] == 0x2D && cmp_bp_enclose(&b_t, 3, &b_r2) == 0 && b_r2.n == 2 && cmp_bp_enclose(&b_t, 2, &b_r2) == ERR_CMP_NOT_FOUND);
+    b_u32(0, 0xFFFFFFFF); b_u32(1, 1);
+    tk_check("bp_from_parents_forward_parent_refused", cmp_bp_from_parents(b_u[0:8], b_w[0:262144], b_f[0:8192], &b_r) == ERR_CMP_BAD_PARAMS);
+    b_u32(0, 1); b_u32(1, 1);
+    tk_check("bp_from_degrees_bad_sum_refused", cmp_bp_from_degrees(b_u[0:8], b_w[0:262144], b_f[0:8192], &b_r) == ERR_CMP_BAD_PARAMS);
+    b_u32(0, 0); b_u32(1, 0);
+    tk_check("bp_from_degrees_unreached_refused", cmp_bp_from_degrees(b_u[0:8], b_w[0:262144], b_f[0:8192], &b_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("bp_from_parents_short_work_refused", cmp_bp_from_parents(b_u[0:8], b_w[0:20], b_f[0:8192], &b_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("bp_from_louds_non_louds_refused", cmp_bp_from_louds(b_f2[0:20], b_w[0:262144], b_f[0:8192], &b_r) != 0);
+    # random parent arrays: degree and depth histograms of the parenthesis form equal those of the array
+    h_seed <- 99; bad <- 0; k <- 0;
+    $while (k < 12) {
+        m <- 2 + (h_next() % 900);
+        i <- 0;
+        $while (i < m) {
+            $if (i == 0 || (h_next() % 40) == 0) { b_u32(i, 0xFFFFFFFF); }
+            $else { $if ((h_next() % 3) == 0) { b_u32(i, i - 1); } $else { b_u32(i, h_next() % i); } }
+            i += 1;
+        }
+        st <- cmp_bp_from_parents(b_u[0:4 * m], b_w[0:262144], b_f[0:8192], &b_r);
+        $if (st != 0 || cmp_bp_open(b_f[0:b_r.n], b_slab[0:2048], &b_t) != 0 || b_t.nbits != 2 * m) { bad += 1000; }
+        $else {
+            i <- 0;
+            $while (i < 512) { b_hist[i] <- 0; b_hist2[i] <- 0; i += 1; }
+            i <- 0;
+            i <- 0;
+            $while (i < m) { b_sz[i] <- 0; i += 1; }
+            i <- 0;
+            $while (i < m) {
+                x <- cmp_get32(b_u[0:4096], 4 * i);
+                $if (x == 0xFFFFFFFF) { b_dep[i] <- 1; } $else { b_dep[i] <- b_dep[x] + 1; b_sz[x] += 1; }
+                i += 1;
+            }
+            i <- 0;
+            $while (i < m) { b_hist[b_dep[i] % 512] += 1; b_hist2[b_sz[i] % 512] += 1; i += 1; }
+            i <- 0;
+            $while (i < m) {
+                cmp_bp_select_open(&b_t, i, &b_r);
+                cmp_bp_depth(&b_t, b_r.n, &b_r2);
+                b_hist[b_r2.n % 512] -= 1;
+                cmp_bp_degree(&b_t, b_r.n, &b_r2);
+                b_hist2[b_r2.n % 512] -= 1;
+                i += 1;
+            }
+            i <- 0;
+            $while (i < 512) { $if (b_hist[i] != 0 || b_hist2[i] != 0) { bad += 1; } i += 1; }
+        }
+        k += 1;
+    }
+    tk_check("bp_from_parents_random_shapes", bad == 0);
+    # ---- hostile
+    n <- b_set("(()())"); fl <- b_build(n);
+    b_bits[0] <- 255;
+    tk_check("bp_hostile_not_balanced", cmp_bp_encode_bits(b_bits[0:1], 8, b_f2[0:8192], &b_r) == 0 && cmp_bp_open(b_f2[0:b_r.n], b_slab[0:2048], &b_t) == ERR_CMP_BAD_FRAME);
+    b_bits[0] <- 10;
+    tk_check("bp_hostile_negative_prefix", cmp_bp_encode_bits(b_bits[0:1], 4, b_f2[0:8192], &b_r) == 0 && cmp_bp_open(b_f2[0:b_r.n], b_slab[0:2048], &b_t) == ERR_CMP_BAD_FRAME);
+    b_bits[0] <- 3;
+    tk_check("bp_hostile_odd_length", cmp_bp_encode_bits(b_bits[0:1], 5, b_f2[0:8192], &b_r) == 0 && cmp_bp_open(b_f2[0:b_r.n], b_slab[0:2048], &b_t) == ERR_CMP_BAD_FRAME);
+    tk_check("bp_hostile_not_a_bitvector", cmp_bp_open(b_lf[0:fl2], b_slab[0:2048], &b_t) != 0);
+    tk_check("bp_hostile_short_slab", cmp_bp_open(b_f[0:fl], b_slab[0:1], &b_t) == ERR_CMP_DST_TOO_SMALL);
+    # big frame for directory lies and sweeps
+    n <- b_gen(0, 1500, 52); fl <- b_build(n);
+    tk_check("bp_hostile_base_frame_ok", fl != 0 && fl < 8192);
+    sw <- 0;
+    i <- 0;
+    $while (i < 7) {
+        k <- 24 + 2 + (n + 7) // 8 + 4 * i;
+        $if (k + 4 < fl) {
+            b_f[k] <- (b_f[k] as uint64 ^ 1) as uint8; b_reseal(fl);
+            $if (cmp_bp_open(b_f[0:fl], b_slab[0:2048], &b_t) == ERR_CMP_BAD_FRAME) { sw += 1; }
+            b_f[k] <- (b_f[k] as uint64 ^ 1) as uint8; b_reseal(fl);
+        }
+        i += 1;
+    }
+    tk_check("bp_hostile_directory_lies", sw >= 4 && cmp_bp_open(b_f[0:fl], b_slab[0:2048], &b_t) == 0);
+    sw <- 0; i <- 0;
+    $while (i < fl) {
+        k <- 0;
+        $while (k < 8) {
+            $if (i % 7 == 0) {
+                b_f[i] <- (b_f[i] as uint64 ^ (1 <&s k)) as uint8;
+                $if (cmp_bp_open(b_f[0:fl], b_slab[0:2048], &b_t) != 0) { sw += 1; } $else { bad += 1; }
+                b_f[i] <- (b_f[i] as uint64 ^ (1 <&s k)) as uint8;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    tk_check("bp_hostile_bit_flips_rejected", bad == 0 && sw == ((fl + 6) // 7) * 8);
+    tr <- 0; i <- 0;
+    $while (i < fl) { $if (cmp_bp_open(b_f[0:i], b_slab[0:2048], &b_t) != 0) { tr += 1; } i += 1; }
+    tk_check("bp_hostile_truncations_rejected", tr == fl);
+    # resealed payload mutations: accepted frames must satisfy every rule, so queries on them stay in range
+    acc <- 0; bad <- 0; i <- 26;
+    $while (i < 26 + (n + 7) // 8) {
+        b_f[i] <- (b_f[i] as uint64 ^ 0x24) as uint8; b_reseal(fl);
+        $if (cmp_bp_open(b_f[0:fl], b_slab[0:2048], &b_t) == 0) {
+            acc += 1;
+            $if (cmp_bp_find_close(&b_t, 0, &b_r) != 0 || b_r.n >= n) { bad += 1; }
+        }
+        b_f[i] <- (b_f[i] as uint64 ^ 0x24) as uint8; b_reseal(fl);
+        i += 1;
+    }
+    tk_check("bp_hostile_resealed_mutations_finish", bad == 0);
+    $ret tk_finish();
+}

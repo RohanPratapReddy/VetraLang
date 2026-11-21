@@ -35,3 +35,15 @@ Known answers: V1 to V3, V5 to V8, V10 from document 22; the other hex lines wer
 | 19 s4, s5, s8, s9 | cmp_weights | outlier_, codebook_, micro_float_, kv_, activation_ |
 | 21 s6 parallel scan | cmp_parscan | merge_, plan_ |
 | catalog | cmp_services | catalog_every_id_built_or_reserved |
+
+| Round 2026-11-21 (third) | Case | Prefix |
+| :-- | :-- | :-- |
+| 17 s5.3 zstd compressing encoder (also `cmp_match_cross.sh` with the system tool) | cmp_match_encoder | round_trip_, dictionary_, known_frame_, frame_bit_flips_, frame_truncations_, engine_codec_ |
+| 20 s5 and 17 s8 tenant dictionaries, VLZ dictionary two | cmp_dictionary | dict_, zstd_, train_, vlz_two_ |
+| 18 s1 store image, 19 s7 weight image, hybrid save, mount, import_legacy | cmp_store_image | header_, mount_, forge_, hybrid_, find_, legacy_, weight_image_, tensor_, table_lies_, extension_lies_, writer_ |
+| 17 s6.3, note s10 balanced parentheses | cmp_balanced_parens | bp_ |
+| level six float path against soft_float (19 s3, 23 constraints) | cmp_float_level | special_, signed_zero, hand_values, overflow_edge, rne_ties, arith_, half_, single_to_half_, integer_, quant_rules_, group_ |
+| 13 filters 1 to 3 (19 s13) | cmp_neural_filters | branch_x86_, branch_arm_, delta_, inverse_, codec_ |
+| 19 s10 to s14 external predictor plug-in (independent model known answers) | cmp_neural_predictor | register_, digest_, known_answer_, uniform_, copy_model_, padding_, hostile_, resealed_ |
+| 19 s8 residual window and sink tokens | cmp_kv_window | policy_, groups_, layer_tiers_, open_, append_, values_, lie_, hostile_ |
+| mutation proof | mutation.sh (now lists all the new cases) | all |

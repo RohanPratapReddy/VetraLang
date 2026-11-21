@@ -1,0 +1,179 @@
+$lang: 1;
+# image.vtra (module store_image): the store image of docs/platform/vvm/18 section 1: header (64 bytes, crc32c of bytes 0..59), directory (24 bytes per segment plus a crc32c of the entries), frames after the directory, every frame padded with zero bytes to the alignment (64, or 4096 for an image mounted from the storage tier). The writer builds an image from sealed frames; the mount borrows the image bytes (nothing is copied) and validates every rule before a frame is handed out.
+#   Header: 0 magic u32 0x54534356 | 4 version u8 (1) | 5 store_kind u8 (1 hybrid, 2 lanes, 3 columnar, 4 tensor, 5 map, 6 graph, 7 weight image) | 6..8 zero | 8 segment_bytes u32 (power of two 4096 .. 2^21) | 12 segment_count u32 (at most 2^24) | 16 raw_total u64 | 24 dir_offset u64 | 32 dir_len u32 (24 * count + 4) | 36 dict_id u32 | 40 dict_xxh_sixty_four u64 (zero iff dict_id is zero) | 48..60 zero | 60 crc32c.
+#   Directory entry: frame_offset u64, frame_len u32, raw_len u32, elem_first u64. Rules checked on mount (any failure ERR_CMP_BAD_FRAME, a wrong crc ERR_CMP_CHECKSUM_MISMATCH): frame offsets are exactly the running aligned positions (increasing, inside the image, no gap but the zero pad, no overlap), frame_len at least 24, raw_len 1 .. segment_bytes, the sum of raw_len equals raw_total, the pad bytes are zero, the image ends at the aligned end of the last frame; hybrid (kind 1) and lanes (kind 2, raw_len a multiple of 8) segments are all segment_bytes long but the last, elem_first is the running element count (bytes, or lanes of 8 bytes); other kinds: elem_first starts at zero and strictly increases.
+#   Weight image (kind 7): the 64 byte header is followed by the extension block (tensors.vtra), dir_offset = the end of the block rounded up to 64.
+#   $struct:CmpMount { image kind seg_bytes seg_count raw_total dir_off dict_id dict_xxh align data_off }   borrowed view of a validated image
+#   $struct:CmpImgSeg { frame raw_len elem_first offset }   one directory entry with its frame slice (borrowed)
+#   $struct:CmpImgW   writer state
+#   cmp_img_begin(&CmpImgW w, &[uint8] dst, kind, seg_bytes, seg_count, align, dict_id, dict_xxh, &[uint8] ext) -> int64   writes nothing but zeros and the extension block; ERR_CMP_BAD_PARAMS for a rule break, ERR_CMP_DST_TOO_SMALL
+#   cmp_img_add(&CmpImgW w, &[uint8] frame, uint64 elem_first) -> int64   appends one sealed frame (validated with cmp_frame_read); segments come in order
+#   cmp_img_finish(&CmpImgW w, &CmpRes r) -> int64   writes header and directory crc, then validates the result through cmp_mount_open (the writer cannot emit an image the mount refuses); r.n = image bytes
+#   cmp_mount_open(&[uint8] image, align, &CmpMount m) -> int64   the whole structure walk; no frame body is read
+#   cmp_mount_seg(&CmpMount m, k, &CmpImgSeg s) -> int64   ERR_CMP_OUT_OF_RANGE past the last segment
+#   cmp_mount_seg_check(&CmpImgSeg s) -> int64   cmp_frame_read on the frame (checksum included) and raw_len equal to the directory
+#   cmp_mount_verify(&CmpMount m) -> int64   every segment frame checked    cmp_mount_verify_ctx(&CmpCtx cx, &CmpMount m, &[uint8] work) -> int64   also decodes every segment into work (at least segment_bytes) and requires raw_len bytes
+#   cmp_mount_locate(&CmpMount m, elem, &CmpRes r) -> int64   r.n = segment holding the element (largest elem_first not above it), r.aux = offset inside (elements); ERR_CMP_OUT_OF_RANGE for kinds 1 and 2 past the end
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../ctx;
+$import: ../codecs;
+
+$const: uint64 CMP_IMG_MAGIC <- 0x54534356;
+$const: uint64 CMP_IMG_HEAD <- 64;
+$const: uint64 CMP_IMG_MAX_SEGS <- 16777216;
+
+$struct:CmpMount { &[uint8] image; uint64 kind; uint64 seg_bytes; uint64 seg_count; uint64 raw_total; uint64 dir_off; uint64 dict_id; uint64 dict_xxh; uint64 align; uint64 data_off; }
+$struct:CmpImgSeg { &[uint8] frame; uint64 raw_len; uint64 elem_first; uint64 offset; }
+$struct:CmpImgW { &[uint8] dst; uint64 kind; uint64 seg_bytes; uint64 seg_count; uint64 dict_id; uint64 dict_xxh; uint64 dir_off; uint64 align; uint64 next_seg; uint64 next_off; uint64 raw_total; }
+
+$fn:"cmp_get64"(&[uint8] b, uint64 off) -> uint64 { $ret cmp_get32(b, off) | (cmp_get32(b, off + 4) <&s 32); }
+$fn:"cmp_put64"(&[uint8] b, uint64 off, uint64 v) { cmp_put32(b, off, v & 0xFFFFFFFF); cmp_put32(b, off + 4, v >&s 32); $ret; }
+$fn:"cmp_img_up"(uint64 x, uint64 a) -> uint64 { $ret ((x + a - 1) // a) * a; }
+$fn:"cmp_img_pow2_ok"(uint64 v) -> bool { $ret v >= 4096 && v <= 2097152 && (v & (v - 1)) == 0; }
+
+$fn:"cmp_img_begin"(&CmpImgW w, &[uint8] dst, uint64 kind, uint64 seg_bytes, uint64 seg_count, uint64 align, uint64 dict_id, uint64 dict_xxh, &[uint8] ext) -> int64 {
+    $var: uint64 dir_off <- 0; $var: uint64 first <- 0; $var: uint64 i <- 0;
+    $if (kind < 1 || kind > 7 || cmp_img_pow2_ok(seg_bytes) == false || seg_count > CMP_IMG_MAX_SEGS || (align != 64 && align != 4096)) { $ret ERR_CMP_BAD_PARAMS; }
+    $if ((dict_id == 0 && dict_xxh != 0) || dict_id > 0xFFFFFFFF) { $ret ERR_CMP_BAD_PARAMS; }
+    $if ((kind == 7) != (ext.len != 0) || ext.len > 0x7FFFFFFF) { $ret ERR_CMP_BAD_PARAMS; }
+    dir_off <- cmp_img_up(CMP_IMG_HEAD + ext.len, 64);
+    first <- cmp_img_up(dir_off + 24 * seg_count + 4, align);
+    $if (dst.len < first) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (i < first) { dst[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < ext.len) { dst[CMP_IMG_HEAD + i] <- ext[i]; i += 1; }
+    w.dst <- dst; w.kind <- kind; w.seg_bytes <- seg_bytes; w.seg_count <- seg_count; w.dict_id <- dict_id; w.dict_xxh <- dict_xxh;
+    w.dir_off <- dir_off; w.align <- align; w.next_seg <- 0; w.next_off <- first; w.raw_total <- 0;
+    $ret 0;
+}
+$fn:"cmp_img_add"(&CmpImgW w, &[uint8] frame, uint64 elem_first) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0; $var: uint64 end <- 0; $var: uint64 pad <- 0; $var: uint64 e <- 0; $var: uint64 i <- 0;
+    $if (w.next_seg >= w.seg_count) { $ret ERR_CMP_BAD_PARAMS; }
+    st <- cmp_frame_read(frame, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    $if (fr.raw_len == 0 || fr.raw_len > w.seg_bytes) { $ret ERR_CMP_BAD_PARAMS; }
+    end <- w.next_off + frame.len; pad <- cmp_img_up(end, w.align);
+    $if (w.dst.len < pad) { $ret ERR_CMP_DST_TOO_SMALL; }
+    i <- 0;
+    $while (i < frame.len) { w.dst[w.next_off + i] <- frame[i]; i += 1; }
+    i <- end;
+    $while (i < pad) { w.dst[i] <- 0; i += 1; }
+    e <- w.dir_off + 24 * w.next_seg;
+    cmp_put64(w.dst, e, w.next_off); cmp_put32(w.dst, e + 8, frame.len); cmp_put32(w.dst, e + 12, fr.raw_len); cmp_put64(w.dst, e + 16, elem_first);
+    w.next_off <- pad; w.next_seg += 1; w.raw_total += fr.raw_len;
+    $ret 0;
+}
+$fn:"cmp_img_finish"(&CmpImgW w, &CmpRes r) -> int64 {
+    $var: CmpMount m; $var: uint64 d <- w.dir_off; $var: uint64 dl <- 24 * w.seg_count + 4; $var: uint64 len <- w.next_off;
+    $if (w.next_seg != w.seg_count) { $ret ERR_CMP_BAD_PARAMS; }
+    cmp_put32(w.dst, 0, CMP_IMG_MAGIC); cmp_put8(w.dst, 4, 1); cmp_put8(w.dst, 5, w.kind);
+    cmp_put32(w.dst, 8, w.seg_bytes); cmp_put32(w.dst, 12, w.seg_count); cmp_put64(w.dst, 16, w.raw_total); cmp_put64(w.dst, 24, d);
+    cmp_put32(w.dst, 32, dl); cmp_put32(w.dst, 36, w.dict_id); cmp_put64(w.dst, 40, w.dict_xxh);
+    cmp_put32(w.dst, 60, cmp_crc(w.dst[0:60]));
+    cmp_put32(w.dst, d + 24 * w.seg_count, cmp_crc(w.dst[d:d + 24 * w.seg_count]));
+    r.n <- len;
+    $ret cmp_mount_open(w.dst[0:len], w.align, &m);
+}
+
+$fn:"cmp_mount_open"(&[uint8] img, uint64 align, &CmpMount m) -> int64 {
+    $var: uint64 kind <- 0; $var: uint64 sb <- 0; $var: uint64 cnt <- 0; $var: uint64 rt <- 0; $var: uint64 d <- 0; $var: uint64 dl <- 0; $var: uint64 dd <- 0; $var: uint64 dx <- 0;
+    $var: uint64 i <- 0; $var: uint64 exp <- 0; $var: uint64 sum <- 0; $var: uint64 e <- 0; $var: uint64 fo <- 0; $var: uint64 fl <- 0; $var: uint64 rl <- 0; $var: uint64 ef <- 0; $var: uint64 el <- 0; $var: uint64 unit <- 1; $var: uint64 k <- 0; $var: uint64 pe <- 0; $var: uint64 tl <- 0; $var: uint64 want <- 0;
+    $if (align != 64 && align != 4096) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (img.len < 64 || cmp_get32(img, 0) != CMP_IMG_MAGIC || cmp_get8(img, 4) != 1) { $ret ERR_CMP_BAD_FRAME; }
+    kind <- cmp_get8(img, 5);
+    $if (kind < 1 || kind > 7 || cmp_get16(img, 6) != 0) { $ret ERR_CMP_BAD_FRAME; }
+    k <- 48;
+    $while (k < 60) { $if (img[k] != 0) { $ret ERR_CMP_BAD_FRAME; } k += 1; }
+    $if (cmp_get32(img, 60) != cmp_crc(img[0:60])) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    sb <- cmp_get32(img, 8); cnt <- cmp_get32(img, 12); rt <- cmp_get64(img, 16); d <- cmp_get64(img, 24); dl <- cmp_get32(img, 32); dd <- cmp_get32(img, 36); dx <- cmp_get64(img, 40);
+    $if (cmp_img_pow2_ok(sb) == false || cnt > CMP_IMG_MAX_SEGS || rt > cnt * sb || (dd == 0 && dx != 0)) { $ret ERR_CMP_BAD_FRAME; }
+    $if (kind == 7) {
+        $if (img.len < 128) { $ret ERR_CMP_BAD_FRAME; }
+        tl <- cmp_get32(img, 64 + 44);
+        $if (tl > img.len - 128) { $ret ERR_CMP_BAD_FRAME; }
+        want <- cmp_img_up(128 + tl, 64);
+    } $else { want <- 64; }
+    $if (d != want || dl != 24 * cnt + 4 || d > img.len || dl > img.len - d) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_get32(img, d + 24 * cnt) != cmp_crc(img[d:d + 24 * cnt])) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    $if (kind == 2) { unit <- 8; }
+    exp <- cmp_img_up(d + dl, align);
+    m.data_off <- exp;
+    $if (exp > img.len) { $ret ERR_CMP_BAD_FRAME; }
+    k <- d + dl;
+    $while (k < exp) { $if (img[k] != 0) { $ret ERR_CMP_BAD_FRAME; } k += 1; }
+    i <- 0;
+    $while (i < cnt) {
+        e <- d + 24 * i;
+        fo <- cmp_get64(img, e); fl <- cmp_get32(img, e + 8); rl <- cmp_get32(img, e + 12); ef <- cmp_get64(img, e + 16);
+        $if (fo != exp || fl < 24 || fo > img.len || fl > img.len - fo || rl == 0 || rl > sb) { $ret ERR_CMP_BAD_FRAME; }
+        $if (kind == 1 || kind == 2) {
+            $if (rl % unit != 0 || (i + 1 < cnt && rl != sb) || ef != sum // unit) { $ret ERR_CMP_BAD_FRAME; }
+        } $else {
+            $if ((i == 0 && ef != 0) || (i > 0 && ef <= el)) { $ret ERR_CMP_BAD_FRAME; }
+        }
+        pe <- cmp_img_up(fo + fl, align);
+        $if (pe > img.len) { $ret ERR_CMP_BAD_FRAME; }
+        k <- fo + fl;
+        $while (k < pe) { $if (img[k] != 0) { $ret ERR_CMP_BAD_FRAME; } k += 1; }
+        sum += rl; el <- ef; exp <- pe; i += 1;
+    }
+    $if (sum != rt || exp != img.len) { $ret ERR_CMP_BAD_FRAME; }
+    m.image <- img; m.kind <- kind; m.seg_bytes <- sb; m.seg_count <- cnt; m.raw_total <- rt; m.dir_off <- d; m.dict_id <- dd; m.dict_xxh <- dx; m.align <- align;
+    $ret 0;
+}
+$fn:"cmp_mount_seg"(&CmpMount m, uint64 k, &CmpImgSeg s) -> int64 {
+    $var: uint64 e <- 0; $var: uint64 fo <- 0; $var: uint64 fl <- 0;
+    $if (k >= m.seg_count) { $ret ERR_CMP_OUT_OF_RANGE; }
+    e <- m.dir_off + 24 * k;
+    fo <- cmp_get64(m.image, e); fl <- cmp_get32(m.image, e + 8);
+    s.frame <- m.image[fo:fo + fl]; s.raw_len <- cmp_get32(m.image, e + 12); s.elem_first <- cmp_get64(m.image, e + 16); s.offset <- fo;
+    $ret 0;
+}
+$fn:"cmp_mount_seg_check"(&CmpImgSeg s) -> int64 {
+    $var: CmpFrame fr; $var: int64 st <- 0;
+    st <- cmp_frame_read(s.frame, CMP_MAX_RAW, &fr);
+    $if (st != 0) { $ret st; }
+    $if (fr.raw_len != s.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}
+$fn:"cmp_mount_verify"(&CmpMount m) -> int64 {
+    $var: CmpImgSeg s; $var: uint64 k <- 0; $var: int64 st <- 0;
+    $while (k < m.seg_count) {
+        st <- cmp_mount_seg(m, k, &s);
+        $if (st != 0) { $ret st; }
+        st <- cmp_mount_seg_check(&s);
+        $if (st != 0) { $ret st; }
+        k += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_mount_verify_ctx"(&CmpCtx cx, &CmpMount m, &[uint8] work) -> int64 {
+    $var: CmpImgSeg s; $var: CmpRes rr; $var: uint64 k <- 0; $var: int64 st <- 0;
+    $if (work.len < m.seg_bytes) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (k < m.seg_count) {
+        st <- cmp_mount_seg(m, k, &s);
+        $if (st != 0) { $ret st; }
+        st <- cmp_mount_seg_check(&s);
+        $if (st != 0) { $ret st; }
+        st <- cmp_decode_ctx(cx, s.frame, work[0:s.raw_len], &rr);
+        $if (st != 0) { $ret st; }
+        $if (rr.n != s.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+        k += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_mount_locate"(&CmpMount m, uint64 elem, &CmpRes r) -> int64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- m.seg_count; $var: uint64 mid <- 0; $var: uint64 e <- 0; $var: uint64 total <- m.raw_total;
+    $if (m.seg_count == 0) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (m.kind == 2) { total <- total // 8; }
+    $if ((m.kind == 1 || m.kind == 2) && elem >= total) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $while (hi - lo > 1) {
+        mid <- (lo + hi) // 2;
+        e <- cmp_get64(m.image, m.dir_off + 24 * mid + 16);
+        $if (e <= elem) { lo <- mid; } $else { hi <- mid; }
+    }
+    r.n <- lo; r.aux <- elem - cmp_get64(m.image, m.dir_off + 24 * lo + 16);
+    $ret 0;
+}

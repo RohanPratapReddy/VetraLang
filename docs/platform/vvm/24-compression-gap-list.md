@@ -95,3 +95,17 @@ Still open: columnar_store, neural_codec, quant_outlier, quant_codebook, micro_f
 
 columnar_store (`compression/columnar`), neural_codec (`compression/neural`, built-in integer model class), quant_outlier, quant_codebook, micro_float_pack (`compression/weights`), KV and activation encoders (`compression/kvcache`), parallel scan (`compression/parscan`); quant_block encoder verifies its bound; every cataloged codec id is built.
 Still open: weight image and store image save and mount, import_legacy, compressing zstd encoder, tenant dictionaries and VLZ dictionary 2, balanced parentheses, level six float sub-module.
+
+## Closed items, third round (add-only, 2026-11-21)
+
+| Row | Closed |
+| :-: | :-- |
+| 11 | compressing zstd encoder (`compression/match_encoder`): hash chains, repeat offsets, lazy matching, Huffman literals, FSE sequences, levels 1 to 22 with a bounded candidate budget, dictionary history; verified with the system zstd tool; supersedes "zstd not built / raw and RLE only" above |
+| 16, 17 | store image and mount, `cmp_hybrid_save/mount/import_legacy`, weight image with tensor table (`compression/store_image`); not closed: writers for kinds 3 to 6 beyond the generic one, `$vmem` paging of a mount |
+| 31 | tenant dictionaries (registry, trainer, zstd and VLZ dictionary two frames) in `compression/dictionary`; the stock `cmp_decode` does not take dictionary frames |
+| 15 | balanced parentheses forms (`compression/balanced_parens`) with rank, select, find_close, find_open, enclose, depth and tree helpers |
+| 29 | level six float sub-module `platform/vvm/compression_float`, differential tests against the soft float path (round to nearest even only); the engine path stays integer |
+| 30 | `neural_ac`: transformer predictor plug-in (integer only, weight blob identified by SHA-256) and filters 1 to 3; no trained model shipped |
+| 29 | KV residual windows and sink tokens (`compression/kvcache/window`) |
+
+Still open after the third round: the lane, record, tensor and map store builders, directed float rounding modes, a measured cross-device run of the predictor, zstd entropy format dictionaries and stock-decoder acceptance of dictionary frames.

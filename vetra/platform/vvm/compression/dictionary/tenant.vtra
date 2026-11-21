@@ -1,0 +1,130 @@
+$lang: 1;
+# tenant.vtra (module dictionary): the tenant dictionary registry of docs/platform/vvm/17 section 8 and docs/platform/vvm/20 section 5. A dictionary holds public text only, belongs to one tenant namespace, is identified by (tenant, dict_id) and carries the xxHash64 (seed 0) of its content; a released dictionary never changes (same id with other content is ERR_CMP_DICT_MISMATCH, same id with the same content is accepted again), a decoder that names a dictionary the tenant does not hold is ERR_CMP_DICT_MISMATCH. The registry is a caller owned struct (about 1.1 MiB, declare it `$static:`); nothing is module level.
+#   $struct:CmpDictTable   16 slots of 65536 content bytes; per tenant at most 4 dictionaries (ERR_CMP_QUOTA_EXCEEDED), 16 in all
+#   kind 0: raw content dictionary (history before the first byte of a zstd frame); kind 1: VLZ dictionary two (dictionary one followed by the public RTX1 plaintext, at most 65536 bytes, must start with the 8780 bytes of dictionary one)
+#   cmp_dict_table_init(&CmpDictTable t)
+#   cmp_dict_register(&CmpDictTable t, tenant, dict_id, kind, flags, &[uint8] content, &CmpRes r) -> int64    flags bit0 secret data: VMEM_ERR_POLICY_VIOLATION (8345, the memory band; no new code); dict_id 0, kind above 1, empty or oversized content: ERR_CMP_BAD_PARAMS; r.n = slot, r.aux = xxh_sixty_four
+#   cmp_dict_lookup(&CmpDictTable t, tenant, dict_id, &CmpRes r) -> int64     r.n slot, r.aux xxh_sixty_four; ERR_CMP_NOT_FOUND (another tenant's id is not found)
+#   cmp_dict_check(&CmpDictTable t, tenant, dict_id, xxh, &CmpRes r) -> int64   ERR_CMP_DICT_MISMATCH when absent or the recorded hash differs, r.n slot
+#   cmp_dict_off(slot) -> uint64, cmp_dict_len(&CmpDictTable t, slot) -> uint64, cmp_dict_kind(&CmpDictTable t, slot) -> uint64: the content is t.arena[off : off + len]
+#   cmp_dict_evict(&CmpDictTable t, tenant, dict_id) -> int64 (content zeroed, ERR_CMP_NOT_FOUND)   cmp_dict_evict_tenant(&CmpDictTable t, tenant, &CmpRes r) (r.n = evicted)   cmp_dict_count(&CmpDictTable t, tenant) -> uint64
+#   Image (export and import, the import path): magic 0x54434456 u32, version u8 (1), kind u8, reserved u16 (0), dict_id u32, len u32, xxh_sixty_four u64, content, crc32c u32 of everything before it; cmp_dict_export(&CmpDictTable t, tenant, dict_id, &[uint8] dst, &CmpRes r) -> int64 (r.n = length)   cmp_dict_import(&CmpDictTable t, tenant, &[uint8] image, &CmpRes r) -> int64 (strict: length, crc, hash, kind rules, then register)
+$import: $sc::compress::checksum;
+$import: $sc::compress::vlz_dictionary;
+$import: $vvm::memory::errors;
+$import: ../errors;
+$import: ../frame;
+
+$const: uint64 CMP_DICT_SLOTS <- 16;
+$const: uint64 CMP_DICT_CAP <- 65536;
+$const: uint64 CMP_DICT_PER_TENANT <- 4;
+$const: uint64 CMP_DICT_MAGIC <- 0x54434456;
+$const: uint64 CMP_DICT_NONE <- 0xFFFF;
+
+$struct:CmpDictTable {
+    Arr[uint64:16] tenant; Arr[uint64:16] did; Arr[uint64:16] kind; Arr[uint64:16] len; Arr[uint64:16] xxh; Arr[uint8:16] used;
+    Arr[uint8:1048576] arena;
+}
+
+$fn:"cmp_dict_table_init"(&CmpDictTable t) {
+    $var: uint64 i <- 0;
+    $while (i < CMP_DICT_SLOTS) { t.used[i] <- 0; t.len[i] <- 0; t.tenant[i] <- 0; t.did[i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"cmp_dict_off"(uint64 slot) -> uint64 { $ret slot * CMP_DICT_CAP; }
+$fn:"cmp_dict_len"(&CmpDictTable t, uint64 slot) -> uint64 { $ret t.len[slot]; }
+$fn:"cmp_dict_kind"(&CmpDictTable t, uint64 slot) -> uint64 { $ret t.kind[slot]; }
+$fn:"cmp_dict_find"(&CmpDictTable t, uint64 tenant, uint64 id) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < CMP_DICT_SLOTS) {
+        $if (t.used[i] != 0 && t.tenant[i] == tenant && t.did[i] == id) { $ret i; }
+        i += 1;
+    }
+    $ret CMP_DICT_NONE;
+}
+$fn:"cmp_dict_count"(&CmpDictTable t, uint64 tenant) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < CMP_DICT_SLOTS) { $if (t.used[i] != 0 && t.tenant[i] == tenant) { n += 1; } i += 1; }
+    $ret n;
+}
+$fn:"cmp_dict_register"(&CmpDictTable t, uint64 tenant, uint64 id, uint64 kind, uint64 flags, &[uint8] content, &CmpRes r) -> int64 {
+    $var: uint64 h <- 0; $var: uint64 s <- 0; $var: uint64 i <- 0; $var: Arr[uint8:8780] d1;
+    $if ((flags & 1) != 0) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    $if (id == 0 || id > 0xFFFFFFFF || kind > 1 || content.len == 0 || content.len > CMP_DICT_CAP) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (kind == 1) {
+        $if (content.len <= 8780) { $ret ERR_CMP_BAD_PARAMS; }
+        compress_vlz_dict_one(d1[0:8780]);
+        i <- 0;
+        $while (i < 8780) { $if (content[i] != d1[i]) { $ret ERR_CMP_BAD_PARAMS; } i += 1; }
+    }
+    h <- compress_xxh64(0, content);
+    s <- cmp_dict_find(t, tenant, id);
+    $if (s != CMP_DICT_NONE) {
+        $if (t.xxh[s] != h || t.len[s] != content.len || t.kind[s] != kind) { $ret ERR_CMP_DICT_MISMATCH; }
+        r.n <- s; r.aux <- h;
+        $ret 0;
+    }
+    $if (cmp_dict_count(t, tenant) >= CMP_DICT_PER_TENANT) { $ret ERR_CMP_QUOTA_EXCEEDED; }
+    s <- 0;
+    $while (s < CMP_DICT_SLOTS && t.used[s] != 0) { s += 1; }
+    $if (s >= CMP_DICT_SLOTS) { $ret ERR_CMP_QUOTA_EXCEEDED; }
+    i <- 0;
+    $while (i < content.len) { t.arena[s * CMP_DICT_CAP + i] <- content[i]; i += 1; }
+    t.tenant[s] <- tenant; t.did[s] <- id; t.kind[s] <- kind; t.len[s] <- content.len; t.xxh[s] <- h; t.used[s] <- 1;
+    r.n <- s; r.aux <- h;
+    $ret 0;
+}
+$fn:"cmp_dict_lookup"(&CmpDictTable t, uint64 tenant, uint64 id, &CmpRes r) -> int64 {
+    $var: uint64 s <- cmp_dict_find(t, tenant, id);
+    $if (s == CMP_DICT_NONE) { $ret ERR_CMP_NOT_FOUND; }
+    r.n <- s; r.aux <- t.xxh[s];
+    $ret 0;
+}
+$fn:"cmp_dict_check"(&CmpDictTable t, uint64 tenant, uint64 id, uint64 xxh, &CmpRes r) -> int64 {
+    $var: uint64 s <- cmp_dict_find(t, tenant, id);
+    $if (s == CMP_DICT_NONE || t.xxh[s] != xxh) { $ret ERR_CMP_DICT_MISMATCH; }
+    r.n <- s; r.aux <- xxh;
+    $ret 0;
+}
+$fn:"cmp_dict_free_slot"(&CmpDictTable t, uint64 s) {
+    $var: uint64 i <- 0;
+    $while (i < t.len[s]) { t.arena[s * CMP_DICT_CAP + i] <- 0; i += 1; }
+    t.used[s] <- 0; t.len[s] <- 0; t.xxh[s] <- 0; t.did[s] <- 0; t.tenant[s] <- 0;
+    $ret;
+}
+$fn:"cmp_dict_evict"(&CmpDictTable t, uint64 tenant, uint64 id) -> int64 {
+    $var: uint64 s <- cmp_dict_find(t, tenant, id);
+    $if (s == CMP_DICT_NONE) { $ret ERR_CMP_NOT_FOUND; }
+    cmp_dict_free_slot(t, s);
+    $ret 0;
+}
+$fn:"cmp_dict_evict_tenant"(&CmpDictTable t, uint64 tenant, &CmpRes r) {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < CMP_DICT_SLOTS) { $if (t.used[i] != 0 && t.tenant[i] == tenant) { cmp_dict_free_slot(t, i); n += 1; } i += 1; }
+    r.n <- n;
+    $ret;
+}
+$fn:"cmp_dict_export"(&CmpDictTable t, uint64 tenant, uint64 id, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: uint64 s <- cmp_dict_find(t, tenant, id); $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $if (s == CMP_DICT_NONE) { $ret ERR_CMP_NOT_FOUND; }
+    n <- 24 + t.len[s] + 4;
+    $if (dst.len < n) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_put32(dst, 0, CMP_DICT_MAGIC); cmp_put8(dst, 4, 1); cmp_put8(dst, 5, t.kind[s]); cmp_put16(dst, 6, 0);
+    cmp_put32(dst, 8, id); cmp_put32(dst, 12, t.len[s]);
+    cmp_put32(dst, 16, t.xxh[s] & 0xFFFFFFFF); cmp_put32(dst, 20, t.xxh[s] >&s 32);
+    $while (i < t.len[s]) { dst[24 + i] <- t.arena[s * CMP_DICT_CAP + i]; i += 1; }
+    cmp_put32(dst, n - 4, cmp_crc(dst[0:n - 4]));
+    r.n <- n;
+    $ret 0;
+}
+$fn:"cmp_dict_import"(&CmpDictTable t, uint64 tenant, &[uint8] img, &CmpRes r) -> int64 {
+    $var: uint64 len <- 0; $var: uint64 kind <- 0; $var: uint64 id <- 0; $var: uint64 h <- 0;
+    $if (img.len < 28) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_get32(img, 0) != CMP_DICT_MAGIC || cmp_get8(img, 4) != 1 || cmp_get16(img, 6) != 0) { $ret ERR_CMP_BAD_FRAME; }
+    kind <- cmp_get8(img, 5); id <- cmp_get32(img, 8); len <- cmp_get32(img, 12);
+    $if (len == 0 || len > CMP_DICT_CAP || img.len != 28 + len) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_get32(img, img.len - 4) != cmp_crc(img[0:img.len - 4])) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    h <- cmp_get32(img, 16) | (cmp_get32(img, 20) <&s 32);
+    $if (compress_xxh64(0, img[24:24 + len]) != h) { $ret ERR_CMP_DICT_MISMATCH; }
+    $ret cmp_dict_register(t, tenant, id, kind, 0, img[24:24 + len], r);
+}

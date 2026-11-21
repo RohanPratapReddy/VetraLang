@@ -1,13 +1,16 @@
 $lang: 1;
-# neural_ac.vtra (module neural): the neural_ac codec (id 56, docs/platform/vvm/19 sections 10 to 14) with the built-in integer model class (model.vtra) and the integer arithmetic coder (coder.vtra). Frame: params (44): model_id (32 bytes: the ASCII text "vetra.neural.cm.v1" padded with zero bytes), tokenizer_id u32 (1: bytes, a bijection by construction), block_len u32 (8192 .. 32768, default 16384), total_bits u8 (12: the probability width of this model), snap_bits u8 (0: the integer model needs no snapping), filter_id u8 (0 only; filters 1 to 3 are not built), reserved zero. Payload per block: token_count u32 (bytes of the block), coded_len u32, coder bytes. Blocks are independent (the model is reset), decode checks the block count, every length, that each block consumes exactly its coded bytes and that the token counts sum to raw_len. A frame with another model_id, tokenizer_id, total_bits or snap_bits is ERR_CMP_MODEL_MISMATCH before any decode. An external transformer predictor is a different model_id and is not provided here (the model is a parameter; only this built-in class exists).
-#   cmp_neural_encode(&CmpNeural m, &[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64     opt = block_len (0 means 16384); input above the entropy gate (7.85 bits per byte) is ERR_CMP_OUTPUT_LIMIT (route it to a raw frame)
-#   cmp_neural_decode(&CmpNeural m, &[uint8] f, &CmpFrame fr, &[uint8] out) -> int64
+# neural_ac.vtra (module neural): the neural_ac codec (id 56, docs/platform/vvm/19 sections 10 to 14). Two model classes behind one frame: the built-in integer context mixing model (model.vtra, bit level, coder.vtra, model_id the ASCII text "vetra.neural.cm.v1", total_bits 12, snap_bits 0) and a registered external transformer predictor (transformer.vtra, token level over bytes, token_coder.vtra with total 2^24, model_id = SHA-256 of the weight blob, total_bits 24, snap_bits from the blob). Frame: params (44): model_id (32), tokenizer_id u32 (1: bytes, a bijection by construction), block_len u32 (8192 .. 32768, default 16384), total_bits u8, snap_bits u8, filter_id u8 (0 none, 1 x86 class branch, 2 ARM64 class branch, 3 delta; filters.vtra), filter_arg u8 (the delta distance 1..255 for filter 3, zero otherwise; this byte is the reserved byte of document 19 section 12). Payload per block: token_count u32, coded_len u32, coder bytes. Blocks are independent (predictor reset), decode checks the block count, every length, that each block consumes exactly its coded bytes (token coder: the exact length rule of token_coder.vtra) and that the token counts sum to raw_len, then inverts the filter in place. A frame with another model_id (or a transformer digest that is not the registered one), tokenizer_id, total_bits or snap_bits is ERR_CMP_MODEL_MISMATCH before any decode.
+#   cmp_neural_encode(&CmpNeural m, &CmpTf t, &[uint8] s, &[uint8] d, uint64 opt, &[uint8] work, &CmpRes r) -> int64     opt = block_len (0 means 16384) | filter_id << 32 | filter_arg << 40 | predictor << 48 (1: the registered transformer, else the built-in model); work: raw_len bytes when a filter is used (the filtered copy); input above the entropy gate (7.85 bits per byte, measured on the stream the model sees, after the filter) is ERR_CMP_OUTPUT_LIMIT (route it to a raw frame)
+#   cmp_neural_decode(&CmpNeural m, &CmpTf t, &[uint8] f, &CmpFrame fr, &[uint8] out) -> int64
 #   cmp_neural_gate(&[uint8] s) -> bool    order zero entropy above 7.85 bits per byte (integer arithmetic)
 $import: ../errors;
 $import: ../registry;
 $import: ../frame;
 $import: ./model;
 $import: ./coder;
+$import: ./filters;
+$import: ./transformer;
+$import: ./token_coder;
 
 $fn:"cmp_nn_log2"(uint64 x) -> uint64 {
     $var: uint64 ip <- 0; $var: uint64 t <- x; $var: uint64 m <- 0; $var: uint64 frac <- 0; $var: uint64 i <- 0;
@@ -38,46 +41,82 @@ $fn:"cmp_neural_id"(&[uint8] d, uint64 at) {
     d[at + 10] <- 97; d[at + 11] <- 108; d[at + 12] <- 46; d[at + 13] <- 99; d[at + 14] <- 109; d[at + 15] <- 46; d[at + 16] <- 118; d[at + 17] <- 49;
     $ret;
 }
-$fn:"cmp_neural_encode"(&CmpNeural m, &[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
-    $var: uint64 bl <- opt; $var: uint64 at <- 24 + 44; $var: uint64 pos <- 0; $var: uint64 n <- s.len; $var: uint64 cnt <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 byte <- 0; $var: uint64 bit <- 0; $var: CmpAc a; $var: int64 st <- 0; $var: uint64 base <- 0;
+# opt: block_len (bits 0..31, 0 means 16384) | filter_id << 32 | filter_arg << 40 | predictor << 48 (1: the registered transformer predictor of the CmpTf, 0: the built-in model)
+$fn:"cmp_neural_encode"(&CmpNeural m, &CmpTf t, &[uint8] s0, &[uint8] d, uint64 opt, &[uint8] work, &CmpRes r) -> int64 {
+    $var: uint64 bl <- opt & 0xFFFFFFFF; $var: uint64 filter <- (opt >&s 32) & 255; $var: uint64 farg <- (opt >&s 40) & 255; $var: uint64 use_tf <- (opt >&s 48) & 1;
+    $var: uint64 at <- 24 + 44; $var: uint64 pos <- 0; $var: uint64 n <- s0.len; $var: uint64 cnt <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 byte <- 0; $var: uint64 bit <- 0;
+    $var: CmpAc a; $var: CmpTac ta; $var: int64 st <- 0; $var: uint64 base <- 0; $var: uint64 tb <- 12; $var: uint64 sn <- 0;
     $if (bl == 0) { bl <- 16384; }
-    $if (n == 0 || bl < 8192 || bl > 32768) { $ret ERR_CMP_BAD_PARAMS; }
-    $if (cmp_neural_gate(s)) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    $if (n == 0 || bl < 8192 || bl > 32768 || (opt >&s 49) != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (cmp_nf_valid(filter, farg) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (use_tf == 1 && t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
     $if (d.len < at + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
-    cmp_neural_id(d, 24); cmp_put32(d, 56, 1); cmp_put32(d, 60, bl); cmp_put8(d, 64, 12); cmp_put8(d, 65, 0); cmp_put8(d, 66, 0); cmp_put8(d, 67, 0);
+    $if (filter != 0) {
+        $if (work.len < n) { $ret ERR_CMP_OUTPUT_LIMIT; }
+        st <- cmp_nf_apply(filter, farg, s0, work[0:n]);
+        $if (st != 0) { $ret st; }
+    }
+    $if (filter != 0) { $if (cmp_neural_gate(work[0:n])) { $ret ERR_CMP_OUTPUT_LIMIT; } } $else { $if (cmp_neural_gate(s0)) { $ret ERR_CMP_OUTPUT_LIMIT; } }
+    $if (use_tf == 1) {
+        $while (k < 32) { d[24 + k] <- t.digest[k]; k += 1; }
+        tb <- 24; sn <- t.snap;
+    } $else { cmp_neural_id(d, 24); }
+    cmp_put32(d, 56, 1); cmp_put32(d, 60, bl); cmp_put8(d, 64, tb); cmp_put8(d, 65, sn); cmp_put8(d, 66, filter); cmp_put8(d, 67, farg);
     $while (pos < n) {
         cnt <- n - pos;
         $if (cnt > bl) { cnt <- bl; }
         $if (at + 8 > d.len) { $ret ERR_CMP_DST_TOO_SMALL; }
         base <- at + 8;
-        cmp_nn_reset(m); cmp_ac_enc_init(&a);
         i <- 0;
-        $while (i < cnt) {
-            byte <- s[pos + i] as uint64; k <- 8;
-            $while (k > 0) {
-                k -= 1; bit <- (byte >&s k) & 1;
-                st <- cmp_ac_encode(&a, d[base:d.len - 4], bit, cmp_nn_p(m));
+        $if (use_tf == 1) {
+            cmp_tf_reset(t); cmp_tac_enc_init(&ta);
+            $while (i < cnt) {
+                $if (filter != 0) { byte <- work[pos + i] as uint64; } $else { byte <- s0[pos + i] as uint64; }
+                cmp_tf_predict(t);
+                st <- cmp_tac_encode(&ta, d[base:d.len - 4], t.cdf[byte], t.cdf[byte + 1]);
                 $if (st != 0) { $ret st; }
-                cmp_nn_update(m, bit);
+                cmp_tf_update(t, byte);
+                i += 1;
             }
-            i += 1;
+            st <- cmp_tac_enc_flush(&ta, d[base:d.len - 4]);
+            $if (st != 0) { $ret st; }
+            cmp_put32(d, at, cnt); cmp_put32(d, at + 4, (ta.bits + 7) >&s 3);
+            at <- base + ((ta.bits + 7) >&s 3);
+        } $else {
+            cmp_nn_reset(m); cmp_ac_enc_init(&a);
+            $while (i < cnt) {
+                $if (filter != 0) { byte <- work[pos + i] as uint64; } $else { byte <- s0[pos + i] as uint64; }
+                k <- 8;
+                $while (k > 0) {
+                    k -= 1; bit <- (byte >&s k) & 1;
+                    st <- cmp_ac_encode(&a, d[base:d.len - 4], bit, cmp_nn_p(m));
+                    $if (st != 0) { $ret st; }
+                    cmp_nn_update(m, bit);
+                }
+                i += 1;
+            }
+            st <- cmp_ac_enc_flush(&a, d[base:d.len - 4]);
+            $if (st != 0) { $ret st; }
+            cmp_put32(d, at, cnt); cmp_put32(d, at + 4, a.outn);
+            at <- base + a.outn;
         }
-        st <- cmp_ac_enc_flush(&a, d[base:d.len - 4]);
-        $if (st != 0) { $ret st; }
-        cmp_put32(d, at, cnt); cmp_put32(d, at + 4, a.outn);
-        at <- base + a.outn; pos += cnt;
+        pos += cnt;
     }
     $ret cmp_frame_seal(d, 56, 255, 1, n, n, 44, at - 68, r);
 }
-$fn:"cmp_neural_decode"(&CmpNeural m, &[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+$fn:"cmp_neural_decode"(&CmpNeural m, &CmpTf t, &[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
     $var: uint64 a0 <- fr.params_off; $var: uint64 i <- 0; $var: uint64 bl <- 0; $var: uint64 at <- fr.payload_off; $var: uint64 end <- fr.payload_off + fr.payload_len; $var: uint64 pos <- 0; $var: uint64 tc <- 0; $var: uint64 cl <- 0;
-    $var: CmpAc a; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: uint64 c0 <- 0; $var: uint64 bit <- 0; $var: Arr[uint8:32] id; $var: uint64 blocks <- 0;
+    $var: CmpAc a; $var: CmpTac ta; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: uint64 c0 <- 0; $var: uint64 bit <- 0; $var: Arr[uint8:32] id; $var: uint64 blocks <- 0;
+    $var: bool builtin <- true; $var: uint64 filter <- 0; $var: uint64 farg <- 0; $var: uint64 tg <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 mid <- 0;
     $if (fr.params_len != 44) { $ret ERR_CMP_BAD_FRAME; }
     cmp_neural_id(id[0:32], 0);
-    $while (i < 32) { $if (f[a0 + i] != id[i]) { $ret ERR_CMP_MODEL_MISMATCH; } i += 1; }
-    bl <- cmp_get32(f, a0 + 36);
-    $if (cmp_get32(f, a0 + 32) != 1 || cmp_get8(f, a0 + 40) != 12 || cmp_get8(f, a0 + 41) != 0) { $ret ERR_CMP_MODEL_MISMATCH; }
-    $if (cmp_get8(f, a0 + 42) != 0 || cmp_get8(f, a0 + 43) != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (i < 32) { $if (f[a0 + i] != id[i]) { builtin <- false; } i += 1; }
+    $if (builtin == false) { $if (cmp_tf_digest_equal(t, f, a0) == false) { $ret ERR_CMP_MODEL_MISMATCH; } }
+    bl <- cmp_get32(f, a0 + 36); filter <- cmp_get8(f, a0 + 42); farg <- cmp_get8(f, a0 + 43);
+    $if (cmp_get32(f, a0 + 32) != 1) { $ret ERR_CMP_MODEL_MISMATCH; }
+    $if (builtin) { $if (cmp_get8(f, a0 + 40) != 12 || cmp_get8(f, a0 + 41) != 0) { $ret ERR_CMP_MODEL_MISMATCH; } }
+    $else { $if (cmp_get8(f, a0 + 40) != 24 || cmp_get8(f, a0 + 41) != t.snap) { $ret ERR_CMP_MODEL_MISMATCH; } }
+    $if (cmp_nf_valid(filter, farg) == false) { $ret ERR_CMP_BAD_PARAMS; }
     $if (bl < 8192 || bl > 32768 || fr.raw_len == 0 || fr.elem_count != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
     blocks <- (fr.raw_len + bl - 1) // bl;
     i <- 0;
@@ -86,20 +125,36 @@ $fn:"cmp_neural_decode"(&CmpNeural m, &[uint8] f, &CmpFrame fr, &[uint8] out) ->
         tc <- cmp_get32(f, at); cl <- cmp_get32(f, at + 4);
         $if (tc != bl && !(i == blocks - 1 && tc == fr.raw_len - bl * (blocks - 1))) { $ret ERR_CMP_BAD_FRAME; }
         $if (cl < 4 || cl > end - at - 8) { $ret ERR_CMP_BAD_FRAME; }
-        cmp_nn_reset(m); cmp_ac_dec_init(&a, f[at + 8:at + 8 + cl]);
         j <- 0;
-        $while (j < tc) {
-            c0 <- 0; k <- 0;
-            $while (k < 8) {
-                bit <- cmp_ac_decode(&a, f[at + 8:at + 8 + cl], cmp_nn_p(m));
-                cmp_nn_update(m, bit);
-                c0 <- c0 * 2 + bit; k += 1;
+        $if (builtin) {
+            cmp_nn_reset(m); cmp_ac_dec_init(&a, f[at + 8:at + 8 + cl]);
+            $while (j < tc) {
+                c0 <- 0; k <- 0;
+                $while (k < 8) {
+                    bit <- cmp_ac_decode(&a, f[at + 8:at + 8 + cl], cmp_nn_p(m));
+                    cmp_nn_update(m, bit);
+                    c0 <- c0 * 2 + bit; k += 1;
+                }
+                out[pos + j] <- c0 as uint8; j += 1;
             }
-            out[pos + j] <- c0 as uint8; j += 1;
+            $if (a.pos != cl) { $ret ERR_CMP_BAD_FRAME; }
+        } $else {
+            cmp_tf_reset(t); cmp_tac_dec_init(&ta, f[at + 8:at + 8 + cl]);
+            $while (j < tc) {
+                cmp_tf_predict(t);
+                tg <- cmp_tac_target(&ta);
+                $if (tg >= 16777216) { $ret ERR_CMP_BAD_FRAME; }
+                lo <- 0; hi <- 256;
+                $while (hi - lo > 1) { mid <- (lo + hi) >&s 1; $if (t.cdf[mid] <= tg) { lo <- mid; } $else { hi <- mid; } }
+                cmp_tac_decode(&ta, f[at + 8:at + 8 + cl], t.cdf[lo], t.cdf[lo + 1]);
+                cmp_tf_update(t, lo);
+                out[pos + j] <- lo as uint8; j += 1;
+            }
+            $if (cmp_tac_exact(&ta, f[at + 8:at + 8 + cl]) == false) { $ret ERR_CMP_BAD_FRAME; }
         }
-        $if (a.pos != cl) { $ret ERR_CMP_BAD_FRAME; }
         pos += tc; at += 8 + cl; i += 1;
     }
     $if (at != end || pos != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
+    $if (filter != 0) { cmp_nf_invert(filter, farg, out[0:fr.raw_len]); }
     $ret 0;
 }

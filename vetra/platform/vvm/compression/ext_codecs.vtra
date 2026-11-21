@@ -9,7 +9,7 @@ $lang: 1;
 #     snappy (19)    params none; payload one raw Snappy stream; its preamble length equals raw_len
 #     lzma (20)      params props u8 ((pb * 5 + lp) * 9 + lc); payload the LZMA1 coder bytes without the 13 byte .lzma header, size known (raw_len), an end marker right after raw_len bytes is accepted, dictionary taken as max(raw_len, 4096); the output slice must hold raw_len + 1 bytes (room for the end marker probe, else ERR_CMP_DST_TOO_SMALL)
 #     bzip_two (21)  params level u8 (1..9); payload exactly one bzip2 stream
-#   Encoders: cmp_ext_encode(cx, codec, opt, src, dst, &r): opt = level (zstd, deflate, bzip_two) or preset 0..9 (lzma); deflate level 0..9 (255 means 6); lzma and bzip_two default (255) preset 6 and level 9; zstd: the library writer (raw and RLE blocks), content size and window rules above, raw_len at most 8 MiB.
+#   Encoders: cmp_ext_encode(cx, codec, opt, src, dst, &r): opt = level (zstd, deflate, bzip_two) or preset 0..9 (lzma); deflate level 0..9 (255 means 6); lzma and bzip_two default (255) preset 6 and level 9; zstd: the compressing writer of match_encoder (hash chain matches, Huffman literals, FSE sequences; opt 1 .. 22 sets the work budget, 0 means 1, 255 means 3; the workspace of the hook is module level, use cmp_match_compress with an own MatchWs for reentrant use), content size and window rules above, raw_len at most 8 MiB.
 $import: ./errors;
 $import: ./registry;
 $import: ./frame;
@@ -20,6 +20,8 @@ $import: $sc::compress::deflate;
 $import: $sc::compress::snappy;
 $import: $sc::compress::zstd_decoder;
 $import: $sc::compress::zstd_encoder;
+$import: ./match_encoder/workspace;
+$import: ./match_encoder/frame_writer;
 $import: $sc::compress::lzma_decoder;
 $import: $sc::compress::lzma_encoder;
 $import: $sc::compress::bzip_two_decoder;
@@ -106,16 +108,19 @@ $fn:"cmp_zstd_decode"(&CmpCtx cx, &[uint8] f, &CmpFrame fr, &[uint8] out) -> int
     $if (ol != fr.raw_len) { $ret ERR_CMP_BAD_FRAME; }
     $ret 0;
 }
+$static: MatchWs cmp_hook_match_ws;
 $fn:"cmp_zstd_encode"(&CmpCtx cx, &[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
-    $var: uint64 ol <- 0; $var: int64 st <- 0; $var: uint64 lv <- opt & 255;
+    $var: int64 st <- 0; $var: uint64 lv <- opt & 255; $var: uint64 ml <- 0; $var: CmpRes pr;
     $if (s.len == 0 || (lv > 22 && lv != 255)) { $ret ERR_CMP_BAD_PARAMS; }
     $if (lv == 255) { lv <- 3; }
     $if (s.len > CMP_ZSTD_WINDOW_MAX) { $ret ERR_CMP_OUTPUT_LIMIT; }
-    $if (d.len < 24 + 1 + 4 + compress_zstd_bound(s.len)) { $ret ERR_CMP_DST_TOO_SMALL; }
-    st <- compress_zstd_compress(s, d[25:d.len - 4], lv as int64, false, &ol);
-    $if (st != 0) { $ret cmp_ext_map(st); }
+    $if (d.len < 24 + 1 + 4 + cmp_match_bound(s.len)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    ml <- lv;
+    $if (ml == 0) { ml <- 1; }
+    st <- cmp_match_compress(&cmp_hook_match_ws, s, "", 0, ml, d[25:d.len - 4], &pr);
+    $if (st != 0) { $ret st; }
     cmp_put8(d, 24, lv);
-    $ret cmp_frame_seal(d, 17, 255, 1, s.len, s.len, 1, ol, r);
+    $ret cmp_frame_seal(d, 17, 255, 1, s.len, s.len, 1, pr.n, r);
 }
 
 # ---- deflate

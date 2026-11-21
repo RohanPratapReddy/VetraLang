@@ -1,0 +1,187 @@
+$lang: 1;
+# tensors.vtra (module store_image): the weight image (store kind 7, docs/platform/vvm/19 section 7): extension block and tensor table. The engine stores and returns the bytes of every tile in the producer's order and does not interpret layouts.
+#   Extension block at image offset 64 (64 bytes): 0 model_id (32 bytes, digest supplied by the producer) | 32 hash_alg u8 (1 .. 3) | 33 quant_tier u8 (default tier, 0 .. 6) | 34 flags u16 (bit 0 tied_embedding, others zero) | 36 layer_count u32 | 40 tensor_count u32 | 44 table_len u32 | 48 table_crc32c u32 | 52 ext_version u8 (1) | 53..56 zero | 56 ext_crc32c u32 (over bytes 0..56) | 60..64 zero. The tensor table (table_len bytes) follows at offset 128.
+#   Tensor entry (in order): name_len ULEB (canonical, 1 .. 255) | name UTF-8 (strict, no NUL, unique in the table) | dtype_tag u8 (1 .. 254) | rank u8 (1 .. 8) | dims u32 each (nonzero) | layout_kind u8 (0 row major, 1 fused q k v, 2 gate and up interleaved, 3 row panels) | panel_rows u32 (nonzero iff layout_kind is 3) | tier u8 (0 .. 6) | group_log u8 (0 .. 16) | layer u32 (0xFFFFFFFF = global) | segment_first u32 | segment_count u32 (at least 1) | raw_bytes u64 | role_mask u16 (nonzero, bits 0 .. 7; bit 0 embed, bit 1 head) | err_bound f32 bits (finite, sign clear).
+#   Table rules checked on open: tensors own consecutive segment ranges from zero to the directory count, raw_bytes equals the sum of the directory raw_len of its segments, layer indices never decrease between layer tensors and rise by at most one, layer tensors of one layer are contiguous (no global tensor between two of them), the last layer is layer_count - 1 (layer_count zero means no layer tensor), tied_embedding is set iff some tensor has both the embed and head roles, the table crc matches, the table ends exactly at table_len.
+#   $struct:CmpTensor { name dtype rank dims[8] layout panel_rows tier group_log layer seg_first seg_count raw_bytes role_mask err_bits }   $struct:CmpWimg { hash_alg tier flags layer_count tensor_count table_off table_len model_off }
+#   cmp_wimg_table_put(&[uint8] buf, uint64 at, &CmpTensor t) -> uint64   appends one entry at buf[at ..] (returns the new offset, 0 when it does not fit or a field is out of range)
+#   cmp_wimg_ext_seal(&[uint8] ext, &[uint8] model_id, hash_alg, tier, flags, layer_count, tensor_count, table_len) -> int64   ext[64 .. 64 + table_len] holds the table; fills ext[0 .. 64]
+#   cmp_wimg_begin(&CmpImgW w, &[uint8] dst, seg_bytes, seg_count, align, &[uint8] ext) -> int64   cmp_img_begin with kind 7 (ext = the sealed block plus table)
+#   cmp_wimg_open(&[uint8] image, align, &CmpMount m, &CmpWimg wi) -> int64   mount plus every rule above
+#   cmp_wimg_tensor(&CmpMount m, &CmpWimg wi, idx, &CmpTensor t) -> int64   ERR_CMP_OUT_OF_RANGE   cmp_wimg_find(&CmpMount m, &CmpWimg wi, &[uint8] name, &CmpTensor t) -> int64   ERR_CMP_NOT_FOUND   cmp_wimg_tensor_seg(&CmpMount m, &CmpTensor t, j, &CmpImgSeg s) -> int64   segment j of the tensor (a borrowed frame)
+$import: ../errors;
+$import: ../frame;
+$import: ./image;
+
+$const: uint64 CMP_WIMG_GLOBAL <- 0xFFFFFFFF;
+$struct:CmpTensor { &[uint8] name; uint64 dtype; uint64 rank; Arr[uint64:8] dims; uint64 layout; uint64 panel_rows; uint64 tier; uint64 group_log; uint64 layer; uint64 seg_first; uint64 seg_count; uint64 raw_bytes; uint64 role_mask; uint64 err_bits; }
+$struct:CmpWimg { uint64 hash_alg; uint64 tier; uint64 flags; uint64 layer_count; uint64 tensor_count; uint64 table_off; uint64 table_len; uint64 model_off; }
+
+# strict UTF-8 (shortest forms, no surrogates, at most U+10FFFF)
+$fn:"cmp_text_valid"(&[uint8] s) -> bool {
+    $var: uint64 i <- 0; $var: uint64 c <- 0; $var: uint64 n <- 0; $var: uint64 cp <- 0; $var: uint64 j <- 0;
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (c == 0) { $ret false; }
+        $if (c < 128) { i += 1; }
+        $else {
+            $if (c >= 194 && c <= 223) { n <- 1; cp <- c & 31; }
+            $else $if (c >= 224 && c <= 239) { n <- 2; cp <- c & 15; }
+            $else $if (c >= 240 && c <= 244) { n <- 3; cp <- c & 7; }
+            $else { $ret false; }
+            $if (i + n + 1 > s.len) { $ret false; }
+            j <- 1;
+            $while (j <= n) {
+                $if ((s[i + j] as uint64 & 192) != 128) { $ret false; }
+                cp <- (cp <&s 6) | ((s[i + j] as uint64) & 63);
+                j += 1;
+            }
+            $if ((n == 2 && cp < 2048) || (n == 3 && cp < 65536) || cp > 1114111 || (cp >= 55296 && cp <= 57343)) { $ret false; }
+            i += n + 1;
+        }
+    }
+    $ret true;
+}
+# canonical ULEB of at most 2 bytes (name lengths): value in r.n, next offset in r.aux
+$fn:"cmp_wimg_uleb"(&[uint8] b, uint64 at, uint64 end, &CmpRes r) -> int64 {
+    $if (at >= end) { $ret ERR_CMP_BAD_FRAME; }
+    $if ((b[at] as uint64) < 128) { r.n <- b[at] as uint64; r.aux <- at + 1; $ret 0; }
+    $if (at + 1 >= end || (b[at + 1] as uint64) >= 128 || b[at + 1] == 0) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- ((b[at] as uint64) & 127) | ((b[at + 1] as uint64) <&s 7); r.aux <- at + 2;
+    $ret 0;
+}
+$fn:"cmp_wimg_table_put"(&[uint8] buf, uint64 at, &CmpTensor t) -> uint64 {
+    $var: uint64 p <- at; $var: uint64 i <- 0; $var: uint64 nl <- t.name.len;
+    $if (nl < 1 || nl > 255 || t.rank < 1 || t.rank > 8) { $ret 0; }
+    $if (p + 2 + nl + 2 + 4 * t.rank + 1 + 4 + 1 + 1 + 4 + 4 + 4 + 8 + 2 + 4 > buf.len) { $ret 0; }
+    $if (nl < 128) { buf[p] <- nl as uint8; p += 1; } $else { buf[p] <- ((nl & 127) | 128) as uint8; buf[p + 1] <- (nl >&s 7) as uint8; p += 2; }
+    i <- 0;
+    $while (i < nl) { buf[p + i] <- t.name[i]; i += 1; }
+    p += nl;
+    cmp_put8(buf, p, t.dtype); cmp_put8(buf, p + 1, t.rank); p += 2;
+    i <- 0;
+    $while (i < t.rank) { cmp_put32(buf, p, t.dims[i]); p += 4; i += 1; }
+    cmp_put8(buf, p, t.layout); cmp_put32(buf, p + 1, t.panel_rows); cmp_put8(buf, p + 5, t.tier); cmp_put8(buf, p + 6, t.group_log); p += 7;
+    cmp_put32(buf, p, t.layer); cmp_put32(buf, p + 4, t.seg_first); cmp_put32(buf, p + 8, t.seg_count); cmp_put64(buf, p + 12, t.raw_bytes); p += 20;
+    cmp_put16(buf, p, t.role_mask); cmp_put32(buf, p + 2, t.err_bits); p += 6;
+    $ret p;
+}
+$fn:"cmp_wimg_ext_seal"(&[uint8] ext, &[uint8] model_id, uint64 hash_alg, uint64 tier, uint64 flags, uint64 layer_count, uint64 tensor_count, uint64 table_len) -> int64 {
+    $var: uint64 i <- 0;
+    $if (model_id.len != 32 || ext.len < 64 + table_len) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (i < 64) { ext[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 32) { ext[i] <- model_id[i]; i += 1; }
+    cmp_put8(ext, 32, hash_alg); cmp_put8(ext, 33, tier); cmp_put16(ext, 34, flags); cmp_put32(ext, 36, layer_count); cmp_put32(ext, 40, tensor_count); cmp_put32(ext, 44, table_len);
+    cmp_put32(ext, 48, cmp_crc(ext[64:64 + table_len])); cmp_put8(ext, 52, 1); cmp_put32(ext, 56, cmp_crc(ext[0:56]));
+    $ret 0;
+}
+$fn:"cmp_wimg_begin"(&CmpImgW w, &[uint8] dst, uint64 seg_bytes, uint64 seg_count, uint64 align, &[uint8] ext) -> int64 {
+    $ret cmp_img_begin(w, dst, 7, seg_bytes, seg_count, align, 0, 0, ext);
+}
+# one entry at img[at .. end): fills t, r.n = next offset
+$fn:"cmp_wimg_parse"(&[uint8] img, uint64 at, uint64 end, &CmpTensor t, &CmpRes r) -> int64 {
+    $var: CmpRes u; $var: int64 st <- 0; $var: uint64 p <- 0; $var: uint64 nl <- 0; $var: uint64 i <- 0;
+    st <- cmp_wimg_uleb(img, at, end, &u);
+    $if (st != 0) { $ret st; }
+    nl <- u.n; p <- u.aux;
+    $if (nl < 1 || nl > 255 || nl > end - p) { $ret ERR_CMP_BAD_FRAME; }
+    t.name <- img[p:p + nl]; p += nl;
+    $if (cmp_text_valid(t.name) == false) { $ret ERR_CMP_BAD_FRAME; }
+    $if (p + 2 > end) { $ret ERR_CMP_BAD_FRAME; }
+    t.dtype <- cmp_get8(img, p); t.rank <- cmp_get8(img, p + 1); p += 2;
+    $if (t.dtype < 1 || t.dtype > 254 || t.rank < 1 || t.rank > 8 || 4 * t.rank + 7 + 20 + 6 > end - p) { $ret ERR_CMP_BAD_FRAME; }
+    i <- 0;
+    $while (i < t.rank) { t.dims[i] <- cmp_get32(img, p); $if (t.dims[i] == 0) { $ret ERR_CMP_BAD_FRAME; } p += 4; i += 1; }
+    t.layout <- cmp_get8(img, p); t.panel_rows <- cmp_get32(img, p + 1); t.tier <- cmp_get8(img, p + 5); t.group_log <- cmp_get8(img, p + 6); p += 7;
+    $if (t.layout > 3 || (t.layout == 3) != (t.panel_rows != 0) || t.tier > 6 || t.group_log > 16) { $ret ERR_CMP_BAD_FRAME; }
+    t.layer <- cmp_get32(img, p); t.seg_first <- cmp_get32(img, p + 4); t.seg_count <- cmp_get32(img, p + 8); t.raw_bytes <- cmp_get64(img, p + 12); p += 20;
+    t.role_mask <- cmp_get16(img, p); t.err_bits <- cmp_get32(img, p + 2); p += 6;
+    $if (t.seg_count == 0 || t.role_mask == 0 || t.role_mask > 255 || (t.err_bits & 0x80000000) != 0 || ((t.err_bits >&s 23) & 255) == 255) { $ret ERR_CMP_BAD_FRAME; }
+    r.n <- p;
+    $ret 0;
+}
+$fn:"cmp_wimg_open"(&[uint8] img, uint64 align, &CmpMount m, &CmpWimg wi) -> int64 {
+    $var: CmpTensor t; $var: CmpTensor u; $var: CmpRes r; $var: int64 st <- 0; $var: uint64 at <- 0; $var: uint64 end <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 nseg <- 0; $var: uint64 sum <- 0; $var: uint64 k <- 0;
+    $var: uint64 last_layer <- CMP_WIMG_GLOBAL; $var: bool prev_global <- false; $var: bool tied <- false; $var: bool dup <- false; $var: uint64 maxlayer <- 0; $var: bool any_layer <- false; $var: uint64 q <- 0; $var: bool same <- true;
+    st <- cmp_mount_open(img, align, m);
+    $if (st != 0) { $ret st; }
+    $if (m.kind != 7) { $ret ERR_CMP_BAD_FRAME; }
+    wi.hash_alg <- cmp_get8(img, 96); wi.tier <- cmp_get8(img, 97); wi.flags <- cmp_get16(img, 98); wi.layer_count <- cmp_get32(img, 100); wi.tensor_count <- cmp_get32(img, 104); wi.table_len <- cmp_get32(img, 108);
+    wi.table_off <- 128; wi.model_off <- 64;
+    $if (cmp_get8(img, 116) != 1 || wi.hash_alg < 1 || wi.hash_alg > 3 || wi.tier > 6 || (wi.flags & 0xFFFE) != 0) { $ret ERR_CMP_BAD_FRAME; }
+    $if (cmp_get32(img, 120) != cmp_crc(img[64:120])) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    k <- 117;
+    $while (k < 128) { $if (img[k] != 0 && k != 120 && k != 121 && k != 122 && k != 123) { $ret ERR_CMP_BAD_FRAME; } k += 1; }
+    $if (cmp_get32(img, 112) != cmp_crc(img[128:128 + wi.table_len])) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+    k <- 128 + wi.table_len;
+    $while (k < m.dir_off) { $if (img[k] != 0) { $ret ERR_CMP_BAD_FRAME; } k += 1; }
+    $if (wi.tensor_count > wi.table_len // 20 + 1 || (wi.tensor_count == 0) != (wi.table_len == 0)) { $ret ERR_CMP_BAD_FRAME; }
+    at <- 128; end <- 128 + wi.table_len; nseg <- 0;
+    $while (i < wi.tensor_count) {
+        st <- cmp_wimg_parse(img, at, end, &t, &r);
+        $if (st != 0) { $ret st; }
+        at <- r.n;
+        # unique names
+        q <- 128; j <- 0; dup <- false;
+        $while (j < i) {
+            st <- cmp_wimg_parse(img, q, end, &u, &r);
+            $if (st != 0) { $ret st; }
+            q <- r.n;
+            $if (u.name.len == t.name.len) {
+                same <- true; k <- 0;
+                $while (k < t.name.len) { $if (u.name[k] != t.name[k]) { same <- false; } k += 1; }
+                $if (same) { dup <- true; }
+            }
+            j += 1;
+        }
+        $if (dup) { $ret ERR_CMP_BAD_FRAME; }
+        $if (t.seg_first != nseg || t.seg_count > m.seg_count - nseg) { $ret ERR_CMP_BAD_FRAME; }
+        sum <- 0; j <- 0;
+        $while (j < t.seg_count) { sum += cmp_get32(img, m.dir_off + 24 * (nseg + j) + 12); j += 1; }
+        $if (sum != t.raw_bytes) { $ret ERR_CMP_BAD_FRAME; }
+        nseg += t.seg_count;
+        $if ((t.role_mask & 3) == 3) { tied <- true; }
+        $if (t.layer == CMP_WIMG_GLOBAL) { prev_global <- true; }
+        $else {
+            $if (t.layer >= wi.layer_count) { $ret ERR_CMP_BAD_FRAME; }
+            $if (any_layer) {
+                $if (t.layer < last_layer || t.layer > last_layer + 1 || (t.layer == last_layer && prev_global)) { $ret ERR_CMP_BAD_FRAME; }
+            } $else { $if (t.layer != 0) { $ret ERR_CMP_BAD_FRAME; } }
+            any_layer <- true; last_layer <- t.layer; prev_global <- false;
+        }
+        i += 1;
+    }
+    $if (at != end || nseg != m.seg_count) { $ret ERR_CMP_BAD_FRAME; }
+    $if ((wi.layer_count == 0) == any_layer || (any_layer && last_layer != wi.layer_count - 1)) { $ret ERR_CMP_BAD_FRAME; }
+    $if (tied != ((wi.flags & 1) != 0)) { $ret ERR_CMP_BAD_FRAME; }
+    $ret 0;
+}
+$fn:"cmp_wimg_tensor"(&CmpMount m, &CmpWimg wi, uint64 idx, &CmpTensor t) -> int64 {
+    $var: CmpRes r; $var: int64 st <- 0; $var: uint64 at <- wi.table_off; $var: uint64 i <- 0;
+    $if (idx >= wi.tensor_count) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $while (i <= idx) {
+        st <- cmp_wimg_parse(m.image, at, wi.table_off + wi.table_len, t, &r);
+        $if (st != 0) { $ret st; }
+        at <- r.n; i += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_wimg_find"(&CmpMount m, &CmpWimg wi, &[uint8] name, &CmpTensor t) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: bool same <- true; $var: int64 st <- 0;
+    $while (i < wi.tensor_count) {
+        st <- cmp_wimg_tensor(m, wi, i, t);
+        $if (st != 0) { $ret st; }
+        $if (t.name.len == name.len) {
+            same <- true; k <- 0;
+            $while (k < name.len) { $if (t.name[k] != name[k]) { same <- false; } k += 1; }
+            $if (same) { $ret 0; }
+        }
+        i += 1;
+    }
+    $ret ERR_CMP_NOT_FOUND;
+}
+$fn:"cmp_wimg_tensor_seg"(&CmpMount m, &CmpTensor t, uint64 j, &CmpImgSeg s) -> int64 {
+    $if (j >= t.seg_count) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $ret cmp_mount_seg(m, t.seg_first + j, s);
+}
