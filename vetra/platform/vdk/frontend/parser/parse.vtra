@@ -6,6 +6,7 @@ $import: ./codes;
 $const: uint64 FP_MAX_NODE <- 1048576;
 $const: uint64 FP_MAX_DIAG <- 64;
 $buf[uint8:16777216] fp_text;
+$buf[uint64:2] fp_srclen;
 $buf[uint32:1048576] fp_th;
 $buf[uint32:1048576] fp_nk;
 $buf[uint32:1048576] fp_nt;
@@ -891,8 +892,42 @@ $fn:"fp_at_directive"() {
     $ret;
 }
 
+$fn:"fp_unit_message"(int64 st) -> str {
+    $if (st == 2) { $ret "unit spelling collides with an existing suffix"; }
+    $if (st == 3) { $ret "unit spelling is already declared"; }
+    $if (st == 4) { $ret "unknown unit in a unit declaration"; }
+    $if (st == 5) { $ret "dimension exponent out of range"; }
+    $ret "malformed unit declaration";
+}
+
+# `$unit` and `$dim_check` directives (units-and-dimensional-analysis.md sections 6, 3 and 16): checked before the generic skip of the directive tokens
+$fn:"fp_unit_hooks"() {
+    $var: int64 st <- 0; $var: uint64 j <- 0; $var: uint64 depth <- 0; $var: uint64 s <- 0;
+    $if (fp_isd("$unit")) {
+        st <- fl_uu_decl(fp_text[0:fp_srclen[0]], fl_tk_a[fp_st[0]] as uint64, false);
+        $if (st != 0) { fp_err(fp_unit_message(st)); }
+        $ret;
+    }
+    $if (fp_isd("$dim_check")) {
+        s <- fp_st[0] + 1;
+        $if (s < fp_st[3] && fl_tk_kind[s] as uint64 == FL_T_PUNCT && fp_text_eq(s, ":", 0)) { s += 1; }
+        j <- s;
+        $while (j < fp_st[3] && fl_tk_kind[j] as uint64 != FL_T_EOF) {
+            $if (fl_tk_kind[j] as uint64 == FL_T_PUNCT) {
+                $if (fp_text_eq(j, "(", 0) || fp_text_eq(j, "[", 0) || fp_text_eq(j, "{", 0)) { depth += 1; }
+                $if (fp_text_eq(j, ")", 0) || fp_text_eq(j, "]", 0) || fp_text_eq(j, "}", 0)) { $if (depth == 0) { $break; } depth -= 1; }
+                $if (depth == 0 && fp_text_eq(j, ";", 0)) { $break; }
+            }
+            j += 1;
+        }
+        fq_dim_check(s, j);
+    }
+    $ret;
+}
+
 $fn:"fp_directive"() {
     $var: uint64 id <- fp_open(fp_construct_code(fp_th[fp_st[0]] as uint64));
+    fp_unit_hooks();
     fp_adv();
     $loop {
         $if (fp_k() == FL_T_EOF) { fp_err("missing ;"); $break; }
@@ -1194,6 +1229,7 @@ $fn:"fp_stmt"() {
         fp_close(id);
     }
     $else { $if (fp_isd("$fn") || fp_isd("$struct") || fp_isd("$enum") || fp_isd("$impl") || fp_isd("$trait") || fp_isd("$import") || fp_isd("$buf") || fp_isd("$module") || fp_isd("$export") || fp_isd("$stmac") || fp_isd("$lang")) { fp_item(); }
+    $else { $if (fp_isd("$dim_check")) { fp_directive(); }
     $else { $if (fp_isi("at") && fp_kn(1) == FL_T_DOLLAR) { fp_at_directive(); }
     $else { $if (fp_isi("case") && !fp_ispn(1, "<-") && !fp_ispn(1, "=") && !fp_ispn(1, ".") && !fp_ispn(1, "(") && !fp_ispn(1, ";")) { fp_case_arm(); }
     $else { $if ((fp_hw_word() && fp_hw_operand(1) && !fp_ispn(1, "<-")) || (fp_isi("dis") && fp_ispn(1, "-") && fp_kn(2) == FL_T_IDENT && fp_hw_operand(3)) || (fp_isi("hlt") && fp_ispn(1, ";"))) { fp_hw_stmt(); }
@@ -1224,7 +1260,7 @@ $fn:"fp_stmt"() {
         } }
         $if (fp_isp(";")) { fp_adv(); } $else { $if (!fp_isp("}") && !(fp_nk[fp_st[2] - 1] == 0xC800)) { fp_err("expected ;"); } }
         fp_close(id);
-    } } } } } } } } } } } } } } } } } } } }
+    } } } } } } } } } } } } } } } } } } } } }
     $if (fp_st[1] != e0) { $if (fp_st[0] == p0) { fp_adv(); } fp_sync(); }
     fp_leave();
     $ret;
@@ -1233,6 +1269,7 @@ $fn:"fp_stmt"() {
 $fn:"fp_parse"(&[uint8] s) -> uint64 {
     $var: uint64 n <- fl_lex(s);
     $var: uint64 cp <- 0;
+    fp_srclen[0] <- s.len;
     $if (s.len <= 16777216) { $while (cp < s.len) { fp_text[cp] <- s[cp]; cp += 1; } }
     $var: uint64 i <- 0;
     $var: uint64 h <- 0;

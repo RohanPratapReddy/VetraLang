@@ -118,9 +118,9 @@ $fn:"fq_primary"() {
         $if (key != 0 && (key & 255) == 9) {
             flags <- 0;
             $if (fq_ends(i, "Cel") || fq_ends(i, "Fah")) { flags <- FQ_ABS; }
-            fq_set(fl_key_dim(key), flags); $ret;
+            fq_set(fl_key_dim_any(key), flags); $ret;
         }
-        $if (key != 0 && (key & 255) == 6) { fq_set(fl_key_dim(key), FQ_SOFT); $ret; }
+        $if (key != 0 && (key & 255) == 6) { fq_set(fl_key_dim_any(key), FQ_SOFT); $ret; }
         flags <- 0;
         $if (key == 0 && k == FL_T_INT && fl_tk_b[i] - fl_tk_a[i] == 1 && fp_text[fl_tk_a[i] as uint64] == '0') { flags <- FQ_LITZERO; }
         fq_set(FQ_ZERO, flags); $ret;
@@ -277,5 +277,29 @@ $fn:"fq_check"(uint64 s, uint64 e) {
     $if (!hit) { $ret; }
     fq_st[3] <- 0; fq_st[4] <- s; fq_st[5] <- e;
     fq_cmp();
+    $ret;
+}
+
+# `$dim_check lhs == rhs;` (units-and-dimensional-analysis.md section 3 and 16): the tokens s to e - 1 are the equation. Exactly one `==` at depth zero is required; both sides are evaluated with the rules above and
+# must have a known dimension (a name, call, index or field has none in the front end) and the same dimension (the literal 0 matches any). Messages: `$dim_check needs an equation lhs == rhs`,
+# `dimension of an equation term is not known`, `dimension mismatch`; errors inside a side (a sum of unlike terms, a transcendental argument) are reported by the same evaluator.
+$fn:"fq_dim_check"(uint64 s, uint64 e) {
+    $var: uint64 j <- s; $var: uint64 eq <- 0; $var: uint64 n <- 0; $var: uint64 depth <- 0;
+    $var: uint64 ld <- 0; $var: uint64 lf <- 0; $var: uint64 rd <- 0; $var: uint64 rf <- 0;
+    fq_st[3] <- 0; fq_st[4] <- s; fq_st[5] <- e;
+    $while (j < e) {
+        $if (fl_tk_kind[j] as uint64 == FL_T_PUNCT) {
+            $if (fp_text_eq(j, "(", 0) || fp_text_eq(j, "[", 0) || fp_text_eq(j, "{", 0)) { depth += 1; }
+            $if (fp_text_eq(j, ")", 0) || fp_text_eq(j, "]", 0) || fp_text_eq(j, "}", 0)) { $if (depth > 0) { depth -= 1; } }
+            $if (depth == 0 && fp_text_eq(j, "==", 0)) { n += 1; eq <- j; }
+        }
+        j += 1;
+    }
+    $if (n != 1 || eq == s || eq + 1 >= e) { fq_report(s, "$dim_check needs an equation lhs == rhs"); $ret; }
+    fq_sub(s, eq); ld <- fq_st[0]; lf <- fq_st[1];
+    fq_sub(eq + 1, e); rd <- fq_st[0]; rf <- fq_st[1];
+    $if (fq_st[3] != 0) { $ret; }
+    $if (((lf | rf) & FQ_UNK) != 0) { fq_report(eq, "dimension of an equation term is not known"); $ret; }
+    $if (ld != rd && (lf & FQ_LITZERO) == 0 && (rf & FQ_LITZERO) == 0 && !((lf & FQ_SOFT) != 0 && rd == FQ_ZERO) && !((rf & FQ_SOFT) != 0 && ld == FQ_ZERO)) { fq_report(eq, "dimension mismatch"); }
     $ret;
 }

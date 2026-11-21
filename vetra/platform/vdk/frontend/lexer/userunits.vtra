@@ -1,0 +1,242 @@
+$lang: 1;
+# userunits.vtra : user unit suffixes declared in source by the `$unit` directive (docs/conventions/units-and-dimensional-analysis.md section 6 and add-only section 16; constants,notations-and-operators.md 15.7.7).
+#   $unit: NAME <- EXPR;                      EXPR is a product or quotient of unit factors `[number] spelling [^ integer]` joined by `*` and `/` (for example `1Km / 1Hr`); the dimension is the sum of the factor dimensions
+#   $unit: NAME <- (dim <- L1 T-1 M0);        explicit dimension: base letters L M T I Th N J D with a signed exponent (-16..15), each at most once
+# Scope: one source unit (the file; the lexer reads the declarations before it lexes, so a suffix may be used above its declaration); visibility: a factor spelling in a declaration is either a closed table suffix or a user unit declared EARLIER in the file.
+# A name is 1 to 24 letters, digits or underscores starting with a letter; it must not be a spelling of the closed suffix table (fl_sfx_find), a float dtype shape f<digits>e<digits>m<digits>, `true`, `false`, a keyword word, the letter e or E, or start with e, E followed by a digit or with D followed by a digit (those read as an exponent or a fraction), and it must not repeat a user name of the file.
+# The front end checks dimensions only; the scale of a user unit is not needed there (a value reaches the converter as a plain number, see GAPS).
+# fl_uu_decl(s, p, reg) -> status of the declaration whose `$` is at byte p: 0 ok (registered when reg is true), 1 malformed, 2 collides with a closed suffix or a reserved word, 3 name already declared, 4 unknown unit in the expression, 5 dimension exponent out of range.
+# fl_uu_find(s, a, n) -> info like fl_sfx_find (family id * 65536 + class 9 * 256 + body mask 3) or 0; a user unit shares the family id of the closed family that has the same dimension, else 1000 + its index.
+# fl_key_dim_any(key) -> the dimension pack of fl_key_dim, also for user families.
+$const: uint64 FL_UU_MAX <- 64;
+$const: uint64 FL_UU_NAME <- 24;
+$const: uint64 FL_UU_ALL <- 0xFFFFFFFFFFFFFFFF;
+$buf[uint8:1536] fl_uu_nm;
+$buf[uint8:64] fl_uu_len;
+$buf[uint64:64] fl_uu_pk;
+$buf[uint64:64] fl_uu_fam;
+$buf[uint64:64] fl_uu_off;
+$buf[uint64:4] fl_uu_n;
+
+$fn:"fl_uu_reset"() { fl_uu_n[0] <- 0; $ret; }
+
+$fn:"fl_uu_blank"(uint8 c) -> bool { $ret c == ' ' || c == '\t' || c == '\r'; }
+$fn:"fl_uu_alpha"(uint8 c) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+$fn:"fl_uu_digit"(uint8 c) -> bool { $ret c >= '0' && c <= '9'; }
+$fn:"fl_uu_idc"(uint8 c) -> bool { $ret fl_uu_alpha(c) || fl_uu_digit(c) || c == '_'; }
+
+$fn:"fl_uu_skip"(&[uint8] s, uint64 p) -> uint64 {
+    $var: uint64 q <- p;
+    $while (q < s.len && fl_uu_blank(s[q])) { q += 1; }
+    $ret q;
+}
+
+$fn:"fl_uu_exp"(uint64 a, uint64 i) -> int64 { $ret (((a >&s (8 * i)) & 255) as int64) - 16; }
+
+# the pack of a + sign * b scaled, or 0 when an exponent leaves -16..15
+$fn:"fl_uu_combine"(uint64 a, uint64 b, int64 sign, int64 times) -> uint64 {
+    $var: uint64 i <- 0; $var: int64 v <- 0; $var: uint64 r <- 0;
+    $while (i < 8) {
+        v <- fl_uu_exp(a, i) + sign * times * fl_uu_exp(b, i);
+        $if (v < -16 || v > 15) { $ret 0; }
+        r <- r | (((v + 16) as uint64) <&s (8 * i));
+        i <- i + 1;
+    }
+    $ret r;
+}
+
+$fn:"fl_uu_same"(&[uint8] s, uint64 a, uint64 n, uint64 k) -> bool {
+    $var: uint64 i <- 0;
+    $if (fl_uu_len[k] as uint64 != n) { $ret false; }
+    $while (i < n) { $if (fl_uu_nm[k * FL_UU_NAME + i] != s[a + i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+# index of the user unit spelled s[a..a+n) among the entries declared before byte limit (FL_UU_ALL = all) and not declared at byte self, else -1
+$fn:"fl_uu_index"(&[uint8] s, uint64 a, uint64 n, uint64 limit, uint64 self) -> int64 {
+    $var: uint64 k <- 0;
+    $while (k < fl_uu_n[0]) {
+        $if (fl_uu_same(s, a, n, k) && fl_uu_off[k] != self && fl_uu_off[k] < limit) { $ret k as int64; }
+        k += 1;
+    }
+    $ret -1;
+}
+
+$fn:"fl_uu_find"(&[uint8] s, uint64 a, uint64 n) -> uint64 {
+    $var: int64 k <- 0;
+    $if (fl_uu_n[0] == 0 || n == 0 || n > FL_UU_NAME) { $ret 0; }
+    k <- fl_uu_index(s, a, n, FL_UU_ALL, FL_UU_ALL);
+    $if (k < 0) { $ret 0; }
+    $ret fl_uu_fam[k as uint64] * 65536 + 9 * 256 + 3;
+}
+
+$fn:"fl_key_dim_any"(uint64 key) -> uint64 {
+    $var: uint64 fam <- key >&s 8;
+    $if (fam >= 1000 && fam - 1000 < fl_uu_n[0]) { $ret fl_uu_pk[fam - 1000]; }
+    $ret fl_key_dim(key);
+}
+
+# the closed family with exactly this dimension pack (a unit family, class 9), 0 when none
+$fn:"fl_uu_family_of"(uint64 pk) -> uint64 {
+    $var: uint64 f <- 1;
+    $while (f <= fl_fam_size() + 4) {
+        $if (f != fl_fam_byte() && fl_key_dim(f * 256 + 9) == pk) { $ret f; }
+        f += 1;
+    }
+    $ret 0;
+}
+
+$fn:"fl_uu_word_is"(&[uint8] s, uint64 a, uint64 n, str w) -> bool {
+    $var: uint64 i <- 0;
+    $if (n != w.len) { $ret false; }
+    $while (i < n) { $if (s[a + i] != w[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"fl_uu_reserved"(&[uint8] s, uint64 a, uint64 n) -> bool {
+    $if (n == 1 && (s[a] == 'e' || s[a] == 'E')) { $ret true; }
+    $if (n >= 2 && (s[a] == 'e' || s[a] == 'E' || s[a] == 'D') && fl_uu_digit(s[a + 1])) { $ret true; }
+    $ret fl_uu_word_is(s, a, n, "true") || fl_uu_word_is(s, a, n, "false") || fl_uu_word_is(s, a, n, "if") || fl_uu_word_is(s, a, n, "else") || fl_uu_word_is(s, a, n, "while") || fl_uu_word_is(s, a, n, "for") || fl_uu_word_is(s, a, n, "in") || fl_uu_word_is(s, a, n, "as") || fl_uu_word_is(s, a, n, "fn") || fl_uu_word_is(s, a, n, "var") || fl_uu_word_is(s, a, n, "let") || fl_uu_word_is(s, a, n, "const") || fl_uu_word_is(s, a, n, "struct") || fl_uu_word_is(s, a, n, "enum");
+}
+
+# the base dimension letter at q: index 0..7 for L M T I Th N J D (length in len), else -1
+$fn:"fl_uu_base"(&[uint8] s, uint64 q, &uint64 len) -> int64 {
+    $if (q + 1 < s.len && s[q] == 'T' && s[q + 1] == 'h') { *len <- 2; $ret 4; }
+    $if (q >= s.len) { $ret -1; }
+    *len <- 1;
+    $if (s[q] == 'L') { $ret 0; }
+    $if (s[q] == 'M') { $ret 1; }
+    $if (s[q] == 'T') { $ret 2; }
+    $if (s[q] == 'I') { $ret 3; }
+    $if (s[q] == 'N') { $ret 5; }
+    $if (s[q] == 'J') { $ret 6; }
+    $if (s[q] == 'D') { $ret 7; }
+    $ret -1;
+}
+
+# signed integer at q (optional minus): value in *v, the index after it; q when there is none
+$fn:"fl_uu_int"(&[uint8] s, uint64 q, &int64 v) -> uint64 {
+    $var: uint64 p <- q; $var: int64 neg <- 0; $var: int64 x <- 0; $var: uint64 d <- 0;
+    $if (p < s.len && s[p] == '-') { neg <- 1; p += 1; }
+    $while (p < s.len && fl_uu_digit(s[p]) && d < 6) { x <- x * 10 + ((s[p] - '0') as int64); p += 1; d += 1; }
+    $if (d == 0) { $ret q; }
+    $if (neg != 0) { x <- 0 - x; }
+    *v <- x; $ret p;
+}
+
+# explicit form: p after `(`; returns the status, the pack in *pk and the index after the `)`
+$fn:"fl_uu_explicit"(&[uint8] s, uint64 p, &uint64 pk, &uint64 after) -> int64 {
+    $var: uint64 q <- fl_uu_skip(s, p); $var: uint64 seen <- 0; $var: int64 b <- 0; $var: uint64 bl <- 0; $var: int64 e <- 0; $var: uint64 r <- 0x1010101010101010; $var: uint64 q2 <- 0;
+    $if (!(q + 3 <= s.len && s[q] == 'd' && s[q + 1] == 'i' && s[q + 2] == 'm')) { $ret 1; }
+    q <- fl_uu_skip(s, q + 3);
+    $if (!(q + 2 <= s.len && s[q] == '<' && s[q + 1] == '-')) { $ret 1; }
+    q <- fl_uu_skip(s, q + 2);
+    $loop {
+        $if (q >= s.len) { $ret 1; }
+        $if (s[q] == ')') { $break; }
+        $if (s[q] == ',') { q <- fl_uu_skip(s, q + 1); $continue; }
+        b <- fl_uu_base(s, q, &bl);
+        $if (b < 0) { $ret 1; }
+        $if ((seen & (1 <&s (b as uint64))) != 0) { $ret 1; }
+        seen <- seen | (1 <&s (b as uint64));
+        q <- fl_uu_skip(s, q + bl);
+        q2 <- fl_uu_int(s, q, &e);
+        $if (q2 == q) { $ret 1; }
+        q <- fl_uu_skip(s, q2);
+        $if (e < -16 || e > 15) { $ret 5; }
+        r <- (r ^ (((r >&s (8 * (b as uint64))) & 255) <&s (8 * (b as uint64)))) | (((e + 16) as uint64) <&s (8 * (b as uint64)));
+    }
+    q <- fl_uu_skip(s, q + 1);
+    *pk <- r; *after <- q;
+    $ret 0;
+}
+
+# expression form: p after `<-`; returns the status, the pack in *pk and the index after the last factor
+$fn:"fl_uu_expr"(&[uint8] s, uint64 p, uint64 self, &uint64 pk, &uint64 after) -> int64 {
+    $var: uint64 q <- fl_uu_skip(s, p); $var: uint64 acc <- 0x1010101010101010; $var: int64 sign <- 1; $var: int64 nfac <- 0;
+    $var: uint64 a <- 0; $var: uint64 info <- 0; $var: uint64 fp <- 0; $var: int64 pw <- 1; $var: int64 k <- 0; $var: uint64 q2 <- 0; $var: bool num <- false;
+    $loop {
+        q <- fl_uu_skip(s, q);
+        $if (q >= s.len) { $ret 1; }
+        # optional number
+        num <- false;
+        $while (q < s.len && (fl_uu_digit(s[q]) || s[q] == '.' || (s[q] == '_' && num))) { q += 1; num <- true; }
+        $if (num) { q <- fl_uu_skip(s, q); }
+        $if (q >= s.len || !fl_uu_alpha(s[q])) { $ret 1; }
+        a <- q;
+        $while (q < s.len && fl_uu_idc(s[q])) { q += 1; }
+        $if (q - a > FL_UU_NAME) { $ret 1; }
+        info <- fl_sfx_find(s, a, q - a);
+        $if (info != 0) { fp <- fl_key_dim(info >&s 8); $if ((((info >&s 8) & 255) != 9) && (((info >&s 8) & 255) != 6)) { $ret 4; } }
+        $else {
+            k <- fl_uu_index(s, a, q - a, self, self);
+            $if (k < 0) { $ret 4; }
+            fp <- fl_uu_pk[k as uint64];
+        }
+        pw <- 1;
+        q2 <- fl_uu_skip(s, q);
+        $if (q2 < s.len && s[q2] == '^') {
+            q2 <- fl_uu_skip(s, q2 + 1);
+            q <- fl_uu_int(s, q2, &pw);
+            $if (q == q2) { $ret 1; }
+        }
+        acc <- fl_uu_combine(acc, fp, sign, pw);
+        $if (acc == 0) { $ret 5; }
+        nfac <- nfac + 1;
+        q <- fl_uu_skip(s, q);
+        $if (q < s.len && s[q] == '*') { sign <- 1; q += 1; $continue; }
+        $if (q < s.len && s[q] == '/') { sign <- -1; q += 1; $continue; }
+        $break;
+    }
+    *pk <- acc; *after <- q;
+    $ret 0;
+}
+
+$fn:"fl_uu_decl"(&[uint8] s, uint64 p, bool reg) -> int64 {
+    $var: uint64 q <- p + 5; $var: uint64 a <- 0; $var: uint64 n <- 0; $var: uint64 pk <- 0; $var: uint64 after <- 0; $var: int64 st <- 0;
+    $var: uint64 fam <- 0; $var: uint64 i <- 0;
+    $if (!(p + 5 <= s.len && s[p] == '$' && s[p + 1] == 'u' && s[p + 2] == 'n' && s[p + 3] == 'i' && s[p + 4] == 't')) { $ret 1; }
+    q <- fl_uu_skip(s, q);
+    $if (q >= s.len || s[q] != ':') { $ret 1; }
+    q <- fl_uu_skip(s, q + 1);
+    $if (q >= s.len || !fl_uu_alpha(s[q])) { $ret 1; }
+    a <- q;
+    $while (q < s.len && fl_uu_idc(s[q])) { q += 1; }
+    n <- q - a;
+    $if (n > FL_UU_NAME) { $ret 1; }
+    q <- fl_uu_skip(s, q);
+    $if (!(q + 2 <= s.len && s[q] == '<' && s[q + 1] == '-')) { $ret 1; }
+    q <- fl_uu_skip(s, q + 2);
+    $if (q < s.len && s[q] == '(') { st <- fl_uu_explicit(s, q + 1, &pk, &after); }
+    $else { st <- fl_uu_expr(s, q, p, &pk, &after); }
+    $if (st != 0) { $ret st; }
+    $if (after >= s.len || s[after] != ';') { $ret 1; }
+    $if (fl_sfx_find(s, a, n) != 0 || fl_float_shape(s, a, n) || fl_uu_reserved(s, a, n)) { $ret 2; }
+    $if (fl_uu_index(s, a, n, FL_UU_ALL, p) >= 0) { $ret 3; }
+    $if (reg) {
+        $if (fl_uu_n[0] >= FL_UU_MAX) { $ret 1; }
+        i <- fl_uu_n[0];
+        fam <- fl_uu_family_of(pk);
+        $if (fam == 0) { q <- 0; $while (q < i) { $if (fl_uu_pk[q] == pk) { fam <- fl_uu_fam[q]; $break; } q += 1; } }
+        $if (fam == 0) { fam <- 1000 + i; }
+        fl_uu_fam[i] <- fam; fl_uu_pk[i] <- pk; fl_uu_off[i] <- p; fl_uu_len[i] <- n as uint8;
+        q <- 0; $while (q < n) { fl_uu_nm[i * FL_UU_NAME + q] <- s[a + q]; q += 1; }
+        fl_uu_n[0] <- i + 1;
+    }
+    $ret 0;
+}
+
+# the prescan: every line whose first non-blank text is `$unit` followed by a blank or a colon registers its declaration (errors are reported by the parser)
+$fn:"fl_uu_scan"(&[uint8] s) {
+    $var: uint64 p <- 0; $var: uint64 ls <- 0; $var: uint64 q <- 0; $var: int64 st <- 0;
+    fl_uu_reset();
+    $while (p < s.len) {
+        q <- ls;
+        $while (q < s.len && fl_uu_blank(s[q])) { q += 1; }
+        $if (q + 5 < s.len && s[q] == '$' && s[q + 1] == 'u' && s[q + 2] == 'n' && s[q + 3] == 'i' && s[q + 4] == 't' && (s[q + 5] == ':' || fl_uu_blank(s[q + 5]))) { st <- fl_uu_decl(s, q, true); }
+        p <- q;
+        $while (p < s.len && s[p] != '\n') { p += 1; }
+        p += 1; ls <- p;
+    }
+    $ret;
+}

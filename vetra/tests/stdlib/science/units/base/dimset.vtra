@@ -1,0 +1,51 @@
+$lang: 1;
+# dimset : alternative dimension sets (mechanics only, charge based, natural units); known answers derived by hand (see dimset.expect).
+$import: $tk::testkit;
+$import: $sm::units::base;
+$buf[int64:24] a;
+$buf[int64:24] o;
+
+$fn:"setd"(int64 l, int64 m, int64 t, int64 i, int64 th, int64 den) {
+    un_q_zero(a[0:24]);
+    a[4] <- l; a[5] <- m; a[6] <- t; a[7] <- i; a[8] <- th; a[12] <- den;
+    $ret;
+}
+$fn:"show"(int64 st) {
+    $var: int64 k <- 4;
+    tk_i64(st); tk_str(":");
+    $while (k < 12) { tk_str(" "); tk_i64(o[k]); k <- k + 1; }
+    tk_nl(); $ret;
+}
+$fn:"nat"() {
+    $var: int64 n <- 0; $var: int64 d <- 0; $var: int64 st <- un_dimset_natural(a[0:24], &n, &d);
+    tk_i64(st); tk_str(" "); tk_i64(n); tk_str("/"); tk_i64(d); tk_nl(); $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0;
+    tk_init();
+    # charge based: coulomb (T I) -> Q; ampere -> Q T^-1; metre unchanged
+    setd(0, 0, 1, 1, 0, 1); st <- un_dimset_project(a[0:24], 2, o[0:24]); show(st);
+    setd(0, 0, 0, 1, 0, 1); st <- un_dimset_project(a[0:24], 2, o[0:24]); show(st);
+    setd(1, 0, 0, 0, 0, 1); st <- un_dimset_project(a[0:24], 2, o[0:24]); show(st);
+    # round trip of the ampere
+    setd(0, 0, -1, 1, 0, 1); st <- un_dimset_from_charge(a[0:24], o[0:24]); show(st);
+    # mechanics: joule ok, kelvin and ampere refused
+    setd(2, 1, -2, 0, 0, 1); st <- un_dimset_project(a[0:24], 1, o[0:24]); show(st);
+    setd(0, 0, 0, 0, 1, 1); st <- un_dimset_project(a[0:24], 1, o[0:24]); tk_i64(st); tk_nl();
+    setd(0, 0, 0, 1, 0, 1); st <- un_dimset_project(a[0:24], 1, o[0:24]); tk_i64(st); tk_nl();
+    # full is the identity; unknown sets refused (including natural, which has its own function)
+    setd(2, 1, -2, 0, 0, 1); st <- un_dimset_project(a[0:24], 0, o[0:24]); show(st);
+    st <- un_dimset_project(a[0:24], 3, o[0:24]); tk_i64(st); tk_str(" "); st <- un_dimset_project(a[0:24], 9, o[0:24]); tk_i64(st); tk_str(" "); st <- un_dimset_project(a[0:24], -1, o[0:24]); tk_i64(st); tk_nl();
+    # natural units: exponent of energy: joule 1, metre -1, hertz 1, speed 0, h (M L^2 T^-1) 0, ampere 1, mass 1, kelvin 1, root of a length -1/2
+    setd(2, 1, -2, 0, 0, 1); nat();
+    setd(1, 0, 0, 0, 0, 1); nat();
+    setd(0, 0, -1, 0, 0, 1); nat();
+    setd(1, 0, -1, 0, 0, 1); nat();
+    setd(2, 1, -1, 0, 0, 1); nat();
+    setd(0, 0, 0, 1, 0, 1); nat();
+    setd(0, 1, 0, 0, 0, 1); nat();
+    setd(0, 0, 0, 0, 1, 1); nat();
+    setd(1, 0, 0, 0, 0, 2); nat();
+    setd(1, 0, 0, 0, 0, 3); a[12] <- 0; nat();
+    $ret tk_finish();
+}

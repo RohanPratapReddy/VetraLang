@@ -64,6 +64,19 @@ END{
     for(i=1;i<=n;i++) { if (CL[i]!="byte") continue; key=FI[i]*256+6; if (key in SSEEN) continue; SSEEN[key]=1; printf("    $if (key == %d) { $ret 1; }\n", key) > OUT }
     print "    $ret 0;" > OUT
     print "}" > OUT
+    # scale of a unit spelling in its coherent unit: fl_sfx_scale(s, a, n) returns the decimal mantissa (never 0; 0 = not a unit spelling; the exponent 9999 marks a scale with more than 19 significant digits, the binary prefixes above 2^63) and stores the power of ten in fl_sc_exp[0]; value = mantissa * 10^exp
+    print "$buf[int64:2] fl_sc_exp;" > OUT
+    print "$fn:\"fl_sfx_scale\"(&[uint8] s, uint64 a, uint64 n) -> uint64 {" > OUT
+    for(i=1;i<=n;i++) { k=idx[i]; if (CL[k]!="unit") continue
+        sc=SC[k]; ex=0
+        if (sc ~ /e/) { split(sc, pe, "e"); sc=pe[1]; ex=pe[2]+0 }
+        if (sc ~ /\./) { split(sc, pp, "."); fr=pp[2]; ex-=length(fr); sc=pp[1] fr }
+        sub(/^0+/, "", sc); if (sc=="") sc="0"
+        while (length(sc)>1 && substr(sc,length(sc),1)=="0") { sc=substr(sc,1,length(sc)-1); ex++ }
+        if (length(sc)>19 || (length(sc)==19 && sc>"18446744073709551615")) { sc="1"; ex=9999 }
+        printf("    $if (n == %d && fl_sfx_at(s, a, \"%s\")) { fl_sc_exp[0] <- %d; $ret %s; }\n", length(SP[k]), SP[k], ex, sc) > OUT }
+    print "    $ret 0;" > OUT
+    print "}" > OUT
     printf("suffixes %d\n", n)
 }
 function ord(ch,   i){ for(i=32;i<127;i++) if (sprintf("%c",i)==ch) return i; return 0 }

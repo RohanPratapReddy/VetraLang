@@ -1,0 +1,49 @@
+$lang: 1;
+# dimset.vtra : alternative dimension sets (docs/conventions/units-and-dimensional-analysis.md section 5, add-only section 16). Maps on the eight exponents (L M T I Th N J D, slots 4..11, common denominator slot 12) of a quantity or dimension record.
+#   UN_DS_FULL        0  identity
+#   UN_DS_MECHANICS   1  keep L M T; every other exponent must be zero, else ERR_UNIT_DIMSET_UNREPRESENTABLE (slots of the dropped dimensions are zero in the result)
+#   UN_DS_CHARGE      2  charge instead of current: I = Q T^-1, so T^t I^i = Q^i T^(t - i); the new record keeps the I slot for the Q exponent and the T slot for the new T exponent (invertible: un_dimset_from_charge)
+#   UN_DS_NATURAL     3  c = hbar = k_B = 1 with charge dimensionless (Heaviside-Lorentz): the only remaining dimension is energy E with L ~ E^-1, T ~ E^-1, M ~ E, Th ~ E, I ~ E (Q dimensionless, I = Q/T); N, J, D are dimensionless. Not invertible; un_dimset_natural returns the exponent of E as a fraction.
+$import: ./errors;
+$import: ./number;
+$import: ./dimension;
+
+$const: int64 UN_DS_FULL <- 0;
+$const: int64 UN_DS_MECHANICS <- 1;
+$const: int64 UN_DS_CHARGE <- 2;
+$const: int64 UN_DS_NATURAL <- 3;
+
+# out = the dimension of a in the set (FULL, MECHANICS, CHARGE); NATURAL is rejected here (use un_dimset_natural)
+$fn:"un_dimset_project"(&[int64] a, int64 set, &[int64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 t <- 0;
+    $if (set != UN_DS_FULL && set != UN_DS_MECHANICS && set != UN_DS_CHARGE) { $ret ERR_UNIT_DIMSET_UNKNOWN; }
+    $if (set == UN_DS_MECHANICS) {
+        i <- 3; $while (i < 8) { $if (a[4 + i] != 0) { $ret ERR_UNIT_DIMSET_UNREPRESENTABLE; } i <- i + 1; }
+    }
+    i <- 4; $while (i <= 12) { out[i] <- a[i]; i <- i + 1; }
+    $if (set == UN_DS_CHARGE) {
+        $if (un_add(a[6], 0 - a[7], &t) != 0) { $ret ERR_UNIT_OVERFLOW; }
+        out[6] <- t;
+    }
+    $ret un_dim_norm(out);
+}
+
+# inverse of the charge map: T exponent t' + i
+$fn:"un_dimset_from_charge"(&[int64] a, &[int64] out) -> int64 {
+    $var: int64 i <- 4; $var: int64 t <- 0;
+    $while (i <= 12) { out[i] <- a[i]; i <- i + 1; }
+    $if (un_add(a[6], a[7], &t) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    out[6] <- t;
+    $ret un_dim_norm(out);
+}
+
+# the exponent of energy in natural units as num / den (den > 0, lowest terms)
+$fn:"un_dimset_natural"(&[int64] a, &int64 num, &int64 den) -> int64 {
+    $var: int64 s <- a[7] + a[5] + a[8] - a[4] - a[6]; $var: int64 g <- 0;
+    $var: int64 d <- a[12];
+    $if (d <= 0) { $ret ERR_UNIT_BAD_ARGUMENT; }
+    g <- un_gcd(s, d);
+    $if (g > 1) { s <- s // g; d <- d // g; }
+    *num <- s; *den <- d;
+    $ret UN_OK;
+}

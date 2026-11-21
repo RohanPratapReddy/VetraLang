@@ -1,7 +1,7 @@
 # PART lexer_extensions
 # LEVEL L0
 # OWNER bootstrap-lexer
-# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_extensions,lexer
+# REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_extensions,suffix_families,lexer
 # PROVIDES xl_*
 # lexer_extensions.vtra : the scanners of the lexemes of the language levels (rules lex1.* of docs/.vetra/platform/vdk/compiler/spec/level_one_a_grammar.md): character
 # literals, byte and c strings, integer suffixes, unicode escapes, the range, scope and compound assignment operators and the import path. The
@@ -590,6 +590,9 @@ $fn:"xl_number_tail"(int64 p, uint64 val, int64 tl) -> int64 {
     }
     code <- xk_suffix(p, q - p);
     $if (code == 0) {
+        $if (xk_family(p, q - p) != 0) {
+            dg_fail_id(MSG_SUFFIX_FAMILY_UNSUPPORTED, tl);
+        }
         $ret p;
     }
     bits <- xk_suffix_bits(code);
@@ -717,6 +720,17 @@ $fn:"xl_float_shape"(int64 cur) -> int64 {
     $ret 0;
 }
 
+# xl_family_run(p) -> the class id (xk_family) of the whole identifier run that starts at p when it spells a suffix of the closed table of the front end (unit, boolean,
+# byte, character, string, sized and float dtype families), else 0: such a literal is refused with its own message (MSG_SUFFIX_FAMILY_UNSUPPORTED) at every level.
+$fn:"xl_family_run"(int64 p) -> int64 {
+    $var: int64 end <- st_get(SL_LX_END);
+    $var: int64 q <- p;
+    $while (q < end && lx_isid(load_u8(q)) != 0) {
+        q <- q + 1;
+    }
+    $ret xk_family(p, q - p);
+}
+
 # xl_float_suffix(p) -> the suffix code of an f32 or f64 suffix that ends exactly at the identifier run that starts at p (SFX_NONE when there is
 # no identifier byte at p, the value -1 when the run is not a suffix).
 $fn:"xl_float_suffix"(int64 p) -> int64 {
@@ -780,6 +794,9 @@ $fn:"xl_float"(int64 cur) -> int64 {
     }
     code <- xl_float_suffix(p);
     $if (code < 0) {
+        $if (xl_family_run(p) != 0) {
+            dg_fail_id(MSG_SUFFIX_FAMILY_UNSUPPORTED, tl);
+        }
         dg_fail_id(MSG_FLOAT_LITERAL_MALFORMED, tl);
     }
     mant <- st_get(SL_XL_FMANT);
@@ -886,6 +903,9 @@ $fn:"xl_hexfloat"(int64 cur) -> int64 {
     }
     code <- xl_float_suffix(p);
     $if (code < 0) {
+        $if (xl_family_run(p) != 0) {
+            dg_fail_id(MSG_SUFFIX_FAMILY_UNSUPPORTED, tl);
+        }
         dg_fail_id(MSG_FLOAT_LITERAL_MALFORMED, tl);
     }
     e2 <- e2 + sign * num;

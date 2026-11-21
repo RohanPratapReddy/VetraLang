@@ -217,6 +217,7 @@ $fn:"fl_number"(&[uint8] s, uint64 p, uint64 line) -> uint64 {
     $while (e < s.len && fl_is_alnum(s[e] as uint64)) { e += 1; }
     $if (e > bodyend && err == 0) {
         info <- fl_sfx_find(s, bodyend, e - bodyend);
+        $if (info == 0) { info <- fl_uu_find(s, bodyend, e - bodyend); }
         $if (kind == 1) { bit <- 1; } $else { $if (kind == 2) { bit <- 2; } $else { $if (kind == 3) { bit <- 4; } $else { $if (kind == 4) { bit <- 8; } $else { $if (kind == 5) { bit <- 16; } $else { bit <- 32; } } } } }
         $if (kind == 7 || info == 0 || (info & bit) == 0) { err <- 1; }
         $if (err == 1 && info == 0 && (kind == 1 || kind == 2 || kind == 6) && fl_float_shape(s, bodyend, e - bodyend)) { err <- 3; }
@@ -319,6 +320,7 @@ $fn:"fl_lex"(&[uint8] s) -> uint64 {
     $var: uint64 pre <- 0;
     $var: uint64 ltok <- 0;
     fl_stat[0] <- 0; fl_stat[1] <- 0; fl_stat[2] <- 0; fl_stat[3] <- 0; fl_opt[1] <- 0; fl_rw[0] <- 0; fl_rw[1] <- 0;
+    fl_uu_scan(s);
     $if (s.len > FL_MAX_SOURCE) { fl_stat[2] <- 2; fl_tok_add(FL_T_EOF, 0, 0, 1); $ret fl_stat[0]; }
     $while (p < s.len) {
         c <- s[p] as uint64;

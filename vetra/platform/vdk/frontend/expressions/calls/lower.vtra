@@ -49,6 +49,31 @@ $fn:"cv_parse_int"(uint64 i) -> uint64 {
     $ret v;
 }
 
+# the value of the unit literal at token i in its COHERENT unit (metre, kilogram, second, ampere, kelvin, mole, candela, bit; the dimension is erased here, the front end parser has checked it):
+# digits * mantissa * 10^exponent of the spelling (lexer fl_sfx_scale). Exact integers only: a scale that leaves a fraction (ms, us, deg), a value above 2^63 - 1, a binary prefix above 2^63 and a user unit
+# (no scale in the lexer) are named refusals. The result is in cv_c[9] terms: returns the value, with cv_c[11] set on failure.
+$fn:"cv_unit_value"(uint64 i) -> uint64 {
+    $var: uint64 a <- fl_tk_a[i] as uint64; $var: uint64 b <- fl_tk_b[i] as uint64; $var: uint64 p <- a; $var: uint64 v <- 0; $var: uint64 m <- 0; $var: int64 e <- 0; $var: uint64 lim <- 9223372036854775807;
+    $while (p < b && ((cv_src[p] >= '0' && cv_src[p] <= '9') || cv_src[p] == '_')) { p += 1; }
+    v <- cv_parse_int(i);
+    m <- fl_sfx_scale(cv_src[0:b], p, b - p);
+    e <- fl_sc_exp[0];
+    $if (m == 0) { cv_fail("user unit literal not in the converted subset"); $ret 0; }
+    $if (e == 9999) { cv_fail("unit literal scale out of range in the converted subset"); $ret 0; }
+    $if (v != 0 && m > lim // v) { cv_fail("unit literal value out of range in the converted subset"); $ret 0; }
+    v <- v * m;
+    $while (e > 0) {
+        $if (v > lim // 10) { cv_fail("unit literal value out of range in the converted subset"); $ret 0; }
+        v <- v * 10; e -= 1;
+    }
+    $while (e < 0) {
+        $if (v % 10 != 0) { cv_fail("unit literal is not an exact integer of its coherent unit in the converted subset"); $ret 0; }
+        v <- v // 10; e += 1;
+    }
+    $if (v > lim) { cv_fail("unit literal value out of range in the converted subset"); $ret 0; }
+    $ret v;
+}
+
 $fn:"cv_set"(uint64 kind, uint64 val, uint64 ty) { cv_c[8] <- kind; cv_c[9] <- val; cv_c[10] <- ty; $ret; }
 
 $fn:"cv_binprec"() -> uint64 {
@@ -297,8 +322,10 @@ $fn:"cv_unary_base"(uint64 want, uint64 parent) {
     $if (cv_tk() == FL_T_INT) {
         cv_nd(54, parent);
         $if (ty == 0 || cv_lk[cv_ty_lt(ty)] != 0) { ty <- cv_ty_int(64, 1); }
+        $if ((fl_tk_sx[cv_c[0]] & 255) == 9) { cv_set(1, cv_unit_value(cv_c[0]), ty); cv_adv(); $ret; }
         cv_set(1, cv_parse_int(cv_c[0]), ty); cv_adv(); $ret;
     }
+    $if (cv_tk() == FL_T_FLOAT && (fl_tk_sx[cv_c[0]] & 255) == 9) { cv_fail("unit literal with a fractional body is not in the converted subset"); cv_adv(); $ret; }
     $if (cv_tk() == FL_T_FLOAT) { cv_float_lit(want, parent); $ret; }
     $if (cv_tk() == FL_T_STRING) { cv_str_lit(parent); $ret; }
     $if (cv_tk() == FL_T_CHAR) {

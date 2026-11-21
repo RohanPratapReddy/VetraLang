@@ -10,6 +10,7 @@
 # A doc block fence "vetra" or "vtra" must be accepted; "fragment" (statements, parsed inside a function body), "eol" (end-of-line terminator mode of section 9.3 of the constants and operators conventions) and "eol fragment" parse in that mode; "invalid" (a deliberately invalid example) must be rejected.
 # A block marked "invalid" that the parser accepts is a failure too (the mark would be a lie). CLASS_REPORT receives one line per non-accepted item:
 #   class|path or doc:line|reason|message ; DUMP_DIR (when given) receives every rejected doc block as a file plus index.tsv (doc, line, class, message).
+# A doc block marked eol or eol fragment needs the driver PARSER_BINARY_eol; when it is missing those blocks are reported as not-run-doc-block and fail the run (before this check they were counted as 43 rejected doc blocks: 30 eol and 13 eol fragment blocks).
 PF=$1; VETRA=$2; DOCS=$3; RES=${4:-/dev/null}; REP=${5:-/dev/null}; DUMP=${6:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/fecorp.XXXXXX") || exit 99
@@ -75,7 +76,7 @@ done < "$T/doc/index"
 runjobs() { [ -s "$2" ] && tr "|" " " < "$2" | xargs -P 8 -L1 sh -c 'r=$("$0" < "$2" 2>&1 | head -1); printf "%s|%s\n" "$1" "$r"' "$1" >> "$T/dres"; }
 runjobs "$PF" "$T/jobs_plain"; [ -x "$PFE" ] && runjobs "$PFE" "$T/jobs_eol"
 [ -n "$DUMP" ] && { rm -rf "$DUMP"; mkdir -p "$DUMP"; : > "$DUMP/index.tsv"; }
-dacc=0; dfrag=0; dinv=0; drej=0; dlie=0
+dacc=0; dfrag=0; dinv=0; drej=0; dlie=0; dnorun=0
 while IFS='|' read -r blk doc line info; do
     r=$(awk -F'|' -v p="$blk" '$1 == p {sub(/^[^|]*\|/, ""); print; exit}' "$T/dres")
     case $r in ok*) acc=1;; *) acc=0;; esac
@@ -84,13 +85,13 @@ while IFS='|' read -r blk doc line info; do
                 printf '%s|%s:%s|%s|%s\n' "$cls" "${doc#"$DOCS"/}" "$line" "unmarked failure" "$r" >> "$REP"
                 echo "doc ${doc#"$DOCS"/}:$line" >> "$RES"
                 [ -n "$DUMP" ] && { b=$(basename "$blk"); cp "$blk" "$DUMP/$b"; printf '%s|%s|%s|%s\n' "$b" "${doc#"$DOCS"/}" "$line" "$r" >> "$DUMP/index.tsv"; }; fi;;
-        fragment|eol|"eol fragment") if [ $acc -eq 1 ]; then dfrag=$((dfrag+1)); printf 'fragment-doc-block|%s:%s|fence marked %s, parses in that mode|\n' "${doc#"$DOCS"/}" "$line" "$info" >> "$REP"; else drej=$((drej+1)); printf 'rejected-doc-block|%s:%s|fence marked %s but does not parse|%s\n' "${doc#"$DOCS"/}" "$line" "$info" "$r" >> "$REP"; fi;;
+        fragment|eol|"eol fragment") if [ $acc -eq 1 ]; then dfrag=$((dfrag+1)); printf 'fragment-doc-block|%s:%s|fence marked %s, parses in that mode|\n' "${doc#"$DOCS"/}" "$line" "$info" >> "$REP"; else case $info in eol*) [ -x "$PFE" ] || { dnorun=$((dnorun+1)); printf 'not-run-doc-block|%s:%s|fence marked %s but the end of line driver %s is missing|\n' "${doc#"$DOCS"/}" "$line" "$info" "$PFE" >> "$REP"; continue; };; esac; drej=$((drej+1)); printf 'rejected-doc-block|%s:%s|fence marked %s but does not parse|%s\n' "${doc#"$DOCS"/}" "$line" "$info" "$r" >> "$REP"; fi;;
         invalid) if [ $acc -eq 1 ]; then dlie=$((dlie+1)); printf 'accepted-marked-invalid|%s:%s|fence marked invalid but parsed|\n' "${doc#"$DOCS"/}" "$line" >> "$REP"; else dinv=$((dinv+1)); printf 'invalid-doc-block|%s:%s|fence marked invalid|%s\n' "${doc#"$DOCS"/}" "$line" "$r" >> "$REP"; fi;;
         *) drej=$((drej+1)); printf 'bad-fence-info|%s:%s|unknown fence info %s|\n' "${doc#"$DOCS"/}" "$line" "$info" >> "$REP";;
     esac
 done < "$T/doc/index"
-dt=$((dacc+dfrag+dinv+drej+dlie))
-echo "doc blocks $dt: accepted $dacc, marked fragment $dfrag, marked invalid $dinv, rejected $drej, marked-invalid-but-accepted $dlie"
+dt=$((dacc+dfrag+dinv+drej+dlie+dnorun))
+echo "doc blocks $dt: accepted $dacc, marked fragment $dfrag, marked invalid $dinv, rejected $drej, marked-invalid-but-accepted $dlie, not run (no end of line driver) $dnorun"
 # negative cases: every file has a .expect (message) and optionally .at (line); the first diagnostic must match
 np=0; nf=0
 for f in "$HERE"/negative/*.vtra; do
@@ -98,5 +99,5 @@ for f in "$HERE"/negative/*.vtra; do
     if [ "$got" = "$want" ]; then np=$((np+1)); else nf=$((nf+1)); echo "FAIL negative $(basename "$f"): got '$got' want '$want'"; fi
 done
 echo "negative cases: pass $np fail $nf"
-echo "summary: accepted $((ok+dacc)), marked fragment $((frag+dfrag)), marked intentional negative $((neg+dinv)), residue $((resid+drej+dlie+badmark))"
-[ $nf -eq 0 ] && [ $((resid+drej+dlie+badmark)) -eq 0 ]
+echo "summary: accepted $((ok+dacc)), marked fragment $((frag+dfrag)), marked intentional negative $((neg+dinv)), residue $((resid+drej+dlie+badmark+dnorun))"
+[ $nf -eq 0 ] && [ $((resid+drej+dlie+badmark+dnorun)) -eq 0 ]
