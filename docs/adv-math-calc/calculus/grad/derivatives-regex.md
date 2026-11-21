@@ -4,13 +4,12 @@ Regex patterns for every entry of [derivatives.csv](derivatives.csv) (48,961 ent
 
 ## Files
 
-`derivatives-unified.csv` merges all four CSVs (catalog, domains, regex rows, regex-set shard positions) into one table, one row per entry (40 columns; built by `tools/derivatives_unify.py`). The four source files stay as they are.
+`derivatives-unified.csv` merges all four CSVs (catalog, domains, regex rows, regex-set shard positions) into one table, one row per entry (40 columns; the committed file is the source: the old build scripts were removed from the tree and remain in git history). The four source files stay as they are.
 
 | File | Content |
 |---|---|
 | `derivatives-regex.csv` | one row per catalog entry: `pid_hex, ordinal, domain, kind, pattern_kind, confidence, head, arity, flat_regex, flat_chain, text_regex, name_regex, sample, selftests` |
 | `derivatives-regex-sets.csv` | deduplicated patterns, sharded for `PatternSet`: `set_id, kind, index, to_class, regex, pids` (pids = space-separated ids sharing the regex) |
-| `tools/derivatives_regex_gen.py`, `tools/derivatives_regex_out.py` | generator (tokenizer, parser, flat-chain builder, dialect validator) and output writer |
 
 Every entry has a `name_regex`. Entries whose expression is a formula additionally have `flat_regex` / `flat_chain` (structure) and `text_regex` (source text).
 
@@ -78,6 +77,6 @@ Ambiguity (sample of 4,000 flat lines, each tested against all flat regexes with
 
 ## Regeneration
 
-When `derivatives.csv` changes, run `python3 tools/derivatives_regex_gen.py` and `derivatives_regex_out.py` from the scratch layout (the writer imports the generator as `rxgen`; copy it under that name), then regenerate the three files. Ids are permanent, so unchanged entries keep their rows.
+The generator scripts (`derivatives_regex_gen.py`, `derivatives_regex_out.py`, `derivatives_unify.py`) were removed from the tree; recover them from git history (parent of the removal commit) if the regex files must be regenerated from `derivatives.csv`. Ids are permanent, so unchanged entries keep their rows.
 
 > Add-only note: `derivatives-unified.csv` carries four more columns after the 40 described above (`vetra_segments`, `vetra_derivative_segment`, `vbf_hex_segments`, `vbf_hex_derivative`); see section 7 of [derivatives-id-map.md](./derivatives-id-map.md).

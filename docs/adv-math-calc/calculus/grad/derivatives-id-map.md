@@ -120,7 +120,7 @@ Totals: **48,961** patterns; **47,536** in their domain blocks, **1,425** in the
 | 43 | `vbf_hex_segments` | `[hex, ...]` aligned with column 41: VBF module hex of each form, `none` where the form was not converted. |
 | 44 | `vbf_hex_derivative` | VBF module hex of column 42, or `none`. |
 
-Counts of the committed file: 48,961 rows; `#exact` 756, `#approx` 61, `#lookup` 1,456, `#numeric` 46,688 (about 93 percent of the rows are prose statements without a formula). Re-run `derivative_segments.sh` after `tools/derivatives_unify.py` (which rebuilds only the 40 original columns).
+Counts of the committed file: 48,961 rows; `#exact` 756, `#approx` 61, `#lookup` 1,456, `#numeric` 46,688 (about 93 percent of the rows are prose statements without a formula). Re-run `derivative_segments.sh` to recompute columns 41 to 44 from the first 40.
 
 Hex columns: filled by `fill_hex_cache.sh` from the front end converter (VBF module of each form as a function of `float64` variables); a form the front end refuses keeps `none`. State of the committed file: 3,658 of 105,448 forms and 385 of 48,961 derivative segments converted; the refusal reasons and the unknown library calls are listed in the tool README and shrink when the front end grows.
 

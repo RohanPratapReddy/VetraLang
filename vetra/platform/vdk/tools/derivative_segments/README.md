@@ -57,7 +57,7 @@ Conversion state after the math forms pass (2026-11-21): `**`, `pi e tau inf nan
 
     sh derivative_segments.sh [-s STATS] [-x HEXCACHE] [CSV]
 
-The script rewrites the CSV in place, is idempotent (columns 41 to 44 are recomputed from the first 40), and refuses to write when the first 40 columns would change. `docs/adv-math-calc/calculus/grad/tools/derivatives_unify.py` rebuilds only the 40 original columns; run this script after it. Test: `sh vetra/tests/tools/derivative_segments_test.sh`.
+The script rewrites the CSV in place, is idempotent (columns 41 to 44 are recomputed from the first 40), and refuses to write when the first 40 columns would change. The 40 original columns are the committed data: the old Python scripts that built them were removed from the tree and remain in git history. Test: `sh vetra/tests/tools/derivative_segments_test.sh`.
 
 Float literals: integer constants of float expressions are written with a decimal point (`1.0`, `2.0 * x`), because the front end refuses `float64` mixed with integer operands; the exponent of `**` stays an integer.
 
