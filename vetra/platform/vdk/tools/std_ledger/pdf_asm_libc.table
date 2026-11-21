@@ -1,0 +1,119 @@
+# pdf_asm_libc.table : per-architecture instruction sequences of the libc owner document (unit|name|instruction sequence|notes); rows of kind asm_sequence.
+linux-x86_64-libc|fgetc_fast_path|mov rax, QWORD PTR [rdi + 0x08] ; cmp rax, QWORD PTR [rdi + 0x10] ; jae .L_call___uflow ; lea rdx, [rax + 1] ; mov QWORD PTR [rdi + 0x08], rdx ; movzx eax, BYTE PTR [rax]|getc putc fast path on struct _IO_FILE
+linux-aarch64-libc|fgetc_fast_path|ldp x1, x2, [x0, #8] ; cmp x1, x2 ; b.hs .L_call___uflow ; ldrb w0, [x1], #1 ; str x1, [x0, #8]|
+linux-riscv64-libc|fgetc_fast_path|ld t0, 8(a0) ; ld t1, 16(a0) ; bgeu t0, t1, .L_call___uflow ; lbu a1, 0(t0) ; addi t0, t0, 1 ; sd t0, 8(a0) ; mv a0, a1|
+linux-x86_64-libc|feof_ferror|mov eax, DWORD PTR [rdi] ; shr eax, 4 ; and eax, 1|tests _IO_EOF_SEEN 0x0010 and _IO_ERR_SEEN 0x0020 in fp->_flags
+linux-aarch64-libc|feof_ferror|ldr w0, [x0] ; ubfx w0, w0, #4, #1|
+linux-ppc64le-libc|feof_ferror|lwz r3, 0(r3) ; rlwinm r3, r3, 28, 31, 31|
+linux-x86_64-libc|va_start|spill rdi, rsi, rdx, rcx, r8, r9 (mov QWORD PTR [rbp-176], rsi ...) and xmm0-xmm7 (movaps XMMWORD PTR [rbp-128], xmm0) into a 176-byte register save area; al = number of vector registers|variadic printf scanf
+linux-aarch64-libc|va_start|stp x1, x2, [fp, #-64] ; stp q0, q1, [fp, #-192] ; initialise __stack __gr_top __vr_top __gr_offs __vr_offs|variadic printf scanf
+linux-x86_64-libc|tcache_tls_pointer|mov rax, QWORD PTR fs:[-0x30]|malloc reads tcache_perthread_struct from TLS
+linux-aarch64-libc|tcache_tls_pointer|mrs x0, tpidr_el0|
+linux-riscv64-libc|tcache_tls_pointer|tp (x4) register|
+linux-ppc64le-libc|tcache_tls_pointer|r13|
+linux-s390x-libc|tcache_tls_pointer|ear r1, %a0|access registers a0 a1
+linux-x86_64-libc|safe_linking|mov rdx, rdi ; shr rdx, 12 ; xor rdx, rax|glibc 2.32+ pointer mangling of malloc_chunk fd
+linux-aarch64-libc|safe_linking|eor x2, x0, x1, lsr #12|
+linux-x86_64-libc|abs|mov eax, edi ; cdq ; xor eax, edx ; sub eax, edx|abs labs llabs
+linux-aarch64-libc|abs|cmp w0, #0 ; cneg w0, w0, mi|
+linux-riscv64-libc|abs|srai t0, a0, 63 ; xor a0, a0, t0 ; sub a0, a0, t0|
+linux-x86_64-libc|div|idiv rsi|quotient in rax and remainder in rdx; returns div_t in rax:rdx
+linux-aarch64-libc|div|sdiv x2, x0, x1 ; msub x1, x2, x1, x0|no combined remainder instruction
+linux-riscv64-libc|div|div a2, a0, a1 ; rem a1, a0, a1|
+linux-x86_64-libc|abort_trap|hlt or ud2 (#UD) ; int 0x29 (__fastfail on Windows NT)|after raising SIGABRT (tgkill on Linux, thr_kill on FreeBSD, __pthread_kill on Darwin, NtTerminateProcess on Windows)
+linux-aarch64-libc|abort_trap|brk #1000 ; brk #0xf003 (__fastfail on Windows ARM64)|
+linux-riscv64-libc|abort_trap|unimp (c.unimp / csrrw x0, cycle, x0)|
+linux-x86_64-libc|memcpy_avx512|vmovdqu64 zmm0, [rsi]|64 bytes per instruction; IFUNC selected
+linux-x86_64-libc|memcpy_avx2|vmovdqu ymm0, [rsi]|32 bytes per instruction
+linux-x86_64-libc|memcpy_erms_fsrm|rep movsb ; rep stosb|memset uses rep stosb
+linux-x86_64-libc|strlen_avx2|vpcmpeqb ymm1, ymm0, [rdi] ; vpmovmskb eax, ymm1 ; tzcnt eax, eax|strchr memcmp
+linux-aarch64-libc|memcpy_neon|ldp q0, q1, [x1], #32 ; stp q0, q1, [x0], #32|
+linux-aarch64-libc|strlen_neon|ld1 {v0.16b}, [x0] ; cmeq v0.16b, v0.16b, #0 ; shrn v0.8b, v0.8h, #4 ; fmov x1, d0 ; rbit x1, x1 ; clz x1, x1|
+linux-aarch64-libc|memcpy_mops|cpyfp / cpyfm / cpyfe (memcpy) ; setp / setm / sete (memset)|ARMv8.8 MOPS
+linux-aarch64-libc|memcpy_sve2|ld1b z0.b, p0/z, [x1] ; st1b z0.b, p0, [x0]|
+linux-riscv64-libc|memcpy_rvv|vsetvli t0, a2, e8, m8, ta, ma ; vle8.v v0, (a1) ; vse8.v v0, (a0)|RVV 1.0
+linux-riscv64-libc|strlen_rvv|vle8ff.v v8, (a0) ; vmseq.vi v0, v8, 0 ; vfirst.m a1, v0|fault-only-first load
+linux-ppc64le-libc|memcpy_vsx|lxv vs32, 0(r4) ; stxv vs32, 0(r3)|
+linux-ppc64le-libc|strlen_vsx|vcmpequb. v2, v0, v1 ; vclzlsbb r3, v2|
+linux-s390x-libc|memcpy_mvc|mvc 0(256, r2), 0(r3) ; mvcl r2, r4|
+linux-s390x-libc|strlen_vector|vfaezb %v0, %v1, %v2, 0 ; srst r1, r2|
+linux-x86_64-libc|stdc_leading_zeros|lzcnt rax, rdi|stdbit.h
+linux-aarch64-libc|stdc_leading_zeros|clz x0, x0|
+linux-riscv64-libc|stdc_leading_zeros|clz a0, a0|Zbb
+linux-ppc64le-libc|stdc_leading_zeros|cntlzd r3, r3|
+linux-s390x-libc|stdc_leading_zeros|flogr r2, r2|
+linux-x86_64-libc|stdc_trailing_zeros|tzcnt rax, rdi|
+linux-aarch64-libc|stdc_trailing_zeros|rbit x0, x0 ; clz x0, x0 (or CSSC ctz x0, x0)|
+linux-riscv64-libc|stdc_trailing_zeros|ctz a0, a0|Zbb
+linux-ppc64le-libc|stdc_trailing_zeros|cnttzd r3, r3|
+linux-s390x-libc|stdc_trailing_zeros|ctzg r2, r2|
+linux-x86_64-libc|stdc_count_ones|popcnt rax, rdi|
+linux-aarch64-libc|stdc_count_ones|fmov d0, x0 ; cnt v0.8b, v0.8b ; addv b0, v0.8b (or CSSC cnt x0, x0)|
+linux-riscv64-libc|stdc_count_ones|cpop a0, a0|Zbb
+linux-ppc64le-libc|stdc_count_ones|popcntd r3, r3|
+linux-s390x-libc|stdc_count_ones|popcnt r2, r2|
+linux-x86_64-libc|stdc_has_single_bit|blsr rax, rdi ; sete al|x & (x-1)
+linux-aarch64-libc|stdc_has_single_bit|sub x1, x0, #1 ; tst x0, x1 ; cset w0, eq|
+linux-riscv64-libc|stdc_has_single_bit|addi t0, a0, -1 ; and t0, a0, t0 ; seqz a0, t0|
+linux-ppc64le-libc|stdc_has_single_bit|subi r4, r3, 1 ; and. r4, r3, r4|
+linux-s390x-libc|stdc_has_single_bit|ngrk / popcnt|
+linux-x86_64-libc|sqrt|sqrtsd xmm0, xmm0 ; sqrtss|math.h
+linux-aarch64-libc|sqrt|fsqrt d0, d0 ; fsqrt s0, s0|
+linux-riscv64-libc|sqrt|fsqrt.d fa0, fa0|
+linux-ppc64le-libc|sqrt|xssqrtdp vs0, vs0|
+linux-x86_64-libc|fabs|andpd xmm0, [rip+.L_abs_mask]|
+linux-aarch64-libc|fabs|fabs d0, d0|
+linux-riscv64-libc|fabs|fabs.d fa0, fa0|
+linux-ppc64le-libc|fabs|xsabsdp vs0, vs0|
+linux-x86_64-libc|copysign|andpd + orpd (or AVX-512 vpternlogq)|
+linux-aarch64-libc|copysign|bsl v0.16b, v1.16b, v2.16b|
+linux-riscv64-libc|copysign|fsgnj.d fa0, fa0, fa1|
+linux-ppc64le-libc|copysign|xscpsgndp vs0, vs1, vs0|
+linux-x86_64-libc|fma|vfmadd213sd xmm0, xmm1, xmm2|
+linux-aarch64-libc|fma|fmadd d0, d0, d1, d2|
+linux-riscv64-libc|fma|fmadd.d fa0, fa0, fa1, fa2|
+linux-ppc64le-libc|fma|xsmaddadp vs0, vs1, vs2|
+linux-x86_64-libc|ceil_floor_trunc_nearbyint|roundsd xmm0, xmm0, imm8 (1=floor, 2=ceil, 3=trunc, 4=rint)|
+linux-aarch64-libc|ceil_floor_trunc_nearbyint|frintp d0, d0 (ceil) ; frintm d0, d0 (floor) ; frintz d0, d0 (trunc) ; frinti d0, d0 (nearbyint)|
+linux-riscv64-libc|ceil_floor_trunc_nearbyint|fcvt.l.d + fcvt.d.l with dynamic rounding mode (rtz, rdn, rup) (or Zfa fround.d)|
+linux-ppc64le-libc|ceil_floor_trunc_nearbyint|xsrdpip (ceil) ; xsrdpim (floor) ; xsrdpiz (trunc) ; xsrdpic (nearbyint)|
+linux-x86_64-libc|fmax_fmin|maxsd / minsd (with NaN check)|
+linux-aarch64-libc|fmax_fmin|fmaxnm d0, d0, d1 ; fminnm d0, d0, d1|
+linux-riscv64-libc|fmax_fmin|fmax.d fa0, fa0, fa1 ; fmin.d fa0, fa0, fa1|
+linux-ppc64le-libc|fmax_fmin|xsmaxdp / xsmindp|
+linux-x86_64-libc|fegetround_fesetround_feclearexcept|stmxcsr [rsp] ; ldmxcsr [rsp] ; fnstenv ; fldenv|SSE MXCSR and x87 control word
+linux-aarch64-libc|fegetround_fesetround_feclearexcept|mrs x0, fpcr ; msr fpcr, x0 ; mrs x0, fpsr ; msr fpsr, x0|
+linux-riscv64-libc|fegetround_fesetround_feclearexcept|frcsr a0 ; fscsr a0 (fcsr = fflags + frm)|
+linux-ppc64le-libc|fegetround_fesetround_feclearexcept|mffs f0 ; mtfsf 0xff, f0|
+linux-x86_64-libc|setjmp|mov [rdi+0x00], rbx ; mov [rdi+0x10], r12 ... ; lea rdx, [rsp+8] ; xor rdx, QWORD PTR fs:0x30 ; rol rdx, 17 ; mov [rdi+0x30], rdx|saved rbx rbp r12-r15 rsp rip (8 x 8 = 64 bytes; Windows NT also xmm6-xmm15); PTR_MANGLE
+linux-x86_64-libc|longjmp|mov rbx, [rdi+0x00] ... ; mov r8, [rdi+0x30] ; ror r8, 17 ; xor r8, QWORD PTR fs:0x30 ; mov rsp, r8 ; jmp rdx|
+linux-aarch64-libc|setjmp|stp x19, x20, [x0, #0] ... ; stp d8, d9, [x0, #112] ...|x19-x28 x29 x30 sp d8-d15 (22 x 8 = 176 bytes); Darwin pacibsp signs lr with sp
+linux-aarch64-libc|longjmp|ldp x19, x20, [x0, #0] ... ; ldp d8, d9, [x0, #112] ... ; mov sp, x2 ; ret x30 (or retaa/retab on Darwin)|
+linux-riscv64-libc|setjmp|sd ra, 0(a0) ; sd s0, 8(a0) ... sd s11, 96(a0) ; sd sp, 104(a0) ; fsd fs0, 112(a0) ... fsd fs11, 200(a0)|ra sp s0-s11 fs0-fs11 (26 x 8 = 208 bytes)
+linux-riscv64-libc|longjmp|ld ra, 0(a0) ; ld s0, 8(a0) ... ; ld sp, 104(a0) ; seqz a0, a1 ; add a0, a0, a1 ; ret|ensures val == 0 returns 1
+linux-x86_64-libc|atomic_load_seq_cst|mov rax, [rdi]|
+linux-aarch64-libc|atomic_load_seq_cst|ldar x0, [x0]|
+linux-riscv64-libc|atomic_load_seq_cst|fence rw, rw ; ld a0, 0(a0)|
+linux-ppc64le-libc|atomic_load_seq_cst|sync ; ld r3, 0(r3) ; cmpd r3, r3 ; bne- $+4 ; isync|
+linux-s390x-libc|atomic_load_seq_cst|lg r2, 0(r2)|
+linux-x86_64-libc|atomic_store_seq_cst|xchg [rdi], rsi (or mov + mfence)|
+linux-aarch64-libc|atomic_store_seq_cst|stlr x1, [x0]|
+linux-riscv64-libc|atomic_store_seq_cst|fence rw, w ; sd a1, 0(a0) ; fence rw, rw|
+linux-ppc64le-libc|atomic_store_seq_cst|sync ; std r4, 0(r3)|
+linux-s390x-libc|atomic_store_seq_cst|stg r3, 0(r2) ; bcr 14, 0|
+linux-x86_64-libc|atomic_fetch_add|lock xadd [rdi], rsi|
+linux-aarch64-libc|atomic_fetch_add|ldaxr + add + stlxr + cbnz (ARMv8.0 LL/SC) ; ldaddal x1, x0, [x0] (ARMv8.1 LSE)|
+linux-riscv64-libc|atomic_fetch_add|amoadd.d.aqrl a0, a1, (a0)|
+linux-ppc64le-libc|atomic_fetch_add|lwarx + add + stwcx. + bne-|
+linux-s390x-libc|atomic_fetch_add|laag r2, r3, 0(r2)|
+linux-x86_64-libc|atomic_compare_exchange|lock cmpxchg [rdi], edx|
+linux-aarch64-libc|atomic_compare_exchange|ldaxr + cmp + b.ne + stlxr (ARMv8.0) ; casal x1, x2, [x0] (ARMv8.1 LSE)|
+linux-riscv64-libc|atomic_compare_exchange|lr.d.aqrl t0, (a0) ; bne t0, a1, 1f ; sc.d.rl t1, a2, (a0) ; bnez t1, retry|
+linux-ppc64le-libc|atomic_compare_exchange|ldarx + cmpd + bne- + stdcx. + bne-|
+linux-s390x-libc|atomic_compare_exchange|csg r2, r4, 0(r3)|
+linux-x86_64-libc|atomic_thread_fence_seq_cst|mfence (or lock or QWORD PTR [rsp], 0)|
+linux-aarch64-libc|atomic_thread_fence_seq_cst|dmb ish|
+linux-riscv64-libc|atomic_thread_fence_seq_cst|fence rw, rw|
+linux-ppc64le-libc|atomic_thread_fence_seq_cst|hwsync (sync 0)|
+linux-s390x-libc|atomic_thread_fence_seq_cst|bcr 14, 0|
+linux-x86_64-libc|mutex_fast_path|lock cmpxchg on the 32-bit lock word 0 -> 1; contended: set 2 and futex wait|two-step futex architecture of mtx_lock pthread_mutex_lock cnd_wait

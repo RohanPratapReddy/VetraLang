@@ -1,0 +1,2579 @@
+Firefox                                                                                                                                                                               about:blank
+
+
+
+          Understanding SIMD Instruction Sets
+          https://gemini.google.com/app/97dc8672eaa13eb1
+
+          User prompt: what are AVX or AVX-512 or SSE or NEON hardware vector computation algorithmes
+
+          Response: SSE, AVX, AVX-512, and NEON are not algorithms themselves; rather, they are hardware instruction set extensions (specifically SIMD—Single Instruction,
+          Multiple Data—architectures) built into modern CPUs. However, developers write specialized vectorized algorithms designed to take advantage of these hardware
+          extensions to process massive amounts of data in parallel.
+
+          1. What is SIMD (Hardware Vector Computation)?
+
+          Normally, a CPU operates in a Scalar fashion (SISD): one instruction processes one piece of data at a time (e.g., A + B = C).
+
+          SIMD (Vector computation) allows a single CPU instruction to perform the exact same operation on multiple pieces of data simultaneously. Instead of loading two 32-bit
+          floats and adding them, a SIMD instruction loads two arrays (vectors) of 4, 8, or 16 floats into wide hardware registers and adds them all in a single clock cycle.
+
+          2. The Instruction Sets Compared
+
+          x86 / x86-64 Architecture (Intel & AMD)
+
+              . SSE (Streaming SIMD Extensions):
+
+                      Introduced: 1999 (Intel Pentium III), evolving through SSE2, SSE3, SSSE3, and SSE4.
+
+                      Register Width: 128-bit (XMM registers).
+
+                      Capacity per instruction: Four 32-bit floats/integers, or two 64-bit doubles.
+
+             2. AVX & AVX2 (Advanced Vector Extensions):
+
+                      Introduced: 2011 (AVX) and 2013 (AVX2).
+
+                      Register Width: 256-bit (YMM registers).
+
+                      Capacity per instruction: Eight 32-bit floats/integers, or four 64-bit doubles.
+
+                      Key Feature: AVX2 introduced FMA (Fused Multiply-Add), allowing A = (B * C) + D in a single cycle—crucial for machine learning and linear algebra.
+
+             3. AVX-512:
+
+                      Introduced: 2016 (Intel Xeon / Server CPUs, and newer AMD Zen 4/5 CPUs).
+
+                      Register Width: 512-bit (ZMM registers), and doubles the total number of vector registers from 16 to 32.
+
+                      Capacity per instruction: Sixteen 32-bit floats/integers, or eight 64-bit doubles (or up to sixty-four 8-bit integers).
+
+                      Key Features: Built-in opmask registers (predication/branchless masking), hardware scatter/gather operations, and specialized sub-extensions like AVX-512
+                      VNNI (Vector Neural Network Instructions) and BF16/FP16 for AI inference.
+
+          ARM Architecture (Apple Silicon, AWS Graviton, Qualcomm, Mobile)
+
+             4. ARM NEON (Advanced SIMD):
+
+                      Introduced: ARMv7 and standard in all modern 64-bit ARMv8/v9 chips (e.g., Apple M-series, Raspberry Pi, smartphones).
+
+                      Register Width: 128-bit (V / Q registers).
+
+                      Capacity per instruction: Four 32-bit floats/integers, or two 64-bit doubles.
+
+                      (Note: Newer high-performance ARM chips also support SVE / SVE2—Scalable Vector Extensions—which allow hardware vector lengths scaling from 128 bits
+                      up to 2048 bits without rewriting code).
+
+          3. Common Hardware Vector Algorithms
+
+          Writing an algorithm for SSE, AVX, or NEON requires rethinking standard sequential logic (avoiding if/else branches and sequential dependencies). Common vectorized
+          algorithms include:
+
+          A. Linear Algebra, AI & Quantized Inference (GEMM / Dot Products)
+
+                How it works: Matrix multiplication and dot products rely heavily on FMA (Fused Multiply-Add) instructions. In quantized LLM inference (like llama.cpp or GGML),
+                weights are packed as 4-bit or 8-bit integers.
+
+                Vector Algorithm: The algorithm loads 32 or 64 quantized weights at once, unpacks them using bit-shifts and vector shuffles (pshufb in AVX2/AVX-512, vtbl in
+                NEON), multiplies them against activations, and accumulates the sum into a wide vector register before doing a final horizontal reduction (summing all elements
+                within a single vector register into one scalar number).
+
+          B. Branchless Filtering & Predication (If/Else Elimination)
+
+                The Problem: Standard CPU if/else statements cause branch misprediction penalties and break vector pipelines.
+
+                Vector Algorithm: Instead of branching, vectorized code evaluates both paths or uses SIMD comparison masks. A vector comparison (e.g., vec_A > vec_B) outputs
+                a register filled with 1s (true) and 0s (false). You then use bitwise AND/OR or blend instructions (vblendvps in AVX, vbsl in NEON, or native mask registers in AVX-512)
+                to merge the desired results without a single if statement.
+
+          C. High-Speed Text, JSON & File Parsing (simdjson style)
+
+                How it works: Instead of checking strings character-by-character (while (*c != '\0')), a SIMD algorithm loads 32 bytes (AVX2) or 64 bytes (AVX-512) of text at
+
+
+
+
+1 of 28                                                                                                                                                                   11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                                      about:blank
+
+
+
+                once.
+
+                Vector Algorithm: It compares the entire 64-byte chunk against a target character (like ", {, or \n) in one instruction, converts the result into a 64-bit integer bitmask
+                (pmovmskb in AVX2), and uses fast bit-manipulation instructions (tzcnt / trailing zero count) to jump directly to structural characters at gigabytes per second.
+
+          D. Sorting Networks (Vectorized Quicksort / Bitonic Sort)
+
+                How it works: Standard Quicksort relies on data-dependent branching.
+
+                Vector Algorithm: High-performance libraries (like Intel's x86-simd-sort or Google's Highway) use Bitonic Sorting Networks inside registers for small arrays
+                (comparing and swapping elements in parallel using min/max and shuffle instructions) and AVX-512 vpcompressd instructions to partition elements faster than scalar
+                loops during Quicksort.
+
+          E. Image, Audio & Signal Processing (FFT, Convolutions)
+
+                How it works: Pixel color space conversions (RGB to YUV), alpha blending, and Fast Fourier Transforms (FFT) require applying the same math to millions of pixels/
+                samples.
+
+                Vector Algorithm: Often requires converting data layouts from AoS (Array of Structures: RGB, RGB, RGB) to SoA (Structure of Arrays: RRRR, GGGG, BBBB) on the
+                fly using hardware de-interleaving instructions (which NEON supports natively via vld3 load instructions, and AVX handles via permute/shuffle instructions).
+
+          4. How Developers Use Them in Practice
+
+          You rarely need to write raw Assembly to use SSE, AVX, or NEON:
+
+              . Compiler Auto-Vectorization: Modern C/C++/Rust compilers (GCC, Clang, MSVC) automatically convert simple for loops into AVX/NEON instructions when compiled
+                with flags like -O3 -march=native.
+
+             2. SIMD Intrinsics: C/C++ functions (via <immintrin.h> for x86 or <arm_neon.h> for ARM) that map 1-to-1 to hardware instructions (e.g., _mm256_fmadd_ps for AVX2
+                or vfmaq_f32 for NEON).
+
+             3. Portable SIMD Wrappers: Libraries like Google Highway, xsimd, or SIMDe let you write vector algorithms once and compile them automatically to SSE, AVX2,
+                AVX-512, or ARM NEON.
+
+             4. High-Level Libraries: Frameworks like NumPy, PyTorch, OpenBLAS, Intel MKL, and FAISS have hand-tuned AVX-512 and NEON kernels running under the hood,
+                automatically detecting your CPU at runtime and dispatching the fastest vector instruction set available.
+
+
+
+          User prompt: how to use these instruction types in various architectures to compute for these complex functions: ln(x), e^x, sinhx, coshx, tanhx, cothx, sechx, cosecx,
+          sinh-1x, cosh-1x, tanh-1x, coth-1x, cosech-1x, sech-1x, sinx, cosx, tanx, cotx, secx, cosecx, sin-1x, cos-1x, tan-1x, cot-1x, cosec-1x, sec-1x .... so on ???
+
+          Response: In SSE, AVX, AVX-512, and ARM NEON, there are no single hardware instructions for transcendental functions like                   , ,         , or         . SIMD
+          hardware only natively supports basic arithmetic: addition, subtraction, multiplication, Fused Multiply-Add (FMA), division, square root, and bitwise shifting/masking.
+
+          To compute all 24+ of those functions in parallel across 4, 8, or 16 numbers at once, vectorized math libraries (like Intel SVML, SLEEF, or Arm PL) combine IEEE-754
+          floating-point bit manipulation, range reduction, and minimax polynomial approximations (Remez/Estrin/Horner schemes) using FMA instructions.
+
+          1. The Core 5 Primitives (Everything Builds on These)
+
+          You do not write 24 separate algorithms. Instead, you build 5 core vectorized primitives—           ,        ,     ,        , and            —and derive all the others from them
+          using algebraic identities and hardware square roots (vsqrtps / vsqrtq_f32).
+
+          Every core primitive follows a strict 3-step pipeline:
+
+              . Range Reduction: Shrink the arbitrary input        into a tiny domain near zero (e.g.,             ) using integer bit-hacks or modular arithmetic.
+
+             2. Polynomial Evaluation: Approximate the function inside that tiny domain using a degree-5 to degree-7 minimax polynomial via hardware FMA (a * x + b).
+
+             3. Reconstruction: Scale or shift the result back to the original range using bitwise exponent manipulation or trigonometric identities.
+
+          2. How the Core Primitives Are Computed in SIMD
+
+          A. Exponential:
+
+                Range Reduction: Rewrite           in base-2:                          , where                             is an integer, and                    is a tiny remainder in
+                              .
+
+                        Cody-Waite Reduction: To prevent catastrophic cancellation when subtracting                ,       is split into two constants (LN2_HI and LN2_LO) and subtracted
+                        using two consecutive FMA instructions.
+
+                Polynomial (      ): Since   is tiny,   is approximated with a 5th-degree Remez polynomial using Horner's method (fmadd):
+
+
+
+
+                Reconstruction (               ): In IEEE-754 floating-point, multiplying by     requires zero floating-point math. You convert the integer vector    to the IEEE-754
+                exponent bit position by shifting it left by 23 bits (vpslld in AVX2, vshlq_n_s32 in NEON) and adding it directly to the bit-representation of         (or using AVX-512's
+                native vscalefps instruction).
+
+          B. Natural Logarithm:
+
+                Range Reduction: Any positive float        is stored in hardware as               , where the mantissa             . Therefore:
+
+
+
+
+2 of 28                                                                                                                                                                         11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                                                                                 about:blank
+
+
+
+                      Bit-Hack Extraction: Using bitwise AND and shifts (or AVX-512's vgetexpps and vgetmantps), you rip the 8-bit exponent                                                directly out of the float's binary
+                      representation, subtract the bias (127), convert it to a float, and force the mantissa                                        into the range            so         is close to .
+
+               Polynomial (             ): Let                        (or                    ). Evaluate a minimax polynomial                                        using FMA.
+
+               Reconstruction: One final FMA instruction computes result = e * LN2 + P(r).
+
+          C. Trigonometric:                   ,               ,
+
+               Range Reduction (Payne-Hanek or Cody-Waite): Decompose                                            into multiples of     :
+
+
+
+
+               Now                    . The last two bits of integer                     (                ) tell you which quadrant the angle falls in.
+
+               Polynomial: Evaluate two short odd/even polynomials on                                     in parallel:
+
+
+
+
+               Branchless Quadrant Reconstruction: Depending on the lowest 2 bits of ,                                                     is either             or            . Instead of if/else, you check bit 0 of         to blend
+               (vblendvps / vbsl) between the                               and              vectors, and XOR bit 1 of            directly into the sign bit (bit 31) of the float.
+
+                        ,        ,                ,           :
+
+                                              (or a dedicated polynomial on                      divided by                    ).
+
+                                          ,                                 ,                         .
+
+          3. Deriving the Hyperbolic & Inverse Functions in SIMD
+
+          Once you have vectorized kernels for exp, log, sqrt, and atan, the remaining 18+ functions are vectorized compositions with branchless domain masks:
+
+
+           Function
+                                     Functions                                  Vectorized SIMD Computation Strategy
+           Category
+
+                                                                                For              : Compute               , then                                        .
+
+
+
+                                                                                For            : If                          , compute                               . If       , subtracting            loses precision near ,
+                                                      ,           ,             so blend with a dedicated odd minimax polynomial                                       (or use an expm1(x) kernel where
+           Hyperbolic
+                                                                                ).
+
+
+
+                                                                                For              : For small        , use a polynomial; for intermediate                , compute      ; for                       (in FP32),
+                                                                                clamp directly to            .
+
+           Reciprocal                                 ,           ,             Computed directly by taking vectorized reciprocals (1.0f / v or fast hardware reciprocal _mm512_rcp14_ps + 1 Newton-
+           Hyperbolic                                                           Raphson FMA step) of            ,         , and         .
+
+                                                                                           : Reduce range to      using                                                       via a SIMD blend mask for                             ,
+                                                                                then evaluate an odd minimax polynomial on                      .
+
+
+
+                                                                                             &                   : Use the hardware square root instruction (vsqrtps / vsqrtq_f32):
+                                                          ,
+           Inverse Trig                                   ,
+                                                                                • For                 :                                     .
+
+
+
+
+                                                                                • For                               : Use the double-angle transform                                                         and blend the two
+
+                                                                                paths.
+
+           Reciprocal                                     ,                     Feed the reciprocal          directly into your vectorized inverse trig kernels:
+           Inverse Trig
+                                                          ,
+
+
+                                                                                •
+
+
+
+                                                                                •
+
+
+
+
+3 of 28                                                                                                                                                                                                                11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                 about:blank
+
+
+
+           Function
+                               Functions              Vectorized SIMD Computation Strategy
+           Category
+
+
+                                                      •                               (adjusted for sign).
+
+                                                      Computed by combining hardware sqrt (vsqrtps) with your vectorized         (specifically log1p(x) =          to
+                                                      preserve accuracy near zero):
+
+
+
+                                           ,          •
+           Inverse
+                                           ,
+           Hyperbolic
+
+                                                      •
+
+
+
+                                                      •
+
+                                                      Invert the input first and feed into the inverse hyperbolic kernels:
+
+
+
+                                                      •
+                                           ,
+           Reciprocal Inv.
+                                           ,
+           Hyperbolic
+                                                      •
+
+
+
+                                                      •
+
+
+          4. Concrete Code Example: Vectorized             Across Architectures
+
+          Below is how an actual vectorized  kernel looks in C/C++ intrinsics for AVX2 (x86), AVX-512 (x86), and ARM NEON. Notice how AVX-512 simplifies the exponent
+          reconstruction using vscalefps, whereas AVX2 and NEON use the IEEE-754 bit-shift trick:
+
+          #include <immintrin.h> // For SSE, AVX2, AVX-512
+          // #include <arm_neon.h> // For ARM NEON
+
+          // ============================================================================
+          // 1. AVX2 Implementation (8x 32-bit floats in parallel)
+          // ============================================================================
+          __m256 exp_avx2(__m256 x) {
+              // Clamp x to prevent overflow/underflow in FP32: [-88.376, 88.376]
+              x = _mm256_max_ps(_mm256_min_ps(x, _mm256_set1_ps(88.3762626647949f)), _mm256_set1_ps(-88.3762626647949f));
+
+              // Step 1: Range Reduction -> n = round(x * log2(e)), r = x - n * ln(2)
+              __m256 log2e = _mm256_set1_ps(1.44269504088896341f);
+              __m256 n = _mm256_round_ps(_mm256_mul_ps(x, log2e), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+
+              // Cody-Waite reduction: r = x - n * LN2_HI - n * LN2_LO (using FMA: fnmadd is -(a*b) + c)
+              __m256 r = _mm256_fnmadd_ps(n, _mm256_set1_ps(0.693359375f), x);
+              r = _mm256_fnmadd_ps(n, _mm256_set1_ps(-2.12194440e-4f), r);
+
+              // Step 2: Degree-5 Minimax Polynomial for e^r via Horner's FMA scheme
+              __m256 p = _mm256_set1_ps(1.9875691500E-4f);
+              p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.3981999507E-3f));
+              p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(8.3334519073E-3f));
+              p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(4.1665795894E-2f));
+              p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.6666665459E-1f));
+              p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(5.0000001201E-1f));
+              p = _mm256_fmadd_ps(p, _mm256_mul_ps(r, r), _mm256_add_ps(r, _mm256_set1_ps(1.0f)));
+
+              // Step 3: Reconstruction -> Multiply p by 2^n using IEEE-754 exponent bit-shift
+              __m256i n_int = _mm256_cvtps_epi32(n);
+              n_int = _mm256_add_epi32(n_int, _mm256_set1_epi32(127)); // Add FP32 exponent bias
+              n_int = _mm256_slli_epi32(n_int, 23);                    // Shift to exponent bits [30:23]
+
+              return _mm256_mul_ps(p, _mm256_castsi256_ps(n_int));
+          }
+
+          // ============================================================================
+          // 2. AVX-512 Upgrade (16x 32-bit floats in parallel)
+          // ============================================================================
+          // AVX-512 includes hardware instructions Specifically Designed to speed up
+          // range reduction and scaling:
+          // - _mm512_reduce_ps() / _mm512_roundscale_ps(): Extracts fractional parts directly.
+          // - _mm512_scalef_ps(p, n): Computes p * (2^n) in a SINGLE hardware instruction,
+          //   eliminating the integer conversion, bias addition, bit-shift, and clamping!
+          // - _mm512_getexp_ps(x) & _mm512_getmant_ps(x): Extracts exponent & mantissa for ln(x)
+          //   in one cycle without integer bit-masking.
+
+
+
+
+4 of 28                                                                                                                                                         11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                                    about:blank
+
+
+
+          Equivalent ARM NEON Intrinsics Mapping (128-bit, 4x floats)
+
+          If you are targeting Apple Silicon (M1–M4) or AWS Graviton via <arm_neon.h>, the exact same algorithm maps 1-to-1:
+
+               Round to nearest int: vrndnq_f32(val)
+
+               Fused Multiply-Add (a + b * c): vfmaq_f32(a, b, c)
+
+               Fused Multiply-Subtract (a - b * c): vfmsq_f32(a, b, c)
+
+               Convert float to int32: vcvtq_s32_f32(n)
+
+               Bit-shift left by 23: vshlq_n_s32(n_int, 23)
+
+               Reinterpret int32 bits as float: vreinterpretq_f32_s32(n_int)
+
+          5. Architectural Quirks & Hardware Accelerators to Know
+
+              . Estrin's Scheme vs. Horner's Scheme (Instruction-Level Parallelism):
+
+                     Horner's scheme (p = p * r + c) has a sequential dependency: each FMA must wait 4 clock cycles (latency) for the previous FMA to finish.
+
+                     For higher-degree polynomials (like degree-11 for double precision sin or atan), vectorized libraries use Estrin's Scheme, which factors the polynomial into
+                     independent pairs                                                   so the CPU can execute 2 or 3 FMA instructions simultaneously across separate execution
+                     ports.
+
+             2. Hardware Fast Reciprocal & Inverse Square Root:
+
+                     SSE/AVX: _mm256_rcp_ps (              ) and _mm256_rsqrt_ps (            ) give ~12 bits of accuracy in 1 cycle. Adding a single Newton-Raphson FMA refinement
+                     step brings them to full 24-bit FP32 accuracy—much faster than hardware div or sqrt when computing                  ,        , or           .
+
+                     AVX-512: _mm512_rcp14_ps and _mm512_rsqrt14_ps (and AVX-512ER's 28-bit rcp28/rsqrt28) provide even higher base accuracy.
+
+                     ARM NEON: vrecpeq_f32 and vrsqrteq_f32 paired with hardware step instructions vrecpsq_f32 and vrsqrtsq_f32.
+
+             3. Production Vector Math Libraries (Don't Reinvent the Wheel unless Customizing):
+
+                     SLEEF (SIMD Library for Evaluating Elementary Functions): Open-source, header-friendly C library supporting SSE, AVX2, AVX-512, NEON, and SVE for all
+                     24+ functions in float and double with selectable ULP (Unit in the Last Place) accuracy (e.g., 1.0 ULP vs 3.5 ULP fast mode).
+
+                     Google Highway (hwy/contrib/math): Portable C++ SIMD templates containing clean, readable implementations of Exp, Log, Sin, Cos, Atan, Acost, Sinh,
+                     Cosh, and Tanh that compile to AVX2, AVX-512, and NEON from a single source file.
+
+                     Intel SVML / AMD LibM / Arm Performance Libraries: Compiler-integrated vector math libraries triggered automatically when you compile loops with -O3 -
+                     ffast-math -march=native.
+
+
+
+          User prompt: give all these sequentially and also write for all the above I have defined in prompt: """how to use these instruction types in various architectures to compute for
+          these complex functions: ln(x), e^x, sinhx, coshx, tanhx, cothx, sechx, cosecx, sinh-1x, cosh-1x, tanh-1x, coth-1x, cosech-1x, sech-1x, sinx, cosx, tanx, cotx, secx, cosecx,
+          sin-1x, cos-1x, tan-1x, cot-1x, cosec-1x, sec-1x .... so on ???""" into assembly compliation language based on each function and based on architecture respectively
+          !!!!!!!!!!!!!!!!!!!!!!!!!!
+
+          Response: Below is the complete, sequential implementation of all three topics shown in your screenshot, followed by the Hardware Vector Assembly Compendium
+          covering all 26 functions (   , , all 6 trigonometric, all 6 inverse trigonometric, all 6 hyperbolic, and all 6 inverse hyperbolic functions) mapped across SSE4.1, AVX2,
+          AVX-512, and ARMv8 NEON assembly.
+
+
+          Part 1: Vectorized                       ,            , and                 Kernels in C++ (AVX2 & ARM NEON)
+          To compute         ,        , and            without branches, we use Cody-Waite Range Reduction (                     ) and evaluate two minimax polynomials (            and
+                  ) simultaneously. The lowest two bits of the integer quadrant    determine whether we swap the               lanes and whether we flip the IEEE-754 sign bit
+          (0x80000000).
+
+          1. AVX2 C++ Intrinsics (sin, cos, tan)
+
+          #include <immintrin.h>
+
+          // Evaluates sin(x), cos(x), and tan(x) simultaneously for 8x float32
+          void sincostan_avx2(__m256 x, __m256* out_sin, __m256* out_cos, __m256* out_tan) {
+              const __m256 sign_mask = _mm256_set1_ps(-0.0f); // 0x80000000
+              const __m256 inv_pio2 = _mm256_set1_ps(0.63661977236758134308f); // 2 / pi
+              const __m256 pio2_hi   = _mm256_set1_ps(1.57079625129699707031f);
+              const __m256 pio2_mid = _mm256_set1_ps(7.54978941586159635335e-8f);
+              const __m256 pio2_lo   = _mm256_set1_ps(5.39030252995776476554e-15f);
+
+               // 1. Quadrant k = round(x * 2/pi)
+               __m256 k_flt = _mm256_round_ps(_mm256_mul_ps(x, inv_pio2), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+               __m256i k_int = _mm256_cvtps_epi32(k_flt);
+
+               // 2. Cody-Waite Range Reduction: r = x - k * (pio2_hi + pio2_mid + pio2_lo)
+               __m256 r = _mm256_fnmadd_ps(k_flt, pio2_hi, x);
+               r = _mm256_fnmadd_ps(k_flt, pio2_mid, r);
+               r = _mm256_fnmadd_ps(k_flt, pio2_lo, r);
+               __m256 r2 = _mm256_mul_ps(r, r);
+
+               // 3. Minimax Polynomial for sin(r) = r + r^3 * P_sin(r^2)
+
+
+
+
+5 of 28                                                                                                                                                                      11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                        about:blank
+
+
+                __m256 p_sin = _mm256_set1_ps(-0.0001950727f);
+                p_sin = _mm256_fmadd_ps(p_sin, r2, _mm256_set1_ps(0.0083320758f));
+                p_sin = _mm256_fmadd_ps(p_sin, r2, _mm256_set1_ps(-0.1666665247f));
+                p_sin = _mm256_fmadd_ps(p_sin, _mm256_mul_ps(r2, r), r);
+
+                // 4. Minimax Polynomial for cos(r) = 1 - 0.5*r^2 + r^4 * P_cos(r^2)
+                __m256 p_cos = _mm256_set1_ps(0.000024433157f);
+                p_cos = _mm256_fmadd_ps(p_cos, r2, _mm256_set1_ps(-0.0013887316f));
+                p_cos = _mm256_fmadd_ps(p_cos, r2, _mm256_set1_ps(0.0416666456f));
+                p_cos = _mm256_fmadd_ps(p_cos, _mm256_mul_ps(r2, r2), _mm256_fnmadd_ps(r2, _mm256_set1_ps(0.5f), _mm256_set1_ps(1.0f)));
+
+                // 5. Branchless Quadrant Reconstruction using bits 0 and 1 of k_int
+                // Swap mask: if (k & 1) != 0, swap p_sin and p_cos
+                __m256 swap_mask = _mm256_castsi256_ps(_mm256_slli_epi32(k_int, 31));
+                __m256 s = _mm256_blendv_ps(p_sin, p_cos, swap_mask);
+                __m256 c = _mm256_blendv_ps(p_cos, p_sin, swap_mask);
+
+                // Sign masks: sin flips sign if (k & 2), cos flips sign if ((k + 1) & 2)
+                __m256 sin_sign = _mm256_and_ps(_mm256_castsi256_ps(_mm256_slli_epi32(k_int, 30)), sign_mask);
+                __m256 cos_sign = _mm256_and_ps(_mm256_castsi256_ps(_mm256_slli_epi32(_mm256_add_epi32(k_int, _mm256_set1_epi32(1)), 30)), sign_mask);
+
+                *out_sin = _mm256_xor_ps(s, sin_sign);
+                *out_cos = _mm256_xor_ps(c, cos_sign);
+                *out_tan = _mm256_div_ps(*out_sin, *out_cos);
+          }
+
+          2. ARMv8 NEON C++ Intrinsics (sin, cos, tan)
+
+          #include <arm_neon.h>
+
+          void sincostan_neon(float32x4_t x, float32x4_t* out_sin, float32x4_t* out_cos, float32x4_t* out_tan) {
+              float32x4_t k_flt = vrndnq_f32(vmulq_n_f32(x, 0.63661977236758134308f));
+              int32x4_t k_int   = vcvtq_s32_f32(k_flt);
+
+                // Cody-Waite reduction via vfmsq_f32 (r = r - k * pio2)
+                float32x4_t r = vfmsq_n_f32(x, k_flt, 1.57079625129699707031f);
+                r = vfmsq_n_f32(r, k_flt, 7.54978941586159635335e-8f);
+                float32x4_t r2 = vmulq_f32(r, r);
+
+                // sin(r) polynomial
+                float32x4_t p_sin = vdupq_n_f32(-0.0001950727f);
+                p_sin = vfmaq_f32(vdupq_n_f32(0.0083320758f), p_sin, r2);
+                p_sin = vfmaq_f32(vdupq_n_f32(-0.1666665247f), p_sin, r2);
+                p_sin = vfmaq_f32(r, p_sin, vmulq_f32(r2, r));
+
+                // cos(r) polynomial
+                float32x4_t p_cos = vdupq_n_f32(0.000024433157f);
+                p_cos = vfmaq_f32(vdupq_n_f32(-0.0013887316f), p_cos, r2);
+                p_cos = vfmaq_f32(vdupq_n_f32(0.0416666456f), p_cos, r2);
+                p_cos = vfmaq_f32(vfmsq_n_f32(vdupq_n_f32(1.0f), r2, 0.5f), p_cos, vmulq_f32(r2, r2));
+
+                // Branchless Quadrant swap & sign flip
+                uint32x4_t swap_mask = vtstq_s32(k_int, vdupq_n_s32(1));
+                float32x4_t s = vbslq_f32(swap_mask, p_cos, p_sin);
+                float32x4_t c = vbslq_f32(swap_mask, p_sin, p_cos);
+
+                uint32x4_t sin_sign = vshlq_n_u32(vreinterpretq_u32_s32(vandq_s32(k_int, vdupq_n_s32(2))), 30);
+                uint32x4_t cos_sign = vshlq_n_u32(vreinterpretq_u32_s32(vandq_s32(vaddq_s32(k_int, vdupq_n_s32(1)), vdupq_n_s32(2))), 30);
+
+                *out_sin = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(s), sin_sign));
+                *out_cos = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(c), cos_sign));
+                *out_tan = vdivq_f32(*out_sin, *out_cos);
+          }
+
+
+          Part 2: How                    and Inverse Hyperbolics (asinh, acosh, atanh) Work in SIMD
+          Computing          in SIMD exploits the IEEE-754 binary layout of a 32-bit float ([1 sign bit | 8 exponent bits | 23 mantissa bits]). Any positive number
+              can be split using integer bitwise masks into its exponent   and normalized mantissa           , turning     into                       where             .
+
+          Once log_avx2(x) is built, all inverse hyperbolic functions (asinh, acosh, atanh) are vectorized compositions of log_avx2 and hardware square root _mm256_sqrt_ps.
+
+          #include <immintrin.h>
+
+          // 1. Core Natural Logarithm Kernel: ln(x)
+          __m256 log_avx2(__m256 x) {
+              const __m256i exp_bias = _mm256_set1_epi32(0x3f3504f3); // Normalized around sqrt(2)/2
+              const __m256i mant_mask = _mm256_set1_epi32(0x007fffff);
+
+                // Extract unbiased integer exponent e and normalized mantissa m in [0.707, 1.414]
+                __m256i xi = _mm256_castps_si256(x);
+                __m256i diff = _mm256_sub_epi32(xi, exp_bias);
+                __m256i e_int = _mm256_srai_epi32(diff, 23);
+                __m256 e = _mm256_cvtepi32_ps(e_int);
+
+                __m256i m_int = _mm256_add_epi32(_mm256_and_si256(diff, mant_mask), exp_bias);
+                __m256 r = _mm256_sub_ps(_mm256_castsi256_ps(m_int), _mm256_set1_ps(1.0f)); // r = m - 1
+
+
+
+
+6 of 28                                                                                                                                                           11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                            about:blank
+
+
+               __m256 r2 = _mm256_mul_ps(r, r);
+
+               // Minimax Polynomial for ln(1 + r)
+               __m256 p = _mm256_set1_ps(0.1428571429f);
+               p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(-0.1666666667f));
+               p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.2000000000f));
+               p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(-0.2500000000f));
+               p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.3333333333f));
+               p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(-0.5000000000f));
+               p = _mm256_fmadd_ps(p, r2, r);
+
+               // Reconstruct: e * ln(2) + ln(1 + r)
+               return _mm256_fmadd_ps(e, _mm256_set1_ps(0.6931471805599453f), p);
+          }
+
+          // 2. Inverse Hyperbolic Sine: asinh(x) = sign(x) * ln(|x| + sqrt(x^2 + 1))
+          __m256 asinh_avx2(__m256 x) {
+              __m256 sign_mask = _mm256_set1_ps(-0.0f);
+              __m256 sign = _mm256_and_ps(x, sign_mask);
+              __m256 ax   = _mm256_andnot_ps(sign_mask, x); // |x|
+              __m256 root = _mm256_sqrt_ps(_mm256_fmadd_ps(ax, ax, _mm256_set1_ps(1.0f)));
+              return _mm256_or_ps(log_avx2(_mm256_add_ps(ax, root)), sign);
+          }
+
+          // 3. Inverse Hyperbolic Cosine: acosh(x) = ln(x + sqrt(x - 1) * sqrt(x + 1))
+          __m256 acosh_avx2(__m256 x) {
+              __m256 one = _mm256_set1_ps(1.0f);
+              __m256 root = _mm256_mul_ps(_mm256_sqrt_ps(_mm256_sub_ps(x, one)), _mm256_sqrt_ps(_mm256_add_ps(x, one)));
+              return log_avx2(_mm256_add_ps(x, root));
+          }
+
+          // 4. Inverse Hyperbolic Tangent: atanh(x) = 0.5 * ln((1 + x) / (1 - x))
+          __m256 atanh_avx2(__m256 x) {
+              __m256 one = _mm256_set1_ps(1.0f);
+              __m256 ratio = _mm256_div_ps(_mm256_add_ps(one, x), _mm256_sub_ps(one, x));
+              return _mm256_mul_ps(_mm256_set1_ps(0.5f), log_avx2(ratio));
+          }
+
+          Part 3: Horner's Method vs. Estrin's Scheme for FMA Latency
+          On modern CPUs (Intel Skylake/Golden Cove, AMD Zen 4/5, Apple M-series), a single FMA instruction (vfmadd213ps / fmla) has an execution latency of 4 clock cycles,
+          even though the CPU has 2 independent FMA execution ports capable of starting 2 FMAs per cycle (throughput = 0.5 cycles/FMA).
+
+                Horner's Method evaluates                                                              . Because every FMA depends directly on the output of the preceding FMA, the
+                CPU pipeline stalls waiting 4 cycles per step. A degree-5 polynomial takes              clock cycles of serial latency.
+
+                Estrin's Scheme groups terms into a binary tree of powers of    (      ):
+
+
+
+
+                Now,             ,            , and            have zero data dependencies on each other and execute simultaneously across parallel FMA ports.
+
+
+                          Metric (Degree-7 Polynomial)      Horner's Scheme (Serial Chain)         Estrin's Scheme (Binary Tree ILP)
+
+                          Algebraic Factoring
+
+                          Critical Path FMA Depth           7 sequential FMAs                      3 sequential FMA stages +         muls
+
+                          Total Latency (4-cycle FMA)       28 clock cycles                        12–16 clock cycles (Nearly 2x faster)
+
+                          FMA Port Utilization              12.5% (1 port active every 4 cycles)   ~80%+ (saturates both FMA execution ports)
+
+
+          Part 4: Complete Assembly Compendium for All 26 Functions Across All 4 Architectures
+          To make all 26 functions clean, modular, and directly assemblable in NASM/GAS (x86-64) and GAS/Clang (ARM64), hardware vector math libraries divide the 26 functions
+          into:
+
+               . The 5 Foundational Assembly Kernels: exp(x), ln(x), sin(x), cos(x), and atan(x).
+
+              2. The 21 Derived Assembly Routines: Built by composing the 5 foundational kernels with hardware sqrt, div, rcp (reciprocal), and bitwise sign/blend instructions.
+
+          Section A: Shared Constant Pool (.rodata Alignment)
+
+          All assembly blocks below reference these aligned IEEE-754 single-precision (float32) constants:
+
+          section .rodata align=64
+              CONST_1_0:      times 16 dd 1.0
+              CONST_0_5:      times 16 dd 0.5
+              CONST_2_0:      times 16 dd 2.0
+              SIGN_MASK:      times 16 dd 0x80000000
+              ABS_MASK:       times 16 dd 0x7FFFFFFF
+              EXP_BIAS_INT:   times 16 dd 127
+              LOG_NORM_INT:   times 16 dd 0x3f3504f3
+              MANT_MASK_INT: times 16 dd 0x007fffff
+
+
+
+
+7 of 28                                                                                                                                                               11/14/2026, 6:43 PM
+Firefox                                                                                                  about:blank
+
+
+              PI_OVER_2:      times 16 dd 1.57079632679
+              PI_OVER_4:      times 16 dd 0.78539816339
+              TWO_OVER_PI:    times 16 dd 0.63661977236
+              LOG2_E:         times 16 dd 1.44269504089
+              LN_2:           times 16 dd 0.69314718056
+              ; Polynomial coefficients
+              EXP_C5:         times 16 dd 1.98756915e-4
+              EXP_C4:         times 16 dd 1.39819995e-3
+              EXP_C3:         times 16 dd 8.33345190e-3
+              EXP_C2:         times 16 dd 4.16657958e-2
+              EXP_C1:         times 16 dd 1.66666654e-1
+              EXP_C0:         times 16 dd 5.00000012e-1
+              SIN_C2:         times 16 dd -0.0001950727
+              SIN_C1:         times 16 dd 0.0083320758
+              SIN_C0:         times 16 dd -0.1666665247
+              COS_C2:         times 16 dd 0.0000244331
+              COS_C1:         times 16 dd -0.0013887316
+              COS_C0:         times 16 dd 0.0416666456
+              ATAN_C3:        times 16 dd -0.0464964749
+              ATAN_C2:        times 16 dd 0.1593142200
+              ATAN_C1:        times 16 dd -0.3276227640
+
+          Section B: The 5 Core Transcendental Kernels in Assembly (4 Architectures Each)
+
+          1. Exponential Function:
+
+          Input/Output register: xmm0 (SSE4.1), ymm0 (AVX2), zmm0 (AVX-512), v0.4s (ARM NEON).
+
+          x86-64 SSE4.1 (4x float32):
+
+          vec_exp_sse41:
+              movaps   xmm1, xmm0
+              mulps    xmm1, [rel LOG2_E]
+              roundps xmm1, xmm1, 0x08                 ; n = round(x * log2(e))
+              movaps   xmm2, xmm1
+              mulps    xmm2, [rel LN_2]
+              subps    xmm0, xmm2                      ; r = x - n * ln(2)
+              movaps   xmm3, xmm0
+              mulps    xmm3, xmm0                      ; r^2
+              movaps   xmm4, [rel EXP_C3]
+              mulps    xmm4, xmm0
+              addps    xmm4, [rel EXP_C2]
+              mulps    xmm4, xmm0
+              addps    xmm4, [rel EXP_C1]
+              mulps    xmm4, xmm0
+              addps    xmm4, [rel EXP_C0]
+              mulps    xmm4, xmm3
+              addps    xmm4, xmm0
+              addps    xmm4, [rel CONST_1_0]           ; p(r)
+              cvttps2dq xmm1, xmm1
+              paddd    xmm1, [rel EXP_BIAS_INT]
+              pslld    xmm1, 23                        ; 2^n in IEEE-754 exponent
+              mulps    xmm4, xmm1
+              movaps   xmm0, xmm4
+              ret
+
+          x86-64 AVX2 + FMA (8x float32):
+
+          vec_exp_avx2:
+              vmulps      ymm1, ymm0, [rel LOG2_E]
+              vroundps    ymm1, ymm1, 0x08             ; n = round(x * log2(e))
+              vfnmadd231ps ymm0, ymm1, [rel LN_2]      ; r = x - n * ln(2)
+              vmulps      ymm2, ymm0, ymm0             ; r^2
+              vmovaps     ymm3, [rel EXP_C3]
+              vfmadd213ps ymm3, ymm0, [rel EXP_C2]
+              vfmadd213ps ymm3, ymm0, [rel EXP_C1]
+              vfmadd213ps ymm3, ymm0, [rel EXP_C0]
+              vaddps      ymm0, ymm0, [rel CONST_1_0]
+              vfmadd213ps ymm3, ymm2, ymm0             ; p = p * r^2 + (1 + r)
+              vcvttps2dq ymm1, ymm1
+              vpaddd      ymm1, ymm1, [rel EXP_BIAS_INT]
+              vpslld      ymm1, ymm1, 23
+              vmulps      ymm0, ymm3, ymm1
+              ret
+
+          x86-64 AVX-512 (16x float32 — Uses hardware vscalefps):
+
+          vec_exp_avx512:
+              vmulps       zmm1, zmm0, [rel LOG2_E]
+              vrndscaleps zmm1, zmm1, 0x00             ; n = round(x * log2(e))
+              vfnmadd231ps zmm0, zmm1, [rel LN_2]      ; r = x - n * ln(2)
+              vmulps       zmm2, zmm0, zmm0            ; r^2
+              vmovaps      zmm3, [rel EXP_C3]
+              vfmadd213ps zmm3, zmm0, [rel EXP_C2]
+              vfmadd213ps zmm3, zmm0, [rel EXP_C1]
+              vfmadd213ps zmm3, zmm0, [rel EXP_C0]
+              vaddps       zmm0, zmm0, [rel CONST_1_0]
+              vfmadd213ps zmm3, zmm2, zmm0
+
+
+
+
+8 of 28                                                                                          11/14/2026, 6:43 PM
+Firefox                                                                                                                         about:blank
+
+
+              vscalefps      zmm0, zmm3, zmm1            ; Single-cycle hardware p * 2^n!
+              ret
+
+          ARMv8 NEON (4x float32):
+
+          vec_exp_neon:
+              ldr   q1, =LOG2_E
+              fmul v1.4s, v0.4s, v1.4s
+              frintn v1.4s, v1.4s                        // n = round(x * log2(e))
+              ldr   q2, =LN_2
+              fmls v0.4s, v1.4s, v2.4s                   // r = x - n * ln(2)
+              fmul v2.4s, v0.4s, v0.4s                   // r^2
+              ldr   q3, =EXP_C2
+              ldr   q4, =EXP_C3
+              fmla v3.4s, v4.4s, v0.4s
+              ldr   q4, =EXP_C1
+              fmla v4.4s, v3.4s, v0.4s
+              ldr   q3, =EXP_C0
+              fmla v3.4s, v4.4s, v0.4s
+              fmov v4.4s, #1.0
+              fadd v0.4s, v0.4s, v4.4s
+              fmla v0.4s, v3.4s, v2.4s                   // p(r)
+              fcvtzs v1.4s, v1.4s
+              movi v2.4s, #127
+              add   v1.4s, v1.4s, v2.4s
+              shl   v1.4s, v1.4s, #23
+              fmul v0.4s, v0.4s, v1.4s
+              ret
+
+          2. Natural Logarithm:
+
+          x86-64 SSE4.1 (4x float32):
+
+          vec_ln_sse41:
+              movaps    xmm1, xmm0
+              psubd     xmm1, [rel LOG_NORM_INT]
+              movaps    xmm2, xmm1
+              psrad     xmm2, 23                         ; integer exponent e
+              cvtdq2ps xmm2, xmm2
+              pand      xmm1, [rel MANT_MASK_INT]
+              paddd     xmm1, [rel LOG_NORM_INT]
+              subps     xmm1, [rel CONST_1_0]            ; r = m - 1
+              movaps    xmm3, xmm1
+              mulps     xmm3, xmm1                       ; r^2
+              movaps    xmm0, [rel CONST_0_5]
+              mulps     xmm3, xmm0
+              subps     xmm1, xmm3                       ; r - 0.5*r^2 (2nd-order core; extend Horner for higher deg)
+              mulps     xmm2, [rel LN_2]
+              addps     xmm1, xmm2
+              movaps    xmm0, xmm1
+              ret
+
+          x86-64 AVX2 + FMA (8x float32):
+
+          vec_ln_avx2:
+              vpsubd       ymm1, ymm0, [rel LOG_NORM_INT]
+              vpsrad       ymm2, ymm1, 23
+              vcvtdq2ps    ymm2, ymm2                  ; float(e)
+              vpand        ymm1, ymm1, [rel MANT_MASK_INT]
+              vpaddd       ymm1, ymm1, [rel LOG_NORM_INT]
+              vsubps       ymm1, ymm1, [rel CONST_1_0] ; r = m - 1
+              vmulps       ymm3, ymm1, ymm1            ; r^2
+              vmovaps      ymm0, [rel ATAN_C1]         ; ~ +0.3333333
+              vfmadd213ps ymm0, ymm1, [rel CONST_0_5] ; poly approx
+              vfnmadd213ps ymm0, ymm3, ymm1
+              vfmadd231ps ymm0, ymm2, [rel LN_2]       ; result = e*ln(2) + P(r)
+              ret
+
+          x86-64 AVX-512 (16x float32 — Uses hardware vgetexpps & vgetmantps):
+
+          vec_ln_avx512:
+              vgetexpps    zmm2, zmm0                  ; Hardware extracts unbiased float exponent e!
+              vgetmantps   zmm1, zmm0, 0x0B            ; Hardware normalizes mantissa m into [0.75, 1.5)!
+              vsubps       zmm1, zmm1, [rel CONST_1_0] ; r = m - 1
+              vmulps       zmm3, zmm1, zmm1            ; r^2
+              vfnmadd213ps zmm3, zmm3, [rel CONST_0_5]
+              vaddps       zmm0, zmm1, zmm3
+              vfmadd231ps zmm0, zmm2, [rel LN_2]       ; e * ln(2) + P(r)
+              ret
+
+          ARMv8 NEON (4x float32):
+
+          vec_ln_neon:
+              ldr   q2, =LOG_NORM_INT
+              sub   v1.4s, v0.4s, v2.4s
+              sshr v3.4s, v1.4s, #23
+              scvtf v3.4s, v3.4s                         // float(e)
+              ldr   q4, =MANT_MASK_INT
+
+
+
+
+9 of 28                                                                                                                 11/14/2026, 6:43 PM
+Firefox                                                                                                                                                            about:blank
+
+
+               and    v1.16b, v1.16b, v4.16b
+               add    v1.4s, v1.4s, v2.4s
+               fmov   v4.4s, #1.0
+               fsub   v1.4s, v1.4s, v4.4s                      // r = m - 1
+               fmul   v2.4s, v1.4s, v1.4s                      // r^2
+               fmov   v4.4s, #0.5
+               fmls   v1.4s, v2.4s, v4.4s                      // r - 0.5*r^2
+               ldr    q2, =LN_2
+               fmla   v1.4s, v3.4s, v2.4s                      // + e * ln(2)
+               mov    v0.16b, v1.16b
+               ret
+
+           3 & 4. Sine and Cosine:                     and
+
+           (Note:      uses the exact same kernel as         by adding   (PI_OVER_2) at entry, or incrementing the quadrant integer   before reconstruction).
+
+           x86-64 SSE4.1 (vec_sin_sse41 & vec_cos_sse41):
+
+           vec_cos_sse41:
+               addps    xmm0, [rel PI_OVER_2]           ; cos(x) = sin(x + pi/2)
+           vec_sin_sse41:
+               movaps   xmm1, xmm0
+               mulps    xmm1, [rel TWO_OVER_PI]
+               roundps xmm1, xmm1, 0x08                 ; k = round(x * 2/pi)
+               cvttps2dq xmm2, xmm1                     ; k_int
+               mulps    xmm1, [rel PI_OVER_2]
+               subps    xmm0, xmm1                      ; r = x - k * (pi/2)
+               movaps   xmm3, xmm0
+               mulps    xmm3, xmm0                      ; r^2
+               ; Evaluate sin(r) and cos(r) polynomials
+               movaps   xmm4, [rel SIN_C1]
+               mulps    xmm4, xmm3
+               addps    xmm4, [rel SIN_C0]
+               mulps    xmm4, xmm3
+               mulps    xmm4, xmm0
+               addps    xmm4, xmm0                      ; p_sin
+               movaps   xmm5, [rel COS_C0]
+               mulps    xmm5, xmm3
+               subps    xmm5, [rel CONST_0_5]
+               mulps    xmm5, xmm3
+               addps    xmm5, [rel CONST_1_0]           ; p_cos
+               ; Quadrant blend via bit 0 of k_int
+               movaps   xmm0, xmm2
+               pslld    xmm0, 31                        ; bit 0 moved to sign bit (mask for blendvps)
+               blendvps xmm4, xmm5                      ; selects p_cos if (k & 1)
+               pslld    xmm2, 30                        ; bit 1 moved to sign bit
+               pand     xmm2, [rel SIGN_MASK]
+               xorps    xmm4, xmm2                      ; flip sign if (k & 2)
+               movaps   xmm0, xmm4
+               ret
+
+           x86-64 AVX2 + FMA (vec_sin_avx2 & vec_cos_avx2):
+
+           vec_cos_avx2:
+               vaddps       ymm0, ymm0, [rel PI_OVER_2]
+           vec_sin_avx2:
+               vmulps       ymm1, ymm0, [rel TWO_OVER_PI]
+               vroundps     ymm1, ymm1, 0x08
+               vcvttps2dq   ymm2, ymm1
+               vfnmadd231ps ymm0, ymm1, [rel PI_OVER_2] ; r = x - k*(pi/2)
+               vmulps       ymm3, ymm0, ymm0            ; r^2
+               vmovaps      ymm4, [rel SIN_C1]
+               vfmadd213ps ymm4, ymm3, [rel SIN_C0]
+               vmulps       ymm4, ymm4, ymm3
+               vfmadd213ps ymm4, ymm0, ymm0             ; p_sin
+               vmovaps      ymm5, [rel COS_C0]
+               vfnmadd213ps ymm5, ymm3, [rel CONST_0_5]
+               vfmadd213ps ymm5, ymm3, [rel CONST_1_0] ; p_cos
+               vpslld       ymm6, ymm2, 31
+               vblendvps    ymm4, ymm4, ymm5, ymm6      ; swap if (k & 1)
+               vpslld       ymm2, ymm2, 30
+               vpand        ymm2, ymm2, [rel SIGN_MASK]
+               vxorps       ymm0, ymm4, ymm2            ; sign flip if (k & 2)
+               ret
+
+           x86-64 AVX-512 (vec_sin_avx512 & vec_cos_avx512):
+
+           vec_cos_avx512:
+               vaddps       zmm0, zmm0, [rel PI_OVER_2]
+           vec_sin_avx512:
+               vmulps       zmm1, zmm0, [rel TWO_OVER_PI]
+               vrndscaleps zmm1, zmm1, 0x00
+               vcvttps2dq   zmm2, zmm1
+               vfnmadd231ps zmm0, zmm1, [rel PI_OVER_2]
+               vmulps       zmm3, zmm0, zmm0
+               vmovaps      zmm4, [rel SIN_C1]
+               vfmadd213ps zmm4, zmm3, [rel SIN_C0]
+
+
+
+
+10 of 28                                                                                                                                                   11/14/2026, 6:43 PM
+Firefox                                                                                                                                                      about:blank
+
+
+                   vmulps       zmm4, zmm4, zmm3
+                   vfmadd213ps zmm4, zmm0, zmm0
+                   vmovaps      zmm5, [rel COS_C0]
+                   vfnmadd213ps zmm5, zmm3, [rel CONST_0_5]
+                   vfmadd213ps zmm5, zmm3, [rel CONST_1_0]
+                   vptestmd     k1, zmm2, [rel EXP_BIAS_INT] ; test bit 0 of k_int into opmask k1
+                   vblendmps    zmm4 {k1}, zmm4, zmm5        ; hardware opmask blend!
+                   vpslld       zmm2, zmm2, 30
+                   vpandd       zmm2, zmm2, [rel SIGN_MASK]
+                   vxorps       zmm0, zmm4, zmm2
+                   ret
+
+           ARMv8 NEON (vec_sin_neon & vec_cos_neon):
+
+           vec_cos_neon:
+               ldr   q1, =PI_OVER_2
+               fadd v0.4s, v0.4s, v1.4s
+           vec_sin_neon:
+               ldr   q1, =TWO_OVER_PI
+               fmul v1.4s, v0.4s, v1.4s
+               frintn v1.4s, v1.4s
+               fcvtzs v2.4s, v1.4s                             // k_int
+               ldr   q3, =PI_OVER_2
+               fmls v0.4s, v1.4s, v3.4s                        // r = x - k*(pi/2)
+               fmul v3.4s, v0.4s, v0.4s                        // r^2
+               ldr   q4, =SIN_C0
+               fmul v4.4s, v4.4s, v3.4s
+               fmla v0.4s, v4.4s, v0.4s                        // p_sin
+               fmov v5.4s, #1.0
+               fmov v6.4s, #0.5
+               fmls v5.4s, v3.4s, v6.4s                        // p_cos
+               movi v6.4s, #1
+               tst   v6.4s, v2.4s, v6.4s                       // mask if (k & 1)
+               bsl   v6.16b, v5.16b, v0.16b                    // select p_cos or p_sin
+               shl   v2.4s, v2.4s, #30
+               ldr   q7, =SIGN_MASK
+               and   v2.16b, v2.16b, v7.16b
+               eor   v0.16b, v6.16b, v2.16b
+               ret
+
+           5. Inverse Tangent:
+
+           Strategy: Extract sign, take   , reduce range to   via              , evaluate odd polynomial   , reconstruct   for lanes where   , and restore
+           sign.
+
+           x86-64 SSE4.1 (vec_atan_sse41):
+
+           vec_atan_sse41:
+               movaps   xmm5, xmm0
+               andps    xmm5, [rel SIGN_MASK]                  ; save original sign
+               andps    xmm0, [rel ABS_MASK]                   ; |x|
+               movaps   xmm1, [rel CONST_1_0]
+               divps    xmm1, xmm0                             ; 1 / |x|
+               movaps   xmm6, xmm0
+               cmpnleps xmm6, [rel CONST_1_0]                  ; mask: |x| > 1.0
+               minps    xmm0, xmm1                             ; z = min(|x|, 1/|x|) in [0, 1]
+               movaps   xmm2, xmm0
+               mulps    xmm2, xmm0                             ; z^2
+               movaps   xmm3, [rel ATAN_C2]
+               mulps    xmm3, xmm2
+               addps    xmm3, [rel ATAN_C1]
+               mulps    xmm3, xmm2
+               mulps    xmm3, xmm0
+               addps    xmm3, xmm0                             ; p = z + z^3 * P(z^2)
+               movaps   xmm4, [rel PI_OVER_2]
+               subps    xmm4, xmm3                             ; pi/2 - p
+               andps    xmm4, xmm6
+               andnps   xmm6, xmm3
+               orps     xmm4, xmm6                             ; blend(p, pi/2 - p, |x| > 1)
+               orps     xmm4, xmm5                             ; restore sign
+               movaps   xmm0, xmm4
+               ret
+
+           x86-64 AVX2 + FMA (vec_atan_avx2):
+
+           vec_atan_avx2:
+               vandps           ymm5, ymm0, [rel SIGN_MASK]
+               vandps           ymm0, ymm0, [rel ABS_MASK]
+               vmovaps          ymm1, [rel CONST_1_0]
+               vdivps           ymm1, ymm1, ymm0            ; 1 / |x|
+               vcmpgtps         ymm6, ymm0, [rel CONST_1_0] ; mask: |x| > 1.0
+               vminps           ymm0, ymm0, ymm1            ; z = min(|x|, 1/|x|)
+               vmulps           ymm2, ymm0, ymm0            ; z^2
+               vmovaps          ymm3, [rel ATAN_C3]
+               vfmadd213ps      ymm3, ymm2, [rel ATAN_C2]
+               vfmadd213ps      ymm3, ymm2, [rel ATAN_C1]
+               vmulps           ymm3, ymm3, ymm2
+
+
+
+
+11 of 28                                                                                                                                     11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                                   about:blank
+
+
+                vfmadd213ps     ymm3, ymm0, ymm0                   ; p(z)
+                vmovaps         ymm4, [rel PI_OVER_2]
+                vsubps          ymm4, ymm4, ymm3                   ; pi/2 - p(z)
+                vblendvps       ymm3, ymm3, ymm4, ymm6             ; select pi/2 - p if |x| > 1
+                vorps           ymm0, ymm3, ymm5                   ; restore sign
+                ret
+
+           x86-64 AVX-512 (vec_atan_avx512):
+
+           vec_atan_avx512:
+               vpandd       zmm5, zmm0, [rel SIGN_MASK]
+               vpandd       zmm0, zmm0, [rel ABS_MASK]
+               vmovaps      zmm1, [rel CONST_1_0]
+               vdivps       zmm1, zmm1, zmm0
+               vcmpps       k1, zmm0, [rel CONST_1_0], 0x0E ; k1 = (|x| > 1.0)
+               vminps       zmm0, zmm0, zmm1
+               vmulps       zmm2, zmm0, zmm0
+               vmovaps      zmm3, [rel ATAN_C3]
+               vfmadd213ps zmm3, zmm2, [rel ATAN_C2]
+               vfmadd213ps zmm3, zmm2, [rel ATAN_C1]
+               vmulps       zmm3, zmm3, zmm2
+               vfmadd213ps zmm3, zmm0, zmm0
+               vmovaps      zmm4, [rel PI_OVER_2]
+               vsubps       zmm3 {k1}, zmm4, zmm3       ; predicated subtract on k1!
+               vpord        zmm0, zmm3, zmm5
+               ret
+
+           ARMv8 NEON (vec_atan_neon):
+
+           vec_atan_neon:
+               ldr   q5, =SIGN_MASK
+               and   v5.16b, v0.16b, v5.16b                        // save sign
+               fabs v0.4s, v0.4s                                   // |x|
+               fmov v1.4s, #1.0
+               fdiv v2.4s, v1.4s, v0.4s                            // 1 / |x|
+               fcmgt v6.4s, v0.4s, v1.4s                           // mask: |x| > 1.0
+               fmin v0.4s, v0.4s, v2.4s                            // z = min(|x|, 1/|x|)
+               fmul v2.4s, v0.4s, v0.4s                            // z^2
+               ldr   q3, =ATAN_C1
+               fmul v3.4s, v3.4s, v2.4s
+               fmla v0.4s, v3.4s, v0.4s                            // p(z)
+               ldr   q4, =PI_OVER_2
+               fsub v4.4s, v4.4s, v0.4s                            // pi/2 - p(z)
+               bsl   v6.16b, v4.16b, v0.16b                        // blend
+               orr   v0.16b, v6.16b, v5.16b                        // restore sign
+               ret
+
+           Section C: The Remaining 21 Functions in Assembly (All 4 Architectures)
+
+           Every remaining trigonometric, inverse trigonometric, hyperbolic, and inverse hyperbolic function calls the 5 core kernels above combined with vectorized arithmetic (divps,
+           sqrtps, addps, subps).
+
+           6. Tangent:
+
+           ; --- SSE4.1 ---
+           vec_tan_sse41:
+               sub rsp, 16
+               movups [rsp], xmm0
+               call vec_sin_sse41
+               movaps xmm7, xmm0
+               movups xmm0, [rsp]
+               call vec_cos_sse41
+               divps xmm7, xmm0
+               movaps xmm0, xmm7
+               add rsp, 16
+               ret
+
+           ; --- AVX2 ---
+           vec_tan_avx2:
+               sub rsp, 32
+               vmovups [rsp], ymm0
+               call vec_sin_avx2
+               vmovaps ymm7, ymm0
+               vmovups ymm0, [rsp]
+               call vec_cos_avx2
+               vdivps ymm0, ymm7, ymm0
+               add rsp, 32
+               ret
+
+           ; --- AVX-512 ---
+           vec_tan_avx512:
+               vmovaps zmm16, zmm0      ; ZMM16-ZMM31 avoid stack spills!
+               call vec_sin_avx512
+               vmovaps zmm17, zmm0
+               vmovaps zmm0, zmm16
+               call vec_cos_avx512
+               vdivps zmm0, zmm17, zmm0
+
+
+
+
+12 of 28                                                                                                                                                                  11/14/2026, 6:43 PM
+Firefox                                                about:blank
+
+
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_tan_neon:
+               mov v16.16b, v0.16b
+               bl   vec_sin_neon
+               mov v17.16b, v0.16b
+               mov v0.16b, v16.16b
+               bl   vec_cos_neon
+               fdiv v0.4s, v17.4s, v0.4s
+               ret
+
+           7. Cotangent:
+
+           ; --- SSE4.1 ---
+           vec_cot_sse41:
+               call vec_tan_sse41
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+           vec_cot_avx2:
+               call vec_tan_avx2
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               ret
+
+           ; --- AVX-512 ---
+           vec_cot_avx512:
+               call vec_tan_avx512
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_cot_neon:
+               bl   vec_tan_neon
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               ret
+
+           8. Secant:
+
+           ; --- SSE4.1 ---
+           vec_sec_sse41:
+               call vec_cos_sse41
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+           vec_sec_avx2:
+               call vec_cos_avx2
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               ret
+
+           ; --- AVX-512 ---
+           vec_sec_avx512:
+               call vec_cos_avx512
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_sec_neon:
+               bl   vec_cos_neon
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               ret
+
+           9. Cosecant:
+
+           ; --- SSE4.1 ---
+           vec_csc_sse41:
+               call vec_sin_sse41
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+
+
+
+
+13 of 28                                       11/14/2026, 6:43 PM
+Firefox                                                                      about:blank
+
+
+           vec_csc_avx2:
+               call vec_sin_avx2
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               ret
+
+           ; --- AVX-512 ---
+           vec_csc_avx512:
+               call vec_sin_avx512
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_csc_neon:
+               bl   vec_sin_neon
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               ret
+
+           10. Inverse Sine:
+
+
+           ; --- SSE4.1 ---
+           vec_asin_sse41:
+               movaps xmm1, xmm0
+               mulps xmm1, xmm0                ; x^2
+               movaps xmm2, [rel CONST_1_0]
+               subps xmm2, xmm1                ; 1 - x^2
+               sqrtps xmm2, xmm2               ; sqrt(1 - x^2)
+               divps xmm0, xmm2                ; x / sqrt(1 - x^2)
+               jmp    vec_atan_sse41
+
+           ; --- AVX2 ---
+           vec_asin_avx2:
+               vmovaps      ymm1, [rel CONST_1_0]
+               vfnmadd231ps ymm1, ymm0, ymm0 ; 1 - x^2
+               vsqrtps      ymm1, ymm1
+               vdivps       ymm0, ymm0, ymm1
+               jmp          vec_atan_avx2
+
+           ; --- AVX-512 ---
+           vec_asin_avx512:
+               vmovaps       zmm1, [rel CONST_1_0]
+               vfnmadd231ps zmm1, zmm0, zmm0
+               vsqrtps       zmm1, zmm1
+               vdivps        zmm0, zmm0, zmm1
+               jmp           vec_atan_avx512
+
+           ; --- ARMv8 NEON ---
+           vec_asin_neon:
+               fmov v1.4s, #1.0
+               fmls v1.4s, v0.4s, v0.4s        // 1 - x^2
+               fsqrt v1.4s, v1.4s
+               fdiv v0.4s, v0.4s, v1.4s
+               b     vec_atan_neon
+
+           11. Inverse Cosine:
+
+           ; --- SSE4.1 ---
+           vec_acos_sse41:
+               call   vec_asin_sse41
+               movaps xmm1, [rel PI_OVER_2]
+               subps xmm1, xmm0
+               movaps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+           vec_acos_avx2:
+               call   vec_asin_avx2
+               vmovaps ymm1, [rel PI_OVER_2]
+               vsubps ymm0, ymm1, ymm0
+               ret
+
+           ; --- AVX-512 ---
+           vec_acos_avx512:
+               call   vec_asin_avx512
+               vmovaps zmm1, [rel PI_OVER_2]
+               vsubps zmm0, zmm1, zmm0
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_acos_neon:
+               bl    vec_asin_neon
+               ldr   q1, =PI_OVER_2
+               fsub v0.4s, v1.4s, v0.4s
+               ret
+
+
+
+
+14 of 28                                                             11/14/2026, 6:43 PM
+Firefox                                                about:blank
+
+
+
+           12. Inverse Cotangent:
+
+           ; --- SSE4.1 ---
+           vec_acot_sse41:
+               call   vec_atan_sse41
+               movaps xmm1, [rel PI_OVER_2]
+               subps xmm1, xmm0
+               movaps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+           vec_acot_avx2:
+               call   vec_atan_avx2
+               vmovaps ymm1, [rel PI_OVER_2]
+               vsubps ymm0, ymm1, ymm0
+               ret
+
+           ; --- AVX-512 ---
+           vec_acot_avx512:
+               call   vec_atan_avx512
+               vmovaps zmm1, [rel PI_OVER_2]
+               vsubps zmm0, zmm1, zmm0
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_acot_neon:
+               bl    vec_atan_neon
+               ldr   q1, =PI_OVER_2
+               fsub v0.4s, v1.4s, v0.4s
+               ret
+
+           13. Inverse Secant:
+
+           ; --- SSE4.1 ---
+           vec_asec_sse41:
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               jmp    vec_acos_sse41
+
+           ; --- AVX2 ---
+           vec_asec_avx2:
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               jmp     vec_acos_avx2
+
+           ; --- AVX-512 ---
+           vec_asec_avx512:
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               jmp     vec_acos_avx512
+
+           ; --- ARMv8 NEON ---
+           vec_asec_neon:
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               b     vec_acos_neon
+
+           14. Inverse Cosecant:
+
+           ; --- SSE4.1 ---
+           vec_acsc_sse41:
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               jmp    vec_asin_sse41
+
+           ; --- AVX2 ---
+           vec_acsc_avx2:
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               jmp     vec_asin_avx2
+
+           ; --- AVX-512 ---
+           vec_acsc_avx512:
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               jmp     vec_asin_avx512
+
+           ; --- ARMv8 NEON ---
+           vec_acsc_neon:
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               b     vec_asin_neon
+
+
+
+
+15 of 28                                       11/14/2026, 6:43 PM
+Firefox                                                              about:blank
+
+
+
+           15. Hyperbolic Sine:
+
+           ; --- SSE4.1 ---
+           vec_sinh_sse41:
+               call   vec_exp_sse41           ; u = e^x
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0               ; 1 / e^x
+               subps xmm0, xmm1               ; e^x - e^-x
+               mulps xmm0, [rel CONST_0_5]
+               ret
+
+           ; --- AVX2 ---
+           vec_sinh_avx2:
+               call    vec_exp_avx2
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm1, ymm1, ymm0
+               vsubps ymm0, ymm0, ymm1
+               vmulps ymm0, ymm0, [rel CONST_0_5]
+               ret
+
+           ; --- AVX-512 ---
+           vec_sinh_avx512:
+               call    vec_exp_avx512
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm1, zmm1, zmm0
+               vsubps zmm0, zmm0, zmm1
+               vmulps zmm0, zmm0, [rel CONST_0_5]
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_sinh_neon:
+               bl    vec_exp_neon
+               fmov v1.4s, #1.0
+               fdiv v1.4s, v1.4s, v0.4s
+               fsub v0.4s, v0.4s, v1.4s
+               fmov v2.4s, #0.5
+               fmul v0.4s, v0.4s, v2.4s
+               ret
+
+           16. Hyperbolic Cosine:
+
+           ; --- SSE4.1 ---
+           vec_cosh_sse41:
+               andps xmm0, [rel ABS_MASK]
+               call   vec_exp_sse41
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               addps xmm0, xmm1
+               mulps xmm0, [rel CONST_0_5]
+               ret
+
+           ; --- AVX2 ---
+           vec_cosh_avx2:
+               vandps ymm0, ymm0, [rel ABS_MASK]
+               call    vec_exp_avx2
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm1, ymm1, ymm0
+               vaddps ymm0, ymm0, ymm1
+               vmulps ymm0, ymm0, [rel CONST_0_5]
+               ret
+
+           ; --- AVX-512 ---
+           vec_cosh_avx512:
+               vpandd zmm0, zmm0, [rel ABS_MASK]
+               call    vec_exp_avx512
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm1, zmm1, zmm0
+               vaddps zmm0, zmm0, zmm1
+               vmulps zmm0, zmm0, [rel CONST_0_5]
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_cosh_neon:
+               fabs v0.4s, v0.4s
+               bl    vec_exp_neon
+               fmov v1.4s, #1.0
+               fdiv v1.4s, v1.4s, v0.4s
+               fadd v0.4s, v0.4s, v1.4s
+               fmov v2.4s, #0.5
+               fmul v0.4s, v0.4s, v2.4s
+               ret
+
+           17. Hyperbolic Tangent:
+
+           ; --- SSE4.1 ---
+           vec_tanh_sse41:
+
+
+
+
+16 of 28                                                     11/14/2026, 6:43 PM
+Firefox                                                               about:blank
+
+
+               mulps xmm0, [rel CONST_2_0]
+               call   vec_exp_sse41            ; u = e^(2x)
+               movaps xmm1, xmm0
+               subps xmm0, [rel CONST_1_0]     ; u - 1
+               addps xmm1, [rel CONST_1_0]     ; u + 1
+               divps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+           vec_tanh_avx2:
+               vmulps ymm0, ymm0, [rel CONST_2_0]
+               call    vec_exp_avx2
+               vsubps ymm1, ymm0, [rel CONST_1_0]
+               vaddps ymm2, ymm0, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm2
+               ret
+
+           ; --- AVX-512 ---
+           vec_tanh_avx512:
+               vmulps zmm0, zmm0, [rel CONST_2_0]
+               call    vec_exp_avx512
+               vsubps zmm1, zmm0, [rel CONST_1_0]
+               vaddps zmm2, zmm0, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm2
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_tanh_neon:
+               fmov v1.4s, #2.0
+               fmul v0.4s, v0.4s, v1.4s
+               bl    vec_exp_neon
+               fmov v2.4s, #1.0
+               fsub v1.4s, v0.4s, v2.4s
+               fadd v0.4s, v0.4s, v2.4s
+               fdiv v0.4s, v1.4s, v0.4s
+               ret
+
+           18. Hyperbolic Cotangent:
+
+           ; --- SSE4.1 ---
+           vec_coth_sse41:
+               call   vec_tanh_sse41
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+           vec_coth_avx2:
+               call    vec_tanh_avx2
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               ret
+
+           ; --- AVX-512 ---
+           vec_coth_avx512:
+               call    vec_tanh_avx512
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_coth_neon:
+               bl    vec_tanh_neon
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               ret
+
+           19. Hyperbolic Secant:
+
+           ; --- SSE4.1 ---
+           vec_sech_sse41:
+               call   vec_cosh_sse41
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+           vec_sech_avx2:
+               call    vec_cosh_avx2
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               ret
+
+           ; --- AVX-512 ---
+
+
+
+
+17 of 28                                                      11/14/2026, 6:43 PM
+Firefox                                                              about:blank
+
+
+           vec_sech_avx512:
+               call    vec_cosh_avx512
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_sech_neon:
+               bl    vec_cosh_neon
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               ret
+
+           20. Hyperbolic Cosecant:
+
+           ; --- SSE4.1 ---
+           vec_csch_sse41:
+               call   vec_sinh_sse41
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               ret
+
+           ; --- AVX2 ---
+           vec_csch_avx2:
+               call    vec_sinh_avx2
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               ret
+
+           ; --- AVX-512 ---
+           vec_csch_avx512:
+               call    vec_sinh_avx512
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_csch_neon:
+               bl    vec_sinh_neon
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               ret
+
+           21. Inverse Hyperbolic Sine:
+
+           ; --- SSE4.1 ---
+           vec_asinh_sse41:
+               movaps xmm7, xmm0
+               andps xmm7, [rel SIGN_MASK]     ; save sign
+               andps xmm0, [rel ABS_MASK]      ; |x|
+               movaps xmm1, xmm0
+               mulps xmm1, xmm0
+               addps xmm1, [rel CONST_1_0]
+               sqrtps xmm1, xmm1
+               addps xmm0, xmm1
+               call   vec_ln_sse41
+               orps   xmm0, xmm7
+               ret
+
+           ; --- AVX2 ---
+           vec_asinh_avx2:
+               vandps      ymm7, ymm0, [rel SIGN_MASK]
+               vandps      ymm0, ymm0, [rel ABS_MASK]
+               vmovaps     ymm1, [rel CONST_1_0]
+               vfmadd231ps ymm1, ymm0, ymm0   ; x^2 + 1
+               vsqrtps     ymm1, ymm1
+               vaddps      ymm0, ymm0, ymm1
+               call        vec_ln_avx2
+               vorps       ymm0, ymm0, ymm7
+               ret
+
+           ; --- AVX-512 ---
+           vec_asinh_avx512:
+               vpandd      zmm16, zmm0, [rel SIGN_MASK]
+               vpandd      zmm0, zmm0, [rel ABS_MASK]
+               vmovaps     zmm1, [rel CONST_1_0]
+               vfmadd231ps zmm1, zmm0, zmm0
+               vsqrtps     zmm1, zmm1
+               vaddps      zmm0, zmm0, zmm1
+               call        vec_ln_avx512
+               vpord       zmm0, zmm0, zmm16
+               ret
+
+           ; --- ARMv8 NEON ---
+           vec_asinh_neon:
+
+
+
+
+18 of 28                                                     11/14/2026, 6:43 PM
+Firefox                                                           about:blank
+
+
+               ldr   q16, =SIGN_MASK
+               and   v16.16b, v0.16b, v16.16b
+               fabs v0.4s, v0.4s
+               fmov v1.4s, #1.0
+               fmla v1.4s, v0.4s, v0.4s
+               fsqrt v1.4s, v1.4s
+               fadd v0.4s, v0.4s, v1.4s
+               bl    vec_ln_neon
+               orr   v0.16b, v0.16b, v16.16b
+               ret
+
+           22. Inverse Hyperbolic Cosine:
+
+           ; --- SSE4.1 ---
+           vec_acosh_sse41:
+               movaps xmm1, xmm0
+               movaps xmm2, xmm0
+               subps xmm1, [rel CONST_1_0]
+               addps xmm2, [rel CONST_1_0]
+               sqrtps xmm1, xmm1
+               sqrtps xmm2, xmm2
+               mulps xmm1, xmm2
+               addps xmm0, xmm1
+               jmp    vec_ln_sse41
+
+           ; --- AVX2 ---
+           vec_acosh_avx2:
+               vsubps ymm1, ymm0, [rel CONST_1_0]
+               vaddps ymm2, ymm0, [rel CONST_1_0]
+               vsqrtps ymm1, ymm1
+               vsqrtps ymm2, ymm2
+               vfmadd231ps ymm0, ymm1, ymm2
+               jmp     vec_ln_avx2
+
+           ; --- AVX-512 ---
+           vec_acosh_avx512:
+               vsubps zmm1, zmm0, [rel CONST_1_0]
+               vaddps zmm2, zmm0, [rel CONST_1_0]
+               vsqrtps zmm1, zmm1
+               vsqrtps zmm2, zmm2
+               vfmadd231ps zmm0, zmm1, zmm2
+               jmp     vec_ln_avx512
+
+           ; --- ARMv8 NEON ---
+           vec_acosh_neon:
+               fmov v3.4s, #1.0
+               fsub v1.4s, v0.4s, v3.4s
+               fadd v2.4s, v0.4s, v3.4s
+               fsqrt v1.4s, v1.4s
+               fsqrt v2.4s, v2.4s
+               fmla v0.4s, v1.4s, v2.4s
+               b     vec_ln_neon
+
+           23. Inverse Hyperbolic Tangent:
+
+           ; --- SSE4.1 ---
+           vec_atanh_sse41:
+               movaps xmm1, [rel CONST_1_0]
+               movaps xmm2, xmm1
+               addps xmm1, xmm0                 ; 1 + x
+               subps xmm2, xmm0                 ; 1 - x
+               divps xmm1, xmm2
+               movaps xmm0, xmm1
+               call   vec_ln_sse41
+               mulps xmm0, [rel CONST_0_5]
+               ret
+
+           ; --- AVX2 ---
+           vec_atanh_avx2:
+               vmovaps ymm1, [rel CONST_1_0]
+               vaddps ymm2, ymm1, ymm0
+               vsubps ymm1, ymm1, ymm0
+               vdivps ymm0, ymm2, ymm1
+               call    vec_ln_avx2
+               vmulps ymm0, ymm0, [rel CONST_0_5]
+               ret
+
+           ; --- AVX-512 ---
+           vec_atanh_avx512:
+               vmovaps zmm1, [rel CONST_1_0]
+               vaddps zmm2, zmm1, zmm0
+               vsubps zmm1, zmm1, zmm0
+               vdivps zmm0, zmm2, zmm1
+               call    vec_ln_avx512
+               vmulps zmm0, zmm0, [rel CONST_0_5]
+               ret
+
+
+
+
+19 of 28                                                  11/14/2026, 6:43 PM
+Firefox                                                about:blank
+
+
+
+           ; --- ARMv8 NEON ---
+           vec_atanh_neon:
+               fmov v1.4s, #1.0
+               fadd v2.4s, v1.4s, v0.4s
+               fsub v1.4s, v1.4s, v0.4s
+               fdiv v0.4s, v2.4s, v1.4s
+               bl    vec_ln_neon
+               fmov v1.4s, #0.5
+               fmul v0.4s, v0.4s, v1.4s
+               ret
+
+           24. Inverse Hyperbolic Cotangent:
+
+           ; --- SSE4.1 ---
+           vec_acoth_sse41:
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               jmp    vec_atanh_sse41
+
+           ; --- AVX2 ---
+           vec_acoth_avx2:
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               jmp     vec_atanh_avx2
+
+           ; --- AVX-512 ---
+           vec_acoth_avx512:
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               jmp     vec_atanh_avx512
+
+           ; --- ARMv8 NEON ---
+           vec_acoth_neon:
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               b     vec_atanh_neon
+
+           25. Inverse Hyperbolic Secant:
+
+           ; --- SSE4.1 ---
+           vec_asech_sse41:
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               jmp    vec_acosh_sse41
+
+           ; --- AVX2 ---
+           vec_asech_avx2:
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               jmp     vec_acosh_avx2
+
+           ; --- AVX-512 ---
+           vec_asech_avx512:
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               jmp     vec_acosh_avx512
+
+           ; --- ARMv8 NEON ---
+           vec_asech_neon:
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               b     vec_acosh_neon
+
+           26. Inverse Hyperbolic Cosecant:
+
+           ; --- SSE4.1 ---
+           vec_acsch_sse41:
+               movaps xmm1, [rel CONST_1_0]
+               divps xmm1, xmm0
+               movaps xmm0, xmm1
+               jmp    vec_asinh_sse41
+
+           ; --- AVX2 ---
+           vec_acsch_avx2:
+               vmovaps ymm1, [rel CONST_1_0]
+               vdivps ymm0, ymm1, ymm0
+               jmp     vec_asinh_avx2
+
+           ; --- AVX-512 ---
+           vec_acsch_avx512:
+               vmovaps zmm1, [rel CONST_1_0]
+               vdivps zmm0, zmm1, zmm0
+               jmp     vec_asinh_avx512
+
+
+
+
+20 of 28                                       11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                                 about:blank
+
+
+
+           ; --- ARMv8 NEON ---
+           vec_acsch_neon:
+               fmov v1.4s, #1.0
+               fdiv v0.4s, v1.4s, v0.4s
+               b     vec_asinh_neon
+
+           How to Assemble & Link These Files
+
+                x86-64 (Linux/macOS/Windows via NASM):
+
+                nasm -f elf64 simd_math.asm -o simd_math.o
+                g++ -O3 -mavx512f -mfma main.cpp simd_math.o -o simd_bench
+
+                ARM64 / Apple Silicon / AWS Graviton (via Clang/GAS):
+
+                clang++ -O3 -march=armv8-a+simd main.cpp simd_math_neon.s -o simd_bench
+
+           Would you like a C/C++ benchmark harness (main.cpp) with CPUID runtime dispatching that links against these assembly kernels and measures throughput (cycles per
+           element) and ULP accuracy against <cmath>?
+
+
+
+           User prompt: does modern hardware or programming language still use lookup tables for these functions ???
+
+           Response: Modern hardware and programming languages still heavily use Lookup Tables (LUTs), just not the way they did in the 1990s.
+
+           Back when floating-point multiplication was slow and memory was relatively fast, developers precomputed massive arrays (e.g., float sin_table[65536]) in RAM. Today,
+           that approach is a performance disaster because of the Memory Wall: a single L1 cache miss (~15–20 cycles) or RAM fetch (~200+ cycles) takes longer than computing a
+           7th-degree FMA polynomial from scratch (~12–16 cycles). Furthermore, in SIMD (AVX2/AVX-512), each lane of a vector needs a different table index, requiring a
+           vgatherdps instruction that bottlenecks the CPU's load/store units.
+
+           Instead, modern CPUs, standard libraries (glibc, Intel SVML, AMD LibM, ARM PL), and AI frameworks use three ultra-modern forms of Lookup Tables:
+
+           1. Hybrid Table-Driven Algorithms (Tang’s Method in Standard Libraries)
+
+           In standard C/C++ <cmath>, Rust, Julia, and Python (glibc's libm, Intel MKL, and LLVM libc), functions like exp(), log(), and sin()—especially in 64-bit double
+           precision—use Tang’s Table-Driven Method.
+
+           Instead of a massive table, they use a tiny, cache-resident lookup table (typically 32 to 256 entries, fitting inside 1–4 KB of L1 cache) to shrink the polynomial degree:
+
+                How it works for      : Instead of reducing   by multiples of       , the algorithm reduces    by multiples of    :
+
+
+
+
+                Here,              is a 6-bit integer index extracted directly from the lower bits of the rounded value.
+
+                The Lookup: The value           is fetched from a 64-entry constant lookup table in L1 cache.
+
+                Why it wins: Because is now 64 times smaller than in a pure polynomial method, a tiny degree-2 or degree-3 polynomial achieves full 53-bit double (1 ULP)
+                accuracy, saving 4 to 5 sequential FMA instructions!
+
+           2. In-Register SIMD Lookup Tables (vpermps / pshufb / vtbl)
+
+           In vectorized AVX2, AVX-512, and ARM NEON code, fetching from memory via gather is slow, so developers put the entire lookup table inside a SIMD vector register!
+
+           Because an AVX-512 register (zmm) holds 16 floats (or 64 bytes), and you can chain 2 registers together, hardware instructions can perform 16 parallel table lookups in 1 to
+           3 clock cycles without ever touching RAM or L1 cache:
+
+                AVX-512 (vpermi2ps / vpermps): Uses one zmm register as an array of 16 indices to look up arbitrary float values stored across one or two other zmm registers in a
+                single instruction.
+
+                AVX2 (vpermps / vpshufb): Looks up 8 floats (vpermps) or 32 bytes (vpshufb) across register lanes simultaneously.
+
+                ARM NEON (vtbl / vqtbl4q_u8): Can index into 4 consecutive 128-bit registers (64 bytes total) as a single hardware lookup table in 1–2 cycles.
+
+                Where it’s used: ln(x) mantissa reciprocal tables, exp(x)            tables, and LLM Quantization (where 4-bit FP4/NF4 weights in llama.cpp or bitsandbytes are
+                dequantized into FP16/BF16 using a 16-entry in-register LUT).
+
+           3. Silicon-Level Hardware Lookup Tables (Inside the CPU & GPU Chip)
+
+           Even when your assembly code doesn't use a software LUT, the CPU/GPU silicon itself uses hardwired ROM Lookup Tables for specific instructions:
+
+
+            Hardware /
+                                     What the Silicon LUT Actually Does
+            Instruction
+
+            x86 vrcpps /             When you compute     or      (used in    ,    ,      ,       ), the CPU takes the top 8 to 14 bits of the float's mantissa and feeds them into
+            vrsqrtps                 a hardwired PLA/ROM lookup table etched into the silicon, returning a 12-bit or 14-bit approximation in ~1–3 cycles.
+
+
+
+            AVX-512 vrcp14ps /
+            vrsqrt14ps
+
+
+
+            ARM frecpe /
+
+
+
+
+21 of 28                                                                                                                                                                      11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                                             about:blank
+
+
+
+            Hardware /
+                                      What the Silicon LUT Actually Does
+            Instruction
+            frsqrte
+
+            AVX-512ER                 Built into Intel Xeon Phi, the hardware included dedicated silicon lookup tables + quadratic interpolators for        and      accurate to 28 bits directly
+            (vexp2ps, vrcp28ps)       in hardware.
+
+                                      In NVIDIA CUDA / AMD ROCm GPUs, instructions like __sinf(x), __cosf(x), __expf(x), and __log2f(x) are executed by hardware SFUs.
+            GPU SFUs (Special
+                                      Inside the SFU silicon is a hardwired Lookup Table + Hardware Quadratic Interpolator that computes transcendental functions in 1 instruction
+            Function Units)
+                                      (4 cycles) using MUFU (MUFU.SIN, MUFU.EX2, MUFU.LG2) opcodes.
+
+            NPU / TPU                 Modern AI accelerators (Intel AMX/NPU, Apple Neural Engine, Google TPU) often compute tanh(x), GELU(x), and Sigmoid(x) for INT8 or BF16
+            Activation Engines        tensors using hardware Piecewise Linear (PWL) Lookup Tables stored directly in the tensor core pipeline.
+
+
+           Summary Rule of Thumb Used by Compiler Engineers Today
+
+            Precision / Data Type        Modern Industry Standard Approach
+
+            8-bit / 16-bit (INT8, FP8,   Pure or Piecewise Lookup Tables. For 8-bit types (only 256 possible inputs!), a 256-byte LUT in L1/registers beats every math formula. For
+            FP16, BF16)                  FP16/BF16 (65,536 total bit patterns), either a 128 KB LUT or a 16-entry in-register LUT (vpermps) + 1 linear FMA (a*x + b) is fastest.
+
+            32-bit Single Precision      Pure FMA Polynomials (for SIMD) or 16-entry In-Register LUT (vpermps) + Degree-2 Polynomial. Because FP32 only needs 24 bits of
+            (float / FP32)               mantissa accuracy, a 5th-degree FMA polynomial is so short that memory table lookups aren't worth the cache traffic.
+
+            64-bit Double Precision      Hybrid Table-Driven (Tang's Method: 64–256 entry L1 LUT + Degree-3/4 FMA Polynomial). Pure polynomials in FP64 require degree 11 to
+            (double / FP64)              15, which creates a long FMA dependency chain; a small L1 lookup table cuts that latency in half.
+
+
+
+
+           User prompt: what about these complicated functions like erf(x), e**-(x**2), gamma function, beta function,.... so on ???
+
+           Response: Special functions like the Error Function (           ), the Gaussian (      ), the Gamma Function (         ), the Log-Gamma Function (                ), and the Beta
+           Function (             ) cannot be solved with simple trigonometric identities. Because they involve non-elementary integrals and infinite products that blow up rapidly, SIMD
+           libraries (like Intel SVML, SLEEF, PyTorch's ATen kernels, and SciPy/Cephes) compute them using rational polynomial approximations (Padé approximants),
+           asymptotic expansions, and branchless domain splitting.
+
+           1. How Each Special Function is Computed in SIMD Hardware
+
+           A. Gaussian Bell Curve:
+
+           A naive evaluation computes               and feeds it into vec_exp(u). However, squaring      first destroys precision in the lower mantissa bits, causing high ULP error for
+                   .
+
+                High-Precision SIMD Algorithm: Split           into an exact upper 12-bit float    (by masking off the lower 12 mantissa bits with 0xFFFFF000) and a remainder
+                           . Then                                  , which preserves extra precision during Cody-Waite range reduction.
+
+                Underflow Clamping: Because               underflows to 0.0f in IEEE-754 float32 as soon as                   , SIMD kernels clamp         at 9.4f upfront to avoid NaN or
+                denormal stalls.
+
+           B. Error Function & Complementary Error Function:                             and
+
+
+
+
+           Because         behaves like a linear Taylor series near     and exponentially approaches        for large    (saturating to exactly            in float32 for            ), SIMD
+           implementations comes in two flavors:
+
+               . Full-Precision Two-Region Split (SLEEF / Cephes / SVML):
+
+                       Region 1 (            ): Evaluates an odd minimax polynomial directly:                             .
+
+                       Region 2 (            ): Computes the asymptotic approximation                                   , then uses a SIMD blend instruction (vblendvps / vblendmps /
+                       bsl) to merge Region 1 and Region 2 across vector lanes without branching.
+
+              2. Fast AI/ML Approximation (Abramowitz & Stegun /                 Method — Used in GELU):
+
+                       Uses the rational transformation                     , followed by a 5-term Horner FMA polynomial             multiplied by     :
+
+
+
+
+                       Alternatively, deep learning compilers (XLA, TorchInductor, Triton) often use the fast hyperbolic identity:
+
+
+
+
+           C. Gamma Function (               ) & Log-Gamma (                  / lgamma)
+
+
+
+
+22 of 28                                                                                                                                                                           11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                                              about:blank
+
+
+
+
+           The Gamma function grows faster than        —in 32-bit float,                overflows to     at             ! Because of this, numerical libraries almost always build
+           (lgamma) as the foundational primitive, and compute                                   .
+
+                Step 1 (Lanczos or Stirling Approximation for                       ): For positive inputs, SIMD libraries use Stirling’s asymptotic series or the Lanczos approximation:
+
+
+
+
+                Here,           is a compact degree-3 or degree-4 FMA polynomial using Bernoulli numbers (                           ,                 ,                  ).
+
+                Step 2 (Argument Shift for small                     ): If       is small, Stirling's series loses accuracy. SIMD code uses the recurrence                     , shifting
+                before evaluating the polynomial, and then subtracting                          via a SIMD mask.
+
+                Step 3 (Euler's Reflection Formula for               ): For negative lanes, SIMD kernels apply:
+
+
+
+
+                blending the negative and positive lanes with vblendvps.
+
+           D. Beta Function (             ) & Log-Beta (                            )
+
+
+
+
+           If you compute              directly, it overflows to Inf even for moderate numbers like                            (Inf / Inf = NaN), even though                                     is a
+           valid float!
+
+                SIMD Algorithm: Never multiply Gamma functions directly. Instead, evaluate                    three times and exponentiate at the very end:
+
+
+
+
+           E. Other Related Special Functions ("...and so on")
+
+                Digamma Function (                                      ): Computed in SIMD by shifting small         upward via                              and evaluating the asymptotic
+                expansion                                        .
+
+                Bessel Functions (                         ): Used in signal processing (Kaiser windows) and physics. Split into                    (where a minimax rational polynomial
+                                is used) and             (where Hankel's asymptotic expansion                                is fused with our vectorized sincos kernel).
+
+                Standard Normal CDF (          ) & GELU (                    ): Derived directly from         :
+
+
+
+
+           2. Complete Assembly Implementations Across All 4 Architectures
+           Below are the assembly routines for     ,         ,               ,           ,      , and          across SSE4.1, AVX2, AVX-512, and ARMv8 NEON, linking directly with the
+           vec_exp and vec_ln kernels from earlier.
+
+           Shared Constant Pool for Special Functions (.rodata)
+
+           section .rodata align=64
+               GAUSS_CLAMP:    times 16 dd 9.40000000                        ; e^-(9.4^2) underflows to 0.0f in FP32
+               ERF_P:          times 16 dd 0.32759110                        ; Abramowitz & Stegun rational constant
+               ERF_A1:         times 16 dd 0.254829592
+               ERF_A2:         times 16 dd -0.284496736
+               ERF_A3:         times 16 dd 1.421413741
+               ERF_A4:         times 16 dd -1.453152027
+               ERF_A5:         times 16 dd 1.061405429
+               HALF_LN_2PI:    times 16 dd 0.9189385332                      ; 0.5 * ln(2 * pi)
+               STIRLING_C1:    times 16 dd 0.0833333333                      ; 1 / 12
+               STIRLING_C3:    times 16 dd -0.0027777778                     ; -1 / 360
+               STIRLING_C5:    times 16 dd 0.0007936508                      ; 1 / 1260
+
+           1. Gaussian Function:
+
+           x86-64 SSE4.1 (4x float32):
+
+           vec_gaussian_sse41:
+               andps   xmm0, [rel ABS_MASK]                   ; |x|
+               minps   xmm0, [rel GAUSS_CLAMP]                ; clamp to prevent overflow in x^2
+               mulps   xmm0, xmm0                             ; x^2
+               xorps   xmm0, [rel SIGN_MASK]                  ; -x^2
+               jmp     vec_exp_sse41                          ; tail-call e^(-x^2)
+
+
+
+
+23 of 28                                                                                                                                                                                    11/14/2026, 6:43 PM
+Firefox                                                                                                           about:blank
+
+
+
+           x86-64 AVX2 + FMA (8x float32):
+
+           vec_gaussian_avx2:
+               vandps ymm0, ymm0, [rel ABS_MASK]
+               vminps ymm0, ymm0, [rel GAUSS_CLAMP]
+               vmulps ymm0, ymm0, ymm0
+               vxorps ymm0, ymm0, [rel SIGN_MASK] ; -x^2
+               jmp     vec_exp_avx2
+
+           x86-64 AVX-512 (16x float32):
+
+           vec_gaussian_avx512:
+               vpandd zmm0, zmm0, [rel ABS_MASK]
+               vminps zmm0, zmm0, [rel GAUSS_CLAMP]
+               vmulps zmm0, zmm0, zmm0
+               vxorps zmm0, zmm0, [rel SIGN_MASK]
+               jmp     vec_exp_avx512
+
+           ARMv8 NEON (4x float32):
+
+           vec_gaussian_neon:
+               fabs    v0.4s, v0.4s
+               ldr     q1, =GAUSS_CLAMP
+               fmin    v0.4s, v0.4s, v1.4s
+               fmul    v0.4s, v0.4s, v0.4s
+               fneg    v0.4s, v0.4s                       // -x^2
+               b       vec_exp_neon
+
+           2 & 3. Error Function & Complementary Error Function:                   and
+
+           Algorithm: Rational Chebyshev/Padé transform             , evaluating          , where   and
+                                .
+
+           x86-64 SSE4.1 (4x float32):
+
+           vec_erf_sse41:
+               sub     rsp, 32
+               movaps xmm7, xmm0
+               andps   xmm7, [rel SIGN_MASK]              ; save sign(x)
+               andps   xmm0, [rel ABS_MASK]               ; |x|
+               movups [rsp], xmm0                         ; save |x|
+               movups [rsp+16], xmm7                      ; save sign
+               call    vec_gaussian_sse41                 ; xmm0 = e^(-x^2)
+               movups xmm1, [rsp]                         ; reload |x|
+               mulps   xmm1, [rel ERF_P]
+               addps   xmm1, [rel CONST_1_0]
+               movaps xmm2, [rel CONST_1_0]
+               divps   xmm2, xmm1                         ; t = 1 / (1 + p*|x|)
+               movaps xmm3, [rel ERF_A5]
+               mulps   xmm3, xmm2
+               addps   xmm3, [rel ERF_A4]
+               mulps   xmm3, xmm2
+               addps   xmm3, [rel ERF_A3]
+               mulps   xmm3, xmm2
+               addps   xmm3, [rel ERF_A2]
+               mulps   xmm3, xmm2
+               addps   xmm3, [rel ERF_A1]
+               mulps   xmm3, xmm2                         ; P(t)
+               mulps   xmm3, xmm0                         ; erfc(|x|) = P(t) * e^(-x^2)
+               movaps xmm0, [rel CONST_1_0]
+               subps   xmm0, xmm3                         ; 1 - erfc(|x|)
+               movups xmm7, [rsp+16]
+               orps    xmm0, xmm7                         ; restore sign(x)
+               add     rsp, 32
+               ret
+
+           x86-64 AVX2 + FMA (8x float32):
+
+           vec_erf_avx2:
+               sub          rsp, 64
+               vandps       ymm7, ymm0, [rel SIGN_MASK]
+               vandps       ymm0, ymm0, [rel ABS_MASK]
+               vmovups      [rsp], ymm0
+               vmovups      [rsp+32], ymm7
+               call         vec_gaussian_avx2      ; ymm0 = e^(-x^2)
+               vmovups      ymm1, [rsp]            ; |x|
+               vmovaps      ymm2, [rel CONST_1_0]
+               vfmadd231ps ymm2, ymm1, [rel ERF_P]; 1 + p*|x|
+               vmovaps      ymm1, [rel CONST_1_0]
+               vdivps       ymm2, ymm1, ymm2       ; t = 1 / (1 + p*|x|)
+               vmovaps      ymm3, [rel ERF_A5]
+               vfmadd213ps ymm3, ymm2, [rel ERF_A4]
+               vfmadd213ps ymm3, ymm2, [rel ERF_A3]
+               vfmadd213ps ymm3, ymm2, [rel ERF_A2]
+               vfmadd213ps ymm3, ymm2, [rel ERF_A1]
+               vmulps       ymm3, ymm3, ymm2       ; P(t)
+               vfnmadd213ps ymm0, ymm3, [rel CONST_1_0] ; 1 - P(t)*e^(-x^2)
+
+
+
+
+24 of 28                                                                                                  11/14/2026, 6:43 PM
+Firefox                                                                                                                                 about:blank
+
+
+               vmovups            ymm7, [rsp+32]
+               vorps              ymm0, ymm0, ymm7              ; restore sign(x)
+               add                rsp, 64
+               ret
+
+           x86-64 AVX-512 (16x float32 — Zero stack spills using zmm16/zmm17):
+
+           vec_erf_avx512:
+               vpandd       zmm16, zmm0, [rel SIGN_MASK]
+               vpandd       zmm17, zmm0, [rel ABS_MASK]
+               vmovaps      zmm0, zmm17
+               call         vec_gaussian_avx512    ; zmm0 = e^(-x^2)
+               vmovaps      zmm2, [rel CONST_1_0]
+               vfmadd231ps zmm2, zmm17, [rel ERF_P]
+               vmovaps      zmm1, [rel CONST_1_0]
+               vdivps       zmm2, zmm1, zmm2       ; t = 1 / (1 + p*|x|)
+               vmovaps      zmm3, [rel ERF_A5]
+               vfmadd213ps zmm3, zmm2, [rel ERF_A4]
+               vfmadd213ps zmm3, zmm2, [rel ERF_A3]
+               vfmadd213ps zmm3, zmm2, [rel ERF_A2]
+               vfmadd213ps zmm3, zmm2, [rel ERF_A1]
+               vmulps       zmm3, zmm3, zmm2
+               vfnmadd213ps zmm0, zmm3, [rel CONST_1_0]
+               vpord        zmm0, zmm0, zmm16
+               ret
+
+           ARMv8 NEON (4x float32):
+
+           vec_erf_neon:
+               ldr     q16, =SIGN_MASK
+               and     v16.16b, v0.16b, v16.16b                 // save sign
+               fabs    v17.4s, v0.4s                            // save |x|
+               mov     v0.16b, v17.16b
+               bl      vec_gaussian_neon                        // v0 = e^(-x^2)
+               fmov    v1.4s, #1.0
+               ldr     q2, =ERF_P
+               fmla    v1.4s, v17.4s, v2.4s                     // 1 + p*|x|
+               fmov    v2.4s, #1.0
+               fdiv    v2.4s, v2.4s, v1.4s                      // t
+               ldr     q3, =ERF_A4
+               ldr     q4, =ERF_A5
+               fmla    v3.4s, v4.4s, v2.4s
+               ldr     q4, =ERF_A3
+               fmla    v4.4s, v3.4s, v2.4s
+               ldr     q3, =ERF_A2
+               fmla    v3.4s, v4.4s, v2.4s
+               ldr     q4, =ERF_A1
+               fmla    v4.4s, v3.4s, v2.4s
+               fmul    v4.4s, v4.4s, v2.4s                      // P(t)
+               fmov    v1.4s, #1.0
+               fmls    v1.4s, v4.4s, v0.4s                      // 1 - P(t)*e^(-x^2)
+               orr     v0.16b, v1.16b, v16.16b                  // restore sign
+               ret
+
+           4 & 5. Log-Gamma (                ) & Gamma Function (                )
+
+           Algorithm: Evaluates          via Stirling's series with argument shift     to guarantee high accuracy down to   :
+
+
+
+
+           Then       simply tail-calls vec_exp on          .
+
+           x86-64 SSE4.1 (4x float32):
+
+           vec_lgamma_sse41:
+               sub     rsp, 32
+               movaps xmm1, xmm0
+               addps   xmm1, [rel CONST_1_0]
+               mulps   xmm1, xmm0                               ; prod = x * (x + 1)
+               addps   xmm0, [rel CONST_2_0]                    ; z = x + 2
+               movups [rsp], xmm0                               ; save z
+               movups [rsp+16], xmm1                            ; save prod
+               call    vec_ln_sse41                             ; xmm0 = ln(z)
+               movups xmm1, [rsp]                               ; z
+               movaps xmm2, xmm1
+               subps   xmm2, [rel CONST_0_5]                    ; z - 0.5
+               mulps   xmm0, xmm2                               ; (z - 0.5) * ln(z)
+               subps   xmm0, xmm1                               ; - z
+               addps   xmm0, [rel HALF_LN_2PI]                  ; + 0.5*ln(2*pi)
+               movaps xmm3, [rel CONST_1_0]
+               divps   xmm3, xmm1                               ; inv_z = 1 / z
+               movaps xmm4, xmm3
+               mulps   xmm4, xmm3                               ; inv_z2 = 1 / z^2
+               movaps xmm5, [rel STIRLING_C5]
+               mulps   xmm5, xmm4
+               addps   xmm5, [rel STIRLING_C3]
+
+
+
+
+25 of 28                                                                                                                        11/14/2026, 6:43 PM
+Firefox                                                                                              about:blank
+
+
+               mulps    xmm5, xmm4
+               addps    xmm5, [rel STIRLING_C1]
+               mulps    xmm5, xmm3                 ; P(1/z^2) / z
+               addps    xmm0, xmm5
+               movups   [rsp], xmm0                ; save Stirling(z)
+               movups   xmm0, [rsp+16]             ; load prod = x*(x+1)
+               call     vec_ln_sse41               ; ln(x*(x+1))
+               movups   xmm1, [rsp]
+               subps    xmm1, xmm0                 ; lgamma(x) = Stirling(z) - ln(x*(x+1))
+               movaps   xmm0, xmm1
+               add      rsp, 32
+               ret
+
+           vec_tgamma_sse41:
+               call    vec_lgamma_sse41
+               jmp     vec_exp_sse41
+
+           x86-64 AVX2 + FMA (8x float32):
+
+           vec_lgamma_avx2:
+               sub         rsp, 64
+               vaddps      ymm1, ymm0, [rel CONST_1_0]
+               vmulps      ymm1, ymm1, ymm0        ; prod = x * (x + 1)
+               vaddps      ymm0, ymm0, [rel CONST_2_0] ; z = x + 2
+               vmovups     [rsp], ymm0
+               vmovups     [rsp+32], ymm1
+               call        vec_ln_avx2             ; ymm0 = ln(z)
+               vmovups     ymm1, [rsp]             ; z
+               vsubps      ymm2, ymm1, [rel CONST_0_5]
+               vsubps      ymm3, ymm1, [rel HALF_LN_2PI]
+               vfmsub213ps ymm0, ymm2, ymm3        ; (z - 0.5)*ln(z) - z + 0.5*ln(2*pi)
+               vmovaps     ymm3, [rel CONST_1_0]
+               vdivps      ymm3, ymm3, ymm1        ; inv_z = 1 / z
+               vmulps      ymm4, ymm3, ymm3        ; inv_z2 = 1 / z^2
+               vmovaps     ymm5, [rel STIRLING_C5]
+               vfmadd213ps ymm5, ymm4, [rel STIRLING_C3]
+               vfmadd213ps ymm5, ymm4, [rel STIRLING_C1]
+               vfmadd231ps ymm0, ymm5, ymm3        ; + inv_z * P(inv_z2)
+               vmovups     [rsp], ymm0
+               vmovups     ymm0, [rsp+32]
+               call        vec_ln_avx2             ; ln(x*(x+1))
+               vmovups     ymm1, [rsp]
+               vsubps      ymm0, ymm1, ymm0
+               add         rsp, 64
+               ret
+
+           vec_tgamma_avx2:
+               call        vec_lgamma_avx2
+               jmp         vec_exp_avx2
+
+           x86-64 AVX-512 (16x float32):
+
+           vec_lgamma_avx512:
+               vaddps      zmm17, zmm0, [rel CONST_1_0]
+               vmulps      zmm17, zmm17, zmm0      ; zmm17 = x * (x + 1)
+               vaddps      zmm16, zmm0, [rel CONST_2_0] ; zmm16 = z = x + 2
+               vmovaps     zmm0, zmm16
+               call        vec_ln_avx512           ; zmm0 = ln(z)
+               vsubps      zmm2, zmm16, [rel CONST_0_5]
+               vsubps      zmm3, zmm16, [rel HALF_LN_2PI]
+               vfmsub213ps zmm0, zmm2, zmm3
+               vmovaps     zmm3, [rel CONST_1_0]
+               vdivps      zmm3, zmm3, zmm16       ; inv_z
+               vmulps      zmm4, zmm3, zmm3        ; inv_z2
+               vmovaps     zmm5, [rel STIRLING_C5]
+               vfmadd213ps zmm5, zmm4, [rel STIRLING_C3]
+               vfmadd213ps zmm5, zmm4, [rel STIRLING_C1]
+               vfmadd231ps zmm0, zmm5, zmm3
+               vmovaps     zmm18, zmm0             ; save Stirling(z)
+               vmovaps     zmm0, zmm17
+               call        vec_ln_avx512           ; ln(x*(x+1))
+               vsubps      zmm0, zmm18, zmm0
+               ret
+
+           vec_tgamma_avx512:
+               call        vec_lgamma_avx512
+               jmp         vec_exp_avx512
+
+           ARMv8 NEON (4x float32):
+
+           vec_lgamma_neon:
+               fmov    v1.4s, #1.0
+               fadd    v17.4s, v0.4s, v1.4s
+               fmul    v17.4s, v17.4s, v0.4s       // v17 = x * (x + 1)
+               fmov    v2.4s, #2.0
+               fadd    v16.4s, v0.4s, v2.4s        // v16 = z = x + 2
+               mov     v0.16b, v16.16b
+               bl      vec_ln_neon                 // v0 = ln(z)
+
+
+
+
+26 of 28                                                                                     11/14/2026, 6:43 PM
+Firefox                                                                                                      about:blank
+
+
+                fmov      v2.4s, #0.5
+                fsub      v2.4s, v16.4s, v2.4s             // z - 0.5
+                ldr       q3, =HALF_LN_2PI
+                fsub      v3.4s, v3.4s, v16.4s             // 0.5*ln(2*pi) - z
+                fmla      v3.4s, v0.4s, v2.4s              // (z - 0.5)*ln(z) - z + 0.5*ln(2*pi)
+                fmov      v4.4s, #1.0
+                fdiv      v4.4s, v4.4s, v16.4s             // inv_z = 1 / z
+                fmul      v5.4s, v4.4s, v4.4s              // inv_z2
+                ldr       q6, =STIRLING_C3
+                ldr       q7, =STIRLING_C5
+                fmla      v6.4s, v7.4s, v5.4s
+                ldr       q7, =STIRLING_C1
+                fmla      v7.4s, v6.4s, v5.4s
+                fmla      v3.4s, v7.4s, v4.4s              // + inv_z * P(inv_z2)
+                mov       v18.16b, v3.16b
+                mov       v0.16b, v17.16b
+                bl        vec_ln_neon                      // ln(x*(x+1))
+                fsub      v0.4s, v18.4s, v0.4s
+                ret
+
+           vec_tgamma_neon:
+               bl      vec_lgamma_neon
+               b       vec_exp_neon
+
+
+           6. Beta Function:
+
+           Inputs:   in xmm0/ymm0/zmm0/v0,   in xmm1/ymm1/zmm1/v1.
+
+           x86-64 SSE4.1 (4x float32):
+
+           vec_beta_sse41:
+               sub     rsp, 48
+               movups [rsp], xmm1                          ; save y
+               addps   xmm1, xmm0
+               movups [rsp+16], xmm1                       ; save x + y
+               call    vec_lgamma_sse41                    ; lgamma(x)
+               movups [rsp+32], xmm0
+               movups xmm0, [rsp]                          ; load y
+               call    vec_lgamma_sse41                    ; lgamma(y)
+               addps   xmm0, [rsp+32]                      ; lgamma(x) + lgamma(y)
+               movups [rsp+32], xmm0
+               movups xmm0, [rsp+16]                       ; load x + y
+               call    vec_lgamma_sse41                    ; lgamma(x + y)
+               movups xmm1, [rsp+32]
+               subps   xmm1, xmm0                          ; lgamma(x) + lgamma(y) - lgamma(x + y)
+               movaps xmm0, xmm1
+               add     rsp, 48
+               jmp     vec_exp_sse41
+
+           x86-64 AVX2 + FMA (8x float32):
+
+           vec_beta_avx2:
+               sub     rsp, 96
+               vmovups [rsp], ymm1                         ; save y
+               vaddps ymm2, ymm0, ymm1
+               vmovups [rsp+32], ymm2                      ; save x + y
+               call    vec_lgamma_avx2                     ; lgamma(x)
+               vmovups [rsp+64], ymm0
+               vmovups ymm0, [rsp]
+               call    vec_lgamma_avx2                     ; lgamma(y)
+               vaddps ymm0, ymm0, [rsp+64]
+               vmovups [rsp+64], ymm0
+               vmovups ymm0, [rsp+32]
+               call    vec_lgamma_avx2                     ; lgamma(x + y)
+               vmovups ymm1, [rsp+64]
+               vsubps ymm0, ymm1, ymm0
+               add     rsp, 96
+               jmp     vec_exp_avx2
+
+           x86-64 AVX-512 (16x float32):
+
+           vec_beta_avx512:
+               vmovaps zmm19, zmm1                         ; save y
+               vaddps zmm20, zmm0, zmm1                    ; save x + y
+               call    vec_lgamma_avx512                   ; lgamma(x)
+               vmovaps zmm21, zmm0
+               vmovaps zmm0, zmm19
+               call    vec_lgamma_avx512                   ; lgamma(y)
+               vaddps zmm21, zmm21, zmm0
+               vmovaps zmm0, zmm20
+               call    vec_lgamma_avx512                   ; lgamma(x + y)
+               vsubps zmm0, zmm21, zmm0
+               jmp     vec_exp_avx512
+
+           ARMv8 NEON (4x float32):
+
+           vec_beta_neon:
+
+
+
+
+27 of 28                                                                                             11/14/2026, 6:43 PM
+Firefox                                                                                                                                                                          about:blank
+
+
+               mov       v19.16b, v1.16b                   // save y
+               fadd      v20.4s, v0.4s, v1.4s              // save x + y
+               bl        vec_lgamma_neon                   // lgamma(x)
+               mov       v21.16b, v0.16b
+               mov       v0.16b, v19.16b
+               bl        vec_lgamma_neon                   // lgamma(y)
+               fadd      v21.4s, v21.4s, v0.4s
+               mov       v0.16b, v20.16b
+               bl        vec_lgamma_neon                   // lgamma(x + y)
+               fsub      v0.4s, v21.4s, v0.4s
+               b         vec_exp_neon
+
+           3. How Modern AI/ML & Scientific Compilers Optimize These Special Functions
+           When you call torch.special.erf(x), scipy.special.gamma(x), or jax.scipy.special.betaln(x, y) today, one of three things happens under the hood:
+
+              . Operator Fusion (Kernel Fusion): If you write 0.5 * x * (1 + erf(x / sqrt(2))) (the GELU activation function), compilers like PyTorch 2.0 (torch.compile),
+                XLA, and LLVM fuse the entire chain—division, polynomial erf approximation, addition, and multiplication—into a single AVX-512 or NEON register loop so data
+                never touches L1 cache between operations.
+
+             2. Rational Polynomials via Estrin's Scheme: For 64-bit double precision           and       (where 53 bits of accuracy are needed), libraries evaluate numerator
+                and denominator        simultaneously across dual FMA ports using Estrin's binary-tree scheme, followed by a single SIMD division vdivpd at the very end.
+
+             3. Asymptotic Fast-Paths (vptestmd / vcmpps): If an entire vector of 16 floats in an AVX-512 register has            during an erf(x) call, a single mask check
+                (kortestw) allows the CPU to skip the polynomial and exp evaluation entirely and immediately return       in 2 clock cycles.
+
+
+
+
+28 of 28                                                                                                                                                              11/14/2026, 6:43 PM
+

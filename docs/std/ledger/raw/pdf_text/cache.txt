@@ -1,0 +1,664 @@
+Firefox                                                                                                                                          about:blank
+
+
+
+          Python Caching Libraries Guide
+          https://gemini.google.com/app/f7a6f737e2807997
+
+          User prompt: does python has a cache lib
+
+          Response: Python includes a built-in caching library in its standard library (functools), and the wider ecosystem offers specialized
+          third-party libraries for expiration, disk persistence, and distributed caching.
+
+          Built-in: functools (Standard Library)
+
+          You do not need to install anything for basic in-memory function memoization. Python provides two primary decorators in the
+          functools module:
+
+                @functools.cache (Python 3.9+): A simple, unbounded cache that stores all previous function calls in memory. Best when the
+                number of unique inputs is small and known.
+
+                @functools.lru_cache(maxsize=128) (Python 3.2+): A "Least Recently Used" cache that discards the oldest unused entries
+                once it hits maxsize, preventing infinite memory growth.
+
+          from functools import cache, lru_cache
+
+          # Unbounded cache
+          @cache
+          def fibonacci(n):
+              if n < 2:
+                  return n
+              return fibonacci(n - 1) + fibonacci(n - 2)
+
+          # Bounded LRU cache (stores up to 256 recent calls)
+          @lru_cache(maxsize=256)
+          def fetch_user_profile(user_id):
+              # Expensive database or API call here
+              return {"id": user_id, "name": "Alice"}
+
+          # Inspect or clear the cache anytime
+          print(fetch_user_profile.cache_info())
+          fetch_user_profile.cache_clear()
+
+          Note: Both built-in decorators require all function arguments to be hashable (strings, numbers, tuples—not lists or dictionaries).
+
+          Popular Third-Party Caching Libraries
+
+          When you need time-based expiration (TTL), disk persistence, or async support, use one of these standard packages:
+
+                cachetools: Extends functools with Time-To-Live (TTLCache), Least Frequently Used (LFUCache), and Random Replacement
+                (RRCache) policies. Ideal when cached data goes stale after a few minutes.
+
+                diskcache: A fast, SQLite-backed disk and file cache. Unlike in-memory caches, it persists across script restarts, handles
+                gigabytes of data without filling up RAM, and is safe across multiple processes.
+
+                requests-cache: A drop-in persistent cache specifically for the requests HTTP library, automatically caching web responses to
+                SQLite, Redis, or filesystem backends.
+
+                aiocache: Built specifically for asyncio applications, supporting in-memory, Redis, and Memcached backends with async
+                decorators.
+
+
+
+          User prompt: then what does this caching called kv caching in attention ??
+
+          Response: KV caching (Key-Value caching) is not a general-purpose Python library—it is a deep learning optimization built into AI
+          frameworks (like PyTorch, Hugging Face transformers, and vLLM) that speeds up how Large Language Models (LLMs) generate
+          text.
+
+          While Python's @lru_cache caches the output of an entire function, KV caching stores intermediate tensor matrices inside the
+          Transformer's attention mechanism so the GPU does not have to recalculate the entire conversation history every time it predicts
+          the next single word (token).
+
+          Why KV Caching is Needed
+
+
+
+
+1 of 9                                                                                                                                  11/17/2026, 1:40 AM
+Firefox                                                                                                                                          about:blank
+
+
+
+          LLMs generate text one token at a time (autoregressively). In the self-attention mechanism, every token is projected into three vectors:
+
+               Query ( ): What the current token is looking for.
+
+               Key (    ): What each past token offers as a label.
+
+               Value ( ): The actual information content of each past token.
+
+          To predict the next token, the model only needs the Query ( ) of the newest token, which it compares against the Keys (      ) and
+          Values ( ) of all previous tokens.
+
+               Without KV Cache: To generate word #100, the model feeds all 99 previous words back through the network and recomputes
+               their  and   vectors from scratch. To generate word #101, it recomputes all 100 words again. This causes computation to grow
+               quadratically (        ) with sequence length.
+
+               With KV Cache: Once a token's    and         vectors are computed, they are saved in GPU memory (VRAM). When generating
+               word #100, the model only computes ,         , and   for the single new token, appends the new and   to the cached tensors,
+               and runs attention. This drops per-token generation complexity to linear time (         ).
+
+          How It Looks in Python (PyTorch)
+
+          In Python, a KV cache is simply a tuple of tensors (k_cache, v_cache) passed from one generation step to the next and concatenated
+          along the sequence dimension:
+
+          import torch
+
+          def causal_attention_with_kv_cache(q_new, k_new, v_new, kv_cache=None):
+              # q_new, k_new, v_new shape: (batch, heads, 1, head_dim) -> only 1 new token!
+
+               if kv_cache is not None:
+                   k_past, v_past = kv_cache
+                   # Append the new token's Key and Value to the cached past Keys and Values
+                   k_total = torch.cat([k_past, k_new], dim=2)
+                   v_total = torch.cat([v_past, v_new], dim=2)
+               else:
+                   k_total, v_total = k_new, v_new
+
+               # Save updated cache for the next token generation step
+               updated_kv_cache = (k_total, v_total)
+
+               # Compute attention scores: only q_new (length 1) against all k_total (length N)
+               d_k = q_new.size(-1)
+               scores = torch.matmul(q_new, k_total.transpose(-2, -1)) / (d_k ** 0.5)
+               weights = torch.softmax(scores, dim=-1)
+               output = torch.matmul(weights, v_total)
+
+               return output, updated_kv_cache
+
+          Libraries That Handle KV Caching in Python
+
+          You rarely write KV cache logic manually; modern Python AI libraries manage it automatically:
+
+               Hugging Face transformers: Enabled by default via use_cache=True inside .generate(). You can also pass
+               past_key_values (using classes like DynamicCache or StaticCache) when writing custom generation loops.
+
+               vLLM: Uses PagedAttention, which manages the KV cache like operating system virtual memory (splitting KV tensors into non-
+               contiguous blocks) so GPU memory isn't wasted by fragmentation.
+
+               Llama.cpp / TensorRT-LLM: Provide quantized KV caches (storing           and      in FP8 or INT4 instead of FP16) so massive
+               context windows fit on consumer GPUs.
+
+
+
+          User prompt: list me all operations of caching be first: python lib or from this huggingface and kv caching ???
+
+          Response: Both standard Python caching and LLM KV caching share the goal of avoiding redundant computation, but they operate on
+          completely different data structures: Python libraries perform key-value dictionary lookups on function arguments, while Hugging
+
+
+
+
+2 of 9                                                                                                                                 11/17/2026, 1:40 AM
+Firefox                                                                                                                                        about:blank
+
+
+
+          Face KV caches perform tensor operations along the sequence dimension across Transformer layers.
+
+          1. Standard Python Caching Operations (functools, cachetools, diskcache)
+
+          General-purpose Python caches treat the cache like a hash map (input_args -> return_value).
+
+               Decorate / Memoize (@cache, @lru_cache, @cached_property): Wraps a function or class property so its return value is
+               automatically saved the first time it runs.
+
+               Get / Lookup (cache.get(key) or calling the function): Checks if the argument hash exists in the cache (Cache Hit) and
+               returns the stored result, or computes it if missing (Cache Miss).
+
+               Set / Put (cache[key] = value or cache.set(key, val, expire=60)): Manually inserts an item into the cache (supported in
+               cachetools and diskcache, with optional Time-To-Live expiration).
+
+               Inspect Stats (func.cache_info()): Returns a named tuple showing hits, misses, maxsize, and currsize (current number
+               of stored items).
+
+               Inspect Parameters (func.cache_parameters()): Returns the configuration dictionary (maxsize, typed) of an @lru_cache
+               decorated function.
+
+               Bypass (func.__wrapped__(*args)): Calls the original underlying function directly without checking or updating the cache.
+
+               Delete / Evict (del cache[key], cache.pop(key), cache.expire()): Removes a specific key, or automatically evicts the Least
+               Recently Used (LRU) / expired keys when full.
+
+               Clear / Reset (func.cache_clear() or cache.clear()): Wipes all cached entries from memory or disk at once.
+
+          from functools import lru_cache
+
+          @lru_cache(maxsize=128)
+          def compute(x):
+              return x ** 2
+
+          compute(4)                         # 1. Lookup (Miss) -> Compute -> Store
+          compute(4)                         # 2. Lookup (Hit) -> Returns 16 immediately
+          compute.__wrapped__(4)             # 3. Bypass cache completely
+          print(compute.cache_info())        # 4. Inspect: CacheInfo(hits=1, misses=1, maxsize=128, currsize=1)
+          compute.cache_clear()              # 5. Clear all entries
+
+          2. Hugging Face & LLM KV Caching Operations (transformers.Cache)
+
+          In Hugging Face transformers, KV caches are managed via Cache classes (DynamicCache, StaticCache, QuantizedCache,
+          OffloadedCache, SinkCache) passed to past_key_values. Instead of hashing inputs, these operations manipulate 4D tensors of
+          shape (batch_size, num_heads, seq_len, head_dim).
+
+               Initialize / Pre-allocate (DynamicCache(), StaticCache(...)): Creates an empty cache container before generation, or pre-
+               allocates a fixed-size tensor buffer in GPU VRAM so torch.compile can run without dynamic memory resizing.
+
+               Prefill (Initial Forward Pass): Processes the entire user prompt at once and populates the initial   and   tensors across all
+               Transformer layers.
+
+               Update / Append (cache.update(key_states, value_states, layer_idx)): The core operation run at every layer during
+               token generation. It concatenates the newest token's and tensors onto the cached sequence (torch.cat along the
+               seq_len axis) and returns the full history.
+
+               Query Sequence Length (cache.get_seq_length(layer_idx=0)): Returns how many tokens are currently stored in the
+               cache so the model knows the positional embedding offset for the next token.
+
+               Query Capacity (cache.get_max_cache_shape()): Returns the maximum number of tokens the cache can hold before
+               overflowing (used in StaticCache and SlidingWindowCache).
+
+               Crop / Rollback (cache.crop(max_length) or cache.crop(-3)): Slices the cached tensors back to a shorter token length.
+               Crucial for speculative decoding (rolling back rejected draft tokens) or multi-turn chat edits without re-encoding the whole
+               prompt.
+
+               Beam Search Reorder (cache.batch_repeat_interleave(repeats), cache.batch_select_indices(indices),
+               cache.reorder_cache(beam_idx)): Duplicates, prunes, or shuffles cached batch rows when generating multiple candidate
+               sequences in parallel.
+
+
+
+
+3 of 9                                                                                                                              11/17/2026, 1:40 AM
+Firefox                                                                                                                                         about:blank
+
+
+
+               Device Offload / Prefetch (OffloadedCache): Moves inactive layer caches from GPU VRAM to CPU RAM after a layer finishes,
+               and prefetches the next layer's KV cache back to the GPU asynchronously.
+
+               Quantize / Dequantize (QuantizedCache): Compresses newly appended            and    tensors into INT4 or INT8 to save VRAM,
+               and dequantizes them on the fly during attention calculation.
+
+               Reset (cache.reset()): Zeroes out pre-allocated tensors in a StaticCache so you can start a new conversation without
+               reallocating GPU memory.
+
+               Format Conversion (DynamicCache.from_legacy_cache(), cache.to_legacy_cache()): Converts between the Cache object
+               and the legacy tuple-of-tuples ((k_0, v_0), (k_1, v_1), ...) format.
+
+          import torch
+          from transformers import DynamicCache
+
+          cache = DynamicCache()
+
+          # 1. Update: Append 5 prompt tokens (batch=1, heads=8, seq_len=5, dim=64) at layer 0
+          k_prompt = torch.randn(1, 8, 5, 64)
+          v_prompt = torch.randn(1, 8, 5, 64)
+          k_full, v_full = cache.update(k_prompt, v_prompt, layer_idx=0)
+
+          # 2. Check length: returns 5
+          print(cache.get_seq_length(layer_idx=0))
+
+          # 3. Update: Append 1 new generated token (seq_len becomes 6)
+          k_next = torch.randn(1, 8, 1, 64)
+          v_next = torch.randn(1, 8, 1, 64)
+          k_full, v_full = cache.update(k_next, v_next, layer_idx=0)
+
+          # 4. Crop: Roll back the last 2 tokens (seq_len becomes 4)
+          cache.crop(4)
+
+          Side-by-Side Comparison
+
+
+           Operation             Python Library Cache (functools /
+                                                                                    Hugging Face KV Cache (transformers.Cache)
+           Concept               diskcache)
+
+           Data Stored           Arbitrary Python return values                     4D Key & Value floating-point/quantized tensors
+
+           Insert / Append       @cache auto-stores or cache[k] = v                 cache.update(k, v, layer_idx)
+
+           Size Check            func.cache_info().currsize                         cache.get_seq_length()
+
+           Partial Removal       del cache[k] or LRU eviction                       cache.crop(new_len) or sliding-window eviction
+
+                                                                                    cache.reset() (Static) or re-instantiate
+           Full Wipe             func.cache_clear()
+                                                                                    DynamicCache()
+
+          Sources
+
+              . How caching works - Hugging Face
+             2. functools — Higher-order functions and operations on callable
+             3. DiskCache, Your Secret Python Performance Weapon, a Visual Guide
+             4. KV cache strategies - Hugging Face
+
+
+
+          User prompt: Show me how to save and reuse a Hugging Face DynamicCache across multiple chat turns (Prompt Caching) so the
+          system prompt isn't recomputed.
+
+          Response: To reuse a KV cache across multiple chat turns or independent requests in Hugging Face transformers, you prefill a
+          DynamicCache with your static prefix (such as a long system prompt or reference document) once, and then either crop it back to the
+          prefix length for independent queries or pass it forward continuously for multi-turn conversations.
+
+          Pattern 1: Reusing a Cached System Prompt Across Independent Queries (Prefix Caching)
+
+          Notice one critical rule with model.generate(): it mutates past_key_values in-place as it appends newly generated tokens. To
+
+
+
+
+4 of 9                                                                                                                                11/17/2026, 1:40 AM
+Firefox                                                                                                                                          about:blank
+
+
+
+          reuse the system prompt cache for a fresh user query, you use cache.crop(prefix_len) to slice off the previous turn's tokens—or
+          copy.deepcopy(prompt_cache) if serving concurrent requests.
+
+          Also note that model.generate() expects input_ids to contain the full sequence (system prompt + new query) even when
+          past_key_values is provided; Hugging Face automatically slices input_ids internally so only the uncached suffix tokens are
+          computed.
+
+          import copy
+          import torch
+          from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache
+
+          model_id = "Qwen/Qwen2.5-0.5B-Instruct"
+          tokenizer = AutoTokenizer.from_pretrained(model_id)
+          model = AutoModelForCausalLM.from_pretrained(
+              model_id, torch_dtype=torch.float16, device_map="auto"
+          )
+
+          # 1. Define a heavy system prompt / context document
+          system_prompt = (
+              "<|im_start|>system\n"
+              "You are an expert Python architecture assistant. Always answer concisely with code examples."
+              "<|im_end|>\n"
+          )
+          prefix_ids = tokenizer(system_prompt, return_tensors="pt").input_ids.to(model.device)
+          prefix_len = prefix_ids.shape[1]
+
+          # 2. Prefill the DynamicCache ONCE with the system prompt
+          prompt_cache = DynamicCache()
+          with torch.no_grad():
+              prompt_cache = model(
+                  input_ids=prefix_ids,
+                  past_key_values=prompt_cache,
+                  use_cache=True
+              ).past_key_values
+
+          print(f"Cached system prompt length: {prompt_cache.get_seq_length()} tokens")
+
+          def ask_with_cached_prefix(user_question: str):
+              # Reset the cache back to just the system prompt length (O(1) tensor slice)
+              # Alternatively, use `working_cache = copy.deepcopy(prompt_cache)` for thread safety
+              prompt_cache.crop(prefix_len)
+
+              # Format the full prompt (generate() requires full input_ids + past_key_values)
+              full_text = f"{system_prompt}<|im_start|>user\n{user_question}<|im_end|>\n<|im_start|>assistant\n"
+              full_ids = tokenizer(full_text, return_tensors="pt").input_ids.to(model.device)
+
+              with torch.no_grad():
+                  outputs = model.generate(
+                      input_ids=full_ids,
+                      past_key_values=prompt_cache,
+                      max_new_tokens=64,
+                      do_sample=False,
+                      use_cache=True,
+                  )
+
+              # Decode only the newly generated tokens
+              new_tokens = outputs[0, full_ids.shape[1]:]
+              return tokenizer.decode(new_tokens, skip_special_tokens=True)
+
+          # Both calls skip recomputing the system prompt KV states!
+          print("Query 1:", ask_with_cached_prefix("How do I reverse a list?"))
+          print("Query 2:", ask_with_cached_prefix("What is a generator comprehension?"))
+
+          Pattern 2: Continuous Multi-Turn Chat (Appending Every Turn)
+
+          In a continuous back-and-forth conversation with a single user, you don't even need to crop the cache back to the system prompt. You
+          keep growing the same DynamicCache across turns so neither the system prompt nor earlier conversation turns are ever recomputed:
+
+          chat_cache = DynamicCache()
+
+
+
+
+5 of 9                                                                                                                              11/17/2026, 1:40 AM
+Firefox                                                                                                                                         about:blank
+
+
+
+          conversation_ids = torch.empty((1, 0), dtype=torch.long, device=model.device)
+
+          def chat_turn(user_msg: str):
+              global conversation_ids, chat_cache
+
+               # Format new turn (include system prompt only on the very first turn)
+               if conversation_ids.shape[1] == 0:
+                   turn_text = f"{system_prompt}<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n"
+               else:
+                   turn_text = f"<|im_end|>\n<|im_start|>user\n{user_msg}<|im_end|>\n<|im_start|>assistant\n"
+
+               new_ids = tokenizer(turn_text, return_tensors="pt", add_special_tokens=False).input_ids.to(model.device)
+               conversation_ids = torch.cat([conversation_ids, new_ids], dim=-1)
+
+               with torch.no_grad():
+                   output_ids = model.generate(
+                       input_ids=conversation_ids,
+                       past_key_values=chat_cache,
+                       max_new_tokens=80,
+                       use_cache=True,
+                   )
+
+               # output_ids now contains the full history + assistant reply
+               reply_ids = output_ids[0, conversation_ids.shape[1]:]
+               conversation_ids = output_ids # Save full token history for next turn
+
+               # Note: model.generate() stopped before caching the final generated token's KV state,
+               # and the next call to model.generate() will automatically compute any uncached trailing tokens!
+               return tokenizer.decode(reply_ids, skip_special_tokens=True)
+
+          print("Turn 1:", chat_turn("Write a function to add two numbers."))
+          print("Turn 2:", chat_turn("Now add type hints to that function."))
+
+          Pattern 3: Saving and Loading a KV Cache to Disk
+
+          If you have a massive 20,000-token reference document and want to save its precomputed KV cache to disk so it survives Python
+          script restarts, you can serialize the DynamicCache directly with torch.save:
+
+          # Save the prefilled DynamicCache to disk
+          torch.save(prompt_cache, "system_prompt_cache.pt")
+
+          # Load it back in another session (weights_only=False allows loading the DynamicCache class)
+          loaded_cache = torch.load("system_prompt_cache.pt", map_location=model.device, weights_only=False)
+
+          3 Pitfalls to Avoid with Prompt Caching
+
+              . Token Boundary Merging: Always tokenize your system_prompt ending with a clean delimiter token (like \n or <|im_end|>\n).
+                Otherwise, Byte-Pair Encoding (BPE) tokenizers might merge the last character of your system prompt with the first character of
+                the user query into a single token, invalidating the cached token boundary.
+
+             2. In-Place Mutation: Because model.generate() appends directly into past_key_values, never pass the same DynamicCache
+                instance to two threads at the same time. Call copy.deepcopy(prompt_cache) per request or .crop(prefix_len) sequentially.
+
+             3. RoPE Positional Embeddings: You cannot slice out the middle of a DynamicCache and stitch the ends together without
+                corrupting Rotary Position Embeddings (RoPE), because keys already have their exact token positions baked into their vectors.
+                Always crop from the end via .crop(max_length).
+
+
+
+          User prompt: """cachetools: Extends functools with Time-To-Live (TTLCache), Least Frequently Used (LFUCache), and Random
+          Replacement (RRCache) policies. Ideal when cached data goes stale after a few minutes. diskcache: A fast, SQLite-backed disk and
+          file cache. Unlike in-memory caches, it persists across script restarts, handles gigabytes of data without filling up RAM, and is safe
+          across multiple processes. requests-cache: A drop-in persistent cache specifically for the requests HTTP library, automatically caching
+          web responses to SQLite, Redis, or filesystem backends. aiocache: Built specifically for asyncio applications, supporting in-memory,
+          Redis, and Memcached backends with async decorators.""" then what about these ???
+
+          Response: These four third-party libraries belong to the general-purpose Python caching side (not LLM KV tensor caching), and
+          each adds specialized operations for expiration, disk storage, HTTP interception, or asyncio concurrency.
+
+
+
+
+6 of 9                                                                                                                                11/17/2026, 1:40 AM
+Firefox                                                                                                                                          about:blank
+
+
+
+          1. cachetools (In-Memory Eviction & Expiration Policies)
+
+          cachetools extends standard Python dictionaries (MutableMapping) with eviction algorithms and custom key builders:
+
+               Initialize Policy Containers: Create specialized cache dicts: TTLCache(maxsize, ttl) (Time-To-Live), TLRUCache(maxsize,
+               ttu) (dynamic per-item expiration function), LFUCache(maxsize) (Least Frequently Used), LRUCache(maxsize),
+               FIFOCache(maxsize), or RRCache(maxsize) (Random Replacement).
+
+               Decorate Functions & Methods (@cached, @cachedmethod): Links a function or class method to a specific cache instance, with
+               optional thread locking (lock=RLock()) and hit/miss tracking (info=True).
+
+               Custom Key Generation (keys.hashkey, keys.methodkey, keys.typedkey): Controls which arguments form the cache key
+               (for example, methodkey ignores self so different class instances can share a cache).
+
+               Purge Expired Items (cache.expire(time=None)): Manually sweeps and removes all expired (key, value) pairs from a
+               TTLCache or TLRUCache.
+
+               Evict Single Item (cache.popitem()): Explicitly removes and returns the next item scheduled for eviction according to the
+               cache's policy (e.g., the least frequently used item in LFUCache).
+
+          from threading import RLock
+          from cachetools import TTLCache, cached, keys
+
+          # 1. Create a TTL cache (max 100 items, expires after 60 seconds)
+          ttl_cache = TTLCache(maxsize=100, ttl=60)
+          lock = RLock()
+
+          # 2. Decorate with custom key builder, thread lock, and cache_info() enabled
+          @cached(cache=ttl_cache, key=keys.hashkey, lock=lock, info=True)
+          def get_exchange_rate(currency: str):
+              return {"currency": currency, "rate": 1.08}
+
+          get_exchange_rate("EUR")
+          print(get_exchange_rate.cache_info())           # Inspect hits/misses
+          ttl_cache.expire()                              # Manually purge expired keys
+
+          2. diskcache (SQLite & File-Backed Persistent Caching)
+
+          diskcache stores keys and values on disk across processes and restarts, offering database-like operations:
+
+               Initialize Sharded or Standard Cache (Cache(directory), FanoutCache(directory, shards=8)): Opens a thread-safe and
+               multi-process-safe SQLite-backed directory. FanoutCache shards the database to prevent write-lock contention under heavy
+               concurrency.
+
+               Set with Metadata (cache.set(key, val, expire=60, tag="users", read=False)): Writes to disk with an expiration timer,
+               an arbitrary group tag for bulk invalidation, or read=True to stream large files.
+
+               Read with Metadata (cache.get(key, default=None, expire_time=False, tag=False)): Retrieves the cached value
+               along with its remaining expiration timestamp or tag.
+
+               Persistent Memoization (@cache.memoize(name=None, typed=False, expire=300, tag="api")): Decorates both
+               synchronous and async functions so return values persist on disk across script runs.
+
+               Bulk Evict by Tag (cache.evict(tag="users")): Deletes all cached entries sharing a specific tag in one operation.
+
+               Atomic Transactions (with cache.transact():): Groups multiple reads and writes (such as cache.incr("counter") and
+               cache.decr("quota")) into an atomic SQLite transaction.
+
+               Health & Maintenance (cache.check(), cache.cull(), cache.stats(enable=True), cache.volume()): Measures disk
+               usage in bytes (volume()), forces size-limit pruning (cull()), verifies SQLite/file integrity (check()), and tracks hits/misses
+               (stats()).
+
+          from diskcache import Cache
+
+          with Cache("./my_disk_cache") as cache:
+              # 1. Store with TTL and a group tag
+              cache.set("user:42", {"name": "Ada"}, expire=300, tag="profiles")
+
+              # 2. Atomic increment inside a transaction
+              with cache.transact():
+
+
+
+
+7 of 9                                                                                                                                  11/17/2026, 1:40 AM
+Firefox                                                                                                                                    about:blank
+
+
+
+                   cache.incr("login_count", delta=1)
+
+              # 3. Bulk-invalidate everything tagged "profiles"
+              removed_count = cache.evict(tag="profiles")
+
+          3. requests-cache (HTTP Response Caching)
+
+          Instead of caching arbitrary Python functions, requests-cache intercepts outgoing HTTP requests in the requests library and caches
+          the parsed responses by URL, method, headers, and body:
+
+               Session-Scoped or Global Install (CachedSession(), install_cache(), uninstall_cache()): Creates an isolated cached
+               HTTP session or patches requests.get() globally.
+
+               Temporarily Bypass (with session.cache_disabled():): Sends live network requests inside a with block without reading or
+               writing to the cache.
+
+               Override Expiration Per-Call (session.get(url, expire_after=120) or only_if_cached=True): Sets a custom TTL for a
+               single URL, or forces the client to return only cached data without touching the network.
+
+               Inspect Response Metadata (response.from_cache, response.is_expired, response.created_at, response.expires):
+               Checks booleans and timestamps attached directly to the returned Response object.
+
+               Selective Invalidation (session.cache.delete(urls=[...]), session.cache.delete(expired=True)): Removes specific
+               URLs or purges expired HTTP responses from the backend (SQLite, Redis, MongoDB, or filesystem).
+
+          from requests_cache import CachedSession
+
+          session = CachedSession("http_cache", backend="sqlite", expire_after=3600)
+
+          # 1. First request hits the network; second returns from SQLite
+          resp = session.get("https://httpbin.org/get")
+          print(resp.from_cache, resp.expires)
+
+          # 2. Bypass the cache temporarily
+          with session.cache_disabled():
+              live_resp = session.get("https://httpbin.org/get")
+
+          # 3. Purge expired responses from SQLite
+          session.cache.delete(expired=True)
+
+          4. aiocache (Asyncio & Distributed Caching)
+
+          aiocache provides non-blocking coroutine operations (await) across SimpleMemoryCache, RedisCache, and MemcachedCache with
+          pluggable serializers (JsonSerializer, PickleSerializer, MsgPackSerializer):
+
+               Async CRUD (await cache.get(k), await cache.set(k, v, ttl=60), await cache.add(k, v), await
+               cache.delete(k)): Non-blocking read, write, insert-if-absent (add), and delete operations.
+
+               Batch Operations (await cache.multi_get([k1, k2]), await cache.multi_set([(k1, v1), (k2, v2)])): Fetches or
+               writes multiple keys in a single network round-trip to Redis or Memcached.
+
+               TTL & Atomic Updates (await cache.exists(k), await cache.expire(k, ttl), await cache.increment(k, delta)):
+               Checks key existence, updates expiration without rewriting the value, or increments counters atomically.
+
+               Async Decorators (@cached(ttl=60, serializer=...), @multi_cached(keys_from_attr="ids")): Memoizes async def
+               coroutines or batches partial cache hits for functions that accept a list of IDs.
+
+          import asyncio
+          from aiocache import Cache, cached
+          from aiocache.serializers import JsonSerializer
+
+          @cached(ttl=30, cache=Cache.MEMORY, serializer=JsonSerializer())
+          async def fetch_async_data(item_id: int):
+              await asyncio.sleep(0.1)
+              return {"id": item_id, "status": "ok"}
+
+          async def main():
+              cache = Cache(Cache.MEMORY)
+              await cache.multi_set([("k1", "v1"), ("k2", "v2")], ttl=60)
+              values = await cache.multi_get(["k1", "k2"])
+
+
+
+
+8 of 9                                                                                                                           11/17/2026, 1:40 AM
+Firefox                                                                                                                             about:blank
+
+
+
+              print(values)     # ['v1', 'v2']
+
+          asyncio.run(main())
+
+          Summary Comparison Across the 4 Libraries
+
+
+           Library         Primary Storage               Key Operations Beyond functools
+
+           cachetools      RAM (Process Memory)          TTLCache / LFUCache init, cache.expire(), cache.popitem(), @cachedmethod
+
+                                                         cache.set(..., tag=...), cache.evict(tag), with cache.transact():,
+           diskcache       Local Disk (SQLite + Files)
+                                                         cache.cull()
+
+           requests-       SQLite, Redis, File,          CachedSession(), with session.cache_disabled():, resp.from_cache,
+           cache           Memory                        delete(urls=...)
+
+                           Async RAM, Redis,             await cache.multi_get(), await cache.multi_set(), await
+           aiocache
+                           Memcached                     cache.expire(), @multi_cached
+
+
+          Sources
+
+             . Related Projects - requests-cache 1.3.3 documentation
+            2. Optimize your python code using cachetools - Medium
+            3. cachetools — Extensible memoizing collections and decorators
+            4. Caching Responses with Python and DiskCache | by W Shamim
+
+
+
+
+9 of 9                                                                                                                    11/17/2026, 1:40 AM
+

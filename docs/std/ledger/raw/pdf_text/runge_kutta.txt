@@ -1,0 +1,1466 @@
+Firefox                                                                                                                                                                              about:blank
+
+
+
+          Understanding Runge-Kutta ODE Methods
+          https://gemini.google.com/app/9de10b4cd6713832
+
+          User prompt: what is gutta runge method
+
+          Response: The Runge-Kutta methods (often accidentally transposed as "Gutta-Runge") are a family of iterative numerical techniques used to approximate
+          solutions to ordinary differential equations (ODEs). Developed around 1900 by German mathematicians Carl Runge and Wilhelm Kutta, these methods solve
+          initial value problems when an exact analytical formula is either impossible or impractical to find.
+
+          The Problem It Solves
+
+          Consider a first-order initial value problem defined as:
+
+
+
+
+          You know the starting point             and a function           that tells you the slope (rate of change) at any point, and you want to find the value of   at some future
+          time .
+
+          The simplest approach is Euler's Method, which calculates the slope at your current position and takes a full step forward along that straight line. However, if the
+          true curve bends within that step, Euler's method quickly drifts off course unless the step size is tiny. Runge-Kutta fixes this by sampling the slope at multiple
+          trial points across the interval and taking a weighted average before committing to the step.
+
+          The Classic Fourth-Order Runge-Kutta (RK4)
+
+          When people say "the Runge-Kutta method," they almost always mean RK4—the fourth-order version that strikes the ideal balance between computational cost
+          and high accuracy.
+
+          To step from       to                , RK4 calculates four intermediate slopes (                  ):
+
+              . Start slope (     ): The slope at the beginning of the step, using the current state.
+
+
+
+
+             2. First midpoint slope (      ): Use     to project halfway across the step (           ) and check the slope there.
+
+
+
+
+             3. Second midpoint slope (         ): Use the corrected slope      to project halfway across the step again and sample a refined midpoint slope.
+
+
+
+
+             4. End slope (       ): Use   to project all the way to the end of the step (        ) and check the slope there.
+
+
+
+
+             5. Weighted Update: Combine all four slopes—giving double weight to the two midpoint estimates—to advance to                     :
+
+
+
+
+          Why RK4 Is the Industry Standard
+
+                                     Feature                           Euler's Method (RK1)       Midpoint Method (RK2)        Classic Runge-Kutta (RK4)
+
+                                     Evaluations per step              1                          2                            4
+
+                                     Local Error (per step)
+
+                                     Global Error (total)
+
+                                     Effect of halving step size       Error cut by               Error cut by                 Error cut by
+
+
+                Fourth-Order Accuracy: Because the global error scales with             , reducing your step size by a factor of 10 reduces the approximation error by a factor of
+                         .
+
+                Self-Starting: Unlike multi-step methods (such as Adams-Bashforth), RK4 only needs the current point                    to compute                —no prior history
+                required.
+
+                Adaptive Variants (RK45): Modern scientific computing libraries (like SciPy's solve_ivp or MATLAB's ode45) use the Dormand-Prince or Runge-Kutta-
+                Fehlberg (RKF45) method. These compute a 4th-order and 5th-order estimate simultaneously to measure local error on the fly, automatically shrinking
+                during sharp turns and expanding on smooth stretches.
+
+
+
+
+1 of 19                                                                                                                                                                 11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                 about:blank
+
+
+
+          Minimal Python Implementation
+
+          import numpy as np
+
+          def rk4_step(f, t, y, h):
+              """Performs a single step of the 4th-order Runge-Kutta method."""
+              k1 = f(t, y)
+              k2 = f(t + 0.5 * h, y + 0.5 * h * k1)
+              k3 = f(t + 0.5 * h, y + 0.5 * h * k2)
+              k4 = f(t + h, y + h * k3)
+              return y + (h / 6.0) * (k1 + 2*k2 + 2*k3 + k4)
+
+          # Example: dy/dt = -2y, with y(0) = 1 (Exact solution: y(t) = e^(-2t))
+          f = lambda t, y: -2 * y
+          t, y, h = 0.0, 1.0, 0.1
+
+          for _ in range(10):
+              y = rk4_step(f, t, y, h)
+              t += h
+
+          print(f"RK4 Approx at t=1.0: {y:.8f}")
+          print(f"Exact Value at t=1.0: {np.exp(-2.0):.8f}")
+
+
+
+          User prompt: tell and give equations for Dormand-Prince or Runge-Kutta-Fehlberg (RKF45)
+
+          Response: Both Runge-Kutta-Fehlberg (RKF45) and Dormand-Prince (DOPRI5 / RKDP) are embedded Runge-Kutta methods. Instead of using a fixed step
+          size , they compute two different approximations at every step—one of 4th order and one of 5th order—sharing the exact same intermediate slope evaluations
+          ( ).
+
+          By subtracting the two estimates, you get an immediate measurement of the local truncation error without having to re-run the step at half the step size.
+
+          1. General Structure of Embedded RK4(5) Methods
+
+          For an initial value problem              , an -stage embedded method computes         slopes:
+
+
+
+
+          Using those same      values, it forms two weighted averages:
+
+               4th-Order Estimate (          ):
+
+
+
+
+               5th-Order Estimate (          ):
+
+
+
+
+               Local Error Estimate ( ):
+
+
+
+
+          2. Runge-Kutta-Fehlberg (RKF45) Equations
+
+          Developed by Erwin Fehlberg in 1969, RKF45 uses 6 function evaluations per step. It was designed to minimize the error coefficients of the 4th-order solution.
+
+          The 6 Stage Slopes (      to   )
+
+
+
+
+2 of 19                                                                                                                                                         11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                     about:blank
+
+
+
+
+          The Updates & Error
+
+               4th-Order Solution (used to advance the state in classic RKF45):
+
+
+
+
+               (Note:    and     have weight   here).
+
+               5th-Order Solution (used for error checking):
+
+
+
+
+               Error Vector (                    ):
+
+
+
+
+          3. Dormand-Prince (DOPRI5 / RKDP) Equations
+
+          Developed by John Dormand and Peter Prince in 1980, DOPRI5 is the default solver in scipy.integrate.solve_ivp(..., method='RK45') and MATLAB's
+          ode45.
+
+          It improves upon RKF45 in two major ways:
+
+              . Local Extrapolation (5th-order optimal): Its coefficients are chosen to minimize the error of the 5th-order solution   , which is the value actually kept
+                to advance the step.
+
+            2. FSAL (First Same As Last): Although it has 7 stages, the point where    is evaluated is identical to the final 5th-order update . Therefore, of the
+               current step becomes  of the next step for free—meaning it only costs 6 evaluations per accepted step, matching RKF45's cost while achieving higher
+               accuracy.
+
+          The 7 Stage Slopes (     to   )
+
+
+
+
+          The Updates & Error
+
+               5th-Order Solution (used to advance the state):
+
+
+
+
+               (Notice that      is the exact state passed into   , so                 ).
+
+               4th-Order Solution (used for error estimation):
+
+
+
+
+3 of 19                                                                                                                                                      11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                                     about:blank
+
+
+
+               Error Vector (                       ):
+
+
+
+
+          4. How the Adaptive Step Size (                   ) Is Calculated
+
+          Once you compute the error                               and compare it against your desired tolerance             (often defined per component as                           ):
+
+              . Accept or Reject:
+
+                     If            , the step is accepted: advance                         and set the state to       .
+
+                     If            , the step is rejected: stay at            and retry with a smaller         .
+
+             2. Step Size Scaling Formula: Because the local error of the lower-order estimate scales as                      , the optimal new step size is updated using a safety
+               factor     (typically           or        to avoid repeated step rejections):
+
+
+
+
+               (In practice,           is also clamped between a minimum multiplier like             and a maximum multiplier like         so the step size doesn't oscillate wildly).
+
+          Head-to-Head Summary
+
+                                        Metric                                RKF45 (Fehlberg)                 DOPRI5 (Dormand-Prince)
+
+                                        Total Stages                          6                                7
+
+                                        Effective Evaluations / Step          6                                6 (via FSAL property)
+
+                                        Minimizes Error For                   4th-order solution (       )     5th-order solution (        )
+
+                                        Dense Output (Interpolation)          Requires extra evaluations       Free 4th-order polynomial interpolation
+
+                                        Modern Usage                          Legacy / educational code        Default in SciPy (RK45) & MATLAB (ode45)
+
+
+
+
+          User prompt: how to get definite integrals from this ???
+
+          Response: To compute a definite integral            using any Runge-Kutta method (like RK4, RKF45, or Dormand-Prince), you convert the integral into an
+          initial value ODE problem using the Fundamental Theorem of Calculus.
+
+          1. The Core Conversion Trick
+
+          Suppose you want to calculate the exact numerical value of:
+
+
+
+
+          Define an accumulation function                            . Differentiating both sides with respect to     transforms the definite integral into a standard initial value
+          problem:
+
+               Differential Equation:                (meaning your slope function is simply                          , which does not depend on )
+
+               Initial Condition:              (since                     )
+
+               Target Answer: Run the Runge-Kutta solver from                     to       . The final value       is your definite integral .
+
+          2. What Happens to the Equations When                                        ?
+
+          Because the right-hand side         does not depend on , you no longer need the intermediate                updates to compute the slopes       . Every Runge-Kutta step
+          collapses into a quadrature rule (a weighted sum of function evaluations at fixed points inside                        ).
+
+          A. Classic RK4        Simpson's 1/3 Rule
+
+          In classic RK4, the four slopes become:
+
+
+
+
+4 of 19                                                                                                                                                                      11/14/2026, 2:57 AM
+Firefox                                                                                                                                                              about:blank
+
+
+
+                                    (identical to     !)
+
+
+
+          Plugging these into the RK4 update formula gives:
+
+
+
+
+          This is Simpson's 1/3 Rule for numerical integration.
+
+          B. RKF45      Adaptive Quadrature
+
+          In RKF45, all -terms drop out of                 , so the slopes only depend on the time fractions        :
+
+
+
+
+                                     (weight is     in final sum, so you don't even have to evaluate       !)
+
+
+
+
+          Your integral increment over the step                    is:
+
+               4th-Order Integral Step:
+
+
+
+
+               5th-Order Integral Step:
+
+
+
+
+               Error Estimate:
+
+          C. Dormand-Prince (DOPRI5)             Adaptive Quadrature
+
+          In Dormand-Prince, evaluating             at the nodes                                gives:
+
+
+
+
+                                         (Note:       has weight         in both updates when   only depends on )
+
+          The integral update across the sub-interval is:
+
+               5th-Order Integral Step (kept as the answer):
+
+
+
+
+               Error Estimate:
+
+
+
+
+          3. Handling the Upper Limit               Exactly
+
+          Because adaptive methods dynamically resize , your stepping loop will eventually propose a step where         . To land exactly on the upper integration
+          limit :
+
+              . Before taking a step, check if                 .
+
+             2. If so, clamp the final step size to                so the integration stops precisely at        .
+
+
+
+
+5 of 19                                                                                                                                               11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                     about:blank
+
+
+
+          4. Python Example: Definite Integral via Dormand-Prince
+
+          Here is how to compute           (the Fresnel integral, which has no closed-form elementary antiderivative) both from scratch with Dormand-Prince and
+          using scipy.integrate.solve_ivp:
+
+          import numpy as np
+          from scipy.integrate import solve_ivp, quad
+
+          # Function to integrate: g(t) = sin(t^2) over [0, pi]
+          g = lambda t: np.sin(t**2)
+          a, b = 0.0, np.pi
+
+          # --- Method 1: Using SciPy's Dormand-Prince ('RK45') ---
+          # Wrap g(t) as an ODE: dy/dt = f(t, y) = g(t), with y(a) = 0
+          sol = solve_ivp(fun=lambda t, y: g(t), t_span=(a, b), y0=[0.0], method='RK45', rtol=1e-9, atol=1e-12)
+          integral_rk45 = sol.y[0, -1]
+
+          # --- Method 2: Direct Adaptive Dormand-Prince Loop ---
+          def integrate_dopri5(g, a, b, tol=1e-9):
+              t, y = a, 0.0
+              h = (b - a) / 20.0 # Initial step guess
+
+               while t < b:
+                   if t + h > b:
+                       h = b - t        # Clamp to land exactly on upper limit b
+
+                    k1 = g(t)
+                    k3 = g(t + 0.3 * h)
+                    k4 = g(t + 0.8 * h)
+                    k5 = g(t + (8/9) * h)
+                    k6 = g(t + h)
+                    k7 = k6 # Since g only depends on t, g(t + h) is identical for k6 and k7
+
+                    # 5th-order update
+                    dy_5 = h * ((35/384)*k1 + (500/1113)*k3 + (125/192)*k4 - (2187/6784)*k5 + (11/84)*k6)
+                    # Error between 5th and 4th order
+                    err = abs(h * ((71/57600)*k1 - (71/16695)*k3 + (71/1920)*k4 - (17253/339200)*k5 + (22/525)*k6 - (1/40)*k7))
+
+                    if err <= tol or h <= 1e-14:
+                        t += h
+                        y += dy_5
+
+                    # Update step size h
+                    if err > 0:
+                        h *= min(5.0, max(0.2, 0.9 * (tol / err)**0.2))
+
+               return y
+
+          integral_custom = integrate_dopri5(g, a, b)
+          integral_quad, _ = quad(g, a, b) # Reference Gauss-Kronrod quadrature
+
+          print(f"Custom DOPRI5 Integral : {integral_custom:.10f}")
+          print(f"SciPy RK45 Integral    : {integral_rk45:.10f}")
+          print(f"SciPy quad (Reference) : {integral_quad:.10f}")
+
+               Practical Note: If your integrand     only depends on (and not on an unknown state ), dedicated quadrature rules like Gauss-Kronrod
+               (scipy.integrate.quad) achieve higher accuracy per evaluation than Runge-Kutta. However, if you are integrating a quantity that depends on the
+               ODE solution itself (such as total work                or energy dissipated along a trajectory), adding an extra state variable          inside
+               your RK45 system is the fastest and cleanest way to compute it simultaneously.
+
+
+
+          User prompt: assume that it a multivariable both implicit case and explicit cases
+
+          Response: When your definite integral depends on a multivariable state vector              (and possibly its derivatives       ), you cannot evaluate the integral
+          in isolation because you don't know the trajectory      ahead of time.
+
+          To solve both the ODE system and the definite integral in a single pass with shared adaptive error control, you use State Augmentation. You append the
+          integral(s) as extra state variables at the bottom of your system vector.
+
+          1. The Multivariable Explicit Case
+
+          Suppose you have an      -dimensional system of explicit ODEs and want to compute a vector of   definite integrals         (such as work, dissipated energy, or
+          arc length) over          :
+
+               State ODE System:
+
+               Target Definite Integral:
+
+
+
+
+6 of 19                                                                                                                                                       11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                                about:blank
+
+
+
+          How to Augment the System
+
+          Define a cumulative integral state                               , so that                  and              . Stack       and   into a single augmented vector
+                :
+
+
+
+
+          Vectorized Dormand-Prince (DOPRI5) Equations
+
+          Because    does not appear inside             or         , the stage vectors       and      compute in lockstep at every stage                      :
+
+
+
+
+          Notice what happens here: unlike the simple 1D case where            only depended on ,            now depends on the intermediate state approximations
+                       .
+
+               5th-Order Update (Advances both state and integral):
+
+
+
+
+               Combined Adaptive Error Control: The error norm checks both the trajectory accuracy and the integral accuracy simultaneously:
+
+
+
+
+               If the integrand           spikes sharply even while         is smooth, the error in   will automatically force Dormand-Prince to shrink . At           , your definite
+               integral is simply           .
+
+          2. The Multivariable Implicit Case
+
+          In multivariable systems, "implicit" arises in two ways, and both can be solved for definite integrals using Runge-Kutta:
+
+              . Stiff ODEs requiring an Implicit Runge-Kutta (IRK) method (where each stage                 depends on all other stages              ).
+
+             2. Fully Implicit ODEs / DAEs of the form                             or                      , with an integrand                            .
+
+          Case 2A: Implicit Runge-Kutta (IRK) for Stiff Systems
+
+          In an -stage Implicit Runge-Kutta method (such as Radau IIA or Gauss-Legendre), the upper triangle of the Butcher tableau is non-zero (                       for       ).
+
+          For the augmented system                    , the stage equations are:
+
+
+
+
+          Crucial Efficiency Trick (Decoupled Newton Solve): Because               never feeds back into    or   , you do NOT include        in the nonlinear Newton-Raphson
+          solver!
+
+              . Solve the           nonlinear algebraic system via Newton's method for                       only:
+
+
+
+
+             2. Once the stage slopes           converge, compute the internal stage states                                      .
+
+             3. Evaluate                                     explicitly in one direct pass and update the integral:
+
+
+
+
+          Case 2B: Fully Implicit ODEs
+
+
+
+
+7 of 19                                                                                                                                                                 11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                   about:blank
+
+
+
+          If the differential equation itself is implicit—or if you have a Differential-Algebraic Equation (DAE) where                    —the stage variables
+                         must satisfy the implicit residual at every stage node   :
+
+
+
+
+          At each step, Newton's method uses the Jacobian blocks          and         to solve for all   simultaneously:
+
+
+
+
+          Once      is found, the definite integral                       is updated directly via quadrature over the converged stages:
+
+
+
+
+          3. Multivariable Python Implementation (Explicit & Implicit)
+
+          Here is a side-by-side demonstration computing two multivariable definite integrals simultaneously along the trajectory of a nonlinear 2D damped oscillator (
+                                   ):
+
+              . Dissipated Energy Integral:
+
+             2. Phase-Space Arc Length Integral:
+
+          import numpy as np
+          from scipy.integrate import solve_ivp
+
+          # System parameters: Van der Pol oscillator over t in [0, 10]
+          mu = 2.0
+          a, b = 0.0, 10.0
+
+          def augmented_rhs(t, Y):
+              """
+              Y = [y1, y2, z1, z2]
+              y1, y2 : Multivariable ODE states (position and velocity)
+              z1     : Cumulative integral of dissipated energy
+              z2     : Cumulative integral of phase-space arc length
+              """
+              y1, y2, z1, z2 = Y
+
+               # 1. Multivariable ODE derivatives: dy/dt = f(t, y)
+               dy1 = y2
+               dy2 = -mu * (y1**2 - 1.0) * y2 - y1
+
+               # 2. Integrand functions: dz/dt = g(t, y, dy/dt)
+               dz1 = mu * (y1**2 - 1.0) * (y2**2)        # Power integrand
+               dz2 = np.sqrt(dy1**2 + dy2**2)            # Arc length integrand
+
+               return np.array([dy1, dy2, dz1, dz2])
+
+          # Initial state: y(0) = [2.0, 0.0], integrals z(0) = [0.0, 0.0]
+          Y0 = np.array([2.0, 0.0, 0.0, 0.0])
+
+          # --- 1. EXPLICIT CASE: Multivariable Dormand-Prince ('RK45') ---
+          sol_explicit = solve_ivp(
+              augmented_rhs, (a, b), Y0,
+              method='RK45', rtol=1e-9, atol=1e-12
+          )
+
+          # --- 2. IMPLICIT CASE: Multivariable Radau IIA 5th-Order IRK ('Radau') ---
+          sol_implicit = solve_ivp(
+              augmented_rhs, (a, b), Y0,
+              method='Radau', rtol=1e-9, atol=1e-12
+          )
+
+          print("=== EXPLICIT (Dormand-Prince RK45) ===")
+          print(f"Final State [y1(b), y2(b)] : {sol_explicit.y[:2, -1]}")
+          print(f"Integral I1 (Energy)       : {sol_explicit.y[2, -1]:.8f}")
+          print(f"Integral I2 (Arc Length)   : {sol_explicit.y[3, -1]:.8f}\n")
+
+          print("=== IMPLICIT (Radau IIA 5th-Order IRK) ===")
+          print(f"Final State [y1(b), y2(b)] : {sol_implicit.y[:2, -1]}")
+          print(f"Integral I1 (Energy)       : {sol_implicit.y[2, -1]:.8f}")
+          print(f"Integral I2 (Arc Length)   : {sol_implicit.y[3, -1]:.8f}")
+
+
+
+
+8 of 19                                                                                                                                                          11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                                    about:blank
+
+
+
+          Summary of Explicit vs. Implicit Multivariable Integration
+
+           Aspect                           Explicit Multivariable (DOPRI5 / RKF45)                                 Implicit Multivariable (Radau IIA / Gauss-Legendre)
+
+                                            Lower-triangular (        ): each stage vector        is computed
+           Stage Dependency                                                                                         Full matrix (            ): stages                 are coupled
+                                            sequentially
+
+           How               is             Appended to state vector                      and evaluated                solved via Newton-Raphson;        evaluated outside Newton loop
+           Computed                         explicitly at each stage                                                via quadrature
+
+           Cost per Step                      vector evaluations of    and                                                          linear system solve for     , plus    evaluations of
+
+           Best Used When                   Non-stiff systems; fast oscillations                                    Stiff ODEs (         ), DAEs, or implicit
+
+
+
+
+          User prompt: all 3 sequentially
+
+          Response: 1. From-Scratch Implicit RK (Gauss-Legendre) Solver
+          The 2-stage, 4th-order Gauss-Legendre method (often called GL4 or the Hammer-Hollingsworth method) is the gold standard of symmetric, A-stable and
+          symplectic Implicit Runge-Kutta (IRK) methods. Because its stage nodes are placed at the roots of the shifted Legendre polynomial on , it achieves the
+          maximum possible order of accuracy (       ) with only       stages.
+
+          The GL4 Butcher Tableau & Coupled Equations
+
+          For a step of size , the stage time fractions     , coupling matrix                 , and quadrature weights      are:
+
+
+
+
+          For an     -dimensional ODE system                     , the stage slopes                    are coupled and must satisfy the       -dimensional nonlinear residual
+                       :
+
+
+
+
+          where the internal stage states are                                         .
+
+          To solve                via Newton-Raphson, we form the                         block Jacobian             using the state Jacobian                      :
+
+
+
+
+          Once Newton-Raphson converges on                 , we update the state             and evaluate the definite integral                               explicitly outside the
+          Newton loop:
+
+
+
+
+          Complete Python Implementation (GL4 with Analytical Newton & Definite Integral)
+
+          import numpy as np
+
+          def solve_gl4_with_integral(f, jac_f, g, t_span, y0, p_dim, h, tol=1e-12, max_iter=15):
+              """
+              2-Stage, 4th-Order Implicit Gauss-Legendre (GL4) solver with decoupled definite integral.
+              """
+              a, b_end = t_span
+              m = len(y0)
+
+               # Butcher Tableau for 2-stage Gauss-Legendre (Order 4)
+               sqrt3 = np.sqrt(3.0)
+               c1, c2 = 0.5 - sqrt3 / 6.0, 0.5 + sqrt3 / 6.0
+               a11, a12 = 0.25, 0.25 - sqrt3 / 6.0
+               a21, a22 = 0.25 + sqrt3 / 6.0, 0.25
+               b1, b2 = 0.5, 0.5
+
+               t = a
+               y = np.array(y0, dtype=float)
+               z = np.zeros(p_dim, dtype=float)              # Definite integral accumulator
+
+
+
+
+9 of 19                                                                                                                                                                         11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                about:blank
+
+
+
+               I_m = np.eye(m)
+
+               while t < b_end - 1e-14:
+                   if t + h > b_end:
+                       h = b_end - t
+
+                    t1, t2 = t + c1 * h, t + c2 * h
+
+                    # Initial guess for stage slopes k1, k2
+                    k1 = f(t, y)
+                    k2 = k1.copy()
+
+                    # --- Coupled Newton-Raphson Loop for State Slopes (k1, k2) ---
+                    for _ in range(max_iter):
+                        Y1 = y + h * (a11 * k1 + a12 * k2)
+                        Y2 = y + h * (a21 * k1 + a22 * k2)
+
+                         R1 = k1 - f(t1, Y1)
+                         R2 = k2 - f(t2, Y2)
+                         R = np.concatenate([R1, R2])
+
+                         if np.linalg.norm(R, ord=np.inf) < tol:
+                             break
+
+                         J1 = jac_f(t1, Y1)
+                         J2 = jac_f(t2, Y2)
+
+                         # 2m x 2m Block Jacobian
+                         J_block = np.block([
+                             [I_m - h * a11 * J1,    -h * a12 * J1],
+                             [   -h * a21 * J2, I_m - h * a22 * J2]
+                         ])
+
+                         delta_K = np.linalg.solve(J_block, -R)
+                         k1 += delta_K[:m]
+                         k2 += delta_K[m:]
+
+                    # Converged internal stage states
+                    Y1 = y + h * (a11 * k1 + a12 * k2)
+                    Y2 = y + h * (a21 * k1 + a22 * k2)
+
+                    # --- Explicit Quadrature Update for Definite Integral z ---
+                    z += h * (b1 * g(t1, Y1, k1) + b2 * g(t2, Y2, k2))
+
+                    # --- State Update ---
+                    y += h * (b1 * k1 + b2 * k2)
+                    t += h
+
+               return y, z
+
+           # --- Test Case: Stiff Van der Pol System (mu = 10) ---
+           mu = 10.0
+           f = lambda t, y: np.array([y[1], -mu * (y[0]**2 - 1.0) * y[1] - y[0]])
+           jac_f = lambda t, y: np.array([
+               [0.0, 1.0],
+               [-2.0 * mu * y[0] * y[1] - 1.0, -mu * (y[0]**2 - 1.0)]
+           ])
+           # Integrals: g_1 = Dissipated energy, g_2 = Phase-space arc length
+           g = lambda t, y, dy: np.array([mu * (y[0]**2 - 1.0) * dy[0]**2, np.hypot(dy[0], dy[1])])
+
+           y_final, integrals = solve_gl4_with_integral(f, jac_f, g, (0.0, 5.0), [2.0, 0.0], p_dim=2, h=0.005)
+           print(f"GL4 Final State y(5)     : {y_final}")
+           print(f"GL4 Dissipated Energy I1 : {integrals[0]:.8f}")
+           print(f"GL4 Arc Length I2        : {integrals[1]:.8f}")
+
+           2. Computing Sensitivity Integrals (The Adjoint Method)
+           Suppose your ODE system and definite integral depend on a vector of    system parameters          (such as reaction rates, neural ODE weights, or control
+           parameters):
+
+
+
+
+           You want the exact gradient of the definite integral with respect to the parameters,   .
+
+                Using Finite Differences or Forward Sensitivity Analysis requires solving    separate ODE systems—which becomes prohibitively slow when        is
+                large (e.g., thousands of parameters).
+
+
+
+
+10 of 19                                                                                                                                                11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                         about:blank
+
+
+
+                The Continuous Adjoint Method computes the gradient with respect to all           parameters in a single backward Runge-Kutta pass, completely
+                independent of how many parameters you have.
+
+           Derivation & Equations of the Adjoint System
+
+           Introduce a Lagrange multiplier vector (the adjoint state)              to enforce the ODE constraint at every point in time:
+
+
+
+
+           Integrating the          term by parts and differentiating with respect to   yields three steps to compute    :
+
+               . Forward Pass (            ): Solve the state ODE forward in time using RK4 / DOPRI5 to obtain the trajectory          and the value of       .
+
+              2. Terminal Condition at        : Because        has no terminal boundary cost             outside the integral, the adjoint state starts at zero at the upper
+                 integration limit:
+
+
+
+              3. Backward Adjoint & Sensitivity Integral Pass (              ): Integrate the Adjoint ODE and the Parameter Gradient Integral             backward from        to
+                       using Runge-Kutta (with negative step size       ):
+
+
+
+
+           Python Implementation: Adjoint Gradient vs. Finite Differences
+
+           import numpy as np
+           from scipy.integrate import solve_ivp
+
+           # Problem: Lotka-Volterra Predator-Prey system with 4 parameters theta = [alpha, beta, delta, gamma]
+           # dy1/dt = alpha*y1 - beta*y1*y2
+           # dy2/dt = delta*y1*y2 - gamma*y2
+           # Definite Integral Objective: I(theta) = int_a^b (y1(t)^2 + theta[0]*y2(t)^2) dt
+
+           a, b = 0.0, 4.0
+           y0 = np.array([1.5, 1.0])
+           theta0 = np.array([1.1, 0.4, 0.1, 0.4])
+
+           def forward_system(t, Y, theta):
+               y1, y2, _ = Y
+               al, be, de, ga = theta
+               dy1 = al * y1 - be * y1 * y2
+               dy2 = de * y1 * y2 - ga * y2
+               dg = y1**2 + al * (y2**2)
+               return [dy1, dy2, dg]
+
+           # 1. Forward Pass (with dense_output=True so y(t) can be queried at any stage t during backward RK45)
+           sol_fwd = solve_ivp(forward_system, (a, b), [*y0, 0.0], args=(theta0,), method='RK45', dense_output=True, rtol=1e-10, atol=1e-12)
+           I_val = sol_fwd.y[2, -1]
+
+           # 2. Backward Adjoint Pass from t = b down to t = a
+           # Augmented backward state: B = [lambda_1, lambda_2, grad_1, grad_2, grad_3, grad_4]
+           def backward_adjoint(t, B, theta):
+               lam = B[:2]
+               y1, y2, _ = sol_fwd.sol(t) # Continuous 4th-order DOPRI5 interpolation of forward state
+               al, be, de, ga = theta
+
+                # Jacobians at (t, y(t), theta)
+                df_dy = np.array([
+                    [al - be * y2, -be * y1],
+                    [de * y2,       de * y1 - ga]
+                ])
+                df_dtheta = np.array([
+                    [y1, -y1 * y2,     0.0, 0.0],
+                    [0.0,     0.0, y1 * y2, -y2]
+                ])
+                dg_dy = np.array([2.0 * y1, 2.0 * al * y2])
+                dg_dtheta = np.array([y2**2, 0.0, 0.0, 0.0])
+
+                # Adjoint ODE: d(lambda)/dt = -(df/dy)^T * lambda - (dg/dy)^T
+                dlam_dt = -(df_dy.T @ lam) - dg_dy
+
+                # Since we integrate backwards (b -> a), int_a^b (...) dt = int_b^a -(...) dt
+                dgrad_dt = -(dg_dtheta + lam @ df_dtheta)
+
+
+
+
+11 of 19                                                                                                                                                            11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                              about:blank
+
+
+
+               return np.concatenate([dlam_dt, dgrad_dt])
+
+           B0 = np.zeros(6) # lambda(b) = 0, accumulated gradient(b) = 0
+           sol_bwd = solve_ivp(backward_adjoint, (b, a), B0, args=(theta0,), method='RK45', rtol=1e-10, atol=1e-12)
+           grad_adjoint = sol_bwd.y[2:, -1]
+
+           # 3. Verify against Centered Finite Differences
+           eps = 1e-6
+           grad_fd = np.zeros(4)
+           for idx in range(4):
+               dtheta = np.zeros(4); dtheta[idx] = eps
+               I_plus = solve_ivp(forward_system, (a, b), [*y0, 0.0], args=(theta0 + dtheta,), rtol=1e-10, atol=1e-12).y[2, -1]
+               I_minus = solve_ivp(forward_system, (a, b), [*y0, 0.0], args=(theta0 - dtheta,), rtol=1e-10, atol=1e-12).y[2, -1]
+               grad_fd[idx] = (I_plus - I_minus) / (2 * eps)
+
+           print(f"Definite Integral I(theta) : {I_val:.8f}")
+           print(f"Adjoint Gradient dI/dtheta : {np.round(grad_adjoint, 8)}")
+           print(f"Finite Diff Gradient       : {np.round(grad_fd, 8)}")
+           print(f"Max Absolute Error         : {np.max(np.abs(grad_adjoint - grad_fd)):.2e}")
+
+           3. Multiple Integrals Over 2D/3D Spatial Domains (Iterated RK & Cubature)
+           If by "multivariable definite integral" you mean a 2D or 3D spatial integral over a general domain with curved boundaries:
+
+
+
+
+           you can compute it via Runge-Kutta by converting the nested integral into coupled inner and outer initial value problems.
+
+           Method A: Nested Adaptive RK45 (Variable Limits                               to            )
+
+           Define the outer accumulation state         and the inner integral function        :
+
+               . Outer ODE (              ):
+
+
+
+
+              2. Inner ODE (Evaluated at each outer Runge-Kutta stage                             ): For a fixed stage coordinate   , solve the inner initial value problem over
+                                          :
+
+
+
+
+           Method B: Single-Pass Tensor-Product RK (Cubature via Jacobian Transformation)
+
+           Calling an adaptive inner ODE solver at every outer stage works cleanly, but you can also map any curved 2D/3D domain onto the unit hypercube                     via a
+           coordinate change:
+
+                Let                              for
+
+                Let                                                               for
+
+           The Jacobian determinant of this transformation is                                                        , turning the curved 2D integral into a box integral:
+
+
+
+
+           Applying an -stage Runge-Kutta quadrature rule (like 2-stage Gauss-Legendre or 7-stage Dormand-Prince) along each axis produces a Tensor-Product RK
+           Cubature step on a grid cell                                     :
+
+
+
+
+           Python Implementation: 2D Curved-Domain Integral via Nested DOPRI5 vs. Tensor GL4 Cubature
+
+           Below, we integrate                         over the unit disk                                               , whose exact analytical integral (via polar coordinates) is
+                                          .
+
+           import numpy as np
+           from scipy.integrate import solve_ivp
+
+           # Target: Integrate g(x, y) = exp(-(x^2 + y^2)) over the unit disk x^2 + y^2 <= 1
+           g_2d = lambda x, y: np.exp(-(x**2 + y**2))
+           exact_2d = np.pi * (1.0 - np.exp(-1.0))
+
+
+
+
+12 of 19                                                                                                                                                               11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                              about:blank
+
+
+
+           # --- Approach 1: Nested Adaptive Dormand-Prince (RK45) ---
+           def inner_integral_G(x):
+               y_max = np.sqrt(max(0.0, 1.0 - x**2))
+               if y_max < 1e-14:
+                   return 0.0
+               sol_inner = solve_ivp(lambda y, u: g_2d(x, y), (-y_max, y_max), [0.0], method='RK45', rtol=1e-9, atol=1e-12)
+               return sol_inner.y[0, -1]
+
+           sol_outer = solve_ivp(lambda x, I: [inner_integral_G(x)], (-1.0, 1.0), [0.0], method='RK45', rtol=1e-8, atol=1e-10)
+           I_nested_rk45 = sol_outer.y[0, -1]
+
+           # --- Approach 2: 2D Tensor-Product Gauss-Legendre RK Cubature ---
+           def tensor_gl4_cubature_2d(g, x_bounds, y_bounds_fn, Nx=40, Ny=40):
+               xa, xb = x_bounds
+               hx, hy = 1.0 / Nx, 1.0 / Ny
+
+                # 2-stage Gauss-Legendre nodes and weights on [0, 1]
+                c = np.array([0.5 - np.sqrt(3)/6, 0.5 + np.sqrt(3)/6])
+                b = np.array([0.5, 0.5])
+
+                total_integral = 0.0
+                for nx in range(Nx):
+                    u0 = nx * hx
+                    for i in range(2):
+                        u = u0 + c[i] * hx
+                        x = xa + u * (xb - xa)
+                        ymin, ymax = y_bounds_fn(x)
+                        jac = (xb - xa) * (ymax - ymin)
+
+                             for ny in range(Ny):
+                                 v0 = ny * hy
+                                 for j in range(2):
+                                     v = v0 + c[j] * hy
+                                     y = ymin + v * (ymax - ymin)
+                                     total_integral += hx * hy * b[i] * b[j] * g(x, y) * jac
+
+                return total_integral
+
+           I_cubature = tensor_gl4_cubature_2d(g_2d, (-1.0, 1.0), lambda x: (-np.sqrt(1 - x**2), np.sqrt(1 - x**2)))
+
+           print(f"Exact Analytical Value     : {exact_2d:.10f}")
+           print(f"Nested DOPRI5 (RK45) Value : {I_nested_rk45:.10f} (Err: {abs(I_nested_rk45 - exact_2d):.2e})")
+           print(f"Tensor GL4 Cubature Value : {I_cubature:.10f} (Err: {abs(I_cubature - exact_2d):.2e})")
+
+
+
+           User prompt: what about partial differentials and partial integrals ???
+
+           Response: When you move from Ordinary Differential Equations (ODEs) to Partial Differential Equations (PDEs) and Partial Integrals (where a function
+           depends on multiple independent variables, such as space and time ,              ), Runge-Kutta methods cannot be applied directly in their 1D form. Instead, you
+           reduce the partial derivatives into a coupled multivariable ODE system using the Method of Lines (MOL), and treat partial integrals as spatial or temporal state
+           accumulations.
+
+           1. Partial Differential Equations (PDEs) via Runge-Kutta: The Method of Lines
+           Suppose you want to solve a time-dependent PDE, such as the Advection-Diffusion-Reaction equation:
+
+
+
+
+           Runge-Kutta only integrates with respect to a single marching variable ( ). To eliminate the partial derivatives with respect to space (          ), you discretize the
+           spatial domain         into   grid points                  with spacing      .
+
+           Step 1: Semi-Discretization (Converting PDE                   Multivariable ODE System)
+
+           At each spatial node    , define the state variable                  and replace the spatial partial derivatives with finite-difference (or spectral/finite-element)
+           approximations:
+
+
+
+
+           Now, the single PDE becomes a coupled system of            ordinary differential equations in time for the vector                                           :
+
+
+
+
+           In matrix form:
+
+
+
+
+13 of 19                                                                                                                                                              11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                                             about:blank
+
+
+
+
+           Step 2: Explicit vs. Implicit RK for PDEs (The Stiffness Trap)
+
+           Once in the form                   , you apply Dormand-Prince (RK45) or Implicit Runge-Kutta (Radau / GL4) across the                  -dimensional vector            :
+
+                 Explicit RK (RK4 / DOPRI5): Ideal for hyperbolic/wave PDEs (                              ). However, for parabolic/diffusion PDEs (                         ), the eigenvalues of
+                        scale as            . If you cut       in half to improve spatial resolution, an explicit RK solver is forced by stability (the CFL condition) to cut the time
+                 step    by     (             ).
+
+                 Implicit RK (Radau IIA / Gauss-Legendre) or IMEX-RK: Because Implicit RK is A-stable, it has no                          stability penalty. Even better, IMEX (Implicit-
+                 Explicit) Runge-Kutta splits the PDE: it treats the stiff diffusion term               implicitly and the nonlinear reaction/advection terms explicitly within the
+                 exact same Runge-Kutta step.
+
+           2. Partial Integrals (Marginalization & Integro-Differential Equations)
+           Unlike a full definite integral (which collapses all variables into a single scalar number), a partial integral integrates over one variable while leaving the others as
+           free variables—producing a function rather than a single number.
+
+           In multi-variable calculus and PDEs, partial integrals take three main forms:
+
+           Type A: Spatial Partial Integral (Integrating out , leaving a function of )
+
+
+
+
+           (Examples: Total mass, thermal energy, or momentum of a PDE field at time ).
+
+                 How to compute it via RK: On your spatial grid                        , you apply a spatial Runge-Kutta quadrature weight vector                (such as composite
+                 Simpson/RK4 or Gauss-Legendre weights) across the components of                       at any time :
+
+
+
+
+           Type B: Temporal Partial Integral (Integrating out , leaving a spatial profile of )
+
+
+
+
+           (Examples: Total cumulative radiation dosage, local wear, or heat flux experienced at each spatial location                 over the time window          ).
+
+                 How to compute it via RK: Augment your Method of Lines ODE state vector                                 with a second      -dimensional vector
+                                        :
+
+
+
+
+                 When the Runge-Kutta solver finishes at                , the bottom half of the state vector gives the complete spatial function                             at every grid point
+                 simultaneously.
+
+           Type C: Partial Integro-Differential Equations (PIDEs)
+
+           Many systems in quantitative finance (jump-diffusion option pricing), plasma physics, and viscoelasticity combine partial derivatives and partial integrals inside
+           the same equation:
+
+
+
+
+           Here, the partial integral                                         has a variable upper limit          and feeds directly back into the time derivative        .
+
+                 At every Runge-Kutta time stage           , you first solve the spatial initial value problem                             (or apply a lower-triangular RK quadrature matrix
+                              across the grid nodes               ) to evaluate the partial integral             , and then add it to the spatial finite-difference derivatives.
+
+
+           3. Complete Python Implementation: Solving a PIDE & Both Partial Integrals
+           Below is a complete implementation that solves a Partial Integro-Differential Equation (PIDE) over                                            :
+
+
+
+
+           while simultaneously computing:
+
+
+
+
+14 of 19                                                                                                                                                                             11/14/2026, 2:57 AM
+Firefox                                                                                                                                       about:blank
+
+
+
+              . The Spatial Partial Integral                   (used live inside the PDE at every RK45 stage), and
+
+             2. The Temporal Partial Integral                      (accumulated as an augmented field across space).
+
+           import numpy as np
+           from scipy.integrate import solve_ivp
+
+           # 1. Spatial Grid Setup (Method of Lines)
+           M = 51                        # Number of spatial grid points
+           x = np.linspace(0.0, 1.0, M)
+           dx = x[1] - x[0]
+           alpha = 0.05                  # Diffusion coefficient
+           beta = 1.5                    # Nonlocal integral coupling strength
+           t_span = (0.0, 0.5)
+
+           # Composite Simpson's 1/3 Rule (RK4 quadrature) weights for spatial partial integrals over [0, 1]
+           w_spatial = np.ones(M)
+           w_spatial[1:-1:2] = 4.0
+           w_spatial[2:-2:2] = 2.0
+           w_spatial *= (dx / 3.0)
+
+           def pide_system_rhs(t, Y):
+               """
+               Augmented State Vector Y of length 2M:
+                 Y[:M] = u(x_i, t) -> The PDE field state at each spatial node x_i
+                 Y[M:] = J(x_i, t) -> The temporal partial integral int_0^t u(x_i, tau)^2 dtau
+               """
+               u = Y[:M]
+
+              # --- A. Spatial Partial Derivatives (2nd-order central differences) ---
+              d2u_dx2 = np.zeros_like(u)
+              d2u_dx2[1:-1] = (u[2:] - 2.0 * u[1:-1] + u[:-2]) / (dx**2)
+              # Homogeneous Neumann Boundary Conditions: du/dx = 0 at x=0 and x=1
+              d2u_dx2[0] = 2.0 * (u[1] - u[0]) / (dx**2)
+              d2u_dx2[-1] = 2.0 * (u[-2] - u[-1]) / (dx**2)
+
+              # --- B. Spatial Partial Integral: I(t) = int_0^1 u(xi, t) dxi ---
+              I_t = np.dot(w_spatial, u)
+
+              # --- C. Time Derivative of PDE Field: du/dt ---
+              du_dt = alpha * d2u_dx2 - beta * u * I_t
+
+              # --- D. Time Derivative of Temporal Partial Integral: dJ(x)/dt = u(x, t)^2 ---
+              dJ_dt = u**2
+
+              return np.concatenate([du_dt, dJ_dt])
+
+           # Initial Condition: u(x, 0) = cos(pi * x) + 1.0, J(x, 0) = 0.0
+           u0 = np.cos(np.pi * x) + 1.0
+           J0 = np.zeros(M)
+           Y0 = np.concatenate([u0, J0])
+
+           # Solve using Implicit Radau IIA ('Radau') to handle spatial diffusion stiffness effortlessly
+           sol = solve_ivp(pide_system_rhs, t_span, Y0, method='Radau', rtol=1e-8, atol=1e-10)
+
+           u_final = sol.y[:M, -1]        # Final spatial field u(x, T)
+           J_final = sol.y[M:, -1]        # Final temporal partial integral J(x) = int_0^T u(x, t)^2 dt
+
+           # Compute Spatial Partial Integral I(t) = int_0^1 u(x, t) dx at t=0 and t=T
+           I_initial = np.dot(w_spatial, u0)
+           I_final   = np.dot(w_spatial, u_final)
+
+           print(f"Spatial Partial Integral I(t=0.0) = int_0^1 u(x,0) dx : {I_initial:.8f}")
+           print(f"Spatial Partial Integral I(t=0.5) = int_0^1 u(x,T) dx : {I_final:.8f}")
+           print("\nSample values of Temporal Partial Integral Function J(x) = int_0^T u(x,t)^2 dt:")
+           for idx in [0, M//4, M//2, 3*M//4, M-1]:
+               print(f" x = {x[idx]:.2f} --> u(x, T) = {u_final[idx]:.6f},      J(x) = {J_final[idx]:.6f}")
+
+           Summary: How Calculus Operations Map to Runge-Kutta
+
+                     Calculus Operation           Mathematical Form        How Runge-Kutta Solves It
+
+                     Ordinary Derivative (ODE)                             Direct 1D or vector time-stepping (        )
+
+                     Definite Integral (Scalar)                            Append scalar state
+
+                     Partial Derivative (PDE)                              Discretize   into     nodes (Method of Lines)   -dim ODE
+
+
+
+
+15 of 19                                                                                                                              11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                                     about:blank
+
+
+
+                         Calculus Operation                Mathematical Form                 How Runge-Kutta Solves It
+
+                         Spatial Partial Integral                                            Dot product of RK quadrature weights            with state vector       at each stage
+
+                         Temporal Partial Integral                                           Append     -dim vector                          to the Method of Lines system
+
+
+           Would you like to explore IMEX (Implicit-Explicit) Runge-Kutta tableaus for splitting stiff diffusion from non-stiff terms, or see how Volterra partial integral
+           operators (                       ) are constructed as matrices?
+
+
+
+           User prompt: yes
+
+           Response: 1. IMEX (Implicit-Explicit) Runge-Kutta Tableaus & Splitting
+           When solving a PDE or Partial Integro-Differential Equation (PIDE) via the Method of Lines, the semi-discretized ODE system typically splits into two distinct
+           parts:
+
+
+
+
+                   If you use a purely explicit RK method (like DOPRI5), the stiff diffusion matrix               forces tiny time steps (              ).
+
+                   If you use a purely implicit RK method (like Radau IIA or GL4), you have to run Newton-Raphson on the dense, non-local reaction and integral terms at
+                   every stage.
+
+           IMEX Runge-Kutta gives you the best of both worlds: it pairs two -stage Butcher tableaus that march in lockstep across the same stage states                         .
+
+           The Dual IMEX Butcher Tableau Structure
+
+                  . Explicit Tableau (         ): Strictly lower-triangular (         for         ), applied to          .
+
+                 2. Implicit Tableau (         ): Diagonally Implicit Runge-Kutta (DIRK) (                  for       , and                  ), applied to       .
+
+           Because the implicit matrix      is lower-triangular with      on the diagonal, stages are decoupled from future stages. Instead of solving a massive
+                      coupled system like in GL4, you solve        sequential                linear systems:
+
+
+
+
+           When                      is a linear spatial operator (like         ), finding      requires only a single linear solve per stage:
+
+
+
+
+           Even better: because is identical across all implicit stages (SDIRK — Singly Diagonally Implicit), you only compute the LU factorization of                               once
+           for the entire simulation!
+
+           Concrete Example: Ascher-Ruuth-Spiteri ARS(2,2,2) L-Stable IMEX Tableau
+
+           Let                 and                . The 2nd-order L-stable ARS(2,2,2) pair is:
+
+           \begin{array}{c\|ccc} \text{Explicit } (\tilde{A}) & 0 & 0 & 0 \\ \gamma & \gamma & 0 & 0 \\ 1 & \delta & 1-\delta & 0 \\ \hline \tilde{b} & \delta & 1-\delta & 0
+           \end{array} \qquad \qquad \begin{array}{c\|ccc} \text{Implicit } (A) & 0 & 0 & 0 \\ \gamma & 0 & \gamma & 0 \\ 1 & 0 & 1-\gamma & \gamma \\ \hline b & 0 & 1-
+           \gamma & \gamma \end{array}
+
+           Stage-by-Stage Equations for ARS(2,2,2):
+
+                  . Stage 1:
+
+
+
+
+                 2. Stage 2 (Solve for    ):
+
+
+
+
+                 3. Stage 3 (Solve for    , which equals             ):
+
+
+
+
+16 of 19                                                                                                                                                                         11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                                     about:blank
+
+
+
+
+           2. Constructing Volterra Partial Integral Operators as Matrices
+           Now consider the Volterra partial integral (with a variable upper limit ) inside a PDE:
+
+
+
+
+           Unlike a Fredholm integral                               where the integration domain is fixed for all , a Volterra integral accumulates from            up to the local
+           coordinate             at each grid node                    (                       ).
+
+           How to Build the Lower-Triangular Quadrature Matrix
+
+           For each grid point      , we approximate the integral over              as a weighted sum over the preceding grid nodes                   :
+
+
+
+
+           where        are the quadrature weights for integrating from        to    :
+
+                Row           (         ): Integral from   to   is zero                   .
+
+                Even Rows (                       ): The interval          has an even number of subintervals, so we use Composite Simpson's 1/3 Rule (equivalent to RK4):
+
+
+
+
+                Odd Rows (                      ): Apply Composite Simpson's 1/3 Rule on the first             panels, and Simpson's 3/8 Rule (                     , which maintains
+                            RK4 accuracy) on the final 3 panels!
+
+                Row          : Trapezoidal rule             (or cubic Gregory endpoint correction).
+
+           By taking the elementwise Hadamard product ( ) of the lower-triangular weight matrix               and the kernel matrix                       , you get a single fixed matrix
+                              :
+
+
+
+
+           Inside your Runge-Kutta loop, evaluating the entire partial integral across all          spatial points reduces to a single fast matrix-vector multiplication: W_vol @ u.
+
+
+           3. Unified Python Implementation: IMEX-RK + Volterra PIDE + Partial Integrals
+           Here is a complete, self-contained solver combining both techniques to solve the stiff nonlinear Volterra Partial Integro-Differential Equation:
+
+
+
+
+           while simultaneously tracking the temporal partial integral                               .
+
+           import numpy as np
+           from scipy.linalg import lu_factor, lu_solve
+
+           # 1. Spatial Grid & Operators
+           M = 81
+           x = np.linspace(0.0, 1.0, M)
+           dx = x[1] - x[0]
+           alpha = 0.1      # Stiff diffusion coefficient
+           beta = 2.0       # Volterra memory kernel strength
+
+           # --- A. Build 2nd-Order Spatial Diffusion Matrix L (Neumann BCs) ---
+           L = np.zeros((M, M))
+           for i in range(1, M - 1):
+               L[i, i - 1] = 1.0
+               L[i, i]      = -2.0
+               L[i, i + 1] = 1.0
+           L[0, 0], L[0, 1]      = -2.0, 2.0
+           L[-1, -2], L[-1, -1] = 2.0, -2.0
+           L *= (alpha / dx**2)
+
+           # --- B. Build High-Order Lower-Triangular Volterra Operator Matrix W_vol ---
+           def build_volterra_matrix(x_grid, kernel_fn):
+               M = len(x_grid)
+               dx = x_grid[1] - x_grid[0]
+
+
+
+
+17 of 19                                                                                                                                                                     11/14/2026, 2:57 AM
+Firefox                                                                                                                            about:blank
+
+
+
+              Omega = np.zeros((M, M))
+
+              # i = 1: Trapezoidal rule
+              Omega[1, :2] = dx * np.array([0.5, 0.5])
+              # i = 2: Simpson's 1/3 rule
+              Omega[2, :3] = (dx / 3.0) * np.array([1.0, 4.0, 1.0])
+
+              for i in range(3, M):
+                  if i % 2 == 0:
+                      # Even number of panels: pure Composite Simpson's 1/3
+                      w = np.ones(i + 1)
+                      w[1:-1:2] = 4.0
+                      w[2:-2:2] = 2.0
+                      Omega[i, :i+1] = (dx / 3.0) * w
+                  else:
+                      # Odd number of panels: Composite Simpson's 1/3 on [0, i-3] + Simpson's 3/8 on [i-3, i]
+                      if i > 3:
+                          w_13 = np.ones(i - 2)
+                          w_13[1:-1:2] = 4.0
+                          w_13[2:-2:2] = 2.0
+                          Omega[i, :i-2] += (dx / 3.0) * w_13
+                      w_38 = (3.0 * dx / 8.0) * np.array([1.0, 3.0, 3.0, 1.0])
+                      Omega[i, i-3:i+1] += w_38
+
+              # Multiply elementwise by Kernel matrix K(x_i, x_j)
+              X_i, X_j = np.meshgrid(x_grid, x_grid, indexing='ij')
+              K_mat = np.tril(kernel_fn(X_i, X_j))
+              return Omega * K_mat
+
+           W_vol = build_volterra_matrix(x, lambda xi, xj: np.exp(-(xi - xj)))
+
+           # --- C. Explicit Non-Stiff RHS: Reaction + Volterra Partial Integral ---
+           def F_non_stiff(u):
+               volterra_integral = W_vol @ u # O(M^2) matrix-vector Volterra evaluation
+               return u * (1.0 - u) - beta * volterra_integral
+
+           # --- D. ARS(2,2,2) IMEX Runge-Kutta Solver ---
+           def solve_imex_ars222(u0, T_final, dt):
+               gamma = 1.0 - np.sqrt(2.0) / 2.0
+               delta = 1.0 - 1.0 / (2.0 * gamma)
+
+              # Pre-factorize (I - dt * gamma * L) ONCE for the entire simulation!
+              I_M = np.eye(len(u0))
+              lu_piv = lu_factor(I_M - dt * gamma * L)
+
+              u = u0.copy()
+              J_temporal = np.zeros_like(u0)   # Accumulates int_0^T u(x, t) dt
+              t = 0.0
+
+              while t < T_final - 1e-14:
+                  if t + dt > T_final:
+                      dt = T_final - t
+                      lu_piv = lu_factor(I_M - dt * gamma * L)
+
+                   # Stage 1 (Explicit)
+                   U1 = u
+                   k1_exp = F_non_stiff(U1)
+
+                   # Stage 2 (Implicit solve + Explicit eval)
+                   rhs2 = u + dt * gamma * k1_exp
+                   U2 = lu_solve(lu_piv, rhs2)
+                   k2_imp = L @ U2
+                   k2_exp = F_non_stiff(U2)
+
+                   # Stage 3 (Implicit solve -> gives u_{n+1})
+                   rhs3 = u + dt * (delta * k1_exp + (1.0 - delta) * k2_exp) + dt * (1.0 - gamma) * k2_imp
+                   U3 = lu_solve(lu_piv, rhs3)
+
+                   # Update temporal partial integral J(x) using the implicit tableau weights (b2 = 1-gamma, b3 = gamma)
+                   J_temporal += dt * ((1.0 - gamma) * U2 + gamma * U3)
+
+                   u = U3
+                   t += dt
+
+              return u, J_temporal
+
+           # Run Simulation
+           u0 = np.sin(np.pi * x) + 0.5
+           u_final, J_x = solve_imex_ars222(u0, T_final=0.4, dt=0.002)
+           volterra_final = W_vol @ u_final
+
+           print("=== IMEX-RK ARS(2,2,2) + Volterra Partial Integral Results ===")
+
+
+
+
+18 of 19                                                                                                                   11/14/2026, 2:57 AM
+Firefox                                                                                                                                                                     about:blank
+
+
+
+           for idx in [0, M//4, M//2, 3*M//4, M-1]:
+               print(f"x = {x[idx]:.2f} | u(x,T) = {u_final[idx]:.6f} | "
+                     f"Volterra Phi(x,T) = {volterra_final[idx]:.6f} | "
+                     f"Temporal Int J(x) = {J_x[idx]:.6f}")
+
+           Why This Architecture Scales
+
+              . Zero Stiffness Bottleneck: Because (I - dt * gamma * L) is LU-factorized once before the time loop, each implicit stage costs only                operations
+               (for a tridiagonal finite-difference matrix) while remaining unconditionally stable for any spatial grid size   .
+
+             2. No Nonlinear Solver Needed: Even though the Volterra integral                is dense and coupled across space, placing it in the explicit IMEX tableau means
+                you never have to invert    inside a Newton loop.
+
+
+
+
+19 of 19                                                                                                                                                        11/14/2026, 2:57 AM
+

@@ -1,0 +1,902 @@
+Firefox                                                                                                                                     about:blank
+
+
+
+
+          Standard I/O Functions in Assembly
+          https://gemini.google.com/app/01a7547458394423
+
+          User prompt: give me assembly code in all architectures for c language's standard io functions like printf, scanf,... so on !!!
+
+          Response: Functions like printf and scanf are not direct CPU instructions; they are complex C standard library (libc)
+          wrappers that parse format strings, manage memory buffers, and eventually invoke the operating system's raw Read and
+          Write system calls (syscall). A full glibc implementation of printf spans thousands of lines of C and assembly.
+
+          When writing assembly, you either call the C library functions directly using the architecture's calling convention (ABI) or
+          invoke the OS kernel's underlying system calls (sys_read and sys_write).
+
+          Below are both approaches across the four primary modern CPU architectures (x86-64, ARM64 / AArch64, RISC-V 64, and
+          x86 32-bit) targeting Linux.
+
+          Architecture Calling Conventions (Linux ABI)
+          To call printf, scanf, or raw syscalls across architectures, arguments must be placed in specific registers before execution:
+
+
+                                                           Syscall                                                    sys_read /
+                               Calling libc (printf/                        Syscall Args 1–3       Syscall
+           Architecture                                    Number                                                     sys_write
+                               scanf) Args 1–4                              (fd, buf, count)       Instruction
+                                                           Register                                                   Numbers
+
+           x86-64              rdi, rsi, rdx, rcx          rax              rdi, rsi, rdx          syscall            0/1
+
+           ARM64
+                               x0, x1, x2, x3              x8               x0, x1, x2             svc #0             63 / 64
+           (AArch64)
+
+           RISC-V 64           a0, a1, a2, a3              a7               a0, a1, a2             ecall              63 / 64
+
+                               Pushed onto stack
+           x86 (32-bit)                                    eax              ebx, ecx, edx          int 0x80           3/4
+                               (right-to-left)
+
+
+          1. Calling printf and scanf Directly From Assembly
+          When linking with gcc, you can call standard I/O functions (printf, scanf, puts, getchar, fopen, etc.) directly.
+
+          x86-64 (Intel/AMD 64-bit)
+
+          Note: The System V AMD64 ABI requires a 16-byte aligned stack before calling any function, and al must hold the number
+          of vector registers used for variadic functions like printf and scanf (0 for integers/strings).
+
+          # Assemble & Link: gcc -no-pie io_x86_64.s -o io_x86_64
+          .global main
+          .extern printf
+          .extern scanf
+
+          .section .data
+              prompt_fmt: .asciz "Enter a number: "
+              scan_fmt:   .asciz "%ld"
+              out_fmt:    .asciz "You entered: %ld\n"
+
+          .section .bss
+              num: .skip 8
+
+          .section .text
+          main:
+              push %rbp                               # Align stack to 16 bytes
+              mov %rsp, %rbp
+
+               # printf("Enter a number: ")
+
+
+
+1 of 13                                                                                                                            11/14/2026, 6:54 PM
+Firefox                                                                                                      about:blank
+
+
+
+              lea prompt_fmt(%rip), %rdi   # Arg 1: format string
+              xor %eax, %eax               # 0 floating-point args in vector registers
+              call printf
+
+              # scanf("%ld", &num)
+              lea scan_fmt(%rip), %rdi     # Arg 1: format string
+              lea num(%rip), %rsi          # Arg 2: pointer to variable
+              xor %eax, %eax
+              call scanf
+
+              # printf("You entered: %ld\n", num)
+              lea out_fmt(%rip), %rdi     # Arg 1: format string
+              mov num(%rip), %rsi         # Arg 2: value of num
+              xor %eax, %eax
+              call printf
+
+              xor %eax, %eax               # return 0
+              pop %rbp
+              ret
+
+          ARM64 (AArch64 - Apple Silicon, Modern ARM Servers/Phones)
+
+          // Assemble & Link: aarch64-linux-gnu-gcc io_arm64.s -o io_arm64
+          .global main
+          .extern printf
+          .extern scanf
+
+          .section .data
+              prompt_fmt: .asciz "Enter a number: "
+              scan_fmt:   .asciz "%ld"
+              out_fmt:    .asciz "You entered: %ld\n"
+
+          .section .bss
+              .align 3
+              num: .skip 8
+
+          .section .text
+          main:
+              stp x29, x30, [sp, -16]!     // Save frame pointer & link register (16-byte aligned)
+              mov x29, sp
+
+              // printf("Enter a number: ")
+              adrp x0, prompt_fmt
+              add x0, x0, :lo12:prompt_fmt
+              bl printf
+
+              // scanf("%ld", &num)
+              adrp x0, scan_fmt
+              add x0, x0, :lo12:scan_fmt
+              adrp x1, num
+              add x1, x1, :lo12:num
+              bl scanf
+
+              // printf("You entered: %ld\n", num)
+              adrp x0, out_fmt
+              add x0, x0, :lo12:out_fmt
+              adrp x1, num
+              add x1, x1, :lo12:num
+              ldr x1, [x1]                // Load value of num into x1
+              bl printf
+
+              mov w0, 0                    // return 0
+              ldp x29, x30, [sp], 16
+              ret
+
+
+
+2 of 13                                                                                              11/14/2026, 6:54 PM
+Firefox                                                                                                                                  about:blank
+
+
+
+          RISC-V (RV64GC)
+
+          # Assemble & Link: riscv64-linux-gnu-gcc io_riscv.s -o io_riscv
+          .global main
+          .extern printf
+          .extern scanf
+
+          .section .data
+              prompt_fmt: .asciz "Enter a number: "
+              scan_fmt:   .asciz "%ld"
+              out_fmt:    .asciz "You entered: %ld\n"
+
+          .section .bss
+              .align 3
+              num: .skip 8
+
+          .section .text
+          main:
+              addi sp, sp, -16
+              sd ra, 8(sp)
+              sd s0, 0(sp)
+
+               # printf("Enter a number: ")
+               la a0, prompt_fmt
+               call printf
+
+               # scanf("%ld", &num)
+               la a0, scan_fmt
+               la a1, num
+               call scanf
+
+               # printf("You entered: %ld\n", num)
+               la a0, out_fmt
+               la t0, num
+               ld a1, 0(t0)
+               call printf
+
+               li a0, 0                           # return 0
+               ld ra, 8(sp)
+               ld s0, 0(sp)
+               addi sp, sp, 16
+               ret
+
+          x86 (32-bit i386)
+
+          Arguments are pushed onto the stack in reverse order (right-to-left), and the caller cleans up the stack afterwards.
+
+          # Assemble & Link: gcc -m32 -no-pie io_x86_32.s -o io_x86_32
+          .global main
+          .extern printf
+          .extern scanf
+
+          .section .data
+              prompt_fmt: .asciz "Enter a number: "
+              scan_fmt:   .asciz "%d"
+              out_fmt:    .asciz "You entered: %d\n"
+
+          .section .bss
+              num: .skip 4
+
+          .section .text
+          main:
+              push %ebp
+              mov %esp, %ebp
+
+
+
+3 of 13                                                                                                                          11/14/2026, 6:54 PM
+Firefox                                                                                                                            about:blank
+
+
+
+
+               # printf("Enter a number: ")
+               push $prompt_fmt
+               call printf
+               add $4, %esp                 # Clean up 1 argument (4 bytes)
+
+               # scanf("%d", &num)
+               push $num                          # Arg 2
+               push $scan_fmt                     # Arg 1
+               call scanf
+               add $8, %esp                       # Clean up 2 arguments (8 bytes)
+
+               # printf("You entered: %d\n", num)
+               push num                    # Arg 2 (value)
+               push $out_fmt               # Arg 1
+               call printf
+               add $8, %esp
+
+               xor %eax, %eax
+               leave
+               ret
+
+          2. Under the Hood: Raw Syscall I/O (No libc)
+          At the bottom of printf, puts, putchar, scanf, gets, and getchar sit two fundamental OS primitives: reading bytes from
+          stdin (File Descriptor 0) and writing bytes to stdout (File Descriptor 1).
+
+          Here is how raw I/O works without the C standard library across all four architectures:
+
+          x86-64 Raw Syscalls
+
+          .global _start
+          .section .bss
+              buf: .skip 64
+          .section .text
+          _start:
+              # sys_read(fd=0, buf, count=64)
+              mov $0, %rax                # syscall 0 = sys_read
+              mov $0, %rdi                # fd 0 = stdin
+              lea buf(%rip), %rsi         # buffer address
+              mov $64, %rdx               # max bytes
+              syscall                     # returns bytes read in %rax
+
+               # sys_write(fd=1, buf, count=bytes_read)
+               mov %rax, %rdx              # byte count from sys_read
+               mov $1, %rax                # syscall 1 = sys_write
+               mov $1, %rdi                # fd 1 = stdout
+               lea buf(%rip), %rsi
+               syscall
+
+               # sys_exit(status=0)
+               mov $60, %rax
+               xor %rdi, %rdi
+               syscall
+
+          ARM64 Raw Syscalls
+
+          .global _start
+          .section .bss
+              buf: .skip 64
+          .section .text
+          _start:
+              // sys_read(0, buf, 64)
+
+
+
+
+4 of 13                                                                                                                  11/14/2026, 6:54 PM
+Firefox                                                                                                                               about:blank
+
+
+
+              mov x0, #0                         // fd 0 = stdin
+              adrp x1, buf
+              add x1, x1, :lo12:buf
+              mov x2, #64
+              mov x8, #63                        // syscall 63 = read
+              svc #0                             // returns bytes read in x0
+
+              // sys_write(1, buf, bytes_read)
+              mov x2, x0                  // count = bytes read
+              mov x0, #1                  // fd 1 = stdout
+              adrp x1, buf
+              add x1, x1, :lo12:buf
+              mov x8, #64                 // syscall 64 = write
+              svc #0
+
+              // sys_exit(0)
+              mov x0, #0
+              mov x8, #93
+              svc #0
+
+          RISC-V 64 Raw Syscalls
+
+          .global _start
+          .section .bss
+              buf: .skip 64
+          .section .text
+          _start:
+              # sys_read(0, buf, 64)
+              li a0, 0                           # fd 0 = stdin
+              la a1, buf
+              li a2, 64
+              li a7, 63                          # syscall 63 = read
+              ecall                              # returns bytes read in a0
+
+              # sys_write(1, buf, bytes_read)
+              mv a2, a0                   # count = bytes read
+              li a0, 1                    # fd 1 = stdout
+              la a1, buf
+              li a7, 64                   # syscall 64 = write
+              ecall
+
+              # sys_exit(0)
+              li a0, 0
+              li a7, 93
+              ecall
+
+          3. How other <stdio.h> Functions Map to Assembly
+          If you want to call other standard I/O functions from assembly, use the exact same register setup shown in Section 1 with
+          these signatures:
+
+               putchar(int c) / puts(const char *s): Place the character code or string pointer into Arg 1 (rdi / x0 / a0) and call
+               putchar or call puts.
+
+               getchar(void): Takes no arguments. Call it directly (call getchar), and the ASCII character read is returned in the
+               return register (eax / w0 / a0).
+
+               fopen(const char *path, const char *mode): Pass the filename pointer in Arg 1 and mode string pointer (e.g.,
+               "r" or "w") in Arg 2. Returns a FILE* pointer in rax / x0 / a0.
+
+               fprintf / fscanf: Identical to printf / scanf, except Arg 1 is the FILE* pointer (stdout, stderr, or a file pointer
+               returned by fopen), Arg 2 is the format string, and Arg 3+ are the values.
+
+               fgets(char *buf, int size, FILE *stream): Pass buffer address in Arg 1, max byte count in Arg 2, and stdin (or
+
+
+
+5 of 13                                                                                                                       11/14/2026, 6:54 PM
+Firefox                                                                                                                                       about:blank
+
+
+
+               FILE*) in Arg 3.
+
+          4. Tip: Generate Assembly for Any C Function Instantly
+          You can inspect the exact assembly code for any C standard I/O function on any architecture using GCC's -S flag (or on
+          Godbolt Compiler Explorer):
+
+          # Generate x86-64 assembly (Intel syntax)
+          gcc -S -O2 -masm=intel program.c -o program_x86.s
+
+          # Generate ARM64 assembly
+          aarch64-linux-gnu-gcc -S -O2 program.c -o program_arm64.s
+
+          # Generate RISC-V assembly
+          riscv64-linux-gnu-gcc -S -O2 program.c -o program_riscv.s
+
+          # Generate MIPS assembly
+          mips-linux-gnu-gcc -S -O2 program.c -o program_mips.s
+
+
+
+          User prompt: give me all these sequential manner!!!
+
+          Response: Below are the three implementations and comparisons in sequential order: a standalone printf in pure x86-64
+          assembly without libc, complete File I/O (fopen/fread/fwrite vs. raw syscalls), and a breakdown of the Windows x64 ABI
+          vs. Linux System V ABI.
+
+          Part 1: Standalone printf in Pure x86-64 Assembly (No libc)
+          To build printf from scratch without libc, the assembly code must:
+
+              . Spill the variadic register arguments (rsi, rdx, rcx, r8, r9) onto a local array so we can iterate through them
+                sequentially.
+
+             2. Walk the format string in rdi character by character.
+
+             3. Support format specifiers (%s for null-terminated strings, %d for signed 64-bit integers, and %% for literal percent signs)
+                and invoke Linux sys_write (rax = 1, rdi = 1).
+
+          # Assemble & Link (No standard library):
+          # as mini_printf.s -o mini_printf.o && ld mini_printf.o -o mini_printf
+          .global _start
+
+          .section .data
+              fmt_str: .asciz "Hello %s! Score: %d, Temp: %d%% (100%% pure asm)\n"
+              user_str: .asciz "Hacker"
+
+          .section .text
+          _start:
+              # Call mini_printf(fmt_str, "Hacker", 4200, -15)
+              lea fmt_str(%rip), %rdi     # Arg 1: format string
+              lea user_str(%rip), %rsi    # Arg 2 (%s): "Hacker"
+              mov $4200, %rdx             # Arg 3 (%d): 4200
+              mov $-15, %rcx              # Arg 4 (%d): -15
+              call mini_printf
+
+              # Exit(0)
+              mov $60, %rax                        # sys_exit
+              xor %rdi, %rdi
+              syscall
+
+          # ----------------------------------------------------------------------------
+          # mini_printf(const char *fmt, ...)
+
+
+
+
+6 of 13                                                                                                                             11/14/2026, 6:54 PM
+Firefox                                                                                                      about:blank
+
+
+
+          # Supports: %s (string), %d (signed 64-bit int), %% (literal %)
+          # ----------------------------------------------------------------------------
+          mini_printf:
+              push %rbp
+              mov %rsp, %rbp
+              push %rbx                   # Callee-saved: current pointer in format string
+              push %r12                   # Callee-saved: pointer to next variadic arg
+              sub $72, %rsp               # Allocate 40 bytes for 5 reg args + 32 bytes int buffer
+
+              # Save variadic register arguments (rsi, rdx, rcx, r8, r9) into stack array
+              mov %rsi, -56(%rbp)
+              mov %rdx, -48(%rbp)
+              mov %rcx, -40(%rbp)
+              mov %r8, -32(%rbp)
+              mov %r9, -24(%rbp)
+
+              mov %rdi, %rbx                 # %rbx = format string cursor
+              lea -56(%rbp), %r12            # %r12 = pointer to current variadic argument
+
+          .L_loop:
+              movzbq (%rbx), %rax            # Load single char from format string
+              test %al, %al                  # Check for null terminator '\0'
+              jz .L_done
+
+              cmp $'%', %al                  # Check if char is '%'
+              je .L_handle_format
+
+              # Print regular character directly from format string
+              mov $1, %rax                # sys_write
+              mov $1, %rdi                # fd = 1 (stdout)
+              mov %rbx, %rsi              # buf = current char address
+              mov $1, %rdx                # count = 1
+              syscall
+
+              inc %rbx
+              jmp .L_loop
+
+          .L_handle_format:
+              inc %rbx                       # Advance past '%'
+              movzbq (%rbx), %rax            # Read specifier char
+              test %al, %al
+              jz .L_done
+
+              cmp $'%', %al
+              je .L_percent
+              cmp $'s', %al
+              je .L_string
+              cmp $'d', %al
+              je .L_int
+
+              # Unknown specifier: move on
+              inc %rbx
+              jmp .L_loop
+
+          .L_percent:
+              mov $1, %rax                   # sys_write
+              mov $1, %rdi                   # stdout
+              mov %rbx, %rsi                 # points to '%'
+              mov $1, %rdx
+              syscall
+              inc %rbx
+              jmp .L_loop
+
+          .L_string:
+
+
+
+7 of 13                                                                                              11/14/2026, 6:54 PM
+Firefox                                                                                            about:blank
+
+
+
+              mov (%r12), %rsi            # Load char* argument
+              add $8, %r12                # Advance arg pointer to next arg
+
+              # Calculate string length
+              mov %rsi, %rcx
+          .L_strlen:
+              cmpb $0, (%rcx)
+              je .L_strlen_done
+              inc %rcx
+              jmp .L_strlen
+          .L_strlen_done:
+              sub %rsi, %rcx              # %rcx = length of string
+
+              mov $1, %rax                # sys_write
+              mov $1, %rdi                # stdout
+              mov %rcx, %rdx              # count = string length
+              syscall
+
+              inc %rbx
+              jmp .L_loop
+
+          .L_int:
+              mov (%r12), %rax            # Load 64-bit signed integer argument
+              add $8, %r12                # Advance arg pointer
+
+              lea -60(%rbp), %rsi         # Point to end of temporary number buffer
+              mov $10, %rcx               # Divisor = 10
+              xor %r8, %r8                # Sign flag (0 = positive, 1 = negative)
+
+              test %rax, %rax
+              jns .L_convert_loop
+              neg %rax                    # Make positive if negative
+              mov $1, %r8                 # Remember minus sign
+
+          .L_convert_loop:
+              xor %rdx, %rdx              # Clear upper bits for division
+              div %rcx                    # %rax = quotient, %rdx = remainder (0-9)
+              add $'0', %dl               # Convert digit to ASCII
+              dec %rsi
+              mov %dl, (%rsi)             # Store digit in buffer backwards
+              test %rax, %rax
+              jnz .L_convert_loop
+
+              test %r8, %r8               # Check if negative
+              jz .L_print_int
+              dec %rsi
+              movb $'-', (%rsi)           # Prepend '-' sign
+
+          .L_print_int:
+              lea -60(%rbp), %rdx         # End of buffer
+              sub %rsi, %rdx              # %rdx = total characters in formatted integer
+
+              mov $1, %rax                # sys_write
+              mov $1, %rdi                # stdout
+              syscall
+
+              inc %rbx
+              jmp .L_loop
+
+          .L_done:
+              add $72, %rsp
+              pop %r12
+              pop %rbx
+              pop %rbp
+
+
+
+8 of 13                                                                                    11/14/2026, 6:54 PM
+Firefox                                                                                                                            about:blank
+
+
+
+               ret
+
+          Part 2: File I/O (fopen, fread, fwrite, fclose vs. Raw Syscalls)
+          File I/O can be performed using buffered C library streams (FILE*) or unbuffered kernel file descriptors (fd).
+
+          Method A: Buffered libc File I/O (fopen, fwrite, fread, fclose) in x86-64
+
+          Note carefully the argument order for fwrite and fread: size_t fwrite(const void *ptr, size_t size, size_t
+          nmemb, FILE *stream)
+
+               Arg 1 (rdi): Buffer pointer
+
+               Arg 2 (rsi): Element size (e.g., 1 byte)
+
+               Arg 3 (rdx): Number of elements
+
+               Arg 4 (rcx): FILE* pointer
+
+          # Assemble & Link: gcc -no-pie file_libc.s -o file_libc
+          .global main
+          .extern fopen
+          .extern fwrite
+          .extern fread
+          .extern fclose
+          .extern puts
+
+          .section .data
+              filename:   .asciz "test.txt"
+              mode_w:     .asciz "w"
+              mode_r:     .asciz "r"
+              write_data: .asciz "Hello from Assembly File I/O!"
+              .equ data_len, 29
+
+          .section .bss
+              read_buf:       .skip 64
+
+          .section .text
+          main:
+              push %rbp
+              mov %rsp, %rbp
+              push %rbx                                     # Save callee-saved %rbx (holds FILE*)
+              sub $8, %rsp                                  # Keep 16-byte stack alignment
+
+               # 1. FILE *fp = fopen("test.txt", "w")
+               lea filename(%rip), %rdi
+               lea mode_w(%rip), %rsi
+               call fopen
+               mov %rax, %rbx                      # Save FILE* in %rbx
+
+               # 2. fwrite(write_data, 1, 29, fp)
+               lea write_data(%rip), %rdi                   # Arg 1: buffer
+               mov $1, %rsi                                 # Arg 2: element size (1 byte)
+               mov $data_len, %rdx                          # Arg 3: count (29 bytes)
+               mov %rbx, %rcx                               # Arg 4: FILE* stream
+               call fwrite
+
+               # 3. fclose(fp)
+               mov %rbx, %rdi
+               call fclose
+
+               # 4. FILE *fp = fopen("test.txt", "r")
+               lea filename(%rip), %rdi
+               lea mode_r(%rip), %rsi
+
+
+
+9 of 13                                                                                                                    11/14/2026, 6:54 PM
+Firefox                                                                                                         about:blank
+
+
+
+               call fopen
+               mov %rax, %rbx
+
+               # 5. fread(read_buf, 1, 29, fp)
+               lea read_buf(%rip), %rdi                  # Arg 1: destination buffer
+               mov $1, %rsi                              # Arg 2: 1 byte
+               mov $data_len, %rdx                       # Arg 3: 29 elements
+               mov %rbx, %rcx                            # Arg 4: FILE* stream
+               call fread
+
+               # 6. fclose(fp)
+               mov %rbx, %rdi
+               call fclose
+
+               # Print what we read back using puts(read_buf)
+               lea read_buf(%rip), %rdi
+               call puts
+
+               xor %eax, %eax
+               add $8, %rsp
+               pop %rbx
+               pop %rbp
+               ret
+
+           Method B: Unbuffered Raw Kernel Syscalls (sys_openat, sys_write, sys_close)
+
+           Modern Linux kernels (espescially on ARM64 and RISC-V) use openat instead of legacy open.
+
+                Flags (O_WRONLY | O_CREAT | O_TRUNC): 1 | 64 | 512 = 577 (0x241)
+
+                Permissions (0644 octal): 420 decimal (0x1A4)
+
+           x86-64 Raw File I/O
+
+           .global _start
+           .section .data
+               fname: .asciz "raw_x86.txt"
+               msg:   .ascii "Direct kernel file write!\n"
+               .equ msg_len, 26
+
+           .section .text
+           _start:
+               # sys_openat(AT_FDCWD=-100, fname, O_WRONLY|O_CREAT|O_TRUNC=0x241, 0644)
+               mov $257, %rax              # syscall 257 = sys_openat
+               mov $-100, %rdi             # AT_FDCWD (current working directory)
+               lea fname(%rip), %rsi       # filename
+               mov $0x241, %rdx            # O_WRONLY (1) | O_CREAT (0x40) | O_TRUNC (0x200)
+               mov $0644, %r10             # File mode permissions (octal 0644) - Note: 4th syscall arg is %r10!
+               syscall
+               mov %rax, %r12              # Save returned file descriptor (fd) in %r12
+
+               # sys_write(fd, msg, msg_len)
+               mov $1, %rax                # syscall 1 = sys_write
+               mov %r12, %rdi              # fd
+               lea msg(%rip), %rsi
+               mov $msg_len, %rdx
+               syscall
+
+               # sys_close(fd)
+               mov $3, %rax                     # syscall 3 = sys_close
+               mov %r12, %rdi                   # fd
+               syscall
+
+               # sys_exit(0)
+
+
+
+10 of 13                                                                                                11/14/2026, 6:54 PM
+Firefox                                                                                                                               about:blank
+
+
+
+               mov $60, %rax
+               xor %rdi, %rdi
+               syscall
+
+           ARM64 (AArch64) Raw File I/O
+
+           .global _start
+           .section .data
+               fname: .asciz "raw_arm64.txt"
+               msg:   .ascii "Direct kernel file write!\n"
+               .equ msg_len, 26
+
+           .section .text
+           _start:
+               // sys_openat(AT_FDCWD=-100, fname, 0x241, 0644)
+               mov x0, #-100               // AT_FDCWD
+               adrp x1, fname
+               add x1, x1, :lo12:fname
+               mov x2, #0x241              // O_WRONLY | O_CREAT | O_TRUNC
+               mov x3, #0644               // Mode 0644
+               mov x8, #56                 // syscall 56 = openat on ARM64
+               svc #0
+               mov x19, x0                 // Save fd in callee-saved x19
+
+               // sys_write(fd, msg, msg_len)
+               mov x0, x19
+               adrp x1, msg
+               add x1, x1, :lo12:msg
+               mov x2, #msg_len
+               mov x8, #64                 // syscall 64 = write
+               svc #0
+
+               // sys_close(fd)
+               mov x0, x19
+               mov x8, #57                       // syscall 57 = close
+               svc #0
+
+               // sys_exit(0)
+               mov x0, #0
+               mov x8, #93
+               svc #0
+
+           Part 3: Windows x64 ABI vs. Linux System V AMD64 ABI
+           Even on the exact same Intel/AMD x86-64 processor, assembly code written for Linux/macOS/BSD (System V AMD64 ABI)
+           will crash immediately on Windows (Microsoft x64 ABI) because they use completely different registers and stack layouts.
+
+           Side-by-Side Architecture Comparison
+
+                                 Linux / macOS / BSD (System V AMD64
+            Feature                                                             Windows (Microsoft x64 ABI)
+                                 ABI)
+
+            Integer/Pointer
+                                 rdi, rsi, rdx, rcx                             rcx, rdx, r8, r9
+            Args 1–4
+
+            Integer/Pointer
+                                 r8, r9                                         Pushed onto the stack
+            Args 5–6
+
+            Floating-Point
+                                 xmm0 – xmm7 (8 registers)                      xmm0 – xmm3 (4 registers)
+            Args
+
+
+
+
+11 of 13                                                                                                                   11/14/2026, 6:54 PM
+Firefox                                                                                                                                   about:blank
+
+
+
+                                  Linux / macOS / BSD (System V AMD64
+            Feature                                                                 Windows (Microsoft x64 ABI)
+                                  ABI)
+
+            Shadow Space                                                            Mandatory 32 bytes (sub rsp, 32) allocated by
+                                  None (0 bytes required)
+            (Home Space)                                                            caller before every call
+
+                                  128 bytes below rsp reserved for leaf             None (interrupts/OS can overwrite below rsp at any
+            Red Zone
+                                  functions                                         time)
+
+            Variadic                                                                Floats must be duplicated in both the xmmN register
+                                  al must contain count of xmm registers used;
+            Functions                                                               and the corresponding integer register (rcx/rdx/r8/
+                                  floats go in xmm independently of integer slots
+            (printf)                                                                r9)!
+
+            Callee-Saved
+                                  rbx, rbp, r12–r15                                 rbx, rbp, rdi, rsi, r12–r15, xmm6–xmm15
+            Registers
+
+
+           Key Gotchas When Calling printf on Windows x64:
+
+              . The 32-Byte Shadow Space: Before executing call printf on Windows, the caller must allocate 32 bytes of empty
+                space on the stack (sub rsp, 32), plus 8 bytes for 16-byte stack alignment if needed (sub rsp, 40 in a function
+                without push rbp). printf uses those 32 bytes to spill rcx, rdx, r8, and r9 onto the stack! If you omit sub rsp, 32,
+                printf will corrupt your stack frame.
+
+             2. Floating-Point Arguments in printf: If you pass a double as the 2nd argument to printf("Pi: %f\n", 3.14) on
+                Windows:
+
+                      Arg 1 (Format string) goes in rcx.
+
+                      Arg 2 (3.14) goes in xmm1 (because it is the 2nd parameter slot, not xmm0!) AND must also be copied into rdx
+                      (movq rdx, xmm1) because printf is variadic.
+
+           Side-by-Side Example: printf("Str: %s, Int: %d, Float: %f\n", "Hi", 42, 3.14)
+
+           Linux (System V ABI)
+
+           # Linux x86-64: Uses 3 integer regs (rdi, rsi, rdx) + xmm0 for the 1st float
+           .global main
+           .extern printf
+
+           .section .data
+               fmt: .asciz "Str: %s, Int: %d, Float: %.2f\n"
+               str: .asciz "Hi"
+               pi: .double 3.14
+
+           .section .text
+           main:
+               push %rbp                           # Aligns stack to 16 bytes
+               mov %rsp, %rbp
+
+               lea fmt(%rip), %rdi                 # Arg 1: format string -> %rdi
+               lea str(%rip), %rsi                 # Arg 2: "Hi"          -> %rsi
+               mov $42, %rdx                       # Arg 3: 42            -> %rdx
+               movsd pi(%rip), %xmm0               # Arg 4 (1st float):   -> %xmm0
+               mov $1, % eax                       # %al = 1 (1 vector register used)
+               call printf
+
+               xor %eax, %eax
+               pop %rbp
+               ret
+
+           Windows (Microsoft x64 ABI)
+
+
+
+
+12 of 13                                                                                                                        11/14/2026, 6:54 PM
+Firefox                                                                                                           about:blank
+
+
+
+           # Windows x64 (MinGW / MSVC): Uses 4 positional slots (rcx, rdx, r8, xmm3/r9) + 32-byte shadow space
+           .global main
+           .extern printf
+
+           .section .data
+               fmt: .asciz "Str: %s, Int: %d, Float: %.2f\n"
+               str: .asciz "Hi"
+               pi: .double 3.14
+
+           .section .text
+           main:
+               push %rbp                   # Aligns stack to 16 bytes
+               mov %rsp, %rbp
+               sub $32, %rsp               # MANDATORY: 32-byte Shadow Space for Windows ABI!
+
+               lea fmt(%rip), %rcx         # Slot 1: format string -> %rcx
+               lea str(%rip), %rdx         # Slot 2: "Hi"          -> %rdx
+               mov $42, %r8                # Slot 3: 42            -> %r8
+               movsd pi(%rip), %xmm3       # Slot 4: 3.14          -> %xmm3 (Slot 4 = xmm3!)
+               movq %xmm3, %r9             # MANDATORY for variadic: mirror xmm3 into %r9!
+               call printf
+
+               add $32, %rsp               # Clean up shadow space
+               xor %eax, %eax
+               pop %rbp
+               ret
+
+
+
+
+13 of 13                                                                                                11/14/2026, 6:54 PM
+

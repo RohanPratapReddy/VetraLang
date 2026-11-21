@@ -1,0 +1,5 @@
+# pdf_os_families.table : cross-OS kernel syscall classes of the libc owner document (name|signature|notes). Unit os-kernel-abi.
+linux_glibc_musl|direct syscall / svc #0 + linux-vdso.so.1|flat integer ids (x86_64: 0=read, 1=write, 9=mmap, 56=clone, 202=futex); clock_gettime and gettimeofday bypass the syscall through the vDSO page with rdtsc / mrs cntvct_el0
+freebsd_openbsd_netbsd|direct syscall / svc #0 (libc.so)|flat integer ids from 4.4BSD (SYS_read=3, SYS_write=4, SYS_open=5, SYS_mmap=477 on FreeBSD); error code in rax/x0 with the carry flag CF set on error
+darwin_xnu|libsystem_kernel.dylib|syscall class in the top 8 bits of rax/x16: 0x01000000 mach traps, 0x02000000 BSD syscalls, 0x03000000 machine dependent, 0x04000000 diagnostics
+windows_nt|ucrtbase.dll -> kernelbase.dll -> ntdll.dll (Nt/Zw)|UCRT implements C functions through Win32 (kernelbase.dll) which invokes ntdll.dll native calls; on x86_64 ntdll checks bit 0 of SharedUserData!SystemCall (0x7FFE0308) and executes syscall
