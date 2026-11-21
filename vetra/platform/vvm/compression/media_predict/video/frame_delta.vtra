@@ -1,0 +1,43 @@
+$lang: 1;
+# frame_delta.vtra (module video): frame to frame delta of equally sized raw frames. The first frame is stored as it is; every later byte is the difference to the same byte of the previous (restored) frame modulo 256, optionally zigzag mapped (a bijection of the byte: 0, -1, 1, -2, 2 ... become 0, 1, 2, 3, 4 ...).
+#   mp_video_valid(frame_bytes, zigzag, uint64 len) -> bool      frame_bytes 1..16777216, zigzag 0 or 1, len a multiple of frame_bytes, len > 0
+#   mp_video_apply(frame_bytes, zigzag, &[uint8] src, &[uint8] dst) -> int64    ERR_CMP_BAD_PARAMS, ERR_CMP_DST_TOO_SMALL; src and dst must not overlap
+#   mp_video_restore(frame_bytes, zigzag, &[uint8] src, &[uint8] dst) -> int64  exact inverse
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::registry;
+
+$fn:"mp_video_valid"(uint64 frame_bytes, uint64 zigzag, uint64 len) -> bool {
+    $ret frame_bytes >= 1 && frame_bytes <= 16777216 && zigzag <= 1 && len > 0 && len % frame_bytes == 0 && len <= CMP_MAX_RAW;
+}
+$fn:"mp_video_fold"(uint64 r) -> uint64 { $if (r >= 128) { $ret ((r * 2) & 255) ^ 255; } $ret (r * 2) & 255; }
+$fn:"mp_video_unfold"(uint64 u) -> uint64 { $if ((u & 1) == 1) { $ret (u >&s 1) ^ 255; } $ret u >&s 1; }
+$fn:"mp_video_apply"(uint64 frame_bytes, uint64 zigzag, &[uint8] src, &[uint8] dst) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 r <- 0;
+    $if (mp_video_valid(frame_bytes, zigzag, src.len) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (dst.len < src.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (i < src.len) {
+        $if (i < frame_bytes) { dst[i] <- src[i]; }
+        $else {
+            r <- (src[i] as uint64 + 256 - src[i - frame_bytes] as uint64) & 255;
+            $if (zigzag == 1) { r <- mp_video_fold(r); }
+            dst[i] <- r as uint8;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"mp_video_restore"(uint64 frame_bytes, uint64 zigzag, &[uint8] src, &[uint8] dst) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 r <- 0;
+    $if (mp_video_valid(frame_bytes, zigzag, src.len) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (dst.len < src.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (i < src.len) {
+        $if (i < frame_bytes) { dst[i] <- src[i]; }
+        $else {
+            r <- src[i] as uint64;
+            $if (zigzag == 1) { r <- mp_video_unfold(r); }
+            dst[i] <- ((r + dst[i - frame_bytes] as uint64) & 255) as uint8;
+        }
+        i += 1;
+    }
+    $ret 0;
+}

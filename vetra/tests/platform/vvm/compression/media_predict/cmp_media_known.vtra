@@ -1,0 +1,168 @@
+$lang: 9;
+# cmp_media_known : the lossless media filters (package media_predict): known answers made by hand, known answers made by an independent model written outside the repository (generated groups below: raster predictors, Hilbert scan, stereo, fixed and general prediction, frame delta, residual split; every group checks the encode bytes and the exact restore through the dispatcher), the parameter record and the filter table limits.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::media_predict;
+
+$buf[uint8:4096] m_in;
+$buf[uint8:4096] m_out;
+$buf[uint8:4096] m_back;
+$buf[uint8:4096] m_want;
+$buf[uint8:64] m_coef;
+$buf[uint8:64] m_rec;
+$static: MpSpec m_s;
+$static: MpSpec m_t;
+$static: CmpRes m_r;
+
+$fn:"m_nib"(uint64 c) -> uint64 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+$fn:"m_unhex"(&[uint8] dst, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (s.len == 1 && s[0] == 45) { $ret 0; }
+    $while (i < s.len // 2) { dst[i] <- (m_nib(s[2 * i] as uint64) * 16 + m_nib(s[2 * i + 1] as uint64)) as uint8; i += 1; }
+    $ret s.len // 2;
+}
+$fn:"m_eq"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"m_set"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len // 3) { b[i] <- ((s[3 * i] as uint64 - 48) * 100 + (s[3 * i + 1] as uint64 - 48) * 10 + (s[3 * i + 2] as uint64 - 48)) as uint8; i += 1; }
+    $ret s.len // 3;
+}
+$fn:"m_spec"(uint64 kind, uint64 mode, uint64 order, uint64 shift, uint64 ch, uint64 w, uint64 h) {
+    m_s.kind <- kind; m_s.mode <- mode; m_s.order <- order; m_s.shift <- shift; m_s.channels <- ch; m_s.width <- w; m_s.height <- h;
+    $ret;
+}
+# one known answer: encode equals the expected bytes and restoring them gives the input back
+$fn:"m_kat"(uint64 kind, uint64 mode, uint64 order, uint64 shift, uint64 ch, uint64 w, uint64 h, str coef, str inp, str res) -> bool {
+    $var: uint64 n <- m_unhex(m_in[0:4096], inp); $var: uint64 cn <- m_unhex(m_coef[0:64], coef); $var: uint64 rn <- m_unhex(m_want[0:4096], res);
+    m_spec(kind, mode, order, shift, ch, w, h);
+    $if (rn != n) { $ret false; }
+    $if (mp_apply(&m_s, m_coef[0:cn], m_in[0:n], m_out[0:4096]) != 0) { $ret false; }
+    $if (m_eq(m_out[0:4096], m_want[0:4096], n) == false) { $ret false; }
+    $if (mp_restore(&m_s, m_coef[0:cn], m_want[0:n], m_back[0:4096]) != 0) { $ret false; }
+    $ret m_eq(m_back[0:4096], m_in[0:4096], n);
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint64:8] bad; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 ok <- 0; $var: bool good <- true;
+    tk_init();
+    # hand made answers: a 3 by 2 single byte image 10 20 30 / 40 50 60
+    n <- m_set(m_in[0:4096], "010020030040050060");
+    tk_check("image_left_by_hand", mp_image_apply(1, 3, 2, 1, m_in[0:6], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "010010010040010010") == 6 && m_eq(m_out[0:4096], m_want[0:4096], 6));
+    tk_check("image_up_by_hand", mp_image_apply(2, 3, 2, 1, m_in[0:6], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "010020030030030030") == 6 && m_eq(m_out[0:4096], m_want[0:4096], 6));
+    tk_check("image_average_by_hand", mp_image_apply(3, 3, 2, 1, m_in[0:6], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "010015020035020020") == 6 && m_eq(m_out[0:4096], m_want[0:4096], 6));
+    tk_check("image_paeth_by_hand", mp_image_apply(4, 3, 2, 1, m_in[0:6], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "010010010030010010") == 6 && m_eq(m_out[0:4096], m_want[0:4096], 6));
+    tk_check("image_restore_by_hand", mp_image_restore(4, 3, 2, 1, m_want[0:6], m_back[0:4096]) == 0 && m_eq(m_back[0:4096], m_in[0:4096], 6));
+    # the Hilbert curve of a 2 by 2 square visits (0,0) (0,1) (1,1) (1,0); the 4 by 4 square starts the same way and ends at (3,0)
+    mp_hilbert_xy(1, 1, &m_r); good <- m_r.n == 0 && m_r.aux == 1;
+    mp_hilbert_xy(1, 2, &m_r); good <- good && m_r.n == 1 && m_r.aux == 1;
+    mp_hilbert_xy(1, 3, &m_r); good <- good && m_r.n == 1 && m_r.aux == 0;
+    mp_hilbert_xy(2, 15, &m_r); good <- good && m_r.n == 3 && m_r.aux == 0;
+    mp_hilbert_xy(2, 5, &m_r); good <- good && m_r.n == 0 && m_r.aux == 3;
+    tk_check("hilbert_cells_by_hand", good);
+    n <- m_set(m_in[0:4096], "000001002003004005006007008009010011012013014015");
+    tk_check("scan_four_by_four_order_by_hand", mp_scan_apply(4, 4, 1, 0, m_in[0:16], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "000001005004008012013009010014015011007006002003") == 16 && m_eq(m_out[0:4096], m_want[0:4096], 16));
+    n <- m_set(m_in[0:4096], "100110120");
+    # stereo by hand: left 1000, right 400 -> side 600, mid 400 + 300 = 700; left 5, right 9 -> side 65532 (-4), mid 9 + (-2) = 7
+    n <- m_set(m_in[0:4096], "232003144001005000009000");
+    tk_check("stereo_mid_side_by_hand", mp_stereo_apply(1, m_in[0:8], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "088002188002252255007000") == 8 && cmp_get16(m_out[0:4096], 0) == 600 && cmp_get16(m_out[0:4096], 2) == 700 && cmp_get16(m_out[0:4096], 4) == 65532 && cmp_get16(m_out[0:4096], 6) == 7);
+    tk_check("stereo_restore_by_hand", mp_stereo_restore(1, m_out[0:8], m_back[0:4096]) == 0 && m_eq(m_back[0:4096], m_in[0:4096], 8));
+    # fixed order two on a ramp is zero after the first two samples (one channel: 1 2 3 4 5 6 as 16 bit)
+    n <- m_set(m_in[0:4096], "001000002000003000004000005000006000");
+    tk_check("fixed_two_zeroes_a_ramp", mp_audio_fixed_apply(1, 2, m_in[0:12], m_out[0:4096]) == 0 && cmp_get16(m_out[0:4096], 0) == 1 && cmp_get16(m_out[0:4096], 2) == 0 && cmp_get16(m_out[0:4096], 4) == 0 && cmp_get16(m_out[0:4096], 6) == 0 && cmp_get16(m_out[0:4096], 10) == 0);
+    tk_check("fixed_best_order_of_a_ramp", mp_audio_best_fixed(1, m_in[0:12]) == 2);
+    # general predictor: coefficients (2, -1) shift 0 equal the fixed order two; shift one with (1) halves the previous sample (floor, also for negative samples: -3 / 2 = -2)
+    n <- m_set(m_in[0:4096], "010000020000030000");
+    m_coef[0] <- 2; m_coef[1] <- 0; m_coef[2] <- 255; m_coef[3] <- 255;
+    tk_check("linear_equals_fixed_two", mp_audio_linear_apply(1, 2, 0, m_coef[0:4], m_in[0:6], m_out[0:4096]) == 0 && mp_audio_fixed_apply(1, 2, m_in[0:6], m_back[0:4096]) == 0 && m_eq(m_out[0:4096], m_back[0:4096], 6));
+    m_in[0] <- 0xFD; m_in[1] <- 0xFF; m_in[2] <- 0x00; m_in[3] <- 0x00; m_coef[0] <- 1; m_coef[1] <- 0;
+    tk_check("linear_floor_of_negative_sum", mp_audio_linear_apply(1, 1, 1, m_coef[0:2], m_in[0:4], m_out[0:4096]) == 0 && cmp_get16(m_out[0:4096], 2) == 2);
+    # frame delta by hand: frames of 3 bytes 10 20 30 / 11 18 30 gives 10 20 30 / 1 254 0; zigzag turns 1 into 2, 254 (-2) into 3, 0 into 0
+    n <- m_set(m_in[0:4096], "010020030011018030");
+    tk_check("video_delta_by_hand", mp_video_apply(3, 0, m_in[0:6], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "010020030001254000") == 6 && m_eq(m_out[0:4096], m_want[0:4096], 6));
+    tk_check("video_zigzag_by_hand", mp_video_apply(3, 1, m_in[0:6], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "010020030002003000") == 6 && m_eq(m_out[0:4096], m_want[0:4096], 6));
+    # zigzag maps are bijections on the unit domain (all 256 bytes, all 65536 halves)
+    good <- true; i <- 0;
+    $while (i < 256) { $if (mp_video_unfold(mp_video_fold(i)) != i || mp_unzigzag_wide(1, mp_zigzag_wide(1, i)) != i || mp_zigzag_wide(1, i) != mp_video_fold(i)) { good <- false; } i += 1; }
+    tk_check("zigzag_byte_bijection", good);
+    good <- true; i <- 0;
+    $while (i < 65536) { $if (mp_unzigzag_wide(2, mp_zigzag_wide(2, i)) != i || mp_zigzag_wide(2, i) > 65535) { good <- false; } i += 1; }
+    tk_check("zigzag_half_bijection", good);
+    tk_check("zigzag_small_values", mp_zigzag_wide(2, 0) == 0 && mp_zigzag_wide(2, 65535) == 1 && mp_zigzag_wide(2, 1) == 2 && mp_zigzag_wide(2, 65534) == 3 && mp_zigzag_wide(4, 0xFFFFFFFF) == 1 && mp_zigzag_wide(4, 0x80000000) == 0xFFFFFFFF);
+    # plane split by hand: halves 1, -1, 2 become z 2, 1, 4: planes (2 1 4) then (0 0 0)
+    n <- m_set(m_in[0:4096], "001000255255002000");
+    tk_check("residual_split_by_hand", mp_residual_split(2, m_in[0:6], m_out[0:4096]) == 0 && m_set(m_want[0:4096], "002001004000000000") == 6 && m_eq(m_out[0:4096], m_want[0:4096], 6));
+    tk_check("residual_join_by_hand", mp_residual_join(2, m_want[0:6], m_back[0:4096]) == 0 && m_eq(m_back[0:4096], m_in[0:4096], 6));
+    # parameter record: pack, strict unpack, reserved bytes, unknown kind
+    m_spec(1, 4, 0, 0, 3, 640, 480);
+    tk_check("record_pack_layout", mp_spec_pack(&m_s, m_rec[0:16]) == 0 && m_rec[0] == 1 && m_rec[1] == 4 && m_rec[4] == 3 && cmp_get32(m_rec[0:16], 8) == 640 && cmp_get32(m_rec[0:16], 12) == 480 && m_rec[5] == 0 && m_rec[15] == 0);
+    tk_check("record_round_trip", mp_spec_unpack(m_rec[0:16], &m_t) == 0 && m_t.kind == 1 && m_t.mode == 4 && m_t.channels == 3 && m_t.width == 640 && m_t.height == 480 && m_t.order == 0 && m_t.shift == 0);
+    m_rec[6] <- 1;
+    tk_check("record_reserved_byte_refused", mp_spec_unpack(m_rec[0:16], &m_t) == ERR_CMP_BAD_PARAMS);
+    m_rec[6] <- 0; m_rec[0] <- 0;
+    tk_check("record_kind_zero_refused", mp_spec_unpack(m_rec[0:16], &m_t) == ERR_CMP_BAD_PARAMS);
+    m_rec[0] <- 8;
+    tk_check("record_unknown_kind_refused", mp_spec_unpack(m_rec[0:16], &m_t) == ERR_CMP_BAD_PARAMS && mp_spec_unpack(m_rec[0:15], &m_t) == ERR_CMP_BAD_PARAMS);
+    m_spec(9, 0, 0, 0, 0, 0, 0);
+    tk_check("record_pack_unknown_kind_refused", mp_spec_pack(&m_s, m_rec[0:16]) == ERR_CMP_BAD_PARAMS && mp_spec_pack(&m_s, m_rec[0:8]) == ERR_CMP_DST_TOO_SMALL);
+    # generated groups from the independent model
+    bad[0] <- 0; bad[1] <- 0; bad[2] <- 0; bad[3] <- 0; bad[4] <- 0; bad[5] <- 0; bad[6] <- 0; bad[7] <- 0;
+    $if (m_kat(1, 0, 0, 0, 3, 5, 4, "-", "598fb22aac25025c52b9b35754bac9b3b03b7dd127f028a74c2f766bbd01b3dc0c6f64594386bdbfc4deebdd870a707ceff1caf6ec3bffb926c83cec", "598fb22aac25025c52b9b35754bac9b3b03b7dd127f028a74c2f766bbd01b3dc0c6f64594386bdbfc4deebdd870a707ceff1caf6ec3bffb926c83cec") == false) { bad[1] += 1; }
+    $if (m_kat(1, 1, 0, 0, 3, 5, 4, "-", "598fb22aac25025c52b9b35754bac9b3b03b7dd127f028a74c2f766bbd01b3dc0c6f64594386bdbfc4deebdd870a707ceff1caf6ec3bffb926c83cec", "598fb2d11d73d8b02db757059b0772b3b03bca21ec7357805c07cf1f8e8bb3dc0cbc884dd422647c3e212c19a90a707ce5814e07fb7109cdebc983c6") == false) { bad[1] += 1; }
+    $if (m_kat(1, 2, 0, 0, 3, 5, 4, "-", "598fb22aac25025c52b9b35754bac9b3b03b7dd127f028a74c2f766bbd01b3dc0c6f64594386bdbfc4deebdd870a707ceff1caf6ec3bffb926c83cec", "598fb22aac25025c52b9b35754bac95a2189532502eecc55937c1f170338002cd1f29332535e16739568802086579470808d71b3667e40f548dd5f65") == false) { bad[1] += 1; }
+    $if (m_kat(1, 3, 0, 0, 3, 5, 4, "-", "598fb22aac25025c52b9b35754bac9b3b03b7dd127f028a74c2f766bbd01b3dc0c6f64594386bdbfc4deebdd870a707ceff1caf6ec3bffb926c83cec", "598fb2fe65cced0640b8852ef8619e8769e20f23f7b1926b78c2f71b49625a84efd78e4094403d786a45561d18b10276b387605d317825e19ad37196") == false) { bad[1] += 1; }
+    $if (m_kat(1, 4, 0, 0, 3, 5, 4, "-", "598fb22aac25025c52b9b35754bac9b3b03b7dd127f028a74c2f766bbd01b3dc0c6f64594386bdbfc4deebdd870a707ceff1caf6ec3bffb926c83cec", "598fb2d11d73d8b02db757059b07725a218924210273cc555cd3cf1f8e38002cd1f2884d535e167c3e682c1911579470e58d4e07fb7109cdebc95fc6") == false) { bad[1] += 1; }
+    $if (m_kat(1, 0, 0, 0, 1, 7, 3, "-", "af9f315c9d628703c9bff49da00ff345d341f371fb", "af9f315c9d628703c9bff49da00ff345d341f371fb") == false) { bad[1] += 1; }
+    $if (m_kat(1, 1, 0, 0, 1, 7, 3, "-", "af9f315c9d628703c9bff49da00ff345d341f371fb", "aff0922b41c52503c6f635a9036ff3528e6eb27e8a") == false) { bad[1] += 1; }
+    $if (m_kat(1, 2, 0, 0, 1, 7, 3, "-", "af9f315c9d628703c9bff49da00ff345d341f371fb", "af9f315c9d6287542a8e98003e88f07c144d56d1ec") == false) { bad[1] += 1; }
+    $if (m_kat(1, 3, 0, 0, 1, 7, 3, "-", "af9f315c9d628703c9bff49da00ff345d341f371fb", "af48e2446f1456ac784267d5217cf267515e84a8bb") == false) { bad[1] += 1; }
+    $if (m_kat(1, 4, 0, 0, 1, 7, 3, "-", "af9f315c9d628703c9bff49da00ff345d341f371fb", "aff0922b41c52554c68e35a93e6ff0528e4db27eec") == false) { bad[1] += 1; }
+    $if (m_kat(1, 0, 0, 0, 8, 2, 2, "-", "33b020c29b7e800c147857ed3af5fc9c9a1f85fd27179c1e671a6e161266c674", "33b020c29b7e800c147857ed3af5fc9c9a1f85fd27179c1e671a6e161266c674") == false) { bad[1] += 1; }
+    $if (m_kat(1, 1, 0, 0, 8, 2, 2, "-", "33b020c29b7e800c147857ed3af5fc9c9a1f85fd27179c1e671a6e161266c674", "33b020c29b7e800ce1c8372b9f777c909a1f85fd27179c1ecdfbe919eb4f2a56") == false) { bad[1] += 1; }
+    $if (m_kat(1, 2, 0, 0, 8, 2, 2, "-", "33b020c29b7e800c147857ed3af5fc9c9a1f85fd27179c1e671a6e161266c674", "33b020c29b7e800c147857ed3af5fc9c676f653b8c991c1253a21729d871cad8") == false) { bad[1] += 1; }
+    $if (m_kat(1, 3, 0, 0, 8, 2, 2, "-", "33b020c29b7e800c147857ed3af5fc9c9a1f85fd27179c1e671a6e161266c674", "33b020c29b7e800cfb20478cedb6bc9681c7759cdad85c1810cf0021e2e0fa17") == false) { bad[1] += 1; }
+    $if (m_kat(1, 4, 0, 0, 8, 2, 2, "-", "33b020c29b7e800c147857ed3af5fc9c9a1f85fd27179c1e671a6e161266c674", "33b020c29b7e800ce1c8372b9f777c90676f653b8c991c12cdfbe919ebe8cad8") == false) { bad[1] += 1; }
+    $if (m_kat(2, 0, 0, 0, 2, 5, 3, "-", "6f555498978b58293af38aa06be5776084d83576075a7d9772a58d68c4bf", "6f558aa06be55498978b582984d8776072a58d687d97075ac4bf35763af3") == false) { bad[2] += 1; }
+    $if (m_kat(2, 1, 0, 0, 2, 5, 3, "-", "6f555498978b58293af38aa06be5776084d83576075a7d9772a58d68c4bf", "6f551b4be145e9b343f3c19e2caff388fb451bc3f02f8ac3bd6571b7057d") == false) { bad[2] += 1; }
+    $if (m_kat(2, 0, 0, 0, 1, 8, 8, "-", "1d0e477adcbd8fc424b572a283971929ddee1089eda3d93e26be593fe94a08f9bd7935d89334a538c8951bb6038595ff7bf463b4c994fff6b3e05f74ab9e986a", "1d24b50e477aa27210893f59beeedd26bd7995c87bb3e0f4635f74b4b61b35d893348503c9ab9e94ff986af6ff95a538f93ed9084ae9eda39783dcbd8f1929c4") == false) { bad[2] += 1; }
+    $if (m_kat(2, 1, 0, 0, 1, 8, 8, "-", "1d0e477adcbd8fc424b572a283971929ddee1089eda3d93e26be593fe94a08f9bd7935d89334a538c8951bb6038595ff7bf463b4c994fff6b3e05f74ab9e986a", "1d079159393328d09e79b61a6530ef4997bc1c33b3382d146ffc154002651aa3bba1517ec6e2f3f66b99d28c09961093c1459b2f429f04b6f4ec59e1d28a109b") == false) { bad[2] += 1; }
+    $if (m_kat(2, 0, 0, 0, 3, 13, 7, "-", "6894e5ab01744c3c09eaaf648293c621e7694a01ea4833c918a059f6acb77a6621d48f839579c503d24aa1e0d35ff5101d08cd8057aa14ce37841ae5583c2daaecd2995c440518a59ef469e7a649d1e703075a13bda1c7df737c0055b8ce0f7c15f177042a2d84ed9b7524fb4ce6203a5696fff8bd714fef8adc898be709ec9a2f7efb7bf9fc1a689a0998d1ebac7b7003a9434c2a311f966c17c6410c61d49f81ccccdb550d9f3c1364f0a9394c083d7f9d72d0586c10f9b51bce96330aedbd99a4799f04c97eceb104c339a93cc44285f259453e4b8a1d90baae8db6e9f68e3c9af995282aea6b650f4a69c6b8a2d7f4a99dd3d7af1d6e1059133fe2a45cd1877fb8ef427430c41d89c2bf9fca3c80b5", "6894e5ab0174a1e0d303d24ad1e703714fef8adc89075a13bda1c78be709ec9a2fdf737c1d08cd5ff5104c3c09eaaf648293c68057aa14ce3721e7694a01ea4833c9583c2d841ae515f177042a2d98d1eb689a09f9fc1ace0f7c0055b87efb7b1364f04285f259453ea9394c083d7f9d72d090baae4b8a1de2a45cd1877f59133f1d6e10f4a99dd3d7afa93cc40d9f3cccdb5504c3397eceb19f81cc0c61d49f04c94a69c6b8a2d799a4796b650f3c80b5bf9fca1d89c2b8ef427430c4f68e3c8db6e9586c10f9b51bce96339af995282aea0aedbd1f966c3a56964ce6204c2a3103a943ac7b7084ed9b7524fb995c44aaecd218a059f6acb77a66210518a59ef469d48f839579c5e7a649fff8bd17c641") == false) { bad[2] += 1; }
+    $if (m_kat(2, 1, 0, 0, 3, 13, 7, "-", "6894e5ab01744c3c09eaaf648293c621e7694a01ea4833c918a059f6acb77a6621d48f839579c503d24aa1e0d35ff5101d08cd8057aa14ce37841ae5583c2daaecd2995c440518a59ef469e7a649d1e703075a13bda1c7df737c0055b8ce0f7c15f177042a2d84ed9b7524fb4ce6203a5696fff8bd714fef8adc898be709ec9a2f7efb7bf9fc1a689a0998d1ebac7b7003a9434c2a311f966c17c6410c61d49f81ccccdb550d9f3c1364f0a9394c083d7f9d72d0586c10f9b51bce96330aedbd99a4799f04c97eceb104c339a93cc44285f259453e4b8a1d90baae8db6e9f68e3c9af995282aea6b650f4a69c6b8a2d7f4a99dd3d7af1d6e1059133fe2a45cd1877fb8ef427430c41d89c2bf9fca3c80b5", "6894e5436d8ff6df5f62f277ce15b9a068ec198d9a7d7e8ab647b4ce464261b326f3d94d3e955142ed43ed47f99e735b98e462fec4e494778d0d1932291a81fe32df1009642cdeb891d792ef39b694a7bed0c91e916211d5136232463c7ea6c39569752f210217c04c50f40e5f0433953551f348debbd06f971a3fefe323888cc0c45bd1d73b8ddf2e12d66515646378bf3c1938e8e47a0b7821b31b6de00893a3f5ab65fd6e3911e102a2d2c196d11ba6831f155eeaf89b6680bc4182825e789728adcbb627a1490bd5e118cc63628e3155e2c3d315a9af1bc02a12908a004411b77f12a9d22dd8722bf1376024384911908e6eb487de0c5e84ba6a8bb28499dcc4369b1ac1ea42522d8418527418ce84") == false) { bad[2] += 1; }
+    $if (m_kat(2, 0, 0, 0, 4, 1, 1, "-", "b7cf3ea9", "b7cf3ea9") == false) { bad[2] += 1; }
+    $if (m_kat(2, 1, 0, 0, 4, 1, 1, "-", "b7cf3ea9", "b7cf3ea9") == false) { bad[2] += 1; }
+    $if (m_kat(3, 0, 0, 0, 0, 0, 0, "-", "ccb76f5b8e6a233e1d6c5c7042d6efb5fd88b3189305a7f645c05a42fe7bfbfc8776090e6e1dc3519cb60ebece25dc3cc09c22bd182d765b84ae79590080ff7f", "ccb76f5b8e6a233e1d6c5c7042d6efb5fd88b3189305a7f645c05a42fe7bfbfc8776090e6e1dc3519cb60ebece25dc3cc09c22bd182d765b84ae79590080ff7f") == false) { bad[3] += 1; }
+    $if (m_kat(3, 1, 0, 0, 0, 0, 0, "-", "ccb76f5b8e6a233e1d6c5c7042d6efb5fd88b3189305a7f645c05a42fe7bfbfc8776090e6e1dc3519cb60ebece25dc3cc09c22bd182d765b84ae79590080ff7f", "5d5c9d896b2c5854c1fb3c6e532018c64a70d850ec0e1dfeeb7d4f81037f7c3c7e684842abcb98378ef855baf2e855319edff1aca2d147440b55fe830100ff7f") == false) { bad[3] += 1; }
+    $if (m_kat(3, 2, 0, 0, 0, 0, 0, "-", "ccb76f5b8e6a233e1d6c5c7042d6efb5fd88b3189305a7f645c05a42fe7bfbfc8776090e6e1dc3519cb60ebece25dc3cc09c22bd182d765b84ae79590080ff7f", "ccb75d5c8e6a6b2c1d6cc1fb42d65320fd884a709305ec0e45c0eb7dfe7b037f87767e686e1dabcb9cb68ef8ce25f2e8c09c9edf182da2d184ae0b5500800100") == false) { bad[3] += 1; }
+    $if (m_kat(3, 3, 0, 0, 0, 0, 0, "-", "ccb76f5b8e6a233e1d6c5c7042d6efb5fd88b3189305a7f645c05a42fe7bfbfc8776090e6e1dc3519cb60ebece25dc3cc09c22bd182d765b84ae79590080ff7f", "5d5c6f5b6b2c233ec1fb5c705320efb54a70b318ec0ea7f6eb7d5a42037ffbfc7e68090eabcbc3518ef80ebef2e8dc3c9edf22bda2d1765b0b5579590100ff7f") == false) { bad[3] += 1; }
+    $if (m_kat(4, 0, 0, 0, 1, 0, 0, "-", "ff7f008084ebcf0f7df468193ffe99e33c084ded9010c1f7561a4700f5e6130abaf096149ffabb1e6c04afe9260e79f2f2170ffdc1e1490637ecad1017f74b1af7ffa0e5e1099cefb01322f90f1eb703", "ff7f008084ebcf0f7df468193ffe99e33c084ded9010c1f7561a4700f5e6130abaf096149ffabb1e6c04afe9260e79f2f2170ffdc1e1490637ecad1017f74b1af7ffa0e5e1099cefb01322f90f1eb703") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 1, 0, 1, 0, 0, "-", "ff7f008084ebcf0f7df468193ffe99e33c084ded9010c1f7561a4700f5e6130abaf096149ffabb1e6c04afe9260e79f2f2170ffdc1e1490637ecad1017f74b1af7ffa0e5e1099cefb01322f90f1eb703", "ff7f0100846b4b24aee4eb24d7e45ae5a32411e5432331e79522f1e5aee61e23a7e6dc2309e61c24b1e543e5772453e479251de5b2e48824eee576246ae63423ace5a9e54124bbe5142472e5ed24a8e5") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 2, 0, 1, 0, 0, "-", "ff7f008084ebcf0f7df468193ffe99e33c084ded9010c1f7561a4700f5e6130abaf096149ffabb1e6c04afe9260e79f2f2170ffdc1e1490637ecad1017f74b1af7ffa0e5e1099cefb01322f90f1eb703", "ff7f0280836bc7b863c03d40ecbf8300493f6ec0323eeec3643b5cc3bd00703c89c3353d2dc2133e95c192ff343fdcbf2641a4bf95ffd63f66c1883ef4c1ca3c78c2fdff983e7ac1593e5ec17b3fbbc0") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 3, 0, 1, 0, 0, "-", "ff7f008084ebcf0f7df468193ffe99e33c084ded9010c1f7561a4700f5e6130abaf096149ffabb1e6c04afe9260e79f2f2170ffdc1e1490637ecad1017f74b1af7ffa0e5e1099cefb01322f90f1eb703", "ff7f030081eb444d9c07da7faf7f9740c63e2581c47dbc857677f887613db33b1987ac79f884e67b8283fd3da23fa8804a817e7ef13f41409081227d6c83d67aae85853d9b3ee282df7c05831d7e4081") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 4, 0, 1, 0, 0, "-", "ff7f008084ebcf0f7df468193ffe99e33c084ded9010c1f7561a4700f5e6130abaf096149ffabb1e6c04afe9260e79f2f2170ffdc1e1490637ecad1017f74b1af7ffa0e5e1099cefb01322f90f1eb703", "ff7f04807eebc36158ba3e78d5ffe8c02ffe5f429ffcf807baf1821069b552fe664b93f24c0beef69c077bbaa5010641a20034fd73c150004f4192fb4a066af7d80ad7b716014744fdf9260618fb2303") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 0, 0, 2, 0, 0, "-", "ff7f00804c055de9a8e9c5f4250ed2fd61f4c3086e196c120dffe61be7e2b8e7b60775f0afec7bf96612c702b3f77b0d2f1af917140130e2f5e59beb2e0bd1f6c2efe7fe4f151009c3f99d12971d5b1c9e0467e8f5e9a4f1f90d96fcf6f3a106bd17fc0eecfbc819d9e106e4d50683eebdeb3af994119102f9f69d0cf91a2e15e6feeddf84e49de9800a59f580ef42fe5214d00826fabb11681ec81aba03e0e5", "ff7f00804c055de9a8e9c5f4250ed2fd61f4c3086e196c120dffe61be7e2b8e7b60775f0afec7bf96612c702b3f77b0d2f1af917140130e2f5e59beb2e0bd1f6c2efe7fe4f151009c3f99d12971d5b1c9e0467e8f5e9a4f1f90d96fcf6f3a106bd17fc0eecfbc819d9e106e4d50683eebdeb3af994119102f9f69d0cf91a2e15e6feeddf84e49de9800a59f580ef42fe5214d00826fabb11681ec81aba03e0e5") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 1, 0, 2, 0, 0, "-", "ff7f00804c055de9a8e9c5f4250ed2fd61f4c3086e196c120dffe61be7e2b8e7b60775f0afec7bf96612c702b3f77b0d2f1af917140130e2f5e59beb2e0bd1f6c2efe7fe4f151009c3f99d12971d5b1c9e0467e8f5e9a4f1f90d96fcf6f3a106bd17fc0eecfbc819d9e106e4d50683eebdeb3af994119102f9f69d0cf91a2e15e6feeddf84e49de9800a59f580ef42fe5214d00826fabb11681ec81aba03e0e5", "ff7f00804d855d695ce4680b7d240d093ce6f10a0d25a9099fe57a09dae3d2cbcf24bd08f9e40609b7254c094de5b40a7c227e0ae5e637cae1e46b093925360b94e416088d25290a74e48d09d423be0907e70ccc57e53d090424f20afde50b0ac7235b082fe4cc0aede53ecafc247d0ae8e4b70ad725570965e50c0a00249108ede3bfca9ee5b009fc25bc0b00e5e908d2248e0ad4e5eb0842240d0952e518cb") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 2, 0, 2, 0, 0, "-", "ff7f00804c055de9a8e9c5f4250ed2fd61f4c3086e196c120dffe61be7e2b8e7b60775f0afec7bf96612c702b3f77b0d2f1af917140130e2f5e59beb2e0bd1f6c2efe7fe4f151009c3f99d12971d5b1c9e0467e8f5e9a4f1f90d96fcf6f3a106bd17fc0eecfbc819d9e106e4d50683eebdeb3af994119102f9f69d0cf91a2e15e6feeddf84e49de9800a59f580ef42fe5214d00826fabb11681ec81aba03e0e5", "ff7f00804e055de90f5f0ba22140a5fdbfc1e401d13eb8fe92c0d1ff3bfe58c2f540eb3c2ac04900be40460096bf68012f3dcaff69c4b9bffcfd343f5840cb015bbfe0fcf9401302e7be64ff603f310033c34ec250fe313dad3eb501f9c119ffca3d50fe68c07102be0172bf0f3f3f40ecbf3a00ef40a0fe8ebfb5009b3e85feedbf2ec2b101f13e5e400c0204bf2dfdd23fa50102c15dfe6e3e220010c10bc2") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 3, 0, 2, 0, 0, "-", "ff7f00804c055de9a8e9c5f4250ed2fd61f4c3086e196c120dffe61be7e2b8e7b60775f0afec7bf96612c702b3f77b0d2f1af917140130e2f5e59beb2e0bd1f6c2efe7fe4f151009c3f99d12971d5b1c9e0467e8f5e9a4f1f90d96fcf6f3a106bd17fc0eecfbc819d9e106e4d50683eebdeb3af994119102f9f69d0cf91a2e15e6feeddf84e49de9800a59f580ef42fe5214d00826fabb11681ec81aba03e0e5", "ff7f00804f855d69c159aeb812e19a5b9e813f04127dd4fcc1811901a93d87c2ba42937a357f5ec39480fdffd87e2201997d62fe3a87efbf93397b7f5c4297c2037f15fb9e813305ee7d51fd7980cd00d3831dc21d3be37a5d4084c44c8364fdd17b37ff9e822104564101bd513dcd80dd80fbbf038166fe9f7e15020d7fd0fd5281a9c3c441c37cad3e1bc3a67e21fbce8078043081b8fc6c7dc501a282e9c1") == false) { bad[4] += 1; }
+    $if (m_kat(4, 0, 4, 0, 2, 0, 0, "-", "ff7f00804c055de9a8e9c5f4250ed2fd61f4c3086e196c120dffe61be7e2b8e7b60775f0afec7bf96612c702b3f77b0d2f1af917140130e2f5e59beb2e0bd1f6c2efe7fe4f151009c3f99d12971d5b1c9e0467e8f5e9a4f1f90d96fcf6f3a106bd17fc0eecfbc819d9e106e4d50683eebdeb3af994119102f9f69d0cf91a2e15e6feeddf84e49de9800a59f580ef42fe5214d00826fabb11681ec81aba03e0e5", "ff7f008050055de972d4514f5187eca28ca0a5a874fb95f8af044504e8bb6ec111050cb87b3ccb485f019f3c44fe2501c1fe40fda1098dc159b28cbfc9081c43a73c7e389b021e0a50fc1ef88b027c035a0350c14ab7c6b84005a149ef42e03885f8d301cd06ea04b8bee0b8fbfbccc38c432e3f26006b3e9cfdaf036e00bbfb4502d9c572c01ab9e9fc5846f93f063828025709620040f83cfc0d05360524c0") == false) { bad[4] += 1; }
+    $if (m_kat(5, 0, 2, 1, 1, 0, 0, "0300ffff", "ff7f00801eeb9e0d7cf3e61709fe36e30107c3ece11147f8dd1a7001c9e6b60b45f0511557f9171e1003b6ea480eb6f292176ffc9ee3fe063dec251110f6f91a26ff15e6fd0841ee691239f8ba1de5036fe9bb0c53f36417b3fc9be1e705b4ea", "ff7f02c01eebf1ec9ed47b31eed31cf23531ddd33d32d7d3632f48d510f2413219d2c53280d1bd3299d22af5bf2fa5d2a5326fd2c1f4c92f8fd3493277d27432b9d1d9f4712fd0d38631bcd399326bd375f28730f2d4c53047d341f2d831a7d2") == false) { bad[5] += 1; }
+    $if (m_kat(5, 0, 4, 5, 2, 0, 0, "64000080ff7ff9ff", "ff7f0080dc057feb47ea21f4bb0f74fef6f463076f179d1151fede1b94e303e7dc08dfef48ec0df9ba10e80486f7cf0c6e1ab216ba019de3b4e794ec7e0bbcf590ef08000415a60930fa7212891d3d1efb036be85ee8a0f15d0e25fbcbf2f406c816010fc4fcb2180fe269e44506ccee4fec48f82111310244f6400b3f1a9215d00065e088e673e9b60a15f44ff0a9fe3f13ab08e6f80e114e1e481b650222e7dde81cf08d0b13fba5f2dd044217350eb7fc1618d7e1bae3960579ec2cebf0f6", "ff7f0080e0757f7bf8d335349ecb8d1bfd8b9577890aad41d49c2f9ef0cfd277ffe72144ace12ec4186df18f506d82af3efeed5658db5337b485c3d26586f1e17db931000170bca28ffbba1fb4015b5abf543cba5844026adf1f0ce57f5802f0303cab07db688422e6e265caa951020b9a09190e0625dbaa63e2d5ed6d81699206375fd770d30d95fe9cb1899bb4a35faafb3d8d851baa405af657ebdd3cdc1d5f85402840af519941b57301cc0013d5560f1010386289f7a53556cab45ed3c7") == false) { bad[5] += 1; }
+    $if (m_kat(5, 0, 8, 15, 1, 0, 0, "fffffefffdfffcff0500060007000080", "ff7f0080d9e9d50d7cf3e918a2fdbfe4130782eef01038f6ba1ba3008ee7860a52ef571448f9521dc90238e99e0d37f24c16ccfcd5e3b00759ed04105af74f1bccff70e6410a08ef3a135af9ae1c31029ce9530d0af37e1533fd90e19e0624ec", "ff7f0180dae9d60d7df3e018a1fdc0e41a87846ec8fa0c04360f8e1933e545ef67f6d702370a8a13841edee92cf5befc9c0522111ddd032524f03bf9f704870d1a163fe316eebaf691005d090814811d6be9c3f34cfd84046c10eada4d2357ee") == false) { bad[5] += 1; }
+    $if (m_kat(5, 0, 1, 0, 2, 0, 0, "0100", "ff7f0080d3051ceb51eb36f59e0f3efd28f4f407ed18721203ff3b1c0be3f4e5e506e4f0b8ed0afa3011b704f8f71f0da31a4816600067e3f5e542ed970994f56bef3b007e13e60a01fa1a14141f7a1dd302b3e72cea9ef2930e0afba4f2690650169e0fb3fdbe186fe220e5c905f7ee85ec42f7be11ba011df6ff0bf71961150601c0e104e60febbe083af305efa6fe0e140b074afa7911981db51b76027ee558e810f0ee0b93f960f19f039217b30c23fb2318dae282e3bc06e6ecc5eb6ff5", "ff7f0080d4851c6b7ee51a0a4d2408088ae4b60ac5247e0a16e6c90908e4b9c9da23f00ad3e626097823ad0ac8e66808ab222909bde51fcd95e5db09a2235208d4e5a70a1324ab0a83e6340913256009bfe339ca59e7eb0a67246c0811e45f0bac23350963e72009bce462cc5a23d709bce64b083925780a5fe4450ada2362090fe75fccfee44f09ba222b0847e66c0b092565083ce66e0a4e233c0adee4c9c9e2e5920a9623830972e50c0a3226140991e3700bb7e75fcbe223640909e58908") == false) { bad[5] += 1; }
+    $if (m_kat(6, 0, 0, 0, 0, 12, 0, "-", "04fe6b5b74966029fb956b4d1c57533aa54b312d22e6509df8e07d20f04794f8c57c7b4e144c7e70d692170c5ec0ccd847c34c6b812c4c9ae500d170", "04fe6b5b74966029fb956b4d1859e8df31b5d1042751e550dc892ae64bfc63cba3962bb11c6c0150e64b83149944518a3377cefbab9a358e87400598") == false) { bad[6] += 1; }
+    $if (m_kat(6, 1, 0, 0, 0, 12, 0, "-", "04fe6b5b74966029fb956b4d1c57533aa54b312d22e6509df8e07d20f04794f8c57c7b4e144c7e70d692170c5ec0ccd847c34c6b812c4c9ae500d170", "04fe6b5b74966029fb956b4d30b22f4162955d084ea235a047ed54339607c669b9d3569d38d802a03396f928cd88a2eb66ee6309a9cb6ae3f1800acf") == false) { bad[6] += 1; }
+    $if (m_kat(6, 1, 0, 0, 0, 60, 0, "-", "04fe6b5b74966029fb956b4d1c57533aa54b312d22e6509df8e07d20f04794f8c57c7b4e144c7e70d692170c5ec0ccd847c34c6b812c4c9ae500d170", "04fe6b5b74966029fb956b4d1c57533aa54b312d22e6509df8e07d20f04794f8c57c7b4e144c7e70d692170c5ec0ccd847c34c6b812c4c9ae500d170") == false) { bad[6] += 1; }
+    $if (m_kat(7, 0, 1, 0, 0, 0, 0, "-", "22174939e22b54b6e0cc14a1f9575c74f008c6d729447bff", "442e92723b56a8933f6728bd0daeb8e81f1073515288f601") == false) { bad[7] += 1; }
+    $if (m_kat(7, 0, 2, 0, 0, 0, 0, "-", "c31404c0f8e6d68a048c2dc69579cd8ae67b28896d4f3671ed4e3530a274bbbe1d7891dcda632bd03287298650a7ffff", "86f70f53f7a52a65ccafda6cda6a44893addb4a99bad5f01297f32eae773f3eaf7ed9ee29d60e982f046c75ff1f3b100") == false) { bad[7] += 1; }
+    $if (m_kat(7, 0, 4, 0, 0, 0, 0, "-", "6966c5e026eb4249e371ff339a44166cd21b45efe157ceb71cf6a36d389f0b60d988152dfc78005da8131f29ff31e1084086ff7ad71b43dc8b52ec5a8f4d4e3423cb9ed28e905dd378184d9e3110f978e1c166ec93ceb04adb5a5435ffffffff", "2d4cc6345b3d3870b2f850fe8051161eb9e30f623d26b60133d6e389c850ec3e11f127630cc8a59b69decf207c9db5007585fe2c756347172b003ec2ff79d89cc24465f23261a8003e9267d82190dbc05aba5211f547b5685a59c3f127956a00") == false) { bad[7] += 1; }
+    tk_check("known_answers_image_predictors", bad[1] == 0);
+    tk_check("known_answers_hilbert_scan", bad[2] == 0);
+    tk_check("known_answers_stereo", bad[3] == 0);
+    tk_check("known_answers_audio_fixed", bad[4] == 0);
+    tk_check("known_answers_audio_linear", bad[5] == 0);
+    tk_check("known_answers_video_delta", bad[6] == 0);
+    tk_check("known_answers_residual_split", bad[7] == 0);
+    $ret tk_finish();
+}

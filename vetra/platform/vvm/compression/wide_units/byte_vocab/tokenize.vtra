@@ -1,0 +1,67 @@
+$lang: 1;
+# tokenize.vtra (module byte_vocab): greedy longest match tokenizer and its inverse over a vocabulary image, plus the exact bijection check of the single byte table.
+#   Tokenizer: at every position the longest token (up to max_len) that is a prefix of the rest is taken; the single byte tokens of the closed table guarantee a match, so every byte string is tokenized and restored exactly. This is longest match, not merge priority BPE (the merge list of a trained BPE is not part of the image).
+#   wv_encode(&[uint8] img, &WvView v, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64     token ids as little endian units of v.unit bytes into dst; r.n = bytes written, r.aux = token count; ERR_CMP_DST_TOO_SMALL when dst cannot hold them (worst case src.len * unit bytes)
+#   wv_decode(&[uint8] img, &WvView v, &[uint8] toks, &[uint8] out, &CmpRes r) -> int64    toks is a whole number of units; r.n = bytes restored; ERR_CMP_BAD_PARAMS (ragged stream), ERR_CMP_OUT_OF_RANGE (id >= count), ERR_CMP_DST_TOO_SMALL
+#   wv_find(&[uint8] img, &WvView v, &[uint8] s) -> uint64     id of the token equal to s, 0xFFFFFFFFFFFFFFFF when absent (binary search over the sorted order)
+#   wv_check_bijection(&[uint8] img, &WvView v) -> int64       for every byte value b: encoding the one byte string [b] gives exactly one token, that token is the table entry of b, decoding it gives [b], and no two bytes share a token; 0 when all 256 hold, else ERR_CMP_BAD_FRAME
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::foundation::bit_util;
+$import: ./image;
+
+$fn:"wv_find"(&[uint8] img, &WvView v, &[uint8] s) -> uint64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- v.count; $var: uint64 mid <- 0; $var: int64 c <- 0; $var: uint64 id <- 0;
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2; id <- wv_sort_at(img, v, mid); c <- wv_cmp_token(img, v, id, s);
+        $if (c == 0) { $ret id; }
+        $if (c < 0) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+$fn:"wv_encode"(&[uint8] img, &WvView v, &[uint8] src, &[uint8] dst, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 out <- 0; $var: uint64 toks <- 0; $var: uint64 l <- 0; $var: uint64 id <- 0; $var: uint64 rest <- 0;
+    $while (i < src.len) {
+        rest <- src.len - i; l <- v.max_len;
+        $if (rest < l) { l <- rest; }
+        id <- 0xFFFFFFFFFFFFFFFF;
+        $while (l > 0 && id == 0xFFFFFFFFFFFFFFFF) {
+            id <- wv_find(img, v, src[i:i + l]);
+            $if (id == 0xFFFFFFFFFFFFFFFF) { l -= 1; }
+        }
+        $if (id == 0xFFFFFFFFFFFFFFFF) { $ret ERR_CMP_BAD_FRAME; }
+        $if (out + v.unit > dst.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+        cmp_unit_put(dst, out, v.unit, id);
+        out += v.unit; toks += 1; i += l;
+    }
+    r.n <- out; r.aux <- toks;
+    $ret 0;
+}
+$fn:"wv_decode"(&[uint8] img, &WvView v, &[uint8] toks, &[uint8] out, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 o <- 0; $var: uint64 id <- 0; $var: uint64 l <- 0; $var: uint64 j <- 0;
+    $if (toks.len % v.unit != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (i < toks.len) {
+        id <- cmp_unit_get(toks, i, v.unit);
+        $if (id >= v.count) { $ret ERR_CMP_OUT_OF_RANGE; }
+        l <- wv_tok_len(img, v, id);
+        $if (o + l > out.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+        j <- 0;
+        $while (j < l) { out[o + j] <- wv_tok_byte(img, v, id, j) as uint8; j += 1; }
+        o += l; i += v.unit;
+    }
+    r.n <- o;
+    $ret 0;
+}
+$fn:"wv_check_bijection"(&[uint8] img, &WvView v) -> int64 {
+    $var: uint64 b <- 0; $var: uint64 other <- 0; $var: Arr[uint8:1] one; $var: Arr[uint8:8] tok; $var: Arr[uint8:1] back; $var: CmpRes r; $var: CmpRes r2;
+    $while (b < 256) {
+        one[0] <- b as uint8;
+        $if (wv_encode(img, v, one[0:1], tok[0:8], &r) != 0 || r.aux != 1 || r.n != v.unit) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_unit_get(tok[0:8], 0, v.unit) != wv_byte_id(img, v, b)) { $ret ERR_CMP_BAD_FRAME; }
+        $if (wv_decode(img, v, tok[0:v.unit], back[0:1], &r2) != 0 || r2.n != 1 || back[0] != one[0]) { $ret ERR_CMP_BAD_FRAME; }
+        other <- 0;
+        $while (other < b) { $if (wv_byte_id(img, v, other) == wv_byte_id(img, v, b)) { $ret ERR_CMP_BAD_FRAME; } other += 1; }
+        b += 1;
+    }
+    $ret 0;
+}

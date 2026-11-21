@@ -1,0 +1,81 @@
+$lang: 1;
+# dispatch.vtra (module select): one entry point over the media filters, the 16 byte parameter record and the filter id block.
+#   MpSpec fields: kind, mode, order, shift, channels, width, height. Meaning per kind:
+#     1 image_predict   mode 0..4, width, height, channels = bytes per pixel
+#     2 hilbert_scan    mode 0 plain, 1 left delta along the curve, width, height, channels = bytes per pixel
+#     3 audio_stereo    mode 0..3
+#     4 audio_fixed     order 0..4, channels
+#     5 audio_linear    order 1..8, shift 0..15, channels; the coefficients (2 * order bytes) are passed beside the record
+#     6 video_delta     mode 0 plain, 1 zigzag, width = frame bytes
+#     7 residual_split  order = unit 1, 2 or 4
+#   Parameter record (16 bytes, little endian): byte 0 kind, 1 mode, 2 order, 3 shift, 4 channels, 5..7 zero, 8..11 width, 12..15 height. mp_spec_unpack refuses an unknown kind, non zero reserved bytes and fields a kind does not use that are not zero.
+#   Filter ids: MP_FILTER_BASE + kind (64 + 1 .. 64 + 7); the block 64..95 is reserved for these filters.
+#   mp_spec_valid(&MpSpec s, uint64 len, uint64 coef_len) -> bool    all geometry and range rules of the kind for an input of len bytes
+#   mp_apply(&MpSpec s, &[uint8] coefs, &[uint8] src, &[uint8] dst) -> int64     dst.len >= src.len; the output has the length of the input
+#   mp_restore(&MpSpec s, &[uint8] coefs, &[uint8] src, &[uint8] dst) -> int64   exact inverse (coefs are ignored by the kinds that take none)
+#   mp_spec_pack(&MpSpec s, &[uint8] dst16) -> int64     mp_spec_unpack(&[uint8] src16, &MpSpec s) -> int64
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::media_predict::image;
+$import: $vvm::compression::media_predict::scan;
+$import: $vvm::compression::media_predict::audio;
+$import: $vvm::compression::media_predict::video;
+$import: $vvm::compression::media_predict::residual;
+
+$const: uint64 MP_FILTER_BASE <- 64;
+$const: uint64 MP_KIND_IMAGE <- 1;
+$const: uint64 MP_KIND_SCAN <- 2;
+$const: uint64 MP_KIND_STEREO <- 3;
+$const: uint64 MP_KIND_FIXED <- 4;
+$const: uint64 MP_KIND_LINEAR <- 5;
+$const: uint64 MP_KIND_VIDEO <- 6;
+$const: uint64 MP_KIND_SPLIT <- 7;
+$struct:MpSpec { uint64 kind; uint64 mode; uint64 order; uint64 shift; uint64 channels; uint64 width; uint64 height; }
+
+$fn:"mp_spec_valid"(&MpSpec s, uint64 len, uint64 coef_len) -> bool {
+    $if (s.kind == MP_KIND_IMAGE) { $ret mp_image_valid(s.mode, s.width, s.height, s.channels, len) && s.order == 0 && s.shift == 0; }
+    $if (s.kind == MP_KIND_SCAN) { $ret mp_scan_valid(s.width, s.height, s.channels, s.mode, len) && s.order == 0 && s.shift == 0; }
+    $if (s.kind == MP_KIND_STEREO) { $ret mp_stereo_valid(s.mode, len) && s.order == 0 && s.shift == 0 && s.channels == 0 && s.width == 0 && s.height == 0; }
+    $if (s.kind == MP_KIND_FIXED) { $ret mp_audio_valid(s.channels, len) && s.order <= 4 && s.mode == 0 && s.shift == 0 && s.width == 0 && s.height == 0; }
+    $if (s.kind == MP_KIND_LINEAR) { $ret mp_audio_valid(s.channels, len) && s.order >= 1 && s.order <= 8 && s.shift <= 15 && coef_len == 2 * s.order && s.mode == 0 && s.width == 0 && s.height == 0; }
+    $if (s.kind == MP_KIND_VIDEO) { $ret mp_video_valid(s.width, s.mode, len) && s.order == 0 && s.shift == 0 && s.channels == 0 && s.height == 0; }
+    $if (s.kind == MP_KIND_SPLIT) { $ret mp_residual_valid(s.order, len) && s.mode == 0 && s.shift == 0 && s.channels == 0 && s.width == 0 && s.height == 0; }
+    $ret false;
+}
+$fn:"mp_apply"(&MpSpec s, &[uint8] coefs, &[uint8] src, &[uint8] dst) -> int64 {
+    $if (mp_spec_valid(s, src.len, coefs.len) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (s.kind == MP_KIND_IMAGE) { $ret mp_image_apply(s.mode, s.width, s.height, s.channels, src, dst); }
+    $if (s.kind == MP_KIND_SCAN) { $ret mp_scan_apply(s.width, s.height, s.channels, s.mode, src, dst); }
+    $if (s.kind == MP_KIND_STEREO) { $ret mp_stereo_apply(s.mode, src, dst); }
+    $if (s.kind == MP_KIND_FIXED) { $ret mp_audio_fixed_apply(s.channels, s.order, src, dst); }
+    $if (s.kind == MP_KIND_LINEAR) { $ret mp_audio_linear_apply(s.channels, s.order, s.shift, coefs, src, dst); }
+    $if (s.kind == MP_KIND_VIDEO) { $ret mp_video_apply(s.width, s.mode, src, dst); }
+    $ret mp_residual_split(s.order, src, dst);
+}
+$fn:"mp_restore"(&MpSpec s, &[uint8] coefs, &[uint8] src, &[uint8] dst) -> int64 {
+    $if (mp_spec_valid(s, src.len, coefs.len) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (s.kind == MP_KIND_IMAGE) { $ret mp_image_restore(s.mode, s.width, s.height, s.channels, src, dst); }
+    $if (s.kind == MP_KIND_SCAN) { $ret mp_scan_restore(s.width, s.height, s.channels, s.mode, src, dst); }
+    $if (s.kind == MP_KIND_STEREO) { $ret mp_stereo_restore(s.mode, src, dst); }
+    $if (s.kind == MP_KIND_FIXED) { $ret mp_audio_fixed_restore(s.channels, s.order, src, dst); }
+    $if (s.kind == MP_KIND_LINEAR) { $ret mp_audio_linear_restore(s.channels, s.order, s.shift, coefs, src, dst); }
+    $if (s.kind == MP_KIND_VIDEO) { $ret mp_video_restore(s.width, s.mode, src, dst); }
+    $ret mp_residual_join(s.order, src, dst);
+}
+$fn:"mp_spec_pack"(&MpSpec s, &[uint8] dst) -> int64 {
+    $var: uint64 i <- 0;
+    $if (dst.len < 16) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (s.kind < MP_KIND_IMAGE || s.kind > MP_KIND_SPLIT || s.mode > 255 || s.order > 255 || s.shift > 255 || s.channels > 255 || s.width > 0xFFFFFFFF || s.height > 0xFFFFFFFF) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (i < 16) { dst[i] <- 0; i += 1; }
+    dst[0] <- s.kind as uint8; dst[1] <- s.mode as uint8; dst[2] <- s.order as uint8; dst[3] <- s.shift as uint8; dst[4] <- s.channels as uint8;
+    cmp_put32(dst, 8, s.width); cmp_put32(dst, 12, s.height);
+    $ret 0;
+}
+$fn:"mp_spec_unpack"(&[uint8] src, &MpSpec s) -> int64 {
+    $if (src.len != 16) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (src[5] != 0 || src[6] != 0 || src[7] != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    s.kind <- src[0] as uint64; s.mode <- src[1] as uint64; s.order <- src[2] as uint64; s.shift <- src[3] as uint64; s.channels <- src[4] as uint64;
+    s.width <- cmp_get32(src, 8); s.height <- cmp_get32(src, 12);
+    $if (s.kind < MP_KIND_IMAGE || s.kind > MP_KIND_SPLIT) { $ret ERR_CMP_BAD_PARAMS; }
+    $ret 0;
+}

@@ -1,0 +1,46 @@
+$lang: 1;
+# stereo.vtra (module audio): reversible stereo decorrelation of interleaved 16 bit little endian sample pairs (left, right); every operation is modulo 65536 so any input is a valid input.
+#   mode 0 none; 1 mid_side: first = side = left - right, second = mid = right + (side >> 1) with an arithmetic shift of the 16 bit side; 2 left_side: first = left, second = left - right; 3 side_right: first = left - right, second = right
+#   mp_stereo_valid(mode, uint64 len) -> bool        mode 0..3, len a multiple of 4
+#   mp_stereo_apply(mode, &[uint8] src, &[uint8] dst) -> int64       ERR_CMP_BAD_PARAMS, ERR_CMP_DST_TOO_SMALL; src and dst must not overlap
+#   mp_stereo_restore(mode, &[uint8] src, &[uint8] dst) -> int64     exact inverse
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+
+$fn:"mp_stereo_valid"(uint64 mode, uint64 len) -> bool { $ret mode <= 3 && len % 4 == 0; }
+# arithmetic shift right by one of a 16 bit value
+$fn:"mp_sar16"(uint64 v) -> uint64 { $ret ((v >&s 1) | (v & 0x8000)) & 0xFFFF; }
+$fn:"mp_stereo_pass"(uint64 mode, &[uint8] src, &[uint8] dst, uint64 dir) {
+    $var: uint64 i <- 0; $var: uint64 p <- 0; $var: uint64 q <- 0; $var: uint64 l <- 0; $var: uint64 r <- 0; $var: uint64 s <- 0;
+    $while (i + 4 <= src.len) {
+        p <- cmp_get16(src, i); q <- cmp_get16(src, i + 2);
+        $if (dir == 0) {
+            l <- p; r <- q; s <- (l + 65536 - r) & 0xFFFF;
+            $if (mode == 0) { p <- l; q <- r; }
+            $if (mode == 1) { p <- s; q <- (r + mp_sar16(s)) & 0xFFFF; }
+            $if (mode == 2) { p <- l; q <- s; }
+            $if (mode == 3) { p <- s; q <- r; }
+        } $else {
+            $if (mode == 0) { l <- p; r <- q; }
+            $if (mode == 1) { s <- p; r <- (q + 65536 - mp_sar16(s)) & 0xFFFF; l <- (s + r) & 0xFFFF; }
+            $if (mode == 2) { l <- p; s <- q; r <- (l + 65536 - s) & 0xFFFF; }
+            $if (mode == 3) { s <- p; r <- q; l <- (s + r) & 0xFFFF; }
+            p <- l; q <- r;
+        }
+        cmp_put16(dst, i, p); cmp_put16(dst, i + 2, q);
+        i += 4;
+    }
+    $ret;
+}
+$fn:"mp_stereo_apply"(uint64 mode, &[uint8] src, &[uint8] dst) -> int64 {
+    $if (mp_stereo_valid(mode, src.len) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (dst.len < src.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    mp_stereo_pass(mode, src, dst, 0);
+    $ret 0;
+}
+$fn:"mp_stereo_restore"(uint64 mode, &[uint8] src, &[uint8] dst) -> int64 {
+    $if (mp_stereo_valid(mode, src.len) == false) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (dst.len < src.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    mp_stereo_pass(mode, src, dst, 1);
+    $ret 0;
+}

@@ -11,5 +11,11 @@ export VTEST_PATH_A="sh $HERE/build_unit.sh"
 unset VTEST_PATH_B
 sh "$VETRA/tests/tools/vtest.sh" "$HERE" "$@"
 rc=$?
+# package suites (own run.sh each; only when no case names were given)
+if [ "$#" -eq 0 ]; then
+    for sub in media_predict wide_units harness; do
+        [ -f "$HERE/$sub/run.sh" ] && { sh "$HERE/$sub/run.sh" || rc=1; }
+    done
+fi
 if [ "${RUN_MUTATION:-0}" = 1 ] && [ -f "$HERE/mutation.sh" ]; then sh "$HERE/mutation.sh" || rc=1; fi
 exit $rc
