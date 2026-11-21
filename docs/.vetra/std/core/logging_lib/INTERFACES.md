@@ -14,3 +14,5 @@ Facade `../logging_lib.vtra`, parts here. Import `$import: $sc::logging_lib;` or
 Detail of each signature: header comment of its part.
 
 `dispatch` (level 8): `log_emit[R]`, `log_emit_two[R]`: statuses 0 handled, 1 below level, 2 filtered.
+
+Wave 1d parts: `config_checks` (the pure checks and `log_nt_event_check`, `log_nt_event_type`), `config` (`LogCfg`, `log_dict_config`, `log_file_config`, `log_cfg_apply`, `log_listen_config`, `log_listen_serve_one`, `log_listen_stop`), `transport` (`log_connect_tcp/udp/unix`, `log_socket_send`, `log_datagram_send`, `log_syslog_format`, `log_syslog_send`, `log_smtp_send`, `log_http_urlencode`, `log_http_send`), `queue` (`LogQueue`, `LogListener`), `watched` (`LogWatched`), `capture` (`LogCapture`). Config text forms: JSON for the dict, INI for fileConfig.

@@ -1,0 +1,18 @@
+$lang: 1;
+# cli_args/file_type.vtra : argparse.FileType (doc 4.5): open the argument value as a file; "-" is standard input for read modes and standard output for write modes.
+#   cli_file_type_open(&[uint8] path, &[uint8] mode, &IoFile out) -> status   mode letters r w a x with optional b and +; CLI_E_FILE_OPEN when the open fails or the mode is invalid
+$import: ./errors;
+$import: $stdlib::io;
+$import: $stdlib::fs;
+
+$fn:"cli_file_type_open"(&[uint8] path, &[uint8] mode, &IoFile out) -> int64 {
+    $var: uint64 flags <- 0;
+    $if (File_mode_flags(mode, &flags) < 0) { $ret CLI_E_FILE_OPEN; }
+    $if (path.len == 1 && path[0] == '-') {
+        $if (mode.len > 0 && mode[0] == 'r') { IoFile_from_fd(out, IO_STDIN, flags); }
+        $else { IoFile_from_fd(out, IO_STDOUT, flags); }
+        $ret 0;
+    }
+    $if (File_open(out, path, mode) < 0) { $ret CLI_E_FILE_OPEN; }
+    $ret 0;
+}

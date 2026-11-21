@@ -169,3 +169,34 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **stream class over a child process**: `os.popen` (`PopenStream`); `os_sys_spawn`, `os_sys_pipe` and `os_sys_system` give the parts.
 * **dynamic loading of resolver modules**: `getpwnam` and friends over NSS sources beyond the files source (sssd, ldap, nscd sockets); the files source is built.
 * **local time zone for syslog stamps**: the datagram stamp is UTC until `zoneinfo` can answer the local offset.
+
+## Requests recorded by the host access wave 1b (fs, io, platform_info, user_credentials, windows_services)
+
+* **closures for scope-bound terminal and open hooks**: `with_raw_mode` (restore in `$defer`), `fileinput` `OpenHook` and `hook_encoded` as returned closures, `atomic_write_with`; the pairs `tty_raw_enter` and `tty_raw_leave`, the hook token of `inp_hook_encoded` and `fs_atomic_write` are the closure free forms.
+* **iterators and signal handlers for window size changes**: `on_resize` needs a SIGWINCH handler (the `SA_RESTORER` trampoline, see the host access wave above) and `$iter`.
+* **classes for platform objects**: `Overlapped` of `_winapi`, `DirCmp` with lazy attributes and subdirectory closure, `NetrcParseError` as a carried record, `FsWatcher`, `LockGuard`.
+* **threads for `batched_wait_for_multiple_objects`**: the reference splits the handles over helper threads (rung 8).
+* **payload enums for registry values**: `RegValue` with its payload (rung 2a), needed to replace the `(type, num, text)` triple.
+* **Windows call table linking**: a Windows target needs an intrinsic that calls an imported function by index (the table of `winhost_symbol`); only the portable table and its scripted model exist here.
+
+## Requests recorded by the host access wave 1c (concurrency, sync, time, sched, native_ffi, sys_runtime)
+
+* **a dynamic linker or a thread local storage and IFUNC loader for system libraries**: `ffi_cdll_open("c")` finds libc but the in-language ELF loader refuses it (PT_TLS, relocations against other objects, IRELATIVE through libc internals); self-contained objects and host-registered imports load and run.
+* **stack argument passing and vector register arguments in a call through an address**: `ffi_function_call` is limited to six integer arguments; float arguments and results of C functions need xmm registers (the compiler passes floats in integer registers).
+* **the cpuid and rdtscp intrinsics**: `read_tscp` (the core id), the CPUID.15H crystal ratio and CPUID.16H base frequency of the time module; the tsc frequency is measured instead.
+* **per thread storage (TLS) in the compiler**: `ThreadLocal`, `RoutineLocal` of sync and the per thread errno of native_ffi.
+* **closures with captured variables passed to threads and executors**: `Thread::spawn[Fn]`, `submit[F, R]` take a function pointer plus one 64 bit argument here; `$drop` guards (`MutexGuard`, `JThread`) need classes.
+* **generic futures over the pool**: `ThreadPool.submit` returning `Future[R]` needs generics over the state shared with a worker.
+* **time zone data in the language**: the IANA database (TZif parsing, POSIX footer rules) for `TimeZone_named` and `ZonedDateTime_is_dst`.
+
+## Requests recorded by wave 1d (errors diagnostic, debug, logging_lib, import_system, lang_services, cli_args, interactive_shell)
+
+* **signal handlers in the language**: `faulthandler.enable`, `register`, `unregister` and `dump_traceback_later` need `rt_sigaction` with a handler address, an `SA_RESTORER` trampoline (a function that is only `rt_sigreturn`, without a prologue) and `sigaltstack`; the system interface offers the default and ignore dispositions only (`os_sys_sigaction`). Needed in `std/core/errors/diagnostic`.
+* **reading the running program's frames**: the native stack dump of faulthandler and a live `extract_stack` need access to the frame pointer chain and the return addresses; the tables are caller supplied here.
+* **a loader runtime with module handles**: `import_module`, `reload`, `find_spec`, `module_from_spec`, `run_module`, `run_path`, `get_loader`, `get_importer` and the zip or bundle importers (std/core/import_system) need dynamic loading of units at run time and a module object; nothing in the language provides either.
+* **an evaluator hook of the language**: `code.interact` and `runcode` take an evaluator registered by the host (`sh_set_evaluator`); the language has no `eval` of its own.
+* **the language parser as a library and its node classes**: `ast.parse`, `dump`, `unparse`, `get_docstring`, `get_source_segment`, `iter_child_nodes`, `walk`, `symtable`, `pyclbr.readmodule`, `compileall`, `py_compile` (std/core/lang_services) need the front end exposed as a service with node types (classes and traits, rungs 3a and 5).
+* **the VBC opcode table with stack effects**: `dis.stack_effect`, `disassemble`, `get_instructions`, `findlinestarts`, `findlabels`, `code_info` need the published table (`OP_MAP`, `HAS_*`) and a code object with a line table.
+* **the shortest float text (rung 2f)**: `pickletools.dis` prints the arguments of FLOAT and BINFLOAT with the shortest round trip text; `optimize` needs a pickler that re-encodes the memo and the frames.
+* **threads for the queue listener and for timers**: `QueueListener.start` runs a worker, `dump_traceback_later` and the `logging.config` listener run a timer or server thread (rung 8); the library provides a synchronous `pump` and a one connection `serve_one`.
+* **a Windows event log call**: `NTEventLogHandler.emit` needs `ReportEvent` through the Windows call table (see the host access wave above).

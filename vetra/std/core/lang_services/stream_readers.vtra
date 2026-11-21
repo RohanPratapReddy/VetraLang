@@ -1,0 +1,46 @@
+$lang: 1;
+# stream_readers.vtra : the little endian readers of pickletools and the placeholder name of an unused opcode (doc 2.10, 2.12).
+#   read_uint1/2/4/8(&uint8 p, uint64 len, uint64 pos, &uint64 v) -> int64   little endian; the byte count consumed, or 0 - 14746 (ERR_LANG_BAD_STREAM, short)
+#   read_int4(&uint8 p, uint64 len, uint64 pos, &int64 v) -> int64
+#   opcode_name(uint8 op) -> str      "<N>" with N the decimal opcode (the unused-opcode placeholder of OP_NAME)
+
+$buf[uint8:16] lang_op_buf;
+
+$fn:"opcode_name"(uint8 op) -> str {
+    $var: uint64 n <- 1;
+    $var: uint64 v <- op as uint64;
+    lang_op_buf[0] <- '<';
+    $if (v >= 100) { lang_op_buf[n] <- '0' + (v // 100) as uint8; n += 1; }
+    $if (v >= 10) { lang_op_buf[n] <- '0' + ((v // 10) % 10) as uint8; n += 1; }
+    lang_op_buf[n] <- '0' + (v % 10) as uint8;
+    n += 1;
+    lang_op_buf[n] <- '>';
+    $ret lang_op_buf[0:n + 1];
+}
+
+$fn:"read_uint_le"(&uint8 p, uint64 len, uint64 pos, uint64 width, &uint64 v) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint64 scale <- 1;
+    $if (pos + width > len) { $ret 0 - 14746; }
+    $while (i < width) {
+        acc <- acc + (*(p + pos + i) as uint64) * scale;
+        scale <- scale * 256;
+        i += 1;
+    }
+    *v <- acc;
+    $ret width as int64;
+}
+
+$fn:"read_uint1"(&uint8 p, uint64 len, uint64 pos, &uint64 v) -> int64 { $ret read_uint_le(p, len, pos, 1, v); }
+$fn:"read_uint2"(&uint8 p, uint64 len, uint64 pos, &uint64 v) -> int64 { $ret read_uint_le(p, len, pos, 2, v); }
+$fn:"read_uint4"(&uint8 p, uint64 len, uint64 pos, &uint64 v) -> int64 { $ret read_uint_le(p, len, pos, 4, v); }
+$fn:"read_uint8"(&uint8 p, uint64 len, uint64 pos, &uint64 v) -> int64 { $ret read_uint_le(p, len, pos, 8, v); }
+
+$fn:"read_int4"(&uint8 p, uint64 len, uint64 pos, &int64 v) -> int64 {
+    $var: uint64 u <- 0;
+    $var: int64 r <- read_uint_le(p, len, pos, 4, &u);
+    $if (r < 0) { $ret r; }
+    $if (u >= 0x80000000) { *v <- (u as int64) - 0x100000000; } $else { *v <- u as int64; }
+    $ret r;
+}

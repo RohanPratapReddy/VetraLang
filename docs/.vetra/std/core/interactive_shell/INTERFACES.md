@@ -13,3 +13,5 @@ Facade `../interactive_shell.vtra`, parts here. Import `$import: $sc::interactiv
 | `rlcompleter.Completer` | `sh_rlc_*` over a `ShItem` name table |
 
 Detail of each signature: header comment of its part.
+
+Wave 1d parts: `history_files` (`sh_read_history_file`, `sh_write_history_file`, `sh_append_history_file`, `sh_read_init_file`), `terminal_control` (`sh_raw_enter`, `sh_raw_leave`, `sh_redisplay_text`, `sh_redisplay`), `hooks` (`ShHooks` and the `sh_set_*`, `sh_clear_*`, `sh_run_*` functions, `sh_run_code(&ShHooks, source)`), `loops` (`ShReader`, `sh_read_line`, `ShLoop`, `sh_cmdloop`, `sh_interact`).

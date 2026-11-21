@@ -6,7 +6,7 @@ $import: $sup::chk;
 $import: $stdlib::native_ffi;
 $buf[uint8:16] sb;
 $fn:"main"() -> int64 {
- $var: int64 k <- 0; $var: int64 o <- 0; $var: uint64 hd <- 77; $var: uint64 args <- 0; $var: uint64 res <- 99; $var: uint64 j <- 0; $var: int64 last <- 0;
+ $var: int64 k <- 0; $var: int64 o <- 0; $var: uint64 hd <- 77; $var: int64 st_c <- 0; $var: uint64 args <- 0; $var: uint64 res <- 99; $var: uint64 j <- 0; $var: int64 last <- 0;
  chk_begin();
  chk_group("kinds");
  k <- ffi_kind_by_name("c_bool"); chk_i("kind_c_bool", k, 1);
@@ -212,9 +212,9 @@ $fn:"main"() -> int64 {
  chk_u("sat_scan", string_at_len(&sb[0], 0 - 1), 2); chk_u("sat_fixed", string_at_len(&sb[0], 4), 4); chk_u("sat_zero", string_at_len(&sb[0], 0), 0); chk_u("sat_scan3", string_at_len(&sb[3], 0 - 5), 1);
  sb[8] <- 0; chk_u("sat_empty", string_at_len(&sb[8], 0 - 1), 0);
  chk_group("loader");
- chk_i("open_stub", ffi_cdll_open("c", 0, &hd), 0 - 14716);
- chk_u("open_handle", hd, 0); hd <- 5; chk_i("sym_stub", ffi_cdll_symbol(1, "puts", &hd), 0 - 14702); chk_u("sym_addr", hd, 0);
- chk_i("close_stub", ffi_cdll_close(1), 0 - 14701); chk_i("call_stub", ffi_function_call(1, &args, 0, &res), 0 - 14705); chk_u("call_res", res, 0);
+ st_c <- ffi_cdll_open("c", 0, &hd); chk_true("open_system_c_loads_or_is_refused", st_c == 0 - 14700 || st_c == 0 - 14701);
+ chk_u("open_handle_zero_on_refusal", hd, 0); hd <- 5; chk_i("sym_unregistered_host_name", ffi_cdll_symbol(1, "puts", &hd), 0 - 14702); chk_u("sym_addr", hd, 0);
+ chk_i("close_host_handle", ffi_cdll_close(1), 0); chk_i("call_null_address", ffi_function_call(0, &args, 0, &res), 0 - 14706); chk_u("call_res", res, 0);
  chk_i("proto_ok", ffi_check_prototype(3, 3, true), 0); chk_i("proto_bad", ffi_check_prototype(2, 3, true), 0 - 14703); chk_i("proto_unknown", ffi_check_prototype(9, 0, false), 0); chk_i("proto_zero", ffi_check_prototype(0, 0, true), 0); chk_i("proto_zero_bad", ffi_check_prototype(0, 1, true), 0 - 14703);
  chk_u("flags_000", ffi_func_flags(false, false, false), 1);
  chk_u("flags_001", ffi_func_flags(false, false, true), 32);
@@ -241,7 +241,7 @@ $fn:"main"() -> int64 {
  chk_str("find__2", find_library_name("", 2), "");
  chk_str("find_cc_0", find_library_name("cc", 0), "cc");
  chk_str("find_C_0", find_library_name("C", 0), "C");
- chk_str("msvcrt_win", find_msvcrt_name(2), "msvcrt"); chk_str("msvcrt_lin", find_msvcrt_name(0), ""); chk_str("msvcrt_mac", find_msvcrt_name(1), ""); chk_u("dllist", dllist_count(), 0);
+ chk_str("msvcrt_win", find_msvcrt_name(2), "msvcrt"); chk_str("msvcrt_lin", find_msvcrt_name(0), ""); chk_str("msvcrt_mac", find_msvcrt_name(1), ""); chk_u("dllist_host_only", dllist_count(), 1);
  chk_str("fmt_0", format_error(0), "The operation completed successfully.");
  chk_str("fmt_2", format_error(2), "The system cannot find the file specified.");
  chk_str("fmt_3", format_error(3), "The system cannot find the path specified.");

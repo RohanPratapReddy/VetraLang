@@ -37,6 +37,7 @@ $fn:"cli_write_metavar"(&DebugTx tx, &CliArg a) {
 }
 
 $fn:"cli_write_positional"(&DebugTx tx, &CliArg a) {
+    $if (a.action == CLI_A_PARSERS) { debug_tx_byte(tx, 123); debug_tx_bytes(tx, a.choices); debug_tx_text(tx, "} ..."); $ret; }
     $if (a.nargs == CLI_N_OPT) { debug_tx_byte(tx, '['); debug_tx_bytes(tx, cli_metavar(a)); debug_tx_byte(tx, ']'); $ret; }
     $if (a.nargs == CLI_N_STAR) { debug_tx_byte(tx, '['); debug_tx_bytes(tx, cli_metavar(a)); debug_tx_text(tx, " ...]"); $ret; }
     $if (a.nargs == CLI_N_PLUS) { debug_tx_bytes(tx, cli_metavar(a)); debug_tx_text(tx, " ["); debug_tx_bytes(tx, cli_metavar(a)); debug_tx_text(tx, " ...]"); $ret; }
@@ -71,7 +72,8 @@ $fn:"cli_format_usage"(&CliParser p, &[CliArg] tbl, &DebugTx tx) {
 $fn:"cli_help_line"(&DebugTx tx, &CliArg a) {
     $var: uint64 start <- debug_tx_len(tx);
     debug_tx_text(tx, "  ");
-    $if (a.kind == CLI_K_POS) { debug_tx_bytes(tx, cli_metavar(a)); }
+    $if (a.kind == CLI_K_POS && a.action == CLI_A_PARSERS) { debug_tx_byte(tx, 123); debug_tx_bytes(tx, a.choices); debug_tx_byte(tx, 125); }
+    $else { $if (a.kind == CLI_K_POS) { debug_tx_bytes(tx, cli_metavar(a)); }
     $else {
         $if (a.flag_a.len > 0 && a.flag_b.len > 0) {
             debug_tx_bytes(tx, a.flag_a);
@@ -83,6 +85,7 @@ $fn:"cli_help_line"(&DebugTx tx, &CliArg a) {
             debug_tx_bytes(tx, cli_opt_name(a));
             $if (cli_takes_value(a)) { debug_tx_byte(tx, ' '); cli_write_metavar(tx, a); }
         }
+    }
     }
     $if (a.help.len > 0 && !cli_eq(a.help, "==SUPPRESS==")) {
         $var: uint64 col <- debug_tx_len(tx) - start;

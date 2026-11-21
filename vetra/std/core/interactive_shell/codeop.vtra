@@ -26,6 +26,8 @@ $fn:"sh_source_status"(&[uint8] src) -> int64 {
     $var: uint64 i <- 0;
     $var: uint64 q <- 0;
     $var: uint64 last <- 0;
+    $var: bool block <- false;
+    $var: bool body <- false;
     $while (i < src.len) {
         $var: uint64 c <- src[i] as uint64;
         $if (q != 0) {
@@ -46,10 +48,24 @@ $fn:"sh_source_status"(&[uint8] src) -> int64 {
             $var: uint64 o <- stack[sp] as uint64;
             $if ((c == ')' && o != '(') || (c == ']' && o != '[') || (c == '}' && o != '{')) { $ret SH_E_SYNTAX; }
         }
+        $if (c == 10 && sp == 0 && last == 58) { block <- true; }
+        $if (block && c != 32 && c != 9 && c != 10 && c != 13 && last != 58) { body <- true; }
+        $if (block && c != 32 && c != 9 && c != 10 && c != 13 && last == 58 && c != 58) { body <- true; }
         $if (c != ' ' && c != '\t' && c != '\n' && c != '\r') { last <- c; }
         i += 1;
     }
     $if (q != 0 || sp > 0 || last == '\\') { $ret SH_SRC_INCOMPLETE; }
+    $if (block) {
+        $var: uint64 e <- src.len;
+        $var: uint64 s <- 0;
+        $if (e > 0 && src[e - 1] == 10) { e -= 1; }
+        s <- e;
+        $while (s > 0 && src[s - 1] != 10) { s -= 1; }
+        $var: bool blank <- true;
+        $var: uint64 k <- s;
+        $while (k < e) { $if (src[k] != 32 && src[k] != 9 && src[k] != 13) { blank <- false; } k += 1; }
+        $if (!body || !blank || e == src.len) { $ret SH_SRC_INCOMPLETE; }
+    }
     $ret SH_SRC_COMPLETE;
 }
 

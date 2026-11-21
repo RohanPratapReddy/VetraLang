@@ -1,0 +1,85 @@
+$lang: 1;
+# diagnostic_frame_tables.vtra : extract_tb, extract_stack, walk_tb, walk_stack and clear_frames over frame tables (oldest frame first, like a traceback).
+#   diag_extract_tb(&[DiagFrame] frames, start, count, limit, &[DiagFrame] out, &uint64 n) -> status   limit zero: all, positive: the first N frames, negative: the last N (traceback.extract_tb)
+#   diag_extract_stack(...same...)                                           positive limit: the N most recent frames, negative: the N oldest (walk_stack order cut, then oldest first)
+#   diag_walk_tb(&[DiagFrame] frames, start, count, index, &DiagFrame out) -> bool     index counts from the oldest frame
+#   diag_walk_stack(&[DiagFrame] frames, start, count, index, &DiagFrame out) -> bool  index counts from the most recent frame
+#   diag_clear_frames(&[DiagFrame] frames, start, count) -> uint64     drops the captured locals of the frames, returns how many had any
+#   diag_fill_lines(&[DiagFrame] frames, start, count, &[uint8] store) -> uint64   fills each empty line from its source file into store (lookup_lines); returns the bytes used
+$import: ./errors;
+$import: ./traceback;
+$import: ./source_line;
+
+$fn:"diag_frame_copy"(&DiagFrame d, &DiagFrame s) {
+    d.filename <- s.filename; d.lineno <- s.lineno; d.name <- s.name; d.line <- s.line; d.locals <- s.locals;
+    $ret;
+}
+
+$fn:"diag_extract_tb"(&[DiagFrame] frames, uint64 start, uint64 count, int64 limit, &[DiagFrame] out, &uint64 n) -> int64 {
+    $var: uint64 from <- start;
+    $var: uint64 take <- count;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (start + count > frames.len) { $ret DIAG_E_BAD_LIMIT; }
+    $if (limit > 0 && (limit as uint64) < count) { take <- limit as uint64; }
+    $if (limit < 0 && ((0 - limit) as uint64) < count) { take <- (0 - limit) as uint64; from <- start + count - take; }
+    $if (take > out.len) { $ret DIAG_E_BAD_LIMIT; }
+    $while (i < take) { diag_frame_copy(&out[i], &frames[from + i]); i += 1; }
+    *n <- take;
+    $ret 0;
+}
+
+$fn:"diag_extract_stack"(&[DiagFrame] frames, uint64 start, uint64 count, int64 limit, &[DiagFrame] out, &uint64 n) -> int64 {
+    $var: uint64 from <- start;
+    $var: uint64 take <- count;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (start + count > frames.len) { $ret DIAG_E_BAD_LIMIT; }
+    $if (limit > 0 && (limit as uint64) < count) { take <- limit as uint64; from <- start + count - take; }
+    $if (limit < 0 && ((0 - limit) as uint64) < count) { take <- (0 - limit) as uint64; }
+    $if (take > out.len) { $ret DIAG_E_BAD_LIMIT; }
+    $while (i < take) { diag_frame_copy(&out[i], &frames[from + i]); i += 1; }
+    *n <- take;
+    $ret 0;
+}
+
+$fn:"diag_walk_tb"(&[DiagFrame] frames, uint64 start, uint64 count, uint64 index, &DiagFrame out) -> bool {
+    $if (index >= count || start + count > frames.len) { $ret false; }
+    diag_frame_copy(out, &frames[start + index]);
+    $ret true;
+}
+
+$fn:"diag_walk_stack"(&[DiagFrame] frames, uint64 start, uint64 count, uint64 index, &DiagFrame out) -> bool {
+    $if (index >= count || start + count > frames.len) { $ret false; }
+    diag_frame_copy(out, &frames[start + count - 1 - index]);
+    $ret true;
+}
+
+$fn:"diag_clear_frames"(&[DiagFrame] frames, uint64 start, uint64 count) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 cleared <- 0;
+    $if (start + count > frames.len) { $ret 0; }
+    $while (i < count) {
+        $if (frames[start + i].locals.len > 0) { cleared += 1; }
+        frames[start + i].locals <- frames[start + i].filename[0:0];
+        i += 1;
+    }
+    $ret cleared;
+}
+
+$fn:"diag_fill_lines"(&[DiagFrame] frames, uint64 start, uint64 count, &[uint8] store) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 n <- 0;
+    $if (start + count > frames.len) { $ret 0; }
+    $while (i < count) {
+        $if (frames[start + i].line.len == 0 && used < store.len) {
+            $if (diag_source_line(frames[start + i].filename, frames[start + i].lineno, store[used:store.len], &n) == 0) {
+                frames[start + i].line <- store[used:used + n];
+                used += n;
+            }
+        }
+        i += 1;
+    }
+    $ret used;
+}

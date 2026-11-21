@@ -1,0 +1,216 @@
+$lang: 8;
+# logging_features : network handler framing over socket pairs and a scripted peer process, queue and listener, watched file, captureWarnings, dictConfig, fileConfig, apply and the config listener.
+$import: $sup::chk;
+$import: $stdlib::logging_lib;
+$import: $stdlib::debug;
+$import: $stdlib::fs;
+$import: $stdlib::io;
+$import: $stdlib::os_services;
+$buf[uint8:2048] out;
+$buf[uint8:4096] qstore;
+$buf[uint8:256] rd;
+$buf[uint8:2048] pool;
+$buf[uint8:2048] scratch;
+$fn:"same"(&[uint8] got, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len != want.len) { $ret false; }
+    $while (i < got.len) { $if (got[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"slurp"(str path) -> &[uint8] {
+    $var: uint64 n <- 0;
+    fs_read_bytes(path, rd[0:256], &n);
+    $ret rd[0:n];
+}
+# peer process: for each reply of the script (separated by |) read until the command is complete, append it to a file, answer; "~" in the script means: read until a line "." (data block)
+$fn:"peer"(int64 fd, str script, str log_file, uint64 reads) {
+    $var: Arr[uint8:2048] buf;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 r <- 0;
+    $var: int64 k <- 0;
+    $var: IoFile lf;
+    File_create(&lf, log_file);
+    os_sys_send(fd, "220 ready\r\n");
+    $while (i < reads) {
+        n <- 0;
+        $while (true) {
+            k <- os_sys_recv(fd, buf[n:2048]);
+            $if (k <= 0) { $break; }
+            n += k as uint64;
+            $if (n >= 2 && buf[n - 2] == 13 && buf[n - 1] == 10 && (i != 4 || (n >= 5 && buf[n - 5] == 13 && buf[n - 4] == 10 && buf[n - 3] == '.'))) { $break; }
+        }
+        IoFile_write_all(&lf, buf[0:n]);
+        $if (i == 4) { os_sys_send(fd, "250 queued\r\n"); }
+        $else { $if (i == 0) { os_sys_send(fd, "250-host\r\n250 SIZE 1000\r\n"); } $else { $if (i == 3) { os_sys_send(fd, "354 go\r\n"); } $else { $if (i == 5) { os_sys_send(fd, "221 bye\r\n"); } $else { os_sys_send(fd, "250 ok\r\n"); } } } }
+        i += 1;
+    }
+    IoFile_close(&lf);
+    $ret;
+}
+$fn:"pair"(uint64 kind, &[uint8] fds) -> int64 { $ret os_sys_socketpair(1, kind, 0, fds); }
+$fn:"fd0"(&[uint8] fds) -> int64 { $ret (fds[0] as int64) + (fds[1] as int64) * 256; }
+$fn:"fd1"(&[uint8] fds) -> int64 { $ret (fds[4] as int64) + (fds[5] as int64) * 256; }
+$fn:"handler_count"(&[uint8] data, uint64 level, uint64 hl) -> int64 { qstore[0] <- qstore[0] + 1; $ret 0; }
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:8] fds;
+    $var: Arr[uint64:4] sa;
+    $var: DebugTx tx;
+    $var: int64 a <- 0;
+    $var: int64 b <- 0;
+    $var: int64 pid <- 0;
+    $var: int64 status <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 lvl <- 0;
+    $var: LogQueue q;
+    $var: Arr[LogQEnt:3] ents;
+    $var: LogListener ls;
+    $var: LogWatched w;
+    $var: LogCapture cap;
+    $var: LogManager m;
+    $var: Arr[LogLogger:8] lg;
+    $var: Arr[LogHandler:4] hs;
+    $var: Arr[LogCfgFormatter:4] cf;
+    $var: Arr[LogCfgHandler:4] ch;
+    $var: Arr[LogCfgLogger:6] cl;
+    $var: LogCfg cfg;
+    $var: uint64 hn <- 0;
+    $var: uint64 ino <- 0;
+    $var: IoFile f;
+    $var: int64 lfd <- 0;
+    $var: int64 cfd <- 0;
+    $var: uint64 idx <- 0;
+    chk_begin();
+    chk_group("syslog and framing");
+    debug_tx_init(&tx, out[0:2048]);
+    log_syslog_format(&tx, 23, 30, "app: ", "hi", true);
+    chk_true("syslog bytes", debug_tx_len(&tx) == 13 && same(debug_tx_view(&tx)[0:11], "<188>app: h") && debug_tx_view(&tx)[12] == 0);
+    chk_i("pair", pair(1, fds[0:8]), 0);
+    a <- fd0(fds[0:8]); b <- fd1(fds[0:8]);
+    chk_i("socket send", log_socket_send(a, "hello"), 0);
+    chk_i("frame read", os_sys_recv(b, rd[0:256]), 9);
+    chk_true("frame", rd[0] == 0 && rd[1] == 0 && rd[2] == 0 && rd[3] == 5 && same(rd[4:9], "hello"));
+    chk_i("closed peer", os_sys_close(b), 0);
+    os_sys_sigaction(13, 1, &sa[0]);
+    chk_i("send fails", log_socket_send(a, "again"), 14605);
+    os_sys_close(a);
+    chk_i("dgram pair", pair(2, fds[0:8]), 0);
+    a <- fd0(fds[0:8]); b <- fd1(fds[0:8]);
+    chk_i("datagram", log_datagram_send(a, "one datagram"), 0);
+    chk_i("datagram read", os_sys_recv(b, rd[0:256]), 12);
+    chk_i("syslog send", log_syslog_send(a, 1, 40, "", "boom", false), 0);
+    chk_i("syslog read", os_sys_recv(b, rd[0:256]), 8);
+    chk_true("syslog dgram", same(rd[0:8], "<11>boom"));
+    os_sys_close(a); os_sys_close(b);
+    chk_group("smtp and http");
+    chk_i("smtp pair", pair(1, fds[0:8]), 0);
+    a <- fd0(fds[0:8]); b <- fd1(fds[0:8]);
+    pid <- os_sys_fork();
+    $if (pid == 0) { os_sys_close(a); peer(b, "", "log_smtp_peer.txt", 6); os_sys_exit(0); }
+    os_sys_close(b);
+    chk_i("smtp", log_smtp_send(a, "app@h", "ops@h", "Err", "Mon, 01 Jan 2024 00:00:00 +0000", "line one\n.dot\n"), 0);
+    os_sys_wait(pid, &status, 0);
+    os_sys_close(a);
+    chk_true("smtp transcript", same(slurp("log_smtp_peer.txt"), "EHLO localhost\r\nMAIL FROM:<app@h>\r\nRCPT TO:<ops@h>\r\nDATA\r\nFrom: app@h\r\nTo: ops@h\r\nSubject: Err\r\nDate: Mon, 01 Jan 2024 00:00:00 +0000\r\n\r\nline one\r\n..dot\r\n.\r\nQUIT\r\n"));
+    fs_sc_unlink("log_smtp_peer.txt");
+    debug_tx_init(&tx, out[0:2048]);
+    log_http_urlencode(&tx, "a b&c=~_.-");
+    chk_true("urlencode", same(debug_tx_view(&tx), "a+b%26c%3D~_.-"));
+    chk_i("http pair", pair(1, fds[0:8]), 0);
+    a <- fd0(fds[0:8]); b <- fd1(fds[0:8]);
+    os_sys_send(b, "HTTP/1.1 200 OK\r\n\r\n");
+    chk_i("http post", log_http_send(a, "h", "/log", "POST", "k=v"), 0);
+    chk_i("http request", os_sys_recv(b, rd[0:256]), 121);
+    chk_true("http text", same(rd[0:121], "POST /log HTTP/1.1\r\nHost: h\r\nContent-type: application/x-www-form-urlencoded\r\nContent-length: 3\r\nConnection: close\r\n\r\nk=v"));
+    os_sys_send(b, "HTTP/1.1 500 Oops\r\n\r\n");
+    chk_i("http refused", log_http_send(a, "h", "/log", "GET", "k=v"), 14605);
+    chk_i("http bad method", log_http_send(a, "h", "/log", "PUT", "k=v"), 14605);
+    os_sys_close(a); os_sys_close(b);
+    chk_i("connect refused", log_connect_tcp(2130706433, 1, &a), 14605);
+    chk_i("unix missing", log_connect_unix("/root/.tmp/no_such_socket_path", false, &a), 14605);
+    chk_group("queue");
+    log_queue_init(&q, qstore[0:64]);
+    ls.running <- false; ls.respect_handler_level <- false; ls.handled <- 0; ls.handler <- &handler_count;
+    chk_i("enqueue a", log_queue_enqueue(&q, ents[0:3], "first", 20), 0);
+    chk_i("enqueue b", log_queue_enqueue(&q, ents[0:3], "second", 40), 0);
+    chk_i("enqueue c", log_queue_enqueue(&q, ents[0:3], "third", 10), 0);
+    chk_i("full slots", log_queue_enqueue(&q, ents[0:3], "x", 10), 14602);
+    chk_i("dequeue", log_queue_dequeue(&q, ents[0:3], rd[0:256], &n, &lvl), 0);
+    chk_true("dequeue first", same(rd[0:n], "first") && lvl == 20);
+    chk_i("ring wrap", log_queue_enqueue(&q, ents[0:3], "fourth", 30), 0);
+    chk_i("stop first", log_queue_listener_stop(&ls, &q, ents[0:3], rd[0:256]), 14603);
+    chk_i("start", log_queue_listener_start(&ls), 0);
+    chk_i("start twice", log_queue_listener_start(&ls), 14603);
+    qstore[0] <- 0;
+    ls.respect_handler_level <- true;
+    chk_u("pump respects level", log_queue_listener_pump(&ls, &q, ents[0:3], rd[0:256], 30), 2);
+    chk_i("empty", log_queue_dequeue(&q, ents[0:3], rd[0:256], &n, &lvl), 14603);
+    chk_i("stop", log_queue_listener_stop(&ls, &q, ents[0:3], rd[0:256]), 0);
+    chk_i("stop twice", log_queue_listener_stop(&ls, &q, ents[0:3], rd[0:256]), 14603);
+    chk_group("watched and capture");
+    fs_write_bytes("log_w.txt", "");
+    chk_i("open", log_watched_open(&w, "log_w.txt"), 0);
+    chk_true("unchanged", !log_watched_changed(&w));
+    ino <- w.ino;
+    os_sys_rename("log_w.txt\0", "log_w_old.txt\0");
+    chk_true("moved", log_watched_changed(&w));
+    chk_i("reopen gone creates", log_watched_reopen(&w), 0);
+    chk_true("new file", w.ino != ino && !log_watched_changed(&w));
+    chk_i("reopen unchanged", log_watched_reopen(&w), 0);
+    chk_i("close", log_watched_close(&w), 0);
+    fs_sc_unlink("log_w.txt"); fs_sc_unlink("log_w_old.txt");
+    chk_i("open long", log_watched_open(&w, ""), 14605);
+    log_manager_init(&m, lg[0:8]);
+    chk_i("capture on", log_capture_warnings(&cap, true), 0);
+    debug_tx_init(&tx, out[0:2048]);
+    chk_true("route", log_capture_route(&cap, &m, lg[0:8], "a.py", 4, "UserWarning", "careful", "  x = 1", &tx, &idx));
+    chk_true("route text", same(debug_tx_view(&tx), "a.py:4: UserWarning: careful\n  x = 1\n") && same(lg[idx].name, "py.warnings"));
+    log_capture_warnings(&cap, false);
+    chk_true("route off", !log_capture_route(&cap, &m, lg[0:8], "a.py", 4, "UserWarning", "careful", "", &tx, &idx));
+    chk_group("event log");
+    chk_i("not windows", log_nt_event_check(false), 14604);
+    chk_i("windows", log_nt_event_check(true), 0);
+    chk_true("event types", log_nt_event_type(50) == 1 && log_nt_event_type(40) == 1 && log_nt_event_type(35) == 2 && log_nt_event_type(20) == 4 && log_nt_event_type(10) == 4);
+    chk_group("config");
+    log_cfg_init(&cfg, cf[0:4], ch[0:4], cl[0:6], pool[0:2048]);
+    chk_i("dict", log_dict_config("{\"version\": 1, \"disable_existing_loggers\": false, \"formatters\": {\"brief\": {\"format\": \"%(levelname)s:%(message)s\"}}, \"handlers\": {\"console\": {\"class\": \"logging.StreamHandler\", \"level\": \"INFO\", \"formatter\": \"brief\"}, \"sink\": {\"class\": \"logging.NullHandler\"}, \"file\": {\"class\": \"logging.FileHandler\"}}, \"loggers\": {\"app\": {\"level\": \"DEBUG\", \"handlers\": [\"console\", \"file\"], \"propagate\": false}}, \"root\": {\"level\": \"WARNING\", \"handlers\": [\"sink\"]}}", &cfg), 0);
+    chk_true("dict counts", cfg.nf == 1 && cfg.nh == 3 && cfg.nl == 2 && !cfg.disable_existing);
+    chk_true("dict handler", same(cfg.handlers[0].name, "console") && cfg.handlers[0].level == 20 && cfg.handlers[0].formatter == 0 && cfg.handlers[2].kind == 3);
+    chk_true("dict logger", same(cfg.loggers[1].name, "app") && cfg.loggers[1].level == 10 && !cfg.loggers[1].propagate && same(cfg.loggers[1].handlers, "console,file"));
+    chk_i("dict version", log_dict_config("{\"version\": 2}", &cfg), 14596);
+    chk_i("dict no version", log_dict_config("{}", &cfg), 14596);
+    chk_i("dict parse", log_dict_config("{\"version\": ", &cfg), 14598);
+    chk_i("dict class", log_dict_config("{\"version\": 1, \"handlers\": {\"x\": {\"class\": \"logging.NoSuch\"}}}", &cfg), 14597);
+    chk_i("dict level", log_dict_config("{\"version\": 1, \"root\": {\"level\": \"LOUD\"}}", &cfg), 14597);
+    chk_i("dict ref", log_dict_config("{\"version\": 1, \"root\": {\"handlers\": [\"ghost\"]}}", &cfg), 14597);
+    chk_i("dict format", log_dict_config("{\"version\": 1, \"formatters\": {\"f\": {\"format\": \"%(nokey)s\"}}}", &cfg), 14597);
+    log_cfg_init(&cfg, cf[0:4], ch[0:4], cl[0:6], pool[0:2048]);
+    chk_i("ini", log_file_config("[loggers]\nkeys=root, app\n\n[handlers]\nkeys=h1\n\n[formatters]\nkeys=f1\n\n[logger_root]\nlevel=ERROR\nhandlers=h1\n\n[logger_app]\nlevel=INFO\nhandlers=h1\nqualname=app.sub\npropagate=0\n\n[handler_h1]\nclass=StreamHandler\nlevel=DEBUG\nformatter=f1\nargs=(sys.stderr,)\n\n[formatter_f1]\nformat=%(name)s %(message)s\n", true, &cfg), 0);
+    chk_true("ini counts", cfg.nf == 1 && cfg.nh == 1 && cfg.nl == 2 && cfg.disable_existing);
+    chk_true("ini values", same(cfg.loggers[0].name, "root") && cfg.loggers[0].level == 40 && same(cfg.loggers[1].name, "app.sub") && !cfg.loggers[1].propagate && same(cfg.formatters[0].format, "%(name)s %(message)s"));
+    chk_i("ini no loggers", log_file_config("[x]\na=1\n", true, &cfg), 14598);
+    chk_i("ini bad class", log_file_config("[loggers]\nkeys=root\n[handlers]\nkeys=h\n[handler_h]\nclass=Nope\n[logger_root]\nlevel=INFO\n", true, &cfg), 14597);
+    log_manager_init(&m, lg[0:8]);
+    log_file_config("[loggers]\nkeys=root, app\n[handlers]\nkeys=h1\n[formatters]\nkeys=f1\n[logger_root]\nlevel=ERROR\nhandlers=h1\n[logger_app]\nlevel=INFO\nhandlers=h1\nqualname=app.sub\npropagate=0\n[handler_h1]\nclass=StreamHandler\nformatter=f1\n[formatter_f1]\nformat=%(name)s %(message)s\n", true, &cfg);
+    a <- log_get_logger(&m, lg[0:8], "other");
+    b <- log_get_logger(&m, lg[0:8], "app.sub.deep");
+    chk_i("apply", log_cfg_apply(&cfg, &m, lg[0:8], hs[0:4], &hn), 0);
+    chk_true("apply levels", lg[0].level == 40 && lg[b as uint64].level == 0);
+    chk_true("apply disabled", lg[a as uint64].disabled && !lg[b as uint64].disabled);
+    chk_u("apply handlers", hn, 2);
+    chk_true("apply handler fields", hs[0].kind == LOG_H_STREAM && hs[0].level == 0 && hs[0].owner == 0);
+    chk_group("listener");
+    chk_i("listen", log_listen_config(2130706433, 40731, &lfd), 0);
+    chk_i("client", log_connect_tcp(2130706433, 40731, &cfd), 0);
+    chk_i("client send", log_socket_send(cfd, "{\"version\": 1, \"root\": {\"level\": \"INFO\"}}"), 0);
+    log_cfg_init(&cfg, cf[0:4], ch[0:4], cl[0:6], pool[0:2048]);
+    chk_i("serve", log_listen_serve_one(lfd, &cfg, scratch[0:2048]), 0);
+    chk_true("served config", cfg.nl == 1 && cfg.loggers[0].level == 20);
+    os_sys_close(cfd);
+    chk_i("client again", log_connect_tcp(2130706433, 40731, &cfd), 0);
+    chk_i("client junk", log_socket_send(cfd, "{\"version\": 7}"), 0);
+    chk_i("serve junk", log_listen_serve_one(lfd, &cfg, scratch[0:2048]), 14596);
+    os_sys_close(cfd);
+    chk_i("stop", log_listen_stop(lfd), 0);
+    $ret chk_end();
+}

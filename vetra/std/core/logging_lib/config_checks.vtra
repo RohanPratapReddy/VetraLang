@@ -1,9 +1,8 @@
 $lang: 1;
-# logging_lib/stubs.vtra : the parts that need sockets, files, threads or the config engine, plus the pure checks around them (doc 3, 5, 6).
+# logging_lib/config_checks.vtra : the pure checks around the configuration and handler classes (doc 3, 5, 6).
 #   log_basic_config_check(has_filename, has_stream, has_handlers, force) -> status (conflict: LOG_E_BASIC_CONFIG_CONFLICT)
 #   log_dict_config_version(version) -> status (LOG_E_CONFIG_BAD_VERSION unless one), log_extra_key_check(&[uint8] key) -> status (reserved record attributes clash)
 #   log_set_logger_class_check(derives_logger) -> status
-#   stubs answering LOG_E_NOT_IMPLEMENTED: log_dict_config, log_file_config, log_listen_config, log_socket_send, log_datagram_send, log_syslog_send, log_smtp_send, log_http_send, log_nt_event_emit (LOG_E_PLATFORM_UNSUPPORTED), log_queue_enqueue, log_queue_listener_start, log_watched_reopen, log_capture_warnings
 $import: ./errors;
 $import: ./levels;
 
@@ -28,16 +27,16 @@ $fn:"log_set_logger_class_check"(bool derives_logger) -> int64 {
     $ret 0;
 }
 
-$fn:"log_dict_config"(&[uint8] cfg) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_file_config"(&[uint8] text) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_listen_config"(uint64 port) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_socket_send"(&[uint8] data) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_datagram_send"(&[uint8] data) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_syslog_send"(&[uint8] data) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_smtp_send"(&[uint8] data) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_http_send"(&[uint8] data) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_nt_event_emit"(&[uint8] data) -> int64 { $ret LOG_E_PLATFORM_UNSUPPORTED; }
-$fn:"log_queue_enqueue"(&[uint8] data) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_queue_listener_start"() -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_watched_reopen"() -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
-$fn:"log_capture_warnings"(bool capture) -> int64 { $ret LOG_E_NOT_IMPLEMENTED; }
+
+# NTEventLogHandler (doc 6): the event log is a Windows facility. log_nt_event_check(is_windows) -> status (LOG_E_PLATFORM_UNSUPPORTED elsewhere),
+# log_nt_event_type(level) -> the event type of ReportEvent for a record level: error and above 1 (EVENTLOG_ERROR_TYPE), warning 2, everything lower 4 (EVENTLOG_INFORMATION_TYPE)
+$fn:"log_nt_event_check"(bool is_windows) -> int64 {
+    $if (!is_windows) { $ret LOG_E_PLATFORM_UNSUPPORTED; }
+    $ret 0;
+}
+
+$fn:"log_nt_event_type"(uint64 level) -> uint64 {
+    $if (level >= 40) { $ret 1; }
+    $if (level >= 30) { $ret 2; }
+    $ret 4;
+}

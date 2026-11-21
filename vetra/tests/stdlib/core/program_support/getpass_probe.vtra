@@ -1,0 +1,26 @@
+$lang: 1;
+# getpass_probe : prints the answers of getuser and getpass for diff_getpass.sh: "user <name or status>" and, with the word "pass" as the first line of the file "mode", "pass <status> <length>
+# <first byte>" from cred_get_pass_unix with the prompt "Password: ". The password itself is never printed (a test checks that the terminal did not echo it).
+$import: $stdlib::user_credentials;
+$import: $stdlib::io;
+$buf[uint8:128] ob;
+$buf[uint8:16] mode;
+$fn:"main"() -> int64 {
+    $var: int64 n <- cred_get_user(ob[0:128]);
+    $var: int64 fd <- io_open("mode", IO_O_RDONLY, 0);
+    $var: uint64 got <- 0;
+    $var: int64 r <- 0;
+    io_print("user ");
+    $if (n < 0) { io_print_i64(n); } $else { io_print(ob[0:n as uint64]); }
+    io_println("");
+    $if (fd >= 0) {
+        io_read_to_end(fd, mode[0:16], &got);
+        io_close(fd);
+        r <- cred_get_pass_unix("Password: ", ob[0:128]);
+        io_print("pass "); io_print_i64(r);
+        $if (r > 0) { io_print(" "); io_print_u64(r as uint64); io_print(" "); io_print_u64(ob[0] as uint64); }
+        io_println("");
+    }
+    io_flush_all();
+    $ret 0;
+}

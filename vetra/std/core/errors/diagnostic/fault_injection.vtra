@@ -1,0 +1,32 @@
+$lang: 1;
+# diagnostic_fault_injection.vtra : faulthandler._sigsegv, _sigabrt, _sigfpe and _stack_overflow: raise the real fatal condition so the process ends the way a real fault ends it.
+#   diag_inject_segv(), diag_inject_abort(), diag_inject_fpe() -> status    unblock and raise SIGSEGV (11), SIGABRT (6), SIGFPE (8) on this process; the process is gone when the call succeeds,
+#       the negated errno of the failed kill is returned otherwise
+#   diag_inject_stack_overflow() -> status     recurses with a 4 KiB frame until the guard page faults (SIGSEGV); does not return
+$import: ./errors;
+$import: $stdlib::os_services;
+
+$fn:"diag_raise_fatal"(uint64 signum) -> int64 {
+    $var: uint64 old <- 0;
+    $var: Arr[uint64:4] olda;
+    $var: uint64 bit <- 1;
+    $var: uint64 k <- 1;
+    $while (k < signum) { bit *= 2; k += 1; }
+    os_sys_sigmask(1, bit, &old);
+    os_sys_sigaction(signum, 0, &olda[0]);
+    $ret os_sys_raise(signum);
+}
+
+$fn:"diag_inject_segv"() -> int64 { $ret diag_raise_fatal(11); }
+$fn:"diag_inject_abort"() -> int64 { $ret diag_raise_fatal(6); }
+$fn:"diag_inject_fpe"() -> int64 { $ret diag_raise_fatal(8); }
+
+$fn:"diag_overflow_step"(uint64 depth) -> uint64 {
+    $var: Arr[uint8:4096] pad;
+    pad[depth % 4096] <- 1;
+    $ret diag_overflow_step(depth + 1) + (pad[0] as uint64) + (pad[4095] as uint64);
+}
+
+$fn:"diag_inject_stack_overflow"() -> int64 {
+    $ret diag_overflow_step(0) as int64;
+}

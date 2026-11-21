@@ -66,6 +66,8 @@ $struct:CliResult {
     uint64 unrecognized;
     uint64 unrec_first;
     uint64 pool_n;
+    int64 sub_arg;
+    uint64 sub_at;
 }
 
 $fn:"cli_parser_init"(&CliParser p, &[uint8] prog) {
@@ -90,6 +92,7 @@ $fn:"cli_add_argument"(&CliParser p, &[CliArg] tbl, &CliArg spec) -> int64 {
     $var: uint64 i <- 0;
     $if (p.count >= tbl.len) { $ret CLI_E_PARSE; }
     $if (spec.action > CLI_A_PARSERS) { $ret CLI_E_BAD_ACTION; }
+    $if (spec.kind == CLI_K_POS && cli_sub_index(p, tbl) >= 0) { $ret CLI_E_BAD_NARGS; }
     $if (spec.dest.len == 0) { $ret CLI_E_BAD_DEST; }
     $if (spec.action == CLI_A_STORE && spec.nargs == 0) { $ret CLI_E_BAD_NARGS; }
     $if (spec.kind == CLI_K_POS && spec.nargs == 0) { $ret CLI_E_BAD_NARGS; }
@@ -242,12 +245,16 @@ $fn:"cli_parse"(&CliParser p, &[CliArg] tbl, &[uint8] argv, bool known, &[CliSlo
     $var: Arr[uint64:64] pos;
     $var: uint64 pn <- 0;
     $var: bool only_pos <- false;
-    res.status <- 0; res.exit_request <- 0; res.err_arg <- 0 - 1; res.unrecognized <- 0; res.unrec_first <- 0; res.pool_n <- 0;
+    res.status <- 0; res.exit_request <- 0; res.err_arg <- 0 - 1; res.unrecognized <- 0; res.unrec_first <- 0; res.pool_n <- 0; res.sub_arg <- 0 - 1; res.sub_at <- 0;
+    $var: int64 sub_idx <- cli_sub_index(p, tbl);
+    $var: uint64 pre_pos <- 0;
+    $if (sub_idx >= 0) { pre_pos <- cli_sub_pre_count(p, tbl); $if (pre_pos > 63) { res.status <- CLI_E_BAD_NARGS; $ret CLI_E_BAD_NARGS; } }
     $while (i < p.count) { slots[i].set <- false; slots[i].ival <- 0; slots[i].tval <- argv[0:0]; slots[i].count <- 0; i += 1; }
     $while (k < argc) {
         $var: &[uint8] a <- cli_argv_at(argv, k);
         $if (!only_pos && cli_eq(a, "--")) { only_pos <- true; k += 1; $continue; }
         $if (only_pos || !cli_option_like(a)) {
+            $if (sub_idx >= 0 && pn == pre_pos) { res.sub_arg <- sub_idx; res.sub_at <- k; $break; }
             $if (pn >= 64) { res.status <- CLI_E_PARSE; $ret CLI_E_PARSE; }
             pos[pn] <- k; pn += 1; k += 1;
             $continue;
@@ -313,10 +320,10 @@ $fn:"cli_parse"(&CliParser p, &[CliArg] tbl, &[uint8] argv, bool known, &[CliSlo
     $var: uint64 used <- 0;
     $var: uint64 ai2 <- 0;
     $while (ai2 < p.count) {
-        $if (tbl[ai2].kind == CLI_K_POS) {
+        $if (tbl[ai2].kind == CLI_K_POS && tbl[ai2].action != CLI_A_PARSERS) {
             $var: uint64 later <- 0;
             $var: uint64 q <- ai2 + 1;
-            $while (q < p.count) { $if (tbl[q].kind == CLI_K_POS) { later += cli_min_values(&tbl[q]); } q += 1; }
+            $while (q < p.count) { $if (tbl[q].kind == CLI_K_POS && tbl[q].action != CLI_A_PARSERS) { later += cli_min_values(&tbl[q]); } q += 1; }
             $var: uint64 remain <- pn - used;
             $var: uint64 spare <- 0;
             $if (remain > later) { spare <- remain - later; }
@@ -343,6 +350,12 @@ $fn:"cli_parse"(&CliParser p, &[CliArg] tbl, &[uint8] argv, bool known, &[CliSlo
     $while (used < pn) {
         $if (res.unrecognized == 0) { res.unrec_first <- pos[used]; }
         res.unrecognized += 1; used += 1;
+    }
+    $if (res.sub_arg >= 0) {
+        $var: uint64 su <- res.sub_arg as uint64;
+        $var: &[uint8] sname <- cli_argv_at(argv, res.sub_at);
+        $if (tbl[su].choices.len > 0 && !cli_choice_ok(tbl[su].choices, sname)) { res.err_arg <- su as int64; res.status <- CLI_E_UNKNOWN_SUBCOMMAND; $ret CLI_E_UNKNOWN_SUBCOMMAND; }
+        slots[su].set <- true; slots[su].tval <- sname; slots[su].count <- 1;
     }
     # defaults, required, exclusive groups
     $var: uint64 d <- 0;
@@ -387,4 +400,26 @@ $fn:"cli_arg_copy"(&CliArg d, &CliArg s) {
     d.required <- s.required; d.help <- s.help; d.metavar <- s.metavar; d.choices <- s.choices; d.has_default <- s.has_default;
     d.def_int <- s.def_int; d.def_text <- s.def_text; d.const_int <- s.const_int; d.group <- s.group;
     $ret;
+}
+
+# the subparsers argument (action CLI_A_PARSERS): its index, or -1
+$fn:"cli_sub_index"(&CliParser p, &[CliArg] tbl) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < p.count) { $if (tbl[i].kind == CLI_K_POS && tbl[i].action == CLI_A_PARSERS) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+
+# positional arguments that must be consumed before the subcommand name (each of a fixed count); 1000 when one of them has a variable count
+$fn:"cli_sub_pre_count"(&CliParser p, &[CliArg] tbl) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < p.count) {
+        $if (tbl[i].kind == CLI_K_POS) {
+            $if (tbl[i].action == CLI_A_PARSERS) { $ret n; }
+            $if (tbl[i].nargs >= 0) { n += tbl[i].nargs as uint64; }
+            $else { $if (tbl[i].nargs == CLI_N_ONE) { n += 1; } $else { $ret 1000; } }
+        }
+        i += 1;
+    }
+    $ret n;
 }

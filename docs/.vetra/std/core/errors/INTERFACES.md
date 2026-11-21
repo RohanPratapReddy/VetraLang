@@ -39,7 +39,7 @@ Renamed identifiers (owner decision): code names differ from the doc in one plac
 
 ## Diagnostic parts (sections 25 to 34 of the document)
 
-Parts `diagnostic_errors`, `diagnostic_warnings`, `diagnostic_traceback`, `diagnostic_faulthandler`, `diagnostic_stubs`. Level 1, no allocation, storage is the caller's.
+Parts `diagnostic_errors`, `diagnostic_warnings`, `diagnostic_traceback`, `diagnostic_faulthandler`, `source_line`, `frame_tables`, `warn_emit`, `print_exception`, `fault_injection` (sub-module `diagnostic`, see diagnostic/GAPS.md). Level 1, no allocation, storage is the caller's.
 
 | Spelling in the document | Spelling here |
 | :--- | :--- |

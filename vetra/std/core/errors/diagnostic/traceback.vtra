@@ -1,6 +1,6 @@
 $lang: 1;
 # diagnostic_traceback.vtra : the traceback module over frame tables supplied by the caller (doc 2, 3). Stack extraction from a live runtime is blocked (stubs.vtra).
-#   DiagFrame { filename, lineno, name, line }, DiagExc { type_name, msg, cause, context, suppress_context, frame_start, frame_count } (cause and context are table indexes, -1 none)
+#   DiagFrame { filename, lineno, name, line, locals (captured locals text, one "name = value" per line, empty when none) }, DiagExc { type_name, msg, cause, context, suppress_context, frame_start, frame_count } (cause and context are table indexes, -1 none)
 #   diag_format_frame(&DebugTx, &DiagFrame)  `  File "f", line N, in name` and the stripped source line
 #   diag_format_frames(&DebugTx, &[DiagFrame] frames, start, count, limit) -> status  limit: zero none, positive first N, negative last N; runs of more than three identical frames collapse to
 #       `  [Previous line repeated N more times]`;  DIAG_E_BAD_LIMIT for a limit larger than the table
@@ -16,6 +16,7 @@ $struct:DiagFrame {
     uint64 lineno;
     &[uint8] name;
     &[uint8] line;
+    &[uint8] locals;
 }
 
 $struct:DiagExc {
@@ -41,6 +42,7 @@ $fn:"diag_format_frame"(&DebugTx tx, &DiagFrame f) {
     $while (s < e && (f.line[s] == ' ' || f.line[s] == '\t')) { s += 1; }
     $while (e > s && (f.line[e - 1] == ' ' || f.line[e - 1] == '\t' || f.line[e - 1] == '\n')) { e -= 1; }
     $if (e > s) { debug_tx_text(tx, "    "); debug_tx_bytes(tx, f.line[s:e]); debug_tx_nl(tx); }
+    diag_format_locals(tx, f.locals);
     $ret;
 }
 
@@ -123,4 +125,18 @@ $fn:"diag_format_exc_none"(&DebugTx tx) { debug_tx_text(tx, "NoneType: None\n");
 $fn:"diag_print_last_check"(bool has_last) -> int64 {
     $if (!has_last) { $ret DIAG_E_NO_LAST_ERROR; }
     $ret 0;
+}
+
+# captured locals (capture_locals=True): each line of the text is printed with eight spaces of indent
+$fn:"diag_format_locals"(&DebugTx tx, &[uint8] locals) {
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= locals.len) {
+        $if (i == locals.len || locals[i] == 10) {
+            $if (i > s) { debug_tx_text(tx, "        "); debug_tx_bytes(tx, locals[s:i]); debug_tx_nl(tx); }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret;
 }

@@ -144,13 +144,13 @@ Renamed identifiers (owner decision): code names differ from the doc in one plac
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 27 traceback functions | subset | format_list, format_tb, format_exception, format_exception_only, format_exc empty form over caller frames; extract, walk, clear_frames, source_line blocked (runtime frames, lang_services) |
+| 27 traceback functions | subset | format_list, format_tb, format_exception, format_exception_only, format_exc, print_exception, print_exc, extract_tb, extract_stack, walk_tb, walk_stack, clear_frames, source_line over caller frame tables and files; live frame capture blocked (see diagnostic/GAPS.md) |
 | 28.1 FrameSummary | subset | four fields; no columns, no locals |
 | 28.2 StackSummary | subset | limit and repeat collapse; no colorize |
 | 28.3 TracebackException | subset | cause and context chain; no exception groups, notes, syntax error fields |
 | 29.1 categories, filters, actions | done | fourteen categories (flat hierarchy under Warning), defaults, filter table |
-| 29.2 functions | subset | filterwarnings, simplefilter, resetwarnings, -W option parse, decision with once, module, default registries, formatwarning; warn, showwarning, deprecated blocked (call stack, output) |
+| 29.2 functions | subset | filterwarnings, simplefilter, resetwarnings, -W option parse, decision with once, module, default registries, formatwarning, warn, showwarning, deprecated, unawaited routine warning over frame tables; `skip_file_prefixes` and regex filters not built |
 | 29.3 classes | subset | `catch_warnings` as enter and exit over a saved table; WarningMessage not built |
-| 30 faulthandler | subset | state, header and dump text, timeout and signal checks; handlers, timers, native stack, injection are stubs |
-| 31 error band | subset | numbers PENDING in the doc; 14610..14622 taken here |
+| 30 faulthandler | subset | state, header and dump text, timeout and signal checks, fault injection; native handlers, register, dump_traceback_later and native stack dump blocked (see diagnostic/GAPS.md) |
+| 31 error band | subset | numbers PENDING in the doc; 14610..14621 taken here |
 | tests | later | repeat collapse boundaries, chain depth, filter order, once registry, option parse errors |
