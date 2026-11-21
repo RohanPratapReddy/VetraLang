@@ -1,0 +1,139 @@
+$lang: 1;
+# lookup.vtra : offsets, abbreviations and local time resolution over a loaded ZoneInfo.
+# Instants are seconds since 1970-01-01 00:00:00 UTC in the time scale of the file: the POSIX scale for an ordinary zone; for a leap second zone (a file with leap
+# records, the "right" kind) the scale that counts leap seconds, converted by zi_leap_to_posix and zi_posix_to_leap.
+#   zi_lookup_utc(&ZoneInfo z, int64 t, &ZoneLocal out) -> int64     the offset, dst flag, dst delta (per type, inferred as in tzif.vtra) and abbreviation in force at the instant: before the first
+#       transition the first time type (RFC 8536), between transitions the type of the last transition not after t, from the last transition on the footer rule
+#       (or the last type of a file without one). out.source: 0 first type, 1 transition table, 2 footer rule, 3 last type
+#   zi_lookup_local(&ZoneInfo z, int64 wall, uint64 fold, &ZoneLocal out) -> int64     the same for a wall reading with the PEP 495 rule: in a gap fold 0 keeps the
+#       offset before the transition and fold 1 the one after; in an overlap fold 0 is the first occurrence and fold 1 the second
+#   zi_local_kind(&ZoneInfo z, int64 wall) -> uint64                  0 an ordinary reading, 1 a gap (the reading never happened), 2 an overlap (it happened twice)
+#   zi_resolve_local(&ZoneInfo z, int64 wall, uint64 fold, &int64 t) -> int64     the instant of a wall reading: wall minus the offset of zi_lookup_local
+#   zi_leap_to_posix(&ZoneInfo z, int64 t, &int64 posix, &bool is_leap) -> int64  the POSIX reading of a file scale instant (is_leap: it is the inserted second 23:59:60)
+#   zi_posix_to_leap(&ZoneInfo z, int64 posix) -> int64               the file scale instant of a POSIX reading (a file without leap records: the same value)
+#   zi_leap_correction(&ZoneInfo z, int64 t) -> int64                 the total leap seconds in force at a file scale instant
+$import: ./errors;
+$import: ./posix_tz;
+$import: ./tzif;
+
+$fn:"zi_leap_correction"(&ZoneInfo z, int64 t) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 c <- 0;
+    $while (i < z.leapcnt && z.leap_at[i] < t) { c <- z.leap_corr[i]; i += 1; }
+    $ret c;
+}
+
+$fn:"zi_leap_to_posix"(&ZoneInfo z, int64 t, &int64 posix, &bool is_leap) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 c <- 0;
+    *is_leap <- false;
+    $while (i < z.leapcnt && z.leap_at[i] <= t) {
+        $if (z.leap_at[i] == t) {
+            *is_leap <- true;
+            $if (i > 0) { c <- z.leap_corr[i - 1]; } $else { c <- 0; }
+        } $else { c <- z.leap_corr[i]; }
+        i += 1;
+    }
+    *posix <- t - c;
+    $ret 0;
+}
+
+$fn:"zi_posix_to_leap"(&ZoneInfo z, int64 posix) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 before <- 0;
+    $var: int64 c <- 0;
+    $while (i < z.leapcnt) {
+        $if (posix >= z.leap_at[i] - before) { c <- z.leap_corr[i]; }
+        before <- z.leap_corr[i];
+        i += 1;
+    }
+    $ret posix + c;
+}
+
+
+$fn:"zi_fill_type"(&ZoneInfo z, uint64 ty, uint64 source, &ZoneLocal out) {
+    $var: uint64 a <- z.abbr_at[ty] as uint64;
+    $var: uint64 n <- 0;
+    out.utc_offset <- z.utoff[ty];
+    out.is_dst <- z.isdst[ty] as uint64;
+    out.dst_offset <- z.dstoff[ty];
+    out.source <- source;
+    $while (a + n < z.charcnt && z.chars[a + n] != 0 && n < 31) { out.abbr[n] <- z.chars[a + n]; n += 1; }
+    out.abbr_len <- n;
+    $ret;
+}
+
+# the largest position i with key(i) <= x, or none. Key mode 0: times[i]; mode 1 and 2: times[i] + the later (fold 0) or earlier (fold 1) of the two offsets
+$fn:"zi_key"(&ZoneInfo z, uint64 i, uint64 mode) -> int64 {
+    $var: int64 before <- z.utoff[0];
+    $var: int64 after <- z.utoff[z.idx[i] as uint64];
+    $if (i > 0) { before <- z.utoff[z.idx[i - 1] as uint64]; }
+    $if (mode == 0) { $ret z.times[i]; }
+    $if (mode == 1) { $ret z.times[i] + zi_max(before, after); }
+    $ret z.times[i] + zi_min(before, after);
+}
+
+$fn:"zi_find"(&ZoneInfo z, int64 x, uint64 mode, &uint64 pos) -> bool {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- z.timecnt;
+    $var: uint64 mid <- 0;
+    $if (z.timecnt == 0 || zi_key(z, 0, mode) > x) { $ret false; }
+    $while (hi - lo > 1) {
+        mid <- (lo + hi) // 2;
+        $if (zi_key(z, mid, mode) <= x) { lo <- mid; } $else { hi <- mid; }
+    }
+    *pos <- lo;
+    $ret true;
+}
+
+$fn:"zi_lookup_generic"(&ZoneInfo z, int64 x, uint64 mode, &ZoneLocal out) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: int64 posix <- 0;
+    $var: bool lp <- false;
+    $if (z.typecnt == 0) { $ret ZONEINFO_ERR_BAD_FILE; }
+    $if (z.timecnt == 0) {
+        $if (z.has_rule != 0) { ptz_lookup(&z.rule, x, mode, out); $ret 0; }
+        zi_fill_type(z, 0, 0, out);
+        $ret 0;
+    }
+    $if (!zi_find(z, x, mode, &pos)) {
+        zi_fill_type(z, 0, 0, out);
+        $ret 0;
+    }
+    $if (pos == z.timecnt - 1 && z.has_rule != 0) {
+        posix <- x;
+        $if (mode == 0 && z.leapcnt > 0) { zi_leap_to_posix(z, x, &posix, &lp); }
+        ptz_lookup(&z.rule, posix, mode, out);
+        $ret 0;
+    }
+    zi_fill_type(z, z.idx[pos] as uint64, 1, out);
+    $if (pos == z.timecnt - 1) { out.source <- 3; }
+    $ret 0;
+}
+
+$fn:"zi_lookup_utc"(&ZoneInfo z, int64 t, &ZoneLocal out) -> int64 {
+    $ret zi_lookup_generic(z, t, 0, out);
+}
+
+$fn:"zi_lookup_local"(&ZoneInfo z, int64 wall, uint64 fold, &ZoneLocal out) -> int64 {
+    $if (fold > 1) { $ret ZONEINFO_ERR_RANGE; }
+    $ret zi_lookup_generic(z, wall, fold + 1, out);
+}
+
+$fn:"zi_local_kind"(&ZoneInfo z, int64 wall) -> uint64 {
+    $var: ZoneLocal a;
+    $var: ZoneLocal b;
+    zi_lookup_generic(z, wall, 1, &a);
+    zi_lookup_generic(z, wall, 2, &b);
+    $if (a.utc_offset == b.utc_offset) { $ret 0; }
+    $if (a.utc_offset < b.utc_offset) { $ret 1; }
+    $ret 2;
+}
+
+$fn:"zi_resolve_local"(&ZoneInfo z, int64 wall, uint64 fold, &int64 t) -> int64 {
+    $var: ZoneLocal a;
+    $var: int64 st <- zi_lookup_local(z, wall, fold, &a);
+    $if (st != 0) { $ret st; }
+    *t <- wall - a.utc_offset;
+    $ret 0;
+}

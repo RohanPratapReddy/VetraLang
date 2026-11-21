@@ -1,7 +1,7 @@
 # generic_programming module: interfaces and conventions
 
 Facade `vpi.vtra`; import `$import: $sc::generic_programming;`. Level 1 error and model parts, level 8 generic parts. The documents need generics, traits, closures or async (compiler gates not built), so this module holds the error bands and the pure models listed below.
-Statuses: int64, 0 success, positive registered code, -38 (ENOSYS) for the stubs.
+Statuses: int64, 0 success, positive registered code.
 
 Parts of the trait side (former `concepts_traits`): `concept_errors` (RttiError 13377 .. 13378, `RTTI_E_*`); `concept_scalars` (trait queries over the scalar type table TT_*: categories, size, align, make_signed, lossless conversion); `concept_traits` (level 8): `$trait` Eq, Ord, Default, Numeric; `concept_max[T: Ord]`, `concept_min`, `concept_contains[T: Eq]`, `concept_sum[T: Numeric]`, `concept_dot`.
 

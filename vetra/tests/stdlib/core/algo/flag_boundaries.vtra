@@ -1,0 +1,32 @@
+$lang: 8;
+# flag_boundaries : FlagBoundary arithmetic of Flag and IntFlag, compared with the reference enum module (the four boundaries over a Flag with declared bits 1, 2 and 8, the
+# complement inside the declared mask, show_flag_values and the auto() successor).
+$import: $tk::testkit;
+$import: $sc::higher_order_functions;
+$buf[uint64:64] mem;
+$fn:"row"(uint64 declared, uint64 value, uint64 boundary) {
+    $var: uint64 out <- 0;
+    $var: bool flag <- false;
+    $var: int64 st <- ft_flag_check(declared, value, boundary, &out, &flag);
+    tk_u64(boundary); tk_str(" "); tk_u64(value); tk_str(" "); tk_i64(st); tk_str(" "); tk_u64(out); tk_str(" "); tk_u64(flag as uint64); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    tk_init();
+    b <- 0;
+    $while (b < 4) {
+        row(11, 0, b); row(11, 3, b); row(11, 11, b); row(11, 4, b); row(11, 5, b); row(11, 16, b); row(11, 255, b);
+        b += 1;
+    }
+
+    tk_label("complement"); tk_u64(ft_flag_complement(11, 1)); tk_str(" "); tk_u64(ft_flag_complement(11, 0)); tk_str(" "); tk_u64(ft_flag_complement(11, 11)); tk_str(" "); tk_u64(ft_flag_complement(11, 255)); tk_nl();
+    tk_check("contains", ft_flag_contains(11, 3) && !ft_flag_contains(11, 4) && ft_flag_contains(0, 0) && ft_flag_contains(11, 0));
+    n <- ft_flag_members(0x8000000000000009, mem[0:64]); tk_label("members"); tk_u64(n); i <- 0; $while (i < n) { tk_str(" "); tk_u64(mem[i]); i += 1; } tk_nl();
+    tk_label("members_short"); tk_u64(ft_flag_members(255, mem[0:3])); tk_nl();
+    tk_label("auto_next"); tk_u64(ft_flag_auto_next(0)); tk_str(" "); tk_u64(ft_flag_auto_next(1)); tk_str(" "); tk_u64(ft_flag_auto_next(11)); tk_str(" "); tk_u64(ft_flag_auto_next(0x4000000000000000)); tk_str(" "); tk_u64(ft_flag_auto_next(0x8000000000000000)); tk_nl();
+    tk_check("canonical", ft_flag_is_canonical(8) && !ft_flag_is_canonical(0) && !ft_flag_is_canonical(9) && ft_flag_is_canonical(0x8000000000000000));
+    $ret tk_finish();
+}

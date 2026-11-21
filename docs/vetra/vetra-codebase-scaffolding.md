@@ -512,6 +512,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-sched-library.md`](../std/core/std-sched-library.md) | `sched.vtra` |
 | [`std-schema-rules-library.md`](../std/core/std-schema-rules-library.md) | `schema_rules.vtra` |
 | [`std-zoneinfo-library.md`](../std/core/std-zoneinfo-library.md) | `zoneinfo.vtra` |
+| [`std-decimal-float-library.md`](../std/core/std-decimal-float-library.md) | `decimal_float.vtra` |
 | [`std-compress-library.md`](../std/core/std-compress-library.md) | `compress.vtra` |
 | [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) | `generic_programming.vtra` |
 | [`std-concurrency-library.md`](../std/core/std-concurrency-library.md) | `concurrency.vtra` |

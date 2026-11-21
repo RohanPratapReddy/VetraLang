@@ -1,0 +1,72 @@
+$lang: 6;
+# locale_translations : finding and loading real catalogs of the host (domain iso_3166 under /usr/share/locale) with find, translation and install; every answer was compared
+# with the reference gettext module (find with all, translation with fallback, gettext, ngettext, pgettext, info).
+$import: $tk::testkit;
+$import: $sc::text_locale;
+$buf[uint8:4096] list;
+$buf[uint8:600000] store;
+$buf[uint8:600] o;
+$static: Translations t;
+$fn:"find"(str tag, &[uint8] languages, bool all) {
+    $var: uint64 len <- 0;
+    $var: int64 n <- loc_find_catalog("iso_3166", "/usr/share/locale", languages, all, list[0:4096], &len);
+    tk_str(tag); tk_str(" "); tk_i64(n); tk_nl();
+    tk_bytes(list[0:len]);
+    $ret;
+}
+$fn:"tr"(&[uint8] msg) {
+    $var: int64 n <- loc_tr_gettext(&t, msg, o[0:600]);
+    tk_bytes(msg); tk_str(" -> "); tk_bytes(o[0:n as uint64]); tk_nl();
+    $ret;
+}
+$fn:"load"(&[uint8] languages, bool fallback, bool all) -> int64 {
+    $ret loc_translation(&t, "iso_3166", "/usr/share/locale", languages, fallback, all);
+}
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0;
+    $var: uint64 len <- 0;
+    tk_init();
+    loc_translations_init(&t, store[0:600000]);
+    find("de_all", "de_DE.UTF-8:fr", true);
+    find("de_first", "de_DE.UTF-8:fr", false);
+    find("pt_all", "pt_BR", true);
+    find("only_c", "C", true);
+    find("unknown", "xx", true);
+    find("modifier", "ru_RU.UTF-8@x", false);
+    find("c_stops_search", "C:de", true);
+    find("normalized", "DE_de", false);
+    tk_check("empty_domain", loc_find_catalog("", "/usr/share/locale", "de", false, list[0:4096], &len) < 0);
+    tk_check("missing_dir", loc_find_catalog("iso_3166", "/no/such/dir", "de", true, list[0:4096], &len) == 0 && len == 0);
+    tk_check("small_buffer", loc_find_catalog("iso_3166", "/usr/share/locale", "de:fr", true, list[0:20], &len) == 0 - ERR_I18N_BUFFER_SHORT);
+    tk_check("load_de", load("de", false, false) == 0 && t.count == 1);
+    tr("Germany"); tr("Japan"); tr("Peru"); tr("Switzerland"); tr("Nowhere land");
+    n <- loc_tr_info(&t, "Content-Type", o[0:600]); tk_label("content_type"); tk_bytes(o[0:n as uint64]); tk_nl();
+    n <- loc_tr_info(&t, "Plural-Forms", o[0:600]); tk_label("plural_forms"); tk_bytes(o[0:n as uint64]); tk_nl();
+    tk_check("info_missing", loc_tr_info(&t, "No-Such-Header", o[0:600]) < 0);
+    n <- loc_tr_ngettext(&t, "x", "xs", 1, o[0:600]); tk_label("ngettext_one"); tk_bytes(o[0:n as uint64]); tk_nl();
+    n <- loc_tr_ngettext(&t, "x", "xs", 2, o[0:600]); tk_label("ngettext_two"); tk_bytes(o[0:n as uint64]); tk_nl();
+    n <- loc_tr_pgettext(&t, "ctx", "Peru", o[0:600]); tk_label("pgettext_missing"); tk_bytes(o[0:n as uint64]); tk_nl();
+    n <- loc_tr_npgettext(&t, "ctx", "one", "many", 3, o[0:600]); tk_label("npgettext_missing"); tk_bytes(o[0:n as uint64]); tk_nl();
+    tk_check("small_output", loc_tr_gettext(&t, "Germany", o[0:3]) == 0 - ERR_I18N_BUFFER_SHORT);
+    tk_check("load_ru", load("ru", false, false) == 0);
+    tr("Germany"); tr("Peru");
+    tk_check("load_ja", load("ja", false, false) == 0);
+    tr("Germany"); tr("Switzerland");
+    tk_check("chain_de_fr", load("de:fr", false, true) == 0 && t.count == 2);
+    tr("Germany"); tr("Japan");
+    tk_check("no_catalog", load("xx", false, false) == 0 - ERR_I18N_NO_CATALOG && t.count == 0);
+    tk_check("fallback_identity", load("xx", true, false) == 0 && t.count == 0);
+    tr("Germany");
+    loc_translations_init(&t, store[0:100]);
+    tk_check("small_store", loc_translation(&t, "iso_3166", "/usr/share/locale", "de", false, false) == 0 - ERR_I18N_BUFFER_SHORT);
+    # the installed catalog
+    tk_check("install", loc_install_translations("iso_3166", "/usr/share/locale", "fr", false) == 0);
+    n <- loc_gettext("Germany", o[0:600]); tk_label("installed"); tk_bytes(o[0:n as uint64]); tk_nl();
+    n <- loc_ngettext("one", "many", 2, o[0:600]); tk_label("installed_plural"); tk_bytes(o[0:n as uint64]); tk_nl();
+    tk_check("install_missing", loc_install_translations("iso_3166", "/usr/share/locale", "xx", false) == 0 - ERR_I18N_NO_CATALOG);
+    tk_check("install_fallback", loc_install_translations("iso_3166", "/usr/share/locale", "xx", true) == 0);
+    n <- loc_gettext("Germany", o[0:600]); tk_label("installed_identity"); tk_bytes(o[0:n as uint64]); tk_nl();
+    n <- loc_pgettext("ctx", "Germany", o[0:600]); tk_label("installed_context"); tk_bytes(o[0:n as uint64]); tk_nl();
+    n <- loc_npgettext("ctx", "one", "many", 1, o[0:600]); tk_label("installed_context_plural"); tk_bytes(o[0:n as uint64]); tk_nl();
+    $ret tk_finish();
+}

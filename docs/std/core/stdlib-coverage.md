@@ -10,11 +10,11 @@
 | `graphlib` | `std-algorithms-library.md` (section 53) | `vetra/std/core/algorithms/topological` | `topological_sorter_basic` (oracle CPython: order, cycle lists) | built, int64 nodes |
 | `sched` | `std-sched-library.md` | `vetra/std/core/sched` | `sched_basic` (oracle CPython, scripted clock) | built, int64 ticks and argument |
 | `contextvars` | `std-contextvars-library.md` | `vetra/std/core/contextvars` | `contextvars_basic` | built; `Context.run` stub |
-| `configparser` | `std-config-readers-library.md` | `vetra/std/core/config_readers` | `config_readers_basic` (oracle CPython) | subset; interpolation, proxies, write stubs |
+| `configparser` | `std-config-readers-library.md` | `vetra/std/core/config_readers` | `config_readers/basic`, `ini_extras` (oracle CPython) | subset; both interpolations, getfloat, items, write built; proxies out of scope |
 | `html.entities` | `std-html-entities-library.md` | `vetra/std/core/html_entities` | `html_entities_basic` (252 names checked) | built; `html5` table stub |
-| `tomllib` | `std-config-readers-library.md` | `vetra/std/core/config_readers` | `decision_stubs` | stub (registered not-implemented) |
-| `zoneinfo` | `std-zoneinfo-library.md` | `vetra/std/core/zoneinfo` | `decision_stubs` | stub (time zone database pending) |
-| `annotationlib` | `std-annotationlib-library.md` | `vetra/std/core/annotationlib` | `decision_stubs` | stub (decision) |
+| `tomllib` | `std-config-readers-library.md` | `vetra/std/core/config_readers` | `toml_scalars`, `toml_tree`, `toml_documents`, `toml_invalid`, `toml_hostile` (oracle CPython) | built |
+| `zoneinfo` | `std-zoneinfo-library.md` | `vetra/std/core/zoneinfo` | `vetra/tests/stdlib/core/zoneinfo` (oracle GNU date, zic, CPython zoneinfo) | built |
+| `annotationlib` | `std-annotationlib-library.md` | `vetra/std/core/annotationlib` | `vetra/tests/stdlib/core/annotationlib` (oracle CPython) | built over text annotations; code object helpers out of scope |
 | `cmath` | `std-cmath-library.md` | existing `vetra/std/core/scalar_dtypes` | existing complex tests | name map only, no duplicate module |
 
 Gate: `sh vetra/tests/stdlib/misc_modules/run.sh` (6 cases pass, path B skipped as in the other suites).
@@ -36,7 +36,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `json` | file/std-file-json-jsonl-library.md | file/json_jsonl | - | 0/7 | doc+code (names listed) |
 | `csv` | file/std-file-csv-tsv-library.md | file/csv_tsv | - | 4/21 | doc+code (names listed) |
 | `configparser` | core/std-config-readers-library.md | core/config_readers | misc_modules | 0 (new this pass) | subset built |
-| `tomllib` | core/std-config-readers-library.md | core/config_readers | misc_modules | 0 (new this pass) | stub |
+| `tomllib` | core/std-config-readers-library.md | core/config_readers | misc_modules | 0 (new this pass) | built |
 | `xml.etree.ElementTree` | file/std-file-xml-html-library.md | file/xml_html | - | 7/26 | doc+code (names listed) |
 | `xml.dom.minidom` | none | - | - | 24/36 | no doc: remaining |
 | `xml.dom.pulldom` | file/std-file-xml-html-library.md | file/xml_html | - | 0/16 | doc+code (names listed) |
@@ -58,7 +58,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `binascii` | core/std-hash-library.md | core/hash | hash | 0/14 | doc+code (names listed) |
 | `quopri` | core/std-encoding-library.md | core/encoding | encoding | 1/4 | doc+code (names listed) |
 | `datetime` | core/std-time-library.md | core/time | time | 2/9 | doc+code (names listed) |
-| `zoneinfo` | core/std-zoneinfo-library.md | core/zoneinfo | misc_modules | 0 (new this pass) | stub |
+| `zoneinfo` | core/std-zoneinfo-library.md | core/zoneinfo | zoneinfo | 0 (new this pass) | built |
 | `calendar` | core/std-time-library.md | core/time | time | 15/45 | doc+code (names listed) |
 | `collections` | core/std-data-structures-library.md | core/data_structures | data_structures | 0/9 | doc+code (names listed) |
 | `heapq` | graphs/std-data-structures-library.md | graphs/trees_containers | - | 0/13 | doc+code (names listed) |
@@ -72,7 +72,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `graphlib` | core/std-algorithms-library.md | core/algorithms/topological | misc_modules | 0 (new this pass) | built |
 | `dataclasses` | file/std-file-json-jsonl-library.md | file/json_jsonl | - | 0/13 | doc+code (names listed) |
 | `typing` | core/std-future-typing-annotations-library.md | core/future_typing_annotations | - | 6/105 | doc+code (names listed) |
-| `annotationlib` | core/std-annotationlib-library.md | core/annotationlib | misc_modules | 0 (new this pass) | stub |
+| `annotationlib` | core/std-annotationlib-library.md | core/annotationlib | annotationlib | 0 (new this pass) | built over text annotations |
 | `math` | math/std-math-library.md | math/math | math | 2/62 | doc+code (names listed) |
 | `math.integer` | none | - | math | n/a/? | no doc: remaining |
 | `cmath` | core/std-cmath-library.md | core/complex | complex | 0 (mapped this pass) | doc (map) + existing code |

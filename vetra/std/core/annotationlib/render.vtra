@@ -1,0 +1,129 @@
+$lang: 1;
+# render.vtra : text of a type expression tree: type_repr of an evaluated value and the STRING format of the source tree.
+#   ann_render(&AnnArena a, uint64 node, &[uint8] out, &uint64 len) -> int64     writes the text from the start of out; ANNOTATIONLIB_ERR_BUFFER_SHORT when out is too small
+#   ann_text_of(&AnnArena a, uint64 node, &[uint8] out) -> uint64     the raw text of a node (the string of a STRING format result)
+#   Rules (the reference type_repr): a resolved type prints as module.qualname, without the module for the builtins; None, the ellipsis, integers, True and False print as written;
+#   a string prints as its repr (single quotes unless the text holds a single quote and no double quote); a subscript prints base[arg, arg]; a union prints a | b; a list prints [a, b];
+#   a tuple prints (a, b) (one element: (a,)); an unresolved name prints ForwardRef('text'). A list or tuple at the top of an evaluated value is a plain value, so its types print as <class 'name'>. In the source tree (STRING format) names print as written.
+$import: ./errors;
+$import: ./expr;
+
+$struct:AnnWriter {
+    uint64 len;
+    uint64 failed;
+}
+
+$fn:"ann_put"(&AnnWriter w, &[uint8] out, uint8 c) {
+    $if (w.len >= out.len) { w.failed <- 1; $ret; }
+    out[w.len] <- c; w.len += 1;
+    $ret;
+}
+
+$fn:"ann_put_text"(&AnnWriter w, &[uint8] out, &[uint8] t) {
+    $var: uint64 i <- 0;
+    $while (i < t.len) { ann_put(w, out, t[i]); i += 1; }
+    $ret;
+}
+
+$fn:"ann_node_text"(&AnnArena a, uint64 node) -> &[uint8] {
+    $ret a.text[a.nodes[node].text_off:a.nodes[node].text_off + a.nodes[node].text_len];
+}
+
+$fn:"ann_put_int"(&AnnWriter w, &[uint8] out, int64 v) {
+    $var: Arr[uint8:24] tmp;
+    $var: uint64 n <- 0;
+    $var: uint64 x <- 0;
+    $if (v < 0) { ann_put(w, out, '-'); x <- (0 - v) as uint64; } $else { x <- v as uint64; }
+    $if (x == 0) { ann_put(w, out, '0'); $ret; }
+    $while (x > 0) { tmp[n] <- (48 + x % 10) as uint8; x <- x // 10; n += 1; }
+    $while (n > 0) { n -= 1; ann_put(w, out, tmp[n]); }
+    $ret;
+}
+
+$fn:"ann_has_byte"(&[uint8] t, uint8 c) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len) { $if (t[i] == c) { $ret true; } i += 1; }
+    $ret false;
+}
+
+$fn:"ann_put_node"(&AnnArena a, uint64 node, &AnnWriter w, &[uint8] out, uint64 depth, bool cls) {
+    $var: uint64 kind <- a.nodes[node].kind;
+    $var: uint64 c <- 0;
+    $var: &[uint8] t <- "";
+    $var: uint8 q <- 39;
+    $var: bool first <- true;
+    $if (depth > 40) { w.failed <- 1; $ret; }
+    $if (kind == ANN_NAME) { ann_put_text(w, out, ann_node_text(a, node)); $ret; }
+    $if (kind == ANN_TYPE) {
+        t <- ann_node_text(a, node);
+        $if (t.len > 9 && t[0] == 'b' && t[1] == 'u' && t[2] == 'i' && t[3] == 'l' && t[4] == 't' && t[5] == 'i' && t[6] == 'n' && t[7] == 's' && t[8] == '.') { t <- t[9:t.len]; }
+        $if (cls) { ann_put_text(w, out, "<class '"); ann_put_text(w, out, t); ann_put_text(w, out, "'>"); $ret; }
+        ann_put_text(w, out, t);
+        $ret;
+    }
+    $if (kind == ANN_FORWARD) { ann_put_text(w, out, "ForwardRef('"); ann_put_text(w, out, ann_node_text(a, node)); ann_put_text(w, out, "')"); $ret; }
+    $if (kind == ANN_NONE) { ann_put_text(w, out, "None"); $ret; }
+    $if (kind == ANN_ELLIPSIS) { ann_put_text(w, out, "..."); $ret; }
+    $if (kind == ANN_INT) { ann_put_int(w, out, a.nodes[node].ival); $ret; }
+    $if (kind == ANN_BOOL) { $if (a.nodes[node].ival != 0) { ann_put_text(w, out, "True"); } $else { ann_put_text(w, out, "False"); } $ret; }
+    $if (kind == ANN_STR) {
+        t <- ann_node_text(a, node);
+        $if (ann_has_byte(t, 39) && !ann_has_byte(t, 34)) { q <- 34; }
+        ann_put(w, out, q); ann_put_text(w, out, t); ann_put(w, out, q);
+        $ret;
+    }
+    c <- a.nodes[node].first;
+    $if (kind == ANN_SUBSCRIPT) {
+        ann_put_node(a, c, w, out, depth + 1, false);
+        ann_put(w, out, '[');
+        c <- a.nodes[c].next;
+        $while (c != ANN_NONE_INDEX) {
+            $if (!first) { ann_put_text(w, out, ", "); }
+            first <- false;
+            ann_put_node(a, c, w, out, depth + 1, false);
+            c <- a.nodes[c].next;
+        }
+        ann_put(w, out, ']');
+        $ret;
+    }
+    $if (kind == ANN_UNION) {
+        $while (c != ANN_NONE_INDEX) {
+            $if (!first) { ann_put_text(w, out, " | "); }
+            first <- false;
+            ann_put_node(a, c, w, out, depth + 1, cls);
+            c <- a.nodes[c].next;
+        }
+        $ret;
+    }
+    $if (kind == ANN_LIST || kind == ANN_TUPLE) {
+        $if (kind == ANN_LIST) { ann_put(w, out, '['); } $else { ann_put(w, out, '('); }
+        $while (c != ANN_NONE_INDEX) {
+            $if (!first) { ann_put_text(w, out, ", "); }
+            first <- false;
+            ann_put_node(a, c, w, out, depth + 1, cls);
+            c <- a.nodes[c].next;
+        }
+        $if (kind == ANN_TUPLE && a.nodes[node].count == 1) { ann_put(w, out, ','); }
+        $if (kind == ANN_LIST) { ann_put(w, out, ']'); } $else { ann_put(w, out, ')'); }
+        $ret;
+    }
+    $ret;
+}
+
+$fn:"ann_render"(&AnnArena a, uint64 node, &[uint8] out, &uint64 len) -> int64 {
+    $var: AnnWriter w;
+    w.len <- 0; w.failed <- 0;
+    $if (node >= a.count) { $ret ANNOTATIONLIB_ERR_NOT_FOUND; }
+    ann_put_node(a, node, &w, out, 0, a.nodes[node].kind == ANN_LIST || a.nodes[node].kind == ANN_TUPLE);
+    *len <- w.len;
+    $if (w.failed != 0) { $ret ANNOTATIONLIB_ERR_BUFFER_SHORT; }
+    $ret 0;
+}
+
+# the raw text held by a node (the value of a STRING format result, the name of an unresolved reference, the qualified name of a type); 0 when out is too small
+$fn:"ann_text_of"(&AnnArena a, uint64 node, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (node >= a.count || a.nodes[node].text_len > out.len) { $ret 0; }
+    $while (i < a.nodes[node].text_len) { out[i] <- a.text[a.nodes[node].text_off + i]; i += 1; }
+    $ret a.nodes[node].text_len;
+}

@@ -1,0 +1,370 @@
+$lang: 1;
+# translations.vtra : finding and loading gettext catalogs from the file system (find, translation and install of the document) and translating through a chain of them.
+# Search (loc_find_catalog), as the reference find does: the languages are the argument (colon separated) or, when it is empty, the first non empty of the environment variables
+# LANGUAGE, LC_ALL, LC_MESSAGES, LANG (split at colons); the language C is appended when absent; each language is normalized and expanded (loc_expand_lang), duplicates dropped, and the
+# search stops at C; the file of a language is <localedir>/<language>/LC_MESSAGES/<domain>.mo, the locale directory being the argument, else the directory bound with loc_bind_text_domain,
+# else /usr/share/locale.
+#   loc_find_catalog(&[uint8] domain, &[uint8] localedir, &[uint8] languages, bool all, &[uint8] out, &uint64 len) -> int64   the paths that exist, '\n' terminated, in search order (the first only
+#       unless all); the number found; minus ERR_I18N_BUFFER_SHORT when out is too small
+#   loc_translations_init(&Translations t, &[uint8] store)     the store holds the loaded catalogs (the caller sizes it; one .mo file is its size)
+#   loc_translation(&Translations t, domain, localedir, languages, bool fallback, bool all) -> int64   loads the first catalog (every catalog when all, up to four, the later ones are fallbacks
+#       of the earlier); 0, or minus ERR_I18N_NO_CATALOG when none exists and fallback is false (with fallback the record is empty and translates every message to itself),
+#       minus ERR_I18N_BAD_CATALOG for a file that is not a catalog, minus ERR_I18N_BUFFER_SHORT when the store is too small
+#   loc_tr_gettext, loc_tr_pgettext, loc_tr_ngettext, loc_tr_npgettext(&Translations t, ..., &[uint8] out) -> int64    the translation (first catalog that has the message; else the
+#       message, or singular/plural by n) copied to out: its length, minus ERR_I18N_BUFFER_SHORT when out is too small
+#   loc_tr_info(&Translations t, &[uint8] key, &[uint8] out) -> int64     the value of a header line of the first catalog ("Content-Type"), -ERR_I18N_NO_CATALOG when absent
+#   loc_install_translations(domain, localedir, languages, bool fallback) -> int64    loads into the process wide record behind loc_gettext (store of 262144 bytes)
+#   loc_gettext(msg, out), loc_ngettext(singular, plural, n, out), loc_pgettext(context, msg, out), loc_npgettext(context, singular, plural, n, out)    translate through the installed record
+$import: ./errors;
+$import: ./plural;
+$import: ./catalog;
+$import: ./locale;
+$import: $sc::io::errors;
+$import: $sc::io::raw;
+
+$struct:Translations {
+    &[uint8] store;
+    uint64 used;
+    uint64 count;
+    Arr[uint64:4] start;
+    Arr[uint64:4] size;
+}
+
+$buf[uint8:262144] loc_installed_store;
+$static: Translations loc_installed;
+$static: uint64 loc_installed_ready;
+$buf[uint8:2048] loc_path;
+$buf[uint8:256] loc_langs;
+$buf[uint8:2048] loc_expanded;
+$buf[uint8:2048] loc_seen;
+$buf[uint8:256] loc_norm;
+
+$fn:"loc_tr_init"(&Translations t, &[uint8] store) {
+    t.store <- store; t.used <- 0; t.count <- 0;
+    $ret;
+}
+
+$fn:"loc_translations_init"(&Translations t, &[uint8] store) { loc_tr_init(t, store); $ret; }
+
+# does a whole line of the newline list already hold the text
+$fn:"loc_listed"(&[uint8] list, uint64 used, &[uint8] text) -> bool {
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $while (p < used) {
+        e <- p;
+        $while (e < used && list[e] != 10) { e += 1; }
+        $if (loc_same(list[p:e], text)) { $ret true; }
+        p <- e + 1;
+    }
+    $ret false;
+}
+
+# appends the text and a line feed; false when full
+$fn:"loc_append_line"(&[uint8] list, &uint64 used, &[uint8] text) -> bool {
+    $var: uint64 i <- 0;
+    $if (*used + text.len + 1 > list.len) { $ret false; }
+    $while (i < text.len) { list[*used + i] <- text[i]; i += 1; }
+    list[*used + text.len] <- 10;
+    *used += text.len + 1;
+    $ret true;
+}
+
+# the process environment, read once from /proc/self/environ (records NAME=VALUE separated by NUL); loc_env_value gives the value of a name, false when unset
+$buf[uint8:32768] loc_env_store;
+$static: uint64 loc_env_len;
+$static: uint64 loc_env_ready;
+
+$fn:"loc_env_value"(&[uint8] name, &[uint8] out, &uint64 len) -> bool {
+    $var: int64 fd <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 k <- 0;
+    $if (loc_env_ready == 0) {
+        loc_env_ready <- 1;
+        fd <- io_open("/proc/self/environ", IO_O_RDONLY | IO_O_CLOEXEC, 0);
+        $if (fd >= 0) { io_read_to_end(fd, loc_env_store[0:32768], &got); io_close(fd); loc_env_len <- got; }
+    }
+    $while (p < loc_env_len) {
+        e <- p;
+        $while (e < loc_env_len && loc_env_store[e] != 0) { e += 1; }
+        $if (e - p > name.len && loc_env_store[p + name.len] == '=' && loc_same(loc_env_store[p:p + name.len], name)) {
+            k <- 0;
+            $while (k < e - p - name.len - 1 && k < out.len) { out[k] <- loc_env_store[p + name.len + 1 + k]; k += 1; }
+            *len <- k;
+            $ret true;
+        }
+        p <- e + 1;
+    }
+    $ret false;
+}
+
+# the language list into loc_langs: the argument, else the environment, then C appended when absent; the count of bytes
+$fn:"loc_language_list"(&[uint8] languages) -> uint64 {
+    $var: Arr[uint8:240] v;
+    $var: uint64 vl <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 from <- 0;
+    $var: bool has_c <- false;
+    $var: uint64 var_index <- 0;
+    $if (languages.len > 0) {
+        $while (i < languages.len && n < 250) { loc_langs[n] <- languages[i]; n += 1; i += 1; }
+    } $else {
+        $while (var_index < 4 && n == 0) {
+            $var: bool got <- false;
+            $if (var_index == 0) { got <- loc_env_value("LANGUAGE", v[0:240], &vl); }
+            $if (var_index == 1) { got <- loc_env_value("LC_ALL", v[0:240], &vl); }
+            $if (var_index == 2) { got <- loc_env_value("LC_MESSAGES", v[0:240], &vl); }
+            $if (var_index == 3) { got <- loc_env_value("LANG", v[0:240], &vl); }
+            $if (got && vl > 0) { i <- 0; $while (i < vl && n < 250) { loc_langs[n] <- v[i]; n += 1; i += 1; } }
+            var_index += 1;
+        }
+    }
+    # C present?
+    i <- 0; from <- 0;
+    $while (i <= n) {
+        $if (i == n || loc_langs[i] == ':') {
+            $if (i - from == 1 && loc_langs[from] == 'C') { has_c <- true; }
+            from <- i + 1;
+        }
+        i += 1;
+    }
+    $if (!has_c) {
+        $if (n > 0) { loc_langs[n] <- ':'; n += 1; }
+        loc_langs[n] <- 'C'; n += 1;
+    }
+    $ret n;
+}
+
+# the path <dir>/<lang>/LC_MESSAGES/<domain>.mo in loc_path; its length, or 0 when too long
+$fn:"loc_mo_path"(&[uint8] dir, &[uint8] lang, &[uint8] domain) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: str mid <- "/LC_MESSAGES/";
+    $var: str ext <- ".mo";
+    $if (dir.len + lang.len + domain.len + 20 > 2040) { $ret 0; }
+    $while (i < dir.len) { loc_path[n] <- dir[i]; n += 1; i += 1; }
+    loc_path[n] <- '/'; n += 1;
+    i <- 0; $while (i < lang.len) { loc_path[n] <- lang[i]; n += 1; i += 1; }
+    i <- 0; $while (i < mid.len) { loc_path[n] <- mid[i]; n += 1; i += 1; }
+    i <- 0; $while (i < domain.len) { loc_path[n] <- domain[i]; n += 1; i += 1; }
+    i <- 0; $while (i < ext.len) { loc_path[n] <- ext[i]; n += 1; i += 1; }
+    loc_path[n] <- 0;
+    $ret n;
+}
+
+$fn:"loc_file_exists"(uint64 n) -> bool {
+    $var: int64 fd <- io_open(loc_path[0:n], IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $if (fd < 0) { $ret false; }
+    io_close(fd);
+    $ret true;
+}
+
+$fn:"loc_find_catalog"(&[uint8] domain, &[uint8] localedir, &[uint8] languages, bool all, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 ln <- loc_language_list(languages);
+    $var: uint64 from <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 es <- 0;
+    $var: int64 xn <- 0;
+    $var: uint64 seen_used <- 0;
+    $var: uint64 pn <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 used <- 0;
+    $var: bool stop <- false;
+    $var: &[uint8] dir <- localedir;
+    $if (domain.len == 0) { $ret 0 - ERR_I18N_NO_CATALOG; }
+    $if (dir.len == 0) {
+        $if (loc_localedir_length() > 0) {
+            dir <- loc_bound_dir();
+        } $else { dir <- "/usr/share/locale"; }
+    }
+    *len <- 0;
+    $while (i <= ln && !stop) {
+        $if (i == ln || loc_langs[i] == ':') {
+            $if (i > from) {
+                xn <- loc_normalize_locale(loc_langs[from:i], loc_norm[0:256]);
+                $if (xn < 0) { from <- i + 1; i += 1; $continue; }
+                xn <- loc_expand_lang(loc_norm[0:xn as uint64], loc_expanded[0:2048]);
+                $if (xn < 0) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+                es <- 0;
+                $while (es < xn as uint64 && !stop) {
+                    e <- es;
+                    $while (e < xn as uint64 && loc_expanded[e] != 10) { e += 1; }
+                    $if (e > es && !loc_listed(loc_seen[0:2048], seen_used, loc_expanded[es:e])) {
+                        $if (!loc_append_line(loc_seen[0:2048], &seen_used, loc_expanded[es:e])) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+                        $if (e - es == 1 && loc_expanded[es] == 'C') { stop <- true; }
+                        $else {
+                            pn <- loc_mo_path(dir, loc_expanded[es:e], domain);
+                            $if (pn > 0 && loc_file_exists(pn)) {
+                                $if (!loc_append_line(out, &used, loc_path[0:pn])) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+                                found += 1;
+                                $if (!all) { stop <- true; }
+                            }
+                        }
+                    }
+                    es <- e + 1;
+                }
+            }
+            from <- i + 1;
+        }
+        i += 1;
+    }
+    *len <- used;
+    $ret found as int64;
+}
+
+# reads one catalog file (loc_path[0:n]) into the free part of the store and records it
+$fn:"loc_load_one"(&Translations t, uint64 n) -> int64 {
+    $var: int64 fd <- io_open(loc_path[0:n], IO_O_RDONLY | IO_O_CLOEXEC, 0);
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 big <- 0;
+    $var: uint64 cnt <- 0;
+    $if (fd < 0) { $ret 0 - ERR_I18N_NO_CATALOG; }
+    $if (t.count >= 4) { io_close(fd); $ret 0; }
+    st <- io_read_to_end(fd, t.store[t.used:t.store.len], &got);
+    io_close(fd);
+    $if (st == IO_E_FBIG) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $if (st < 0) { $ret 0 - ERR_I18N_NO_CATALOG; }
+    $if (loc_mo_open(t.store[t.used:t.used + got], &big, &cnt) != 0) { $ret 0 - ERR_I18N_BAD_CATALOG; }
+    t.start[t.count] <- t.used; t.size[t.count] <- got;
+    t.used += got; t.count += 1;
+    $ret 0;
+}
+
+$fn:"loc_translation"(&Translations t, &[uint8] domain, &[uint8] localedir, &[uint8] languages, bool fallback, bool all) -> int64 {
+    $var: Arr[uint8:2048] list;
+    $var: uint64 len <- 0;
+    $var: int64 found <- loc_find_catalog(domain, localedir, languages, all, list[0:2048], &len);
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    t.used <- 0; t.count <- 0;
+    $if (found < 0) { $ret found; }
+    $if (found == 0) {
+        $if (fallback) { $ret 0; }
+        $ret 0 - ERR_I18N_NO_CATALOG;
+    }
+    $while (p < len && t.count < 4) {
+        e <- p;
+        $while (e < len && list[e] != 10) { e += 1; }
+        k <- 0;
+        $while (k < e - p) { loc_path[k] <- list[p + k]; k += 1; }
+        loc_path[e - p] <- 0;
+        st <- loc_load_one(t, e - p);
+        $if (st != 0) { $ret st; }
+        p <- e + 1;
+    }
+    $ret 0;
+}
+
+# copies a range of a catalog to out
+$fn:"loc_copy_out"(&[uint8] src, uint64 s, uint64 e, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (e - s > out.len) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $while (i < e - s) { out[i] <- src[s + i]; i += 1; }
+    $ret (e - s) as int64;
+}
+
+$fn:"loc_tr_catalog"(&Translations t, uint64 i) -> &[uint8] {
+    $ret t.store[t.start[i]:t.start[i] + t.size[i]];
+}
+
+$fn:"loc_tr_gettext"(&Translations t, &[uint8] msg, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $while (i < t.count) {
+        $if (loc_mo_gettext(loc_tr_catalog(t, i), msg, &s, &e)) { $ret loc_copy_out(loc_tr_catalog(t, i), s, e, out); }
+        i += 1;
+    }
+    $ret loc_copy_out(msg, 0, msg.len, out);
+}
+
+$fn:"loc_tr_pgettext"(&Translations t, &[uint8] context, &[uint8] msg, &[uint8] out) -> int64 {
+    $var: Arr[uint8:1024] key;
+    $var: int64 n <- loc_context_key(context, msg, key[0:1024]);
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $if (n < 0) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $while (i < t.count) {
+        $if (loc_mo_gettext(loc_tr_catalog(t, i), key[0:n as uint64], &s, &e)) { $ret loc_copy_out(loc_tr_catalog(t, i), s, e, out); }
+        i += 1;
+    }
+    $ret loc_copy_out(msg, 0, msg.len, out);
+}
+
+$fn:"loc_tr_ngettext"(&Translations t, &[uint8] singular, &[uint8] plural, uint64 n, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $while (i < t.count) {
+        $if (loc_mo_ngettext(loc_tr_catalog(t, i), singular, n, &s, &e)) { $ret loc_copy_out(loc_tr_catalog(t, i), s, e, out); }
+        i += 1;
+    }
+    $if (n == 1) { $ret loc_copy_out(singular, 0, singular.len, out); }
+    $ret loc_copy_out(plural, 0, plural.len, out);
+}
+
+$fn:"loc_tr_npgettext"(&Translations t, &[uint8] context, &[uint8] singular, &[uint8] plural, uint64 n, &[uint8] out) -> int64 {
+    $var: Arr[uint8:1024] key;
+    $var: int64 kn <- loc_context_key(context, singular, key[0:1024]);
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $if (kn < 0) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $while (i < t.count) {
+        $if (loc_mo_ngettext(loc_tr_catalog(t, i), key[0:kn as uint64], n, &s, &e)) { $ret loc_copy_out(loc_tr_catalog(t, i), s, e, out); }
+        i += 1;
+    }
+    $if (n == 1) { $ret loc_copy_out(singular, 0, singular.len, out); }
+    $ret loc_copy_out(plural, 0, plural.len, out);
+}
+
+# a header line "Key: value" of the first catalog
+$fn:"loc_tr_info"(&Translations t, &[uint8] key, &[uint8] out) -> int64 {
+    $var: uint64 hs <- 0;
+    $var: uint64 he <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 vs <- 0;
+    $var: &[uint8] mo <- "";
+    $if (t.count == 0) { $ret 0 - ERR_I18N_NO_CATALOG; }
+    mo <- loc_tr_catalog(t, 0);
+    $if (loc_mo_info(mo, &hs, &he) != 0) { $ret 0 - ERR_I18N_NO_CATALOG; }
+    p <- hs;
+    $while (p < he) {
+        e <- p;
+        $while (e < he && mo[e] != 10) { e += 1; }
+        $if (e - p > key.len && mo[p + key.len] == ':' && loc_same(mo[p:p + key.len], key)) {
+            vs <- p + key.len + 1;
+            $while (vs < e && mo[vs] == ' ') { vs += 1; }
+            $ret loc_copy_out(mo, vs, e, out);
+        }
+        p <- e + 1;
+    }
+    $ret 0 - ERR_I18N_NO_CATALOG;
+}
+
+$fn:"loc_install_translations"(&[uint8] domain, &[uint8] localedir, &[uint8] languages, bool fallback) -> int64 {
+    $var: int64 st <- 0;
+    loc_tr_init(&loc_installed, loc_installed_store[0:262144]);
+    st <- loc_translation(&loc_installed, domain, localedir, languages, fallback, false);
+    $if (st != 0) { loc_installed_ready <- 0; $ret st; }
+    loc_installed_ready <- 1;
+    $ret 0;
+}
+
+$fn:"loc_installed_record"() -> &Translations {
+    $if (loc_installed_ready == 0) { loc_tr_init(&loc_installed, loc_installed_store[0:262144]); }
+    $ret &loc_installed;
+}
+
+$fn:"loc_gettext"(&[uint8] msg, &[uint8] out) -> int64 { $ret loc_tr_gettext(loc_installed_record(), msg, out); }
+$fn:"loc_pgettext"(&[uint8] context, &[uint8] msg, &[uint8] out) -> int64 { $ret loc_tr_pgettext(loc_installed_record(), context, msg, out); }
+$fn:"loc_ngettext"(&[uint8] singular, &[uint8] plural, uint64 n, &[uint8] out) -> int64 { $ret loc_tr_ngettext(loc_installed_record(), singular, plural, n, out); }
+$fn:"loc_npgettext"(&[uint8] context, &[uint8] singular, &[uint8] plural, uint64 n, &[uint8] out) -> int64 { $ret loc_tr_npgettext(loc_installed_record(), context, singular, plural, n, out); }

@@ -1,0 +1,97 @@
+$lang: 1;
+# evaluate.vtra : evaluation of a parsed annotation against a namespace, in the three value formats of the document.
+#   formats: ANN_FORMAT_VALUE 1, ANN_FORMAT_VALUE_WITH_FAKE_GLOBALS 2 (the same evaluation: there are no fake globals to install), ANN_FORMAT_FORWARDREF 3, ANN_FORMAT_STRING 4
+#   ann_evaluate(&AnnArena a, &AnnNamespace ns, uint64 node, uint64 format, &uint64 out) -> int64
+#       VALUE: every name must be known (ANNOTATIONLIB_ERR_UNDEFINED otherwise, the name in a.name_off and a.name_len); names become ANN_TYPE nodes.
+#       FORWARDREF: an unknown name becomes an ANN_FORWARD node; a subscript on an unknown base and a union with an unknown operand become one ANN_FORWARD node holding their
+#       source text; known parts stay resolved. STRING: a new ANN_STR node holding the source text of the expression.
+#   ann_format_valid(uint64 format) -> bool
+$import: ./errors;
+$import: ./expr;
+$import: ./namespace;
+$import: ./render;
+
+$const: uint64 ANN_FORMAT_VALUE <- 1;
+$const: uint64 ANN_FORMAT_VALUE_WITH_FAKE_GLOBALS <- 2;
+$const: uint64 ANN_FORMAT_FORWARDREF <- 3;
+$const: uint64 ANN_FORMAT_STRING <- 4;
+
+$buf[uint8:2048] ann_scratch;
+
+$fn:"ann_format_valid"(uint64 format) -> bool { $ret format >= 1 && format <= 4; }
+
+# a new ANN_FORWARD node holding the source text of a parse tree node
+$fn:"ann_forward_of"(&AnnArena a, uint64 src, &uint64 out) -> int64 {
+    $var: uint64 len <- 0;
+    $var: int64 st <- ann_render(a, src, ann_scratch[0:2048], &len);
+    $var: uint64 n <- 0;
+    $if (st != 0) { $ret st; }
+    n <- ann_new(a, ANN_FORWARD);
+    $if (n == ANN_NONE_INDEX || !ann_store(a, n, ann_scratch[0:len])) { $ret ANNOTATIONLIB_ERR_FULL; }
+    *out <- n;
+    $ret 0;
+}
+
+$fn:"ann_copy_leaf"(&AnnArena a, uint64 src, &uint64 out) -> int64 {
+    $var: uint64 n <- ann_new(a, a.nodes[src].kind);
+    $var: uint64 i <- 0;
+    $if (n == ANN_NONE_INDEX) { $ret ANNOTATIONLIB_ERR_FULL; }
+    a.nodes[n].ival <- a.nodes[src].ival;
+    $if (a.nodes[src].text_len > 0) {
+        $if (a.text_used + a.nodes[src].text_len > 8192) { $ret ANNOTATIONLIB_ERR_FULL; }
+        a.nodes[n].text_off <- a.text_used; a.nodes[n].text_len <- a.nodes[src].text_len;
+        $while (i < a.nodes[src].text_len) { a.text[a.text_used + i] <- a.text[a.nodes[src].text_off + i]; i += 1; }
+        a.text_used += a.nodes[src].text_len;
+    }
+    *out <- n;
+    $ret 0;
+}
+
+$fn:"ann_eval_node"(&AnnArena a, &AnnNamespace ns, uint64 node, uint64 format, &uint64 out) -> int64 {
+    $var: uint64 kind <- a.nodes[node].kind;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    $var: int64 st <- 0;
+    $var: bool unresolved <- false;
+    $if (kind == ANN_NAME) {
+        $if (ann_lookup(ns, ann_node_text(a, node), a, &n)) { *out <- n; $ret 0; }
+        $if (format == ANN_FORMAT_FORWARDREF) { $ret ann_forward_of(a, node, out); }
+        a.name_off <- a.nodes[node].text_off; a.name_len <- a.nodes[node].text_len;
+        $ret ANNOTATIONLIB_ERR_UNDEFINED;
+    }
+    $if (kind == ANN_SUBSCRIPT || kind == ANN_UNION || kind == ANN_LIST || kind == ANN_TUPLE) {
+        n <- ann_new(a, kind);
+        $if (n == ANN_NONE_INDEX) { $ret ANNOTATIONLIB_ERR_FULL; }
+        c <- a.nodes[node].first;
+        $while (c != ANN_NONE_INDEX) {
+            st <- ann_eval_node(a, ns, c, format, &r);
+            $if (st != 0) { $ret st; }
+            $if (a.nodes[r].kind == ANN_FORWARD && ((kind == ANN_UNION) || (kind == ANN_SUBSCRIPT && c == a.nodes[node].first))) { unresolved <- true; }
+            ann_append(a, n, r);
+            c <- a.nodes[c].next;
+        }
+        $if (unresolved) { $ret ann_forward_of(a, node, out); }
+        *out <- n;
+        $ret 0;
+    }
+    $ret ann_copy_leaf(a, node, out);
+}
+
+$fn:"ann_evaluate"(&AnnArena a, &AnnNamespace ns, uint64 node, uint64 format, &uint64 out) -> int64 {
+    $var: uint64 len <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 n <- 0;
+    $if (!ann_format_valid(format)) { $ret ANNOTATIONLIB_ERR_FORMAT; }
+    $if (node >= a.count) { $ret ANNOTATIONLIB_ERR_NOT_FOUND; }
+    $if (format == ANN_FORMAT_STRING) {
+        $if (a.nodes[node].kind == ANN_STR) { $ret ann_copy_leaf(a, node, out); }
+        st <- ann_render(a, node, ann_scratch[0:2048], &len);
+        $if (st != 0) { $ret st; }
+        n <- ann_new(a, ANN_STR);
+        $if (n == ANN_NONE_INDEX || !ann_store(a, n, ann_scratch[0:len])) { $ret ANNOTATIONLIB_ERR_FULL; }
+        *out <- n;
+        $ret 0;
+    }
+    $ret ann_eval_node(a, ns, node, format, out);
+}

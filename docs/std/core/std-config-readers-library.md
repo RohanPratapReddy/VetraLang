@@ -11,8 +11,8 @@ INI style configuration with sections, options and defaults. Reference algorithm
 | Python | Vetra | Notes |
 | :--- | :--- | :--- |
 | `DEFAULTSECT` (`"DEFAULT"`) | the literal `"DEFAULT"` recognised by `cfg_get`, `cfg_has_option`, `cfg_section_*` | |
-| `MAX_INTERPOLATION_DEPTH` (10) | stub with interpolation | not built |
-| `UNNAMED_SECTION` | stub | needs a sentinel key; not built |
+| `MAX_INTERPOLATION_DEPTH` (10) | `CFG_INTERPOLATION_DEPTH` | built |
+| `UNNAMED_SECTION` | none | out of scope: a reference feature of the newest release; a missing header is `CFG_ERR_MISSING_SECTION_HEADER` |
 ### 2.2 Classes and methods
 | Python | Vetra | Status |
 | :--- | :--- | :--- |
@@ -20,16 +20,18 @@ INI style configuration with sections, options and defaults. Reference algorithm
 | `.sections()` | `cfg_section_count`, `cfg_section_at` | built |
 | `.add_section(name)` | `cfg_add_section` | built |
 | `.has_section`, `.has_option` | `cfg_has_section`, `cfg_has_option` | built (DEFAULT fallback) |
-| `.options(section)` | `cfg_option_count`, `cfg_option_at` | built (section only, DEFAULT keys not merged) |
+| `.options(section)` | `cfg_option_count`, `cfg_option_at` (own options), `cfg_item_name` (merged with DEFAULT) | built |
 | `.read_string(text)` | `cfg_read_string(&c, text, &err_line)` | built; first error returned with line number |
 | `.read(filenames)`, `.read_file(f)` | read bytes with `std-fs`, then `cfg_read_string` | subset (no file API here) |
 | `.read_dict(d)` | repeated `cfg_add_section` + `cfg_set` | built |
 | `.get`, `.getint`, `.getboolean` | `cfg_get`, `cfg_getint`, `cfg_getboolean` | built (booleans 1 yes true on / 0 no false off) |
-| `.getfloat` | stub: floats | |
+| `.getfloat` | `cfg_getfloat` | built |
 | `.set` | `cfg_set` | built |
 | `.remove_option`, `.remove_section` | `cfg_remove_option`, `cfg_remove_section` | built |
-| `.items`, `.defaults`, `.popitem`, `.write`, `.optionxform`, `__getitem__` (`SectionProxy`), `converters`, `BOOLEAN_STATES` | stubs / decisions: item and proxy views need iterators and closures; `write` is a pure formatter to build next | listed in GAPS.md |
-| `Interpolation`, `BasicInterpolation`, `ExtendedInterpolation`, `LegacyInterpolation` | stub (not built) | |
+| `.items`, `.defaults`, `.write` | `cfg_item_name`, `cfg_item_value`, `cfg_default_count`, `cfg_default_at`, `cfg_write` | built |
+| `.popitem`, `.optionxform`, `__getitem__` (`SectionProxy`), `converters` | none | out of scope: closure valued members and operator-method proxies (the key folding is fixed, ASCII lower case) |
+| `BasicInterpolation`, `ExtendedInterpolation` | `cfg_get_interpolated(extended)` | built |
+| `Interpolation`, `LegacyInterpolation` | none | out of scope (base class and the deprecated form) |
 | `SectionProxy`, `ConverterMapping` | out of scope until classes with operator methods exist | |
 ### 2.3 Exceptions
 `Error`, `NoSectionError` -> `ERR_CFG_NO_SECTION`, `DuplicateSectionError` -> `ERR_CFG_DUPLICATE_SECTION`, `DuplicateOptionError` -> `ERR_CFG_DUPLICATE_OPTION`, `NoOptionError` -> `ERR_CFG_NO_OPTION`, `ParsingError` -> `ERR_CFG_PARSING`, `MissingSectionHeaderError` -> `ERR_CFG_MISSING_SECTION_HEADER`, `ValueError` of `getint`/`getboolean` -> `ERR_CFG_VALUE`; `InterpolationError` family, `MultilineContinuationError`, `UnnamedSectionDisabledError` -> not registered until the features exist.
@@ -54,21 +56,21 @@ Option names are folded to ASCII lower case only. Continuation lines need more i
 
 - **NOTE (merged document)**: this part was the document `std-tomllib-library.md`; its sections keep their order and are numbered here as former number + 7 (its former section k is section 7+k of this document); a textual "Section k" inside this part means section 7+k.
 
-- **NOTE**: Covers Python `tomllib` (public constants, functions, classes only): `loads`, `load`, `TOMLDecodeError`. Decision document: the module is built as a registered not-implemented stub with the mapping below fixed.
+- **NOTE**: Covers Python `tomllib` (public constants, functions, classes only): `loads`, `load`, `TOMLDecodeError`. The module is built over a node tree in caller storage.
 - **NOTE**: Snake_case, no dunder names. Reference implementation: CPython `Lib/tomllib/_parser.py` (a hand written recursive descent parser: `parse_key`, `parse_value`, `parse_inline_table`, `NestedDict`/`Flags` to reject redefinition of tables and keys; strings with escapes, integers with `_`, floats, offset/local date-times, arrays, tables, arrays of tables).
 
 ## 8. Purpose and decision
-Parse TOML 1.0 text into a table tree. The grammar is pure text work and fits the language; what is missing is the owned tree for nested tables and arrays and the float and date-time values, so the module is a stub with the planned API. The configuration files of the toolchain use the simpler INI reader (`std-config-readers-library.md`).
+Parse TOML 1.0 text into a table tree (`TomlDoc` in caller storage: nodes, decoded strings, limits 1024 nodes, 65536 bytes, nesting 64). Floats are exact (decimal_float) and the source text of a float is kept. The configuration files of the toolchain may use either this reader or the INI reader.
 
 ## 9. Python-to-Vetra mapping
 | Python | Vetra | Status |
 | :--- | :--- | :--- |
-| `loads(s, parse_float=float)` | `toml_loads(str text, &TomlTree out) -> Result[void, TomlError]` | stub |
-| `load(fp, parse_float=float)` | `toml_load(&Reader r, &TomlTree out)` (binary reader, UTF-8 only) | stub |
-| `TOMLDecodeError(ValueError)` | status `ERR_TOML_READER_NOT_IMPLEMENTED` now; later `ERR_TOML_SYNTAX` carrying line and column | stub |
+| `tomllib.loads(s, parse_float=float)` | `toml_loads(&[uint8] text, &TomlDoc d) -> int64` | built |
+| `tomllib.load(fp, parse_float=float)` | `toml_load(int64 fd, &[uint8] buf, &TomlDoc d)` | built |
+| `tomllib.TOMLDecodeError(ValueError)` | `TOML_READER_ERR_SYNTAX`, `_DUPLICATE`, `_RANGE`, `_ENCODING`, `_NESTING`, `_TOO_LARGE` with `err_line` and `err_col` | built |
 
 ## 10. Error band
-`ERR_TOML_READER_NOT_IMPLEMENTED` 9 (the INI reader takes 1 to 8; registry assigns). Probe: `toml_reader_unavailable()`.
+`TOML_READER_ERR_*` 9 to 17 (the INI reader takes 1 to 8 and 18 to 20), local values.
 
 ## 11. Reverse engineered design in Vetra code format
 ```vetra
@@ -80,4 +82,4 @@ $enum: "TomlValue" { Str(str), Int(int64), Float(float64), Bool(bool), Date(Date
 Duplicate keys and redefinition of a table are errors (TOML 1.0). Integers must fit 64 bits. Input must be valid UTF-8; control characters are rejected in strings. Untrusted input: bounded nesting depth and size are required in the implementation.
 
 ## 13. Test plan
-`tests/stdlib/misc_modules/decision_stubs` asserts the registered status; the real tests arrive with the implementation (after the tree type exists).
+`vetra/tests/stdlib/core/misc_modules/config_readers`: scalars, tree, documents, invalid documents, hostile inputs, INI extras; compared with the reference readers (CPython tomllib and configparser).

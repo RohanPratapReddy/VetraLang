@@ -1,0 +1,328 @@
+$lang: 6;
+# numeric.vtra : locale aware number text: atof, locale.str, format_string and currency of the document, over the exact conversions of decimal_float. Only the C locale exists in the
+# process (loc_set_locale), whose decimal point is '.' and which has no grouping; a MonetaryConv record carries the monetary conventions of any locale to loc_currency_with.
+#   loc_atof(&[uint8] s, &float64 out) -> int64     the number in s (blanks around it allowed; sign, digits with single underscores between them, a point, an exponent, inf, infinity, nan
+#       in any case) correctly rounded; 0, or minus ERR_I18N_PARSE_NUMBER
+#   loc_locale_str(float64 x, &[uint8] out) -> int64    the text of %.12g (nan, inf and -inf as words); the length, or minus ERR_I18N_BUFFER_SHORT
+#   loc_format_string(&[uint8] fmt, &[int64] ints, &[float64] floats, &[uint8] out) -> int64     printf style text: %% and the conversions d i u o x X c (taking the next of ints) and e E f F g G
+#       (taking the next of floats), with the semantics of the reference % operator: the flags - + space # 0, a width and a precision; no * and no %s (minus ERR_I18N_FORMAT for them, for a missing or an unused argument and for any other
+#       conversion); the length, or minus ERR_I18N_BUFFER_SHORT
+#   loc_currency_with(&MonetaryConv m, float64 val, bool symbol, bool international, &[uint8] out) -> int64     the monetary rules of the reference currency(): the digits after the point
+#       frac_digits (int_frac_digits when international), the currency symbol before or after by p_cs_precedes and n_cs_precedes, the space, the sign position 0 to 4; minus ERR_I18N_FORMAT when the
+#       conventions leave the fraction digits unspecified (the C locale)
+#   loc_currency(float64 val, bool symbol, bool international, &[uint8] out) -> int64    the same with the conventions of the active locale: always minus ERR_I18N_FORMAT in the C locale
+#       ("Currency formatting is not possible using the 'C' locale")
+$import: ./errors;
+$import: ./locale;
+$import: $sc::decimal_float;
+
+$struct:MonetaryConv {
+    int64 frac_digits;
+    int64 int_frac_digits;
+    int64 p_cs_precedes;
+    int64 p_sep_by_space;
+    int64 n_cs_precedes;
+    int64 n_sep_by_space;
+    int64 p_sign_posn;
+    int64 n_sign_posn;
+    uint64 symbol_len;
+    Arr[uint8:16] symbol;
+    uint64 int_symbol_len;
+    Arr[uint8:16] int_symbol;
+    uint64 positive_sign_len;
+    Arr[uint8:4] positive_sign;
+    uint64 negative_sign_len;
+    Arr[uint8:4] negative_sign;
+    uint64 decimal_len;
+    Arr[uint8:4] decimal;
+}
+
+
+
+$fn:"loc_atof"(&[uint8] s, &float64 out) -> int64 {
+    $if (df_parse_float(s, out) != 0) { $ret 0 - ERR_I18N_PARSE_NUMBER; }
+    $ret 0;
+}
+
+$fn:"loc_is_negative"(float64 x) -> bool {
+    $if (x < 0.0) { $ret true; }
+    $if (x == 0.0) { $ret (1.0 / x) < 0.0; }
+    $ret false;
+}
+
+$fn:"loc_float_special"(float64 x) -> int64 {
+    $if (x != x) { $ret 1; }
+    $if (x - x != 0.0) { $ret 2; }
+    $ret 0;
+}
+
+$fn:"loc_put"(&[uint8] out, &uint64 n, uint8 c) -> bool {
+    $if (*n >= out.len) { $ret false; }
+    out[*n] <- c; *n += 1;
+    $ret true;
+}
+
+$fn:"loc_locale_str"(float64 x, &[uint8] out) -> int64 {
+    $var: Arr[uint8:64] body;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $var: float64 a <- x;
+    $var: bool neg <- loc_is_negative(x);
+    $if (loc_float_special(x) == 1) { $if (out.len < 3) { $ret 0 - ERR_I18N_BUFFER_SHORT; } out[0] <- 'n'; out[1] <- 'a'; out[2] <- 'n'; $ret 3; }
+    $if (neg) { a <- -x; }
+    $if (loc_float_special(x) == 2) {
+        $if (out.len < 4) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+        $if (neg) { out[0] <- '-'; w <- 1; }
+        out[w] <- 'i'; out[w + 1] <- 'n'; out[w + 2] <- 'f';
+        $ret (w + 3) as int64;
+    }
+    n <- df_format_general(a, 12, false, false, body[0:64]);
+    $if (n == 0) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $if (neg) { $if (!loc_put(out, &w, '-')) { $ret 0 - ERR_I18N_BUFFER_SHORT; } }
+    i <- 0;
+    $while (i < n) { $if (!loc_put(out, &w, body[i])) { $ret 0 - ERR_I18N_BUFFER_SHORT; } i += 1; }
+    $ret w as int64;
+}
+
+# ---- format_string ----------------------------------------------------------------------------------------------------------------------------
+$struct:FormatSpec {
+    bool left;
+    bool plus;
+    bool space;
+    bool alt;
+    bool zero;
+    uint64 width;
+    bool has_prec;
+    uint64 prec;
+    uint8 conv;
+}
+
+# the digits of an unsigned value in a base into rev (reversed), the count
+$fn:"loc_digits"(uint64 v, uint64 base, bool upper, &[uint8] rev) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 x <- v;
+    $var: uint64 dg <- 0;
+    $if (x == 0) { rev[0] <- '0'; $ret 1; }
+    $while (x > 0) {
+        dg <- x % base;
+        $if (dg < 10) { rev[n] <- (48 + dg) as uint8; }
+        $else { $if (upper) { rev[n] <- (55 + dg) as uint8; } $else { rev[n] <- (87 + dg) as uint8; } }
+        n += 1; x <- x // base;
+    }
+    $ret n;
+}
+
+# emits prefix (sign and radix mark), zero or space padding and the body according to the spec
+$fn:"loc_emit"(&FormatSpec sp, &[uint8] prefix, &[uint8] body, bool pad_zero_ok, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 total <- prefix.len + body.len;
+    $var: uint64 pad <- 0;
+    $var: uint64 i <- 0;
+    $if (sp.width > total) { pad <- sp.width - total; }
+    $if (!sp.left && !(sp.zero && pad_zero_ok)) { i <- 0; $while (i < pad) { $if (!loc_put(out, n, ' ')) { $ret false; } i += 1; } }
+    i <- 0; $while (i < prefix.len) { $if (!loc_put(out, n, prefix[i])) { $ret false; } i += 1; }
+    $if (!sp.left && sp.zero && pad_zero_ok) { i <- 0; $while (i < pad) { $if (!loc_put(out, n, '0')) { $ret false; } i += 1; } }
+    i <- 0; $while (i < body.len) { $if (!loc_put(out, n, body[i])) { $ret false; } i += 1; }
+    $if (sp.left) { i <- 0; $while (i < pad) { $if (!loc_put(out, n, ' ')) { $ret false; } i += 1; } }
+    $ret true;
+}
+
+# integers follow the reference % operator: sign and magnitude for every base (a negative value in hex is -ff), the alternate form always adds 0x, 0X or 0o, a precision is a
+# minimum digit count (and turns the zero flag off)
+$fn:"loc_format_int"(&FormatSpec sp, int64 v, &[uint8] out, &uint64 n) -> bool {
+    $var: Arr[uint8:80] rev;
+    $var: Arr[uint8:80] body;
+    $var: Arr[uint8:4] prefix;
+    $var: uint64 pl <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 mag <- 0;
+    $var: uint64 base <- 10;
+    $var: bool neg <- false;
+    $var: bool zero_ok <- true;
+    $if (sp.conv == 'c') {
+        body[0] <- v as uint8;
+        $ret loc_emit(sp, prefix[0:0], body[0:1], false, out, n);
+    }
+    neg <- v < 0;
+    $if (neg) { mag <- (0 - v) as uint64; } $else { mag <- v as uint64; }
+    $if (sp.conv == 'o') { base <- 8; }
+    $if (sp.conv == 'x' || sp.conv == 'X') { base <- 16; }
+    cnt <- loc_digits(mag, base, sp.conv == 'X', rev[0:80]);
+    $if (sp.has_prec) { zero_ok <- false; }
+    $if (neg) { prefix[pl] <- '-'; pl += 1; }
+    $else { $if (sp.plus) { prefix[pl] <- '+'; pl += 1; } $else { $if (sp.space) { prefix[pl] <- ' '; pl += 1; } } }
+    $if (sp.alt && base == 16) { prefix[pl] <- '0'; pl += 1; prefix[pl] <- sp.conv; pl += 1; }
+    $if (sp.alt && base == 8) { prefix[pl] <- '0'; pl += 1; prefix[pl] <- 'o'; pl += 1; }
+    i <- 0;
+    $if (sp.has_prec) { $while (cnt + i < sp.prec && bl < 70) { body[bl] <- '0'; bl += 1; i += 1; } }
+    i <- cnt;
+    $while (i > 0) { i -= 1; body[bl] <- rev[i]; bl += 1; }
+    $ret loc_emit(sp, prefix[0:pl], body[0:bl], zero_ok, out, n);
+}
+
+$fn:"loc_format_float"(&FormatSpec sp, float64 x, &[uint8] out, &uint64 n) -> bool {
+    $var: Arr[uint8:1500] body;
+    $var: Arr[uint8:2] prefix;
+    $var: uint64 pl <- 0;
+    $var: uint64 bl <- 0;
+    $var: uint64 prec <- 6;
+    $var: bool neg <- loc_is_negative(x);
+    $var: float64 a <- x;
+    $var: bool upper <- sp.conv == 'E' || sp.conv == 'F' || sp.conv == 'G';
+    $var: uint64 sp_kind <- loc_float_special(x);
+    $var: uint64 i <- 0;
+    $var: bool has_point <- false;
+    $if (neg) { a <- -x; }
+    $if (sp.has_prec) { prec <- sp.prec; }
+    $if (neg) { prefix[pl] <- '-'; pl += 1; }
+    $else { $if (sp.plus) { prefix[pl] <- '+'; pl += 1; } $else { $if (sp.space) { prefix[pl] <- ' '; pl += 1; } } }
+    $if (sp_kind != 0) {
+        $if (sp_kind == 1) { pl <- 0; $if (sp.plus) { prefix[0] <- '+'; pl <- 1; } $else { $if (sp.space) { prefix[0] <- ' '; pl <- 1; } } }
+        $if (upper) { $if (sp_kind == 1) { body[0] <- 'N'; body[1] <- 'A'; body[2] <- 'N'; } $else { body[0] <- 'I'; body[1] <- 'N'; body[2] <- 'F'; } }
+        $else { $if (sp_kind == 1) { body[0] <- 'n'; body[1] <- 'a'; body[2] <- 'n'; } $else { body[0] <- 'i'; body[1] <- 'n'; body[2] <- 'f'; } }
+        $ret loc_emit(sp, prefix[0:pl], body[0:3], false, out, n);
+    }
+    $if (prec > 400) { $ret false; }
+    $if (sp.conv == 'f' || sp.conv == 'F') { bl <- df_format_fixed(a, prec, body[0:1500]); }
+    $if (sp.conv == 'e' || sp.conv == 'E') { bl <- df_format_exp(a, prec, upper, body[0:1500]); }
+    $if (sp.conv == 'g' || sp.conv == 'G') { bl <- df_format_general(a, prec, upper, sp.alt, body[0:1500]); }
+    $if (bl == 0) { $ret false; }
+    $if (sp.alt && (sp.conv == 'f' || sp.conv == 'F' || sp.conv == 'e' || sp.conv == 'E')) {
+        i <- 0;
+        $while (i < bl) { $if (body[i] == '.') { has_point <- true; } i += 1; }
+        $if (!has_point) {
+            $if (sp.conv == 'e' || sp.conv == 'E') {
+                i <- 0; $while (i < bl && body[i] != 'e' && body[i] != 'E') { i += 1; }
+                $var: uint64 k <- bl;
+                $while (k > i) { body[k] <- body[k - 1]; k -= 1; }
+                body[i] <- '.'; bl += 1;
+            } $else { body[bl] <- '.'; bl += 1; }
+        }
+    }
+    $ret loc_emit(sp, prefix[0:pl], body[0:bl], true, out, n);
+}
+
+$fn:"loc_format_string"(&[uint8] fmt, &[int64] ints, &[float64] floats, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 ni <- 0;
+    $var: uint64 nf <- 0;
+    $var: FormatSpec sp;
+    $var: bool going <- true;
+    $var: uint8 c <- 0;
+    $while (i < fmt.len) {
+        $if (fmt[i] != '%') { $if (!loc_put(out, &n, fmt[i])) { $ret 0 - ERR_I18N_BUFFER_SHORT; } i += 1; $continue; }
+        i += 1;
+        $if (i >= fmt.len) { $ret 0 - ERR_I18N_FORMAT; }
+        $if (fmt[i] == '%') { $if (!loc_put(out, &n, '%')) { $ret 0 - ERR_I18N_BUFFER_SHORT; } i += 1; $continue; }
+        sp.left <- false; sp.plus <- false; sp.space <- false; sp.alt <- false; sp.zero <- false; sp.width <- 0; sp.has_prec <- false; sp.prec <- 0; sp.conv <- 0;
+        going <- true;
+        $while (going && i < fmt.len) {
+            c <- fmt[i];
+            $if (c == '-') { sp.left <- true; i += 1; }
+            $else { $if (c == '+') { sp.plus <- true; i += 1; }
+            $else { $if (c == ' ') { sp.space <- true; i += 1; }
+            $else { $if (c == '#') { sp.alt <- true; i += 1; }
+            $else { $if (c == '0') { sp.zero <- true; i += 1; }
+            $else { going <- false; } } } } }
+        }
+        $while (i < fmt.len && fmt[i] >= '0' && fmt[i] <= '9') { sp.width <- sp.width * 10 + ((fmt[i] - '0') as uint64); $if (sp.width > 100000) { $ret 0 - ERR_I18N_FORMAT; } i += 1; }
+        $if (i < fmt.len && fmt[i] == '.') {
+            i += 1; sp.has_prec <- true;
+            $while (i < fmt.len && fmt[i] >= '0' && fmt[i] <= '9') { sp.prec <- sp.prec * 10 + ((fmt[i] - '0') as uint64); $if (sp.prec > 100000) { $ret 0 - ERR_I18N_FORMAT; } i += 1; }
+        }
+        $if (i >= fmt.len) { $ret 0 - ERR_I18N_FORMAT; }
+        sp.conv <- fmt[i]; i += 1;
+        $if (sp.left) { sp.zero <- false; }
+        $if (sp.conv == 'd' || sp.conv == 'i' || sp.conv == 'u' || sp.conv == 'o' || sp.conv == 'x' || sp.conv == 'X' || sp.conv == 'c') {
+            $if (ni >= ints.len) { $ret 0 - ERR_I18N_FORMAT; }
+            $if (!loc_format_int(&sp, ints[ni], out, &n)) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+            ni += 1;
+        } $else { $if (sp.conv == 'e' || sp.conv == 'E' || sp.conv == 'f' || sp.conv == 'F' || sp.conv == 'g' || sp.conv == 'G') {
+            $if (nf >= floats.len) { $ret 0 - ERR_I18N_FORMAT; }
+            $if (!loc_format_float(&sp, floats[nf], out, &n)) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+            nf += 1;
+        } $else { $ret 0 - ERR_I18N_FORMAT; } }
+    }
+    $if (ni != ints.len || nf != floats.len) { $ret 0 - ERR_I18N_FORMAT; }
+    $ret n as int64;
+}
+
+# ---- currency ---------------------------------------------------------------------------------------------------------------------------------
+# the text of the reference currency(): "<" number ">" with the symbol before or after (and a space when separated), then the sign by its position: 0 parentheses around, 1 before everything,
+# 2 after everything, 3 in place of the "<" (just before the number or the symbol), 4 in place of the ">", anything else before everything; the markers are dropped
+$fn:"loc_currency_with"(&MonetaryConv m, float64 val, bool symbol, bool international, &[uint8] out) -> int64 {
+    $var: int64 digits <- m.frac_digits;
+    $var: Arr[uint8:1500] num;
+    $var: Arr[uint8:1600] s;
+    $var: uint64 nl <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool neg <- val < 0.0;
+    $var: float64 a <- val;
+    $var: int64 precedes <- 0;
+    $var: int64 separated <- 0;
+    $var: int64 posn <- 0;
+    $var: uint64 gl <- 0;
+    $var: Arr[uint8:4] sign;
+    $var: uint8 c <- 0;
+    $if (international) { digits <- m.int_frac_digits; }
+    $if (digits == 127 || digits < 0 || digits > 100) { $ret 0 - ERR_I18N_FORMAT; }
+    $if (neg) { a <- -val; }
+    nl <- df_format_fixed(a, digits as uint64, num[0:1500]);
+    $if (nl == 0) { $ret 0 - ERR_I18N_BUFFER_SHORT; }
+    $if (neg) { precedes <- m.n_cs_precedes; separated <- m.n_sep_by_space; posn <- m.n_sign_posn; gl <- m.negative_sign_len; i <- 0; $while (i < gl) { sign[i] <- m.negative_sign[i]; i += 1; } }
+    $else { precedes <- m.p_cs_precedes; separated <- m.p_sep_by_space; posn <- m.p_sign_posn; gl <- m.positive_sign_len; i <- 0; $while (i < gl) { sign[i] <- m.positive_sign[i]; i += 1; } }
+    # s = symbol? "<" number ">" symbol?
+    $if (symbol && precedes != 0) {
+        $if (international) { k <- 0; $while (k < m.int_symbol_len) { s[sl] <- m.int_symbol[k]; sl += 1; k += 1; } }
+        $else { k <- 0; $while (k < m.symbol_len) { s[sl] <- m.symbol[k]; sl += 1; k += 1; } }
+        $if (separated != 0) { s[sl] <- ' '; sl += 1; }
+    }
+    s[sl] <- '<'; sl += 1;
+    i <- 0;
+    $while (i < nl) {
+        $if (num[i] == '.' && m.decimal_len > 0) { k <- 0; $while (k < m.decimal_len) { s[sl] <- m.decimal[k]; sl += 1; k += 1; } }
+        $else { s[sl] <- num[i]; sl += 1; }
+        i += 1;
+    }
+    s[sl] <- '>'; sl += 1;
+    $if (symbol && precedes == 0) {
+        $if (separated != 0) { s[sl] <- ' '; sl += 1; }
+        $if (international) {
+            gl <- m.int_symbol_len;
+            $if (gl > 0 && m.int_symbol[gl - 1] == ' ') { gl -= 1; }
+            k <- 0; $while (k < gl) { s[sl] <- m.int_symbol[k]; sl += 1; k += 1; }
+            gl <- 0;
+        }
+        $else { k <- 0; $while (k < m.symbol_len) { s[sl] <- m.symbol[k]; sl += 1; k += 1; } }
+    }
+    $if (neg) { gl <- m.negative_sign_len; } $else { gl <- m.positive_sign_len; }
+    $if (posn == 0) { $if (!loc_put(out, &n, '(')) { $ret 0 - ERR_I18N_BUFFER_SHORT; } }
+    $if (posn != 0 && posn != 2 && posn != 3 && posn != 4) { k <- 0; $while (k < gl) { $if (!loc_put(out, &n, sign[k])) { $ret 0 - ERR_I18N_BUFFER_SHORT; } k += 1; } }
+    i <- 0;
+    $while (i < sl) {
+        c <- s[i];
+        $if (c == '<') {
+            $if (posn == 3) { k <- 0; $while (k < gl) { $if (!loc_put(out, &n, sign[k])) { $ret 0 - ERR_I18N_BUFFER_SHORT; } k += 1; } }
+        } $else { $if (c == '>') {
+            $if (posn == 4) { k <- 0; $while (k < gl) { $if (!loc_put(out, &n, sign[k])) { $ret 0 - ERR_I18N_BUFFER_SHORT; } k += 1; } }
+        } $else { $if (!loc_put(out, &n, c)) { $ret 0 - ERR_I18N_BUFFER_SHORT; } } }
+        i += 1;
+    }
+    $if (posn == 2) { k <- 0; $while (k < gl) { $if (!loc_put(out, &n, sign[k])) { $ret 0 - ERR_I18N_BUFFER_SHORT; } k += 1; } }
+    $if (posn == 0) { $if (!loc_put(out, &n, ')')) { $ret 0 - ERR_I18N_BUFFER_SHORT; } }
+    $ret n as int64;
+}
+
+# the conventions of the active locale: the C locale leaves the fraction digits unspecified, so the answer is the reference error; no other locale can be active
+$fn:"loc_currency"(float64 val, bool symbol, bool international, &[uint8] out) -> int64 {
+    $var: LocaleConv c;
+    loc_locale_conv(&c);
+    $if (c.frac_digits == CHAR_MAX || c.int_frac_digits == CHAR_MAX) { $ret 0 - ERR_I18N_FORMAT; }
+    $ret 0 - ERR_I18N_UNSUPPORTED_LOCALE;
+}

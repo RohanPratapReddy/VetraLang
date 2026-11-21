@@ -1,0 +1,73 @@
+$lang: 1;
+# formats : the three value formats of annotationlib over type expressions; each line was compared with the reference library (CPython annotationlib: VALUE, FORWARDREF and
+# STRING of a function annotation). Kept different on purpose: for a subscript or union over an unknown name the reference prints an internal placeholder name inside the
+# ForwardRef text; here the source text is kept. The namespace holds Foo (mymod.Foo), mymod.Foo, Callable (collections.abc.Callable) and Literal (typing.Literal).
+$import: $tk::testkit;
+$import: $sc::annotationlib;
+$static: AnnArena a;
+$static: AnnNamespace ns;
+$buf[uint8:1024] o;
+$fn:"show"(uint64 format, uint64 root) {
+    $var: uint64 val <- 0;
+    $var: uint64 len <- 0;
+    $var: int64 st <- ann_evaluate(&a, &ns, root, format, &val);
+    $if (st != 0) { tk_str("ERR"); $ret; }
+    $if (format == 4) { len <- ann_text_of(&a, val, o[0:1024]); tk_bytes(o[0:len]); $ret; }
+    st <- ann_type_repr(&a, val, o[0:1024], &len);
+    tk_bytes(o[0:len]);
+    $ret;
+}
+$fn:"row"(&[uint8] text) {
+    $var: uint64 root <- 0;
+    ann_arena_init(&a);
+    $if (ann_parse(&a, text, &root) != 0) { tk_bytes(text); tk_str(" SYNTAXERROR"); tk_nl(); $ret; }
+    tk_bytes(text); tk_str(" | "); show(1, root); tk_str(" | "); show(3, root); tk_str(" | "); show(4, root); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    ann_ns_init(&ns);
+    ann_ns_add(&ns, "Foo", "mymod.Foo");
+    ann_ns_add(&ns, "mymod.Foo", "mymod.Foo");
+    ann_ns_add(&ns, "Callable", "collections.abc.Callable");
+    ann_ns_add(&ns, "Literal", "typing.Literal");
+    row("int");
+    row("Foo");
+    row("mymod.Foo");
+    row("list[int]");
+    row("list[Foo]");
+    row("dict[str, list[int]]");
+    row("dict[str, tuple[int, ...]]");
+    row("tuple[()]");
+    row("tuple[int, str]");
+    row("int | None");
+    row("Foo | int | None");
+    row("list[int] | dict[str, Foo]");
+    row("None");
+    row("...");
+    row("1");
+    row("\"Foo\"");
+    row("list[\"Foo\"]");
+    row("Callable[[int, str], bool]");
+    row("Callable[..., Foo]");
+    row("Literal[\"a\", 1, True, None]");
+    row("Literal[1]");
+    row("type[Foo]");
+    row("dict[Foo, Foo]");
+    row("set[ frozenset[ int ] ]");
+    row("list [ int ]");
+    row("(int)");
+    row("(int,)");
+    row("Undefined");
+    row("Undefined | None");
+    row("list[Undefined]");
+    row("Undefined[int]");
+    row("dict[str, Undefined] | None");
+    row("Foo | Undefined");
+    row("Callable[[Undefined], int]");
+    row("mymod.Undefined");
+    row("tuple[Undefined, int]");
+    row("list[list[list[Foo]]]");
+    row("Literal[-1]");
+    $ret tk_finish();
+}

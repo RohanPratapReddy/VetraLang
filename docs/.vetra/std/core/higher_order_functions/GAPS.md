@@ -7,7 +7,7 @@ Rigorous tests still to write: every error code of the band produced by its real
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 2 dataclasses | blocked | derive, attributes |
-| 3 enum and flags | not-built | flag boundary arithmetic is writable (FLAG STRICT, CONFORM, EJECT, KEEP) and left for a later pass |
+| 3 enum and flags | subset (`function_flags`) | FlagBoundary arithmetic built and tested against the reference enum: `FLAG_STRICT`, `FLAG_CONFORM`, `FLAG_EJECT`, `FLAG_KEEP`, `ft_flag_check`, `ft_flag_complement`, `ft_flag_contains`, `ft_flag_members` (show_flag_values), `ft_flag_auto_next`; enum classes themselves (`Enum`, `IntEnum`, `StrEnum`, `Flag` as types) need classes and derive |
 | 4 functools | subset (`function_combinators`, level 8) | `ft_reduce[T]`, `ft_partial_call`, `ft_compose_call`, LRU cache `ft_lru_*`; `singledispatch`, `cached_property` blocked (classes) |
 | 5 itertools | subset | `ft_next_combination` index generator; lazy iterators blocked |
 | 6 contextlib, abc, copy, weakref, inspect | blocked | closures, classes, reflection |

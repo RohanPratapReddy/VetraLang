@@ -1,0 +1,57 @@
+$lang: 6;
+# ini_extras : getfloat, defaults, items, write and both interpolations of the INI reader; every line was compared with the reference configparser (ConfigParser with the basic and with the
+# extended interpolation).
+$import: $tk::testkit;
+$import: $sc::config_readers;
+$buf[uint8:4096] store;
+$buf[uint64:700] ent;
+$buf[uint8:2048] o;
+$static: ConfigParser c;
+$fn:"load"(&[uint8] text) {
+    $var: uint64 el <- 0;
+    cfg_init(&c, store[0:4096], ent[0:700]);
+    tk_check("read", cfg_read_string(&c, text, &el) == 0);
+    $ret;
+}
+$fn:"show"(&[uint8] section, &[uint8] key, bool extended) {
+    $var: uint64 n <- 0;
+    $var: int64 st <- cfg_get_interpolated(&c, section, key, extended, o[0:2048], &n);
+    tk_bytes(section); tk_str("."); tk_bytes(key); tk_str(" => ");
+    $if (st == 0) { tk_str("["); tk_bytes(o[0:n]); tk_str("]"); } $else { tk_str("error "); tk_i64(st); }
+    tk_nl();
+    $ret;
+}
+$fn:"flt"(&[uint8] section, &[uint8] key) {
+    $var: float64 f <- 0.0;
+    $var: int64 st <- cfg_getfloat(&c, section, key, &f);
+    $var: uint64 n <- 0;
+    tk_bytes(section); tk_str("."); tk_bytes(key); tk_str(" float => ");
+    $if (st == 0) { tk_str("["); n <- 0; tk_i64((f * 1000.0) as int64); tk_str("]"); } $else { tk_str("error "); tk_i64(st); }
+    tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    tk_init();
+    load("[DEFAULT]\nbase = /srv\npct = 100%%\n[web]\nroot = %(base)s/www\ndeep = %(root)s/files\nlit = 50%% done\nref_default = %(pct)s\nbad_missing = %(nope)s\nbad_syntax = a % b\nbad_unclosed = %(base\nbad_form = %(base)\nloop = %(loop)s\nplain = text\nrate = 2.5\nneg = -1e-3\nnotnum = abc\nunder = 1_000.5\n[other]\nbase = /opt\nroot = %(base)s/bin\nmulti = line1\n  line2\n");
+    show("web", "root", false); show("web", "deep", false); show("web", "lit", false); show("web", "ref_default", false); show("web", "bad_missing", false);
+    show("web", "bad_syntax", false); show("web", "bad_unclosed", false); show("web", "bad_form", false); show("web", "loop", false); show("web", "plain", false);
+    show("other", "root", false); show("other", "multi", false); show("web", "ROOT", false); show("web", "nokey", false); show("nosection", "x", false); show("DEFAULT", "pct", false);
+    flt("web", "rate"); flt("web", "neg"); flt("web", "notnum"); flt("web", "under"); flt("web", "nokey");
+    tk_label("defaults"); n <- cfg_default_count(&c); tk_u64(n); k <- 0; $while (k < n) { tk_str(" "); n <- cfg_default_at(&c, k, o[0:2048]); tk_bytes(o[0:n]); n <- cfg_default_count(&c); k += 1; } tk_nl();
+    tk_label("items"); k <- 0; $while (k < 8) { n <- cfg_item_name(&c, "other", k, o[0:2048]); $if (n > 0) { tk_str(" "); tk_bytes(o[0:n]); } k += 1; } tk_nl();
+    tk_check("item_value", cfg_item_value(&c, "other", 0, o[0:2048], &n) == 0 && n == 4 && cfg_item_value(&c, "other", 2, o[0:2048], &n) == 0 && cfg_item_value(&c, "other", 3, o[0:2048], &n) == 0 && cfg_item_value(&c, "other", 4, o[0:2048], &n) == CFG_ERR_NO_OPTION);
+    tk_check("write_spaced", cfg_write(&c, true, o[0:2048], &n) == 0);
+    tk_bytes(o[0:n]);
+    tk_check("write_dense", cfg_write(&c, false, o[0:2048], &n) == 0);
+    tk_bytes(o[0:n]);
+    tk_check("write_full", cfg_write(&c, true, o[0:20], &n) == CFG_ERR_FULL);
+    load("[common]\nhome = /root\n[app]\ndir = ${common:home}/app\nlogs = ${dir}/logs\ncost = $$5\nmiss = ${nothing}\nbad = $x\nnested = ${logs}/old\nbadsect = ${nosect:x}\ntoomany = ${a:b:c}\nunclosed = ${dir\nempty = ${}\nloop = ${loop}\nlast = trailing$\n");
+    show("app", "dir", true); show("app", "logs", true); show("app", "cost", true); show("app", "miss", true); show("app", "bad", true); show("app", "nested", true);
+    show("app", "badsect", true); show("app", "toomany", true); show("app", "unclosed", true); show("app", "empty", true); show("app", "loop", true); show("app", "last", true);
+    load("[s]\nk = v\n");
+    tk_check("write_plain", cfg_write(&c, true, o[0:2048], &n) == 0);
+    tk_bytes(o[0:n]);
+    $ret tk_finish();
+}

@@ -1,0 +1,74 @@
+$lang: 1;
+# keys_and_paths : the search path, the key checks, loading by key and file, and the path traversal refusals of zoneinfo.
+$import: $tk::testkit;
+$import: $sc::zoneinfo;
+$import: $stdlib::clib;
+$static: ZoneInfo z;
+$static: ZoneSearch s;
+$buf[uint8:300] longkey;
+$buf[uint8:64] ent;
+$buf[uint8:8] withnul;
+$fn:"entry"(uint64 i) {
+    $var: uint64 n <- zs_entry(&s, i, ent[0:64]);
+    tk_bytes(ent[0:n]);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0;
+    tk_init();
+    # the key check
+    tk_check("key_plain", zi_key_ok("UTC") && zi_key_ok("America/New_York") && zi_key_ok("Etc/GMT+5") && zi_key_ok("a.b/c.d") && zi_key_ok("..x") && zi_key_ok("x.."));
+    tk_check("key_empty", !zi_key_ok(""));
+    tk_check("key_absolute", !zi_key_ok("/etc/passwd"));
+    tk_check("key_dotdot", !zi_key_ok("..") && !zi_key_ok("../x") && !zi_key_ok("a/../b") && !zi_key_ok("a/..") && !zi_key_ok("../../../etc/passwd"));
+    tk_check("key_dot", !zi_key_ok(".") && !zi_key_ok("./a") && !zi_key_ok("a/./b") && !zi_key_ok("a/."));
+    tk_check("key_empty_segment", !zi_key_ok("a//b") && !zi_key_ok("a/"));
+    tk_check("key_control", !zi_key_ok("a\tb") && !zi_key_ok("a\x7fb"));
+    withnul[0] <- 'a'; withnul[1] <- 0; withnul[2] <- 'b';
+    tk_check("key_nul", !zi_key_ok(withnul[0:3]));
+    i <- 0;
+    $while (i < 256) { longkey[i] <- 'a'; i += 1; }
+    tk_check("key_length", zi_key_ok(longkey[0:255]) && !zi_key_ok(longkey[0:256]));
+    # the search path
+    tk_label("reset_count"); tk_i64(zs_reset(&s, "/usr/share/zoneinfo:relative/dir::/etc/zoneinfo:also_relative")); tk_str(" "); tk_u64(s.invalid); tk_nl();
+    tk_label("entries"); tk_u64(zs_count(&s)); tk_str(" "); entry(0); tk_str(" "); entry(1); tk_str(" "); tk_u64(zs_entry(&s, 2, ent[0:64])); tk_nl();
+    tk_label("trailing_slash"); tk_i64(zs_reset(&s, "/usr/share/zoneinfo///")); tk_str(" "); entry(0); tk_nl();
+    tk_label("root_dir"); tk_i64(zs_reset(&s, "/")); tk_str(" "); entry(0); tk_nl();
+    tk_label("empty_list"); tk_i64(zs_reset(&s, "")); tk_str(" "); tk_u64(s.invalid); tk_nl();
+    tk_label("only_relative"); tk_i64(zs_reset(&s, "a:b:c")); tk_str(" "); tk_u64(s.invalid); tk_nl();
+    tk_label("too_many"); tk_i64(zs_reset(&s, "/a:/b:/c:/d:/e:/f:/g:/h:/i:/j")); tk_str(" "); tk_u64(s.invalid); tk_nl();
+    # defaults and the environment
+    c_unsetenv("TZPATH"); c_unsetenv("TZDIR");
+    zs_default(&s);
+    tk_label("default"); tk_u64(zs_count(&s)); tk_str(" "); entry(0); tk_str(" "); entry(1); tk_str(" "); entry(2); tk_str(" "); entry(3); tk_nl();
+    c_setenv("TZDIR", "/etc/zoneinfo", true);
+    zs_default(&s);
+    tk_label("tzdir"); tk_u64(zs_count(&s)); tk_str(" "); entry(0); tk_nl();
+    c_setenv("TZDIR", "relative", true);
+    zs_default(&s);
+    tk_label("tzdir_relative_falls_back"); tk_u64(zs_count(&s)); tk_str(" "); entry(0); tk_nl();
+    c_setenv("TZPATH", "/usr/share/zoneinfo:rel:/usr/lib/zoneinfo", true);
+    zs_default(&s);
+    tk_label("tzpath"); tk_u64(zs_count(&s)); tk_str(" "); tk_u64(s.invalid); tk_str(" "); entry(0); tk_str(" "); entry(1); tk_nl();
+    c_unsetenv("TZPATH"); c_unsetenv("TZDIR");
+    # loading
+    zs_reset(&s, "/usr/share/zoneinfo");
+    tk_label("load_utc"); tk_i64(zi_from_key(&s, "UTC", &z)); tk_nl();
+    tk_label("load_nested"); tk_i64(zi_from_key(&s, "America/Argentina/Buenos_Aires", &z)); tk_nl();
+    tk_label("load_missing"); tk_i64(zi_from_key(&s, "No/Such_Zone", &z)); tk_nl();
+    tk_label("load_directory"); tk_i64(zi_from_key(&s, "America", &z)); tk_nl();
+    tk_label("load_text_file"); tk_i64(zi_from_key(&s, "zone.tab", &z)); tk_nl();
+    tk_label("load_traversal"); tk_i64(zi_from_key(&s, "../../../etc/passwd", &z)); tk_nl();
+    tk_label("load_absolute"); tk_i64(zi_from_key(&s, "/etc/passwd", &z)); tk_nl();
+    zs_reset(&s, "/no/such/dir:/usr/share/zoneinfo");
+    tk_label("second_dir"); tk_i64(zi_from_key(&s, "Asia/Tokyo", &z)); tk_nl();
+    zs_reset(&s, "");
+    tk_label("no_database"); tk_i64(zi_from_key(&s, "UTC", &z)); tk_nl();
+    # files
+    tk_label("file_ok"); tk_i64(zi_from_file("/usr/share/zoneinfo/Asia/Tokyo", &z)); tk_nl();
+    tk_label("file_missing"); tk_i64(zi_from_file("/no/such/file", &z)); tk_nl();
+    tk_label("file_empty_name"); tk_i64(zi_from_file("", &z)); tk_nl();
+    tk_label("file_not_tzif"); tk_i64(zi_from_file("/etc/passwd", &z)); tk_nl();
+    tk_check("status_names", ZONEINFO_OK == 0 && ZONEINFO_ERR_BAD_KEY == 1 && ZONEINFO_ERR_NOT_FOUND == 2 && ZONEINFO_ERR_BAD_FILE == 3 && ZONEINFO_ERR_BAD_FOOTER == 4 && ZONEINFO_ERR_TOO_LARGE == 5 && ZONEINFO_ERR_BAD_PATH == 6 && ZONEINFO_ERR_BUFFER_SHORT == 7 && ZONEINFO_ERR_PATH_FULL == 8 && ZONEINFO_ERR_RANGE == 9 && ZONEINFO_ERR_BAD_RULE == 10);
+    $ret tk_finish();
+}

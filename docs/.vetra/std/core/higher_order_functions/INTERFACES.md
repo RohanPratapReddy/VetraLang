@@ -1,7 +1,7 @@
 # higher_order_functions module: interfaces and conventions
 
 Facade `vpi.vtra`; import `$import: $sc::higher_order_functions;`. Level 1 error parts, level 8 function parts. The documents need generics, traits, closures or async (compiler gates not built), so this module holds the error bands and the pure models listed below.
-Statuses: int64, 0 success, positive registered code, -38 (ENOSYS) for the stubs.
+Statuses: int64, 0 success, positive registered code.
 
 Parts of the function side (former `functional_dataclasses`): `function_errors` (FunctoolsError 14020 .. 14038, `FUNC_E_*`); `function_combinators` (level 8): `ft_reduce`, `ft_partial_call`, `ft_compose_call`, `LruCache` with `ft_lru_init/call`, `ft_next_combination`.
 

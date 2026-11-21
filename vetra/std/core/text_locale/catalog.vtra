@@ -1,5 +1,5 @@
 $lang: 1;
-# catalog.vtra : GNU .mo reader over bytes in memory, text domain state, language expansion (doc 2.1, 2.2). Reading catalog files from disk is a stub.
+# catalog.vtra : GNU .mo reader over bytes in memory, text domain state, language expansion (doc 2.1, 2.2). Catalog files are found and read by translations.vtra.
 $import: ./errors;
 $import: ./plural;
 $const: uint64 MO_MAGIC <- 0x950412DE;
@@ -130,6 +130,7 @@ $fn:"loc_bind_text_domain"(&[uint8] dir) -> int64 {
     $ret 0;
 }
 $fn:"loc_localedir_length"() -> uint64 { $ret loc_localedir_len; }
+$fn:"loc_bound_dir"() -> &[uint8] { $ret loc_localedir[0:loc_localedir_len]; }
 # language expansion of find(): lang[_TERRITORY][.codeset][@modifier] gives every sub combination, most specific first, newline separated in out. Returns the length or -1.
 $fn:"loc_expand_lang"(&[uint8] lang, &[uint8] out) -> int64 {
     $var: uint64 ls <- 0; $var: uint64 le <- lang.len; $var: uint64 ts <- 0; $var: uint64 te <- 0; $var: uint64 cs <- 0; $var: uint64 ce <- 0; $var: uint64 ms <- 0; $var: uint64 me <- 0;
@@ -156,6 +157,3 @@ $fn:"loc_expand_lang"(&[uint8] lang, &[uint8] out) -> int64 {
     }
     $ret pos as int64;
 }
-$fn:"loc_find_catalog"(&[uint8] domain) -> int64 { $ret 0 - ERR_I18N_NOT_IMPLEMENTED; }
-$fn:"loc_translation"(&[uint8] domain) -> int64 { $ret 0 - ERR_I18N_NOT_IMPLEMENTED; }
-$fn:"loc_install_translations"(&[uint8] domain) -> int64 { $ret 0 - ERR_I18N_NOT_IMPLEMENTED; }

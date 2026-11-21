@@ -1,5 +1,6 @@
 $lang: 1;
-# stringprep.vtra : RFC 3454 tables by meaning (doc 2.5). All take a code point. Tables A.1 (unassigned), B.2 and B.3 (full folding), and D.2 are subsets, see docs/.vetra/std/core/text_locale/GAPS.md.
+# stringprep.vtra : RFC 3454 tables by meaning (doc 2.5). All take a code point. The tables A.1, B.2, B.3 and D.2 are data driven from the Unicode 3.2 database (stringprep_tables.vtra).
+$import: ./stringprep_tables;
 $fn:"sp_in"(uint64 cp, uint64 lo, uint64 hi) -> bool { $ret cp >= lo && cp <= hi; }
 $fn:"in_table_commonly_mapped_to_nothing"(uint64 cp) -> bool {
     $ret cp == 0xAD || cp == 0x34F || cp == 0x1806 || sp_in(cp, 0x180B, 0x180D) || sp_in(cp, 0x200B, 0x200D) || cp == 0x2060 || sp_in(cp, 0xFE00, 0xFE0F) || cp == 0xFEFF;
@@ -32,27 +33,35 @@ $fn:"in_table_bidi_right_to_left"(uint64 cp) -> bool {
       || sp_in(cp, 0xFB46, 0xFBB1) || sp_in(cp, 0xFBD3, 0xFD3D) || sp_in(cp, 0xFD50, 0xFD8F) || sp_in(cp, 0xFD92, 0xFDC7) || sp_in(cp, 0xFDF0, 0xFDFC)
       || sp_in(cp, 0xFE70, 0xFE74) || sp_in(cp, 0xFE76, 0xFEFC);
 }
-# D.2 subset: Latin letters and the Latin-1 letters only
-$fn:"in_table_bidi_left_to_right"(uint64 cp) -> bool {
-    $ret sp_in(cp, 0x41, 0x5A) || sp_in(cp, 0x61, 0x7A) || cp == 0xAA || cp == 0xB5 || cp == 0xBA || sp_in(cp, 0xC0, 0xD6) || sp_in(cp, 0xD8, 0xF6) || sp_in(cp, 0xF8, 0x2B8)
-      || sp_in(cp, 0x900, 0x93D) || sp_in(cp, 0x3041, 0x3094) || sp_in(cp, 0x4E00, 0x9FA5);
+# D.2: the characters with bidirectional property L, from the Unicode 3.2 data (stringprep_tables.vtra)
+$fn:"in_table_bidi_left_to_right"(uint64 cp) -> bool { $ret sp_range_has(sp_table_left_to_right(), cp); }
+# A.1: the code points unassigned in Unicode 3.2
+$fn:"in_table_unassigned"(uint64 cp) -> bool { $ret sp_range_has(sp_table_unassigned(), cp); }
+# the code point as UTF-8 at out[at..]; false when out is too small or cp is not a scalar value
+$fn:"sp_put_utf8"(&[uint8] out, uint64 at, uint64 f) -> int64 {
+    $if (f < 0x80) { $if (out.len < at + 1) { $ret -1; } out[at] <- f as uint8; $ret 1; }
+    $if (f < 0x800) { $if (out.len < at + 2) { $ret -1; } out[at] <- (0xC0 | (f >&s 6)) as uint8; out[at + 1] <- (0x80 | (f & 0x3F)) as uint8; $ret 2; }
+    $if (f < 0x10000) { $if (out.len < at + 3) { $ret -1; } out[at] <- (0xE0 | (f >&s 12)) as uint8; out[at + 1] <- (0x80 | ((f >&s 6) & 0x3F)) as uint8; out[at + 2] <- (0x80 | (f & 0x3F)) as uint8; $ret 3; }
+    $if (f > 0x10FFFF || out.len < at + 4) { $ret -1; }
+    out[at] <- (0xF0 | (f >&s 18)) as uint8; out[at + 1] <- (0x80 | ((f >&s 12) & 0x3F)) as uint8; out[at + 2] <- (0x80 | ((f >&s 6) & 0x3F)) as uint8; out[at + 3] <- (0x80 | (f & 0x3F)) as uint8;
+    $ret 4;
 }
-# A.1 is not carried (needs the Unicode 3.2 assignment data): always false
-$fn:"in_table_unassigned"(uint64 cp) -> bool { $ret false; }
-# B.3 and B.2 subset: ASCII and Latin-1 upper case letters fold to lower case; writes the folded code point as UTF-8 to out, returns the length
-$fn:"map_table_case_fold"(uint64 cp, &[uint8] out) -> int64 {
-    $var: uint64 f <- cp;
-    $if (sp_in(cp, 0x41, 0x5A) || (sp_in(cp, 0xC0, 0xDE) && cp != 0xD7)) { f <- cp + 32; }
-    $if (cp == 0xDF) {
-        $if (out.len < 2) { $ret -1; }
-        out[0] <- 's'; out[1] <- 's';
-        $ret 2;
+# the folded form of a code point from a folding table, as UTF-8 in out: the length, or minus one when out is too small
+$fn:"sp_fold_utf8"(&[uint8] table, uint64 cp, &[uint8] out) -> int64 {
+    $var: Arr[uint64:4] f;
+    $var: uint64 n <- sp_fold_find(table, cp, f[0:4]);
+    $var: uint64 i <- 0;
+    $var: uint64 pos <- 0;
+    $var: int64 w <- 0;
+    $if (n == 0) { $ret sp_put_utf8(out, 0, cp); }
+    $while (i < n) {
+        w <- sp_put_utf8(out, pos, f[i]);
+        $if (w < 0) { $ret -1; }
+        pos += w as uint64; i += 1;
     }
-    $if (f < 0x80) { $if (out.len < 1) { $ret -1; } out[0] <- f as uint8; $ret 1; }
-    $if (f < 0x800) { $if (out.len < 2) { $ret -1; } out[0] <- (0xC0 | (f >&s 6)) as uint8; out[1] <- (0x80 | (f & 0x3F)) as uint8; $ret 2; }
-    $if (out.len < 3) { $ret -1; }
-    $if (f > 0xFFFF) { $ret -1; }
-    out[0] <- (0xE0 | (f >&s 12)) as uint8; out[1] <- (0x80 | ((f >&s 6) & 0x3F)) as uint8; out[2] <- (0x80 | (f & 0x3F)) as uint8;
-    $ret 3;
+    $ret pos as int64;
 }
-$fn:"map_table_nfkc_case_fold"(uint64 cp, &[uint8] out) -> int64 { $ret map_table_case_fold(cp, out); }
+# B.3: case folding for use with no normalization (Unicode 3.2 full folding)
+$fn:"map_table_case_fold"(uint64 cp, &[uint8] out) -> int64 { $ret sp_fold_utf8(sp_table_case_fold(), cp, out); }
+# B.2: case folding for use with NFKC
+$fn:"map_table_nfkc_case_fold"(uint64 cp, &[uint8] out) -> int64 { $ret sp_fold_utf8(sp_table_nfkc_case_fold(), cp, out); }
