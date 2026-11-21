@@ -1,0 +1,56 @@
+$lang: 1;
+# convert : conversion, display units, affine units, named derived units, dimension queries, rounding (answers worked by hand, see convert.expect).
+$import: $tk::testkit;
+$import: $sm::units::base;
+$buf[int64:24] a;
+$buf[int64:24] b;
+$buf[int64:24] c;
+$buf[uint8:160] tb;
+
+$fn:"pq"(str t, &[int64] q) -> int64 { $ret un_parse_quantity(t, 0, t.len, q); }
+$fn:"show"(&[int64] q) { $var: uint64 n <- 0; $var: int64 st <- un_format(q, tb[0:160], 160, &n); $if (st != 0) { tk_i64(st); tk_nl(); $ret; } tk_bytes(tb[0:n]); tk_nl(); $ret; }
+$fn:"inu"(str x, str u) {
+    $var: uint64 n <- 0; $var: int64 st <- pq(x, a[0:24]);
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    st <- un_format_in_units(a[0:24], u, 0, u.len, tb[0:160], 160, &n);
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    tk_bytes(tb[0:n]); tk_nl(); $ret;
+}
+$fn:"cons"(str x, str y, int64 op) {
+    $var: int64 st <- pq(x, a[0:24]);
+    st <- pq(y, b[0:24]);
+    $if (op == 0) { st <- un_q_mul(a[0:24], b[0:24], c[0:24]); } $else { st <- un_q_div(a[0:24], b[0:24], c[0:24]); }
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    show(c[0:24]); $ret;
+}
+$fn:"rnd"(str x, int64 mode) {
+    $var: int64 st <- pq(x, a[0:24]); un_unit_find("s", 0, 1, b[0:24]);
+    st <- un_q_round_unit(a[0:24], b[0:24], mode, c[0:24]); $if (st != 0) { tk_i64(st); $ret; }
+    $var: uint64 n <- 0; st <- un_format(c[0:24], tb[0:160], 160, &n); tk_bytes(tb[0:n]); tk_str(" "); $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: int64 k <- 0;
+    tk_init();
+    inu("1500ms", "s"); inu("2s", "ms"); inu("1KB", "bit"); inu("1KiB", "B"); inu("1MiB", "KB");
+    inu("20Cel", "Fah"); inu("100Cel", "Fah"); inu("0Fah", "Cel"); inu("32Fah", "Cel"); inu("-40Cel", "Fah"); inu("20Cel", "K");
+    inu("1Hp", "W"); inu("1Psi", "Pa"); inu("1Torr", "Pa"); inu("1Atm", "Bar"); inu("1Ev", "J");
+    inu("180deg", "rad"); inu("1turn", "deg"); inu("1Ly", "Km"); inu("1Pc", "Au");
+    inu("1s", "mts"); inu("1s", "nosuchunit"); inu("1Nat", "bit"); inu("1Hart", "bit"); inu("1Sh", "bit"); inu("1B0_5", "bit"); inu("1B4", "B"); inu("1QiB", "bit");
+    cons("2Kg", "3 mts/s^2", 0); cons("1V", "1A", 0); cons("1J", "1s", 1); cons("1N", "1mts", 0); cons("1mol", "1s", 1);
+    cons("1cdl", "1mts^2", 1); cons("1Wb", "1s", 1); cons("1C", "1s", 1); cons("1J", "1Kg", 1); cons("1Hz", "1s", 0); cons("1s", "1Hz", 0);
+    cons("1Ohm", "1A", 0); cons("1Fd", "1V", 0); cons("1N", "1mts^2", 1);
+    pq("2.5s", a[0:24]); un_unit_find("s", 0, 1, b[0:24]); st <- un_q_to_int(a[0:24], b[0:24], &k); tk_i64(st); tk_nl();
+    pq("1500ms", a[0:24]); un_unit_find("ms", 0, 2, b[0:24]); st <- un_q_to_int(a[0:24], b[0:24], &k); tk_i64(st); tk_i64(k);
+    un_unit_find("s", 0, 1, b[0:24]); st <- un_q_to_int(a[0:24], b[0:24], &k); tk_i64(st); tk_nl();
+    rnd("2.5s", 0); rnd("2.5s", 1); rnd("2.5s", 2); rnd("2.5s", 3); rnd("-2.5s", 0); rnd("-2.5s", 1); rnd("-2.5s", 2); rnd("-2.5s", 3); rnd("2.4s", 2); rnd("-2.4s", 2); tk_nl();
+    pq("2KB/3us", a[0:24]); un_dim_of(a[0:24], b[0:24]); show(b[0:24]);
+    pq("2KB", a[0:24]); pq("5KiB", b[0:24]); tk_i64(un_same_dimension(a[0:24], b[0:24]) as int64);
+    pq("1s", b[0:24]); tk_i64(un_same_dimension(a[0:24], b[0:24]) as int64);
+    pq("3s/1s", a[0:24]); tk_i64(un_is_dimensionless(a[0:24]) as int64); pq("3s", a[0:24]); tk_i64(un_is_dimensionless(a[0:24]) as int64); pq("2 rad", a[0:24]); tk_i64(un_is_dimensionless(a[0:24]) as int64); tk_nl();
+    pq("1s", a[0:24]); un_unit_find("ms", 0, 2, b[0:24]); st <- un_q_convert_to(a[0:24], b[0:24], c[0:24]); tk_i64(st);
+    un_unit_find("mts", 0, 3, b[0:24]); st <- un_q_convert_to(a[0:24], b[0:24], c[0:24]); tk_i64(st); tk_nl();
+    inu("30Cel", "Cel"); pq("30Cel", a[0:24]); pq("20Cel", b[0:24]); st <- un_q_sub(a[0:24], b[0:24], c[0:24]);
+    un_unit_find("Cel", 0, 3, b[0:24]); un_q_in_units(c[0:24], b[0:24], a[0:24]); show(a[0:24]);
+    un_unit_find("Fah", 0, 3, b[0:24]); un_q_in_units(c[0:24], b[0:24], a[0:24]); show(a[0:24]);
+    $ret tk_finish();
+}

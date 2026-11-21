@@ -1,0 +1,23 @@
+$lang: 1;
+# lookup : the generated unit table, 52 spellings with every column (expected lines made by gen_expect.awk from units.table, plus unknown spellings).
+$import: $tk::testkit;
+$import: $sm::units::table;
+$buf[int64:10] o;
+
+$fn:"row"(str s) {
+    $var: uint64 r <- un_find(s, 0, s.len, o[0:10]); $var: int64 i <- 0;
+    tk_u64(r);
+    $if (r != 0) {
+        $while (i < 8) { tk_str(" "); tk_i64(((o[0] >&s (8 * i)) & 255) - 16); i <- i + 1; }
+        i <- 1; $while (i < 10) { tk_str(" "); tk_i64(o[i]); i <- i + 1; }
+    }
+    tk_nl(); $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    row("s"); row("ms"); row("Qs"); row("qs"); row("Kg"); row("g"); row("mts"); row("Km"); row("Pa"); row("GPa"); row("N"); row("J"); row("W"); row("Hz"); row("C"); row("V");
+    row("Fd"); row("Ohm"); row("Sie"); row("Wb"); row("Tsl"); row("Hn"); row("Lx"); row("Kat"); row("mol"); row("cdl"); row("K"); row("Cel"); row("Fah"); row("rad"); row("deg"); row("Pc");
+    row("KB"); row("KiB"); row("YiB"); row("B0_5"); row("bit"); row("Hart"); row("RiB"); row("Psi"); row("Hp");
+    row(""); row("Mts"); row("MS"); row("m"); row("KK"); row("5s"); row("s "); row("u8"); row("f32"); row("Kibit"); row("Kbit");
+    $ret tk_finish();
+}

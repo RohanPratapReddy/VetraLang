@@ -635,6 +635,8 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | :--- | :--- |
 | [`std-physics-library.md`](../std/science/std-physics-library.md) | `std/science/physics/base.vtra` |
 | [`std-physics-library.md`](../std/science/std-physics-library.md) | `std/science/physics/float/` (float helper package of the physics module) |
+| [`units-and-dimensional-analysis.md`](../conventions/units-and-dimensional-analysis.md) | `std/science/units/base.vtra` (quantities, dimensions, arithmetic, conversion, text, registry, containers) |
+| [`units-and-dimensional-analysis.md`](../conventions/units-and-dimensional-analysis.md) | `std/science/units/table.vtra` (unit data generated from units_spec.table) |
 
 ### `std/systems/` (10 Specs -> `vetra/std/systems/`)
 | Specification | Target `.vtra` module |

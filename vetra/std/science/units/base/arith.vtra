@@ -1,0 +1,226 @@
+$lang: 1;
+# arith.vtra : dimension checked quantity arithmetic. Every function returns a status and writes out records; out may alias an operand (compound assignment: add(a, b, a)).
+#   Same dimension required: add sub mod floordiv cmp min max approx_equal. Dimensions combine: mul div pow root. Plain numbers are quantities of dimension zero.
+#   Absolute affine temperatures (kind 1): abs - abs = difference, abs +- difference = abs, abs + abs and difference - abs are errors, mul/div/neg/pow of an absolute temperature need to_base first.
+$import: ./errors;
+$import: ./number;
+$import: ./dimension;
+$import: ./quantity;
+
+$buf[int64:24] un_r;
+$buf[int64:24] un_r2;
+$buf[int64:24] un_r3;
+$buf[int64:24] un_r4;
+$buf[int64:24] un_r5;
+
+$fn:"un_q_add"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 st <- 0; $var: int64 k <- 0;
+    $if (!un_dim_eq(a, b)) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+    $if (a[13] == 1 && b[13] == 1) { $ret ERR_UNIT_ABSOLUTE_TEMPERATURES_ADD; }
+    k <- a[13] + b[13];
+    un_q_copy(a, un_r[0:24]);
+    st <- un_val_add(a, b, un_r[0:24]); $if (st != 0) { $ret st; }
+    un_r[13] <- k;
+    un_q_copy(un_r[0:24], out); $ret UN_OK;
+}
+
+$fn:"un_q_sub"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 st <- 0; $var: int64 k <- 0;
+    $if (!un_dim_eq(a, b)) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+    $if (a[13] == 0 && b[13] == 1) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    k <- a[13] - b[13];
+    un_q_copy(a, un_r[0:24]);
+    st <- un_val_sub(a, b, un_r[0:24]); $if (st != 0) { $ret st; }
+    un_r[13] <- k;
+    un_q_copy(un_r[0:24], out); $ret UN_OK;
+}
+
+$fn:"un_q_cmp"(&[int64] a, &[int64] b, &int64 c) -> int64 {
+    $if (!un_dim_eq(a, b)) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+    $if (a[13] != b[13]) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    $ret un_val_cmp(a, b, c);
+}
+
+$fn:"un_q_eq"(&[int64] a, &[int64] b, &bool r) -> int64 {
+    $var: int64 c <- 0; $var: int64 st <- un_q_cmp(a, b, &c);
+    $if (st != 0) { $ret st; }
+    *r <- c == 0; $ret UN_OK;
+}
+
+$fn:"un_q_lt"(&[int64] a, &[int64] b, &bool r) -> int64 {
+    $var: int64 c <- 0; $var: int64 st <- un_q_cmp(a, b, &c);
+    $if (st != 0) { $ret st; }
+    *r <- c < 0; $ret UN_OK;
+}
+
+$fn:"un_q_min"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 c <- 0; $var: int64 st <- un_q_cmp(a, b, &c);
+    $if (st != 0) { $ret st; }
+    $if (c <= 0) { un_q_copy(a, out); } $else { un_q_copy(b, out); }
+    $ret UN_OK;
+}
+
+$fn:"un_q_max"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 c <- 0; $var: int64 st <- un_q_cmp(a, b, &c);
+    $if (st != 0) { $ret st; }
+    $if (c >= 0) { un_q_copy(a, out); } $else { un_q_copy(b, out); }
+    $ret UN_OK;
+}
+
+$fn:"un_q_mul"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 st <- 0;
+    $if (a[13] != 0 || b[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    un_q_zero(un_r[0:24]);
+    st <- un_dim_combine(a, b, 1, un_r[0:24]); $if (st != 0) { $ret st; }
+    st <- un_val_mul(a, b, un_r[0:24]); $if (st != 0) { $ret st; }
+    un_q_copy(un_r[0:24], out); $ret UN_OK;
+}
+
+$fn:"un_q_div"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 st <- 0;
+    $if (a[13] != 0 || b[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    $if (b[0] == 0) { $ret ERR_UNIT_DIVIDE_BY_ZERO; }
+    un_q_zero(un_r[0:24]);
+    st <- un_dim_combine(a, b, -1, un_r[0:24]); $if (st != 0) { $ret st; }
+    st <- un_val_div(a, b, un_r[0:24]); $if (st != 0) { $ret st; }
+    un_q_copy(un_r[0:24], out); $ret UN_OK;
+}
+
+$fn:"un_q_neg"(&[int64] a, &[int64] out) -> int64 {
+    $if (a[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    un_q_copy(a, un_r[0:24]);
+    $if (un_neg(a[0], &un_r[0]) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    un_q_copy(un_r[0:24], out); $ret UN_OK;
+}
+
+$fn:"un_q_abs"(&[int64] a, &[int64] out) -> int64 {
+    $if (a[0] < 0) { $ret un_q_neg(a, out); }
+    un_q_copy(a, out); $ret UN_OK;
+}
+
+# the ratio of two quantities of one dimension as floor(a / b) (a plain integer)
+$fn:"un_q_floordiv"(&[int64] a, &[int64] b, &int64 k) -> int64 {
+    $var: int64 n <- 0; $var: int64 d <- 0; $var: int64 st <- 0;
+    $if (!un_dim_eq(a, b)) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+    $if (a[13] != 0 || b[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    $if (b[0] == 0) { $ret ERR_UNIT_DIVIDE_BY_ZERO; }
+    un_q_copy(a, un_r2[0:24]);
+    st <- un_val_div(a, b, un_r2[0:24]); $if (st != 0) { $ret st; }
+    st <- un_val_ratio(un_r2[0:24], &n, &d); $if (st != 0) { $ret st; }
+    *k <- n // d; $ret UN_OK;
+}
+
+# a - b * floor(a / b), the dimension of a
+$fn:"un_q_mod"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
+    $var: int64 k <- 0; $var: int64 st <- un_q_floordiv(a, b, &k); $var: int64 m <- 0;
+    $if (st != 0) { $ret st; }
+    un_q_copy(b, un_r3[0:24]);
+    $if (un_mul(b[0], k, &m) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    un_r3[0] <- m;
+    st <- un_q_norm(un_r3[0:24]); $if (st != 0) { $ret st; }
+    $ret un_q_sub(a, un_r3[0:24], out);
+}
+
+# percent: a * pn / (pd * 100), a plain number pn / pd percent of a quantity (the dimension is kept)
+$fn:"un_q_percent"(&[int64] a, int64 pn, int64 pd, &[int64] out) -> int64 {
+    $var: int64 st <- 0; $var: int64 d <- 0;
+    $if (pd == 0) { $ret ERR_UNIT_DIVIDE_BY_ZERO; }
+    $if (a[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    $if (un_mul(pd, 100, &d) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    un_q_plain(pn, d, 0, un_r2[0:24]);
+    un_q_copy(a, un_r[0:24]);
+    st <- un_val_mul(a, un_r2[0:24], un_r[0:24]); $if (st != 0) { $ret st; }
+    un_q_copy(un_r[0:24], out); $ret UN_OK;
+}
+
+# value power by the integer e (negative: inverse) on the value slots of v (tags scale too)
+$fn:"un_val_ipow"(&[int64] v, int64 e, &[int64] out) -> int64 {
+    $var: int64 n <- 0; $var: int64 d <- 0; $var: int64 ae <- un_abs(e); $var: int64 st <- 0;
+    $if (e == UN_MIN_I64) { $ret ERR_UNIT_OVERFLOW; }
+    $if (un_ipow(un_abs(v[0]), ae, &n) != 0 || un_ipow(v[1], ae, &d) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    $if (v[0] < 0 && ae % 2 == 1) { n <- 0 - n; }
+    out[2] <- v[2] * e; out[3] <- v[3] * e; out[14] <- v[14] * e; out[15] <- v[15] * e; out[16] <- v[16] * e;
+    $if (e >= 0) { out[0] <- n; out[1] <- d; }
+    $else {
+        $if (n == 0) { $ret ERR_UNIT_DIVIDE_BY_ZERO; }
+        out[0] <- d; out[1] <- n;
+    }
+    $ret un_q_norm(out);
+}
+
+# the exact r-th root of the value (r >= 1): perfect powers only, else ERR_UNIT_CONVERSION_NOT_EXACT
+$fn:"un_val_root"(&[int64] v, int64 r, &[int64] out) -> int64 {
+    $var: int64 n <- v[0]; $var: int64 d <- v[1]; $var: int64 e10 <- v[2]; $var: int64 e2 <- v[3]; $var: int64 m <- 0; $var: int64 p <- 0; $var: int64 neg <- 0;
+    $if (r == 1) { out[0] <- v[0]; out[1] <- v[1]; out[2] <- v[2]; out[3] <- v[3]; out[14] <- v[14]; out[15] <- v[15]; out[16] <- v[16]; $ret UN_OK; }
+    $if (n == 0) { out[0] <- 0; out[1] <- 1; out[2] <- 0; out[3] <- 0; out[14] <- 0; out[15] <- 0; out[16] <- 0; $ret UN_OK; }
+    $if (v[14] % r != 0 || v[15] % r != 0 || v[16] % r != 0) { $ret ERR_UNIT_CONVERSION_NOT_EXACT; }
+    $if (n < 0) { $if (r % 2 == 0) { $ret ERR_UNIT_CONVERSION_NOT_EXACT; } neg <- 1; n <- 0 - n; }
+    m <- e10 % r;
+    $if (un_pow10(m, &p) != 0 || un_mul(n, p, &n) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    e10 <- e10 - m;
+    m <- e2 % r;
+    $if (un_pow2(m, &p) != 0 || un_mul(n, p, &n) != 0) { $ret ERR_UNIT_OVERFLOW; }
+    e2 <- e2 - m;
+    $if (un_iroot(n, r, &n) != 0 || un_iroot(d, r, &d) != 0) { $ret ERR_UNIT_CONVERSION_NOT_EXACT; }
+    $if (neg == 1) { n <- 0 - n; }
+    out[0] <- n; out[1] <- d; out[2] <- e10 // r; out[3] <- e2 // r;
+    out[14] <- v[14] // r; out[15] <- v[15] // r; out[16] <- v[16] // r;
+    $ret un_q_norm(out);
+}
+
+# a ^ (p / r): integer or rational exponent (r >= 1); the dimension is multiplied; absolute temperatures first need to_base
+$fn:"un_q_pow"(&[int64] a, int64 p, int64 r, &[int64] out) -> int64 {
+    $var: int64 st <- 0; $var: int64 g <- un_gcd(p, r);
+    $if (r < 1) { $ret ERR_UNIT_EXPONENT_NOT_RATIONAL; }
+    $if (a[13] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    $if (g > 1) { p <- p // g; r <- r // g; }
+    $if (p == 0) { $ret un_q_plain(1, 1, 0, out); }
+    un_q_copy(a, un_r[0:24]);
+    st <- un_dim_power(a, p, r, un_r[0:24]); $if (st != 0) { $ret st; }
+    st <- un_val_root(a, r, un_r2[0:24]); $if (st != 0) { $ret st; }
+    st <- un_val_ipow(un_r2[0:24], p, un_r[0:24]); $if (st != 0) { $ret st; }
+    un_q_copy(un_r[0:24], out); $ret UN_OK;
+}
+
+$fn:"un_q_root"(&[int64] a, int64 n, &[int64] out) -> int64 { $ret un_q_pow(a, 1, n, out); }
+$fn:"un_q_sqrt"(&[int64] a, &[int64] out) -> int64 { $ret un_q_pow(a, 1, 2, out); }
+
+# the exponent is a plain quantity: it must be dimensionless and an exact rational with a denominator of at most 12 (else ERR_UNIT_EXPONENT_NOT_RATIONAL)
+$fn:"un_q_pow_q"(&[int64] a, &[int64] e, &[int64] out) -> int64 {
+    $var: int64 n <- 0; $var: int64 d <- 0; $var: int64 st <- 0;
+    $if (!un_dim_is_zero(e) || e[13] != 0) { $ret ERR_UNIT_ARGUMENT_NOT_DIMENSIONLESS; }
+    st <- un_val_ratio(e, &n, &d);
+    $if (st != 0) { $ret ERR_UNIT_EXPONENT_NOT_RATIONAL; }
+    $if (d > 12) { $ret ERR_UNIT_EXPONENT_NOT_RATIONAL; }
+    $ret un_q_pow(a, n, d, out);
+}
+
+# transcendental functions (exp ln log sin cos tan asin acos atan sinh cosh tanh erf gamma ...) need a dimensionless argument; an angle is dimensionless
+$fn:"un_q_check_dimensionless"(&[int64] a) -> int64 {
+    $if (!un_dim_is_zero(a) || a[13] != 0) { $ret ERR_UNIT_ARGUMENT_NOT_DIMENSIONLESS; }
+    $ret UN_OK;
+}
+
+# atan2(y, x): y and x of the same dimension (the result is an angle)
+$fn:"un_q_check_same_dimension"(&[int64] a, &[int64] b) -> int64 {
+    $if (!un_dim_eq(a, b)) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+    $ret UN_OK;
+}
+
+# equality with tolerance: |a - b| <= tol where tol has the dimension of a (absolute) or is a plain number (relative to the larger magnitude)
+$fn:"un_q_approx_equal"(&[int64] a, &[int64] b, &[int64] tol, &bool r) -> int64 {
+    $var: int64 st <- 0; $var: int64 c <- 0;
+    st <- un_q_sub(a, b, un_r4[0:24]); $if (st != 0) { $ret st; }
+    st <- un_q_abs(un_r4[0:24], un_r4[0:24]); $if (st != 0) { $ret st; }
+    $if (un_dim_eq(tol, a)) {
+        st <- un_q_cmp(un_r4[0:24], tol, &c); $if (st != 0) { $ret st; }
+        *r <- c <= 0; $ret UN_OK;
+    }
+    $if (!un_dim_is_zero(tol)) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+    st <- un_q_abs(a, un_r3[0:24]); $if (st != 0) { $ret st; }
+    st <- un_q_abs(b, un_r5[0:24]); $if (st != 0) { $ret st; }
+    st <- un_q_max(un_r3[0:24], un_r5[0:24], un_r3[0:24]); $if (st != 0) { $ret st; }
+    st <- un_q_mul(un_r3[0:24], tol, un_r3[0:24]); $if (st != 0) { $ret st; }
+    st <- un_q_cmp(un_r4[0:24], un_r3[0:24], &c); $if (st != 0) { $ret st; }
+    *r <- c <= 0; $ret UN_OK;
+}

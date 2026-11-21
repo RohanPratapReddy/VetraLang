@@ -1,0 +1,93 @@
+$lang: 1;
+# convert.vtra : making quantities from numbers and units, conversion, dimension queries.
+#   un_q_make(vn, vd, e10, unit, out)           out = vn / vd * 10^e10 of the unit record (an affine unit gives an absolute temperature, kind 1)
+#   un_q_in_units(q, unit, plain)               the number of units in q as a plain quantity; a different dimension is ERR_UNIT_DIMENSION_MISMATCH; inexact irrational tags stay in the plain record
+#   un_q_convert_to(q, unit, out)               checked: same dimension (the coherent storage keeps the value; unit only names the display unit)
+#   un_q_to_base(q, out)                        an absolute temperature becomes a plain kelvin quantity (kind 0)
+#   un_q_to_int(q, unit, &int64)                the whole number of units, else ERR_UNIT_CONVERSION_NOT_EXACT
+#   un_q_round_unit(q, unit, mode, out)         mode 0 floor 1 ceil 2 round half away from zero 3 truncate, to a whole number of units
+#   un_dim_of(q, out)  un_same_dimension(a, b)  un_is_dimensionless(q)
+$import: ./errors;
+$import: ./number;
+$import: ./dimension;
+$import: ./quantity;
+$import: ./arith;
+$import: ./registry;
+
+$buf[int64:24] un_c1;
+$buf[int64:24] un_c2;
+$buf[int64:24] un_c3;
+
+$fn:"un_q_make"(int64 vn, int64 vd, int64 e10, &[int64] unit, &[int64] out) -> int64 {
+    $var: int64 st <- 0;
+    st <- un_q_plain(vn, vd, e10, un_c1[0:24]); $if (st != 0) { $ret st; }
+    un_q_copy(unit, un_c2[0:24]);
+    st <- un_val_mul(unit, un_c1[0:24], un_c2[0:24]); $if (st != 0) { $ret st; }
+    $if (unit[17] != 0) {
+        st <- un_q_plain(unit[18], unit[19], unit[20], un_c3[0:24]); $if (st != 0) { $ret st; }
+        st <- un_val_add(un_c2[0:24], un_c3[0:24], un_c2[0:24]); $if (st != 0) { $ret st; }
+        un_c2[13] <- 1;
+    }
+    un_c2[17] <- 0; un_c2[18] <- 0; un_c2[19] <- 0; un_c2[20] <- 0;
+    un_q_copy(un_c2[0:24], out); $ret UN_OK;
+}
+
+$fn:"un_q_make_unit"(int64 vn, int64 vd, int64 e10, &[uint8] s, uint64 a, uint64 n, &[int64] out) -> int64 {
+    $var: int64 st <- un_unit_find(s, a, n, un_c3[0:24]);
+    $if (st != 0) { $ret st; }
+    $ret un_q_make(vn, vd, e10, un_c3[0:24], out);
+}
+
+$fn:"un_q_in_units"(&[int64] q, &[int64] unit, &[int64] plain) -> int64 {
+    $var: int64 st <- 0;
+    $if (!un_dim_eq(q, unit)) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+    un_q_copy(q, un_c1[0:24]);
+    $if (q[13] == 1 && unit[17] != 0) {
+        st <- un_q_plain(unit[18], unit[19], unit[20], un_c3[0:24]); $if (st != 0) { $ret st; }
+        st <- un_val_sub(q, un_c3[0:24], un_c1[0:24]); $if (st != 0) { $ret st; }
+    }
+    un_q_zero(un_c2[0:24]);
+    un_c2[0] <- unit[0]; un_c2[1] <- unit[1]; un_c2[2] <- unit[2]; un_c2[3] <- unit[3]; un_c2[14] <- unit[14]; un_c2[15] <- unit[15]; un_c2[16] <- unit[16];
+    st <- un_val_div(un_c1[0:24], un_c2[0:24], un_c1[0:24]); $if (st != 0) { $ret st; }
+    un_q_zero(plain);
+    plain[0] <- un_c1[0]; plain[1] <- un_c1[1]; plain[2] <- un_c1[2]; plain[3] <- un_c1[3]; plain[14] <- un_c1[14]; plain[15] <- un_c1[15]; plain[16] <- un_c1[16];
+    $ret un_q_norm(plain);
+}
+
+$fn:"un_q_convert_to"(&[int64] q, &[int64] unit, &[int64] out) -> int64 {
+    $if (!un_dim_eq(q, unit)) { $ret ERR_UNIT_DIMENSION_MISMATCH; }
+    un_q_copy(q, out); $ret UN_OK;
+}
+
+$fn:"un_q_to_base"(&[int64] q, &[int64] out) -> int64 { un_q_copy(q, out); out[13] <- 0; $ret UN_OK; }
+
+$fn:"un_q_to_int"(&[int64] q, &[int64] unit, &int64 k) -> int64 {
+    $var: int64 st <- un_q_in_units(q, unit, un_c3[0:24]); $var: int64 n <- 0; $var: int64 d <- 0;
+    $if (st != 0) { $ret st; }
+    st <- un_val_ratio(un_c3[0:24], &n, &d); $if (st != 0) { $ret st; }
+    $if (d != 1) { $ret ERR_UNIT_CONVERSION_NOT_EXACT; }
+    *k <- n; $ret UN_OK;
+}
+
+$fn:"un_q_round_unit"(&[int64] q, &[int64] unit, int64 mode, &[int64] out) -> int64 {
+    $var: int64 st <- 0; $var: int64 n <- 0; $var: int64 d <- 0; $var: int64 k <- 0; $var: int64 r <- 0;
+    $if (q[13] != 0 || unit[17] != 0) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+    $if (mode < 0 || mode > 3) { $ret ERR_UNIT_BAD_ARGUMENT; }
+    st <- un_q_in_units(q, unit, un_c3[0:24]); $if (st != 0) { $ret st; }
+    st <- un_val_ratio(un_c3[0:24], &n, &d); $if (st != 0) { $ret st; }
+    k <- n // d; r <- n - k * d;
+    $if (mode == 1 && r != 0) { k <- k + 1; }
+    $if (mode == 2) { $if (2 * r > d || (2 * r == d && n > 0)) { k <- k + 1; } }
+    $if (mode == 3 && n < 0 && r != 0) { k <- k + 1; }
+    $ret un_q_make(k, 1, 0, unit, out);
+}
+
+$fn:"un_dim_of"(&[int64] q, &[int64] out) {
+    $var: int64 k <- 4;
+    un_q_zero(out);
+    $while (k <= 12) { out[k] <- q[k]; k <- k + 1; }
+    out[0] <- 1; $ret;
+}
+
+$fn:"un_same_dimension"(&[int64] a, &[int64] b) -> bool { $ret un_dim_eq(a, b); }
+$fn:"un_is_dimensionless"(&[int64] q) -> bool { $ret un_dim_is_zero(q); }

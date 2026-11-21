@@ -1,0 +1,53 @@
+$lang: 1;
+# registry : user units (`$unit`), scopes, collisions with the closed suffix table, capacity (see registry.expect).
+$import: $tk::testkit;
+$import: $sm::units::base;
+$buf[int64:24] a;
+$buf[int64:24] b;
+$buf[int64:24] d;
+$buf[uint8:160] tb;
+$buf[uint8:8] nm;
+
+$fn:"pf"(str t) {
+    $var: uint64 n <- 0; $var: int64 st <- un_parse_quantity(t, 0, t.len, a[0:24]);
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    st <- un_format(a[0:24], tb[0:160], 160, &n); $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    tk_bytes(tb[0:n]); tk_nl(); $ret;
+}
+$fn:"reg"(str name, str e) { tk_i64(un_register_expr(name, 0, name.len, e, 0, e.len)); tk_str(" "); $ret; }
+$fn:"inu"(str x, str u) {
+    $var: uint64 n <- 0; $var: int64 st <- un_parse_quantity(x, 0, x.len, a[0:24]);
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    st <- un_format_in_units(a[0:24], u, 0, u.len, tb[0:160], 160, &n);
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    tk_bytes(tb[0:n]); tk_nl(); $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: int64 i <- 0; $var: int64 okc <- 0; $var: int64 full <- 0; $var: int64 other <- 0;
+    tk_init();
+    un_registry_reset();
+    reg("kmh", "1Km/1Hr"); reg("kmh", "1Km/1Hr"); reg("ms", "1Km"); reg("u8", "1Km"); reg("f32", "1Km"); reg("if", "1Km"); reg("c", "1Km"); reg("S", "1Km"); reg("B2", "1Km"); reg("bit", "1Km"); reg("Kg", "1Km"); reg("mmts", "1Km"); reg("Qs", "1Km"); tk_nl();
+    reg("9x", "1Km"); reg("", "1Km"); reg("a-b", "1Km"); reg("abcdefghijklmnopqrstuvwxy", "1Km"); reg("okname", "nosuchunit"); reg("okname2", ""); tk_nl();
+    pf("90 kmh"); inu("25 mts/s", "kmh"); inu("1 kmh", "mts/s"); pf("2 kmh*1Hr"); tk_i64(un_registry_count()); tk_nl();
+    st <- un_scope_push(); reg("inscope", "2 kmh"); pf("1 inscope"); tk_i64(un_registry_count()); st <- un_scope_pop(); pf("1 inscope"); tk_i64(un_registry_count()); tk_nl();
+    st <- un_scope_push(); reg("tmpu", "1s"); st <- un_scope_pop(); st <- un_scope_push(); reg("tmpu", "1Hr"); pf("1 tmpu"); st <- un_scope_pop(); tk_nl();
+    st <- un_scope_push(); st <- un_scope_push(); reg("deep", "1s"); reg("deep", "1s"); st <- un_scope_pop(); pf("1 deep"); st <- un_scope_pop(); pf("1 deep"); tk_i64(un_scope_pop()); tk_nl();
+    # affine user unit: Reaumur, K = Re * 5/4 + 273.15 (dimension: temperature)
+    pf("1 K"); un_dim_of(a[0:24], b[0:24]);
+    st <- un_register("Reau", 0, 4, b[0:24], 5, 4, 0, 5463, 20, 0); tk_i64(st);
+    inu("80 Reau", "Cel"); inu("100 Cel", "Reau"); inu("0 Reau", "K"); inu("10 Reau", "Fah"); tk_nl();
+    st <- un_register("bad", 0, 3, b[0:24], 1, 0, 0, 0, 1, 0); tk_i64(st); st <- un_register("bad", 0, 3, b[0:24], 0, 1, 0, 0, 1, 0); tk_i64(st); st <- un_register("bad", 0, 3, b[0:24], 1, 1, 0, 1, 0, 0); tk_i64(st); tk_nl();
+    # capacity: names xaa .. xzz (three letters); the registry holds 128 entries
+    un_registry_reset();
+    i <- 0;
+    $while (i < 140) {
+        nm[0] <- 120; nm[1] <- (97 + i // 26) as uint8; nm[2] <- (97 + i % 26) as uint8;
+        st <- un_register("x", 0, 1, b[0:24], 1, 1, 0, 0, 1, 0);
+        un_unit_find("s", 0, 1, d[0:24]);
+        st <- un_register_record(nm[0:8], 0, 3, d[0:24]);
+        $if (st == 0) { okc <- okc + 1; } $else { $if (st == 12992) { full <- full + 1; } $else { other <- other + 1; } }
+        i <- i + 1;
+    }
+    tk_i64(okc); tk_str(" "); tk_i64(full); tk_str(" "); tk_i64(other); tk_str(" "); tk_i64(un_registry_count()); tk_nl();
+    $ret tk_finish();
+}

@@ -13,6 +13,7 @@ $1=="prefix" { np++; PS[np]=$2; PE[$2]=$3; next }
 $1=="si" { SIF[++nsi]=$2; SIU[nsi]=$3; SIB[nsi]=$4; next }
 $1=="sub" { SUF[++nsu]=$2; SUU[nsu]=$3; SUP[nsu]=$4; SUB[nsu]=$5; next }
 $1=="one" { ONE[++no]=$0; next }
+$1=="dim" { DIMROW[$2]=$3; next }
 { print "bad row " $0 > "/dev/stderr"; bad=1 }
 END{
     for(i=1;i<=no;i++){ split(ONE[i],f,"|"); add(f[2],f[3],f[4],f[5],f[6]) }
@@ -48,6 +49,19 @@ END{
     print "    $if (n == 0 || a >= s.len) { $ret 0; }" > OUT
     print "    $var: uint64 c <- s[a] as uint64;" > OUT
     for(c=1;c<=nc;c++){ ch=ORD[c]; fname="fl_sfx_" (ch ~ /[a-z]/ ? "l" ch : "u" ch); printf("    $if (c == %d) { $ret %s(s, a, n); }\n", index("", ch) + ord(ch), fname) > OUT }
+    print "    $ret 0;" > OUT
+    print "}" > OUT
+    # family dimension: fl_key_dim(key) with key = family id * 256 + class (the fl_tk_sx column) packs the eight exponents (byte i = exponent i + 16, L lowest) of a unit family or of the byte class (size); fl_key_soft(key) is 1 for the byte class (a B literal is a byte and a size at once, so it also mixes with a plain number)
+    print "$fn:\"fl_key_dim\"(uint64 key) -> uint64 {" > OUT
+    for(i=1;i<=n;i++) { cl=CL[i]; if (cl!="unit" && cl!="byte") continue
+        key=FI[i]*256+cls(cl); if (key in KSEEN) continue; KSEEN[key]=1
+        if (cl=="unit") { dd=DIMROW[FA[i]]; if (dd=="") { print "no dimension row for family " FA[i] > "/dev/stderr"; exit 1 } } else dd=DIMROW["size"]
+        m=split(dd,ea,","); h="0x"; for(j=8;j>=1;j--) h=h sprintf("%02x",ea[j]+16)
+        printf("    $if (key == %d) { $ret %s; }\n", key, h) > OUT }
+    print "    $ret 0;" > OUT
+    print "}" > OUT
+    print "$fn:\"fl_key_soft\"(uint64 key) -> uint64 {" > OUT
+    for(i=1;i<=n;i++) { if (CL[i]!="byte") continue; key=FI[i]*256+6; if (key in SSEEN) continue; SSEEN[key]=1; printf("    $if (key == %d) { $ret 1; }\n", key) > OUT }
     print "    $ret 0;" > OUT
     print "}" > OUT
     printf("suffixes %d\n", n)

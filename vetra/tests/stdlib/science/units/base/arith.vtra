@@ -1,0 +1,76 @@
+$lang: 1;
+# arith : known answer cases of the dimension checked arithmetic (answers worked by hand, see arith.expect).
+$import: $tk::testkit;
+$import: $sm::units::base;
+$buf[int64:24] a;
+$buf[int64:24] b;
+$buf[int64:24] c;
+$buf[uint8:128] tb;
+$static: uint64 tl <- 0;
+
+$fn:"pq"(str t, &[int64] q) -> int64 { $ret un_parse_quantity(t, 0, t.len, q); }
+$fn:"show"(&[int64] q) { $var: uint64 n <- 0; $var: int64 st <- un_format(q, tb[0:128], 128, &n); $if (st != 0) { tk_i64(st); tk_nl(); $ret; } tk_bytes(tb[0:n]); tk_nl(); $ret; }
+$fn:"op2"(str x, str y, int64 op) {
+    $var: int64 st <- pq(x, a[0:24]);
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    st <- pq(y, b[0:24]); $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    $if (op == 0) { st <- un_q_add(a[0:24], b[0:24], c[0:24]); }
+    $if (op == 1) { st <- un_q_sub(a[0:24], b[0:24], c[0:24]); }
+    $if (op == 2) { st <- un_q_mul(a[0:24], b[0:24], c[0:24]); }
+    $if (op == 3) { st <- un_q_div(a[0:24], b[0:24], c[0:24]); }
+    $if (op == 4) { st <- un_q_mod(a[0:24], b[0:24], c[0:24]); }
+    $if (st != 0) { tk_i64(st); tk_nl(); $ret; }
+    show(c[0:24]); $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: int64 k <- 0; $var: bool r <- false;
+    tk_init();
+    op2("250ms", "2s", 0);
+    op2("2KB", "3us", 2);
+    op2("2KB", "3us", 3);
+    op2("3Mmts", "2us", 3);
+    op2("10ms", "4KiB", 0);
+    op2("1KB", "1KiB", 0);
+    op2("20Cel", "20Cel", 0);
+    op2("30Cel", "20Cel", 1);
+    op2("20Cel", "5K", 0);
+    op2("5K", "20Cel", 1);
+    op2("7s", "2s", 4);
+    op2("1500ms", "1s", 4);
+    op2("-7s", "2s", 4);
+    op2("1s", "1mts", 0);
+    op2("9223372036854775807mts", "9223372036854775807mts", 2);
+    op2("1s", "0s", 3);
+    op2("10mts", "4s", 3);
+    op2("5mts", "5mts", 3);
+    op2("2Kg", "1s", 2);
+    pq("3 mts/s", a[0:24]); st <- un_q_pow(a[0:24], 2, 1, a[0:24]); pq("2Kg", b[0:24]); st <- un_q_mul(b[0:24], a[0:24], c[0:24]); show(c[0:24]);
+    pq("4 mts^2", a[0:24]); st <- un_q_sqrt(a[0:24], c[0:24]); show(c[0:24]);
+    pq("4 mts", a[0:24]); st <- un_q_sqrt(a[0:24], c[0:24]); show(c[0:24]);
+    pq("2 mts^2", a[0:24]); st <- un_q_sqrt(a[0:24], c[0:24]); tk_i64(st); tk_nl();
+    pq("-8 mts^3", a[0:24]); st <- un_q_root(a[0:24], 3, c[0:24]); show(c[0:24]);
+    pq("2 mts", a[0:24]); st <- un_q_pow(a[0:24], -2, 1, c[0:24]); show(c[0:24]);
+    pq("8 mts", a[0:24]); st <- un_q_pow(a[0:24], 2, 3, c[0:24]); tk_i64(st); tk_nl();
+    pq("27 mts^3", a[0:24]); st <- un_q_pow(a[0:24], 2, 3, c[0:24]); show(c[0:24]);
+    pq("200 mts", a[0:24]); st <- un_q_percent(a[0:24], 15, 1, c[0:24]); show(c[0:24]);
+    pq("7s", a[0:24]); pq("2s", b[0:24]); st <- un_q_floordiv(a[0:24], b[0:24], &k); tk_i64(k); tk_nl();
+    pq("-7s", a[0:24]); st <- un_q_floordiv(a[0:24], b[0:24], &k); tk_i64(k); tk_nl();
+    pq("3 s", a[0:24]); st <- un_q_check_dimensionless(a[0:24]); tk_i64(st); tk_nl();
+    pq("3s/1s", a[0:24]); show(a[0:24]);
+    pq("3 s", a[0:24]); pq("1 s", b[0:24]); st <- un_q_div(a[0:24], b[0:24], c[0:24]); st <- un_q_check_dimensionless(c[0:24]); tk_i64(st); tk_nl();
+    pq("90 deg", a[0:24]); st <- un_q_check_dimensionless(a[0:24]); tk_i64(st); show(a[0:24]);
+    pq("90 deg", a[0:24]); pq("90 deg", b[0:24]); st <- un_q_add(a[0:24], b[0:24], c[0:24]); show(c[0:24]);
+    pq("90 deg", a[0:24]); pq("1 rad", b[0:24]); st <- un_q_add(a[0:24], b[0:24], c[0:24]); tk_i64(st); tk_nl();
+    pq("1 s", a[0:24]); pq("1000 ms", b[0:24]); st <- un_q_eq(a[0:24], b[0:24], &r); tk_i64(st); tk_i64(r as int64); tk_nl();
+    pq("1 s", a[0:24]); pq("1 mts", b[0:24]); st <- un_q_eq(a[0:24], b[0:24], &r); tk_i64(st); tk_nl();
+    pq("1 s", a[0:24]); pq("1001 ms", b[0:24]); pq("2 ms", c[0:24]); st <- un_q_approx_equal(a[0:24], b[0:24], c[0:24], &r); tk_i64(st); tk_i64(r as int64);
+    pq("0.5 ms", c[0:24]); st <- un_q_approx_equal(a[0:24], b[0:24], c[0:24], &r); tk_i64(st); tk_i64(r as int64);
+    pq("0.01", c[0:24]); st <- un_q_approx_equal(a[0:24], b[0:24], c[0:24], &r); tk_i64(st); tk_i64(r as int64);
+    pq("0.0001", c[0:24]); st <- un_q_approx_equal(a[0:24], b[0:24], c[0:24], &r); tk_i64(st); tk_i64(r as int64); tk_nl();
+    pq("2 mts", a[0:24]); pq("5 mts", b[0:24]); st <- un_q_min(a[0:24], b[0:24], c[0:24]); show(c[0:24]); st <- un_q_max(a[0:24], b[0:24], c[0:24]); show(c[0:24]);
+    pq("-2 mts", a[0:24]); st <- un_q_abs(a[0:24], c[0:24]); show(c[0:24]); st <- un_q_neg(a[0:24], c[0:24]); show(c[0:24]);
+    pq("20 Cel", a[0:24]); st <- un_q_neg(a[0:24], c[0:24]); tk_i64(st); st <- un_q_mul(a[0:24], a[0:24], c[0:24]); tk_i64(st); tk_nl();
+    pq("20 Cel", a[0:24]); st <- un_q_to_base(a[0:24], c[0:24]); pq("2 mts", b[0:24]); st <- un_q_mul(c[0:24], b[0:24], c[0:24]); show(c[0:24]);
+    pq("5 s", a[0:24]); pq("2", b[0:24]); st <- un_q_mul(a[0:24], b[0:24], a[0:24]); show(a[0:24]); st <- un_q_add(a[0:24], a[0:24], a[0:24]); show(a[0:24]);
+    $ret tk_finish();
+}

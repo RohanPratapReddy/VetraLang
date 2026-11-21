@@ -525,7 +525,9 @@ $fn:"fp_unary"(bool nst) {
 
 $fn:"fp_expr"(bool nst) {
     $var: uint64 id <- fp_open(0x7000);
+    $var: uint64 fq_s <- fp_st[0]; $var: uint64 fq_e <- fp_st[1];
     $if (!fp_enter()) { fp_close(id); fp_leave(); $ret; }
+    fq_st[2] += 1;
     fp_unary(nst);
     $var: uint64 p <- fp_prec();
     $while (p != 0) {
@@ -541,6 +543,8 @@ $fn:"fp_expr"(bool nst) {
         fp_adv();
         $if (!fp_isp(")") && !fp_isp("]") && !fp_isp(";") && !fp_isp(",") && !fp_isp("}") && !fp_isp(":") && !fp_isp("{")) { fp_expr(nst); }
     }
+    fq_st[2] -= 1;
+    $if (fq_st[2] == 0 && fp_st[1] == fq_e) { fq_check(fq_s, fp_st[0]); }
     fp_leave();
     fp_close(id);
     $ret;
@@ -1233,13 +1237,13 @@ $fn:"fp_parse"(&[uint8] s) -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 h <- 0;
     $var: uint64 a <- 0;
-    fp_st[0] <- 0; fp_st[1] <- 0; fp_st[2] <- 0; fp_st[3] <- n; fp_st[4] <- 0; fp_st[5] <- 0; fp_st[6] <- 0;
+    fp_st[0] <- 0; fp_st[1] <- 0; fp_st[2] <- 0; fp_st[3] <- n; fp_st[4] <- 0; fp_st[5] <- 0; fp_st[6] <- 0; fq_st[0] <- 0; fq_st[1] <- 0; fq_st[2] <- 0; fq_st[3] <- 0; fq_st[4] <- 0; fq_st[5] <- 0;
     $while (i < n) {
         h <- 0; a <- fl_tk_a[i] as uint64;
         $while (a < (fl_tk_b[i] as uint64)) { h <- (h * 131 + (s[a] as uint64)) % 2147483647; a += 1; }
         $if (fl_tk_kind[i] == FL_T_PUNCT && fl_tk_a[i] == fl_tk_b[i]) { h <- fp_hash_str(";"); }
         fp_th[i] <- h as uint32;
-        $if (fl_tk_kind[i] == FL_T_BAD) { fp_st[0] <- i; $if (fl_tk_kw[i] == 1) { fp_err("unknown numeric suffix"); } $else { fp_err("invalid character or unterminated literal"); } }
+        $if (fl_tk_kind[i] == FL_T_BAD) { fp_st[0] <- i; $if (fl_tk_kw[i] == 1) { fp_err("unknown numeric suffix"); } $else { $if (fl_tk_kw[i] == 3) { fp_err("float dtype width does not match 1 + exponent + mantissa"); } $else { fp_err("invalid character or unterminated literal"); } } }
         $if (fl_tk_kind[i] == FL_T_LONG) { fp_st[0] <- i; fp_err("token too long"); }
         i += 1;
     }

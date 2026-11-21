@@ -1,0 +1,65 @@
+$lang: 1;
+# number.vtra : checked int64 arithmetic of the exact quantity values. All functions return a status (0 or ERR_UNIT_OVERFLOW / ERR_UNIT_BAD_ARGUMENT); results go through the out pointer.
+$import: ./errors;
+
+$const: int64 UN_MIN_I64 <- 0 - 9223372036854775807 - 1;
+
+$fn:"un_abs"(int64 a) -> int64 { $if (a < 0) { $ret 0 - a; } $ret a; }
+
+$fn:"un_gcd"(int64 a, int64 b) -> int64 {
+    $var: int64 x <- un_abs(a); $var: int64 y <- un_abs(b); $var: int64 t <- 0;
+    $while (y != 0) { t <- x % y; x <- y; y <- t; }
+    $ret x;
+}
+
+$fn:"un_mul"(int64 a, int64 b, &int64 o) -> int64 {
+    $var: int64 r <- 0;
+    $if (a == 0 || b == 0) { *o <- 0; $ret UN_OK; }
+    $if ((a == -1 && b == UN_MIN_I64) || (b == -1 && a == UN_MIN_I64)) { $ret ERR_UNIT_OVERFLOW; }
+    r <- a * b;
+    $if (r // a != b) { $ret ERR_UNIT_OVERFLOW; }
+    *o <- r; $ret UN_OK;
+}
+
+$fn:"un_add"(int64 a, int64 b, &int64 o) -> int64 {
+    $var: int64 r <- a + b;
+    $if (((a ^ r) & (b ^ r)) < 0) { $ret ERR_UNIT_OVERFLOW; }
+    *o <- r; $ret UN_OK;
+}
+
+$fn:"un_neg"(int64 a, &int64 o) -> int64 {
+    $if (a == UN_MIN_I64) { $ret ERR_UNIT_OVERFLOW; }
+    *o <- 0 - a; $ret UN_OK;
+}
+
+# b^e for e >= 0
+$fn:"un_ipow"(int64 b, int64 e, &int64 o) -> int64 {
+    $var: int64 r <- 1; $var: int64 i <- 0;
+    $if (e < 0) { $ret ERR_UNIT_BAD_ARGUMENT; }
+    $if (e > 0 && (b == 0 || b == 1)) { *o <- b; $ret UN_OK; }
+    $while (i < e) {
+        $if (un_mul(r, b, &r) != 0) { $ret ERR_UNIT_OVERFLOW; }
+        i <- i + 1;
+    }
+    *o <- r; $ret UN_OK;
+}
+
+# the exact n-th root (n >= 1) of v >= 0; a non-perfect power is ERR_UNIT_CONVERSION_NOT_EXACT
+$fn:"un_iroot"(int64 v, int64 n, &int64 o) -> int64 {
+    $var: int64 lo <- 0; $var: int64 hi <- 0; $var: int64 mid <- 0; $var: int64 p <- 0; $var: int64 st <- 0;
+    $if (v < 0 || n < 1) { $ret ERR_UNIT_BAD_ARGUMENT; }
+    $if (n == 1 || v < 2) { *o <- v; $ret UN_OK; }
+    hi <- 3037000500;
+    $if (n >= 3) { hi <- 2097152; }
+    $while (lo < hi) {
+        mid <- (lo + hi) // 2;
+        st <- un_ipow(mid, n, &p);
+        $if (st != 0 || p >= v) { hi <- mid; } $else { lo <- mid + 1; }
+    }
+    st <- un_ipow(lo, n, &p);
+    $if (st != 0 || p != v) { $ret ERR_UNIT_CONVERSION_NOT_EXACT; }
+    *o <- lo; $ret UN_OK;
+}
+
+$fn:"un_pow10"(int64 k, &int64 o) -> int64 { $ret un_ipow(10, k, o); }
+$fn:"un_pow2"(int64 k, &int64 o) -> int64 { $ret un_ipow(2, k, o); }
