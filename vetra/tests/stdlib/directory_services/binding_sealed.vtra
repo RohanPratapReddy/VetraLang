@@ -1,0 +1,64 @@
+$lang: 9;
+# binding_sealed : a binding value of a remote provider travels in the container envelope: sealed (authenticated) and encrypted values, every bit flip refused, wrong key refused, the
+# decoded result is plain data checked against the schema.
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $sc::value_container_sealed;
+$import: $nt::directory_services;
+$buf[BindingSchema:2] sch;
+$buf[BindingField:4] flds;
+$buf[uint8:64] nms;
+$buf[uint8:2048] body;
+$buf[uint8:2048] enc;
+$buf[uint8:2048] sealed;
+$buf[uint8:2048] plain;
+$buf[uint8:64] tdata;
+$buf[BindingValueField:4] tv;
+$buf[BindingValueField:4] ov;
+$buf[uint8:64] od;
+$fn:"main"() -> int64 {
+    $var: BindingSchemaTable t; $var: ValueLimits lim; $var: Arr[uint64:2] kinds; $var: Arr[uint64:2] mins; $var: Arr[uint64:2] maxs; $var: uint64 end <- 0; $var: uint64 e2 <- 0; $var: uint64 used <- 0; $var: uint64 k <- 0; $var: uint64 bad <- 0; $var: uint64 plen <- 0;
+    $var: Arr[uint8:32] key; $var: Arr[uint8:32] wrong; $var: Arr[uint8:16] kref; $var: Arr[uint8:12] nonce; $var: int64 r <- 0; $var: uint64 flips <- 0; $var: uint64 elen <- 0;
+    tk_init();
+    value_container_limits_make(1, 2, &lim);
+    kinds[0] <- BINDING_KIND_TEXT; mins[0] <- 1; maxs[0] <- 32; kinds[1] <- BINDING_KIND_UINT; mins[1] <- 1; maxs[1] <- 65535;
+    binding_schema_table_init(&t, sch[0:2], flds[0:4], nms[0:64]);
+    binding_schema_table_add(&t, 7, "endpoint", 1, kinds[0:2], mins[0:2], maxs[0:2]);
+    $while (k < 32) { key[k] <- (k + 1) as uint8; wrong[k] <- (k + 2) as uint8; k += 1; }
+    k <- 0;
+    $while (k < 16) { kref[k] <- (0xA0 + k) as uint8; k += 1; }
+    k <- 0;
+    $while (k < 12) { nonce[k] <- (0xC0 + k) as uint8; k += 1; }
+    tdata[0] <- 'h'; tdata[1] <- 'o'; tdata[2] <- 's'; tdata[3] <- 't';
+    tv[0].kind <- BINDING_KIND_TEXT; tv[0].off <- 0; tv[0].len <- 4; tv[0].num <- 0;
+    tv[1].kind <- BINDING_KIND_UINT; tv[1].num <- 636; tv[1].off <- 0; tv[1].len <- 0;
+    tk_check("encode", binding_schema_encode(&lim, &t, 7, tv[0:2], tdata[0:64], body[0:2048], enc[0:2048], 0, &end) == NAMING_OK);
+    k <- 0;
+    $while (k < (end >&s 3)) { sealed[k] <- enc[k]; k += 1; }
+    tk_check("seal", value_container_seal_value(&lim, key[0:32], kref[0:16], sealed[0:2048], 0, &e2) == 0 && e2 > end);
+    tk_check("seal_check", value_container_seal_check(&lim, key[0:32], sealed[0:e2 >&s 3], 0, &end) == 0);
+    tk_check("seal_wrong_key", value_container_seal_check(&lim, wrong[0:32], sealed[0:e2 >&s 3], 0, &end) != 0);
+    k <- 0; flips <- 0;
+    $while (k < e2) {
+        sealed[k >&s 3] <- sealed[k >&s 3] ^ ((1 <&s (7 - (k & 7))) as uint8);
+        $if (value_container_seal_check(&lim, key[0:32], sealed[0:e2 >&s 3], 0, &end) == 0) { flips += 1; }
+        sealed[k >&s 3] <- sealed[k >&s 3] ^ ((1 <&s (7 - (k & 7))) as uint8);
+        k += 1;
+    }
+    tk_check("seal_every_bit_flip_refused", flips == 0);
+    binding_schema_encode(&lim, &t, 7, tv[0:2], tdata[0:64], body[0:2048], enc[0:2048], 0, &end);
+    r <- value_container_envelope_encrypt(&lim, key[0:32], kref[0:16], nonce[0:12], enc[0:end >&s 3], sealed[0:2048], 0, &e2);
+    tk_check("encrypt", r == 0);
+    r <- value_container_envelope_decrypt(&lim, key[0:32], sealed[0:e2 >&s 3], 0, plain[0:2048], &plen, &end);
+    tk_check("decrypt_roundtrip", r == 0 && binding_schema_decode(&lim, &t, 7, plain[0:plen], 0, ov[0:4], od[0:64], &used, &elen) == NAMING_OK && used == 4 && ov[1].num == 636 && od[0] == 'h');
+    tk_check("decrypt_wrong_key", value_container_envelope_decrypt(&lim, wrong[0:32], sealed[0:e2 >&s 3], 0, plain[0:2048], &plen, &end) != 0);
+    k <- 0; flips <- 0;
+    $while (k < e2) {
+        sealed[k >&s 3] <- sealed[k >&s 3] ^ ((1 <&s (7 - (k & 7))) as uint8);
+        $if (value_container_envelope_decrypt(&lim, key[0:32], sealed[0:e2 >&s 3], 0, plain[0:2048], &plen, &end) == 0) { flips += 1; }
+        sealed[k >&s 3] <- sealed[k >&s 3] ^ ((1 <&s (7 - (k & 7))) as uint8);
+        k += 1;
+    }
+    tk_check("encrypt_every_bit_flip_refused", flips == 0);
+    $ret tk_finish();
+}

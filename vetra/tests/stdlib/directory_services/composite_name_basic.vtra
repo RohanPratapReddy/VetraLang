@@ -1,0 +1,63 @@
+$lang: 1;
+# composite_name_basic : composite names (parse, escape, normalize, equality, prefix, suffix) and compound names (RFC 4514 style distinguished names).
+$import: $tk::testkit;
+$import: $nt::directory_services;
+$buf[uint8:256] o;
+$buf[uint8:256] o2;
+$buf[uint8:2048] big;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 l <- 0; $var: bool b <- false; $var: int64 s <- 0;
+    tk_init();
+    tk_check("count_empty", composite_name_count("", &n) == NAMING_OK && n == 0);
+    tk_check("count_three", composite_name_count("a/b/c", &n) == NAMING_OK && n == 3);
+    tk_check("component_1", composite_name_component("a/bb/c", 1, o[0:256], &l) == NAMING_OK && l == 2 && o[0] == 98);
+    tk_check("component_end", composite_name_component("a/b", 2, o[0:256], &l) == NAMING_ERR_END);
+    tk_check("escaped_slash", composite_name_component("a\\/b/c", 0, o[0:256], &l) == NAMING_OK && l == 3 && o[1] == 47);
+    tk_check("quoted_slash", composite_name_component("\"a/b\"/c", 0, o[0:256], &l) == NAMING_OK && l == 3 && o[1] == 47);
+    tk_check("count_quoted", composite_name_count("\"a/b\"/c", &n) == NAMING_OK && n == 2);
+    tk_check("empty_component", composite_name_count("a//b", &n) == NAMING_ERR_SYNTAX);
+    tk_check("trailing_slash", composite_name_count("a/", &n) == NAMING_ERR_SYNTAX);
+    tk_check("leading_slash", composite_name_count("/a", &n) == NAMING_ERR_SYNTAX);
+    tk_check("dot", composite_name_count("a/./b", &n) == NAMING_ERR_SYNTAX);
+    tk_check("dotdot", composite_name_count("a/../b", &n) == NAMING_ERR_SYNTAX);
+    tk_check("dotdot_prefix_ok", composite_name_count("..a/.b/c..", &n) == NAMING_OK && n == 3);
+    tk_check("bad_escape", composite_name_count("a\\x", &n) == NAMING_ERR_SYNTAX);
+    tk_check("open_quote", composite_name_count("\"a/b", &n) == NAMING_ERR_SYNTAX);
+    tk_check("normalize_quotes", composite_name_normalize("\"a/b\"/c", o[0:256], &l) == NAMING_OK && l == 6 && o[1] == 92 && o[2] == 47);
+    tk_check("append", composite_name_append("a/b", "c/d", o[0:256], &l) == NAMING_OK && l == 8 && naming_eq(o[0:l], "a/b/c\\/d"));
+    tk_check("append_to_empty", composite_name_append("", "x", o[0:256], &l) == NAMING_OK && l == 1);
+    tk_check("append_dot", composite_name_append("a", "..", o[0:256], &l) == NAMING_ERR_SYNTAX);
+    tk_check("equal", composite_name_equal("a/\"b\"", "a/b", &b) == NAMING_OK && b);
+    tk_check("not_equal_case", composite_name_equal("a/b", "a/B", &b) == NAMING_OK && !b);
+    tk_check("prefix", composite_name_prefix("a/b/c", 2, o[0:256], &l) == NAMING_OK && naming_eq(o[0:l], "a/b"));
+    tk_check("suffix", composite_name_suffix("a/b/c", 1, o[0:256], &l) == NAMING_OK && naming_eq(o[0:l], "b/c"));
+    tk_check("prefix_range", composite_name_prefix("a/b", 3, o[0:256], &l) == NAMING_ERR_SYNTAX);
+    tk_check("starts_with", composite_name_starts_with("a/b/c", "a/b", &b) == NAMING_OK && b);
+    tk_check("starts_with_not_bytewise", composite_name_starts_with("ab/c", "a", &b) == NAMING_OK && !b);
+    tk_check("ends_with", composite_name_ends_with("a/b/c", "b/c", &b) == NAMING_OK && b);
+    tk_check("ends_with_longer", composite_name_ends_with("c", "b/c", &b) == NAMING_OK && !b);
+    # RFC 4514 style names
+    tk_check("dn_normalize", compound_name_normalize("CN=Steve Kille,O=Isode Limited,C=GB", o[0:256], &l) == NAMING_OK && naming_eq(o[0:l], "cn=steve kille,o=isode limited,c=gb"));
+    tk_check("dn_multi_valued", compound_name_normalize("OU=Sales+CN=J.  Smith,DC=example,DC=net", o[0:256], &l) == NAMING_OK && naming_eq(o[0:l], "ou=sales+cn=j.  smith,dc=example,dc=net"));
+    tk_check("dn_escaped_comma", compound_name_normalize("CN=Before\\, After,O=Test,C=GB", o[0:256], &l) == NAMING_OK && naming_eq(o[0:l], "cn=before\\, after,o=test,c=gb"));
+    tk_check("dn_hex_escape", compound_name_normalize("CN=Lu\\C4\\8Di\\C4\\87", o[0:256], &l) == NAMING_OK && l == 10);
+    tk_check("dn_equal_case", compound_name_equal("CN=A,DC=Example", "cn=a, dc=example", &b) == NAMING_OK && b);
+    tk_check("dn_oid_type", compound_name_normalize("1.3.6.1.4.1.1466.0=#04024869", o[0:256], &l) == NAMING_OK);
+    tk_check("dn_lf_hex_refused", compound_name_normalize("cn=a\\0ab", o[0:256], &l) == NAMING_ERR_INVALID_TEXT);
+    tk_check("dn_nul_hex_refused", compound_name_normalize("cn=a\\00b", o[0:256], &l) == NAMING_ERR_INVALID_TEXT);
+    tk_check("dn_bad_type", compound_name_normalize("c n=a", o[0:256], &l) == NAMING_ERR_INVALID_TEXT);
+    tk_check("dn_trailing_sep", compound_name_normalize("cn=a,", o[0:256], &l) == NAMING_ERR_SYNTAX);
+    tk_check("dn_empty", compound_name_normalize("", o[0:256], &l) == NAMING_OK && l == 0);
+    tk_check("dn_parent", compound_name_parent("cn=a,dc=x,dc=y", o[0:256], &l) == NAMING_OK && naming_eq(o[0:l], "dc=x,dc=y"));
+    tk_check("dn_parent_escaped", compound_name_parent("cn=a\\,b,dc=y", o[0:256], &l) == NAMING_OK && naming_eq(o[0:l], "dc=y"));
+    tk_check("dn_parent_root", compound_name_parent("dc=y", o[0:256], &l) == NAMING_OK && l == 0);
+    # bounds: a name above the limits is refused before any component work
+    $var: uint64 i <- 0;
+    $while (i < 1100) { big[i] <- 'a'; i += 1; }
+    tk_check("name_too_long", composite_name_count(big[0:1025], &n) == NAMING_ERR_LIMIT && composite_name_count(big[0:300], &n) == NAMING_ERR_LIMIT);
+    i <- 0;
+    $while (i < 2 * 40) { big[i] <- 'a'; big[i + 1] <- '/'; i += 2; }
+    tk_check("too_many_components", composite_name_count(big[0:79], &n) == NAMING_ERR_LIMIT && composite_name_count(big[0:63], &n) == NAMING_OK && n == 32);
+    tk_check("component_limit", composite_name_count(big[0:0], &n) == NAMING_OK && compound_name_normalize(big[0:1025], o[0:256], &l) == NAMING_ERR_LIMIT);
+    $ret tk_finish();
+}

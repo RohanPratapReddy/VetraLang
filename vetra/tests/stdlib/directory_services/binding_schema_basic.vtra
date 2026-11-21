@@ -1,0 +1,83 @@
+$lang: 1;
+# binding_schema_basic : schema table, encode and decode of binding values, refusal of every mismatch (name, version, kind, bounds, trailing bytes, truncation, hostile lengths).
+$import: $tk::testkit;
+$import: $sc::value_container;
+$import: $nt::directory_services;
+$buf[BindingSchema:4] sch;
+$buf[BindingField:16] flds;
+$buf[uint8:256] nms;
+$buf[uint8:2048] body;
+$buf[uint8:2048] enc;
+$buf[uint8:512] data;
+$buf[BindingValueField:16] vals;
+$buf[BindingValueField:16] outv;
+$buf[uint8:512] odata;
+$fn:"main"() -> int64 {
+    $var: BindingSchemaTable t; $var: ValueLimits lim; $var: Arr[uint64:3] kinds; $var: Arr[uint64:3] mins; $var: Arr[uint64:3] maxs; $var: uint64 end <- 0; $var: uint64 used <- 0; $var: uint64 e2 <- 0; $var: uint64 i <- 0;
+    $var: Arr[uint64:1] k1; $var: Arr[uint64:1] n1; $var: Arr[uint64:1] x1; $var: int64 st <- 0;
+    tk_init();
+    value_container_limits_make(1, 2, &lim);
+    binding_schema_table_init(&t, sch[0:4], flds[0:16], nms[0:256]);
+    kinds[0] <- BINDING_KIND_TEXT; mins[0] <- 1; maxs[0] <- 32; kinds[1] <- BINDING_KIND_UINT; mins[1] <- 1; maxs[1] <- 65535; kinds[2] <- BINDING_KIND_BOOL; mins[2] <- 0; maxs[2] <- 1;
+    tk_check("add_service", binding_schema_table_add(&t, 7, "service_endpoint", 1, kinds[0:3], mins[0:3], maxs[0:3]) == NAMING_OK);
+    k1[0] <- BINDING_KIND_BYTES; n1[0] <- 0; x1[0] <- 8;
+    tk_check("add_blob", binding_schema_table_add(&t, 9, "blob", 1, k1[0:1], n1[0:1], x1[0:1]) == NAMING_OK);
+    tk_check("add_dup_id", binding_schema_table_add(&t, 7, "other", 1, k1[0:1], n1[0:1], x1[0:1]) == NAMING_ERR_ALREADY_BOUND);
+    tk_check("add_dup_name", binding_schema_table_add(&t, 11, "blob", 1, k1[0:1], n1[0:1], x1[0:1]) == NAMING_ERR_ALREADY_BOUND);
+    tk_check("add_bad_name", binding_schema_table_add(&t, 12, "Bad Name", 1, k1[0:1], n1[0:1], x1[0:1]) == NAMING_ERR_SCHEMA_MISMATCH && binding_schema_table_add(&t, 12, "${x}", 1, k1[0:1], n1[0:1], x1[0:1]) == NAMING_ERR_SCHEMA_MISMATCH);
+    tk_check("add_id_zero", binding_schema_table_add(&t, 0, "zero", 1, k1[0:1], n1[0:1], x1[0:1]) == NAMING_ERR_SCHEMA_MISMATCH);
+    k1[0] <- 99;
+    tk_check("add_bad_kind", binding_schema_table_add(&t, 13, "bad_kind", 1, k1[0:1], n1[0:1], x1[0:1]) == NAMING_ERR_SCHEMA_MISMATCH);
+    binding_schema_table_freeze(&t);
+    k1[0] <- BINDING_KIND_BYTES;
+    tk_check("frozen", binding_schema_table_add(&t, 14, "late", 1, k1[0:1], n1[0:1], x1[0:1]) == NAMING_ERR_NOT_SUPPORTED);
+    tk_check("find", binding_schema_find(&t, 9) == 1 && binding_schema_find(&t, 8) < 0);
+    # a value: host "mail", port 25, secure true
+    data[0] <- 'm'; data[1] <- 'a'; data[2] <- 'i'; data[3] <- 'l';
+    vals[0].kind <- BINDING_KIND_TEXT; vals[0].off <- 0; vals[0].len <- 4; vals[0].num <- 0;
+    vals[1].kind <- BINDING_KIND_UINT; vals[1].num <- 25; vals[1].off <- 0; vals[1].len <- 0;
+    vals[2].kind <- BINDING_KIND_BOOL; vals[2].num <- 1; vals[2].off <- 0; vals[2].len <- 0;
+    st <- binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end);
+    tk_check("encode", st == NAMING_OK && end > 0 && (end & 7) == 0);
+    tk_check("decode", binding_schema_decode(&lim, &t, 7, enc[0:end >&s 3], 0, outv[0:16], odata[0:512], &used, &e2) == NAMING_OK && e2 == end && used == 4 && outv[0].len == 4 && odata[0] == 'm' && outv[1].num == 25 && outv[2].num == 1);
+    tk_check("validate", binding_schema_validate(&lim, &t, 7, enc[0:end >&s 3]) == NAMING_OK);
+    tk_check("wrong_schema_id", binding_schema_validate(&lim, &t, 9, enc[0:end >&s 3]) == NAMING_ERR_SCHEMA_MISMATCH && binding_schema_validate(&lim, &t, 55, enc[0:end >&s 3]) == NAMING_ERR_SCHEMA_MISMATCH);
+    enc[(end >&s 3)] <- 0;
+    tk_check("trailing_byte", binding_schema_validate(&lim, &t, 7, enc[0:(end >&s 3) + 1]) != NAMING_OK);
+    i <- 0; used <- 0;
+    $while (i < (end >&s 3)) { $if (binding_schema_validate(&lim, &t, 7, enc[0:i]) == NAMING_OK) { used += 1; } i += 1; }
+    tk_check("truncation_never_valid", used == 0);
+    # bit flips: a record that still decodes must still satisfy the schema
+    i <- 0; used <- 0;
+    $while (i < end) {
+        enc[i >&s 3] <- enc[i >&s 3] ^ ((1 <&s (7 - (i & 7))) as uint8);
+        $if (binding_schema_validate(&lim, &t, 7, enc[0:end >&s 3]) == NAMING_OK) {
+            binding_schema_decode(&lim, &t, 7, enc[0:end >&s 3], 0, outv[0:16], odata[0:512], &e2, &used);
+            $if (outv[1].num < 1 || outv[1].num > 65535 || outv[2].num > 1 || outv[0].len < 1 || outv[0].len > 32) { used <- 999999; }
+        }
+        enc[i >&s 3] <- enc[i >&s 3] ^ ((1 <&s (7 - (i & 7))) as uint8);
+        i += 1;
+    }
+    tk_check("bit_flips_keep_schema", used != 999999);
+    # encode refusals
+    vals[1].num <- 0;
+    tk_check("uint_below_min", binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_ERR_SCHEMA_MISMATCH);
+    vals[1].num <- 65536;
+    tk_check("uint_above_max", binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_ERR_SCHEMA_MISMATCH);
+    vals[1].num <- 25; vals[2].num <- 2;
+    tk_check("bool_two", binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_ERR_SCHEMA_MISMATCH);
+    vals[2].num <- 1; vals[0].kind <- BINDING_KIND_BYTES;
+    tk_check("wrong_kind", binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_ERR_SCHEMA_MISMATCH);
+    vals[0].kind <- BINDING_KIND_TEXT; vals[0].len <- 33;
+    tk_check("text_too_long", binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_ERR_SCHEMA_MISMATCH);
+    vals[0].len <- 600;
+    tk_check("slice_outside_data", binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_ERR_LIMIT);
+    vals[0].len <- 4; data[1] <- 10;
+    tk_check("control_in_text", binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_ERR_INVALID_TEXT);
+    tk_check("count_mismatch", binding_schema_encode(&lim, &t, 7, vals[0:2], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_ERR_SCHEMA_MISMATCH);
+    # inert payload text is plain data in a text field
+    data[0] <- '$'; data[1] <- '{'; data[2] <- 'x'; data[3] <- '}';
+    vals[0].len <- 4;
+    tk_check("payload_text_roundtrip", binding_schema_encode(&lim, &t, 7, vals[0:3], data[0:512], body[0:2048], enc[0:2048], 0, &end) == NAMING_OK && binding_schema_decode(&lim, &t, 7, enc[0:end >&s 3], 0, outv[0:16], odata[0:512], &used, &e2) == NAMING_OK && odata[0] == '$' && odata[1] == '{' && used == 4);
+    $ret tk_finish();
+}

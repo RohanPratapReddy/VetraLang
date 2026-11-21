@@ -1,0 +1,261 @@
+$lang: 1;
+# composite_name.vtra : composite names (components separated by `/`) and compound names (distinguished names, RFC 4514) with escapes, normalization, equality, prefix and suffix operations.
+# Composite syntax: components are separated by an unescaped `/`; `\` escapes `/`, `\` and `"`; a `"` quoted run keeps `/` literal. Strict rules (every name is untrusted data):
+# the empty name has zero components; an empty component, `.` and `..` as a component are refused (no traversal, no federation boundary written as `//`); a component is valid utf8 without
+# control characters (NUL, CR, LF, overlong forms refused); at most NAMING_LIMIT_NAME bytes, NAMING_LIMIT_COMPONENT per component, NAMING_LIMIT_COMPONENTS components.
+# Nothing in a name is expanded: `${...}`, `$(...)`, `%xx` and `~` are ordinary bytes of a component.
+$import: ./naming_status;
+$import: ./names;
+
+# composite_name_next(name, &pos, out, &len): the next component, unescaped. NAMING_ERR_END when pos is at the end of a name that has no component left.
+$fn:"composite_name_next"(&[uint8] name, &uint64 pos, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 p <- *pos; $var: uint64 m <- 0; $var: uint8 c <- 0; $var: bool quoted <- false; $var: bool done <- false;
+    $if (p >= name.len) { $ret NAMING_ERR_END; }
+    $while (!done && p < name.len) {
+        c <- name[p];
+        $if (c == 92) {
+            $if (p + 1 >= name.len) { $ret NAMING_ERR_SYNTAX; }
+            c <- name[p + 1];
+            $if (c != 47 && c != 92 && c != 34) { $ret NAMING_ERR_SYNTAX; }
+            $if (m >= out.len || m >= NAMING_LIMIT_COMPONENT) { $ret NAMING_ERR_LIMIT; }
+            out[m] <- c; m += 1; p += 2;
+        }
+        $else {
+            $if (c == 34) { quoted <- !quoted; p += 1; }
+            $else {
+                $if (c == 47 && !quoted) { done <- true; p += 1; }
+                $else {
+                    $if (m >= out.len || m >= NAMING_LIMIT_COMPONENT) { $ret NAMING_ERR_LIMIT; }
+                    out[m] <- c; m += 1; p += 1;
+                }
+            }
+        }
+    }
+    $if (quoted) { $ret NAMING_ERR_SYNTAX; }
+    $if (m == 0) { $ret NAMING_ERR_SYNTAX; }
+    $if (done && p >= name.len) { $ret NAMING_ERR_SYNTAX; }
+    $if (m == 1 && out[0] == 46) { $ret NAMING_ERR_SYNTAX; }
+    $if (m == 2 && out[0] == 46 && out[1] == 46) { $ret NAMING_ERR_SYNTAX; }
+    $if (!naming_text_valid(out[0:m])) { $ret NAMING_ERR_INVALID_TEXT; }
+    *pos <- p; *len <- m;
+    $ret NAMING_OK;
+}
+# composite_name_count(name, &n): validates the whole name and counts its components
+$fn:"composite_name_count"(&[uint8] name, &uint64 n) -> int64 {
+    $var: Arr[uint8:256] c; $var: uint64 pos <- 0; $var: uint64 len <- 0; $var: uint64 k <- 0; $var: int64 s <- NAMING_OK;
+    $if (name.len > NAMING_LIMIT_NAME) { $ret NAMING_ERR_LIMIT; }
+    $while (s == NAMING_OK) {
+        s <- composite_name_next(name, &pos, c[0:256], &len);
+        $if (s == NAMING_OK) { k += 1; $if (k > NAMING_LIMIT_COMPONENTS) { $ret NAMING_ERR_LIMIT; } }
+    }
+    $if (s != NAMING_ERR_END) { $ret s; }
+    *n <- k;
+    $ret NAMING_OK;
+}
+$fn:"composite_name_validate"(&[uint8] name) -> int64 {
+    $var: uint64 n <- 0;
+    $ret composite_name_count(name, &n);
+}
+# composite_name_component(name, index, out, &len): component number `index` (zero based, unescaped)
+$fn:"composite_name_component"(&[uint8] name, uint64 index, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 k <- 0; $var: int64 s <- NAMING_OK;
+    $if (name.len > NAMING_LIMIT_NAME) { $ret NAMING_ERR_LIMIT; }
+    $while (true) {
+        s <- composite_name_next(name, &pos, out, len);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (k == index) { $ret NAMING_OK; }
+        k += 1;
+    }
+    $ret NAMING_ERR_END;
+}
+# composite_name_escape_component(component, out, &len): the escaped text of one component (`/`, `\` and `"` get a backslash); the empty text, `.` and `..` are refused
+$fn:"composite_name_escape_component"(&[uint8] comp, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint8 c <- 0;
+    $if (comp.len == 0 || comp.len > NAMING_LIMIT_COMPONENT) { $ret NAMING_ERR_SYNTAX; }
+    $if ((comp.len == 1 && comp[0] == 46) || (comp.len == 2 && comp[0] == 46 && comp[1] == 46)) { $ret NAMING_ERR_SYNTAX; }
+    $if (!naming_text_valid(comp)) { $ret NAMING_ERR_INVALID_TEXT; }
+    $while (i < comp.len) {
+        c <- comp[i];
+        $if (c == 47 || c == 92 || c == 34) {
+            $if (n + 2 > out.len) { $ret NAMING_ERR_FULL; }
+            out[n] <- 92; out[n + 1] <- c; n += 2;
+        }
+        $else { $if (n + 1 > out.len) { $ret NAMING_ERR_FULL; } out[n] <- c; n += 1; }
+        i += 1;
+    }
+    *len <- n;
+    $ret NAMING_OK;
+}
+# composite_name_append(name, component, out, &len): name `/` escaped component (name may be empty); the result is the canonical form when `name` is canonical
+$fn:"composite_name_append"(&[uint8] name, &[uint8] comp, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:512] esc; $var: uint64 el <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: int64 s <- NAMING_OK;
+    s <- composite_name_escape_component(comp, esc[0:512], &el);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (name.len + 1 + el > out.len || name.len + 1 + el > NAMING_LIMIT_NAME) { $ret NAMING_ERR_FULL; }
+    $while (i < name.len) { out[n] <- name[i]; n += 1; i += 1; }
+    $if (name.len > 0) { out[n] <- 47; n += 1; }
+    i <- 0;
+    $while (i < el) { out[n] <- esc[i]; n += 1; i += 1; }
+    *len <- n;
+    $ret NAMING_OK;
+}
+# composite_name_normalize(name, out, &len): validates and writes the canonical text (quotes removed, only the required escapes)
+$fn:"composite_name_normalize"(&[uint8] name, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:256] c; $var: Arr[uint8:512] e; $var: uint64 pos <- 0; $var: uint64 cl <- 0; $var: uint64 el <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: int64 s <- NAMING_OK;
+    $if (name.len > NAMING_LIMIT_NAME) { $ret NAMING_ERR_LIMIT; }
+    $while (true) {
+        s <- composite_name_next(name, &pos, c[0:256], &cl);
+        $if (s == NAMING_ERR_END) { *len <- n; $ret NAMING_OK; }
+        $if (s != NAMING_OK) { $ret s; }
+        k += 1;
+        $if (k > NAMING_LIMIT_COMPONENTS) { $ret NAMING_ERR_LIMIT; }
+        s <- composite_name_escape_component(c[0:cl], e[0:512], &el);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (n + el + 1 > out.len) { $ret NAMING_ERR_FULL; }
+        $if (k > 1) { out[n] <- 47; n += 1; }
+        i <- 0;
+        $while (i < el) { out[n] <- e[i]; n += 1; i += 1; }
+    }
+    $ret NAMING_OK;
+}
+# composite_name_equal(a, b, &same): same components (case sensitive); either name invalid gives its status
+$fn:"composite_name_equal"(&[uint8] a, &[uint8] b, &bool same) -> int64 {
+    $var: Arr[uint8:1024] na; $var: Arr[uint8:1024] nb; $var: uint64 la <- 0; $var: uint64 lb <- 0; $var: int64 s <- NAMING_OK;
+    s <- composite_name_normalize(a, na[0:1024], &la);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- composite_name_normalize(b, nb[0:1024], &lb);
+    $if (s != NAMING_OK) { $ret s; }
+    *same <- naming_eq(na[0:la], nb[0:lb]);
+    $ret NAMING_OK;
+}
+# composite_name_prefix(name, n, out, &len): the first n components; composite_name_suffix(name, from, out, &len): the components from index `from` on
+$fn:"composite_name_slice"(&[uint8] name, uint64 from, uint64 to, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:256] c; $var: Arr[uint8:512] e; $var: uint64 pos <- 0; $var: uint64 cl <- 0; $var: uint64 el <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: int64 s <- NAMING_OK;
+    $var: uint64 total <- 0;
+    s <- composite_name_count(name, &total);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (from > to || to > total) { $ret NAMING_ERR_SYNTAX; }
+    $while (k < to) {
+        s <- composite_name_next(name, &pos, c[0:256], &cl);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (k >= from) {
+            s <- composite_name_escape_component(c[0:cl], e[0:512], &el);
+            $if (s != NAMING_OK) { $ret s; }
+            $if (n + el + 1 > out.len) { $ret NAMING_ERR_FULL; }
+            $if (n > 0) { out[n] <- 47; n += 1; }
+            i <- 0;
+            $while (i < el) { out[n] <- e[i]; n += 1; i += 1; }
+        }
+        k += 1;
+    }
+    *len <- n;
+    $ret NAMING_OK;
+}
+$fn:"composite_name_prefix"(&[uint8] name, uint64 n, &[uint8] out, &uint64 len) -> int64 {
+    $ret composite_name_slice(name, 0, n, out, len);
+}
+$fn:"composite_name_suffix"(&[uint8] name, uint64 from, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 total <- 0; $var: int64 s <- composite_name_count(name, &total);
+    $if (s != NAMING_OK) { $ret s; }
+    $ret composite_name_slice(name, from, total, out, len);
+}
+# composite_name_starts_with(name, prefix, &yes) and composite_name_ends_with: component wise, not byte wise (`ab/c` does not start with `a`)
+$fn:"composite_name_starts_with"(&[uint8] name, &[uint8] prefix, &bool yes) -> int64 {
+    $var: uint64 tn <- 0; $var: uint64 tp <- 0; $var: Arr[uint8:1024] a; $var: Arr[uint8:1024] b; $var: uint64 la <- 0; $var: uint64 lb <- 0; $var: int64 s <- composite_name_count(name, &tn);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- composite_name_count(prefix, &tp);
+    $if (s != NAMING_OK) { $ret s; }
+    *yes <- false;
+    $if (tp > tn) { $ret NAMING_OK; }
+    s <- composite_name_slice(name, 0, tp, a[0:1024], &la);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- composite_name_normalize(prefix, b[0:1024], &lb);
+    $if (s != NAMING_OK) { $ret s; }
+    *yes <- naming_eq(a[0:la], b[0:lb]);
+    $ret NAMING_OK;
+}
+$fn:"composite_name_ends_with"(&[uint8] name, &[uint8] suffix, &bool yes) -> int64 {
+    $var: uint64 tn <- 0; $var: uint64 tp <- 0; $var: Arr[uint8:1024] a; $var: Arr[uint8:1024] b; $var: uint64 la <- 0; $var: uint64 lb <- 0; $var: int64 s <- composite_name_count(name, &tn);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- composite_name_count(suffix, &tp);
+    $if (s != NAMING_OK) { $ret s; }
+    *yes <- false;
+    $if (tp > tn) { $ret NAMING_OK; }
+    s <- composite_name_slice(name, tn - tp, tn, a[0:1024], &la);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- composite_name_normalize(suffix, b[0:1024], &lb);
+    $if (s != NAMING_OK) { $ret s; }
+    *yes <- naming_eq(a[0:la], b[0:lb]);
+    $ret NAMING_OK;
+}
+
+# ---- compound names: distinguished names ----
+# true when the byte at index i of s is preceded by an even number of backslashes (it is not escaped)
+$fn:"compound_name_unescaped"(&[uint8] s, uint64 i) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < i && s[i - 1 - k] == 92) { k += 1; }
+    $ret (k & 1) == 0;
+}
+# compound_name_normalize(dn, out, &len): lower case attribute types (descr or numeric oid), values unescaped, ASCII case folded and escaped again with dir_dn_escape; multi valued
+# relative names keep their `+`, relative names are joined with `,`. Types must be valid attribute descriptions, values valid text without control characters (a `\0a` hex escape is refused).
+$fn:"compound_name_normalize"(&[uint8] dn, &[uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:64] at; $var: Arr[uint8:512] va; $var: Arr[uint8:1100] es; $var: uint64 pos <- 0; $var: uint64 al <- 0; $var: uint64 vl <- 0; $var: uint64 el <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $var: uint64 k <- 0; $var: int64 s <- NAMING_OK; $var: uint8 sep <- 0; $var: uint64 rdns <- 0;
+    $if (dn.len > NAMING_LIMIT_NAME) { $ret NAMING_ERR_LIMIT; }
+    $if (dn.len == 0) { *len <- 0; $ret NAMING_OK; }
+    $while (true) {
+        s <- dir_rdn_next(dn, &pos, at[0:64], &al, va[0:512], &vl);
+        $if (s == DIR_ERR_END) { $ret NAMING_ERR_SYNTAX; }
+        $if (s == DIR_ERR_FULL) { $ret NAMING_ERR_LIMIT; }
+        $if (s != DIR_OK) { $ret NAMING_ERR_SYNTAX; }
+        $if (!naming_attribute_id_valid(at[0:al]) || vl == 0 || !naming_text_valid(va[0:vl])) { $ret NAMING_ERR_INVALID_TEXT; }
+        sep <- 0;
+        $if (pos > 0 && pos <= dn.len) {
+            $if ((dn[pos - 1] == 44 || dn[pos - 1] == 59 || dn[pos - 1] == 43) && compound_name_unescaped(dn, pos - 1)) { sep <- dn[pos - 1]; }
+        }
+        $if (k > 0) { $if (n >= out.len) { $ret NAMING_ERR_FULL; } }
+        i <- 0;
+        $if (n + al + 2 > out.len) { $ret NAMING_ERR_FULL; }
+        $while (i < al) { out[n] <- naming_lower(at[i]); n += 1; i += 1; }
+        out[n] <- 61; n += 1;
+        i <- 0;
+        $while (i < vl) { va[i] <- naming_lower(va[i]); i += 1; }
+        s <- dir_dn_escape(va[0:vl], es[0:1100], &el);
+        $if (s != DIR_OK) { $ret NAMING_ERR_FULL; }
+        $if (n + el + 1 > out.len) { $ret NAMING_ERR_FULL; }
+        i <- 0;
+        $while (i < el) { out[n] <- es[i]; n += 1; i += 1; }
+        k += 1;
+        $if (sep == 0) { *len <- n; $ret NAMING_OK; }
+        $if (pos >= dn.len) { $ret NAMING_ERR_SYNTAX; }
+        $if (sep == 43) { out[n] <- 43; n += 1; }
+        $else { out[n] <- 44; n += 1; rdns += 1; $if (rdns >= NAMING_LIMIT_COMPONENTS) { $ret NAMING_ERR_LIMIT; } }
+    }
+    $ret NAMING_OK;
+}
+$fn:"compound_name_equal"(&[uint8] a, &[uint8] b, &bool same) -> int64 {
+    $var: Arr[uint8:1024] na; $var: Arr[uint8:1024] nb; $var: uint64 la <- 0; $var: uint64 lb <- 0; $var: int64 s <- NAMING_OK;
+    s <- compound_name_normalize(a, na[0:1024], &la);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- compound_name_normalize(b, nb[0:1024], &lb);
+    $if (s != NAMING_OK) { $ret s; }
+    *same <- naming_eq(na[0:la], nb[0:lb]);
+    $ret NAMING_OK;
+}
+# compound_name_parent(dn, out, &len): the name without its first (leftmost) relative name; the root has an empty parent
+$fn:"compound_name_parent"(&[uint8] dn, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $if (dn.len > NAMING_LIMIT_NAME) { $ret NAMING_ERR_LIMIT; }
+    $while (i < dn.len) {
+        $if ((dn[i] == 44 || dn[i] == 59) && compound_name_unescaped(dn, i)) {
+            i += 1;
+            $while (i < dn.len && dn[i] == 32) { i += 1; }
+            $while (i < dn.len) { $if (n >= out.len) { $ret NAMING_ERR_FULL; } out[n] <- dn[i]; n += 1; i += 1; }
+            *len <- n;
+            $ret NAMING_OK;
+        }
+        i += 1;
+    }
+    *len <- 0;
+    $ret NAMING_OK;
+}

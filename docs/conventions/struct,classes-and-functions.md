@@ -62,7 +62,7 @@ $namespace: $name <- "test_env"{
 
 - **NOTE**: Namespaces will always propagate when imported and needs to be toggled off by:
 
-```vetra
+```vetra fragment
 @namespace:$default    # or
 
 @namespace:$std    # to toggle off and set to standard namespace or
@@ -75,7 +75,7 @@ $namespace: $name <- "test_env"{
 - **NOTE**: The top-level namespace defined at the header of the file applies implicitly to all definitions within that file.
 - Alternatively, individual elements can be explicitly scoped to a specific namespace upon creation by prefixing with `@namespace`:
 
-```vetra
+```vetra fragment
 # Scoping a struct to a namespace
 @namespace: "{Namespace_Name}"
 $struct:$name <- "{Struct_Name}"{
@@ -102,7 +102,7 @@ $cls:$name <- "{Class_Name}"{
 
 - **NOTE**: Elements defined under a different namespace can be accessed or called using the scope resolution operator `::`:
 
-```vetra
+```vetra eol
 # Calling a function from another namespace
 out = "{Namespace_Name}"::"{Function_Name}"(*args, **kwargs)   # or
 out = $fn:"{Namespace_Name}::{Function_Name}"(*args, **kwargs)
@@ -145,7 +145,7 @@ $struct: $name <- "{Resource_Struct_Name}"{
 
 ### a. Adding
 
-```vetra
+```vetra fragment
 @struct:"{Struct_Name}".add{
     str{100} x4;
     char[100] x7;
@@ -154,7 +154,7 @@ $struct: $name <- "{Resource_Struct_Name}"{
 
 ### b. Modifying
 
-```vetra
+```vetra fragment
 @struct:"{Struct_Name}".chg{
     x1.$dtype:set(int32); # for changing dtype
     x2.$qty <- 1000; # for changing array size
@@ -163,7 +163,7 @@ $struct: $name <- "{Resource_Struct_Name}"{
 
 ### c. Deletion
 
-```vetra
+```vetra fragment
 @struct: "{Struct_Name}".rm{
     x3;
     x7;
@@ -172,7 +172,7 @@ $struct: $name <- "{Resource_Struct_Name}"{
 
 ### d. Doing modification
 
-```vetra
+```vetra fragment
 @struct: "{Struct_Name}"
 {
     $vars: (int8:x1, float16:x2, char{100}:x3, cmplx32:x4, int:x7); # write the modified struct variables here
@@ -191,7 +191,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### f. with namespace
 
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @struct: "{Struct_Name}"
@@ -204,7 +204,7 @@ $overload <- "0.0.1"
 
 ### a. Creating a struct instance
 
-```vetra
+```vetra eol
 out = $struct: "{Struct_Name}"(1, 3.456, 'avc', c'8+9j', 123456789) # instantiating with positional values or
 out = $struct: "{Struct_Name}"(x1 <- 1, x2 <- 3.456, x3 <- 'avc') # instantiating with named arguments or
 out = $struct: "{Struct_Name}" # instantiating without values
@@ -215,7 +215,7 @@ out_v1 = $struct: "{Struct_Name}.0.0.1"(1, 3.456)
 
 ### b. Updating a struct instance
 
-```vetra
+```vetra eol
 # for updating
 out <- out.x1(2); #  or
 out.x1 <- 2;  # or
@@ -390,7 +390,7 @@ A triple-quoted literal that is the first statement of the function body is its 
 
 ### a. bare modification directly
 
-```vetra
+```vetra fragment
 @fn: $name <- "{Function_Name}"
 {
     @args: (*args, **kwargs)  # write the modified arguments here
@@ -418,7 +418,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### c. with namespace
 
-```vetra
+```vetra fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @fn: $name <- "{Function_Name}"
@@ -432,7 +432,7 @@ $overload <- "0.0.1"
 
 ## 3.3 Calling a Function
 
-```vetra
+```vetra eol
 # Standard call
 out = $fn:"{Function_Name}"(*args, **kwargs) # when there are multiple modules with same name or
 out = "{Function_Name}"(*args, **kwargs)
@@ -646,7 +646,7 @@ $cls: $name <- "NetworkPacket"{
 
 - **NOTE**: Use `$` for new methods and attributes, and `@` for updating/modifying existing ones.
 
-```vetra
+```vetra fragment
 @cls:$name <- "{Class_Name}"(*args, **kwargs){
     $attr: {*args, **kwargs} # define all args needed old + new ones.
 
@@ -677,7 +677,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### c. with namespace
 
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @cls:$name <- "{Class_Name}"(*args, **kwargs){
@@ -703,7 +703,7 @@ new_obj_v1 = "{Class_Name}.0.0.1"(*args, **kwargs)
 
 ### b. copying or assigning the class
 
-```vetra
+```vetra fragment
 $obj:new::"{object_name}" <- $cls:$name::"{Class_Name}"   # or
 new_obj = "{Class_Name}"
 ```
@@ -805,6 +805,7 @@ Rules:
 4. **Consuming methods.** A method that consumes the object (the former by-value receiver) documents "consumes the object" in its contract; after the call the caller's binding is moved (`E0382` on later use).
 5. **Lambdas and `$async` methods.** An `$async $mtd` returns `$handle[T]` and captures `$cslf` by shared access unless `$move` is given; a lambda written inside a method reaches `$cslf` through the ordinary capture rules of Section 30.1.
 6. **No other spelling.** No other receiver spelling is defined; `$ins` is no longer a keyword (removed from the keyword table, decided 2026-11-13) and the lexer rejects it with `E0815` `E_LEGACY_RECEIVER_KEYWORD`.
+  Superseded for the keyword itself (owner decision 2026-11-21): `$ins` is the class-reference keyword of `struct,classes-and-functions.md` Section 30.4 (`$ins::"Class"`, `$ins Class`). `E0815` `E_LEGACY_RECEIVER_KEYWORD` keeps its meaning for the OLD receiver use only: `$ins` written as an instance receiver parameter or as the receiver of a method body is still rejected with `E0815` (use `$cslf`); `$ins` as a class reference is valid.
 
 **Trait method contracts and `$impl` blocks (decided 2026-11-13).** A trait method declaration states in its contract text whether implementations must be read-only or mutating; the borrow checker classifies each implementation body (read-only versus mutating access through `$cslf`) and rejects an implementation whose classification contradicts the contract. The bodies of an `$impl` block for a `$struct` use `$cslf`, exactly like class methods; no other receiver spelling exists.
 
@@ -897,7 +898,7 @@ $enum: ($name <- "{Enum_Name}"; $dtype: str){
 
 ### a. Adding
 
-```vetra
+```vetra fragment
 @enum:"{Enum_Name}".add{
     MEMBER_4 <- 3;
     MEMBER_D;
@@ -906,7 +907,7 @@ $enum: ($name <- "{Enum_Name}"; $dtype: str){
 
 ### b. Deletion
 
-```vetra
+```vetra fragment
 @enum:"{Enum_Name}".rm{
     MEMBER_2;
     MEMBER_B;
@@ -925,7 +926,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### d. with namespace
 
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @enum: "{Enum_Name}"{
@@ -1010,7 +1011,7 @@ $const: pie;   # forcefully converts the variable to an immutable version
 
 ### a. Simple modification
 
-```vetra
+```vetra fragment
 @const: "{Const_Name}" <- {New_Value};   # or
 @const: int32:MAX_CONNECTIONS <- 2048;
 ```
@@ -1024,7 +1025,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### c. with namespace
 
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @const: "{Const_Name}" <- {New_Value};
@@ -1116,7 +1117,7 @@ tny-ptr tptr = &x;            # memory-efficient constrained tiny pointer
 
 ## 7.2 Modifying a variable
 
-```vetra
+```vetra fragment
 # In-place value modification
 count <- count + 1;
 rate <- 0.10;
@@ -1156,7 +1157,7 @@ $list: $name <- "buffer_queue" <- [];
 
 ## 8.2 Modifying a list
 
-```vetra
+```vetra eol fragment
 # Element insertion and removal
 @list: "items".add(100);       # append element
 @list: "items".insert(0, -1);  # insert at index
@@ -1193,7 +1194,7 @@ $tuple: $name <- "record" <- ("id-01", 127.0.0.1, 8080);
 
 ## 9.2 Accessing and Destructuring
 
-```vetra
+```vetra fragment
 # Direct indexing
 x = coords[0];
 y = coords[1];
@@ -1227,7 +1228,7 @@ $dict: ($name <- "lookup"; $key_type: str; $val_type: int32) <- {
 
 ## 10.2 Modifying a dictionary
 
-```vetra
+```vetra fragment
 # Adding or updating keys
 @dict: "config".add{"timeout": 30};
 @dict: "config".chg{"port": 9001};
@@ -1259,7 +1260,7 @@ $set: ($name <- "ids"; $dtype: int32) <- {101, 102, 103};
 
 ## 11.2 Modifying a set
 
-```vetra
+```vetra fragment
 @set: "tags".add("auditor");
 @set: "tags".rm("viewer");
 ```
@@ -1292,7 +1293,7 @@ $arr: $name <- "weights" <- Arr[float32:4] <- [0.1, 0.2, 0.3, 0.4];
 
 ## 12.2 Modifying an array
 
-```vetra
+```vetra fragment
 @arr: "weights".chg{
     [0] <- 0.99;
 }
@@ -1323,7 +1324,7 @@ $buf: $name <- "univ_buf" <- BUF[Universal:2048];
 
 ## 13.2 Modifying a buffer
 
-```vetra
+```vetra fragment
 @buf: "rx_stream".chg{
     $size: 2048;
 }
@@ -1362,7 +1363,7 @@ $reg: ($name <- "STATUS_REG"; $bits <- 16);
 
 ## 14.2 Modifying a register
 
-```vetra
+```vetra fragment
 @reg: "ACC".chg{
     $bits: 128;
 }
@@ -1395,7 +1396,7 @@ $queue: ($name <- "event_queue"; $dtype: str; $capacity <- 500);
 
 ## 15.2 Modifying a queue
 
-```vetra
+```vetra fragment
 @queue: "task_queue".chg{
     $capacity <- 1000;
 }
@@ -1427,7 +1428,7 @@ $ht: $name <- "symbol_table"{
 
 ## 16.2 Modifying a hash table
 
-```vetra
+```vetra fragment
 @ht: "symbol_table".add{
     "symbol_x": 0x1000;
 }
@@ -1458,7 +1459,7 @@ $ll: ($name <- "packet_chain"; $type <- doubly_linked){
 
 ## 17.2 Modifying a linked list
 
-```vetra
+```vetra fragment
 @ll: "packet_chain".add("node_data");
 @ll: "packet_chain".insert(0, "head_data");
 @ll: "packet_chain".rm("head_data");
@@ -1492,7 +1493,7 @@ $tree: ($name <- "decision_tree"; $type <- conditional){
 
 ## 18.2 Modifying a tree
 
-```vetra
+```vetra fragment
 @tree: "ast_tree".insert("child_node", parent <- "root_expr");
 @tree: "ast_tree".rm("child_node");
 ```
@@ -1621,7 +1622,7 @@ $stmac: ($name <- "kalman_state_system"; $model <- continuous_linear){
 
 ### a. Adding a new state struct and transition
 
-```vetra
+```vetra fragment
 # Define new state struct
 $struct: $name <- "StandbyState"{
     int32 state_id <- 2;
@@ -1639,7 +1640,7 @@ $struct: $name <- "StandbyState"{
 
 ### b. Removing a state struct or transition
 
-```vetra
+```vetra fragment
 @stmac: "motor_controller".rm{
     $state: $struct:StandbyState;
 }
@@ -1656,7 +1657,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### d. with namespace
 
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @stmac: "motor_controller"{
@@ -1897,7 +1898,7 @@ $pl: ($name <- "cache_aware_etl_pipeline"; $threading <- SIME){
 
 ### a. Adding a stage
 
-```vetra
+```vetra fragment
 @pl: "telemetry_hybrid_pipeline".add{
     $stage: 6 <- $fn:"broadcast_metrics";
 }
@@ -1905,7 +1906,7 @@ $pl: ($name <- "cache_aware_etl_pipeline"; $threading <- SIME){
 
 ### b. Changing pipeline resource or threading model
 
-```vetra
+```vetra fragment
 @pl: "telemetry_hybrid_pipeline".chg{
     $threading <- MIME;
     $pu: {$type: "gpu"; $cores: 4096;};
@@ -1914,7 +1915,7 @@ $pl: ($name <- "cache_aware_etl_pipeline"; $threading <- SIME){
 
 ### c. Removing a stage
 
-```vetra
+```vetra fragment
 @pl: "telemetry_hybrid_pipeline".rm{
     $stage: 6;
 }
@@ -1931,7 +1932,7 @@ $overload <- "0.0.1"   # or $override:$name <- "0.0.1"
 
 ### e. with namespace
 
-```vetra
+```vetra eol fragment
 @namespace: "{NameSpace_Name}"
 $overload <- "0.0.1"
 @pl: "telemetry_hybrid_pipeline"{
@@ -1982,7 +1983,7 @@ $cl: $name <- "dispatch_rules"{
 
 ## 21.2 Modifying a conditional logic container
 
-```vetra
+```vetra fragment
 @cl: "dispatch_rules".add{
     case 403: $ret "FORBIDDEN";
 }
@@ -2012,7 +2013,7 @@ $log: $name <- "alu_logic"{
 
 ## 22.2 Modifying a logic container
 
-```vetra
+```vetra fragment
 @log: "alu_logic".add{
     out_nand = ~(in_a & in_b);
 }
@@ -2044,7 +2045,7 @@ $sig: $name <- "audio_fft_pipeline"{
 
 ## 23.2 Modifying a signal pipeline
 
-```vetra
+```vetra fragment
 @sig: "audio_fft_pipeline".chg{
     $sampling_rate: 96000;
     $points: 2048;
@@ -2248,7 +2249,7 @@ $fn:"attention_scaled_einsum"(Tensor[float32:4] Q, Tensor[float32:4] K, Tensor[f
 
 Functions, structs, and classes declare parameterized signatures (square-bracket generics, Section 10.4 of [`oop-and-meta-programming.md`](oop-and-meta-programming.md)) for the first-class mathematical containers ([`containers-vector,matrix,tensor-and-polynomials.md`](containers-vector,matrix,tensor-and-polynomials.md)):
 
-```vetra
+```vetra eol
 # 1. Vector Transformations & Projections
 $fn: "vector_orthogonal_projection"[T: Float, const N: usize](
     $vec[T, N] u,
@@ -2570,6 +2571,10 @@ Calls: `superposition_rule({2.0, 3.0}, {sin_like, cos_like}, {{x}, {x}}, {{}, {}
 New codes in the style of 30.6: `E2113` `E_PACK_LENGTH_MISMATCH` (lockstep `for` over packs of different length), `E2114` `E_PACK_POSITION_INVALID` (`pop` or index outside the current pack), `E2115` `E_PACK_ELEMENT_NOT_CALLABLE` (a callable element that is not a function name), `E2116` `E_PACK_SHAPE_MISMATCH` (a call without one brace group per pack parameter, a pack parameter shape that is not supported), `E2117` `E_PACK_KEYWORD_UNRESOLVED`, `E2118` `E_PACK_DYNAMIC_INDEX` (index or `pop` position not known at compile time, a group used as one value, a pack used as a runtime value). Front end messages: `pack lengths differ in a lockstep for`, `pop or index position is not a compile-time position inside the pack`, `callable pack element is not a function name`, `template call needs one brace group per pack parameter`, `keyword pack entry does not fill the parameters of the callee`, `pack element used as a value without a splat or a single value`, `malformed lockstep for over packs`, `lockstep for names a parameter that is not a pack`, `pack expansion capacity exceeded`, `pack parameter shape not in the converted subset`.
 
 Honest limits of the bootstrap front end (specified here, refused or absent there): (a) runtime-length packs do not exist (use containers); (b) callable pack elements are the names of a `$fn` of the same unit or of a `$callable` variable of the caller (a lambda, a closure, a bound method, a function of an imported unit named as a call target are refused or read as a variable; the single-callable form of 30.3 is the alternative); (c) value packs are `$var` (`float64`); typed packs `$var: T *name` and packs of other kinds are not converted; (d) a pack passed on whole to another template is written by splatting its elements into the group of the inner call (`g({*ag}, ..)` for a value pack, `{**kag}` for a keyword pack); a callable pack is passed element by element; (e) capacities: 16 templates, 32 elements per pack, 128 instances, 4096 expressions per call; (f) packs in methods, classes, lambdas and in imported units are not converted; (g) the lockstep `for` over ordinary values and the pack builtins (`len` of a pack, slicing of a pack) are not defined; (h) the exactness of a derived rule row is a property of the callables, not of the pack form.
+
+## 30.8 Names Found in Data Never Resolve to Code (add-only, 2026-11-21)
+
+Rule: a name, url, key, class name, function name or address that is read from data (a file, a message, a log line, an environment value, a binding, a directory entry) is inert text. It is never used to select a `$obj`, `$ins`, `$callable`, a module, a library or a provider. The names of 30.3 to 30.5 resolve at compile time against closed tables; the only run time selection allowed is by a number or an enum member that the receiver validates against a table compiled into the receiver (for example a provider id or a schema number in `std/net/directory_services`, a callable catalog name or hash in `docs/platform/vvm/36-function-addresses-and-callable-transport.md`). Consequences: (a) no `$ins` is created from a string; (b) a lookup string is never scanned for `${...}` or similar expansions; (c) a key such as `__proto__`, `constructor` or `then` is an ordinary key; (d) a decoder fills plain data structs. Diagnostics: a compile time use of a data value as a name is `E_NAME_FROM_DATA` (proposed; the checker is not built, the library enforces the rule by construction). Library: `docs/std/net/std-directory-services-library.md` sections 7 to 22.
 
 # 31. CROSS-LANGUAGE COMPARISON, MIGRATION, EDGE CASES & TESTING
 

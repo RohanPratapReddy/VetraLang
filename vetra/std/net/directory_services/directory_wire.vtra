@@ -1,0 +1,921 @@
+$lang: 1;
+# directory_wire.vtra : the wire codec of the directory access protocol (LDAP, RFC 4511): messages as ASN.1 BER, encoders and bounded decoders. Pure logic: bytes in, data out, no network.
+# Canonical rules (stricter than BER, as decoders of untrusted bytes should be, RFC 4511 section 5.1 allows the restricted forms): single byte tags (the high tag number form is refused);
+# definite lengths in the shortest form (the indefinite form 0x80, a long form that fits the short form, a leading zero length octet and more than 4 length octets are refused);
+# integers without redundant leading octets; booleans 0x00 or 0xff; every length is compared with the bytes that remain BEFORE it is used (subtraction form, MSX-1); a message must
+# fill its buffer exactly (trailing bytes are an error, MSX-4); at most NAMING_LIMIT_MESSAGE bytes per message; nesting of filters is limited to NAMING_LIMIT_FILTER_DEPTH.
+# Decoders return OFFSETS into the input (views), never copies; text fields are checked as text (dn, attribute types, urls: strict utf8 without control characters).
+# Supported: bind (simple), unbind, search request, search result entry, done and reference, the LDAPResult family (bind, modify, add, delete, modify dn, compare responses),
+# extended request and response (StartTLS), add request, delete request, modify request (one change), compare request. SASL bind, controls with criticality true and intermediate
+# responses are refused with NAMING_ERR_WIRE_UNSUPPORTED; ill formed input is NAMING_ERR_WIRE_MALFORMED.
+$import: ./naming_status;
+$import: ./attribute_set;
+
+$const: uint64 WIRE_TAG_SEQUENCE <- 48;
+$const: uint64 WIRE_TAG_SET <- 49;
+$const: uint64 WIRE_TAG_INTEGER <- 2;
+$const: uint64 WIRE_TAG_OCTETS <- 4;
+$const: uint64 WIRE_TAG_BOOLEAN <- 1;
+$const: uint64 WIRE_TAG_ENUM <- 10;
+$const: uint64 WIRE_OP_BIND_REQUEST <- 96;
+$const: uint64 WIRE_OP_BIND_RESPONSE <- 97;
+$const: uint64 WIRE_OP_UNBIND_REQUEST <- 66;
+$const: uint64 WIRE_OP_SEARCH_REQUEST <- 99;
+$const: uint64 WIRE_OP_SEARCH_ENTRY <- 100;
+$const: uint64 WIRE_OP_SEARCH_DONE <- 101;
+$const: uint64 WIRE_OP_MODIFY_REQUEST <- 102;
+$const: uint64 WIRE_OP_MODIFY_RESPONSE <- 103;
+$const: uint64 WIRE_OP_ADD_REQUEST <- 104;
+$const: uint64 WIRE_OP_ADD_RESPONSE <- 105;
+$const: uint64 WIRE_OP_DELETE_REQUEST <- 74;
+$const: uint64 WIRE_OP_DELETE_RESPONSE <- 107;
+$const: uint64 WIRE_OP_MODIFY_DN_RESPONSE <- 109;
+$const: uint64 WIRE_OP_COMPARE_REQUEST <- 110;
+$const: uint64 WIRE_OP_COMPARE_RESPONSE <- 111;
+$const: uint64 WIRE_OP_SEARCH_REFERENCE <- 115;
+$const: uint64 WIRE_OP_EXTENDED_REQUEST <- 119;
+$const: uint64 WIRE_OP_EXTENDED_RESPONSE <- 120;
+$const: uint64 WIRE_RESULT_SUCCESS <- 0;
+$const: uint64 WIRE_RESULT_REFERRAL <- 10;
+$const: uint64 WIRE_RESULT_SIZE_LIMIT <- 4;
+$const: uint64 WIRE_RESULT_NO_SUCH_OBJECT <- 32;
+$const: uint64 WIRE_RESULT_INVALID_CREDENTIALS <- 49;
+$const: uint64 WIRE_RESULT_PROTOCOL_ERROR <- 2;
+$const: uint64 WIRE_RESULT_ALREADY_EXISTS <- 68;
+
+$struct:WireWriter {
+    &[uint8] out;
+    uint64 pos;
+    int64 status;
+    uint64 depth;
+    Arr[uint64:10] starts;
+}
+$struct:WireMessage {
+    uint64 id;
+    uint64 op;
+    uint64 body_off;
+    uint64 body_len;
+    uint64 controls_off;
+    uint64 controls_len;
+}
+$struct:WireResult {
+    uint64 code;
+    uint64 matched_off;
+    uint64 matched_len;
+    uint64 diag_off;
+    uint64 diag_len;
+    uint64 referral_off;
+    uint64 referral_len;
+    uint64 name_off;
+    uint64 name_len;
+    uint64 value_off;
+    uint64 value_len;
+}
+$struct:WireSearch {
+    uint64 base_off;
+    uint64 base_len;
+    uint64 scope;
+    uint64 deref;
+    uint64 size_limit;
+    uint64 time_limit;
+    bool types_only;
+    uint64 filter_off;
+    uint64 filter_len;
+    uint64 attrs_off;
+    uint64 attrs_len;
+}
+# an entry (search result entry or add request): the name and the attribute list span; walk it with directory_wire_entry_next
+$struct:WireEntry {
+    uint64 dn_off;
+    uint64 dn_len;
+    uint64 attrs_pos;
+    uint64 attrs_end;
+}
+
+# ---------------- writer ----------------
+$fn:"directory_wire_writer_init"(&WireWriter w, &[uint8] out) {
+    w.out <- out; w.pos <- 0; w.status <- NAMING_OK; w.depth <- 0;
+    $ret;
+}
+$fn:"wire_fail"(&WireWriter w, int64 s) { $if (w.status == NAMING_OK) { w.status <- s; } $ret; }
+$fn:"wire_put_byte"(&WireWriter w, uint64 b) {
+    $if (w.status != NAMING_OK) { $ret; }
+    $if (w.pos >= w.out.len || w.pos >= NAMING_LIMIT_MESSAGE) { wire_fail(w, NAMING_ERR_FULL); $ret; }
+    w.out[w.pos] <- b as uint8; w.pos += 1;
+    $ret;
+}
+$fn:"wire_len_octets"(uint64 n) -> uint64 {
+    $if (n < 128) { $ret 1; }
+    $if (n < 256) { $ret 2; }
+    $if (n < 65536) { $ret 3; }
+    $if (n < 16777216) { $ret 4; }
+    $ret 5;
+}
+$fn:"wire_put_len"(&WireWriter w, uint64 n) {
+    $if (n < 128) { wire_put_byte(w, n); $ret; }
+    $if (n < 256) { wire_put_byte(w, 129); wire_put_byte(w, n); $ret; }
+    $if (n < 65536) { wire_put_byte(w, 130); wire_put_byte(w, n >&s 8); wire_put_byte(w, n & 255); $ret; }
+    $if (n < 16777216) { wire_put_byte(w, 131); wire_put_byte(w, n >&s 16); wire_put_byte(w, (n >&s 8) & 255); wire_put_byte(w, n & 255); $ret; }
+    wire_put_byte(w, 132); wire_put_byte(w, n >&s 24); wire_put_byte(w, (n >&s 16) & 255); wire_put_byte(w, (n >&s 8) & 255); wire_put_byte(w, n & 255);
+    $ret;
+}
+$fn:"wire_put_raw"(&WireWriter w, &[uint8] b) {
+    $var: uint64 i <- 0;
+    $while (i < b.len && w.status == NAMING_OK) { wire_put_byte(w, b[i] as uint64); i += 1; }
+    $ret;
+}
+$fn:"directory_wire_put_octets"(&WireWriter w, uint64 tag, &[uint8] b) {
+    wire_put_byte(w, tag); wire_put_len(w, b.len); wire_put_raw(w, b);
+    $ret;
+}
+# shortest two's complement integer
+$fn:"directory_wire_put_integer"(&WireWriter w, uint64 tag, int64 v) {
+    $var: Arr[uint8:9] t; $var: uint64 n <- 0; $var: int64 x <- v; $var: uint64 i <- 0; $var: bool more <- true;
+    $while (more) {
+        t[n] <- (x & 255) as uint8; n += 1;
+        x <- x >&s 8;
+        $if (v >= 0) { more <- x != 0 || (t[n - 1] & 128) != 0; }
+        $else { more <- x != (0 - 1) || (t[n - 1] & 128) == 0; }
+        $if (n >= 8) { more <- false; }
+    }
+    wire_put_byte(w, tag); wire_put_byte(w, n);
+    i <- n;
+    $while (i > 0) { i -= 1; wire_put_byte(w, t[i] as uint64); }
+    $ret;
+}
+$fn:"directory_wire_put_boolean"(&WireWriter w, bool v) {
+    wire_put_byte(w, WIRE_TAG_BOOLEAN); wire_put_byte(w, 1);
+    $if (v) { wire_put_byte(w, 255); } $else { wire_put_byte(w, 0); }
+    $ret;
+}
+# nested element: begin reserves 6 bytes, end moves the body down so that the length takes its shortest form
+$fn:"directory_wire_begin"(&WireWriter w, uint64 tag) {
+    $if (w.status != NAMING_OK) { $ret; }
+    $if (w.depth >= 10) { wire_fail(w, NAMING_ERR_LIMIT); $ret; }
+    $if (w.pos + 6 > w.out.len) { wire_fail(w, NAMING_ERR_FULL); $ret; }
+    w.out[w.pos] <- tag as uint8;
+    w.starts[w.depth] <- w.pos; w.depth += 1;
+    w.pos += 6;
+    $ret;
+}
+$fn:"directory_wire_end"(&WireWriter w) {
+    $var: uint64 st <- 0; $var: uint64 body <- 0; $var: uint64 n <- 0; $var: uint64 hl <- 0; $var: uint64 i <- 0;
+    $if (w.status != NAMING_OK) { $ret; }
+    $if (w.depth == 0) { wire_fail(w, NAMING_ERR_PROTOCOL); $ret; }
+    w.depth -= 1; st <- w.starts[w.depth]; body <- st + 6; n <- w.pos - body;
+    $if (n > NAMING_LIMIT_MESSAGE) { wire_fail(w, NAMING_ERR_LIMIT); $ret; }
+    hl <- 1 + wire_len_octets(n);
+    w.pos <- st + 1;
+    wire_put_len(w, n);
+    $while (i < n) { w.out[st + hl + i] <- w.out[body + i]; i += 1; }
+    w.pos <- st + hl + n;
+    $ret;
+}
+$fn:"directory_wire_writer_status"(&WireWriter w) -> int64 {
+    $if (w.status == NAMING_OK && w.depth != 0) { $ret NAMING_ERR_PROTOCOL; }
+    $ret w.status;
+}
+
+# ---------------- reader ----------------
+# directory_wire_header(buf, pos, end, &tag, &len, &body): one element header inside [pos, end); the whole element must fit before end
+$fn:"directory_wire_header"(&[uint8] buf, uint64 pos, uint64 end, &uint64 tag, &uint64 len, &uint64 body) -> int64 {
+    $var: uint64 t <- 0; $var: uint64 b <- 0; $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 p <- pos; $var: uint64 i <- 0;
+    $if (end > buf.len || pos >= end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    t <- buf[p] as uint64; p += 1;
+    $if ((t & 31) == 31) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $if (p >= end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    b <- buf[p] as uint64; p += 1;
+    $if (b < 128) { n <- b; }
+    $else {
+        k <- b & 127;
+        $if (k == 0 || k > 4) { $ret NAMING_ERR_WIRE_MALFORMED; }
+        $if (k > end - p) { $ret NAMING_ERR_WIRE_MALFORMED; }
+        $if (buf[p] == 0) { $ret NAMING_ERR_WIRE_MALFORMED; }
+        i <- 0;
+        $while (i < k) { n <- n * 256 + (buf[p + i] as uint64); i += 1; }
+        p += k;
+        $if (n < 128 || (k == 2 && n < 256) || (k == 3 && n < 65536) || (k == 4 && n < 16777216)) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    }
+    $if (n > end - p) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $if (n > NAMING_LIMIT_MESSAGE) { $ret NAMING_ERR_LIMIT; }
+    *tag <- t; *len <- n; *body <- p;
+    $ret NAMING_OK;
+}
+# directory_wire_frame(buf, &total): how many bytes the first message of buf needs (header included): NAMING_ERR_END when the header is not complete yet, NAMING_ERR_LIMIT above the limit
+$fn:"directory_wire_frame"(&[uint8] buf, &uint64 total) -> int64 {
+    $var: uint64 b <- 0; $var: uint64 k <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $if (buf.len < 2) { $ret NAMING_ERR_END; }
+    $if (buf[0] != 48) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    b <- buf[1] as uint64;
+    $if (b < 128) { *total <- 2 + b; $ret NAMING_OK; }
+    k <- b & 127;
+    $if (k == 0 || k > 4) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $if (buf.len < 2 + k) { $ret NAMING_ERR_END; }
+    $while (i < k) { n <- n * 256 + (buf[2 + i] as uint64); i += 1; }
+    $if (n > NAMING_LIMIT_MESSAGE) { $ret NAMING_ERR_LIMIT; }
+    *total <- 2 + k + n;
+    $ret NAMING_OK;
+}
+# integer at the position: shortest form, at most 8 octets
+$fn:"directory_wire_read_integer"(&[uint8] buf, uint64 pos, uint64 end, uint64 tag, &int64 v, &uint64 next) -> int64 {
+    $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: int64 x <- 0; $var: uint64 i <- 0; $var: int64 s <- directory_wire_header(buf, pos, end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != tag || n == 0 || n > 8) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $if (n > 1) {
+        $if ((buf[b] == 0 && (buf[b + 1] & 128) == 0) || (buf[b] == 255 && (buf[b + 1] & 128) != 0)) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    }
+    $if ((buf[b] & 128) != 0) { x <- 0 - 1; }
+    $while (i < n) { x <- (x <&s 8) | (buf[b + i] as int64); i += 1; }
+    *v <- x; *next <- b + n;
+    $ret NAMING_OK;
+}
+$fn:"directory_wire_read_octets"(&[uint8] buf, uint64 pos, uint64 end, uint64 tag, &uint64 off, &uint64 len, &uint64 next) -> int64 {
+    $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: int64 s <- directory_wire_header(buf, pos, end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != tag) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    *off <- b; *len <- n; *next <- b + n;
+    $ret NAMING_OK;
+}
+$fn:"directory_wire_read_boolean"(&[uint8] buf, uint64 pos, uint64 end, &bool v, &uint64 next) -> int64 {
+    $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: int64 s <- directory_wire_header(buf, pos, end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != WIRE_TAG_BOOLEAN || n != 1 || (buf[b] != 0 && buf[b] != 255)) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    *v <- buf[b] == 255; *next <- b + 1;
+    $ret NAMING_OK;
+}
+# a text octet string (dn, url, diagnostic): strict text
+$fn:"wire_read_text"(&[uint8] buf, uint64 pos, uint64 end, uint64 tag, uint64 max, &uint64 off, &uint64 len, &uint64 next) -> int64 {
+    $var: int64 s <- directory_wire_read_octets(buf, pos, end, tag, off, len, next);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (*len > max) { $ret NAMING_ERR_LIMIT; }
+    $if (!naming_text_valid(buf[*off:*off + *len])) { $ret NAMING_ERR_INVALID_TEXT; }
+    $ret NAMING_OK;
+}
+$fn:"wire_known_op"(uint64 op) -> bool {
+    $ret op == 96 || op == 97 || op == 66 || op == 99 || op == 100 || op == 101 || op == 102 || op == 103 || op == 104 || op == 105 || op == 74 || op == 107 || op == 109 || op == 110 || op == 111 || op == 115 || op == 119 || op == 120;
+}
+# controls: a sequence of (oid, optional criticality, optional value); a critical control is refused (this client implements none)
+$fn:"wire_controls_check"(&[uint8] buf, uint64 off, uint64 len) -> int64 {
+    $var: uint64 p <- off; $var: uint64 end <- off + len; $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: uint64 q <- 0; $var: uint64 qe <- 0; $var: uint64 o <- 0; $var: uint64 l <- 0; $var: bool crit <- false; $var: int64 s <- 0; $var: uint64 count <- 0;
+    $while (p < end) {
+        s <- directory_wire_header(buf, p, end, &t, &n, &b);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (t != WIRE_TAG_SEQUENCE) { $ret NAMING_ERR_WIRE_MALFORMED; }
+        count += 1;
+        $if (count > 8) { $ret NAMING_ERR_LIMIT; }
+        q <- b; qe <- b + n;
+        s <- wire_read_text(buf, q, qe, WIRE_TAG_OCTETS, 128, &o, &l, &q);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (q < qe && buf[q] == 1) {
+            s <- directory_wire_read_boolean(buf, q, qe, &crit, &q);
+            $if (s != NAMING_OK) { $ret s; }
+            $if (crit) { $ret NAMING_ERR_WIRE_UNSUPPORTED; }
+        }
+        $if (q < qe) { s <- directory_wire_read_octets(buf, q, qe, WIRE_TAG_OCTETS, &o, &l, &q); $if (s != NAMING_OK) { $ret s; } }
+        $if (q != qe) { $ret NAMING_ERR_WIRE_MALFORMED; }
+        p <- b + n;
+    }
+    $ret NAMING_OK;
+}
+# directory_wire_message_open(buf, &m): the buffer must be exactly one message: SEQUENCE { id, protocolOp, [0] controls OPTIONAL }
+$fn:"directory_wire_message_open"(&[uint8] buf, &WireMessage m) -> int64 {
+    $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: uint64 end <- 0; $var: int64 id <- 0; $var: uint64 p <- 0; $var: int64 s <- 0; $var: uint64 ct <- 0; $var: uint64 cn <- 0; $var: uint64 cb <- 0;
+    $if (buf.len > NAMING_LIMIT_MESSAGE) { $ret NAMING_ERR_LIMIT; }
+    s <- directory_wire_header(buf, 0, buf.len, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != WIRE_TAG_SEQUENCE || b + n != buf.len) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    end <- b + n;
+    s <- directory_wire_read_integer(buf, b, end, WIRE_TAG_INTEGER, &id, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (id < 0 || id > 2147483647) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    s <- directory_wire_header(buf, p, end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (!wire_known_op(t)) { $ret NAMING_ERR_WIRE_UNSUPPORTED; }
+    m.id <- id as uint64; m.op <- t; m.body_off <- b; m.body_len <- n; m.controls_off <- 0; m.controls_len <- 0;
+    p <- b + n;
+    $if (p < end) {
+        s <- directory_wire_header(buf, p, end, &ct, &cn, &cb);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (ct != 160 || cb + cn != end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+        s <- wire_controls_check(buf, cb, cn);
+        $if (s != NAMING_OK) { $ret s; }
+        m.controls_off <- cb; m.controls_len <- cn;
+        p <- end;
+    }
+    $if (p != end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $ret NAMING_OK;
+}
+# ---------------- bind and unbind ----------------
+$fn:"directory_wire_encode_bind_request"(&WireWriter w, uint64 id, &[uint8] dn, &[uint8] password) {
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    directory_wire_begin(w, WIRE_OP_BIND_REQUEST);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, 3);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, dn);
+    directory_wire_put_octets(w, 128, password);
+    directory_wire_end(w);
+    directory_wire_end(w);
+    $ret;
+}
+$fn:"directory_wire_decode_bind_request"(&[uint8] buf, &WireMessage m, &uint64 dn_off, &uint64 dn_len, &uint64 pw_off, &uint64 pw_len) -> int64 {
+    $var: int64 ver <- 0; $var: uint64 p <- m.body_off; $var: uint64 end <- m.body_off + m.body_len; $var: int64 s <- 0;
+    $if (m.op != WIRE_OP_BIND_REQUEST) { $ret NAMING_ERR_PROTOCOL; }
+    s <- directory_wire_read_integer(buf, p, end, WIRE_TAG_INTEGER, &ver, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (ver != 3) { $ret NAMING_ERR_WIRE_UNSUPPORTED; }
+    s <- wire_read_text(buf, p, end, WIRE_TAG_OCTETS, 1024, dn_off, dn_len, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (p < end && buf[p] == 163) { $ret NAMING_ERR_WIRE_UNSUPPORTED; }
+    s <- directory_wire_read_octets(buf, p, end, 128, pw_off, pw_len, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (p != end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $ret NAMING_OK;
+}
+$fn:"directory_wire_encode_unbind_request"(&WireWriter w, uint64 id) {
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    wire_put_byte(w, WIRE_OP_UNBIND_REQUEST); wire_put_byte(w, 0);
+    directory_wire_end(w);
+    $ret;
+}
+# ---------------- LDAPResult family ----------------
+# directory_wire_encode_result(w, id, op, code, matched, diag, referrals): referrals are urls separated by a line feed (empty for none)
+$fn:"directory_wire_encode_result"(&WireWriter w, uint64 id, uint64 op, uint64 code, &[uint8] matched, &[uint8] diag, &[uint8] referrals) {
+    $var: uint64 i <- 0; $var: uint64 st <- 0;
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    directory_wire_begin(w, op);
+    directory_wire_put_integer(w, WIRE_TAG_ENUM, code as int64);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, matched);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, diag);
+    $if (referrals.len > 0) {
+        directory_wire_begin(w, 163);
+        $while (i <= referrals.len) {
+            $if (i == referrals.len || referrals[i] == 10) { $if (i > st) { directory_wire_put_octets(w, WIRE_TAG_OCTETS, referrals[st:i]); } st <- i + 1; }
+            i += 1;
+        }
+        directory_wire_end(w);
+    }
+    directory_wire_end(w);
+    directory_wire_end(w);
+    $ret;
+}
+$fn:"wire_is_result_op"(uint64 op) -> bool {
+    $ret op == 97 || op == 101 || op == 103 || op == 105 || op == 107 || op == 109 || op == 111 || op == 120;
+}
+# decode the LDAPResult family (and the extended response with its name and value): offsets are views of buf; the referral list is validated here and walked with directory_wire_next_text
+$fn:"directory_wire_decode_result"(&[uint8] buf, &WireMessage m, &WireResult r) -> int64 {
+    $var: uint64 p <- m.body_off; $var: uint64 end <- m.body_off + m.body_len; $var: int64 code <- 0; $var: int64 s <- 0; $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: uint64 q <- 0; $var: uint64 o <- 0; $var: uint64 l <- 0; $var: uint64 count <- 0;
+    $if (!wire_is_result_op(m.op)) { $ret NAMING_ERR_PROTOCOL; }
+    r.referral_off <- 0; r.referral_len <- 0; r.name_off <- 0; r.name_len <- 0; r.value_off <- 0; r.value_len <- 0;
+    s <- directory_wire_read_integer(buf, p, end, WIRE_TAG_ENUM, &code, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (code < 0 || code > 4095) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    r.code <- code as uint64;
+    s <- wire_read_text(buf, p, end, WIRE_TAG_OCTETS, 1024, &r.matched_off, &r.matched_len, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- wire_read_text(buf, p, end, WIRE_TAG_OCTETS, 1024, &r.diag_off, &r.diag_len, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (p < end && buf[p] == 163) {
+        s <- directory_wire_header(buf, p, end, &t, &n, &b);
+        $if (s != NAMING_OK) { $ret s; }
+        q <- b;
+        $while (q < b + n) {
+            s <- wire_read_text(buf, q, b + n, WIRE_TAG_OCTETS, 1024, &o, &l, &q);
+            $if (s != NAMING_OK) { $ret s; }
+            count += 1;
+            $if (count > 16) { $ret NAMING_ERR_LIMIT; }
+        }
+        $if (count == 0) { $ret NAMING_ERR_WIRE_MALFORMED; }
+        r.referral_off <- b; r.referral_len <- n;
+        p <- b + n;
+    }
+    $if (m.op == WIRE_OP_BIND_RESPONSE && p < end && buf[p] == 135) {
+        s <- directory_wire_read_octets(buf, p, end, 135, &o, &l, &p);
+        $if (s != NAMING_OK) { $ret s; }
+    }
+    $if (m.op == WIRE_OP_EXTENDED_RESPONSE) {
+        $if (p < end && buf[p] == 138) { s <- wire_read_text(buf, p, end, 138, 128, &r.name_off, &r.name_len, &p); $if (s != NAMING_OK) { $ret s; } }
+        $if (p < end && buf[p] == 139) { s <- directory_wire_read_octets(buf, p, end, 139, &r.value_off, &r.value_len, &p); $if (s != NAMING_OK) { $ret s; } }
+    }
+    $if (p != end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $ret NAMING_OK;
+}
+# directory_wire_next_text(buf, &pos, end, &off, &len): the next text string of a list of urls (referrals, references); NAMING_ERR_END at the end
+$fn:"directory_wire_next_text"(&[uint8] buf, &uint64 pos, uint64 end, &uint64 off, &uint64 len) -> int64 {
+    $var: uint64 nx <- 0; $var: int64 s <- NAMING_OK;
+    $if (*pos >= end) { $ret NAMING_ERR_END; }
+    s <- wire_read_text(buf, *pos, end, WIRE_TAG_OCTETS, 1024, off, len, &nx);
+    $if (s != NAMING_OK) { $ret s; }
+    *pos <- nx;
+    $ret NAMING_OK;
+}
+# ---------------- extended request (StartTLS) ----------------
+$fn:"directory_wire_encode_extended_request"(&WireWriter w, uint64 id, &[uint8] oid, &[uint8] value) {
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    directory_wire_begin(w, WIRE_OP_EXTENDED_REQUEST);
+    directory_wire_put_octets(w, 128, oid);
+    $if (value.len > 0) { directory_wire_put_octets(w, 129, value); }
+    directory_wire_end(w);
+    directory_wire_end(w);
+    $ret;
+}
+$fn:"directory_wire_decode_extended_request"(&[uint8] buf, &WireMessage m, &uint64 oid_off, &uint64 oid_len, &uint64 val_off, &uint64 val_len) -> int64 {
+    $var: uint64 p <- m.body_off; $var: uint64 end <- m.body_off + m.body_len; $var: int64 s <- 0;
+    $if (m.op != WIRE_OP_EXTENDED_REQUEST) { $ret NAMING_ERR_PROTOCOL; }
+    s <- wire_read_text(buf, p, end, 128, 128, oid_off, oid_len, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    *val_off <- 0; *val_len <- 0;
+    $if (p < end && buf[p] == 129) { s <- directory_wire_read_octets(buf, p, end, 129, val_off, val_len, &p); $if (s != NAMING_OK) { $ret s; } }
+    $if (p != end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $ret NAMING_OK;
+}
+$fn:"directory_wire_start_tls_oid"() -> &[uint8] { $ret "1.3.6.1.4.1.1466.20037"; }
+# ---------------- delete ----------------
+$fn:"directory_wire_encode_delete_request"(&WireWriter w, uint64 id, &[uint8] dn) {
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    directory_wire_put_octets(w, WIRE_OP_DELETE_REQUEST, dn);
+    directory_wire_end(w);
+    $ret;
+}
+$fn:"directory_wire_decode_delete_request"(&[uint8] buf, &WireMessage m, &uint64 dn_off, &uint64 dn_len) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 end <- m.body_off + m.body_len;
+    $if (m.op != WIRE_OP_DELETE_REQUEST) { $ret NAMING_ERR_PROTOCOL; }
+    $if (m.body_len == 0 || m.body_len > 1024 || !naming_text_valid(buf[m.body_off:end])) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    *dn_off <- m.body_off; *dn_len <- m.body_len; p <- end;
+    $ret NAMING_OK;
+}
+# ---------------- filters ----------------
+# text filter (RFC 4515) to BER: recursive, bounded; the text is validated by the same grammar as the local evaluator (`filter_check` is the caller's job for the syntax of values)
+$fn:"wire_filter_hex"(uint8 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c as int64 - 48; }
+    $if (c >= 97 && c <= 102) { $ret c as int64 - 87; }
+    $if (c >= 65 && c <= 70) { $ret c as int64 - 55; }
+    $ret 0 - 1;
+}
+# unescape f[from:to] into out (the `\XX` forms), a raw `(`, `)`, NUL or a lone backslash is an error; stars are not allowed here
+$fn:"wire_filter_value"(&[uint8] f, uint64 from, uint64 to, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 p <- from; $var: uint64 n <- 0; $var: uint8 c <- 0; $var: int64 h1 <- 0; $var: int64 h2 <- 0;
+    $while (p < to) {
+        c <- f[p];
+        $if (c == 40 || c == 41 || c == 0 || c == 42) { $ret NAMING_ERR_SYNTAX; }
+        $if (c == 92) {
+            $if (p + 3 > to) { $ret NAMING_ERR_SYNTAX; }
+            h1 <- wire_filter_hex(f[p + 1]); h2 <- wire_filter_hex(f[p + 2]);
+            $if (h1 < 0 || h2 < 0) { $ret NAMING_ERR_SYNTAX; }
+            c <- (h1 * 16 + h2) as uint8; p += 3;
+        }
+        $else { p += 1; }
+        $if (n >= out.len) { $ret NAMING_ERR_LIMIT; }
+        out[n] <- c; n += 1;
+    }
+    *len <- n;
+    $ret NAMING_OK;
+}
+$fn:"wire_filter_encode_item"(&WireWriter w, &[uint8] f, uint64 from, uint64 to) -> int64 {
+    $var: uint64 p <- from; $var: uint64 op_at <- 0; $var: uint64 tag <- 0; $var: Arr[uint8:480] v; $var: uint64 vl <- 0; $var: int64 s <- NAMING_OK; $var: uint64 i <- 0; $var: uint64 st <- 0; $var: uint64 stars <- 0;
+    $var: uint64 attr_end <- 0;
+    $while (p < to && f[p] != 61 && f[p] != 126 && f[p] != 62 && f[p] != 60 && f[p] != 58) { p += 1; }
+    $if (p >= to) { $ret NAMING_ERR_SYNTAX; }
+    attr_end <- p;
+    $if (f[p] == 58) { $ret NAMING_ERR_WIRE_UNSUPPORTED; }
+    $if (!naming_attribute_id_valid(f[from:attr_end])) { $ret NAMING_ERR_SYNTAX; }
+    $if (f[p] == 61) { tag <- 163; p += 1; }
+    $else {
+        $if (p + 1 >= to || f[p + 1] != 61) { $ret NAMING_ERR_SYNTAX; }
+        $if (f[p] == 126) { tag <- 168; }
+        $if (f[p] == 62) { tag <- 165; }
+        $if (f[p] == 60) { tag <- 166; }
+        p += 2;
+    }
+    i <- p;
+    $while (i < to) { $if (f[i] == 42) { stars += 1; } i += 1; }
+    $if (tag == 163 && stars > 0) {
+        $if (stars == 1 && to - p == 1) {
+            directory_wire_put_octets(w, 135, f[from:attr_end]);
+            $ret NAMING_OK;
+        }
+        # substrings: initial * any * ... * final
+        directory_wire_begin(w, 164);
+        directory_wire_put_octets(w, WIRE_TAG_OCTETS, f[from:attr_end]);
+        directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+        st <- p; i <- p;
+        $while (i <= to) {
+            $if (i == to || f[i] == 42) {
+                $if (i > st) {
+                    s <- wire_filter_value(f, st, i, v[0:480], &vl);
+                    $if (s != NAMING_OK) { $ret s; }
+                    $if (st == p) { directory_wire_put_octets(w, 128, v[0:vl]); }
+                    $else {
+                        $if (i == to) { directory_wire_put_octets(w, 130, v[0:vl]); }
+                        $else { directory_wire_put_octets(w, 129, v[0:vl]); }
+                    }
+                }
+                st <- i + 1;
+            }
+            i += 1;
+        }
+        directory_wire_end(w);
+        directory_wire_end(w);
+        $ret NAMING_OK;
+    }
+    s <- wire_filter_value(f, p, to, v[0:480], &vl);
+    $if (s != NAMING_OK) { $ret s; }
+    directory_wire_begin(w, tag);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, f[from:attr_end]);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, v[0:vl]);
+    directory_wire_end(w);
+    $ret NAMING_OK;
+}
+# encode the filter f[pos:...] (one parenthesized filter) and advance pos
+$fn:"wire_filter_encode"(&WireWriter w, &[uint8] f, &uint64 pos, uint64 depth) -> int64 {
+    $var: uint64 p <- *pos; $var: uint8 c <- 0; $var: int64 s <- NAMING_OK; $var: uint64 q <- 0; $var: uint64 level <- 0; $var: uint64 tag <- 0;
+    $if (depth >= NAMING_LIMIT_FILTER_DEPTH) { $ret NAMING_ERR_LIMIT; }
+    $if (p >= f.len || f[p] != 40) { $ret NAMING_ERR_SYNTAX; }
+    p += 1;
+    $if (p >= f.len) { $ret NAMING_ERR_SYNTAX; }
+    c <- f[p];
+    $if (c == 38 || c == 124 || c == 33) {
+        $if (c == 38) { tag <- 160; } $if (c == 124) { tag <- 161; } $if (c == 33) { tag <- 162; }
+        directory_wire_begin(w, tag);
+        p += 1;
+        $if (c == 33) {
+            s <- wire_filter_encode(w, f, &p, depth + 1);
+            $if (s != NAMING_OK) { $ret s; }
+        }
+        $else {
+            $while (p < f.len && f[p] == 40) {
+                s <- wire_filter_encode(w, f, &p, depth + 1);
+                $if (s != NAMING_OK) { $ret s; }
+            }
+        }
+        directory_wire_end(w);
+    }
+    $else {
+        q <- p; level <- 0;
+        $while (q < f.len && f[q] != 41) { $if (f[q] == 40) { $ret NAMING_ERR_SYNTAX; } q += 1; }
+        $if (q >= f.len) { $ret NAMING_ERR_SYNTAX; }
+        s <- wire_filter_encode_item(w, f, p, q);
+        $if (s != NAMING_OK) { $ret s; }
+        p <- q;
+    }
+    $if (p >= f.len || f[p] != 41) { $ret NAMING_ERR_SYNTAX; }
+    *pos <- p + 1;
+    $ret NAMING_OK;
+}
+# ---------------- search ----------------
+# directory_wire_encode_search_request(w, id, base, scope, deref, size_limit, time_limit, types_only, filter, attributes): attributes are identifiers separated by a line feed
+$fn:"directory_wire_encode_search_request"(&WireWriter w, uint64 id, &[uint8] base, uint64 scope, uint64 deref, uint64 size_limit, uint64 time_limit, bool types_only, &[uint8] filter, &[uint8] attributes) -> int64 {
+    $var: uint64 pos <- 0; $var: int64 s <- NAMING_OK; $var: uint64 i <- 0; $var: uint64 st <- 0;
+    $if (scope > 2 || deref > 3 || !naming_text_valid(base) || !naming_text_valid(filter) || filter.len > NAMING_LIMIT_FILTER) { $ret NAMING_ERR_SYNTAX; }
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    directory_wire_begin(w, WIRE_OP_SEARCH_REQUEST);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, base);
+    directory_wire_put_integer(w, WIRE_TAG_ENUM, scope as int64);
+    directory_wire_put_integer(w, WIRE_TAG_ENUM, deref as int64);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, size_limit as int64);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, time_limit as int64);
+    directory_wire_put_boolean(w, types_only);
+    s <- wire_filter_encode(w, filter, &pos, 0);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (pos != filter.len) { $ret NAMING_ERR_SYNTAX; }
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    $while (i <= attributes.len) {
+        $if (i == attributes.len || attributes[i] == 10) {
+            $if (i > st) {
+                $if (!naming_attribute_id_valid(attributes[st:i]) && !(i - st == 1 && attributes[st] == 42)) { $ret NAMING_ERR_ATTRIBUTE; }
+                directory_wire_put_octets(w, WIRE_TAG_OCTETS, attributes[st:i]);
+            }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    directory_wire_end(w);
+    directory_wire_end(w);
+    directory_wire_end(w);
+    $ret directory_wire_writer_status(w);
+}
+$fn:"directory_wire_decode_search_request"(&[uint8] buf, &WireMessage m, &WireSearch r) -> int64 {
+    $var: uint64 p <- m.body_off; $var: uint64 end <- m.body_off + m.body_len; $var: int64 v <- 0; $var: int64 s <- 0; $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: uint64 q <- 0; $var: uint64 o <- 0; $var: uint64 l <- 0;
+    $if (m.op != WIRE_OP_SEARCH_REQUEST) { $ret NAMING_ERR_PROTOCOL; }
+    s <- wire_read_text(buf, p, end, WIRE_TAG_OCTETS, 1024, &r.base_off, &r.base_len, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- directory_wire_read_integer(buf, p, end, WIRE_TAG_ENUM, &v, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (v < 0 || v > 2) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    r.scope <- v as uint64;
+    s <- directory_wire_read_integer(buf, p, end, WIRE_TAG_ENUM, &v, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (v < 0 || v > 3) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    r.deref <- v as uint64;
+    s <- directory_wire_read_integer(buf, p, end, WIRE_TAG_INTEGER, &v, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (v < 0 || v > 2147483647) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    r.size_limit <- v as uint64;
+    s <- directory_wire_read_integer(buf, p, end, WIRE_TAG_INTEGER, &v, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (v < 0 || v > 2147483647) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    r.time_limit <- v as uint64;
+    s <- directory_wire_read_boolean(buf, p, end, &r.types_only, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- directory_wire_header(buf, p, end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    r.filter_off <- p; r.filter_len <- (b + n) - p;
+    p <- b + n;
+    s <- directory_wire_header(buf, p, end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != WIRE_TAG_SEQUENCE) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    q <- b;
+    $while (q < b + n) {
+        s <- wire_read_text(buf, q, b + n, WIRE_TAG_OCTETS, NAMING_LIMIT_ATTRIBUTE_ID, &o, &l, &q);
+        $if (s != NAMING_OK) { $ret s; }
+    }
+    r.attrs_off <- b; r.attrs_len <- n;
+    $if (b + n != end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $ret NAMING_OK;
+}
+# filter BER to text (RFC 4515): values are escaped with `\XX` for `* ( ) \` NUL and every byte outside printable ASCII, so decoded filter text can never change structure
+$fn:"wire_put_escaped"(&[uint8] out, &uint64 n, &[uint8] v) -> int64 {
+    $var: uint64 i <- 0; $var: uint8 c <- 0; $var: str hex <- "0123456789abcdef";
+    $while (i < v.len) {
+        c <- v[i];
+        $if (c < 32 || c > 126 || c == 42 || c == 40 || c == 41 || c == 92) {
+            $if (*n + 3 > out.len) { $ret NAMING_ERR_FULL; }
+            out[*n] <- 92; out[*n + 1] <- hex[(c >&s 4) as uint64]; out[*n + 2] <- hex[(c & 15) as uint64]; *n += 3;
+        }
+        $else { $if (*n + 1 > out.len) { $ret NAMING_ERR_FULL; } out[*n] <- c; *n += 1; }
+        i += 1;
+    }
+    $ret NAMING_OK;
+}
+$fn:"wire_put_plain"(&[uint8] out, &uint64 n, &[uint8] v) -> int64 {
+    $var: uint64 i <- 0;
+    $if (*n + v.len > out.len) { $ret NAMING_ERR_FULL; }
+    $while (i < v.len) { out[*n] <- v[i]; *n += 1; i += 1; }
+    $ret NAMING_OK;
+}
+$fn:"wire_filter_decode"(&[uint8] buf, uint64 pos, uint64 end, uint64 depth, &[uint8] out, &uint64 n, &uint64 next) -> int64 {
+    $var: uint64 t <- 0; $var: uint64 len <- 0; $var: uint64 b <- 0; $var: int64 s <- directory_wire_header(buf, pos, end, &t, &len, &b); $var: uint64 q <- 0; $var: uint64 ao <- 0; $var: uint64 al <- 0; $var: uint64 vo <- 0; $var: uint64 vl <- 0;
+    $var: uint64 ie <- 0; $var: uint64 sb <- 0; $var: uint64 sl <- 0; $var: uint64 sn <- 0; $var: uint64 se <- 0; $var: uint64 count <- 0; $var: uint64 pe <- 0; $var: uint64 tt <- 0; $var: uint64 tl <- 0; $var: uint64 tb <- 0;
+    $if (s != NAMING_OK) { $ret s; }
+    $if (depth >= NAMING_LIMIT_FILTER_DEPTH) { $ret NAMING_ERR_LIMIT; }
+    ie <- b + len;
+    wire_put_plain(out, n, "(");
+    $if (t == 160 || t == 161) {
+        $if (t == 160) { s <- wire_put_plain(out, n, "&"); } $else { s <- wire_put_plain(out, n, "|"); }
+        $if (s != NAMING_OK) { $ret s; }
+        q <- b;
+        $while (q < ie) {
+            s <- wire_filter_decode(buf, q, ie, depth + 1, out, n, &q);
+            $if (s != NAMING_OK) { $ret s; }
+            count += 1;
+            $if (count > 64) { $ret NAMING_ERR_LIMIT; }
+        }
+    }
+    $else {
+        $if (t == 162) {
+            s <- wire_put_plain(out, n, "!");
+            $if (s != NAMING_OK) { $ret s; }
+            s <- wire_filter_decode(buf, b, ie, depth + 1, out, n, &q);
+            $if (s != NAMING_OK) { $ret s; }
+            $if (q != ie) { $ret NAMING_ERR_WIRE_MALFORMED; }
+        }
+        $else {
+            $if (t == 135) {
+                $if (len == 0 || len > NAMING_LIMIT_ATTRIBUTE_ID || !naming_attribute_id_valid(buf[b:ie])) { $ret NAMING_ERR_WIRE_MALFORMED; }
+                s <- wire_put_plain(out, n, buf[b:ie]);
+                $if (s == NAMING_OK) { s <- wire_put_plain(out, n, "=*"); }
+                $if (s != NAMING_OK) { $ret s; }
+            }
+            $else {
+                $if (t == 163 || t == 165 || t == 166 || t == 168) {
+                    s <- directory_wire_read_octets(buf, b, ie, WIRE_TAG_OCTETS, &ao, &al, &q);
+                    $if (s != NAMING_OK) { $ret s; }
+                    s <- directory_wire_read_octets(buf, q, ie, WIRE_TAG_OCTETS, &vo, &vl, &q);
+                    $if (s != NAMING_OK) { $ret s; }
+                    $if (q != ie || al > NAMING_LIMIT_ATTRIBUTE_ID || !naming_attribute_id_valid(buf[ao:ao + al])) { $ret NAMING_ERR_WIRE_MALFORMED; }
+                    s <- wire_put_plain(out, n, buf[ao:ao + al]);
+                    $if (s == NAMING_OK) {
+                        $if (t == 163) { s <- wire_put_plain(out, n, "="); }
+                        $if (t == 165) { s <- wire_put_plain(out, n, ">="); }
+                        $if (t == 166) { s <- wire_put_plain(out, n, "<="); }
+                        $if (t == 168) { s <- wire_put_plain(out, n, "~="); }
+                    }
+                    $if (s == NAMING_OK) { s <- wire_put_escaped(out, n, buf[vo:vo + vl]); }
+                    $if (s != NAMING_OK) { $ret s; }
+                }
+                $else {
+                    $if (t == 164) {
+                        s <- directory_wire_read_octets(buf, b, ie, WIRE_TAG_OCTETS, &ao, &al, &q);
+                        $if (s != NAMING_OK) { $ret s; }
+                        $if (al > NAMING_LIMIT_ATTRIBUTE_ID || !naming_attribute_id_valid(buf[ao:ao + al])) { $ret NAMING_ERR_WIRE_MALFORMED; }
+                        s <- directory_wire_header(buf, q, ie, &tt, &tl, &tb);
+                        $if (s != NAMING_OK) { $ret s; }
+                        $if (tt != WIRE_TAG_SEQUENCE || tb + tl != ie || tl == 0) { $ret NAMING_ERR_WIRE_MALFORMED; }
+                        s <- wire_put_plain(out, n, buf[ao:ao + al]);
+                        $if (s == NAMING_OK) { s <- wire_put_plain(out, n, "="); }
+                        $if (s != NAMING_OK) { $ret s; }
+                        pe <- tb + tl;
+                        q <- tb; count <- 0;
+                        $while (q < pe) {
+                            s <- directory_wire_header(buf, q, pe, &tt, &tl, &tb);
+                            $if (s != NAMING_OK) { $ret s; }
+                            $if (tt < 128 || tt > 130) { $ret NAMING_ERR_WIRE_MALFORMED; }
+                            $if ((tt == 128 && count != 0) || (tt == 130 && tb + tl != pe)) { $ret NAMING_ERR_WIRE_MALFORMED; }
+                            $if (tt == 128) { s <- wire_put_escaped(out, n, buf[tb:tb + tl]); $if (s == NAMING_OK) { s <- wire_put_plain(out, n, "*"); } }
+                            $if (tt == 129) { $if (count == 0) { s <- wire_put_plain(out, n, "*"); } $if (s == NAMING_OK) { s <- wire_put_escaped(out, n, buf[tb:tb + tl]); } $if (s == NAMING_OK) { s <- wire_put_plain(out, n, "*"); } }
+                            $if (tt == 130) { $if (count == 0) { s <- wire_put_plain(out, n, "*"); } $if (s == NAMING_OK) { s <- wire_put_escaped(out, n, buf[tb:tb + tl]); } }
+                            $if (s != NAMING_OK) { $ret s; }
+                            count += 1;
+                            q <- tb + tl;
+                        }
+                    }
+                    $else {
+                        $if (t == 169) { $ret NAMING_ERR_WIRE_UNSUPPORTED; }
+                        $ret NAMING_ERR_WIRE_MALFORMED;
+                    }
+                }
+            }
+        }
+    }
+    s <- wire_put_plain(out, n, ")");
+    $if (s != NAMING_OK) { $ret s; }
+    *next <- ie;
+    $ret NAMING_OK;
+}
+# directory_wire_filter_to_text(buf, off, len, out, &n): the filter element at [off, off+len) as RFC 4515 text
+$fn:"directory_wire_filter_to_text"(&[uint8] buf, uint64 off, uint64 len, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 nx <- 0; $var: uint64 w <- 0; $var: int64 s <- NAMING_OK;
+    $if (off > buf.len || len > buf.len - off) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    s <- wire_filter_decode(buf, off, off + len, 0, out, &w, &nx);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (nx != off + len) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    *n <- w;
+    $ret NAMING_OK;
+}
+
+# ---------------- entries: search result entry and add request ----------------
+$fn:"directory_wire_entry_begin"(&WireWriter w, uint64 id, uint64 op, &[uint8] dn) {
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    directory_wire_begin(w, op);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, dn);
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    $ret;
+}
+$fn:"directory_wire_entry_attribute_begin"(&WireWriter w, &[uint8] type) {
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, type);
+    directory_wire_begin(w, WIRE_TAG_SET);
+    $ret;
+}
+$fn:"directory_wire_entry_value"(&WireWriter w, &[uint8] v) { directory_wire_put_octets(w, WIRE_TAG_OCTETS, v); $ret; }
+$fn:"directory_wire_entry_attribute_end"(&WireWriter w) { directory_wire_end(w); directory_wire_end(w); $ret; }
+$fn:"directory_wire_entry_finish"(&WireWriter w) -> int64 {
+    directory_wire_end(w); directory_wire_end(w); directory_wire_end(w);
+    $ret directory_wire_writer_status(w);
+}
+# the whole entry of an owner of an attribute set (attributes in first appearance order, values in insertion order)
+$fn:"directory_wire_encode_entry_from_set"(&WireWriter w, uint64 id, uint64 op, &[uint8] dn, &AttributeSet s, uint64 owner) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: bool seen <- false;
+    directory_wire_entry_begin(w, id, op, dn);
+    $while (i < s.count) {
+        $if (s.rows[i].live == 1 && s.rows[i].owner == owner) {
+            seen <- false; j <- 0;
+            $while (j < i) { $if (s.rows[j].live == 1 && s.rows[j].owner == owner && naming_ieq(attribute_set_row_name(s, j), attribute_set_row_name(s, i))) { seen <- true; } j += 1; }
+            $if (!seen) {
+                directory_wire_entry_attribute_begin(w, attribute_set_row_name(s, i));
+                j <- i;
+                $while (j < s.count) {
+                    $if (s.rows[j].live == 1 && s.rows[j].owner == owner && naming_ieq(attribute_set_row_name(s, j), attribute_set_row_name(s, i))) { directory_wire_entry_value(w, attribute_set_row_value(s, j)); }
+                    j += 1;
+                }
+                directory_wire_entry_attribute_end(w);
+            }
+        }
+        i += 1;
+    }
+    $ret directory_wire_entry_finish(w);
+}
+$fn:"directory_wire_decode_entry"(&[uint8] buf, &WireMessage m, &WireEntry e) -> int64 {
+    $var: uint64 p <- m.body_off; $var: uint64 end <- m.body_off + m.body_len; $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: int64 s <- 0;
+    $if (m.op != WIRE_OP_SEARCH_ENTRY && m.op != WIRE_OP_ADD_REQUEST) { $ret NAMING_ERR_PROTOCOL; }
+    s <- wire_read_text(buf, p, end, WIRE_TAG_OCTETS, 1024, &e.dn_off, &e.dn_len, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- directory_wire_header(buf, p, end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != WIRE_TAG_SEQUENCE || b + n != end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    e.attrs_pos <- b; e.attrs_end <- b + n;
+    $ret NAMING_OK;
+}
+# directory_wire_entry_next(buf, &e, &type_off, &type_len, &vals_pos, &vals_end): the next attribute; walk its values with directory_wire_next_value; NAMING_ERR_END after the last
+$fn:"directory_wire_entry_next"(&[uint8] buf, &WireEntry e, &uint64 type_off, &uint64 type_len, &uint64 vals_pos, &uint64 vals_end) -> int64 {
+    $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: int64 s <- 0; $var: uint64 q <- 0; $var: uint64 vt <- 0; $var: uint64 vn <- 0; $var: uint64 vb <- 0;
+    $if (e.attrs_pos >= e.attrs_end) { $ret NAMING_ERR_END; }
+    s <- directory_wire_header(buf, e.attrs_pos, e.attrs_end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != WIRE_TAG_SEQUENCE) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    s <- wire_read_text(buf, b, b + n, WIRE_TAG_OCTETS, NAMING_LIMIT_ATTRIBUTE_ID, type_off, type_len, &q);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (!naming_attribute_id_valid(buf[*type_off:*type_off + *type_len])) { $ret NAMING_ERR_ATTRIBUTE; }
+    s <- directory_wire_header(buf, q, b + n, &vt, &vn, &vb);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (vt != WIRE_TAG_SET || vb + vn != b + n) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    *vals_pos <- vb; *vals_end <- vb + vn;
+    e.attrs_pos <- b + n;
+    $ret NAMING_OK;
+}
+$fn:"directory_wire_next_value"(&[uint8] buf, &uint64 pos, uint64 end, &uint64 off, &uint64 len) -> int64 {
+    $var: uint64 nx <- 0; $var: int64 s <- NAMING_OK;
+    $if (*pos >= end) { $ret NAMING_ERR_END; }
+    s <- directory_wire_read_octets(buf, *pos, end, WIRE_TAG_OCTETS, off, len, &nx);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (*len > NAMING_LIMIT_VALUE) { $ret NAMING_ERR_LIMIT; }
+    *pos <- nx;
+    $ret NAMING_OK;
+}
+# ---------------- search result reference ----------------
+$fn:"directory_wire_encode_reference"(&WireWriter w, uint64 id, &[uint8] urls) {
+    $var: uint64 i <- 0; $var: uint64 st <- 0;
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    directory_wire_begin(w, WIRE_OP_SEARCH_REFERENCE);
+    $while (i <= urls.len) {
+        $if (i == urls.len || urls[i] == 10) { $if (i > st) { directory_wire_put_octets(w, WIRE_TAG_OCTETS, urls[st:i]); } st <- i + 1; }
+        i += 1;
+    }
+    directory_wire_end(w);
+    directory_wire_end(w);
+    $ret;
+}
+# the urls of a reference message: positions for directory_wire_next_text
+$fn:"directory_wire_decode_reference"(&[uint8] buf, &WireMessage m, &uint64 pos, &uint64 end) -> int64 {
+    $var: uint64 p <- m.body_off; $var: uint64 e <- m.body_off + m.body_len; $var: uint64 o <- 0; $var: uint64 l <- 0; $var: uint64 count <- 0; $var: int64 s <- 0;
+    $if (m.op != WIRE_OP_SEARCH_REFERENCE) { $ret NAMING_ERR_PROTOCOL; }
+    $if (m.body_len == 0) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $while (p < e) {
+        s <- directory_wire_next_text(buf, &p, e, &o, &l);
+        $if (s != NAMING_OK) { $ret s; }
+        count += 1;
+        $if (count > 16) { $ret NAMING_ERR_LIMIT; }
+    }
+    *pos <- m.body_off; *end <- e;
+    $ret NAMING_OK;
+}
+# ---------------- modify (one change) ----------------
+# op: 0 add, 1 delete, 2 replace
+$fn:"directory_wire_encode_modify_request"(&WireWriter w, uint64 id, &[uint8] dn, uint64 op, &[uint8] attribute, &[uint8] value) -> int64 {
+    $if (op > 2 || !naming_attribute_id_valid(attribute)) { $ret NAMING_ERR_ATTRIBUTE; }
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_INTEGER, id as int64);
+    directory_wire_begin(w, WIRE_OP_MODIFY_REQUEST);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, dn);
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_integer(w, WIRE_TAG_ENUM, op as int64);
+    directory_wire_begin(w, WIRE_TAG_SEQUENCE);
+    directory_wire_put_octets(w, WIRE_TAG_OCTETS, attribute);
+    directory_wire_begin(w, WIRE_TAG_SET);
+    $if (value.len > 0) { directory_wire_put_octets(w, WIRE_TAG_OCTETS, value); }
+    directory_wire_end(w); directory_wire_end(w); directory_wire_end(w); directory_wire_end(w); directory_wire_end(w); directory_wire_end(w);
+    $ret directory_wire_writer_status(w);
+}
+$fn:"directory_wire_decode_modify_request"(&[uint8] buf, &WireMessage m, &uint64 dn_off, &uint64 dn_len, &uint64 op, &uint64 attr_off, &uint64 attr_len, &uint64 val_off, &uint64 val_len) -> int64 {
+    $var: uint64 p <- m.body_off; $var: uint64 end <- m.body_off + m.body_len; $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 b <- 0; $var: int64 s <- 0; $var: int64 v <- 0; $var: uint64 ce <- 0; $var: uint64 pe <- 0; $var: uint64 q <- 0;
+    $var: uint64 vt <- 0; $var: uint64 vn <- 0; $var: uint64 vb <- 0;
+    $if (m.op != WIRE_OP_MODIFY_REQUEST) { $ret NAMING_ERR_PROTOCOL; }
+    s <- wire_read_text(buf, p, end, WIRE_TAG_OCTETS, 1024, dn_off, dn_len, &p);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- directory_wire_header(buf, p, end, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != WIRE_TAG_SEQUENCE || b + n != end) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    s <- directory_wire_header(buf, b, end, &t, &n, &ce);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != WIRE_TAG_SEQUENCE) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    $if (ce + n != end) { $ret NAMING_ERR_WIRE_UNSUPPORTED; }
+    pe <- ce + n;
+    s <- directory_wire_read_integer(buf, ce, pe, WIRE_TAG_ENUM, &v, &q);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (v < 0 || v > 2) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    *op <- v as uint64;
+    s <- directory_wire_header(buf, q, pe, &t, &n, &b);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (t != WIRE_TAG_SEQUENCE || b + n != pe) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    s <- wire_read_text(buf, b, pe, WIRE_TAG_OCTETS, NAMING_LIMIT_ATTRIBUTE_ID, attr_off, attr_len, &q);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (!naming_attribute_id_valid(buf[*attr_off:*attr_off + *attr_len])) { $ret NAMING_ERR_ATTRIBUTE; }
+    s <- directory_wire_header(buf, q, pe, &vt, &vn, &vb);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (vt != WIRE_TAG_SET || vb + vn != pe) { $ret NAMING_ERR_WIRE_MALFORMED; }
+    *val_off <- 0; *val_len <- 0;
+    q <- vb;
+    $if (q < pe) {
+        s <- directory_wire_next_value(buf, &q, pe, val_off, val_len);
+        $if (s != NAMING_OK) { $ret s; }
+        $if (q != pe) { $ret NAMING_ERR_WIRE_UNSUPPORTED; }
+    }
+    $ret NAMING_OK;
+}

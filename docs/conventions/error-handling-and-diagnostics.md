@@ -421,7 +421,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 ## 3.3 Warning & Error Suppression Directives (@warn, @error)
 - Configures compiler linter behavior per module, struct, or function:
 
-```vetra
+```vetra fragment
 # Allow unused variables in test harness
 @warn.allow(unused_variables)
 $fn:"scratchpad_test"() {
@@ -475,7 +475,7 @@ Levels, from weakest to strongest: `allow` < `warn` < `deny` < `forbid`. `deny` 
 
 Attribute forms (`@warn`, `@error` of Section 3.3) per scope and the extra attribute `@warn.expect(<lint>)` — suppresses the lint *and* warns if the lint did **not** fire (`unfulfilled_lint_expectation`), preventing stale suppressions (Rust `#[expect]`, Java `@SuppressWarnings` has no such check):
 
-```vetra
+```vetra fragment
 @warn.allow(unused_variables)                 # module/function scope; stays valid, never stale-checked
 $fn:"scratch"() { int32 temp = 100; }
 
@@ -1827,14 +1827,14 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 46 | `platform/vdk/backends/targets` | 8 | 5 | 9900-9982 |
 | 47 | `platform/vdk/compilation` | 10 | 10 | 9220-9229 |
 | 48 | `platform/vdk/dictionary/errors` | 24 | 24 | 9320-9343 |
-| 49 | `platform/vdk/frontend/diagnostics` | 26 | 14 | 1-33 |
+| 49 | `platform/vdk/frontend/diagnostics` | 31 | 17 | 1-33 |
 | 50 | `platform/vdk/layout` | 22 | 21 | 1-9300 |
 | 51 | `platform/vdk/lowering` | 6 | 6 | 9344-9349 |
 | 52 | `platform/vdk/pipeline/chain` | 2 | 2 | 9350-9351 |
 | 53 | `platform/vdk/translational` | 19 | 19 | 9880-9899 |
 | 54 | `platform/vdk/typed` | 4 | 4 | 9301-9304 |
 | 55 | `platform/vre/hosting` | 2 | 0 | 1-2 |
-| 56 | `platform/vre/layout` | 34 | 6 | 1-34 |
+| 56 | `platform/vre/layout` | 34 | 3 | 1-34 |
 | 57 | `platform/vre/modules` | 7 | 7 | 64-70 |
 | 58 | `platform/vre/registry` | 24 | 0 | 1-24 |
 | 59 | `platform/vvm/compression` | 20 | 20 | 8380-8399 |
@@ -1950,7 +1950,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 169 | `std/ml_dl/deep_learning_data_loading` | 3 | 3 | 8410-8449 |
 | 170 | `std/ml_dl/machine_learning` | 14 | 9 | 9540-9699 |
 | 171 | `std/ml_dl/machine_learning_estimator` | 4 | 4 | 9600-9619 |
-| 172 | `std/net/directory_services` | 3 | 0 | 1-3 |
+| 172 | `std/net/directory_services` | 30 | 0 | 1-30 |
 | 173 | `std/net/message_queue` | 3 | 0 | 1-3 |
 | 174 | `std/net/net` | 95 | 90 | 2-536870912 |
 | 175 | `std/net/remote_shell` | 3 | 0 | 1-3 |

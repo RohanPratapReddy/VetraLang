@@ -1,0 +1,94 @@
+$lang: 1;
+# dns_wire_basic : DNS message codec against vectors made by a separate encoder: query encoding, response decoding with compression, record data as text, every hostile shape.
+$import: $tk::testkit;
+$import: $nt::directory_services;
+$buf[uint8:600] hb;
+$buf[uint8:300] ob;
+$buf[DnsRecord:8] rows;
+$buf[uint8:256] names;
+$buf[AttributeRow:16] arows;
+$buf[uint8:512] astore;
+$fn:"hexval"(uint8 c) -> uint64 { $if (c >= 97) { $ret c as uint64 - 87; } $ret c as uint64 - 48; }
+$fn:"hx"(&[uint8] t) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i + 1 < t.len) { hb[i >&s 1] <- (hexval(t[i]) * 16 + hexval(t[i + 1])) as uint8; i += 2; }
+    $ret t.len >&s 1;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 cnt <- 0; $var: uint64 l <- 0; $var: uint64 nx <- 0; $var: AttributeSet aset; $var: uint64 row <- 0; $var: uint64 i <- 0; $var: uint64 bad <- 0; $var: uint64 seed <- 99; $var: uint64 k <- 0; $var: Arr[uint8:600] copy;
+    tk_init();
+    tk_check("query_encode", dns_wire_query_encode(4660, "example.com", 1, true, ob[0:300], &l) == NAMING_OK);
+    tk_label("query"); tk_hexbytes(ob[0:l]); tk_nl();
+    tk_check("query_trailing_dot_same", dns_wire_query_encode(4660, "example.com.", 1, true, hb[0:300], &n) == NAMING_OK && n == l && naming_eq(hb[0:n], ob[0:l]));
+    tk_check("query_invalid_names", dns_wire_query_encode(1, "a..b", 1, true, ob[0:300], &l) == NAMING_ERR_SYNTAX && dns_wire_query_encode(1, "${jndi:x}.example", 1, true, ob[0:300], &l) == NAMING_ERR_SYNTAX && dns_wire_query_encode(1, "a b.example", 1, true, ob[0:300], &l) == NAMING_ERR_SYNTAX && dns_wire_query_encode(1, "", 1, true, ob[0:300], &l) == NAMING_ERR_SYNTAX);
+    tk_check("query_label_limit", dns_wire_name_valid("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example") && !dns_wire_name_valid("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example"));
+    tk_check("query_small_out", dns_wire_query_encode(1, "example.com", 1, true, ob[0:20], &l) == NAMING_ERR_FULL);
+    n <- hx("123481800001000500000000076578616d706c6503636f6d0000010001c00c000100010000012c00045db8d822c00c001c00010000003c001020010db8000000000000000000000001c00c000f000100000e100014000a046d61696c076578616d706c6503636f6d00c00c001000010000001e000a0568656c6c6f03776f72c00c00210001000000050018000100020185046c646170076578616d706c6503636f6d00");
+    tk_check("response_ok", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_OK && cnt == 5 && rows[0].rtype == 1 && rows[0].ttl == 300 && rows[0].name_len == 11 && rows[4].rtype == 33);
+    tk_check("response_case_insensitive_question", dns_wire_response_decode(hb[0:n], 4660, "EXAMPLE.com.", 1, rows[0:8], names[0:256], &cnt) == NAMING_OK);
+    tk_check("rdata_a", dns_wire_rdata_text(hb[0:n], &rows[0], ob[0:300], &l) == NAMING_OK && naming_eq(ob[0:l], "93.184.216.34"));
+    tk_check("rdata_aaaa", dns_wire_rdata_text(hb[0:n], &rows[1], ob[0:300], &l) == NAMING_OK && naming_eq(ob[0:l], "2001:db8:0:0:0:0:0:1"));
+    tk_check("rdata_mx", dns_wire_rdata_text(hb[0:n], &rows[2], ob[0:300], &l) == NAMING_OK && naming_eq(ob[0:l], "10 mail.example.com"));
+    tk_check("rdata_txt", dns_wire_rdata_text(hb[0:n], &rows[3], ob[0:300], &l) == NAMING_OK && naming_eq(ob[0:l], "hellowor"));
+    tk_check("rdata_srv", dns_wire_rdata_text(hb[0:n], &rows[4], ob[0:300], &l) == NAMING_OK && naming_eq(ob[0:l], "1 2 389 ldap.example.com"));
+    tk_check("rdata_small_out", dns_wire_rdata_text(hb[0:n], &rows[2], ob[0:5], &l) != NAMING_OK);
+    attribute_set_init(&aset, arows[0:16], astore[0:512]);
+    tk_check("to_attributes", dns_wire_to_attributes(hb[0:n], rows[0:8], cnt, &aset, 0) == NAMING_OK && attribute_set_value_count(&aset, 0, "a") == 1 && attribute_set_value_count(&aset, 0, "srv") == 1 && attribute_set_find(&aset, 0, "mx", 0, &row) == NAMING_OK && naming_eq(attribute_set_row_value(&aset, row), "10 mail.example.com"));
+    tk_check("other_type_not_supported", dns_wire_response_decode(hb[0:n], 4660, "example.com", 28, rows[0:8], names[0:256], &cnt) == NAMING_ERR_PROTOCOL);
+    n <- hx("123481800001000100000000076578616d706c6503636f6d0000010001c00c000500010000000a000603777777c00c");
+    tk_check("cname_pointer_in_rdata", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_OK && cnt == 1 && dns_wire_rdata_text(hb[0:n], &rows[0], ob[0:300], &l) == NAMING_OK && naming_eq(ob[0:l], "www.example.com"));
+    n <- hx("123481830001000000000000076578616d706c6503636f6d0000010001");
+    tk_check("nxdomain", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_NOT_FOUND);
+    n <- hx("123481820001000000000000076578616d706c6503636f6d0000010001");
+    tk_check("servfail", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_SERVER_RESULT);
+    n <- hx("123483800001000000000000076578616d706c6503636f6d0000010001");
+    tk_check("truncated", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_PROTOCOL);
+    n <- hx("123581800001000000000000076578616d706c6503636f6d0000010001");
+    tk_check("wrong_id", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_PROTOCOL);
+    n <- hx("123401000001000000000000076578616d706c6503636f6d0000010001");
+    tk_check("not_response", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_PROTOCOL);
+    n <- hx("123481800001000000000000046576696c076578616d706c650000010001");
+    tk_check("other_question", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_PROTOCOL);
+    n <- hx("123481800001000100000000076578616d706c6503636f6d0000010001c01d0001000100000001000401020304");
+    tk_check("loop_self", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_DNS_MALFORMED);
+    n <- hx("123481800001000100000000076578616d706c6503636f6d0000010001c0310001000100000001000401020304");
+    tk_check("forward_pointer", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_DNS_MALFORMED);
+    n <- hx("123481800001000100000000076578616d706c6503636f6d00000100010161c01d0001000100000001000401020304");
+    tk_check("loop_chain", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_DNS_MALFORMED);
+    n <- hx("123481800001000500000000076578616d706c6503636f6d0000010001c00c000100010000012c00045db8d822c00c001c00010000003c001020010db8000000000000000000000001c00c000f000100000e100014000a046d61696c076578616d706c6503636f6d00c00c001000010000001e000a0568656c6c6f03776f72c00c00210001000000050018000100020185046c646170076578616d706c6503636f6d0000");
+    tk_check("trailing", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_DNS_MALFORMED);
+    n <- hx("123481800001000500000000076578616d706c6503636f6d0000010001c00c000100010000012c00045db8d822c00c001c00010000003c001020010db8000000000000000000000001c00c000f000100000e100014000a046d61696c076578616d706c6503636f6d00c00c001000010000001e000a0568656c6c6f03776f72c00c00210001000000050018000100020185046c646170076578616d706c650363");
+    tk_check("truncated_rdata", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) != NAMING_OK);
+    n <- hx("123481800001000100000000076578616d706c6503636f6d0000010001c00c000100010000000100c801020304");
+    tk_check("rdlength_lies", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_DNS_MALFORMED);
+    n <- hx("123481800001000100000000076578616d706c6503636f6d000001000180010001000100000001000401020304");
+    tk_check("reserved_label_type", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_DNS_MALFORMED);
+    n <- hx("123481800001000100000000076578616d706c6503636f6d000001000108247b6a6e64693a78000001000100000001000401020304");
+    tk_check("inert_label", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_DNS_MALFORMED);
+    n <- hx("123481800001ffff00000000076578616d706c6503636f6d0000010001");
+    tk_check("count_bomb", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_LIMIT);
+    n <- hx("123481800001000100000000076578616d706c6503636f6d0000010001c00c0001000180000000000401020304");
+    tk_check("ttl_high_bit", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_ERR_DNS_MALFORMED);
+    # the table is small: more answers than rows is a status, not an overflow
+    n <- hx("123481800001000500000000076578616d706c6503636f6d0000010001c00c000100010000012c00045db8d822c00c001c00010000003c001020010db8000000000000000000000001c00c000f000100000e100014000a046d61696c076578616d706c6503636f6d00c00c001000010000001e000a0568656c6c6f03776f72c00c00210001000000050018000100020185046c646170076578616d706c6503636f6d00");
+    tk_check("rows_full", dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:3], names[0:256], &cnt) == NAMING_ERR_FULL && dns_wire_response_decode(hb[0:n], 4660, "example.com", 1, rows[0:8], names[0:20], &cnt) == NAMING_ERR_FULL);
+    # truncation at every length is refused and a deterministic mutation run always ends with a status
+    i <- 0; bad <- 0;
+    $while (i < n) { $if (dns_wire_response_decode(hb[0:i], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_OK) { bad += 1; } i += 1; }
+    tk_check("truncations_refused", bad == 0);
+    i <- 0; bad <- 0;
+    $while (i < 4000) {
+        k <- 0;
+        $while (k < n) { copy[k] <- hb[k]; k += 1; }
+        seed <- (seed * 6364136223846793005 + 1442695040888963407);
+        copy[(seed >&s 33) % n] <- ((seed >&s 17) & 255) as uint8;
+        $if (dns_wire_response_decode(copy[0:n], 4660, "example.com", 1, rows[0:8], names[0:256], &cnt) == NAMING_OK) {
+            k <- 0;
+            $while (k < cnt) { dns_wire_rdata_text(copy[0:n], &rows[k], ob[0:300], &l); k += 1; }
+            bad += 1;
+        }
+        i += 1;
+    }
+    tk_check("mutations_end_with_status", bad < 4000);
+    $ret tk_finish();
+}

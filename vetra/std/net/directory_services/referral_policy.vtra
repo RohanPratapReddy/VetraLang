@@ -1,0 +1,62 @@
+$lang: 1;
+# referral_policy.vtra : explicit policy for referrals (a server answering "ask that other server"). A referral is data: a url in a result. It is never followed implicitly.
+#   REFERRAL_FOLLOW_NEVER 0 (default): the referral urls are handed to the caller as results (NAMING_ERR_REFERRAL), nothing is contacted
+#   REFERRAL_FOLLOW_SAME_AUTHORITY 1 (opt in): a referral is followed only when scheme, host and port equal the connection that returned it, the authority policy accepts the target,
+#     the depth is below max_depth (at most REFERRAL_DEPTH_CAP) and the target was not visited before in this operation (loop: NAMING_ERR_REFERRAL_LOOP)
+$import: ./naming_status;
+$import: ./authority_policy;
+
+$const: uint64 REFERRAL_FOLLOW_NEVER <- 0;
+$const: uint64 REFERRAL_FOLLOW_SAME_AUTHORITY <- 1;
+$const: uint64 REFERRAL_DEPTH_CAP <- 8;
+$const: uint64 REFERRAL_TRAIL_SLOTS <- 8;
+
+$struct:ReferralPolicy {
+    uint64 follow;
+    uint64 max_depth;
+}
+$struct:ReferralTrail {
+    uint64 count;
+    Arr[uint64:8] seen;
+}
+$fn:"referral_policy_default"(&ReferralPolicy r) {
+    r.follow <- REFERRAL_FOLLOW_NEVER; r.max_depth <- 3;
+    $ret;
+}
+$fn:"referral_policy_set"(&ReferralPolicy r, uint64 follow, uint64 max_depth) -> int64 {
+    $if (follow > REFERRAL_FOLLOW_SAME_AUTHORITY || max_depth > REFERRAL_DEPTH_CAP) { $ret NAMING_ERR_SYNTAX; }
+    r.follow <- follow; r.max_depth <- max_depth;
+    $ret NAMING_OK;
+}
+$fn:"referral_trail_init"(&ReferralTrail t) {
+    t.count <- 0;
+    $ret;
+}
+# 64 bit FNV-1a over the case folded url (a visited marker, not a security hash)
+$fn:"referral_url_mark"(&[uint8] url) -> uint64 {
+    $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0;
+    $while (i < url.len) { h <- (h ^ (naming_lower(url[i]) as uint64)) * 1099511628211; i += 1; }
+    $ret h;
+}
+$fn:"referral_trail_visit"(&ReferralTrail t, &[uint8] url) -> int64 {
+    $var: uint64 m <- referral_url_mark(url); $var: uint64 i <- 0;
+    $while (i < t.count) { $if (t.seen[i] == m) { $ret NAMING_ERR_REFERRAL_LOOP; } i += 1; }
+    $if (t.count >= REFERRAL_TRAIL_SLOTS) { $ret NAMING_ERR_LIMIT; }
+    t.seen[t.count] <- m; t.count += 1;
+    $ret NAMING_OK;
+}
+# referral_policy_decide(&r, &ap, current_url, target_url, depth, &trail, &target): NAMING_OK when the target may be contacted, otherwise the reason
+$fn:"referral_policy_decide"(&ReferralPolicy r, &AuthorityPolicy ap, &[uint8] current, &[uint8] target_url, uint64 depth, &ReferralTrail trail, &NameUrl target) -> int64 {
+    $var: NameUrl c; $var: int64 s <- NAMING_OK;
+    $if (r.follow == REFERRAL_FOLLOW_NEVER) { $ret NAMING_ERR_REFERRAL; }
+    $if (depth >= r.max_depth || depth >= REFERRAL_DEPTH_CAP) { $ret NAMING_ERR_LIMIT; }
+    s <- naming_url_parse(target_url, target);
+    $if (s != NAMING_OK) { $ret s; }
+    s <- naming_url_parse(current, &c);
+    $if (s != NAMING_OK) { $ret s; }
+    $if (target.scheme != SCHEME_DIRECTORY_PLAIN && target.scheme != SCHEME_DIRECTORY_TLS) { $ret NAMING_ERR_REFERRAL; }
+    $if (target.scheme != c.scheme || target.port != c.port || !naming_ieq(target_url[target.host_off:target.host_off + target.host_len], current[c.host_off:c.host_off + c.host_len])) { $ret NAMING_ERR_REFERRAL; }
+    s <- authority_policy_check(ap, target_url, target, true);
+    $if (s != NAMING_OK) { $ret s; }
+    $ret referral_trail_visit(trail, target_url);
+}

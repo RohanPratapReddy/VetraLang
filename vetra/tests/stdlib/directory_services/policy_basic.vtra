@@ -1,0 +1,65 @@
+$lang: 1;
+# policy_basic : closed scheme table, url parsing, authority policy (deny by default, allow list, tls), referral policy, provider table and environment.
+$import: $tk::testkit;
+$import: $nt::directory_services;
+$fn:"main"() -> int64 {
+    $var: NameUrl u; $var: AuthorityPolicy p; $var: AuthorityPolicy d; $var: ReferralPolicy r; $var: ReferralTrail t; $var: NamingEnvironment e; $var: NameUrl tg;
+    $var: str list <- "ldaps://dir.example.net\nldap://dir.example.net:1389\ndns://ns1.example.net";
+    tk_init();
+    tk_check("scheme_table", naming_scheme_lookup("LDAPS") == SCHEME_DIRECTORY_TLS && naming_scheme_lookup("memory") == SCHEME_MEMORY && naming_scheme_lookup("jndi") == 0 && naming_scheme_lookup("rmi") == 0 && naming_scheme_lookup("iiop") == 0);
+    tk_check("parse_ldaps", naming_url_parse("ldaps://dir.example.net/dc=example,dc=net", &u) == NAMING_OK && u.scheme == SCHEME_DIRECTORY_TLS && u.port == 636 && u.host_len == 15 && u.path_len == 18);
+    tk_check("parse_port", naming_url_parse("ldap://h.example:1389/", &u) == NAMING_OK && u.port == 1389);
+    tk_check("parse_ipv6", naming_url_parse("ldap://[::1]:389/", &u) == NAMING_OK && u.host_len == 5 && u.port == 389);
+    tk_check("parse_memory", naming_url_parse("memory://main/a/b", &u) == NAMING_OK && u.authority_len == 4 && u.path_len == 4);
+    tk_check("parse_query", naming_url_parse("ldap://h.example/dc=x?cn?sub?(a=b)", &u) == NAMING_OK && u.path_len == 5 && u.query_len == 12);
+    tk_check("unknown_scheme", naming_url_parse("rmi://h.example/x", &u) == NAMING_ERR_SCHEME_UNKNOWN);
+    tk_check("payload_scheme", naming_url_parse("${jndi:ldap://evil.xa/x}", &u) != NAMING_OK);
+    tk_check("payload_in_path", naming_url_parse("ldap://h.example/${env:SECRET}", &u) == NAMING_ERR_SYNTAX);
+    tk_check("userinfo_refused", naming_url_parse("ldap://user@evil.xa/x", &u) == NAMING_ERR_SYNTAX);
+    tk_check("host_empty_label", naming_url_parse("ldap://a..b/x", &u) == NAMING_ERR_SYNTAX);
+    tk_check("port_zero", naming_url_parse("ldap://h.example:0/x", &u) == NAMING_ERR_SYNTAX);
+    tk_check("port_big", naming_url_parse("ldap://h.example:65536/x", &u) == NAMING_ERR_SYNTAX);
+    tk_check("crlf", naming_url_parse("ldap://h.example/x\r\nHost: evil", &u) == NAMING_ERR_SYNTAX);
+    tk_check("nul", naming_url_parse("ldap://h.example/x\0y", &u) == NAMING_ERR_SYNTAX);
+    tk_check("backslash_host", naming_url_parse("ldap://h.example\\@evil.xa/x", &u) == NAMING_ERR_SYNTAX);
+    tk_check("file_authority_refused", naming_url_parse("file://host/etc", &u) == NAMING_ERR_SYNTAX);
+    authority_policy_deny_all(&d);
+    tk_check("deny_all_memory", naming_url_parse("memory://main/a", &u) == NAMING_OK && authority_policy_check(&d, "memory://main/a", &u, false) == NAMING_OK);
+    tk_check("deny_all_ldaps", naming_url_parse("ldaps://dir.example.net/", &u) == NAMING_OK && authority_policy_check(&d, "ldaps://dir.example.net/", &u, true) == NAMING_ERR_AUTHORITY_DENIED);
+    tk_check("init_ok", authority_policy_init(&p, 56, 0, list) == NAMING_OK);
+    tk_check("allowed_listed", naming_url_parse("ldaps://DIR.example.net/x", &u) == NAMING_OK && authority_policy_check(&p, "ldaps://DIR.example.net/x", &u, true) == NAMING_OK);
+    tk_check("not_listed_host", naming_url_parse("ldaps://evil.xa/x", &u) == NAMING_OK && authority_policy_check(&p, "ldaps://evil.xa/x", &u, true) == NAMING_ERR_AUTHORITY_DENIED);
+    tk_check("not_listed_port", naming_url_parse("ldaps://dir.example.net:637/x", &u) == NAMING_OK && authority_policy_check(&p, "ldaps://dir.example.net:637/x", &u, true) == NAMING_ERR_AUTHORITY_DENIED);
+    tk_check("suffix_not_wildcard", naming_url_parse("ldaps://x.dir.example.net/x", &u) == NAMING_OK && authority_policy_check(&p, "ldaps://x.dir.example.net/x", &u, true) == NAMING_ERR_AUTHORITY_DENIED);
+    tk_check("cleartext_needs_tls", naming_url_parse("ldap://dir.example.net:1389/x", &u) == NAMING_OK && authority_policy_check(&p, "ldap://dir.example.net:1389/x", &u, false) == NAMING_ERR_TLS_REQUIRED && authority_policy_check(&p, "ldap://dir.example.net:1389/x", &u, true) == NAMING_OK);
+    tk_check("dns_cleartext_refused", naming_url_parse("dns://ns1.example.net/", &u) == NAMING_OK && authority_policy_check(&p, "dns://ns1.example.net/", &u, false) == NAMING_ERR_TLS_REQUIRED);
+    tk_check("dns_cleartext_capability", authority_policy_init(&p, 56, 8, list) == NAMING_OK && naming_url_parse("dns://ns1.example.net/", &u) == NAMING_OK && authority_policy_check(&p, "dns://ns1.example.net/", &u, false) == NAMING_OK);
+    tk_check("scheme_not_in_mask", authority_policy_init(&p, 32, 0, list) == NAMING_OK && naming_url_parse("ldap://dir.example.net:1389/", &u) == NAMING_OK && authority_policy_check(&p, "ldap://dir.example.net:1389/", &u, true) == NAMING_ERR_AUTHORITY_DENIED);
+    tk_check("bad_list_entry", authority_policy_init(&p, 56, 0, "ldaps://ok.example\nrmi://evil.xa") != NAMING_OK && naming_url_parse("ldaps://ok.example/", &u) == NAMING_OK && authority_policy_check(&p, "ldaps://ok.example/", &u, true) == NAMING_ERR_AUTHORITY_DENIED);
+    tk_check("list_entry_with_path", authority_policy_init(&p, 56, 0, "ldaps://ok.example/x") == NAMING_ERR_SYNTAX);
+    tk_check("traversal_path", naming_path_traversal_free("a/b") && !naming_path_traversal_free("a/../b") && !naming_path_traversal_free("a//b") && !naming_path_traversal_free("./a"));
+    # referral policy
+    authority_policy_init(&p, 56, 0, list);
+    referral_policy_default(&r); referral_trail_init(&t);
+    tk_check("referral_never_default", referral_policy_decide(&r, &p, "ldaps://dir.example.net/", "ldaps://dir.example.net/dc=x", 0, &t, &tg) == NAMING_ERR_REFERRAL);
+    tk_check("referral_set_bounds", referral_policy_set(&r, 2, 1) == NAMING_ERR_SYNTAX && referral_policy_set(&r, 1, 9) == NAMING_ERR_SYNTAX && referral_policy_set(&r, 1, 2) == NAMING_OK);
+    tk_check("referral_same_authority", referral_policy_decide(&r, &p, "ldaps://dir.example.net/", "ldaps://dir.example.net/dc=x", 0, &t, &tg) == NAMING_OK);
+    tk_check("referral_loop", referral_policy_decide(&r, &p, "ldaps://dir.example.net/", "ldaps://dir.example.net/dc=x", 1, &t, &tg) == NAMING_ERR_REFERRAL_LOOP);
+    tk_check("referral_other_host", referral_policy_decide(&r, &p, "ldaps://dir.example.net/", "ldaps://evil.xa/dc=y", 0, &t, &tg) == NAMING_ERR_REFERRAL);
+    tk_check("referral_other_scheme", referral_policy_decide(&r, &p, "ldaps://dir.example.net/", "ldap://dir.example.net:1389/dc=y", 0, &t, &tg) == NAMING_ERR_REFERRAL);
+    tk_check("referral_depth_limit", referral_policy_decide(&r, &p, "ldaps://dir.example.net/", "ldaps://dir.example.net/dc=z", 2, &t, &tg) == NAMING_ERR_LIMIT);
+    tk_check("referral_non_directory_scheme", referral_policy_decide(&r, &p, "ldaps://dir.example.net/", "file:///etc/passwd", 0, &t, &tg) == NAMING_ERR_AUTHORITY_DENIED || referral_policy_decide(&r, &p, "ldaps://dir.example.net/", "file:///etc/passwd", 0, &t, &tg) == NAMING_ERR_REFERRAL);
+    # provider table and environment
+    naming_environment_init(&e);
+    tk_check("env_defaults", e.provider == PROVIDER_MEMORY && e.referral.follow == REFERRAL_FOLLOW_NEVER && e.tls_required);
+    tk_check("env_provider", naming_environment_set(&e, "provider", "directory_wire") == NAMING_OK && e.provider == PROVIDER_DIRECTORY_WIRE);
+    tk_check("env_provider_unknown", naming_environment_set(&e, "provider", "com.sun.jndi.ldap.LdapCtxFactory") == NAMING_ERR_PROVIDER_UNKNOWN && e.provider == PROVIDER_DIRECTORY_WIRE);
+    tk_check("env_factory_key", naming_environment_set(&e, "java.naming.factory.initial", "memory") == NAMING_ERR_PROPERTY_UNKNOWN);
+    tk_check("env_url_pkgs_key", naming_environment_set(&e, "java.naming.factory.url.pkgs", "evil") == NAMING_ERR_PROPERTY_UNKNOWN);
+    tk_check("env_referral", naming_environment_set(&e, "referral", "same_authority") == NAMING_OK && e.referral.follow == 1 && naming_environment_set(&e, "referral", "follow") == NAMING_ERR_SYNTAX);
+    tk_check("env_depth", naming_environment_set(&e, "referral_depth", "5") == NAMING_OK && e.referral.max_depth == 5 && naming_environment_set(&e, "referral_depth", "9") == NAMING_ERR_SYNTAX && naming_environment_set(&e, "referral_depth", "${x}") == NAMING_ERR_SYNTAX);
+    tk_check("env_value_inert", naming_environment_set(&e, "count_limit", "${env:HOME}") == NAMING_ERR_SYNTAX && e.count_limit == 1000);
+    tk_check("env_ctl_value", naming_environment_set(&e, "tls", "off\n") == NAMING_ERR_INVALID_TEXT && e.tls_required);
+    tk_check("provider_for_scheme", provider_table_for_scheme(SCHEME_DIRECTORY_TLS) == PROVIDER_DIRECTORY_WIRE && provider_table_for_scheme(SCHEME_MEMORY) == PROVIDER_MEMORY && !provider_table_built(PROVIDER_REGISTRY));
+    $ret tk_finish();
+}

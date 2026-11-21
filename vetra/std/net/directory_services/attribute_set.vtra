@@ -1,0 +1,159 @@
+$lang: 1;
+# attribute_set.vtra : attributes of directory entries over caller owned tables (the model of BasicAttributes, Attribute and the modification items of a directory context).
+# One row is one value of one attribute: (owner, identifier, value). An attribute with several values has several rows with the same identifier. The owner is a number chosen by the
+# user of the set (the memory provider uses the entry number); a standalone set uses owner 0. Identifiers are valid attribute descriptions compared with ASCII case folding; values are
+# opaque bytes up to NAMING_LIMIT_VALUE (bytes, never interpreted: `${...}`, `__proto__`, `constructor`, `then` and control bytes are ordinary data). A value is stored once per attribute.
+# The byte store only grows (a removed row frees its row slot, not its bytes): `attribute_set_free_bytes` reports the room left.
+$import: ./naming_status;
+
+$const: uint64 ATTRIBUTE_OP_ADD <- 1;
+$const: uint64 ATTRIBUTE_OP_REPLACE <- 2;
+$const: uint64 ATTRIBUTE_OP_REMOVE <- 3;
+
+$struct:AttributeRow {
+    uint64 name_off;
+    uint64 name_len;
+    uint64 val_off;
+    uint64 val_len;
+    uint64 owner;
+    uint64 live;
+}
+$struct:AttributeSet {
+    &[AttributeRow] rows;
+    &[uint8] store;
+    uint64 count;
+    uint64 used;
+}
+$fn:"attribute_set_init"(&AttributeSet s, &[AttributeRow] rows, &[uint8] store) {
+    $var: uint64 i <- 0;
+    s.rows <- rows; s.store <- store; s.count <- 0; s.used <- 0;
+    $while (i < rows.len) { rows[i].live <- 0; i += 1; }
+    $ret;
+}
+$fn:"attribute_set_free_bytes"(&AttributeSet s) -> uint64 { $ret s.store.len - s.used; }
+$fn:"attribute_set_row_name"(&AttributeSet s, uint64 row) -> &[uint8] { $ret s.store[s.rows[row].name_off:s.rows[row].name_off + s.rows[row].name_len]; }
+$fn:"attribute_set_row_value"(&AttributeSet s, uint64 row) -> &[uint8] { $ret s.store[s.rows[row].val_off:s.rows[row].val_off + s.rows[row].val_len]; }
+# the index of the row (owner, id, value) or -1
+$fn:"attribute_set_find_value"(&AttributeSet s, uint64 owner, &[uint8] id, &[uint8] value) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.count) {
+        $if (s.rows[i].live == 1 && s.rows[i].owner == owner && naming_ieq(attribute_set_row_name(s, i), id) && naming_eq(attribute_set_row_value(s, i), value)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+# attribute_set_put(&s, owner, id, value): add the value (no change when it is already there)
+$fn:"attribute_set_put"(&AttributeSet s, uint64 owner, &[uint8] id, &[uint8] value) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 slot <- 0; $var: bool found <- false; $var: uint64 j <- 0;
+    $if (!naming_attribute_id_valid(id)) { $ret NAMING_ERR_ATTRIBUTE; }
+    $if (value.len > NAMING_LIMIT_VALUE) { $ret NAMING_ERR_LIMIT; }
+    $if (attribute_set_find_value(s, owner, id, value) >= 0) { $ret NAMING_OK; }
+    $if (id.len + value.len > s.store.len - s.used) { $ret NAMING_ERR_FULL; }
+    $while (i < s.count && !found) { $if (s.rows[i].live == 0) { found <- true; slot <- i; } i += 1; }
+    $if (!found) {
+        $if (s.count >= s.rows.len) { $ret NAMING_ERR_FULL; }
+        slot <- s.count; s.count += 1;
+    }
+    s.rows[slot].name_off <- s.used; s.rows[slot].name_len <- id.len;
+    $while (j < id.len) { s.store[s.used + j] <- id[j]; j += 1; }
+    s.used += id.len;
+    s.rows[slot].val_off <- s.used; s.rows[slot].val_len <- value.len;
+    j <- 0;
+    $while (j < value.len) { s.store[s.used + j] <- value[j]; j += 1; }
+    s.used += value.len;
+    s.rows[slot].owner <- owner; s.rows[slot].live <- 1;
+    $ret NAMING_OK;
+}
+# number of values of the attribute id of the owner
+$fn:"attribute_set_value_count"(&AttributeSet s, uint64 owner, &[uint8] id) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < s.count) {
+        $if (s.rows[i].live == 1 && s.rows[i].owner == owner && naming_ieq(attribute_set_row_name(s, i), id)) { n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+# attribute_set_find(&s, owner, id, index, &row): the row of the index-th value (insertion order) of the attribute
+$fn:"attribute_set_find"(&AttributeSet s, uint64 owner, &[uint8] id, uint64 index, &uint64 row) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < s.count) {
+        $if (s.rows[i].live == 1 && s.rows[i].owner == owner && naming_ieq(attribute_set_row_name(s, i), id)) {
+            $if (n == index) { *row <- i; $ret NAMING_OK; }
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret NAMING_ERR_NOT_FOUND;
+}
+# attribute_set_next(&s, owner, &cursor, &row): the next row of the owner from the cursor (start at 0); NAMING_ERR_END at the end
+$fn:"attribute_set_next"(&AttributeSet s, uint64 owner, &uint64 cursor, &uint64 row) -> int64 {
+    $var: uint64 i <- *cursor;
+    $while (i < s.count) {
+        $if (s.rows[i].live == 1 && s.rows[i].owner == owner) { *row <- i; *cursor <- i + 1; $ret NAMING_OK; }
+        i += 1;
+    }
+    *cursor <- i;
+    $ret NAMING_ERR_END;
+}
+# removal: one value, every value of an attribute, everything of an owner
+$fn:"attribute_set_remove_value"(&AttributeSet s, uint64 owner, &[uint8] id, &[uint8] value) -> int64 {
+    $var: int64 r <- attribute_set_find_value(s, owner, id, value);
+    $if (r < 0) { $ret NAMING_ERR_NOT_FOUND; }
+    s.rows[r as uint64].live <- 0;
+    $ret NAMING_OK;
+}
+$fn:"attribute_set_remove_all"(&AttributeSet s, uint64 owner, &[uint8] id) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < s.count) {
+        $if (s.rows[i].live == 1 && s.rows[i].owner == owner && naming_ieq(attribute_set_row_name(s, i), id)) { s.rows[i].live <- 0; n += 1; }
+        i += 1;
+    }
+    $if (n == 0) { $ret NAMING_ERR_NOT_FOUND; }
+    $ret NAMING_OK;
+}
+$fn:"attribute_set_remove_owner"(&AttributeSet s, uint64 owner) {
+    $var: uint64 i <- 0;
+    $while (i < s.count) { $if (s.rows[i].live == 1 && s.rows[i].owner == owner) { s.rows[i].live <- 0; } i += 1; }
+    $ret;
+}
+# attribute_set_modify(&s, owner, op, id, value): ADD adds a value; REPLACE replaces every value of the attribute by the one value (an empty value removes the attribute);
+# REMOVE removes the value, or the whole attribute when the value is empty (a missing attribute or value is NAMING_ERR_NOT_FOUND). A failed operation changes nothing.
+$fn:"attribute_set_modify"(&AttributeSet s, uint64 owner, uint64 op, &[uint8] id, &[uint8] value) -> int64 {
+    $var: int64 st <- NAMING_OK;
+    $if (!naming_attribute_id_valid(id)) { $ret NAMING_ERR_ATTRIBUTE; }
+    $if (op == ATTRIBUTE_OP_ADD) { $ret attribute_set_put(s, owner, id, value); }
+    $if (op == ATTRIBUTE_OP_REPLACE) {
+        $if (value.len > NAMING_LIMIT_VALUE || id.len + value.len > s.store.len - s.used) { $ret NAMING_ERR_FULL; }
+        attribute_set_remove_all(s, owner, id);
+        $if (value.len == 0) { $ret NAMING_OK; }
+        $ret attribute_set_put(s, owner, id, value);
+    }
+    $if (op == ATTRIBUTE_OP_REMOVE) {
+        $if (value.len == 0) { $ret attribute_set_remove_all(s, owner, id); }
+        $ret attribute_set_remove_value(s, owner, id, value);
+    }
+    $ret NAMING_ERR_ATTRIBUTE;
+}
+# attribute_set_copy_owner(&src, src_owner, ids, &dst, dst_owner): copy the rows of the owner whose identifier is in `ids` (identifiers separated by a line feed; empty ids copies all)
+$fn:"attribute_set_copy_owner"(&AttributeSet src, uint64 src_owner, &[uint8] ids, &AttributeSet dst, uint64 dst_owner) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 st <- 0; $var: bool want <- false; $var: int64 s <- NAMING_OK; $var: uint64 k <- 0;
+    $while (i < src.count) {
+        $if (src.rows[i].live == 1 && src.rows[i].owner == src_owner) {
+            want <- ids.len == 0;
+            k <- 0; st <- 0;
+            $while (!want && k <= ids.len) {
+                $if (k == ids.len || ids[k] == 10) {
+                    $if (k > st && naming_ieq(ids[st:k], attribute_set_row_name(src, i))) { want <- true; }
+                    st <- k + 1;
+                }
+                k += 1;
+            }
+            $if (want) {
+                s <- attribute_set_put(dst, dst_owner, attribute_set_row_name(src, i), attribute_set_row_value(src, i));
+                $if (s != NAMING_OK) { $ret s; }
+            }
+        }
+        i += 1;
+    }
+    $ret NAMING_OK;
+}
