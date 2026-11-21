@@ -202,7 +202,7 @@ Custom requests advertised under `capabilities.vetra`: `vetra/stmacHistory`, `ve
 
 # 9. The Implemented VM Monitor
 
-Source: `vetra/platform/vvm/interpreter/monitor.vtra`; specification `vetra/platform/vvm/interpreter/spec/debugger.md`. Described from the VVM side in [`../vvm/11-debugging-profiling-and-checkpoint-interfaces.md`](../vvm/11-debugging-profiling-and-checkpoint-interfaces.md) Section 4; the summary here is the VDK tool view.
+Source: `vetra/platform/vvm/interpreter/monitor.vtra`; specification `docs/.vetra/platform/vvm/interpreter/spec/debugger.md`. Described from the VVM side in [`../vvm/11-debugging-profiling-and-checkpoint-interfaces.md`](../vvm/11-debugging-profiling-and-checkpoint-interfaces.md) Section 4; the summary here is the VDK tool view.
 
 ```text
 vmtool debug [run options] [--stdin FILE] [--replay-steps N] file.vmar|src.vtra [args...]

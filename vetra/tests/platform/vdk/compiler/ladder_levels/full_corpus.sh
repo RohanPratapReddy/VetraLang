@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_levels/full_corpus.sh : the level-0 guarantee over the whole primitive corpus (FORMAT.md section 5, rules 1 and 2).
+# tests/platform/vdk/compiler/ladder_levels/full_corpus.sh : the level-0 guarantee over the whole primitive corpus (docs/.vetra/tests/platform/vdk/compiler/ladder_levels/FORMAT.md section 5, rules 1 and 2).
 # Every .vtra program under tests/platform/vdk/seed is compiled by the primitive compiler (PRIMITIVE) and by the candidate without a level option, with
 # --lang 0 and with --lang 1 (the options of the program's .flags file are added to every run):
 #   accepted programs      the four binaries are byte identical;

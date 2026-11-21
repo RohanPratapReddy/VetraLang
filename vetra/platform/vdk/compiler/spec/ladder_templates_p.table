@@ -3,7 +3,7 @@
 # text with ; as the statement separator, labels written 1: and 2: and 3:) and compare. Row: id <TAB> holes <TAB> hex <TAB> Intel text (description).
 # No row has a hole. The stub is called like rt_str_eq: a = rdi:rsi (pointer, length), b = rdx:rcx; it returns -1, 0 or 1 in eax (a before, equal to, after b in the
 # order of the unsigned bytes, a proper prefix first), clobbers rax rcx rdx rsi rdi and uses no stack. The four rows after it turn that result into a bool.
-# The generator emits one function ss_<id> per row (part string_templates), see ../parts/ladder/contracts/LADDER_INTERFACES_P.md section 3.
+# The generator emits one function ss_<id> per row (part string_templates), see docs/.vetra/platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_P.md section 3.
 rt_str_cmp	-	4885f674224885c9741d0fb6073a02750e48ffc748ffc248ffce48ffc9ebe17210b801000000c34885f6750e4885c97406b8ffffffffc331c0c3b801000000c3	1: test rsi, rsi ; jz 3f ; test rcx, rcx ; jz 3f ; movzx eax, byte ptr [rdi] ; cmp al, byte ptr [rdx] ; jne 2f ; inc rdi ; inc rdx ; dec rsi ; dec rcx ; jmp 1b ; 2: jb 4f ; mov eax, 1 ; ret ; 3: test rsi, rsi ; jnz 6f ; test rcx, rcx ; jz 5f ; 4: mov eax, -1 ; ret ; 5: xor eax, eax ; ret ; 6: mov eax, 1 ; ret (the compare stub, 64 bytes: a = rdi:rsi (ptr, len), b = rdx:rcx (ptr, len); eax = -1, 0 or 1 for a before, equal to or after b in the order of the unsigned bytes; clobbers rax rcx rdx rsi rdi; uses no stack)
 str_order_less	-	c1e81f	shr eax, 31 (the result of the stub is below zero)
 str_order_greater	-	83f8010f94c00fb6c0	cmp eax, 1 ; sete al ; movzx eax, al (the result of the stub is one)

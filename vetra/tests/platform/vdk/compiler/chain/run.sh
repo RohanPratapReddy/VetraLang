@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/chain/run.sh : the bootstrap chain (platform/vdk/compiler/build_chain.sh) and the self-hosting fixed point. Format: FORMAT.md.
+# tests/platform/vdk/compiler/chain/run.sh : the bootstrap chain (platform/vdk/compiler/build_chain.sh) and the self-hosting fixed point. Format: docs/.vetra/tests/platform/vdk/compiler/chain/FORMAT.md.
 # Usage: sh run.sh      Environment: TMPDIR. POSIX sh + coreutils + awk + setarch only; nothing is read from the primitive layers' build
 # state (the chain script builds its own primitive compiler). One line FAIL chain/<name>: <detail> per failure and a last line with the counts.
 HERE=$(cd "$(dirname "$0")" && pwd)

@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/backend/run.sh : layer "backend" = the code generator, emitter and image writer of the bootstrap compiler
-# (parts emitter, templates, image, codegen) against the primitive compiler. Format and rules: FORMAT.md in this directory.
+# (parts emitter, templates, image, codegen) against the primitive compiler. Format and rules: docs/.vetra/tests/platform/vdk/compiler/backend/FORMAT.md in this directory.
 # Usage: sh run.sh            (QUICK=1: every eighth corpus program, every fourth generated arithmetic program)
 # Environment: PRIMITIVE (release primitive compiler, built on demand), BACKEND_PARTS (directory of the part files to test, default
 #   platform/vdk/compiler/parts; the mutation self-test points it at a tampered copy), BACKEND_TABLE (template table, default

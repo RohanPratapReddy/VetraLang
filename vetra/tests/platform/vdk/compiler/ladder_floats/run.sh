@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_floats/run.sh : layer "ladder_floats" = language level 6 (floating-point numbers, rung A2 of the compiler ladder). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_floats/run.sh : layer "ladder_floats" = language level 6 (floating-point numbers, rung A2 of the compiler ladder). Format: docs/.vetra/tests/platform/vdk/compiler/ladder_floats/FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation comes from GNU as, hand values or a host oracle (IEEE 754 arithmetic of the host language, kept out of the repository), never from the compiler under test):
 #   row/<id>           the row of ladder_templates_h.table == its text assembled by as (the whole text, ; as separator)

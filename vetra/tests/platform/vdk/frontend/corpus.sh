@@ -55,7 +55,7 @@ done
 echo "tree files $total: accepted $ok, marked fragment $frag, marked intentional negative $neg, residue $resid"
 # documentation code blocks
 mkdir -p "$T/doc"
-find "$DOCS" -name '*.md' | sort | xargs awk -v D="$T/doc" '
+find "$DOCS" -path "$DOCS/.vetra" -prune -o -name '*.md' -print | sort | xargs awk -v D="$T/doc" '
     FNR == 1 { inb = 0 }
     { if (!inb && $0 ~ /^```(vetra|vtra)([ \t]+(fragment|eol|invalid|eol fragment|eol[ \t]+fragment))?[ \t]*$/) {
           info = $0; sub(/^```(vetra|vtra)[ \t]*/, "", info); sub(/[ \t]+$/, "", info); gsub(/[ \t]+/, " ", info); if (info == "") info = "code"

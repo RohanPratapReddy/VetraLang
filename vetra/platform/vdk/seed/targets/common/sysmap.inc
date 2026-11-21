@@ -6,7 +6,7 @@
     .set NR_\logical, -1
 .endif
 .endm
-# NRFILL osname, number : value from the platform headers recalled by hand when the reference table lacks the row (listed in GAPS.md).
+# NRFILL osname, number : value from the platform headers recalled by hand when the reference table lacks the row (listed in docs/.vetra/platform/vdk/seed/targets/GAPS.md).
 .macro NRFILL osname, number
 .ifndef SYS_\osname
     .set SYS_\osname, \number

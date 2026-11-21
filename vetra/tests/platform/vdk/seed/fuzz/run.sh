@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/seed/fuzz/run.sh : layer "fuzz" = seeded, reproducible fuzzing of the compiler . See FORMAT.md.
+# tests/platform/vdk/seed/fuzz/run.sh : layer "fuzz" = seeded, reproducible fuzzing of the compiler . See docs/.vetra/tests/platform/vdk/seed/fuzz/FORMAT.md.
 # Env: FUZZ_ITER (iterations, default 300; the full campaign is 20000), FUZZ_SEED (default 1), FUZZ_CRASH_DIR (default ./crashers).
 # Invariants for every input: the compiler never dies from a signal, never hangs (timeout 10), exits with 0, 1 or 2;
 # exit 1 prints exactly one "[ERR_BOOT_nnn] ... (file:line)" line; exit 0 writes a valid ELF (readelf -h) with mode 0755 that a

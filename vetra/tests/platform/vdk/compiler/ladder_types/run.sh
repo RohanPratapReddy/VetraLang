@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/ladder_types/run.sh : unit tests of the parts sized_integers and constants_evaluator (language level 1a) with
 # test mains assembled by mkunit.sh (a subset of the parts plus the main) and expectations from the awk model of the corpus generators.
-# Format and oracles: FORMAT.md. Output: one "FAIL ladder_types/<name>: <detail>" line per failed check; last line the counts.
+# Format and oracles: docs/.vetra/tests/platform/vdk/compiler/ladder_types/FORMAT.md. Output: one "FAIL ladder_types/<name>: <detail>" line per failed check; last line the counts.
 # Environment: PRIMITIVE (release primitive compiler, built when unset), TMPDIR, PARTS_DIR (part directory under test).
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C

@@ -82,7 +82,7 @@ build; mkdir "$V/tests/stdlib/mem/sub-dir"; want hyphen_in_folder_name KEBAB
 build; touch "$V/tests/stdlib/mem/case-one.expect"; want hyphen_in_test_name KEBAB
 build; touch "$V/tests/primitive-x.sh"; want hyphen_in_tests_root_name KEBAB
 build; touch "$V/stray.txt"; want stray_file_at_root STRAYROOT
-build; echo x > "$V/README.md"; chk; t_assert_rc root_readme_ok 0
+build; echo x > "$V/README.md"; want root_readme_stray STRAYROOT
 build; : > "$V/std/core/mem/empty.txt"; want empty_file_outside_tests EMPTYFILE
 build; : > "$V/tests/stdlib/mem/empty_case.expect"; chk; t_assert_rc empty_file_in_tests_ok 0
 build; mkdir -p "$V/tests/platform/vdk/seed"; touch "$V/tests/platform/vdk/seed/ok-name.vtra"; want hyphen_name_in_tests_primitive KEBAB

@@ -886,7 +886,7 @@ Execution classes: `COMPUTE` for rendering, filtering, redaction, `debug_assert_
 | :--- | :--- | :--- |
 | `$std::debug` library (`show`, `inspect`, tracer, agent, crash handler, redactor) | none | **design only**; no `debug.vtra`, no CLI front end for it |
 | Debug engine (`vetra debug`, `DebugSession`, DAP, TTD ring, `.vdump`) | none | **design only** (engine document) |
-| **Interpreter debugger monitor** `vmtool debug` | `vetra/platform/vvm/interpreter/monitor.vtra` (1 217 lines, Vetra), spec `vetra/platform/vvm/interpreter/spec/debugger.md`, tests `vetra/tests/platform/vvm/interpreter/debugger/` (scripted sessions, `FORMAT.md`) | **implemented** for the VVM interpreter machine |
+| **Interpreter debugger monitor** `vmtool debug` | `vetra/platform/vvm/interpreter/monitor.vtra` (1 217 lines, Vetra), spec `docs/.vetra/platform/vvm/interpreter/spec/debugger.md`, tests `vetra/tests/platform/vvm/interpreter/debugger/` (scripted sessions, `FORMAT.md`) | **implemented** for the VVM interpreter machine |
 | Step hook in the machine | `vm_step`; `vm_poll` at every function entry (`SAFEPOINT`) and loop head (`OSR_ENTRY`); a pending flag ends the run loop with `RS_PAUSED` and the machine stays resumable | **implemented** |
 
 ## 17.2 What the interpreter monitor implements (precise)

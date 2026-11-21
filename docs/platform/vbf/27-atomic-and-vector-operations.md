@@ -130,7 +130,7 @@ The writer emits an extension opcode as `FE` plus the ULEB. A vector type is has
 
 # 9. Lowering
 
-`vdk/lowering` reads `vec(%tE, L)` as an array-like type with the vector alignment and lowers each operation in two ways: through the dictionary rows of the catalog kind `simd_op` (`simd.<op>.<type>`, 128 bit vectors in `xmm0` and `xmm1`, accepted only when the row has no relocation and its behaviour was checked equal to Section 5), and otherwise by unrolled per-lane expansion over the scalar rows and encoders (the universal fallback; it is the only path for integer lanes on `aarch64` and `riscv64`, and for vectors wider than 16 bytes). The listing line `vecscalar` forces the fallback. Atomics and fences use the dictionary rows `<order>_w<bits>` as before. Details and gaps: `vetra/platform/vdk/lowering/GAPS.md`.
+`vdk/lowering` reads `vec(%tE, L)` as an array-like type with the vector alignment and lowers each operation in two ways: through the dictionary rows of the catalog kind `simd_op` (`simd.<op>.<type>`, 128 bit vectors in `xmm0` and `xmm1`, accepted only when the row has no relocation and its behaviour was checked equal to Section 5), and otherwise by unrolled per-lane expansion over the scalar rows and encoders (the universal fallback; it is the only path for integer lanes on `aarch64` and `riscv64`, and for vectors wider than 16 bytes). The listing line `vecscalar` forces the fallback. Atomics and fences use the dictionary rows `<order>_w<bits>` as before. Details and gaps: `docs/.vetra/platform/vdk/lowering/GAPS.md`.
 
 # 10. Tests
 

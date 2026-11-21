@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/sum_types/run.sh : unit tests of the parts sum_types and sum_conversions (language level 2) and of their hooks in the type table,
 # the conversions, the pre-scan, the aggregate types and the constants evaluator, with a test main assembled by mkunit.sh (a subset of the parts plus forward
-# stubs plus the main). Format and oracles: FORMAT.md. Output: one "FAIL sum_types/<name>: <detail>" line per failed check; last line the counts.
+# stubs plus the main). Format and oracles: docs/.vetra/tests/platform/vdk/compiler/sum_types/FORMAT.md. Output: one "FAIL sum_types/<name>: <detail>" line per failed check; last line the counts.
 # Environment: PRIMITIVE (release primitive compiler, built when unset), TMPDIR, PARTS_DIR (part directory under test), CASES_DIR (hand cases directory),
 # SUM_TYPES_NO_GENERATED=1 (skip the generated cases), SUM_TYPES_COUNT (random variant tables, default 60), SUM_TYPES_STEP (stride of the type pair grid, default 1).
 HERE=$(cd "$(dirname "$0")" && pwd)

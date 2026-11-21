@@ -1,5 +1,5 @@
 # =============================================================================
-# strings.inc : string/memory primitives and decimal conversion (contract: INTERFACES.md strings)
+# strings.inc : string/memory primitives and decimal conversion (contract: docs/.vetra/platform/vdk/seed/INTERFACES.md strings)
 # Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 3 (vt_strlen, vt_mem_*, vt_utoa, vt_parse_u64).
 # Deviation from the snippet: strlen/mem_eq are plain loops (no `repne scasb`/`repe cmpsb`, contract rule 7); `rep` string
 # instructions appear only in prim_mem_copy / prim_mem_move / prim_mem_set. Direction flag is always clear on entry and exit.

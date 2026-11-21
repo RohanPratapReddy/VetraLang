@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vvm/interpreter/differential/run.sh : layer "differential" = the bytecode compiler and the machine against the primitive compiler (see FORMAT.md).
+# tests/platform/vvm/interpreter/differential/run.sh : layer "differential" = the bytecode compiler and the machine against the primitive compiler (see docs/.vetra/tests/platform/vvm/interpreter/differential/FORMAT.md).
 # Every runnable program of the primitive corpora runs natively and on the machine; stdout, stderr, exit status and left-behind files must be
 # identical. Every program of the diagnostic corpora is compiled by both compilers; exit status and diagnostics must be identical.
 # Environment: QUICK=1 runs a deterministic subset (about one fifth); DIFF_VM_TIMEOUT, DIFF_NATIVE_TIMEOUT (seconds).

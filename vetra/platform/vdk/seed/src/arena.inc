@@ -1,5 +1,5 @@
 # =============================================================================
-# arena.inc : the single mmap arena and its five regions (contract: INTERFACES.md arena; master 3.1)
+# arena.inc : the single mmap arena and its five regions (contract: docs/.vetra/platform/vdk/seed/INTERFACES.md arena; master 3.1)
 # Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 2 (vt_arena_init mmap call).
 # The regions are carved by constant arithmetic (no bump allocator is needed). Never PROT_EXEC.
 # DEBUG guard pages (optional in the contract) are NOT implemented: they would need a gap between the regions and thus

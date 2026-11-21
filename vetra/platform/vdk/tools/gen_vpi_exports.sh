@@ -1,13 +1,14 @@
 #!/bin/sh
 # gen_vpi_exports.sh : writes the package surface of every vpi.vtra (like Python __init__.py): a marked block `# exports: begin` .. `# exports: end`
 # placed after the `$module` lines with `$export: { ... };` (own part files: types, error constants, public constants, documented entry functions of
-# INTERFACES.md) and `$reexport: { ... };` (a few main names per child package). Packages under 25 public names get `$export: $all;`.
+# docs/.vetra/<package>/INTERFACES.md) and `$reexport: { ... };` (a few main names per child package). Packages under 25 public names get `$export: $all;`.
 # A vpi.vtra that already carries an `$export`/`$reexport` outside the marked block is left alone.
 # Usage: sh gen_vpi_exports.sh [--dry-run] [--apply] [--check] [root ...]    (default: dry-run, roots std non_std engines platform cli of the vetra tree)
 #   dry-run: print the blocks; --apply: rewrite the files; --check: exit 1 when a file differs from the generated surface.
 # POSIX sh and awk; deterministic and idempotent.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
+DOCV=$VETRA/../docs/.vetra
 MODE=dry
 ROOTS=
 for a in "$@"; do case $a in --apply) MODE=apply ;; --check) MODE=check ;; --dry-run) MODE=dry ;; *) ROOTS="$ROOTS $a" ;; esac; done
@@ -30,7 +31,7 @@ while read -r pk; do
         if [ -f "$d/$m.vtra" ]; then parts="$parts $d/$m.vtra"
         elif [ -f "$d/$m/vpi.vtra" ]; then kids="$kids $(echo "$d/$m" | tr '/' '_')"; fi
     done
-    doc=/dev/null; [ -f "$d/INTERFACES.md" ] && doc=$d/INTERFACES.md
+    doc=/dev/null; [ -f "$DOCV/$d/INTERFACES.md" ] && doc=$DOCV/$d/INTERFACES.md
     own=/dev/null
     : > "$TMP/s/$key.kids"
     for k in $kids; do [ -f "$TMP/s/$k.pick" ] && { echo "$k" >> "$TMP/s/$key.kids"; }; done

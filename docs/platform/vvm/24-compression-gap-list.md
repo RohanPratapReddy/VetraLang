@@ -75,7 +75,7 @@ Rows of Section 1 changed by the build in `vetra/platform/vvm/compression` (stat
 | 12 | built | vlz hosted (vector V10 reproduced, dictionary 0 and 1) |
 | 24 | subset | `views.vtra`: clamped slice views, nested windows, epoch re-check, scan windows; parallel scan not built |
 | 15 | subset | LOUDS/CSR directory forms not built (the bitvector directory they need is built) |
-Rows 13 to 14, 16 to 23, 25 to 27, 29 to 31 are unchanged (see `vetra/platform/vvm/compression/GAPS.md` for the per-name checklist).
+Rows 13 to 14, 16 to 23, 25 to 27, 29 to 31 are unchanged (see `docs/.vetra/platform/vvm/compression/GAPS.md` for the per-name checklist).
 
 ## Closed items (add-only, 2026-11-21)
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_secrets/run.sh : layer "ladder_secrets" = language level 4 (constant time and secrets, rung A1b of the compiler ladder). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_secrets/run.sh : layer "ladder_secrets" = language level 4 (constant time and secrets, rung A1b of the compiler ladder). Format: docs/.vetra/tests/platform/vdk/compiler/ladder_secrets/FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation comes from GNU as, objdump, hand values or shell arithmetic, never from the compiler under test):
 #   row/<id>           the row of ladder_templates_f.table == its text assembled by as (the whole text, ; as separator)

@@ -2,7 +2,7 @@
 # bench_gate.sh : the benchmark gate of docs/platform/vvm/37 section 14. Every program of bench/ is run in every mode with two problem sizes; the whole process is timed (start-up included), the median of RUNS
 # samples (default 5; the document asks for 15 on a quiet host) is printed per program and mode with the ratio to native and to interpret, and the difference of the two sizes gives the start-up cost.
 # Modes: native (the lowering of the front end output, run directly), oracle (the bootstrap compiler), interpret, tiered (the controller counts and compiles nothing the interpreter does not run: the cell is
-# simulated, see GAPS.md), launcher native (vbfx.sh, the cached ELF). Output: a table on standard output; with WRITE_RESULTS=1 also RESULTS.md (measured numbers, host, date, samples). No target is
+# simulated, see GAPS.md), launcher native (vbfx.sh, the cached ELF). Output: a table on standard output; with WRITE_RESULTS=1 also docs/.vetra/tests/platform/vvm/vbf_interpreter/RESULTS.md (measured numbers, host, date, samples). No target is
 # reported as a measurement. Environment: BOOT_COMPILER, RUNS, SMALL (default 2000), LARGE (default scaled per program in the table below), TMPDIR (scratch on disk, never /tmp).
 RUN=$(mktemp -d "${TMPDIR:-/root/.tmp}/vbfxbench.XXXXXX") || exit 99
 trap 'rm -rf "$RUN"' EXIT
@@ -65,6 +65,6 @@ done
 cat "$OUT"
 echo "gate: $total cells, $bad with a result different from native"
 if [ "${WRITE_RESULTS:-0}" = 1 ]; then
-    { echo "# RESULTS: benchmark gate of the VBF executor"; echo; echo "Written by bench_gate.sh. Every figure below is **measured** (host and date in the first line of the table); the targets of docs/platform/vvm/37 section 14 are guidance and are not repeated here."; echo; echo '```text'; cat "$OUT"; echo '```'; cat "$HERE/results_notes.txt" 2> /dev/null; } > "$HERE/RESULTS.md"
+    { echo "# RESULTS: benchmark gate of the VBF executor"; echo; echo "Written by bench_gate.sh. Every figure below is **measured** (host and date in the first line of the table); the targets of docs/platform/vvm/37 section 14 are guidance and are not repeated here."; echo; echo '```text'; cat "$OUT"; echo '```'; cat "$HERE/results_notes.txt" 2> /dev/null; } > "$HERE/../../../../../docs/.vetra/tests/platform/vvm/vbf_interpreter/RESULTS.md"
 fi
 [ "$bad" = 0 ]

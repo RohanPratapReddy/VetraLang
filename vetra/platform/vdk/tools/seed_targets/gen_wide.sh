@@ -1,9 +1,10 @@
 #!/bin/sh
 # gen_wide.sh : (re)write the thin per-target files of the wide-family seed kits (riscv, loongarch, ppc64le, s390x, mips, sparcv9).
 # Every file only sets the target flags, picks the units and includes the shared implementation in seed/targets/common. Deterministic.
-# Usage: sh gen_wide.sh [SEED_TARGETS_DIR]
+# Usage: sh gen_wide.sh [SEED_TARGETS_DIR [README_DIR]]   (the README.md of every kit goes to README_DIR, default docs/.vetra/platform/vdk/seed/targets)
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:-$HERE/../../seed/targets}
+RD=${2:-$HERE/../../../../../docs/.vetra/platform/vdk/seed/targets}
 mk() {  # arch os isa_file sysmap flags...
     arch=$1; os=$2; isa=$3; map=$4; shift 4
     d=$OUT/$arch/$os; mkdir -p "$d"
@@ -45,7 +46,7 @@ mkw wasi WASM_WASI
 mkw browser WASM_BROWSER
 # READMEs
 readme() {  # arch os triple title abi-line gate-line
-    arch=$1; os=$2; d=$OUT/$arch/$os
+    arch=$1; os=$2; d=$RD/$arch/$os; mkdir -p "$d"
     cat > "$d/README.md" <<EOT
 # $4 seed kit
 
@@ -91,7 +92,7 @@ readme mips64 linux mips64-unknown-linux-gnuabi64 "mips64 Linux (n64, big endian
 readme mips32 linux mipsel-unknown-linux-gnu "mips32 Linux (o32, little endian)" "o32: args \`\$a0-\$a3\`, arguments five and six travel in \`\$8 \$9\` (spilled to the stack slots the kernel reads); result \`\$v0\` mirrored in \`\$a0\`; no 64-bit atomics." "\`syscall\`, \`\$v0\` = number, \`\$a3 != 0\` error flag (positive errno in \`\$v0\`)."
 readme sparcv9 linux sparcv9-unknown-linux-gnu "sparcv9 Linux" "Big endian, stack bias 2047. No register window is ever opened: args \`%o0-%o5\`, result \`%o0\`, \`%l0-%l3\` are spilled by ENTER/LEAVE; \`%g7\` is the thread pointer." "\`ta %xcc, 0x6d\`, \`%g1\` = number, carry set marks an error with a positive errno in \`%o0\`."
 for os in wasi browser; do
-    d=$OUT/wasm32/$os
+    d=$RD/wasm32/$os; mkdir -p "$d"
     cat > "$d/README.md" <<EOT
 # wasm32 $os seed kit
 

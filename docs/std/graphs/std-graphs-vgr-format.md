@@ -516,7 +516,7 @@ The compressed forms are not given byte by byte; the tests check exact round tri
 
 # 21. Status and cross-links
 
-Built (module `vetra/std/graphs/vgr`): everything above except the reserved items: the entropy stage (`codec` byte 1), the name index, the shared (hash consed) form, multi start searches, parallel decode, lazy per chunk expansion and mapped zero decode loads (the code copies plain arrays into the pool). `vetra/std/graphs/vgr/GAPS.md` lists them.
+Built (module `vetra/std/graphs/vgr`): everything above except the reserved items: the entropy stage (`codec` byte 1), the name index, the shared (hash consed) form, multi start searches, parallel decode, lazy per chunk expansion and mapped zero decode loads (the code copies plain arrays into the pool). `docs/.vetra/std/graphs/vgr/GAPS.md` lists them.
 
 Cross-links: [`../core/std-data-structures-library.md`](../core/std-data-structures-library.md) Section 5 formats, [`../core/std-algorithms-library.md`](../core/std-algorithms-library.md), [`../core/std-data-structures-library.md`](../core/std-data-structures-library.md), [`../../platform/vbf/26-inode-linked-structure.md`](../../platform/vbf/26-inode-linked-structure.md), [`../../platform/vbf/10-integrity-hashes-and-seal-binding.md`](../../platform/vbf/10-integrity-hashes-and-seal-binding.md), [`../../platform/vvm/16-compression-engine-scope-and-layering.md`](../../platform/vvm/16-compression-engine-scope-and-layering.md), [`../../engines/vmem-compressed-succinct-store-note.md`](../../engines/vmem-compressed-succinct-store-note.md), [`../../conventions/dsa-containers-and-algorithms-conventions.md`](../../conventions/dsa-containers-and-algorithms-conventions.md).
 

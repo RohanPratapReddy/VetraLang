@@ -1,7 +1,7 @@
 #!/bin/sh
-# gen_readmes.sh : write seed/targets/<arch>/<os>/README.md for every kit. Deterministic; run after changing a kit.
+# gen_readmes.sh : write docs/.vetra/platform/vdk/seed/targets/<arch>/<os>/README.md for every kit. Deterministic; run after changing a kit.
 HERE=$(cd "$(dirname "$0")" && pwd)
-T=${1:-$HERE/../../seed/targets}
+T=${1:-$HERE/../../../../../docs/.vetra/platform/vdk/seed/targets}
 common_files() {
 cat <<'EOF'
 
@@ -20,11 +20,12 @@ cat <<'EOF'
 | `selftest.s` | exit-code self test (`vt selftest ok` on success, status 0) |
 | `sysall.inc` | generated: every system-call number of the platform that the reference tables list |
 
-All shared code lives in `../../common/`; the files above only select the flags and include it. Assemble with
+All shared code lives in `vetra/platform/vdk/seed/targets/common/`; the files above only select the flags and include it. Assemble with
 `sh platform/vdk/tools/seed_targets/asm_target.sh ARCH OS OUTDIR`; the tests are `tests/platform/vdk/seed_targets/run.sh`.
 EOF
 }
 w() { # path title body-file-from-stdin
+    mkdir -p "$(dirname "$1")"
     { printf '# %s\n' "$2"; cat; common_files; } > "$1"
 }
 d=$T/x86_64/linux

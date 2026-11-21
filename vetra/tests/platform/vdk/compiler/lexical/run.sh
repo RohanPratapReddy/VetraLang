@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/lexical/run.sh : the lexical layer. A CANDIDATE compiler's token dump (--dump-tokens) is compared with
-# the lexer goldens of the primitive compiler, which are reused in place (tests/platform/vdk/seed/lex, never copied). Format: FORMAT.md.
+# the lexer goldens of the primitive compiler, which are reused in place (tests/platform/vdk/seed/lex, never copied). Format: docs/.vetra/tests/platform/vdk/compiler/lexical/FORMAT.md.
 # Environment: CANDIDATE (default: the debug primitive compiler, built on demand), QUICK=1 (every fourth case), TMPDIR.
 # Per case NAME: NAME.tok (expected stdout, exit 0, empty stderr) or NAME.err (expected stderr line, exit 1); NAME.flags extra
 # options. Every accepted case is run twice and must give identical output. POSIX sh + coreutils + awk only.

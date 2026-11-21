@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/aggregate_types/run.sh : unit tests of the parts aggregate_types and aggregate_conversions (language level 1c) and of their
 # hooks in the type parser, the pre-scan, the constants evaluator and the type table, with a test main assembled by mkunit.sh (a subset of the parts
-# plus forward stubs plus the main). Format and oracles: FORMAT.md. Output: one "FAIL aggregate_types/<name>: <detail>" line per failed check; last
+# plus forward stubs plus the main). Format and oracles: docs/.vetra/tests/platform/vdk/compiler/aggregate_types/FORMAT.md. Output: one "FAIL aggregate_types/<name>: <detail>" line per failed check; last
 # line the counts.
 # Environment: PRIMITIVE (release primitive compiler, built when unset), TMPDIR, PARTS_DIR (part directory under test), CASES_DIR (hand cases
 # directory), AGGREGATE_TYPES_NO_GENERATED=1 (skip the generated cases), AGGREGATE_TYPES_COUNT (random struct tables, default 40).

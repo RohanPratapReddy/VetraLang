@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/aggregate_stress/run.sh : adversarial stress layer of language level 1c (by-value structs, aggregate and array literals,
-# static data, function pointers, enums). Format: FORMAT.md. POSIX sh + coreutils + awk (gawk-compatible string handling of NUL bytes).
+# static data, function pointers, enums). Format: docs/.vetra/tests/platform/vdk/compiler/aggregate_stress/FORMAT.md. POSIX sh + coreutils + awk (gawk-compatible string handling of NUL bytes).
 # Usage: sh run.sh [family ...]     Families: structs big params fnptr enum expr recur diag limits hand fuzz chain (default: all).
 # Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, STRESS_SCALE (percent of the
 # generated program counts, default 100), STRESS_FUZZ_N (fuzz iterations, default 20000), STRESS_FUZZ_SEED (default 20260101), STRESS_CORRUPT

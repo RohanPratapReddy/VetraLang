@@ -47,7 +47,7 @@ row() { printf 'python:%s:%s\tpython\t%s\t%s\tfunction\t%s()\t0\ttext\tmod\t\t%s
     row tkinter Tk unmapped
 } > "$F/fx.tsv"
 cp "$F/fx.tsv" "$F/in.tsv"
-t_exec sh "$SL/status_fill.sh" -R -s "$F/std" -t "$F/tests" -d "$F/docs" "$F/fx.tsv"
+t_exec sh "$SL/status_fill.sh" -R -s "$F/std" -g "$F/std" -t "$F/tests" -d "$F/docs" "$F/fx.tsv"
 t_assert_rc fixture_runs 0
 st() { awk -F'\t' -v id="python:mod:$1" '$1 == id { print $11 }' "$F/fx.tsv"; }
 t_assert_eq fixture_exported_and_tested_is_built "$(st mod_known)" built
@@ -67,22 +67,22 @@ t_assert_eq fixture_ids_and_order_kept "$(cut -f1 "$F/fx.tsv" | md5sum)" "$(cut 
 t_assert_eq fixture_columns_one_to_eight_kept "$(cut -f1-8 "$F/fx.tsv" | md5sum)" "$(cut -f1-8 "$F/in.tsv" | md5sum)"
 t_assert_eq fixture_built_has_test_and_name "$(awk -F'\t' '$11 == "built" && ($12 == "" || $10 == "") { c++ } END { print c + 0 }' "$F/fx.tsv")" 0
 cp "$F/fx.tsv" "$F/run1.tsv"
-t_exec sh "$SL/status_fill.sh" -R -s "$F/std" -t "$F/tests" -d "$F/docs" "$F/fx.tsv"
+t_exec sh "$SL/status_fill.sh" -R -s "$F/std" -g "$F/std" -t "$F/tests" -d "$F/docs" "$F/fx.tsv"
 t_assert_cmp fixture_second_run_identical "$F/run1.tsv" "$F/fx.tsv"
 # without the test file the built row degrades to subset (no status upgrade without evidence)
 rm -f "$F/tests/mod/case.vtra"; printf '$lang: 1;\n' > "$F/tests/mod/empty.vtra"
-t_exec sh "$SL/status_fill.sh" -R -s "$F/std" -t "$F/tests" -d "$F/docs" "$F/fx.tsv"
+t_exec sh "$SL/status_fill.sh" -R -s "$F/std" -g "$F/std" -t "$F/tests" -d "$F/docs" "$F/fx.tsv"
 t_assert_eq fixture_no_test_no_built "$(st mod_known)" subset
 t_assert_eq fixture_no_test_column_empty "$(awk -F'\t' '$4 == "mod_known" { print $12 }' "$F/fx.tsv")" ""
 # without the definition it is unmapped again
 rm -f "$F/std/mod/part.vtra"; printf '$lang: 1;\n' > "$F/std/mod/part.vtra"
-t_exec sh "$SL/status_fill.sh" -R -s "$F/std" -t "$F/tests" -d "$F/docs" "$F/fx.tsv"
+t_exec sh "$SL/status_fill.sh" -R -s "$F/std" -g "$F/std" -t "$F/tests" -d "$F/docs" "$F/fx.tsv"
 t_assert_eq fixture_no_definition_no_subset "$(st mod_known)" unmapped
 t_assert_eq fixture_name_column_cleared "$(awk -F'\t' '$4 == "mod_known" { print $10 }' "$F/fx.tsv")" ""
 t_assert_eq fixture_module_restored "$(awk -F'\t' '$4 == "mod_known" { print $9 }' "$F/fx.tsv")" mod
 # the dry run writes nothing
 cp "$F/in.tsv" "$F/dry.tsv"
-t_exec sh "$SL/status_fill.sh" -n -s "$F/std" -t "$F/tests" -d "$F/docs" "$F/dry.tsv"
+t_exec sh "$SL/status_fill.sh" -n -s "$F/std" -g "$F/std" -t "$F/tests" -d "$F/docs" "$F/dry.tsv"
 t_assert_rc dry_run 0
 t_assert_cmp dry_run_writes_nothing "$F/in.tsv" "$F/dry.tsv"
 t_exec sh "$SL/status_fill.sh" -R "$F/nonexistent.tsv"

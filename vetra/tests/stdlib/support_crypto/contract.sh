@@ -28,7 +28,7 @@ while IFS='|' read -r sym sec; do
     case $sym in ''|'#'*) continue ;; esac
     grep -qx "$sym" "$TMP/declared" || { echo "MISSING $sym ($sec)"; viol=$((viol + 1)); }
 done < "$TABLE"
-GAPS=$SRC/$MODULE/GAPS.md
+GAPS=$VETRA/../docs/.vetra/std/crypto/$MODULE/GAPS.md
 ( cd "$VETRA/tests/tools" && awk -f doc_common.awk -f doc_exports.awk "$DOC" ) | awk -F'|' '$1 == "X" { print $5 "|" $3 }' | sort -u > "$TMP/exports"
 while IFS='|' read -r sym sec; do
     grep -qx "$sym" "$TMP/declared" && continue

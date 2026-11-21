@@ -119,7 +119,7 @@ Before parsing a unit the driver resolves its import closure; a directory import
 
 ## 3.3 Implemented front end
 
-The bootstrap compiler implements the front end for levels 0, 1a, 1b (and the parts of 1c) as part files: lexer and token parts (`tokens`, `token_extensions`, `lexer`, `lexer_extensions`), the import loader (`units_loader`), node and symbol tables (`nodes`, `symbols`), types (`types`, `sized_integers`, `memory_types`, `aggregate_types`), attribution, parsers (`expression_parser`, `statement_parser`, `declaration_parser` and their extension parts), and the level and feature selector (`levels`). Its contract is `vetra/platform/vdk/compiler/spec/bootstrap_compiler_contract.md`: for every program the primitive compiler accepts, the bootstrap compiler produces the identical bytes, diagnostics and exit status, with six listed waivers (output mode, capacity messages, symbol dump order, error races, arena option, input source). The single-error rule holds at every level: the first error ends the run with one line `[ERR_BOOT_0nn] <message> (<source>:<line>)`.
+The bootstrap compiler implements the front end for levels 0, 1a, 1b (and the parts of 1c) as part files: lexer and token parts (`tokens`, `token_extensions`, `lexer`, `lexer_extensions`), the import loader (`units_loader`), node and symbol tables (`nodes`, `symbols`), types (`types`, `sized_integers`, `memory_types`, `aggregate_types`), attribution, parsers (`expression_parser`, `statement_parser`, `declaration_parser` and their extension parts), and the level and feature selector (`levels`). Its contract is `docs/.vetra/platform/vdk/compiler/spec/bootstrap_compiler_contract.md`: for every program the primitive compiler accepts, the bootstrap compiler produces the identical bytes, diagnostics and exit status, with six listed waivers (output mode, capacity messages, symbol dump order, error races, arena option, input source). The single-error rule holds at every level: the first error ends the run with one line `[ERR_BOOT_0nn] <message> (<source>:<line>)`.
 
 ## 3.3a Aggregate layout of payload enums in the converter
 
@@ -308,7 +308,7 @@ The bytecode generator turns checked code into a `.vmar` image for the VVM. It i
 
 ## 7.2 Implemented generator (`vmtool compile`, `vmtool exec`)
 
-Source: `vetra/platform/vvm/interpreter/{bytecode_emit,tree_to_bytecode,bytecode_compiler}.vtra`; specification: `vetra/platform/vvm/interpreter/spec/bytecode_compiler.md`. The front end is the bootstrap compiler's, unchanged (list in `src/frontend_order.txt`): a program is accepted exactly when the primitive compiler accepts it. Only language level 0 is covered.
+Source: `vetra/platform/vvm/interpreter/{bytecode_emit,tree_to_bytecode,bytecode_compiler}.vtra`; specification: `docs/.vetra/platform/vvm/interpreter/spec/bytecode_compiler.md`. The front end is the bootstrap compiler's, unchanged (list in `src/frontend_order.txt`): a program is accepted exactly when the primitive compiler accepts it. Only language level 0 is covered.
 
 | Aspect | Implemented rule |
 | :--- | :--- |
@@ -434,7 +434,7 @@ Related driver entries: `ERR_CLI_BAD_CODEGEN_OPTION` (`E9234`), `ERR_CLI_BAD_TAR
 
 # 12. What Is Implemented: Language Levels and Parts
 
-The bootstrap compiler is built in **parts** and **levels** (`vetra/platform/vdk/compiler/spec/language_ladder.md`). A level is selected per compilation by `--lang N` or the pragma `$lang: N;`; finer development control is `--feat NAME,...`.
+The bootstrap compiler is built in **parts** and **levels** (`docs/.vetra/platform/vdk/compiler/spec/language_ladder.md`). A level is selected per compilation by `--lang N` or the pragma `$lang: N;`; finer development control is `--feat NAME,...`.
 
 | Level | Name | Adds | State (evidence) |
 | :--- | :--- | :--- | :--- |

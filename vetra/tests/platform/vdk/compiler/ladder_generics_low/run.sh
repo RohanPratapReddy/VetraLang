@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_generics_low/run.sh : layer "ladder_generics_low" = language level 15 (generics at the lowest levels: the std profile opens the level 7 generics from level 1). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_generics_low/run.sh : layer "ladder_generics_low" = language level 15 (generics at the lowest levels: the std profile opens the level 7 generics from level 1). Format: docs/.vetra/tests/platform/vdk/compiler/ladder_generics_low/FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation is a hand value or an exact diagnostic text, never an output of the compiler under test):
 #   case/<name>        the corpus below cases/: a .rej file is the exact diagnostic, an .rc file the exit status of the program; a .twin.vtra file must give the same bytes

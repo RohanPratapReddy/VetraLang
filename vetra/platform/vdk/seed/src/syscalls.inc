@@ -1,5 +1,5 @@
 # =============================================================================
-# syscalls.inc : raw Linux syscall wrappers and whole-file I/O loops (contract: INTERFACES.md syscalls)
+# syscalls.inc : raw Linux syscall wrappers and whole-file I/O loops (contract: docs/.vetra/platform/vdk/seed/INTERFACES.md syscalls)
 # Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 4 (vt_io_*), snippet 5 (vt_fs_*),
 #                       docs/vetra/x86_64/3-engines-non-std.md snippet 3 (sys_write_all).
 # Every wrapper returns RAX = result or -errno (value in [-4095,-1]). The kernel clobbers RCX and R11.

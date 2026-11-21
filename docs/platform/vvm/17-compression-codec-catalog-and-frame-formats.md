@@ -181,7 +181,7 @@ Payload: one VLZ stream exactly as [`../vbf/11-compression-and-size-analysis.md`
 
 ## 6.1 `wavelet_matrix`
 
-Params: `sigma` (`u32`, alphabet size, ids are ranks of a `rank_pack` or `codebook` alphabet), `levels` (`u8`, `ceil(log2(sigma))`, at least `1`), `n` (`u32`). Payload, for level `l = 0 .. levels - 1` (most significant bit first): `zeros_l` (`u32`), the level bit array (`n` bits padded to a multiple of `64` bits), the rank directory (one `u32` per `512` bits). Construction per level: stable partition of the current order, zeros first. `access(i)`, `rank(c, i)` and `count_range` cost `O(levels)`; `select` costs `O(levels * log n)` through the directory. The built subset has `access` and `rank` without directories ([`../../../vetra/engines/vmem_succinct_store/GAPS.md`](../../../vetra/engines/vmem_succinct_store/GAPS.md)); the directory form is this specification.
+Params: `sigma` (`u32`, alphabet size, ids are ranks of a `rank_pack` or `codebook` alphabet), `levels` (`u8`, `ceil(log2(sigma))`, at least `1`), `n` (`u32`). Payload, for level `l = 0 .. levels - 1` (most significant bit first): `zeros_l` (`u32`), the level bit array (`n` bits padded to a multiple of `64` bits), the rank directory (one `u32` per `512` bits). Construction per level: stable partition of the current order, zeros first. `access(i)`, `rank(c, i)` and `count_range` cost `O(levels)`; `select` costs `O(levels * log n)` through the directory. The built subset has `access` and `rank` without directories ([`../../../docs/.vetra/engines/vmem_succinct_store/GAPS.md`](../../../docs/.vetra/engines/vmem_succinct_store/GAPS.md)); the directory form is this specification.
 
 ## 6.2 `fm_index`
 

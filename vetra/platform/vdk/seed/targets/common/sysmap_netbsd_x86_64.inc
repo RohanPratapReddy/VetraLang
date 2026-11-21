@@ -1,4 +1,4 @@
-# sysmap_netbsd_x86_64.inc : logical names for NetBSD x86_64 (rows missing in the reference table are filled by hand: GAPS.md).
+# sysmap_netbsd_x86_64.inc : logical names for NetBSD x86_64 (rows missing in the reference table are filled by hand: docs/.vetra/platform/vdk/seed/targets/GAPS.md).
 .include "common/sysmap.inc"
 NRFILL getrandom, 91
 NRFILL futex, 166

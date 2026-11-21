@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/driver/run.sh : the command line and the pipeline of the finished bootstrap compiler. Format: FORMAT.md.
+# tests/platform/vdk/compiler/driver/run.sh : the command line and the pipeline of the finished bootstrap compiler. Format: docs/.vetra/tests/platform/vdk/compiler/driver/FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler),
 #   PRIMITIVE (reference, release), PRIMITIVE_DEBUG (reference with the dump options; dump checks are skipped without it), QUICK=1 (fewer dump
 #   programs), TMPDIR. POSIX sh + coreutils + awk only. One line FAIL driver/<name>: <detail> per failure and a last line with the counts.

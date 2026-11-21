@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/ladder_options/run.sh : the command-line options and the limits of the language levels (--lang, --feat, --root,
-# the pragma without an option, the unit count limit). Format: FORMAT.md.
+# the pragma without an option, the unit count limit). Format: docs/.vetra/tests/platform/vdk/compiler/ladder_options/FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE
 #   (reference, release), TMPDIR. POSIX sh + coreutils + awk only. One line FAIL ladder_options/<name>: <detail> per failure and a last line
 #   with the counts.

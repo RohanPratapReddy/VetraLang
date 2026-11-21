@@ -3,7 +3,7 @@
 # compiler's output for the same program. It is a minimal front end: tokens, a declaration pre-scan, precedence climbing, the typing
 # rules of spec/primitive_language.md section 5 (only what selects code: signedness, shift kind, narrowing), block scopes for slots.
 # It does no error checking; a program that is not valid is not a test input. POSIX awk (mawk and gawk), bytewise: run with LC_ALL=C.
-# Usage: awk -f translate_to_hooks.awk program.vtra > program.hooks         (format of the script: FORMAT.md)
+# Usage: awk -f translate_to_hooks.awk program.vtra > program.hooks         (format of the script: docs/.vetra/tests/platform/vdk/compiler/backend/FORMAT.md)
 
 function die(msg) { print "translate_to_hooks: " msg > "/dev/stderr"; failed = 1; exit 1 }
 

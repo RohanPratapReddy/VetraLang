@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_callables/run.sh : layer "ladder_callables" = language level 11 (callable values, $obj, $ins). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_callables/run.sh : layer "ladder_callables" = language level 11 (callable values, $obj, $ins). Format: docs/.vetra/tests/platform/vdk/compiler/ladder_callables/FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation is a hand value, an exact diagnostic text, never an output of the compiler under test):
 #   case/<name>        the corpus below cases/: a .rej file is the exact diagnostic, an .rc file the exit status of the program, no file only compiles

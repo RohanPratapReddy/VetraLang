@@ -221,7 +221,7 @@ Still open: items 5 and 6 (release record, capability objects) and the `safety`,
 - Item 4 (directory checks): wavelet matrix (zeros counts, padding, 512 bit directory), FM-index (C array against the wavelet counts, samples, re-encode comparison), LOUDS (unary codes, level order, directory) and csr_delta (offsets, row order) apply their directory rules at open and at decode (`tests/platform/vvm/compression/cmp_succinct`).
 - Item 5 (reentrancy and limits): all scratch lives in the caller context `CmpCtx` (`ctx.vtra`); chain, VLZ, token_rank, repair_grammar, soa_split and the succinct builders take caller work slices of a documented size; codebook allows up to 32768 entries (`cmp_limits`).
 - Item 6 (capability objects): `CmpCap` and the MSX checks are in `safety.vtra`; authenticated frames (AEAD verified before decode) are in `platform/vvm/compression_sealed`; zeroization is a state machine (the elision proof of `secure_zero` stays a language rung).
-- Parts built: `vmem_tiers`, `text_code`, `async_io`, `safety`; `llm_weights` has quant_block only. Still open: `columnar_store`, `neural_codec`, quant_outlier, quant_codebook, micro_float_pack, weight image, store image save and mount, tenant dictionaries, balanced parentheses, a compressing zstd encoder (see `vetra/platform/vvm/compression/GAPS.md`).
+- Parts built: `vmem_tiers`, `text_code`, `async_io`, `safety`; `llm_weights` has quant_block only. Still open: `columnar_store`, `neural_codec`, quant_outlier, quant_codebook, micro_float_pack, weight image, store image save and mount, tenant dictionaries, balanced parentheses, a compressing zstd encoder (see `docs/.vetra/platform/vvm/compression/GAPS.md`).
 
 ### 11.7 Closed since 11.6 (add-only, 2026-11-21)
 

@@ -168,7 +168,7 @@ All tools have `--check` modes (regenerate, compare, fail on drift). The tool te
 
 # 6. The Language Ladder
 
-(Specification: `vetra/platform/vdk/compiler/spec/language_ladder.md`, `level_one_{a,b,c}_*.md`, `level_two_*.md`, `ladder_owner_decisions*.md`.) A level is a **syntactic superset** of the level below; level 0 never changes (byte-identical output, exit status, diagnostics); a level is delivered in rungs; a feature ships with a specification paragraph, a lowering to the back end templates, conformance cases and an independent oracle.
+(Specification: `docs/.vetra/platform/vdk/compiler/spec/language_ladder.md`, `level_one_{a,b,c}_*.md`, `level_two_*.md`, `ladder_owner_decisions*.md`.) A level is a **syntactic superset** of the level below; level 0 never changes (byte-identical output, exit status, diagnostics); a level is delivered in rungs; a feature ships with a specification paragraph, a lowering to the back end templates, conformance cases and an independent oracle.
 
 | Level | Features | Pinned spellings (examples) | State |
 | :--- | :--- | :--- | :--- |

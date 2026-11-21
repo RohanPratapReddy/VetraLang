@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/seed/limits/run.sh : layer "limits" = region/table/nesting limits and hostile environments . See FORMAT.md.
+# tests/platform/vdk/seed/limits/run.sh : layer "limits" = region/table/nesting limits and hostile environments . See docs/.vetra/tests/platform/vdk/seed/limits/FORMAT.md.
 # Every program is generated here (sh + awk) into the private temp dir; nothing large is committed.
 # Env: LIMITS_QUICK=1 skips the multi-megabyte cases (source 4 MiB, code overflow, 100,000 strings, 64 MiB buffers).
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -116,7 +116,7 @@ rm -f "${G:?}/sym.vtra"
 # main is a void function ending in $sys_exit (no $ret fix-up); `f` is defined after main, so every `f();` stays pending
 # until the end of main. 65,535 is the largest count the compiler under test accepted at the time of writing; 65,536 is the spec boundary
 # (1 MiB / 16-byte records) and is reported as a compiler off-by-one until fixed (or until the constant is changed on purpose:
-# see FORMAT.md before blaming either side.)
+# see docs/.vetra/tests/platform/vdk/seed/limits/FORMAT.md before blaming either side.)
 mk_fixups() { # <file> <n>   (no string literals, no $buf references: those are rodata/bss fix-ups and would share the table)
     {
         echo '$fn:"main"() -> void {'
@@ -127,7 +127,7 @@ mk_fixups() { # <file> <n>   (no string literals, no $buf references: those are 
     } > "$1"
 }
 # the _start stub holds one pending record (the call to main, LABEL_MAIN) until main is complete, so the table of 65,536 records
-# accepts 65,535 forward calls (decision recorded in platform/vdk/seed/README.md)
+# accepts 65,535 forward calls (decision recorded in docs/.vetra/platform/vdk/seed/README.md)
 for n in 1000 65000 65535; do
     mk_fixups "$G/fix.vtra" $n
     lim_ok "fixups.$n" "$G/fix.vtra" "$D/zero.out" 7

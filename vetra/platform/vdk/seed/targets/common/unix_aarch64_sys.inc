@@ -691,7 +691,7 @@ FUNC vt_sys_sigprocmask
 ENDF vt_sys_sigprocmask
 .endif
 .ifdef OS_NETBSD
-// NetBSD needs a user trampoline passed to __sigaction_sigtramp (version 2 = siginfo trampoline). Layout reconstructed, see GAPS.md.
+// NetBSD needs a user trampoline passed to __sigaction_sigtramp (version 2 = siginfo trampoline). Layout reconstructed, see docs/.vetra/platform/vdk/seed/targets/GAPS.md.
 LFUNC vt_netbsd_sigtramp
     add x0, sp, #128                   // ucontext_t* behind the 128-byte siginfo in the signal frame
     SYSCALL_I NR_setcontext

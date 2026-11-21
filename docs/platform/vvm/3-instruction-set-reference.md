@@ -1,7 +1,7 @@
 # VVM INSTRUCTION SET REFERENCE (ISA REVISION 1)
 
 - **NOTE**: This file is the platform reference of the VVM instruction set. The machine-readable single source is `vetra/platform/vvm/interpreter/spec/isa.tbl`; the opcode tables in Section 4 are **generated from it** (133 rows), not retyped, so they cannot drift from the implementation. The design text of the opcode map is [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Section 19.2; rows marked `D` keep the byte and mnemonic that document assigns, rows marked `P` fill slots the document leaves open and are **pending ratification as ISA revision 1** (see Section 12).
-- **NOTE (alignment)**: nothing here contradicts `vetra/platform/vvm/interpreter/spec/instruction_set.md`; where this file adds semantics for opcodes that are not implemented (profiles P1, P2, PF), the semantics come from the design text and are marked DESIGN. Container layout: [`2-bytecode-and-vmar-image-format.md`](2-bytecode-and-vmar-image-format.md).
+- **NOTE (alignment)**: nothing here contradicts `docs/.vetra/platform/vvm/interpreter/spec/instruction_set.md`; where this file adds semantics for opcodes that are not implemented (profiles P1, P2, PF), the semantics come from the design text and are marked DESIGN. Container layout: [`2-bytecode-and-vmar-image-format.md`](2-bytecode-and-vmar-image-format.md).
 - **NOTE (status marks)**: **IMPLEMENTED** = integer profile P0, built and tested; **DESIGN** = profiles P1, P2, PF; **internal** = quickened or fused forms that are never legal in a container.
 
 ## Table of Contents

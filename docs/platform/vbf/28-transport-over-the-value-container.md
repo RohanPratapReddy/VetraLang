@@ -121,7 +121,7 @@ For the VM loader ([`../vvm/4-loading-linking-verification-and-initialization.md
 
 # 10. Status
 
-Built and tested: the message, the four modes, chunk chains, split of modules, streams and blobs, manifest, frames, want, deduplication store, replay, order, bounded receiver, the incremental stream view, the verifier gate, the work unit messages, the pipeline entry points and the driver. Not built: a public key signature trailer (the seal is HMAC with a shared key), key stores and key rotation (a key is passed in with its reference), an out of order window (a transport that reorders needs the ordered per stream delivery of a TCP like channel), flow control and retransmission, a socket plumbing test (optional; the driver is pipe ready), compression of frames, receiving several streams at once. Details in `vetra/platform/vbf/transport/GAPS.md`.
+Built and tested: the message, the four modes, chunk chains, split of modules, streams and blobs, manifest, frames, want, deduplication store, replay, order, bounded receiver, the incremental stream view, the verifier gate, the work unit messages, the pipeline entry points and the driver. Not built: a public key signature trailer (the seal is HMAC with a shared key), key stores and key rotation (a key is passed in with its reference), an out of order window (a transport that reorders needs the ordered per stream delivery of a TCP like channel), flow control and retransmission, a socket plumbing test (optional; the driver is pipe ready), compression of frames, receiving several streams at once. Details in `docs/.vetra/platform/vbf/transport/GAPS.md`.
 
 # 11. Cross-Links
 

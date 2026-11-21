@@ -1422,7 +1422,7 @@ $export: {
 
 - **NOTE**: This specification defines **`$std::devtools::code_quality`**, a member module of the [`std-devtools`](std-devtools-library.md) package (registered in **`$default`** via `at $env:$path::$default <- "std.devtools.code_quality" get .`). It is the reverse engineered and converted design of the Python tool `vulture`.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard; dunder syntax is converted to the `$xxx` form. Return values are `int64` status codes (0 success, else a registered `ERR_UNUSED_FIND_*`), results travel in out parameters.
-- **NOTE**: The scan itself needs a parser and string values. Only the algorithms (confidence table, ignore rules, glob matching, filtering) are built; see section 6 and `vetra/std/devtools/code_quality/GAPS.md`.
+- **NOTE**: The scan itself needs a parser and string values. Only the algorithms (confidence table, ignore rules, glob matching, filtering) are built; see section 6 and `docs/.vetra/std/devtools/code_quality/GAPS.md`.
 
 #### Table of contents
 

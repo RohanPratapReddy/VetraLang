@@ -11,7 +11,7 @@
 # The unit joins two part directories: the parts of the bootstrap compiler's front end named in frontend_order.txt (read from
 # platform/vdk/compiler/parts, with its constants table) and the parts of order.txt. build.sh copies both into a scratch directory and runs the
 # shared tool platform/vdk/tools/amalgam.sh over the combined order; the constants are the compiler's table, constants.tbl and the generated
-# opcodes.tbl and messages.tbl, concatenated into a scratch file (see README.md).
+# opcodes.tbl and messages.tbl, concatenated into a scratch file (see docs/.vetra/platform/vvm/interpreter/README.md).
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 MODE=build

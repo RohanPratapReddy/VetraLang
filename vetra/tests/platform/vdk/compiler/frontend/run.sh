@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/frontend/run.sh : the front-end layer. The check-only bootstrap compiler (parts of platform/vdk/compiler/parts
 # up to driver_check, run with --no-emit) is compared with the primitive compiler over the primitive corpus, over the layer's own cases
-# and its unit tests. Format and rules: FORMAT.md in this directory.
+# and its unit tests. Format and rules: docs/.vetra/tests/platform/vdk/compiler/frontend/FORMAT.md in this directory.
 # Usage: sh run.sh
 # Environment: CANDIDATE (a ready check-only binary; default: built here from the parts), REFERENCE (release primitive compiler, built on
 # demand), QUICK=1 (every eighth corpus file, no generated arithmetic programs), ARITH_SEED / ARITH_NRAND (as the differential layer),

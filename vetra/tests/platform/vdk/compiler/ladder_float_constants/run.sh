@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_float_constants/run.sh : layer "ladder_float_constants" = language level 13 (the std profile for floats: floats at every level, hexadecimal float literals, $inf and $nan). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_float_constants/run.sh : layer "ladder_float_constants" = language level 13 (the std profile for floats: floats at every level, hexadecimal float literals, $inf and $nan). Format: docs/.vetra/tests/platform/vdk/compiler/ladder_float_constants/FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR, QUICK=1 (fewer baseline cases).
 # Groups (every expectation is a hand value, a host IEEE 754 oracle kept out of the repository, or an exact diagnostic text, never an output of the compiler under test):
 #   case/<name>        the corpus below cases/: a .rej file is the exact diagnostic, an .rc file the exit status of the program, a .hex file the exact bytes the program writes to standard output

@@ -1,7 +1,7 @@
 #!/bin/sh
 # gen.sh : regenerates the arithmetic differential corpus of this directory (POSIX sh + awk).
 # Usage: sh gen.sh [outdir]       (default: this directory). Every <op>_<set>.vasm and <op>_<set>.out is derived with gen.awk and the exact 64-bit
-# routines of ../../../vdk/seed/arith/u_sixty_four.awk; nothing here runs the machine or the compiler. See FORMAT.md of the parent directory.
+# routines of ../../../vdk/seed/arith/u_sixty_four.awk; nothing here runs the machine or the compiler. See docs/.vetra/tests/platform/vvm/interpreter/FORMAT.md of the parent directory.
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:-$HERE}
 mkdir -p "$OUT"

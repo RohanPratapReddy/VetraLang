@@ -796,7 +796,7 @@ prim_st_emit:
     BXC   sys_open, prim_e_sys_open
     BXC   sys_exit, prim_e_sys_exit
     # prologue row of the seed table is the imm8 example `sub rsp, 64`; the emitted form is the imm32 placeholder
-    # (INTERFACES.md): prologue_imm32, then prim_frame_patch(8 slots) must give the `sub rsp, 64` frame (imm32 form).
+    # (docs/.vetra/platform/vdk/seed/INTERFACES.md): prologue_imm32, then prim_frame_patch(8 slots) must give the `sub rsp, 64` frame (imm32 form).
     call  prim_e_prologue
     CMPX  prologue_imm32
     call  prim_e_prologue

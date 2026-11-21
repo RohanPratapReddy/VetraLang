@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/platform/vdk/seed/end_to_end/run.sh : layer "end_to_end" = compile every *.vtra with $PRIMITIVE, run it, compare stdout / exit status
-# (and stderr when <case>.err exists). Format: see FORMAT.md. Regenerate the corpus with `sh gen.sh`.
+# (and stderr when <case>.err exists). Format: see docs/.vetra/tests/platform/vdk/seed/end_to_end/FORMAT.md. Regenerate the corpus with `sh gen.sh`.
 # Optional: END_TO_END_ONLY=<glob> restricts the cases (e.g. END_TO_END_ONLY='fnv_*'); END_TO_END_REGEN_CHECK=1 re-runs gen.sh into a temp copy
 # and fails if the committed corpus differs from the generator output.
 HERE=$(cd "$(dirname "$0")" && pwd)

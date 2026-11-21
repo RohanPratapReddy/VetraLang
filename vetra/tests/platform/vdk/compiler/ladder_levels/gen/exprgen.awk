@@ -1,5 +1,5 @@
 # exprgen.awk : random constant expressions of language level 1a with their value and type from the awk model (model.awk, u64.awk).
-# Written from platform/vdk/compiler/spec/level_one_a_semantics.md (typ1.unary, typ1.binary, typ1.signed, typ1.cast, const.eval); it does not read the
+# Written from docs/.vetra/platform/vdk/compiler/spec/level_one_a_semantics.md (typ1.unary, typ1.binary, typ1.signed, typ1.cast, const.eval); it does not read the
 # compiler. Expressions are printed with the minimum of parentheses that the precedence and associativity of the grammar require, so the
 # precedence climb of the compiler is exercised too.
 # Interface: x_init(seed, allow_suffix, allow_char); x_gen(depth) builds a random tree and returns its root index; x_text(root) is the

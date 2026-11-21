@@ -7,7 +7,7 @@
 # OWNER bootstrap-core
 # REQUIRES none
 # PROVIDES st_*
-# state.vtra : the compiler's global state block, its accessors and the region table (contract: INTERFACES.md sections 2).
+# state.vtra : the compiler's global state block, its accessors and the region table (contract: docs/.vetra/platform/vdk/compiler/parts/foundation/INTERFACES.md sections 2).
 # State lives in one $buf of 8-byte slots; a slot is addressed by a constant from constants.tbl (SL_*), never by a bare number.
 # Every other part reads and writes compiler state only through st_get / st_set, so there are no other globals.
 
@@ -115,7 +115,7 @@ $fn:"st_init"(int64 argc, int64 argv) -> int64 {
 # OWNER bootstrap-core
 # REQUIRES none
 # PROVIDES sr_*
-# strings.vtra : byte-string, memory and number formatting and parsing helpers (contract: INTERFACES.md section 3).
+# strings.vtra : byte-string, memory and number formatting and parsing helpers (contract: docs/.vetra/platform/vdk/compiler/parts/foundation/INTERFACES.md section 3).
 # Pure functions on memory. Unsigned arithmetic locals are declared uint64 because the primitive level decides the signedness of
 # comparisons, // , % and >&s from the declared type of the left operand.
 
@@ -478,7 +478,7 @@ $fn:"sr_parse_hex"(ptr s, int64 len, ptr out) -> int64 {
 # OWNER bootstrap-core
 # REQUIRES strings
 # PROVIDES sy_*
-# syscalls.vtra : the operating system interface of the compiler (contract: INTERFACES.md section 4).
+# syscalls.vtra : the operating system interface of the compiler (contract: docs/.vetra/platform/vdk/compiler/parts/foundation/INTERFACES.md section 4).
 # The process issues only openat, read, write, close, mmap and exit_group. Every raw wrapper returns the kernel result: a negative
 # value is -errno. The loops here retry -EINTR, continue after short reads and writes, and never store beyond a caller's cap.
 
@@ -644,7 +644,7 @@ $fn:"sy_put_nl"(int64 fd) -> int64 {
 # OWNER bootstrap-core
 # REQUIRES strings
 # PROVIDES hs_*
-# hashing.vtra : FNV-1a 64-bit hash, its streaming form and the symbol-key helpers (contract: INTERFACES.md section 5).
+# hashing.vtra : FNV-1a 64-bit hash, its streaming form and the symbol-key helpers (contract: docs/.vetra/platform/vdk/compiler/parts/foundation/INTERFACES.md section 5).
 # Hash values are 64-bit patterns held in int64; locals that are shifted or compared are declared uint64.
 
 # hs_fnv_init() -> FNV_OFFSET, the start of a streaming hash.
@@ -1094,7 +1094,7 @@ $fn:"mg_count"() -> int64 {
 # OWNER bootstrap-core
 # REQUIRES state,strings,syscalls,messages
 # PROVIDES dg_*
-# diagnostics.vtra : the one-line fatal diagnostic, the usage text and the capacity message (contract: INTERFACES.md section 7).
+# diagnostics.vtra : the one-line fatal diagnostic, the usage text and the capacity message (contract: docs/.vetra/platform/vdk/compiler/parts/foundation/INTERFACES.md section 7).
 # Line format (stderr), identical to the primitive compiler:
 #   [ERR_BOOT_0nn] <message> (<source name>:<line>)\n        with an errno: [ERR_BOOT_0nn] <message>: errno <n> (<source name>:<line>)\n
 # Control bytes (below 0x20, and 0x7F) in messages and names are written as '?'; a message over DG_MSG_MAX bytes and a source name
@@ -1242,7 +1242,7 @@ $fn:"dg_region_msg"(ptr name, int64 m, int64 exact, int64 need) -> ptr {
 }
 
 # dg_fail_region(region, need) -> never returns; tag 2 at line SL_CUR_LINE. need is the bytes required when the whole demand was
-# measured (only used for the source region), else 0. A number of MiB is printed only when it is true (see INTERFACES.md 7.3).
+# measured (only used for the source region), else 0. A number of MiB is printed only when it is true (see docs/.vetra/platform/vdk/compiler/parts/foundation/INTERFACES.md 7.3).
 $fn:"dg_fail_region"(int64 region, int64 need) -> int64 {
     $var: ptr name <- "region";
     $var: int64 mbn <- st_get(4);
@@ -1287,7 +1287,7 @@ $fn:"dg_fail_region"(int64 region, int64 need) -> int64 {
 # OWNER bootstrap-core
 # REQUIRES state,strings,syscalls,diagnostics
 # PROVIDES ar_*
-# regions.vtra : the region allocator of the compiler (contract: INTERFACES.md section 6).
+# regions.vtra : the region allocator of the compiler (contract: docs/.vetra/platform/vdk/compiler/parts/foundation/INTERFACES.md section 6).
 # Every region of the region table (state.vtra) is one anonymous mapping, made on the first allocation, never unmapped and never
 # executable. Allocation is a bump pointer with exact bounds checks: an allocation that would pass the capacity is a fatal
 # capacity diagnostic (dg_fail_region), never a wrong address. Mark and rewind give per-declaration lifetimes.
@@ -2658,7 +2658,7 @@ $fn:"xk_scratch_suffix"() -> int64 {
 # OWNER bootstrap-lexer
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,tokens,token_extensions
 # PROVIDES lx_*
-# lexer.vtra : the lexer of the primitive level (rules: spec/primitive_language.md section 2; reference: primitive/src/lexer.inc).
+# lexer.vtra : the lexer of the primitive level (rules: docs/.vetra/platform/vdk/compiler/spec/primitive_language.md section 2; reference: primitive/src/lexer.inc).
 #
 # Two ways to use it.
 #   Streaming (the token dump, tests):  lx_begin(src, len, unit) then lx_scan() until it returns TK_EOF; the token is in the scratch
@@ -3502,7 +3502,7 @@ $fn:"lx_restore"(int64 mark) -> int64 {
 # OWNER bootstrap-lexer
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_extensions,lexer
 # PROVIDES xl_*
-# lexer_extensions.vtra : the scanners of the lexemes of the language levels (rules lex1.* of spec/level_one_a_grammar.md): character
+# lexer_extensions.vtra : the scanners of the lexemes of the language levels (rules lex1.* of docs/.vetra/platform/vdk/compiler/spec/level_one_a_grammar.md): character
 # literals, byte and c strings, integer suffixes, unicode escapes, the range, scope and compound assignment operators and the import path. The
 # lexer calls these through the hooks of LADDER_INTERFACES.md section 7; every one answers "not mine" (0) at level 0 or when the feature of
 # its lexeme is off, so a level-0 compile executes only the early returns.
@@ -4367,7 +4367,7 @@ $fn:"xl_hexfloat"(int64 cur) -> int64 {
 # OWNER bootstrap-lexer
 # REQUIRES state,strings,syscalls,messages,diagnostics,regions,levels,tokens,token_extensions,lexer,lexer_extensions
 # PROVIDES un_*
-# units_loader.vtra : the $import loader (rules unit.* of spec/level_one_a_semantics.md): textual, once only, post-order, paths relative to
+# units_loader.vtra : the $import loader (rules unit.* of docs/.vetra/platform/vdk/compiler/spec/level_one_a_semantics.md): textual, once only, post-order, paths relative to
 # the importing unit, depth and unit limits, cycle detection, diagnostics that name the unit and line of the statement.
 #
 # un_load_all(src, len) lexes the root, then every imported unit depth first: each unit is lexed once for discovery (no tokens kept; the
@@ -5653,7 +5653,7 @@ $fn:"un_load_all"(int64 src, int64 len) -> int64 {
 # OWNER bootstrap-lexer
 # REQUIRES state,strings,syscalls,messages,diagnostics,regions,tokens,lexer
 # PROVIDES td_*
-# token_dump.vtra : the --dump-tokens output, byte for byte the primitive compiler's format (tests/platform/vdk/seed/lex/FORMAT.md):
+# token_dump.vtra : the --dump-tokens output, byte for byte the primitive compiler's format (docs/.vetra/tests/platform/vdk/seed/lex/FORMAT.md):
 #   IDENT <line> 0x<16 hex digits of the hash> <name>      INT <line> <decimal>      STR <line> <decoded length> "<escaped text>"
 #   <KIND> <line>  for keywords and operators              EOF <line>  as the last line
 # Output is buffered in 4096 bytes and written when the buffer is exactly full and at the end, as the primitive compiler does, so a
@@ -6051,7 +6051,7 @@ $fn:"tc_fail"(int64 id) -> int64 {
 # nodes.vtra : syntax tree node records of the front end and the combined nesting counter.
 # A node is ND_BYTES (8 words) in the function node region; the region is rewound before every top-level declaration, so no node
 # outlives its declaration. A node is addressed by its address. Word layout (constants.tbl, NF_*): kind, type word, line, four
-# operands (a, b, c, d) and the next sibling. The meaning of the operands of each kind is the table in FRONTEND_INTERFACES.md.
+# operands (a, b, c, d) and the next sibling. The meaning of the operands of each kind is the table in docs/.vetra/platform/vdk/compiler/parts/syntax/FRONTEND_INTERFACES.md.
 
 # nd_new(kind, line) -> address of a fresh zeroed node of the kind at the line.
 $fn:"nd_new"(int64 kind, int64 line) -> int64 {
@@ -6388,7 +6388,7 @@ $fn:"sm_label"(int64 rec) -> int64 {
 # sized_integers.vtra : the sized integer types of language level 1a (int8 int16 int32 uint16 uint32; usize and isize are the names of
 # uint64 and int64): widths, signedness, the fit test of a value, canonical narrowing, the implicit conversion check of a store, the cast
 # rule, the shared 64-bit operator semantics of the run-time language (also used by the constants evaluator) and the parameter type table
-# that the pre-scan fills and call checking reads (spec/level_one_a_semantics.md sections 2 and 3; contract LADDER_INTERFACES.md 6.2).
+# that the pre-scan fills and call checking reads (docs/.vetra/platform/vdk/compiler/spec/level_one_a_semantics.md sections 2 and 3; contract LADDER_INTERFACES.md 6.2).
 # Every function that a level-0 compile can reach tests the level first and returns the "not mine" value, so a level-0 compile executes
 # the old code plus a few early returns. Pure helpers (widths, fit, extension, operators) carry no level test: they only ever see the
 # eight level-0 kinds at level 0.
@@ -6874,7 +6874,7 @@ $fn:"ty_parse_cast"() -> int64 {
 # OWNER bootstrap-frontend
 # REQUIRES state,strings,symbols,sized_integers,types
 # PROVIDES at_*
-# attribution.vtra : the typing rules of the primitive level (spec/primitive_language.md section 5). There is no type checker: a type only
+# attribution.vtra : the typing rules of the primitive level (docs/.vetra/platform/vdk/compiler/spec/primitive_language.md section 5). There is no type checker: a type only
 # selects instructions and decides the result type of an expression. These functions take type words and return type words or decisions;
 # the parsers call them as soon as both operands of a node are known, so a node always carries its type.
 #   effective type  : the left operand's type, except that a literal left operand takes the right operand's type; two literals give
@@ -7052,7 +7052,7 @@ $fn:"in_sys_arity"(int64 kind) -> int64 {
 # OWNER bootstrap-frontend
 # REQUIRES state,strings,messages,diagnostics,levels,token_cursor,symbols,sized_integers,types,attribution,intrinsics
 # PROVIDES ce_*
-# constants_evaluator.vtra : the constant expression evaluator and the records of named constants (spec/level_one_a_semantics.md section 3,
+# constants_evaluator.vtra : the constant expression evaluator and the records of named constants (docs/.vetra/platform/vdk/compiler/spec/level_one_a_semantics.md section 3,
 # contract LADDER_INTERFACES.md 6.2). An initializer of a $const, a $buf size and a $case label are evaluated here, at the token cursor,
 # with the typing and the 64-bit arithmetic of run-time expressions (the type decisions come from attribution, the operators from
 # sized_integers, so the compiler has one rule for both); ordinary expressions are never folded. Operands: integer, character, true and
@@ -9550,7 +9550,7 @@ $fn:"su_prescan"(int64 pass) -> int64 {
 # PROVIDES mv_*
 # memory_conversions.vtra : the conversion rule, casts and operator typing for the typed memory kinds (language level 1b).
 # Contract: LADDER_INTERFACES_B.md section 6.2; rules typ2.convert, typ2.cast, typ2.pointer.add, typ2.pointer.other, typ2.fat.operand,
-# typ2.compare (spec/level_one_b_semantics.md sections 3 and 4). Every function returns the "not mine" value without reading anything but
+# typ2.compare (docs/.vetra/platform/vdk/compiler/spec/level_one_b_semantics.md sections 3 and 4). Every function returns the "not mine" value without reading anything but
 # the level and the feature mask when no feature of the memory types is on, and delegates every pair without a new kind to the level 1a rules.
 
 # mv_types_on() -> 1 when any of the features sized, pointers, arrays, slices is on (the guard of the parameter type table).
@@ -9742,7 +9742,7 @@ $fn:"mv_unary"(int64 op, int64 child, int64 line) -> int64 {
 # PROVIDES ac_*
 # aggregate_conversions.vtra : the conversion rule, the cast rule and the operator typing for struct values, function pointers, enums and the pending
 # type of an array literal (contract: LADDER_INTERFACES_C.md section 6.2; rules typ3.convert, typ3.cast, typ3.struct.operand, typ3.fnptr.operator,
-# typ3.enum.operator, typ3.null of spec/level_one_c_semantics.md), and the constant Name::V of the constant evaluator.
+# typ3.enum.operator, typ3.null of docs/.vetra/platform/vdk/compiler/spec/level_one_c_semantics.md), and the constant Name::V of the constant evaluator.
 # Every function returns its "not mine" value (0 for the conversions, -1 for the casts and operators) when no type of this rung is involved: a
 # struct counts only with ag_values(), a function pointer or enum only exists with its feature, TY_ARRLIT only with array literals.
 
@@ -9968,7 +9968,7 @@ $fn:"ac_const_check"(int64 dst, int64 src, int64 line) -> int64 {
 # REQUIRES state,strings,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions
 # PROVIDES sc_*
 # sum_conversions.vtra : payload enums: the conversion rule, casts, operator typing, the condition check and the constant check
-# (contract: LADDER_INTERFACES_D.md section 6.2; rules typ4.convert, typ4.cast, typ4.operator of spec/level_two_semantics.md section 3).
+# (contract: LADDER_INTERFACES_D.md section 6.2; rules typ4.convert, typ4.cast, typ4.operator of docs/.vetra/platform/vdk/compiler/spec/level_two_semantics.md section 3).
 # A payload enum converts only to the identical type, is never cast, and is no operand of any operator or condition (it can only be stored,
 # copied, passed, returned, addressed, indexed, matched and measured). Every function answers "not mine" (0 for the conversions, -1 for the casts
 # and operators) when no TY_SUM type is involved: a TY_SUM type word exists only when its feature was on at its declaration, so a program of
@@ -10046,7 +10046,7 @@ $fn:"sc_const_check"(int64 vrec, int64 line) -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,memory_types,aggregate_types,sum_types,memory_conversions
 # PROVIDES ov_*
 # overload_sets.vtra : heads of types, overload sets, resolution by the first argument, the method candidate search
-# (contract: LADDER_INTERFACES_D.md section 6.3; semantics: spec/level_two_semantics.md sections 5.1 to 5.4).
+# (contract: LADDER_INTERFACES_D.md section 6.3; semantics: docs/.vetra/platform/vdk/compiler/spec/level_two_semantics.md sections 5.1 to 5.4).
 # A set is the chain of the function records of one name: the first declared member is the record found by the name (it carries SYF_OVERLOADED
 # once a second member exists); every later member has the key hs_mix(name hash, head of its first parameter); the next-member link of a member is
 # one word of the side table ov_link at the index of its record (0 ends the chain). Heads are computed from the parameter type words of
@@ -10364,7 +10364,7 @@ $fn:"ov_address_check"(int64 rec, int64 line) -> int64 {
 # OWNER bootstrap-frontend
 # REQUIRES state,strings,hashing,diagnostics,regions,levels,symbols,sized_integers,types,constants_evaluator,token_cursor
 # PROVIDES ps_*
-# prescan.vtra : the declaration pre-scan (spec/primitive_language.md section 4.3). A token-only walk over the whole unit, run twice,
+# prescan.vtra : the declaration pre-scan (docs/.vetra/platform/vdk/compiler/spec/primitive_language.md section 4.3). A token-only walk over the whole unit, run twice,
 # registers every struct, every function signature and every buffer before the main pass starts, so functions may be called, structs
 # used as types and buffers used before their declaration. The pre-scan is lenient: it never reports a grammar error, it simply stops
 # registering a declaration it cannot read, and the main pass reports the error when it reaches that declaration in file order.
@@ -11117,7 +11117,7 @@ $fn:"xe_primary"(int64 kind, int64 line) -> int64 {
 }
 
 # xe_strval(line) -> the node of the string value literal s"..." at the cursor (consumed): ND_STR typed str (the slice &[uint8]), a = the address of the
-# bytes in the string region, b = their count. The lexer checked that the bytes are UTF-8 (language level 14, spec/level_fourteen_string_values.md).
+# bytes in the string region, b = their count. The lexer checked that the bytes are UTF-8 (language level 14, docs/.vetra/platform/vdk/compiler/spec/level_fourteen_string_values.md).
 $fn:"xe_strval"(int64 line) -> int64 {
     $var: int64 entry <- ar_at(6, tc_value());
     $var: int64 node <- nd_new_full(2, line, mt_str(), entry + 8, load_i64(entry), 0);
@@ -11189,8 +11189,8 @@ $fn:"xe_arg_check"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
 # REQUIRES state,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,memory_conversions,expression_parser,expression_extensions
 # PROVIDES xr_*
 # memory_expressions.vtra : prefix and postfix forms, members, slice construction, size queries and operator type hooks of the typed
-# memory features (contract: LADDER_INTERFACES_B.md sections 6.3 and 7; syntax: spec/level_one_b_grammar.md; messages:
-# spec/level_one_b_diagnostics.md). Every function is reached through a hook of expression_parser or expression_extensions and answers
+# memory features (contract: LADDER_INTERFACES_B.md sections 6.3 and 7; syntax: docs/.vetra/platform/vdk/compiler/spec/level_one_b_grammar.md; messages:
+# docs/.vetra/platform/vdk/compiler/spec/level_one_b_diagnostics.md). Every function is reached through a hook of expression_parser or expression_extensions and answers
 # "not mine" (zero, the unchanged node) when the level is zero or the feature of the construct is off, so a program that uses no construct
 # of these features is parsed exactly as at level 1a.
 # Node operands: ND_ADDRESS a = operand lvalue; ND_DEREF a = pointer; ND_INDEX a = base, b = index, c = IB_ARRAY or IB_FAT, d = element count of
@@ -11580,7 +11580,7 @@ $fn:"xr_unary_type"(int64 kind, int64 child, int64 line) -> int64 {
 # PROVIDES ae_*
 # aggregate_expressions.vtra : struct and array literals, field selection on struct values, function addresses, calls through function
 # pointer values, enum constants, statics as operands, by-value argument copies (contract: LADDER_INTERFACES_C.md section 6.3; syntax:
-# spec/level_one_c_grammar.md; rules: spec/level_one_c_semantics.md sections 4 to 6 and 8; messages: spec/level_one_c_diagnostics.md).
+# docs/.vetra/platform/vdk/compiler/spec/level_one_c_grammar.md; rules: docs/.vetra/platform/vdk/compiler/spec/level_one_c_semantics.md sections 4 to 6 and 8; messages: docs/.vetra/platform/vdk/compiler/spec/level_one_c_diagnostics.md).
 # Every function answers "not mine" (zero, the unchanged node) when the level is zero or the feature of the construct is off, so a program
 # that uses no construct of this rung is parsed exactly as at level 1b. A construct is attributed as it is parsed, in token order.
 # Node operands (LADDER_INTERFACES_C.md section 6.3): ND_SFIELD a = base, b = byte offset, c = field record; ND_AGG_LIT a = first item, b = item
@@ -12166,7 +12166,7 @@ $fn:"ae_literal_finish"(int64 node, int64 tw) -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions
 # PROVIDES sx_*
 # sum_expressions.vtra : payload enums: variant construction, prelude names and the shared tail of a call
-# (contract: LADDER_INTERFACES_D.md section 6.4; rules: spec/level_two_semantics.md sections 4 and 6; messages: spec/level_two_diagnostics.md).
+# (contract: LADDER_INTERFACES_D.md section 6.4; rules: docs/.vetra/platform/vdk/compiler/spec/level_two_semantics.md sections 4 and 6; messages: docs/.vetra/platform/vdk/compiler/spec/level_two_diagnostics.md).
 # Every function answers "not mine" (zero, the unchanged node) when the level is below two or the feature of the construct is off, so a program
 # that uses no construct of level 2 is parsed exactly as at level 1c. A construct is attributed as it is parsed, in token order.
 # Node operands: ND_SUM_LIT type = the payload enum type, a = first ND_AGG_ITEM (chained by NF_NEXT), b = the tag, c = item count, d = first frame
@@ -12456,7 +12456,7 @@ $fn:"sx_call_finish"(int64 rec, int64 args, int64 line) -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions
 # PROVIDES mc_*
 # method_calls.vtra : the method-call postfix: selection, candidate search, receiver adjustment, rewrite
-# (contract: LADDER_INTERFACES_D.md section 6.4; rules: spec/level_two_semantics.md section 5.4). A method call  x . f ( args )  is rewritten in the
+# (contract: LADDER_INTERFACES_D.md section 6.4; rules: docs/.vetra/platform/vdk/compiler/spec/level_two_semantics.md section 5.4). A method call  x . f ( args )  is rewritten in the
 # front end to the ordinary ND_CALL node of the function chosen by the candidate search, with the receiver (adjusted: unchanged, its address or its
 # value) as the first argument; nothing downstream knows that sugar was used. The receiver and the arguments are parsed first, so their own errors
 # come first; then method.none, method.ambiguous and method.receiver.lvalue; then the count and the conversion of every argument.
@@ -13545,7 +13545,7 @@ $fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,memory_conversions,expression_parser,expression_extensions,memory_expressions,statement_parser,statement_extensions
 # PROVIDES xq_*
 # memory_statements.vtra : stores through memory targets, memory declarations and the collection loop (contract:
-# LADDER_INTERFACES_B.md sections 6.3 and 7; syntax and semantics: spec/level_one_b_grammar.md and level_one_b_semantics.md section 6).
+# LADDER_INTERFACES_B.md sections 6.3 and 7; syntax and semantics: docs/.vetra/platform/vdk/compiler/spec/level_one_b_grammar.md and level_one_b_semantics.md section 6).
 # Every function answers "not mine" (zero) or behaves as the level-zero text it replaces when the level is zero or the feature is off.
 # Node operands: ND_MEM_STORE type = type of the target, a = target (ND_DEREF or ND_INDEX), b = value. ND_MEM_STORE_OP type = type of the
 # target, a = target, b = right operand, c = the binary operator token kind (TK_OP_PLUS for +=), d = the decision word of at_flags over the
@@ -13738,7 +13738,7 @@ $fn:"xq_foreach"(int64 line, int64 hash, ptr name, int64 len, int64 coll, int64 
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,statement_parser,statement_extensions,memory_statements
 # PROVIDES aq_*
 # aggregate_statements.vtra : stores to struct fields and aggregate parameters, aggregate declarations, the enum switch and the operand rules of
-# conditions (contract: LADDER_INTERFACES_C.md section 6.3; rules: spec/level_one_c_semantics.md sections 7 and 10).
+# conditions (contract: LADDER_INTERFACES_C.md section 6.3; rules: docs/.vetra/platform/vdk/compiler/spec/level_one_c_semantics.md sections 7 and 10).
 # Every function answers "not mine" (zero, minus one for aq_var_init) when the level is zero or the feature is off. A store whose target is
 # a field, an aggregate parameter or a static is a ND_MEM_STORE (or ND_MEM_STORE_OP for a compound assignment of a scalar field) whose
 # target node is the ND_SFIELD, the ND_PARAM or the ND_DEREF of the static; a whole local aggregate is still a ND_ASSIGN of the earlier
@@ -14028,8 +14028,8 @@ $fn:"aq_context_check"(int64 node) -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions,method_calls,statement_parser,statement_extensions,memory_statements,aggregate_statements
 # PROVIDES mp_*
 # match_patterns.vtra : the $match statement: scrutinee, patterns, bindings, coverage
-# (contract: LADDER_INTERFACES_D.md section 6.4; syntax: spec/level_two_grammar.md section 4; rules: spec/level_two_semantics.md section 7;
-# messages and the order of detection: spec/level_two_diagnostics.md section 4).
+# (contract: LADDER_INTERFACES_D.md section 6.4; syntax: docs/.vetra/platform/vdk/compiler/spec/level_two_grammar.md section 4; rules: docs/.vetra/platform/vdk/compiler/spec/level_two_semantics.md section 7;
+# messages and the order of detection: docs/.vetra/platform/vdk/compiler/spec/level_two_diagnostics.md section 4).
 # Node operands: ND_MATCH type = void, a = the scrutinee node, b = first ND_MATCH_ARM (chained by NF_NEXT), c = the arm count and the MP_FLAG_* bits,
 # d = the hidden frame slot that holds the scrutinee (the address of an aggregate, the value of a scalar); ND_MATCH_ARM a = the arm's block, b = first
 # ND_MATCH_BIND (chained) or 0, c = the tag (variant) or the literal as a 64-bit pattern (literal) or 0 (wildcard), d = the pattern kind MP_KIND_*,
@@ -15360,7 +15360,7 @@ $fn:"xd_param_types"(int64 rec, int64 first) -> int64 {
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,memory_conversions,expression_parser,expression_extensions,memory_expressions,statement_parser,statement_extensions,memory_statements,declaration_parser,declaration_extensions
 # PROVIDES xb_*
 # memory_declarations.vtra : parameter slots, parameter and field type checks and the buffer head of the main pass (contract:
-# LADDER_INTERFACES_B.md sections 6.3 and 7; spec/level_one_b_semantics.md sections 2.3 and 9). Every function answers "not mine" or the
+# LADDER_INTERFACES_B.md sections 6.3 and 7; docs/.vetra/platform/vdk/compiler/spec/level_one_b_semantics.md sections 2.3 and 9). Every function answers "not mine" or the
 # level-zero value (one slot per parameter) when the level is zero, so a level-zero program is parsed as before.
 # A parameter takes as many argument slots as its type needs (a slice or string two, every other kind one); the frame slot of a parameter
 # is the running sum of the slots of the parameters before it, not its ordinal. SL_XB_COUNT keeps the number of parameters, because
@@ -15467,8 +15467,8 @@ $fn:"xb_buf"() -> int64 {
 # REQUIRES state,strings,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,memory_conversions,aggregate_conversions,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,statement_parser,statement_extensions,memory_statements,aggregate_statements,declaration_parser,declaration_extensions,memory_declarations
 # PROVIDES ad_*
 # aggregate_declarations.vtra : $enum and $static declarations, the constant initializers of statics, the checks of struct declarations, the hidden
-# result pointer of the parameter slots (contract: LADDER_INTERFACES_C.md section 6.3; rules: spec/level_one_c_semantics.md sections 5.4, 8, 9;
-# messages: spec/level_one_c_diagnostics.md).
+# result pointer of the parameter slots (contract: LADDER_INTERFACES_C.md section 6.3; rules: docs/.vetra/platform/vdk/compiler/spec/level_one_c_semantics.md sections 5.4, 8, 9;
+# messages: docs/.vetra/platform/vdk/compiler/spec/level_one_c_diagnostics.md).
 # Every function answers "not mine" (zero, minus one for the slot functions) when the level is zero or the feature is off.
 # The pre-scan registered enums (with the discriminants), statics (with the declared type, placed by sd_layout) and the fields of structs; the
 # main pass completes them in source order: an enum that the pre-scan could not accept is registered here and every check of the enum
@@ -16262,8 +16262,8 @@ $fn:"ad_declaration"() -> int64 {
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,token_cursor,nodes,symbols,sized_integers,types,attribution,constants_evaluator,memory_types,aggregate_types,sum_types,memory_conversions,aggregate_conversions,sum_conversions,overload_sets,expression_parser,expression_extensions,memory_expressions,aggregate_expressions,sum_expressions,method_calls,match_patterns,statement_parser,statement_extensions,memory_statements,aggregate_statements,declaration_parser,declaration_extensions,memory_declarations,aggregate_declarations
 # PROVIDES sn_*
 # sum_declarations.vtra : payload enum declarations, prelude registration, the static initialiser and the frame check
-# (contract: LADDER_INTERFACES_D.md section 6.4; syntax: spec/level_two_grammar.md sections 4 and 6; rules: spec/level_two_semantics.md sections 2, 6 and 8;
-# messages and the order of detection: spec/level_two_diagnostics.md section 4).
+# (contract: LADDER_INTERFACES_D.md section 6.4; syntax: docs/.vetra/platform/vdk/compiler/spec/level_two_grammar.md sections 4 and 6; rules: docs/.vetra/platform/vdk/compiler/spec/level_two_semantics.md sections 2, 6 and 8;
+# messages and the order of detection: docs/.vetra/platform/vdk/compiler/spec/level_two_diagnostics.md section 4).
 # The pre-scan (part sum_types) registered the enum record, its variant records and (leniently) its payload fields; the main pass reads the declaration
 # again, strictly, and reports in the documented order: the checks of each variant in token order while the body is read, then at the closing brace the
 # variant values, the underlying type, the layout (recursion, size) and the prelude markers. The unit name of the declaration is restored for these
@@ -16787,8 +16787,8 @@ $fn:"sn_bare_check"(int64 tw) -> int64 {
 # OWNER bootstrap-intrinsics
 # REQUIRES state,strings,messages,diagnostics,levels,token_cursor,nodes,symbols,sized_integers,types,memory_types,expression_parser,memory_expressions,aggregate_conversions
 # PROVIDES xi_*
-# intrinsic_expressions.vtra : the front end of language level 3 (contract: LADDER_INTERFACES_E.md sections 5 and 6; syntax: spec/level_three_grammar.md;
-# typing: spec/level_three_semantics.md; messages: spec/level_three_diagnostics.md). Four things live here: the raw system call form $sys_call, the
+# intrinsic_expressions.vtra : the front end of language level 3 (contract: LADDER_INTERFACES_E.md sections 5 and 6; syntax: docs/.vetra/platform/vdk/compiler/spec/level_three_grammar.md;
+# typing: docs/.vetra/platform/vdk/compiler/spec/level_three_semantics.md; messages: docs/.vetra/platform/vdk/compiler/spec/level_three_diagnostics.md). Four things live here: the raw system call form $sys_call, the
 # intrinsics that are plain identifiers (atomic operations, fences, pause, the time stamp counter, the narrow loads and stores), the addressing of narrow
 # locals and the conversion of an array literal that meets a slice parameter. Every function is reached through a hook of the expression parser, the
 # declaration parser, the constants evaluator or the aggregate conversions, and answers "not mine" (zero) below level 3 and with its feature off, so a
@@ -17347,7 +17347,7 @@ $fn:"xi_declassify"(int64 kind, int64 line) -> int64 {
 # PROVIDES fl_*
 # float_types.vtra : the front end of language level 6 (floating-point numbers): the type names float32 and float64, the flexible type of a
 # floating-point literal, the typing of the operators, the conversion rule of a store, the cast rule, the literal node and the intrinsics
-# sqrt and fabs (spec/level_six_floats.md; contract LADDER_INTERFACES_H.md). Every function starts by testing its feature and answers "not
+# sqrt and fabs (docs/.vetra/platform/vdk/compiler/spec/level_six_floats.md; contract LADDER_INTERFACES_H.md). Every function starts by testing its feature and answers "not
 # mine" (0, -1 or the unchanged node) when it is off, so a program of the levels below is parsed exactly as before. A float value is held
 # in rax as its bit pattern (float32: the low 32 bits, zero extended); nothing here reads or writes a register.
 
@@ -17527,7 +17527,7 @@ $fn:"fl_call"(int64 hash, ptr name, int64 len, int64 line) -> int64 {
 # OWNER bootstrap-traits
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens
 # PROVIDES tt_*
-# trait_table.vtra : the tables of language level 8 (traits, spec/level_eight_traits.md): the traits found in the token stream (name, methods with the
+# trait_table.vtra : the tables of language level 8 (traits, docs/.vetra/platform/vdk/compiler/spec/level_eight_traits.md): the traits found in the token stream (name, methods with the
 # records of their signature and default body) and the impls of a trait for a type (trait name hash, type name hash). The generic parameter bounds
 # (generic_table) read them; trait_expander fills them. Records point into the token run that was scanned, which is never rewound.
 
@@ -17616,7 +17616,7 @@ $fn:"tt_has_impl"(int64 thash, int64 tok, int64 cnt) -> int64 {
 # OWNER bootstrap-generics
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,trait_table
 # PROVIDES gt_*
-# generic_table.vtra : the tables of language level 7 (generics, spec/level_seven_generics.md): the templates found in the token stream (a generic
+# generic_table.vtra : the tables of language level 7 (generics, docs/.vetra/platform/vdk/compiler/spec/level_seven_generics.md): the templates found in the token stream (a generic
 # `$fn`, `$struct` or `$enum` whose name is followed by a bracketed parameter list), the instances (one per template and distinct argument token
 # sequence, with a deterministic mangled name) and the helpers on token records. The templates are token ranges; an instance is made later by
 # generic_expander, which substitutes the arguments for the parameters in a copy of the range. Token records are 32 bytes (TOK_*); a token
@@ -18183,7 +18183,7 @@ $fn:"gt_name_str"(int64 dst, int64 ref, int64 n) -> int64 {
 # OWNER bootstrap-generics
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,generic_table
 # PROVIDES gx_*
-# generic_expander.vtra : the monomorphizer of language level 7 (spec/level_seven_generics.md). It runs once over the token region after the units
+# generic_expander.vtra : the monomorphizer of language level 7 (docs/.vetra/platform/vdk/compiler/spec/level_seven_generics.md). It runs once over the token region after the units
 # are merged and before the declarations are parsed: the templates (generic_table) are cut out of the stream, every use of a template (`Name[args]`
 # in a type or an expression, `name[args](..)` and `name(..)` for a generic function) is replaced by an identifier that names the instance, and
 # the instances are appended as ordinary declarations made from a copy of the template tokens with the arguments substituted for the parameters.
@@ -18818,7 +18818,7 @@ $fn:"gx_run"() -> int64 {
 # OWNER bootstrap-traits
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,trait_table,generic_table,generic_expander
 # PROVIDES tx_*
-# trait_expander.vtra : the lowering of language level 8 (traits and methods, spec/level_eight_traits.md). One pass over the token region after the
+# trait_expander.vtra : the lowering of language level 8 (traits and methods, docs/.vetra/platform/vdk/compiler/spec/level_eight_traits.md). One pass over the token region after the
 # units are merged and before the generic expander: the `$trait` declarations are recorded and cut out, every `$impl` block becomes ordinary top
 # level functions (the methods of the block with `Self` replaced by the type, then the default methods of the trait that the block does not define),
 # and the impl is entered in the table that the bounds `[T: Trait]` of generic parameters are checked against. A method call `x.m(args)` is the
@@ -19117,7 +19117,7 @@ $fn:"tx_skip_trait"(int64 p) -> int64 {
 # OWNER bootstrap-traits
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander
 # PROVIDES cx_*
-# closure_expander.vtra : the lowering of closures of language level 8 (spec/level_eight_traits.md). One pass over the token region after the generic
+# closure_expander.vtra : the lowering of closures of language level 8 (docs/.vetra/platform/vdk/compiler/spec/level_eight_traits.md). One pass over the token region after the generic
 # expander (so every instance is an ordinary declaration): a closure type `fn(A, B) -> R` becomes the name of a generated struct `{ $fn(ptr, A, B) -> R
 # code; ptr env; }`; a closure `|A a, B b| -> R body` captures the locals that its body names by reference: before the statement that contains it
 # the pass declares an environment struct value holding their addresses and a closure value, and appends a generated function that takes the
@@ -19888,7 +19888,7 @@ $fn:"cx_run"() -> int64 {
 # OWNER bootstrap-async
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander
 # PROVIDES ay_*
-# async_expander.vtra : the lowering of language level 9 (spec/level_nine_async.md). One pass over the token region before the trait and generic
+# async_expander.vtra : the lowering of language level 9 (docs/.vetra/platform/vdk/compiler/spec/level_nine_async.md). One pass over the token region before the trait and generic
 # expanders: every `$async $fn:"f"(params) -> R { body }` becomes a state machine written as ordinary declarations, in this order: the struct
 # `async__f` (state tag, result, parameters, locals, child futures), the constructor `f(params) -> async__f`, the resume function `poll(&async__f)
 # -> int64` (0 pending, 1 ready) and `take(&async__f) -> R`. The body is cut into numbered blocks at its await points; loops and branches that
@@ -20673,7 +20673,7 @@ $fn:"ay_run"() -> int64 {
 # OWNER bootstrap-machines
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander,async_expander
 # PROVIDES qm_*
-# machine_expander.vtra : the lowering of language level 10 (spec/level_ten_machines.md). One pass over the token region before the async, trait and
+# machine_expander.vtra : the lowering of language level 10 (docs/.vetra/platform/vdk/compiler/spec/level_ten_machines.md). One pass over the token region before the async, trait and
 # generic expanders: every `$stmac: "name" { ... }` block of the version two format (docs/conventions/state-machine-v2-format.md) is parsed (states,
 # events with payloads, machine variables, methods, initial and final states, lifecycle hooks, guarded rules, the invalid event policy), checked
 # (undeclared states and events, rules out of final states, rules that can never fire, unreachable states) and replaced by ordinary declarations: constants for
@@ -21872,7 +21872,7 @@ $fn:"qm_run"() -> int64 {
 # OWNER bootstrap-callables
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander,async_expander
 # PROVIDES cb_*
-# callable_expander.vtra : the lowering of language level 11 (spec/level_eleven_callables.md). One pass over the token region before the machine, async,
+# callable_expander.vtra : the lowering of language level 11 (docs/.vetra/platform/vdk/compiler/spec/level_eleven_callables.md). One pass over the token region before the machine, async,
 # trait and generic expanders. `$callable` types become function pointer types (`$fn(float64) -> float64` for an inferred signature, the written
 # signature of `$callable[(types) -> type]`), the name of a function of the unit used as a value becomes its address, `$obj` references become
 # pointers to the struct (`&T` as a type, `&name` as a value) and `$ins` references become the address of one generated data block per class
@@ -22301,7 +22301,7 @@ $fn:"cb_run"() -> int64 {
 # OWNER bootstrap-packs
 # REQUIRES state,strings,hashing,messages,diagnostics,regions,levels,tokens,lexer,units_loader,generic_table,generic_expander,async_expander
 # PROVIDES pk_*
-# pack_expander.vtra : the lowering of language level 12 (spec/level_twelve_packs.md), the port of the front end expander platform/vdk/frontend/packs to the
+# pack_expander.vtra : the lowering of language level 12 (docs/.vetra/platform/vdk/compiler/spec/level_twelve_packs.md), the port of the front end expander platform/vdk/frontend/packs to the
 # token stream of the compiler. A function with a pack parameter (`$var *name`, `$callable *name`, `$var **name`) is a template: every call with a distinct
 # pack shape (counts, callee names, keyword names) gets one instance function `<function>__<shape>` with ordinary parameters, the body unrolled (lockstep `for`
 # over packs, `pop($idx:n)`, `pack[n]`, splat calls). Call syntax: one brace group per pack parameter, in parameter order. Rounds repeat until no template call is
@@ -23604,8 +23604,8 @@ $fn:"pk_run"() -> int64 {
 # OWNER bootstrap-secrets
 # REQUIRES state,diagnostics,levels,nodes,symbols,types,intrinsic_expressions
 # PROVIDES sk_*
-# secret_check.vtra : the compile time checks of constant time code (contract: LADDER_INTERFACES_F.md section 7; rules: spec/level_four_semantics.md
-# sections 3 to 6; messages: spec/level_four_diagnostics.md). tree_emitter calls sk_function(fn) before it emits a function; the part reads the tree of the
+# secret_check.vtra : the compile time checks of constant time code (contract: LADDER_INTERFACES_F.md section 7; rules: docs/.vetra/platform/vdk/compiler/spec/level_four_semantics.md
+# sections 3 to 6; messages: docs/.vetra/platform/vdk/compiler/spec/level_four_diagnostics.md). tree_emitter calls sk_function(fn) before it emits a function; the part reads the tree of the
 # function and emits nothing, so it can never change a byte of the output. The taint is a bit per frame slot (the bit set of secret_expressions): the
 # qualifier marks it at parse time, the check adds a bit when a secret value is assigned to a local, passed through an initializer, stored into an element
 # or field of a local, or iterated. The function is walked silently until no bit is added (at most SQ_PASS_MAX times: a loop may carry a secret back to a
@@ -24037,7 +24037,7 @@ $fn:"sk_function"(int64 fn) -> int64 {
 # REQUIRES state,strings,syscalls,messages,diagnostics,regions
 # PROVIDES em_*
 # emitter.vtra : byte emission into the code buffer, rel32 patching, threaded jump chains, the label table and the fix-up table
-# (contract: BACKEND_INTERFACES.md, behaviour of the primitive compiler: spec/primitive_code_layout.md sections 2, 3, 7).
+# (contract: docs/.vetra/platform/vdk/compiler/parts/codegen/BACKEND_INTERFACES.md, behaviour of the primitive compiler: docs/.vetra/platform/vdk/compiler/spec/primitive_code_layout.md sections 2, 3, 7).
 # Every position is an OFFSET from the first code byte; no address leaves this part. The code buffer is one region (RG_CODE) mapped
 # whole: the part keeps its own cursor (SL_EM_CUR) so emission stays contiguous. EVERY store checks the room first: a write that
 # would pass the capacity is the capacity diagnostic of the region, nothing written, cursor unchanged.
@@ -25783,7 +25783,7 @@ $fn:"ss_str_order_greater_equal"() -> int64 {
 # REQUIRES state,strings,syscalls,messages,diagnostics,regions,emitter,templates
 # PROVIDES im_*
 # image.vtra : the output file of the compiler: the runtime prelude, the data pool of string literals, the writable segment of the
-# $buf objects, the layout numbers R, F, B and M, the fix-up resolution and the ELF64 writer (spec/primitive_code_layout.md sections 1,
+# $buf objects, the layout numbers R, F, B and M, the fix-up resolution and the ELF64 writer (docs/.vetra/platform/vdk/compiler/spec/primitive_code_layout.md sections 1,
 # 2, 7 and 8). The file is a static ET_EXEC with two PT_LOAD segments, no section headers, 176 header bytes, entry 0x4000B0.
 #   file 0           header (176)  |  code (T bytes)  |  zero padding up to R  |  data pool (D bytes)  |  zero padding up to F
 #   R = round_up(176 + T, 16)      F = round_up(R + D, 16)      B = round_up(0x400000 + F, 0x1000) + F mod 0x1000
@@ -26017,8 +26017,8 @@ $fn:"im_write"(ptr path) -> int64 {
 # OWNER bootstrap-backend
 # REQUIRES state,strings,syscalls,messages,diagnostics,regions,emitter,templates,image
 # PROVIDES cg_*
-# codegen.vtra : the code generation hooks the parser calls (contract: BACKEND_INTERFACES.md). Each hook emits exactly the bytes the
-# primitive compiler emits at the same point of the same construct (spec/primitive_code_layout.md sections 3 to 6): every value is
+# codegen.vtra : the code generation hooks the parser calls (contract: docs/.vetra/platform/vdk/compiler/parts/codegen/BACKEND_INTERFACES.md). Each hook emits exactly the bytes the
+# primitive compiler emits at the same point of the same construct (docs/.vetra/platform/vdk/compiler/spec/primitive_code_layout.md sections 3 to 6): every value is
 # computed into rax, a binary operator is left, push, right, mov rbx rax, pop, operation; a call pops its arguments last first into
 # rdi rsi rdx rcx r8 r9 and is padded by 8 bytes when the number of waiting temporaries is odd; there is one epilogue per function.
 # The part keeps the compile-time temporary count, the frame slot count, the pending $ret jumps, a stack of open control frames
@@ -26610,7 +26610,7 @@ $fn:"cg_finish"() -> int64 {
 # REQUIRES state,diagnostics,levels,emitter,templates,template_extensions,codegen
 # PROVIDES xg_*
 # codegen_extensions.vtra : code generation for the constructs of language level 1a (contract: LADDER_INTERFACES.md sections 6.4 and 7;
-# lowering: spec/level_one_a_semantics.md section 7). Every function is reached from codegen.vtra or from the walker of tree_extensions.vtra
+# lowering: docs/.vetra/platform/vdk/compiler/spec/level_one_a_semantics.md section 7). Every function is reached from codegen.vtra or from the walker of tree_extensions.vtra
 # and starts with the test of the effective level, so a level-0 compile returns at once and its bytes do not change. Fixed byte sequences
 # come from the template functions of template_extensions.vtra (xt_*), which return the offset of the hole the caller fills; jump
 # targets use the threaded chains of emitter.vtra. A jump to a runtime stub is threaded by rs_use of runtime_stubs.vtra (a forward call).
@@ -27110,7 +27110,7 @@ $fn:"rs_emit_all"() -> int64 {
 # PROVIDES xm_*
 # memory_codegen.vtra : the code generation hooks of the typed memory features: loads and stores by access kind, scaled and bounds
 # checked indexing, slices, fat values in the frame, string comparison, zero fill and copy, fat call arguments and parameters.
-# Contract: LADDER_INTERFACES_B.md section 6.4; lowering: spec/level_one_b_semantics.md sections 5 to 11. Every hook starts with xm_on
+# Contract: LADDER_INTERFACES_B.md section 6.4; lowering: docs/.vetra/platform/vdk/compiler/spec/level_one_b_semantics.md sections 5 to 11. Every hook starts with xm_on
 # (a level of at least one and one of the memory features on) and returns 0 at once otherwise. The byte sequences are the rows of
 # ladder_templates_b.table (xv_*) and ladder_templates.table (xt_*); the count of waiting temporaries (SL_CG_DEPTH) is kept here.
 
@@ -27559,7 +27559,7 @@ $fn:"xm_compare_close"(int64 negate) -> int64 {
 # PROVIDES xc_*
 # aggregate_codegen.vtra : the code generation hooks of the aggregate features: the address of a function as a value, a call through a pointer,
 # the copy of an aggregate result into the caller's object, the repeat fill of an array literal and the field address of a struct (contract:
-# LADDER_INTERFACES_C.md section 6.4; lowering: spec/level_one_c_semantics.md sections 5.3, 6, 7.3 and 11). Every hook starts with xc_on (a level of
+# LADDER_INTERFACES_C.md section 6.4; lowering: docs/.vetra/platform/vdk/compiler/spec/level_one_c_semantics.md sections 5.3, 6, 7.3 and 11). Every hook starts with xc_on (a level of
 # at least one and one of the five aggregate features on) and returns 0 at once otherwise. The byte sequences are the rows of
 # ladder_templates_c.table (xa_*) and of the lower tables; the count of waiting temporaries (SL_CG_DEPTH) is kept here.
 
@@ -27726,7 +27726,7 @@ $fn:"xc_param_aggregate"(int64 slot) -> int64 {
 # PROVIDES sd_*
 # static_data.vtra : statics ($static): the registration by the pre-scan, the placement after the $buf objects, the leaf records of the constant
 # initializers, and the start-up entry stub that stores the leaves before main runs (contract: LADDER_INTERFACES_C.md section 6.4; semantics
-# spec/level_one_c_semantics.md section 9). A program with no static reaches nothing here except sd_layout and sd_emit_entry, which do
+# docs/.vetra/platform/vdk/compiler/spec/level_one_c_semantics.md section 9). A program with no static reaches nothing here except sd_layout and sd_emit_entry, which do
 # nothing for it. A static is read and written through its segment address exactly as a $buf object (sd_ref).
 #
 # A leaf record (STATIC_REC_BYTES = 32 bytes in region RG_SPARE_C, in the order the initializers produced them):
@@ -27918,7 +27918,7 @@ $fn:"sd_emit_entry"() -> int64 {
 # REQUIRES state,diagnostics,regions,levels,types,emitter,templates,template_extensions,memory_templates,aggregate_templates,codegen,codegen_extensions,memory_codegen,aggregate_codegen,memory_types,aggregate_types,sum_types
 # PROVIDES xu_*
 # sum_codegen.vtra : payload enums: tag store, tag and literal tests, binding loads, the end-jump chain
-# (contract: LADDER_INTERFACES_D.md section 6.5; lowering: spec/level_two_semantics.md sections 7.5, 10 and 15). Every function starts with xu_on
+# (contract: LADDER_INTERFACES_D.md section 6.5; lowering: docs/.vetra/platform/vdk/compiler/spec/level_two_semantics.md sections 7.5, 10 and 15). Every function starts with xu_on
 # (a level of at least two and one of the seven sum features on) and returns 0 at once otherwise. No row of any machine-code table was added:
 # every sequence is a composition of existing rows (mov_ecx_imm32, static_store_dword, load_uint32, cmp_rax_imm32, mov_rcx_imm64, cmp_rax_rcx,
 # jne_rel32, jmp_rel32 and the frame, field and copy rows of the lower hooks).
@@ -28057,7 +28057,7 @@ $fn:"xu_match_close"() -> int64 {
 # REQUIRES state,levels,emitter,templates,intrinsic_templates,codegen
 # PROVIDES xf_*
 # intrinsic_codegen.vtra : the instruction sequences of the intrinsics of language level 3 (contract: LADDER_INTERFACES_E.md section 7; lowering:
-# spec/level_three_semantics.md section 9). Every sequence is a composition of rows of the primitive table (pop, neg, movzx, loads, push) and of the
+# docs/.vetra/platform/vdk/compiler/spec/level_three_semantics.md section 9). Every sequence is a composition of rows of the primitive table (pop, neg, movzx, loads, push) and of the
 # rows of ladder_templates_e.table (part intrinsic_templates); nothing here knows a node. The calls come from the intrinsic walker, which has
 # evaluated the operands in source order and left them pushed (the temporaries are counted in SL_CG_DEPTH by cg_call_arg).
 # Registers: a raw system call loads number, rdi, rsi, rdx, r10, r8, r9 from the pushed operands; an atomic operation finds the pointer in rcx and the
@@ -28496,7 +28496,7 @@ $fn:"te_finish"() -> int64 {
 # REQUIRES state,levels,symbols,types,nodes,codegen,codegen_extensions,tree_emitter
 # PROVIDES xw_*
 # tree_extensions.vtra : the walker of tree_emitter.vtra for the node kinds of language level 1a (contract: LADDER_INTERFACES.md sections 6.3 and
-# 6.4; lowering: spec/level_one_a_semantics.md section 7). tree_emitter calls these functions at its hook points; each starts with the test of the
+# 6.4; lowering: docs/.vetra/platform/vdk/compiler/spec/level_one_a_semantics.md section 7). tree_emitter calls these functions at its hook points; each starts with the test of the
 # effective level and returns 0 (not mine) at level 0, so a level-0 tree is walked exactly as before. The statements are emitted through the hooks of
 # codegen.vtra and codegen_extensions.vtra in the order the lowering table gives.
 
@@ -28711,7 +28711,7 @@ $fn:"xw_stmt"(int64 node) -> int64 {
 # OWNER bootstrap-strings
 # REQUIRES state,levels,nodes,types,memory_conversions,codegen,runtime_stubs,memory_templates,memory_codegen,tree_emitter,tree_extensions,string_templates
 # PROVIDES sw_*
-# string_walker.vtra : the code of the ordering of two strings of language level 14 (spec/level_fourteen_string_values.md section 2, rule strv.code):
+# string_walker.vtra : the code of the ordering of two strings of language level 14 (docs/.vetra/platform/vdk/compiler/spec/level_fourteen_string_values.md section 2, rule strv.code):
 # the left string, push, the right string, the argument registers of the equality stub, the call of the order stub, then the row of the operator
 # that turns -1, 0, 1 into a bool. xy_expr (memory_walker) calls sw_order_code for every binary node before the pointer operations.
 
@@ -28746,7 +28746,7 @@ $fn:"sw_order_code"(int64 node) -> int64 {
 # REQUIRES state,levels,symbols,types,nodes,memory_types,codegen,codegen_extensions,memory_codegen,tree_emitter,tree_extensions,string_walker
 # PROVIDES xy_*
 # memory_walker.vtra : the tree walker for the typed memory node kinds and for old nodes of the new types (contract:
-# LADDER_INTERFACES_B.md section 6.4; lowering: spec/level_one_b_semantics.md section 11). tree_emitter calls xy_expr, xy_stmt and xy_param
+# LADDER_INTERFACES_B.md section 6.4; lowering: docs/.vetra/platform/vdk/compiler/spec/level_one_b_semantics.md section 11). tree_emitter calls xy_expr, xy_stmt and xy_param
 # first; each returns 0 (not mine) at level 0 and when no memory feature is on, so such a tree is walked exactly as before.
 
 # xy_on() -> 1 when the level is at least one and a memory feature is on.
@@ -29151,7 +29151,7 @@ $fn:"xy_call_args"(int64 node, int64 slots) -> int64 {
 # REQUIRES state,levels,symbols,types,nodes,memory_types,aggregate_types,codegen,codegen_extensions,memory_codegen,aggregate_codegen,static_data,tree_emitter,tree_extensions,memory_walker
 # PROVIDES xz_*
 # aggregate_walker.vtra : the tree walker for the aggregate node kinds ND_SFIELD .. ND_CALL_INDIRECT and for the old node kinds of aggregate types
-# (contract: LADDER_INTERFACES_C.md section 6.4; lowering: spec/level_one_c_semantics.md section 11). tree_emitter calls xz_expr, xz_stmt and
+# (contract: LADDER_INTERFACES_C.md section 6.4; lowering: docs/.vetra/platform/vdk/compiler/spec/level_one_c_semantics.md section 11). tree_emitter calls xz_expr, xz_stmt and
 # xz_function at its hook points; each returns 0 (not mine) at level 0, with the features off and for every node of a program that uses no
 # aggregate construct, so such a tree is walked exactly as before. The temporaries of the front end (operand d of a node) are claimed by slot
 # number: the slot count of the function is raised to cover the block, so the order in which the front end handed the blocks out cannot matter.
@@ -29433,7 +29433,7 @@ $fn:"xz_function"(int64 fn) -> int64 {
 # REQUIRES state,levels,symbols,types,nodes,memory_types,aggregate_types,sum_types,codegen,codegen_extensions,memory_codegen,aggregate_codegen,sum_codegen,tree_emitter,tree_extensions,memory_walker,aggregate_walker
 # PROVIDES xj_*
 # sum_walker.vtra : the tree walker for ND_SUM_LIT and ND_MATCH with its arms and bindings
-# (contract: LADDER_INTERFACES_D.md section 6.5; lowering: spec/level_two_semantics.md sections 7.5 and 10). tree_emitter and tree_extensions call
+# (contract: LADDER_INTERFACES_D.md section 6.5; lowering: docs/.vetra/platform/vdk/compiler/spec/level_two_semantics.md sections 7.5 and 10). tree_emitter and tree_extensions call
 # xj_expr and xj_stmt; each returns 0 (not mine) below level 2, with the sum features off and for every node of another kind, so a tree that uses no
 # construct of level 2 is walked exactly as before. The temporaries of the front end (operand d of ND_SUM_LIT and ND_MATCH, operand a of
 # ND_MATCH_BIND) are claimed by slot number: the slot count of the function is raised to cover the block, cg_slot_new is never called for them.
@@ -29530,7 +29530,7 @@ $fn:"xj_stmt"(int64 node) -> int64 {
 # REQUIRES state,levels,symbols,types,nodes,codegen,tree_emitter,intrinsic_expressions,intrinsic_codegen
 # PROVIDES xh_*
 # intrinsic_walker.vtra : the tree walker for ND_RAWSYS, ND_ATOMIC, ND_CPUOP and ND_NMEM, and the canonical re-read of narrow locals whose address
-# was taken (contract: LADDER_INTERFACES_E.md section 7; lowering: spec/level_three_semantics.md section 9). tree_emitter calls xh_expr from te_expr and
+# was taken (contract: LADDER_INTERFACES_E.md section 7; lowering: docs/.vetra/platform/vdk/compiler/spec/level_three_semantics.md section 9). tree_emitter calls xh_expr from te_expr and
 # xh_function_done at the end of te_function; xh_expr returns 0 (not mine) below level 3, with the intrinsic features off and for every node of another
 # kind, so a tree that uses no construct of level 3 is walked exactly as before.
 # State: the bit set of the marked frame slots belongs to intrinsic_expressions (xi_mark, xi_marked, xi_clear_marks); the front end marks, this part reads
@@ -29625,7 +29625,7 @@ $fn:"xh_expr"(int64 node) -> int64 {
 # REQUIRES state,levels,nodes,types,emitter,templates,secret_templates,codegen,tree_emitter,intrinsic_expressions
 # PROVIDES cw_*
 # secret_walker.vtra : the tree walker for ND_CTOP, ND_SECZERO, ND_BARRIER and ND_DECLASS (contract: LADDER_INTERFACES_F.md section 7; lowering:
-# spec/level_four_semantics.md sections 7 and 8). tree_emitter calls cw_expr from te_expr; cw_expr returns 0 (not mine) below level 4, with the features
+# docs/.vetra/platform/vdk/compiler/spec/level_four_semantics.md sections 7 and 8). tree_emitter calls cw_expr from te_expr; cw_expr returns 0 (not mine) below level 4, with the features
 # off and for every node of another kind, so a tree that uses no construct of level 4 is walked exactly as before. Every sequence is straight line code of
 # the rows of ladder_templates_f.table and pops of the primitive table: no jump, no conditional move, no call. The operands are evaluated in source order
 # and kept on the stack (cg_call_arg counts the temporaries in SL_CG_DEPTH, the pops below give them back).
@@ -29715,7 +29715,7 @@ $fn:"cw_expr"(int64 node) -> int64 {
 # OWNER bootstrap-floats
 # REQUIRES state,levels,nodes,types,codegen,tree_emitter,float_types,float_templates
 # PROVIDES fw_*
-# float_walker.vtra : the code of the floating-point nodes of language level 6 (spec/level_six_floats.md section 5). tree_emitter calls fw_expr
+# float_walker.vtra : the code of the floating-point nodes of language level 6 (docs/.vetra/platform/vdk/compiler/spec/level_six_floats.md section 5). tree_emitter calls fw_expr
 # first for every expression node; it answers 0 (not mine) unless the floats feature is on and the node is a float literal, a float intrinsic, a
 # minus or a binary operator over floats, or a cast with a float on either side. A float value lives in rax as its bit pattern (float32: eax,
 # zero extended), so the calling convention, the frame slots, loads and stores of the levels below carry it unchanged; the SSE2 scalar

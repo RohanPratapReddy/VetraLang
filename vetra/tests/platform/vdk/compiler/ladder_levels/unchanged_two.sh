@@ -1,6 +1,6 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_levels/unchanged_two.sh : the baseline of the category level_one_unchanged_at_level_two (FORMAT.md section 10; the rule
-# lad.d.pin of platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_D.md). Every case of the categories of levels 1a, 1b and 1c (every category whose CATEGORY file has
+# tests/platform/vdk/compiler/ladder_levels/unchanged_two.sh : the baseline of the category level_one_unchanged_at_level_two (docs/.vetra/tests/platform/vdk/compiler/ladder_levels/FORMAT.md section 10; the rule
+# lad.d.pin of docs/.vetra/platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_D.md). Every case of the categories of levels 1a, 1b and 1c (every category whose CATEGORY file has
 # no lang= key) is compiled twice with its own options, once at --lang 1 and once at --lang 2 (a --lang in the case's .flags is replaced; a case that asks
 # for --lang 0 is skipped):
 #   accepted at --lang 1   the --lang 2 build must be accepted and byte-identical; with a .tok file the token dump must be identical too;

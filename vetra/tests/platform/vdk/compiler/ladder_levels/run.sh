@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_levels/run.sh : the conformance corpus of the language levels above the primitive level. Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_levels/run.sh : the conformance corpus of the language levels above the primitive level. Format: docs/.vetra/tests/platform/vdk/compiler/ladder_levels/FORMAT.md.
 # Usage: sh run.sh [category ...]     Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler),
 #   PRIMITIVE (reference), CASES (case root, default cases/), ENFORCE_MIN=1 (a category with fewer cases than its CATEGORY min fails),
 #   QUICK=1 (every fourth case), TMPDIR. A CATEGORY key lang=N sets the default --lang of the category (1 when absent); <name>.same is a written-out twin. POSIX sh + coreutils + awk only. One line FAIL ladder_levels/<name>: <detail> per failure.

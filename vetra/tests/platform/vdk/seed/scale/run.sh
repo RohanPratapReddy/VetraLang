@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/seed/scale/run.sh : layer "scale" = the compiler stress ladder. See FORMAT.md.
+# tests/platform/vdk/seed/scale/run.sh : layer "scale" = the compiler stress ladder. See docs/.vetra/tests/platform/vdk/seed/scale/FORMAT.md.
 # Generates large Vetra-0 programs (sh + awk, deterministic) and checks, against an independent model of the documented limits,
 # that each program compiles exactly when it fits, that every compiled program runs with the expected exit status, and that the
 # failure messages tell the truth. Nothing large is committed; everything is generated into the private temp dir.

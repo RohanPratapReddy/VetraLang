@@ -8,7 +8,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 GATE=$HERE/../support_runtime
-GAPS=$VETRA/std/core/data_structures/GAPS.md
+GAPS=$VETRA/../docs/.vetra/std/core/data_structures/GAPS.md
 export LC_ALL=C
 contract() {   # contract TABLE
     out=$(sh "$GATE/contract.sh" data_structures std-data-structures-library "$1" 2>&1)

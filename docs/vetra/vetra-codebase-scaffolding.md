@@ -81,9 +81,10 @@ Notes on the manifest: `$vmem_tiers: [0, 1, 2]` in `$baremetal` selects the firs
 
 Status marks: an entry whose comment starts with `BUILT` exists in the repository today; every entry without that word is **planned** (target layout, not yet written). `PROVISIONAL` marks a name that is a structure proposal. A comment that continues on the next line starts that line with `#+`. Until `build.vtramk` and `registrar.pkg.yml` exist, the tree is built and checked by the `sh` and `awk` tools under `platform/vdk/tools/` and `tests/tools/` (Section 4.7). The facade plus parts-folder convention of the std modules, the naming rules and the test layout are in Sections 2.1 to 2.3.
 
+All documents of the code tree (README.md, INTERFACES.md, GAPS.md, FORMAT.md, RENAMES.md, WORK.md, FOLLOW_UP.md, RESULTS.md, spec documents) live under `docs/.vetra/<path relative to vetra/>`; `vetra/` keeps only code, stored items and data, so the tree below lists no `.md` file.
+
 ```text
 vetra/
-├── README.md                                    # BUILT: map of the top-level folders (also std/README.md, engines/README.md, tests/README.md)
 ├── registrar.pkg.yml                            # PLANNED: root workspace manifest & build profiles
 ├── build.vtramk                                 # PLANNED: root .vtramk Makefile (top-of-file __mk_*__ engine controls + $mk_* DAG); the empty placeholder was removed
 │
@@ -294,13 +295,10 @@ vetra/
 │   │   ├── primitive_x86_64.asm                 # BUILT (Linux): x86-64 primitive compiler, GNU as Intel syntax, one unit of .include parts (Win64/macOS output: not built)
 │   │   ├── src/                                 # BUILT: 18 parts (.inc): definitions entry syscalls diagnostics arena strings hash lexer symbols emitter expressions statements declarations intrinsics elf_writer output debug_dump selftest
 │   │   │                                        # BUILT: + encoder.inc (data-driven x86-64 encoder core: legacy REX VEX EVEX), encoder_tables.inc (GENERATED, 4915 forms), emitter_forms.inc + emitter_forms_data.inc (GENERATED, 93 construct classes), encoder_driver.inc (enctest variant)
-│   │   ├── INTERFACES.md                        # BUILT: module contract
-│   │   ├── README.md                            # BUILT: decisions and deviations
 │   │   ├── VERSION                              # BUILT: release version
 │   │   ├── build.sh                             # BUILT: `build.sh release|debug|selftest`
 │   │   └── primitive_aarch64.s                  # PLANNED: ARM64 / AArch64 (AAPCS64; Linux ELF + Darwin Mach-O flavours via .ifdef DARWIN) Vetra-0 -> machine-code host
 │   ├── vdk/compiler/                            # BUILT: the compiler written in Vetra-0 (levelled), its build chain and contract
-│   ├── README.md                                # BUILT: bootstrap overview
 │   ├── build_chain.sh                           # BUILT: the reproducibility chain (primitive -> bootstrap compiler -> rebuilt compiler, byte comparison)
 │   │   ├── spec/                                # BUILT: the compiler contract, language ladder, level grammars, semantics and diagnostics, message and template tables
 │   │   ├── parts/                               # BUILT: the part tree as nested modules (foundation/{runtime,reporting}, lexing, syntax/{expressions,statements,declarations}, semantics, features/{aggregates,memory,sums,floats,strings,generics,traits,secrets,intrinsics,expanders}, codegen/templates, driver, ladder/contracts), each with vpi.vtra and README.md; order.txt (nested paths), unlisted.txt and constants.tbl at the root; the interface documents live in their modules
@@ -311,7 +309,6 @@ vetra/
 │   ├── vdk/compilation/                         # BUILT facade and parts of the compilation engine (driver, steps, vir, typed, errors)
 │   ├── vdk/translational/                       # Polyglot C/C++/Rust/Go/CUDA/Python -> Vetra AST/VIR bridge, async FFI
 │   ├── vvm/interpreter/                             # BUILT: the interpreter engine (container, verifier, bytecode compiler, machine, debugger); engine folder pattern, Section 2.3
-│   │   ├── README.md                            # BUILT: what the engine is and how to build and test it
 │   │   ├── build.sh                             # BUILT: `sh build.sh` amalgamates src/ into unit/ (`--check` proves the committed unit is current)
 │   │   ├── spec/                                # BUILT: the engine's own specification tables and documents (isa.tbl, instruction_set.md, container_format.md, verifier.md, ...)
 │   │   ├── tools/                               # BUILT: sh and awk generators and the assembler (assemble.sh, gen_isa.sh, gen_messages.sh, ...)
@@ -342,7 +339,6 @@ vetra/
 │       └── lookup/                              # PROVISIONAL (not built): 4 table images `trig.vlut hyperbolic.vlut inv_trig.vlut inv_hyperbolic.vlut`
 │
 ├── tests/                                       # Pure-Vetra verification suites (runners and tools are sh and awk; Section 2.3)
-│   ├── README.md                                # BUILT: every layer and tool, conventions of the cases, executable-bit policy
 │   ├── tools/                                   # BUILT: layout check (check_layout.sh, layout.allow, layout_digit_names.table), coverage (cover.sh), document example extraction, stamp check (stamp.awk, stamp_check.sh), test harness (vtest.sh), rungs.table, doc_waves.table; `sh tools/run.sh` runs their tests
 │   ├── platform/                                # PLANNED: one suite per platform product (vbf, seal, vc, dcvbf, vvm, vre, vdk) with `run.sh`
 │   │   ├── vdk/seed/                            # BUILT: suite of the assembly compiler (assembly seed), layers run by run.sh
@@ -385,11 +381,11 @@ Every module of `std/`, `non_std/` and `platform/` is a **directory package**: t
 | :--- | :--- |
 | `<module>/vpi.vtra` | public facade; declares the parts with `$module`, holds package-level declarations and re-exports the public surface; a row of Section 3 that names `<module>.vtra` means `<module>/vpi.vtra` |
 | `<module>/*.vtra` | the parts, named by function (no numbers, no stage words) |
-| `<module>/INTERFACES.md` | the module contract (exports, error ranges, decisions); required |
-| `<module>/GAPS.md` | open points against the library document; required |
+| `docs/.vetra/<module>/INTERFACES.md` | the module contract (exports, error ranges, decisions); required |
+| `docs/.vetra/<module>/GAPS.md` | open points against the library document; required |
 | `<module>/<name>.stamp` and `<module>/stamp.list` | optional: templates of generated parts and the list that names them; `tests/tools/stamp.awk` regenerates a part, `tests/tools/stamp_check.sh` and the module gate fail when the committed file differs |
 | `tests/stdlib/<module>/` | the tests of the module, started with `sh tests/stdlib/<module>/run.sh [--selftest]`; shared helpers live in the support folders of `tests/stdlib/` (Section 2) |
-| `tests/stdlib/<module>/RENAMES.md` | optional: part or case renames of the module with the reason, so a trace row can still be resolved |
+| `docs/.vetra/tests/stdlib/<module>/RENAMES.md` | optional: part or case renames of the module with the reason, so a trace row can still be resolved |
 
 Generated units (`platform/vdk/compiler/unit/compiler.vtra`, `platform/vvm/interpreter/unit/vmtool.vtra`) are committed on purpose and checked by `amalgam.sh --check` and `build.sh --check`; they are never edited by hand and carry the generator's header.
 
@@ -401,7 +397,7 @@ Every `vpi.vtra` exports its package surface, like Python `__init__.py`, so impo
 
 These rules are enforced by `platform/vdk/tools/lint_names.sh` and `tests/tools/check_layout.sh` (exceptions are listed one per line, with a reason, in `tests/tools/layout.allow`).
 
-- **File and folder names** are lowercase snake_case: letters and `_` only. No digits and no hyphens. The documented upper-case names are `README.md`, `INTERFACES.md`, `GAPS.md`, `RENAMES.md`, `FORMAT.md`, `RESULTS.md`, `VERSION`, `CATEGORY`, `GENERATORS`, and the interface documents of the bootstrap compiler (`FRONTEND_INTERFACES.md`, `BACKEND_INTERFACES.md`, `LADDER_INTERFACES*.md`).
+- **File and folder names** are lowercase snake_case: letters and `_` only. No digits and no hyphens. The documented upper-case names (documents under `docs/.vetra/`, plus the data names) are `README.md`, `INTERFACES.md`, `GAPS.md`, `RENAMES.md`, `FORMAT.md`, `RESULTS.md`, `VERSION`, `CATEGORY`, `GENERATORS`, and the interface documents of the bootstrap compiler (`FRONTEND_INTERFACES.md`, `BACKEND_INTERFACES.md`, `LADDER_INTERFACES*.md`).
 - **Digit exemptions** are name tokens that a specification mandates (`x86_64`, `aarch64`, `riscv64`, `elf64`, `sha256`, `x509`, `uint8` ... `float64`, ...). They are listed one per line in `tests/tools/layout_digit_names.table`; a name is accepted when no digit remains after removing those tokens. A new mandated token is added to the table in the same change that introduces the name.
 - **No phase, plan, stage, wave, round or ordinal words** in file names, folder names, identifiers, comments or generated text under `vetra/`. (This document uses stage and phase words because it describes the bootstrap chain; `vetra/` does not. The manifest key `$stages` of Section 1 is renamed when the real manifest is written.)
 - **No reference to `.dmp/`** from anything under `vetra/` (code, generators, READMEs, tests). Documents under `docs/`, such as this one, may cite `.dmp/` paths as plain text (Sections 3.6.3 and 3.6.4); the only files under `vetra/` that spell the pattern are the linter and its test, listed in `layout.allow`.
@@ -415,7 +411,7 @@ These rules are enforced by `platform/vdk/tools/lint_names.sh` and `tests/tools/
 
 | Folder | Pattern |
 | :--- | :--- |
-| `engines/<engine>/` | `src/` (part files plus the data they read: `*.tbl`, `order.txt`); optional `rules/`; for an engine with its own toolchain also `spec/` (tables and documents of the engine), `tools/` (sh and awk generators), `unit/` (generated amalgamated unit plus the hand-written entry point), `build.sh`, `README.md`. `platform/vvm/interpreter/` is the built example |
+| `engines/<engine>/` | `src/` (part files plus the data they read: `*.tbl`, `order.txt`); optional `rules/`; for an engine with its own toolchain also `spec/` (tables and documents of the engine), `tools/` (sh and awk generators), `unit/` (generated amalgamated unit plus the hand-written entry point), `build.sh` (the engine README is `docs/.vetra/engines/<engine>/README.md`). `platform/vvm/interpreter/` is the built example |
 | streaming pipeline modules (add-only) | `compiler/stream/src/` (streaming lexer, parser and per-function lowering driver), `compiler/async_pipeline/src/` (stage tasks, bounded queues, scheduling by function hash, function cache); `platform/vvm/interpreter/` gains `vbf_exec`, `jit_baseline`, `jit_opt`, `executor`; `platform/vvm/debugger/src/` gains `vbf_debug` (see `engines/compilation-engine.md` section 0) |
 | `platform/vdk/<part>/` | `seed/` (assembly), `compiler/` (`parts/`, `unit/`, `spec/`, `build_chain.sh`), `gate/`, `lib/`, `tools/`; each has a README or interface document |
 | `platform/vvm/{interpreter,executor,debugger}/` | the interpreter engine (`src/`, `unit/`, `tools/`, `spec/`) and the facade and parts folders of the execution and debug engines |
@@ -881,7 +877,7 @@ The platform documents specify the products that sit on top of the language: the
 | [`13-conformance-and-testing.md`](../platform/vvm/13-conformance-and-testing.md) | `platform/vvm/exec.vtra`, `tests/platform/vvm/` |
 | [`14-versioning-and-compatibility.md`](../platform/vvm/14-versioning-and-compatibility.md) | `platform/vvm/image.vtra` |
 | [`15-jvm-comparison.md`](../platform/vvm/15-jvm-comparison.md) | none (comparison, status or index document; no module) |
-| [`16-compression-engine-scope-and-layering.md`](../platform/vvm/16-compression-engine-scope-and-layering.md) | `platform/vvm/compression/vpi.vtra` (facade), `platform/vvm/compression/INTERFACES.md`, `platform/vvm/compression/GAPS.md` |
+| [`16-compression-engine-scope-and-layering.md`](../platform/vvm/16-compression-engine-scope-and-layering.md) | `platform/vvm/compression/vpi.vtra` (facade), `docs/.vetra/platform/vvm/compression/INTERFACES.md`, `docs/.vetra/platform/vvm/compression/GAPS.md` |
 | [`17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) | `platform/vvm/compression/codecs.vtra`, `platform/vvm/compression/registry.vtra`, `platform/vvm/compression/errors.vtra` |
 | [`18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) | `platform/vvm/compression/hybrid_store.vtra`, `platform/vvm/compression/succinct_store.vtra`, `platform/vvm/compression/columnar_store.vtra`, `platform/vvm/compression/registry.vtra` (selection) |
 | [`19-compression-llm-weights-kv-and-neural-codec.md`](../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md) | `platform/vvm/compression/llm_weights.vtra`, `platform/vvm/compression/neural_codec.vtra` |

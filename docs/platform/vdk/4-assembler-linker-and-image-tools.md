@@ -257,7 +257,7 @@ DOCUMENTED, not built. The implemented compilers need no linker: the primitive a
 
 Every writer must satisfy the reproducibility contract: no timestamps in any format; ELF `NT_GNU_BUILD_ID` = SHA-256 (truncated to 20 bytes) of the output excluding the note; Mach-O `LC_UUID` = first 16 bytes of SHA-256 of `__TEXT`; PE `TimeDateStamp` derived from the hash with the reproducible-debug-directory entry.
 
-Seed level (implemented): the primitive and bootstrap compilers write exactly one container, a static Linux ELF64 with a 176-byte header (program headers included), a 93-byte runtime prelude, and a second `PT_LOAD` for `.bss` that is always present; Windows PE32+ and macOS Mach-O seed output are "planned for later, not implemented" (primitive README). The layout is specified in `vetra/platform/vdk/compiler/spec/primitive_code_layout.md`.
+Seed level (implemented): the primitive and bootstrap compilers write exactly one container, a static Linux ELF64 with a 176-byte header (program headers included), a 93-byte runtime prelude, and a second `PT_LOAD` for `.bss` that is always present; Windows PE32+ and macOS Mach-O seed output are "planned for later, not implemented" (primitive README). The layout is specified in `docs/.vetra/platform/vdk/compiler/spec/primitive_code_layout.md`.
 
 ---
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # check_coverage.sh [--quiet] : every catalog id (layout-only rows excluded) has an entry (status ok) or an explicit NOT_APPLICABLE row with a reason in the dictionary.table of every target
-# directory of targets.table that can compile. Prints the missing pairs, a summary, and writes COVERAGE.md (matrix by kind and target family). Exit 1 when a pair is missing.
+# directory of targets.table that can compile. Prints the missing pairs, a summary, and writes docs/.vetra/platform/vdk/dictionary/COVERAGE.md (matrix by kind and target family). Exit 1 when a pair is missing.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 quiet=0; [ "$1" = --quiet ] && quiet=1
@@ -16,7 +16,7 @@ for t in $(awk -F'|' '!/^#/ && $9=="yes"{print $1}' "$HERE/targets.table"); do
 done > "${TMPDIR:-/tmp}/cov.$$"
 fam() { case $1 in x86_64_*) echo x86_64;; ia_*) echo x86_32;; aarch64_*) echo aarch64;; arm_*|thumb_*) echo arm;; riscv*) echo riscv;; loongarch*) echo loongarch;; ppc_*) echo ppc;; systemz*) echo s390x;; mips*) echo mips;; sparc*) echo sparc;; wasm*) echo wasm;; amdgcn*|nvptx*|spirv*) echo gpu;; *) echo other;; esac; }
 for t in $(awk -F'|' '!/^#/ && $9=="yes"{print $1}' "$HERE/targets.table"); do echo "$t|$(fam $t)"; done > "${TMPDIR:-/tmp}/fam.$$"
-awk -F'|' -v quiet=$quiet -v out="$HERE/COVERAGE.md" '
+awk -F'|' -v quiet=$quiet -v out="$HERE/../../../../docs/.vetra/platform/vdk/dictionary/COVERAGE.md" '
   FILENAME ~ /fam\./ { family[$1] = $2; next }
   { f = family[$1]; k = $2; s = $3; cell[k, f, s]++; kinds[k] = 1; fams[f] = 1; tot[s]++; if (s == "MISSING") { miss++; if (!quiet && miss <= 40) print "MISSING " $1 " id " $4 " (" k ")" } }
   END { n = 0; for (k in kinds) kl[++n] = k; for (i = 2; i <= n; i++) { t = kl[i]; for (j = i - 1; j >= 1 && kl[j] > t; j--) kl[j + 1] = kl[j]; kl[j + 1] = t }

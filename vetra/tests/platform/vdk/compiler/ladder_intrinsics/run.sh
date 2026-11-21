@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_intrinsics/run.sh : layer "ladder_intrinsics" = language level 3 (the intrinsics, rung A1 of the compiler ladder). Format: FORMAT.md.
+# tests/platform/vdk/compiler/ladder_intrinsics/run.sh : layer "ladder_intrinsics" = language level 3 (the intrinsics, rung A1 of the compiler ladder). Format: docs/.vetra/tests/platform/vdk/compiler/ladder_intrinsics/FORMAT.md.
 # Usage: sh run.sh      Environment: CANDIDATE (a ready compiler; default: the committed unit built by the primitive compiler), PRIMITIVE, TMPDIR.
 # Groups (every expectation comes from GNU as, the date command, shell arithmetic or the kernel, never from the compiler under test):
 #   row/<id>           the row of ladder_templates_e.table == its text assembled by as (the whole text, ; as separator)

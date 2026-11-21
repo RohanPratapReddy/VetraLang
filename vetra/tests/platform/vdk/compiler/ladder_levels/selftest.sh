@@ -49,7 +49,7 @@ for b in bad_text bad_accept bad_byte; do
     run_with "$W/$b.sh"
     if [ $? -ne 0 ]; then t_pass "$b"_fails; else t_fail "$b"_fails "the harness accepted a broken candidate"; fi
 done
-# ---- the key lang=N of CATEGORY and the case file <name>.same (FORMAT.md section 2)
+# ---- the key lang=N of CATEGORY and the case file <name>.same (docs/.vetra/tests/platform/vdk/compiler/ladder_levels/FORMAT.md section 2)
 cat > "$W/need_two.sh" <<WEOF
 #!/bin/sh
 # forwards to the faithful wrapper only when the compile of the root program was asked for --lang 2

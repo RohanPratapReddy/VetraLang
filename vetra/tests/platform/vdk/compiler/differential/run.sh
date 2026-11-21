@@ -1,6 +1,6 @@
 #!/bin/sh
 # tests/platform/vdk/compiler/differential/run.sh : the differential layer. A CANDIDATE compiler is compared with the primitive
-# compiler (REFERENCE) over the whole primitive test corpus. Format and rules: FORMAT.md in this directory.
+# compiler (REFERENCE) over the whole primitive test corpus. Format and rules: docs/.vetra/tests/platform/vdk/compiler/differential/FORMAT.md in this directory.
 # Usage: sh run.sh [--list | --write-list]
 #   (no option)    run the comparison; exit 0 only if every file agrees (or is waived) and the corpus list is current
 #   --list         print the corpus list of the current corpus (path, sha256) and exit

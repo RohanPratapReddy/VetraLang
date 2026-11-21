@@ -1,5 +1,5 @@
 #!/bin/sh
-# regen_golden.sh : (re)generate golden/<name>.msg from the compiler under test. REVIEW STEP (documented in FORMAT.md):
+# regen_golden.sh : (re)generate golden/<name>.msg from the compiler under test. REVIEW STEP (documented in docs/.vetra/tests/platform/vdk/seed/diag/FORMAT.md):
 #   1. run this script with the reviewed release binary:  PRIMITIVE=<path> sh regen_golden.sh
 #      (a row whose tag or line disagrees with diag.tbl is NOT written and is listed: fix the compiler or the table first)
 #   2. read every golden/*.msg against master 7 (wording, tag choice, no internal jargon) -- `cat golden/*.msg | sort | uniq -c`

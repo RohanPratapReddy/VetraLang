@@ -615,7 +615,7 @@ ENDF vt_sys_thread_create
 
 .ifdef OS_MACOS
 FUNC vt_sys_thread_create
-    mov rax, -ENOSYS              # needs bsdthread_register + pthread start glue: see GAPS.md
+    mov rax, -ENOSYS              # needs bsdthread_register + pthread start glue: see docs/.vetra/platform/vdk/seed/targets/GAPS.md
     ret
 ENDF vt_sys_thread_create
 .endif
@@ -722,7 +722,7 @@ FUNC vt_sys_sigprocmask
     ret
 .endif
 .ifdef OS_NETBSD
-# NetBSD needs a user trampoline passed to __sigaction_sigtramp (version 2 = siginfo trampoline). Layout reconstructed, see GAPS.md.
+# NetBSD needs a user trampoline passed to __sigaction_sigtramp (version 2 = siginfo trampoline). Layout reconstructed, see docs/.vetra/platform/vdk/seed/targets/GAPS.md.
 LFUNC vt_netbsd_sigtramp
     lea rdi, [rsp + 32]           # ucontext_t* inside the signal frame
     mov eax, NR_setcontext

@@ -1,5 +1,5 @@
 # =============================================================================
-# diagnostics.inc : diagnostics, usage, region-full reporting (contract: INTERFACES.md diagnostics)
+# diagnostics.inc : diagnostics, usage, region-full reporting (contract: docs/.vetra/platform/vdk/seed/INTERFACES.md diagnostics)
 # Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 1 (vt_err_boot_line), 2-conventions-cli.md snippet 8 (prim_fail).
 # Diagnostic line (stderr):  [ERR_BOOT_0nn] <message> (<srcname>:<ST_tok_line>)\n   then exit(1).
 # With an errno:             [ERR_BOOT_0nn] <message>: errno <N> (<srcname>:<line>)\n

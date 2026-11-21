@@ -1,5 +1,5 @@
 # =============================================================================
-# entry.inc : entry point, pipeline driver, argument parsing, source loading (contract: INTERFACES.md pipeline order)
+# entry.inc : entry point, pipeline driver, argument parsing, source loading (contract: docs/.vetra/platform/vdk/seed/INTERFACES.md pipeline order)
 # Reused/tested source: docs/vetra/x86_64/3-engines-non-std.md snippet 3 (_start), 2-conventions-cli.md snippet 8 (prim_parse_args).
 # Command line: primitive <source> -o <output> [--arena-mb N] [--eol-semicolons] [--dump-tokens] [--dump-symbols] [--dump-code]
 #               [--dump-source-len] [--write-source]       (the last five are accepted by non-RELEASE builds only)
@@ -43,7 +43,7 @@ _start:
     jmp   prim_sys_exit
 
 # ---------------------------------------------------------------------------------------------
-# prim_main: RDI = argc, RSI = argv  ->  never returns. Pipeline (INTERFACES.md):
+# prim_main: RDI = argc, RSI = argv  ->  never returns. Pipeline (docs/.vetra/platform/vdk/seed/INTERFACES.md):
 #   prim_parse_args -> prim_arena_init -> prim_read_source -> [--dump-source-len / --write-source test paths, debug builds]
 #   -> [--dump-tokens: prim_dump_tokens, exit 0] -> prim_lex_init -> prim_parse_program -> prim_elf_layout -> prim_fix_resolve_all
 #   -> [--dump-symbols: prim_dump_symbols] [--dump-code: prim_dump_code] -> prim_elf_write -> (if it returned an image pointer in

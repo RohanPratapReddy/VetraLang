@@ -1,5 +1,5 @@
 # =============================================================================
-# output.inc : output file creation (contract: INTERFACES.md output)
+# output.inc : output file creation (contract: docs/.vetra/platform/vdk/seed/INTERFACES.md output)
 # Reused/tested source: docs/vetra/x86_64/4-std-core-file-others.md snippet 5 (vt_fs_write_file), master 15.4 rule 4.
 # Also hosts prim_st_base, the selftest entry of the base layer (02..06, 15).
 # =============================================================================

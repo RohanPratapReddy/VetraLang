@@ -5,7 +5,7 @@
 # Expectations come from the module tables of section 3 (a row's target column) and the file entries of the directory tree of section 2.
 # Output: "<CODE> <path>" lines (sorted by the caller): MISSING (only counted unless complete=1), EXTRAFILE, EXTRADIR, CASE, DIGITS, DMPREF,
 # PYFILE (a Python file), CFILE (a C source or header), KEBAB (a hyphen in the last name of a path), STRAYROOT (a file directly in the
-# vetra directory other than README.md), EMPTYFILE (a 0-byte file outside tests/).
+# vetra directory), EMPTYFILE (a 0-byte file outside tests/).
 function brace(s, out,   m, pre, body, post, n, a, i, k) {
     if (match(s, /\{[^{}]*\}/) == 0) { out[++k_out] = s; return }
     pre = substr(s, 1, RSTART - 1); body = substr(s, RSTART + 1, RLENGTH - 2); post = substr(s, RSTART + RLENGTH)
@@ -130,7 +130,7 @@ BEGIN {
         if (i <= nfile && p ~ /\.(py|pyc|pyw)$/ && !allowed("PYFILE", p)) print "PYFILE " p | srt
         if (i <= nfile && p ~ /\.(c|h|cc|cpp|cxx|hpp)$/ && !allowed("CFILE", p)) print "CFILE " p | srt
         if (index(plast, "-") > 0 && !allowed("KEBAB", p)) print "KEBAB " p | srt
-        if (i <= nfile && p !~ /\// && p != "README.md" && !allowed("STRAYROOT", p)) print "STRAYROOT " p | srt
+        if (i <= nfile && p !~ /\// && !allowed("STRAYROOT", p)) print "STRAYROOT " p | srt
     }
     for (p in emptyf) if (p !~ /^tests\// && !allowed("EMPTYFILE", p)) print "EMPTYFILE " p | srt
     for (p in dmpf) if (!allowed("DMPREF", p)) print "DMPREF " p | srt

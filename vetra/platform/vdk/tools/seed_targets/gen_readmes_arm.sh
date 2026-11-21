@@ -1,9 +1,9 @@
 #!/bin/sh
-# gen_readmes_arm.sh : write seed/targets/<arch>/<os>/README.md for every ARM-family kit (aarch64, arm32, thumb). Deterministic.
+# gen_readmes_arm.sh : write docs/.vetra/platform/vdk/seed/targets/<arch>/<os>/README.md for every ARM-family kit (aarch64, arm32, thumb). Deterministic.
 HERE=$(cd "$(dirname "$0")" && pwd)
-T=${1:-$HERE/../../seed/targets}
+T=${1:-$HERE/../../../../../docs/.vetra/platform/vdk/seed/targets}
 w() { # dir title triple abi-variable ; os-specific notes from stdin
-    d=$T/$1
+    d=$T/$1; mkdir -p "$d"
     {
         printf '# %s\n\nStatic, libc-free programs. Triple `%s`.\n\n## ABI and OS notes\n\n' "$2" "$3"
         eval "printf '%s\n' \"\$$4\""
@@ -31,7 +31,7 @@ the syscall layer and the writers are unrun. See `GAPS.md` in `../..`.
 | `selftest.s` | exit-code self test (`vt selftest ok` on success, status 0) |
 | `sysall.inc` | generated: every system-call number of the platform that the reference tables list |
 
-All shared code lives in `../../common/`; the files above only select the flags and include it. Assemble with
+All shared code lives in `vetra/platform/vdk/seed/targets/common/`; the files above only select the flags and include it. Assemble with
 `sh platform/vdk/tools/seed_targets/asm_target.sh ARCH OS OUTDIR`.
 TAIL
     } > "$d/README.md"

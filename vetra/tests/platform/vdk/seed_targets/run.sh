@@ -5,6 +5,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
 T=$ROOT/platform/vdk/seed/targets
+TD=$ROOT/../docs/.vetra/platform/vdk/seed/targets
 TOOLS=$ROOT/platform/vdk/tools/seed_targets
 for d in /usr/lib/llvm-*/bin; do [ -d "$d" ] && PATH=$PATH:$d; done
 export PATH
@@ -47,7 +48,7 @@ asm() { # kit unit outfile
 # ---- 1. every unit of every kit assembles for its triple; all 8 files are present
 for k in $KITS; do
     mkdir -p "$W/$k"
-    [ -f "$T/$k/README.md" ] || bad "missing $k/README.md"
+    [ -f "$TD/$k/README.md" ] || bad "missing $k/README.md"
     for u in $UNITS; do
         [ -f "$T/$k/$u.s" ] || { bad "missing $k/$u.s"; continue; }
         check "assemble $k/$u" asm "$k" "$u" "$W/$k/$u.o"
@@ -271,7 +272,7 @@ aasm() { # kit unit outfile
 }
 for k in $ARMKITS; do
     mkdir -p "$W/$k"
-    [ -f "$T/$k/README.md" ] || bad "missing $k/README.md"
+    [ -f "$TD/$k/README.md" ] || bad "missing $k/README.md"
     [ -f "$T/$k/sysall.inc" ] || bad "missing $k/sysall.inc"
     for u in $UNITS; do
         [ -f "$T/$k/$u.s" ] || { bad "missing $k/$u.s"; continue; }
@@ -452,7 +453,7 @@ wasm_asm() { # kit unit outfile
 }
 for k in $WIDEKITS $WASMKITS; do
     mkdir -p "$W/$k"
-    [ -f "$T/$k/README.md" ] || bad "missing $k/README.md"
+    [ -f "$TD/$k/README.md" ] || bad "missing $k/README.md"
     for u in $UNITS; do
         [ -f "$T/$k/$u.s" ] || { bad "missing $k/$u.s"; continue; }
         check "assemble $k/$u" wasm_asm "$k" "$u" "$W/$k/$u.o"
