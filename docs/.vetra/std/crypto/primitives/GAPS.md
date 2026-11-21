@@ -71,7 +71,7 @@ Status words as in `std/core/hash/GAPS.md`: `done`, `subset`, `blocked-by-rung`,
 | std-crypto-primitives-library#12 | `$export` manifest | blocked-by-rung | export lists are rung 4a |
 | std-crypto-primitives-library#13 | `MathRngError` | done | all 20 band members as `MR_E_*` constants (those no function returns yet are listed in INTERFACES.md only by band) |
 | std-crypto-primitives-library#14 | ownership, edge cases, platform notes | subset | `bound` zero and divide by zero tested; `fork` and `fips` rows need the platform gate |
-| std-crypto-primitives-library#15, 9 | cross language map, KAT guidance | subset | known answers: RFC 8439 2.3.2 and the zero blocks, the moduli; property and cross-check tables in `tests/stdlib/math_rng` |
+| std-crypto-primitives-library#15, 9 | cross language map, KAT guidance | subset | known answers: RFC 8439 2.3.2 and the zero blocks, the moduli; property and cross-check tables in `tests/stdlib/crypto/rng` |
 
 ### Constant-time review notes and the limits of the language
 
@@ -89,7 +89,7 @@ Status words as in `std/core/hash/GAPS.md`: `done`, `subset`, `blocked-by-rung` 
 | :--- | :--- | :--- | :--- |
 | std-crypto-primitives-library#18 | parameter and limit table | subset | ChaCha20-Poly1305, XChaCha20-Poly1305, AES-GCM (nonces of any length), AES-CCM, AES-SIV (CMAC-SIV), AES-CTR, CBC, XTS, KW, KWP, XSalsa20 secretbox built. Not built: AES-GCM-SIV (RFC 8452), OCB3, AEGIS, Ascon, FF1 (each needs its own independent vectors; no host oracle) |
 | std-crypto-primitives-library#19 | traits and contexts | subset | `AeadSuite` interface of crypto_core; key objects, `CipherContext`, streaming contexts, `AeadAlg` enum not built (classes, traits, generics) |
-| std-crypto-primitives-library#20 | AEAD | subset | detached one shot forms, see the table above; `*_async` twins blocked-by-gate; segmented `StreamSealer`/`StreamOpener` is the seal library's segment AAD plus `xchacha_poly_*` (reproduced in `tests/stdlib/dh_ecc/seal_vectors`) |
+| std-crypto-primitives-library#20 | AEAD | subset | detached one shot forms, see the table above; `*_async` twins blocked-by-gate; segmented `StreamSealer`/`StreamOpener` is the seal library's segment AAD plus `xchacha_poly_*` (reproduced in `tests/stdlib/crypto/dh_ecc/seal_vectors`) |
 | std-crypto-primitives-library#21 | block algorithms, legacy ciphers | subset | AES-128/192/256 done; Camellia, ARIA, SM4, 3DES, Blowfish not built (no host oracle for Camellia/ARIA/SM4 in `openssl enc` of this host was exercised; deliberately left out rather than shipped untested). CFB, OFB: not built |
 | std-crypto-primitives-library#22 | XTS, key wrap, FPE, padding | subset | XTS (ciphertext stealing, K1 != K2 check), KW, KWP, PKCS7 done; FF1 not built |
 | std-crypto-primitives-library#23 | stream ciphers, SecretBox, segmented streams | subset | ChaCha20, XChaCha20, HChaCha20, Salsa20, XSalsa20, HSalsa20, `xsalsa_secretbox_*` (messages up to 2016 bytes: the message is staged in a fixed 2 KiB buffer); `SecretStream` not built |

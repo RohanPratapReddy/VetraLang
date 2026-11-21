@@ -1,0 +1,448 @@
+# collections/hashcore.vtra : the open addressing table under HashMap, HashSet and Counter (std-data-structures-library section 49, std-data-structures-library 4).
+# Layout (SwissTable control bytes, scalar probing with a group width of one): one control byte per bucket, 0x80 EMPTY, 0xFE DELETED, 0x00..0x7F the
+# low 7 bits (H2) of the hash of a full bucket; one 16 byte slot per bucket {key, value}, both 64 bit words (keys of narrower types are stored zero or sign
+# extended). The bucket count is a power of two (8 at least), the table holds up to buckets * 7 / 8 entries (load factor 0.875) and resizes when an
+# insert finds no usable bucket. The probe sequence is triangular (p, p+1, p+3, p+6, ...) and visits every bucket of a power of two table; every probe loop
+# is bounded by the bucket count, so a table without EMPTY buckets still terminates. remove always leaves a DELETED mark (a group of width one never has
+# another EMPTY byte); a later insert reuses the first DELETED bucket of its probe path.
+# Hashing: hasher(key, seed) -> uint64, default the MurmurHash3 finaliser of the hash module over key ^ seed; the seed is a field (fixed 0 by default,
+# the CSPRNG seed of the doc is blocked, see docs/.vetra/std/core/data_structures/GAPS.md). The high 57 bits choose the first bucket (h >> 7), the low 7 bits are H2.
+# Insert results: 0 a new key was added, 1 an existing key got a new value (old value in the out parameter), anything above 1 an error code.
+$import: $stdlib::hash::murmur;
+$import: ../collection/errors;
+$import: ../store;
+
+$const: uint64 HM_EMPTY <- 128;
+$const: uint64 HM_DELETED <- 254;
+$const: uint64 HM_NONE <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 HM_MIN_BUCKETS <- 8;
+
+$struct:HashCore {
+    CollStore ctrl;
+    CollStore slots;
+    uint64 buckets;
+    uint64 len;
+    uint64 growth_left;
+    uint64 seed;
+    $fn(uint64, uint64) -> uint64 hasher;
+}
+
+$fn:"hm_default_hasher"(uint64 key, uint64 seed) -> uint64 {
+    $ret hash_murmur_fmix64(key ^ seed);
+}
+
+$fn:"hm_capacity_of"(uint64 buckets) -> uint64 {
+    $ret buckets - buckets // 8;
+}
+
+$fn:"hm_reset_fields"(&HashCore c) {
+    c.buckets <- 0;
+    c.len <- 0;
+    c.growth_left <- 0;
+    $ret;
+}
+
+$fn:"hm_new"(&HashCore c, &Allocator a) {
+    CollStore_new(&c.ctrl, a, 1, 1);
+    CollStore_new(&c.slots, a, 16, 8);
+    hm_reset_fields(c);
+    c.seed <- 0;
+    c.hasher <- &hm_default_hasher;
+    $ret;
+}
+
+# hm_over(c, region, bytes): fixed mode, the largest power of two bucket count b >= 8 with 17 * b bytes (b control bytes, b slots) inside the region
+$fn:"hm_over"(&HashCore c, &uint8 region, uint64 bytes) {
+    $var: uint64 b <- HM_MIN_BUCKETS;
+    $var: uint64 pad <- (8 - ((region as uint64) & 7)) & 7;
+    CollStore_empty(&c.ctrl, 1, 1);
+    CollStore_empty(&c.slots, 16, 8);
+    c.ctrl.mode <- COL_MODE_OVER;
+    c.slots.mode <- COL_MODE_OVER;
+    hm_reset_fields(c);
+    c.seed <- 0;
+    c.hasher <- &hm_default_hasher;
+    $if (bytes < pad + 17 * b) {
+        $ret;
+    }
+    $while (pad + 17 * b * 2 <= bytes) {
+        b <- b * 2;
+    }
+    CollStore_over(&c.ctrl, region + pad, b, 1, 1);
+    CollStore_over(&c.slots, region + pad + b, 16 * b, 16, 8);
+    col_fill(c.ctrl.data, HM_EMPTY, b);
+    c.buckets <- b;
+    c.growth_left <- hm_capacity_of(b);
+    $ret;
+}
+
+$fn:"col_fill"(&uint8 p, uint64 v, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        *(p + i) <- v as uint8;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"hm_hash"(&HashCore c, uint64 key) -> uint64 {
+    $ret c.hasher(key, c.seed);
+}
+
+$fn:"hm_slot_key"(&HashCore c, uint64 i) -> &uint64 {
+    $ret (c.slots.data as &uint64) + i * 2;
+}
+
+$fn:"hm_slot_val"(&HashCore c, uint64 i) -> &uint64 {
+    $ret (c.slots.data as &uint64) + i * 2 + 1;
+}
+
+$fn:"hm_ctrl"(&HashCore c, uint64 i) -> uint64 {
+    $ret *(c.ctrl.data + i) as uint64;
+}
+
+# hm_find(c, key) -> the bucket index of key, HM_NONE when absent
+$fn:"hm_find"(&HashCore c, uint64 key) -> uint64 {
+    $var: uint64 h <- 0;
+    $var: uint64 mask <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 step <- 0;
+    $var: uint64 tag <- 0;
+    $var: uint64 cb <- 0;
+    $if (c.buckets == 0) {
+        $ret HM_NONE;
+    }
+    h <- hm_hash(c, key);
+    mask <- c.buckets - 1;
+    pos <- (h >&s 7) & mask;
+    tag <- h & 127;
+    $while (step < c.buckets) {
+        cb <- hm_ctrl(c, pos);
+        $if (cb == HM_EMPTY) {
+            $ret HM_NONE;
+        }
+        $if (cb == tag && *(hm_slot_key(c, pos)) == key) {
+            $ret pos;
+        }
+        step += 1;
+        pos <- (pos + step) & mask;
+    }
+    $ret HM_NONE;
+}
+
+# hm_place(c, key, value): write a new key into the first reusable bucket of its probe path (no duplicate check, capacity must be there);
+# returns false when the path holds neither a DELETED nor an EMPTY bucket
+$fn:"hm_place"(&HashCore c, uint64 key, uint64 value, bool count_empty) -> bool {
+    $var: uint64 h <- hm_hash(c, key);
+    $var: uint64 mask <- c.buckets - 1;
+    $var: uint64 pos <- (h >&s 7) & mask;
+    $var: uint64 step <- 0;
+    $var: uint64 cb <- 0;
+    $while (step < c.buckets) {
+        cb <- hm_ctrl(c, pos);
+        $if (cb == HM_EMPTY || cb == HM_DELETED) {
+            *(c.ctrl.data + pos) <- (h & 127) as uint8;
+            *(hm_slot_key(c, pos)) <- key;
+            *(hm_slot_val(c, pos)) <- value;
+            c.len += 1;
+            $if (cb == HM_EMPTY && count_empty) {
+                c.growth_left -= 1;
+            }
+            $ret true;
+        }
+        step += 1;
+        pos <- (pos + step) & mask;
+    }
+    $ret false;
+}
+
+# hm_resize(c, nb): rebuild into nb buckets (a power of two >= 8 and big enough for len); growable mode only
+$fn:"hm_resize"(&HashCore c, uint64 nb) -> int64 {
+    $var: HashCore old;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 bytes <- 0;
+    $if (c.ctrl.mode != COL_MODE_GROW) {
+        $ret COL_E_FULL;
+    }
+    old <- *c;
+    st <- col_regrow_fresh(&c.ctrl, nb);
+    $if (st != 0) {
+        $ret st;
+    }
+    st <- col_regrow_fresh(&c.slots, nb);
+    $if (st != 0) {
+        Allocator_deallocate(&c.ctrl.alloc, c.ctrl.data, c.ctrl.cap, 1);
+        c.ctrl <- old.ctrl;
+        $ret st;
+    }
+    col_fill(c.ctrl.data, HM_EMPTY, nb);
+    c.buckets <- nb;
+    c.len <- 0;
+    c.growth_left <- hm_capacity_of(nb);
+    $while (i < old.buckets) {
+        $if (hm_ctrl(&old, i) < 128) {
+            hm_place(c, *(hm_slot_key(&old, i)), *(hm_slot_val(&old, i)), true);
+        }
+        i += 1;
+    }
+    $if (old.ctrl.cap != 0) {
+        Allocator_deallocate(&old.ctrl.alloc, old.ctrl.data, old.ctrl.cap, 1);
+        Allocator_deallocate(&old.slots.alloc, old.slots.data, old.slots.cap * 16, 8);
+    }
+    $ret 0;
+}
+
+# col_regrow_fresh(s, n): replace the block of s by a new uninitialised block of exactly n elements (the old block is NOT freed and not copied)
+$fn:"col_regrow_fresh"(&CollStore s, uint64 n) -> int64 {
+    $var: uint64 bytes <- 0;
+    $var: &uint8 p <- 0;
+    $if (!col_mul(n, s.elem_size, &bytes)) {
+        $ret COL_E_CAPACITY;
+    }
+    $if (Allocator_allocate(&s.alloc, bytes, s.align, &p) != 0) {
+        $ret COL_E_ALLOC;
+    }
+    s.data <- p;
+    s.cap <- n;
+    $ret 0;
+}
+
+# hm_with_capacity(c, a, n): room for n entries without a resize (buckets = ceil_pow2(n * 8 / 7))
+$fn:"hm_with_capacity"(&HashCore c, &Allocator a, uint64 n) -> int64 {
+    hm_new(c, a);
+    $ret hm_reserve(c, n);
+}
+
+# hm_reserve(c, extra): room for len + extra entries in total
+$fn:"hm_reserve"(&HashCore c, uint64 extra) -> int64 {
+    $var: uint64 need <- c.len + extra;
+    $var: uint64 nb <- HM_MIN_BUCKETS;
+    $if (need < c.len) {
+        $ret COL_E_CAPACITY;
+    }
+    $if (need <= hm_capacity_of(c.buckets) && c.buckets != 0) {
+        $ret 0;
+    }
+    $if (need > 0x0FFFFFFFFFFFFFFF) {
+        $ret COL_E_CAPACITY;
+    }
+    $while (hm_capacity_of(nb) < need) {
+        nb <- nb * 2;
+    }
+    $if (c.buckets != 0 && nb <= c.buckets) {
+        $ret 0;
+    }
+    $ret hm_resize(c, nb);
+}
+
+# hm_insert(c, key, value, old) -> 0 new key, 1 replaced (*old = previous value), else an error code
+$fn:"hm_insert"(&HashCore c, uint64 key, uint64 value, &uint64 old) -> int64 {
+    $var: uint64 ix <- hm_find(c, key);
+    $var: uint64 nb <- c.buckets;
+    $var: int64 st <- 0;
+    $if (ix != HM_NONE) {
+        *old <- *(hm_slot_val(c, ix));
+        *(hm_slot_val(c, ix)) <- value;
+        $ret 1;
+    }
+    $if (c.buckets != 0 && hm_place_reuse(c, key, value)) {
+        $ret 0;
+    }
+    $if (c.growth_left == 0) {
+        $if (c.ctrl.mode != COL_MODE_GROW) {
+            $ret COL_E_FULL;
+        }
+        $if (nb == 0) {
+            nb <- HM_MIN_BUCKETS;
+        } $else $if ((c.len + 1) * 16 > nb * 7) {
+            nb <- nb * 2;
+        }
+        st <- hm_resize(c, nb);
+        $if (st != 0) {
+            $ret st;
+        }
+    }
+    hm_place(c, key, value, true);
+    $ret 0;
+}
+
+# hm_place_reuse(c, key, value): store the new key into a DELETED bucket of its probe path when one comes before any EMPTY bucket
+$fn:"hm_place_reuse"(&HashCore c, uint64 key, uint64 value) -> bool {
+    $var: uint64 h <- hm_hash(c, key);
+    $var: uint64 mask <- c.buckets - 1;
+    $var: uint64 pos <- (h >&s 7) & mask;
+    $var: uint64 step <- 0;
+    $var: uint64 cb <- 0;
+    $while (step < c.buckets) {
+        cb <- hm_ctrl(c, pos);
+        $if (cb == HM_EMPTY) {
+            $ret false;
+        }
+        $if (cb == HM_DELETED) {
+            *(c.ctrl.data + pos) <- (h & 127) as uint8;
+            *(hm_slot_key(c, pos)) <- key;
+            *(hm_slot_val(c, pos)) <- value;
+            c.len += 1;
+            $ret true;
+        }
+        step += 1;
+        pos <- (pos + step) & mask;
+    }
+    $ret false;
+}
+
+$fn:"hm_get"(&HashCore c, uint64 key, &uint64 out) -> bool {
+    $var: uint64 ix <- hm_find(c, key);
+    $if (ix == HM_NONE) {
+        $ret false;
+    }
+    *out <- *(hm_slot_val(c, ix));
+    $ret true;
+}
+
+# hm_get_slot(c, key) -> address of the value word of key (get_mut), 0 when absent; valid until the next insert
+$fn:"hm_get_slot"(&HashCore c, uint64 key) -> &uint64 {
+    $var: uint64 ix <- hm_find(c, key);
+    $if (ix == HM_NONE) {
+        $ret 0;
+    }
+    $ret hm_slot_val(c, ix);
+}
+
+$fn:"hm_contains"(&HashCore c, uint64 key) -> bool {
+    $ret hm_find(c, key) != HM_NONE;
+}
+
+$fn:"hm_remove"(&HashCore c, uint64 key, &uint64 out) -> bool {
+    $var: uint64 ix <- hm_find(c, key);
+    $if (ix == HM_NONE) {
+        $ret false;
+    }
+    *out <- *(hm_slot_val(c, ix));
+    *(c.ctrl.data + ix) <- HM_DELETED as uint8;
+    c.len -= 1;
+    $ret true;
+}
+
+# hm_entry(c, key, default, slot) -> 0 present, 1 inserted with `default`, else an error code; *slot is the address of the value word
+$fn:"hm_entry"(&HashCore c, uint64 key, uint64 default, &&uint64 slot) -> int64 {
+    $var: uint64 old <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 ix <- hm_find(c, key);
+    $if (ix != HM_NONE) {
+        *slot <- hm_slot_val(c, ix);
+        $ret 0;
+    }
+    st <- hm_insert(c, key, default, &old);
+    $if (st != 0) {
+        $ret st;
+    }
+    *slot <- hm_get_slot(c, key);
+    $ret 1;
+}
+
+# hm_modify(c, key, f) -> true when the key exists: f(&value) ran (and_modify)
+$fn:"hm_modify"(&HashCore c, uint64 key, $fn(&uint64) f) -> bool {
+    $var: &uint64 p <- hm_get_slot(c, key);
+    $if (p == 0) {
+        $ret false;
+    }
+    f(p);
+    $ret true;
+}
+
+$fn:"hm_clear"(&HashCore c) {
+    $if (c.buckets != 0) {
+        col_fill(c.ctrl.data, HM_EMPTY, c.buckets);
+    }
+    c.len <- 0;
+    c.growth_left <- hm_capacity_of(c.buckets);
+    $ret;
+}
+
+# hm_next(c, cursor, key, value) -> true and the next full bucket at or after *cursor (the cursor moves past it); iteration order is bucket order
+$fn:"hm_next"(&HashCore c, &uint64 cursor, &uint64 key, &uint64 value) -> bool {
+    $var: uint64 i <- *cursor;
+    $while (i < c.buckets) {
+        $if (hm_ctrl(c, i) < 128) {
+            *key <- *(hm_slot_key(c, i));
+            *value <- *(hm_slot_val(c, i));
+            *cursor <- i + 1;
+            $ret true;
+        }
+        i += 1;
+    }
+    *cursor <- i;
+    $ret false;
+}
+
+# hm_retain(c, keep) -> number removed; keep(key, value) -> bool
+$fn:"hm_retain"(&HashCore c, $fn(uint64, uint64) -> bool keep) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < c.buckets) {
+        $if (hm_ctrl(c, i) < 128 && !keep(*(hm_slot_key(c, i)), *(hm_slot_val(c, i)))) {
+            *(c.ctrl.data + i) <- HM_DELETED as uint8;
+            c.len -= 1;
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret n;
+}
+
+# hm_eq(a, b): same key set with equal values (order insensitive)
+$fn:"hm_eq"(&HashCore a, &HashCore b) -> bool {
+    $var: uint64 cur <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 w <- 0;
+    $if (a.len != b.len) {
+        $ret false;
+    }
+    $while (hm_next(a, &cur, &k, &v)) {
+        $if (!hm_get(b, k, &w) || w != v) {
+            $ret false;
+        }
+    }
+    $ret true;
+}
+
+$fn:"hm_shrink_to_fit"(&HashCore c) -> int64 {
+    $var: uint64 nb <- HM_MIN_BUCKETS;
+    $if (c.ctrl.mode != COL_MODE_GROW || c.buckets == 0) {
+        $ret 0;
+    }
+    $if (c.len == 0) {
+        hm_release(c);
+        $ret 0;
+    }
+    $while (hm_capacity_of(nb) < c.len) {
+        nb <- nb * 2;
+    }
+    $if (nb >= c.buckets) {
+        $ret 0;
+    }
+    $ret hm_resize(c, nb);
+}
+
+$fn:"hm_release"(&HashCore c) {
+    CollStore_release(&c.ctrl);
+    CollStore_release(&c.slots);
+    hm_reset_fields(c);
+    $ret;
+}
+
+# hm_tombstones(c) -> number of DELETED buckets
+$fn:"hm_tombstones"(&HashCore c) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < c.buckets) {
+        $if (hm_ctrl(c, i) == HM_DELETED) {
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret n;
+}

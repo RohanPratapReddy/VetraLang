@@ -1,0 +1,587 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::deep_learning::base;
+$import: $sm::deep_learning::base;
+$fn:"mk"(uint64 b) -> float64 { $ret dlc_bits_f64(b); }
+$buf[float64:64] fw; $buf[float64:64] fg; $buf[float64:64] fm; $buf[float64:64] fv; $buf[float64:64] fe; $buf[float64:64] fx;
+$buf[int64:64] w; $buf[int64:64] g; $buf[int64:64] v; $buf[int64:64] ie; $buf[uint64:16] ms;
+$fn:"near"(&[float64] a, &[float64] e, uint64 n, float64 tol) -> bool { $var: uint64 i <- 0; $while (i < n) { $var: float64 d <- a[i] - e[i]; $if (d < 0.0) { d <- 0.0 - d; } $var: float64 s <- e[i]; $if (s < 0.0) { s <- 0.0 - s; } $if (!(d <= tol * (1.0 + s))) { $ret false; } i += 1; } $ret true; }
+$fn:"ieq"(&[int64] a, &[int64] e, uint64 n) -> bool { $var: uint64 i <- 0; $while (i < n) { $if (a[i] != e[i]) { $ret false; } i += 1; } $ret true; }
+$fn:"c_optimizer_adam_zero"() {
+    fw[0] <- mk(0xBFEFCD9BD2B28D78);
+    fm[0] <- 0.0; fv[0] <- 0.0;
+    $var: uint64 k <- 1; $var: bool ok <- true;
+    $while (k <= 1) {
+        $var: uint64 i <- 0; $while (i < 1) { fg[i] <- ((((i * 7 + k * 13) % 17) as float64) - 8.0) / 4.0; i += 1; }
+        $if (opt_adam_step(fw[0:1], fg[0:1], fm[0:1], fv[0:1], mk(0x3FA72F8250D1D353), mk(0x3FEE16D4B7308326), mk(0x3FED90DB580A87B0), mk(0x3E45798EE2308C3A), mk(0x3F847AE147AE147B), k) != 0) { ok <- false; }
+        k += 1;
+    }
+    fe[0] <- mk(0xBFF09E72104C10AA);
+    tk_check("optimizer_adam_zero", ok && near(fw[0:1], fe[0:1], 1, 1.0e-12));
+
+    $ret;
+}
+$fn:"c_optimizer_sgd_zero"() {
+    fw[0] <- mk(0xBFEFCD9BD2B28D78);
+    fm[0] <- 0.0; fv[0] <- 0.0;
+    $var: uint64 k <- 1; $var: bool ok <- true;
+    $while (k <= 1) {
+        $var: uint64 i <- 0; $while (i < 1) { fg[i] <- ((((i * 7 + k * 13) % 17) as float64) - 8.0) / 4.0; i += 1; }
+        $if (opt_sgd_step(fw[0:1], fg[0:1], fv[0:1], mk(0x3FA72F8250D1D353), mk(0x3FEE16D4B7308326), mk(0x3F847AE147AE147B)) != 0) { ok <- false; }
+        k += 1;
+    }
+    fe[0] <- mk(0xBFF0CCD115069985);
+    tk_check("optimizer_sgd_zero", ok && near(fw[0:1], fe[0:1], 1, 1.0e-12));
+
+    $ret;
+}
+$fn:"c_optimizer_adam_one"() {
+    fw[0] <- mk(0xBFE0354D5591E5C0);
+    fw[1] <- mk(0xBFFF0FFF746EC924);
+    fw[2] <- mk(0xBFDC8A1D62F50258);
+    fm[0] <- 0.0; fv[0] <- 0.0;
+    fm[1] <- 0.0; fv[1] <- 0.0;
+    fm[2] <- 0.0; fv[2] <- 0.0;
+    $var: uint64 k <- 1; $var: bool ok <- true;
+    $while (k <= 5) {
+        $var: uint64 i <- 0; $while (i < 3) { fg[i] <- ((((i * 7 + k * 13) % 17) as float64) - 8.0) / 4.0; i += 1; }
+        $if (opt_adam_step(fw[0:3], fg[0:3], fm[0:3], fv[0:3], mk(0x3FB8E8643B9AD37C), mk(0x3FE9C44F77A29B65), mk(0x3FECE7912513503B), mk(0x3E45798EE2308C3A), mk(0x3FB999999999999A), k) != 0) { ok <- false; }
+        k += 1;
+    }
+    fe[0] <- mk(0xBFE40B040713DF57);
+    fe[1] <- mk(0xBFFE01FC2AC679D4);
+    fe[2] <- mk(0xBFDF25155DEE3716);
+    tk_check("optimizer_adam_one", ok && near(fw[0:3], fe[0:3], 3, 1.0e-12));
+
+    $ret;
+}
+$fn:"c_optimizer_sgd_one"() {
+    fw[0] <- mk(0xBFE0354D5591E5C0);
+    fw[1] <- mk(0xBFFF0FFF746EC924);
+    fw[2] <- mk(0xBFDC8A1D62F50258);
+    fm[0] <- 0.0; fv[0] <- 0.0;
+    fm[1] <- 0.0; fv[1] <- 0.0;
+    fm[2] <- 0.0; fv[2] <- 0.0;
+    $var: uint64 k <- 1; $var: bool ok <- true;
+    $while (k <= 5) {
+        $var: uint64 i <- 0; $while (i < 3) { fg[i] <- ((((i * 7 + k * 13) % 17) as float64) - 8.0) / 4.0; i += 1; }
+        $if (opt_sgd_step(fw[0:3], fg[0:3], fv[0:3], mk(0x3FB8E8643B9AD37C), mk(0x3FE9C44F77A29B65), mk(0x3FB999999999999A)) != 0) { ok <- false; }
+        k += 1;
+    }
+    fe[0] <- mk(0xBFE292AC0C9FFF01);
+    fe[1] <- mk(0xC000430ED7737217);
+    fe[2] <- mk(0xBFDC23F9B57CCFE8);
+    tk_check("optimizer_sgd_one", ok && near(fw[0:3], fe[0:3], 3, 1.0e-12));
+
+    $ret;
+}
+$fn:"c_optimizer_adam_two"() {
+    fw[0] <- mk(0xBFFD408EBD82E964);
+    fw[1] <- mk(0xBFF2477091B3A6C6);
+    fw[2] <- mk(0x3FDEA43697167458);
+    fw[3] <- mk(0x3FF7A411174D48E8);
+    fw[4] <- mk(0xBFE66A6C2045F9B0);
+    fw[5] <- mk(0xBFF4951F41502ACA);
+    fw[6] <- mk(0xBFCB3C1BA285D6B0);
+    fw[7] <- mk(0xBFC5488696B90BD0);
+    fm[0] <- 0.0; fv[0] <- 0.0;
+    fm[1] <- 0.0; fv[1] <- 0.0;
+    fm[2] <- 0.0; fv[2] <- 0.0;
+    fm[3] <- 0.0; fv[3] <- 0.0;
+    fm[4] <- 0.0; fv[4] <- 0.0;
+    fm[5] <- 0.0; fv[5] <- 0.0;
+    fm[6] <- 0.0; fv[6] <- 0.0;
+    fm[7] <- 0.0; fv[7] <- 0.0;
+    $var: uint64 k <- 1; $var: bool ok <- true;
+    $while (k <= 20) {
+        $var: uint64 i <- 0; $while (i < 8) { fg[i] <- ((((i * 7 + k * 13) % 17) as float64) - 8.0) / 4.0; i += 1; }
+        $if (opt_adam_step(fw[0:8], fg[0:8], fm[0:8], fv[0:8], mk(0x3FB492357E921305), mk(0x3FEAAB0AEC7011BE), mk(0x3FEF681C123D8AE3), mk(0x3E45798EE2308C3A), mk(0x3FB999999999999A), k) != 0) { ok <- false; }
+        k += 1;
+    }
+    fe[0] <- mk(0xBFFBB9B6877B0AD1);
+    fe[1] <- mk(0xBFEE4A196178870E);
+    fe[2] <- mk(0x3FD6FBF3CECD7E78);
+    fe[3] <- mk(0x3FF5EF7492164FA3);
+    fe[4] <- mk(0xBFDDC330B1052F9D);
+    fe[5] <- mk(0xBFF5600E946BF538);
+    fe[6] <- mk(0x3FABF2E9B1AA583A);
+    fe[7] <- mk(0xBFCC61CEF5E84689);
+    tk_check("optimizer_adam_two", ok && near(fw[0:8], fe[0:8], 8, 1.0e-12));
+
+    $ret;
+}
+$fn:"c_optimizer_sgd_two"() {
+    fw[0] <- mk(0xBFFD408EBD82E964);
+    fw[1] <- mk(0xBFF2477091B3A6C6);
+    fw[2] <- mk(0x3FDEA43697167458);
+    fw[3] <- mk(0x3FF7A411174D48E8);
+    fw[4] <- mk(0xBFE66A6C2045F9B0);
+    fw[5] <- mk(0xBFF4951F41502ACA);
+    fw[6] <- mk(0xBFCB3C1BA285D6B0);
+    fw[7] <- mk(0xBFC5488696B90BD0);
+    fm[0] <- 0.0; fv[0] <- 0.0;
+    fm[1] <- 0.0; fv[1] <- 0.0;
+    fm[2] <- 0.0; fv[2] <- 0.0;
+    fm[3] <- 0.0; fv[3] <- 0.0;
+    fm[4] <- 0.0; fv[4] <- 0.0;
+    fm[5] <- 0.0; fv[5] <- 0.0;
+    fm[6] <- 0.0; fv[6] <- 0.0;
+    fm[7] <- 0.0; fv[7] <- 0.0;
+    $var: uint64 k <- 1; $var: bool ok <- true;
+    $while (k <= 20) {
+        $var: uint64 i <- 0; $while (i < 8) { fg[i] <- ((((i * 7 + k * 13) % 17) as float64) - 8.0) / 4.0; i += 1; }
+        $if (opt_sgd_step(fw[0:8], fg[0:8], fv[0:8], mk(0x3FB492357E921305), mk(0x3FEAAB0AEC7011BE), mk(0x3FB999999999999A)) != 0) { ok <- false; }
+        k += 1;
+    }
+    fe[0] <- mk(0xBFF2FD5727AD9284);
+    fe[1] <- mk(0xBFE02A0E5FDAA0AC);
+    fe[2] <- mk(0x3FD4813C0A25238C);
+    fe[3] <- mk(0x3FE5BC79197BD2C0);
+    fe[4] <- mk(0xBFB2D7063473C092);
+    fe[5] <- mk(0xBFEF5F50B0A2C54E);
+    fe[6] <- mk(0x3FD1673175FEF122);
+    fe[7] <- mk(0x3FAFBBE1E58B0CC7);
+    tk_check("optimizer_sgd_two", ok && near(fw[0:8], fe[0:8], 8, 1.0e-12));
+
+    $ret;
+}
+$fn:"c_optimizer_adam_three"() {
+    fw[0] <- mk(0x3FE4F2E91F29F5A0);
+    fw[1] <- mk(0xBFDD65D2C47F0648);
+    fw[2] <- mk(0xBFFD43E34EE50A24);
+    fw[3] <- mk(0xBFF04B755DEADE30);
+    fw[4] <- mk(0xBFB2C9BA8F91CF00);
+    fw[5] <- mk(0xBFDF26C6D11B46B8);
+    fw[6] <- mk(0xBFEE7090392AE214);
+    fw[7] <- mk(0x3FF729C8C8077850);
+    fw[8] <- mk(0x3FEA61DB07D18170);
+    fw[9] <- mk(0xBFF6BB9C7B791600);
+    fw[10] <- mk(0xBFDAF6701AEBFD68);
+    fw[11] <- mk(0x3FFDC1E53007F5EC);
+    fw[12] <- mk(0x3FF4AA1A3C855DE4);
+    fw[13] <- mk(0x3FFE1207692B7906);
+    fw[14] <- mk(0x3FD106930291F688);
+    fw[15] <- mk(0x3FCBD9AE65097A70);
+    fm[0] <- 0.0; fv[0] <- 0.0;
+    fm[1] <- 0.0; fv[1] <- 0.0;
+    fm[2] <- 0.0; fv[2] <- 0.0;
+    fm[3] <- 0.0; fv[3] <- 0.0;
+    fm[4] <- 0.0; fv[4] <- 0.0;
+    fm[5] <- 0.0; fv[5] <- 0.0;
+    fm[6] <- 0.0; fv[6] <- 0.0;
+    fm[7] <- 0.0; fv[7] <- 0.0;
+    fm[8] <- 0.0; fv[8] <- 0.0;
+    fm[9] <- 0.0; fv[9] <- 0.0;
+    fm[10] <- 0.0; fv[10] <- 0.0;
+    fm[11] <- 0.0; fv[11] <- 0.0;
+    fm[12] <- 0.0; fv[12] <- 0.0;
+    fm[13] <- 0.0; fv[13] <- 0.0;
+    fm[14] <- 0.0; fv[14] <- 0.0;
+    fm[15] <- 0.0; fv[15] <- 0.0;
+    $var: uint64 k <- 1; $var: bool ok <- true;
+    $while (k <= 50) {
+        $var: uint64 i <- 0; $while (i < 16) { fg[i] <- ((((i * 7 + k * 13) % 17) as float64) - 8.0) / 4.0; i += 1; }
+        $if (opt_adam_step(fw[0:16], fg[0:16], fm[0:16], fv[0:16], mk(0x3F891CD71551F588), mk(0x3FEB6CF106E41449), mk(0x3FEEEA61A1E40698), mk(0x3E45798EE2308C3A), mk(0x3F847AE147AE147B), k) != 0) { ok <- false; }
+        k += 1;
+    }
+    fe[0] <- mk(0x3FE3B714A404991A);
+    fe[1] <- mk(0xBFDC9565B11CC652);
+    fe[2] <- mk(0xBFFD50F8A58E360C);
+    fe[3] <- mk(0xBFEFB46725E095E2);
+    fe[4] <- mk(0xBFA813AF2D9D7666);
+    fe[5] <- mk(0xBFE11126D04EF204);
+    fe[6] <- mk(0xBFECC84082768811);
+    fe[7] <- mk(0x3FF6C8BDCD396AEF);
+    fe[8] <- mk(0x3FEA4DC0C897547C);
+    fe[9] <- mk(0xBFF5E4BE5C6F0630);
+    fe[10] <- mk(0xBFDDD2A8AD841547);
+    fe[11] <- mk(0x3FFDF3EF024AAF1C);
+    fe[12] <- mk(0x3FF49ECDAF901B66);
+    fe[13] <- mk(0x3FFDE0BEFDD4A3E5);
+    fe[14] <- mk(0x3FD0F040B0875476);
+    fe[15] <- mk(0x3FC7CF96B37B778D);
+    tk_check("optimizer_adam_three", ok && near(fw[0:16], fe[0:16], 16, 1.0e-12));
+
+    $ret;
+}
+$fn:"c_optimizer_sgd_three"() {
+    fw[0] <- mk(0x3FE4F2E91F29F5A0);
+    fw[1] <- mk(0xBFDD65D2C47F0648);
+    fw[2] <- mk(0xBFFD43E34EE50A24);
+    fw[3] <- mk(0xBFF04B755DEADE30);
+    fw[4] <- mk(0xBFB2C9BA8F91CF00);
+    fw[5] <- mk(0xBFDF26C6D11B46B8);
+    fw[6] <- mk(0xBFEE7090392AE214);
+    fw[7] <- mk(0x3FF729C8C8077850);
+    fw[8] <- mk(0x3FEA61DB07D18170);
+    fw[9] <- mk(0xBFF6BB9C7B791600);
+    fw[10] <- mk(0xBFDAF6701AEBFD68);
+    fw[11] <- mk(0x3FFDC1E53007F5EC);
+    fw[12] <- mk(0x3FF4AA1A3C855DE4);
+    fw[13] <- mk(0x3FFE1207692B7906);
+    fw[14] <- mk(0x3FD106930291F688);
+    fw[15] <- mk(0x3FCBD9AE65097A70);
+    fm[0] <- 0.0; fv[0] <- 0.0;
+    fm[1] <- 0.0; fv[1] <- 0.0;
+    fm[2] <- 0.0; fv[2] <- 0.0;
+    fm[3] <- 0.0; fv[3] <- 0.0;
+    fm[4] <- 0.0; fv[4] <- 0.0;
+    fm[5] <- 0.0; fv[5] <- 0.0;
+    fm[6] <- 0.0; fv[6] <- 0.0;
+    fm[7] <- 0.0; fv[7] <- 0.0;
+    fm[8] <- 0.0; fv[8] <- 0.0;
+    fm[9] <- 0.0; fv[9] <- 0.0;
+    fm[10] <- 0.0; fv[10] <- 0.0;
+    fm[11] <- 0.0; fv[11] <- 0.0;
+    fm[12] <- 0.0; fv[12] <- 0.0;
+    fm[13] <- 0.0; fv[13] <- 0.0;
+    fm[14] <- 0.0; fv[14] <- 0.0;
+    fm[15] <- 0.0; fv[15] <- 0.0;
+    $var: uint64 k <- 1; $var: bool ok <- true;
+    $while (k <= 50) {
+        $var: uint64 i <- 0; $while (i < 16) { fg[i] <- ((((i * 7 + k * 13) % 17) as float64) - 8.0) / 4.0; i += 1; }
+        $if (opt_sgd_step(fw[0:16], fg[0:16], fv[0:16], mk(0x3F891CD71551F588), mk(0x3FEB6CF106E41449), mk(0x3F847AE147AE147B)) != 0) { ok <- false; }
+        k += 1;
+    }
+    fe[0] <- mk(0x3FE016806A3D0E8A);
+    fe[1] <- mk(0xBFD96F5CCAD2934E);
+    fe[2] <- mk(0xBFFCBB3E8A7E8901);
+    fe[3] <- mk(0xBFEDECA41DD7DCCC);
+    fe[4] <- mk(0x3F78F5F93D6E007E);
+    fe[5] <- mk(0xBFE4F924F27FE487);
+    fe[6] <- mk(0xBFE87A8B8FEF3739);
+    fe[7] <- mk(0x3FF691DEF948471F);
+    fe[8] <- mk(0x3FE7D860D6F6C81D);
+    fe[9] <- mk(0xBFF30D89158A7524);
+    fe[10] <- mk(0xBFE1CF8FE8DC15B4);
+    fe[11] <- mk(0x3FFCE8CD37A75B11);
+    fe[12] <- mk(0x3FF5A96C5064FA6C);
+    fe[13] <- mk(0x3FFC73D71CC46E3E);
+    fe[14] <- mk(0x3FD00FF66CB18798);
+    fe[15] <- mk(0x3FC27130375C5997);
+    tk_check("optimizer_sgd_three", ok && near(fw[0:16], fe[0:16], 16, 1.0e-12));
+
+    $ret;
+}
+$fn:"c_optimizer_float_errors"() {
+    tk_check("optimizer_adam_zero_step", opt_adam_step(fw[0:2], fg[0:2], fm[0:2], fv[0:2], 0.1, 0.9, 0.99, 0.001, 0.0, 0) == 6330);
+    tk_check("optimizer_adam_length", opt_adam_step(fw[0:2], fg[0:3], fm[0:2], fv[0:2], 0.1, 0.9, 0.99, 0.001, 0.0, 1) == 6330 && opt_adam_step(fw[0:2], fg[0:2], fm[0:1], fv[0:2], 0.1, 0.9, 0.99, 0.001, 0.0, 1) == 6330 && opt_adam_step(fw[0:2], fg[0:2], fm[0:2], fv[0:1], 0.1, 0.9, 0.99, 0.001, 0.0, 1) == 6330);
+    tk_check("optimizer_sgd_length", opt_sgd_step(fw[0:2], fg[0:3], fv[0:2], 0.1, 0.9, 0.0) == 6330 && opt_sgd_step(fw[0:2], fg[0:2], fv[0:3], 0.1, 0.9, 0.0) == 6330);
+
+    $ret;
+}
+$fn:"c_cosine_zero"() {
+    tk_check("cosine_zero", opt_cosine_lr(mk(0x3FDEB9A5B30BD5EE), mk(0x3FB52C804D178198), 0, 1) - mk(0x3FDEB9A5B30BD5EE) < 1.0e-12 && mk(0x3FDEB9A5B30BD5EE) - opt_cosine_lr(mk(0x3FDEB9A5B30BD5EE), mk(0x3FB52C804D178198), 0, 1) < 1.0e-12);
+
+    $ret;
+}
+$fn:"c_cosine_one"() {
+    tk_check("cosine_one", opt_cosine_lr(mk(0x3FF85B86EC612F53), mk(0x3FB49B8627BAD597), 12, 7) - mk(0x3FB49B8627BAD597) < 1.0e-12 && mk(0x3FB49B8627BAD597) - opt_cosine_lr(mk(0x3FF85B86EC612F53), mk(0x3FB49B8627BAD597), 12, 7) < 1.0e-12);
+
+    $ret;
+}
+$fn:"c_cosine_two"() {
+    tk_check("cosine_two", opt_cosine_lr(mk(0x3FEFEA30B667D104), mk(0x3FAB5F14C844C66A), 1, 1) - mk(0x3FAB5F14C844C66A) < 1.0e-12 && mk(0x3FAB5F14C844C66A) - opt_cosine_lr(mk(0x3FEFEA30B667D104), mk(0x3FAB5F14C844C66A), 1, 1) < 1.0e-12);
+
+    $ret;
+}
+$fn:"c_cosine_three"() {
+    tk_check("cosine_three", opt_cosine_lr(mk(0x3FFAF47BF4CC4CF8), mk(0x3FA8D96B4735A9F8), 0, 1000) - mk(0x3FFAF47BF4CC4CF8) < 1.0e-12 && mk(0x3FFAF47BF4CC4CF8) - opt_cosine_lr(mk(0x3FFAF47BF4CC4CF8), mk(0x3FA8D96B4735A9F8), 0, 1000) < 1.0e-12);
+
+    $ret;
+}
+$fn:"c_cosine_four"() {
+    tk_check("cosine_four", opt_cosine_lr(mk(0x3FD9919F5D408B1E), mk(0x3FAC2B0DD4E4A198), 0, 7) - mk(0x3FD9919F5D408B1E) < 1.0e-12 && mk(0x3FD9919F5D408B1E) - opt_cosine_lr(mk(0x3FD9919F5D408B1E), mk(0x3FAC2B0DD4E4A198), 0, 7) < 1.0e-12);
+
+    $ret;
+}
+$fn:"c_cosine_five"() {
+    tk_check("cosine_five", opt_cosine_lr(mk(0x3FFBF0FA0301F39C), mk(0x3FB37F4E25743729), 6, 7) - mk(0x3FC4558C680970C8) < 1.0e-12 && mk(0x3FC4558C680970C8) - opt_cosine_lr(mk(0x3FFBF0FA0301F39C), mk(0x3FB37F4E25743729), 6, 7) < 1.0e-12);
+
+    $ret;
+}
+$fn:"c_cosine_six"() {
+    tk_check("cosine_six", opt_cosine_lr(mk(0x3FF66581E6E245CD), mk(0x3FB88CB55E6DBE90), 3, 7) - mk(0x3FEC92B8E13CA01E) < 1.0e-12 && mk(0x3FEC92B8E13CA01E) - opt_cosine_lr(mk(0x3FF66581E6E245CD), mk(0x3FB88CB55E6DBE90), 3, 7) < 1.0e-12);
+
+    $ret;
+}
+$fn:"c_cosine_seven"() {
+    tk_check("cosine_seven", opt_cosine_lr(mk(0x3FFD2FCB9B53A8DA), mk(0x3FB83187685F7269), 1, 10) - mk(0x3FFC826B9EFD1188) < 1.0e-12 && mk(0x3FFC826B9EFD1188) - opt_cosine_lr(mk(0x3FFD2FCB9B53A8DA), mk(0x3FB83187685F7269), 1, 10) < 1.0e-12);
+
+    $ret;
+}
+$fn:"c_cosine_zero_total"() {
+    tk_check("cosine_zero_total_returns_floor", opt_cosine_lr(1.0, 0.25, 7, 0) == 0.25);
+
+    $ret;
+}
+$fn:"c_schedules"() {
+    tk_check("step_lr_zero", opt_step_lr(758095, 140, 27, 11101) == 92);
+    tk_check("step_lr_one", opt_step_lr(80166, 30, 0, 47396) == 80166);
+    tk_check("step_lr_two", opt_step_lr(845430, 174, 7, 45143) == 90);
+    tk_check("step_lr_three", opt_step_lr(1023069, 4, 29, 47411) == 1023069);
+    tk_check("step_lr_four", opt_step_lr(1019069, 84, 1, 15304) == 0);
+    tk_check("step_lr_five", opt_step_lr(889987, 107, 5, 51045) == 4657);
+    tk_check("step_lr_six", opt_step_lr(15606, 165, 14, 61264) == 7434);
+    tk_check("step_lr_seven", opt_step_lr(1035028, 168, 24, 32073) == 6933);
+    tk_check("step_lr_eight", opt_step_lr(970445, 176, 19, 54205) == 175753);
+    tk_check("step_lr_nine", opt_step_lr(535307, 166, 7, 9506) == 0);
+    tk_check("step_lr_ten", opt_step_lr(979537, 54, 7, 60695) == 572393);
+    tk_check("step_lr_eleven", opt_step_lr(757324, 39, 21, 50673) == 585569);
+    tk_check("step_lr_twelve", opt_step_lr(489538, 179, 5, 48876) == 0);
+    tk_check("step_lr_thirteen", opt_step_lr(192502, 55, 16, 64856) == 186571);
+    tk_check("step_lr_fourteen", opt_step_lr(440450, 188, 4, 59503) == 4670);
+    tk_check("step_lr_fifteen", opt_step_lr(586768, 154, 5, 13845) == 0);
+    tk_check("step_lr_sixteen", opt_step_lr(506966, 143, 8, 36610) == 15);
+    tk_check("step_lr_seventeen", opt_step_lr(497191, 98, 4, 44937) == 45);
+    tk_check("step_lr_eighteen", opt_step_lr(784797, 141, 18, 37186) == 14849);
+    tk_check("step_lr_nineteen", opt_step_lr(49834, 193, 6, 5672) == 0);
+    tk_check("step_lr_twenty", opt_step_lr(852180, 120, 22, 4511) == 0);
+    tk_check("step_lr_twenty_one", opt_step_lr(698938, 49, 15, 39323) == 150972);
+    tk_check("step_lr_twenty_two", opt_step_lr(881466, 109, 3, 50795) == 67);
+    tk_check("step_lr_twenty_three", opt_step_lr(337891, 170, 9, 61597) == 110690);
+    tk_check("step_lr_twenty_four", opt_step_lr(175423, 177, 17, 35493) == 377);
+    tk_check("step_lr_twenty_five", opt_step_lr(467854, 71, 24, 21896) == 52220);
+    tk_check("step_lr_twenty_six", opt_step_lr(363129, 197, 18, 13565) == 0);
+    tk_check("step_lr_twenty_seven", opt_step_lr(695923, 57, 0, 30422) == 695923);
+    tk_check("step_lr_twenty_eight", opt_step_lr(996156, 172, 1, 6882) == 0);
+    tk_check("step_lr_twenty_nine", opt_step_lr(426748, 114, 20, 53312) == 152008);
+    tk_check("step_lr_thirty", opt_step_lr(914076, 163, 9, 29929) == 0);
+    tk_check("step_lr_thirty_one", opt_step_lr(192005, 65, 16, 3593) == 0);
+    tk_check("step_lr_thirty_two", opt_step_lr(42087, 14, 3, 4119) == 0);
+    tk_check("step_lr_thirty_three", opt_step_lr(12993, 172, 12, 25231) == 0);
+    tk_check("step_lr_thirty_four", opt_step_lr(237189, 198, 29, 24310) == 615);
+    tk_check("step_lr_thirty_five", opt_step_lr(89450, 90, 24, 50383) == 40642);
+    tk_check("step_lr_thirty_six", opt_step_lr(364219, 172, 18, 53461) == 58248);
+    tk_check("step_lr_thirty_seven", opt_step_lr(564178, 155, 0, 47303) == 564178);
+    tk_check("step_lr_thirty_eight", opt_step_lr(44641, 133, 26, 35012) == 1942);
+    tk_check("step_lr_thirty_nine", opt_step_lr(825172, 122, 4, 3997) == 0);
+    ms[0] <- 4;
+    tk_check("multistep_zero", opt_multistep_lr(452778, 40, ms[0:1], 61623) == 425743);
+    ms[0] <- 40;
+    ms[1] <- 53;
+    ms[2] <- 56;
+    tk_check("multistep_one", opt_multistep_lr(438645, 42, ms[0:3], 13635) == 91261);
+    ms[0] <- 6;
+    ms[1] <- 18;
+    ms[2] <- 19;
+    ms[3] <- 33;
+    tk_check("multistep_two", opt_multistep_lr(1019621, 81, ms[0:4], 1893) == 0);
+    tk_check("multistep_three", opt_multistep_lr(3273, 27, ms[0:0], 52281) == 3273);
+    tk_check("multistep_four", opt_multistep_lr(654452, 70, ms[0:0], 16747) == 654452);
+    ms[0] <- 5;
+    ms[1] <- 8;
+    ms[2] <- 45;
+    ms[3] <- 69;
+    ms[4] <- 82;
+    tk_check("multistep_five", opt_multistep_lr(409902, 64, ms[0:5], 54283) == 232927);
+    ms[0] <- 8;
+    ms[1] <- 18;
+    ms[2] <- 50;
+    ms[3] <- 89;
+    tk_check("multistep_six", opt_multistep_lr(1005885, 51, ms[0:4], 35201) == 155864);
+    ms[0] <- 3;
+    ms[1] <- 73;
+    tk_check("multistep_seven", opt_multistep_lr(238226, 79, ms[0:2], 25171) == 35139);
+    ms[0] <- 37;
+    ms[1] <- 39;
+    ms[2] <- 65;
+    ms[3] <- 66;
+    tk_check("multistep_eight", opt_multistep_lr(470322, 31, ms[0:4], 46352) == 470322);
+    ms[0] <- 47;
+    ms[1] <- 61;
+    ms[2] <- 71;
+    ms[3] <- 81;
+    tk_check("multistep_nine", opt_multistep_lr(895885, 48, ms[0:4], 26945) == 368341);
+    ms[0] <- 4;
+    ms[1] <- 6;
+    ms[2] <- 21;
+    ms[3] <- 34;
+    ms[4] <- 97;
+    tk_check("multistep_ten", opt_multistep_lr(321227, 14, ms[0:5], 2245) == 372);
+    ms[0] <- 74;
+    ms[1] <- 80;
+    tk_check("multistep_eleven", opt_multistep_lr(993318, 30, ms[0:2], 21582) == 993318);
+    ms[0] <- 34;
+    ms[1] <- 59;
+    ms[2] <- 81;
+    tk_check("multistep_twelve", opt_multistep_lr(404750, 16, ms[0:3], 42281) == 404750);
+    ms[0] <- 14;
+    ms[1] <- 59;
+    ms[2] <- 73;
+    ms[3] <- 85;
+    tk_check("multistep_thirteen", opt_multistep_lr(993392, 18, ms[0:4], 45901) == 695765);
+    ms[0] <- 13;
+    ms[1] <- 45;
+    tk_check("multistep_fourteen", opt_multistep_lr(603622, 5, ms[0:2], 56039) == 603622);
+    ms[0] <- 5;
+    ms[1] <- 46;
+    ms[2] <- 64;
+    ms[3] <- 79;
+    tk_check("multistep_fifteen", opt_multistep_lr(735751, 7, ms[0:4], 31491) == 353539);
+    ms[0] <- 11;
+    ms[1] <- 74;
+    ms[2] <- 76;
+    tk_check("multistep_sixteen", opt_multistep_lr(168487, 87, ms[0:3], 16201) == 2545);
+    ms[0] <- 11;
+    ms[1] <- 73;
+    ms[2] <- 88;
+    ms[3] <- 93;
+    tk_check("multistep_seventeen", opt_multistep_lr(713626, 23, ms[0:4], 13230) == 144062);
+    ms[0] <- 15;
+    ms[1] <- 21;
+    ms[2] <- 53;
+    ms[3] <- 82;
+    tk_check("multistep_eighteen", opt_multistep_lr(471473, 9, ms[0:4], 50825) == 471473);
+    tk_check("multistep_nineteen", opt_multistep_lr(182057, 2, ms[0:0], 27769) == 182057);
+    ms[0] <- 19;
+    ms[1] <- 58;
+    tk_check("multistep_twenty", opt_multistep_lr(680144, 50, ms[0:2], 35880) == 372368);
+    ms[0] <- 9;
+    ms[1] <- 15;
+    ms[2] <- 27;
+    ms[3] <- 37;
+    ms[4] <- 57;
+    tk_check("multistep_twenty_one", opt_multistep_lr(963250, 81, ms[0:5], 25115) == 7951);
+    ms[0] <- 39;
+    ms[1] <- 73;
+    ms[2] <- 74;
+    tk_check("multistep_twenty_two", opt_multistep_lr(58735, 24, ms[0:3], 62140) == 58735);
+    ms[0] <- 33;
+    ms[1] <- 75;
+    ms[2] <- 81;
+    tk_check("multistep_twenty_three", opt_multistep_lr(3557, 81, ms[0:3], 54808) == 2080);
+    ms[0] <- 53;
+    ms[1] <- 65;
+    tk_check("multistep_twenty_four", opt_multistep_lr(171018, 51, ms[0:2], 16661) == 171018);
+    tk_check("warmup_zero", opt_linear_warmup(695148, 32, 30) == 695148);
+    tk_check("warmup_one", opt_linear_warmup(873438, 12, 44) == 238210);
+    tk_check("warmup_two", opt_linear_warmup(130087, 42, 37) == 130087);
+    tk_check("warmup_three", opt_linear_warmup(762968, 33, 48) == 524540);
+    tk_check("warmup_four", opt_linear_warmup(513148, 30, 3) == 513148);
+    tk_check("warmup_five", opt_linear_warmup(3821, 8, 41) == 745);
+    tk_check("warmup_six", opt_linear_warmup(972082, 54, 26) == 972082);
+    tk_check("warmup_seven", opt_linear_warmup(586782, 6, 44) == 80015);
+    tk_check("warmup_eight", opt_linear_warmup(702394, 24, 29) == 581291);
+    tk_check("warmup_nine", opt_linear_warmup(415784, 6, 25) == 99788);
+    tk_check("warmup_ten", opt_linear_warmup(242014, 41, 49) == 202501);
+    tk_check("warmup_eleven", opt_linear_warmup(287668, 27, 45) == 172600);
+    tk_check("warmup_twelve", opt_linear_warmup(936888, 36, 4) == 936888);
+    tk_check("warmup_thirteen", opt_linear_warmup(177068, 14, 18) == 137719);
+    tk_check("warmup_fourteen", opt_linear_warmup(713704, 51, 44) == 713704);
+    tk_check("warmup_fifteen", opt_linear_warmup(624889, 10, 1) == 624889);
+    tk_check("warmup_sixteen", opt_linear_warmup(759209, 54, 34) == 759209);
+    tk_check("warmup_seventeen", opt_linear_warmup(233170, 16, 32) == 116585);
+    tk_check("warmup_eighteen", opt_linear_warmup(406065, 44, 4) == 406065);
+    tk_check("warmup_nineteen", opt_linear_warmup(907469, 47, 4) == 907469);
+    tk_check("warmup_twenty", opt_linear_warmup(599789, 55, 15) == 599789);
+    tk_check("warmup_twenty_one", opt_linear_warmup(752637, 40, 43) == 700127);
+    tk_check("warmup_twenty_two", opt_linear_warmup(660123, 47, 26) == 660123);
+    tk_check("warmup_twenty_three", opt_linear_warmup(223930, 27, 1) == 223930);
+    tk_check("warmup_twenty_four", opt_linear_warmup(15074, 16, 45) == 5359);
+    tk_check("warmup_twenty_five", opt_linear_warmup(787682, 15, 14) == 787682);
+    tk_check("warmup_twenty_six", opt_linear_warmup(33850, 7, 0) == 33850);
+    tk_check("warmup_twenty_seven", opt_linear_warmup(568108, 2, 49) == 23188);
+    tk_check("warmup_twenty_eight", opt_linear_warmup(881293, 59, 25) == 881293);
+    tk_check("warmup_twenty_nine", opt_linear_warmup(1038595, 7, 29) == 250695);
+    tk_check("poly_zero", opt_poly_lr(731565, 92, 58, 2) == 0);
+    tk_check("poly_one", opt_poly_lr(520132, 118, 13, 0) == 0);
+    tk_check("poly_two", opt_poly_lr(807196, 100, 0, 0) == 0);
+    tk_check("poly_three", opt_poly_lr(644843, 88, 99, 4) == 88);
+    tk_check("poly_four", opt_poly_lr(474119, 63, 12, 4) == 0);
+    tk_check("poly_five", opt_poly_lr(592083, 116, 24, 1) == 0);
+    tk_check("poly_six", opt_poly_lr(612095, 6, 40, 1) == 520275);
+    tk_check("poly_seven", opt_poly_lr(376205, 54, 21, 2) == 0);
+    tk_check("poly_eight", opt_poly_lr(967122, 67, 19, 0) == 0);
+    tk_check("poly_nine", opt_poly_lr(413218, 31, 97, 0) == 413218);
+    tk_check("poly_ten", opt_poly_lr(986398, 101, 42, 3) == 0);
+    tk_check("poly_eleven", opt_poly_lr(785830, 117, 97, 0) == 0);
+    tk_check("poly_twelve", opt_poly_lr(572070, 93, 67, 4) == 0);
+    tk_check("poly_thirteen", opt_poly_lr(86412, 39, 0, 1) == 0);
+    tk_check("poly_fourteen", opt_poly_lr(474198, 57, 47, 3) == 0);
+    tk_check("poly_fifteen", opt_poly_lr(231065, 100, 76, 4) == 0);
+    tk_check("poly_sixteen", opt_poly_lr(1044992, 15, 7, 0) == 0);
+    tk_check("poly_seventeen", opt_poly_lr(315593, 47, 10, 3) == 0);
+    tk_check("poly_eighteen", opt_poly_lr(574747, 72, 43, 0) == 0);
+    tk_check("poly_nineteen", opt_poly_lr(850432, 111, 57, 3) == 0);
+    tk_check("poly_twenty", opt_poly_lr(797851, 2, 58, 1) == 770337);
+    tk_check("poly_twenty_one", opt_poly_lr(509227, 112, 58, 0) == 0);
+    tk_check("poly_twenty_two", opt_poly_lr(915435, 37, 35, 2) == 0);
+    tk_check("poly_twenty_three", opt_poly_lr(463895, 12, 96, 2) == 355169);
+    tk_check("poly_twenty_four", opt_poly_lr(772443, 39, 57, 2) == 77025);
+    tk_check("poly_twenty_five", opt_poly_lr(508032, 8, 48, 0) == 508032);
+    tk_check("poly_twenty_six", opt_poly_lr(861420, 40, 86, 4) == 70492);
+    tk_check("poly_twenty_seven", opt_poly_lr(91768, 94, 66, 3) == 0);
+    tk_check("poly_twenty_eight", opt_poly_lr(516487, 24, 64, 2) == 201752);
+    tk_check("poly_twenty_nine", opt_poly_lr(199135, 26, 28, 1) == 14223);
+    tk_check("one_cycle_zero", opt_one_cycle(1042051, 43, 65, 50) == 694700);
+    tk_check("one_cycle_one", opt_one_cycle(305486, 18, 15, 100) == 0);
+    tk_check("one_cycle_two", opt_one_cycle(1040188, 26, 88, 30) == 1040188);
+    tk_check("one_cycle_three", opt_one_cycle(472474, 28, 44, 30) == 243857);
+    tk_check("one_cycle_four", opt_one_cycle(596533, 107, 25, 30) == 0);
+    tk_check("one_cycle_five", opt_one_cycle(517531, 50, 73, 30) == 228907);
+    tk_check("one_cycle_six", opt_one_cycle(618765, 10, 16, 150) == 257818);
+    tk_check("one_cycle_seven", opt_one_cycle(211185, 71, 61, 50) == 0);
+    tk_check("one_cycle_eight", opt_one_cycle(25133, 1, 94, 100) == 267);
+    tk_check("one_cycle_nine", opt_one_cycle(291145, 110, 97, 150) == 0);
+    tk_check("one_cycle_ten", opt_one_cycle(942541, 114, 1, 10) == 0);
+    tk_check("one_cycle_eleven", opt_one_cycle(406563, 14, 60, 100) == 94864);
+    tk_check("one_cycle_twelve", opt_one_cycle(172961, 44, 68, 150) == 74610);
+    tk_check("one_cycle_thirteen", opt_one_cycle(890518, 108, 77, 0) == 0);
+    tk_check("one_cycle_fourteen", opt_one_cycle(1003714, 2, 13, 30) == 669142);
+    tk_check("one_cycle_fifteen", opt_one_cycle(673073, 70, 84, 30) == 159712);
+    tk_check("one_cycle_sixteen", opt_one_cycle(161302, 119, 83, 50) == 0);
+    tk_check("one_cycle_seventeen", opt_one_cycle(560994, 8, 44, 150) == 67999);
+    tk_check("one_cycle_eighteen", opt_one_cycle(230980, 4, 62, 50) == 29803);
+    tk_check("one_cycle_nineteen", opt_one_cycle(295748, 68, 25, 100) == 0);
+    tk_check("one_cycle_twenty", opt_one_cycle(752295, 96, 82, 150) == 0);
+    tk_check("one_cycle_twenty_one", opt_one_cycle(326781, 40, 50, 30) == 93366);
+    tk_check("one_cycle_twenty_two", opt_one_cycle(305797, 116, 54, 30) == 0);
+    tk_check("one_cycle_twenty_three", opt_one_cycle(531959, 101, 83, 10) == 0);
+    tk_check("one_cycle_twenty_four", opt_one_cycle(564834, 114, 70, 150) == 0);
+    tk_check("one_cycle_twenty_five", opt_one_cycle(661, 14, 73, 100) == 126);
+    tk_check("one_cycle_twenty_six", opt_one_cycle(948585, 119, 28, 100) == 0);
+    tk_check("one_cycle_twenty_seven", opt_one_cycle(205313, 110, 56, 50) == 0);
+    tk_check("one_cycle_twenty_eight", opt_one_cycle(16582, 86, 33, 0) == 0);
+    tk_check("one_cycle_twenty_nine", opt_one_cycle(181487, 45, 57, 100) == 143279);
+    tk_check("bias_correction_zero", opt_bias_correction_q16(32702, 53) == 65536);
+    tk_check("bias_correction_one", opt_bias_correction_q16(15972, 8) == 65536);
+    tk_check("bias_correction_two", opt_bias_correction_q16(41386, 2) == 39401);
+    tk_check("bias_correction_three", opt_bias_correction_q16(60811, 55) == 64474);
+    tk_check("bias_correction_four", opt_bias_correction_q16(28623, 2) == 53035);
+    tk_check("bias_correction_five", opt_bias_correction_q16(30710, 36) == 65536);
+    tk_check("bias_correction_six", opt_bias_correction_q16(24126, 27) == 65536);
+    tk_check("bias_correction_seven", opt_bias_correction_q16(28702, 24) == 65536);
+    tk_check("bias_correction_eight", opt_bias_correction_q16(48016, 43) == 65536);
+    tk_check("bias_correction_nine", opt_bias_correction_q16(50490, 33) == 65526);
+    tk_check("bias_correction_ten", opt_bias_correction_q16(45036, 59) == 65536);
+    tk_check("bias_correction_eleven", opt_bias_correction_q16(13623, 18) == 65536);
+    tk_check("bias_correction_twelve", opt_bias_correction_q16(16746, 33) == 65536);
+    tk_check("bias_correction_thirteen", opt_bias_correction_q16(60855, 48) == 63674);
+    tk_check("bias_correction_fourteen", opt_bias_correction_q16(9435, 43) == 65536);
+
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    c_optimizer_adam_zero();
+    c_optimizer_sgd_zero();
+    c_optimizer_adam_one();
+    c_optimizer_sgd_one();
+    c_optimizer_adam_two();
+    c_optimizer_sgd_two();
+    c_optimizer_adam_three();
+    c_optimizer_sgd_three();
+    c_optimizer_float_errors();
+    c_cosine_zero();
+    c_cosine_one();
+    c_cosine_two();
+    c_cosine_three();
+    c_cosine_four();
+    c_cosine_five();
+    c_cosine_six();
+    c_cosine_seven();
+    c_cosine_zero_total();
+    c_schedules();
+    $ret tk_finish();
+}

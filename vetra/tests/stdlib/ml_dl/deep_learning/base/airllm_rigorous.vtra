@@ -1,0 +1,47 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::deep_learning::base;
+$buf[uint64:5] st; $buf[uint64:5] ep; $buf[uint8:64] d;
+$fn:"rnd"(&uint64 s, uint64 bound) -> uint64 { *s <- (*s * 1103515245 + 12345) % 2147483648; $ret (*s // 65536) % bound; }
+$fn:"fold"(uint64 h, uint64 v) -> uint64 { $ret (h * 131 + v) % 1000000007; }
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 17; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0; $var: uint64 h <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0; $var: uint64 bad <- 0;
+    tk_init();
+    $while (i < 200) {
+        n <- rnd(&s, 65); j <- 0; $while (j < n) { d[j] <- rnd(&s, 256) as uint8; j += 1; }
+        h <- fold(h, alm_crc32c(d[0:n]));
+        i += 1;
+    }
+    tk_u64(h); tk_u64(alm_crc32c(d[0:0])); tk_nl();
+    d[0] <- 49; d[1] <- 50; d[2] <- 51; d[3] <- 52; d[4] <- 53; d[5] <- 54; d[6] <- 55; d[7] <- 56; d[8] <- 57; tk_u64(alm_crc32c(d[0:9])); tk_nl();
+    i <- 0; h <- 0; h2 <- 0; h3 <- 0;
+    $while (i < 300) {
+        n <- rnd(&s, 100000); a <- rnd(&s, 3);
+        h <- fold(h, alm_layer_bytes(n, a)); h2 <- fold(h2, alm_kv_pages(n, rnd(&s, 70)));
+        h3 <- fold(h3, alm_kv_bytes(rnd(&s, 5000), 1 + rnd(&s, 40), 1 + rnd(&s, 40), 1 + rnd(&s, 130), 4 * (1 + rnd(&s, 4))));
+        b <- rnd(&s, 100); c <- rnd(&s, 100);
+        h <- fold(h, alm_kv_tier(n % 100, b, c)); h2 <- fold(h2, (alm_budget_check(n, b, n + c) + 100000) as uint64);
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_u64(h3); tk_nl();
+    tk_u64(alm_layer_bytes(1, ALM_COMP_BLOCK_FOUR)); tk_u64(alm_layer_bytes(0, ALM_COMP_BLOCK_EIGHT)); tk_u64(alm_layer_bytes(64, ALM_COMP_BLOCK_EIGHT)); tk_u64(alm_layer_bytes(65, ALM_COMP_BLOCK_EIGHT)); tk_u64(alm_layer_bytes(3, 7)); tk_u64(alm_kv_pages(5, 0)); tk_u64(alm_kv_pages(0, 16)); tk_nl();
+    tk_i64(alm_arch_known(12)); tk_i64(alm_arch_known(13)); tk_i64(alm_moe_check(7, 8)); tk_i64(alm_moe_check(8, 8)); tk_i64(alm_rope_crop_ok(0)); tk_i64(alm_rope_crop_ok(5)); tk_i64(alm_budget_check(5, 5, 10)); tk_i64(alm_budget_check(5, 6, 10)); tk_nl();
+    alm_ring_init(st[0:5], ep[0:5]); bad <- 0; h <- 0;
+    $while (alm_ring_acquire(st[0:5], ep[0:5]) != ALM_NO_SLOT) { bad += 1; }
+    tk_u64(bad); tk_u64(alm_ring_acquire(st[0:5], ep[0:5])); tk_nl();
+    alm_ring_init(st[0:5], ep[0:5]); i <- 0; h <- 0; h2 <- 0; h3 <- 0;
+    $while (i < 400) {
+        a <- rnd(&s, 5); b <- rnd(&s, 4);
+        $if (rnd(&s, 3) == 0) { alm_ring_rotate(st[0:5], ep[0:5], a); h <- fold(h, ep[a]); }
+        $else { h <- fold(h, (alm_ring_mark(st[0:5], a, b) + 100000) as uint64); h <- fold(h, st[a]); }
+        h2 <- fold(h2, alm_ring_acquire(st[0:5], ep[0:5]) % 1000);
+        h3 <- fold(h3, (alm_ring_pin_valid(ep[0:5], a, rnd(&s, 3)) + 100000) as uint64);
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_u64(h3); tk_i64(alm_ring_mark(st[0:5], 9, 1)); tk_i64(alm_ring_pin_valid(ep[0:5], 9, 0)); tk_nl();
+    i <- 0; bad <- 0;
+    $while (i < 9) { j <- 0; $while (j < 9) { $if (j == 8 && alm_fsm_next(i, j) != ALM_ST_FAULT) { bad += 1; } $if (i == 8 && alm_fsm_next(i, j) != ALM_ST_FAULT) { bad += 1; } $if (j == 7 && i != 8 && alm_fsm_next(i, j) != ALM_ST_IDLE) { bad += 1; } j += 1; } i += 1; }
+    tk_u64(bad); tk_u64(alm_fsm_next(0, 0)); tk_u64(alm_fsm_next(0, 1)); tk_u64(alm_fsm_next(2, 2)); tk_u64(alm_fsm_next(3, 3)); tk_u64(alm_fsm_next(3, 5)); tk_u64(alm_fsm_next(6, 2)); tk_nl();
+    tk_i64(alm_split_checkpoint()); tk_i64(alm_stream_layer()); tk_i64(alm_decrypt_shard()); tk_i64(alm_train_layerwise()); tk_i64(alm_swarm_dispatch()); tk_nl();
+    $ret tk_finish();
+}

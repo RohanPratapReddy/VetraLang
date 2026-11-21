@@ -12,4 +12,4 @@ WebAssembly text assembly (llvm-mc syntax) assembled to relocatable wasm objects
 
 ## Verification
 
-Assembled, disassembled, template parsed with the LLVM object tools and (when Node.js is present) validated, instantiated and run: see `tests/platform/vdk/seed_targets/run.sh`. The objects are relocatable: linking them into a module needs a wasm linker that is not available here. See `GAPS.md` in `../..`.
+Assembled, disassembled, template parsed with the LLVM object tools and (when Node.js is present) validated, instantiated and run: see `tests/platform/vdk/seed/targets/run.sh`. The objects are relocatable: linking them into a module needs a wasm linker that is not available here. See `GAPS.md` in `../..`.

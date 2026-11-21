@@ -1,0 +1,20 @@
+$lang: 6;
+# fsm_smoke : bit level, complex, special and random functions of numerics_float, micro units.
+$import: $tk::testkit;
+$import: $sm::numerics::float;
+$buf[int64:8] a; $buf[int64:3] o3x; $buf[float64:3] o3;
+$fn:"m6"(float64 v) -> int64 { $ret num_lround(v * 1000000.0); }
+$fn:"main"() -> int64 {
+    $var: float64 re <- 0.0; $var: float64 im <- 0.0; $var: int64 q <- 0; $var: uint64 st <- 12345;
+    tk_init();
+    tk_i64(num_fpclassify(1.5)); tk_i64(num_fpclassify(0.0)); tk_i64(num_isnormal(2.5) as int64); tk_i64(num_ilogb(40.0)); tk_str(" "); tk_i64(m6(num_nextafter(1.0, 2.0) - 1.0 + 1.0)); tk_str(" "); tk_i64(m6(num_remainder(7.0, 2.0))); tk_str(" "); tk_i64(m6(num_fma(2.0, 3.0, 4.0))); tk_nl();
+    num_csqrt(0.0 - 4.0, 0.0, &re, &im); tk_i64(m6(re)); tk_str(" "); tk_i64(m6(im)); tk_str(" "); num_cexp(0.0, 3.141592653589793, &re, &im); tk_i64(m6(re)); tk_str(" "); tk_i64(m6(im)); tk_str(" ");
+    num_casin(2.0, 0.0, &re, &im); tk_i64(m6(re)); tk_str(" "); tk_i64(m6(im)); tk_str(" "); num_ctan(1.0, 1.0, &re, &im); tk_i64(m6(re)); tk_str(" "); tk_i64(m6(im)); tk_nl();
+    tk_i64(m6(num_riemann_zeta(2.0))); tk_str(" "); tk_i64(m6(num_riemann_zeta(0.0 - 1.0))); tk_str(" "); tk_i64(m6(num_expint(1.0))); tk_str(" "); tk_i64(m6(num_expint(0.0 - 1.0))); tk_nl();
+    tk_i64(m6(num_cyl_bessel_j(0.0, 2.5))); tk_str(" "); tk_i64(m6(num_cyl_bessel_j(1.5, 30.0))); tk_str(" "); tk_i64(m6(num_cyl_bessel_i(1.0, 2.0))); tk_str(" "); tk_i64(m6(num_cyl_bessel_k(1.0, 2.0))); tk_str(" "); tk_i64(m6(num_cyl_neumann(0.0, 2.0))); tk_str(" "); tk_i64(m6(num_cyl_neumann(0.5, 2.0))); tk_nl();
+    tk_i64(m6(num_sph_bessel(2, 3.0))); tk_str(" "); tk_i64(m6(num_sph_neumann(1, 2.0))); tk_str(" "); tk_i64(m6(num_legendre(3, 0.5))); tk_str(" "); tk_i64(m6(num_hermite(3, 1.5))); tk_str(" "); tk_i64(m6(num_laguerre(3, 2.0))); tk_str(" "); tk_i64(m6(num_assoc_legendre(2, 1, 0.5))); tk_nl();
+    a[0] <- 0; a[1] <- 1; a[2] <- 2; a[3] <- 3; a[4] <- 4; num_shuffle(&st, a[0:5]); i_sum(a[0:5]); tk_nl();
+    num_unit_sphere_point(&st, o3[0:3]); tk_i64(m6(o3[0] * o3[0] + o3[1] * o3[1] + o3[2] * o3[2])); tk_nl();
+    $ret tk_finish();
+}
+$fn:"i_sum"(&[int64] v) { $var: int64 s <- 0; $var: int64 i <- 0; $while (i < v.len) { s <- s + v[i]; i <- i + 1; } tk_i64(s); }

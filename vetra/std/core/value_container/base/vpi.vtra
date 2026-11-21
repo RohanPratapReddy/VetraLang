@@ -1,0 +1,71 @@
+$lang: 1;
+# value_container.vtra : facade of the unified value container (docs/conventions/unified-value-container-format.md): the one value format of storage,
+# of the transfer between compiler and platform parts, and of the segments of distributed computing. Reference codec: encode, decode, verify,
+# canonical check, limits (seal and encryption: std/core/value_container/sealed). Not used for the in memory typed variables (their dtype tags and layouts are unchanged). Parts in `value_container/`:
+#
+#   errors      ValueContainerError, band E14900 .. E14929 as int64 status constants
+#   bitstream   most significant bit first field reads and writes at any bit offset, byte loads and stores
+#   limits      ValueLimits, the layouts (packed, bytes, mapped) and the limit classes (storage, network, untrusted)
+#   count       alignment modes, the canonical width of the count K, count read and write
+#   header      the 64 bit fixed part: run_meta, B, mode, domain, subtype, flags, N; domain rules; strict header decode and encode
+#   element     element patterns of the payload, byte order rule
+#   scalar      value rules of scalar and complex elements (canonical NaN, reduced fractions, decimal digits, scalar values)
+#   text        well formedness of the text domain
+#   address     the address domain (relative, content hash, store reference)
+#   tensor      the tensor domain: descriptor plus one bulk element segment
+#   struct      the struct domain and the recursive verifier of one logical value, chunk chains, seal trailer shape
+#   canonical   canonical encoders, chunked encoding, whole buffer canonical check
+#   record      record adapter helper: one message or record as one sequential struct of scalar, byte and text fields (writer and reader)
+#   record_helpers  cheap additions to the record API: put_void, int and float runs, flagged runs, nested records, length limited next_text and next_bytes
+# Status: docs/.vetra/std/core/value_container/base/GAPS.md; names and conventions: docs/.vetra/std/core/value_container/base/INTERFACES.md.
+# Import: $import: $sc::value_container::base;   (compile with --root sc=<this directory>; no crypto root is needed, seal and encryption live in std/core/value_container/sealed)
+
+$pub $module: errors;
+$pub $module: bitstream;
+$pub $module: limits;
+$pub $module: count;
+$pub $module: header;
+$pub $module: element;
+$pub $module: scalar;
+$pub $module: text;
+$pub $module: address;
+$pub $module: tensor;
+$pub $module: struct;
+$pub $module: canonical;
+$pub $module: record;
+$pub $module: record_helpers;
+# exports: begin
+$export: { value_container_record_put_void, value_container_record_put_int_run, value_container_record_put_float_run, value_container_record_put_run_flags, value_container_record_put_nested, value_container_record_next_limited, value_container_record_next_text_limited, value_container_record_next_bytes_limited, RecordReader, RecordWriter, value_container_record_begin, value_container_record_close, value_container_record_finish, value_container_record_open, value_container_record_peek, value_container_record_put_address_hash, value_container_record_put_address_store, value_container_record_put_bytes, value_container_record_put_child, value_container_record_put_int, value_container_record_put_run, value_container_record_put_scalar, value_container_record_put_tensor, value_container_record_put_text, value_container_record_put_uint, value_container_record_next_address_hash, value_container_record_next_bytes, value_container_record_next_child, value_container_record_next_int, value_container_record_next_run, value_container_record_next_scalar, value_container_record_next_tensor, value_container_record_next_text, value_container_record_next_uint,
+    ContainerHeader, ERR_VALUE_CONTAINER_BAD_ADDRESS, ERR_VALUE_CONTAINER_BAD_DOMAIN_OR_SUBTYPE, ERR_VALUE_CONTAINER_BAD_ELEMENT_WIDTH,
+    ERR_VALUE_CONTAINER_BAD_FLAGS, ERR_VALUE_CONTAINER_BAD_RUN_META, ERR_VALUE_CONTAINER_BAD_STRUCT, ERR_VALUE_CONTAINER_BAD_TENSOR,
+    ERR_VALUE_CONTAINER_CHUNK_VIOLATION, ERR_VALUE_CONTAINER_COUNT_TOO_WIDE, ERR_VALUE_CONTAINER_DEPTH_EXCEEDED,
+    ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL, ERR_VALUE_CONTAINER_ENVELOPE_INVALID, ERR_VALUE_CONTAINER_INVALID_VALUE,
+    ERR_VALUE_CONTAINER_LIMIT_EXCEEDED, ERR_VALUE_CONTAINER_NON_CANONICAL_ENCODING, ERR_VALUE_CONTAINER_RESERVED_BITS_SET,
+    ERR_VALUE_CONTAINER_SEAL_MISMATCH, ERR_VALUE_CONTAINER_SIZE_OVERFLOW, ERR_VALUE_CONTAINER_TRAILING_DATA, ERR_VALUE_CONTAINER_TRUNCATED_INPUT,
+    ERR_VALUE_CONTAINER_UNSUPPORTED_TRANSFORM, ERR_VALUE_CONTAINER_UNSUPPORTED_WIDTH, VALUE_CONTAINER_ADDRESS_ABSOLUTE, VALUE_CONTAINER_ADDRESS_CONTENT,
+    VALUE_CONTAINER_ADDRESS_RELATIVE, value_container_address_resolve, VALUE_CONTAINER_ADDRESS_STORE, value_container_address_verify,
+    value_container_address_width, value_container_align_payload_bits, value_container_align_segment_bits, value_container_align_up,
+    VALUE_CONTAINER_ALL_ONES, value_container_bits_compare, value_container_bits_copy, value_container_bits_get, value_container_bits_inside,
+    value_container_bits_length, value_container_bits_mask, value_container_bits_put, value_container_bits_zero, value_container_canonical_check,
+    VALUE_CONTAINER_CLASS_NETWORK, VALUE_CONTAINER_CLASS_STORAGE, VALUE_CONTAINER_CLASS_UNTRUSTED, VALUE_CONTAINER_COMPLEX_BFLOAT,
+    value_container_complex_check, VALUE_CONTAINER_COMPLEX_FLOAT, VALUE_CONTAINER_COMPLEX_INT, VALUE_CONTAINER_COMPLEX_MICRO_FLOAT,
+    VALUE_CONTAINER_COMPLEX_UINT, value_container_count_read, value_container_count_width, value_container_count_write, value_container_decimal_ok,
+    value_container_decode_value, value_container_dense_verify, VALUE_CONTAINER_DOMAIN_ADDRESS, VALUE_CONTAINER_DOMAIN_AUDIO,
+    value_container_domain_check, VALUE_CONTAINER_DOMAIN_COMPLEX, VALUE_CONTAINER_DOMAIN_PIXEL, VALUE_CONTAINER_DOMAIN_SCALAR,
+    VALUE_CONTAINER_DOMAIN_STRUCT, VALUE_CONTAINER_DOMAIN_TENSOR, VALUE_CONTAINER_DOMAIN_TEXT, value_container_element_get, value_container_element_put,
+    value_container_element_start, value_container_encode_chunked, value_container_encode_elements, value_container_encode_end,
+    value_container_encode_payload, value_container_end_encode, value_container_error_name, value_container_extension_width, value_container_field_read,
+    value_container_field_write, value_container_float_exp_bits, value_container_float_part_ok, value_container_float_width_ok,
+    value_container_fraction_ok, value_container_gcd, value_container_header_decode, value_container_header_encode, value_container_header_layout,
+    VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_LAYOUT_MAPPED, VALUE_CONTAINER_LAYOUT_PACKED, value_container_limits_make, value_container_load_be,
+    value_container_load_le, value_container_media_check, VALUE_CONTAINER_OK, value_container_pattern_get, value_container_pattern_reversed,
+    value_container_rest_zero, value_container_run_meta_check, VALUE_CONTAINER_SCALAR_BFLOAT, VALUE_CONTAINER_SCALAR_BOOL,
+    VALUE_CONTAINER_SCALAR_BYTE, VALUE_CONTAINER_SCALAR_CHAR, value_container_scalar_check, VALUE_CONTAINER_SCALAR_DECIMAL, VALUE_CONTAINER_SCALAR_FLOAT,
+    VALUE_CONTAINER_SCALAR_FRACTION, VALUE_CONTAINER_SCALAR_INT, VALUE_CONTAINER_SCALAR_MICRO_FLOAT, VALUE_CONTAINER_SCALAR_UINT,
+    value_container_scalar_verify, VALUE_CONTAINER_SCALAR_VOID, value_container_store_be, value_container_store_le, value_container_struct_encode, VALUE_CONTAINER_STRUCT_INDEXED,
+    value_container_struct_indexed_body, VALUE_CONTAINER_STRUCT_MAP, value_container_struct_record, VALUE_CONTAINER_STRUCT_SEQUENTIAL,
+    VALUE_CONTAINER_STRUCT_VARIANT, VALUE_CONTAINER_TENSOR_DENSE, value_container_tensor_encode, value_container_tensor_hint,
+    VALUE_CONTAINER_TENSOR_STRIDED, value_container_tensor_verify, VALUE_CONTAINER_TEXT_ASCII, VALUE_CONTAINER_TEXT_BSTR, value_container_text_check,
+    VALUE_CONTAINER_TEXT_CSTR, VALUE_CONTAINER_TEXT_UTF16, VALUE_CONTAINER_TEXT_UTF32, VALUE_CONTAINER_TEXT_UTF8, value_container_text_verify,
+    value_container_verify_chain, value_container_verify_segment, value_container_verify_value, ValueLimits };
+# exports: end

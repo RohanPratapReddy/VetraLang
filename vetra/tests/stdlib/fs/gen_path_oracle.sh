@@ -3,7 +3,7 @@
 # no symlink is resolved), lexically_relative against `realpath -m --relative-to`, parent against `dirname` and file_name against `basename` (paths without . and .. components,
 # where the lexical rules agree). 300 random absolute paths from the fixed generator state 2024 over the names qa qb qc qd q.y .qh, ".", ".." and extra slashes.
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 for t in realpath dirname basename; do command -v $t > /dev/null || { echo "SKIP($t)"; exit 0; }; done
 realpath -m --relative-to=/a /a/b > /dev/null 2>&1 || { echo "SKIP(realpath --relative-to)"; exit 0; }

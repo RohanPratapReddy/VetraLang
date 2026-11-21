@@ -160,12 +160,12 @@ mutate() { # name file sed-expression
     [ "$diffs" -gt 0 ] && { caught=$((caught+1)); ok "mutant $1 is caught ($diffs programs differ)"; } || bad "mutant $1 survived"
     cp "$VETRA/platform/vvm/vbf_interpreter/$2" "$RUN/mutvvm/vbf_interpreter/$2"
 }
-mutate add_becomes_sub exec.vtra 's/\$if (sub == 0) { \$ret (x + y) \& m; }/$if (sub == 0) { $ret (x - y) \& m; }/'
-mutate signed_less_becomes_greater exec.vtra 's/\$if (sub == 6) { \$ret (sx < sy) as uint64; }/$if (sub == 6) { $ret (sx > sy) as uint64; }/'
-mutate trap_status_changes mem.vtra 's/\$sys_exit(1);/$sys_exit(2);/'
-mutate floor_remainder_becomes_quotient exec.vtra 's/\$ret (sx % sy) as uint64 \& m;/$ret (sx \/\/ sy) as uint64 \& m;/'
-mutate edge_copy_skipped exec.vtra 's/vx_vs\[s + q\] <- vx_tmp\[tp + q\]; q += 1;/q += 1;/'
-mutate load_width_wrong decode.vtra 's/vx_emit(pc, VXO_LOAD, 0, dst, vx_av(i, pj), 0, 0, w, vx_mask(w), vx_size(rt) as int64);/vx_emit(pc, VXO_LOAD, 0, dst, vx_av(i, pj), 0, 0, w, vx_mask(w), 1);/'
+mutate add_becomes_sub base/exec.vtra 's/\$if (sub == 0) { \$ret (x + y) \& m; }/$if (sub == 0) { $ret (x - y) \& m; }/'
+mutate signed_less_becomes_greater base/exec.vtra 's/\$if (sub == 6) { \$ret (sx < sy) as uint64; }/$if (sub == 6) { $ret (sx > sy) as uint64; }/'
+mutate trap_status_changes base/mem.vtra 's/\$sys_exit(1);/$sys_exit(2);/'
+mutate floor_remainder_becomes_quotient base/exec.vtra 's/\$ret (sx % sy) as uint64 \& m;/$ret (sx \/\/ sy) as uint64 \& m;/'
+mutate edge_copy_skipped base/exec.vtra 's/vx_vs\[s + q\] <- vx_tmp\[tp + q\]; q += 1;/q += 1;/'
+mutate load_width_wrong base/decode.vtra 's/vx_emit(pc, VXO_LOAD, 0, dst, vx_av(i, pj), 0, 0, w, vx_mask(w), vx_size(rt) as int64);/vx_emit(pc, VXO_LOAD, 0, dst, vx_av(i, pj), 0, 0, w, vx_mask(w), 1);/'
 [ "$mutants" -ge 4 ] && [ "$caught" = "$mutants" ] && ok "mutation checks: $caught of $mutants wrong interpreters caught" || bad "mutation checks: $caught of $mutants caught"
 # 6 the native tier (tier.vtra, native.vtra): code installed and entered through an indirect call
 N=$HERE/fixtures

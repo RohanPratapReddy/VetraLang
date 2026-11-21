@@ -62,7 +62,7 @@ Static, libc-free programs. Triple \`$3\`. Assembled through the C preprocessor 
 ## Verification
 
 Assembled for the triple, symbol closure checked, golden instruction bytes and the container template (parsed with the LLVM object tools) compared in
-\`tests/platform/vdk/seed_targets/run.sh\`. Nothing of this family executes on the build host (no emulator): the self test and the syscall layer are unrun. See \`GAPS.md\` in \`../..\`.
+\`tests/platform/vdk/seed/targets/run.sh\`. Nothing of this family executes on the build host (no emulator): the self test and the syscall layer are unrun. See \`GAPS.md\` in \`../..\`.
 
 ## Files
 
@@ -108,6 +108,6 @@ WebAssembly text assembly (llvm-mc syntax) assembled to relocatable wasm objects
 
 ## Verification
 
-Assembled, disassembled, template parsed with the LLVM object tools and (when Node.js is present) validated, instantiated and run: see \`tests/platform/vdk/seed_targets/run.sh\`. The objects are relocatable: linking them into a module needs a wasm linker that is not available here. See \`GAPS.md\` in \`../..\`.
+Assembled, disassembled, template parsed with the LLVM object tools and (when Node.js is present) validated, instantiated and run: see \`tests/platform/vdk/seed/targets/run.sh\`. The objects are relocatable: linking them into a module needs a wasm linker that is not available here. See \`GAPS.md\` in \`../..\`.
 EOT
 done

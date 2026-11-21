@@ -13,7 +13,7 @@ trap 'rm -rf "$T"' EXIT
 fail=0; total=0
 check() { total=$((total + 1)); if [ "$2" = ok ]; then echo "ok $1"; else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 for u in diff_stat_decode diff_dirents diff_files; do
-    sh "$HERE/../support_runtime/build_unit.sh" "$HERE/$u.vtra" "$T/$u" > "$T/build.out" 2>&1 || { echo "FAIL build $u"; cat "$T/build.out"; exit 1; }
+    sh "$HERE/../support/runtime/build_unit.sh" "$HERE/$u.vtra" "$T/$u" > "$T/build.out" 2>&1 || { echo "FAIL build $u"; cat "$T/build.out"; exit 1; }
 done
 mkdir "$T/run" && cd "$T/run" || exit 99
 

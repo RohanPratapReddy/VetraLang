@@ -10,13 +10,13 @@ if [ -z "${BOOT_COMPILER:-}" ]; then
     "$PRIM" "$VETRA/platform/vdk/compiler/unit/compiler.vtra" -o "$RUN/boot" --arena-mb 64 || { echo "run.sh: compiler build failed"; exit 1; }
     BOOT_COMPILER=$RUN/boot; export BOOT_COMPILER
 fi
-sh "$HERE/../../tools/boot_vpi.sh" "$HERE/check.vtra" -o "$RUN/check" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root dcv="$VETRA/platform/dcvbf" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support_text" || { echo "run.sh: build failed"; exit 1; }
+sh "$HERE/../../tools/boot_vpi.sh" "$HERE/check.vtra" -o "$RUN/check" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root dcv="$VETRA/platform/dcvbf" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support/text" || { echo "run.sh: build failed"; exit 1; }
 cd "$HERE" && "$RUN/check" < /dev/null || exit 1
-sh "$HERE/../../tools/boot_vpi.sh" "$HERE/check_result.vtra" -o "$RUN/check_result" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root dcv="$VETRA/platform/dcvbf" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support_text" || { echo "run.sh: result build failed"; exit 1; }
+sh "$HERE/../../tools/boot_vpi.sh" "$HERE/check_result.vtra" -o "$RUN/check_result" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root dcv="$VETRA/platform/dcvbf" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support/text" || { echo "run.sh: result build failed"; exit 1; }
 "$RUN/check_result" < /dev/null || exit 1
-sh "$HERE/../../tools/boot_vpi.sh" "$HERE/check_fill.vtra" -o "$RUN/check_fill" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root dcv="$VETRA/platform/dcvbf" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support_text" || { echo "run.sh: fill build failed"; exit 1; }
+sh "$HERE/../../tools/boot_vpi.sh" "$HERE/check_fill.vtra" -o "$RUN/check_fill" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root dcv="$VETRA/platform/dcvbf" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support/text" || { echo "run.sh: fill build failed"; exit 1; }
 "$RUN/check_fill" < /dev/null || exit 1
-BUILD_RIGOR() { sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root dcv="$VETRA/platform/dcvbf" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support_text" --root fe="$VETRA/platform/vdk/frontend"; }
+BUILD_RIGOR() { sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="$VETRA/platform/vbf" --root dcv="$VETRA/platform/dcvbf" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support/text" --root fe="$VETRA/platform/vdk/frontend"; }
 BUILD_RIGOR "$HERE/check_rigor.vtra" "$RUN/check_rigor" || { echo "run.sh: rigor build failed"; exit 1; }
 (cd "$HERE" && "$RUN/check_rigor" < /dev/null) > "$RUN/rigor.out" || { grep -v '^ok ' "$RUN/rigor.out"; echo "run.sh: rigor failed"; exit 1; }
 echo "ok rigor: $(grep -c '^ok ' "$RUN/rigor.out") checks"

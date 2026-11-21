@@ -1,0 +1,23 @@
+#
+# fgra_smoke : graph transforms, KLT, wavelets and growth classes, micro units.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[float64:16] adj; $buf[float64:4] x; $buf[float64:4] fq; $buf[float64:4] cf; $buf[float64:12] sm; $buf[float64:2] mn; $buf[float64:2] ev; $buf[float64:4] bs; $buf[float64:16] wp; $buf[float64:4] ap; $buf[float64:4] dt; $buf[float64:8] g;
+$fn:"m6"(float64 v) -> int64 { $ret num_lround(v * 1000000.0); }
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0; $var: int64 c <- 0;
+    tk_init();
+    $while (i < 16) { adj[i] <- 0.0; i <- i + 1; }
+    adj[1] <- 1.0; adj[4] <- 1.0; adj[6] <- 1.0; adj[9] <- 1.0; adj[11] <- 1.0; adj[14] <- 1.0;
+    x[0] <- 1.0; x[1] <- 1.0; x[2] <- 1.0; x[3] <- 1.0;
+    dtr_graph_fourier(adj[0:16], 4, x[0:4], fq[0:4], cf[0:4]); tk_i64(m6(fq[0])); tk_str(" "); tk_i64(m6(fq[1])); tk_str(" "); tk_i64(m6(fq[3])); tk_str(" "); tk_i64(m6(fabs(cf[0]))); tk_nl();
+    sm[0] <- 1.0; sm[1] <- 2.0; sm[2] <- 2.0; sm[3] <- 4.0; sm[4] <- 3.0; sm[5] <- 6.0;
+    dtr_klt(sm[0:6], 3, 2, mn[0:2], ev[0:2], bs[0:4]); tk_i64(m6(mn[0])); tk_str(" "); tk_i64(m6(ev[0])); tk_str(" "); tk_i64(m6(ev[1])); tk_nl();
+    x[0] <- 1.0; x[1] <- 2.0; x[2] <- 3.0; x[3] <- 4.0; dtr_swt(x[0:4], 4, ap[0:4], dt[0:4]); tk_i64(m6(ap[0])); tk_str(" "); tk_i64(m6(dt[3])); tk_str(" ");
+    dtr_wavelet_packet(x[0:4], 4, 2, wp[0:12]); tk_i64(m6(wp[4])); tk_str(" "); tk_i64(m6(wp[8])); tk_str(" "); tk_i64(m6(wp[11])); tk_nl();
+    i <- 0; $while (i < 8) { g[i] <- num_pown(2.0, i); i <- i + 1; } dmath_big_o_of(g[0:8], &c); tk_i64(c);
+    i <- 0; $while (i < 8) { g[i] <- num_pown(2.0, 2 * i); i <- i + 1; } dmath_big_o_of(g[0:8], &c); tk_i64(c);
+    i <- 0; $while (i < 8) { g[i] <- 1.0 + (i as float64); i <- i + 1; } dmath_big_o_of(g[0:8], &c); tk_i64(c);
+    i <- 0; $while (i < 8) { g[i] <- num_pown(2.0, i * i); i <- i + 1; } dmath_big_o_of(g[0:8], &c); tk_i64(c); tk_nl();
+    $ret tk_finish();
+}

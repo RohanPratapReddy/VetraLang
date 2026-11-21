@@ -1,0 +1,108 @@
+$lang: 1;
+# debug_adapter_protocol.vtra : Debug Adapter Protocol base framing (Content-Length headers), request command table, endpoint port parsing (doc sections 3, 4).
+$import: ./errors;
+$const: uint64 DEBUG_ADAPTER_DEFAULT_PORT <- 5678;
+$const: uint64 DEBUG_ADAPTER_MAX_BODY <- 67108864;
+
+# header block of one message: "Content-Length: <len>\r\n\r\n" written at out[0..], *n = bytes written
+$fn:"debug_adapter_protocol_write_header"(uint64 body_len, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:20] d; $var: uint64 k <- 0; $var: uint64 x <- body_len; $var: uint64 at <- 0; $var: uint64 i <- 0;
+    $var: &[uint8] pre <- "Content-Length: ";
+    $if (x == 0) { d[0] <- 48; k <- 1; }
+    $while (x > 0) { d[k] <- (48 + x % 10) as uint8; x <- x // 10; k += 1; }
+    $if (16 + k + 4 > out.len) { $ret ERR_DEBUG_ADAPTER_BUFFER_TOO_SMALL; }
+    $while (i < 16) { out[at] <- pre[i]; at += 1; i += 1; }
+    $while (k > 0) { k -= 1; out[at] <- d[k]; at += 1; }
+    out[at] <- 13; out[at + 1] <- 10; out[at + 2] <- 13; out[at + 3] <- 10;
+    *n <- at + 4;
+    $ret 0;
+}
+
+$fn:"debug_adapter_protocol_lower"(uint64 c) -> uint64 {
+    $if (c >= 65 && c <= 90) { $ret c + 32; }
+    $ret c;
+}
+
+# 1 when the line s[a..b) starts with the field name "content-length:" (any case)
+$fn:"debug_adapter_protocol_is_length_field"(&[uint8] s, uint64 a, uint64 b) -> uint64 {
+    $var: &[uint8] name <- "content-length:"; $var: uint64 i <- 0;
+    $if (b - a < 15) { $ret 0; }
+    $while (i < 15) { $if (debug_adapter_protocol_lower(s[a + i] as uint64) != name[i] as uint64) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+# parse the header block at the start of buf: *content_len = value of Content-Length, *body_at = index of the first body byte. ERR_DEBUG_ADAPTER_NEED_MORE when the blank line has not arrived, ERR_DEBUG_ADAPTER_NO_CONTENT_LENGTH when the block has no such field, ERR_DEBUG_ADAPTER_BAD_HEADER for a line without CR LF, a non digit or a value above DEBUG_ADAPTER_MAX_BODY
+$fn:"debug_adapter_protocol_parse_header"(&[uint8] buf, &uint64 content_len, &uint64 body_at) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 ls <- 0; $var: uint64 have <- 0; $var: uint64 len <- 0; $var: uint64 k <- 0; $var: uint64 v <- 0;
+    $while (i < buf.len) {
+        $if (buf[i] == 10) {
+            $if (i == ls || buf[i - 1] != 13) { $ret ERR_DEBUG_ADAPTER_BAD_HEADER; }
+            $if (i - 1 == ls) {
+                $if (have == 0) { $ret ERR_DEBUG_ADAPTER_NO_CONTENT_LENGTH; }
+                *content_len <- len; *body_at <- i + 1;
+                $ret 0;
+            }
+            $if (debug_adapter_protocol_is_length_field(buf, ls, i - 1) == 1) {
+                k <- ls + 15; v <- 0;
+                $while (k < i - 1 && buf[k] == 32) { k += 1; }
+                $if (k == i - 1) { $ret ERR_DEBUG_ADAPTER_BAD_HEADER; }
+                $while (k < i - 1) {
+                    $if (buf[k] < 48 || buf[k] > 57 || v > DEBUG_ADAPTER_MAX_BODY) { $ret ERR_DEBUG_ADAPTER_BAD_HEADER; }
+                    v <- v * 10 + (buf[k] as uint64 - 48); k += 1;
+                }
+                $if (v > DEBUG_ADAPTER_MAX_BODY) { $ret ERR_DEBUG_ADAPTER_BAD_HEADER; }
+                len <- v; have <- 1;
+            }
+            ls <- i + 1;
+        }
+        i += 1;
+    }
+    $ret ERR_DEBUG_ADAPTER_NEED_MORE;
+}
+
+$fn:"debug_adapter_protocol_eq"(&[uint8] a, &[uint8] b) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret 0; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+# request command name -> id (1 initialize, 2 launch, 3 attach, 4 setBreakpoints, 5 configurationDone, 6 threads, 7 stackTrace, 8 scopes, 9 variables, 10 continue, 11 next, 12 stepIn, 13 stepOut, 14 pause, 15 evaluate, 16 disconnect, 17 terminate, 18 setExceptionBreakpoints, 19 source, 20 setVariable); 0 for an unknown command
+$fn:"debug_adapter_protocol_command_id"(&[uint8] c) -> uint64 {
+    $if (debug_adapter_protocol_eq(c, "initialize") == 1) { $ret 1; }
+    $if (debug_adapter_protocol_eq(c, "launch") == 1) { $ret 2; }
+    $if (debug_adapter_protocol_eq(c, "attach") == 1) { $ret 3; }
+    $if (debug_adapter_protocol_eq(c, "setBreakpoints") == 1) { $ret 4; }
+    $if (debug_adapter_protocol_eq(c, "configurationDone") == 1) { $ret 5; }
+    $if (debug_adapter_protocol_eq(c, "threads") == 1) { $ret 6; }
+    $if (debug_adapter_protocol_eq(c, "stackTrace") == 1) { $ret 7; }
+    $if (debug_adapter_protocol_eq(c, "scopes") == 1) { $ret 8; }
+    $if (debug_adapter_protocol_eq(c, "variables") == 1) { $ret 9; }
+    $if (debug_adapter_protocol_eq(c, "continue") == 1) { $ret 10; }
+    $if (debug_adapter_protocol_eq(c, "next") == 1) { $ret 11; }
+    $if (debug_adapter_protocol_eq(c, "stepIn") == 1) { $ret 12; }
+    $if (debug_adapter_protocol_eq(c, "stepOut") == 1) { $ret 13; }
+    $if (debug_adapter_protocol_eq(c, "pause") == 1) { $ret 14; }
+    $if (debug_adapter_protocol_eq(c, "evaluate") == 1) { $ret 15; }
+    $if (debug_adapter_protocol_eq(c, "disconnect") == 1) { $ret 16; }
+    $if (debug_adapter_protocol_eq(c, "terminate") == 1) { $ret 17; }
+    $if (debug_adapter_protocol_eq(c, "setExceptionBreakpoints") == 1) { $ret 18; }
+    $if (debug_adapter_protocol_eq(c, "source") == 1) { $ret 19; }
+    $if (debug_adapter_protocol_eq(c, "setVariable") == 1) { $ret 20; }
+    $ret 0;
+}
+
+# port digits of a "host:port" or "port" endpoint text (debug_adapter.listen accepts both): the last colon splits; the port is 1..65535
+$fn:"debug_adapter_protocol_parse_port"(&[uint8] s, &uint64 port) -> int64 {
+    $var: uint64 i <- s.len; $var: uint64 v <- 0; $var: uint64 k <- 0;
+    $while (i > 0 && s[i - 1] != 58) { i -= 1; }
+    k <- i;
+    $if (k == s.len || s.len - k > 5) { $ret ERR_DEBUG_ADAPTER_BAD_PORT; }
+    $while (k < s.len) {
+        $if (s[k] < 48 || s[k] > 57) { $ret ERR_DEBUG_ADAPTER_BAD_PORT; }
+        v <- v * 10 + (s[k] as uint64 - 48); k += 1;
+    }
+    $if (v == 0 || v > 65535) { $ret ERR_DEBUG_ADAPTER_BAD_PORT; }
+    *port <- v;
+    $ret 0;
+}

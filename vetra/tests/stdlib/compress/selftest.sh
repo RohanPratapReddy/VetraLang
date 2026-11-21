@@ -6,13 +6,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C
 rc=0
-sh "$VETRA/tests/stdlib/support_text/selftest_wrong.sh" "$HERE" checksum_table || rc=1
-sh "$VETRA/tests/stdlib/support_text/selftest_wrong.sh" "$HERE" vectors_deflate || rc=1
-sh "$VETRA/tests/stdlib/support_text/selftest_wrong.sh" "$HERE" rigor_host_streams || rc=1
+sh "$VETRA/tests/stdlib/support/text/selftest_wrong.sh" "$HERE" checksum_table || rc=1
+sh "$VETRA/tests/stdlib/support/text/selftest_wrong.sh" "$HERE" vectors_deflate || rc=1
+sh "$VETRA/tests/stdlib/support/text/selftest_wrong.sh" "$HERE" rigor_host_streams || rc=1
 T=$(mktemp -d "${TMPDIR:-/tmp}/compressself.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT
 { cat "$HERE/contract.table"; echo "no_such_symbol_anywhere|selftest"; } > "$T/table"
-sh "$VETRA/tests/stdlib/support_runtime/contract.sh" compress std-compress-library "$T/table" > /dev/null 2>&1 && { echo "selftest: contract.sh accepted an unknown symbol"; rc=1; }
+sh "$VETRA/tests/stdlib/support/runtime/contract.sh" compress std-compress-library "$T/table" > /dev/null 2>&1 && { echo "selftest: contract.sh accepted an unknown symbol"; rc=1; }
 count=0
 while IFS='|' read -r file script case; do
     case $file in ''|'#'*) continue ;; esac

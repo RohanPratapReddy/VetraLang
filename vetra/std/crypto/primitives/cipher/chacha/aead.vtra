@@ -1,0 +1,205 @@
+$lang: 1;
+# chacha_aead.vtra : ChaCha20-Poly1305 (RFC 8439 section 2.8) and XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha) with detached tags, and the AeadSuite fillers.
+#   chacha_poly_seal(key32, nonce12, aad, pt, ct_out, tag_out16) -> status        chacha_poly_open(key32, nonce12, aad, ct, tag16, pt_out) -> status
+#   xchacha_poly_seal(key32, nonce24, aad, pt, ct_out, tag_out16)                 xchacha_poly_open(key32, nonce24, aad, ct, tag16, pt_out)
+#   chacha_poly_aead_suite(&AeadSuite)    xchacha_poly_aead_suite(&AeadSuite)      records of crypto_core (key 32, nonce 12 or 24, tag 16)
+#   xsalsa_secretbox_seal(key32, nonce24, pt, ct_out, tag_out16) xsalsa_secretbox_open(key32, nonce24, ct, tag16, pt_out)    NaCl crypto_secretbox (tag kept apart)
+# Open verifies the tag over the ciphertext in constant time BEFORE any plaintext byte is written; on failure the output is wiped and
+# CRYPTO_E_VERIFICATION_FAILED returned. Length errors are CRYPTO_E_INVALID_LENGTH, checked first. The one time Poly1305 key is block 0 of the stream.
+# Plaintext limit 2^38 - 64 bytes per message (the 32 bit counter); larger messages are CRYPTO_E_INVALID_LENGTH.
+$import: $sc::hash::bytes;
+$import: $cr::core::errors;
+$import: $cr::core::ct;
+$import: $cr::core::secret;
+$import: $cr::core::suites;
+$import: ./core;
+$import: ../poly_mac;
+
+$const: uint64 CHACHA_POLY_MAX_MESSAGE <- 274877906880;
+
+$fn:"aead_pad16"(&Poly1305 p, uint64 len) {
+    $var: Arr[uint8:16] z;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- (16 - (len % 16)) % 16;
+    $while (i < 16) { z[i] <- 0; i += 1; }
+    $if (n > 0) { poly1305_update(p, z[0:n]); }
+    $ret;
+}
+
+# tag over aad || pad || ct || pad || le64(aad.len) || le64(ct.len) with the one time key otk
+$fn:"chacha_poly_tag"(&[uint8] otk, &[uint8] aad, &[uint8] ct, &[uint8] tag) {
+    $var: Poly1305 p;
+    $var: Arr[uint8:16] lens;
+    poly1305_init(&p, otk);
+    poly1305_update(&p, aad);
+    aead_pad16(&p, aad.len);
+    poly1305_update(&p, ct);
+    aead_pad16(&p, ct.len);
+    hash_store_le64(lens[0:16], 0, aad.len);
+    hash_store_le64(lens[0:16], 8, ct.len);
+    poly1305_update(&p, lens[0:16]);
+    poly1305_final(&p, tag);
+    $ret;
+}
+
+# generic over the already derived key and the 12 byte nonce
+$fn:"chacha_poly_seal_core"(&[uint8] key, &[uint8] nonce12, &[uint8] aad, &[uint8] pt, &[uint8] ct_out, &[uint8] tag_out) -> int64 {
+    $var: Arr[uint8:32] otk;
+    $var: Arr[uint8:32] zero;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $while (i < 32) { zero[i] <- 0; i += 1; }
+    chacha20_xor(key, 0, nonce12, zero[0:32], otk[0:32]);
+    st <- chacha20_xor(key, 1, nonce12, pt, ct_out);
+    $if (st != 0) {
+        secure_zero_u8(otk[0:32]);
+        $ret st;
+    }
+    chacha_poly_tag(otk[0:32], aad, ct_out, tag_out);
+    secure_zero_u8(otk[0:32]);
+    $ret 0;
+}
+
+$fn:"chacha_poly_open_core"(&[uint8] key, &[uint8] nonce12, &[uint8] aad, &[uint8] ct, &[uint8] tag, &[uint8] pt_out) -> int64 {
+    $var: Arr[uint8:32] otk;
+    $var: Arr[uint8:32] zero;
+    $var: Arr[uint8:16] want;
+    $var: uint64 i <- 0;
+    $var: bool ok <- false;
+    $while (i < 32) { zero[i] <- 0; i += 1; }
+    chacha20_xor(key, 0, nonce12, zero[0:32], otk[0:32]);
+    chacha_poly_tag(otk[0:32], aad, ct, want[0:16]);
+    secure_zero_u8(otk[0:32]);
+    ok <- constant_time_compare(want[0:16], tag);
+    secure_zero_u8(want[0:16]);
+    $if (ok == false) {
+        secure_zero_u8(pt_out);
+        $ret CRYPTO_E_VERIFICATION_FAILED;
+    }
+    $ret chacha20_xor(key, 1, nonce12, ct, pt_out);
+}
+
+$fn:"chacha_poly_seal"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] pt, &[uint8] ct_out, &[uint8] tag_out) -> int64 {
+    $if (key.len != 32 || nonce.len != 12 || tag_out.len != 16 || ct_out.len != pt.len || pt.len > CHACHA_POLY_MAX_MESSAGE) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $ret chacha_poly_seal_core(key, nonce, aad, pt, ct_out, tag_out);
+}
+
+$fn:"chacha_poly_open"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] ct, &[uint8] tag, &[uint8] pt_out) -> int64 {
+    $if (key.len != 32 || nonce.len != 12 || tag.len != 16 || pt_out.len != ct.len || ct.len > CHACHA_POLY_MAX_MESSAGE) {
+        secure_zero_u8(pt_out);
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $ret chacha_poly_open_core(key, nonce, aad, ct, tag, pt_out);
+}
+
+# XChaCha20: subkey = HChaCha20(key, nonce[0..16]); nonce12 = 00000000 || nonce[16..24]
+$fn:"xchacha_derive"(&[uint8] key, &[uint8] nonce, &[uint8] sub, &[uint8] n12) {
+    $var: uint64 i <- 0;
+    hchacha20(key, nonce[0:16], sub);
+    $while (i < 4) { n12[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 8) { n12[4 + i] <- nonce[16 + i]; i += 1; }
+    $ret;
+}
+
+$fn:"xchacha_poly_seal"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] pt, &[uint8] ct_out, &[uint8] tag_out) -> int64 {
+    $var: Arr[uint8:32] sub;
+    $var: Arr[uint8:12] n12;
+    $var: int64 st <- 0;
+    $if (key.len != 32 || nonce.len != 24 || tag_out.len != 16 || ct_out.len != pt.len || pt.len > CHACHA_POLY_MAX_MESSAGE) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    xchacha_derive(key, nonce, sub[0:32], n12[0:12]);
+    st <- chacha_poly_seal_core(sub[0:32], n12[0:12], aad, pt, ct_out, tag_out);
+    secure_zero_u8(sub[0:32]);
+    $ret st;
+}
+
+$fn:"xchacha_poly_open"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] ct, &[uint8] tag, &[uint8] pt_out) -> int64 {
+    $var: Arr[uint8:32] sub;
+    $var: Arr[uint8:12] n12;
+    $var: int64 st <- 0;
+    $if (key.len != 32 || nonce.len != 24 || tag.len != 16 || pt_out.len != ct.len || ct.len > CHACHA_POLY_MAX_MESSAGE) {
+        secure_zero_u8(pt_out);
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    xchacha_derive(key, nonce, sub[0:32], n12[0:12]);
+    st <- chacha_poly_open_core(sub[0:32], n12[0:12], aad, ct, tag, pt_out);
+    secure_zero_u8(sub[0:32]);
+    $ret st;
+}
+
+$fn:"chacha_poly_aead_suite"(&AeadSuite a) {
+    a.key_len <- 32;
+    a.nonce_len <- 12;
+    a.tag_len <- 16;
+    a.seal <- &chacha_poly_seal;
+    a.open <- &chacha_poly_open;
+    $ret;
+}
+
+$fn:"xchacha_poly_aead_suite"(&AeadSuite a) {
+    a.key_len <- 32;
+    a.nonce_len <- 24;
+    a.tag_len <- 16;
+    a.seal <- &xchacha_poly_seal;
+    a.open <- &xchacha_poly_open;
+    $ret;
+}
+
+# NaCl crypto_secretbox: block 0 of the XSalsa20 stream gives the Poly1305 key (first 32 bytes) and the first 32 bytes of the message
+# keystream follow it in the same block; the message is encrypted from stream byte 32. Tag over the ciphertext only.
+$fn:"xsalsa_secretbox_seal"(&[uint8] key, &[uint8] nonce, &[uint8] pt, &[uint8] ct_out, &[uint8] tag_out) -> int64 {
+    $var: Arr[uint8:32] sub;
+    $var: Arr[uint8:64] first;
+    $var: Arr[uint8:2048] big;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (key.len != 32 || nonce.len != 24 || tag_out.len != 16 || ct_out.len != pt.len || pt.len > 2048 - 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < 2048) { big[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < pt.len) { big[32 + i] <- pt[i]; i += 1; }
+    xsalsa20_xor(key, nonce, 0, big[0:32 + pt.len], big[0:32 + pt.len]);
+    i <- 0;
+    $while (i < 32) { sub[i] <- big[i]; i += 1; }
+    i <- 0;
+    $while (i < pt.len) { ct_out[i] <- big[32 + i]; i += 1; }
+    poly1305_mac(sub[0:32], ct_out, tag_out);
+    secure_zero_u8(sub[0:32]);
+    secure_zero_u8(first[0:64]);
+    secure_zero_u8(big[0:2048]);
+    $ret 0;
+}
+
+$fn:"xsalsa_secretbox_open"(&[uint8] key, &[uint8] nonce, &[uint8] ct, &[uint8] tag, &[uint8] pt_out) -> int64 {
+    $var: Arr[uint8:32] zero;
+    $var: Arr[uint8:32] pk;
+    $var: Arr[uint8:2048] big;
+    $var: uint64 i <- 0;
+    $if (key.len != 32 || nonce.len != 24 || tag.len != 16 || pt_out.len != ct.len || ct.len > 2048 - 32) {
+        secure_zero_u8(pt_out);
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $while (i < 2048) { big[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < ct.len) { big[32 + i] <- ct[i]; i += 1; }
+    xsalsa20_xor(key, nonce, 0, big[0:32 + ct.len], big[0:32 + ct.len]);
+    i <- 0;
+    $while (i < 32) { pk[i] <- big[i]; i += 1; }
+    $if (poly1305_verify(pk[0:32], ct, tag) == false) {
+        secure_zero_u8(pk[0:32]);
+        secure_zero_u8(big[0:2048]);
+        secure_zero_u8(pt_out);
+        $ret CRYPTO_E_VERIFICATION_FAILED;
+    }
+    i <- 0;
+    $while (i < ct.len) { pt_out[i] <- big[32 + i]; i += 1; }
+    secure_zero_u8(pk[0:32]);
+    secure_zero_u8(zero[0:32]);
+    secure_zero_u8(big[0:2048]);
+    $ret 0;
+}

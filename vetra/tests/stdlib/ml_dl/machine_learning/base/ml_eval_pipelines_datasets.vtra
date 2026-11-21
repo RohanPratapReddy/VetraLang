@@ -1,0 +1,22 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::machine_learning::base;
+$buf[uint64:6] y;
+$buf[uint64:6] p;
+$buf[float64:4] fy; $buf[float64:4] fp; $buf[float64:6] sc;
+$fn:"main"() -> int64 {
+    $var: MevConf c; $var: uint64 a <- 0; $var: uint64 b <- 0;
+    tk_init();
+    y[0] <- 1; y[1] <- 1; y[2] <- 0; y[3] <- 0; y[4] <- 1; y[5] <- 0;
+    p[0] <- 1; p[1] <- 0; p[2] <- 0; p[3] <- 1; p[4] <- 1; p[5] <- 0;
+    tk_i64(mev_confusion(y[0:6], p[0:6], &c)); tk_u64(c.tp); tk_u64(c.fp); tk_u64(c.tn); tk_u64(c.fn); tk_nl();
+    tk_u64(mev_accuracy_q16(&c)); tk_str(" "); tk_u64(mev_precision_q16(&c)); tk_str(" "); tk_u64(mev_f1_q16(&c)); tk_nl();
+    mev_kfold_bounds(10, 3, 0, &a, &b); tk_u64(a); tk_str(" "); tk_u64(b); tk_nl();
+    mev_split_sizes(10, 25, &a, &b); tk_u64(a); tk_str(" "); tk_u64(b); tk_nl();
+    fy[0] <- 3.0; fy[1] <- -0.5; fy[2] <- 2.0; fy[3] <- 7.0; fp[0] <- 2.5; fp[1] <- 0.0; fp[2] <- 2.0; fp[3] <- 8.0;
+    sc[0] <- 0.9; sc[1] <- 0.4; sc[2] <- 0.35; sc[3] <- 0.35; sc[4] <- 0.8; sc[5] <- 0.1;
+    tk_i64((mev_log_loss(y[0:6], sc[0:6]) * 1000000.0) as int64); tk_nl();
+    tk_i64((mev_mse(fy[0:4], fp[0:4]) * 1000000.0) as int64); tk_str(" "); tk_i64((mev_mae(fy[0:4], fp[0:4]) * 1000000.0) as int64); tk_str(" "); tk_i64((mev_r2(fy[0:4], fp[0:4]) * 1000000.0) as int64); tk_nl();
+    tk_i64((mev_auc(y[0:6], sc[0:6]) * 1000000.0) as int64); tk_nl();
+    $ret tk_finish();
+}

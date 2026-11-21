@@ -3,7 +3,7 @@
 # legacy ERR_TIME_001..008 aliases checked, the negated status constants, and the calendar constants of 5.1.
 HERE=$(cd "$(dirname "$0")" && pwd)
 GEN_LANG=6
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 DOC=$HERE/../../../../docs/std/core/std-time-library.md
 [ -f "$DOC" ] || { echo "SKIP(doc)"; exit 0; }

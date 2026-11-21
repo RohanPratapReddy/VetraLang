@@ -2,7 +2,7 @@
 
 ## data loading (parts `data_loading_core`, `data_loading_generic`)
 
-Import `$import: $sm::deep_learning_data_loading;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 8400..8499). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are stubs answering the not-implemented status.
+Import `$import: $sm::deep_learning::data_loading;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 8400..8499). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are stubs answering the not-implemented status.
 
 tdl_num_batches, tdl_batch_bounds, tdl_iota, tdl_shuffle, tdl_shard_bounds, tdl_bucket_of, tdl_worker_spawn (stub).
 

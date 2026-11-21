@@ -1,0 +1,80 @@
+$lang: 6;
+# quant_block.vtra (module compression_float): the quant_block encoder (codec 48, docs/platform/vvm/19 section 3) with the native float steps of this module, the level six path next to the integer path of compression/llm_weights. The engine (language level one) cannot import a level six module (the compiler refuses a unit whose level differs from the root), so the path is a sibling entry point that a level six caller selects: same frame layout, same checks, same decoder.
+#   cmpf_quant_block_encode(&[uint8] src, &[uint8] dst, uint64 opt, &[uint8] work, uint64 mode, &CmpRes r) -> int64
+#       opt, work, params, errors and the frame as cmp_quant_block_encode; mode 0 writes the same bytes as the integer path (tested over every tier, group size, both layouts and both scale kinds); mode 1 to 4 round every float step in that mode and the frame decodes with the stock decoder; the error bound check of the symmetric tensor runs for modes 0 and 4 only (a directed mode may leave an error up to one step, which that bound does not allow)
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::registry;
+$import: $vvm::compression::base::frame;
+$import: $vvm::compression::base::bit_util;
+$import: $vvm::compression::base::llm_weights;
+$import: ./core;
+$import: ../directed/quant;
+
+$fn:"cmpf_qb_core"(&[uint8] s, &[uint8] d, uint64 at, uint64 tier, uint64 glog, uint64 flags, uint64 rows, uint64 cols, uint64 mode, &uint64 used) -> int64 {
+    $var: uint64 g <- 1 <&s glog; $var: uint64 bits <- cmp_q_bits(tier); $var: uint64 qmax <- cmp_q_qmax(tier); $var: uint64 gpr <- (cols + g - 1) // g; $var: uint64 groups <- rows * gpr;
+    $var: uint64 asym <- flags & 1; $var: uint64 planar <- (flags >&s 1) & 1; $var: uint64 row <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0; $var: uint64 gi <- 0; $var: uint64 col <- 0; $var: uint64 y <- 0;
+    $var: uint64 sh <- 0; $var: uint64 zh <- 0; $var: uint64 levels <- (1 <&s bits) - 1; $var: uint64 code <- 0; $var: int64 st <- 0; $var: uint64 rec <- 0; $var: uint64 sc <- 2; $var: uint64 p <- 0; $var: uint64 cpos <- 0; $var: uint64 zc <- 1 <&s (bits - 1);
+    $var: Arr[uint8:1024] gx; $var: Arr[int64:256] gq; $var: Arr[uint64:256] gu;
+    $if (asym == 1) { sc <- 4; }
+    rec <- sc + cmp_q_rec_codes(g, bits);
+    $if (planar == 1) { cpos <- at + sc * groups; } $else { cpos <- at; }
+    row <- 0; gi <- 0;
+    $while (row < rows) {
+        k <- 0;
+        $while (k < gpr) {
+            j <- 0;
+            $while (j < g) {
+                col <- k * g + j;
+                cmp_unit_put(gx[0:1024], 4 * j, 4, cmp_q_elem(s, cols, row, col));
+                j += 1;
+            }
+            $if (asym == 0) {
+                st <- cmpf_sym_group_m(gx[0:1024], g, qmax, mode, gq[0:256], &sh);
+                $if (st != 0) { $ret st; }
+                j <- 0;
+                $while (j < g) { gu[j] <- ((gq[j] + (zc as int64)) as uint64); j += 1; }
+            } $else {
+                st <- cmpf_asym_group_m(gx[0:1024], g, levels, mode, gu[0:256], &sh, &zh);
+                $if (st != 0) { $ret st; }
+            }
+            $if (planar == 1) {
+                cmp_put16(d, at + sc * gi, sh);
+                $if (asym == 1) { cmp_put16(d, at + 4 * gi + 2, zh); }
+            } $else {
+                p <- at + rec * gi;
+                cmp_put16(d, p, sh);
+                $if (asym == 1) { cmp_put16(d, p + 2, zh); }
+                y <- 0;
+                $while (y < cmp_q_rec_codes(g, bits)) { d[p + sc + y] <- 0; y += 1; }
+            }
+            j <- 0;
+            $while (j < g) {
+                code <- gu[j];
+                $if (planar == 1) { d[cpos + gi * g + j] <- code as uint8; }
+                $else { cmp_bits_put(d, p + sc, j * bits, bits, code); }
+                j += 1;
+            }
+            gi += 1; k += 1;
+        }
+        row += 1;
+    }
+    $if (planar == 1) { *used <- sc * groups + groups * g; } $else { *used <- rec * groups; }
+    $ret 0;
+}
+$fn:"cmpf_quant_block_encode"(&[uint8] s, &[uint8] d, uint64 opt, &[uint8] work, uint64 mode, &CmpRes r) -> int64 {
+    $var: uint64 tier <- opt & 255; $var: uint64 glog <- (opt >&s 8) & 255; $var: uint64 flags <- (opt >&s 16) & 255; $var: uint64 rows <- opt >&s 32; $var: uint64 n <- s.len // 4; $var: uint64 cols <- 0; $var: uint64 used <- 0; $var: int64 st <- 0;
+    $if (!cmp_q_tier_ok(tier) || glog < 2 || glog > 8 || flags > 3 || rows == 0 || s.len == 0 || s.len % 4 != 0 || n % rows != 0 || mode > 4) { $ret ERR_CMP_BAD_PARAMS; }
+    cols <- n // rows;
+    $if (d.len < 24 + 12 + 4 + 4 * n + 4 * ((1 <&s glog) + 2) * (((cols + (1 <&s glog) - 1) // (1 <&s glog)) * rows) + 64) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_put8(d, 24, tier); cmp_put8(d, 25, glog); cmp_put8(d, 26, flags); cmp_put8(d, 27, 0); cmp_put32(d, 28, rows); cmp_put32(d, 32, cols);
+    st <- cmpf_qb_core(s, d, 36, tier, glog, flags, rows, cols, mode, &used);
+    $if (st != 0) { $ret st; }
+    $if (work.len < s.len) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    st <- cmp_qb_decode_core(d, 36, used, tier, glog, flags, rows, cols, work[0:s.len], &used);
+    $if (st != 0) { $ret st; }
+    $if (mode == 0 || mode == 4) {
+        st <- cmp_qb_verify(s, work[0:s.len], d, 36, tier, glog, flags, rows, cols);
+        $if (st != 0) { $ret st; }
+    }
+    $ret cmp_frame_seal(d, 48, 255, 1, s.len, n, 12, used, r);
+}

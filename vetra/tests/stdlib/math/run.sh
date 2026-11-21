@@ -13,11 +13,12 @@ TOOLS=$VETRA/tests/tools
 SRC=$VETRA/std/math
 DOC=$VETRA/../docs/std/math/std-math-library.md
 VTEST_PATH_A="sh $HERE/build_unit.sh"; export VTEST_PATH_A
+VTEST_NESTED=1; export VTEST_NESTED
 unset VTEST_PATH_B
 
 contract() {   # contract TABLE
     CT=$(mktemp -d "${TMPDIR:-/tmp}/mathcontract.XXXXXX") || exit 99
-    cat "$SRC/math.vtra" "$SRC/math"/*.vtra "$SRC/math"/*/*.vtra 2>/dev/null > "$CT/all.vtra"
+    { cat "$SRC/math.vtra" 2>/dev/null; find "$SRC/math" -name "*.vtra" 2>/dev/null | LC_ALL=C sort | xargs cat 2>/dev/null; } > "$CT/all.vtra"
     awk '{ s = $0; sub(/#.*/, "", s)
       while (match(s, /\$(fn|struct|enum|const):[ \t]*("[A-Za-z_][A-Za-z0-9_]*"|[A-Za-z_][A-Za-z0-9_]*)/)) {
         w = substr(s, RSTART, RLENGTH); sub(/^[^:]*:[ \t]*/, "", w); gsub(/"/, "", w); print w; s = substr(s, RSTART + RLENGTH) } }' "$CT/all.vtra" | sort -u > "$CT/declared"
@@ -46,8 +47,8 @@ if [ "${1:-}" = "--selftest" ]; then
     rc=0
     { cat "$HERE/contract.table"; echo "no_such_symbol_anywhere|selftest"; } > "$T/table"
     contract "$T/table" > /dev/null 2>&1 && { echo "selftest: the contract accepted an unknown symbol"; rc=1; }
-    mkdir "$T/suite"; cp "$HERE"/*.vtra "$HERE"/*.expect "$T/suite/"
-    first=$(cd "$T/suite" && ls | sed -n 's/\.expect$//p' | head -1)
+    mkdir "$T/suite"; cp -r "$HERE/advanced_math" "$HERE/control" "$HERE/linalg" "$HERE/math" "$HERE/numerics" "$HERE/signals" "$HERE/transforms" "$T/suite/"
+    first=$(cd "$T/suite" && find . -name "*.expect" | sed "s|^\./||; s|\.expect$||" | LC_ALL=C sort | head -1)
     printf 'ok deliberately_changed 1\n' >> "$T/suite/$first.expect"
     sh "$TOOLS/vtest.sh" "$T/suite" "$first" > /dev/null 2>&1 && { echo "selftest: a wrong expectation passed"; rc=1; }
     while IFS='|' read -r file script unit; do

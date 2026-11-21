@@ -8,4 +8,4 @@ Stubs (answer `ERR_BAPI_NOT_IMPLEMENTED`): bapi_route_get route_post route_regis
 
 ## Container adapters (part `container`)
 
-Imports `$sc::value_container::errors`, `::limits`, `::record` (compile with `--root sc=<vetra>/std/core`). Functions `backend_api_container_<record>_encode(lim, fields.., scratch, dst, start, &end)` and `_decode(lim, buf, start, outs.., &end)` (text and byte fields come back as an output slice and a length), plus `backend_api_container_schema_put` and `backend_api_container_schema_check`. Status is the container status, 0 on success.
+Imports `$sc::value_container::base::errors`, `::limits`, `::record` (compile with `--root sc=<vetra>/std/core`). Functions `backend_api_container_<record>_encode(lim, fields.., scratch, dst, start, &end)` and `_decode(lim, buf, start, outs.., &end)` (text and byte fields come back as an output slice and a length), plus `backend_api_container_schema_put` and `backend_api_container_schema_check`. Status is the container status, 0 on success.

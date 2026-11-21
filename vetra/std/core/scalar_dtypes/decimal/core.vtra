@@ -1,0 +1,139 @@
+$lang: 8;
+# core.vtra : Dec = (-1)^sign * coefficient * 10^exp. The coefficient is dig[0 .. ndig) (one decimal digit per byte, most significant first; zero is one digit 0 and keeps its exponent).
+# kind: DEC_FINITE, DEC_INF, DEC_QNAN, DEC_SNAN (nan payload digits are not kept). DecCtx = precision (1 .. DEC_MAX_PREC) and rounding mode.
+# Layout: 4 byte header fields plus 192 digit bytes, owned buffers 8 aligned; elastic nibble packing in the vmem is in GAPS.
+$import: ./errors;
+$import: ./digits;
+$struct:Dec { bool sign; uint8 kind; int64 exp; uint64 ndig; Arr[uint8:192] dig; }
+$struct:DecCtx { uint64 prec; int64 rounding; }
+$fn:"dc_ctx"(uint64 prec, int64 rounding) -> DecCtx { $var: DecCtx c; c.prec <- prec; c.rounding <- rounding; $ret c; }
+$fn:"dc_ctx_default"() -> DecCtx { $ret dc_ctx(DEC_DEFAULT_PREC, DEC_ROUND_HALF_EVEN); }
+$fn:"dc_zero"() -> Dec { $var: Dec d; d.sign <- false; d.kind <- DEC_FINITE; d.exp <- 0; d.ndig <- 1; d.dig[0] <- 0; $ret d; }
+$fn:"dc_inf"(bool sign) -> Dec { $var: Dec d <- dc_zero(); d.kind <- DEC_INF; d.sign <- sign; $ret d; }
+$fn:"dc_qnan"() -> Dec { $var: Dec d <- dc_zero(); d.kind <- DEC_QNAN; $ret d; }
+$fn:"dc_snan"() -> Dec { $var: Dec d <- dc_zero(); d.kind <- DEC_SNAN; $ret d; }
+$fn:"dc_from_parts"(bool sign, int64 exp, &[uint8] digits, &Dec out) -> int64 {
+    $if (digits.len == 0 || digits.len > DEC_CAP) { $ret ERR_DEC_BAD_PARAM; }
+    $var: Dec d <- dc_zero(); $var: uint64 i <- 0;
+    $while (i < digits.len) { $if (digits[i] > 9) { $ret ERR_DEC_BAD_PARAM; } d.dig[i] <- digits[i]; i += 1; }
+    d.ndig <- dm_trim(d.dig[0:192], digits.len); d.sign <- sign; d.exp <- exp;
+    *out <- d; $ret DEC_OK;
+}
+$fn:"dc_is_zero"(&Dec a) -> bool { $ret a.kind == DEC_FINITE && dm_is_zero(a.dig[0:192], a.ndig); }
+$fn:"dc_is_nan"(&Dec a) -> bool { $ret a.kind == DEC_QNAN || a.kind == DEC_SNAN; }
+$fn:"dc_is_qnan"(&Dec a) -> bool { $ret a.kind == DEC_QNAN; }
+$fn:"dc_is_snan"(&Dec a) -> bool { $ret a.kind == DEC_SNAN; }
+$fn:"dc_is_infinite"(&Dec a) -> bool { $ret a.kind == DEC_INF; }
+$fn:"dc_is_finite"(&Dec a) -> bool { $ret a.kind == DEC_FINITE; }
+$fn:"dc_is_signed"(&Dec a) -> bool { $ret a.sign; }
+$fn:"dc_adjusted"(&Dec a) -> int64 { $ret a.exp + (a.ndig as int64) - 1; }
+$fn:"dc_is_normal"(&Dec a, &DecCtx c) -> bool { $ret a.kind == DEC_FINITE && !dc_is_zero(a); }
+$fn:"dc_is_subnormal"(&Dec a, &DecCtx c) -> bool { $ret false; }
+$fn:"dc_is_canonical"(&Dec a) -> bool { $ret a.kind != DEC_FINITE || a.ndig == 1 || a.dig[0] != 0; }
+$fn:"dc_same_quantum"(&Dec a, &Dec b) -> bool {
+    $if (a.kind != DEC_FINITE || b.kind != DEC_FINITE) { $ret a.kind == b.kind && a.kind != DEC_FINITE && (a.kind == DEC_INF || true); }
+    $ret a.exp == b.exp;
+}
+# round the digit string d (n digits) to keep digits (keep >= 1, keep < n); out gets keep digits; *eadj receives the exponent increase (n - keep, plus one when a carry grew the string)
+$fn:"dc_round_digits"(&[uint8] d, uint64 n, uint64 keep, int64 mode, bool sign, &[uint8] out, &int64 eadj) {
+    $var: uint64 i <- 0; $var: bool nz <- false; $var: bool rest <- false;
+    $while (i < keep) { out[i] <- d[i]; i += 1; }
+    $var: uint8 f <- d[keep];
+    i <- keep; $while (i < n) { $if (d[i] != 0) { nz <- true; } i += 1; }
+    i <- keep + 1; $while (i < n) { $if (d[i] != 0) { rest <- true; } i += 1; }
+    $var: bool up <- false; $var: uint8 last <- out[keep - 1];
+    $if (mode == DEC_ROUND_UP) { up <- nz; }
+    $else $if (mode == DEC_ROUND_DOWN) { up <- false; }
+    $else $if (mode == DEC_ROUND_CEILING) { up <- nz && !sign; }
+    $else $if (mode == DEC_ROUND_FLOOR) { up <- nz && sign; }
+    $else $if (mode == DEC_ROUND_HALF_UP) { up <- f >= 5; }
+    $else $if (mode == DEC_ROUND_HALF_DOWN) { up <- f > 5 || (f == 5 && rest); }
+    $else $if (mode == DEC_ROUND_05_UP) { up <- nz && (last == 0 || last == 5); }
+    $else { up <- f > 5 || (f == 5 && (rest || last % 2 == 1)); }
+    *eadj <- (n - keep) as int64;
+    $if (up) {
+        i <- keep; $var: bool carry <- true;
+        $while (i > 0 && carry) {
+            i -= 1;
+            $if (out[i] == 9) { out[i] <- 0; } $else { out[i] <- out[i] + 1; carry <- false; }
+        }
+        $if (carry) { out[0] <- 1; i <- 1; $while (i < keep) { out[i] <- 0; i += 1; } *eadj <- *eadj + 1; }
+    }
+    $ret;
+}
+# fix a finite value to the context precision (rounds when it has more digits)
+$fn:"dc_fix"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec r <- *a;
+    $if (a.kind == DEC_FINITE && a.ndig > c.prec) {
+        $var: Arr[uint8:192] t; $var: int64 ea <- 0;
+        dc_round_digits(a.dig[0:192], a.ndig, c.prec, c.rounding, a.sign, t[0:192], &ea);
+        $var: uint64 k <- 0; $while (k < c.prec) { r.dig[k] <- t[k]; k += 1; }
+        r.ndig <- c.prec; r.exp <- a.exp + ea;
+    }
+    *out <- r; $ret DEC_OK;
+}
+$fn:"dc_neg"(&Dec a) -> Dec { $var: Dec r <- *a; r.sign <- !a.sign; $ret r; }
+$fn:"dc_abs"(&Dec a) -> Dec { $var: Dec r <- *a; r.sign <- false; $ret r; }
+$fn:"dc_copy_sign"(&Dec a, &Dec b) -> Dec { $var: Dec r <- *a; r.sign <- b.sign; $ret r; }
+$fn:"dc_copy_abs"(&Dec a) -> Dec { $ret dc_abs(a); }
+$fn:"dc_copy_negate"(&Dec a) -> Dec { $ret dc_neg(a); }
+# numeric comparison: -1, 0, 1; nan gives 2 (unordered)
+$fn:"dc_cmp"(&Dec a, &Dec b) -> int64 {
+    $if (dc_is_nan(a) || dc_is_nan(b)) { $ret 2; }
+    $if (a.kind == DEC_INF || b.kind == DEC_INF) {
+        $var: int64 x <- 0; $var: int64 y <- 0;
+        $if (a.kind == DEC_INF) { x <- 1; $if (a.sign) { x <- -1; } }
+        $if (b.kind == DEC_INF) { y <- 1; $if (b.sign) { y <- -1; } }
+        $if (x < y) { $ret -1; } $if (x > y) { $ret 1; } $ret 0;
+    }
+    $var: bool za <- dc_is_zero(a); $var: bool zb <- dc_is_zero(b);
+    $if (za && zb) { $ret 0; }
+    $if (za) { $if (b.sign) { $ret 1; } $ret -1; }
+    $if (zb) { $if (a.sign) { $ret -1; } $ret 1; }
+    $if (a.sign != b.sign) { $if (a.sign) { $ret -1; } $ret 1; }
+    $var: int64 aa <- dc_adjusted(a); $var: int64 ab <- dc_adjusted(b); $var: int64 m <- 0;
+    $if (aa != ab) { $if (aa < ab) { m <- -1; } $else { m <- 1; } }
+    $else {
+        $var: uint64 n <- a.ndig; $if (b.ndig > n) { n <- b.ndig; }
+        $var: uint64 i <- 0; $var: uint8 x2 <- 0; $var: uint8 y2 <- 0;
+        $while (i < n && m == 0) {
+            x2 <- 0; y2 <- 0;
+            $if (i < a.ndig) { x2 <- a.dig[i]; } $if (i < b.ndig) { y2 <- b.dig[i]; }
+            $if (x2 < y2) { m <- -1; } $if (x2 > y2) { m <- 1; }
+            i += 1;
+        }
+    }
+    $if (a.sign) { m <- 0 - m; }
+    $ret m;
+}
+$fn:"dc_eq"(&Dec a, &Dec b) -> bool { $ret dc_cmp(a, b) == 0; }
+$fn:"dc_neq"(&Dec a, &Dec b) -> bool { $ret dc_cmp(a, b) != 0; }
+$fn:"dc_lt"(&Dec a, &Dec b) -> bool { $ret dc_cmp(a, b) == -1; }
+$fn:"dc_le"(&Dec a, &Dec b) -> bool { $var: int64 c <- dc_cmp(a, b); $ret c == -1 || c == 0; }
+$fn:"dc_gt"(&Dec a, &Dec b) -> bool { $ret dc_cmp(a, b) == 1; }
+$fn:"dc_ge"(&Dec a, &Dec b) -> bool { $var: int64 c <- dc_cmp(a, b); $ret c == 1 || c == 0; }
+# IEEE total order: -nan < -inf < finite (numeric, equal values by exponent: larger exponent is greater for positives) < inf < nan; returns -1, 0, 1
+$fn:"dc_rank"(&Dec a) -> int64 {
+    $var: int64 r <- 0;
+    $if (a.kind == DEC_FINITE) { r <- 3; } $else $if (a.kind == DEC_INF) { r <- 4; } $else $if (a.kind == DEC_QNAN) { r <- 5; } $else { r <- 6; }
+    $if (a.sign) { r <- 0 - r; }
+    $ret r;
+}
+$fn:"dc_compare_total"(&Dec a, &Dec b) -> int64 {
+    $var: int64 ra <- dc_rank(a); $var: int64 rb <- dc_rank(b);
+    $if (ra != rb) { $if (ra < rb) { $ret -1; } $ret 1; }
+    $if (a.kind != DEC_FINITE) { $ret 0; }
+    $var: int64 c <- dc_cmp(a, b);
+    $if (c == 0) {
+        $if (a.exp == b.exp) { $ret 0; }
+        $var: int64 s <- 1; $if (a.exp < b.exp) { s <- -1; }
+        $if (a.sign) { s <- 0 - s; }
+        $ret s;
+    }
+    $ret c;
+}
+$fn:"dc_compare_total_mag"(&Dec a, &Dec b) -> int64 { $var: Dec x <- dc_abs(a); $var: Dec y <- dc_abs(b); $ret dc_compare_total(&x, &y); }
+# operator hooks
+$fn:"dc_op_neg"(&Dec a) -> Dec { $ret dc_neg(a); }
+$fn:"dc_op_eq"(&Dec a, &Dec b) -> bool { $ret dc_eq(a, b); }
+$fn:"dc_op_cmp"(&Dec a, &Dec b) -> int64 { $ret dc_cmp(a, b); }

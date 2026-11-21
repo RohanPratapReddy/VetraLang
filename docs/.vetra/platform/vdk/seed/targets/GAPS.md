@@ -45,7 +45,7 @@ getdirentries64, thread_selfid, ulock_wait/wake, getentropy. Rows that exist in 
 Twelve kits: aarch64 {linux, android, freebsd, netbsd, openbsd, macos, ios, windows}, arm32 {linux, android, freebsd}, thumb windows. Nothing of the
 ARM family executes on the build host (no emulator, no cross linker): every unit is assembled for its triple with the integrated clang assembler,
 symbol closure, machine type, section layout, gate instructions, golden bytes (llvm-mc against known encodings and against the first bytes of the
-kit objects) and the container templates (parsed with llvm-readobj / llvm-objdump) are checked by `tests/platform/vdk/seed_targets/run.sh`. Everything
+kit objects) and the container templates (parsed with llvm-readobj / llvm-objdump) are checked by `tests/platform/vdk/seed/targets/run.sh`. Everything
 below is therefore unverified at run time.
 
 ## Not executed, by kit

@@ -1,0 +1,71 @@
+$lang: 6;
+# convert.vtra (module compression_float): rounding to nearest even and the binary16 and integer conversions with native float arithmetic.
+#   cmpf_rne(float64 y) -> int64          nearest integer, ties to even, by the magic constant 2^52 (exact below 2^52, integral values converted directly); magnitudes from 2^62 saturate at +-2^62
+#   cmpf_f16_from_f32(b, &ok) -> 16 bits   as soft_float: ok false (and the signed infinity pattern) when the rounded magnitude exceeds 65504 (from 65520 on); subnormal halves are produced; finite input only
+#   cmpf_f16_to_f32(h) -> bits             an infinity or NaN half returns 0x7FC00000
+#   cmpf_f32_from_int(int64 pattern) -> bits      cmpf_f32_to_int_rne(bits) -> int64 pattern (saturates at +-2^62)
+$import: $vvm::compression::base::bit_util;
+$import: ./bits;
+
+$fn:"cmpf_rne"(float64 y) -> int64 {
+    $var: float64 a <- y;
+    $var: float64 m <- 4503599627370496.0;
+    $var: float64 t <- 0.0;
+    $var: int64 q <- 0;
+    $if (y < 0.0) { a <- 0.0 - y; }
+    $if (a >= cmpf_pow_two(62)) {
+        $if (y < 0.0) { $ret 0 - 4611686018427387904; }
+        $ret 4611686018427387904;
+    }
+    $if (a >= m) { q <- a as int64; }
+    $else { t <- a + m; t <- t - m; q <- t as int64; }
+    $if (y < 0.0) { $ret 0 - q; }
+    $ret q;
+}
+$fn:"cmpf_f32_to_int_rne"(uint64 b) -> uint64 { $ret cmpf_rne(cmpf_wide(b)) as uint64; }
+$fn:"cmpf_f32_from_int"(uint64 v) -> uint64 {
+    $var: int64 s <- v as int64;
+    $var: uint64 mag <- v;
+    $var: uint64 len <- 0; $var: uint64 sh <- 0; $var: uint64 q <- 0; $var: uint64 low <- 0; $var: uint64 half <- 0;
+    $var: float64 w <- 0.0;
+    $var: float32 f <- 0.0;
+    $if (s < 0) { mag <- 0 - v; }
+    len <- cmp_bitlen(mag);
+    $if (len > 24) {
+        sh <- len - 24; q <- mag >&s sh; low <- mag & ((1 <&s sh) - 1); half <- 1 <&s (sh - 1);
+        $if (low > half || (low == half && (q & 1) != 0)) { q += 1; }
+        mag <- q <&s sh;
+    }
+    w <- mag as float64;
+    f <- w as float32;
+    $if (s < 0) { f <- 0.0 - f; }
+    $ret cmpf_to_bits(f);
+}
+$fn:"cmpf_f16_from_f32"(uint64 b, &bool ok) -> uint64 {
+    $var: uint64 sg <- (b >&s 31) & 1;
+    $var: float64 ax <- cmpf_wide(b & 0x7FFFFFFF);
+    $var: int64 ue <- 0;
+    $var: int64 q <- 0;
+    *ok <- true;
+    $if (ax == 0.0) { $ret sg <&s 15; }
+    $if (ax >= 65520.0) { *ok <- false; $ret (sg <&s 15) | 0x7C00; }
+    $if (ax < cmpf_pow_two(0 - 14)) {
+        q <- cmpf_rne(ax * 16777216.0);
+        $ret (sg <&s 15) | (q as uint64);
+    }
+    ue <- (((b >&s 23) & 255) as int64) - 127;
+    q <- cmpf_rne(ax * cmpf_pow_two(10 - ue));
+    $ret (sg <&s 15) | ((((ue + 15) as uint64) <&s 10) + ((q - 1024) as uint64));
+}
+$fn:"cmpf_f16_to_f32"(uint64 h) -> uint64 {
+    $var: uint64 sg <- (h >&s 15) & 1;
+    $var: uint64 ex <- (h >&s 10) & 31;
+    $var: uint64 fr <- h & 1023;
+    $var: float64 v <- 0.0;
+    $if (ex == 31) { $ret 0x7FC00000; }
+    $if (ex == 0) { v <- (fr as float64) * cmpf_pow_two(0 - 24); }
+    $else { v <- ((fr | 1024) as float64) * cmpf_pow_two((ex as int64) - 25); }
+    $var: float32 f <- v as float32;
+    $var: uint64 r <- cmpf_to_bits(f);
+    $ret r | (sg <&s 31);
+}

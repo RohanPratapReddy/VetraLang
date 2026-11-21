@@ -1,0 +1,20 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::machine_learning::base;
+$buf[int64:4] x;
+$buf[int64:4] y;
+$buf[int64:2] w;
+$fn:"main"() -> int64 {
+    $var: MllLine m; $var: uint64 b <- 0; $var: int64 bias <- 0;
+    tk_init();
+    x[0] <- 1; x[1] <- 2; x[2] <- 3; x[3] <- 4;
+    y[0] <- 3; y[1] <- 5; y[2] <- 7; y[3] <- 9;
+    tk_i64(mll_ols_fit(x[0:4], y[0:4], &m)); tk_i64(m.slope); tk_str(" "); tk_i64(m.intercept); tk_nl();
+    tk_i64(mll_predict_q16(&m, 10)); tk_nl();
+    x[1] <- 1; x[2] <- 1; x[3] <- 1; tk_i64(mll_ols_fit(x[0:4], y[0:4], &m)); tk_nl();
+    w[0] <- 0; w[1] <- 0; x[0] <- 2; x[1] <- 1;
+    tk_u64(mll_perceptron_step(w[0:2], x[0:2], 1, &bias)); tk_i64(w[0]); tk_i64(w[1]); tk_i64(bias); tk_u64(mll_sign(w[0:2], x[0:2], bias)); tk_nl();
+    y[0] <- 5; y[1] <- 20; y[2] <- 12; mll_knn_nearest(y[0:3], 13, &b); tk_u64(b); tk_nl();
+    tk_i64(mll_fit_float()); tk_nl();
+    $ret tk_finish();
+}

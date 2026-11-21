@@ -1,0 +1,61 @@
+$lang: 1;
+# step_debug_enhanced_config.vtra : step_debug_enhanced configuration lines (setup.cfg / .step_debug_enhanced [step_debug_enhanced] section, environment names), context window (doc sections 3, 4).
+$import: ./errors;
+$const: uint64 STEP_DEBUG_ENHANCED_DEFAULT_CONTEXT <- 21;
+$const: uint64 STEP_DEBUG_ENHANCED_ENV_CONTEXT_SIZE <- 1;
+$const: uint64 STEP_DEBUG_ENHANCED_ENV_CONFIG <- 2;
+$const: uint64 STEP_DEBUG_ENHANCED_KEY_CONTEXT <- 1;
+
+$fn:"step_debug_enhanced_eq"(&[uint8] a, &[uint8] b) -> uint64 {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret 0; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret 0; } i += 1; }
+    $ret 1;
+}
+
+# environment variable name -> id (STEP_DEBUG_ENHANCED_CONTEXT_SIZE 1, STEP_DEBUG_ENHANCED_CONFIG 2), 0 otherwise
+$fn:"step_debug_enhanced_env_id"(&[uint8] name) -> uint64 {
+    $if (step_debug_enhanced_eq(name, "IPDB_CONTEXT_SIZE") == 1) { $ret STEP_DEBUG_ENHANCED_ENV_CONTEXT_SIZE; }
+    $if (step_debug_enhanced_eq(name, "IPDB_CONFIG") == 1) { $ret STEP_DEBUG_ENHANCED_ENV_CONFIG; }
+    $ret 0;
+}
+
+# context value: decimal digits, at least 1 (0 and non numbers are ERR_STEP_DEBUG_ENHANCED_BAD_CONTEXT)
+$fn:"step_debug_enhanced_parse_context"(&[uint8] s, &uint64 out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0;
+    $if (s.len == 0 || s.len > 9) { $ret ERR_STEP_DEBUG_ENHANCED_BAD_CONTEXT; }
+    $while (i < s.len) {
+        $if (s[i] < 48 || s[i] > 57) { $ret ERR_STEP_DEBUG_ENHANCED_BAD_CONTEXT; }
+        v <- v * 10 + (s[i] as uint64 - 48); i += 1;
+    }
+    $if (v == 0) { $ret ERR_STEP_DEBUG_ENHANCED_BAD_CONTEXT; }
+    *out <- v;
+    $ret 0;
+}
+
+# one "key = value" line of the [step_debug_enhanced] section: *key_end / *val_at delimit the key (blanks trimmed on both sides of "="), key id STEP_DEBUG_ENHANCED_KEY_CONTEXT for "context", else ERR_STEP_DEBUG_ENHANCED_UNKNOWN_KEY; no "=" is ERR_STEP_DEBUG_ENHANCED_BAD_CONFIG_LINE
+$fn:"step_debug_enhanced_config_line"(&[uint8] line, &uint64 val_at, &uint64 key_id) -> int64 {
+    $var: uint64 eq <- 0; $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 v <- 0;
+    $while (eq < line.len && line[eq] != 61) { eq += 1; }
+    $if (eq == line.len) { $ret ERR_STEP_DEBUG_ENHANCED_BAD_CONFIG_LINE; }
+    $while (s < eq && (line[s] == 32 || line[s] == 9)) { s += 1; }
+    e <- eq;
+    $while (e > s && (line[e - 1] == 32 || line[e - 1] == 9)) { e -= 1; }
+    v <- eq + 1;
+    $while (v < line.len && (line[v] == 32 || line[v] == 9)) { v += 1; }
+    *val_at <- v;
+    $if (step_debug_enhanced_eq(line[s:e], "context") == 1) { *key_id <- STEP_DEBUG_ENHANCED_KEY_CONTEXT; $ret 0; }
+    *key_id <- 0;
+    $ret ERR_STEP_DEBUG_ENHANCED_UNKNOWN_KEY;
+}
+
+# source window around lineno (1 based): context lines starting at max(1, lineno - context // 2), clipped to total lines; first..last inclusive
+$fn:"step_debug_enhanced_context_window"(uint64 lineno, uint64 context, uint64 total, &uint64 first, &uint64 last) -> int64 {
+    $var: uint64 f <- 1; $var: uint64 l <- 0; $var: uint64 half <- context // 2;
+    $if (lineno == 0 || context == 0 || lineno > total) { $ret ERR_STEP_DEBUG_ENHANCED_BAD_LINE; }
+    $if (lineno > half + 1) { f <- lineno - half; }
+    l <- f + context - 1;
+    $if (l > total) { l <- total; }
+    *first <- f; *last <- l;
+    $ret 0;
+}

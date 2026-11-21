@@ -1,117 +1,117 @@
 # file under std/math|sed script|unit that must fail
-math/int_wide.vtra|s/\$ret ((a ^ r) \& (b ^ r)) < 0;/$ret ((a ^ r) \x7c (b ^ r)) < 0;/|int_table
-math/int_wide.vtra|s/\$ret !((hi == 0 \&\& (lo >\&s 63) == 0) \x7c\x7c (hi == -1 \&\& (lo >\&s 63) == 1));/$ret hi != 0;/|int_table
-math/int_narrow.vtra|s/\$if (r < MATH_MIN_i8 \x7c\x7c r > MATH_MAX_i8) { \$ret MATH_E_OVERFLOW; }/$if (r < MATH_MIN_i8 \x7c\x7c r >= MATH_MAX_i8) { $ret MATH_E_OVERFLOW; }/|int_table
-math/int_narrow.vtra|s/\$if (r > MATH_MAX_u16) { \$ret MATH_E_OVERFLOW; }/$if (r > MATH_MAX_u8) { $ret MATH_E_OVERFLOW; }/|int_table
-math/division.vtra|s/\$if (r != 0 \&\& ((r < 0) != (b < 0))) { q <- q - 1; }/$if (false) { q <- q - 1; }/|division_table
-math/division.vtra|s/\$if (r != 0 \&\& ((r < 0) == (b < 0))) { q <- q + 1; }/$if (r != 0) { q <- q + 1; }/|division_table
-math/numtheory.vtra|s/\$ret x <\&s shift;/$ret x;/|numtheory_table
-math/numtheory.vtra|s/res <- (res >\&s 1) + bit;/res <- (res >\&s 1) + bit + 1;/|numtheory_table
-math/numtheory.vtra|s/\$case 1: { a <- 325; }/$case 1: { a <- 2; }/|prime_table
-math/numtheory.vtra|s/f <- n - kk + i;/f <- n - kk + i - 1;/|counting_table
-math/wide_integer.vtra|s/\$if (carry != 0 \x7c\x7c r >= d) {/$if (r >= d) {/|numtheory_table
-math/bitwise/bitutil.vtra|s/\$ret (x ^ ((x as uint64) >\&s 1) as uint16) as uint16;/$ret (x ^ ((x as uint64) >\&s 2) as uint16) as uint16;/|bitutil_table
-math/bitextra.vtra|s/x <- (x \x7c (x <\&s 1)) \& 0x5555555555555555;/x <- (x \x7c (x <\&s 1)) \& 0x3333333333333333;/|props
-math/bitextra.vtra|s/\$ret x \& (x - 1);/$ret x \& (x - 2);/|props
-numerics_float/fscalar.vtra|s/\$if (a - r >= 0.5) { r <- r + 1.0; }/$if (a - r > 0.5) { r <- r + 1.0; }/|fscalar_rigorous
-numerics_float/fscalar.vtra|s/\$ret a \* sqrt(1.0 + q \* q);/$ret a * sqrt(1.0 + q);/|fscalar_rigorous
-numerics_float/ftransform.vtra|s/\$ret ADV_OK;\n}\n\$fn:"tr_dst"/&/;s/s <- s + x\[j\] \* num_sin(3.141592653589793 \* ((k + 1) as float64)/s <- s + x[j] * num_sin(3.141592653589793 * ((k + 2) as float64)/|ftransform_rigorous
-numerics_float/ftransform.vtra|s/\$var: float64 sg <- 0.0 - 1.0; \$if (inverse) { sg <- 1.0; }/$var: float64 sg <- 1.0; $if (inverse) { sg <- 1.0; }/|ftransform_rigorous
-numerics_float/ftransform.vtra|s/x\[j\] <- a + b; x\[j + h\] <- a - b;/x[j] <- a + b; x[j + h] <- b - a;/|ftransform_rigorous
-numerics_float/fscalar_more.vtra|s/jn <- 2.0 \* (m as float64) \/ x \* jc - jp;/jn <- 2.0 * (m as float64) \/ x * jc + jp;/|fscalar_more_rigorous
-linalg_decompositions_solvers/exact.vtra|s/w\[i \* m + j\] <- a\[i \* n + j\] % p;/w[i * m + j] <- a[i * n + j] % (p + 1);/|ldec_rigorous
-advanced_math_common/rational.vtra|s/\$if (xh < yh) { \$ret -1; }/$if (xh < yh) { $ret 1; }/|advanced_math_common_rigorous
-advanced_math_common/fixed.vtra|s/\$if ((hi >\&s 31) != 0) {/$if ((hi >\&s 32) != 0) {/|advanced_math_common_rigorous
-advanced_math_common/fixed.vtra|s/\$if (q.high != 0 \x7c\x7c (q.low >\&s 63) != 0) { \$ret ADV_E_OVERFLOW; }/$if (q.high != 0) { $ret ADV_E_OVERFLOW; }/|advanced_math_common_rigorous
-advanced_math_common/rational.vtra|s/\$if (math_checked_mul_i64(a.num \/\/ g1, b.num \/\/ g2, \&n) != 0) { \$ret ADV_E_OVERFLOW; }/n <- (a.num \/\/ g1) * (b.num \/\/ g2);/|advanced_math_common_rigorous
-advanced_math_common/fixed.vtra|s/nr <- r \/\/ 2 + q \/\/ 2 + ((r % 2) + (q % 2)) \/\/ 2;/nr <- (r + q) \/\/ 2;/|advanced_math_common_rigorous
-advanced_math/combinatorics_prob_counting.vtra|s/math128_divmod64(c, (n + 1) as uint64, \&q);/math128_divmod64(c, n as uint64, \&q);/|comb_prob_rigorous
-advanced_math/combinatorics_prob_counting.vtra|s/draws - k > total - good/draws - k >= total - good/|comb_prob_rigorous
-advanced_math/combinatorics_prob_counting.vtra|s/g1 <- k \* (3 \* k - 1) \/\/ 2;/g1 <- k * (3 * k + 1) \/\/ 2;/|comb_prob_rigorous
-advanced_math/combinatorics_prob_counting.vtra|s/\$if (k > n) { \*out <- 0; \$ret ADV_OK; }/$if (k > n + 1) { *out <- 0; $ret ADV_OK; }/|comb_prob_rigorous
-advanced_math/geometry_fields_integer.vtra|s/\$if (d > 0) { \$ret 1; }/$if (d >= 0) { $ret 1; }/|geometry_fields_rigorous
-advanced_math/geometry_fields_integer.vtra|s/\*out <- (a2 - b + 2) \/\/ 2;/*out <- (a2 - b) \/\/ 2;/|geometry_fields_rigorous
-advanced_math/geometry_fields_integer.vtra|s/ys\[order\[i\]\]) <= 0) { k <- k - 1; }/ys[order[i]]) < 0) { k <- k - 1; }/|geometry_fields_rigorous
-advanced_math/geometry_fields_integer.vtra|s/\$ret px >= geo_min(ax, bx)/$ret px > geo_min(ax, bx)/|geometry_fields_rigorous
-advanced_math/series_approx_exact.vtra|s/\$if (k % 2 == 0) { sgn <- -1; }/$if (k % 2 == 1) { sgn <- -1; }/|series_approx_rigorous
-advanced_math/series_approx_exact.vtra|s/x < xs\[0\] \x7c\x7c x > xs\[xs.len - 1\]/x <= xs[0] \x7c\x7c x > xs[xs.len - 1]/|series_approx_rigorous
-advanced_math/series_approx_exact.vtra|s/z <- rat_from_int(j);/z <- rat_from_int(j + 1);/|series_approx_rigorous
-advanced_math/series_approx_exact.vtra|s/out\[i\] <- seq\[i\] - q;/out[i] <- seq[i] + q;/|series_approx_rigorous
-advanced_math/series_approx_exact.vtra|s/rat_div(t, rat_from_int(xs\[i\] - xs\[j\]), \&term)/rat_div(t, rat_from_int(xs[j] - xs[i]), \&term)/|series_approx_rigorous
-advanced_math/roots_optimize_solve.vtra|s/\$if ((fa < 0) == (fb < 0)) { \$ret ADV_E_DOMAIN; }/$if ((fa < 0) != (fb < 0)) { $ret ADV_E_DOMAIN; }/|roots_optimize_rigorous
-advanced_math/roots_optimize_solve.vtra|s/\$if (s == 0) { \$ret ADV_E_SINGULAR; }/$if (s == 1) { $ret ADV_E_SINGULAR; }/|roots_optimize_rigorous
-advanced_math/roots_optimize_solve.vtra|s/\$if (hi <= lo) { \$ret ADV_E_ARGUMENT; }/$if (hi < lo) { $ret ADV_E_ARGUMENT; }/|roots_optimize_rigorous
-advanced_math/roots_optimize_solve.vtra|s/root_abs(p\[0\]) > 1000000/root_abs(p[0]) >= 1000000/|roots_optimize_rigorous
-advanced_math/roots_optimize_solve.vtra|s/(p\[i\] < 0) != (last < 0)/(p[i] < 0) == (last < 0)/|roots_optimize_rigorous
-advanced_math/roots_optimize_solve.vtra|s/\$if (f1 < f2) { b <- m2 - 1; }/$if (f1 < f2) { b <- m2; }/|roots_optimize_rigorous
-advanced_math/calculus_limits_dual.vtra|s/r.d <- fx_mul(a.v, b.d) + fx_mul(a.d, b.v); \$ret r; }/r.d <- fx_mul(a.v, b.d) - fx_mul(a.d, b.v); $ret r; }/|calculus_limits_rigorous
-advanced_math/calculus_limits_dual.vtra|s/s <- s + 4 \* y\[i\];/s <- s + 3 * y[i];/|calculus_limits_rigorous
-advanced_math/calculus_limits_dual.vtra|s/fx_div(y\[i + 1\] - y\[i - 1\], 2 \* h, out)/fx_div(y[i + 1] - y[i - 1], h, out)/|calculus_limits_rigorous
-advanced_math/calculus_limits_dual.vtra|s/\$if (dn > dd) { \$ret 12001; }/$if (dn >= dd) { $ret 12001; }/|calculus_limits_rigorous
-advanced_math/calculus_limits_dual.vtra|s/c.d <- 0 - fx_mul(sv, a.d);/c.d <- fx_mul(sv, a.d);/|calculus_limits_rigorous
-advanced_math/diffeq_rk.vtra|s/\$if (i == 3) { num <- 1; den <- 1; } }/$if (i == 2) { num <- 1; den <- 1; } }/|diffeq_rigorous
-advanced_math/diffeq_rk.vtra|s/coeff\[i\], state\[n - 1 - i\], \&p/coeff[i], state[i], \&p/|diffeq_rigorous
-advanced_math/diffeq_rk.vtra|s/\$if (id == 3) { \$if (i == 0 \x7c\x7c i == 3) { num <- 1; den <- 6; }/$if (id == 3) { $if (i == 0 \x7c\x7c i == 2) { num <- 1; den <- 6; }/|diffeq_rigorous
-advanced_math/diffeq_rk.vtra|s/acc <- acc + fx_mul(a\[r \* n + c\], w\[s \* n + c\]);/acc <- acc - fx_mul(a[r * n + c], w[s * n + c]);/|diffeq_rigorous
-advanced_math/discrete_calculus_exact.vtra|s/math_comb_u128(n as uint64, (j + 1) as uint64, \&c);/math_comb_u128(n as uint64, j as uint64, \&c);/|discrete_calculus_rigorous
-advanced_math/discrete_calculus_exact.vtra|s/\$if (i + 1 < n \&\& math_checked_mul_i64(t, q, \&t) != 0)/$if (i + 2 < n \&\& math_checked_mul_i64(t, q, \&t) != 0)/|discrete_calculus_rigorous
-advanced_math/discrete_calculus_exact.vtra|s/out\[i\] <- u\[i\] + fx_mul(r, u\[i - 1\] - 2 \* u\[i\] + u\[i + 1\]);/out[i] <- u[i] + fx_mul(r, u[i - 1] - u[i] + u[i + 1]);/|discrete_calculus_rigorous
-advanced_math/discrete_calculus_exact.vtra|s/2 \* r_num <= r_den/2 * r_num < r_den/|discrete_calculus_rigorous
-advanced_math/discrete_calculus_exact.vtra|s/\$if (n1 % (2 \* a) != 0 \x7c\x7c n2 % (2 \* a) != 0)/$if (n1 % (2 * a) != 0)/|discrete_calculus_rigorous
-advanced_math/discrete_transforms_integer.vtra|s/\$if (u >= p - v) { a\[i + k\] <- u - (p - v); }/$if (u > p - v) { a[i + k] <- u - (p - v); }/|discrete_transforms_rigorous
-advanced_math/discrete_transforms_integer.vtra|s/out\[2 \* n - 1\] <- 0; //|discrete_transforms_rigorous
-advanced_math/discrete_transforms_integer.vtra|s/x <- s + (d + 1) \/\/ 2;/x <- s + d \/\/ 2;/|discrete_transforms_rigorous
-advanced_math/discrete_transforms_integer.vtra|s/w\[i\] <- a\[i\] + a\[h + i\]; w\[h + i\] <- b\[i\] + b\[h + i\];/w[i] <- a[i] + a[h + i]; w[h + i] <- b[i] - b[h + i];/|discrete_transforms_rigorous
-advanced_math/discrete_transforms_integer.vtra|s/a\[j\] <- x + y; a\[j + h\] <- x - y;/a[j] <- x + y; a[j + h] <- y - x;/|discrete_transforms_rigorous
-linalg_polynomials/intpoly.vtra|s/w\[i \* n + i + j\] <- a\[da - j\];/w[i * n + i + j] <- a[j];/|poly_rigorous
-linalg_polynomials/intpoly.vtra|s/\$if (k % 2 == 1) { term <- 0 - term; }/$if (k % 2 == 0) { term <- 0 - term; }/|poly_rigorous
-linalg_polynomials/intpoly.vtra|s/\$while (i < nm) { wa\[i\] <- 0; wb\[i\] <- 0; i <- i + 1; }/$while (i < nm) { wa[i] <- 1; wb[i] <- 0; i <- i + 1; }/|poly_rigorous
-linalg_polynomials/intpoly.vtra|s/\$if (math_checked_add_i64(out\[0\], p\[i\], \&out\[0\]) != 0) { \$ret ADV_E_OVERFLOW; }/out[0] <- out[0] + p[i];/|poly_rigorous
-linalg_vectors_matrices/intmat.vtra|s/\$if (j + 1 < cols \&\& /$if (/|vmat_rigorous
-linalg_vectors_matrices/intmat.vtra|s/sign <- 0 - sign;/sign <- sign;/|vmat_rigorous
-linalg_vectors_matrices/intmat.vtra|s/b\[t \* c + j\], \&p) != 0) { \$ret ADV_E_OVERFLOW; }/b[t * c + j] + 1, \&p) != 0) { $ret ADV_E_OVERFLOW; }/|vmat_rigorous
-linalg_vectors_matrices/intmat.vtra|s/\$if (d > b) { b <- d; }/$if (d > b + 1) { b <- d; }/|vmat_rigorous
-linalg_tensors/shape.vtra|s/f <- f \* shape\[i\] + idx\[i\];/f <- f * shape[i] - idx[i];/|ten_rigorous
-linalg_tensors/shape.vtra|s/\$if (x == y \x7c\x7c y == 1) { out\[n - 1 - i\] <- x; }/$if (x == y) { out[n - 1 - i] <- x; }/|ten_rigorous
-linalg_tensors/shape.vtra|s/a\[(i \* shape\[axis\] + k) \* inner + j\]/a[(i * shape[axis] + k) * inner]/|ten_rigorous
-linalg_tensors/surface.vtra|s/\$case 0: { \$ret "Tensor"; }/$case 0: { $ret "Tensorx"; }/|surface_rigorous
-linalg_decompositions_solvers/exact.vtra|s/\*sign <- 0 - \*sign;/*sign <- *sign;/|ldec_fx_rigorous
-linalg_decompositions_solvers/exact.vtra|s/\$if (s <= 0) { \$ret ADV_E_DOMAIN; }/$if (s < 0) { $ret ADV_E_DOMAIN; }/|ldec_fx_rigorous
-signals/filters.vtra|s/out\[i\] <- s \/\/ w; i <- i + 1;/out[i] <- s \/\/ (w + 1); i <- i + 1;/|sig_rigorous
-signals/filters.vtra|s/x\[i\] > x\[i - 1\] \&\& x\[i\] > x\[i + 1\]/x[i] >= x[i - 1] \&\& x[i] > x[i + 1]/|sig_rigorous
-signals/filters.vtra|s/acc <- acc - a\[k\] \* out\[n - 1 - k\];/acc <- acc + a[k] * out[n - 1 - k];/|sig_rigorous
-signals/filters.vtra|s/2319282340 - fx_mul(1975684956, c)/2319282340 + fx_mul(1975684956, c)/|sig_rigorous
-control/exact.vtra|s/\$if (a0 >= an) { \$ret ADV_E_DOMAIN; }/$if (a0 > an) { $ret ADV_E_DOMAIN; }/|ctl_rigorous
-control/exact.vtra|s/\$if (i > 0 \&\& ((w\[i \* cols\] > 0) != (w\[(i - 1) \* cols\] > 0))) { \$ret ADV_E_DOMAIN; }/$if (false) { $ret ADV_E_DOMAIN; }/|ctl_rigorous
-control/exact.vtra|s/state\[0\] <- state\[0\] + fx_mul(err, dt);/state[0] <- state[0] + fx_mul(err, dt) + 1;/|ctl_rigorous
-control/exact.vtra|s/out\[i \* n\] <- b\[i\];/out[i * n] <- b[i] + 1;/|ctl_rigorous
-numerics_float/ftransform.vtra|s/re\[k\] <- re\[k\] \* (n as float64); im\[k\]/re[k] <- re[k]; im[k]/|ftdtfs_rigorous
-advanced_math/discrete_math_theory.vtra|s/t <- math_mulmod_u64(t, inv, m);/t <- t;/|discrete_math_rigorous
-advanced_math/discrete_math_theory.vtra|s/$if (m % p == 0) { $ret 0; } s <- 0 - s; }/ (m % p == 0) {  0; } }/|discrete_math_rigorous
-advanced_math/discrete_math_theory.vtra|s/$if (r == 3 \x7c\x7c r == 5)/ (r == 3)/|discrete_math_rigorous
-advanced_math/discrete_math_theory.vtra|s/pos <- s1 + 2 \* s2 + 4 \* s3;/pos <- s1 + 2 * s2 + 3 * s3;/|discrete_math_rigorous
-advanced_math/discrete_math_theory.vtra|s/root <- dmath_gf_mul(root, 2); i <- i + 1;/root <- dmath_gf_mul(root, 3); i <- i + 1;/|discrete_math_rigorous
-advanced_math/discrete_math_theory.vtra|s/(truth\[j + h\] + truth\[j\]) % 2/(truth[j + h] + truth[j]) % 3/|discrete_math_rigorous
-advanced_math/discrete_math_theory.vtra|s/x <- x ^ 285;/x <- x ^ 283;/|discrete_math_rigorous
-advanced_math/discrete_math_theory.vtra|s/\$if (bd > a \/\/ b) { \$ret 1; } //|discrete_math_rigorous
-advanced_math/discrete_math_logic.vtra|s/$if (op == '\*') {/ (op == '+') {/|discrete_math_rigorous
-advanced_math/discrete_math_logic.vtra|s/$while (k + 2 < binary.len) {/ (k + 3 < binary.len) {/|discrete_math_rigorous
-advanced_math/discrete_math_logic.vtra|s/$if (L > t) { $ret ADV_E_DOMAIN; }/ (L > t + 1) {  ADV_E_DOMAIN; }/|discrete_math_rigorous
-advanced_math/discrete_math_logic.vtra|s/lg_h\[j\] + 1 > lg_h\[i\]/lg_h[j] > lg_h[i]/|discrete_math_rigorous
-advanced_math/discrete_math_logic.vtra|s/$if (df > 0 \&\& (df \& (df - 1)) == 0)/ (df > 0)/|discrete_math_rigorous
-advanced_math/discrete_math_logic.vtra|s/lg_val\[lg_trail\[top - 1\]\] <- 0 - lg_val\[lg_trail\[top - 1\]\]; lg_mark\[top - 1\] <- 2;/lg_val[lg_trail[top - 1]] <- 0 - lg_val[lg_trail[top - 1]]; lg_mark[top - 1] <- 1;/|discrete_math_rigorous
-advanced_math_float/float_special_more.vtra|s/a <- (a + la) \* 0.25;/a <- (a + la) * 0.26;/|advanced_math_float_more_rigorous
-advanced_math_float/float_special_more.vtra|s/\$ret pi2 - num_log(y) \* num_log(1.0 - y)/$ret pi2 + num_log(y) * num_log(1.0 - y)/|advanced_math_float_more_rigorous
-advanced_math_float/float_numeric_more.vtra|s/out\[i + 1\] <- out\[i\] + f\[i\];/out[i + 1] <- out[i] - f[i];/|advanced_math_float_more_rigorous
-advanced_math_float/float_graph.vtra|s/out\[i \* n + i\] <- out\[i \* n + i\] + d;/out[i * n + i] <- out[i * n + i];/|advanced_math_float_more_rigorous
-advanced_math_float/symbolic_expr.vtra|s/\*out <- x \* y;/*out <- x + y;/|advanced_math_symbolic_rigorous
-advanced_math/combinatorics_prob_counting.vtra|s/(i - 1) as uint64, w\[j\]/i as uint64, w[j]/|comb_differential_rigorous
-advanced_math/catalog_rows.vtra|s/\$if (i >= 17) { \$ret 1; }/$if (i >= 18) { $ret 1; }/|catalog_gate_rigorous
-numerics_float/ftransform_more.vtra|s/\$if (k < n \/\/ 2) { ore\[k\] <- ore\[k\] \* 2.0;/$if (k < n \/\/ 2) { ore[k] <- ore[k] * 3.0;/|ftmore_rigorous
-numerics_float/ftransform_more.vtra|s/re\[n - k\] <- re\[k\]; im\[n - k\] <- 0.0 - im\[k\];/re[n - k] <- re[k]; im[n - k] <- im[k];/|ftmore_rigorous
-numerics_float/ftransform_more.vtra|s/\$if (k % 2 == 1) { g <- 0.0 - g; }/$if (k % 2 == 2) { g <- 0.0 - g; }/|ftmore_rigorous
-numerics_float/ftransform_more.vtra|s/out\[j\] <- 2.0 \/ (n as float64) \* (s + 0.5 \* sg \* c\[n - 1\]);/out[j] <- 2.0 \/ (n as float64) * (s + sg * c[n - 1]);/|ftmore_rigorous
-numerics_float/ftransform_more.vtra|s/h <- 0.0 - 1.0 \/ ((3.141592653589793 \* 3.141592653589793) \* dd \* dd);/h <- 0.0 - 1.0 \/ (3.141592653589793 * dd * dd);/|ftmore_rigorous
-numerics_float/fvector.vtra|s/\$if (nr < 1.0e-12) { \$ret ADV_E_SINGULAR; }/$if (nr < 1.0e-12) { }/|fvec_rigorous
-numerics_float/fvector.vtra|s/out\[i\] <- b\[i\] \* ab \/ bb;/out[i] <- b[i] * ab \/ (bb + 1.0);/|fvec_rigorous
-numerics_float/fvector.vtra|s/\*beta <- 2.0 \* v0 \* v0 \/ (s + v0 \* v0);/*beta <- v0 * v0 \/ (s + v0 * v0);/|fvec_rigorous
+math/int_wide.vtra|s/\$ret ((a ^ r) \& (b ^ r)) < 0;/$ret ((a ^ r) \x7c (b ^ r)) < 0;/|math/int_table
+math/int_wide.vtra|s/\$ret !((hi == 0 \&\& (lo >\&s 63) == 0) \x7c\x7c (hi == -1 \&\& (lo >\&s 63) == 1));/$ret hi != 0;/|math/int_table
+math/int_narrow.vtra|s/\$if (r < MATH_MIN_i8 \x7c\x7c r > MATH_MAX_i8) { \$ret MATH_E_OVERFLOW; }/$if (r < MATH_MIN_i8 \x7c\x7c r >= MATH_MAX_i8) { $ret MATH_E_OVERFLOW; }/|math/int_table
+math/int_narrow.vtra|s/\$if (r > MATH_MAX_u16) { \$ret MATH_E_OVERFLOW; }/$if (r > MATH_MAX_u8) { $ret MATH_E_OVERFLOW; }/|math/int_table
+math/division.vtra|s/\$if (r != 0 \&\& ((r < 0) != (b < 0))) { q <- q - 1; }/$if (false) { q <- q - 1; }/|math/division_table
+math/division.vtra|s/\$if (r != 0 \&\& ((r < 0) == (b < 0))) { q <- q + 1; }/$if (r != 0) { q <- q + 1; }/|math/division_table
+math/numtheory.vtra|s/\$ret x <\&s shift;/$ret x;/|math/numtheory_table
+math/numtheory.vtra|s/res <- (res >\&s 1) + bit;/res <- (res >\&s 1) + bit + 1;/|math/numtheory_table
+math/numtheory.vtra|s/\$case 1: { a <- 325; }/$case 1: { a <- 2; }/|math/prime_table
+math/numtheory.vtra|s/f <- n - kk + i;/f <- n - kk + i - 1;/|math/counting_table
+math/wide_integer.vtra|s/\$if (carry != 0 \x7c\x7c r >= d) {/$if (r >= d) {/|math/numtheory_table
+math/bitwise/bitutil.vtra|s/\$ret (x ^ ((x as uint64) >\&s 1) as uint16) as uint16;/$ret (x ^ ((x as uint64) >\&s 2) as uint16) as uint16;/|math/bitutil_table
+math/bitextra.vtra|s/x <- (x \x7c (x <\&s 1)) \& 0x5555555555555555;/x <- (x \x7c (x <\&s 1)) \& 0x3333333333333333;/|math/props
+math/bitextra.vtra|s/\$ret x \& (x - 1);/$ret x \& (x - 2);/|math/props
+numerics/float/scalar/core.vtra|s/\$if (a - r >= 0.5) { r <- r + 1.0; }/$if (a - r > 0.5) { r <- r + 1.0; }/|numerics/float/fscalar_rigorous
+numerics/float/scalar/core.vtra|s/\$ret a \* sqrt(1.0 + q \* q);/$ret a * sqrt(1.0 + q);/|numerics/float/fscalar_rigorous
+numerics/float/transform/core.vtra|s/\$ret ADV_OK;\n}\n\$fn:"tr_dst"/&/;s/s <- s + x\[j\] \* num_sin(3.141592653589793 \* ((k + 1) as float64)/s <- s + x[j] * num_sin(3.141592653589793 * ((k + 2) as float64)/|numerics/float/ftransform_rigorous
+numerics/float/transform/core.vtra|s/\$var: float64 sg <- 0.0 - 1.0; \$if (inverse) { sg <- 1.0; }/$var: float64 sg <- 1.0; $if (inverse) { sg <- 1.0; }/|numerics/float/ftransform_rigorous
+numerics/float/transform/core.vtra|s/x\[j\] <- a + b; x\[j + h\] <- a - b;/x[j] <- a + b; x[j + h] <- b - a;/|numerics/float/ftransform_rigorous
+numerics/float/scalar/more.vtra|s/jn <- 2.0 \* (m as float64) \/ x \* jc - jp;/jn <- 2.0 * (m as float64) \/ x * jc + jp;/|numerics/float/fscalar_more_rigorous
+linalg/decompositions_solvers/exact.vtra|s/w\[i \* m + j\] <- a\[i \* n + j\] % p;/w[i * m + j] <- a[i * n + j] % (p + 1);/|linalg/decompositions_solvers/ldec_rigorous
+advanced_math/common/rational.vtra|s/\$if (xh < yh) { \$ret -1; }/$if (xh < yh) { $ret 1; }/|advanced_math/common/advanced_math_common_rigorous
+advanced_math/common/fixed.vtra|s/\$if ((hi >\&s 31) != 0) {/$if ((hi >\&s 32) != 0) {/|advanced_math/common/advanced_math_common_rigorous
+advanced_math/common/fixed.vtra|s/\$if (q.high != 0 \x7c\x7c (q.low >\&s 63) != 0) { \$ret ADV_E_OVERFLOW; }/$if (q.high != 0) { $ret ADV_E_OVERFLOW; }/|advanced_math/common/advanced_math_common_rigorous
+advanced_math/common/rational.vtra|s/\$if (math_checked_mul_i64(a.num \/\/ g1, b.num \/\/ g2, \&n) != 0) { \$ret ADV_E_OVERFLOW; }/n <- (a.num \/\/ g1) * (b.num \/\/ g2);/|advanced_math/common/advanced_math_common_rigorous
+advanced_math/common/fixed.vtra|s/nr <- r \/\/ 2 + q \/\/ 2 + ((r % 2) + (q % 2)) \/\/ 2;/nr <- (r + q) \/\/ 2;/|advanced_math/common/advanced_math_common_rigorous
+advanced_math/base/combinatorics_prob/counting.vtra|s/math128_divmod64(c, (n + 1) as uint64, \&q);/math128_divmod64(c, n as uint64, \&q);/|advanced_math/base/combinatorics_prob/comb_prob_rigorous
+advanced_math/base/combinatorics_prob/counting.vtra|s/draws - k > total - good/draws - k >= total - good/|advanced_math/base/combinatorics_prob/comb_prob_rigorous
+advanced_math/base/combinatorics_prob/counting.vtra|s/g1 <- k \* (3 \* k - 1) \/\/ 2;/g1 <- k * (3 * k + 1) \/\/ 2;/|advanced_math/base/combinatorics_prob/comb_prob_rigorous
+advanced_math/base/combinatorics_prob/counting.vtra|s/\$if (k > n) { \*out <- 0; \$ret ADV_OK; }/$if (k > n + 1) { *out <- 0; $ret ADV_OK; }/|advanced_math/base/combinatorics_prob/comb_prob_rigorous
+advanced_math/base/geometry_fields/integer.vtra|s/\$if (d > 0) { \$ret 1; }/$if (d >= 0) { $ret 1; }/|advanced_math/base/geometry_fields/geometry_fields_rigorous
+advanced_math/base/geometry_fields/integer.vtra|s/\*out <- (a2 - b + 2) \/\/ 2;/*out <- (a2 - b) \/\/ 2;/|advanced_math/base/geometry_fields/geometry_fields_rigorous
+advanced_math/base/geometry_fields/integer.vtra|s/ys\[order\[i\]\]) <= 0) { k <- k - 1; }/ys[order[i]]) < 0) { k <- k - 1; }/|advanced_math/base/geometry_fields/geometry_fields_rigorous
+advanced_math/base/geometry_fields/integer.vtra|s/\$ret px >= geo_min(ax, bx)/$ret px > geo_min(ax, bx)/|advanced_math/base/geometry_fields/geometry_fields_rigorous
+advanced_math/base/series_approx/exact.vtra|s/\$if (k % 2 == 0) { sgn <- -1; }/$if (k % 2 == 1) { sgn <- -1; }/|advanced_math/base/series_approx/series_approx_rigorous
+advanced_math/base/series_approx/exact.vtra|s/x < xs\[0\] \x7c\x7c x > xs\[xs.len - 1\]/x <= xs[0] \x7c\x7c x > xs[xs.len - 1]/|advanced_math/base/series_approx/series_approx_rigorous
+advanced_math/base/series_approx/exact.vtra|s/z <- rat_from_int(j);/z <- rat_from_int(j + 1);/|advanced_math/base/series_approx/series_approx_rigorous
+advanced_math/base/series_approx/exact.vtra|s/out\[i\] <- seq\[i\] - q;/out[i] <- seq[i] + q;/|advanced_math/base/series_approx/series_approx_rigorous
+advanced_math/base/series_approx/exact.vtra|s/rat_div(t, rat_from_int(xs\[i\] - xs\[j\]), \&term)/rat_div(t, rat_from_int(xs[j] - xs[i]), \&term)/|advanced_math/base/series_approx/series_approx_rigorous
+advanced_math/base/roots_optimize/solve.vtra|s/\$if ((fa < 0) == (fb < 0)) { \$ret ADV_E_DOMAIN; }/$if ((fa < 0) != (fb < 0)) { $ret ADV_E_DOMAIN; }/|advanced_math/base/roots_optimize/roots_optimize_rigorous
+advanced_math/base/roots_optimize/solve.vtra|s/\$if (s == 0) { \$ret ADV_E_SINGULAR; }/$if (s == 1) { $ret ADV_E_SINGULAR; }/|advanced_math/base/roots_optimize/roots_optimize_rigorous
+advanced_math/base/roots_optimize/solve.vtra|s/\$if (hi <= lo) { \$ret ADV_E_ARGUMENT; }/$if (hi < lo) { $ret ADV_E_ARGUMENT; }/|advanced_math/base/roots_optimize/roots_optimize_rigorous
+advanced_math/base/roots_optimize/solve.vtra|s/root_abs(p\[0\]) > 1000000/root_abs(p[0]) >= 1000000/|advanced_math/base/roots_optimize/roots_optimize_rigorous
+advanced_math/base/roots_optimize/solve.vtra|s/(p\[i\] < 0) != (last < 0)/(p[i] < 0) == (last < 0)/|advanced_math/base/roots_optimize/roots_optimize_rigorous
+advanced_math/base/roots_optimize/solve.vtra|s/\$if (f1 < f2) { b <- m2 - 1; }/$if (f1 < f2) { b <- m2; }/|advanced_math/base/roots_optimize/roots_optimize_rigorous
+advanced_math/base/calculus_limits/dual.vtra|s/r.d <- fx_mul(a.v, b.d) + fx_mul(a.d, b.v); \$ret r; }/r.d <- fx_mul(a.v, b.d) - fx_mul(a.d, b.v); $ret r; }/|advanced_math/base/calculus_limits/calculus_limits_rigorous
+advanced_math/base/calculus_limits/dual.vtra|s/s <- s + 4 \* y\[i\];/s <- s + 3 * y[i];/|advanced_math/base/calculus_limits/calculus_limits_rigorous
+advanced_math/base/calculus_limits/dual.vtra|s/fx_div(y\[i + 1\] - y\[i - 1\], 2 \* h, out)/fx_div(y[i + 1] - y[i - 1], h, out)/|advanced_math/base/calculus_limits/calculus_limits_rigorous
+advanced_math/base/calculus_limits/dual.vtra|s/\$if (dn > dd) { \$ret 12001; }/$if (dn >= dd) { $ret 12001; }/|advanced_math/base/calculus_limits/calculus_limits_rigorous
+advanced_math/base/calculus_limits/dual.vtra|s/c.d <- 0 - fx_mul(sv, a.d);/c.d <- fx_mul(sv, a.d);/|advanced_math/base/calculus_limits/calculus_limits_rigorous
+advanced_math/base/diffeq/rk.vtra|s/\$if (i == 3) { num <- 1; den <- 1; } }/$if (i == 2) { num <- 1; den <- 1; } }/|advanced_math/base/diffeq/diffeq_rigorous
+advanced_math/base/diffeq/rk.vtra|s/coeff\[i\], state\[n - 1 - i\], \&p/coeff[i], state[i], \&p/|advanced_math/base/diffeq/diffeq_rigorous
+advanced_math/base/diffeq/rk.vtra|s/\$if (id == 3) { \$if (i == 0 \x7c\x7c i == 3) { num <- 1; den <- 6; }/$if (id == 3) { $if (i == 0 \x7c\x7c i == 2) { num <- 1; den <- 6; }/|advanced_math/base/diffeq/diffeq_rigorous
+advanced_math/base/diffeq/rk.vtra|s/acc <- acc + fx_mul(a\[r \* n + c\], w\[s \* n + c\]);/acc <- acc - fx_mul(a[r * n + c], w[s * n + c]);/|advanced_math/base/diffeq/diffeq_rigorous
+advanced_math/base/discrete/calculus/exact.vtra|s/math_comb_u128(n as uint64, (j + 1) as uint64, \&c);/math_comb_u128(n as uint64, j as uint64, \&c);/|advanced_math/base/discrete/calculus/discrete_calculus_rigorous
+advanced_math/base/discrete/calculus/exact.vtra|s/\$if (i + 1 < n \&\& math_checked_mul_i64(t, q, \&t) != 0)/$if (i + 2 < n \&\& math_checked_mul_i64(t, q, \&t) != 0)/|advanced_math/base/discrete/calculus/discrete_calculus_rigorous
+advanced_math/base/discrete/calculus/exact.vtra|s/out\[i\] <- u\[i\] + fx_mul(r, u\[i - 1\] - 2 \* u\[i\] + u\[i + 1\]);/out[i] <- u[i] + fx_mul(r, u[i - 1] - u[i] + u[i + 1]);/|advanced_math/base/discrete/calculus/discrete_calculus_rigorous
+advanced_math/base/discrete/calculus/exact.vtra|s/2 \* r_num <= r_den/2 * r_num < r_den/|advanced_math/base/discrete/calculus/discrete_calculus_rigorous
+advanced_math/base/discrete/calculus/exact.vtra|s/\$if (n1 % (2 \* a) != 0 \x7c\x7c n2 % (2 \* a) != 0)/$if (n1 % (2 * a) != 0)/|advanced_math/base/discrete/calculus/discrete_calculus_rigorous
+advanced_math/base/discrete/transforms/integer.vtra|s/\$if (u >= p - v) { a\[i + k\] <- u - (p - v); }/$if (u > p - v) { a[i + k] <- u - (p - v); }/|advanced_math/base/discrete/transforms/discrete_transforms_rigorous
+advanced_math/base/discrete/transforms/integer.vtra|s/out\[2 \* n - 1\] <- 0; //|advanced_math/base/discrete/transforms/discrete_transforms_rigorous
+advanced_math/base/discrete/transforms/integer.vtra|s/x <- s + (d + 1) \/\/ 2;/x <- s + d \/\/ 2;/|advanced_math/base/discrete/transforms/discrete_transforms_rigorous
+advanced_math/base/discrete/transforms/integer.vtra|s/w\[i\] <- a\[i\] + a\[h + i\]; w\[h + i\] <- b\[i\] + b\[h + i\];/w[i] <- a[i] + a[h + i]; w[h + i] <- b[i] - b[h + i];/|advanced_math/base/discrete/transforms/discrete_transforms_rigorous
+advanced_math/base/discrete/transforms/integer.vtra|s/a\[j\] <- x + y; a\[j + h\] <- x - y;/a[j] <- x + y; a[j + h] <- y - x;/|advanced_math/base/discrete/transforms/discrete_transforms_rigorous
+linalg/polynomials/intpoly.vtra|s/w\[i \* n + i + j\] <- a\[da - j\];/w[i * n + i + j] <- a[j];/|linalg/polynomials/poly_rigorous
+linalg/polynomials/intpoly.vtra|s/\$if (k % 2 == 1) { term <- 0 - term; }/$if (k % 2 == 0) { term <- 0 - term; }/|linalg/polynomials/poly_rigorous
+linalg/polynomials/intpoly.vtra|s/\$while (i < nm) { wa\[i\] <- 0; wb\[i\] <- 0; i <- i + 1; }/$while (i < nm) { wa[i] <- 1; wb[i] <- 0; i <- i + 1; }/|linalg/polynomials/poly_rigorous
+linalg/polynomials/intpoly.vtra|s/\$if (math_checked_add_i64(out\[0\], p\[i\], \&out\[0\]) != 0) { \$ret ADV_E_OVERFLOW; }/out[0] <- out[0] + p[i];/|linalg/polynomials/poly_rigorous
+linalg/vectors_matrices/intmat.vtra|s/\$if (j + 1 < cols \&\& /$if (/|linalg/vectors_matrices/vmat_rigorous
+linalg/vectors_matrices/intmat.vtra|s/sign <- 0 - sign;/sign <- sign;/|linalg/vectors_matrices/vmat_rigorous
+linalg/vectors_matrices/intmat.vtra|s/b\[t \* c + j\], \&p) != 0) { \$ret ADV_E_OVERFLOW; }/b[t * c + j] + 1, \&p) != 0) { $ret ADV_E_OVERFLOW; }/|linalg/vectors_matrices/vmat_rigorous
+linalg/vectors_matrices/intmat.vtra|s/\$if (d > b) { b <- d; }/$if (d > b + 1) { b <- d; }/|linalg/vectors_matrices/vmat_rigorous
+linalg/tensors/shape.vtra|s/f <- f \* shape\[i\] + idx\[i\];/f <- f * shape[i] - idx[i];/|linalg/tensors/ten_rigorous
+linalg/tensors/shape.vtra|s/\$if (x == y \x7c\x7c y == 1) { out\[n - 1 - i\] <- x; }/$if (x == y) { out[n - 1 - i] <- x; }/|linalg/tensors/ten_rigorous
+linalg/tensors/shape.vtra|s/a\[(i \* shape\[axis\] + k) \* inner + j\]/a[(i * shape[axis] + k) * inner]/|linalg/tensors/ten_rigorous
+linalg/tensors/surface.vtra|s/\$case 0: { \$ret "Tensor"; }/$case 0: { $ret "Tensorx"; }/|linalg/decompositions_solvers/surface_rigorous
+linalg/decompositions_solvers/exact.vtra|s/\*sign <- 0 - \*sign;/*sign <- *sign;/|linalg/decompositions_solvers/ldec_fx_rigorous
+linalg/decompositions_solvers/exact.vtra|s/\$if (s <= 0) { \$ret ADV_E_DOMAIN; }/$if (s < 0) { $ret ADV_E_DOMAIN; }/|linalg/decompositions_solvers/ldec_fx_rigorous
+signals/filters.vtra|s/out\[i\] <- s \/\/ w; i <- i + 1;/out[i] <- s \/\/ (w + 1); i <- i + 1;/|signals/sig_rigorous
+signals/filters.vtra|s/x\[i\] > x\[i - 1\] \&\& x\[i\] > x\[i + 1\]/x[i] >= x[i - 1] \&\& x[i] > x[i + 1]/|signals/sig_rigorous
+signals/filters.vtra|s/acc <- acc - a\[k\] \* out\[n - 1 - k\];/acc <- acc + a[k] * out[n - 1 - k];/|signals/sig_rigorous
+signals/filters.vtra|s/2319282340 - fx_mul(1975684956, c)/2319282340 + fx_mul(1975684956, c)/|signals/sig_rigorous
+control/exact.vtra|s/\$if (a0 >= an) { \$ret ADV_E_DOMAIN; }/$if (a0 > an) { $ret ADV_E_DOMAIN; }/|control/ctl_rigorous
+control/exact.vtra|s/\$if (i > 0 \&\& ((w\[i \* cols\] > 0) != (w\[(i - 1) \* cols\] > 0))) { \$ret ADV_E_DOMAIN; }/$if (false) { $ret ADV_E_DOMAIN; }/|control/ctl_rigorous
+control/exact.vtra|s/state\[0\] <- state\[0\] + fx_mul(err, dt);/state[0] <- state[0] + fx_mul(err, dt) + 1;/|control/ctl_rigorous
+control/exact.vtra|s/out\[i \* n\] <- b\[i\];/out[i * n] <- b[i] + 1;/|control/ctl_rigorous
+numerics/float/transform/core.vtra|s/re\[k\] <- re\[k\] \* (n as float64); im\[k\]/re[k] <- re[k]; im[k]/|numerics/float/ftdtfs_rigorous
+advanced_math/base/discrete/math/theory.vtra|s/t <- math_mulmod_u64(t, inv, m);/t <- t;/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/theory.vtra|s/$if (m % p == 0) { $ret 0; } s <- 0 - s; }/ (m % p == 0) {  0; } }/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/theory.vtra|s/$if (r == 3 \x7c\x7c r == 5)/ (r == 3)/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/theory.vtra|s/pos <- s1 + 2 \* s2 + 4 \* s3;/pos <- s1 + 2 * s2 + 3 * s3;/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/theory.vtra|s/root <- dmath_gf_mul(root, 2); i <- i + 1;/root <- dmath_gf_mul(root, 3); i <- i + 1;/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/theory.vtra|s/(truth\[j + h\] + truth\[j\]) % 2/(truth[j + h] + truth[j]) % 3/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/theory.vtra|s/x <- x ^ 285;/x <- x ^ 283;/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/theory.vtra|s/\$if (bd > a \/\/ b) { \$ret 1; } //|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/logic.vtra|s/$if (op == '\*') {/ (op == '+') {/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/logic.vtra|s/$while (k + 2 < binary.len) {/ (k + 3 < binary.len) {/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/logic.vtra|s/$if (L > t) { $ret ADV_E_DOMAIN; }/ (L > t + 1) {  ADV_E_DOMAIN; }/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/logic.vtra|s/lg_h\[j\] + 1 > lg_h\[i\]/lg_h[j] > lg_h[i]/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/logic.vtra|s/$if (df > 0 \&\& (df \& (df - 1)) == 0)/ (df > 0)/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/base/discrete/math/logic.vtra|s/lg_val\[lg_trail\[top - 1\]\] <- 0 - lg_val\[lg_trail\[top - 1\]\]; lg_mark\[top - 1\] <- 2;/lg_val[lg_trail[top - 1]] <- 0 - lg_val[lg_trail[top - 1]]; lg_mark[top - 1] <- 1;/|advanced_math/base/discrete/math/discrete_math_rigorous
+advanced_math/float/special/more.vtra|s/a <- (a + la) \* 0.25;/a <- (a + la) * 0.26;/|advanced_math/float/advanced_math_float_more_rigorous
+advanced_math/float/special/more.vtra|s/\$ret pi2 - num_log(y) \* num_log(1.0 - y)/$ret pi2 + num_log(y) * num_log(1.0 - y)/|advanced_math/float/advanced_math_float_more_rigorous
+advanced_math/float/numeric/more.vtra|s/out\[i + 1\] <- out\[i\] + f\[i\];/out[i + 1] <- out[i] - f[i];/|advanced_math/float/advanced_math_float_more_rigorous
+advanced_math/float/graph.vtra|s/out\[i \* n + i\] <- out\[i \* n + i\] + d;/out[i * n + i] <- out[i * n + i];/|advanced_math/float/advanced_math_float_more_rigorous
+advanced_math/float/symbolic/expr.vtra|s/\*out <- x \* y;/*out <- x + y;/|advanced_math/common/advanced_math_symbolic_rigorous
+advanced_math/base/combinatorics_prob/counting.vtra|s/(i - 1) as uint64, w\[j\]/i as uint64, w[j]/|advanced_math/base/combinatorics_prob/comb_differential_rigorous
+advanced_math/base/catalog_rows.vtra|s/\$if (i >= 17) { \$ret 1; }/$if (i >= 18) { $ret 1; }/|advanced_math/base/catalog_gate_rigorous
+numerics/float/transform/more.vtra|s/\$if (k < n \/\/ 2) { ore\[k\] <- ore\[k\] \* 2.0;/$if (k < n \/\/ 2) { ore[k] <- ore[k] * 3.0;/|numerics/float/ftmore_rigorous
+numerics/float/transform/more.vtra|s/re\[n - k\] <- re\[k\]; im\[n - k\] <- 0.0 - im\[k\];/re[n - k] <- re[k]; im[n - k] <- im[k];/|numerics/float/ftmore_rigorous
+numerics/float/transform/more.vtra|s/\$if (k % 2 == 1) { g <- 0.0 - g; }/$if (k % 2 == 2) { g <- 0.0 - g; }/|numerics/float/ftmore_rigorous
+numerics/float/transform/more.vtra|s/out\[j\] <- 2.0 \/ (n as float64) \* (s + 0.5 \* sg \* c\[n - 1\]);/out[j] <- 2.0 \/ (n as float64) * (s + sg * c[n - 1]);/|numerics/float/ftmore_rigorous
+numerics/float/transform/more.vtra|s/h <- 0.0 - 1.0 \/ ((3.141592653589793 \* 3.141592653589793) \* dd \* dd);/h <- 0.0 - 1.0 \/ (3.141592653589793 * dd * dd);/|numerics/float/ftmore_rigorous
+numerics/float/vector.vtra|s/\$if (nr < 1.0e-12) { \$ret ADV_E_SINGULAR; }/$if (nr < 1.0e-12) { }/|numerics/float/fvec_rigorous
+numerics/float/vector.vtra|s/out\[i\] <- b\[i\] \* ab \/ bb;/out[i] <- b[i] * ab \/ (bb + 1.0);/|numerics/float/fvec_rigorous
+numerics/float/vector.vtra|s/\*beta <- 2.0 \* v0 \* v0 \/ (s + v0 \* v0);/*beta <- v0 * v0 \/ (s + v0 * v0);/|numerics/float/fvec_rigorous

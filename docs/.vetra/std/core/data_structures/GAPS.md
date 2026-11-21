@@ -96,7 +96,7 @@ Generic spellings (`Vector[T]`, `HashMap[K, V, H]`, `OrderedMap[K, V, Cmp, A]`, 
 | std-data-structures-library#52 | `hash_map_rehash_fsm` | blocked-by-rung | `$stmac` is rung 7; the resize it models is built (`hm_resize`) and tested through the growth checks |
 | std-data-structures-library#53 | concurrent stubs | blocked-by-rung | rung 8 |
 | std-data-structures-library#54 | `$export` declarations | blocked-by-rung | export lists are rung 4a; every function of the module is visible to importers. The exported names are accounted here: `Vector` is `Vec_<s>`, `SmallVec` is `SmallVec_<s>`, `ArrayVec`, `Deque`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet`, `FlatMap`, `FlatSet`, `RingBuffer` carry the suffix, `BinaryHeap` is `Heap_<s>`, `Slab`, `SlabKey`, `SlabEntry`, `EnumMap`, `Entry`, `Bound`, `StealResult`, `SwissTableControlByte`, `ConcurrentHashMap`, `ConcurrentSkipListMap`, `CopyOnWriteList`, `BoundedQueue`, `ChaseLevWorkStealingDeque`, `LockFreeChannelRing`, `CachePaddedWorkerArray`, `LockFreeQueue` and the six `$state_map_*` structs with `hash_map_rehash_fsm` are not built (see their sections) |
-| std-data-structures-library#55 | practical examples | blocked-by-rung | use generic spellings, `at $env:`, format strings; their behaviour is covered by `tests/stdlib/data_structures/known_answers` |
+| std-data-structures-library#55 | practical examples | blocked-by-rung | use generic spellings, `at $env:`, format strings; their behaviour is covered by `tests/stdlib/data/structures/known_answers` |
 | std-data-structures-library#56 | extended reference (heading) | subset | |
 | std-data-structures-library#56.1 | `Vector`, `LockFreeQueue` | subset | `Vec_<s>` done (growable and over mode, sort, dedup, retain, binary_search additions); `LockFreeQueue` blocked (rung 8) |
 | std-data-structures-library#56.2 | complexity matrix | informative | the model tests exercise the stated costs only functionally |
@@ -152,7 +152,7 @@ Generic spellings (`Vector[T]`, `HashMap[K, V, H]`, `OrderedMap[K, V, Cmp, A]`, 
 | std-data-structures-library#84 | parity and migration | informative | |
 | std-data-structures-library#85 | tests and benchmarks | subset | the doc's own `$test` blocks (vector growth, bitset overflow, priority queue order) are reproduced as known answers; `$test` and `$bench` items are rung 6 |
 
-Doc example census for these documents: `tests/stdlib/data_structures/doc_census.sh` (the same tool and classes as the other groups; almost every block uses classes, `Result[...]`, `Option[...]`, generics or `$stmac` and is therefore `gated`).
+Doc example census for these documents: `tests/stdlib/data/structures/doc_census.sh` (the same tool and classes as the other groups; almost every block uses classes, `Result[...]`, `Option[...]`, generics or `$stmac` and is therefore `gated`).
 
 Beyond the documents: `Heap_<s>_is_heap`, `BTreeMap_<s>_validate`, `HashMap` `hm_tombstones`, `Vec_<s>_sort/dedup/binary_search/lower_bound` exist for the tests and as small conveniences; the sort is a heap sort (not stable); `DoublyList` and `ForwardList` sorts are stable.
 

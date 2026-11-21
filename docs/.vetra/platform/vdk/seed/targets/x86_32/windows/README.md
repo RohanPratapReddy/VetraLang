@@ -30,4 +30,4 @@ Assembled for the triple; the PE32 container (imports included) parses with llvm
 | `sysall.inc` | generated: every system-call number of the platform that the reference tables list |
 
 All shared code lives in `vetra/platform/vdk/seed/targets/common/`; the files above only select the flags and include it. Assemble with
-`sh platform/vdk/tools/seed_targets/asm_target.sh ARCH OS OUTDIR`; the tests are `tests/platform/vdk/seed_targets/run.sh`.
+`sh platform/vdk/tools/seed_targets/asm_target.sh ARCH OS OUTDIR`; the tests are `tests/platform/vdk/seed/targets/run.sh`.

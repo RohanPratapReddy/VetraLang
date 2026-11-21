@@ -1,7 +1,7 @@
 # STANDARD DEVTOOLS TERMINAL USER INTERFACE LIBRARY ($std::devtools::terminal_ui)
 
 - **NOTE**: This specification defines **`$std::devtools::terminal_ui`**, the member module of the [`std-devtools`](std-devtools-library.md) package that groups every function of one area under function based names. It replaces the former stand alone modules listed below; each former module is one **part** of this module with the identifier prefix of its part.
-- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.terminal_ui" get .`. One facade `vetra/std/devtools/terminal_ui/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`terminal_ui/GAPS.md`, `terminal_ui/INTERFACES.md`, `tests/stdlib/devtools_terminal_ui`).
+- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.terminal_ui" get .`. One facade `vetra/std/devtools/terminal_ui/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`terminal_ui/GAPS.md`, `terminal_ui/INTERFACES.md`, `tests/stdlib/devtools/terminal_ui`).
 - **NOTE**: Reference tools (brand names) appear only in this prose and in the mapping tables; every module, file, function, constant and test name is function based.
 
 ## Parts of this module
@@ -115,7 +115,7 @@ The renderable protocol becomes a trait `Renderable` with `render(width, out)` o
 
 ### 8. REAL CODE
 
-Folder `vetra/std/devtools/terminal_ui` (`vpi.vtra`, `errors.vtra`, `ansi.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_terminal_ui`.
+Folder `vetra/std/devtools/terminal_ui` (`vpi.vtra`, `errors.vtra`, `ansi.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/terminal_ui`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -220,7 +220,7 @@ $export: { escape_color_code_to_chars, escape_color_cursor_move, escape_color_cu
 
 ### 8. REAL CODE
 
-`vetra/std/devtools/terminal_ui/` (parts `codes`, `ansi`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_terminal_ui`). Built: all `Fore/Back/Style` constants that matter (the 8 plus bright ranges are named by their ends), builders for code, cursor moves, `POS`, clear, title; CSI and OSC matching, stripping, parameter extraction, wrap policy, Windows attribute mapping. Stubs: `init`, `deinit`, `just_fix_windows_console`, console API, stream write. Per-name table: `GAPS.md`.
+`vetra/std/devtools/terminal_ui/` (parts `codes`, `ansi`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/terminal_ui`). Built: all `Fore/Back/Style` constants that matter (the 8 plus bright ranges are named by their ends), builders for code, cursor moves, `POS`, clear, title; CSI and OSC matching, stripping, parameter extraction, wrap policy, Windows attribute mapping. Stubs: `init`, `deinit`, `just_fix_windows_console`, console API, stream write. Per-name table: `GAPS.md`.
 
 ### 9. EXPORT SECTION
 
@@ -316,7 +316,7 @@ $export: { escape_text_color_code, escape_text_highlight_code, escape_text_attri
 
 ### 8. REAL CODE
 
-`vetra/std/devtools/terminal_ui/` (parts `colors`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_terminal_ui`, known answers equal to a transcription of the Python layering). Built: the three tables, `colored`, `_can_do_colour`; stubs: `cprint`, environment probing, RGB form. Per-name table: `GAPS.md`.
+`vetra/std/devtools/terminal_ui/` (parts `colors`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/terminal_ui`, known answers equal to a transcription of the Python layering). Built: the three tables, `colored`, `_can_do_colour`; stubs: `cprint`, environment probing, RGB form. Per-name table: `GAPS.md`.
 
 ### 9. EXPORT SECTION
 
@@ -407,7 +407,7 @@ $export: { terminal_app_color_parse_hex, terminal_app_color_blend, terminal_app_
 
 ### 11. REAL CODE
 
-`vetra/std/devtools/terminal_ui/` (parts `color`, `text`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_terminal_ui`). Built: hex parse, blend, brightness, contrast text, hex output, document line count, location/index conversions, indent width, theme and language name tables. Subset: `Color.blend` without alpha; no HLS lighten/darken (stub). Stubs: App, CSS, tree-sitter highlighting, frame rendering. Out of scope: drivers, web serve, devtools console. Per-name status in `GAPS.md`.
+`vetra/std/devtools/terminal_ui/` (parts `color`, `text`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/terminal_ui`). Built: hex parse, blend, brightness, contrast text, hex output, document line count, location/index conversions, indent width, theme and language name tables. Subset: `Color.blend` without alpha; no HLS lighten/darken (stub). Stubs: App, CSS, tree-sitter highlighting, frame rendering. Out of scope: drivers, web serve, devtools console. Per-name status in `GAPS.md`.
 
 ### 12. EXPORT SECTION
 
@@ -491,7 +491,7 @@ $export: { file_view_style_parse, file_view_parse_line_range, file_view_expand_t
 
 ### 9. REAL CODE
 
-`vetra/std/devtools/terminal_ui/` (parts `options`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_terminal_ui`). Built: `--style` parsing, `--line-range` parsing, `--tabs` expansion, choice flags, line number cell. Stubs: `file_view_run`, syntax detection, themes, git changes, pager, cache. Per-option table: `GAPS.md`.
+`vetra/std/devtools/terminal_ui/` (parts `options`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/terminal_ui`). Built: `--style` parsing, `--line-range` parsing, `--tabs` expansion, choice flags, line number cell. Stubs: `file_view_run`, syntax detection, themes, git changes, pager, cache. Per-option table: `GAPS.md`.
 
 ### 10. EXPORT SECTION
 
@@ -589,7 +589,7 @@ $export: { interactive_shell_classify_line, interactive_shell_magic_name, intera
 
 ### 12. REAL CODE
 
-`vetra/std/devtools/terminal_ui/` (parts `input`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_terminal_ui`). Built: line classification, magic name, prompt stripping, check_complete (subset), history range token, prompts, completion start. Stubs: `run_cell`, magics, system, history fetch, completer, kernel. Per-name table: `GAPS.md`.
+`vetra/std/devtools/terminal_ui/` (parts `input`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/terminal_ui`). Built: line classification, magic name, prompt stripping, check_complete (subset), history range token, prompts, completion start. Stubs: `run_cell`, magics, system, history fetch, completer, kernel. Per-name table: `GAPS.md`.
 
 ### 13. EXPORT SECTION
 
@@ -675,7 +675,7 @@ $export: { prompt_repl_enter_action, prompt_repl_auto_indent, prompt_repl_option
 
 ### 10. REAL CODE
 
-`vetra/std/devtools/terminal_ui/` (parts `repl`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_terminal_ui`). Built or subset: the Enter rule, auto indent, option kinds, prompts; imports `devtools/interactive_shell_enhanced` (`interactive_shell_check_complete`, `interactive_shell_prompt`). Stubs: REPL loop, embed, config, signature, command line. Per-name table: `GAPS.md`.
+`vetra/std/devtools/terminal_ui/` (parts `repl`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/terminal_ui`). Built or subset: the Enter rule, auto indent, option kinds, prompts; imports `devtools/interactive_shell_enhanced` (`interactive_shell_check_complete`, `interactive_shell_prompt`). Stubs: REPL loop, embed, config, signature, command line. Per-name table: `GAPS.md`.
 
 ### 11. EXPORT SECTION
 
@@ -770,7 +770,7 @@ $export: { line_editor_key_parse, line_editor_terminal_input_decode, line_editor
 
 ### 11. REAL CODE
 
-`vetra/std/devtools/terminal_ui/` (parts `keys`, `document`, `output`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_terminal_ui`). Built or subset: key names, VT100 decoding of the common sequences, Document cursor and word arithmetic, FileHistory encode and decode, Vt100_Output sequences, string width (imports `devtools/tui`). Everything else is stubbed or out of scope; per-name table in `GAPS.md`.
+`vetra/std/devtools/terminal_ui/` (parts `keys`, `document`, `output`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/terminal_ui`). Built or subset: key names, VT100 decoding of the common sequences, Document cursor and word arithmetic, FileHistory encode and decode, Vt100_Output sequences, string width (imports `devtools/tui`). Everything else is stubbed or out of scope; per-name table in `GAPS.md`.
 
 ### 12. EXPORT SECTION
 

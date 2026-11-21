@@ -17,7 +17,7 @@ Row format notes: `asm` uses `\n` for a newline and `\\` for a backslash; `hex` 
 
 Limits: nothing but x86_64 Linux code runs on this host; every other target is verified by assembling round trip only. Non-object targets (PTX) and SPIR-V have no llvm-mc round trip. Variants that a target rejects (for example 128-bit integers on 32-bit targets, vector or half types on small targets, clang-only builtins under gcc) are listed in `failures.table`, not hidden. Rows carry the build-flag defaults of the selected CPU; the compiler's `-tune-cpu` NOP selection is not reproducible in llvm-mc, hence the `padding` kind.
 
-Usage: `sh probe_targets.sh`, `sh harvest.sh snippets/bit_ops aarch64_macos`, `sh harvest.sh snippets/bit_ops riscv64_linux | sh roundtrip.sh`, `sh jvm_semantics.sh`, `sh gcc_clang_diff.sh`, `sh pilot.sh --roundtrip`. Test: `sh ../../../../tests/platform/vdk/dictionary_harness/run.sh`.
+Usage: `sh probe_targets.sh`, `sh harvest.sh snippets/bit_ops aarch64_macos`, `sh harvest.sh snippets/bit_ops riscv64_linux | sh roundtrip.sh`, `sh jvm_semantics.sh`, `sh gcc_clang_diff.sh`, `sh pilot.sh --roundtrip`. Test: `sh ../../../../tests/platform/vdk/dictionary/harness/run.sh`.
 
 ## Linking dictionary generators (all targets)
 
@@ -38,4 +38,4 @@ POSIX sh and awk (gawk) only; nothing here edits files outside `../../dictionary
 | `render_vtra.sh` | Renders a target table into the Vetra kit `<target_id>/{lowering,combos,abi,interrupts,signals,errors}` (package directories with `vpi.vtra`, `access.vtra` and part files of at most 800 rows). |
 | `build_all.sh` | The whole pass: applicability, snippets, all targets in parallel, rendering, coverage. `../../dictionary/check_coverage.sh` writes `../../dictionary/COVERAGE.md`. |
 
-Run: `sh build_all.sh --jobs 6 --render` (add `--sysins DIR` to refresh the system table condensation). Tests: `sh ../../../../tests/platform/vdk/dictionary/run.sh`.
+Run: `sh build_all.sh --jobs 6 --render` (add `--sysins DIR` to refresh the system table condensation). Tests: `sh ../../../../tests/platform/vdk/dictionary/base/run.sh`.

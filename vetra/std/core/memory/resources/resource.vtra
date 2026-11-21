@@ -1,0 +1,280 @@
+# memory/resources/resource.vtra : the MemoryResource interface, the process default resources and the allocator bridges
+# (std-memory-resources-library sections 4.1 and 4.5).
+# MemoryResource is a value struct of function pointers over a state pointer (the trait object of the doc at the trait rung):
+#   do_allocate(state, bytes, alignment, &&out) -> status     do_deallocate(state, ptr, bytes, alignment) -> status
+#   do_is_equal(state, &MemoryResource other) -> bool
+# The public non-virtual interface MemoryResource_allocate / _deallocate / _is_equal checks alignment and size first, as the doc says.
+$import: $stdlib::mem;
+$import: ./errors;
+
+$const: uint64 MEMRES_SIZE_MAX <- 0x7FFFFFFFFFFFFFFF;
+$const: uint64 MEMRES_DEFAULT_HEAP <- 67108864;
+
+$struct:MemoryResource {
+    &uint8 state;
+    $fn(&uint8, uint64, uint64, &&uint8) -> int64 do_allocate;
+    $fn(&uint8, &uint8, uint64, uint64) -> int64 do_deallocate;
+    $fn(&uint8, &MemoryResource) -> bool do_is_equal;
+    uint64 tier;
+}
+
+# map a status of $std::mem to the corresponding MemResError
+$fn:"memres_from_mem"(int64 st) -> int64 {
+    $if (st == 0) {
+        $ret 0;
+    }
+    $if (st == MEM_E_ALIGN) {
+        $ret MEMRES_E_ALIGN;
+    }
+    $if (st == MEM_E_FOREIGN) {
+        $ret MEMRES_E_MISMATCH;
+    }
+    $if (st == MEM_E_CORRUPT) {
+        $ret MEMRES_E_CORRUPT;
+    }
+    $if (st == MEM_E_TIER) {
+        $ret MEMRES_E_TIER;
+    }
+    $ret MEMRES_E_BAD_ALLOC;
+}
+
+$fn:"memres_is_pow2"(uint64 v) -> bool {
+    $ret v != 0 && (v & (v - 1)) == 0;
+}
+
+# MemoryResource_allocate(r, bytes, alignment, out) -> status. alignment must be a power of two (14483), bytes at most isize::MAX (14486);
+# a zero byte request returns the dangling alignment address without calling the resource
+$fn:"MemoryResource_allocate"(&MemoryResource r, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+    $if (!memres_is_pow2(alignment)) {
+        $ret MEMRES_E_ALIGN;
+    }
+    $if (bytes > MEMRES_SIZE_MAX) {
+        $ret MEMRES_E_SIZE;
+    }
+    $if (bytes == 0) {
+        *out <- alignment as &uint8;
+        $ret MEMRES_OK;
+    }
+    $ret r.do_allocate(r.state, bytes, alignment, out);
+}
+
+$fn:"MemoryResource_deallocate"(&MemoryResource r, &uint8 p, uint64 bytes, uint64 alignment) -> int64 {
+    $if (bytes == 0 || p == 0) {
+        $ret MEMRES_OK;
+    }
+    $ret r.do_deallocate(r.state, p, bytes, alignment);
+}
+
+# MemoryResource_is_equal(a, b): true when memory allocated through a may be deallocated through b
+$fn:"MemoryResource_is_equal"(&MemoryResource a, &MemoryResource b) -> bool {
+    $ret a.do_is_equal(a.state, b);
+}
+
+# identity equality: the default of do_is_equal
+$fn:"memres_equal_by_state"(&uint8 state, &MemoryResource other) -> bool {
+    $ret state == other.state;
+}
+
+# ---- null_memory_resource -----------------------------------------------------------------------------------------------------------
+
+$static: MemoryResource memres_null_res;
+$static: bool memres_null_ready;
+
+$fn:"memres_null_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+    $ret MEMRES_E_BAD_ALLOC;
+}
+
+$fn:"memres_null_deallocate"(&uint8 state, &uint8 p, uint64 bytes, uint64 alignment) -> int64 {
+    $ret MEMRES_OK;
+}
+
+# null_memory_resource() -> the process wide resource whose allocate always fails with ERR_MEMRES_BAD_ALLOC
+$fn:"null_memory_resource"() -> &MemoryResource {
+    $if (!memres_null_ready) {
+        memres_null_res.state <- &memres_null_res as &uint8;
+        memres_null_res.do_allocate <- &memres_null_allocate;
+        memres_null_res.do_deallocate <- &memres_null_deallocate;
+        memres_null_res.do_is_equal <- &memres_equal_by_state;
+        memres_null_res.tier <- 2;
+        memres_null_ready <- true;
+    }
+    $ret &memres_null_res;
+}
+
+# ---- new_delete_resource: the engine default allocator, a TLSF heap over one lazily committed mapping -----------------------------------
+
+$static: MemoryResource memres_nd_res;
+$static: bool memres_nd_ready;
+$static: TlsfAllocator memres_nd_heap;
+$static: bool memres_nd_heap_ready;
+
+$fn:"memres_nd_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+    $var: uint64 align <- alignment;
+    $if (align < 16) {
+        align <- 16;
+    }
+    $ret memres_from_mem(TlsfAllocator_allocate(&memres_nd_heap, bytes, align, out));
+}
+
+$fn:"memres_nd_deallocate"(&uint8 state, &uint8 p, uint64 bytes, uint64 alignment) -> int64 {
+    $ret memres_from_mem(TlsfAllocator_deallocate(&memres_nd_heap, p));
+}
+
+$fn:"memres_nd_equal"(&uint8 state, &MemoryResource other) -> bool {
+    $ret other.state == state;
+}
+
+# new_delete_resource_init(heap_bytes) -> status: sizes the process heap before first use (default 64 MiB); an initialised heap is kept
+$fn:"new_delete_resource_init"(uint64 heap_bytes) -> int64 {
+    $if (memres_nd_heap_ready) {
+        $ret MEMRES_OK;
+    }
+    $if (TlsfAllocator_new(&memres_nd_heap, heap_bytes) != 0) {
+        $ret MEMRES_E_BAD_ALLOC;
+    }
+    memres_nd_heap_ready <- true;
+    $ret MEMRES_OK;
+}
+
+$fn:"new_delete_resource"() -> &MemoryResource {
+    $if (!memres_nd_ready) {
+        memres_nd_res.state <- &memres_nd_res as &uint8;
+        memres_nd_res.do_allocate <- &memres_nd_allocate;
+        memres_nd_res.do_deallocate <- &memres_nd_deallocate;
+        memres_nd_res.do_is_equal <- &memres_nd_equal;
+        memres_nd_res.tier <- 2;
+        memres_nd_ready <- true;
+    }
+    $if (!memres_nd_heap_ready) {
+        new_delete_resource_init(MEMRES_DEFAULT_HEAP);
+    }
+    $ret &memres_nd_res;
+}
+
+# new_delete_resource_used_bytes(): bytes in use on the process heap (leak checks of the tests)
+$fn:"new_delete_resource_used_bytes"() -> uint64 {
+    $if (!memres_nd_heap_ready) {
+        $ret 0;
+    }
+    $ret TlsfAllocator_used_bytes(&memres_nd_heap);
+}
+
+# ---- default resource ------------------------------------------------------------------------------------------------------------------
+
+$static: &MemoryResource memres_default;
+
+$fn:"get_default_resource"() -> &MemoryResource {
+    $if (memres_default == 0) {
+        memres_default <- new_delete_resource();
+    }
+    $ret memres_default;
+}
+
+# set_default_resource(r) -> the previous default; the new resource must outlive every container created afterwards
+$fn:"set_default_resource"(&MemoryResource r) -> &MemoryResource {
+    $var: &MemoryResource prev <- get_default_resource();
+    memres_default <- r;
+    $ret prev;
+}
+
+# ---- bridges with $std::mem (section 4.5) -----------------------------------------------------------------------------------------------
+
+# AllocatorResource: any Allocator of $std::mem as a MemoryResource (size and alignment forwarded 1:1)
+$struct:AllocatorResource {
+    &Allocator alloc;
+    MemoryResource res;
+}
+
+$fn:"allocres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+    $ret memres_from_mem(Allocator_allocate((state as &AllocatorResource).alloc, bytes, alignment, out));
+}
+
+$fn:"allocres_deallocate"(&uint8 state, &uint8 p, uint64 bytes, uint64 alignment) -> int64 {
+    $ret memres_from_mem(Allocator_deallocate((state as &AllocatorResource).alloc, p, bytes, alignment));
+}
+
+# AllocatorResource_new(ar, alloc): ar.res is the resource; the AllocatorResource must not move afterwards
+$fn:"AllocatorResource_new"(&AllocatorResource ar, &Allocator alloc) {
+    ar.alloc <- alloc;
+    ar.res.state <- ar as &uint8;
+    ar.res.do_allocate <- &allocres_allocate;
+    ar.res.do_deallocate <- &allocres_deallocate;
+    ar.res.do_is_equal <- &memres_equal_by_state;
+    ar.res.tier <- 2;
+    $ret;
+}
+
+$fn:"AllocatorResource_resource"(&AllocatorResource ar) -> &MemoryResource {
+    $ret &ar.res;
+}
+
+$fn:"AllocatorResource_into_inner"(&AllocatorResource ar) -> &Allocator {
+    $ret ar.alloc;
+}
+
+# ResourceAllocator: a MemoryResource as an Allocator of $std::mem. owns() is conservative (false): a resource cannot tell its pointers
+# apart; grow and shrink are allocate, copy, deallocate through Allocator_grow.
+$struct:ResourceAllocator {
+    &MemoryResource res;
+    AllocStats st;
+}
+
+$fn:"resalloc_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+    $var: &ResourceAllocator ra <- state as &ResourceAllocator;
+    $var: int64 st <- MemoryResource_allocate(ra.res, size, align, out);
+    $if (st == 0) {
+        $if (size != 0) {
+            AllocStats_note_alloc(&ra.st, size);
+        }
+        $ret 0;
+    }
+    AllocStats_note_failure(&ra.st);
+    $if (st == MEMRES_E_ALIGN) {
+        $ret MEM_E_ALIGN;
+    }
+    $ret MEM_E_OOM;
+}
+
+$fn:"resalloc_deallocate"(&uint8 state, &uint8 p, uint64 size, uint64 align) -> int64 {
+    $var: &ResourceAllocator ra <- state as &ResourceAllocator;
+    $var: int64 st <- MemoryResource_deallocate(ra.res, p, size, align);
+    $if (st == 0) {
+        $if (size != 0) {
+            AllocStats_note_free(&ra.st, size);
+        }
+        $ret 0;
+    }
+    $ret MEM_E_FOREIGN;
+}
+
+$fn:"resalloc_owns"(&uint8 state, &uint8 p) -> bool {
+    $ret false;
+}
+
+$fn:"resalloc_stats"(&uint8 state, &AllocStats out) {
+    *out <- (state as &ResourceAllocator).st;
+    $ret;
+}
+
+$fn:"ResourceAllocator_new"(&ResourceAllocator ra, &MemoryResource res) {
+    ra.res <- res;
+    ra.st.allocations <- 0;
+    ra.st.deallocations <- 0;
+    ra.st.failed_allocations <- 0;
+    ra.st.bytes_in_use <- 0;
+    ra.st.bytes_high_water <- 0;
+    ra.st.bytes_reserved <- 0;
+    ra.st.live_objects <- 0;
+    ra.st.fragmentation_permille <- 0;
+    $ret;
+}
+
+$fn:"ResourceAllocator_as_allocator"(&ResourceAllocator ra, &Allocator out) {
+    out.state <- ra as &uint8;
+    out.allocate <- &resalloc_allocate;
+    out.deallocate <- &resalloc_deallocate;
+    out.owns <- &resalloc_owns;
+    out.stats <- &resalloc_stats;
+    out.kind <- AllocatorKind::Stats;
+    $ret;
+}

@@ -49,7 +49,10 @@ VT_W=$(mktemp -d "${TMPDIR:-/tmp}/vtest.XXXXXX") || exit 99
 trap 'rm -rf "$VT_W"' EXIT
 trap 'exit 130' INT TERM
 VT_ROOT=$VT_W; VT_W=$VT_ROOT/w
-if [ "$#" -gt 0 ]; then CASES=$*; else CASES=$(cd "$SUITE" && ls | sed -n 's/\.expect$//p' | sort); fi
+if [ "$#" -gt 0 ]; then CASES=$*; elif [ -n "${VTEST_NESTED:-}" ]; then
+    # nested suites: every case below the suite folder, except the folders that hold a run.sh of their own (separate suites)
+    CASES=$(cd "$SUITE" && { find . -mindepth 2 -name run.sh | sed 's|^\./||; s|/run\.sh$||; s|^|P |'; find . -name '*.expect' | sed 's|^\./||; s|\.expect$||; s|^|C |'; } | awk '$1 == "P" { p[++n] = $2 "/"; next } { skip = 0; for (i = 1; i <= n; i++) if (index($2, p[i]) == 1) skip = 1; if (!skip) print $2 }' | LC_ALL=C sort)
+else CASES=$(cd "$SUITE" && ls | sed -n "s/\.expect$//p" | sort); fi
 [ -n "$CASES" ] || { echo "vtest: no cases"; exit 1; }
 for c in $CASES; do vt_case "$SUITE" "$c"; done
 [ -n "${VTEST_PATH_A:-}" ] || vt_skip "(path-a)"

@@ -6,7 +6,7 @@
 # Environment: BOOT_COMPILER (a ready bootstrap compiler, otherwise one is built), ARENA_MB.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
-GATE=$VETRA/tests/stdlib/support_runtime
+GATE=$VETRA/tests/stdlib/support/runtime
 export LC_ALL=C
 SELF=; [ "${1:-}" = "--selftest" ] && SELF=1
 RUN=$(mktemp -d "${TMPDIR:-/tmp}/compressrun.XXXXXX") || exit 99

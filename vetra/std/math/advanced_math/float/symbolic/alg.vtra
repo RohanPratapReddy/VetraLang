@@ -1,0 +1,208 @@
+$lang: 6;
+# advanced_math/float/symbolic/alg.vtra : univariate polynomial and rational function algebra on the expression text: expand, together, apart, factor, solve_equation.
+# Polynomials live in a pool of 64 slots of 16 coefficients (degree below 16); rational functions are pairs of slots.
+$import: ../../common/gate;
+$import: ../../../numerics/float;
+$import: ./expr;
+$buf[float64:1024] sa_c; $buf[int64:64] sa_d; $buf[int64:2] sa_cnt; $buf[int64:64] sa_rn; $buf[int64:64] sa_rd;
+$fn:"sa_reset"() { sa_cnt[0] <- 0; sa_cnt[1] <- 0; }
+$fn:"sa_new"() -> int64 {
+    $var: int64 i <- sa_cnt[0]; $var: int64 k <- 0;
+    $if (i >= 64) { sa_cnt[1] <- 1; $ret 0; }
+    sa_cnt[0] <- i + 1; sa_d[i] <- 0; $while (k < 16) { sa_c[i * 16 + k] <- 0.0; k <- k + 1; } $ret i;
+}
+$fn:"sa_trim"(int64 p) { $while (sa_d[p] > 0 && fabs(sa_c[p * 16 + sa_d[p]]) < 1.0e-12) { sa_d[p] <- sa_d[p] - 1; } }
+$fn:"sa_const"(float64 v) -> int64 { $var: int64 p <- sa_new(); sa_c[p * 16] <- v; $ret p; }
+$fn:"sa_add"(int64 a, int64 b, float64 sg) -> int64 {
+    $var: int64 p <- sa_new(); $var: int64 k <- 0;
+    $while (k < 16) { sa_c[p * 16 + k] <- sa_c[a * 16 + k] + sg * sa_c[b * 16 + k]; k <- k + 1; }
+    sa_d[p] <- 15; sa_trim(p); $ret p;
+}
+$fn:"sa_mul"(int64 a, int64 b) -> int64 {
+    $var: int64 p <- sa_new(); $var: int64 i <- 0; $var: int64 j <- 0;
+    $if (sa_d[a] + sa_d[b] > 15) { sa_cnt[1] <- 1; $ret p; }
+    $while (i <= sa_d[a]) { j <- 0; $while (j <= sa_d[b]) { sa_c[p * 16 + i + j] <- sa_c[p * 16 + i + j] + sa_c[a * 16 + i] * sa_c[b * 16 + j]; j <- j + 1; } i <- i + 1; }
+    sa_d[p] <- sa_d[a] + sa_d[b]; sa_trim(p); $ret p;
+}
+# rational function of an expression: returns a pair slot r with numerator sa_rn[r], denominator sa_rd[r]; -1 when the expression is not rational in v
+$fn:"sa_pair"(int64 n, int64 d) -> int64 { $var: int64 r <- sa_cnt[0]; $if (r >= 64) { sa_cnt[1] <- 1; $ret 0; } sa_rn[r] <- n; sa_rd[r] <- d; $ret r; }
+$fn:"sa_ratfn"(int64 e, int64 v) -> int64 {
+    $var: int64 op <- sy_op[e]; $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 n <- 0; $var: int64 d <- 0;
+    $if (op == 0) { n <- sa_const(sy_v[e]); d <- sa_const(1.0); $ret sa_pair2(n, d); }
+    $if (op == 1) {
+        $if (sy_a[e] != v) { $ret 0 - 1; }
+        n <- sa_new(); sa_c[n * 16 + 1] <- 1.0; sa_d[n] <- 1; d <- sa_const(1.0); $ret sa_pair2(n, d);
+    }
+    $if (op == 7) { a <- sa_ratfn(sy_a[e], v); $if (a < 0) { $ret a; } n <- sa_add(sa_const(0.0), sa_rn[a], 0.0 - 1.0); $ret sa_pair2(n, sa_rd[a]); }
+    $if (op == 2 || op == 3 || op == 4 || op == 5 || op == 6) {
+        $if (op == 6) {
+            $if (!sy_is_const(sy_b[e]) || sy_v[sy_b[e]] != num_floor(sy_v[sy_b[e]]) || fabs(sy_v[sy_b[e]]) > 15.0) { $ret 0 - 1; }
+            a <- sa_ratfn(sy_a[e], v); $if (a < 0) { $ret a; }
+            $var: int64 k <- sy_v[sy_b[e]] as int64; $var: int64 pn <- sa_const(1.0); $var: int64 pd <- sa_const(1.0); $var: int64 i <- 0; $var: int64 an <- sa_rn[a]; $var: int64 ad <- sa_rd[a];
+            $if (k < 0) { an <- sa_rd[a]; ad <- sa_rn[a]; k <- 0 - k; }
+            $while (i < k) { pn <- sa_mul(pn, an); pd <- sa_mul(pd, ad); i <- i + 1; }
+            $ret sa_pair2(pn, pd);
+        }
+        a <- sa_ratfn(sy_a[e], v); $if (a < 0) { $ret a; }
+        b <- sa_ratfn(sy_b[e], v); $if (b < 0) { $ret b; }
+        $var: int64 an <- sa_rn[a]; $var: int64 ad <- sa_rd[a]; $var: int64 bn <- sa_rn[b]; $var: int64 bd <- sa_rd[b];
+        $if (op == 4) { $ret sa_pair2(sa_mul(an, bn), sa_mul(ad, bd)); }
+        $if (op == 5) { $ret sa_pair2(sa_mul(an, bd), sa_mul(ad, bn)); }
+        $var: float64 sg <- 1.0; $if (op == 3) { sg <- 0.0 - 1.0; }
+        $ret sa_pair2(sa_add(sa_mul(an, bd), sa_mul(bn, ad), sg), sa_mul(ad, bd));
+    }
+    $ret 0 - 1;
+}
+$fn:"sa_pair2"(int64 n, int64 d) -> int64 { $ret sa_pair(n, d); }
+# polynomial printing in the variable letter
+$fn:"sa_print_poly"(int64 p, int64 v, &[uint8] out, &int64 n) {
+    $var: int64 k <- sa_d[p]; $var: bool first <- true;
+    $while (k >= 0) {
+        $var: float64 c <- sa_c[p * 16 + k];
+        $if (fabs(c) > 1.0e-12 || (k == 0 && first)) {
+            $if (!first) { $if (c < 0.0) { sy_put_str(out, n, " - "); } $else { sy_put_str(out, n, " + "); } }
+            $else { $if (c < 0.0) { sy_put(out, n, '-'); } }
+            $var: float64 a <- fabs(c);
+            $if (k == 0 || fabs(a - 1.0) > 1.0e-12) { sy_put_num(out, n, a); $if (k > 0) { sy_put(out, n, '*'); } }
+            $if (k >= 1) { sy_put(out, n, 97 + v); }
+            $if (k >= 2) { sy_put(out, n, '^'); sy_put_num(out, n, k as float64); }
+            first <- false;
+        }
+        k <- k - 1;
+    }
+}
+$fn:"sa_parse_rat"(str expr, int64 var, &int64 r) -> int64 {
+    sy_reset(); sa_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    *r <- sa_ratfn(e, var);
+    $if (sa_cnt[1] != 0 || sy_cnt[1] != 0) { $ret ADV_E_OVERFLOW; }
+    $if (*r < 0) { $ret ADV_E_ARGUMENT; }
+    $ret ADV_OK;
+}
+$fn:"acat_expand_text"(str expr, int64 var, &[uint8] out, &int64 n) -> int64 {
+    $var: int64 r <- 0; $var: int64 st <- sa_parse_rat(expr, var, &r);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 d <- sa_rd[r]; $var: int64 nm <- sa_rn[r]; *n <- 0;
+    $if (sa_d[d] == 0) {
+        $var: float64 s <- 1.0 / sa_c[d * 16]; $var: int64 k <- 0;
+        $while (k <= sa_d[nm]) { sa_c[nm * 16 + k] <- sa_c[nm * 16 + k] * s; k <- k + 1; }
+        sa_print_poly(nm, var, out, n); $ret ADV_OK;
+    }
+    sy_put(out, n, '('); sa_print_poly(nm, var, out, n); sy_put_str(out, n, ")/("); sa_print_poly(d, var, out, n); sy_put(out, n, ')'); $ret ADV_OK;
+}
+# polynomial gcd with tolerance (monic result) used to cancel common factors
+$fn:"sa_divmod"(int64 a, int64 b, &int64 q, &int64 rem) -> int64 {
+    $var: int64 r <- sa_add(a, sa_const(0.0), 1.0); $var: int64 qq <- sa_new();
+    $var: float64 lb <- sa_c[b * 16 + sa_d[b]];
+    $if (fabs(lb) < 1.0e-12) { $ret ADV_E_SINGULAR; }
+    $while (sa_d[r] >= sa_d[b] && !(sa_d[r] == 0 && fabs(sa_c[r * 16]) < 1.0e-12)) {
+        $var: int64 sh <- sa_d[r] - sa_d[b]; $var: float64 f <- sa_c[r * 16 + sa_d[r]] / lb; $var: int64 k <- 0;
+        sa_c[qq * 16 + sh] <- f; $if (sh > sa_d[qq]) { sa_d[qq] <- sh; }
+        $while (k <= sa_d[b]) { sa_c[r * 16 + k + sh] <- sa_c[r * 16 + k + sh] - f * sa_c[b * 16 + k]; k <- k + 1; }
+        sa_c[r * 16 + sa_d[r]] <- 0.0; $if (sa_d[r] == 0) { $break; } sa_d[r] <- sa_d[r] - 1;
+    }
+    sa_trim(qq); sa_trim(r); *q <- qq; *rem <- r; $ret ADV_OK;
+}
+$fn:"acat_together_text"(str expr, int64 var, &[uint8] out, &int64 n) -> int64 {
+    $var: int64 r <- 0; $var: int64 st <- sa_parse_rat(expr, var, &r);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 a <- sa_rn[r]; $var: int64 b <- sa_rd[r]; $var: int64 q <- 0; $var: int64 rm <- 0; *n <- 0;
+    $var: int64 x <- a; $var: int64 y <- b; $var: int64 it <- 0;
+    $while (!(sa_d[y] == 0 && fabs(sa_c[y * 16]) < 1.0e-9) && it < 40) { st <- sa_divmod(x, y, &q, &rm); $if (st != ADV_OK) { $ret st; } x <- y; y <- rm; it <- it + 1; }
+    $if (sa_d[x] > 0) { $var: int64 q2 <- 0; $var: int64 r2 <- 0; sa_divmod(a, x, &q2, &r2); a <- q2; sa_divmod(b, x, &q2, &r2); b <- q2; }
+    $if (sa_d[b] == 0) { $var: float64 s <- 1.0 / sa_c[b * 16]; $var: int64 k <- 0; $while (k <= sa_d[a]) { sa_c[a * 16 + k] <- sa_c[a * 16 + k] * s; k <- k + 1; } sa_print_poly(a, var, out, n); $ret ADV_OK; }
+    sy_put(out, n, '('); sa_print_poly(a, var, out, n); sy_put_str(out, n, ")/("); sa_print_poly(b, var, out, n); sy_put(out, n, ')'); $ret ADV_OK;
+}
+# complex roots of polynomial p (Durand-Kerner then Newton polish): returns degree; roots in rr, ri (length >= degree)
+$fn:"sa_roots"(int64 p, &[float64] rr, &[float64] ri) -> int64 {
+    $var: int64 d <- sa_d[p]; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 it <- 0;
+    $if (d < 1) { $ret 0; }
+    $var: float64 lc <- sa_c[p * 16 + d];
+    $var: float64 rad <- 1.0; $while (i < d) { $var: float64 t <- fabs(sa_c[p * 16 + i] / lc); $if (t > rad) { rad <- t; } i <- i + 1; }
+    rad <- 1.0 + rad; i <- 0;
+    $while (i < d) { $var: float64 a <- 0.4 + 6.283185307179586 * (i as float64) / (d as float64); rr[i] <- rad * 0.5 * num_cos(a); ri[i] <- rad * 0.5 * num_sin(a); i <- i + 1; }
+    $while (it < 500) {
+        $var: float64 big <- 0.0; i <- 0;
+        $while (i < d) {
+            $var: float64 pr <- sa_c[p * 16 + d] / lc; $var: float64 pi <- 0.0; $var: int64 k <- d - 1;
+            $while (k >= 0) { $var: float64 nr <- pr * rr[i] - pi * ri[i] + sa_c[p * 16 + k] / lc; $var: float64 ni <- pr * ri[i] + pi * rr[i]; pr <- nr; pi <- ni; k <- k - 1; }
+            $var: float64 dr <- 1.0; $var: float64 di <- 0.0; j <- 0;
+            $while (j < d) { $if (j != i) { $var: float64 ar <- rr[i] - rr[j]; $var: float64 ai <- ri[i] - ri[j]; $var: float64 nr2 <- dr * ar - di * ai; di <- dr * ai + di * ar; dr <- nr2; } j <- j + 1; }
+            $var: float64 den <- dr * dr + di * di; $if (den == 0.0) { den <- 1.0e-22; }
+            $var: float64 qr <- (pr * dr + pi * di) / den; $var: float64 qi <- (pi * dr - pr * di) / den;
+            rr[i] <- rr[i] - qr; ri[i] <- ri[i] - qi; $if (fabs(qr) + fabs(qi) > big) { big <- fabs(qr) + fabs(qi); }
+            i <- i + 1;
+        }
+        $if (big < 1.0e-14) { $break; }
+        it <- it + 1;
+    }
+    i <- 0; $while (i < d) { $if (fabs(ri[i]) < 1.0e-7 * (1.0 + fabs(rr[i]))) { ri[i] <- 0.0; } i <- i + 1; }
+    $ret d;
+}
+$buf[float64:16] sa_rr; $buf[float64:16] sa_ri;
+# roots of expr = 0: re and im receive count entries, count is the degree
+$fn:"acat_solve_equation_text"(str expr, int64 var, &[float64] re, &[float64] im, &int64 count) -> int64 {
+    $var: int64 r <- 0; $var: int64 st <- sa_parse_rat(expr, var, &r);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 d <- sa_roots(sa_rn[r], sa_rr[0:16], sa_ri[0:16]);
+    $if (d > re.len || d > im.len) { $ret ADV_E_LENGTH; }
+    $var: int64 i <- 0; $while (i < d) { re[i] <- sa_rr[i]; im[i] <- sa_ri[i]; i <- i + 1; }
+    *count <- d; $ret ADV_OK;
+}
+# factor over the reals: lc * (x - r)^m ... (x^2 + b x + c) ...
+$fn:"acat_factor_text"(str expr, int64 var, &[uint8] out, &int64 n) -> int64 {
+    $var: int64 r <- 0; $var: int64 st <- sa_parse_rat(expr, var, &r);
+    $if (st != ADV_OK) { $ret st; }
+    $if (sa_d[sa_rd[r]] != 0) { $ret ADV_E_ARGUMENT; }
+    $var: int64 p <- sa_rn[r]; $var: float64 lc <- sa_c[p * 16 + sa_d[p]] / sa_c[sa_rd[r] * 16]; $var: int64 d <- sa_roots(p, sa_rr[0:16], sa_ri[0:16]);
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: bool first <- true; *n <- 0;
+    $if (fabs(lc - 1.0) > 1.0e-9 || d == 0) { sy_put_num(out, n, lc); first <- false; }
+    $while (i < d) {
+        $if (sa_ri[i] == 0.0) {
+            $var: int64 m <- 1; $var: float64 rt <- sa_rr[i]; j <- i + 1;
+            $while (j < d) { $if (sa_ri[j] == 0.0 && fabs(sa_rr[j] - rt) < 1.0e-4) { m <- m + 1; sa_rr[j] <- 1.0e22; sa_ri[j] <- 1.0; } j <- j + 1; }
+            $if (!first) { sy_put(out, n, '*'); } first <- false;
+            sy_put_str(out, n, "(");  sy_put(out, n, 97 + var);
+            $if (rt >= 0.0) { sy_put_str(out, n, " - "); sy_put_num(out, n, rt); } $else { sy_put_str(out, n, " + "); sy_put_num(out, n, 0.0 - rt); }
+            sy_put(out, n, ')');
+            $if (m > 1) { sy_put(out, n, '^'); sy_put_num(out, n, m as float64); }
+        }
+        $else { $if (sa_ri[i] > 0.0 && sa_rr[i] < 1.0e21) {
+            $var: float64 bq <- 0.0 - 2.0 * sa_rr[i]; $var: float64 cq <- sa_rr[i] * sa_rr[i] + sa_ri[i] * sa_ri[i];
+            $if (!first) { sy_put(out, n, '*'); } first <- false;
+            sy_put(out, n, '('); sy_put(out, n, 97 + var); sy_put_str(out, n, "^2");
+            $if (fabs(bq) < 1.0e-9) { bq <- 0.0; } $if (bq < 0.0) { sy_put_str(out, n, " - "); sy_put_num(out, n, 0.0 - bq); sy_put(out, n, '*'); sy_put(out, n, 97 + var); } $else { $if (bq > 0.0) { sy_put_str(out, n, " + "); sy_put_num(out, n, bq); sy_put(out, n, '*'); sy_put(out, n, 97 + var); } }
+            sy_put_str(out, n, " + "); sy_put_num(out, n, cq); sy_put(out, n, ')');
+        } }
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+# partial fractions of N/D with distinct real roots of D: polynomial part plus A/(x - r) terms
+$fn:"acat_apart_text"(str expr, int64 var, &[uint8] out, &int64 n) -> int64 {
+    $var: int64 r <- 0; $var: int64 st <- sa_parse_rat(expr, var, &r);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 nm <- sa_rn[r]; $var: int64 dn <- sa_rd[r]; $var: int64 q <- 0; $var: int64 rm <- 0;
+    $if (sa_d[dn] == 0) { $ret ADV_E_ARGUMENT; }
+    st <- sa_divmod(nm, dn, &q, &rm); $if (st != ADV_OK) { $ret st; }
+    $var: int64 d <- sa_roots(dn, sa_rr[0:16], sa_ri[0:16]); $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < d) { $if (sa_ri[i] != 0.0) { $ret ADV_E_GATE; } j <- i + 1; $while (j < d) { $if (fabs(sa_rr[i] - sa_rr[j]) < 1.0e-4) { $ret ADV_E_GATE; } j <- j + 1; } i <- i + 1; }
+    *n <- 0; $var: bool first <- true;
+    $if (!(sa_d[q] == 0 && fabs(sa_c[q * 16]) < 1.0e-12)) { sa_print_poly(q, var, out, n); first <- false; }
+    i <- 0;
+    $while (i < d) {
+        $var: float64 rt <- sa_rr[i]; $var: float64 nv <- 0.0; $var: float64 dv <- 0.0; $var: int64 k <- sa_d[rm];
+        $while (k >= 0) { nv <- nv * rt + sa_c[rm * 16 + k]; k <- k - 1; }
+        k <- sa_d[dn]; $while (k >= 1) { dv <- dv * rt + (k as float64) * sa_c[dn * 16 + k]; k <- k - 1; }
+        $if (!(sa_d[rm] == 0 && fabs(sa_c[rm * 16]) < 1.0e-12)) {
+            $var: float64 a <- nv / dv;
+            $if (!first) { $if (a < 0.0) { sy_put_str(out, n, " - "); } $else { sy_put_str(out, n, " + "); } } $else { $if (a < 0.0) { sy_put(out, n, '-'); } }
+            first <- false; sy_put_num(out, n, fabs(a)); sy_put_str(out, n, "/("); sy_put(out, n, 97 + var);
+            $if (rt >= 0.0) { sy_put_str(out, n, " - "); sy_put_num(out, n, rt); } $else { sy_put_str(out, n, " + "); sy_put_num(out, n, 0.0 - rt); }
+            sy_put(out, n, ')');
+        }
+        i <- i + 1;
+    }
+    $if (first) { sy_put(out, n, '0'); }
+    $ret ADV_OK;
+}

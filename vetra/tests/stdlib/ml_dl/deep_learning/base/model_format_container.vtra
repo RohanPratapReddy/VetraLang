@@ -1,0 +1,57 @@
+$lang: 6;
+# model_format_container : an image wrapped into a container record, canonical check, unwrap, equality, identical re-encoding, tamper and cut refusal
+$import: $tk::testkit;
+$import: $sc::value_container::base;
+$import: $sm::deep_learning::base;
+$buf[uint8:512] image;
+$buf[uint8:512] outb;
+$buf[uint8:1024] body;
+$buf[uint8:1024] dst;
+$buf[uint8:1024] dst2;
+$fn:"main"() -> int64 {
+    $var: ValueLimits lim;
+    $var: ValueLimits lu;
+    $var: uint64 end <- 0;
+    $var: uint64 end2 <- 0;
+    $var: uint64 olen <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 same <- 1;
+    $var: uint64 bad <- 0;
+    $var: int64 r <- 0;
+    tk_init();
+    value_container_limits_make(1, 0, &lim);
+    value_container_limits_make(1, 2, &lu);
+    $while (i < 200) { image[i] <- ((i * 7 + 3) & 255) as uint8; i += 1; }
+    r <- mdl_to_container(&lim, image[0:200], body[0:1024], dst[0:1024], 0, &end);
+    tk_label("encode"); tk_i64(r); tk_nl();
+    r <- value_container_canonical_check(dst[0:end >&s 3], &lim, 0);
+    tk_label("canonical"); tk_i64(r); tk_nl();
+    r <- mdl_from_container(&lim, dst[0:end >&s 3], 0, outb[0:512], &olen, &end2);
+    tk_label("decode"); tk_i64(r); tk_str(" "); tk_u64(olen); tk_nl();
+    i <- 0;
+    $while (i < 200) { $if (image[i] != outb[i]) { same <- 0; } i += 1; }
+    tk_label("equal"); tk_u64(same); tk_nl();
+    r <- mdl_to_container(&lim, outb[0:olen], body[0:1024], dst2[0:1024], 0, &end2);
+    tk_label("reencode_same"); tk_u64(end == end2 && dst[0:end >&s 3] == dst2[0:end2 >&s 3]); tk_nl();
+    # a flipped image byte inside the stored record keeps it well formed but breaks the stored hash
+    j <- 0;
+    i <- 0;
+    $while (i + 8 < (end >&s 3)) {
+        $if (dst[i] == image[100] && dst[i + 1] == image[101] && dst[i + 2] == image[102] && dst[i + 3] == image[103]) { j <- i + 2; }
+        i += 1;
+    }
+    dst[j] <- dst[j] ^ 1;
+    r <- mdl_from_container(&lim, dst[0:end >&s 3], 0, outb[0:512], &olen, &end2);
+    tk_label("tampered_refused"); tk_u64(r == ERR_VALUE_CONTAINER_INVALID_VALUE); tk_nl();
+    dst[j] <- dst[j] ^ 1;
+    bad <- 0;
+    i <- 1;
+    $while (i < (end >&s 3)) {
+        r <- mdl_from_container(&lu, dst[0:i], 0, outb[0:512], &olen, &end2);
+        $if (r == 0) { bad += 1; }
+        i += 1;
+    }
+    tk_label("cuts_accepted"); tk_u64(bad); tk_nl();
+    $ret tk_finish();
+}

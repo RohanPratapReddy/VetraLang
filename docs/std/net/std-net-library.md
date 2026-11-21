@@ -1215,7 +1215,7 @@ Integer constants that were listed as missing names, added as data tables in the
 
 | Table file | Source module | Constants added |
 | :--- | :--- | :--- |
-| `net/net/socket_constants.vtra` | socket | 447 |
+| `net/net/socket/constants.vtra` | socket | 447 |
 
 # 10. HTTP CLIENTS, CONNECTION POOLS AND TLS FINGERPRINTS ($std::http)
 

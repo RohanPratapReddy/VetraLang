@@ -6,7 +6,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C
-[ -x "${BOOT_COMPILER:-}" ] || BOOT_COMPILER=$(sh "$VETRA/tests/stdlib/support_runtime/toolchain.sh") || { echo "gradient_store.sh: no compiler" >&2; exit 1; }
+[ -x "${BOOT_COMPILER:-}" ] || BOOT_COMPILER=$(sh "$VETRA/tests/stdlib/support/runtime/toolchain.sh") || { echo "gradient_store.sh: no compiler" >&2; exit 1; }
 compile() {
     "$BOOT_COMPILER" "$HERE/store_tool_main.vtra" -o "$1" --arena-mb "${ARENA_MB:-64}" --root sc="$VETRA/std/core" --root stdlib="$VETRA/std/core" --root sg="$VETRA/std/graphs" --root bt="$VETRA/platform/vdk/lib" --root vvm="$VETRA/platform/vvm" --root cr="$VETRA/std/crypto" --root vr="$VETRA/platform/vre" --root ps="$VETRA/platform" --lang 8
 }

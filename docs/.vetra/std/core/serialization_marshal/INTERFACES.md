@@ -12,5 +12,5 @@ Facade `../serialization_marshal.vtra`, parts in this folder. Import `$import: $
 
 Parts: `tree` (kinds, errors, `ser_doc_init`, `ser_new`, `ser_stash`, `ser_attach`, `ser_text`), `json_form` (`ser_json_parse`, `ser_json_write`, the sink `SerOut`), `wire_form` (`ser_mp_parse`, `ser_mp_write`, `ser_cbor_parse`, `ser_cbor_write`), `marshal` (`ser_marshal_encode`, `ser_marshal_decode`: magic `VMAR`, version 1, CRC-32 trailer, minimal varints). Wire pieces come from `encoding` (`enc_json_*`, `enc_mp_*`, `enc_cbor_*`, `enc_pb_*`) and the checksum from `hash/crc` by import.
 
-Value container mapping (part `marshal_container`; status `int64`, 0 or an ERR_VALUE_CONTAINER_* code; import `$sc::value_container` needs `--root cr=<std/crypto>` at build):
+Value container mapping (part `marshal_container`; status `int64`, 0 or an ERR_VALUE_CONTAINER_* code; import `$sc::value_container::base` needs `--root cr=<std/crypto>` at build):
 * `ser_to_container`, `ser_from_container`: SerDoc value tree (null, bool, int, uint, float, str, bytes, numtext, array, map) (one struct record; pre order nodes, each a uint kind then payload; floats as 64 bit float scalars)

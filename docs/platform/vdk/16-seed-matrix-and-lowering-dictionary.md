@@ -225,7 +225,7 @@ The generators in `vetra/platform/vdk/tools/dictionary` (sh and awk; README ther
 | Verification | clang -O0, -O2 and -fpic (plus gcc on x86_64 Linux) bytes re-assembled with llvm-mc; mismatches classified as constant pool hole, trailing padding, padding or relaxation; the rest is dropped and listed in `COVERAGE.md`; the sampled check compares outside relocated fields and lists its exclusions there |
 | Coverage | `check_coverage.sh`: every non-layout catalog id has an entry or a reasoned NOT_APPLICABLE row for every target |
 | Listed gaps | bpf, xtensa, wasm, msp430, hexagon (encoding choices), riscv (relaxation pairs), x86_64 macOS and Windows (position dependent data in text), nvptx and spirv (no C function granularity) |
-| Tests | `tests/platform/vdk/dictionary/run.sh`: ledger, shapes, coverage gate, sampled re-assembly, native execution of x86_64 Linux rows against gcc and clang, javac semantics against the awk model, kit compile and run |
+| Tests | `tests/platform/vdk/dictionary/base/run.sh`: ledger, shapes, coverage gate, sampled re-assembly, native execution of x86_64 Linux rows against gcc and clang, javac semantics against the awk model, kit compile and run |
 
 
 # 18. Lowering Module Status

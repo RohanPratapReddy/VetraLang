@@ -7,7 +7,7 @@ Every test layer and the tools that check the tree. Everything is POSIX `sh` and
 | `platform/vdk/seed/` | the primitive compiler: base, lex, parse, symtab, bytes, codegen, disasm, end_to_end, arith, diag, limits, fuzz, determinism, selfhost, scale; `sh platform/vdk/seed/run.sh` |
 | `platform/vdk/compiler/` | the bootstrap compiler: lexical, frontend, backend, driver, chain, differential, the ladder layers and more; `sh platform/vdk/compiler/run.sh [layer ...]` |
 | `platform/vvm/interpreter/` | the interpreter engine: arithmetic, bytecode_compiler, container, debugger, determinism, differential, fuzz, machine, random_programs, selfcheck, tables, verifier; `sh platform/vvm/interpreter/run.sh` |
-| `stdlib/` | one folder per std module (`stdlib/<module>/run.sh`, `--selftest` where the module has one), the shared folders `support_runtime/`, `support_platform/`, `support_text/`, the trace folder and the document example manifest; `core/run.sh` runs the text modules together |
+| `stdlib/` | one folder per std module (`stdlib/<module>/run.sh`, `--selftest` where the module has one), the shared folders `support/runtime/`, `support/platform/`, `support/text/`, the trace folder and the document example manifest; `core/run.sh` runs the text modules together |
 | `tools/` | the tools of the tree: layout check, document coverage, document example extraction, stamp check, test harness; `sh tools/run.sh` runs their tests | The `vpi.vtra` layout rules have their own folder: `sh tools/vpi_package/run.sh`. |
 
 ## Conventions

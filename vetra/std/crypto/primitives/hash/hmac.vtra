@@ -1,0 +1,119 @@
+$lang: 1;
+# hmac.vtra : HMAC (RFC 2104, FIPS 198-1) over every HashAlg of alg.vtra (SHA-1 and SHA-2 as in RFC 2202 and RFC 4231, SHA-3 with the rate as block).
+#   $struct:Hmac { inner outer }              hmac_init(&Hmac, HashAlg, &[uint8] key) -> status      hmac_update(&Hmac, &[uint8])
+#   hmac_final(&Hmac, &[uint8] tag_out)       writes digest_len bytes, wipes the keyed states
+#   hmac(HashAlg, &[uint8] key, &[uint8] msg, &[uint8] tag_out) -> status        one shot
+#   hmac_verify_ct(HashAlg, key, msg, &[uint8] tag) -> bool    constant time in the tag and the key; tag length between max(8, digest/2) and digest (SP 800-107)
+# Keys longer than the block are hashed; any key length is accepted (shorter than the digest is the caller's policy, doc 2.1).
+$import: ./errors;
+$import: ./alg;
+$import: $cr::core::ct;
+$import: $cr::core::secret;
+
+$struct: Hmac {
+    HashCtx inner;
+    HashCtx outer;
+}
+
+$fn:"hmac_init"(&Hmac h, HashAlg a, &[uint8] key) -> int64 {
+    $var: Arr[uint8:144] pad;
+    $var: Arr[uint8:64] kh;
+    $var: uint64 bl <- hash_alg_block_len(a);
+    $var: uint64 dl <- hash_alg_digest_len(a);
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    st <- hash_oneshot(a, "", kh[0:64]);
+    $if (st != 0) {
+        $ret st;
+    }
+    i <- 0;
+    $while (i < 144) {
+        pad[i] <- 0;
+        i += 1;
+    }
+    $if (key.len > bl) {
+        hash_oneshot(a, key, kh[0:64]);
+        i <- 0;
+        $while (i < dl) {
+            pad[i] <- kh[i];
+            i += 1;
+        }
+    } $else {
+        i <- 0;
+        $while (i < key.len) {
+            pad[i] <- key[i];
+            i += 1;
+        }
+    }
+    i <- 0;
+    $while (i < bl) {
+        pad[i] <- pad[i] ^ 0x36;
+        i += 1;
+    }
+    hash_ctx_init(&h.inner, a);
+    hash_ctx_update(&h.inner, pad[0:bl]);
+    i <- 0;
+    $while (i < bl) {
+        pad[i] <- pad[i] ^ 0x36 ^ 0x5c;
+        i += 1;
+    }
+    hash_ctx_init(&h.outer, a);
+    hash_ctx_update(&h.outer, pad[0:bl]);
+    secure_zero_u8(pad[0:144]);
+    secure_zero_u8(kh[0:64]);
+    $ret HK_OK;
+}
+
+$fn:"hmac_update"(&Hmac h, &[uint8] data) {
+    hash_ctx_update(&h.inner, data);
+    $ret;
+}
+
+$fn:"hmac_final"(&Hmac h, &[uint8] tag) {
+    $var: Arr[uint8:64] t;
+    $var: uint64 dl <- hash_ctx_digest_len(&h.inner);
+    $var: uint64 i <- 0;
+    hash_ctx_final(&h.inner, t[0:64]);
+    hash_ctx_update(&h.outer, t[0:dl]);
+    hash_ctx_final(&h.outer, t[0:64]);
+    $while (i < dl && i < tag.len) {
+        tag[i] <- t[i];
+        i += 1;
+    }
+    secure_zero_u8(t[0:64]);
+    $ret;
+}
+
+$fn:"hmac"(HashAlg a, &[uint8] key, &[uint8] msg, &[uint8] tag) -> int64 {
+    $var: Hmac h;
+    $var: int64 st <- 0;
+    $if (tag.len < hash_alg_digest_len(a)) {
+        $ret HK_E_OUTPUT_TOO_SHORT;
+    }
+    st <- hmac_init(&h, a, key);
+    $if (st != 0) {
+        $ret st;
+    }
+    hmac_update(&h, msg);
+    hmac_final(&h, tag);
+    $ret HK_OK;
+}
+
+$fn:"hmac_verify_ct"(HashAlg a, &[uint8] key, &[uint8] msg, &[uint8] tag) -> bool {
+    $var: Arr[uint8:64] t;
+    $var: uint64 dl <- hash_alg_digest_len(a);
+    $var: uint64 min <- dl // 2;
+    $var: bool ok <- false;
+    $if (min < 8) {
+        min <- 8;
+    }
+    $if (tag.len < min || tag.len > dl) {
+        $ret false;
+    }
+    $if (hmac(a, key, msg, t[0:64]) != 0) {
+        $ret false;
+    }
+    ok <- constant_time_compare(t[0:tag.len], tag);
+    secure_zero_u8(t[0:64]);
+    $ret ok;
+}

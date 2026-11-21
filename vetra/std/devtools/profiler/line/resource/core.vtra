@@ -1,0 +1,59 @@
+$lang: 1;
+# line_resource_core.vtra : line_resource attribution arithmetic (doc sections 3 and 4): time split, allocation sample trigger, leak score, copy rate.
+$import: ./errors;
+
+$const: uint64 LINE_RESOURCE_DEFAULT_WINDOW <- 10485767;
+$const: uint64 LINE_RESOURCE_LEAK_THRESHOLD_PERMILLE <- 950;
+$const: uint64 LINE_RESOURCE_DIR_NONE <- 0;
+$const: uint64 LINE_RESOURCE_DIR_GROWTH <- 1;
+$const: uint64 LINE_RESOURCE_DIR_SHRINK <- 2;
+
+# python / native / system time in permille of the total; floors, the rounding remainder goes to python. total 0 is ERR_LINE_RESOURCE_INVALID_ARGUMENT
+$fn:"line_resource_time_split"(uint64 interpreter_ns, uint64 native_ns, uint64 system_ns, &uint64 interpreter_pm, &uint64 nat_pm, &uint64 sys_pm) -> int64 {
+    $var: uint64 total <- interpreter_ns + native_ns + system_ns;
+    $if (total == 0) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    *nat_pm <- native_ns * 1000 // total;
+    *sys_pm <- system_ns * 1000 // total;
+    *interpreter_pm <- 1000 - *nat_pm - *sys_pm;
+    $ret 0;
+}
+
+# memory sampling trigger: a sample fires when |malloc bytes - free bytes| reaches the window; direction 1 growth, 2 shrink, 0 none
+$fn:"line_resource_growth_trigger"(uint64 alloc_bytes, uint64 free_bytes, uint64 window, &uint64 direction) -> int64 {
+    $if (window == 0) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    *direction <- LINE_RESOURCE_DIR_NONE;
+    $if (alloc_bytes >= free_bytes && alloc_bytes - free_bytes >= window) { *direction <- LINE_RESOURCE_DIR_GROWTH; }
+    $if (free_bytes > alloc_bytes && free_bytes - alloc_bytes >= window) { *direction <- LINE_RESOURCE_DIR_SHRINK; }
+    $ret 0;
+}
+
+# share of allocated bytes made by python code (permille); total 0 is invalid
+$fn:"line_resource_interpreter_fraction"(uint64 interpreter_bytes, uint64 total_bytes, &uint64 permille) -> int64 {
+    $if (total_bytes == 0 || interpreter_bytes > total_bytes) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    *permille <- interpreter_bytes * 1000 // total_bytes;
+    $ret 0;
+}
+
+# leak probability by the rule of succession: 1 - (frees + 1) / (mallocs - frees + 2), in permille; frees above mallocs is ERR_LINE_RESOURCE_BAD_SAMPLE
+$fn:"line_resource_leak_probability"(uint64 mallocs, uint64 frees, &uint64 permille) -> int64 {
+    $if (frees > mallocs) { $ret ERR_LINE_RESOURCE_BAD_SAMPLE; }
+    $var: uint64 q <- (frees + 1) * 1000 // (mallocs - frees + 2);
+    $if (q > 1000) { q <- 1000; }
+    *permille <- 1000 - q;
+    $ret 0;
+}
+
+# 1 when the leak probability reaches the reporting threshold
+$fn:"line_resource_is_leak"(uint64 mallocs, uint64 frees) -> uint64 {
+    $var: uint64 p <- 0;
+    $if (line_resource_leak_probability(mallocs, frees, &p) != 0) { $ret 0; }
+    $if (p >= LINE_RESOURCE_LEAK_THRESHOLD_PERMILLE) { $ret 1; }
+    $ret 0;
+}
+
+# memcpy volume rate in MB/s (decimal): bytes * 1000 / ns
+$fn:"line_resource_copy_rate"(uint64 bytes, uint64 elapsed_ns, &uint64 mb_per_s) -> int64 {
+    $if (elapsed_ns == 0) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    *mb_per_s <- bytes * 1000 // elapsed_ns;
+    $ret 0;
+}

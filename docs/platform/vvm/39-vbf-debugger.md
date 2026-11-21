@@ -1,6 +1,6 @@
 # 39. VBF Debugger: Breakpoints, Stepping, Inspection, Packs and the Scripted Session (add-only)
 
-Companion of [`37-vbf-executor-execution-modes-and-tiering.md`](37-vbf-executor-execution-modes-and-tiering.md) Section 13 and [`38-vbf-interpreter-debugger-hook-table.md`](38-vbf-interpreter-debugger-hook-table.md). Implementation: `vetra/platform/vvm/debugger/executor` (nested packages, one function each); tests `vetra/tests/platform/vvm/debugger_executor`.
+Companion of [`37-vbf-executor-execution-modes-and-tiering.md`](37-vbf-executor-execution-modes-and-tiering.md) Section 13 and [`38-vbf-interpreter-debugger-hook-table.md`](38-vbf-interpreter-debugger-hook-table.md). Implementation: `vetra/platform/vvm/debugger/executor` (nested packages, one function each); tests `vetra/tests/platform/vvm/debugger/executor`.
 
 ## 1. Shape
 

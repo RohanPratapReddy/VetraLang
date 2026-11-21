@@ -3,7 +3,7 @@
 # from the fixed generator state 12345 (Park-Miller). The model follows POSIX lseek except where GAPS.md says otherwise: a position past the end reads zero bytes and a write there
 # is refused with ESPIPE (no holes without ftruncate and pwrite). Writes: 3 bytes "xyz" at the position, a file that grows keeps the new bytes.
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 OUT=$HERE
 if [ "${1:-}" = "--check" ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/genseek.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; fi

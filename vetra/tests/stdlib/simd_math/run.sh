@@ -20,15 +20,15 @@ fi
 PARTS="vector matrix tensor modular poly field numtheory decimal fraction"
 body() { grep -v '^\$lang' "$1"; }
 # the reference unit
-{ echo '$lang: 1;'; echo '$import: $tk::testkit;'; for p in $PARTS; do body "$D/$p.vtra"; done; cat "$HERE/common.vtra"
+{ echo '$lang: 1;'; echo '$import: $tk::testkit;'; for p in $PARTS; do body "$D/$p/core.vtra"; done; cat "$HERE/common.vtra"
   grep -v '^\$lang\|^\$import' "$HERE/oracle_main.vtra" | sed 's/smo_mulm_ref/smo_mul_ref/'; } > "$RUN/ref.vtra"
-sh "$VETRA/tests/stdlib/support_text/build_unit.sh" "$RUN/ref.vtra" "$RUN/ref" || { echo "fail reference build"; exit 1; }
+sh "$VETRA/tests/stdlib/support/text/build_unit.sh" "$RUN/ref.vtra" "$RUN/ref" || { echo "fail reference build"; exit 1; }
 if "$RUN/ref" | cmp -s - "$HERE/oracle.expect"; then echo "ok reference equals oracle"; else echo "fail reference differs from oracle"; bad=$((bad + 1)); fi
 # the front end converter
 sh "$VETRA/tests/platform/vdk/frontend/build_unit.sh" "$VETRA/tests/platform/vdk/frontend/convert_file.vtra" "$RUN/cf" || { echo "fail converter build"; exit 1; }
 conv() { # conv NAME FILES... : concatenated, converted, status must be ok
     n=$1; shift
-    for f in "$@"; do body "$D/$f.vtra"; done | "$RUN/cf" | head -n 1 > "$RUN/status"
+    for f in "$@"; do case $f in *_simd) body "$D/${f%_simd}/simd.vtra" ;; *) body "$D/$f/core.vtra" ;; esac; done | "$RUN/cf" | head -n 1 > "$RUN/status"
     if [ "$(cut -d' ' -f1 "$RUN/status")" = ok ]; then echo "ok convert $n"; else echo "fail convert $n: $(cat "$RUN/status")"; bad=$((bad + 1)); fi
 }
 conv vector vector vector_simd
@@ -42,9 +42,9 @@ conv decimal decimal decimal_simd
 conv fraction numtheory fraction numtheory_simd fraction_simd
 # the simd unit: kernels, the printing kit over the write call, data, the test body with every _ref kernel replaced by its _simd kernel; built by the compiler chain
 # (front end, verifier, lowering, x86_64 program) and run
-{ echo '$lang: 1;'; for p in $PARTS; do body "$D/$p.vtra"; body "$D/${p}_simd.vtra"; done; cat "$HERE/exec_kit.vtra" "$HERE/common.vtra"
+{ echo '$lang: 1;'; for p in $PARTS; do body "$D/$p/core.vtra"; body "$D/$p/simd.vtra"; done; cat "$HERE/exec_kit.vtra" "$HERE/common.vtra"
   grep -v '^\$lang\|^\$import' "$HERE/oracle_main.vtra" | sed 's/smo_mulm_ref/smo_mul_mont_simd/; s/smo_mul_ref/smo_mul_barrett_simd/; s/_ref(/_simd(/g'; } > "$RUN/simd.vtra"
-{ for p in $PARTS; do body "$D/$p.vtra"; body "$D/${p}_simd.vtra"; done; cat "$HERE/common.vtra"; } | "$RUN/cf" | head -n 1 > "$RUN/status"
+{ for p in $PARTS; do body "$D/$p/core.vtra"; body "$D/$p/simd.vtra"; done; cat "$HERE/common.vtra"; } | "$RUN/cf" | head -n 1 > "$RUN/status"
 if [ "$(cut -d' ' -f1 "$RUN/status")" = ok ]; then echo "ok convert all kernels and test data"; else echo "fail convert all kernels and test data: $(cat "$RUN/status")"; bad=$((bad + 1)); fi
 if sh "$VETRA/platform/vdk/pipeline/vdk_pipeline_build.sh" "$RUN/simd.vtra" "$RUN/simd.elf" 2> "$RUN/chain.err"; then
     chmod +x "$RUN/simd.elf"

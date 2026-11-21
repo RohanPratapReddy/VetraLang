@@ -1,0 +1,310 @@
+$lang: 8;
+# arith.vtra : arithmetic of Dec under a DecCtx. Failing operations return a status (default traps of the Python decimal module: invalid operation, division by zero, a result that
+# does not fit DEC_CAP digits) and write through the last parameter; a quiet nan operand gives a quiet nan, a signalling nan gives ERR_DEC_INVALID.
+$import: ./errors;
+$import: ./digits;
+$import: ./core;
+$fn:"dc_nan_in"(&Dec a, &Dec b, &Dec out) -> int64 {
+    $if (a.kind == DEC_SNAN || b.kind == DEC_SNAN) { $ret ERR_DEC_INVALID; }
+    $if (a.kind == DEC_QNAN || b.kind == DEC_QNAN) { *out <- dc_qnan(); $ret 1; }
+    $ret 0;
+}
+# exact a +- b (no rounding), signs already applied through nb (true: subtract)
+$fn:"dc_add_exact"(&Dec a, &Dec b, bool nb, int64 rounding, &Dec out) -> int64 {
+    $var: bool sb <- b.sign; $if (nb) { sb <- !b.sign; }
+    $var: int64 e <- a.exp; $if (b.exp < e) { e <- b.exp; }
+    $var: uint64 za <- (a.exp - e) as uint64; $var: uint64 zb <- (b.exp - e) as uint64;
+    $if (a.ndig + za > 190 || b.ndig + zb > 190) { $ret ERR_DEC_OVERFLOW; }
+    $var: Arr[uint8:200] x; $var: Arr[uint8:200] y; $var: Arr[uint8:200] z; $var: uint64 i <- 0; $var: uint64 nx <- a.ndig + za; $var: uint64 ny <- b.ndig + zb; $var: uint64 nz <- 0;
+    $while (i < nx) { $if (i < a.ndig) { x[i] <- a.dig[i]; } $else { x[i] <- 0; } i += 1; }
+    i <- 0; $while (i < ny) { $if (i < b.ndig) { y[i] <- b.dig[i]; } $else { y[i] <- 0; } i += 1; }
+    $var: Dec r <- dc_zero(); $var: bool sg <- a.sign;
+    $if (a.sign == sb) { nz <- dm_add(x[0:200], nx, y[0:200], ny, z[0:200]); }
+    $else {
+        $var: int64 c <- dm_cmp(x[0:200], nx, y[0:200], ny);
+        $if (c == 0) { nz <- 1; z[0] <- 0; sg <- rounding == DEC_ROUND_FLOOR; }
+        $else $if (c > 0) { nz <- dm_sub(x[0:200], nx, y[0:200], ny, z[0:200]); }
+        $else { nz <- dm_sub(y[0:200], ny, x[0:200], nx, z[0:200]); sg <- sb; }
+    }
+    $if (nz > 192) { $ret ERR_DEC_OVERFLOW; }
+    i <- 0; $while (i < nz) { r.dig[i] <- z[i]; i += 1; }
+    r.ndig <- nz; r.exp <- e; r.sign <- sg;
+    $if (dm_is_zero(z[0:200], nz) && a.sign == sb) { r.sign <- a.sign; }
+    *out <- r; $ret DEC_OK;
+}
+$fn:"dc_addsub"(&Dec a, &Dec b, bool nb, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec nan; $var: int64 s <- dc_nan_in(a, b, &nan);
+    $if (s < 0 || s == ERR_DEC_INVALID) { $ret ERR_DEC_INVALID; }
+    $if (s == 1) { *out <- nan; $ret DEC_OK; }
+    $var: bool sb <- b.sign; $if (nb) { sb <- !b.sign; }
+    $if (a.kind == DEC_INF) {
+        $if (b.kind == DEC_INF && a.sign != sb) { $ret ERR_DEC_INVALID; }
+        *out <- *a; $ret DEC_OK;
+    }
+    $if (b.kind == DEC_INF) { *out <- dc_inf(sb); $ret DEC_OK; }
+    $var: Dec r; s <- dc_add_exact(a, b, nb, c.rounding, &r);
+    $if (s != 0) { $ret s; }
+    $ret dc_fix(&r, c, out);
+}
+$fn:"dc_add"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 { $ret dc_addsub(a, b, false, c, out); }
+$fn:"dc_sub"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 { $ret dc_addsub(a, b, true, c, out); }
+$fn:"dc_mul_exact"(&Dec a, &Dec b, &Dec out) -> int64 {
+    $if (a.ndig + b.ndig > 192) { $ret ERR_DEC_OVERFLOW; }
+    $var: Arr[uint8:400] z; $var: Dec r <- dc_zero();
+    $var: uint64 n <- dm_mul(a.dig[0:192], a.ndig, b.dig[0:192], b.ndig, z[0:400]);
+    $var: uint64 i <- 0; $while (i < n) { r.dig[i] <- z[i]; i += 1; }
+    r.ndig <- n; r.exp <- a.exp + b.exp; r.sign <- a.sign != b.sign;
+    *out <- r; $ret DEC_OK;
+}
+$fn:"dc_mul"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec nan; $var: int64 s <- dc_nan_in(a, b, &nan);
+    $if (s == ERR_DEC_INVALID) { $ret s; }
+    $if (s == 1) { *out <- nan; $ret DEC_OK; }
+    $if (a.kind == DEC_INF || b.kind == DEC_INF) {
+        $if (dc_is_zero(a) || dc_is_zero(b)) { $ret ERR_DEC_INVALID; }
+        *out <- dc_inf(a.sign != b.sign); $ret DEC_OK;
+    }
+    $var: Dec r; s <- dc_mul_exact(a, b, &r);
+    $if (s != 0) { $ret s; }
+    $ret dc_fix(&r, c, out);
+}
+$fn:"dc_fma"(&Dec a, &Dec b, &Dec cc, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec nan; $var: int64 s <- dc_nan_in(a, b, &nan);
+    $if (s == ERR_DEC_INVALID) { $ret s; }
+    $if (s == 1) { *out <- nan; $ret DEC_OK; }
+    $if (a.kind != DEC_FINITE || b.kind != DEC_FINITE || cc.kind != DEC_FINITE) {
+        $var: Dec p; s <- dc_mul(a, b, c, &p); $if (s != 0) { $ret s; }
+        $ret dc_add(&p, cc, c, out);
+    }
+    $var: Dec p2; s <- dc_mul_exact(a, b, &p2); $if (s != 0) { $ret s; }
+    $var: Dec r; s <- dc_add_exact(&p2, cc, false, c.rounding, &r); $if (s != 0) { $ret s; }
+    $ret dc_fix(&r, c, out);
+}
+$fn:"dc_pow_ten"(uint64 n, &[uint8] out) { $var: uint64 i <- 0; out[0] <- 1; $while (i < n) { out[1 + i] <- 0; i += 1; } $ret; }
+$fn:"dc_div"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec nan; $var: int64 s <- dc_nan_in(a, b, &nan);
+    $if (s == ERR_DEC_INVALID) { $ret s; }
+    $if (s == 1) { *out <- nan; $ret DEC_OK; }
+    $var: bool sg <- a.sign != b.sign;
+    $if (a.kind == DEC_INF) { $if (b.kind == DEC_INF) { $ret ERR_DEC_INVALID; } *out <- dc_inf(sg); $ret DEC_OK; }
+    $if (b.kind == DEC_INF) { $var: Dec z <- dc_zero(); z.sign <- sg; *out <- z; $ret DEC_OK; }
+    $if (dc_is_zero(b)) { $if (dc_is_zero(a)) { $ret ERR_DEC_INVALID; } $ret ERR_DEC_DIV_BY_ZERO; }
+    $var: int64 ideal <- a.exp - b.exp;
+    $if (dc_is_zero(a)) { $var: Dec z2 <- dc_zero(); z2.sign <- sg; z2.exp <- ideal; *out <- z2; $ret DEC_OK; }
+    $var: int64 sh <- (b.ndig as int64) - (a.ndig as int64) + (c.prec as int64) + 1; $if (sh < 0) { sh <- 0; }
+    $var: uint64 shift <- sh as uint64; $var: uint64 na <- a.ndig + shift;
+    $if (na > 250) { $ret ERR_DEC_OVERFLOW; }
+    $var: Arr[uint8:260] num; $var: Arr[uint8:260] q; $var: Arr[uint8:300] r; $var: uint64 i <- 0; $var: uint64 nq <- 0; $var: uint64 nr <- 0;
+    $while (i < na) { $if (i < a.ndig) { num[i] <- a.dig[i]; } $else { num[i] <- 0; } i += 1; }
+    dm_divmod(num[0:260], na, b.dig[0:192], b.ndig, q[0:260], &nq, r[0:300], &nr);
+    $var: int64 e <- ideal - (shift as int64);
+    $var: bool exact <- dm_is_zero(r[0:300], nr);
+    $if (!exact && (q[nq - 1] as uint64) % 5 == 0) { q[nq - 1] <- q[nq - 1] + 1; }
+    $if (exact) { $while (e < ideal && nq > 1 && q[nq - 1] == 0) { nq -= 1; e += 1; } }
+    $if (nq > 192) { $ret ERR_DEC_OVERFLOW; }
+    $var: Dec res <- dc_zero(); i <- 0; $while (i < nq) { res.dig[i] <- q[i]; i += 1; }
+    res.ndig <- nq; res.exp <- e; res.sign <- sg;
+    $ret dc_fix(&res, c, out);
+}
+# integer part of the quotient (coefficient quotient aligned to a common exponent) and the remainder; the remainder has the sign of a and exponent min(exp)
+$fn:"dc_divmod"(&Dec a, &Dec b, &DecCtx c, &Dec q, &Dec rem) -> int64 {
+    $var: Dec nan; $var: int64 s <- dc_nan_in(a, b, &nan);
+    $if (s == ERR_DEC_INVALID) { $ret s; }
+    $if (s == 1) { *q <- nan; *rem <- nan; $ret DEC_OK; }
+    $if (a.kind == DEC_INF) { $ret ERR_DEC_INVALID; }
+    $if (dc_is_zero(b)) { $if (b.kind == DEC_INF) { *q <- dc_zero(); *rem <- *a; $ret DEC_OK; } $ret ERR_DEC_INVALID; }
+    $if (b.kind == DEC_INF) { $var: Dec z <- dc_zero(); z.sign <- a.sign != b.sign; *q <- z; *rem <- *a; $ret DEC_OK; }
+    $var: int64 e <- a.exp; $if (b.exp < e) { e <- b.exp; }
+    $var: uint64 za <- (a.exp - e) as uint64; $var: uint64 zb <- (b.exp - e) as uint64;
+    $if (a.ndig + za > 250 || b.ndig + zb > 190) { $ret ERR_DEC_OVERFLOW; }
+    $var: Arr[uint8:260] x; $var: Arr[uint8:200] y; $var: Arr[uint8:260] qq; $var: Arr[uint8:300] rr; $var: uint64 i <- 0;
+    $var: uint64 nx <- a.ndig + za; $var: uint64 ny <- b.ndig + zb; $var: uint64 nq <- 0; $var: uint64 nr <- 0;
+    $while (i < nx) { $if (i < a.ndig) { x[i] <- a.dig[i]; } $else { x[i] <- 0; } i += 1; }
+    i <- 0; $while (i < ny) { $if (i < b.ndig) { y[i] <- b.dig[i]; } $else { y[i] <- 0; } i += 1; }
+    ny <- dm_trim(y[0:200], ny);
+    dm_divmod(x[0:260], nx, y[0:200], ny, qq[0:260], &nq, rr[0:300], &nr);
+    $if (nq > c.prec && !dm_is_zero(qq[0:260], nq)) { $ret ERR_DEC_INVALID; }
+    $var: Dec dq <- dc_zero(); i <- 0; $while (i < nq) { dq.dig[i] <- qq[i]; i += 1; }
+    dq.ndig <- nq; dq.exp <- 0; dq.sign <- a.sign != b.sign;
+    $var: Dec dr <- dc_zero(); nr <- dm_trim(rr[0:300], nr); i <- 0; $while (i < nr) { dr.dig[i] <- rr[i]; i += 1; }
+    dr.ndig <- nr; dr.exp <- e; dr.sign <- a.sign;
+    *q <- dq; *rem <- dr; $ret DEC_OK;
+}
+$fn:"dc_rem"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 { $var: Dec q; $ret dc_divmod(a, b, c, &q, out); }
+# IEEE remainder: a - n b with n the integer nearest a // b (ties to even)
+$fn:"dc_div_near"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec q; $var: Dec r; $var: int64 s <- dc_divmod(a, b, c, &q, &r);
+    $if (s != 0) { $ret s; }
+    $if (r.kind != DEC_FINITE) { *out <- r; $ret DEC_OK; }
+    $var: DecCtx big <- dc_ctx(DEC_MAX_PREC, DEC_ROUND_HALF_EVEN);
+    $var: Dec ab <- dc_abs(b); $var: Dec ar <- dc_abs(&r); $var: Dec tr;
+    $var: Dec two <- dc_zero(); two.dig[0] <- 2;
+    s <- dc_mul(&ar, &two, &big, &tr); $if (s != 0) { $ret s; }
+    $var: int64 cm <- dc_cmp(&tr, &ab);
+    $var: bool odd <- q.dig[q.ndig - 1] % 2 == 1;
+    $if (cm > 0 || (cm == 0 && odd)) {
+        $var: Dec nr;
+        $if (r.sign) { s <- dc_add(&r, &ab, &big, &nr); } $else { s <- dc_sub(&r, &ab, &big, &nr); }
+        $if (s != 0) { $ret s; }
+        $if (dc_is_zero(&nr)) { nr.sign <- a.sign; }
+        *out <- nr; $ret DEC_OK;
+    }
+    *out <- r; $ret DEC_OK;
+}
+# rescale to the exponent target with a rounding mode; the result must fit the precision (invalid operation otherwise)
+$fn:"dc_rescale"(&Dec a, int64 target, int64 mode, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind != DEC_FINITE) { $ret ERR_DEC_INVALID; }
+    $var: Dec r <- *a; $var: uint64 i <- 0;
+    $if (a.exp == target) { }
+    $else $if (a.exp > target) {
+        $var: uint64 k <- (a.exp - target) as uint64;
+        $if (a.ndig + k > c.prec) { $ret ERR_DEC_INVALID; }
+        i <- 0; $while (i < k) { r.dig[a.ndig + i] <- 0; i += 1; }
+        r.ndig <- a.ndig + k; r.exp <- target;
+        $if (dm_is_zero(r.dig[0:192], r.ndig)) { r.ndig <- 1; }
+    }
+    $else {
+        $var: uint64 k2 <- (target - a.exp) as uint64; $var: Arr[uint8:260] d; $var: Arr[uint8:260] t; $var: uint64 n <- a.ndig; $var: uint64 pad <- 0; $var: int64 ea <- 0;
+        $if (k2 >= a.ndig) { pad <- k2 + 1 - a.ndig; }
+        $if (pad + n > 250) { $ret ERR_DEC_OVERFLOW; }
+        i <- 0; $while (i < pad) { d[i] <- 0; i += 1; }
+        i <- 0; $while (i < n) { d[pad + i] <- a.dig[i]; i += 1; }
+        n <- n + pad;
+        $var: uint64 keep <- n - k2;
+        dc_round_digits(d[0:260], n, keep, mode, a.sign, t[0:260], &ea);
+        $var: uint64 kk <- keep;
+        $if (ea > (k2 as int64)) { t[keep] <- 0; kk <- keep + 1; }
+        i <- 0; $while (i < kk) { r.dig[i] <- t[i]; i += 1; }
+        r.ndig <- dm_trim(r.dig[0:192], kk); r.exp <- target;
+    }
+    $if (r.ndig > c.prec) { $ret ERR_DEC_INVALID; }
+    *out <- r; $ret DEC_OK;
+}
+$fn:"dc_quantize"(&Dec a, &Dec pattern, int64 mode, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind == DEC_QNAN || pattern.kind == DEC_QNAN) { *out <- dc_qnan(); $ret DEC_OK; }
+    $if (a.kind == DEC_SNAN || pattern.kind == DEC_SNAN) { $ret ERR_DEC_INVALID; }
+    $if (a.kind == DEC_INF || pattern.kind == DEC_INF) {
+        $if (a.kind == DEC_INF && pattern.kind == DEC_INF) { *out <- *a; $ret DEC_OK; }
+        $ret ERR_DEC_INVALID;
+    }
+    $ret dc_rescale(a, pattern.exp, mode, c, out);
+}
+# round the significand to n digits under a rounding mode (n >= 1)
+$fn:"dc_round"(&Dec a, uint64 n, int64 mode, &Dec out) -> int64 {
+    $if (n < 1 || a.kind != DEC_FINITE) { $ret ERR_DEC_BAD_PARAM; }
+    $if (a.ndig <= n) { *out <- *a; $ret DEC_OK; }
+    $var: DecCtx c <- dc_ctx(n, mode);
+    $ret dc_fix(a, &c, out);
+}
+$fn:"dc_scaleb"(&Dec a, int64 n, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind != DEC_FINITE) { $ret ERR_DEC_INVALID; }
+    $var: Dec r <- *a; r.exp <- a.exp + n; $ret dc_fix(&r, c, out);
+}
+$fn:"dc_shift"(&Dec a, int64 n, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind != DEC_FINITE) { $ret ERR_DEC_INVALID; }
+    $var: int64 p <- c.prec as int64;
+    $if (n > p || n < 0 - p) { $ret ERR_DEC_INVALID; }
+    $var: Arr[uint8:100] d; $var: Arr[uint8:100] e; $var: uint64 i <- 0; $var: uint64 pr <- c.prec; $var: uint64 lead <- 0;
+    $if (a.ndig > pr) { $ret ERR_DEC_INVALID; }
+    lead <- pr - a.ndig;
+    i <- 0; $while (i < pr) { $if (i < lead) { d[i] <- 0; } $else { d[i] <- a.dig[i - lead]; } i += 1; }
+    $var: int64 j <- 0; $var: int64 src <- 0;
+    i <- 0;
+    $while (i < pr) {
+        src <- (i as int64) + n; $if (n < 0) { src <- (i as int64) + n; }
+        $if (src >= 0 && src < p) { e[i] <- d[src as uint64]; } $else { e[i] <- 0; }
+        i += 1;
+    }
+    $var: Dec r <- dc_zero(); i <- 0; $while (i < pr) { r.dig[i] <- e[i]; i += 1; }
+    r.ndig <- dm_trim(r.dig[0:192], pr); r.exp <- a.exp; r.sign <- a.sign;
+    *out <- r; $ret DEC_OK;
+}
+$fn:"dc_ulp"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind != DEC_FINITE) { $ret ERR_DEC_INVALID; }
+    $var: Dec r <- dc_zero(); r.dig[0] <- 1; r.ndig <- 1;
+    $if (dc_is_zero(a)) { r.exp <- a.exp; *out <- r; $ret DEC_OK; }
+    r.exp <- dc_adjusted(a) - (c.prec as int64) + 1; *out <- r; $ret DEC_OK;
+}
+$fn:"dc_next_plus"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind == DEC_INF) { $if (a.sign) { $var: Dec m <- dc_zero(); m.exp <- 0; $ret ERR_DEC_INVALID; } *out <- *a; $ret DEC_OK; }
+    $if (a.kind != DEC_FINITE) { $ret ERR_DEC_INVALID; }
+    $var: Dec tiny <- dc_zero(); tiny.dig[0] <- 1; tiny.exp <- dc_adjusted(a) - (c.prec as int64) - 2;
+    $if (dc_is_zero(a)) { tiny.exp <- a.exp; }
+    $var: Dec r; $var: int64 s <- dc_add_exact(a, &tiny, false, DEC_ROUND_CEILING, &r); $if (s != 0) { $ret s; }
+    $var: DecCtx cc <- dc_ctx(c.prec, DEC_ROUND_CEILING); $ret dc_fix(&r, &cc, out);
+}
+$fn:"dc_next_minus"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind == DEC_INF) { $if (!a.sign) { $ret ERR_DEC_INVALID; } *out <- *a; $ret DEC_OK; }
+    $if (a.kind != DEC_FINITE) { $ret ERR_DEC_INVALID; }
+    $var: Dec tiny <- dc_zero(); tiny.dig[0] <- 1; tiny.exp <- dc_adjusted(a) - (c.prec as int64) - 2;
+    $if (dc_is_zero(a)) { tiny.exp <- a.exp; }
+    $var: Dec r; $var: int64 s <- dc_add_exact(a, &tiny, true, DEC_ROUND_FLOOR, &r); $if (s != 0) { $ret s; }
+    $var: DecCtx cc <- dc_ctx(c.prec, DEC_ROUND_FLOOR); $ret dc_fix(&r, &cc, out);
+}
+$fn:"dc_next_toward"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 {
+    $var: int64 cm <- dc_cmp(a, b);
+    $if (cm == 2) { $ret ERR_DEC_INVALID; }
+    $if (cm == 0) { *out <- dc_copy_sign(a, b); $ret DEC_OK; }
+    $if (cm < 0) { $ret dc_next_plus(a, c, out); }
+    $ret dc_next_minus(a, c, out);
+}
+$fn:"dc_max"(&Dec a, &Dec b, &Dec out) -> int64 { $var: int64 c <- dc_cmp(a, b); $if (c == 2) { $ret ERR_DEC_INVALID; } $if (c < 0) { *out <- *b; } $else { *out <- *a; } $ret DEC_OK; }
+$fn:"dc_min"(&Dec a, &Dec b, &Dec out) -> int64 { $var: int64 c <- dc_cmp(a, b); $if (c == 2) { $ret ERR_DEC_INVALID; } $if (c > 0) { *out <- *b; } $else { *out <- *a; } $ret DEC_OK; }
+$fn:"dc_max_mag"(&Dec a, &Dec b, &Dec out) -> int64 { $var: Dec x <- dc_abs(a); $var: Dec y <- dc_abs(b); $var: int64 c <- dc_cmp(&x, &y); $if (c == 2) { $ret ERR_DEC_INVALID; } $if (c < 0) { *out <- *b; } $else { *out <- *a; } $ret DEC_OK; }
+$fn:"dc_min_mag"(&Dec a, &Dec b, &Dec out) -> int64 { $var: Dec x <- dc_abs(a); $var: Dec y <- dc_abs(b); $var: int64 c <- dc_cmp(&x, &y); $if (c == 2) { $ret ERR_DEC_INVALID; } $if (c > 0) { *out <- *b; } $else { *out <- *a; } $ret DEC_OK; }
+# strip trailing zero digits of the coefficient, raising the exponent
+$fn:"dc_normalize"(&Dec a, &Dec out) {
+    $var: Dec r <- *a;
+    $if (a.kind == DEC_FINITE) {
+        $if (dm_is_zero(a.dig[0:192], a.ndig)) { r.ndig <- 1; r.exp <- 0; }
+        $else { $while (r.ndig > 1 && r.dig[r.ndig - 1] == 0) { r.ndig -= 1; r.exp += 1; } }
+    }
+    *out <- r; $ret;
+}
+$fn:"dc_trim_zeros"(&Dec a, &Dec out) { dc_normalize(a, out); $ret; }
+# integer power by squaring with guard digits, correctly rounded for exactly representable results; negative n through the reciprocal
+$fn:"dc_pow_int"(&Dec a, int64 n, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind != DEC_FINITE) { $ret ERR_DEC_INVALID; }
+    $var: uint64 wp <- c.prec + 10; $if (wp > 100) { wp <- 100; }
+    $var: DecCtx w <- dc_ctx(wp, DEC_ROUND_HALF_EVEN);
+    $var: int64 k <- n; $if (k < 0) { k <- 0 - k; }
+    $var: Dec r <- dc_zero(); r.dig[0] <- 1; $var: Dec b <- *a; $var: int64 s <- 0; $var: Dec t;
+    $while (k > 0) {
+        $if (k % 2 == 1) { s <- dc_mul(&r, &b, &w, &t); $if (s != 0) { $ret s; } r <- t; }
+        k <- k // 2;
+        $if (k > 0) { s <- dc_mul(&b, &b, &w, &t); $if (s != 0) { $ret s; } b <- t; }
+    }
+    $if (n < 0) { $var: Dec one <- dc_zero(); one.dig[0] <- 1; s <- dc_div(&one, &r, &w, &t); $if (s != 0) { $ret s; } r <- t; }
+    $ret dc_fix(&r, c, out);
+}
+$fn:"dc_op_add"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 { $ret dc_add(a, b, c, out); }
+$fn:"dc_op_sub"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 { $ret dc_sub(a, b, c, out); }
+$fn:"dc_op_mul"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 { $ret dc_mul(a, b, c, out); }
+$fn:"dc_op_div"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 { $ret dc_div(a, b, c, out); }
+$fn:"dc_op_rem"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 { $ret dc_rem(a, b, c, out); }
+# square root, correctly rounded (half even) to the context precision; negative nonzero is invalid, -0 gives -0
+$fn:"dc_sqrt"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $if (a.kind == DEC_QNAN) { *out <- dc_qnan(); $ret DEC_OK; }
+    $if (a.kind == DEC_SNAN) { $ret ERR_DEC_INVALID; }
+    $if (a.kind == DEC_INF) { $if (a.sign) { $ret ERR_DEC_INVALID; } *out <- *a; $ret DEC_OK; }
+    $var: int64 ideal <- a.exp // 2;
+    $if (dc_is_zero(a)) { $var: Dec z <- dc_zero(); z.sign <- a.sign; z.exp <- ideal; *out <- z; $ret DEC_OK; }
+    $if (a.sign) { $ret ERR_DEC_INVALID; }
+    $var: Arr[uint8:330] nd; $var: Arr[uint8:330] rt; $var: uint64 n <- a.ndig; $var: uint64 i <- 0; $var: int64 e <- a.exp; $var: uint64 nr <- 0; $var: uint64 ex <- 0;
+    i <- 0; $while (i < n) { nd[i] <- a.dig[i]; i += 1; }
+    $if (e % 2 != 0) { nd[n] <- 0; n += 1; e -= 1; }
+    $var: uint64 half <- (n + 1) // 2; $var: uint64 k <- 0; $var: uint64 want <- c.prec + 2;
+    $if (half < want) { k <- want - half; }
+    $if (n + 2 * k > 320) { $ret ERR_DEC_OVERFLOW; }
+    i <- 0; $while (i < 2 * k) { nd[n + i] <- 0; i += 1; }
+    n <- n + 2 * k;
+    dm_isqrt(nd[0:330], n, rt[0:330], &nr, &ex);
+    $var: int64 re <- e // 2 - (k as int64);
+    $if (ex == 0 && (rt[nr - 1] as uint64) % 5 == 0) { rt[nr - 1] <- rt[nr - 1] + 1; }
+    $if (ex == 1) { $while (re < ideal && nr > 1 && rt[nr - 1] == 0) { nr -= 1; re += 1; } }
+    $if (nr > 192) { $ret ERR_DEC_OVERFLOW; }
+    $var: Dec r <- dc_zero(); i <- 0; $while (i < nr) { r.dig[i] <- rt[i]; i += 1; }
+    r.ndig <- nr; r.exp <- re;
+    $var: DecCtx he <- dc_ctx(c.prec, DEC_ROUND_HALF_EVEN);
+    $ret dc_fix(&r, &he, out);
+}

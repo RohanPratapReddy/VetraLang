@@ -7,9 +7,9 @@ $import: $sc::compress::zlib_gzip;
 $import: $sc::compress::lz_four;
 $import: $sc::compress::snappy;
 $import: $sc::compress::xz;
-$import: $sc::compress::bzip_two_decoder;
-$import: $sc::compress::zstd_decoder;
-$import: $sc::compress::vlz_decoder;
+$import: $sc::compress::bzip_two::decoder;
+$import: $sc::compress::zstd::decoder;
+$import: $sc::compress::vlz::decoder;
 @@DECODE@@
 $buf[uint8:4096] fz_orig;
 $buf[uint8:4096] fz_var;

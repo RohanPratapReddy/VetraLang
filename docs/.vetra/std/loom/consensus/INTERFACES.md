@@ -4,4 +4,4 @@ Level 1. Per part (prefix from the fault code name, e.g. wrk for worker): enum v
 
 ## Container adapters (part `container`)
 
-Imports `$sc::value_container::errors`, `::limits`, `::record` (compile with `--root sc=<vetra>/std/core`). Functions `loom_consensus_container_<record>_encode(lim, fields.., scratch, dst, start, &end)` and `_decode(lim, buf, start, outs.., &end)` (text and byte fields come back as an output slice and a length), plus `loom_consensus_container_schema_put` and `loom_consensus_container_schema_check`. Status is the container status, 0 on success.
+Imports `$sc::value_container::base::errors`, `::limits`, `::record` (compile with `--root sc=<vetra>/std/core`). Functions `loom_consensus_container_<record>_encode(lim, fields.., scratch, dst, start, &end)` and `_decode(lim, buf, start, outs.., &end)` (text and byte fields come back as an output slice and a length), plus `loom_consensus_container_schema_put` and `loom_consensus_container_schema_check`. Status is the container status, 0 on success.

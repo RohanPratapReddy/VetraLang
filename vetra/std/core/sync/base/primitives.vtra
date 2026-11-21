@@ -1,0 +1,217 @@
+# sync/base/primitives.vtra : locks, once cells, counting primitives, cancellation and the bounded ring (std-sync-library sections 3.1, 6, 7, 8.1).
+# Single thread correct subset: the state machines and counters follow the doc exactly, blocking waits are replaced by non-blocking forms that
+# return a status (a lock that is held answers ERR_SYNC_WAIT_TIMEOUT after the bounded spin, a full barrier reports who released it). The
+# atomic read-modify-write and futex waits are rung G8 (compiler_requests.table). Items of the ring are uint64 (a pointer fits).
+$import: ./enums;
+$import: ./orders;
+$import: ./stamped/atomics;
+
+$const: uint64 SPIN_LIMIT <- 1024;
+
+# ---- SpinLock, TicketLock, RwSpinLock ------------------------------------------------------------------------------------------------------
+$struct:SpinLock { bool locked; }
+$fn:"SpinLock_new"() -> SpinLock { $var: SpinLock l; l.locked <- false; $ret l; }
+$fn:"SpinLock_try_lock"(&SpinLock l) -> bool {
+    $if (l.locked) { $ret false; }
+    l.locked <- true;
+    $ret true;
+}
+# SpinLock_lock(l) -> 0, or ERR_SYNC_WAIT_TIMEOUT after SPIN_LIMIT attempts (nobody else can release it in one thread)
+$fn:"SpinLock_lock"(&SpinLock l) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < SPIN_LIMIT) {
+        $if (SpinLock_try_lock(l)) { $ret SYNC_OK; }
+        spin_loop_hint();
+        i += 1;
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+$fn:"SpinLock_unlock"(&SpinLock l) -> int64 {
+    $if (!l.locked) { $ret SYNC_E_NOT_OWNED; }
+    l.locked <- false;
+    $ret SYNC_OK;
+}
+
+$struct:TicketLock { uint32 next_ticket; uint32 now_serving; }
+$fn:"TicketLock_new"() -> TicketLock { $var: TicketLock l; l.next_ticket <- 0; l.now_serving <- 0; $ret l; }
+# TicketLock_try_lock(l, ticket) -> true when the lock was free; the ticket is returned through *ticket
+$fn:"TicketLock_try_lock"(&TicketLock l, &uint64 ticket) -> bool {
+    $if (l.next_ticket != l.now_serving) { $ret false; }
+    *ticket <- l.next_ticket as uint64;
+    l.next_ticket += 1;
+    $ret true;
+}
+# TicketLock_take(l) -> the ticket; TicketLock_is_turn(l, ticket) -> whether it is that ticket's turn; FIFO order
+$fn:"TicketLock_take"(&TicketLock l) -> uint64 { $var: uint64 t <- l.next_ticket as uint64; l.next_ticket += 1; $ret t; }
+$fn:"TicketLock_is_turn"(&TicketLock l, uint64 ticket) -> bool { $ret (l.now_serving as uint64) == ticket; }
+$fn:"TicketLock_unlock"(&TicketLock l) -> int64 {
+    $if (l.now_serving == l.next_ticket) { $ret SYNC_E_NOT_OWNED; }
+    l.now_serving += 1;
+    $ret SYNC_OK;
+}
+
+# state: bit 31 writer, bit 30 writer waiting, bits 0..29 reader count
+$struct:RwSpinLock { uint32 state; }
+$fn:"RwSpinLock_new"() -> RwSpinLock { $var: RwSpinLock l; l.state <- 0; $ret l; }
+$fn:"RwSpinLock_try_read"(&RwSpinLock l) -> bool {
+    $if ((l.state & 0xC0000000) != 0) { $ret false; }
+    l.state += 1;
+    $ret true;
+}
+$fn:"RwSpinLock_try_write"(&RwSpinLock l) -> bool {
+    $if ((l.state & 0x80000000) != 0 || (l.state & 0x3FFFFFFF) != 0) { $ret false; }
+    l.state <- 0x80000000;
+    $ret true;
+}
+$fn:"RwSpinLock_read_unlock"(&RwSpinLock l) -> int64 {
+    $if ((l.state & 0x3FFFFFFF) == 0) { $ret SYNC_E_NOT_OWNED; }
+    l.state -= 1;
+    $ret SYNC_OK;
+}
+$fn:"RwSpinLock_write_unlock"(&RwSpinLock l) -> int64 {
+    $if ((l.state & 0x80000000) == 0) { $ret SYNC_E_NOT_OWNED; }
+    l.state <- l.state & 0x40000000;
+    $ret SYNC_OK;
+}
+$fn:"RwSpinLock_readers"(&RwSpinLock l) -> uint64 { $ret (l.state & 0x3FFFFFFF) as uint64; }
+
+# ---- SeqLock: version odd while a writer is active ------------------------------------------------------------------------------------------
+$struct:SeqLock { uint64 seq_version; uint64 data_slot; }
+$fn:"SeqLock_new"(uint64 initial) -> SeqLock { $var: SeqLock s; s.seq_version <- 0; s.data_slot <- initial; $ret s; }
+$fn:"SeqLock_write_begin"(&SeqLock s) { s.seq_version += 1; $ret; }
+$fn:"SeqLock_write_end"(&SeqLock s) { s.seq_version += 1; $ret; }
+$fn:"SeqLock_write_exclusive"(&SeqLock s, uint64 v) { SeqLock_write_begin(s); s.data_slot <- v; SeqLock_write_end(s); $ret; }
+# SeqLock_try_read(s, max_retries, out) -> 0, or ERR_SYNC_WAIT_TIMEOUT when a writer stays active for max_retries attempts
+$fn:"SeqLock_try_read"(&SeqLock s, uint32 max_retries, &uint64 out) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v1 <- 0;
+    $while (i <= (max_retries as uint64)) {
+        v1 <- s.seq_version;
+        $if ((v1 & 1) == 0) {
+            *out <- s.data_slot;
+            $if (s.seq_version == v1) { $ret SYNC_OK; }
+        }
+        i += 1;
+    }
+    $ret SYNC_E_WAIT_TIMEOUT;
+}
+
+# ---- Once: 0 uninit, 1 running, 2 done, 3 poisoned -----------------------------------------------------------------------------------------
+$struct:Once { uint32 state; }
+$fn:"Once_new"() -> Once { $var: Once o; o.state <- 0; $ret o; }
+# Once_begin(o) -> 0 the caller won and runs the initialiser, 1 already done, ERR_SYNC_ONCE_REENTRANT while running, ERR_SYNC_POISONED after a failure
+$fn:"Once_begin"(&Once o) -> int64 {
+    $if (o.state == 0) { o.state <- 1; $ret 0; }
+    $if (o.state == 1) { $ret SYNC_E_ONCE_REENTRANT; }
+    $if (o.state == 2) { $ret 1; }
+    $ret SYNC_E_POISONED;
+}
+$fn:"Once_finish"(&Once o, bool ok) { $if (ok) { o.state <- 2; } $else { o.state <- 3; } $ret; }
+$fn:"Once_is_completed"(&Once o) -> bool { $ret o.state == 2; }
+$fn:"Once_call_once"(&Once o, $fn() -> bool init) -> int64 {
+    $var: int64 st <- Once_begin(o);
+    $if (st != 0) { $if (st == 1) { $ret SYNC_OK; } $ret st; }
+    Once_finish(o, init());
+    $if (o.state == 3) { $ret SYNC_E_POISONED; }
+    $ret SYNC_OK;
+}
+
+# ---- CountingSemaphore, CountDownLatch, barrier -------------------------------------------------------------------------------------------
+$struct:CountingSemaphore { uint64 permits; uint64 max_permits; }
+$fn:"CountingSemaphore_new"(uint64 initial, uint64 max_permits, &CountingSemaphore out) -> int64 {
+    $if (initial > max_permits) { $ret SYNC_E_SEM_OVERFLOW; }
+    out.permits <- initial;
+    out.max_permits <- max_permits;
+    $ret SYNC_OK;
+}
+$fn:"CountingSemaphore_try_acquire"(&CountingSemaphore s, uint64 n) -> bool {
+    $if (n > s.permits) { $ret false; }
+    s.permits -= n;
+    $ret true;
+}
+$fn:"CountingSemaphore_release"(&CountingSemaphore s, uint64 n) -> int64 {
+    $if (n > s.max_permits - s.permits) { $ret SYNC_E_SEM_OVERFLOW; }
+    s.permits += n;
+    $ret SYNC_OK;
+}
+$fn:"CountingSemaphore_available"(&CountingSemaphore s) -> uint64 { $ret s.permits; }
+$fn:"CountingSemaphore_drain"(&CountingSemaphore s) -> uint64 { $var: uint64 n <- s.permits; s.permits <- 0; $ret n; }
+
+$struct:CountDownLatch { uint64 count; }
+$fn:"CountDownLatch_new"(uint64 count) -> CountDownLatch { $var: CountDownLatch l; l.count <- count; $ret l; }
+$fn:"CountDownLatch_count_down"(&CountDownLatch l) { $if (l.count > 0) { l.count -= 1; } $ret; }
+$fn:"CountDownLatch_is_open"(&CountDownLatch l) -> bool { $ret l.count == 0; }
+
+$struct:Barrier { uint64 parties; uint64 arrived; uint64 generation; bool broken; }
+$fn:"Barrier_new"(uint64 parties, &Barrier out) -> int64 {
+    $if (parties == 0) { $ret SYNC_E_PARTY_COUNT; }
+    out.parties <- parties; out.arrived <- 0; out.generation <- 0; out.broken <- false;
+    $ret SYNC_OK;
+}
+# Barrier_arrive(b, index, released) -> status: *index is the arrival number (0 first), *released 1 for the last arriver which opens the generation
+$fn:"Barrier_arrive"(&Barrier b, &uint64 index, &uint64 released) -> int64 {
+    $if (b.broken) { $ret SYNC_E_BROKEN_BARRIER; }
+    *index <- b.arrived;
+    b.arrived += 1;
+    *released <- 0;
+    $if (b.arrived == b.parties) { b.arrived <- 0; b.generation += 1; *released <- 1; }
+    $ret SYNC_OK;
+}
+$fn:"Barrier_arrive_and_drop"(&Barrier b) -> int64 {
+    $if (b.parties <= 1) { $ret SYNC_E_PARTY_COUNT; }
+    b.parties -= 1;
+    $ret SYNC_OK;
+}
+$fn:"Barrier_reset"(&Barrier b) { b.broken <- true; b.arrived <- 0; $ret; }
+
+# ---- cancellation ------------------------------------------------------------------------------------------------------------------------
+$struct:CancelState { bool cancelled; &CancelState parent; }
+$fn:"CancelSource_new"(&CancelState s) { s.cancelled <- false; s.parent <- 0; $ret; }
+$fn:"CancelSource_cancel"(&CancelState s) { s.cancelled <- true; $ret; }
+$fn:"CancelToken_child"(&CancelState parent, &CancelState child) { child.cancelled <- false; child.parent <- parent; $ret; }
+$fn:"CancelToken_is_cancelled"(&CancelState s) -> bool {
+    $var: &CancelState c <- s;
+    $while (c != 0) { $if (c.cancelled) { $ret true; } c <- c.parent; }
+    $ret false;
+}
+$fn:"CancelToken_throw_if_cancelled"(&CancelState s) -> int64 {
+    $if (CancelToken_is_cancelled(s)) { $ret SYNC_E_CANCELLED; }
+    $ret SYNC_OK;
+}
+
+# ---- MpmcRingBuffer (Vyukov sequence stamps) over uint64 items --------------------------------------------------------------------------
+$struct:MpmcRing { &uint8 slots; uint64 capacity; uint64 mask; uint64 head; uint64 tail; }
+# MpmcRing_init(r, storage, requested_capacity) -> status: capacity rounds up to a power of two >= 2 (ERR_SYNC_CAPACITY above 2^31); storage needs 16 * capacity bytes
+$fn:"MpmcRing_capacity_for"(uint64 requested) -> uint64 {
+    $var: uint64 c <- 2;
+    $while (c < requested && c <= 0x80000000) { c <- c * 2; }
+    $ret c;
+}
+$fn:"MpmcRing_init"(&MpmcRing r, &uint8 storage, uint64 requested) -> int64 {
+    $var: uint64 i <- 0;
+    $if (requested == 0 || requested > 0x80000000) { $ret SYNC_E_CAPACITY; }
+    r.capacity <- MpmcRing_capacity_for(requested);
+    r.mask <- r.capacity - 1;
+    r.slots <- storage;
+    r.head <- 0; r.tail <- 0;
+    $while (i < r.capacity) { *((storage + i * 16) as &uint64) <- i; i += 1; }
+    $ret SYNC_OK;
+}
+$fn:"MpmcRing_push"(&MpmcRing r, uint64 item) -> bool {
+    $var: &uint8 cell <- r.slots + (r.tail & r.mask) * 16;
+    $if (*(cell as &uint64) != r.tail) { $ret false; }
+    *((cell + 8) as &uint64) <- item;
+    *(cell as &uint64) <- r.tail + 1;
+    r.tail += 1;
+    $ret true;
+}
+$fn:"MpmcRing_pop"(&MpmcRing r, &uint64 out) -> bool {
+    $var: &uint8 cell <- r.slots + (r.head & r.mask) * 16;
+    $if (*(cell as &uint64) != r.head + 1) { $ret false; }
+    *out <- *((cell + 8) as &uint64);
+    *(cell as &uint64) <- r.head + r.capacity;
+    r.head += 1;
+    $ret true;
+}
+$fn:"MpmcRing_len"(&MpmcRing r) -> uint64 { $ret r.tail - r.head; }
+$fn:"MpmcRing_is_empty"(&MpmcRing r) -> bool { $ret r.tail == r.head; }

@@ -1,7 +1,7 @@
 # STANDARD DEVTOOLS PROFILER LIBRARY ($std::devtools::profiler)
 
 - **NOTE**: This specification defines **`$std::devtools::profiler`**, the member module of the [`std-devtools`](std-devtools-library.md) package that groups every function of one area under function based names. It replaces the former stand alone modules listed below; each former module is one **part** of this module with the identifier prefix of its part.
-- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.profiler" get .`. One facade `vetra/std/devtools/profiler/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`profiler/GAPS.md`, `profiler/INTERFACES.md`, `tests/stdlib/devtools_profiler`).
+- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.profiler" get .`. One facade `vetra/std/devtools/profiler/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`profiler/GAPS.md`, `profiler/INTERFACES.md`, `tests/stdlib/devtools/profiler`).
 - **NOTE**: Reference tools (brand names) appear only in this prose and in the mapping tables; every module, file, function, constant and test name is function based.
 
 ## Parts of this module
@@ -123,7 +123,7 @@ Allocator hooks become `AllocProf_as_allocator` of `core/profiler` used as the a
 
 ### 11. REAL CODE (`vetra/std/devtools/profiler`)
 
-Files: `vpi.vtra`, `errors.vtra` (band 11788 to 11795), `records.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools_profiler`.
+Files: `vpi.vtra`, `errors.vtra` (band 11788 to 11795), `records.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools/profiler`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -258,7 +258,7 @@ The allocator hooks become a wrapper allocator in the memory plane: the profiler
 
 ### 8. REAL CODE
 
-Folder `vetra/std/devtools/profiler` (`vpi.vtra`, `errors.vtra`, `measure.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_profiler`.
+Folder `vetra/std/devtools/profiler` (`vpi.vtra`, `errors.vtra`, `measure.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/profiler`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -378,7 +378,7 @@ Event collection is `profi_tracer_*` (call tracer with node self time and tree t
 
 ### 10. REAL CODE (`vetra/std/devtools/profiler`)
 
-Files: `vpi.vtra`, `errors.vtra` (band 11820 to 11827), `pstats.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools_profiler`.
+Files: `vpi.vtra`, `errors.vtra` (band 11820 to 11827), `pstats.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools/profiler`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -492,7 +492,7 @@ The sampler is the `core/profiler` sample set (`prof_sample_add`, frame internin
 
 ### 11. REAL CODE (`vetra/std/devtools/profiler`)
 
-Files: `vpi.vtra`, `errors.vtra` (band 11796 to 11803), `frames.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools_profiler`.
+Files: `vpi.vtra`, `errors.vtra` (band 11796 to 11803), `frames.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools/profiler`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -607,7 +607,7 @@ Collection is the `LineProfile` of `core/profiling_inspection` (`profi_line_*`) 
 
 ### 10. REAL CODE (`vetra/std/devtools/profiler`)
 
-Files: `vpi.vtra`, `errors.vtra` (band 11812 to 11819), `stats.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools_profiler`.
+Files: `vpi.vtra`, `errors.vtra` (band 11812 to 11819), `stats.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools/profiler`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -741,7 +741,7 @@ The profiler facade follows the package facade `vpi.vtra`: `line_resource_start`
 
 ### 11. REAL CODE (`vetra/std/devtools/profiler`)
 
-Files: `vpi.vtra` (facade), `errors.vtra` (band 11780 to 11787), `core.vtra` (arithmetic), `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools_profiler`.
+Files: `vpi.vtra` (facade), `errors.vtra` (band 11780 to 11787), `core.vtra` (arithmetic), `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools/profiler`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -846,7 +846,7 @@ Sampling is `profi_mem_*` snapshots of `core/profiling_inspection`; line records
 
 ### 10. REAL CODE (`vetra/std/devtools/profiler`)
 
-Files: `vpi.vtra`, `errors.vtra` (band 11828 to 11835), `usage.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools_profiler`.
+Files: `vpi.vtra`, `errors.vtra` (band 11828 to 11835), `usage.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools/profiler`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -981,7 +981,7 @@ Collection becomes a control daemon style call: the process reader is a native s
 
 ### 11. REAL CODE (`vetra/std/devtools/profiler`)
 
-Files: `vpi.vtra`, `errors.vtra` (band 11804 to 11811), `target.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools_profiler`.
+Files: `vpi.vtra`, `errors.vtra` (band 11804 to 11811), `target.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools/profiler`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |

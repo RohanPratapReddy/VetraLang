@@ -1,0 +1,63 @@
+$lang: 1;
+# numeric.vtra : gcd, lcm, midpoint of std-algorithms-library 5 for uint64 and int64.
+#   iter_gcd_u64(a, b) -> uint64                    gcd(0, 0) = 0
+#   iter_lcm_u64(a, b, &uint64 out) -> int64        0, or ITER_E_NUMERIC_OVERFLOW above 64 bits; lcm(0, x) = 0
+#   iter_midpoint_u64(a, b) -> uint64               never overflows, rounds toward a
+#   iter_gcd_i64(a, b, &int64 out) -> int64         ITER_E_NUMERIC_OVERFLOW when the magnitude of the result is 2^63 (gcd(MIN, 0), gcd(MIN, MIN))
+#   iter_lcm_i64(a, b, &int64 out) -> int64         the same for the least common multiple; the result is never negative
+#   iter_midpoint_i64(a, b) -> int64                never overflows, rounds toward a
+$import: ./errors;
+
+$fn:"iter_gcd_u64"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 x <- a;
+    $var: uint64 y <- b;
+    $var: uint64 t <- 0;
+    $while (y != 0) { t <- x % y; x <- y; y <- t; }
+    $ret x;
+}
+
+$fn:"iter_lcm_u64"(uint64 a, uint64 b, &uint64 out) -> int64 {
+    $var: uint64 g <- 0;
+    $var: uint64 q <- 0;
+    $if (a == 0 || b == 0) { *out <- 0; $ret ITER_OK; }
+    g <- iter_gcd_u64(a, b);
+    q <- a // g;
+    $if (q > 0xFFFFFFFFFFFFFFFF // b) { $ret ITER_E_NUMERIC_OVERFLOW; }
+    *out <- q * b;
+    $ret ITER_OK;
+}
+
+$fn:"iter_midpoint_u64"(uint64 a, uint64 b) -> uint64 {
+    $if (a <= b) { $ret a + (b - a) // 2; }
+    $ret a - (a - b) // 2;
+}
+
+$fn:"iter_abs_u64"(int64 v) -> uint64 {
+    $if (v < 0) { $ret 0 - (v as uint64); }
+    $ret v as uint64;
+}
+
+$fn:"iter_gcd_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: uint64 g <- iter_gcd_u64(iter_abs_u64(a), iter_abs_u64(b));
+    $if (g > 0x7FFFFFFFFFFFFFFF) { $ret ITER_E_NUMERIC_OVERFLOW; }
+    *out <- g as int64;
+    $ret ITER_OK;
+}
+
+$fn:"iter_lcm_i64"(int64 a, int64 b, &int64 out) -> int64 {
+    $var: uint64 l <- 0;
+    $if (iter_lcm_u64(iter_abs_u64(a), iter_abs_u64(b), &l) != 0) { $ret ITER_E_NUMERIC_OVERFLOW; }
+    $if (l > 0x7FFFFFFFFFFFFFFF) { $ret ITER_E_NUMERIC_OVERFLOW; }
+    *out <- l as int64;
+    $ret ITER_OK;
+}
+
+$fn:"iter_midpoint_i64"(int64 a, int64 b) -> int64 {
+    $var: uint64 d <- 0;
+    $if (a <= b) {
+        d <- (b as uint64) - (a as uint64);
+        $ret ((a as uint64) + d // 2) as int64;
+    }
+    d <- (a as uint64) - (b as uint64);
+    $ret ((a as uint64) - d // 2) as int64;
+}

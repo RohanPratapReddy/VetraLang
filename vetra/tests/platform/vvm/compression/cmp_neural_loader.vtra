@@ -2,9 +2,9 @@ $lang: 9;
 # cmp_neural_loader : mounting of a predictor weight blob (neural/loader). Tiny synthetic blobs written by this test (no trained weights exist yet): the digest known answer of an independent model, the uniform distribution of an all zero table, section layout, zero copy aliasing, digest mismatch, header mutations, truncations, extensions and every single bit flip of a small blob.
 $import: $tk::testkit;
 $import: $sc::hash;
-$import: $vvm::compression::errors;
-$import: $vvm::compression::frame;
-$import: $vvm::compression::neural;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::frame;
+$import: $vvm::compression::base::neural;
 
 $buf[uint8:8192] l_blob;
 $buf[uint8:8192] l_zero;
@@ -41,7 +41,7 @@ $fn:"main"() -> int64 {
     tk_init();
     bn <- l_formula(l_blob[0:8192], 4, 3);
     l_unhex(id[0:32], "ed09fed31fd165391047f021407083b7150ce05ac5d2f50810e931684d35abf6");
-    tk_check("default_path", cmp_tf_default_path() == "vetra/platform/vvm/compression/neural/model_weights/predictor.bin");
+    tk_check("default_path", cmp_tf_default_path() == "vetra/platform/vvm/compression/base/neural/model_weights/predictor.bin");
     tk_check("inspect_ok", cmp_tf_inspect(l_blob[0:bn], &l_r) == 0 && l_r.n == 4 && l_r.aux == 3);
     tk_check("mount_known_digest", cmp_tf_mount(&l_t, l_blob[0:bn], id[0:32]) == 0 && l_t.ready == 1);
     # sections: consecutive, disjoint, end at the blob end

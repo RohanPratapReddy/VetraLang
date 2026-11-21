@@ -1,0 +1,18 @@
+$lang: 6;
+# falg_smoke : polynomial and rational function catalog methods.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[uint8:256] ob; $buf[float64:8] re; $buf[float64:8] im;
+$fn:"m6"(float64 v) -> int64 { $ret num_lround(v * 1000000.0); }
+$fn:"show"(int64 st, int64 n) { tk_i64(st); tk_str(" "); tk_bytes(ob[0:n]); tk_nl(); }
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: int64 c <- 0; $var: int64 st <- 0;
+    tk_init();
+    st <- acat_expand_text("(x+1)^3 - x^3", 23, ob[0:256], &n); show(st, n);
+    st <- acat_together_text("1/(x-1) + 1/(x+1)", 23, ob[0:256], &n); show(st, n);
+    st <- acat_factor_text("x^3 - 6*x^2 + 11*x - 6", 23, ob[0:256], &n); show(st, n);
+    st <- acat_factor_text("x^3 - x^2 + x - 1", 23, ob[0:256], &n); show(st, n);
+    st <- acat_apart_text("(2*x+3)/(x^2-1)", 23, ob[0:256], &n); show(st, n);
+    st <- acat_solve_equation_text("x^2 + 1", 23, re[0:8], im[0:8], &c); tk_i64(st); tk_str(" "); tk_i64(c); tk_str(" "); tk_i64(m6(re[0])); tk_str(" "); tk_i64(m6(im[1])); tk_nl();
+    $ret tk_finish();
+}

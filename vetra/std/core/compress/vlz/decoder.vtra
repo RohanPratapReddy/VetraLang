@@ -1,0 +1,97 @@
+$lang: 1;
+# vlz_decoder.vtra : the VLZ decoder (VBF v2 and DCVBF v2 sections): props byte, ULEB dict_id and raw_len, a range coder stream without the leading zero byte
+# (code from the first four bytes, at most five virtual zero bytes, canonical end), the LZMA model with the history made of the dictionary followed by the output.
+#
+#   compress_vlz_decode(&CompLzma m, &[uint8] src, &[uint8] work, &[uint8] dict, uint64 expect_len, &uint64 out_at, &uint64 out_len) -> int64
+#         work receives the dictionary (dict_id 1 or 2 of the stream: the caller passes the dictionary bytes, an empty dict is ERR_COMP_DICTIONARY_MISMATCH) followed by the
+#         output: the plain text is work[*out_at .. *out_at + *out_len]; work must hold dict.len + raw_len bytes (ERR_COMP_DST_BUFFER_TOO_SMALL)
+#         expect_len nonzero: raw_len must equal it. Errors: truncated header ERR_COMP_TRUNCATED_STREAM; props, ULEB, canonical end, distance or length
+#         beyond the history ERR_COMP_CORRUPT_HEADER_OR_MAGIC; raw_len above 2^31 - 1 or a ratio above 1024 ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED
+#   compress_vlz_header(&[uint8] src, &uint64 props, &uint64 dict_id, &uint64 raw_len, &uint64 rc_at) -> int64      header only
+$import: ../errors;
+$import: ../range_coder;
+$import: ../lzma/decoder;
+
+# minimal ULEB at src[at ..]: returns the byte count, 0 on error
+$fn:"compress_vlz_uleb"(&[uint8] s, uint64 at, &uint64 v) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 b <- 0;
+    *v <- 0;
+    $while (at + i < s.len && i < 10) {
+        b <- s[at + i] as uint64;
+        $if (i == 9 && b > 1) { $ret 0; }
+        r <- r | ((b & 127) <&s (7 * i));
+        i += 1;
+        $if ((b & 128) == 0) {
+            $if (b == 0 && i > 1) { $ret 0; }
+            *v <- r;
+            $ret i;
+        }
+    }
+    $ret 0;
+}
+
+$fn:"compress_vlz_header"(&[uint8] src, &uint64 props, &uint64 dict_id, &uint64 raw_len, &uint64 rc_at) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 lc <- 0;
+    $var: uint64 lp <- 0;
+    $var: uint64 pb <- 0;
+    $var: uint64 d <- 0;
+    $if (src.len < 3) { $ret ERR_COMP_TRUNCATED_STREAM; }
+    *props <- src[0] as uint64;
+    $if (*props >= 225) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    d <- *props;
+    lc <- d % 9; d <- d // 9; lp <- d % 5; pb <- d // 5;
+    $if (lc > 4 || lp > 4 || lc + lp > 4 || pb > 4) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    k <- compress_vlz_uleb(src, 1, dict_id);
+    $if (k == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    p <- 1 + k;
+    k <- compress_vlz_uleb(src, p, raw_len);
+    $if (k == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    *rc_at <- p + k;
+    $ret 0;
+}
+
+$fn:"compress_vlz_decode"(&CompLzma m, &[uint8] src, &[uint8] work, &[uint8] dict, uint64 expect_len, &uint64 out_at, &uint64 out_len) -> int64 {
+    $var: CompRc rc;
+    $var: uint64 props <- 0;
+    $var: uint64 did <- 0;
+    $var: uint64 raw <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 dl <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *out_len <- 0;
+    *out_at <- 0;
+    st <- compress_vlz_header(src, &props, &did, &raw, &p);
+    $if (st != 0) { $ret st; }
+    $if (did != 0 && dict.len == 0) { $ret ERR_COMP_DICTIONARY_MISMATCH; }
+    $if (did > 255) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $if (raw > 2147483647) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+    $if (expect_len != 0 && raw != expect_len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    $if (raw != 0 && raw // src.len > 1024) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
+    $if (raw == 0) {
+        $if (src.len > 3 && src[src.len - 1] == 0 && p < src.len) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+        $ret 0;
+    }
+    dl <- 0;
+    $if (did != 0) { dl <- dict.len; }
+    $if (dl + raw > work.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    i <- 0;
+    $while (i < dl) { work[i] <- dict[i]; i += 1; }
+    st <- compress_lzma_props(m, props);
+    $if (st != 0) { $ret st; }
+    compress_lzma_reset(m);
+    st <- compress_rc_init_vlz(&rc, src, p);
+    $if (st != 0) { $ret st; }
+    st <- compress_lzma_run(m, &rc, work, dl, dl + raw, 0, 0xFFFFFFFF, false, &e);
+    $if (st != 0) { $ret st; }
+    # canonical end: a stream ending in a zero byte is valid only when exactly five virtual bytes were read (the encoder strips at most five)
+    $if (src.len > 3 && src[src.len - 1] == 0 && p < src.len && rc.trunc != 5) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+    *out_at <- dl;
+    *out_len <- raw;
+    $ret 0;
+}

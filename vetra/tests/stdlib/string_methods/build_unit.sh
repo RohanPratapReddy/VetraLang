@@ -4,5 +4,5 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 [ "$#" -eq 2 ] || { echo "usage: build_unit.sh UNIT OUTPUT" >&2; exit 2; }
-BTC=${BOOT_COMPILER:-$(sh "$VETRA/tests/stdlib/support_runtime/toolchain.sh")} || { echo "build_unit: no compiler" >&2; exit 1; }
-exec env BOOT_COMPILER="$BTC" sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb "${ARENA_MB:-56}" --root sc="$VETRA/std/core" --root stdlib="$VETRA/std/core" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support_text"
+BTC=${BOOT_COMPILER:-$(sh "$VETRA/tests/stdlib/support/runtime/toolchain.sh")} || { echo "build_unit: no compiler" >&2; exit 1; }
+exec env BOOT_COMPILER="$BTC" sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb "${ARENA_MB:-56}" --root sc="$VETRA/std/core" --root stdlib="$VETRA/std/core" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support/text"

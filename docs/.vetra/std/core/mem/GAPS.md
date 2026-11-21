@@ -1,6 +1,6 @@
 # std-mem-library: coverage of the document by `std/core/mem` (language level 1c)
 
-Status values: `done` (the section is implemented and tested), `subset` (implemented with the deviations named), `blocked-by-rung` (needs the rung named; nothing invented), `informative` (no code). Section ids as produced by `tests/tools/doc_sections.awk`. Names that the contract check (`tests/stdlib/support_runtime/contract.sh`) must find are listed per row so every symbol of the `$export` block is accounted for.
+Status values: `done` (the section is implemented and tested), `subset` (implemented with the deviations named), `blocked-by-rung` (needs the rung named; nothing invented), `informative` (no code). Section ids as produced by `tests/tools/doc_sections.awk`. Names that the contract check (`tests/stdlib/support/runtime/contract.sh`) must find are listed per row so every symbol of the `$export` block is accounted for.
 
 | Section id | Status | Notes |
 | :--- | :--- | :--- |

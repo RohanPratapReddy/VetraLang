@@ -1,7 +1,7 @@
 # STANDARD DEVTOOLS DEBUGGER LIBRARY ($std::devtools::debugger)
 
 - **NOTE**: This specification defines **`$std::devtools::debugger`**, the member module of the [`std-devtools`](std-devtools-library.md) package that groups every function of one area under function based names. It replaces the former stand alone modules listed below; each former module is one **part** of this module with the identifier prefix of its part.
-- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.debugger" get .`. One facade `vetra/std/devtools/debugger/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`debugger/GAPS.md`, `debugger/INTERFACES.md`, `tests/stdlib/devtools_debugger`).
+- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.debugger" get .`. One facade `vetra/std/devtools/debugger/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`debugger/GAPS.md`, `debugger/INTERFACES.md`, `tests/stdlib/devtools/debugger`).
 - **NOTE**: Reference tools (brand names) appear only in this prose and in the mapping tables; every module, file, function, constant and test name is function based.
 
 ## Parts of this module
@@ -176,7 +176,7 @@ Mapping notes: `Pdb` object state (`stack`, `curindex`, breakpoint table, `alias
 
 ### 6. REAL CODE
 
-Folder `vetra/std/devtools/debugger` (facade `vpi.vtra`, `errors.vtra`, `commands.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_debugger`.
+Folder `vetra/std/devtools/debugger` (facade `vpi.vtra`, `errors.vtra`, `commands.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/debugger`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -288,7 +288,7 @@ Session functions (`step_debug_enhanced_set_trace`, `step_debug_enhanced_post_mo
 
 ### 7. REAL CODE
 
-Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `config.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_debugger`.
+Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `config.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/debugger`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -406,7 +406,7 @@ Screens are built from `$std::devtools::tui` widgets (panes are rectangles of a 
 
 ### 7. REAL CODE
 
-Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `ui.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_debugger`.
+Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `ui.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/debugger`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -529,7 +529,7 @@ Transport and adapter are stubs (`ERR_DEBUG_ADAPTER_NO_TRANSPORT`, `ERR_DEBUG_AD
 
 ### 7. REAL CODE
 
-Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `dap.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_debugger`.
+Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `dap.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/debugger`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -657,7 +657,7 @@ Tracer design: the tracer is an interpreter plane service with a callback per ev
 
 ### 7. REAL CODE
 
-Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `trace.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_debugger`.
+Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `trace.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/debugger`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -775,7 +775,7 @@ Typical use: the compiler front end passes the call's argument text; the caller 
 
 ### 7. REAL CODE
 
-Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `format.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_debugger`.
+Folder `vetra/std/devtools/debugger` (`vpi.vtra`, `errors.vtra`, `format.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/debugger`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |

@@ -355,10 +355,10 @@ vetra/
 │   └── stdlib/                                  # End-to-end smoke & conformance tests for all 152 std+non_std packages (136 + 16); BUILT for the modules whose std facade exists
 │       ├── <module>/                            #   one folder per module with `run.sh [--selftest]`, cases (NAME.vtra + NAME.expect), generators (gen.sh), tables, RENAMES.md where a part was renamed
 │       ├── core/                                #   aggregate run.sh over the text-module suites (encoding, hash, strings_format, utilities)
-│       ├── support_text/                        #   shared by the text modules: build_unit.sh, run_suites.sh, selftest_wrong.sh, doc_census.*, oracle.awk, testkit.vtra, compiler request table
-│       ├── support_runtime/                     #   shared by the runtime modules (mem, errors, sync, ...): unit builder, contract checks, fuzz helpers
-│       ├── support_platform/                    #   shared by the platform modules (io, fs, time): request table, library generator, document census
-│       ├── support_crypto/                      #   shared by the crypto modules: unit builder, contract checks, cryptokit.vtra, mutation self-test
+│       ├── support/text/                        #   shared by the text modules: build_unit.sh, run_suites.sh, selftest_wrong.sh, doc_census.*, oracle.awk, testkit.vtra, compiler request table
+│       ├── support/runtime/                     #   shared by the runtime modules (mem, errors, sync, ...): unit builder, contract checks, fuzz helpers
+│       ├── support/platform/                    #   shared by the platform modules (io, fs, time): request table, library generator, document census
+│       ├── support/crypto/                      #   shared by the crypto modules: unit builder, contract checks, cryptokit.vtra, mutation self-test
 │       ├── trace/                               #   expected_paths.table: paths that trace rows may name before they exist (read by tools/cover.sh)
 │       └── doc_examples.manifest                #   manifest of the document examples that the stdlib suites run
 │
@@ -434,7 +434,7 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`conditional,control-and-loops.md`](../conventions/conditional,control-and-loops.md) | `compiler/parser/src/parser_core.vtra`, `compiler/vir/src/lowering.vtra` |
 | [`constants,notations-and-operators.md`](../conventions/constants,notations-and-operators.md) | `compiler/lexer/src/tokens.vtra`, `compiler/sema/src/type_resolver.vtra` |
 | [`containers-and-constants.md`](../conventions/containers-and-constants.md) | `compiler/ast/src/exprs.vtra`, `compiler/sema/src/type_resolver.vtra` |
-| [`containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) | `compiler/ast/src/containers_linalg.vtra`, `compiler/sema/src/linalg_type_checker.vtra`, `std/math/linalg_vectors_matrices.vtra` |
+| [`containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) | `compiler/ast/src/containers_linalg.vtra`, `compiler/sema/src/linalg_type_checker.vtra`, `std/math/linalg/vectors_matrices.vtra` |
 | [`datatypes,buffers,registers-and-containers.md`](../conventions/datatypes,buffers,registers-and-containers.md) | `compiler/lexer/src/scalars.vtra`, `compiler/vir/src/vir_nodes.vtra` |
 | [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md) | `compiler/parser/src/parser_cfg.vtra`, `vetra/registrar.pkg.yml` |
 | [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) | `engine_controls/*.vtra`, `compiler/sema/src/anti_dunder_audit.vtra` |
@@ -495,13 +495,13 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`complex-dtype-and-operations.md`](../conventions/complex-dtype-and-operations.md) | `std/core/scalar_dtypes/vpi.vtra` (resolved: lives in `std/core`, built as the part group `complex_*` of the directory package `std/core/scalar_dtypes/`; the lexer and sema entries of Section 3.1 are compiler support only) |
 | [`byte-dtype-and-operations.md`](../conventions/byte-dtype-and-operations.md) | `std/core/scalar_dtypes/vpi.vtra` (resolved: lives in `std/core`, part group `byte_*` of the directory package `std/core/scalar_dtypes/`) |
 | [`fraction-and-decimal-dtypes-and-operations.md`](../conventions/fraction-and-decimal-dtypes-and-operations.md) | `std/core/scalar_dtypes/vpi.vtra` (resolved: one spec, part groups `fraction_*` and `decimal_*` of the directory package `std/core/scalar_dtypes/`; tag blocks 0xB_ fraction and 0xC_ decimal) |
-| [`string-dtype-and-operations.md`](../conventions/string-dtype-and-operations.md) | `std/core/string_dtype/vpi.vtra` (resolved 2026-11-19: lives in `std/core`; `strings_format` keeps the formatting library) |
-| [`stack-container-and-operations.md`](../conventions/stack-container-and-operations.md) | `std/core/data_structures/stack_header.vtra`, `std/core/data_structures/stack_ops.vtra` (resolved 2026-11-19: lives in `std/core`; merged into `data_structures` as parts, see `docs/std/merge-map-collections.md`) |
-| [`unified-value-container-format.md`](../conventions/unified-value-container-format.md) | `std/core/value_container/` (directory package with the facade file vpi: the reference codec of the unified value container, parts named by function); `std/core/value_container_sealed/` (seal and encryption envelope, split out so the core codec needs no crypto root) |
-| [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `algorithms.vtra` |
-| [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `algorithms_topological.vtra` |
+| [`string-dtype-and-operations.md`](../conventions/string-dtype-and-operations.md) | `std/core/string/dtype/vpi.vtra` (resolved 2026-11-19: lives in `std/core`; `strings_format` keeps the formatting library) |
+| [`stack-container-and-operations.md`](../conventions/stack-container-and-operations.md) | `std/core/data_structures/stack/header.vtra`, `std/core/data_structures/stack/ops.vtra` (resolved 2026-11-19: lives in `std/core`; merged into `data_structures` as parts, see `docs/std/merge-map-collections.md`) |
+| [`unified-value-container-format.md`](../conventions/unified-value-container-format.md) | `std/core/value_container/` (directory package with the facade file vpi: the reference codec of the unified value container, parts named by function); `std/core/value_container/sealed/` (seal and encryption envelope, split out so the core codec needs no crypto root) |
+| [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `std/core/algorithms/base.vtra` |
+| [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `std/core/algorithms/topological.vtra` |
 | [`std-data-structures-library.md`](../std/core/std-data-structures-library.md) | `data_structures.vtra` |
-| [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `std/core/sync_lazy/` (lazy initialisation helper package of the sync module) |
+| [`std-algorithms-library.md`](../std/core/std-algorithms-library.md) | `std/core/sync/lazy/` (lazy initialisation helper package of the sync module) |
 | [`std-clib-library.md`](../std/core/std-clib-library.md) | `clib.vtra` |
 | [`std-annotationlib-library.md`](../std/core/std-annotationlib-library.md) | `annotationlib.vtra` |
 | [`std-application-dirs-library.md`](../std/core/std-application-dirs-library.md) | `application_dirs.vtra` |
@@ -526,8 +526,8 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-io-library.md`](../std/core/std-io-library.md) | `io.vtra` |
 | [`std-lint-and-analysis-library.md`](../std/core/std-lint-and-analysis-library.md) | `lint_analysis.vtra` |
 | [`std-mem-library.md`](../std/core/std-mem-library.md) | `mem.vtra` |
-| [`std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md) | `memory_ops_casting.vtra` |
-| [`std-memory-resources-library.md`](../std/core/std-memory-resources-library.md) | `memory_resources.vtra` |
+| [`std-memory-ops-and-casting-library.md`](../std/core/std-memory-ops-and-casting-library.md) | `std/core/memory/ops_casting.vtra` |
+| [`std-memory-resources-library.md`](../std/core/std-memory-resources-library.md) | `std/core/memory/resources.vtra` |
 | [`std-profiler-library.md`](../std/core/std-profiler-library.md) | `profiler.vtra` |
 | [`std-profiling-and-inspection-library.md`](../std/core/std-profiling-and-inspection-library.md) | `profiling_inspection.vtra` |
 | [`std-regex-library.md`](../std/core/std-regex-library.md) | `regex.vtra` |
@@ -535,14 +535,14 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 | [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) | `serialization_marshal.vtra` |
 | [`std-streams-library.md`](../std/core/std-streams-library.md) | `streams.vtra` |
 | [`std-strings-and-format-library.md`](../std/core/std-strings-and-format-library.md) | `strings_format.vtra` |
-| [`std-sync-library.md`](../std/core/std-sync-library.md) | `sync.vtra` |
+| [`std-sync-library.md`](../std/core/std-sync-library.md) | `std/core/sync/base.vtra` |
 | [`std-syntax-highlighting-library.md`](../std/core/std-syntax-highlighting-library.md) | `syntax_highlighting.vtra` |
 | [`std-testing-library.md`](../std/core/std-testing-library.md) | `testing.vtra` |
 | [`std-time-library.md`](../std/core/std-time-library.md) | `time.vtra` |
 | [`std-utilities-library.md`](../std/core/std-utilities-library.md) | `utilities.vtra` |
 | [`flowchart-rules.md`](../others/flowchart-rules.md) | `flowchart_rules.vtra` |
-| [`regex-rules.md`](../others/regex-rules.md) | `regex_rules.vtra` |
-| [`std-string-methods-library.md`](../std/core/std-string-methods-library.md) | `string_methods.vtra` |
+| [`regex-rules.md`](../others/regex-rules.md) | `std/core/regex/rules.vtra` |
+| [`std-string-methods-library.md`](../std/core/std-string-methods-library.md) | `std/core/string/methods.vtra` |
 | [`std-sys-runtime-library.md`](../std/core/std-sys-runtime-library.md) | `sys_runtime.vtra` |
 | [`std-platform-info-library.md`](../std/core/std-platform-info-library.md) | `platform_info.vtra` |
 | [`std-native-ffi-library.md`](../std/core/std-native-ffi-library.md) | `native_ffi.vtra` |
@@ -606,35 +606,35 @@ Rows whose target ends in `*.vtra` are folder-level (wildcard) rows: `tests/tool
 ### `std/math/` (17 Specs -> `vetra/std/math/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `advanced_math.vtra` |
-| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `advanced_math_float.vtra` |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `std/math/advanced_math/base.vtra` |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `std/math/advanced_math/float.vtra` |
 | [`std-control-library.md`](../std/math/std-control-library.md) | `control.vtra` |
-| [`std-linalg-decompositions-solvers-library.md`](../std/math/std-linalg-decompositions-solvers-library.md) | `linalg_decompositions_solvers.vtra` |
-| [`std-linalg-polynomials-library.md`](../std/math/std-linalg-polynomials-library.md) | `linalg_polynomials.vtra` |
-| [`std-linalg-tensors-library.md`](../std/math/std-linalg-tensors-library.md) | `linalg_tensors.vtra` |
-| [`std-linalg-vectors-matrices-library.md`](../std/math/std-linalg-vectors-matrices-library.md) | `linalg_vectors_matrices.vtra` |
+| [`std-linalg-decompositions-solvers-library.md`](../std/math/std-linalg-decompositions-solvers-library.md) | `std/math/linalg/decompositions_solvers.vtra` |
+| [`std-linalg-polynomials-library.md`](../std/math/std-linalg-polynomials-library.md) | `std/math/linalg/polynomials.vtra` |
+| [`std-linalg-tensors-library.md`](../std/math/std-linalg-tensors-library.md) | `std/math/linalg/tensors.vtra` |
+| [`std-linalg-vectors-matrices-library.md`](../std/math/std-linalg-vectors-matrices-library.md) | `std/math/linalg/vectors_matrices.vtra` |
 | [`std-math-library.md`](../std/math/std-math-library.md) | `math.vtra` |
 | [`std-matrix-tensor-library.md`](../std/math/std-matrix-tensor-library.md) | `matrix_tensor.vtra` |
-| [`std-numerics-library.md`](../std/math/std-numerics-library.md) | `numerics.vtra` |
+| [`std-numerics-library.md`](../std/math/std-numerics-library.md) | `std/math/numerics/base.vtra` |
 | [`std-signals-library.md`](../std/math/std-signals-library.md) | `signals.vtra` |
 | [`std-transforms-library.md`](../std/math/std-transforms-library.md) | `transforms.vtra` |
 | [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | index only, no module |
-| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `std/math/advanced_math/` part `catalog_rows` (data module holding the index rows and method names), `std/math/advanced_math_common/*.vtra` (shared scalar slot parts: fixed point, rational, gate; a plain folder, not a package, so the other math modules can import it without an import cycle) |
-| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `std/math/advanced_math_float/` (parts `float_*`, `symbolic_*`), `std/math/numerics_float/` (float and symbolic helper packages of the math modules; each a directory package) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `std/math/advanced_math/base/` part `catalog_rows` (data module holding the index rows and method names), `std/math/advanced_math/common/*.vtra` (shared scalar slot parts: fixed point, rational, gate; a plain folder, not a package, so the other math modules can import it without an import cycle) |
+| [`std-advanced-math-library.md`](../std/math/std-advanced-math-library.md) | `std/math/advanced_math/float/` (parts `float_*`, `symbolic_*`), `std/math/numerics/float/` (float and symbolic helper packages of the math modules; each a directory package) |
 
 ### `std/ml-dl/` (2 Specs -> `vetra/std/ml_dl/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) | `deep_learning.vtra` |
-| [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) | `deep_learning_data_loading.vtra` |
-| [`std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) | `machine_learning.vtra` |
-| [`std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) | `machine_learning_estimator.vtra` |
+| [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) | `std/ml_dl/deep_learning/base.vtra` |
+| [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) | `std/ml_dl/deep_learning/data_loading.vtra` |
+| [`std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) | `std/ml_dl/machine_learning/base.vtra` |
+| [`std-machine-learning-library.md`](../std/ml-dl/std-machine-learning-library.md) | `std/ml_dl/machine_learning/estimator.vtra` |
 
 ### `std/science/` (1 Spec -> `vetra/std/science/`)
 | Specification | Target `.vtra` module |
 | :--- | :--- |
-| [`std-physics-library.md`](../std/science/std-physics-library.md) | `physics.vtra` |
-| [`std-physics-library.md`](../std/science/std-physics-library.md) | `std/science/physics_float/` (float helper package of the physics module) |
+| [`std-physics-library.md`](../std/science/std-physics-library.md) | `std/science/physics/base.vtra` |
+| [`std-physics-library.md`](../std/science/std-physics-library.md) | `std/science/physics/float/` (float helper package of the physics module) |
 
 ### `std/systems/` (10 Specs -> `vetra/std/systems/`)
 | Specification | Target `.vtra` module |
@@ -790,12 +790,12 @@ The platform documents specify the products that sit on top of the language: the
 | [`8-debug-and-optional-sections.md`](../platform/vbf/8-debug-and-optional-sections.md) | `platform/vbf/debug_sections.vtra` |
 | [`9-canonical-form-and-determinism.md`](../platform/vbf/9-canonical-form-and-determinism.md) | `platform/vbf/canonical.vtra` |
 | [`10-integrity-hashes-and-seal-binding.md`](../platform/vbf/10-integrity-hashes-and-seal-binding.md) | `platform/vbf/hashes.vtra` |
-| [`11-compression-and-size-analysis.md`](../platform/vbf/11-compression-and-size-analysis.md) | `std/core/compress/vlz_decoder.vtra`, `std/core/compress/vlz_reference_encoder.vtra`, `std/core/compress/vlz_dictionary.vtra` |
+| [`11-compression-and-size-analysis.md`](../platform/vbf/11-compression-and-size-analysis.md) | `std/core/compress/vlz/decoder.vtra`, `std/core/compress/vlz/reference_encoder.vtra`, `std/core/compress/vlz/dictionary.vtra` |
 | [`12-versioning-and-compatibility.md`](../platform/vbf/12-versioning-and-compatibility.md) | `platform/vbf/version.vtra` |
 | [`13-verifier-rules-and-errors.md`](../platform/vbf/13-verifier-rules-and-errors.md) | `platform/vbf/verifier.vtra` |
 | [`14-lowering-to-backends.md`](../platform/vbf/14-lowering-to-backends.md) | `platform/vdk/lowering.vtra` |
 | [`15-cross-platform-recompilation-procedure.md`](../platform/vbf/15-cross-platform-recompilation-procedure.md) | `platform/vbf/recompile.vtra` |
-| [`16-libraries-modules-and-linking.md`](../platform/vbf/16-libraries-modules-and-linking.md) | `platform/vbf/link.vtra` |
+| [`16-libraries-modules-and-linking.md`](../platform/vbf/16-libraries-modules-and-linking.md) | `platform/vbf/link/base.vtra` |
 | [`17-textual-form-vbfs.md`](../platform/vbf/17-textual-form-vbfs.md) | `platform/vbf/text.vtra` |
 | [`18-worked-example.md`](../platform/vbf/18-worked-example.md) | `platform/vbf/writer.vtra`, `platform/vbf/reader.vtra`, `platform/vbf/text.vtra` |
 | [`19-tooling-and-cli-commands.md`](../platform/vbf/19-tooling-and-cli-commands.md) | `platform/vbf/tools.vtra`, `cli/vbf.vtra` |
@@ -865,8 +865,8 @@ The platform documents specify the products that sit on top of the language: the
 | [`1-architecture-and-goals.md`](../platform/vvm/1-architecture-and-goals.md) | `platform/vvm/loader.vtra`, `platform/vvm/exec.vtra` |
 | [`2-bytecode-and-vmar-image-format.md`](../platform/vvm/2-bytecode-and-vmar-image-format.md) | `platform/vvm/image.vtra`, `platform/vvm/interpreter/container.vtra` |
 | [`3-instruction-set-reference.md`](../platform/vvm/3-instruction-set-reference.md) | `platform/vvm/image.vtra`, `platform/vvm/interpreter/isa_tables.vtra`, `platform/vvm/interpreter/dispatch_tree.vtra` |
-| [`4-loading-linking-verification-and-initialization.md`](../platform/vvm/4-loading-linking-verification-and-initialization.md) | `platform/vvm/loader.vtra`, `platform/vvm/verifier.vtra`, `platform/vvm/interpreter/verify_driver.vtra` |
-| [`5-execution-engine-interpreter-and-tiered-jit.md`](../platform/vvm/5-execution-engine-interpreter-and-tiered-jit.md) | `platform/vvm/exec.vtra`, `platform/vvm/interpreter/machine_run.vtra` |
+| [`4-loading-linking-verification-and-initialization.md`](../platform/vvm/4-loading-linking-verification-and-initialization.md) | `platform/vvm/loader.vtra`, `platform/vvm/verifier.vtra`, `platform/vvm/interpreter/verify/verify_driver.vtra` |
+| [`5-execution-engine-interpreter-and-tiered-jit.md`](../platform/vvm/5-execution-engine-interpreter-and-tiered-jit.md) | `platform/vvm/exec.vtra`, `platform/vvm/interpreter/machine/machine_run.vtra` |
 | [`6-memory-model-vmem-heap-stacks-and-safety.md`](../platform/vvm/6-memory-model-vmem-heap-stacks-and-safety.md) | `platform/vvm/memory.vtra` |
 | [`7-threading-async-pipelines-and-scheduling.md`](../platform/vvm/7-threading-async-pipelines-and-scheduling.md) | `platform/vvm/threads.vtra` |
 | [`8-native-interface-and-system-call-bridge.md`](../platform/vvm/8-native-interface-and-system-call-bridge.md) | `platform/vvm/native.vtra` |
@@ -877,13 +877,13 @@ The platform documents specify the products that sit on top of the language: the
 | [`13-conformance-and-testing.md`](../platform/vvm/13-conformance-and-testing.md) | `platform/vvm/exec.vtra`, `tests/platform/vvm/` |
 | [`14-versioning-and-compatibility.md`](../platform/vvm/14-versioning-and-compatibility.md) | `platform/vvm/image.vtra` |
 | [`15-jvm-comparison.md`](../platform/vvm/15-jvm-comparison.md) | none (comparison, status or index document; no module) |
-| [`16-compression-engine-scope-and-layering.md`](../platform/vvm/16-compression-engine-scope-and-layering.md) | `platform/vvm/compression/vpi.vtra` (facade), `docs/.vetra/platform/vvm/compression/INTERFACES.md`, `docs/.vetra/platform/vvm/compression/GAPS.md` |
-| [`17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) | `platform/vvm/compression/codecs.vtra`, `platform/vvm/compression/registry.vtra`, `platform/vvm/compression/errors.vtra` |
-| [`18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) | `platform/vvm/compression/hybrid_store.vtra`, `platform/vvm/compression/succinct_store.vtra`, `platform/vvm/compression/columnar_store.vtra`, `platform/vvm/compression/registry.vtra` (selection) |
-| [`19-compression-llm-weights-kv-and-neural-codec.md`](../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md) | `platform/vvm/compression/llm_weights.vtra`, `platform/vvm/compression/neural_codec.vtra` |
-| [`20-compression-text-code-vlz-and-sealed-interplay.md`](../platform/vvm/20-compression-text-code-vlz-and-sealed-interplay.md) | `platform/vvm/compression/text_code.vtra` (VLZ hosting; the VLZ parts move here from `std/core/compress`) |
-| [`21-compression-vmem-integration.md`](../platform/vvm/21-compression-vmem-integration.md) | `platform/vvm/compression/vmem_tiers.vtra`, `platform/vvm/compression/views.vtra`, `platform/vvm/compression/safety.vtra`, `platform/vvm/compression/async_io.vtra` |
-| [`22-compression-determinism-errors-performance-and-tests.md`](../platform/vvm/22-compression-determinism-errors-performance-and-tests.md) | `platform/vvm/compression/errors.vtra`, `tests/platform/vvm/compression/` |
+| [`16-compression-engine-scope-and-layering.md`](../platform/vvm/16-compression-engine-scope-and-layering.md) | `platform/vvm/compression/base/vpi.vtra` (facade), `docs/.vetra/platform/vvm/compression/base/INTERFACES.md`, `docs/.vetra/platform/vvm/compression/base/GAPS.md` |
+| [`17-compression-codec-catalog-and-frame-formats.md`](../platform/vvm/17-compression-codec-catalog-and-frame-formats.md) | `platform/vvm/compression/base/codecs.vtra`, `platform/vvm/compression/base/registry.vtra`, `platform/vvm/compression/base/errors.vtra` |
+| [`18-compression-stores-and-selection-policy.md`](../platform/vvm/18-compression-stores-and-selection-policy.md) | `platform/vvm/compression/base/hybrid_store.vtra`, `platform/vvm/compression/base/succinct_store.vtra`, `platform/vvm/compression/base/columnar/store.vtra`, `platform/vvm/compression/base/registry.vtra` (selection) |
+| [`19-compression-llm-weights-kv-and-neural-codec.md`](../platform/vvm/19-compression-llm-weights-kv-and-neural-codec.md) | `platform/vvm/compression/base/llm_weights.vtra`, `platform/vvm/compression/base/neural/codec.vtra` |
+| [`20-compression-text-code-vlz-and-sealed-interplay.md`](../platform/vvm/20-compression-text-code-vlz-and-sealed-interplay.md) | `platform/vvm/compression/base/text/code.vtra` (VLZ hosting; the VLZ parts move here from `std/core/compress`) |
+| [`21-compression-vmem-integration.md`](../platform/vvm/21-compression-vmem-integration.md) | `platform/vvm/compression/base/vmem_tiers.vtra`, `platform/vvm/compression/base/views.vtra`, `platform/vvm/compression/base/safety.vtra`, `platform/vvm/compression/base/async_io.vtra` |
+| [`22-compression-determinism-errors-performance-and-tests.md`](../platform/vvm/22-compression-determinism-errors-performance-and-tests.md) | `platform/vvm/compression/base/errors.vtra`, `tests/platform/vvm/compression/` |
 | [`23-compression-prototype-port-and-module-parts.md`](../platform/vvm/23-compression-prototype-port-and-module-parts.md) | none (mapping document; parts listed in its Section 4) |
 | [`24-compression-gap-list.md`](../platform/vvm/24-compression-gap-list.md) | none (status document; no module) |
 
@@ -909,7 +909,7 @@ The platform documents specify the products that sit on top of the language: the
 | [`1-contents-and-installed-layout.md`](../platform/vdk/1-contents-and-installed-layout.md) | `platform/vdk/layout.vtra` |
 | [`2-tool-catalog-and-command-line-reference.md`](../platform/vdk/2-tool-catalog-and-command-line-reference.md) | `platform/vdk/catalog.vtra`, `cli/command_registry.vtra`, `cli/vbf.vtra`, `cli/seal.vtra`, `cli/keys.vtra`, `cli/vc.vtra`, `cli/dcvbf.vtra`, `cli/vre.vtra` |
 | [`3-compiler-pipeline-and-bytecode-generation.md`](../platform/vdk/3-compiler-pipeline-and-bytecode-generation.md) | `platform/vdk/pipeline.vtra`, `cli/compile.vtra` |
-| [`4-assembler-linker-and-image-tools.md`](../platform/vdk/4-assembler-linker-and-image-tools.md) | `platform/vdk/linktools.vtra`, `cli/vbf.vtra`, `platform/vbf/link.vtra` |
+| [`4-assembler-linker-and-image-tools.md`](../platform/vdk/4-assembler-linker-and-image-tools.md) | `platform/vdk/linktools.vtra`, `cli/vbf.vtra`, `platform/vbf/link/base.vtra` |
 | [`5-build-system-and-vtramk-makefiles.md`](../platform/vdk/5-build-system-and-vtramk-makefiles.md) | `cli/makefile.vtra` |
 | [`6-package-manager-and-registry.md`](../platform/vdk/6-package-manager-and-registry.md) | `cli/pkg.vtra` |
 | [`7-debugger-profiler-and-checkpoint-tools.md`](../platform/vdk/7-debugger-profiler-and-checkpoint-tools.md) | `cli/debug.vtra`, `cli/checkpoint_load.vtra` |

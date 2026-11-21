@@ -378,7 +378,7 @@ All offsets, counts and products are unsigned 64 bit. A product is formed only a
 
 ## 11. Envelope: seal and encryption for transfer
 
-> Add-only note: the envelope is implemented in its own module `vetra/std/core/value_container_sealed` (facade with `$export`, tests in `tests/stdlib/value_container_sealed`), so the core `value_container` facade has no crypto import and needs no `cr` root; the function names and the format are unchanged. The shape check of the seal trailer (Section 11.1, R14) stays in the core verifier because it needs no key.
+> Add-only note: the envelope is implemented in its own module `vetra/std/core/value_container/sealed` (facade with `$export`, tests in `tests/stdlib/value_container/sealed`), so the core `value_container` facade has no crypto import and needs no `cr` root; the function names and the format are unchanged. The shape check of the seal trailer (Section 11.1, R14) stays in the core verifier because it needs no key.
 
 Both operations need an aligned layout (bytes or mapped). The primitives are the existing Vetra libraries `std/crypto/primitives` (HMAC-SHA-256 in `hash_hmac`, ChaCha20-Poly1305 in `cipher_chacha_aead`) reached through the facades of `std/crypto/core` and `std/crypto/primitives`.
 
@@ -405,7 +405,7 @@ The fixed part, the count and the payload offsets of a wrapper are readable with
 
 ## 13. Reference codec
 
-`vetra/std/core/value_container` (import `$import: $sc::value_container;`, compile with `--root sc=<std/core>` only; the envelope module also needs `--root cr=<std/crypto>`):
+`vetra/std/core/value_container` (import `$import: $sc::value_container::base;`, compile with `--root sc=<std/core>` only; the envelope module also needs `--root cr=<std/crypto>`):
 
 | Part | Content |
 | :--- | :--- |

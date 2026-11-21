@@ -1,0 +1,66 @@
+$lang: 1;
+# test_run_logic.vtra : exit code selection, node id splitting, -k substring match, progress letters (doc sections 4, 6, 8).
+$import: ./errors;
+
+# test_run_exit_code(failed, errors, collected, interrupted) -> ExitCode value (interrupted wins, then failures, then an empty collection)
+$fn:"test_run_exit_code"(uint64 failed, uint64 errors, uint64 collected, bool interrupted) -> int64 {
+    $if (interrupted) { $ret TEST_RUN_EXIT_INTERRUPTED; }
+    $if (failed > 0 || errors > 0) { $ret TEST_RUN_EXIT_TESTS_FAILED; }
+    $if (collected == 0) { $ret TEST_RUN_EXIT_NO_TESTS_COLLECTED; }
+    $ret TEST_RUN_EXIT_OK;
+}
+
+# test_run_nodeid_split(id, &parts, &param_at) -> status. parts = number of "::" separated segments; param_at = offset of the "[" that opens the
+# parametrize id of the last segment (id.len when none). A "[" without a closing "]" at the end, an empty segment or an empty id is ERR_TEST_RUN_BAD_NODEID.
+$fn:"test_run_nodeid_split"(&[uint8] id, &uint64 parts, &uint64 param_at) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 seg_start <- 0; $var: uint64 n <- 1; $var: uint64 br <- id.len;
+    $if (id.len == 0) { $ret ERR_TEST_RUN_BAD_NODEID; }
+    $while (i < id.len) {
+        $if (id[i] == '[') {
+            $if (br == id.len) { br <- i; }
+            # "::" inside the parameter brackets belongs to the id text
+            $while (i < id.len && id[i] != ']') { i += 1; }
+            $if (i >= id.len) { $ret ERR_TEST_RUN_BAD_NODEID; }
+        }
+        $if (i + 1 < id.len && id[i] == ':' && id[i + 1] == ':' && br == id.len) {
+            $if (i == seg_start) { $ret ERR_TEST_RUN_BAD_NODEID; }
+            n += 1; i += 2; seg_start <- i;
+        } $else { i += 1; }
+    }
+    $if (seg_start >= id.len) { $ret ERR_TEST_RUN_BAD_NODEID; }
+    $if (br != id.len && id[id.len - 1] != ']') { $ret ERR_TEST_RUN_BAD_NODEID; }
+    *parts <- n; *param_at <- br;
+    $ret 0;
+}
+
+$fn:"test_run_lower"(uint8 c) -> uint8 {
+    $if (c >= 65 && c <= 90) { $ret c + 32; }
+    $ret c;
+}
+
+# test_run_name_matches(name, expr) -> bool : the plain substring form of -k (case insensitive); "and/or/not" expressions are a gap
+$fn:"test_run_name_matches"(&[uint8] name, &[uint8] expr) -> bool {
+    $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $if (expr.len == 0) { $ret true; }
+    $while (i + expr.len <= name.len) {
+        j <- 0;
+        $while (j < expr.len && test_run_lower(name[i + j]) == test_run_lower(expr[j])) { j += 1; }
+        $if (j == expr.len) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+# test_run_outcome_letter(kind) -> the byte printed in the progress line: . F E s x X (0 for an unknown kind)
+$fn:"test_run_outcome_letter"(uint64 kind) -> uint64 {
+    $switch (kind) {
+        $case 0: { $ret '.'; }
+        $case 1: { $ret 'F'; }
+        $case 2: { $ret 'E'; }
+        $case 3: { $ret 's'; }
+        $case 4: { $ret 'x'; }
+        $case 5: { $ret 'X'; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}

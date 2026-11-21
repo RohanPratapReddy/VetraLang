@@ -1,0 +1,108 @@
+$lang: 1;
+# inode_verify.vtra : the reader and verifier on the inode format (docs/platform/dcvbf/8 section 3 and 21 sections 6 and 9): load a DCVBF module written by dcv_attach_inode into the model and the
+# link tables, run check 18 recovery consistency with every rule of the inode links (VR.01 to VR.12), convert back to text (fidelity one and two), and the hook of fidelity level zero.
+#
+#   dcv_ip_load(&DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &[uint8] data, &VbfDiag d) -> int64      dcv_load (the nine sections of revision 2.0 and their checks) and the
+#         decoders of RSYM, RRNG, RTOK and RLNK (all four required); heap and token rows must agree; range ids of RSYM inside RRNG
+#   dcv_ip_inodes(&[uint8] data, &VbfInodes in, &VbfDiag d) -> int64      the inode table from the INOD section (0), ERR_DCV_NOT_RECOVERABLE when the module has none (the caller supplies the table)
+#   dcv_ip_check(&DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &VbfInodes in) -> int64      VR.01 to VR.06, VR.08, VR.11 (existing rules), VR.07, VR.09, VR.10, VR.12 (print canonical and exact:
+#         ERR_DCV_SOURCE_INVALID on a mismatch)
+#   dcv_ip_verify(m, l, t, g, y, in, data, d) -> int64      load, check
+#   dcv_ip_convert(m, l, t, g, y, in, data, canon, &cn, orig, &on, d) -> int64      load, then canonical and original text
+#   dcv_ip_recompile(&[uint8] canon, &[uint8] plain, &VbfDiag d) -> int64      fidelity level zero hook: lower the recovered text with the front end driver and compare the core hash with
+#         plain_core_hash; until the driver is wired it returns ERR_DCV_UNSUPPORTED_FEATURE (an empty text is ERR_DCV_SOURCE_INVALID)
+
+$import: $vbf::reader;
+$import: $vbf::inode;
+$import: $vbf::debug_sections;
+$import: ../../errors;
+$import: ../../manifest;
+$import: ../../sections;
+$import: ../../inode_links;
+$import: ../core;
+$import: ../back;
+$import: ../verify;
+$import: ./print;
+
+$static: VbfCont dcv_iv_vc;
+$static: VbfPerr dcv_iv_perr;
+$buf[uint64:64] dcv_iv_mac;
+$buf[uint8:65536] dcv_iv_canon;
+$buf[uint8:65536] dcv_iv_orig;
+
+$fn:"dcv_ip_load"(&DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &[uint8] data, &VbfDiag d) -> int64 {
+    $var: int64 st <- dcv_load(m, data, d);
+    $var: int64 i <- 0;
+    $if (st != 0) { $ret st; }
+    $if (vbf_cont_parse(&dcv_iv_vc, data, d) != 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    i <- vbf_cont_find(&dcv_iv_vc, DCV_KIND_RSYM);
+    $if (i < 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    st <- dcv_sym_decode(vbf_cont_payload(&dcv_iv_vc, data, i as uint64), y);
+    $if (st != 0) { $ret st; }
+    i <- vbf_cont_find(&dcv_iv_vc, DCV_KIND_RRNG);
+    $if (i < 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    st <- dcv_rng_decode(vbf_cont_payload(&dcv_iv_vc, data, i as uint64), g);
+    $if (st != 0) { $ret st; }
+    i <- vbf_cont_find(&dcv_iv_vc, DCV_KIND_RTOK);
+    $if (i < 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    st <- dcv_tok_decode(vbf_cont_payload(&dcv_iv_vc, data, i as uint64), t);
+    $if (st != 0) { $ret st; }
+    i <- vbf_cont_find(&dcv_iv_vc, DCV_KIND_RLNK);
+    $if (i < 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    st <- dcv_lnk_decode(vbf_cont_payload(&dcv_iv_vc, data, i as uint64), l);
+    $if (st != 0) { $ret st; }
+    st <- dcv_ip_offsets(l, t);
+    $if (st != 0) { $ret st; }
+    $ret dcv_rows_check(y, g);
+}
+
+$fn:"dcv_ip_inodes"(&[uint8] data, &VbfInodes ino, &VbfDiag d) -> int64 {
+    $var: int64 i <- 0;
+    $if (vbf_cont_parse(&dcv_iv_vc, data, d) != 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    i <- vbf_cont_find(&dcv_iv_vc, 16);
+    $if (i < 0) { $ret ERR_DCV_NOT_RECOVERABLE; }
+    $if (vbf_ino_decode(vbf_cont_payload(&dcv_iv_vc, data, i as uint64), ino, d) != 0) { $ret ERR_DCV_MANIFEST_INVALID; }
+    $ret 0;
+}
+
+$fn:"dcv_ip_check"(&DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &VbfInodes ino) -> int64 {
+    $var: int64 st <- 0; $var: uint64 k <- 0; $var: uint64 c <- 0; $var: uint64 cn <- 0; $var: uint64 on <- 0;
+    dcv_iv_perr.n <- 0;
+    $if (l.n != ino.n || m.nnodes != ino.n || l.nnode != ino.n) { $ret ERR_DCV_SOURCE_INVALID; }
+    st <- dcv_lnk_verify(l, ino, m.ntriv, t.ntok, m.nrows, y.n, &dcv_iv_perr, 1);
+    $if (st != 0) { $ret st; }
+    k <- 0;
+    $while (k < l.n) {
+        $if (ino.kind[l.key[k]] == 40 && l.tk1[k] > l.tk0[k] && c < 64) { dcv_iv_mac[c] <- l.key[k]; c += 1; }
+        k += 1;
+    }
+    st <- dcv_lnk_verify_ext(l, ino, dcv_iv_mac[0:64], c);
+    $if (st != 0) { $ret st; }
+    st <- dcv_vr_tokens(l, ino, t);
+    $if (st != 0) { $ret st; }
+    st <- dcv_vr_trivia(l, ino, m);
+    $if (st != 0) { $ret st; }
+    st <- dcv_vr_ranges(l, ino, g);
+    $if (st != 0) { $ret st; }
+    st <- dcv_ip_back(ino, l, t, m, dcv_iv_canon[0:65536], &cn, dcv_iv_orig[0:65536], &on);
+    $if (st != 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret 0;
+}
+
+$fn:"dcv_ip_verify"(&DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &VbfInodes ino, &[uint8] data, &VbfDiag d) -> int64 {
+    $var: int64 st <- dcv_ip_load(m, l, t, g, y, data, d);
+    $if (st != 0) { $ret st; }
+    $ret dcv_ip_check(m, l, t, g, y, ino);
+}
+
+$fn:"dcv_ip_convert"(&DcvModel m, &DcvLnk l, &DcvTok t, &DcvRng g, &DcvSym y, &VbfInodes ino, &[uint8] data, &[uint8] canon, &uint64 cn, &[uint8] orig, &uint64 on, &VbfDiag d) -> int64 {
+    $var: int64 st <- dcv_ip_load(m, l, t, g, y, data, d);
+    *cn <- 0; *on <- 0;
+    $if (st != 0) { $ret st; }
+    $ret dcv_ip_back(ino, l, t, m, canon, cn, orig, on);
+}
+
+$fn:"dcv_ip_recompile"(&[uint8] canon, &[uint8] plain, &VbfDiag d) -> int64 {
+    $if (canon.len == 0) { $ret ERR_DCV_SOURCE_INVALID; }
+    $ret ERR_DCV_UNSUPPORTED_FEATURE;
+}

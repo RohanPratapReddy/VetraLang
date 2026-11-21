@@ -1,7 +1,7 @@
 $lang: 1;
 # container.vtra : the crypto facing side of the unified value container (docs/conventions/unified-value-container-format.md, sections 11 and 15). The container is the
 # common format of everything that is sent or stored: this part exposes its sealed and encrypted envelope as crypto APIs and adapts the records of this module
-# (a transport record, an alert, a certificate or CRL in DER) to container values. The envelope itself is built in std/core/value_container_sealed (it needs the crypto
+# (a transport record, an alert, a certificate or CRL in DER) to container values. The envelope itself is built in std/core/value_container/sealed (it needs the crypto
 # primitives, so the crypto facing names live here and not in primitives, which would be a dependency cycle). Keys never appear in a container: 16 byte key reference,
 # 32 byte key; nonces are 12 bytes chosen by the caller and never reused with a key. Layouts: bytes or mapped (aligned). Statuses are the value container
 # statuses (ERR_VALUE_CONTAINER_*, band E14900 .. E14929).
@@ -15,10 +15,10 @@ $lang: 1;
 #   tls_record_container_decode(&ValueLimits lim, &[uint8] buf, uint64 start, &uint64 content_type, &uint64 version, &[uint8] fragment, &uint64 fragment_len, &uint64 end) -> status
 #   tls_alert_container_encode / tls_alert_container_decode      level and description
 #   x509_container_encode(&ValueLimits lim, uint64 kind, &[uint8] der, ...) / x509_container_decode(...)      kind 0 certificate, 1 CRL; the DER bytes keep their own format (wrapped, not replaced)
-$import: $sc::value_container::errors;
-$import: $sc::value_container::limits;
-$import: $sc::value_container_sealed;
-$import: $sc::value_container::record;
+$import: $sc::value_container::base::errors;
+$import: $sc::value_container::base::limits;
+$import: $sc::value_container::sealed;
+$import: $sc::value_container::base::record;
 
 # first two children of every record of this module: the schema name (text) and the version (uint 1), as the record convention of the container says
 $fn:"secure_transport_container_schema_put"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &[uint8] name) {

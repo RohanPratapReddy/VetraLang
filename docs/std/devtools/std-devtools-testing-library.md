@@ -1,7 +1,7 @@
 # STANDARD DEVTOOLS TESTING LIBRARY ($std::devtools::testing)
 
 - **NOTE**: This specification defines **`$std::devtools::testing`**, the member module of the [`std-devtools`](std-devtools-library.md) package that groups every function of one area under function based names. It replaces the former stand alone modules listed below; each former module is one **part** of this module with the identifier prefix of its part.
-- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.testing" get .`. One facade `vetra/std/devtools/testing/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`testing/GAPS.md`, `testing/INTERFACES.md`, `tests/stdlib/devtools_testing`).
+- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.testing" get .`. One facade `vetra/std/devtools/testing/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`testing/GAPS.md`, `testing/INTERFACES.md`, `tests/stdlib/devtools/testing`).
 - **NOTE**: Reference tools (brand names) appear only in this prose and in the mapping tables; every module, file, function, constant and test name is function based.
 
 ## Parts of this module
@@ -128,7 +128,7 @@ Final spelling (after generics, closures and strings as values): `$fn:"test_run_
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11470..11477. Files: `vpi.vtra` (facade), `errors.vtra`, `logic.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools_testing`.
+Band 11470..11477. Files: `vpi.vtra` (facade), `errors.vtra`, `logic.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`; gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -224,7 +224,7 @@ Final spelling: `$@test_case` struct with methods `$fn:"test_x"(&self)`, `self.a
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11478..11485. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11478..11485. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -326,7 +326,7 @@ Final spelling: `$@given(a <- integers(0, 100))` on a test function, `$strategy[
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11486..11493. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11486..11493. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -426,7 +426,7 @@ Final spelling: `cov_session.start(source <- $list["pkg"], branch <- true)` retu
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11494..11501. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11494..11501. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -522,7 +522,7 @@ Final spelling: `$mocker.patch("pkg.mod.attr", new <- mock)` returning `Result[M
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11502..11509. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11502..11509. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -622,7 +622,7 @@ Final spelling: workers as `$tc` threads or senvirtd processes exchanging typed 
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11534..11541. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11534..11541. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -723,7 +723,7 @@ Final spelling: `$@async_test(loop_scope <- "module")` on async functions; the l
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11542..11549. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11542..11549. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -1032,7 +1032,7 @@ Final spelling: `$@session(python <- ["3.11","3.12"])` on a function taking `&Se
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11518..11525. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11518..11525. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -1123,7 +1123,7 @@ Final spelling: `$env_list("py{38,39}-django{3,4}")` yielding `$list[string]`; `
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11526..11533. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11526..11533. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -1219,7 +1219,7 @@ Final spelling: `with container.start(image <- "postgres:16") { ... }` returning
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11566..11573. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11566..11573. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -1315,7 +1315,7 @@ Final spelling: `$@mock(base_url <- "https://api.test")` around a test, `router.
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11550..11557. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11550..11557. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -1408,7 +1408,7 @@ Final spelling: `responses.activate { responses.get("http://h/p", json <- body, 
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11558..11565. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11558..11565. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -1502,7 +1502,7 @@ Final spelling: `$await page.goto(url)` returning `$handle[Result[Response, Play
 
 ### 8. REAL CODE (`vetra/std/devtools/testing`)
 
-Band 11510..11517. Gate `vetra/tests/stdlib/devtools_testing`.
+Band 11510..11517. Gate `vetra/tests/stdlib/devtools/testing`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |

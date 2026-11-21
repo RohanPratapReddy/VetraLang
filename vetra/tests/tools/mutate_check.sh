@@ -7,7 +7,7 @@ VETRA=$(cd "$HERE/../.." && pwd)
 SUITE=$(cd "$1" && pwd)
 TABLE=$SUITE/mutation.table
 [ -f "$TABLE" ] || { echo "mutate_check: no mutation.table in $SUITE" >&2; exit 2; }
-: "${BOOT_COMPILER:=$(sh "$VETRA/tests/stdlib/support_runtime/toolchain.sh")}"; export BOOT_COMPILER
+: "${BOOT_COMPILER:=$(sh "$VETRA/tests/stdlib/support/runtime/toolchain.sh")}"; export BOOT_COMPILER
 VTEST_PATH_A="sh $SUITE/build_unit.sh"; export VTEST_PATH_A
 unset VTEST_PATH_B
 SAVE=$(mktemp -d "${TMPDIR:-/tmp}/mutcheck.XXXXXX") || exit 99

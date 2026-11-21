@@ -4,19 +4,19 @@ Old name to new name for the algorithm, data structure and graph libraries merge
 
 Decision by function: algorithms (operations over slices and graph stores) are one library, `algorithms`; containers, graph stores and tree containers (the things the algorithms work on) are the other, `data_structures`. Both live in `std/core` (import root `sc`); the algorithms import the data structures (CSR graph stores), never the other way. The names `dsa` and `algo` are gone as module names (`dsa` is an acronym). The `.vgr` graph and tree storage format is format specific and stays its own module, `std/graphs/vgr` (it does not use the CSR stores; it keeps the inode record form id, value, pos, parent_id).
 
-## Library 1: algorithms (`std/core/algorithms`, `$sc::algorithms`)
+## Library 1: algorithms (`std/core/algorithms`, `$sc::algorithms::base`)
 
 | Old | New |
 | :--- | :--- |
 | `std/core/algo/{errors,sort,search,linear_sort,dp,text,geo,rand,generic}.vtra`, `sort.stamp`, `search.stamp`, `stamp.list` | same names in `std/core/algorithms/` (the stamp generator, `stamp.list` and the generated parts moved together) |
-| `std/core/algo/tree.vtra` | `std/core/algorithms/range_tree.vtra` |
-| `std/core/algo/graph.vtra` | `std/core/algorithms/graph_basic.vtra` |
+| `std/core/algo/tree.vtra` | `std/core/algorithms/base/range_tree.vtra` |
+| `std/core/algo/graph.vtra` | `std/core/algorithms/base/graph/basic.vtra` |
 | `std/dsa/algorithms/{search,sort,graph,misc}.vtra` | `std/core/algorithms/closure_{search,sort,graph,misc}.vtra` |
-| `std/graphs/algorithms/errors.vtra` | `graph_errors.vtra` |
+| `std/graphs/algorithms/base/errors.vtra` | `graph_errors.vtra` |
 | `std/graphs/algorithms/traversal.vtra`, `paths.vtra`, `centrality.vtra`, `connectivity.vtra`, `layout.vtra`, `flow.vtra`, `structure.vtra`, `generators.vtra`, `stubs.vtra` | `graph_traversal`, `graph_paths`, `graph_centrality`, `graph_connectivity`, `graph_layout`, `graph_flow`, `graph_structure`, `graph_generators`, `graph_stubs` |
 | `std/graphs/algorithms/fpaths.vtra` | `graph_float_paths.vtra` |
 | `std/graphs/algorithms/tree_algo.vtra` | `graph_spanning.vtra` |
-| `$import: $sc::algo;`, `$import: $sd::algorithms;`, `$import: $sg::algorithms;` | `$import: $sc::algorithms;` |
+| `$import: $sc::algo;`, `$import: $sd::algorithms;`, `$import: $sg::algorithms;` | `$import: $sc::algorithms::base;` |
 | `$import: $sg::graph_tree;` inside the graph algorithm parts and the facade | `$import: $sc::data_structures;` |
 | `bellman_ford`, `floyd_warshall`, `bfs_order` of `std/dsa/algorithms/graph.vtra` (dense n * n matrix) | `dense_bellman_ford`, `dense_floyd_warshall`, `dense_bfs_order` (the CSR forms of the graph part keep the plain names) |
 | `dsu_find` of `std/graphs/algorithms/tree_algo.vtra` (Kruskal helper) | `spanning_find` |
@@ -46,8 +46,8 @@ Decision by function: algorithms (operations over slices and graph stores) are o
 | `docs/std/dsa/std-dsa-containers-library.md` | section 7 and sections 8 to 16 (offset 7; headings moved up one level) |
 | `docs/std/graphs/std-graph-tree-library.md` | section 17 and sections 18 to 30 (offset 17) |
 | `docs/std/graphs/std-trees-containers-library.md` | section 31 and sections 32 to 45 (offset 31); the unnumbered catalog addendum keeps its title |
-| tests `core`, `containers`, `fuzz_containers`, `small_exhaustive` (suite `tests/stdlib/dsa`) | `foundational_containers`, `adapter_containers`, `fuzz_containers`, `small_exhaustive` in suite `tests/stdlib/data_structures` |
-| tests `graph_tree`, `trees_advanced`, `trees_containers`, `trees_rigorous` (suite `tests/stdlib/graphs`) | same names in `tests/stdlib/data_structures` |
+| tests `core`, `containers`, `fuzz_containers`, `small_exhaustive` (suite `tests/stdlib/dsa`) | `foundational_containers`, `adapter_containers`, `fuzz_containers`, `small_exhaustive` in suite `tests/stdlib/data/structures` |
+| tests `graph_tree`, `trees_advanced`, `trees_containers`, `trees_rigorous` (suite `tests/stdlib/graphs`) | same names in `tests/stdlib/data/structures` |
 
 ## Kept as it was
 

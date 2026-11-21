@@ -1,0 +1,180 @@
+$lang: 1;
+# json_jsonl_container.vtra : the module image stored in the unified value container (docs/conventions/unified-value-container-format.md section 15), generic wrap.
+# Tier two (native value tree of serialization_marshal, the tree json_loads builds): `json_tree_to_container` / `json_tree_from_container`. Record children: text "json_value_tree",
+# uint version (one), then the tree in preorder, each node as uint kind (SER_*) followed by its payload: null, false, true none; SER_INT one signed scalar; SER_UINT one unsigned scalar;
+# SER_FLOAT the binary64 bit pattern as one unsigned scalar (NaN payloads survive, the container never sees a float element); SER_STR and SER_NUMTEXT text; SER_BYTES a byte run;
+# SER_ARRAY and SER_MAP a uint child count (a map counts keys and values, so it is even) followed by the children.
+#   json_tree_to_container(&ValueLimits lim, &SerDoc d, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64     d.root is the root
+#   json_tree_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &SerDoc d, &uint64 end) -> int64                  d is an initialized empty document; its root is set;
+#       a full node table or arena is ERR_VALUE_CONTAINER_LIMIT_EXCEEDED, nesting over d.maxdepth the same
+# The record is: text "json_text_image", uint version (one), text "json_document_image", the image as a byte run, content hash address of the image. The image bytes are unchanged.
+#   json_to_container(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64      status 0 or an ERR_VALUE_CONTAINER_* code
+#   json_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64
+#       the image is copied into out; the schema text, the version and the sha256 of the bytes against the address are checked (ERR_VALUE_CONTAINER_INVALID_VALUE on mismatch)
+$import: $sc::value_container::base;
+$import: $sc::hash::digest_sha256;
+$import: $sc::serialization_marshal;
+$import: ./json;
+
+$fn:"json_container_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"json_to_container"(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "json_text_image");
+    value_container_record_put_uint(lim, &w, body, 1);
+    value_container_record_put_text(lim, &w, body, "json_document_image");
+    value_container_record_put_bytes(lim, &w, body, image);
+    value_container_record_put_address_hash(lim, &w, body, image);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"json_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: Arr[uint8:64] t;
+    $var: Arr[uint8:32] dg;
+    $var: Arr[uint8:32] d2;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 hl <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (!json_container_same(t[0:len], "json_text_image")) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (!json_container_same(t[0:len], "json_document_image")) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, out, &n);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_address_hash(lim, buf, &rd, dg[0:32], &hl);
+    $if (s != 0) { $ret s; }
+    $if (hl != n) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    hash_sha256_digest(out[0:n], d2[0:32]);
+    $while (i < 32) { $if (dg[i] != d2[i]) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; } i += 1; }
+    *out_len <- n;
+    $ret value_container_record_close(&rd);
+}
+
+$fn:"json_tree_fail"(&RecordWriter w, int64 r) {
+    $if (w.status == 0) { w.status <- r; }
+    $ret;
+}
+
+$fn:"json_tree_put_node"(&ValueLimits lim, &RecordWriter w, &[uint8] body, &SerDoc d, uint64 n, uint64 depth) {
+    $var: uint64 k <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 cnt <- 0;
+    $if (w.status != 0) { $ret; }
+    $if (n == 0 || n >= d.count || depth > d.maxdepth) { json_tree_fail(w, ERR_VALUE_CONTAINER_LIMIT_EXCEEDED); $ret; }
+    k <- d.nodes[n].kind;
+    value_container_record_put_uint(lim, w, body, k);
+    $if (k == SER_INT) { value_container_record_put_int(lim, w, body, d.nodes[n].a as int64); }
+    $else $if (k == SER_UINT || k == SER_FLOAT) { value_container_record_put_uint(lim, w, body, d.nodes[n].a); }
+    $else $if (k == SER_STR || k == SER_NUMTEXT) { value_container_record_put_text(lim, w, body, ser_text(d, n)); }
+    $else $if (k == SER_BYTES) { value_container_record_put_bytes(lim, w, body, ser_text(d, n)); }
+    $else $if (k == SER_ARRAY || k == SER_MAP) {
+        c <- d.nodes[n].first;
+        $while (c != 0 && cnt <= d.count) { cnt += 1; c <- d.nodes[c].next; }
+        $if (k == SER_MAP && cnt % 2 != 0) { json_tree_fail(w, ERR_VALUE_CONTAINER_INVALID_VALUE); $ret; }
+        value_container_record_put_uint(lim, w, body, cnt);
+        c <- d.nodes[n].first;
+        $while (c != 0 && w.status == 0) { json_tree_put_node(lim, w, body, d, c, depth + 1); c <- d.nodes[c].next; }
+    }
+    $else $if (k > SER_MAP) { json_tree_fail(w, ERR_VALUE_CONTAINER_INVALID_VALUE); }
+    $ret;
+}
+
+$fn:"json_tree_to_container"(&ValueLimits lim, &SerDoc d, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "json_value_tree");
+    value_container_record_put_uint(lim, &w, body, 1);
+    json_tree_put_node(lim, &w, body, d, d.root, 1);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"json_tree_get_node"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &SerDoc d, uint64 depth, &int64 status) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 c <- 0;
+    $var: int64 sv <- 0;
+    $var: int64 iv <- 0;
+    $if (depth > d.maxdepth) { *status <- ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; $ret 0; }
+    sv <- value_container_record_next_uint(lim, buf, rd, &k);
+    $if (sv != 0) { *status <- sv; $ret 0; }
+    $if (k > SER_MAP) { *status <- ERR_VALUE_CONTAINER_INVALID_VALUE; $ret 0; }
+    $if (k == SER_INT) {
+        sv <- value_container_record_next_int(lim, buf, rd, &iv);
+        v <- iv as uint64;
+    } $else $if (k == SER_UINT || k == SER_FLOAT) {
+        sv <- value_container_record_next_uint(lim, buf, rd, &v);
+    } $else $if (k == SER_STR || k == SER_NUMTEXT || k == SER_BYTES) {
+        $if (d.apos > d.arena.len) { *status <- ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; $ret 0; }
+        $if (k == SER_BYTES) {
+            sv <- value_container_record_next_bytes(lim, buf, rd, d.arena[d.apos:d.arena.len], &len);
+        } $else {
+            sv <- value_container_record_next_text(lim, buf, rd, d.arena[d.apos:d.arena.len], &len);
+        }
+        $if (sv != 0) { *status <- sv; $ret 0; }
+        n <- ser_new(d, k, d.apos, len);
+        $if (n == 0) { *status <- ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; $ret 0; }
+        d.apos += len;
+        $ret n;
+    } $else $if (k == SER_ARRAY || k == SER_MAP) {
+        sv <- value_container_record_next_uint(lim, buf, rd, &v);
+    }
+    $if (sv != 0) { *status <- sv; $ret 0; }
+    $if (k == SER_MAP) {
+        $if (v % 2 != 0) { *status <- ERR_VALUE_CONTAINER_INVALID_VALUE; $ret 0; }
+    }
+    n <- ser_new(d, k, v, 0);
+    $if (n == 0) { *status <- ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; $ret 0; }
+    $if (k == SER_ARRAY || k == SER_MAP) {
+        $if (k == SER_MAP) { d.nodes[n].a <- v // 2; } $else { d.nodes[n].a <- v; }
+        $while (i < v) {
+            c <- json_tree_get_node(lim, buf, rd, d, depth + 1, status);
+            $if (*status != 0) { $ret 0; }
+            last <- ser_attach(d, n, last, c);
+            i += 1;
+        }
+    }
+    $ret n;
+}
+
+$fn:"json_tree_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &SerDoc d, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: Arr[uint8:32] t;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 root <- 0;
+    $var: int64 st <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:32], &len);
+    $if (s != 0) { $ret s; }
+    $if (!json_container_same(t[0:len], "json_value_tree")) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    root <- json_tree_get_node(lim, buf, &rd, d, 1, &st);
+    $if (st != 0) { $ret st; }
+    d.root <- root;
+    $ret value_container_record_close(&rd);
+}

@@ -15,7 +15,7 @@ if [ -z "${BOOT_COMPILER:-}" ]; then
     "$PRIM" "$UNIT" -o "$RUN/boot" --arena-mb 64 || { echo "run.sh: compiler build failed"; exit 1; }
     BOOT_COMPILER=$RUN/boot; export BOOT_COMPILER
 fi
-BUILD() { sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="${VBF_ROOT:-$VETRA/platform/vbf}" --root cr="$VETRA/std/crypto" --root vdk="$VETRA/platform/vdk" --root bt="$LIB" --root tk="$VETRA/tests/stdlib/support_text"; }
+BUILD() { sh "$HERE/../../tools/boot_vpi.sh" "$1" -o "$2" --arena-mb 64 --root sc="$VETRA/std/core" --root vbf="${VBF_ROOT:-$VETRA/platform/vbf}" --root cr="$VETRA/std/crypto" --root vdk="$VETRA/platform/vdk" --root bt="$LIB" --root tk="$VETRA/tests/stdlib/support/text"; }
 BUILD "$HERE/check.vtra" "$RUN/check" || { echo "run.sh: build failed"; exit 1; }
 cd "$HERE" && "$RUN/check" < /dev/null || exit 1
 BUILD "$HERE/check_version.vtra" "$RUN/check_version" || { echo "run.sh: version build failed"; exit 1; }

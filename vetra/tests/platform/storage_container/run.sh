@@ -4,7 +4,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C
 if [ -z "${BOOT_COMPILER:-}" ]; then
-    BOOT_COMPILER=$(sh "$VETRA/tests/stdlib/support_runtime/toolchain.sh") || { echo "run.sh: no compiler"; exit 1; }
+    BOOT_COMPILER=$(sh "$VETRA/tests/stdlib/support/runtime/toolchain.sh") || { echo "run.sh: no compiler"; exit 1; }
 fi
 export BOOT_COMPILER
 export VTEST_PATH_A="sh $HERE/build_unit.sh"

@@ -2,7 +2,7 @@
 # gen.sh : writes the table-driven units and their expectation files of the hash suite from independent oracles.
 # Usage: sh gen.sh            write into this folder       sh gen.sh --check   write into a scratch folder and compare with the committed files
 # Oracles: sha256sum/sha512sum/openssl (SHA-384, SipHash), gzip (CRC-32 trailer), gawk -M implementations of FNV, Adler-32, the Rocksoft CRC
-# model, MurmurHash3 x86_32 and jump hash (tests/stdlib/support_text/oracle.awk). Needs gawk, openssl, gzip, od, sha256sum, sha512sum.
+# model, MurmurHash3 x86_32 and jump hash (tests/stdlib/support/text/oracle.awk). Needs gawk, openssl, gzip, od, sha256sum, sha512sum.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 set -e
@@ -11,7 +11,7 @@ MODE=write
 [ "${1:-}" = "--check" ] && MODE=check
 OUT=$HERE
 if [ $MODE = check ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/hashgen.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; fi
-ORACLE=$HERE/../support_text/oracle.awk
+ORACLE=$HERE/../support/text/oracle.awk
 MSGS=$HERE/msgs.table
 LENS=$HERE/lengths.table
 W=$(mktemp -d "${TMPDIR:-/tmp}/hashgenw.XXXXXX") || exit 99

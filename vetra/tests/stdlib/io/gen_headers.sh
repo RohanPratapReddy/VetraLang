@@ -2,7 +2,7 @@
 # gen_headers.sh [--check] : errno and open flag numbers of the io module against the Linux UAPI headers of the build host (the independent oracle).
 # Writes headers_table.vtra and headers_table.expect; --check compares a fresh generation with the committed files. SKIP when the headers are absent.
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 EB=/usr/include/asm-generic/errno-base.h; EN=/usr/include/asm-generic/errno.h; FC=/usr/include/asm-generic/fcntl.h
 [ -f "$EB" ] && [ -f "$EN" ] && [ -f "$FC" ] || { echo "SKIP(headers)"; exit 0; }

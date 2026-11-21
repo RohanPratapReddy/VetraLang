@@ -2,7 +2,7 @@
 
 Facade `vpi.vtra` (level one) with nested packages `errors session breakpoints stepping watch inspect callables packs control_wire script`, each a folder with its own `vpi.vtra`, files named by function, and `$export: $all`. Document: `docs/platform/vvm/39`. State is module level (one session per process). Names carry the prefix `dbx_` (functions) and `DBX_` (constants); errors `ERR_DBGX_*` (9471 to 9480).
 
-Import and build: the package needs the interpreter (`$import: $vvm::vbf_interpreter;`, roots `vvm vbf sc`) and is linked into the driver root (level six with the float features). Because the bootstrap compiler loads every ancestor facade of a package path and `platform/vvm/debugger/vpi.vtra` (the generic debug engine) is level eight with sum types and traits, the test tree reaches the package through a root that is a folder holding a link to this folder: `--root dbx=<scratch>/dbxroot` with `dbxroot/executor -> .../debugger/executor`, `$import: $dbx::executor;`.
+Import and build: the package needs the interpreter (`$import: $vvm::vbf_interpreter::base;`, roots `vvm vbf sc`) and is linked into the driver root (level six with the float features). Because the bootstrap compiler loads every ancestor facade of a package path and `platform/vvm/debugger/vpi.vtra` (the generic debug engine) is level eight with sum types and traits, the test tree reaches the package through a root that is a folder holding a link to this folder: `--root dbx=<scratch>/dbxroot` with `dbxroot/executor -> .../debugger/executor`, `$import: $dbx::executor;`.
 
 | Package | Entry points |
 | :-- | :-- |
@@ -18,6 +18,6 @@ Import and build: the package needs the interpreter (`$import: $vvm::vbf_interpr
 
 Functions that return an id or an error return the id (one based) or the negated error code; functions that return a status return 0 or the code.
 
-Driver: `tests/platform/vvm/debugger_executor/make_driver.sh IN OUT` edits the reference driver (`tests/platform/vvm/vbf_interpreter/vbfx_main.vtra`) by anchor lines: flag `--debug=SCRIPT` reads the script, forces no machine code, and calls `dbx_session_start(script, entry)` before and `dbx_session_end(result)` after `vx_run`.
+Driver: `tests/platform/vvm/debugger/executor/make_driver.sh IN OUT` edits the reference driver (`tests/platform/vvm/vbf_interpreter/vbfx_main.vtra`) by anchor lines: flag `--debug=SCRIPT` reads the script, forces no machine code, and calls `dbx_session_start(script, entry)` before and `dbx_session_end(result)` after `vx_run`.
 
-Tests: `sh tests/platform/vvm/debugger_executor/run.sh` (about 150 checks; `UPDATE=1` rewrites the expected transcripts).
+Tests: `sh tests/platform/vvm/debugger/executor/run.sh` (about 150 checks; `UPDATE=1` rewrites the expected transcripts).

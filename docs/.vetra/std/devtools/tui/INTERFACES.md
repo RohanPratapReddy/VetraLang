@@ -8,4 +8,4 @@ Facade `../tui.vtra`, parts in this folder. Import `$import: $sd::tui;` (compile
 | classes, builders, traits, async handles | records and `*_` functions; operating system parts are stubs | classes, async, OS access |
 
 Functions: `tui_wcwidth`, `tui_braille_bit`, `tui_braille_char`, `tui_diff_count`, `tui_layout_split`, stubs `tui_session_enter`, `tui_probe_capabilities`, `tui_poll_event`, `tui_vt_spawn`, `tui_image_draw`.
-Part `widgets` needs `$lang: 8`; units that import the package build at level nine (tests/stdlib/devtools/build_unit.sh). Generic calls name the instance: `tui_render_all[TuiLabel](&w, ...)`.
+Part `widgets` needs `$lang: 8`; units that import the package build at level nine (tests/stdlib/devtools/base/build_unit.sh). Generic calls name the instance: `tui_render_all[TuiLabel](&w, ...)`.

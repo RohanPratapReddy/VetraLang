@@ -16,7 +16,7 @@ Same mechanics as `merge-map.md`: a merged library is one module folder with par
 | tests `tests/stdlib/exceptions/*` | `tests/stdlib/errors/*` (same case names; `RENAMES.md` moved) |
 | `exceptions/gen_hierarchy.sh`, `exceptions/gen_cases.sh` | `errors/gen_exception_hierarchy.sh`, `errors/gen_exception_cases.sh` |
 | `contract.table`, `mutation.table` of exceptions | appended to those of errors (mutation paths updated) |
-| `tests/stdlib/algo/gen_band.sh` unit `diagnostics` | reads `std/core/errors/diagnostic_errors.vtra` |
+| `tests/stdlib/algo/gen_band.sh` unit `diagnostics` | reads `std/core/errors/diagnostic/errors.vtra` |
 
 Generators and inputs. All five generators of the merged suite read the one merged document: `gen_enums.sh`, `gen_registry.sh`, `gen_cases.sh` (unchanged logic, new document name), `gen_exception_hierarchy.sh` (the exception classes are now section 19 of the document; the class order of the generated enumeration is kept by reading the document in two passes, section 19 first and sections 4 and 7 second), `gen_exception_cases.sh` (sections 19 and 24.3 and 5.1). Regeneration was compared with the committed parts: `enums.vtra`, `diag_registry.vtra`, `exception_hierarchy.vtra`, `algebraic.vtra` (stamp) and all generated test programs are identical except for the header line that names the source document and generator (`gen_*.sh --check` all report current). The generated header texts in `enums.vtra`, `diag_registry.vtra`, `exception_hierarchy.vtra` and the generated test programs name the new document and generators.
 
@@ -87,7 +87,7 @@ This is a separate library from batch 3: it is about type constraints and generi
 | `sync` + `sync_lazy` | `sync_lazy` is level eight, `sync` level one with stamp generated atomics and generators; level split |
 | `os_services` + `unix_services` + `windows_services` | distinct platform API surfaces (Windows parts built from `lang_s`/`lang_t`/`win_c` fragments, platform gated), each with its own error band and registry namespace; not one job |
 | `regex` + `regex_rules` | `regex_rules` is a rule table for another family (generated table, 771 lines), `regex` the engine (1891 lines); different job |
-| `strings_format`, `string_methods`, `string_dtype`, `text_locale` | text census group with a shared document census gate (`support_text`) and generated tables; different jobs (formatting, methods, dtype, locale) |
+| `strings_format`, `string_methods`, `string_dtype`, `text_locale` | text census group with a shared document census gate (`support/text`) and generated tables; different jobs (formatting, methods, dtype, locale) |
 | `stl_containers` | merged into `data_structures` in a later pass, see [`merge-map-collections.md`](merge-map-collections.md) |
 | `os`/`fs`/`io`/`streams` | already one family each with distinct jobs (paths and files, byte streams, stream objects) |
 | `debug`, `logging_lib`, `pretty_print`, `hooks` | different jobs (debugger support, logging, printing, hook chains); `logging_lib` level eight, `pretty_print` level six |

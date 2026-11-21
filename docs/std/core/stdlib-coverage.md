@@ -7,7 +7,7 @@
 
 | Library | Doc | Code | Test cases | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `graphlib` | `std-algorithms-library.md` (section 53) | `vetra/std/core/algorithms_topological` | `topological_sorter_basic` (oracle CPython: order, cycle lists) | built, int64 nodes |
+| `graphlib` | `std-algorithms-library.md` (section 53) | `vetra/std/core/algorithms/topological` | `topological_sorter_basic` (oracle CPython: order, cycle lists) | built, int64 nodes |
 | `sched` | `std-sched-library.md` | `vetra/std/core/sched` | `sched_basic` (oracle CPython, scripted clock) | built, int64 ticks and argument |
 | `contextvars` | `std-contextvars-library.md` | `vetra/std/core/contextvars` | `contextvars_basic` | built; `Context.run` stub |
 | `configparser` | `std-config-readers-library.md` | `vetra/std/core/config_readers` | `config_readers_basic` (oracle CPython) | subset; interpolation, proxies, write stubs |
@@ -25,11 +25,11 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 
 | Python module | Main doc (docs/std) | Code folder (vetra/std) | Tests (vetra/tests/stdlib) | Names missing from docs (census) | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `string` | core/std-string-methods-library.md | core/string_methods | string_methods | 0/12 | doc+code (names listed) |
+| `string` | core/std-string-methods-library.md | core/string/methods | string_methods | 0/12 | doc+code (names listed) |
 | `re` | core/std-regex-library.md | core/regex | regex | 9/31 | doc+code (names listed) |
-| `difflib` | core/std-string-methods-library.md | core/string_methods | string_methods | 0/12 | doc+code (names listed) |
-| `textwrap` | core/std-string-methods-library.md | core/string_methods | string_methods | 0/6 | doc+code (names listed) |
-| `unicodedata` | core/std-string-methods-library.md | core/string_methods | string_methods | 1/16 | doc+code (names listed) |
+| `difflib` | core/std-string-methods-library.md | core/string/methods | string_methods | 0/12 | doc+code (names listed) |
+| `textwrap` | core/std-string-methods-library.md | core/string/methods | string_methods | 0/6 | doc+code (names listed) |
+| `unicodedata` | core/std-string-methods-library.md | core/string/methods | string_methods | 1/16 | doc+code (names listed) |
 | `stringprep` | core/std-text-locale-library.md | core/text_locale | - | 7/27 | doc+code (names listed) |
 | `readline` | core/std-interactive-shell-library.md | core/interactive_shell | interactive_shell | n/a/? | doc+code (names listed) |
 | `rlcompleter` | core/std-interactive-shell-library.md | core/interactive_shell | interactive_shell | 0/1 | doc+code (names listed) |
@@ -69,18 +69,18 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `copy` | core/std-io-library.md | core/io | io | 0/4 | doc+code (names listed) |
 | `pprint` | core/std-pretty-print-library.md | core/pretty_print | - | 0/7 | doc+code (names listed) |
 | `enum` | core/std-text-locale-library.md | core/text_locale | - | 0/30 | doc+code (names listed) |
-| `graphlib` | core/std-algorithms-library.md | core/algorithms_topological | misc_modules | 0 (new this pass) | built |
+| `graphlib` | core/std-algorithms-library.md | core/algorithms/topological | misc_modules | 0 (new this pass) | built |
 | `dataclasses` | file/std-file-json-jsonl-library.md | file/json_jsonl | - | 0/13 | doc+code (names listed) |
 | `typing` | core/std-future-typing-annotations-library.md | core/future_typing_annotations | - | 6/105 | doc+code (names listed) |
 | `annotationlib` | core/std-annotationlib-library.md | core/annotationlib | misc_modules | 0 (new this pass) | stub |
 | `math` | math/std-math-library.md | math/math | math | 2/62 | doc+code (names listed) |
 | `math.integer` | none | - | math | n/a/? | no doc: remaining |
 | `cmath` | core/std-cmath-library.md | core/complex | complex | 0 (mapped this pass) | doc (map) + existing code |
-| `decimal` | core/std-string-methods-library.md | core/string_methods | string_methods | 20/39 | doc+code (names listed) |
-| `fractions` | math/std-numerics-library.md | math/numerics | - | 0/1 | doc+code (names listed) |
-| `random` | math/std-numerics-library.md | math/numerics | - | 2/26 | doc+code (names listed) |
+| `decimal` | core/std-string-methods-library.md | core/string/methods | string_methods | 20/39 | doc+code (names listed) |
+| `fractions` | math/std-numerics-library.md | math/numerics/base | - | 0/1 | doc+code (names listed) |
+| `random` | math/std-numerics-library.md | math/numerics/base | - | 2/26 | doc+code (names listed) |
 | `statistics` | devtools/std-tracemalloc-timeit-library.md | devtools/tracemalloc_timeit | tracemalloc_timeit | 0/22 | doc+code (names listed) |
-| `numbers` | math/std-numerics-library.md | math/numerics | - | 0/5 | doc+code (names listed) |
+| `numbers` | math/std-numerics-library.md | math/numerics/base | - | 0/5 | doc+code (names listed) |
 | `itertools` | core/std-algorithms-library.md | - | - | 0/20 | doc only, code remaining |
 | `functools` | cache/std-cache-library.md | cache/cache | cache | 0/15 | doc+code (names listed) |
 | `operator` | core/std-utilities-library.md | core/utilities | utilities | 0/57 | doc+code (names listed) |
@@ -95,7 +95,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `filecmp` | core/std-fs-library.md | core/fs | - | 1/5 | doc+code (names listed) |
 | `tempfile` | core/std-fs-library.md | core/fs | fs | 5/13 | doc+code (names listed) |
 | `glob` | core/std-fs-library.md | core/fs | fs | 0/4 | doc+code (names listed) |
-| `fnmatch` | core/std-string-methods-library.md | core/string_methods | string_methods | 0/5 | doc+code (names listed) |
+| `fnmatch` | core/std-string-methods-library.md | core/string/methods | string_methods | 0/5 | doc+code (names listed) |
 | `linecache` | core/std-fs-library.md | core/fs | - | 0/4 | doc+code (names listed) |
 | `shutil` | core/std-fs-library.md | core/fs | fs | 7/25 | doc+code (names listed) |
 | `mmap` | core/std-clib-library.md | core/clib | clib | 32/37 | doc+code (names listed) |
@@ -177,7 +177,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `cProfile` | core/std-profiling-and-inspection-library.md | - | - | 0/3 | doc only, code remaining |
 | `pstats` | devtools/std-cprofile-library.md | devtools/cprofile | cprofile | 0/4 | doc+code (names listed) |
 | `timeit` | devtools/std-tracemalloc-timeit-library.md | devtools/tracemalloc_timeit | tracemalloc_timeit | 1/4 | doc+code (names listed) |
-| `trace` | math/std-linalg-vectors-matrices-library.md | math/linalg_vectors_matrices | trace | 0/2 | doc+code (names listed) |
+| `trace` | math/std-linalg-vectors-matrices-library.md | math/linalg/vectors_matrices | trace | 0/2 | doc+code (names listed) |
 | `tracemalloc` | core/std-profiling-and-inspection-library.md | - | - | 11/26 | doc only, code remaining |
 | `unittest` | core/std-testing-library.md | core/testing | testing | 0/22 | doc+code (names listed) |
 | `unittest.mock` | core/std-testing-library.md | core/testing | testing | 0/16 | doc+code (names listed) |
@@ -208,7 +208,7 @@ Status words: `doc+code (names listed)` the module has a doc and a code folder, 
 | `ensurepip` | core/std-import-system-library.md | core/import_system | - | 0/2 | doc+code (names listed) |
 | `zipapp` | file/std-file-archive-bundle-library.md | file/archive_bundle | - | 0/3 | doc+code (names listed) |
 | `gettext` | core/std-text-locale-library.md | core/text_locale | - | 0/16 | doc+code (names listed) |
-| `locale` | core/std-string-methods-library.md | core/string_methods | string_methods | 0/23 | doc+code (names listed) |
+| `locale` | core/std-string-methods-library.md | core/string/methods | string_methods | 0/23 | doc+code (names listed) |
 | `tkinter` | core/std-builtins-ref-library.md | core/builtins_ref | - | n/a/? | doc+code (names listed) |
 | `tkinter.ttk` | none | - | - | n/a/? | no doc: remaining |
 | `tkinter.scrolledtext` | none | - | - | n/a/? | no doc: remaining |
@@ -236,19 +236,19 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | `http_client` | net/std-net-library.md | net/http_client | covered | 19/19 |
 | `web_server` | backend/std-backend-api-library.md | backend/api | covered (servers in core/std-http-servers-library.md) | 41/41 |
 | `schema_validation` | core/std-schema-rules-library.md | core/schema_rules | NEW this pass: rule engine; regex, formats, nested shapes stubs | 16/16 |
-| `data_arrays` | math/std-linalg-tensors-library.md | math/linalg_tensors | covered | 7/7 |
+| `data_arrays` | math/std-linalg-tensors-library.md | math/linalg/tensors | covered | 7/7 |
 | `dataframes` | db/std-dataframe-library.md | db/dataframe | covered | 12/12 |
 | `distributed_compute` | backend/std-backend-workers-library.md | backend/workers | covered (workflow orchestrators partial) | 13/13 |
-| `symbolic_math` | math/std-advanced-math-library.md | math/advanced_math_float | covered (arbitrary precision: core/scalar_dtypes, fraction) | 5/5 |
+| `symbolic_math` | math/std-advanced-math-library.md | math/advanced_math/float | covered (arbitrary precision: core/scalar_dtypes, fraction) | 5/5 |
 | `gpu_arrays` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered (device arrays) | 2/2 |
 | `plotting` | graphics-flow/std-charts-library.md | graphics_flow/charts | NEW this pass: scale, histogram, bar, line, scatter, heat map; rest stubs | 13/13 |
 | `dashboards` | file/std-notebook-cells-library.md | file/notebook_cells | NEW this pass for notebooks (cells, execution order); app frameworks mapped to backend fullstack | 12/12 |
-| `classical_ml` | ml-dl/std-machine-learning-library.md | ml_dl/machine_learning_estimator | covered by family docs (trees, linear, unsupervised, preprocessing, eval) | 35/35 |
+| `classical_ml` | ml-dl/std-machine-learning-library.md | ml_dl/machine_learning/estimator | covered by family docs (trees, linear, unsupervised, preprocessing, eval) | 35/35 |
 | `deep_learning` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered | 20/20 |
 | `nlp_llm` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered (llm serving, agents, langchain docs) | 37/37 |
 | `vector_search` | db/std-vector-index-library.md | db/vector_index | NEW this pass: exact index; approximate indexes and service clients stubs | 14/14 |
 | `vision_audio` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered at domain level, library rows remaining | 13/13 |
-| `experiment_tracking` | ml-dl/std-machine-learning-library.md | ml_dl/machine_learning | partial: tracking and evaluation harness rows remaining | 11/11 |
+| `experiment_tracking` | ml-dl/std-machine-learning-library.md | ml_dl/machine_learning/base | partial: tracking and evaluation harness rows remaining | 11/11 |
 | `model_serving` | ml-dl/std-deep-learning-library.md | ml_dl/deep_learning | covered | 11/11 |
 | `cli_framework` | core/std-cli-args-library.md | core/cli_args | covered | 13/13 |
 | `terminal_output` | core/std-pretty-print-library.md | core/pretty_print | covered (progress bars and tables in devtools tui) | 13/13 |
@@ -287,8 +287,8 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | `rust_macros` | core/std-higher-order-functions-library.md | core/higher_order_functions | covered (derive and attribute macros); compiler plugin API out of scope | 8/8 |
 | `random_text_utils` | core/std-regex-library.md | core/regex | covered; short ids built as core/identifiers | 12/12 |
 | `gui_graphics` | graphics-flow/std-graphics-library.md | graphics_flow/graphics | covered | 11/11 |
-| `linear_algebra_native` | math/std-linalg-decompositions-solvers-library.md | math/linalg_decompositions_solvers | covered | 13/13 |
-| `fortran_ecosystem` | math/std-numerics-library.md | math/numerics | partial: Fortran bit intrinsics built as core/bit_fields; module-level libraries mapped to numerics, strings, testing | 8/8 |
+| `linear_algebra_native` | math/std-linalg-decompositions-solvers-library.md | math/linalg/decompositions_solvers | covered | 13/13 |
+| `fortran_ecosystem` | math/std-numerics-library.md | math/numerics/base | partial: Fortran bit intrinsics built as core/bit_fields; module-level libraries mapped to numerics, strings, testing | 8/8 |
 
 ### 5.1 Standard and core libraries of the non-Python languages (area level)
 
@@ -296,11 +296,11 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | :--- | :--- | :--- |
 | Collections and containers: C++ `<vector> <deque> <list> <map> <set> <queue> <stack> <array> <span> <mdspan> <hive> <inplace_vector>`, Rust `Vec HashMap BTreeMap VecDeque BinaryHeap LinkedList`, Go `container/heap list ring`, `slices maps`, Java `java.util` collections, JS `Array Map Set WeakMap WeakSet`, Python builtins | `core/data_structures` | covered |
 | Algorithms and ranges: `<algorithm> <ranges> <numeric>`, Rust `Iterator`, Go `sort slices`, Java `java.util.stream`, JS iterator helpers | `core/algorithms` | covered |
-| Strings, text, formatting: `<string> <string_view> <format> <charconv> <regex> <text_encoding>`, Rust `String str char fmt`, Go `strings strconv unicode regexp text/template`, Java `java.text java.util.regex`, JS `String RegExp Intl` | `core/string_methods`, `core/strings_format`, `core/regex`, `core/text_locale` | covered |
-| Numbers and math: `<cmath> <complex> <numbers> <random> <valarray> <linalg> <simd>`, Rust `num`, Go `math math/big math/cmplx math/rand`, Java `java.math`, JS `Math BigInt Number`, Fortran numeric and math intrinsics | `math/math`, `core/complex`, `core/scalar_dtypes`, `core/scalar_dtypes`, `math/numerics`, `math/linalg_*`, `math/advmath_*` | covered; Fortran bit intrinsics NEW as `core/bit_fields` |
+| Strings, text, formatting: `<string> <string_view> <format> <charconv> <regex> <text_encoding>`, Rust `String str char fmt`, Go `strings strconv unicode regexp text/template`, Java `java.text java.util.regex`, JS `String RegExp Intl` | `core/string/methods`, `core/strings_format`, `core/regex`, `core/text_locale` | covered |
+| Numbers and math: `<cmath> <complex> <numbers> <random> <valarray> <linalg> <simd>`, Rust `num`, Go `math math/big math/cmplx math/rand`, Java `java.math`, JS `Math BigInt Number`, Fortran numeric and math intrinsics | `math/math`, `core/complex`, `core/scalar_dtypes`, `core/scalar_dtypes`, `math/numerics/base`, `math/linalg_*`, `math/advmath_*` | covered; Fortran bit intrinsics NEW as `core/bit_fields` |
 | Time and dates: `<chrono> <ctime>`, Rust `std::time`, Go `time`, Java `java.time`, JS `Date Temporal`, Fortran `date_and_time system_clock cpu_time` | `core/time` | covered (zone database pending) |
-| Memory, pointers, smart pointers, allocators: `<memory> <memory_resource> <scoped_allocator>`, Rust `Box Rc Arc Cow ptr mem`, Go `unsafe runtime weak unique`, Java `java.lang.ref java.lang.foreign`, JS `WeakRef FinalizationRegistry ArrayBuffer` | `core/mem`, `core/memory_resources`, `core/memory_ops_casting` | covered (finalization registry mapped to hooks) |
-| Concurrency and atomics: `<thread> <mutex> <atomic> <future> <latch> <barrier> <semaphore> <stop_token>`, Rust `thread sync mpsc atomic`, Go `sync sync/atomic context`, Java `java.util.concurrent`, JS `Promise Atomics Worker`, Fortran coarrays and atomics | `core/concurrency`, `core/sync`, `core/sync_lazy` | covered |
+| Memory, pointers, smart pointers, allocators: `<memory> <memory_resource> <scoped_allocator>`, Rust `Box Rc Arc Cow ptr mem`, Go `unsafe runtime weak unique`, Java `java.lang.ref java.lang.foreign`, JS `WeakRef FinalizationRegistry ArrayBuffer` | `core/mem`, `core/memory/resources`, `core/memory/ops_casting` | covered (finalization registry mapped to hooks) |
+| Concurrency and atomics: `<thread> <mutex> <atomic> <future> <latch> <barrier> <semaphore> <stop_token>`, Rust `thread sync mpsc atomic`, Go `sync sync/atomic context`, Java `java.util.concurrent`, JS `Promise Atomics Worker`, Fortran coarrays and atomics | `core/concurrency`, `core/sync`, `core/sync/lazy` | covered |
 | Errors and diagnostics: `<exception> <system_error> <expected> <stacktrace> <source_location> <contracts>`, Rust `Result Option Error panic backtrace`, Go `errors`, Java exceptions, JS `Error` family, `assert.h` | `core/errors`, `core/exceptions`, `core/diagnostics` | covered |
 | Type traits, concepts, generics, reflection: `<type_traits> <concepts> <meta>`, Rust traits, Go `reflect`, Java `java.lang.reflect java.lang.invoke`, JS `Proxy Reflect`, TypeScript utility types (`Partial Required Readonly Record Pick Omit Exclude Extract NonNullable Parameters ReturnType InstanceType Awaited Uppercase`), `lib.*.d.ts` declaration sets | `core/concepts_traits`, `core/generics_templates`, `core/lang_services`, `core/future_typing_annotations` | covered (declaration libraries are compile time metadata) |
 | I/O, files, paths, streams: `<iostream> <fstream> <filesystem> <print> <syncstream>`, Rust `std::io std::fs std::path`, Go `io os bufio path embed`, Java `java.io java.nio`, Node `fs path stream buffer readline`, Fortran units | `core/io`, `core/streams`, `core/fs`, `core/fs` | covered |
@@ -314,7 +314,7 @@ Modules with no or thin doc: `xml.dom.minidom` full node classes, `math.integer`
 | Language tooling: Go `go/ast go/parser go/token go/types go/format`, Java `javax.tools java.lang.classfile`, Node `module`, TypeScript compiler options | `core/lang_services`, `core/lint_analysis`, `core/import_system` | covered at area level |
 | Graphics, GUI, audio, imaging: Go `image/*`, Java `java.awt javax.swing javax.imageio javax.sound javax.print`, browser `DOM Canvas WebGL WebGPU AudioContext MediaDevices WebRTC`, C++ Qt, SDL, GLFW, Vulkan, OpenGL, Skia | `graphics_flow/graphics`, `graphics_flow/disp`, `devtools/gui` (owned by another agent) | covered at area level; toolkits are decision entries |
 | Java naming, directory, scripting, management: `javax.naming javax.script java.lang.management javax.management` | `loom/observability`, `core/sys_runtime` | partial: naming and directory services remaining |
-| Fortran scientific libraries: BLAS, LAPACK, FFTW, ARPACK, PETSc, MINPACK, QUADPACK, HDF5, NetCDF and others | `math/linalg_*`, `math/transforms`, `math/numerics`, `file/sqlite_hdf_five_binary` | covered at area level |
+| Fortran scientific libraries: BLAS, LAPACK, FFTW, ARPACK, PETSc, MINPACK, QUADPACK, HDF5, NetCDF and others | `math/linalg_*`, `math/transforms`, `math/numerics/base`, `file/sqlite_hdf_five_binary` | covered at area level |
 
 ## 6. Built for the other lists (doc + code + small tests in `tests/stdlib/misc_modules`)
 

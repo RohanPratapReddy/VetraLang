@@ -1,0 +1,154 @@
+# memory/resources/monotonic.vtra : MonotonicBufferResource (std-memory-resources-library section 4.2).
+# Bump allocation in an initial buffer, then in chunks from the upstream resource with geometric growth (max(request, previous * 2), first
+# max(initial size, 1 KiB)). Every upstream chunk starts with a 16 byte header (next chunk, chunk size). deallocate is a no-op; release()
+# returns every upstream chunk and resets to the initial buffer. A null_memory_resource upstream makes it a fixed capacity arena.
+$import: $stdlib::mem;
+$import: ./errors;
+$import: ./resource;
+
+$const: uint64 MONO_HEADER <- 16;
+$const: uint64 MONO_MIN_CHUNK <- 1024;
+
+$struct:MonotonicBufferResource {
+    &uint8 initial_buf;
+    uint64 initial_size;
+    &uint8 current_buf;
+    uint64 remaining_bytes;
+    uint64 next_chunk_bytes;
+    &MemoryResource upstream;
+    &uint8 chunks;
+    uint64 chunk_total;
+    uint64 used;
+    MemoryResource res;
+}
+
+$fn:"mono_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+    $var: &MonotonicBufferResource m <- state as &MonotonicBufferResource;
+    $var: uint64 pad <- 0;
+    $var: uint64 want <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 calign <- 16;
+    $var: &uint8 chunk <- 0;
+    $var: int64 st <- 0;
+    $if (m.current_buf != 0) {
+        pad <- memi_pad(m.current_buf as uint64, alignment);
+        $if (pad <= m.remaining_bytes && bytes <= m.remaining_bytes - pad) {
+            *out <- m.current_buf + pad;
+            m.current_buf <- m.current_buf + (pad + bytes);
+            m.remaining_bytes <- m.remaining_bytes - pad - bytes;
+            m.used += pad + bytes;
+            $ret MEMRES_OK;
+        }
+    }
+    $if (alignment > calign) {
+        calign <- alignment;
+    }
+    $if (bytes > 0xFFFFFFFFFFFFFFFF - MONO_HEADER - calign) {
+        $ret MEMRES_E_SIZE;
+    }
+    want <- bytes + MONO_HEADER + calign;
+    size <- m.next_chunk_bytes;
+    $if (want > size) {
+        size <- want;
+    }
+    st <- MemoryResource_allocate(m.upstream, size, calign, &chunk);
+    $if (st != 0) {
+        $ret st;
+    }
+    memi_store64(chunk, m.chunks as uint64);
+    memi_store64(chunk + 8, size);
+    m.chunks <- chunk;
+    m.chunk_total += 1;
+    m.next_chunk_bytes <- size * 2;
+    m.current_buf <- chunk + MONO_HEADER;
+    m.remaining_bytes <- size - MONO_HEADER;
+    pad <- memi_pad(m.current_buf as uint64, alignment);
+    *out <- m.current_buf + pad;
+    m.current_buf <- m.current_buf + (pad + bytes);
+    m.remaining_bytes <- m.remaining_bytes - pad - bytes;
+    m.used += pad + bytes;
+    $ret MEMRES_OK;
+}
+
+$fn:"mono_deallocate"(&uint8 state, &uint8 p, uint64 bytes, uint64 alignment) -> int64 {
+    $ret MEMRES_OK;
+}
+
+$fn:"mono_setup"(&MonotonicBufferResource m, &uint8 buf, uint64 size, uint64 first_chunk, &MemoryResource up) {
+    m.initial_buf <- buf;
+    m.initial_size <- size;
+    m.current_buf <- buf;
+    m.remaining_bytes <- size;
+    m.next_chunk_bytes <- first_chunk;
+    m.upstream <- up;
+    m.chunks <- 0;
+    m.chunk_total <- 0;
+    m.used <- 0;
+    m.res.state <- m as &uint8;
+    m.res.do_allocate <- &mono_allocate;
+    m.res.do_deallocate <- &mono_deallocate;
+    m.res.do_is_equal <- &memres_equal_by_state;
+    m.res.tier <- 2;
+    $ret;
+}
+
+# MonotonicBufferResource_new(m, initial_buf, buf_size, upstream): the first upstream chunk is max(buf_size, 1 KiB); upstream 0 selects
+# the default resource. The struct must not move after this call (the resource keeps its address).
+$fn:"MonotonicBufferResource_new"(&MonotonicBufferResource m, &uint8 initial_buf, uint64 buf_size, &MemoryResource up) {
+    $var: uint64 first <- buf_size;
+    $var: &MemoryResource u <- up;
+    $if (first < MONO_MIN_CHUNK) {
+        first <- MONO_MIN_CHUNK;
+    }
+    $if (u == 0) {
+        u <- get_default_resource();
+    }
+    mono_setup(m, initial_buf, buf_size, first, u);
+    $ret;
+}
+
+$fn:"MonotonicBufferResource_with_initial_size"(&MonotonicBufferResource m, uint64 initial_size, &MemoryResource up) {
+    MonotonicBufferResource_new(m, 0, 0, up);
+    $if (initial_size > MONO_MIN_CHUNK) {
+        m.next_chunk_bytes <- initial_size;
+    }
+    $ret;
+}
+
+$fn:"MonotonicBufferResource_resource"(&MonotonicBufferResource m) -> &MemoryResource {
+    $ret &m.res;
+}
+
+# MonotonicBufferResource_release(m): returns every upstream chunk, resets to the initial buffer and the first chunk size
+$fn:"MonotonicBufferResource_release"(&MonotonicBufferResource m) {
+    $var: &uint8 chunk <- m.chunks;
+    $var: &uint8 next <- 0;
+    $var: uint64 first <- m.initial_size;
+    $while (chunk != 0) {
+        next <- memi_load64(chunk) as &uint8;
+        MemoryResource_deallocate(m.upstream, chunk, memi_load64(chunk + 8), 16);
+        chunk <- next;
+    }
+    $if (first < MONO_MIN_CHUNK) {
+        first <- MONO_MIN_CHUNK;
+    }
+    m.chunks <- 0;
+    m.chunk_total <- 0;
+    m.current_buf <- m.initial_buf;
+    m.remaining_bytes <- m.initial_size;
+    m.next_chunk_bytes <- first;
+    m.used <- 0;
+    $ret;
+}
+
+$fn:"MonotonicBufferResource_upstream_resource"(&MonotonicBufferResource m) -> &MemoryResource {
+    $ret m.upstream;
+}
+
+$fn:"MonotonicBufferResource_bytes_used"(&MonotonicBufferResource m) -> uint64 {
+    $ret m.used;
+}
+
+$fn:"MonotonicBufferResource_chunk_count"(&MonotonicBufferResource m) -> uint64 {
+    $ret m.chunk_total;
+}

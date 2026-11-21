@@ -1,0 +1,130 @@
+$lang: 1;
+# benchmark_logic.vtra : benchmark statistics on integer nanoseconds, calibration rounds, unit choice, compare-fail rule, option names (doc sections 3.1 .. 3.5).
+$import: ./errors;
+
+# floor square root (Newton)
+$fn:"benchmark_isqrt"(uint64 v) -> uint64 {
+    $if (v < 2) { $ret v; }
+    $var: uint64 x <- v; $var: uint64 y <- (x + 1) // 2;
+    $while (y < x) { x <- y; y <- (x + v // x) // 2; }
+    $ret x;
+}
+
+# median of the sorted slice s[lo .. hi), hi greater than lo
+$fn:"benchmark_median_range"(&[uint64] s, uint64 lo, uint64 hi) -> uint64 {
+    $var: uint64 n <- hi - lo; $var: uint64 mid <- lo + n // 2;
+    $if (n % 2 == 1) { $ret s[mid]; }
+    $ret (s[mid - 1] + s[mid]) // 2;
+}
+
+# out: 0 min, 1 max, 2 mean, 3 stddev, 4 median, 5 q1, 6 q3, 7 iqr, 8 iqr_outliers, 9 stddev_outliers, 10 total, 11 rounds, 12 ops_x1000 (10^12 / mean)
+# 1 to 64 samples, each at most 2^26 nanoseconds
+$fn:"benchmark_stats"(&[uint64] samples, uint64 n, &[uint64] out) -> int64 {
+    $var: Arr[uint64:64] s; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 key <- 0; $var: uint64 total <- 0;
+    $if (n < 1 || n > 64 || samples.len < n) { $ret ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT; }
+    $if (out.len < 13) { $ret ERR_BENCHMARK_BENCHMARK_BAD_OUT_BUFFER; }
+    $while (i < n) {
+        $if (samples[i] > 67108864) { $ret ERR_BENCHMARK_BENCHMARK_SAMPLE_TOO_LARGE; }
+        s[i] <- samples[i]; total += samples[i]; i += 1;
+    }
+    i <- 1;
+    $while (i < n) {
+        key <- s[i]; j <- i;
+        $while (j > 0 && s[j - 1] > key) { s[j] <- s[j - 1]; j -= 1; }
+        s[j] <- key;
+        i += 1;
+    }
+    $var: uint64 mean <- total // n;
+    $var: uint64 median <- benchmark_median_range(s[0:64], 0, n);
+    $var: uint64 q1 <- s[0]; $var: uint64 q3 <- s[0];
+    $if (n > 1) { q1 <- benchmark_median_range(s[0:64], 0, n // 2); q3 <- benchmark_median_range(s[0:64], (n + 1) // 2, n); }
+    $var: uint64 iqr <- q3 - q1;
+    $var: uint64 sumsq <- 0; $var: uint64 sd <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 d <- mean - s[i];
+        $if (s[i] > mean) { d <- s[i] - mean; }
+        sumsq += d * d; i += 1;
+    }
+    $if (n > 1) { sd <- benchmark_isqrt(sumsq // (n - 1)); }
+    $var: int64 fence <- ((3 * iqr) // 2) as int64;
+    $var: int64 lo <- (q1 as int64) - fence; $var: int64 hi <- (q3 as int64) + fence;
+    $var: int64 lo2 <- (mean as int64) - (sd as int64); $var: int64 hi2 <- (mean as int64) + (sd as int64);
+    $var: uint64 oi <- 0; $var: uint64 os <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: int64 x <- s[i] as int64;
+        $if (x < lo || x > hi) { oi += 1; }
+        $if (x < lo2 || x > hi2) { os += 1; }
+        i += 1;
+    }
+    out[0] <- s[0]; out[1] <- s[n - 1]; out[2] <- mean; out[3] <- sd; out[4] <- median; out[5] <- q1; out[6] <- q3; out[7] <- iqr;
+    out[8] <- oi; out[9] <- os; out[10] <- total; out[11] <- n;
+    out[12] <- 0;
+    $if (mean > 0) { out[12] <- 1000000000000 // mean; }
+    $ret 0;
+}
+
+# rounds = max(min_rounds, ceil(max_time / duration))
+$fn:"benchmark_rounds"(uint64 duration, uint64 min_rounds, uint64 max_time, &uint64 rounds) -> int64 {
+    $if (duration == 0) { $ret ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT; }
+    $var: uint64 r <- (max_time + duration - 1) // duration;
+    $if (r < min_rounds) { r <- min_rounds; }
+    *rounds <- r;
+    $ret 0;
+}
+
+# 0 ns, 1 us, 2 ms, 3 s chosen from the smallest value in nanoseconds
+$fn:"benchmark_unit_for"(uint64 min_ns) -> uint64 {
+    $if (min_ns < 1000) { $ret 0; }
+    $if (min_ns < 1000000) { $ret 1; }
+    $if (min_ns < 1000000000) { $ret 2; }
+    $ret 3;
+}
+
+$fn:"benchmark_name_is"(&[uint8] t, uint64 st, uint64 en, &[uint8] lit) -> uint64 {
+    $var: uint64 k <- 0;
+    $if (en - st != lit.len) { $ret 0; }
+    $while (k < lit.len) { $if (t[st + k] != lit[k]) { $ret 0; } k += 1; }
+    $ret 1;
+}
+
+# --benchmark-compare-fail=EXPR : `metric:N%` (percent) or `metric:N` (nanoseconds); metrics 0 min 1 max 2 mean 3 stddev 4 median 5 iqr; kind 0 percent 1 absolute
+$fn:"benchmark_compare_parse"(&[uint8] t, &uint64 metric, &uint64 kind, &uint64 value) -> int64 {
+    $var: uint64 c <- 0; $var: uint64 i <- 0; $var: uint64 acc <- 0; $var: uint64 digits <- 0; $var: uint64 m <- 9;
+    $while (c < t.len && t[c] != 58) { c += 1; }
+    $if (c == 0 || c + 1 >= t.len) { $ret ERR_BENCHMARK_BENCHMARK_BAD_THRESHOLD; }
+    $if (benchmark_name_is(t, 0, c, "min") == 1) { m <- 0; }
+    $if (benchmark_name_is(t, 0, c, "max") == 1) { m <- 1; }
+    $if (benchmark_name_is(t, 0, c, "mean") == 1) { m <- 2; }
+    $if (benchmark_name_is(t, 0, c, "stddev") == 1) { m <- 3; }
+    $if (benchmark_name_is(t, 0, c, "median") == 1) { m <- 4; }
+    $if (benchmark_name_is(t, 0, c, "iqr") == 1) { m <- 5; }
+    $if (m == 9) { $ret ERR_BENCHMARK_BENCHMARK_BAD_METRIC; }
+    i <- c + 1;
+    $while (i < t.len && t[i] >= 48 && t[i] <= 57) { acc <- acc * 10 + ((t[i]) as uint64 - 48); digits += 1; i += 1; }
+    $if (digits == 0) { $ret ERR_BENCHMARK_BENCHMARK_BAD_THRESHOLD; }
+    *metric <- m; *value <- acc;
+    $if (i == t.len) { *kind <- 1; $ret 0; }
+    $if (t[i] == 37 && i + 1 == t.len) { *kind <- 0; $ret 0; }
+    $ret ERR_BENCHMARK_BENCHMARK_BAD_THRESHOLD;
+}
+
+# failed = 1 when new exceeds old by more than the threshold
+$fn:"benchmark_regression"(uint64 old, uint64 new, uint64 kind, uint64 value, &uint64 failed) -> int64 {
+    *failed <- 0;
+    $if (kind == 0) { $if (new * 100 > old * (100 + value)) { *failed <- 1; } $ret 0; }
+    $if (kind == 1) { $if (new > old + value) { *failed <- 1; } $ret 0; }
+    $ret ERR_BENCHMARK_BENCHMARK_BAD_THRESHOLD;
+}
+
+# --benchmark-sort: 0 name, 1 fullname, 2 min, 3 max, 4 mean, 5 stddev
+$fn:"benchmark_sort_parse"(&[uint8] t, &uint64 key) -> int64 {
+    $if (benchmark_name_is(t, 0, t.len, "name") == 1) { *key <- 0; $ret 0; }
+    $if (benchmark_name_is(t, 0, t.len, "fullname") == 1) { *key <- 1; $ret 0; }
+    $if (benchmark_name_is(t, 0, t.len, "min") == 1) { *key <- 2; $ret 0; }
+    $if (benchmark_name_is(t, 0, t.len, "max") == 1) { *key <- 3; $ret 0; }
+    $if (benchmark_name_is(t, 0, t.len, "mean") == 1) { *key <- 4; $ret 0; }
+    $if (benchmark_name_is(t, 0, t.len, "stddev") == 1) { *key <- 5; $ret 0; }
+    $ret ERR_BENCHMARK_BENCHMARK_BAD_SORT_KEY;
+}

@@ -1,0 +1,58 @@
+$lang: 1;
+# concrete_tree_whitespace.vtra : the layout facts a lossless tree keeps: indent width, newline style, blank lines.
+$import: ./errors;
+$const: int64 CONCRETE_TREE_NL_LF <- 0;
+$const: int64 CONCRETE_TREE_NL_CRLF <- 1;
+$const: int64 CONCRETE_TREE_NL_CR <- 2;
+
+# columns of the leading blanks of a line: space 1, tab to the next multiple of eight; form feed resets the count; ERR_CONCRETE_TREE_BAD_INDENT on a stray control byte
+$fn:"concrete_tree_indent_width"(&[uint8] line, &uint64 width) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 w <- 0;
+    $while (i < line.len) {
+        $var: uint64 b <- line[i] as uint64;
+        $if (b == 32) { w += 1; }
+        $else $if (b == 9) { w <- (w // 8 + 1) * 8; }
+        $else $if (b == 12) { w <- 0; }
+        $else $if (b < 32 && b != 10 && b != 13) { $ret ERR_CONCRETE_TREE_BAD_INDENT; }
+        $else { *width <- w; $ret 0; }
+        i += 1;
+    }
+    *width <- w;
+    $ret 0;
+}
+
+# newline style of the first line break of the source (default_newline of Module); LF when there is none
+$fn:"concrete_tree_detect_newline"(&[uint8] src, &int64 kind) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < src.len) {
+        $if (src[i] == 10) { *kind <- CONCRETE_TREE_NL_LF; $ret 0; }
+        $if (src[i] == 13) {
+            $if (i + 1 < src.len && src[i + 1] == 10) { *kind <- CONCRETE_TREE_NL_CRLF; } $else { *kind <- CONCRETE_TREE_NL_CR; }
+            $ret 0;
+        }
+        i += 1;
+    }
+    *kind <- CONCRETE_TREE_NL_LF;
+    $ret 0;
+}
+
+# 1 when the line holds only blanks and a line break (an EmptyLine without comment)
+$fn:"concrete_tree_is_blank_line"(&[uint8] line) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < line.len) {
+        $if (line[i] != 32 && line[i] != 9 && line[i] != 12 && line[i] != 10 && line[i] != 13) { $ret 0; }
+        i += 1;
+    }
+    $ret 1;
+}
+
+# number of line breaks of the source: LF, CRLF and CR each count once
+$fn:"concrete_tree_count_lines"(&[uint8] src) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < src.len) {
+        $if (src[i] == 13 && i + 1 < src.len && src[i + 1] == 10) { i += 1; n += 1; }
+        $else $if (src[i] == 10 || src[i] == 13) { n += 1; }
+        i += 1;
+    }
+    $ret n;
+}

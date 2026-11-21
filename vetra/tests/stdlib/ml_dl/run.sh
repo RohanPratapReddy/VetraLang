@@ -13,5 +13,6 @@ if [ -z "${BOOT_COMPILER:-}" ]; then
 fi
 export BOOT_COMPILER
 export VTEST_PATH_A="sh $HERE/build_unit.sh"
+export VTEST_NESTED=1
 unset VTEST_PATH_B
 exec sh "$VETRA/tests/tools/vtest.sh" "$HERE" "$@"

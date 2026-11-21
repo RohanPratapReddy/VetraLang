@@ -1,0 +1,242 @@
+$lang: 6;
+# fmath.vtra : the float math operations of docs/platform/vbf/29 section 3 for float types of 32 and 64 bits (a 32 bit operand is widened, the result rounded back) and the complex operations over two lanes.
+# Kernels: the functions of std/math/numerics_float (binary64 series, about 1e-14 relative on the usual ranges); the exact operations (floor ceil round trunc sign copysign min max, remainder) follow the
+# rules of the document bit for bit. The accuracy classes C1 and C2 of the document are NOT met by the kernels (their error is larger than two ulp): the class is a gap (GAPS.md), not a claim.
+# Operations without a kernel (the Bessel family of real order, Airy, Fresnel, sine and cosine integral, polylogarithm, incomplete gamma and beta, Hurwitz) are refused at decode (vx_fmath_known).
+#   vx_fmath_known(op) -> bool                  the opcode has an implementation here
+#   vx_fmath(op, xbits, ybits, w) -> uint64     the result bits of the float operation (w = 32 or 64)
+#   vx_cplx(op, d, a, b, eb, cls)               the complex operation on the byte images of two element vectors (a, b), the result at d (cabs and carg return the scalar bits through the return value)
+$import: $sm::numerics::float;
+$import: $vvm::vbf_interpreter::base;
+
+$fn:"vx_fm_nan"() -> float64 { $var: float64 z <- 0.0; $ret z / z; }
+$fn:"vx_fm_inf"() -> float64 { $var: float64 z <- 0.0; $ret 1.0 / z; }
+$fn:"vx_fm_isnan"(float64 x) -> bool { $ret x != x; }
+$fn:"vx_fm_neg"(float64 x) -> bool { $ret vx_vb(x, 64) >= 9223372036854775808; }
+
+# a zero result takes the sign of the operand (floor of minus zero is minus zero, ceil of minus one half too)
+$fn:"vx_fm_zsign"(float64 r, float64 x) -> float64 {
+    $if (r == 0.0 && vx_fm_neg(x)) { $ret vx_vf(0x8000000000000000, 64); }
+    $if (r == 0.0) { $ret 0.0; }
+    $ret r;
+}
+
+$fn:"vx_fm_log1p"(float64 x) -> float64 {
+    $var: float64 u <- 1.0 + x;
+    $if (x != x || x < 0.0 - 1.0) { $ret vx_fm_nan(); }
+    $if (x == 0.0 - 1.0) { $ret 0.0 - vx_fm_inf(); }
+    $if (u == 1.0) { $ret x; }
+    $if (u == vx_fm_inf()) { $ret u; }
+    $ret num_log(u) * x / (u - 1.0);
+}
+
+$fn:"vx_fm_expm1"(float64 x) -> float64 {
+    $var: float64 t <- 1.0;
+    $var: float64 s <- 0.0;
+    $var: int64 i <- 1;
+    $if (x != x) { $ret x; }
+    $if (fabs(x) < 0.25) {
+        $while (i <= 14) { t <- t * x / (i as float64); s <- s + t; i += 1; }
+        $ret s;
+    }
+    $ret num_exp(x) - 1.0;
+}
+
+$fn:"vx_fm_digamma"(float64 x) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: float64 y <- x;
+    $var: float64 f <- 0.0;
+    $var: float64 inv <- 0.0;
+    $if (x != x) { $ret x; }
+    $if (x <= 0.0 && num_floor(x) == x) { $ret vx_fm_nan(); }
+    $if (x < 0.0) { $ret vx_fm_digamma(1.0 - x) - 3.141592653589793 / num_tan(3.141592653589793 * x); }
+    $while (y < 10.0) { r <- r - 1.0 / y; y <- y + 1.0; }
+    inv <- 1.0 / (y * y);
+    f <- num_log(y) - 0.5 / y - inv * (1.0 / 12.0 - inv * (1.0 / 120.0 - inv * (1.0 / 252.0 - inv * (1.0 / 240.0 - inv * (1.0 / 132.0)))));
+    $ret r + f;
+}
+
+$fn:"vx_fm_erfinv"(float64 x) -> float64 {
+    $var: float64 w <- 0.0;
+    $var: float64 y <- 0.0;
+    $var: float64 a <- 0.147;
+    $var: float64 t <- 0.0;
+    $var: int64 i <- 0;
+    $if (x != x || x > 1.0 || x < 0.0 - 1.0) { $ret vx_fm_nan(); }
+    $if (x == 1.0) { $ret vx_fm_inf(); }
+    $if (x == 0.0 - 1.0) { $ret 0.0 - vx_fm_inf(); }
+    $if (x == 0.0) { $ret x; }
+    w <- num_log(1.0 - x * x);
+    t <- 2.0 / (3.141592653589793 * a) + w / 2.0;
+    y <- sqrt(sqrt(t * t - w / a) - t);
+    $if (x < 0.0) { y <- 0.0 - y; }
+    $while (i < 4) {
+        y <- y - (num_erf(y) - x) / (1.128379167095513 * num_exp(0.0 - y * y));
+        i += 1;
+    }
+    $ret y;
+}
+
+$fn:"vx_fm_lambertw"(float64 x) -> float64 {
+    $var: float64 w <- 0.0;
+    $var: float64 e <- 0.0;
+    $var: float64 d <- 0.0;
+    $var: int64 i <- 0;
+    $if (x != x || x < 0.0 - 0.3678794411714423) { $ret vx_fm_nan(); }
+    $if (x == 0.0) { $ret x; }
+    $if (x == vx_fm_inf()) { $ret x; }
+    $if (x < 1.0) { w <- x * (1.0 - x * (1.0 - 1.5 * x)); $if (x < 0.0 - 0.3) { w <- 0.0 - 1.0 + sqrt(2.0 * (2.718281828459045 * x + 1.0)); } }
+    $else { w <- num_log(x); $if (x > 3.0) { w <- w - num_log(w); } }
+    $while (i < 40) {
+        e <- num_exp(w);
+        d <- w * e - x;
+        $if (d == 0.0) { $break; }
+        w <- w - d / (e * (w + 1.0) - (w + 2.0) * d / (2.0 * w + 2.0));
+        i += 1;
+    }
+    $ret w;
+}
+
+$fn:"vx_fm_agm"(float64 a, float64 b) -> float64 {
+    $var: int64 i <- 0;
+    $var: float64 t <- 0.0;
+    $while (i < 40) { t <- (a + b) / 2.0; b <- sqrt(a * b); a <- t; i += 1; }
+    $ret a;
+}
+
+# complete elliptic integrals by the arithmetic geometric mean: which 0 is K(m), 1 is E(m)
+$fn:"vx_fm_ellip"(float64 m, uint64 which) -> float64 {
+    $var: float64 a <- 1.0;
+    $var: float64 b <- 0.0;
+    $var: float64 c <- 0.0;
+    $var: float64 sum <- 0.0;
+    $var: float64 p <- 0.5;
+    $var: float64 t <- 0.0;
+    $var: float64 k <- 0.0;
+    $var: int64 i <- 0;
+    $if (m != m || m > 1.0) { $ret vx_fm_nan(); }
+    $if (m == 1.0) { $if (which == 0) { $ret vx_fm_inf(); } $ret 1.0; }
+    b <- sqrt(1.0 - m);
+    sum <- 0.5 * m;
+    $while (i < 40) {
+        c <- (a - b) / 2.0;
+        t <- (a + b) / 2.0; b <- sqrt(a * b); a <- t;
+        p <- p * 2.0;
+        sum <- sum + p * c * c;
+        i += 1;
+    }
+    k <- 3.141592653589793 / (2.0 * a);
+    $if (which == 0) { $ret k; }
+    $ret k * (1.0 - sum);
+}
+
+# the float math operation on binary64 values
+$fn:"vx_fm_op"(uint64 op, float64 x, float64 y) -> float64 {
+    $var: float64 r <- 0.0;
+    $var: float64 e <- 0.0;
+    $if (op == 0x160) { $ret num_exp(x); }
+    $if (op == 0x161) { $ret vx_fm_expm1(x); }
+    $if (op == 0x162) { $ret num_log(x); }
+    $if (op == 0x163) { $ret vx_fm_log1p(x); }
+    $if (op == 0x164) { $ret num_log_two(x); }
+    $if (op == 0x165) { $ret num_log_ten(x); }
+    $if (op == 0x166) { $ret num_sin(x); }
+    $if (op == 0x167) { $ret num_cos(x); }
+    $if (op == 0x168) { $ret num_tan(x); }
+    $if (op == 0x169) { $ret num_asin(x); }
+    $if (op == 0x16A) { $ret num_acos(x); }
+    $if (op == 0x16B) { $ret num_atan(x); }
+    $if (op == 0x16C) { $ret num_sinh(x); }
+    $if (op == 0x16D) { $ret num_cosh(x); }
+    $if (op == 0x16E) { $ret num_tanh(x); }
+    $if (op == 0x16F) { r <- num_log(fabs(x) + sqrt(x * x + 1.0)); $if (x < 0.0) { $ret 0.0 - r; } $ret r; }
+    $if (op == 0x170) { $if (x < 1.0) { $ret vx_fm_nan(); } $ret num_log(x + sqrt(x * x - 1.0)); }
+    $if (op == 0x171) {
+        $if (x != x || fabs(x) > 1.0) { $ret vx_fm_nan(); }
+        $if (x == 1.0) { $ret vx_fm_inf(); }
+        $if (x == 0.0 - 1.0) { $ret 0.0 - vx_fm_inf(); }
+        $ret 0.5 * vx_fm_log1p(2.0 * x / (1.0 - x));
+    }
+    $if (op == 0x172) { $ret num_cbrt(x); }
+    $if (op == 0x173) { $ret num_erf(x); }
+    $if (op == 0x174) { $ret num_erfc(x); }
+    $if (op == 0x175) { $ret num_lgamma(x); }
+    $if (op == 0x176) { $ret num_tgamma(x); }
+    $if (op == 0x177) { $ret vx_fm_digamma(x); }
+    $if (op == 0x178) { $ret vx_fm_zsign(num_floor(x), x); }
+    $if (op == 0x179) { $ret vx_fm_zsign(num_ceil(x), x); }
+    $if (op == 0x17A) { $ret vx_fm_zsign(num_round(x), x); }
+    $if (op == 0x17B) { $ret vx_fm_zsign(num_trunc(x), x); }
+    $if (op == 0x17C) {
+        $if (x != x || x == 0.0) { $ret x; }
+        $if (x > 0.0) { $ret 1.0; }
+        $ret 0.0 - 1.0;
+    }
+    $if (op == 0x17D) {
+        $if (x != x) { $ret x; }
+        $if (x >= 0.0) { $ret 1.0 / (1.0 + num_exp(0.0 - x)); }
+        e <- num_exp(x);
+        $ret e / (1.0 + e);
+    }
+    $if (op == 0x17E) {
+        $if (x != x) { $ret x; }
+        $if (x > 30.0) { $ret x + num_exp(0.0 - x); }
+        $ret vx_fm_log1p(num_exp(x));
+    }
+    $if (op == 0x17F) { $ret num_pow(2.0, x); }
+    $if (op == 0x180) { $ret vx_fm_erfinv(x); }
+    $if (op == 0x181) { $if (x == 0.0) { $ret 1.0; } $ret num_sin(x) / x; }
+    $if (op == 0x190) { $ret num_cyl_bessel_j(0.0, fabs(x)); }
+    $if (op == 0x191) { r <- num_cyl_bessel_j(1.0, fabs(x)); $if (x < 0.0) { $ret 0.0 - r; } $ret r; }
+    $if (op == 0x192) { $if (x < 0.0) { $ret vx_fm_nan(); } $if (x == 0.0) { $ret 0.0 - vx_fm_inf(); } $ret num_cyl_neumann(0.0, x); }
+    $if (op == 0x193) { $if (x < 0.0) { $ret vx_fm_nan(); } $if (x == 0.0) { $ret 0.0 - vx_fm_inf(); } $ret num_cyl_neumann(1.0, x); }
+    $if (op == 0x194) { $ret num_cyl_bessel_i(0.0, fabs(x)); }
+    $if (op == 0x195) { r <- num_cyl_bessel_i(1.0, fabs(x)); $if (x < 0.0) { $ret 0.0 - r; } $ret r; }
+    $if (op == 0x196) { $if (x <= 0.0) { $ret vx_fm_nan(); } $ret num_cyl_bessel_k(0.0, x); }
+    $if (op == 0x197) { $if (x <= 0.0) { $ret vx_fm_nan(); } $ret num_cyl_bessel_k(1.0, x); }
+    $if (op == 0x198) { $ret num_expint(x); }
+    $if (op == 0x199) { $if (x < 0.0) { $ret vx_fm_nan(); } $ret 0.0 - num_expint(0.0 - x); }
+    $if (op == 0x1A0) { $ret vx_fm_lambertw(x); }
+    $if (op == 0x1A1) { $ret vx_fm_ellip(x, 0); }
+    $if (op == 0x1A2) { $ret vx_fm_ellip(x, 1); }
+    $if (op == 0x1A3) { $ret num_riemann_zeta(x); }
+    $if (op == 0x1A8) {
+        $if (y == 0.0) { $ret 1.0; }
+        $if (x == 1.0) { $ret 1.0; }
+        $if (y == 2.0) { $ret x * x; }
+        $ret num_pow(x, y);
+    }
+    $if (op == 0x1A9) { $ret num_atan_two(x, y); }
+    $if (op == 0x1AA) { $ret num_hypot(x, y); }
+    $if (op == 0x1AB || op == 0x1AC) {
+        $if (x != x) { $ret y; }
+        $if (y != y) { $ret x; }
+        $if (x == 0.0 && y == 0.0) {
+            $if (op == 0x1AB) { $if (vx_fm_neg(x)) { $ret x; } $ret y; }
+            $if (vx_fm_neg(x)) { $ret y; }
+            $ret x;
+        }
+        $if (op == 0x1AB) { $if (x < y) { $ret x; } $ret y; }
+        $if (x > y) { $ret x; }
+        $ret y;
+    }
+    $if (op == 0x1AD) { $ret vx_vf((vx_vb(x, 64) & 0x7FFFFFFFFFFFFFFF) | (vx_vb(y, 64) & 0x8000000000000000), 64); }
+    $if (op == 0x1AE) { $ret num_remainder(x, y); }
+    $if (op == 0x1AF) { $ret num_exp(num_lgamma(x) + num_lgamma(y) - num_lgamma(x + y)); }
+    $if (op == 0x1B0) { $ret num_lgamma(x) + num_lgamma(y) - num_lgamma(x + y); }
+    $ret vx_fm_nan();
+}
+
+$fn:"vx_fmath"(uint64 op, uint64 xb, uint64 yb, uint64 w) -> uint64 {
+    $var: float64 x <- vx_vf(xb, w);
+    $var: float64 y <- vx_vf(yb, w);
+    $ret vx_vb(vx_fm_op(op, x, y), w);
+}
+
+$fn:"vx_fmath_known"(uint64 op) -> bool {
+    $if (op >= 0x160 && op <= 0x181) { $ret true; }
+    $if (op >= 0x190 && op <= 0x199) { $ret true; }
+    $if (op >= 0x1A0 && op <= 0x1A3) { $ret true; }
+    $if (op >= 0x1A8 && op <= 0x1B0) { $ret true; }
+    $ret false;
+}

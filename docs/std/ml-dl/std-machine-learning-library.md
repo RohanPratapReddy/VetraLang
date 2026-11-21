@@ -4449,7 +4449,7 @@ Numerics: `euclidean_distances` uses the `|x|^2 - 2 x.y + |y|^2` expansion in `f
 
 ## 39.5 Metric-curve displays and plotting contract
 
-`*Display::from_estimator`, `from_predictions` (`from_predictions(&y_true, &y_pred, ...)` added to every display of Section 35) return a **data object** (curve arrays, labels, AUC) and render through `plot(&mut Canvas)` using [`$std::graphics::raster`](../graphics-flow/std-graphics-library.md) or export JSON for [`$std::devtools::gui`](../devtools/std-devtools-gui-library.md); no display calls a plotting library implicitly. `ConfusionMatrixDisplay` exposes `values_format`, `normalize`, `include_values`, `xticks_rotation` as plain fields.
+`*Display::from_estimator`, `from_predictions` (`from_predictions(&y_true, &y_pred, ...)` added to every display of Section 35) return a **data object** (curve arrays, labels, AUC) and render through `plot(&mut Canvas)` using [`$std::graphics::raster`](../graphics-flow/std-graphics-library.md) or export JSON for [`$std::devtools::gui`](../devtools/base/std-devtools-gui-library.md); no display calls a plotting library implicitly. `ConfusionMatrixDisplay` exposes `values_format`, `normalize`, `include_values`, `xticks_rotation` as plain fields.
 
 ## 39.6 Averaging semantics (reference)
 

@@ -1,0 +1,87 @@
+$lang: 6;
+# directed_quant.vtra (module compression_float): the quant_block scale, code, value and group rules of quant.vtra with every float step in one rounding mode (modes.vtra); mode 0 equals the functions of quant.vtra. The mode applies to the scale division, the half conversion, the integer conversions of the codes and the value products.
+#   cmpf_sym_scale_m(absmax, qmax, mode, &sh, &ok)   cmpf_sym_code_m(x, sd, qmax, mode)   cmpf_sym_value_m(q, sd, mode)
+#   cmpf_asym_scale_m(lo, hi, levels, mode, &sh, &ok)   cmpf_asym_zero_m(lo, mode, &zh, &ok)   cmpf_asym_code_m(x, zd, sd, levels, mode)   cmpf_asym_value_m(q, zd, sd, mode)
+#   cmpf_sym_group_m(&[uint8] x, n, qmax, mode, &[int64] q, &uint64 sh) -> int64     cmpf_asym_group_m(&[uint8] x, n, levels, mode, &[uint64] q, &uint64 sh, &uint64 zh) -> int64
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::bit_util;
+$import: ../bits;
+$import: ../arith;
+$import: ../convert;
+$import: ../modes;
+$import: ./arith;
+$import: ./convert;
+$import: ../quant/core;
+
+$fn:"cmpf_sym_scale_m"(uint64 absmax, uint64 qmax, uint64 mode, &uint64 sh, &bool ok) -> uint64 {
+    $var: bool k <- true;
+    $var: uint64 s32 <- cmpf_div_m(absmax, cmpf_f32_from_int_m(qmax, mode), mode);
+    *sh <- cmpf_f16_from_f32_m(s32, mode, &k);
+    *ok <- k;
+    $ret cmpf_f16_to_f32(*sh);
+}
+$fn:"cmpf_sym_code_m"(uint64 x, uint64 sd, uint64 qmax, uint64 mode) -> int64 {
+    $var: int64 q <- 0; $var: int64 m <- qmax as int64;
+    $if ((sd & 0x7FFFFFFF) == 0) { $ret 0; }
+    q <- cmpf_f32_to_int_m(cmpf_div_m(x, sd, mode), mode) as int64;
+    $if (q > m) { q <- m; }
+    $if (q < 0 - m) { q <- 0 - m; }
+    $ret q;
+}
+$fn:"cmpf_sym_value_m"(int64 q, uint64 sd, uint64 mode) -> uint64 { $ret cmpf_mul_m(cmpf_f32_from_int_m(q as uint64, mode), sd, mode); }
+$fn:"cmpf_asym_scale_m"(uint64 lo, uint64 hi, uint64 levels, uint64 mode, &uint64 sh, &bool ok) -> uint64 {
+    $var: bool k <- true;
+    $var: uint64 s32 <- cmpf_div_m(cmpf_sub_m(hi, lo, mode), cmpf_f32_from_int_m(levels, mode), mode);
+    *sh <- cmpf_f16_from_f32_m(s32, mode, &k);
+    *ok <- k;
+    $ret cmpf_f16_to_f32(*sh);
+}
+$fn:"cmpf_asym_zero_m"(uint64 lo, uint64 mode, &uint64 zh, &bool ok) -> uint64 {
+    $var: bool k <- true;
+    *zh <- cmpf_f16_from_f32_m(lo, mode, &k);
+    *ok <- k;
+    $ret cmpf_f16_to_f32(*zh);
+}
+$fn:"cmpf_asym_code_m"(uint64 x, uint64 zd, uint64 sd, uint64 levels, uint64 mode) -> uint64 {
+    $var: int64 q <- 0;
+    $if ((sd & 0x7FFFFFFF) == 0) { $ret 0; }
+    q <- cmpf_f32_to_int_m(cmpf_div_m(cmpf_sub_m(x, zd, mode), sd, mode), mode) as int64;
+    $if (q < 0) { q <- 0; }
+    $if (q > (levels as int64)) { q <- levels as int64; }
+    $ret q as uint64;
+}
+$fn:"cmpf_asym_value_m"(uint64 q, uint64 zd, uint64 sd, uint64 mode) -> uint64 { $ret cmpf_add_m(zd, cmpf_mul_m(cmpf_f32_from_int_m(q, mode), sd, mode), mode); }
+$fn:"cmpf_sym_group_m"(&[uint8] x, uint64 n, uint64 qmax, uint64 mode, &[int64] q, &uint64 sh) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 am <- 0; $var: bool ok <- true; $var: uint64 sd <- 0;
+    $if (x.len < 4 * n || q.len < n) { $ret ERR_CMP_BAD_PARAMS; }
+    $while (i < n) {
+        v <- cmp_unit_get(x, 4 * i, 4);
+        $if (cmpf_fin(v) == false) { $ret ERR_CMP_BAD_PARAMS; }
+        $if (cmpf_lt(am, v & 0x7FFFFFFF)) { am <- v & 0x7FFFFFFF; }
+        i += 1;
+    }
+    sd <- cmpf_sym_scale_m(am, qmax, mode, sh, &ok);
+    $if (ok == false) { $ret ERR_CMP_BAD_PARAMS; }
+    i <- 0;
+    $while (i < n) { q[i] <- cmpf_sym_code_m(cmp_unit_get(x, 4 * i, 4), sd, qmax, mode); i += 1; }
+    $ret 0;
+}
+$fn:"cmpf_asym_group_m"(&[uint8] x, uint64 n, uint64 levels, uint64 mode, &[uint64] q, &uint64 sh, &uint64 zh) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: bool ok <- true; $var: uint64 sd <- 0; $var: uint64 zd <- 0;
+    $if (x.len < 4 * n || q.len < n || n == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    lo <- cmp_unit_get(x, 0, 4); hi <- lo;
+    $while (i < n) {
+        v <- cmp_unit_get(x, 4 * i, 4);
+        $if (cmpf_fin(v) == false) { $ret ERR_CMP_BAD_PARAMS; }
+        $if (cmpf_lt(v, lo)) { lo <- v; }
+        $if (cmpf_lt(hi, v)) { hi <- v; }
+        i += 1;
+    }
+    sd <- cmpf_asym_scale_m(lo, hi, levels, mode, sh, &ok);
+    $if (ok == false) { $ret ERR_CMP_BAD_PARAMS; }
+    zd <- cmpf_asym_zero_m(lo, mode, zh, &ok);
+    $if (ok == false) { $ret ERR_CMP_BAD_PARAMS; }
+    i <- 0;
+    $while (i < n) { q[i] <- cmpf_asym_code_m(cmp_unit_get(x, 4 * i, 4), zd, sd, levels, mode); i += 1; }
+    $ret 0;
+}

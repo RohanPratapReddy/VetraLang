@@ -1,0 +1,38 @@
+$lang: 6;
+# directed_arith.vtra (module compression_float): binary32 add, subtract, multiply and divide in a rounding mode (modes.vtra) on bit patterns. The nearest even result comes from the native operation; the exact rounding error comes from an error free step (two sum in binary32, the exact product and exact remainder in binary64) and decides the neighbour. Finite operands (the soft path of the engine takes finite operands only); an overflow gives the signed infinity or the largest finite value as the mode says; division by zero gives the signed infinity, zero divided by anything the signed zero, an exact zero sum of opposite signs is -0 in mode 3 only. Mode 0 equals cmpf_add and the others bit for bit.
+#   cmpf_add_m(a, b, mode) cmpf_sub_m(a, b, mode) cmpf_mul_m(a, b, mode) cmpf_div_m(a, b, mode) -> bits
+$import: ../bits;
+$import: ../modes;
+
+$fn:"cmpf_add_m"(uint64 a, uint64 b, uint64 mode) -> uint64 {
+    $var: float32 x <- cmpf_from_bits(a); $var: float32 y <- cmpf_from_bits(b);
+    $var: float32 s <- x + y; $var: float32 bb <- s - x; $var: float32 e <- (x - (s - bb)) + (y - bb);
+    $var: uint64 sb <- cmpf_to_bits(s); $var: float64 ew <- e as float64; $var: int64 esg <- cmpf_sign_of(ew);
+    $if ((sb & 0x7FFFFFFF) == 0) {
+        $if (mode == 3 && !((a & 0x7FFFFFFF) == 0 && (b & 0x7FFFFFFF) == 0 && ((a ^ b) & 0x80000000) == 0)) { $ret 0x80000000; }
+        $ret sb;
+    }
+    $if ((sb & 0x7FFFFFFF) >= 0x7F800000) { $ret cmpf_fix(sb, 0, false, mode); }
+    $ret cmpf_fix(sb, esg, cmpf_tie(sb, esg, cmpf_abs64(ew), 1.0), mode);
+}
+$fn:"cmpf_sub_m"(uint64 a, uint64 b, uint64 mode) -> uint64 { $ret cmpf_add_m(a, b ^ 0x80000000, mode); }
+$fn:"cmpf_mul_m"(uint64 a, uint64 b, uint64 mode) -> uint64 {
+    $var: float64 p <- cmpf_wide(a) * cmpf_wide(b);
+    $var: float32 s <- p as float32; $var: uint64 sb <- cmpf_to_bits(s); $var: float64 ew <- 0.0; $var: int64 esg <- 0;
+    $if ((sb & 0x7FFFFFFF) >= 0x7F800000) { $ret cmpf_fix(sb, 0, false, mode); }
+    ew <- p - (s as float64);
+    esg <- cmpf_sign_of(ew);
+    $ret cmpf_fix(sb, esg, cmpf_tie(sb, esg, cmpf_abs64(ew), 1.0), mode);
+}
+$fn:"cmpf_div_m"(uint64 a, uint64 b, uint64 mode) -> uint64 {
+    $var: uint64 sg <- (a ^ b) & 0x80000000; $var: float64 xw <- cmpf_wide(a); $var: float64 yw <- cmpf_wide(b);
+    $var: float32 s <- 0.0; $var: uint64 sb <- 0; $var: float64 r <- 0.0; $var: int64 esg <- 0;
+    $if ((b & 0x7FFFFFFF) == 0) { $ret sg | 0x7F800000; }
+    $if ((a & 0x7FFFFFFF) == 0) { $ret sg; }
+    s <- (cmpf_from_bits(a)) / (cmpf_from_bits(b));
+    sb <- cmpf_to_bits(s);
+    $if ((sb & 0x7FFFFFFF) >= 0x7F800000) { $ret cmpf_fix(sb, 0, false, mode); }
+    r <- xw - (s as float64) * yw;
+    esg <- cmpf_sign_of(r) * cmpf_sign_of(yw);
+    $ret cmpf_fix(sb, esg, cmpf_tie(sb, esg, cmpf_abs64(r), cmpf_abs64(yw)), mode);
+}

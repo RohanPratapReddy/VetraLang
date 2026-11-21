@@ -1,0 +1,195 @@
+# algebraic.stamp : Option and Result of std-errors-library section 3 for every integer type (stamp.list), as value structs.
+# Option_<type> { is_some, value }; Result_<type> { is_ok, value, err } where err is an int64 status or error code (the Result[T, E] of the doc with
+# E an error code). The combinators that take a function use function pointers. Expanded by tests/tools/stamp.awk into algebraic.vtra.
+$import: ../enums;
+
+# stamp:begin each
+$struct:Option_@S@ {
+    bool is_some;
+    @T@ value;
+}
+
+$struct:Result_@S@ {
+    bool is_ok;
+    @T@ value;
+    int64 err;
+}
+
+$fn:"Option_@S@_some"(@T@ v) -> Option_@S@ {
+    $var: Option_@S@ o;
+    o.is_some <- true;
+    o.value <- v;
+    $ret o;
+}
+
+$fn:"Option_@S@_none"() -> Option_@S@ {
+    $var: Option_@S@ o;
+    o.is_some <- false;
+    o.value <- 0;
+    $ret o;
+}
+
+$fn:"Option_@S@_is_none"(Option_@S@ o) -> bool {
+    $ret !o.is_some;
+}
+
+# unwrap: a None is a program error (trap)
+$fn:"Option_@S@_unwrap"(Option_@S@ o) -> @T@ {
+    $assert(o.is_some, "unwrap of None");
+    $ret o.value;
+}
+
+$fn:"Option_@S@_unwrap_or"(Option_@S@ o, @T@ dflt) -> @T@ {
+    $if (o.is_some) {
+        $ret o.value;
+    }
+    $ret dflt;
+}
+
+$fn:"Option_@S@_map"(Option_@S@ o, $fn(@T@) -> @T@ f) -> Option_@S@ {
+    $if (o.is_some) {
+        $ret Option_@S@_some(f(o.value));
+    }
+    $ret o;
+}
+
+$fn:"Option_@S@_and_then"(Option_@S@ o, $fn(@T@) -> Option_@S@ f) -> Option_@S@ {
+    $if (o.is_some) {
+        $ret f(o.value);
+    }
+    $ret o;
+}
+
+$fn:"Option_@S@_filter"(Option_@S@ o, $fn(@T@) -> bool pred) -> Option_@S@ {
+    $if (o.is_some && pred(o.value)) {
+        $ret o;
+    }
+    $ret Option_@S@_none();
+}
+
+$fn:"Option_@S@_or"(Option_@S@ a, Option_@S@ b) -> Option_@S@ {
+    $if (a.is_some) {
+        $ret a;
+    }
+    $ret b;
+}
+
+$fn:"Option_@S@_xor"(Option_@S@ a, Option_@S@ b) -> Option_@S@ {
+    $if (a.is_some && !b.is_some) {
+        $ret a;
+    }
+    $if (!a.is_some && b.is_some) {
+        $ret b;
+    }
+    $ret Option_@S@_none();
+}
+
+# take(o): the value is moved out and o becomes None; replace(o, v) -> the old option
+$fn:"Option_@S@_take"(&Option_@S@ o) -> Option_@S@ {
+    $var: Option_@S@ old <- *o;
+    *o <- Option_@S@_none();
+    $ret old;
+}
+
+$fn:"Option_@S@_replace"(&Option_@S@ o, @T@ v) -> Option_@S@ {
+    $var: Option_@S@ old <- *o;
+    *o <- Option_@S@_some(v);
+    $ret old;
+}
+
+$fn:"Option_@S@_get_or_insert"(&Option_@S@ o, @T@ v) -> @T@ {
+    $if (!o.is_some) {
+        *o <- Option_@S@_some(v);
+    }
+    $ret o.value;
+}
+
+$fn:"Result_@S@_ok"(@T@ v) -> Result_@S@ {
+    $var: Result_@S@ r;
+    r.is_ok <- true;
+    r.value <- v;
+    r.err <- 0;
+    $ret r;
+}
+
+$fn:"Result_@S@_err"(int64 e) -> Result_@S@ {
+    $var: Result_@S@ r;
+    r.is_ok <- false;
+    r.value <- 0;
+    r.err <- e;
+    $ret r;
+}
+
+$fn:"Result_@S@_is_err"(Result_@S@ r) -> bool {
+    $ret !r.is_ok;
+}
+
+$fn:"Result_@S@_unwrap"(Result_@S@ r) -> @T@ {
+    $assert(r.is_ok, "unwrap of Err");
+    $ret r.value;
+}
+
+$fn:"Result_@S@_unwrap_err"(Result_@S@ r) -> int64 {
+    $assert(!r.is_ok, "unwrap_err of Ok");
+    $ret r.err;
+}
+
+$fn:"Result_@S@_unwrap_or"(Result_@S@ r, @T@ dflt) -> @T@ {
+    $if (r.is_ok) {
+        $ret r.value;
+    }
+    $ret dflt;
+}
+
+$fn:"Result_@S@_map"(Result_@S@ r, $fn(@T@) -> @T@ f) -> Result_@S@ {
+    $if (r.is_ok) {
+        $ret Result_@S@_ok(f(r.value));
+    }
+    $ret r;
+}
+
+$fn:"Result_@S@_map_err"(Result_@S@ r, $fn(int64) -> int64 f) -> Result_@S@ {
+    $if (r.is_ok) {
+        $ret r;
+    }
+    $ret Result_@S@_err(f(r.err));
+}
+
+$fn:"Result_@S@_and_then"(Result_@S@ r, $fn(@T@) -> Result_@S@ f) -> Result_@S@ {
+    $if (r.is_ok) {
+        $ret f(r.value);
+    }
+    $ret r;
+}
+
+$fn:"Result_@S@_or_else"(Result_@S@ r, $fn(int64) -> Result_@S@ f) -> Result_@S@ {
+    $if (r.is_ok) {
+        $ret r;
+    }
+    $ret f(r.err);
+}
+
+# ok(r) / err(r): the Option views of a Result
+$fn:"Result_@S@_to_option"(Result_@S@ r) -> Option_@S@ {
+    $if (r.is_ok) {
+        $ret Option_@S@_some(r.value);
+    }
+    $ret Option_@S@_none();
+}
+
+$fn:"Result_@S@_from_option"(Option_@S@ o, int64 err) -> Result_@S@ {
+    $if (o.is_some) {
+        $ret Result_@S@_ok(o.value);
+    }
+    $ret Result_@S@_err(err);
+}
+
+# try_(r, out) -> 0 and *out = value, else the error code: the `?` operator in status form
+$fn:"Result_@S@_try"(Result_@S@ r, &@T@ out) -> int64 {
+    $if (r.is_ok) {
+        *out <- r.value;
+        $ret 0;
+    }
+    $ret r.err;
+}
+# stamp:end

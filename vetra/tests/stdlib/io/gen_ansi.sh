@@ -2,7 +2,7 @@
 # gen_ansi.sh [--check] : the ANSI escape sequences of the terminal part (std-io-library section 6.2) against the host printf utility (ECMA-48 control sequences typed in the
 # generator as printf formats) and the freestanding terminal stubs. The mode queries answer IO_E_NOSYS (no ioctl intrinsic).
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 OUT=$HERE
 if [ "${1:-}" = "--check" ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/genansi.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; fi

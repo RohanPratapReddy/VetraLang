@@ -15,10 +15,10 @@ fi
 export BOOT_COMPILER
 export VTEST_PATH_A="sh $HERE/build_unit.sh"
 unset VTEST_PATH_B
-CASES=${MUTATION_CASES:-"csv_fuzz json_fuzz json_corpus archive_writer excel_diff binfmt_diff"}
+CASES=${MUTATION_CASES:-"csv_tsv/csv_fuzz json_jsonl/json_fuzz json_jsonl/json_corpus archive_bundle/archive_writer excel/excel_diff media_formats/binfmt_diff"}
 rc=0
 for c in $CASES; do
-    S=$RUN/suite_$c; mkdir -p "$S"
+    S=$RUN/suite_$(echo $c | tr / _); mkdir -p "$S/$(dirname $c)"
     cp "$HERE/$c.vtra" "$S/$c.vtra"
     cp "$HERE/$c.expect" "$S/$c.expect"
     sh "$VETRA/tests/tools/vtest.sh" "$S" "$c" > "$RUN/out_good" 2>&1 || { echo "FAIL $c: the exact expectation did not pass"; rc=1; continue; }

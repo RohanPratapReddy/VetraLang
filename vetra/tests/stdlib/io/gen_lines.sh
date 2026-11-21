@@ -3,7 +3,7 @@
 # unterminated last line, read through buffers of 1 to 13 bytes. Expected: the lines joined with '|' with the terminator removed (awk RS="\n", a trailing \r dropped), the
 # line count, the byte total read through read_line (terminators included), and the result of skip_until and read_until on the same text.
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 command -v awk > /dev/null || { echo "SKIP(awk)"; exit 0; }
 OUT=$HERE

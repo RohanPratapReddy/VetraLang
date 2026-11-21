@@ -1,7 +1,7 @@
 #
 $import: $tk::testkit;
 $import: $am::float_methods;
-$import: $sm::numerics_float;
+$import: $sm::numerics::float;
 $fn:"mk"(int64 m, int64 e) -> float64 { $ret num_scalbn(m as float64, e); }
 $buf[float64:300] xr; $buf[float64:300] xi; $buf[float64:300] er; $buf[float64:300] ei; $buf[float64:8] cc;
 $fn:"near"(&[float64] g, &[float64] e, int64 n, float64 tol) -> bool { $var: int64 i <- 0; $var: float64 mx <- 1.0; $var: float64 er <- 0.0; $while (i < n) { $var: float64 d <- g[i as uint64] - e[i as uint64]; $if (d < 0.0) { d <- 0.0 - d; } $if (!(d == d)) { $ret false; } $if (d > er) { er <- d; } $var: float64 m <- e[i as uint64]; $if (m < 0.0) { m <- 0.0 - m; } $if (m > mx) { mx <- m; } i += 1; } $ret er <= tol * mx; }

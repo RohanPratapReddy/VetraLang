@@ -1,0 +1,397 @@
+$lang: 1;
+# dataflow.vtra : the link pass canonical_dataflow and the semantic hash (docs/platform/vbf/29 sections 8 and 9). A pure function of one block is turned into the expression DAG
+# of its returned value: hash consed nodes, parameters by position, no names, no temporaries, no block order. Calls to small pure leaf functions are inlined first (vbf_pass_inline,
+# repeated until nothing changes), copies vanish, operands of commutative operations are ordered by a structural key, neutral elements are removed and a closed set of exact identities
+# is applied while the nodes are built. The normal form is a byte string (nodes in post order from the returned value); the semantic hash is SHA-256 of it.
+#
+#   vbf_cd_prepare(&VbfModule m, &VbfDiag d) -> int64                   inline every call of a small pure leaf function (repeated), status 0 or 1
+#   vbf_cd_build(&VbfModule m, uint64 fi, uint64 flags, &VbfDiag d) -> int64    build the DAG of local function index fi; status 0, 2 not a single block pure function with a returned value,
+#                                                                       3 an operation or operand the DAG does not model (memory, call, branch, global address)
+#   vbf_cd_normal_form(&[uint8] out, &uint64 n) -> int64                the serialized normal form of the last build (0 ok, 1 buffer too small)
+#   vbf_cd_node_count() -> uint64                                       nodes reachable from the returned value in the last build
+#   vbf_semantic_hash(&VbfModule m, uint64 fi, uint64 flags, &[uint8] out32, &VbfDiag d) -> int64    prepare, build, hash: status as vbf_cd_build, 0 with out32 filled
+#   vbf_cd_same(&VbfModule m, uint64 fa, &VbfModule n, uint64 fb, uint64 flags, &VbfDiag d) -> int64   1 when both functions have the same semantic hash, 0 when not, minus one on a status
+# flags: 1 exact identities (always applied), 2 named function identities (class B of doc 29), 4 relax the sign of zero in x + 0 (class C). vbf_cd_default_flags() is 7.
+
+$import: $sc::hash::traits;
+$import: $sc::hash::digest_sha256;
+$import: ../../pools;
+$import: ../../operations;
+$import: ../../functions;
+$import: ../../container;
+$import: ./prune;
+
+$const: uint64 VBF_CD_MAX <- 4096;
+$const: uint64 VBF_CD_NIL <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 VBF_CD_PARAM <- 0x1000;
+$const: uint64 VBF_CD_FCONST <- 0x12;
+$const: uint64 VBF_CD_ICONST <- 0x10;
+
+$struct:VbfCdSt {
+    uint64 n; uint64 root; uint64 flags; uint64 nparams; uint64 ordn;
+    Arr[uint64:4096] kind; Arr[uint64:4096] tsig; Arr[uint64:4096] pay;
+    Arr[uint64:4096] x0; Arr[uint64:4096] x1; Arr[uint64:4096] x2; Arr[uint64:4096] key;
+    Arr[uint64:4096] idx; Arr[uint64:4096] order;
+    Arr[uint64:16384] vm;
+    Arr[uint64:64] psig; uint64 rsig;
+}
+$static: VbfCdSt vbf_cd;
+$static: VbfBody vbf_cd_body;
+$static: VbfPassStats vbf_cd_pst;
+$buf[uint8:262144] vbf_cd_nf;
+$static: uint64 vbf_cd_nfn <- 0;
+
+$fn:"vbf_cd_default_flags"() -> uint64 { $ret 7; }
+
+# the signature of a type row, independent of the row number: tag, then the field, vectors with the signature of the element and the lane count
+$fn:"vbf_cd_tsig"(&VbfModule m, uint64 t) -> uint64 {
+    $var: uint64 e <- 0;
+    $if (m.ty_tag[t] == 4) {
+        e <- m.ty_a[t];
+        $ret 4 | ((((m.ty_tag[e] as uint64) | (m.ty_a[e] <&s 8)) & 0xFFFFFF) <&s 8) | (m.ty_b[t] <&s 40);
+    }
+    $ret (m.ty_tag[t] as uint64) | ((m.ty_a[t] & 0xFFFF) <&s 8) | ((m.ty_b[t] & 0xFFFF) <&s 24);
+}
+
+$fn:"vbf_cd_isfloat"(uint64 sig) -> bool { $ret (sig & 255) == 2; }
+$fn:"vbf_cd_fkind"(uint64 sig) -> uint64 { $ret (sig >&s 8) & 0xFFFF; }
+
+# bit patterns of the constants the rewrites name, by float kind (0 f16, 1 bf16, 2 f32, 3 f64): 0 zero, 1 one, 2 two, 3 e, 4 minus one, 5 minus zero, 6 one half
+$fn:"vbf_cd_fbits"(uint64 kind, uint64 which) -> uint64 {
+    $var: uint64 one <- 0x3C00;
+    $var: uint64 two <- 0x4000;
+    $var: uint64 ee <- 0x4170;
+    $var: uint64 half <- 0x3800;
+    $var: uint64 sign <- 0x8000;
+    $if (kind == 1) { one <- 0x3F80; ee <- 0x402F; half <- 0x3F00; }
+    $if (kind == 2) { one <- 0x3F800000; two <- 0x40000000; ee <- 0x402DF854; half <- 0x3F000000; sign <- 0x80000000; }
+    $if (kind == 3) { one <- 0x3FF0000000000000; two <- 0x4000000000000000; ee <- 0x4005BF0A8B145769; half <- 0x3FE0000000000000; sign <- 0x8000000000000000; }
+    $if (which == 0) { $ret 0; }
+    $if (which == 1) { $ret one; }
+    $if (which == 2) { $ret two; }
+    $if (which == 3) { $ret ee; }
+    $if (which == 4) { $ret one | sign; }
+    $if (which == 5) { $ret sign; }
+    $ret half;
+}
+
+$fn:"vbf_cd_mix"(uint64 a, uint64 b) -> uint64 { $ret hash_traits_combine(a, hash_traits_splitmix64(b)); }
+
+$fn:"vbf_cd_keyof"(uint64 id) -> uint64 {
+    $var: uint64 h <- hash_traits_splitmix64(vbf_cd.kind[id]);
+    h <- vbf_cd_mix(h, vbf_cd.tsig[id]);
+    h <- vbf_cd_mix(h, vbf_cd.pay[id]);
+    $if (vbf_cd.x0[id] != VBF_CD_NIL) { h <- vbf_cd_mix(h, vbf_cd.key[vbf_cd.x0[id]]); }
+    $if (vbf_cd.x1[id] != VBF_CD_NIL) { h <- vbf_cd_mix(h, vbf_cd.key[vbf_cd.x1[id]]); }
+    $if (vbf_cd.x2[id] != VBF_CD_NIL) { h <- vbf_cd_mix(h, vbf_cd.key[vbf_cd.x2[id]]); }
+    $ret h;
+}
+
+# a node, shared when an equal node exists; VBF_CD_NIL when the table is full
+$fn:"vbf_cd_node"(uint64 kind, uint64 sig, uint64 pay, uint64 a, uint64 b, uint64 c) -> uint64 {
+    $var: uint64 k <- 0;
+    $while (k < vbf_cd.n) {
+        $if (vbf_cd.kind[k] == kind && vbf_cd.tsig[k] == sig && vbf_cd.pay[k] == pay && vbf_cd.x0[k] == a && vbf_cd.x1[k] == b && vbf_cd.x2[k] == c) { $ret k; }
+        k += 1;
+    }
+    $if (vbf_cd.n >= VBF_CD_MAX) { $ret VBF_CD_NIL; }
+    k <- vbf_cd.n;
+    vbf_cd.kind[k] <- kind; vbf_cd.tsig[k] <- sig; vbf_cd.pay[k] <- pay; vbf_cd.x0[k] <- a; vbf_cd.x1[k] <- b; vbf_cd.x2[k] <- c;
+    vbf_cd.key[k] <- vbf_cd_keyof(k);
+    vbf_cd.n += 1;
+    $ret k;
+}
+
+$fn:"vbf_cd_is_fc"(uint64 n, uint64 which) -> bool {
+    $if (n == VBF_CD_NIL || vbf_cd.kind[n] != VBF_CD_FCONST) { $ret false; }
+    $ret vbf_cd.pay[n] == vbf_cd_fbits(vbf_cd_fkind(vbf_cd.tsig[n]), which);
+}
+
+$fn:"vbf_cd_fc"(uint64 sig, uint64 which) -> uint64 {
+    $ret vbf_cd_node(VBF_CD_FCONST, sig, vbf_cd_fbits(vbf_cd_fkind(sig), which), VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL);
+}
+
+$fn:"vbf_cd_commutes"(uint64 op) -> bool {
+    $if (op == 0x20 || op == 0x2A || op == 0x40 || op == 0x41 || op == 0x42) { $ret true; }
+    $if (op == 0x68 || op == 0x6A) { $ret true; }
+    $if (op == 0x1A8 + 2 || op == 0x1A8 + 3 || op == 0x1A8 + 4) { $ret true; }
+    $if (op == 0x1A8 + 7 || op == 0x1A8 + 8) { $ret true; }
+    $if (op == 0x1B8 || op == 0x1B9 || op == 0x1BC || op == 0x1BE || op == 0x1C1 || op == 0x1C2) { $ret true; }
+    $if (op == 0x1D0 || op == 0x1D2) { $ret true; }
+    $if (op == 0x100 || op == 0x102 || op == 0x108 || op == 0x109) { $ret true; }
+    $ret false;
+}
+
+# the value of an exact point: the op of a unary float operation at the constant of which0 gives the constant of the result (which code), or 0xFF
+$fn:"vbf_cd_point"(uint64 op, uint64 which0) -> uint64 {
+    $if (which0 == 0) {
+        $if (op == 0x160 || op == 0x17F || op == 0x167 || op == 0x16D || op == 0x181) { $ret 1; }
+        $if (op == 0x161 || op == 0x163 || op == 0x166 || op == 0x168 || op == 0x169 || op == 0x16B || op == 0x16C || op == 0x16F || op == 0x171 || op == 0x16E) { $ret 0; }
+        $if (op == 0x172 || op == 0x173 || op == 0x70 || op == 0x17C) { $ret 0; }
+        $if (op == 0x17D) { $ret 6; }
+    }
+    $if (which0 == 1) {
+        $if (op == 0x162 || op == 0x164 || op == 0x165) { $ret 0; }
+        $if (op == 0x70) { $ret 1; }
+    }
+    $ret 0xFF;
+}
+
+$fn:"vbf_cd_other"(uint64 a, uint64 b, uint64 which) -> uint64 {
+    $if (vbf_cd_is_fc(a, which)) { $ret b; }
+    $if (vbf_cd_is_fc(b, which)) { $ret a; }
+    $ret VBF_CD_NIL;
+}
+
+# build an operation node with the identities and the operand order (the heart of the pass)
+$fn:"vbf_cd_mk"(uint64 op, uint64 sig, uint64 pay, uint64 a, uint64 b, uint64 c) -> uint64 {
+    $var: uint64 t <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 fl <- vbf_cd.flags;
+    $var: uint64 pt <- 0;
+    $if (vbf_cd_isfloat(sig) && (fl & 1) != 0) {
+        # fsub becomes the sum with the negated operand (exact in IEEE 754)
+        $if (op == 0x69) { t <- vbf_cd_mk(0x6E, sig, 0, b, VBF_CD_NIL, VBF_CD_NIL); $ret vbf_cd_mk(0x68, sig, 0, a, t, VBF_CD_NIL); }
+        $if (op == 0x6E) {
+            $if (vbf_cd.kind[a] == 0x6E) { $ret vbf_cd.x0[a]; }
+            $if (vbf_cd.kind[a] == VBF_CD_FCONST) { $ret vbf_cd_node(VBF_CD_FCONST, sig, vbf_cd.pay[a] ^ vbf_cd_fbits(vbf_cd_fkind(sig), 5), VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL); }
+        }
+        $if (op == 0x6F) {
+            $if (vbf_cd.kind[a] == 0x6F) { $ret a; }
+            $if (vbf_cd.kind[a] == 0x6E) { $ret vbf_cd_mk(0x6F, sig, 0, vbf_cd.x0[a], VBF_CD_NIL, VBF_CD_NIL); }
+        }
+        $if (op == 0x6A) { u <- vbf_cd_other(a, b, 1); $if (u != VBF_CD_NIL) { $ret u; } }
+        $if (op == 0x6B && vbf_cd_is_fc(b, 1)) { $ret a; }
+        $if (op == 0x68) {
+            u <- vbf_cd_other(a, b, 5); $if (u != VBF_CD_NIL) { $ret u; }
+            $if ((fl & 4) != 0) { u <- vbf_cd_other(a, b, 0); $if (u != VBF_CD_NIL) { $ret u; } }
+        }
+        $if (op == 0x1A8) {
+            $if (vbf_cd_is_fc(b, 2)) { $ret vbf_cd_mk(0x6A, sig, 0, a, a, VBF_CD_NIL); }
+            $if (vbf_cd_is_fc(b, 1)) { $ret a; }
+            $if (vbf_cd_is_fc(b, 0)) { $ret vbf_cd_fc(sig, 1); }
+            $if (vbf_cd_is_fc(b, 4)) { $ret vbf_cd_mk(0x6B, sig, 0, vbf_cd_fc(sig, 1), a, VBF_CD_NIL); }
+            $if ((fl & 2) != 0 && vbf_cd_is_fc(a, 3)) { $ret vbf_cd_mk(0x160, sig, 0, b, VBF_CD_NIL, VBF_CD_NIL); }
+            $if ((fl & 2) != 0 && vbf_cd_is_fc(a, 2)) { $ret vbf_cd_mk(0x17F, sig, 0, b, VBF_CD_NIL, VBF_CD_NIL); }
+        }
+        $if (a != VBF_CD_NIL && b == VBF_CD_NIL && vbf_cd.kind[a] == VBF_CD_FCONST) {
+            pt <- vbf_cd_point(op, 0xFF);
+            $if (vbf_cd_is_fc(a, 0)) { pt <- vbf_cd_point(op, 0); }
+            $else $if (vbf_cd_is_fc(a, 1)) { pt <- vbf_cd_point(op, 1); }
+            $if (pt != 0xFF) { $ret vbf_cd_fc(sig, pt); }
+        }
+        $if ((fl & 2) != 0) {
+            # 1 / (1 + exp(-y)) is the logistic function; log(1 + exp(y)) is the softplus function
+            $if (op == 0x6B && vbf_cd_is_fc(a, 1) && vbf_cd.kind[b] == 0x68) {
+                w <- vbf_cd_other(vbf_cd.x0[b], vbf_cd.x1[b], 1);
+                $if (w != VBF_CD_NIL && vbf_cd.kind[w] == 0x160 && vbf_cd.kind[vbf_cd.x0[w]] == 0x6E) { $ret vbf_cd_mk(0x17D, sig, 0, vbf_cd.x0[vbf_cd.x0[w]], VBF_CD_NIL, VBF_CD_NIL); }
+            }
+            $if (op == 0x162 && vbf_cd.kind[a] == 0x68) {
+                w <- vbf_cd_other(vbf_cd.x0[a], vbf_cd.x1[a], 1);
+                $if (w != VBF_CD_NIL && vbf_cd.kind[w] == 0x160) { $ret vbf_cd_mk(0x17E, sig, 0, vbf_cd.x0[w], VBF_CD_NIL, VBF_CD_NIL); }
+            }
+        }
+    }
+    $if ((fl & 1) != 0 && vbf_cd_commutes(op) && a != VBF_CD_NIL && b != VBF_CD_NIL) {
+        $if (vbf_cd.key[b] < vbf_cd.key[a]) { t <- a; a <- b; b <- t; }
+    }
+    $ret vbf_cd_node(op, sig, pay, a, b, c);
+}
+
+$fn:"vbf_cd_prepare"(&VbfModule m, &VbfDiag d) -> int64 {
+    $var: uint64 it <- 0;
+    $var: int64 st <- 0;
+    $while (it < 8) {
+        vbf_cd_pst.inlined <- 0;
+        st <- vbf_pass_inline(m, 4096, &vbf_cd_pst, d);
+        $if (st != 0) { $ret 1; }
+        $if (vbf_cd_pst.inlined == 0) { $ret 0; }
+        it += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vbf_cd_bad"(&VbfDiag d, str why) -> int64 { $ret vbf_fail(d, "dataflow", "V18.01", why); }
+
+$fn:"vbf_cd_off"(uint64 op) -> uint64 { $if (op == 0x10) { $ret 1; } $ret 0; }
+
+$fn:"vbf_cd_build"(&VbfModule m, uint64 fi, uint64 flags, &VbfDiag d) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 ia <- 0;
+    $var: str tpl <- "";
+    $var: uint64 j <- 0;
+    $var: uint64 at <- 0;
+    $var: Arr[uint64:4] arg;
+    $var: uint64 na <- 0;
+    $var: uint64 pay <- 0;
+    $var: uint64 sig <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 cn <- 0;
+    $var: uint64 res <- 0;
+    vbf_cd.n <- 0; vbf_cd.flags <- flags; vbf_cd.root <- VBF_CD_NIL;
+    $if (fi >= m.nfn) { $ret vbf_cd_bad(d, "function index beyond the module"); }
+    $if (vbf_body_decode(m, m.fn_uid[fi], m.flow[0:m.flowlen], m.fn_at[fi], 0, &vbf_cd_body, d) != 0) { $ret 1; }
+    $if (vbf_cd_body.nblocks != 1) { vbf_cd_bad(d, "canonical_dataflow needs a function of one block"); $ret 2; }
+    vbf_cd.nparams <- vbf_cd_body.nparams;
+    $if (vbf_cd_body.nparams > 64) { vbf_cd_bad(d, "more than 64 parameters"); $ret 3; }
+    k <- 0;
+    $while (k < vbf_cd_body.nparams) {
+        sig <- vbf_cd_tsig(m, vbf_cd_body.vt[k] as uint64);
+        vbf_cd.psig[k] <- sig;
+        id <- vbf_cd_node(VBF_CD_PARAM, sig, k, VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL);
+        $if (id == VBF_CD_NIL) { vbf_cd_bad(d, "node table full"); $ret 3; }
+        vbf_cd.vm[k] <- id;
+        k += 1;
+    }
+    vbf_cd.rsig <- vbf_cd_tsig(m, m.ty_b[m.ent_type[vbf_cd_body.uid]]);
+    k <- 0;
+    $while (k < vbf_cd_body.ninsns) {
+        op <- vbf_cd_body.i_op[k] as uint64;
+        ia <- vbf_cd_body.i_arg[k] as uint64;
+        $if (op == 0x00) { vbf_cd.root <- vbf_cd.vm[vbf_cd_body.a_x[ia] as uint64]; $ret 0; }
+        $if (op == 0x0C) {
+            vbf_cd.root <- vbf_cd_node(VBF_CD_ICONST, vbf_cd.rsig, vbf_cd_body.a_x[ia] as uint64, VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL);
+            $ret 0;
+        }
+        $if (op == 0xC1) {
+            # an indirect call through a callable value is an opaque node keyed by the callee node, the argument nodes and the function type; the callable parameter stays a parameter
+            res <- vbf_cd_body.i_res[k] as uint64;
+            $if (res == VBF_NONE || vbf_cd_body.a_y[ia + 2] > 2) { vbf_cd_bad(d, "indirect call with no result or more than two arguments"); $ret 3; }
+            sig <- vbf_cd_tsig(m, vbf_cd_body.vt[res] as uint64);
+            arg[0] <- vbf_cd.vm[vbf_cd_body.a_x[ia] as uint64];
+            arg[1] <- VBF_CD_NIL; arg[2] <- VBF_CD_NIL;
+            j <- 0;
+            $while (j < vbf_cd_body.a_y[ia + 2] as uint64) { arg[1 + j] <- vbf_cd.vm[vbf_cd_body.lpool[vbf_cd_body.a_x[ia + 2] as uint64 + j] as uint64]; j += 1; }
+            pay <- vbf_cd_mix(0, vbf_cd_tsig(m, vbf_cd_body.a_x[ia + 1] as uint64));
+            id <- vbf_cd_node(0xC1, sig, pay, arg[0], arg[1], arg[2]);
+            $if (id == VBF_CD_NIL) { vbf_cd_bad(d, "node table full"); $ret 3; }
+            vbf_cd.vm[res] <- id;
+            k += 1;
+            $continue;
+        }
+        $if (op == 0x0B || vbf_op_class(op) != 1 || !vbf_op_pure(op)) { vbf_cd_bad(d, "operation outside the pure dataflow subset"); $ret 3; }
+        res <- vbf_cd_body.i_res[k] as uint64;
+        sig <- vbf_cd_tsig(m, vbf_cd_body.vt[res] as uint64);
+        $if (op == 0x12) {
+            id <- vbf_cd_node(VBF_CD_FCONST, sig, vbf_cd_body.a_x[ia + 1] as uint64, VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL);
+        } $else $if (op == 0x10 || (op >= 0x18 && op <= 0x1C)) {
+            id <- vbf_cd_node(VBF_CD_ICONST, sig, vbf_cd_body.a_x[ia + vbf_cd_off(op)] as uint64, VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL);
+        } $else $if (op == 0x13) {
+            $if (vbf_cd_isfloat(sig)) { id <- vbf_cd_fc(sig, 0); } $else { id <- vbf_cd_node(VBF_CD_ICONST, sig, 0, VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL); }
+        } $else $if (op == 0x14) {
+            cn <- vbf_cd_body.a_x[ia] as uint64;
+            $if (m.cn_kind[cn] == 1) { id <- vbf_cd_node(VBF_CD_FCONST, sig, m.cn_a[cn], VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL); }
+            $else $if (m.cn_kind[cn] == 0) { id <- vbf_cd_node(VBF_CD_ICONST, sig, m.cn_a[cn], VBF_CD_NIL, VBF_CD_NIL, VBF_CD_NIL); }
+            $else { vbf_cd_bad(d, "aggregate or address constant"); $ret 3; }
+        } $else {
+            tpl <- vbf_op_tpl(op);
+            na <- 0; pay <- 0; j <- 0;
+            arg[0] <- VBF_CD_NIL; arg[1] <- VBF_CD_NIL; arg[2] <- VBF_CD_NIL;
+            $while (j < tpl.len) {
+                at <- ia + j;
+                $if (tpl[j] == 'v') {
+                    $if (na >= 3) { vbf_cd_bad(d, "more than three value operands"); $ret 3; }
+                    arg[na] <- vbf_cd.vm[vbf_cd_body.a_x[at] as uint64]; na += 1;
+                } $else $if (tpl[j] == 't') { pay <- vbf_cd_mix(pay, vbf_cd_tsig(m, vbf_cd_body.a_x[at] as uint64)); }
+                $else $if (tpl[j] == 'f') { $if (vbf_cd_body.a_x[at] != 0) { pay <- vbf_cd_mix(pay, vbf_cd_body.a_x[at] as uint64); } }
+                $else $if (tpl[j] == 's' || tpl[j] == 'u' || tpl[j] == 'b' || tpl[j] == 'o') { pay <- vbf_cd_mix(pay, vbf_cd_body.a_x[at] as uint64); }
+                $else { vbf_cd_bad(d, "operand form outside the pure dataflow subset"); $ret 3; }
+                j += 1;
+            }
+            id <- vbf_cd_mk(op, sig, pay, arg[0], arg[1], arg[2]);
+        }
+        $if (id == VBF_CD_NIL) { vbf_cd_bad(d, "node table full"); $ret 3; }
+        vbf_cd.vm[res] <- id;
+        k += 1;
+    }
+    vbf_cd_bad(d, "no returned value");
+    $ret 2;
+}
+
+# post order numbering from node n: operands in stored order (commutative operands are already ordered)
+$fn:"vbf_cd_number"(uint64 n) {
+    $if (vbf_cd.idx[n] != VBF_CD_NIL) { $ret; }
+    $if (vbf_cd.x0[n] != VBF_CD_NIL) { vbf_cd_number(vbf_cd.x0[n]); }
+    $if (vbf_cd.x1[n] != VBF_CD_NIL) { vbf_cd_number(vbf_cd.x1[n]); }
+    $if (vbf_cd.x2[n] != VBF_CD_NIL) { vbf_cd_number(vbf_cd.x2[n]); }
+    vbf_cd.idx[n] <- vbf_cd.ordn;
+    vbf_cd.order[vbf_cd.ordn] <- n;
+    vbf_cd.ordn += 1;
+    $ret;
+}
+
+$fn:"vbf_cd_node_count"() -> uint64 { $ret vbf_cd.ordn; }
+
+$fn:"vbf_cd_put"(uint64 at, uint64 v, uint64 bytes) -> uint64 {
+    $var: uint64 j <- 0;
+    $while (j < bytes) { vbf_cd_nf[at + j] <- ((v >&s (8 * j)) & 255) as uint8; j += 1; }
+    $ret at + bytes;
+}
+
+$fn:"vbf_cd_normal_form"(&[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 cnt <- 0;
+    k <- 0;
+    $while (k < vbf_cd.n) { vbf_cd.idx[k] <- VBF_CD_NIL; k += 1; }
+    vbf_cd.ordn <- 0;
+    $if (vbf_cd.root == VBF_CD_NIL) { $ret 1; }
+    vbf_cd_number(vbf_cd.root);
+    p <- vbf_cd_put(p, vbf_cd.nparams, 4);
+    k <- 0;
+    $while (k < vbf_cd.nparams) { p <- vbf_cd_put(p, vbf_cd.psig[k], 8); k += 1; }
+    p <- vbf_cd_put(p, vbf_cd.rsig, 8);
+    p <- vbf_cd_put(p, vbf_cd.ordn, 4);
+    k <- 0;
+    $while (k < vbf_cd.ordn) {
+        id <- vbf_cd.order[k];
+        p <- vbf_cd_put(p, vbf_cd.kind[id], 2);
+        p <- vbf_cd_put(p, vbf_cd.tsig[id], 8);
+        p <- vbf_cd_put(p, vbf_cd.pay[id], 8);
+        cnt <- 0;
+        $if (vbf_cd.x0[id] != VBF_CD_NIL) { cnt += 1; }
+        $if (vbf_cd.x1[id] != VBF_CD_NIL) { cnt += 1; }
+        $if (vbf_cd.x2[id] != VBF_CD_NIL) { cnt += 1; }
+        p <- vbf_cd_put(p, cnt, 1);
+        $if (vbf_cd.x0[id] != VBF_CD_NIL) { p <- vbf_cd_put(p, vbf_cd.idx[vbf_cd.x0[id]], 4); }
+        $if (vbf_cd.x1[id] != VBF_CD_NIL) { p <- vbf_cd_put(p, vbf_cd.idx[vbf_cd.x1[id]], 4); }
+        $if (vbf_cd.x2[id] != VBF_CD_NIL) { p <- vbf_cd_put(p, vbf_cd.idx[vbf_cd.x2[id]], 4); }
+        $if (p + 64 > 262144) { $ret 1; }
+        k += 1;
+    }
+    p <- vbf_cd_put(p, vbf_cd.idx[vbf_cd.root], 4);
+    $if (p > out.len) { $ret 1; }
+    k <- 0;
+    $while (k < p) { out[k] <- vbf_cd_nf[k]; k += 1; }
+    *n <- p;
+    vbf_cd_nfn <- p;
+    $ret 0;
+}
+
+$fn:"vbf_semantic_hash"(&VbfModule m, uint64 fi, uint64 flags, &[uint8] out32, &VbfDiag d) -> int64 {
+    $var: Sha256 s;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    st <- vbf_cd_build(m, fi, flags, d);
+    $if (st != 0) { $ret st; }
+    $if (vbf_cd_normal_form(vbf_cd_nf[0:262144], &n) != 0) { $ret vbf_cd_bad(d, "normal form buffer too small"); }
+    hash_sha256_init(&s);
+    hash_sha256_update(&s, "VBFsem1");
+    hash_sha256_update(&s, vbf_cd_nf[0:n]);
+    hash_sha256_finish(&s, out32);
+    $ret 0;
+}
+
+$buf[uint8:32] vbf_cd_ha;
+$buf[uint8:32] vbf_cd_hb;
+
+$fn:"vbf_cd_same"(&VbfModule m, uint64 fa, &VbfModule n, uint64 fb, uint64 flags, &VbfDiag d) -> int64 {
+    $var: uint64 k <- 0;
+    $if (vbf_semantic_hash(m, fa, flags, vbf_cd_ha[0:32], d) != 0) { $ret 0 - 1; }
+    $if (vbf_semantic_hash(n, fb, flags, vbf_cd_hb[0:32], d) != 0) { $ret 0 - 1; }
+    $while (k < 32) { $if (vbf_cd_ha[k] != vbf_cd_hb[k]) { $ret 0; } k += 1; }
+    $ret 1;
+}

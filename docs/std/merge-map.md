@@ -43,9 +43,9 @@ Old name to new name for every library merged by the merge pass. A merged librar
 | Old | New |
 | :--- | :--- |
 | `std/math/advmath_<area>/<part>.vtra` for area in calculus_limits, catalog, combinatorics_prob, diffeq, discrete_calculus, discrete_math, discrete_transforms, geometry_fields, roots_optimize, series_approx | `std/math/advanced_math/<area>_<part>.vtra` |
-| `std/math/advmath_common/{fixed,gate,rational}.vtra` | `std/math/advanced_math_common/{fixed,gate,rational}.vtra` (a plain folder, not a package: the other math modules import it, and a package would make an import cycle) |
-| `std/math/advmath_float/*`, `std/math/advmath_symbolic/*` | `std/math/advanced_math_float/float_*`, `symbolic_*` (language level six, so not merged into the level one `advanced_math`) |
-| `$sm::advmath_<area>` | `$sm::advanced_math` (float and symbolic: `$sm::advanced_math_float`) |
+| `std/math/advmath_common/{fixed,gate,rational}.vtra` | `std/math/advanced_math/common/{fixed,gate,rational}.vtra` (a plain folder, not a package: the other math modules import it, and a package would make an import cycle) |
+| `std/math/advmath_float/*`, `std/math/advmath_symbolic/*` | `std/math/advanced_math/float/float_*`, `symbolic_*` (language level six, so not merged into the level one `advanced_math`) |
+| `$sm::advmath_<area>` | `$sm::advanced_math::base` (float and symbolic: `$sm::advanced_math::float`) |
 | `../advmath_common/<part>` | `../advanced_math_common/<part>` |
 | `adv_member_name(i)` data (`advmath_<area>`) | the area name (`calculus_limits`, ...); `adv_member_doc` and the catalog host rows name `std-advanced-math-library` |
 | `docs/std/math/std-advmath-<area>-library.md`, `std-advmath-catalog-index.md` | sections of `docs/std/math/std-advanced-math-library.md`; offsets: calculus-limits 8, combinatorics-prob 17, diffeq 23, discrete-calculus 30, discrete-math 31, discrete-transforms 32, geometry-fields 33, roots-optimize 39, series-approx 47, catalog-index 63 |

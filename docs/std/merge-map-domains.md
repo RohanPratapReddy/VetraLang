@@ -15,12 +15,12 @@ Language levels are kept apart as for `advanced_math_float`: a level six or leve
 | `ml_preprocessing_features`, `ml_linear_svm_neighbors`, `ml_trees_ensembles`, `ml_unsupervised_manifold`, `ml_eval_pipelines_datasets` (part `core` each) | `machine_learning/{preprocessing_features,linear_support_vector_neighbors,trees_ensembles,unsupervised_manifold,evaluation_pipelines_datasets}` |
 | `dataloader_tensordata/{core,generic}` (level eight) | `deep_learning_data_loading/{data_loading_core,data_loading_generic}` (separate module: level eight) |
 | `ml_core/core` (level eight) | `machine_learning_estimator/estimator` (separate module: level eight) |
-| `$sm::<old module>` | `$sm::deep_learning`, `$sm::machine_learning`, `$sm::deep_learning_data_loading`, `$sm::machine_learning_estimator` |
+| `$sm::<old module>` | `$sm::deep_learning::base`, `$sm::machine_learning::base`, `$sm::deep_learning::data_loading`, `$sm::machine_learning::estimator` |
 | `std-dl-library.md` (first, offset 0) | `std-deep-learning-library.md` |
 | `std-dl-layers-functional` 8, `std-dl-optimizers-schedules` 14, `std-dl-data-amp-distributions` 18, `std-dl-distributed-compiler-deploy` 24, `std-dl-domains-vision-text-audio` 29, `std-dataloader-and-tensordata` 34, `std-model-format-and-serialization` 45, `std-quantization-compression` 51, `std-dl-training` 63, `std-dl-airllm` 78, `std-dl-vllm` 91, `std-dl-pipeline-utils` 104 (each `-library.md`) | sections of `docs/std/ml-dl/std-deep-learning-library.md` (offset in the row) |
 | `std-ml-library.md` (first, offset 0) | `std-machine-learning-library.md` |
 | `std-ml-preprocessing-features` 6, `std-ml-linear-svm-neighbors` 13, `std-ml-trees-ensembles` 19, `std-ml-unsupervised-manifold` 27, `std-ml-eval-pipelines-datasets` 32 | sections of `std-machine-learning-library.md` |
-| tests (suite `tests/stdlib/ml_dl`) | unchanged names; only the imports changed (`$sm::deep_learning`, ...) |
+| tests (suite `tests/stdlib/ml_dl`) | unchanged names; only the imports changed (`$sm::deep_learning::base`, ...) |
 
 ## Batch 10: physical sciences (`std/science`, root `$sm`)
 
@@ -28,7 +28,7 @@ Language levels are kept apart as for `advanced_math_float`: a level six or leve
 | :--- | :--- |
 | `science/core` (dimensions, constants, uncertainty), `mechanics/core`, `optics/core`, `thermodynamics/core`, `electrodynamics/core`, `electrical_powersystems/core`, `quantum/core` (level one) | `physics/{foundations,mechanics,optics,thermodynamics,electrodynamics,electrical_power_systems,quantum}` |
 | `science_float/physics` (level six) | `physics_float/physics` (stays a separate module: level six) |
-| `$sm::science`, `$sm::mechanics`, ..., `$sm::science_float` | `$sm::physics`, `$sm::physics_float` |
+| `$sm::science`, `$sm::mechanics`, ..., `$sm::science_float` | `$sm::physics::base`, `$sm::physics::float` |
 | `std-science-library.md` (first) | `std-physics-library.md` |
 | `std-science-mechanics-kinematics` 8, `std-science-optics` 19, `std-science-thermodynamics` 28, `std-science-electrodynamics` 39, `std-science-electrical-powersystems` 46, `std-science-quantum` 61 | sections of `std-physics-library.md` |
 | tests (suite `tests/stdlib/science`) | unchanged names |

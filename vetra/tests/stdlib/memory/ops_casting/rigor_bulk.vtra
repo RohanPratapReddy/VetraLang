@@ -1,0 +1,93 @@
+$lang: 1;
+# rigor_bulk : differential run of the byte operations of memory_ops_casting against Python bytearray and bytes (expected digests computed once from the fixed seed
+# generator, 3 seeds of 300 steps on a 96 byte buffer of a small alphabet): copy_within with every range error (overlapping moves included), mem_set, mem_swap_nonoverlapping,
+# mem_cmp ordering, mem_chr, mem_rchr, mem_count_byte and mem_search (empty needles included); plus the documented error codes and edge lengths.
+$import: $sup::chk;
+$import: $sup::lcg;
+$import: $stdlib::memory::ops_casting;
+$buf[uint8:96] bf;
+$buf[uint8:96] nd;
+$static: uint64 acc;
+$fn:"fold"(uint64 v) { acc <- acc * 31 + v; $ret; }
+$fn:"foldbuf"() { $var: uint64 i <- 0; $while (i < 96) { fold(bf[i] as uint64); i += 1; } $ret; }
+$fn:"digest"(uint64 seed, uint64 iters) -> uint64 {
+    $var: uint64 it <- 0; $var: uint64 op <- 0; $var: uint64 i <- 0;
+    $var: uint64 s <- 0; $var: uint64 e <- 0; $var: uint64 d <- 0; $var: uint64 n <- 0; $var: uint64 v <- 0;
+    $var: uint64 a <- 0; $var: uint64 c <- 0; $var: uint64 s2 <- 0; $var: uint64 l2 <- 0; $var: uint64 hl <- 0; $var: uint64 out <- 0;
+    $var: int64 st <- 0;
+    acc <- 1;
+    lcg_seed(seed);
+    $while (i < 96) { bf[i] <- lcg_below(8) as uint8; i += 1; }
+    $while (it < iters) {
+        op <- lcg_below(6);
+        $if (op == 0) {
+            s <- lcg_below(97); e <- lcg_below(97); d <- lcg_below(97);
+            st <- copy_within($slice(bf, 96), s, e, d);
+            fold(st as uint64); foldbuf();
+        }
+        $if (op == 1) {
+            d <- lcg_below(97); v <- lcg_below(8); n <- lcg_below(97 - d);
+            mem_set(bf + d, v as uint8, n); foldbuf();
+        }
+        $if (op == 2) {
+            a <- lcg_below(49); n <- lcg_below(49 - a); c <- 48 + lcg_below(49 - n);
+            mem_swap_nonoverlapping(bf + a, bf + c, n); foldbuf();
+        }
+        $if (op == 3) {
+            s <- lcg_below(97); n <- lcg_below(97 - s); s2 <- lcg_below(97); l2 <- lcg_below(97 - s2);
+            fold(mem_cmp(bf[s:s + n], bf[s2:s2 + l2]) as int64 as uint64);
+        }
+        $if (op == 4) {
+            v <- lcg_below(8); hl <- lcg_below(97);
+            $if (mem_chr(bf[0:hl], v as uint8, &out)) { fold(out); } $else { fold(1000); }
+            $if (mem_rchr(bf[0:hl], v as uint8, &out)) { fold(out); } $else { fold(1000); }
+            fold(mem_count_byte(bf[0:hl], v as uint8));
+        }
+        $if (op == 5) {
+            s <- lcg_below(97); n <- lcg_below(4); $if (n > 96 - s) { n <- 96 - s; }
+            hl <- lcg_below(97);
+            i <- 0; $while (i < n) { nd[i] <- bf[s + i]; i += 1; }
+            $if (mem_search(bf[0:hl], nd[0:n], &out)) { fold(out); } $else { fold(1000); }
+        }
+        it += 1;
+    }
+    $ret acc;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 out <- 7;
+    chk_begin();
+    chk_group("differential");
+    chk_u("bulk_0", digest(11, 300), 7144457510831798659);
+    chk_u("bulk_1", digest(12, 300), 16908360801529798102);
+    chk_u("bulk_2", digest(13, 300), 1270734572036173397);
+    chk_group("edges");
+    bf[0] <- 1; bf[1] <- 2; bf[2] <- 3; bf[3] <- 4;
+    chk_i("cw_end_ok", copy_within($slice(bf, 96), 0, 0, 96), 0);
+    chk_i("cw_src_end_past", copy_within($slice(bf, 96), 0, 97, 0), 13351);
+    chk_i("cw_src_inverted", copy_within($slice(bf, 96), 5, 4, 0), 13351);
+    chk_i("cw_dst_past", copy_within($slice(bf, 96), 0, 1, 97), 13351);
+    chk_i("cw_dst_overflow", copy_within($slice(bf, 96), 0, 10, 90), 13351);
+    chk_i("cw_dst_huge", copy_within($slice(bf, 96), 0, 1, 0xffffffffffffffff), 13351);
+    chk_i("cw_src_huge", copy_within($slice(bf, 96), 0xffffffffffffffff, 0xffffffffffffffff, 0), 13351);
+    chk_i("cw_full_len", copy_within($slice(bf, 96), 0, 96, 0), 0);
+    chk_i("cw_shift_ok", copy_within($slice(bf, 96), 0, 3, 1), 0);
+    chk_u("cw_shift_0", bf[0] as uint64, 1); chk_u("cw_shift_1", bf[1] as uint64, 1); chk_u("cw_shift_2", bf[2] as uint64, 2); chk_u("cw_shift_3", bf[3] as uint64, 3);
+    chk_i("cmp_empty_equal", mem_cmp(bf[0:0], bf[5:5]) as int64, 0);
+    chk_i("cmp_prefix_less", mem_cmp(bf[0:2], bf[0:3]) as int64, 0 - 1);
+    chk_i("cmp_prefix_greater", mem_cmp(bf[0:3], bf[0:2]) as int64, 1);
+    bf[10] <- 255; bf[11] <- 0;
+    chk_i("cmp_unsigned_order", mem_cmp(bf[10:11], bf[11:12]) as int64, 1);
+    chk_true("cmp_const_equal", mem_cmp_const_time(bf[0:4], bf[0:4]));
+    chk_true("cmp_const_diff", !mem_cmp_const_time(bf[0:4], bf[1:5]));
+    chk_true("cmp_const_len", !mem_cmp_const_time(bf[0:4], bf[0:3]));
+    chk_true("search_empty_haystack_empty_needle", mem_search(bf[0:0], bf[0:0], &out) && out == 0);
+    chk_true("search_needle_longer", !mem_search(bf[0:2], bf[0:3], &out));
+    chk_true("chr_empty", !mem_chr(bf[0:0], 1, &out));
+    chk_true("rchr_empty", !mem_rchr(bf[0:0], 1, &out));
+    chk_u("count_empty", mem_count_byte(bf[0:0], 0), 0);
+    mem_set(bf, 0, 0);
+    chk_u("set_zero_len_keeps", bf[0] as uint64, 1);
+    mem_swap_nonoverlapping(bf, bf + 48, 0);
+    chk_u("swap_zero_len_keeps", bf[0] as uint64, 1);
+    $ret chk_end();
+}

@@ -1,7 +1,7 @@
 # STANDARD DEVTOOLS EDITOR SUPPORT LIBRARY ($std::devtools::editor_support)
 
 - **NOTE**: This specification defines **`$std::devtools::editor_support`**, the member module of the [`std-devtools`](std-devtools-library.md) package that groups every function of one area under function based names. It replaces the former stand alone modules listed below; each former module is one **part** of this module with the identifier prefix of its part.
-- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.editor_support" get .`. One facade `vetra/std/devtools/editor_support/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`editor_support/GAPS.md`, `editor_support/INTERFACES.md`, `tests/stdlib/devtools_editor_support`).
+- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.editor_support" get .`. One facade `vetra/std/devtools/editor_support/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`editor_support/GAPS.md`, `editor_support/INTERFACES.md`, `tests/stdlib/devtools/editor_support`).
 - **NOTE**: Reference tools (brand names) appear only in this prose and in the mapping tables; every module, file, function, constant and test name is function based.
 
 ## Parts of this module
@@ -97,7 +97,7 @@ $export: { language_server_frame_header, language_server_frame_next, language_se
 
 ### 10. REAL CODE
 
-`vetra/std/devtools/editor_support/` (parts `framing`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_editor_support`). Built or subset: framing, header parsing, classification, error codes, URI conversion (file scheme), UTF-16 columns. Stubs: server start, feature registration, workspace changes, requests, diagnostics. Per-name table: `GAPS.md`.
+`vetra/std/devtools/editor_support/` (parts `framing`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/editor_support`). Built or subset: framing, header parsing, classification, error codes, URI conversion (file scheme), UTF-16 columns. Stubs: server start, feature registration, workspace changes, requests, diagnostics. Per-name table: `GAPS.md`.
 
 ### 11. EXPORT SECTION
 
@@ -206,7 +206,7 @@ $export: { semantic_token_st_type_index, semantic_token_st_modifier_bit, semanti
 
 ### 12. REAL CODE
 
-`vetra/std/devtools/editor_support/` (parts `tokens`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_editor_support`). Built: legend lookups, relative encoding and decoding, validation, delta edit and application, range filtering. Stubs: request handlers, capability negotiation, theme rule matching and settings (VS Code, Pylance, pyrefly, basedpyright are documented here and are configuration, not code). Per-name table: `GAPS.md`.
+`vetra/std/devtools/editor_support/` (parts `tokens`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/editor_support`). Built: legend lookups, relative encoding and decoding, validation, delta edit and application, range filtering. Stubs: request handlers, capability negotiation, theme rule matching and settings (VS Code, Pylance, pyrefly, basedpyright are documented here and are configuration, not code). Per-name table: `GAPS.md`.
 
 ### 13. EXPORT SECTION
 
@@ -292,7 +292,7 @@ $export: { syntax_highlight_token_parent, syntax_highlight_token_is_subtype, syn
 
 ### 10. REAL CODE
 
-`vetra/std/devtools/editor_support/` (facade `vpi.vtra`, parts `tokens`, `format`, `stubs`, `errors`; tests in `vetra/tests/stdlib/devtools_editor_support`). Checklist summary: built the 53 token ids, parent table, `is_token_subtype`, short names of the 53 listed types, HTML escape, 256 colour match (checked against `_closest_color` on sample colours), 256/true colour SGR builders, line count; stub: `highlight`, `lex`, lexer registry lookups, styles, command line; out of scope: image/RTF/LaTeX/SVG formatters, chardet, plugins. Per-name status: `GAPS.md` in the module folder.
+`vetra/std/devtools/editor_support/` (facade `vpi.vtra`, parts `tokens`, `format`, `stubs`, `errors`; tests in `vetra/tests/stdlib/devtools/editor_support`). Checklist summary: built the 53 token ids, parent table, `is_token_subtype`, short names of the 53 listed types, HTML escape, 256 colour match (checked against `_closest_color` on sample colours), 256/true colour SGR builders, line count; stub: `highlight`, `lex`, lexer registry lookups, styles, command line; out of scope: image/RTF/LaTeX/SVG formatters, chardet, plugins. Per-name status: `GAPS.md` in the module folder.
 
 ### 11. EXPORT SECTION
 
@@ -379,7 +379,7 @@ $export: { editor_widget_rgb_to_editor, editor_widget_editor_to_rgb, editor_widg
 
 ### 10. REAL CODE
 
-`vetra/std/devtools/editor_support/` (parts `scintilla`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools_editor_support`). Built: message and style constants (the used subset), colour packing, brace matching (with the style rule), style run expansion, line ending detection, string style test, margin digit rule. Stubs: widget, messages, lexer styling, APIs, printing, macros. Per-name table: `GAPS.md`.
+`vetra/std/devtools/editor_support/` (parts `scintilla`, `stubs`, `errors`; tests `vetra/tests/stdlib/devtools/editor_support`). Built: message and style constants (the used subset), colour packing, brace matching (with the style rule), style run expansion, line ending detection, string style test, margin digit rule. Stubs: widget, messages, lexer styling, APIs, printing, macros. Per-name table: `GAPS.md`.
 
 ### 11. EXPORT SECTION
 

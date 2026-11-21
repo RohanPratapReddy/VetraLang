@@ -10,7 +10,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/timediff.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT
 fail=0; total=0
 check() { total=$((total + 1)); if [ "$2" = ok ]; then echo "ok $1"; else echo "FAIL $1 ($3)"; fail=$((fail + 1)); fi; }
-sh "$HERE/../support_runtime/build_unit.sh" "$HERE/diff_clock.vtra" "$T/diff_clock" > "$T/build.out" 2>&1 || { echo "FAIL build"; cat "$T/build.out"; exit 1; }
+sh "$HERE/../support/runtime/build_unit.sh" "$HERE/diff_clock.vtra" "$T/diff_clock" > "$T/build.out" 2>&1 || { echo "FAIL build"; cat "$T/build.out"; exit 1; }
 up_ms() { awk '{ printf "%d", $1 * 1000 }' /proc/uptime; }
 d0=$(date +%s); u0=$(up_ms)
 ( cd "$T" && ./diff_clock > out.txt )

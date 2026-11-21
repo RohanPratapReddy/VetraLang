@@ -1,0 +1,159 @@
+$lang: 1;
+# frame_writer.vtra (module match_encoder): blocks and the frame of the compressing Zstandard writer (RFC 8878). One frame: content size present, no checksum, window at most 8 MiB, optional dictionary (raw content history) with its id in the header; blocks of at most 131072 bytes (and at most the window), each raw, run length or compressed, whichever is valid and smallest; the first block has the history of the dictionary, later blocks the history of the earlier blocks.
+#   cmp_match_compress(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 dict_id, uint64 level, &[uint8] dst, &CmpRes r) -> int64
+#   cmp_match_compress_entropy(&MatchWs w, &[uint8] src, &[uint8] blob, uint64 level, &[uint8] dst, &CmpRes r) -> int64   as above with a whole entropy format dictionary (see below)
+#       level 1 .. 22 sets the work budget: candidates per position (1, 2, 4, 8, 12, 16, 24, 32, 48, 64 for levels 10 to 14, 96 for 15 to 18, 128 above) and lazy matching from level 4; every candidate is compared at most 2048 bytes, so the work is bounded by n * candidates * 2048 byte compares in the worst case and by about n * candidates in practice; the output is a function of (src, dict, dict_id, level) only
+#       src at most 8 MiB (ERR_CMP_OUTPUT_LIMIT), dict at most 1 MiB, dict_id nonzero needs a nonempty dict (ERR_CMP_BAD_PARAMS); dst of cmp_match_bound(src.len) bytes always suffices, else ERR_CMP_DST_TOO_SMALL; r.n = frame bytes
+#       dict_id zero with a nonempty dict writes a frame without dictionary id (the decoder is told the dictionary out of band)
+$import: ../errors;
+$import: ../frame;
+$import: ./workspace;
+$import: ./fse_write;
+$import: ./huffman_write;
+$import: ./chain_finder;
+$import: ./sequence_write;
+$import: ./dict_state;
+$import: $sc::compress::zstd::decoder;
+
+$fn:"cmp_match_depth"(uint64 level) -> uint64 {
+    $if (level <= 3) { $if (level == 1) { $ret 1; } $if (level == 2) { $ret 2; } $ret 4; }
+    $if (level <= 6) { $if (level == 4) { $ret 8; } $if (level == 5) { $ret 12; } $ret 16; }
+    $if (level <= 9) { $if (level == 7) { $ret 24; } $if (level == 8) { $ret 32; } $ret 48; }
+    $if (level <= 14) { $ret 64; }
+    $if (level <= 18) { $ret 96; }
+    $ret 128;
+}
+$fn:"cmp_match_ensure"(&MatchWs w, &[uint8] dict, &[uint8] src, uint64 upto) {
+    $var: uint64 total <- dict.len + src.len;
+    $while (w.ins < upto) {
+        $if (w.ins + 4 <= total) { cmp_match_insert(w, dict, src, w.ins); }
+        w.ins += 1;
+    }
+    $ret;
+}
+$fn:"cmp_match_block_header"(&[uint8] dst, uint64 at, uint64 last, uint64 type, uint64 size) {
+    $var: uint64 h <- last | (type <&s 1) | (size <&s 3);
+    dst[at] <- (h & 255) as uint8; dst[at + 1] <- ((h >&s 8) & 255) as uint8; dst[at + 2] <- ((h >&s 16) & 255) as uint8;
+    $ret;
+}
+# one block of src[bs .. bs + bsz]: emits it at dst[op ..] and returns the new position, 0xFFFFFFFFFFFFFFFF when dst is too short
+$fn:"cmp_match_block"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 bs, uint64 bsz, uint64 last, &[uint8] dst, uint64 op) -> uint64 {
+    $var: uint64 p0 <- dict.len + bs; $var: uint64 bend <- p0 + bsz; $var: uint64 p <- p0; $var: uint64 anchor <- p0; $var: uint64 l <- 0; $var: uint64 off <- 0; $var: uint64 l2 <- 0; $var: uint64 off2 <- 0; $var: uint64 ll <- 0; $var: uint64 k <- 0;
+    $var: bool same <- true; $var: uint64 s1 <- 0; $var: CmpRes rr; $var: uint64 litlen <- 0; $var: uint64 tot <- 0; $var: int64 st <- 0; $var: uint64 r1 <- w.rep1; $var: uint64 r2 <- w.rep2; $var: uint64 r3 <- w.rep3; $var: bool ok <- false;
+    $if (op + 3 + bsz > dst.len) { $ret 0xFFFFFFFFFFFFFFFF; }
+    k <- 1;
+    $while (k < bsz) { $if (src[bs + k] != src[bs]) { same <- false; $break; } k += 1; }
+    $if (same && bsz >= 2) {
+        cmp_match_block_header(dst, op, last, 1, bsz); dst[op + 3] <- src[bs];
+        $ret op + 4;
+    }
+    w.nseq <- 0; w.nlit <- 0;
+    $while (p + 4 <= bend) {
+        cmp_match_ensure(w, dict, src, p);
+        ll <- p - anchor;
+        l <- cmp_match_find(w, dict, src, p, bend, ll, &off);
+        $if (l < 4) { p += 1 + (ll >&s 10); $continue; }
+        $if (w.lazy != 0 && l < 64 && p + 5 <= bend) {
+            cmp_match_ensure(w, dict, src, p + 1);
+            l2 <- cmp_match_find(w, dict, src, p + 1, bend, ll + 1, &off2);
+            $if (l2 >= 4 && cmp_match_score(w, l2, off2, ll + 1) > cmp_match_score(w, l, off, ll) + 4) { p += 1; $continue; }
+        }
+        k <- 0;
+        $while (k < ll) { w.lits[w.nlit + k] <- src[anchor - dict.len + k]; k += 1; }
+        w.nlit += ll;
+        cmp_match_seq_add(w, ll, off, l);
+        p += l; anchor <- p;
+    }
+    ll <- bend - anchor;
+    k <- 0;
+    $while (k < ll) { w.lits[w.nlit + k] <- src[anchor - dict.len + k]; k += 1; }
+    w.nlit += ll;
+    cmp_match_literals(w, w.aux[0:w.aux.len], &rr);
+    litlen <- rr.n;
+    k <- 0;
+    $while (k < litlen) { w.blk[k] <- w.aux[k]; k += 1; }
+    k <- litlen + bsz;
+    $if (k > w.blk.len) { k <- w.blk.len; }
+    st <- cmp_match_sequences(w, w.blk[litlen:k], &rr);
+    ok <- false;
+    $if (st == 0) { tot <- litlen + rr.n; $if (tot < bsz) { ok <- true; } }
+    $if (ok) {
+        $if (op + 3 + tot > dst.len) { $ret 0xFFFFFFFFFFFFFFFF; }
+        cmp_match_block_header(dst, op, last, 2, tot);
+        k <- 0;
+        $while (k < tot) { dst[op + 3 + k] <- w.blk[k]; k += 1; }
+        cmp_match_commit(w);
+        $ret op + 3 + tot;
+    }
+    w.rep1 <- r1; w.rep2 <- r2; w.rep3 <- r3;
+    cmp_match_block_header(dst, op, last, 0, bsz);
+    k <- 0;
+    $while (k < bsz) { dst[op + 3 + k] <- src[bs + k]; k += 1; }
+    $ret op + 3 + bsz;
+}
+
+$fn:"cmp_match_run"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 dict_id, uint64 level, &[uint8] dst, &CmpRes r, uint64 primed) -> int64 {
+    $var: uint64 n <- src.len; $var: uint64 op <- 0; $var: uint64 fhd <- 0; $var: uint64 fcsf <- 0; $var: uint64 single <- 0; $var: uint64 dflag <- 0; $var: uint64 dbytes <- 0; $var: uint64 e <- 0; $var: uint64 win <- 0; $var: uint64 bmax <- MATCH_BLOCK; $var: uint64 pos <- 0; $var: uint64 bsz <- 0; $var: uint64 last <- 0; $var: uint64 k <- 0; $var: uint64 need <- 0;
+    r.n <- 0;
+    $if (level < 1 || level > 22 || dict.len > MATCH_MAX_DICT || (dict_id != 0 && dict.len == 0) || dict_id > 0xFFFFFFFF) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (n > MATCH_MAX_RAW) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    w.level <- level; w.depth <- cmp_match_depth(level); w.lazy <- 0;
+    $if (level >= 4) { w.lazy <- 1; }
+    w.nseq <- 0; w.nlit <- 0;
+    $if (primed == 0) { cmp_match_state_reset(w); }
+    $if (dict_id != 0) { dflag <- 1; dbytes <- 1; $if (dict_id > 255) { dflag <- 2; dbytes <- 2; } $if (dict_id > 65535) { dflag <- 3; dbytes <- 4; } }
+    single <- 0; $if (dict.len == 0) { single <- 1; }
+    $if (single != 0) {
+        win <- n;
+        $if (n <= 255) { fcsf <- 0; need <- 1; } $else $if (n <= 65791) { fcsf <- 1; need <- 2; } $else { fcsf <- 2; need <- 4; }
+    } $else {
+        e <- 0;
+        $while (e < 13 && (1 <&s (10 + e)) < n + dict.len) { e += 1; }
+        win <- 1 <&s (10 + e);
+        $if (n >= 256 && n <= 65791) { fcsf <- 1; need <- 2; } $else { fcsf <- 2; need <- 4; }
+    }
+    $if (win < bmax) { bmax <- win; }
+    $if (bmax == 0) { bmax <- 1; }
+    fhd <- (fcsf <&s 6) | (single <&s 5) | dflag;
+    $if (dst.len < 5 + 1 + dbytes + need + 3) { $ret ERR_CMP_DST_TOO_SMALL; }
+    dst[0] <- 0x28; dst[1] <- 0xB5; dst[2] <- 0x2F; dst[3] <- 0xFD; dst[4] <- fhd as uint8;
+    op <- 5;
+    $if (single == 0) { dst[op] <- (e <&s 3) as uint8; op += 1; }
+    k <- 0;
+    $while (k < dbytes) { dst[op + k] <- ((dict_id >&s (8 * k)) & 255) as uint8; k += 1; }
+    op += dbytes;
+    k <- 0;
+    $while (k < need) {
+        $if (fcsf == 1) { dst[op + k] <- (((n - 256) >&s (8 * k)) & 255) as uint8; } $else { dst[op + k] <- ((n >&s (8 * k)) & 255) as uint8; }
+        k += 1;
+    }
+    op += need;
+    $if (n == 0) {
+        cmp_match_block_header(dst, op, 1, 0, 0);
+        r.n <- op + 3;
+        $ret 0;
+    }
+    cmp_match_clear(w);
+    w.ins <- 0;
+    $if (dict.len > 131072) { w.ins <- dict.len - 131072; }
+    pos <- 0;
+    $while (pos < n) {
+        bsz <- n - pos; last <- 1;
+        $if (bsz > bmax) { bsz <- bmax; last <- 0; }
+        op <- cmp_match_block(w, src, dict, pos, bsz, last, dst, op);
+        $if (op == 0xFFFFFFFFFFFFFFFF) { $ret ERR_CMP_DST_TOO_SMALL; }
+        pos += bsz;
+    }
+    r.n <- op;
+    $ret 0;
+}
+$fn:"cmp_match_compress"(&MatchWs w, &[uint8] src, &[uint8] dict, uint64 dict_id, uint64 level, &[uint8] dst, &CmpRes r) -> int64 {
+    $ret cmp_match_run(w, src, dict, dict_id, level, dst, r, 0);
+}
+# cmp_match_compress_entropy: the dictionary is a whole entropy format dictionary (magic EC30A437): its content is the history, its id goes into the frame header, its Huffman table and sequence tables serve the first block (treeless literals, repeat mode) and its repeat offsets start the offset history; ERR_CMP_BAD_PARAMS for a malformed dictionary
+$fn:"cmp_match_compress_entropy"(&MatchWs w, &[uint8] src, &[uint8] blob, uint64 level, &[uint8] dst, &CmpRes r) -> int64 {
+    r.n <- 0;
+    $if (compress_zs_dict_parse(&w.zs, blob, &w.dd) != 0) { $ret ERR_CMP_BAD_PARAMS; }
+    cmp_match_state_from_dict(w);
+    $ret cmp_match_run(w, src, blob[w.dd.off:blob.len], w.dd.id, level, dst, r, 1);
+}

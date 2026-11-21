@@ -21,10 +21,10 @@ while IFS='|' read -r file expr case; do
     rm -rf "$T/v"; mkdir -p "$T/v/platform" "$T/v/tests" || exit 99
     cp -R "$VETRA/platform/vvm" "$VETRA/platform/vdk" "$VETRA/platform/vbf" "$T/v/platform/" 2>/dev/null
     mkdir -p "$T/v/std" "$T/v/tests/platform/vvm" "$T/v/tests/stdlib" "$T/v/tests/tools"
-    cp -R "$VETRA/std/core" "$T/v/std/"; cp -R "$VETRA/tests/stdlib/support_text" "$VETRA/tests/stdlib/support_runtime" "$T/v/tests/stdlib/"
+    cp -R "$VETRA/std/core" "$T/v/std/"; cp -R "$VETRA/tests/stdlib/support/text" "$VETRA/tests/stdlib/support/runtime" "$T/v/tests/stdlib/"
     cp -R "$HERE" "$T/v/tests/platform/vvm/jit"; cp "$VETRA"/tests/tools/* "$T/v/tests/tools/" 2>/dev/null
     sed -i "$expr" "$T/v/platform/vvm/jit/$file"
     if cmp -s "$T/v/platform/vvm/jit/$file" "$VETRA/platform/vvm/jit/$file"; then echo "mutation_check: row did not change $file ($expr)"; rc=1; continue; fi
-    if VETRA_BTC=$(sh "$VETRA/tests/stdlib/support_runtime/toolchain.sh") timeout 120 sh "$T/v/tests/platform/vvm/jit/run.sh" "$case" > "$T/row.out" 2>&1; then echo "mutation_check: FAILED to detect '$expr' in $file (case $case)"; rc=1; else echo "mutation_check: row ok ($file, $case)"; fi
+    if VETRA_BTC=$(sh "$VETRA/tests/stdlib/support/runtime/toolchain.sh") timeout 120 sh "$T/v/tests/platform/vvm/jit/run.sh" "$case" > "$T/row.out" 2>&1; then echo "mutation_check: FAILED to detect '$expr' in $file (case $case)"; rc=1; else echo "mutation_check: row ok ($file, $case)"; fi
 done < "$HERE/mutation_rows.table"
 exit $rc

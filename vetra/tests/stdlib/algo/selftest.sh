@@ -3,6 +3,6 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VTEST_PATH_A="${VTEST_PATH_A:-sh $HERE/build_unit.sh}"; export VTEST_PATH_A
 for u in rigor_hooks rigor_decorators rigor_builtins_ref rigor_cli_getopt rigor_debug; do
-    sh "$HERE/../support_text/selftest_wrong.sh" "$HERE" "$u" || exit $?
+    sh "$HERE/../support/text/selftest_wrong.sh" "$HERE" "$u" || exit $?
 done
 sh "$HERE/../../tools/mutate_check.sh" "$HERE"

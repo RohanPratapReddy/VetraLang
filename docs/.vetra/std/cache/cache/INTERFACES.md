@@ -7,7 +7,7 @@ Keys uint64 (strkey, hashkey build them), values int64, caller supplied clock fl
 ## Model state and prompt caching (parts schema, state, presets, prompt)
 Slots keep a length counter and a state version instead of tensors. Statuses 0 or CacheError codes (module cache); 14508 stands for a bad argument. Prefixes: ms_ (state), spec_ and preset_ (specs), pages_ (paged), prefix_ (prompt). Up to four layers of four slots.
 
-Value container mapping (part `cache_container`; status `int64`, 0 or an ERR_VALUE_CONTAINER_* code; import `$sc::value_container` needs `--root cr=<std/crypto>` at build):
+Value container mapping (part `cache_container`; status `int64`, 0 or an ERR_VALUE_CONTAINER_* code; import `$sc::value_container::base` needs `--root cr=<std/crypto>` at build):
 * `cache_entry_to_container`, `cache_entry_from_container`: cache entry (key, value, ttl, expiry, hits, created) (struct record; key and value byte runs, metadata uint scalars)
 * `cache_entry_tensor_to_container`, `cache_entry_tensor_from_container`: cache entry with tensor value (struct record; tensor segment (domain 0 element, rank, dims))
 * `cache_kv_to_container`, `cache_kv_from_container`: Kv snapshot (all used slots as one record) (struct record; uint key, int value, expiry float64 bit pattern as uint, uint tag)

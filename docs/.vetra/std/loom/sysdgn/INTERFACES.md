@@ -21,4 +21,4 @@ Functions (stubs): sd_mesh_engine_start sd_fabric_engine_start sd_dcompute_engin
 
 ## Container adapters (part `container`)
 
-Imports `$sc::value_container::errors`, `::limits`, `::record` (compile with `--root sc=<vetra>/std/core`). Functions `sysdgn_container_<record>_encode(lim, fields.., scratch, dst, start, &end)` and `_decode(lim, buf, start, outs.., &end)`; level 6 part.
+Imports `$sc::value_container::base::errors`, `::limits`, `::record` (compile with `--root sc=<vetra>/std/core`). Functions `sysdgn_container_<record>_encode(lim, fields.., scratch, dst, start, &end)` and `_decode(lim, buf, start, outs.., &end)`; level 6 part.

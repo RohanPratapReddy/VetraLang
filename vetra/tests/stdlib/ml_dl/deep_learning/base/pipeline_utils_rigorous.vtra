@@ -1,0 +1,45 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::deep_learning::base;
+$buf[uint64:40] fr; $buf[uint64:40] to; $buf[uint64:16] od; $buf[uint64:1] used; $buf[uint8:80] tx; $buf[uint64:16] mf; $buf[uint64:16] mt; $buf[uint64:4] mx;
+$fn:"rnd"(&uint64 s, uint64 bound) -> uint64 { *s <- (*s * 1103515245 + 12345) % 2147483648; $ret (*s // 65536) % bound; }
+$fn:"fold"(uint64 h, uint64 v) -> uint64 { $ret (h * 131 + v) % 1000000007; }
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 23; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0; $var: uint64 m <- 0; $var: uint64 h <- 0; $var: uint64 h2 <- 0; $var: int64 r <- 0; $var: uint64 k <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0;
+    tk_init();
+    $while (i < 150) {
+        n <- 1 + rnd(&s, 12); m <- rnd(&s, 25); j <- 0;
+        $while (j < m) { fr[j] <- rnd(&s, n); to[j] <- rnd(&s, n); $if (i % 2 == 0 && fr[j] > to[j]) { a <- fr[j]; fr[j] <- to[j]; to[j] <- a; } j += 1; }
+        r <- plu_topo(n, fr[0:m], to[0:m], od[0:16]);
+        h <- fold(h, (r + 10) as uint64);
+        $if (r == 0) { j <- 0; $while (j < n) { h <- fold(h, od[j]); j += 1; } }
+        i += 1;
+    }
+    tk_u64(h); tk_nl();
+    fr[0] <- 0; to[0] <- 1; tk_i64(plu_topo(2, fr[0:1], to[0:1], od[0:16])); tk_i64(plu_topo(2, fr[0:1], to[0:1], od[0:1])); tk_i64(plu_topo(65, fr[0:1], to[0:1], od[0:16])); to[0] <- 5; tk_i64(plu_topo(2, fr[0:1], to[0:1], od[0:16]));
+    fr[0] <- 0; to[0] <- 1; fr[1] <- 1; to[1] <- 0; tk_i64(plu_topo(2, fr[0:2], to[0:2], od[0:16])); fr[1] <- 0; to[1] <- 1; tk_i64(plu_topo(2, fr[0:2], to[0:2], od[0:16])); tk_u64(od[0]); tk_u64(od[1]); tk_i64(plu_topo(0, fr[0:0], to[0:0], od[0:16])); tk_nl();
+    h <- 0; i <- 0;
+    $while (i < 100) {
+        n <- 1 + rnd(&s, 6); k <- 0; j <- 0;
+        $while (j < n) { $if (rnd(&s, 2) == 0) { a <- rnd(&s, 26); b <- rnd(&s, 26); tx[k] <- (65 + a) as uint8; tx[k + 1] <- 32; tx[k + 2] <- 45; tx[k + 3] <- 45; tx[k + 4] <- 62; tx[k + 5] <- 32; tx[k + 6] <- (65 + b) as uint8; tx[k + 7] <- 10; k += 8; } j += 1; }
+        r <- plu_mermaid_edges(tx[0:k], mf[0:16], mt[0:16]); h <- fold(h, (r + 10) as uint64);
+        $if (r > 0 && r < 6000) { j <- 0; $while (j < (r as uint64)) { h <- fold(h, mf[j] * 26 + mt[j]); j += 1; } }
+        i += 1;
+    }
+    tk_u64(h); tk_nl();
+    tx[0] <- 65; tx[1] <- 45; tx[2] <- 62; tx[3] <- 66; tk_i64(plu_mermaid_edges(tx[0:4], mf[0:16], mt[0:16]));
+    tx[0] <- 97; tx[1] <- 32; tx[2] <- 45; tx[3] <- 45; tx[4] <- 62; tx[5] <- 32; tx[6] <- 98; tk_i64(plu_mermaid_edges(tx[0:7], mf[0:16], mt[0:16]));
+    tx[0] <- 65; tx[1] <- 32; tx[2] <- 45; tx[3] <- 45; tx[4] <- 62; tx[5] <- 32; tx[6] <- 66; tk_i64(plu_mermaid_edges(tx[0:7], mf[0:16], mt[0:16])); tk_i64(plu_mermaid_edges(tx[0:7], mf[0:0], mt[0:0])); tk_i64(plu_mermaid_edges(tx[0:6], mf[0:16], mt[0:16])); tk_nl();
+    used[0] <- 0; h <- 0; i <- 0;
+    $while (i < 300) { a <- rnd(&s, 70); b <- rnd(&s, 66); h <- fold(h, (plu_flag_alloc(used[0:1], a, b) + 10) as uint64); h <- fold(h, used[0] % 1000003); $if (rnd(&s, 20) == 0) { used[0] <- 0; } i += 1; }
+    tk_u64(h); tk_nl();
+    h <- 0; i <- 0;
+    $while (i < 300) { a <- rnd(&s, 32); b <- 1 + rnd(&s, 32); k <- rnd(&s, 2147483648) * 4294967296 + rnd(&s, 2147483648) * 2; n <- rnd(&s, 2147483648) * 2 + 1; h <- fold(h, plu_flag_set(k, a, b, n) % 1000003); h <- fold(h, plu_flag_get(k, a, b) % 1000003); i += 1; }
+    tk_u64(h); tk_u64(plu_flag_set(0, 0, 64, 0xFFFFFFFFFFFFFFFF)); tk_u64(plu_flag_get(0xFFFFFFFFFFFFFFFF, 0, 64)); tk_u64(plu_flag_get(0x8000000000000000, 63, 1)); tk_nl();
+    tk_i64(plu_bus_check(0, 0)); tk_i64(plu_bus_check(64, 65536)); tk_i64(plu_bus_check(65, 0)); tk_i64(plu_bus_check(0, 65537)); tk_i64(plu_flag_locked_check(0)); tk_i64(plu_flag_locked_check(1)); tk_i64(plu_trust_check(0x00F2, 0)); tk_i64(plu_trust_check(0x00F2, 1)); tk_i64(plu_trust_check(1, 0)); tk_nl();
+    tk_i64(plu_moe_check(0, 4, 1)); tk_i64(plu_moe_check(4, 4, 1)); tk_i64(plu_moe_check(5, 4, 1)); tk_i64(plu_moe_check(1, 4, 0)); mx[0] <- 5; mx[1] <- 0; tk_i64(plu_can_access(mx[0:2], 0, 0)); tk_i64(plu_can_access(mx[0:2], 0, 1)); tk_i64(plu_can_access(mx[0:2], 0, 2)); tk_i64(plu_can_access(mx[0:2], 2, 0)); tk_i64(plu_can_access(mx[0:2], 0, 64)); tk_nl();
+    fr[0] <- 1; fr[1] <- 2; to[0] <- 7; to[1] <- 8; tk_i64(plu_bind_check(fr[0:2], to[0:2], 2, 2, 8)); tk_i64(plu_bind_check(fr[0:2], to[0:2], 2, 2, 7)); tk_i64(plu_bind_check(fr[0:2], to[0:2], 1, 2, 8)); tk_nl();
+    i <- 0; h <- 0; $while (i < 4) { j <- 0; $while (j < 4) { h <- fold(h, plu_lifecycle_next(i, j)); j += 1; } i += 1; }
+    tk_u64(h); tk_i64(plu_lift_to_ppl()); tk_i64(plu_migrate_pipeline()); tk_i64(plu_save_pretrain()); tk_i64(plu_vpu_run()); tk_nl();
+    $ret tk_finish();
+}

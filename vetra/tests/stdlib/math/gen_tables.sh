@@ -6,7 +6,7 @@ export LC_ALL=C
 command -v gawk > /dev/null || { echo "SKIP(gawk)"; exit 0; }
 MODE=write
 [ "${1:-}" = "--check" ] && MODE=check
-OUT=$HERE
+OUT=$HERE/math
 if [ $MODE = check ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/mathgen.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; fi
 UNITS="int_table division_table numtheory_table counting_table prime_table bitutil_table"
 for u in $UNITS; do
@@ -14,7 +14,7 @@ for u in $UNITS; do
 done
 if [ $MODE = check ]; then
     rc=0
-    for u in $UNITS; do for ext in vtra expect; do cmp -s "$OUT/$u.$ext" "$HERE/$u.$ext" || { echo "gen_tables.sh --check: $u.$ext differs"; rc=1; }; done; done
+    for u in $UNITS; do for ext in vtra expect; do cmp -s "$OUT/$u.$ext" "$HERE/math/$u.$ext" || { echo "gen_tables.sh --check: $u.$ext differs"; rc=1; }; done; done
     exit $rc
 fi
 echo "gen_tables.sh: wrote $UNITS"

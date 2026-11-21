@@ -1,0 +1,79 @@
+$lang: 1;
+# vector_index_container.vtra : a flat vector index as one unified value container record (docs/conventions/unified-value-container-format.md section 15, vector index).
+# Record children in order: text "vector_index_flat", uint dim, uint count, an unsigned run of count 64 bit ids, and the vectors as one rank two tensor (count x dim, row major)
+# of signed 64 bit elements (payload bytes big endian). Vectors of this module are int64; float embeddings would use a float element tensor holding bit patterns (the container
+# refuses non canonical NaN), none is produced here. An empty index (count 0) is refused by the tensor rules and returned as that status.
+#   vec_index_to_container(&ValueLimits lim, &FlatIndex x, &[uint8] body, &[uint8] payload, &[uint8] dst, uint64 start, &uint64 end) -> int64
+#       payload is scratch of count * dim * 8 bytes; status 0 or an ERR_VALUE_CONTAINER_* code
+#   vec_index_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &FlatIndex x, &[uint8] payload, &uint64 end) -> int64
+#       x is an initialized empty index (vec_init) whose dimension must equal the stored one (else ERR_VALUE_CONTAINER_INVALID_VALUE); a count that does not fit is
+#       ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; payload is scratch of count * dim * 8 bytes (at least 17 bytes for the schema text)
+$import: $sc::value_container::base;
+$import: ./flat;
+
+$fn:"vec_index_to_container"(&ValueLimits lim, &FlatIndex x, &[uint8] body, &[uint8] payload, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    $var: Arr[uint64:2] dims;
+    $var: uint64 n <- x.count * x.dim;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 v <- 0;
+    $if (payload.len < n * 8) { $ret ERR_VALUE_CONTAINER_DESTINATION_TOO_SMALL; }
+    $while (i < n) {
+        v <- x.data[i] as uint64;
+        j <- 0;
+        $while (j < 8) { payload[i * 8 + j] <- ((v >&s (56 - 8 * j)) & 255) as uint8; j += 1; }
+        i += 1;
+    }
+    dims[0] <- x.count;
+    dims[1] <- x.dim;
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "vector_index_flat");
+    value_container_record_put_uint(lim, &w, body, x.dim);
+    value_container_record_put_uint(lim, &w, body, x.count);
+    value_container_record_put_run(lim, &w, body, 0, 3, 64, x.ids[0:x.count]);
+    value_container_record_put_tensor(lim, &w, body, 0, 2, 64, 2, dims[0:2], payload[0:n * 8], n);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"vec_index_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &FlatIndex x, &[uint8] payload, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: ContainerHeader e;
+    $var: Arr[uint64:2] dims;
+    $var: uint64 len <- 0;
+    $var: uint64 dim <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 rank <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, payload, &len);
+    $if (s != 0) { $ret s; }
+    $if (len != 17) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &dim);
+    $if (s != 0) { $ret s; }
+    $if (dim != x.dim) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &count);
+    $if (s != 0) { $ret s; }
+    $if (count > x.ids.len || count * dim > x.data.len) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    s <- value_container_record_next_run(lim, buf, &rd, x.ids, &cnt);
+    $if (s != 0) { $ret s; }
+    $if (cnt != count) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    s <- value_container_record_next_tensor(lim, buf, &rd, dims[0:2], payload, &e, &rank);
+    $if (s != 0) { $ret s; }
+    $if (rank != 2 || dims[0] != count || dims[1] != dim || e.count != count * dim || e.elem_bits != 64) { $ret ERR_VALUE_CONTAINER_BAD_STRUCT; }
+    i <- 0;
+    $while (i < count * dim) {
+        v <- 0;
+        j <- 0;
+        $while (j < 8) { v <- (v <&s 8) | (payload[i * 8 + j] as uint64); j += 1; }
+        x.data[i] <- v as int64;
+        i += 1;
+    }
+    x.count <- count;
+    $ret value_container_record_close(&rd);
+}

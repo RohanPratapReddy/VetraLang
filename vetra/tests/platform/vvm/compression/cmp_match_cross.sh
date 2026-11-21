@@ -3,7 +3,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../../.." && pwd)
 command -v zstd >/dev/null 2>&1 && command -v xxd >/dev/null 2>&1 || { echo "cross: SKIP (no zstd tool or xxd)"; exit 0; }
-[ -n "${BOOT_COMPILER:-}" ] || BOOT_COMPILER=$(sh "$VETRA/tests/stdlib/support_runtime/toolchain.sh") || { echo "cross: no compiler"; exit 1; }
+[ -n "${BOOT_COMPILER:-}" ] || BOOT_COMPILER=$(sh "$VETRA/tests/stdlib/support/runtime/toolchain.sh") || { echo "cross: no compiler"; exit 1; }
 export BOOT_COMPILER
 T=$(mktemp -d "${TMPDIR:-/tmp}/matchcross.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT

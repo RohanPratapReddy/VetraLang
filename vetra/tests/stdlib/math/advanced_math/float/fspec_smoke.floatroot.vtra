@@ -1,0 +1,19 @@
+#
+# fspec_smoke : more special functions, micro units.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[float64:12] t;
+$fn:"m6"(float64 x) -> int64 { $ret num_lround(x * 1000000.0); }
+$fn:"main"() -> int64 {
+    $var: float64 r <- 0.0; $var: float64 q <- 0.0; $var: float64 a <- 0.0; $var: float64 b <- 0.0; $var: float64 c <- 0.0;
+    tk_init();
+    ser_polygamma(0, 1.0, &r); tk_i64(m6(r)); tk_str(" "); ser_polygamma(1, 2.0, &r); tk_i64(m6(r)); tk_str(" "); ser_polygamma(2, 1.5, &r); tk_i64(m6(r)); tk_nl();
+    ser_expn(1, 0.5, &r); tk_i64(m6(r)); tk_str(" "); ser_expn(2, 3.0, &r); tk_i64(m6(r)); tk_str(" "); tk_i64(m6(ser_erfi(1.0))); tk_str(" "); tk_i64(m6(ser_dawsn(1.0))); tk_nl();
+    ser_sici(2.0, &r, &q); tk_i64(m6(r)); tk_str(" "); tk_i64(m6(q)); tk_str(" "); ser_spence(0.5, &r); tk_i64(m6(r)); tk_str(" "); ser_spence(2.0, &r); tk_i64(m6(r)); tk_nl();
+    ser_ellipkinc(0.7, 0.5, &r); tk_i64(m6(r)); tk_str(" "); ser_ellipeinc(0.7, 0.5, &r); tk_i64(m6(r)); tk_str(" "); ser_ellipj(0.5, 0.5, &a, &b, &c, &q); tk_i64(m6(a)); tk_str(" "); tk_i64(m6(b)); tk_str(" "); tk_i64(m6(c)); tk_nl();
+    ser_gammaincinv(2.0, 0.5, &r); tk_i64(m6(r)); tk_str(" "); ser_betaincinv(2.0, 3.0, 0.5, &r); tk_i64(m6(r)); tk_str(" "); ser_owens_t(0.5, 1.0, &r); tk_i64(m6(r)); tk_nl();
+    ser_lpmv(1, 3, 0.4, &r); tk_i64(m6(r)); tk_str(" "); ser_sph_harm_y(2, 1, 0.3, 0.8, &r, &q); tk_i64(m6(r)); tk_str(" "); tk_i64(m6(q)); tk_str(" ");
+    $var: int64 i <- 0; $while (i < 12) { t[i] <- 1.0 / ((i + 1) as float64); i <- i + 1; }
+    ser_cohen_villegas_zagier(t[0:12], &r); tk_i64(m6(r)); tk_nl();
+    $ret tk_finish();
+}

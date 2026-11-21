@@ -1,0 +1,443 @@
+# advanced_math/base/discrete/math/logic.vtra : integer logic and coding methods: SAT, Quine-McCluskey, automata, CYK, resolution proofs, partial orders, ideals, GF(p) irreducibility, Reed-Solomon and BCH decoding.
+# Status int64: 0 ok, ADV_E_DOMAIN for an unsatisfiable or non accepted answer, ADV_E_ARGUMENT / ADV_E_LENGTH for bad input. Scratch buffers are module level (not reentrant).
+$import: ../../../common/gate;
+$import: ./theory;
+# SAT: clauses flat, literals +-v (v from 1), 0 ends a clause; assign[v-1] receives 1 or 0. Iterative DPLL with a trail, unit propagation, at most 64 variables.
+$buf[int64:64] lg_val; $buf[int64:64] lg_trail; $buf[int64:64] lg_mark;
+$fn:"lg_clause_state"(&[int64] cl, int64 start, &int64 unit) -> int64 {
+    $var: int64 i <- start; $var: int64 unassigned <- 0; $var: int64 last <- 0;
+    $while (cl[i] != 0) {
+        $var: int64 v <- cl[i]; $var: int64 a <- v; $if (a < 0) { a <- 0 - a; }
+        $var: int64 x <- lg_val[a - 1];
+        $if (x != 0) { $if ((v > 0 && x == 1) || (v < 0 && x == 0 - 1)) { $ret 1; } }
+        $else { unassigned <- unassigned + 1; last <- v; }
+        i <- i + 1;
+    }
+    $if (unassigned == 0) { $ret 0 - 1; }
+    $if (unassigned == 1) { *unit <- last; $ret 2; }
+    $ret 0;
+}
+$fn:"dmath_sat_solve"(&[int64] cl, int64 nv, &[int64] assign) -> int64 {
+    $if (nv < 1 || nv > 64 || assign.len < nv) { $ret ADV_E_ARGUMENT; }
+    $var: int64 i <- 0; $var: int64 top <- 0; $var: int64 ncl <- 0; $var: int64 u <- 0;
+    $while (i < nv) { lg_val[i] <- 0; i <- i + 1; }
+    $while (true) {
+        $var: bool conflict <- false; $var: bool progress <- true;
+        $while (progress && !conflict) {
+            progress <- false; i <- 0;
+            $while (i < cl.len) {
+                $var: int64 st <- lg_clause_state(cl, i, &u);
+                $if (st == 0 - 1) { conflict <- true; $break; }
+                $if (st == 2) { $var: int64 a <- u; $if (a < 0) { a <- 0 - a; } $if (u > 0) { lg_val[a - 1] <- 1; } $else { lg_val[a - 1] <- 0 - 1; } lg_trail[top] <- a - 1; lg_mark[top] <- 0; top <- top + 1; progress <- true; }
+                $while (i < cl.len && cl[i] != 0) { i <- i + 1; }
+                i <- i + 1;
+            }
+        }
+        $if (conflict) {
+            $while (top > 0 && lg_mark[top - 1] != 1) { top <- top - 1; lg_val[lg_trail[top]] <- 0; }
+            $if (top == 0) { $ret ADV_E_DOMAIN; }
+            lg_val[lg_trail[top - 1]] <- 0 - lg_val[lg_trail[top - 1]]; lg_mark[top - 1] <- 2;
+        } $else {
+            $var: int64 v <- 0; $while (v < nv && lg_val[v] != 0) { v <- v + 1; }
+            $if (v == nv) { i <- 0; $while (i < nv) { $if (lg_val[i] == 1) { assign[i] <- 1; } $else { assign[i] <- 0; } i <- i + 1; } $ret ADV_OK; }
+            lg_val[v] <- 1; lg_trail[top] <- v; lg_mark[top] <- 1; top <- top + 1;
+        }
+    }
+    $ret ADV_E_DOMAIN;
+}
+# Quine-McCluskey: minterms (values below 2^nv, distinct), prime implicants as pairs (value, dont care mask) in imp; returns the count in *count
+$buf[int64:512] lg_a; $buf[int64:512] lg_b; $buf[int64:256] lg_used; $buf[int64:512] lg_c; $buf[int64:512] lg_d;
+$fn:"dmath_bool_simplify"(&[int64] minterms, int64 nv, &[int64] imp, &int64 count) -> int64 {
+    $var: int64 n <- minterms.len;
+    $if (n < 1 || n > 256 || nv < 1 || nv > 16 || imp.len < 2) { $ret ADV_E_ARGUMENT; }
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 out <- 0;
+    $while (i < n) { lg_a[2 * i] <- minterms[i]; lg_a[2 * i + 1] <- 0; i <- i + 1; }
+    $var: int64 m <- n;
+    $while (m > 0) {
+        i <- 0; $while (i < m) { lg_used[i] <- 0; i <- i + 1; }
+        $var: int64 k <- 0; i <- 0;
+        $while (i < m) {
+            j <- i + 1;
+            $while (j < m) {
+                $if (lg_a[2 * i + 1] == lg_a[2 * j + 1]) {
+                    $var: int64 df <- lg_a[2 * i] ^ lg_a[2 * j];
+                    $if (df > 0 && (df & (df - 1)) == 0) {
+                        lg_used[i] <- 1; lg_used[j] <- 1;
+                        $var: int64 nvv <- lg_a[2 * i] & (0 - 1 - df); $var: int64 nm <- lg_a[2 * i + 1] | df; $var: bool dup <- false; $var: int64 t <- 0;
+                        $while (t < k) { $if (lg_b[2 * t] == nvv && lg_b[2 * t + 1] == nm) { dup <- true; } t <- t + 1; }
+                        $if (!dup && k < 256) { lg_b[2 * k] <- nvv; lg_b[2 * k + 1] <- nm; k <- k + 1; }
+                    }
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < m) {
+            $if (lg_used[i] == 0) {
+                $var: bool dup2 <- false; $var: int64 t2 <- 0;
+                $while (t2 < out) { $if (imp[2 * t2] == lg_a[2 * i] && imp[2 * t2 + 1] == lg_a[2 * i + 1]) { dup2 <- true; } t2 <- t2 + 1; }
+                $if (!dup2) { $if (2 * out + 1 >= imp.len) { $ret ADV_E_LENGTH; } imp[2 * out] <- lg_a[2 * i]; imp[2 * out + 1] <- lg_a[2 * i + 1]; out <- out + 1; }
+            }
+            i <- i + 1;
+        }
+        i <- 0; $while (i < 2 * k) { lg_a[i] <- lg_b[i]; i <- i + 1; }
+        m <- k;
+    }
+    *count <- out; $ret ADV_OK;
+}
+# subset construction: nfa[s * nsym + c] bit mask of next states, eps[s] epsilon mask (states below 62); dfa[d * nsym + c] next dfa state (-1 none), dfa_accept[d] 1 when it holds an accepting state; *nd receives the dfa state count (at most 64)
+$buf[int64:64] lg_sets;
+$fn:"lg_eps_closure"(&[int64] eps, int64 ns, int64 set) -> int64 {
+    $var: int64 cur <- set; $var: bool again <- true; $var: int64 s <- 0;
+    $while (again) {
+        again <- false; s <- 0;
+        $while (s < ns) { $if (((cur >&s s) & 1) == 1 && (eps[s] | cur) != cur) { cur <- cur | eps[s]; again <- true; } s <- s + 1; }
+    }
+    $ret cur;
+}
+$fn:"dmath_nfa_to_dfa"(&[int64] nfa, &[int64] eps, int64 ns, int64 nsym, int64 start, int64 accept_mask, &[int64] dfa, &[int64] dfa_accept, &int64 nd) -> int64 {
+    $if (ns < 1 || ns > 60 || nsym < 1 || nfa.len < ns * nsym || eps.len < ns || dfa.len < 64 * nsym || dfa_accept.len < 64) { $ret ADV_E_ARGUMENT; }
+    $var: int64 count <- 1; $var: int64 d <- 0; $var: int64 c <- 0; $var: int64 s <- 0;
+    lg_sets[0] <- lg_eps_closure(eps, ns, 1 <&s start);
+    $while (d < count) {
+        $if ((lg_sets[d] & accept_mask) != 0) { dfa_accept[d] <- 1; } $else { dfa_accept[d] <- 0; }
+        c <- 0;
+        $while (c < nsym) {
+            $var: int64 nxt <- 0; s <- 0;
+            $while (s < ns) { $if (((lg_sets[d] >&s s) & 1) == 1) { nxt <- nxt | nfa[s * nsym + c]; } s <- s + 1; }
+            nxt <- lg_eps_closure(eps, ns, nxt);
+            $if (nxt == 0) { dfa[d * nsym + c] <- 0 - 1; }
+            $else {
+                $var: int64 f <- 0 - 1; $var: int64 t <- 0;
+                $while (t < count) { $if (lg_sets[t] == nxt) { f <- t; } t <- t + 1; }
+                $if (f < 0) { $if (count >= 64) { $ret ADV_E_LENGTH; } lg_sets[count] <- nxt; f <- count; count <- count + 1; }
+                dfa[d * nsym + c] <- f;
+            }
+            c <- c + 1;
+        }
+        d <- d + 1;
+    }
+    *nd <- count; $ret ADV_OK;
+}
+# Thompson construction for a regex over a..z with | * + ? and parentheses; trans[s * 26 + c] masks, eps[s] masks; *start, *accept receive the states; at most 60 states
+$struct: LgRe { int64 pos; int64 ns; int64 err; }
+$fn:"lg_new_state"(&LgRe r, &[int64] trans, &[int64] eps) -> int64 {
+    $var: int64 s <- r.ns; $var: int64 c <- 0;
+    $if (s >= 60) { r.err <- 1; $ret 0; }
+    r.ns <- s + 1; eps[s] <- 0; $while (c < 26) { trans[s * 26 + c] <- 0; c <- c + 1; } $ret s;
+}
+$fn:"lg_re_alt"(str re, &LgRe r, &[int64] trans, &[int64] eps, &int64 fs, &int64 fe) {
+    lg_re_cat(re, r, trans, eps, fs, fe);
+    $while (r.err == 0 && r.pos < re.len && re[r.pos] == '|') {
+        r.pos <- r.pos + 1;
+        $var: int64 bs <- 0; $var: int64 be <- 0; lg_re_cat(re, r, trans, eps, &bs, &be);
+        $var: int64 ns <- lg_new_state(r, trans, eps); $var: int64 ne <- lg_new_state(r, trans, eps);
+        eps[ns] <- (1 <&s *fs) | (1 <&s bs); eps[*fe] <- eps[*fe] | (1 <&s ne); eps[be] <- eps[be] | (1 <&s ne);
+        *fs <- ns; *fe <- ne;
+    }
+}
+$fn:"lg_re_atom"(str re, &LgRe r, &[int64] trans, &[int64] eps, &int64 fs, &int64 fe) {
+    $var: int64 c <- 0;
+    $if (r.pos >= re.len) { r.err <- 1; $ret; }
+    c <- re[r.pos] as int64;
+    $if (c == '(') {
+        r.pos <- r.pos + 1; lg_re_alt(re, r, trans, eps, fs, fe);
+        $if (r.err == 0 && r.pos < re.len && re[r.pos] == ')') { r.pos <- r.pos + 1; } $else { r.err <- 1; }
+    } $else {
+        $if (c < 'a' || c > 'z') { r.err <- 1; $ret; }
+        $var: int64 s <- lg_new_state(r, trans, eps); $var: int64 e <- lg_new_state(r, trans, eps);
+        trans[s * 26 + (c - 'a')] <- 1 <&s e; *fs <- s; *fe <- e; r.pos <- r.pos + 1;
+    }
+    $while (r.err == 0 && r.pos < re.len && (re[r.pos] == '*' || re[r.pos] == '+' || re[r.pos] == '?')) {
+        $var: int64 op <- re[r.pos] as int64; $var: int64 ns <- lg_new_state(r, trans, eps); $var: int64 ne <- lg_new_state(r, trans, eps);
+        $if (op == '*') { eps[ns] <- (1 <&s *fs) | (1 <&s ne); eps[*fe] <- eps[*fe] | (1 <&s *fs) | (1 <&s ne); }
+        $if (op == '+') { eps[ns] <- 1 <&s *fs; eps[*fe] <- eps[*fe] | (1 <&s *fs) | (1 <&s ne); }
+        $if (op == '?') { eps[ns] <- (1 <&s *fs) | (1 <&s ne); eps[*fe] <- eps[*fe] | (1 <&s ne); }
+        *fs <- ns; *fe <- ne; r.pos <- r.pos + 1;
+    }
+}
+$fn:"lg_re_cat"(str re, &LgRe r, &[int64] trans, &[int64] eps, &int64 fs, &int64 fe) {
+    lg_re_atom(re, r, trans, eps, fs, fe);
+    $while (r.err == 0 && r.pos < re.len && re[r.pos] != '|' && re[r.pos] != ')') {
+        $var: int64 bs <- 0; $var: int64 be <- 0; lg_re_atom(re, r, trans, eps, &bs, &be);
+        $if (r.err == 0) { eps[*fe] <- eps[*fe] | (1 <&s bs); *fe <- be; }
+    }
+}
+$fn:"dmath_regex_to_nfa"(str re, &[int64] trans, &[int64] eps, &int64 start, &int64 accept, &int64 nstates) -> int64 {
+    $if (trans.len < 60 * 26 || eps.len < 60) { $ret ADV_E_LENGTH; }
+    $var: LgRe r; r.pos <- 0; r.ns <- 0; r.err <- 0; $var: int64 fs <- 0; $var: int64 fe <- 0;
+    lg_re_alt(re, &r, trans, eps, &fs, &fe);
+    $if (r.err != 0 || r.pos != re.len) { $ret ADV_E_ARGUMENT; }
+    *start <- fs; *accept <- fe; *nstates <- r.ns; $ret ADV_OK;
+}
+# CYK over a grammar in Chomsky normal form: unary[2i] -> nonterminal, unary[2i+1] terminal; binary[3i] -> binary[3i+1] binary[3i+2]; nonterminals below 16, word of terminals; ADV_OK when the word is derived from start
+$buf[int64:2304] lg_cyk;
+$fn:"dmath_cfg_parse"(&[int64] unary, &[int64] binary, int64 start, &[int64] word) -> int64 {
+    $var: int64 n <- word.len;
+    $if (n < 1 || n > 12 || start < 0 || start > 15) { $ret ADV_E_ARGUMENT; }
+    $var: int64 i <- 0; $var: int64 len <- 2; $var: int64 k <- 0; $var: int64 sp <- 0;
+    $while (i < n * n) { lg_cyk[i] <- 0; i <- i + 1; }
+    i <- 0;
+    $while (i < n) { k <- 0; $while (k + 1 < unary.len) { $if (unary[k + 1] == word[i]) { lg_cyk[i * n] <- lg_cyk[i * n] | (1 <&s unary[k]); } k <- k + 2; } i <- i + 1; }
+    $while (len <= n) {
+        i <- 0;
+        $while (i + len <= n) {
+            sp <- 1;
+            $while (sp < len) {
+                k <- 0;
+                $while (k + 2 < binary.len) {
+                    $if (((lg_cyk[i * n + sp - 1] >&s binary[k + 1]) & 1) == 1 && ((lg_cyk[(i + sp) * n + len - sp - 1] >&s binary[k + 2]) & 1) == 1) { lg_cyk[i * n + len - 1] <- lg_cyk[i * n + len - 1] | (1 <&s binary[k]); }
+                    k <- k + 3;
+                }
+                sp <- sp + 1;
+            }
+            i <- i + 1;
+        }
+        len <- len + 1;
+    }
+    $if (((lg_cyk[n - 1] >&s start) & 1) == 1) { $ret ADV_OK; }
+    $ret ADV_E_DOMAIN;
+}
+# resolution proof check: clauses are rows of 4 literals (0 pads, up to 32 clauses); steps are triples (i, j, var): clause i and j resolve on var (positive in one, negative in the other) and the resolvent is appended; ADV_OK when the empty clause is derived
+$buf[int64:256] lg_pc;
+$fn:"dmath_proof_check"(&[int64] clauses, int64 nclauses, &[int64] steps) -> int64 {
+    $if (nclauses < 1 || nclauses > 32 || clauses.len < 4 * nclauses) { $ret ADV_E_ARGUMENT; }
+    $var: int64 i <- 0; $var: int64 cnt <- nclauses; $var: int64 st <- 0;
+    $while (i < 4 * nclauses) { lg_pc[i] <- clauses[i]; i <- i + 1; }
+    $while (st + 2 < steps.len) {
+        $var: int64 a <- steps[st]; $var: int64 b <- steps[st + 1]; $var: int64 v <- steps[st + 2];
+        $if (a < 0 || b < 0 || a >= cnt || b >= cnt || cnt >= 32 || v < 1) { $ret ADV_E_ARGUMENT; }
+        $var: bool pa <- false; $var: bool na <- false; $var: bool pb <- false; $var: bool nb <- false; $var: int64 k <- 0;
+        $while (k < 4) { $if (lg_pc[4 * a + k] == v) { pa <- true; } $if (lg_pc[4 * a + k] == 0 - v) { na <- true; } $if (lg_pc[4 * b + k] == v) { pb <- true; } $if (lg_pc[4 * b + k] == 0 - v) { nb <- true; } k <- k + 1; }
+        $if (!((pa && nb) || (na && pb))) { $ret ADV_E_DOMAIN; }
+        $var: int64 w <- 0; k <- 0;
+        $while (k < 4) {
+            $var: int64 l <- lg_pc[4 * a + k]; $if (l != 0 && l != v && l != 0 - v) { $var: bool dup <- false; $var: int64 t <- 0; $while (t < w) { $if (lg_pc[4 * cnt + t] == l) { dup <- true; } t <- t + 1; } $if (!dup) { $if (w >= 4) { $ret ADV_E_LENGTH; } lg_pc[4 * cnt + w] <- l; w <- w + 1; } }
+            k <- k + 1;
+        }
+        k <- 0;
+        $while (k < 4) {
+            $var: int64 l2 <- lg_pc[4 * b + k]; $if (l2 != 0 && l2 != v && l2 != 0 - v) { $var: bool dup2 <- false; $var: int64 t2 <- 0; $while (t2 < w) { $if (lg_pc[4 * cnt + t2] == l2) { dup2 <- true; } t2 <- t2 + 1; } $if (!dup2) { $if (w >= 4) { $ret ADV_E_LENGTH; } lg_pc[4 * cnt + w] <- l2; w <- w + 1; } }
+            k <- k + 1;
+        }
+        $while (w < 4) { lg_pc[4 * cnt + w] <- 0; w <- w + 1; }
+        cnt <- cnt + 1; st <- st + 3;
+        $if (lg_pc[4 * (cnt - 1)] == 0 && lg_pc[4 * (cnt - 1) + 1] == 0 && lg_pc[4 * (cnt - 1) + 2] == 0 && lg_pc[4 * (cnt - 1) + 3] == 0) { $ret ADV_OK; }
+    }
+    $ret ADV_E_DOMAIN;
+}
+# partial order facts of an n x n 0/1 relation matrix (n <= 16): out[0] 1 when reflexive antisymmetric transitive, out[1] minimal count, out[2] maximal count, out[3] height (longest chain length), out[4] width (largest antichain, Dilworth by bipartite matching)
+$buf[int64:256] lg_rel; $buf[int64:16] lg_h; $buf[int64:16] lg_match; $buf[int64:16] lg_seen;
+$fn:"lg_augment"(int64 u, int64 n) -> bool {
+    $var: int64 v <- 0;
+    $while (v < n) {
+        $if (lg_rel[u * n + v] == 1 && u != v && lg_seen[v] == 0) {
+            lg_seen[v] <- 1;
+            $if (lg_match[v] < 0 || lg_augment(lg_match[v], n)) { lg_match[v] <- u; $ret true; }
+        }
+        v <- v + 1;
+    }
+    $ret false;
+}
+$fn:"dmath_partial_order_info"(&[int64] rel, int64 n, &[int64] out) -> int64 {
+    $if (n < 1 || n > 16 || rel.len < n * n || out.len < 5) { $ret ADV_E_ARGUMENT; }
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: bool ok <- true;
+    $while (i < n * n) { lg_rel[i] <- rel[i]; i <- i + 1; }
+    i <- 0;
+    $while (i < n) {
+        $if (rel[i * n + i] != 1) { ok <- false; }
+        j <- 0;
+        $while (j < n) {
+            $if (i != j && rel[i * n + j] == 1 && rel[j * n + i] == 1) { ok <- false; }
+            k <- 0; $while (k < n) { $if (rel[i * n + j] == 1 && rel[j * n + k] == 1 && rel[i * n + k] != 1) { ok <- false; } k <- k + 1; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $if (!ok) { out[0] <- 0; out[1] <- 0; out[2] <- 0; out[3] <- 0; out[4] <- 0; $ret ADV_OK; }
+    $var: int64 mn <- 0; $var: int64 mx <- 0; $var: int64 hh <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: bool below <- false; $var: bool above <- false; j <- 0;
+        $while (j < n) { $if (j != i && rel[j * n + i] == 1) { below <- true; } $if (j != i && rel[i * n + j] == 1) { above <- true; } j <- j + 1; }
+        $if (!below) { mn <- mn + 1; } $if (!above) { mx <- mx + 1; }
+        i <- i + 1;
+    }
+    i <- 0; $while (i < n) { lg_h[i] <- 1; i <- i + 1; }
+    $var: int64 pass <- 0;
+    $while (pass < n) { i <- 0; $while (i < n) { j <- 0; $while (j < n) { $if (i != j && rel[j * n + i] == 1 && lg_h[j] + 1 > lg_h[i]) { lg_h[i] <- lg_h[j] + 1; } j <- j + 1; } i <- i + 1; } pass <- pass + 1; }
+    i <- 0; $while (i < n) { $if (lg_h[i] > hh) { hh <- lg_h[i]; } i <- i + 1; }
+    $var: int64 matched <- 0; i <- 0; $while (i < n) { lg_match[i] <- 0 - 1; i <- i + 1; }
+    i <- 0;
+    $while (i < n) { j <- 0; $while (j < n) { lg_seen[j] <- 0; j <- j + 1; } $if (lg_augment(i, n)) { matched <- matched + 1; } i <- i + 1; }
+    out[0] <- 1; out[1] <- mn; out[2] <- mx; out[3] <- hh; out[4] <- n - matched; $ret ADV_OK;
+}
+# ideal of Z/nZ generated by the elements: *gen receives the positive generator g = gcd(n, a...), *size the ideal size n / g
+$fn:"lg_gcd"(int64 a, int64 b) -> int64 { $var: int64 x <- a; $var: int64 y <- b; $while (y != 0) { $var: int64 t <- x % y; x <- y; y <- t; } $ret x; }
+$fn:"dmath_ring_ideal"(int64 n, &[int64] elems, &int64 gen, &int64 size) -> int64 {
+    $if (n < 1) { $ret ADV_E_ARGUMENT; }
+    $var: int64 g <- n; $var: int64 i <- 0;
+    $while (i < elems.len) { $var: int64 a <- elems[i] % n; $if (a < 0) { a <- a + n; } g <- lg_gcd(g, a); i <- i + 1; }
+    *gen <- g; *size <- n // g; $ret ADV_OK;
+}
+# irreducibility of a monic polynomial f (coefficients low to high, degree 1 to 12) over GF(p), p prime below 1000: Rabin test, x^(p^d) = x mod f and gcd(x^(p^(d/q)) - x, f) = 1 for each prime q dividing d
+$buf[int64:128] lg_pool; $buf[int64:32] lg_tmp; $buf[int64:16] lg_ga; $buf[int64:16] lg_gb;
+$fn:"lg_pmod"(int64 v, int64 p) -> int64 { $var: int64 r <- v % p; $if (r < 0) { r <- r + p; } $ret r; }
+$fn:"lg_inv"(int64 a, int64 p) -> int64 { $var: int64 r <- 1; $var: int64 e <- p - 2; $var: int64 b <- a % p; $while (e > 0) { $if (e % 2 == 1) { r <- r * b % p; } b <- b * b % p; e <- e // 2; } $ret r; }
+# slot r := slot a * slot b mod f (slots of 16 entries in lg_pool; r may equal a or b)
+$fn:"lg_mul"(&[int64] fc, int64 d, int64 p, int64 a, int64 b, int64 r) {
+    $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < 2 * d) { lg_tmp[i] <- 0; i <- i + 1; }
+    i <- 0; $while (i < d) { j <- 0; $while (j < d) { lg_tmp[i + j] <- (lg_tmp[i + j] + lg_pool[a * 16 + i] * lg_pool[b * 16 + j]) % p; j <- j + 1; } i <- i + 1; }
+    i <- 2 * d - 2;
+    $while (i >= d) {
+        $var: int64 c <- lg_tmp[i];
+        $if (c != 0) { j <- 0; $while (j <= d) { lg_tmp[i - d + j] <- lg_pmod(lg_tmp[i - d + j] - c * fc[j], p); j <- j + 1; } }
+        i <- i - 1;
+    }
+    i <- 0; $while (i < d) { lg_pool[r * 16 + i] <- lg_tmp[i]; i <- i + 1; }
+}
+# slot 1 := slot 0 ^ p mod f using slots 2 (accumulator) and 3 (base)
+$fn:"lg_pth"(&[int64] fc, int64 d, int64 p) {
+    $var: int64 i <- 0; $var: int64 e <- p;
+    $while (i < d) { lg_pool[2 * 16 + i] <- 0; lg_pool[3 * 16 + i] <- lg_pool[i]; i <- i + 1; }
+    lg_pool[2 * 16] <- 1;
+    $while (e > 0) {
+        $if (e % 2 == 1) { lg_mul(fc, d, p, 2, 3, 2); }
+        lg_mul(fc, d, p, 3, 3, 3); e <- e // 2;
+    }
+    i <- 0; $while (i < d) { lg_pool[16 + i] <- lg_pool[2 * 16 + i]; i <- i + 1; }
+}
+# gcd degree of h (slot 4, below d) and f over GF(p): returns the degree of the gcd
+$fn:"lg_gcd_degree"(&[int64] fc, int64 d, int64 p) -> int64 {
+    $var: int64 i <- 0; $var: int64 da <- d; $var: int64 db <- d - 1;
+    $while (i <= d) { lg_ga[i] <- fc[i]; i <- i + 1; }
+    i <- 0; $while (i < d) { lg_gb[i] <- lg_pool[4 * 16 + i]; i <- i + 1; } lg_gb[d] <- 0;
+    $while (db >= 0 && lg_gb[db] == 0) { db <- db - 1; }
+    $while (db >= 0) {
+        $var: int64 inv <- lg_inv(lg_gb[db], p);
+        $while (da >= db && da >= 0) {
+            $var: int64 c <- lg_ga[da] * inv % p; $var: int64 k <- 0;
+            $if (c != 0) { $while (k <= db) { lg_ga[da - db + k] <- lg_pmod(lg_ga[da - db + k] - c * lg_gb[k], p); k <- k + 1; } }
+            da <- da - 1;
+            $while (da >= 0 && lg_ga[da] == 0) { da <- da - 1; }
+        }
+        $var: int64 s <- 0; $while (s <= d) { $var: int64 t <- lg_ga[s]; lg_ga[s] <- lg_gb[s]; lg_gb[s] <- t; s <- s + 1; }
+        $var: int64 td <- da; da <- db; db <- td;
+    }
+    $ret da;
+}
+$fn:"dmath_field_poly_irreducible"(&[int64] f, int64 p, &bool out) -> int64 {
+    $var: int64 d <- f.len - 1;
+    $if (d < 1 || d > 12 || p < 2 || p > 997 || f[d] != 1) { $ret ADV_E_ARGUMENT; }
+    $if (d == 1) { *out <- true; $ret ADV_OK; }
+    $var: int64 i <- 0; $var: int64 k <- 1; $var: bool ok <- true;
+    $while (i < 16) { lg_pool[i] <- 0; i <- i + 1; }
+    lg_pool[1] <- 1;
+    $while (k <= d && ok) {
+        lg_pth(f, d, p);
+        i <- 0; $while (i < d) { lg_pool[i] <- lg_pool[16 + i]; i <- i + 1; }
+        $var: bool needs <- false;
+        $if (k < d) { $if (d % k == 0) { $var: int64 r <- d // k; $var: int64 pf <- 2; $var: bool prime <- r >= 2; $while (pf * pf <= r) { $if (r % pf == 0) { prime <- false; } pf <- pf + 1; } needs <- prime; } }
+        $if (needs) {
+            i <- 0; $while (i < d) { lg_pool[4 * 16 + i] <- lg_pool[i]; i <- i + 1; }
+            lg_pool[4 * 16 + 1] <- lg_pmod(lg_pool[4 * 16 + 1] - 1, p);
+            $if (lg_gcd_degree(f, d, p) != 0) { ok <- false; }
+        }
+        $if (k == d) {
+            i <- 0; $while (i < d) { $var: int64 want <- 0; $if (i == 1) { want <- 1; } $if (lg_pool[i] != want) { ok <- false; } i <- i + 1; }
+        }
+        k <- k + 1;
+    }
+    *out <- ok; $ret ADV_OK;
+}
+# Reed-Solomon decoding over GF(256) (generator roots 2^0 .. 2^(nsym-1), codeword = message then parity as dmath_rs_encode): corrects up to nsym/2 symbol errors in place; *fixed receives the number of corrected symbols
+$buf[int64:64] lg_syn; $buf[int64:64] lg_lam; $buf[int64:64] lg_old; $buf[int64:64] lg_omg; $buf[int64:64] lg_tmpl;
+$fn:"lg_gf_pow2"(int64 e) -> int64 { $var: int64 r <- 1; $var: int64 i <- 0; $var: int64 k <- e % 255; $if (k < 0) { k <- k + 255; } $while (i < k) { r <- dmath_gf_mul(r, 2); i <- i + 1; } $ret r; }
+$fn:"lg_poly_eval"(&[int64] c, int64 deg, int64 x) -> int64 { $var: int64 r <- 0; $var: int64 i <- deg; $while (i >= 0) { r <- dmath_gf_mul(r, x) ^ c[i]; i <- i - 1; } $ret r; }
+$fn:"dmath_rs_decode"(&[int64] word, int64 nsym, &int64 fixed) -> int64 {
+    $var: int64 n <- word.len;
+    $if (nsym < 2 || nsym > 32 || n <= nsym || n > 255) { $ret ADV_E_ARGUMENT; }
+    $var: int64 j <- 0; $var: int64 i <- 0; $var: bool clean <- true;
+    $while (j < nsym) {
+        $var: int64 x <- lg_gf_pow2(j); $var: int64 s <- 0; i <- 0;
+        $while (i < n) { s <- dmath_gf_mul(s, x) ^ word[i]; i <- i + 1; }
+        lg_syn[j] <- s; $if (s != 0) { clean <- false; } j <- j + 1;
+    }
+    *fixed <- 0; $if (clean) { $ret ADV_OK; }
+    $var: int64 L <- 0; $var: int64 m <- 1; $var: int64 b <- 1; $var: int64 nn <- 0;
+    i <- 0; $while (i <= nsym) { lg_lam[i] <- 0; lg_old[i] <- 0; i <- i + 1; } lg_lam[0] <- 1; lg_old[0] <- 1;
+    $while (nn < nsym) {
+        $var: int64 dlt <- lg_syn[nn]; i <- 1; $while (i <= L) { dlt <- dlt ^ dmath_gf_mul(lg_lam[i], lg_syn[nn - i]); i <- i + 1; }
+        $if (dlt == 0) { m <- m + 1; }
+        $else {
+            $var: int64 coef <- dmath_gf_mul(dlt, dmath_gf_inv(b));
+            $if (2 * L <= nn) {
+                i <- 0; $while (i <= nsym) { lg_tmpl[i] <- lg_lam[i]; i <- i + 1; }
+                i <- 0; $while (i + m <= nsym) { lg_lam[i + m] <- lg_lam[i + m] ^ dmath_gf_mul(coef, lg_old[i]); i <- i + 1; }
+                L <- nn + 1 - L; i <- 0; $while (i <= nsym) { lg_old[i] <- lg_tmpl[i]; i <- i + 1; } b <- dlt; m <- 1;
+            } $else { i <- 0; $while (i + m <= nsym) { lg_lam[i + m] <- lg_lam[i + m] ^ dmath_gf_mul(coef, lg_old[i]); i <- i + 1; } m <- m + 1; }
+        }
+        nn <- nn + 1;
+    }
+    $if (2 * L > nsym) { $ret ADV_E_DOMAIN; }
+    # omega(x) = S(x) Lambda(x) mod x^nsym
+    i <- 0; $while (i < nsym) { $var: int64 s2 <- 0; j <- 0; $while (j <= i && j <= L) { s2 <- s2 ^ dmath_gf_mul(lg_lam[j], lg_syn[i - j]); j <- j + 1; } lg_omg[i] <- s2; i <- i + 1; }
+    $var: int64 found <- 0; $var: int64 pos <- 0;
+    $while (pos < n) {
+        $var: int64 xinv <- lg_gf_pow2(0 - (n - 1 - pos));
+        $if (lg_poly_eval(lg_lam[0:nsym + 1], L, xinv) == 0) {
+            $var: int64 den <- 0; i <- 1; $while (i <= L) { $if (i % 2 == 1) { den <- den ^ dmath_gf_mul(lg_lam[i], lg_gf_pow2(0 - (i - 1) * (n - 1 - pos))); } i <- i + 1; }
+            $if (den == 0) { $ret ADV_E_DOMAIN; }
+            $var: int64 xk <- lg_gf_pow2(n - 1 - pos); $var: int64 ev <- dmath_gf_mul(xk, dmath_gf_mul(lg_poly_eval(lg_omg[0:nsym], nsym - 1, xinv), dmath_gf_inv(den)));
+            word[pos] <- word[pos] ^ ev; found <- found + 1;
+        }
+        pos <- pos + 1;
+    }
+    $if (found != L) { $ret ADV_E_DOMAIN; }
+    *fixed <- found; $ret ADV_OK;
+}
+# binary BCH over GF(16) (length 15, narrow sense, roots alpha^1 .. alpha^(2t), t <= 3, primitive polynomial x^4 + x + 1): bits[0] is the coefficient of x^14; corrects in place, *fixed = number of flipped bits
+$fn:"lg_g16_mul"(int64 a, int64 b) -> int64 {
+    $var: int64 r <- 0; $var: int64 x <- a; $var: int64 y <- b;
+    $while (y > 0) { $if (y % 2 == 1) { r <- r ^ x; } x <- x * 2; $if (x >= 16) { x <- x ^ 19; } y <- y // 2; }
+    $ret r;
+}
+$fn:"lg_g16_pow"(int64 e) -> int64 { $var: int64 r <- 1; $var: int64 k <- e % 15; $if (k < 0) { k <- k + 15; } $var: int64 i <- 0; $while (i < k) { r <- lg_g16_mul(r, 2); i <- i + 1; } $ret r; }
+$fn:"lg_g16_inv"(int64 a) -> int64 { $var: int64 r <- 1; $var: int64 i <- 0; $while (i < 14) { r <- lg_g16_mul(r, a); i <- i + 1; } $ret r; }
+$fn:"dmath_bch_decode"(&[int64] bits, int64 t, &int64 fixed) -> int64 {
+    $if (bits.len != 15 || t < 1 || t > 3) { $ret ADV_E_ARGUMENT; }
+    $var: int64 j <- 1; $var: int64 i <- 0; $var: bool clean <- true;
+    $while (j <= 2 * t) {
+        $var: int64 x <- lg_g16_pow(j); $var: int64 s <- 0; i <- 0;
+        $while (i < 15) { s <- lg_g16_mul(s, x) ^ (bits[i] & 1); i <- i + 1; }
+        lg_syn[j - 1] <- s; $if (s != 0) { clean <- false; } j <- j + 1;
+    }
+    *fixed <- 0; $if (clean) { $ret ADV_OK; }
+    $var: int64 nsym <- 2 * t; $var: int64 L <- 0; $var: int64 m <- 1; $var: int64 b <- 1; $var: int64 nn <- 0;
+    i <- 0; $while (i <= nsym) { lg_lam[i] <- 0; lg_old[i] <- 0; i <- i + 1; } lg_lam[0] <- 1; lg_old[0] <- 1;
+    $while (nn < nsym) {
+        $var: int64 dlt <- lg_syn[nn]; i <- 1; $while (i <= L) { dlt <- dlt ^ lg_g16_mul(lg_lam[i], lg_syn[nn - i]); i <- i + 1; }
+        $if (dlt == 0) { m <- m + 1; }
+        $else {
+            $var: int64 coef <- lg_g16_mul(dlt, lg_g16_inv(b));
+            $if (2 * L <= nn) {
+                i <- 0; $while (i <= nsym) { lg_tmpl[i] <- lg_lam[i]; i <- i + 1; }
+                i <- 0; $while (i + m <= nsym) { lg_lam[i + m] <- lg_lam[i + m] ^ lg_g16_mul(coef, lg_old[i]); i <- i + 1; }
+                L <- nn + 1 - L; i <- 0; $while (i <= nsym) { lg_old[i] <- lg_tmpl[i]; i <- i + 1; } b <- dlt; m <- 1;
+            } $else { i <- 0; $while (i + m <= nsym) { lg_lam[i + m] <- lg_lam[i + m] ^ lg_g16_mul(coef, lg_old[i]); i <- i + 1; } m <- m + 1; }
+        }
+        nn <- nn + 1;
+    }
+    $if (L > t) { $ret ADV_E_DOMAIN; }
+    $var: int64 found <- 0; $var: int64 pos <- 0;
+    $while (pos < 15) {
+        $var: int64 xinv <- lg_g16_pow(0 - (14 - pos)); $var: int64 v <- 0; i <- L;
+        $while (i >= 0) { v <- lg_g16_mul(v, xinv) ^ lg_lam[i]; i <- i - 1; }
+        $if (v == 0) { bits[pos] <- bits[pos] ^ 1; found <- found + 1; }
+        pos <- pos + 1;
+    }
+    $if (found != L) { $ret ADV_E_DOMAIN; }
+    *fixed <- found; $ret ADV_OK;
+}

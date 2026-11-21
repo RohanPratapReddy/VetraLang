@@ -1,6 +1,6 @@
 # vbf_transport: interfaces and conventions
 
-Facade `../transport/vpi.vtra` (import `$vbf::transport`), parts errors, wire, split, send, store, receive, work; design in `docs/platform/vbf/28-transport-over-the-value-container.md`. Compile with `--root vbf=<vetra>/platform/vbf --root sc=<vetra>/std/core --root cr=<vetra>/std/crypto`. Level one. Seal and encryption come from `$sc::value_container_sealed`; plain encoding from `$sc::value_container`.
+Facade `../transport/vpi.vtra` (import `$vbf::transport`), parts errors, wire, split, send, store, receive, work; design in `docs/platform/vbf/28-transport-over-the-value-container.md`. Compile with `--root vbf=<vetra>/platform/vbf --root sc=<vetra>/std/core --root cr=<vetra>/std/crypto`. Level one. Seal and encryption come from `$sc::value_container::sealed`; plain encoding from `$sc::value_container::base`.
 
 ## Conventions of the concrete subset
 

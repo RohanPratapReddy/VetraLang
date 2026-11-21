@@ -75,7 +75,7 @@ Rows of Section 1 changed by the build in `vetra/platform/vvm/compression` (stat
 | 12 | built | vlz hosted (vector V10 reproduced, dictionary 0 and 1) |
 | 24 | subset | `views.vtra`: clamped slice views, nested windows, epoch re-check, scan windows; parallel scan not built |
 | 15 | subset | LOUDS/CSR directory forms not built (the bitvector directory they need is built) |
-Rows 13 to 14, 16 to 23, 25 to 27, 29 to 31 are unchanged (see `docs/.vetra/platform/vvm/compression/GAPS.md` for the per-name checklist).
+Rows 13 to 14, 16 to 23, 25 to 27, 29 to 31 are unchanged (see `docs/.vetra/platform/vvm/compression/base/GAPS.md` for the per-name checklist).
 
 ## Closed items (add-only, 2026-11-21)
 
@@ -104,7 +104,7 @@ Still open: weight image and store image save and mount, import_legacy, compress
 | 16, 17 | store image and mount, `cmp_hybrid_save/mount/import_legacy`, weight image with tensor table (`compression/store_image`); not closed: writers for kinds 3 to 6 beyond the generic one, `$vmem` paging of a mount |
 | 31 | tenant dictionaries (registry, trainer, zstd and VLZ dictionary two frames) in `compression/dictionary`; the stock `cmp_decode` does not take dictionary frames |
 | 15 | balanced parentheses forms (`compression/balanced_parens`) with rank, select, find_close, find_open, enclose, depth and tree helpers |
-| 29 | level six float sub-module `platform/vvm/compression_float`, differential tests against the soft float path (round to nearest even only); the engine path stays integer |
+| 29 | level six float sub-module `platform/vvm/compression/float`, differential tests against the soft float path (round to nearest even only); the engine path stays integer |
 | 30 | `neural_ac`: transformer predictor plug-in (integer only, weight blob identified by SHA-256) and filters 1 to 3; no trained model shipped |
 | 29 | KV residual windows and sink tokens (`compression/kvcache/window`) |
 

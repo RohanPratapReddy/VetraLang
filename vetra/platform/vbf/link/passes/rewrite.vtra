@@ -1,0 +1,138 @@
+$lang: 1;
+# rewrite.vtra : the inliner of docs/platform/vbf/25 section 4 on decoded function records. A call to a small leaf function with one block is replaced by the instructions
+# of the callee: callee parameters become the call arguments, the callee return value replaces the call result, every later value id of the caller shifts by the number of
+# values the callee defines, and the body is encoded again by vbf_pb_encode.
+#
+#   $struct:VbfInMap { vm, cm }          value maps (caller old id to new id, callee id to new id)
+#   vbf_in_ok(&VbfBody g, uint64 maxinsns) -> bool        one block, at most maxinsns instructions, no call and no alloca, ends in ret, ret.void or ret.i
+#   vbf_in_build(&VbfModule m, &VbfBody c, uint64 site, &VbfBody g, &VbfBody nb) -> int64     nb = caller c with the call at instruction index site expanded (status 0, 1 on a capacity limit)
+
+$import: ../../pools;
+$import: ../../operations;
+$import: ../../functions;
+$import: ../../container;
+$import: ./bodyenc;
+
+$struct:VbfInMap { Arr[uint32:16384] vm; Arr[uint32:16384] cm; }
+$static: VbfInMap vbf_in_map;
+
+$fn:"vbf_in_ok"(&VbfBody g, uint64 maxinsns) -> bool {
+    $var: uint64 i <- 0; $var: uint64 op <- 0;
+    $if (g.nblocks != 1 || g.ninsns == 0 || g.ninsns > maxinsns) { $ret false; }
+    op <- g.i_op[g.ninsns - 1] as uint64;
+    $if (op != 0x00 && op != 0x0B && op != 0x0C) { $ret false; }
+    $while (i + 1 < g.ninsns) {
+        op <- g.i_op[i] as uint64;
+        $if (op == 0xC0 || op == 0xC1 || op == 0x90) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# append instruction i of src to dst with every value operand through map (edges are copied, in order)
+$fn:"vbf_in_copy"(&VbfBody src, uint64 i, &VbfBody dst, &[uint32] map, uint64 res, uint64 blk) -> int64 {
+    $var: uint64 op <- src.i_op[i] as uint64; $var: str tpl <- vbf_op_tpl(op); $var: uint64 k <- 0; $var: uint64 at <- 0; $var: uint64 sa <- 0; $var: uint64 j <- 0;
+    $var: uint64 n <- 0; $var: uint64 e <- 0; $var: uint64 e2 <- 0;
+    $if (dst.ninsns >= VBF_BODY_INSNS) { $ret 1; }
+    $while (k < tpl.len) {
+        sa <- (src.i_arg[i] as uint64) + k;
+        at <- dst.nargs;
+        $if (at >= VBF_BODY_ARGS) { $ret 1; }
+        dst.a_kind[at] <- src.a_kind[sa]; dst.a_x[at] <- src.a_x[sa]; dst.a_y[at] <- src.a_y[sa];
+        $if (tpl[k] == 'v') { dst.a_x[at] <- map[src.a_x[sa] as uint64] as int64; }
+        $if (tpl[k] == 'L') {
+            n <- src.a_y[sa] as uint64;
+            $if (dst.nlist + n > VBF_BODY_EARGS) { $ret 1; }
+            dst.a_x[at] <- dst.nlist as int64;
+            j <- 0;
+            $while (j < n) { dst.lpool[dst.nlist + j] <- map[src.lpool[(src.a_x[sa] as uint64) + j] as uint64]; j += 1; }
+            dst.nlist += n;
+        }
+        $if (tpl[k] == 'U') {
+            n <- src.a_y[sa] as uint64;
+            $if (dst.nlist + n > VBF_BODY_EARGS) { $ret 1; }
+            dst.a_x[at] <- dst.nlist as int64;
+            j <- 0;
+            $while (j < n) { dst.lpool[dst.nlist + j] <- src.lpool[(src.a_x[sa] as uint64) + j]; j += 1; }
+            dst.nlist += n;
+        }
+        $if (tpl[k] == 'E') {
+            e <- src.a_x[sa] as uint64;
+            e2 <- dst.nedges;
+            n <- src.e_n[e] as uint64;
+            $if (e2 >= VBF_BODY_EDGES || dst.neargs + n > VBF_BODY_EARGS) { $ret 1; }
+            dst.e_src[e2] <- blk as uint32; dst.e_dst[e2] <- src.e_dst[e]; dst.e_n[e2] <- n as uint32; dst.e_arg[e2] <- dst.neargs as uint32;
+            j <- 0;
+            $while (j < n) { dst.eargs[dst.neargs + j] <- map[src.eargs[(src.e_arg[e] as uint64) + j] as uint64]; j += 1; }
+            dst.neargs += n;
+            dst.nedges += 1;
+            dst.a_x[at] <- e2 as int64;
+        }
+        dst.nargs += 1;
+        k += 1;
+    }
+    dst.i_op[dst.ninsns] <- op as uint16; dst.i_arg[dst.ninsns] <- (dst.nargs - tpl.len) as uint32; dst.i_na[dst.ninsns] <- tpl.len as uint32;
+    dst.i_blk[dst.ninsns] <- blk as uint32; dst.i_res[dst.ninsns] <- res as uint32;
+    dst.ninsns += 1;
+    $ret 0;
+}
+
+$fn:"vbf_in_build"(&VbfModule m, &VbfBody c, uint64 site, &VbfBody g, &VbfBody nb) -> int64 {
+    $var: uint64 nv <- c.nparams; $var: uint64 bi <- 0; $var: uint64 ii <- 0; $var: uint64 ins <- 0; $var: uint64 k <- 0; $var: uint64 q <- 0; $var: uint64 np <- 0;
+    $var: uint64 first <- 0; $var: uint64 ia <- 0; $var: uint64 off <- 0; $var: uint64 cnt <- 0; $var: uint64 rv <- VBF_NONE; $var: uint64 gi <- 0; $var: uint64 op <- 0; $var: uint64 at <- 0;
+    nb.uid <- c.uid; nb.nparams <- c.nparams; nb.nvals <- 0; nb.nblocks <- 0; nb.ninsns <- 0; nb.nargs <- 0; nb.nedges <- 0; nb.neargs <- 0; nb.nlist <- 0;
+    k <- 0;
+    $while (k < c.nparams) { vbf_in_map.vm[k] <- k as uint32; k += 1; }
+    $while (bi < c.nblocks) {
+        nb.b_ins[bi] <- nb.ninsns as uint32;
+        $if (bi > 0) {
+            np <- c.b_np[bi] as uint64; first <- c.b_first[bi] as uint64;
+            q <- 0;
+            $while (q < np) { vbf_in_map.vm[first + q] <- nv as uint32; nv += 1; q += 1; }
+        }
+        ii <- 0;
+        $while (ii < c.b_ni[bi] as uint64) {
+            ins <- (c.b_ins[bi] as uint64) + ii;
+            $if (ins == site) {
+                ia <- c.i_arg[ins] as uint64;
+                off <- c.a_x[ia + 1] as uint64; cnt <- c.a_y[ia + 1] as uint64;
+                q <- 0;
+                $while (q < cnt) { vbf_in_map.cm[q] <- vbf_in_map.vm[c.lpool[off + q] as uint64]; q += 1; }
+                gi <- 0;
+                $while (gi + 1 < g.ninsns) {
+                    $if (g.i_res[gi] != (VBF_NONE as uint32)) {
+                        $if (vbf_in_copy(g, gi, nb, vbf_in_map.cm[0:16384], nv, bi) != 0) { $ret 1; }
+                        vbf_in_map.cm[g.i_res[gi] as uint64] <- nv as uint32; nv += 1;
+                    } $else {
+                        $if (vbf_in_copy(g, gi, nb, vbf_in_map.cm[0:16384], VBF_NONE, bi) != 0) { $ret 1; }
+                    }
+                    gi += 1;
+                }
+                op <- g.i_op[g.ninsns - 1] as uint64;
+                $if (op == 0x00) { rv <- vbf_in_map.cm[g.a_x[g.i_arg[g.ninsns - 1]] as uint64] as uint64; }
+                $if (op == 0x0C) {
+                    $if (nb.ninsns >= VBF_BODY_INSNS || nb.nargs + 2 > VBF_BODY_ARGS) { $ret 1; }
+                    at <- nb.nargs;
+                    nb.a_kind[at] <- 't'; nb.a_x[at] <- m.ty_b[m.ent_type[g.uid]] as int64; nb.a_y[at] <- 0;
+                    nb.a_kind[at + 1] <- 's'; nb.a_x[at + 1] <- g.a_x[g.i_arg[g.ninsns - 1]]; nb.a_y[at + 1] <- 0;
+                    nb.i_op[nb.ninsns] <- 0x10; nb.i_arg[nb.ninsns] <- at as uint32; nb.i_na[nb.ninsns] <- 2; nb.i_blk[nb.ninsns] <- bi as uint32; nb.i_res[nb.ninsns] <- nv as uint32;
+                    nb.nargs += 2; nb.ninsns += 1;
+                    rv <- nv; nv += 1;
+                }
+                $if (c.i_res[ins] != (VBF_NONE as uint32)) { vbf_in_map.vm[c.i_res[ins] as uint64] <- rv as uint32; }
+            } $else {
+                $if (c.i_res[ins] != (VBF_NONE as uint32)) {
+                    $if (vbf_in_copy(c, ins, nb, vbf_in_map.vm[0:16384], nv, bi) != 0) { $ret 1; }
+                    vbf_in_map.vm[c.i_res[ins] as uint64] <- nv as uint32; nv += 1;
+                } $else {
+                    $if (vbf_in_copy(c, ins, nb, vbf_in_map.vm[0:16384], VBF_NONE, bi) != 0) { $ret 1; }
+                }
+            }
+            ii += 1;
+        }
+        nb.b_ni[bi] <- (nb.ninsns - (nb.b_ins[bi] as uint64)) as uint32;
+        bi += 1;
+    }
+    nb.nblocks <- bi;
+    $ret 0;
+}

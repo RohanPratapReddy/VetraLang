@@ -8,7 +8,7 @@
 # VETRA_FLAT=1: the closure as ONE source (link unit: declarations of $import, $module, $export, $reexport, $lang removed, units in post-order); the converter then holds one global namespace.
 FILE=$1
 V=$(cd "$(dirname "$0")/../../../.." && pwd)
-DEF="fe=$V/platform/vdk/frontend vbf=$V/platform/vbf sc=$V/std/core bt=$V/platform/vdk/lib tk=$V/tests/stdlib/support_text vk=$V/platform/vdk vm=$V/platform/vvm vvm=$V/platform/vvm en=$V/engines cr=$V/std/crypto sf=$V/std/file sn=$V/std/net sm=$V/std/math sd=$V/std/devtools sb=$V/std/backend sl=$V/std/loom stdlib=$V/std/core sup=$V/tests/stdlib/support_runtime ck=$V/tests/stdlib/support_crypto ec=$V/engine_controls vr=$V/platform/vre be=$V/platform/vdk/backends vc=$V/platform/vc vdk=$V/platform/vdk sg=$V/std/graphs sk=$V/std/cache dcv=$V/platform/dcvbf ed=$V/engines/database"
+DEF="fe=$V/platform/vdk/frontend vbf=$V/platform/vbf sc=$V/std/core bt=$V/platform/vdk/lib tk=$V/tests/stdlib/support/text vk=$V/platform/vdk vm=$V/platform/vvm vvm=$V/platform/vvm en=$V/engines cr=$V/std/crypto sf=$V/std/file sn=$V/std/net sm=$V/std/math sd=$V/std/devtools sb=$V/std/backend sl=$V/std/loom stdlib=$V/std/core sup=$V/tests/stdlib/support/runtime ck=$V/tests/stdlib/support/crypto ec=$V/engine_controls vr=$V/platform/vre be=$V/platform/vdk/backends vc=$V/platform/vc vdk=$V/platform/vdk sg=$V/std/graphs sk=$V/std/cache dcv=$V/platform/dcvbf ed=$V/engines/database"
 roots_of_script() {
     d=$(cd "$(dirname "$1")" && pwd)
     while [ "$d" != "/" ] && [ "$d" != "$V/.." ]; do

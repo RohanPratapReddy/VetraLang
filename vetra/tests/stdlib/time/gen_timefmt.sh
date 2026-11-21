@@ -6,7 +6,7 @@
 # from GNU %N. Strict parse failures are typed from the grammar of RFC 3339.
 HERE=$(cd "$(dirname "$0")" && pwd)
 GEN_LANG=6
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 command -v date > /dev/null || { echo "SKIP(date)"; exit 0; }
 date -u -d @0 '+%::z %P %G' > /dev/null 2>&1 || { echo "SKIP(date lacks %::z or %P)"; exit 0; }

@@ -1,0 +1,23 @@
+$lang: 6;
+# ftr_smoke : float transforms in micro units.
+$import: $tk::testkit;
+$import: $sm::numerics::float;
+$buf[float64:8] re; $buf[float64:8] im; $buf[float64:8] ou; $buf[int64:8] nt;
+$fn:"m6"(float64 x) -> int64 { $ret num_lround(x * 1000000.0); }
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0; $var: float64 p <- 0.0;
+    tk_init();
+    $while (i < 8) { re[i] <- 0.0; im[i] <- 0.0; i <- i + 1; }
+    re[0] <- 1.0; re[1] <- 2.0; re[2] <- 3.0; re[3] <- 4.0;
+    tk_i64(tr_fft(re[0:8], im[0:8], 8)); tk_str(" "); tk_i64(m6(re[1])); tk_str(" "); tk_i64(m6(im[1])); tk_str(" "); tk_i64(m6(re[4])); tk_nl();
+    tk_i64(tr_ifft(re[0:8], im[0:8], 8)); tk_str(" "); tk_i64(m6(re[2])); tk_str(" "); tk_i64(m6(im[2])); tk_nl();
+    tr_dft(re[0:8], im[0:8], 8, false); tk_i64(m6(re[1])); tk_str(" "); tk_i64(m6(im[1])); tk_nl();
+    re[0] <- 1.0; re[1] <- 2.0; re[2] <- 3.0; re[3] <- 4.0; re[4] <- 0.0; re[5] <- 0.0; re[6] <- 0.0; re[7] <- 0.0;
+    tr_dct(re[0:8], ou[0:8], 8); tk_i64(m6(ou[0])); tk_str(" "); tk_i64(m6(ou[1])); tk_nl();
+    tr_fwht(re[0:8], 8); tk_i64(m6(re[0])); tk_str(" "); tk_i64(m6(re[1])); tk_nl();
+    re[0] <- 1.0; re[1] <- 0.0; re[2] <- 1.0 - 2.0; re[3] <- 0.0; re[4] <- 1.0; re[5] <- 0.0; re[6] <- 1.0 - 2.0; re[7] <- 0.0;
+    tr_goertzel(re[0:8], 8, 2, &p); tk_i64(m6(p)); tk_nl();
+    i <- 0; $while (i < 8) { nt[i] <- i + 1; i <- i + 1; }
+    tr_ntt(nt[0:8], 8); tk_i64(nt[0]); tk_str(" "); tr_intt(nt[0:8], 8); tk_i64(nt[0]); tk_str(" "); tk_i64(nt[7]); tk_str(" "); tk_i64(tr_prev_fast_len(97)); tk_nl();
+    $ret tk_finish();
+}

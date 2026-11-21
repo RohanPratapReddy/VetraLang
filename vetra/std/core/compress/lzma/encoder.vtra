@@ -1,0 +1,517 @@
+$lang: 1;
+# lzma_encoder.vtra : LZMA1 and LZMA2 encoders, the .lzma and .xz writers (hash chain match finder, rep matches, greedy parsing with rep preference).
+#
+#   $struct:CompLzmaEnc   encoder workspace: hash heads (2^18) and chain (2^20 positions), about 5 MiB; declare it `$static:`. The model is a CompLzma (lzma_decoder).
+#   compress_lzma_encode(&CompLzma m, &CompLzmaEnc w, &CompRcEnc e, &[uint8] src, uint64 pos, uint64 end, uint64 dict_lo, uint64 max_dist, uint64 nice, uint64 depth, uint64 out_limit) -> uint64
+#         encodes src[pos .. end] (matches never reach below dict_lo or beyond max_dist) until the range coder holds out_limit bytes; returns the position reached
+#   compress_lzma_encode_marker(&CompLzma m, &CompRcEnc e, uint64 pos, uint64 dict_lo)                   writes the end of stream marker
+#   compress_lzma_alone_compress(&CompLzma m, &CompLzmaEnc w, &[uint8] src, &[uint8] dst, int64 preset, &uint64 out_len) -> int64      .lzma, size known, lc 3 lp 0 pb 2
+#   compress_lzma2_compress(&CompLzma m, &CompLzmaEnc w, &[uint8] src, &[uint8] dst, uint64 dst_at, uint64 preset, &uint64 out_end) -> int64   LZMA2 chunks plus the end byte
+#   compress_xz_compress(&CompLzma m, &CompLzmaEnc w, &[uint8] src, &[uint8] dst, int64 preset, uint64 check, &uint64 out_len) -> int64
+#         .xz with one block (none for empty input); preset 0..9; check COMP_XZ_CHECK_NONE, CRC32, CRC64, SHA256; ERR_COMP_INVALID_LEVEL_OR_WBITS otherwise
+# Output is deterministic. Chunks that would expand are stored (LZMA2 uncompressed chunks), the model is reset after each stored chunk.
+$import: ../errors;
+$import: ../checksum;
+$import: ../range_coder;
+$import: ./decoder;
+$import: ../xz;
+
+$struct:CompLzmaEnc {
+    Arr[uint32:262144] head;
+    Arr[uint32:1048576] prev;
+}
+
+$fn:"compress_lzma_ehash"(&[uint8] s, uint64 i) -> uint64 {
+    $var: uint64 v <- ((s[i] as uint64) <&s 16) | ((s[i + 1] as uint64) <&s 8) | (s[i + 2] as uint64);
+    $ret ((v * 0x9E3779B1) >&s 12) & 0x3FFFF;
+}
+
+$fn:"compress_lzma_einsert"(&CompLzmaEnc w, &[uint8] s, uint64 i) {
+    $var: uint64 h <- 0;
+    $if (i + 3 > s.len) { $ret; }
+    h <- compress_lzma_ehash(s, i);
+    w.prev[i & 0xFFFFF] <- w.head[h];
+    w.head[h] <- (i + 1) as uint32;
+    $ret;
+}
+
+$fn:"compress_lzma_eclear"(&CompLzmaEnc w) {
+    $var: uint64 i <- 0;
+    $while (i < 262144) { w.head[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 1048576) { w.prev[i] <- 0; i += 1; }
+    $ret;
+}
+
+# best main match at i: returns len (0 when below 3) and stores the distance minus one in *dist
+$fn:"compress_lzma_efind"(&CompLzmaEnc w, &[uint8] s, uint64 i, uint64 end, uint64 dict_lo, uint64 max_dist, uint64 nice, uint64 depth, &uint64 dist) -> uint64 {
+    $var: uint64 maxl <- end - i;
+    $var: uint64 cand <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 bestd <- 0;
+    $var: uint64 chain <- depth;
+    $var: uint64 k <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 nx <- 0;
+    $if (maxl > 273) { maxl <- 273; }
+    *dist <- 0;
+    $if (i + 3 > s.len || maxl < 3) { $ret 0; }
+    cand <- w.head[compress_lzma_ehash(s, i)] as uint64;
+    $while (cand != 0 && chain > 0) {
+        cand -= 1;
+        $if (cand >= i || cand < dict_lo) { $break; }
+        d <- i - cand;
+        $if (d > max_dist || d >= 1048576) { $break; }
+        $if (best == 0 || s[cand + best] == s[i + best]) {
+            k <- 0;
+            $while (k < maxl && s[cand + k] == s[i + k]) { k += 1; }
+            $if (k > best) {
+                best <- k;
+                bestd <- d - 1;
+                $if (k >= nice || k >= maxl) { $break; }
+            }
+        }
+        nx <- w.prev[cand & 0xFFFFF] as uint64;
+        $if (nx != 0 && nx - 1 >= cand) { $break; }
+        cand <- nx;
+        chain -= 1;
+    }
+    $if (best < 3) { $ret 0; }
+    $if (best == 3 && bestd >= 65536) { $ret 0; }
+    *dist <- bestd;
+    $ret best;
+}
+
+$fn:"compress_lzma_elen"(&CompLzma m, &CompRcEnc e, uint64 base, uint64 ps, uint64 l) {
+    $if (l < 8) {
+        compress_rce_bit(e, m.lenp[0:1028], base, 0);
+        compress_rce_tree(e, m.lenp[0:1028], base + 2 + ps * 8, 3, l);
+    } $else $if (l < 16) {
+        compress_rce_bit(e, m.lenp[0:1028], base, 1);
+        compress_rce_bit(e, m.lenp[0:1028], base + 1, 0);
+        compress_rce_tree(e, m.lenp[0:1028], base + 130 + ps * 8, 3, l - 8);
+    } $else {
+        compress_rce_bit(e, m.lenp[0:1028], base, 1);
+        compress_rce_bit(e, m.lenp[0:1028], base + 1, 1);
+        compress_rce_tree(e, m.lenp[0:1028], base + 258, 8, l - 16);
+    }
+    $ret;
+}
+
+$fn:"compress_lzma_eslot"(uint64 d) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 t <- d;
+    $if (d < 4) { $ret d; }
+    $while (t > 1) { t <- t >&s 1; n += 1; }
+    $ret 2 * n + ((d >&s (n - 1)) & 1);
+}
+
+$fn:"compress_lzma_edist"(&CompLzma m, &CompRcEnc e, uint64 l, uint64 d) {
+    $var: uint64 ls <- l;
+    $var: uint64 slot <- compress_lzma_eslot(d);
+    $var: uint64 nd <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 rem <- 0;
+    $if (ls > 3) { ls <- 3; }
+    compress_rce_tree(e, m.pos_slot[0:256], ls * 64, 6, slot);
+    $if (slot >= 4) {
+        nd <- (slot >&s 1) - 1;
+        base <- (2 | (slot & 1)) <&s nd;
+        rem <- d - base;
+        $if (slot < 14) {
+            compress_rce_tree_rev(e, m.spec_pos[0:128], base - slot, nd, rem);
+        } $else {
+            compress_rce_direct(e, rem >&s 4, nd - 4);
+            compress_rce_tree_rev(e, m.align[0:16], 0, 4, rem & 15);
+        }
+    }
+    $ret;
+}
+
+$fn:"compress_lzma_elit"(&CompLzma m, &CompRcEnc e, &[uint8] s, uint64 i, uint64 pos) {
+    $var: uint64 prev <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 sym <- 1;
+    $var: uint64 k <- 8;
+    $var: uint64 bit <- 0;
+    $var: uint64 mb <- 0;
+    $var: uint64 mbit <- 0;
+    $var: bool matching <- false;
+    $var: uint64 byte <- s[i] as uint64;
+    $if (pos > 0) { prev <- s[i - 1] as uint64; }
+    base <- 0x300 * (((pos & ((1 <&s m.lp) - 1)) <&s m.lc) + (prev >&s (8 - m.lc)));
+    $if (m.state >= 7) {
+        mb <- s[i - m.rep0 - 1] as uint64;
+        matching <- true;
+    }
+    $while (k > 0) {
+        k -= 1;
+        bit <- (byte >&s k) & 1;
+        $if (matching) {
+            mbit <- (mb >&s 7) & 1;
+            mb <- (mb <&s 1) & 255;
+            compress_rce_bit(e, m.lit[0:196608], base + ((1 + mbit) <&s 8) + sym, bit);
+            $if (mbit != bit) { matching <- false; }
+        } $else {
+            compress_rce_bit(e, m.lit[0:196608], base + sym, bit);
+        }
+        sym <- (sym <&s 1) | bit;
+    }
+    $if (m.state < 4) { m.state <- 0; } $else $if (m.state < 10) { m.state <- m.state - 3; } $else { m.state <- m.state - 6; }
+    $ret;
+}
+
+$fn:"compress_lzma_ematch"(&CompLzma m, &CompRcEnc e, uint64 pos, uint64 len, uint64 d) {
+    $var: uint64 ps <- pos & ((1 <&s m.pb) - 1);
+    compress_rce_bit(e, m.is_match[0:192], (m.state <&s 4) + ps, 1);
+    compress_rce_bit(e, m.is_rep[0:16], m.state, 0);
+    compress_lzma_elen(m, e, 0, ps, len - 2);
+    compress_lzma_edist(m, e, len - 2, d);
+    $if (m.state < 7) { m.state <- 7; } $else { m.state <- 10; }
+    m.rep3 <- m.rep2;
+    m.rep2 <- m.rep1;
+    m.rep1 <- m.rep0;
+    m.rep0 <- d;
+    $ret;
+}
+
+# rep match with reps index r (0..3) and length len >= 2
+$fn:"compress_lzma_erep"(&CompLzma m, &CompRcEnc e, uint64 pos, uint64 len, uint64 r) {
+    $var: uint64 ps <- pos & ((1 <&s m.pb) - 1);
+    $var: uint64 d <- 0;
+    compress_rce_bit(e, m.is_match[0:192], (m.state <&s 4) + ps, 1);
+    compress_rce_bit(e, m.is_rep[0:16], m.state, 1);
+    $if (r == 0) {
+        compress_rce_bit(e, m.is_rep_g0[0:16], m.state, 0);
+        compress_rce_bit(e, m.is_rep0_long[0:192], (m.state <&s 4) + ps, 1);
+    } $else {
+        compress_rce_bit(e, m.is_rep_g0[0:16], m.state, 1);
+        $if (r == 1) {
+            compress_rce_bit(e, m.is_rep_g1[0:16], m.state, 0);
+            d <- m.rep1;
+        } $else {
+            compress_rce_bit(e, m.is_rep_g1[0:16], m.state, 1);
+            compress_rce_bit(e, m.is_rep_g2[0:16], m.state, r - 2);
+            $if (r == 2) { d <- m.rep2; } $else { d <- m.rep3; m.rep3 <- m.rep2; }
+            m.rep2 <- m.rep1;
+        }
+        m.rep1 <- m.rep0;
+        m.rep0 <- d;
+    }
+    compress_lzma_elen(m, e, 514, ps, len - 2);
+    $if (m.state < 7) { m.state <- 8; } $else { m.state <- 11; }
+    $ret;
+}
+
+$fn:"compress_lzma_eshortrep"(&CompLzma m, &CompRcEnc e, uint64 pos) {
+    $var: uint64 ps <- pos & ((1 <&s m.pb) - 1);
+    compress_rce_bit(e, m.is_match[0:192], (m.state <&s 4) + ps, 1);
+    compress_rce_bit(e, m.is_rep[0:16], m.state, 1);
+    compress_rce_bit(e, m.is_rep_g0[0:16], m.state, 0);
+    compress_rce_bit(e, m.is_rep0_long[0:192], (m.state <&s 4) + ps, 0);
+    $if (m.state < 7) { m.state <- 9; } $else { m.state <- 11; }
+    $ret;
+}
+
+# length of the rep candidate at distance d0 (zero based): common prefix of s[i ..] and s[i - d0 - 1 ..]
+$fn:"compress_lzma_erlen"(&[uint8] s, uint64 i, uint64 end, uint64 d0) -> uint64 {
+    $var: uint64 k <- 0;
+    $var: uint64 maxl <- end - i;
+    $if (maxl > 273) { maxl <- 273; }
+    $if (d0 + 1 > i) { $ret 0; }
+    $while (k < maxl && s[i + k] == s[i + k - d0 - 1]) { k += 1; }
+    $ret k;
+}
+
+$fn:"compress_lzma_encode"(&CompLzma m, &CompLzmaEnc w, &CompRcEnc e, &[uint8] src, uint64 pos0, uint64 end, uint64 dict_lo, uint64 max_dist, uint64 nice, uint64 depth, uint64 out_limit) -> uint64 {
+    $var: uint64 i <- pos0;
+    $var: uint64 ml <- 0;
+    $var: uint64 md <- 0;
+    $var: uint64 rl <- 0;
+    $var: uint64 ri <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 take <- 0;
+    $var: uint64 pos <- 0;
+    $while (i < end && compress_rce_pending(e) + 40 < out_limit) {
+        pos <- i - dict_lo;
+        ml <- compress_lzma_efind(w, src, i, end, dict_lo, max_dist, nice, depth, &md);
+        rl <- 0;
+        ri <- 0;
+        $if (pos > m.rep0) {
+            r <- compress_lzma_erlen(src, i, end, m.rep0);
+            $if (r > rl) { rl <- r; ri <- 0; }
+        }
+        $if (pos > m.rep1 && m.rep1 != m.rep0) {
+            r <- compress_lzma_erlen(src, i, end, m.rep1);
+            $if (r > rl) { rl <- r; ri <- 1; }
+        }
+        $if (pos > m.rep2 && m.rep2 != m.rep1 && m.rep2 != m.rep0) {
+            r <- compress_lzma_erlen(src, i, end, m.rep2);
+            $if (r > rl) { rl <- r; ri <- 2; }
+        }
+        $if (pos > m.rep3 && m.rep3 != m.rep2 && m.rep3 != m.rep1 && m.rep3 != m.rep0) {
+            r <- compress_lzma_erlen(src, i, end, m.rep3);
+            $if (r > rl) { rl <- r; ri <- 3; }
+        }
+        take <- 0;
+        $if (rl >= 2 && (rl >= nice || rl + 1 >= ml || (rl + 2 >= ml && md >= 512) || (rl + 3 >= ml && md >= 32768))) {
+            compress_lzma_erep(m, e, pos, rl, ri);
+            l <- rl;
+            take <- 1;
+        } $else $if (ml >= 3) {
+            compress_lzma_ematch(m, e, pos, ml, md);
+            l <- ml;
+            take <- 1;
+        }
+        $if (take == 0) {
+            $if (pos > m.rep0 && m.state >= 7 && src[i] == src[i - m.rep0 - 1]) {
+                compress_lzma_eshortrep(m, e, pos);
+            } $else {
+                compress_rce_bit(e, m.is_match[0:192], (m.state <&s 4) + (pos & ((1 <&s m.pb) - 1)), 0);
+                compress_lzma_elit(m, e, src, i, pos);
+            }
+            l <- 1;
+        }
+        k <- 0;
+        $while (k < l) {
+            compress_lzma_einsert(w, src, i + k);
+            k += 1;
+        }
+        i += l;
+    }
+    $ret i;
+}
+
+$fn:"compress_lzma_encode_marker"(&CompLzma m, &CompRcEnc e, uint64 pos, uint64 dict_lo) {
+    $var: uint64 ps <- (pos - dict_lo) & ((1 <&s m.pb) - 1);
+    compress_rce_bit(e, m.is_match[0:192], (m.state <&s 4) + ps, 1);
+    compress_rce_bit(e, m.is_rep[0:16], m.state, 0);
+    compress_lzma_elen(m, e, 0, ps, 0);
+    compress_lzma_edist(m, e, 0, 0xFFFFFFFF);
+    $ret;
+}
+
+$static: Arr[uint64:10] compress_lzma_pd <- [262144, 1048576, 2097152, 4194304, 4194304, 8388608, 8388608, 16777216, 33554432, 67108864];
+$static: Arr[uint64:10] compress_lzma_pn <- [16, 24, 32, 48, 64, 64, 96, 128, 192, 273];
+$static: Arr[uint64:10] compress_lzma_pc <- [4, 8, 16, 24, 32, 48, 64, 96, 128, 256];
+
+$fn:"compress_lzma_eparams"(int64 preset, uint64 n, &uint64 dict, &uint64 nice, &uint64 depth) {
+    $var: uint64 p <- preset as uint64;
+    $var: uint64 want <- 0;
+    $var: uint64 b <- 0;
+    want <- compress_lzma_pd[p];
+    $if (want > n) { want <- n; }
+    $if (want < 4096) { want <- 4096; }
+    b <- 0;
+    $while (b < 40 && compress_xz_dict_size(b) < want) { b += 1; }
+    *dict <- b;
+    *nice <- compress_lzma_pn[p];
+    *depth <- compress_lzma_pc[p];
+    $ret;
+}
+
+$fn:"compress_lzma_alone_compress"(&CompLzma m, &CompLzmaEnc w, &[uint8] src, &[uint8] dst, int64 preset, &uint64 out_len) -> int64 {
+    $var: CompRcEnc e;
+    $var: uint64 dprop <- 0;
+    $var: uint64 nice <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 dsz <- 0;
+    $var: uint64 n <- src.len;
+    $var: uint64 i <- 0;
+    *out_len <- 0;
+    $if (preset < 0 || preset > 9) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
+    $if (dst.len < 13) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    compress_lzma_eparams(preset, n, &dprop, &nice, &depth);
+    dsz <- compress_xz_dict_size(dprop);
+    m.lc <- 3; m.lp <- 0; m.pb <- 2;
+    compress_lzma_reset(m);
+    compress_lzma_eclear(w);
+    dst[0] <- 0x5D;
+    dst[1] <- (dsz & 255) as uint8; dst[2] <- ((dsz >&s 8) & 255) as uint8; dst[3] <- ((dsz >&s 16) & 255) as uint8; dst[4] <- ((dsz >&s 24) & 255) as uint8;
+    i <- 0;
+    $while (i < 8) { dst[5 + i] <- ((n >&s (8 * i)) & 255) as uint8; i += 1; }
+    compress_rce_init(&e, dst, 13);
+    i <- compress_lzma_encode(m, w, &e, src, 0, n, 0, dsz - 1, nice, depth, 0xFFFFFFFFFFFF);
+    compress_rce_flush(&e);
+    $if (e.over != 0) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    *out_len <- e.pos;
+    $ret 0;
+}
+
+$fn:"compress_lzma2_compress"(&CompLzma m, &CompLzmaEnc w, &[uint8] src, &[uint8] dst, uint64 dst_at, uint64 preset, &uint64 out_end) -> int64 {
+    $var: CompRcEnc e;
+    $var: uint64 dprop <- 0;
+    $var: uint64 nice <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 dsz <- 0;
+    $var: uint64 n <- src.len;
+    $var: uint64 pos <- 0;
+    $var: uint64 np <- 0;
+    $var: uint64 op <- dst_at;
+    $var: uint64 cend <- 0;
+    $var: uint64 usz <- 0;
+    $var: uint64 csz <- 0;
+    $var: uint64 ctl <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 piece <- 0;
+    $var: bool first <- true;
+    $var: bool need_props <- true;
+    $var: bool need_state <- false;
+    $var: uint64 hdr <- 0;
+    compress_lzma_eparams(preset as int64, n, &dprop, &nice, &depth);
+    dsz <- compress_xz_dict_size(dprop);
+    m.lc <- 3; m.lp <- 0; m.pb <- 2;
+    compress_lzma_reset(m);
+    compress_lzma_eclear(w);
+    $while (pos < n) {
+        cend <- pos + 2097152;
+        $if (cend > n) { cend <- n; }
+        $if (op + 8 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        hdr <- 6;
+        compress_rce_init(&e, dst, op + hdr);
+        np <- compress_lzma_encode(m, w, &e, src, pos, cend, 0, dsz - 1, nice, depth, op + hdr + 65536 - 8);
+        compress_rce_flush(&e);
+        usz <- np - pos;
+        csz <- e.pos - (op + hdr);
+        $if (e.over != 0 || csz >= usz || csz > 65536) {
+            # stored chunks; the model restarts after them
+            $if (e.over != 0 && op + hdr + csz <= dst.len) { k <- 0; }
+            k <- 0;
+            $while (k < usz) {
+                piece <- usz - k;
+                $if (piece > 65536) { piece <- 65536; }
+                $if (op + 3 + piece > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+                $if (first) { dst[op] <- 1; first <- false; need_props <- true; } $else { dst[op] <- 2; }
+                dst[op + 1] <- (((piece - 1) >&s 8) & 255) as uint8;
+                dst[op + 2] <- ((piece - 1) & 255) as uint8;
+                op += 3;
+                $while (piece > 0) { dst[op] <- src[pos + k]; op += 1; k += 1; piece -= 1; }
+            }
+            compress_lzma_reset(m);
+            need_state <- true;
+        } $else {
+            $if (first) { ctl <- 0xE0; first <- false; need_props <- false; need_state <- false; }
+            $else $if (need_props) { ctl <- 0xC0; need_props <- false; need_state <- false; }
+            $else $if (need_state) { ctl <- 0xA0; need_state <- false; }
+            $else { ctl <- 0x80; }
+            dst[op] <- (ctl | ((usz - 1) >&s 16)) as uint8;
+            dst[op + 1] <- (((usz - 1) >&s 8) & 255) as uint8;
+            dst[op + 2] <- ((usz - 1) & 255) as uint8;
+            dst[op + 3] <- (((csz - 1) >&s 8) & 255) as uint8;
+            dst[op + 4] <- ((csz - 1) & 255) as uint8;
+            $if (ctl >= 0xC0) {
+                dst[op + 5] <- ((2 * 5 + 0) * 9 + 3) as uint8;
+                op += 6;
+                # the range coder bytes were written after a six byte header: they start at op0 + 6 which equals op now
+            } $else {
+                # no props byte: move the coded bytes one position down
+                k <- 0;
+                $while (k < csz) { dst[op + 5 + k] <- dst[op + 6 + k]; k += 1; }
+                op += 5;
+            }
+            op += csz;
+        }
+        pos <- np;
+    }
+    $if (op + 1 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    dst[op] <- 0;
+    op += 1;
+    *out_end <- op;
+    $ret 0;
+}
+
+$fn:"compress_xz_put32"(&[uint8] d, uint64 at, uint64 v) {
+    d[at] <- (v & 255) as uint8;
+    d[at + 1] <- ((v >&s 8) & 255) as uint8;
+    d[at + 2] <- ((v >&s 16) & 255) as uint8;
+    d[at + 3] <- ((v >&s 24) & 255) as uint8;
+    $ret;
+}
+
+$fn:"compress_xz_put_vli"(&[uint8] d, uint64 at, uint64 v) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 x <- v;
+    $while (x >= 128) {
+        d[at + n] <- ((x & 127) | 128) as uint8;
+        x <- x >&s 7;
+        n += 1;
+    }
+    d[at + n] <- x as uint8;
+    $ret n + 1;
+}
+
+$fn:"compress_xz_compress"(&CompLzma m, &CompLzmaEnc w, &[uint8] src, &[uint8] dst, int64 preset, uint64 check, &uint64 out_len) -> int64 {
+    $var: uint64 op <- 12;
+    $var: uint64 csz <- compress_xz_check_size(check);
+    $var: uint64 n <- src.len;
+    $var: uint64 dprop <- 0;
+    $var: uint64 nice <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 bstart <- 0;
+    $var: uint64 oe <- 0;
+    $var: uint64 unpadded <- 0;
+    $var: uint64 istart <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 cv <- 0;
+    $var: Arr[uint8:32] dg;
+    $var: int64 st <- 0;
+    *out_len <- 0;
+    $if (preset < 0 || preset > 9 || csz == 99) { $ret ERR_COMP_INVALID_LEVEL_OR_WBITS; }
+    $if (dst.len < 64) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    dst[0] <- 0xFD; dst[1] <- 0x37; dst[2] <- 0x7A; dst[3] <- 0x58; dst[4] <- 0x5A; dst[5] <- 0;
+    dst[6] <- 0; dst[7] <- check as uint8;
+    compress_xz_put32(dst, 8, compress_crc32(0, dst[6:8]));
+    $if (n > 0) {
+        compress_lzma_eparams(preset, n, &dprop, &nice, &depth);
+        dst[op] <- 2; dst[op + 1] <- 0; dst[op + 2] <- 0x21; dst[op + 3] <- 1; dst[op + 4] <- dprop as uint8;
+        dst[op + 5] <- 0; dst[op + 6] <- 0; dst[op + 7] <- 0;
+        compress_xz_put32(dst, op + 8, compress_crc32(0, dst[op:op + 8]));
+        op += 12;
+        bstart <- op;
+        st <- compress_lzma2_compress(m, w, src, dst, op, preset as uint64, &oe);
+        $if (st != 0) { $ret st; }
+        unpadded <- 12 + (oe - bstart) + csz;
+        op <- oe;
+        $while ((op - bstart) % 4 != 0) {
+            $if (op >= dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+            dst[op] <- 0;
+            op += 1;
+        }
+        $if (op + csz + 64 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+        $if (check == 1) {
+            compress_xz_put32(dst, op, compress_crc32(0, src));
+        } $else $if (check == 4) {
+            cv <- compress_crc64(0, src);
+            compress_xz_put32(dst, op, cv & 0xFFFFFFFF);
+            compress_xz_put32(dst, op + 4, cv >&s 32);
+        } $else $if (check == 10) {
+            hash_sha256_digest(src, dg[0:32]);
+            k <- 0;
+            $while (k < 32) { dst[op + k] <- dg[k]; k += 1; }
+        }
+        op += csz;
+    }
+    $if (op + 40 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    istart <- op;
+    dst[op] <- 0;
+    op += 1;
+    $if (n > 0) {
+        op += compress_xz_put_vli(dst, op, 1);
+        op += compress_xz_put_vli(dst, op, unpadded);
+        op += compress_xz_put_vli(dst, op, n);
+    } $else {
+        op += compress_xz_put_vli(dst, op, 0);
+    }
+    $while ((op - istart) % 4 != 0) { dst[op] <- 0; op += 1; }
+    compress_xz_put32(dst, op, compress_crc32(0, dst[istart:op]));
+    op += 4;
+    compress_xz_put32(dst, op + 4, ((op - istart) // 4) - 1);
+    dst[op + 8] <- 0; dst[op + 9] <- check as uint8;
+    dst[op + 10] <- 0x59; dst[op + 11] <- 0x5A;
+    compress_xz_put32(dst, op, compress_crc32(0, dst[op + 4:op + 10]));
+    op += 12;
+    *out_len <- op;
+    $ret 0;
+}

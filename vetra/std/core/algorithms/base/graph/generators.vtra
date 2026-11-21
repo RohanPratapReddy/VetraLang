@@ -1,0 +1,65 @@
+$lang: 8;
+# graph_generators.vtra : classic generators as directed edge lists (u < v, one entry per undirected edge); the caller feeds csr_build.
+#   gen_path(n, src, dst, m) gen_cycle gen_star gen_complete gen_grid(rows, cols, src, dst, m)   -> int64   0 or ERR_GALGO_CAPACITY / ERR_GALGO_PARAM_RANGE; *m edge count
+$import: $sc::data_structures;
+$import: ./errors;
+
+$fn:"gen_put"(&[int64] src, &[int64] dst, &int64 m, int64 u, int64 v) -> bool {
+    $if ((*m as uint64) >= src.len || (*m as uint64) >= dst.len) { $ret false; }
+    src[*m as uint64] <- u; dst[*m as uint64] <- v; *m <- *m + 1;
+    $ret true;
+}
+
+$fn:"gen_path"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 i <- 0;
+    $if (n < 0) { $ret ERR_GALGO_PARAM_RANGE; }
+    *m <- 0;
+    $while (i + 1 < n) { $if (!gen_put(src, dst, m, i, i + 1)) { $ret ERR_GALGO_CAPACITY; } i += 1; }
+    $ret GRAPH_OK;
+}
+
+$fn:"gen_cycle"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 st <- gen_path(n, src, dst, m);
+    $if (st != GRAPH_OK) { $ret st; }
+    $if (n < 3) { $ret ERR_GALGO_PARAM_RANGE; }
+    $if (!gen_put(src, dst, m, 0, n - 1)) { $ret ERR_GALGO_CAPACITY; }
+    $ret GRAPH_OK;
+}
+
+$fn:"gen_star"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 i <- 1;
+    $if (n < 0) { $ret ERR_GALGO_PARAM_RANGE; }
+    *m <- 0;
+    $while (i < n) { $if (!gen_put(src, dst, m, 0, i)) { $ret ERR_GALGO_CAPACITY; } i += 1; }
+    $ret GRAPH_OK;
+}
+
+$fn:"gen_complete"(int64 n, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 j <- 0;
+    $if (n < 0) { $ret ERR_GALGO_PARAM_RANGE; }
+    *m <- 0;
+    $while (i < n) {
+        j <- i + 1;
+        $while (j < n) { $if (!gen_put(src, dst, m, i, j)) { $ret ERR_GALGO_CAPACITY; } j += 1; }
+        i += 1;
+    }
+    $ret GRAPH_OK;
+}
+
+$fn:"gen_grid"(int64 rows, int64 cols, &[int64] src, &[int64] dst, &int64 m) -> int64 {
+    $var: int64 r <- 0;
+    $var: int64 c <- 0;
+    $if (rows < 0 || cols < 0) { $ret ERR_GALGO_PARAM_RANGE; }
+    *m <- 0;
+    $while (r < rows) {
+        c <- 0;
+        $while (c < cols) {
+            $if (c + 1 < cols) { $if (!gen_put(src, dst, m, r * cols + c, r * cols + c + 1)) { $ret ERR_GALGO_CAPACITY; } }
+            $if (r + 1 < rows) { $if (!gen_put(src, dst, m, r * cols + c, (r + 1) * cols + c)) { $ret ERR_GALGO_CAPACITY; } }
+            c += 1;
+        }
+        r += 1;
+    }
+    $ret GRAPH_OK;
+}

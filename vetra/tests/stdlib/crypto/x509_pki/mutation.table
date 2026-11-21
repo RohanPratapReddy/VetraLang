@@ -1,0 +1,16 @@
+# file under std/crypto, sed script, case that must fail (tab separated)
+secure_transport/certificate/der_codec.vtra	s/$if (v < 0x80) { $ret X509_E_DER_PARSE; }//	der_vectors
+secure_transport/certificate/der_codec.vtra	s/y < 1970/y < 1900/	der_vectors
+secure_transport/certificate/der_codec.vtra	s/dim <- 29;/dim <- 28;/	der_vectors
+secure_transport/certificate/validation.vtra	s/c.bc_pathlen <- d\[bo\] as uint64;/c.bc_pathlen <- 9;/	chain_table
+secure_transport/certificate/validation.vtra	s/$if (c.unknown_critical == 1) { $ret X509_E_UNSUPPORTED_CRITICAL_EXT; }//	chain_table
+secure_transport/certificate/validation.vtra	s/now < c.not_before || now > c.not_after/now < c.not_before/	chain_table
+secure_transport/certificate/validation.vtra	s/der_bytes_eq(crl, so, cert, c.serial_off, sl)/true/	chain_table
+secure_transport/certificate/validation.vtra	s/st <- x509_check_ca(&nxt, below, false);/st <- 0;/	chain_table
+secure_transport/certificate/pem.vtra	s/line == 64/line == 63/	cert_table
+secure_transport/certificate/validation.vtra	s/p <- x509_put(out, p, "020100");/p <- x509_put(out, p, "020101");/	keys_table
+secure_transport/certificate/der_codec.vtra	s/(y % 4 == 0 \&\& y % 100 != 0) || y % 400 == 0/(y % 4 == 0 \&\& y % 100 != 0)/	rigor_der
+secure_transport/certificate/der_codec.vtra	s/\$if (v < 0x80) { \$ret X509_E_DER_PARSE; }/v <- v;/	rigor_der
+secure_transport/certificate/der_codec.vtra	s/\$while (i < p) { \$if (der_digit(buf, i) == 99) { bad <- 1; } i += 1; }/i <- p;/	rigor_der
+secure_transport/certificate/pem.vtra	s/pos += 11;/$ret X509_E_PEM_FRAMING;/	rigor_pem
+secure_transport/certificate/validation.vtra	s/ed25519_verify(issuer_pk, d\[c.tbs_off:c.tbs_off + c.tbs_len\], d\[c.sig_off:c.sig_off + 64\]) != 0/ed25519_verify(issuer_pk, d[c.tbs_off:c.tbs_off + c.tbs_len - 1], d[c.sig_off:c.sig_off + 64]) != 0/	rigor_flip

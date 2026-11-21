@@ -1,0 +1,98 @@
+$lang: 8;
+# graph_layout.vtra : drawing layouts over csr stores into x and y slices of n entries (doc section 33).
+#   circular_layout(n, x, y, radius) -> int64    vertices on a circle, vertex 0 at angle zero
+#   spring_layout(n, off, cols, x, y, dx, dy, iters) -> int64    Fruchterman Reingold from the circular start; deterministic
+#   gal_sin(x), gal_cos(x) -> float64      series with range reduction (no library functions)
+$import: $sc::data_structures;
+$import: ./errors;
+
+$fn:"gal_pi"() -> float64 { $ret 3.141592653589793; }
+
+$fn:"gal_sin"(float64 x0) -> float64 {
+    $var: float64 pi <- gal_pi();
+    $var: float64 x <- x0;
+    $var: float64 t <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: float64 x2 <- 0.0;
+    $var: int64 i <- 1;
+    $while (x > pi) { x <- x - 2.0 * pi; }
+    $while (x < 0.0 - pi) { x <- x + 2.0 * pi; }
+    t <- x; s <- x; x2 <- x * x;
+    $while (i < 14) { t <- 0.0 - t * x2 / (((2 * i) * (2 * i + 1)) as float64); s <- s + t; i += 1; }
+    $ret s;
+}
+
+$fn:"gal_cos"(float64 x) -> float64 { $ret gal_sin(x + 1.570796326794897); }
+
+$fn:"circular_layout"(int64 n, &[float64] x, &[float64] y, float64 radius) -> int64 {
+    $var: int64 i <- 0;
+    $var: float64 a <- 0.0;
+    $if (n < 0 || radius < 0.0) { $ret ERR_GALGO_PARAM_RANGE; }
+    $while (i < n) {
+        a <- 2.0 * gal_pi() * (i as float64) / (n as float64);
+        x[i as uint64] <- radius * gal_cos(a); y[i as uint64] <- radius * gal_sin(a);
+        i += 1;
+    }
+    $ret GRAPH_OK;
+}
+
+$fn:"spring_layout"(int64 n, &[int64] off, &[int64] cols, &[float64] x, &[float64] y, &[float64] dx, &[float64] dy, int64 iters) -> int64 {
+    $var: int64 it <- 0;
+    $var: int64 u <- 0;
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $var: float64 kk <- 0.0;
+    $var: float64 ddx <- 0.0;
+    $var: float64 ddy <- 0.0;
+    $var: float64 d <- 0.0;
+    $var: float64 f <- 0.0;
+    $var: float64 temp <- 0.1;
+    $var: float64 step <- 0.0;
+    $var: float64 len <- 0.0;
+    $if (n < 1 || iters < 1) { $ret ERR_GALGO_PARAM_RANGE; }
+    circular_layout(n, x, y, 1.0);
+    kk <- 1.0 / sqrt(n as float64);
+    step <- temp / (iters as float64);
+    $while (it < iters) {
+        u <- 0; $while (u < n) { dx[u as uint64] <- 0.0; dy[u as uint64] <- 0.0; u += 1; }
+        u <- 0;
+        $while (u < n) {
+            v <- 0;
+            $while (v < n) {
+                $if (u != v) {
+                    ddx <- x[u as uint64] - x[v as uint64]; ddy <- y[u as uint64] - y[v as uint64];
+                    d <- sqrt(ddx * ddx + ddy * ddy);
+                    $if (d < 0.01) { d <- 0.01; }
+                    f <- kk * kk / (d * d);
+                    dx[u as uint64] <- dx[u as uint64] + ddx * f; dy[u as uint64] <- dy[u as uint64] + ddy * f;
+                }
+                v += 1;
+            }
+            k <- off[u as uint64];
+            $while (k < off[(u + 1) as uint64]) {
+                v <- cols[k as uint64];
+                $if (v != u) {
+                    ddx <- x[u as uint64] - x[v as uint64]; ddy <- y[u as uint64] - y[v as uint64];
+                    d <- sqrt(ddx * ddx + ddy * ddy);
+                    f <- d / kk;
+                    dx[u as uint64] <- dx[u as uint64] - ddx * f; dy[u as uint64] <- dy[u as uint64] - ddy * f;
+                }
+                k += 1;
+            }
+            u += 1;
+        }
+        u <- 0;
+        $while (u < n) {
+            len <- sqrt(dx[u as uint64] * dx[u as uint64] + dy[u as uint64] * dy[u as uint64]);
+            $if (len > 0.0) {
+                $if (len > temp) { f <- temp / len; } $else { f <- 1.0; }
+                x[u as uint64] <- x[u as uint64] + dx[u as uint64] * f; y[u as uint64] <- y[u as uint64] + dy[u as uint64] * f;
+            }
+            u += 1;
+        }
+        temp <- temp - step;
+        $if (temp < 0.0) { temp <- 0.0; }
+        it += 1;
+    }
+    $ret GRAPH_OK;
+}

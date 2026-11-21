@@ -11,7 +11,7 @@ Static, libc-free programs. Triple `armv7-unknown-freebsd`.
 ## Verification
 
 Assembled for the triple, symbol closure checked, golden instruction bytes and the container templates (parsed with the LLVM object tools)
-compared in `tests/platform/vdk/seed_targets/run.sh`. Nothing of the ARM family executes on the build host (no emulator): the self test,
+compared in `tests/platform/vdk/seed/targets/run.sh`. Nothing of the ARM family executes on the build host (no emulator): the self test,
 the syscall layer and the writers are unrun. See `GAPS.md` in `../..`.
 
 ## Files

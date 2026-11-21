@@ -1,0 +1,88 @@
+$lang: 6;
+$import: $tk::testkit;
+$import: $sm::deep_learning::base;
+$buf[float64:16] ga; $buf[float64:16] gb; $buf[float64:16] gc; $buf[float64:16] gd; $buf[uint64:32] pr; $buf[uint64:4] stt;
+$fn:"rnd"(&uint64 s, uint64 bound) -> uint64 { *s <- (*s * 1103515245 + 12345) % 2147483648; $ret (*s // 65536) % bound; }
+$fn:"fold"(uint64 h, uint64 v) -> uint64 { $ret (h * 131 + v) % 1000000007; }
+$fn:"q"(float64 x) -> uint64 { $ret (((x + 1000.0) * 1000000.0) + 0.5) as uint64; }
+$fn:"inf"() -> float64 { $var: float64 x <- 1.0; $var: uint64 i <- 0; $while (i < 1100) { x <- x * 2.0; i += 1; } $ret x; }
+$fn:"fr"(&uint64 s) -> float64 { $ret (rnd(s, 2001) as float64) / 100.0 - 10.0; }
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 29; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0; $var: uint64 h <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 h4 <- 0; $var: uint64 w <- 0; $var: uint64 t <- 0; $var: uint64 bad <- 0; $var: float64 x <- 0.0; $var: float64 y <- 0.0; $var: float64 z <- 0.0;
+    tk_init();
+    $while (i < 200) {
+        w <- rnd(&s, 20); t <- rnd(&s, 80); j <- rnd(&s, 100);
+        h <- fold(h, q(trn_warmup_cosine(j, w, t))); h2 <- fold(h2, q(trn_warmup_linear(j, w, t))); h3 <- fold(h3, q(trn_constant_warmup(j, w))); h4 <- fold(h4, q(trn_inverse_sqrt(j + 1, w)));
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_u64(h3); tk_u64(h4); tk_nl();
+    h <- 0; h2 <- 0; i <- 0;
+    $while (i < 150) {
+        n <- 1 + rnd(&s, 12); j <- 0;
+        $while (j < n) { ga[j] <- fr(&s); gb[j] <- fr(&s); j += 1; }
+        x <- 0.9 + (rnd(&s, 10) as float64) / 100.0; y <- (rnd(&s, 101) as float64) / 100.0; z <- fr(&s);
+        trn_discounted(ga[0:n], x, gc[0:n]); j <- 0; $while (j < n) { h <- fold(h, q(gc[j])); j += 1; }
+        trn_gae(ga[0:n], gb[0:n], z, x, y, gd[0:n]); j <- 0; $while (j < n) { h2 <- fold(h2, q(gd[j])); j += 1; }
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_nl();
+    h <- 0; h2 <- 0; h3 <- 0; h4 <- 0; i <- 0;
+    $while (i < 100) {
+        n <- 1 + rnd(&s, 12); j <- 0;
+        $while (j < n) { ga[j] <- fr(&s); gb[j] <- fr(&s); gc[j] <- fr(&s); j += 1; }
+        x <- 0.1 + (rnd(&s, 90) as float64) / 10.0;
+        h <- fold(h, q(trn_clip_grad_norm(ga[0:n], x))); j <- 0; $while (j < n) { h <- fold(h, q(ga[j])); j += 1; }
+        y <- (rnd(&s, 100) as float64) / 100.0; trn_ema(gb[0:n], gc[0:n], y); j <- 0; $while (j < n) { h2 <- fold(h2, q(gb[j])); j += 1; }
+        z <- 0.1 + (rnd(&s, 40) as float64) / 10.0; trn_kappa_softmax(gc[0:n], z, gd[0:n]); j <- 0; $while (j < n) { h3 <- fold(h3, q(gd[j])); j += 1; }
+        h4 <- fold(h4, q(trn_entropy(gd[0:n])));
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_u64(h3); tk_u64(h4); tk_nl();
+    ga[0] <- 3.0; ga[1] <- 4.0; x <- trn_clip_grad_norm(ga[0:2], 10.0); tk_u64(q(x)); tk_u64(q(ga[0])); gb[0] <- 0.0; gb[1] <- 0.0; tk_u64(q(trn_clip_grad_norm(gb[0:2], 1.0))); tk_nl();
+    ga[0] <- 1.0; ga[1] <- 2.0; tk_i64(trn_discounted(ga[0:2], 0.5, gc[0:1])); tk_i64(trn_gae(ga[0:2], gb[0:1], 0.0, 0.9, 0.9, gc[0:2])); tk_i64(trn_ema(ga[0:2], gb[0:1], 0.5)); tk_i64(trn_kappa_softmax(ga[0:0], 1.0, gc[0:1])); tk_i64(trn_kappa_softmax(ga[0:2], 1.0, gc[0:1])); tk_nl();
+    i <- 0; bad <- 0;
+    $while (i < 100) {
+        n <- 2 + rnd(&s, 6); j <- 0; x <- 0.0;
+        $while (j < n) { ga[j] <- (rnd(&s, 100) as float64) / 100.0 + 0.01; x <- x + ga[j]; j += 1; }
+        j <- 0; $while (j < n) { ga[j] <- ga[j] / x; j += 1; }
+        y <- (rnd(&s, 100) as float64) / (100.0 * (n as float64)); z <- 1.0 / (n as float64) + (rnd(&s, 100) as float64) / 100.0;
+        $if (z > 1.0) { z <- 1.0; }
+        $if (trn_weight_project(ga[0:n], y, z) != 0) { bad += 100; }
+        x <- 0.0; j <- 0; $while (j < n) { x <- x + ga[j]; $if (ga[j] < y - 0.001 || ga[j] > z + 0.001) { bad += 1; } j += 1; }
+        $if (x < 0.999 || x > 1.001) { bad += 1; }
+        i += 1;
+    }
+    tk_u64(bad); tk_i64(trn_weight_project(ga[0:3], 0.5, 0.9)); tk_i64(trn_weight_project(ga[0:3], 0.1, 0.3)); tk_i64(trn_weight_project(ga[0:3], 0.4, 0.2)); tk_i64(trn_weight_project(ga[0:0], 0.0, 1.0)); tk_nl();
+    tk_i64(trn_finite(1.0)); tk_i64(trn_finite(inf())); tk_i64(trn_finite(0.0 - inf())); tk_i64(trn_finite(inf() - inf())); tk_u64(q(trn_perplexity(0.0))); tk_u64(q(trn_perplexity(1.0))); tk_nl();
+    i <- 0; h <- 0; $while (i < 256) { h <- fold(h, (trn_op_valid(i) + 7) as uint64); i += 1; }
+    tk_u64(h); tk_i64(trn_reg_check(15)); tk_i64(trn_reg_check(16)); tk_nl();
+    i <- 0; bad <- 0;
+    $while (i < 300) {
+        j <- trn_word(rnd(&s, 20), rnd(&s, 300), rnd(&s, 20), rnd(&s, 20), rnd(&s, 2147483648) * 4096 + rnd(&s, 4096));
+        $if (trn_class(j) > 15 || trn_dst(j) > 15 || trn_src(j) > 15 || trn_op(j) > 255 || trn_imm(j) > 0xFFFFFFFFFFF) { bad += 1; }
+        h <- fold(h, trn_class(j)); h <- fold(h, trn_op(j)); h <- fold(h, trn_dst(j)); h <- fold(h, trn_src(j)); h <- fold(h, trn_imm(j) % 1000003);
+        i += 1;
+    }
+    tk_u64(bad); tk_u64(h); tk_u64(trn_word(15, 255, 15, 15, 0xFFFFFFFFFFF)); tk_u64(trn_word(0, 0, 0, 0, 0)); tk_u64(trn_word(1, 2, 3, 4, 5)); tk_nl();
+    i <- 0; h <- 0; h2 <- 0; h3 <- 0;
+    $while (i < 100) {
+        n <- 1 + rnd(&s, 20); j <- 0;
+        $while (j < n) {
+            t <- rnd(&s, 8); w <- 0;
+            $if (t == 0) { w <- 0; } $if (t == 1) { w <- 4; } $if (t == 2) { w <- 34; } $if (t == 3) { w <- 64; } $if (t == 4) { w <- 65; } $if (t == 5) { w <- 66; } $if (t == 6) { w <- 128; } $if (t == 7) { w <- 1; }
+            $if (t == 7 && rnd(&s, 4) != 0) { w <- 34; }
+            pr[j] <- trn_word(w // 16, w, rnd(&s, 16), rnd(&s, 16), rnd(&s, 50));
+            j += 1;
+        }
+        stt[0] <- 0; stt[1] <- 0; stt[2] <- rnd(&s, 5); stt[3] <- 0;
+        h <- fold(h, (trn_run(pr[0:n], stt[0:4]) + 7) as uint64); h2 <- fold(h2, stt[0] * 1000 + stt[1] * 100 + stt[2] * 10 + stt[3]); h3 <- fold(h3, stt[0]);
+        i += 1;
+    }
+    tk_u64(h); tk_u64(h2); tk_u64(h3); tk_i64(trn_run(pr[0:1], stt[0:3])); pr[0] <- trn_word(0, 6, 0, 0, 0); tk_i64(trn_run(pr[0:1], stt[0:4])); tk_nl();
+    tk_i64(trn_vbin_check(0x4E494256, 1, 5, 5)); tk_i64(trn_vbin_check(0x4E494257, 1, 5, 5)); tk_i64(trn_vbin_check(0x4E494256, 0, 5, 5)); tk_i64(trn_vbin_check(0x4E494256, 1, 5, 6)); tk_i64(trn_algorithm_check(72)); tk_i64(trn_algorithm_check(73)); tk_nl();
+    tk_i64(trn_quant_check(0, 0, 0)); tk_i64(trn_quant_check(1, 1, 1)); tk_i64(trn_quant_check(1, 0, 0)); tk_i64(trn_quant_check(1, 0, 1)); tk_i64(trn_quant_check(0, 1, 0)); tk_nl();
+    tk_i64(trn_peer_spec_check(0, 0, 0, 0)); tk_i64(trn_peer_spec_check(1, 0, 0, 0)); tk_i64(trn_peer_spec_check(0, 0, 0, 1)); tk_i64(trn_peer_spec_check(1, 1, 0, 0)); tk_i64(trn_peer_spec_check(1, 1, 1, 1)); tk_i64(trn_signal_source_check(0)); tk_i64(trn_signal_source_check(1)); tk_i64(trn_signal_source_check(2)); tk_nl();
+    i <- 0; h <- 0; $while (i < 30) { h <- fold(h, (trn_noncompliance_offsettable(i) + 7) as uint64); i += 1; }
+    tk_u64(h); tk_i64(trn_fit()); tk_i64(trn_universal_step()); tk_i64(trn_loss_pipeline()); tk_i64(trn_constraint_project()); tk_i64(trn_mactf_train()); tk_i64(trn_distill()); tk_i64(trn_rl_rollout()); tk_i64(trn_lora_apply()); tk_i64(trn_hpo_search()); tk_nl();
+    $ret tk_finish();
+}

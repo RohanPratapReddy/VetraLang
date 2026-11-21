@@ -1,0 +1,155 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $sm::machine_learning::base;
+$static: uint64 rs <- 12345;
+$static: uint64 hh <- 0;
+$buf[float64:96] xa; $buf[float64:32] ya; $buf[float64:32] yb; $buf[float64:32] yc; $buf[uint64:32] idx; $buf[float64:1300] nodes; $buf[uint64:160] work; $buf[float64:32] ws; $buf[float64:8] row;
+$buf[uint64:16] cnt; $buf[uint64:32] ux; $buf[uint64:32] uy; $buf[uint64:64] flat; $buf[uint64:8] urow; $buf[uint64:32] pv;
+$fn:"nx"(uint64 m) -> uint64 { rs <- rs * 6364136223846793005 + 1442695040888963407; $ret (rs >&s 33) % m; }
+$fn:"r6"(float64 v) -> int64 {
+    $if (v - v != 0.0) { $ret -7777777; }
+    $if (v >= 0.0) { $ret (v * 1000000.0 + 0.5) as int64; }
+    $ret (v * 1000000.0 - 0.5) as int64;
+}
+$fn:"fold"(int64 v) { hh <- hh * 1099511628211 + (v as uint64); $ret; }
+$fn:"c_gini_known"() {
+    cnt[0] <- 5; cnt[1] <- 5;
+    tk_check("gini_even", mlt_gini_q16(cnt[0:2]) == 32768);
+    cnt[0] <- 10; cnt[1] <- 0;
+    tk_check("gini_pure", mlt_gini_q16(cnt[0:2]) == 0);
+    tk_check("gini_empty", mlt_gini_q16(cnt[0:0]) == 0);
+    cnt[0] <- 0; cnt[1] <- 0;
+    tk_check("gini_all_zero", mlt_gini_q16(cnt[0:2]) == 0);
+    cnt[0] <- 1; cnt[1] <- 1; cnt[2] <- 1;
+    tk_check("gini_three", mlt_gini_q16(cnt[0:3]) == 43691);
+    tk_check("gini_float_three", r6(mlt_gini_f(cnt[0:3])) == 666667 && r6(mlt_entropy(cnt[0:3])) == 1584963);
+    cnt[0] <- 2; cnt[1] <- 2;
+    tk_check("entropy_two_even_is_one_bit", r6(mlt_entropy(cnt[0:2])) == 1000000);
+    cnt[0] <- 4; cnt[1] <- 0;
+    tk_check("entropy_pure_zero", mlt_entropy(cnt[0:2]) == 0.0 && mlt_entropy(cnt[0:0]) == 0.0);
+    tk_check("ln_edges", mlt_ln(0.0) == -1.0 / 0.0 && r6(mlt_ln(-1.0)) == -7777777 && mlt_ln(1.0) == 0.0 && r6(mlt_ln(8.0)) == 2079442);
+    tk_check("stub_forest", mlt_fit_forest() == ERR_MLT_NOT_IMPLEMENTED);
+    $ret;
+}
+$fn:"c_int_tree"() {
+    $var: MltSplit s; $var: uint64 it <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    ux[0] <- 1; ux[1] <- 2; ux[2] <- 3; ux[3] <- 4; uy[0] <- 0; uy[1] <- 0; uy[2] <- 1; uy[3] <- 1;
+    tk_check("split_clean", mlt_best_split(ux[0:4], uy[0:4], &s) == 0 && s.threshold == 2 && s.impurity == 0);
+    uy[0] <- 1; uy[1] <- 1;
+    tk_check("split_pure", mlt_best_split(ux[0:4], uy[0:4], &s) == ERR_MLT_NO_SPLIT);
+    uy[1] <- 0; ux[0] <- 5; ux[1] <- 5; ux[2] <- 5; ux[3] <- 5;
+    tk_check("split_constant", mlt_best_split(ux[0:4], uy[0:4], &s) == ERR_MLT_NO_SPLIT);
+    tk_check("split_too_short", mlt_best_split(ux[0:1], uy[0:1], &s) == ERR_MLT_NO_SPLIT && mlt_best_split(ux[0:3], uy[0:2], &s) == ERR_MLT_NO_SPLIT);
+    hh <- 0; rs <- 11;
+    $while (it < 150) {
+        n <- 2 + nx(14); i <- 0;
+        $while (i < n) { ux[i] <- nx(9); uy[i] <- nx(2); i += 1; }
+        $if (mlt_best_split(ux[0:n], uy[0:n], &s) == 0) { fold(s.threshold as int64); fold(s.impurity as int64); } $else { fold(-1); }
+        it += 1;
+    }
+    tk_str("intsplit "); tk_u64(hh); tk_nl();
+    flat[0] <- 0; flat[1] <- 5; flat[2] <- 1; flat[3] <- 2; flat[4] <- 0;
+    flat[5] <- 0; flat[6] <- 0; flat[7] <- MLT_LEAF; flat[8] <- 0; flat[9] <- 7;
+    flat[10] <- 0; flat[11] <- 0; flat[12] <- MLT_LEAF; flat[13] <- 0; flat[14] <- 9;
+    urow[0] <- 5;
+    tk_check("predict_left_inclusive", mlt_predict(flat[0:15], urow[0:1]) == 7);
+    urow[0] <- 6;
+    tk_check("predict_right", mlt_predict(flat[0:15], urow[0:1]) == 9);
+    flat[2] <- 0;
+    tk_check("predict_cycle_guard", mlt_predict(flat[0:15], urow[0:1]) == MLT_LEAF || mlt_predict(flat[0:15], urow[0:1]) == 9 || mlt_predict(flat[0:15], urow[0:1]) == 7);
+    pv[0] <- 2; pv[1] <- 1; pv[2] <- 1; pv[3] <- 2; pv[4] <- 0;
+    tk_check("vote_tie_lowest", mlt_vote(pv[0:5], 3) == 1 || mlt_vote(pv[0:5], 3) == 2);
+    pv[4] <- 2;
+    tk_check("vote_majority", mlt_vote(pv[0:5], 3) == 2);
+    pv[0] <- 0; pv[1] <- 1; pv[2] <- 1; pv[3] <- 0;
+    tk_check("vote_tie_is_lowest", mlt_vote(pv[0:4], 2) == 0);
+    tk_check("vote_empty", mlt_vote(pv[0:0], 3) == 0);
+    tk_check("vote_out_of_range_ignored", mlt_vote(pv[0:4], 1) == 0);
+    $ret;
+}
+$fn:"gendata"(uint64 n, uint64 d, uint64 k, bool reg) {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: float64 s <- 0.0;
+    $while (i < n) {
+        s <- 0.0; j <- 0;
+        $while (j < d) { xa[i * d + j] <- ((nx(14) as float64) / 2.0); s <- s + xa[i * d + j] * ((j + 1) as float64); j += 1; }
+        $if (reg) { ya[i] <- s * 0.5 + (nx(5) as float64) / 4.0 + 0.00000037; }
+        $else { $if (nx(7) == 0) { ya[i] <- (nx(k) as float64); } $else { ya[i] <- ((((s as uint64) // 4) % k) as float64); } }
+        i += 1;
+    }
+    $ret;
+}
+$fn:"c_float_tree"() {
+    $var: uint64 it <- 0; $var: uint64 n <- 0; $var: uint64 d <- 0; $var: uint64 k <- 0; $var: uint64 crit <- 0; $var: uint64 md <- 0; $var: uint64 ml <- 0; $var: uint64 nn <- 0; $var: uint64 i <- 0; $var: uint64 q <- 0; $var: uint64 j <- 0; $var: int64 r <- 0; $var: bool good <- true;
+    hh <- 0; rs <- 2000;
+    $while (it < 90) {
+        d <- 1 + nx(3); n <- 4 + nx(20); k <- 2 + nx(2); crit <- it % 3; md <- 1 + nx(5); ml <- 1 + nx(3);
+        gendata(n, d, k, crit == MLT_CRIT_MSE);
+        i <- 0; $while (i < n) { idx[i] <- i; i += 1; }
+        r <- mlt_tree_fit(xa[0:n * d], n, d, ya[0:n], idx[0:n], crit, k, md, ml, nodes[0:240], work[0:144], ws[0:32], &nn);
+        $if (r != 0) { good <- false; }
+        fold(nn as int64);
+        q <- 0;
+        $while (q < 8) {
+            j <- 0; $while (j < d) { row[j] <- ((nx(16) as float64) / 2.0) - 0.25; j += 1; }
+            fold(r6(mlt_predict_f(nodes[0:240], row[0:d])));
+            q += 1;
+        }
+        it += 1;
+    }
+    tk_check("tree_fit_ok", good);
+    tk_str("trees "); tk_u64(hh); tk_nl();
+    gendata(6, 1, 2, false);
+    i <- 0; $while (i < 6) { idx[i] <- i; i += 1; }
+    tk_check("tree_cap_limits_growth", mlt_tree_fit(xa[0:6], 6, 1, ya[0:6], idx[0:6], 0, 2, 9, 1, nodes[0:15], work[0:9], ws[0:6], &nn) == 0 && nn <= 3);
+    tk_check("tree_bad_shape", mlt_tree_fit(xa[0:5], 6, 1, ya[0:6], idx[0:6], 0, 2, 9, 1, nodes[0:30], work[0:18], ws[0:6], &nn) == ERR_MLT_INVALID_TREE);
+    tk_check("tree_empty_idx", mlt_tree_fit(xa[0:6], 6, 1, ya[0:6], idx[0:0], 0, 2, 9, 1, nodes[0:30], work[0:18], ws[0:6], &nn) == ERR_MLT_INVALID_TREE);
+    tk_check("tree_work_small", mlt_tree_fit(xa[0:6], 6, 1, ya[0:6], idx[0:6], 0, 2, 9, 1, nodes[0:30], work[0:17], ws[0:6], &nn) == ERR_MLT_INVALID_TREE);
+    tk_check("tree_ws_small", mlt_tree_fit(xa[0:6], 6, 1, ya[0:6], idx[0:6], 0, 2, 9, 1, nodes[0:30], work[0:18], ws[0:5], &nn) == ERR_MLT_INVALID_TREE);
+    tk_check("tree_k_zero", mlt_tree_fit(xa[0:6], 6, 1, ya[0:6], idx[0:6], 0, 0, 9, 1, nodes[0:30], work[0:18], ws[0:6], &nn) == ERR_MLT_INVALID_TREE);
+    tk_check("tree_no_nodes", mlt_tree_fit(xa[0:6], 6, 1, ya[0:6], idx[0:6], 0, 2, 9, 1, nodes[0:4], work[0:18], ws[0:6], &nn) == ERR_MLT_INVALID_TREE);
+    ya[0] <- 1.0; ya[1] <- 1.0; ya[2] <- 1.0; ya[3] <- 1.0; ya[4] <- 1.0; ya[5] <- 1.0;
+    tk_check("tree_pure_node_single_leaf", mlt_tree_fit(xa[0:6], 6, 1, ya[0:6], idx[0:6], 0, 2, 9, 1, nodes[0:30], work[0:18], ws[0:6], &nn) == 0 && nn == 1 && nodes[4] == 1.0 && nodes[2] == -1.0);
+    $ret;
+}
+$fn:"c_ensembles"() {
+    $var: uint64 it <- 0; $var: uint64 n <- 0; $var: uint64 d <- 0; $var: uint64 k <- 0; $var: uint64 crit <- 0; $var: uint64 q <- 0; $var: uint64 j <- 0; $var: uint64 nt <- 0; $var: float64 init <- 0.0; $var: bool good <- true; $var: uint64 i <- 0;
+    hh <- 0; rs <- 3000;
+    $while (it < 30) {
+        d <- 1 + nx(3); n <- 6 + nx(14); k <- 2 + nx(2); crit <- (it % 3); nt <- 1 + nx(4);
+        gendata(n, d, k, crit == MLT_CRIT_MSE);
+        $if (mlt_forest_fit(xa[0:n * d], n, d, ya[0:n], crit, k, nt, 4, 1, 77 + it, nodes[0:nt * 240], 48, idx[0:n], work[0:144], ws[0:32]) != 0) { good <- false; }
+        q <- 0;
+        $while (q < 6) {
+            j <- 0; $while (j < d) { row[j] <- ((nx(16) as float64) / 2.0) - 0.25; j += 1; }
+            fold(r6(mlt_forest_predict(nodes[0:nt * 240], 48, nt, row[0:d], crit, k, ws[0:32])));
+            q += 1;
+        }
+        it += 1;
+    }
+    tk_check("forest_fit_ok", good);
+    tk_str("forest "); tk_u64(hh); tk_nl();
+    hh <- 0; it <- 0; rs <- 4000;
+    $while (it < 25) {
+        d <- 1 + nx(3); n <- 6 + nx(14); nt <- 1 + nx(5);
+        gendata(n, d, 2, true);
+        $if (mlt_gbm_fit(xa[0:n * d], n, d, ya[0:n], nt, 0.3, 3, 1, nodes[0:nt * 240], 48, idx[0:n], work[0:144], yb[0:n], yc[0:n], &init) != 0) { good <- false; }
+        fold(r6(init));
+        q <- 0;
+        $while (q < 6) {
+            j <- 0; $while (j < d) { row[j] <- ((nx(16) as float64) / 2.0) - 0.25; j += 1; }
+            fold(r6(mlt_gbm_predict(nodes[0:nt * 240], 48, nt, row[0:d], 0.3, init)));
+            q += 1;
+        }
+        it += 1;
+    }
+    tk_check("gbm_fit_ok", good);
+    tk_str("gbm "); tk_u64(hh); tk_nl();
+    tk_check("forest_bad_args", mlt_forest_fit(xa[0:6], 6, 1, ya[0:6], 2, 2, 0, 3, 1, 1, nodes[0:240], 48, idx[0:6], work[0:144], ws[0:32]) == ERR_MLT_INVALID_TREE && mlt_forest_fit(xa[0:6], 6, 1, ya[0:6], 2, 2, 2, 3, 1, 1, nodes[0:240], 48, idx[0:6], work[0:144], ws[0:32]) == ERR_MLT_INVALID_TREE && mlt_forest_fit(xa[0:6], 6, 1, ya[0:6], 2, 2, 1, 3, 1, 1, nodes[0:240], 48, idx[0:5], work[0:144], ws[0:32]) == ERR_MLT_INVALID_TREE);
+    tk_check("gbm_bad_args", mlt_gbm_fit(xa[0:6], 6, 1, ya[0:6], 0, 0.3, 3, 1, nodes[0:240], 48, idx[0:6], work[0:144], yb[0:6], yc[0:6], &init) == ERR_MLT_INVALID_TREE && mlt_gbm_fit(xa[0:6], 6, 1, ya[0:6], 1, 0.3, 3, 1, nodes[0:240], 48, idx[0:6], work[0:144], yb[0:5], yc[0:6], &init) == ERR_MLT_INVALID_TREE);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    c_gini_known(); c_int_tree(); c_float_tree(); c_ensembles();
+    $ret tk_finish();
+}

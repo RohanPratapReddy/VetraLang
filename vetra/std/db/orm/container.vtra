@@ -1,0 +1,130 @@
+$lang: 1;
+# orm_container.vtra : the session identity map as one unified value container record (docs/conventions/unified-value-container-format.md section 15, struct rows).
+# Session record children in order: text "orm_session", uint open, uint flushes, uint count, then per instance one nested record: text "orm_object", then five pairs
+# of a text column name and a uint value in this order: "model", "pk", "state", "dirty", "version". Evicted instances are stored too (the handle is the position, so
+# the order is kept). Pending operation lists (OrmOp) are derived by flush and are not stored.
+#   orm_session_to_container(&ValueLimits lim, &OrmSession s, &[uint8] body, &[uint8] cbody, &[uint8] seg, &[uint8] dst, uint64 start, &uint64 end) -> int64
+#       body holds the outer record, cbody and seg one nested record (at least 256 bytes each); status 0 or an ERR_VALUE_CONTAINER_* code
+#   orm_session_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &OrmSession s, &[uint8] seg, &uint64 end) -> int64
+#       s is an initialized session (orm_sess_init); the state must be at most OS_DETACHED and the column names must match, else ERR_VALUE_CONTAINER_INVALID_VALUE;
+#       more instances than the table holds is ERR_VALUE_CONTAINER_LIMIT_EXCEEDED
+$import: $sc::value_container::base;
+$import: ./errors;
+$import: ./session;
+
+$fn:"orm_container_name"(uint64 i) -> &[uint8] {
+    $switch (i) {
+        $case 0: { $ret "model"; }
+        $case 1: { $ret "pk"; }
+        $case 2: { $ret "state"; }
+        $case 3: { $ret "dirty"; }
+        else: { $ret "version"; }
+    }
+    $ret "version";
+}
+
+$fn:"orm_session_to_container"(&ValueLimits lim, &OrmSession s, &[uint8] body, &[uint8] cbody, &[uint8] seg, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    $var: RecordWriter cw;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 r <- 0;
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "orm_session");
+    value_container_record_put_uint(lim, &w, body, s.open);
+    value_container_record_put_uint(lim, &w, body, s.flushes);
+    value_container_record_put_uint(lim, &w, body, s.n);
+    $while (i < s.n) {
+        value_container_record_begin(&cw);
+        value_container_record_put_text(lim, &cw, cbody, "orm_object");
+        j <- 0;
+        $while (j < 5) {
+            $switch (j) {
+                $case 0: { v <- s.objs[i].model; }
+                $case 1: { v <- s.objs[i].pk; }
+                $case 2: { v <- s.objs[i].state; }
+                $case 3: { v <- s.objs[i].dirty; }
+                else: { v <- s.objs[i].version; }
+            }
+            value_container_record_put_text(lim, &cw, cbody, orm_container_name(j));
+            value_container_record_put_uint(lim, &cw, cbody, v);
+            j += 1;
+        }
+        r <- value_container_record_finish(lim, &cw, cbody, seg, 0, &bits);
+        $if (r != 0) { $ret r; }
+        value_container_record_put_child(lim, &w, body, seg, bits);
+        i += 1;
+    }
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"orm_container_name_ok"(&[uint8] nm, uint64 len, uint64 j) -> bool {
+    $var: &[uint8] want <- orm_container_name(j);
+    $var: uint64 i <- 0;
+    $if (len != want.len) { $ret false; }
+    $while (i < len) { $if (nm[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"orm_session_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &OrmSession s, &[uint8] seg, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: RecordReader cr;
+    $var: Arr[uint8:16] nm;
+    $var: Arr[uint64:5] vals;
+    $var: uint64 len <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 e2 <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 opn <- 0;
+    $var: uint64 fl <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 st <- 0;
+    st <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (st != 0) { $ret st; }
+    st <- value_container_record_next_text(lim, buf, &rd, seg, &len);
+    $if (st != 0) { $ret st; }
+    $if (len != 11) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    st <- value_container_record_next_uint(lim, buf, &rd, &opn);
+    $if (st != 0) { $ret st; }
+    st <- value_container_record_next_uint(lim, buf, &rd, &fl);
+    $if (st != 0) { $ret st; }
+    st <- value_container_record_next_uint(lim, buf, &rd, &count);
+    $if (st != 0) { $ret st; }
+    $if (count > s.objs.len) { $ret ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; }
+    $while (i < count) {
+        st <- value_container_record_next_child(lim, buf, &rd, seg, &bits);
+        $if (st != 0) { $ret st; }
+        st <- value_container_record_open(lim, seg, 0, &cr, &e2);
+        $if (st != 0) { $ret st; }
+        st <- value_container_record_next_text(lim, seg, &cr, nm[0:16], &len);
+        $if (st != 0) { $ret st; }
+        $if (len != 10) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        j <- 0;
+        $while (j < 5) {
+            st <- value_container_record_next_text(lim, seg, &cr, nm[0:16], &len);
+            $if (st != 0) { $ret st; }
+            $if (!orm_container_name_ok(nm[0:16], len, j)) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+            st <- value_container_record_next_uint(lim, seg, &cr, &vals[j]);
+            $if (st != 0) { $ret st; }
+            j += 1;
+        }
+        st <- value_container_record_close(&cr);
+        $if (st != 0) { $ret st; }
+        $if (vals[2] > OS_DETACHED) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+        s.objs[i].model <- vals[0];
+        s.objs[i].pk <- vals[1];
+        s.objs[i].state <- vals[2];
+        s.objs[i].dirty <- vals[3];
+        s.objs[i].version <- vals[4];
+        i += 1;
+    }
+    st <- value_container_record_close(&rd);
+    $if (st != 0) { $ret st; }
+    s.open <- opn;
+    s.flushes <- fl;
+    s.n <- count;
+    $ret VALUE_CONTAINER_OK;
+}

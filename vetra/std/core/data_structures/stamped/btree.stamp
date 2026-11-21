@@ -1,0 +1,343 @@
+# btree.stamp : BTreeMap and BTreeSet (std-data-structures-library 4, 4.0, 4.1, 4.2; OrderedMap/OrderedSet of std-data-structures-library 3) for every key
+# type of stamp.list over the tree of btreecore.vtra; values are 64 bit words. Iteration is by key: first / last / next / prev (strictly after or before a key)
+# and lower_bound / upper_bound replace the doc's cursors; range copies the entries between two bounds into caller slices. The degree is a constructor
+# argument (the doc's node size is COL_BTREE_DEGREE = 11). Option[V] is bool plus out parameter.
+$import: ../collection/errors;
+$import: ../store;
+$import: ../tree/btree_core;
+
+$const: uint64 COL_BTREE_DEGREE <- 11;
+
+# stamp:begin each
+$struct:BTreeMap_@S@ {
+    BTreeCore t;
+}
+
+$fn:"BTreeMap_@S@_signed"() -> bool {
+    $var: @T@ z <- 0;
+    $var: @T@ m <- (0 - 1) as @T@;
+    $ret m < z;
+}
+
+$fn:"BTreeMap_@S@_new_with_degree"(&BTreeMap_@S@ m, &Allocator a, uint64 degree) -> int64 {
+    $ret bt_init(&m.t, a, degree, BTreeMap_@S@_signed());
+}
+
+$fn:"BTreeMap_@S@_new"(&BTreeMap_@S@ m, &Allocator a) -> int64 {
+    $ret bt_init(&m.t, a, COL_BTREE_DEGREE, BTreeMap_@S@_signed());
+}
+
+$fn:"BTreeMap_@S@_len"(&BTreeMap_@S@ m) -> uint64 {
+    $ret m.t.len;
+}
+
+$fn:"BTreeMap_@S@_is_empty"(&BTreeMap_@S@ m) -> bool {
+    $ret m.t.len == 0;
+}
+
+$fn:"BTreeMap_@S@_insert"(&BTreeMap_@S@ m, @T@ key, uint64 value, &uint64 old) -> int64 {
+    $ret bt_insert(&m.t, key as uint64, value, old);
+}
+
+$fn:"BTreeMap_@S@_get"(&BTreeMap_@S@ m, @T@ key, &uint64 out) -> bool {
+    $ret bt_get(&m.t, key as uint64, out);
+}
+
+$fn:"BTreeMap_@S@_get_mut"(&BTreeMap_@S@ m, @T@ key) -> &uint64 {
+    $ret bt_find_slot(&m.t, key as uint64);
+}
+
+$fn:"BTreeMap_@S@_contains_key"(&BTreeMap_@S@ m, @T@ key) -> bool {
+    $ret bt_find_slot(&m.t, key as uint64) != 0;
+}
+
+$fn:"BTreeMap_@S@_remove"(&BTreeMap_@S@ m, @T@ key, &uint64 out) -> bool {
+    $ret bt_remove(&m.t, key as uint64, out);
+}
+
+$fn:"BTreeMap_@S@_first_key_value"(&BTreeMap_@S@ m, &uint64 k, &uint64 v) -> bool {
+    $ret bt_first(&m.t, k, v);
+}
+
+$fn:"BTreeMap_@S@_last_key_value"(&BTreeMap_@S@ m, &uint64 k, &uint64 v) -> bool {
+    $ret bt_last(&m.t, k, v);
+}
+
+$fn:"BTreeMap_@S@_pop_first"(&BTreeMap_@S@ m, &uint64 k, &uint64 v) -> bool {
+    $if (!bt_first(&m.t, k, v)) {
+        $ret false;
+    }
+    $ret bt_remove(&m.t, *k, v);
+}
+
+$fn:"BTreeMap_@S@_pop_last"(&BTreeMap_@S@ m, &uint64 k, &uint64 v) -> bool {
+    $if (!bt_last(&m.t, k, v)) {
+        $ret false;
+    }
+    $ret bt_remove(&m.t, *k, v);
+}
+
+# next / prev: the entry strictly after / before key; lower_bound: first key not less than key; upper_bound: first key greater than key
+$fn:"BTreeMap_@S@_next"(&BTreeMap_@S@ m, @T@ key, &uint64 k, &uint64 v) -> bool {
+    $ret bt_bound(&m.t, key as uint64, true, k, v);
+}
+
+$fn:"BTreeMap_@S@_prev"(&BTreeMap_@S@ m, @T@ key, &uint64 k, &uint64 v) -> bool {
+    $ret bt_before(&m.t, key as uint64, true, k, v);
+}
+
+$fn:"BTreeMap_@S@_lower_bound"(&BTreeMap_@S@ m, @T@ key, &uint64 k, &uint64 v) -> bool {
+    $ret bt_bound(&m.t, key as uint64, false, k, v);
+}
+
+$fn:"BTreeMap_@S@_upper_bound"(&BTreeMap_@S@ m, @T@ key, &uint64 k, &uint64 v) -> bool {
+    $ret bt_bound(&m.t, key as uint64, true, k, v);
+}
+
+# range(m, lo, has_lo, lo_incl, hi, has_hi, hi_incl, keys, vals, count): see bt_range; also try_range (ERR_STDCOL_INVALID_RANGE for lo > hi)
+$fn:"BTreeMap_@S@_range"(&BTreeMap_@S@ m, @T@ lo, bool has_lo, bool lo_incl, @T@ hi, bool has_hi, bool hi_incl, &[uint64] keys, &[uint64] vals, &uint64 count) -> int64 {
+    $ret bt_range(&m.t, lo as uint64, has_lo, lo_incl, hi as uint64, has_hi, hi_incl, keys, vals, count);
+}
+
+$fn:"BTreeMap_@S@_clear"(&BTreeMap_@S@ m) {
+    bt_clear(&m.t);
+    $ret;
+}
+
+$fn:"BTreeMap_@S@_release"(&BTreeMap_@S@ m) {
+    bt_clear(&m.t);
+    $ret;
+}
+
+$fn:"BTreeMap_@S@_height"(&BTreeMap_@S@ m) -> uint64 {
+    $ret bt_height(&m.t);
+}
+
+# validate(m) -> 0 when the structural invariants hold (see bt_validate)
+$fn:"BTreeMap_@S@_validate"(&BTreeMap_@S@ m) -> int64 {
+    $ret bt_validate(&m.t);
+}
+
+# append(m, other): move every entry of other into m (other's values win on equal keys); other is left empty
+$fn:"BTreeMap_@S@_append"(&BTreeMap_@S@ m, &BTreeMap_@S@ other) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 old <- 0;
+    $var: int64 st <- 0;
+    $while (bt_first(&other.t, &k, &v)) {
+        st <- bt_insert(&m.t, k, v, &old);
+        $if (st > 1) {
+            $ret st;
+        }
+        bt_remove(&other.t, k, &old);
+    }
+    $ret 0;
+}
+
+# split_off(m, key, out): the entries with keys >= key move into the initialised, empty map out
+$fn:"BTreeMap_@S@_split_off"(&BTreeMap_@S@ m, @T@ key, &BTreeMap_@S@ out) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 old <- 0;
+    $var: int64 st <- 0;
+    $while (bt_bound(&m.t, key as uint64, false, &k, &v)) {
+        st <- bt_insert(&out.t, k, v, &old);
+        $if (st > 1) {
+            $ret st;
+        }
+        bt_remove(&m.t, k, &old);
+    }
+    $ret 0;
+}
+
+# entry_or_insert(m, key, default, slot) -> 0 present, 1 inserted, else error; *slot is the address of the value word
+$fn:"BTreeMap_@S@_entry_or_insert"(&BTreeMap_@S@ m, @T@ key, uint64 default, &&uint64 slot) -> int64 {
+    $var: uint64 old <- 0;
+    $var: int64 st <- 0;
+    *slot <- bt_find_slot(&m.t, key as uint64);
+    $if (*slot != 0) {
+        $ret 0;
+    }
+    st <- bt_insert(&m.t, key as uint64, default, &old);
+    $if (st != 0) {
+        $ret st;
+    }
+    *slot <- bt_find_slot(&m.t, key as uint64);
+    $ret 1;
+}
+
+# from_sorted: bulk build from strictly increasing keys (vals parallel); a key that is not greater than its predecessor is ERR_COLL_NOT_SORTED (13267)
+$fn:"BTreeMap_@S@_from_sorted"(&BTreeMap_@S@ m, &[uint64] keys, &[uint64] vals) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 old <- 0;
+    $var: int64 st <- 0;
+    $if (keys.len != vals.len) {
+        $ret COL_E_ARGUMENT;
+    }
+    $while (i < keys.len) {
+        $if (i > 0 && !bt_lt(&m.t, keys[i - 1], keys[i])) {
+            $ret COL_E_NOT_SORTED;
+        }
+        st <- bt_insert(&m.t, keys[i], vals[i], &old);
+        $if (st > 1) {
+            $ret st;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# ---- BTreeSet
+$struct:BTreeSet_@S@ {
+    BTreeCore t;
+}
+
+$fn:"BTreeSet_@S@_new"(&BTreeSet_@S@ s, &Allocator a) -> int64 {
+    $ret bt_init(&s.t, a, COL_BTREE_DEGREE, BTreeMap_@S@_signed());
+}
+
+$fn:"BTreeSet_@S@_new_with_degree"(&BTreeSet_@S@ s, &Allocator a, uint64 degree) -> int64 {
+    $ret bt_init(&s.t, a, degree, BTreeMap_@S@_signed());
+}
+
+$fn:"BTreeSet_@S@_len"(&BTreeSet_@S@ s) -> uint64 {
+    $ret s.t.len;
+}
+
+# insert answers 0 for a new element, 1 when it was present, an error code otherwise
+$fn:"BTreeSet_@S@_insert"(&BTreeSet_@S@ s, @T@ x) -> int64 {
+    $var: uint64 old <- 0;
+    $ret bt_insert(&s.t, x as uint64, 0, &old);
+}
+
+$fn:"BTreeSet_@S@_contains"(&BTreeSet_@S@ s, @T@ x) -> bool {
+    $ret bt_find_slot(&s.t, x as uint64) != 0;
+}
+
+$fn:"BTreeSet_@S@_remove"(&BTreeSet_@S@ s, @T@ x) -> bool {
+    $var: uint64 old <- 0;
+    $ret bt_remove(&s.t, x as uint64, &old);
+}
+
+$fn:"BTreeSet_@S@_first"(&BTreeSet_@S@ s, &uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $ret bt_first(&s.t, out, &v);
+}
+
+$fn:"BTreeSet_@S@_last"(&BTreeSet_@S@ s, &uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $ret bt_last(&s.t, out, &v);
+}
+
+$fn:"BTreeSet_@S@_next"(&BTreeSet_@S@ s, @T@ x, &uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $ret bt_bound(&s.t, x as uint64, true, out, &v);
+}
+
+$fn:"BTreeSet_@S@_prev"(&BTreeSet_@S@ s, @T@ x, &uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $ret bt_before(&s.t, x as uint64, true, out, &v);
+}
+
+$fn:"BTreeSet_@S@_lower_bound"(&BTreeSet_@S@ s, @T@ x, &uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $ret bt_bound(&s.t, x as uint64, false, out, &v);
+}
+
+$fn:"BTreeSet_@S@_pop_first"(&BTreeSet_@S@ s, &uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $if (!bt_first(&s.t, out, &v)) {
+        $ret false;
+    }
+    $ret bt_remove(&s.t, *out, &v);
+}
+
+$fn:"BTreeSet_@S@_pop_last"(&BTreeSet_@S@ s, &uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $if (!bt_last(&s.t, out, &v)) {
+        $ret false;
+    }
+    $ret bt_remove(&s.t, *out, &v);
+}
+
+$fn:"BTreeSet_@S@_clear"(&BTreeSet_@S@ s) {
+    bt_clear(&s.t);
+    $ret;
+}
+
+$fn:"BTreeSet_@S@_validate"(&BTreeSet_@S@ s) -> int64 {
+    $ret bt_validate(&s.t);
+}
+
+# union / intersection / difference / symmetric_difference into an initialised empty set, visiting both inputs in sorted order
+$fn:"BTreeSet_@S@_union"(&BTreeSet_@S@ a, &BTreeSet_@S@ b, &BTreeSet_@S@ out) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 old <- 0;
+    $var: bool ok <- bt_first(&a.t, &k, &v);
+    $var: int64 st <- 0;
+    $while (ok) {
+        st <- bt_insert(&out.t, k, 0, &old);
+        $if (st > 1) { $ret st; }
+        ok <- bt_bound(&a.t, k, true, &k, &v);
+    }
+    ok <- bt_first(&b.t, &k, &v);
+    $while (ok) {
+        st <- bt_insert(&out.t, k, 0, &old);
+        $if (st > 1) { $ret st; }
+        ok <- bt_bound(&b.t, k, true, &k, &v);
+    }
+    $ret 0;
+}
+
+$fn:"BTreeSet_@S@_intersection"(&BTreeSet_@S@ a, &BTreeSet_@S@ b, &BTreeSet_@S@ out) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 old <- 0;
+    $var: bool ok <- bt_first(&a.t, &k, &v);
+    $var: int64 st <- 0;
+    $while (ok) {
+        $if (bt_find_slot(&b.t, k) != 0) {
+            st <- bt_insert(&out.t, k, 0, &old);
+            $if (st > 1) { $ret st; }
+        }
+        ok <- bt_bound(&a.t, k, true, &k, &v);
+    }
+    $ret 0;
+}
+
+$fn:"BTreeSet_@S@_difference"(&BTreeSet_@S@ a, &BTreeSet_@S@ b, &BTreeSet_@S@ out) -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 old <- 0;
+    $var: bool ok <- bt_first(&a.t, &k, &v);
+    $var: int64 st <- 0;
+    $while (ok) {
+        $if (bt_find_slot(&b.t, k) == 0) {
+            st <- bt_insert(&out.t, k, 0, &old);
+            $if (st > 1) { $ret st; }
+        }
+        ok <- bt_bound(&a.t, k, true, &k, &v);
+    }
+    $ret 0;
+}
+
+$fn:"BTreeSet_@S@_symmetric_difference"(&BTreeSet_@S@ a, &BTreeSet_@S@ b, &BTreeSet_@S@ out) -> int64 {
+    $var: int64 st <- BTreeSet_@S@_difference(a, b, out);
+    $if (st != 0) { $ret st; }
+    $ret BTreeSet_@S@_difference(b, a, out);
+}
+
+$fn:"BTreeSet_@S@_is_subset"(&BTreeSet_@S@ a, &BTreeSet_@S@ b) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $var: bool ok <- bt_first(&a.t, &k, &v);
+    $while (ok) {
+        $if (bt_find_slot(&b.t, k) == 0) {
+            $ret false;
+        }
+        ok <- bt_bound(&a.t, k, true, &k, &v);
+    }
+    $ret true;
+}
+# stamp:end

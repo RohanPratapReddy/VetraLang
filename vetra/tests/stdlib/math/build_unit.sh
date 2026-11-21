@@ -1,15 +1,15 @@
 #!/bin/sh
 # build_unit.sh UNIT EXE : execution path A of the math suite. Compiles UNIT with the bootstrap compiler at language level 1 with the roots
-# sm (std/math), sc and stdlib (std/core), tk (the test kit of tests/stdlib/support_text), sup (tests/stdlib/support_runtime) and bt (the seed libraries).
+# sm (std/math), sc and stdlib (std/core), tk (the test kit of tests/stdlib/support/text), sup (tests/stdlib/support/runtime) and bt (the seed libraries).
 # A unit whose pragma is `$lang: 6;` (the float parts) is compiled at level 6 with the float features and the package features, without the level four secrets features.
 # Environment: VT_MATH_ROOT (an alternative copy of std/math, used by the mutation checks), VT_CORE_ROOT (likewise for std/core), VT_ARENA_MB (default 56),
-# VETRA_BTC (a ready compiler, see tests/stdlib/support_runtime/toolchain.sh).
+# VETRA_BTC (a ready compiler, see tests/stdlib/support/runtime/toolchain.sh).
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
-SR=$VETRA/tests/stdlib/support_runtime
+SR=$VETRA/tests/stdlib/support/runtime
 BTC=$(sh "$SR/toolchain.sh") || { echo "build_unit: no compiler" >&2; exit 1; }
 CORE=${VT_CORE_ROOT:-$VETRA/std/core}
-ROOTS="--root sm=${VT_MATH_ROOT:-$VETRA/std/math} --root sc=$CORE --root stdlib=$CORE --root tk=$VETRA/tests/stdlib/support_text --root sup=$SR --root bt=$VETRA/platform/vdk/lib --arena-mb ${VT_ARENA_MB:-56}"
+ROOTS="--root sm=${VT_MATH_ROOT:-$VETRA/std/math} --root sc=$CORE --root stdlib=$CORE --root tk=$VETRA/tests/stdlib/support/text --root sup=$SR --root bt=$VETRA/platform/vdk/lib --arena-mb ${VT_ARENA_MB:-56}"
 LV=$(sed -n '1,3s/^\$lang:[ 	]*\([0-9]*\);.*/\1/p' "$1" | head -n 1)
 if [ "${LV:-1}" = 6 ]; then
     T=${1%.vtra}.floatroot.vtra

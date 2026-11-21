@@ -1,0 +1,46 @@
+$lang: 8;
+# heap_sorted_sequence_basic : known answers for heap_sorted_sequence.
+$import: $tk::testkit;
+$import: $sc::data_structures;
+$import: $sc::algorithms::base;
+$buf[int64:16] h;
+$buf[int64:16] sc;
+$buf[int64:16] o;
+$buf[int64:16] a;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: int64 v <- 0; $var: uint64 at <- 0; $var: uint64 i <- 0; $var: bool ok <- true;
+    $var: int64 prev <- 0 - 1000;
+    tk_init();
+    sequence_heap_push(h[0:16], n, 5, &n); sequence_heap_push(h[0:16], n, 1, &n); sequence_heap_push(h[0:16], n, 3, &n); sequence_heap_push(h[0:16], n, 4, &n);
+    tk_check("push_len", n == 4 && h[0] == 1);
+    sequence_heap_pop(h[0:16], n, &v, &n);
+    tk_check("pop_min", v == 1 && n == 3);
+    tk_check("push_pop_small", sequence_heap_push_pop(h[0:16], n, 0) == 0);
+    tk_check("push_pop_large", sequence_heap_push_pop(h[0:16], n, 9) == 3 && h[0] == 4);
+    tk_check("replace", sequence_heap_replace(h[0:16], n, 2, &v) == 0 && v == 4 && h[0] == 2);
+    n <- 0;
+    tk_check("pop_empty", sequence_heap_pop(h[0:16], n, &v, &n) == HEAP_ERR_EMPTY);
+    i <- 0; $while (i < 9) { a[i] <- ((i * 7 + 3) % 11) as int64; i += 1; }
+    sequence_heapify(a[0:16], 9);
+    i <- 0; n <- 9;
+    $while (n > 0) { sequence_heap_pop(a[0:16], n, &v, &n); $if (v < prev) { ok <- false; } prev <- v; }
+    tk_check("heapify_sorted_drain", ok);
+    h[0] <- 2; h[1] <- 9; h[2] <- 4; sequence_heapify_max(h[0:16], 3);
+    tk_check("max_heapify", h[0] == 9);
+    tk_check("max_pop", sequence_heap_pop_max(h[0:16], 3, &v, &n) == 0 && v == 9 && h[0] == 4);
+    a[0] <- 5; a[1] <- 1; a[2] <- 9; a[3] <- 3; a[4] <- 7; a[5] <- 3;
+    tk_check("n_largest", n_largest(3, a[0:6], sc[0:16], o[0:16]) == 3 && o[0] == 9 && o[1] == 7 && o[2] == 5);
+    tk_check("n_smallest", n_smallest(2, a[0:6], sc[0:16], o[0:16]) == 2 && o[0] == 1 && o[1] == 3);
+    tk_check("n_zero_over", n_largest(0, a[0:6], sc[0:16], o[0:16]) == 0 && n_smallest(99, a[0:6], sc[0:16], o[0:16]) == 6);
+    sc[0] <- 1; sc[1] <- 4; sc[2] <- 6; o[0] <- 2; o[1] <- 4; o[2] <- 9;
+    tk_check("merge", sequence_heap_merge(sc[0:3], o[0:3], false, h[0:16]) == 6 && h[0] == 1 && h[1] == 2 && h[2] == 4 && h[5] == 9);
+    a[0] <- 1; a[1] <- 2; a[2] <- 4; a[3] <- 4; a[4] <- 9;
+    tk_check("sorted_sequence_left", sorted_sequence_left(a[0:5], 4, 0, 5, &at) == 0 && at == 2);
+    tk_check("sorted_sequence_right", sorted_sequence_right(a[0:5], 4, 0, 5, &at) == 0 && at == 4);
+    tk_check("bisect_ends", sorted_sequence_left(a[0:5], 0, 0, 5, &at) == 0 && at == 0 && sorted_sequence_right(a[0:5], 99, 0, 5, &at) == 0 && at == 5);
+    tk_check("bisect_bad_range", sorted_sequence_left(a[0:5], 4, 3, 2, &at) == SORTED_SEQUENCE_ERR_BAD_RANGE && sorted_sequence_left(a[0:5], 4, 0, 6, &at) == SORTED_SEQUENCE_ERR_BAD_RANGE);
+    n <- 5;
+    tk_check("insort", sorted_sequence_insert(a[0:16], n, 5, 0, 5, &n) == 0 && n == 6 && a[4] == 5 && a[5] == 9);
+    tk_check("sorted_sequence_insert_left", sorted_sequence_insert_left(a[0:16], n, 4, 0, 6, &n) == 0 && a[2] == 4 && a[3] == 4 && a[4] == 4 && n == 7);
+    $ret tk_finish();
+}

@@ -1,0 +1,225 @@
+# collections/strmap.vtra : HashMap and HashSet with `str` keys (std-data-structures-library section 49.1: the word_histogram example is HashMap[str, u64]).
+# The key bytes are BORROWED: the caller keeps them alive and unchanged while the key is in the map (the doc's owning String key is blocked with generics
+# and ownership). Design: entries live in a CollStore of 32 byte records {ptr, len, value, next} (next: entry index + 1 of the chain, 0 = end; live flag in
+# the low bit of `len`'s companion: an entry with ptr 0 is a free slot); the table of hashcore.vtra maps the 64 bit hash of the key bytes to the head of a
+# chain of entries with that hash, so equal hashes of different strings are resolved by comparing bytes. Hash: FNV-1a of the hash module mixed by fmix64.
+# insert answers 0 new key, 1 replaced (old value in *old), else an error code.
+$import: $stdlib::hash::simple;
+$import: ../collection/errors;
+$import: ../store;
+$import: ./core;
+
+$struct:StrMap {
+    HashCore t;
+    CollStore ents;
+    uint64 n_ents;
+    uint64 free_head;
+    uint64 live;
+}
+
+$fn:"sm_hash"(str s) -> uint64 {
+    $ret hm_default_hasher(hash_simple_fnv64(s), 0);
+}
+
+$fn:"HashMap_str_new"(&StrMap m, &Allocator a) {
+    hm_new(&m.t, a);
+    CollStore_new(&m.ents, a, 32, 8);
+    m.n_ents <- 0;
+    m.free_head <- 0;
+    m.live <- 0;
+    $ret;
+}
+
+$fn:"HashMap_str_len"(&StrMap m) -> uint64 {
+    $ret m.live;
+}
+
+$fn:"sm_ent"(&StrMap m, uint64 i) -> &uint64 {
+    $ret (m.ents.data as &uint64) + i * 4;
+}
+
+$fn:"sm_eq"(&uint64 e, str s) -> bool {
+    $var: str k <- $slice(*e as &uint8, *(e + 1));
+    $ret k == s;
+}
+
+# sm_find(m, s) -> the entry index + 1, 0 when absent
+$fn:"sm_find"(&StrMap m, str s) -> uint64 {
+    $var: uint64 head <- 0;
+    $var: uint64 cur <- 0;
+    $if (!hm_get(&m.t, sm_hash(s), &head)) {
+        $ret 0;
+    }
+    cur <- head;
+    $while (cur != 0) {
+        $if (sm_eq(sm_ent(m, cur - 1), s)) {
+            $ret cur;
+        }
+        cur <- *(sm_ent(m, cur - 1) + 3);
+    }
+    $ret 0;
+}
+
+$fn:"HashMap_str_get"(&StrMap m, str key, &uint64 out) -> bool {
+    $var: uint64 e <- sm_find(m, key);
+    $if (e == 0) {
+        $ret false;
+    }
+    *out <- *(sm_ent(m, e - 1) + 2);
+    $ret true;
+}
+
+$fn:"HashMap_str_contains_key"(&StrMap m, str key) -> bool {
+    $ret sm_find(m, key) != 0;
+}
+
+$fn:"HashMap_str_get_mut"(&StrMap m, str key) -> &uint64 {
+    $var: uint64 e <- sm_find(m, key);
+    $if (e == 0) {
+        $ret 0;
+    }
+    $ret sm_ent(m, e - 1) + 2;
+}
+
+$fn:"HashMap_str_insert"(&StrMap m, str key, uint64 value, &uint64 old) -> int64 {
+    $var: uint64 e <- sm_find(m, key);
+    $var: uint64 h <- sm_hash(key);
+    $var: uint64 head <- 0;
+    $var: uint64 idx <- 0;
+    $var: int64 st <- 0;
+    $var: &uint64 ent <- 0;
+    $var: uint64 junk <- 0;
+    $if (e != 0) {
+        *old <- *(sm_ent(m, e - 1) + 2);
+        *(sm_ent(m, e - 1) + 2) <- value;
+        $ret 1;
+    }
+    $if (m.free_head != 0) {
+        idx <- m.free_head - 1;
+        m.free_head <- *(sm_ent(m, idx) + 3);
+    } $else {
+        st <- CollStore_reserve(&m.ents, m.n_ents + 1);
+        $if (st != 0) {
+            $ret st;
+        }
+        idx <- m.n_ents;
+        m.n_ents += 1;
+    }
+    ent <- sm_ent(m, idx);
+    hm_get(&m.t, h, &head);
+    *ent <- key.ptr as uint64;
+    *(ent + 1) <- key.len;
+    *(ent + 2) <- value;
+    *(ent + 3) <- head;
+    st <- hm_insert(&m.t, h, idx + 1, &junk);
+    $if (st > 1) {
+        m.free_head <- idx + 1;
+        *ent <- 0;
+        $ret st;
+    }
+    m.live += 1;
+    $ret 0;
+}
+
+$fn:"HashMap_str_remove"(&StrMap m, str key, &uint64 out) -> bool {
+    $var: uint64 h <- sm_hash(key);
+    $var: uint64 head <- 0;
+    $var: uint64 cur <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 junk <- 0;
+    $var: &uint64 ent <- 0;
+    $if (!hm_get(&m.t, h, &head)) {
+        $ret false;
+    }
+    cur <- head;
+    $while (cur != 0) {
+        ent <- sm_ent(m, cur - 1);
+        $if (sm_eq(ent, key)) {
+            *out <- *(ent + 2);
+            $if (prev == 0) {
+                $if (*(ent + 3) == 0) {
+                    hm_remove(&m.t, h, &junk);
+                } $else {
+                    hm_insert(&m.t, h, *(ent + 3), &junk);
+                }
+            } $else {
+                *(sm_ent(m, prev - 1) + 3) <- *(ent + 3);
+            }
+            *ent <- 0;
+            *(ent + 3) <- m.free_head;
+            m.free_head <- cur;
+            m.live -= 1;
+            $ret true;
+        }
+        prev <- cur;
+        cur <- *(ent + 3);
+    }
+    $ret false;
+}
+
+# entry_or_insert(m, key, default, slot) -> 0 present, 1 inserted; *slot = address of the value word (valid until the next insert)
+$fn:"HashMap_str_entry_or_insert"(&StrMap m, str key, uint64 default, &&uint64 slot) -> int64 {
+    $var: uint64 old <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 e <- sm_find(m, key);
+    $if (e != 0) {
+        *slot <- sm_ent(m, e - 1) + 2;
+        $ret 0;
+    }
+    st <- HashMap_str_insert(m, key, default, &old);
+    $if (st != 0) {
+        $ret st;
+    }
+    *slot <- HashMap_str_get_mut(m, key);
+    $ret 1;
+}
+
+# iter_next(m, cursor, key, value): entries in storage order (start the cursor at 0); *key is a view of the borrowed bytes
+$fn:"HashMap_str_iter_next"(&StrMap m, &uint64 cursor, &str key, &uint64 value) -> bool {
+    $var: uint64 i <- *cursor;
+    $var: &uint64 e <- 0;
+    $while (i < m.n_ents) {
+        e <- sm_ent(m, i);
+        i += 1;
+        $if (*e != 0) {
+            *key <- $slice(*e as &uint8, *(e + 1));
+            *value <- *(e + 2);
+            *cursor <- i;
+            $ret true;
+        }
+    }
+    *cursor <- i;
+    $ret false;
+}
+
+$fn:"HashMap_str_release"(&StrMap m) {
+    hm_release(&m.t);
+    CollStore_release(&m.ents);
+    m.n_ents <- 0;
+    m.free_head <- 0;
+    m.live <- 0;
+    $ret;
+}
+
+$fn:"HashSet_str_new"(&StrMap m, &Allocator a) {
+    HashMap_str_new(m, a);
+    $ret;
+}
+
+$fn:"HashSet_str_insert"(&StrMap m, str key) -> int64 {
+    $var: uint64 old <- 0;
+    $ret HashMap_str_insert(m, key, 0, &old);
+}
+
+$fn:"HashSet_str_contains"(&StrMap m, str key) -> bool {
+    $ret sm_find(m, key) != 0;
+}
+
+$fn:"HashSet_str_remove"(&StrMap m, str key) -> bool {
+    $var: uint64 old <- 0;
+    $ret HashMap_str_remove(m, key, &old);
+}
+
+$fn:"HashSet_str_len"(&StrMap m) -> uint64 {
+    $ret m.live;
+}

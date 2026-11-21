@@ -5,7 +5,7 @@
 # the sign on both fields and back; ISO 8601 and human text of 120 durations below 2^40 seconds and the round trip through the parsers.
 HERE=$(cd "$(dirname "$0")" && pwd)
 GEN_LANG=6
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 command -v gawk > /dev/null || { echo "SKIP(gawk)"; exit 0; }
 gawk -M 'BEGIN { exit (2 ^ 70 == 1180591620717411303424 ? 0 : 1) }' 2> /dev/null || { echo "SKIP(gawk -M)"; exit 0; }

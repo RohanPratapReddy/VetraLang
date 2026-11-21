@@ -3,7 +3,7 @@
 # 600 random pattern and name pairs from the fixed generator state 99, plus hand typed rows for fs_glob_match (** crosses components, every other component is matched alone:
 # the rows are those of the Python PurePath.full_match documentation).
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 command -v bash > /dev/null || { echo "SKIP(bash)"; exit 0; }
 OUT=$HERE

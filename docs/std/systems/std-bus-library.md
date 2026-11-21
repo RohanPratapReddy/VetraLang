@@ -235,7 +235,7 @@ $class: "QspiBus" {
 }
 ```
 
-In memory-mapped (XIP) mode CPU loads from the window trigger controller reads; `command()` while XIP is active returns `ERR_BUS_QSPI_XIP_ACTIVE`. `Four`-line modes require the flash's Quad-Enable bit (QE in status register 2 for Winbond, bit 6 in SR1 for Macronix): `enable_quad` helpers are provided in [`std-devtools-firmware-library.md`](../devtools/std-devtools-firmware-library.md) flash-algorithm tooling; the library never sets QE implicitly.
+In memory-mapped (XIP) mode CPU loads from the window trigger controller reads; `command()` while XIP is active returns `ERR_BUS_QSPI_XIP_ACTIVE`. `Four`-line modes require the flash's Quad-Enable bit (QE in status register 2 for Winbond, bit 6 in SR1 for Macronix): `enable_quad` helpers are provided in [`std-devtools-firmware-library.md`](../devtools/base/std-devtools-firmware-library.md) flash-algorithm tooling; the library never sets QE implicitly.
 
 ---
 
@@ -373,7 +373,7 @@ $class: "CanBusController" {
 $fn:"can_bit_timing"(u32 can_clock_hz, u32 bitrate, float32 target_sample_point) -> Result[CanBitTiming, BusError];   # COMPUTE: brp/seg search, tq = (1 + seg1 + seg2)
 ```
 
-`CanBusControllerExt` is merged into `CanBusController`; the split name no longer exists. Higher-layer protocols are separate extension points: **ISO-TP (ISO 15765-2)** segmentation (`IsoTpChannel`: single frame / first frame + flow control / consecutive frames, block size and STmin honoured, up to 4095 bytes classic or `2^32-1` extended length) and **J1939** (PGN/SA addressing, address claim) are provided by the automotive profile of [`std-devtools-library.md`](../devtools/std-devtools-library.md) and are not part of `$std::bus`.
+`CanBusControllerExt` is merged into `CanBusController`; the split name no longer exists. Higher-layer protocols are separate extension points: **ISO-TP (ISO 15765-2)** segmentation (`IsoTpChannel`: single frame / first frame + flow control / consecutive frames, block size and STmin honoured, up to 4095 bytes classic or `2^32-1` extended length) and **J1939** (PGN/SA addressing, address claim) are provided by the automotive profile of [`std-devtools-library.md`](../devtools/base/std-devtools-library.md) and are not part of `$std::bus`.
 
 **Edge cases**: `arbitration_id > 0x7FF` with `is_extended_id == false` returns `ERR_BUS_INVALID_CONFIG`; above `0x1FFF_FFFF` always fails. `send_frame` while `error_state == BusOff` completes immediately with `ERR_BUS_BUS_OFF` (never queues). Automatic bus-off recovery is disabled by default; call `restart_from_bus_off` after the mandated 128 x 11 consecutive recessive bits. TEC/REC rules: `ErrorActive` while TEC and REC <= 127, `ErrorPassive` when either > 127, `BusOff` when TEC > 255. `can_bit_timing` hits the requested sample point (default 87.5 % for >= 500 kbit/s, 75 % below) within 1 % and a bitrate error < 0.5 %; `data_bitrate` requires `nominal_bitrate` and a transceiver delay compensation (TDC) offset for `data_bitrate > 1 Mbit/s`.
 
@@ -744,7 +744,7 @@ Vetra ships all of these in the standard library so that a pure-Vetra firmware o
 
 # 14. TESTING & BENCHMARK GUIDANCE
 
-- Use `$std::devtools::firmware` virtual-peripheral simulators (see [`std-devtools-firmware-library.md`](../devtools/std-devtools-firmware-library.md)) to emulate I2C slaves, SPI flash, UART loopback, and CAN buses in CI without hardware.
+- Use `$std::devtools::firmware` virtual-peripheral simulators (see [`std-devtools-firmware-library.md`](../devtools/base/std-devtools-firmware-library.md)) to emulate I2C slaves, SPI flash, UART loopback, and CAN buses in CI without hardware.
 - Mandatory test matrix: (1) NACK on address, (2) NACK on data byte, (3) arbitration loss with retry, (4) clock-stretch timeout, (5) UART framing/parity/overrun injection, (6) CAN bus-off -> restart, (7) GPIO debounce with a 100 us glitch train, (8) zero-length and maximum-length transfers, (9) I3C ENTDAA with a duplicate PID, (10) QSPI command during XIP, (11) RS-485 DE timing around the last stop bit, (12) I2S xrun accounting.
 - Benchmarks must report throughput in bytes/s **and** per-transaction latency (p50/p99) and CPU utilisation; compare loopback (`SpiBus` MOSI<->MISO, `UartChannel` TX<->RX) against vendor-reference numbers.
 - State-machine coverage: drive every `$transition` of `bus_transaction_lifecycle_fsm` at least once, including both `$state_bus_collision_error` entries (arbitration and bus conflict) and the `recovering` loop.

@@ -1,0 +1,28 @@
+$lang: 1;
+# comb_smoke : counting numbers, ranking, probability and finite calculus smoke values.
+$import: $tk::testkit;
+$import: $sm::advanced_math::base;
+$buf[uint64:64] uw; $buf[int64:64] ia; $buf[int64:64] ib; $buf[int64:64] ic; $buf[int64:128] iw;
+$fn:"main"() -> int64 {
+    $var: uint64 r <- 0; $var: int64 s <- 0; $var: Math128 m; $var: Rat q; $var: int64 st <- 0; $var: int64 v <- 0;
+    tk_init();
+    comb_stirling2(5, 3, &r, uw[0:8]); tk_u64(r); tk_str(" ");
+    comb_stirling1(5, 2, &r, uw[0:8]); tk_u64(r); tk_str(" ");
+    comb_bell(6, &r, uw[0:16]); tk_u64(r); tk_str(" ");
+    comb_derangements(6, &r); tk_u64(r); tk_str(" ");
+    comb_partitions(20, &r, uw[0:32]); tk_u64(r); tk_nl();
+    comb_catalan(10, &m); tk_u64(m.low); tk_nl();
+    ia[0] <- 2; ia[1] <- 0; ia[2] <- 3; ia[3] <- 1;
+    comb_perm_rank(ia[0:4], 4, &r); tk_u64(r); tk_str(" ");
+    comb_perm_unrank(r, 4, ib[0:4], ic[0:4]); tk_i64(ib[0]); tk_i64(ib[1]); tk_i64(ib[2]); tk_i64(ib[3]); tk_nl();
+    comb_comb_unrank(5, 3, 4, ia[0:3]); tk_i64(ia[0]); tk_i64(ia[1]); tk_i64(ia[2]); tk_nl();
+    comb_binomial_pmf(4, 2, 1, 2, &q); tk_i64(q.num); tk_str("/"); tk_i64(q.den); tk_str(" ");
+    comb_hypergeom_pmf(10, 4, 3, 2, &q); tk_i64(q.num); tk_str("/"); tk_i64(q.den); tk_nl();
+    ia[0] <- 0; ia[1] <- 1; ia[2] <- 8; ia[3] <- 27; ia[4] <- 64;
+    st <- dcalc_sum_from_differences(ia[0:5], 4, 5, &s); tk_i64(st); tk_str(" "); tk_i64(s); tk_str(" ");
+    dcalc_newton_forward(ia[0:5], 4, 7, &v); tk_i64(v); tk_nl();
+    ib[0] <- -1; ib[1] <- 0; ib[2] <- 1;
+    st <- dcalc_fd_weights(ib[0:3], 3, 2, ic[0:3], ic[8:11], iw[0:64]); tk_i64(st); tk_str(" "); tk_i64(ic[0]); tk_str("/"); tk_i64(ic[8]); tk_str(" "); tk_i64(ic[1]); tk_str("/"); tk_i64(ic[9]); tk_nl();
+    st <- dcalc_q_binomial(4, 2, 2, &s); tk_i64(s); tk_nl();
+    $ret tk_finish();
+}

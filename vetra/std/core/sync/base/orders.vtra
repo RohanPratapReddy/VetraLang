@@ -1,0 +1,111 @@
+# sync/base/orders.vtra : memory orders, fences and the order validity tables (std-sync-library sections 2.1 and 2.5).
+# The enums come from the generated enums part. The fence and hint functions keep the documented names; no fence or pause instruction can be
+# emitted at this rung (compiler_requests.table), and the library is single threaded here, so they change no state (docs/.vetra/std/core/sync/base/GAPS.md).
+$import: ./enums;
+
+$const: int64 SYNC_OK <- 0;
+$const: int64 SYNC_E_CHANNEL_CLOSED <- SyncError::ERR_SYNC_CHANNEL_CLOSED as int64;
+$const: int64 SYNC_E_CHANNEL_FULL <- SyncError::ERR_SYNC_CHANNEL_FULL as int64;
+$const: int64 SYNC_E_WAIT_TIMEOUT <- SyncError::ERR_SYNC_WAIT_TIMEOUT as int64;
+$const: int64 SYNC_E_PARTY_COUNT <- SyncError::ERR_SYNC_INVALID_PARTY_COUNT as int64;
+$const: int64 SYNC_E_SEM_OVERFLOW <- SyncError::ERR_SYNC_SEMAPHORE_OVERFLOW as int64;
+$const: int64 SYNC_E_HAZARD <- SyncError::ERR_SYNC_HAZARD_EXHAUSTED as int64;
+$const: int64 SYNC_E_CANCELLED <- SyncError::ERR_SYNC_CANCELLED as int64;
+$const: int64 SYNC_E_CHANNEL_EMPTY <- SyncError::ERR_SYNC_CHANNEL_EMPTY as int64;
+$const: int64 SYNC_E_DISCONNECTED <- SyncError::ERR_SYNC_DISCONNECTED as int64;
+$const: int64 SYNC_E_POISONED <- SyncError::ERR_SYNC_POISONED as int64;
+$const: int64 SYNC_E_INVALID_ORDER <- SyncError::ERR_SYNC_INVALID_ORDER as int64;
+$const: int64 SYNC_E_ONCE_REENTRANT <- SyncError::ERR_SYNC_ONCE_REENTRANT as int64;
+$const: int64 SYNC_E_NOT_OWNED <- SyncError::ERR_SYNC_LOCK_NOT_OWNED as int64;
+$const: int64 SYNC_E_BROKEN_BARRIER <- SyncError::ERR_SYNC_BROKEN_BARRIER as int64;
+$const: int64 SYNC_E_LAGGED <- SyncError::ERR_SYNC_LAGGED as int64;
+$const: int64 SYNC_E_ROUND_TERMINATED <- SyncError::ERR_SYNC_ROUND_TERMINATED as int64;
+$const: int64 SYNC_E_UNSUPPORTED_WIDTH <- SyncError::ERR_SYNC_UNSUPPORTED_WIDTH as int64;
+$const: int64 SYNC_E_INCONSISTENT <- SyncError::ERR_SYNC_INCONSISTENT as int64;
+$const: int64 SYNC_E_CAPACITY <- SyncError::ERR_SYNC_CAPACITY as int64;
+
+$fn:"memory_fence"(MemoryOrder order) {
+    $ret;
+}
+
+$fn:"fence_scoped"(MemoryOrder order, MemScope scope) {
+    $ret;
+}
+
+$fn:"compiler_fence"(MemoryOrder order) {
+    $ret;
+}
+
+$fn:"spin_loop_hint"() {
+    $ret;
+}
+
+# order_load_ok(order): the allowed orders of load and wait: Relaxed, Consume, Acquire, SeqCst
+$fn:"order_load_ok"(MemoryOrder order) -> bool {
+    $ret order != MemoryOrder::Release && order != MemoryOrder::AcqRel;
+}
+
+# order_store_ok(order): store and notify: Relaxed, Release, SeqCst
+$fn:"order_store_ok"(MemoryOrder order) -> bool {
+    $ret order == MemoryOrder::Relaxed || order == MemoryOrder::Release || order == MemoryOrder::SeqCst;
+}
+
+# order_cas_failure_ok(success, failure): failure is Relaxed, Consume, Acquire or SeqCst and not stronger than the success order
+$fn:"order_strength"(MemoryOrder o) -> uint64 {
+    $switch (o as uint64) {
+        $case 0: { $ret 0; }
+        $case 1: { $ret 1; }
+        $case 2: { $ret 1; }
+        $case 3: { $ret 2; }
+        $case 4: { $ret 3; }
+        else: { $ret 4; }
+    }
+    $ret 4;
+}
+
+$fn:"order_cas_failure_ok"(MemoryOrder success, MemoryOrder failure) -> bool {
+    $if (failure == MemoryOrder::Release || failure == MemoryOrder::AcqRel) {
+        $ret false;
+    }
+    $if (failure == MemoryOrder::SeqCst && success != MemoryOrder::SeqCst) {
+        $ret false;
+    }
+    $if (failure == MemoryOrder::Acquire || failure == MemoryOrder::Consume) {
+        $ret success != MemoryOrder::Relaxed && success != MemoryOrder::Release;
+    }
+    $ret true;
+}
+
+# order_fence_ok(order): fences take Acquire, Release, AcqRel, SeqCst
+$fn:"order_fence_ok"(MemoryOrder order) -> bool {
+    $ret order != MemoryOrder::Relaxed && order != MemoryOrder::Consume;
+}
+
+# order_check_load / _store / _cas / _fence -> 0 or ERR_SYNC_INVALID_ORDER (13910), the dynamic check of `$dev` builds
+$fn:"order_check_load"(MemoryOrder order) -> int64 {
+    $if (order_load_ok(order)) {
+        $ret SYNC_OK;
+    }
+    $ret SYNC_E_INVALID_ORDER;
+}
+
+$fn:"order_check_store"(MemoryOrder order) -> int64 {
+    $if (order_store_ok(order)) {
+        $ret SYNC_OK;
+    }
+    $ret SYNC_E_INVALID_ORDER;
+}
+
+$fn:"order_check_cas"(MemoryOrder success, MemoryOrder failure) -> int64 {
+    $if (order_cas_failure_ok(success, failure)) {
+        $ret SYNC_OK;
+    }
+    $ret SYNC_E_INVALID_ORDER;
+}
+
+$fn:"order_check_fence"(MemoryOrder order) -> int64 {
+    $if (order_fence_ok(order)) {
+        $ret SYNC_OK;
+    }
+    $ret SYNC_E_INVALID_ORDER;
+}

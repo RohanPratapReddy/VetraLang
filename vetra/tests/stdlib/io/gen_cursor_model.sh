@@ -3,7 +3,7 @@
 # generator state 777. Model: positions may pass the end, a write past the end zero fills the gap, a write stops at the capacity (24 bytes, a short count, 0 when full), truncate
 # shrinks or zero extends up to the capacity (ENOSPC beyond), a negative seek target is EINVAL, every read returns the bytes up to the end.
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 OUT=$HERE
 if [ "${1:-}" = "--check" ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/gencur.XXXXXX") || exit 99; trap 'rm -rf "$OUT"' EXIT; fi

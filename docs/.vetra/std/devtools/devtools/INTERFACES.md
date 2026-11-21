@@ -1,6 +1,6 @@
 # devtools module: interfaces and conventions
 
-Facade `../devtools.vtra`, parts in this folder. Import `$import: $sd::devtools;` (compile with `--root sd=<vetra>/std/devtools`). Nothing allocates and nothing calls the operating system: every buffer is the caller's.
+Facade `../devtools/base.vtra`, parts in this folder. Import `$import: $sd::devtools;` (compile with `--root sd=<vetra>/std/devtools`). Nothing allocates and nothing calls the operating system: every buffer is the caller's.
 
 | Final spelling in the document | Spelling here | Removal condition |
 | :--- | :--- | :--- |

@@ -39,7 +39,7 @@ sh "$E/tools/gen_isa.sh" --summary > "$D/sum"
 t_assert_eq p0_rows "$(awk '$1 == "P0" && NF == 2 { print $2 }' "$D/sum")" 55
 t_assert_eq total_rows "$(awk '$1 == "rows" { print $2 }' "$D/sum")" 133
 for m in $(awk '{ sub(/#.*/, ""); if (NF >= 10 && $5 == "P0" && $1 != "FF") print tolower($2) }' "$TBL"); do
-    grep -q "\$fn:\"vh_$m\"" "$E"/*.vtra || t_fail "handler.$m" "no handler function"
+    grep -q "\$fn:\"vh_$m\"" "$E"/*.vtra "$E"/*/*.vtra || t_fail "handler.$m" "no handler function"
 done
 t_pass handlers_present
 # the assembler against hand-computed words: ADD_I64 v1,v2,v3 = 0x10010203 ; LOAD_IMM v5,-2 = 0x0105FFFE ; JMP back 3 words = 0x22FFFFFD ; RET v1,v2 = 0x34010200

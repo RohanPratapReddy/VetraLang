@@ -1,7 +1,7 @@
 # STANDARD DEVTOOLS SOURCE PARSING LIBRARY ($std::devtools::source_parsing)
 
 - **NOTE**: This specification defines **`$std::devtools::source_parsing`**, the member module of the [`std-devtools`](std-devtools-library.md) package that groups every function of one area under function based names. It replaces the former stand alone modules listed below; each former module is one **part** of this module with the identifier prefix of its part.
-- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.source_parsing" get .`. One facade `vetra/std/devtools/source_parsing/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`source_parsing/GAPS.md`, `source_parsing/INTERFACES.md`, `tests/stdlib/devtools_source_parsing`).
+- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.source_parsing" get .`. One facade `vetra/std/devtools/source_parsing/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`source_parsing/GAPS.md`, `source_parsing/INTERFACES.md`, `tests/stdlib/devtools/source_parsing`).
 - **NOTE**: Reference tools (brand names) appear only in this prose and in the mapping tables; every module, file, function, constant and test name is function based.
 
 ## Parts of this module

@@ -48,7 +48,7 @@ for p in $(cat "$SCR/front_parts.txt"); do
 done
 for p in $(awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); if ($0 != "") print }' "$HERE/order.txt"); do
     [ -f "$HERE/$p.vtra" ] || { echo "build.sh: part not found: $p" >&2; exit 1; }
-    cp "$HERE/$p.vtra" "$SCR/parts/$p.vtra"
+    mkdir -p "$(dirname "$SCR/parts/$p.vtra")"; cp "$HERE/$p.vtra" "$SCR/parts/$p.vtra"
     echo "$p" >> "$SCR/order.txt"
 done
 cat "$FRONT/constants.tbl" "$HERE/constants.tbl" "$HERE/opcodes.tbl" "$HERE/messages.tbl" > "$SCR/all_constants.tbl"

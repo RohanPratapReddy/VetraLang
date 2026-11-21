@@ -1,0 +1,75 @@
+$lang: 1;
+# dead_remove_logic.vtra : dead_remove rule code parsing, --only/--ignore selection, name globs, exit status, fixer span merge (doc sections 2.1, 3.2, 3.3).
+$import: ./errors;
+
+# "DC07" -> 7 ; valid numbers 1..12
+$fn:"dead_remove_parse_code"(&[uint8] s, &uint64 num) -> int64 {
+    $if (s.len != 4 || s[0] != 68 || s[1] != 67) { $ret ERR_DEAD_REMOVE_BAD_CODE; }
+    $if (s[2] < 48 || s[2] > 57 || s[3] < 48 || s[3] > 57) { $ret ERR_DEAD_REMOVE_BAD_CODE; }
+    $var: uint64 a <- (s[2]) as uint64; $var: uint64 b <- (s[3]) as uint64;
+    $var: uint64 n <- (a - 48) * 10 + (b - 48);
+    $if (n < 1 || n > 12) { $ret ERR_DEAD_REMOVE_BAD_CODE; }
+    *num <- n;
+    $ret 0;
+}
+
+# comma separated codes or code prefixes: 1 when some token is a prefix of code
+$fn:"dead_remove_code_selected"(&[uint8] spec, &[uint8] code) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 st <- 0;
+    $while (i <= spec.len) {
+        $if (i == spec.len || spec[i] == 44) {
+            $var: uint64 n <- i - st; $var: uint64 k <- 0; $var: uint64 ok <- 1;
+            $if (n == 0 || n > code.len) { ok <- 0; }
+            $while (ok == 1 && k < n) { $if (spec[st + k] != code[k]) { ok <- 0; } k += 1; }
+            $if (ok == 1) { $ret 1; }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# fnmatch subset (`*`, `?`) of the pattern pat[ps .. pe) against the whole of s
+$fn:"dead_remove_glob_range"(&[uint8] pat, uint64 ps, uint64 pe, &[uint8] s) -> uint64 {
+    $var: uint64 p <- ps; $var: uint64 i <- 0; $var: uint64 star <- 0; $var: uint64 mark <- 0; $var: uint64 have <- 0;
+    $while (i < s.len) {
+        $if (p < pe && pat[p] == 42) { star <- p; have <- 1; mark <- i; p += 1; }
+        $else {
+            $if (p < pe && (pat[p] == 63 || pat[p] == s[i])) { p += 1; i += 1; }
+            $else {
+                $if (have == 1) { mark += 1; i <- mark; p <- star + 1; }
+                $else { $ret 0; }
+            }
+        }
+    }
+    $while (p < pe && pat[p] == 42) { p += 1; }
+    $if (p == pe) { $ret 1; }
+    $ret 0;
+}
+
+# --ignore-names list: comma separated globs
+$fn:"dead_remove_name_ignored"(&[uint8] globs, &[uint8] name) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 st <- 0;
+    $while (i <= globs.len) {
+        $if (i == globs.len || globs[i] == 44) {
+            $if (i > st && dead_remove_glob_range(globs, st, i, name) == 1) { $ret 1; }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dead_remove_exit_code"(uint64 remaining) -> uint64 {
+    $if (remaining == 0) { $ret 0; }
+    $ret 1;
+}
+
+# fixer: merge two line spans when they overlap or touch, else ERR_DEAD_REMOVE_BAD_SPAN (spans stay separate)
+$fn:"dead_remove_merge_span"(uint64 af, uint64 al, uint64 bf, uint64 bl, &uint64 first, &uint64 last) -> int64 {
+    $if (af > al || bf > bl) { $ret ERR_DEAD_REMOVE_BAD_SPAN; }
+    $if (af > bl + 1 || bf > al + 1) { $ret ERR_DEAD_REMOVE_BAD_SPAN; }
+    $if (af < bf) { *first <- af; } $else { *first <- bf; }
+    $if (al > bl) { *last <- al; } $else { *last <- bl; }
+    $ret 0;
+}

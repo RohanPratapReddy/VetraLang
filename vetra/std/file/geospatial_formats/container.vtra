@@ -1,0 +1,55 @@
+$lang: 1;
+# geospatial_formats_container.vtra : geospatial_formats values as unified value container records (docs/conventions/unified-value-container-format.md section 15).
+# Generic wrap of an external image: record [text "geospatial_formats_image", uint version, text "geospatial_file", byte run of the image, content hash address of the image].
+# The image bytes stay exact; decoding recomputes sha256 of the bytes against the address and refuses a mismatch with ERR_VALUE_CONTAINER_INVALID_VALUE.
+#   geo_image_to_container(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64
+#   geo_image_from_container(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64
+$import: $sc::value_container::base;
+$import: $sc::hash::digest_sha256;
+
+$fn:"geo_image_digest_same"(&[uint8] data, &[uint8] want) -> bool {
+    $var: Arr[uint8:32] got;
+    $var: uint64 i <- 0;
+    hash_sha256_digest(data, got[0:32]);
+    $while (i < 32) { $if (got[i] != want[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"geo_image_to_container"(&ValueLimits lim, &[uint8] image, &[uint8] body, &[uint8] dst, uint64 start, &uint64 end) -> int64 {
+    $var: RecordWriter w;
+    value_container_record_begin(&w);
+    value_container_record_put_text(lim, &w, body, "geospatial_formats_image");
+    value_container_record_put_uint(lim, &w, body, 1);
+    value_container_record_put_text(lim, &w, body, "geospatial_file");
+    value_container_record_put_bytes(lim, &w, body, image);
+    value_container_record_put_address_hash(lim, &w, body, image);
+    $ret value_container_record_finish(lim, &w, body, dst, start, end);
+}
+
+$fn:"geo_image_from_container"(&ValueLimits lim, &[uint8] buf, uint64 start, &[uint8] out, &uint64 out_len, &uint64 end) -> int64 {
+    $var: RecordReader rd;
+    $var: Arr[uint8:64] t;
+    $var: Arr[uint8:32] dg;
+    $var: uint64 len <- 0;
+    $var: uint64 ver <- 0;
+    $var: uint64 alen <- 0;
+    $var: int64 s <- 0;
+    s <- value_container_record_open(lim, buf, start, &rd, end);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (t[0:len] != "geospatial_formats_image") { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_uint(lim, buf, &rd, &ver);
+    $if (s != 0) { $ret s; }
+    $if (ver != 1) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_text(lim, buf, &rd, t[0:64], &len);
+    $if (s != 0) { $ret s; }
+    $if (t[0:len] != "geospatial_file") { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    s <- value_container_record_next_bytes(lim, buf, &rd, out, &len);
+    $if (s != 0) { $ret s; }
+    s <- value_container_record_next_address_hash(lim, buf, &rd, dg[0:32], &alen);
+    $if (s != 0) { $ret s; }
+    $if (alen != len || !geo_image_digest_same(out[0:len], dg[0:32])) { $ret ERR_VALUE_CONTAINER_INVALID_VALUE; }
+    *out_len <- len;
+    $ret value_container_record_close(&rd);
+}

@@ -1,0 +1,24 @@
+$lang: 1;
+# transport.vtra : connection, TLS, HTTP/2, HTTP/3 and pool entry points (doc sections 2.4, 3, 7.9 to 7.12, 8).
+#   No network I/O exists in this module: every function validates its arguments and returns ERR_HTTP_NOT_BUILT (7242, the protocol error of the band), so callers see a registered error.
+#   hc_send(&[uint8] request) -> int64, hc_tls_handshake(&[uint8] server_name) -> int64, hc_h2_open(&[uint8] origin) -> int64, hc_h3_open(&[uint8] origin) -> int64,
+#   hc_pool_acquire(&[uint8] origin) -> int64, hc_websocket_upgrade(&[uint8] url) -> int64
+#   hc_connect(&[uint8] url, bool block_private) -> int64 also returns ERR_HTTP_INVALID_URL for a URL that does not parse and ERR_HTTP_SSRF_BLOCKED for a literal private address when block_private is set
+
+$import: ./common;
+$import: ./url;
+$import: ./policy;
+
+$fn:"hc_connect"(&[uint8] url, bool block_private) -> int64 {
+    $var: HcUrl u;
+    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0) { $ret ERR_HTTP_INVALID_URL; }
+    $if (block_private && hc_host_blocked(hc_url_host(&u))) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    $ret ERR_HTTP_NOT_BUILT;
+}
+
+$fn:"hc_send"(&[uint8] request) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
+$fn:"hc_tls_handshake"(&[uint8] server_name) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
+$fn:"hc_h2_open"(&[uint8] origin) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
+$fn:"hc_h3_open"(&[uint8] origin) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
+$fn:"hc_pool_acquire"(&[uint8] origin) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
+$fn:"hc_websocket_upgrade"(&[uint8] url) -> int64 { $ret ERR_HTTP_NOT_BUILT; }

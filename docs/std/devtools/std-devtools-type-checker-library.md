@@ -1,7 +1,7 @@
 # STANDARD DEVTOOLS TYPE CHECKER LIBRARY ($std::devtools::type_checker)
 
 - **NOTE**: This specification defines **`$std::devtools::type_checker`**, the member module of the [`std-devtools`](std-devtools-library.md) package that groups every function of one area under function based names. It replaces the former stand alone modules listed below; each former module is one **part** of this module with the identifier prefix of its part.
-- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.type_checker" get .`. One facade `vetra/std/devtools/type_checker/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`type_checker/GAPS.md`, `type_checker/INTERFACES.md`, `tests/stdlib/devtools_type_checker`).
+- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.type_checker" get .`. One facade `vetra/std/devtools/type_checker/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`type_checker/GAPS.md`, `type_checker/INTERFACES.md`, `tests/stdlib/devtools/type_checker`).
 - **NOTE**: Reference tools (brand names) appear only in this prose and in the mapping tables; every module, file, function, constant and test name is function based.
 
 ## Parts of this module
@@ -92,7 +92,7 @@ The full design: a use-def map is two flat `Arr[uint64:N]` (definition ids reach
 
 ### 11. REAL CODE
 
-Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_type_checker/`.
+Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/type_checker/`.
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |
@@ -188,7 +188,7 @@ The full design: bindings are `$struct: PyreflyBinding { uint64 key_kind; uint64
 
 ### 11. REAL CODE
 
-Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_type_checker/`.
+Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/type_checker/`.
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |
@@ -286,7 +286,7 @@ The full design: flow nodes are `$struct: PyrightFlowNode { uint64 kind; uint64 
 
 ### 11. REAL CODE
 
-Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_type_checker/`.
+Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/type_checker/`.
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |
@@ -438,7 +438,7 @@ Error band 11612 to 11619: `ERR_STRICT_CHECK_UNKNOWN_MODE`, `_UNKNOWN_RULE`, `_B
 
 ### 11. REAL CODE
 
-Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `modes.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_type_checker/`.
+Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `modes.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/type_checker/`.
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |
@@ -539,7 +539,7 @@ The full design keeps type terms as an arena array of records `$struct: MypyType
 
 ### 11. REAL CODE
 
-Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `report.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_type_checker/`.
+Source: `vetra/std/devtools/type_checker/` (`vpi.vtra`, `errors.vtra`, `report.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/type_checker/`.
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |

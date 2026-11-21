@@ -1,0 +1,230 @@
+# linalg/decompositions_solvers/exact.vtra : exact and fixed point solvers (row major, caller buffers). Status int64.
+#   ldec_solve_exact(a, b, n, &w, &num, &den)        a x = b over the rationals (fraction free elimination); w holds n*(n+1) entries; x_i = num[i] / den[i]; ADV_E_SINGULAR
+#   ldec_rank(a, r, c, &w, &out)                     exact rank (fraction free); w holds r*c entries
+#   ldec_inverse_mod(a, n, p, &w, &out)              inverse of a modulo the prime p; w holds n*2n entries; ADV_E_SINGULAR
+#   ldec_lu_fx(a, n, &lu, &perm, &sign)              LU with partial pivoting in Q32.32, perm holds n entries
+#   ldec_solve_lu_fx(lu, perm, n, b, &x)             forward and backward substitution with the factors of ldec_lu_fx
+#   ldec_cholesky_fx(a, n, &l)                       lower factor of a symmetric positive definite matrix; ADV_E_DOMAIN otherwise
+#   ldec_power_iteration_fx(a, n, iters, &v, &w2, &lambda)   dominant eigenvalue estimate of a Q32.32 matrix, v starts as the guess
+$import: ../../advanced_math/common/gate;
+$import: ../../advanced_math/common/fixed;
+$import: ../../advanced_math/common/rational;
+$import: ../../math/int_wide;
+$import: ../../math/numtheory;
+
+$fn:"ldec_solve_exact"(&[int64] a, &[int64] b, int64 n, &[int64] w, &[int64] num, &[int64] den) -> int64 {
+    $var: int64 m <- n + 1; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 prev <- 1;
+    $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 t <- 0; $var: Rat acc; $var: Rat term; $var: Rat xj; $var: Rat piv;
+    $if (n <= 0 || a.len < n * n || b.len < n || w.len < n * m || num.len < n || den.len < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) { j <- 0; $while (j < n) { w[i * m + j] <- a[i * n + j]; j <- j + 1; } w[i * m + n] <- b[i]; i <- i + 1; }
+    k <- 0;
+    $while (k < n) {
+        $if (w[k * m + k] == 0) {
+            i <- k + 1;
+            $while (i < n && w[i * m + k] == 0) { i <- i + 1; }
+            $if (i == n) { $ret ADV_E_SINGULAR; }
+            j <- 0;
+            $while (j < m) { t <- w[k * m + j]; w[k * m + j] <- w[i * m + j]; w[i * m + j] <- t; j <- j + 1; }
+        }
+        i <- k + 1;
+        $while (i < n) {
+            j <- k + 1;
+            $while (j < m) {
+                $if (math_checked_mul_i64(w[i * m + j], w[k * m + k], &x) != 0) { $ret ADV_E_OVERFLOW; }
+                $if (math_checked_mul_i64(w[i * m + k], w[k * m + j], &y) != 0) { $ret ADV_E_OVERFLOW; }
+                $if (math_checked_sub_i64(x, y, &x) != 0) { $ret ADV_E_OVERFLOW; }
+                w[i * m + j] <- x // prev;
+                j <- j + 1;
+            }
+            w[i * m + k] <- 0;
+            i <- i + 1;
+        }
+        prev <- w[k * m + k];
+        k <- k + 1;
+    }
+    i <- n - 1;
+    $while (i >= 0) {
+        acc <- rat_from_int(w[i * m + n]);
+        j <- i + 1;
+        $while (j < n) {
+            xj.num <- num[j]; xj.den <- den[j];
+            term <- rat_from_int(w[i * m + j]);
+            $if (rat_mul(term, xj, &term) != 0) { $ret ADV_E_OVERFLOW; }
+            $if (rat_sub(acc, term, &acc) != 0) { $ret ADV_E_OVERFLOW; }
+            j <- j + 1;
+        }
+        piv <- rat_from_int(w[i * m + i]);
+        $if (rat_div(acc, piv, &acc) != 0) { $ret ADV_E_OVERFLOW; }
+        num[i] <- acc.num; den[i] <- acc.den;
+        i <- i - 1;
+    }
+    $ret ADV_OK;
+}
+
+$fn:"ldec_rank"(&[int64] a, int64 r, int64 c, &[int64] w, &int64 out) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 row <- 0; $var: int64 col <- 0; $var: int64 prev <- 1; $var: int64 p <- 0;
+    $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 t <- 0;
+    $if (r < 0 || c < 0 || a.len < r * c || w.len < r * c) { $ret ADV_E_LENGTH; }
+    $while (i < r * c) { w[i] <- a[i]; i <- i + 1; }
+    $while (row < r && col < c) {
+        p <- row;
+        $while (p < r && w[p * c + col] == 0) { p <- p + 1; }
+        $if (p == r) { col <- col + 1; } $else {
+            j <- 0;
+            $while (j < c) { t <- w[row * c + j]; w[row * c + j] <- w[p * c + j]; w[p * c + j] <- t; j <- j + 1; }
+            i <- row + 1;
+            $while (i < r) {
+                j <- col + 1;
+                $while (j < c) {
+                    $if (math_checked_mul_i64(w[i * c + j], w[row * c + col], &x) != 0) { $ret ADV_E_OVERFLOW; }
+                    $if (math_checked_mul_i64(w[i * c + col], w[row * c + j], &y) != 0) { $ret ADV_E_OVERFLOW; }
+                    $if (math_checked_sub_i64(x, y, &x) != 0) { $ret ADV_E_OVERFLOW; }
+                    w[i * c + j] <- x // prev;
+                    j <- j + 1;
+                }
+                w[i * c + col] <- 0;
+                i <- i + 1;
+            }
+            prev <- w[row * c + col];
+            row <- row + 1; col <- col + 1;
+        }
+    }
+    *out <- row;
+    $ret ADV_OK;
+}
+
+$fn:"ldec_inverse_mod"(&[int64] a, int64 n, int64 p, &[int64] w, &[int64] out) -> int64 {
+    $var: int64 m <- 2 * n; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 pr <- 0;
+    $var: uint64 inv <- 0; $var: int64 t <- 0; $var: int64 f <- 0;
+    $if (n <= 0 || p < 2 || a.len < n * n || w.len < n * m || out.len < n * n) { $ret ADV_E_LENGTH; }
+    $while (i < n) { j <- 0; $while (j < n) {
+        w[i * m + j] <- a[i * n + j] % p;
+        $if (i == j) { w[i * m + n + j] <- 1; } $else { w[i * m + n + j] <- 0; }
+        j <- j + 1; } i <- i + 1; }
+    k <- 0;
+    $while (k < n) {
+        pr <- k;
+        $while (pr < n && w[pr * m + k] == 0) { pr <- pr + 1; }
+        $if (pr == n) { $ret ADV_E_SINGULAR; }
+        j <- 0;
+        $while (j < m) { t <- w[k * m + j]; w[k * m + j] <- w[pr * m + j]; w[pr * m + j] <- t; j <- j + 1; }
+        $if (math_mod_inverse_u64(w[k * m + k] as uint64, p as uint64, &inv) != 0) { $ret ADV_E_SINGULAR; }
+        j <- 0;
+        $while (j < m) { w[k * m + j] <- math_mulmod_u64(w[k * m + j] as uint64, inv, p as uint64) as int64; j <- j + 1; }
+        i <- 0;
+        $while (i < n) {
+            $if (i != k && w[i * m + k] != 0) {
+                f <- w[i * m + k];
+                j <- 0;
+                $while (j < m) {
+                    t <- w[i * m + j] - math_mulmod_u64(f as uint64, w[k * m + j] as uint64, p as uint64) as int64;
+                    $if (t < 0) { t <- t + p; }
+                    w[i * m + j] <- t;
+                    j <- j + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    i <- 0;
+    $while (i < n) { j <- 0; $while (j < n) { out[i * n + j] <- w[i * m + n + j]; j <- j + 1; } i <- i + 1; }
+    $ret ADV_OK;
+}
+
+$fn:"ldec_lu_fx"(&[int64] a, int64 n, &[int64] lu, &[int64] perm, &int64 sign) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 p <- 0; $var: int64 t <- 0; $var: int64 f <- 0; $var: int64 best <- 0;
+    $if (n <= 0 || a.len < n * n || lu.len < n * n || perm.len < n) { $ret ADV_E_LENGTH; }
+    $while (i < n * n) { lu[i] <- a[i]; i <- i + 1; }
+    i <- 0; $while (i < n) { perm[i] <- i; i <- i + 1; }
+    *sign <- 1;
+    k <- 0;
+    $while (k < n) {
+        p <- k; best <- fx_abs(lu[k * n + k]);
+        i <- k + 1;
+        $while (i < n) { $if (fx_abs(lu[i * n + k]) > best) { best <- fx_abs(lu[i * n + k]); p <- i; } i <- i + 1; }
+        $if (best == 0) { $ret ADV_E_SINGULAR; }
+        $if (p != k) {
+            j <- 0;
+            $while (j < n) { t <- lu[k * n + j]; lu[k * n + j] <- lu[p * n + j]; lu[p * n + j] <- t; j <- j + 1; }
+            t <- perm[k]; perm[k] <- perm[p]; perm[p] <- t;
+            *sign <- 0 - *sign;
+        }
+        i <- k + 1;
+        $while (i < n) {
+            $if (fx_div(lu[i * n + k], lu[k * n + k], &f) != 0) { $ret ADV_E_OVERFLOW; }
+            lu[i * n + k] <- f;
+            j <- k + 1;
+            $while (j < n) { lu[i * n + j] <- lu[i * n + j] - fx_mul(f, lu[k * n + j]); j <- j + 1; }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    $ret ADV_OK;
+}
+
+$fn:"ldec_solve_lu_fx"(&[int64] lu, &[int64] perm, int64 n, &[int64] b, &[int64] x) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 acc <- 0; $var: int64 q <- 0;
+    $if (n <= 0 || lu.len < n * n || perm.len < n || b.len < n || x.len < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) {
+        acc <- b[perm[i]]; j <- 0;
+        $while (j < i) { acc <- acc - fx_mul(lu[i * n + j], x[j]); j <- j + 1; }
+        x[i] <- acc;
+        i <- i + 1;
+    }
+    i <- n - 1;
+    $while (i >= 0) {
+        acc <- x[i]; j <- i + 1;
+        $while (j < n) { acc <- acc - fx_mul(lu[i * n + j], x[j]); j <- j + 1; }
+        $if (fx_div(acc, lu[i * n + i], &q) != 0) { $ret ADV_E_SINGULAR; }
+        x[i] <- q;
+        i <- i - 1;
+    }
+    $ret ADV_OK;
+}
+
+$fn:"ldec_cholesky_fx"(&[int64] a, int64 n, &[int64] l) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 s <- 0; $var: int64 q <- 0;
+    $if (n <= 0 || a.len < n * n || l.len < n * n) { $ret ADV_E_LENGTH; }
+    $while (i < n * n) { l[i] <- 0; i <- i + 1; }
+    i <- 0;
+    $while (i < n) {
+        j <- 0;
+        $while (j <= i) {
+            s <- a[i * n + j]; k <- 0;
+            $while (k < j) { s <- s - fx_mul(l[i * n + k], l[j * n + k]); k <- k + 1; }
+            $if (i == j) {
+                $if (s <= 0) { $ret ADV_E_DOMAIN; }
+                fx_sqrt(s, &q); l[i * n + i] <- q;
+            } $else {
+                $if (fx_div(s, l[j * n + j], &q) != 0) { $ret ADV_E_DOMAIN; }
+                l[i * n + j] <- q;
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+
+$fn:"ldec_power_iteration_fx"(&[int64] a, int64 n, int64 iters, &[int64] v, &[int64] w2, &int64 lambda) -> int64 {
+    $var: int64 it <- 0; $var: int64 i <- 0; $var: int64 nrm <- 0; $var: int64 q <- 0; $var: int64 st <- 0; $var: int64 lam <- 0;
+    $if (n <= 0 || a.len < n * n || v.len < n || w2.len < n) { $ret ADV_E_LENGTH; }
+    $while (it < iters) {
+        st <- vmat_apply_fx(a, v, n, w2); $if (st != 0) { $ret st; }
+        nrm <- 0; i <- 0;
+        $while (i < n) { $if (fx_abs(w2[i]) > nrm) { nrm <- fx_abs(w2[i]); } i <- i + 1; }
+        $if (nrm == 0) { *lambda <- 0; $ret ADV_E_SINGULAR; }
+        lam <- nrm; i <- 0;
+        $while (i < n) { fx_div(w2[i], nrm, &q); v[i] <- q; i <- i + 1; }
+        it <- it + 1;
+    }
+    $if (v[0] != 0 || true) { *lambda <- lam; }
+    $ret ADV_OK;
+}
+
+$fn:"vmat_apply_fx"(&[int64] a, &[int64] v, int64 n, &[int64] out) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 acc <- 0;
+    $while (i < n) { acc <- 0; j <- 0; $while (j < n) { acc <- acc + fx_mul(a[i * n + j], v[j]); j <- j + 1; } out[i] <- acc; i <- i + 1; }
+    $ret ADV_OK;
+}

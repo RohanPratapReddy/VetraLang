@@ -2,7 +2,7 @@
 # gen.sh : writes the table-driven units and expectation files of the encoding suite from independent oracles.
 # Usage: sh gen.sh            write into this folder       sh gen.sh --check   write into a scratch folder and compare with the committed files
 # Oracles: coreutils base64, base32, basenc (base64url, base32hex, base16, z85), xxd, jq (@uri), iconv, od; gawk -M implementations of Base58, Base85
-# and of the UTF-8 well formed table (tests/stdlib/support_text/oracle.awk); jq as a second implementation for the JSON corpus.
+# and of the UTF-8 well formed table (tests/stdlib/support/text/oracle.awk); jq as a second implementation for the JSON corpus.
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 set -e
@@ -13,7 +13,7 @@ OUT=$HERE
 if [ $MODE = check ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/encgen.XXXXXX") || exit 99; fi
 W=$(mktemp -d "${TMPDIR:-/tmp}/encgenw.XXXXXX") || exit 99
 trap 'rm -rf "$W"; [ $MODE = check ] && rm -rf "$OUT"' EXIT
-ORACLE=$HERE/../support_text/oracle.awk
+ORACLE=$HERE/../support/text/oracle.awk
 MSGS=$HERE/msgs.table
 LENS=$HERE/lengths.table
 GENERATED="base_table hex_table pct_table transcode_table charset_table utf_eight_status_table bitcoin_alphabet_table ascii_armor_table json_table"

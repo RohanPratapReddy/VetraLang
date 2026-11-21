@@ -1,7 +1,7 @@
 # STANDARD DEVTOOLS CODE QUALITY LIBRARY ($std::devtools::code_quality)
 
 - **NOTE**: This specification defines **`$std::devtools::code_quality`**, the member module of the [`std-devtools`](std-devtools-library.md) package that groups every function of one area under function based names. It replaces the former stand alone modules listed below; each former module is one **part** of this module with the identifier prefix of its part.
-- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.code_quality" get .`. One facade `vetra/std/devtools/code_quality/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`code_quality/GAPS.md`, `code_quality/INTERFACES.md`, `tests/stdlib/devtools_code_quality`).
+- **NOTE**: Registered in **`$default`** via `at $env:$path::$default <- "std.devtools.code_quality" get .`. One facade `vetra/std/devtools/code_quality/vpi.vtra` exports every function of every part; names, status checklists and small known answer tests are kept per part (`code_quality/GAPS.md`, `code_quality/INTERFACES.md`, `tests/stdlib/devtools/code_quality`).
 - **NOTE**: Reference tools (brand names) appear only in this prose and in the mapping tables; every module, file, function, constant and test name is function based.
 
 ## Parts of this module
@@ -113,7 +113,7 @@ The full design: a diagnostic is `$struct: RuffDiagnostic { uint64 rule_index; u
 
 ### 12. REAL CODE
 
-Source: `vetra/std/devtools/code_quality/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_code_quality/`.
+Source: `vetra/std/devtools/code_quality/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/code_quality/`.
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |
@@ -225,7 +225,7 @@ The full design represents a violation as `$struct: Flake8Violation { uint64 cod
 
 ### 12. REAL CODE
 
-Source: `vetra/std/devtools/code_quality/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_code_quality/`.
+Source: `vetra/std/devtools/code_quality/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/code_quality/`.
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |
@@ -338,7 +338,7 @@ The full design stores a message as `$struct: PylintMessage { uint64 letter; uin
 
 ### 11. REAL CODE
 
-Source: `vetra/std/devtools/code_quality/` (`vpi.vtra`, `errors.vtra`, `messages.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools_code_quality/`.
+Source: `vetra/std/devtools/code_quality/` (`vpi.vtra`, `errors.vtra`, `messages.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/code_quality/`.
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |

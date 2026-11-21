@@ -1,0 +1,141 @@
+$lang: 1;
+# syntax_highlight_format.vtra : formatter helpers: HTML escaping (HtmlFormatter), xterm 256 colour match (Terminal256Formatter), SGR builders (TerminalFormatter).
+$import: ./errors;
+
+$struct:SyntaxHighlightOut {
+    &[uint8] out;
+    uint64 pos;
+    uint64 failed;
+}
+
+$fn:"syntax_highlight_put"(&SyntaxHighlightOut w, uint64 b) {
+    $if (w.pos < w.out.len) { w.out[w.pos] <- b as uint8; w.pos += 1; } $else { w.failed <- 1; }
+    $ret;
+}
+
+$fn:"syntax_highlight_raw"(&SyntaxHighlightOut w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { syntax_highlight_put(w, s[i] as uint64); i += 1; }
+    $ret;
+}
+
+$fn:"syntax_highlight_dec"(&SyntaxHighlightOut w, uint64 v) {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (u == 0) { syntax_highlight_put(w, '0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; syntax_highlight_put(w, t[n] as uint64); }
+    $ret;
+}
+
+# html.escape-like table of HtmlFormatter: & < > " '  ->  &amp; &lt; &gt; &quot; &#39;
+$fn:"syntax_highlight_html_escape"(&[uint8] src, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: SyntaxHighlightOut w;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    $while (i < src.len) {
+        c <- src[i] as uint64;
+        $switch (c) {
+            $case 38: { syntax_highlight_raw(&w, "&amp;"); }
+            $case 60: { syntax_highlight_raw(&w, "&lt;"); }
+            $case 62: { syntax_highlight_raw(&w, "&gt;"); }
+            $case 34: { syntax_highlight_raw(&w, "&quot;"); }
+            $case 39: { syntax_highlight_raw(&w, "&#39;"); }
+            else: { syntax_highlight_put(&w, c); }
+        }
+        i += 1;
+    }
+    *wrote <-w.pos;
+    $if (w.failed != 0) { $ret ERR_SYNTAX_HIGHLIGHT_BUFFER_TOO_SMALL; }
+    $ret 0;
+}
+
+# component value of the xterm colour cube level 0..5 (0, 95, 135, 175, 215, 255)
+$fn:"syntax_highlight_cube_level"(uint64 v) -> uint64 {
+    $if (v == 0) { $ret 0; }
+    $ret 55 + 40 * v;
+}
+
+# RGB (0xRRGGBB) of the 16 system colours as the syntax_highlight table lists them
+$fn:"syntax_highlight_system_rgb"(uint64 i) -> uint64 {
+    $switch (i) {
+        $case 1: { $ret 0xCD0000; }
+        $case 2: { $ret 0x00CD00; }
+        $case 3: { $ret 0xCDCD00; }
+        $case 4: { $ret 0x0000EE; }
+        $case 5: { $ret 0xCD00CD; }
+        $case 6: { $ret 0x00CDCD; }
+        $case 7: { $ret 0xE5E5E5; }
+        $case 8: { $ret 0x7F7F7F; }
+        $case 9: { $ret 0xFF0000; }
+        $case 10: { $ret 0x00FF00; }
+        $case 11: { $ret 0xFFFF00; }
+        $case 12: { $ret 0x5C5CFF; }
+        $case 13: { $ret 0xFF00FF; }
+        $case 14: { $ret 0x00FFFF; }
+        $case 15: { $ret 0xFFFFFF; }
+        else: { }
+    }
+    $ret 0;
+}
+
+# Terminal256Formatter._closest_color: indexes 0..253 (system colours, cube 16..231, greys 232..253) by squared RGB distance; ties keep the lowest index
+$fn:"syntax_highlight_closest_256"(uint64 r, uint64 g, uint64 b) -> uint64 {
+    $var: uint64 best <- 0;
+    $var: uint64 bestd <- 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 i <- 0;
+    $var: uint64 cr <- 0;
+    $var: uint64 cg <- 0;
+    $var: uint64 cb <- 0;
+    $var: uint64 dr <- 0;
+    $var: uint64 dg <- 0;
+    $var: uint64 db <- 0;
+    $var: uint64 d <- 0;
+    $while (i < 254) {
+        $if (i < 16) { cr <- (syntax_highlight_system_rgb(i) >&s 16) & 255; cg <- (syntax_highlight_system_rgb(i) >&s 8) & 255; cb <- syntax_highlight_system_rgb(i) & 255; }
+        $else $if (i >= 232) { cr <- 8 + 10 * (i - 232); cg <- cr; cb <- cr; }
+        $else { cr <- syntax_highlight_cube_level((i - 16) // 36); cg <- syntax_highlight_cube_level(((i - 16) // 6) % 6); cb <- syntax_highlight_cube_level((i - 16) % 6); }
+        $if (r > cr) { dr <- r - cr; } $else { dr <- cr - r; }
+        $if (g > cg) { dg <- g - cg; } $else { dg <- cg - g; }
+        $if (b > cb) { db <- b - cb; } $else { db <- cb - b; }
+        d <- dr * dr + dg * dg + db * db;
+        $if (d < bestd) { bestd <- d; best <- i; }
+        i += 1;
+    }
+    $ret best;
+}
+
+# SGR for a 256 colour foreground (or background): ESC [ 38;5;N m   /   ESC [ 48;5;N m
+$fn:"syntax_highlight_attribute_256"(uint64 index, uint64 background, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: SyntaxHighlightOut w;
+    $if (index > 255) { *wrote <-0; $ret ERR_SYNTAX_HIGHLIGHT_INVALID_ARGUMENT; }
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    syntax_highlight_put(&w, 27); syntax_highlight_raw(&w, "[");
+    $if (background != 0) { syntax_highlight_raw(&w, "48;5;"); } $else { syntax_highlight_raw(&w, "38;5;"); }
+    syntax_highlight_dec(&w, index); syntax_highlight_put(&w, 'm');
+    *wrote <-w.pos;
+    $if (w.failed != 0) { $ret ERR_SYNTAX_HIGHLIGHT_BUFFER_TOO_SMALL; }
+    $ret 0;
+}
+
+# SGR for a true colour foreground: ESC [ 38;2;R;G;B m
+$fn:"syntax_highlight_attribute_truecolor"(uint64 r, uint64 g, uint64 b, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: SyntaxHighlightOut w;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    syntax_highlight_put(&w, 27); syntax_highlight_raw(&w, "[38;2;");
+    syntax_highlight_dec(&w, r & 255); syntax_highlight_put(&w, ';'); syntax_highlight_dec(&w, g & 255); syntax_highlight_put(&w, ';'); syntax_highlight_dec(&w, b & 255); syntax_highlight_put(&w, 'm');
+    *wrote <-w.pos;
+    $if (w.failed != 0) { $ret ERR_SYNTAX_HIGHLIGHT_BUFFER_TOO_SMALL; }
+    $ret 0;
+}
+
+# lines of text: number of line feeds, plus one for a final unterminated line (HtmlFormatter linenos width = digits of this count)
+$fn:"syntax_highlight_line_count"(&[uint8] src) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < src.len) { $if (src[i] == 10) { n += 1; } i += 1; }
+    $if (src.len > 0 && src[src.len - 1] != 10) { n += 1; }
+    $ret n;
+}

@@ -3,7 +3,7 @@
 # whose permission bits are set with chmod in a scratch directory: setuid, setgid and sticky included), the readonly flag against shell arithmetic on the numeric mode, and
 # Permissions_allows against the r, w and x letters of the string. The numeric modes are the ones chmod was given, so the generated unit does not depend on the host.
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 command -v stat > /dev/null || { echo "SKIP(stat)"; exit 0; }
 OUT=$HERE; CHK=

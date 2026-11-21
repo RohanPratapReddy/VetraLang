@@ -39,4 +39,4 @@ Import `$import: $cr::secure_transport;` (compile with `--root cr=<vetra>/std/cr
 
 ## Container adapters (part `container`)
 
-Imports `$sc::value_container::errors`, `::limits`, `$sc::value_container_sealed::envelope`, `::record` (compile with `--root cr=<vetra>/std/crypto --root sc=<vetra>/std/core`). Names: `seal_value open_value sealed_key_reference encrypt_value decrypt_value tls_record_container_encode/decode tls_alert_container_encode/decode x509_container_encode/decode`.
+Imports `$sc::value_container::base::errors`, `::limits`, `$sc::value_container::sealed::envelope`, `::record` (compile with `--root cr=<vetra>/std/crypto --root sc=<vetra>/std/core`). Names: `seal_value open_value sealed_key_reference encrypt_value decrypt_value tls_record_container_encode/decode tls_alert_container_encode/decode x509_container_encode/decode`.

@@ -2,7 +2,7 @@
 # gen_kinds.sh [--check] : FsErrorKind (std-fs-library 12.2) against the document table and the Linux UAPI headers: every errno the document names maps to the kind the document
 # gives (EROFS to PERMISSION_DENIED; EFBIG, EMLINK, ESTALE, ETIMEDOUT to ERR_FS_IO), the errno numbers come from the headers of the build host.
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 EB=/usr/include/asm-generic/errno-base.h; EN=/usr/include/asm-generic/errno.h
 [ -f "$EB" ] && [ -f "$EN" ] || { echo "SKIP(headers)"; exit 0; }

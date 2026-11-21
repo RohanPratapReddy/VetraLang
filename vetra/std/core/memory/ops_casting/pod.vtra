@@ -1,0 +1,72 @@
+# memory/ops_casting/pod.vtra : zero-copy Pod views and pointer casts (std-memory-ops-and-casting-library sections 9 and 10).
+# A Pod type is described by its size and alignment (the compiler proof of the doc is the caller's contract here). Status codes of the
+# cast band: CastErrorKind::AlignmentMismatch (13247) and SizeNotDivisible (13248).
+$import: ./errors;
+$import: ./support;
+
+# bytes_of(p, size) -> the bytes of the value as a slice
+$fn:"bytes_of"(&uint8 p, uint64 size) -> str {
+    $ret $slice(p, size);
+}
+
+# from_bytes(raw, size, align, out) -> status: the slice must be exactly size bytes (13248) and start aligned (13247)
+$fn:"from_bytes"(&[uint8] raw, uint64 size, uint64 align, &&uint8 out) -> int64 {
+    $if (raw.len != size) {
+        $ret CAST_NOT_DIVISIBLE;
+    }
+    $if (!opsi_is_pow2(align) || ((raw.ptr as uint64) & (align - 1)) != 0) {
+        $ret CAST_ALIGNMENT;
+    }
+    *out <- raw.ptr;
+    $ret OPS_OK;
+}
+
+# cast_slice(src, a_size, b_size, b_align, out_ptr, out_count) -> status: view an array of A as an array of B; the byte length must be a
+# multiple of b_size (13248), the address aligned for B (13247)
+$fn:"cast_slice"(&[uint8] src, uint64 b_size, uint64 b_align, &&uint8 out_ptr, &uint64 out_count) -> int64 {
+    $if (b_size == 0 || src.len % b_size != 0) {
+        $ret CAST_NOT_DIVISIBLE;
+    }
+    $if (!opsi_is_pow2(b_align) || ((src.ptr as uint64) & (b_align - 1)) != 0) {
+        $ret CAST_ALIGNMENT;
+    }
+    *out_ptr <- src.ptr;
+    *out_count <- src.len // b_size;
+    $ret OPS_OK;
+}
+
+# ptr_cast(ptr, alloc_bytes, dst_size, dst_align, out) -> status: ERR_MEM_ALIGNMENT unless ptr is aligned for the destination and the
+# destination type fits in the allocation
+$fn:"ptr_cast"(&uint8 ptr, uint64 alloc_bytes, uint64 dst_size, uint64 dst_align, &&uint8 out) -> int64 {
+    $if (!opsi_is_pow2(dst_align) || ((ptr as uint64) & (dst_align - 1)) != 0 || dst_size > alloc_bytes) {
+        $ret OPS_E_ALIGNMENT;
+    }
+    *out <- ptr;
+    $ret OPS_OK;
+}
+
+$fn:"ptr_cast_unchecked"(&uint8 ptr) -> &uint8 {
+    $ret ptr;
+}
+
+# transmute_copy(src, dst, size): the bytes of one value reinterpreted as another of the same size
+$fn:"transmute_copy"(&uint8 src, &uint8 dst, uint64 size) {
+    $var: uint64 i <- 0;
+    $while (i < size) {
+        *(dst + i) <- *(src + i);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"freeze_mut"(&uint8 r) -> &uint8 {
+    $ret r;
+}
+
+$fn:"into_raw_handle"(&uint8 boxed) -> &uint8 {
+    $ret boxed;
+}
+
+$fn:"from_raw_handle"(&uint8 handle) -> &uint8 {
+    $ret handle;
+}

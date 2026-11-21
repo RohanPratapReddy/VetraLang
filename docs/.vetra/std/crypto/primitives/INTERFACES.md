@@ -2,7 +2,7 @@
 
 ## hashing and key derivation (parts `hash_alg`, `hash_argon_kdf`, `hash_blake2`, `hash_errors`, `hash_hmac`, `hash_kdf`, `hash_keccak`, `hash_otp`, `hash_scrypt`, `hash_sha1`, `hash_sha_ext`)
 
-Import `$import: $cr::primitives;` (compile with `--root cr=<vetra>/std/crypto --root sc=<vetra>/std/core`); every part also imports alone (`$import: $cr::primitives::hash_kdf;`). Level `$lang: 1;` (concrete subset). Built on `std/core/hash` (SHA-256, SHA-384, SHA-512 records, byte loads and rotations are used unchanged) and `crypto_core` (status codes, `secure_zero_*`, `constant_time_compare`, `ct_eq_u64`).
+Import `$import: $cr::primitives;` (compile with `--root cr=<vetra>/std/crypto --root sc=<vetra>/std/core`); every part also imports alone (`$import: $cr::primitives::hash::kdf;`). Level `$lang: 1;` (concrete subset). Built on `std/core/hash` (SHA-256, SHA-384, SHA-512 records, byte loads and rotations are used unchanged) and `crypto_core` (status codes, `secure_zero_*`, `constant_time_compare`, `ct_eq_u64`).
 
 ### Conventions of the concrete subset
 
@@ -77,7 +77,7 @@ Import `$import: $cr::primitives;` (compile with `--root cr=<vetra>/std/crypto -
 
 ## symmetric ciphers and authenticated encryption (parts `cipher_aes`, `cipher_aes_aead`, `cipher_aes_modes`, `cipher_chacha`, `cipher_chacha_aead`, `cipher_poly_mac`)
 
-Import `$import: $cr::primitives;` (compile with `--root cr=<vetra>/std/crypto --root sc=<vetra>/std/core`); every part also imports alone (`$import: $cr::primitives::cipher_chacha_aead;`). Level `$lang: 1;` (concrete subset). Built on `crypto_core` (status codes, `ct_*`, `secure_zero_*`, `constant_time_compare`, `AeadSuite`, `MacSuite`) and `math_rng::chacha_rng` (the ChaCha round function and block core are used unchanged), `std/core/hash/bytes` (loads, stores, rotations).
+Import `$import: $cr::primitives;` (compile with `--root cr=<vetra>/std/crypto --root sc=<vetra>/std/core`); every part also imports alone (`$import: $cr::primitives::cipher::chacha::aead;`). Level `$lang: 1;` (concrete subset). Built on `crypto_core` (status codes, `ct_*`, `secure_zero_*`, `constant_time_compare`, `AeadSuite`, `MacSuite`) and `math_rng::chacha_rng` (the ChaCha round function and block core are used unchanged), `std/core/hash/bytes` (loads, stores, rotations).
 
 ### Conventions of the concrete subset
 
@@ -101,7 +101,7 @@ Import `$import: $cr::primitives;` (compile with `--root cr=<vetra>/std/crypto -
 
 ### Rules for consumers
 
-* Seal of the platform uses `xchacha_poly_seal/open` (24 byte nonce = 16 byte prefix + segment counter, tag 16) or `aead_seal(&suite, ...)` with `xchacha_poly_aead_suite`; vectors in `tests/stdlib/dh_ecc/seal_vectors`.
+* Seal of the platform uses `xchacha_poly_seal/open` (24 byte nonce = 16 byte prefix + segment counter, tag 16) or `aead_seal(&suite, ...)` with `xchacha_poly_aead_suite`; vectors in `tests/stdlib/crypto/dh_ecc/seal_vectors`.
 * Every AEAD `open` verifies the tag in constant time before writing any plaintext, except CCM (two pass: the candidate plaintext is written and wiped on failure; see GAPS.md).
 * Lengths are checked before computation. Tag lengths: Poly1305 AEADs 16; GCM 12 to 16; CCM 4 to 16 even; SIV 16 (synthetic IV in front of the ciphertext).
 * AES CBC without padding and ECB are provided for known answers and protocol layers that add their own integrity; CBC with padding checks PKCS7 without a secret dependent branch and reports one error for every malformed padding.
@@ -131,5 +131,5 @@ Import `$import: $cr::primitives;` (compile with `--root cr=<vetra>/std/crypto -
 * `x25519(out, scalar, u)` is the raw RFC 7748 function (no low order refusal); `x25519_agree` and `DhSuite.agree` return `CRYPTO_LEGACY_INVALID_KEY` and wipe the output when the shared secret is all zero (low order peer point).
 * `ed25519_verify` is strict: `S >= L`, non canonical or undecodable `A`, and non canonical `R` are refused; small order `A` is accepted as in RFC 8032 (use `ed25519_is_small_order` to refuse it).
 * `ed25519_sign` recomputes the public key from the seed and returns `CRYPTO_LEGACY_INVALID_KEY` when it differs from the second half of `sk`.
-* Conversion for sealing: `ed25519_pk_to_x25519` (`u = (1 + y) / (1 - y)`; refuses `y >= p`, `y = 1`, `y = -1` and points off the curve), `ed25519_seed_to_x25519` (`clamp(SHA-512(seed)[0..32])`). The platform seal vectors (docs/platform/seal/9) are reproduced by `tests/stdlib/dh_ecc/seal_vectors`.
+* Conversion for sealing: `ed25519_pk_to_x25519` (`u = (1 + y) / (1 - y)`; refuses `y >= p`, `y = 1`, `y = -1` and points off the curve), `ed25519_seed_to_x25519` (`clamp(SHA-512(seed)[0..32])`). The platform seal vectors (docs/platform/seal/9) are reproduced by `tests/stdlib/crypto/dh_ecc/seal_vectors`.
 * Nothing allocates and nothing calls the operating system.

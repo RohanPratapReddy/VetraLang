@@ -1,0 +1,92 @@
+# advanced_math/common/rational.vtra : the exact scalar slot: a rational as a record of two int64 (den > 0, lowest terms). Status int64, value in the out record.
+#   rat_make(n, d, &Rat out)  rat_add/rat_sub/rat_mul/rat_div(a, b, &Rat out)  rat_cmp(a, b)  rat_from_int(n)  rat_is_zero(a)  rat_floor(a)
+# Overflow of an intermediate product is ADV_E_OVERFLOW; a zero denominator is ADV_E_DOMAIN.
+$import: ./gate;
+$import: ../../math/int_wide;
+$import: ../../math/numtheory;
+
+$struct:Rat {
+    int64 num;
+    int64 den;
+}
+
+$fn:"rat_from_int"(int64 n) -> Rat { $var: Rat r; r.num <- n; r.den <- 1; $ret r; }
+$fn:"rat_is_zero"(Rat a) -> bool { $ret a.num == 0; }
+
+$fn:"rat_make"(int64 n, int64 d, &Rat out) -> int64 {
+    $var: int64 g <- 0;
+    $var: int64 nn <- n;
+    $var: int64 dd <- d;
+    $if (d == 0) { $ret ADV_E_DOMAIN; }
+    $if (n == MATH_MIN_I64 || d == MATH_MIN_I64) { $ret ADV_E_OVERFLOW; }
+    $if (dd < 0) { dd <- 0 - dd; nn <- 0 - nn; }
+    g <- math_gcd_i64(nn, dd);
+    $if (g > 1) { nn <- nn // g; dd <- dd // g; }
+    out.num <- nn;
+    out.den <- dd;
+    $ret ADV_OK;
+}
+
+$fn:"rat_mul"(Rat a, Rat b, &Rat out) -> int64 {
+    $var: int64 g1 <- math_gcd_i64(a.num, b.den);
+    $var: int64 g2 <- math_gcd_i64(b.num, a.den);
+    $var: int64 n <- 0;
+    $var: int64 d <- 0;
+    $if (g1 == 0) { g1 <- 1; }
+    $if (g2 == 0) { g2 <- 1; }
+    $if (math_checked_mul_i64(a.num // g1, b.num // g2, &n) != 0) { $ret ADV_E_OVERFLOW; }
+    $if (math_checked_mul_i64(a.den // g2, b.den // g1, &d) != 0) { $ret ADV_E_OVERFLOW; }
+    $ret rat_make(n, d, out);
+}
+
+$fn:"rat_div"(Rat a, Rat b, &Rat out) -> int64 {
+    $var: Rat inv;
+    $if (b.num == 0) { $ret ADV_E_DOMAIN; }
+    inv.num <- b.den;
+    inv.den <- b.num;
+    $if (b.num < 0) { inv.num <- 0 - b.den; inv.den <- 0 - b.num; }
+    $ret rat_mul(a, inv, out);
+}
+
+$fn:"rat_add"(Rat a, Rat b, &Rat out) -> int64 {
+    $var: int64 g <- math_gcd_i64(a.den, b.den);
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $var: int64 n <- 0;
+    $var: int64 d <- 0;
+    $if (math_checked_mul_i64(a.num, b.den // g, &x) != 0) { $ret ADV_E_OVERFLOW; }
+    $if (math_checked_mul_i64(b.num, a.den // g, &y) != 0) { $ret ADV_E_OVERFLOW; }
+    $if (math_checked_add_i64(x, y, &n) != 0) { $ret ADV_E_OVERFLOW; }
+    $if (math_checked_mul_i64(a.den // g, b.den, &d) != 0) { $ret ADV_E_OVERFLOW; }
+    $ret rat_make(n, d, out);
+}
+
+$fn:"rat_sub"(Rat a, Rat b, &Rat out) -> int64 {
+    $var: Rat nb;
+    nb.num <- 0 - b.num;
+    nb.den <- b.den;
+    $ret rat_add(a, nb, out);
+}
+
+$fn:"rat_cmp"(Rat a, Rat b) -> int64 {
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $if (a.num < 0 && b.num >= 0) { $ret -1; }
+    $if (a.num >= 0 && b.num < 0) { $ret 1; }
+    $if (math_checked_mul_i64(a.num, b.den, &x) == 0 && math_checked_mul_i64(b.num, a.den, &y) == 0) {
+        $if (x < y) { $ret -1; }
+        $if (x > y) { $ret 1; }
+        $ret 0;
+    }
+    $var: int64 xh <- 0;
+    $var: int64 yh <- 0;
+    $var: uint64 xl <- math_widening_mul_i64(a.num, b.den, &xh);
+    $var: uint64 yl <- math_widening_mul_i64(b.num, a.den, &yh);
+    $if (xh < yh) { $ret -1; }
+    $if (xh > yh) { $ret 1; }
+    $if (xl < yl) { $ret -1; }
+    $if (xl > yl) { $ret 1; }
+    $ret 0;
+}
+
+$fn:"rat_floor"(Rat a) -> int64 { $ret a.num // a.den; }

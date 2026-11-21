@@ -156,7 +156,7 @@ if [ "$MODE" = check ]; then
     # every P0 mnemonic needs a handler
     awk '$5 == "P0" && $1 != "FF" { print tolower($2) }' "$TBL" 2>/dev/null | while read -r m; do :; done
     for m in $(awk '{ sub(/#.*/, ""); if (NF >= 10 && $5 == "P0" && $1 != "FF") print tolower($2) }' "$TBL"); do
-        if ! grep -q "\$fn:\"vh_$m\"" "$BASE"/*.vtra; then echo "gen_isa.sh: no handler vh_$m" >&2; rc=1; fi
+        if ! grep -q "\$fn:\"vh_$m\"" "$BASE"/*.vtra "$BASE"/*/*.vtra; then echo "gen_isa.sh: no handler vh_$m" >&2; rc=1; fi
     done
     exit $rc
 fi

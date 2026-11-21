@@ -1,0 +1,337 @@
+$lang: 1;
+# abstract_table.vtra : the 26 abstract base traits of std-collections-abstract_kind-library section 3 as data (traits and $dyn dispatch are blocked, docs/.vetra/std/core/data_structures/GAPS.md).
+# A method name is one bit of a 64 bit mask (ABSTRACT_M_* below: the abstract methods of the table first, then the mixin only names). An abstract interface is a number 0 .. 25.
+#   abstract_name(uint64 abstract_kind) -> str, abstract_method_name(uint64 bit) -> str (the name of method bit 0 .. 54; "" past it)
+#   abstract_required(uint64 abstract_kind) -> uint64      the abstract methods an implementer must supply (the "Required Abstract Methods" column)
+#   abstract_mixins(uint64 abstract_kind) -> uint64        the methods the abstract interface provides when the required ones exist (the "Provided Mixin Methods" column)
+#   abstract_parents(uint64 abstract_kind) -> uint64       the abstract interfaces it inherits from, one bit per abstract interface number
+#   abstract_is_a(uint64 abstract_kind, uint64 ancestor) -> bool        reflexive and transitive inheritance
+#   abstract_missing(uint64 abstract_kind, uint64 have) -> uint64       required methods not in have (0 means conforming)
+#   abstract_conforms(uint64 abstract_kind, uint64 have) -> bool
+#   abstract_provided(uint64 abstract_kind, uint64 have) -> uint64      the mixin methods the implementer gets (0 when it does not conform)
+#   abstract_infer(uint64 have) -> uint64                     the set of abstract interfaces the method set conforms to, one bit per abstract interface number
+#   abstract_register(&[uint64] reg, &uint64 count, uint64 impl_id, uint64 abstract_kind, uint64 have) -> int64         virtual subclassing: records (impl_id, abstract_kind) when have conforms (COL_E_ARGUMENT otherwise, COL_E_FULL when reg is full); repeating a pair is accepted
+#   abstract_is_registered(&[uint64] reg, uint64 count, uint64 impl_id, uint64 abstract_kind) -> bool                  true for the recorded pairs and for a recorded abstract interface the requested one is an ancestor of
+$import: $stdlib::data_structures::collection::errors;
+
+$const: uint64 ABSTRACT_CONTAINER <- 0;
+$const: uint64 ABSTRACT_HASHABLE <- 1;
+$const: uint64 ABSTRACT_ITERABLE <- 2;
+$const: uint64 ABSTRACT_ITERATOR <- 3;
+$const: uint64 ABSTRACT_REVERSIBLE <- 4;
+$const: uint64 ABSTRACT_GENERATOR <- 5;
+$const: uint64 ABSTRACT_SIZED <- 6;
+$const: uint64 ABSTRACT_CALLABLE <- 7;
+$const: uint64 ABSTRACT_COLLECTION <- 8;
+$const: uint64 ABSTRACT_SEQUENCE <- 9;
+$const: uint64 ABSTRACT_MUTABLE_SEQUENCE <- 10;
+$const: uint64 ABSTRACT_BYTE_STRING <- 11;
+$const: uint64 ABSTRACT_BUFFER <- 12;
+$const: uint64 ABSTRACT_SET <- 13;
+$const: uint64 ABSTRACT_MUTABLE_SET <- 14;
+$const: uint64 ABSTRACT_MAPPING <- 15;
+$const: uint64 ABSTRACT_MUTABLE_MAPPING <- 16;
+$const: uint64 ABSTRACT_MAPPING_VIEW <- 17;
+$const: uint64 ABSTRACT_KEYS_VIEW <- 18;
+$const: uint64 ABSTRACT_ITEMS_VIEW <- 19;
+$const: uint64 ABSTRACT_VALUES_VIEW <- 20;
+$const: uint64 ABSTRACT_AWAITABLE <- 21;
+$const: uint64 ABSTRACT_COROUTINE <- 22;
+$const: uint64 ABSTRACT_ASYNC_ITERABLE <- 23;
+$const: uint64 ABSTRACT_ASYNC_ITERATOR <- 24;
+$const: uint64 ABSTRACT_ASYNC_GENERATOR <- 25;
+
+$const: uint64 ABSTRACT_M_CONTAINS <- 1 <&s 0;
+$const: uint64 ABSTRACT_M_HASH <- 1 <&s 1;
+$const: uint64 ABSTRACT_M_ITER <- 1 <&s 2;
+$const: uint64 ABSTRACT_M_NEXT <- 1 <&s 3;
+$const: uint64 ABSTRACT_M_REVERSED <- 1 <&s 4;
+$const: uint64 ABSTRACT_M_SEND <- 1 <&s 5;
+$const: uint64 ABSTRACT_M_THROW <- 1 <&s 6;
+$const: uint64 ABSTRACT_M_LEN <- 1 <&s 7;
+$const: uint64 ABSTRACT_M_CALL <- 1 <&s 8;
+$const: uint64 ABSTRACT_M_GET_ITEM <- 1 <&s 9;
+$const: uint64 ABSTRACT_M_SET_ITEM <- 1 <&s 10;
+$const: uint64 ABSTRACT_M_DEL_ITEM <- 1 <&s 11;
+$const: uint64 ABSTRACT_M_INSERT <- 1 <&s 12;
+$const: uint64 ABSTRACT_M_BUFFER <- 1 <&s 13;
+$const: uint64 ABSTRACT_M_RELEASE_BUFFER <- 1 <&s 14;
+$const: uint64 ABSTRACT_M_ADD <- 1 <&s 15;
+$const: uint64 ABSTRACT_M_DISCARD <- 1 <&s 16;
+$const: uint64 ABSTRACT_M_AWAIT <- 1 <&s 17;
+$const: uint64 ABSTRACT_M_AITER <- 1 <&s 18;
+$const: uint64 ABSTRACT_M_ANEXT <- 1 <&s 19;
+$const: uint64 ABSTRACT_M_ASEND <- 1 <&s 20;
+$const: uint64 ABSTRACT_M_ATHROW <- 1 <&s 21;
+$const: uint64 ABSTRACT_M_CLOSE <- 1 <&s 22;
+$const: uint64 ABSTRACT_M_INDEX <- 1 <&s 23;
+$const: uint64 ABSTRACT_M_COUNT <- 1 <&s 24;
+$const: uint64 ABSTRACT_M_APPEND <- 1 <&s 25;
+$const: uint64 ABSTRACT_M_CLEAR <- 1 <&s 26;
+$const: uint64 ABSTRACT_M_REVERSE <- 1 <&s 27;
+$const: uint64 ABSTRACT_M_EXTEND <- 1 <&s 28;
+$const: uint64 ABSTRACT_M_POP <- 1 <&s 29;
+$const: uint64 ABSTRACT_M_REMOVE <- 1 <&s 30;
+$const: uint64 ABSTRACT_M_IADD <- 1 <&s 31;
+$const: uint64 ABSTRACT_M_LE <- 1 <&s 32;
+$const: uint64 ABSTRACT_M_LT <- 1 <&s 33;
+$const: uint64 ABSTRACT_M_EQ <- 1 <&s 34;
+$const: uint64 ABSTRACT_M_NE <- 1 <&s 35;
+$const: uint64 ABSTRACT_M_GT <- 1 <&s 36;
+$const: uint64 ABSTRACT_M_GE <- 1 <&s 37;
+$const: uint64 ABSTRACT_M_AND <- 1 <&s 38;
+$const: uint64 ABSTRACT_M_OR <- 1 <&s 39;
+$const: uint64 ABSTRACT_M_SUB <- 1 <&s 40;
+$const: uint64 ABSTRACT_M_XOR <- 1 <&s 41;
+$const: uint64 ABSTRACT_M_ISDISJOINT <- 1 <&s 42;
+$const: uint64 ABSTRACT_M_IOR <- 1 <&s 43;
+$const: uint64 ABSTRACT_M_IAND <- 1 <&s 44;
+$const: uint64 ABSTRACT_M_IXOR <- 1 <&s 45;
+$const: uint64 ABSTRACT_M_ISUB <- 1 <&s 46;
+$const: uint64 ABSTRACT_M_KEYS <- 1 <&s 47;
+$const: uint64 ABSTRACT_M_ITEMS <- 1 <&s 48;
+$const: uint64 ABSTRACT_M_VALUES <- 1 <&s 49;
+$const: uint64 ABSTRACT_M_GET <- 1 <&s 50;
+$const: uint64 ABSTRACT_M_POPITEM <- 1 <&s 51;
+$const: uint64 ABSTRACT_M_UPDATE <- 1 <&s 52;
+$const: uint64 ABSTRACT_M_SETDEFAULT <- 1 <&s 53;
+$const: uint64 ABSTRACT_M_ACLOSE <- 1 <&s 54;
+
+$fn:"abstract_name"(uint64 abstract_kind) -> str {
+    $switch (abstract_kind) {
+        $case 0: { $ret "Container"; }
+        $case 1: { $ret "Hashable"; }
+        $case 2: { $ret "Iterable"; }
+        $case 3: { $ret "Iterator"; }
+        $case 4: { $ret "Reversible"; }
+        $case 5: { $ret "Generator"; }
+        $case 6: { $ret "Sized"; }
+        $case 7: { $ret "Callable"; }
+        $case 8: { $ret "Collection"; }
+        $case 9: { $ret "Sequence"; }
+        $case 10: { $ret "MutableSequence"; }
+        $case 11: { $ret "ByteString"; }
+        $case 12: { $ret "Buffer"; }
+        $case 13: { $ret "Set"; }
+        $case 14: { $ret "MutableSet"; }
+        $case 15: { $ret "Mapping"; }
+        $case 16: { $ret "MutableMapping"; }
+        $case 17: { $ret "MappingView"; }
+        $case 18: { $ret "KeysView"; }
+        $case 19: { $ret "ItemsView"; }
+        $case 20: { $ret "ValuesView"; }
+        $case 21: { $ret "Awaitable"; }
+        $case 22: { $ret "Coroutine"; }
+        $case 23: { $ret "AsyncIterable"; }
+        $case 24: { $ret "AsyncIterator"; }
+        $case 25: { $ret "AsyncGenerator"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"abstract_method_name"(uint64 bit) -> str {
+    $switch (bit) {
+        $case 0: { $ret "contains"; }
+        $case 1: { $ret "hash"; }
+        $case 2: { $ret "iter"; }
+        $case 3: { $ret "next"; }
+        $case 4: { $ret "reversed"; }
+        $case 5: { $ret "send"; }
+        $case 6: { $ret "throw"; }
+        $case 7: { $ret "len"; }
+        $case 8: { $ret "call"; }
+        $case 9: { $ret "get_item"; }
+        $case 10: { $ret "set_item"; }
+        $case 11: { $ret "del_item"; }
+        $case 12: { $ret "insert"; }
+        $case 13: { $ret "buffer"; }
+        $case 14: { $ret "release_buffer"; }
+        $case 15: { $ret "add"; }
+        $case 16: { $ret "discard"; }
+        $case 17: { $ret "await"; }
+        $case 18: { $ret "aiter"; }
+        $case 19: { $ret "anext"; }
+        $case 20: { $ret "asend"; }
+        $case 21: { $ret "athrow"; }
+        $case 22: { $ret "close"; }
+        $case 23: { $ret "index"; }
+        $case 24: { $ret "count"; }
+        $case 25: { $ret "append"; }
+        $case 26: { $ret "clear"; }
+        $case 27: { $ret "reverse"; }
+        $case 28: { $ret "extend"; }
+        $case 29: { $ret "pop"; }
+        $case 30: { $ret "remove"; }
+        $case 31: { $ret "iadd"; }
+        $case 32: { $ret "le"; }
+        $case 33: { $ret "lt"; }
+        $case 34: { $ret "eq"; }
+        $case 35: { $ret "ne"; }
+        $case 36: { $ret "gt"; }
+        $case 37: { $ret "ge"; }
+        $case 38: { $ret "and"; }
+        $case 39: { $ret "or"; }
+        $case 40: { $ret "sub"; }
+        $case 41: { $ret "xor"; }
+        $case 42: { $ret "isdisjoint"; }
+        $case 43: { $ret "ior"; }
+        $case 44: { $ret "iand"; }
+        $case 45: { $ret "ixor"; }
+        $case 46: { $ret "isub"; }
+        $case 47: { $ret "keys"; }
+        $case 48: { $ret "items"; }
+        $case 49: { $ret "values"; }
+        $case 50: { $ret "get"; }
+        $case 51: { $ret "popitem"; }
+        $case 52: { $ret "update"; }
+        $case 53: { $ret "setdefault"; }
+        $case 54: { $ret "aclose"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+$fn:"abstract_required"(uint64 abstract_kind) -> uint64 {
+    $switch (abstract_kind) {
+        $case 0: { $ret ABSTRACT_M_CONTAINS; }
+        $case 1: { $ret ABSTRACT_M_HASH; }
+        $case 2: { $ret ABSTRACT_M_ITER; }
+        $case 3: { $ret ABSTRACT_M_NEXT | ABSTRACT_M_ITER; }
+        $case 4: { $ret ABSTRACT_M_REVERSED; }
+        $case 5: { $ret ABSTRACT_M_SEND | ABSTRACT_M_THROW; }
+        $case 6: { $ret ABSTRACT_M_LEN; }
+        $case 7: { $ret ABSTRACT_M_CALL; }
+        $case 8: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_ITER | ABSTRACT_M_LEN; }
+        $case 9: { $ret ABSTRACT_M_GET_ITEM | ABSTRACT_M_LEN; }
+        $case 10: { $ret ABSTRACT_M_GET_ITEM | ABSTRACT_M_SET_ITEM | ABSTRACT_M_DEL_ITEM | ABSTRACT_M_LEN | ABSTRACT_M_INSERT; }
+        $case 11: { $ret ABSTRACT_M_GET_ITEM | ABSTRACT_M_LEN; }
+        $case 12: { $ret ABSTRACT_M_BUFFER | ABSTRACT_M_RELEASE_BUFFER; }
+        $case 13: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_ITER | ABSTRACT_M_LEN; }
+        $case 14: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_ITER | ABSTRACT_M_LEN | ABSTRACT_M_ADD | ABSTRACT_M_DISCARD; }
+        $case 15: { $ret ABSTRACT_M_GET_ITEM | ABSTRACT_M_ITER | ABSTRACT_M_LEN; }
+        $case 16: { $ret ABSTRACT_M_GET_ITEM | ABSTRACT_M_SET_ITEM | ABSTRACT_M_DEL_ITEM | ABSTRACT_M_ITER | ABSTRACT_M_LEN; }
+        $case 17: { $ret 0; }
+        $case 18: { $ret 0; }
+        $case 19: { $ret 0; }
+        $case 20: { $ret 0; }
+        $case 21: { $ret ABSTRACT_M_AWAIT; }
+        $case 22: { $ret ABSTRACT_M_SEND | ABSTRACT_M_THROW; }
+        $case 23: { $ret ABSTRACT_M_AITER; }
+        $case 24: { $ret ABSTRACT_M_ANEXT | ABSTRACT_M_AITER; }
+        $case 25: { $ret ABSTRACT_M_ASEND | ABSTRACT_M_ATHROW; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"abstract_mixins"(uint64 abstract_kind) -> uint64 {
+    $switch (abstract_kind) {
+        $case 3: { $ret ABSTRACT_M_ITER; }
+        $case 5: { $ret ABSTRACT_M_ITER | ABSTRACT_M_NEXT | ABSTRACT_M_CLOSE; }
+        $case 9: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_ITER | ABSTRACT_M_REVERSED | ABSTRACT_M_INDEX | ABSTRACT_M_COUNT; }
+        $case 10: { $ret ABSTRACT_M_APPEND | ABSTRACT_M_CLEAR | ABSTRACT_M_REVERSE | ABSTRACT_M_EXTEND | ABSTRACT_M_POP | ABSTRACT_M_REMOVE | ABSTRACT_M_IADD; }
+        $case 11: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_ITER | ABSTRACT_M_REVERSED | ABSTRACT_M_INDEX | ABSTRACT_M_COUNT; }
+        $case 13: { $ret ABSTRACT_M_LE | ABSTRACT_M_LT | ABSTRACT_M_EQ | ABSTRACT_M_NE | ABSTRACT_M_GT | ABSTRACT_M_GE | ABSTRACT_M_AND | ABSTRACT_M_OR | ABSTRACT_M_SUB | ABSTRACT_M_XOR | ABSTRACT_M_ISDISJOINT; }
+        $case 14: { $ret ABSTRACT_M_CLEAR | ABSTRACT_M_POP | ABSTRACT_M_REMOVE | ABSTRACT_M_IOR | ABSTRACT_M_IAND | ABSTRACT_M_IXOR | ABSTRACT_M_ISUB; }
+        $case 15: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_KEYS | ABSTRACT_M_ITEMS | ABSTRACT_M_VALUES | ABSTRACT_M_GET | ABSTRACT_M_EQ | ABSTRACT_M_NE; }
+        $case 16: { $ret ABSTRACT_M_POP | ABSTRACT_M_POPITEM | ABSTRACT_M_CLEAR | ABSTRACT_M_UPDATE | ABSTRACT_M_SETDEFAULT; }
+        $case 17: { $ret ABSTRACT_M_LEN; }
+        $case 18: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_ITER; }
+        $case 19: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_ITER; }
+        $case 20: { $ret ABSTRACT_M_CONTAINS | ABSTRACT_M_ITER; }
+        $case 22: { $ret ABSTRACT_M_AWAIT | ABSTRACT_M_CLOSE; }
+        $case 24: { $ret ABSTRACT_M_AITER; }
+        $case 25: { $ret ABSTRACT_M_AITER | ABSTRACT_M_ANEXT | ABSTRACT_M_ACLOSE; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"abstract_parents"(uint64 abstract_kind) -> uint64 {
+    $switch (abstract_kind) {
+        $case 3: { $ret 1 <&s 2; }
+        $case 4: { $ret 1 <&s 2; }
+        $case 5: { $ret 1 <&s 3; }
+        $case 8: { $ret (1 <&s 6) | (1 <&s 2) | (1 <&s 0); }
+        $case 9: { $ret (1 <&s 4) | (1 <&s 8); }
+        $case 10: { $ret 1 <&s 9; }
+        $case 11: { $ret 1 <&s 9; }
+        $case 13: { $ret 1 <&s 8; }
+        $case 14: { $ret 1 <&s 13; }
+        $case 15: { $ret 1 <&s 8; }
+        $case 16: { $ret 1 <&s 15; }
+        $case 17: { $ret 1 <&s 6; }
+        $case 18: { $ret (1 <&s 17) | (1 <&s 13); }
+        $case 19: { $ret (1 <&s 17) | (1 <&s 13); }
+        $case 20: { $ret (1 <&s 17) | (1 <&s 8); }
+        $case 22: { $ret 1 <&s 21; }
+        $case 24: { $ret 1 <&s 23; }
+        $case 25: { $ret 1 <&s 24; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+$fn:"abstract_is_a"(uint64 abstract_kind, uint64 ancestor) -> bool {
+    $var: uint64 seen <- 1 <&s abstract_kind;
+    $var: uint64 todo <- 1 <&s abstract_kind;
+    $var: uint64 i <- 0;
+    $var: uint64 next <- 0;
+    $if (abstract_kind > 25 || ancestor > 25) { $ret false; }
+    $while (todo != 0) {
+        next <- 0;
+        i <- 0;
+        $while (i < 26) {
+            $if ((todo & (1 <&s i)) != 0) { next <- next | abstract_parents(i); }
+            i += 1;
+        }
+        todo <- next & (seen ^ 0xFFFFFFFFFFFFFFFF);
+        seen <- seen | next;
+    }
+    $ret (seen & (1 <&s ancestor)) != 0;
+}
+
+$fn:"abstract_missing"(uint64 abstract_kind, uint64 have) -> uint64 {
+    $ret abstract_required(abstract_kind) & (have ^ 0xFFFFFFFFFFFFFFFF);
+}
+
+$fn:"abstract_conforms"(uint64 abstract_kind, uint64 have) -> bool {
+    $if (abstract_kind > 25) { $ret false; }
+    $ret abstract_missing(abstract_kind, have) == 0;
+}
+
+$fn:"abstract_provided"(uint64 abstract_kind, uint64 have) -> uint64 {
+    $if (!abstract_conforms(abstract_kind, have)) { $ret 0; }
+    $ret abstract_mixins(abstract_kind);
+}
+
+$fn:"abstract_infer"(uint64 have) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 out <- 0;
+    $while (i < 26) {
+        $if (abstract_conforms(i, have) && abstract_required(i) != 0) { out <- out | (1 <&s i); }
+        i += 1;
+    }
+    $ret out;
+}
+
+$fn:"abstract_register"(&[uint64] reg, &uint64 count, uint64 impl_id, uint64 abstract_kind, uint64 have) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 key <- (impl_id <&s 8) | abstract_kind;
+    $if (abstract_kind > 25 || impl_id > 0xFFFFFFFFFFFFFF || !abstract_conforms(abstract_kind, have)) { $ret COL_E_ARGUMENT; }
+    $while (i < *count) { $if (reg[i] == key) { $ret COL_OK; } i += 1; }
+    $if (*count >= reg.len) { $ret COL_E_FULL; }
+    reg[*count] <- key;
+    *count <- *count + 1;
+    $ret COL_OK;
+}
+
+$fn:"abstract_is_registered"(&[uint64] reg, uint64 count, uint64 impl_id, uint64 abstract_kind) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < count && i < reg.len) {
+        $if ((reg[i] >&s 8) == impl_id && abstract_is_a(reg[i] & 255, abstract_kind)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}

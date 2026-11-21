@@ -5,7 +5,7 @@
 # months_until) is compared with an awk model written from the Java ChronoUnit rules; nth_weekday_of_month with a weekday scan of GNU date for twelve months.
 HERE=$(cd "$(dirname "$0")" && pwd)
 GEN_LANG=6
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 for t in date gawk; do command -v $t > /dev/null || { echo "SKIP($t)"; exit 0; }; done
 num() { printf '%s' "$1" | sed 's/^0*//; s/^$/0/'; }

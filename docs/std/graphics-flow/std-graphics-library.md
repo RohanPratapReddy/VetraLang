@@ -10,7 +10,7 @@
 
 # 1. ARCHITECTURE, `$default` REGISTRATION & SUB-NAMESPACE LAYOUT
 
-`$std::graphics` sits cleanly atop `$std::math` (`Mat4x4`, trig), the [`$std::linalg`](../math/std-matrix-tensor-library.md) package (vectors, $SE(3)$ rigid/projective transforms, Bernstein polynomials, SVD/QR), the [`$std::advmath`](../math/std-advanced-math-library.md) package (`geometry_measure` mesh volume/area, `fields` curl/divergence/streamlines, `Sobol` QMC), [`$std::science`](../science/std-physics-library.md) (`kinematics`/`rotational` rigid bodies, `optics` Snell/Fresnel/dispersion/ray-matrices), [`$std::transforms`](../math/std-transforms-library.md) (`FFT`/`DCT`/`MDCT`/`DWT`/Hilbert/Radon), `$std::simd` (`f32x4`..`f32x16`), and `$vmem` (`$tier0_cache` / `$tier1_vram` / `$tier2_dram`), driving tiled `$pl` / `$pipeline` render graphs and outputting directly to `$std::disp` surfaces, [`$std::devtools::gui`](../devtools/std-devtools-gui-library.md) live inspectors/SSIM snapshots, or `$std::$file:media` image/video codecs:
+`$std::graphics` sits cleanly atop `$std::math` (`Mat4x4`, trig), the [`$std::linalg`](../math/std-matrix-tensor-library.md) package (vectors, $SE(3)$ rigid/projective transforms, Bernstein polynomials, SVD/QR), the [`$std::advmath`](../math/std-advanced-math-library.md) package (`geometry_measure` mesh volume/area, `fields` curl/divergence/streamlines, `Sobol` QMC), [`$std::science`](../science/std-physics-library.md) (`kinematics`/`rotational` rigid bodies, `optics` Snell/Fresnel/dispersion/ray-matrices), [`$std::transforms`](../math/std-transforms-library.md) (`FFT`/`DCT`/`MDCT`/`DWT`/Hilbert/Radon), `$std::simd` (`f32x4`..`f32x16`), and `$vmem` (`$tier0_cache` / `$tier1_vram` / `$tier2_dram`), driving tiled `$pl` / `$pipeline` render graphs and outputting directly to `$std::disp` surfaces, [`$std::devtools::gui`](../devtools/base/std-devtools-gui-library.md) live inspectors/SSIM snapshots, or `$std::$file:media` image/video codecs:
 
 ```text
 +---------------------------------------------------------------------------------------------------+
@@ -1023,7 +1023,7 @@ $bench: "bvh_sah_build_1m_triangles"(iterations: 3, warmup: 1) {
 | GPU API | Vulkan / D3D12 / Metal / OpenGL | `wgpu-py`, `moderngl`, `vulkan` | `wgpu`, `ash`, `glow` | LWJGL, JOGL | `rhi::Device`, `Queue`, `Fence`, `RenderGraph` (Section 13) |
 | Texture compression | `bc7enc`, `astcenc`, `basis_universal` | `texture2ddecoder` | `texpresso`, `intel_tex` | n/a | `TextureCodec` (Section 14.2) |
 | Math library | GLM, DirectXMath | `numpy-quaternion`, `pyrr` | `glam`, `nalgebra` | JOML | Section 2 + 14.1 |
-| Graphviz / Mermaid / matplotlib concepts | Graphviz `libcgraph` | `matplotlib`, `graphviz` | `plotters`, `layout` | JFreeChart | diagram layout = [`std-flowchart-library.md`](../core/std-flowchart-library.md); charts = [`std-devtools-gui-library.md`](../devtools/std-devtools-gui-library.md) over `Canvas` (N-A as a separate chart API here) |
+| Graphviz / Mermaid / matplotlib concepts | Graphviz `libcgraph` | `matplotlib`, `graphviz` | `plotters`, `layout` | JFreeChart | diagram layout = [`std-flowchart-library.md`](../core/std-flowchart-library.md); charts = [`std-devtools-gui-library.md`](../devtools/base/std-devtools-gui-library.md) over `Canvas` (N-A as a separate chart API here) |
 
 ## 15.2 Contract Matrix
 

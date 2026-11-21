@@ -1,0 +1,424 @@
+$lang: 1;
+# ed25519.vtra : EdDSA over edwards25519 (RFC 8032 section 5.1): Ed25519 pure, Ed25519ctx and Ed25519ph, on extended coordinates and the fe25519 field.
+#   ed25519_keypair(&[uint8] seed32, &[uint8] sk_out64, &[uint8] pk_out32) -> status       sk = seed || public key
+#   ed25519_public_key(&[uint8] seed32, &[uint8] pk_out32) -> status
+#   ed25519_sign(&[uint8] sk64, &[uint8] msg, &[uint8] sig_out64) -> status                 pure Ed25519; the public half of sk is recomputed and compared (INVALID_KEY on mismatch)
+#   ed25519_verify(&[uint8] pk32, &[uint8] msg, &[uint8] sig64) -> status                   0, or CRYPTO_LEGACY_INVALID_SIGNATURE
+#   ed25519ctx_sign / ed25519ctx_verify (with &[uint8] context, 1..255 bytes), ed25519ph_sign / ed25519ph_verify (context 0..255 bytes; the message is hashed with SHA-512 inside)
+#   ed25519_signature_suite(&SignatureSuite)   seed_len 32, sk_len 64, pk_len 32, sig_len 64
+#   ed25519_pk_is_valid(&[uint8] pk32) -> bool          decodes, canonical y, on curve
+#   ed25519_is_small_order(&[uint8] pk32) -> bool       [8]A is the identity (public data)
+# Verification equation: [S]B = R + [k]A checked as the byte equality of the encodings of [S]B - [k]A and R (cofactorless, the strict form of RFC 8032 section 8.4 and of
+# OpenSSL): S >= L, a non canonical or undecodable A, and a non canonical R encoding are all rejected. Small order A is accepted (as RFC 8032 and OpenSSL); callers who want
+# libsodium behaviour call ed25519_is_small_order first.
+# Signing is constant time in the secret scalar and the nonce (fixed 256 iteration double-and-add with the complete unified addition law and a masked select);
+# verification handles public data only. Secrets (h, a, prefix, r, k * a) are wiped on return.
+$import: $sc::hash::bytes;
+$import: $sc::hash::digest_sha512;
+$import: $cr::core::errors;
+$import: $cr::core::ct;
+$import: $cr::core::secret;
+$import: $cr::core::suites;
+$import: ../number/bignum;
+$import: ../number/field;
+$import: ./montgomery;
+
+$static: Arr[uint64:4] ED_D2 <- [0xEBD69B9426B2F159, 0x00E0149A8283B156, 0x198E80F2EEF3D130, 0x2406D9DC56DFFCE7];
+$static: Arr[uint64:4] ED_D <- [0x75EB4DCA135978A3, 0x00700A4D4141D8AB, 0x8CC740797779E898, 0x52036CEE2B6FFE73];
+$static: Arr[uint64:4] ED_SQRT_M1 <- [0xC4EE1B274A0EA0B0, 0x2F431806AD2FE478, 0x2B4D00993DFBD7A7, 0x2B8324804FC1DF0B];
+$static: Arr[uint8:32] ED_BASE_ENC <- [0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66];
+
+# point = 16 limbs: X at 0..3, Y at 4..7, Z at 8..11, T at 12..15
+
+$fn:"ed_pt_identity"(&[uint64] p) {
+    bn_zero(p[0:16]);
+    p[4] <- 1;
+    p[8] <- 1;
+    $ret;
+}
+
+# unified addition (add-2008-hwcd-3, a = -1, k = 2d): complete for all pairs of points
+$fn:"ed_pt_add"(&[uint64] out, &[uint64] p, &[uint64] q) {
+    $var: Arr[uint64:4] a;
+    $var: Arr[uint64:4] b;
+    $var: Arr[uint64:4] c;
+    $var: Arr[uint64:4] d;
+    $var: Arr[uint64:4] e;
+    $var: Arr[uint64:4] f;
+    $var: Arr[uint64:4] g;
+    $var: Arr[uint64:4] h;
+    $var: Arr[uint64:4] t1;
+    $var: Arr[uint64:4] t2;
+    fe25519_sub(t1[0:4], p[4:8], p[0:4]);
+    fe25519_sub(t2[0:4], q[4:8], q[0:4]);
+    fe25519_mul(a[0:4], t1[0:4], t2[0:4]);
+    fe25519_add(t1[0:4], p[4:8], p[0:4]);
+    fe25519_add(t2[0:4], q[4:8], q[0:4]);
+    fe25519_mul(b[0:4], t1[0:4], t2[0:4]);
+    fe25519_mul(t1[0:4], p[12:16], q[12:16]);
+    fe25519_mul(c[0:4], t1[0:4], ED_D2[0:4]);
+    fe25519_mul(t1[0:4], p[8:12], q[8:12]);
+    fe25519_add(d[0:4], t1[0:4], t1[0:4]);
+    fe25519_sub(e[0:4], b[0:4], a[0:4]);
+    fe25519_sub(f[0:4], d[0:4], c[0:4]);
+    fe25519_add(g[0:4], d[0:4], c[0:4]);
+    fe25519_add(h[0:4], b[0:4], a[0:4]);
+    fe25519_mul(out[0:4], e[0:4], f[0:4]);
+    fe25519_mul(out[4:8], g[0:4], h[0:4]);
+    fe25519_mul(out[12:16], e[0:4], h[0:4]);
+    fe25519_mul(out[8:12], f[0:4], g[0:4]);
+    $ret;
+}
+
+# doubling (dbl-2008-hwcd, a = -1)
+$fn:"ed_pt_dbl"(&[uint64] out, &[uint64] p) {
+    $var: Arr[uint64:4] a;
+    $var: Arr[uint64:4] b;
+    $var: Arr[uint64:4] c;
+    $var: Arr[uint64:4] d;
+    $var: Arr[uint64:4] e;
+    $var: Arr[uint64:4] f;
+    $var: Arr[uint64:4] g;
+    $var: Arr[uint64:4] h;
+    $var: Arr[uint64:4] t;
+    fe25519_sqr(a[0:4], p[0:4]);
+    fe25519_sqr(b[0:4], p[4:8]);
+    fe25519_sqr(t[0:4], p[8:12]);
+    fe25519_add(c[0:4], t[0:4], t[0:4]);
+    fe25519_neg(d[0:4], a[0:4]);
+    fe25519_add(t[0:4], p[0:4], p[4:8]);
+    fe25519_sqr(e[0:4], t[0:4]);
+    fe25519_sub(e[0:4], e[0:4], a[0:4]);
+    fe25519_sub(e[0:4], e[0:4], b[0:4]);
+    fe25519_add(g[0:4], d[0:4], b[0:4]);
+    fe25519_sub(f[0:4], g[0:4], c[0:4]);
+    fe25519_sub(h[0:4], d[0:4], b[0:4]);
+    fe25519_mul(out[0:4], e[0:4], f[0:4]);
+    fe25519_mul(out[4:8], g[0:4], h[0:4]);
+    fe25519_mul(out[12:16], e[0:4], h[0:4]);
+    fe25519_mul(out[8:12], f[0:4], g[0:4]);
+    $ret;
+}
+
+# out = scalar * p, scalar = 32 byte little endian (256 bits all processed); constant time in the scalar
+$fn:"ed_pt_mul"(&[uint64] out, &[uint8] scalar, &[uint64] p) {
+    $var: Arr[uint64:16] r;
+    $var: Arr[uint64:16] t;
+    $var: uint64 i <- 256;
+    $var: uint64 bit <- 0;
+    ed_pt_identity(r[0:16]);
+    $while (i > 0) {
+        i -= 1;
+        bit <- ((scalar[i // 8] as uint64) >&s (i % 8)) & 1;
+        ed_pt_dbl(r[0:16], r[0:16]);
+        ed_pt_add(t[0:16], r[0:16], p);
+        ct_select_limbs_u64(bit, r[0:16], t[0:16], r[0:16]);
+    }
+    bn_copy(out, r[0:16]);
+    secure_zero_u64(r[0:16]);
+    secure_zero_u64(t[0:16]);
+    $ret;
+}
+
+$fn:"ed_pt_encode"(&[uint8] out, &[uint64] p) {
+    $var: Arr[uint64:4] zi;
+    $var: Arr[uint64:4] x;
+    $var: Arr[uint64:4] y;
+    fe25519_inv(zi[0:4], p[8:12]);
+    fe25519_mul(x[0:4], p[0:4], zi[0:4]);
+    fe25519_mul(y[0:4], p[4:8], zi[0:4]);
+    fe25519_to_le(out, y[0:4]);
+    out[31] <- out[31] | (((x[0] & 1) <&s 7) as uint8);
+    $ret;
+}
+
+# decode (RFC 8032 5.1.3); 0 or CRYPTO_LEGACY_INVALID_KEY
+$fn:"ed_pt_decode"(&[uint64] p, &[uint8] enc) -> int64 {
+    $var: Arr[uint8:32] t;
+    $var: Arr[uint64:4] y;
+    $var: Arr[uint64:4] y2;
+    $var: Arr[uint64:4] u;
+    $var: Arr[uint64:4] v;
+    $var: Arr[uint64:4] v3;
+    $var: Arr[uint64:4] x;
+    $var: Arr[uint64:4] vx2;
+    $var: Arr[uint64:4] nu;
+    $var: Arr[uint64:4] one;
+    $var: uint64 i <- 0;
+    $var: uint64 sign <- (enc[31] >&s 7) as uint64;
+    $var: uint64 ok1 <- 0;
+    $var: uint64 ok2 <- 0;
+    $while (i < 32) { t[i] <- enc[i]; i += 1; }
+    t[31] <- t[31] & 0x7F;
+    $if (fe_encoding_is_canonical(t[0:32]) == false) {
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    fe25519_from_le(y[0:4], t[0:32]);
+    bn_zero(one[0:4]); one[0] <- 1;
+    fe25519_sqr(y2[0:4], y[0:4]);
+    fe25519_sub(u[0:4], y2[0:4], one[0:4]);
+    fe25519_mul(v[0:4], y2[0:4], ED_D[0:4]);
+    fe25519_add(v[0:4], v[0:4], one[0:4]);
+    # x = u v^3 (u v^7)^((p-5)/8)
+    fe25519_sqr(v3[0:4], v[0:4]);
+    fe25519_mul(v3[0:4], v3[0:4], v[0:4]);
+    fe25519_sqr(x[0:4], v3[0:4]);
+    fe25519_mul(x[0:4], x[0:4], v[0:4]);
+    fe25519_mul(x[0:4], x[0:4], u[0:4]);
+    fe_pow_p58(x[0:4], x[0:4]);
+    fe25519_mul(x[0:4], x[0:4], v3[0:4]);
+    fe25519_mul(x[0:4], x[0:4], u[0:4]);
+    fe25519_sqr(vx2[0:4], x[0:4]);
+    fe25519_mul(vx2[0:4], vx2[0:4], v[0:4]);
+    fe25519_neg(nu[0:4], u[0:4]);
+    ok1 <- bn_ct_eq(vx2[0:4], u[0:4]);
+    ok2 <- bn_ct_eq(vx2[0:4], nu[0:4]);
+    fe25519_mul(v3[0:4], x[0:4], ED_SQRT_M1[0:4]);
+    ct_select_limbs_u64(ok2, x[0:4], v3[0:4], x[0:4]);
+    $if ((ok1 | ok2) == 0) {
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    $if (bn_ct_is_zero(x[0:4]) == 1 && sign == 1) {
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    fe25519_neg(v3[0:4], x[0:4]);
+    ct_select_limbs_u64(((x[0] & 1) ^ sign) & 1, x[0:4], v3[0:4], x[0:4]);
+    bn_copy(p[0:4], x[0:4]);
+    bn_copy(p[4:8], y[0:4]);
+    bn_zero(p[8:12]); p[8] <- 1;
+    fe25519_mul(p[12:16], x[0:4], y[0:4]);
+    $ret 0;
+}
+
+$fn:"ed_base"(&[uint64] p) {
+    ed_pt_decode(p, ED_BASE_ENC[0:32]);
+    $ret;
+}
+
+# SHA-512 pieces: dom2 prefix for the ctx and ph variants (variant 0 pure: empty, 1 ctx: flag 0, 2 ph: flag 1)
+$fn:"ed_dom_update"(&Sha512 s, uint64 variant, &[uint8] ctx) {
+    $var: Arr[uint8:34] pre;
+    $var: uint64 i <- 0;
+    $if (variant == 0) { $ret; }
+    hash_sha512_update(s, "SigEd25519 no Ed25519 collisions");
+    pre[0] <- (variant - 1) as uint8;
+    pre[1] <- ctx.len as uint8;
+    hash_sha512_update(s, pre[0:2]);
+    hash_sha512_update(s, ctx);
+    $ret;
+}
+
+# k reduced mod L from a 64 byte hash into 4 limbs
+$fn:"ed_reduce64"(&[uint64] out, &[uint8] h) {
+    $var: Arr[uint64:8] w;
+    bn_from_le(w[0:8], h);
+    bn_reduce_ct(out, w[0:8], MR_L25519[0:4]);
+    secure_zero_u64(w[0:8]);
+    $ret;
+}
+
+$fn:"ed25519_public_key"(&[uint8] seed, &[uint8] pk_out) -> int64 {
+    $var: Arr[uint8:64] h;
+    $var: Arr[uint64:16] b;
+    $var: Arr[uint64:16] a;
+    $if (seed.len != 32 || pk_out.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    hash_sha512_digest(seed, h[0:64]);
+    x25519_clamp(h[0:32]);
+    ed_base(b[0:16]);
+    ed_pt_mul(a[0:16], h[0:32], b[0:16]);
+    ed_pt_encode(pk_out, a[0:16]);
+    secure_zero_u8(h[0:64]);
+    secure_zero_u64(a[0:16]);
+    $ret 0;
+}
+
+$fn:"ed25519_keypair"(&[uint8] seed, &[uint8] sk_out, &[uint8] pk_out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (seed.len != 32 || sk_out.len != 64 || pk_out.len != 32) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    ed25519_public_key(seed, pk_out);
+    $while (i < 32) { sk_out[i] <- seed[i]; sk_out[32 + i] <- pk_out[i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"ed_sign_core"(&[uint8] sk, &[uint8] msg, &[uint8] sig, uint64 variant, &[uint8] ctx) -> int64 {
+    $var: Arr[uint8:64] h;
+    $var: Arr[uint8:64] hr;
+    $var: Arr[uint8:32] enc_a;
+    $var: Arr[uint8:32] enc_r;
+    $var: Arr[uint8:32] rb;
+    $var: Arr[uint8:32] kb;
+    $var: Arr[uint8:64] ph;
+    $var: Arr[uint64:16] b;
+    $var: Arr[uint64:16] pt;
+    $var: Arr[uint64:4] r;
+    $var: Arr[uint64:4] k;
+    $var: Arr[uint64:4] am;
+    $var: Arr[uint64:4] ka;
+    $var: Arr[uint64:4] s;
+    $var: Arr[uint64:8] w;
+    $var: Sha512 hs;
+    $var: uint64 i <- 0;
+    $var: uint64 diff <- 0;
+    $var: &[uint8] m <- msg;
+    $if (sk.len != 64 || sig.len != 64 || ctx.len > 255 || (variant == 1 && ctx.len == 0)) {
+        $ret CRYPTO_E_INVALID_LENGTH;
+    }
+    $if (variant == 2) {
+        hash_sha512_digest(msg, ph[0:64]);
+        m <- ph[0:64];
+    }
+    hash_sha512_digest(sk[0:32], h[0:64]);
+    x25519_clamp(h[0:32]);
+    ed_base(b[0:16]);
+    ed_pt_mul(pt[0:16], h[0:32], b[0:16]);
+    ed_pt_encode(enc_a[0:32], pt[0:16]);
+    $while (i < 32) { diff |= (enc_a[i] ^ sk[32 + i]) as uint64; i += 1; }
+    $if (diff != 0) {
+        secure_zero_u8(h[0:64]);
+        secure_zero_u64(pt[0:16]);
+        $ret CRYPTO_LEGACY_INVALID_KEY;
+    }
+    # r = H(dom || prefix || M) mod L
+    hash_sha512_init(&hs);
+    ed_dom_update(&hs, variant, ctx);
+    hash_sha512_update(&hs, h[32:64]);
+    hash_sha512_update(&hs, m);
+    hash_sha512_finish(&hs, hr[0:64]);
+    ed_reduce64(r[0:4], hr[0:64]);
+    bn_to_le(rb[0:32], r[0:4]);
+    ed_pt_mul(pt[0:16], rb[0:32], b[0:16]);
+    ed_pt_encode(enc_r[0:32], pt[0:16]);
+    # k = H(dom || R || A || M) mod L
+    hash_sha512_init(&hs);
+    ed_dom_update(&hs, variant, ctx);
+    hash_sha512_update(&hs, enc_r[0:32]);
+    hash_sha512_update(&hs, enc_a[0:32]);
+    hash_sha512_update(&hs, m);
+    hash_sha512_finish(&hs, hr[0:64]);
+    ed_reduce64(k[0:4], hr[0:64]);
+    # S = r + k a mod L
+    bn_zero(w[0:8]);
+    bn_from_le(w[0:8], h[0:32]);
+    bn_reduce_ct(am[0:4], w[0:8], MR_L25519[0:4]);
+    bn_mod_mul(ka[0:4], k[0:4], am[0:4], MR_L25519[0:4]);
+    bn_mod_add(s[0:4], r[0:4], ka[0:4], MR_L25519[0:4]);
+    i <- 0;
+    $while (i < 32) { sig[i] <- enc_r[i]; i += 1; }
+    bn_to_le(kb[0:32], s[0:4]);
+    i <- 0;
+    $while (i < 32) { sig[32 + i] <- kb[i]; i += 1; }
+    secure_zero_u8(h[0:64]); secure_zero_u8(hr[0:64]); secure_zero_u8(rb[0:32]); secure_zero_u8(kb[0:32]);
+    secure_zero_u64(r[0:4]); secure_zero_u64(k[0:4]); secure_zero_u64(am[0:4]); secure_zero_u64(ka[0:4]); secure_zero_u64(s[0:4]);
+    secure_zero_u64(w[0:8]); secure_zero_u64(pt[0:16]);
+    $ret 0;
+}
+
+$fn:"ed_verify_core"(&[uint8] pk, &[uint8] msg, &[uint8] sig, uint64 variant, &[uint8] ctx) -> int64 {
+    $var: Arr[uint8:64] hr;
+    $var: Arr[uint8:64] ph;
+    $var: Arr[uint8:32] kb;
+    $var: Arr[uint8:32] sb;
+    $var: Arr[uint8:32] enc;
+    $var: Arr[uint64:16] a;
+    $var: Arr[uint64:16] b;
+    $var: Arr[uint64:16] p1;
+    $var: Arr[uint64:16] p2;
+    $var: Arr[uint64:4] k;
+    $var: Arr[uint64:4] sl;
+    $var: Sha512 hs;
+    $var: uint64 i <- 0;
+    $var: uint64 diff <- 0;
+    $var: &[uint8] m <- msg;
+    $if (pk.len != 32 || sig.len != 64 || ctx.len > 255 || (variant == 1 && ctx.len == 0)) {
+        $ret CRYPTO_LEGACY_INVALID_SIGNATURE;
+    }
+    $while (i < 32) { sb[i] <- sig[32 + i]; i += 1; }
+    bn_from_le(sl[0:4], sb[0:32]);
+    $if (bn_ct_lt(sl[0:4], MR_L25519[0:4]) == 0) {
+        $ret CRYPTO_LEGACY_INVALID_SIGNATURE;
+    }
+    $if (ed_pt_decode(a[0:16], pk) != 0) {
+        $ret CRYPTO_LEGACY_INVALID_SIGNATURE;
+    }
+    $if (variant == 2) {
+        hash_sha512_digest(msg, ph[0:64]);
+        m <- ph[0:64];
+    }
+    hash_sha512_init(&hs);
+    ed_dom_update(&hs, variant, ctx);
+    hash_sha512_update(&hs, sig[0:32]);
+    hash_sha512_update(&hs, pk);
+    hash_sha512_update(&hs, m);
+    hash_sha512_finish(&hs, hr[0:64]);
+    ed_reduce64(k[0:4], hr[0:64]);
+    bn_to_le(kb[0:32], k[0:4]);
+    # negate A: (-X, Y, Z, -T)
+    fe25519_neg(a[0:4], a[0:4]);
+    fe25519_neg(a[12:16], a[12:16]);
+    ed_base(b[0:16]);
+    ed_pt_mul(p1[0:16], sb[0:32], b[0:16]);
+    ed_pt_mul(p2[0:16], kb[0:32], a[0:16]);
+    ed_pt_add(p1[0:16], p1[0:16], p2[0:16]);
+    ed_pt_encode(enc[0:32], p1[0:16]);
+    i <- 0;
+    $while (i < 32) { diff |= (enc[i] ^ sig[i]) as uint64; i += 1; }
+    $if (diff != 0) {
+        $ret CRYPTO_LEGACY_INVALID_SIGNATURE;
+    }
+    $ret 0;
+}
+
+$fn:"ed25519_sign"(&[uint8] sk, &[uint8] msg, &[uint8] sig) -> int64 {
+    $ret ed_sign_core(sk, msg, sig, 0, "");
+}
+
+$fn:"ed25519_verify"(&[uint8] pk, &[uint8] msg, &[uint8] sig) -> int64 {
+    $ret ed_verify_core(pk, msg, sig, 0, "");
+}
+
+$fn:"ed25519ctx_sign"(&[uint8] sk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) -> int64 {
+    $ret ed_sign_core(sk, msg, sig, 1, ctx);
+}
+
+$fn:"ed25519ctx_verify"(&[uint8] pk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) -> int64 {
+    $ret ed_verify_core(pk, msg, sig, 1, ctx);
+}
+
+$fn:"ed25519ph_sign"(&[uint8] sk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) -> int64 {
+    $ret ed_sign_core(sk, msg, sig, 2, ctx);
+}
+
+$fn:"ed25519ph_verify"(&[uint8] pk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) -> int64 {
+    $ret ed_verify_core(pk, msg, sig, 2, ctx);
+}
+
+$fn:"ed25519_signature_suite"(&SignatureSuite s) {
+    s.seed_len <- 32;
+    s.sk_len <- 64;
+    s.pk_len <- 32;
+    s.sig_len <- 64;
+    s.keypair <- &ed25519_keypair;
+    s.sign <- &ed25519_sign;
+    s.verify <- &ed25519_verify;
+    $ret;
+}
+
+$fn:"ed25519_pk_is_valid"(&[uint8] pk) -> bool {
+    $var: Arr[uint64:16] a;
+    $if (pk.len != 32) { $ret false; }
+    $ret ed_pt_decode(a[0:16], pk) == 0;
+}
+
+$fn:"ed25519_is_small_order"(&[uint8] pk) -> bool {
+    $var: Arr[uint64:16] a;
+    $if (pk.len != 32) { $ret true; }
+    $if (ed_pt_decode(a[0:16], pk) != 0) { $ret true; }
+    ed_pt_dbl(a[0:16], a[0:16]);
+    ed_pt_dbl(a[0:16], a[0:16]);
+    ed_pt_dbl(a[0:16], a[0:16]);
+    $ret bn_ct_is_zero(a[0:4]) == 1;
+}

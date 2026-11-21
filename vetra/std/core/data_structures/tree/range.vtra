@@ -1,0 +1,158 @@
+$lang: 8;
+# range_trees.vtra : range query structures over caller slices.
+#   fenwick_add(t, n, i, delta) -> int64      point add, i in 0 .. n-1; fenwick_prefix(t, i) sum of 0 .. i; fenwick_range(t, l, r) sum of l .. r (inclusive)
+#   seg_build(t, n, vals)   seg_update(t, n, i, v)   seg_sum(t, n, l, r)   seg_min(t, n, l, r)   iterative bottom-up tree in t of 2n entries (sum tree and min tree are separate calls on separate slices)
+#   segmin_build(t, n, vals)   segmin_update(t, n, i, v)
+#   sparse_build(tab, n, vals)   sparse_min(tab, n, l, r)   table of levels n entries each (level j at j * n), idempotent min
+#   dsu_make(p, sz, n)   dsu_root(p, x)   dsu_union(p, sz, hist, hn, a, b) -> int64 (1 merged, 0 same set; hist records the merge for rollback)   dsu_rollback(p, sz, hist, hn)
+$import: ./errors;
+
+$fn:"fenwick_add"(&[int64] t, int64 n, int64 i, int64 delta) -> int64 {
+    $var: int64 x <- i + 1;
+    $if (i < 0 || i >= n) { $ret ERR_TREE_INDEX_OUT_OF_RANGE; }
+    $while (x <= n) { t[x as uint64] += delta; x += x & (0 - x); }
+    $ret TREE_OK;
+}
+
+$fn:"fenwick_prefix"(&[int64] t, int64 i) -> int64 {
+    $var: int64 x <- i + 1;
+    $var: int64 s <- 0;
+    $while (x > 0) { s += t[x as uint64]; x -= x & (0 - x); }
+    $ret s;
+}
+
+$fn:"fenwick_range"(&[int64] t, int64 l, int64 r) -> int64 {
+    $if (l > r) { $ret 0; }
+    $if (l == 0) { $ret fenwick_prefix(t, r); }
+    $ret fenwick_prefix(t, r) - fenwick_prefix(t, l - 1);
+}
+
+$fn:"seg_build"(&[int64] t, int64 n, &[int64] vals) {
+    $var: int64 i <- 0;
+    $while (i < n) { t[(n + i) as uint64] <- vals[i as uint64]; i += 1; }
+    i <- n - 1;
+    $while (i > 0) { t[i as uint64] <- t[(2 * i) as uint64] + t[(2 * i + 1) as uint64]; i -= 1; }
+    $ret;
+}
+
+$fn:"seg_update"(&[int64] t, int64 n, int64 i, int64 v) {
+    $var: int64 p <- n + i;
+    t[p as uint64] <- v;
+    p //= 2;
+    $while (p >= 1) { t[p as uint64] <- t[(2 * p) as uint64] + t[(2 * p + 1) as uint64]; p //= 2; }
+    $ret;
+}
+
+$fn:"seg_sum"(&[int64] t, int64 n, int64 l, int64 r) -> int64 {
+    $var: int64 lo <- l + n;
+    $var: int64 hi <- r + n + 1;
+    $var: int64 s <- 0;
+    $while (lo < hi) {
+        $if (lo % 2 == 1) { s += t[lo as uint64]; lo += 1; }
+        $if (hi % 2 == 1) { hi -= 1; s += t[hi as uint64]; }
+        lo //= 2; hi //= 2;
+    }
+    $ret s;
+}
+
+$fn:"segmin_build"(&[int64] t, int64 n, &[int64] vals) {
+    $var: int64 i <- 0;
+    $while (i < n) { t[(n + i) as uint64] <- vals[i as uint64]; i += 1; }
+    i <- n - 1;
+    $while (i > 0) {
+        $if (t[(2 * i) as uint64] < t[(2 * i + 1) as uint64]) { t[i as uint64] <- t[(2 * i) as uint64]; } $else { t[i as uint64] <- t[(2 * i + 1) as uint64]; }
+        i -= 1;
+    }
+    $ret;
+}
+
+$fn:"segmin_update"(&[int64] t, int64 n, int64 i, int64 v) {
+    $var: int64 p <- n + i;
+    t[p as uint64] <- v;
+    p //= 2;
+    $while (p >= 1) {
+        $if (t[(2 * p) as uint64] < t[(2 * p + 1) as uint64]) { t[p as uint64] <- t[(2 * p) as uint64]; } $else { t[p as uint64] <- t[(2 * p + 1) as uint64]; }
+        p //= 2;
+    }
+    $ret;
+}
+
+$fn:"seg_min"(&[int64] t, int64 n, int64 l, int64 r) -> int64 {
+    $var: int64 lo <- l + n;
+    $var: int64 hi <- r + n + 1;
+    $var: int64 s <- 4611686018427387904;
+    $while (lo < hi) {
+        $if (lo % 2 == 1) { $if (t[lo as uint64] < s) { s <- t[lo as uint64]; } lo += 1; }
+        $if (hi % 2 == 1) { hi -= 1; $if (t[hi as uint64] < s) { s <- t[hi as uint64]; } }
+        lo //= 2; hi //= 2;
+    }
+    $ret s;
+}
+
+$fn:"sparse_build"(&[int64] tab, int64 n, &[int64] vals) {
+    $var: int64 i <- 0;
+    $var: int64 j <- 1;
+    $while (i < n) { tab[i as uint64] <- vals[i as uint64]; i += 1; }
+    $while (pow_two(j) <= n) {
+        i <- 0;
+        $while (i + pow_two(j) <= n) {
+            $var: int64 a <- tab[((j - 1) * n + i) as uint64];
+            $var: int64 b <- tab[((j - 1) * n + i + pow_two(j - 1)) as uint64];
+            $if (a < b) { tab[(j * n + i) as uint64] <- a; } $else { tab[(j * n + i) as uint64] <- b; }
+            i += 1;
+        }
+        j += 1;
+    }
+    $ret;
+}
+
+$fn:"sparse_min"(&[int64] tab, int64 n, int64 l, int64 r) -> int64 {
+    $var: int64 len <- r - l + 1;
+    $var: int64 j <- 0;
+    $while (pow_two(j + 1) <= len) { j += 1; }
+    $var: int64 a <- tab[(j * n + l) as uint64];
+    $var: int64 b <- tab[(j * n + r - pow_two(j) + 1) as uint64];
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn:"dsu_make"(&[int64] p, &[int64] sz, int64 n) {
+    $var: int64 i <- 0;
+    $while (i < n) { p[i as uint64] <- i; sz[i as uint64] <- 1; i += 1; }
+    $ret;
+}
+
+$fn:"dsu_root"(&[int64] p, int64 x) -> int64 {
+    $var: int64 r <- x;
+    $while (p[r as uint64] != r) { r <- p[r as uint64]; }
+    $ret r;
+}
+
+# union by size without path compression (so it can roll back); hist gets the child root of each real merge
+$fn:"dsu_union"(&[int64] p, &[int64] sz, &[int64] hist, &int64 hn, int64 a, int64 b) -> int64 {
+    $var: int64 ra <- dsu_root(p, a);
+    $var: int64 rb <- dsu_root(p, b);
+    $var: int64 t <- 0;
+    $if (ra == rb) { $ret 0; }
+    $if (sz[ra as uint64] < sz[rb as uint64]) { t <- ra; ra <- rb; rb <- t; }
+    p[rb as uint64] <- ra; sz[ra as uint64] += sz[rb as uint64];
+    hist[*hn as uint64] <- rb; *hn <- *hn + 1;
+    $ret 1;
+}
+
+$fn:"dsu_rollback"(&[int64] p, &[int64] sz, &[int64] hist, &int64 hn) -> int64 {
+    $if (*hn == 0) { $ret ERR_TREE_EMPTY; }
+    *hn <- *hn - 1;
+    $var: int64 rb <- hist[*hn as uint64];
+    $var: int64 ra <- p[rb as uint64];
+    sz[ra as uint64] -= sz[rb as uint64];
+    p[rb as uint64] <- rb;
+    $ret TREE_OK;
+}
+
+$fn:"pow_two"(int64 j) -> int64 {
+    $var: int64 r <- 1;
+    $var: int64 i <- 0;
+    $while (i < j) { r *= 2; i += 1; }
+    $ret r;
+}

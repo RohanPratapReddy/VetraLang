@@ -1,0 +1,25 @@
+$lang: 6;
+# fsym_smoke : symbolic catalog methods: text results printed, numbers in micro units.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[uint8:256] ob; $buf[float64:8] cf; $buf[float64:2] po;
+$fn:"m6"(float64 v) -> int64 { $ret num_lround(v * 1000000.0); }
+$fn:"show"(int64 st, int64 n) { tk_i64(st); tk_str(" "); tk_bytes(ob[0:n]); tk_nl(); }
+$fn:"main"() -> int64 {
+    $var: int64 n <- 0; $var: float64 r <- 0.0; $var: int64 st <- 0;
+    tk_init();
+    st <- acat_derivative_text("x^3 + sin(2*x)", 23, ob[0:256], &n); show(st, n);
+    st <- acat_gradient_text("x^2*y + y", "xy", ob[0:256], &n); show(st, n);
+    st <- acat_hessian_text("x^2*y", "xy", ob[0:256], &n); show(st, n);
+    st <- acat_jacobian_text("x*y;x+y", "xy", ob[0:256], &n); show(st, n);
+    st <- acat_integrate_text("3*x^2 + cos(2*x) + 1/x", 23, ob[0:256], &n); show(st, n);
+    st <- acat_integrate_text("x*sin(x)", 23, ob[0:256], &n); tk_i64(st); tk_nl();
+    acat_integrate_definite_text("x^2", 23, 0.0, 3.0, &r); tk_i64(m6(r)); tk_str(" "); acat_integrate_definite_text("exp(0-x*x)", 23, 0.0, 1.0, &r); tk_i64(m6(r)); tk_nl();
+    acat_limit_text("sin(x)/x", 23, 0.0, 0, &r); tk_i64(m6(r)); tk_str(" "); acat_limit_text("(1+1/x)^x", 23, num_f_inf(), 1, &r); tk_i64(m6(r)); tk_nl();
+    acat_residue_text("1/(x^2-1)", 23, 1.0, &r); tk_i64(m6(r)); tk_str(" "); po[0] <- 1.0; po[1] <- 0.0 - 1.0; acat_contour_integral_text("1/(x^2-1)", 23, po[0:2], &r); tk_i64(m6(r)); tk_nl();
+    acat_series_expand_text("exp(x)", 23, 0.0, cf[0:5]); tk_i64(m6(cf[4])); tk_str(" "); acat_series_sum_text("1/(k^2)", 10, 1, 0 - 1, &r); tk_i64(m6(r)); tk_str(" ");
+    acat_approximate_function_text("exp(x)", 23, 0.0 - 1.0, 1.0, cf[0:4]); tk_i64(m6(cf[0])); tk_str(" "); tk_i64(m6(cf[1])); tk_nl();
+    st <- acat_divergence_text("x*y;y*z;z*x", ob[0:256], &n); show(st, n);
+    st <- acat_curl_text("y*z;z*x;x*y", ob[0:256], &n); show(st, n);
+    $ret tk_finish();
+}

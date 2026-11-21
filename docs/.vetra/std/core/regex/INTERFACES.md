@@ -1,6 +1,6 @@
 # Regex module: interfaces and conventions
 
-Facade `../regex.vtra`, parts in this folder. Import `$import: $sc::regex;` (compile with `--root sc=<vetra>/std/core`). Every part also imports on its own (`$sc::regex::parse`). Language level 1c, no allocation: the caller owns every buffer.
+Facade `../regex/base.vtra`, parts in this folder. Import `$import: $sc::regex;` (compile with `--root sc=<vetra>/std/core`). Every part also imports on its own (`$sc::regex::parse`). Language level 1c, no allocation: the caller owns every buffer.
 
 ## Spelling of the document surface
 

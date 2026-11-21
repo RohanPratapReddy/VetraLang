@@ -5,7 +5,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C
 rc=0
-sh "$HERE/../support_text/doc_census.sh" || rc=1
+sh "$HERE/../support/text/doc_census.sh" || rc=1
 sh "$VETRA/tests/tools/stamp_check.sh" | tail -1
-sh "$HERE/../support_text/run_suites.sh" encoding hash strings_format utilities || rc=1
+sh "$HERE/../support/text/run_suites.sh" encoding hash strings_format utilities || rc=1
 exit $rc

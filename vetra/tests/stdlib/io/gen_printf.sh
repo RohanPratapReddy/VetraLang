@@ -3,7 +3,7 @@
 # character and string conversions with flags, width and precision on which the C and the shell printf agree. Also io_dprintf into a file read back, io_print_format (the {} language
 # is checked with literal expectations of the format document) and the would-be length of a too short buffer (snprintf).
 HERE=$(cd "$(dirname "$0")" && pwd)
-. "$HERE/../support_platform/gen_lib.sh"
+. "$HERE/../support/platform/gen_lib.sh"
 export LC_ALL=C
 command -v printf > /dev/null || { echo "SKIP(printf)"; exit 0; }
 OUT=$HERE
