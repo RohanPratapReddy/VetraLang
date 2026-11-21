@@ -1,6 +1,7 @@
 # VVM EXECUTION ENGINE: INTERPRETER AND TIERED JIT (W^X)
 
 - **NOTE**: This file specifies how the VVM runs verified code: the Tier 1 bytecode machine (implemented), dispatch techniques, safepoints and counters, the tier policy and thresholds, the Tier 2 copy-and-patch JIT, the Tier 3 sea-of-nodes JIT, on-stack replacement, deoptimization, the W^X code cache, inline caches and quickening. Normative sources: [`../engines/interpreter-engine.md`](../../engines/interpreter-engine.md) Sections 3 to 6, 18, 21, 22, 26 (design) and `vetra/platform/vvm/interpreter/spec/machine.md`, `spec/instruction_set.md` (implemented).
+- **NOTE (execution modes, added)**: the VBF executor modes, the tier-up controller, the calling-convention bridge, fallback when the lowering refuses (E9345) and the threshold table (data, not constants) are specified in [`37-vbf-executor-execution-modes-and-tiering.md`](37-vbf-executor-execution-modes-and-tiering.md) Sections 1, 8, 9 and 10 (DESIGN); the executor defaults of that table apply to the VBF executor.
 - **NOTE (status marks)**: **IMPLEMENTED** = Tier 1 integer-profile machine; **DESIGN** = everything else in this file.
 - **NOTE**: tier-up numbers are quoted from the interpreter document. The compiler document uses other numbers; both are given (Section 6).
 
