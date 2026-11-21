@@ -1,0 +1,41 @@
+# Compression sources: requirement ledger coverage
+
+Ledger: `compress_sources.tsv` (columns: id, source, page, kind, requirement, status, covered_by, test, work_package, notes). Build plan for the open rows: [`../compress-sources-build-plan.md`](../compress-sources-build-plan.md). Sources: `mem compress.pdf` (13 pages), `llm-compress-decompress.pdf` (53), `-1.pdf` (21), `-2.pdf` (108), `-3.pdf` (126), the diagram PNG, `hybrid_store.c`, `main.c`.
+
+Statuses: **built** (code and a test exist, or the row is a claim/defect already covered by documented code), **partial** (a limit or a different form is named in the notes), **not_built** (to be built, work package named), **out_of_scope_python** (Python/C/asm/OS/hardware material: the owner's training and model side lives outside the repository in the LLM side directory; assembly and ISA rows are waived by the owner rule that Vetra code is `.vtra`).
+
+## Totals (320 rows)
+
+| Status | Rows |
+| :-- | --: |
+| built | 90 |
+| partial | 44 |
+| not_built | 92 |
+| out_of_scope_python | 94 (of which 24 are assembly/ISA/OS rows waived by owner rule, marked `waived` in notes) |
+
+## By source
+
+| Source | built | partial | not_built | out_of_scope_python | rows |
+| :-- | --: | --: | --: | --: | --: |
+| mem compress.pdf | 44 | 10 | 0 | 6 | 60 |
+| code/hybrid_store.c and main.c | 2 | 0 | 0 | 0 | 2 |
+| llm-compress-decompress.pdf (+ -2 pages 1 to 52, same text) | 20 | 15 | 13 | 37 | 85 |
+| llm-compress-decompress-1.pdf | 15 | 3 | 2 | 10 | 30 |
+| llm-compress-decompress-2.pdf (pages 53 to 108, new text) | 9 | 6 | 46 | 15 | 76 |
+| llm-compress-decompress-3.pdf | 0 | 10 | 26 | 26 | 62 |
+| PNG (KDA diagram) | 0 | 0 | 5 | 0 | 5 |
+
+## By work package (partial and not_built rows)
+
+ARCHIVE 18, MODEL 49, PARALLEL 13, ROUTER 9, TIERING 8, WIDE 7, MIXING 5, HARNESS 5, MEDIA 3, UNPACK 3, ADAPT 2, CLASSIFY 2, SEEK 1; 11 rows have no package (deliberate substitutions: back-end SIMD, prototype bug fixes, assembly-only items; each named in its notes).
+
+## What the existing engine already covers
+
+The first PDF and the C prototype (frequency-ranked store, zero-decompression search, views, mapped images, parallel scan, succinct forms, layered text codecs) are built and tested (`cmp_vectors` V3 and V4, `cmp_succinct`, `cmp_views_succinct`, `cmp_parscan`, `cmp_store_image`, `cmp_text_soa`). The neural codec core of the LLM PDFs is built: integer-only transformer predictor (`neural/transformer.vtra`), 32-bit range coder with pending bits and total 2^24, CDF floor of one, exact-fit rules, independent blocks, BCJ and delta filters, entropy gate at 7.85 bits per byte, model identity by SHA-256 (`cmp_neural`, `cmp_neural_predictor`, `cmp_neural_filters`, `cmp_neural_loader`). Not covered: everything about a toolchain archive (solid multi-stream container, locality sort, directory tree), parallel block driver and block directory, per-block routing and raw fallback, content classification, container unpacking, Markov fusion, test-time adaptation, media predictors, seek checkpoints, tier binding, and the large model classes (KDA, MoE, multimodal) of the later PDF pages.
+
+## Honest limits of this ledger
+
+* `llm-compress-decompress-2.pdf` and `-3.pdf` are image-only prints (no text layer, no OCR on the host). They were read from rendered page images at low resolution. `-2` pages 1 to 7, 50 and 53 to 108 were viewed individually; pages 8 to 49 were taken as the same text as `llm-compress-decompress.pdf` pages 8 to 49 (identical chat, same page images at the checkpoints viewed) and are covered by those rows. `-3` pages 1 to 23, 25, 27, 29, 31, 33, 35, 37, 39, 42, 45, 50, 55, 60, 62, 66, 70, 74, 78, 82, 86, 90, 94, 98, 102, 106, 110, 114, 118, 122 and 126 were viewed; the other pages are continuations of code listings and tables of those same sections (PyTorch model, loss, trainer, assembly, tier sorter) and are grouped into page-range rows. A requirement visible only on an unviewed page of `-3` could be missing; every `-3` row says which pages it spans.
+* Rows are grouped by requirement, not one per assembly listing; code listings that only repeat an earlier row (x86 and ARM variants, per-OS shims) are one row per listing family.
+* `built` means the Vetra code exists and is covered by the named test; the test counts are those of the existing suites and were not re-run here (documentation-only task; no file under `vetra/` was touched).
+* The LLM-side scripts were run and tested on a synthetic model (see the build directory README): 13 self tests, 12 passed and 1 skipped (no torch on the host); the known answer of `cmp_neural_predictor` is reproduced byte for byte.
