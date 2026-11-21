@@ -4,6 +4,8 @@
 #   native                 the whole module is lowered ahead of time ($VBFX_LOWER with the dictionary of the target) into one ELF kept in the native cache (keyed by the core hash) and run directly:
 #                          no interpreter runs
 # VBFX_DRIVER_CORE (optional): the driver built without the float math module; used when it can load the module.
+# --debug=SCRIPT   run under the debugger of platform/vvm/debugger/executor (doc 39): the script (a text file of commands) is read by the driver ($VBFX_DRIVER must be the driver that carries the debugger),
+#                  the transcript goes to standard output; debug flags exclude native (status 2, ERR_VBFX_NATIVE_NO_DEBUG) and `auto` resolves to interpret; the script must exist (status 2 otherwise)
 # Flags handled here: --exec-mode=M --native-cache=DIR --native-build=on|off --exec-fallback=on|off --bindings=FILE --diag; every flag is also given to the driver (which resolves the mode with the same
 # policy, flags, environment VVM_EXEC_MODE VVM_EXEC_POLICY and the module fields). Environment: VBFX_DRIVER (driver binary), VBFX_LOWER (lower_file binary), VETRA_CACHE_DIR, TARGET (kit directory name, default
 # x86_64_linux_gnu), DICT_DIR, VBFX_TMP (scratch directory, default $TMPDIR or /root/.tmp).
@@ -25,6 +27,7 @@ while [ "$#" -gt 0 ]; do
         --exec-fallback=*) FALLBACK=${1#*=}; ARGS="$ARGS $1" ;;
         --bindings=*) BIND=${1#*=}; ARGS="$ARGS $1" ;;
         --diag) DIAG=1; ARGS="$ARGS $1" ;;
+        --debug=*) DEBUGGING=1; [ -r "${1#*=}" ] || { echo "vbfx.sh: no such debug script: ${1#*=}" >&2; exit 2; }; ARGS="$ARGS $1" ;;
         --exec-mode=*) MODEARG=$1; [ "${1#*=}" = native ] && EXPLICIT=1 ;;
         --exec-mode) MODEARG="--exec-mode=$2"; [ "$2" = native ] && EXPLICIT=1; shift ;;
         -*) ARGS="$ARGS $1" ;;
@@ -41,7 +44,7 @@ MODE=$("$DRIVER" $ARGS $MODEARG --resolve-only "$MODULE" 2> "$T/res"); RC=$?
 [ "$RC" = 0 ] || { cat "$T/res" >&2; exit "$RC"; }
 if [ "$MODE" != native ]; then
     # the core driver (no float math module) runs a module that needs none; the probe loads and decodes without running, and a float math operation sends the module to the float driver
-    if [ -n "${VBFX_DRIVER_CORE:-}" ] && "$VBFX_DRIVER_CORE" $ARGS $MODEARG --resolve-only "$MODULE" > /dev/null 2>&1; then DRIVER=$VBFX_DRIVER_CORE; fi
+    if [ -z "${DEBUGGING:-}" ] && [ -n "${VBFX_DRIVER_CORE:-}" ] && "$VBFX_DRIVER_CORE" $ARGS $MODEARG --resolve-only "$MODULE" > /dev/null 2>&1; then DRIVER=$VBFX_DRIVER_CORE; fi
     exec "$DRIVER" $ARGS $MODEARG "$MODULE" ${PROG:+-- $PROG}
 fi
 # 2 native: cache lookup, ahead of time build, run

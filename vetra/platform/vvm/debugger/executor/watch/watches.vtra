@@ -1,0 +1,80 @@
+$lang: 1;
+# watches.vtra : watches (doc 39 section 5). A watch is checked before every record, so a change is reported at the record after the one that wrote it, with the old and the new value.
+#   kinds: DBX_W_SLOT (frame index f at the creation, slot s: value `vx_vs[base(f) + s]`, valid while the frame is active), DBX_W_ADDR (guest arena offset and length 1, 2, 4 or 8)
+#   dbx_watch_slot(frame, slot) / dbx_watch_addr(offset, len) -> int64      id (one based) or a negated error
+#   dbx_watch_del(id) -> int64
+#   dbx_watch_check(depth) -> uint64     id of the first watch whose value changed (0 none), the old and new values in dbx_w_old / dbx_w_new of that row
+$import: $vvm::vbf_interpreter;
+$import: ../errors;
+$import: ../session;
+
+$const: uint64 DBX_W_MAX <- 16;
+$const: uint64 DBX_W_SLOT <- 1;
+$const: uint64 DBX_W_ADDR <- 2;
+$buf[uint8:16] dbx_w_kind;
+$buf[uint64:16] dbx_w_a;
+$buf[uint64:16] dbx_w_b;
+$buf[uint64:16] dbx_w_old;
+$buf[uint64:16] dbx_w_new;
+
+$fn:"dbx_watch_value"(uint64 i) -> uint64 {
+    $var: uint64 a <- 0;
+    $if (dbx_w_kind[i] == DBX_W_SLOT) { $ret vx_vs[dbx_frame_base(dbx_w_a[i] >&s 32) + (dbx_w_a[i] & 0xFFFFFFFF)]; }
+    a <- vx_st[VX_ST_BASE] + dbx_w_a[i];
+    $ret vx_rd(a, dbx_w_b[i]);
+}
+
+$fn:"dbx_watch_slot"(uint64 frame, uint64 slot) -> int64 {
+    $var: uint64 i <- 0;
+    $if (frame > dbx_s[DBX_S_DEPTH]) { $ret 0 - ERR_DBGX_BAD_FRAME; }
+    $while (i < DBX_W_MAX) {
+        $if (dbx_w_kind[i] == 0) {
+            dbx_w_kind[i] <- DBX_W_SLOT as uint8; dbx_w_a[i] <- (frame <&s 32) | slot; dbx_w_b[i] <- 0;
+            dbx_w_old[i] <- dbx_watch_value(i);
+            $ret (i + 1) as int64;
+        }
+        i += 1;
+    }
+    $ret 0 - ERR_DBGX_TABLE_FULL;
+}
+
+$fn:"dbx_watch_addr"(uint64 off, uint64 len) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!(len == 1 || len == 2 || len == 4 || len == 8)) { $ret 0 - ERR_DBGX_BAD_ARGUMENT; }
+    $if (off + len > VX_MEM_BYTES) { $ret 0 - ERR_DBGX_BAD_ADDRESS; }
+    $while (i < DBX_W_MAX) {
+        $if (dbx_w_kind[i] == 0) {
+            dbx_w_kind[i] <- DBX_W_ADDR as uint8; dbx_w_a[i] <- off; dbx_w_b[i] <- len;
+            dbx_w_old[i] <- dbx_watch_value(i);
+            $ret (i + 1) as int64;
+        }
+        i += 1;
+    }
+    $ret 0 - ERR_DBGX_TABLE_FULL;
+}
+
+$fn:"dbx_watch_del"(uint64 id) -> int64 {
+    $if (id == 0 || id > DBX_W_MAX || dbx_w_kind[id - 1] == 0) { $ret ERR_DBGX_NO_SUCH_BREAKPOINT; }
+    dbx_w_kind[id - 1] <- 0;
+    $ret 0;
+}
+
+$fn:"dbx_watch_check"(uint64 depth) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $while (i < DBX_W_MAX) {
+        $if (dbx_w_kind[i] != 0) {
+            # a slot watch of a frame that is gone is dropped
+            $if (dbx_w_kind[i] == DBX_W_SLOT && (dbx_w_a[i] >&s 32) > depth) { dbx_w_kind[i] <- 0; }
+            $else {
+                v <- dbx_watch_value(i);
+                $if (v != dbx_w_old[i]) { dbx_w_new[i] <- v; $ret i + 1; }
+            }
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# accept the new value of a reported watch as the old one
+$fn:"dbx_watch_accept"(uint64 id) { dbx_w_old[id - 1] <- dbx_w_new[id - 1]; $ret; }

@@ -1,0 +1,40 @@
+$lang: 1;
+# references.vtra : what a word points at (doc 39 section 7, docs/platform/dcvbf/23). An `$obj` reference is a pointer to a struct slot, an `$ins` reference the address of the one constant blob of a class;
+# the interpreter keeps the blob and global tables of the loaded module, so a word that falls in the arena is classified as: a data blob (index, offset), a global entity (nearest start below, offset),
+# the alloca stack, or other arena memory; a function address is described by dbx_describe_callable.
+#   dbx_print_ref(v)        `blob N+OFF size=S`, `global eN+OFF`, `stack+OFF`, `arena+OFF`, `faddr uid=...`, or `not a reference`
+$import: $vvm::vbf_interpreter;
+$import: ../session;
+$import: ./targets;
+
+$fn:"dbx_print_ref"(uint64 v) {
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 bestat <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 base <- vx_st[VX_ST_BASE];
+    $if (dbx_faddr_uid(v) >= 0) { dbx_describe_callable(v); $ret; }
+    $if (!dbx_in_arena(v)) { dbx_o_str("not a reference"); dbx_nl(); $ret; }
+    $while (i < vx_mod.nblob) {
+        $if (v >= vx_blobaddr[i] && v < vx_blobaddr[i] + vx_mod.blob_len[i]) {
+            dbx_o_str("blob "); dbx_o_u(i); dbx_o_str("+"); dbx_o_u(v - vx_blobaddr[i]); dbx_o_str(" size="); dbx_o_u(vx_mod.blob_len[i]); dbx_nl();
+            $ret;
+        }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < vx_mod.nent) {
+        $if (vx_mod.ent_kind[i] == 1 && vx_gaddr[i] <= v && (found == 0 || vx_gaddr[i] > bestat)) { found <- 1; best <- i; bestat <- vx_gaddr[i]; }
+        i += 1;
+    }
+    $if (found != 0 && v - bestat < 65536) {
+        dbx_o_str("global e"); dbx_o_u(best); dbx_o_str("+"); dbx_o_u(v - bestat); dbx_nl();
+        $ret;
+    }
+    $if (v >= vx_st[VX_ST_STACKLO] && v < vx_st[VX_ST_STACKHI]) {
+        dbx_o_str("stack+"); dbx_o_hex(v - vx_st[VX_ST_STACKLO]); dbx_nl();
+        $ret;
+    }
+    dbx_o_str("arena+"); dbx_o_hex(v - base); dbx_nl();
+    $ret;
+}

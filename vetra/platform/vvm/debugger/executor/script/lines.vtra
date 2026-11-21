@@ -1,0 +1,91 @@
+$lang: 1;
+# lines.vtra : the script text: buffer, line reader, tokenizer and argument parsing (doc 39 section 11).
+#   dbx_sc_load(&[uint8] text)   copies the script      dbx_sc_next() -> bool   the next command line (blank lines and `#` lines are skipped) is in dbx_ln, split in tokens
+#   dbx_tok_is(i, str) -> bool   dbx_tok_count()        dbx_arg(i) -> uint64   number at token i (decimal, 0x hex, a leading f or s is skipped); a missing or bad token sets the bad flag
+#   dbx_tok_start(i) dbx_tok_end(i) (slice bounds in dbx_ln)  dbx_line_len()  dbx_bad() -> bool   dbx_clear_bad()
+$import: ../session;
+
+$buf[uint8:262144] dbx_sc;
+$buf[uint8:1024] dbx_ln;
+$buf[uint32:32] dbx_tk_at;
+$buf[uint32:32] dbx_tk_len;
+$buf[uint64:8] dbx_sw;
+
+$fn:"dbx_sc_load"(&[uint8] text) {
+    $var: uint64 i <- 0;
+    $while (i < text.len && i < 262144) { dbx_sc[i] <- text[i]; i += 1; }
+    dbx_sw[0] <- 0; dbx_sw[1] <- i; dbx_sw[2] <- 0; dbx_sw[3] <- 0;
+    $ret;
+}
+
+# dbx_sw: 0 read position, 1 script length, 2 bad flag, 3 token count, 4 line length
+$fn:"dbx_sc_next"() -> bool {
+    $var: uint64 p <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 in_tok <- 0;
+    $loop {
+        p <- dbx_sw[0];
+        $if (p >= dbx_sw[1]) { $ret false; }
+        n <- 0;
+        $while (p < dbx_sw[1] && dbx_sc[p] != 10) {
+            $if (n < 1000) { dbx_ln[n] <- dbx_sc[p]; n += 1; }
+            p += 1;
+        }
+        dbx_sw[0] <- p + 1;
+        $while (n > 0 && (dbx_ln[n - 1] == 13 || dbx_ln[n - 1] == 32)) { n -= 1; }
+        $if (n == 0 || dbx_ln[0] == 35) { $continue; }
+        dbx_sw[4] <- n;
+        t <- 0; in_tok <- 0; k <- 0;
+        $while (k < n) {
+            $if (dbx_ln[k] == 32 || dbx_ln[k] == 9) { in_tok <- 0; }
+            $else {
+                $if (in_tok == 0 && t < 32) { dbx_tk_at[t] <- k as uint32; dbx_tk_len[t] <- 0; t += 1; in_tok <- 1; }
+                $if (t > 0 && t <= 32) { dbx_tk_len[t - 1] <- dbx_tk_len[t - 1] + 1; }
+            }
+            k += 1;
+        }
+        dbx_sw[3] <- t;
+        $if (t == 0) { $continue; }
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn:"dbx_tok_count"() -> uint64 { $ret dbx_sw[3]; }
+$fn:"dbx_tok_start"(uint64 i) -> uint64 { $ret dbx_tk_at[i] as uint64; }
+$fn:"dbx_tok_end"(uint64 i) -> uint64 { $ret dbx_tk_at[i] as uint64 + dbx_tk_len[i] as uint64; }
+$fn:"dbx_line_len"() -> uint64 { $ret dbx_sw[4]; }
+$fn:"dbx_bad"() -> bool { $ret dbx_sw[2] != 0; }
+$fn:"dbx_clear_bad"() { dbx_sw[2] <- 0; $ret; }
+
+$fn:"dbx_tok_is"(uint64 i, str s) -> bool {
+    $var: uint64 k <- 0;
+    $if (i >= dbx_sw[3] || dbx_tk_len[i] as uint64 != s.len) { $ret false; }
+    $while (k < s.len) { $if (dbx_ln[dbx_tk_at[i] as uint64 + k] != s[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+
+$fn:"dbx_arg"(uint64 i) -> uint64 {
+    $var: uint64 at <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 hex <- 0;
+    $var: uint64 digits <- 0;
+    $if (i >= dbx_sw[3]) { dbx_sw[2] <- 1; $ret 0; }
+    at <- dbx_tk_at[i] as uint64; end <- at + dbx_tk_len[i] as uint64;
+    $if (dbx_ln[at] == 102 || dbx_ln[at] == 115) { at += 1; }
+    $if (at + 1 < end && dbx_ln[at] == 48 && dbx_ln[at + 1] == 120) { hex <- 1; at += 2; }
+    $while (at < end) {
+        c <- dbx_ln[at] as uint64;
+        $if (hex == 0 && c >= 48 && c <= 57) { v <- v * 10 + (c - 48); digits += 1; }
+        $else $if (hex != 0 && c >= 48 && c <= 57) { v <- v * 16 + (c - 48); digits += 1; }
+        $else $if (hex != 0 && c >= 97 && c <= 102) { v <- v * 16 + (c - 87); digits += 1; }
+        $else { dbx_sw[2] <- 1; $ret 0; }
+        at += 1;
+    }
+    $if (digits == 0) { dbx_sw[2] <- 1; }
+    $ret v;
+}

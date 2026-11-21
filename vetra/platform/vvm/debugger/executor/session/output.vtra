@@ -1,0 +1,87 @@
+$lang: 1;
+# output.vtra : the transcript writer. One line is built in a buffer and written to standard output with one write when the line ends (dbx_nl), so the order against the program output is that of the run.
+#   dbx_o_str(str) dbx_o_u(uint64) dbx_o_i(int64) dbx_o_hex(uint64) dbx_o_word(uint64) dbx_o_nl()
+# dbx_o_word: a value inside the arena prints as `arena+0xOFF` (guest addresses are host addresses and differ between runs), any other value as a decimal number.
+$import: $vvm::vbf_interpreter;
+$import: ./state;
+
+$buf[uint8:4096] dbx_ob;
+
+$fn:"dbx_o_str"(str s) {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- dbx_s[DBX_S_OBLEN];
+    $while (i < s.len) {
+        $if (n < 4090) { dbx_ob[n] <- s[i]; n += 1; }
+        i += 1;
+    }
+    dbx_s[DBX_S_OBLEN] <- n;
+    $ret;
+}
+
+$fn:"dbx_o_bytes"(&[uint8] s) {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- dbx_s[DBX_S_OBLEN];
+    $while (i < s.len) {
+        $if (n < 4090) { dbx_ob[n] <- s[i]; n += 1; }
+        i += 1;
+    }
+    dbx_s[DBX_S_OBLEN] <- n;
+    $ret;
+}
+
+$fn:"dbx_o_u"(uint64 v) {
+    $var: uint64 d <- 1;
+    $var: uint64 n <- dbx_s[DBX_S_OBLEN];
+    $while (v // d >= 10) { d *= 10; }
+    $while (d > 0) {
+        $if (n < 4090) { dbx_ob[n] <- (48 + (v // d) % 10) as uint8; n += 1; }
+        d //= 10;
+    }
+    dbx_s[DBX_S_OBLEN] <- n;
+    $ret;
+}
+
+$fn:"dbx_o_i"(int64 v) {
+    $if (v < 0) { dbx_o_str("-"); dbx_o_u((0 - v) as uint64); $ret; }
+    dbx_o_u(v as uint64);
+    $ret;
+}
+
+$fn:"dbx_o_hex"(uint64 v) {
+    $var: uint64 n <- dbx_s[DBX_S_OBLEN];
+    $var: uint64 sh <- 60;
+    $var: uint64 started <- 0;
+    $var: uint64 dg <- 0;
+    dbx_o_str("0x");
+    n <- dbx_s[DBX_S_OBLEN];
+    $loop {
+        dg <- (v >&s sh) & 15;
+        $if (dg != 0 || started != 0 || sh == 0) {
+            started <- 1;
+            $if (n < 4090) { $if (dg < 10) { dbx_ob[n] <- (48 + dg) as uint8; } $else { dbx_ob[n] <- (87 + dg) as uint8; } n += 1; }
+        }
+        $if (sh == 0) { $break; }
+        sh -= 4;
+    }
+    dbx_s[DBX_S_OBLEN] <- n;
+    $ret;
+}
+
+$fn:"dbx_in_arena"(uint64 v) -> bool {
+    $var: uint64 lo <- vx_st[VX_ST_BASE];
+    $ret v >= lo && v < lo + VX_MEM_BYTES;
+}
+
+$fn:"dbx_o_word"(uint64 v) {
+    $if (dbx_in_arena(v)) { dbx_o_str("arena+"); dbx_o_hex(v - vx_st[VX_ST_BASE]); $ret; }
+    dbx_o_u(v);
+    $ret;
+}
+
+$fn:"dbx_nl"() {
+    $var: uint64 n <- dbx_s[DBX_S_OBLEN];
+    dbx_ob[n] <- 10;
+    $sys_write(1, &dbx_ob[0], n + 1);
+    dbx_s[DBX_S_OBLEN] <- 0;
+    $ret;
+}

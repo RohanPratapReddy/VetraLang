@@ -1,0 +1,57 @@
+$lang: 1;
+# targets.vtra : callables (doc 39 section 7; doc 36). A function address is `65536 + uid` (faddr); call.ind with another value is the trap. The call hook records every call in a ring
+# (kind direct or indirect, the calling pc, the callee, the depth after the call) which is the source of `ind` listings.
+#   dbx_fn_defined(uid) -> bool      dbx_faddr_uid(v) -> int64        uid of a function address, -1 when v is not the address of a defined function
+#   dbx_describe_callable(v)         `faddr uid=U params=P slots=S pc=PC` or `not a function address`
+#   dbx_log_call(kind, pc, callee, depth)      dbx_print_call_log(indirect_only)     the ring, oldest first
+#   dbx_ind_target(pc, base) -> int64     target uid of the call.ind record at pc for the frame at base (-1: not a call.ind or not a function address)
+$import: $vvm::vbf_interpreter;
+$import: ../session;
+
+$fn:"dbx_fn_defined"(uint64 uid) -> bool { $ret uid < vx_mod.nent && vx_fn_def[uid] != 0; }
+
+$fn:"dbx_faddr_uid"(uint64 v) -> int64 {
+    $if (v >= VX_FADDR_BASE && dbx_fn_defined(v - VX_FADDR_BASE)) { $ret (v - VX_FADDR_BASE) as int64; }
+    $ret -1;
+}
+
+$fn:"dbx_describe_callable"(uint64 v) {
+    $var: int64 u <- dbx_faddr_uid(v);
+    $if (u < 0) { dbx_o_str("not a function address"); dbx_nl(); $ret; }
+    dbx_o_str("faddr uid="); dbx_o_u(u as uint64); dbx_o_str(" params="); dbx_o_u(vx_fn_np[u] as uint64);
+    dbx_o_str(" slots="); dbx_o_u(vx_fn_slots[u] as uint64); dbx_o_str(" pc="); dbx_o_u(vx_fn_pc[u] as uint64);
+    dbx_nl();
+    $ret;
+}
+
+$fn:"dbx_log_call"(uint64 kind, uint64 pc, uint64 callee, uint64 depth) {
+    $var: uint64 i <- dbx_s[DBX_S_LOGN] % DBX_LOG_MAX;
+    dbx_log_kind[i] <- kind as uint8; dbx_log_pc[i] <- pc as uint32; dbx_log_callee[i] <- callee as uint32; dbx_log_depth[i] <- depth as uint32;
+    dbx_s[DBX_S_LOGN] <- dbx_s[DBX_S_LOGN] + 1;
+    $ret;
+}
+
+$fn:"dbx_print_call_log"(uint64 indirect_only) {
+    $var: uint64 n <- dbx_s[DBX_S_LOGN];
+    $var: uint64 first <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (n > DBX_LOG_MAX) { first <- n - DBX_LOG_MAX; }
+    i <- first;
+    $while (i < n) {
+        j <- i % DBX_LOG_MAX;
+        $if (indirect_only == 0 || dbx_log_kind[j] == VXO_CALLIND) {
+            $if (dbx_log_kind[j] == VXO_CALLIND) { dbx_o_str("indirect"); } $else { dbx_o_str("direct"); }
+            dbx_o_str(" pc="); dbx_o_u(dbx_log_pc[j] as uint64); dbx_o_str(" callee=f"); dbx_o_u(dbx_log_callee[j] as uint64);
+            dbx_o_str(" depth="); dbx_o_u(dbx_log_depth[j] as uint64);
+            dbx_nl();
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"dbx_ind_target"(uint64 pc, uint64 base) -> int64 {
+    $if (vx_op[pc] != VXO_CALLIND) { $ret -1; }
+    $ret dbx_faddr_uid(vx_vs[base + vx_b[pc] as uint64]);
+}

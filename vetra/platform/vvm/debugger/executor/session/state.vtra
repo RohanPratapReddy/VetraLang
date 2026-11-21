@@ -1,0 +1,118 @@
+$lang: 1;
+# state.vtra : state of the debugger session (module level, one session per process, like the interpreter).
+#   dbx_s[DBX_S_*]    word table: attached, depth, current pc and function, run mode and its target, counters, the stop handler (a function pointer kept as a word)
+#   dbx_sfn[depth]    the function of every active frame (index 0 is the entry function), kept by the call and return hooks
+#   dbx_scalls[depth]  the number of direct and indirect calls the frame has made so far (the element index of a pack step)
+#   dbx_log_*         ring of the last calls (kind, caller pc, callee)
+# Run modes (DBX_M_*): run until a stop condition, one record, one working record, over, out, to a pc, to a function, to the next direct call of a frame, free (detached).
+$import: $vvm::vbf_interpreter;
+
+$const: uint64 DBX_FRAME_MAX <- 100000;
+$const: uint64 DBX_LOG_MAX <- 16;
+$const: uint64 DBX_S_ATTACHED <- 0;
+$const: uint64 DBX_S_DEPTH <- 1;
+$const: uint64 DBX_S_PC <- 2;
+$const: uint64 DBX_S_FN <- 3;
+$const: uint64 DBX_S_MODE <- 4;
+$const: uint64 DBX_S_TDEPTH <- 5;
+$const: uint64 DBX_S_TARGET <- 6;
+$const: uint64 DBX_S_COUNT <- 7;
+$const: uint64 DBX_S_HANDLER <- 8;
+$const: uint64 DBX_S_ENTRY <- 9;
+$const: uint64 DBX_S_STOPS <- 10;
+$const: uint64 DBX_S_PAUSE_AT <- 11;
+$const: uint64 DBX_S_LASTRET <- 12;
+$const: uint64 DBX_S_RETFN <- 13;
+$const: uint64 DBX_S_NPACKEL <- 14;
+$const: uint64 DBX_S_LOGN <- 15;
+$const: uint64 DBX_S_TIERDOWN <- 16;
+$const: uint64 DBX_S_STARTED <- 17;
+$const: uint64 DBX_S_REASON <- 18;
+$const: uint64 DBX_S_ID <- 19;
+$const: uint64 DBX_S_OBLEN <- 20;
+$const: uint64 DBX_S_BASEPC <- 21;
+$const: uint64 DBX_S_NBP_HITS <- 22;
+
+$const: uint64 DBX_M_RUN <- 0;
+$const: uint64 DBX_M_STEPI <- 1;
+$const: uint64 DBX_M_STEP <- 2;
+$const: uint64 DBX_M_NEXT <- 3;
+$const: uint64 DBX_M_FINISH <- 4;
+$const: uint64 DBX_M_UNTIL_PC <- 5;
+$const: uint64 DBX_M_UNTIL_FN <- 6;
+$const: uint64 DBX_M_PACK <- 7;
+$const: uint64 DBX_M_FREE <- 8;
+
+$const: uint64 DBX_R_NONE <- 0;
+$const: uint64 DBX_R_BREAK <- 1;
+$const: uint64 DBX_R_STEP <- 2;
+$const: uint64 DBX_R_WATCH <- 3;
+$const: uint64 DBX_R_CALL <- 4;
+$const: uint64 DBX_R_RET <- 5;
+$const: uint64 DBX_R_TRAP <- 6;
+$const: uint64 DBX_R_PAUSE <- 7;
+$const: uint64 DBX_R_UNTIL <- 8;
+$const: uint64 DBX_R_PACK <- 9;
+$const: uint64 DBX_R_INDIRECT <- 10;
+$const: uint64 DBX_R_START <- 11;
+
+$const: uint64 DBX_HK_CONTINUE <- 0;
+$const: uint64 DBX_HK_PAUSE <- 1;
+$const: uint64 DBX_HK_ABORT <- 2;
+
+$buf[uint64:64] dbx_s;
+$buf[uint32:100000] dbx_sfn;
+$buf[uint32:100000] dbx_scalls;
+$buf[uint8:16] dbx_log_kind;
+$buf[uint32:16] dbx_log_pc;
+$buf[uint32:16] dbx_log_callee;
+$buf[uint32:16] dbx_log_depth;
+
+$fn:"dbx_reset"() {
+    $var: uint64 i <- 0;
+    $while (i < 64) { dbx_s[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn:"dbx_reason_name"(uint64 r) -> str {
+    $switch (r) {
+        $case 1: { $ret "breakpoint"; }
+        $case 2: { $ret "step"; }
+        $case 3: { $ret "watch"; }
+        $case 4: { $ret "call"; }
+        $case 5: { $ret "return"; }
+        $case 6: { $ret "trap"; }
+        $case 7: { $ret "pause"; }
+        $case 8: { $ret "until"; }
+        $case 9: { $ret "pack"; }
+        $case 10: { $ret "indirect"; }
+        $case 11: { $ret "start"; }
+        else: { $ret "none"; }
+    }
+    $ret "none";
+}
+
+$fn:"dbx_mode_name"(uint64 m) -> str {
+    $switch (m) {
+        $case 0: { $ret "run"; }
+        $case 1: { $ret "stepi"; }
+        $case 2: { $ret "step"; }
+        $case 3: { $ret "next"; }
+        $case 4: { $ret "finish"; }
+        $case 5: { $ret "until_pc"; }
+        $case 6: { $ret "until_fn"; }
+        $case 7: { $ret "pack"; }
+        $case 8: { $ret "free"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+
+# the base word index of frame i in the value stack: frame zero starts at word zero, a frame starts where its caller frame ends
+$fn:"dbx_frame_base"(uint64 i) -> uint64 {
+    $if (i == 0) { $ret 0; }
+    $ret vx_fr_base[i - 1] as uint64 + vx_fr_ns[i - 1] as uint64;
+}
+
+# the arena base address and a test for guest addresses
+$fn:"dbx_arena"() -> uint64 { $ret vx_st[VX_ST_BASE]; }

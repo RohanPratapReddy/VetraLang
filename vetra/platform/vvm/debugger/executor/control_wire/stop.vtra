@@ -1,0 +1,23 @@
+$lang: 1;
+# stop.vtra : the stop protocol (doc 39 section 2). A hook that decides to stop prints the stop line and the location and calls the stop handler, a function pointer registered by the script module
+# (dbx_set_handler); the handler reads commands until one resumes the run (it arms a run mode in the session words). The handler returns DBX_HK_CONTINUE to go on, DBX_HK_ABORT after it has
+# printed the abort line (the exit status is taken by the stop path: the process ends, a debugger never changes a result, an abort is the end of the run by request).
+#   dbx_set_handler(pointer)   dbx_stop(reason, id)   the location line `stop REASON ID at fU pc=PC depth=D op=NAME`
+$import: $vvm::vbf_interpreter;
+$import: ../session;
+$import: ../inspect;
+
+$fn:"dbx_set_handler"(uint64 p) { dbx_s[DBX_S_HANDLER] <- p; $ret; }
+
+$fn:"dbx_stop"(uint64 reason, uint64 id) {
+    $var: $fn() -> uint64 h <- dbx_s[DBX_S_HANDLER] as $fn() -> uint64;
+    dbx_s[DBX_S_STOPS] <- dbx_s[DBX_S_STOPS] + 1;
+    dbx_s[DBX_S_REASON] <- reason; dbx_s[DBX_S_ID] <- id;
+    dbx_o_str("stop "); dbx_o_str(dbx_reason_name(reason));
+    $if (id != 0) { dbx_o_str(" "); dbx_o_u(id); }
+    dbx_o_str(" at f"); dbx_o_u(dbx_s[DBX_S_FN]); dbx_o_str(" pc="); dbx_o_u(dbx_s[DBX_S_PC]);
+    dbx_o_str(" depth="); dbx_o_u(dbx_s[DBX_S_DEPTH]); dbx_o_str(" op="); dbx_o_str(dbx_op_name(vx_op[dbx_s[DBX_S_PC]] as uint64));
+    dbx_nl();
+    $if (dbx_s[DBX_S_HANDLER] != 0) { h(); }
+    $ret;
+}

@@ -1,0 +1,37 @@
+stop start at f4 pc=12 depth=0 op=imm
+dbx> instance 5 multivariate_product_rule callable cos_like:1 sin_like:0 value 1 2
+instance f5
+dbx> instances
+instance f5 multivariate_product_rule packs=2
+dbx> unroll 5
+template multivariate_product_rule
+pack 0 kind=callable elements=2
+element 0 callee cos_like f1
+element 1 callee sin_like f0
+pack 1 kind=value elements=2
+element 0 size 1
+element 1 size 2
+dbx> unroll 3
+error ERR_DBGX_NO_INSTANCES
+dbx> break pack multivariate_product_rule
+breakpoints on 1 instances
+dbx> break pack missing
+error ERR_DBGX_NO_INSTANCES
+dbx> breaks
+bp 1 fn 5 hits=0 ignore=0 on=1
+dbx> continue
+stop breakpoint 1 at f5 pc=17 depth=2 op=imm
+dbx> unroll
+template multivariate_product_rule
+pack 0 kind=callable elements=2
+element 0 callee cos_like f1
+element 1 callee sin_like f0
+pack 1 kind=value elements=2
+element 0 size 1
+element 1 size 2
+dbx> bt
+#2 f5 pc=17 base=7 slots=8
+#1 f3 pc=10 base=4 slots=3
+#0 f4 pc=14 base=0 slots=4
+script end
+exit 24 steps=19 stops=2

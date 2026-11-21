@@ -1,0 +1,198 @@
+$lang: 1;
+# instances.vtra : pack instances (doc 39 section 8). An instance is an ordinary function of the module (a pack loop with callable elements is unrolled into direct calls); the provenance row says which
+# template it came from and the shape of its packs (row semantics of RINS, docs/platform/dcvbf/23: template name, pack kinds, elements, callable callee names). The module format of the front end
+# carries no RINS section, so the rows are filled by `instance` commands of a script (or by a driver that has decoded a RINS payload); the debugger keeps the callee function uid beside each callable
+# element so that stepping can name the element. Capacity: 64 rows, 8 packs per row, 1024 elements, 16 KiB of names.
+#   dbx_pack_reset()   dbx_pack_open(uid, &[uint8] template) -> int64   dbx_pack_add_pack(kind) -> int64 (0 value, 1 callable)   dbx_pack_add_callable(&[uint8] name, uid) -> int64   dbx_pack_add_value(size) -> int64
+#   dbx_pack_row(uid) -> int64              row of an instance function, -1 when the function is not an instance
+#   dbx_pack_print_all()                    `instance fU TEMPLATE packs=N` per row
+#   dbx_pack_print_unroll(uid) -> int64     `template T`, `pack K kind=value|callable elements=N`, `element E callee NAME fU` or `element E size S`
+#   dbx_pack_break_template(&[uint8] t) -> int64   one function entry breakpoint on every instance of the template; the number of rows, or the negated ERR_DBGX_NO_INSTANCES
+#   dbx_pack_elem_uid(row, k) -> int64      callee uid of the k-th callable element of the row (-1)      dbx_pack_elem_name(row, k)  prints the name
+$import: ../errors;
+$import: ../session;
+$import: ../breakpoints;
+
+$const: uint64 DBX_PK_ROWS <- 64;
+$const: uint64 DBX_PK_PACKS <- 512;
+$const: uint64 DBX_PK_ELEMS <- 1024;
+$const: uint64 DBX_PK_POOL <- 16384;
+$buf[uint64:8] dbx_pk_n;
+$buf[uint32:64] dbx_pk_uid;
+$buf[uint32:64] dbx_pk_tat;
+$buf[uint32:64] dbx_pk_tlen;
+$buf[uint32:64] dbx_pk_pfirst;
+$buf[uint32:64] dbx_pk_pcount;
+$buf[uint8:512] dbx_pk_pkind;
+$buf[uint32:512] dbx_pk_efirst;
+$buf[uint32:512] dbx_pk_ecount;
+$buf[uint32:1024] dbx_pk_eat;
+$buf[uint32:1024] dbx_pk_elen;
+$buf[uint32:1024] dbx_pk_ea;
+$buf[uint8:16384] dbx_pk_pool;
+$buf[uint8:512] dbx_pk_text;
+
+# dbx_pk_n: 0 rows, 1 packs, 2 elements, 3 pool bytes
+$fn:"dbx_pack_reset"() { dbx_pk_n[0] <- 0; dbx_pk_n[1] <- 0; dbx_pk_n[2] <- 0; dbx_pk_n[3] <- 0; $ret; }
+
+$fn:"dbx_pk_put"(&[uint8] t) -> uint64 {
+    $var: uint64 at <- dbx_pk_n[3];
+    $var: uint64 k <- 0;
+    $if (at + t.len > DBX_PK_POOL) { $ret 0xFFFFFFFF; }
+    $while (k < t.len) { dbx_pk_pool[at + k] <- t[k]; k += 1; }
+    dbx_pk_n[3] <- at + t.len;
+    $ret at;
+}
+
+$fn:"dbx_pack_open"(uint64 uid, &[uint8] tmpl) -> int64 {
+    $var: uint64 r <- dbx_pk_n[0];
+    $var: uint64 at <- 0;
+    $if (r >= DBX_PK_ROWS || tmpl.len == 0) { $ret ERR_DBGX_BAD_ARGUMENT; }
+    $if (r > 0 && uid <= dbx_pk_uid[r - 1] as uint64) { $ret ERR_DBGX_BAD_ARGUMENT; }
+    at <- dbx_pk_put(tmpl);
+    $if (at == 0xFFFFFFFF) { $ret ERR_DBGX_TABLE_FULL; }
+    dbx_pk_uid[r] <- uid as uint32; dbx_pk_tat[r] <- at as uint32; dbx_pk_tlen[r] <- tmpl.len as uint32;
+    dbx_pk_pfirst[r] <- dbx_pk_n[1] as uint32; dbx_pk_pcount[r] <- 0;
+    dbx_pk_n[0] <- r + 1;
+    $ret 0;
+}
+
+$fn:"dbx_pack_add_pack"(uint64 kind) -> int64 {
+    $var: uint64 r <- dbx_pk_n[0];
+    $var: uint64 p <- dbx_pk_n[1];
+    $if (r == 0 || kind > 1 || dbx_pk_pcount[r - 1] >= 8 || p >= DBX_PK_PACKS) { $ret ERR_DBGX_BAD_ARGUMENT; }
+    dbx_pk_pkind[p] <- kind as uint8; dbx_pk_efirst[p] <- dbx_pk_n[2] as uint32; dbx_pk_ecount[p] <- 0;
+    dbx_pk_n[1] <- p + 1; dbx_pk_pcount[r - 1] <- dbx_pk_pcount[r - 1] + 1;
+    $ret 0;
+}
+
+$fn:"dbx_pk_elem"(uint64 kind) -> int64 {
+    $var: uint64 p <- dbx_pk_n[1];
+    $if (p == 0 || dbx_pk_pkind[p - 1] != kind || dbx_pk_n[2] >= DBX_PK_ELEMS || dbx_pk_ecount[p - 1] >= 25) { $ret ERR_DBGX_BAD_ARGUMENT; }
+    dbx_pk_ecount[p - 1] <- dbx_pk_ecount[p - 1] + 1;
+    dbx_pk_n[2] <- dbx_pk_n[2] + 1;
+    $ret 0;
+}
+
+$fn:"dbx_pack_add_callable"(&[uint8] name, uint64 uid) -> int64 {
+    $var: uint64 at <- 0;
+    $if (name.len == 0 || dbx_pk_elem(1) != 0) { $ret ERR_DBGX_BAD_ARGUMENT; }
+    at <- dbx_pk_put(name);
+    $if (at == 0xFFFFFFFF) { $ret ERR_DBGX_TABLE_FULL; }
+    dbx_pk_eat[dbx_pk_n[2] - 1] <- at as uint32; dbx_pk_elen[dbx_pk_n[2] - 1] <- name.len as uint32; dbx_pk_ea[dbx_pk_n[2] - 1] <- uid as uint32;
+    $ret 0;
+}
+
+$fn:"dbx_pack_add_value"(uint64 size) -> int64 {
+    $if (size > 25 || dbx_pk_elem(0) != 0) { $ret ERR_DBGX_BAD_ARGUMENT; }
+    dbx_pk_ea[dbx_pk_n[2] - 1] <- size as uint32;
+    $ret 0;
+}
+
+$fn:"dbx_pack_row"(uint64 uid) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < dbx_pk_n[0]) { $if (dbx_pk_uid[i] as uint64 == uid) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"dbx_pack_pool_str"(uint64 at, uint64 len) {
+    $var: uint64 k <- 0;
+    $while (k < len && k < 512) { dbx_pk_text[k] <- dbx_pk_pool[at + k]; k += 1; }
+    dbx_o_bytes(dbx_pk_text[0:k]);
+    $ret;
+}
+
+$fn:"dbx_pack_print_all"() {
+    $var: uint64 i <- 0;
+    $while (i < dbx_pk_n[0]) {
+        dbx_o_str("instance f"); dbx_o_u(dbx_pk_uid[i] as uint64); dbx_o_str(" "); dbx_pack_pool_str(dbx_pk_tat[i] as uint64, dbx_pk_tlen[i] as uint64);
+        dbx_o_str(" packs="); dbx_o_u(dbx_pk_pcount[i] as uint64);
+        dbx_nl();
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"dbx_pack_print_unroll"(uint64 uid) -> int64 {
+    $var: int64 r <- dbx_pack_row(uid);
+    $var: uint64 row <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 pk <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 el <- 0;
+    $if (r < 0) { $ret ERR_DBGX_NO_INSTANCES; }
+    row <- r as uint64;
+    dbx_o_str("template "); dbx_pack_pool_str(dbx_pk_tat[row] as uint64, dbx_pk_tlen[row] as uint64); dbx_nl();
+    $while (p < dbx_pk_pcount[row] as uint64) {
+        pk <- dbx_pk_pfirst[row] as uint64 + p;
+        dbx_o_str("pack "); dbx_o_u(p); dbx_o_str(" kind=");
+        $if (dbx_pk_pkind[pk] == 0) { dbx_o_str("value"); } $else { dbx_o_str("callable"); }
+        dbx_o_str(" elements="); dbx_o_u(dbx_pk_ecount[pk] as uint64); dbx_nl();
+        e <- 0;
+        $while (e < dbx_pk_ecount[pk] as uint64) {
+            el <- dbx_pk_efirst[pk] as uint64 + e;
+            dbx_o_str("element "); dbx_o_u(e);
+            $if (dbx_pk_pkind[pk] == 1) {
+                dbx_o_str(" callee "); dbx_pack_pool_str(dbx_pk_eat[el] as uint64, dbx_pk_elen[el] as uint64); dbx_o_str(" f"); dbx_o_u(dbx_pk_ea[el] as uint64);
+            } $else { dbx_o_str(" size "); dbx_o_u(dbx_pk_ea[el] as uint64); }
+            dbx_nl();
+            e += 1;
+        }
+        p += 1;
+    }
+    $ret 0;
+}
+
+$fn:"dbx_pack_break_template"(&[uint8] t) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 same <- 0;
+    $var: uint64 n <- 0;
+    $while (i < dbx_pk_n[0]) {
+        same <- 0;
+        $if (dbx_pk_tlen[i] as uint64 == t.len) {
+            same <- 1; k <- 0;
+            $while (k < t.len) { $if (dbx_pk_pool[dbx_pk_tat[i] as uint64 + k] != t[k]) { same <- 0; } k += 1; }
+        }
+        $if (same != 0) {
+            $if (dbx_bp_add(DBX_B_FN, dbx_pk_uid[i] as uint64, 0) < 0) { $ret 0 - ERR_DBGX_TABLE_FULL; }
+            n += 1;
+        }
+        i += 1;
+    }
+    $if (n == 0) { $ret 0 - ERR_DBGX_NO_INSTANCES; }
+    $ret n as int64;
+}
+
+# the element index of the k-th callable element across the packs of a row, in pack order
+$fn:"dbx_pack_elem_index"(uint64 row, uint64 k) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 pk <- 0;
+    $var: uint64 seen <- 0;
+    $var: uint64 e <- 0;
+    $while (p < dbx_pk_pcount[row] as uint64) {
+        pk <- dbx_pk_pfirst[row] as uint64 + p;
+        $if (dbx_pk_pkind[pk] == 1) {
+            e <- 0;
+            $while (e < dbx_pk_ecount[pk] as uint64) {
+                $if (seen == k) { $ret (dbx_pk_efirst[pk] as uint64 + e) as int64; }
+                seen += 1; e += 1;
+            }
+        }
+        p += 1;
+    }
+    $ret -1;
+}
+
+$fn:"dbx_pack_elem_uid"(uint64 row, uint64 k) -> int64 {
+    $var: int64 i <- dbx_pack_elem_index(row, k);
+    $if (i < 0) { $ret -1; }
+    $ret dbx_pk_ea[i] as int64;
+}
+
+$fn:"dbx_pack_elem_name"(uint64 row, uint64 k) {
+    $var: int64 i <- dbx_pack_elem_index(row, k);
+    $if (i < 0) { dbx_o_str("none"); $ret; }
+    dbx_pack_pool_str(dbx_pk_eat[i] as uint64, dbx_pk_elen[i] as uint64);
+    $ret;
+}

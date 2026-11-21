@@ -1,0 +1,76 @@
+$lang: 1;
+# memory.vtra : guest memory through the interpreter (doc 39 section 6). An address is an offset into the arena (guest addresses are host addresses, so a transcript prints offsets, never pointers).
+# A read is checked with the interpreter's own range check (vx_ok: the arena and the regions a host call mapped); a region address is the form `region N offset`.
+#   dbx_mem_ok(off, len) -> bool      dbx_print_mem(off, len) -> int64    hex bytes, 16 per line `OFF: bb bb ...`; ERR_DBGX_BAD_ADDRESS
+#   dbx_print_region_mem(region, off, len) -> int64    the same inside a mapped region
+#   dbx_print_regions()               arena size and the mapped regions (index, size)
+#   dbx_print_globals()               data blobs and global entities with their arena offsets
+$import: $vvm::vbf_interpreter;
+$import: ../errors;
+$import: ../session;
+
+$fn:"dbx_mem_ok"(uint64 off, uint64 len) -> bool {
+    $ret off + len >= off && off + len <= VX_MEM_BYTES && vx_ok(vx_st[VX_ST_BASE] + off, len);
+}
+
+$fn:"dbx_o_byte"(uint64 v) {
+    $var: uint64 h <- (v >&s 4) & 15;
+    $var: uint64 l <- v & 15;
+    dbx_o_str(" ");
+    $if (h < 10) { dbx_o_u(h); } $else { $if (h == 10) { dbx_o_str("a"); } $if (h == 11) { dbx_o_str("b"); } $if (h == 12) { dbx_o_str("c"); } $if (h == 13) { dbx_o_str("d"); } $if (h == 14) { dbx_o_str("e"); } $if (h == 15) { dbx_o_str("f"); } }
+    $if (l < 10) { dbx_o_u(l); } $else { $if (l == 10) { dbx_o_str("a"); } $if (l == 11) { dbx_o_str("b"); } $if (l == 12) { dbx_o_str("c"); } $if (l == 13) { dbx_o_str("d"); } $if (l == 14) { dbx_o_str("e"); } $if (l == 15) { dbx_o_str("f"); } }
+    $ret;
+}
+
+$fn:"dbx_print_range"(uint64 addr, uint64 shown, uint64 len) {
+    $var: uint64 k <- 0;
+    $while (k < len) {
+        $if (k % 16 == 0) {
+            $if (k > 0) { dbx_nl(); }
+            dbx_o_hex(shown + k); dbx_o_str(":");
+        }
+        dbx_o_byte(*((addr + k) as &uint8) as uint64);
+        k += 1;
+    }
+    $if (len > 0) { dbx_nl(); }
+    $ret;
+}
+
+$fn:"dbx_print_mem"(uint64 off, uint64 len) -> int64 {
+    $if (len == 0 || len > 256 || !dbx_mem_ok(off, len)) { $ret ERR_DBGX_BAD_ADDRESS; }
+    dbx_print_range(vx_st[VX_ST_BASE] + off, off, len);
+    $ret 0;
+}
+
+$fn:"dbx_print_region_mem"(uint64 r, uint64 off, uint64 len) -> int64 {
+    $if (r >= vx_st[VX_ST_NREG] || len == 0 || len > 256) { $ret ERR_DBGX_BAD_ADDRESS; }
+    $if (vx_reg_lo[r] + off + len > vx_reg_hi[r] || !vx_ok(vx_reg_lo[r] + off, len)) { $ret ERR_DBGX_BAD_ADDRESS; }
+    dbx_print_range(vx_reg_lo[r] + off, off, len);
+    $ret 0;
+}
+
+$fn:"dbx_print_regions"() {
+    $var: uint64 q <- 0;
+    dbx_o_str("arena size="); dbx_o_u(VX_MEM_BYTES); dbx_o_str(" regions="); dbx_o_u(vx_st[VX_ST_NREG]); dbx_nl();
+    $while (q < vx_st[VX_ST_NREG]) {
+        dbx_o_str("region "); dbx_o_u(q); dbx_o_str(" size="); dbx_o_u(vx_reg_hi[q] - vx_reg_lo[q]); dbx_nl();
+        q += 1;
+    }
+    $ret;
+}
+
+$fn:"dbx_print_globals"() {
+    $var: uint64 i <- 0;
+    $while (i < vx_mod.nblob) {
+        dbx_o_str("blob "); dbx_o_u(i); dbx_o_str(" at "); dbx_o_hex(vx_blobaddr[i] - vx_st[VX_ST_BASE]); dbx_o_str(" size="); dbx_o_u(vx_mod.blob_len[i]); dbx_nl();
+        i += 1;
+    }
+    i <- 0;
+    $while (i < vx_mod.nent) {
+        $if (vx_mod.ent_kind[i] == 1) {
+            dbx_o_str("global e"); dbx_o_u(i); dbx_o_str(" at "); dbx_o_hex(vx_gaddr[i] - vx_st[VX_ST_BASE]); dbx_nl();
+        }
+        i += 1;
+    }
+    $ret;
+}

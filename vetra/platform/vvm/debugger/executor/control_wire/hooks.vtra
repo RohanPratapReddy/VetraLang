@@ -1,0 +1,96 @@
+$lang: 1;
+# hooks.vtra : the hook functions (doc 39 section 2; table in doc 38). They only observe: state words, shadow stack, counters, and the stop protocol; they never write interpreter state, so a debugged run
+# gives the result of an undebugged one. Order at a record: pause request, watches, breakpoints, then the armed run mode.
+#   dbx_h_insn(pc, fn) dbx_h_call(callee, depth) dbx_h_ret(fn, depth) dbx_h_trap(kind)     each returns a DBX_HK_* word
+$import: $vvm::vbf_interpreter;
+$import: ../session;
+$import: ../breakpoints;
+$import: ../stepping;
+$import: ../watch;
+$import: ../inspect;
+$import: ../callables;
+$import: ../packs;
+$import: ./stop;
+
+$fn:"dbx_h_insn"(uint64 pc, uint64 fn) -> uint64 {
+    $var: uint64 id <- 0;
+    $var: uint64 depth <- dbx_s[DBX_S_DEPTH];
+    $var: uint64 mode <- 0;
+    # the function argument of the hook is not restored by the interpreter when a frame returns, the shadow stack is
+    fn <- dbx_sfn[depth] as uint64;
+    dbx_s[DBX_S_PC] <- pc; dbx_s[DBX_S_FN] <- fn;
+    $if (dbx_s[DBX_S_MODE] == DBX_M_FREE) { $ret DBX_HK_CONTINUE; }
+    $if (dbx_s[DBX_S_STARTED] == 0) { dbx_s[DBX_S_STARTED] <- 1; dbx_stop(DBX_R_START, 0); $ret DBX_HK_CONTINUE; }
+    $if (dbx_s[DBX_S_PAUSE_AT] != 0 && vx_st[VX_ST_STEPS] >= dbx_s[DBX_S_PAUSE_AT]) {
+        dbx_s[DBX_S_PAUSE_AT] <- 0; dbx_stop(DBX_R_PAUSE, 0); $ret DBX_HK_PAUSE;
+    }
+    id <- dbx_watch_check(depth);
+    $if (id != 0) {
+        dbx_o_str("watch "); dbx_o_u(id); dbx_o_str(" old="); dbx_o_word(dbx_w_old[id - 1]); dbx_o_str(" new="); dbx_o_word(dbx_w_new[id - 1]); dbx_nl();
+        dbx_watch_accept(id);
+        dbx_stop(DBX_R_WATCH, id); $ret DBX_HK_PAUSE;
+    }
+    id <- dbx_bp_scan_insn(pc, fn, dbx_frame_base(depth));
+    $if (id != 0) {
+        $if (vx_op[pc] == VXO_CALLIND) { dbx_stop(DBX_R_INDIRECT, id); } $else { dbx_stop(DBX_R_BREAK, id); }
+        $ret DBX_HK_PAUSE;
+    }
+    mode <- dbx_s[DBX_S_MODE];
+    $if (mode != DBX_M_RUN && mode != DBX_M_PACK && dbx_step_due(pc, fn, depth)) {
+        $if (mode == DBX_M_FINISH) {
+            dbx_o_str("finish f"); dbx_o_u(dbx_s[DBX_S_RETFN]); dbx_o_str(" returned "); dbx_o_word(dbx_s[DBX_S_LASTRET]); dbx_nl();
+        }
+        $if (mode == DBX_M_UNTIL_PC || mode == DBX_M_UNTIL_FN) { dbx_stop(DBX_R_UNTIL, 0); } $else { dbx_stop(DBX_R_STEP, 0); }
+        $ret DBX_HK_PAUSE;
+    }
+    $ret DBX_HK_CONTINUE;
+}
+
+$fn:"dbx_h_call"(uint64 callee, uint64 depth) -> uint64 {
+    $var: uint64 id <- 0;
+    $var: uint64 idx <- 0;
+    $var: int64 r <- 0;
+    dbx_s[DBX_S_DEPTH] <- depth;
+    $if (depth < DBX_FRAME_MAX) { dbx_sfn[depth] <- callee as uint32; dbx_scalls[depth] <- 0; }
+    idx <- 0;
+    $if (depth > 0 && depth <= DBX_FRAME_MAX) { idx <- dbx_scalls[depth - 1] as uint64; dbx_scalls[depth - 1] <- (idx + 1) as uint32; }
+    dbx_log_call(vx_op[dbx_s[DBX_S_PC]] as uint64, dbx_s[DBX_S_PC], callee, depth);
+    dbx_s[DBX_S_PC] <- vx_fn_pc[callee] as uint64; dbx_s[DBX_S_FN] <- callee;
+    $if (dbx_s[DBX_S_MODE] == DBX_M_FREE) { $ret DBX_HK_CONTINUE; }
+    $if (dbx_s[DBX_S_MODE] == DBX_M_PACK && depth == dbx_s[DBX_S_TDEPTH] + 1) {
+        r <- dbx_pack_row(dbx_sfn[depth - 1] as uint64);
+        dbx_o_str("pack element "); dbx_o_u(idx);
+        $if (r >= 0) { dbx_o_str(" callee "); dbx_pack_elem_name(r as uint64, idx); }
+        dbx_nl();
+        $if (dbx_step_hit(depth - 1)) { dbx_stop(DBX_R_PACK, 0); $ret DBX_HK_PAUSE; }
+    }
+    id <- dbx_bp_scan_call(callee);
+    $if (id != 0) { dbx_stop(DBX_R_CALL, id); $ret DBX_HK_PAUSE; }
+    $ret DBX_HK_CONTINUE;
+}
+
+$fn:"dbx_h_ret"(uint64 fn, uint64 depth) -> uint64 {
+    $var: uint64 id <- 0;
+    $var: uint64 pc <- dbx_s[DBX_S_PC];
+    $var: uint64 op <- vx_op[pc] as uint64;
+    fn <- dbx_sfn[depth] as uint64;
+    dbx_s[DBX_S_RETFN] <- fn;
+    $if (op == VXO_RET) { dbx_s[DBX_S_LASTRET] <- vx_vs[dbx_frame_base(depth) + vx_a[pc] as uint64]; }
+    $if (op == VXO_RETI) { dbx_s[DBX_S_LASTRET] <- vx_k[pc] as uint64; }
+    $if (op == VXO_RETV) { dbx_s[DBX_S_LASTRET] <- 0; }
+    $if (dbx_s[DBX_S_MODE] != DBX_M_FREE) {
+        id <- dbx_bp_scan_ret(fn);
+        $if (id != 0) { dbx_stop(DBX_R_RET, id); }
+    }
+    $if (depth > 0) { dbx_s[DBX_S_DEPTH] <- depth - 1; }
+    $ret DBX_HK_CONTINUE;
+}
+
+$fn:"dbx_h_trap"(uint64 kind) -> uint64 {
+    $var: uint64 id <- 0;
+    $if (dbx_s[DBX_S_MODE] == DBX_M_FREE) { $ret DBX_HK_CONTINUE; }
+    id <- dbx_bp_scan_trap(kind);
+    dbx_o_str("trap kind="); dbx_o_u(kind); dbx_nl();
+    dbx_stop(DBX_R_TRAP, id);
+    $ret DBX_HK_CONTINUE;
+}

@@ -1,0 +1,51 @@
+$lang: 1;
+# attach.vtra : attach, tier down, detach, counters (doc 39 section 10).
+#   dbx_attach(entry)    resets the session, sets the shadow stack root, tiers every function down (no machine code runs, none is installed, the tier counters stop), installs the four hooks; before vx_run
+#   dbx_tier_down(uid) -> uint64   clears the machine code entry of one function (1 when there was one)
+#   dbx_detach()         removes the hooks (a running loop reads the pointers on each call, so it stops calling them at once) and frees the run mode
+#   dbx_print_counters() `counters insn=N call=N ret=N trap=N steps=N stops=N` (the counts are the interpreter's own VX_ST_EV_* words)
+$import: $vvm::vbf_interpreter;
+$import: ../session;
+$import: ./hooks;
+
+$fn:"dbx_tier_down"(uint64 uid) -> uint64 {
+    $var: uint64 had <- 0;
+    $if (uid < 4096) {
+        $if (vx_nat[uid] != 0) { had <- 1; }
+        vx_nat[uid] <- 0;
+        vx_nat_ok[uid] <- 0;
+    }
+    $ret had;
+}
+
+$fn:"dbx_attach"(uint64 entry) {
+    $var: uint64 u <- 0;
+    $var: uint64 cleared <- 0;
+    $var: $fn(uint64, uint64) -> uint64 a <- &dbx_h_insn;
+    $var: $fn(uint64, uint64) -> uint64 b <- &dbx_h_call;
+    $var: $fn(uint64, uint64) -> uint64 c <- &dbx_h_ret;
+    $var: $fn(uint64) -> uint64 d <- &dbx_h_trap;
+    dbx_reset();
+    dbx_sfn[0] <- entry as uint32;
+    dbx_s[DBX_S_ENTRY] <- entry; dbx_s[DBX_S_FN] <- entry; dbx_s[DBX_S_ATTACHED] <- 1;
+    $while (u < vx_mod.nent) { cleared += dbx_tier_down(u); u += 1; }
+    dbx_s[DBX_S_TIERDOWN] <- cleared;
+    vx_st[VX_ST_TIER] <- 0; vx_st[VX_ST_NATHOOK] <- 0;
+    vx_hook_set(1, a as uint64); vx_hook_set(2, b as uint64); vx_hook_set(3, c as uint64); vx_hook_set(4, d as uint64);
+    $ret;
+}
+
+$fn:"dbx_detach"() {
+    vx_hook_clear();
+    dbx_s[DBX_S_MODE] <- DBX_M_FREE;
+    dbx_s[DBX_S_ATTACHED] <- 0;
+    $ret;
+}
+
+$fn:"dbx_print_counters"() {
+    dbx_o_str("counters insn="); dbx_o_u(vx_st[VX_ST_EV_INSN]); dbx_o_str(" call="); dbx_o_u(vx_st[VX_ST_EV_CALL]);
+    dbx_o_str(" ret="); dbx_o_u(vx_st[VX_ST_EV_RET]); dbx_o_str(" trap="); dbx_o_u(vx_st[VX_ST_EV_TRAP]);
+    dbx_o_str(" steps="); dbx_o_u(vx_st[VX_ST_STEPS]); dbx_o_str(" stops="); dbx_o_u(dbx_s[DBX_S_STOPS]);
+    dbx_nl();
+    $ret;
+}

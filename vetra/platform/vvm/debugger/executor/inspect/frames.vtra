@@ -1,0 +1,48 @@
+$lang: 1;
+# frames.vtra : the call stack and the locals (doc 39 section 6). Frame 0 is the entry function, frame `depth` the running one. A frame saves the return pc of its callee in vx_fr_pc[i] (the pc after the call
+# record), so the pc shown for an outer frame is the call record (return pc minus one). Locals are slots (word indexes of the frame), unnamed: the interpreter keeps no names.
+#   dbx_frame_fn(i) -> uint64   dbx_frame_pc(i) -> uint64
+#   dbx_print_bt()              one line per frame, innermost first: `#I f<uid> pc=<pc> base=<word> slots=<n>`
+#   dbx_print_locals(i, max) -> int64     the slots of frame i (at most max): `s<N> = <value>`; ERR_DBGX_BAD_FRAME beyond the depth
+$import: $vvm::vbf_interpreter;
+$import: ../errors;
+$import: ../session;
+
+$fn:"dbx_frame_fn"(uint64 i) -> uint64 { $ret dbx_sfn[i] as uint64; }
+
+$fn:"dbx_frame_pc"(uint64 i) -> uint64 {
+    $if (i == dbx_s[DBX_S_DEPTH]) { $ret dbx_s[DBX_S_PC]; }
+    $ret vx_fr_pc[i] as uint64 - 1;
+}
+
+$fn:"dbx_print_frame_line"(uint64 i) {
+    dbx_o_str("#"); dbx_o_u(i); dbx_o_str(" f"); dbx_o_u(dbx_frame_fn(i)); dbx_o_str(" pc="); dbx_o_u(dbx_frame_pc(i));
+    dbx_o_str(" base="); dbx_o_u(dbx_frame_base(i)); dbx_o_str(" slots="); dbx_o_u(vx_fn_slots[dbx_frame_fn(i)] as uint64);
+    dbx_nl();
+    $ret;
+}
+
+$fn:"dbx_print_bt"() {
+    $var: uint64 d <- dbx_s[DBX_S_DEPTH];
+    $loop {
+        dbx_print_frame_line(d);
+        $if (d == 0) { $break; }
+        d -= 1;
+    }
+    $ret;
+}
+
+$fn:"dbx_print_locals"(uint64 i, uint64 max) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 k <- 0;
+    $if (i > dbx_s[DBX_S_DEPTH]) { $ret ERR_DBGX_BAD_FRAME; }
+    n <- vx_fn_slots[dbx_frame_fn(i)] as uint64;
+    $if (n > max) { n <- max; }
+    b <- dbx_frame_base(i);
+    $while (k < n) {
+        dbx_o_str("s"); dbx_o_u(k); dbx_o_str(" = "); dbx_o_word(vx_vs[b + k]); dbx_nl();
+        k += 1;
+    }
+    $ret 0;
+}

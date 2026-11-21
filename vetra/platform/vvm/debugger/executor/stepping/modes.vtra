@@ -1,0 +1,50 @@
+$lang: 1;
+# modes.vtra : stepping (doc 39 section 4). The interpreter has no line table, so the unit of a step is the record of one VBF instruction; a *working* record is every record except the bookkeeping
+# ones (nop, move, fence). The decision runs in the instruction hook, before the record at `pc` executes, with the depth the hooks track.
+#   dbx_step_begin(mode, count, target)   arms a mode from the current stop: stepi (the next record), step (the next working record), next (the next working record at the same or a lower depth), finish (the
+#                                         first record at a lower depth), until_pc (target pc), until_fn (the first record of function target), pack (the next direct call of this frame)
+#   dbx_step_due(pc, fn, depth) -> bool   true when the armed mode ends at this record; a count above one repeats the mode
+#   dbx_is_working(pc) -> bool
+$import: $vvm::vbf_interpreter;
+$import: ../session;
+
+$fn:"dbx_is_working"(uint64 pc) -> bool {
+    $var: uint64 op <- vx_op[pc] as uint64;
+    $ret op != VXO_NOP && op != VXO_MOVE && op != VXO_FENCE;
+}
+
+$fn:"dbx_step_begin"(uint64 mode, uint64 count, uint64 target) {
+    dbx_s[DBX_S_MODE] <- mode;
+    dbx_s[DBX_S_COUNT] <- count;
+    dbx_s[DBX_S_TARGET] <- target;
+    dbx_s[DBX_S_TDEPTH] <- dbx_s[DBX_S_DEPTH];
+    dbx_s[DBX_S_NPACKEL] <- 0;
+    $ret;
+}
+
+# one mode ended at this record: consume a repeat or report the end
+$fn:"dbx_step_hit"(uint64 depth) -> bool {
+    $var: uint64 c <- dbx_s[DBX_S_COUNT];
+    $if (c > 1) {
+        dbx_s[DBX_S_COUNT] <- c - 1;
+        dbx_s[DBX_S_TDEPTH] <- depth;
+        $ret false;
+    }
+    dbx_s[DBX_S_MODE] <- DBX_M_RUN;
+    $ret true;
+}
+
+$fn:"dbx_step_due"(uint64 pc, uint64 fn, uint64 depth) -> bool {
+    $var: uint64 m <- dbx_s[DBX_S_MODE];
+    $if (m == DBX_M_STEPI) { $ret dbx_step_hit(depth); }
+    $if (m == DBX_M_STEP) { $if (dbx_is_working(pc)) { $ret dbx_step_hit(depth); } $ret false; }
+    $if (m == DBX_M_NEXT) {
+        $if (depth < dbx_s[DBX_S_TDEPTH]) { $ret dbx_step_hit(depth); }
+        $if (depth == dbx_s[DBX_S_TDEPTH] && dbx_is_working(pc)) { $ret dbx_step_hit(depth); }
+        $ret false;
+    }
+    $if (m == DBX_M_FINISH) { $if (depth < dbx_s[DBX_S_TDEPTH]) { $ret dbx_step_hit(depth); } $ret false; }
+    $if (m == DBX_M_UNTIL_PC) { $if (pc == dbx_s[DBX_S_TARGET]) { $ret dbx_step_hit(depth); } $ret false; }
+    $if (m == DBX_M_UNTIL_FN) { $if (fn == dbx_s[DBX_S_TARGET] && pc == vx_fn_pc[fn] as uint64) { $ret dbx_step_hit(depth); } $ret false; }
+    $ret false;
+}
