@@ -19,7 +19,7 @@
 #                printed on stderr, they do not change the exit status unless --deny-warnings is given.
 # Spec-mandated digits (x86_64, uint8, ERR_BOOT_002) are fine: only the patterns above are rejected.
 #
-# Style rules (every <parts>/*.vtra, from decls.awk, the style table of the bootstrap compiler design):
+# Style rules (every .vtra under <parts>, nested folders included, from decls.awk, the style table of the bootstrap compiler design):
 #   style-params    a function has more than 6 parameters
 #   style-length    a declared identifier is longer than 60 characters
 #   style-dunder    a declared identifier starts and ends with a double underscore
@@ -100,9 +100,10 @@ fi
 if [ "$DO_STYLE" -eq 1 ] && [ -d "$PARTS" ]; then
     rel=$PARTS
     case $PARTS in "$ROOT"/*) rel=${PARTS#"$ROOT"/} ;; esac
-    for p in "$PARTS"/*.vtra; do
+    find "$PARTS" -name '*.vtra' ! -name vpi.vtra | LC_ALL=C sort > "$TMP/partfiles"
+    while read -r p; do
         [ -f "$p" ] || continue
-        lab=$rel/$(basename "$p")
+        lab=$rel${p#"$PARTS"}
         awk -f "$HERE/decls.awk" -v label="$lab" "$p" | awk -F'\t' '
             {
                 kind = $1; name = $2; lab = $3; ln = $4; extra = $5
@@ -115,7 +116,7 @@ if [ "$DO_STYLE" -eq 1 ] && [ -d "$PARTS" ]; then
                 if ((kind == "fn" || kind == "struct" || kind == "buf") && name !~ /_/) printf "style-global\t%s\t%s\t%s \"%s\" has no module prefix (prefix_name)\n", lab, ln, kind, name
                 if ((kind == "param" || kind == "local") && (name ~ /_/ || name ~ /[A-Z]/)) printf "style-local\t%s\t%s\t%s \"%s\" must be one lowercase word without underscore\n", lab, ln, kind, name
             }' >> "$V"
-    done
+    done < "$TMP/partfiles"
 fi
 
 # ---- error registry: the check of platform/vre/registry/tools (skipped when the tree has no err.vrg)

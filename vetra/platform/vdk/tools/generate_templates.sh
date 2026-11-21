@@ -1,11 +1,11 @@
 #!/bin/sh
-# generate_templates.sh : writes platform/vdk/compiler/parts/templates.vtra, the fixed byte sequences of the code generator.
+# generate_templates.sh : writes platform/vdk/compiler/parts/codegen/templates/templates.vtra, the fixed byte sequences of the code generator.
 #
 # Usage: sh generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE]
 #                                 [--memory-out FILE] [--memory-stdout] [--memory-table FILE]
 #                                 [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE]
 #                                 [--intrinsic-out FILE] [--intrinsic-stdout] [--intrinsic-table FILE]
-#   (no option)  regenerate compiler/parts/templates.vtra and compiler/parts/template_extensions.vtra
+#   (no option)  regenerate compiler/parts/codegen/templates/templates.vtra and compiler/parts/codegen/templates/template_extensions.vtra
 #   --check      regenerate into scratch files and require both to equal the committed parts (exit 1 when stale or missing)
 #   --out FILE / --stdout   write the primitive templates somewhere else
 #   --table FILE            verify against another copy of the template table (the tests use a tampered copy)
@@ -18,6 +18,7 @@
 #   --intrinsic-out FILE / --intrinsic-stdout / --intrinsic-table FILE   the same for the intrinsic templates
 #   --secret-out FILE / --secret-stdout / --secret-table FILE   the same for the constant time templates (spec/ladder_templates_f.table -> secret_templates.vtra, functions cn_<id>)
 #   --float-out FILE / --float-stdout / --float-table FILE   the same for the floating-point templates (spec/ladder_templates_h.table -> float_templates.vtra, functions fe_<id>)
+#   --string-out FILE / --string-stdout / --string-table FILE   the same for the string value templates (spec/ladder_templates_p.table -> string_templates.vtra, functions ss_<id>)
 #                           (spec/ladder_templates_e.table -> intrinsic_templates.vtra, one function xn_<id> per row)
 #
 # The inventory below lists every fixed instruction sequence the primitive compiler copies into the code (name, the row of
@@ -31,28 +32,31 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 BOOT=$(cd "$HERE/.." && pwd)
 TABLE=$BOOT/compiler/spec/primitive_templates.table
 EXTRACT=$HERE/extract_templates.sh
-DEFAULT_OUT=$BOOT/compiler/parts/templates.vtra
+DEFAULT_OUT=$BOOT/compiler/parts/codegen/templates/templates.vtra
 MODE=write
 OUT=$DEFAULT_OUT
 LADDER_TABLE=$BOOT/compiler/spec/ladder_templates.table
-LADDER_OUT=$BOOT/compiler/parts/template_extensions.vtra
+LADDER_OUT=$BOOT/compiler/parts/codegen/templates/template_extensions.vtra
 MEMORY_TABLE=$BOOT/compiler/spec/ladder_templates_b.table
-MEMORY_OUT=$BOOT/compiler/parts/memory_templates.vtra
+MEMORY_OUT=$BOOT/compiler/parts/features/memory/memory_templates.vtra
 AGGREGATE_TABLE=$BOOT/compiler/spec/ladder_templates_c.table
-AGGREGATE_OUT=$BOOT/compiler/parts/aggregate_templates.vtra
+AGGREGATE_OUT=$BOOT/compiler/parts/features/aggregates/aggregate_templates.vtra
 INTRINSIC_TABLE=$BOOT/compiler/spec/ladder_templates_e.table
-INTRINSIC_OUT=$BOOT/compiler/parts/intrinsic_templates.vtra
+INTRINSIC_OUT=$BOOT/compiler/parts/features/intrinsics/intrinsic_templates.vtra
 SECRET_TABLE=$BOOT/compiler/spec/ladder_templates_f.table
-SECRET_OUT=$BOOT/compiler/parts/secret_templates.vtra
+SECRET_OUT=$BOOT/compiler/parts/features/secrets/secret_templates.vtra
 FLOAT_TABLE=$BOOT/compiler/spec/ladder_templates_h.table
-FLOAT_OUT=$BOOT/compiler/parts/float_templates.vtra
-USAGE="usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE] [--memory-out FILE] [--memory-stdout] [--memory-table FILE] [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE] [--intrinsic-out FILE] [--intrinsic-stdout] [--intrinsic-table FILE] [--secret-out FILE] [--secret-stdout] [--secret-table FILE] [--float-out FILE] [--float-stdout] [--float-table FILE]"
+FLOAT_OUT=$BOOT/compiler/parts/features/floats/float_templates.vtra
+STRING_TABLE=$BOOT/compiler/spec/ladder_templates_p.table
+STRING_OUT=$BOOT/compiler/parts/features/strings/string_templates.vtra
+USAGE="usage: generate_templates.sh [--check] [--out FILE] [--stdout] [--table FILE] [--ladder-out FILE] [--ladder-stdout] [--ladder-table FILE] [--memory-out FILE] [--memory-stdout] [--memory-table FILE] [--aggregate-out FILE] [--aggregate-stdout] [--aggregate-table FILE] [--intrinsic-out FILE] [--intrinsic-stdout] [--intrinsic-table FILE] [--secret-out FILE] [--secret-stdout] [--secret-table FILE] [--float-out FILE] [--float-stdout] [--float-table FILE] [--string-out FILE] [--string-stdout] [--string-table FILE]"
 LMODE=write
 MMODE=write
 AMODE=write
 NMODE=write
 SMODE=write
 FMODE=write
+PMODE=write
 while [ $# -gt 0 ]; do
     case $1 in
         --check) MODE=check ;;
@@ -65,6 +69,9 @@ while [ $# -gt 0 ]; do
         --intrinsic-table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; INTRINSIC_TABLE=$1 ;;
         --secret-stdout) SMODE=stdout ;;
         --float-stdout) FMODE=stdout ;;
+        --string-stdout) PMODE=stdout ;;
+        --string-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; STRING_OUT=$1 ;;
+        --string-table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; STRING_TABLE=$1 ;;
         --float-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; FLOAT_OUT=$1 ;;
         --float-table) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; FLOAT_TABLE=$1 ;;
         --secret-out) shift; [ $# -gt 0 ] || { echo "$USAGE" >&2; exit 2; }; SECRET_OUT=$1 ;;
@@ -272,6 +279,7 @@ gen_ladder "$AGGREGATE_TABLE" "$W/aout" aggregate_templates state,emitter,templa
 gen_ladder "$INTRINSIC_TABLE" "$W/nout" intrinsic_templates state,emitter,templates xn spec/ladder_templates_e.table || exit 1
 gen_ladder "$SECRET_TABLE" "$W/sout" secret_templates state,emitter,templates cn spec/ladder_templates_f.table || exit 1
 gen_ladder "$FLOAT_TABLE" "$W/fout" float_templates state,emitter,templates fe spec/ladder_templates_h.table || exit 1
+gen_ladder "$STRING_TABLE" "$W/pout" string_templates state,emitter,templates ss spec/ladder_templates_p.table || exit 1
 
 status=0
 case $MODE in
@@ -356,6 +364,18 @@ case $FMODE in
         else
             cp "$W/fout" "$FLOAT_OUT" || exit 1
             echo "generate_templates: wrote $FLOAT_OUT ($(grep -c '^\$fn' "$FLOAT_OUT") templates)"
+        fi ;;
+esac
+case $PMODE in
+    stdout) cat "$W/pout" ;;
+    *)
+        if [ "$MODE" = check ]; then
+            [ -f "$STRING_OUT" ] || { echo "generate_templates: error: part missing: $STRING_OUT" >&2; exit 1; }
+            if cmp -s "$W/pout" "$STRING_OUT"; then echo "generate_templates: string part is up to date"
+            else echo "generate_templates: error: string part is stale: $STRING_OUT (run sh tools/generate_templates.sh)" >&2; status=1; fi
+        else
+            cp "$W/pout" "$STRING_OUT" || exit 1
+            echo "generate_templates: wrote $STRING_OUT ($(grep -c '^\$fn' "$STRING_OUT") templates)"
         fi ;;
 esac
 exit $status

@@ -1,6 +1,6 @@
 # ladder_generics_low: the layer of language level 15 (generics at the lowest levels)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_fifteen_low_generics.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_Q.md`.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_fifteen_low_generics.md`, contract `platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_Q.md`.
 
 | Group | What it proves |
 | :--- | :--- |

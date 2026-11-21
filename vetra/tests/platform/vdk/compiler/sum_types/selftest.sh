@@ -4,6 +4,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
+. "$HERE/../core/partlib.sh"
 t_init sum_types_selftest
 PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 t_primitive || { echo "FAIL sum_types_selftest/primitive: the primitive compiler is not available"; exit 1; }
@@ -29,9 +30,9 @@ CASES_DIR=$T_DIR/wrongerr must_fail wrong_diagnostic_line
 mutant() {
     # mutant NAME FILE FROM TO
     d=$T_DIR/parts_$1
-    mkdir "$d"; cp "$PARTS"/* "$d"/
-    awk -v from="$3" -v to="$4" '{ i = index($0, from); if (i > 0 && !done) { $0 = substr($0, 1, i - 1) to substr($0, i + length(from)); done = 1 } print } END { if (!done) exit 3 }' "$PARTS/$2" > "$d/$2.new" || { t_fail "$1" "mutation text not found"; return; }
-    mv "$d/$2.new" "$d/$2"
+    mkdir "$d"; cp -R "$PARTS"/. "$d"/; mf=$(part_file "$d" "${2%.vtra}")
+    awk -v from="$3" -v to="$4" '{ i = index($0, from); if (i > 0 && !done) { $0 = substr($0, 1, i - 1) to substr($0, i + length(from)); done = 1 } print } END { if (!done) exit 3 }' "$(part_file "$PARTS" "${2%.vtra}")" > "$mf.new" || { t_fail "$1" "mutation text not found"; return; }
+    mv "$mf.new" "$mf"
     PARTS_DIR=$d must_fail "$1"
 }
 mutant payload_starts_at_the_wrong_offset sum_types.vtra 'off <- SUM_PAYLOAD_OFFSET;' 'off <- 4;'

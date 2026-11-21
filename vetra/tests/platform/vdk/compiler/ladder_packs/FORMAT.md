@@ -1,6 +1,6 @@
 # ladder_packs: the layer of language level 12 (packs, splat calls, lockstep for, pop, untyped $var)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_twelve_packs.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_N.md`.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_twelve_packs.md`, contract `platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_N.md`.
 
 | Group | What it proves |
 | :--- | :--- |

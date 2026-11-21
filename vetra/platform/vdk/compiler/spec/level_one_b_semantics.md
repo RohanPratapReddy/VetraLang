@@ -1,6 +1,6 @@
 # Language level 1b: typing, layout, evaluation and lowering
 
-Normative. Syntax: `level_one_b_grammar.md`. Messages: `level_one_b_diagnostics.md` (keys such as `index.base` are catalogue keys). Hooks named here are defined in `../parts/LADDER_INTERFACES_B.md`. Byte sequences are in `ladder_templates_b.table` (each row assembled with GNU `as` and decoded with `objdump`) and in `ladder_templates.table` (level 1a rows that are reused). Statements about levels 0 and 1a were checked against the bootstrap compiler built by `sh build_chain.sh` (section 14). Decisions that the conventions leave open or in conflict are the rows `OB-nn` of `ladder_owner_decisions_b.md`.
+Normative. Syntax: `level_one_b_grammar.md`. Messages: `level_one_b_diagnostics.md` (keys such as `index.base` are catalogue keys). Hooks named here are defined in `../parts/ladder/contracts/LADDER_INTERFACES_B.md`. Byte sequences are in `ladder_templates_b.table` (each row assembled with GNU `as` and decoded with `objdump`) and in `ladder_templates.table` (level 1a rows that are reused). Statements about levels 0 and 1a were checked against the bootstrap compiler built by `sh build_chain.sh` (section 14). Decisions that the conventions leave open or in conflict are the rows `OB-nn` of `ladder_owner_decisions_b.md`.
 
 ## 1. Overview of the value model
 

@@ -38,10 +38,12 @@ fi
 FRONT=$VETRA/platform/vdk/compiler/parts
 mkdir -p "$SCR/parts"
 : > "$SCR/order.txt"
-awk -v dir="$FRONT" -f "$HERE/tools/front_closure.awk" "$HERE/frontend_order.txt" > "$SCR/front_parts.txt" || { echo "build.sh: cannot resolve the front end parts" >&2; exit 1; }
+( cd "$FRONT" && find . -name '*.vtra' ! -name vpi.vtra | sed 's|^\./||; s|\.vtra$||' | awk '{ n = $0; sub(/^.*\//, "", n); print n, $0 }' ) > "$SCR/front_tree.txt"
+awk -v dir="$FRONT" -v map="$SCR/front_tree.txt" -f "$HERE/tools/front_closure.awk" "$HERE/frontend_order.txt" > "$SCR/front_parts.txt" || { echo "build.sh: cannot resolve the front end parts" >&2; exit 1; }
 for p in $(cat "$SCR/front_parts.txt"); do
-    [ -f "$FRONT/$p.vtra" ] || { echo "build.sh: front end part not found: $p" >&2; exit 1; }
-    cp "$FRONT/$p.vtra" "$SCR/parts/$p.vtra"
+    fp=$(awk -v n="$p" '$1 == n { print $2; exit }' "$SCR/front_tree.txt")
+    [ -n "$fp" ] && [ -f "$FRONT/$fp.vtra" ] || { echo "build.sh: front end part not found: $p" >&2; exit 1; }
+    cp "$FRONT/$fp.vtra" "$SCR/parts/$p.vtra"
     echo "$p" >> "$SCR/order.txt"
 done
 for p in $(awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); if ($0 != "") print }' "$HERE/order.txt"); do

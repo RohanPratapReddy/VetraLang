@@ -1,6 +1,6 @@
 # driver: the command line and the pipeline of the bootstrap compiler
 
-`run.sh` checks `platform/vdk/compiler/parts/driver.vtra` through the finished compiler (the committed unit built by the primitive compiler, or `CANDIDATE`). The reference is the primitive compiler; every expectation either equals the reference's behaviour exactly or is a documented property of the driver.
+`run.sh` checks `platform/vdk/compiler/parts/driver/driver.vtra` through the finished compiler (the committed unit built by the primitive compiler, or `CANDIDATE`). The reference is the primitive compiler; every expectation either equals the reference's behaviour exactly or is a documented property of the driver.
 
 | Group | Names | Check |
 | :--- | :--- | :--- |

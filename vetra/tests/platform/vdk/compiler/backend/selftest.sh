@@ -5,6 +5,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
+. "$HERE/../core/partlib.sh"
 t_init backend-selftest
 t_primitive || { t_fail setup "cannot build the primitive compiler"; t_summary; exit 1; }
 export PRIMITIVE
@@ -12,6 +13,7 @@ SRC=$ROOT/platform/vdk/compiler/parts
 TABLE=$ROOT/platform/vdk/compiler/spec/primitive_templates.table
 PARTS="state strings syscalls hashing messages diagnostics regions levels emitter templates template_extensions image codegen codegen_extensions runtime_stubs memory_templates memory_codegen constants"
 
+srcof() { case $1 in *.vtra) part_file "$SRC" "${1%.vtra}" ;; *) echo "$SRC/$1" ;; esac; }
 MEMONLY=
 # mutant NAME FILE SED-EXPRESSION EXPECTED-FAILURE-REGEX
 mutant() {
@@ -19,10 +21,10 @@ mutant() {
     d=$T_DIR/m_$n; rm -rf "$d"; mkdir -p "$d"
     for p in $PARTS; do
         f=$p.vtra; [ "$p" = constants ] && f=constants.tbl
-        cp "$SRC/$f" "$d/$f"
+        cp "$(srcof "$f")" "$d/$f"
     done
     sed "$expr" "$d/$file" > "$d/$file.new" && mv "$d/$file.new" "$d/$file"
-    if cmp -s "$SRC/$file" "$d/$file"; then t_fail "$n" "the mutation changed nothing"; return; fi
+    if cmp -s "$(srcof "$file")" "$d/$file"; then t_fail "$n" "the mutation changed nothing"; return; fi
     BACKEND_PARTS=$d MEMORY_ONLY=$MEMONLY QUICK=1 FAST=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
     rc=$?
     if [ $rc = 0 ]; then t_fail "$n" "run.sh passed with the defect"; return; fi
@@ -79,9 +81,9 @@ if [ $? != 0 ] && grep -q '^FAIL backend/row/binary_add' "$T_DIR/m.out"; then t_
 sumutant() {
     n=$1; file=$2; expr=$3; want=$4
     d=$T_DIR/s_$n; rm -rf "$d"; mkdir -p "$d"
-    cp "$SRC"/* "$d"/
+    part_flat_copy "$SRC" "$d"
     sed "$expr" "$d/$file" > "$d/$file.new" && mv "$d/$file.new" "$d/$file"
-    if cmp -s "$SRC/$file" "$d/$file"; then t_fail "$n" "the mutation changed nothing"; return; fi
+    if cmp -s "$(srcof "$file")" "$d/$file"; then t_fail "$n" "the mutation changed nothing"; return; fi
     BACKEND_PARTS=$d SUM_ONLY=1 sh "$HERE/run.sh" > "$T_DIR/m.out" 2>&1
     rc=$?
     if [ $rc = 0 ]; then t_fail "$n" "run.sh passed with the defect"; return; fi

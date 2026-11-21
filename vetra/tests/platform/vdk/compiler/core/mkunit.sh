@@ -36,10 +36,11 @@ TMP=$(mktemp -d "${TMPDIR:-/tmp}/mkunit.XXXXXX") || exit 99
 trap 'rm -rf "$TMP"' EXIT
 trap 'exit 130' INT TERM
 
-awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); if ($0 != "") print }' "$DIR/order.txt" > "$TMP/all"
+. "$HERE/partlib.sh"
+awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); gsub(/\./, "/"); sub(/^.*\//, ""); if ($0 != "") print }' "$DIR/order.txt" > "$TMP/all"
 # requirement closure, in order.txt order
 for n in $(cat "$TMP/all"); do
-    awk -v n="$n" '/^# REQUIRES/ { v = $0; sub(/^# REQUIRES[ \t]+/, "", v); gsub(/[ \t\r]/, "", v); if (v != "none") { gsub(/,/, " ", v); print n ": " v } }' "$DIR/$n.vtra"
+    awk -v n="$n" '/^# REQUIRES/ { v = $0; sub(/^# REQUIRES[ \t]+/, "", v); gsub(/[ \t\r]/, "", v); if (v != "none") { gsub(/,/, " ", v); print n ": " v } }' "$(part_file "$DIR" "$n")"
 done > "$TMP/reqs"
 if [ -z "$PARTS" ]; then
     cp "$TMP/all" "$TMP/want"
@@ -63,7 +64,7 @@ for n in $(cat "$TMP/want"); do grep -qx "$n" "$TMP/all" || { echo "mkunit: unkn
 mkdir "$TMP/dir"
 cp "$TMP/order.txt" "$TMP/dir/order.txt"
 cp "$DIR/constants.tbl" "$TMP/dir/constants.tbl"
-for n in $(cat "$TMP/order.txt"); do cp "$DIR/$n.vtra" "$TMP/dir/$n.vtra"; done
+for n in $(cat "$TMP/order.txt"); do cp "$(part_file "$DIR" "$n")" "$TMP/dir/$n.vtra"; done
 if [ -n "$QUIET" ]; then
     sh "$TOOLS/amalgam.sh" --dir "$TMP/dir" --out "$TMP/unit.vtra" --arena-mb 48 >/dev/null || exit 1
 else

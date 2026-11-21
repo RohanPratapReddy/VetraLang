@@ -5,6 +5,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
+. "$HERE/../core/partlib.sh"
 t_init ladder_types_selftest
 t_primitive || { echo "FAIL selftest/primitive"; exit 1; }
 PARTS=$ROOT/platform/vdk/compiler/parts
@@ -15,7 +16,7 @@ if PRIMITIVE=$PRIMITIVE sh "$HERE/run.sh" > "$T_DIR/base.out" 2>&1; then t_pass 
 # mutant_part NAME FILE FROM TO : a copy of the part directory with one line of a part changed
 mutant_part() {
     mp_dir=$T_DIR/parts.$1
-    rm -rf "$mp_dir"; mkdir -p "$mp_dir"; cp "$PARTS"/*.vtra "$PARTS"/order.txt "$PARTS"/constants.tbl "$PARTS"/*.table "$mp_dir/" 2>/dev/null
+    rm -rf "$mp_dir"; mkdir -p "$mp_dir"; part_flat_copy "$PARTS" "$mp_dir"
     awk -v from="$3" -v to="$4" 'index($0, from) && !done { i = index($0, from); $0 = substr($0, 1, i - 1) to substr($0, i + length(from)); done = 1 } { print }' "$mp_dir/$2.vtra" > "$mp_dir/$2.new"
     if cmp -s "$mp_dir/$2.vtra" "$mp_dir/$2.new"; then t_fail "mutant_$1" "the mutation did not change $2"; return; fi
     mv "$mp_dir/$2.new" "$mp_dir/$2.vtra"

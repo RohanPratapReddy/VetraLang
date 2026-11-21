@@ -9,6 +9,8 @@ export LC_ALL=C
 . "$HERE/../tools/lib.sh"
 t_init core
 PARTS=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
+. "$HERE/partlib.sh"
+MSG_EXTRA=$PARTS/foundation/reporting/messages_extra.table; [ -f "$MSG_EXTRA" ] || MSG_EXTRA=$PARTS/messages_extra.table
 CORE_PARTS=state,strings,syscalls,hashing,messages,diagnostics,regions
 MIN=${CORE_MIN:-300}
 t_primitive || { echo "FAIL core/primitive: the primitive compiler is not available"; exit 1; }

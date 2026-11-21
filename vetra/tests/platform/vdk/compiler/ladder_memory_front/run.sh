@@ -13,6 +13,7 @@ SRC=${PARTS_DIR:-$ROOT/platform/vdk/compiler/parts}
 : "${PRIMITIVE_DEBUG:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"
+. "$HERE/../core/partlib.sh"
 t_init ladder_memory_front
 PARTS="state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types"
 UNITS=${UNITS:-$HERE/units}
@@ -21,7 +22,7 @@ for f in "$UNITS"/*.vtra; do
     n=$(basename "$f" .vtra)
     d=$T_DIR/parts.$n
     rm -rf "$d"; mkdir -p "$d"
-    for p in $PARTS; do cp "$SRC/$p.vtra" "$d/" || { t_fail "units/$n" "missing part $p"; continue 2; }; done
+    for p in $PARTS; do cp "$(part_file "$SRC" "$p")" "$d/" || { t_fail "units/$n" "missing part $p"; continue 2; }; done
     cp "$SRC/constants.tbl" "$d/"
     for p in $PARTS; do echo "$p"; done > "$d/order.txt"
     sh "$ROOT/platform/vdk/tools/amalgam.sh" --dir "$d" --out "$d/unit.vtra" > "$d/amalgam.log" 2>&1 || { t_fail "units/$n" "amalgam: $(head -c 300 "$d/amalgam.log" | tr '\n' '|')"; continue; }

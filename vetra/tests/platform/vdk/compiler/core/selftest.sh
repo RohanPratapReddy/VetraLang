@@ -5,6 +5,7 @@
 # Environment: PRIMITIVE (built when unset), TMPDIR. Exit 0 only if every mutant was caught and the clean run passed.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../../.." && pwd)
+. "$HERE/partlib.sh"
 case ${TMPDIR:-} in "") TMPDIR=/tmp ;; esac
 mkdir -p "$TMPDIR" || exit 99
 M=$(mktemp -d "$TMPDIR/core-selftest.XXXXXX") || exit 99
@@ -24,8 +25,8 @@ mkdir -p "$M/tree/platform"; ln -s "$ROOT/platform/vdk" "$M/tree/platform/vdk"
 # private copy of the core parts (mutants edit this one)
 mkparts() {
     rm -rf "$M/parts"; mkdir -p "$M/parts"
-    for p in state strings syscalls hashing messages diagnostics regions; do cp "$ROOT/platform/vdk/compiler/parts/$p.vtra" "$M/parts/"; done
-    cp "$ROOT/platform/vdk/compiler/parts/constants.tbl" "$ROOT/platform/vdk/compiler/parts/messages_extra.table" "$M/parts/"
+    for p in state strings syscalls hashing messages diagnostics regions; do cp "$(part_file "$ROOT/platform/vdk/compiler/parts" "$p")" "$M/parts/"; done
+    cp "$ROOT/platform/vdk/compiler/parts/constants.tbl" "$ROOT/platform/vdk/compiler/parts/foundation/reporting/messages_extra.table" "$M/parts/"
     printf 'state\nstrings\nsyscalls\nhashing\nmessages\ndiagnostics\nregions\n' > "$M/parts/order.txt"
 }
 run_core() { ( cd "$M/tree/tests/platform/vdk/compiler/core" && PARTS_DIR=$1 TMPDIR=$M CORE_MIN=${CORE_MIN:-300} sh ./run.sh > "$M/out.txt" 2>&1 ); RC=$?; }
@@ -58,7 +59,7 @@ cp "$HERE/sections.sh" "$M/tree/tests/platform/vdk/compiler/core/sections.sh"
 mutant() {   # name, file, sed expression, check prefix that must fail
     mkparts
     sed "$3" "$M/parts/$2" > "$M/parts/$2.new" && mv "$M/parts/$2.new" "$M/parts/$2"
-    if cmp -s "$ROOT/platform/vdk/compiler/parts/$2" "$M/parts/$2"; then bad "mutant_$1" "the edit changed nothing"; return; fi
+    if cmp -s "$(part_file "$ROOT/platform/vdk/compiler/parts" "${2%.vtra}")" "$M/parts/$2"; then bad "mutant_$1" "the edit changed nothing"; return; fi
     run_core "$M/parts"
     if [ "$RC" != 0 ] && grep -q "^FAIL core/$4" "$M/out.txt"; then ok; else bad "mutant_$1" "the layer did not fail on $4 (status $RC): $(grep -m2 '^FAIL' "$M/out.txt" | tr '\n' '|')"; fi
 }

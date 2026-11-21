@@ -17,7 +17,7 @@ export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 t_init ladder_sum_front
 d=$T_DIR/parts
 rm -rf "$d"; mkdir -p "$d"
-cp "$SRC"/*.vtra "$SRC/order.txt" "$SRC/constants.tbl" "$d/" 2>/dev/null
+cp -R "$SRC"/. "$d"/
 sh "$ROOT/platform/vdk/tools/amalgam.sh" --dir "$d" --out "$d/unit.vtra" --entry none --arena-mb 48 > "$d/amalgam.log" 2>&1 \
     || { t_fail build "amalgam: $(head -c 300 "$d/amalgam.log" | tr '\n' '|')"; t_summary; exit 1; }
 cp "$d/unit.vtra" "$T_DIR/dump.vtra"

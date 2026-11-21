@@ -16,6 +16,7 @@ SRC=$ROOT/platform/vdk/compiler/parts
 : "${PRIMITIVE_DEBUG:=unused}" "${PRIMITIVE_SELFTEST:=unused}"
 export PRIMITIVE_DEBUG PRIMITIVE_SELFTEST
 . "$PRIM/lib.sh"
+. "$HERE/../core/partlib.sh"
 t_init frontend
 REFERENCE=${REFERENCE:-$PRIMITIVE}
 [ -x "$REFERENCE" ] || { echo "FAIL frontend: no executable reference compiler: $REFERENCE"; exit 99; }
@@ -30,7 +31,7 @@ build_unit() {
     bu_parts=${*:-$PARTS}
     bu_dir=$T_DIR/parts.$$
     rm -rf "$bu_dir"; mkdir -p "$bu_dir"
-    for bu_p in $bu_parts; do cp "$SRC/$bu_p.vtra" "$bu_dir/" || return 1; done
+    for bu_p in $bu_parts; do cp "$(part_file "$SRC" "$bu_p")" "$bu_dir/" || return 1; done
     cp "$SRC/constants.tbl" "$bu_dir/"
     for bu_p in $bu_parts; do echo "$bu_p"; done > "$bu_dir/order.txt"
     sh "$ROOT/platform/vdk/tools/amalgam.sh" --dir "$bu_dir" --out "$bu_dir/unit.vtra" > "$bu_dir/amalgam.log" 2>&1 || { cat "$bu_dir/amalgam.log"; return 1; }

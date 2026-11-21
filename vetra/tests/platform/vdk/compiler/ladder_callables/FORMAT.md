@@ -1,6 +1,6 @@
 # ladder_callables: the layer of language level 11 (callable values, object and class references)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_eleven_callables.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_M.md`.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_eleven_callables.md`, contract `platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_M.md`.
 
 | Group | What it proves |
 | :--- | :--- |

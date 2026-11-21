@@ -1,5 +1,5 @@
 #!/bin/sh
-# tests/platform/vdk/compiler/ladder_secrets/unchanged_four.sh : the baseline lad.f.pin of platform/vdk/compiler/parts/LADDER_INTERFACES_F.md. Every case of the categories below level 4 of
+# tests/platform/vdk/compiler/ladder_secrets/unchanged_four.sh : the baseline lad.f.pin of platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_F.md. Every case of the categories below level 4 of
 # ../ladder_levels/cases (read only) is compiled twice with its own options, once at the level of its category (1 when the CATEGORY file has no lang= key) and once at
 #   --lang 4 (a --lang in the case .flags is replaced; a case that asks for --lang 0 is skipped): an accepted case must give identical bytes (and an identical token dump
 #   when it has a .tok), a rejected case an identical exit status and diagnostic, unless the case is listed in allow_four.list (case name, TAB, the exact first

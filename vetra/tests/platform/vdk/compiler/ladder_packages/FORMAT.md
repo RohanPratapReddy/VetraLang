@@ -1,6 +1,6 @@
 # ladder_packages: the layer of language level 5 (directory packages)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over `cases/<name>.case/`, a directory tree whose root unit is `main.vtra`. Specification: `platform/vdk/compiler/spec/level_five_packages.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_G.md`. Expectations are hand values, the specification text or a byte comparison with a hand written single file twin; never the compiler under test.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over `cases/<name>.case/`, a directory tree whose root unit is `main.vtra`. Specification: `platform/vdk/compiler/spec/level_five_packages.md`, contract `platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_G.md`. Expectations are hand values, the specification text or a byte comparison with a hand written single file twin; never the compiler under test.
 
 | File in a case | Meaning |
 | :--- | :--- |

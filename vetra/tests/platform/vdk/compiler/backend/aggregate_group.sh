@@ -13,9 +13,10 @@ AGG_OK=1
 build_aggregate_driver() {
     U=$AGGD/unit; mkdir -p "$U"; : > "$U/order.txt"
     while read -r p; do
-        case $p in ''|'#'*|driver) continue ;; esac
-        [ -f "$PARTS/$p.vtra" ] || { t_fail aggregate_build "missing part $p.vtra"; return 1; }
-        cp "$PARTS/$p.vtra" "$U/$p.vtra"; echo "$p" >> "$U/order.txt"
+        case $p in ''|'#'*|*driver) continue ;; esac
+        pp=$PARTS/$p.vtra; p=${p##*/}
+        [ -f "$pp" ] || { t_fail aggregate_build "missing part $p.vtra"; return 1; }
+        cp "$pp" "$U/$p.vtra"; echo "$p" >> "$U/order.txt"
     done < "$PARTS/order.txt"
     cp "$PARTS/constants.tbl" "$U/constants.tbl"
     sh "$TOOLS/amalgam.sh" --dir "$U" --out "$U/unit.vtra" --arena-mb 48 > "$U/amalgam.log" 2>&1 \

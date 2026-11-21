@@ -13,6 +13,7 @@ SRC=$ROOT/platform/vdk/compiler/parts
 : "${PRIMITIVE_SELFTEST:=unused}" "${PRIMITIVE_DEBUG:=unused}"
 export PRIMITIVE_SELFTEST PRIMITIVE_DEBUG
 . "$PRIM/lib.sh"
+. "$HERE/../core/partlib.sh"
 t_init ladder_intrinsics_selftest
 W=$T_DIR/m; mkdir -p "$W"
 if [ -z "${CANDIDATE:-}" ]; then
@@ -30,9 +31,9 @@ if run_levels "$CANDIDATE" "$LEVELS/cases" $CATS; then t_pass faithful_passes; e
 mutant() { # name file sed-expression categories
     name=$1; file=$2; expr=$3; shift 3
     rm -rf "$W/p"; mkdir -p "$W/p"
-    cp "$SRC"/*.vtra "$SRC/order.txt" "$SRC/constants.tbl" "$W/p/"
+    part_flat_copy "$SRC" "$W/p"
     sed "$expr" "$W/p/$file" > "$W/p/$file.new" && mv "$W/p/$file.new" "$W/p/$file"
-    if cmp -s "$W/p/$file" "$SRC/$file"; then t_fail "mutant/$name" "the defect changed nothing"; return; fi
+    if cmp -s "$W/p/$file" "$(part_file "$SRC" "${file%.vtra}")"; then t_fail "mutant/$name" "the defect changed nothing"; return; fi
     if ! sh "$ROOT/platform/vdk/tools/amalgam.sh" --dir "$W/p" --out "$W/p/unit.vtra" --arena-mb 48 --entry dr_run > "$W/p/amalgam.log" 2>&1; then t_fail "mutant/$name" "amalgam: $(tail -n 2 "$W/p/amalgam.log" | tr '\n' '|')"; return; fi
     if ! "$PRIMITIVE" "$W/p/unit.vtra" -o "$W/p/cand" --arena-mb 24 > "$W/p/pc.out" 2>&1; then t_fail "mutant/$name" "the defective unit does not build: $(head -c 200 "$W/p/pc.out")"; return; fi
     if run_levels "$W/p/cand" "$LEVELS/cases" "$@"; then t_fail "mutant/$name" "the corpus accepted the defect"; else t_pass "mutant/$name"; fi

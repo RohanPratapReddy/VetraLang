@@ -405,7 +405,7 @@ Not provided, with reasons: recursive text macro expansion, implicit built-in ru
 | `vetra/build.vtramk` | present, empty (0 bytes) |
 | content-hash staleness in practice | used by the shell tooling that exists: `amalgam.sh --check`, `gen_messages.sh --check`, `generate_templates.sh --check`, `extract_*.sh --check` re-generate and compare |
 | the bootstrap chain | `build_chain.sh` is the existing build script: seven ordered steps, one fixed point |
-| dependency graph of the repository | `platform/vdk/compiler/parts/order.txt` is the only ordering authority for parts; "a part may only require parts listed above it" |
+| dependency graph of the repository | `platform/vdk/compiler/parts/order.txt` (nested part paths) is the only ordering authority for parts; "a part may only require parts listed above it" |
 
 The shell `--check` pattern ("regenerate, diff, fail on drift") is the working precursor of the `.vtramk` content-hash rule and is what the plan keeps for generated tables.
 

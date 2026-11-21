@@ -46,6 +46,36 @@ am "$C"; t_assert_rc requires_must_be_earlier 1
 t_assert_err_re requires_message 'part beta requires alpha, which is not earlier'
 printf 'alpha\nbeta\n' > "$C/order.txt"
 
+# ---- nested part paths: the order file names folders, the unit and the headers keep the leaf names
+N=$T_DIR/nest; newcomp "$N" base/alpha ext.sub.beta
+mkdir -p "$N/base" "$N/ext/sub"
+part "$N/base" alpha none 'aa_*' "$BODY_A"
+part "$N/ext/sub" beta alpha 'bb_*' "$BODY_B"
+am "$N"
+t_assert_rc nested_paths_rc 0
+t_assert_eq nested_header_uses_leaf_names "$(sed -n 3p "$N/out.vtra")" '# parts, in order: alpha beta'
+if cmp -s "$N/out.vtra" "$C/out.vtra"; then t_pass nested_unit_equals_flat_unit; else t_fail nested_unit_equals_flat_unit "the nested tree produced other bytes"; fi
+printf 'base/alpha\next/sub/missing\n' > "$N/order.txt"
+am "$N"; t_assert_rc nested_missing_part_rejected 1
+t_assert_err_re nested_missing_message 'part file not found: .*ext/sub/missing.vtra'
+printf 'alpha\nbeta\n' > "$N/order.txt"
+am "$N"; t_assert_rc leaf_names_resolved_in_tree 0
+# the layout check: orphans, vpi module lists
+CL=$TOOLS/check_parts_layout.sh
+printf 'base/alpha\next/sub/beta\n' > "$N/order.txt"
+rm -f "$N/out.vtra"
+t_exec sh "$CL" --dir "$N" --write
+t_assert_rc layout_write_then_check 0
+t_exec sh "$CL" --dir "$N"
+t_assert_rc layout_clean_tree_ok 0
+part "$N/base" stray none 'ss_*' '$fn:"ss_one"() -> int64 { $ret 1; }'
+t_exec sh "$CL" --dir "$N"
+t_assert_rc layout_orphan_rejected 1
+rm -f "$N/base/stray.vtra"
+printf '$lang: 1;\n$pub $module: alpha;\n$pub $module: ghost;\n$export: $all;\n' > "$N/base/vpi.vtra"
+t_exec sh "$CL" --dir "$N"
+t_assert_rc layout_vpi_module_mismatch_rejected 1
+
 # ---- determinism, check mode
 cp "$C/out.vtra" "$T_DIR/first.vtra"
 am "$C"; t_assert_rc regenerate_rc 0

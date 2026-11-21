@@ -1,6 +1,6 @@
 # ladder_string_values: the layer of language level 14 (string values)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_fourteen_string_values.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_P.md`.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_fourteen_string_values.md`, contract `platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_P.md`.
 
 | Group | What it proves |
 | :--- | :--- |

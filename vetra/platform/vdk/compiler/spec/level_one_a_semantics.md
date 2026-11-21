@@ -1,6 +1,6 @@
 # Language level 1a: typing, evaluation and lowering
 
-Normative. Syntax: `level_one_a_grammar.md`. Messages: `level_one_a_diagnostics.md` (keys such as `const.cycle` are catalogue keys). Hooks named here are defined in `../parts/LADDER_INTERFACES.md`. Byte sequences are in `ladder_templates.table` (each row assembled and decoded with GNU `as`/`objdump`). All statements about level 0 were checked against the bootstrap compiler built by `sh build_chain.sh` (examples at the end).
+Normative. Syntax: `level_one_a_grammar.md`. Messages: `level_one_a_diagnostics.md` (keys such as `const.cycle` are catalogue keys). Hooks named here are defined in `../parts/ladder/contracts/LADDER_INTERFACES.md`. Byte sequences are in `ladder_templates.table` (each row assembled and decoded with GNU `as`/`objdump`). All statements about level 0 were checked against the bootstrap compiler built by `sh build_chain.sh` (examples at the end).
 
 ## 1. Unit and level (F1.01, F1.02)
 

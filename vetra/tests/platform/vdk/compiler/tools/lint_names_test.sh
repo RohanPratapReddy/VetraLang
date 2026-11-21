@@ -22,7 +22,7 @@ viol() {
 
 # ---- clean tree
 fresh clean
-mkf platform/vdk/compiler/parts/state.vtra '# PART state
+mkf platform/vdk/compiler/parts/foundation/runtime/state.vtra '# PART state
 $fn:"st_get"(int64 slot) -> int64 { $ret slot; }
 $fn:"st_six"(int64 a, int64 b, int64 c, int64 d, int64 e, int64 f) -> int64 { $ret a; }'
 mkf docs/x86_64.md 'uses uint8 and x86_64 and ERR_BOOT_002; an explanation of planets and stages and the planner'

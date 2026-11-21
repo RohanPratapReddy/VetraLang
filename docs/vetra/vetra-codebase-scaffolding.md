@@ -303,7 +303,7 @@ vetra/
 │   ├── README.md                                # BUILT: bootstrap overview
 │   ├── build_chain.sh                           # BUILT: the reproducibility chain (primitive -> bootstrap compiler -> rebuilt compiler, byte comparison)
 │   │   ├── spec/                                # BUILT: the compiler contract, language ladder, level grammars, semantics and diagnostics, message and template tables
-│   │   ├── parts/                               # BUILT: the part files (*.vtra, order.txt, constants.tbl, messages tables) and the interface documents (INTERFACES.md, FRONTEND_, BACKEND_, LADDER_)
+│   │   ├── parts/                               # BUILT: the part tree as nested modules (foundation/{runtime,reporting}, lexing, syntax/{expressions,statements,declarations}, semantics, features/{aggregates,memory,sums,floats,strings,generics,traits,secrets,intrinsics,expanders}, codegen/templates, driver, ladder/contracts), each with vpi.vtra and README.md; order.txt (nested paths), unlisted.txt and constants.tbl at the root; the interface documents live in their modules
 │   │   └── unit/                                # BUILT: generated unit compiler.vtra (committed, checked by `amalgam.sh --check`) and verify_reproducibility.vtra
 │   ├── vdk/gate/                                # BUILT: the self-hosted gate programs (sha256, sha256sum, compare_files, gate_common) and build_gate.sh
 │   ├── vdk/lib/                                 # BUILT: language support libraries (mem, str, hash, fmt, diag), import root alias `bt`, and README.md

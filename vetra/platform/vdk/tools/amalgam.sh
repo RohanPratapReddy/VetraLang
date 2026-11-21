@@ -1,12 +1,12 @@
 #!/bin/sh
-# amalgam.sh : builds platform/vdk/compiler/unit/compiler.vtra from the part files of platform/vdk/compiler/parts (POSIX sh + awk).
+# amalgam.sh : builds platform/vdk/compiler/unit/compiler.vtra from the nested part tree of platform/vdk/compiler/parts (POSIX sh + awk).
 #
 # Usage: sh amalgam.sh [--check] [--budget] [--dir DIR] [--order FILE] [--consts FILE] [--out FILE] [--arena-mb N] [--entry FUNCTION|none]
 #   (no mode)  generate: check the parts, substitute constants, write the generated unit, print the symbol budget
 #   --check    regenerate into a temporary file and compare it with the committed generated unit; exit 1 if it is stale or missing
 #   --budget   run every check and print the budget, write nothing
-#   --dir      directory of part files <name>.vtra and the default order and constants files   (default platform/vdk/compiler/parts)
-#   --order    order file: one part name per line (no extension), '#' comments and blank lines ignored; the ONLY ordering authority
+#   --dir      directory of the part tree (<path>.vtra, nested folders allowed) and the default order and constants files   (default platform/vdk/compiler/parts)
+#   --order    order file: one part path per line, nested like foundation/runtime/state or foundation.runtime.state (no extension; the leaf is the part name), '#' comments and blank lines ignored; the ONLY ordering authority
 #   --consts   constants table for subst_consts.awk                                            (default <dir>/constants.tbl)
 #   --out      generated unit                                                                  (default platform/vdk/compiler/unit/compiler.vtra)
 #   --arena-mb the --arena-mb the primitive compiler will be given (default 48): sets the symbol ceiling and the source cap
@@ -65,16 +65,38 @@ trap 'exit 130' INT TERM
 ERRS=0
 fail() { echo "amalgam: error: $*" >&2; ERRS=$((ERRS + 1)); }
 
-# ---- order file -> $TMP/names (one per line)
-awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); if ($0 != "") print }' "$ORDER" > "$TMP/names"
-[ -s "$TMP/names" ] || fail "order file lists no parts: $ORDER"
+# ---- order file -> $TMP/paths (one nested part path per line, folders separated by '/', '.' accepted as a separator),
+#      $TMP/names (the leaf names: the part names every header, REQUIRES line and the generated unit use), $TMP/map (leaf TAB path)
+awk '{ sub(/#.*/, ""); gsub(/[ \t\r]/, ""); gsub(/\./, "/"); if ($0 != "") print }' "$ORDER" > "$TMP/paths"
+[ -s "$TMP/paths" ] || fail "order file lists no parts: $ORDER"
+# a bare leaf name that has no file beside the order file is looked up in the nested tree (it must be unique there)
+: > "$TMP/paths.resolved"
+while read -r path; do
+    case $path in
+        */*|*[!a-z0-9_]*) echo "$path" >> "$TMP/paths.resolved" ;;
+        *) if [ -f "$DIR/$path.vtra" ]; then echo "$path" >> "$TMP/paths.resolved"
+           else
+               found=$(cd "$DIR" && find . -name "$path.vtra" | sed 's|^\./||; s|\.vtra$||')
+               case $found in
+                   '') echo "$path" >> "$TMP/paths.resolved" ;;
+                   *"
+"*) fail "part name $path is ambiguous in $DIR: $(echo $found)" ;;
+                   *) echo "$found" >> "$TMP/paths.resolved" ;;
+               esac
+           fi ;;
+    esac
+done < "$TMP/paths"
+mv "$TMP/paths.resolved" "$TMP/paths"
+awk '{ n = $0; sub(/^.*\//, "", n); printf "%s\t%s\n", n, $0 }' "$TMP/paths" > "$TMP/map"
+cut -f1 "$TMP/map" > "$TMP/names"
 dups=$(LC_ALL=C sort "$TMP/names" | uniq -d)
-for d in $dups; do fail "part listed twice in the order file: $d"; done
-while read -r name; do
-    case $name in *[!a-z0-9_]*|[!a-z]*) fail "bad part name '$name' (lowercase letters, digits, underscore; must start with a letter)" ;; esac
-    [ -f "$DIR/$name.vtra" ] || fail "part file not found: $DIR/$name.vtra"
-done < "$TMP/names"
+for d in $dups; do fail "part listed twice in the order file (the leaf name must be unique across folders): $d"; done
+while read -r path; do
+    case $path in *[!a-z0-9_/]*|[!a-z]*|*/|*//*|*/[!a-z]*) fail "bad part path '$path' (lowercase letters, digits, underscore; each folder and the part must start with a letter)" ;; esac
+    [ -f "$DIR/$path.vtra" ] || fail "part file not found: $DIR/$path.vtra"
+done < "$TMP/paths"
 [ "$ERRS" -eq 0 ] || exit 1
+pf() { awk -F'\t' -v n="$1" '$1 == n { print d "/" $2 ".vtra"; exit }' d="$DIR" "$TMP/map"; }
 
 # ---- headers -> $TMP/meta, requirement order
 : > "$TMP/meta"
@@ -106,7 +128,7 @@ while read -r name; do
             req = ("REQUIRES" in seen) ? seen["REQUIRES"] : ""
             gsub(/[ \t]/, "", req); if (req == "none") req = ""
             printf "META\t%s\t%s\t%s\n", want, ("PROVIDES" in seen) ? seen["PROVIDES"] : "", req
-        }' "$DIR/$name.vtra" > "$TMP/hdr"
+        }' "$(pf "$name")" > "$TMP/hdr"
     grep '^error:' "$TMP/hdr" | while read -r line; do echo "amalgam: $line" >&2; done
     grep -q '^error:' "$TMP/hdr" && ERRS=$((ERRS + 1))
     awk -F'\t' '/^META/ { printf "part\t%s\t%s\n", $2, $3 }' "$TMP/hdr" >> "$TMP/meta"
@@ -122,7 +144,7 @@ done < "$TMP/names"
 # ---- declarations, duplicates, budget
 : > "$TMP/decls"
 while read -r name; do
-    awk -f "$HERE/decls.awk" -v label="$name" "$DIR/$name.vtra" >> "$TMP/decls"
+    awk -f "$HERE/decls.awk" -v label="$name" "$(pf "$name")" >> "$TMP/decls"
 done < "$TMP/names"
 case $ARENA in
     1[7-9]|2*|30|31|32|33) CEIL=16384 ;;
@@ -141,7 +163,7 @@ grep -q '^error:' "$TMP/check" && ERRS=$((ERRS + 1))
 } > "$TMP/unit"
 while read -r name; do
     echo "# ---- part: $name ----" >> "$TMP/unit"
-    awk -f "$HERE/subst_consts.awk" -v table="$CONSTS" "$DIR/$name.vtra" >> "$TMP/unit" 2> "$TMP/subst.err" || {
+    awk -f "$HERE/subst_consts.awk" -v table="$CONSTS" "$(pf "$name")" >> "$TMP/unit" 2> "$TMP/subst.err" || {
         sed "s|^|amalgam: error: |" "$TMP/subst.err" >&2; ERRS=$((ERRS + 1)); }
 done < "$TMP/names"
 [ "$ERRS" -eq 0 ] || exit 1

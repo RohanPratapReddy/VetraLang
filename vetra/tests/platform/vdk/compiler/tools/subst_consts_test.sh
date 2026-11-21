@@ -158,7 +158,7 @@ for a in $AWKS; do
 done
 
 # the real constants table of the compiler parts is accepted and defines the names the state part uses
-t_exec awk -f "$AWKSRC" -v table="$ROOT/platform/vdk/compiler/parts/constants.tbl" "$ROOT/platform/vdk/compiler/parts/state.vtra"
+t_exec awk -f "$AWKSRC" -v table="$ROOT/platform/vdk/compiler/parts/constants.tbl" "$ROOT/platform/vdk/compiler/parts/foundation/runtime/state.vtra"
 t_assert_rc real_table_accepts_state_part 0
 grep -v '^#' "$T_DIR/out" > "$T_DIR/code"; if grep -Eq 'SL_|ST_BYTES' "$T_DIR/code"; then t_fail real_table_leaves_no_names; else t_pass real_table_leaves_no_names; fi
 t_summary

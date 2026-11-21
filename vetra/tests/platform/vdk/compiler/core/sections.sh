@@ -5,7 +5,7 @@ section_build_and_budget() {
     t_assert_eq all_core_parts_assemble_and_run "$(cat "$W/allcore.out")" "copy 0 move 0 set 0 eq 0"
     # style rules of the part files (lint_names.sh): names, parameter counts, function length
     rm -rf "$W/coreparts"; mkdir -p "$W/coreparts"
-    for p in $(echo "$CORE_PARTS" | tr ',' ' '); do cp "$PARTS/$p.vtra" "$W/coreparts/"; done
+    for p in $(echo "$CORE_PARTS" | tr ',' ' '); do cp "$(part_file "$PARTS" "$p")" "$W/coreparts/"; done
     t_exec sh "$TOOLS/lint_names.sh" --root "$ROOT" --parts "$W/coreparts" --style-only
     t_assert_rc style_lint_core_parts 0
     t_exec sh "$TOOLS/gen_messages.sh" --check --dir "$PARTS"
@@ -16,7 +16,7 @@ section_build_and_budget() {
     if grep -Eq '^amalgam: symbol budget: [0-9]+ of [0-9]+ live symbols \([0-9.]+%\) at --arena-mb 48$' "$W/budget.err"; then t_pass budget_line_format; else t_fail budget_line_format "no budget line: $(head -c 300 "$W/budget.err" | tr '\n' '|')"; fi
     if grep -q '^amalgam: parts=7 ' "$W/budget.err"; then t_pass budget_part_count; else t_fail budget_part_count "$(grep '^amalgam: parts' "$W/budget.err")"; fi
     used=$(sed -n 's/^amalgam: symbol budget: \([0-9]*\) of.*/\1/p' "$W/budget.err")
-    mine=$(for p in $(echo "$CORE_PARTS" | tr ',' ' '); do cat "$PARTS/$p.vtra"; done | awk '
+    mine=$(for p in $(echo "$CORE_PARTS" | tr ',' ' '); do cat "$(part_file "$PARTS" "$p")"; done | awk '
         /^#/ { next }
         /^\$fn:"/ { nfn++; s = $0; sub(/^[^(]*\(/, "", s); sub(/\).*$/, "", s); gsub(/[ \t]/, "", s); if (s != "") npar += split(s, a, ",") }
         /^\$buf\[/ { nbuf++ }
@@ -343,7 +343,7 @@ section_diagnostics() {
           if (kind == "template") { if (msg !~ /: errno <n>$/) next; sub(/: errno <n>$/, "", msg) }
           else if (kind != "fixed" && kind != "instance") next
           sub(/^ERR_BOOT_0*/, "", tag); n++; printf "%d\t%d\t%s\n", n, tag, msg; last = n }
-        END { printf "count %d\n", last }' "$ROOT/platform/vdk/compiler/spec/primitive_messages.table" "$PARTS/messages_extra.table" > "$W/dump.want"
+        END { printf "count %d\n", last }' "$ROOT/platform/vdk/compiler/spec/primitive_messages.table" "$MSG_EXTRA" > "$W/dump.want"
     lines diag.message_table "$W/dump.out" "$W/dump.want"
     dgrun unknown
     t_assert_eq diag.unknown_ids "$(cat "$W/d.out")" "unknown message|unknown message|unknown message|11"

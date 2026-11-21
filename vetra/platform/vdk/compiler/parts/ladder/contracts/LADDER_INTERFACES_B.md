@@ -253,7 +253,7 @@ Cross-role requests: a missing function or constant is asked of its owner by edi
 2. The eight new part files, empty (header only, `# LEVEL L0`, correct `REQUIRES` and `PROVIDES`); `memory_templates` is created by the generator (step 5); `sh tools/amalgam.sh --check` (after regenerating) must pass with the stubs.
 3. `constants.tbl`: the three new sections `memory lexer`, `memory types`, `memory front`, `memory back` and the shared values of section 3 (including the four changed values); the unit and every level-0 and level-1a test must still pass.
 4. `messages_extra.table`: append the rows of `../../spec/ladder_messages_b.table` after those of `ladder_messages.table`; run `sh tools/gen_messages.sh`.
-5. `tools/generate_templates.sh`: a second ladder table: options `--memory-table FILE` (default `spec/ladder_templates_b.table`), `--memory-out FILE`, `--memory-stdout`, output `compiler/parts/memory_templates.vtra` with functions `xv_<id>` (same row format, same checks); `--check` verifies it too. Run it.
+5. `tools/generate_templates.sh`: a second ladder table: options `--memory-table FILE` (default `spec/ladder_templates_b.table`), `--memory-out FILE`, `--memory-stdout`, output `compiler/parts/features/memory/memory_templates.vtra` with functions `xv_<id>` (same row format, same checks); `--check` verifies it too. Run it.
 6. `tests/platform/vdk/compiler/ladder_levels/FORMAT.md` (append-only): the categories of section 10; `cases/<category>/CATEGORY` files already exist.
 7. Run the full suite: the unit is unchanged in behaviour.
 

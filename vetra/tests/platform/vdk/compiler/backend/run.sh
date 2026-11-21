@@ -8,6 +8,7 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 export LC_ALL=C
 . "$HERE/../tools/lib.sh"
+. "$HERE/../core/partlib.sh"
 t_init backend
 t_primitive || { t_fail setup "cannot build the primitive compiler"; t_summary; exit 1; }
 [ -x "$PRIMITIVE" ] || { t_fail setup "no primitive compiler: $PRIMITIVE"; t_summary; exit 1; }
@@ -28,8 +29,8 @@ build_driver() {
     mkdir -p "$U" || return 1
     : > "$U/order.txt"
     for p in $UNIT_PARTS; do
-        [ -f "$PARTS/$p.vtra" ] || { t_fail build "missing part $p.vtra in $PARTS"; return 1; }
-        cp "$PARTS/$p.vtra" "$U/$p.vtra"
+        pp=$(part_file "$PARTS" "$p"); [ -f "$pp" ] || { t_fail build "missing part $p.vtra in $PARTS"; return 1; }
+        cp "$pp" "$U/$p.vtra"
         echo "$p" >> "$U/order.txt"
     done
     cp "$PARTS/constants.tbl" "$U/constants.tbl" || return 1

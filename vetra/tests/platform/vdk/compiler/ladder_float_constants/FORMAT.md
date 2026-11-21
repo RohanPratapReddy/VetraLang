@@ -1,6 +1,6 @@
 # ladder_float_constants: the layer of language level 13 (the std profile for floats)
 
-`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_thirteen_float_constants.md`, contract `platform/vdk/compiler/parts/LADDER_INTERFACES_O.md`.
+`run.sh` runs a candidate compiler (`CANDIDATE`, default: the committed unit built by the primitive compiler) over the groups below. Specification: `platform/vdk/compiler/spec/level_thirteen_float_constants.md`, contract `platform/vdk/compiler/parts/ladder/contracts/LADDER_INTERFACES_O.md`.
 
 | Group | What it proves |
 | :--- | :--- |
