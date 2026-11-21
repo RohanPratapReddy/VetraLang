@@ -131,7 +131,7 @@ Telemetry updates `thermal_headroom` and a package power budget (watts). When `t
 | backward scheduling | the backward graph from the gradient shadow tree is compiled (async, in the compile queue) into a task graph that mirrors forward in reverse; each backward node is placed by data locality: same device as its saved activations; independent subtrees run on different queues concurrently |
 | recompute vs spill | activation checkpointing decision: when device memory pressure exceeds `high`, the placer chooses recompute (extra flops, no transfer) when `recompute_cost < spill_cost = 2 x bytes / link_bw`, else spill-compress to host |
 | gradient accumulation | accumulation buffers are `device_owned` and updated in place by an `axpy` kernel with versioned writes; across micro-batches the buffer never moves; across devices an all-reduce collective item is inserted |
-| optimizer on device | optimizer state (moments) is co-located with its parameter; the update kernel is fused (`weights-update-and-backpropagation-engine.md`); parameters used by a CPU consumer are mirrored `shared_readonly` after the step through an async copy |
+| optimizer on device | optimizer state (moments) is co-located with its parameter; the update kernel is fused (`../../adv-math-calc/calculus/grad/autograd-engine.md`); parameters used by a CPU consumer are mirrored `shared_readonly` after the step through an async copy |
 | mixed precision | master weights in f32 on the same device as the optimizer; bf16/fp16 working copies fed to the forward kernels |
 | gradient hazards | write-after-read between backward kernels and the optimizer is resolved by versions; the optimizer item depends on the final accumulation fence |
 
@@ -157,4 +157,4 @@ vllm-class serving ([`../../std/ml-dl/std-deep-learning-library.md`](../../std/m
 
 # Cross-Links
 
-[`33-unified-compute-and-memory-command-routing.md`](33-unified-compute-and-memory-command-routing.md) · [`34-unified-compute-and-memory-worked-example.md`](34-unified-compute-and-memory-worked-example.md) · [`../../engines/execution-engine.md`](../../engines/execution-engine.md) · [`../../engines/weights-update-and-backpropagation-engine.md`](../../engines/weights-update-and-backpropagation-engine.md) · [`../../engines/swarm-fabric-and-dcompute-engine.md`](../../engines/swarm-fabric-and-dcompute-engine.md)
+[`33-unified-compute-and-memory-command-routing.md`](33-unified-compute-and-memory-command-routing.md) · [`34-unified-compute-and-memory-worked-example.md`](34-unified-compute-and-memory-worked-example.md) · [`../../engines/execution-engine.md`](../../engines/execution-engine.md) · [`autograd-engine.md`](../../adv-math-calc/calculus/grad/autograd-engine.md) · [`../../engines/swarm-fabric-and-dcompute-engine.md`](../../engines/swarm-fabric-and-dcompute-engine.md)

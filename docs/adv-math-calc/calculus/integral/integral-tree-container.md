@@ -2,8 +2,8 @@
 
 - **NOTE**: New **sub-namespace member** `$std::tree::integral` of the **`std-graph-tree`** package ([`std-data-structures-library.md`](../graphs/std-data-structures-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo / grad` and adds a **10th tree family: integral-rule trees**.
 - **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of integration rules and antiderivatives**. Its leaves are **exactly the 3034 entries** of [`integrals.md`](./integrals.md) (2969 table rows + 65 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
-- **NOTE**: Consumers are the symbolic integrator, the quadrature fallback engine, the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../engines/weights-update-and-backpropagation-engine.md)) for potential/energy/action recovery, the `$std::advmath` integration solvers, and documentation/query tooling.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
+- **NOTE**: Consumers are the symbolic integrator, the quadrature fallback engine, the **Weights Update & Backpropagation Engine** ([`autograd-engine.md`](../grad/autograd-engine.md)) for potential/energy/action recovery, the `$std::advmath` integration solvers, and documentation/query tooling.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__autograd_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
 - **NOTE**: Numbers in §5 and §16 marked *computed* were produced by the generator that built this file from `integrals.md` (source SHA-256 in §16.3). Numbers marked *target* are design budgets to be asserted by the benchmark suite (§15.4), **not measurements**.
 
@@ -47,7 +47,7 @@ flowchart LR
     CACHE["IntegMemoCache<br/>L0 per-lane / L1 shared sharded"]
     EMIT["IntegEmitter<br/>indefinite / definite FTC / parameter-dep"]
     QUAD["QuadratureFallback<br/>Gauss-Kronrod / Monte Carlo"]
-    SYM["Symbolic integrator / WUBE potential recovery"]
+    SYM["Symbolic integrator / autograd engine potential recovery"]
 
     CAT --> BLD --> VIT --> TREE
     TREE --> CACHE --> EMIT
@@ -303,12 +303,12 @@ Patching one rule copies only the 4 ancestor `IntegBranchRecord` entries along t
 ## 10.4 Lazy compilation lanes
 Background compiler lanes populate `prog_id` atomically once without blocking readers.
 
-## 10.5 Interaction with WUBE
-Potential-energy and action-functional recovery in WUBE reads `IntegralTreeView` directly with zero global barriers.
+## 10.5 Interaction with AUTOGRAD ENGINE
+Potential-energy and action-functional recovery in the autograd engine reads `IntegralTreeView` directly with zero global barriers.
 
 ---
 
-# 11. SYMBOLIC / QUADRATURE / WUBE INTEGRATION CONTRACT
+# 11. SYMBOLIC / QUADRATURE / AUTOGRAD ENGINE INTEGRATION CONTRACT
 
 `IntegEmitter` implements the `$std::advmath` symbolic-integration trait: try `IntegralTree.lookup` -> try algebraic/u-sub/IBP rewrite rules (`LeafKind::Rule`) -> if `NoElementaryForm`, dispatch to `QuadratureFallback` (Gauss-Kronrod 21/61-point or Monte Carlo in high dimensions).
 
@@ -403,7 +403,7 @@ $export: {
 
 ## 14.1 Example A — build once, open instantly, look up
 
-```vetra
+```vetra invalid
 at $env:$path::$default <- "std.tree" get { "IntegralTreeBuilder", "IntegralTreeView", "IntegLookupKey", "ArgShape" }
 
 $fn: "integtree_build"(str md_path, str vit_path) -> Result[u64, str] {

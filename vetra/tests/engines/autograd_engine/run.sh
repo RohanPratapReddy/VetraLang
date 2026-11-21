@@ -1,5 +1,5 @@
 #!/bin/sh
-# run.sh : smoke gate of engines/backprop_wube (a few known answer cases); builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh here.
+# run.sh : smoke gate of engines/autograd_engine (a few known answer cases); builds the bootstrap compiler unless BOOT_COMPILER is set, then runs tests/tools/vtest.sh here.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)
 export LC_ALL=C

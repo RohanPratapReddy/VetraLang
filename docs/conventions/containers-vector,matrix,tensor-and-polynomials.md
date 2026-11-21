@@ -665,7 +665,7 @@ $test: "softmax_rows_sum_to_one" {
 | einsum | `np.einsum` (+ `optimize=`) | `torch.einsum` | `jnp.einsum` | `Eigen::Tensor::contract` | `einsum` crates | `$einsum` (planned) |
 | tensordot | `np.tensordot` | `torch.tensordot` | `jnp.tensordot` | `contract` | n/a | `*@` / `$einsum` |
 | DLPack | `np.from_dlpack` | `torch.from_dlpack` | `jax.dlpack` | n/a | n/a | `$dlpack_ptr` |
-| autograd | n/a | `requires_grad` | `jax.grad` | n/a | `burn` | parametric containers (WUBE), [`containers-and-constants.md`](containers-and-constants.md) Section 6A |
+| autograd | n/a | `requires_grad` | `jax.grad` | n/a | `burn` | parametric containers (autograd engine), [`containers-and-constants.md`](containers-and-constants.md) Section 6A |
 
 ---
 

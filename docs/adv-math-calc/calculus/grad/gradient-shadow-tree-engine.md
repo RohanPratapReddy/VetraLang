@@ -1,8 +1,8 @@
 # GRADIENT SHADOW TREE (`GST`) — AST-ALIGNED DERIVATIVE TRAVERSAL, REGEX-DRIVEN RULE MATCHING & ASYNC BACKPROPAGATION-PLAN COMPILATION
 
-- **NOTE**: This specification defines a **second tree built alongside the AST**: the **Gradient Shadow Tree (GST)**. It is **index-aligned with the AST** of [`compilation-engine.md`](../../../engines/compilation-engine.md) (`GstNodeId == AstNodeId`, both `u32` arena ids) and is also built from the Tier-1 bytecode / `$eval` text of [`interpreter-engine.md`](../../../engines/interpreter-engine.md). It **traverses every expression, assignment, equation and statement inside every function and class**, **matches** each node against the **Gradient Tree** rule catalog ([`gradient-tree-container.md`](./gradient-tree-container.md), which indexes all 48961 entries of [`derivatives.md`](./derivatives.md)), using the **`$std::regex` engine** ([`regex-parser-engine.md`](../../../engines/regex-parser-engine.md)) for multi-pattern, fusion and textual matching, and produces **gradient plans** (reverse / forward / checkpointed / local) consumed by the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md), WUBE).
-- **NOTE**: Everything is **asynchronous by default** (per-function `$async` queries, lane-sharded matching, no global barrier). The only synchronous gates are the ones that already exist in the host engines (module DAG gate, symbol-table epoch commit, the atomic publish of a finished plan, the WUBE `@param.chg` commit gate).
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Phase-0 engine dunders (`__wube_*__`) appear only at top level and are only *consumed* here; **this specification introduces no new dunders**. In the state machine every individual state is an individual `$struct: $state_*`.
+- **NOTE**: This specification defines a **second tree built alongside the AST**: the **Gradient Shadow Tree (GST)**. It is **index-aligned with the AST** of [`compilation-engine.md`](../../../engines/compilation-engine.md) (`GstNodeId == AstNodeId`, both `u32` arena ids) and is also built from the Tier-1 bytecode / `$eval` text of [`interpreter-engine.md`](../../../engines/interpreter-engine.md). It **traverses every expression, assignment, equation and statement inside every function and class**, **matches** each node against the **Gradient Tree** rule catalog ([`gradient-tree-container.md`](./gradient-tree-container.md), which indexes all 48961 entries of [`derivatives.md`](./derivatives.md)), using the **`$std::regex` engine** ([`regex-parser-engine.md`](../../../engines/regex-parser-engine.md)) for multi-pattern, fusion and textual matching, and produces **gradient plans** (reverse / forward / checkpointed / local) consumed by the **Weights Update & Backpropagation Engine** ([`autograd-engine.md`](autograd-engine.md), autograd engine).
+- **NOTE**: Everything is **asynchronous by default** (per-function `$async` queries, lane-sharded matching, no global barrier). The only synchronous gates are the ones that already exist in the host engines (module DAG gate, symbol-table epoch commit, the atomic publish of a finished plan, the autograd engine `@param.chg` commit gate).
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Phase-0 engine dunders (`__autograd_*__`) appear only at top level and are only *consumed* here; **this specification introduces no new dunders**. In the state machine every individual state is an individual `$struct: $state_*`.
 - **NOTE**: Items marked **PENDING CONVENTION** use spellings the repository conventions do not list yet (the host engine documents use the same marker). Numbers marked *computed* were produced by the generator that built this file from `derivatives.md` (§18); *target* numbers are design budgets to be asserted by the benchmark plan (§17.4), **not measurements**.
 - **NOTE**: This is a design specification written for Vetra's compiler/runtime/ML-engine implementers. Nothing in it was compiled or run.
 
@@ -50,12 +50,12 @@ flowchart LR
     RX["$std::regex RegexSet<br/>(fusion + text + family)"]
     PLAN["GradPlan<br/>(tape, adjoints, fused kernels)"]
     VIR["VIR grad.* / Tier-1..3 JIT"]
-    WUBE["WeightsUpdateEngine<br/>@grad.acc / @param.chg"]
+    AUTOGRAD["AutogradEngine<br/>@grad.acc / @param.chg"]
 
     SRC --> AST --> GST
     GT <--> GST
     RX <--> GST
-    GST --> PLAN --> VIR --> WUBE
+    GST --> PLAN --> VIR --> AUTOGRAD
 ```
 
 ## 1.4 What "GST" adds on top of existing pieces
@@ -65,7 +65,7 @@ flowchart LR
 | AST (compilation-engine §2.2) | typed program structure | a parallel derivative-oriented annotation tree |
 | Gradient Tree (`gradient-tree-container.md`) | rule lookup by head/shape/name, rule programs, emitter | the **traversal that asks the right question for every node**, composition, activity, planning |
 | `verify_ppl_gradient_continuity` (compile §2.2) | proves param -> loss path is unbroken inside `$ppl` | implemented **as a reachability query on the GST** and extended to all `$fn`/`$cls` marked differentiable |
-| WUBE (backprop engine) | optimizers, checkpointing, DNI/FF/PC/EP, async commit | a precomputed per-function **plan** instead of a dynamically recorded tape |
+| Autograd engine (backprop engine) | optimizers, checkpointing, DNI/FF/PC/EP, async commit | a precomputed per-function **plan** instead of a dynamically recorded tape |
 | Regex engine | linear-time multi-pattern matching, `RegexSet`, streaming | the compiled **rule-pattern automaton** and the `$eval` expression lexer |
 
 ---
@@ -253,11 +253,11 @@ visit(root_fn_body):
 | `$await` / `$async` calls | the awaited value is a normal value; the async boundary is a tape segment boundary | adjoint of an awaited value dispatches an async backward task on the same `$tc` lane |
 | `$stmac` step | state transition is `Discrete` (a gradient never crosses a transition) | state-output values differentiate; the transition itself is a `StopGrad` boundary |
 | `$pl` pipeline stage, `\|>` | stage composition = function composition (chain rule over the stage list) | stages replayed in reverse, can overlap with `$spec_predict` lookahead |
-| `$ppl` stage | differentiable pipeline: **GST of a stage = its own function GST**; edges between stages follow `verify_ppl_gradient_continuity` | consumed by WUBE as the backward graph |
+| `$ppl` stage | differentiable pipeline: **GST of a stage = its own function GST**; edges between stages follow `verify_ppl_gradient_continuity` | consumed by the autograd engine as the backward graph |
 
 ## 4.5 Loops and loop-carried adjoints
 
-For a loop with body `B(h_i, x_i) -> h_{i+1}`: the forward residuals of every iteration are stored in per-iteration slots (static count) or on a **residual stack** (dynamic count). Backward visits iterations in reverse, carrying `adj(h)` in a register: `adj(h_i) = J_h^T(i) adj(h_{i+1})`, `adj(x_i) = J_x^T(i) adj(h_{i+1})`, parameter adjoints accumulate (`+=`) into the `$preg` slot (`@grad.acc`). When the residual stack would exceed the checkpoint budget, the planner emits the **binomial/sqrt checkpoint** schedule of WUBE (`SelectiveCheckpointPlan`, `k + L/k` stored states) instead; the GST only supplies per-iteration cost (`CostClass` of the body) and activation bytes (`ResidualKind` sizes).
+For a loop with body `B(h_i, x_i) -> h_{i+1}`: the forward residuals of every iteration are stored in per-iteration slots (static count) or on a **residual stack** (dynamic count). Backward visits iterations in reverse, carrying `adj(h)` in a register: `adj(h_i) = J_h^T(i) adj(h_{i+1})`, `adj(x_i) = J_x^T(i) adj(h_{i+1})`, parameter adjoints accumulate (`+=`) into the `$preg` slot (`@grad.acc`). When the residual stack would exceed the checkpoint budget, the planner emits the **binomial/sqrt checkpoint** schedule of the autograd engine (`SelectiveCheckpointPlan`, `k + L/k` stored states) instead; the GST only supplies per-iteration cost (`CostClass` of the body) and activation bytes (`ResidualKind` sizes).
 
 ## 4.6 Calls, functions, classes
 
@@ -268,7 +268,7 @@ For a loop with body `B(h_i, x_i) -> h_{i+1}`: the forward residuals of every it
 4. *Foreign (`$translate`) or unresolved callee* -> `Opaque`: require `@grad_rule` (**PENDING CONVENTION** spelling, as is `@stop_grad`), else numeric fallback (flagged `NumericFallback`) when the call is on an active path, else error `GstOpaqueOnActivePath`.
 
 **Classes (`$cls`).**
-- `$field: $param[...]`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray` fields are the **active input set** of every method that reads them. `self.W` resolves to a **param slot id** (the same ids as `__wube_preg_slot_map__`), so method GSTs from different classes address the same `$preg` arena without name lookups.
+- `$field: $param[...]`, `$pbuf`, `$preg`, `$plist`, `$pdict`, `$pshard`, `$pslice`, `$parray` fields are the **active input set** of every method that reads them. `self.W` resolves to a **param slot id** (the same ids as `__autograd_preg_slot_map__`), so method GSTs from different classes address the same `$preg` arena without name lookups.
 - Each `$mtd` gets its own GST/summary keyed by `(impl, method, instantiation)`. A `ClassGradSummary` unions the param slots touched by all methods and records, per method, which slots receive adjoints.
 - **Virtual / trait dispatch**: if the compiler devirtualizes (compilation-engine §4.7) the call uses the concrete summary; otherwise the call site uses the **conservative union** of all overriding methods' `out_depends_on_in` and emits a dispatch on the tape (`vtable id`, 8 bits) to select the matching backward entry.
 - Non-parametric fields (`$var`, `$buf`, `$list`, ...) are `Constant`/`Discrete` for gradient purposes; inside `$ppl` they are forced `$static` (`E6002`), so GST treats them as frozen.
@@ -1545,7 +1545,7 @@ A maximal chain of `Scalar`/`Diagonal` leaves (Jacobian kind from the Gradient T
 
 - **Adjoint slot coloring**: live ranges of adjoints in reverse schedule order form an interval graph; slots are assigned by greedy interval coloring so peak `adjoint_bytes` equals the maximum overlap, not the sum.
 - **In-place accumulation** when a node has a single consumer and the adjoint shape matches (`accumulate = 0`, overwrite).
-- **Checkpoint hints** from per-node `CostClass` and residual bytes: recompute cheap-but-large residuals (`C0`/`C1` cost) and save expensive-but-small ones; the decision feeds WUBE `SelectiveCheckpointPlan` rules (`SaveInVramTier1`, `RecomputeInTier0Sram`, `AsyncMigrateToDramTier2`, ...). Tier placement of tape slabs follows `__wube_preg_slot_map__`.
+- **Checkpoint hints** from per-node `CostClass` and residual bytes: recompute cheap-but-large residuals (`C0`/`C1` cost) and save expensive-but-small ones; the decision feeds autograd engine `SelectiveCheckpointPlan` rules (`SaveInVramTier1`, `RecomputeInTier0Sram`, `AsyncMigrateToDramTier2`, ...). Tier placement of tape slabs follows `__autograd_preg_slot_map__`.
 - **Loop checkpoint policy** (`LoopCheckpointPolicy` in `GradPlan`) for explicit stateful loops: `StoreAll`; `Sqrt` (snapshot every `sqrt(T)` steps: about `2*sqrt(T)` stored states and one extra forward sweep); `Binomial(c)` (Revolve-optimal for a budget of `c` snapshots: `C(c + r, c)` steps are reversible with at most `r` recomputations of each step). Static trip counts choose the policy at plan time, dynamic counts use the residual stack with periodic snapshots. Recomputed segments must be pure; a loop with side effects is marked non-recomputable and falls back to `StoreAll`. Snapshots are placed in `$vmem` tiers by size (small ones in `$tier2_dram`, large ones in `$tier4_zram` or `$tier5_storage`).
 - **Sparse GST**: arrays sized by region, not AST (§3).
 
@@ -1691,7 +1691,7 @@ for each $ppl P:
 | Module DAG gate, symbol-table epoch commit | existing SYNC-GATEs | compilation-engine §1.4 |
 | Query-result publish | 1 atomic release store | per finished task |
 | Regex automaton publish | 1 atomic release store | once per Gradient Tree SHA |
-| Plan consumption by WUBE | existing `__pipeline__` slot commit gate for `@param.chg` | WUBE §9 |
+| Plan consumption by the autograd engine | existing `__pipeline__` slot commit gate for `@param.chg` | Autograd engine §9 |
 | Everything else | **none** (wait-free reads of immutable snapshots) | — |
 
 ## 11.3 Ordering, lanes, backpressure
@@ -1702,14 +1702,14 @@ for each $ppl P:
 
 ## 11.4 Epoch-based reclamation
 
-Plans are referenced by in-flight training steps. Each step pins the epoch of the plan it uses (`got_epoch++` EBR as in WUBE's `$async_shadow_ring`); when a function is recompiled (hot reload, REPL redefinition, Gradient Tree patch), the **new plan is published immediately** and the **old one is reclaimed when no pin remains**. A step already running keeps its (consistent) old plan to completion.
+Plans are referenced by in-flight training steps. Each step pins the epoch of the plan it uses (`got_epoch++` EBR as in the autograd engine's `$async_shadow_ring`); when a function is recompiled (hot reload, REPL redefinition, Gradient Tree patch), the **new plan is published immediately** and the **old one is reclaimed when no pin remains**. A step already running keeps its (consistent) old plan to completion.
 
 ## 11.5 Interpreter / JIT specifics
 
 - **Lazy planning**: the first `backward()`/`$grad` request on a function creates its summary and plan on a worker lane; the requesting step either awaits the `$handle` or runs the **Tier-1 generic tape fallback** while the plan compiles — it never blocks the executing routine (same rule as JIT compilation requests).
 - **Tier-1 bytecode**: gradient plans lower to register bytecode with a reserved `GRAD_*` opcode group (PENDING CONVENTION: the sample ISA of interpreter-engine §3.2 lists opcodes `0x01..0x60`; this spec proposes `0x70..0x7F` for `GRAD_RULE`, `GRAD_ACC`, `GRAD_TAPE_PUSH`, `GRAD_TAPE_POP`, `GRAD_BRANCH_BIT`, `GRAD_FUSED_EW`, `GRAD_CKPT`, `GRAD_ADJ_ZERO`).
 - **Tier-2**: stencils for `GRAD_FUSED_EW` and `GRAD_ACC` (copy-and-patch of the fused elementwise kernel).
-- **Tier-3**: derivative nodes are inserted into the sea-of-nodes graph, so vectorization, LICM and escape analysis apply. Phase-0 `__wube_jit__` / `__wube_jit_kernel_table__` pre-compile the fused VJP + `@param.chg` kernels **from the same cached plan** (OSR bypass); no re-matching.
+- **Tier-3**: derivative nodes are inserted into the sea-of-nodes graph, so vectorization, LICM and escape analysis apply. Phase-0 `__autograd_jit__` / `__autograd_jit_kernel_table__` pre-compile the fused VJP + `@param.chg` kernels **from the same cached plan** (OSR bypass); no re-matching.
 - **Deopt**: a guard on shape/dtype/branch assumptions that fails raises `$deopt` back to Tier-1 with the generic tape; the plan is re-specialized in the background.
 
 ## 11.6 Determinism
@@ -1718,11 +1718,11 @@ GST node numbering is the AST id; region dense indices are assigned in post-orde
 
 ---
 
-# 12. EMISSION: VIR, BYTECODE, FUSED KERNELS & THE WUBE HANDOFF
+# 12. EMISSION: VIR, BYTECODE, FUSED KERNELS & THE AUTOGRAD ENGINE HANDOFF
 
-## 12.1 What WUBE receives
+## 12.1 What the autograd engine receives
 
-| WUBE input | GST output |
+| Autograd engine input | GST output |
 | :--- | :--- |
 | `BackpropMode::ReverseAutodiffVJP` | `GradPlan` with `mode = Reverse`: residual set, backward step list, `param_targets` |
 | `ForwardAD_JVP` | `mode = Forward`: tangent steps from the same rule programs (`tangent`), dual-number kernels |
@@ -1853,9 +1853,9 @@ $stmac: ($name <- "gst_function_lifecycle_fsm"; $model <- "finite-state-machines
 
 # 15. ERRORS
 
-Reused: `E6001` `NonParametricContainerError`, `E6002` `PplStaticViolationError`, `E6003` `GradientPathCutError`, `E6006` `GradientOverflowNanError` (propagated from WUBE), regex `E9290..E9299` (carried inside `GstMatchError`), tensor `E9005` (einsum parse). New engine errors use the next free sub-band of the DL block (`E6000..E6499`; `WubeError` owns `E6100..E6129`):
+Reused: `E6001` `NonParametricContainerError`, `E6002` `PplStaticViolationError`, `E6003` `GradientPathCutError`, `E6006` `GradientOverflowNanError` (propagated from the autograd engine), regex `E9290..E9299` (carried inside `GstMatchError`), tensor `E9005` (einsum parse). New engine errors use the next free sub-band of the DL block (`E6000..E6499`; `AutogradError` owns `E6100..E6129`):
 
-> **PENDING CONVENTION**: `GstError` -> `E6130..E6159` has no registry row yet. The band is proposed as the first free slot after `WubeError`.
+> **PENDING CONVENTION**: `GstError` -> `E6130..E6159` has no registry row yet. The band is proposed as the first free slot after `AutogradError`.
 
 ```vetra
 @error_band("E6130..E6159")
@@ -1884,7 +1884,7 @@ $struct: GstMatchError { u32 code; str error_id; u32 regex_err; str pattern_snip
 | `$param` -> loss path crosses a `Discrete`/`Opaque` node | `E6003` with the first cut node's span (all modes) |
 | Non-parametric container receives a gradient | `E6001` |
 | Mutation of a captured non-parametric container inside `$ppl` | `E6002` |
-| Non-finite gradient at run time | `E6006` (WUBE divergence recovery; plan unaffected) |
+| Non-finite gradient at run time | `E6006` (autograd engine divergence recovery; plan unaffected) |
 | Regex automaton build fails (size limit, set too large) | `GstMatchError` wrapping `ERR_RGX_SIZE_LIMIT` / `ERR_RGX_SET_TOO_LARGE`; matcher falls back to PHF + structural only (still correct, fewer fusions) |
 
 ---
@@ -2036,9 +2036,9 @@ Matched: `matmul/2 P X` (`M`), `sub/2 M C`..., `pow/2 U C2`, `sum`: chain of `Ph
 ## 17.5 Cross-links
 
 - Compilation engine: [`compilation-engine.md`](../../../engines/compilation-engine.md) (phase map §1.4, AST §2.2, VIR §3, queries §17)
-- Interpreter/JIT: [`interpreter-engine.md`](../../../engines/interpreter-engine.md) (bytecode §3, JIT tiers §4, WUBE pre-compile §15)
+- Interpreter/JIT: [`interpreter-engine.md`](../../../engines/interpreter-engine.md) (bytecode §3, JIT tiers §4, autograd engine pre-compile §15)
 - Regex engine: [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md) (`RegexSet` §17.2, API §18, errors §19, ReDoS fallback §14.5)
-- Backprop engine: [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)
+- Backprop engine: [`autograd-engine.md`](autograd-engine.md)
 - Tensor engine: [`tensor-engine.md`](../../../engines/tensor-engine.md) (einsum, fusion, memory planning)
 - Rule catalog: [`derivatives.md`](./derivatives.md), [`gradient-tree-container.md`](./gradient-tree-container.md)
 - Operators: [`operations.md`](../../../conventions/operations.md), [`conditional,control-and-loops.md`](../../../conventions/conditional,control-and-loops.md)

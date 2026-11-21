@@ -50,14 +50,14 @@ index) cat "$TMP/index" ;;
 manifest)
     $AWK -F'|' -v OFS='|' '{
         st = "unrun"
-        if ($8 == "gated") { r = $9; sub(/:.*/, "", r); st = "gated:" r }
+        if ($8 == "gated") { r = $9; sub(/^mark:[^;]*;/, "", r); sub(/:.*/, "", r); st = "gated:" r }
         else if ($8 == "pseudo") st = "pseudo"
         print $1, $8, st, $7, $9
     }' "$TMP/index" ;;
 census)
     $AWK -F'|' '
         { n++; c[$8]++; fam = $2; sub(/\/.*/, "", fam); f[fam]++; fc[fam "|" $8]++
-          st = "unrun"; if ($8 == "gated") { r = $9; sub(/:.*/, "", r); st = "gated:" r } else if ($8 == "pseudo") st = "pseudo"; s[st]++ }
+          st = "unrun"; if ($8 == "gated") { r = $9; sub(/^mark:[^;]*;/, "", r); sub(/:.*/, "", r); st = "gated:" r } else if ($8 == "pseudo") st = "pseudo"; s[st]++ }
         END {
             printf "blocks %d\n", n
             printf "class counts\n"; for (k in c) printf "  %-10s %d\n", k, c[k] | "sort"; close("sort")

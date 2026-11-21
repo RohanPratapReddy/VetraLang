@@ -1,5 +1,5 @@
 #!/bin/sh
-# build_unit.sh UNIT OUTPUT : compile one test unit of the backprop_wube smoke (path A of vtest.sh); BOOT_COMPILER and ARENA_MB as in support_text/build_unit.sh.
+# build_unit.sh UNIT OUTPUT : compile one test unit of the autograd_engine smoke (path A of vtest.sh); BOOT_COMPILER and ARENA_MB as in support_text/build_unit.sh.
 # The root pragma is blanked in a scratch copy and the level is passed by option (level nine keeps floats, generics, traits, closures on); imported units keep their pragmas.
 HERE=$(cd "$(dirname "$0")" && pwd)
 VETRA=$(cd "$HERE/../../.." && pwd)

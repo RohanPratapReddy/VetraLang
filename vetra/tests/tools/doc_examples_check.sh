@@ -36,6 +36,24 @@ $AWK -F'|' '
     END { for (k in nowc) if (!(k in seen)) printf "MISSING %s\n", k; printf "#blocks %d\n", n }' "$TMP/now" "$MAN" | sort > "$TMP/res"
 nb=$(sed -n 's/^#blocks //p' "$TMP/res")
 grep -v '^#blocks' "$TMP/res" > "$TMP/viol"
+# optional front end parse of every block by its mark (PARSER and PARSER_EOL are the parse_file drivers of tests/platform/vdk/frontend): plain must be accepted, fragment is parsed inside a function body, eol and eol fragment in the end-of-line mode, invalid must be rejected
+if [ -n "${PARSER:-}" ]; then
+    sh "$HERE/doc_examples.sh" index "$DOCS" "$OUT" > "$TMP/idx" 2> /dev/null
+    $AWK -F"|" '{ id = $1; split($2, d, "/"); st = d[length(d)]; sub(/\.md$/, "", st); sec = $3; sub(/^[^#]*#/, "", sec); gsub(/[^A-Za-z0-9._-]/, "_", sec); m = "none"; if ($9 ~ /^mark:/) { m = $9; sub(/^mark:/, "", m); sub(/;.*/, "", m) } else if ($8 == "invalid") m = "invalid"; print id "|" st "/" sec "/" $4 ".vtra|" m }' "$TMP/idx" > "$TMP/blocks"
+    while IFS="|" read -r id f m; do
+        p="$OUT/$f"; bin=$PARSER; src=$p
+        case $m in
+            fragment|eol+fragment) { printf "%s" "\$fn:\"fragment_wrapper\"() { "; cat "$p"; printf "\n}\n"; } > "$TMP/wrapped.vtra"; src=$TMP/wrapped.vtra;;
+        esac
+        case $m in eol|eol+fragment) bin=${PARSER_EOL:-$PARSER};; esac
+        r=$("$bin" < "$src" 2>&1 | head -n 1)
+        case $m in
+            invalid) case $r in ok*) echo "PARSE $id (marked invalid but accepted)" >> "$TMP/viol";; esac;;
+            *) case $r in ok*) ;; *) echo "PARSE $id ($m: $r)" >> "$TMP/viol";; esac;;
+        esac
+    done < "$TMP/blocks"
+    sort -o "$TMP/viol" "$TMP/viol"
+fi
 cat "$TMP/viol"
 nv=$(wc -l < "$TMP/viol" | tr -d ' ')
 echo "doc_examples_check: $nb blocks, $nv violations"

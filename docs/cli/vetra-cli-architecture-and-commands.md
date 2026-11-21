@@ -396,7 +396,7 @@ $stmac: ($name <- "CliDispatchFSM"; $model <- finite-state-machines) {
 ```
 
 ## 4.2 Pure-Vetra `cli_main.vtra` Implementation
-```vetra
+```vetra invalid
 $pkg: "vetra-cli";
 $import: {
     $std::devtools::cli;

@@ -4,11 +4,11 @@ $lang: 6;
 #   Modes: 0 backprop 1 checkpointed 2 reversible 3 dni 4 feedback_alignment 5 forward_forward 6 predictive_coding 7 equilibrium_propagation (only mode 0 and 1 have an integer form)
 #   Exec classes: 0 COMPUTE 1 ASYNC 2 SYNC_GATE
 $import: ./errors;
-$fn:"wube_optimizer_integer"(uint64 id) -> bool { $ret id <= 1; }
-$fn:"wube_mode_check"(uint64 mode) -> int64 { $if (mode > 7) { $ret ERR_WUBE_INVALID_MODE; } $ret WUBE_OK; }
-$fn:"wube_mode_needs_backward"(uint64 mode) -> bool { $ret mode <= 2 || mode == 7; }
+$fn:"autograd_optimizer_integer"(uint64 id) -> bool { $ret id <= 1; }
+$fn:"autograd_mode_check"(uint64 mode) -> int64 { $if (mode > 7) { $ret ERR_AUTOGRAD_INVALID_MODE; } $ret AUTOGRAD_OK; }
+$fn:"autograd_mode_needs_backward"(uint64 mode) -> bool { $ret mode <= 2 || mode == 7; }
 # memory multiplier model: relative activation memory in percent of plain backprop for a mode with L layers (checkpointed 100/sqrt(L) rounded up, reversible 1 layer worth, others 100/L)
-$fn:"wube_mode_mem_percent"(uint64 mode, uint64 layers) -> uint64 {
+$fn:"autograd_mode_mem_percent"(uint64 mode, uint64 layers) -> uint64 {
     $var: uint64 s <- 1; $if (layers == 0) { $ret 100; }
     $while ((s + 1) * (s + 1) <= layers) { s += 1; }
     $if (mode == 0) { $ret 100; }
@@ -16,4 +16,4 @@ $fn:"wube_mode_mem_percent"(uint64 mode, uint64 layers) -> uint64 {
     $if (mode == 2) { $ret (100 + layers - 1) // layers; }
     $ret (100 + layers - 1) // layers;
 }
-$fn:"wube_exec_class"(uint64 op) -> uint64 { $if (op == 0) { $ret 1; } $if (op == 1) { $ret 0; } $if (op == 2) { $ret 1; } $if (op == 3) { $ret 2; } $ret 0; }
+$fn:"autograd_exec_class"(uint64 op) -> uint64 { $if (op == 0) { $ret 1; } $if (op == 1) { $ret 0; } $if (op == 2) { $ret 1; } $if (op == 3) { $ret 2; } $ret 0; }

@@ -1,7 +1,7 @@
 # END-TO-END CODE INTERPRETER & JUST-IN-TIME (JIT) ENGINE SPECIFICATION
 
 - **NOTE**: This specification defines the complete end-to-end architecture, multi-tier execution models, single-step compilation-to-execution pipeline, and JIT compiler runtime of the native **Code Interpreter & JIT Engine**. For deterministic `.vmar` VM bytecode, VBF function records, and constant-pool cache persistence, see [`std-serialization-and-marshal-library.md`](../std/core/std-serialization-and-marshal-library.md) (`$std::marshal`).
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 interpreter/JIT `__xxx__` controls (`__vm_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`, plus startup weights-update JIT controls `__wube_jit__` & `__wube_jit_kernel_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) and [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md).
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard. Traditional dunder syntax is strictly forbidden and converted to the `$xxx` form. For Phase-0 interpreter/JIT `__xxx__` controls (`__vm_*__`, `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__`, plus startup weights-update JIT controls `__autograd_jit__` & `__autograd_jit_kernel_table__`) and anti-dunder class rules (`$_` / `_$`), see [`dunder-variables-and-special-identifiers.md`](../conventions/dunder-variables-and-special-identifiers.md) and [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md).
 - **NOTE**: In all state machine models, every individual state MUST strictly be defined as an individual `$struct` (`E4001`).
 - **NOTE (execution classes)**: all evaluation, tier-up, JIT compilation and REPL operations are `ASYNC` (they return a `$handle[T]` or complete through `$intr` / `$intr_cycle`) unless labelled `SYNC-GATE`. The only synchronous gates of this engine are: the trap/safepoint top half (ISR acknowledge and the atomic `__pipeline__` slot commit), the page-table/TLB commit that makes JIT code executable (W^X `RW` -> `RX` plus I-cache coherence), the OSR/deoptimization frame commit, the capability/ECC trap, and constant-time zeroization of freed secret-bearing frames. Every gate is a bounded O(1)-class commit under the Non-Blocking Contract of Section 18.8; Section 18.7, Section 18.9 (stage table) and Section 24.3 tabulate them.
 - **NOTE (error codes)**: engine failures are values of `InterpError` (`@error_band("E9460..E9499")`, Section 24.1). `$vmem`/`__vetragot__`/ECC faults keep their registry codes `E8301`-`E8317`.
@@ -62,7 +62,7 @@ Compile and tier-up requests are jobs keyed by function hash, deduplicated; the 
 - [12. CISC (x86-64) VS. RISC (ARM64) VS. GPU JIT & INTERPRETER MATRIX](#12-cisc-x86-64-vs-risc-arm64-vs-gpu-jit--interpreter-matrix)
 - [13. METACIRCULAR SEED INTERPRETATION & CROSS-PLATFORM BOOTSTRAPPING](#13-metacircular-seed-interpretation--cross-platform-bootstrapping)
 - [14. INTERPRETED & JIT EXECUTION OF MULTI-SCALE ROUTINES & PIPELINED WORKERS](#14-interpreted--jit-execution-of-multi-scale-routines--pipelined-workers)
-- [15. WEIGHTS-UPDATE STARTUP JIT PRE-COMPILATION (`__wube_jit__` & `__wube_jit_kernel_table__`)](#15-weights-update-startup-jit-pre-compilation-__wube_jit__--__wube_jit_kernel_table__)
+- [15. WEIGHTS-UPDATE STARTUP JIT PRE-COMPILATION (`__autograd_jit__` & `__autograd_jit_kernel_table__`)](#15-weights-update-startup-jit-pre-compilation-__autograd_jit__--__autograd_jit_kernel_table__)
 - [16. OPTIONAL SEMICOLONS, DIRECTIVES & DUAL PSEUDO-PARALLEL-CONCURRENT ($\Delta$-OFFSET) INTERPRETER EXECUTION](#16-optional-semicolons-directives--dual-pseudo-parallel-concurrent-delta-offset-interpreter-execution)
 - [17. INTERPRETER / JIT `__stackpointer__`, `__addr_trans_table__`, `__addr_ref_table__` & ELASTIC `CPU↔GPU` / `STORAGE` RELOCATION](#17-interpreter--jit-__stackpointer__-__addr_trans_table__-__addr_ref_table__--elastic-cpugpu--storage-relocation)
 - [18. HYPER-ASYNC BYTECODE VM, MINIMAL INTERNAL/BACKEND SYNC GATES, RING-0 `__pipeline__` & DEOPT FALLBACK](#18-hyper-async-bytecode-vm-minimal-internalbackend-sync-gates-ring-0-__pipeline__--deopt-fallback)
@@ -801,19 +801,19 @@ $pl: ($name <- "vbc_dispatch_pipeline"; $threading <- SISE; $pipelining <- seria
 
 ---
 
-# 15. WEIGHTS-UPDATE STARTUP JIT PRE-COMPILATION (`__wube_jit__` & `__wube_jit_kernel_table__`)
+# 15. WEIGHTS-UPDATE STARTUP JIT PRE-COMPILATION (`__autograd_jit__` & `__autograd_jit_kernel_table__`)
 
-When [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) activates Phase-0 controls (`__wube_jit__`, `__wube_jit_kernel_table__`, `__wube_mode__`, `__wube_clip__`), the Interpreter/JIT engine **bypasses Tier-0/Tier-1 warmup heat thresholds** (`__vm_tierup__`) and directly pre-compiles fused VJP backward + `@param.chg` weight-update micro-kernels (`fused_rms_vjp`, `fused_swiglu_vjp`, `fused_adamw_param_chg`, `agc_norm_reduce`) into executable code caches *before* step `0` executes, mapping `$preg` optimizer slots pre-bound by `__wube_preg_slot_map__`.
+When [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) activates Phase-0 controls (`__autograd_jit__`, `__autograd_jit_kernel_table__`, `__autograd_mod__`, `__autograd_clp__`), the Interpreter/JIT engine **bypasses Tier-0/Tier-1 warmup heat thresholds** (`__vm_tierup__`) and directly pre-compiles fused VJP backward + `@param.chg` weight-update micro-kernels (`fused_rms_vjp`, `fused_swiglu_vjp`, `fused_adamw_param_chg`, `agc_norm_reduce`) into executable code caches *before* step `0` executes, mapping `$preg` optimizer slots pre-bound by `__autograd_preg_slot_map__`.
 
 ```vetra
 # Top-level Phase-0 Interpreter/JIT startup binding for Weights Update Engine
-__wube_jit__              <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; $fuse_param_chg: true; };
-__wube_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw_param_chg", "agc_norm_reduce" ];
+__autograd_jit__              <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; $fuse_param_chg: true; };
+__autograd_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw_param_chg", "agc_norm_reduce" ];
 ```
 
 ## 15.1 Pre-Compilation Sequence, Cost and Failure Modes
 
-1. **Collect**: the Phase-0 table `__wube_jit_kernel_table__` is read once at session start; each name is resolved to a VJP/update kernel descriptor (shape-polymorphic, specialised on `dtype` and `__wube_mode__`).
+1. **Collect**: the Phase-0 table `__autograd_jit_kernel_table__` is read once at session start; each name is resolved to a VJP/update kernel descriptor (shape-polymorphic, specialised on `dtype` and `__autograd_mod__`).
 2. **Compile (ASYNC)**: kernels are compiled concurrently, one `$routine` per kernel on the `$worker_pool`; the session's first `step()` awaits the join handle (`$handle[()]`), not a thread join. Tier is `3` (optimizing) because `$tier: 3` is requested; there is no Tier-1 profile, so type feedback is replaced by the static `dtype` and shape attributes of the model graph.
 3. **Publish (SYNC-GATE class)**: each code blob is written RW, sealed RX (W^X), instruction-cache-synchronised (`ISB` + `DC CVAU`/`IC IVAU` on AArch64, nothing on x86-64), then its entry is stored with release semantics into the kernel table consulted by `__vm_tierup__` dispatch.
 4. **Fallback**: a kernel that fails to compile reports `ERR_INTERP_JIT_COMPILE_FAILED` (degrade-level); the step runs the same kernel at Tier 1 (bytecode) and `TierStats.deopts` is not incremented, because no optimized code was ever entered.
@@ -821,11 +821,11 @@ __wube_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw
 | Property | Value |
 | :--- | :--- |
 | Warm-up time | one compile per kernel, bounded by the JIT compile budget; paid once per process (cacheable on disk by content hash) |
-| Determinism | fused and unfused kernels are bit-identical unless `__wube_mode__` permits reassociation; otherwise the compile fails closed |
+| Determinism | fused and unfused kernels are bit-identical unless `__autograd_mod__` permits reassociation; otherwise the compile fails closed |
 | Steady state | zero tier transitions in the training loop; `osr_entries == 0` is expected (`$osr_bypass: true`) |
 
 ```vetra
-$test: "wube_jit_precompiles_before_step0" {
+$test: "autograd_jit_precompiles_before_step0" {
     $var: Session s <- Session::new(SessionConfig::default());
     $var: TierStats before <- s.stats();
     ($await s.eval_async("train.step(batch0)"))?;
@@ -1653,7 +1653,7 @@ When a sealing scope is on, `Session::load_module` of a sealed `.vmar` or contai
 `Session::load_module(path)` (Section on the session API) and the REPL accept a **directory path**: a directory holding `vpi.vtra` loads as a directory package (the facade's export surface is bound, children are loaded in `$module` order, `$pkg_init` runs once after them); a directory without `vpi.vtra` is rejected with `ERR_PKG_VPI_NOT_A_PACKAGE`. `$import: pkg::dir` inside a snippet resolves exactly as in the compiler ([`modules-and-package-manager.md`](../conventions/modules-and-package-manager.md) Section 10). Loaded images carry no `vpi.vtra` source: the package is a `.vlib` member with an interface record and an initialisation entry, run once per session, lazily under `$lazy`. `Session` module caches are keyed by the tree hash of the package.
 
 ## 26.7 Cross-Links
-[`compilation-engine.md`](compilation-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`translational-engine.md`](translational-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md) · [`memory-safety.md`](memory-safety.md) · [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
+[`compilation-engine.md`](compilation-engine.md) · [`debug-engine.md`](debug-engine.md) · [`execution-engine.md`](execution-engine.md) · [`translational-engine.md`](translational-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md) · [`memory-safety.md`](memory-safety.md) · [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) · [`../conventions/error-handling-and-diagnostics.md`](../conventions/error-handling-and-diagnostics.md)
 
 
 ---

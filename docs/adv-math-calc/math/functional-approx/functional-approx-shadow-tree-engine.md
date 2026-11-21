@@ -1149,7 +1149,7 @@ The **round-trip consistency check** is part of certification for inverse reques
 | Solve engine | roots of a predicate / of `g'` | breakpoints for piecewise functions, stationary points of oscillator phases, singular points of `x**alpha` forms |
 | Factor/expand engine | factorisation over `Q(params)` | denominators for strip-width estimation and class `R`, weight recognition (`(1-x)**a (1+x)**b`) |
 | Matrix engine | SVD, condition number, eigenvalues, `det J` | conditioning diagnostics (7.2), Picard diagnostic (7.9), H-matrix ranks, flow Jacobians |
-| Weights Update & Backpropagation engine ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)) | training of neural operators / flows / Koopman dictionaries | the FAST *consumes* trained models and certifies them; training is not owned here |
+| Weights Update & Backpropagation engine ([`autograd-engine.md`](../../calculus/grad/autograd-engine.md)) | training of neural operators / flows / Koopman dictionaries | the FAST *consumes* trained models and certifies them; training is not owned here |
 
 ## 10.10 Cycle guard and layering
 
@@ -1621,7 +1621,7 @@ The posterior variance `integral integral k - z^T K**(-1) z` (leaf 626) with **u
 - Compilation engine: [`compilation-engine.md`](../../../engines/compilation-engine.md) (phase map section 1.4, AST section 2.2, VIR section 3, queries section 17)
 - Interpreter/JIT: [`interpreter-engine.md`](../../../engines/interpreter-engine.md) (bytecode section 3, JIT tiers section 4)
 - Regex engine: [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md) (`RegexSet`, API, errors, ReDoS fallback); dialect: [`regex-rules.md`](../../../others/regex-rules.md), [`std-regex-library.md`](../../../std/core/std-regex-library.md)
-- Backprop engine (training of learned approximants; consumer of derivative programs): [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)
+- Backprop engine (training of learned approximants; consumer of derivative programs): [`autograd-engine.md`](../../calculus/grad/autograd-engine.md)
 - Rule catalog and container: [`functional-approx.md`](./functional-approx.md), [`functional-approx-tree-container.md`](./functional-approx-tree-container.md)
 - Model documents and derivative companions: [`gradient-shadow-tree-engine.md`](../../calculus/grad/gradient-shadow-tree-engine.md), [`gradient-tree-container.md`](../../calculus/grad/gradient-tree-container.md), [`derivatives-regex.md`](../../calculus/grad/derivatives-regex.md), [`derivatives-id-map.md`](../../calculus/grad/derivatives-id-map.md), [`integral-shadow-tree-engine.md`](../../calculus/integral/integral-shadow-tree-engine.md)
 - Peer catalogs: [`integrals.md`](../../calculus/integral/integrals.md), [`limits.md`](../../calculus/limits/limits.md), [`series.md`](../series/series.md), [`sequences.md`](../sequences/sequences.md), [`residues.md`](../../calculus/residues/residues.md), [`partial-fractions.md`](../partial-fractions/partial-fractions.md), [`fourier-transforms.md`](../../transforms/fourier/fourier-transforms.md), [`laplace-transforms.md`](../../transforms/laplacian/laplace-transforms.md), [`mellin-transforms.md`](../../transforms/mellin-transform/mellin-transforms.md), [`hankel-transforms.md`](../../transforms/hankel-transform/hankel-transforms.md)

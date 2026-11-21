@@ -177,12 +177,12 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__stackpointer__`** | `12` | `$vmem` / Exec / VM / Dbg | Asynchronous wait-free stack/arena compaction, VPS-wide singleton `$vmem` coordination, heterogeneous `CPU + GPU + MPU` mesh & elastic tier cursor: flushes finished variables, compacts surviving objects contiguously off the critical path, spills/recalls data across CPU/GPU cache, VRAM, DRAM, CXL, ZRAM & NVMe Storage, spawns/despawns parallel mover clones on exponential bursts, cooperates with `CE`/`DUE` ECC page retirement + parity failover (`E8312`), pre-trims dead gaps for single-slot lossless hypercompressed checkpoints (`O(1)` atomic overwrite in boot-adjacent `$boot_hot_ckpt_zone`, `E8313`/`E8314`), and co-schedules/fails over compute kernels across CPU + GPU + NPU/MPU with zero copy barriers while keeping logical `$vmem` addresses 100% invariant |
 | **`__vetragot__`** | `8` | `$vmem` / Sec / Exec / VM | Sealed **Vetra Global Offset Table** linking independent logical `$vmem` array indices across all `.vtra` tasks on a host/VPS to physical RAM/CPU/GPU/MPU/Storage slots—compressing identical/similar values into a single physical `Origin` (`delta = 0`) + compact `±delta` with pre-staged CoW mutation, running asynchronous double-buffered shadow CSPRNG offset rotation (`got_epoch++` EBR flip + rollback fallback) on a zero-syscall `< 1 ns` fast path, **asynchronously spawning/despawning sharded Ring-0 clones (`$got_shard_clone`)**, and guarding Ring-0 tables via **CRC32C + TMR parity against hardware bit-flips** while sealing backend-only AEAD recovery manifests for same-host or cross-hardware resume; hardware-locked (`PROT_NONE` / `PKRU=0`) & **strictly forbidden** to user/runtime reads or mutations (`E0801..E0803`, `E0808`, `E8306`) |
 | **`__vctrl__`** | `2` | Executor / Scheduler / Ring-0 | The Vetra **controller**: the single Ring-0 decision part that places work (CPU pool, GPU or accelerator queue, memory tier and residency) from the work graph and the device and memory state, and signs the placement decision. Distinct from `__pipeline__` (ordering, queues, completions: mechanism) and `__vetragot__` (offset table, residency execution): both only consume its orders and may reject a decision (`E9924`) but never choose a device. Engine-private, forbidden to user reads and writes (`E0801`..`E0808`); it is trigger target bit `2` of the error registry (`trigger_targets`: `8` pipeline, `4` vetragot, `2` vctrl) |
-| **`__wube_mode__`** | `9` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 active credit-assignment paradigm (`ckpt_vjp` / `dni_unlock` / `dfa` / `ff_dual`) |
-| **`__wube_clip__`** | `9` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 gradient clipping policy (`l2_norm` / `agc` / `value`) & AMP `GradScaler` init scale |
-| **`__wube_ckpt__`** | `9` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 selective checkpointing (`sqrt_l` / `selective` / `reversible`) & `$vmem` offload policy |
-| **`__wube_dni__`** | `8` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 Synthetic Gradient (`DNI`) critic warmup steps, EMA decay & `UpdateUnlocked` mode |
-| **`__wube_ff__`** | `7` | Weights & Backprop (`weights-update-and-backpropagation-engine`) | Phase-0 Forward-Forward (`FF`) goodness threshold $\theta$, dual-pass pairing & L2 strip-norm |
-| **`__wube_jit__`** | `8` | Weights & Backprop / JIT | Phase-0 Tier-2/3 JIT pre-compilation & OSR bypass for fused VJP + `@param.chg` kernels |
+| **`__autograd_mod__`** | `9` | Weights & Backprop (`autograd-engine`) | Phase-0 active credit-assignment paradigm (`ckpt_vjp` / `dni_unlock` / `dfa` / `ff_dual`) |
+| **`__autograd_clp__`** | `9` | Weights & Backprop (`autograd-engine`) | Phase-0 gradient clipping policy (`l2_norm` / `agc` / `value`) & AMP `GradScaler` init scale |
+| **`__autograd_ckp__`** | `9` | Weights & Backprop (`autograd-engine`) | Phase-0 selective checkpointing (`sqrt_l` / `selective` / `reversible`) & `$vmem` offload policy |
+| **`__autograd_dni__`** | `8` | Weights & Backprop (`autograd-engine`) | Phase-0 Synthetic Gradient (`DNI`) critic warmup steps, EMA decay & `UpdateUnlocked` mode |
+| **`__autograd_ff__`** | `7` | Weights & Backprop (`autograd-engine`) | Phase-0 Forward-Forward (`FF`) goodness threshold $\theta$, dual-pass pairing & L2 strip-norm |
+| **`__autograd_jit__`** | `8` | Weights & Backprop / JIT | Phase-0 Tier-2/3 JIT pre-compilation & OSR bypass for fused VJP + `@param.chg` kernels |
 | **`__nete_io__`** | `7` | Network Engine (`network-engine`) | Phase-0 wait-free `io_uring` SQPOLL / `DPDK` PMD reactor backend & syscall batch threshold |
 | **`__nete_slab__`** | `9` | Network Engine (`$vmem`) | Phase-0 2MB HugePage RX/TX mbuf slab ring allocation in `$vmem.$tier2_dram` |
 | **`__nete_h2__`** | `7` | Network Engine (`$tier0_cache`) | Phase-0 HTTP/2 & HTTP/3 HPACK/QPACK static+dynamic Huffman table pin |
@@ -214,8 +214,8 @@ Every symbol inside Vetra's closed Phase-0 dunder registry obeys four invariants
 | **`__addr_trans_table__`** | `16` | `$vmem` / Exec / VM / Dbg | Live Address Translation Table (`invariant_logical_vaddr -> phys_tier + compute_node + coherence_domain + phys_ptr + size + epoch_gen`) enabling barrier-free cross-fetch (`GPU↔CPU RAM`, `CPU↔GPU VRAM`, `MPU↔DRAM/VRAM`) and coherent compaction across all devices |
 | **`__addr_ref_table__`** | `14` | `$vmem` / Exec / VM / Dbg | Live Address Reference Table (`ref_slot -> logical_vaddr, owner_scope, compute_affinity, coherence_domain, epoch_gen, valid_bit`) keeping concurrent CPU+GPU+MPU cross-references synchronized lock-step & trapping stale/illegal accesses |
 | **`__tc_ring_topology_table__`** | `22` | Executor (`$tc`) | Multi-socket H-T-W-R worker affinity & watermark throttle table |
-| **`__wube_preg_slot_map__`** | `18` | Weights & Backprop (`$vmem`) | Pre-partitioned `$vmem` HBM3/DRAM/CXL `$preg` gradient, moment & checkpoint arena map |
-| **`__wube_jit_kernel_table__`** | `21` | Weights & Backprop (`interpreter-engine`) | Startup Tier-2/3 JIT-compiled fused VJP backward + `@param.chg` update kernel dispatch table |
+| **`__autograd_preg_slot_map__`** | `18` | Weights & Backprop (`$vmem`) | Pre-partitioned `$vmem` HBM3/DRAM/CXL `$preg` gradient, moment & checkpoint arena map |
+| **`__autograd_jit_kernel_table__`** | `21` | Weights & Backprop (`interpreter-engine`) | Startup Tier-2/3 JIT-compiled fused VJP backward + `@param.chg` update kernel dispatch table |
 | **`__nete_vmem_ring_map__`** | `18` | Network Engine (`$vmem`) | Pre-partitioned NUMA SPSC/MPSC NIC RX/TX descriptor & Cuckoo/SwissTable `$vmem` arena map |
 | **`__nete_jit_parser_table__`** | `21` | Network Engine (`interpreter-engine`) | Startup Tier-2/3 JIT HTTP/HPACK/CSS-DFA/Scapy/TextFSM parser dispatch table |
 | **`__dbe_vmem_tier_layout__`** | `20` | Database Engine (`$vmem`) | Multi-tier DB page placement map over the six canonical tiers (`$tier0_cache`, `$tier2_dram`, `$tier3_cxl`, `$tier4_zram`, `$tier5_storage`; `$tier1_vram` only for GPU-offloaded scans) |
@@ -395,12 +395,12 @@ __addr_ref_table__     <- { $slots: 131072; $trap_stale_ref: true; $backpatch_mo
 __tc_rings__           <- { $p0_slots: 4096; $p1_slots: 16384; $p2_slots: 65536; };
 __vm_tierup__          <- { $t1_to_t2: 1000; $t2_to_t3_osr: 10000; };
 __dbg_ttd__            <- { $enable_reverse_step: true; $trace_ring_mb: 512; };
-__wube_mode__          <- { $paradigm: "ckpt_vjp"; $locking: "LockedSequential"; };
-__wube_clip__          <- { $policy: "agc"; $agc_rate: 0.01; $init_scale: 65536.0; };   # key renamed from `$lambda` to `$agc_rate` because `$lambda` is now the lambda keyword (R3-LAM-05 resolved)
-__wube_ckpt__          <- { $strategy: "selective"; $sqrt_segments: true; $offload_tier: $tier2_dram; };
-__wube_jit__           <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; };
-__wube_preg_slot_map__ <- [ ($slot: "grad", $tier: $tier1_vram), ($slot: "adam_m_v", $tier: $tier2_dram) ];
-__wube_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw_param_chg" ];
+__autograd_mod__          <- { $paradigm: "ckpt_vjp"; $locking: "LockedSequential"; };
+__autograd_clp__          <- { $policy: "agc"; $agc_rate: 0.01; $init_scale: 65536.0; };   # key renamed from `$lambda` to `$agc_rate` because `$lambda` is now the lambda keyword (R3-LAM-05 resolved)
+__autograd_ckp__          <- { $strategy: "selective"; $sqrt_segments: true; $offload_tier: $tier2_dram; };
+__autograd_jit__           <- { $precompile_step0: true; $tier: 3; $osr_bypass: true; };
+__autograd_preg_slot_map__ <- [ ($slot: "grad", $tier: $tier1_vram), ($slot: "adam_m_v", $tier: $tier2_dram) ];
+__autograd_jit_kernel_table__ <- [ "fused_rms_vjp", "fused_swiglu_vjp", "fused_adamw_param_chg" ];
 
 # Normal application entry uses `$` (`$main`, `$file`), NEVER `__main__` or `__file__`
 $main {
@@ -459,7 +459,7 @@ $main {
 ## 8.2 Phase-0 `__xxx__` Precedence Across Package & Modules (`DUND-MOD-001` / `GAP-CONV-07`)
 
 1. **Package-Root-Only Global Singletons**:
-   - Process-wide memory, security, and runtime fabric dunders — `__vmem_*__`, `__stackpointer__`, `__vetragot__`, `__addr_trans_table__`, `__addr_ref_table__`, `__tc_rings__`, `__vm_tierup__`, `__dbg_ttd__`, and `__wube_*__` — are **only permitted in the package root entry file** (`src/main.vtra` or `src/lib.vtra`).
+   - Process-wide memory, security, and runtime fabric dunders — `__vmem_*__`, `__stackpointer__`, `__vetragot__`, `__addr_trans_table__`, `__addr_ref_table__`, `__tc_rings__`, `__vm_tierup__`, `__dbg_ttd__`, and `__autograd_*__` — are **only permitted in the package root entry file** (`src/main.vtra` or `src/lib.vtra`).
    - Declaring or mutating any global singleton dunder in a non-root submodule raises a Phase-0 compile error (`E0804` `E_DUNDER_DUPLICATE_OR_ALIAS`).
 2. **Module-Local Compiler Directives**:
    - Translation-unit optimization dunders (`__comp_opt__`, `__comp_isa__`, `__comp_pass_schedule__`, `__par_dep__`, `__dep_delta__`) MAY be declared in any `.vtra` module and apply **strictly to that module**, overriding the package-root default without affecting sibling or dependent modules.
@@ -627,7 +627,7 @@ Each registered dunder is owned by exactly one engine document, which defines it
 | `__tc_rings__` | [`execution-engine.md`](../engines/execution-engine.md) | `$p0_slots`, `$p1_slots`, `$p2_slots: u32` (each rounded up to a power of two) |
 | `__vm_tierup__` | [`interpreter-engine.md`](../engines/interpreter-engine.md) | `$t1_to_t2: u32`, `$t2_to_t3_osr: u32` (invocation/back-edge counts) |
 | `__dbg_ttd__` | [`debug-engine.md`](../engines/debug-engine.md) | `$enable_reverse_step: bool`, `$trace_ring_mb: u32` |
-| `__wube_*__` | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | `$paradigm`, `$locking`, `$policy`, `$agc_rate`, `$init_scale`, `$strategy`, `$sqrt_segments`, `$offload_tier` |
+| `__autograd_*__` | [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) | `$paradigm`, `$locking`, `$policy`, `$agc_rate`, `$init_scale`, `$strategy`, `$sqrt_segments`, `$offload_tier` |
 | `__nete_*__` | [`network-engine.md`](../engines/network-engine.md) | schemas in the network engine |
 | `__dbe_*__` | [`database-engine.md`](../engines/database-engine.md) | schemas in the database engine |
 | `__mk_*__` | [`vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md) | schemas in the build-system document |

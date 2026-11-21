@@ -2,8 +2,8 @@
 
 - **NOTE**: New **sub-namespace member** `$std::tree::grad` of the **`std-graph-tree`** package ([`std-data-structures-library.md`](../../../std/core/std-data-structures-library.md), `$default` scope). It follows the same container conventions as `$std::tree::bst / btree / trie / heap / range / spatial / immutable / algo` and adds a **9th tree family: derivative-rule trees**.
 - **NOTE**: The tree is a **read-optimized, immutable, arena-packed index of derivative rules**. Its leaves are **exactly the 48961 entries** of [`derivatives.md`](./derivatives.md) (47624 table rows + 1337 rule lines). Nothing in that file is omitted; the complete catalog is embedded in §16 and checked against the source by line (§16.3).
-- **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
-- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__wube_*__`) are used only at top level, never inside classes/functions.
+- **NOTE**: Consumers are the autograd tape builder (VJP/JVP) of the **Weights Update & Backpropagation Engine** ([`autograd-engine.md`](autograd-engine.md)), the symbolic differentiator, the `$std::ml` / `$std::dl` activation registries, and documentation/query tooling.
+- **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`$_..._$`, `_$`, `$_`). Traditional dunder syntax is forbidden in runtime scopes. Phase-0 engine dunders (`__autograd_*__`) are used only at top level, never inside classes/functions.
 - **NOTE**: In the state machine (`$stmac`), every individual state is defined as an individual `$struct: $state_*`.
 - **NOTE**: Numbers in §5 and §16 marked *computed* were produced by the generator that built this file from `derivatives.md` (source SHA-256 in §16.3). Numbers marked *target* are design budgets to be asserted by the benchmark suite (§15.4), **not measurements**.
 
@@ -46,12 +46,12 @@ flowchart LR
     TREE["GradientTree<br/>frozen arena + HeadIndex + RuleProgram pool"]
     CACHE["GradMemoCache<br/>L0 per-lane / L1 shared sharded"]
     EMIT["GradEmitter<br/>tangent / adjoint / Hessian"]
-    WUBE["WeightsUpdateEngine<br/>VJP / JVP / checkpointed"]
+    AUTOGRAD["AutogradEngine<br/>VJP / JVP / checkpointed"]
     SYM["Symbolic differentiator / ml-dl registries"]
 
     CAT --> BLD --> VGT --> TREE
     TREE --> CACHE --> EMIT
-    EMIT --> WUBE
+    EMIT --> AUTOGRAD
     EMIT --> SYM
 ```
 
@@ -101,7 +101,7 @@ Total branch records (levels 1-3 plus root): **4483**.
 
 # 4. DATA MODEL: ENUMS & PACKED RECORDS
 
-```vetra
+```vetra invalid
 $enum: LeafKind : u8 { Rule = 0, Row = 1 }
 
 # Jacobian structure produced when a leaf is applied (inherited from the branch).
@@ -555,7 +555,7 @@ Domain/undefined-point notes in the catalog (`x > 1`, `x != 0`, `|x| < 1`, "kink
 
 ## 9.4 Numerical-stability policy
 
-The emitter honors the stability notes already in the catalog (log-sum-exp form for softmax-family, `log1p`/`expm1` for softplus/sigmoid tails, `eps` floors in normalization and square-root families). `GradientOverflowNanError` (`E6006`, WUBE-owned) raised by the WUBE gradient audit is **not** swallowed by the tree: a non-finite emitted tangent propagates to the existing divergence-recovery path.
+The emitter honors the stability notes already in the catalog (log-sum-exp form for softmax-family, `log1p`/`expm1` for softplus/sigmoid tails, `eps` floors in normalization and square-root families). `GradientOverflowNanError` (`E6006`, autograd engine-owned) raised by the autograd engine gradient audit is **not** swallowed by the tree: a non-finite emitted tangent propagates to the existing divergence-recovery path.
 
 ## 9.5 Worked emissions (catalog leaves traced through the emitter)
 
@@ -577,7 +577,7 @@ r3 = Mul(r1, r2)
 Ret(r3)
 ```
 
-**(b) `Gamma(x)` (leaves 104, 351, 781; `Gamma(x) * psi(x)`).** `Gamma` and `Digamma` are `C2_Special` opcodes. The program is `Gamma(In0) * Digamma(In0)`; the guard excludes the non-positive integers (`DomainGuard.kind = 1`, bounds `{0, -1, -2, ...}` stored as the rule "integer <= 0"). `GradEmitter::derivative_expr` at `x = -2` returns `ERR_GRAD_DOMAIN_VIOLATION` (`E12601`) in checked mode and the catalog convention (pole, `NaN`) in fast mode. Overflow of `Gamma(x)` for `x > 171.6` in f64 is not hidden by the tree: it yields `+inf` in the emitted value and the WUBE audit (`E6006`) decides.
+**(b) `Gamma(x)` (leaves 104, 351, 781; `Gamma(x) * psi(x)`).** `Gamma` and `Digamma` are `C2_Special` opcodes. The program is `Gamma(In0) * Digamma(In0)`; the guard excludes the non-positive integers (`DomainGuard.kind = 1`, bounds `{0, -1, -2, ...}` stored as the rule "integer <= 0"). `GradEmitter::derivative_expr` at `x = -2` returns `ERR_GRAD_DOMAIN_VIOLATION` (`E12601`) in checked mode and the catalog convention (pole, `NaN`) in fast mode. Overflow of `Gamma(x)` for `x > 171.6` in f64 is not hidden by the tree: it yields `+inf` in the emitted value and the autograd engine audit (`E6006`) decides.
 
 **(c) `X**(-1)` (leaf 1571, `-X**(-1) dX X**(-1)`).** `MatrixValued`, `C3_Structured`, tier 4. JVP: `t_out = -(Xinv * T * Xinv)` with `T` the tangent of `X`. VJP: `adj_X += -(Xinv^T * G * Xinv^T)`, where `G` is the incoming adjoint. The program uses `Inv`, `Transpose`, `MatMul` (3 registers each, layout flags `col_major`); no explicit Jacobian (`n^2 x n^2`) is formed.
 
@@ -637,15 +637,15 @@ A patch (new rule, corrected derivative, retired alias) copies **only the 4 bran
 
 ## 10.4 Lazy compilation lanes
 
-`ensure_compiled` enqueues the leaf on an **MPSC ring** (`E12608` when full: back-pressure instead of unbounded memory). Compile lanes are capped at **<= 15% background CPU budget** (`bg_cap_pct`, a service parameter; it is not coupled to any WUBE budget), run `GradRuleCompiler::compile`, optionally validate by finite differences, then install via a single atomic store. A reader that hits an uncompiled leaf either (a) `$await`s the `$handle`, or (b) uses the interpreted fallback if `CompilePolicy::InterpretOnly`.
+`ensure_compiled` enqueues the leaf on an **MPSC ring** (`E12608` when full: back-pressure instead of unbounded memory). Compile lanes are capped at **<= 15% background CPU budget** (`bg_cap_pct`, a service parameter; it is not coupled to any autograd engine budget), run `GradRuleCompiler::compile`, optionally validate by finite differences, then install via a single atomic store. A reader that hits an uncompiled leaf either (a) `$await`s the `$handle`, or (b) uses the interpreted fallback if `CompilePolicy::InterpretOnly`.
 
-## 10.5 Interaction with WUBE (no new global barrier)
+## 10.5 Interaction with AUTOGRAD ENGINE (no new global barrier)
 
 - `GradientTree` is a **frozen read-only metadata container**; it is **never differentiated**, therefore it does not participate in `E6001` (`NonParametricContainerError`). Inside a `$ppl` it is captured `$static` (consistent with `E6002`).
 - The backward launcher calls `lookup_batch` for the whole layer's op list **before** the VJP kernels are enqueued (software lookahead issued from the backward launcher; no new language construct), so lookup latency is hidden behind forward compute.
-- A per-layer hook that receives the `RuleRef`s used by a layer would enable per-rule gradient-norm telemetry without a second lookup. The WUBE engine doc defines no such hook today (its audit entry points are `clip_and_audit_preg` and `audit_activations`); the hook is therefore a proposal.
+- A per-layer hook that receives the `RuleRef`s used by a layer would enable per-rule gradient-norm telemetry without a second lookup. The autograd engine doc defines no such hook today (its audit entry points are `clip_and_audit_preg` and `audit_activations`); the hook is therefore a proposal.
 
-> **PENDING CONVENTION (R2-J1-02)**: `on_pre_vjp(layer, &$list[RuleRef])` telemetry hook is not defined in `weights-update-and-backpropagation-engine.md`; proposed as an optional callback field on `WeightsUpdateEngine`.
+> **PENDING CONVENTION (R2-J1-02)**: `on_pre_vjp(layer, &$list[RuleRef])` telemetry hook is not defined in `autograd-engine.md`; proposed as an optional callback field on `AutogradEngine`.
 
 ## 10.6 Cancellation, ordering and failure of in-flight handles
 
@@ -656,9 +656,9 @@ A patch (new rule, corrected derivative, retired alias) copies **only the 4 bran
 
 ---
 
-# 11. WUBE / AUTOGRAD INTEGRATION CONTRACT
+# 11. AUTOGRAD ENGINE / AUTOGRAD INTEGRATION CONTRACT
 
-| WUBE concept | Gradient-Tree usage |
+| Autograd engine concept | Gradient-Tree usage |
 | :--- | :--- |
 | `BackpropMode::ReverseAutodiffVJP` | `GradEmitter::adjoint` per op; `Diagonal`/`Scalar` leaves become fused elementwise kernels |
 | `BackpropMode::ForwardAD_JVP` | `GradEmitter::tangent`; dual-number programs from the same `RuleProgram` |
@@ -667,7 +667,7 @@ A patch (new rule, corrected derivative, retired alias) copies **only the 4 bran
 | `AdaptiveGradClipper`, `GradScaler` | Read `CostClass`/`JacobianKind` to place clipping after the correct fused kernel |
 | `ActivationKind` enum | Each member resolves to a leaf by registry name: `Sigmoid, Tanh, ReLU, LeakyReLU, ELU, SELU, GELU, SiLU, Mish, SwiGLU, GeGLU` |
 | Sentinel activation library registry | `lookup_name("<RegistryName>")` for the base and costly activations in the catalog; skipped (cheap-alias / `Parametric*`) names resolve through their base leaf plus `ArgShape::Affine/Parametric` |
-| `__wube_mode__` / `__wube_clip__` / `__wube_ckpt__` Phase-0 engine dunders (registered in [`dunder-variables-and-special-identifiers.md`](../../../conventions/dunder-variables-and-special-identifiers.md)) | `warm_subtree(chapter)` may be called from the top-level Phase-0 bootstrap to pre-compile the activation/loss/softmax chapters before step 0 |
+| `__autograd_mod__` / `__autograd_clp__` / `__autograd_ckp__` Phase-0 engine dunders (registered in [`dunder-variables-and-special-identifiers.md`](../../../conventions/dunder-variables-and-special-identifiers.md)) | `warm_subtree(chapter)` may be called from the top-level Phase-0 bootstrap to pre-compile the activation/loss/softmax chapters before step 0 |
 
 ---
 
@@ -724,7 +724,7 @@ $stmac: ($name <- "gradient_tree_lifecycle_fsm"; $model <- "finite-state-machine
 
 ## 13.2 Error definitions (`GradTreeError`, `E12600..E12619`)
 
-> **Re-homed (wave J):** the original draft squatted `E8117..E8128` inside the graphs band (`E8100..E8199`, `GraphError` etc.). All tree-container errors of `docs/adv-math-calc/` now live in the math & science runtime band (`E12000..E12999`, registry [`error-handling-and-diagnostics.md`](../../../conventions/error-handling-and-diagnostics.md) §8), slice `E12600..E12979`; this container owns `E12600..E12619` (claimed in `band-claims.txt`). Mapping from the draft codes: `E8117..E8128` -> `E12600..E12611` (same order). `E12612..E12617` are new in this revision; `E12618..E12619` are free. `E6001`/`E6002`/`E6006` quoted elsewhere in this file are the WUBE engine's own reserved codes and are unchanged.
+> **Re-homed (wave J):** the original draft squatted `E8117..E8128` inside the graphs band (`E8100..E8199`, `GraphError` etc.). All tree-container errors of `docs/adv-math-calc/` now live in the math & science runtime band (`E12000..E12999`, registry [`error-handling-and-diagnostics.md`](../../../conventions/error-handling-and-diagnostics.md) §8), slice `E12600..E12979`; this container owns `E12600..E12619` (claimed in `band-claims.txt`). Mapping from the draft codes: `E8117..E8128` -> `E12600..E12611` (same order). `E12612..E12617` are new in this revision; `E12618..E12619` are free. `E6001`/`E6002`/`E6006` quoted elsewhere in this file are the autograd engine's own reserved codes and are unchanged.
 
 ```vetra
 @error_band("E12600..E12619")
@@ -909,7 +909,7 @@ $async $fn:"patch_rule"(&mut GradAsyncService svc, u32 leaf, u64 tc) -> Result[u
 ## 15.5 Cross-links
 
 - Tree family index: [`std-data-structures-library.md`](../../../std/core/std-data-structures-library.md), [`std-data-structures-library.md`](../../../std/core/std-data-structures-library.md)
-- Backprop engine: [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)
+- Backprop engine: [`autograd-engine.md`](autograd-engine.md)
 - Tensor engine: [`tensor-engine.md`](../../../engines/tensor-engine.md)
 - Memory subsystem: [`memory-safety.md`](../../../engines/memory-safety.md)
 - Errors: [`std-errors-library.md`](../../../std/core/std-errors-library.md)

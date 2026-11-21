@@ -1324,7 +1324,7 @@ MST node numbering is the AST id; region dense indices are assigned in post-orde
 | :--- | :--- | :--- |
 | The requesting code | a function `result(params, [s or x]) -> value` (closed form evaluated, expansion, or transform program) with its **convention label**, result type, **strip** and continuation status; `Distribution`/line results expose `pair(phi)` and the singular set; asymptotic results expose the order and remainder | strip guard (`MT_STRIP`) and error `E16095` on violation |
 | Derivative GST | `MstLeibnizPlan` and **adjoint plans** (10.1), summaries with strips | `conditions_ok` certificate; exact scales of 10.1 |
-| Weights Update & Backpropagation Engine ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)) | adjoint plans for scale-equivariant layers (Mellin-convolution layers, log-polar front ends, leaf 226); parameter gradients of closed-form symbols | rules 1, 4, 6 of 10.1 |
+| Weights Update & Backpropagation Engine ([`autograd-engine.md`](../../calculus/grad/autograd-engine.md)) | adjoint plans for scale-equivariant layers (Mellin-convolution layers, log-polar front ends, leaf 226); parameter gradients of closed-form symbols | rules 1, 4, 6 of 10.1 |
 | Symbolic algebra / simplifier | expression handle + convention + type + strip + continuation + stamp | stamp is never upgraded |
 | `$std::stats` / `$std::advmath` | moment functions with strips, tail exponents, Dirichlet symbols, Euler solvers, operator norms | `err_bound`, `err_is_rigorous`, exactness class, seed |
 | Documentation / query tooling | the technique trail (`--emit=mt-trace`) including chosen lines, crossed poles and conversions | deterministic order |
@@ -1715,7 +1715,7 @@ This table characterises typical documented behaviour of other systems for orien
 - Compilation engine: [`compilation-engine.md`](../../../engines/compilation-engine.md) (phase map section 1.4, AST section 2.2, VIR section 3, queries section 17)
 - Interpreter/JIT: [`interpreter-engine.md`](../../../engines/interpreter-engine.md) (bytecode section 3, JIT tiers section 4)
 - Regex engine: [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md); dialect: [`regex-rules.md`](../../../others/regex-rules.md), [`std-regex-library.md`](../../../std/core/std-regex-library.md)
-- Backprop engine (adjoint consumer): [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)
+- Backprop engine (adjoint consumer): [`autograd-engine.md`](../../calculus/grad/autograd-engine.md)
 - Rule catalog and container: [`mellin-transforms.md`](./mellin-transforms.md), [`mellin-tree-container.md`](./mellin-tree-container.md)
 - TEC owner and sibling transform engines: [`fourier-shadow-tree-engine.md`](../fourier/fourier-shadow-tree-engine.md) (TEC sections 3.1, 3.2, 6.9, 7.2-7.7, 8.4, 9.4, 10.0), [`laplace-shadow-tree-engine.md`](../laplacian/laplace-shadow-tree-engine.md), [`z-shadow-tree-engine.md`](../z-tranform/z-shadow-tree-engine.md), [`hankel-shadow-tree-engine.md`](../hankel-transform/hankel-shadow-tree-engine.md)
 - Model documents and derivative companions: [`gradient-shadow-tree-engine.md`](../../calculus/grad/gradient-shadow-tree-engine.md), [`integral-shadow-tree-engine.md`](../../calculus/integral/integral-shadow-tree-engine.md), [`gradient-tree-container.md`](../../calculus/grad/gradient-tree-container.md), [`derivatives-regex.md`](../../calculus/grad/derivatives-regex.md), [`derivatives-id-map.md`](../../calculus/grad/derivatives-id-map.md)

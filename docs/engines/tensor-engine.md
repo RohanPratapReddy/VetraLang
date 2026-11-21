@@ -113,7 +113,7 @@ $var: float32 trace <- $einsum("ii->", A);                    # Matrix trace
 | Language containers | [`containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) | `$vec`/`$mat`/`$tensor` declaration, literals, views, dtype lattice, operator semantics at the language level, `E9101`-`E9121` |
 | **Tensor engine (this document)** | `tensor-engine.md` | graph capture, fusion, layout assignment, memory planning on `$vmem`, kernel selection, streams/events and async scalar futures, numerics/determinism policy, autograd-engine interface, fallback, `E9001`-`E9007` and the engine slot `E9010..E9059` |
 | Std libraries | [`std-linalg-tensors-library.md`](../std/math/std-linalg-tensors-library.md), [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md), [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md), [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) | named APIs (`$std::linalg`, `$std::tensor`, `$std::dl`), layers, optimizers, data pipelines |
-| Training engine | [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) | WUBE autograd tape, weight-update schedules, optimizer state tiers |
+| Training engine | [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) | Autograd engine tape, weight-update schedules, optimizer state tiers |
 | Memory | [`memory-safety.md`](memory-safety.md) | `$vmem` tiers, borrow rules, pinning, migration, checkpoint |
 
 Every tensor operation is classified `COMPUTE` (host-side metadata only: views, shape inference, descriptor construction), `ASYNC` (kernel launch / DMA, completes through `$intr_cycle` on a stream event; the call returns a tensor *handle* immediately), or `SYNC-GATE` (shape/capability validation and operand `PinGuard`/`__pipeline__` slot commit, Section 7.8). There is no operation that blocks an OS thread on the accelerator: reading a device scalar yields an `AsyncScalarFuture` (Section 5.6).
@@ -510,13 +510,13 @@ $impl: AsyncScalarFuture[T] {
 
 Collectives are `C`-class graph nodes executed as `ASYNC` over `$tc` routes (NVLink/IB/RoCE/PCIe-P2P/CXL); a rank-shape/dtype mismatch is `ERR_TENSOR_COLLECTIVE_MISMATCH` raised at the *first* mismatching rank with a coordinator-gathered report; deterministic mode fixes the reduction tree. Distributed training orchestration is in [`std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md).
 
-## 5.10 Autograd Engine Interface (WUBE Hook Points)
+## 5.10 Autograd Engine Interface (AUTOGRAD ENGINE Hook Points)
 
 - Each op registry entry with `VJP` provides a backward builder `vjp(op, inputs, outputs, grad_outputs) -> grad_inputs` expressed in registry ops (so backward graphs fuse like forward graphs). `JVP` entries enable forward-mode and `hessian-vector` products.
 - Tape node: `{ op_id, input_ids, saved_ids (tensors or recompute thunks), shapes, stream, version_counters }`; the tape is an arena in `$vmem` freed per step by `ArenaAllocator.reset()` after the backward completes (compacted by `$dfrag`).
 - `backward()` on a non-scalar output without a seed is `ERR_TENSOR_GRAD_NOT_SCALAR`; an op that lacks a VJP encountered under `requires_grad` is `ERR_TENSOR_AUTOGRAD_NO_VJP` (compile-time when the graph is static).
 - Custom autograd: `@custom_op(vjp = ...)` registers an opaque `X` node with a user VJP.
-- Gradient accumulation across micro-batches uses in-place `+=` on `.grad` slabs (`MUST_SAVE` policy) with `float32` accumulators even for `bfloat16` params. Weight-update scheduling (forward/backward/update decoupling, optimizer state tiers) belongs to [`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md).
+- Gradient accumulation across micro-batches uses in-place `+=` on `.grad` slabs (`MUST_SAVE` policy) with `float32` accumulators even for `bfloat16` params. Weight-update scheduling (forward/backward/update decoupling, optimizer state tiers) belongs to [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md).
 
 > **PENDING CONVENTION (R2-B1-11)**: the engine-level attributes and settings `@fuse(never | group = "...")`, `@no_sync`, `@custom_op(vjp = ...)`, and the build/profile keys `$matmul_precision` (`highest | high | medium`), `$strict_sparse`, `$plan_budget_ms`, `$plan_max_intermediate_bytes`, `$einsum_cache_entries`, `$mailbox_slots`, `$recapture_after` (used in Sections 2.3.1, 3.1, 4.1, 5.5-5.6) are proposed by this document; they are not defined in `docs/conventions/` (which defines `$deterministic`, `$fenv`, `@target_tile`, `$autocast`, `$ppl`). Their registration belongs in [`directives-and-build-profiles.md`](../conventions/directives-and-build-profiles.md); logged in `gaps/B1.md`.
 
@@ -833,7 +833,7 @@ $async $fn:"matmul_hyper_async"($ref Tensor[float32] a, $ref Tensor[float32] b, 
 | Kernel fusion | manual CUDA | `torch.compile` (Inductor) | `torch.compile` | `burn-fusion` | ONNX Runtime | Compile-time SSA IR + `$ppl` operator fusion (zero Python overhead) |
 | Graph capture / replay | CUDA Graphs API | same | `torch.cuda.CUDAGraph`, `jax.jit` | `cudarc` graphs | none | `CUDAGraphRecorder` with guards (Section 5.5) |
 | Async scalar read | `cudaMemcpyAsync` + event | same | `.item()` (blocks) | `tch` `.double_value()` (blocks) | blocking | `AsyncScalarFuture` (Section 5.6), no blocking `item()` |
-| Autograd | none | libtorch autograd | `torch.autograd`, `jax.grad` | `burn-autodiff`, `candle` | DL4J SameDiff | WUBE tape + VJP registry (Section 5.10) |
+| Autograd | none | libtorch autograd | `torch.autograd`, `jax.grad` | `burn-autodiff`, `candle` | DL4J SameDiff | Autograd engine tape + VJP registry (Section 5.10) |
 | Memory planning | manual | caching allocator | caching allocator | `candle` arena | GC | liveness plan + `$vmem` slabs + paging (Section 5.8) |
 | Distributed collectives | NCCL / MPI | same | `torch.distributed` | `nccl-rs` | n/a | `$pshard` + `C`-class collectives over `$tc` (Section 5.9) |
 | Deterministic mode | `CUBLAS_WORKSPACE_CONFIG` | `at::globalContext().setDeterministicAlgorithms` | `torch.use_deterministic_algorithms` | n/a | n/a | `$deterministic` with `ERR_TENSOR_NONDETERMINISTIC_OP` |
@@ -998,7 +998,7 @@ $bench: "gemm_bf16_4096"(iterations: 50, warmup: 5) {
 | `torch.compile` / `jax.jit` | decorator, recompiles on shape change | compiled graph + guards; `@target_tile`, `CUDAGraphRecorder` |
 | `torch.cuda.amp.autocast` | context manager | `$autocast` block |
 | `torch.utils.checkpoint` | wrapper function | `SelectiveCheckpointPlan` / `plan_checkpoints` |
-| `torch.no_grad()` | context manager | `NoGradGuard` RAII guard (WUBE engine) or the `no_grad` decorator of `$std::decorators`; the graph builds no tape |
+| `torch.no_grad()` | context manager | `NoGradGuard` RAII guard (autograd engine) or the `no_grad` decorator of `$std::decorators`; the graph builds no tape |
 | `.to("cuda")`, `.pin_memory()` | explicit copies | none needed (unified `$vmem`); `tensor_to_tier` for placement; `vmem_pin` for DMA |
 | `torch.distributed` | process groups | `$pshard`, `ProcessGroup`, `all_reduce` |
 | `torch.manual_seed` | global RNG | `manual_seed(u64)` + per-stream `Generator` (Philox) |
@@ -1019,7 +1019,7 @@ $bench: "gemm_bf16_4096"(iterations: 50, warmup: 5) {
 | Allocators | PyTorch caching allocator, `cudaMallocAsync`, RMM, `jemalloc` | replaced by `$vmem` slabs + stream-ordered arena (Sections 2.4, 5.8) |
 
 ## 8.8 Cross-Links
-[`weights-update-and-backpropagation-engine.md`](weights-update-and-backpropagation-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`execution-engine.md`](execution-engine.md) · [`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) · [`../std/math/std-linalg-tensors-library.md`](../std/math/std-linalg-tensors-library.md) · [`../std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) · [`../vetra/targets.md`](../vetra/targets.md)
+[`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) · [`regex-parser-engine.md`](regex-parser-engine.md) · [`memory-safety.md`](memory-safety.md) · [`compilation-engine.md`](compilation-engine.md) · [`execution-engine.md`](execution-engine.md) · [`../conventions/containers-vector,matrix,tensor-and-polynomials.md`](../conventions/containers-vector,matrix,tensor-and-polynomials.md) · [`../std/math/std-linalg-tensors-library.md`](../std/math/std-linalg-tensors-library.md) · [`../std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) · [`../vetra/targets.md`](../vetra/targets.md)
 
 ---
 

@@ -3,7 +3,7 @@
 #   mode=dirs    print the directory of every block under DIR (the caller creates them)
 #   mode=index   write every block to DIR/<doc stem>/<section dir>/<ordinal>.vtra and print one line per block:
 #                  block-id|doc path|section id|ordinal|first line|last line|class|reason
-# A block is a fenced block whose fence starts in column one and whose info string is exactly "vetra"; a fence indented under a list
+# A block is a fenced block whose fence starts in column one and whose info string is vetra or vtra with an optional mark (fragment, eol, eol fragment, invalid; see tests/platform/vdk/frontend/corpus.sh); a fence indented under a list
 # item is tracked as a fence (so headings inside it are not headings) but is not a block, and is counted on stderr as "indented".
 # block-id = <section id>:<ordinal in section>. The written file holds the body lines, each ended by a newline, nothing else.
 #
@@ -81,12 +81,13 @@ FNR == 1 { dc_reset(); inblock = 0 }
 {
     dc_line($0)
     if (dc_kind == "open") {
-        if (dc_col0 && dc_info == "vetra") {
+        if (dc_col0 && dc_info ~ /^(vetra|vtra)( (fragment|eol|invalid|eol fragment))?$/) {
+            mark = dc_info; sub(/^(vetra|vtra) ?/, "", mark); gsub(/ /, "+", mark)
             inblock = 1; nb = 0; first = FNR; ord[dc_cur]++; sec = dc_cur; file = ""
             if (mode == "index") file = out "/" dc_stemname "/" dc_dirname(dc_cur) "/" ord[dc_cur] ".vtra"
             if (mode == "dirs") print out "/" dc_stemname "/" dc_dirname(dc_cur)
             if (mode == "index") printf "" > file
-        } else if (!dc_col0 && dc_info == "vetra") indented++
+        } else if (!dc_col0 && dc_info ~ /^(vetra|vtra)/) indented++
     } else if (dc_kind == "code") {
         if (inblock) { nb++; body[nb] = $0; if (mode == "index") print $0 > file }
     } else if (dc_kind == "close") {
@@ -95,6 +96,7 @@ FNR == 1 { dc_reset(); inblock = 0 }
             if (mode == "index") {
                 close(file)
                 classify()
+                if (mark == "invalid") { cls = "invalid"; reason = "mark:invalid" } else if (mark != "") { reason = "mark:" mark ";" reason }
                 printf "%s:%d|%s|%s|%d|%d|%d|%s|%s\n", sec, ord[sec], FILENAME, sec, ord[sec], first, FNR, cls, reason
             }
         }

@@ -794,7 +794,7 @@ Every result carries an **`IstRegion`**: a sorted union of intervals. Sources of
 | :--- | :--- | :--- |
 | `Symbolic` | one symbol `C` appended to the whole result | indefinite request over one connected component |
 | `PerComponent` | one independent constant per connected component of the region (`ln|x| + C1` on `x<0`, `+ C2` on `x>0`) | results whose region is disconnected (`1/x`, `tan`, rational with real poles) |
-| `Zero` | choose the antiderivative with `F(x0) = 0` at a stated anchor | `Anchored` requests, potential recovery for WUBE (container section 10.5) |
+| `Zero` | choose the antiderivative with `F(x0) = 0` at a stated anchor | `Anchored` requests, potential recovery for the autograd engine (container section 10.5) |
 | `Anchored` | `F(a) = F0` for user-supplied `(a, F0)` | initial-value style requests |
 | `NoneDefinite` | definite/improper results have no constant | definite, improper, PV |
 
@@ -1011,7 +1011,7 @@ for each $ppl P:
     for each stage with a request: plan with the stage's own IST; edges propagate regions/units only
 ```
 
-A method whose requests are symbolic in `$param` fields can be **differentiated analytically** by the GST (Leibniz plan, 10.1) instead of by quadrature of a derivative, which is the main synergy: `d/da integral e**(-a x**2) dx` is `-integral x**2 e**(-a x**2) dx`, itself a Gaussian-moment table hit, not a numeric derivative of a numeric integral. Classes that expose `energy`, `potential`, `action` or `normalization` methods (common in physics/ML code) are scanned for **potential recovery**: a method whose integrand is a gradient field (exactness test) is replaced by its scalar potential (container section 10.5, consumed by the Weights Update & Backpropagation Engine, [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)).
+A method whose requests are symbolic in `$param` fields can be **differentiated analytically** by the GST (Leibniz plan, 10.1) instead of by quadrature of a derivative, which is the main synergy: `d/da integral e**(-a x**2) dx` is `-integral x**2 e**(-a x**2) dx`, itself a Gaussian-moment table hit, not a numeric derivative of a numeric integral. Classes that expose `energy`, `potential`, `action` or `normalization` methods (common in physics/ML code) are scanned for **potential recovery**: a method whose integrand is a gradient field (exactness test) is replaced by its scalar potential (container section 10.5, consumed by the Weights Update & Backpropagation Engine, [`autograd-engine.md`](../grad/autograd-engine.md)).
 
 ---
 
@@ -1405,7 +1405,7 @@ Second text: `"integral(0..inf) sin(x)/x dx"` hits the Dirichlet leaf (`ConvKind
 - Compilation engine: [`compilation-engine.md`](../../../engines/compilation-engine.md) (phase map section 1.4, AST section 2.2, VIR section 3, queries section 17)
 - Interpreter/JIT: [`interpreter-engine.md`](../../../engines/interpreter-engine.md) (bytecode section 3, JIT tiers section 4)
 - Regex engine: [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md) (`RegexSet`, API, errors, ReDoS fallback); dialect: [`regex-rules.md`](../../../others/regex-rules.md), [`std-regex-library.md`](../../../std/core/std-regex-library.md)
-- Backprop engine (potential/energy recovery consumer): [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)
+- Backprop engine (potential/energy recovery consumer): [`autograd-engine.md`](../grad/autograd-engine.md)
 - Rule catalog and container: [`integrals.md`](./integrals.md), [`integral-tree-container.md`](./integral-tree-container.md)
 - Model document and derivative companions: [`gradient-shadow-tree-engine.md`](../grad/gradient-shadow-tree-engine.md), [`gradient-tree-container.md`](../grad/gradient-tree-container.md), [`derivatives-regex.md`](../grad/derivatives-regex.md), [`derivatives-id-map.md`](../grad/derivatives-id-map.md)
 - Peer catalogs and containers: [`partial-fractions.md`](../../math/partial-fractions/partial-fractions.md), [`limits.md`](../limits/limits.md), [`series.md`](../../math/series/series.md), [`residues.md`](../residues/residues.md), [`functional-approx.md`](../../math/functional-approx/functional-approx.md), [`fourier-transforms.md`](../../transforms/fourier/fourier-transforms.md), [`laplace-transforms.md`](../../transforms/laplacian/laplace-transforms.md), [`mellin-transforms.md`](../../transforms/mellin-transform/mellin-transforms.md), [`hankel-transforms.md`](../../transforms/hankel-transform/hankel-transforms.md)

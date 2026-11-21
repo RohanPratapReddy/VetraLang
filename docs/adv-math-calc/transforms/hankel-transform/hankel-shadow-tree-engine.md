@@ -1259,7 +1259,7 @@ HST node numbering is the AST id; region dense indices are assigned in post-orde
 | :--- | :--- | :--- |
 | The requesting code | a function `result(params, [k or r]) -> value` (closed form evaluated, series, expansion, or a discrete / numeric program) with its **order**, **convention label and weight**, result type, **region** (validity interval, window, strip) and exactness; `Distribution` / `Measure` results expose `pair(phi)` and the singular set; asymptotic results expose the order and remainder exponent | order and window guards (`HK_ORDER`, `HK_WINDOW`) and error `E16105` on violation |
 | Derivative GST | `HstLeibnizPlan` and **weighted adjoint plans** (10.1), summaries with orders and windows | `conditions_ok` certificate; exact constants and weights of 10.1 |
-| Weights Update & Backpropagation Engine ([`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)) | adjoint plans for rotation-invariant radial layers, Hankel spectral layers, QDHT layers (rules 285-287); parameter gradients of closed-form transforms | rules 1, 3, 5, 10 of 10.1 |
+| Weights Update & Backpropagation Engine ([`autograd-engine.md`](../../calculus/grad/autograd-engine.md)) | adjoint plans for rotation-invariant radial layers, Hankel spectral layers, QDHT layers (rules 285-287); parameter gradients of closed-form transforms | rules 1, 3, 5, 10 of 10.1 |
 | Symbolic algebra / simplifier | expression handle + order + convention + type + region + stamp | stamp is never upgraded |
 | `$std::signals` / `$std::advmath` | radial transforms for optics / acoustics / seismology, axisymmetric solvers (10.9), Bessel-zero tables, mode shapes, `err_bound`, `err_is_rigorous`, exactness class, seed | as above |
 | Documentation / query tooling | the technique trail (`--emit=hk-trace`) including chosen conversions, order shifts and hand-offs | deterministic order |
@@ -1551,7 +1551,7 @@ Values (`a = 1`): **1.** `k = 0.8`: `1.0092631509`; defining integral to `R = 60
 
 ## 17.4 Example D — `$eval` text: forward, convention conversion, inverse by the involution, two routes
 
-```vetra
+```vetra eol
 $eval("hankel(exp(-r)/r, r, k, order=0)")           # Yukawa
 $eval("H_C{exp(-pi*r**2)}(rho)")                     # cycles convention, order 0
 $eval("ihankel(1/sqrt(k**2 + 1), k, r, order=0)")    # inverse by the involution
@@ -1683,7 +1683,7 @@ This table characterises typical documented behaviour of other systems for orien
 - Compilation engine: [`compilation-engine.md`](../../../engines/compilation-engine.md) (phase map section 1.4, AST section 2.2, VIR section 3, queries section 17)
 - Interpreter/JIT: [`interpreter-engine.md`](../../../engines/interpreter-engine.md) (bytecode section 3, JIT tiers section 4)
 - Regex engine: [`regex-parser-engine.md`](../../../engines/regex-parser-engine.md); dialect: [`regex-rules.md`](../../../others/regex-rules.md), [`std-regex-library.md`](../../../std/core/std-regex-library.md)
-- Backprop engine (adjoint consumer): [`weights-update-and-backpropagation-engine.md`](../../../engines/weights-update-and-backpropagation-engine.md)
+- Backprop engine (adjoint consumer): [`autograd-engine.md`](../../calculus/grad/autograd-engine.md)
 - Rule catalog and container: [`hankel-transforms.md`](./hankel-transforms.md), [`hankel-tree-container.md`](./hankel-tree-container.md)
 - TEC owner and sibling transform engines: [`fourier-shadow-tree-engine.md`](../fourier/fourier-shadow-tree-engine.md) (TEC sections 3.1, 3.2, 6.9, 7.2-7.7, 8.4, 9.4, 10.0), [`laplace-shadow-tree-engine.md`](../laplacian/laplace-shadow-tree-engine.md), [`z-shadow-tree-engine.md`](../z-tranform/z-shadow-tree-engine.md), [`mellin-shadow-tree-engine.md`](../mellin-transform/mellin-shadow-tree-engine.md)
 - Model documents and derivative companions: [`gradient-shadow-tree-engine.md`](../../calculus/grad/gradient-shadow-tree-engine.md), [`integral-shadow-tree-engine.md`](../../calculus/integral/integral-shadow-tree-engine.md), [`gradient-tree-container.md`](../../calculus/grad/gradient-tree-container.md), [`derivatives-regex.md`](../../calculus/grad/derivatives-regex.md), [`derivatives-id-map.md`](../../calculus/grad/derivatives-id-map.md)
