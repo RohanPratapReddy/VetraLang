@@ -1,0 +1,74 @@
+# RESULTS: benchmark gate of the VBF executor
+
+Written by bench_gate.sh. Every figure below is **measured** (host and date in the first line of the table); the targets of docs/platform/vvm/37 section 14 are guidance and are not repeated here.
+
+```text
+# measured 2026-11-21 on Linux 7.0.0-38-generic x86_64, 9 samples per cell, median wall time of the whole process in milliseconds
+program                  size     mode               ms   x_native   x_interp startup_ms         ok
+bench_call_chain         5000     native           4.85        1.0       0.46          -         ok
+bench_call_chain         5000     oracle           4.78        1.0       0.46          -         ok
+bench_call_chain         5000     interpret       10.49        2.2       1.00          -         ok
+bench_call_chain         5000     tiered          10.92        2.3       1.04          -         ok
+bench_call_chain         200000   native           9.95        1.0       0.08       4.72         ok
+bench_call_chain         200000   oracle          10.15        1.0       0.08       4.64         ok
+bench_call_chain         200000   interpret      129.33       13.0       1.00       7.44         ok
+bench_call_chain         200000   tiered         141.35       14.2       1.09       7.58         ok
+bench_call_fib           15       native           5.06        1.0       0.68          -         ok
+bench_call_fib           15       oracle           5.05        1.0       0.68          -         ok
+bench_call_fib           15       interpret        7.42        1.5       1.00          -         ok
+bench_call_fib           15       tiered           7.41        1.5       1.00          -         ok
+bench_call_fib           23       native           5.58        1.0       0.22       4.08         ok
+bench_call_fib           23       oracle           5.30        0.9       0.21       4.58         ok
+bench_call_fib           23       interpret       25.19        4.5       1.00     -25.90         ok
+bench_call_fib           23       tiered          25.77        4.6       1.02     -27.01         ok
+bench_callable_dispatch  5000     native           5.00        1.0       0.49          -         ok
+bench_callable_dispatch  5000     interpret       10.23        2.0       1.00          -         ok
+bench_callable_dispatch  5000     tiered          10.83        2.2       1.06          -         ok
+bench_callable_dispatch  200000   native           9.61        1.0       0.08       4.88         ok
+bench_callable_dispatch  200000   interpret      114.79       11.9       1.00       7.55         ok
+bench_callable_dispatch  200000   tiered         117.60       12.2       1.02       8.09         ok
+bench_container_fill     65536    native           8.10        1.0       0.15          -         ok
+bench_container_fill     65536    oracle           6.18        0.8       0.12          -         ok
+bench_container_fill     65536    interpret       53.33        6.6       1.00          -         ok
+bench_container_fill     65536    tiered          54.06        6.7       1.01          -         ok
+bench_container_fill     655360   native          30.31        1.0       0.07       5.63         ok
+bench_container_fill     655360   oracle          19.17        0.6       0.04       4.74         ok
+bench_container_fill     655360   interpret      464.30       15.3       1.00       7.67         ok
+bench_container_fill     655360   tiered         469.73       15.5       1.01       7.87         ok
+bench_float_math         5000     native           5.15        1.0       0.60          -         ok
+bench_float_math         5000     interpret        8.52        1.7       1.00          -         ok
+bench_float_math         5000     tiered           9.09        1.8       1.07          -         ok
+bench_float_math         200000   native          11.38        1.0       0.12       4.99         ok
+bench_float_math         200000   interpret       91.65        8.1       1.00       6.39         ok
+bench_float_math         200000   tiered         100.46        8.8       1.10       6.75         ok
+bench_float_poly         5000     native           5.20        1.0       0.51          -         ok
+bench_float_poly         5000     interpret       10.29        2.0       1.00          -         ok
+bench_float_poly         5000     tiered           9.69        1.9       0.94          -         ok
+bench_float_poly         200000   native          10.65        1.0       0.09       5.06         ok
+bench_float_poly         200000   interpret      117.75       11.1       1.00       7.53         ok
+bench_float_poly         200000   tiered         120.72       11.3       1.03       6.84         ok
+bench_loop_nested        20000    native           5.58        1.0       0.37          -         ok
+bench_loop_nested        20000    oracle           5.92        1.1       0.40          -         ok
+bench_loop_nested        20000    interpret       14.91        2.7       1.00          -         ok
+bench_loop_nested        20000    tiered          15.71        2.8       1.05          -         ok
+bench_loop_nested        1000000  native          23.88        1.0       0.06       5.21         ok
+bench_loop_nested        1000000  oracle          29.20        1.2       0.08       5.44         ok
+bench_loop_nested        1000000  interpret      368.60       15.4       1.00       7.69         ok
+bench_loop_nested        1000000  tiered         373.81       15.7       1.01       8.40         ok
+bench_loop_sum           20000    native           5.17        1.0       0.42          -         ok
+bench_loop_sum           20000    oracle           5.41        1.0       0.44          -         ok
+bench_loop_sum           20000    interpret       12.37        2.4       1.00          -         ok
+bench_loop_sum           20000    tiered          12.48        2.4       1.01          -         ok
+bench_loop_sum           1000000  native          17.13        1.0       0.06       4.93         ok
+bench_loop_sum           1000000  oracle          18.99        1.1       0.07       5.13         ok
+bench_loop_sum           1000000  interpret      281.33       16.4       1.00       6.88         ok
+bench_loop_sum           1000000  tiered         276.99       16.2       0.98       7.08         ok
+bench_string_scan        65536    native           8.14        1.0       0.14          -         ok
+bench_string_scan        65536    oracle           6.38        0.8       0.11          -         ok
+bench_string_scan        65536    interpret       57.98        7.1       1.00          -         ok
+bench_string_scan        65536    tiered          59.70        7.3       1.03          -         ok
+bench_string_scan        655360   native          18.10        1.0       0.06       7.03         ok
+bench_string_scan        655360   oracle           9.85        0.5       0.03       5.99         ok
+bench_string_scan        655360   interpret      284.17       15.7       1.00      32.85         ok
+bench_string_scan        655360   tiered         277.21       15.3       0.98      35.53         ok
+```

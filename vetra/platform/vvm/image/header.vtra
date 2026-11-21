@@ -3,6 +3,7 @@ $lang: 1;
 #   $struct:VvmHeader   fields of the header; reason is the first failed rule (VVM_H_*), zero when accepted
 #   vvm_image_header(&[uint8] f, &VvmHeader h) -> status    f is the whole file (or at least the first 128 bytes; file_size is compared with f.len)
 #       accepted: VVM_OK; rejected: VVM_E_BYTECODE_VERIFY with h.reason (the same rules as the `header` and `profile` checks of the interpreter verifier, applied early and cheaply)
+#   exec_mode (byte 100: 0 absent, 1 interpret, 2 tiered, 3 native, 4 auto) and exec_profile (byte 101: 0 unspecified, 1 startup, 2 throughput, 3 interactive) are part of the header words that enter the content hash (doc 37 section 2); bytes 102 and 103 stay zero
 #   vvm_header_reason(r) -> str       vvm_profile_names(mask, out) -> length written
 #   VVM_ISA_REV supported revision, VVM_PROFILES built profile bits
 $import: $vvm::traps::codes;
@@ -22,6 +23,8 @@ $const: uint64 VVM_H_HEADER_SIZE <- 8;
 $const: uint64 VVM_H_SECTIONS <- 9;
 $const: uint64 VVM_H_FILE_SIZE <- 10;
 $const: uint64 VVM_H_RESERVED <- 11;
+$const: uint64 VVM_H_EXEC_MODE <- 12;
+$const: uint64 VVM_H_EXEC_PROFILE <- 13;
 
 $struct: VvmHeader {
     uint64 isa_rev;
@@ -33,6 +36,8 @@ $struct: VvmHeader {
     uint64 entry_fn_id;
     uint64 arena_hint;
     uint64 reason;
+    uint64 exec_mode;
+    uint64 exec_profile;
 }
 
 $fn:"vvm_get16"(&[uint8] b, uint64 p) -> uint64 {
@@ -59,6 +64,8 @@ $fn:"vvm_header_fail"(&VvmHeader h, uint64 r) -> int64 {
 # the order follows doc 14: the isa_rev check precedes everything that depends on the revision
 $fn:"vvm_image_header"(&[uint8] f, &VvmHeader h) -> int64 {
     h.reason <- 0;
+    h.exec_mode <- 0;
+    h.exec_profile <- 0;
     $if (f.len < 128) { $ret vvm_header_fail(h, 2); }
     $if (vvm_magic_ok(f) == false) { $ret vvm_header_fail(h, 1); }
     h.isa_rev <- vvm_get16(f, 8);
@@ -77,7 +84,11 @@ $fn:"vvm_image_header"(&[uint8] f, &VvmHeader h) -> int64 {
     $if (h.header_size != 128) { $ret vvm_header_fail(h, 8); }
     $if (h.section_count > 16) { $ret vvm_header_fail(h, 9); }
     $if (h.file_size != f.len) { $ret vvm_header_fail(h, 10); }
-    $if (vvm_get32(f, 100) != 0) { $ret vvm_header_fail(h, 11); }
+    h.exec_mode <- f[100] as uint64;
+    h.exec_profile <- f[101] as uint64;
+    $if (f[102] != 0 || f[103] != 0) { $ret vvm_header_fail(h, 11); }
+    $if (h.exec_mode > 4) { $ret vvm_header_fail(h, 12); }
+    $if (h.exec_profile > 3) { $ret vvm_header_fail(h, 13); }
     $ret VVM_OK;
 }
 
@@ -93,6 +104,8 @@ $fn:"vvm_header_reason"(uint64 r) -> str {
     $if (r == 9) { $ret "more than 16 sections"; }
     $if (r == 10) { $ret "file_size differs from the file length"; }
     $if (r == 11) { $ret "reserved field not zero"; }
+    $if (r == 12) { $ret "exec_mode value not defined"; }
+    $if (r == 13) { $ret "exec_profile value not defined"; }
     $ret "accepted";
 }
 

@@ -337,6 +337,25 @@ Method: pinned core when available, the median of at least 15 runs of the **whol
 | native path | **exists** as `vdk_pipeline_build.sh` and the `chain` package; lacks the launcher wiring and the cache |
 | conformance corpus of at least 100 programs in all modes, mutation checks, benchmark gate | **not built** |
 
+## 17.1 Status after the first build (add-only)
+
+Package `vetra/platform/vvm/vbf_interpreter` (files `INTERFACES.md` and `GAPS.md` hold the detail). Tests: `vetra/tests/platform/vvm/vbf_interpreter/run.sh` (424 checks in the last full run, all green: 64 mode and policy vectors, 65 vector fixtures against an independent C scalar oracle, 52 number theory fixtures, 43 float math fixtures against libm, the mode matrix over 362 programs, launcher rules, 6 of 6 mutants caught).
+
+| Part | Status |
+| :--- | :--- |
+| executor over verified VBF (core operations, atomics and fences, vector family B0 to B9 and 100 to 157, number theory 1B8 to 1C4, host calls as system calls with mmap tracking) | **built** |
+| float math 160 to 1B7 | **57 of 70** built; kernels are the binary64 series of `std/math/numerics_float`, classes C1 and C2 not met (tests at 1e-9); 13 special functions refused at decode |
+| complex 1D0 to 1E8 | **not built** (refused at decode) |
+| tier-up controller (counters, candidates, queue, probe of the lowering refusals, cells, events, pinning, hints) | **built**; the install step and the calling-convention bridge are **not built**: the cell of an accepted function is simulated and the function keeps running in the interpreter (no indirect call in the bootstrap language; the signal handler entry route is in `GAPS.md`) |
+| format fields (VMAR header `exec_mode`, `exec_profile`; VBF `XMOD` kind 44 read by `vbf_read`), launcher flags and environment, `exec_policy.tbl`, `auto` policy, resolution order, refusals | **built** (`image/header.vtra`, `launcher/options.vtra`, `vbf_interpreter/policy.vtra`); producer side `vbf_pack --exec-mode=` open |
+| `native` mode path | **built** as `launcher/vbfx.sh`: ahead of time lowering into a cache keyed by the core hash, direct run, `--native-build=off`, `--exec-fallback` |
+| conformance corpus, mode matrix, mutation checks, benchmark gate | **built** (`run.sh`, `bench_gate.sh`) |
+| streaming start, OSR, debugger hooks (documented only), `--max-steps` counting | not built |
+
+Mode matrix result: every program of `corpus.list` (280, from the ladder corpora including callables, packs, payload types, floats and raw system calls) and of the lowering `programs.list` (82) gives the same standard output, standard error and status in `interpret`, `tiered` with thresholds one and infinity, `auto`, and (every fourth program) `native` through the launcher, as the reference (the bootstrap compiler, else the native lowering). A sweep of all 7104 ladder cases: of about 4100 programs the front end accepts and a reference runs, all but about 60 equal the interpreter; the differences are programs with undefined behaviour (an entry function with parameters, wild addresses, process ids as the exit code), results that depend on the layout of globals, and a few front end differences where the interpreter equals the native lowering.
+
+Measured on `Linux x86_64` (2026-11-21, nine samples, the whole process, median; `bench_gate.sh`, table in `vetra/tests/platform/vvm/vbf_interpreter/RESULTS.md`): `interpret` is 15 to 16 times the time of `native` on loop-heavy, container and string programs and 12 to 13 times on call-heavy and callable programs at the large size (3 to 4.5 times at the small size, start-up included); the start-up cost of the interpreter is about 5 ms more than a native process for a few functions. `tiered` is within 10 percent of `interpret` (the controller costs about one percent; there is no compiled code yet, so no speed up). These are measurements; the targets of Section 14 (`interpret` 30x to 120x, `tiered` within 2x of native) are not claimed: `interpret` is faster than the old target and `tiered` does not reach its target until the install step exists.
+
 Open points: (1) no OSR, so a single long-running loop in a once-called function never tiers up (a later version lowers the loop as a separate function, or adds OSR entry at back edges through the existing `osr` part); (2) the extension math functions are not lowered, so `tiered` and `native` cannot run them compiled; they stay interpreted until the lowering gains the kernels (Section 10); (3) the exact byte of `exec_profile` values may grow; (4) a debugger-aware `native` build with a trap map is deferred.
 
 ---

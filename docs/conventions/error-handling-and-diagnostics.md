@@ -391,7 +391,7 @@ The complete numeric registry (master bands, owners, per-library blocks, the `@e
 - **`E3000`–`E3999`**: Concurrency errors, thread binding faults, and pipeline stage stalls (`E3000`–`E3799`; proposed `E3001` `InvalidMemoryOrder`, `E3002` `DataRaceViolation`, see the pending convention `R2-A1-19`); **`E3800`–`E3839`** is the generics/template diagnostics slot (`GenericsError`, the `ERR_GEN_*` family of [`std-generic-programming-library.md`](../std/core/std-generic-programming-library.md) Section 24.2, Section 8.4); `E3840`–`E3999` are free compile-time growth.
 - **`E4000`–`E4999`**: State machine invalid transition guards and missing state `$struct` registrations.
 - **`E5000`–`E5999`**: Hardware architecture unsupported opcodes and memory tier violations.
-- **`E6000`–`E6499`**: Parametric Training Container (`$std::dl`) & `$ppl` / `$parampipeline` differentiable graph violations (`E6001` `ERR_NON_PARAMETRIC_GRAD_CONTAINER` / `NonParametricContainerError` on non-parametric grad targets; `E6002` `ERR_PPL_NON_STATIC_CONTAINER` / `PplStaticViolationError` on mutable non-parametric capture inside `$ppl`; `E6003` `ERR_PPL_GRADIENT_PATH_CUT` / `GradientPathCutError` when a severed VJP/tape path is detected in `$ppl`; `E6004` `ERR_PPL_ML_DL_LANE_COLLISION` / `PplMlDlCollisionError` when `ml::*` and `dl::*` expert slots, `$pdict` keys, or `$pl`/`$ppl` schedulers collide inside `$ppl`; `E6005` `ERR_PPL_UNFROZEN_ML_ESTIMATOR` / `UnfrozenMlInPplError` when an unfitted or unfrozen mutable `$std::ml` estimator enters a `$ppl` stage; `E6006` `ERR_GRAD_OVERFLOW_NAN` / `GradientOverflowNanError` when exploding/FP16-overflow `NaN`/`Inf` gradients trigger `WeightsUpdateEngine` quarantine; `E6007` `ERR_SYNTHETIC_GRAD_DIVERGENCE` / `SyntheticGradDivergenceError` when a `DNI` critic's bootstrap MSE exceeds safety bounds — see [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md)). The `DlError` enum (`@error_band("E6001..E6099")`) numbers its twelve variants sequentially `E6001`–`E6012`; `E6008`–`E6012` are the five legacy PascalCase variants after `ERR_SYNTHETIC_GRAD_DIVERGENCE` (`E6007`).
+- **`E6000`–`E6499`**: Parametric Training Container (`$std::dl`) & `$ppl` / `$parampipeline` differentiable graph violations (`E6001` `ERR_NON_PARAMETRIC_GRAD_CONTAINER` / `NonParametricContainerError` on non-parametric grad targets; `E6002` `ERR_PPL_NON_STATIC_CONTAINER` / `PplStaticViolationError` on mutable non-parametric capture inside `$ppl`; `E6003` `ERR_PPL_GRADIENT_PATH_CUT` / `GradientPathCutError` when a severed VJP/tape path is detected in `$ppl`; `E6004` `ERR_PPL_ML_DL_LANE_COLLISION` / `PplMlDlCollisionError` when `ml::*` and `dl::*` expert slots, `$pdict` keys, or `$pl`/`$ppl` schedulers collide inside `$ppl`; `E6005` `ERR_PPL_UNFROZEN_ML_ESTIMATOR` / `UnfrozenMlInPplError` when an unfitted or unfrozen mutable `$std::ml` estimator enters a `$ppl` stage; `E6006` `ERR_GRAD_OVERFLOW_NAN` / `GradientOverflowNanError` when exploding/FP16-overflow `NaN`/`Inf` gradients trigger `AutogradEngine` quarantine; `E6007` `ERR_SYNTHETIC_GRAD_DIVERGENCE` / `SyntheticGradDivergenceError` when a `DNI` critic's bootstrap MSE exceeds safety bounds — see [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md)). The `DlError` enum (`@error_band("E6001..E6099")`) numbers its twelve variants sequentially `E6001`–`E6012`; `E6008`–`E6012` are the five legacy PascalCase variants after `ERR_SYNTHETIC_GRAD_DIVERGENCE` (`E6007`).
 - **`E6500`–`E6999`**: Reserved (compile-time growth).
 - **`E7000`–`E7099`**: Crypto core (`$std::crypto` / `$std::openssl` — PyCA `E7001`–`E7011`: `UnsupportedAlgorithm`, `InvalidTag`, `InvalidSignature`, `InvalidToken`, `InvalidKey`, `InvalidUnwrap`, `AlreadyFinalized`, `AlreadyUpdated`, `NotYetFinalized`, `X509VerificationError`, `InternalError`; enum slots `E7020`–`E7069` for `CryptoError` and `_Reasons`).
 - **`E7100`–`E7199`**: SSL/TLS, `pyOpenSSL` & X.509 extensions (`E7101`–`E7115`: `SSLError`, `SSLZeroReturnError`, `SSLWantReadError`, `SSLWantWriteError`, `SSLSyscallError`, `SSLEOFError`, `SSLCertVerificationError`, `CertificateError`, `OpenSslError`, `WantX509LookupError`, `X509StoreContextError`, `ExtensionNotFound`, `AttributeNotFound`, `DuplicateExtension`, `UnsupportedGeneralNameType`; enum slot `E7120`–`E7139`).
@@ -743,7 +743,7 @@ If a worker exceeds `max_restarts` within `period` (default `5` per `10 s`) the 
 ## 6.5 Isolation of Faults in Pipelines (`$pl` / `$ppl`)
 
 - A fault in stage `k` of a serial `$pl` marks token `t` as poisoned; later stages pass the poisoned token through untouched (no work done) and the sink routes it to the DLQ with the stage index, so throughput of healthy tokens is unaffected.
-- In differentiable `$ppl` pipelines (WUBE autograd), a fault during the forward pass aborts the tape for that micro-batch only; the gradient accumulators of previous micro-batches are untouched; severed VJP paths are `E6003`, non-finite gradients `E6006`.
+- In differentiable `$ppl` pipelines (autograd engine), a fault during the forward pass aborts the tape for that micro-batch only; the gradient accumulators of previous micro-batches are untouched; severed VJP paths are `E6003`, non-finite gradients `E6006`.
 - Parallel (`$pipelining: parallel`) stages use the `$rob` precise-exception rule of Section 6.2.
 
 
@@ -959,7 +959,7 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E3840`–`E3999` | reserved (compile-time growth) | - |  |
 | `E4000`–`E4999` | `$stmac` state/transition rules | state-machines.md | `E4001` (`$state_*` struct rule) |
 | `E5000`–`E5999` | Hardware arch, unsupported opcodes, memory-tier violations | - | compile-time |
-| `E6000`–`E6499` | `$std::dl` / `$ppl` / WUBE diagnostics and deep-learning runtime enums | std-deep-learning-library, WUBE, compilation-engine, std/ml-dl/std-dl-* | compile-time `E6001`-`E6007` (legacy set); enum sub-bands: `DlError` `E6001..E6099`, `WubeError` `E6100..E6129`, `E6130`–`E6199` free, `DlDistError` `E6200..E6239`, `DlDomainError` `E6240..E6269`, `DlLayerError` `E6270..E6329`, `DlOptimError` `E6330..E6369`, `DlDataError` `E6370..E6399`; `E6400`–`E6499` free |
+| `E6000`–`E6499` | `$std::dl` / `$ppl` / autograd engine diagnostics and deep-learning runtime enums | std-deep-learning-library, autograd engine, compilation-engine, std/ml-dl/std-dl-* | compile-time `E6001`-`E6007` (legacy set); enum sub-bands: `DlError` `E6001..E6099`, `AutogradError` `E6100..E6129`, `E6130`–`E6199` free, `DlDistError` `E6200..E6239`, `DlDomainError` `E6240..E6269`, `DlLayerError` `E6270..E6329`, `DlOptimError` `E6330..E6369`, `DlDataError` `E6370..E6399`; `E6400`–`E6499` free |
 | `E6500`–`E6999` | reserved | - | headroom for compile-time growth |
 | `E7000`–`E7099` | Crypto core (PyCA parity set `E7001`-`E7011` + `CryptoError`, `_Reasons`) | std-crypto-library | block |
 | `E7100`–`E7199` | SSL/TLS, pyOpenSSL, X.509 extensions (`E7101`-`E7115`) | std-crypto-secure-transport-library | block |
@@ -1017,7 +1017,7 @@ The classic third-party range `E20000`–`E59999` and the classic example range 
 
 | Block | Range | Domain | Owner | Reserved legacy sets | Enum slots | First free | Free |
 | :-- | :-- | :-- | :-- | :-- | --: | :-- | --: |
-| DL | `E6000`–`E6499` | $std::dl / $ppl compile-time diagnostics + DlError | std-deep-learning-library, weights-update-and-backpropagation-engine, compilation-engine | E6001-E6007 | 7 | `E6130` | 171 |
+| DL | `E6000`–`E6499` | $std::dl / $ppl compile-time diagnostics + DlError | std-deep-learning-library, autograd-engine, compilation-engine | E6001-E6007 | 7 | `E6130` | 171 |
 | CRYPTO_CORE | `E7000`–`E7099` | Crypto core (PyCA parity) | std-crypto-library, std-errors-library | E7001-E7011 | 3 | - | 9 |
 | TLS | `E7100`–`E7199` | SSL/TLS, pyOpenSSL & X.509 extensions | std-crypto-secure-transport-library | E7101-E7115 | 2 | `E7170` | 35 |
 | NETCLIENT | `E7200`–`E7299` | HTTP clients, browser automation, crawling & net-automation | std-net-library | E7201-E7220 | 2 | `E7280` | 30 |
@@ -1273,12 +1273,12 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | `StmacError` | `E4000..E4099` | absolute | 17 | `E4001`..`E4017` | 100 | [`conventions/state-machines.md`](state-machines.md) |
 
-### E6000-E6499 deep learning ($std::dl, WUBE)
+### E6000-E6499 deep learning ($std::dl, AUTOGRAD ENGINE)
 
 | Enum | `@error_band` | Mode | Variants | First..last code | Width | Doc |
 | :-- | :-- | :-- | --: | :-- | --: | :-- |
 | `DlError` | `E6001..E6099` | absolute | 29 | `E6001`..`E6029` | 99 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
-| `WubeError` | `E6100..E6129` | absolute | 15 | `E6100`..`E6114` | 30 | [`engines/weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) |
+| `AutogradError` | `E6100..E6129` | absolute | 15 | `E6100`..`E6114` | 30 | [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) |
 | `DlDistError` | `E6200..E6239` | absolute | 27 | `E6200`..`E6226` | 40 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
 | `DlDomainError` | `E6240..E6269` | absolute | 18 | `E6240`..`E6257` | 30 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
 | `DlLayerError` | `E6270..E6329` | absolute | 25 | `E6270`..`E6294` | 60 | [`std/ml-dl/std-deep-learning-library.md`](../std/ml-dl/std-deep-learning-library.md) |
@@ -1740,7 +1740,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E3840`-`E3999` | - | 1 | reserved |
 | `E4000`-`E4999` | $stmac state/transition rules | 0 | assigned |
 | `E5000`-`E5999` | Hardware arch, unsupported opcodes, memory-tier violations | 0 | assigned |
-| `E6000`-`E6499` | $std::dl / $ppl / WUBE diagnostics and deep-learning runtime enums | 143 | assigned |
+| `E6000`-`E6499` | $std::dl / $ppl / autograd engine diagnostics and deep-learning runtime enums | 143 | assigned |
 | `E6500`-`E6999` | - | 1 | reserved |
 | `E7000`-`E7099` | Crypto core (PyCA parity set E7001-E7011 + CryptoError, _Reasons) | 16 | assigned |
 | `E7100`-`E7199` | SSL/TLS, pyOpenSSL, X.509 extensions (E7101-E7115) | 51 | assigned |
@@ -1784,7 +1784,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 3 | `engine_controls/vmem_startup` | 6 | 0 | 1-6 |
 | 4 | `engine_controls/width_validator` | 4 | 3 | 1-807 |
 | 5 | `engines/agentic_chain_and_graph` | 6 | 6 | 14700-14799 |
-| 6 | `engines/backprop_wube` | 23 | 23 | 6001-6129 |
+| 6 | `engines/autograd_engine` | 23 | 23 | 6001-6129 |
 | 7 | `engines/cache` | 7 | 0 | 14600-14699 |
 | 8 | `engines/database` | 17 | 17 | 8560-8576 |
 | 9 | `engines/distributed` | 31 | 31 | 9740-9770 |

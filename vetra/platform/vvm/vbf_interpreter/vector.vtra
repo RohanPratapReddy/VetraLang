@@ -1,0 +1,468 @@
+$lang: 1;
+# vector.vtra : the vector operations of docs/platform/vbf/27 section 5 over the byte image of a vector value (lane i at byte i * lane bytes, little endian), one function for every opcode of B0 to B9 and 100 to 157.
+#   vx_vec(op, d, a, b, c, p) -> uint64      operands are the addresses of the value slots (d the destination, a b c the first three vector or value operands); p is the record of the instruction:
+#       fields of vx_vecp(pc): src lane bits, src lanes, src class (0 int, 1 float), dest lane bits, dest class, dest lanes, immediate x2 (lane index, reduction byte, position of a shuffle list, fourth operand slot address)
+#   Rules as the specification: integer lanes wrap, shifts by a count of at least the lane width give 0 (ashr: the sign fill), float compares are ordered (fne is true with a NaN), the minimum and maximum of floats are
+#   `a < b ? a : b` and `a > b ? a : b`, conversions to integer saturate with NaN 0, vec.fma rounds once (through the double precision fused routine, rare double rounding for f32 lanes: GAPS).
+$import: ./state;
+$import: ./mem;
+
+$fn:"vx_lane_get"(uint64 addr, uint64 eb, uint64 i) -> uint64 {
+    $var: uint64 p <- addr + i * (eb // 8);
+    $if (eb == 64) { $ret *(p as &uint64); }
+    $if (eb == 32) { $ret *(p as &uint32) as uint64; }
+    $if (eb == 16) { $ret *(p as &uint16) as uint64; }
+    $ret *(p as &uint8) as uint64;
+}
+
+$fn:"vx_lane_set"(uint64 addr, uint64 eb, uint64 i, uint64 v) {
+    $var: uint64 p <- addr + i * (eb // 8);
+    $if (eb == 64) { *(p as &uint64) <- v; $ret; }
+    $if (eb == 32) { *(p as &uint32) <- v as uint32; $ret; }
+    $if (eb == 16) { *(p as &uint16) <- v as uint16; $ret; }
+    *(p as &uint8) <- v as uint8;
+    $ret;
+}
+
+$fn:"vx_vf"(uint64 bits, uint64 eb) -> float64 {
+    $var: uint64 t <- bits;
+    $var: uint32 u <- bits as uint32;
+    $if (eb == 32) { $ret *(&u as &float32) as float64; }
+    $ret *(&t as &float64);
+}
+
+$fn:"vx_vb"(float64 f, uint64 eb) -> uint64 {
+    $var: float64 t <- f;
+    $var: float32 s <- f as float32;
+    $var: uint32 u <- 0;
+    $if (eb == 32) { u <- *(&s as &uint32); $ret u as uint64; }
+    $ret *(&t as &uint64);
+}
+
+$fn:"vx_vmask"(uint64 eb) -> uint64 {
+    $if (eb >= 64) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret (1 <&s eb) - 1;
+}
+
+$fn:"vx_vsx"(uint64 x, uint64 eb) -> int64 {
+    $if (eb >= 64) { $ret x as int64; }
+    $ret ((x <&s (64 - eb)) as int64) >&s (64 - eb);
+}
+
+# upper 64 bits of the 128 bit product
+$fn:"vx_vmulhi_u"(uint64 x, uint64 y) -> uint64 {
+    $var: uint64 xl <- x & 0xFFFFFFFF;
+    $var: uint64 xh <- x >&s 32;
+    $var: uint64 yl <- y & 0xFFFFFFFF;
+    $var: uint64 yh <- y >&s 32;
+    $var: uint64 t <- xh * yl + ((xl * yl) >&s 32);
+    $var: uint64 u <- xl * yh + (t & 0xFFFFFFFF);
+    $ret xh * yh + (t >&s 32) + (u >&s 32);
+}
+
+$fn:"vx_vmulhi_s"(uint64 x, uint64 y) -> uint64 {
+    $var: uint64 h <- vx_vmulhi_u(x, y);
+    $if ((x as int64) < 0) { h <- h - y; }
+    $if ((y as int64) < 0) { h <- h - x; }
+    $ret h;
+}
+
+$fn:"vx_vpop"(uint64 x) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (x != 0) { n += x & 1; x <- x >&s 1; }
+    $ret n;
+}
+
+# lane operation of two lanes (integer class or float class) for the lane-wise opcodes
+$fn:"vx_vlane2"(uint64 op, uint64 x, uint64 y, uint64 eb, uint64 cls) -> uint64 {
+    $var: uint64 m <- vx_vmask(eb);
+    $var: int64 sx <- 0;
+    $var: int64 sy <- 0;
+    $var: uint64 r <- 0;
+    $var: float64 fx <- 0.0;
+    $var: float64 fy <- 0.0;
+    $if (cls == 1) {
+        fx <- vx_vf(x, eb); fy <- vx_vf(y, eb);
+        $if (op == 0x100) { $ret vx_vb(fx + fy, eb); }
+        $if (op == 0x101) { $ret vx_vb(fx - fy, eb); }
+        $if (op == 0x102) { $ret vx_vb(fx * fy, eb); }
+        $if (op == 0x103) { $ret vx_vb(fx / fy, eb); }
+        $if (op == 0x108) { $if (fx < fy) { $ret x; } $ret y; }
+        $if (op == 0x109) { $if (fx > fy) { $ret x; } $ret y; }
+        $if (op == 0x12A) { $ret (fx == fy) as uint64 * m; }
+        $if (op == 0x12B) { $ret (fx != fy) as uint64 * m; }
+        $if (op == 0x12C) { $ret (fx < fy) as uint64 * m; }
+        $if (op == 0x12D) { $ret (fx <= fy) as uint64 * m; }
+        $if (op == 0x12E) { $ret (fx > fy) as uint64 * m; }
+        $ret (fx >= fy) as uint64 * m;
+    }
+    sx <- vx_vsx(x, eb); sy <- vx_vsx(y, eb);
+    $if (op == 0x100) { $ret (x + y) & m; }
+    $if (op == 0x101) { $ret (x - y) & m; }
+    $if (op == 0x102) { $ret (x * y) & m; }
+    $if (op == 0x104) { $if (sx < sy) { $ret x; } $ret y; }
+    $if (op == 0x105) { $if (sx > sy) { $ret x; } $ret y; }
+    $if (op == 0x106) { $if (x < y) { $ret x; } $ret y; }
+    $if (op == 0x107) { $if (x > y) { $ret x; } $ret y; }
+    $if (op == 0x10A) { $ret x & y; }
+    $if (op == 0x10B) { $ret x | y; }
+    $if (op == 0x10C) { $ret x ^ y; }
+    $if (op == 0x10D) { $if (y >= eb) { $ret 0; } $ret (x <&s y) & m; }
+    $if (op == 0x10E) { $if (y >= eb) { $ret 0; } $ret x >&s y; }
+    $if (op == 0x10F) { $if (y >= eb) { y <- eb - 1; } $ret (sx >&s y) as uint64 & m; }
+    $if (op == 0x110 || op == 0x112) {
+        $if (op == 0x110) { r <- (sx + sy) as uint64; } $else { r <- (sx - sy) as uint64; }
+        $if (eb < 64) {
+            $var: int64 hi <- ((1 as int64) <&s (eb - 1)) - 1;
+            $var: int64 lo <- 0 - hi - 1;
+            $var: int64 v <- r as int64;
+            $if (v > hi) { v <- hi; }
+            $if (v < lo) { v <- lo; }
+            $ret v as uint64 & m;
+        }
+        $if (op == 0x110) {
+            $if (sy > 0 && (sx + sy) < sx) { $ret 0x7FFFFFFFFFFFFFFF; }
+            $if (sy < 0 && (sx + sy) > sx) { $ret 0x8000000000000000; }
+            $ret (sx + sy) as uint64;
+        }
+        $if (sy < 0 && (sx - sy) < sx) { $ret 0x7FFFFFFFFFFFFFFF; }
+        $if (sy > 0 && (sx - sy) > sx) { $ret 0x8000000000000000; }
+        $ret (sx - sy) as uint64;
+    }
+    $if (op == 0x111) { r <- x + y; $if (r > m || r < x) { $ret m; } $ret r; }
+    $if (op == 0x113) { $if (x < y) { $ret 0; } $ret x - y; }
+    $if (op == 0x114) {
+        $if (eb < 64) { $ret ((sx * sy) >&s eb) as uint64 & m; }
+        $ret vx_vmulhi_s(x, y);
+    }
+    $if (op == 0x115) {
+        $if (eb < 64) { $ret ((x * y) >&s eb) & m; }
+        $ret vx_vmulhi_u(x, y);
+    }
+    $if (op == 0x120) { $ret (x == y) as uint64 * m; }
+    $if (op == 0x121) { $ret (x != y) as uint64 * m; }
+    $if (op == 0x122) { $ret (sx < sy) as uint64 * m; }
+    $if (op == 0x123) { $ret (sx <= sy) as uint64 * m; }
+    $if (op == 0x124) { $ret (sx > sy) as uint64 * m; }
+    $if (op == 0x125) { $ret (sx >= sy) as uint64 * m; }
+    $if (op == 0x126) { $ret (x < y) as uint64 * m; }
+    $if (op == 0x127) { $ret (x <= y) as uint64 * m; }
+    $if (op == 0x128) { $ret (x > y) as uint64 * m; }
+    $ret (x >= y) as uint64 * m;
+}
+
+$fn:"vx_vreduce"(uint64 how, uint64 a, uint64 eb, uint64 n) -> uint64 {
+    $var: uint64 acc <- vx_lane_get(a, eb, 0);
+    $var: uint64 i <- 1;
+    $var: uint64 v <- 0;
+    $var: uint64 m <- vx_vmask(eb);
+    $var: float64 fa <- 0.0;
+    $var: float64 fv <- 0.0;
+    $while (i < n) {
+        v <- vx_lane_get(a, eb, i);
+        $if (how == 0) { acc <- (acc + v) & m; }
+        $else $if (how == 1) { acc <- (acc * v) & m; }
+        $else $if (how == 2) { acc <- acc & v; }
+        $else $if (how == 3) { acc <- acc | v; }
+        $else $if (how == 4) { acc <- acc ^ v; }
+        $else $if (how == 5) { $if (vx_vsx(v, eb) < vx_vsx(acc, eb)) { acc <- v; } }
+        $else $if (how == 6) { $if (vx_vsx(v, eb) > vx_vsx(acc, eb)) { acc <- v; } }
+        $else $if (how == 7) { $if (v > acc) { acc <- v; } }
+        $else $if (how == 13) { $if (v < acc) { acc <- v; } }
+        $else {
+            fa <- vx_vf(acc, eb); fv <- vx_vf(v, eb);
+            $if (how == 8 || how == 9) { acc <- vx_vb(fa + fv, eb); }
+            $else $if (how == 10) { acc <- vx_vb(fa * fv, eb); }
+            $else $if (how == 11) { $if (!(fa < fv)) { acc <- v; } }
+            $else { $if (!(fa > fv)) { acc <- v; } }
+        }
+        i += 1;
+    }
+    $ret acc;
+}
+
+# fused multiply add on the lane bits (single rounding through the double precision routine)
+$fn:"vx_vfma"(uint64 x, uint64 y, uint64 z, uint64 eb) -> uint64 {
+    $var: float64 a <- vx_vf(x, eb);
+    $var: float64 b <- vx_vf(y, eb);
+    $var: float64 c <- vx_vf(z, eb);
+    $var: float64 p <- a * b;
+    $var: float64 sa <- 134217729.0 * a;
+    $var: float64 ah <- sa - (sa - a);
+    $var: float64 al <- a - ah;
+    $var: float64 sb <- 134217729.0 * b;
+    $var: float64 bh <- sb - (sb - b);
+    $var: float64 bl <- b - bh;
+    $var: float64 e <- ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+    $var: float64 s <- p + c;
+    $var: float64 bb <- s - p;
+    $var: float64 err <- (p - (s - bb)) + (c - bb);
+    $if (eb == 32) { $ret vx_vb(p + c, eb); }
+    $if (a != a || b != b || c != c || fabs(p) > vx_vf(0x7E00000000000000, 64) || fabs(a) > vx_vf(0x5FE0000000000000, 64) || fabs(b) > vx_vf(0x5FE0000000000000, 64)) { $ret vx_vb(p + c, eb); }
+    $ret vx_vb(s + (err + e), eb);
+}
+
+# float to integer lane conversion, saturating, NaN gives 0
+$fn:"vx_vf2i"(uint64 x, uint64 eb, uint64 db, uint64 signed) -> uint64 {
+    $var: float64 f <- vx_vf(x, eb);
+    $var: float64 lim <- 0.0;
+    $var: uint64 m <- vx_vmask(db);
+    $if (f != f) { $ret 0; }
+    $if (signed != 0) {
+        lim <- vx_vf(0x43E0000000000000, 64);
+        $if (db < 64) { lim <- ((1 <&s (db - 1)) as float64); }
+        $if (f >= lim) { $ret ((1 <&s (db - 1)) - 1) & m; }
+        $if (f < 0.0 - lim) { $ret (1 <&s (db - 1)) & m; }
+        $ret (f as int64) as uint64 & m;
+    }
+    lim <- vx_vf(0x43F0000000000000, 64);
+    $if (db < 64) { lim <- ((1 <&s db) as float64); }
+    $if (f >= lim) { $ret m; }
+    $if (f <= 0.0 - 1.0 || f < 0.0) { $ret 0; }
+    $if (f >= vx_vf(0x43E0000000000000, 64)) { $ret ((f - vx_vf(0x43E0000000000000, 64)) as int64 as uint64 + 9223372036854775808) & m; }
+    $ret (f as int64) as uint64 & m;
+}
+
+$fn:"vx_vi2f"(uint64 x, uint64 eb, uint64 signed, uint64 db) -> uint64 {
+    $var: float64 f <- 0.0;
+    $var: int64 sv <- 0;
+    $var: float32 s <- 0.0;
+    $if (signed != 0) { sv <- vx_vsx(x, eb); }
+    $else $if (x >= 9223372036854775808) { sv <- ((x >&s 1) | (x & 1)) as int64; }
+    $else { sv <- x as int64; }
+    $if (db == 32) {
+        s <- sv as float32;
+        $if (signed == 0 && x >= 9223372036854775808) { s <- s * 2.0; }
+        $ret vx_vb(s as float64, 32);
+    }
+    f <- sv as float64;
+    $if (signed == 0 && x >= 9223372036854775808) { f <- f * 2.0; }
+    $ret vx_vb(f, 64);
+}
+
+# gather, scatter, masked load and masked store: base is the address read from the scalar operand, lanes are accessed through the range checked loads and stores; inactive lanes are not read
+$fn:"vx_vec_mem"(uint64 op, uint64 d, uint64 a, uint64 b, uint64 c, uint64 eb, uint64 n, uint64 x2, uint64 ib) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 w <- eb // 8;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $if (op == 0xB5) {
+        base <- *(a as &uint64);
+        $while (i < n) {
+            $if (vx_lane_get(c, eb, i) != 0) { k <- vx_lane_get(b, ib, i); v <- vx_rd(base + (vx_vsx(k, ib) as uint64) * w, w); }
+            $else { v <- vx_lane_get(x2, eb, i); }
+            vx_lane_set(d, eb, i, v);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op == 0xB6) {
+        base <- *(b as &uint64);
+        $while (i < n) {
+            $if (vx_lane_get(x2, eb, i) != 0) { k <- vx_lane_get(c, ib, i); vx_wr(base + (vx_vsx(k, ib) as uint64) * w, w, vx_lane_get(a, eb, i)); }
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op == 0xB7) {
+        base <- *(a as &uint64);
+        $while (i < n) {
+            $if (vx_lane_get(b, eb, i) != 0) { v <- vx_rd(base + i * w, w); } $else { v <- vx_lane_get(c, eb, i); }
+            vx_lane_set(d, eb, i, v);
+            i += 1;
+        }
+        $ret 0;
+    }
+    base <- *(b as &uint64);
+    $while (i < n) {
+        $if (vx_lane_get(c, eb, i) != 0) { vx_wr(base + i * w, w, vx_lane_get(a, eb, i)); }
+        i += 1;
+    }
+    $ret 0;
+}
+
+# p words: [src bits, src lanes, src class, dest bits, dest class, dest lanes, x2]
+$fn:"vx_vec"(uint64 op, uint64 d, uint64 a, uint64 b, uint64 c, uint64 eb, uint64 n, uint64 cls, uint64 deb, uint64 dcls, uint64 dn, uint64 x2) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $var: uint64 z <- 0;
+    $var: uint64 m <- vx_vmask(eb);
+    $var: uint64 h <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 bytes <- 0;
+    $var: float64 fa <- 0.0;
+    $if (op == 0xB0) { x <- *(a as &uint64); i <- 0; $while (i < dn) { vx_lane_set(d, deb, i, x); i += 1; } $ret 0; }
+    $if (op == 0xB1) { $ret vx_lane_get(a, eb, x2); }
+    $if (op == 0xB2) {
+        vx_copy(d, a, n * (eb // 8));
+        vx_lane_set(d, eb, x2, *(b as &uint64));
+        $ret 0;
+    }
+    $if (op == 0x157) { x <- vx_lane_get(a, eb, x2); i <- 0; $while (i < n) { vx_lane_set(d, eb, i, x); i += 1; } $ret 0; }
+    $if (op == 0xB3) {
+        i <- 0;
+        $while (i < dn) {
+            j <- vx_pool[x2 + i] as uint64;
+            $if (j < n) { x <- vx_lane_get(a, eb, j); } $else { x <- vx_lane_get(b, eb, j - n); }
+            vx_lane_set(d, eb, i, x);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op == 0xB4) { $ret vx_vreduce(x2, a, eb, n); }
+    $if (op == 0xB9) {
+        i <- 0;
+        $while (i < n) {
+            $if (vx_lane_get(a, eb, i) != 0) { x <- vx_lane_get(b, eb, i); } $else { x <- vx_lane_get(c, eb, i); }
+            vx_lane_set(d, eb, i, x);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op == 0x130) {
+        i <- 0;
+        $while (i < n) { x <- x | (((vx_lane_get(a, eb, i) >&s (eb - 1)) & 1) <&s i); i += 1; }
+        $ret x;
+    }
+    $if (op == 0x140) { vx_copy(d, a, n * (eb // 8)); $ret 0; }
+    $if (((op >= 0x100 && op <= 0x115) || (op >= 0x120 && op <= 0x12F))) {
+        i <- 0;
+        $while (i < n) { vx_lane_set(d, eb, i, vx_vlane2(op, vx_lane_get(a, eb, i), vx_lane_get(b, eb, i), eb, cls)); i += 1; }
+        $ret 0;
+    }
+    $if (op == 0x116 || op == 0x117) {
+        i <- 0;
+        $while (i < n) {
+            x <- vx_lane_get(a, eb, i); y <- vx_lane_get(b, eb, i); z <- vx_lane_get(c, eb, i) & 1;
+            s <- (x + y + z) & m;
+            $if (op == 0x116) { vx_lane_set(d, eb, i, s); }
+            $else {
+                h <- 0;
+                $if (eb < 64) { h <- ((x + y + z) >&s eb) & 1; }
+                $else { $if (s < x || (s == x && (y != 0 || z != 0))) { h <- 1; } }
+                vx_lane_set(d, eb, i, h);
+            }
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op >= 0x118 && op <= 0x11C) {
+        i <- 0;
+        $while (i < n) {
+            x <- vx_lane_get(a, eb, i);
+            $if (op == 0x118) { $if (cls == 1) { y <- x ^ (1 <&s (eb - 1)); } $else { y <- (0 - x) & m; } }
+            $if (op == 0x119) {
+                $if (cls == 1) { y <- x & ((1 <&s (eb - 1)) - 1); }
+                $else $if (vx_vsx(x, eb) < 0) { y <- (0 - x) & m; } $else { y <- x; }
+            }
+            $if (op == 0x11A) { y <- x ^ m; }
+            $if (op == 0x11B) { fa <- sqrt(vx_vf(x, eb)); y <- vx_vb(fa, eb); }
+            $if (op == 0x11C) { y <- vx_vpop(x); }
+            vx_lane_set(d, eb, i, y);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op == 0x11D) {
+        i <- 0;
+        $while (i < n) { vx_lane_set(d, eb, i, vx_vfma(vx_lane_get(a, eb, i), vx_lane_get(b, eb, i), vx_lane_get(c, eb, i), eb)); i += 1; }
+        $ret 0;
+    }
+    $if (op >= 0x131 && op <= 0x134) {
+        i <- 0;
+        $while (i < dn) {
+            $if (op == 0x131 || op == 0x133) { x <- vx_lane_get(a, eb, i); } $else { x <- vx_lane_get(a, eb, dn + i); }
+            $if (op <= 0x132) { x <- vx_vsx(x, eb) as uint64 & vx_vmask(deb); }
+            vx_lane_set(d, deb, i, x);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op >= 0x141 && op <= 0x144) {
+        i <- 0;
+        $while (i < dn) {
+            $if (op == 0x141 || op == 0x143) { x <- vx_lane_get(a, eb, i); y <- vx_lane_get(b, eb, i); }
+            $else { x <- vx_lane_get(a, eb, dn + i); y <- vx_lane_get(b, eb, dn + i); }
+            $if (op <= 0x142) { z <- (vx_vsx(x, eb) * vx_vsx(y, eb)) as uint64 & vx_vmask(deb); } $else { z <- (x * y) & vx_vmask(deb); }
+            vx_lane_set(d, deb, i, z);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op >= 0x145 && op <= 0x148) {
+        bytes <- 4; $if (op >= 0x147) { bytes <- 2; }
+        i <- 0;
+        $while (i < dn) {
+            z <- 0; j <- 0;
+            $while (j < bytes) {
+                x <- vx_lane_get(a, eb, bytes * i + j); y <- vx_lane_get(b, eb, bytes * i + j);
+                $if (op == 0x145 || op == 0x147) { z <- z + (vx_vsx(x, eb) * vx_vsx(y, eb)) as uint64; } $else { z <- z + x * y; }
+                j += 1;
+            }
+            vx_lane_set(d, 32, i, z & 0xFFFFFFFF);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op == 0x149) {
+        z <- 0;
+        i <- 0;
+        $while (i < n) {
+            fa <- vx_vf(vx_lane_get(a, eb, i), eb) * vx_vf(vx_lane_get(b, eb, i), eb);
+            fa <- vx_vf(vx_vb(fa, eb), eb);
+            z <- vx_vb(vx_vf(z, eb) + fa, eb);
+            i += 1;
+        }
+        $ret z;
+    }
+    $if (op == 0x14A) {
+        i <- 0;
+        $while (i < n // 2) {
+            $if (cls == 1) {
+                vx_lane_set(d, eb, i, vx_vb(vx_vf(vx_lane_get(a, eb, 2 * i), eb) + vx_vf(vx_lane_get(a, eb, 2 * i + 1), eb), eb));
+                vx_lane_set(d, eb, n // 2 + i, vx_vb(vx_vf(vx_lane_get(b, eb, 2 * i), eb) + vx_vf(vx_lane_get(b, eb, 2 * i + 1), eb), eb));
+            } $else {
+                vx_lane_set(d, eb, i, (vx_lane_get(a, eb, 2 * i) + vx_lane_get(a, eb, 2 * i + 1)) & m);
+                vx_lane_set(d, eb, n // 2 + i, (vx_lane_get(b, eb, 2 * i) + vx_lane_get(b, eb, 2 * i + 1)) & m);
+            }
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op >= 0x138 && op <= 0x13F) {
+        i <- 0;
+        $while (i < n) {
+            x <- vx_lane_get(a, eb, i);
+            $if (op == 0x138) { y <- vx_vi2f(x, eb, 1, deb); }
+            $if (op == 0x139) { y <- vx_vi2f(x, eb, 0, deb); }
+            $if (op == 0x13A) { y <- vx_vf2i(x, eb, deb, 1); }
+            $if (op == 0x13B) { y <- vx_vf2i(x, eb, deb, 0); }
+            $if (op == 0x13C) { y <- vx_vb(vx_vf(x, eb), deb); }
+            $if (op == 0x13D || op == 0x13E) { y <- x & vx_vmask(deb); }
+            $if (op == 0x13F) { y <- vx_vsx(x, eb) as uint64 & vx_vmask(deb); }
+            vx_lane_set(d, deb, i, y);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op >= 0x150 && op <= 0x156) {
+        i <- 0;
+        $while (i < n) {
+            $if (op == 0x150) { $if (i % 2 == 0) { x <- vx_lane_get(a, eb, i // 2); } $else { x <- vx_lane_get(b, eb, i // 2); } }
+            $if (op == 0x151) { $if (i % 2 == 0) { x <- vx_lane_get(a, eb, n // 2 + i // 2); } $else { x <- vx_lane_get(b, eb, n // 2 + i // 2); } }
+            $if (op == 0x152) { $if (i < n // 2) { x <- vx_lane_get(a, eb, 2 * i); } $else { x <- vx_lane_get(b, eb, 2 * (i - n // 2)); } }
+            $if (op == 0x153) { $if (i < n // 2) { x <- vx_lane_get(a, eb, 2 * i + 1); } $else { x <- vx_lane_get(b, eb, 2 * (i - n // 2) + 1); } }
+            $if (op == 0x154) { $if (i % 2 == 0) { x <- vx_lane_get(a, eb, i); } $else { x <- vx_lane_get(b, eb, i - 1); } }
+            $if (op == 0x155) { $if (i % 2 == 0) { x <- vx_lane_get(a, eb, i + 1); } $else { x <- vx_lane_get(b, eb, i); } }
+            $if (op == 0x156) { x <- vx_lane_get(a, eb, n - 1 - i); }
+            vx_lane_set(d, eb, i, x);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $if (op >= 0xB5 && op <= 0xB8) { $ret vx_vec_mem(op, d, a, b, c, eb, n, x2, dcls >&s 8); }
+    $ret 0;
+}

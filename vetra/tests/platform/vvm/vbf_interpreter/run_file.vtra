@@ -1,0 +1,99 @@
+$lang: 8;
+# run_file.vtra : driver of the VBF interpreter. Standard input: the module as a listing (docs/platform/vbf/17) or as VBF bytes (magic "VBF"), then nothing; arguments: none.
+# Bindings come from the command line (read from /proc/self/cmdline): argv[1] = path of a bindings text (lines "entry N" and "imp ORDINAL NUMBER RAW"), optional.
+# Exit status: the low eight bits of the entry result, a trap status as described in exec.vtra; 120 + a short code for a refusal (message on standard error).
+$import: $vvm::vbf_interpreter;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+
+$buf[uint8:4194304] rf_in;
+$buf[uint8:4194304] rf_bytes;
+$buf[uint8:262144] rf_bind;
+$buf[uint8:4096] rf_path;
+$buf[uint8:4096] rf_line;
+
+$fn:"rf_fail"(str m) -> int64 {
+    $sys_write(2, m.ptr, m.len);
+    $sys_write(2, "\n", 1);
+    $ret 120;
+}
+
+$fn:"rf_read_all"(int64 fd, &[uint8] buf) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: int64 got <- 0;
+    $loop {
+        got <- $sys_read(fd, &buf[n], buf.len - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $ret n;
+}
+
+$fn:"rf_num"(&[uint8] s, &uint64 at) -> uint64 {
+    $var: uint64 v <- 0;
+    $while (*at < s.len && s[*at] == 32) { *at <- *at + 1; }
+    $while (*at < s.len && s[*at] >= 48 && s[*at] <= 57) { v <- v * 10 + (s[*at] as uint64 - 48); *at <- *at + 1; }
+    $ret v;
+}
+
+$fn:"rf_bindings"(uint64 n, &int64 entry) {
+    $var: uint64 i <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 nr <- 0;
+    $var: uint64 raw <- 0;
+    $var: &[uint8] s <- rf_bind[0:n];
+    $while (i < n) {
+        $if (i + 6 <= n && s[i] == 101 && s[i + 1] == 110 && s[i + 2] == 116 && s[i + 3] == 114 && s[i + 4] == 121) {
+            i += 5; *entry <- rf_num(s, &i) as int64;
+        } $else $if (i + 4 <= n && s[i] == 105 && s[i + 1] == 109 && s[i + 2] == 112 && s[i + 3] == 32) {
+            i += 4; o <- rf_num(s, &i); nr <- rf_num(s, &i); raw <- rf_num(s, &i);
+            vx_bind_host(o, nr, raw);
+        }
+        $while (i < n && s[i] != 10) { i += 1; }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 rf_n <- 0;
+    $var: uint64 on <- 0;
+    $var: int64 st <- 0;
+    $var: int64 entry <- 0 - 1;
+    $var: int64 uid <- 0;
+    $var: uint64 bn <- 0;
+    $var: uint64 r <- 0;
+    $var: int64 fd <- 0;
+    n <- rf_read_all(0, rf_in[0:4194304]);
+    vx_init();
+    $if (n >= 3 && rf_in[0] == 86 && rf_in[1] == 66 && rf_in[2] == 70) {
+        st <- vx_load(rf_in[0:n], 1);
+    } $else {
+        st <- vbf_text_parse(&vx_mod, rf_in[0:n], &vx_diag);
+        $if (st != 0) { $sys_write(2, vx_diag.detail.ptr, vx_diag.detail.len); $sys_write(2, "\n", 1); $ret rf_fail("parse: listing refused"); }
+        st <- vbf_write(&vx_mod, rf_bytes[0:4194304], &on, &vx_diag);
+        $if (st != 0) { $ret rf_fail("write: module not encodable"); }
+        st <- vx_load(rf_bytes[0:on], 1);
+    }
+    $if (st != 0) {
+        $if (st == ERR_VBFX_LOAD) { rf_n <- vbf_diag_format(&vx_diag, rf_line[0:4096]); $sys_write(2, &rf_line[0], rf_n); $sys_write(2, "\n", 1); $ret rf_fail("load: verification refused"); }
+        $ret rf_fail(vx_error_name(st));
+    }
+    fd <- $sys_open("/proc/self/cmdline", 0, 0);
+    $if (fd >= 0) {
+        bn <- rf_read_all(fd, rf_path[0:4096]);
+        $sys_close(fd);
+        $var: uint64 z <- 0;
+        $while (z < bn && rf_path[z] != 0) { z += 1; }
+        $if (z + 1 < bn && rf_path[z + 1] != 0) {
+            fd <- $sys_open(&rf_path[z + 1], 0, 0);
+            $if (fd >= 0) { bn <- rf_read_all(fd, rf_bind[0:262144]); $sys_close(fd); rf_bindings(bn, &entry); }
+        }
+    }
+    uid <- vx_entry_uid(entry);
+    $if (uid < 0) { $ret rf_fail("no entry function"); }
+    r <- vx_run(uid as uint64);
+    $ret (r & 255) as int64;
+}

@@ -1,0 +1,143 @@
+$lang: 8;
+# modes_vectors : execution modes of docs/platform/vvm/37 as a table of vectors: the auto policy rows, the policy table file, the resolution order, the launcher flags and environment, the XMOD payload
+# and the exec fields of the VMAR header. Names of the checks carry no digits.
+$import: $tk::testkit;
+$import: $vvm::vbf_interpreter::policy;
+$import: $vvm::vbf_interpreter::errors;
+$import: $vvm::launcher;
+$import: $vvm::image;
+
+$buf[uint8:128] mv_hdr;
+$buf[uint8:256] mv_x;
+$static: VxFacts mv_f;
+$static: VxPolicy mv_p;
+$static: VxResolved mv_r;
+$static: VxXmod mv_xm;
+$static: VxXmod mv_xm2;
+$static: VvmOpts mv_o;
+
+$fn:"mv_facts"(uint64 code, uint64 fns, uint64 blockers, uint64 profile, uint64 debug, uint64 cache, uint64 hot, uint64 target) {
+    mv_f.code_bytes <- code; mv_f.function_count <- fns; mv_f.native_blockers <- blockers; mv_f.declared_profile <- profile;
+    mv_f.debug_flags <- debug; mv_f.cache_hit <- cache; mv_f.hot_hints <- hot; mv_f.target_native <- target;
+    mv_f.op_family_mask <- 0; mv_f.no_native_hint <- 0; mv_f.lowerable_functions <- 3;
+    $ret;
+}
+
+$fn:"mv_auto"(uint64 want, uint64 reason) -> bool {
+    $var: uint64 r <- 0;
+    $var: uint64 m <- vx_auto_mode(&mv_f, &mv_p, &r);
+    $ret m == want && r == reason;
+}
+
+$fn:"mv_hexv"(uint64 c) -> uint64 { $if (c >= 97) { $ret c - 87; } $ret c - 48; }
+
+$fn:"mv_load"() {
+    $var: str hx <- "564d41520d0a1a000100010000000000800000000800000000040000000000007db7049fe9c781a3de93da8a6468413733c164cc57184fc46c566d90a3b85756b5bf320b1111d572af2d4a0b817e6d5b74b9d550f77ac41a277ff8950ca5b7b80000000000000000000000000000000000000000000000000000000000000000";
+    $var: uint64 i <- 0;
+    $while (i < 128) { mv_hdr[i] <- ((mv_hexv(hx[2 * i]) * 16) + mv_hexv(hx[2 * i + 1])) as uint8; i += 1; }
+    mv_hdr[24] <- 128; mv_hdr[25] <- 0; mv_hdr[26] <- 0; mv_hdr[27] <- 0;
+    $ret;
+}
+
+$fn:"mv_args"(str a, str env, uint64 trusted) -> int64 {
+    $var: int64 st <- 0;
+    vvm_opts_init(&mv_o);
+    $if (env.len > 0) { st <- vvm_apply_env(&mv_o, env, trusted); $if (st != 0) { $ret st; } }
+    $ret vvm_parse_args(&mv_o, a);
+}
+
+$fn:"main"() -> int64 {
+    $var: VvmHeader h;
+    $var: uint64 n <- 0;
+    tk_init();
+    vx_policy_default(&mv_p);
+    # auto rows, in table order
+    mv_facts(100, 3, 0, 0, 1, 0, 0, 1); tk_check("auto.row.debug.flags", mv_auto(1, 1));
+    mv_facts(100, 3, 0, 3, 0, 0, 0, 1); tk_check("auto.row.debug.interactive", mv_auto(1, 1));
+    mv_facts(100, 3, 2, 0, 0, 0, 0, 1); tk_check("auto.row.no.native.blockers", mv_auto(2, 2));
+    mv_facts(100, 3, 0, 0, 0, 0, 0, 0); tk_check("auto.row.no.native.target", mv_auto(2, 2));
+    mv_f.lowerable_functions <- 0; mv_facts(100, 3, 4, 0, 0, 0, 0, 1); mv_f.lowerable_functions <- 0; tk_check("auto.row.no.native.nothing.lowerable", mv_auto(1, 2));
+    mv_facts(20000, 100, 0, 0, 0, 1, 0, 1); tk_check("auto.row.cached", mv_auto(3, 3));
+    mv_facts(100, 100, 0, 0, 0, 1, 0, 1); mv_f.code_bytes <- 100; tk_check("auto.row.cached.needs.size", !mv_auto(3, 3));
+    mv_facts(2000000, 100, 0, 0, 0, 0, 0, 1); tk_check("auto.row.large.bytes", mv_auto(3, 4));
+    mv_facts(20000, 2000, 0, 0, 0, 0, 0, 1); tk_check("auto.row.large.functions", mv_auto(3, 4));
+    mv_facts(20000, 100, 0, 2, 0, 0, 0, 1); tk_check("auto.row.profile.throughput", mv_auto(3, 5));
+    mv_facts(100, 3, 0, 2, 0, 0, 0, 1); tk_check("auto.throughput.small.is.not.native", !mv_auto(3, 5));
+    mv_facts(20000, 100, 0, 1, 0, 0, 0, 1); tk_check("auto.row.startup", mv_auto(1, 6));
+    mv_facts(3000, 3, 0, 0, 0, 0, 0, 1); tk_check("auto.row.small", mv_auto(1, 7));
+    mv_facts(3000, 3, 0, 0, 0, 0, 1, 1); tk_check("auto.hot.hint.leaves.small", mv_auto(2, 8));
+    mv_facts(180000, 400, 0, 0, 0, 0, 0, 1); tk_check("auto.row.default", mv_auto(2, 8));
+    mv_facts(16384, 10, 0, 0, 0, 0, 0, 1); tk_check("auto.small.bound.is.exclusive", mv_auto(2, 8));
+    mv_facts(1048575, 100, 0, 1, 0, 0, 0, 1); tk_check("auto.startup.below.large", mv_auto(1, 6));
+    mv_facts(1048576, 100, 0, 1, 0, 0, 0, 1); tk_check("auto.startup.at.large.is.native", mv_auto(3, 4));
+    mv_facts(100, 3, 4, 0, 0, 1, 0, 1); tk_check("auto.blockers.beat.cache", mv_auto(2, 2));
+    mv_facts(100, 3, 0, 3, 1, 0, 0, 1); tk_check("auto.debug.beats.profile", mv_auto(1, 1));
+    # the table file
+    n <- vx_policy_parse("small_code_bytes 100 bytes x\nlarge_function_count 7\n# comment\n\ntier_call_threshold 3 calls\n", &mv_p);
+    tk_check("policy.rows.read", n == 0 && mv_p.small_code_bytes == 100 && mv_p.large_function_count == 7 && mv_p.tier_call_threshold == 3 && mv_p.small_function_count == 64);
+    vx_policy_default(&mv_p);
+    n <- vx_policy_parse("unknown_key 5\nsmall_code_bytes abc\nsmall_function_count 9x\nlarge_code_bytes 5000\n", &mv_p);
+    tk_check("policy.malformed.rows.are.skipped", n == 3 && mv_p.large_code_bytes == 5000 && mv_p.small_code_bytes == 16384 && mv_p.small_function_count == 64);
+    vx_policy_default(&mv_p);
+    mv_facts(20000, 100, 0, 0, 0, 0, 0, 1); n <- vx_policy_parse("large_code_bytes 10000\n", &mv_p);
+    tk_check("policy.file.changes.the.decision", mv_auto(3, 4));
+    vx_policy_default(&mv_p);
+    # resolution order
+    mv_facts(100, 3, 0, 0, 0, 0, 0, 1);
+    tk_check("resolve.flag.wins", vx_resolve_mode(1, 2, 3, 2, &mv_f, &mv_p, &mv_r) == 0 && mv_r.mode == 1 && mv_r.source == 1 && mv_r.reason == 9);
+    tk_check("resolve.environment.beats.header", vx_resolve_mode(0, 2, 3, 1, &mv_f, &mv_p, &mv_r) == 0 && mv_r.mode == 2 && mv_r.source == 2);
+    tk_check("resolve.header.beats.section", vx_resolve_mode(0, 0, 3, 1, &mv_f, &mv_p, &mv_r) == 0 && mv_r.mode == 3 && mv_r.source == 3);
+    tk_check("resolve.section.beats.policy", vx_resolve_mode(0, 0, 0, 2, &mv_f, &mv_p, &mv_r) == 0 && mv_r.mode == 2 && mv_r.source == 4);
+    tk_check("resolve.absent.is.auto", vx_resolve_mode(0, 0, 0, 0, &mv_f, &mv_p, &mv_r) == 0 && mv_r.requested == 4 && mv_r.mode == 1 && mv_r.reason == 7 && mv_r.source == 5);
+    tk_check("resolve.auto.written.explicitly", vx_resolve_mode(0, 0, 4, 0, &mv_f, &mv_p, &mv_r) == 0 && mv_r.requested == 4 && mv_r.source == 3);
+    tk_check("resolve.unknown.value.refused", vx_resolve_mode(5, 0, 0, 0, &mv_f, &mv_p, &mv_r) == ERR_VBFX_BAD_MODE && vx_resolve_mode(0, 0, 9, 0, &mv_f, &mv_p, &mv_r) == ERR_VBFX_BAD_MODE);
+    mv_f.debug_flags <- 1;
+    tk_check("resolve.native.with.debug.refused", vx_resolve_mode(3, 0, 0, 0, &mv_f, &mv_p, &mv_r) == ERR_VBFX_NATIVE_NO_DEBUG);
+    tk_check("resolve.auto.with.debug.is.interpret", vx_resolve_mode(4, 0, 0, 0, &mv_f, &mv_p, &mv_r) == 0 && mv_r.mode == 1 && mv_r.reason == 1);
+    mv_f.debug_flags <- 0; mv_f.target_native <- 0;
+    tk_check("resolve.native.on.other.target.refused", vx_resolve_mode(3, 0, 0, 0, &mv_f, &mv_p, &mv_r) == ERR_VBFX_NATIVE_TARGET);
+    tk_check("resolve.auto.on.other.target.never.native", vx_resolve_mode(4, 0, 0, 0, &mv_f, &mv_p, &mv_r) == 0 && mv_r.mode != 3);
+    # launcher flags and environment
+    tk_check("flags.exec.mode.all.values", mv_args("run --exec-mode=interpret image", "", 0) == 0 && mv_o.exec_mode == 1 && mv_o.exec_source == 1);
+    tk_check("flags.exec.mode.tiered.separate.value", mv_args("run --exec-mode tiered image", "", 0) == 0 && mv_o.exec_mode == 2);
+    tk_check("flags.exec.mode.native", mv_args("run --exec-mode=native image", "", 0) == 0 && mv_o.exec_mode == 3);
+    tk_check("flags.exec.mode.auto", mv_args("run --exec-mode=auto image", "", 0) == 0 && mv_o.exec_mode == 4);
+    tk_check("flags.exec.mode.unknown.refused", mv_args("run --exec-mode=fast image", "", 0) == VVM_E_BAD_FLAG);
+    tk_check("flags.exec.mode.twice.refused", mv_args("run --exec-mode=native --exec-mode=auto image", "", 0) == VVM_E_BAD_FLAG);
+    tk_check("flags.native.cache", mv_args("run --native-cache=/c/n image", "", 0) == 0 && mv_o.native_cache_len == 4);
+    tk_check("flags.native.build.off", mv_args("run --native-build=off image", "", 0) == 0 && mv_o.native_build == 0);
+    tk_check("flags.native.build.default.on", mv_args("run image", "", 0) == 0 && mv_o.native_build == 1 && mv_o.exec_fallback == 1 && mv_o.exec_mode == 0);
+    tk_check("flags.native.build.bad.value", mv_args("run --native-build=maybe image", "", 0) == VVM_E_BAD_FLAG);
+    tk_check("flags.exec.policy", mv_args("run --exec-policy=p.tbl image", "", 0) == 0 && mv_o.policy_len == 5);
+    tk_check("flags.exec.fallback.off", mv_args("run --exec-fallback=off image", "", 0) == 0 && mv_o.exec_fallback == 0);
+    tk_check("flags.exec.fallback.bad.value", mv_args("run --exec-fallback image", "", 0) == VVM_E_BAD_FLAG);
+    tk_check("flags.old.flags.still.work", mv_args("run --mode=bytecode --jit=off --arena-mb=64 image", "", 0) == 0 && mv_o.mode == 1 && mv_o.jit == 0 && mv_o.arena_mb == 64);
+    tk_check("env.exec.mode.trusted", mv_args("run image", "VVM_EXEC_MODE=native\n", 1) == 0 && mv_o.exec_mode == 3 && mv_o.exec_source == 2);
+    tk_check("env.exec.mode.untrusted.ignored", mv_args("run image", "VVM_EXEC_MODE=native\n", 0) == 0 && mv_o.exec_mode == 0);
+    tk_check("env.flag.beats.env", mv_args("run --exec-mode=interpret image", "VVM_EXEC_MODE=native\n", 1) == 0 && mv_o.exec_mode == 1 && mv_o.exec_source == 1);
+    tk_check("env.exec.mode.bad.value", mv_args("run image", "VVM_EXEC_MODE=zz\n", 1) == VVM_E_BAD_FLAG);
+    tk_check("env.exec.policy.trusted", mv_args("run image", "VVM_EXEC_POLICY=/p/q.tbl\n", 1) == 0 && mv_o.policy_len == 8);
+    # XMOD payload
+    mv_xm.mode <- 3; mv_xm.profile <- 2; mv_xm.nhint <- 3;
+    mv_xm.hint_kind[0] <- 1; mv_xm.hint_uid[0] <- 5; mv_xm.hint_kind[1] <- 2; mv_xm.hint_uid[1] <- 300; mv_xm.hint_kind[2] <- 3; mv_xm.hint_uid[2] <- 70000;
+    n <- vx_xmod_encode(&mv_xm, mv_x[0:256]);
+    tk_check("xmod.round.trip", vx_xmod_decode(mv_x[0:n], &mv_xm2) == 0 && mv_xm2.mode == 3 && mv_xm2.profile == 2 && mv_xm2.nhint == 3 && mv_xm2.hint_uid[1] == 300 && mv_xm2.hint_uid[2] == 70000 && mv_xm2.hint_kind[2] == 3);
+    mv_x[0] <- 2; tk_check("xmod.version.refused", vx_xmod_decode(mv_x[0:n], &mv_xm2) == ERR_VBFX_BAD_FIELD);
+    mv_x[0] <- 1; mv_x[1] <- 5; tk_check("xmod.mode.refused", vx_xmod_decode(mv_x[0:n], &mv_xm2) == ERR_VBFX_BAD_FIELD);
+    mv_x[1] <- 3; mv_x[3] <- 1; tk_check("xmod.reserved.refused", vx_xmod_decode(mv_x[0:n], &mv_xm2) == ERR_VBFX_BAD_FIELD);
+    mv_x[3] <- 0; mv_x[4] <- 9; tk_check("xmod.hint.kind.refused", vx_xmod_decode(mv_x[0:n], &mv_xm2) == ERR_VBFX_BAD_FIELD);
+    mv_xm.nhint <- 0; n <- vx_xmod_encode(&mv_xm, mv_x[0:256]);
+    tk_check("xmod.without.hints", n == 4 && vx_xmod_decode(mv_x[0:n], &mv_xm2) == 0 && mv_xm2.nhint == 0);
+    # VMAR header
+    mv_load();
+    tk_check("header.old.image.is.valid.and.mode.absent", vvm_image_header(mv_hdr[0:128], &h) == VVM_OK && h.exec_mode == 0 && h.exec_profile == 0);
+    mv_hdr[100] <- 3; mv_hdr[101] <- 2;
+    tk_check("header.exec.fields.read", vvm_image_header(mv_hdr[0:128], &h) == VVM_OK && h.exec_mode == 3 && h.exec_profile == 2);
+    mv_hdr[100] <- 5;
+    tk_check("header.exec.mode.undefined.refused", vvm_image_header(mv_hdr[0:128], &h) == VVM_E_BYTECODE_VERIFY && h.reason == VVM_H_EXEC_MODE);
+    mv_hdr[100] <- 4; mv_hdr[101] <- 4;
+    tk_check("header.exec.profile.undefined.refused", vvm_image_header(mv_hdr[0:128], &h) == VVM_E_BYTECODE_VERIFY && h.reason == VVM_H_EXEC_PROFILE);
+    mv_hdr[101] <- 0; mv_hdr[102] <- 1;
+    tk_check("header.reserved.bytes.stay.zero", vvm_image_header(mv_hdr[0:128], &h) == VVM_E_BYTECODE_VERIFY && h.reason == VVM_H_RESERVED);
+    $ret tk_finish();
+}

@@ -1,0 +1,611 @@
+$lang: 1;
+# decode.vtra : the verified module to compact code. Every local function is decoded once by vbf_body_decode and re-encoded as flat records (state.vtra): block parameters become slots of
+# one per frame value array, branch targets are resolved to record indexes, edges hold the parallel copy of their arguments, constants and addresses are folded.
+#   vx_bits(t) -> uint64        width in bits of an integer, pointer or float type (0 for an aggregate)
+#   vx_size(t) -> uint64        byte size of a type (layout of doc 7 for a 64 bit pointer), vx_words(t) -> uint64 its words (at least one)
+#   vx_load_code(uint64 canonical) -> int64     verifies the module bytes already read into vx_mod, lays out data, globals and constants, decodes every function; 0 or a registered code
+$import: ./state;
+$import: ./errors;
+$import: ./fmath;
+
+$fn:"vx_mask"(uint64 bits) -> uint64 {
+    $if (bits >= 64 || bits == 0) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret (1 <&s bits) - 1;
+}
+
+$fn:"vx_bits"(uint64 t) -> uint64 {
+    $var: uint64 g <- vx_mod.ty_tag[t] as uint64;
+    $var: uint64 kd <- 0;
+    $if (g == 1) { $ret vx_mod.ty_a[t]; }
+    $if (g == 3 || g == 14) { $ret 64; }
+    $if (g == 2) {
+        kd <- vx_mod.ty_a[t];
+        $if (kd == 3) { $ret 64; }
+        $if (kd == 2) { $ret 32; }
+        $ret 16;
+    }
+    $ret 0;
+}
+
+# layout of a type for a 64 bit pointer: scalars by width, arrays and vectors by element, structs in declaration order with natural alignment (packed: alignment one) as the native lowering lays
+# them out (the layout word `auto` of the format allows a reordering that neither the front end nor the lowering performs: GAPS)
+$fn:"vx_layout"(uint64 t, &uint64 size, &uint64 align) {
+    $var: uint64 g <- vx_mod.ty_tag[t] as uint64;
+    $var: uint64 s <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 al <- 1;
+    $var: uint64 j <- 0;
+    $var: uint64 ft <- 0;
+    $if (g == 1) {
+        s <- (vx_mod.ty_a[t] + 7) // 8;
+        $if (s <= 1) { s <- 1; } $else $if (s == 2) { s <- 2; } $else $if (s <= 4) { s <- 4; } $else $if (s <= 8) { s <- 8; }
+        *size <- s; *align <- s; $ret;
+    }
+    $if (g == 2) { s <- vbf_float_bytes(vx_mod.ty_a[t]); *size <- s; *align <- s; $ret; }
+    $if (g == 3 || g == 14) { *size <- 8; *align <- 8; $ret; }
+    $if (g == 6 || g == 4) {
+        vx_layout(vx_mod.ty_a[t], &s, &a);
+        *size <- s * vx_mod.ty_b[t]; *align <- a; $ret;
+    }
+    $if (g == 7) {
+        $while (j < vx_mod.ty_c[t]) {
+            ft <- vx_mod.pool[vx_mod.ty_d[t] + j];
+            vx_layout(ft, &s, &a);
+            $if (vx_mod.ty_a[t] == 2) { a <- 1; }
+            off <- (off + a - 1) // a * a;
+            off += s;
+            $if (a > al) { al <- a; }
+            j += 1;
+        }
+        $if (vx_mod.ty_b[t] > al) { al <- vx_mod.ty_b[t]; }
+        *size <- (off + al - 1) // al * al; *align <- al; $ret;
+    }
+    *size <- 8; *align <- 8;
+    $ret;
+}
+
+$fn:"vx_foff"(uint64 t, uint64 field) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ft <- 0;
+    $while (j <= field && j < vx_mod.ty_c[t]) {
+        ft <- vx_mod.pool[vx_mod.ty_d[t] + j];
+        vx_layout(ft, &s, &a);
+        $if (vx_mod.ty_a[t] == 2) { a <- 1; }
+        off <- (off + a - 1) // a * a;
+        $if (j == field) { $ret off; }
+        off += s;
+        j += 1;
+    }
+    $ret off;
+}
+
+$fn:"vx_size"(uint64 t) -> uint64 {
+    $var: uint64 sz <- 0;
+    $var: uint64 al <- 0;
+    $if (vx_tok_c[t] != 0) { $ret vx_tsz_c[t] as uint64; }
+    vx_layout(t, &sz, &al);
+    vx_tsz_c[t] <- sz as uint32; vx_tal_c[t] <- al as uint32; vx_tok_c[t] <- 1;
+    $ret sz;
+}
+
+$fn:"vx_align"(uint64 t) -> uint64 {
+    vx_size(t);
+    $ret vx_tal_c[t] as uint64;
+}
+
+$fn:"vx_words"(uint64 t) -> uint64 {
+    $var: uint64 s <- vx_size(t);
+    $var: uint64 w <- (s + 7) // 8;
+    $if (w == 0) { $ret 1; }
+    $ret w;
+}
+
+$fn:"vx_fail"(int64 code) -> int64 {
+    vx_st[VX_ST_ERR] <- code as uint64;
+    $ret code;
+}
+
+# argument j of body instruction i: the first payload, as value id, immediate, type id or entity, and the slot of a value operand
+$fn:"vx_ax"(uint64 i, uint64 j) -> int64 { $ret vx_body.a_x[vx_body.i_arg[i] as uint64 + j]; }
+$fn:"vx_ay"(uint64 i, uint64 j) -> int64 { $ret vx_body.a_y[vx_body.i_arg[i] as uint64 + j]; }
+$fn:"vx_av"(uint64 i, uint64 j) -> uint32 { $ret vx_slot[vx_body.a_x[vx_body.i_arg[i] as uint64 + j] as uint64]; }
+$fn:"vx_avt"(uint64 i, uint64 j) -> uint64 { $ret vx_body.vt[vx_body.a_x[vx_body.i_arg[i] as uint64 + j] as uint64] as uint64; }
+$fn:"vx_edge_of"(uint64 i, uint64 j, uint64 ebase) -> uint32 { $ret (ebase + vx_body.a_x[vx_body.i_arg[i] as uint64 + j] as uint64) as uint32; }
+
+# put one record
+$fn:"vx_emit"(uint64 pc, uint64 op, uint64 sub, uint64 d, uint64 a, uint64 b, uint64 c, uint64 w, uint64 m2, int64 k) {
+    vx_op[pc] <- op as uint8; vx_sub[pc] <- sub as uint8; vx_d[pc] <- d as uint32; vx_a[pc] <- a as uint32; vx_b[pc] <- b as uint32; vx_c[pc] <- c as uint32;
+    vx_w[pc] <- w as uint8; vx_m2[pc] <- m2; vx_k[pc] <- k;
+    $ret;
+}
+
+# aligned bump allocation in the guest memory below the stack; returns the guest address (the host address of vx_mem plus the offset)
+$fn:"vx_mem_base"() -> uint64 { $ret &vx_mem[0] as uint64; }
+$fn:"vx_mem_alloc"(uint64 size, uint64 align) -> uint64 {
+    $var: uint64 top <- vx_st[VX_ST_MEMTOP];
+    $if (align == 0) { align <- 1; }
+    top <- (top + align - 1) // align * align;
+    $if (top + size > VX_MEM_BYTES - VX_STACK_BYTES) { $ret 0; }
+    vx_st[VX_ST_MEMTOP] <- top + size;
+    $ret vx_mem_base() + top;
+}
+
+# a global above one mebibyte is an anonymous mapping (zero filled by the system) registered as a guest region; the others are taken from the arena
+$fn:"vx_global_alloc"(uint64 size, uint64 align) -> uint64 {
+    $var: int64 r <- 0;
+    $var: uint64 n <- vx_st[VX_ST_NREG];
+    $if (size < 1048576) { $ret vx_mem_alloc(size, align); }
+    $if (n >= VX_REGION_MAX) { $ret 0; }
+    r <- $sys_call(9, 0, size, 3, 34, 0 - 1, 0);
+    $if (r > 0 - 4096 && r < 0) { $ret 0; }
+    vx_reg_lo[n] <- r as uint64; vx_reg_hi[n] <- r as uint64 + size;
+    vx_st[VX_ST_NREG] <- n + 1;
+    $ret r as uint64;
+}
+
+$fn:"vx_poke"(uint64 a, uint64 v) { *(a as &uint8) <- v as uint8; $ret; }
+
+$fn:"vx_put"(uint64 addr, uint64 size, uint64 v) {
+    $var: uint64 j <- 0;
+    $while (j < size) { vx_poke(addr + j, (v >&s (8 * j)) & 255); j += 1; }
+    $ret;
+}
+
+# bytes of constant ci written at addr (type t of the slot being initialised)
+$fn:"vx_const_write"(uint64 ci, uint64 addr) -> int64 {
+    $var: uint64 kd <- vx_mod.cn_kind[ci] as uint64;
+    $var: uint64 t <- vx_mod.cn_ty[ci];
+    $var: uint64 j <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 et <- 0;
+    $var: uint64 el <- 0;
+    $var: uint64 es <- 0;
+    $if (kd == 0) { vx_put(addr, vx_size(t), vx_mod.cn_a[ci] & vx_mask(vx_bits(t))); $ret 0; }
+    $if (kd == 1) { vx_put(addr, vx_mod.cn_b[ci], vx_mod.cn_a[ci]); $ret 0; }
+    $if (kd == 2) { vx_put(addr, 8, vx_blobaddr[vx_mod.cn_a[ci]] + vx_mod.cn_b[ci]); $ret 0; }
+    $if (kd == 3) {
+        es <- vx_size(t);
+        $while (j < es) { vx_poke(addr + j, 0); j += 1; }
+        $ret 0;
+    }
+    $if (kd == 4) {
+        es <- vx_size(t);
+        $while (j < es) { vx_poke(addr + j, 0); j += 1; }
+        j <- 0;
+        $while (j < vx_mod.cn_b[ci]) {
+            $if (vx_mod.ty_tag[t] == 7) {
+                off <- vx_foff(t, j);
+            } $else {
+                et <- vx_mod.ty_a[t];
+                off <- j * vx_size(et);
+            }
+            $if (vx_const_write(vx_mod.cn_elem[vx_mod.cn_a[ci] + j], addr + off) != 0) { $ret 1; }
+            j += 1;
+        }
+        $ret 0;
+    }
+    $ret 1;
+}
+
+# data blobs, globals and the constant areas of aggregate constants
+$fn:"vx_layout_data"() -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 t <- 0;
+    vx_st[VX_ST_MEMTOP] <- 64;
+    $while (i < vx_mod.nblob) {
+        a <- vx_mem_alloc(vx_mod.blob_len[i] + 1, 1 <&s (vx_mod.blob_align[i] as uint64));
+        $if (a == 0) { $ret vx_fail(ERR_VBFX_LIMIT); }
+        vx_blobaddr[i] <- a;
+        j <- 0;
+        $while (j < vx_mod.blob_len[i]) { vx_poke(a + j, vx_mod.blob_bytes[vx_mod.blob_at[i] + j] as uint64); j += 1; }
+        vx_poke(a + vx_mod.blob_len[i], 0);
+        i += 1;
+    }
+    u <- 0;
+    $while (u < vx_mod.nent) {
+        $if (vx_mod.ent_kind[u] == 1 || vx_mod.ent_kind[u] == 9) {
+            t <- vx_mod.ent_type[u];
+            a <- vx_global_alloc(vx_size(t) + 1, vx_align(t) + 0);
+            $if (a == 0) { $ret vx_fail(ERR_VBFX_LIMIT); }
+            vx_gaddr[u] <- a;
+            $if (vx_mod.ent_kind[u] == 1 && (vx_mod.ent_ext[u] & 64) != 0) {
+                $if (vx_const_write(vx_mod.ent_init[u], a) != 0) { $ret vx_fail(ERR_VBFX_LIMIT); }
+            }
+        }
+        u += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vx_entity_native_nr"(uint64 u) -> uint64 { $ret vx_imp_nr[u]; }
+
+# the constant operand of cref (a folded immediate or a copy from a constant area)
+$fn:"vx_decode_cref"(uint64 pc, uint64 ci, uint64 dst, uint64 rt) {
+    $var: uint64 kd <- vx_mod.cn_kind[ci] as uint64;
+    $var: uint64 area <- 0;
+    $var: uint64 bits <- vx_bits(rt);
+    $if (kd == 0) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, (vx_mod.cn_a[ci] & vx_mask(bits)) as int64); $ret; }
+    $if (kd == 1) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, vx_mod.cn_a[ci] as int64); $ret; }
+    $if (kd == 2) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, (vx_blobaddr[vx_mod.cn_a[ci]] + vx_mod.cn_b[ci]) as int64); $ret; }
+    $if (kd == 3 && bits != 0) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, 0); $ret; }
+    area <- vx_mem_alloc(vx_size(rt) + 1, 8);
+    vx_const_write(ci, area);
+    vx_emit(pc, VXO_COPYMEM, 0, dst, 0, 0, vx_words(rt), 0, 0, area as int64);
+    $ret;
+}
+
+# pool of a call: [argument slot, words] pairs
+$fn:"vx_call_pool"(uint64 i, uint64 j) -> uint64 {
+    $var: uint64 at <- vx_st[VX_ST_POOL];
+    $var: uint64 n <- vx_body.a_y[vx_body.i_arg[i] as uint64 + j] as uint64;
+    $var: uint64 l0 <- vx_body.a_x[vx_body.i_arg[i] as uint64 + j] as uint64;
+    $var: uint64 q <- 0;
+    $var: uint64 v <- 0;
+    $if (at + 2 * n + 1 > VX_POOL_MAX) { $ret 0xFFFFFFFF; }
+    $while (q < n) {
+        v <- vx_body.lpool[l0 + q] as uint64;
+        vx_pool[at + 2 * q] <- vx_slot[v];
+        vx_pool[at + 2 * q + 1] <- vx_words(vx_body.vt[v] as uint64) as uint32;
+        q += 1;
+    }
+    vx_st[VX_ST_POOL] <- at + 2 * n;
+    $ret at;
+}
+
+$fn:"vx_decode_binop"(uint64 op) -> uint64 {
+    $if (op == 0x20) { $ret 0; } $if (op == 0x25) { $ret 1; } $if (op == 0x2A) { $ret 2; }
+    $if (op == 0x30) { $ret 3; } $if (op == 0x31) { $ret 4; } $if (op == 0x32) { $ret 5; } $if (op == 0x33) { $ret 6; }
+    $if (op == 0x3C) { $ret 7; } $if (op == 0x3D) { $ret 8; }
+    $if (op == 0x40) { $ret 9; } $if (op == 0x41) { $ret 10; } $if (op == 0x42) { $ret 11; }
+    $if (op == 0x44) { $ret 12; } $if (op == 0x45) { $ret 13; } $if (op == 0x46) { $ret 14; }
+    $ret 99;
+}
+
+$fn:"vx_decode_immop"(uint64 op) -> uint64 {
+    $if (op == 0xC3) { $ret 0; } $if (op == 0xC4) { $ret 1; } $if (op == 0xC5) { $ret 2; }
+    $if (op == 0xCC) { $ret 3; } $if (op == 0xCD) { $ret 4; } $if (op == 0xCE) { $ret 5; } $if (op == 0xCF) { $ret 6; }
+    $if (op == 0xC6) { $ret 9; } $if (op == 0xC7) { $ret 10; } $if (op == 0xC8) { $ret 11; }
+    $if (op == 0xC9) { $ret 12; } $if (op == 0xCA) { $ret 13; } $if (op == 0xCB) { $ret 14; }
+    $ret 99;
+}
+
+# operation families seen (bit 0 float math, 1 number theory, 2 complex, 3 vector, 4 atomics, 5 domain forms) and the operations the native lowering refuses (doc 37 section 10)
+$fn:"vx_note_op"(uint64 uid, uint64 op) {
+    $var: uint64 blocker <- 0;
+    $if (op >= 0x160 && op <= 0x1B7) { vx_st[VX_ST_FAMILIES] <- vx_st[VX_ST_FAMILIES] | 1; blocker <- 1; }
+    $if (op >= 0x1B8 && op <= 0x1C4) { vx_st[VX_ST_FAMILIES] <- vx_st[VX_ST_FAMILIES] | 2; blocker <- 1; }
+    $if (op >= 0x1D0 && op <= 0x1E8) { vx_st[VX_ST_FAMILIES] <- vx_st[VX_ST_FAMILIES] | 4; blocker <- 1; }
+    $if ((op >= 0x100 && op <= 0x157) || (op >= 0xB0 && op <= 0xB9)) { vx_st[VX_ST_FAMILIES] <- vx_st[VX_ST_FAMILIES] | 8; }
+    $if (op >= 0x98 && op <= 0xA9) { vx_st[VX_ST_FAMILIES] <- vx_st[VX_ST_FAMILIES] | 16; }
+    $if (op == 0x6C || op == 0x6D) { blocker <- 1; }
+    $if (blocker != 0 && vx_fn_block[uid] == 0) { vx_fn_block[uid] <- op as uint16; vx_st[VX_ST_BLOCKERS] <- vx_st[VX_ST_BLOCKERS] + 1; }
+    $ret;
+}
+
+# one instruction of the body in vx_body; pc is its record index, ebase the first global edge of the function, uid the function
+$fn:"vx_decode_insn"(uint64 i, uint64 pc, uint64 ebase, uint64 uid) -> int64 {
+    $var: uint64 op <- vx_body.i_op[i] as uint64;
+    $var: uint64 res <- vx_body.i_res[i] as uint64;
+    $var: uint64 dst <- 0;
+    $var: uint64 rt <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 sub <- 0;
+    $var: uint64 pt <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 ent <- 0;
+    $var: uint64 ps <- 0;
+    $var: int64 imm <- 0;
+    $var: uint64 fty <- vx_mod.ent_type[uid];
+    $if (res != 0xFFFFFFFF) { dst <- vx_slot[res] as uint64; rt <- vx_body.vt[res] as uint64; }
+    vx_note_op(uid, op);
+    $if (op == 0x00) { t <- vx_avt(i, 0); vx_emit(pc, VXO_RET, 0, 0, vx_av(i, 0), 0, vx_words(t), 0, 0, 0); $ret 0; }
+    $if (op == 0x0B) { vx_emit(pc, VXO_RETV, 0, 0, 0, 0, 0, 0, 0, 0); $ret 0; }
+    $if (op == 0x0C) {
+        rt <- vx_mod.ty_b[fty];
+        vx_emit(pc, VXO_RETI, 0, 0, 0, 0, 0, 0, 0, (vx_ax(i, 0) as uint64 & vx_mask(vx_bits(rt))) as int64); $ret 0;
+    }
+    $if (op == 0x01) { vx_emit(pc, VXO_BR, 0, vx_edge_of(i, 0, ebase), 0, 0, 0, 0, 0, 0); $ret 0; }
+    $if (op == 0x02) { vx_emit(pc, VXO_BRIF, 0, vx_edge_of(i, 1, ebase), vx_av(i, 0), 0, vx_edge_of(i, 2, ebase), 0, 0, 0); $ret 0; }
+    $if (op >= 0xE8 && op <= 0xF1) {
+        w <- vx_bits(vx_avt(i, 0));
+        vx_emit(pc, VXO_BRCMP, op - 0xE8, vx_edge_of(i, 2, ebase), vx_av(i, 0), vx_av(i, 1), vx_edge_of(i, 3, ebase), w, 0, 0); $ret 0;
+    }
+    $if (op >= 0xF2 && op <= 0xFB) {
+        w <- vx_bits(vx_avt(i, 0));
+        vx_emit(pc, VXO_BRCMPI, op - 0xF2, vx_edge_of(i, 2, ebase), vx_av(i, 0), 0, vx_edge_of(i, 3, ebase), w, 0, (vx_ax(i, 1) as uint64 & vx_mask(w)) as int64); $ret 0;
+    }
+    $if (op == 0x04) { vx_emit(pc, VXO_UNREACH, 0, 0, 0, 0, 0, 0, 0, 0); $ret 0; }
+    $if (op == 0x09) { vx_emit(pc, VXO_TRAP, 0, 0, 0, 0, 0, 0, 0, vx_ax(i, 0)); $ret 0; }
+    $if (op == 0x10) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, (vx_ax(i, 1) as uint64 & vx_mask(vx_bits(rt))) as int64); $ret 0; }
+    $if (op >= 0x18 && op <= 0x1C) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, (vx_ax(i, 0) as uint64 & vx_mask(vx_bits(rt))) as int64); $ret 0; }
+    $if (op == 0x12) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, vx_ax(i, 1)); $ret 0; }
+    $if (op == 0x13) {
+        $if (vx_bits(rt) != 0) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, 0); } $else { vx_emit(pc, VXO_ZERO, 0, dst, 0, 0, vx_words(rt), 0, 0, 0); }
+        $ret 0;
+    }
+    $if (op == 0x14) { vx_decode_cref(pc, vx_ax(i, 0) as uint64, dst, rt); $ret 0; }
+    $if (op == 0x15) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, vx_gaddr[vx_ax(i, 0) as uint64] as int64); $ret 0; }
+    $if (op == 0x16) { vx_emit(pc, VXO_IMM, 0, dst, 0, 0, 0, 0, 0, (VX_FADDR_BASE + vx_ax(i, 0) as uint64) as int64); $ret 0; }
+    sub <- vx_decode_binop(op);
+    $if (sub != 99) {
+        w <- vx_bits(vx_avt(i, 0));
+        vx_emit(pc, VXO_BIN, sub, dst, vx_av(i, 0), vx_av(i, 1), 0, w, vx_mask(w), 0); $ret 0;
+    }
+    sub <- vx_decode_immop(op);
+    $if (sub != 99) {
+        w <- vx_bits(vx_avt(i, 0));
+        vx_emit(pc, VXO_BINI, sub, dst, vx_av(i, 0), 0, 0, w, vx_mask(w), (vx_ax(i, 1) as uint64 & vx_mask(w)) as int64); $ret 0;
+    }
+    $if (op == 0x2F || op == 0x43) {
+        w <- vx_bits(vx_avt(i, 0));
+        vx_emit(pc, VXO_UN, (op == 0x43) as uint64, dst, vx_av(i, 0), 0, 0, w, vx_mask(w), 0); $ret 0;
+    }
+    $if (op >= 0x58 && op <= 0x61) {
+        w <- vx_bits(vx_avt(i, 0));
+        vx_emit(pc, VXO_CMP, op - 0x58, dst, vx_av(i, 0), vx_av(i, 1), 0, w, 1, 0); $ret 0;
+    }
+    $if (op == 0x62) { w <- vx_bits(vx_avt(i, 1)); vx_emit(pc, VXO_FCMP, vx_ax(i, 0) as uint64, dst, vx_av(i, 1), vx_av(i, 2), 0, w, 1, 0); $ret 0; }
+    $if (op == 0x63) { vx_emit(pc, VXO_SEL, 0, dst, vx_av(i, 0), vx_av(i, 1), vx_av(i, 2), 0, 0, vx_words(rt) as int64); $ret 0; }
+    $if (op >= 0x68 && op <= 0x6C) { w <- vx_bits(rt); vx_emit(pc, VXO_FBIN, op - 0x68, dst, vx_av(i, 1), vx_av(i, 2), 0, w, vx_mask(w), 0); $ret 0; }
+    $if (op == 0x6D) { w <- vx_bits(rt); vx_emit(pc, VXO_FMA, 0, dst, vx_av(i, 1), vx_av(i, 2), vx_av(i, 3), w, vx_mask(w), 0); $ret 0; }
+    $if (op == 0x6E || op == 0x6F) { w <- vx_bits(rt); vx_emit(pc, VXO_FUN, op - 0x6E, dst, vx_av(i, 0), 0, 0, w, vx_mask(w), 0); $ret 0; }
+    $if (op == 0x70) { w <- vx_bits(rt); vx_emit(pc, VXO_FUN, 2, dst, vx_av(i, 1), 0, 0, w, vx_mask(w), 0); $ret 0; }
+    $if (op == 0x71) { vx_emit(pc, VXO_FCVT, 0, dst, vx_av(i, 1), 0, 0, vx_bits(vx_avt(i, 1)), vx_mask(vx_bits(rt)), vx_bits(rt) as int64); $ret 0; }
+    $if (op >= 0x78 && op <= 0x7A) { vx_emit(pc, VXO_CONV, op - 0x78, dst, vx_av(i, 1), 0, 0, vx_bits(vx_avt(i, 1)), vx_mask(vx_bits(rt)), vx_bits(rt) as int64); $ret 0; }
+    $if (op >= 0x7B && op <= 0x7E) { vx_emit(pc, VXO_F2I, op - 0x7B, dst, vx_av(i, 1), 0, 0, vx_bits(vx_avt(i, 1)), vx_mask(vx_bits(rt)), vx_bits(rt) as int64); $ret 0; }
+    $if (op == 0x7F || op == 0x80) { vx_emit(pc, VXO_I2F, op - 0x7F, dst, vx_av(i, 1), 0, 0, vx_bits(vx_avt(i, 1)), vx_mask(vx_bits(rt)), vx_bits(rt) as int64); $ret 0; }
+    $if (op == 0x81 || op == 0x83) { vx_emit(pc, VXO_MOVE, 0, dst, vx_av(i, 1), 0, vx_words(rt), 0, 0, 0); $ret 0; }
+    $if (op == 0x82 || op == 0xBF) {
+        $if (op == 0xBF) { vx_emit(pc, VXO_MOVE, 0, dst, vx_av(i, 1), 0, 1, 0, 0, 0); } $else { vx_emit(pc, VXO_MOVE, 0, dst, vx_av(i, 0), 0, 1, 0, 0, 0); }
+        $ret 0;
+    }
+    $if (op == 0x88 || op == 0xAA) {
+        $var: uint64 pj <- 0;
+        $if (op == 0x88) { pj <- 1; }
+        w <- vx_bits(rt);
+        $if (w != 0) { vx_emit(pc, VXO_LOAD, 0, dst, vx_av(i, pj), 0, 0, w, vx_mask(w), vx_size(rt) as int64); }
+        $else { vx_emit(pc, VXO_LOADAGG, 0, dst, vx_av(i, pj), 0, vx_words(rt), 0, 0, vx_size(rt) as int64); }
+        $ret 0;
+    }
+    $if (op == 0x89 || op == 0xAB) {
+        t <- vx_avt(i, 0); w <- vx_bits(t);
+        $if (w != 0) { vx_emit(pc, VXO_STORE, 0, 0, vx_av(i, 0), vx_av(i, 1), 0, w, 0, vx_size(t) as int64); }
+        $else { vx_emit(pc, VXO_STOREAGG, 0, 0, vx_av(i, 0), vx_av(i, 1), vx_words(t), 0, 0, vx_size(t) as int64); }
+        $ret 0;
+    }
+    $if (op == 0xAC) {
+        pt <- vx_mod.ty_a[vx_avt(i, 0)];
+        w <- vx_bits(pt);
+        vx_emit(pc, VXO_STOREI, 0, 0, vx_av(i, 0), 0, 0, w, 0, (vx_ax(i, 1) as uint64 & vx_mask(w)) as int64); $ret 0;
+    }
+    $if (op == 0x8A) {
+        t <- vx_ax(i, 1) as uint64;
+        off <- vx_foff(t, vx_ax(i, 2) as uint64);
+        vx_emit(pc, VXO_GEPC, 0, dst, vx_av(i, 0), 0, 0, 0, 0, off as int64); $ret 0;
+    }
+    $if (op == 0xAD) {
+        t <- vx_mod.ty_a[vx_avt(i, 0)];
+        off <- vx_foff(t, vx_ax(i, 1) as uint64);
+        vx_emit(pc, VXO_GEPC, 0, dst, vx_av(i, 0), 0, 0, 0, 0, off as int64); $ret 0;
+    }
+    $if (op == 0x8B) { t <- vx_ax(i, 1) as uint64; vx_emit(pc, VXO_GEPS, 0, dst, vx_av(i, 0), vx_av(i, 2), 0, vx_bits(vx_avt(i, 2)), 0, vx_size(t) as int64); $ret 0; }
+    $if (op == 0xBA) { t <- vx_ax(i, 1) as uint64; vx_emit(pc, VXO_GEPU, 0, dst, vx_av(i, 0), vx_av(i, 2), 0, vx_bits(vx_avt(i, 2)), 0, vx_size(t) as int64); $ret 0; }
+    $if (op == 0xAE || op == 0xAF) {
+        t <- vx_mod.ty_a[vx_avt(i, 0)];
+        $if (op == 0xAE) { sub <- VXO_GEPS; } $else { sub <- VXO_GEPU; }
+        vx_emit(pc, sub, 0, dst, vx_av(i, 0), vx_av(i, 1), 0, vx_bits(vx_avt(i, 1)), 0, vx_size(t) as int64); $ret 0;
+    }
+    $if (op == 0x90) { t <- vx_ax(i, 0) as uint64; vx_emit(pc, VXO_ALLOCA, 0, dst, 0, 0, vx_align(t), 0, 0, vx_size(t) as int64); $ret 0; }
+    $if (op == 0xBB) {
+        t <- vx_avt(i, 0);
+        $if (vx_mod.ty_tag[t] == 7) { off <- vx_foff(t, vx_ax(i, 1) as uint64); pt <- vx_mod.pool[vx_mod.ty_d[t] + vx_ax(i, 1) as uint64]; }
+        $else { pt <- vx_mod.ty_a[t]; off <- vx_ax(i, 1) as uint64 * vx_size(pt); }
+        vx_emit(pc, VXO_EXTRACT, 0, dst, vx_av(i, 0), 0, vx_words(pt), 0, vx_size(pt), off as int64); $ret 0;
+    }
+    $if (op == 0xBC) {
+        t <- vx_avt(i, 0); pt <- vx_avt(i, 1);
+        $if (vx_mod.ty_tag[t] == 7) { off <- vx_foff(t, vx_ax(i, 2) as uint64); }
+        $else { off <- vx_ax(i, 2) as uint64 * vx_size(pt); }
+        vx_emit(pc, VXO_INSERT, 0, dst, vx_av(i, 0), vx_av(i, 1), vx_words(t), 0, vx_size(pt), off as int64); $ret 0;
+    }
+    $if (op == 0xBD) { vx_emit(pc, VXO_BOUNDS, 0, 0, vx_av(i, 0), vx_av(i, 1), 0, vx_bits(vx_avt(i, 0)), 0, 0); $ret 0; }
+    $if (op == 0xBE) { vx_emit(pc, VXO_TRAPIF, 0, 0, vx_av(i, 0), 0, 0, 0, 0, vx_ax(i, 1)); $ret 0; }
+    $if (op == 0xC0) {
+        ent <- vx_ax(i, 0) as uint64;
+        ps <- vx_call_pool(i, 1);
+        $if (ps == 0xFFFFFFFF) { $ret vx_fail(ERR_VBFX_LIMIT); }
+        $var: uint64 rw <- 0;
+        $if (res != 0xFFFFFFFF) { rw <- vx_words(rt); }
+        $if (vx_mod.ent_kind[ent] == 8) { vx_emit(pc, VXO_HOST, 0, dst, ps, 0, vx_body.a_y[vx_body.i_arg[i] as uint64 + 1] as uint64, 0, rw, ent as int64); }
+        $else { vx_emit(pc, VXO_CALL, 0, dst, ps, 0, vx_body.a_y[vx_body.i_arg[i] as uint64 + 1] as uint64, 0, rw, ent as int64); }
+        $ret 0;
+    }
+    $if (op == 0xC1) {
+        ps <- vx_call_pool(i, 2);
+        $if (ps == 0xFFFFFFFF) { $ret vx_fail(ERR_VBFX_LIMIT); }
+        $var: uint64 rw2 <- 0;
+        $if (res != 0xFFFFFFFF) { rw2 <- vx_words(rt); }
+        vx_emit(pc, VXO_CALLIND, 0, dst, ps, vx_av(i, 0), vx_body.a_y[vx_body.i_arg[i] as uint64 + 2] as uint64, 0, rw2, vx_ax(i, 1));
+        $ret 0;
+    }
+    $if (op >= 0x160 && op <= 0x1B7) {
+        $if (!vx_fmath_known(op)) { $ret vx_fail(ERR_VBFX_UNSUPPORTED_OP); }
+        w <- vx_bits(rt);
+        $if (op == 0x1A8 || op == 0x1A9 || op == 0x1AA || op == 0x1AB || op == 0x1AC || op == 0x1AD || op == 0x1AE || op == 0x1AF || op == 0x1B0) {
+            vx_emit(pc, VXO_FMATH, 0, dst, vx_av(i, 0), vx_av(i, 1), 0, w, vx_mask(w), op as int64); $ret 0;
+        }
+        vx_emit(pc, VXO_FMATH, 0, dst, vx_av(i, 0), 0, 0, w, vx_mask(w), op as int64); $ret 0;
+    }
+    $if (op >= 0x1B8 && op <= 0x1C4) {
+        w <- vx_bits(rt);
+        $if (op == 0x1C0 || op == 0x1BF) { vx_emit(pc, VXO_NUMTH, op - 0x1B8, dst, vx_av(i, 0), 0, 0, w, vx_mask(w), 0); $ret 0; }
+        $if (op == 0x1BA || op == 0x1BC || op == 0x1BD || op == 0x1BE) { vx_emit(pc, VXO_NUMTH, op - 0x1B8, dst, vx_av(i, 0), vx_av(i, 1), vx_av(i, 2), w, vx_mask(w), 0); $ret 0; }
+        vx_emit(pc, VXO_NUMTH, op - 0x1B8, dst, vx_av(i, 0), vx_av(i, 1), 0, w, vx_mask(w), 0); $ret 0;
+    }
+    $if ((op >= 0xB0 && op <= 0xB8) || op == 0xB9 || (op >= 0x100 && op <= 0x157)) { $ret vx_decode_vec(i, pc, op, dst, rt, res); }
+    $if (op >= 0xA6 && op <= 0xA9) { vx_emit(pc, VXO_FENCE, 0, 0, 0, 0, 0, 0, 0, 0); $ret 0; }
+    $if (op >= 0x98 && op <= 0xA5) { $ret vx_decode_atomic(i, pc, op, dst, rt); }
+    $ret vx_fail(ERR_VBFX_UNSUPPORTED_OP);
+}
+
+# atomic operations (single threaded semantics: the order words are carried but do not change the result)
+# vector operations: a b c are the first three value operands, x1 packs the destination lane bits, class and lane count (bit 63: the result is a scalar word), x2 the immediate, the shuffle list position
+# or the slot of a fourth value operand; w and vx_m2 and vx_sub are the lane bits, lane count and class of the primary vector type
+$fn:"vx_decode_vec"(uint64 i, uint64 pc, uint64 op, uint64 dst, uint64 rt, uint64 res) -> int64 {
+    $var: uint64 na <- vx_body.i_na[i] as uint64;
+    $var: uint64 j <- 0;
+    $var: uint64 nv <- 0;
+    $var: uint64 slots0 <- 0;
+    $var: uint64 slots1 <- 0;
+    $var: uint64 slots2 <- 0;
+    $var: uint64 slots3 <- 0;
+    $var: uint64 pvt <- 0;
+    $var: uint64 pe <- 0;
+    $var: uint64 dt <- 0;
+    $var: uint64 de <- 0;
+    $var: uint64 imm <- 0;
+    $var: uint64 scalar <- 0;
+    $var: uint64 ll <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 first <- 0xFFFFFFFF;
+    $var: uint64 k <- 0;
+    $var: uint64 x1 <- 0;
+    $while (j < na) {
+        $if (vx_body.a_kind[vx_body.i_arg[i] as uint64 + j] == 118) {
+            $if (nv == 0) { slots0 <- vx_av(i, j); first <- j; }
+            $if (nv == 1) { slots1 <- vx_av(i, j); }
+            $if (nv == 2) { slots2 <- vx_av(i, j); }
+            $if (nv == 3) { slots3 <- vx_av(i, j); }
+            nv += 1;
+        }
+        $if (vx_body.a_kind[vx_body.i_arg[i] as uint64 + j] == 117 || vx_body.a_kind[vx_body.i_arg[i] as uint64 + j] == 98) { imm <- vx_body.a_x[vx_body.i_arg[i] as uint64 + j] as uint64; }
+        $if (vx_body.a_kind[vx_body.i_arg[i] as uint64 + j] == 85) {
+            at <- vx_st[VX_ST_POOL]; ll <- vx_body.a_y[vx_body.i_arg[i] as uint64 + j] as uint64;
+            $if (at + ll > VX_POOL_MAX) { $ret vx_fail(ERR_VBFX_LIMIT); }
+            k <- 0;
+            $while (k < ll) { vx_pool[at + k] <- vx_body.lpool[vx_body.a_x[vx_body.i_arg[i] as uint64 + j] as uint64 + k]; k += 1; }
+            vx_st[VX_ST_POOL] <- at + ll;
+            imm <- at;
+        }
+        j += 1;
+    }
+    $var: uint64 ibits <- 0;
+    j <- 0; nv <- 0;
+    $while (j < na) {
+        $if (vx_body.a_kind[vx_body.i_arg[i] as uint64 + j] == 118) {
+            $if ((op == 0xB5 && nv == 1) || (op == 0xB6 && nv == 2)) { ibits <- vx_bits(vx_mod.ty_a[vx_avt(i, j)]); }
+            nv += 1;
+        }
+        j += 1;
+    }
+    $if (first != 0xFFFFFFFF) { pvt <- vx_avt(i, first); }
+    $if (vx_mod.ty_tag[pvt] != 4) { pvt <- rt; }
+    pe <- vx_mod.ty_a[pvt];
+    dt <- rt; de <- vx_mod.ty_a[dt];
+    $if (res == 0xFFFFFFFF && op != 0xB6 && op != 0xB8) { $ret vx_fail(ERR_VBFX_UNSUPPORTED_OP); }
+    $if (res == 0xFFFFFFFF) { dt <- pvt; de <- pe; }
+    $if (vx_mod.ty_tag[dt] == 4) { x1 <- vx_bits(de) | ((vx_mod.ty_tag[de] == 2) as uint64 <&s 8) | (vx_mod.ty_b[dt] <&s 16); }
+    $else { x1 <- (1 <&s 63) | vx_bits(dt) | ((vx_mod.ty_tag[dt] == 2) as uint64 <&s 8); scalar <- 1; }
+    vx_emit(pc, VXO_VEC, (vx_mod.ty_tag[pe] == 2) as uint64, dst, slots0, slots1, slots2, vx_bits(pe), vx_mod.ty_b[pvt], op as int64);
+    vx_x1[pc] <- x1 | (ibits <&s 32);
+    vx_x2[pc] <- imm;
+    $if (op == 0xB5 || op == 0xB6 || op == 0xB7 || op == 0xB8) { vx_x2[pc] <- slots3; }
+    $ret 0;
+}
+
+$fn:"vx_decode_atomic"(uint64 i, uint64 pc, uint64 op, uint64 dst, uint64 rt) -> int64 {
+    $var: uint64 t <- 0;
+    $var: uint64 w <- 0;
+    $if (op == 0x98) { w <- vx_bits(rt); vx_emit(pc, VXO_ATOMIC, 0, dst, vx_av(i, 1), 0, 0, w, vx_mask(w), vx_size(rt) as int64); $ret 0; }
+    t <- vx_avt(i, 1);
+    $if (op == 0x99) { w <- vx_bits(t); vx_emit(pc, VXO_ATOMIC, 1, 0, vx_av(i, 0), vx_av(i, 1), 0, w, vx_mask(w), vx_size(t) as int64); $ret 0; }
+    w <- vx_bits(vx_avt(i, 1));
+    $if (op == 0x9B) { vx_emit(pc, VXO_ATOMIC, 2, dst, vx_av(i, 0), vx_av(i, 1), vx_av(i, 2), w, vx_mask(w), vx_size(vx_avt(i, 1)) as int64); $ret 0; }
+    vx_emit(pc, VXO_ATOMIC, op - 0x9A + 3, dst, vx_av(i, 0), vx_av(i, 1), 0, w, vx_mask(w), vx_size(vx_avt(i, 1)) as int64);
+    $ret 0;
+}
+
+# decode one function (body in vx_body) at record index pc; returns the next free record index or 0xFFFFFFFF on failure
+$fn:"vx_decode_fn"(uint64 uid, uint64 pc0) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 cur <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ebase <- vx_st[VX_ST_EDGE];
+    $var: uint64 pbase <- vx_st[VX_ST_EPAIR];
+    $var: uint64 bbase <- vx_st[VX_ST_BLK];
+    $var: uint64 nw <- 0;
+    $var: uint64 dv <- 0;
+    $var: uint64 sv <- 0;
+    $var: uint64 fty <- vx_mod.ent_type[uid];
+    $if (pc0 + vx_body.ninsns > VX_CODE_MAX || ebase + vx_body.nedges > VX_EDGE_MAX || bbase + vx_body.nblocks > VX_BLOCK_MAX) { vx_fail(ERR_VBFX_LIMIT); $ret 0xFFFFFFFF; }
+    $while (v < vx_body.nvals) {
+        vx_slot[v] <- cur as uint32;
+        cur += vx_words(vx_body.vt[v] as uint64);
+        v += 1;
+    }
+    vx_fn_slots[uid] <- cur as uint32;
+    vx_fn_np[uid] <- vx_body.nparams as uint32;
+    vx_fn_pc[uid] <- pc0 as uint32;
+    vx_fn_def[uid] <- 1;
+    vx_fn_rw[uid] <- 0;
+    vx_fn_block[uid] <- 0;
+    $if (vx_mod.ty_tag[vx_mod.ty_b[fty]] != 9) { vx_fn_rw[uid] <- vx_words(vx_mod.ty_b[fty]) as uint32; }
+    i <- 0;
+    $while (i < vx_body.nblocks) { vx_blkpc[bbase + i] <- (pc0 + vx_body.b_ins[i]) as uint32; i += 1; }
+    e <- 0;
+    $while (e < vx_body.nedges) {
+        $if (pbase + vx_body.e_n[e] > VX_EPAIR_MAX) { vx_fail(ERR_VBFX_LIMIT); $ret 0xFFFFFFFF; }
+        vx_edpc[ebase + e] <- (pc0 + vx_body.b_ins[vx_body.e_dst[e]]) as uint32;
+        vx_edback[ebase + e] <- (vx_body.e_dst[e] <= vx_body.e_src[e]) as uint8;
+        vx_edfn[ebase + e] <- uid as uint32;
+        vx_edn[ebase + e] <- vx_body.e_n[e];
+        vx_edat[ebase + e] <- pbase as uint32;
+        j <- 0;
+        $while (j < vx_body.e_n[e]) {
+            dv <- vx_body.b_first[vx_body.e_dst[e]] as uint64 + j;
+            sv <- vx_body.eargs[vx_body.e_arg[e] + j] as uint64;
+            vx_ep_dst[pbase] <- vx_slot[dv];
+            vx_ep_src[pbase] <- vx_slot[sv];
+            nw <- vx_words(vx_body.vt[sv] as uint64);
+            vx_ep_nw[pbase] <- nw as uint32;
+            pbase += 1;
+            j += 1;
+        }
+        e += 1;
+    }
+    i <- 0;
+    $while (i < vx_body.ninsns) {
+        $if (vx_decode_insn(i, pc0 + i, ebase, uid) != 0) { $ret 0xFFFFFFFF; }
+        i += 1;
+    }
+    vx_st[VX_ST_EDGE] <- ebase + vx_body.nedges;
+    vx_st[VX_ST_EPAIR] <- pbase;
+    vx_st[VX_ST_BLK] <- bbase + vx_body.nblocks;
+    $ret pc0 + vx_body.ninsns;
+}
+
+$fn:"vx_decode_module"() -> int64 {
+    $var: uint64 k <- 0;
+    $var: uint64 pc <- 0;
+    $var: uint64 uid <- 0;
+    $if (vx_layout_data() != 0) { $ret vx_st[VX_ST_ERR] as int64; }
+    $while (k < vx_mod.nfn) {
+        uid <- vx_mod.fn_uid[k];
+        $if (vbf_body_decode(&vx_mod, uid, vx_mod.flow[0:vx_mod.flowlen], vx_mod.fn_at[k], 0, &vx_body, &vx_diag) != 0) { $ret vx_fail(ERR_VBFX_LOAD); }
+        pc <- vx_decode_fn(uid, pc);
+        $if (pc == 0xFFFFFFFF) { $ret vx_st[VX_ST_ERR] as int64; }
+        k += 1;
+    }
+    vx_st[VX_ST_CODE] <- pc;
+    $ret 0;
+}

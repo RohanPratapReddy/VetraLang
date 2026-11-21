@@ -232,7 +232,7 @@ The pending bits of the design are listed in [`1-architecture-and-goals.md`](1-a
 | Tier 1 or 2 to Tier 3, or loop OSR | `heat >= $t2_to_t3_osr` = `10000` | `call_count >= 100,000` or `@hot` |
 | OSR trigger | loop back-edge counter crosses the threshold while the loop runs; entry at the next back-edge safepoint of an `OSR_ENTRY` loop | back-edge count `>= 50,000` |
 | deopt storm | more than 20 deopts of one function in 10 s: pin to Tier 2, `ERR_INTERP_DEOPT_STORM` (degrade) | 3 deopts: pin to Tier 1 for 60 s |
-| `__wube_jit__` bypass | pre-compile listed kernels at Tier 3 before step 0 | same |
+| `__autograd_jit__` bypass | pre-compile listed kernels at Tier 3 before step 0 | same |
 
 The two presets change numbers, not structure: interpreter {Tier 0 VBF-record evaluation (the title of Section 7 keeps the historical name), Tier 1 bytecode, Tier 2 copy-and-patch, Tier 3 sea-of-nodes} corresponds to compiler {tier 0 constant-evaluation VIR interpreter, no bytecode tier, tier 1 `-O0` template codegen, tiers 2 and 3 `-O2/-O3`}. `deterministic_tiering` (tier-up by invocation count only, compile awaited synchronously) exists for tests.
 

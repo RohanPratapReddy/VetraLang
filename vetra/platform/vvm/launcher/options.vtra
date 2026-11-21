@@ -58,6 +58,14 @@ $struct: VvmOpts {
     uint64 rest_off;
     uint64 seen;
     uint64 error_off;
+    uint64 exec_mode;
+    uint64 exec_source;
+    uint64 native_cache_off;
+    uint64 native_cache_len;
+    uint64 native_build;
+    uint64 policy_off;
+    uint64 policy_len;
+    uint64 exec_fallback;
 }
 
 $fn:"vvm_opts_init"(&VvmOpts o) {
@@ -91,6 +99,14 @@ $fn:"vvm_opts_init"(&VvmOpts o) {
     o.rest_off <- 0;
     o.seen <- 0;
     o.error_off <- 0;
+    o.exec_mode <- 0;
+    o.exec_source <- 0;
+    o.native_cache_off <- 0;
+    o.native_cache_len <- 0;
+    o.native_build <- 1;
+    o.policy_off <- 0;
+    o.policy_len <- 0;
+    o.exec_fallback <- 1;
     $ret;
 }
 
@@ -129,6 +145,11 @@ $fn:"vvm_opt_id"(&[uint8] s, uint64 off, uint64 len) -> uint64 {
     $if (vvm_slice_is(s, off, len, "--async-compile")) { $ret 17; }
     $if (vvm_slice_is(s, off, len, "--compile-threads")) { $ret 18; }
     $if (vvm_slice_is(s, off, len, "--jit-tier")) { $ret 19; }
+    $if (vvm_slice_is(s, off, len, "--exec-mode")) { $ret 20; }
+    $if (vvm_slice_is(s, off, len, "--native-cache")) { $ret 21; }
+    $if (vvm_slice_is(s, off, len, "--native-build")) { $ret 22; }
+    $if (vvm_slice_is(s, off, len, "--exec-policy")) { $ret 23; }
+    $if (vvm_slice_is(s, off, len, "--exec-fallback")) { $ret 24; }
     $ret 0;
 }
 
@@ -158,6 +179,19 @@ $fn:"vvm_set_tierup"(&VvmOpts o, &[uint8] s, uint64 off, uint64 len) -> bool {
     o.tierup_first <- a;
     o.tierup_second <- b;
     o.tierup_preset <- 0;
+    $ret true;
+}
+
+# execution mode word of doc 37 (1 interpret, 2 tiered, 3 native, 4 auto); source 1 command line, 2 environment
+$fn:"vvm_set_exec_mode"(&VvmOpts o, &[uint8] s, uint64 voff, uint64 vlen, uint64 source) -> bool {
+    $var: uint64 m <- 0;
+    $if (vvm_slice_is(s, voff, vlen, "interpret")) { m <- 1; }
+    $if (vvm_slice_is(s, voff, vlen, "tiered")) { m <- 2; }
+    $if (vvm_slice_is(s, voff, vlen, "native")) { m <- 3; }
+    $if (vvm_slice_is(s, voff, vlen, "auto")) { m <- 4; }
+    $if (m == 0) { $ret false; }
+    o.exec_mode <- m;
+    o.exec_source <- source;
     $ret true;
 }
 
@@ -195,6 +229,17 @@ $fn:"vvm_set_opt"(&VvmOpts o, &[uint8] s, uint64 id, uint64 voff, uint64 vlen) -
         $if (vvm_slice_is(s, voff, vlen, "two")) { o.jit_tier <- 2; $ret true; }
         $if (vvm_slice_is(s, voff, vlen, "auto")) { o.jit_tier <- 3; $ret true; }
         $ret false;
+    }
+    $if (id == 20) {
+        $ret vvm_set_exec_mode(o, s, voff, vlen, 1);
+    }
+    $if (id == 21) { o.native_cache_off <- voff; o.native_cache_len <- vlen; $ret vlen > 0; }
+    $if (id == 23) { o.policy_off <- voff; o.policy_len <- vlen; $ret vlen > 0; }
+    $if (id == 22 || id == 24) {
+        v <- vvm_on_off(s, voff, vlen);
+        $if (v == 2) { $ret false; }
+        $if (id == 22) { o.native_build <- v; } $else { o.exec_fallback <- v; }
+        $ret true;
     }
     $if (id == 4) { $ret vvm_set_tierup(o, s, voff, vlen); }
     $if (id == 5 || id == 6 || id == 7 || id == 8) {
@@ -338,6 +383,13 @@ $fn:"vvm_apply_env"(&VvmOpts o, &[uint8] env, uint64 trusted) -> int64 {
             }
             $if (vvm_env_is(env, ls, eq - ls, "VVM_TIERUP")) {
                 $if (vvm_set_tierup(o, env, voff, vlen) == false) { $ret VVM_E_BAD_FLAG; }
+            }
+            $if (vvm_env_is(env, ls, eq - ls, "VVM_EXEC_MODE") && trusted != 0) {
+                $if (vvm_set_exec_mode(o, env, voff, vlen, 2) == false) { $ret VVM_E_BAD_FLAG; }
+            }
+            $if (vvm_env_is(env, ls, eq - ls, "VVM_EXEC_POLICY") && trusted != 0) {
+                $if (vlen == 0) { $ret VVM_E_BAD_FLAG; }
+                o.policy_off <- voff; o.policy_len <- vlen;
             }
             $if (vvm_env_is(env, ls, eq - ls, "VVM_OPTS") && trusted != 0) {
                 st <- vvm_parse_tokens(o, env[voff:voff + vlen], 0);

@@ -1,0 +1,34 @@
+vbf 2.0
+flags library
+features
+module version 0.0.0 profile release opt 1 ptr-width erased endian erased lang 0
+
+type %t0 = i64
+type %t1 = f64
+type %t2 = fn() -> %t0
+type %t3 = fn() -> %t1
+
+entity @e0 : fn %t2
+entity @e1 : fn %t3
+export @e0
+
+fn @e0 {
+bb0():
+  () -> %v0 : call @e1
+  (%t1, 0x401c000000000000) -> %v1 : fconst
+  (oeq, %v0, %v1) -> %v2 : fcmp
+  (%v2, bb1(), bb2()) -> ctl : brif
+bb1():
+  (#7) -> ctl : ret.i
+bb2():
+  (#1) -> ctl : ret.i
+}
+
+fn @e1 {
+bb0():
+  (%t1, 0x4000000000000000) -> %v0 : fconst
+  (%t1, 0x4008000000000000) -> %v1 : fconst
+  (%t1, 0x3ff0000000000000) -> %v2 : fconst
+  (%v0, %v1, %v2) -> %v3 : fma
+  (%v3) -> ctl : ret
+}
