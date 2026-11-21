@@ -1,6 +1,6 @@
 # advmath common: interfaces
 
-Import `$import: $am::common::src::common;` (roots `am`, `sm`). Functions return an int64 status (0 or a registered code); values go through out slices.
+Import `$import: $am::common;` (roots `am`, `sm`). Functions return an int64 status (0 or a registered code); values go through out slices.
 
 | Name | Meaning |
 | :--- | :--- |

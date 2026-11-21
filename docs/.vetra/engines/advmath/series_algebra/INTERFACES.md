@@ -1,6 +1,6 @@
 # advmath series_algebra: interfaces
 
-Import `$import: $am::series_algebra::src::series_algebra;`. Entry: `sal_dispatch(method, variant, a, na, out, &nout)`; `sal_method_find(name)`. Rational values are num/den pairs.
+Import `$import: $am::series_algebra;`. Entry: `sal_dispatch(method, variant, a, na, out, &nout)`; `sal_method_find(name)`. Rational values are num/den pairs.
 
 | id | method | band | arguments -> output |
 | :--- | :--- | :--- | :--- |

@@ -1,6 +1,6 @@
 # advmath discrete: interfaces
 
-Import `$import: $am::discrete::src::discrete;`. Entry: `dis_dispatch(method, variant, a, na, out, &nout)`; `dis_method_find(name)`; `dis_family(m)` (0 calculus, 1 math, 2 transformations).
+Import `$import: $am::discrete;`. Entry: `dis_dispatch(method, variant, a, na, out, &nout)`; `dis_method_find(name)`; `dis_family(m)` (0 calculus, 1 math, 2 transformations).
 
 | id | method | arguments -> output |
 | :--- | :--- | :--- |

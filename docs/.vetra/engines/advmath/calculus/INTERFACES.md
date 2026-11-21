@@ -1,6 +1,6 @@
 # advmath calculus: interfaces
 
-Import `$import: $am::calculus::src::calculus;`. Entry: `cal_dispatch(method, variant, a, na, out, &nout)`; `cal_method_find(name)`. Arguments are int64 slices, polynomials constant term first, rational results num/den pairs.
+Import `$import: $am::calculus;`. Entry: `cal_dispatch(method, variant, a, na, out, &nout)`; `cal_method_find(name)`. Arguments are int64 slices, polynomials constant term first, rational results num/den pairs.
 
 | id | method | band | arguments -> output |
 | :--- | :--- | :--- | :--- |

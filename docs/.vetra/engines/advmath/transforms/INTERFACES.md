@@ -1,6 +1,6 @@
 # advmath transforms: interfaces
 
-Import `$import: $am::transforms::src::transforms;`. Entry: `trn_dispatch(method, variant, a, na, out, &nout)`; `trn_method_find(name)`.
+Import `$import: $am::transforms;`. Entry: `trn_dispatch(method, variant, a, na, out, &nout)`; `trn_method_find(name)`.
 
 | id | method | band | arguments -> output |
 | :--- | :--- | :--- | :--- |
