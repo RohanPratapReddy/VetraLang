@@ -27,3 +27,11 @@ Known answers: V1 to V3, V5 to V8, V10 from document 22; the other hex lines wer
 | wavelet, fm, louds, csr, delta samples, shifted scan | cmp_succinct | wavelet_, fm_, louds_, csr_, delta_sample_, hybrid_ |
 | async_io, vmem_tiers, safety, text_code | cmp_services | aq_, dir_, policy_, seg_, page_, auth_, cap_, msx_, entropy_ |
 | soft float, quant_block | cmp_soft_float, cmp_quant | arithmetic hashes, quant_tier_ |
+
+| Round 2026-11-21 (second) | Case | Prefix |
+| :-- | :-- | :-- |
+| 19 s10 to 14 neural_ac | cmp_neural | neural_ |
+| 18 s4 column store | cmp_columnar | build, open, scan_, zone_map_, header_ |
+| 19 s4, s5, s8, s9 | cmp_weights | outlier_, codebook_, micro_float_, kv_, activation_ |
+| 21 s6 parallel scan | cmp_parscan | merge_, plan_ |
+| catalog | cmp_services | catalog_every_id_built_or_reserved |

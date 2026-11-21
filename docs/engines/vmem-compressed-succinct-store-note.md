@@ -222,3 +222,7 @@ Still open: items 5 and 6 (release record, capability objects) and the `safety`,
 - Item 5 (reentrancy and limits): all scratch lives in the caller context `CmpCtx` (`ctx.vtra`); chain, VLZ, token_rank, repair_grammar, soa_split and the succinct builders take caller work slices of a documented size; codebook allows up to 32768 entries (`cmp_limits`).
 - Item 6 (capability objects): `CmpCap` and the MSX checks are in `safety.vtra`; authenticated frames (AEAD verified before decode) are in `platform/vvm/compression_sealed`; zeroization is a state machine (the elision proof of `secure_zero` stays a language rung).
 - Parts built: `vmem_tiers`, `text_code`, `async_io`, `safety`; `llm_weights` has quant_block only. Still open: `columnar_store`, `neural_codec`, quant_outlier, quant_codebook, micro_float_pack, weight image, store image save and mount, tenant dictionaries, balanced parentheses, a compressing zstd encoder (see `vetra/platform/vvm/compression/GAPS.md`).
+
+### 11.7 Closed since 11.6 (add-only, 2026-11-21)
+
+`columnar_store` (zone maps, null bitmaps, hostile image rules checked in `cmp_columnar`), `neural_codec`, `quant_outlier`, `quant_codebook`, `micro_float_pack`, KV and activation encoders, parallel scan windows with a deterministic merge (`cmp_parscan`). Still open: store image save and mount, tenant dictionaries, balanced parentheses, compressing zstd encoder, level six float sub-module.

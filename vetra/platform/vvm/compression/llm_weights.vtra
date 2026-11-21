@@ -2,7 +2,7 @@ $lang: 1;
 # llm_weights.vtra : quant_block (codec 48, docs/platform/vvm/19 section 3: symmetric and asymmetric groups, planar flag, six tiers) with exact binary32 and binary16 arithmetic in integers (soft_float.vtra). Built: quant_block only; quant_outlier, quant_codebook, micro_float_pack (the soft_float micro format codes exist), weight image, KV and activation encoders are listed in GAPS.md as not built.
 #   Data: a tensor is rows * cols binary32 patterns, uint32 little endian, row major; frames decode to the same layout (raw_len = 4 * rows * cols, elem_count = rows * cols). A non finite input is ERR_CMP_BAD_PARAMS; a group scale above the binary16 range is ERR_CMP_BAD_PARAMS.
 #   quant_block params (12): tier u8 (1..6: bits 8 6 5 4 3 2, qmax 127 31 15 7 3 1), group_log u8 (2..8), flags u8 (bit0 asymmetric, bit1 planar), zero, rows u32, cols u32. Groups run along a row, a row is padded with zeros to a multiple of g = 1 << group_log (padding stored and dropped at decode, padding elements belong to their group). Symmetric group: absmax, s32 = absmax / qmax, sh = f16(s32), sd = f32(sh); sd == 0: every code is the zero code; else q = clamp(rne(x / sd), -qmax, qmax), stored u = q + 2^(bits-1). Asymmetric: lo, hi, levels = 2^bits - 1, s32 = (hi - lo) / levels, sh = f16(s32), zh = f16(lo), q = clamp(rne((x - f32(zh)) / sd), 0, levels) stored directly, decode x' = f32(zh) + f32(q) * sd. Record: sh (u16) [zh (u16)] then g codes tight packed LSB first, padded to a byte; planar: all scales first, then all codes one per byte. Decode: symmetric x' = f32(q) * sd. Decoders check tier, group_log, flags, reserved, exact length, zero padding, code range (symmetric code 0 is unused), finite scales, sd == 0 groups carry zero codes only.
-#   cmp_quant_block_encode(&[uint8] src, &[uint8] dst, uint64 opt, &CmpRes r): opt = tier | (group_log << 8) | (flags << 16) | (rows << 32); cols = n / rows. cmp_qb_verify(src, decoded, frame, payload_off, tier, group_log, flags, rows, cols) checks the symmetric error bound |x - x'| <= sd / 2 (ERR_CMP_ERROR_BOUND_EXCEEDED); the encoder does not call it itself (no scratch for the decoded tensor).
+#   cmp_quant_block_encode(&[uint8] src, &[uint8] dst, uint64 opt, &[uint8] work, &CmpRes r): work = 4 * rows * cols bytes (the decoded tensor); opt = tier | (group_log << 8) | (flags << 16) | (rows << 32); cols = n / rows. the encoder decodes into work and calls cmp_qb_verify itself (ERR_CMP_ERROR_BOUND_EXCEEDED instead of a frame; asymmetric groups are not verified: their bound is marked derived in doc 19).
 $import: ./errors;
 $import: ./registry;
 $import: ./frame;
@@ -194,7 +194,7 @@ $fn:"cmp_qb_verify"(&[uint8] src, &[uint8] dec, &[uint8] f, uint64 po, uint64 ti
     }
     $ret 0;
 }
-$fn:"cmp_quant_block_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> int64 {
+$fn:"cmp_quant_block_encode"(&[uint8] s, &[uint8] d, uint64 opt, &[uint8] work, &CmpRes r) -> int64 {
     $var: uint64 tier <- opt & 255; $var: uint64 glog <- (opt >&s 8) & 255; $var: uint64 flags <- (opt >&s 16) & 255; $var: uint64 rows <- opt >&s 32; $var: uint64 n <- s.len // 4; $var: uint64 cols <- 0; $var: uint64 used <- 0; $var: int64 st <- 0;
     $var: Arr[uint8:1] none;
     $if (!cmp_q_tier_ok(tier) || glog < 2 || glog > 8 || flags > 3 || rows == 0 || s.len == 0 || s.len % 4 != 0 || n % rows != 0) { $ret ERR_CMP_BAD_PARAMS; }
@@ -202,6 +202,11 @@ $fn:"cmp_quant_block_encode"(&[uint8] s, &[uint8] d, uint64 opt, &CmpRes r) -> i
     $if (d.len < 24 + 12 + 4 + 4 * n + 4 * ((1 <&s glog) + 2) * (((cols + (1 <&s glog) - 1) // (1 <&s glog)) * rows) + 64) { $ret ERR_CMP_DST_TOO_SMALL; }
     cmp_put8(d, 24, tier); cmp_put8(d, 25, glog); cmp_put8(d, 26, flags); cmp_put8(d, 27, 0); cmp_put32(d, 28, rows); cmp_put32(d, 32, cols);
     st <- cmp_qb_encode_core(s, none[0:0], d, 36, tier, glog, flags, rows, cols, &used);
+    $if (st != 0) { $ret st; }
+    $if (work.len < s.len) { $ret ERR_CMP_OUTPUT_LIMIT; }
+    st <- cmp_qb_decode_core(d, 36, used, tier, glog, flags, rows, cols, work[0:s.len], &used);
+    $if (st != 0) { $ret st; }
+    st <- cmp_qb_verify(s, work[0:s.len], d, 36, tier, glog, flags, rows, cols);
     $if (st != 0) { $ret st; }
     $ret cmp_frame_seal(d, 48, 255, 1, s.len, n, 12, used, r);
 }

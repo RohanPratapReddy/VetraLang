@@ -93,14 +93,16 @@ $fn:"cmp_hybrid_alpha_id"(&CmpStore s, uint64 b) -> uint64 {
     $while (k < s.alen) { $if ((s.image[s.params_off + 8 + k] as uint64) == b) { $ret k; } k += 1; }
     $ret 0xFFFFFFFF;
 }
-$fn:"cmp_hybrid_scan"(&CmpStore s, &[uint8] pat, &[uint8] slab, &[uint64] out, bool want_offsets, &CmpRes r) -> int64 {
+$fn:"cmp_hybrid_scan"(&CmpStore s, &[uint8] pat, &[uint8] slab, &[uint64] out, bool want_offsets, &CmpRes r) -> int64 { $ret cmp_hybrid_scan_range(s, pat, slab, 0, s.n, out, want_offsets, r); }
+# matches whose first element lies in [from, to) (the unit of parallel scan: the window reads pat.len - 1 elements past to)
+$fn:"cmp_hybrid_scan_range"(&CmpStore s, &[uint8] pat, &[uint8] slab, uint64 from, uint64 to, &[uint64] out, bool want_offsets, &CmpRes r) -> int64 {
     $var: uint64 m <- pat.len; $var: uint64 bits <- s.bits; $var: uint64 st <- 0; $var: uint64 sh <- 0; $var: uint64 j <- 0; $var: uint64 id <- 0; $var: uint64 e <- 0; $var: uint64 bp <- 0; $var: uint64 tb <- 0; $var: uint64 nbytes <- 0;
     $var: uint64 k <- 0; $var: uint64 mk <- 0; $var: uint64 rem <- 0; $var: uint64 total <- 0; $var: bool ok <- true; $var: uint64 b0 <- 0;
     r.n <- 0;
     $if (m == 0) { $ret ERR_CMP_BAD_PARAMS; }
     $if (s.codec != CMP_C_RANK_PACK) { $ret ERR_CMP_NOT_SCAN_CAPABLE; }
     $if (slab.len < cmp_hybrid_slab_need(m, bits)) { $ret ERR_CMP_OUTPUT_LIMIT; }
-    $if (m > s.n) { $ret 0; }
+    $if (m > s.n || from > s.n || to > s.n) { $ret 0; }
     st <- (m * bits + 14) // 8 + 1;
     k <- 0;
     $while (k < 8 * st) { slab[k] <- 0; k += 1; }
@@ -112,8 +114,8 @@ $fn:"cmp_hybrid_scan"(&CmpStore s, &[uint8] pat, &[uint8] slab, &[uint64] out, b
         $while (sh < 8) { cmp_bits_put(slab, sh * st, sh + j * bits, bits, id); sh += 1; }
         j += 1;
     }
-    e <- 0;
-    $while (e + m <= s.n) {
+    e <- from;
+    $while (e < to && e + m <= s.n) {
         bp <- e * bits; sh <- bp & 7; b0 <- s.payload_off + (bp >&s 3);
         tb <- sh + m * bits; nbytes <- (tb + 7) >&s 3;
         ok <- true; k <- 0;

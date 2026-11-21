@@ -319,5 +319,13 @@ $fn:"main"() -> int64 {
     tk_check("text_select_random_is_raw", cmp_text_select(&cmp_default_ctx, v_a[0:2000], 2, v_w[0:65536], v_b[0:16384], &v_r) == 0 && v_r.aux == 0);
     n <- v_load(v_a[0:16384], "name name name name name name name name name name name name name name name name name name name name name name");
     tk_check("text_select_level_cap_excludes_vlz", cmp_text_select(&cmp_default_ctx, v_a[0:n], 1, v_w[0:65536], v_b[0:16384], &v_r) == 0 && v_r.aux != CMP_C_VLZ && v_r.aux != CMP_C_REPAIR_GRAMMAR);
+    # codec catalog: every id is built, or deliberately not built per the document (reserved ids are unknown)
+    good <- true; i <- 0; k <- 0;
+    $while (i < 256) {
+        $if (cmp_codec_known(i)) { k += 1; $if (cmp_codec_built(i) == false || cmp_codec_ratio(i) == 0 && i != 1 && i != 11 && i != 15) { good <- false; } }
+        $else { $if (cmp_codec_built(i)) { good <- false; } $if (cmp_encode(i, 255, 0, v_a[0:16], v_b[0:300], &v_r) != ERR_CMP_UNKNOWN_CODEC) { good <- false; } }
+        i += 1;
+    }
+    tk_check("catalog_every_id_built_or_reserved", good && k == 32);
     $ret tk_finish();
 }

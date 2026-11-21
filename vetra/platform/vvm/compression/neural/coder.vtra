@@ -1,0 +1,46 @@
+$lang: 1;
+# coder.vtra (module neural): the integer binary arithmetic coder of neural_ac: 32 bit range, 12 bit probabilities (probability of a one), carry free byte output (x1, x2 with equal top bytes shifted out), four byte flush. The decoder reads zeros past the end and reports the bytes it consumed so the caller can require an exact fit.
+#   $struct:CmpAc { x1, x2, x, pos, outn }   cmp_ac_enc_init(&CmpAc a)   cmp_ac_encode(&CmpAc a, &[uint8] out, bit, p) -> int64 (ERR_CMP_DST_TOO_SMALL)   cmp_ac_enc_flush(&CmpAc a, &[uint8] out) -> int64
+#   cmp_ac_dec_init(&CmpAc a, &[uint8] src)   cmp_ac_decode(&CmpAc a, &[uint8] src, p) -> uint64 (the bit)   a.pos = bytes consumed
+$import: ../errors;
+
+$struct:CmpAc { uint64 x1; uint64 x2; uint64 x; uint64 pos; uint64 outn; }
+$fn:"cmp_ac_enc_init"(&CmpAc a) { a.x1 <- 0; a.x2 <- 0xFFFFFFFF; a.outn <- 0; a.pos <- 0; $ret; }
+$fn:"cmp_ac_encode"(&CmpAc a, &[uint8] out, uint64 bit, uint64 p) -> int64 {
+    $var: uint64 xm <- a.x1 + ((a.x2 - a.x1) >&s 12) * p;
+    $if (bit == 1) { a.x2 <- xm; } $else { a.x1 <- xm + 1; }
+    $while (((a.x1 ^ a.x2) & 0xFF000000) == 0) {
+        $if (a.outn >= out.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+        out[a.outn] <- (a.x2 >&s 24) as uint8; a.outn += 1;
+        a.x1 <- (a.x1 <&s 8) & 0xFFFFFFFF; a.x2 <- ((a.x2 <&s 8) & 0xFFFFFFFF) | 255;
+    }
+    $ret 0;
+}
+$fn:"cmp_ac_enc_flush"(&CmpAc a, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (a.outn + 4 > out.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $while (i < 4) { out[a.outn + i] <- ((a.x1 >&s (24 - 8 * i)) & 255) as uint8; i += 1; }
+    a.outn += 4;
+    $ret 0;
+}
+$fn:"cmp_ac_byte"(&CmpAc a, &[uint8] src) -> uint64 {
+    $var: uint64 b <- 0;
+    $if (a.pos < src.len) { b <- src[a.pos] as uint64; }
+    a.pos += 1;
+    $ret b;
+}
+$fn:"cmp_ac_dec_init"(&CmpAc a, &[uint8] src) {
+    $var: uint64 i <- 0;
+    a.x1 <- 0; a.x2 <- 0xFFFFFFFF; a.x <- 0; a.pos <- 0;
+    $while (i < 4) { a.x <- (a.x <&s 8) | cmp_ac_byte(a, src); i += 1; }
+    $ret;
+}
+$fn:"cmp_ac_decode"(&CmpAc a, &[uint8] src, uint64 p) -> uint64 {
+    $var: uint64 xm <- a.x1 + ((a.x2 - a.x1) >&s 12) * p; $var: uint64 bit <- 0;
+    $if (a.x <= xm) { bit <- 1; a.x2 <- xm; } $else { a.x1 <- xm + 1; }
+    $while (((a.x1 ^ a.x2) & 0xFF000000) == 0) {
+        a.x1 <- (a.x1 <&s 8) & 0xFFFFFFFF; a.x2 <- ((a.x2 <&s 8) & 0xFFFFFFFF) | 255;
+        a.x <- ((a.x <&s 8) & 0xFFFFFFFF) | cmp_ac_byte(a, src);
+    }
+    $ret bit;
+}

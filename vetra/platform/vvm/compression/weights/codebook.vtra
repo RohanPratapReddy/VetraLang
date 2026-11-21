@@ -1,0 +1,110 @@
+$lang: 1;
+# codebook.vtra (module weights): quant_codebook (codec 50, docs/platform/vvm/19 section 4). params (12 + 2 * 2^bits): bits u8 (2..8), group_log u8 (2..8), flags u8 (zero), zero, rows u32, cols u32, then 2^bits table entries f16 little endian, ascending, finite (the engine ships no default table). Group: s32 = absmax / tmax (tmax = the largest table magnitude, f32), sh = f16(s32), sd = f32(sh), code = the table entry nearest to f32(x / sd) (distances compared as binary32 differences, ties to the lower index), decode x' = f32(table[code]) * sd. Record: sh (u16) then g codes tight packed (padded to a byte). Decoder checks params, table order, finite scales (non negative), codes below 2^bits, zero padding, exact length; a group with sd == 0 carries only the index of the table entry nearest to zero (the same rule applied to 0).
+#   cmp_quant_codebook_encode(&[uint8] src, &[uint8] table, uint64 bits, uint64 group_log, uint64 rows, &[uint8] dst, &CmpRes r) -> int64   table: 2^bits u16 little endian
+#   cmp_quant_codebook_decode(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../bit_util;
+$import: ../soft_float;
+$import: ../llm_weights;
+
+$fn:"cmp_qc_tab"(&[uint8] f, uint64 off, uint64 i) -> uint64 { $ret cmp_f16_to_f32(cmp_get16(f, off + 2 * i)); }
+# index of the entry nearest to y (binary32 bits), ties to the lower index
+$fn:"cmp_qc_nearest"(&[uint8] f, uint64 off, uint64 cnt, uint64 y) -> uint64 {
+    $var: uint64 lo <- 0; $var: uint64 hi <- cnt; $var: uint64 mid <- 0; $var: uint64 d1 <- 0; $var: uint64 d2 <- 0;
+    $while (lo < hi) { mid <- (lo + hi) >&s 1; $if (cmp_f32_lt(cmp_qc_tab(f, off, mid), y)) { lo <- mid + 1; } $else { hi <- mid; } }
+    $if (lo == 0) { $ret 0; }
+    $if (lo == cnt) { $ret cnt - 1; }
+    d1 <- cmp_f32_sub(y, cmp_qc_tab(f, off, lo - 1)); d2 <- cmp_f32_sub(cmp_qc_tab(f, off, lo), y);
+    $if (cmp_f32_lt(d2, d1)) { $ret lo; }
+    $ret lo - 1;
+}
+$fn:"cmp_qc_check_table"(&[uint8] f, uint64 off, uint64 cnt) -> bool {
+    $var: uint64 i <- 0; $var: uint64 h <- 0;
+    $while (i < cnt) {
+        h <- cmp_get16(f, off + 2 * i);
+        $if (((h >&s 10) & 31) == 31) { $ret false; }
+        $if (i > 0 && cmp_f32_lt(cmp_qc_tab(f, off, i), cmp_qc_tab(f, off, i - 1))) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"cmp_qc_tmax"(&[uint8] f, uint64 off, uint64 cnt) -> uint64 {
+    $var: uint64 a <- cmp_f32_abs(cmp_qc_tab(f, off, 0)); $var: uint64 b <- cmp_f32_abs(cmp_qc_tab(f, off, cnt - 1));
+    $if (b > a) { $ret b; }
+    $ret a;
+}
+$fn:"cmp_quant_codebook_encode"(&[uint8] s, &[uint8] tab, uint64 bits, uint64 glog, uint64 rows, &[uint8] d, &CmpRes r) -> int64 {
+    $var: uint64 n <- s.len // 4; $var: uint64 cols <- 0; $var: uint64 g <- 1 <&s glog; $var: uint64 cnt <- 1 <&s bits; $var: uint64 gpr <- 0; $var: uint64 row <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0; $var: uint64 am <- 0; $var: uint64 x <- 0; $var: uint64 sh <- 0;
+    $var: uint64 sd <- 0; $var: uint64 p <- 0; $var: uint64 rec <- 0; $var: uint64 po <- 0; $var: uint64 tmax <- 0; $var: bool ok <- true; $var: uint64 code <- 0; $var: uint64 y <- 0; $var: uint64 gi <- 0; $var: uint64 i <- 0;
+    $if (bits < 2 || bits > 8 || glog < 2 || glog > 8 || rows == 0 || s.len == 0 || s.len % 4 != 0 || n % rows != 0 || tab.len != 2 * cnt) { $ret ERR_CMP_BAD_PARAMS; }
+    cols <- n // rows; gpr <- (cols + g - 1) // g; po <- 24 + 12 + 2 * cnt; rec <- 2 + cmp_q_rec_codes(g, bits);
+    $if (d.len < po + rec * rows * gpr + 4) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_put8(d, 24, bits); cmp_put8(d, 25, glog); cmp_put8(d, 26, 0); cmp_put8(d, 27, 0); cmp_put32(d, 28, rows); cmp_put32(d, 32, cols);
+    i <- 0;
+    $while (i < 2 * cnt) { d[36 + i] <- tab[i]; i += 1; }
+    $if (!cmp_qc_check_table(d, 36, cnt)) { $ret ERR_CMP_BAD_PARAMS; }
+    tmax <- cmp_qc_tmax(d, 36, cnt);
+    $if (cmp_f32_is_zero(tmax)) { $ret ERR_CMP_BAD_PARAMS; }
+    row <- 0;
+    $while (row < rows) {
+        k <- 0;
+        $while (k < gpr) {
+            am <- 0; j <- 0;
+            $while (j < g) { x <- cmp_q_elem(s, cols, row, k * g + j); $if (!cmp_f32_finite(x)) { $ret ERR_CMP_BAD_PARAMS; } $if (cmp_f32_abs(x) > am) { am <- cmp_f32_abs(x); } j += 1; }
+            sh <- cmp_f16_from_f32(cmp_f32_div(am, tmax), &ok);
+            $if (!ok) { $ret ERR_CMP_BAD_PARAMS; }
+            sd <- cmp_f16_to_f32(sh);
+            p <- po + rec * gi;
+            cmp_put16(d, p, sh);
+            i <- 0;
+            $while (i < rec - 2) { d[p + 2 + i] <- 0; i += 1; }
+            j <- 0;
+            $while (j < g) {
+                x <- cmp_q_elem(s, cols, row, k * g + j);
+                $if (cmp_f32_is_zero(sd)) { y <- 0; } $else { y <- cmp_f32_div(x, sd); }
+                code <- cmp_qc_nearest(d, 36, cnt, y);
+                cmp_bits_put(d, p + 2, j * bits, bits, code);
+                j += 1;
+            }
+            gi += 1; k += 1;
+        }
+        row += 1;
+    }
+    $ret cmp_frame_seal(d, 50, 255, 1, s.len, n, 12 + 2 * cnt, rec * rows * gpr, r);
+}
+$fn:"cmp_quant_codebook_decode"(&[uint8] f, &CmpFrame fr, &[uint8] out) -> int64 {
+    $var: uint64 a <- fr.params_off; $var: uint64 bits <- 0; $var: uint64 glog <- 0; $var: uint64 rows <- 0; $var: uint64 cols <- 0; $var: uint64 cnt <- 0; $var: uint64 g <- 0; $var: uint64 gpr <- 0; $var: uint64 rec <- 0; $var: uint64 row <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0;
+    $var: uint64 gi <- 0; $var: uint64 p <- 0; $var: uint64 sh <- 0; $var: uint64 sd <- 0; $var: uint64 code <- 0; $var: uint64 z <- 0; $var: uint64 col <- 0;
+    $if (fr.params_len < 12) { $ret ERR_CMP_BAD_FRAME; }
+    bits <- cmp_get8(f, a); glog <- cmp_get8(f, a + 1); rows <- cmp_get32(f, a + 4); cols <- cmp_get32(f, a + 8);
+    $if (bits < 2 || bits > 8 || glog < 2 || glog > 8 || cmp_get8(f, a + 2) != 0 || cmp_get8(f, a + 3) != 0 || rows == 0 || cols == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    cnt <- 1 <&s bits;
+    $if (fr.params_len != 12 + 2 * cnt || rows > 67108864 || cols > 67108864 || rows * cols != fr.elem_count || fr.raw_len != 4 * fr.elem_count) { $ret ERR_CMP_BAD_FRAME; }
+    $if (!cmp_qc_check_table(f, a + 12, cnt) || cmp_f32_is_zero(cmp_qc_tmax(f, a + 12, cnt))) { $ret ERR_CMP_BAD_PARAMS; }
+    g <- 1 <&s glog; gpr <- (cols + g - 1) // g; rec <- 2 + cmp_q_rec_codes(g, bits);
+    $if (fr.payload_len != rec * rows * gpr) { $ret ERR_CMP_BAD_FRAME; }
+    z <- cmp_qc_nearest(f, a + 12, cnt, 0);
+    row <- 0; gi <- 0;
+    $while (row < rows) {
+        k <- 0;
+        $while (k < gpr) {
+            p <- fr.payload_off + rec * gi; sh <- cmp_get16(f, p);
+            $if (((sh >&s 10) & 31) == 31 || (sh >&s 15) == 1) { $ret ERR_CMP_BAD_FRAME; }
+            $if (cmp_pad_zero(f, p + 2, g * bits, rec - 2) == false) { $ret ERR_CMP_BAD_FRAME; }
+            sd <- cmp_f16_to_f32(sh);
+            j <- 0;
+            $while (j < g) {
+                code <- cmp_bits_get(f, p + 2, j * bits, bits);
+                $if (cmp_f32_is_zero(sd) && code != z) { $ret ERR_CMP_BAD_FRAME; }
+                col <- k * g + j;
+                $if (col < cols) { cmp_unit_put(out, 4 * (row * cols + col), 4, cmp_f32_mul(cmp_qc_tab(f, a + 12, code), sd)); }
+                j += 1;
+            }
+            gi += 1; k += 1;
+        }
+        row += 1;
+    }
+    $ret 0;
+}

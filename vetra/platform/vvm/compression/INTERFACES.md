@@ -24,3 +24,9 @@ Added parts: `bit_util` (bit and unit helpers), `pack_more` (delta_pack, codeboo
 - `wavelet` (`cmp_wm_*`), `fm_index` (`cmp_fm_*`), `louds` (`cmp_louds_*`), `graph_store` (`cmp_csr_*`), `delta_index` (`cmp_delta_*`), `hybrid_store` (`cmp_hybrid_scan`, `_ctx` variants).
 - `vmem_tiers` (`cmp_dir_*`, `cmp_tier_decide`, `cmp_seg_*`, `cmp_quota_*`, `cmp_overlay_*`, `cmp_page_*`), `async_io` (`cmp_aq_*`), `safety` (`cmp_cap_*`, `cmp_z_*`, `cmp_msx_*`), `text_code`, `soft_float`, `llm_weights` (`cmp_quant_block_*`).
 - Sealing: `$vvm::compression_sealed` (`cmp_auth_seal/open`), needs roots sc and cr.
+
+## Nested sub-modules (later round, 2026-11-21)
+- `neural/`: `model` (`CmpNeural`, `cmp_nn_*`), `coder` (`CmpAc`, `cmp_ac_*`), `neural_ac` (`cmp_neural_encode/decode/gate`); codec 56 in the dispatcher.
+- `columnar/`: `chunk` (`cmp_col_chunk_select`, `cmp_col_minmax`), `table` (`cmp_col_build/open/entry/decode_chunk/get/count/find`).
+- `weights/`: `outlier` (codec 49), `codebook` (50, `cmp_quant_codebook_encode`), `micro` (51). `kvcache/`: `cmp_kv_encode`, `cmp_kv_keys_decode`, `cmp_activation_encode`. `parscan/`: `cmp_ps_split/run/reduce_count/merge_offsets`.
+- `cmp_quant_block_encode` now takes a work slice and verifies the error bound. `cmp_codec_built` is true for every cataloged id (test: catalog iteration in cmp_services).

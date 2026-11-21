@@ -1,0 +1,61 @@
+$lang: 1;
+# windows.vtra (module parscan): parallel scan of a compressed store as a pure data model (docs/platform/vvm/21 section 6): the work is split into independent windows that any number of workers may run in any order or interleaved; a deterministic merge gives the result of the sequential scan. No threads here: the host runtime decides who runs which window.
+#   Rules: a window starts on a byte boundary of the packed payload (its first element is a multiple of lcm(bits, 8) / bits elements), a match belongs to the window that contains its first element, the window reads pattern_len - 1 elements past its end (cmp_hybrid_scan_range), windows are disjoint and ordered, so no match is found twice or missed.
+#   $struct:CmpPs { n, count, Arr[uint64:64] from, Arr[uint64:64] to }
+#   cmp_ps_split(&CmpStore s, workers_hint, min_window, &CmpPs p) -> int64     at most 64 windows of at least min_window elements (0 means 1024); workers_hint windows when the store is large enough, else fewer; ERR_CMP_BAD_PARAMS for workers_hint 0 or a store that is not a rank_pack or raw store
+#   cmp_ps_run(&CmpStore s, &[uint8] pat, &[uint8] slab, &CmpPs p, w, &[uint64] out, &CmpRes r) -> int64     run window w (any order, any worker): r.n = matches of the window, out holds its offsets (at most out.len), each worker brings its own slab (cmp_hybrid_slab_need) and out
+#   cmp_ps_reduce_count(&CmpPs p, &[uint64] counts) -> uint64   the total (windows in order, sums)
+#   cmp_ps_merge_offsets(&CmpPs p, &[uint64] counts, &[uint64] parts, uint64 cap_each, &[uint64] dst, &CmpRes r) -> int64   parts holds window w at parts[w * cap_each ..], counts[w] its match count; dst receives the offsets ascending (windows are ordered and disjoint, so the merge is the concatenation); r.n = total; ERR_CMP_OUT_OF_RANGE when a window reports more than cap_each offsets than it stored (count above cap_each is a status, never a wrong list)
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../hybrid_store;
+
+$struct:CmpPs { uint64 n; uint64 count; Arr[uint64:64] from; Arr[uint64:64] to; }
+$fn:"cmp_ps_gcd"(uint64 a, uint64 b) -> uint64 {
+    $var: uint64 t <- 0;
+    $while (b != 0) { t <- a % b; a <- b; b <- t; }
+    $ret a;
+}
+$fn:"cmp_ps_split"(&CmpStore s, uint64 workers, uint64 minw, &CmpPs p) -> int64 {
+    $var: uint64 bits <- 8; $var: uint64 align <- 1; $var: uint64 per <- 0; $var: uint64 i <- 0; $var: uint64 w <- workers;
+    $if (workers == 0 || (s.codec != CMP_C_RANK_PACK && s.codec != CMP_C_RAW)) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (s.codec == CMP_C_RANK_PACK) { bits <- s.bits; }
+    align <- 8 // cmp_ps_gcd(bits, 8);
+    $if (minw == 0) { minw <- 1024; }
+    $if (w > 64) { w <- 64; }
+    p.n <- s.n; p.count <- 0;
+    $if (s.n == 0) { $ret 0; }
+    $while (w > 1 && s.n // w < minw) { w -= 1; }
+    per <- ((s.n + w - 1) // w + align - 1) // align * align;
+    i <- 0;
+    $while (i < w && i * per < s.n) {
+        p.from[i] <- i * per; p.to[i] <- (i + 1) * per;
+        $if (p.to[i] > s.n) { p.to[i] <- s.n; }
+        p.count += 1; i += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_ps_run"(&CmpStore s, &[uint8] pat, &[uint8] slab, &CmpPs p, uint64 w, &[uint64] out, &CmpRes r) -> int64 {
+    $if (w >= p.count) { $ret ERR_CMP_OUT_OF_RANGE; }
+    $if (s.codec == CMP_C_RANK_PACK) { $ret cmp_hybrid_scan_range(s, pat, slab, p.from[w], p.to[w], out, true, r); }
+    $ret ERR_CMP_NOT_SCAN_CAPABLE;
+}
+$fn:"cmp_ps_reduce_count"(&CmpPs p, &[uint64] counts) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 t <- 0;
+    $while (i < p.count) { t += counts[i]; i += 1; }
+    $ret t;
+}
+$fn:"cmp_ps_merge_offsets"(&CmpPs p, &[uint64] counts, &[uint64] parts, uint64 cap_each, &[uint64] dst, &CmpRes r) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 o <- 0;
+    r.n <- 0;
+    $while (i < p.count) {
+        $if (counts[i] > cap_each) { $ret ERR_CMP_OUT_OF_RANGE; }
+        $if (o + counts[i] > dst.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+        k <- 0;
+        $while (k < counts[i]) { dst[o + k] <- parts[i * cap_each + k]; k += 1; }
+        o += counts[i]; i += 1;
+    }
+    r.n <- o;
+    $ret 0;
+}

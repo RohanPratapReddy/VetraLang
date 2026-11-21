@@ -90,3 +90,8 @@ Rows 13 to 14, 16 to 23, 25 to 27, 29 to 31 are unchanged (see `vetra/platform/v
 | reentrancy | `CmpCtx` replaces module scratch; `cmp_encode_ctx`, `cmp_decode_ctx`, `_work` variants |
 
 Still open: columnar_store, neural_codec, quant_outlier, quant_codebook, micro_float_pack codec frames, weight image and store image, tenant dictionaries, balanced parentheses, a compressing zstd encoder.
+
+## Closed items, second round (add-only, 2026-11-21)
+
+columnar_store (`compression/columnar`), neural_codec (`compression/neural`, built-in integer model class), quant_outlier, quant_codebook, micro_float_pack (`compression/weights`), KV and activation encoders (`compression/kvcache`), parallel scan (`compression/parscan`); quant_block encoder verifies its bound; every cataloged codec id is built.
+Still open: weight image and store image save and mount, import_legacy, compressing zstd encoder, tenant dictionaries and VLZ dictionary 2, balanced parentheses, level six float sub-module.

@@ -1,0 +1,47 @@
+$lang: 1;
+# kv.vtra (module kvcache): KV cache and activation encoders (docs/platform/vvm/19 sections 8 and 9) as layouts over quant_block and quant_outlier.
+#   cmp_kv_encode(kind, &[uint8] src, tokens, dim, tier, group_log, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64   kind 0 keys: [tokens x dim] binary32 is transposed to dim rows of tokens (one scale per channel per token group of 2^group_log) and quantized; kind 1 values: rows = tokens, groups along the head dimension; work: 8 * tokens * dim bytes (transposed tensor and the verification scratch)
+#   cmp_kv_keys_decode(&CmpCtx cx, &[uint8] frame, tokens, dim, &[uint8] out, &[uint8] work) -> int64   decodes and transposes back to [tokens x dim]; work: 4 * tokens * dim bytes
+#   cmp_activation_encode(&[uint8] src, tokens, hidden, tier, group_log, threshold, &[uint8] dst, &[uint8] work, &CmpRes r) -> int64   per token groups (rows = tokens); threshold 0: quant_block; else quant_outlier mode 2 (outlier columns) with that binary32 threshold; work: 8 * tokens * hidden bytes
+#   Residual windows, sink tokens and scheduling are the cache owner's policy: these functions encode the tensor they are given.
+$import: ../errors;
+$import: ../registry;
+$import: ../frame;
+$import: ../bit_util;
+$import: ../ctx;
+$import: ../codecs;
+$import: ../llm_weights;
+$import: ../weights/outlier;
+
+$fn:"cmp_kv_encode"(uint64 kind, &[uint8] s, uint64 tokens, uint64 dim, uint64 tier, uint64 glog, &[uint8] d, &[uint8] w, &CmpRes r) -> int64 {
+    $var: uint64 n <- tokens * dim; $var: uint64 t <- 0; $var: uint64 c <- 0;
+    $if (kind > 1 || tokens == 0 || dim == 0 || s.len != 4 * n || w.len < 8 * n) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (kind == 1) { $ret cmp_quant_block_encode(s, d, tier | (glog <&s 8) | (dim * 0 + tokens <&s 32), w, r); }
+    t <- 0;
+    $while (t < tokens) {
+        c <- 0;
+        $while (c < dim) { cmp_unit_put(w, 4 * (c * tokens + t), 4, cmp_unit_get(s, 4 * (t * dim + c), 4)); c += 1; }
+        t += 1;
+    }
+    $ret cmp_quant_block_encode(w[0:4 * n], d, tier | (glog <&s 8) | (dim <&s 32), w[4 * n:8 * n], r);
+}
+$fn:"cmp_kv_keys_decode"(&CmpCtx cx, &[uint8] f, uint64 tokens, uint64 dim, &[uint8] out, &[uint8] w) -> int64 {
+    $var: CmpRes rr; $var: int64 st <- 0; $var: uint64 t <- 0; $var: uint64 c <- 0; $var: uint64 n <- tokens * dim;
+    $if (w.len < 4 * n || out.len < 4 * n) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_decode_ctx(cx, f, w[0:4 * n], &rr);
+    $if (st != 0) { $ret st; }
+    $if (rr.n != 4 * n) { $ret ERR_CMP_BAD_FRAME; }
+    t <- 0;
+    $while (t < tokens) {
+        c <- 0;
+        $while (c < dim) { cmp_unit_put(out, 4 * (t * dim + c), 4, cmp_unit_get(w, 4 * (c * tokens + t), 4)); c += 1; }
+        t += 1;
+    }
+    $ret 0;
+}
+$fn:"cmp_activation_encode"(&[uint8] s, uint64 tokens, uint64 hidden, uint64 tier, uint64 glog, uint64 thr, &[uint8] d, &[uint8] w, &CmpRes r) -> int64 {
+    $var: uint64 n <- tokens * hidden;
+    $if (tokens == 0 || hidden == 0 || s.len != 4 * n || w.len < 8 * n) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (thr == 0) { $ret cmp_quant_block_encode(s, d, tier | (glog <&s 8) | (tokens <&s 32), w, r); }
+    $ret cmp_quant_outlier_encode(s, d, 2 | (tier <&s 16) | (glog <&s 24) | (tokens <&s 40), thr, w, r);
+}

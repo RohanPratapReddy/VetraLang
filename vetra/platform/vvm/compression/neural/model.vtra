@@ -1,0 +1,101 @@
+$lang: 1;
+# model.vtra (module neural): the built-in model class of neural_ac (docs/platform/vvm/19 sections 10 to 14) in integer arithmetic only: a small context mixing bit predictor. Inputs: an order 0 counter, three context hashed counters (orders 1, 2, 3) with 16 bit probabilities, stretched through an integer table, mixed by a logistic mixer with 32 bit integer weights selected by the partial byte, squashed by the interpolated table of 33 points. No floats, no hardware exp: encoder and decoder run the same integer steps, so they are bit exact on every host (the determinism gate of section 14 by construction: no reduction order, no snapping needed).
+#   Model data (tables) are in the struct CmpNeural, reset at every block (independent blocks, section 12).
+#   cmp_nn_init(&CmpNeural m)   cmp_nn_reset(&CmpNeural m)   cmp_nn_p(&CmpNeural m) -> uint64 (probability that the next bit is 1, 12 bits, 1..4095)   cmp_nn_update(&CmpNeural m, bit)
+#   cmp_nn_squash(d) -> uint64 (0..4095)   cmp_nn_stretch(m, p) -> int64 (table lookup, -2047..2047 as an int64 pattern)
+#   Context: c0 = the bits of the current byte seen so far with a leading one, c1 c2 c3 the previous bytes.
+$struct:CmpNeural {
+    Arr[uint16:65536] t1; Arr[uint16:65536] t2; Arr[uint16:65536] t3; Arr[uint16:256] t0;
+    Arr[int32:1280] w; Arr[uint16:4096] st;
+    uint64 c0; uint64 c1; uint64 c2; uint64 c3; uint64 i1; uint64 i2; uint64 i3; uint64 pr;
+    uint64 s0; uint64 s1; uint64 s2; uint64 s3; uint64 wsel;
+}
+$fn:"cmp_nn_sq_tab"(uint64 i) -> uint64 {
+    $switch (i) {
+        $case 0: { $ret 1; } $case 1: { $ret 2; } $case 2: { $ret 3; } $case 3: { $ret 6; } $case 4: { $ret 10; } $case 5: { $ret 16; }
+        $case 6: { $ret 27; } $case 7: { $ret 45; } $case 8: { $ret 73; } $case 9: { $ret 120; } $case 10: { $ret 194; } $case 11: { $ret 310; }
+        $case 12: { $ret 488; } $case 13: { $ret 747; } $case 14: { $ret 1101; } $case 15: { $ret 1546; } $case 16: { $ret 2047; } $case 17: { $ret 2549; }
+        $case 18: { $ret 2994; } $case 19: { $ret 3348; } $case 20: { $ret 3607; } $case 21: { $ret 3785; } $case 22: { $ret 3901; } $case 23: { $ret 3975; }
+        $case 24: { $ret 4022; } $case 25: { $ret 4050; } $case 26: { $ret 4068; } $case 27: { $ret 4079; } $case 28: { $ret 4085; } $case 29: { $ret 4089; }
+        $case 30: { $ret 4092; } $case 31: { $ret 4093; }
+        else: { $ret 4094; }
+    }
+    $ret 4094;
+}
+# d is an int64 pattern
+$fn:"cmp_nn_squash"(uint64 d) -> uint64 {
+    $var: int64 x <- d as int64; $var: uint64 w <- 0; $var: uint64 k <- 0;
+    $if (x > 2047) { $ret 4095; }
+    $if (x < 0 - 2047) { $ret 0; }
+    w <- (x & 127) as uint64; k <- ((x >&s 7) + 16) as uint64;
+    $ret (cmp_nn_sq_tab(k) * (128 - w) + cmp_nn_sq_tab(k + 1) * w + 64) >&s 7;
+}
+$fn:"cmp_nn_init"(&CmpNeural m) {
+    $var: int64 x <- 0 - 2047; $var: uint64 pi <- 0; $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (x <= 2047) {
+        v <- cmp_nn_squash(x as uint64);
+        i <- pi;
+        $while (i <= v) { m.st[i] <- (x + 2048) as uint16; i += 1; }
+        pi <- v + 1;
+        x += 1;
+    }
+    $while (pi < 4096) { m.st[pi] <- 4095; pi += 1; }
+    cmp_nn_reset(m);
+    $ret;
+}
+# stretch(p) as an int64 pattern
+$fn:"cmp_nn_stretch"(&CmpNeural m, uint64 p) -> uint64 { $ret ((m.st[p] as int64) - 2048) as uint64; }
+$fn:"cmp_nn_reset"(&CmpNeural m) {
+    $var: uint64 i <- 0;
+    $while (i < 65536) { m.t1[i] <- 32768; m.t2[i] <- 32768; m.t3[i] <- 32768; i += 1; }
+    i <- 0;
+    $while (i < 256) { m.t0[i] <- 32768; i += 1; }
+    i <- 0;
+    $while (i < 1280) { m.w[i] <- 13107; i += 1; }
+    m.c0 <- 1; m.c1 <- 0; m.c2 <- 0; m.c3 <- 0; m.pr <- 2048;
+    cmp_nn_ctx(m);
+    $ret;
+}
+$fn:"cmp_nn_ctx"(&CmpNeural m) {
+    m.i1 <- (m.c1 * 256 + m.c0) & 65535;
+    m.i2 <- ((m.c2 * 40503 + m.c1 * 2654435761 + m.c0 * 12011) ^ (m.c2 <&s 5)) & 65535;
+    m.i3 <- ((m.c3 * 2246822519 + m.c2 * 3266489917 + m.c1 * 668265263 + m.c0 * 374761393) >&s 7) & 65535;
+    $ret;
+}
+$fn:"cmp_nn_p"(&CmpNeural m) -> uint64 {
+    $var: uint64 b <- 0; $var: int64 s <- 0; $var: int64 p <- 0;
+    b <- m.c0 * 5;
+    m.s0 <- cmp_nn_stretch(m, (m.t0[m.c0] as uint64) >&s 4);
+    m.s1 <- cmp_nn_stretch(m, (m.t1[m.i1] as uint64) >&s 4);
+    m.s2 <- cmp_nn_stretch(m, (m.t2[m.i2] as uint64) >&s 4);
+    m.s3 <- cmp_nn_stretch(m, (m.t3[m.i3] as uint64) >&s 4);
+    s <- ((m.w[b] as int64) * (m.s0 as int64) + (m.w[b + 1] as int64) * (m.s1 as int64) + (m.w[b + 2] as int64) * (m.s2 as int64) + (m.w[b + 3] as int64) * (m.s3 as int64) + (m.w[b + 4] as int64) * 256) >&s 16;
+    p <- cmp_nn_squash(s as uint64) as int64;
+    $if (p < 1) { p <- 1; }
+    $if (p > 4095) { p <- 4095; }
+    m.pr <- p as uint64;
+    $ret m.pr;
+}
+$fn:"cmp_nn_cnt"(uint64 p, uint64 bit) -> uint64 {
+    $var: int64 t <- 0;
+    $if (bit == 1) { t <- 65535; }
+    $ret ((p as int64) + ((t - (p as int64)) >&s 4)) as uint64;
+}
+$fn:"cmp_nn_update"(&CmpNeural m, uint64 bit) {
+    $var: int64 err <- 0; $var: uint64 b <- m.c0 * 5; $var: int64 y <- 0;
+    $if (bit == 1) { y <- 4095; }
+    err <- (y - (m.pr as int64)) * 7;
+    m.w[b] <- ((m.w[b] as int64) + (((m.s0 as int64) * err + 32768) >&s 16)) as int32;
+    m.w[b + 1] <- ((m.w[b + 1] as int64) + (((m.s1 as int64) * err + 32768) >&s 16)) as int32;
+    m.w[b + 2] <- ((m.w[b + 2] as int64) + (((m.s2 as int64) * err + 32768) >&s 16)) as int32;
+    m.w[b + 3] <- ((m.w[b + 3] as int64) + (((m.s3 as int64) * err + 32768) >&s 16)) as int32;
+    m.w[b + 4] <- ((m.w[b + 4] as int64) + ((256 * err + 32768) >&s 16)) as int32;
+    m.t0[m.c0] <- cmp_nn_cnt(m.t0[m.c0] as uint64, bit) as uint16;
+    m.t1[m.i1] <- cmp_nn_cnt(m.t1[m.i1] as uint64, bit) as uint16;
+    m.t2[m.i2] <- cmp_nn_cnt(m.t2[m.i2] as uint64, bit) as uint16;
+    m.t3[m.i3] <- cmp_nn_cnt(m.t3[m.i3] as uint64, bit) as uint16;
+    m.c0 <- m.c0 * 2 + bit;
+    $if (m.c0 >= 256) { m.c3 <- m.c2; m.c2 <- m.c1; m.c1 <- m.c0 & 255; m.c0 <- 1; }
+    cmp_nn_ctx(m);
+    $ret;
+}
