@@ -79,6 +79,9 @@ grep -v '^ok ' "$RUN/ci.out"
 [ "$ST" -eq 0 ] || { echo "run.sh: check_call_ind failed"; exit 1; }
 echo "check_call_ind ok: $(grep -c '^ok ' "$RUN/ci.out") checks"
 # function catalog: identification of the functions of a module from the generated index (platform/vbf/function_catalog)
+# the function index is a generated file (not tracked): build it from the CSV when absent
+IDX=$VETRA/../docs/adv-math-calc/calculus/grad/derivatives-function-index.table
+[ -f "$IDX" ] || sh "$VETRA/platform/vbf/function_catalog/cli/build_index.sh" -o "$IDX" 2>/dev/null || { echo "run.sh: index build failed"; exit 1; }
 BUILD "$HERE/check_catalog.vtra" "$RUN/check_catalog" || { echo "run.sh: catalog build failed"; exit 1; }
 (cd "$HERE" && "$RUN/check_catalog" < /dev/null) > "$RUN/cat.out"; ST=$?
 grep -v '^ok ' "$RUN/cat.out"

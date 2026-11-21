@@ -60,6 +60,9 @@ grep -v '^ok ' "$RUN/ins.out"
 [ "$ST" -eq 0 ] || { echo "run.sh: ins checks failed"; exit 1; }
 echo "check_ins ok: $(grep -c '^ok ' "$RUN/ins.out") checks"
 # the function catalog on DCVBF modules (platform/dcvbf/catalog): identification, alternatives, derivative source
+# the function index is a generated file (not tracked): build it from the CSV when absent
+IDX=$VETRA/../docs/adv-math-calc/calculus/grad/derivatives-function-index.table
+[ -f "$IDX" ] || sh "$VETRA/platform/vbf/function_catalog/cli/build_index.sh" -o "$IDX" 2>/dev/null || { echo "run.sh: index build failed"; exit 1; }
 BUILD_RIGOR "$HERE/check_catalog.vtra" "$RUN/check_catalog" || { echo "run.sh: catalog build failed"; exit 1; }
 (cd "$HERE" && "$RUN/check_catalog" < /dev/null) > "$RUN/catalog.out"; ST=$?
 grep -v '^ok ' "$RUN/catalog.out"
