@@ -493,7 +493,7 @@ $fn:"xs_var"(int64 line) -> int64 {
 
 # xs_is_assop(kind) -> 1 for the ten compound assignment operator kinds.
 $fn:"xs_is_assop"(int64 kind) -> int64 {
-    $ret (kind >= TK_OP_PLUSEQ && kind <= TK_OP_SHREQ) || (kind >= TK_OP_SLASHEQ && kind <= TK_OP_OROREQ);
+    $ret (kind >= TK_OP_PLUSEQ && kind <= TK_OP_SHREQ) || (kind >= TK_OP_SLASHEQ && kind <= TK_OP_OROREQ) || (kind >= TK_OP_STARSTAREQ && kind <= TK_OP_BUFROREQ);
 }
 
 # xs_assop_binary(kind) -> the binary operator kind of a compound assignment operator kind (+= gives +, <&s= gives <&s, ...).
@@ -510,6 +510,14 @@ $fn:"xs_assop_binary"(int64 kind) -> int64 {
     $if (kind == TK_OP_SLASHEQ) { $ret TK_OP_SLASH; }
     $if (kind == TK_OP_ANDANDEQ) { $ret TK_OP_ANDAND; }
     $if (kind == TK_OP_OROREQ) { $ret TK_OP_OROR; }
+    $if (kind == TK_OP_STARSTAREQ) { $ret TK_OP_STARSTAR; }
+    $if (kind == TK_OP_CARETCARETEQ) { $ret TK_OP_CARETCARET; }
+    $if (kind == TK_OP_ROLEQ) { $ret TK_OP_ROL; }
+    $if (kind == TK_OP_ROREQ) { $ret TK_OP_ROR; }
+    $if (kind == TK_OP_BUFSHLEQ) { $ret TK_OP_BUFSHL; }
+    $if (kind == TK_OP_BUFSHREQ) { $ret TK_OP_BUFSHR; }
+    $if (kind == TK_OP_BUFROLEQ) { $ret TK_OP_BUFROL; }
+    $if (kind == TK_OP_BUFROREQ) { $ret TK_OP_BUFROR; }
     $ret TK_OP_SHR;
 }
 
@@ -518,11 +526,17 @@ $fn:"xs_incdec_ahead"() -> int64 {
     $var: int64 mark <- tc_mark();
     $var: int64 k <- tc_kind();
     $var: int64 res <- 0;
+    $var: int64 first <- tc_offset();
+    $var: int64 touch <- 0;
     $if (k == TK_OP_PLUS || k == TK_OP_MINUS) {
         tc_next();
         $if (tc_kind() == k) {
+            touch <- tc_offset() - first;
             tc_next();
             $if (tc_kind() == TK_OP_SEMI) {
+                $if (touch != 1) {
+                    tc_fail(MSG_OPERATOR_TOUCHING_TOKENS);
+                }
                 res <- 1;
             }
         }
@@ -607,6 +621,11 @@ $fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
     } $else $if (op == TK_OP_OROR) {
         aq_logical_check(left, right, oline);
         bin <- nd_new_full(ND_OR, oline, TY_BOOL, left, right, 0);
+    } $else $if (of_is_family(op) != 0) {
+        $if (op == TK_OP_CARETCARET && ty_kind(tw) != TY_BOOL) {
+            dg_fail_id(MSG_OPERATOR_BOOL_OPERANDS, oline);
+        }
+        bin <- of_binary(op, left, right, oline);
     } $else {
         bin <- nd_new_full(ND_BINARY, oline, xr_binary_type(op, left, right, oline), left, right, op);
         nd_set(bin, NF_D, at_flags(tw, nd_get(right, NF_TYPE)));

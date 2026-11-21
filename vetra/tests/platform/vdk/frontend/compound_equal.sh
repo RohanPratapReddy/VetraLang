@@ -17,7 +17,7 @@ cmp_pair() { # name template compound plain
     if [ "$ha" = "$hb" ] && [ "$(tail -n +2 "$T/a.out" | cksum)" = "$(tail -n +2 "$T/b.out" | cksum)" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1: '$3' ($ha) differs from '$4' ($hb)"; fi
 }
 SC='$fn:"f"(int64 a, int64 b) -> int64 { $var: int64 x <- a; @S@ $ret x; }'
-for o in '+' '-' '*' '//' '%' '&' '|' '^' '<&s' '>&s' '/' '**'; do cmp_pair "scalar $o" "$SC" "x ${o}= b;" "x <- x $o b;"; done
+for o in '+' '-' '*' '//' '%' '&' '|' '^' '<&s' '>&s' '<&r' '>&r' '/' '**'; do cmp_pair "scalar $o" "$SC" "x ${o}= b;" "x <- x $o b;"; done
 cmp_pair "scalar precedence" "$SC" 'x *= b + 2;' 'x <- x * (b + 2);'
 cmp_pair "scalar increment" "$SC" 'x++;' 'x <- x + 1;'
 cmp_pair "scalar decrement" "$SC" 'x--;' 'x <- x - 1;'

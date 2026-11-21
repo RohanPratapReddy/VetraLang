@@ -60,7 +60,7 @@ $fn:"cv_binprec"() -> uint64 {
     $if (cv_is("|")) { $ret 5; }
     $if (cv_is("^")) { $ret 6; }
     $if (cv_is("&")) { $ret 7; }
-    $if (cv_is("<&s") || cv_is(">&s")) { $ret 8; }
+    $if (cv_is("<&s") || cv_is(">&s") || cv_is("<&r") || cv_is(">&r")) { $ret 8; }
     $if (cv_is("+") || cv_is("-")) { $ret 9; }
     $if (cv_is("*") || cv_is("//") || cv_is("%") || cv_is("/")) { $ret 10; }
     $if (cv_is("**")) { $ret 11; }
@@ -70,7 +70,7 @@ $fn:"cv_binop_id"() -> uint64 {
     $if (cv_is("==")) { $ret 12; } $if (cv_is("!=")) { $ret 13; } $if (cv_is("<")) { $ret 14; } $if (cv_is("<=")) { $ret 15; } $if (cv_is(">")) { $ret 16; } $if (cv_is(">=")) { $ret 17; }
     $if (cv_is("&&")) { $ret 18; } $if (cv_is("||")) { $ret 19; } $if (cv_is("^^")) { $ret 21; }
     $if (cv_is("+")) { $ret 1; } $if (cv_is("-")) { $ret 2; } $if (cv_is("*")) { $ret 3; } $if (cv_is("&")) { $ret 4; } $if (cv_is("|")) { $ret 5; }
-    $if (cv_is("^")) { $ret 6; } $if (cv_is("<&s")) { $ret 7; } $if (cv_is(">&s")) { $ret 8; } $if (cv_is("//")) { $ret 9; } $if (cv_is("/")) { $ret 11; } $if (cv_is("**")) { $ret 20; } $ret 10;
+    $if (cv_is("<&r")) { $ret 22; } $if (cv_is(">&r")) { $ret 23; } $if (cv_is("^")) { $ret 6; } $if (cv_is("<&s")) { $ret 7; } $if (cv_is(">&s")) { $ret 8; } $if (cv_is("//")) { $ret 9; } $if (cv_is("/")) { $ret 11; } $if (cv_is("**")) { $ret 20; } $ret 10;
 }
 
 # the tokens from the cursor to the end of the right operand of && or || have no effect and cannot trap (no call, index, division or memory access), so evaluating them eagerly equals short circuit
@@ -134,16 +134,45 @@ $fn:"cv_apply_cmp"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
 }
 
 # apply the operator op (an id) to the left operand (kind lk, value lv, type lt) and the current result as the right operand
+# a rotate (op 22 rotate left <&r, op 23 rotate right >&r) of an integer of w bits, in the existing operations only (no rotate operation is needed): with n the count
+# modulo w and m = (w - n) modulo w, x <&r count is (x shl.def n) or (x lshr.def m), and x >&r count swaps the two shifts. A literal count gives the immediate
+# forms. The left operand is (lk, lv, lt) and the right operand is the current result.
+$fn:"cv_rotate"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
+    $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 ty <- lt; $var: uint64 a <- 0; $var: uint64 w <- 0; $var: uint64 n <- 0; $var: uint64 m <- 0;
+    $var: uint64 x <- 0; $var: uint64 y <- 0; $var: uint64 id <- 0; $var: uint64 b <- 0; $var: uint64 k <- 0;
+    $if (lk == 1) { ty <- rt; }
+    $if (lk >= 2 || rk >= 2 || (lk == 0 && (cv_lk[cv_ty_lt(lt)] != 0 || cv_is_float(lt))) || (rk == 0 && (cv_lk[cv_ty_lt(rt)] != 0 || cv_is_float(rt)))) { cv_fail("operand of a rotate not in the converted subset"); $ret; }
+    $if (lk == 1 && rk == 1) { cv_fail("rotate of two constants not in the converted subset"); $ret; }
+    w <- cv_ty_bits(ty);
+    $if (lk == 1) { cv_set(1, lv, lt); a <- cv_mat(); } $else { a <- lv; }
+    $if (rk == 1) {
+        n <- rv & (w - 1); m <- (w - n) & (w - 1);
+        $if (op == 22) { x <- cv_op2i(a, n as int64, ty, "shl.i"); y <- cv_op2i(a, m as int64, ty, "lshr.i"); }
+        $else { x <- cv_op2i(a, n as int64, ty, "lshr.i"); y <- cv_op2i(a, m as int64, ty, "shl.i"); }
+    } $else {
+        b <- cv_op2i(rv, (w - 1) as int64, rt, "and.i");
+        k <- cv_newv(rt);
+        cv_put("  ("); cv_putv(b); cv_put(") -> "); cv_putv(k); cv_put(" : neg.wrap\n");
+        k <- cv_op2i(k, (w - 1) as int64, rt, "and.i");
+        $if (op == 22) { x <- cv_op2(a, b, ty, "shl.def"); y <- cv_op2(a, k, ty, "lshr.def"); }
+        $else { x <- cv_op2(a, b, ty, "lshr.def"); y <- cv_op2(a, k, ty, "shl.def"); }
+    }
+    id <- cv_op2(x, y, ty, "or");
+    cv_nd(51, parent); cv_set(0, id, ty);
+    $ret;
+}
+
 $fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 ty <- lt; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 id <- 0;
     $var: uint64 sg <- 0;
-    $if (cv_stat[12] == 1 && lk == 0 && rk == 0 && cv_lk[cv_ty_lt(lt)] == 0 && cv_lk[cv_ty_lt(rt)] == 0 && !cv_is_float(lt) && !cv_is_float(rt) && cv_ty_bits(lt) != cv_ty_bits(rt) && op != 7 && op != 8) {
+    $if (cv_stat[12] == 1 && lk == 0 && rk == 0 && cv_lk[cv_ty_lt(lt)] == 0 && cv_lk[cv_ty_lt(rt)] == 0 && !cv_is_float(lt) && !cv_is_float(rt) && cv_ty_bits(lt) != cv_ty_bits(rt) && op != 7 && op != 8 && op != 22 && op != 23) {
         $if (cv_ty_bits(lt) < cv_ty_bits(rt)) {
             $if (cv_ty_sg(lt) == 1) { a <- cv_opt(rt, lv, rt, "sext"); } $else { a <- cv_opt(rt, lv, rt, "zext"); }
             cv_apply(op, 0, a, rt, parent); $ret;
         }
         cv_coerce(lt); cv_apply(op, 0, lv, lt, parent); $ret;
     }
+    $if (op == 22 || op == 23) { cv_rotate(op, lk, lv, lt, parent); $ret; }
     $if (op >= 12) { cv_apply_cmp(op, lk, lv, lt, parent); $ret; }
     $if (lk == 3 || rk == 3) { cv_fail("slice or str operand not in the converted subset"); $ret; }
     $if (lk == 0 && cv_is_float(lt)) { cv_float_apply(op, lv, lt, parent); $ret; }

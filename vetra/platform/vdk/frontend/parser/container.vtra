@@ -1,0 +1,127 @@
+$lang: 1;
+# container literals (docs/conventions/constants,notations-and-operators.md section 15.7.5): the shape and element checks of the list literal `[..]`, of
+# the postfix forms `[..]Vec`, `[[..]]Mat`, `[[[..]]]Tn` and of the brace forms `Vec{..}`, `Mat{{..}}`, `Tn{{{..}}}`, `Iden{n, m}`, made on the token columns
+# after the literal has been parsed (container first: the data is gathered into its container shape, then every element is checked against it).
+# An element is checked only when it is one literal token (an optional `-` before it): its family comes from the suffix column fl_tk_sx (family id * 256 + class,
+# 0 when the literal has no suffix, and an unsuffixed literal takes the type of the container). Modes: 0 plain list, 1 Vec, 2 Mat, 3 Tn, 4 Iden.
+
+$const: uint64 FP_CC_MAX_DEPTH <- 48;
+# fp_cc_st: 0 first family (family id * 256 + class, 0 none), 1 error (0 none, 1 types differ, 2 dimension mismatch, 3 extents differ), 2 deepest group depth, 3 a leaf was seen at depth 1
+$buf[uint64:8] fp_cc_st;
+$buf[uint64:64] fp_cc_len;
+$buf[uint8:64] fp_cc_kids;
+
+# the token at index i is an opening bracket or brace
+$fn:"fp_cc_open"(uint64 i) -> bool { $ret fl_tk_kind[i] as uint64 == FL_T_PUNCT && (fp_text_eq(i, "[", 0) || fp_text_eq(i, "{", 0) || fp_text_eq(i, "(", 0)); }
+$fn:"fp_cc_shut"(uint64 i) -> bool { $ret fl_tk_kind[i] as uint64 == FL_T_PUNCT && (fp_text_eq(i, "]", 0) || fp_text_eq(i, "}", 0) || fp_text_eq(i, ")", 0)); }
+$fn:"fp_cc_sep"(uint64 i) -> bool { $ret fl_tk_kind[i] as uint64 == FL_T_PUNCT && (fp_text_eq(i, ",", 0) || fp_text_eq(i, ";", 0)); }
+
+# fp_cc_leaf(s, e) -> checks the element made of the tokens s to e - 1: a lone suffixed literal fixes or must equal the family of the container
+$fn:"fp_cc_leaf"(uint64 s, uint64 e) {
+    $var: uint64 k <- s;
+    $var: uint64 key <- 0;
+    $var: uint64 first <- fp_cc_st[0];
+    $if (e - k == 2 && fl_tk_kind[k] as uint64 == FL_T_PUNCT && fp_text_eq(k, "-", 0)) { k += 1; }
+    $if (e - k != 1) { $ret; }
+    $if (fl_tk_kind[k] as uint64 != FL_T_INT && fl_tk_kind[k] as uint64 != FL_T_FLOAT) { $ret; }
+    key <- fl_tk_sx[k] as uint64;
+    $if (key == 0) { $ret; }
+    $if (first == 0) { fp_cc_st[0] <- key; $ret; }
+    $if ((key >&s 8) == (first >&s 8)) { $ret; }
+    $if ((key & 255) == 6 && (key >&s 8) == fl_fam_byte() && (first & 255) == 9 && (first >&s 8) == fl_fam_size()) { $ret; }
+    $if ((first & 255) == 6 && (first >&s 8) == fl_fam_byte() && (key & 255) == 9 && (key >&s 8) == fl_fam_size()) { fp_cc_st[0] <- key; $ret; }
+    $if (fp_cc_st[1] == 0) {
+        $if ((key & 255) == 9 && (first & 255) == 9) { fp_cc_st[1] <- 2; } $else { fp_cc_st[1] <- 1; }
+    }
+    $ret;
+}
+
+# fp_cc_scan(i, depth) -> the index after the group that opens at token i (0 when it is not balanced); records the families of the leaves, the lengths of
+# the groups of each depth and the deepest depth
+$fn:"fp_cc_scan"(uint64 i, uint64 depth) -> uint64 {
+    $var: uint64 j <- i + 1;
+    $var: uint64 s <- 0;
+    $var: uint64 pd <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 groups <- 0;
+    $var: uint64 leaves <- 0;
+    $var: uint64 g <- 0;
+    $if (depth >= FP_CC_MAX_DEPTH) { $ret 0; }
+    $if (fp_cc_st[2] < depth) { fp_cc_st[2] <- depth; }
+    $loop {
+        $if (j >= fp_st[3]) { $ret 0; }
+        $if (fp_cc_shut(j)) { $break; }
+        $if (fp_cc_sep(j)) { j += 1; $continue; }
+        s <- j;
+        $if (fp_cc_open(j) && !fp_text_eq(j, "(", 0)) {
+            g <- fp_cc_scan(j, depth + 1);
+            $if (g == 0) { $ret 0; }
+            j <- g;
+            groups += 1;
+            pd <- 0;
+            $while (j < fp_st[3] && !fp_cc_sep(j) && !fp_cc_shut(j)) { j += 1; }
+        } $else {
+            pd <- 0;
+            $while (j < fp_st[3]) {
+                $if (pd == 0 && (fp_cc_sep(j) || fp_cc_shut(j))) { $break; }
+                $if (fp_cc_open(j)) { pd += 1; }
+                $else { $if (fp_cc_shut(j)) { $if (pd > 0) { pd -= 1; } } }
+                j += 1;
+            }
+            fp_cc_leaf(s, j);
+            leaves += 1;
+        }
+        len += 1;
+    }
+    $if (groups != 0 && leaves != 0) { fp_cc_st[1] <- 3; }
+    $if (depth < 64) {
+        $if (fp_cc_len[depth] == 0) { fp_cc_len[depth] <- len + 1; }
+        $else { $if (fp_cc_len[depth] != len + 1) { $if (fp_cc_st[1] == 0) { fp_cc_st[1] <- 3; } } }
+        $if (leaves != 0 && depth == 1) { fp_cc_st[3] <- 1; }
+    }
+    $ret j + 1;
+}
+
+# fp_cc_check(s, mode) -> 0; the literal opened at token s has just been parsed: checks it by the mode (see above) and reports the first fault
+$fn:"fp_cc_check"(uint64 s, uint64 mode) {
+    $var: uint64 i <- 0;
+    $var: uint64 deep <- 0;
+    $var: uint64 k <- 0;
+    $if (s >= fp_st[3]) { $ret; }
+    fp_cc_st[0] <- 0; fp_cc_st[1] <- 0; fp_cc_st[2] <- 0; fp_cc_st[3] <- 0;
+    $while (i < 64) { fp_cc_len[i] <- 0; i += 1; }
+    $if (fp_cc_scan(s, 1) == 0) { $ret; }
+    deep <- fp_cc_st[2];
+    $if (mode == 4) {
+        k <- s + 1;
+        $while (k < fp_st[3] && !fp_cc_shut(k)) {
+            $if (fl_tk_kind[k] as uint64 == FL_T_INT && fl_tk_sx[k] != 0) { fp_err("identity extents are positive integers without a suffix"); $ret; }
+            $if (fl_tk_kind[k] as uint64 == FL_T_INT && fp_text_eq(k, "0", 0)) { fp_err("identity extents are positive integers without a suffix"); $ret; }
+            $if (fl_tk_kind[k] as uint64 == FL_T_FLOAT || fl_tk_kind[k] as uint64 == FL_T_STRING) { fp_err("identity extents are positive integers without a suffix"); $ret; }
+            k += 1;
+        }
+        $ret;
+    }
+    $if (fp_cc_st[1] == 1) { fp_err("container element types differ"); $ret; }
+    $if (fp_cc_st[1] == 2) { fp_err("dimension mismatch"); $ret; }
+    $if (mode == 0) { $ret; }
+    $if (fp_cc_st[1] == 3) { fp_err("dimension mismatch in container extents"); $ret; }
+    $if ((mode == 1 && deep != 1) || (mode == 2 && deep != 2) || (mode == 3 && deep < 3)) { fp_err("container shape does not match its kind"); $ret; }
+    $ret;
+}
+
+# fp_cc_word(n) -> the container mode of the identifier at relative offset n: 1 Vec, 2 Mat, 3 Tn, 4 Iden, else 0
+$fn:"fp_cc_word"(uint64 n) -> uint64 {
+    $if (fp_isi_at(n, "Vec")) { $ret 1; }
+    $if (fp_isi_at(n, "Mat")) { $ret 2; }
+    $if (fp_isi_at(n, "Tn")) { $ret 3; }
+    $if (fp_isi_at(n, "Iden")) { $ret 4; }
+    $ret 0;
+}
+
+# fp_cc_touch(n) -> 1 when the token at relative offset n starts exactly where the token before it ends
+$fn:"fp_cc_touch"(uint64 n) -> bool {
+    $var: uint64 i <- fp_st[0] + n;
+    $if (i == 0 || i >= fp_st[3]) { $ret false; }
+    $ret fl_tk_a[i] == fl_tk_b[i - 1];
+}

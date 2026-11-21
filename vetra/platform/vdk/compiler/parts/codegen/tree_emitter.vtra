@@ -38,6 +38,10 @@ $fn:"te_binary_op"(int64 tok) -> int64 {
     $if (tok == TK_OP_GT) { $ret BOP_GT; }
     $if (tok == TK_OP_GE) { $ret BOP_GE; }
     $if (tok == TK_OP_FLOORDIV) { $ret BOP_DIV; }
+    $if (tok == TK_OP_STARSTAR) { $ret BOP_POW; }
+    $if (tok == TK_OP_ROL) { $ret BOP_ROL; }
+    $if (tok == TK_OP_ROR) { $ret BOP_ROR; }
+    $if (tok == TK_OP_CARETCARET) { $ret BOP_XOR; }
     $ret BOP_MOD;
 }
 
@@ -52,6 +56,9 @@ $fn:"te_flag"(int64 tok, int64 flags) -> int64 {
     }
     $if (tok == TK_OP_FLOORDIV || tok == TK_OP_PERCENT) {
         $ret at_signed(flags);
+    }
+    $if (tok == TK_OP_ROL || tok == TK_OP_ROR) {
+        $ret te_rotate_flag(at_flag_left(flags));
     }
     $ret 0;
 }
@@ -266,4 +273,12 @@ $fn:"te_finish"() -> int64 {
     pd_finish();
     cg_finish();
     $ret 0;
+}
+
+# te_rotate_flag(kind) -> the flag of a rotate: the width in bits of the left operand kind (a literal is 64) plus 256 when the kind is signed.
+$fn:"te_rotate_flag"(int64 kind) -> int64 {
+    $var: int64 w <- 64;
+    $if (kind != TY_LIT) { w <- sz_width(kind); }
+    $if (kind != TY_LIT && sz_signed(kind) != 0) { $ret w + 256; }
+    $ret w;
 }

@@ -39,7 +39,7 @@ function x_leaf(   r, k, h, v, t) {
     if (x_rand(3) == 0) return x_new("lit", h, sprintf("%s", u_udec(h)), 99)
     return x_new("lit", h, x_hexlit(h), 99)
 }
-function x_sfx(t) { if (t == "int8") return "i8"; if (t == "uint8") return "u8"; if (t == "int16") return "i16"; if (t == "uint16") return "u16"; if (t == "int32") return "i32"; if (t == "uint32") return "u32"; if (t == "int64") return "i64"; return "u64" }
+function x_sfx(t) { if (t == "int8") return "I8"; if (t == "uint8") return "u8"; if (t == "int16") return "I16"; if (t == "uint16") return "u16"; if (t == "int32") return "I32"; if (t == "uint32") return "u32"; if (t == "int64") return "I64"; return "u64" }
 function x_suffixed(h, t) { return u_udec(h) x_sfx(t) }
 # the result kind of unary - and ~ (typ1.unary)
 function x_ukind(k) { if (k == "bool" || k == "uint8" || k == "uint16" || k == "uint32") return "int64"; return k }

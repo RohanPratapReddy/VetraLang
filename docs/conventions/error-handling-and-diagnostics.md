@@ -985,7 +985,7 @@ The following table is normative; the compiler, the registrar, and the documenta
 | `E9900`–`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel security | std-backends, platform/vvm unified compute and memory | band registered here (the addendum at the end of this document lists the owner document) |
 | `E9980`–`E9999` | reserved | - | `E9999` is a range end only |
 | `E10000`–`E11999` | Systems, backend, devtools, non-std (`ProcessError` `E10101..E10130`, kernel, bus, daemon, backend, devtools, virt, SIMD, profiler, graphics, ...) | std/systems, std/backend, std/devtools, non-std/* | `E10101`–`E10999` allocated in 20/30-code slots; `ProfilerError` `E11000..E11005`, `GraphicsError` `E11040..E11059` |
-| `E12000`–`E12599` | Math, numerics, linear algebra, signals, science | std/math/*, std/science/* | former `R####` math band, now `E`-prefixed (Section 8.8); `E12000`–`E12559` allocated, `E12560`–`E12579` GradientStoreError (platform/vgr_gradient_store, docs/adv-math-calc/calculus/grad/gradient-stores.md section 24), `E12580`–`E12599` free |
+| `E12000`–`E12599` | Math, numerics, linear algebra, signals, science | std/math/*, std/science/* | former `R####` math band, now `E`-prefixed (Section 8.8); `E12000`–`E12559` allocated, `E12560`–`E12599` GradientStoreError (platform/vgr_gradient_store, docs/adv-math-calc/calculus/grad/gradient-stores.md section 24; `E12560`–`E12583` assigned, `E12584`–`E12599` free) |
 | `E12600`–`E12979` | **Reserved** for math/science tree containers (`$std::tree::*` rule trees of `docs/adv-math-calc`) | owner of `docs/adv-math-calc` (locked folder) | reserved only: no enum rows here until that owner claims 20-code slots |
 | `E12980`–`E12999` | reserved (math/science growth) | - |  |
 | `E13000`–`E13999` | Core std runtime: `Errc` (offset mode), channel/scan/cast/collection/iter/str/mem-op/exception/algo/sync/time/fs/mem/routines enums; `E13400`–`E13899` released (non-error classification enums are exempt from `@error_band`, Section 8.13; no band owns this range) | std/core/* | `E13000`–`E13399` and `E13900`–`E13999` hold absolute enums (Section 8.12); `E13400`–`E13899` is free core-std growth; full bands overflow into namespace `1` (Section 8.5.6) |
@@ -1038,7 +1038,7 @@ The classic third-party range `E20000`–`E59999` and the classic example range 
 | ML | `E9600`–`E9699` | ML/DL runtime ($std::ml); block full | std-machine-learning-library and ml-dl docs | - | 6 | - | 0 |
 | ENGSEC | `E9700`–`E9899` | Network, process & security engines | network-engine, process-and-hardware-control, security-and-cryptography | E9701 | 5 | `E9770` | 49 |
 | SYS | `E10000`–`E11999` | Systems, backend, devtools & non-std | std/systems, std/backend, std/devtools, non-std/* | - | 40 | `E10000` | 1124 |
-| MATHSCI | `E12000`–`E12999` | Math, numerics, linear algebra, signals & science | std/math/*, std/science/* (`E12600`–`E12979` reserved for adv-math-calc tree containers; `E12560`–`E12579` GradientStoreError) | - | 29 | `E12580` | 40 |
+| MATHSCI | `E12000`–`E12999` | Math, numerics, linear algebra, signals & science | std/math/*, std/science/* (`E12600`–`E12979` reserved for adv-math-calc tree containers; `E12560`–`E12599` GradientStoreError) | - | 29 | `E12584` | 40 |
 | CORE | `E13000`–`E13999` | Core std runtime ($std::errors, io, mem) | std-errors-library, std-errors-library, std-io-library, std-memory-ops-and-casting-library | - | 18 | `E13400` | 501 |
 | COREOVF | `E14000`–`E14999` | Core-std overflow (encoding, functools, typing, util, errors-lib, resilience, join, regex, stream, hash, concurrency, C-lib, hooks, mem-res, lint, profiling-inspection, testing-lib, debug-lib, highlight); `E14440`–`E14459` retired (ex-`GenericsError`) | std/core/* | - | 21 | `E14180` | 550 |
 | DOC | `E60000`–`E60999` | Documentation examples & test fixtures (never used by real libraries) | conventions/*, std-errors custom-error examples | - | 8 | `E60140` | 840 |
@@ -1766,7 +1766,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E9900`-`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel secur | 29 | assigned |
 | `E9980`-`E9999` | - | 1 | reserved |
 | `E10000`-`E11999` | Systems, backend, devtools, non-std (ProcessError E10101..E10130, kernel, bus, daemon, backend, devtools,  | 1216 | assigned |
-| `E12000`-`E12599` | Math, numerics, linear algebra, signals, science | 53 | assigned |
+| `E12000`-`E12599` | Math, numerics, linear algebra, signals, science | 57 | assigned |
 | `E12600`-`E12979` | - | 1 | reserved |
 | `E12980`-`E12999` | - | 1 | reserved |
 | `E13000`-`E13999` | Core std runtime: Errc (offset mode), channel/scan/cast/collection/iter/str/mem-op/exception/algo/sync/tim | 86 | assigned |
@@ -1833,7 +1833,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 52 | `platform/vdk/pipeline/chain` | 2 | 2 | 9350-9351 |
 | 53 | `platform/vdk/translational` | 19 | 19 | 9880-9899 |
 | 54 | `platform/vdk/typed` | 4 | 4 | 9301-9304 |
-| 55 | `platform/vgr_gradient_store/layout` | 20 | 20 | 12560-12579 |
+| 55 | `platform/vgr_gradient_store/layout` | 24 | 24 | 12560-12583 |
 | 56 | `platform/vre/hosting` | 2 | 0 | 1-2 |
 | 57 | `platform/vre/layout` | 34 | 0 | 1-34 |
 | 58 | `platform/vre/modules` | 7 | 7 | 64-70 |
@@ -1885,7 +1885,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 104 | `std/core/io` | 1 | 1 | 1001-1001 |
 | 105 | `std/core/legacy_net_clients` | 13 | 0 | 7910-7922 |
 | 106 | `std/core/mail_protocols` | 24 | 0 | 7870-7893 |
-| 107 | `std/core/mem` | 1 | 1 | 13972-13972 |
+| 107 | `std/core/mem/tracking` | 1 | 1 | 13972-13972 |
 | 108 | `std/core/operator_funcs` | 8 | 0 | 1-8 |
 | 109 | `std/core/os_services` | 6 | 0 | 1-6 |
 | 110 | `std/core/platform_info` | 5 | 0 | 1-5 |

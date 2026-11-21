@@ -178,6 +178,13 @@ $fn:"sz_arith"(int64 op, int64 l, int64 r, int64 sgn, int64 arith) -> int64 {
     $if (op == TK_OP_FLOORDIV || op == TK_OP_PERCENT) { $ret sz_divide(op, l, r, sgn); }
     $if (op == TK_OP_ANDAND) { $ret l != 0 && r != 0; }
     $if (op == TK_OP_OROR) { $ret l != 0 || r != 0; }
+    $if (op == TK_OP_STARSTAR) { $ret sz_power(l, r); }
+    $if (op == TK_OP_ROL || op == TK_OP_ROR) { $ret sz_rotate(op, l, r, TY_INT64); }
+    $if (op == TK_OP_CARETCARET) {
+        $if (l != 0 && r == 0) { $ret 1; }
+        $if (l == 0 && r != 0) { $ret 1; }
+        $ret 0;
+    }
     $ret sz_compare(op, l, r, sgn);
 }
 
@@ -331,4 +338,41 @@ $fn:"sz_reset"() -> int64 {
     st_set(SL_SZ_TABLE, 0);
     ar_reset(RG_SPARE_B);
     $ret 0;
+}
+
+# sz_power(base, exp) -> base ** exp over 64-bit patterns by square and multiply; the products wrap modulo 2^64 and the exponent is read as unsigned
+# (a negative integer exponent is refused by the parser before any value exists).
+$fn:"sz_power"(int64 base, int64 exp) -> int64 {
+    $var: uint64 res <- 1;
+    $var: uint64 b <- base;
+    $var: uint64 e <- exp;
+    $while (e != 0) {
+        $if ((e & 1) != 0) { res <- res * b; }
+        b <- b * b;
+        e <- e >&s 1;
+    }
+    $ret res;
+}
+
+# sz_rotate(op, val, count, kind) -> val rotated left (TK_OP_ROL) or right (TK_OP_ROR) inside the width of the integer kind: the count is taken
+# modulo the width, the result is canonical for the kind (zero extended unsigned, sign extended signed).
+$fn:"sz_rotate"(int64 op, int64 val, int64 count, int64 kind) -> int64 {
+    $var: int64 w <- sz_width(kind);
+    $var: uint64 u <- val;
+    $var: uint64 mask <- UINT64_MAX;
+    $var: int64 n <- count & (w - 1);
+    $var: uint64 res <- 0;
+    $if (w < 64) {
+        mask <- (1 <&s w) - 1;
+    }
+    u <- u & mask;
+    $if (op == TK_OP_ROR) {
+        n <- (w - n) & (w - 1);
+    }
+    $if (n == 0) {
+        res <- u;
+    } $else {
+        res <- ((u <&s n) | (u >&s (w - n))) & mask;
+    }
+    $ret sz_extend(kind, res);
 }

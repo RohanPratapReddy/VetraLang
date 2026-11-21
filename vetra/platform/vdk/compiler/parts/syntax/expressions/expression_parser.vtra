@@ -24,7 +24,7 @@ $fn:"pe_combine"(int64 left, int64 op, int64 prec, int64 line) -> int64 {
     $var: int64 rt <- 0;
     $var: int64 node <- 0;
     $if (op == TK_OP_ANDAND) {
-        right <- pe_climb(3);
+        right <- pe_climb(4);
         aq_logical_check(left, right, line);
         $ret nd_new_full(ND_AND, line, TY_BOOL, left, right, 0);
     }
@@ -32,6 +32,14 @@ $fn:"pe_combine"(int64 left, int64 op, int64 prec, int64 line) -> int64 {
         right <- pe_climb(2);
         aq_logical_check(left, right, line);
         $ret nd_new_full(ND_OR, line, TY_BOOL, left, right, 0);
+    }
+    $if (of_is_family(op) != 0) {
+        $if (op == TK_OP_STARSTAR) {
+            right <- pe_climb(prec);
+        } $else {
+            right <- pe_climb(prec + 1);
+        }
+        $ret of_binary(op, left, right, line);
     }
     right <- pe_climb(prec + 1);
     rt <- nd_get(right, NF_TYPE);
@@ -55,7 +63,7 @@ $fn:"pe_climb"(int64 minprec) -> int64 {
         $if (prec == 0 || prec < minprec) {
             $break;
         }
-        $if (prec == 7) {
+        $if (prec == 8) {
             $if (rel != 0) {
                 tc_fail(MSG_COMPARISON_OPERATORS_CANNOT_BE_CHAINED);
             }

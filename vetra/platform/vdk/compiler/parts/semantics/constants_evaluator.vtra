@@ -209,6 +209,16 @@ $fn:"ce_apply"(int64 op, int64 l, int64 lt, int64 r, int64 rt, int64 line) -> in
     ac_const_binary(op, lt, rt, line);
     $if (ce_failed() != 0) { $ret 0; }
     $var: int64 flags <- at_flags(lt, rt);
+    $if (op >= TK_OP_BUFSHL && op <= TK_OP_BUFROR) {
+        $ret ce_fail(MSG_OPERATOR_BUFFER_OPERAND, line);
+    }
+    $if (op == TK_OP_STARSTAR && ty_kind(rt) != TY_UINT64 && r < 0) {
+        $ret ce_fail(MSG_OPERATOR_NEGATIVE_EXPONENT, line);
+    }
+    $if (op == TK_OP_ROL || op == TK_OP_ROR) {
+        st_set(SL_CE_TYPE, at_binary(op, lt, rt));
+        $ret sz_rotate(op, l, r, at_flag_left(flags));
+    }
     $var: int64 res <- sz_arith(op, l, r, at_signed(flags), at_shift_arith(flags));
     $if (st_get(SL_SZ_TRAP) != 0) {
         $ret ce_fail(MSG_CONST_DIVISION, line);
@@ -237,7 +247,7 @@ $fn:"ce_climb"(int64 minprec) -> int64 {
         $if (prec == 0 || prec < minprec) {
             $break;
         }
-        $if (prec == 7) {
+        $if (prec == 8) {
             $if (rel != 0) {
                 $ret ce_fail(MSG_COMPARISON_OPERATORS_CANNOT_BE_CHAINED, tc_line());
             }
@@ -247,7 +257,11 @@ $fn:"ce_climb"(int64 minprec) -> int64 {
         }
         line <- tc_line();
         tc_next();
-        right <- ce_climb(prec + 1);
+        $if (op == TK_OP_STARSTAR) {
+            right <- ce_climb(prec);
+        } $else {
+            right <- ce_climb(prec + 1);
+        }
         $if (ce_failed() != 0) { $ret 0; }
         left <- ce_apply(op, left, lt, right, st_get(SL_CE_TYPE), line);
         $if (ce_failed() != 0) { $ret 0; }

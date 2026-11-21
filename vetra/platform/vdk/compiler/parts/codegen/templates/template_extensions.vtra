@@ -142,3 +142,48 @@ $fn:"xt_rt_panic"() -> int64 {
 $fn:"xt_rt_unreachable"() -> int64 {
     $ret em_bytes("\xbf\x02\x00\x00\x00\x48\x8d\x35\x18\x00\x00\x00\xba\x22\x00\x00\x00\xb8\x01\x00\x00\x00\x0f\x05\xbf\x01\x00\x00\x00\xb8\xe7\x00\x00\x00\x0f\x05\x76\x65\x74\x72\x61\x3a\x20\x72\x75\x6e\x74\x69\x6d\x65\x20\x74\x72\x61\x70\x20\x28\x75\x6e\x72\x65\x61\x63\x68\x61\x62\x6c\x65\x29\x0a", 70);
 }
+
+# xt_power_loop() -> offset of the first byte; mov rcx, rax ; mov eax, 1 ; test rbx, rbx ; jz 2f ; 1: test bl, 1 ; jz 3f ; imul rax, rcx ; 3: imul rcx, rcx ; shr rbx, 1 ; jnz 1b ; 2: (rax <- rax ** rbx, unsigned 64 bit exponent, wrapping products) (31 bytes)
+$fn:"xt_power_loop"() -> int64 {
+    $ret em_bytes("\x48\x89\xc1\xb8\x01\x00\x00\x00\x48\x85\xdb\x74\x12\xf6\xc3\x01\x74\x04\x48\x0f\xaf\xc1\x48\x0f\xaf\xc9\x48\xd1\xeb\x75\xee", 31);
+}
+
+# xt_rotate_left_64() -> offset of the first byte; rol rax, cl (3 bytes)
+$fn:"xt_rotate_left_64"() -> int64 {
+    $ret em_bytes("\x48\xd3\xc0", 3);
+}
+
+# xt_rotate_right_64() -> offset of the first byte; ror rax, cl (3 bytes)
+$fn:"xt_rotate_right_64"() -> int64 {
+    $ret em_bytes("\x48\xd3\xc8", 3);
+}
+
+# xt_rotate_left_32() -> offset of the first byte; rol eax, cl (2 bytes)
+$fn:"xt_rotate_left_32"() -> int64 {
+    $ret em_bytes("\xd3\xc0", 2);
+}
+
+# xt_rotate_right_32() -> offset of the first byte; ror eax, cl (2 bytes)
+$fn:"xt_rotate_right_32"() -> int64 {
+    $ret em_bytes("\xd3\xc8", 2);
+}
+
+# xt_rotate_left_16() -> offset of the first byte; rol ax, cl (3 bytes)
+$fn:"xt_rotate_left_16"() -> int64 {
+    $ret em_bytes("\x66\xd3\xc0", 3);
+}
+
+# xt_rotate_right_16() -> offset of the first byte; ror ax, cl (3 bytes)
+$fn:"xt_rotate_right_16"() -> int64 {
+    $ret em_bytes("\x66\xd3\xc8", 3);
+}
+
+# xt_rotate_left_8() -> offset of the first byte; rol al, cl (2 bytes)
+$fn:"xt_rotate_left_8"() -> int64 {
+    $ret em_bytes("\xd2\xc0", 2);
+}
+
+# xt_rotate_right_8() -> offset of the first byte; ror al, cl (2 bytes)
+$fn:"xt_rotate_right_8"() -> int64 {
+    $ret em_bytes("\xd2\xc8", 2);
+}

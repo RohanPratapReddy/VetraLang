@@ -391,6 +391,10 @@ $fn:"fp_try_mark"() -> bool {
 # `[` `]` index/generic group followed by an optional literal brace
 $fn:"fp_primary"(bool nst) {
     $var: uint64 id <- fp_open(0x7001);
+    $var: uint64 lcs <- 0;
+    $var: uint64 lcm <- 0;
+    $var: uint64 cw <- 0;
+    $var: uint64 cs <- 0;
     $var: uint64 k <- fp_k();
     $if (!fp_enter()) { fp_close(id); fp_leave(); $ret; }
     $if (k == FL_T_IDENT && fl_tk_kw[fp_st[0]] != 0) { fp_adv(); $if (fp_isp("(") || fp_isp("[") || fp_isp("<-")) { fp_err("a keyword is not a name"); } fp_leave(); fp_close(id); $ret; }
@@ -398,9 +402,12 @@ $fn:"fp_primary"(bool nst) {
     $if (k == FL_T_INT || k == FL_T_FLOAT || k == FL_T_STRING || k == FL_T_CHAR || fp_isp("...")) { fp_adv(); }
     $else { $if (k == FL_T_IDENT && (fp_isi("await") || ((fp_isi("start") || fp_isi("pause") || fp_isi("restart") || fp_isi("trigger")) && fp_hw_operand(1))) && fp_starts_operand(1) && !fp_ispn(1, "{") && !fp_ispn(1, "(")) { fp_adv(); fp_unary(nst); }
     $else { $if (k == FL_T_IDENT && !((fp_isd("$if") || fp_isd("$match") || fp_isd("$fn")) && fp_bare_keyword())) {
+        cw <- 0;
+        $if (fp_ispn(1, "{") && fp_cc_touch(1)) { cw <- fp_cc_word(0); }
         fp_adv();
         $while (fp_isp("::") && (fp_kn(1) == FL_T_IDENT || fp_kn(1) == FL_T_DOLLAR || fp_kn(1) == FL_T_STRING)) { fp_adv(); fp_adv(); }
-        $if (!nst && fp_brace_literal()) { fp_group(); }
+        $if (cw != 0 && fp_isp("{") && fp_cc_touch(0)) { cs <- fp_st[0]; fp_group(); fp_cc_check(cs, cw); }
+        $else { $if (!nst && fp_brace_literal()) { fp_group(); } }
     }
     $else { $if (k == FL_T_DOLLAR || k == FL_T_IDENT) {
         $if (fp_isd("$fn")) { fp_fn(); }
@@ -458,12 +465,16 @@ $fn:"fp_primary"(bool nst) {
         $if (fp_isp("=>")) { fp_adv(); $if (fp_isp("{")) { fp_block(); } $else { fp_expr(nst); } }
     }
     $else { $if (fp_isp("[")) {
+        lcs <- fp_st[0];
         fp_adv();
         $while (!fp_isp("]") && fp_k() != FL_T_EOF) {
             $if (fp_isp(":")) { fp_adv(); } $else { fp_expr(false); }
             $if (fp_isp(",") || fp_isp(";")) { fp_adv(); } $else { $break; }
         }
         $if (fp_isp("]")) { fp_adv(); } $else { fp_err("expected ]"); }
+        lcm <- 0;
+        $if (fp_k() == FL_T_IDENT && fp_cc_touch(0) && fp_cc_word(0) >= 1 && fp_cc_word(0) <= 3) { lcm <- fp_cc_word(0); fp_adv(); }
+        fp_cc_check(lcs, lcm);
     }
     $else { $if (fp_isp("{")) { $if (fp_brace_literal()) { fp_group(); } $else { fp_block(); } }
     $else { $if (fp_isp("|") || fp_isp("||")) {

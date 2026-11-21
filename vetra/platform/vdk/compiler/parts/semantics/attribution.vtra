@@ -91,7 +91,10 @@ $fn:"at_binary"(int64 op, int64 lt, int64 rt) -> int64 {
     $if (op >= TK_OP_EQ && op <= TK_OP_OROR) {
         $ret TY_BOOL;
     }
-    $if (op == TK_OP_SHL || op == TK_OP_SHR) {
+    $if (op == TK_OP_CARETCARET) {
+        $ret TY_BOOL;
+    }
+    $if (op == TK_OP_SHL || op == TK_OP_SHR || op == TK_OP_ROL || op == TK_OP_ROR) {
         res <- ltk;
     } $else {
         res <- at_arith_kind(op, ltk, rtk);
@@ -118,19 +121,21 @@ $fn:"at_unary"(int64 op, int64 ct) -> int64 {
     $ret ct;
 }
 
-# at_precedence(kind) -> the binary precedence of a token kind (1 for ||, 2 &&, 3 |, 4 ^, 5 &, 6 == !=, 7 < <= > >=, 8 <&s >&s, 9 + -,
-# 10 * // %), 0 when the kind is no binary operator.
+# at_precedence(kind) -> the binary precedence of a token kind (1 for ||, 2 ^^, 3 &&, 4 |, 5 ^, 6 &, 7 == !=, 8 < <= > >=, 9 the shifts and
+# rotates <&s >&s <&r >&r <<&s >>&s <<&r >>&r, 10 + -, 11 * // % /, 12 ** which is right associative), 0 when the kind is no binary operator.
 $fn:"at_precedence"(int64 kind) -> int64 {
     $if (kind == TK_OP_OROR) { $ret 1; }
-    $if (kind == TK_OP_ANDAND) { $ret 2; }
-    $if (kind == TK_OP_PIPE) { $ret 3; }
-    $if (kind == TK_OP_CARET) { $ret 4; }
-    $if (kind == TK_OP_AMP) { $ret 5; }
-    $if (kind == TK_OP_EQ || kind == TK_OP_NE) { $ret 6; }
-    $if (kind >= TK_OP_LT && kind <= TK_OP_GE) { $ret 7; }
-    $if (kind == TK_OP_SHL || kind == TK_OP_SHR) { $ret 8; }
-    $if (kind == TK_OP_PLUS || kind == TK_OP_MINUS) { $ret 9; }
-    $if (kind == TK_OP_STAR || kind == TK_OP_FLOORDIV || kind == TK_OP_PERCENT) { $ret 10; }
-    $if (kind == TK_OP_SLASH && lv_on_six(FT_FLOATS) != 0) { $ret 10; }
+    $if (kind == TK_OP_CARETCARET) { $ret 2; }
+    $if (kind == TK_OP_ANDAND) { $ret 3; }
+    $if (kind == TK_OP_PIPE) { $ret 4; }
+    $if (kind == TK_OP_CARET) { $ret 5; }
+    $if (kind == TK_OP_AMP) { $ret 6; }
+    $if (kind == TK_OP_EQ || kind == TK_OP_NE) { $ret 7; }
+    $if (kind >= TK_OP_LT && kind <= TK_OP_GE) { $ret 8; }
+    $if (kind == TK_OP_SHL || kind == TK_OP_SHR || (kind >= TK_OP_ROL && kind <= TK_OP_BUFROR)) { $ret 9; }
+    $if (kind == TK_OP_PLUS || kind == TK_OP_MINUS) { $ret 10; }
+    $if (kind == TK_OP_STAR || kind == TK_OP_FLOORDIV || kind == TK_OP_PERCENT) { $ret 11; }
+    $if (kind == TK_OP_SLASH && lv_on_six(FT_FLOATS) != 0) { $ret 11; }
+    $if (kind == TK_OP_STARSTAR) { $ret 12; }
     $ret 0;
 }

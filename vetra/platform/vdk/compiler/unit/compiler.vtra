@@ -1,6 +1,6 @@
 # generated, do not edit: produced by tools/amalgam.sh from the part files under compiler/parts;
 # change a part (or constants.tbl, order.txt) and run 'sh tools/amalgam.sh' again; 'amalgam.sh --check' proves this file is current.
-# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types trait_table generic_table generic_expander trait_expander closure_expander async_expander machine_expander callable_expander pack_expander secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates float_templates string_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions string_walker memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker float_walker driver
+# parts, in order: state strings syscalls hashing messages diagnostics regions levels tokens token_extensions lexer lexer_extensions units_loader token_dump token_cursor nodes symbols sized_integers types attribution intrinsics constants_evaluator memory_types aggregate_types sum_types memory_conversions aggregate_conversions sum_conversions overload_sets prescan expression_parser expression_extensions operator_family memory_expressions aggregate_expressions sum_expressions method_calls statement_parser statement_extensions memory_statements aggregate_statements match_patterns declaration_parser declaration_extensions memory_declarations aggregate_declarations sum_declarations intrinsic_expressions float_types trait_table generic_table generic_expander trait_expander closure_expander async_expander machine_expander callable_expander pack_expander secret_check emitter templates template_extensions memory_templates aggregate_templates intrinsic_templates secret_templates float_templates string_templates image codegen codegen_extensions runtime_stubs memory_codegen aggregate_codegen static_data sum_codegen intrinsic_codegen tree_emitter tree_extensions string_walker memory_walker aggregate_walker sum_walker intrinsic_walker secret_walker float_walker driver
 # ---- part: state ----
 # PART state
 # LEVEL L0
@@ -1059,6 +1059,11 @@ $fn:"mg_text_k"(int64 id) -> ptr {
     $if (id == 303) { $ret "pack expansion capacity exceeded"; }
     $if (id == 304) { $ret "pack parameter shape not supported"; }
     $if (id == 305) { $ret "invalid UTF-8 in string value literal"; }
+    $if (id == 306) { $ret "this operator needs integer operands"; }
+    $if (id == 307) { $ret "a negative integer exponent is not defined"; }
+    $if (id == 308) { $ret "this operator needs bool operands"; }
+    $if (id == 309) { $ret "buffer shift and rotate need a buffer variable as the left operand"; }
+    $if (id == 310) { $ret "the two signs of ++ and -- must touch"; }
     $ret "unknown message";
 }
 
@@ -1074,19 +1079,19 @@ $fn:"mg_text"(int64 id) -> ptr {
     $if (id >= 211 && id <= 240) { $ret mg_text_h(id); }
     $if (id >= 241 && id <= 270) { $ret mg_text_i(id); }
     $if (id >= 271 && id <= 300) { $ret mg_text_j(id); }
-    $if (id >= 301 && id <= 305) { $ret mg_text_k(id); }
+    $if (id >= 301 && id <= 310) { $ret mg_text_k(id); }
     $ret "unknown message";
 }
 
 # mg_tag(id) -> the tag number (1, 2, 4 or 6) of message id; 1 for an id outside the table.
 $fn:"mg_tag"(int64 id) -> int64 {
-    $if (id < 1 || id > 305) { $ret 1; }
-    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
+    $if (id < 1 || id > 310) { $ret 1; }
+    $ret load_u8("\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x02\x02\x02\x02\x02\x04\x04\x04\x04\x04\x04\x06\x06\x06\x06\x06\x06\x06\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x02\x02\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01" + (id - 1));
 }
 
 # mg_count() -> number of messages (MSG_COUNT).
 $fn:"mg_count"() -> int64 {
-    $ret 305;
+    $ret 310;
 }
 # ---- part: diagnostics ----
 # PART diagnostics
@@ -2165,7 +2170,7 @@ $fn:"tk_name"(int64 kind) -> ptr {
     $var: ptr list <- 0;
     $var: int64 skip <- 0;
     $var: int64 at <- 0;
-    $if (kind >= 128 && kind < 192) {
+    $if (kind >= 128 && kind < 208) {
         $ret xk_name(kind);
     }
     $if (kind < 0 || kind >= 96) {
@@ -2503,6 +2508,22 @@ $fn:"xk_name"(int64 kind) -> ptr {
     $if (kind == 173) { $ret "OP_CARETEQ"; }
     $if (kind == 174) { $ret "OP_SHLEQ"; }
     $if (kind == 175) { $ret "OP_SHREQ"; }
+    $if (kind == 192) { $ret "OP_STARSTAR"; }
+    $if (kind == 193) { $ret "OP_CARETCARET"; }
+    $if (kind == 194) { $ret "OP_ROL"; }
+    $if (kind == 195) { $ret "OP_ROR"; }
+    $if (kind == 196) { $ret "OP_BUFSHL"; }
+    $if (kind == 197) { $ret "OP_BUFSHR"; }
+    $if (kind == 198) { $ret "OP_BUFROL"; }
+    $if (kind == 199) { $ret "OP_BUFROR"; }
+    $if (kind == 200) { $ret "OP_STARSTAREQ"; }
+    $if (kind == 201) { $ret "OP_CARETCARETEQ"; }
+    $if (kind == 202) { $ret "OP_ROLEQ"; }
+    $if (kind == 203) { $ret "OP_ROREQ"; }
+    $if (kind == 204) { $ret "OP_BUFSHLEQ"; }
+    $if (kind == 205) { $ret "OP_BUFSHREQ"; }
+    $if (kind == 206) { $ret "OP_BUFROLEQ"; }
+    $if (kind == 207) { $ret "OP_BUFROREQ"; }
     $if (kind == 185) { $ret "FLOAT"; }
     $if (kind == 186) { $ret "OP_SLASH"; }
     $if (kind == 180) { $ret "CHAR"; }
@@ -2570,6 +2591,22 @@ $fn:"xk_spelling"(int64 kind) -> ptr {
     $if (kind == 173) { $ret "'^='"; }
     $if (kind == 174) { $ret "'<&s='"; }
     $if (kind == 175) { $ret "'>&s='"; }
+    $if (kind == 192) { $ret "'**'"; }
+    $if (kind == 193) { $ret "'^^'"; }
+    $if (kind == 194) { $ret "'<&r'"; }
+    $if (kind == 195) { $ret "'>&r'"; }
+    $if (kind == 196) { $ret "'<<&s'"; }
+    $if (kind == 197) { $ret "'>>&s'"; }
+    $if (kind == 198) { $ret "'<<&r'"; }
+    $if (kind == 199) { $ret "'>>&r'"; }
+    $if (kind == 200) { $ret "'**='"; }
+    $if (kind == 201) { $ret "'^^='"; }
+    $if (kind == 202) { $ret "'<&r='"; }
+    $if (kind == 203) { $ret "'>&r='"; }
+    $if (kind == 204) { $ret "'<<&s='"; }
+    $if (kind == 205) { $ret "'>>&s='"; }
+    $if (kind == 206) { $ret "'<<&r='"; }
+    $if (kind == 207) { $ret "'>>&r='"; }
     $if (kind == 180) { $ret "character literal"; }
     $if (kind == 181) { $ret "byte string literal"; }
     $if (kind == 182) { $ret "c string literal"; }
@@ -2646,7 +2683,7 @@ $fn:"xk_suffix_signed"(int64 code) -> int64 {
 # xk_continues(kind) -> 1 when a line that ends in this kind of the language levels continues the statement under --eol-semicolons: the
 # range operators, the scope operator, the compound assignment operators and as (an operand or a type must follow); 0 for every other kind.
 $fn:"xk_continues"(int64 kind) -> int64 {
-    $ret kind == 149 || kind == 163 || (kind >= 160 && kind <= 175);
+    $ret kind == 149 || kind == 163 || (kind >= 160 && kind <= 175) || (kind >= 192 && kind <= 207);
 }
 
 # xk_rec_suffix(rec) -> the suffix code stored in word 0 of the token record at rec (bits 24 to 31).
@@ -3549,8 +3586,8 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # ---- operators
 
-# xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
-$fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+# xl_op_kind(c, c2, c3, c4, c5) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
+$fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4, int64 c5) -> int64 {
     $if (c == 47 && c2 == 61 && lv_on_six(44) != 0 && lv_on(7) != 0) {
         $ret 176 + 512;
     }
@@ -3574,6 +3611,41 @@ $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
     }
     $if (c == 61 && c2 != 61 && lv_on(24) != 0) {
         $ret 84 + 256;
+    }
+    $if (c == 42 && c2 == 42 && xl_operand_ended() == 0) {
+        $ret 0;
+    }
+    $if (c == 42 && c2 == 42) {
+        $if (c3 == 61 && lv_on(7) != 0) { $ret 200 + 768; }
+        $ret 192 + 512;
+    }
+    $if (c == 94 && c2 == 94) {
+        $if (c3 == 61 && lv_on(7) != 0) { $ret 201 + 768; }
+        $ret 193 + 512;
+    }
+    $if (c == 60 && c2 == 38 && c3 == 114) {
+        $if (c4 == 61 && lv_on(7) != 0) { $ret 202 + 1024; }
+        $ret 194 + 768;
+    }
+    $if (c == 62 && c2 == 38 && c3 == 114) {
+        $if (c4 == 61 && lv_on(7) != 0) { $ret 203 + 1024; }
+        $ret 195 + 768;
+    }
+    $if (c == 60 && c2 == 60 && c3 == 38 && c4 == 115) {
+        $if (c5 == 61 && lv_on(7) != 0) { $ret 204 + 1280; }
+        $ret 196 + 1024;
+    }
+    $if (c == 62 && c2 == 62 && c3 == 38 && c4 == 115) {
+        $if (c5 == 61 && lv_on(7) != 0) { $ret 205 + 1280; }
+        $ret 197 + 1024;
+    }
+    $if (c == 60 && c2 == 60 && c3 == 38 && c4 == 114) {
+        $if (c5 == 61 && lv_on(7) != 0) { $ret 206 + 1280; }
+        $ret 198 + 1024;
+    }
+    $if (c == 62 && c2 == 62 && c3 == 38 && c4 == 114) {
+        $if (c5 == 61 && lv_on(7) != 0) { $ret 207 + 1280; }
+        $ret 199 + 1024;
     }
     $if (lv_on(7) == 0) {
         $ret 0;
@@ -3613,7 +3685,7 @@ $fn:"xl_oper"(int64 cur) -> int64 {
     $if (st_get(7) < 1) {
         $ret 0;
     }
-    res <- xl_op_kind(load_u8(cur), lx_byte(cur + 1), lx_byte(cur + 2), lx_byte(cur + 3));
+    res <- xl_op_kind(load_u8(cur), lx_byte(cur + 1), lx_byte(cur + 2), lx_byte(cur + 3), lx_byte(cur + 4));
     $if (res == 0) {
         $ret 0;
     }
@@ -4375,6 +4447,14 @@ $fn:"xl_hexfloat"(int64 cur) -> int64 {
     }
     lx_put(189, bits, cur - st_get(276), p - cur);
     $ret p;
+}
+
+# xl_operand_ended() -> 1 when the previous real token ends an operand (a name, a literal, a closing parenthesis or bracket, true or false): then ** is the
+# power operator; after anything else the two stars are two prefix dereferences (**p).
+$fn:"xl_operand_ended"() -> int64 {
+    $var: int64 k <- st_get(417);
+    $ret k == 1 || k == 2 || k == 3 || k == 87 || k == 91 || k == 26 || k == 27
+        || k == 180 || k == 185 || k == 189 || k == 190 || k == 181 || k == 182;
 }
 # ---- part: units_loader ----
 # PART units_loader
@@ -5967,7 +6047,7 @@ $fn:"tc_spelling"(int64 kind) -> ptr {
     $if (kind >= 16 && kind <= 27) { $ret tc_spelling_keyword(kind); }
     $if (kind >= 32 && kind <= 37) { $ret tc_spelling_sys(kind); }
     $if (kind >= 64 && kind <= 95) { $ret tc_spelling_operator(kind); }
-    $if (kind >= 128 && kind < 192) { $ret xk_spelling(kind); }
+    $if (kind >= 128 && kind < 208) { $ret xk_spelling(kind); }
     $ret "?";
 }
 
@@ -6056,6 +6136,11 @@ $fn:"tc_expect"(int64 kind) -> int64 {
 $fn:"tc_fail"(int64 id) -> int64 {
     dg_fail_id(id, tc_line());
     $ret 0;
+}
+
+# tc_offset() -> the byte offset in the source of the text of the current token (any kind; a virtual semicolon has offset 0).
+$fn:"tc_offset"() -> int64 {
+    $ret load_i64(st_get(512) + 24) & 0xFFFFFFFFFF;
 }
 # ---- part: nodes ----
 # PART nodes
@@ -6575,6 +6660,13 @@ $fn:"sz_arith"(int64 op, int64 l, int64 r, int64 sgn, int64 arith) -> int64 {
     $if (op == 67 || op == 68) { $ret sz_divide(op, l, r, sgn); }
     $if (op == 81) { $ret l != 0 && r != 0; }
     $if (op == 82) { $ret l != 0 || r != 0; }
+    $if (op == 192) { $ret sz_power(l, r); }
+    $if (op == 194 || op == 195) { $ret sz_rotate(op, l, r, 1); }
+    $if (op == 193) {
+        $if (l != 0 && r == 0) { $ret 1; }
+        $if (l == 0 && r != 0) { $ret 1; }
+        $ret 0;
+    }
     $ret sz_compare(op, l, r, sgn);
 }
 
@@ -6728,6 +6820,43 @@ $fn:"sz_reset"() -> int64 {
     st_set(576, 0);
     ar_reset(13);
     $ret 0;
+}
+
+# sz_power(base, exp) -> base ** exp over 64-bit patterns by square and multiply; the products wrap modulo 2^64 and the exponent is read as unsigned
+# (a negative integer exponent is refused by the parser before any value exists).
+$fn:"sz_power"(int64 base, int64 exp) -> int64 {
+    $var: uint64 res <- 1;
+    $var: uint64 b <- base;
+    $var: uint64 e <- exp;
+    $while (e != 0) {
+        $if ((e & 1) != 0) { res <- res * b; }
+        b <- b * b;
+        e <- e >&s 1;
+    }
+    $ret res;
+}
+
+# sz_rotate(op, val, count, kind) -> val rotated left (TK_OP_ROL) or right (TK_OP_ROR) inside the width of the integer kind: the count is taken
+# modulo the width, the result is canonical for the kind (zero extended unsigned, sign extended signed).
+$fn:"sz_rotate"(int64 op, int64 val, int64 count, int64 kind) -> int64 {
+    $var: int64 w <- sz_width(kind);
+    $var: uint64 u <- val;
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
+    $var: int64 n <- count & (w - 1);
+    $var: uint64 res <- 0;
+    $if (w < 64) {
+        mask <- (1 <&s w) - 1;
+    }
+    u <- u & mask;
+    $if (op == 195) {
+        n <- (w - n) & (w - 1);
+    }
+    $if (n == 0) {
+        res <- u;
+    } $else {
+        res <- ((u <&s n) | (u >&s (w - n))) & mask;
+    }
+    $ret sz_extend(kind, res);
 }
 # ---- part: types ----
 # PART types
@@ -6977,7 +7106,10 @@ $fn:"at_binary"(int64 op, int64 lt, int64 rt) -> int64 {
     $if (op >= 75 && op <= 82) {
         $ret 4;
     }
-    $if (op == 73 || op == 74) {
+    $if (op == 193) {
+        $ret 4;
+    }
+    $if (op == 73 || op == 74 || op == 194 || op == 195) {
         res <- ltk;
     } $else {
         res <- at_arith_kind(op, ltk, rtk);
@@ -7004,20 +7136,22 @@ $fn:"at_unary"(int64 op, int64 ct) -> int64 {
     $ret ct;
 }
 
-# at_precedence(kind) -> the binary precedence of a token kind (1 for ||, 2 &&, 3 |, 4 ^, 5 &, 6 == !=, 7 < <= > >=, 8 <&s >&s, 9 + -,
-# 10 * // %), 0 when the kind is no binary operator.
+# at_precedence(kind) -> the binary precedence of a token kind (1 for ||, 2 ^^, 3 &&, 4 |, 5 ^, 6 &, 7 == !=, 8 < <= > >=, 9 the shifts and
+# rotates <&s >&s <&r >&r <<&s >>&s <<&r >>&r, 10 + -, 11 * // % /, 12 ** which is right associative), 0 when the kind is no binary operator.
 $fn:"at_precedence"(int64 kind) -> int64 {
     $if (kind == 82) { $ret 1; }
-    $if (kind == 81) { $ret 2; }
-    $if (kind == 70) { $ret 3; }
-    $if (kind == 71) { $ret 4; }
-    $if (kind == 69) { $ret 5; }
-    $if (kind == 75 || kind == 76) { $ret 6; }
-    $if (kind >= 77 && kind <= 80) { $ret 7; }
-    $if (kind == 73 || kind == 74) { $ret 8; }
-    $if (kind == 64 || kind == 65) { $ret 9; }
-    $if (kind == 66 || kind == 67 || kind == 68) { $ret 10; }
-    $if (kind == 186 && lv_on_six(44) != 0) { $ret 10; }
+    $if (kind == 193) { $ret 2; }
+    $if (kind == 81) { $ret 3; }
+    $if (kind == 70) { $ret 4; }
+    $if (kind == 71) { $ret 5; }
+    $if (kind == 69) { $ret 6; }
+    $if (kind == 75 || kind == 76) { $ret 7; }
+    $if (kind >= 77 && kind <= 80) { $ret 8; }
+    $if (kind == 73 || kind == 74 || (kind >= 194 && kind <= 199)) { $ret 9; }
+    $if (kind == 64 || kind == 65) { $ret 10; }
+    $if (kind == 66 || kind == 67 || kind == 68) { $ret 11; }
+    $if (kind == 186 && lv_on_six(44) != 0) { $ret 11; }
+    $if (kind == 192) { $ret 12; }
     $ret 0;
 }
 # ---- part: intrinsics ----
@@ -7273,6 +7407,16 @@ $fn:"ce_apply"(int64 op, int64 l, int64 lt, int64 r, int64 rt, int64 line) -> in
     ac_const_binary(op, lt, rt, line);
     $if (ce_failed() != 0) { $ret 0; }
     $var: int64 flags <- at_flags(lt, rt);
+    $if (op >= 196 && op <= 199) {
+        $ret ce_fail(309, line);
+    }
+    $if (op == 192 && ty_kind(rt) != 2 && r < 0) {
+        $ret ce_fail(307, line);
+    }
+    $if (op == 194 || op == 195) {
+        st_set(608, at_binary(op, lt, rt));
+        $ret sz_rotate(op, l, r, at_flag_left(flags));
+    }
     $var: int64 res <- sz_arith(op, l, r, at_signed(flags), at_shift_arith(flags));
     $if (st_get(577) != 0) {
         $ret ce_fail(111, line);
@@ -7301,7 +7445,7 @@ $fn:"ce_climb"(int64 minprec) -> int64 {
         $if (prec == 0 || prec < minprec) {
             $break;
         }
-        $if (prec == 7) {
+        $if (prec == 8) {
             $if (rel != 0) {
                 $ret ce_fail(16, tc_line());
             }
@@ -7311,7 +7455,11 @@ $fn:"ce_climb"(int64 minprec) -> int64 {
         }
         line <- tc_line();
         tc_next();
-        right <- ce_climb(prec + 1);
+        $if (op == 192) {
+            right <- ce_climb(prec);
+        } $else {
+            right <- ce_climb(prec + 1);
+        }
         $if (ce_failed() != 0) { $ret 0; }
         left <- ce_apply(op, left, lt, right, st_get(608), line);
         $if (ce_failed() != 0) { $ret 0; }
@@ -10698,7 +10846,7 @@ $fn:"pe_combine"(int64 left, int64 op, int64 prec, int64 line) -> int64 {
     $var: int64 rt <- 0;
     $var: int64 node <- 0;
     $if (op == 81) {
-        right <- pe_climb(3);
+        right <- pe_climb(4);
         aq_logical_check(left, right, line);
         $ret nd_new_full(9, line, 4, left, right, 0);
     }
@@ -10706,6 +10854,14 @@ $fn:"pe_combine"(int64 left, int64 op, int64 prec, int64 line) -> int64 {
         right <- pe_climb(2);
         aq_logical_check(left, right, line);
         $ret nd_new_full(10, line, 4, left, right, 0);
+    }
+    $if (of_is_family(op) != 0) {
+        $if (op == 192) {
+            right <- pe_climb(prec);
+        } $else {
+            right <- pe_climb(prec + 1);
+        }
+        $ret of_binary(op, left, right, line);
     }
     right <- pe_climb(prec + 1);
     rt <- nd_get(right, 1);
@@ -10729,7 +10885,7 @@ $fn:"pe_climb"(int64 minprec) -> int64 {
         $if (prec == 0 || prec < minprec) {
             $break;
         }
-        $if (prec == 7) {
+        $if (prec == 8) {
             $if (rel != 0) {
                 tc_fail(16);
             }
@@ -11196,6 +11352,76 @@ $fn:"xe_arg_check"(int64 callee, int64 index, int64 node, int64 line) -> int64 {
         $ret 0;
     }
     $ret mv_param(callee, index, node, line);
+}
+# ---- part: operator_family ----
+# PART operator_family
+# LEVEL L0
+# OWNER bootstrap-parser
+# REQUIRES state,diagnostics,levels,token_cursor,nodes,sized_integers,types,attribution,constants_evaluator,expression_parser
+# PROVIDES of_*
+# operator_family.vtra : the binary operators ** (power), ^^ (logical exclusive or), the scalar rotates <&r >&r and the buffer shift and rotate
+# operators <<&s >>&s <<&r >>&r (docs/conventions/constants,notations-and-operators.md sections 8 and 15.1). One builder serves the expression
+# parser and the compound assignment statement, so  a OP= b  and  a <- a OP b  give the same node. ** and the rotates need integer operands;
+# ^^ takes two conditions and is exactly (a != 0) != (b != 0) with both sides always evaluated; the buffer forms need a buffer variable as
+# the left operand, which no expression of this compiler is, so they are the named refusal.
+
+# of_is_family(op) -> 1 when the binary operator token kind is one of the operators of this part.
+$fn:"of_is_family"(int64 op) -> int64 {
+    $ret op == 192 || op == 193 || op == 194 || op == 195 || (op >= 196 && op <= 199);
+}
+
+# of_int_operand(node) -> 1 when the expression node has an integer type (or the flexible literal type).
+$fn:"of_int_operand"(int64 node) -> int64 {
+    $var: int64 kind <- ty_kind(nd_get(node, 1));
+    $ret sz_is_int(kind) != 0 || kind == 8;
+}
+
+# of_truth(node, line) -> a bool node for the condition node: the node itself when it is bool, else  node != 0.
+$fn:"of_truth"(int64 node, int64 line) -> int64 {
+    $var: int64 zero <- 0;
+    $var: int64 res <- 0;
+    $if (ty_kind(nd_get(node, 1)) == 4) { $ret node; }
+    zero <- nd_new_full(1, line, 8, 0, 0, 0);
+    res <- nd_new_full(8, line, 4, node, zero, 76);
+    nd_set(res, 6, at_flags(nd_get(node, 1), 8));
+    $ret res;
+}
+
+# of_negative_exponent(right) -> 1 when the exponent node is a literal expression with a negative value.
+$fn:"of_negative_exponent"(int64 right) -> int64 {
+    $var: int64 val <- 0;
+    $if (ty_kind(nd_get(right, 1)) != 8) { $ret 0; }
+    st_set(578, 0);
+    val <- sz_lit_eval(right);
+    $if (st_get(578) != 0) { $ret 0; }
+    $ret val < 0;
+}
+
+# of_binary(op, left, right, line) -> the node of  left op right  for an operator of the family (of_is_family); the operand nodes are parsed.
+$fn:"of_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 node <- 0;
+    $var: int64 l <- 0;
+    $var: int64 r <- 0;
+    $if (op >= 196 && op <= 199) {
+        dg_fail_id(309, line);
+    }
+    $if (op == 193) {
+        aq_logical_check(left, right, line);
+        l <- of_truth(left, line);
+        r <- of_truth(right, line);
+        node <- nd_new_full(8, line, 4, l, r, 76);
+        nd_set(node, 6, at_flags(4, 4));
+        $ret node;
+    }
+    $if (of_int_operand(left) == 0 || of_int_operand(right) == 0) {
+        dg_fail_id(306, line);
+    }
+    $if (op == 192 && of_negative_exponent(right) != 0) {
+        dg_fail_id(307, line);
+    }
+    node <- nd_new_full(8, line, at_binary(op, nd_get(left, 1), nd_get(right, 1)), left, right, op);
+    nd_set(node, 6, at_flags(nd_get(left, 1), nd_get(right, 1)));
+    $ret node;
 }
 # ---- part: memory_expressions ----
 # PART memory_expressions
@@ -13468,7 +13694,7 @@ $fn:"xs_var"(int64 line) -> int64 {
 
 # xs_is_assop(kind) -> 1 for the ten compound assignment operator kinds.
 $fn:"xs_is_assop"(int64 kind) -> int64 {
-    $ret (kind >= 166 && kind <= 175) || (kind >= 176 && kind <= 178);
+    $ret (kind >= 166 && kind <= 175) || (kind >= 176 && kind <= 178) || (kind >= 200 && kind <= 207);
 }
 
 # xs_assop_binary(kind) -> the binary operator kind of a compound assignment operator kind (+= gives +, <&s= gives <&s, ...).
@@ -13485,6 +13711,14 @@ $fn:"xs_assop_binary"(int64 kind) -> int64 {
     $if (kind == 176) { $ret 186; }
     $if (kind == 177) { $ret 81; }
     $if (kind == 178) { $ret 82; }
+    $if (kind == 200) { $ret 192; }
+    $if (kind == 201) { $ret 193; }
+    $if (kind == 202) { $ret 194; }
+    $if (kind == 203) { $ret 195; }
+    $if (kind == 204) { $ret 196; }
+    $if (kind == 205) { $ret 197; }
+    $if (kind == 206) { $ret 198; }
+    $if (kind == 207) { $ret 199; }
     $ret 74;
 }
 
@@ -13493,11 +13727,17 @@ $fn:"xs_incdec_ahead"() -> int64 {
     $var: int64 mark <- tc_mark();
     $var: int64 k <- tc_kind();
     $var: int64 res <- 0;
+    $var: int64 first <- tc_offset();
+    $var: int64 touch <- 0;
     $if (k == 64 || k == 65) {
         tc_next();
         $if (tc_kind() == k) {
+            touch <- tc_offset() - first;
             tc_next();
             $if (tc_kind() == 93) {
+                $if (touch != 1) {
+                    tc_fail(310);
+                }
                 res <- 1;
             }
         }
@@ -13582,6 +13822,11 @@ $fn:"xs_assign_op"(int64 form, int64 rec, int64 line) -> int64 {
     } $else $if (op == 82) {
         aq_logical_check(left, right, oline);
         bin <- nd_new_full(10, oline, 4, left, right, 0);
+    } $else $if (of_is_family(op) != 0) {
+        $if (op == 193 && ty_kind(tw) != 4) {
+            dg_fail_id(308, oline);
+        }
+        bin <- of_binary(op, left, right, oline);
     } $else {
         bin <- nd_new_full(8, oline, xr_binary_type(op, left, right, oline), left, right, op);
         nd_set(bin, 6, at_flags(tw, nd_get(right, 1)));
@@ -13635,7 +13880,15 @@ $fn:"xq_store_op"(int64 target, int64 line) -> int64 {
     tc_next();
     right <- pe_expr();
     tc_expect(93);
-    xr_binary_type(op, target, right, oline);
+    $if (op == 193) {
+        $if (ty_kind(tw) != 4 || ty_kind(nd_get(right, 1)) != 4) {
+            dg_fail_id(308, oline);
+        }
+    } $else $if (of_is_family(op) != 0) {
+        of_binary(op, target, right, oline);
+    } $else {
+        xr_binary_type(op, target, right, oline);
+    }
     node <- nd_new_full(57, line, tw, target, right, op);
     nd_set(node, 6, at_flags(tw, nd_get(right, 1)));
     $ret node;
@@ -24869,6 +25122,51 @@ $fn:"xt_rt_panic"() -> int64 {
 $fn:"xt_rt_unreachable"() -> int64 {
     $ret em_bytes("\xbf\x02\x00\x00\x00\x48\x8d\x35\x18\x00\x00\x00\xba\x22\x00\x00\x00\xb8\x01\x00\x00\x00\x0f\x05\xbf\x01\x00\x00\x00\xb8\xe7\x00\x00\x00\x0f\x05\x76\x65\x74\x72\x61\x3a\x20\x72\x75\x6e\x74\x69\x6d\x65\x20\x74\x72\x61\x70\x20\x28\x75\x6e\x72\x65\x61\x63\x68\x61\x62\x6c\x65\x29\x0a", 70);
 }
+
+# xt_power_loop() -> offset of the first byte; mov rcx, rax ; mov eax, 1 ; test rbx, rbx ; jz 2f ; 1: test bl, 1 ; jz 3f ; imul rax, rcx ; 3: imul rcx, rcx ; shr rbx, 1 ; jnz 1b ; 2: (rax <- rax ** rbx, unsigned 64 bit exponent, wrapping products) (31 bytes)
+$fn:"xt_power_loop"() -> int64 {
+    $ret em_bytes("\x48\x89\xc1\xb8\x01\x00\x00\x00\x48\x85\xdb\x74\x12\xf6\xc3\x01\x74\x04\x48\x0f\xaf\xc1\x48\x0f\xaf\xc9\x48\xd1\xeb\x75\xee", 31);
+}
+
+# xt_rotate_left_64() -> offset of the first byte; rol rax, cl (3 bytes)
+$fn:"xt_rotate_left_64"() -> int64 {
+    $ret em_bytes("\x48\xd3\xc0", 3);
+}
+
+# xt_rotate_right_64() -> offset of the first byte; ror rax, cl (3 bytes)
+$fn:"xt_rotate_right_64"() -> int64 {
+    $ret em_bytes("\x48\xd3\xc8", 3);
+}
+
+# xt_rotate_left_32() -> offset of the first byte; rol eax, cl (2 bytes)
+$fn:"xt_rotate_left_32"() -> int64 {
+    $ret em_bytes("\xd3\xc0", 2);
+}
+
+# xt_rotate_right_32() -> offset of the first byte; ror eax, cl (2 bytes)
+$fn:"xt_rotate_right_32"() -> int64 {
+    $ret em_bytes("\xd3\xc8", 2);
+}
+
+# xt_rotate_left_16() -> offset of the first byte; rol ax, cl (3 bytes)
+$fn:"xt_rotate_left_16"() -> int64 {
+    $ret em_bytes("\x66\xd3\xc0", 3);
+}
+
+# xt_rotate_right_16() -> offset of the first byte; ror ax, cl (3 bytes)
+$fn:"xt_rotate_right_16"() -> int64 {
+    $ret em_bytes("\x66\xd3\xc8", 3);
+}
+
+# xt_rotate_left_8() -> offset of the first byte; rol al, cl (2 bytes)
+$fn:"xt_rotate_left_8"() -> int64 {
+    $ret em_bytes("\xd2\xc0", 2);
+}
+
+# xt_rotate_right_8() -> offset of the first byte; ror al, cl (2 bytes)
+$fn:"xt_rotate_right_8"() -> int64 {
+    $ret em_bytes("\xd2\xc8", 2);
+}
 # ---- part: memory_templates ----
 # PART memory_templates
 # LEVEL L0
@@ -26312,6 +26610,8 @@ $fn:"cg_binary_end"(int64 op, int64 flag) -> int64 {
             tp_shr_rax_cl();
         }
     }
+    $if (op == 17) { xt_power_loop(); }
+    $if (op == 18 || op == 19) { cg_rotate(op, flag); }
     $if (op >= 9 && op <= 14) { cg_compare(op, flag); }
     $if (op == 15 || op == 16) { cg_divide(op, flag); }
     $ret 0;
@@ -26654,6 +26954,31 @@ $fn:"cg_finish"() -> int64 {
     rs_emit_all();
     im_layout();
     im_resolve();
+    $ret 0;
+}
+
+# cg_rotate(op, flag) -> 0; the value is in rax and the count in rbx: rotate rax left (BOP_ROL) or right (BOP_ROR) inside the width of the left operand. flag is the
+# width in bits (8, 16, 32, 64) plus 256 for a signed type; 0 means 64. The hardware takes the count modulo the width; the result is made canonical for the type.
+$fn:"cg_rotate"(int64 op, int64 flag) -> int64 {
+    $var: int64 w <- flag & 255;
+    $var: int64 sg <- flag >&s 8;
+    tp_mov_rcx_rbx();
+    $if (w == 0 || w >= 64) {
+        $if (op == 18) { xt_rotate_left_64(); } $else { xt_rotate_right_64(); }
+        $ret 0;
+    }
+    $if (w == 32) {
+        $if (op == 18) { xt_rotate_left_32(); } $else { xt_rotate_right_32(); }
+        $if (sg != 0) { cg_narrow(5); }
+        $ret 0;
+    }
+    $if (w == 16) {
+        $if (op == 18) { xt_rotate_left_16(); } $else { xt_rotate_right_16(); }
+        $if (sg != 0) { cg_narrow(4); } $else { cg_narrow(6); }
+        $ret 0;
+    }
+    $if (op == 18) { xt_rotate_left_8(); } $else { xt_rotate_right_8(); }
+    $if (sg != 0) { cg_narrow(3); } $else { cg_narrow(1); }
     $ret 0;
 }
 # ---- part: codegen_extensions ----
@@ -28313,6 +28638,10 @@ $fn:"te_binary_op"(int64 tok) -> int64 {
     $if (tok == 79) { $ret 13; }
     $if (tok == 80) { $ret 14; }
     $if (tok == 67) { $ret 15; }
+    $if (tok == 192) { $ret 17; }
+    $if (tok == 194) { $ret 18; }
+    $if (tok == 195) { $ret 19; }
+    $if (tok == 193) { $ret 6; }
     $ret 16;
 }
 
@@ -28327,6 +28656,9 @@ $fn:"te_flag"(int64 tok, int64 flags) -> int64 {
     }
     $if (tok == 67 || tok == 68) {
         $ret at_signed(flags);
+    }
+    $if (tok == 194 || tok == 195) {
+        $ret te_rotate_flag(at_flag_left(flags));
     }
     $ret 0;
 }
@@ -28541,6 +28873,14 @@ $fn:"te_finish"() -> int64 {
     pd_finish();
     cg_finish();
     $ret 0;
+}
+
+# te_rotate_flag(kind) -> the flag of a rotate: the width in bits of the left operand kind (a literal is 64) plus 256 when the kind is signed.
+$fn:"te_rotate_flag"(int64 kind) -> int64 {
+    $var: int64 w <- 64;
+    $if (kind != 8) { w <- sz_width(kind); }
+    $if (kind != 8 && sz_signed(kind) != 0) { $ret w + 256; }
+    $ret w;
 }
 # ---- part: tree_extensions ----
 # PART tree_extensions

@@ -44,8 +44,8 @@ $fn:"xl_note"(int64 kind) -> int64 {
 
 # ---- operators
 
-# xl_op_kind(c, c2, c3, c4) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
-$fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
+# xl_op_kind(c, c2, c3, c4, c5) -> the kind and length of the new operator that starts with these bytes, as kind + 256 * length; 0 when none. The fat arrow (feature matches) and the at sign (feature preludes) are tested first; the scanner reaches this only at the start of a token, so the second byte of == or <= never starts an arrow.
+$fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4, int64 c5) -> int64 {
     $if (c == CH_SLASH && c2 == CH_EQ && lv_on_six(FT_FLOATS) != 0 && lv_on(FT_ASSIGNOPS) != 0) {
         $ret TK_OP_SLASHEQ + 512;
     }
@@ -69,6 +69,41 @@ $fn:"xl_op_kind"(int64 c, int64 c2, int64 c3, int64 c4) -> int64 {
     }
     $if (c == CH_EQ && c2 != CH_EQ && lv_on(FT_ENUMS) != 0) {
         $ret TK_OP_ASSIGN + 256;
+    }
+    $if (c == CH_STAR && c2 == CH_STAR && xl_operand_ended() == 0) {
+        $ret 0;
+    }
+    $if (c == CH_STAR && c2 == CH_STAR) {
+        $if (c3 == CH_EQ && lv_on(FT_ASSIGNOPS) != 0) { $ret TK_OP_STARSTAREQ + 768; }
+        $ret TK_OP_STARSTAR + 512;
+    }
+    $if (c == CH_CARET && c2 == CH_CARET) {
+        $if (c3 == CH_EQ && lv_on(FT_ASSIGNOPS) != 0) { $ret TK_OP_CARETCARETEQ + 768; }
+        $ret TK_OP_CARETCARET + 512;
+    }
+    $if (c == CH_LT && c2 == CH_AMP && c3 == CH_SMALL_R) {
+        $if (c4 == CH_EQ && lv_on(FT_ASSIGNOPS) != 0) { $ret TK_OP_ROLEQ + 1024; }
+        $ret TK_OP_ROL + 768;
+    }
+    $if (c == CH_GT && c2 == CH_AMP && c3 == CH_SMALL_R) {
+        $if (c4 == CH_EQ && lv_on(FT_ASSIGNOPS) != 0) { $ret TK_OP_ROREQ + 1024; }
+        $ret TK_OP_ROR + 768;
+    }
+    $if (c == CH_LT && c2 == CH_LT && c3 == CH_AMP && c4 == CH_SMALL_S) {
+        $if (c5 == CH_EQ && lv_on(FT_ASSIGNOPS) != 0) { $ret TK_OP_BUFSHLEQ + 1280; }
+        $ret TK_OP_BUFSHL + 1024;
+    }
+    $if (c == CH_GT && c2 == CH_GT && c3 == CH_AMP && c4 == CH_SMALL_S) {
+        $if (c5 == CH_EQ && lv_on(FT_ASSIGNOPS) != 0) { $ret TK_OP_BUFSHREQ + 1280; }
+        $ret TK_OP_BUFSHR + 1024;
+    }
+    $if (c == CH_LT && c2 == CH_LT && c3 == CH_AMP && c4 == CH_SMALL_R) {
+        $if (c5 == CH_EQ && lv_on(FT_ASSIGNOPS) != 0) { $ret TK_OP_BUFROLEQ + 1280; }
+        $ret TK_OP_BUFROL + 1024;
+    }
+    $if (c == CH_GT && c2 == CH_GT && c3 == CH_AMP && c4 == CH_SMALL_R) {
+        $if (c5 == CH_EQ && lv_on(FT_ASSIGNOPS) != 0) { $ret TK_OP_BUFROREQ + 1280; }
+        $ret TK_OP_BUFROR + 1024;
     }
     $if (lv_on(FT_ASSIGNOPS) == 0) {
         $ret 0;
@@ -108,7 +143,7 @@ $fn:"xl_oper"(int64 cur) -> int64 {
     $if (st_get(SL_LANG) < 1) {
         $ret 0;
     }
-    res <- xl_op_kind(load_u8(cur), lx_byte(cur + 1), lx_byte(cur + 2), lx_byte(cur + 3));
+    res <- xl_op_kind(load_u8(cur), lx_byte(cur + 1), lx_byte(cur + 2), lx_byte(cur + 3), lx_byte(cur + 4));
     $if (res == 0) {
         $ret 0;
     }
@@ -870,4 +905,12 @@ $fn:"xl_hexfloat"(int64 cur) -> int64 {
     }
     lx_put(TK_FLOATBITS, bits, cur - st_get(SL_LX_BASE), p - cur);
     $ret p;
+}
+
+# xl_operand_ended() -> 1 when the previous real token ends an operand (a name, a literal, a closing parenthesis or bracket, true or false): then ** is the
+# power operator; after anything else the two stars are two prefix dereferences (**p).
+$fn:"xl_operand_ended"() -> int64 {
+    $var: int64 k <- st_get(SL_XL_PREV);
+    $ret k == TK_IDENT || k == TK_INT || k == TK_STR || k == TK_OP_RPAREN || k == TK_OP_RBRACK || k == TK_KW_TRUE || k == TK_KW_FALSE
+        || k == TK_CHAR || k == TK_FLOAT || k == TK_FLOATBITS || k == TK_STRVAL || k == TK_BYTESTR || k == TK_CSTR;
 }

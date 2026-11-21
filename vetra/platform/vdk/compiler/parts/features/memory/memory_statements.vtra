@@ -41,7 +41,15 @@ $fn:"xq_store_op"(int64 target, int64 line) -> int64 {
     tc_next();
     right <- pe_expr();
     tc_expect(TK_OP_SEMI);
-    xr_binary_type(op, target, right, oline);
+    $if (op == TK_OP_CARETCARET) {
+        $if (ty_kind(tw) != TY_BOOL || ty_kind(nd_get(right, NF_TYPE)) != TY_BOOL) {
+            dg_fail_id(MSG_OPERATOR_BOOL_OPERANDS, oline);
+        }
+    } $else $if (of_is_family(op) != 0) {
+        of_binary(op, target, right, oline);
+    } $else {
+        xr_binary_type(op, target, right, oline);
+    }
     node <- nd_new_full(ND_MEM_STORE_OP, line, tw, target, right, op);
     nd_set(node, NF_D, at_flags(tw, nd_get(right, NF_TYPE)));
     $ret node;

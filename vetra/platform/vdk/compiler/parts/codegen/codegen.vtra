@@ -245,6 +245,8 @@ $fn:"cg_binary_end"(int64 op, int64 flag) -> int64 {
             tp_shr_rax_cl();
         }
     }
+    $if (op == BOP_POW) { xt_power_loop(); }
+    $if (op == BOP_ROL || op == BOP_ROR) { cg_rotate(op, flag); }
     $if (op >= BOP_EQ && op <= BOP_GE) { cg_compare(op, flag); }
     $if (op == BOP_DIV || op == BOP_MOD) { cg_divide(op, flag); }
     $ret 0;
@@ -587,5 +589,30 @@ $fn:"cg_finish"() -> int64 {
     rs_emit_all();
     im_layout();
     im_resolve();
+    $ret 0;
+}
+
+# cg_rotate(op, flag) -> 0; the value is in rax and the count in rbx: rotate rax left (BOP_ROL) or right (BOP_ROR) inside the width of the left operand. flag is the
+# width in bits (8, 16, 32, 64) plus 256 for a signed type; 0 means 64. The hardware takes the count modulo the width; the result is made canonical for the type.
+$fn:"cg_rotate"(int64 op, int64 flag) -> int64 {
+    $var: int64 w <- flag & 255;
+    $var: int64 sg <- flag >&s 8;
+    tp_mov_rcx_rbx();
+    $if (w == 0 || w >= 64) {
+        $if (op == BOP_ROL) { xt_rotate_left_64(); } $else { xt_rotate_right_64(); }
+        $ret 0;
+    }
+    $if (w == 32) {
+        $if (op == BOP_ROL) { xt_rotate_left_32(); } $else { xt_rotate_right_32(); }
+        $if (sg != 0) { cg_narrow(NK_INT32); }
+        $ret 0;
+    }
+    $if (w == 16) {
+        $if (op == BOP_ROL) { xt_rotate_left_16(); } $else { xt_rotate_right_16(); }
+        $if (sg != 0) { cg_narrow(NK_INT16); } $else { cg_narrow(NK_UINT16); }
+        $ret 0;
+    }
+    $if (op == BOP_ROL) { xt_rotate_left_8(); } $else { xt_rotate_right_8(); }
+    $if (sg != 0) { cg_narrow(NK_INT8); } $else { cg_narrow(NK_UINT8); }
     $ret 0;
 }

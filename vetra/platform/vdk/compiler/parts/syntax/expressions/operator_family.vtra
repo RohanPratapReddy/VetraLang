@@ -1,0 +1,69 @@
+# PART operator_family
+# LEVEL L0
+# OWNER bootstrap-parser
+# REQUIRES state,diagnostics,levels,token_cursor,nodes,sized_integers,types,attribution,constants_evaluator,expression_parser
+# PROVIDES of_*
+# operator_family.vtra : the binary operators ** (power), ^^ (logical exclusive or), the scalar rotates <&r >&r and the buffer shift and rotate
+# operators <<&s >>&s <<&r >>&r (docs/conventions/constants,notations-and-operators.md sections 8 and 15.1). One builder serves the expression
+# parser and the compound assignment statement, so  a OP= b  and  a <- a OP b  give the same node. ** and the rotates need integer operands;
+# ^^ takes two conditions and is exactly (a != 0) != (b != 0) with both sides always evaluated; the buffer forms need a buffer variable as
+# the left operand, which no expression of this compiler is, so they are the named refusal.
+
+# of_is_family(op) -> 1 when the binary operator token kind is one of the operators of this part.
+$fn:"of_is_family"(int64 op) -> int64 {
+    $ret op == TK_OP_STARSTAR || op == TK_OP_CARETCARET || op == TK_OP_ROL || op == TK_OP_ROR || (op >= TK_OP_BUFSHL && op <= TK_OP_BUFROR);
+}
+
+# of_int_operand(node) -> 1 when the expression node has an integer type (or the flexible literal type).
+$fn:"of_int_operand"(int64 node) -> int64 {
+    $var: int64 kind <- ty_kind(nd_get(node, NF_TYPE));
+    $ret sz_is_int(kind) != 0 || kind == TY_LIT;
+}
+
+# of_truth(node, line) -> a bool node for the condition node: the node itself when it is bool, else  node != 0.
+$fn:"of_truth"(int64 node, int64 line) -> int64 {
+    $var: int64 zero <- 0;
+    $var: int64 res <- 0;
+    $if (ty_kind(nd_get(node, NF_TYPE)) == TY_BOOL) { $ret node; }
+    zero <- nd_new_full(ND_INT, line, TY_LIT, 0, 0, 0);
+    res <- nd_new_full(ND_BINARY, line, TY_BOOL, node, zero, TK_OP_NE);
+    nd_set(res, NF_D, at_flags(nd_get(node, NF_TYPE), TY_LIT));
+    $ret res;
+}
+
+# of_negative_exponent(right) -> 1 when the exponent node is a literal expression with a negative value.
+$fn:"of_negative_exponent"(int64 right) -> int64 {
+    $var: int64 val <- 0;
+    $if (ty_kind(nd_get(right, NF_TYPE)) != TY_LIT) { $ret 0; }
+    st_set(SL_SZ_UNKNOWN, 0);
+    val <- sz_lit_eval(right);
+    $if (st_get(SL_SZ_UNKNOWN) != 0) { $ret 0; }
+    $ret val < 0;
+}
+
+# of_binary(op, left, right, line) -> the node of  left op right  for an operator of the family (of_is_family); the operand nodes are parsed.
+$fn:"of_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 node <- 0;
+    $var: int64 l <- 0;
+    $var: int64 r <- 0;
+    $if (op >= TK_OP_BUFSHL && op <= TK_OP_BUFROR) {
+        dg_fail_id(MSG_OPERATOR_BUFFER_OPERAND, line);
+    }
+    $if (op == TK_OP_CARETCARET) {
+        aq_logical_check(left, right, line);
+        l <- of_truth(left, line);
+        r <- of_truth(right, line);
+        node <- nd_new_full(ND_BINARY, line, TY_BOOL, l, r, TK_OP_NE);
+        nd_set(node, NF_D, at_flags(TY_BOOL, TY_BOOL));
+        $ret node;
+    }
+    $if (of_int_operand(left) == 0 || of_int_operand(right) == 0) {
+        dg_fail_id(MSG_OPERATOR_INTEGER_OPERANDS, line);
+    }
+    $if (op == TK_OP_STARSTAR && of_negative_exponent(right) != 0) {
+        dg_fail_id(MSG_OPERATOR_NEGATIVE_EXPONENT, line);
+    }
+    node <- nd_new_full(ND_BINARY, line, at_binary(op, nd_get(left, NF_TYPE), nd_get(right, NF_TYPE)), left, right, op);
+    nd_set(node, NF_D, at_flags(nd_get(left, NF_TYPE), nd_get(right, NF_TYPE)));
+    $ret node;
+}
