@@ -4,7 +4,7 @@ Facade `../memory.vtra`, part `limits.vtra`. Library document: `docs/platform/vv
 
 ## vmem core (wave A of the memory safety build waves, docs/engines/ledger/coverage.md)
 
-Import a part: `$import: $vvm::memory::store;` with roots `vvm`, `bt`, `sc`. Status values are int64: 0 or the E-number of the error band E8300..E8399 (`errors`). Tests: `tests/platform/vvm/memory` (10 units, see docs/engines/memory-safety-build-plan.md).
+Import a part: `$import: $vvm::memory::store;` with roots `vvm`, `bt`, `sc`. Status values are int64: 0 or the E-number of the error band E8300..E8399 (`errors`). Tests: `tests/platform/vvm/memory` (build document under docs/engines, memory safety).
 
 | Part | Contents |
 | :-- | :-- |

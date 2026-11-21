@@ -22,6 +22,8 @@ $buf[uint8:1048576] fl_tk_kind;
 $buf[uint32:1048576] fl_tk_a;
 $buf[uint32:1048576] fl_tk_b;
 $buf[uint32:1048576] fl_tk_line;
+$buf[uint8:1048576] fl_tk_kw;
+# fl_tk_kw: keyword refinement of an IDENT token: 1 true, 2 false (the keywords of the language that are spelled without a dollar); 0 otherwise
 $buf[uint32:65536] fl_tv_a;
 $buf[uint32:65536] fl_tv_b;
 $buf[uint32:65536] fl_tv_tok;
@@ -55,7 +57,7 @@ $fn:"fl_op_len"(&[uint8] s, uint64 p) -> uint64 {
     $if (fl_at(s, p, "||>")) { $ret 3; }
     $if (fl_at(s, p, "<&>") || fl_at(s, p, "-!>")) { $ret 3; }
     $if (fl_at(s, p, "===") || fl_at(s, p, "!==") || fl_at(s, p, ">>>") || fl_at(s, p, "<<<") || fl_at(s, p, ">==") || fl_at(s, p, "<==") || fl_at(s, p, "<=>") || fl_at(s, p, "<&r") || fl_at(s, p, ">&r") || fl_at(s, p, "<--") || fl_at(s, p, "-->") || fl_at(s, p, "->>")) { $ret 3; }
-    $if (fl_at(s, p, "++") || fl_at(s, p, "--") || fl_at(s, p, "~>") || fl_at(s, p, "*@") || fl_at(s, p, "%*") || fl_at(s, p, "@@") || fl_at(s, p, "@*") || fl_at(s, p, ":=") || fl_at(s, p, "*/") || fl_at(s, p, "^^") || fl_at(s, p, "-:") || fl_at(s, p, "-?")) { $ret 2; }
+    $if (fl_at(s, p, "++") || fl_at(s, p, "--") || fl_at(s, p, "~>") || fl_at(s, p, "*@") || fl_at(s, p, "/*") || fl_at(s, p, "%*") || fl_at(s, p, "@@") || fl_at(s, p, "@*") || fl_at(s, p, ":=") || fl_at(s, p, "*/") || fl_at(s, p, "^^") || fl_at(s, p, "-:") || fl_at(s, p, "-?")) { $ret 2; }
     $if (fl_at(s, p, "<&s=") || fl_at(s, p, ">&s=")) { $ret 4; }
     $if (fl_at(s, p, "<&s") || fl_at(s, p, ">&s") || fl_at(s, p, "//=") || fl_at(s, p, "..=") || fl_at(s, p, "<<=") || fl_at(s, p, ">>=") || fl_at(s, p, "...")) { $ret 3; }
     $if (fl_at(s, p, "->") || fl_at(s, p, "<-") || fl_at(s, p, "=>") || fl_at(s, p, "+=") || fl_at(s, p, "-=") || fl_at(s, p, "*=") || fl_at(s, p, "%=") || fl_at(s, p, "&=")
@@ -74,7 +76,7 @@ $fn:"fl_tok_add"(uint64 kind, uint64 a, uint64 b, uint64 line) {
     $if ((kind == FL_T_IDENT || kind == FL_T_INT || kind == FL_T_FLOAT || kind == FL_T_DOLLAR || kind == FL_T_LABEL) && b - a > FL_MAX_TOKEN_LEN) { kd <- FL_T_LONG; fl_stat[3] += 1; }
     $if ((kind == FL_T_STRING || kind == FL_T_CHAR) && b - a > FL_MAX_QUOTED_LEN) { kd <- FL_T_LONG; fl_stat[3] += 1; }
     $if (n >= FL_MAX_TOK) { fl_stat[2] <- 1; $ret; }
-    fl_tk_kind[n] <- kd as uint8; fl_tk_a[n] <- a as uint32; fl_tk_b[n] <- b as uint32; fl_tk_line[n] <- line as uint32;
+    fl_tk_kind[n] <- kd as uint8; fl_tk_kw[n] <- 0; fl_tk_a[n] <- a as uint32; fl_tk_b[n] <- b as uint32; fl_tk_line[n] <- line as uint32;
     fl_stat[0] <- n + 1;
     $ret;
 }
@@ -148,12 +150,13 @@ $fn:"fl_lex"(&[uint8] s) -> uint64 {
         c <- s[p] as uint64;
         $if (c == 10) { fl_eol_nl(s, p, line, ltok); line += 1; p += 1; ls <- p; ltok <- fl_stat[0]; }
         $else { $if (c == ' ' || c == '\t' || c == '\r') { p += 1; }
-        $else { $if (c == '#' || (c == '/' && fl_at(s, p, "//") && fl_blank(s, ls, p)) || fl_at(s, p, "/?")) {
+        $else { $if (c == '#' || fl_at(s, p, "/?")) {
+            $var: uint64 sl <- line;
             e <- p;
             $if (c == '/' && fl_at(s, p, "/?")) {
                 e <- p + 2;
                 $while (e + 1 < s.len && !(s[e] == '?' && s[e + 1] == '/')) { $if (s[e] == '\n') { line += 1; } e += 1; }
-                $if (e + 1 < s.len) { e += 2; fl_triv_add(1, p, e); } $else { e <- s.len; fl_tok_add(FL_T_BAD, p, e, line); fl_stat[3] += 1; }
+                $if (e + 1 < s.len) { e += 2; fl_triv_add(1, p, e); } $else { e <- s.len; fl_tok_add(FL_T_BAD, p, e, sl); fl_stat[3] += 1; }
             } $else {
                 $while (e < s.len && s[e] != '\n') { e += 1; }
                 fl_triv_add(0, p, e);
@@ -175,6 +178,15 @@ $fn:"fl_lex"(&[uint8] s) -> uint64 {
             $if (c == '0' && p + 1 < s.len && (s[p + 1] == 'x' || s[p + 1] == 'X' || s[p + 1] == 'b' || s[p + 1] == 'B' || s[p + 1] == 'o' || s[p + 1] == 'O')) {
                 e <- p + 2;
                 $while (e < s.len && (fl_is_hex(s[e] as uint64) || s[e] == '_')) { e += 1; }
+                $if (s[p + 1] == 'x' || s[p + 1] == 'X') {
+                    $var: uint64 hq <- e;
+                    $if (hq < s.len && s[hq] == '.') { hq += 1; $while (hq < s.len && (fl_is_hex(s[hq] as uint64) || s[hq] == '_')) { hq += 1; } }
+                    $if (hq < s.len && (s[hq] == 'p' || s[hq] == 'P')) {
+                        $var: uint64 hr <- hq + 1;
+                        $if (hr < s.len && (s[hr] == '+' || s[hr] == '-')) { hr += 1; }
+                        $if (hr < s.len && fl_is_digit(s[hr] as uint64)) { $while (hr < s.len && (fl_is_digit(s[hr] as uint64) || s[hr] == '_')) { hr += 1; } e <- hr; isf <- true; }
+                    }
+                }
             } $else {
                 $while (e < s.len && (fl_is_digit(s[e] as uint64) || s[e] == '_')) { e += 1; }
                 $if (e + 1 < s.len && s[e] == '.' && fl_is_digit(s[e + 1] as uint64)) {
@@ -186,14 +198,17 @@ $fn:"fl_lex"(&[uint8] s) -> uint64 {
                     $while (e < s.len && (fl_is_digit(s[e] as uint64) || s[e] == '_')) { e += 1; }
                 }
             }
+            $var: uint64 bodyend <- e;
             $while (e < s.len && fl_is_alnum(s[e] as uint64)) { e += 1; }
-            $if (isf) { fl_tok_add(FL_T_FLOAT, p, e, line); } $else { fl_tok_add(FL_T_INT, p, e, line); }
+            $if ((e == p + 2 && c == '0' && (s[p + 1] == 'x' || s[p + 1] == 'X' || s[p + 1] == 'b' || s[p + 1] == 'B' || s[p + 1] == 'o' || s[p + 1] == 'O'))) { fl_tok_add(FL_T_BAD, p, e, line); fl_stat[3] += 1; }
+            $else {             $if (isf) { fl_tok_add(FL_T_FLOAT, p, e, line); } $else { fl_tok_add(FL_T_INT, p, e, line); } }
             p <- e;
         }
         $else { $if (fl_is_alpha(c)) {
             e <- p;
             $while (e < s.len && fl_is_alnum(s[e] as uint64)) { e += 1; }
             pre <- 0;
+            $if (e - p == 1 && c == 'r' && e + 1 < s.len && s[e] == '#' && fl_is_alpha(s[e + 1] as uint64)) { e += 1; $while (e < s.len && fl_is_alnum(s[e] as uint64)) { e += 1; } }
             $if (e < s.len && (s[e] == '"' || s[e] == '\'') && e - p <= 2) {
                 $if (e - p == 1 && (c == 'b' || c == 'c' || c == 'r' || c == 'f' || c == 'u' || c == 'd' || c == 's')) { pre <- 1; }
                 $if (e - p == 2 && ((c == 'r' || c == 'b') && (s[p + 1] == 'f' || s[p + 1] == 'b' || s[p + 1] == 'r' || s[p + 1] == 'c'))) { pre <- 1; }
@@ -203,7 +218,7 @@ $fn:"fl_lex"(&[uint8] s) -> uint64 {
                 $var: uint64 end2 <- fl_quoted_end(s, e, q, 1, c == 'r' || s[p + 1] == 'r');
                 $if (end2 == 0) { fl_tok_add(FL_T_BAD, p, s.len, line); fl_stat[3] += 1; p <- s.len; }
                 $else { fl_tok_add(FL_T_STRING, p, end2, line); $while (p < end2) { $if (s[p] == '\n') { line += 1; } p += 1; } }
-            } $else { fl_tok_add(FL_T_IDENT, p, e, line); p <- e; }
+            } $else { fl_tok_add(FL_T_IDENT, p, e, line); $if (fl_stat[0] > 0 && fl_tk_kind[fl_stat[0] - 1] as uint64 == FL_T_IDENT) { $if (fl_at(s, p, "true") && e - p == 4) { fl_tk_kw[fl_stat[0] - 1] <- 1; } $if (fl_at(s, p, "false") && e - p == 5) { fl_tk_kw[fl_stat[0] - 1] <- 2; } } p <- e; }
         }
         $else { $if (c == '$') {
             e <- p + 1;

@@ -1,6 +1,17 @@
-$buf[uint8:32 numbuf;
+$fn:"slen"(ptr s) -> int64 {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n;
+}
+$fn:"puts"(ptr s) -> int64 {
+    $ret $sys_write(1, s, slen(s));
+}
+$fn:"eputs"(ptr s) -> int64 {
+    $ret $sys_write(2, s, slen(s));
+}
+$buf[uint8:32] numbuf;
 $fn:"put_i64"(int64 v) -> int64 {
-    $var: int64 i <- 31;
+    $var: int64 i <- 31
     $var: int64 neg <- 0;
     $var: int64 q <- 0;
     $var: int64 r <- 0;
@@ -26,12 +37,16 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"main"(int64	argc,	ptr	argv)	->	int64	{
-	$var:	int64	x	<-	4;
-	$if	(x	==	4)	{
-			x	<-	x	+	38;
-	}
-	put_i64(x);
-	put_nl();
-	$ret	0;
+$fn:"classify"(int64 n) -> int64 {
+    $if (n < 0) { puts("neg"); }
+    $else $if (n == 0) { puts("zero"); }
+    $else $if (n < 10) { puts("small"); }
+    $else $if (n < 100) { puts("medium"); }
+    $else { puts("large"); }
+    puts("\n");
+    $ret 0;
+}
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    classify(-5); classify(0); classify(7); classify(10); classify(99); classify(100); classify(12345);
+    $ret 0;
 }

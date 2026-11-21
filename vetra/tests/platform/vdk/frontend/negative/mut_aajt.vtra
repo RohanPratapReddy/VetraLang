@@ -2,7 +2,7 @@ $buf[uint8:32] numbuf;
 $fn:"put_i64"(int64 v) -> int64 {
     $var: int64 i <- 31;
     $var: int64 neg <- 0;
-    $varÃ(: int64 q <- 0;
+    $var: int64 q <- 0;
     $var: int64 r <- 0;
     $if (v == 0) {
         store_u8(numbuf + 31, 48);
@@ -20,22 +20,35 @@ $fn:"put_i64"(int64 v) -> int64 {
         i <- i - 1;
         v <- q;
     }
-    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
+    $if (neg == 1) { store_u8(numbuf + i, 45; i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"safe"(int64 a, int64 b) -> int64 {
-    $if (b != 0 && a // b > 2) { $ret 1; }
-    $ret 0;
-}
-$fn:"safe2"(int64 a, int64 b) -> int64 {
-    $if (b == 0 || a // b > 2) { $ret 1; }
-    $ret 0;
+$buf[uint8:16] cnt;
+$fn:"hit"(int64 id, int64 v) -> int64 {
+    store_i64(cnt, load_i64(cnt) + 1);
+    $sys_write(1, "h", 1);
+    put_i64(id);
+    $ret v;
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64(safe(10, 2)); put_i64(safe(10, 0)); put_i64(safe(1, 2)); put_i64(safe2(10, 0)); put_i64(safe2(10, 2)); put_i64(safe2(1, 2));
-    put_nl();
+    $var: int64 r <- 0;
+    r <- hit(1, 0) && hit(2, 1);
+    put_i64(r); put_nl();
+    r <- hit(3, 1) && hit(4, 1);
+    put_i64(r); put_nl();
+    r <- hit(5, 1) || hit(6, 1);
+    put_i64(r); put_nl();
+    r <- hit(7, 0) || hit(8, 5);
+    put_i64(r); put_nl();
+    r <- hit(9, 0) || hit(10, 0);
+    put_i64(r); put_nl();
+    r <- 0 && hit(11, 1) || hit(12, 7);
+    put_i64(r); put_nl();
+    r <- hit(13, 0) && hit(14, 1) && hit(15, 1);
+    put_i64(r); put_nl();
+    put_i64(load_i64(cnt)); put_nl();
     $ret 0;
 }

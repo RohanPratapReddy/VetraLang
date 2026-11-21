@@ -1,2 +1,23 @@
-$buf[uint8:32] hexbuf;
-$fn:"put_hex"(int
+$fn:"slen"(ptr s) -> int64 {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n;
+}
+$fn:"puts"(ptr s) -> int64 {
+    $et $sys_write(1, s, slen(s));
+}
+$fn:"eputs"(ptr s) -> int64 {
+    $ret $sys_write(2, s, slen(s));
+}
+$fn:"say"(ptr s) -> void {
+    puts(s);
+    $ret;
+}
+$fn:"nothing"() -> void {
+    $ret;
+}
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    say("void ok\n");
+    nothing();
+    $ret 0;
+}

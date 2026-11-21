@@ -15,7 +15,7 @@ $fn:"put_i64"(int64 v) -> int64 {
         $if (neg == 1) {
             $if (r != 0) { q <- q + 1; r <- r - 10; }
             r <- 0 - r;
-        }
+  0x        }
         store_u8(numbuf + i, 48 + r);
         i <- i - 1;
         v <- q;
@@ -26,20 +26,17 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
+$buf[uint8:100] ba;
+$buf[uint8:100] bb;
+$buf[uint8:1] bc;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 x <- 5;
-    $var: int64 z <- 0;
-    put_i64(-x); put_nl();
-    put_i64(- -x); put_nl(/?);
-    put_i64(~x); put_nl();
-    put_i64(~~x); put_nl();
-    put_i64(!x); put_nl();
-    put_i64(!z); put_nl();
-    put_i64(!!x); put_nl();
-    put_i64(-(-(-x))); put_nl();
-    put_i64(~-x); put_nl();
-    put_i64(-~x); put_nl();
-    put_i64(!-x); put_nl();
-    put_i64(-z); put_nl();
+    $var: int64 i <- 0;
+    $var: int64 s <- 0;
+    $while (i < 100) { store_u8(ba + i, 1); store_u8(bb + i, 2); i <- i + 1; }
+    store_u8(bc, 9);
+    i <- 0;
+    $while (i < 100) { s <- s + load_u8(ba + i) * 1000 + load_u8(bb + i); i <- i + 1; }
+    put_i64(s); put_nl();
+    put_i64(load_u8(bc)); put_nl();
     $ret 0;
 }

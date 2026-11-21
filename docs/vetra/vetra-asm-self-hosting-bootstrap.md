@@ -248,7 +248,7 @@ At this point, `./build/stage1_vetrac` is a **native compiler written in Vetra, 
 # 5. STEP 5 — FINAL COMPILER IN FULL VETRA (`Language-1`)
 
 Using `stage1_vetrac`, Vetra compiles the complete production codebase defined in [`vetra-codebase-scaffolding.md`](vetra-codebase-scaffolding.md):
-- `vetra/engine_controls/`, `vetra/compiler/`, `vetra/engines/` (including `$vmem`, `vetragot`, async clones, ECC/hot checkpointing, WUBE, `$borrow_checker`, `$vm`, `$dbg`), `vetra/std/` (one package per `docs/std` spec document, 129 documents), and `vetra/non_std/` (one package per `docs/non-std` document, 16).
+- `vetra/engine_controls/`, `vetra/compiler/`, `vetra/engines/` (including `$vmem`, `vetragot`, async clones, ECC/hot checkpointing, autograd engine, `$borrow_checker`, `$vm`, `$dbg`), `vetra/std/` (one package per `docs/std` spec document, 129 documents), and `vetra/non_std/` (one package per `docs/non-std` document, 16).
 - Full `Language-1` features are now active: `$cls`, `$trait`, `$stmac`, `$routine*`, `$pl`/`$ppl`, `if $comptime`, `$spec` generics, and six-tier `$vmem` execution.
 
 ---
@@ -363,7 +363,7 @@ Every engine in `docs/engines/` maps across bootstrap availability, `Vetra-0` se
 | **13** | [`tensor-engine.md`](../engines/tensor-engine.md) | **Stage 2+** | Deferred (no multidimensional tensor contractions during stage-0/1 compiler self-hosting) | Fused Tensor Engine (`@`, `@*`, `@@`, `*@`, `$diagconv`, `$einsum`, zero-wait streaming DMA) |
 | **14** | [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) | **Stage 1 (`sha256` self-test) / Stage 2+** | Exit-code shell harness + deterministic `Stage 2 == Stage 3` hash check | Asynchronous `$test` runner, non-blocking fuzzing worker pools & PMU benchmark timers |
 | **15** | [`translational-engine.md`](../engines/translational-engine.md) | **Stage 2+** | Zero foreign-language dependency (pure ASM + `Vetra-0` seed) | Polyglot C/Python/Rust/JS/Go FFI + `.pt`/`.safetensors`/`.onnx` stores with non-blocking async FFI |
-| **16** | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | **Stage 2+** | Deferred (no ML/DL tensors during compiler self-hosting) | Asynchronous reverse-mode autodiff, non-blocking parameter updates, `$async_shadow_ring` gradient synchronization |
+| **16** | [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) | **Stage 2+** | Deferred (no ML/DL tensors during compiler self-hosting) | Asynchronous reverse-mode autodiff, non-blocking parameter updates, `$async_shadow_ring` gradient synchronization |
 
 ---
 

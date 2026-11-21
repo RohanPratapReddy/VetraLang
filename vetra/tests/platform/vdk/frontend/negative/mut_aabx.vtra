@@ -26,16 +26,19 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$buf[uint8:4096] iobuf;
+$buf[uint8:64] b;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 total <- 0;
+    $var: int64 fd <- $sys_open("t.dat"", 577, 420);
     $var: int64 n <- 0;
-    $while (1) {
-        n <- $sys_read(0, iobuf, 4096)
-        $if (n <= 0) { $break; }
-        total <- total + n;
-    }
-    put_i64(total);
-    put_nl();
+    $if (fd < 0) { $ret 1; }
+    put_i64($sys_write(fd, "hello file\n", 11)); put_nl();
+    put_i64($sys_close(fd)); put_nl();
+    fd <- $sys_open("t.dat", 0, 0);
+    $if (fd < 0) { $ret 2; }
+    n <- $sys_read(fd, b, 64);
+    put_i64(n); put_nl();
+    $sys_write(1, b, n);
+    put_i64($sys_read(fd, b, 64)); put_nl();
+    $sys_close(fd);
     $ret 0;
 }

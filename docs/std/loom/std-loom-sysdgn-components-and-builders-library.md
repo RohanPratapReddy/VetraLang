@@ -55,7 +55,7 @@ $impl: ConsistentHashData {
         $ret h ^ (h >> 30);
     };
 
-    // Lamping-Veach Jump Consistent Hash: O(ln n) time, zero memory, monotonic bucket shift
+    # Lamping-Veach Jump Consistent Hash: O(ln n) time, zero memory, monotonic bucket shift
     @vmem($tier0_cache)
     COMPUTE $fn jump_consistent_hash(key_u64 : uint64, num_buckets : int32) -> int32 {
         $let k : uint64 = key_u64;
@@ -69,7 +69,7 @@ $impl: ConsistentHashData {
         $ret b : int32;
     };
 
-    // Highest Random Weight (HRW / Rendezvous) deterministic top-k node selection
+    # Highest Random Weight (HRW / Rendezvous) deterministic top-k node selection
     @vmem($tier1_ram)
     COMPUTE $fn hrw_select(key : $slice[uint8], candidates : $slice[$str], top_k : usize) -> $vec[$str] {
         $let scored : $vec[$tuple[uint64, $str]] = $vec::new();
@@ -148,7 +148,7 @@ $cls: MessageQueueBroker {
     $compose: [MessageQueueBrokerData];
 }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier1_ram)
 $struct: VolatileCacheClusterData {
@@ -206,7 +206,7 @@ $cls: DistributedTaskScheduler {
     $compose: [DistributedTaskSchedulerData];
 }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier1_ram)
 $struct: PoolAutoscalingServicerData {
@@ -234,7 +234,7 @@ $cls: PoolAutoscalingServicer {
     $compose: [PoolAutoscalingServicerData];
 }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier3_nvme)
 $struct: CdnEdgeServiceData {
@@ -284,7 +284,7 @@ $impl: ServiceRegistryData {
 
 $cls: ServiceRegistryManager { $compose: [ServiceRegistryData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier0_cache)
 $struct: SplitDnsResolverData {
@@ -304,7 +304,7 @@ $impl: SplitDnsResolverData {
 
 $cls: SplitDnsResolver { $compose: [SplitDnsResolverData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 $enum: LbAlgorithm : uint8 {
     LB_P2C_LEAST_REQUEST = 1; // Power-of-Two Choices (default internal client-side)
@@ -321,7 +321,7 @@ $struct: LoadBalancerSuiteData {
 }
 
 $impl: LoadBalancerSuiteData {
-    // Client-side swarm-node-runtime::lb selector (zero internal LB proxy hop!)
+    # Client-side swarm-node-runtime::lb selector (zero internal LB proxy hop!)
     @vmem($tier0_cache)
     COMPUTE $fn pick_p2c_endpoint(
         inflight_a : uint32, inflight_b : uint32,
@@ -334,7 +334,7 @@ $impl: LoadBalancerSuiteData {
 
 $cls: LoadBalancerSuite { $compose: [LoadBalancerSuiteData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier1_ram)
 $struct: ApiGatewayControllerData {
@@ -373,7 +373,7 @@ $impl: DistributedRelationalDbData {
 
 $cls: DistributedRelationalDb { $compose: [DistributedRelationalDbData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier5_storage)
 $struct: ObjectStorageClusterData {
@@ -390,7 +390,7 @@ $impl: ObjectStorageClusterData {
 
 $cls: ObjectStorageCluster { $compose: [ObjectStorageClusterData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier1_ram)
 $struct: DataShardingControllerData {
@@ -407,7 +407,7 @@ $impl: DataShardingControllerData {
 
 $cls: DataShardingController { $compose: [DataShardingControllerData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier1_ram)
 $struct: ReplicationCoordinatorData {
@@ -417,7 +417,7 @@ $struct: ReplicationCoordinatorData {
 }
 
 $impl: ReplicationCoordinatorData {
-    // Enforces Rule #2: Cache is never promoted or treated as a DB replica
+    # Enforces Rule #2: Cache is never promoted or treated as a DB replica
     COMPUTE $fn verify_durability_invariant() -> $res[bool, uint32] {
         $if $cslf.is_volatile_cache { $ret $ok(true); }
         $if $cslf.min_insync == 0 { $ret $err(0x00F0_0021); }
@@ -449,7 +449,7 @@ $impl: ObservabilityTelemetryHubData {
 
 $cls: ObservabilityTelemetryHub { $compose: [ObservabilityTelemetryHubData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 $enum: KvStoreTier : uint8 {
     KV_TIER1_ETCD_CP       = 1; // Orchestrator Raft control plane
@@ -471,7 +471,7 @@ $impl: ThreeTierKeyValueStoreData {
 
 $cls: ThreeTierKeyValueStore { $compose: [ThreeTierKeyValueStoreData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 $enum: RateLimitLayer : uint8 {
     RL_LAYER1_EDGE_ENVOY_VALKEY = 1; // Public Edge sliding-window
@@ -501,7 +501,7 @@ $impl: ThreeLayerRateLimiterData {
 
 $cls: ThreeLayerRateLimiter { $compose: [ThreeLayerRateLimiterData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier0_cache)
 $struct: UniversalIdServiceData {
@@ -543,7 +543,7 @@ $impl: SearchIndexServiceData {
 
 $cls: SearchIndexService { $compose: [SearchIndexServiceData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier3_nvme)
 $struct: StructuredLoggingPipelineData {
@@ -559,7 +559,7 @@ $impl: StructuredLoggingPipelineData {
 
 $cls: StructuredLoggingPipeline { $compose: [StructuredLoggingPipelineData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 $enum: ProxyMode : uint8 {
     PROXY_EDGE_REVERSE      = 1; // Edge (swarm-ingress-xd)

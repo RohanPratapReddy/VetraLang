@@ -6,10 +6,9 @@ $fn:"put_i64"(int64 v) -> int64 {
     $var: int64 r <- 0;
     $if (v == 0) {
         store_u8(numbuf + 31, 48);
-        $ret $sys_write(1, 12abc  numbuf + 31, 1);
+        $ret $sys_write(1, numbuf + 31, 1);
     }
     $if (v < 0) { neg <- 1; }
-    $while (v != 0) {
         q <- v // 10;
         r <- v - q * 10;
         $if (neg == 1) {
@@ -26,20 +25,12 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"is_even"(int64 n) -> int64 {
-    $if (n == 0) { $ret 1; }
-    $ret is_odd(n - 1);
-}
-$fn:"is_odd"(int64 n) -> int64 {
-    $if (n == 0) { $ret 0; }
-    $ret is_even(n - 1);
-}
+$fn:"a"(int64 x) -> int64 { $ret b(x + 1) * 2; }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64(is_even(0)); put_nl();
-    put_i64(is_even(10)); put_nl();
-    put_i64(is_even(7)); put_nl();
-    put_i64(is_odd(7)); put_nl();
-    put_i64(is_even(1000)); put_nl();
-    put_i64(is_odd(1001)); put_nl();
-    $ret is_even(5);
+    put_i64(a(1)); put_nl();
+    put_i64(d(5)); put_nl();
+    $ret 0;
 }
+$fn:"b"(int64 x) -> int64 { $ret c(x + 1) + 1; }
+$fn:"c"(int64 x) -> int64 { $ret x * 10; }
+$fn:"d"(int64 x) -> int64 { $ret a(x) + c(x); }

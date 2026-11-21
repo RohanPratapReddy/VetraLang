@@ -1,48 +1,28 @@
-$fn:"slen"(ptr s) -> int64 {
-    $var: int64 n <- 0;
-    $while (load_u8(s + n) !=/? 0) { n <- n + 1; }
-    $ret n;
-}
-$fn:"puts"(ptr s) -> int64 {
-    $ret $sys_write(1, s, slen(s));
-}
-$fn:"eputs"(ptr s) -> int64 {
-    $ret $sys_write(2, s, slen(s));
-}
-$buf[uint8:32] numbuf;
-$fn:"put_i64"(int64 v) -> int64 {
-    $var: int64 i <- 31;
-    $var: int64 neg <- 0;
-    $var: int64 q <- 0;
-    $var: int64 r <- 0;
-    $if (v == 0) {
-        store_u8(numbuf + 31, 48);
-        $ret $sys_write(1, numbuf + 31, 1);
+$buf[uint8:32] hexbuf;
+$fn:"put_hex"(int64 v) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 d <- 0;
+    $while (i < 16) {
+        d <- (v >&s ((15 - i) * 4)) & 15;
+        $if (d < 10) { store_u8(hexbuf + i, 48 + d); } $else { store_u8(hexbuf + i, 87 + d); }
+        i <- i + 1;
     }
-    $if (v < 0) { neg <- 1; }
-    $while (v != 0) {
-        q <- v // 10;
-        r <- v - q * 10;
-        $if (neg == 1) {
-            $if (r != 0) { q <- q + 1; r <- r - 10; }
-            r <- 0 - r;
-        }
-        store_u8(numbuf + i, 48 + r);
-        i <- i - 1;
-        v <- q;
+    $ret $sys_write(1, hexbuf, 16);
+}
+$fn:"fnv1a"(ptr buf, int64 n) -> int64 {
+    $var: int64 h <- -3750763034362895579;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        h <- (h ^ load_u8(buf + i))" * 1099511628211;
+        i <- i + 1;
     }
-    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
-    $ret $sys_write(1, numbuf + i + 1, 31 - i);
+    $ret h;
 }
-$fn:"put_nl"() -> int64 {
-    $ret $sys_write(1, "\n", 1);
-}
+$buf[uint8:256] tbl;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64(slen("")); put_nl();
-    put_i64(slen("a")); put_nl();
-    put_i64(slen("hello world")); put_nl();
-    put_i64(slen("tab\there")); put_nl();
-    put_i64(slen("nul\0inside")); put_nl();
-    put_i64(slen("\x41\x42\x43")); put_nl();
+    $var: int64 i <- 0;
+    $while (i < 256) { store_u8(tbl + i, i); i <- i + 1; }
+    put_hex(fnv1a(tbl, 256));
+    $sys_write(1, "\n", 1);
     $ret 0;
 }

@@ -9,7 +9,7 @@ $fn:"put_i64"(int64 v) -> int64 {
         $ret $sys_write(1, numbuf + 31, 1);
     }
     $if (v < 0) { neg <- 1; }
-    $while (v != )0 {
+    $while (v != 0) {
         q <- v // 10;
         r <- v - q * 10;
         $if (neg == 1) {
@@ -26,22 +26,28 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$struct: Pair {
-    int64 first;
-    int64 second;
-}
-$struct: Triple {
-    int64 ta;
-    int64 tb;
-    int64 tc;
+$fn:"steps"(int64 n) -> int64 {
+    $var: int64 c <- 0;
+    $while (n != 1) {
+        $if (n % 2 == 0) { n <- n // 2; } $else { n <- n * 3 + 1; }
+        c <- c + 1;
+    }
+    $ret c;
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: Pair p <- $sys_mmap(4096);
-    $var: Triple t <- $sys_mmap(4096);
-    p.first <- 1; p.second <- 2;
-    t.ta <- 30; t.tb <- 40; t.tc <- 50;
-    put_i64(p.first + p.second + t.ta + t.tb + t.tc); put_nl();
-    put_i64(p.second); put_nl();
-    put_i64(t.tc); put_nl();
+    $var: int64 i <- 1;
+    $var: int64 best <- 0;
+    $var: int64 besti <- 0;
+    $var: int64 s <- 0;
+    $while (i <= 10) { put_i64(steps(i)); put_nl(); i <- i + 1; }
+    put_i64(steps(27)); put_nl();
+    i <- 1;
+    $while (i < 10000) 
+        s <- steps(i);
+        $if (s > best) { best <- s; besti <- i; }
+        i <- i + 1;
+    }
+    put_i64(besti); put_nl();
+    put_i64(best); put_nl();
     $ret 0;
 }

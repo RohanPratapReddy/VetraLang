@@ -705,7 +705,7 @@ $cls: "AnalyticalMechanics" {
 }
 ```
 
-The Euler–Lagrange solver obtains $\partial L/\partial\dot q$, $\partial L/\partial q$ by WUBE reverse-mode autograd on the user closure (no finite-difference), forms the generalised mass matrix $M_{ij}=\partial^2L/\partial\dot q_i\partial\dot q_j$ by forward-over-reverse, and solves $M\ddot q=\ldots$ with Cholesky (non-SPD $M$ -> `ERR_MECH_SINGULAR_INERTIA`). `poisson_bracket` is $\sum_i(\partial_{q_i}f\,\partial_{p_i}g-\partial_{p_i}f\,\partial_{q_i}g)$, also by autograd.
+The Euler–Lagrange solver obtains $\partial L/\partial\dot q$, $\partial L/\partial q$ by the autograd engine reverse-mode autograd on the user closure (no finite-difference), forms the generalised mass matrix $M_{ij}=\partial^2L/\partial\dot q_i\partial\dot q_j$ by forward-over-reverse, and solves $M\ddot q=\ldots$ with Cholesky (non-SPD $M$ -> `ERR_MECH_SINGULAR_INERTIA`). `poisson_bracket` is $\sum_i(\partial_{q_i}f\,\partial_{p_i}g-\partial_{p_i}f\,\partial_{q_i}g)$, also by autograd.
 
 ### 10.3 Worked example: double pendulum via Euler-Lagrange and energy-drift check
 

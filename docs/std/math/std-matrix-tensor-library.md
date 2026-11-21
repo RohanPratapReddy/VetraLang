@@ -1060,5 +1060,5 @@ $bench: "linalg_einsum_bij_bjk_bik"(iterations: 1000, warmup: 50) { }       # co
 | NumPy object arrays executing arbitrary Python callables per element | `ObjectRef` dtype stores opaque handles only; no embedded interpreter, no GIL |
 | `numpy.matrix` (deprecated 2-D subclass) | superseded by `NDArray` + `matmul`; `*` is always elementwise |
 | `torch.nn`, `torch.optim`, `torch.utils.data` | live in `$std::ml` / `$std::dl`; this package is pure matrix/tensor math |
-| `torch.jit`/`torch.compile` tracing | compilation is the Vetra compiler's `$pl`/WUBE job, not a tensor-library API |
+| `torch.jit`/`torch.compile` tracing | compilation is the Vetra compiler's `$pl`/autograd engine job, not a tensor-library API |
 | Pickle-based `ndarray.dump` with arbitrary code execution | `dump` writes the safe `.npy` container only (no code objects) |

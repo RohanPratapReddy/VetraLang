@@ -21,8 +21,14 @@ sh "$HERE/build_unit.sh" "$HERE/tree_file.vtra" "$RUN/tree_file" || { echo "run.
 sh "$HERE/corpus.sh" "$RUN/parse_file" "$VETRA" "$DOCS" "${RESIDUE_LIST:-$RUN/residue.list}" "${CLASS_REPORT:-$RUN/classes.tsv}" || exit 1
 sh "$HERE/token_roundtrip.sh" "$RUN/tokens_file" "$VETRA/platform/vdk/frontend" || exit 1
 sh "$HERE/tree_roundtrip.sh" "$RUN/tokens_file" "$RUN/tree_file" "$VETRA/platform/vdk/frontend" || exit 1
-find "$VETRA/tests/platform/vdk/seed" -name "*.vtra" | sort | head -400 > "$RUN/difflist"
-sh "$HERE/diff_tokens.sh" "$RUN/tokens_file" "$BOOT_COMPILER" "$RUN/difflist" || echo "run.sh: differential token findings listed above (reported, see docs)"
+find "$VETRA/tests/platform/vdk/seed" "$VETRA/tests/platform/vdk/compiler" "$VETRA/tests/platform/vdk/frontend" -name "*.vtra" | sort | awk "NR % 3 == 1" > "$RUN/difflist"
+# unexplained token differences fail the run (listed level differences are in token_levels.table)
+sh "$HERE/diff_tokens.sh" "$RUN/tokens_file" "$BOOT_COMPILER" "$RUN/difflist" || exit 1
+find "$VETRA/tests/platform/vdk/seed" "$VETRA/tests/platform/vdk/compiler" -name "*.vtra" | sort | awk "NR % 5 == 2" | head -1200 > "$RUN/acclist"
+# the compiler accepts but the front end rejects: fails; compiler syntax rejects that the front end accepts are findings (see docs/platform/vdk/20)
+sh "$HERE/diff_accept.sh" "$RUN/parse_file" "$BOOT_COMPILER" "$RUN/acclist" || exit 1
+# independent negative oracle: cases written from the documented rules
+sh "$HERE/rules_negative.sh" "$RUN/parse_file" || exit 1
 sh "$HERE/mutate.sh" "$RUN/parse_file" "$VETRA/tests/platform/vdk/seed/end_to_end" "$RUN/mut" "${MUTANTS:-600}" 1 || exit 1
 sh "$HERE/build_unit.sh" "$HERE/convert_file.vtra" "$RUN/convert_file" || { echo "run.sh: converter build failed"; exit 1; }
 sh "$HERE/build_unit.sh" "$HERE/inode_flags.vtra" "$RUN/inode_flags" || { echo "run.sh: inode flags build failed"; exit 1; }

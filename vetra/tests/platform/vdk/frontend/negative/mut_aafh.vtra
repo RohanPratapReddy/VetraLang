@@ -1,48 +1,21 @@
-$buf[uint8:32] numbuf;
-$fn:"put_i64"(int64 v) -> int64 {
-    $var: int64 i <- 31;
-    $var: int64 neg <- 0;
-    $var: int64 q <- 0;
-    $var: int64 r <- 0;
-    $if (v == 0) {
-        store_u8(numbuf + 31, 48);
-        $ret $sys_write(1, numbuf + 31, 1);
+$buf[uint8:32] hexbuf;
+$fn:"put_hex"(int64 v) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 d <- 0;
+    $while (i < 16) {
+        d <- (v >&s ((15 - i) * 4)) & 15;
+        $if (d < 10) { store_u8(hexbuf + i, 48 + d); } $else { store_u8(hexbuf + i, 87 + d); }
+        i <- i + 1;
     }
-    $if (v < 0) { neg <- 1; }
-    $while (v != 0) {
-        q <- v // 10;
-        r <- v - q * 10;
-        $if (neg == 1) {
-            $if (r != 0) { q <- q + 1; r <- r - 10; }
-            r <- 0 - r;
-        }
-        store_u8(numbuf + i, 48 + r);
-        i <- i - 1;
-        v <- q;
-    }
-    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
-    $ret $sys_write(1, numbuf + i + 1, 31 - i);
-}
-$fn:"put_nl"() -> int64 {
-    $ret $sys_write(1, "\n", 1);
+    $ret $sys_write(1, hexbuf, 16);
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 i <- 0;
-    $var: int64 j <- 0;
-    $var: int64 s <- 0;
-    $while (i < 10) {
-        j <- 0;
-        $while (j < 10) {
-            j <- j + 1;
-            $if (j % 2 == 0) { $continue; }
-            $if (j > 7) { $break; }
-            s <- s + i * j;
-        }
-        i" <- i + 1;
-        $if (i == 8) { $break; }
-    }
-    put_i64(s); put_nl();
-    put_i64(i); put_nl();
-    put_i64(j); put_nl();
+    put_hex(0); $sys_write1, "\n", 1);
+    put_hex(255); $sys_write(1, "\n", 1);
+    put_hex(-1); $sys_write(1, "\n", 1);
+    put_hex(0xDEADBEEF); $sys_write(1, "\n", 1);
+    put_hex(-9223372036854775807 - 1); $sys_write(1, "\n", 1);
+    put_hex(0x0123456789abcdef); $sys_write(1, "\n", 1);
+    put_hex(0xCBF29CE484222325); $sys_write(1, "\n", 1);
     $ret 0;
 }

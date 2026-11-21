@@ -14,24 +14,28 @@ $fn:"put_i64"(int64 v) -> int64 {
         r <- v - q * 10;
         $if (neg == 1) {
             $if (r != 0) { q <- q + 1; r <- r - 10; }
-            r <- 0 - r;
+          /?  r <- 0 - r;
         }
         store_u8(numbuf + i, 48 + r);
         i <- i - 1;
         v <- q;
     }
-    $if (neg == 1) { store_u8(numbuf + i, 45); i/? <- i - 1; }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"a"(int64 x) -> int64 { $ret b(x + 1) * 2; }
+$buf[uint8:4096] iobuf;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64(a(1)); put_nl();
-    put_i64(d(5)); put_nl();
+    $var: int64 total <- 0;
+    $var: int64 n <- 0;
+    $while (1) {
+        n <- $sys_read(0, iobuf, 4096);
+        $if (n <= 0) { $break; }
+        total <- total + n;
+    }
+    put_i64(total);
+    put_nl();
     $ret 0;
 }
-$fn:"b"(int64 x) -> int64 { $ret c(x + 1) + 1; }
-$fn:"c"(int64 x) -> int64 { $ret x * 10; }
-$fn:"d"(int64 x) -> int64 { $ret a(x) + c(x); }

@@ -95,7 +95,7 @@ $struct: ProcessControlPlaneData {
 }
 
 $impl: ProcessControlPlaneData {
-    // Dispatches Redis Lua claim_step.lua with PG18 SKIP LOCKED fallback (FR-099) & optimistic version fence (FR-088)
+    # Dispatches Redis Lua claim_step.lua with PG18 SKIP LOCKED fallback (FR-099) & optimistic version fence (FR-088)
     @vmem($tier1_ram)
     ASYNC $fn claim_node_execution(
         execution_id     : $str,
@@ -174,7 +174,7 @@ $cls: FabricFrameCodec {
     $compose: [FabricFrameCodecData];
 }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier1_ram)
 $struct: PairwiseInteractionSpecData {
@@ -259,7 +259,7 @@ $cls: FatBinaryBundle {
     $compose: [FatBinaryBundleData];
 }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier1_ram)
 $struct: DComputeCoordinatorData {
@@ -314,7 +314,7 @@ $impl: HubIpcClientData {
 
 $cls: HubIpcClient { $compose: [HubIpcClientData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier1_ram)
 $struct: SwarmTemplateEngineData {
@@ -331,9 +331,9 @@ $impl: SwarmTemplateEngineData {
 
 $cls: SwarmTemplateEngine { $compose: [SwarmTemplateEngineData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
-// Compiles & executes .shs simulation files ([META], [ TOPOLOGY ], [ SCENARIO ], [ FAILURE_SCHEDULE ], [ ASSERTIONS ])
+# Compiles & executes .shs simulation files ([META], [ TOPOLOGY ], [ SCENARIO ], [ FAILURE_SCHEDULE ], [ ASSERTIONS ])
 @vmem($tier1_ram)
 $struct: SwarmSimulationRunnerData {
     $pub: sim_meta         : $str;
@@ -355,9 +355,9 @@ $impl: SwarmSimulationRunnerData {
 
 $cls: SwarmSimulationRunner { $compose: [SwarmSimulationRunnerData]; }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
-// Compiles & executes .sscl pipeline files ([ PIPELINE ], [ STAGES ], [ ARTIFACT_FLOW ], [ GATES ], [ ROLLBACK ])
+# Compiles & executes .sscl pipeline files ([ PIPELINE ], [ STAGES ], [ ARTIFACT_FLOW ], [ GATES ], [ ROLLBACK ])
 @vmem($tier1_ram)
 $struct: SwarmPipelineCompilerData {
     $pub: pipeline_name : $str;

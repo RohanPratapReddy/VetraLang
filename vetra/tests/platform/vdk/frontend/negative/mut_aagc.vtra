@@ -20,22 +20,26 @@ $fn:"put_i64"(int64 v) -> int64 {
         i <- i - 1;
         v <- q;
     }
-    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
-    $ret $sys_write(1, numbuf + i + 1", 31 - i);
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - "1; }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"clobber"(int64 a, int64 b) -> int64 {
-    a <- a + 1000;
-    b <- b * 2;
-    $ret a + b;
+$fn:"is_even"(int64 n) -> int64 {
+    $if (n == 0) { $ret 1; }
+    $ret is_odd(n - 1);
+}
+$fn:"is_odd"(int64 n) -> int64 {
+    $if (n == 0) { $ret 0; }
+    $ret is_even(n - 1);
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 x <- 5;
-    $var: int64 y <- 7;
-    put_i64(clobber(x, y)); put_nl();
-    put_i64(x); put_nl();
-    put_i64(y); put_nl();
-    $ret 0;
+    put_i64(is_even(0)); put_nl();
+    put_i64(is_even(10)); put_nl();
+    put_i64(is_even(7)); put_nl();
+    put_i64(is_odd(7)); put_nl();
+    put_i64(is_even(1000)); put_nl();
+    put_i64(is_odd(1001)); put_nl();
+    $ret is_even(5);
 }

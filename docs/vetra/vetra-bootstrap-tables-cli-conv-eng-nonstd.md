@@ -66,7 +66,7 @@
 | **33** | [`tensor-engine.md`](../engines/tensor-engine.md) | Stage 2 | Deferred (no tensors in Stage 0/1 compiler) | Fused Tensor Engine (`@`, `@@`, `$diagconv`, `$einsum`, DMA) | Intel AMX / ARM SME outer-product matrix contraction | Tensor Core `mma.sync` / TPU MXU `matmult` |
 | **34** | [`testing-and-benchmarking.md`](../engines/testing-and-benchmarking.md) | Stage 1 | Shell exit-code comparison harness | Asynchronous `$test` runner, property testing, PMU benchmarks | CPU cycle timers (`rdtsc` / `cntvct_el0`) | GPU kernel duration event timers |
 | **35** | [`translational-engine.md`](../engines/translational-engine.md) | Stage 2 | None (pure assembly seed) | Polyglot C/C++/Rust/Python/CUDA AST translation bridge | Cross-language C-ABI function call thunks | Polyglot PTX / SPIR-V intermediate emission |
-| **36** | [`weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md) | Stage 2 | Deferred (no ML in Stage 0/1 compiler) | Weights Update & Backpropagation Engine (WUBE, `E6004`..`E6007`) | Vectorized gradient accumulation loop | Tensor Core fused backward-pass contraction |
+| **36** | [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md) | Stage 2 | Deferred (no ML in Stage 0/1 compiler) | Weights Update & Backpropagation Engine (autograd engine, `E6004`..`E6007`) | Vectorized gradient accumulation loop | Tensor Core fused backward-pass contraction |
 
 ---
 
@@ -147,7 +147,7 @@ $fn:"verify_ccen_lowering_order"(bool conv_ok, bool eng_ok, bool cli_ok) -> Resu
 
 ## 3.1 Hyper-Async vs. Minimal Synchronous Gates
 
-Across `cli`, `conventions`, `engines`, and `non-std`, **only** required Vetra-internal and backend-necessary tasks execute synchronously—Phase-0 dunder/`E4001` validation, `$stmac` atomic `ActiveStatePointer` swaps, Ring-0 `__pipeline__` slot commits, capability/FFI barriers, strict WAL fsync, and hardware `DR0–DR7` breakpoint arming. **Everything else** (CLI DAG builds, parallel compiler passes, DB/network/virtio I/O, tensor/WUBE compute, and bottom-half handlers) executes asynchronously via `$intr`/`$intr_cycle` and `$async`/`$handle[T]`.
+Across `cli`, `conventions`, `engines`, and `non-std`, **only** required Vetra-internal and backend-necessary tasks execute synchronously—Phase-0 dunder/`E4001` validation, `$stmac` atomic `ActiveStatePointer` swaps, Ring-0 `__pipeline__` slot commits, capability/FFI barriers, strict WAL fsync, and hardware `DR0–DR7` breakpoint arming. **Everything else** (CLI DAG builds, parallel compiler passes, DB/network/virtio I/O, tensor/autograd engine compute, and bottom-half handlers) executes asynchronously via `$intr`/`$intr_cycle` and `$async`/`$handle[T]`.
 
 # 6. SPEC-SET COVERAGE CHECK (COMPUTED)
 
@@ -205,7 +205,7 @@ Syscall numbers are Linux `x86-64 / AArch64` unless stated; AArch64 uses the `as
 | 33 tensor | Same as row 8; tile loads need `arch_prctl(0x1023, 18)` on Linux for AMX. |
 | 34 testing | Cycle timers: x86 `rdtscp` (+ `lfence`) with invariant-TSC check (`CPUID.80000007H:EDX[8]`); AArch64 `mrs x0, cntvct_el0` + `cntfrq_el0` (usually 24-1000 MHz, not the core clock). |
 | 35 translational | C-ABI thunks follow SysV/Win64/AAPCS64 classification; struct return via hidden pointer. |
-| 36 WUBE | gradient accumulation `vfmadd231ps` loops; reductions use pairwise summation for determinism. |
+| 36 autograd engine | gradient accumulation `vfmadd231ps` loops; reductions use pairwise summation for determinism. |
 
 ## 7.4 `non-std` rows 37-52
 | Row | Facts |

@@ -1,18 +1,17 @@
 $buf[uint8:4096] iobuf;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
     $var: int64 n <- 0;
-    $var: int64 i <- 0;
-    $var: int64 c <- 0;]
+    $var: int64 off <- 0;[
+    $var: int64 w <- 0;
     $while (1) {
         n <- $sys_read(0, iobuf, 4096);
         $if (n <= 0) { $break; }
-        i <- 0;
-        $while (i < n) {
-            c <- load_u8(iobuf + i);
-            $if (c >= 97 && c <= 122) { store_u8(iobuf + i, c - 32); }
-            i <- i + 1;
+        off <- 0;
+        $while (off < n) {
+            w <- $sys_write(1, iobuf + off, n - off);
+            $if (w <= 0) { $ret 1; }
+            off <- off + w;
         }
-        $sys_write(1, iobuf, n);
     }
     $ret 0;
 }

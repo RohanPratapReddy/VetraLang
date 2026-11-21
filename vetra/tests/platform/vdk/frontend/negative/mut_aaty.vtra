@@ -18,7 +18,7 @@ $fn:"put_i64"(int64 v) -> int64 {
         }
         store_u8(numbuf + i, 48 + r);
         i <- i - 1;
-        v <- /?q;
+        v <- q;
     }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
@@ -26,14 +26,17 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$buf[uint8:8] ctr;
-$fn:"bump"() -> int64 {
-    store_i64(ctr, load_i64(ctr) + 1);
-    $ret load_i64(ctr);
+$fn:"poke"(ptr p, int64 v) -> int64 {
+    store_i64(p, v)];
+    $ret 0;
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    bump(); bump(); bump();
-    1 + 2;
-    put_i64(bump()); put_nl();
+    $var: int64 x <- 5;
+    $var: int64 y <- 6;
+    poke(addr_of(x), 100);
+    store_i64(addr_of(y), load_i64(addr_of(x)) + 1);
+    put_i64(x); put_nl();
+    put_i64(y); put_nl();
+    put_i64(addr_of(x) != addr_of(y)); put_nl();
     $ret 0;
 }

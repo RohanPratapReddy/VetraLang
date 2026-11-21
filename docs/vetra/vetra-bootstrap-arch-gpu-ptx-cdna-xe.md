@@ -761,10 +761,10 @@ Only required, necessary, and important Vetra-internal and GPU backend-necessary
 | Execution Mode | GPU (PTX / CDNA / Xe) Operations |
 | :--- | :--- |
 | **Minimal Synchronous Gates (Internal & Backend-Necessary Only)** | Host-side kernel launch descriptor & capability validation, Ring-0 `__pipeline__` command-ring slot commit (CUDA pushbuffer/doorbell, AQL header release-store + doorbell, Level Zero append), and intra-kernel SIMT synchronization fences (`bar.sync 0`/`fence.acq_rel.gpu`, `s_waitcnt`/`s_barrier`, gateway barrier) |
-| **Asynchronous Execution (`$intr`/`$intr_cycle` & `$async`)** | Non-blocking kernel stream dispatch, Hopper TMA (`cp.async.bulk.tensor`), `wgmma`/`tcgen05` MMA, CDNA async LDS (`buffer_load ... lds`), Xe SLM streaming, tensor/WUBE compute, and GPU-to-host completion `$intr` callbacks |
+| **Asynchronous Execution (`$intr`/`$intr_cycle` & `$async`)** | Non-blocking kernel stream dispatch, Hopper TMA (`cp.async.bulk.tensor`), `wgmma`/`tcgen05` MMA, CDNA async LDS (`buffer_load ... lds`), Xe SLM streaming, tensor/autograd engine compute, and GPU-to-host completion `$intr` callbacks |
 
 ## 6.7 Cross-Links
-[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) · [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md) · [`../engines/tensor-engine.md`](../engines/tensor-engine.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md) · [`../engines/execution-engine.md`](../engines/execution-engine.md) · [`../engines/weights-update-and-backpropagation-engine.md`](../engines/weights-update-and-backpropagation-engine.md)
+[`vetra-asm-self-hosting-bootstrap.md`](vetra-asm-self-hosting-bootstrap.md) · [`vetra-bootstrap-arch-aarch64.md`](vetra-bootstrap-arch-aarch64.md) · [`vetra-bootstrap-arch-tpu-soc.md`](vetra-bootstrap-arch-tpu-soc.md) · [`../engines/tensor-engine.md`](../engines/tensor-engine.md) · [`../engines/compilation-engine.md`](../engines/compilation-engine.md) · [`../engines/execution-engine.md`](../engines/execution-engine.md) · [`autograd-engine.md`](../adv-math-calc/calculus/grad/autograd-engine.md)
 
 ## 6.8 Compiler-Verified PTX / AMDGCN Fragments and Instruction Facts
 

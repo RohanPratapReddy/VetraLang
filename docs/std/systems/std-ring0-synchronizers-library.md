@@ -531,7 +531,7 @@ On bare metal there is no host kernel to defer to: the library's primitives are 
 
 ## 13.2 Dunders served
 
-Only engine dunders that need ordered commits are listed (registry: [`../../conventions/dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md), `.dmp/.fmt/vetra-dunders.md`). The others (`__comp_*__`, `__par_dep__`, `__dep_delta__`, `__dbg_*__`, `__wube_*__`, `__mk_*__`, `__nete_*__`, `__dbe_*__`) are configuration or compile-time singletons and use the library only as an ordinary consumer (rings, counters), not as a ring-0 owner. A user module can never declare, read or take the address of any of them (`E0801`..`E0808`); the engine reaches them through the sealed supervisor interface (`enqueue`, `commit`, `dequeue_next`, `depth`, `freeze`).
+Only engine dunders that need ordered commits are listed (registry: [`../../conventions/dunder-variables-and-special-identifiers.md`](../../conventions/dunder-variables-and-special-identifiers.md), `.dmp/.fmt/vetra-dunders.md`). The others (`__comp_*__`, `__par_dep__`, `__dep_delta__`, `__dbg_*__`, `__autograd_*__`, `__mk_*__`, `__nete_*__`, `__dbe_*__`) are configuration or compile-time singletons and use the library only as an ordinary consumer (rings, counters), not as a ring-0 owner. A user module can never declare, read or take the address of any of them (`E0801`..`E0808`); the engine reaches them through the sealed supervisor interface (`enqueue`, `commit`, `dequeue_next`, `depth`, `freeze`).
 
 | Dunder | What needs ordered commits | Primitive used | Progress | Context |
 | :--- | :--- | :--- | :--- | :--- |

@@ -3,7 +3,7 @@ $fn:"put_hex"(int64 v) -> int64 {
     $var: int64 i <- 0;
     $var: int64 d <- 0;
     $while (i < 16) {
-        d <- (v >&s ((15 - i) * 4)) & 15;
+        d <- (v >&s (15 - i) * 4)) & 15;
         $if (d < 10) { store_u8(hexbuf + i, 48 + d); } $else { store_u8(hexbuf + i, 87 + d); }
         i <- i + 1;
     }
@@ -18,11 +18,20 @@ $fn:"fnv1a"(ptr buf, int64 n) -> int64 {
     }
     $ret h;
 }
-$buf[[uint8:256] tbl;
+$buf[uint8:1048576] inbuf;
+$fn:"read_all"() -> int64 {
+    $var: int64 n <- 0;
+    $var: int64 r <- 0;
+    $while (1) {
+        r <- $sys_read(0, inbuf + n, 1048576 - n);
+        $if (r <= 0) { $break; }
+        n <- n + r;
+    }
+    $ret n;
+}
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 i <- 0;
-    $while (i < 256) { store_u8(tbl + i, i); i <- i + 1; }
-    put_hex(fnv1a(tbl, 256));
+    $var: int64 n <- read_all();
+    put_hex(fnv1a(inbuf, n));
     $sys_write(1, "\n", 1);
     $ret 0;
 }

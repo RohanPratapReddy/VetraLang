@@ -45,7 +45,7 @@ $impl: $frac {
 
     $static $fn: "new"(sign: bool, num: $_dtype, denom: $_dtype = 1) -> $frac($_dtype) { ... }
     $operator: "+"(other: $frac($_dtype)) -> $frac($_dtype) { ... }
-    $operator: "*"(other: $frac($_dtype)) -> $frac($_dtype) { /* sign <- $cslf.sign ^^ other.sign; ... */ }
+    $operator: "*"(other: $frac($_dtype)) -> $frac($_dtype) { ... }
     $operator: "<=>"(other: $frac($_dtype)) -> Ordering     { ... }
 }
 

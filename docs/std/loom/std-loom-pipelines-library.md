@@ -51,7 +51,7 @@ $enum: DagApprovalGateMode : u16 {
     QUORUMMOFN = 3
 };
 
-// Typed configuration blueprint for LoomDagPipelineEngine (pinned in $tier2_dram)
+# Typed configuration blueprint for LoomDagPipelineEngine (pinned in $tier2_dram)
 $struct: LoomDagPipelineEngineConfig {
     MaterializationStrategy mode;
     DagApprovalGateMode policy;
@@ -64,7 +64,7 @@ $struct: LoomDagPipelineEngineConfig {
     bool strict_fencing_enabled;
 };
 
-// Linear correlation lease, fencing token & completion ticket for LoomDagPipelineEngine
+# Linear correlation lease, fencing token & completion ticket for LoomDagPipelineEngine
 $struct: LoomDagPipelineEngineTicket {
     u128 correlation_id;
     u64 fencing_epoch;
@@ -73,7 +73,7 @@ $struct: LoomDagPipelineEngineTicket {
     SpanId trace_parent;
 };
 
-// Zero-allocation ring-buffered metrics & SLO counters ($tier2_dram / $tier0_cache atomic slice)
+# Zero-allocation ring-buffered metrics & SLO counters ($tier2_dram / $tier0_cache atomic slice)
 $struct: LoomDagPipelineEngineTelemetry {
     AtomicU64 ops_submitted;
     AtomicU64 ops_succeeded;
@@ -111,17 +111,17 @@ $sig: loom_dag_sig {
     bool urgent_drain;
 };
 
-// Composable policy/storage/transport hook trait for LoomDagPipelineEngine
+# Composable policy/storage/transport hook trait for LoomDagPipelineEngine
 $trait: DagPipelineEngineExtension {
-    // Typed stage execution body
+    # Typed stage execution body
     $async $fn: on_stage_execute(u64 stage_id, Bytes input, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[Bytes, LoomError]];
-    // Mandatory undo for mutating stage
+    # Mandatory undo for mutating stage
     $async $fn: on_stage_compensate(u64 stage_id, Bytes forward_out, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[void, LoomError]];
-    // Validate PRE/POST gate predicate
+    # Validate PRE/POST gate predicate
     $fn: assert_pre_post_gate(u64 stage_id, &Bytes val) -> Result[bool, LoomError];
 };
 
-// Primary stdlib orchestrable component implementing 15 capability pillars
+# Primary stdlib orchestrable component implementing 15 capability pillars
 $class: "LoomDagPipelineEngine" {
     $field: LoomDagPipelineEngineConfig config;
     $field: LoomDagPipelineEngineTelemetry metrics;
@@ -129,7 +129,7 @@ $class: "LoomDagPipelineEngine" {
     $field: u64 active_epoch;
     $field: Option[Box[DagPipelineEngineExtension]] extension;
 
-    // Construct & pre-warm arenas ($tier2_dram); COMPUTE validation prior to network I/O
+    # Construct & pre-warm arenas ($tier2_dram); COMPUTE validation prior to network I/O
     $fn: new(LoomDagPipelineEngineConfig cfg, Option[Box[DagPipelineEngineExtension]] ext) -> Result[LoomDagPipelineEngine, LoomError] {
         $cslf.config = loom_dag_validate_spec(cfg)?;
         $cslf.extension = ext;
@@ -137,31 +137,31 @@ $class: "LoomDagPipelineEngine" {
         $ret Ok($cslf);
     };
 
-    // [COMPUTE] Type-check IDs, docs, and effect compensations
+    # [COMPUTE] Type-check IDs, docs, and effect compensations
     $fn: compile_kahn_dag(DagGraphSpec spec) -> Result[CompiledDag, LoomError];
-    // [ASYNC] Fire data-ready stages + Chandy snapshots
+    # [ASYNC] Fire data-ready stages + Chandy snapshots
     $async $fn: execute_dag_run(CompiledDag graph, Bytes input, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[Bytes, LoomError]];
-    // [ASYNC] Enforce proposer != approver & expiry
+    # [ASYNC] Enforce proposer != approver & expiry
     $async $fn: pause_for_approval_vertex(u64 gate_id, u64 proposer_id, u64 deadline_ms, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[ApprovalReceipt, LoomError]];
-    // [ASYNC] Compact long history & preserve lineage
+    # [ASYNC] Compact long history & preserve lineage
     $async $fn: rollover_continue_as_new(u64 run_id, Bytes compact_state, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u64, LoomError]];
 
-    // [COMPUTE] Snapshot zero-copy telemetry counters without blocking workers
+    # [COMPUTE] Snapshot zero-copy telemetry counters without blocking workers
     $fn: telemetry() -> LoomDagPipelineEngineTelemetry { $ret $cslf.metrics; };
 };
 
-// [COMPUTE] Pure deterministic invariant & configuration validator for LoomDagPipelineEngineConfig
+# [COMPUTE] Pure deterministic invariant & configuration validator for LoomDagPipelineEngineConfig
 $fn: loom_dag_validate_spec(LoomDagPipelineEngineConfig cfg) -> Result[LoomDagPipelineEngineConfig, LoomError] {
     $if (cfg.max_inflight_permits == 0) { $ret Err(LoomError::ERR_LOOM_INVALID_CONFIG); };
     $ret Ok(cfg);
 };
 
-// [COMPUTE] Pure routing / placement affinity explainer for observability
+# [COMPUTE] Pure routing / placement affinity explainer for observability
 $fn: loom_dag_route_hint(LoomDagPipelineEngineConfig cfg, LoomDagPipelineEngineTicket ticket) -> str {
     $ret $fmt("loom.dag.epoch={}:corr={}", ticket.fencing_epoch, ticket.correlation_id);
 };
 
-// Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
+# Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
 $dec: "LoomDagPipelineEngineAttr"(
     DagApprovalGateMode policy = DagApprovalGateMode::NOGATE,
     Duration timeout_ms = 5000,
@@ -184,7 +184,7 @@ $dec: "LoomDagPipelineEngineAttr"(
     };
 };
 
-// Strict E4001 compile-time-verified finite state machine
+# Strict E4001 compile-time-verified finite state machine
 $stmac: (
     $name <- "loom_dag_fsm";
     $model <- finite-state-machines;
@@ -199,7 +199,7 @@ $stmac: (
     ];
 );
 
-// Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
+# Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
 $pl: (
     $name <- "loom_dag_pl";
     $threading <- "MIME";
@@ -213,7 +213,7 @@ $pl: (
     $on_sig(loom_dag_sig) -> checkpoint_and_quiesce;
 );
 
-// Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
+# Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
 $ppl: (
     $name <- "loom_dag_ppl";
     $schedule <- "gpipe";
@@ -267,7 +267,7 @@ $enum: FsmFailureSemantics : u16 {
     JOURNALREPLAYRECOVER = 3
 };
 
-// Typed configuration blueprint for LoomActorFsmEngine (pinned in $tier2_dram)
+# Typed configuration blueprint for LoomActorFsmEngine (pinned in $tier2_dram)
 $struct: LoomActorFsmEngineConfig {
     MailboxDiscipline mode;
     FsmFailureSemantics policy;
@@ -280,7 +280,7 @@ $struct: LoomActorFsmEngineConfig {
     bool strict_fencing_enabled;
 };
 
-// Linear correlation lease, fencing token & completion ticket for LoomActorFsmEngine
+# Linear correlation lease, fencing token & completion ticket for LoomActorFsmEngine
 $struct: LoomActorFsmEngineTicket {
     u128 correlation_id;
     u64 fencing_epoch;
@@ -289,7 +289,7 @@ $struct: LoomActorFsmEngineTicket {
     SpanId trace_parent;
 };
 
-// Zero-allocation ring-buffered metrics & SLO counters ($tier2_dram / $tier0_cache atomic slice)
+# Zero-allocation ring-buffered metrics & SLO counters ($tier2_dram / $tier0_cache atomic slice)
 $struct: LoomActorFsmEngineTelemetry {
     AtomicU64 ops_submitted;
     AtomicU64 ops_succeeded;
@@ -327,17 +327,17 @@ $sig: loom_act_sig {
     bool urgent_drain;
 };
 
-// Composable policy/storage/transport hook trait for LoomActorFsmEngine
+# Composable policy/storage/transport hook trait for LoomActorFsmEngine
 $trait: ActorFsmEngineExtension {
-    // Pure FSM returning next state + commands
+    # Pure FSM returning next state + commands
     $fn: step_pure_transition(&Bytes state, &Bytes msg) -> Result[TransitionEffects, LoomError];
-    // Imperative shell executing returned commands
+    # Imperative shell executing returned commands
     $async $fn: run_outbox_effect(&Bytes effect_cmd, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[void, LoomError]];
-    // Block illegal non-distinct approvals
+    # Block illegal non-distinct approvals
     $async $fn: eval_dual_control_guard(u64 proposer, u64 approver, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[bool, LoomError]];
 };
 
-// Primary stdlib orchestrable component implementing 15 capability pillars
+# Primary stdlib orchestrable component implementing 15 capability pillars
 $class: "LoomActorFsmEngine" {
     $field: LoomActorFsmEngineConfig config;
     $field: LoomActorFsmEngineTelemetry metrics;
@@ -345,7 +345,7 @@ $class: "LoomActorFsmEngine" {
     $field: u64 active_epoch;
     $field: Option[Box[ActorFsmEngineExtension]] extension;
 
-    // Construct & pre-warm arenas ($tier2_dram); COMPUTE validation prior to network I/O
+    # Construct & pre-warm arenas ($tier2_dram); COMPUTE validation prior to network I/O
     $fn: new(LoomActorFsmEngineConfig cfg, Option[Box[ActorFsmEngineExtension]] ext) -> Result[LoomActorFsmEngine, LoomError] {
         $cslf.config = loom_act_validate_spec(cfg)?;
         $cslf.extension = ext;
@@ -353,31 +353,31 @@ $class: "LoomActorFsmEngine" {
         $ret Ok($cslf);
     };
 
-    // [COMPUTE] Fire-and-forget enqueue rejecting stale epochs
+    # [COMPUTE] Fire-and-forget enqueue rejecting stale epochs
     $fn: tell_fenced(u64 actor_pid, u64 epoch, Bytes msg) -> Result[void, LoomError];
-    // [ASYNC] Typed request-reply with deadline
+    # [ASYNC] Typed request-reply with deadline
     $async $fn: ask_with_timeout(u64 actor_pid, Bytes req, u64 timeout_ms, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[Bytes, LoomError]];
-    // [ASYNC] Swap active state-transition table cleanly
+    # [ASYNC] Swap active state-transition table cleanly
     $async $fn: become_swapped_behavior(str behavior_id, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[void, LoomError]];
-    // [ASYNC] Restore snapshot + replay journal events
+    # [ASYNC] Restore snapshot + replay journal events
     $async $fn: replay_event_journal(u64 actor_pid, u64 from_seq, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u64, LoomError]];
 
-    // [COMPUTE] Snapshot zero-copy telemetry counters without blocking workers
+    # [COMPUTE] Snapshot zero-copy telemetry counters without blocking workers
     $fn: telemetry() -> LoomActorFsmEngineTelemetry { $ret $cslf.metrics; };
 };
 
-// [COMPUTE] Pure deterministic invariant & configuration validator for LoomActorFsmEngineConfig
+# [COMPUTE] Pure deterministic invariant & configuration validator for LoomActorFsmEngineConfig
 $fn: loom_act_validate_spec(LoomActorFsmEngineConfig cfg) -> Result[LoomActorFsmEngineConfig, LoomError] {
     $if (cfg.max_inflight_permits == 0) { $ret Err(LoomError::ERR_LOOM_INVALID_CONFIG); };
     $ret Ok(cfg);
 };
 
-// [COMPUTE] Pure routing / placement affinity explainer for observability
+# [COMPUTE] Pure routing / placement affinity explainer for observability
 $fn: loom_act_route_hint(LoomActorFsmEngineConfig cfg, LoomActorFsmEngineTicket ticket) -> str {
     $ret $fmt("loom.act.epoch={}:corr={}", ticket.fencing_epoch, ticket.correlation_id);
 };
 
-// Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
+# Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
 $dec: "LoomActorFsmEngineAttr"(
     FsmFailureSemantics policy = FsmFailureSemantics::HONORTERMINALSTATE,
     Duration timeout_ms = 5000,
@@ -400,7 +400,7 @@ $dec: "LoomActorFsmEngineAttr"(
     };
 };
 
-// Strict E4001 compile-time-verified finite state machine
+# Strict E4001 compile-time-verified finite state machine
 $stmac: (
     $name <- "loom_act_fsm";
     $model <- finite-state-machines;
@@ -415,7 +415,7 @@ $stmac: (
     ];
 );
 
-// Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
+# Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
 $pl: (
     $name <- "loom_act_pl";
     $threading <- "SISE";
@@ -429,7 +429,7 @@ $pl: (
     $on_sig(loom_act_sig) -> checkpoint_and_quiesce;
 );
 
-// Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
+# Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
 $ppl: (
     $name <- "loom_act_ppl";
     $schedule <- "adaptive";
@@ -483,7 +483,7 @@ $enum: WorkflowConflictPolicy : u16 {
     LINEARIZABLELOCK = 3
 };
 
-// Typed configuration blueprint for LoomWorkflowSagaEngine (pinned in $tier5_storage)
+# Typed configuration blueprint for LoomWorkflowSagaEngine (pinned in $tier5_storage)
 $struct: LoomWorkflowSagaEngineConfig {
     SagaProtocolKind mode;
     WorkflowConflictPolicy policy;
@@ -496,7 +496,7 @@ $struct: LoomWorkflowSagaEngineConfig {
     bool strict_fencing_enabled;
 };
 
-// Linear correlation lease, fencing token & completion ticket for LoomWorkflowSagaEngine
+# Linear correlation lease, fencing token & completion ticket for LoomWorkflowSagaEngine
 $struct: LoomWorkflowSagaEngineTicket {
     u128 correlation_id;
     u64 fencing_epoch;
@@ -505,7 +505,7 @@ $struct: LoomWorkflowSagaEngineTicket {
     SpanId trace_parent;
 };
 
-// Zero-allocation ring-buffered metrics & SLO counters ($tier5_storage / $tier0_cache atomic slice)
+# Zero-allocation ring-buffered metrics & SLO counters ($tier5_storage / $tier0_cache atomic slice)
 $struct: LoomWorkflowSagaEngineTelemetry {
     AtomicU64 ops_submitted;
     AtomicU64 ops_succeeded;
@@ -542,17 +542,17 @@ $sig: loom_wfl_sig {
     bool urgent_drain;
 };
 
-// Composable policy/storage/transport hook trait for LoomWorkflowSagaEngine
+# Composable policy/storage/transport hook trait for LoomWorkflowSagaEngine
 $trait: WorkflowSagaEngineExtension {
-    // Idempotent step activity
+    # Idempotent step activity
     $async $fn: execute_activity(str name, Bytes input, Bytes idemp_key, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[Bytes, LoomError]];
-    // Reverse-order saga undo
+    # Reverse-order saga undo
     $async $fn: execute_compensation(str comp_name, Bytes arg, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[void, LoomError]];
-    // Pause workflow for external custodian decision
+    # Pause workflow for external custodian decision
     $async $fn: on_human_approval_gate(Bytes req_digest, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[bool, LoomError]];
 };
 
-// Primary stdlib orchestrable component implementing 15 capability pillars
+# Primary stdlib orchestrable component implementing 15 capability pillars
 $class: "LoomWorkflowSagaEngine" {
     $field: LoomWorkflowSagaEngineConfig config;
     $field: LoomWorkflowSagaEngineTelemetry metrics;
@@ -560,7 +560,7 @@ $class: "LoomWorkflowSagaEngine" {
     $field: u64 active_epoch;
     $field: Option[Box[WorkflowSagaEngineExtension]] extension;
 
-    // Construct & pre-warm arenas ($tier5_storage); COMPUTE validation prior to network I/O
+    # Construct & pre-warm arenas ($tier5_storage); COMPUTE validation prior to network I/O
     $fn: new(LoomWorkflowSagaEngineConfig cfg, Option[Box[WorkflowSagaEngineExtension]] ext) -> Result[LoomWorkflowSagaEngine, LoomError] {
         $cslf.config = loom_wfl_validate_spec(cfg)?;
         $cslf.extension = ext;
@@ -568,31 +568,31 @@ $class: "LoomWorkflowSagaEngine" {
         $ret Ok($cslf);
     };
 
-    // [ASYNC] Exactly-once workflow launch
+    # [ASYNC] Exactly-once workflow launch
     $async $fn: start_idempotent_run(str def_ver, Bytes idemp_key, Bytes arg, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u64, LoomError]];
-    // [ASYNC] Persist wait state surviving restarts
+    # [ASYNC] Persist wait state surviving restarts
     $async $fn: wait_durable_signal_or_timer(str signal_name, u64 wait_ms, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[Option[Bytes], LoomError]];
-    // [ASYNC] Lookup stage matrix & unwind committed steps
+    # [ASYNC] Lookup stage matrix & unwind committed steps
     $async $fn: run_reverse_compensation_saga(u64 failed_stage, u16 err_code, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[void, LoomError]];
-    // [ASYNC] Inspect & safely replay failed executions
+    # [ASYNC] Inspect & safely replay failed executions
     $async $fn: redrive_dlq_dry_run(u64 wf_id, bool apply, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u32, LoomError]];
 
-    // [COMPUTE] Snapshot zero-copy telemetry counters without blocking workers
+    # [COMPUTE] Snapshot zero-copy telemetry counters without blocking workers
     $fn: telemetry() -> LoomWorkflowSagaEngineTelemetry { $ret $cslf.metrics; };
 };
 
-// [COMPUTE] Pure deterministic invariant & configuration validator for LoomWorkflowSagaEngineConfig
+# [COMPUTE] Pure deterministic invariant & configuration validator for LoomWorkflowSagaEngineConfig
 $fn: loom_wfl_validate_spec(LoomWorkflowSagaEngineConfig cfg) -> Result[LoomWorkflowSagaEngineConfig, LoomError] {
     $if (cfg.max_inflight_permits == 0) { $ret Err(LoomError::ERR_LOOM_INVALID_CONFIG); };
     $ret Ok(cfg);
 };
 
-// [COMPUTE] Pure routing / placement affinity explainer for observability
+# [COMPUTE] Pure routing / placement affinity explainer for observability
 $fn: loom_wfl_route_hint(LoomWorkflowSagaEngineConfig cfg, LoomWorkflowSagaEngineTicket ticket) -> str {
     $ret $fmt("loom.wfl.epoch={}:corr={}", ticket.fencing_epoch, ticket.correlation_id);
 };
 
-// Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
+# Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
 $dec: "LoomWorkflowSagaEngineAttr"(
     WorkflowConflictPolicy policy = WorkflowConflictPolicy::REJECTDUPLICATEIDEMP,
     Duration timeout_ms = 5000,
@@ -615,7 +615,7 @@ $dec: "LoomWorkflowSagaEngineAttr"(
     };
 };
 
-// Strict E4001 compile-time-verified finite state machine
+# Strict E4001 compile-time-verified finite state machine
 $stmac: (
     $name <- "loom_wfl_fsm";
     $model <- finite-state-machines;
@@ -630,7 +630,7 @@ $stmac: (
     ];
 );
 
-// Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
+# Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
 $pl: (
     $name <- "loom_wfl_pl";
     $threading <- "MIME";
@@ -644,7 +644,7 @@ $pl: (
     $on_sig(loom_wfl_sig) -> checkpoint_and_quiesce;
 );
 
-// Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
+# Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
 $ppl: (
     $name <- "loom_wfl_ppl";
     $schedule <- "adaptive";
@@ -695,7 +695,7 @@ $enum: ProcessLockAction : u16 {
     ADMINBREAKLOCK = 3
 };
 
-// Typed configuration blueprint for LoomDurableProcessPlane (pinned in $tier5_storage)
+# Typed configuration blueprint for LoomDurableProcessPlane (pinned in $tier5_storage)
 $struct: LoomDurableProcessPlaneConfig {
     ProcessSubReconciler mode;
     ProcessLockAction policy;
@@ -708,7 +708,7 @@ $struct: LoomDurableProcessPlaneConfig {
     bool strict_fencing_enabled;
 };
 
-// Linear correlation lease, fencing token & completion ticket for LoomDurableProcessPlane
+# Linear correlation lease, fencing token & completion ticket for LoomDurableProcessPlane
 $struct: LoomDurableProcessPlaneTicket {
     u128 correlation_id;
     u64 fencing_epoch;
@@ -717,7 +717,7 @@ $struct: LoomDurableProcessPlaneTicket {
     SpanId trace_parent;
 };
 
-// Zero-allocation ring-buffered metrics & SLO counters ($tier5_storage / $tier0_cache atomic slice)
+# Zero-allocation ring-buffered metrics & SLO counters ($tier5_storage / $tier0_cache atomic slice)
 $struct: LoomDurableProcessPlaneTelemetry {
     AtomicU64 ops_submitted;
     AtomicU64 ops_succeeded;
@@ -755,17 +755,17 @@ $sig: loom_prcp_sig {
     bool urgent_drain;
 };
 
-// Composable policy/storage/transport hook trait for LoomDurableProcessPlane
+# Composable policy/storage/transport hook trait for LoomDurableProcessPlane
 $trait: DurableProcessPlaneExtension {
-    // Validate & freeze new immutable version
+    # Validate & freeze new immutable version
     $async $fn: step_definition_publish(Bytes blueprint_doc, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u64, LoomError]];
-    // Enforce proposer != reviewer & quorum
+    # Enforce proposer != reviewer & quorum
     $async $fn: claim_human_approval(u64 task_id, u64 reviewer_id, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[ApprovalVerdict, LoomError]];
-    // Execute audited remediation process
+    # Execute audited remediation process
     $async $fn: run_parameterized_runbook(str runbook_id, Bytes params, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u64, LoomError]];
 };
 
-// Primary stdlib orchestrable component implementing 12 capability pillars
+# Primary stdlib orchestrable component implementing 12 capability pillars
 $class: "LoomDurableProcessPlane" {
     $field: LoomDurableProcessPlaneConfig config;
     $field: LoomDurableProcessPlaneTelemetry metrics;
@@ -773,7 +773,7 @@ $class: "LoomDurableProcessPlane" {
     $field: u64 active_epoch;
     $field: Option[Box[DurableProcessPlaneExtension]] extension;
 
-    // Construct & pre-warm arenas ($tier5_storage); COMPUTE validation prior to network I/O
+    # Construct & pre-warm arenas ($tier5_storage); COMPUTE validation prior to network I/O
     $fn: new(LoomDurableProcessPlaneConfig cfg, Option[Box[DurableProcessPlaneExtension]] ext) -> Result[LoomDurableProcessPlane, LoomError] {
         $cslf.config = loom_prcp_validate_spec(cfg)?;
         $cslf.extension = ext;
@@ -781,31 +781,31 @@ $class: "LoomDurableProcessPlane" {
         $ret Ok($cslf);
     };
 
-    // [ASYNC] Compile & store read-only blueprint
+    # [ASYNC] Compile & store read-only blueprint
     $async $fn: publish_immutable_version(str proc_name, Bytes dag_spec, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u64, LoomError]];
-    // [ASYNC] Atomic DB SKIP-LOCKED step claim
+    # [ASYNC] Atomic DB SKIP-LOCKED step claim
     $async $fn: claim_skip_locked_step(str worker_id, u64 lease_ms, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[Option[ProcessStep], LoomError]];
-    // [ASYNC] Prevent concurrent entity overlap + break-glass
+    # [ASYNC] Prevent concurrent entity overlap + break-glass
     $async $fn: acquire_entity_mutex_fenced(Bytes entity_id, u64 ttl_ms, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u64, LoomError]];
-    // [ASYNC] Roll history over keeping FK lineage
+    # [ASYNC] Roll history over keeping FK lineage
     $async $fn: checkpoint_continue_as_new(u64 run_id, Option[Deadline] deadline, Option[CancelToken] cancel) -> $handle[Result[u64, LoomError]];
 
-    // [COMPUTE] Snapshot zero-copy telemetry counters without blocking workers
+    # [COMPUTE] Snapshot zero-copy telemetry counters without blocking workers
     $fn: telemetry() -> LoomDurableProcessPlaneTelemetry { $ret $cslf.metrics; };
 };
 
-// [COMPUTE] Pure deterministic invariant & configuration validator for LoomDurableProcessPlaneConfig
+# [COMPUTE] Pure deterministic invariant & configuration validator for LoomDurableProcessPlaneConfig
 $fn: loom_prcp_validate_spec(LoomDurableProcessPlaneConfig cfg) -> Result[LoomDurableProcessPlaneConfig, LoomError] {
     $if (cfg.max_inflight_permits == 0) { $ret Err(LoomError::ERR_LOOM_INVALID_CONFIG); };
     $ret Ok(cfg);
 };
 
-// [COMPUTE] Pure routing / placement affinity explainer for observability
+# [COMPUTE] Pure routing / placement affinity explainer for observability
 $fn: loom_prcp_route_hint(LoomDurableProcessPlaneConfig cfg, LoomDurableProcessPlaneTicket ticket) -> str {
     $ret $fmt("loom.prcp.epoch={}:corr={}", ticket.fencing_epoch, ticket.correlation_id);
 };
 
-// Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
+# Declarative aspect wrapper enforcing deadline, fencing, audit & backpressure around user targets
 $dec: "LoomDurableProcessPlaneAttr"(
     ProcessLockAction policy = ProcessLockAction::ACQUIREENTITYMUTEX,
     Duration timeout_ms = 5000,
@@ -828,7 +828,7 @@ $dec: "LoomDurableProcessPlaneAttr"(
     };
 };
 
-// Strict E4001 compile-time-verified finite state machine
+# Strict E4001 compile-time-verified finite state machine
 $stmac: (
     $name <- "loom_prcp_fsm";
     $model <- finite-state-machines;
@@ -843,7 +843,7 @@ $stmac: (
     ];
 );
 
-// Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
+# Bounded serial execution pipeline with explicit backpressure $latch & $sig preemption
 $pl: (
     $name <- "loom_prcp_pl";
     $threading <- "MIME";
@@ -857,7 +857,7 @@ $pl: (
     $on_sig(loom_prcp_sig) -> checkpoint_and_quiesce;
 );
 
-// Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
+# Work-stealing parallel fanout pipeline with deterministic scatter-gather barrier
 $ppl: (
     $name <- "loom_prcp_ppl";
     $schedule <- "1f1b";

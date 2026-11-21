@@ -20,22 +20,28 @@ $fn:"put_i64"(int64 v) -> int64 {
         i <- i - 1;
         v <- q;
     }
+    }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"safe"(int64 a, int64 b) -> int64 {
-    $if (b != 0 && a // b > 2) { $ret 1; }
-    $ret 0;
-}
-$fn:"safe2"(int64 a, int64 b) -> int64 {
-    $if (b == 0 || a // b > 2) { $ret 1; }
-    $ret 0;
-}
+$buf[uint8:4096] iobuf;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    p 0b2 ut_i64(safe(10, 2)); put_i64(safe(10, 0)); put_i64(safe(1, 2)); put_i64(safe2(10, 0)); put_i64(safe2(10, 2)); put_i64(safe2(1, 2));
+    $var: int64 lines <- 0;
+    $var: int64 n <- 0;
+    $var: int64 i <- 0;
+    $while (1) {
+        n <- $sys_read(0, iobuf, 4096);
+        $if (n <= 0) { $break; }
+        i <- 0;
+        $while (i < n) {
+            $if (load_u8(iobuf + i) == 10) { lines <- lines + 1; }
+            i <- i + 1;
+        }
+    }
+    put_i64(lines);
     put_nl();
     $ret 0;
 }

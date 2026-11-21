@@ -12,10 +12,9 @@ $fn:"put_i64"(int64 v) -> int64 {
     $while (v != 0) {
         q <- v // 10;
         r <- v - q * 10;
-        $i\f (neg == 1) {
+        $if (neg == 1) {
             $if (r != 0) { q <- q + 1; r <- r - 10; }
             r <- 0 - r;
-        }
         store_u8(numbuf + i, 48 + r);
         i <- i - 1;
         v <- q;
@@ -26,12 +25,13 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"sum"(int64 n) -> int64 {
-    $if (n == 0) { $ret 0; }
-    $ret n + sum(n - 1);
-}
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64(sum(10000)); put_nl();
-    put_i64(sum(50000)); put_nl();
+    $var: uint8 a <- 100;
+    $var: uint8 b <- 55;
+    $var: uint64 c <- 7;
+    $var: ptr p <- 0;
+    put_i64(a + b); put_nl();
+    put_i64(c * c); put_nl();
+    put_i64(p == 0); put_nl();
     $ret 0;
 }

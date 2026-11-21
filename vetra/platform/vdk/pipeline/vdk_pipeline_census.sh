@@ -1,5 +1,5 @@
 #!/bin/sh
-# vdk_pipeline_census.sh [-j JOBS] [-o DIR] : which files of the compiler itself the chain compiles. Sets: compiler parts (compiler/parts/*.vtra), front end packages (frontend/**), VBF packages (platform/vbf/**),
+# vdk_pipeline_census.sh [-j JOBS] [-o DIR] : which files of the compiler itself the chain compiles. Sets: compiler parts (compiler/parts, nested), front end packages (frontend/**), VBF packages (platform/vbf/**),
 # and the whole compiler unit (compiler/unit/compiler.vtra). Each file goes through vdk_pipeline_build.sh (its import closure as one program). Outputs (stdout): one line per file
 # "set|file|front|lower|reason" (front/lower: ok, err, skip), then per set totals and the ranked reasons. For a file that builds and has a main, the executable is run without input and
 # compared with the same program compiled by the bootstrap compiler (status and standard output): column run: same, differ, skip.
@@ -17,7 +17,7 @@ if [ ! -x "$BIN" ]; then
         --root bt="$VETRA/platform/vdk/lib" --root fe="$VETRA/platform/vdk/frontend" --root vdk="$VETRA/platform/vdk" || { echo "census: driver build failed" >&2; exit 2; }
 fi
 export VDK_PIPELINE_BIN=$BIN HERE VETRA OUT
-{ for f in "$VETRA"/platform/vdk/compiler/parts/*.vtra; do echo "compiler_parts $f"; done
+{ find "$VETRA/platform/vdk/compiler/parts" -name '*.vtra' ! -name vpi.vtra | sort | while read -r f; do echo "compiler_parts $f"; done
   find "$VETRA/platform/vdk/frontend" -name '*.vtra' | sort | while read -r f; do echo "frontend $f"; done
   find "$VETRA/platform/vbf" -name '*.vtra' | sort | while read -r f; do echo "vbf $f"; done
   echo "compiler_unit $VETRA/platform/vdk/compiler/unit/compiler.vtra"; } > "$OUT/list"

@@ -109,7 +109,7 @@ $cls: UniversalIdRecord {
     $compose: [UniversalIdRecordData];
 }
 
-// -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 
 @vmem($tier0_cache)
 $struct: UuidV7AndSnowflakeData {
@@ -121,7 +121,7 @@ $struct: UuidV7AndSnowflakeData {
 }
 
 $impl: UuidV7AndSnowflakeData {
-    // 64-bit Snowflake: [1 sign(0) | 41-bit delta_ms | 10-bit worker_id | 12-bit sequence]
+    # 64-bit Snowflake: [1 sign(0) | 41-bit delta_ms | 10-bit worker_id | 12-bit sequence]
     @vmem($tier0_cache)
     COMPUTE $fn next_snowflake64(now_ms : uint64) -> $res[uint64, uint32] {
         $if (now_ms < $cslf.last_ts_ms) {
@@ -143,7 +143,7 @@ $impl: UuidV7AndSnowflakeData {
         $ret $ok(id);
     };
 
-    // RFC 9562 UUIDv7: 48-bit unix_ts_ms | 4-bit ver(0b0111) | 12-bit rand_a | 2-bit var(0b10) | 62-bit rand_b
+    # RFC 9562 UUIDv7: 48-bit unix_ts_ms | 4-bit ver(0b0111) | 12-bit rand_a | 2-bit var(0b10) | 62-bit rand_b
     @vmem($tier0_cache)
     COMPUTE $fn next_uuidv7(now_ms : uint64) -> Arr[uint8:16] {
         $let out : Arr[uint8:16] = $cslf.csprng_seed;

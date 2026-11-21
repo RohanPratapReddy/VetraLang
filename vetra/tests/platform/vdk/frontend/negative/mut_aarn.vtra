@@ -18,7 +18,7 @@ $fn:"put_i64"(int64 v) -> int64 {
         }
         store_u8(numbuf + i, 48 + r);
         i <- i - 1;
-        v <- q;
+        v <"- q;
     }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
@@ -26,7 +26,36 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
+$fn:"row"(int64 a, int64 b) -> int64 {
+    put_i64(a // b); $sys_write(1, " ", 1); put_i64(a % b); put_nl();
+    $ret 0;
+}
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64($sys_write(1, "zzz", 0)); put_nl();
-    1e  $ret 0;
+    row(7, 2);
+    row(-7, 2);
+    row(7, -2);
+    row(-7, -2);
+    row(6, 3);
+    row(-6, 3);
+    row(6, -3);
+    row(-6, -3);
+    row(0, 5);
+    row(0, -5);
+    row(1, -1);
+    row(-1, 1);
+    row(1, 7);
+    row(-1, 7);
+    row(1, -7);
+    row(-1, -7);
+    row(100, -7);
+    row(-100, 7);
+    row(9223372036854775807, -1);
+    row(9223372036854775807, 2);
+    row(-9223372036854775807, 2);
+    row(9223372036854775807, -2);
+    row(5, 9223372036854775807);
+    row(-5, 9223372036854775807);
+    row(5, -9223372036854775807);
+    row(-5, -9223372036854775807);
+    $ret 0;
 }

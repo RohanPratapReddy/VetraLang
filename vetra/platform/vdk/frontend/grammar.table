@@ -38,6 +38,20 @@ P|stmt_hw|( IDENT(start) | IDENT(pause) | IDENT(restart) | IDENT(trigger) | IDEN
 P|pack_param|( DOLLAR(var) | DOLLAR(callable) ) ( "*" | "**" ) IDENT   (a fixed parameter after a pack parameter is an error; DOLLAR(callable) "**" is refused)
 P|stmt_for_lockstep_parse|( DOLLAR(for) | IDENT(for) ) "(" "{" IDENT { "," IDENT } "}" "<-" "{" ( "*" | "**" ) IDENT [ group ] { "," ( "*" | "**" ) IDENT [ group ] } "}" ")" block
 P|expr_group_update|"{" { ".." [ expr ] } "}"   (struct update inside a literal group)
+P|type|{ "&" | "*" | "&&" | "**" | LABEL | modifier } ( "[" type [ ( ":" | ";" | "," ) expr { "," expr } ] "]" | "(" [ targ [ IDENT ] { "," targ [ IDENT ] } ] ")" | DOLLAR(fn) "(" [ type { "," type } ] ")" [ "->" type ] | "!" | "..." | path [ "[" targ { "," targ } "]" ] [ "(" types ")" "->" type ] )
+P|type_arg|INT | FLOAT | STRING | "..." | LABEL | type [ "..." ] [ "->" type ] { ":" expr }   (a bound T: Ord + Eq, an array length uint8:32, a named argument cap: 64)
+P|generic_params|"[" { [ "const" ] ( type | DOLLAR | LABEL ) [ "..." ] [ ":" bound ] [ ( "=" | "<-" ) type ] "," } "]"
+P|bound|type [ "(" types ")" ] [ "->" type ] { ( "+" | "|" ) bound }
+P|where_clause|IDENT(where) type ":" bound { "," type ":" bound }
+P|param|pack_param | DOLLAR(var) IDENT | IDENT ":" type | type [ ( "&" | "*" | IDENT(mut) ) ] [ IDENT ] [ "..." ] | "..." ; each with an optional ( "<-" | "=" ) expr default
+P|signature|[ ":" ] [ name ] [ generic_params ] "(" { param "," } ")" [ "->" type ] [ where_clause ] { DOLLAR(requires) | DOLLAR(ensures) | DOLLAR(comptime) | DOLLAR(inline) | DOLLAR(noinline) | DOLLAR(pure) } ( block | ";" )   (a name that is not a plain name: header skipped, listed in docs/platform/vdk/19)
+P|pattern|alt { "|" alt } [ ( IDENT(if) | DOLLAR(if) ) expr ]
+P|pattern_alt|"_" | literal [ ( ".." | "..=" ) literal ] | "-" literal | ( "&" | IDENT(ref) | IDENT(mut) | DOLLAR(ref) ) pattern_alt | "(" [ pattern_elem { "," pattern_elem } ] ")" | "[" [ pattern_elem { "," pattern_elem } ] "]" | path { generic_args } [ "(" [ pattern_elem { "," pattern_elem } ] ")" | "{" field_pattern { "," field_pattern } "}" | "@" ( ".." | pattern_alt ) ]
+P|operator_decl|DOLLAR(operator) [ ":" ] STRING "(" { param "," } ")" [ "->" type ] [ where_clause ] ( block | ";" )
+P|trait_impl_header|( DOLLAR(trait) | DOLLAR(impl) ) [ ":" ] ( STRING | type ) [ IDENT(for) type ] [ ":" bound { "," bound } ] [ IDENT(impl) type ] [ where_clause ] ( "{" | ";" )   (a header that does not start with a plain name: skipped)
+P|lambda_capture|DOLLAR(lambda) "{" [ [ "&" | IDENT(move) | DOLLAR(move) | DOLLAR(ref) | IDENT(mut) ] name { "," ... } ] "}" [ group ] ( ":" expr | "->" type block | block )
+P|keyword_literal|IDENT(true) | IDENT(false)   (token kind keyword in fl_tk_kw; a call, index or assignment target is an error)
+P|number_literal|INT | FLOAT (decimal, 0x 0b 0o with digits, hexadecimal float 0x1.8p1) { alnum suffix }
 P|eol_terminator|virtual ";" at a line end when ( ) and [ ] are balanced and the last token ends a statement (mode fl_opt[0])
 P|assign_op|"<-" | "=" | "+=" | "-=" | "*=" | "//=" | "%=" | "&=" | "|=" | "^=" | "<&s=" | ">&s=" | "/=" | "<<=" | ">>="
 P|expr|unary { binary_op unary } [ ( ".." | "..=" ) [ expr ] ]

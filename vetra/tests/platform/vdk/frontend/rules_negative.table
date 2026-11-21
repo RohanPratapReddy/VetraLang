@@ -1,0 +1,114 @@
+# rules_negative.table : hand written negative cases derived from the rules of docs/conventions, NOT from running the parser. One row per case:
+#   name|rule (document and section)|expected message|expected line|source (a literal \n is a line break, \t a tab)
+# gen_rules_negative.sh writes rules_negative/NAME.vtra and NAME.exp (rule, expect reject, message, line); rules_negative.sh checks them. The message is the registered parser diagnostic that names the rule.
+# --- explicit semicolons (docs/platform/vdk/12-bootstrap-and-reproducible-builds.md: explicit semicolon by default; conventions constants,notations-and-operators.md 9.3)
+semi_ret|constants,notations-and-operators.md 9.3 explicit semicolon by default|expected ;|2|$fn:"f"() -> int64 {\n    $ret 1\n}
+semi_var|constants,notations-and-operators.md 9.3|expected ;|2|$fn:"f"() -> int64 {\n    $var: int64 a <- 1\n    $ret a;\n}
+semi_assign|constants,notations-and-operators.md 9.3|expected ;|3|$fn:"f"() -> int64 {\n    $var: int64 a <- 1;\n    a <- 2\n    $ret a;\n}
+semi_call|constants,notations-and-operators.md 9.3|expected ;|3|$fn:"f"() -> int64 {\n    $var: int64 a <- 1;\n    g(a)\n    $ret a;\n}
+semi_break|constants,notations-and-operators.md 9.3|expected ;|3|$fn:"f"() -> int64 {\n    $loop {\n        $break\n    }\n    $ret 0;\n}
+semi_continue|constants,notations-and-operators.md 9.3|expected ;|3|$fn:"f"() -> int64 {\n    $loop {\n        $continue\n    }\n    $ret 0;\n}
+semi_two_statements_one_line|constants,notations-and-operators.md 9.3 item 3: explicit ; between statements on one line|expected ;|2|$fn:"f"() -> int64 {\n    $var: int64 a <- 1 $var: int64 b <- 2;\n    $ret a;\n}
+semi_ret_before_brace|constants,notations-and-operators.md 9.3|expected ;|1|$fn:"f"() -> int64 { $ret 1 }
+semi_import|imports-and-exports.md section 1 (a directive ends with ;)|missing ;|1|$import: ./other
+semi_const|constants,notations-and-operators.md 9.3|missing ;|1|$const: int64 K <- 5
+# --- delimiters
+paren_open|struct,classes-and-functions.md (call syntax)|expected )|2|$fn:"f"() -> int64 {\n    $ret (1 + 2;\n}
+paren_call|struct,classes-and-functions.md (call syntax)|expected )|2|$fn:"f"() -> int64 {\n    $ret g(1, 2;\n}
+paren_if|conditional,control-and-loops.md 1|expected )|2|$fn:"f"() -> int64 {\n    $if (1 { $ret 1; }\n    $ret 0;\n}
+paren_while|conditional,control-and-loops.md 3|expected )|2|$fn:"f"() -> int64 {\n    $while (1 { $ret 1; }\n    $ret 0;\n}
+brace_fn_open|struct,classes-and-functions.md (function body)|expected }|*|$fn:"f"() -> int64 {\n    $ret 1;\n
+brace_if_open|conditional,control-and-loops.md 1|expected }|4|$fn:"f"() -> int64 {\n    $if (1) { $ret 1;\n    $ret 0;\n}
+brace_struct_open|struct,classes-and-functions.md (struct declaration)|expected }|*|$struct: S { int64 a; \n
+bracket_index|constants,notations-and-operators.md 13.5 (the [...] operator)|expected ]/unclosed delimiter/expected ;|*|$fn:"f"(&[uint8] a) -> int64 {\n    $ret a[1;\n}
+bracket_array|constants,notations-and-operators.md 13.5 (array literals)|expected ]/expected an expression|*|$fn:"f"() -> int64 {\n    $var: int64 a <- [1, 2;\n    $ret 0;\n}
+bracket_generic_arg|struct,classes-and-functions.md 30.5 (generic spelling Container[$obj T])|expected ]|1|$fn:"f"(Vec[int64 v) -> int64 { $ret 0; }
+stray_close_paren|constants,notations-and-operators.md 13.5|expected ;|2|$fn:"f"() -> int64 {\n    $ret 1);\n}
+stray_close_brace_top|imports-and-exports.md (top level holds declarations)|expected a declaration|1|}
+stray_close_paren_top|imports-and-exports.md|expected a declaration|1|)
+stray_close_bracket_top|imports-and-exports.md|expected a declaration|1|]
+# --- literals and lexical rules (constants,notations-and-operators.md 9.1 comments, strings-and-encoding.md)
+string_unterminated|strings-and-encoding.md (a string literal ends at its closing quote on the same text)|invalid character or unterminated literal|2|$fn:"f"() -> int64 {\n    $var: str s <- "abc;\n    $ret 0;\n}
+string_unterminated_eof|strings-and-encoding.md|invalid character or unterminated literal|1|$const: str S <- "never closed
+comment_block_unterminated|constants,notations-and-operators.md 9.1 block comment ends at the first ?/|invalid character or unterminated literal|2|$fn:"f"() -> int64 {\n    /? never closed\n    $ret 0;\n}
+comment_block_unterminated_top|constants,notations-and-operators.md 9.1|invalid character or unterminated literal|1|/? comment without end
+comment_c_line|constants,notations-and-operators.md 9.1: C/Java/Rust style // comments do not exist (// is floor division)|expected a declaration|1|// a C comment
+comment_c_line_in_body|constants,notations-and-operators.md 9.1|expected an expression|2|$fn:"f"() -> int64 {\n    // a C comment\n    $ret 0;\n}
+comment_c_block|constants,notations-and-operators.md 9.1: /* is the GCF operator, not a comment|expected an expression|2|$fn:"f"() -> int64 {\n    /* a C comment */\n    $ret 0;\n}
+char_stray_backtick|constants,notations-and-operators.md (the token set has no backtick)|invalid character or unterminated literal|2|$fn:"f"() -> int64 {\n    `\n    $ret 0;\n}
+char_stray_nul|strings-and-encoding.md (a NUL byte is not a token)|invalid character or unterminated literal|2|$fn:"f"() -> int64 {\n    \0\n    $ret 0;\n}
+char_literal_empty|strings-and-encoding.md (a char literal holds one character)|invalid character or unterminated literal|2|$fn:"f"() -> int64 {\n    $var: int64 c <- '';\n    $ret c;\n}
+# --- expressions
+expr_missing_rhs|constants,notations-and-operators.md 1 (binary operators take two operands)|expected an expression|2|$fn:"f"() -> int64 {\n    $ret 1 +;\n}
+expr_missing_rhs_mul|constants,notations-and-operators.md 1|expected an expression|2|$fn:"f"() -> int64 {\n    $ret 2 *;\n}
+expr_missing_rhs_cmp|constants,notations-and-operators.md 3.1|expected an expression|2|$fn:"f"() -> int64 {\n    $ret 2 ==;\n}
+expr_missing_rhs_and|constants,notations-and-operators.md (logical operators)|expected an expression|2|$fn:"f"() -> int64 {\n    $ret 1 && ;\n}
+expr_missing_rhs_or|constants,notations-and-operators.md (logical operators)|expected an expression|2|$fn:"f"() -> int64 {\n    $ret 1 || ;\n}
+expr_empty_ret_value_ok_not|conditional,control-and-loops.md (return takes an expression or nothing)|expected an expression|2|$fn:"f"() -> int64 {\n    $var: int64 a <- ;\n    $ret a;\n}
+expr_call_leading_comma|struct,classes-and-functions.md (arguments are expressions)|expected an expression|2|$fn:"f"() -> int64 {\n    $ret g(, 1);\n}
+expr_assign_empty|constants,notations-and-operators.md 5.1 (an assignment has a right side)|expected an expression|3|$fn:"f"() -> int64 {\n    $var: int64 a <- 1;\n    a <- ;\n    $ret a;\n}
+expr_ternary_missing_colon|constants,notations-and-operators.md (the conditional operator needs :)|expected :|2|$fn:"f"() -> int64 {\n    $ret a ? 1 ;\n}
+expr_index_empty_call|constants,notations-and-operators.md 13.5|expected an expression|2|$fn:"f"() -> int64 {\n    $ret (;\n}
+# --- statements
+if_without_block|conditional,control-and-loops.md 1 (the body is a block)|expected {|2|$fn:"f"() -> int64 {\n    $if (1) $ret 1;\n    $ret 0;\n}
+while_without_block|conditional,control-and-loops.md 3|expected {|2|$fn:"f"() -> int64 {\n    $while (1) $ret 1;\n    $ret 0;\n}
+loop_without_block|conditional,control-and-loops.md 3|expected {|2|$fn:"f"() -> int64 {\n    $loop $ret 1;\n    $ret 0;\n}
+else_without_if|conditional,control-and-loops.md 1 ($else follows an $if block)|$else without a matching $if|2|$fn:"f"() -> int64 {\n    $else { $ret 1; }\n    $ret 0;\n}
+else_without_block|conditional,control-and-loops.md 1|expected {|3|$fn:"f"() -> int64 {\n    $if (1) { $ret 1; }\n    $else $ret 0;\n    $ret 0;\n}
+else_if_without_block|conditional,control-and-loops.md 1|expected {|3|$fn:"f"() -> int64 {\n    $if (1) { $ret 1; }\n    $else $if (2) $ret 2;\n    $ret 0;\n}
+switch_without_brace|conditional,control-and-loops.md 2|expected { after $switch|2|$fn:"f"() -> int64 {\n    $switch (1) $case 1: { }\n    $ret 0;\n}
+match_without_brace|conditional,control-and-loops.md 4|expected { after $match|2|$fn:"f"() -> int64 {\n    $match 1 1 => 2\n    $ret 0;\n}
+match_arm_arrow_is_fat|conditional,control-and-loops.md 4: match arms use =>|expected =>|3|$fn:"f"() -> int64 {\n    $match 1 {\n        1 -> 2\n    }\n    $ret 0;\n}
+match_arm_without_arrow|conditional,control-and-loops.md 4|expected =>|3|$fn:"f"() -> int64 {\n    $match 1 {\n        1 2\n    }\n    $ret 0;\n}
+match_unclosed|conditional,control-and-loops.md 4|expected }/expected =>|*|$fn:"f"() -> int64 {\n    $match 1 {\n        1 => 2\n    $ret 0;\n}
+switch_unclosed|conditional,control-and-loops.md 2|expected }/expected $case|*|$fn:"f"() -> int64 {\n    $switch (1) {\n        $case 1: { }\n    $ret 0;\n}
+switch_arm_without_case|conditional,control-and-loops.md 2 (an arm starts with $case or $else)|expected $case|3|$fn:"f"() -> int64 {\n    $switch (1) {\n        1: { }\n    }\n    $ret 0;\n}
+switch_case_without_colon|conditional,control-and-loops.md 2|expected a punctuation token|3|$fn:"f"() -> int64 {\n    $switch (1) {\n        $case 1 { }\n    }\n    $ret 0;\n}
+# --- patterns (conditional,control-and-loops.md 4 and 14.3)
+pattern_empty|conditional,control-and-loops.md 4 (an arm has a pattern)|expected a pattern|3|$fn:"f"() -> int64 {\n    $match 1 {\n        => 2\n    }\n    $ret 0;\n}
+pattern_tuple_unclosed|conditional,control-and-loops.md 4|expected a closing delimiter in a pattern|3|$fn:"f"() -> int64 {\n    $match 1 {\n        (a, b => 2\n    }\n    $ret 0;\n}
+pattern_variant_unclosed|conditional,control-and-loops.md 4|expected a closing delimiter in a pattern|3|$fn:"f"() -> int64 {\n    $match 1 {\n        Some(a => 2\n    }\n    $ret 0;\n}
+pattern_slice_unclosed|conditional,control-and-loops.md 4|expected a closing delimiter in a pattern|3|$fn:"f"() -> int64 {\n    $match 1 {\n        [a, b => 2\n    }\n    $ret 0;\n}
+pattern_struct_unclosed|conditional,control-and-loops.md 4|expected } in a pattern|3|$fn:"f"() -> int64 {\n    $match 1 {\n        P { x, y => 2\n    }\n    $ret 0;\n}
+pattern_struct_bad_field|conditional,control-and-loops.md 4|expected a field pattern|3|$fn:"f"() -> int64 {\n    $match 1 {\n        P { 1 } => 2\n    }\n    $ret 0;\n}
+pattern_or_dangling|conditional,control-and-loops.md 4 (an or pattern has an alternative after the bar)|expected a pattern|3|$fn:"f"() -> int64 {\n    $match 1 {\n        1 | => 2\n    }\n    $ret 0;\n}
+pattern_binding_dangling|conditional,control-and-loops.md 4 (x @ pattern)|expected a pattern|3|$fn:"f"() -> int64 {\n    $match 1 {\n        x @ => 2\n    }\n    $ret 0;\n}
+pattern_guard_empty|conditional,control-and-loops.md 4 (a guard is an expression)|expected an expression|3|$fn:"f"() -> int64 {\n    $match 1 {\n        x if => 2\n    }\n    $ret 0;\n}
+if_let_without_arrow|conditional,control-and-loops.md 14.3 (if let P <- expr)|expected <- after the pattern|2|$fn:"f"() -> int64 {\n    if let Some(x) opt { $ret x; }\n    $ret 0;\n}
+if_let_empty_pattern|conditional,control-and-loops.md 14.3|expected a pattern|2|$fn:"f"() -> int64 {\n    if let <- opt { $ret 1; }\n    $ret 0;\n}
+while_let_without_block|conditional,control-and-loops.md 14.3|expected {|2|$fn:"f"() -> int64 {\n    while let Some(x) <- q.pop() $ret x;\n    $ret 0;\n}
+# --- types, generics, where (struct,classes-and-functions.md 30.3 to 30.5; oop-and-meta-programming.md)
+type_generic_unclosed|struct,classes-and-functions.md 30.5|expected ]|1|$fn:"f"(Vec[int64 a) -> int64 { $ret 0; }
+type_generic_empty_arg|struct,classes-and-functions.md 30.5|expected a type|1|$fn:"f"(Vec[,] a) -> int64 { $ret 0; }
+type_array_unclosed|datatypes,buffers,registers-and-containers.md (array type [T:N])|expected ]|1|$fn:"f"([uint8:4 a) -> int64 { $ret 0; }
+type_tuple_unclosed|struct,classes-and-functions.md (tuple type)|expected )|1|$fn:"f"((int64, int64 a) -> int64 { $ret 0; }
+type_return_missing|struct,classes-and-functions.md (-> takes a type)|expected a type|1|$fn:"f"() -> { $ret 0; }
+type_return_garbage|struct,classes-and-functions.md|expected a type|1|$fn:"f"() -> 5 { $ret 0; }
+type_param_list_unclosed|struct,classes-and-functions.md (parameter list)|expected )|1|$fn:"f"(int64 a { $ret 0; }
+gparams_unclosed|struct,classes-and-functions.md 30.3 (generic parameter list)|expected ]/unclosed delimiter|1|$fn:"f"[T: Ord (T a) -> T { $ret a; }
+where_without_colon|oop-and-meta-programming.md (where T: Bound)|expected : in a where clause|1|$fn:"f"[T](T a) -> T where T { $ret a; }
+where_empty|oop-and-meta-programming.md|expected a type|1|$fn:"f"[T](T a) -> T where { $ret a; }
+callable_sig_unclosed|struct,classes-and-functions.md 30.3 ($callable[(A) -> B] f)|expected ]|1|$fn:"f"($callable[(float64 f) -> float64 { $ret 0; }
+# --- packs (struct,classes-and-functions.md 30.7)
+pack_fixed_after_pack|struct,classes-and-functions.md 30.7.1: a fixed parameter after a pack parameter is refused|fixed parameter after a pack parameter|1|$fn: "f"($var *a, $var b) { $ret 1; }
+pack_fixed_after_kw_pack|struct,classes-and-functions.md 30.7.1|fixed parameter after a pack parameter|1|$fn: "f"($var **k, $var b) { $ret 1; }
+pack_callable_keyword|struct,classes-and-functions.md 30.7.1: $callable ** is refused|pack parameter shape not in the converted subset|1|$fn: "f"($callable **k) { $ret 1; }
+pack_lockstep_no_close|struct,classes-and-functions.md 30.7.1 (lockstep for grammar)|malformed lockstep for over packs|2|$fn: "f"($var *a) {\n    for ({x, y <- {*a, *a}) { }\n}
+pack_lockstep_bad_name|struct,classes-and-functions.md 30.7.1|malformed lockstep for over packs|2|$fn: "f"($var *a) {\n    for ({1} <- {*a}) { }\n}
+pack_lockstep_missing_arrow|struct,classes-and-functions.md 30.7.1|malformed lockstep for over packs|2|$fn: "f"($var *a) {\n    for ({x} {*a}) { }\n}
+pack_lockstep_empty_names|struct,classes-and-functions.md 30.7.1|malformed lockstep for over packs|2|$fn: "f"($var *a) {\n    for ({} <- {*a}) { }\n}
+# --- directives and declarations (imports-and-exports.md, struct,classes-and-functions.md)
+fn_missing_body|struct,classes-and-functions.md (a function has a body or ;)|expected function body or ;|1|$fn:"f"() -> int64 $ret 1;
+fn_unclosed_params_eof|struct,classes-and-functions.md|expected )|1|$fn:"f"(int64 a
+struct_field_unclosed|struct,classes-and-functions.md|expected }|1|$struct: S { int64 a;
+export_unclosed|imports-and-exports.md section 2 ($export: { names })|unclosed delimiter|1|$export: { a, b
+import_unclosed_group|imports-and-exports.md section 1|unclosed delimiter|1|$import: { a, b
+top_level_number|imports-and-exports.md (a unit holds declarations)|expected a declaration|1|42
+# --- lambdas, objects, callables (struct,classes-and-functions.md 30.1 and 30.4)
+lambda_capture_unclosed|struct,classes-and-functions.md 30.1 ($lambda{caps}(...))|expected } after the capture list|2|$fn:"f"() -> int64 {\n    $var: int64 g <- $lambda{x (int64 a): a;\n    $ret 0;\n}
+obj_without_name|struct,classes-and-functions.md 30.4 ($obj name)|expected an expression/expected a name after the object reference word|2|$fn:"f"() -> int64 {\n    $var: int64 g <- $obj ;\n    $ret 0;\n}
+operator_missing_name|oop-and-meta-programming.md 10 ($operator: "name"(params))|expected an operator name string|2|$class: "V" {\n    $operator: (&V o) -> V;\n}
+trait_header_unclosed_generic|oop-and-meta-programming.md 5 (trait header with generic parameters)|expected ]|*|$trait: S[T {\n}
+impl_for_missing_type|oop-and-meta-programming.md 5 ($impl Trait for Type)|expected a type|1|$impl: Foo for {\n}
+trait_where_without_colon|oop-and-meta-programming.md 5 (where T: Bound)|expected : in a where clause|1|$trait: S where T {\n}
+trait_header_garbage|oop-and-meta-programming.md 5|expected { or ; after the header|1|$trait: S 5 {\n}

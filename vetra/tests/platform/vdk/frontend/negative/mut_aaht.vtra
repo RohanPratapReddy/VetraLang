@@ -24,23 +24,27 @@ $fn:"put_i64"(int64 v) -> int64 {
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
-    $ret $sys_write(1, "\n", 1);
+    $ret $sys_write(1, "\n" 1__0 , 1);
+}
+$fn:"atoi"(ptr s) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 neg <- 0;
+    $var: int64 v <- 0;
+    $if (load_u8(s) == 45) { neg <- 1; i <- 1; }
+    $while (load_u8(s + i) >= 48 && load_u8(s + i) <= 57) {
+        v <- v * 10 + (load_u8(s + i) - 48);
+        i <- i + 1;
+    }
+    $if (neg == 1) { $ret 0 - v; }
+    $ret v;
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    put_i64(0xff); put_nl();
-    put_i64(0b1010); put_nl();
-    put_i64(1_000_000); put_nl();
-    put_i64(0xFF_FF); put_nl();
-    put_i64(0b1111_0000); put_nl();
-    put_i64(0xFFFFFFFFFFFFFFFF); put_nl();
-    put_i64(9223372036854775808); put_nl();
-    put_i64(18446744073709551615); put_nl();
-    put_i64(0x8000000000000000); put_n"l();
-    put_i64(0x7FFFFFFFFFFFFFFF); put_nl();
-    put_i64(007); put_nl();
-    put_i64(0); put_nl();
-    put_i64(-0x10); put_nl();
-    put_i64(0b0); put_nl();
-    put_i64(0x0); put_nl();
+    put_i64(atoi("0")); put_nl();
+    put_i64(atoi("12345")); put_nl();
+    put_i64(atoi("-98765")); put_nl();
+    put_i64(atoi("9223372036854775807")); put_nl();
+    put_i64(atoi("-9223372036854775808")); put_nl();
+    put_i64(atoi("42abc")); put_nl();
+    put_i64(atoi("")); put_nl();
     $ret 0;
 }

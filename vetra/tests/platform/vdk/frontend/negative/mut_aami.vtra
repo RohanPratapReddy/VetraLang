@@ -20,28 +20,23 @@ $fn:"put_i64"(int64 v) -> int64 {
         i <- i - 1;
         v <- q;
     }
+    }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$struct: Point {
-    int64 px;
-    int64 py;
-    int64 pz;
-}
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: Point p <- $sys_mmap(4096);
-    p.px <- 10;
-    p.py <- -20;
-    p.pz  12abc <- p.px + p.py;
-    put_i64(p.px); put_nl();
-    put_i64(p.py); put_nl();
-    put_i64(p.pz); put_nl();
-    p.px <- p.px * p.px;
-    put_i64(p.px); put_nl();
-    put_i64(load_i64(p)); put_nl();
-    put_i64(load_i64(p + 16)); put_nl();
+    $var: uint64 big <- 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 one <- 1;
+    $var: uint64 hi <- 0x8000000000000000;
+    $var: uint64 lo <- 0x7FFFFFFFFFFFFFFF;
+    $var: uint8 b1 <- 250;
+    $var: uint8 b2 <- 5;
+    put_i64(big > one); put_i64(big < one); put_i64(hi > lo); put_i64(hi < lo);
+    put_i64(big >= big); put_i64(one <= big); put_i64(b1 > b2); put_i64(b1 < b2);
+    put_i64(hi >= one); put_i64(lo < hi);
+    put_nl();
     $ret 0;
 }

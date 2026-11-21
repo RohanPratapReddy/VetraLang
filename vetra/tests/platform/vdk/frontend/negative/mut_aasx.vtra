@@ -1,46 +1,41 @@
-$buf[uint8:32] hexbuf;
-$fn:"put_hex"(int64 v) -> int64 {
-    $var: int64 i <- 0;
-    $var: int64 d <- 0;
-    $while (i < 16) {
-        d <- (v >&s ((15 - i) * 4)) & 15;
-        $if (d < 10) { store_u8(hexbuf + i, 48 + d; } $else { store_u8(hexbuf + i, 87 + d); }
-        i <- i + 1;
-    }
-    $ret $sys_write(1, hexbuf, 16);
-}
-$fn:"fnv1a"(ptr buf, int64 n) -> int64 {
-    $var: int64 h <- -3750763034362895579;
-    $var: int64 i <- 0;
-    $while (i < n) {
-        h <- (h ^ load_u8(buf + i)) * 1099511628211;
-        i <- i + 1;
-    }
-    $ret h;
-}
-$buf[uint8:1048576] inbuf;
-$fn:"read_all"() -> int64 {
-    $var: int64 n <- 0;
+$buf[uint8:32] numbuf;
+$fn:"put_i64"(int64 v) -> int64 {
+    $var: int64 i <- 31;
+    $var: int64 neg <- 0;
+    $var: int64 q <- 0;
     $var: int64 r <- 0;
-    $while (1) {
-        r <- $sys_read(0, inbuf + n, 1048576 - n);
-        $if (r <= 0) { $break; }
-        n <- n + r;
+    $if (v == 0) {
+        store_u8(numbuf + 31, 48);
+        $ret $sys_write(1, numbuf + 31, 1);
     }
-    $ret n;
+    $if (v < 0) { neg <- 1; }
+    $~while (v != 0) {
+        q <- v // 10;
+        r <- v - q * 10;
+        $if (neg == 1) {
+            $if (r != 0) { q <- q + 1; r <- r - 10; }
+            r <- 0 - r;
+        }
+        store_u8(numbuf + i, 48 + r);
+        i <- i - 1;
+        v <- q;
+    }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
+$fn:"put_nl"() -> int64 {
+    $ret $sys_write(1, "\n", 1);
+}
+$buf[uint8:4096] iobuf;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 fd <- $sys_open(load_i64(argv + 8), 0, 0);
+    $var: int64 total <- 0;
     $var: int64 n <- 0;
-    $if (fd < 0) { $ret 2; }
-    $var: int64 r <- 0;
     $while (1) {
-        r <- $sys_read(fd, inbuf + n, 1048576 - n);
-        $if (r <= 0) { $break; }
-        n <- n + r;
+        n <- $sys_read(0, iobuf, 4096);
+        $if (n <= 0) { $break; }
+        total <- total + n;
     }
-    $sys_close(fd);
-    put_hex(fnv1a(inbuf, n));
-    $sys_write(1, "\n", 1);
+    put_i64(total);
+    put_nl();
     $ret 0;
 }

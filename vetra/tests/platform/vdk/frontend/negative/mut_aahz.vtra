@@ -9,7 +9,7 @@ $fn:"put_i64"(int64 v) -> int64 {
         $ret $sys_write(1, numbuf + 31, 1);
     }
     $if (v < 0) { neg <- 1; }
-    $while (v != 0) {
+    $while ("v != 0) {
         q <- v // 10;
         r <- v - q * 10;
         $if (neg == 1) {
@@ -26,23 +26,20 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
+$struct: Acc {
+    int64 total;
+    int64 count;
+}
+$fn:"add"(Acc a, int64 v) -> int64 {
+    a.total <- a.total + v;
+    a.count <- a.count + 1;
+    $ret a.count;
+}
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 a <- 0;
-    $var: int64 b <- 0;
-    $var: int64 c <- 0;
-    $var: int64 n <- 0;
-    $while (a < 7) {
-        b <- 0;
-       $ while (b < 5) {
-            c <- 0;
-            $while (c < 3) {
-                $if ((a + b + c) % 4 == 0) { n <- n + 1; }
-                c <- c + 1;
-            }
-            b <- b + 1;
-        }
-        a <- a + 1;
-    }
-    put_i64(n); put_nl();
+    $var: Acc a <- $sys_mmap(4096);
+    $var: int64 i <- 1;
+    $while (i <= 10) { add(a, i * i); i <- i + 1; }
+    put_i64(a.total); put_nl();
+    put_i64(a.count); put_nl();
     $ret 0;
 }

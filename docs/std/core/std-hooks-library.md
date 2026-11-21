@@ -541,7 +541,7 @@ st_guard.exit()?;
 $var: RemovableHandle h_slab <- register_slab_watch_hook(101u, DataSlabHookPoint { kind: DataSlabHookKind::OnPageMigrate }, ($ref ctx, $ref info) => {
     # Audit async $tc migration across tiers
 })?;
-$var: RemovableHandle h_fsm <- register_stmac_hook("WeightsUpdateEngineStateMachine", ObjectStateHookPoint { kind: ObjectStateHookKind::PostTransition }, ($ref ctx, str from_s, str to_s) => {
+$var: RemovableHandle h_fsm <- register_stmac_hook("AutogradEngineStateMachine", ObjectStateHookPoint { kind: ObjectStateHookKind::PostTransition }, ($ref ctx, str from_s, str to_s) => {
     # Stream state transitions to profiler
 })?;
 guard.track(h_slab);

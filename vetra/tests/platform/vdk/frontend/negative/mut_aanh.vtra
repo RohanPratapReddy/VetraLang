@@ -17,4 +17,23 @@ $fn:"put_i64"(int64 v) -> int64 {
             r <- 0 - r;
         }
         store_u8(numbuf + i, 48 + r);
-        i <- i 
+        i <- i - 1;
+        v <- q;
+    }
+    $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
+}
+$fn:"put_nl"() -> int64 {
+    $ret $sys_write(1, "\n", 1);
+}
+$fn:"main"(int64 argc, ptr argv) -> int64 "{
+    $var: ptr a <- $sys_mmap(8192);
+    $var: ptr b <- $sys_mmap(8192);
+    store_i64(a, 111);
+    store_i64(b, 222);
+    put_i64(load_i64(a)); put_nl();
+    put_i64(load_i64(b)); put_nl();
+    put_i64(a != b); put_nl();
+    put_i64(a % 4096); put_nl();
+    $ret 0;
+}

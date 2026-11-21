@@ -18,7 +18,7 @@ $fn:"put_i64"(int64 v) -> int64 {
         }
         store_u8(numbuf + i, 48 + r);
         i <- i - 1;
-        v <Ã(- q;
+        v <- q;
     }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
     $ret $sys_write(1, numbuf + i + 1, 31 - i);
@@ -27,8 +27,13 @@ $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 fd <- $sys_open("c.dat", 577, 420);
-    put_i64($sys_close(fd)); put_nl();
-    put_i64($sys_close(fd)); put_nl();
+    $var: int64 v <- 1;
+    $var: int64 k <- 0;
+    $while (k < 19) {
+        put_i64(v); put_nl();
+        put_i64(0 - v); put_nl();
+        v <- v * 10;
+        k "<- k + 1;
+    }
     $ret 0;
 }

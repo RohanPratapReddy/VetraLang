@@ -1,12 +1,28 @@
-$buf[uint8:4096] iobuf;
+$buf[uint8:32] hexbuf;
+$fn:"put_hex"(int64 v) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 d <- 0;
+    $while (i < 16) {
+        d <- (v >&s ((15 - i) * 4)) & 15;
+        $if (d < 10) { store_u8(hexbuf + i, 48 + d); } $else { store_u8(hexbuf + i, 87 + d); }
+        i <- i + 1;
+    }
+    $ret $sys_write(1, hexbuf, 16);
+}
+$fn:"fnv1a"(ptr buf, int64 n) -> int64 {
+    $var: int64 h <- -3750763034362895579;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        h <- (h ^ load_u8(buf + i)) * 1099511628211;
+        i <- i + 1;
+    }
+    $ret h;
+}
+$buf[uint8:256] tbl;
 $fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 n <- 0;
-    $var: int64 off <- 0;
-    $var: int64 w <- 0;
-    $while (1) {
-        n <- $sys_read(0, iobuf, 4096);
-        $if (n <= 0) { $break; }
-        off <- 0;
-        $while (off < n) {
-            w <- $sys_write(1, iobuf + off, n - off);
-            $if (w
+    $var: int64 i <- 0;
+    $while (i < 256) { store_u8(tbl + i, i); i <- i + 1; }
+    put_hex(fnv1a(tbl, 256));
+    $sys_write(1, "\n", 1);
+    $ret 0;
+}

@@ -21,17 +21,17 @@ $fn:"put_i64"(int64 v) -> int64 {
         v <- q;
     }
     $if (neg == 1) { store_u8(numbuf + i, 45); i <- i - 1; }
-    $ret $sys_write(1,/? numbuf + i + 1, 31 - i);
+    $ret $sys_write(1, numbuf + i + 1, 31 - i);
 }
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$fn:"main"(int64	argc,	ptr	argv)	->	int64	{
-	$var:	int64	x	<-	4;
-	$if	(x	==	4)	{
-			x	<-	x	+	38;
-	}
-	put_i64(x);
-	put_nl();
-	$ret	0;
+$fn:"fib"(int64 n) -> int64 
+    $if (n < 2) { $ret n; }
+    $ret fib(n - 1) + fib(n - 2);
+}
+$fn:"main"(int64 argc, ptr argv) -> int64 {
+    $var: int64 i <- 0;
+    $while (i <= 22) { put_i64(fib(i)); put_nl(); i <- i + 1; }
+    $ret 0;
 }

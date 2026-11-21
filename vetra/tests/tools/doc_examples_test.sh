@@ -108,11 +108,11 @@ if [ -d "$DOCS/std" ] && [ -z "${T_QUICK:-}" ]; then
     sh "$TOOLS/doc_examples.sh" index "$DOCS" "$T_DIR/real" 2>/dev/null > "$T_DIR/realindex"
     # independent count: lines starting with the vetra fence in column one, minus those inside a four-backtick fence
     tot=$( cd "$DOCS" && for d in cli conventions engines others std; do find $d -name '*.md'; done | sort | while read -r f; do
-        awk 'BEGIN{f=0} /^````/{f=!f; next} !f && /^```vetra$/{c++} END{print c+0}' "$f"; done | awk '{s+=$1} END{print s}')
+        awk 'BEGIN{f=0} /^````/{f=!f; next} !f && /^```(vetra|vtra)( (fragment|eol|invalid|eol fragment))?$/{c++} END{print c+0}' "$f"; done | awk '{s+=$1} END{print s}')
     mine=$(wc -l < "$T_DIR/realindex" | tr -d ' ')
     t_assert_eq real_block_total "$mine" "$tot"
     cls=$(awk -F'|' '{print $8}' "$T_DIR/realindex" | sort -u | tr '\n' ' ')
-    t_assert_eq real_classes_known "$cls" "decl-only fragment gated module program pseudo test "
+    t_assert_eq real_classes_known "$cls" "decl-only fragment gated invalid module program pseudo test "
 else
     t_skip real "no documents folder"
 fi

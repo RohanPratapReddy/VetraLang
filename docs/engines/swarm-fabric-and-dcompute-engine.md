@@ -118,15 +118,15 @@ $engine:: DComputeEngine {
 ### 2.1 L3 10-Byte Frame & L4 Flag Layout
 
 ```vetra
-// L3 Frame Flag Bits (uint8 bitmask)
-// bit 0 (0x01): FLAG_COMPRESSED_ZSTD
-// bit 1 (0x02): FLAG_COMPRESSED_LZ4
-// bit 2 (0x04): FLAG_SIGNED          -> appends 64B Ed25519 signature over RFC 8785 JCS
-// bit 3 (0x08): FLAG_PRIORITY_HIGH
-// bit 4 (0x10): FLAG_STREAM_FIN
-// bit 5 (0x20): FLAG_STREAM_RST
-// bit 6 (0x40): FLAG_ACK_REQ
-// bit 7 (0x80): FLAG_EXT_HEADER
+# L3 Frame Flag Bits (uint8 bitmask)
+# bit 0 (0x01): FLAG_COMPRESSED_ZSTD
+# bit 1 (0x02): FLAG_COMPRESSED_LZ4
+# bit 2 (0x04): FLAG_SIGNED          -> appends 64B Ed25519 signature over RFC 8785 JCS
+# bit 3 (0x08): FLAG_PRIORITY_HIGH
+# bit 4 (0x10): FLAG_STREAM_FIN
+# bit 5 (0x20): FLAG_STREAM_RST
+# bit 6 (0x40): FLAG_ACK_REQ
+# bit 7 (0x80): FLAG_EXT_HEADER
 
 @vmem($tier0_cache)
 $struct: $_RawFabricHeader_$ {

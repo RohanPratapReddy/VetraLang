@@ -1,6 +1,7 @@
+# leading comment line
 $buf[uint8:32] numbuf;
 $fn:"put_i64"(int64 v) -> int64 {
-    $var: int64 i <- 31;
+    $var: /?int64 i <- 31;
     $var: int64 neg <- 0;
     $var: int64 q <- 0;
     $var: int64 r <- 0;
@@ -14,7 +15,7 @@ $fn:"put_i64"(int64 v) -> int64 {
         r <- v - q * 10;
         $if (neg == 1) {
             $if (r != 0) { q <- q + 1; r <- r - 10; }
-          /?  r <- 0 - r;
+            r <- 0 - r;
         }
         store_u8(numbuf + i, 48 + r);
         i <- i - 1;
@@ -26,16 +27,16 @@ $fn:"put_i64"(int64 v) -> int64 {
 $fn:"put_nl"() -> int64 {
     $ret $sys_write(1, "\n", 1);
 }
-$buf[uint8:4096] iobuf;
-$fn:"main"(int64 argc, ptr argv) -> int64 {
-    $var: int64 total <- 0;
-    $var: int64 n <- 0;
-    $while (1) {
-        n <- $sys_read(0, iobuf, 4096);
-        $if (n <= 0) { $break; }
-        total <- total + n;
-    }
-    put_i64(total);
-    put_nl();
-    $ret 0;
+/? block comment before code ?/
+$fn:"main"(int64 argc, ptr argv) -> int64 {   # trailing comment
+    $var: int64 x <- 1 /? inline ?/ + /? another ?/ 2;
+    /? multi
+       line # with hash
+       and "quote and / slash ? mark
+    ?/
+    x <- x * 10; # x == 30
+    /? a / b ? c ?/
+    put_i64(x); put_nl();
+    $ret /? in return ?/ 0;
 }
+# comment at the very end with no newline after it
