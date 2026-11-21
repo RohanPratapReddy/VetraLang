@@ -1,0 +1,167 @@
+$lang: 1;
+# tiers.vtra : the six canonical tiers of docs/engines/memory-safety.md section 1.3 as tables, the permission matrix (1.3.1), fallback chains (4.4) and the migration price (1.3, 4.5).
+#   Tiers: VMT_CACHE 0, VMT_VRAM 1, VMT_DRAM 2, VMT_CXL 3, VMT_ZRAM 4, VMT_STORAGE 5; vmt_valid(t).
+#   Design points (the real values come from the tier inventory at start up): vmt_lat_lo_ns/hi_ns/typ_ns(t), vmt_bw_lo_mbps/hi_mbps/typ_mbps(t) (MB per second, 1 TB/s = 1000000), vmt_coherence(t), vmt_visible_mask(t).
+#   Coherence codes: VMT_COH_MESI 1 (cache), VMT_COH_DEVICE 2, VMT_COH_CPU_IOMMU 3, VMT_COH_CXL 4, VMT_COH_SOFTWARE 5 (zram), VMT_COH_NONE 6 (storage). Visibility bits: VMT_U_CPU 1, VMT_U_GPU 2, VMT_U_MPU 4, VMT_U_DMA 8, VMT_U_REMOTE 16.
+#   vmt_perm(value_class, t) -> permission code of the matrix (VMT_P_NO 0 .. ); vmt_perm_allows(class, t) -> bool. Classes: VMT_C_HOT 0, VMT_C_PARAM 1, VMT_C_HEAP 2, VMT_C_DMA 3, VMT_C_SECRET 4, VMT_C_HOSTMETA 5, VMT_C_PERSIST 6.
+#   vmt_chain_next(pref, i, cold) -> tier or -1: the i-th fallback of a preferred tier (4.4); cold true allows the cold only storage step of tier 2 and the zram step of tier 1.
+#   vmt_hop_legal(src, dst) -> bool: no hop skips more than two tiers, except storage to dram or vram (direct storage path).  vmt_hops(src, dst) -> number of legal hops.
+#   vmt_migration_ns(src, dst, bytes) -> uint64: latency of the slower end plus bytes / min bandwidth, saturating (never wraps).  vmt_pressure_permille(used, cap) -> 0..1000.
+$const: uint64 VMT_CACHE <- 0;
+$const: uint64 VMT_VRAM <- 1;
+$const: uint64 VMT_DRAM <- 2;
+$const: uint64 VMT_CXL <- 3;
+$const: uint64 VMT_ZRAM <- 4;
+$const: uint64 VMT_STORAGE <- 5;
+$const: uint64 VMT_COUNT <- 6;
+$const: uint64 VMT_COH_MESI <- 1;
+$const: uint64 VMT_COH_DEVICE <- 2;
+$const: uint64 VMT_COH_CPU_IOMMU <- 3;
+$const: uint64 VMT_COH_CXL <- 4;
+$const: uint64 VMT_COH_SOFTWARE <- 5;
+$const: uint64 VMT_COH_NONE <- 6;
+$const: uint64 VMT_U_CPU <- 1;
+$const: uint64 VMT_U_GPU <- 2;
+$const: uint64 VMT_U_MPU <- 4;
+$const: uint64 VMT_U_DMA <- 8;
+$const: uint64 VMT_U_REMOTE <- 16;
+$const: uint64 VMT_C_HOT <- 0;
+$const: uint64 VMT_C_PARAM <- 1;
+$const: uint64 VMT_C_HEAP <- 2;
+$const: uint64 VMT_C_DMA <- 3;
+$const: uint64 VMT_C_SECRET <- 4;
+$const: uint64 VMT_C_HOSTMETA <- 5;
+$const: uint64 VMT_C_PERSIST <- 6;
+$const: uint64 VMT_P_NO <- 0;
+$const: uint64 VMT_P_PINNED <- 1;
+$const: uint64 VMT_P_SPILL <- 2;
+$const: uint64 VMT_P_TILE <- 3;
+$const: uint64 VMT_P_HOME <- 4;
+$const: uint64 VMT_P_COLD <- 5;
+$const: uint64 VMT_P_CHECKPOINT <- 6;
+$const: uint64 VMT_P_DEFAULT_HOME <- 7;
+$const: uint64 VMT_P_YES <- 8;
+$const: uint64 VMT_P_YES_PINNED <- 9;
+$const: uint64 VMT_P_SECURE_ONLY <- 10;
+$const: uint64 VMT_P_SEALED <- 11;
+$const: uint64 VMT_P_WAL_ONLY <- 12;
+$const: uint64 VMT_P_STAGING <- 13;
+
+$fn:"vmt_valid"(uint64 t) -> bool { $ret t < VMT_COUNT; }
+$fn:"vmt_lat_lo_ns"(uint64 t) -> uint64 {
+    $switch (t) { $case 0: { $ret 1; } $case 1: { $ret 300; } $case 2: { $ret 80; } $case 3: { $ret 170; } $case 4: { $ret 2000; } $case 5: { $ret 10000; } else: { $ret 0; } }
+    $ret 0;
+}
+$fn:"vmt_lat_hi_ns"(uint64 t) -> uint64 {
+    $switch (t) { $case 0: { $ret 40; } $case 1: { $ret 2000; } $case 2: { $ret 250; } $case 3: { $ret 5000; } $case 4: { $ret 10000; } $case 5: { $ret 10000000; } else: { $ret 0; } }
+    $ret 0;
+}
+$fn:"vmt_lat_typ_ns"(uint64 t) -> uint64 {
+    $switch (t) { $case 0: { $ret 10; } $case 1: { $ret 450; } $case 2: { $ret 100; } $case 3: { $ret 285; } $case 4: { $ret 6000; } $case 5: { $ret 50000; } else: { $ret 0; } }
+    $ret 0;
+}
+$fn:"vmt_bw_lo_mbps"(uint64 t) -> uint64 {
+    $switch (t) { $case 0: { $ret 1000000; } $case 1: { $ret 900000; } $case 2: { $ret 50000; } $case 3: { $ret 32000; } $case 4: { $ret 2000; } $case 5: { $ret 3000; } else: { $ret 0; } }
+    $ret 0;
+}
+$fn:"vmt_bw_hi_mbps"(uint64 t) -> uint64 {
+    $switch (t) { $case 0: { $ret 1000000; } $case 1: { $ret 3350000; } $case 2: { $ret 300000; } $case 3: { $ret 64000; } $case 4: { $ret 5000; } $case 5: { $ret 14000; } else: { $ret 0; } }
+    $ret 0;
+}
+$fn:"vmt_bw_typ_mbps"(uint64 t) -> uint64 {
+    $switch (t) { $case 0: { $ret 1000000; } $case 1: { $ret 2000000; } $case 2: { $ret 100000; } $case 3: { $ret 48000; } $case 4: { $ret 3500; } $case 5: { $ret 7000; } else: { $ret 0; } }
+    $ret 0;
+}
+$fn:"vmt_coherence"(uint64 t) -> uint64 {
+    $switch (t) { $case 0: { $ret VMT_COH_MESI; } $case 1: { $ret VMT_COH_DEVICE; } $case 2: { $ret VMT_COH_CPU_IOMMU; } $case 3: { $ret VMT_COH_CXL; } $case 4: { $ret VMT_COH_SOFTWARE; } $case 5: { $ret VMT_COH_NONE; } else: { $ret 0; } }
+    $ret 0;
+}
+# natively visible units; every other unit reaches the tier by cross-fetch through the traffic controller
+$fn:"vmt_visible_mask"(uint64 t) -> uint64 {
+    $switch (t) {
+        $case 0: { $ret VMT_U_CPU; }
+        $case 1: { $ret VMT_U_GPU; }
+        $case 2: { $ret VMT_U_CPU; }
+        $case 3: { $ret VMT_U_CPU | VMT_U_GPU | VMT_U_REMOTE; }
+        $case 4: { $ret VMT_U_CPU; }
+        $case 5: { $ret VMT_U_DMA; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+# permission matrix of section 1.3.1, one row per value class
+$fn:"vmt_perm"(uint64 c, uint64 t) -> uint64 {
+    $if (t >= VMT_COUNT) { $ret VMT_P_NO; }
+    $switch (c) {
+        $case 0: {
+            $switch (t) { $case 0: { $ret VMT_P_PINNED; } $case 1: { $ret VMT_P_SPILL; } $case 2: { $ret VMT_P_SPILL; } else: { $ret VMT_P_NO; } }
+        }
+        $case 1: {
+            $switch (t) { $case 0: { $ret VMT_P_TILE; } $case 1: { $ret VMT_P_HOME; } $case 2: { $ret VMT_P_SPILL; } $case 3: { $ret VMT_P_SPILL; } $case 4: { $ret VMT_P_COLD; } else: { $ret VMT_P_CHECKPOINT; } }
+        }
+        $case 2: {
+            $switch (t) { $case 2: { $ret VMT_P_DEFAULT_HOME; } $case 3: { $ret VMT_P_SPILL; } $case 4: { $ret VMT_P_COLD; } else: { $ret VMT_P_NO; } }
+        }
+        $case 3: {
+            $switch (t) { $case 1: { $ret VMT_P_YES; } $case 2: { $ret VMT_P_YES_PINNED; } $case 3: { $ret VMT_P_YES_PINNED; } else: { $ret VMT_P_NO; } }
+        }
+        $case 4: {
+            $switch (t) { $case 1: { $ret VMT_P_SECURE_ONLY; } else: { $ret VMT_P_NO; } }
+        }
+        $case 5: {
+            $switch (t) { $case 2: { $ret VMT_P_SEALED; } $case 5: { $ret VMT_P_WAL_ONLY; } else: { $ret VMT_P_NO; } }
+        }
+        $case 6: {
+            $switch (t) { $case 2: { $ret VMT_P_STAGING; } $case 5: { $ret VMT_P_HOME; } else: { $ret VMT_P_NO; } }
+        }
+        else: { $ret VMT_P_NO; }
+    }
+    $ret VMT_P_NO;
+}
+$fn:"vmt_perm_allows"(uint64 c, uint64 t) -> bool { $ret vmt_perm(c, t) != VMT_P_NO; }
+
+# fallback chains of section 4.4 (nearest first); cold true opens the steps marked cold only
+$fn:"vmt_chain_next"(uint64 pref, uint64 i, bool cold) -> int64 {
+    $switch (pref) {
+        $case 0: { $if (i == 0) { $ret 1; } $if (i == 1) { $ret 2; } $ret -1; }
+        $case 1: { $if (i == 0) { $ret 2; } $if (i == 1) { $ret 3; } $if (i == 2) { $ret 4; } $ret -1; }
+        $case 2: { $if (i == 0) { $ret 3; } $if (i == 1) { $ret 4; } $if (i == 2 && cold) { $ret 5; } $ret -1; }
+        $case 3: { $if (i == 0) { $ret 2; } $if (i == 1) { $ret 4; } $ret -1; }
+        $case 4: { $if (i == 0) { $ret 5; } $ret -1; }
+        else: { $ret -1; }
+    }
+    $ret -1;
+}
+
+$fn:"vmt_dist"(uint64 a, uint64 b) -> uint64 { $if (a > b) { $ret a - b; } $ret b - a; }
+$fn:"vmt_hop_legal"(uint64 src, uint64 dst) -> bool {
+    $if (src >= VMT_COUNT || dst >= VMT_COUNT || src == dst) { $ret false; }
+    $if (vmt_dist(src, dst) <= 2) { $ret true; }
+    $ret src == VMT_STORAGE && (dst == VMT_DRAM || dst == VMT_VRAM);
+}
+$fn:"vmt_hops"(uint64 src, uint64 dst) -> uint64 {
+    $var: uint64 d <- 0;
+    $if (src >= VMT_COUNT || dst >= VMT_COUNT || src == dst) { $ret 0; }
+    $if (vmt_hop_legal(src, dst)) { $ret 1; }
+    d <- vmt_dist(src, dst);
+    $ret (d + 1) // 2;
+}
+$fn:"vmt_migration_ns"(uint64 src, uint64 dst, uint64 bytes) -> uint64 {
+    $var: uint64 lat <- vmt_lat_typ_ns(src);
+    $var: uint64 bw <- vmt_bw_typ_mbps(src);
+    $var: uint64 xfer <- 0;
+    $if (vmt_lat_typ_ns(dst) > lat) { lat <- vmt_lat_typ_ns(dst); }
+    $if (vmt_bw_typ_mbps(dst) < bw) { bw <- vmt_bw_typ_mbps(dst); }
+    $if (bw == 0) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $if (bytes > 18446744073709551) { xfer <- (bytes // bw) * 1000; $if (bytes // bw > 18446744073709551) { $ret 0xFFFFFFFFFFFFFFFF; } }
+    $else { xfer <- (bytes * 1000) // bw; }
+    $if (xfer > 0xFFFFFFFFFFFFFFFF - lat) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret lat + xfer;
+}
+$fn:"vmt_pressure_permille"(uint64 used, uint64 cap) -> uint64 {
+    $if (cap == 0) { $ret 1000; }
+    $if (used >= cap) { $ret 1000; }
+    $if (used > 18446744073709551) { $ret (used // (cap // 1000 + 1)); }
+    $ret (used * 1000) // cap;
+}

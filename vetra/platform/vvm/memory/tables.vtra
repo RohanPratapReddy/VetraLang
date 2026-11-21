@@ -1,0 +1,210 @@
+$lang: 1;
+# tables.vtra : translation table, reference table and region table of docs/engines/memory-safety.md sections 3.6 and 8.2 to 8.4 (rows in caller owned word arrays; wave A model of the sealed engine tables).
+# Translation row (16 words, TR_F_*): handle_id, logical_vaddr, phys_ptr (index into the simulated tier arena, never exposed), byte_len, phys_tier, compute_node, coherence_domain, epoch_gen, flags, owner (tenant), align, pins, locks, perm, live (the valid bit), region.
+# Reference row (8 words, RF_F_*): ref_slot_id, referent_id, ref_site_addr, borrow_kind, compute_affinity, epoch_gen, valid_bit, tenant.   Region row (6 words, RG_F_*): region_id, tenant, kind, live, live_refs, generation.
+# Flags of 8.4.1: VF_PINNED 1, VF_SECRET 2, VF_FROZEN 4, VF_ORIGIN_SHARED 8, VF_DELTA 16, VF_QUARANTINE 32, VF_ZERO 64, VF_MIGRATING 128 (extra engine flags: VF_LOCKED 256, VF_NO_DEDUP 512, VF_NO_COMPRESS 1024, VF_MAPPED 2048). Borrow kinds: BK_OWN 0, BK_SHARED 1, BK_EXCL 2, BK_RAW 3, BK_CURSOR 4, BK_CAPTURE 5, BK_DEVICE 6. Field widths: byte_len 48 bits, phys_tier 3, node 8, coherence 8, flags 16 (vtab_widths_ok).
+#   vtab_init(&VmsTables t, &[uint64] trans, tcap, &[uint64] refs, rcap, &[uint64] regions, gcap)       vtab_find(&t, handle) / vtab_find_addr(&t, vaddr) -> row or VTAB_NONE
+#   vtab_add_trans(&t, handle, logical, phys, len, tier, node, coh, flags, owner, align, perm, region) -> row or VTAB_NONE (full) or VTAB_DUP (handle id already present: ids are never reused)
+#   vtab_get/vtab_set(&t, row, field[, v]); vtab_ref_get/vtab_ref_set; vtab_bump_epoch(&t, row) -> new epoch (monotonic, I5)
+#   vtab_ref_add(&t, referent_row, site, kind, affinity, tenant) -> slot id or VTAB_NONE; vtab_ref_find(&t, slot) -> row or VTAB_NONE; vtab_ref_invalidate_all(&t, handle) -> count (valid bit 0 and epoch + 1 on every reference of the handle)
+#   vtab_ref_backpatch(&t, handle, epoch) -> count: live references take the new epoch after a relocation commit (logical references need no address patch)
+#   vtab_widths_ok(len, tier, node, coh, flags) -> bool;  vtab_should_grow(n, slots) -> bool (load 0.7);  vtab_check_invariants(&t) -> 0 or the number of the first violated invariant I1..I7 of 8.4.3
+#   regions: vtab_region_open(&t, tenant, kind) -> id or VTAB_NONE; vtab_region_ref(&t, id) / vtab_region_unref(&t, id); vtab_region_reset(&t, id) -> int64 (VMEM_ERR_PROTECTION_CONFLICT while a reference into the region lives: the static replacement of use after arena reset); vtab_region_close(&t, id) -> int64
+$import: ./errors;
+$const: uint64 VTAB_NONE <- 0xFFFFFFFF;
+$const: uint64 VTAB_DUP <- 0xFFFFFFFE;
+$const: uint64 TR_STRIDE <- 16;
+$const: uint64 TR_F_HANDLE <- 0;
+$const: uint64 TR_F_LOGICAL <- 1;
+$const: uint64 TR_F_PHYS <- 2;
+$const: uint64 TR_F_LEN <- 3;
+$const: uint64 TR_F_TIER <- 4;
+$const: uint64 TR_F_NODE <- 5;
+$const: uint64 TR_F_COH <- 6;
+$const: uint64 TR_F_EPOCH <- 7;
+$const: uint64 TR_F_FLAGS <- 8;
+$const: uint64 TR_F_OWNER <- 9;
+$const: uint64 TR_F_ALIGN <- 10;
+$const: uint64 TR_F_PINS <- 11;
+$const: uint64 TR_F_LOCKS <- 12;
+$const: uint64 TR_F_PERM <- 13;
+$const: uint64 TR_F_LIVE <- 14;
+$const: uint64 TR_F_REGION <- 15;
+$const: uint64 RF_STRIDE <- 8;
+$const: uint64 RF_F_SLOT <- 0;
+$const: uint64 RF_F_REFERENT <- 1;
+$const: uint64 RF_F_SITE <- 2;
+$const: uint64 RF_F_KIND <- 3;
+$const: uint64 RF_F_AFFINITY <- 4;
+$const: uint64 RF_F_EPOCH <- 5;
+$const: uint64 RF_F_VALID <- 6;
+$const: uint64 RF_F_TENANT <- 7;
+$const: uint64 RG_STRIDE <- 6;
+$const: uint64 RG_F_ID <- 0;
+$const: uint64 RG_F_TENANT <- 1;
+$const: uint64 RG_F_KIND <- 2;
+$const: uint64 RG_F_LIVE <- 3;
+$const: uint64 RG_F_REFS <- 4;
+$const: uint64 RG_F_GEN <- 5;
+$const: uint64 VF_PINNED <- 1;
+$const: uint64 VF_SECRET <- 2;
+$const: uint64 VF_FROZEN <- 4;
+$const: uint64 VF_ORIGIN_SHARED <- 8;
+$const: uint64 VF_DELTA <- 16;
+$const: uint64 VF_QUARANTINE <- 32;
+$const: uint64 VF_ZERO <- 64;
+$const: uint64 VF_MIGRATING <- 128;
+$const: uint64 VF_LOCKED <- 256;
+$const: uint64 VF_NO_DEDUP <- 512;
+$const: uint64 VF_NO_COMPRESS <- 1024;
+$const: uint64 VF_MAPPED <- 2048;
+$const: uint64 BK_OWN <- 0;
+$const: uint64 BK_SHARED <- 1;
+$const: uint64 BK_EXCL <- 2;
+$const: uint64 BK_RAW <- 3;
+$const: uint64 BK_CURSOR <- 4;
+$const: uint64 BK_CAPTURE <- 5;
+$const: uint64 BK_DEVICE <- 6;
+
+$struct:VmsTables {
+    &[uint64] trans; uint64 tn; uint64 tcap;
+    &[uint64] refs; uint64 rn; uint64 rcap; uint64 next_slot;
+    &[uint64] regions; uint64 gn; uint64 gcap;
+}
+
+$fn:"vtab_init"(&VmsTables t, &[uint64] trans, uint64 tcap, &[uint64] refs, uint64 rcap, &[uint64] regions, uint64 gcap) {
+    t.trans <- trans; t.tn <- 0; t.tcap <- tcap;
+    t.refs <- refs; t.rn <- 0; t.rcap <- rcap; t.next_slot <- 1;
+    t.regions <- regions; t.gn <- 0; t.gcap <- gcap;
+    $ret;
+}
+$fn:"vtab_get"(&VmsTables t, uint64 row, uint64 f) -> uint64 { $ret t.trans[row * TR_STRIDE + f]; }
+$fn:"vtab_set"(&VmsTables t, uint64 row, uint64 f, uint64 v) { t.trans[row * TR_STRIDE + f] <- v; $ret; }
+$fn:"vtab_ref_get"(&VmsTables t, uint64 row, uint64 f) -> uint64 { $ret t.refs[row * RF_STRIDE + f]; }
+$fn:"vtab_ref_set"(&VmsTables t, uint64 row, uint64 f, uint64 v) { t.refs[row * RF_STRIDE + f] <- v; $ret; }
+$fn:"vtab_find"(&VmsTables t, uint64 handle) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.tn) { $if (vtab_get(t, i, TR_F_HANDLE) == handle) { $ret i; } i += 1; }
+    $ret VTAB_NONE;
+}
+# the row whose live or retired range holds vaddr; a zero length row matches only its own address
+$fn:"vtab_find_addr"(&VmsTables t, uint64 vaddr) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 lo <- 0; $var: uint64 n <- 0;
+    $while (i < t.tn) {
+        lo <- vtab_get(t, i, TR_F_LOGICAL); n <- vtab_get(t, i, TR_F_LEN);
+        $if (vaddr >= lo && ((n == 0 && vaddr == lo) || (n != 0 && vaddr - lo < n))) { $ret i; }
+        i += 1;
+    }
+    $ret VTAB_NONE;
+}
+$fn:"vtab_widths_ok"(uint64 len, uint64 tier, uint64 node, uint64 coh, uint64 flags) -> bool {
+    $ret len < 281474976710656 && tier < 8 && node < 256 && coh < 256 && flags < 65536;
+}
+$fn:"vtab_add_trans"(&VmsTables t, uint64 handle, uint64 logical, uint64 phys, uint64 len, uint64 tier, uint64 node, uint64 coh, uint64 flags, uint64 owner, uint64 align, uint64 perm, uint64 region) -> uint64 {
+    $var: uint64 i <- t.tn;
+    $if (vtab_find(t, handle) != VTAB_NONE) { $ret VTAB_DUP; }
+    $if (i >= t.tcap) { $ret VTAB_NONE; }
+    t.tn += 1;
+    vtab_set(t, i, TR_F_HANDLE, handle); vtab_set(t, i, TR_F_LOGICAL, logical); vtab_set(t, i, TR_F_PHYS, phys); vtab_set(t, i, TR_F_LEN, len);
+    vtab_set(t, i, TR_F_TIER, tier); vtab_set(t, i, TR_F_NODE, node); vtab_set(t, i, TR_F_COH, coh); vtab_set(t, i, TR_F_EPOCH, 1);
+    vtab_set(t, i, TR_F_FLAGS, flags); vtab_set(t, i, TR_F_OWNER, owner); vtab_set(t, i, TR_F_ALIGN, align); vtab_set(t, i, TR_F_PINS, 0);
+    vtab_set(t, i, TR_F_LOCKS, 0); vtab_set(t, i, TR_F_PERM, perm); vtab_set(t, i, TR_F_LIVE, 1); vtab_set(t, i, TR_F_REGION, region);
+    $ret i;
+}
+$fn:"vtab_bump_epoch"(&VmsTables t, uint64 row) -> uint64 {
+    $var: uint64 e <- vtab_get(t, row, TR_F_EPOCH) + 1;
+    vtab_set(t, row, TR_F_EPOCH, e);
+    $ret e;
+}
+$fn:"vtab_ref_find"(&VmsTables t, uint64 slot) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.rn) { $if (vtab_ref_get(t, i, RF_F_SLOT) == slot) { $ret i; } i += 1; }
+    $ret VTAB_NONE;
+}
+$fn:"vtab_ref_add"(&VmsTables t, uint64 referent_row, uint64 site, uint64 kind, uint64 affinity, uint64 tenant) -> uint64 {
+    $var: uint64 i <- t.rn; $var: uint64 slot <- t.next_slot;
+    $if (i >= t.rcap || referent_row >= t.tn || kind > 6) { $ret VTAB_NONE; }
+    t.rn += 1; t.next_slot += 1;
+    vtab_ref_set(t, i, RF_F_SLOT, slot); vtab_ref_set(t, i, RF_F_REFERENT, vtab_get(t, referent_row, TR_F_HANDLE)); vtab_ref_set(t, i, RF_F_SITE, site);
+    vtab_ref_set(t, i, RF_F_KIND, kind); vtab_ref_set(t, i, RF_F_AFFINITY, affinity); vtab_ref_set(t, i, RF_F_EPOCH, vtab_get(t, referent_row, TR_F_EPOCH));
+    vtab_ref_set(t, i, RF_F_VALID, 1); vtab_ref_set(t, i, RF_F_TENANT, tenant);
+    $ret slot;
+}
+$fn:"vtab_ref_invalidate_all"(&VmsTables t, uint64 handle) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < t.rn) {
+        $if (vtab_ref_get(t, i, RF_F_REFERENT) == handle) {
+            vtab_ref_set(t, i, RF_F_VALID, 0); vtab_ref_set(t, i, RF_F_EPOCH, vtab_ref_get(t, i, RF_F_EPOCH) + 1); n += 1;
+        }
+        i += 1;
+    }
+    $ret n;
+}
+$fn:"vtab_ref_backpatch"(&VmsTables t, uint64 handle, uint64 epoch) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $while (i < t.rn) {
+        $if (vtab_ref_get(t, i, RF_F_REFERENT) == handle && vtab_ref_get(t, i, RF_F_VALID) == 1) { vtab_ref_set(t, i, RF_F_EPOCH, epoch); n += 1; }
+        i += 1;
+    }
+    $ret n;
+}
+$fn:"vtab_should_grow"(uint64 n, uint64 slots) -> bool { $ret slots == 0 || n * 10 >= slots * 7; }
+
+# invariants of 8.4.3 that a row set can show: I1 handle ids unique (a logical address never moves is kept by the API), I3 pinned rows carry the pinned flag, I4 a retired row has its valid bit cleared, I5 epochs start at one, I6 secret rows never sit in tier 4 or 5 nor are shared or delta coded
+$fn:"vtab_check_invariants"(&VmsTables t) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 fl <- 0;
+    $while (i < t.tn) {
+        j <- i + 1;
+        $while (j < t.tn) { $if (vtab_get(t, i, TR_F_HANDLE) == vtab_get(t, j, TR_F_HANDLE)) { $ret 1; } j += 1; }
+        fl <- vtab_get(t, i, TR_F_FLAGS);
+        $if (vtab_get(t, i, TR_F_PINS) > 0 && (fl & VF_PINNED) == 0) { $ret 3; }
+        $if ((fl & VF_QUARANTINE) != 0 && vtab_get(t, i, TR_F_LIVE) != 0) { $ret 4; }
+        $if (vtab_get(t, i, TR_F_EPOCH) == 0) { $ret 5; }
+        $if ((fl & VF_SECRET) != 0 && (vtab_get(t, i, TR_F_TIER) >= 4 || (fl & (VF_ORIGIN_SHARED | VF_DELTA)) != 0)) { $ret 6; }
+        i += 1;
+    }
+    $ret 0;
+}
+
+$fn:"vtab_region_open"(&VmsTables t, uint64 tenant, uint64 kind) -> uint64 {
+    $var: uint64 i <- t.gn; $var: uint64 b <- i * RG_STRIDE;
+    $if (i >= t.gcap) { $ret VTAB_NONE; }
+    t.gn += 1;
+    t.regions[b + RG_F_ID] <- i + 1; t.regions[b + RG_F_TENANT] <- tenant; t.regions[b + RG_F_KIND] <- kind;
+    t.regions[b + RG_F_LIVE] <- 1; t.regions[b + RG_F_REFS] <- 0; t.regions[b + RG_F_GEN] <- 1;
+    $ret i + 1;
+}
+$fn:"vtab_region_row"(&VmsTables t, uint64 id) -> uint64 {
+    $if (id == 0 || id > t.gn) { $ret VTAB_NONE; }
+    $ret id - 1;
+}
+$fn:"vtab_region_ref"(&VmsTables t, uint64 id) -> int64 {
+    $var: uint64 r <- vtab_region_row(t, id);
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (t.regions[r * RG_STRIDE + RG_F_LIVE] == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    t.regions[r * RG_STRIDE + RG_F_REFS] <- t.regions[r * RG_STRIDE + RG_F_REFS] + 1;
+    $ret VMEM_OK;
+}
+$fn:"vtab_region_unref"(&VmsTables t, uint64 id) -> int64 {
+    $var: uint64 r <- vtab_region_row(t, id);
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (t.regions[r * RG_STRIDE + RG_F_REFS] == 0) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    t.regions[r * RG_STRIDE + RG_F_REFS] <- t.regions[r * RG_STRIDE + RG_F_REFS] - 1;
+    $ret VMEM_OK;
+}
+$fn:"vtab_region_reset"(&VmsTables t, uint64 id) -> int64 {
+    $var: uint64 r <- vtab_region_row(t, id);
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (t.regions[r * RG_STRIDE + RG_F_LIVE] == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (t.regions[r * RG_STRIDE + RG_F_REFS] != 0) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    t.regions[r * RG_STRIDE + RG_F_GEN] <- t.regions[r * RG_STRIDE + RG_F_GEN] + 1;
+    $ret VMEM_OK;
+}
+$fn:"vtab_region_close"(&VmsTables t, uint64 id) -> int64 {
+    $var: uint64 r <- vtab_region_row(t, id);
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (t.regions[r * RG_STRIDE + RG_F_LIVE] == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (t.regions[r * RG_STRIDE + RG_F_REFS] != 0) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    t.regions[r * RG_STRIDE + RG_F_LIVE] <- 0;
+    $ret VMEM_OK;
+}

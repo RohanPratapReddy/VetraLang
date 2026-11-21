@@ -1,0 +1,536 @@
+$lang: 1;
+# store.vtra : the `$std::vmem` API of docs/engines/memory-safety.md section 17 over a simulated multi tier store (wave A: accounting, tables and rules; no bytes move, the arena is an index space).
+# Every function returns an int64 status (VMEM_OK 0 or an error of errors.vtra) and gives values through out parameters. Handles are stable ids (never reused); the logical address of a handle never changes except through vmem_realloc.
+# setup: vms_init(&VmemStore s, &[uint64] trans, tcap, &[uint64] refs, rcap, &[uint64] regions, gcap), vms_set_tier(&s, tier, capacity_bytes) (0 marks the tier absent), vms_set_secure_region(&s, bool), vms_set_quotas(&s, pin_bytes, lock_bytes), vms_attach(&s, controller_id) (E8310 for a second controller), vms_mark_foreign(&s, tier, start, len)
+# allocation (17.2): vmem_alloc / vmem_alloc_zeroed / vmem_alloc_exact (&s, tenant, count, elem_size, elem_align, tier, align, &handle), vmem_alloc_secret(&s, tenant, bytes, &handle), vmem_realloc(&s, tenant, h, new_count, elem_size, &moved), vmem_free(&s, tenant, h), vmem_ebr_advance(&s) -> bytes released
+# movement (17.3, 16.6): vmem_migrate(&s, tenant, h, target) = vmem_migrate_begin(&s, tenant, h, target, &lease) + vmem_migrate_commit(&s, lease) (0 committed, 1 aborted because the handle was freed); vmem_prefetch, vmem_lock, vmem_unlock, vmem_advise, vmem_numa_hint
+# pinning (17.4): vmem_pin(&s, tenant, h, &slot), vmem_unpin(&s, slot);  protection (17.5): vmem_protect, vmem_freeze, vmem_share, vmem_map_file, vmem_sync, vmem_stats(&s, tier, &[uint64] out 10 words), vmem_tier_info(&s, tier, &[uint64] out 4 words)
+# access and tables (8.2, 8.4): vmem_translate(&s, tenant, vaddr, &[uint64] out 6 words: tier, epoch, flags, len, handle, perm), vmem_ref_register / vmem_ref_check / vmem_ref_revalidate / vmem_ref_drop, vmem_check_access, vmem_check_index, vmem_ptr_word / vmem_addr, vmem_check_tag (compact pointer tag rules of 2.5: colour mismatch is E8351, a tier hint miss only counts), vmem_map_physical (free only filter, E8316), vmem_check_invariants
+$import: ./errors;
+$import: ./tiers;
+$import: ./address;
+$import: ./tables;
+$const: uint64 VMS_MODE_ZEROED <- 1;
+$const: uint64 VMS_MODE_EXACT <- 2;
+$const: uint64 VMS_MODE_SECRET <- 4;
+$const: uint64 VMS_PERM_READ <- 1;
+$const: uint64 VMS_PERM_WRITE <- 2;
+$const: uint64 VMS_PERM_EXEC <- 4;
+$const: uint64 VMS_ADVICE_SECRET <- 10;
+$const: uint64 VMS_ADVICE_COUNT <- 11;
+$const: uint64 VMS_SYNC_STRICT <- 2;
+$const: uint64 VMS_MAX_LEASES <- 16;
+$const: uint64 VMS_MAX_FOREIGN <- 8;
+
+$struct:VmemStore {
+    VmsTables t;
+    Arr[uint64:6] cap; Arr[uint64:6] used; Arr[uint64:6] pinned; Arr[uint64:6] quarantined; Arr[uint64:6] bump;
+    Arr[uint64:6] promotions; Arr[uint64:6] demotions; Arr[uint64:6] hint_misses;
+    uint64 next_handle; uint64 next_logical; uint64 pin_quota; uint64 pin_used; uint64 lock_quota; uint64 lock_used;
+    uint64 controller; uint64 secure_region; uint64 fences; uint64 prefetches; uint64 zeroized;
+    Arr[uint64:24] foreign; uint64 foreign_n;
+    Arr[uint64:80] leases;
+}
+
+$fn:"vms_init"(&VmemStore s, &[uint64] trans, uint64 tcap, &[uint64] refs, uint64 rcap, &[uint64] regions, uint64 gcap) {
+    $var: uint64 i <- 0;
+    vtab_init(&s.t, trans, tcap, refs, rcap, regions, gcap);
+    $while (i < 6) {
+        s.cap[i] <- 0; s.used[i] <- 0; s.pinned[i] <- 0; s.quarantined[i] <- 0; s.bump[i] <- 0;
+        s.promotions[i] <- 0; s.demotions[i] <- 0; s.hint_misses[i] <- 0;
+        i += 1;
+    }
+    s.next_handle <- 1; s.next_logical <- 4096; s.pin_quota <- 0; s.pin_used <- 0; s.lock_quota <- 0; s.lock_used <- 0;
+    s.controller <- 0; s.secure_region <- 0; s.fences <- 0; s.prefetches <- 0; s.zeroized <- 0; s.foreign_n <- 0;
+    i <- 0;
+    $while (i < 80) { s.leases[i] <- 0; i += 1; }
+    $ret;
+}
+$fn:"vms_set_tier"(&VmemStore s, uint64 tier, uint64 capacity) -> int64 {
+    $if (tier >= 6) { $ret VMEM_ERR_POLICY_INVALID; }
+    s.cap[tier] <- capacity;
+    $ret VMEM_OK;
+}
+$fn:"vms_set_secure_region"(&VmemStore s, bool on) { $if (on) { s.secure_region <- 1; } $else { s.secure_region <- 0; } $ret; }
+$fn:"vms_set_quotas"(&VmemStore s, uint64 pin_bytes, uint64 lock_bytes) { s.pin_quota <- pin_bytes; s.lock_quota <- lock_bytes; $ret; }
+$fn:"vms_attach"(&VmemStore s, uint64 controller_id) -> int64 {
+    $if (controller_id == 0) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if (s.controller != 0 && s.controller != controller_id) { $ret VMEM_FAULT_HOST_SINGLETON_COLLISION; }
+    s.controller <- controller_id;
+    $ret VMEM_OK;
+}
+$fn:"vms_mark_foreign"(&VmemStore s, uint64 tier, uint64 start, uint64 len) -> int64 {
+    $var: uint64 b <- s.foreign_n * 3;
+    $if (tier >= 6 || s.foreign_n >= VMS_MAX_FOREIGN || len == 0 || start > 0xFFFFFFFFFFFFFFFF - len) { $ret VMEM_ERR_POLICY_INVALID; }
+    s.foreign[b] <- tier; s.foreign[b + 1] <- start; s.foreign[b + 2] <- len;
+    s.foreign_n += 1;
+    $ret VMEM_OK;
+}
+# the first foreign range of the tier that overlaps [start, start + len), as its index, or VTAB_NONE
+$fn:"vms_foreign_hit"(&VmemStore s, uint64 tier, uint64 start, uint64 len) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 b <- 0;
+    $while (i < s.foreign_n) {
+        b <- i * 3;
+        $if (s.foreign[b] == tier && start < s.foreign[b + 1] + s.foreign[b + 2] && s.foreign[b + 1] < start + len) { $ret i; }
+        i += 1;
+    }
+    $ret VTAB_NONE;
+}
+# free only placement: the next range of the tier that no foreign range touches (bump over the arena index space)
+$fn:"vms_place"(&VmemStore s, uint64 tier, uint64 size, uint64 align, &uint64 phys) -> int64 {
+    $var: uint64 c <- 0; $var: uint64 k <- 0; $var: uint64 hit <- 0;
+    $if (tier >= 6 || s.cap[tier] == 0) { $ret VMEM_ERR_TIER_UNAVAILABLE; }
+    $if (size > s.cap[tier] - s.used[tier]) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+    c <- vma_round_up(s.bump[tier], align);
+    $while (k <= VMS_MAX_FOREIGN) {
+        hit <- vms_foreign_hit(s, tier, c, size);
+        $if (hit == VTAB_NONE) { *phys <- c; s.bump[tier] <- c + size; $ret VMEM_OK; }
+        c <- vma_round_up(s.foreign[hit * 3 + 1] + s.foreign[hit * 3 + 2], align);
+        k += 1;
+    }
+    $ret VMEM_ERR_ALLOCATED_SPACE_VIOLATION;
+}
+$fn:"vmem_map_physical"(&VmemStore s, uint64 tier, uint64 start, uint64 len) -> int64 {
+    $if (tier >= 6 || s.cap[tier] == 0) { $ret VMEM_ERR_TIER_UNAVAILABLE; }
+    $if (len == 0 || start > 0xFFFFFFFFFFFFFFFF - len) { $ret VMEM_ERR_SIZE_OVERFLOW; }
+    $if (vms_foreign_hit(s, tier, start, len) != VTAB_NONE) { $ret VMEM_ERR_ALLOCATED_SPACE_VIOLATION; }
+    $if (start < s.bump[tier]) { $ret VMEM_ERR_ALLOCATED_SPACE_VIOLATION; }
+    $ret VMEM_OK;
+}
+
+$fn:"vms_row"(&VmemStore s, uint64 tenant, uint64 h, &uint64 row) -> int64 {
+    $var: uint64 r <- vtab_find(&s.t, h);
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (vtab_get(&s.t, r, TR_F_OWNER) != tenant) { $ret VMEM_ERR_NOT_OWNER; }
+    $if (vtab_get(&s.t, r, TR_F_LIVE) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    *row <- r;
+    $ret VMEM_OK;
+}
+$fn:"vms_reserved"(&VmemStore s, uint64 r) -> uint64 { $ret vma_size_class(vtab_get(&s.t, r, TR_F_LEN)); }
+
+$fn:"vms_alloc_core"(&VmemStore s, uint64 tenant, uint64 count, uint64 elem_size, uint64 elem_align, uint64 tier, uint64 align, uint64 mode, uint64 region, &uint64 handle) -> int64 {
+    $var: uint64 bytes <- 0; $var: uint64 size <- 0; $var: uint64 phys <- 0; $var: uint64 got <- 0; $var: uint64 logical <- 0;
+    $var: int64 st <- 0; $var: int64 nx <- 0; $var: uint64 i <- 0; $var: uint64 flags <- 0; $var: uint64 row <- 0; $var: bool placed <- false;
+    $if (tier >= 6) { $ret VMEM_ERR_POLICY_INVALID; }
+    st <- vma_align_check(align, elem_align);
+    $if (st != 0) { $ret st; }
+    st <- vma_size_mul(count, elem_size, &bytes);
+    $if (st != 0) { $ret st; }
+    $if ((mode & VMS_MODE_SECRET) != 0) { flags <- VF_SECRET | VF_NO_DEDUP | VF_NO_COMPRESS | VF_LOCKED; }
+    $if (bytes == 0) {
+        logical <- vma_round_up(s.next_logical, align);
+        $if (logical > VMA_OFFSET_MASK - align) { $ret VMEM_ERR_SIZE_OVERFLOW; }
+        s.next_logical <- logical + align;
+        row <- vtab_add_trans(&s.t, s.next_handle, logical, 0, 0, tier, 0, vmt_coherence(tier), flags | VF_ZERO, tenant, align, 3, region);
+        $if (row == VTAB_NONE || row == VTAB_DUP) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+        *handle <- s.next_handle; s.next_handle += 1;
+        $ret VMEM_OK;
+    }
+    size <- vma_size_class(bytes);
+    $if ((mode & VMS_MODE_SECRET) != 0) {
+        $if (s.secure_region != 0 && s.cap[VMT_VRAM] != 0 && size <= s.cap[VMT_VRAM] - s.used[VMT_VRAM]) { tier <- VMT_VRAM; }
+        $else { tier <- VMT_DRAM; }
+        st <- vms_place(s, tier, size, align, &phys);
+        $if (st != 0) { $ret st; }
+        got <- tier; placed <- true;
+    } $else {
+        st <- vms_place(s, tier, size, align, &phys);
+        $if (st == 0) { got <- tier; placed <- true; }
+        $else {
+            $if ((mode & VMS_MODE_EXACT) != 0 || st == VMEM_ERR_ALLOCATED_SPACE_VIOLATION) { $ret st; }
+            i <- 0;
+            $while (!placed) {
+                nx <- vmt_chain_next(tier, i, false);
+                $if (nx < 0) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+                st <- vms_place(s, nx as uint64, size, align, &phys);
+                $if (st == 0) { got <- nx as uint64; placed <- true; }
+                i += 1;
+            }
+        }
+    }
+    logical <- vma_round_up(s.next_logical, align);
+    $if (logical > VMA_OFFSET_MASK - size) { $ret VMEM_ERR_SIZE_OVERFLOW; }
+    $if ((mode & VMS_MODE_ZEROED) != 0) { flags <- flags | VF_ZERO; }
+    row <- vtab_add_trans(&s.t, s.next_handle, logical, phys, bytes, got, 0, vmt_coherence(got), flags, tenant, align, 3, region);
+    $if (row == VTAB_NONE || row == VTAB_DUP) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+    s.next_logical <- logical + size;
+    s.used[got] += size;
+    $if ((mode & VMS_MODE_SECRET) != 0) { s.lock_used += bytes; }
+    *handle <- s.next_handle; s.next_handle += 1;
+    $ret VMEM_OK;
+}
+$fn:"vmem_alloc"(&VmemStore s, uint64 tenant, uint64 count, uint64 elem_size, uint64 elem_align, uint64 tier, uint64 align, &uint64 handle) -> int64 {
+    $ret vms_alloc_core(s, tenant, count, elem_size, elem_align, tier, align, 0, 0, handle);
+}
+$fn:"vmem_alloc_zeroed"(&VmemStore s, uint64 tenant, uint64 count, uint64 elem_size, uint64 elem_align, uint64 tier, uint64 align, &uint64 handle) -> int64 {
+    $ret vms_alloc_core(s, tenant, count, elem_size, elem_align, tier, align, VMS_MODE_ZEROED, 0, handle);
+}
+$fn:"vmem_alloc_exact"(&VmemStore s, uint64 tenant, uint64 count, uint64 elem_size, uint64 elem_align, uint64 tier, uint64 align, &uint64 handle) -> int64 {
+    $ret vms_alloc_core(s, tenant, count, elem_size, elem_align, tier, align, VMS_MODE_EXACT, 0, handle);
+}
+$fn:"vmem_alloc_in_region"(&VmemStore s, uint64 tenant, uint64 region, uint64 count, uint64 elem_size, uint64 tier, uint64 align, &uint64 handle) -> int64 {
+    $var: uint64 r <- vtab_region_row(&s.t, region);
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (s.t.regions[r * RG_STRIDE + RG_F_LIVE] == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $ret vms_alloc_core(s, tenant, count, elem_size, 1, tier, align, 0, region, handle);
+}
+$fn:"vmem_alloc_secret"(&VmemStore s, uint64 tenant, uint64 bytes, &uint64 handle) -> int64 {
+    $if (bytes != 0 && s.lock_used + bytes > s.lock_quota) { $ret VMEM_ERR_PIN_QUOTA_EXCEEDED; }
+    $ret vms_alloc_core(s, tenant, bytes, 1, 1, VMT_DRAM, 16, VMS_MODE_SECRET | VMS_MODE_ZEROED, 0, handle);
+}
+
+$fn:"vmem_free"(&VmemStore s, uint64 tenant, uint64 h) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 fl <- 0; $var: uint64 size <- 0; $var: uint64 tier <- 0;
+    $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (vtab_get(&s.t, r, TR_F_PINS) > 0) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    fl <- vtab_get(&s.t, r, TR_F_FLAGS);
+    size <- vms_reserved(s, r); tier <- vtab_get(&s.t, r, TR_F_TIER);
+    vtab_set(&s.t, r, TR_F_LIVE, 0);
+    vtab_set(&s.t, r, TR_F_FLAGS, (fl | VF_QUARANTINE) & (0xFFFF ^ (VF_MIGRATING | VF_PINNED)));
+    vtab_ref_invalidate_all(&s.t, h);
+    vtab_bump_epoch(&s.t, r);
+    $if ((fl & VF_LOCKED) != 0 && s.lock_used >= vtab_get(&s.t, r, TR_F_LEN)) { s.lock_used -= vtab_get(&s.t, r, TR_F_LEN); }
+    $if ((fl & VF_SECRET) != 0) { s.zeroized += vtab_get(&s.t, r, TR_F_LEN); }
+    $if (vtab_get(&s.t, r, TR_F_LEN) != 0) { s.quarantined[tier] += size; }
+    $ret VMEM_OK;
+}
+$fn:"vmem_ebr_advance"(&VmemStore s) -> uint64 {
+    $var: uint64 t <- 0; $var: uint64 n <- 0;
+    $while (t < 6) { s.used[t] -= s.quarantined[t]; n += s.quarantined[t]; s.quarantined[t] <- 0; t += 1; }
+    $ret n;
+}
+
+$fn:"vmem_realloc"(&VmemStore s, uint64 tenant, uint64 h, uint64 new_count, uint64 elem_size, &uint64 moved) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 nb <- 0; $var: uint64 oc <- 0; $var: uint64 nc <- 0; $var: uint64 tier <- 0; $var: uint64 phys <- 0;
+    $var: uint64 logical <- 0; $var: uint64 al <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    *moved <- 0;
+    $if (vtab_get(&s.t, r, TR_F_PINS) > 0) { $ret VMEM_ERR_PINNED_RELOCATION; }
+    $if ((vtab_get(&s.t, r, TR_F_FLAGS) & VF_FROZEN) != 0) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    st <- vma_size_mul(new_count, elem_size, &nb);
+    $if (st != 0) { $ret st; }
+    tier <- vtab_get(&s.t, r, TR_F_TIER); al <- vtab_get(&s.t, r, TR_F_ALIGN);
+    oc <- vms_reserved(s, r); nc <- vma_size_class(nb);
+    $if (nc <= oc) {
+        s.used[tier] -= oc - nc;
+        vtab_set(&s.t, r, TR_F_LEN, nb);
+        $ret VMEM_OK;
+    }
+    $if (oc == 0 && vtab_get(&s.t, r, TR_F_LEN) == 0) {
+        # a sentinel grows into a real placement in its own tier
+        st <- vms_place(s, tier, nc, al, &phys);
+        $if (st != 0) { $ret st; }
+        vtab_set(&s.t, r, TR_F_PHYS, phys); vtab_set(&s.t, r, TR_F_LEN, nb);
+        vtab_set(&s.t, r, TR_F_FLAGS, vtab_get(&s.t, r, TR_F_FLAGS) & (0xFFFF ^ VF_ZERO));
+        s.used[tier] += nc;
+        $ret VMEM_OK;
+    }
+    $if (nc - oc > s.cap[tier] - s.used[tier]) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+    $if (vtab_get(&s.t, r, TR_F_LOGICAL) + oc == s.next_logical) {
+        $if (s.next_logical > VMA_OFFSET_MASK - (nc - oc)) { $ret VMEM_ERR_SIZE_OVERFLOW; }
+        s.next_logical <- vtab_get(&s.t, r, TR_F_LOGICAL) + nc;
+        s.used[tier] += nc - oc;
+        vtab_set(&s.t, r, TR_F_LEN, nb);
+        $ret VMEM_OK;
+    }
+    logical <- vma_round_up(s.next_logical, al);
+    $if (logical > VMA_OFFSET_MASK - nc) { $ret VMEM_ERR_SIZE_OVERFLOW; }
+    st <- vms_place(s, tier, nc, al, &phys);
+    $if (st != 0) { $ret st; }
+    s.used[tier] += nc;
+    s.next_logical <- logical + nc;
+    s.quarantined[tier] += oc;
+    vtab_set(&s.t, r, TR_F_LOGICAL, logical); vtab_set(&s.t, r, TR_F_PHYS, phys); vtab_set(&s.t, r, TR_F_LEN, nb);
+    vtab_ref_backpatch(&s.t, h, vtab_bump_epoch(&s.t, r));
+    *moved <- 1;
+    $ret VMEM_OK;
+}
+
+# movement (17.3): the lease table keeps (handle, target, destination, size, hops) per running move
+$fn:"vmem_migrate_begin"(&VmemStore s, uint64 tenant, uint64 h, uint64 target, &uint64 lease) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 src <- 0; $var: uint64 size <- 0; $var: uint64 phys <- 0; $var: uint64 fl <- 0; $var: uint64 k <- 0; $var: uint64 b <- 0;
+    $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    *lease <- 0;
+    $if (target >= 6) { $ret VMEM_ERR_POLICY_INVALID; }
+    fl <- vtab_get(&s.t, r, TR_F_FLAGS); src <- vtab_get(&s.t, r, TR_F_TIER);
+    $if (vtab_get(&s.t, r, TR_F_PINS) > 0 || (fl & VF_PINNED) != 0) { $ret VMEM_ERR_PINNED_RELOCATION; }
+    $if ((fl & VF_MIGRATING) != 0) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    $if (s.cap[target] == 0) { $ret VMEM_ERR_TIER_UNAVAILABLE; }
+    $if (src == target || vtab_get(&s.t, r, TR_F_LEN) == 0) { $ret VMEM_OK; }
+    $if ((fl & VF_SECRET) != 0 && target != VMT_VRAM && target != VMT_DRAM) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    $if ((fl & VF_LOCKED) != 0 && target >= VMT_ZRAM) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    $if ((fl & VF_MAPPED) != 0 && target != VMT_STORAGE && target != VMT_DRAM) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    size <- vms_reserved(s, r);
+    st <- vms_place(s, target, size, vtab_get(&s.t, r, TR_F_ALIGN), &phys);
+    $if (st != 0) { $ret st; }
+    k <- 0;
+    $while (k < VMS_MAX_LEASES && s.leases[k * 5 + 4] != 0) { k += 1; }
+    $if (k >= VMS_MAX_LEASES) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+    b <- k * 5;
+    s.leases[b] <- h; s.leases[b + 1] <- target; s.leases[b + 2] <- phys; s.leases[b + 3] <- size; s.leases[b + 4] <- vmt_hops(src, target) + 1;
+    s.used[target] += size;
+    vtab_set(&s.t, r, TR_F_FLAGS, fl | VF_MIGRATING);
+    *lease <- k + 1;
+    $ret VMEM_OK;
+}
+# 0 committed, 1 aborted (free wins, or a pin appeared while staging: the source stays authoritative); an error otherwise
+$fn:"vmem_migrate_commit"(&VmemStore s, uint64 lease) -> int64 {
+    $var: uint64 b <- 0; $var: uint64 h <- 0; $var: uint64 r <- 0; $var: uint64 tgt <- 0; $var: uint64 src <- 0; $var: uint64 size <- 0; $var: uint64 hops <- 0; $var: uint64 e <- 0;
+    $if (lease == 0 || lease > VMS_MAX_LEASES) { $ret VMEM_ERR_POLICY_INVALID; }
+    b <- (lease - 1) * 5;
+    $if (s.leases[b + 4] == 0) { $ret VMEM_ERR_POLICY_INVALID; }
+    h <- s.leases[b]; tgt <- s.leases[b + 1]; size <- s.leases[b + 3]; hops <- s.leases[b + 4] - 1;
+    r <- vtab_find(&s.t, h);
+    s.leases[b + 4] <- 0;
+    $if (r == VTAB_NONE || vtab_get(&s.t, r, TR_F_LIVE) == 0) { s.used[tgt] -= size; $ret 1; }
+    vtab_set(&s.t, r, TR_F_FLAGS, vtab_get(&s.t, r, TR_F_FLAGS) & (0xFFFF ^ VF_MIGRATING));
+    $if (vtab_get(&s.t, r, TR_F_PINS) > 0) { s.used[tgt] -= size; $ret 1; }
+    src <- vtab_get(&s.t, r, TR_F_TIER);
+    vtab_set(&s.t, r, TR_F_PHYS, s.leases[b + 2]); vtab_set(&s.t, r, TR_F_TIER, tgt); vtab_set(&s.t, r, TR_F_COH, vmt_coherence(tgt));
+    s.quarantined[src] += size;
+    $if (tgt < src) { s.promotions[tgt] += 1; } $else { s.demotions[src] += 1; }
+    e <- vtab_bump_epoch(&s.t, r);
+    $while (hops > 1) { e <- vtab_bump_epoch(&s.t, r); hops -= 1; }
+    vtab_ref_backpatch(&s.t, h, e);
+    $ret VMEM_OK;
+}
+$fn:"vmem_migrate"(&VmemStore s, uint64 tenant, uint64 h, uint64 target) -> int64 {
+    $var: uint64 lease <- 0; $var: int64 st <- vmem_migrate_begin(s, tenant, h, target, &lease);
+    $if (st != 0 || lease == 0) { $ret st; }
+    $var: int64 c <- vmem_migrate_commit(s, lease);
+    $if (c == 1 && vtab_get(&s.t, vtab_find(&s.t, h), TR_F_PINS) > 0) { $ret VMEM_ERR_PINNED_RELOCATION; }
+    $ret 0;
+}
+$fn:"vmem_prefetch"(&VmemStore s, uint64 h, uint64 tier, uint64 lookahead) {
+    $var: uint64 r <- vtab_find(&s.t, h);
+    $if (r != VTAB_NONE && tier < 6 && vtab_get(&s.t, r, TR_F_LIVE) == 1 && vtab_get(&s.t, r, TR_F_TIER) != tier) { s.prefetches += 1; }
+    $ret;
+}
+$fn:"vmem_lock"(&VmemStore s, uint64 tenant, uint64 h) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 len <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if ((vtab_get(&s.t, r, TR_F_FLAGS) & VF_LOCKED) != 0) { $ret VMEM_OK; }
+    len <- vtab_get(&s.t, r, TR_F_LEN);
+    $if (vtab_get(&s.t, r, TR_F_TIER) >= VMT_ZRAM) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    $if (len > s.lock_quota || s.lock_used > s.lock_quota - len) { $ret VMEM_ERR_PIN_QUOTA_EXCEEDED; }
+    s.lock_used += len;
+    vtab_set(&s.t, r, TR_F_FLAGS, vtab_get(&s.t, r, TR_F_FLAGS) | VF_LOCKED);
+    $ret VMEM_OK;
+}
+$fn:"vmem_unlock"(&VmemStore s, uint64 tenant, uint64 h) -> int64 {
+    $var: uint64 r <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if ((vtab_get(&s.t, r, TR_F_FLAGS) & VF_SECRET) != 0) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    $if ((vtab_get(&s.t, r, TR_F_FLAGS) & VF_LOCKED) == 0) { $ret VMEM_OK; }
+    s.lock_used -= vtab_get(&s.t, r, TR_F_LEN);
+    vtab_set(&s.t, r, TR_F_FLAGS, vtab_get(&s.t, r, TR_F_FLAGS) & (0xFFFF ^ VF_LOCKED));
+    $ret VMEM_OK;
+}
+$fn:"vmem_advise"(&VmemStore s, uint64 tenant, uint64 h, uint64 advice) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 fl <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (advice >= VMS_ADVICE_COUNT) { $ret VMEM_ERR_POLICY_INVALID; }
+    fl <- vtab_get(&s.t, r, TR_F_FLAGS);
+    $if (advice == 6) { vtab_set(&s.t, r, TR_F_FLAGS, fl | VF_NO_DEDUP); }
+    $if (advice == 7) { vtab_set(&s.t, r, TR_F_FLAGS, fl | VF_NO_COMPRESS); }
+    $if (advice == VMS_ADVICE_SECRET) {
+        $if (vtab_get(&s.t, r, TR_F_TIER) >= VMT_ZRAM || (fl & (VF_ORIGIN_SHARED | VF_DELTA)) != 0) { $ret VMEM_ERR_POLICY_VIOLATION; }
+        vtab_set(&s.t, r, TR_F_FLAGS, fl | VF_SECRET | VF_NO_DEDUP | VF_NO_COMPRESS);
+    }
+    $ret VMEM_OK;
+}
+$fn:"vmem_numa_hint"(&VmemStore s, uint64 tenant, uint64 h, uint64 node, uint64 policy) -> int64 {
+    $var: uint64 r <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (policy > 2 || node > 255) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if (vtab_get(&s.t, r, TR_F_PINS) > 0) { $ret VMEM_ERR_PINNED_RELOCATION; }
+    vtab_set(&s.t, r, TR_F_NODE, node);
+    $ret VMEM_OK;
+}
+
+# pinning (17.4): a pin is a shared reference row; whole pages are pinned and counted
+$fn:"vms_pin_bytes"(&VmemStore s, uint64 r) -> uint64 { $ret vma_round_up(vms_reserved(s, r), 4096); }
+$fn:"vmem_pin"(&VmemStore s, uint64 tenant, uint64 h, &uint64 slot) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 pb <- 0; $var: uint64 sl <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (vtab_get(&s.t, r, TR_F_TIER) >= VMT_ZRAM) { $ret VMEM_ERR_POLICY_VIOLATION; }
+    pb <- vms_pin_bytes(s, r);
+    $if (vtab_get(&s.t, r, TR_F_PINS) == 0) {
+        $if (pb > s.pin_quota || s.pin_used > s.pin_quota - pb) { $ret VMEM_ERR_PIN_QUOTA_EXCEEDED; }
+    }
+    sl <- vtab_ref_add(&s.t, r, 0, BK_SHARED, 0, tenant);
+    $if (sl == VTAB_NONE) { $ret VMEM_ERR_PIN_QUOTA_EXCEEDED; }
+    $if (vtab_get(&s.t, r, TR_F_PINS) == 0) { s.pin_used += pb; s.pinned[vtab_get(&s.t, r, TR_F_TIER)] += pb; }
+    vtab_set(&s.t, r, TR_F_PINS, vtab_get(&s.t, r, TR_F_PINS) + 1);
+    vtab_set(&s.t, r, TR_F_FLAGS, vtab_get(&s.t, r, TR_F_FLAGS) | VF_PINNED);
+    *slot <- sl;
+    $ret VMEM_OK;
+}
+$fn:"vmem_unpin"(&VmemStore s, uint64 slot) -> int64 {
+    $var: uint64 q <- vtab_ref_find(&s.t, slot); $var: uint64 r <- 0; $var: uint64 pb <- 0;
+    $if (q == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (vtab_ref_get(&s.t, q, RF_F_VALID) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    r <- vtab_find(&s.t, vtab_ref_get(&s.t, q, RF_F_REFERENT));
+    vtab_ref_set(&s.t, q, RF_F_VALID, 0);
+    $if (r == VTAB_NONE || vtab_get(&s.t, r, TR_F_PINS) == 0) { $ret VMEM_OK; }
+    vtab_set(&s.t, r, TR_F_PINS, vtab_get(&s.t, r, TR_F_PINS) - 1);
+    $if (vtab_get(&s.t, r, TR_F_PINS) == 0) {
+        pb <- vms_pin_bytes(s, r);
+        s.pin_used -= pb; s.pinned[vtab_get(&s.t, r, TR_F_TIER)] -= pb;
+        vtab_set(&s.t, r, TR_F_FLAGS, vtab_get(&s.t, r, TR_F_FLAGS) & (0xFFFF ^ VF_PINNED));
+    }
+    $ret VMEM_OK;
+}
+
+# protection, sharing, mapping, durability (17.5)
+$fn:"vmem_protect"(&VmemStore s, uint64 tenant, uint64 h, uint64 perm) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 fl <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (perm > 7) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if ((perm & 6) == 6) { $ret VMEM_ERR_WX_VIOLATION; }
+    fl <- vtab_get(&s.t, r, TR_F_FLAGS);
+    $if (((fl & VF_FROZEN) != 0 && (perm & VMS_PERM_WRITE) != 0) || ((fl & VF_SECRET) != 0 && (perm & VMS_PERM_EXEC) != 0)) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    vtab_set(&s.t, r, TR_F_PERM, perm);
+    $ret VMEM_OK;
+}
+$fn:"vmem_freeze"(&VmemStore s, uint64 tenant, uint64 h) -> int64 {
+    $var: uint64 r <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    vtab_set(&s.t, r, TR_F_FLAGS, vtab_get(&s.t, r, TR_F_FLAGS) | VF_FROZEN);
+    vtab_set(&s.t, r, TR_F_PERM, VMS_PERM_READ);
+    $ret VMEM_OK;
+}
+# unit: 0 cpu, 1 gpu, 2 mpu, 3 npu, 4 dma
+$fn:"vmem_share"(&VmemStore s, uint64 tenant, uint64 h, uint64 unit) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 tier <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (unit > 4) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if ((vtab_get(&s.t, r, TR_F_FLAGS) & VF_FROZEN) == 0) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    tier <- vtab_get(&s.t, r, TR_F_TIER);
+    $if (s.cap[tier] == 0 || (tier == VMT_CACHE && unit != 0)) { $ret VMEM_ERR_TIER_UNAVAILABLE; }
+    $ret VMEM_OK;
+}
+# mode: 0 read, 1 read write, 2 private
+$fn:"vmem_map_file"(&VmemStore s, uint64 tenant, uint64 offset, uint64 len, uint64 mode, &uint64 handle) -> int64 {
+    $var: int64 st <- 0;
+    $if (len == 0 || mode > 2 || offset > 0xFFFFFFFFFFFFFFFF - len) { $ret VMEM_ERR_MAP_FAILED; }
+    st <- vms_alloc_core(s, tenant, len, 1, 1, VMT_STORAGE, 4096, VMS_MODE_EXACT, 0, handle);
+    $if (st == VMEM_ERR_SIZE_OVERFLOW || st == VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED || st == VMEM_ERR_TIER_UNAVAILABLE) { $ret VMEM_ERR_MAP_FAILED; }
+    $if (st == 0) {
+        $var: uint64 r <- vtab_find(&s.t, *handle);
+        vtab_set(&s.t, r, TR_F_FLAGS, vtab_get(&s.t, r, TR_F_FLAGS) | VF_MAPPED);
+        $if (mode == 0) { vtab_set(&s.t, r, TR_F_PERM, VMS_PERM_READ); }
+    }
+    $ret st;
+}
+# mode: 0 none, 1 async, 2 strict (the durability fence)
+$fn:"vmem_sync"(&VmemStore s, uint64 tenant, uint64 h, uint64 mode) -> int64 {
+    $var: uint64 r <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (mode > 2) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if (mode == VMS_SYNC_STRICT) { s.fences += 1; }
+    $ret VMEM_OK;
+}
+$fn:"vmem_stats"(&VmemStore s, uint64 tier, &[uint64] out) -> int64 {
+    $if (tier >= 6 || out.len < 10) { $ret VMEM_ERR_POLICY_INVALID; }
+    out[0] <- s.cap[tier]; out[1] <- s.used[tier]; out[2] <- s.pinned[tier]; out[3] <- s.quarantined[tier];
+    out[4] <- 0; out[5] <- 0;
+    $if (s.cap[tier] > s.used[tier]) { out[4] <- 1; out[5] <- s.cap[tier] - s.used[tier]; }
+    out[6] <- s.hint_misses[tier]; out[7] <- s.promotions[tier]; out[8] <- s.demotions[tier]; out[9] <- vmt_pressure_permille(s.used[tier], s.cap[tier]);
+    $ret VMEM_OK;
+}
+$fn:"vmem_tier_info"(&VmemStore s, uint64 tier, &[uint64] out) -> int64 {
+    $if (tier >= 6 || out.len < 4) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if (s.cap[tier] == 0) { $ret VMEM_ERR_TIER_UNAVAILABLE; }
+    out[0] <- s.cap[tier]; out[1] <- vmt_lat_typ_ns(tier); out[2] <- vmt_bw_typ_mbps(tier); out[3] <- vmt_coherence(tier);
+    $ret VMEM_OK;
+}
+
+# access and tables (8.2, 8.4)
+$fn:"vmem_translate"(&VmemStore s, uint64 tenant, uint64 vaddr, &[uint64] out) -> int64 {
+    $var: uint64 r <- vtab_find_addr(&s.t, vaddr);
+    $if (out.len < 6) { $ret VMEM_ERR_POLICY_INVALID; }
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (vtab_get(&s.t, r, TR_F_OWNER) != tenant) { $ret VMEM_ERR_NOT_OWNER; }
+    $if (vtab_get(&s.t, r, TR_F_LIVE) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    out[0] <- vtab_get(&s.t, r, TR_F_TIER); out[1] <- vtab_get(&s.t, r, TR_F_EPOCH); out[2] <- vtab_get(&s.t, r, TR_F_FLAGS);
+    out[3] <- vtab_get(&s.t, r, TR_F_LEN); out[4] <- vtab_get(&s.t, r, TR_F_HANDLE); out[5] <- vtab_get(&s.t, r, TR_F_PERM);
+    $ret VMEM_OK;
+}
+$fn:"vmem_ref_register"(&VmemStore s, uint64 tenant, uint64 h, uint64 kind, uint64 site, &uint64 slot) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 sl <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (kind > 6) { $ret VMEM_ERR_POLICY_INVALID; }
+    sl <- vtab_ref_add(&s.t, r, site, kind, 0, tenant);
+    $if (sl == VTAB_NONE) { $ret VMEM_ERR_FALLBACK_CHAIN_EXHAUSTED; }
+    *slot <- sl;
+    $ret VMEM_OK;
+}
+# the reader check of 8.4.2: valid bit, then the epoch seen when the operand was loaded
+$fn:"vmem_ref_check"(&VmemStore s, uint64 slot, uint64 seen_epoch) -> int64 {
+    $var: uint64 q <- vtab_ref_find(&s.t, slot); $var: uint64 r <- 0;
+    $if (q == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (vtab_ref_get(&s.t, q, RF_F_VALID) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    r <- vtab_find(&s.t, vtab_ref_get(&s.t, q, RF_F_REFERENT));
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (vtab_get(&s.t, r, TR_F_LIVE) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (vtab_get(&s.t, r, TR_F_EPOCH) != seen_epoch) { $ret VMEM_FAULT_ILLEGAL_RELOCATED_ACCESS; }
+    $if (vtab_ref_get(&s.t, q, RF_F_EPOCH) != seen_epoch) { $ret VMEM_FAULT_ILLEGAL_RELOCATED_ACCESS; }
+    $ret VMEM_OK;
+}
+$fn:"vmem_ref_revalidate"(&VmemStore s, uint64 slot, &uint64 epoch) -> int64 {
+    $var: uint64 q <- vtab_ref_find(&s.t, slot); $var: uint64 r <- 0;
+    $if (q == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (vtab_ref_get(&s.t, q, RF_F_VALID) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    r <- vtab_find(&s.t, vtab_ref_get(&s.t, q, RF_F_REFERENT));
+    $if (r == VTAB_NONE || vtab_get(&s.t, r, TR_F_LIVE) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    vtab_ref_set(&s.t, q, RF_F_EPOCH, vtab_get(&s.t, r, TR_F_EPOCH));
+    *epoch <- vtab_get(&s.t, r, TR_F_EPOCH);
+    $ret VMEM_OK;
+}
+$fn:"vmem_ref_drop"(&VmemStore s, uint64 slot) -> int64 {
+    $var: uint64 q <- vtab_ref_find(&s.t, slot);
+    $if (q == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (vtab_ref_get(&s.t, q, RF_F_VALID) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    vtab_ref_set(&s.t, q, RF_F_VALID, 0);
+    $ret VMEM_OK;
+}
+# perm_wanted: 1 read, 2 write, 4 exec
+$fn:"vmem_check_access"(&VmemStore s, uint64 tenant, uint64 h, uint64 want) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 fl <- 0; $var: uint64 perm <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    fl <- vtab_get(&s.t, r, TR_F_FLAGS); perm <- vtab_get(&s.t, r, TR_F_PERM);
+    $if ((want & VMS_PERM_WRITE) != 0 && (fl & VF_FROZEN) != 0) { $ret VMEM_ERR_FROZEN_SLAB_WRITE; }
+    $if ((want & VMS_PERM_EXEC) != 0 && (perm & VMS_PERM_WRITE) != 0) { $ret VMEM_ERR_WX_VIOLATION; }
+    $if ((want & perm) != want) { $ret VMEM_ERR_PROTECTION_CONFLICT; }
+    $ret VMEM_OK;
+}
+$fn:"vmem_check_index"(&VmemStore s, uint64 tenant, uint64 h, uint64 off, uint64 size) -> int64 {
+    $var: uint64 r <- 0; $var: int64 st <- vms_row(s, tenant, h, &r);
+    $if (st != 0) { $ret st; }
+    $if (off > vtab_get(&s.t, r, TR_F_LEN) || size > vtab_get(&s.t, r, TR_F_LEN) - off) { $ret VMEM_E_INDEX_BOUNDS; }
+    $ret VMEM_OK;
+}
+# compact pointer word of a handle at its current epoch: the colour is the epoch modulo sixteen, so a free or a relocation recolours (2.5.2)
+$fn:"vmem_ptr_word"(&VmemStore s, uint64 h) -> uint64 {
+    $var: uint64 r <- vtab_find(&s.t, h);
+    $if (r == VTAB_NONE) { $ret 0; }
+    $ret vma_pack_compact(vtab_get(&s.t, r, TR_F_TIER), vtab_get(&s.t, r, TR_F_EPOCH) & 15, vtab_get(&s.t, r, TR_F_LOGICAL));
+}
+$fn:"vmem_check_tag"(&VmemStore s, uint64 tenant, uint64 word) -> int64 {
+    $var: uint64 r <- vtab_find_addr(&s.t, vma_tag_offset(word));
+    $if (r == VTAB_NONE) { $ret VMEM_FAULT_ADDR_TRANS_MISS; }
+    $if (vtab_get(&s.t, r, TR_F_OWNER) != tenant) { $ret VMEM_ERR_NOT_OWNER; }
+    $if ((vtab_get(&s.t, r, TR_F_EPOCH) & 15) != vma_tag_colour(word)) { $ret VMEM_ERR_TAG_MISMATCH; }
+    $if (vtab_get(&s.t, r, TR_F_LIVE) == 0) { $ret VMEM_FAULT_STALE_ADDR_REF; }
+    $if (vtab_get(&s.t, r, TR_F_TIER) != vma_tag_tier(word)) { s.hint_misses[vtab_get(&s.t, r, TR_F_TIER)] += 1; }
+    $ret VMEM_OK;
+}
+$fn:"vmem_check_invariants"(&VmemStore s) -> uint64 { $ret vtab_check_invariants(&s.t); }
+$fn:"vmem_addr"(&VmemStore s, uint64 h) -> uint64 {
+    $var: uint64 r <- vtab_find(&s.t, h);
+    $if (r == VTAB_NONE) { $ret 0; }
+    $ret vtab_get(&s.t, r, TR_F_LOGICAL);
+}

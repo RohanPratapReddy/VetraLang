@@ -1,0 +1,75 @@
+$lang: 9;
+# mem_vectors : hand derived vectors of docs/engines/memory-safety.md sections 1.3, 2.5, 18.4 (errors, tiers, address codec).
+$import: $tk::testkit;
+$import: $vvm::memory::errors;
+$import: $vvm::memory::tiers;
+$import: $vvm::memory::address;
+$buf[uint8:32] img;
+$static: VmsAddr a;
+$static: VmsAddr b;
+$static: VmsCtx ctx;
+$static: uint64 w;
+$fn:"main"() -> int64 {
+    $var: uint64 out <- 0; $var: uint64 word <- 0;
+    tk_init();
+    tk_check("error_codes", VMEM_ERR_INVALID_ALIGNMENT == 8340 && VMEM_ERR_QUARANTINED_BANK == 8355 && VMEM_FAULT_STALE_ADDR_REF == 8301 && VMEM_ERR_CHECKPOINT_QUOTA_EXCEEDED == 8317);
+    tk_check("error_bands", vmem_error_band(8301) == 0 && vmem_error_band(8317) == 0 && vmem_error_band(8318) == 3 && vmem_error_band(8320) == 1 && vmem_error_band(8339) == 1 && vmem_error_band(8340) == 2 && vmem_error_band(8355) == 2 && vmem_error_band(8356) == 3 && vmem_error_band(8400) == 4 && vmem_error_band(8300) == 4);
+    tk_check("error_symbols", vmem_error_symbol(8347) == "ERR_VMEM_PINNED_RELOCATION" && vmem_error_symbol(8312) == "HardwareEccUncorrectableError" && vmem_error_symbol(8318) == "");
+    tk_check("tier_valid", vmt_valid(5) && !vmt_valid(6));
+    tk_check("tier_numbers", vmt_lat_typ_ns(2) == 100 && vmt_bw_typ_mbps(1) == 2000000 && vmt_bw_lo_mbps(5) == 3000 && vmt_bw_hi_mbps(5) == 14000 && vmt_lat_hi_ns(5) == 10000000 && vmt_coherence(4) == VMT_COH_SOFTWARE && vmt_coherence(7) == 0);
+    tk_check("tier_ranges", vmt_lat_lo_ns(0) < vmt_lat_hi_ns(0) && vmt_lat_typ_ns(3) >= vmt_lat_lo_ns(3) && vmt_lat_typ_ns(3) <= vmt_lat_hi_ns(3) && vmt_bw_typ_mbps(4) >= vmt_bw_lo_mbps(4) && vmt_bw_typ_mbps(4) <= vmt_bw_hi_mbps(4));
+    tk_check("tier_distance_order", vmt_lat_typ_ns(0) < vmt_lat_typ_ns(2) && vmt_lat_typ_ns(2) < vmt_lat_typ_ns(3) && vmt_lat_typ_ns(3) < vmt_lat_typ_ns(4) && vmt_lat_typ_ns(4) < vmt_lat_typ_ns(5));
+    tk_check("permission_matrix", vmt_perm(VMT_C_HEAP, 2) == VMT_P_DEFAULT_HOME && !vmt_perm_allows(VMT_C_HEAP, 1) && !vmt_perm_allows(VMT_C_HEAP, 5) && vmt_perm_allows(VMT_C_HEAP, 4) && !vmt_perm_allows(VMT_C_DMA, 4) && vmt_perm_allows(VMT_C_DMA, 2) && vmt_perm_allows(VMT_C_HOT, 0) && !vmt_perm_allows(VMT_C_HOT, 3) && !vmt_perm_allows(VMT_C_HEAP, 6));
+    tk_check("secret_only_secure_vram", vmt_perm(VMT_C_SECRET, 1) == VMT_P_SECURE_ONLY && !vmt_perm_allows(VMT_C_SECRET, 0) && !vmt_perm_allows(VMT_C_SECRET, 2) && !vmt_perm_allows(VMT_C_SECRET, 3) && !vmt_perm_allows(VMT_C_SECRET, 4) && !vmt_perm_allows(VMT_C_SECRET, 5));
+    tk_check("matrix_hostmeta_persist", vmt_perm(VMT_C_HOSTMETA, 2) == VMT_P_SEALED && vmt_perm(VMT_C_HOSTMETA, 5) == VMT_P_WAL_ONLY && vmt_perm(VMT_C_PERSIST, 5) == VMT_P_HOME && vmt_perm(VMT_C_PARAM, 5) == VMT_P_CHECKPOINT);
+    tk_check("fallback_chains", vmt_chain_next(1, 0, false) == 2 && vmt_chain_next(1, 1, false) == 3 && vmt_chain_next(1, 2, false) == 4 && vmt_chain_next(1, 3, false) == -1 && vmt_chain_next(2, 0, false) == 3 && vmt_chain_next(2, 2, false) == -1 && vmt_chain_next(2, 2, true) == 5 && vmt_chain_next(0, 1, false) == 2 && vmt_chain_next(3, 0, false) == 2 && vmt_chain_next(4, 0, false) == 5 && vmt_chain_next(5, 0, true) == -1);
+    tk_check("chains_never_reach_forbidden", vmt_chain_next(0, 0, true) != 4 && vmt_chain_next(0, 1, true) != 5 && vmt_chain_next(3, 1, true) != 1);
+    tk_check("hop_rule", vmt_hop_legal(2, 1) && vmt_hop_legal(0, 2) && !vmt_hop_legal(0, 3) && !vmt_hop_legal(1, 5) && vmt_hop_legal(5, 2) && vmt_hop_legal(5, 1) && !vmt_hop_legal(5, 0) && !vmt_hop_legal(2, 2) && !vmt_hop_legal(2, 9));
+    tk_check("hop_count", vmt_hops(0, 3) == 2 && vmt_hops(0, 5) == 3 && vmt_hops(5, 2) == 1 && vmt_hops(5, 0) == 3 && vmt_hops(1, 1) == 0);
+    tk_check("migration_price_two_mib", vmt_migration_ns(2, 1, 2097152) == 450 + 20971);
+    tk_check("migration_price_huge_does_not_wrap", vmt_migration_ns(5, 4, 0xFFFFFFFFFFFFFFFF) > 5000000000000000000 && vmt_migration_ns(5, 4, 1000000000000000) == 285714285764285);
+    tk_check("migration_price_zero_bytes", vmt_migration_ns(2, 5, 0) == 50000);
+    tk_check("pressure", vmt_pressure_permille(0, 100) == 0 && vmt_pressure_permille(85, 100) == 850 && vmt_pressure_permille(100, 100) == 1000 && vmt_pressure_permille(5, 0) == 1000 && vmt_pressure_permille(200, 100) == 1000);
+    # address codec
+    tk_check("compact_pack", vma_pack_compact(2, 5, 0x1234) == 0x2500000000001234);
+    tk_check("compact_fields", vma_tag_tier(0x2500000000001234) == 2 && vma_tag_colour(0x2500000000001234) == 5 && vma_tag_offset(0x2500000000001234) == 0x1234);
+    tk_check("compact_check", vma_compact_check(5, 15, 0xFFFFFFFFFFFFFF) == 0 && vma_compact_check(5, 0, 0x100000000000000) == VMEM_ERR_SIZE_OVERFLOW && vma_compact_check(6, 0, 0) == VMEM_ERR_POLICY_INVALID && vma_compact_check(0, 16, 0) == VMEM_ERR_POLICY_INVALID);
+    ctx.fabric <- 7; ctx.node <- 3; ctx.arena <- 9;
+    vma_expand(&a, 0x2500000000001234, &ctx);
+    tk_check("expand_fields", a.w3 == 7 && a.w1 == 9 && a.w0 == 0x1234 && (a.w2 & 255) == 2 && ((a.w2 >&s 8) & 255) == 5 && (a.w2 >&s 16) == 3);
+    tk_check("contract_round_trip", vma_contract(&a, &ctx, &w) == 0 && w == 0x2500000000001234);
+    b.w3 <- 8; b.w2 <- a.w2; b.w1 <- 9; b.w0 <- 1;
+    tk_check("contract_rejects_foreign_context", vma_contract(&b, &ctx, &w) == VMEM_ERR_POLICY_INVALID);
+    b.w3 <- 7; b.w0 <- 0x100000000000000;
+    tk_check("contract_rejects_wide_offset", vma_contract(&b, &ctx, &w) == VMEM_ERR_SIZE_OVERFLOW);
+    tk_check("mode_bytes", vma_mode_bytes(64) == 8 && vma_mode_bytes(128) == 16 && vma_mode_bytes(256) == 32 && vma_mode_bytes(32) == 0);
+    tk_check("mode_mixing", vma_mode_check(64, 64) == 0 && vma_mode_check(64, 128) == VMEM_ERR_POLICY_INVALID && vma_mode_check(7, 7) == VMEM_ERR_POLICY_INVALID);
+    a.w3 <- 0x1111; a.w2 <- 0x2222; a.w1 <- 0x3333; a.w0 <- 0x4444;
+    tk_check("store_extended_bytes", vma_store(256, &a, img[0:32]) == 0);
+    tk_hexbytes(img[0:32]); tk_nl();
+    b.w3 <- 0; b.w2 <- 0; b.w1 <- 0; b.w0 <- 0;
+    tk_check("extended_round_trip", vma_load(256, img[0:32], &ctx, &b) == 0 && vma_eq(&a, &b));
+    tk_check("store_short_buffer", vma_store(256, &a, img[0:31]) == VMEM_ERR_SIZE_OVERFLOW && vma_load(128, img[0:15], &ctx, &b) == VMEM_ERR_SIZE_OVERFLOW && vma_store(99, &a, img[0:32]) == VMEM_ERR_POLICY_INVALID);
+    a.w3 <- 7; a.w2 <- (3 <&s 16) | 2; a.w1 <- 9; a.w0 <- 0x55;
+    tk_check("medium_round_trip", vma_store(128, &a, img[0:16]) == 0 && vma_load(128, img[0:16], &ctx, &b) == 0 && b.w0 == 0x55 && b.w1 == 9 && b.w3 == 7 && (b.w2 >&s 16) == 3);
+    tk_check("compact_round_trip", vma_store(64, &a, img[0:8]) == 0 && vma_load(64, img[0:8], &ctx, &b) == 0 && b.w0 == 0x55 && (b.w2 & 255) == 2);
+    # provenance and arithmetic
+    tk_check("arith_inside", vma_arith(100, 50, 120, 10, &out) == 0 && out == 130);
+    tk_check("arith_one_past_end_keeps_provenance", vma_arith(100, 50, 120, 30, &out) == 0 && out == 150);
+    tk_check("arith_past_end_poisoned", vma_arith(100, 50, 120, 31, &out) == VMEM_ERR_POISONED_POINTER && out == 151);
+    tk_check("arith_before_base_poisoned", vma_arith(100, 50, 120, -21, &out) == VMEM_ERR_POISONED_POINTER);
+    tk_check("arith_underflow_poisoned", vma_arith(0, 50, 5, -6, &out) == VMEM_ERR_POISONED_POINTER);
+    tk_check("arith_overflow_poisoned", vma_arith(0, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 1, &out) == VMEM_ERR_POISONED_POINTER);
+    tk_check("arith_most_negative", vma_arith(0, 50, 5, -9223372036854775807 - 1, &out) == VMEM_ERR_POISONED_POINTER);
+    tk_check("deref_poisoned", vma_deref_check(true) == VMEM_ERR_POISONED_POINTER && vma_deref_check(false) == 0);
+    tk_check("compare_rules", vma_compare(1, 5, 1, 9) == -1 && vma_compare(1, 9, 1, 5) == 1 && vma_compare(1, 5, 1, 5) == 0 && vma_compare(1, 5, 2, 9) == 2 && vma_compare(1, 5, 2, 5) == 0);
+    tk_check("slot_round_trip", vma_slot_ptr(1024, 5, &out) && out == 5 && !vma_slot_ptr(16, 99, &out) && !vma_slot_ptr(16, 16, &out) && vma_slot_ptr(16, 15, &out));
+    # alignment and size
+    tk_check("align_rules", vma_align_check(64, 4) == 0 && vma_align_check(0, 1) == VMEM_ERR_INVALID_ALIGNMENT && vma_align_check(3, 1) == VMEM_ERR_INVALID_ALIGNMENT && vma_align_check(4096, 8) == 0 && vma_align_check(2147483648, 1) == VMEM_ERR_INVALID_ALIGNMENT && vma_align_check(1073741824, 1) == 0 && vma_align_check(4, 8) == VMEM_ERR_INVALID_ALIGNMENT);
+    tk_check("size_mul", vma_size_mul(1000, 8, &out) == 0 && out == 8000 && vma_size_mul(0xFFFFFFFFFFFFFFFF, 2, &out) == VMEM_ERR_SIZE_OVERFLOW && vma_size_mul(9223372036854775807, 1, &out) == VMEM_ERR_SIZE_OVERFLOW && vma_size_mul(0, 8, &out) == 0 && out == 0 && vma_size_mul(4294967296, 4294967296, &out) == VMEM_ERR_SIZE_OVERFLOW);
+    tk_check("size_class_small", vma_size_class(1) == 16 && vma_size_class(16) == 16 && vma_size_class(17) == 32 && vma_size_class(0) == 0 && vma_size_class(100) == 112 && vma_size_class(200) == 208 && vma_size_class(1000) == 1024);
+    tk_check("size_class_waste_bound", vma_size_class(513) == 576 && vma_size_class(32768) == 32768 && vma_size_class(32767) == 32768 && vma_size_class(20000) == 20480);
+    tk_check("size_class_pages_and_huge", vma_size_class(32769) == 36864 && vma_size_class(1048576) == 1048576 && vma_size_class(1048577) == 2097152 && vma_size_class(3000000) == 4194304);
+    tk_check("dma_alignment", vma_dma_align(100, false) == 64 && vma_dma_align(100, true) == 4096);
+    $ret tk_finish();
+}
