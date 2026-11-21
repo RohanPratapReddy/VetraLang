@@ -1711,7 +1711,7 @@ $export: {
 ```vetra
 $struct: LossOptions {
     Option[$arr[float64]] weight <- None;          # per-class weight (CrossEntropy/NLL/BCE: per-element or per-class as upstream)
-    i64 ignore_index <- -100i64;                   # targets equal to this contribute 0 and are excluded from the mean's denominator
+    i64 ignore_index <- -100I64;                   # targets equal to this contribute 0 and are excluded from the mean's denominator
     str reduction <- "mean";                       # "none" | "mean" | "sum" | "batchmean" (KLDiv only)
     float64 label_smoothing <- 0.0;
 }
@@ -1875,7 +1875,7 @@ $cls: "BasicBlock" implements Module {
 }
 
 $fn:"segmentation_loss"(&$preg[float32] logits, &TorchTensor[i64] target) -> Result[$preg[float32], DlLayerError] {
-    $var: LossOptions o <- LossOptions { ignore_index: 255i64, label_smoothing: 0.05, reduction: "mean" };
+    $var: LossOptions o <- LossOptions { ignore_index: 255I64, label_smoothing: 0.05, reduction: "mean" };
     $var: CrossEntropyLoss ce <- loss_with_options(CrossEntropyLoss::new("mean", 0.05)?, &o)?;
     $ret ce(logits, target);
 }
@@ -3138,7 +3138,7 @@ $test: "kl_normal_normal_closed_form" {
     $var: Normal p <- Normal::new(&t0(0.0), &t0(1.0));
     $var: Normal q <- Normal::new(&t0(1.0), &t0(2.0));
     # KL = ln(s2/s1) + (s1^2 + (m1-m2)^2) / (2 s2^2) - 1/2 = ln 2 + 2/8 - 1/2
-    assert_close(DistOps::kl_divergence(&p, &q).item(), 2.0_f64.ln() + 0.25 - 0.5, 1e-12, 1e-15);
+    assert_close(DistOps::kl_divergence(&p, &q).item(), 2.0f64.ln() + 0.25 - 0.5, 1e-12, 1e-15);
 }
 
 $bench: "dataloader_8_workers_resnet_batch64"(iterations: 20, warmup: 3) {
@@ -4609,7 +4609,7 @@ $async $fn:"chat"(DecoderOnlyLLM llm, SentencePieceTokenizer tok, str prompt) ->
 $test: "nms_suppresses_overlap_keeps_disjoint" {
     $var: TorchTensor[float32] b <- tensor2d([[0.0, 0.0, 10.0, 10.0], [1.0, 1.0, 11.0, 11.0], [50.0, 50.0, 60.0, 60.0]]);
     $var: TorchTensor[float32] s <- tensor1d([0.9, 0.8, 0.7]);
-    assert_eq(VisionOps::nms(&b, &s, 0.5).to_arr(), [0i64, 2i64]);
+    assert_eq(VisionOps::nms(&b, &s, 0.5).to_arr(), [0I64, 2I64]);
 }
 
 $test: "box_convert_round_trip" {
@@ -4620,11 +4620,11 @@ $test: "box_convert_round_trip" {
 
 $test: "sampler_top_p_always_keeps_one_token" {
     $var: TorchTensor[i64] t <- TopPTopKSampler::sample_logits(tensor1d([10.0, 0.0, 0.0]), 1.0, 3usize, 1e-6);
-    assert_eq(t.item(), 0i64);
+    assert_eq(t.item(), 0I64);
 }
 
 $test: "rnnt_rejects_bad_lengths" {
-    $var: RNNTLoss l <- RNNTLoss::new(0i64, "mean");
+    $var: RNNTLoss l <- RNNTLoss::new(0I64, "mean");
     assert_eq(l(logits_btuv(1, 4, 3, 5), tgt(&[1, 2]), lens(&[9]), lens(&[2])), Err(DlDomainError::ERR_DLDOM_RNNT_LENGTHS));
 }
 
@@ -7124,7 +7124,7 @@ $test: "int8_per_channel_roundtrip_bound" {
 }
 
 $test: "pack_unpack_identity_int4" {
-    $var: Tensor[i8] q4 <- rand_int([128u], -8i8, 7i8, 5u64);
+    $var: Tensor[i8] q4 <- rand_int([128u], -8I8, 7I8, 5u64);
     assert_eq(unpack_nibbles(&pack_nibbles(&q4), true), q4);
 }
 
@@ -7393,7 +7393,7 @@ $pkg: {
     $features: {
         "default":     ["universal", "algorithms_73", "loss_dag", "constraints_23", "continual", "vpu_isa", "mactf_core", "mactf_scoring", "mactf_distill", "mactf_rl"],
         "distributed": ["pshard_ddp", "coordinator_worker", "base64_sha256_wire"],
-        "hardware":    ["tier1_vram", "peft_qlora", "qemu_kvm_sandbox", "vpu_rust_daemon"]
+        "hardware":    ["tier1_vram", "peft_qlora", "qemu_kvm_sandbox", "vpu_runtime_daemon"]
     }
 }
 
@@ -21454,9 +21454,9 @@ $module: "vpu::train::python::nexus_train_vpu::__init__" {
 - **Sentinel Schema, Presets & Reference Docs**: [`config/deep_learning/transformers/logits_calculation/training/training.json`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/config/deep_learning/transformers/logits_calculation/training/training.json), [`config/training/presets/large.json`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/config/training/presets/large.json), [`config/training/presets/minimal.json`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/config/training/presets/minimal.json), [`config/training/presets/standard.json`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/config/training/presets/standard.json), [`config/training/training_config.schema.json`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/config/training/training_config.schema.json), [`modules/train/README.md`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/modules/train/README.md), [`vpu/train/vpu/README.md`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/vpu/train/vpu/README.md)
 
 ```vetra
-$namespace: "std::dl::training::sentinel::vpu_rust";
+$namespace: "std::dl::training::sentinel::vpu_runtime";
 # Source Rust file: vpu/train/rust/src/api.rs
-$module: "vpu::train::rust::src::api" {
+$module: "vpu::train::runtime::api" {
     $fn: "assemble"() -> Any;
     $fn: "run_program_words"() -> Any;
     $fn: "run_vasm_program"() -> Any;
@@ -21464,18 +21464,18 @@ $module: "vpu::train::rust::src::api" {
     $fn: "embedding_api_runs_a_training_run"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/assembler.rs
-$module: "vpu::train::rust::src::assembler" {
+$module: "vpu::train::runtime::assembler" {
     $fn: "parse_reg"() -> Any;
     $fn: "parse_imm"() -> Any;
     $fn: "assemble"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/disassembler.rs
-$module: "vpu::train::rust::src::disassembler" {
+$module: "vpu::train::runtime::disassembler" {
     $fn: "disassemble_word"() -> Any;
     $fn: "disassemble"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/groups.rs
-$module: "vpu::train::rust::src::groups" {
+$module: "vpu::train::runtime::groups" {
     $fn: "OS"() -> Any;
     $fn: "MODEL"() -> Any;
     $fn: "DATA"() -> Any;
@@ -21500,7 +21500,7 @@ $module: "vpu::train::rust::src::groups" {
     $fn: "can_access_honors_both_columns_and_the_neutral_asymmetry"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/instructions.rs
-$module: "vpu::train::rust::src::instructions" {
+$module: "vpu::train::runtime::instructions" {
     $fn: "CLASS_SHIFT"() -> Any;
     $fn: "OP_SHIFT"() -> Any;
     $fn: "DST_SHIFT"() -> Any;
@@ -21515,7 +21515,7 @@ $module: "vpu::train::rust::src::instructions" {
     $fn: "decode"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/lib.rs
-$module: "vpu::train::rust::src::lib" {
+$module: "vpu::train::runtime::lib" {
     $fn: "api"() -> Any;
     $fn: "groups"() -> Any;
     $fn: "assembler"() -> Any;
@@ -21580,7 +21580,7 @@ $module: "vpu::train::rust::src::lib" {
     $fn: "nexus_train_vpu"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/memory.rs
-$module: "vpu::train::rust::src::memory" {
+$module: "vpu::train::runtime::memory" {
     $fn: "RecordStore"() -> Any;
     $fn: "new"() -> Any;
     $fn: "reset"() -> Any;
@@ -21598,7 +21598,7 @@ $module: "vpu::train::rust::src::memory" {
     $fn: "decode"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/opcodes.rs
-$module: "vpu::train::rust::src::opcodes" {
+$module: "vpu::train::runtime::opcodes" {
     $fn: "CLASS_CONTROL"() -> Any;
     $fn: "CLASS_SESSION"() -> Any;
     $fn: "CLASS_STEP"() -> Any;
@@ -21644,7 +21644,7 @@ $module: "vpu::train::rust::src::opcodes" {
     $fn: "len"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/pipeline.rs
-$module: "vpu::train::rust::src::pipeline" {
+$module: "vpu::train::runtime::pipeline" {
     $fn: "StageKind"() -> Any;
     $fn: "as_str"() -> Any;
     $fn: "from_class"() -> Any;
@@ -21658,7 +21658,7 @@ $module: "vpu::train::rust::src::pipeline" {
     $fn: "clear"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/port_config.rs
-$module: "vpu::train::rust::src::port_config" {
+$module: "vpu::train::runtime::port_config" {
     $fn: "PortSpec"() -> Any;
     $fn: "default_mode"() -> Any;
     $fn: "de_int"() -> Any;
@@ -21683,7 +21683,7 @@ $module: "vpu::train::rust::src::port_config" {
     $fn: "MAX_PIPELINE_INSTANCES"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/ports.rs
-$module: "vpu::train::rust::src::ports" {
+$module: "vpu::train::runtime::ports" {
     $fn: "PortMode"() -> Any;
     $fn: "MAX_WIDTH_MULTIPLIER"() -> Any;
     $fn: "clamp_width_multiplier"() -> Any;
@@ -21707,7 +21707,7 @@ $module: "vpu::train::rust::src::ports" {
     $fn: "vpu_write"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/record.rs
-$module: "vpu::train::rust::src::record" {
+$module: "vpu::train::runtime::record" {
     $fn: "Value"() -> Any;
     $fn: "tag"() -> Any;
     $fn: "as_f64"() -> Any;
@@ -21722,7 +21722,7 @@ $module: "vpu::train::rust::src::record" {
     $fn: "decode"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/tests.rs
-$module: "vpu::train::rust::src::tests" {
+$module: "vpu::train::runtime::tests" {
     $fn: "new_vpc"() -> Any;
     $fn: "run_and_read"() -> Any;
     $fn: "boots_into_provision"() -> Any;
@@ -21742,7 +21742,7 @@ $module: "vpu::train::rust::src::tests" {
     $fn: "record_store_encode_decode_numeric_roundtrip"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/threading.rs
-$module: "vpu::train::rust::src::threading" {
+$module: "vpu::train::runtime::threading" {
     $fn: "TrackState"() -> Any;
     $fn: "TrainTrack"() -> Any;
     $fn: "new"() -> Any;
@@ -21765,7 +21765,7 @@ $module: "vpu::train::rust::src::threading" {
     $fn: "core_allocation"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/vpc.rs
-$module: "vpu::train::rust::src::vpc" {
+$module: "vpu::train::runtime::vpc" {
     $fn: "BootState"() -> Any;
     $fn: "as_str"() -> Any;
     $fn: "ModuleControl"() -> Any;
@@ -21809,7 +21809,7 @@ $module: "vpu::train::rust::src::vpc" {
     $fn: "loss_min"() -> Any;
 }
 # Source Rust file: vpu/train/vpu/src/bin/vpu_tcc.rs
-$module: "vpu::train::vpu::src::bin::vpu_tcc" {
+$module: "vpu::train::toolchain_tool::vpu_tcc" {
     $fn: "main"() -> Any;
     $fn: "usage"() -> Any;
     $fn: "read_text"() -> Any;
@@ -21824,7 +21824,7 @@ $module: "vpu::train::vpu::src::bin::vpu_tcc" {
     $fn: "report_run"() -> Any;
 }
 # Source Rust file: vpu/train/vpu/src/compiler.rs
-$module: "vpu::train::vpu::src::compiler" {
+$module: "vpu::train::toolchain::compiler" {
     $fn: "compile_source"() -> Any;
     $fn: "compile_source_with_entry_index"() -> Any;
     $fn: "compile_source_to_bytes"() -> Any;
@@ -21834,7 +21834,7 @@ $module: "vpu::train::vpu::src::compiler" {
     $fn: "bytes_carry_vbin_magic"() -> Any;
 }
 # Source Rust file: vpu/train/vpu/src/executor.rs
-$module: "vpu::train::vpu::src::executor" {
+$module: "vpu::train::toolchain::executor" {
     $fn: "RunStop"() -> Any;
     $fn: "RunOutcome"() -> Any;
     $fn: "ExecOptions"() -> Any;
@@ -21847,7 +21847,7 @@ $module: "vpu::train::vpu::src::executor" {
     $fn: "bad_opcode_halts_with_error"() -> Any;
 }
 # Source Rust file: vpu/train/vpu/src/interpreter.rs
-$module: "vpu::train::vpu::src::interpreter" {
+$module: "vpu::train::toolchain::interpreter" {
     $fn: "interpret_source"() -> Any;
     $fn: "interpret_source_default"() -> Any;
     $fn: "interpret_stream"() -> Any;
@@ -21857,7 +21857,7 @@ $module: "vpu::train::vpu::src::interpreter" {
     $fn: "interprets_encoded_stream"() -> Any;
 }
 # Source Rust file: vpu/train/vpu/src/lib.rs
-$module: "vpu::train::vpu::src::lib" {
+$module: "vpu::train::toolchain::lib" {
     $fn: "compiler"() -> Any;
     $fn: "executor"() -> Any;
     $fn: "interpreter"() -> Any;
@@ -21866,7 +21866,7 @@ $module: "vpu::train::vpu::src::lib" {
     $fn: "vbin"() -> Any;
 }
 # Source Rust file: vpu/train/vpu/src/lifecycle.rs
-$module: "vpu::train::vpu::src::lifecycle" {
+$module: "vpu::train::toolchain::lifecycle" {
     $fn: "DAEMON_INTR"() -> Any;
     $fn: "ADMIN_INTR"() -> Any;
     $fn: "USER_INTR"() -> Any;
@@ -21885,7 +21885,7 @@ $module: "vpu::train::vpu::src::lifecycle" {
     $fn: "admin_start_is_denied_with_reason"() -> Any;
 }
 # Source Rust file: vpu/train/vpu/src/parser.rs
-$module: "vpu::train::vpu::src::parser" {
+$module: "vpu::train::toolchain::parser" {
     $fn: "ParsedInstruction"() -> Any;
     $fn: "ParsedProgram"() -> Any;
     $fn: "len"() -> Any;
@@ -21897,7 +21897,7 @@ $module: "vpu::train::vpu::src::parser" {
     $fn: "propagates_assembler_errors"() -> Any;
 }
 # Source Rust file: vpu/train/vpu/src/vbin.rs
-$module: "vpu::train::vpu::src::vbin" {
+$module: "vpu::train::toolchain::vbin" {
     $fn: "MAGIC"() -> Any;
     $fn: "FORMAT_VERSION"() -> Any;
     $fn: "WORD_SIZE"() -> Any;
@@ -28582,7 +28582,7 @@ $impl: AirLlmVmemRingArena {
             $std::memops::secure_zero_vmem(slot.vmem_vaddr_handle, slot.used_bytes);
         }
         slot.state <- RingSlotState::Free;
-        slot.resident_layer_idx <- -1i64;
+        slot.resident_layer_idx <- -1I64;
         slot.used_bytes <- 0u64;
         $ret Ok(());
     }
@@ -29469,7 +29469,7 @@ $test: "airllm_moe_selective_streaming_skips_inactive_experts" {
 
 $test: "airllm_tiered_state_cache_rope_tail_crop_only" {
     $var: AirLlmTieredStateCache kv <- AirLlmTieredStateCache::new(80u32, AirLlmArchKind::LlamaFamily)?;
-    $var: Result[void, AirLlmError] res <- kv.crop_tail(-4i64);
+    $var: Result[void, AirLlmError] res <- kv.crop_tail(-4I64);
     assert_true(res.is_ok());
 }
 
@@ -34853,9 +34853,9 @@ $module: "vpu::inference::python::nexus_inference_vpu::__init__" {
 - **Rust Inference VPU Module [`vpu/inference/vpu/src/vbin.rs`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/vpu/inference/vpu/src/vbin.rs)**: `MAGIC`, `FORMAT_VERSION`, `WORD_SIZE`, `HEADER_LEN`, `FLAG_HAS_ENTRY`, `FLAG_LIFECYCLE`, `Vbin`, `VbinError`, `fmt`, `from_words`, `with_entry`, `len`, `is_empty`, `to_bytes`, `from_bytes`, `tests`, `round_trips_words_and_entry`, `rejects_bad_magic`, `rejects_truncated_payload`, `empty_program_is_valid`, `inference_vbin_is_byte_compatible_with_model_header`
 
 ```vetra
-$namespace: "std::dl::vllm::vpu_rust";
+$namespace: "std::dl::vllm::vpu_runtime";
 # Source Rust file: vpu/inference/rust/src/api.rs
-$module: "vpu::inference::rust::src::api" {
+$module: "vpu::inference::runtime::api" {
     $fn: "assemble"() -> Any;
     $fn: "run_program_words"() -> Any;
     $fn: "run_vasm_program"() -> Any;
@@ -34863,18 +34863,18 @@ $module: "vpu::inference::rust::src::api" {
     $fn: "embedding_api_runs_a_generation"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/assembler.rs
-$module: "vpu::inference::rust::src::assembler" {
+$module: "vpu::inference::runtime::assembler" {
     $fn: "parse_reg"() -> Any;
     $fn: "parse_imm"() -> Any;
     $fn: "assemble"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/disassembler.rs
-$module: "vpu::inference::rust::src::disassembler" {
+$module: "vpu::inference::runtime::disassembler" {
     $fn: "disassemble_word"() -> Any;
     $fn: "disassemble"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/groups.rs
-$module: "vpu::inference::rust::src::groups" {
+$module: "vpu::inference::runtime::groups" {
     $fn: "OS"() -> Any;
     $fn: "MODEL"() -> Any;
     $fn: "DATA"() -> Any;
@@ -34899,7 +34899,7 @@ $module: "vpu::inference::rust::src::groups" {
     $fn: "can_access_honors_both_columns_and_the_neutral_asymmetry"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/instructions.rs
-$module: "vpu::inference::rust::src::instructions" {
+$module: "vpu::inference::runtime::instructions" {
     $fn: "CLASS_SHIFT"() -> Any;
     $fn: "OP_SHIFT"() -> Any;
     $fn: "DST_SHIFT"() -> Any;
@@ -34914,7 +34914,7 @@ $module: "vpu::inference::rust::src::instructions" {
     $fn: "decode"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/lib.rs
-$module: "vpu::inference::rust::src::lib" {
+$module: "vpu::inference::runtime::lib" {
     $fn: "api"() -> Any;
     $fn: "groups"() -> Any;
     $fn: "assembler"() -> Any;
@@ -34947,7 +34947,7 @@ $module: "vpu::inference::rust::src::lib" {
     $fn: "set_boot_state"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/memory.rs
-$module: "vpu::inference::rust::src::memory" {
+$module: "vpu::inference::runtime::memory" {
     $fn: "RecordStore"() -> Any;
     $fn: "new"() -> Any;
     $fn: "reset"() -> Any;
@@ -34965,7 +34965,7 @@ $module: "vpu::inference::rust::src::memory" {
     $fn: "decode"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/opcodes.rs
-$module: "vpu::inference::rust::src::opcodes" {
+$module: "vpu::inference::runtime::opcodes" {
     $fn: "CLASS_CONTROL"() -> Any;
     $fn: "CLASS_SESSION"() -> Any;
     $fn: "CLASS_DECODE"() -> Any;
@@ -34998,7 +34998,7 @@ $module: "vpu::inference::rust::src::opcodes" {
     $fn: "OP_TOOLCALL"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/pipeline.rs
-$module: "vpu::inference::rust::src::pipeline" {
+$module: "vpu::inference::runtime::pipeline" {
     $fn: "StageKind"() -> Any;
     $fn: "as_str"() -> Any;
     $fn: "from_class"() -> Any;
@@ -35012,7 +35012,7 @@ $module: "vpu::inference::rust::src::pipeline" {
     $fn: "clear"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/port_config.rs
-$module: "vpu::inference::rust::src::port_config" {
+$module: "vpu::inference::runtime::port_config" {
     $fn: "PortSpec"() -> Any;
     $fn: "default_mode"() -> Any;
     $fn: "de_int"() -> Any;
@@ -35037,7 +35037,7 @@ $module: "vpu::inference::rust::src::port_config" {
     $fn: "MAX_PIPELINE_INSTANCES"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/ports.rs
-$module: "vpu::inference::rust::src::ports" {
+$module: "vpu::inference::runtime::ports" {
     $fn: "PortMode"() -> Any;
     $fn: "MAX_WIDTH_MULTIPLIER"() -> Any;
     $fn: "clamp_width_multiplier"() -> Any;
@@ -35061,7 +35061,7 @@ $module: "vpu::inference::rust::src::ports" {
     $fn: "vpu_write"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/record.rs
-$module: "vpu::inference::rust::src::record" {
+$module: "vpu::inference::runtime::record" {
     $fn: "Value"() -> Any;
     $fn: "tag"() -> Any;
     $fn: "as_f64"() -> Any;
@@ -35076,7 +35076,7 @@ $module: "vpu::inference::rust::src::record" {
     $fn: "decode"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/tests.rs
-$module: "vpu::inference::rust::src::tests" {
+$module: "vpu::inference::runtime::tests" {
     $fn: "new_vpc"() -> Any;
     $fn: "run_and_read"() -> Any;
     $fn: "boots_into_provision"() -> Any;
@@ -35097,7 +35097,7 @@ $module: "vpu::inference::rust::src::tests" {
     $fn: "record_store_encode_decode_numeric_roundtrip"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/threading.rs
-$module: "vpu::inference::rust::src::threading" {
+$module: "vpu::inference::runtime::threading" {
     $fn: "TrackState"() -> Any;
     $fn: "InferTrack"() -> Any;
     $fn: "new"() -> Any;
@@ -35120,7 +35120,7 @@ $module: "vpu::inference::rust::src::threading" {
     $fn: "core_allocation"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/vpc.rs
-$module: "vpu::inference::rust::src::vpc" {
+$module: "vpu::inference::runtime::vpc" {
     $fn: "BootState"() -> Any;
     $fn: "as_str"() -> Any;
     $fn: "ModuleControl"() -> Any;
@@ -35153,7 +35153,7 @@ $module: "vpu::inference::rust::src::vpc" {
     $fn: "get_pipeline_control"() -> Any;
 }
 # Source Rust file: vpu/inference/vpu/src/bin/vpu_icc.rs
-$module: "vpu::inference::vpu::src::bin::vpu_icc" {
+$module: "vpu::inference::toolchain_tool::vpu_icc" {
     $fn: "main"() -> Any;
     $fn: "usage"() -> Any;
     $fn: "read_text"() -> Any;
@@ -35168,7 +35168,7 @@ $module: "vpu::inference::vpu::src::bin::vpu_icc" {
     $fn: "report_run"() -> Any;
 }
 # Source Rust file: vpu/inference/vpu/src/compiler.rs
-$module: "vpu::inference::vpu::src::compiler" {
+$module: "vpu::inference::toolchain::compiler" {
     $fn: "compile_source"() -> Any;
     $fn: "compile_source_with_entry_index"() -> Any;
     $fn: "compile_source_to_bytes"() -> Any;
@@ -35178,7 +35178,7 @@ $module: "vpu::inference::vpu::src::compiler" {
     $fn: "bytes_carry_vbin_magic"() -> Any;
 }
 # Source Rust file: vpu/inference/vpu/src/executor.rs
-$module: "vpu::inference::vpu::src::executor" {
+$module: "vpu::inference::toolchain::executor" {
     $fn: "RunStop"() -> Any;
     $fn: "RunOutcome"() -> Any;
     $fn: "ExecOptions"() -> Any;
@@ -35191,7 +35191,7 @@ $module: "vpu::inference::vpu::src::executor" {
     $fn: "bad_opcode_halts_with_error"() -> Any;
 }
 # Source Rust file: vpu/inference/vpu/src/interpreter.rs
-$module: "vpu::inference::vpu::src::interpreter" {
+$module: "vpu::inference::toolchain::interpreter" {
     $fn: "interpret_source"() -> Any;
     $fn: "interpret_source_default"() -> Any;
     $fn: "interpret_stream"() -> Any;
@@ -35201,7 +35201,7 @@ $module: "vpu::inference::vpu::src::interpreter" {
     $fn: "interprets_encoded_stream"() -> Any;
 }
 # Source Rust file: vpu/inference/vpu/src/lib.rs
-$module: "vpu::inference::vpu::src::lib" {
+$module: "vpu::inference::toolchain::lib" {
     $fn: "compiler"() -> Any;
     $fn: "executor"() -> Any;
     $fn: "interpreter"() -> Any;
@@ -35210,7 +35210,7 @@ $module: "vpu::inference::vpu::src::lib" {
     $fn: "vbin"() -> Any;
 }
 # Source Rust file: vpu/inference/vpu/src/lifecycle.rs
-$module: "vpu::inference::vpu::src::lifecycle" {
+$module: "vpu::inference::toolchain::lifecycle" {
     $fn: "DAEMON_INTR"() -> Any;
     $fn: "ADMIN_INTR"() -> Any;
     $fn: "USER_INTR"() -> Any;
@@ -35229,7 +35229,7 @@ $module: "vpu::inference::vpu::src::lifecycle" {
     $fn: "admin_start_is_denied_with_reason"() -> Any;
 }
 # Source Rust file: vpu/inference/vpu/src/parser.rs
-$module: "vpu::inference::vpu::src::parser" {
+$module: "vpu::inference::toolchain::parser" {
     $fn: "ParsedInstruction"() -> Any;
     $fn: "ParsedProgram"() -> Any;
     $fn: "len"() -> Any;
@@ -35241,7 +35241,7 @@ $module: "vpu::inference::vpu::src::parser" {
     $fn: "propagates_assembler_errors"() -> Any;
 }
 # Source Rust file: vpu/inference/vpu/src/vbin.rs
-$module: "vpu::inference::vpu::src::vbin" {
+$module: "vpu::inference::toolchain::vbin" {
     $fn: "MAGIC"() -> Any;
     $fn: "FORMAT_VERSION"() -> Any;
     $fn: "WORD_SIZE"() -> Any;
@@ -41649,16 +41649,16 @@ $async $fn:"worked_example_vllm_and_mactf_coopetition_rollouts"() -> Result[void
     # 2. Bind MACTF Coopetition peers to distinct LoRA adapter IDs under shared COW prefix cache
     $var: VllmSamplingParams base_sp <- VllmSamplingParams {
         n: 1u32, best_of: 1u32, presence_penalty: 0.0, frequency_penalty: 0.0,
-        repetition_penalty: 1.05, temperature: 0.7, top_p: 0.95, top_k: 40i32,
+        repetition_penalty: 1.05, temperature: 0.7, top_p: 0.95, top_k: 40I32,
         min_p: 0.05, use_beam_search: false, length_penalty: 1.0, early_stopping: false,
         stop: [], stop_token_ids: [], include_stop_str_in_output: false, ignore_eos: false,
-        max_tokens: 256u32, min_tokens: 0u32, logprobs: Some(1i32), prompt_logprobs: None,
+        max_tokens: 256u32, min_tokens: 0u32, logprobs: Some(1I32), prompt_logprobs: None,
         seed: Some(42u64), skip_special_tokens: true, guided_json_schema: None,
         guided_regex: None, guided_grammar: None
     };
     $var: $list[VllmMactfPeerRolloutSpec] peers <- [
-        VllmMactfPeerRolloutSpec { peer_id: "peer_alpha", lora_adapter_id: 0i32, kappa_temperature: 1.0, rollout_group_size: 4u32, sampling_params: base_sp },
-        VllmMactfPeerRolloutSpec { peer_id: "peer_beta",  lora_adapter_id: 1i32, kappa_temperature: 1.0, rollout_group_size: 4u32, sampling_params: base_sp }
+        VllmMactfPeerRolloutSpec { peer_id: "peer_alpha", lora_adapter_id: 0I32, kappa_temperature: 1.0, rollout_group_size: 4u32, sampling_params: base_sp },
+        VllmMactfPeerRolloutSpec { peer_id: "peer_beta",  lora_adapter_id: 1I32, kappa_temperature: 1.0, rollout_group_size: 4u32, sampling_params: base_sp }
     ];
     $var: VllmMactfRolloutEngine rollout_eng <- VllmMactfRolloutEngine::new(engine, peers, 0.1, 10.0, 0.8)?;
     $var: $list[VllmRequestOutput] outputs <- ($await rollout_eng.collect_coopetition_rollouts_async("Shared system state:\n", ["Action policy A:", "Action policy B:"]))?;
@@ -41726,7 +41726,7 @@ Set: [`30`](../../platform/vvm/30-unified-compute-and-memory-backend-targets.md)
 - **3.** Part II — `$std::dl::pipeline_utils`: Core Sentinel Model Pipeline Engine (`pipeline/models/`) & `SentinelPipelineContainerBridge`
 - **4.** Part II — `$std::dl::pipeline_utils::permissions` & `::moe` (Cross-Plane Tier Matrix & Sentinel 3-Level MoE Utilities)
 - **5.** Part II — `$std::dl::pipeline_utils::planes` (`DataPipeline`, `InferencePipeline`, `OSPipeline`, `TrainPipeline`, `*SigGenPipeline` & `*NodeAdapter`)
-- **6.** Part II — `$std::dl::pipeline_utils::vpu_rust` (Rust VPU `PipelineGraph`, `class_pipeline` `0x0F`/`0x14`, `pipeline_rt` `0x20`–`0x3B`)
+- **6.** Part II — `$std::dl::pipeline_utils::vpu_runtime` (VPU runtime `PipelineGraph`, `class_pipeline` `0x0F`/`0x14`, `pipeline_rt` `0x20`–`0x3B`)
 - **7.** Part II — `$std::dl::pipeline_utils::subsystems` (Data/Streaming, Vision Encoder/Decoder, Kernel Wave Executor, OS WorkflowDAG/Parallel/P4, LossPipeline, DynamicPipelineManager & HRMPipelineBuilder)
 - **8.** Formal Lifecycle State Machines (`$stmac` with `$struct: $state_*`) & End-to-End `$ppl` / `$pl` Execution Pipelines
 - **9.** Exhaustive AST-Translated Vetra Module & Symbol Implementations Under `$std::dl::pipeline_utils` (149 `.py` + 7 `.rs` + 7 Config/Schema Files)
@@ -41826,7 +41826,7 @@ $enum: DlPipelineError : uint16 {
 |   ::core       AdvancedPipeline, SigGenPipeline, MermaidParser, FlagRegistry, nexus_ports, NexusVPUHost  |
 |   ::perms_moe  6-Group Tier Matrix (OS..NEUTRAL), Top/Micro/Nano MoE Hierarchy, NoisyTopK, TreeGovernor  |
 |   ::planes     DataPipeline, InferencePipeline, OSPipeline, TrainPipeline, *NodeAdapter, *SigGenPipeline |
-|   ::vpu_rust   Rust VPU PipelineGraph, ISA 0x0F (PIPELINEDEF..), 0x14 (IOBIND..HOTSWAP), pipeline_rt     |
+|   ::vpu_runtime   VPU runtime PipelineGraph, ISA 0x0F (PIPELINEDEF..), 0x14 (IOBIND..HOTSWAP), pipeline_rt     |
 |   ::subsystems Dataset/Tabular/Streaming, Vision FullPipeline/ObjectExtract, KernelWaves, WorkflowDAG    |
 +----------------------------------------------------------------------------------------------------------+
 ```
@@ -41849,7 +41849,7 @@ $pkg: {
     },
 
     $features: {
-        "default":      ["native_pl_ppl_extrapolation", "sentinel_pipeline_utils", "moe_utils", "domain_twins", "vpu_rust_mirror"],
+        "default":      ["native_pl_ppl_extrapolation", "sentinel_pipeline_utils", "moe_utils", "domain_twins", "vpu_runtime_mirror"],
         "vpu_hardware": ["compiled_vpu_ports", "atomic_host_migration", "siggen_recv_gating", "superscalar_rob"]
     }
 }
@@ -42122,7 +42122,7 @@ All four domain planes subclass `AdvancedPipeline` (skipping tensor-only `check`
 
 ---
 
-# 110. `$std::dl::pipeline_utils::vpu_rust` — HARDWARE/VIRTUAL PROCESSOR PIPELINE RUNTIMES
+# 110. `$std::dl::pipeline_utils::vpu_runtime` — HARDWARE/VIRTUAL PROCESSOR PIPELINE RUNTIMES
 
 - **`vpu/models/rust/src/pipeline.rs`**: `PipelineStage`, `DataflowChannel`, `PipelineGraph`, `SwitchingRule`, `PipelineRegistry` (`bind_io`, `unbind_io`, `set_gate`, `is_gate_open`, `register_async_handler`, `set_routing`, `arm_rules`, `set_reconfig`, `set_adaptation_policy`, `define_pipeline`, `load_pipeline`, `switch_pipeline`, `add_switching_rule`, `check_and_fire_rules`).
 - **`vpu/models/rust/src/opcodes_execute/class_pipeline.rs`**:
@@ -44587,7 +44587,7 @@ $module: "modules::utils::utils" {
 }
 ```
 
-## 113.3 `$std::dl::pipeline_utils::vpu_rust` Engines (7 Rust Utility Modules)
+## 113.3 `$std::dl::pipeline_utils::vpu_runtime` Engines (7 Rust Utility Modules)
 
 - **Rust Utility Module [`vpu/models/rust/src/pipeline.rs`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/vpu/models/rust/src/pipeline.rs)**: `PipelineStage`, `DataflowChannel`, `PipelineGraph`, `new`, `SwitchingRule`, `PipelineRegistry`, `bind_io`, `unbind_io`, `set_gate`, `is_gate_open`, `register_async_handler`, `set_routing`, `arm_rules`, `set_reconfig`, `set_adaptation_policy`, `define_pipeline`, `load_pipeline`, `switch_pipeline`, `add_switching_rule`, `check_and_fire_rules`
 - **Rust Utility Module [`vpu/models/rust/src/opcodes_execute/class_pipeline.rs`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/vpu/models/rust/src/opcodes_execute/class_pipeline.rs)**: `F_T_BIT`, `execute`
@@ -44598,9 +44598,9 @@ $module: "modules::utils::utils" {
 - **Rust Utility Module [`vpu/train/rust/src/pipeline.rs`](file:///root/projects/sentinel-agentic-platforms/sentinel/backend/src/vpu/train/rust/src/pipeline.rs)**: `StageKind`, `as_str`, `from_class`, `DataStage`, `PipelineRegistry`, `new`, `push_stage`, `len`, `is_empty`, `ordered`, `clear`
 
 ```vetra
-$namespace: "std::dl::pipeline_utils::vpu_rust";
+$namespace: "std::dl::pipeline_utils::vpu_runtime";
 # Source Rust file: vpu/models/rust/src/pipeline.rs
-$module: "vpu::models::rust::src::pipeline" {
+$module: "vpu::models::runtime::pipeline" {
     $fn: "PipelineStage"() -> Any;
     $fn: "DataflowChannel"() -> Any;
     $fn: "PipelineGraph"() -> Any;
@@ -44623,12 +44623,12 @@ $module: "vpu::models::rust::src::pipeline" {
     $fn: "check_and_fire_rules"() -> Any;
 }
 # Source Rust file: vpu/models/rust/src/opcodes_execute/class_pipeline.rs
-$module: "vpu::models::rust::src::opcodes_execute::class_pipeline" {
+$module: "vpu::models::runtime::opcodes_execute::class_pipeline" {
     $fn: "F_T_BIT"() -> Any;
     $fn: "execute"() -> Any;
 }
 # Source Rust file: vpu/models/rust/src/utils/pipeline_rt.rs
-$module: "vpu::models::rust::src::utils::pipeline_rt" {
+$module: "vpu::models::runtime::utils::pipeline_rt" {
     $fn: "Stage"() -> Any;
     $fn: "Edge"() -> Any;
     $fn: "PipelineRuntime"() -> Any;
@@ -44684,7 +44684,7 @@ $module: "vpu::models::rust::src::utils::pipeline_rt" {
     $fn: "default"() -> Any;
 }
 # Source Rust file: vpu/data/rust/src/pipeline.rs
-$module: "vpu::data::rust::src::pipeline" {
+$module: "vpu::data::runtime::pipeline" {
     $fn: "StageKind"() -> Any;
     $fn: "as_str"() -> Any;
     $fn: "from_class"() -> Any;
@@ -44698,7 +44698,7 @@ $module: "vpu::data::rust::src::pipeline" {
     $fn: "clear"() -> Any;
 }
 # Source Rust file: vpu/inference/rust/src/pipeline.rs
-$module: "vpu::inference::rust::src::pipeline" {
+$module: "vpu::inference::runtime::pipeline" {
     $fn: "StageKind"() -> Any;
     $fn: "as_str"() -> Any;
     $fn: "from_class"() -> Any;
@@ -44712,7 +44712,7 @@ $module: "vpu::inference::rust::src::pipeline" {
     $fn: "clear"() -> Any;
 }
 # Source Rust file: vpu/os/rust/src/pipeline.rs
-$module: "vpu::os::rust::src::pipeline" {
+$module: "vpu::os::runtime::pipeline" {
     $fn: "StageKind"() -> Any;
     $fn: "as_str"() -> Any;
     $fn: "from_class"() -> Any;
@@ -44726,7 +44726,7 @@ $module: "vpu::os::rust::src::pipeline" {
     $fn: "clear"() -> Any;
 }
 # Source Rust file: vpu/train/rust/src/pipeline.rs
-$module: "vpu::train::rust::src::pipeline" {
+$module: "vpu::train::runtime::pipeline" {
     $fn: "StageKind"() -> Any;
     $fn: "as_str"() -> Any;
     $fn: "from_class"() -> Any;
