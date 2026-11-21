@@ -1,0 +1,125 @@
+$lang: 9;
+# cmp_pack_more : delta_pack, codebook, bitvector, sparse_bitmask, byte_shuffle, xor_stride: known answers (computed by the private scratch oracle), round trips over generated kinds, canonical rejections, hostile walks.
+$import: $tk::testkit;
+$import: $ex::cmp_helpers;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::pack_more;
+
+$fn:"load"(str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { h_src[i] <- s[i]; i += 1; }
+    $ret s.len;
+}
+$fn:"all_kinds"(uint64 codec, uint64 opt, uint64 n) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < 8) {
+        h_fill_kind(k, n);
+        $if (h_rt(codec, opt, n) == false) { $ret false; }
+        k += 1;
+    }
+    $ret true;
+}
+$fn:"hostile"(str name, uint64 codec, uint64 opt, uint64 n) {
+    h_fill_kind(5, n);
+    cmp_encode(codec, 255, opt, h_src[0:n], h_enc[0:32768], &h_r);
+    h_flen <- h_r.n;
+    tk_check(name, h_sweep(h_flen) == h_flen * 8 && h_trunc(h_flen) == h_flen && h_reseal_walk(h_flen) == (h_flen - 28) * 3);
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 fl <- 0;
+    tk_init();
+    # delta_pack V6
+    h_src[0] <- 100; h_src[1] <- 101; h_src[2] <- 103; h_src[3] <- 106; h_src[4] <- 110;
+    tk_check("delta_pack_encode", cmp_encode(CMP_C_DELTA_PACK, 255, 1, h_src[0:5], h_enc[0:32768], &h_r) == 0 && r_n() == 42);
+    tk_hexbytes(h_enc[24:38]); tk_nl();
+    tk_check("delta_pack_round_trip", h_rt(CMP_C_DELTA_PACK, 1, 5));
+    n <- 600; i <- 0;
+    tk_check("delta_pack_kinds_units", all_kinds(CMP_C_DELTA_PACK, 1, 600) && all_kinds(CMP_C_DELTA_PACK, 2, 600) && all_kinds(CMP_C_DELTA_PACK, 4, 600) && all_kinds(CMP_C_DELTA_PACK, 8, 600) && all_kinds(CMP_C_DELTA_PACK, 260, 600) && all_kinds(CMP_C_DELTA_PACK, 264, 600));
+    n <- load("abcdefgh");
+    tk_check("delta_pack_single_element", cmp_encode(CMP_C_DELTA_PACK, 255, 8, h_src[0:8], h_enc[0:32768], &h_r) == 0 && h_rt(CMP_C_DELTA_PACK, 8, 8));
+    tk_hexbytes(h_enc[24:36]); tk_nl();
+    h_src[0] <- 5; h_src[1] <- 5;
+    tk_check("delta_pack_constant", h_rt(CMP_C_DELTA_PACK, 1, 2));
+    tk_hexbytes(h_enc[24:37]); tk_nl();
+    h_src[0] <- 100; h_src[1] <- 101; h_src[2] <- 103; h_src[3] <- 106; h_src[4] <- 110;
+    cmp_encode(CMP_C_DELTA_PACK, 255, 1, h_src[0:5], h_enc[0:32768], &h_r);
+    h_enc[26] <- 5; cmp_put32(h_enc[0:42], 38, cmp_crc(h_enc[0:38]));
+    tk_check("delta_pack_noncanonical_bits", cmp_decode(h_enc[0:42], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    hostile("delta_pack_hostile", CMP_C_DELTA_PACK, 2, 40);
+    # codebook
+    n <- load("abracadabra");
+    tk_check("codebook_encode", cmp_encode(CMP_C_CODEBOOK, 255, 1, h_src[0:n], h_enc[0:32768], &h_r) == 0 && r_n() == 46);
+    tk_hexbytes(h_enc[24:42]); tk_nl();
+    tk_check("codebook_kinds_units", all_kinds(CMP_C_CODEBOOK, 1, 300) && all_kinds(CMP_C_CODEBOOK, 2, 300) && all_kinds(CMP_C_CODEBOOK, 3, 300) && all_kinds(CMP_C_CODEBOOK, 8, 304) && all_kinds(CMP_C_CODEBOOK, 16, 304) && all_kinds(CMP_C_CODEBOOK, 64, 640));
+    h_fill_kind(6, 90);
+    cmp_encode(CMP_C_CODEBOOK, 255, 1, h_src[0:90], h_enc[0:32768], &h_r);
+    fl <- h_r.n;
+    h_enc[24] <- 0; cmp_put32(h_enc[0:fl], fl - 4, cmp_crc(h_enc[0:fl - 4]));
+    tk_check("codebook_bad_unit", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    h_enc[24] <- 1; h_enc[25] <- 4; cmp_put32(h_enc[0:fl], fl - 4, cmp_crc(h_enc[0:fl - 4]));
+    tk_check("codebook_noncanonical_bits", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    cmp_encode(CMP_C_CODEBOOK, 255, 1, h_src[0:90], h_enc[0:32768], &h_r);
+    h_enc[33] <- h_enc[32]; cmp_put32(h_enc[0:fl], fl - 4, cmp_crc(h_enc[0:fl - 4]));
+    tk_check("codebook_duplicate_entry", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    hostile("codebook_hostile", CMP_C_CODEBOOK, 1, 40);
+    # bitvector V7
+    h_src[0] <- 0x8d; h_src[1] <- 1;
+    tk_check("bitvector_encode_plain", cmp_encode(CMP_C_BITVECTOR, 255, 0 | (9 <&s 16), h_src[0:2], h_enc[0:32768], &h_r) == 0 && r_n() == 32);
+    tk_hexbytes(h_enc[24:28]); tk_nl();
+    tk_check("bitvector_round_trip_plain", h_rt(CMP_C_BITVECTOR, 0 | (9 <&s 16), 2));
+    i <- 0; $while (i < 300) { h_src[i] <- ((i * 29 + 3) % 251) as uint8; i += 1; }
+    tk_check("bitvector_directory_encode", cmp_encode(CMP_C_BITVECTOR, 255, 64 | (2400 <&s 16), h_src[0:300], h_enc[0:32768], &h_r) == 0);
+    tk_hexbytes(h_enc[24:30]); tk_nl();
+    tk_hexbytes(h_enc[466:478]); tk_nl();
+    tk_check("bitvector_directory_round_trip", h_rt(CMP_C_BITVECTOR, 64 | (2400 <&s 16), 300) && h_rt(CMP_C_BITVECTOR, 512 | (2400 <&s 16), 300) && h_rt(CMP_C_BITVECTOR, 128 | (2400 <&s 16), 300));
+    h_src[299] <- (h_src[299] as uint64 & 7) as uint8;
+    tk_check("bitvector_partial_last_byte", h_rt(CMP_C_BITVECTOR, 128 | (2395 <&s 16), 300) && cmp_encode(CMP_C_BITVECTOR, 255, 128 | (2396 <&s 16), h_src[0:300], h_enc[0:32768], &h_r) == 0 && cmp_encode(CMP_C_BITVECTOR, 255, 128 | (2390 <&s 16), h_src[0:300], h_enc[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("bitvector_bad_stride", cmp_encode(CMP_C_BITVECTOR, 255, 100 | (2400 <&s 16), h_src[0:300], h_enc[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    cmp_encode(CMP_C_BITVECTOR, 255, 64 | (2400 <&s 16), h_src[0:300], h_enc[0:32768], &h_r);
+    fl <- h_r.n;
+    h_enc[26 + 300 + 4] <- 0xFF; cmp_put32(h_enc[0:fl], fl - 4, cmp_crc(h_enc[0:fl - 4]));
+    tk_check("bitvector_directory_check", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    hostile("bitvector_hostile", CMP_C_BITVECTOR, 64 | (320 <&s 16), 40);
+    # sparse_bitmask
+    h_src[0] <- 0; h_src[1] <- 9; h_src[2] <- 0; h_src[3] <- 0; h_src[4] <- 0; h_src[5] <- 0; h_src[6] <- 7; h_src[7] <- 0; h_src[8] <- 3;
+    tk_check("sparse_bitmask_encode", cmp_encode(CMP_C_SPARSE_BITMASK, 255, 1, h_src[0:9], h_enc[0:32768], &h_r) == 0 && r_n() == 24 + 1 + 2 + 3 + 4);
+    tk_hexbytes(h_enc[24:30]); tk_nl();
+    tk_check("sparse_bitmask_kinds_units", all_kinds(CMP_C_SPARSE_BITMASK, 1, 400) && all_kinds(CMP_C_SPARSE_BITMASK, 2, 400) && all_kinds(CMP_C_SPARSE_BITMASK, 4, 400) && all_kinds(CMP_C_SPARSE_BITMASK, 8, 400));
+    h_fill_kind(5, 80);
+    cmp_encode(CMP_C_SPARSE_BITMASK, 255, 1, h_src[0:80], h_enc[0:32768], &h_r);
+    fl <- h_r.n;
+    h_enc[25] <- 0xFF; h_enc[26] <- 0xFF; cmp_put32(h_enc[0:fl], fl - 4, cmp_crc(h_enc[0:fl - 4]));
+    tk_check("sparse_bitmask_count_mismatch", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    hostile("sparse_bitmask_hostile", CMP_C_SPARSE_BITMASK, 2, 40);
+    # byte_shuffle, xor_stride
+    n <- load("abcdefghij");
+    tk_check("byte_shuffle_encode", cmp_encode(CMP_C_BYTE_SHUFFLE, 255, 4, h_src[0:n], h_enc[0:32768], &h_r) == 0 && r_n() == 39);
+    tk_hexbytes(h_enc[24:35]); tk_nl();
+    tk_check("byte_shuffle_kinds_units", all_kinds(CMP_C_BYTE_SHUFFLE, 2, 301) && all_kinds(CMP_C_BYTE_SHUFFLE, 4, 303) && all_kinds(CMP_C_BYTE_SHUFFLE, 8, 305) && all_kinds(CMP_C_BYTE_SHUFFLE, 64, 700));
+    hostile("byte_shuffle_hostile", CMP_C_BYTE_SHUFFLE, 4, 30);
+    n <- load("abcdefgh");
+    tk_check("xor_stride_encode", cmp_encode(CMP_C_XOR_STRIDE, 255, 2 | (1 <&s 8), h_src[0:n], h_enc[0:32768], &h_r) == 0 && r_n() == 39);
+    tk_hexbytes(h_enc[24:35]); tk_nl();
+    tk_check("xor_stride_kinds_units", all_kinds(CMP_C_XOR_STRIDE, 1 | (1 <&s 8), 301) && all_kinds(CMP_C_XOR_STRIDE, 4 | (3 <&s 8), 300) && all_kinds(CMP_C_XOR_STRIDE, 8 | (7 <&s 8), 304) && all_kinds(CMP_C_XOR_STRIDE, 2 | (150 <&s 8), 300));
+    tk_check("xor_stride_bad_stride", cmp_encode(CMP_C_XOR_STRIDE, 255, 2 | (5 <&s 8), h_src[0:8], h_enc[0:32768], &h_r) == ERR_CMP_BAD_PARAMS && cmp_encode(CMP_C_XOR_STRIDE, 255, 2, h_src[0:8], h_enc[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    hostile("xor_stride_hostile", CMP_C_XOR_STRIDE, 2 | (3 <&s 8), 30);
+    # helpers
+    tk_check("zigzag_uleb", cmp_zigzag(0xFFFF, 0xFFFF) == 1 && cmp_zigzag(1, 0xFFFF) == 2 && cmp_unzigzag(1, 0xFFFF) == 0xFFFF && cmp_unzigzag(4, 0xFF) == 2 && cmp_popcount64(0xF0F0) == 8 && uleb_ok());
+    # registry
+    tk_check("registry_built_ids", cmp_codec_built(5) && cmp_codec_built(10) && cmp_codec_ratio(9) == 1);
+    $ret tk_finish();
+}
+$fn:"r_n"() -> uint64 { $ret h_r.n; }
+$fn:"uleb_ok"() -> bool {
+    $var: uint64 v <- 0; $var: uint64 k <- 0;
+    k <- cmp_uleb_put(h_dec[0:32768], 0, 300);
+    $if (k != 2 || h_dec[0] != 0xAC || h_dec[1] != 2) { $ret false; }
+    $if (cmp_uleb_get(h_dec[0:32768], 0, 2, &v) != 2 || v != 300) { $ret false; }
+    h_dec[0] <- 0x80; h_dec[1] <- 0;
+    $if (cmp_uleb_get(h_dec[0:32768], 0, 2, &v) != 0) { $ret false; }
+    $ret true;
+}

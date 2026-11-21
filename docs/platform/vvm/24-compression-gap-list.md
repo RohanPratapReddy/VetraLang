@@ -57,3 +57,22 @@
 ## 3. Cross-Links
 
 [`16-compression-engine-scope-and-layering.md`](16-compression-engine-scope-and-layering.md) · [`22-compression-determinism-errors-performance-and-tests.md`](22-compression-determinism-errors-performance-and-tests.md) · [`23-compression-prototype-port-and-module-parts.md`](23-compression-prototype-port-and-module-parts.md) · [`13-conformance-and-testing.md`](13-conformance-and-testing.md)
+
+## 4. Progress Notes (add-only, 2026-11-21)
+
+Rows of Section 1 changed by the build in `vetra/platform/vvm/compression` (status words as above):
+
+| # | Now | Notes |
+| :-: | :-: | :--- |
+| 2, 3, 4 | built | frame, crc32c, raw, zero, rle |
+| 5 | subset | rank_pack encode unit one byte; the shifted-image scan is not built (linear scan in `hybrid_store`) |
+| 6 | subset | for_pack and delta_pack units 1, 2, 4, 8 with canonical rules; codebook units 1 to 64 (at most 1024 entries); the 256-element sample table of delta_pack is not built |
+| 7 | built | bitvector with the sampled directory (frame, rank, select, directory checks), sparse_bitmask |
+| 8 | subset | byte_shuffle, xor_stride, chain (two-step encode, one to three-step decode, shapes of 17 Section 7.1); soa_split not built |
+| 9 | missing | token_rank, repair_grammar not built |
+| 10 | built | rans, vector V8 reproduced |
+| 11 | subset | lz_four built over the library block codec; zstd not built |
+| 12 | built | vlz hosted (vector V10 reproduced, dictionary 0 and 1) |
+| 24 | subset | `views.vtra`: clamped slice views, nested windows, epoch re-check, scan windows; parallel scan not built |
+| 15 | subset | LOUDS/CSR directory forms not built (the bitvector directory they need is built) |
+Rows 13 to 14, 16 to 23, 25 to 27, 29 to 31 are unchanged (see `vetra/platform/vvm/compression/GAPS.md` for the per-name checklist).

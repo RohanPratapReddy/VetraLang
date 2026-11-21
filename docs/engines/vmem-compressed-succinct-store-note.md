@@ -206,3 +206,12 @@ When store contents are held in the unified value container ([`../conventions/un
 - a header that is valid but not canonical (minimal `B`, correct mode, zero reserved bits, no trailing bytes) is rejected, so frame hashes and seals identify one byte string.
 
 This does not replace the rules of Section 11.1. The header is written by whoever produced the bytes, so its claims are verified against the real buffer and covered by the seal (authenticate before decode, rule 8) and are never trusted on their own; the fixed part makes those checks uniform and constant-time to start, it does not make a hostile value safe without them.
+
+### 11.5 Status of the open items of 11.3 (add-only, 2026-11-21)
+
+Closed in `vetra/platform/vvm/compression` for the built codecs (delta_pack, codebook, bitvector, sparse_bitmask, byte_shuffle, xor_stride, rans, lz_four, vlz, chain):
+- Canonical-form decode rules (item 1): delta_pack and codebook reject a non-minimal `bits`; codebook rejects duplicate entries and unused entries; sparse_bitmask rejects a mask bit over a zero element and a mismatched count; rans rejects non-ascending symbols, zero frequencies, a start state outside `[2^23, 2^31)` and any final state other than `2^23`; chain rejects shapes outside the three allowed ones. Still open for the codecs not built (token_rank, repair_grammar, rank_pack alphabet order).
+- Ratio cap per codec (item 2): `cmp_codec_ratio` in `registry.vtra` holds the table; the encoder refuses (`ERR_CMP_OUTPUT_LIMIT`) any frame its own decoder would refuse. Work bound per codec: every decoder loop is bounded by `raw_len`, `elem_count` or a table the frame rules bounded; codebook `entry_count <= 1024` (quadratic distinctness check), chain and its intermediates `<= 65536` bytes, vlz `raw_len <= 253364`.
+- Harness (item 3): `tests/platform/vvm/compression` has bit-flip walks, truncation at every length, byte mutation with the checksum recomputed, back-reference and declared-length bombs, per codec; still open: coverage-guided fuzzing.
+- Directory checks (item 4): the bitvector directory is verified entry by entry at open and at decode (`cmp_bv_open`, `cmp_bitvector_decode`); wavelet matrix, FM-index, LOUDS and CSR directories remain open (stubs).
+Still open: items 5 and 6 (release record, capability objects) and the `safety`, `vmem_tiers`, `columnar_store`, `text_code`, `async_io`, `llm_weights`, `neural_codec` parts.

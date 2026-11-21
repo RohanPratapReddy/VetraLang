@@ -4,7 +4,7 @@ $lang: 1;
 #   $struct:CmpFrame                decoded header: codec dtype flags raw_len elem_count params_len payload_len params_off payload_off
 #   cmp_frame_read(&[uint8] f, uint64 max_out, &CmpFrame fr) -> int64    steps 1 to 6 of the validation order; stops at the first failure
 #   cmp_frame_seal(&[uint8] dst, codec, dtype, flags, raw_len, elem_count, params_len, payload_len, &CmpRes r) -> int64
-#       params and payload are already in dst at offsets 24 and 24 + params_len; writes the header, the lossy catalog flag and the trailer (the scan bit stays clear as in the conformance vectors) when flags bit0 is set; r.n = frame size
+#       params and payload are already in dst at offsets 24 and 24 + params_len; writes the header, the lossy catalog flag and the trailer (the scan bit stays clear as in the conformance vectors) when flags bit0 is set; flags bit1 (dict_used) and bit4 (chained) are kept, every other bit of the argument is ignored; r.n = frame size
 #   cmp_put16/32, cmp_get8/16/32 little endian helpers; cmp_crc(&[uint8]) -> uint64 crc32c
 $import: $sc::hash;
 $import: ./errors;
@@ -49,6 +49,7 @@ $fn:"cmp_frame_read"(&[uint8] f, uint64 max_out, &CmpFrame fr) -> int64 {
     }
     $if (cmp_codec_known(fr.codec) == false) { $ret ERR_CMP_UNKNOWN_CODEC; }
     $if (((fr.flags & CMP_FL_SCAN) != 0 && cmp_codec_scan(fr.codec) == false) || ((fr.flags & CMP_FL_LOSSY) != 0) != cmp_codec_lossy(fr.codec)) { $ret ERR_CMP_BAD_FRAME; }
+    $if (((fr.flags & CMP_FL_CHAINED) != 0) != (fr.codec == 15)) { $ret ERR_CMP_BAD_FRAME; }
     $if (cap > CMP_MAX_RAW) { cap <- CMP_MAX_RAW; }
     $if (fr.raw_len > cap) { $ret ERR_CMP_OUTPUT_LIMIT; }
     ratio <- cmp_codec_ratio(fr.codec);
@@ -61,7 +62,7 @@ $fn:"cmp_frame_read"(&[uint8] f, uint64 max_out, &CmpFrame fr) -> int64 {
 }
 
 $fn:"cmp_frame_seal"(&[uint8] dst, uint64 codec, uint64 dtype, uint64 flags, uint64 raw_len, uint64 elem_count, uint64 params_len, uint64 payload_len, &CmpRes r) -> int64 {
-    $var: uint64 fl <- flags & 1;
+    $var: uint64 fl <- flags & 19;
     $var: uint64 total <- CMP_HEAD + params_len + payload_len;
     $if (fl != 0) { total += 4; }
     $if (dst.len < total) { $ret ERR_CMP_DST_TOO_SMALL; }

@@ -1,0 +1,121 @@
+$lang: 9;
+# cmp_entropy : rans (vector V8 and oracle answers), lz_four (LZ4 block, hand built blocks, ratio and bomb cases), vlz (vector V10, dictionary one, header rules), hostile walks.
+$import: $tk::testkit;
+$import: $ex::cmp_helpers;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::codecs;
+
+$fn:"load"(str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { h_src[i] <- s[i]; i += 1; }
+    $ret s.len;
+}
+$fn:"all_kinds"(uint64 codec, uint64 opt, uint64 n) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < 8) { h_fill_kind(k, n); $if (h_rt(codec, opt, n) == false) { $ret false; } k += 1; }
+    $ret true;
+}
+$fn:"hostile"(str name, uint64 codec, uint64 opt, uint64 n, uint64 kind) {
+    h_fill_kind(kind, n);
+    cmp_encode(codec, 255, opt, h_src[0:n], h_enc[0:32768], &h_r);
+    h_flen <- h_r.n;
+    tk_check(name, h_sweep(h_flen) == h_flen * 8 && h_trunc(h_flen) == h_flen && h_reseal_walk(h_flen) == (h_flen - 28) * 3);
+}
+$fn:"r_n"() -> uint64 { $ret h_r.n; }
+$fn:"reseal"(uint64 fl) { cmp_put32(h_enc[0:fl], fl - 4, cmp_crc(h_enc[0:fl - 4])); $ret; }
+
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 fl <- 0;
+    tk_init();
+    # rans V8
+    n <- load("abracadabra");
+    tk_check("rans_encode", cmp_encode(CMP_C_RANS, 255, 0, h_src[0:n], h_enc[0:32768], &h_r) == 0 && r_n() == 24 + 19 + 6 + 4);
+    tk_hexbytes(h_enc[24:49]); tk_nl();
+    tk_check("rans_round_trip", h_rt(CMP_C_RANS, 0, n));
+    n <- load("aaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc");
+    tk_check("rans_skewed", h_rt(CMP_C_RANS, 0, n));
+    tk_hexbytes(h_enc[24:h_flen - 4]); tk_nl();
+    tk_check("rans_kinds", all_kinds(CMP_C_RANS, 0, 1000) && all_kinds(CMP_C_RANS, 0, 3) && all_kinds(CMP_C_RANS, 0, 20000));
+    h_fill_kind(7, 2000);
+    tk_check("rans_all_symbols", h_rt(CMP_C_RANS, 0, 2000));
+    tk_hexbytes(h_enc[24:36]); tk_nl();
+    h_fill_kind(0, 300);
+    tk_check("rans_single_symbol_ratio_cap", cmp_encode(CMP_C_RANS, 255, 0, h_src[0:300], h_enc[0:32768], &h_r) == ERR_CMP_OUTPUT_LIMIT && cmp_encode(CMP_C_RANS, 255, 0, h_src[0:200], h_enc[0:32768], &h_r) == 0);
+    n <- load("abracadabra");
+    cmp_encode(CMP_C_RANS, 255, 0, h_src[0:n], h_enc[0:32768], &h_r); fl <- h_r.n;
+    h_enc[fl - 5] <- 0x21; reseal(fl);
+    tk_check("rans_state_mismatch", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    h_enc[fl - 5] <- 0x20; reseal(fl);
+    h_enc[26] <- 4; reseal(fl);
+    tk_check("rans_bad_symbol_count", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    h_enc[26] <- 5; h_enc[24] <- 11; reseal(fl);
+    tk_check("rans_bad_scale", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    h_enc[24] <- 12; h_enc[29] <- 0x62; reseal(fl);
+    tk_check("rans_symbols_not_ascending", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    cmp_encode(CMP_C_RANS, 255, 0, h_src[0:n], h_enc[0:32768], &h_r);
+    h_enc[30] <- 0; h_enc[31] <- 0; reseal(fl);
+    tk_check("rans_zero_frequency", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    cmp_encode(CMP_C_RANS, 255, 0, h_src[0:n], h_enc[0:32768], &h_r);
+    cmp_put32(h_enc[0:fl], 43, 100); reseal(fl);
+    tk_check("rans_initial_state_range", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    hostile("rans_hostile", CMP_C_RANS, 0, 60, 4);
+    # lz_four
+    n <- load("abcabcabcabcabcabcabcabcabcabcabcabcabcabcabc");
+    tk_check("lz_four_encode", cmp_encode(CMP_C_LZ_FOUR, 255, 0, h_src[0:n], h_enc[0:32768], &h_r) == 0);
+    tk_hexbytes(h_enc[24:r_n() - 4]); tk_nl();
+    tk_check("lz_four_round_trip", h_rt(CMP_C_LZ_FOUR, 0, n));
+    tk_check("lz_four_kinds", all_kinds(CMP_C_LZ_FOUR, 0, 5000) && all_kinds(CMP_C_LZ_FOUR, 0, 13) && all_kinds(CMP_C_LZ_FOUR, 0, 20000));
+    n <- load("abracadabra");
+    cmp_encode(CMP_C_LZ_FOUR, 255, 0, h_src[0:n], h_enc[0:32768], &h_r); fl <- h_r.n;
+    h_enc[24] <- 1; reseal(fl);
+    tk_check("lz_four_level_must_be_zero", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    h_enc[24] <- 0; cmp_put32(h_enc[0:fl], 8, 12); cmp_put32(h_enc[0:fl], 12, 12); reseal(fl);
+    tk_check("lz_four_length_mismatch", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    cmp_put32(h_enc[0:fl], 8, 10); cmp_put32(h_enc[0:fl], 12, 10); reseal(fl);
+    tk_check("lz_four_short_output", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    # back reference bomb: token with offset 1 and a huge declared length, raw_len within the ratio cap
+    h_enc[0] <- 0x56; h_enc[1] <- 0x43; h_enc[2] <- 0x53; h_enc[3] <- 0x47; h_enc[4] <- 1; h_enc[5] <- 16; h_enc[6] <- 255; h_enc[7] <- 1;
+    cmp_put32(h_enc[0:40], 8, 1000); cmp_put32(h_enc[0:40], 12, 1000); cmp_put16(h_enc[0:40], 16, 1); cmp_put16(h_enc[0:40], 18, 0); cmp_put32(h_enc[0:40], 20, 10);
+    h_enc[24] <- 0; h_enc[25] <- 0x1F; h_enc[26] <- 0x61; h_enc[27] <- 1; h_enc[28] <- 0; h_enc[29] <- 0xFF; h_enc[30] <- 0xFF; h_enc[31] <- 0xFF; h_enc[32] <- 0xFF; h_enc[33] <- 0xFF; h_enc[34] <- 0x10;
+    reseal(39);
+    tk_check("lz_four_bomb_rejected", cmp_decode(h_enc[0:39], h_dec[0:32768], &h_r) != 0);
+    h_enc[34] <- 0x10; cmp_put32(h_enc[0:39], 8, 60000); cmp_put32(h_enc[0:39], 12, 60000); reseal(39);
+    tk_check("lz_four_declared_ratio", cmp_decode(h_enc[0:39], h_dec[0:32768], &h_r) == ERR_CMP_OUTPUT_LIMIT);
+    hostile("lz_four_hostile", CMP_C_LZ_FOUR, 0, 80, 4);
+    # vlz V10
+    n <- load("a");
+    tk_check("vlz_encode_vector", cmp_encode(CMP_C_VLZ, 255, 0, h_src[0:n], h_enc[0:32768], &h_r) == 0 && r_n() == 33);
+    tk_hexbytes(h_enc[0:r_n()]); tk_nl();
+    tk_check("vlz_round_trip", h_rt(CMP_C_VLZ, 0, n));
+    tk_check("vlz_kinds", all_kinds(CMP_C_VLZ, 0, 700) && all_kinds(CMP_C_VLZ, 1, 400) && all_kinds(CMP_C_VLZ, 0 | (4 <&s 8), 300));
+    n <- load("function main() { return main(); }");
+    tk_check("vlz_dictionary_flag", cmp_encode(CMP_C_VLZ, 255, 1, h_src[0:n], h_enc[0:32768], &h_r) == 0 && (h_enc[7] & 2) == 2 && h_rt(CMP_C_VLZ, 1, n));
+    tk_check("vlz_dictionary_two_refused", cmp_encode(CMP_C_VLZ, 255, 2, h_src[0:n], h_enc[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    cmp_encode(CMP_C_VLZ, 255, 1, h_src[0:n], h_enc[0:32768], &h_r); fl <- h_r.n;
+    h_enc[7] <- 1; reseal(fl);
+    tk_check("vlz_dictionary_flag_mismatch", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    h_enc[7] <- 3; cmp_put32(h_enc[0:fl], 8, 35); cmp_put32(h_enc[0:fl], 12, 35); reseal(fl);
+    tk_check("vlz_raw_len_mismatch", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    hostile("vlz_hostile", CMP_C_VLZ, 0, 40, 4);
+    # chain
+    n <- load("abcdefghabcdefghabcdefghabcdefgh");
+    tk_check("chain_shuffle_rans", cmp_encode(CMP_C_CHAIN, 255, 9 | (4 <&s 8) | (14 <&s 24), h_src[0:n], h_enc[0:32768], &h_r) == 0 && (h_enc[7] & 16) == 16);
+    tk_hexbytes(h_enc[24:r_n() - 4]); tk_nl();
+    tk_check("chain_round_trip", h_rt(CMP_C_CHAIN, 9 | (4 <&s 8) | (14 <&s 24), n));
+    i <- 0; $while (i < 4000) { h_src[i] <- (97 + (i // 8) % 3) as uint8; i += 1; }
+    tk_check("chain_rank_pack_lz_four", h_rt(CMP_C_CHAIN, 3 | (1 <&s 8) | (16 <&s 24), 4000) && h_rt(CMP_C_CHAIN, 10 | (257 <&s 8) | (14 <&s 24), 4000));
+    h_fill_kind(1, 4000);
+    cmp_encode(CMP_C_CHAIN, 255, 9 | (2 <&s 8) | (14 <&s 24), h_src[0:4000], h_enc[0:32768], &h_r); fl <- h_r.n;
+    h_enc[24] <- 1; reseal(fl);
+    tk_check("chain_step_count_rejected", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    h_enc[24] <- 2; h_enc[25] <- 14; reseal(fl);
+    tk_check("chain_shape_rejected", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    tk_check("chain_bad_encode_shape", cmp_encode(CMP_C_CHAIN, 255, 14 | (14 <&s 24), h_src[0:4000], h_enc[0:32768], &h_r) == ERR_CMP_BAD_PARAMS && cmp_encode(CMP_C_CHAIN, 255, 15 | (14 <&s 24), h_src[0:4000], h_enc[0:32768], &h_r) == ERR_CMP_BAD_PARAMS);
+    cmp_encode(CMP_C_CHAIN, 255, 9 | (2 <&s 8) | (14 <&s 24), h_src[0:4000], h_enc[0:32768], &h_r); fl <- h_r.n;
+    h_enc[7] <- 1; reseal(fl);
+    tk_check("chain_flag_required", cmp_decode(h_enc[0:fl], h_dec[0:32768], &h_r) == ERR_CMP_BAD_FRAME);
+    hostile("chain_hostile", CMP_C_CHAIN, 9 | (2 <&s 8) | (14 <&s 24), 64, 4);
+    $ret tk_finish();
+}

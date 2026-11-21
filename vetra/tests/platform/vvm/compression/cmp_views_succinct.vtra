@@ -1,0 +1,83 @@
+$lang: 9;
+# cmp_views_succinct : views (clamping, nesting, epoch, scan windows against a decoded reference) and the bitvector directory form (rank, select against linear answers, directory checks as decode rules).
+$import: $tk::testkit;
+$import: $ex::cmp_helpers;
+$import: $vvm::compression::errors;
+$import: $vvm::compression::registry;
+$import: $vvm::compression::frame;
+$import: $vvm::compression::codecs;
+$import: $vvm::compression::hybrid_store;
+$import: $vvm::compression::views;
+$import: $vvm::compression::succinct_store;
+$buf[uint8:64] pat;
+$buf[uint64:64] offs;
+$static: CmpStore st;
+$static: CmpView v;
+$static: CmpView w;
+$static: CmpBv bv;
+$static: CmpRes rr;
+
+$fn:"load"(&[uint8] b, str s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { b[i] <- s[i]; i += 1; }
+    $ret s.len;
+}
+$fn:"bv_matches"(uint64 nbits) -> bool {
+    $var: uint64 i <- 0; $var: uint64 ones <- 0; $var: uint64 k <- 0; $var: uint64 z <- 0;
+    $while (i <= nbits) {
+        $if (cmp_bv_rank1(&bv, i) != ones) { $ret false; }
+        $if (cmp_bv_rank0(&bv, i) != i - ones) { $ret false; }
+        $if (i < nbits) {
+            $if ((((h_src[i >&s 3] as uint64) >&s (i & 7)) & 1) != 0) {
+                $if (cmp_bv_select1(&bv, ones, &rr) != 0 || rr.n != i) { $ret false; }
+                ones += 1;
+            } $else {
+                $if (cmp_bv_select0(&bv, i - ones, &rr) != 0 || rr.n != i) { $ret false; }
+            }
+        }
+        i += 1;
+    }
+    $if (cmp_bv_select1(&bv, ones, &rr) != ERR_CMP_NOT_FOUND || cmp_bv_select0(&bv, nbits - ones, &rr) != ERR_CMP_NOT_FOUND) { $ret false; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 fl <- 0;
+    tk_init();
+    n <- load(h_src[0:32768], "abracadabra");
+    cmp_hybrid_build(h_src[0:n], h_enc[0:32768], 0, &rr);
+    fl <- rr.n;
+    tk_check("store_open", cmp_hybrid_open(h_enc[0:fl], &st) == 0);
+    tk_check("view_open_clamps", cmp_view_open(&st, 4, 100, 7, &v) == 0 && v.start == 4 && v.len == 7 && cmp_view_open(&st, 12, 1, 7, &w) == ERR_CMP_OUT_OF_RANGE && cmp_view_open(&st, 11, 5, 7, &w) == 0 && w.len == 0);
+    tk_check("view_get_decode", cmp_view_get(&st, &v, 7, 0, &rr) == 0 && rr.n == 0x63 && cmp_view_get(&st, &v, 7, 7, &rr) == ERR_CMP_OUT_OF_RANGE && cmp_view_decode(&st, &v, 7, 1, 3, h_dec[0:32768]) == 0 && h_dec[0] == 0x61 && h_dec[2] == 0x61 && cmp_view_decode(&st, &v, 7, 5, 3, h_dec[0:32768]) == ERR_CMP_OUT_OF_RANGE);
+    tk_check("view_stale", cmp_view_get(&st, &v, 8, 0, &rr) == ERR_CMP_VIEW_STALE && cmp_view_check(&v, 8) == ERR_CMP_VIEW_STALE && cmp_view_check(&v, 7) == 0 && cmp_view_decode(&st, &v, 6, 0, 1, h_dec[0:32768]) == ERR_CMP_VIEW_STALE);
+    tk_check("view_sub", cmp_view_sub(&v, 2, 100, &w) == 0 && w.start == 6 && w.len == 5 && w.epoch == 7 && cmp_view_sub(&v, 8, 1, &w) == ERR_CMP_OUT_OF_RANGE);
+    n <- load(pat[0:64], "a");
+    cmp_view_open(&st, 0, 11, 1, &v);
+    tk_check("view_count_all", cmp_view_count(&st, &v, 1, pat[0:n], &rr) == 0 && rr.n == 5);
+    cmp_view_open(&st, 3, 4, 1, &v);
+    tk_check("view_count_window", cmp_view_count(&st, &v, 1, pat[0:n], &rr) == 0 && rr.n == 2 && cmp_view_find(&st, &v, 1, pat[0:n], offs[0:64], &rr) == 0 && offs[0] == 0 && offs[1] == 2);
+    n <- load(pat[0:64], "abra");
+    cmp_view_open(&st, 1, 8, 1, &v);
+    tk_check("view_pattern_must_fit_window", cmp_view_count(&st, &v, 1, pat[0:n], &rr) == 0 && rr.n == 0);
+    cmp_view_open(&st, 0, 8, 1, &v);
+    tk_check("view_pattern_at_window_edge", cmp_view_count(&st, &v, 1, pat[0:n], &rr) == 0 && rr.n == 1);
+    n <- load(pat[0:64], "abz");
+    tk_check("view_untranslatable", cmp_view_count(&st, &v, 1, pat[0:n], &rr) == 0 && rr.n == 0);
+    # bitvector directory
+    i <- 0; $while (i < 300) { h_src[i] <- ((i * 29 + 3) % 251) as uint8; i += 1; }
+    cmp_encode(CMP_C_BITVECTOR, 255, 64 | (2400 <&s 16), h_src[0:300], h_enc[0:32768], &rr); fl <- rr.n;
+    tk_check("bv_open_directory", cmp_bv_open(h_enc[0:fl], &bv) == 0 && bv.nbits == 2400 && bv.stride == 64);
+    tk_check("bv_rank_select_directory", bv_matches(2400));
+    cmp_encode(CMP_C_BITVECTOR, 255, 512 | (2400 <&s 16), h_src[0:300], h_enc[0:32768], &rr); fl <- rr.n;
+    tk_check("bv_stride_512", cmp_bv_open(h_enc[0:fl], &bv) == 0 && bv_matches(2400));
+    cmp_encode(CMP_C_BITVECTOR, 255, 0 | (2400 <&s 16), h_src[0:300], h_enc[0:32768], &rr); fl <- rr.n;
+    tk_check("bv_no_directory", cmp_bv_open(h_enc[0:fl], &bv) == 0 && bv_matches(2400));
+    h_src[299] <- (h_src[299] as uint64 & 7) as uint8;
+    cmp_encode(CMP_C_BITVECTOR, 255, 128 | (2395 <&s 16), h_src[0:300], h_enc[0:32768], &rr); fl <- rr.n;
+    tk_check("bv_partial_block", cmp_bv_open(h_enc[0:fl], &bv) == 0 && bv_matches(2395));
+    cmp_encode(CMP_C_BITVECTOR, 255, 64 | (2400 <&s 16), h_src[0:300], h_enc[0:32768], &rr); fl <- rr.n;
+    h_enc[26 + 300 + 8] <- 0xEE; cmp_put32(h_enc[0:fl], fl - 4, cmp_crc(h_enc[0:fl - 4]));
+    tk_check("bv_directory_tamper", cmp_bv_open(h_enc[0:fl], &bv) == ERR_CMP_BAD_FRAME);
+    tk_check("bv_wrong_codec", cmp_bv_open(h_enc[0:fl - 1], &bv) != 0);
+    $ret tk_finish();
+}

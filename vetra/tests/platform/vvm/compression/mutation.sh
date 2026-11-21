@@ -8,7 +8,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/mutchk.XXXXXX") || exit 99
 trap 'rm -rf "$T"' EXIT
 export VTEST_PATH_A="sh $HERE/build_unit.sh"; unset VTEST_PATH_B
 rc=0
-for c in cmp_vectors ; do
+for c in cmp_vectors cmp_pack_more cmp_entropy cmp_views_succinct ; do
     mkdir "$T/w"
     awk 'BEGIN{d=0} /^ok /&&!d{sub(/^ok /,"bad ");d=1} {print}' "$HERE/$c.expect" > "$T/w/$c.expect"
     sh "$VETRA/tests/tools/vtest.sh" "$T/w" "$c" > "$T/out" 2>&1 && { echo "FAIL $c: wrong expectation passed"; rc=1; }

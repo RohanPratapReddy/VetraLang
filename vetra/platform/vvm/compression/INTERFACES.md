@@ -13,3 +13,5 @@ Parts and names:
 - `hybrid_store`: `CmpStore`, `cmp_hybrid_build/open/get/decode_slice/translate/count/find`.
 - `succinct_store`: `cmp_succinct_rank/select` (no directory).
 - `stubs`: `cmp_*` entry points answering `ERR_CMP_NOT_IMPLEMENTED`.
+
+Added parts: `bit_util` (bit and unit helpers), `pack_more` (delta_pack, codebook, bitvector, sparse_bitmask, byte_shuffle, xor_stride; opt layouts in its header), `entropy` (rans, lz_four, vlz), `views` (CmpView, cmp_view_*). `codecs` also holds the chain. `succinct_store` adds `CmpBv`, `cmp_bv_open/rank1/rank0/select1/select0`. `cmp_encode` refuses a frame the decoder would refuse (`ERR_CMP_OUTPUT_LIMIT`). Scratch is module level, so encode and decode are not reentrant. Cases: `tests/platform/vvm/compression/{cmp_vectors,cmp_pack_more,cmp_entropy,cmp_views_succinct}`.
