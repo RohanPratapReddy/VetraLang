@@ -14,7 +14,7 @@ $import: $sc::compress::errors;
 $import: $sc::compress::flate::inflate;
 $import: $sc::compress::flate::deflate;
 $import: $sc::compress::flate::zlib_gzip;
-$import: ../zlib_exact;
+$import: $vvm::compression::base::deflate_exact;
 $import: ../layout/format;
 
 $struct:CmpUpTry { uint64 level; uint64 strategy; uint64 zhdr; uint64 comp_len; uint64 plain_len; uint64 engine; uint64 mem; uint64 wbits; }
@@ -89,7 +89,7 @@ $fn:"cmp_up_try_zx"(&CmpCtx cx, &[uint8] s, uint64 rs, uint64 re, uint64 ol, uin
     $if (wb < 9 || wb > 15) { $ret ERR_CMP_NOT_FOUND; }
     $while (i < CMP_UP_ZX_TRIES) {
         pm <- cmp_up_zx_params(i);
-        st <- cmp_zx_deflate(&cmp_zx_shared, work[0:ol], (pm & 255) as int64, (pm >&s 8) & 255, (pm >&s 16) & 255, wb, work[half:half + (re - rs) + 1], &tl);
+        st <- cmp_zx_deflate(&cx.zx, work[0:ol], (pm & 255) as int64, (pm >&s 8) & 255, (pm >&s 16) & 255, wb, work[half:half + (re - rs) + 1], &tl);
         $if (st == 0 && tl == re - rs && cmp_up_same(work[half:half + tl], s[rs:re], tl)) {
             t.level <- pm & 255; t.strategy <- (pm >&s 8) & 255; t.engine <- 1; t.mem <- (pm >&s 16) & 255; t.wbits <- wb;
             $ret 0;

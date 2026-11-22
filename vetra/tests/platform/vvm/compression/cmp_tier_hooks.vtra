@@ -1,0 +1,169 @@
+$lang: 9;
+# cmp_tier_hooks : tier_binding hooks. Tier backends (host RAM; a real file through an anonymous descriptor with pread and pwrite; a device tier by capability probe: absent without a registered backend, present with a fake backend), the block table (store, load, class moves hot to warm to cold and back with the codecs of the binding, fault injection leaves the old placement), the async driver (promote and transition jobs, queued cancel, failed job, completion order), and arena backed extraction of archive files equal to cmp_sa_extract.
+$import: $tk::testkit;
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::foundation::async_io;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural;
+$import: $vvm::compression::block_router;
+$import: $vvm::compression::solid_archive;
+$import: $vvm::compression::tier_binding;
+
+$buf[uint8:65536] h_raw;
+$buf[uint8:65536] h_out;
+$buf[uint8:131072] h_tmp;
+$buf[uint8:131072] h_tmp2;
+$buf[uint8:1048576] h_scr;
+$buf[uint8:1048576] h_m0;
+$buf[uint8:1048576] h_m1;
+$buf[uint8:1048576] h_m2;
+$buf[uint8:4096] h_small;
+$buf[uint8:16] h_name;
+$buf[uint8:600000] h_arch;
+$buf[uint8:491520] h_tree;
+$buf[uint8:4718592] h_work;
+$buf[uint8:200000] h_ework;
+$buf[uint8:131072] h_arena;
+$buf[uint8:65536] h_data;
+$buf[uint8:65536] h_paths;
+$buf[uint8:8192] h_man;
+$static: CmpCtx h_cx;
+$static: CmpTf h_t;
+$static: CmpRes h_r;
+$static: CmpTbTier h_a;
+$static: CmpTbTier h_b;
+$static: CmpTbTier h_c;
+$static: CmpTbTier h_u;
+$static: CmpTbTier h_b2;
+$static: CmpTbTier h_c2;
+$static: CmpTbReg h_reg;
+$static: CmpTbMgr h_m;
+$static: CmpAq h_q;
+$static: CmpTbOut h_o;
+$static: CmpTbArc h_arc;
+$static: CmpSaHead h_h;
+$static: CmpSaTree h_v;
+
+$fn:"h_same"(&[uint8] x, &[uint8] y, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (x[i] != y[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"h_text"(&[uint8] b, uint64 n, uint64 seed) {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (i % 17 < 12) { b[i] <- (97 + (i * 7 + seed) % 5) as uint8; } $else { b[i] <- 32; } i += 1; }
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: int64 fd <- 0; $var: uint64 i <- 0; $var: uint64 ok <- 1; $var: uint64 e0 <- 0; $var: CmpRes q;
+    tk_init();
+    # ---- tiers
+    tk_check("ram_probe", cmp_tbh_probe_ram(&h_a, 1048576) == 0 && h_a.ready == 1 && (h_a.caps & 3) == 3 && (h_a.caps & 16) == 0);
+    tk_check("ram_probe_rejects_zero", cmp_tbh_probe_ram(&h_b, 0) == ERR_CMP_BAD_PARAMS && h_b.ready == 0);
+    h_name[0] <- 118; h_name[1] <- 116; h_name[2] <- 0;
+    fd <- $sys_call(319, h_name.ptr, 0);
+    tk_check("anonymous_file_exists", fd >= 3);
+    tk_check("file_probe", cmp_tbh_probe_file(&h_b, fd, 1048576) == 0 && h_b.kind == 1);
+    tk_check("file_probe_rejects_a_bad_descriptor", cmp_tbh_probe_file(&h_c, 999, 4096) == ERR_CMP_NOT_FOUND && h_c.ready == 0);
+    tk_check("device_absent_without_a_backend", cmp_tbh_probe_device(&h_c, &h_reg, 7) == ERR_CMP_NOT_FOUND);
+    cmp_tbh_reg_init(&h_reg);
+    tk_check("fake_device_registers", cmp_tbh_reg_add(&h_reg, 7, 1 | 2 | 8, 4096) == 0 && cmp_tbh_reg_add(&h_reg, 7, 1, 10) == ERR_CMP_BAD_PARAMS && cmp_tbh_reg_add(&h_reg, 8, 1, 0) == ERR_CMP_BAD_PARAMS);
+    tk_check("device_probe_with_the_backend", cmp_tbh_probe_device(&h_c, &h_reg, 7) == 0 && (h_c.caps & 24) == 24 && h_c.capacity == 4096 && cmp_tbh_probe_device(&h_c, &h_reg, 9) == ERR_CMP_NOT_FOUND);
+    cmp_tbh_probe_device(&h_c, &h_reg, 7);
+    h_text(h_raw[0:65536], 3000, 1);
+    st <- cmp_tbh_put(&h_c, h_small[0:4096], 100, h_raw[0:1000]);
+    tk_check("device_fake_put_get", st == 0 && cmp_tbh_get(&h_c, h_small[0:4096], 100, h_out[0:1000]) == 0 && h_same(h_out[0:1000], h_raw[0:1000], 1000) && h_c.puts == 1 && h_c.gets == 1 && h_c.bytes_in == 1000);
+    tk_check("device_capacity_enforced", cmp_tbh_put(&h_c, h_small[0:4096], 4000, h_raw[0:200]) == ERR_CMP_OUT_OF_RANGE && cmp_tbh_get(&h_c, h_small[0:4096], 4090, h_out[0:20]) == ERR_CMP_OUT_OF_RANGE);
+    h_c.fail_at <- 2;
+    tk_check("device_fault_injection_changes_nothing_part_one", cmp_tbh_put(&h_c, h_small[0:4096], 0, h_raw[0:10]) == ERR_CMP_TIER_STATE);
+    h_c.fail_at <- 0;
+    tk_check("device_fault_injection_changes_nothing_part_two", cmp_tbh_get(&h_c, h_small[0:4096], 100, h_out[0:1000]) == 0 && h_same(h_out[0:1000], h_raw[0:1000], 1000) && h_small[0] == 0);
+    st <- cmp_tbh_put(&h_b, h_m1[0:16], 5000, h_raw[0:2000]);
+    tk_check("file_put_get_pread_pwrite", st == 0 && cmp_tbh_get(&h_b, h_m1[0:16], 5000, h_out[0:2000]) == 0 && h_same(h_out[0:2000], h_raw[0:2000], 2000));
+    tk_check("file_sparse_read_is_zero", cmp_tbh_get(&h_b, h_m1[0:16], 100, h_out[0:50]) == 0 && h_out[0] == 0 && h_out[49] == 0);
+    tk_check("file_range_enforced", cmp_tbh_put(&h_b, h_m1[0:16], 1048000, h_raw[0:1000]) == ERR_CMP_OUT_OF_RANGE);
+    h_small[0] <- 0;
+    tk_check("alloc_bump_and_quota", cmp_tbh_alloc(&h_c, 4000, &q) == 0 && q.n == 0 && cmp_tbh_alloc(&h_c, 100, &q) == ERR_CMP_QUOTA_EXCEEDED && cmp_tbh_alloc(&h_c, 96, &q) == 0 && q.n == 4000);
+    tk_check("unready_tier_refused", cmp_tbh_put(&h_u, h_small[0:4096], 0, h_raw[0:1]) == ERR_CMP_TIER_STATE);
+    # ---- block table over three tiers: hot RAM, warm RAM, cold file
+    cmp_tbh_probe_ram(&h_a, 1048576); cmp_tbh_probe_ram(&h_b2, 1048576);
+    fd <- $sys_call(319, h_name.ptr, 0);
+    cmp_tbh_probe_file(&h_c2, fd, 1048576);
+    cmp_tbh_mgr_init(&h_m, &h_a, &h_b2, &h_c2);
+    h_text(h_raw[0:65536], 6000, 3);
+    st <- cmp_tbh_store(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, 0, h_raw[0:6000], h_scr[0:1048576], h_tmp[0:131072]);
+    tk_check("hot_store_is_raw_in_tier_zero", st == 0 && h_m.route[0] == 0 && h_m.stored[0] == 6000 && h_m.class[0] == 0 && h_m.t0.used == 6000);
+    tk_check("hot_load_equals", cmp_tbh_load(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, h_out[0:65536], h_scr[0:1048576], h_tmp[0:131072], &h_r) == 0 && h_r.n == 6000 && h_r.aux == 0 && h_same(h_out[0:65536], h_raw[0:65536], 6000));
+    h_o.move <- 1; h_o.class <- 1; h_o.tier <- 4; h_o.codec <- 17; h_o.why <- 2;
+    st <- cmp_tbh_apply(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, &h_o, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], &h_r);
+    tk_check("warm_move_uses_the_stock_zstd_frame", st == 0 && h_r.n == 1 && h_m.class[0] == 1 && h_m.route[0] == 2 && h_m.codec[0] == 17 && h_m.stored[0] < 2000 && h_m.t1.used == h_m.stored[0]);
+    tk_check("warm_load_equals", cmp_tbh_load(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, h_out[0:65536], h_scr[0:1048576], h_tmp[0:131072], &h_r) == 0 && h_r.aux == 1 && h_same(h_out[0:65536], h_raw[0:65536], 6000));
+    h_o.class <- 2; h_o.tier <- 5; h_o.codec <- 56;
+    st <- cmp_tbh_apply(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, &h_o, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], &h_r);
+    tk_check("cold_move_without_a_predictor_falls_back_to_zstd_in_the_file_tier", st == 0 && h_m.class[0] == 2 && h_m.codec[0] == 56 && h_m.route[0] == 2 && h_c2.kind == 1 && h_m.t2.puts == 1 && h_m.t2.bytes_in == h_m.stored[0]);
+    tk_check("cold_load_reads_the_file", cmp_tbh_load(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, h_out[0:65536], h_scr[0:1048576], h_tmp[0:131072], &h_r) == 0 && h_r.aux == 2 && h_m.t2.gets == 1 && h_same(h_out[0:65536], h_raw[0:65536], 6000));
+    h_m.t0.fail_at <- h_m.t0.puts + 1;
+    h_o.class <- 0; h_o.tier <- 2; h_o.codec <- 0;
+    st <- cmp_tbh_apply(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, &h_o, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], &h_r);
+    tk_check("failed_promote_keeps_the_old_placement", st == ERR_CMP_TIER_STATE && h_m.class[0] == 2 && cmp_tbh_load(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, h_out[0:65536], h_scr[0:1048576], h_tmp[0:131072], &h_r) == 0 && h_same(h_out[0:65536], h_raw[0:65536], 6000));
+    h_m.t0.fail_at <- 0;
+    st <- cmp_tbh_apply(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, &h_o, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], &h_r);
+    tk_check("promote_back_to_hot_is_raw", st == 0 && h_m.class[0] == 0 && h_m.route[0] == 0 && cmp_tbh_load(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, h_out[0:65536], h_scr[0:1048576], h_tmp[0:131072], &h_r) == 0 && h_same(h_out[0:65536], h_raw[0:65536], 6000));
+    h_o.move <- 0; h_o.class <- 2;
+    tk_check("no_move_no_change", cmp_tbh_apply(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, &h_o, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], &h_r) == 0 && h_r.n == 0 && h_m.class[0] == 0);
+    tk_check("unknown_block_not_found", cmp_tbh_load(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 9, h_out[0:65536], h_scr[0:1048576], h_tmp[0:131072], &h_r) == ERR_CMP_NOT_FOUND && cmp_tbh_store(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 64, 0, h_raw[0:10], h_scr[0:1048576], h_tmp[0:131072]) == ERR_CMP_BAD_PARAMS);
+    i <- 0; e0 <- 5; $while (i < 4000) { e0 <- (e0 * 6364136223846793005 + 1442695040888963407); h_data[i] <- ((e0 >&s 33) & 255) as uint8; i += 1; }
+    st <- cmp_tbh_store(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 1, 1, h_data[0:4000], h_scr[0:1048576], h_tmp[0:131072]);
+    tk_check("incompressible_warm_block_stays_raw", st == 0 && h_m.route[1] == 0 && h_m.stored[1] == 4000 && h_m.codec[1] == 17);
+    # ---- async driver: a promote, a transition, a missing segment, a cancelled job
+    cmp_aq_init(&h_q);
+    cmp_tbh_apply(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, &h_o, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], &h_r);
+    h_o.move <- 1; h_o.class <- 2; cmp_tbh_apply(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, &h_o, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], &h_r);
+    tk_check("block_zero_is_cold_again", h_m.class[0] == 2);
+    cmp_aq_submit(&h_q, 0, CMP_AK_PROMOTE, 0, CMP_LANE_PROMOTE, &h_r);
+    cmp_aq_submit(&h_q, 1, CMP_AK_TRANSITION, 2, CMP_LANE_DEEPEN, &h_r);
+    cmp_aq_submit(&h_q, 5, CMP_AK_PROMOTE, 0, CMP_LANE_PROMOTE, &h_r);
+    cmp_aq_submit(&h_q, 2, CMP_AK_TRANSITION, 1, CMP_LANE_DEEPEN, &h_r);
+    cmp_aq_cancel(&h_q, h_r.n);
+    st <- cmp_tbh_drive(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, &h_q, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], 10, &h_r);
+    tk_check("drive_runs_three_jobs_one_failed", st == 0 && h_r.n == 3 && h_r.aux == 1);
+    tk_check("promote_job_made_block_zero_hot", h_m.class[0] == 0 && cmp_tbh_load(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 0, h_out[0:65536], h_scr[0:1048576], h_tmp[0:131072], &h_r) == 0 && h_same(h_out[0:65536], h_raw[0:65536], 6000));
+    tk_check("transition_job_made_block_one_cold", h_m.class[1] == 2 && cmp_tbh_load(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, 1, h_out[0:65536], h_scr[0:1048576], h_tmp[0:131072], &h_r) == 0 && h_same(h_out[0:65536], h_data[0:65536], 4000));
+    ok <- 1;
+    ok <- 0; e0 <- 0; $while (cmp_aq_cq_pop(&h_q, &h_r) == 0) { ok += 1; $if (h_r.aux == 0) { e0 += 1; } }
+    tk_check("four_completions_two_done_two_not", ok == 4 && e0 == 2);
+    tk_check("drive_with_nothing_queued", cmp_tbh_drive(&h_m, h_m0[0:1048576], h_m1[0:1048576], h_m2[0:16], &h_t, &h_cx, &h_q, h_scr[0:1048576], h_tmp[0:131072], h_tmp2[0:131072], 10, &h_r) == 0 && h_r.n == 0);
+    # ---- arena backed extraction of archive files (context mixing stream, 1000 byte blocks)
+    $var: uint64 pp <- 0; $var: uint64 dp <- 0; $var: uint64 k <- 0; $var: uint64 n1 <- 0; $var: uint64 same <- 1; $var: uint64 dec1 <- 0; $var: uint64 dec2 <- 0;
+    k <- 0;
+    $while (k < 5) {
+        h_paths[pp] <- 100 + k as uint8; h_paths[pp + 1] <- 46; h_paths[pp + 2] <- 116;
+        h_text(h_data[dp:dp + 3000], 3000, k + 11);
+        cmp_put32(h_man[0:8192], 40 * k, pp); cmp_put32(h_man[0:8192], 40 * k + 4, 3); cmp_sa_put64(h_man[0:8192], 40 * k + 8, dp); cmp_sa_put64(h_man[0:8192], 40 * k + 16, 3000);
+        cmp_put32(h_man[0:8192], 40 * k + 24, 420); cmp_put32(h_man[0:8192], 40 * k + 28, 0); cmp_sa_put64(h_man[0:8192], 40 * k + 32, 0);
+        pp += 3; dp += 3000; k += 1;
+    }
+    st <- cmp_sa_create(&h_t, &h_cx, h_man[0:8192], h_paths[0:65536], h_data[0:65536], 5, h_arch[0:600000], h_work[0:4718592], 1000 | (1 <&s 34) | (1 <&s 56), &h_r);
+    n1 <- h_r.n;
+    tk_check("archive_with_a_context_mixing_stream", st == 0 && n1 < 15000);
+    st <- cmp_sa_open(&h_t, &h_cx, h_arch[0:n1], h_tree[0:491520], h_work[0:4718592], &h_h, &h_v);
+    tk_check("archive_opens", st == 0 && h_v.nf == 5);
+    tk_check("arena_init", cmp_tbh_arc_init(&h_arc, 4, 1000) == 0);
+    k <- 0; dec1 <- 0;
+    $while (k < 5) {
+        st <- cmp_tbh_extract_file(&h_arc, h_arena[0:131072], &h_t, &h_cx, h_arch[0:n1], &h_h, h_tree[0:491520], &h_v, k, h_out[0:65536], h_scr[0:1048576], &h_r);
+        dec1 += h_r.aux >&s 8;
+        $if (st != 0 || h_r.n != 3000) { same <- 0; }
+        st <- cmp_sa_extract(&h_t, &h_cx, h_arch[0:n1], &h_h, h_tree[0:491520], &h_v, k, h_tmp[0:65536], h_ework[0:200000], &h_r);
+        $if (st != 0 || h_same(h_out[0:3000], h_tmp[0:3000], 3000) == false || h_same(h_out[0:3000], h_data[k * 3000:k * 3000 + 3000], 3000) == false) { same <- 0; }
+        k += 1;
+    }
+    tk_check("arena_extraction_equals_cmp_sa_extract_for_every_file", same == 1);
+    tk_check("arena_decoded_each_block_once_or_twice_at_most", dec1 > 0 && dec1 <= 20);
+    st <- cmp_tbh_extract_file(&h_arc, h_arena[0:131072], &h_t, &h_cx, h_arch[0:n1], &h_h, h_tree[0:491520], &h_v, 4, h_out[0:65536], h_scr[0:1048576], &h_r);
+    tk_check("repeat_of_the_last_file_decodes_nothing", st == 0 && (h_r.aux >&s 8) == 0 && h_same(h_out[0:3000], h_data[12000:15000], 3000));
+    tk_check("arena_extract_id_out_of_range", cmp_tbh_extract_file(&h_arc, h_arena[0:131072], &h_t, &h_cx, h_arch[0:n1], &h_h, h_tree[0:491520], &h_v, 9, h_out[0:65536], h_scr[0:1048576], &h_r) == ERR_CMP_OUT_OF_RANGE);
+    tk_check("arena_extract_out_buffer_too_small", cmp_tbh_extract_file(&h_arc, h_arena[0:131072], &h_t, &h_cx, h_arch[0:n1], &h_h, h_tree[0:491520], &h_v, 1, h_out[0:100], h_scr[0:1048576], &h_r) == ERR_CMP_DST_TOO_SMALL);
+    $ret tk_finish();
+}

@@ -1,0 +1,52 @@
+$lang: 1;
+# cm_route.vtra (module coder): the context mixing route of the block router (route 4, block option bit 34). The blocks of a set form runs of at most 16 blocks that share one model state (header flags bit 1, entry bit cont): the model sees the original bytes of every block in order, whatever route the block ends up with (a block stored by another route is learned by the decoder from its restored bytes), so encoder and decoder states agree. The route competes with raw, stock zstd and neural by the strictly smallest stored length; the filter of a context mixing block is none.
+#   cmp_br_scratch_need_cm(block_len) -> uint64      cmp_br_scratch_need(block_len) + block_len + 16
+#   cmp_br_block_encode_cm(&CmpTf t, &CmpCtx cx, &[uint8] src, &[uint8] dst, &[uint8] scratch, uint64 opt, uint64 cont, &CmpBrEntry e) -> int64
+#       as cmp_br_block_encode (opt without bit 34) plus the model: cont 0 resets the model first. e.cont = cont. The model always advances by src.
+#   cmp_br_block_decode_cm(&CmpTf t, &CmpCtx cx, &CmpBrEntry e, &[uint8] stored, &[uint8] out, &[uint8] scratch) -> int64
+#       any route; the model must be at the state before this block (the driver keeps the order); route 4 decodes through the model, every other route is decoded as before and then learned
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural::transformer;
+$import: $vvm::compression::base::context_mixing;
+$import: ../frame/entry;
+$import: ../policy/entropy;
+$import: ./block;
+
+$fn:"cmp_br_scratch_need_cm"(uint64 block_len) -> uint64 { $ret cmp_br_scratch_need(block_len) + block_len + 16; }
+$fn:"cmp_br_block_encode_cm"(&CmpTf t, &CmpCtx cx, &[uint8] src, &[uint8] dst, &[uint8] scratch, uint64 opt, uint64 cont, &CmpBrEntry e) -> int64 {
+    $var: uint64 n <- src.len; $var: int64 st <- 0; $var: CmpRes r; $var: uint64 base <- cmp_br_scratch_need(n); $var: uint64 i <- 0;
+    $if (n < 1 || n > CMP_BR_BLOCK_MAX || dst.len < n || scratch.len < cmp_br_scratch_need_cm(n)) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (cont == 0) { cmp_cm_reset(&cx.cm); }
+    st <- cmp_br_block_encode(t, cx, src, dst, scratch, opt & 0xFFFFFF0300000000, e);
+    $if (st != 0) { $ret st; }
+    e.cont <- cont;
+    $if (cmp_br_gate(src)) { $ret cmp_cm_learn(&cx.cm, src); }
+    $if (e.stored_len < 16) { $ret cmp_cm_learn(&cx.cm, src); }
+    st <- cmp_cm_encode(&cx.cm, src, scratch[base:base + e.stored_len], &r);
+    $if (st == ERR_CMP_DST_TOO_SMALL) { $ret 0; }
+    $if (st != 0) { $ret st; }
+    $if (r.n < e.stored_len) {
+        i <- 0; $while (i < r.n) { dst[i] <- scratch[base + i]; i += 1; }
+        e.route <- CMP_BR_ROUTE_CM; e.filter_id <- 0; e.filter_param <- 0; e.stored_len <- r.n; e.filt_crc <- e.orig_crc; e.tok_mode <- CMP_BR_TOK_BYTE;
+        e.stored_crc <- cmp_crc(dst[0:r.n]);
+    }
+    $ret 0;
+}
+$fn:"cmp_br_block_decode_cm"(&CmpTf t, &CmpCtx cx, &CmpBrEntry e, &[uint8] stored, &[uint8] out, &[uint8] scratch) -> int64 {
+    $var: uint64 n <- e.orig_len; $var: int64 st <- 0;
+    $if (e.route == CMP_BR_ROUTE_CM) {
+        $if (stored.len != e.stored_len || n == 0 || n > CMP_BR_BLOCK_MAX || out.len < n || e.filter_id != 0) { $ret ERR_CMP_BAD_FRAME; }
+        $if (cmp_crc(stored) != e.stored_crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+        $if (e.cont == 0) { cmp_cm_reset(&cx.cm); }
+        st <- cmp_cm_decode(&cx.cm, stored, out[0:n]);
+        $if (st != 0) { $ret st; }
+        $if (cmp_crc(out[0:n]) != e.orig_crc) { $ret ERR_CMP_CHECKSUM_MISMATCH; }
+        $ret 0;
+    }
+    $if (e.cont == 0) { cmp_cm_reset(&cx.cm); }
+    st <- cmp_br_block_decode(t, cx, e, stored, out, scratch);
+    $if (st != 0) { $ret st; }
+    $ret cmp_cm_learn(&cx.cm, out[0:n]);
+}

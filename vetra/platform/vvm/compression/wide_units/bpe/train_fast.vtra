@@ -1,0 +1,258 @@
+$lang: 1;
+# train_fast.vtra (module bpe): the incremental merge priority BPE trainer. Same rule and same output as wu_bpe_train (counts of adjacent pairs with overlapping occurrences, highest count, ties by the smaller (left << 32 | right), left to right non overlapping replacement, pairs whose merged string is longer than 64 bytes or equals an existing token are skipped for good, minimum count 2), but the cost of one merge is proportional to the occurrences of the merged pair, not to the corpus: the sequence is a doubly linked list of nodes, every pair has a count and a list of the positions where it starts, and an indexed binary heap over the pairs (count descending, key ascending) gives the best pair in O(log pairs). A merge decrements the three pairs around each occurrence and increments the two new ones, so the counts always equal a recount of the current sequence. Occurrence lists hold positions that may have gone stale; every use re-checks the nodes. An equal-pair merge (a, a) walks back to the start of the run of a and merges left to right inside it.
+#   Differences from the full recount trainer: the number of skipped pairs is not limited (the old table of 512 skipped pairs is not needed); the result is otherwise byte for byte equal (test cmp_bpe_fast compares them on several corpora).
+#   wu_bpf_work_need(corpus_len, vocab) -> uint64      bytes of work (about 64 bytes per corpus byte plus 24 bytes per pair slot: 2^23 slots for 32768 tokens)
+#   wu_bpf_train(&[uint8] corpus, uint64 vocab, &[uint8] work, &[uint8] merges, &CmpRes r) -> int64
+#       as wu_bpe_train: vocab 257 .. 1048576, corpus at least 2 bytes (ERR_CMP_BAD_PARAMS), merges.len >= 8 * (vocab - 256), work >= wu_bpf_work_need (ERR_CMP_DST_TOO_SMALL; also when the pair table would fill beyond 7/8 during training); merges receives r.n pairs in rank order, r.aux = the token sequence length at the end
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+
+$const: uint64 WU_BPF_NIL <- 0xFFFFFFFF;
+$const: uint64 WU_BPF_BAN <- 0xFFFFFFFE;
+
+$struct:WuFt { uint64 m; uint64 h; uint64 o_tok; uint64 o_nxt; uint64 o_prv; uint64 o_key; uint64 o_cnt; uint64 o_head; uint64 o_hpos; uint64 o_heap; uint64 o_pool; uint64 pool_n; uint64 heap_n; uint64 used; uint64 heap_on; }
+
+$fn:"wu_bpf_pow2"(uint64 x) -> uint64 {
+    $var: uint64 p <- 1024;
+    $while (p < x) { p <- p <&s 1; }
+    $ret p;
+}
+$fn:"wu_bpf_slots"(uint64 m, uint64 vocab) -> uint64 {
+    $var: uint64 d <- 65536 + 64 * vocab;
+    $if (m < d) { d <- m; }
+    $ret wu_bpf_pow2(2 * d + 2);
+}
+# layout: tok 4m | nxt 4m | prv 4m | key 8h | cnt 4h | head 4h | hpos 4h | heap 4h | pool 8 (3m + 16) | tstart 4 (v + 1) | thash 8 v | ths 4 T | tpool 64 v
+$fn:"wu_bpf_work_need"(uint64 m, uint64 vocab) -> uint64 {
+    $var: uint64 h <- wu_bpf_slots(m, vocab); $var: uint64 t <- wu_bpf_tsize(vocab);
+    $ret 12 * m + 24 * h + 8 * (3 * m + 16) + 4 * (vocab + 1) + 8 * vocab + 4 * t + 64 * vocab + 64;
+}
+$fn:"wu_bpf_tsize"(uint64 vocab) -> uint64 { $ret wu_bpf_pow2(4 * vocab); }
+$fn:"wu_bpf_g64"(&[uint8] w, uint64 at) -> uint64 { $ret cmp_get32(w, at) | (cmp_get32(w, at + 4) <&s 32); }
+$fn:"wu_bpf_p64"(&[uint8] w, uint64 at, uint64 v) { cmp_put32(w, at, v & 0xFFFFFFFF); cmp_put32(w, at + 4, v >&s 32); $ret; }
+$fn:"wu_bpf_fnv"(&[uint8] w, uint64 at, uint64 len) -> uint64 {
+    $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0;
+    $while (i < len) { h <- (h ^ (w[at + i] as uint64)) * 1099511628211; i += 1; }
+    $ret h;
+}
+# slot of a pair key; create makes it. key + 1 is stored so that zero means empty. NIL when absent (or the table is full)
+$fn:"wu_bpf_slot"(&[uint8] w, &WuFt s, uint64 key, uint64 create) -> uint64 {
+    $var: uint64 i <- ((key * 0x9E3779B97F4A7C15) >&s 24) & (s.h - 1); $var: uint64 v <- 0; $var: uint64 n <- 0;
+    $while (n < s.h) {
+        v <- wu_bpf_g64(w, s.o_key + 8 * i);
+        $if (v == key + 1) { $ret i; }
+        $if (v == 0) {
+            $if (create == 0) { $ret WU_BPF_NIL; }
+            wu_bpf_p64(w, s.o_key + 8 * i, key + 1); cmp_put32(w, s.o_cnt + 4 * i, 0); cmp_put32(w, s.o_head + 4 * i, WU_BPF_NIL); cmp_put32(w, s.o_hpos + 4 * i, WU_BPF_NIL);
+            s.used += 1;
+            $ret i;
+        }
+        i <- (i + 1) & (s.h - 1); n += 1;
+    }
+    $ret WU_BPF_NIL;
+}
+$fn:"wu_bpf_less"(&[uint8] w, &WuFt s, uint64 x, uint64 y) -> bool {
+    $var: uint64 cx <- cmp_get32(w, s.o_cnt + 4 * x); $var: uint64 cy <- cmp_get32(w, s.o_cnt + 4 * y);
+    $if (cx != cy) { $ret cx > cy; }
+    $ret wu_bpf_g64(w, s.o_key + 8 * x) < wu_bpf_g64(w, s.o_key + 8 * y);
+}
+$fn:"wu_bpf_hset"(&[uint8] w, &WuFt s, uint64 pos, uint64 slot) { cmp_put32(w, s.o_heap + 4 * pos, slot); cmp_put32(w, s.o_hpos + 4 * slot, pos); $ret; }
+$fn:"wu_bpf_up"(&[uint8] w, &WuFt s, uint64 pos) {
+    $var: uint64 slot <- cmp_get32(w, s.o_heap + 4 * pos); $var: uint64 par <- 0; $var: uint64 ps <- 0;
+    $while (pos > 0) {
+        par <- (pos - 1) // 2; ps <- cmp_get32(w, s.o_heap + 4 * par);
+        $if (wu_bpf_less(w, s, slot, ps) == false) { $break; }
+        wu_bpf_hset(w, s, pos, ps); pos <- par;
+    }
+    wu_bpf_hset(w, s, pos, slot);
+    $ret;
+}
+$fn:"wu_bpf_down"(&[uint8] w, &WuFt s, uint64 pos) {
+    $var: uint64 slot <- cmp_get32(w, s.o_heap + 4 * pos); $var: uint64 c <- 0; $var: uint64 cs <- 0; $var: uint64 c2 <- 0; $var: uint64 cs2 <- 0;
+    $while (2 * pos + 1 < s.heap_n) {
+        c <- 2 * pos + 1; cs <- cmp_get32(w, s.o_heap + 4 * c);
+        $if (c + 1 < s.heap_n) {
+            c2 <- c + 1; cs2 <- cmp_get32(w, s.o_heap + 4 * c2);
+            $if (wu_bpf_less(w, s, cs2, cs)) { c <- c2; cs <- cs2; }
+        }
+        $if (wu_bpf_less(w, s, cs, slot) == false) { wu_bpf_hset(w, s, pos, slot); $ret; }
+        wu_bpf_hset(w, s, pos, cs); pos <- c;
+    }
+    wu_bpf_hset(w, s, pos, slot);
+    $ret;
+}
+$fn:"wu_bpf_hins"(&[uint8] w, &WuFt s, uint64 slot) {
+    cmp_put32(w, s.o_heap + 4 * s.heap_n, slot); cmp_put32(w, s.o_hpos + 4 * slot, s.heap_n);
+    s.heap_n += 1;
+    wu_bpf_up(w, s, s.heap_n - 1);
+    $ret;
+}
+$fn:"wu_bpf_hdel"(&[uint8] w, &WuFt s, uint64 slot) {
+    $var: uint64 pos <- cmp_get32(w, s.o_hpos + 4 * slot); $var: uint64 last <- 0;
+    s.heap_n -= 1;
+    cmp_put32(w, s.o_hpos + 4 * slot, WU_BPF_NIL);
+    $if (pos == s.heap_n) { $ret; }
+    last <- cmp_get32(w, s.o_heap + 4 * s.heap_n);
+    cmp_put32(w, s.o_heap + 4 * pos, last); cmp_put32(w, s.o_hpos + 4 * last, pos);
+    wu_bpf_up(w, s, pos);
+    wu_bpf_down(w, s, cmp_get32(w, s.o_hpos + 4 * last));
+    $ret;
+}
+$fn:"wu_bpf_upd"(&[uint8] w, &WuFt s, uint64 slot) {
+    $var: uint64 hp <- cmp_get32(w, s.o_hpos + 4 * slot); $var: uint64 c <- cmp_get32(w, s.o_cnt + 4 * slot);
+    $if (s.heap_on == 0 || hp == WU_BPF_BAN) { $ret; }
+    $if (c >= 2) {
+        $if (hp == WU_BPF_NIL) { wu_bpf_hins(w, s, slot); }
+        $else { wu_bpf_up(w, s, hp); wu_bpf_down(w, s, cmp_get32(w, s.o_hpos + 4 * slot)); }
+    } $else {
+        $if (hp != WU_BPF_NIL) { wu_bpf_hdel(w, s, slot); }
+    }
+    $ret;
+}
+$fn:"wu_bpf_inc"(&[uint8] w, &WuFt s, uint64 a, uint64 b, uint64 pos) -> int64 {
+    $var: uint64 slot <- wu_bpf_slot(w, s, (a <&s 32) | b, 1); $var: uint64 e <- 0;
+    $if (slot == WU_BPF_NIL || s.used * 8 > s.h * 7) { $ret ERR_CMP_DST_TOO_SMALL; }
+    cmp_put32(w, s.o_cnt + 4 * slot, cmp_get32(w, s.o_cnt + 4 * slot) + 1);
+    e <- s.pool_n; s.pool_n += 1;
+    cmp_put32(w, s.o_pool + 8 * e, pos); cmp_put32(w, s.o_pool + 8 * e + 4, cmp_get32(w, s.o_head + 4 * slot)); cmp_put32(w, s.o_head + 4 * slot, e);
+    wu_bpf_upd(w, s, slot);
+    $ret 0;
+}
+$fn:"wu_bpf_dec"(&[uint8] w, &WuFt s, uint64 a, uint64 b) {
+    $var: uint64 slot <- wu_bpf_slot(w, s, (a <&s 32) | b, 0);
+    $if (slot == WU_BPF_NIL) { $ret; }
+    cmp_put32(w, s.o_cnt + 4 * slot, cmp_get32(w, s.o_cnt + 4 * slot) - 1);
+    wu_bpf_upd(w, s, slot);
+    $ret;
+}
+# merge the pair at node p (its right neighbour is merged into it) into token nt; the pair counts are kept exact
+$fn:"wu_bpf_merge"(&[uint8] w, &WuFt s, uint64 p, uint64 nt) -> int64 {
+    $var: uint64 j <- cmp_get32(w, s.o_nxt + 4 * p); $var: uint64 pp <- cmp_get32(w, s.o_prv + 4 * p); $var: uint64 nn <- cmp_get32(w, s.o_nxt + 4 * j);
+    $var: uint64 ta <- cmp_get32(w, s.o_tok + 4 * p); $var: uint64 tb <- cmp_get32(w, s.o_tok + 4 * j); $var: int64 st <- 0;
+    wu_bpf_dec(w, s, ta, tb);
+    $if (pp != WU_BPF_NIL) { wu_bpf_dec(w, s, cmp_get32(w, s.o_tok + 4 * pp), ta); }
+    $if (nn != WU_BPF_NIL) { wu_bpf_dec(w, s, tb, cmp_get32(w, s.o_tok + 4 * nn)); }
+    cmp_put32(w, s.o_tok + 4 * p, nt); cmp_put32(w, s.o_nxt + 4 * p, nn);
+    $if (nn != WU_BPF_NIL) { cmp_put32(w, s.o_prv + 4 * nn, p); }
+    cmp_put32(w, s.o_tok + 4 * j, WU_BPF_NIL);
+    $if (pp != WU_BPF_NIL) { st <- wu_bpf_inc(w, s, cmp_get32(w, s.o_tok + 4 * pp), nt, pp); $if (st != 0) { $ret st; } }
+    $if (nn != WU_BPF_NIL) { st <- wu_bpf_inc(w, s, nt, cmp_get32(w, s.o_tok + 4 * nn), p); $if (st != 0) { $ret st; } }
+    $ret 0;
+}
+$fn:"wu_bpf_pair_at"(&[uint8] w, &WuFt s, uint64 i, uint64 a, uint64 b) -> bool {
+    $var: uint64 nx <- 0;
+    $if (cmp_get32(w, s.o_tok + 4 * i) != a) { $ret false; }
+    nx <- cmp_get32(w, s.o_nxt + 4 * i);
+    $if (nx == WU_BPF_NIL) { $ret false; }
+    $ret cmp_get32(w, s.o_tok + 4 * nx) == b;
+}
+# all occurrences of the pair slot (a, b): returns the number of merges made or a negative status
+$fn:"wu_bpf_apply"(&[uint8] w, &WuFt s, uint64 slot, uint64 a, uint64 b, uint64 nt, &CmpRes r) -> int64 {
+    $var: uint64 e <- cmp_get32(w, s.o_head + 4 * slot); $var: uint64 i <- 0; $var: uint64 q <- 0; $var: int64 st <- 0; $var: uint64 ops <- 0; $var: uint64 pv <- 0;
+    $while (e != WU_BPF_NIL) {
+        i <- cmp_get32(w, s.o_pool + 8 * e); e <- cmp_get32(w, s.o_pool + 8 * e + 4);
+        $if (wu_bpf_pair_at(w, s, i, a, b)) {
+            $if (a != b) { st <- wu_bpf_merge(w, s, i, nt); $if (st != 0) { $ret st; } ops += 1; }
+            $else {
+                q <- i;
+                $while (true) {
+                    pv <- cmp_get32(w, s.o_prv + 4 * q);
+                    $if (pv != WU_BPF_NIL && cmp_get32(w, s.o_tok + 4 * pv) == a) { q <- pv; } $else { $break; }
+                }
+                $while (wu_bpf_pair_at(w, s, q, a, a)) {
+                    st <- wu_bpf_merge(w, s, q, nt); $if (st != 0) { $ret st; }
+                    ops += 1; q <- cmp_get32(w, s.o_nxt + 4 * q);
+                    $if (q == WU_BPF_NIL) { $break; }
+                }
+            }
+        }
+    }
+    r.aux <- ops;
+    $ret 0;
+}
+$fn:"wu_bpf_train"(&[uint8] corpus, uint64 vocab, &[uint8] work, &[uint8] merges, &CmpRes r) -> int64 {
+    $var: uint64 m <- corpus.len; $var: WuFt s; $var: uint64 t <- 0; $var: uint64 o_ts <- 0; $var: uint64 o_th <- 0; $var: uint64 o_hs <- 0; $var: uint64 o_tp <- 0; $var: uint64 i <- 0; $var: uint64 sl <- 0;
+    $var: uint64 nt <- 256; $var: uint64 pool_len <- 256; $var: uint64 cur <- 0; $var: uint64 mc <- 0; $var: uint64 bk <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 la <- 0; $var: uint64 lb <- 0;
+    $var: uint64 dup <- 0; $var: uint64 hv <- 0; $var: uint64 id <- 0; $var: uint64 k <- 0; $var: uint64 ok <- 0; $var: uint64 x <- 0; $var: int64 st <- 0; $var: CmpRes q;
+    $if (vocab < 257 || vocab > 1048576 || m < 2) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (merges.len < 8 * (vocab - 256)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (work.len < wu_bpf_work_need(m, vocab)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    s.m <- m; s.h <- wu_bpf_slots(m, vocab); t <- wu_bpf_pow2(4 * vocab);
+    s.o_tok <- 0; s.o_nxt <- 4 * m; s.o_prv <- 8 * m; s.o_key <- 12 * m; s.o_cnt <- s.o_key + 8 * s.h; s.o_head <- s.o_cnt + 4 * s.h; s.o_hpos <- s.o_head + 4 * s.h; s.o_heap <- s.o_hpos + 4 * s.h; s.o_pool <- s.o_heap + 4 * s.h;
+    o_ts <- s.o_pool + 8 * (3 * m + 16); o_th <- o_ts + 4 * (vocab + 1); o_hs <- o_th + 8 * vocab; o_tp <- o_hs + 4 * t;
+    s.pool_n <- 0; s.heap_n <- 0; s.used <- 0; s.heap_on <- 0;
+    i <- 0; $while (i < s.h) { wu_bpf_p64(work, s.o_key + 8 * i, 0); i += 1; }
+    i <- 0;
+    $while (i < m) {
+        cmp_put32(work, s.o_tok + 4 * i, corpus[i] as uint64);
+        $if (i + 1 < m) { cmp_put32(work, s.o_nxt + 4 * i, i + 1); } $else { cmp_put32(work, s.o_nxt + 4 * i, WU_BPF_NIL); }
+        $if (i > 0) { cmp_put32(work, s.o_prv + 4 * i, i - 1); } $else { cmp_put32(work, s.o_prv + 4 * i, WU_BPF_NIL); }
+        i += 1;
+    }
+    i <- 0; $while (i < t) { cmp_put32(work, o_hs + 4 * i, 0); i += 1; }
+    i <- 0;
+    $while (i < 256) {
+        work[o_tp + i] <- i as uint8; cmp_put32(work, o_ts + 4 * i, i);
+        hv <- wu_bpf_fnv(work, o_tp + i, 1); wu_bpf_p64(work, o_th + 8 * i, hv);
+        x <- (hv >&s 20) & (t - 1);
+        $while (cmp_get32(work, o_hs + 4 * x) != 0) { x <- (x + 1) & (t - 1); }
+        cmp_put32(work, o_hs + 4 * x, i + 1);
+        i += 1;
+    }
+    cmp_put32(work, o_ts + 4 * 256, 256);
+    i <- 0;
+    $while (i + 1 < m) {
+        st <- wu_bpf_inc(work, &s, corpus[i] as uint64, corpus[i + 1] as uint64, i);
+        $if (st != 0) { $ret st; }
+        i += 1;
+    }
+    s.heap_on <- 1;
+    i <- 0;
+    $while (i < s.h) {
+        $if (wu_bpf_g64(work, s.o_key + 8 * i) != 0 && cmp_get32(work, s.o_cnt + 4 * i) >= 2) { wu_bpf_hins(work, &s, i); }
+        i += 1;
+    }
+    cur <- m;
+    $while (nt < vocab) {
+        $if (s.heap_n == 0) { $ret wu_bpf_done(r, mc, cur); }
+        sl <- cmp_get32(work, s.o_heap);
+        bk <- wu_bpf_g64(work, s.o_key + 8 * sl) - 1;
+        a <- bk >&s 32; b <- bk & 0xFFFFFFFF;
+        la <- cmp_get32(work, o_ts + 4 * (a + 1)) - cmp_get32(work, o_ts + 4 * a);
+        lb <- cmp_get32(work, o_ts + 4 * (b + 1)) - cmp_get32(work, o_ts + 4 * b);
+        dup <- 0;
+        $if (la + lb > 64) { dup <- 1; }
+        $if (dup == 0) {
+            i <- 0; $while (i < la) { work[o_tp + pool_len + i] <- work[o_tp + cmp_get32(work, o_ts + 4 * a) + i]; i += 1; }
+            i <- 0; $while (i < lb) { work[o_tp + pool_len + la + i] <- work[o_tp + cmp_get32(work, o_ts + 4 * b) + i]; i += 1; }
+            hv <- wu_bpf_fnv(work, o_tp + pool_len, la + lb);
+            x <- (hv >&s 20) & (t - 1);
+            $while (cmp_get32(work, o_hs + 4 * x) != 0 && dup == 0) {
+                id <- cmp_get32(work, o_hs + 4 * x) - 1;
+                $if (wu_bpf_g64(work, o_th + 8 * id) == hv && cmp_get32(work, o_ts + 4 * (id + 1)) - cmp_get32(work, o_ts + 4 * id) == la + lb) {
+                    k <- 0; ok <- 1;
+                    $while (k < la + lb) { $if (work[o_tp + cmp_get32(work, o_ts + 4 * id) + k] != work[o_tp + pool_len + k]) { ok <- 0; } k += 1; }
+                    $if (ok == 1) { dup <- 1; }
+                }
+                x <- (x + 1) & (t - 1);
+            }
+        }
+        wu_bpf_hdel(work, &s, sl);
+        cmp_put32(work, s.o_hpos + 4 * sl, WU_BPF_BAN);
+        $if (dup == 0) {
+            cmp_put32(work, o_ts + 4 * nt, pool_len); cmp_put32(work, o_ts + 4 * (nt + 1), pool_len + la + lb);
+            wu_bpf_p64(work, o_th + 8 * nt, hv);
+            x <- (hv >&s 20) & (t - 1);
+            $while (cmp_get32(work, o_hs + 4 * x) != 0) { x <- (x + 1) & (t - 1); }
+            cmp_put32(work, o_hs + 4 * x, nt + 1);
+            pool_len += la + lb;
+            cmp_put32(merges, 8 * mc, a); cmp_put32(merges, 8 * mc + 4, b); mc += 1;
+            st <- wu_bpf_apply(work, &s, sl, a, b, nt, &q);
+            $if (st != 0) { $ret st; }
+            cur -= q.aux; nt += 1;
+            # the merged pair no longer exists in the sequence: it stays out of the heap for good (count zero)
+        }
+    }
+    $ret wu_bpf_done(r, mc, cur);
+}
+$fn:"wu_bpf_done"(&CmpRes r, uint64 mc, uint64 cur) -> int64 { r.n <- mc; r.aux <- cur; $ret 0; }

@@ -2,7 +2,7 @@ $lang: 1;
 # edit.vtra (module lifecycle): create, append, delete and update over caller buffers. One core builds the new archive from an optional old archive.
 #   manifest (the input of create and append): 40 byte records, little endian: path_off u32 @0, path_len u32 @4 (into the paths buffer: slash separated, no leading slash), data_off u64 @8, data_len u64 @16 (into the data buffer), mode u32 @24 (at most 4095), kind u32 @28 (0 file, 1 directory, 2 symbolic link: the data is the target), reserved u64 @32 (zero). Entries with kind 1 have no data. Missing parent directories are created.
 #   options opt: bits 0..31 stream block length (64..65000), bit 32 neural coder, bit 33 stock zstd coder, bits 40..47 delta stride (the block_router options), bits 56..60 streams offered to the new files (0 means 4, at most 16 including the streams of the old archive). Any other bit is ERR_CMP_BAD_PARAMS; bit 48 (BPE) is refused by block_router with ERR_CMP_NOT_IMPLEMENTED.
-#   CMP_SA_EDIT_FIXED 2220544: work bytes beyond the new streams; work >= cmp_sa_edit_work(new_bytes), new_bytes = data bytes of the new files plus 8 per new file.
+#   CMP_SA_EDIT_FIXED 2351616: work bytes beyond the new streams; work >= cmp_sa_edit_work(new_bytes), new_bytes = data bytes of the new files plus 8 per new file.
 #   cmp_sa_edit_work(new_bytes) -> uint64        cmp_sa_dst_need(old_len, data_len, count, bl) -> uint64   a destination that always suffices
 #   cmp_sa_create(&CmpTf t, &CmpCtx cx, &[uint8] man, &[uint8] paths, &[uint8] data, count, &[uint8] dst, &[uint8] work, opt, &CmpRes r) -> int64
 #   cmp_sa_append(&CmpTf t, &CmpCtx cx, &[uint8] old, &[uint8] man, &[uint8] paths, &[uint8] data, count, &[uint8] dst, &[uint8] work, opt, &CmpRes r) -> int64
@@ -28,7 +28,7 @@ $import: ../streams/pack;
 $import: ./builder;
 $import: ./open;
 
-$const: uint64 CMP_SA_EDIT_FIXED <- 2220544;
+$const: uint64 CMP_SA_EDIT_FIXED <- 2351616;
 $const: uint64 CMP_SA_W_FILES <- 65536;
 $const: uint64 CMP_SA_W_POOL <- 229376;
 $const: uint64 CMP_SA_W_OPN <- 491520;
@@ -39,7 +39,7 @@ $const: uint64 CMP_SA_W_LOADS <- 950528;
 $const: uint64 CMP_SA_W_TREE <- 950784;
 $const: uint64 CMP_SA_W_TREEC <- 1442304;
 $const: uint64 CMP_SA_W_SCR <- 1958400;
-$const: uint64 CMP_SA_W_PACK <- 2220544;
+$const: uint64 CMP_SA_W_PACK <- 2351616;
 
 $fn:"cmp_sa_edit_work"(uint64 new_bytes) -> uint64 { $ret CMP_SA_EDIT_FIXED + new_bytes; }
 $fn:"cmp_sa_dst_need"(uint64 old_len, uint64 data_len, uint64 count, uint64 bl) -> uint64 {

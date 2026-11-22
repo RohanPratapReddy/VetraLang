@@ -18,3 +18,7 @@ Tests: entropy by hand (8 bits, 1 bit, 0), the class table, noise and a zstd mag
 ## Gap closure round additions
 
 `coder/bpe_route.vtra`: `cmp_br_scratch_need_bpe`, `cmp_br_block_encode_bpe(t, cx, tab, count, src, dst, scratch, opt, &e)` (option bit 48 tries the BPE route), `cmp_br_block_decode_bpe(t, cx, img, &WvView, &e, stored, out, scratch)`; route `CMP_BR_ROUTE_BPE` 3; filters 6..9 (`CMP_BR_F_PLANE_ARM/RISC/PDF/MARKUP`); the class table has classes 9, 10, 11 and architecture 4. Test `cmp_router_bpe` (20 checks), `cmp_router`.
+
+## Second round
+
+`driver/bpe_stream`: `cmp_br_encode_bpe`, `cmp_br_decode_bpe`, `cmp_br_decode_block_bpe`, `cmp_br_decode_need_bpe`. `coder/cm_route`: `cmp_br_block_encode_cm`, `cmp_br_block_decode_cm`, `cmp_br_scratch_need_cm`. Block option bit 34 and bits 35..38 (run length), header flags bit 1, entry bit `cont` (class_mode bit 5), route 4; `CmpBrDir.cm`, `CmpBrEntry.cont`.

@@ -1,0 +1,86 @@
+$lang: 1;
+# bpe_stream.vtra (module driver): the whole routed block set with a vocabulary, so the BPE tokens route (route 3, option bit 48) works over a stream, not only per block.
+#   cmp_br_encode_bpe(&CmpTf t, &CmpCtx cx, &[uint8] tab, uint64 count, &[uint8] src, &[uint8] dst, &[uint8] scratch, uint64 opt, &CmpRes r) -> int64
+#       as cmp_br_encode (same options, header, directory and block order) plus the pair table of the vocabulary (wu_bpe_open over count merges); bit 48 tries the BPE route of every block; scratch >= cmp_br_scratch_need_bpe(block_len); dst >= cmp_br_dst_need(n, block_len); r.n = bytes written, r.aux = block count. Without bit 48 the result equals cmp_br_encode byte for byte.
+#   cmp_br_decode_bpe(&CmpTf t, &CmpCtx cx, &[uint8] img, &WvView v, &[uint8] f, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64
+#       as cmp_br_decode with the vocabulary image and its view: every route decodes; a set that holds a BPE block and a view with count 0 is ERR_CMP_MODEL_MISMATCH before any decode; scratch >= cmp_br_decode_need_bpe(block_len)
+#   cmp_br_decode_need_bpe(block_len) -> uint64     4 * block_len + 20 + 64
+#   cmp_br_decode_block_bpe(&CmpTf t, &CmpCtx cx, &[uint8] img, &WvView v, &[uint8] f, uint64 index, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64     one block by index; r.n = length, r.aux = route
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::base::runtime::ctx;
+$import: $vvm::compression::base::neural::transformer;
+$import: $vvm::compression::wide_units;
+$import: ../frame/entry;
+$import: ../frame/header;
+$import: ../coder/block;
+$import: ../coder/bpe_route;
+$import: ./decode;
+
+$fn:"cmp_br_decode_need_bpe"(uint64 block_len) -> uint64 { $ret 4 * block_len + 84; }
+$fn:"cmp_br_encode_bpe"(&CmpTf t, &CmpCtx cx, &[uint8] tab, uint64 count, &[uint8] src, &[uint8] dst, &[uint8] scratch, uint64 opt, &CmpRes r) -> int64 {
+    $var: uint64 bl <- opt & 0xFFFFFFFF; $var: uint64 n <- src.len; $var: uint64 cnt <- 0; $var: uint64 bi <- 0; $var: uint64 take <- 0; $var: uint64 dsz <- 0; $var: uint64 used <- 0;
+    $var: int64 st <- 0; $var: CmpBrEntry e; $var: uint64 neural <- (opt >&s 32) & 1; $var: uint64 snap <- 0;
+    $if (bl < CMP_BR_BLOCK_MIN || bl > CMP_BR_BLOCK_MAX || n == 0) { $ret ERR_CMP_BAD_PARAMS; }
+    cnt <- (n + bl - 1) // bl;
+    $if (cnt > CMP_BR_COUNT_MAX) { $ret ERR_CMP_BAD_PARAMS; }
+    $if (neural == 1) {
+        $if (t.ready == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+        snap <- t.snap;
+    }
+    $if (scratch.len < cmp_br_scratch_need_bpe(bl)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    st <- cmp_br_dir_begin(dst, cnt, bl, n, neural, snap, t.digest[0:32]);
+    $if (st != 0) { $ret st; }
+    dsz <- cmp_br_dir_size(cnt);
+    $while (bi < cnt) {
+        take <- n - bi * bl;
+        $if (take > bl) { take <- bl; }
+        $if (dsz + used + take > dst.len) { $ret ERR_CMP_DST_TOO_SMALL; }
+        st <- cmp_br_block_encode_bpe(t, cx, tab, count, src[bi * bl:bi * bl + take], dst[dsz + used:dst.len], scratch, opt & 0xFFFFFFFF00000000, &e);
+        $if (st != 0) { $ret st; }
+        e.offset <- used;
+        cmp_br_entry_put(dst, bi, &e);
+        used += e.stored_len; bi += 1;
+    }
+    cmp_br_dir_seal(dst, cnt, used);
+    r.n <- dsz + used; r.aux <- cnt;
+    $ret 0;
+}
+$fn:"cmp_br_bpe_used"(&[uint8] f, &CmpBrDir d) -> bool {
+    $var: uint64 i <- 0; $var: CmpBrEntry e;
+    $while (i < d.count) { cmp_br_entry_get(f, i, &e); $if (e.route == CMP_BR_ROUTE_BPE) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"cmp_br_decode_bpe"(&CmpTf t, &CmpCtx cx, &[uint8] img, &WvView v, &[uint8] f, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64 {
+    $var: CmpBrDir d; $var: int64 st <- 0; $var: uint64 bi <- 0; $var: CmpBrEntry e;
+    st <- cmp_br_dir_open(f, &d);
+    $if (st != 0) { $ret st; }
+    $if (out.len < d.total_orig) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (scratch.len < cmp_br_decode_need_bpe(d.block_len)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (cmp_br_bpe_used(f, &d) && v.count == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+    st <- cmp_br_model_check(t, f, &d);
+    $if (st != 0) { $ret st; }
+    $while (bi < d.count) {
+        cmp_br_entry_get(f, bi, &e);
+        st <- cmp_br_block_decode_bpe(t, cx, img, v, &e, f[d.data_off + e.offset:d.data_off + e.offset + e.stored_len], out[bi * d.block_len:out.len], scratch);
+        $if (st != 0) { $ret st; }
+        bi += 1;
+    }
+    r.n <- d.total_orig; r.aux <- d.count;
+    $ret 0;
+}
+$fn:"cmp_br_decode_block_bpe"(&CmpTf t, &CmpCtx cx, &[uint8] img, &WvView v, &[uint8] f, uint64 index, &[uint8] out, &[uint8] scratch, &CmpRes r) -> int64 {
+    $var: CmpBrDir d; $var: CmpBrEntry e; $var: int64 st <- 0;
+    st <- cmp_br_dir_open(f, &d);
+    $if (st != 0) { $ret st; }
+    $if (index >= d.count) { $ret ERR_CMP_OUT_OF_RANGE; }
+    cmp_br_entry_get(f, index, &e);
+    $if (out.len < e.orig_len || scratch.len < cmp_br_decode_need_bpe(d.block_len)) { $ret ERR_CMP_DST_TOO_SMALL; }
+    $if (e.route == CMP_BR_ROUTE_BPE && v.count == 0) { $ret ERR_CMP_MODEL_MISMATCH; }
+    st <- cmp_br_model_check(t, f, &d);
+    $if (st != 0) { $ret st; }
+    st <- cmp_br_block_decode_bpe(t, cx, img, v, &e, f[d.data_off + e.offset:d.data_off + e.offset + e.stored_len], out[0:e.orig_len], scratch);
+    $if (st != 0) { $ret st; }
+    r.n <- e.orig_len; r.aux <- e.route;
+    $ret 0;
+}

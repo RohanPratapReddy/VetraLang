@@ -34,3 +34,5 @@ Round of 2026-11-21 (fourth): closed (all tested, `cmp_*` cases under `tests/pla
 - the predictor loader (weights still pending); `cmp_lanes_build`, `cmp_record_build`, `cmp_tensor_tile_build`, `cmp_map_build` and the `*_save` wrappers for kinds 3 to 6; the pager over a mount; `stubs.vtra` is gone;
 - balanced parentheses catalog id 36 and O(log n) degree; reentrant codec 17 hook (`CmpCtx.mws`; `CmpCtx` about 35 MiB); directed float rounding modes; `cmp_match_cross.sh` in `run.sh`.
 Still open (exact): trained predictor weights and a measured cross-device run; a real `$vmem` map service behind the mount pager; the level-one engine `cmp_encode` for quant_block cannot call the level-six float path; entropy dictionary training (the engine trainer makes raw content dictionaries); dictionary frames nested inside chain or soa_split; directed rounding of the micro float formats; zeroization store loop as before.
+
+Second gap closure round: `context_mixing` (see CONTEXT_MIXING.md) and `deflate_exact` (the zlib port moved here from container_unpack, state in `CmpCtx.zx`) are new modules of base; `CmpCtx` grew by about 63 MiB (`CMP_CTX_BYTES` 117440512).

@@ -19,3 +19,7 @@ Tests: `tests/platform/vvm/compression/wide_units/{cmp_wide_units,cmp_byte_vocab
 ## Gap closure round additions
 
 `bpe/`: `wu_bpe_work_need`, `wu_bpe_train(corpus, vocab, work, merges, &r)`, `wu_bpe_table_size`, `wu_bpe_open`, `wu_bpe_encode(tab, count, src, work, unit, dst, &r)`, `wu_bpe_unit(count)`, `wu_bpe_list(merges, count, offs, list, &r)` (list for `wv_build`); `pipeline/auto.vtra`: `wu_auto_choice`, `wu_auto_encode`, `wv_tokens_pack_auto`. Test `cmp_bpe` (30 checks, data from `cmp_bpe_data.vtra` made by `cmp_bpe_gen.sh`, an awk model).
+
+## Second round
+
+`bpe/train_fast`: `wu_bpf_work_need(corpus_len, vocab)`, `wu_bpf_train(corpus, vocab, work, merges, r)` (same contract as `wu_bpe_train`; no limit on skipped pairs). Data file `data/docs_text.merges`.

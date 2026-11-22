@@ -13,3 +13,7 @@ Code `vetra/platform/vvm/compression/tier_binding/` (sub-modules `hotness`, `bin
 | `cmp_tb_arena_init/find/resident/pin/unpin/get`, `cmp_tb_read_range(...)` | the hot arena (up to 16 slots, LRU, pinnable) |
 
 Tests: recency and product tables, policy rejects, every threshold edge (one below, exactly at), cooldown, pinned, bind table, decide, oscillation (18 moves in 200 windows with cooldown, none inside the band, checked against an independent awk simulation), spill chooser by hand (order, ties, pinned, unreachable, no underflow, hostile arguments), prefetch order, clipping, coalescing, demand lane, full queue, spans and pieces, arena LRU, pin, quota, failed decode leaves it unchanged, whole set through two slots.
+
+## Second round: hooks
+
+`hooks/tiers` (`cmp_tbh_probe_ram`, `_probe_file`, `_probe_device`, `cmp_tbh_reg_add`, `cmp_tbh_alloc`, `cmp_tbh_put`, `cmp_tbh_get`), `hooks/blocks` (`cmp_tbh_mgr_init`, `cmp_tbh_store`, `cmp_tbh_load`, `cmp_tbh_apply`), `hooks/driver` (`cmp_tbh_run_one`, `cmp_tbh_drive`), `hooks/archive` (`cmp_tbh_arc_init`, `cmp_tbh_extract_file`); signatures are in the header comment of each file; design in docs/platform/vvm/44 section 4.

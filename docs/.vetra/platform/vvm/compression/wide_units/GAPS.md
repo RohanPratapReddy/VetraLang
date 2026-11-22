@@ -1,15 +1,13 @@
 # wide_units: status
 
-Built in the gap closure round (tests `cmp_bpe`, `cmp_router_bpe`): the merge priority BPE trainer (`bpe/train.vtra`), the pair table and the merge priority tokenizer (`bpe/tokenize.vtra`), the token list for the vocabulary image, vocabularies up to 1048576 tokens (unit 2 up to 65536 ids, else unit 4), and the automatic unit and mode choice (`pipeline/auto.vtra`).
+Built (tests `cmp_bpe`, `cmp_bpe_fast`, `cmp_router_bpe`, `cmp_bpe_vocabulary.sh`): the merge priority BPE trainer (`bpe/train.vtra`, full recount) and the incremental trainer (`bpe/train_fast.vtra`: linked list, pair counts, position lists and an indexed heap; byte equal merge lists on 9 corpora; no limit on skipped pairs), the pair table and tokenizer, the vocabulary image, vocabularies up to 1048576 tokens, the automatic unit and mode choice. A real vocabulary of 32768 tokens is shipped: `data/docs_text.merges` (32512 merges, 260096 bytes) trained on 4000000 bytes of repository docs in 49 s; held out docs give 4.43 bytes per token with 3004 distinct tokens on 40000 bytes. Regenerate with `tests/platform/vvm/compression/wide_units/train_vocabulary.sh [OUT] [VOCAB]`.
 
 | Item | Status | Notes |
 | :-- | :-- | :-- |
 | rank_pack encode at units 2 and 4 | built | frames equal an independent model byte for byte; stock decoder reads them |
-| alphabet limit | by format | params length is 16 bit: 32763 symbols (unit 2), 16381 (unit 4); more is `ERR_CMP_BAD_PARAMS`; raising it needs a frame format change |
-| ratio rule | by format | the decoder refuses raw > 8 * payload; those frames are `ERR_CMP_OUTPUT_LIMIT` (the automatic choice skips them) |
-| byte level vocabulary image, bijection check | built | image bytes equal an independent model |
-| merge priority BPE trainer | built | equals an independent awk implementation on a 4000 byte corpus (162 merges), hand derived merges of a small text; bans pairs that make a token over 64 bytes or a duplicate string; cost O(corpus * merges), so a 151 thousand merge vocabulary needs a corpus and time in proportion (the trainer was run to 456 tokens, the 151000 token vocabulary of the test is synthetic: all byte pairs and some triples) |
-| tokenizer | built | merge priority, equals the awk model on a held out text; round trip through the vocabulary image |
-| trained vocabulary of 151 thousand tokens | not shipped | no trained 151k vocabulary exists in the repository; the format, the table, the image and the tokenizer were tested at 151000 tokens with a synthetic merge list (unit four, bijection, exact round trip) |
+| alphabet limit | by format | params length is 16 bit: 32763 symbols (unit 2), 16381 (unit 4); raising it needs a frame format change |
+| ratio rule | by format | the decoder refuses raw > 8 * payload (`ERR_CMP_OUTPUT_LIMIT`) |
+| incremental trainer | built | work about 64 bytes per corpus byte plus 24 bytes per pair slot (2^23 slots at 32768 tokens): a 4 MB corpus needs about 360 MB of work; the pair table is sized from the corpus and vocabulary and refuses (`ERR_CMP_DST_TOO_SMALL`) when it would fill beyond 7/8; the tool unit reads at most 6 MB |
+| trained vocabulary | built at 32768 tokens | a 151 thousand token vocabulary was not trained (it needs a larger corpus than the repository docs give in a useful way); the format is tested at 151000 tokens with a synthetic list |
+| tokenizer speed | limit | the merge priority tokenizer rescans the sequence once per merge rank: long texts are slow (the vocabulary check tokenizes 40000 bytes in seconds, megabytes take hours); a queue based tokenizer is not built |
 | work memory | 24 bytes per unit | census work slice; a streaming census for very large inputs is not built |
-| unit choice | built | `wu_auto_choice` takes the smallest exact frame over units 1, 2, 4 and both widths; for a vocabulary the unit is the vocabulary's and `wv_tokens_pack_auto` picks the width |

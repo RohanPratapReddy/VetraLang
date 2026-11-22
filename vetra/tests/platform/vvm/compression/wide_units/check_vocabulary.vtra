@@ -1,0 +1,53 @@
+$lang: 9;
+# check_vocabulary : applies a merge list to a text and checks it. Standard input: u32 merge count, the merges (8 bytes each), then the text. Output lines: "tokens N", "bytes N", "roundtrip 0|1", "image 0|1", "unit N", "distinct N" (distinct token ids used). Driver: cmp_bpe_vocabulary.sh (not a case: no expect file).
+$import: $vvm::compression::base::errors;
+$import: $vvm::compression::base::foundation::frame;
+$import: $vvm::compression::wide_units;
+$import: $tk::testkit;
+
+$buf[uint8:2097152] v_in;
+$buf[uint8:16777216] v_tab;
+$buf[uint8:8388608] v_work;
+$buf[uint8:4194304] v_ids;
+$buf[uint8:4194304] v_list;
+$buf[uint8:4194304] v_offs;
+$buf[uint8:8388608] v_img;
+$buf[uint8:2097152] v_back;
+$buf[uint8:262144] v_seen;
+$static: CmpRes v_r;
+$static: WvView v_v;
+
+$fn:"main"() -> int64 {
+    $var: int64 got <- 0; $var: uint64 n <- 0; $var: uint64 count <- 0; $var: uint64 tl <- 0; $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 ntok <- 0; $var: uint64 unit <- 0; $var: uint64 id <- 0; $var: uint64 distinct <- 0; $var: uint64 same <- 1; $var: uint64 imgok <- 0; $var: uint64 rt <- 0;
+    tk_init();
+    $while (n < 2097152) { got <- $sys_read(0, v_in[n:2097152], 2097152 - n); $if (got <= 0) { $break; } n += got as uint64; }
+    count <- cmp_get32(v_in[0:2097152], 0);
+    tl <- 4 + 8 * count;
+    $if (tl >= n) { $ret 2; }
+    st <- wu_bpe_open(v_in[4:tl], count, v_tab[0:16777216]);
+    $if (st != 0) { $ret 3; }
+    unit <- wu_bpe_unit(count);
+    st <- wu_bpe_encode(v_tab[0:16777216], count, v_in[tl:n], v_work[0:8388608], unit, v_ids[0:4194304], &v_r);
+    $if (st != 0) { $ret 4; }
+    ntok <- v_r.aux;
+    i <- 0; $while (i < 262144) { v_seen[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < ntok) { id <- cmp_get16(v_ids[0:4194304], 2 * i); $if ((v_seen[id // 8] as uint64 & (1 <&s (id % 8))) == 0) { v_seen[id // 8] <- (v_seen[id // 8] | (1 <&s (id % 8))) as uint8; distinct += 1; } i += 1; }
+    st <- wu_bpe_list(v_in[4:tl], count, v_offs[0:4194304], v_list[0:4194304], &v_r);
+    $if (st == 0) { st <- wv_build(v_list[0:v_r.n], v_r.aux, v_img[0:8388608], &v_r); }
+    $if (st == 0 && wv_open(v_img[0:v_r.n], &v_v) == 0) { imgok <- 1; }
+    $if (imgok == 1) {
+        st <- wv_decode(v_img[0:v_r.n], &v_v, v_ids[0:2 * ntok], v_back[0:2097152], &v_r);
+        $if (st == 0 && v_r.n == n - tl) {
+            i <- 0; $while (i < n - tl) { $if (v_back[i] != v_in[tl + i]) { same <- 0; } i += 1; }
+            rt <- same;
+        }
+    }
+    tk_str("tokens "); tk_u64(ntok); tk_nl();
+    tk_str("bytes "); tk_u64(n - tl); tk_nl();
+    tk_str("roundtrip "); tk_u64(rt); tk_nl();
+    tk_str("image "); tk_u64(imgok); tk_nl();
+    tk_str("unit "); tk_u64(unit); tk_nl();
+    tk_str("distinct "); tk_u64(distinct); tk_nl();
+    $ret tk_finish();
+}

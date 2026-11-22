@@ -8,3 +8,5 @@ Built in the gap closure round (test `cmp_seek`): table version 2 with the ledge
 * A range costs at most interval - 1 tokens beyond its end (the interval is decoded to its boundary to check it).
 * Blocks of the modes 2 to 5 of the directory are not scan capable (no checkpoint of the mixer counts, the adaptation table or the continued window): `ERR_CMP_NOT_SCAN_CAPABLE`.
 * Tables are rebuilt by one decode of the block; no incremental table while encoding (it would need the decoder register at encode time).
+
+Second round: nothing changed. The state image producers (item: recurrent state) are NOT built: no predictor with recurrent state exists in the repository (the transformer class has only its window, the context mixing model of `base/context_mixing` is a hashed counter model whose state, about 62 MiB, does not fit the 4096 byte image limit of the table). Model snapshots at checkpoints for the context mixing route would need a state delta format; not designed here. The solid archive uses run continuation (docs/platform/vvm/44) instead of `neural_seek`.

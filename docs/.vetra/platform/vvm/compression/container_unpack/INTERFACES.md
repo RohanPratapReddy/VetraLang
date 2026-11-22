@@ -17,3 +17,7 @@ Tests: archives written by the case with the stock encoder (segment counts, entr
 ## Gap closure round additions
 
 `zlib_exact/`: `CmpZx` (state, about 370 KiB), `cmp_zx_deflate(&CmpZx s, src, level, strategy, mem_level, wbits, dst, &out_len)` (raw deflate stream equal to zlib's), `cmp_zx_zlib_header(level, strategy, wbits)`. Layout: entry byte 3 engine, byte 6 memLevel, byte 7 windowBits, `cmp_up_entry_put_engine`; `CmpUpEntry` has `engine`, `mem`, `wbits`; `CmpUpTry` the same; `cmp_up_try_zx` is the second search stage. ZIP64 in `zip/scan.vtra` (`CmpUpZ64`). Tests: `cmp_zlib_cross.sh` (git as the zlib oracle, 72 cases), `cmp_zlib_variants` (27 checks, digests of Python zlib), `cmp_unpack` (59), `cmp_unpack_large_zip` (13; archives of the host zip tool).
+
+## Second round
+
+The zlib port moved to `base/deflate_exact` (import `$vvm::compression::base::deflate_exact`); its state is `CmpCtx.zx`; `cmp_up_try` and `cmp_up_rewrap` use the context given, so two contexts may run at the same time.
