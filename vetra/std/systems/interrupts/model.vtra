@@ -16,7 +16,7 @@ $fn:"in_soft_irq"(&CpuIntr c) -> bool { $ret c.soft > 0; }
 $fn:"in_nmi"(&CpuIntr c) -> bool { $ret c.nmi > 0; }
 # guard: remembers the previous flag in the returned token (1 was enabled), nesting restores in LIFO order
 $fn:"interrupt_disable_guard_enter"(&CpuIntr c) -> uint64 { $var: uint64 t <- 0; $if (c.enabled) { t <- 1; } c.enabled <- false; c.guards += 1; $ret t; }
-$fn:"interrupt_disable_guard_drop"(&CpuIntr c, uint64 token) -> int64 { $if (c.guards == 0) { $ret ERR_INTR_SIMULATOR_MISUSE; } c.guards -= 1; c.enabled <- token == 1; $ret 0; }
+$fn:"interrupt_disable_guard_drop"(&CpuIntr c, uint64 token) -> int64 { $if (c.guards == 0) { $ret ERR_INTR_SIMULATOR_MISUSE; } c.guards -= 1; $if (token != 2) { c.enabled <- token == 1; } $ret 0; }
 $fn:"interrupt_disable_guard_is_irq_enabled"(&CpuIntr c) -> bool { $ret c.enabled; }
 $fn:"interrupt_disable_guard_in_interrupt"(&CpuIntr c) -> bool { $ret c.hard + c.soft + c.nmi > 0; }
 $fn:"interrupt_disable_guard_current_context"(&CpuIntr c) -> uint64 { $if (c.nmi > 0) { $ret 3; } $if (c.hard > 0) { $ret 2; } $if (c.soft > 0) { $ret 1; } $ret 0; }
@@ -114,11 +114,20 @@ $fn:"soft_irq_dispatcher_poll_budget"(&SoftIrq s, uint64 budget) -> uint64 {
 }
 
 # custom interrupt: armed flag, pre and post hook closures around the handler, statistics
-$struct: CustomIntr { fn(uint64) -> uint64 top; fn(uint64) -> uint64 pre; fn(uint64) -> uint64 post; bool armed; bool has_pre; bool has_post; uint64 fired; uint64 trace; }
-$fn:"custom_interrupt_new"(&CustomIntr c, fn(uint64) -> uint64 top) -> int64 { c.top <- top; c.armed <- false; c.has_pre <- false; c.has_post <- false; c.fired <- 0; c.trace <- 0; $ret 0; }
+$struct: CustomIntr {
+    fn(uint64) -> uint64 top; fn(uint64) -> uint64 pre; fn(uint64) -> uint64 post; bool armed; bool has_pre; bool has_post; uint64 fired; uint64 trace;
+    fn(uint64) -> uint64 bottom; fn(uint64) -> uint64 errcb; bool has_bottom; bool has_err; bool registered;
+    uint64 vector; uint64 priority; uint64 affinity; uint64 ist; bool shared; uint64 coalesce; uint64 storm_hz; uint64 kind; uint64 trigger;
+    Arr[uint64:16] q; uint64 qn; uint64 dropped; Arr[uint64:16] bh; uint64 bhn; uint64 errors;
+}
+$fn:"custom_interrupt_new"(&CustomIntr c, fn(uint64) -> uint64 top) -> int64 {
+    c.top <- top; c.armed <- false; c.has_pre <- false; c.has_post <- false; c.fired <- 0; c.trace <- 0; c.has_bottom <- false; c.has_err <- false; c.registered <- true;
+    c.vector <- 0; c.priority <- 0; c.affinity <- 1; c.ist <- 0; c.shared <- false; c.coalesce <- 0; c.storm_hz <- 0; c.kind <- 9; c.trigger <- 0; c.qn <- 0; c.dropped <- 0; c.bhn <- 0; c.errors <- 0;
+    $ret 0;
+}
 $fn:"custom_interrupt_add_pre_hook"(&CustomIntr c, fn(uint64) -> uint64 f) -> int64 { c.pre <- f; c.has_pre <- true; $ret 0; }
 $fn:"custom_interrupt_add_post_hook"(&CustomIntr c, fn(uint64) -> uint64 f) -> int64 { c.post <- f; c.has_post <- true; $ret 0; }
-$fn:"custom_interrupt_arm"(&CustomIntr c) -> int64 { c.armed <- true; $ret 0; }
+$fn:"custom_interrupt_arm"(&CustomIntr c) -> int64 { $if (!c.registered) { $ret ERR_INTR_NOT_INITIALIZED; } c.armed <- true; $ret 0; }
 $fn:"custom_interrupt_disarm"(&CustomIntr c) -> int64 { c.armed <- false; $ret 0; }
 $fn:"custom_interrupt_is_armed"(&CustomIntr c) -> bool { $ret c.armed; }
 # trace digits: pre hook result, top half result, post hook result appended in order
@@ -127,6 +136,7 @@ $fn:"custom_interrupt_trigger_sync"(&CustomIntr c, uint64 arg) -> IntrRes[uint64
     $if (!c.armed) { $ret IntrRes[uint64]::Err(ERR_INTR_SIMULATOR_MISUSE); }
     $if (c.has_pre) { c.trace <- c.trace * 10 + p(arg); }
     r <- t(arg); c.trace <- c.trace * 10 + r;
+    $if (r == 2 && c.has_bottom) { $if (c.bhn < 16) { c.bh[c.bhn] <- arg; c.bhn += 1; } $else { c.dropped += 1; } }
     $if (c.has_post) { c.trace <- c.trace * 10 + q(r); }
     c.fired += 1; $ret IntrRes[uint64]::Ok(r);
 }
@@ -151,19 +161,19 @@ $fn:"interrupt_storm_breaker_record_irq"(&StormBreaker s) -> int64 { s.count += 
 $fn:"interrupt_storm_breaker_reset_and_unmask"(&StormBreaker s) -> int64 { s.count <- 0; s.masked <- false; $ret 0; }
 
 # IRQ domain: hardware irq -> virtual irq
-$struct: IrqDomain { Arr[uint64:16] hw; Arr[uint64:16] virq; uint64 n; uint64 next; }
-$fn:"irq_domain_create"(&IrqDomain d, uint64 first_virq) -> int64 { d.n <- 0; d.next <- first_virq; $ret 0; }
+$struct: IrqDomain { Arr[uint64:16] hw; Arr[uint64:16] virq; Arr[uint64:16] flow; uint64 n; uint64 next; uint64 def_flow; }
+$fn:"irq_domain_create"(&IrqDomain d, uint64 first_virq) -> int64 { d.n <- 0; d.next <- first_virq; d.def_flow <- 2; $ret 0; }
 $fn:"irq_domain_map"(&IrqDomain d, uint64 hw) -> IntrRes[uint64] {
     $var: uint64 i <- 0;
     $while (i < d.n) { $if (d.hw[i] == hw) { $ret IntrRes[uint64]::Ok(d.virq[i]); } i += 1; }
     $if (d.n == 16) { $ret IntrRes[uint64]::Err(ERR_INTR_IRQ_HIERARCHY_ALLOC_FAILED); }
-    d.hw[d.n] <- hw; d.virq[d.n] <- d.next; d.n += 1; d.next += 1; $ret IntrRes[uint64]::Ok(d.next - 1);
+    d.hw[d.n] <- hw; d.virq[d.n] <- d.next; d.flow[d.n] <- d.def_flow; d.n += 1; d.next += 1; $ret IntrRes[uint64]::Ok(d.next - 1);
 }
 $fn:"irq_domain_translate"(&IrqDomain d, uint64 hw) -> IntrRes[uint64] { $var: uint64 i <- 0; $while (i < d.n) { $if (d.hw[i] == hw) { $ret IntrRes[uint64]::Ok(d.virq[i]); } i += 1; } $ret IntrRes[uint64]::Err(ERR_INTR_IRQ_DOMAIN_MISSING); }
 
 # latency probe: samples in microseconds as float64, percentile by nearest rank
-$struct: LatencyProbe { Arr[float64:32] s; uint64 n; }
-$fn:"irq_latency_probe_record"(&LatencyProbe p, float64 us) -> int64 { $if (p.n == 32) { $ret ERR_INTR_IRQ_RING_OVERFLOW; } p.s[p.n] <- us; p.n += 1; $ret 0; }
+$struct: LatencyProbe { Arr[float64:32] s; uint64 n; bool off; }
+$fn:"irq_latency_probe_record"(&LatencyProbe p, float64 us) -> int64 { $if (p.off) { $ret 0; } $if (p.n == 32) { $ret ERR_INTR_IRQ_RING_OVERFLOW; } p.s[p.n] <- us; p.n += 1; $ret 0; }
 $fn:"irq_latency_probe_worst_case"(&LatencyProbe p) -> float64 { $var: uint64 i <- 0; $var: float64 w <- 0.0; $while (i < p.n) { $if (p.s[i] > w) { w <- p.s[i]; } i += 1; } $ret w; }
 $fn:"irq_latency_probe_percentile"(&LatencyProbe p, uint64 pct) -> float64 {
     $var: Arr[float64:32] t; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: float64 x <- 0.0; $var: uint64 rank <- 0;
@@ -180,3 +190,9 @@ $fn:"interrupt_remapper_alloc_irte"(&IrteTable t) -> IntrRes[uint64] { $var: uin
 $fn:"interrupt_remapper_set_irte"(&IrteTable t, uint64 i, uint64 vec, uint64 dest) -> int64 { $if (i >= 8 || t.used[i] == 0) { $ret ERR_INTR_IRTE_EXHAUSTED; } t.val[i] <- vec | (dest <&s 8); $ret 0; }
 $fn:"interrupt_remapper_free_irte"(&IrteTable t, uint64 i) -> int64 { $if (i >= 8 || t.used[i] == 0) { $ret ERR_INTR_IRTE_EXHAUSTED; } t.used[i] <- 0; $ret 0; }
 $fn:"interrupt_remapper_compose_msi"(uint64 irte) -> uint64 { $ret 0xFEE00000 | (irte <&s 4); }
+# guard that is safe in NMI context: the hardware already masked interrupts there, so the token is 2 and nothing is touched; drop with the matching function
+$fn:"interrupt_disable_guard_enter_nmi_safe"(&CpuIntr c) -> uint64 {
+    $if (c.nmi > 0) { c.guards += 1; $ret 2; }
+    $ret interrupt_disable_guard_enter(c);
+}
+$fn:"interrupt_disable_guard_drop_nmi_safe"(&CpuIntr c, uint64 token) -> int64 { $ret interrupt_disable_guard_drop(c, token); }

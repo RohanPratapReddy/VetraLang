@@ -1,0 +1,150 @@
+$lang: 9;
+# lines.vtra : synthetic interrupt lines and the deterministic simulator (docs/std/systems/std-interrupts-library.md sections 6.1 and 12.1).
+# VirtualIrqLine: a level line is pending while it is high; an edge pulse latches into a FIFO of status words (16 deep, a full FIFO refuses the pulse).
+# IntrSimulator: up to eight bound custom interrupts keyed by vector. fire_vector validates the vector for the selected architecture, drops it when the source is masked
+# (an edge source latches it), runs the top half, and applies the controller rules of the top half's answer (0 none counts as spurious, 1 handled, 2 wake bottom half
+# masks a level triggered source until complete_bottom_half). inject_storm fires a burst through the per-interrupt storm limit and masks the line when it trips.
+# can_preempt encodes the nesting table of section 12.1: x86-64 and RISC-V top halves never nest, AArch64 and Cortex-M nest for a strictly lower priority number.
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+$import: ./custom;
+
+$struct: VirtualIrqLine { uint64 domain; uint64 vcpu; uint64 pin; bool level; Arr[uint64:16] st; uint64 head; uint64 count; uint64 raised; uint64 lost; bool ready; }
+
+$fn:"virtual_irq_line_create"(&VirtualIrqLine l, uint64 domain, uint64 vcpu_id, uint64 virq_pin) -> int64 {
+    $if (vcpu_id > 4095 || virq_pin > 1023) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    l.domain <- domain; l.vcpu <- vcpu_id; l.pin <- virq_pin; l.level <- false; l.head <- 0; l.count <- 0; l.raised <- 0; l.lost <- 0; l.ready <- true;
+    $ret 0;
+}
+$fn:"virtual_irq_line_assert_level"(&VirtualIrqLine l, bool high) -> int64 {
+    $if (!l.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (high && !l.level) { l.raised += 1; }
+    l.level <- high;
+    $ret 0;
+}
+$fn:"virtual_irq_line_pulse_edge"(&VirtualIrqLine l, uint64 status_word) -> int64 {
+    $if (!l.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (l.count == 16) { l.lost += 1; $ret ERR_INTR_IRQ_RING_OVERFLOW; }
+    l.st[(l.head + l.count) % 16] <- status_word; l.count += 1; l.raised += 1;
+    $ret 0;
+}
+$fn:"virtual_irq_line_pending"(&VirtualIrqLine l) -> bool { $ret l.ready && (l.level || l.count > 0); }
+# take the oldest latched edge (its status word), or acknowledge a high level (status 0, the line stays pending while high)
+$fn:"virtual_irq_line_take"(&VirtualIrqLine l, &uint64 status_word) -> int64 {
+    $if (!l.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (l.count > 0) { *status_word <- l.st[l.head]; l.head <- (l.head + 1) % 16; l.count -= 1; $ret 0; }
+    $if (l.level) { *status_word <- 0; $ret 0; }
+    *status_word <- 0;
+    $ret ERR_INTR_QUEUE_EMPTY;
+}
+
+$struct: IntrSimulator {
+    Arr[CustomIntr:8] irq; Arr[uint64:8] masked; Arr[uint64:8] latched; Arr[uint64:8] window; Arr[uint64:8] storm_tripped; uint64 n; uint64 arch;
+    uint64 spurious; uint64 storms; uint64 fired; uint64 drops; uint64 last_err; uint64 last_fault;
+}
+
+$fn:"interrupt_simulator_new"(&IntrSimulator s) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 8) { s.masked[i] <- 0; s.latched[i] <- 0; s.window[i] <- 0; s.storm_tripped[i] <- 0; i += 1; }
+    s.n <- 0; s.arch <- INTR_ARCH_X86; s.spurious <- 0; s.storms <- 0; s.fired <- 0; s.drops <- 0; s.last_err <- 0; s.last_fault <- 0;
+    $ret 0;
+}
+$fn:"interrupt_simulator_set_arch"(&IntrSimulator s, uint64 arch) -> int64 {
+    $if (arch > 3) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    s.arch <- arch; $ret 0;
+}
+$fn:"interrupt_simulator_slot"(&IntrSimulator s, uint64 vector) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.n) { $if (s.irq[i].vector == vector) { $ret i as int64; } i += 1; }
+    $ret 0 - 1;
+}
+$fn:"interrupt_simulator_bind"(&IntrSimulator s, &CustomIntr irq) -> int64 {
+    $if (irq.vector == 0 || !irq.registered) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (s.n == 8) { $ret ERR_INTR_IRQ_RING_OVERFLOW; }
+    $if (interrupt_simulator_slot(s, irq.vector) >= 0) { $ret ERR_INTR_VECTOR_COLLISION; }
+    s.irq[s.n] <- *irq; s.masked[s.n] <- 0; s.latched[s.n] <- 0; s.window[s.n] <- 0; s.storm_tripped[s.n] <- 0; s.n += 1;
+    $ret 0;
+}
+# vector numbers an architecture can deliver to the simulator, exceptions included: x86 0 to 255, AArch64 0 to 1019, RISC-V 0 to 1023 (cause, PLIC source or AIA identity), Cortex-M 1 to 255
+$fn:"interrupt_simulator_vector_valid"(uint64 arch, uint64 vector) -> bool {
+    $if (arch == INTR_ARCH_X86) { $ret vector <= 255; }
+    $if (arch == INTR_ARCH_AARCH64) { $ret vector <= 1019; }
+    $if (arch == INTR_ARCH_RISCV) { $ret vector <= 1023; }
+    $ret vector >= 1 && vector <= 255;
+}
+$fn:"interrupt_simulator_fire_vector"(&IntrSimulator s, uint64 vector_id, uint64 err_code, uint64 fault_addr) -> IntrRes[uint64] {
+    $var: int64 i <- 0; $var: IntrRes[uint64] r <- IntrRes[uint64]::Ok(0); $var: uint64 code <- 0; $var: uint64 idx <- 0;
+    $if (!interrupt_simulator_vector_valid(s.arch, vector_id)) { $ret IntrRes[uint64]::Err(ERR_INTR_ARGUMENT_INVALID); }
+    $if (err_code != 0 && !vector_has_cpu_error_code(s.arch, vector_id)) { $ret IntrRes[uint64]::Err(ERR_INTR_ARGUMENT_INVALID); }
+    i <- interrupt_simulator_slot(s, vector_id);
+    $if (i < 0) { s.spurious += 1; $ret IntrRes[uint64]::Err(ERR_INTR_IRQ_DOMAIN_MISSING); }
+    idx <- i as uint64;
+    s.last_err <- err_code; s.last_fault <- fault_addr;
+    $if (s.masked[idx] != 0) {
+        s.drops += 1;
+        $if (s.irq[idx].trigger <= 1) { s.latched[idx] <- 1; }
+        $ret IntrRes[uint64]::Ok(0);
+    }
+    r <- custom_interrupt_trigger_sync(&s.irq[idx], vector_id);
+    code <- intr_res_code(r);
+    $if (code != 0) { $ret r; }
+    s.fired += 1;
+    $if (intr_res_or(r, 0) == 0) { s.spurious += 1; }
+    $if (intr_res_or(r, 0) == 2 && s.irq[idx].trigger >= 2) { s.masked[idx] <- 1; }
+    $ret r;
+}
+# storm: burst fires through the storm limit of the bound interrupt (a limit of 0 disables the breaker); the line is masked when the limit trips. Answers the deliveries made.
+$fn:"interrupt_simulator_inject_storm"(&IntrSimulator s, uint64 vector_id, uint64 burst_count) -> IntrRes[uint64] {
+    $var: int64 i <- interrupt_simulator_slot(s, vector_id); $var: uint64 idx <- 0; $var: uint64 n <- 0; $var: IntrRes[uint64] r <- IntrRes[uint64]::Ok(0);
+    $if (i < 0) { $ret IntrRes[uint64]::Err(ERR_INTR_IRQ_DOMAIN_MISSING); }
+    idx <- i as uint64;
+    $while (n < burst_count) {
+        $if (s.masked[idx] != 0) { $ret IntrRes[uint64]::Ok(n); }
+        s.window[idx] += 1;
+        $if (s.irq[idx].storm_hz != 0 && intr_storm(s.window[idx], s.irq[idx].storm_hz)) {
+            s.masked[idx] <- 1; s.storm_tripped[idx] <- 1; s.storms += 1;
+            $ret IntrRes[uint64]::Ok(n);
+        }
+        r <- interrupt_simulator_fire_vector(s, vector_id, 0, 0);
+        $if (intr_res_code(r) != 0) { $ret r; }
+        n += 1;
+    }
+    $ret IntrRes[uint64]::Ok(n);
+}
+$fn:"interrupt_simulator_inject_spurious"(&IntrSimulator s, uint64 spurious_vec) -> int64 {
+    $if (spurious_vec > 1023) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    s.spurious += 1; $ret 0;
+}
+$fn:"interrupt_simulator_is_masked"(&IntrSimulator s, uint64 vector_id) -> bool {
+    $var: int64 i <- interrupt_simulator_slot(s, vector_id);
+    $if (i < 0) { $ret false; }
+    $ret s.masked[i as uint64] != 0;
+}
+# runs the queued bottom halves of the vector, then unmasks a level source that the bottom half service released (a storm tripped line stays masked until reset)
+$fn:"interrupt_simulator_complete_bottom_half"(&IntrSimulator s, uint64 vector_id) -> int64 {
+    $var: int64 i <- interrupt_simulator_slot(s, vector_id); $var: uint64 idx <- 0; $var: uint64 budget <- 16; $var: uint64 n <- 0;
+    $if (i < 0) { $ret ERR_INTR_IRQ_DOMAIN_MISSING; }
+    idx <- i as uint64;
+    $if (s.irq[idx].coalesce != 0) { budget <- s.irq[idx].coalesce; }
+    n <- custom_interrupt_run_bottom_half(&s.irq[idx], budget);
+    $if (s.storm_tripped[idx] == 0) { s.masked[idx] <- 0; }
+    $ret 0;
+}
+$fn:"interrupt_simulator_reset_storm"(&IntrSimulator s, uint64 vector_id) -> int64 {
+    $var: int64 i <- interrupt_simulator_slot(s, vector_id);
+    $if (i < 0) { $ret ERR_INTR_IRQ_DOMAIN_MISSING; }
+    s.window[i as uint64] <- 0; s.storm_tripped[i as uint64] <- 0; s.masked[i as uint64] <- 0;
+    $ret 0;
+}
+$fn:"interrupt_simulator_can_preempt"(&IntrSimulator s, uint64 outer_vector, uint64 inner_vector) -> bool {
+    $var: int64 o <- interrupt_simulator_slot(s, outer_vector); $var: int64 n <- interrupt_simulator_slot(s, inner_vector);
+    $if (o < 0 || n < 0) { $ret false; }
+    $if (s.arch == INTR_ARCH_X86 || s.arch == INTR_ARCH_RISCV) { $ret false; }
+    $ret s.irq[n as uint64].priority < s.irq[o as uint64].priority;
+}
+$fn:"interrupt_simulator_fired"(&IntrSimulator s, uint64 vector_id) -> uint64 {
+    $var: int64 i <- interrupt_simulator_slot(s, vector_id);
+    $if (i < 0) { $ret 0; }
+    $ret s.irq[i as uint64].fired;
+}

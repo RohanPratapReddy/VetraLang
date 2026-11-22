@@ -1,0 +1,55 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::interrupts;
+$fn:"logged"(&RegBus b, uint64 i, uint64 addr, uint64 v) -> bool { $ret regbus_log_addr(b, i) == addr && regbus_log_value(b, i) == v; }
+$fn:"main"() -> int64 {
+    $var: RegBus b; $var: PlicHw p; $var: ClintHw c; $var: Imsic m; $var: Aplic a; $var: uint64 v <- 0;
+    tk_init();
+    # ---- PLIC, hart context 1 with 40 sources
+    regbus_sim_new(&b); regbus_sim_preset(&b, 0x14, 7); regbus_sim_preset(&b, 0x2080, 0xFFFFFFFF); regbus_sim_preset(&b, 0x201000, 5);
+    tk_check("plic init clears priorities enables threshold", riscv_plic_init(&b, &p, 40, 1) == 0 && regbus_sim_peek(&b, 0x14) == 0 && regbus_sim_peek(&b, 0x2080) == 0 && regbus_sim_peek(&b, 0x2084) == 0 && regbus_sim_peek(&b, 0x201000) == 0 && regbus_sim_peek(&b, 0xA0) == 0);
+    tk_check("plic enable source", riscv_plic_hw_enable_source(&b, &p, 5, 3) == 0 && regbus_sim_peek(&b, 0x14) == 3 && regbus_sim_peek(&b, 0x2080) == 0x20);
+    tk_check("plic enable second word", riscv_plic_hw_enable_source(&b, &p, 35, 2) == 0 && regbus_sim_peek(&b, 0x8C) == 2 && regbus_sim_peek(&b, 0x2084) == 8 && regbus_sim_peek(&b, 0x2080) == 0x20);
+    tk_check("plic disable source", riscv_plic_hw_disable_source(&b, &p, 5) == 0 && regbus_sim_peek(&b, 0x2080) == 0 && regbus_sim_peek(&b, 0x2084) == 8);
+    tk_check("plic threshold", riscv_plic_hw_set_threshold(&b, &p, 4) == 0 && regbus_sim_peek(&b, 0x201000) == 4 && riscv_plic_hw_set_threshold(&b, &p, 8) == ERR_INTR_ARGUMENT_INVALID);
+    regbus_sim_preset(&b, 0x201004, 35);
+    tk_check("plic claim and complete", riscv_plic_hw_claim(&b, &p, &v) == 0 && v == 35 && riscv_plic_hw_complete(&b, &p, 35) == 0 && regbus_log_addr(&b, regbus_log_count(&b) - 1) == 0x201004 && regbus_log_value(&b, regbus_log_count(&b) - 1) == 35);
+    tk_check("plic refusals", riscv_plic_hw_enable_source(&b, &p, 0, 1) == ERR_INTR_ARGUMENT_INVALID && riscv_plic_hw_enable_source(&b, &p, 41, 1) == ERR_INTR_ARGUMENT_INVALID && riscv_plic_hw_enable_source(&b, &p, 5, 0) == ERR_INTR_ARGUMENT_INVALID && riscv_plic_hw_enable_source(&b, &p, 5, 8) == ERR_INTR_ARGUMENT_INVALID
+        && riscv_plic_hw_complete(&b, &p, 0) == ERR_INTR_ARGUMENT_INVALID && riscv_plic_init(&b, &p, 0, 0) == ERR_INTR_ARGUMENT_INVALID && riscv_plic_init(&b, &p, 1024, 0) == ERR_INTR_ARGUMENT_INVALID && riscv_plic_init(&b, &p, 4, 15872) == ERR_INTR_ARGUMENT_INVALID);
+    p.ready <- false;
+    tk_check("plic before init", riscv_plic_hw_claim(&b, &p, &v) == ERR_INTR_NOT_INITIALIZED && v == 0 && riscv_plic_hw_enable_source(&b, &p, 1, 1) == ERR_INTR_NOT_INITIALIZED);
+    # ---- CLINT, three harts
+    regbus_sim_new(&b); regbus_sim_preset(&b, 0x4, 1);
+    tk_check("clint init", riscv_clint_init(&b, &c, 3) == 0 && regbus_sim_peek(&b, 0x4) == 0 && regbus_sim_peek(&b, 0x4000) == 0xFFFFFFFFFFFFFFFF && regbus_sim_peek(&b, 0x4008) == 0xFFFFFFFFFFFFFFFF && regbus_sim_peek(&b, 0x4010) == 0xFFFFFFFFFFFFFFFF);
+    tk_check("clint timer compare", riscv_clint_set_timer_cmp(&b, &c, 1, 0x123456789ABC) == 0 && regbus_sim_peek(&b, 0x4008) == 0x123456789ABC && regbus_sim_peek(&b, 0x4000) == 0xFFFFFFFFFFFFFFFF);
+    tk_check("clint ipi", riscv_clint_raise_ipi(&b, &c, 2) == 0 && regbus_sim_peek(&b, 0x8) == 1 && riscv_clint_clear_ipi(&b, &c, 2) == 0 && regbus_sim_peek(&b, 0x8) == 0);
+    regbus_sim_preset(&b, 0xBFF8, 777);
+    tk_check("clint time and refusals", riscv_clint_read_time(&b, &c, &v) == 0 && v == 777 && riscv_clint_raise_ipi(&b, &c, 3) == ERR_INTR_ARGUMENT_INVALID && riscv_clint_set_timer_cmp(&b, &c, 3, 1) == ERR_INTR_ARGUMENT_INVALID && riscv_clint_init(&b, &c, 0) == ERR_INTR_ARGUMENT_INVALID && riscv_clint_init(&b, &c, 4096) == ERR_INTR_ARGUMENT_INVALID);
+    c.ready <- false;
+    tk_check("clint before init", riscv_clint_raise_ipi(&b, &c, 0) == ERR_INTR_NOT_INITIALIZED && riscv_clint_read_time(&b, &c, &v) == ERR_INTR_NOT_INITIALIZED);
+    # ---- IMSIC through indirect CSRs
+    regbus_sim_new(&b);
+    tk_check("imsic init", riscv_imsic_init(&b, &m, 0x28000000, 2) == 0 && logged(&b, 0, 0x150, 0x72) && logged(&b, 1, 0x151, 0) && logged(&b, 2, 0x150, 0x70) && logged(&b, 3, 0x151, 1));
+    regbus_sim_preset(&b, 0x151, 0x100); regbus_log_clear(&b);
+    tk_check("imsic enable id", riscv_imsic_enable_id(&b, &m, 70) == 0 && logged(&b, 0, 0x150, 0xC2) && logged(&b, 1, 0x150, 0xC2) && logged(&b, 2, 0x151, 0x140));
+    tk_check("imsic enable low id", riscv_imsic_enable_id(&b, &m, 1) == 0 && logged(&b, 3, 0x150, 0xC0));
+    regbus_sim_preset(&b, 0x15C, (5 <&s 16) | 5);
+    tk_check("imsic claim", riscv_imsic_claim(&b, &m, &v) == 0 && riscv_imsic_eiid_of(v) == 5 && v == 0x50005 && regbus_sim_peek(&b, 0x15C) == 0);
+    tk_check("imsic claim when idle", riscv_imsic_claim(&b, &m, &v) == 0 && v == 0 && riscv_imsic_eiid_of(v) == 0);
+    tk_check("imsic addresses", riscv_imsic_msi_address(0x28000000, 2, 0) == 0x28002000 && riscv_imsic_msi_address(0x28000000, 2, 1) == 0x28003000 && riscv_imsic_msi_address(0x28000800, 0, 0) == 0 && riscv_imsic_msi_address(0x28000000, 0, 64) == 0);
+    tk_check("imsic refusals", riscv_imsic_enable_id(&b, &m, 0) == ERR_INTR_ARGUMENT_INVALID && riscv_imsic_enable_id(&b, &m, 2048) == ERR_INTR_ARGUMENT_INVALID && riscv_imsic_init(&b, &m, 0x28000010, 0) == ERR_INTR_ARGUMENT_INVALID);
+    m.ready <- false;
+    tk_check("imsic before init", riscv_imsic_claim(&b, &m, &v) == ERR_INTR_NOT_INITIALIZED && riscv_imsic_enable_id(&b, &m, 3) == ERR_INTR_NOT_INITIALIZED);
+    # ---- APLIC, 40 sources
+    regbus_sim_new(&b); regbus_sim_preset(&b, 0x0028, 9);
+    tk_check("aplic init", riscv_aplic_init(&b, &a, 40) == 0 && regbus_sim_peek(&b, 0x0028) == 0 && regbus_sim_peek(&b, 0x1F00) == 0xFFFFFFFF && regbus_sim_peek(&b, 0x1F04) == 0xFFFFFFFF && regbus_sim_peek(&b, 0x0000) == 0x100 && logged(&b, 0, 0, 0));
+    tk_check("aplic direct source", riscv_aplic_configure_source(&b, &a, 10, 3, 2, 20) == 0 && regbus_sim_peek(&b, 0x0028) == 7 && regbus_sim_peek(&b, 0x3028) == 0x80014 && regbus_sim_peek(&b, 0x1EDC) == 10);
+    tk_check("aplic trigger encodings", riscv_aplic_configure_source(&b, &a, 1, 0, 0, 1) == 0 && regbus_sim_peek(&b, 0x0004) == 4 && riscv_aplic_configure_source(&b, &a, 1, 1, 0, 1) == 0 && regbus_sim_peek(&b, 0x0004) == 5 && riscv_aplic_configure_source(&b, &a, 1, 2, 0, 1) == 0 && regbus_sim_peek(&b, 0x0004) == 6);
+    tk_check("aplic msi mode", riscv_aplic_set_domain_mode(&b, &a, 1) == 0 && regbus_sim_peek(&b, 0x0000) == 0x104 && a.msi && riscv_aplic_configure_source(&b, &a, 10, 3, 2, 0x45) == 0 && regbus_sim_peek(&b, 0x3028) == 0x80045);
+    tk_check("aplic msi range", riscv_aplic_configure_source(&b, &a, 10, 3, 2, 0) == ERR_INTR_ARGUMENT_INVALID && riscv_aplic_configure_source(&b, &a, 10, 3, 2, 2048) == ERR_INTR_ARGUMENT_INVALID && riscv_aplic_configure_source(&b, &a, 10, 3, 2, 2047) == 0);
+    tk_check("aplic back to direct", riscv_aplic_set_domain_mode(&b, &a, 0) == 0 && regbus_sim_peek(&b, 0x0000) == 0x100 && !a.msi && riscv_aplic_configure_source(&b, &a, 10, 3, 2, 256) == ERR_INTR_ARGUMENT_INVALID && riscv_aplic_set_domain_mode(&b, &a, 2) == ERR_INTR_ARGUMENT_INVALID);
+    tk_check("aplic refusals", riscv_aplic_configure_source(&b, &a, 0, 0, 0, 1) == ERR_INTR_ARGUMENT_INVALID && riscv_aplic_configure_source(&b, &a, 41, 0, 0, 1) == ERR_INTR_ARGUMENT_INVALID && riscv_aplic_configure_source(&b, &a, 1, 4, 0, 1) == ERR_INTR_ARGUMENT_INVALID && riscv_aplic_configure_source(&b, &a, 1, 0, 0x4000, 1) == ERR_INTR_ARGUMENT_INVALID && riscv_aplic_init(&b, &a, 0) == ERR_INTR_ARGUMENT_INVALID && riscv_aplic_init(&b, &a, 1024) == ERR_INTR_ARGUMENT_INVALID);
+    a.ready <- false;
+    tk_check("aplic before init", riscv_aplic_set_domain_mode(&b, &a, 1) == ERR_INTR_NOT_INITIALIZED && riscv_aplic_configure_source(&b, &a, 1, 0, 0, 1) == ERR_INTR_NOT_INITIALIZED);
+    $ret tk_finish();
+}

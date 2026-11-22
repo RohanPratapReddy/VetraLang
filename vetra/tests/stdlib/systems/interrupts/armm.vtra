@@ -1,0 +1,27 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::interrupts;
+$fn:"logged"(&RegBus b, uint64 i, uint64 addr, uint64 v) -> bool { $ret regbus_log_addr(b, i) == addr && regbus_log_value(b, i) == v; }
+$fn:"main"() -> int64 {
+    $var: RegBus scs; $var: RegBus mem; $var: IvtBuilder t; $var: uint64 v <- 0;
+    tk_init();
+    tk_check("alignment rule", ivt_builder_new(&t, 16) == 0 && ivt_builder_alignment(&t) == 128 && ivt_builder_new(&t, 32) == 0 && ivt_builder_alignment(&t) == 128 && ivt_builder_new(&t, 33) == 0 && ivt_builder_alignment(&t) == 256 && ivt_builder_new(&t, 48) == 0 && ivt_builder_alignment(&t) == 256 && ivt_builder_new(&t, 256) == 0 && ivt_builder_alignment(&t) == 1024);
+    tk_check("count limits", ivt_builder_new(&t, 15) == ERR_INTR_ARGUMENT_INVALID && ivt_builder_new(&t, 257) == ERR_INTR_ARGUMENT_INVALID);
+    ivt_builder_new(&t, 48);
+    tk_check("slot rules", ivt_builder_register_slot(&t, 1, 0x08000101) == 0 && ivt_builder_register_slot(&t, 14, 0x08000201) == 0 && ivt_builder_register_slot(&t, 2, 0x08000200) == ERR_INTR_ARGUMENT_INVALID && ivt_builder_register_slot(&t, 0, 0x08000201) == ERR_INTR_ARGUMENT_INVALID
+        && ivt_builder_register_slot(&t, 48, 0x08000201) == ERR_INTR_ARGUMENT_INVALID && ivt_builder_register_slot(&t, 14, 0x08000301) == ERR_INTR_IRQ_DOMAIN_MISSING && ivt_builder_register_slot(&t, 3, 0x100000001) == ERR_INTR_ARGUMENT_INVALID);
+    regbus_sim_new(&scs); regbus_sim_new(&mem);
+    tk_check("install needs a stack", ivt_builder_install_vector_base(&scs, &mem, &t, 0x20000100) == ERR_INTR_ARGUMENT_INVALID && ivt_builder_set_stack_top(&t, 0x20010002) == ERR_INTR_ARGUMENT_INVALID && ivt_builder_set_stack_top(&t, 0) == ERR_INTR_ARGUMENT_INVALID);
+    ivt_builder_set_stack_top(&t, 0x20010000);
+    tk_check("install misaligned", ivt_builder_install_vector_base(&scs, &mem, &t, 0x20000080) == ERR_INTR_ARGUMENT_INVALID && regbus_log_count(&scs) == 0 && regbus_log_count(&mem) == 0);
+    tk_check("install writes the table then VTOR", ivt_builder_install_vector_base(&scs, &mem, &t, 0x20000100) == 0 && regbus_sim_peek(&mem, 0x20000100) == 0x20010000 && regbus_sim_peek(&mem, 0x20000104) == 0x08000101 && regbus_sim_peek(&mem, 0x20000138) == 0x08000201 && regbus_sim_peek(&mem, 0x20000108) == 0 && regbus_log_count(&mem) == 48 && logged(&scs, 0, 0xE000ED08, 0x20000100));
+    tk_check("install without reset handler", ivt_builder_new(&t, 16) == 0 && ivt_builder_set_stack_top(&t, 0x20010000) == 0 && ivt_builder_install_vector_base(&scs, &mem, &t, 0x20000100) == ERR_INTR_ARGUMENT_INVALID);
+    regbus_sim_new(&scs);
+    tk_check("pendsv", arm_nvic_trigger_pendsv(&scs) == 0 && logged(&scs, 0, 0xE000ED04, 0x10000000));
+    tk_check("systick configure", cortex_msys_tick_configure(&scs, 0x1869F, true, true) == 0 && logged(&scs, 1, 0xE000E010, 0) && logged(&scs, 2, 0xE000E014, 0x1869F) && logged(&scs, 3, 0xE000E018, 0) && logged(&scs, 4, 0xE000E010, 7));
+    tk_check("systick external clock without interrupt", cortex_msys_tick_configure(&scs, 0xFFFFFF, false, false) == 0 && regbus_sim_peek(&scs, 0xE000E010) == 1 && regbus_sim_peek(&scs, 0xE000E014) == 0xFFFFFF);
+    tk_check("systick reload range", cortex_msys_tick_configure(&scs, 0, true, true) == ERR_INTR_ARGUMENT_INVALID && cortex_msys_tick_configure(&scs, 0x1000000, true, true) == ERR_INTR_ARGUMENT_INVALID);
+    regbus_sim_preset(&scs, 0xE000E018, 0xFF123456);
+    tk_check("systick current value is 24 bit", cortex_msys_tick_current_value(&scs, &v) == 0 && v == 0x123456);
+    $ret tk_finish();
+}

@@ -1,0 +1,111 @@
+$lang: 9;
+# awaiter.vtra : IrqAwaiter (docs/std/systems/std-interrupts-library.md section 10). Per vector ring of completions; the top half side (post) never blocks: a full ring drops the event,
+# counts it in lost_events, and the sequence number still advances so a consumer sees the gap. try_next polls; next waits; next_batch drains up to a count; close ends delivery.
+# The hosted source is a signal: irq_awaiter_for_signal blocks the signal, opens a signalfd, and next waits for it with poll (the timeout of the awaiter applies; a timeout
+# of -1 waits without limit). An awaiter without a source can only time out when empty. The async handles of the document become blocking waits with an explicit timeout.
+$import: ../errors;
+$import: ../hostsig;
+$import: $sc::os_services;
+
+$struct: IrqCompletion { uint64 vector_id; uint64 sequence; uint64 status_word; uint64 timestamp_ns; uint64 user_ctx; }
+$struct: IrqAwaiter {
+    Arr[uint64:256] seq; Arr[uint64:256] st; Arr[uint64:256] ts; Arr[uint64:256] cx;
+    uint64 head; uint64 count; uint64 cap; uint64 vector; uint64 next_seq; uint64 lost; int64 timeout_ns; bool closed; bool ready; int64 sfd; bool has_sfd; uint64 sigbit; bool was_blocked;
+}
+
+$fn:"irq_awaiter_for_vector"(&IrqAwaiter a, uint64 vector_id, uint64 ring_cap) -> int64 {
+    $if (ring_cap < 1 || ring_cap > 256) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    a.head <- 0; a.count <- 0; a.cap <- ring_cap; a.vector <- vector_id; a.next_seq <- 0; a.lost <- 0; a.timeout_ns <- 0 - 1; a.closed <- false; a.ready <- true; a.has_sfd <- false; a.sfd <- 0 - 1; a.sigbit <- 0; a.was_blocked <- false;
+    $ret 0;
+}
+# top half side: queue one completion (or count it lost); sequence numbers count every raised event
+$fn:"irq_awaiter_post"(&IrqAwaiter a, uint64 status_word, uint64 timestamp_ns, uint64 user_ctx) -> int64 {
+    $var: uint64 slot <- 0; $var: uint64 s <- 0;
+    $if (!a.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (a.closed) { $ret ERR_INTR_CLOSED; }
+    s <- a.next_seq; a.next_seq += 1;
+    $if (a.count == a.cap) { a.lost += 1; $ret 0; }
+    slot <- (a.head + a.count) % a.cap;
+    a.seq[slot] <- s; a.st[slot] <- status_word; a.ts[slot] <- timestamp_ns; a.cx[slot] <- user_ctx; a.count += 1;
+    $ret 0;
+}
+$fn:"irq_awaiter_try_next"(&IrqAwaiter a, &IrqCompletion out) -> int64 {
+    $if (!a.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (a.count == 0) { $if (a.closed) { $ret ERR_INTR_CLOSED; } $ret ERR_INTR_QUEUE_EMPTY; }
+    out.vector_id <- a.vector; out.sequence <- a.seq[a.head]; out.status_word <- a.st[a.head]; out.timestamp_ns <- a.ts[a.head]; out.user_ctx <- a.cx[a.head];
+    a.head <- (a.head + 1) % a.cap; a.count -= 1;
+    $ret 0;
+}
+$fn:"irq_awaiter_lost_events"(&IrqAwaiter a) -> uint64 { $ret a.lost; }
+$fn:"irq_awaiter_timeout"(&IrqAwaiter a, int64 timeout_ns) -> int64 { a.timeout_ns <- timeout_ns; $ret 0; }
+# hosted source: block the signal, remember whether it was blocked before, open a signalfd for it
+$fn:"irq_awaiter_for_signal"(&IrqAwaiter a, uint64 sig, uint64 ring_cap) -> int64 {
+    $var: uint64 old <- 0; $var: int64 r <- 0; $var: int64 fd <- 0;
+    r <- irq_awaiter_for_vector(a, sig, ring_cap); $if (r != 0) { $ret r; }
+    $if (host_sig_bit(sig) == 0 || sig == 9 || sig == 19) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    r <- host_sigmask_block(host_sig_bit(sig), &old); $if (r != 0) { $ret r; }
+    fd <- host_signalfd_open(host_sig_bit(sig));
+    $if (fd < 0) { host_sigmask_replace(old, &old); $ret ERR_INTR_HOST_CALL_FAILED; }
+    a.sfd <- fd; a.has_sfd <- true; a.sigbit <- host_sig_bit(sig); a.was_blocked <- (old & host_sig_bit(sig)) != 0;
+    $ret 0;
+}
+# move every pending signal record into the ring (status word: the signal number)
+$fn:"irq_awaiter_pump"(&IrqAwaiter a) -> uint64 {
+    $var: uint64 sig <- 0; $var: uint64 n <- 0; $var: int64 r <- 0;
+    $if (!a.has_sfd) { $ret 0; }
+    r <- host_signalfd_read(a.sfd, &sig);
+    $while (r == 0) { irq_awaiter_post(a, sig, 0, 0); n += 1; r <- host_signalfd_read(a.sfd, &sig); }
+    $ret n;
+}
+$fn:"irq_awaiter_wait_fd"(&IrqAwaiter a, int64 ms) -> int64 {
+    $var: Arr[uint64:1] pfd; $var: int64 r <- 0;
+    pfd[0] <- (a.sfd as uint64 & 0xFFFFFFFF) | (1 <&s 32);
+    r <- $sys_call(7, &pfd[0], 1, ms);
+    $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    $if (r == 0) { $ret ERR_INTR_WAIT_TIMEOUT; }
+    $ret 0;
+}
+# next: a queued completion at once; otherwise pump the signalfd and wait on it up to the awaiter timeout. Closed and empty answers ERR_INTR_CLOSED.
+$fn:"irq_awaiter_next"(&IrqAwaiter a, &IrqCompletion out) -> int64 {
+    $var: int64 r <- 0; $var: int64 ms <- 0 - 1;
+    $while (true) {
+        r <- irq_awaiter_try_next(a, out);
+        $if (r != ERR_INTR_QUEUE_EMPTY) { $ret r; }
+        irq_awaiter_pump(a);
+        r <- irq_awaiter_try_next(a, out);
+        $if (r != ERR_INTR_QUEUE_EMPTY) { $ret r; }
+        $if (!a.has_sfd) { $ret ERR_INTR_WAIT_TIMEOUT; }
+        $if (a.timeout_ns >= 0) { ms <- (((a.timeout_ns as uint64) + 999999) // 1000000) as int64; }
+        r <- irq_awaiter_wait_fd(a, ms);
+        $if (r != 0) { $ret r; }
+    }
+    $ret ERR_INTR_HOST_CALL_FAILED;
+}
+# next_batch: drain up to max completions into seqs and statuses (both slices bound the count); n receives how many
+$fn:"irq_awaiter_next_batch"(&IrqAwaiter a, uint64 max, &[uint64] seqs, &[uint64] statuses, &uint64 n) -> int64 {
+    $var: IrqCompletion c; $var: uint64 got <- 0; $var: int64 r <- 0;
+    *n <- 0;
+    $if (max == 0 || max > seqs.len || max > statuses.len) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    r <- irq_awaiter_next(a, &c);
+    $if (r != 0) { $ret r; }
+    seqs[0] <- c.sequence; statuses[0] <- c.status_word; got <- 1;
+    $while (got < max) {
+        r <- irq_awaiter_try_next(a, &c);
+        $if (r != 0) { *n <- got; $ret 0; }
+        seqs[got] <- c.sequence; statuses[got] <- c.status_word; got += 1;
+    }
+    *n <- got;
+    $ret 0;
+}
+# close: no more posts; a signal source is released (its signal is unblocked again when the awaiter was the one that blocked it). Closing twice answers ERR_INTR_CLOSED.
+$fn:"irq_awaiter_close"(&IrqAwaiter a) -> int64 {
+    $var: uint64 old <- 0;
+    $if (!a.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (a.closed) { $ret ERR_INTR_CLOSED; }
+    a.closed <- true;
+    $if (a.has_sfd) {
+        host_signalfd_close(a.sfd); a.has_sfd <- false;
+        $if (!a.was_blocked) { host_sigmask_unblock(a.sigbit, &old); }
+    }
+    $ret 0;
+}

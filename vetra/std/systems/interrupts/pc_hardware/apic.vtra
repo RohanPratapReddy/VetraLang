@@ -1,0 +1,142 @@
+$lang: 9;
+# apic.vtra : the local APIC driver over RegBus (Intel SDM volume 3 chapter 10, "Advanced Programmable Interrupt Controller").
+# xAPIC: 32 bit registers at MMIO offsets (ID 0x20, TPR 0x80, EOI 0xB0, SVR 0xF0, ICR 0x300/0x310, LVT timer 0x320, initial count 0x380, current count 0x390, divide 0x3E0).
+# x2APIC: the same registers as MSRs 0x800 + offset / 16 (64 bit values), one 64 bit ICR at MSR 0x830 (destination in bits 63:32), SELF_IPI at 0x83F.
+# IA32_APIC_BASE (MSR 0x1B): bit 8 BSP, bit 10 EXTD (x2APIC mode), bit 11 EN (global enable). IA32_TSC_DEADLINE is MSR 0x6E0.
+$import: ../errors;
+$import: ../regbus;
+
+$const: uint64 APIC_OFF_ID <- 0x20;
+$const: uint64 APIC_OFF_TPR <- 0x80;
+$const: uint64 APIC_OFF_EOI <- 0xB0;
+$const: uint64 APIC_OFF_SVR <- 0xF0;
+$const: uint64 APIC_OFF_ICR_LOW <- 0x300;
+$const: uint64 APIC_OFF_ICR_HIGH <- 0x310;
+$const: uint64 APIC_OFF_LVT_TIMER <- 0x320;
+$const: uint64 APIC_OFF_INITIAL_COUNT <- 0x380;
+$const: uint64 APIC_OFF_CURRENT_COUNT <- 0x390;
+$const: uint64 APIC_OFF_DIVIDE <- 0x3E0;
+$const: uint64 APIC_MSR_BASE <- 0x1B;
+$const: uint64 APIC_MSR_TSC_DEADLINE <- 0x6E0;
+$const: uint64 APIC_MSR_ICR <- 0x830;
+$const: uint64 APIC_MSR_SELF_IPI <- 0x83F;
+$const: uint64 APIC_ICR_FIXED <- 0;
+$const: uint64 APIC_ICR_NMI <- 0x400;
+$const: uint64 APIC_ICR_LOGICAL <- 0x800;
+$const: uint64 APIC_ICR_PENDING <- 0x1000;
+$const: uint64 APIC_ICR_ASSERT <- 0x4000;
+$const: uint64 APIC_ICR_ALL_BUT_SELF <- 0xC0000;
+$const: uint64 APIC_LVT_MASKED <- 0x10000;
+$const: uint64 APIC_LVT_PERIODIC <- 0x20000;
+$const: uint64 APIC_LVT_DEADLINE <- 0x40000;
+$const: uint64 APIC_BASE_EN <- 0x800;
+$const: uint64 APIC_BASE_EXTD <- 0x400;
+
+$struct: Apic { bool x2; bool ready; bool deadline_ok; uint64 timer_hz; }
+
+$fn:"apic_new"(&Apic a, bool x2) -> int64 { a.x2 <- x2; a.ready <- true; a.deadline_ok <- false; a.timer_hz <- 0; $ret 0; }
+# address of register off: the MMIO offset, or the MSR number in x2APIC mode
+$fn:"apic_addr"(&Apic a, uint64 off) -> uint64 { $if (a.x2) { $ret 0x800 + (off >&s 4); } $ret off; }
+$fn:"apic_width"(&Apic a) -> uint64 { $if (a.x2) { $ret 8; } $ret 4; }
+$fn:"apic_reg_read"(&RegBus b, &Apic a, uint64 off, &uint64 out) -> int64 { $ret regbus_read(b, apic_addr(a, off), apic_width(a), out); }
+$fn:"apic_reg_write"(&RegBus b, &Apic a, uint64 off, uint64 v) -> int64 { $ret regbus_write(b, apic_addr(a, off), apic_width(a), v); }
+
+# interrupt command register: xAPIC writes the destination half first and the low half (which sends) second, then waits for the delivery status bit to clear;
+# x2APIC sends with one 64 bit write
+$fn:"apic_icr_send"(&RegBus b, &Apic a, uint64 dest, uint64 low) -> int64 {
+    $var: uint64 st <- 0; $var: uint64 n <- 0; $var: int64 r <- 0;
+    $if (!a.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (a.x2) { $ret regbus_write(b, APIC_MSR_ICR, 8, ((dest & 0xFFFFFFFF) <&s 32) | (low & 0xFFFFFFFF)); }
+    r <- regbus_write(b, APIC_OFF_ICR_HIGH, 4, (dest & 0xFF) <&s 24);
+    $if (r != 0) { $ret r; }
+    r <- regbus_write(b, APIC_OFF_ICR_LOW, 4, low & 0xFFFFFFFF);
+    $if (r != 0) { $ret r; }
+    $while (n < 1000) {
+        r <- regbus_read(b, APIC_OFF_ICR_LOW, 4, &st);
+        $if (r != 0) { $ret r; }
+        $if ((st & APIC_ICR_PENDING) == 0) { $ret 0; }
+        n += 1;
+    }
+    $ret ERR_INTR_IPI_TIMEOUT;
+}
+
+# valid divide configuration encodings (bits 3, 1, 0 select divide by 2, 4, 8, 16, 32, 64, 128 or 1)
+$fn:"apic_divide_valid"(uint64 cfg) -> bool { $ret cfg <= 3 || (cfg >= 8 && cfg <= 11); }
+$fn:"apic_divide_factor"(uint64 cfg) -> uint64 {
+    $switch (cfg) {
+        $case 0: { $ret 2; } $case 1: { $ret 4; } $case 2: { $ret 8; } $case 3: { $ret 16; }
+        $case 8: { $ret 32; } $case 9: { $ret 64; } $case 10: { $ret 128; } $case 11: { $ret 1; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+
+# one shot timer: divide configuration, LVT entry (vector, one shot mode, unmasked), then the initial count which starts it
+$fn:"local_apic_start_oneshot_timer"(&RegBus b, &Apic a, uint64 vector, uint64 ticks, uint64 divide_cfg) -> int64 {
+    $var: int64 r <- 0;
+    $if (!a.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (vector < 16 || vector > 255 || ticks == 0 || ticks > 0xFFFFFFFF || !apic_divide_valid(divide_cfg)) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    r <- apic_reg_write(b, a, APIC_OFF_DIVIDE, divide_cfg); $if (r != 0) { $ret r; }
+    r <- apic_reg_write(b, a, APIC_OFF_LVT_TIMER, vector); $if (r != 0) { $ret r; }
+    $ret apic_reg_write(b, a, APIC_OFF_INITIAL_COUNT, ticks);
+}
+$fn:"local_apic_start_periodic_timer"(&RegBus b, &Apic a, uint64 vector, uint64 ticks, uint64 divide_cfg) -> int64 {
+    $var: int64 r <- 0;
+    $if (!a.ready) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (vector < 16 || vector > 255 || ticks == 0 || ticks > 0xFFFFFFFF || !apic_divide_valid(divide_cfg)) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    r <- apic_reg_write(b, a, APIC_OFF_DIVIDE, divide_cfg); $if (r != 0) { $ret r; }
+    r <- apic_reg_write(b, a, APIC_OFF_LVT_TIMER, vector | APIC_LVT_PERIODIC); $if (r != 0) { $ret r; }
+    $ret apic_reg_write(b, a, APIC_OFF_INITIAL_COUNT, ticks);
+}
+$fn:"local_apic_stop_timer"(&RegBus b, &Apic a) -> int64 {
+    $var: int64 r <- apic_reg_write(b, a, APIC_OFF_INITIAL_COUNT, 0);
+    $if (r != 0) { $ret r; }
+    $ret apic_reg_write(b, a, APIC_OFF_LVT_TIMER, APIC_LVT_MASKED);
+}
+# NMI to every other CPU: delivery mode NMI, level assert, destination shorthand all excluding self
+$fn:"local_apic_broadcast_nmi_excluding_self"(&RegBus b, &Apic a) -> int64 {
+    $ret apic_icr_send(b, a, 0, APIC_ICR_NMI | APIC_ICR_ASSERT | APIC_ICR_ALL_BUT_SELF);
+}
+# the IPI half of a TLB shootdown: fixed delivery of the shootdown vector to every other CPU (the range and the acknowledgement count live in ipi_service_shootdown)
+$fn:"local_apic_broadcast_tlb_shootdown"(&RegBus b, &Apic a, uint64 vector) -> int64 {
+    $if (vector < 16 || vector > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret apic_icr_send(b, a, 0, vector | APIC_ICR_FIXED | APIC_ICR_ASSERT | APIC_ICR_ALL_BUT_SELF);
+}
+$fn:"local_apic_send_ipi_physical"(&RegBus b, &Apic a, uint64 dest, uint64 vector) -> int64 {
+    $if (vector < 16 || vector > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (!a.x2 && dest > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret apic_icr_send(b, a, dest, vector | APIC_ICR_ASSERT);
+}
+
+# x2APIC enable: IA32_APIC_BASE.EN first (xAPIC), then EXTD; the base register is read back to prove the mode. supported comes from the CPU flags (x2apic).
+$fn:"x2_apic_enable"(&RegBus msr, &Apic a, bool supported) -> int64 {
+    $var: uint64 v <- 0; $var: int64 r <- 0;
+    $if (!supported) { $ret ERR_INTR_NOT_INITIALIZED; }
+    r <- regbus_read(msr, APIC_MSR_BASE, 8, &v); $if (r != 0) { $ret r; }
+    $if ((v & APIC_BASE_EN) == 0) {
+        r <- regbus_write(msr, APIC_MSR_BASE, 8, v | APIC_BASE_EN); $if (r != 0) { $ret r; }
+        v <- v | APIC_BASE_EN;
+    }
+    $if ((v & APIC_BASE_EXTD) == 0) {
+        r <- regbus_write(msr, APIC_MSR_BASE, 8, v | APIC_BASE_EXTD); $if (r != 0) { $ret r; }
+    }
+    r <- regbus_read(msr, APIC_MSR_BASE, 8, &v); $if (r != 0) { $ret r; }
+    $if ((v & (APIC_BASE_EN | APIC_BASE_EXTD)) != (APIC_BASE_EN | APIC_BASE_EXTD)) { $ret ERR_INTR_NOT_INITIALIZED; }
+    a.x2 <- true; a.ready <- true;
+    $ret 0;
+}
+$fn:"x2_apic_eoi"(&RegBus msr) -> int64 { $ret regbus_write(msr, 0x80B, 8, 0); }
+# logical destination: cluster id in bits 31:16 and a 16 CPU member bitmap in bits 15:0 of the destination field
+$fn:"x2_apic_send_ipi_logical"(&RegBus msr, uint64 cluster_id, uint64 member_mask, uint64 vector) -> int64 {
+    $if (cluster_id > 0xFFFF || member_mask == 0 || member_mask > 0xFFFF || vector < 16 || vector > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_write(msr, APIC_MSR_ICR, 8, (((cluster_id <&s 16) | member_mask) <&s 32) | APIC_ICR_LOGICAL | APIC_ICR_ASSERT | vector);
+}
+$fn:"x2_apic_send_self_ipi"(&RegBus msr, uint64 vector) -> int64 {
+    $if (vector < 16 || vector > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_write(msr, APIC_MSR_SELF_IPI, 8, vector);
+}
+# spurious vector register: APIC software enable (bit 8) with the vector in bits 7:0
+$fn:"x2_apic_set_spurious_vector"(&RegBus msr, uint64 vector) -> int64 {
+    $if (vector > 255) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $ret regbus_write(msr, 0x80F, 8, 0x100 | vector);
+}

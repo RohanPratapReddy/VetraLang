@@ -1,0 +1,37 @@
+$lang: 9;
+# remap.vtra : Intel VT-d interrupt remapping unit enable (Intel VT-d specification 4.1, sections 10.4 and 9.10). Registers of the remapping hardware unit:
+# ECAP 0x10 (bit 3 IR, bit 4 EIM), GCMD 0x18 (bit 23 CFI, 24 SIRTP set interrupt remap table pointer, 25 IRE interrupt remapping enable), GSTS 0x1C (the same bits report status),
+# IRTA 0xB8 (64 bit: table base, bit 11 EIME x2APIC mode, bits 3:0 size S with 2^(S+1) entries). A GCMD write carries the persistent status bits of GSTS with the one shot bits (30, 29, 28, 27, 24) cleared, plus the new command.
+$import: ../errors;
+$import: ../regbus;
+
+$struct: Remapper { uint64 entries; bool eim; bool enabled; }
+
+$fn:"remapper_wait_status"(&RegBus b, uint64 bit, bool want) -> int64 {
+    $var: uint64 g <- 0; $var: uint64 n <- 0; $var: int64 r <- 0;
+    $while (n < 1000) {
+        r <- regbus_read(b, 0x1C, 4, &g); $if (r != 0) { $ret r; }
+        $if (((g & bit) != 0) == want) { $ret 0; }
+        n += 1;
+    }
+    $ret ERR_INTR_DEVICE_TIMEOUT;
+}
+# enable: capability check, table pointer (IRTA then SIRTP, wait IRTPS), then IRE (wait IRES). irt_phys is page aligned; entries_log2 is 1..16.
+$fn:"interrupt_remapper_enable"(&RegBus b, &Remapper rm, uint64 irt_phys, uint64 entries_log2, bool want_eim) -> int64 {
+    $var: uint64 ecap <- 0; $var: uint64 g <- 0; $var: int64 r <- 0; $var: uint64 irta <- 0;
+    $if (entries_log2 < 1 || entries_log2 > 16 || (irt_phys & 0xFFF) != 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    r <- regbus_read(b, 0x10, 8, &ecap); $if (r != 0) { $ret r; }
+    $if ((ecap & 0x8) == 0) { $ret ERR_INTR_REMAP_NOT_SUPPORTED; }
+    $if (want_eim && (ecap & 0x10) == 0) { $ret ERR_INTR_REMAP_NOT_SUPPORTED; }
+    irta <- irt_phys | (entries_log2 - 1);
+    $if (want_eim) { irta |= 0x800; }
+    r <- regbus_write(b, 0xB8, 8, irta); $if (r != 0) { $ret r; }
+    r <- regbus_read(b, 0x1C, 4, &g); $if (r != 0) { $ret r; }
+    r <- regbus_write(b, 0x18, 4, (g & 0x86FFFFFF) | 0x1000000); $if (r != 0) { $ret r; }
+    r <- remapper_wait_status(b, 0x1000000, true); $if (r != 0) { $ret r; }
+    r <- regbus_read(b, 0x1C, 4, &g); $if (r != 0) { $ret r; }
+    r <- regbus_write(b, 0x18, 4, (g & 0x86FFFFFF) | 0x2000000); $if (r != 0) { $ret r; }
+    r <- remapper_wait_status(b, 0x2000000, true); $if (r != 0) { $ret r; }
+    rm.entries <- 1 <&s entries_log2; rm.eim <- want_eim; rm.enabled <- true;
+    $ret 0;
+}

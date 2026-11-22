@@ -1,0 +1,116 @@
+$lang: 9;
+# signals.vtra : hosted interrupts. A blocked signal stays pending exactly like a masked interrupt line; irq_wait consumes it synchronously (rt_sigtimedwait), cpu_halt_until_irq
+# is the hosted halt (it returns on the first pending blocked signal), the signalfd turns the same lines into a readable descriptor. Handlers that run asynchronously need the
+# SA_RESTORER return trampoline, which the language cannot emit (docs/std/language-feature-requests.md): they are not offered, the synchronous forms are complete.
+# Set bit n - 1 stands for signal n (Linux x86_64 sigset). Status 0 or a registered ERR_INTR code; waits answer the signal number in an out parameter.
+$import: ../errors;
+$import: $sc::os_services;
+
+$const: uint64 HOST_NR_SIGPENDING <- 127;
+$const: uint64 HOST_NR_SIGTIMEDWAIT <- 128;
+$const: uint64 HOST_NR_SIGNALFD <- 289;
+$const: uint64 HOST_SIG_BLOCK <- 0;
+$const: uint64 HOST_SIG_UNBLOCK <- 1;
+$const: uint64 HOST_SIG_SETMASK <- 2;
+$const: uint64 HOST_SIG_UNBLOCKABLE <- 0x100100;
+$const: int64 HOST_EAGAIN <- 0 - 11;
+
+$fn:"host_sig_bit"(uint64 sig) -> uint64 {
+    $if (sig == 0 || sig > 64) { $ret 0; }
+    $ret 1 <&s (sig - 1);
+}
+$fn:"host_sigset_add"(uint64 set, uint64 sig) -> uint64 { $ret set | host_sig_bit(sig); }
+$fn:"host_sigset_del"(uint64 set, uint64 sig) -> uint64 { $ret set & (host_sig_bit(sig) ^ 0xFFFFFFFFFFFFFFFF); }
+$fn:"host_sigset_has"(uint64 set, uint64 sig) -> bool { $ret host_sig_bit(sig) != 0 && (set & host_sig_bit(sig)) != 0; }
+# lowest signal number in a set, 0 for an empty set
+$fn:"host_sigset_first"(uint64 set) -> uint64 {
+    $var: uint64 i <- 1;
+    $while (i <= 64) { $if ((set & host_sig_bit(i)) != 0) { $ret i; } i += 1; }
+    $ret 0;
+}
+$fn:"host_sigset_count"(uint64 set) -> uint64 {
+    $var: uint64 i <- 1; $var: uint64 n <- 0;
+    $while (i <= 64) { $if ((set & host_sig_bit(i)) != 0) { n += 1; } i += 1; }
+    $ret n;
+}
+
+# mask operations (the interrupt flag of the hosted CPU is the signal mask of the thread); old receives the previous mask
+$fn:"host_sigmask_apply"(uint64 how, uint64 set, &uint64 old) -> int64 {
+    $var: int64 r <- os_sys_sigmask(how, set, old);
+    $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    $ret 0;
+}
+$fn:"host_sigmask_block"(uint64 set, &uint64 old) -> int64 { $ret host_sigmask_apply(0, set & (HOST_SIG_UNBLOCKABLE ^ 0xFFFFFFFFFFFFFFFF), old); }
+$fn:"host_sigmask_unblock"(uint64 set, &uint64 old) -> int64 { $ret host_sigmask_apply(1, set, old); }
+$fn:"host_sigmask_replace"(uint64 set, &uint64 old) -> int64 { $ret host_sigmask_apply(2, set & (HOST_SIG_UNBLOCKABLE ^ 0xFFFFFFFFFFFFFFFF), old); }
+$fn:"host_sigmask_get"(&uint64 cur) -> int64 { $ret host_sigmask_apply(0, 0, cur); }
+$fn:"host_sigpending"(&uint64 set) -> int64 {
+    $var: Arr[uint64:1] t; $var: int64 r <- 0;
+    t[0] <- 0;
+    r <- $sys_call(HOST_NR_SIGPENDING, &t[0], 8);
+    $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    *set <- t[0]; $ret 0;
+}
+# disposition: 0 default action, 1 ignore; a handler address is refused (no return trampoline), SIGKILL and SIGSTOP cannot change
+$fn:"host_signal_disposition"(uint64 sig, uint64 disp, &uint64 old) -> int64 {
+    $var: int64 r <- 0; $var: Arr[uint64:4] act; $var: Arr[uint64:4] prev;
+    $if (disp > 1 || sig == 0 || sig > 64 || sig == 9 || sig == 19) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    act[0] <- disp; act[1] <- 0; act[2] <- 0; act[3] <- 0;
+    r <- $sys_call(13, sig, &act[0], &prev[0], 8);
+    $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    *old <- prev[0];
+    $ret 0;
+}
+$fn:"host_signal_raise"(uint64 sig) -> int64 {
+    $if (sig == 0 || sig > 64) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (os_sys_raise(sig) < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    $ret 0;
+}
+# send a signal to another process (kill)
+$fn:"host_signal_send"(int64 pid, uint64 sig) -> int64 {
+    $if (sig > 64) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $if (os_sys_kill(pid, sig) < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    $ret 0;
+}
+# irq_wait: consume one pending signal of set (the caller blocked it first); timeout_ns < 0 waits without limit. The signal number lands in sig.
+$fn:"irq_wait"(uint64 set, int64 timeout_ns, &uint64 sig) -> int64 {
+    $var: Arr[uint64:1] s; $var: Arr[uint64:2] ts; $var: int64 r <- 0;
+    *sig <- 0;
+    $if ((set & (HOST_SIG_UNBLOCKABLE ^ 0xFFFFFFFFFFFFFFFF)) == 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    s[0] <- set & (HOST_SIG_UNBLOCKABLE ^ 0xFFFFFFFFFFFFFFFF);
+    $if (timeout_ns < 0) {
+        r <- $sys_call(HOST_NR_SIGTIMEDWAIT, &s[0], 0, 0, 8);
+    } $else {
+        ts[0] <- (timeout_ns as uint64) // 1000000000; ts[1] <- (timeout_ns as uint64) % 1000000000;
+        r <- $sys_call(HOST_NR_SIGTIMEDWAIT, &s[0], 0, &ts[0], 8);
+    }
+    $if (r == HOST_EAGAIN) { $ret ERR_INTR_WAIT_TIMEOUT; }
+    $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    *sig <- r as uint64;
+    $ret 0;
+}
+# cpu_halt_until_irq: the hosted halt. Every currently blocked signal is a masked interrupt line; the call returns when one of them is pending (and consumes it).
+$fn:"cpu_halt_until_irq"(int64 timeout_ns, &uint64 sig) -> int64 {
+    $var: uint64 cur <- 0;
+    $if (host_sigmask_get(&cur) != 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    $ret irq_wait(cur, timeout_ns, sig);
+}
+# signalfd: a descriptor that becomes readable when a signal of set is pending (the set must be blocked); non blocking and close on exec
+$fn:"host_signalfd_open"(uint64 set) -> int64 {
+    $var: Arr[uint64:1] s; $var: int64 r <- 0;
+    s[0] <- set & (HOST_SIG_UNBLOCKABLE ^ 0xFFFFFFFFFFFFFFFF);
+    r <- $sys_call(HOST_NR_SIGNALFD, 0 - 1, &s[0], 8, 0x80800);
+    $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    $ret r;
+}
+# read one signal record (128 bytes, ssi_signo in the first four): 0 and the number in sig, ERR_INTR_QUEUE_EMPTY when none is pending
+$fn:"host_signalfd_read"(int64 fd, &uint64 sig) -> int64 {
+    $var: Arr[uint8:128] buf; $var: int64 r <- 0;
+    *sig <- 0;
+    r <- os_sys_read(fd, buf[0:128]);
+    $if (r == HOST_EAGAIN) { $ret ERR_INTR_QUEUE_EMPTY; }
+    $if (r != 128) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    *sig <- (buf[0] as uint64) | ((buf[1] as uint64) <&s 8) | ((buf[2] as uint64) <&s 16) | ((buf[3] as uint64) <&s 24);
+    $ret 0;
+}
+$fn:"host_signalfd_close"(int64 fd) -> int64 { $if (os_sys_close(fd) < 0) { $ret ERR_INTR_HOST_CALL_FAILED; } $ret 0; }

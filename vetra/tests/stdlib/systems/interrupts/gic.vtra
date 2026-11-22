@@ -1,0 +1,66 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::interrupts;
+$fn:"logged"(&RegBus b, uint64 i, uint64 addr, uint64 v) -> bool { $ret regbus_log_addr(b, i) == addr && regbus_log_value(b, i) == v; }
+$fn:"main"() -> int64 {
+    $var: RegBus d; $var: RegBus c; $var: RegBus r; $var: RegBus s; $var: RegBus m; $var: GicV2 g2; $var: GicV3 g3; $var: Its its; $var: uint64 id <- 0; $var: uint64 cpu <- 0; $var: uint64 last <- 0;
+    tk_init();
+    # ---- GICv2: 64 interrupt IDs (ITLinesNumber 1)
+    regbus_sim_new(&d); regbus_sim_new(&c); regbus_sim_preset(&d, 0x004, 1);
+    tk_check("v2 init", gic_v2_controller_init(&d, &c, &g2) == 0 && g2.ids == 64 && g2.ready && regbus_log_value(&d, 0) == 0 && regbus_sim_peek(&d, 0x000) == 1 && regbus_sim_peek(&d, 0x180) == 0xFFFFFFFF && regbus_sim_peek(&d, 0x184) == 0xFFFFFFFF
+        && regbus_sim_peek(&d, 0x420) == 0xA0A0A0A0 && regbus_sim_peek(&d, 0x43C) == 0xA0A0A0A0 && regbus_sim_peek(&d, 0x820) == 0x01010101 && regbus_sim_peek(&d, 0x83C) == 0x01010101 && regbus_sim_peek(&c, 0x04) == 0xFF && regbus_sim_peek(&c, 0x00) == 1);
+    tk_check("v2 enable SPI edge", gic_v2_controller_enable_irq(&d, &g2, 40, 0x30, true, 2) == 0 && regbus_sim_peek(&d, 0xC08) == 0x20000 && regbus_sim_peek(&d, 0x428) == 0x30 && regbus_sim_peek(&d, 0x828) == 2 && regbus_sim_peek(&d, 0x104) == 0x100);
+    tk_check("v2 enable SPI level clears the edge bit", gic_v2_controller_enable_irq(&d, &g2, 40, 0x31, false, 1) == 0 && regbus_sim_peek(&d, 0xC08) == 0 && regbus_sim_peek(&d, 0x428) == 0x31);
+    tk_check("v2 enable PPI has no target", gic_v2_controller_enable_irq(&d, &g2, 27, 0x10, false, 0) == 0 && regbus_sim_peek(&d, 0x41B) == 0x10 && regbus_sim_peek(&d, 0x100) == 0x8000000);
+    tk_check("v2 enable refusals", gic_v2_controller_enable_irq(&d, &g2, 64, 0, false, 1) == ERR_INTR_ARGUMENT_INVALID && gic_v2_controller_enable_irq(&d, &g2, 40, 256, false, 1) == ERR_INTR_ARGUMENT_INVALID && gic_v2_controller_enable_irq(&d, &g2, 40, 0, false, 0) == ERR_INTR_ARGUMENT_INVALID && gic_v2_controller_enable_irq(&d, &g2, 40, 0, false, 256) == ERR_INTR_ARGUMENT_INVALID);
+    regbus_sim_new(&c); regbus_sim_preset(&c, 0x0C, (3 <&s 10) | 27);
+    tk_check("v2 acknowledge", gic_v2_controller_acknowledge(&c, &id, &cpu) == 0 && id == 27 && cpu == 3 && !gic_v2_is_spurious(id));
+    regbus_sim_preset(&c, 0x0C, 1023);
+    tk_check("v2 spurious", gic_v2_controller_acknowledge(&c, &id, &cpu) == 0 && id == 1023 && gic_v2_is_spurious(id) && gic_v2_is_spurious(1020) && !gic_v2_is_spurious(1019));
+    tk_check("v2 end of interrupt", gic_v2_controller_end_interrupt(&c, 27, 3) == 0 && logged(&c, 0, 0x10, 0xC1B) && gic_v2_controller_end_interrupt(&c, 1023, 0) == ERR_INTR_ARGUMENT_INVALID && gic_v2_controller_end_interrupt(&c, 5, 8) == ERR_INTR_ARGUMENT_INVALID);
+    regbus_sim_new(&d);
+    tk_check("v2 sgi", gic_v2_controller_send_sgi(&d, 5, 6) == 0 && logged(&d, 0, 0xF00, 0x60005) && gic_v2_controller_send_sgi(&d, 16, 1) == ERR_INTR_ARGUMENT_INVALID && gic_v2_controller_send_sgi(&d, 1, 0) == ERR_INTR_ARGUMENT_INVALID && gic_v2_controller_send_sgi(&d, 1, 256) == ERR_INTR_ARGUMENT_INVALID);
+    g2.ready <- false;
+    tk_check("v2 before init", gic_v2_controller_enable_irq(&d, &g2, 40, 0, false, 1) == ERR_INTR_NOT_INITIALIZED);
+    # ---- GICv3
+    regbus_sim_new(&d); regbus_sim_new(&r); regbus_sim_new(&s); regbus_sim_preset(&d, 0x004, 1); regbus_sim_preset(&r, 0x14, 2);
+    tk_check("v3 init", gic_v3_controller_init(&d, &r, &s, &g3) == 0 && g3.ids == 64 && logged(&d, 0, 0, 0x10) && logged(&d, 1, 0, 0x13) && regbus_sim_peek(&r, 0x14) == 0 && regbus_sim_peek(&s, 0xC665) == 1 && regbus_sim_peek(&s, 0xC230) == 0xFF && regbus_sim_peek(&s, 0xC667) == 1);
+    regbus_sim_new(&d); regbus_sim_new(&s); regbus_sim_new(&r); regbus_sim_preset(&d, 0x004, 1); regbus_sim_preset(&r, 0x14, 6);
+    tk_check("v3 redistributor never wakes", gic_v3_controller_init(&d, &r, &s, &g3) == ERR_INTR_DEVICE_TIMEOUT);
+    regbus_sim_new(&d); regbus_sim_preset(&d, 0x000, 0x80000000); regbus_sim_readonly(&d, 0x000);
+    tk_check("v3 write pending never clears", gic_v3_controller_init(&d, &r, &s, &g3) == ERR_INTR_DEVICE_TIMEOUT);
+    regbus_sim_new(&d); regbus_sim_new(&r); regbus_sim_new(&s); regbus_sim_preset(&d, 0x004, 1); gic_v3_controller_init(&d, &r, &s, &g3);
+    tk_check("v3 enable SPI level", gic_v3_controller_enable_spi(&d, &g3, 40, 0x40, false, 0x0100000102) == 0 && regbus_sim_peek(&d, 0x0C08) == 0 && regbus_sim_peek(&d, 0x0428) == 0x40 && regbus_sim_peek(&d, 0x6140) == 0x0100000102 && regbus_sim_peek(&d, 0x0104) == 0x100 && regbus_sim_peek(&d, 0x0184) == 0x100);
+    tk_check("v3 enable SPI edge", gic_v3_controller_enable_spi(&d, &g3, 41, 0x41, true, 3) == 0 && regbus_sim_peek(&d, 0x0C08) == 0x80000 && regbus_sim_peek(&d, 0x6148) == 3 && regbus_sim_peek(&d, 0x0104) == 0x200);
+    tk_check("v3 router drops reserved bits", gic_v3_router_value(0xFFFFFFFFFFFFFFFF) == 0xFF00FFFFFF);
+    tk_check("v3 enable refusals", gic_v3_controller_enable_spi(&d, &g3, 31, 0, false, 0) == ERR_INTR_ARGUMENT_INVALID && gic_v3_controller_enable_spi(&d, &g3, 64, 0, false, 0) == ERR_INTR_ARGUMENT_INVALID && gic_v3_controller_enable_spi(&d, &g3, 40, 256, false, 0) == ERR_INTR_ARGUMENT_INVALID);
+    regbus_sim_new(&s); regbus_sim_preset(&s, 0xC660, 0x3E);
+    tk_check("v3 acknowledge and end", gic_v3_controller_acknowledge_iar1(&s, &id) == 0 && id == 62 && gic_v3_controller_end_interrupt_eoir1(&s, id) == 0 && logged(&s, 0, 0xC661, 62));
+    regbus_sim_preset(&s, 0xC660, 1023);
+    tk_check("v3 spurious", gic_v3_controller_acknowledge_iar1(&s, &id) == 0 && gic_v3_is_spurious(id) && gic_v3_controller_end_interrupt_eoir1(&s, id) == ERR_INTR_ARGUMENT_INVALID && !gic_v3_is_spurious(1019) && !gic_v3_is_spurious(8192) && gic_v3_is_spurious(1020));
+    regbus_sim_new(&s);
+    tk_check("v3 sgi", gic_v3_controller_send_sgi(&s, 3, 0x10003) == 0 && logged(&s, 0, 0xC65D, 0x3010003) && gic_v3_controller_send_sgi(&s, 3, 0) == ERR_INTR_ARGUMENT_INVALID && gic_v3_controller_send_sgi(&s, 3, 0x1000003) == ERR_INTR_ARGUMENT_INVALID && gic_v3_controller_send_sgi(&s, 16, 1) == ERR_INTR_ARGUMENT_INVALID);
+    tk_check("v3 sgi all but self", gic_v3_controller_send_sgi_all_but_self(&s, 3) == 0 && logged(&s, 1, 0xC65D, 0x10003000000) && gic_v3_controller_send_sgi_all_but_self(&s, 16) == ERR_INTR_ARGUMENT_INVALID);
+    # ---- ITS
+    regbus_sim_new(&d); regbus_sim_new(&m); regbus_sim_preset(&d, 0x0000, 0x80000000); regbus_sim_readonly(&d, 0x0000); regbus_sim_alias(&d, 0x90, 0x88);
+    tk_check("its init", gic_v3_its_init(&d, &its, 0x10000, 2) == 0 && its.qsize == 8192 && its.ready && logged(&d, 1, 0x80, 0x8000000000010001) && logged(&d, 2, 0x88, 0));
+    tk_check("its map device", gic_v3_its_map_device(&d, &m, &its, 0x1234, 5, 0x20000) == 0 && regbus_sim_peek(&m, 0x10000) == 0x0000123400000008 && regbus_sim_peek(&m, 0x10008) == 4 && regbus_sim_peek(&m, 0x10010) == 0x8000000000020000 && regbus_sim_peek(&d, 0x88) == 32);
+    tk_check("its map collection", gic_v3_its_map_collection(&d, &m, &its, 3, 0x30000) == 0 && regbus_sim_peek(&m, 0x10020) == 9 && regbus_sim_peek(&m, 0x10030) == 0x8000000000030003 && regbus_sim_peek(&d, 0x88) == 64);
+    tk_check("its map event", gic_v3_its_map_event(&d, &m, &its, 0x1234, 7, 8192, 3) == 0 && regbus_sim_peek(&m, 0x10040) == 0x000012340000000A && regbus_sim_peek(&m, 0x10048) == 0x0000200000000007 && regbus_sim_peek(&m, 0x10050) == 3);
+    tk_check("its move event", gic_v3_its_move_event(&d, &m, &its, 0x1234, 7, 4) == 0 && regbus_sim_peek(&m, 0x10060) == 0x0000123400000001 && regbus_sim_peek(&m, 0x10068) == 7 && regbus_sim_peek(&m, 0x10070) == 4);
+    tk_check("its sync", gic_v3_its_sync(&d, &m, &its, 0x30000) == 0 && regbus_sim_peek(&m, 0x10080) == 5 && regbus_sim_peek(&m, 0x10090) == 0x30000 && its.issued == 5);
+    tk_check("its refusals", gic_v3_its_map_device(&d, &m, &its, 1, 0, 0x20000) == ERR_INTR_ARGUMENT_INVALID && gic_v3_its_map_device(&d, &m, &its, 1, 5, 0x20001) == ERR_INTR_ARGUMENT_INVALID && gic_v3_its_map_event(&d, &m, &its, 1, 1, 100, 1) == ERR_INTR_ARGUMENT_INVALID && gic_v3_its_map_event(&d, &m, &its, 1, 1, 9000, 0x10000) == ERR_INTR_ARGUMENT_INVALID
+        && gic_v3_its_map_collection(&d, &m, &its, 0x10000, 0) == ERR_INTR_ARGUMENT_INVALID && gic_v3_its_sync(&d, &m, &its, 0x1234) == ERR_INTR_ARGUMENT_INVALID && gic_v3_its_init(&d, &its, 0x10001, 1) == ERR_INTR_ARGUMENT_INVALID && gic_v3_its_init(&d, &its, 0x10000, 0) == ERR_INTR_ARGUMENT_INVALID);
+    its.woff <- 8192 - 32;
+    tk_check("its queue wraps", gic_v3_its_sync(&d, &m, &its, 0x40000) == 0 && regbus_sim_peek(&m, 0x10000 + 8192 - 32) == 5 && its.woff == 0 && regbus_sim_peek(&d, 0x88) == 0 && gic_v3_its_sync(&d, &m, &its, 0x50000) == 0 && regbus_sim_peek(&m, 0x10000) == 5 && regbus_sim_peek(&m, 0x10010) == 0x50000 && its.woff == 32);
+    regbus_sim_new(&d); regbus_sim_new(&m); regbus_sim_preset(&d, 0x0000, 0x80000000); regbus_sim_readonly(&d, 0x0000); gic_v3_its_init(&d, &its, 0x10000, 1);
+    regbus_sim_preset(&d, 0x90, 32);
+    tk_check("its queue full writes nothing", gic_v3_its_sync(&d, &m, &its, 0x30000) == ERR_INTR_DEVICE_TIMEOUT && regbus_log_count(&m) == 0 && its.woff == 0);
+    regbus_sim_preset(&d, 0x90, 0);
+    tk_check("its command never completes", gic_v3_its_sync(&d, &m, &its, 0x30000) == ERR_INTR_DEVICE_TIMEOUT && regbus_log_count(&m) == 4 && its.woff == 32);
+    regbus_sim_new(&d); regbus_sim_preset(&d, 0x0000, 0x80000000);
+    tk_check("its disable never quiesces", gic_v3_its_init(&d, &its, 0x10000, 1) == ERR_INTR_DEVICE_TIMEOUT);
+    its.ready <- false;
+    tk_check("its before init", gic_v3_its_sync(&d, &m, &its, 0) == ERR_INTR_NOT_INITIALIZED);
+    $ret tk_finish();
+}

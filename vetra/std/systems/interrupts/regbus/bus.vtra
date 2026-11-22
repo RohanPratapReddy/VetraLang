@@ -1,0 +1,140 @@
+$lang: 9;
+# bus.vtra : RegBus, the one register access bridge of the controller drivers (MMIO through /dev/mem, MSRs through /dev/cpu/N/msr, port I/O through /dev/port).
+# Kind 0 is a simulated register file (sparse key/value table, write log, auto increment registers for free running counters); kind 1 is a device file opened
+# with regbus_device_open and accessed with the pread and pwrite system calls at base + address, so no pointer dereference is needed. Widths 1, 2, 4, 8.
+$import: ../errors;
+$import: $sc::os_services;
+
+$const: uint64 REGBUS_SIM_CAP <- 96;
+$const: uint64 REGBUS_LOG_CAP <- 64;
+$const: uint64 REGBUS_KIND_SIM <- 0;
+$const: uint64 REGBUS_KIND_DEVICE <- 1;
+$const: uint64 REGBUS_NR_PREAD <- 17;
+$const: uint64 REGBUS_NR_PWRITE <- 18;
+
+$struct: RegBus {
+    uint64 kind; int64 fd; uint64 base; bool open;
+    Arr[uint64:96] key; Arr[uint64:96] val; Arr[uint64:96] step; Arr[uint64:96] ro; Arr[uint64:96] alias; uint64 nkeys;
+    Arr[uint64:64] log_addr; Arr[uint64:64] log_val; uint64 nlog; uint64 reads; uint64 writes;
+}
+
+$fn:"regbus_sim_new"(&RegBus b) -> int64 {
+    b.kind <- 0; b.fd <- 0 - 1; b.base <- 0; b.open <- true; b.nkeys <- 0; b.nlog <- 0; b.reads <- 0; b.writes <- 0;
+    $ret 0;
+}
+$fn:"regbus_sim_slot"(&RegBus b, uint64 addr, bool make) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < b.nkeys) { $if (b.key[i] == addr) { $ret i as int64; } i += 1; }
+    $if (!make) { $ret 0 - 1; }
+    $if (b.nkeys == 96) { $ret 0 - 2; }
+    b.key[b.nkeys] <- addr; b.val[b.nkeys] <- 0; b.step[b.nkeys] <- 0; b.ro[b.nkeys] <- 0; b.alias[b.nkeys] <- 0; b.nkeys += 1;
+    $ret (b.nkeys - 1) as int64;
+}
+$fn:"regbus_width_mask"(uint64 width) -> uint64 {
+    $if (width == 1) { $ret 0xFF; }
+    $if (width == 2) { $ret 0xFFFF; }
+    $if (width == 4) { $ret 0xFFFFFFFF; }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+$fn:"regbus_width_ok"(uint64 width) -> bool { $ret width == 1 || width == 2 || width == 4 || width == 8; }
+
+# simulation helpers: preset a register without logging, make a register advance by step on every read, peek without side effects, read the write log
+$fn:"regbus_sim_preset"(&RegBus b, uint64 addr, uint64 v) -> int64 {
+    $var: int64 s <- regbus_sim_slot(b, addr, true);
+    $if (s < 0) { $ret ERR_INTR_BUS_IO_FAILED; }
+    b.val[s as uint64] <- v; $ret 0;
+}
+$fn:"regbus_sim_autoinc"(&RegBus b, uint64 addr, uint64 step) -> int64 {
+    $var: int64 s <- regbus_sim_slot(b, addr, true);
+    $if (s < 0) { $ret ERR_INTR_BUS_IO_FAILED; }
+    b.step[s as uint64] <- step; $ret 0;
+}
+$fn:"regbus_sim_peek"(&RegBus b, uint64 addr) -> uint64 {
+    $var: int64 s <- regbus_sim_slot(b, addr, false);
+    $if (s < 0) { $ret 0; }
+    $ret b.val[s as uint64];
+}
+$fn:"regbus_log_count"(&RegBus b) -> uint64 { $if (b.nlog > 64) { $ret 64; } $ret b.nlog; }
+$fn:"regbus_log_addr"(&RegBus b, uint64 i) -> uint64 { $if (i >= 64) { $ret 0; } $ret b.log_addr[i]; }
+$fn:"regbus_log_value"(&RegBus b, uint64 i) -> uint64 { $if (i >= 64) { $ret 0; } $ret b.log_val[i]; }
+$fn:"regbus_log_clear"(&RegBus b) -> int64 { b.nlog <- 0; $ret 0; }
+
+# NUL terminated copy of a string into a byte buffer (the system call path argument form)
+$fn:"regbus_cstr"(str s, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (s.len + 1 > out.len) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    $while (i < s.len) { out[i] <- s[i]; i += 1; }
+    out[i] <- 0;
+    $ret 0;
+}
+# open a device file as a register window at base (read write, falling back to read only); the status is 0 or ERR_INTR_HOST_CALL_FAILED
+$fn:"regbus_device_open"(&RegBus b, str path, uint64 base) -> int64 {
+    $var: Arr[uint8:64] p; $var: int64 fd <- 0;
+    $if (regbus_cstr(path, p[0:64]) != 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    fd <- os_sys_open(p[0:64], 2, 0);
+    $if (fd < 0) { fd <- os_sys_open(p[0:64], 0, 0); }
+    $if (fd < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
+    b.kind <- 1; b.fd <- fd; b.base <- base; b.open <- true; b.nkeys <- 0; b.nlog <- 0; b.reads <- 0; b.writes <- 0;
+    $ret 0;
+}
+$fn:"regbus_close"(&RegBus b) -> int64 {
+    $if (b.kind == 1 && b.open) { os_sys_close(b.fd); }
+    b.open <- false; $ret 0;
+}
+$fn:"regbus_read"(&RegBus b, uint64 addr, uint64 width, &uint64 out) -> int64 {
+    $var: Arr[uint64:1] t; $var: int64 n <- 0; $var: int64 s <- 0;
+    *out <- 0;
+    $if (!b.open) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (!regbus_width_ok(width)) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    b.reads += 1;
+    $if (b.kind == 0) {
+        s <- regbus_sim_slot(b, addr, false);
+        $if (s < 0) { *out <- 0; $ret 0; }
+        $if (b.alias[s as uint64] != 0) { *out <- b.val[(b.alias[s as uint64] - 1)] & regbus_width_mask(width); $ret 0; }
+        *out <- b.val[s as uint64] & regbus_width_mask(width);
+        b.val[s as uint64] <- b.val[s as uint64] + b.step[s as uint64];
+        $ret 0;
+    }
+    t[0] <- 0;
+    n <- $sys_call(REGBUS_NR_PREAD, b.fd, &t[0], width, b.base + addr);
+    $if (n != width as int64) { $ret ERR_INTR_BUS_IO_FAILED; }
+    *out <- t[0];
+    $ret 0;
+}
+$fn:"regbus_write"(&RegBus b, uint64 addr, uint64 width, uint64 v) -> int64 {
+    $var: Arr[uint64:1] t; $var: int64 n <- 0; $var: int64 s <- 0; $var: uint64 m <- 0;
+    $if (!b.open) { $ret ERR_INTR_NOT_INITIALIZED; }
+    $if (!regbus_width_ok(width)) { $ret ERR_INTR_ARGUMENT_INVALID; }
+    m <- regbus_width_mask(width);
+    b.writes += 1;
+    $if (b.nlog < 64) { b.log_addr[b.nlog] <- addr; b.log_val[b.nlog] <- v & m; }
+    b.nlog += 1;
+    $if (b.kind == 0) {
+        s <- regbus_sim_slot(b, addr, true);
+        $if (s < 0) { $ret ERR_INTR_BUS_IO_FAILED; }
+        $if (b.ro[s as uint64] == 0) { b.val[s as uint64] <- v & m; }
+        $ret 0;
+    }
+    t[0] <- v & m;
+    n <- $sys_call(REGBUS_NR_PWRITE, b.fd, &t[0], width, b.base + addr);
+    $if (n != width as int64) { $ret ERR_INTR_BUS_IO_FAILED; }
+    $ret 0;
+}
+# read modify write: bits in mask are replaced by those of v
+$fn:"regbus_update"(&RegBus b, uint64 addr, uint64 width, uint64 mask, uint64 v) -> int64 {
+    $var: uint64 cur <- 0; $var: int64 st <- regbus_read(b, addr, width, &cur);
+    $if (st != 0) { $ret st; }
+    $ret regbus_write(b, addr, width, (cur & (mask ^ 0xFFFFFFFFFFFFFFFF)) | (v & mask));
+}
+# a register that ignores writes (a status register): the write is still logged
+$fn:"regbus_sim_readonly"(&RegBus b, uint64 addr) -> int64 {
+    $var: int64 s <- regbus_sim_slot(b, addr, true);
+    $if (s < 0) { $ret ERR_INTR_BUS_IO_FAILED; }
+    b.ro[s as uint64] <- 1; $ret 0;
+}
+# a register whose reads answer the current value of another register (a device that mirrors a counter, such as a command queue read pointer that follows the write pointer at once)
+$fn:"regbus_sim_alias"(&RegBus b, uint64 addr, uint64 target) -> int64 {
+    $var: int64 s <- regbus_sim_slot(b, addr, true); $var: int64 t <- regbus_sim_slot(b, target, true);
+    $if (s < 0 || t < 0) { $ret ERR_INTR_BUS_IO_FAILED; }
+    b.alias[s as uint64] <- (t as uint64) + 1; $ret 0;
+}

@@ -1,0 +1,64 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sc::os_services;
+$import: $stdlib::interrupts;
+$buf[uint8:8192] st;
+# value of a 16 hex digit field of /proc/self/status (the kernel's own view of the signal state: the independent oracle)
+$fn:"proc_field"(str name) -> uint64 {
+    $var: Arr[uint8:32] p; $var: int64 fd <- 0; $var: int64 n <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 v <- 0; $var: bool ok <- true;
+    regbus_cstr("/proc/self/status", p[0:32]);
+    fd <- os_sys_open(p[0:32], 0, 0);
+    n <- os_sys_read(fd, st[0:8192]); os_sys_close(fd);
+    i <- 0;
+    $while (i + name.len + 17 < n as uint64) {
+        ok <- true; j <- 0;
+        $while (j < name.len) { $if (st[i + j] != name[j] as uint8) { ok <- false; } j += 1; }
+        $if (ok && (i == 0 || st[i - 1] == 10)) {
+            j <- i + name.len; $while (st[j] == 32 || st[j] == 9) { j += 1; }
+            v <- 0;
+            $while ((st[j] >= 48 && st[j] <= 57) || (st[j] >= 97 && st[j] <= 102)) {
+                $if (st[j] <= 57) { v <- v * 16 + (st[j] as uint64 - 48); } $else { v <- v * 16 + (st[j] as uint64 - 87); }
+                j += 1;
+            }
+            $ret v;
+        }
+        i += 1;
+    }
+    $ret 0xDEAD;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 orig <- 0; $var: uint64 old <- 0; $var: uint64 sig <- 0; $var: uint64 pend <- 0; $var: int64 fd <- 0; $var: int64 pid <- 0; $var: int64 stt <- 0;
+    $var: uint64 both <- 0;
+    tk_init();
+    tk_check("bit values", host_sig_bit(1) == 1 && host_sig_bit(10) == 0x200 && host_sig_bit(64) == 0x8000000000000000 && host_sig_bit(0) == 0 && host_sig_bit(65) == 0);
+    both <- host_sigset_add(host_sigset_add(0, 10), 12);
+    tk_check("set algebra", both == 0xA00 && host_sigset_has(both, 12) && !host_sigset_has(both, 11) && host_sigset_first(both) == 10 && host_sigset_count(both) == 2 && host_sigset_del(both, 10) == 0x800 && host_sigset_first(0) == 0);
+    tk_check("mask get", host_sigmask_get(&orig) == 0 && orig == proc_field("SigBlk:"));
+    tk_check("mask block", host_sigmask_block(both, &old) == 0 && old == orig && proc_field("SigBlk:") == (orig | 0xA00));
+    tk_check("unblockable stay", host_sigmask_block(host_sig_bit(9) | host_sig_bit(19), &old) == 0 && (proc_field("SigBlk:") & 0x100100) == 0);
+    tk_check("nothing pending", host_sigpending(&pend) == 0 && (pend & 0xA00) == 0 && (proc_field("ShdPnd:") & 0xA00) == 0);
+    tk_check("raise", host_signal_raise(10) == 0 && host_sigpending(&pend) == 0 && (pend & 0xA00) == 0x200 && (proc_field("ShdPnd:") & 0xA00) == 0x200);
+    tk_check("wait consumes", irq_wait(both, 1000000000, &sig) == 0 && sig == 10 && host_sigpending(&pend) == 0 && (pend & 0xA00) == 0);
+    tk_check("wait timeout", irq_wait(both, 20000000, &sig) == ERR_INTR_WAIT_TIMEOUT && sig == 0);
+    tk_check("wait bad set", irq_wait(0, 0, &sig) == ERR_INTR_ARGUMENT_INVALID && irq_wait(host_sig_bit(9), 0, &sig) == ERR_INTR_ARGUMENT_INVALID);
+    host_signal_raise(12);
+    tk_check("halt until irq", cpu_halt_until_irq(1000000000, &sig) == 0 && sig == 12);
+    tk_check("halt timeout", cpu_halt_until_irq(10000000, &sig) == ERR_INTR_WAIT_TIMEOUT);
+    host_signal_raise(10); host_signal_raise(12);
+    tk_check("lowest first", irq_wait(both, 0, &sig) == 0 && sig == 10 && irq_wait(both, 0, &sig) == 0 && sig == 12);
+    fd <- host_signalfd_open(both);
+    tk_check("signalfd open", fd >= 0);
+    tk_check("signalfd empty", host_signalfd_read(fd, &sig) == ERR_INTR_QUEUE_EMPTY);
+    host_signal_raise(12);
+    tk_check("signalfd read", host_signalfd_read(fd, &sig) == 0 && sig == 12 && host_signalfd_read(fd, &sig) == ERR_INTR_QUEUE_EMPTY);
+    host_signalfd_close(fd);
+    pid <- os_sys_fork();
+    $if (pid == 0) { host_signal_send(os_sys_getppid(), 10); os_sys_exit(0); }
+    tk_check("signal from another process", pid > 0 && irq_wait(both, 2000000000, &sig) == 0 && sig == 10);
+    os_sys_wait(pid, &stt, 0);
+    tk_check("disposition ignore", host_signal_disposition(28, 1, &old) == 0 && (proc_field("SigIgn:") & 0x8000000) != 0 && host_signal_disposition(28, 0, &old) == 0 && (proc_field("SigIgn:") & 0x8000000) == 0);
+    host_signal_disposition(28, 1, &old); tk_check("disposition old value", host_signal_disposition(28, 0, &old) == 0 && old == 1 && host_signal_disposition(28, 0, &old) == 0 && old == 0);
+    tk_check("disposition refused", host_signal_disposition(9, 1, &old) == ERR_INTR_ARGUMENT_INVALID && host_signal_disposition(10, 2, &old) == ERR_INTR_ARGUMENT_INVALID && host_signal_disposition(0, 1, &old) == ERR_INTR_ARGUMENT_INVALID);
+    tk_check("restore mask", host_sigmask_replace(orig, &old) == 0 && proc_field("SigBlk:") == orig);
+    $ret tk_finish();
+}

@@ -272,3 +272,12 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **`float32`** (`CanBitTiming.sample_point`, `PwmConfig.duty_cycle`, `uart_baud_error_percent`): sample points are permille integers and the baud error is in hundredths of a percent.
 * **a ternary or conditional expression** (`$if` as an expression): used in many one line helpers that now need a statement and a temporary.
 * **host access types**: `str` to NUL terminated path for `$sys_call` needs a copy into an array in every module (`bus_host_cpath`); a `$cstr` view or a path argument kind for the system call intrinsic would remove the copy and its 255 byte limit.
+
+## Requests recorded by wave 3(a) (std/systems/interrupts)
+
+* **privileged and system register instructions as intrinsics**: `cli`, `sti`, `hlt`, `lidt`, `cpuid`, `rdmsr` and `wrmsr` (x86), `wfi`, `mrs` and `msr` of the `ICC_*_EL1` registers (AArch64), `csrr` and `csrw` (RISC-V). Without them the interrupt controller drivers reach hardware only through the device files (`/dev/mem`, `/dev/cpu/N/msr`, `/dev/port`) on Linux, the GICv3 CPU interface and the IMSIC run on the simulated register bus, `cpu_halt_until_irq` is the hosted signal wait, and CPU feature flags come from `/proc/cpuinfo`.
+* **a signal return trampoline (`SA_RESTORER`) and asynchronous signal handlers**: `host_signal_disposition` offers default and ignore; signals are consumed synchronously (`irq_wait`, signalfd, `IrqAwaiter`).
+* **unwinding out of a faulting body**: `isr_error_bridge_run_trap_guarded` cannot catch a real asynchronous CPU fault (no `setjmp` style non local return); it honours a trap that the entry stub reports with `isr_error_bridge_raise_trap`.
+* **block bodied closures and closures inside closures**: closures are single expressions (`|uint64 a| -> uint64 expr`) and a closure cannot contain a closure; callbacks that need statements are named functions called from the expression.
+* **threads that run a closure with captured state**: `ThreadedIrqWorker` is a ring drained by `threaded_irq_worker_run` on the caller's thread or tick.
+* **`$handle[T]` results in std interfaces**: the awaiter, ITS commands, IPI call function and shootdown are blocking calls with a status and an explicit timeout.

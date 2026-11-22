@@ -1,0 +1,37 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::interrupts;
+$fn:"main"() -> int64 {
+    $var: SoftIrq si; $var: ThreadedIrqWorker w; $var: IrqEventPayload p; $var: CpuIntr c; $var: uint64 tok <- 0; $var: uint64 t2 <- 0;
+    tk_init();
+    # ---- soft IRQ reset
+    soft_irq_register(&si, 1, |uint64 n| -> uint64 n); soft_irq_dispatcher_raise_softirq(&si, 1);
+    tk_check("soft irq before reset", soft_irq_dispatcher_pending_depth(&si) == 1 && soft_irq_dispatcher_poll_budget(&si, 4) == 1 && si.ran == 1);
+    soft_irq_dispatcher_raise_softirq(&si, 1);
+    tk_check("soft irq reset", soft_irq_dispatcher_new(&si) == 0 && soft_irq_dispatcher_pending_depth(&si) == 0 && si.ran == 0 && soft_irq_dispatcher_raise_softirq(&si, 1) == ERR_INTR_IRQ_DOMAIN_MISSING && soft_irq_dispatcher_poll_budget(&si, 4) == 0);
+    # ---- threaded worker: the closure answers the status word it was given, so a nonzero status is a failure and the last one is remembered
+    tk_check("spawn refusals", threaded_irq_worker_spawn_for_vector(&w, 5, 0, |uint64 s| -> uint64 s) == ERR_INTR_ARGUMENT_INVALID && threaded_irq_worker_spawn_for_vector(&w, 5, 65, |uint64 s| -> uint64 s) == ERR_INTR_ARGUMENT_INVALID);
+    p.vector_id <- 5; p.timestamp_ns <- 100; p.user_ctx <- 9;
+    tk_check("spawn", threaded_irq_worker_spawn_for_vector(&w, 5, 3, |uint64 s| -> uint64 s) == 0 && threaded_irq_worker_pending(&w) == 0);
+    p.device_status_word <- 1; tk_check("wake one", threaded_irq_worker_wake_from_top_half(&w, &p));
+    p.device_status_word <- 2; tk_check("wake two", threaded_irq_worker_wake_from_top_half(&w, &p));
+    p.device_status_word <- 3; tk_check("wake three", threaded_irq_worker_wake_from_top_half(&w, &p));
+    p.device_status_word <- 4; tk_check("full ring drops and counts", !threaded_irq_worker_wake_from_top_half(&w, &p) && w.lost == 1 && threaded_irq_worker_pending(&w) == 3 && w.wakes == 3);
+    tk_check("run honours the budget", threaded_irq_worker_run(&w, 2) == 2 && w.ran == 2 && w.failed == 2 && w.last_err == 2 && threaded_irq_worker_pending(&w) == 1);
+    p.device_status_word <- 7; tk_check("wake after wrap", threaded_irq_worker_wake_from_top_half(&w, &p) && threaded_irq_worker_pending(&w) == 2);
+    tk_check("quiesce drains in order then closes", threaded_irq_worker_quiesce_and_join(&w) == 0 && w.ran == 4 && w.last_err == 7 && w.joined && threaded_irq_worker_pending(&w) == 0);
+    tk_check("closed worker refuses", !threaded_irq_worker_wake_from_top_half(&w, &p) && threaded_irq_worker_quiesce_and_join(&w) == ERR_INTR_CLOSED && threaded_irq_worker_run(&w, 5) == 0);
+    threaded_irq_worker_spawn_for_vector(&w, 6, 2, |uint64 s| -> uint64 0);
+    p.device_status_word <- 8; threaded_irq_worker_wake_from_top_half(&w, &p);
+    tk_check("successful work is not a failure", threaded_irq_worker_run(&w, 9) == 1 && w.failed == 0 && w.last_err == 0 && threaded_irq_worker_run(&w, 9) == 0);
+    # ---- NMI safe guard
+    c.enabled <- true; c.nmi <- 0; c.guards <- 0;
+    tok <- interrupt_disable_guard_enter_nmi_safe(&c);
+    tk_check("guard outside nmi disables", tok == 1 && !c.enabled && c.guards == 1);
+    c.nmi <- 1; t2 <- interrupt_disable_guard_enter_nmi_safe(&c);
+    tk_check("guard inside nmi changes nothing", t2 == 2 && !c.enabled && c.guards == 2);
+    tk_check("drop inside nmi keeps state", interrupt_disable_guard_drop_nmi_safe(&c, t2) == 0 && !c.enabled && c.guards == 1);
+    c.nmi <- 0;
+    tk_check("outer drop restores", interrupt_disable_guard_drop_nmi_safe(&c, tok) == 0 && c.enabled && c.guards == 0 && interrupt_disable_guard_drop_nmi_safe(&c, 1) == ERR_INTR_SIMULATOR_MISUSE);
+    $ret tk_finish();
+}

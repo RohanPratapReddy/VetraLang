@@ -1,0 +1,62 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::interrupts;
+$fn:"tick"(&uint64 n, uint64 answer) -> uint64 { *n += 1; $ret answer; }
+$fn:"main"() -> int64 {
+    $var: IrqDomain d; $var: IrqDomain parent; $var: IrqDomain child; $var: uint64 v <- 0; $var: uint64 f <- 0; $var: uint64 n <- 0; $var: uint64 first <- 0; $var: uint64 i <- 0; $var: FlowRun fr; $var: IrqDesc desc; $var: IrqTelemetryStats ts; $var: IntrRes[uint64] r <- IntrRes[uint64]::Ok(0);
+    tk_init();
+    # ---- unmap keeps order and numbering
+    irq_domain_create(&d, 100); irq_domain_map(&d, 7); irq_domain_map(&d, 9); irq_domain_map(&d, 11);
+    tk_check("unmap", irq_domain_unmap(&d, 101) == 0 && d.n == 2 && intr_res_code(irq_domain_translate(&d, 9)) == ERR_INTR_IRQ_DOMAIN_MISSING && intr_res_or(irq_domain_translate(&d, 11), 0) == 102 && intr_res_or(irq_domain_translate(&d, 7), 0) == 100);
+    tk_check("unmap twice", irq_domain_unmap(&d, 101) == ERR_INTR_IRQ_DOMAIN_MISSING && irq_domain_unmap(&d, 5) == ERR_INTR_IRQ_DOMAIN_MISSING);
+    tk_check("remap takes a new number", intr_res_or(irq_domain_map(&d, 9), 0) == 103 && irq_domain_has_hw(&d, 9));
+    # ---- flow kinds per mapping
+    tk_check("default flow", irq_domain_flow_of(&d, 100, &f) == 0 && f == 2);
+    tk_check("set flow", irq_domain_set_flow(&d, 100, 1) == 0 && irq_domain_flow_of(&d, 100, &f) == 0 && f == 1 && irq_domain_flow_of(&d, 102, &f) == 0 && f == 2);
+    tk_check("flow refusals", irq_domain_set_flow(&d, 100, 6) == ERR_INTR_FLOW_KIND_MISMATCH && irq_domain_set_flow(&d, 555, 1) == ERR_INTR_IRQ_DOMAIN_MISSING && irq_domain_flow_of(&d, 555, &f) == ERR_INTR_IRQ_DOMAIN_MISSING && f == 0);
+    tk_check("flow follows a shifted mapping", irq_domain_unmap(&d, 100) == 0 && irq_domain_flow_of(&d, 102, &f) == 0 && f == 2 && irq_domain_set_flow(&d, 102, 3) == 0 && irq_domain_flow_of(&d, 102, &f) == 0 && f == 3);
+    # ---- hierarchy allocation is all or nothing
+    irq_domain_create(&parent, 300); irq_domain_create(&child, 200);
+    tk_check("hierarchy alloc", irq_domain_alloc_hierarchy(&child, &parent, 20, 4, &first) == 0 && first == 200 && child.n == 4 && parent.n == 4 && intr_res_or(irq_domain_translate(&parent, 23), 0) == 303);
+    tk_check("hierarchy collision rolls back", irq_domain_alloc_hierarchy(&child, &parent, 22, 4, &first) == ERR_INTR_VECTOR_COLLISION && child.n == 4 && parent.n == 4);
+    irq_domain_create(&parent, 300); irq_domain_create(&child, 200); i <- 0; $while (i < 14) { irq_domain_map(&child, 100 + i); i += 1; }
+    tk_check("hierarchy child full rolls back both", irq_domain_alloc_hierarchy(&child, &parent, 20, 4, &first) == ERR_INTR_IRQ_HIERARCHY_ALLOC_FAILED && child.n == 14 && parent.n == 0 && !irq_domain_has_hw(&child, 20) && !irq_domain_has_hw(&parent, 20));
+    tk_check("hierarchy fits after the rollback", irq_domain_alloc_hierarchy(&child, &parent, 20, 2, &first) == 0 && child.n == 16 && parent.n == 2);
+    irq_domain_create(&parent, 300); irq_domain_create(&child, 200); irq_domain_map(&parent, 21);
+    tk_check("hierarchy parent collision", irq_domain_alloc_hierarchy(&child, &parent, 20, 4, &first) == ERR_INTR_VECTOR_COLLISION && child.n == 0 && parent.n == 1);
+    tk_check("hierarchy count limits", irq_domain_alloc_hierarchy(&child, &parent, 40, 0, &first) == ERR_INTR_ARGUMENT_INVALID && irq_domain_alloc_hierarchy(&child, &parent, 40, 17, &first) == ERR_INTR_ARGUMENT_INVALID);
+    # ---- flow handler sequences (digits: 1 ack, 2 mask, 3 unmask, 4 eoi, 5 handler)
+    fr.trace <- 0; fr.steps <- 0; fr.latched <- 0; fr.bad <- 0; fr.line_masked <- false; n <- 0;
+    tk_check("level handled unmasks", irq_flow_dispatch(&fr, 0, |uint64 a| -> uint64 tick(&n, 1), 0) == 1 && fr.trace == 2153 && !fr.line_masked && n == 1);
+    fr.trace <- 0;
+    tk_check("level wake stays masked", irq_flow_dispatch(&fr, 0, |uint64 a| -> uint64 2, 0) == 2 && fr.trace == 215 && fr.line_masked);
+    fr.trace <- 0; fr.line_masked <- false;
+    tk_check("level not owner stays masked", irq_flow_dispatch(&fr, 0, |uint64 a| -> uint64 0, 0) == 0 && fr.trace == 215 && fr.line_masked);
+    fr.trace <- 0; n <- 0;
+    tk_check("edge", irq_flow_dispatch(&fr, 1, |uint64 a| -> uint64 tick(&n, 1), 0) == 1 && fr.trace == 15 && n == 1);
+    fr.trace <- 0; n <- 0; irq_flow_latch_edge(&fr); irq_flow_latch_edge(&fr);
+    tk_check("edge reruns for edges latched during service", irq_flow_dispatch(&fr, 1, |uint64 a| -> uint64 tick(&n, 1), 0) == 1 && fr.trace == 1555 && n == 3 && fr.latched == 0);
+    fr.trace <- 0;
+    tk_check("fast eoi and per cpu", irq_flow_dispatch(&fr, 2, |uint64 a| -> uint64 1, 0) == 1 && fr.trace == 54);
+    fr.trace <- 0;
+    tk_check("per cpu", irq_flow_dispatch(&fr, 3, |uint64 a| -> uint64 1, 0) == 1 && fr.trace == 54);
+    fr.trace <- 0;
+    tk_check("simple", irq_flow_dispatch(&fr, 4, |uint64 a| -> uint64 1, 0) == 1 && fr.trace == 5);
+    fr.trace <- 0; n <- 0; fr.line_masked <- false;
+    tk_check("bad irq never calls the handler", irq_flow_dispatch(&fr, 5, |uint64 a| -> uint64 tick(&n, 1), 0) == 0 && n == 0 && fr.trace == 12 && fr.bad == 1 && fr.line_masked);
+    tk_check("flow handler receives its argument", irq_flow_dispatch(&fr, 4, |uint64 a| -> uint64 a + 1, 41) == 42);
+    # ---- interrupt descriptor
+    irq_desc_new(&desc, 7, 3, true, false);
+    tk_check("descriptor fields", irq_desc_virq(&desc) == 7 && irq_desc_domain(&desc) == 3 && irq_desc_is_shared(&desc) && irq_desc_affinity(&desc) == 1 && !irq_desc_wake_enabled(&desc));
+    tk_check("wake needs a capable source", irq_desc_enable_wake(&desc, true) == ERR_INTR_WAKE_SOURCE_UNSUPPORTED && !irq_desc_wake_enabled(&desc) && irq_desc_enable_wake(&desc, false) == 0);
+    irq_desc_new(&desc, 8, 3, false, true);
+    tk_check("wake on and off", irq_desc_enable_wake(&desc, true) == 0 && irq_desc_wake_enabled(&desc) && !irq_desc_is_shared(&desc) && irq_desc_enable_wake(&desc, false) == 0 && !irq_desc_wake_enabled(&desc));
+    tk_check("affinity", irq_desc_set_affinity(&desc, 0) == ERR_INTR_ARGUMENT_INVALID && irq_desc_set_affinity(&desc, 0x6) == 0 && irq_desc_affinity(&desc) == 6);
+    irq_desc_record(&desc, 1, 500); irq_desc_record(&desc, 2, 1500); irq_desc_record(&desc, 0, 700); irq_desc_record(&desc, 1, 300);
+    ts <- irq_desc_stats(&desc);
+    tk_check("telemetry", ts.raised == 4 && ts.handled == 2 && ts.bottom_half_enqueued == 1 && ts.spurious == 1 && ts.max_latency_ns == 1500 && ts.last_latency_ns == 300 && ts.error_faults == 0 && ts.storm_throttled == 0);
+    irq_desc_record_fault(&desc, false); irq_desc_record_fault(&desc, true); irq_desc_record_fault(&desc, true);
+    ts <- irq_desc_stats(&desc);
+    tk_check("fault counters", ts.error_faults == 1 && ts.storm_throttled == 2 && irq_desc_record(&desc, 3, 1) == ERR_INTR_ARGUMENT_INVALID && irq_desc_stats(&desc).raised == 4);
+    $ret tk_finish();
+}

@@ -1,0 +1,76 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::interrupts;
+$fn:"mk"(&CustomIntr c, uint64 vector, uint64 trigger, fn(uint64) -> uint64 top) {
+    custom_interrupt_new(c, top);
+    c.vector <- vector; c.trigger <- trigger;
+    custom_interrupt_arm(c);
+}
+$fn:"main"() -> int64 {
+    $var: VirtualIrqLine l; $var: IntrSimulator s; $var: CustomIntr a; $var: CustomIntr b; $var: CustomIntr c; $var: uint64 v <- 0; $var: uint64 i <- 0; $var: IntrRes[uint64] r <- IntrRes[uint64]::Ok(0);
+    tk_init();
+    # ---- virtual IRQ line
+    tk_check("line create refusals", virtual_irq_line_create(&l, 1, 4096, 3) == ERR_INTR_ARGUMENT_INVALID && virtual_irq_line_create(&l, 1, 2, 1024) == ERR_INTR_ARGUMENT_INVALID);
+    tk_check("line create", virtual_irq_line_create(&l, 1, 2, 3) == 0 && !virtual_irq_line_pending(&l) && virtual_irq_line_take(&l, &v) == ERR_INTR_QUEUE_EMPTY);
+    tk_check("level high stays pending", virtual_irq_line_assert_level(&l, true) == 0 && virtual_irq_line_pending(&l) && virtual_irq_line_take(&l, &v) == 0 && v == 0 && virtual_irq_line_pending(&l) && virtual_irq_line_assert_level(&l, true) == 0 && l.raised == 1);
+    tk_check("level low clears", virtual_irq_line_assert_level(&l, false) == 0 && !virtual_irq_line_pending(&l));
+    tk_check("edges latch in order", virtual_irq_line_pulse_edge(&l, 77) == 0 && virtual_irq_line_pulse_edge(&l, 88) == 0 && virtual_irq_line_pending(&l) && virtual_irq_line_take(&l, &v) == 0 && v == 77 && virtual_irq_line_take(&l, &v) == 0 && v == 88 && virtual_irq_line_take(&l, &v) == ERR_INTR_QUEUE_EMPTY && l.raised == 3);
+    i <- 0; $while (i < 16) { virtual_irq_line_pulse_edge(&l, i); i += 1; }
+    tk_check("edge fifo full", virtual_irq_line_pulse_edge(&l, 99) == ERR_INTR_IRQ_RING_OVERFLOW && l.lost == 1 && virtual_irq_line_take(&l, &v) == 0 && v == 0);
+    l.ready <- false;
+    tk_check("line before create", virtual_irq_line_assert_level(&l, true) == ERR_INTR_NOT_INITIALIZED && virtual_irq_line_pulse_edge(&l, 1) == ERR_INTR_NOT_INITIALIZED && !virtual_irq_line_pending(&l));
+    # ---- simulator: level source that wakes a bottom half, edge source, non owner, unbound
+    interrupt_simulator_new(&s);
+    mk(&a, 0x40, 2, |uint64 x| -> uint64 2); a.has_bottom <- true; a.bottom <- |uint64 x| -> uint64 0;
+    mk(&b, 0x41, 0, |uint64 x| -> uint64 1);
+    mk(&c, 0x42, 3, |uint64 x| -> uint64 0);
+    tk_check("bind", interrupt_simulator_bind(&s, &a) == 0 && interrupt_simulator_bind(&s, &b) == 0 && interrupt_simulator_bind(&s, &c) == 0 && s.n == 3);
+    tk_check("level wake masks the line", intr_res_or(interrupt_simulator_fire_vector(&s, 0x40, 0, 0), 9) == 2 && interrupt_simulator_is_masked(&s, 0x40) && s.irq[0].bhn == 1);
+    tk_check("masked fire is dropped", intr_res_or(interrupt_simulator_fire_vector(&s, 0x40, 0, 0), 9) == 0 && s.drops == 1 && s.irq[0].bhn == 1 && s.latched[0] == 0);
+    tk_check("complete bottom half unmasks", interrupt_simulator_complete_bottom_half(&s, 0x40) == 0 && !interrupt_simulator_is_masked(&s, 0x40) && s.irq[0].bhn == 0);
+    tk_check("edge handled does not mask", intr_res_or(interrupt_simulator_fire_vector(&s, 0x41, 0, 0), 9) == 1 && !interrupt_simulator_is_masked(&s, 0x41) && interrupt_simulator_fired(&s, 0x41) == 1);
+    tk_check("non owner counts spurious", intr_res_or(interrupt_simulator_fire_vector(&s, 0x42, 0, 0), 9) == 0 && s.spurious == 1);
+    r <- interrupt_simulator_fire_vector(&s, 0x99, 0, 0);
+    tk_check("unbound vector", intr_res_code(r) == ERR_INTR_IRQ_DOMAIN_MISSING && s.spurious == 2);
+    tk_check("complete unbound", interrupt_simulator_complete_bottom_half(&s, 0x99) == ERR_INTR_IRQ_DOMAIN_MISSING && !interrupt_simulator_is_masked(&s, 0x99));
+    tk_check("inject spurious", interrupt_simulator_inject_spurious(&s, 255) == 0 && s.spurious == 3 && interrupt_simulator_inject_spurious(&s, 2000) == ERR_INTR_ARGUMENT_INVALID);
+    # ---- an edge source that wakes a bottom half is not masked, and an unarmed one answers a misuse
+    mk(&c, 0x43, 1, |uint64 x| -> uint64 2); interrupt_simulator_bind(&s, &c);
+    tk_check("edge wake stays unmasked", intr_res_or(interrupt_simulator_fire_vector(&s, 0x43, 0, 0), 9) == 2 && !interrupt_simulator_is_masked(&s, 0x43));
+    s.irq[3].armed <- false;
+    tk_check("unarmed source", intr_res_code(interrupt_simulator_fire_vector(&s, 0x43, 0, 0)) == ERR_INTR_SIMULATOR_MISUSE);
+    # ---- bind refusals
+    custom_interrupt_new(&c, |uint64 x| -> uint64 1);
+    tk_check("bind without a vector", interrupt_simulator_bind(&s, &c) == ERR_INTR_ARGUMENT_INVALID);
+    c.vector <- 0x40; tk_check("bind duplicate vector", interrupt_simulator_bind(&s, &c) == ERR_INTR_VECTOR_COLLISION);
+    interrupt_simulator_new(&s); i <- 0;
+    $while (i < 8) { c.vector <- 0x60 + i; interrupt_simulator_bind(&s, &c); i += 1; }
+    c.vector <- 0x70; tk_check("bind ninth", interrupt_simulator_bind(&s, &c) == ERR_INTR_IRQ_RING_OVERFLOW);
+    c.vector <- 0x71; custom_interrupt_unregister(&c); interrupt_simulator_new(&s);
+    tk_check("bind unregistered", interrupt_simulator_bind(&s, &c) == ERR_INTR_ARGUMENT_INVALID);
+    # ---- CPU exceptions and error codes: x86 vector 14 pushes an error code, vector 3 does not
+    interrupt_simulator_new(&s);
+    mk(&a, 14, 0, |uint64 x| -> uint64 1); mk(&b, 3, 0, |uint64 x| -> uint64 1); interrupt_simulator_bind(&s, &a); interrupt_simulator_bind(&s, &b);
+    tk_check("exception with error code", intr_res_or(interrupt_simulator_fire_vector(&s, 14, 0x2, 0xDEAD), 9) == 1 && s.last_err == 2 && s.last_fault == 0xDEAD);
+    tk_check("error code on a vector that pushes none", intr_res_code(interrupt_simulator_fire_vector(&s, 3, 5, 0)) == ERR_INTR_ARGUMENT_INVALID && intr_res_or(interrupt_simulator_fire_vector(&s, 3, 0, 0), 9) == 1);
+    tk_check("arch limits", intr_res_code(interrupt_simulator_fire_vector(&s, 256, 0, 0)) == ERR_INTR_ARGUMENT_INVALID && interrupt_simulator_set_arch(&s, 4) == ERR_INTR_ARGUMENT_INVALID && interrupt_simulator_set_arch(&s, 3) == 0 && intr_res_code(interrupt_simulator_fire_vector(&s, 0, 0, 0)) == ERR_INTR_ARGUMENT_INVALID && interrupt_simulator_set_arch(&s, 1) == 0 && intr_res_code(interrupt_simulator_fire_vector(&s, 1020, 0, 0)) == ERR_INTR_ARGUMENT_INVALID);
+    # ---- storm limit
+    interrupt_simulator_new(&s);
+    mk(&a, 0x50, 2, |uint64 x| -> uint64 1); a.storm_hz <- 5; mk(&b, 0x51, 2, |uint64 x| -> uint64 1); interrupt_simulator_bind(&s, &a); interrupt_simulator_bind(&s, &b);
+    tk_check("storm trips after the limit", intr_res_or(interrupt_simulator_inject_storm(&s, 0x50, 10), 99) == 5 && interrupt_simulator_is_masked(&s, 0x50) && s.storms == 1 && interrupt_simulator_fired(&s, 0x50) == 5);
+    tk_check("tripped line delivers nothing", intr_res_or(interrupt_simulator_inject_storm(&s, 0x50, 3), 99) == 0);
+    tk_check("a tripped line stays masked after the bottom half", interrupt_simulator_complete_bottom_half(&s, 0x50) == 0 && interrupt_simulator_is_masked(&s, 0x50));
+    tk_check("reset storm", interrupt_simulator_reset_storm(&s, 0x50) == 0 && !interrupt_simulator_is_masked(&s, 0x50) && intr_res_or(interrupt_simulator_inject_storm(&s, 0x50, 3), 99) == 3);
+    tk_check("no limit no breaker", intr_res_or(interrupt_simulator_inject_storm(&s, 0x51, 10), 99) == 10 && !interrupt_simulator_is_masked(&s, 0x51) && intr_res_code(interrupt_simulator_inject_storm(&s, 0x77, 1)) == ERR_INTR_IRQ_DOMAIN_MISSING);
+    # ---- nesting table
+    interrupt_simulator_new(&s);
+    mk(&a, 0x50, 2, |uint64 x| -> uint64 1); a.priority <- 2; mk(&b, 0x51, 2, |uint64 x| -> uint64 1); b.priority <- 5; interrupt_simulator_bind(&s, &a); interrupt_simulator_bind(&s, &b);
+    tk_check("x86 never nests", !interrupt_simulator_can_preempt(&s, 0x51, 0x50) && !interrupt_simulator_can_preempt(&s, 0x50, 0x51));
+    interrupt_simulator_set_arch(&s, 3);
+    tk_check("cortex m nests for a lower number", interrupt_simulator_can_preempt(&s, 0x51, 0x50) && !interrupt_simulator_can_preempt(&s, 0x50, 0x51) && !interrupt_simulator_can_preempt(&s, 0x50, 0x50) && !interrupt_simulator_can_preempt(&s, 0x50, 0x99));
+    interrupt_simulator_set_arch(&s, 1);
+    tk_check("aarch64 nests for a lower number", interrupt_simulator_can_preempt(&s, 0x51, 0x50));
+    interrupt_simulator_set_arch(&s, 2);
+    tk_check("risc v never nests", !interrupt_simulator_can_preempt(&s, 0x51, 0x50));
+    $ret tk_finish();
+}
