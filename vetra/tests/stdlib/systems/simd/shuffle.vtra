@@ -1,0 +1,48 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::simd;
+# lanes are printed as integers; hand derived from the document (sections 6.1 and 6.3)
+$fn:"pi"(int64 x) { tk_i64(x); tk_str(" "); $ret; }
+$fn:"pu"(uint64 x) { tk_u64(x); tk_str(" "); $ret; }
+$fn:"show"(&SimdVec v) { $var: uint64 i <- 0; $while (i < v.n) { tk_u64(v.l[i] as uint64); tk_str(" "); i += 1; } tk_nl(); $ret; }
+$fn:"main"() -> int64 {
+    $var: SimdVec a; $var: SimdVec b; $var: SimdVec o; $var: SimdVec fb; $var: Arr[uint64:8] p; $var: Arr[float64:64] m; $var: Arr[float64:256] big; $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $var: Arr[uint8:128] tab; $var: Arr[uint8:8] ix; $var: Arr[uint8:8] ou; $var: ScalableCfg sc; $var: Dispatcher d;
+    tk_init();
+    simd_mem_iota(&a, 4, 0.0, 1.0); simd_mem_iota(&b, 4, 10.0, 1.0);
+    # shuffle2: 0..3 from a, 4..7 from b
+    p[0] <- 7; p[1] <- 0; p[2] <- 4; p[3] <- 3; pi(simd_shuffle_shuffle2(&o, &a, &b, p[0:4])); show(&o);
+    p[1] <- 8; pi(simd_shuffle_shuffle2(&o, &a, &b, p[0:4])); pi(simd_shuffle_shuffle2(&o, &a, &b, p[0:3])); simd_mem_zero(&fb, 3); pi(simd_shuffle_shuffle2(&o, &a, &fb, p[0:4])); tk_nl();
+    # shifts
+    pi(simd_shuffle_shift_lanes_right(&a, 1)); show(&a); simd_mem_iota(&a, 4, 1.0, 1.0); simd_shuffle_shift_lanes_right(&a, 4); show(&a); simd_mem_iota(&a, 4, 1.0, 1.0); simd_shuffle_shift_lanes_right(&a, 9); show(&a);
+    simd_mem_iota(&a, 4, 1.0, 1.0); simd_shuffle_shift_lanes_right(&a, 0); show(&a);
+    # concat shift: lo:hi = 0 1 2 3 10 11 12 13 shifted down by 1, 4, 5
+    simd_mem_iota(&a, 4, 0.0, 1.0); pi(simd_shuffle_concat_shift(&o, &a, &b, 1)); show(&o); simd_shuffle_concat_shift(&o, &a, &b, 4); show(&o); simd_shuffle_concat_shift(&o, &a, &b, 0); show(&o); pi(simd_shuffle_concat_shift(&o, &a, &b, 5)); tk_nl();
+    # halves
+    simd_mem_iota(&a, 4, 0.0, 1.0); pi(simd_shuffle_extract_half(&o, &a, 1)); show(&o); simd_shuffle_extract_half(&o, &a, 0); show(&o); pi(simd_shuffle_extract_half(&o, &a, 2)); simd_mem_zero(&fb, 3); pi(simd_shuffle_extract_half(&o, &fb, 0)); tk_nl();
+    simd_mem_splat(&fb, 2, 9.0); pi(simd_shuffle_insert_half(&a, &fb, 1)); show(&a); simd_shuffle_insert_half(&a, &fb, 0); show(&a); simd_mem_splat(&fb, 3, 9.0); pi(simd_shuffle_insert_half(&a, &fb, 0)); tk_nl();
+    simd_mem_iota(&a, 4, 0.0, 1.0); simd_mem_iota(&b, 4, 10.0, 1.0); pi(simd_shuffle_combine(&o, &a, &b)); show(&o); simd_mem_zero(&fb, 5); pi(simd_shuffle_combine(&o, &fb, &fb)); simd_mem_iota(&b, 3, 0.0, 1.0); pi(simd_shuffle_combine(&o, &a, &b)); tk_nl();
+    # permute: indices modulo the lane count
+    simd_mem_iota(&a, 4, 0.0, 1.0); p[0] <- 5; p[1] <- 3; p[2] <- 0; p[3] <- 14; pi(simd_shuffle_permute(&o, &a, p[0:4])); show(&o); pi(simd_shuffle_permute(&a, &a, p[0:4])); show(&a); pi(simd_shuffle_permute(&o, &a, p[0:2]));
+    simd_mem_iota(&a, 4, 0.0, 1.0); simd_mem_iota(&b, 4, 10.0, 1.0); p[0] <- 5; p[1] <- 3; p[2] <- 8; p[3] <- 15; pi(simd_shuffle_permute2(&o, &a, &b, p[0:4])); show(&o);
+    simd_mem_iota(&a, 4, 0.0, 1.0); p[0] <- 5; p[1] <- 3; p[2] <- 0; p[3] <- 14; simd_mem_splat(&fb, 4, 99.0); pi(simd_shuffle_permute_masked(&o, &a, p[0:4], 5, &fb)); show(&o);
+    # transposes: element (r, c) of an N by N block holds r * N + c
+    i <- 0; $while (i < 64) { m[i] <- i as float64; i += 1; } pi(simd_shuffle_transpose_8x8(m[0:64])); pu(m[1] as uint64); pu(m[8] as uint64); pu(m[63] as uint64); pu(m[9 * 3 + 2] as uint64); pi(simd_shuffle_transpose_8x8(m[0:60]));
+    simd_shuffle_transpose_8x8(m[0:64]); i <- 0; j <- 1; $while (i < 64) { $if (m[i] != i as float64) { j <- 0; } i += 1; } pu(j); tk_nl();
+    i <- 0; $while (i < 256) { big[i] <- i as float64; i += 1; } pi(simd_shuffle_transpose_16x16(big[0:256])); pu(big[1] as uint64); pu(big[16] as uint64); pu(big[16 * 5 + 9] as uint64); pu(big[255] as uint64); pi(simd_shuffle_transpose_16x16(big[0:64])); tk_nl();
+    # byte table lookups: table[i] = 3 * i + 1 (mod 256)
+    i <- 0; $while (i < 128) { tab[i] <- ((3 * i + 1) & 255) as uint8; i += 1; }
+    ix[0] <- 0; ix[1] <- 31; ix[2] <- 5; ix[3] <- 63; ix[4] <- 127; ix[5] <- 32; ix[6] <- 100; ix[7] <- 64;
+    pi(simd_lookup_lookup32(tab[0:32], ix[0:3], ou[0:3])); pu(ou[0] as uint64); pu(ou[1] as uint64); pu(ou[2] as uint64); pi(simd_lookup_lookup32(tab[0:32], ix[0:4], ou[0:4])); pi(simd_lookup_lookup32(tab[0:31], ix[0:2], ou[0:2])); pi(simd_lookup_lookup32(tab[0:32], ix[0:2], ou[0:3])); tk_nl();
+    pi(simd_lookup_lookup64(tab[0:64], ix[0:4], ou[0:4])); pu(ou[3] as uint64); pi(simd_lookup_lookup64(tab[0:64], ix[0:5], ou[0:5])); pi(simd_lookup_lookup128(tab[0:128], ix[0:8], ou[0:8])); pu(ou[4] as uint64); pu(ou[6] as uint64); pu(ou[7] as uint64); tk_nl();
+    pi(simd_lookup_lookup32_or_zero(tab[0:32], ix[0:8], ou[0:8])); pu(ou[1] as uint64); pu(ou[3] as uint64); pu(ou[5] as uint64); pi(simd_lookup_lookup64_or_zero(tab[0:64], ix[0:8], ou[0:8])); pu(ou[3] as uint64); pu(ou[4] as uint64); pu(ou[7] as uint64); pi(simd_lookup_lookup128_or_zero(tab[0:128], ix[0:8], ou[0:8])); pu(ou[7] as uint64); tk_nl();
+    # unordered compare: lanes with a NaN in either operand
+    simd_mem_iota(&a, 4, 0.0, 1.0); simd_mem_iota(&b, 4, 0.0, 1.0); a.l[1] <- 0.0 / 0.0; b.l[3] <- 0.0 / 0.0; pu(simd_cmp_unordered(&a, &b)); pu(simd_cmp_unordered(&b, &b)); pu(simd_cmp_is_nan(&a)); tk_nl();
+    # scalable vector length: min(requested, vl / sew)
+    scalable_config(&sc, 256); pu(simd_res_u(scalable_set_vl(&sc, 100, 32))); pu(simd_res_u(scalable_set_vl(&sc, 3, 32))); pu(simd_res_u(scalable_set_vl(&sc, 100, 8))); pu(simd_res_u(scalable_set_vl(&sc, 100, 64))); pu(simd_res_u(scalable_set_vl(&sc, 0, 16))); pi(simd_res_ucode(scalable_set_vl(&sc, 4, 12)));
+    sc.vl_bits <- 0; pi(simd_res_ucode(scalable_set_vl(&sc, 4, 32))); tk_nl();
+    # dispatcher ceiling: force caps the selectable features
+    dispatcher_add(&d, 1, |uint64 x| -> uint64 x + 1); dispatcher_add(&d, 3, |uint64 x| -> uint64 x * 10);
+    pu(simd_res_u(dispatcher_resolve(&d, 3, 5))); dispatcher_force(&d, 1); pu(simd_res_u(dispatcher_resolve(&d, 3, 5))); dispatcher_force(&d, 0); pi(simd_res_ucode(dispatcher_resolve(&d, 3, 5))); dispatcher_unforce(&d); pu(simd_res_u(dispatcher_resolve(&d, 3, 5))); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,57 @@
+$lang: 9;
+# lanes.vtra : constant pattern shuffles of one or two vectors, lane shifts, concatenate and shift, halves.
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+# indices 0..n-1 pick from a, n..2n-1 from b
+$fn:"simd_shuffle_shuffle2"(&SimdVec out, &SimdVec a, &SimdVec b, &[uint64] pattern) -> int64 {
+    $var: uint64 i <- 0; $var: Arr[float64:8] t; $var: int64 e <- simd_length_check(a.n, b.n);
+    $if (e != 0) { $ret e; }
+    $if (pattern.len != a.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < a.n) {
+        $if (pattern[i] >= 2 * a.n) { $ret ERR_SIMD_SHUFFLE_INDEX_INVALID; }
+        $if (pattern[i] < a.n) { t[i] <- a.l[pattern[i]]; } $else { t[i] <- b.l[pattern[i] - a.n]; }
+        i += 1;
+    }
+    out.n <- a.n; i <- 0; $while (i < a.n) { out.l[i] <- t[i]; i += 1; }
+    $ret 0;
+}
+# zero fill from the top: lane i takes lane i - k
+$fn:"simd_shuffle_shift_lanes_right"(&SimdVec v, uint64 k) -> int64 {
+    $var: uint64 i <- v.n;
+    $while (i > 0) { i -= 1; $if (i >= k) { v.l[i] <- v.l[i - k]; } $else { v.l[i] <- 0.0; } }
+    $ret 0;
+}
+# palignr: the concatenation lo:hi shifted down by k lanes, lowest n lanes kept; k up to n
+$fn:"simd_shuffle_concat_shift"(&SimdVec out, &SimdVec lo, &SimdVec hi, uint64 k) -> int64 {
+    $var: uint64 i <- 0; $var: Arr[float64:8] t; $var: int64 e <- simd_length_check(lo.n, hi.n);
+    $if (e != 0) { $ret e; }
+    $if (k > lo.n) { $ret ERR_SIMD_LANE_INDEX_OUT_OF_RANGE; }
+    $while (i < lo.n) { $if (i + k < lo.n) { t[i] <- lo.l[i + k]; } $else { t[i] <- hi.l[i + k - lo.n]; } i += 1; }
+    out.n <- lo.n; i <- 0; $while (i < lo.n) { out.l[i] <- t[i]; i += 1; }
+    $ret 0;
+}
+# which = 0 low half, 1 high half
+$fn:"simd_shuffle_extract_half"(&SimdVec out, &SimdVec v, uint64 which) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 h <- v.n // 2; $var: Arr[float64:8] t;
+    $if (v.n < 2 || (v.n & 1) != 0 || which > 1) { $ret ERR_SIMD_LANE_INDEX_OUT_OF_RANGE; }
+    $while (i < h) { t[i] <- v.l[which * h + i]; i += 1; }
+    out.n <- h; i <- 0; $while (i < h) { out.l[i] <- t[i]; i += 1; }
+    $ret 0;
+}
+$fn:"simd_shuffle_insert_half"(&SimdVec v, &SimdVec half, uint64 which) -> int64 {
+    $var: uint64 i <- 0;
+    $if (v.n < 2 || (v.n & 1) != 0 || which > 1) { $ret ERR_SIMD_LANE_INDEX_OUT_OF_RANGE; }
+    $if (half.n != v.n // 2) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < half.n) { v.l[which * half.n + i] <- half.l[i]; i += 1; }
+    $ret 0;
+}
+$fn:"simd_shuffle_combine"(&SimdVec out, &SimdVec lo, &SimdVec hi) -> int64 {
+    $var: uint64 i <- 0; $var: Arr[float64:8] t; $var: uint64 h <- lo.n;
+    $if (lo.n != hi.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $if (h == 0 || 2 * h > 8) { $ret ERR_SIMD_UNSUPPORTED_LANE_TYPE; }
+    $while (i < h) { t[i] <- lo.l[i]; t[h + i] <- hi.l[i]; i += 1; }
+    out.n <- 2 * h; i <- 0; $while (i < 2 * h) { out.l[i] <- t[i]; i += 1; }
+    $ret 0;
+}

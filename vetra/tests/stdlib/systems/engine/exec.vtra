@@ -1,0 +1,68 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::engine;
+# guest bytes, full snapshot, precise traps and the opcode dispatcher; answers derived by hand (the CRC values come from the gzip trailer of the same bytes)
+$fn:"pi"(int64 x) { tk_i64(x); tk_str(" "); $ret; }
+$fn:"pu"(uint64 x) { tk_u64(x); tk_str(" "); $ret; }
+$fn:"setup"(&Vpu v, &GuestMem g) { guest_memory_new(g); guest_memory_map(g, 0, 64, 3); guest_memory_map(g, 64, 64, 5); virtual_processor_new(v, 1000); $ret; }
+$fn:"main"() -> int64 {
+    $var: Vpu v; $var: GuestMem g; $var: Vpu v2; $var: GuestMem g2; $var: Arr[uint8:16] bb; $var: Arr[uint8:8] ob; $var: Arr[uint64:200] snap; $var: Arr[uint64:4] cw; $var: Arr[uint64:12] p;
+    $var: InstrDispatcher d; $var: uint64 i <- 0; $var: uint64 k <- 1; $var: uint64 base <- 100;
+    tk_init();
+    # byte access: one region only, permissions checked, nothing copied on failure
+    setup(&v, &g);
+    bb[0] <- 1 as uint8; bb[1] <- 2 as uint8; bb[2] <- 3 as uint8; bb[3] <- 4 as uint8; bb[4] <- 5 as uint8;
+    pi(guest_memory_write_bytes(&g, 3, bb[0:5])); pi(guest_memory_read_bytes(&g, 2, ob[0:7])); pu(ob[0] as uint64); pu(ob[1] as uint64); pu(ob[5] as uint64); pu(ob[6] as uint64); pu(eng_res_or(guest_memory_read(&g, 3, 2), 0)); tk_nl();
+    pi(guest_memory_read_bytes(&g, 60, ob[0:8])); pi(guest_memory_write_bytes(&g, 64, bb[0:5])); pi(guest_memory_read_bytes(&g, 64, ob[0:8])); pi(guest_memory_read_bytes(&g, 500, ob[0:8])); pi(guest_memory_read_bytes(&g, 0xFFFFFFFFFFFFFFFF, ob[0:8])); pi(guest_memory_read_bytes(&g, 200, ob[0:1])); pi(guest_memory_write_bytes(&g, 9999, bb[0:0])); tk_nl();
+    # crc of whole words: 8 zero bytes, "12345678" and "abcdefghijklmnop"
+    cw[0] <- 0; pu(engine_crc_words(cw[0:4], 1)); cw[0] <- 0x3837363534333231; pu(engine_crc_words(cw[0:4], 1)); cw[0] <- 0x6867666564636261; cw[1] <- 0x706F6E6D6C6B6A69; pu(engine_crc_words(cw[0:4], 2)); pu(engine_crc_words(cw[0:4], 0)); tk_nl();
+    # snapshot and restore round trip
+    v.gpr[1] <- 0x1122; v.gpr[31] <- 7; v.vr[3] <- 2.5; v.pc <- 5; v.flags <- 9; v.cycles <- 77; v.steps <- 33; v.depth <- 2; v.ret_stack[0] <- 40; v.ret_stack[1] <- 41; v.halted <- true;
+    pi(virtual_processor_snapshot_full(&v, &g, snap[0:200])); pu(snap[0]); pu(snap[2]); pu(snap[3]); pu(snap[13]); pu(snap[43]); pu(snap[47]); pu(snap[145] == engine_crc_words(snap[0:200], 145)); tk_nl();
+    pi(virtual_processor_snapshot_full(&v, &g, snap[0:145]));
+    virtual_processor_new(&v2, 5000); guest_memory_new(&g2); v2.max_depth <- 3;
+    pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); pu(v2.gpr[1]); pu(v2.gpr[31]); pu((v2.vr[3] * 10.0) as uint64); pu(v2.pc); pu(v2.flags); pu(v2.cycles); pu(v2.steps); pu(v2.depth); pu(v2.max_depth); pu(v2.halted as uint64); pu(v2.ret_stack[1]); pu(g2.n); pu(g2.size[1]); pu(g2.prot[1]); pu(eng_res_or(guest_memory_read(&g2, 3, 2), 0)); tk_nl();
+    # corruption: a flipped bit anywhere, a wrong magic, version, count, the CRC word, a short buffer and impossible fields all answer invalid and change nothing
+    v2.pc <- 1234; v2.cycles <- 4321; snap[20] <- snap[20] ^ 4; pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); snap[20] <- snap[20] ^ 4;
+    snap[145] <- snap[145] ^ 1; pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); snap[145] <- snap[145] ^ 1;
+    pi(virtual_processor_restore_full(&v2, &g2, snap[0:145]));
+    snap[1] <- 2; snap[145] <- engine_crc_words(snap[0:200], 145); pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); snap[1] <- 1;
+    snap[0] <- 5; snap[145] <- engine_crc_words(snap[0:200], 145); pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); snap[0] <- 0x5650555F534E4150;
+    snap[7] <- 17; snap[145] <- engine_crc_words(snap[0:200], 145); pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); snap[7] <- 2;
+    snap[68] <- 5; snap[145] <- engine_crc_words(snap[0:200], 145); pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); snap[68] <- 2;
+    snap[73] <- 600; snap[145] <- engine_crc_words(snap[0:200], 145); pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); snap[73] <- 64;
+    snap[77 + 1] <- 6; snap[145] <- engine_crc_words(snap[0:200], 145); pi(virtual_processor_restore_full(&v2, &g2, snap[0:200])); snap[78] <- 5;
+    snap[145] <- engine_crc_words(snap[0:200], 145); pu(v2.pc); pu(v2.cycles); tk_nl();
+    # precise traps: LDI r1 7; LDI r2 0; DIV r3 r1 r2 (faults); LDI r4 9; HALT
+    setup(&v, &g);
+    p[0] <- vpu_encode(5, 1, 0, 0, 7); p[1] <- vpu_encode(5, 2, 0, 0, 0); p[2] <- vpu_encode(4, 3, 1, 2, 0); p[3] <- vpu_encode(5, 4, 0, 0, 9); p[4] <- vpu_encode(8, 0, 0, 0, 0);
+    v.gpr[3] <- 55; pi(virtual_processor_run_trapped(&v, &g, p[0:5])); pu(v.pc); pu(v.cycles); pu(v.steps); pu(v.gpr[3]); pu(v.gpr[4]); pu(v.halted as uint64); tk_nl();
+    virtual_processor_set_trap_hook(&v, |uint64 pc, uint64 err| -> uint64 pc + 3);
+    pi(virtual_processor_run_trapped(&v, &g, p[0:5])); pu(v.pc); pu(v.cycles); pu(v.steps); pu(v.gpr[3]); pu(v.gpr[4]); pu(v.halted as uint64); pu(v.traps); tk_nl();
+    virtual_processor_reset(&v); virtual_processor_set_trap_hook(&v, |uint64 pc, uint64 err| -> uint64 err - 10364);
+    pi(virtual_processor_run_trapped(&v, &g, p[0:5])); pu(v.pc); pu(v.traps); virtual_processor_reset(&v);
+    virtual_processor_set_trap_hook(&v, |uint64 pc, uint64 err| -> uint64 1);
+    pi(virtual_processor_run_trapped(&v, &g, p[0:5])); pu(v.halted as uint64); pu(v.pc); pu(v.traps); virtual_processor_clear_trap_hook(&v); tk_nl();
+    # a store to an unmapped address, an unknown opcode, a register out of range and an exhausted budget all trap with no effect
+    setup(&v, &g); p[0] <- vpu_encode(5, 1, 0, 0, 77); p[1] <- vpu_encode(12, 1, 0, 0, 300); pi(virtual_processor_run_trapped(&v, &g, p[0:2])); pu(v.pc); pu(v.cycles); pu(eng_res_or(guest_memory_read(&g, 0, 8), 5));
+    p[1] <- vpu_encode(200, 0, 0, 0, 0); virtual_processor_reset(&v); pi(virtual_processor_run_trapped(&v, &g, p[0:2])); pu(v.pc);
+    p[1] <- vpu_encode(1, 40, 0, 0, 0); virtual_processor_reset(&v); pi(virtual_processor_run_trapped(&v, &g, p[0:2])); pu(v.pc); pu(v.steps);
+    p[1] <- vpu_encode(5, 2, 0, 0, 1); virtual_processor_reset(&v); v.budget <- 1; pi(virtual_processor_run_trapped(&v, &g, p[0:2])); pu(v.pc); pu(v.cycles); pi(virtual_processor_run_trapped(&v, &g, p[0:0])); tk_nl();
+    # dispatcher with the standard map: LDI r1 6; LDI r2 7; MUL r3 r1 r2; HALT
+    setup(&v, &g); p[0] <- vpu_encode(5, 1, 0, 0, 6); p[1] <- vpu_encode(5, 2, 0, 0, 7); p[2] <- vpu_encode(3, 3, 1, 2, 0); p[3] <- vpu_encode(8, 0, 0, 0, 0);
+    instruction_dispatcher_with_standard_isa(&d); pu(eng_res_or(instruction_dispatcher_execute_block(&d, &v, &g, p[0:4]), 99)); pu(v.gpr[3]); pu(instruction_dispatcher_executed(&d)); pu(instruction_dispatcher_opcode_count(&d, 5)); pu(instruction_dispatcher_opcode_count(&d, 3)); pu(instruction_dispatcher_opcode_count(&d, 8)); pu(instruction_dispatcher_opcode_count(&d, 99)); pu(d.blocks); tk_nl();
+    # an empty dispatcher knows nothing: the block fails verification and nothing runs
+    setup(&v, &g); instruction_dispatcher_new(&d); pi(eng_res_code(instruction_dispatcher_execute_block(&d, &v, &g, p[0:4]))); pu(v.gpr[1]); pu(v.steps); pu(d.executed); tk_nl();
+    # user opcodes: slot 128 computes a * b + base; 129 is unregistered; slot 200 does not exist
+    setup(&v, &g); instruction_dispatcher_with_standard_isa(&d); pi(instruction_dispatcher_register_opcode(&d, 128, |uint64 a, uint64 b| -> uint64 a * b + base)); pi(instruction_dispatcher_register_opcode(&d, 200, |uint64 a, uint64 b| -> uint64 a));
+    p[2] <- vpu_encode(128, 3, 1, 2, 0); pu(eng_res_or(instruction_dispatcher_execute_block(&d, &v, &g, p[0:4]), 99)); pu(v.gpr[3]); pu(d.user_count);
+    setup(&v, &g); p[2] <- vpu_encode(129, 3, 1, 2, 0); pi(eng_res_code(instruction_dispatcher_execute_block(&d, &v, &g, p[0:4]))); pu(v.steps); tk_nl();
+    # checked registration: standard opcodes need privilege; a privileged override replaces MUL with a + b
+    setup(&v, &g); p[2] <- vpu_encode(3, 3, 1, 2, 0); instruction_dispatcher_with_standard_isa(&d);
+    pi(instruction_dispatcher_register_opcode_checked(&d, 3, |uint64 a, uint64 b| -> uint64 a + b, false)); pi(instruction_dispatcher_register_opcode_checked(&d, 3, |uint64 a, uint64 b| -> uint64 a + b, true)); pi(instruction_dispatcher_register_opcode_checked(&d, 130, |uint64 a, uint64 b| -> uint64 b, false)); pi(instruction_dispatcher_register_opcode_checked(&d, 64, |uint64 a, uint64 b| -> uint64 b, true));
+    pu(eng_res_or(instruction_dispatcher_execute_block(&d, &v, &g, p[0:4]), 99)); pu(v.gpr[3]); pu(instruction_dispatcher_opcode_count(&d, 3)); tk_nl();
+    # verification: target outside the block, register field out of range, no halt (the block ends), faulting block keeps the pc
+    setup(&v, &g); instruction_dispatcher_with_standard_isa(&d); p[0] <- vpu_encode(6, 0, 0, 0, 10); pi(instruction_dispatcher_verify(&d, p[0:4])); p[0] <- vpu_encode(1, 40, 0, 0, 0); pi(instruction_dispatcher_verify(&d, p[0:4])); p[0] <- vpu_encode(9, 0, 0, 0, 4); pi(instruction_dispatcher_verify(&d, p[0:4])); pi(instruction_dispatcher_verify(&d, p[1:4]));
+    p[0] <- vpu_encode(5, 1, 0, 0, 6); p[1] <- vpu_encode(5, 2, 0, 0, 0); p[2] <- vpu_encode(4, 3, 1, 2, 0); pu(eng_res_or(instruction_dispatcher_execute_block(&d, &v, &g, p[0:2]), 99)); pu(v.pc); pu(v.halted as uint64); pi(eng_res_code(instruction_dispatcher_execute_block(&d, &v, &g, p[0:3]))); pu(v.pc); pu(v.cycles); tk_nl();
+    $ret tk_finish();
+}

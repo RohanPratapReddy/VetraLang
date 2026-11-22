@@ -85,10 +85,11 @@ $fn:"sime_predicated_saxpy"(&ScalableCfg c, float64 a, &[float64] x, &[float64] 
 }
 
 # dispatcher: candidate kernels by required feature bits; the widest supported one wins and is run through its closure
-$struct: Dispatcher { Arr[fn(uint64) -> uint64:4] k; Arr[uint64:4] need; uint64 n; }
+$struct: Dispatcher { Arr[fn(uint64) -> uint64:4] k; Arr[uint64:4] need; uint64 n; uint64 cap; bool capped; }
 $fn:"dispatcher_add"(&Dispatcher d, uint64 need, fn(uint64) -> uint64 f) -> int64 { $if (d.n == 4) { $ret ERR_SIMD_DISPATCH_EMPTY; } d.k[d.n] <- f; d.need[d.n] <- need; d.n += 1; $ret 0; }
 $fn:"dispatcher_resolve"(&Dispatcher d, uint64 features, uint64 arg) -> SimdRes[uint64] {
     $var: uint64 i <- 0; $var: bool found <- false; $var: uint64 best <- 0;
+    $if (d.capped) { features <- features & d.cap; }
     $while (i < d.n) { $if ((features & d.need[i]) == d.need[i] && (!found || d.need[i] >= d.need[best])) { best <- i; found <- true; } i += 1; }
     $if (!found) { $ret SimdRes[uint64]::Err(ERR_SIMD_DISPATCH_EMPTY); }
     $var: fn(uint64) -> uint64 f <- d.k[best]; $ret SimdRes[uint64]::Ok(f(arg));
@@ -109,3 +110,18 @@ $fn:"dot_f32"(&[float64] a, &[float64] b) -> SimdRes[float64] { $var: uint64 i <
 $fn:"vla_saxpy"(float64 a, &[float64] x, &[float64] y) -> int64 { $var: uint64 i <- 0; $if (x.len != y.len) { $ret ERR_SIMD_LENGTH_MISMATCH; } $while (i < x.len) { y[i] <- y[i] + a * x[i]; i += 1; } $ret 0; }
 $fn:"simd_res_u"(SimdRes[uint64] r) -> uint64 { $match: r { SimdRes[uint64]::Ok(v) => { $ret v; }, _ => { $ret 0; } } $ret 0; }
 $fn:"dot_check"(&[float64] a, &[float64] b) -> uint64 { $ret simd_res_or(dot_f32(a, b), 0.0) as uint64; }
+# test hook (VETRA_SIMD_MAX): caps the feature bits the dispatcher may select; the cap stays until forced again
+$fn:"dispatcher_force"(&Dispatcher d, uint64 ceiling_features) -> int64 { d.cap <- ceiling_features; d.capped <- true; $ret 0; }
+$fn:"dispatcher_unforce"(&Dispatcher d) -> int64 { d.cap <- 0; d.capped <- false; $ret 0; }
+# RVV vsetvli / SVE style: the granted lane count is min(requested, vl_bits / sew_bits); sew is 8, 16, 32 or 64
+$fn:"scalable_set_vl"(&ScalableCfg c, uint64 requested_lanes, uint64 sew_bits) -> SimdRes[uint64] {
+    $var: uint64 max <- 0;
+    $if (sew_bits != 8 && sew_bits != 16 && sew_bits != 32 && sew_bits != 64) { $ret SimdRes[uint64]::Err(ERR_SIMD_UNSUPPORTED_LANE_TYPE); }
+    $if (c.vl_bits == 0) { $ret SimdRes[uint64]::Err(ERR_SIMD_SCALABLE_VL_UNSUPPORTED); }
+    max <- c.vl_bits // sew_bits;
+    $if (requested_lanes < max) { $ret SimdRes[uint64]::Ok(requested_lanes); }
+    $ret SimdRes[uint64]::Ok(max);
+}
+# unordered compare: a lane is set when either operand is a NaN
+$fn:"simd_cmp_unordered"(&SimdVec a, &SimdVec b) -> uint64 { $var: uint64 i <- 0; $var: uint64 m <- 0; $while (i < a.n && i < b.n) { $if (a.l[i] != a.l[i] || b.l[i] != b.l[i]) { m |= 1 <&s i; } i += 1; } $ret m; }
+$fn:"simd_res_ucode"(SimdRes[uint64] r) -> int64 { $match: r { SimdRes[uint64]::Err(e) => { $ret e; }, _ => { $ret 0; } } $ret 0; }

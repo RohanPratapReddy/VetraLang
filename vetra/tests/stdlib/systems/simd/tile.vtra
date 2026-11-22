@@ -1,0 +1,53 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::simd;
+# tile geometry: palette one, two rows of eight bytes (two words), four tiles; answers derived by hand from the instruction definitions
+$fn:"pi"(int64 x) { tk_i64(x); tk_str(" "); $ret; }
+$fn:"pu"(uint64 x) { tk_u64(x); tk_str(" "); $ret; }
+$fn:"put16"(&[uint8] m, uint64 off, uint64 v) { m[off] <- (v & 255) as uint8; m[off + 1] <- ((v >&s 8) & 255) as uint8; $ret; }
+$fn:"words"(&TileState t, uint64 tile) { pu(matrix_tile_word(t, tile, 0, 0)); pu(matrix_tile_word(t, tile, 0, 1)); pu(matrix_tile_word(t, tile, 1, 0)); pu(matrix_tile_word(t, tile, 1, 1)); tk_nl(); $ret; }
+$fn:"main"() -> int64 {
+    $var: TileState t; $var: Arr[uint8:64] am; $var: Arr[uint8:64] bm; $var: Arr[uint8:64] cm; $var: Arr[uint8:64] dm; $var: uint64 i <- 0;
+    tk_init();
+    # configuration rules
+    matrix_tile_new(&t); pi(matrix_tile_configure(&t, 1, 2, 8, 4)); pi(matrix_tile_zero(&t, 0)); matrix_tile_grant(&t, true);
+    pi(matrix_tile_configure(&t, 2, 2, 8, 4)); pi(matrix_tile_configure(&t, 1, 17, 8, 4)); pi(matrix_tile_configure(&t, 1, 2, 65, 4)); pi(matrix_tile_configure(&t, 1, 2, 8, 9)); pi(matrix_tile_configure(&t, 1, 0, 8, 4)); pi(matrix_tile_zero(&t, 0)); tk_nl();
+    pi(matrix_tile_configure(&t, 1, 2, 8, 4)); pi(matrix_tile_zero(&t, 3)); pi(matrix_tile_zero(&t, 4)); tk_nl();
+    # load with a row stride of 16 and store with 12
+    i <- 0; $while (i < 64) { am[i] <- (i + 1) as uint8; cm[i] <- 0 as uint8; i += 1; }
+    pi(matrix_tile_load(&t, 1, am[0:64], 0, 16)); words(&t, 1); pi(matrix_tile_store(&t, 1, cm[0:64], 0, 12)); pu(cm[0] as uint64); pu(cm[7] as uint64); pu(cm[8] as uint64); pu(cm[12] as uint64); pu(cm[19] as uint64); pu(cm[20] as uint64); tk_nl();
+    pi(matrix_tile_load(&t, 1, am[0:64], 0, 4)); pi(matrix_tile_load(&t, 1, am[0:23], 0, 16)); pi(matrix_tile_load(&t, 1, am[0:24], 0, 16)); pi(matrix_tile_load(&t, 5, am[0:64], 0, 16)); pi(matrix_tile_store(&t, 1, cm[0:8], 0, 8)); tk_nl();
+    matrix_tile_zero(&t, 1); words(&t, 1);
+    # int8: a rows (1..8) and (-1 -2 -3 -4, 1 1 1 1); b row 0 words (1 1 1 1) (2 2 2 2); b row 1 words (1 2 3 4) (0 0 0 255)
+    i <- 0; $while (i < 64) { am[i] <- 0 as uint8; bm[i] <- 0 as uint8; i += 1; }
+    i <- 0; $while (i < 8) { am[i] <- (i + 1) as uint8; i += 1; }
+    am[8] <- 255 as uint8; am[9] <- 254 as uint8; am[10] <- 253 as uint8; am[11] <- 252 as uint8; am[12] <- 1 as uint8; am[13] <- 1 as uint8; am[14] <- 1 as uint8; am[15] <- 1 as uint8;
+    bm[0] <- 1 as uint8; bm[1] <- 1 as uint8; bm[2] <- 1 as uint8; bm[3] <- 1 as uint8; bm[4] <- 2 as uint8; bm[5] <- 2 as uint8; bm[6] <- 2 as uint8; bm[7] <- 2 as uint8;
+    bm[8] <- 1 as uint8; bm[9] <- 2 as uint8; bm[10] <- 3 as uint8; bm[11] <- 4 as uint8; bm[15] <- 255 as uint8;
+    matrix_tile_load(&t, 1, am[0:16], 0, 8); matrix_tile_load(&t, 2, bm[0:16], 0, 8);
+    matrix_tile_zero(&t, 0); matrix_tile_set_word(&t, 0, 0, 0, 100); pi(matrix_tile_mma_i8(&t, 0, 1, 2, true, true)); words(&t, 0);
+    matrix_tile_zero(&t, 0); pi(matrix_tile_mma_i8(&t, 0, 1, 2, true, false)); words(&t, 0);
+    matrix_tile_zero(&t, 0); pi(matrix_tile_mma_i8(&t, 0, 1, 2, false, true)); words(&t, 0);
+    matrix_tile_zero(&t, 0); pi(matrix_tile_mma_i8(&t, 0, 1, 2, false, false)); words(&t, 0);
+    pi(matrix_tile_mma_i8(&t, 0, 0, 2, true, true)); pi(matrix_tile_mma_i8(&t, 0, 1, 1, true, true)); pi(matrix_tile_mma_i8(&t, 9, 1, 2, true, true)); tk_nl();
+    # bf16: a rows (1 2 .5 4) (3 -1 .25 8); b row 0 words (1 1) (2 .5); b row 1 words (4 2) (1 1); acc starts at .5 in [0][0]
+    i <- 0; $while (i < 64) { am[i] <- 0 as uint8; bm[i] <- 0 as uint8; i += 1; }
+    put16(am[0:16], 0, 0x3F80); put16(am[0:16], 2, 0x4000); put16(am[0:16], 4, 0x3F00); put16(am[0:16], 6, 0x4080);
+    put16(am[0:16], 8, 0x4040); put16(am[0:16], 10, 0xBF80); put16(am[0:16], 12, 0x3E80); put16(am[0:16], 14, 0x4100);
+    put16(bm[0:16], 0, 0x3F80); put16(bm[0:16], 2, 0x3F80); put16(bm[0:16], 4, 0x4000); put16(bm[0:16], 6, 0x3F00);
+    put16(bm[0:16], 8, 0x4080); put16(bm[0:16], 10, 0x4000); put16(bm[0:16], 12, 0x3F80); put16(bm[0:16], 14, 0x3F80);
+    matrix_tile_load(&t, 1, am[0:16], 0, 8); matrix_tile_load(&t, 2, bm[0:16], 0, 8);
+    matrix_tile_zero(&t, 0); matrix_tile_set_word(&t, 0, 0, 0, simd_f32_to_bits(0.5 as float32)); pi(matrix_tile_mma_bf16(&t, 0, 1, 2));
+    pu((simd_f32_from_bits(matrix_tile_word(&t, 0, 0, 0)) * 100.0 as float32) as uint64); pu((simd_f32_from_bits(matrix_tile_word(&t, 0, 0, 1)) * 100.0 as float32) as uint64); pu((simd_f32_from_bits(matrix_tile_word(&t, 0, 1, 0)) * 100.0 as float32) as uint64); pu((simd_f32_from_bits(matrix_tile_word(&t, 0, 1, 1)) * 100.0 as float32) as uint64); tk_nl();
+    # every addition rounds to single precision: 2^24 plus four ones stays 2^24; a denormal brain float is flushed to zero
+    i <- 0; $while (i < 16) { put16(am[0:16], i, 0x3F80); put16(bm[0:16], i, 0x3F80); i += 2; }
+    matrix_tile_load(&t, 1, am[0:16], 0, 8); matrix_tile_load(&t, 2, bm[0:16], 0, 8); matrix_tile_zero(&t, 0);
+    matrix_tile_set_word(&t, 0, 0, 0, simd_f32_to_bits(16777216.0 as float32)); matrix_tile_set_word(&t, 0, 1, 1, simd_f32_to_bits(1.0 as float32));
+    put16(am[0:16], 8, 0x0001); put16(am[0:16], 10, 0x0001); put16(am[0:16], 12, 0x0001); put16(am[0:16], 14, 0x0001); matrix_tile_load(&t, 1, am[0:16], 0, 8);
+    pi(matrix_tile_mma_bf16(&t, 0, 1, 2)); pu(simd_f32_to_bits(simd_f32_from_bits(matrix_tile_word(&t, 0, 0, 0))) == 0x4B800000); pu(matrix_tile_word(&t, 0, 1, 1) == 0x3F800000); pu(simd_f32_from_bits(matrix_tile_word(&t, 0, 0, 1)) as uint64); tk_nl();
+    # conversion helpers: round to nearest even, NaN stays NaN
+    pu(simd_f32_to_bf16(1.0 as float32)); pu(simd_f32_to_bf16(3.140625 as float32)); pu(simd_f32_to_bf16(simd_f32_from_bits(0x3F808000))); pu(simd_f32_to_bf16(simd_f32_from_bits(0x3F818000))); pu(simd_f32_to_bf16(simd_f32_from_bits(0x7FC00000))); pu(simd_f32_to_bf16(0.0 as float32 - 2.0 as float32)); tk_nl();
+    # release clears the state; palette zero is the same release
+    pi(matrix_tile_release(&t)); pi(matrix_tile_zero(&t, 0)); matrix_tile_configure(&t, 1, 2, 8, 4); matrix_tile_zero(&t, 0); matrix_tile_set_word(&t, 0, 0, 0, 7); pi(matrix_tile_configure(&t, 0, 0, 0, 0)); pi(matrix_tile_zero(&t, 0)); matrix_tile_configure(&t, 1, 2, 8, 4); pu(matrix_tile_word(&t, 0, 0, 0)); tk_nl();
+    $ret tk_finish();
+}

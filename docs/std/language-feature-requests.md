@@ -290,3 +290,26 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **a ternary conditional expression** (`$if` as an expression), again.
 * **`$cstr` path arguments** for the system call intrinsic: every host part copies a slice to a NUL terminated array (`proc_host_cstr`).
 * **a TLS client in a std library** for the syslog stream transport (library gap, not a language one): `syslog_sink_new` with the TLS transport answers ERR_DAEMON_NOT_SUPPORTED.
+
+## Requests recorded by the driver USB, device tree, ACPI and platform bus removal
+
+* **the documented signatures with `Result[T, DriverError]`, `Option[T]`, `$list[T]`, `$map`, `$handle[...]` and `$stream[...]`** (usb_device_*, usb_interface_*, usb_host_*, device_tree_*, acpi_device_*, platform_bus_*): every function here takes caller buffers and returns a status (0 or an ERR_DRIVER_* band code) or, for functions that answer an index, length or count, the negated band code; lists are out slices with a count, absent optionals are `ERR_DRIVER_DEVICE_NOT_FOUND`. Hotplug `watch` is a poll function over a snapshot (`usb_host_watch_poll`) and a raw uevent socket (`usb_host_uevent_read`), not a `$stream`; async transfers are `submit_async` plus `reap_async` over an URB buffer, not a `$handle`.
+* **a conditional expression** (`c ? a : b`) does not exist; every selection is an `$if`/`$else` statement.
+* **adjacent string literal concatenation** (`"ab" "cd"`) is rejected, so long hexadecimal captures in tests are single literals.
+* **a `$map[str, $buf[u8]]` property table with owned strings** for `DtNode`: the parsed tree is a pair of fixed tables (64 nodes, 256 properties) of offsets into the caller's blob.
+
+## Requests recorded by wave 3(e) (std/systems supervisor_sync)
+
+* **a 128 bit atomic compare and exchange intrinsic** (`atomic_compare_exchange_u128` on x86-64 `cmpxchg16b`, AArch64 `casp`/LL-SC pair): `gate_cas_once_wide` and `tagged_cas_once` are built over a guarded two word cell (atomic only for callers that use the module's functions, a dead thread inside the guard blocks the cell); `atomic_load_u128` is not defined either. With the intrinsic the guard would go and `gate_has_double_word()` would turn true.
+* **privileged instructions as intrinsics** (`invlpg`, ICR / x2APIC writes, `cli`/`sti`): `critical_*`, the doorbell and `tlb_invalidate_local` use the signal mask, a futex word and a protection toggle instead.
+
+## Requests recorded by wave 3(e) (platform/vvm debugger and executor)
+
+* **debug information in the VBF image** (a line table and a local name table section, doc 8 of platform/vbf): the debugger executor cannot show source lines or local names because the image carries neither; this is a format request, not a compiler gate.
+* **a safepoint callback or a re-read of the hook words at calls** in the interpreter loop: attach in the middle of a run needs a moment in which debugger code runs while `vx_run` executes.
+
+## Requests recorded by wave 3(d) (std/systems simd and engine)
+
+* **executable memory and a call-through-address primitive** (an allocation with the RW to RX permission flip and a `call_native(entry, args)` form): the JIT of `std/systems/engine` translates blocks into the engine's own packed code in the arena and runs them through the interpreter step; emitting host machine code needs this primitive and a `cpuid`/`xgetbv` style inline instruction set for the feature probe of `std/systems/simd` (which reads /proc/cpuinfo instead).
+* **async handles and a worker pool** (`$handle[Result[...]]`, `$tc` workers) for `SimdPar::par_for_each` and `par_reduce`, `VirtualProcessor::run`, `InstructionDispatcher::execute_block`, `JitCompiler::compile_*` and `PipelinedVpuExecutor::dispatch_batch`: the modules answer directly on the calling thread, with the chunk and reduction order the pooled form must keep.
+* **generics over lane types and raw pointers** (`SimdMem::load_unaligned[V, T](*const T)` and the masked, gather and scatter forms): the modules take explicit state structs (`SimdVec` of float64, `SimdWide` of float32) and slices; integer and narrower lanes are modelled only by the byte tables and the matrix tile registers.

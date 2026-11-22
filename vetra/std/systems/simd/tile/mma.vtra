@@ -1,0 +1,60 @@
+$lang: 9;
+# mma.vtra : tile matrix multiply accumulate. Geometry for acc (M rows, N words), a (M rows, K groups of four bytes) and b (K rows, N groups of four bytes): a.rows == acc.rows, b.rows == a.colsb / 4, b.colsb == acc.colsb;
+# the three tiles are distinct. bf16: each group is two brain floats, acc[m][n] += a[m][2k] * b[k][2n] then += a[m][2k+1] * b[k][2n+1] in float32 (every addition rounds, denormals flushed);
+# i8: acc[m][n] += sum over four bytes of a * b with the chosen signedness, wrapping at 32 bits.
+$import: ../errors;
+$import: ./bits;
+$import: ./state;
+
+$fn:"matrix_tile_mma_check"(&TileState t, uint64 acc, uint64 a, uint64 b) -> int64 {
+    $var: int64 e <- matrix_tile_check(t, acc);
+    $if (e != 0) { $ret e; }
+    e <- matrix_tile_check(t, a); $if (e != 0) { $ret e; }
+    e <- matrix_tile_check(t, b); $if (e != 0) { $ret e; }
+    $if (acc == a || acc == b || a == b) { $ret ERR_SIMD_TILE_CONFIG_INVALID; }
+    $if ((t.colsb[a] & 3) != 0 || (t.colsb[acc] & 3) != 0) { $ret ERR_SIMD_TILE_CONFIG_INVALID; }
+    $if (t.rows[a] != t.rows[acc] || t.rows[b] != t.colsb[a] // 4 || t.colsb[b] != t.colsb[acc]) { $ret ERR_SIMD_TILE_CONFIG_INVALID; }
+    $ret 0;
+}
+$fn:"matrix_tile_mma_bf16"(&TileState t, uint64 acc, uint64 a, uint64 b) -> int64 {
+    $var: int64 e <- matrix_tile_mma_check(t, acc, a, b); $var: uint64 m <- 0; $var: uint64 n <- 0; $var: uint64 k <- 0;
+    $var: float32 s <- 0.0 as float32; $var: uint64 aw <- 0; $var: uint64 bw <- 0;
+    $if (e != 0) { $ret e; }
+    $while (m < t.rows[acc]) {
+        n <- 0;
+        $while (n < t.colsb[acc] // 4) {
+            s <- simd_f32_from_bits(matrix_tile_word(t, acc, m, n)); k <- 0;
+            $while (k < t.rows[b]) {
+                aw <- matrix_tile_word(t, a, m, k); bw <- matrix_tile_word(t, b, k, n);
+                s <- s + simd_bf16_to_f32(aw & 0xFFFF) * simd_bf16_to_f32(bw & 0xFFFF);
+                s <- s + simd_bf16_to_f32(aw >&s 16) * simd_bf16_to_f32(bw >&s 16);
+                k += 1;
+            }
+            matrix_tile_set_word(t, acc, m, n, simd_f32_to_bits(s));
+            n += 1;
+        }
+        m += 1;
+    }
+    $ret 0;
+}
+$fn:"simd_i8_value"(uint64 byte, bool is_signed) -> int64 { $if (is_signed && byte >= 128) { $ret (byte as int64) - 256; } $ret byte as int64; }
+$fn:"matrix_tile_mma_i8"(&TileState t, uint64 acc, uint64 a, uint64 b, bool a_signed, bool b_signed) -> int64 {
+    $var: int64 e <- matrix_tile_mma_check(t, acc, a, b); $var: uint64 m <- 0; $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 j <- 0;
+    $var: int64 s <- 0; $var: uint64 aw <- 0; $var: uint64 bw <- 0;
+    $if (e != 0) { $ret e; }
+    $while (m < t.rows[acc]) {
+        n <- 0;
+        $while (n < t.colsb[acc] // 4) {
+            s <- matrix_tile_word(t, acc, m, n) as int64; k <- 0;
+            $while (k < t.rows[b]) {
+                aw <- matrix_tile_word(t, a, m, k); bw <- matrix_tile_word(t, b, k, n); j <- 0;
+                $while (j < 4) { s <- s + simd_i8_value((aw >&s (8 * j)) & 255, a_signed) * simd_i8_value((bw >&s (8 * j)) & 255, b_signed); j += 1; }
+                k += 1;
+            }
+            matrix_tile_set_word(t, acc, m, n, (s as uint64) & 0xFFFFFFFF);
+            n += 1;
+        }
+        m += 1;
+    }
+    $ret 0;
+}

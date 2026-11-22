@@ -9,7 +9,7 @@ $fn:"eng_res_code"(EngRes[uint64] r) -> int64 { $match: r { EngRes[uint64]::Err(
 
 # guest memory: 512 bytes, four regions with protection bits
 $struct: GuestMem { Arr[uint8:512] b; Arr[uint64:4] base; Arr[uint64:4] size; Arr[uint64:4] prot; uint64 n; }
-$fn:"guest_memory_new"(&GuestMem g) -> int64 { g.n <- 0; $ret 0; }
+$fn:"guest_memory_new"(&GuestMem g) -> int64 { $var: uint64 i <- 0; $while (i < 512) { g.b[i] <- 0 as uint8; i += 1; } i <- 0; $while (i < 4) { g.base[i] <- 0; g.size[i] <- 0; g.prot[i] <- 0; i += 1; } g.n <- 0; $ret 0; }
 $fn:"guest_memory_map"(&GuestMem g, uint64 base, uint64 size, uint64 prot) -> int64 {
     $var: int64 e <- engine_wx_check(prot);
     $if (e != 0) { $ret e; }
@@ -19,30 +19,30 @@ $fn:"guest_memory_map"(&GuestMem g, uint64 base, uint64 size, uint64 prot) -> in
 $fn:"guest_memory_region"(&GuestMem g, uint64 addr, uint64 w, uint64 need) -> int64 {
     $var: uint64 i <- 0;
     $while (i < g.n) {
-        $if (addr >= g.base[i] && addr + w <= g.base[i] + g.size[i]) { $if ((g.prot[i] & need) != need) { $ret ERR_ENGINE_PRIVILEGE_VIOLATION; } $ret i as int64; }
+        $if (addr >= g.base[i] && addr - g.base[i] <= g.size[i] && w <= g.size[i] - (addr - g.base[i])) { $if ((g.prot[i] & need) != need) { $ret 0 - ERR_ENGINE_PRIVILEGE_VIOLATION; } $ret i as int64; }
         i += 1;
     }
-    $ret ERR_ENGINE_MEMORY_BOUNDS_FAULT;
+    $ret 0 - ERR_ENGINE_MEMORY_BOUNDS_FAULT;
 }
 $fn:"guest_memory_protect"(&GuestMem g, uint64 idx, uint64 prot) -> int64 { $var: int64 e <- engine_wx_check(prot); $if (e != 0) { $ret e; } $if (idx >= g.n) { $ret ERR_ENGINE_MEMORY_BOUNDS_FAULT; } g.prot[idx] <- prot; $ret 0; }
 $fn:"guest_memory_write"(&GuestMem g, uint64 addr, uint64 w, uint64 v) -> int64 {
     $var: int64 r <- guest_memory_region(g, addr, w, ENGINE_PROT_W); $var: uint64 i <- 0;
-    $if (r < 0) { $ret r; }
+    $if (r < 0) { $ret 0 - r; }
     $while (i < w) { g.b[addr + i] <- ((v >&s (8 * i)) & 255) as uint8; i += 1; }
     $ret 0;
 }
 $fn:"guest_memory_read"(&GuestMem g, uint64 addr, uint64 w) -> EngRes[uint64] {
     $var: int64 r <- guest_memory_region(g, addr, w, ENGINE_PROT_R); $var: uint64 i <- 0; $var: uint64 v <- 0;
-    $if (r < 0) { $ret EngRes[uint64]::Err(r); }
+    $if (r < 0) { $ret EngRes[uint64]::Err(0 - r); }
     $while (i < w) { v |= (g.b[addr + i] as uint64) <&s (8 * i); i += 1; }
     $ret EngRes[uint64]::Ok(v);
 }
 $fn:"guest_memory_regions"(&GuestMem g) -> uint64 { $ret g.n; }
 
 # the processor
-$struct: Vpu { Arr[uint64:32] gpr; Arr[float64:8] vr; uint64 pc; uint64 flags; uint64 cycles; uint64 budget; Arr[uint64:16] ret_stack; uint64 depth; uint64 max_depth; bool halted; Arr[fn(uint64, uint64) -> uint64:8] custom; uint64 custom_set; uint64 steps; }
+$struct: Vpu { Arr[uint64:32] gpr; Arr[float64:8] vr; uint64 pc; uint64 flags; uint64 cycles; uint64 budget; Arr[uint64:16] ret_stack; uint64 depth; uint64 max_depth; bool halted; Arr[fn(uint64, uint64) -> uint64:8] custom; uint64 custom_set; uint64 steps; fn(uint64, uint64) -> uint64 trap; bool trap_set; uint64 traps; }
 $fn:"virtual_processor_new"(&Vpu v, uint64 budget) -> int64 { v.budget <- budget; v.max_depth <- 16; $ret virtual_processor_reset(v); }
-$fn:"virtual_processor_reset"(&Vpu v) -> int64 { $var: uint64 i <- 0; $while (i < 32) { v.gpr[i] <- 0; i += 1; } i <- 0; $while (i < 8) { v.vr[i] <- 0.0; i += 1; } v.pc <- 0; v.flags <- 0; v.cycles <- 0; v.depth <- 0; v.halted <- false; v.custom_set <- 0; v.steps <- 0; $ret 0; }
+$fn:"virtual_processor_reset"(&Vpu v) -> int64 { $var: uint64 i <- 0; $while (i < 32) { v.gpr[i] <- 0; i += 1; } i <- 0; $while (i < 8) { v.vr[i] <- 0.0; i += 1; } v.pc <- 0; v.flags <- 0; v.cycles <- 0; v.depth <- 0; v.halted <- false; v.custom_set <- 0; v.steps <- 0; v.trap_set <- false; v.traps <- 0; $ret 0; }
 $fn:"virtual_processor_set_max_stack_depth"(&Vpu v, uint64 d) -> int64 { $if (d > 16) { $ret ERR_ENGINE_STACK_OVERFLOW; } v.max_depth <- d; $ret 0; }
 $fn:"virtual_processor_read_gpr"(&Vpu v, uint64 i) -> EngRes[uint64] { $if (engine_reg_check(i) != 0) { $ret EngRes[uint64]::Err(engine_reg_check(i)); } $ret EngRes[uint64]::Ok(v.gpr[i]); }
 $fn:"virtual_processor_write_gpr"(&Vpu v, uint64 i, uint64 x) -> int64 { $var: int64 e <- engine_reg_check(i); $if (e != 0) { $ret e; } v.gpr[i] <- x; $ret 0; }
@@ -131,21 +131,21 @@ $fn:"inline_cache_table_invalidate_site"(&IcTable t, uint64 site) -> uint64 {
 $fn:"inline_cache_table_slots"(&IcTable t, uint64 site) -> uint64 { $var: uint64 i <- 0; $var: uint64 c <- 0; $while (i < t.n) { $if (t.site[i] == site) { c += 1; } i += 1; } $ret engine_ic_state(c, t.poly_max); }
 
 # JIT tiers: invocation counters select the tier; code arena is a bump allocator with W^X seal state
-$struct: JitState { uint64 invocations; uint64 tier; uint64 deopts; uint64 installed; }
-$fn:"jit_compiler_new"(&JitState j) -> int64 { j.invocations <- 0; j.tier <- 0; j.deopts <- 0; j.installed <- 0; $ret 0; }
+$struct: JitState { uint64 invocations; uint64 tier; uint64 deopts; uint64 installed; uint64 entry; uint64 length; uint64 tier1_units; uint64 tier2_units; }
+$fn:"jit_compiler_new"(&JitState j) -> int64 { j.invocations <- 0; j.tier <- 0; j.deopts <- 0; j.installed <- 0; j.entry <- 0; j.length <- 0; j.tier1_units <- 0; j.tier2_units <- 0; $ret 0; }
 $fn:"jit_compiler_record_call"(&JitState j, uint64 t1, uint64 t2) -> uint64 { j.invocations += 1; j.tier <- engine_tier_for(j.invocations, t1, t2); $ret j.tier; }
 $fn:"jit_compiler_trigger_osr_deopt"(&JitState j, uint64 limit) -> int64 { j.deopts += 1; j.tier <- 0; $if (engine_deopt_storm(j.deopts, limit)) { $ret ERR_ENGINE_DEOPT_STORM; } $ret 0; }
-$fn:"jit_compiler_invalidate"(&JitState j) -> int64 { j.installed <- 0; j.tier <- 0; $ret 0; }
+$fn:"jit_compiler_invalidate"(&JitState j) -> int64 { j.installed <- 0; j.entry <- 0; j.length <- 0; j.tier <- 0; $ret 0; }
 $fn:"jit_compiler_stats"(&JitState j) -> uint64 { $ret j.invocations; }
-$struct: CodeArena { uint64 size; uint64 used; bool sealed; }
-$fn:"jit_code_allocator_new"(&CodeArena a, uint64 size) -> int64 { a.size <- size; a.used <- 0; a.sealed <- false; $ret 0; }
+$struct: CodeArena { uint64 size; uint64 used; bool sealed; bool flushed; uint64 flushes; }
+$fn:"jit_code_allocator_new"(&CodeArena a, uint64 size) -> int64 { a.size <- size; a.used <- 0; a.sealed <- false; a.flushed <- false; a.flushes <- 0; $ret 0; }
 $fn:"jit_code_allocator_alloc_rx"(&CodeArena a, uint64 len) -> EngRes[uint64] {
     $if (a.sealed) { $ret EngRes[uint64]::Err(ERR_ENGINE_WX_VIOLATION); }
     $if (a.used + len > a.size) { $ret EngRes[uint64]::Err(ERR_ENGINE_CODE_CACHE_FULL); }
     a.used += len; $ret EngRes[uint64]::Ok(a.used - len);
 }
 $fn:"jit_code_allocator_seal_executable"(&CodeArena a) -> int64 { a.sealed <- true; $ret 0; }
-$fn:"jit_code_allocator_free_rx"(&CodeArena a) -> int64 { a.used <- 0; a.sealed <- false; $ret 0; }
+$fn:"jit_code_allocator_free_rx"(&CodeArena a) -> int64 { a.used <- 0; a.sealed <- false; a.flushed <- false; $ret 0; }
 $fn:"jit_code_allocator_usage"(&CodeArena a) -> float64 { $ret (a.used as float64) / (a.size as float64); }
 
 # hazards between two instructions given as (dest, src1, src2) register triples; classes: 1 RAW, 2 WAR, 4 WAW

@@ -1,0 +1,12 @@
+$lang: 9;
+# transpose.vtra : in-place square block transposes held row major in a slice (the 4 by 4 form lives in ../model).
+$import: ../errors;
+
+$fn:"simd_shuffle_transpose_square"(&[float64] m, uint64 dim) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: float64 t <- 0.0;
+    $if (m.len != dim * dim) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < dim) { j <- i + 1; $while (j < dim) { t <- m[dim * i + j]; m[dim * i + j] <- m[dim * j + i]; m[dim * j + i] <- t; j += 1; } i += 1; }
+    $ret 0;
+}
+$fn:"simd_shuffle_transpose_8x8"(&[float64] m) -> int64 { $ret simd_shuffle_transpose_square(m, 8); }
+$fn:"simd_shuffle_transpose_16x16"(&[float64] m) -> int64 { $ret simd_shuffle_transpose_square(m, 16); }

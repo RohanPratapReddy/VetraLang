@@ -1,0 +1,35 @@
+$lang: 9;
+# permute.vtra : runtime index permutes: indices are taken modulo the lane count (vpermps), the two table form modulo twice the count (vpermt2ps), and the masked form keeps the fallback in cleared lanes.
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+$fn:"simd_shuffle_permute"(&SimdVec out, &SimdVec src, &[uint64] idx) -> int64 {
+    $var: uint64 i <- 0; $var: Arr[float64:8] t;
+    $if (src.n == 0) { $ret ERR_SIMD_UNSUPPORTED_LANE_TYPE; }
+    $if (idx.len != src.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < src.n) { t[i] <- src.l[idx[i] % src.n]; i += 1; }
+    out.n <- src.n; i <- 0; $while (i < src.n) { out.l[i] <- t[i]; i += 1; }
+    $ret 0;
+}
+$fn:"simd_shuffle_permute2"(&SimdVec out, &SimdVec a, &SimdVec b, &[uint64] idx) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: Arr[float64:8] t; $var: int64 e <- simd_length_check(a.n, b.n);
+    $if (e != 0) { $ret e; }
+    $if (a.n == 0) { $ret ERR_SIMD_UNSUPPORTED_LANE_TYPE; }
+    $if (idx.len != a.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < a.n) {
+        j <- idx[i] % (2 * a.n);
+        $if (j < a.n) { t[i] <- a.l[j]; } $else { t[i] <- b.l[j - a.n]; }
+        i += 1;
+    }
+    out.n <- a.n; i <- 0; $while (i < a.n) { out.l[i] <- t[i]; i += 1; }
+    $ret 0;
+}
+$fn:"simd_shuffle_permute_masked"(&SimdVec out, &SimdVec src, &[uint64] idx, uint64 mask, &SimdVec fallback) -> int64 {
+    $var: uint64 i <- 0; $var: Arr[float64:8] t;
+    $if (src.n == 0) { $ret ERR_SIMD_UNSUPPORTED_LANE_TYPE; }
+    $if (idx.len != src.n || fallback.n != src.n) { $ret ERR_SIMD_LENGTH_MISMATCH; }
+    $while (i < src.n) { $if ((mask & (1 <&s i)) != 0) { t[i] <- src.l[idx[i] % src.n]; } $else { t[i] <- fallback.l[i]; } i += 1; }
+    out.n <- src.n; i <- 0; $while (i < src.n) { out.l[i] <- t[i]; i += 1; }
+    $ret 0;
+}

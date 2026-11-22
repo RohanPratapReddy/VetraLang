@@ -1,0 +1,33 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::simd;
+# feature words are printed in decimal; the sample texts follow the cpuinfo layout of x86, ARM and RISC-V Linux kernels
+$buf[uint8:600] txt;
+$fn:"pi"(int64 x) { tk_i64(x); tk_str(" "); $ret; }
+$fn:"pu"(uint64 x) { tk_u64(x); tk_str(" "); $ret; }
+$fn:"put"(str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { txt[i] <- s[i]; i += 1; } $ret s.len; }
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 x86 <- 0; $var: uint64 arm <- 0; $var: uint64 rv <- 0; $var: Arr[uint64:20] ids; $var: uint64 host <- 0; $var: uint64 i <- 0; $var: uint64 cnt <- 0;
+    tk_init();
+    n <- put("processor\t: 0\nvendor_id\t: GenuineIntel\nflags\t\t: fpu sse2 ssse3 sse4_1 sse4_2 popcnt avx avx2 fma f16c bmi1 bmi2 avx512f avx512bw avx512_vnni amx_tile unknownword avx512 \nflagsx : avx2\nprocessor\t: 1\nflags\t\t: sve\n");
+    x86 <- simd_features_from_cpuinfo(txt[0:n]); pu(x86);
+    n <- put("processor : 0\nFeatures\t: fp asimd evtstrm fphp asimdhp asimddp sve bf16 i8mm\nCPU implementer\t: 0x41\n");
+    arm <- simd_features_from_cpuinfo(txt[0:n]); pu(arm);
+    n <- put("processor : 0\nhart : 0\nisa\t\t: rv64imafdcv_zicsr_zvbb_zvbc\nmmu : sv48\n");
+    rv <- simd_features_from_cpuinfo(txt[0:n]); pu(rv);
+    n <- put("isa : rv64imafdc_zicsr\n"); pu(simd_features_from_cpuinfo(txt[0:n]));
+    # hostile text: empty, no description line, key without a colon, no trailing line feed, a single space
+    pu(simd_features_from_cpuinfo(txt[0:0])); n <- put("model name : x\n"); pu(simd_features_from_cpuinfo(txt[0:n])); n <- put("flags"); pu(simd_features_from_cpuinfo(txt[0:n])); n <- put("flags : sse2"); pu(simd_features_from_cpuinfo(txt[0:n])); n <- put("flags :  "); pu(simd_features_from_cpuinfo(txt[0:n])); tk_nl();
+    # queries
+    pi(cpu_has_simd_feature(x86, 1)); pi(cpu_has_simd_feature(x86, 6)); pi(cpu_has_simd_feature(x86, 47)); pi(cpu_has_simd_feature(x86, 48)); pi(cpu_has_simd_feature(arm, 38)); pi(cpu_has_simd_feature(rv, 8)); tk_nl();
+    pi(os_enabled(x86, 7, 1)); pi(os_enabled(x86, 7, 3)); pi(os_enabled(x86, 0xE7, 3)); pi(os_enabled(x86, 0xE7, 34)); pi(os_enabled(x86, 0x600E7, 34)); pi(os_enabled(x86, 0, 16)); pi(os_enabled(x86, 0xFFFFFF, 6)); pi(os_enabled(x86, 0x3, 1)); pi(os_enabled(x86, 0x3, 99)); tk_nl();
+    pu(simd_xcr0_implied(x86)); pu(simd_xcr0_implied(0)); pu(simd_xcr0_implied(1 <&s 1)); tk_nl();
+    pu(active_vector_width_bits(x86, 0)); pu(active_vector_width_bits(2, 0)); pu(active_vector_width_bits(1 <&s 9, 0)); pu(active_vector_width_bits(0, 0)); pu(active_vector_width_bits(arm, 0)); pu(active_vector_width_bits(1 <&s 6, 512)); pu(active_vector_width_bits(1 <&s 6, 64)); pu(active_vector_width_bits(1 <&s 8, 256)); tk_nl();
+    pu(preferred_vector_width_bits(x86, 0, true)); pu(preferred_vector_width_bits(x86, 0, false)); pu(preferred_vector_width_bits(2, 0, true)); pu(preferred_vector_width_bits(1 <&s 6, 1024, true)); tk_nl();
+    cnt <- detected_features(x86, ids[0:20]); pu(cnt); i <- 0; $while (i < cnt) { pu(ids[i]); i += 1; } tk_nl();
+    ids[5] <- 777; cnt <- detected_features(x86, ids[0:4]); pu(cnt); pu(ids[3]); pu(ids[5]); pu(detected_features(0, ids[0:20])); tk_nl();
+    pi(simd_feature_from_token(txt[0:0], 0, 0)); tk_nl();
+    # the real host: read /proc/cpuinfo through the system call layer
+    pi(simd_host_features(&host)); pu((host != 0) as uint64); tk_nl();
+    $ret tk_finish();
+}
