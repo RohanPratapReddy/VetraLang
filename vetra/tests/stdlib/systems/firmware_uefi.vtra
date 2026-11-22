@@ -1,0 +1,188 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::firmware;
+$import: $sc::os_services;
+# firmware_uefi: efivarfs variables on a fake directory tree built by the test, secure boot state, GUID layout, EFI_TIME conversion against known dates, capsule header rules,
+# reset refusal, memory map handover with hand derived answers, runtime map files, and the Linux setup header.
+$buf[uint8:4096] names;
+$buf[uint8:256] dat;
+$buf[uint8:256] map;
+$buf[uint64:64] ow;
+$buf[uint8:1024] hdr;
+$buf[uint8:64] cap;
+
+$fn:"cp"(str s, &[uint8] dst) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { dst[i] <- s[i]; i += 1; } dst[i] <- 0; $ret i; }
+$fn:"same"(&[uint8] a, str s) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != s.len) { $ret false; }
+    $while (i < s.len) { $if (a[i] != s[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"put_word"(&[uint8] b, uint64 off, uint64 v) { b[off] <- (v & 255) as uint8; b[off + 1] <- ((v >&s 8) & 255) as uint8; b[off + 2] <- ((v >&s 16) & 255) as uint8; b[off + 3] <- ((v >&s 24) & 255) as uint8; $ret; }
+$fn:"put_quad"(&[uint8] b, uint64 off, uint64 v) { put_word(b, off, v & 0xFFFFFFFF); put_word(b, off + 4, v >&s 32); $ret; }
+$fn:"rmtree_efi"() {
+    $var: Arr[uint8:128] p; $var: uint64 n <- 0;
+    n <- cp("/tmp/vt_fw_efi/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c", p[0:128]); os_sys_unlink(p[0:n + 1]);
+    n <- cp("/tmp/vt_fw_efi/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c", p[0:128]); os_sys_unlink(p[0:n + 1]);
+    n <- cp("/tmp/vt_fw_efi/BootOrder-8be4df61-93ca-11d2-aa0d-00e098032b8c", p[0:128]); os_sys_unlink(p[0:n + 1]);
+    n <- cp("/tmp/vt_fw_efi/Probe-8be4df61-93ca-11d2-aa0d-00e098032b8c", p[0:128]); os_sys_unlink(p[0:n + 1]);
+    n <- cp("/tmp/vt_fw_efi", p[0:128]); os_sys_rmdir(p[0:n + 1]);
+    $ret;
+}
+$fn:"rmtree_map"() {
+    $var: Arr[uint8:128] p; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $while (i < 2) {
+        n <- cp("/tmp/vt_fw_rmap/0/type", p[0:128]); p[16] <- (48 + i) as uint8; os_sys_unlink(p[0:n + 1]);
+        n <- cp("/tmp/vt_fw_rmap/0/phys_addr", p[0:128]); p[16] <- (48 + i) as uint8; os_sys_unlink(p[0:n + 1]);
+        n <- cp("/tmp/vt_fw_rmap/0/virt_addr", p[0:128]); p[16] <- (48 + i) as uint8; os_sys_unlink(p[0:n + 1]);
+        n <- cp("/tmp/vt_fw_rmap/0/num_pages", p[0:128]); p[16] <- (48 + i) as uint8; os_sys_unlink(p[0:n + 1]);
+        n <- cp("/tmp/vt_fw_rmap/0/attribute", p[0:128]); p[16] <- (48 + i) as uint8; os_sys_unlink(p[0:n + 1]);
+        n <- cp("/tmp/vt_fw_rmap/0", p[0:128]); p[16] <- (48 + i) as uint8; os_sys_rmdir(p[0:n + 1]);
+        i += 1;
+    }
+    n <- cp("/tmp/vt_fw_rmap", p[0:128]); os_sys_rmdir(p[0:n + 1]);
+    $ret;
+}
+$fn:"mkfile"(str path, str text) -> int64 {
+    $var: Arr[uint8:128] p; $var: Arr[uint8:64] d; $var: uint64 n <- cp(path, p[0:128]); $var: uint64 m <- cp(text, d[0:64]);
+    $ret fwio_write_file(p[0:n + 1], d[0:m], true);
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: EfiTime t; $var: Arr[uint8:16] g; $var: Arr[uint8:128] p; $var: uint64 pn <- 0;
+    $var: bool r1 <- false; $var: bool r2 <- false; $var: bool r3 <- false; $var: LinuxSetup ls; $var: Arr[uint8:16] raw;
+    tk_init();
+    rmtree_efi(); rmtree_map();
+
+    # GUID layout: EFI_GLOBAL_VARIABLE 8be4df61-93ca-11d2-aa0d-00e098032b8c
+    tk_check("guid_bytes", uefi_guid_to_bytes("8be4df61-93ca-11d2-aa0d-00e098032b8c", g[0:16]) == 0 && g[0] == 0x61 && g[1] == 0xDF && g[2] == 0xE4 && g[3] == 0x8B && g[4] == 0xCA && g[5] == 0x93 && g[6] == 0xD2 && g[7] == 0x11 && g[8] == 0xAA && g[9] == 0x0D && g[10] == 0 && g[11] == 0xE0 && g[12] == 0x98 && g[13] == 3 && g[14] == 0x2B && g[15] == 0x8C);
+    tk_check("guid_upper_case", uefi_guid_to_bytes("8BE4DF61-93CA-11D2-AA0D-00E098032B8C", g[0:16]) == 0 && g[0] == 0x61);
+    tk_check("guid_bad_dash", uefi_guid_to_bytes("8be4df6193ca-11d2-aa0d-00e098032b8c-", g[0:16]) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("guid_bad_digit", uefi_guid_to_bytes("8be4df6g-93ca-11d2-aa0d-00e098032b8c", g[0:16]) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("guid_short", uefi_guid_to_bytes("8be4df61-93ca-11d2-aa0d-00e098032b8", g[0:16]) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("split_name", uefi_variable_split_name(dat[0:cp("BootOrder-8be4df61-93ca-11d2-aa0d-00e098032b8c", dat[0:256])], &n) == 0 && n == 9);
+    tk_check("split_name_without_guid", uefi_variable_split_name(dat[0:cp("BootOrder", dat[0:256])], &n) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("attribute_rules", uefi_attr_valid(7) && uefi_attr_valid(3) && !uefi_attr_valid(4) && !uefi_attr_valid(0x80) && uefi_attr_valid(0));
+
+    # a missing directory is host unavailable
+    tk_check("no_directory", uefi_runtime_services_get_variable_host("/tmp/vt_fw_efi", "BootOrder", "8be4df61-93ca-11d2-aa0d-00e098032b8c", dat[0:256], &n, &a) == ERR_FW_HOST_UNAVAILABLE);
+    tk_check("no_directory_secure_boot", secure_boot_state("/tmp/vt_fw_efi", &a) == ERR_FW_HOST_UNAVAILABLE);
+    tk_check("make_directory", os_sys_mkdir("/tmp/vt_fw_efi\0", 0x1C0) == 0);
+    tk_check("variable_missing", uefi_runtime_services_get_variable_host("/tmp/vt_fw_efi", "BootOrder", "8be4df61-93ca-11d2-aa0d-00e098032b8c", dat[0:256], &n, &a) == ERR_FW_UEFI_VAR_NOT_FOUND);
+    tk_check("secure_boot_all_absent", secure_boot_state("/tmp/vt_fw_efi", &a) == 0 && a == 0);
+
+    # set then get: attributes 7 (non volatile, boot, runtime), data 00 00 01 00
+    dat[0] <- 0; dat[1] <- 0; dat[2] <- 1; dat[3] <- 0;
+    tk_check("set_variable", uefi_runtime_services_set_variable_host("/tmp/vt_fw_efi", "BootOrder", "8be4df61-93ca-11d2-aa0d-00e098032b8c", 7, dat[0:4]) == 0);
+    dat[0] <- 9; dat[1] <- 9; dat[2] <- 9; dat[3] <- 9;
+    tk_check("get_variable", uefi_runtime_services_get_variable_host("/tmp/vt_fw_efi", "BootOrder", "8be4df61-93ca-11d2-aa0d-00e098032b8c", dat[0:256], &n, &a) == 0 && n == 4 && a == 7 && dat[0] == 0 && dat[2] == 1);
+    tk_check("get_small_buffer", uefi_runtime_services_get_variable_host("/tmp/vt_fw_efi", "BootOrder", "8be4df61-93ca-11d2-aa0d-00e098032b8c", dat[0:3], &n, &a) == ERR_FW_BUFFER_TOO_SMALL && n == 4);
+    tk_check("set_invalid_attributes", uefi_runtime_services_set_variable_host("/tmp/vt_fw_efi", "BootOrder", "8be4df61-93ca-11d2-aa0d-00e098032b8c", 4, dat[0:4]) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("get_bad_guid", uefi_runtime_services_get_variable_host("/tmp/vt_fw_efi", "BootOrder", "short", dat[0:256], &n, &a) == ERR_FW_INVALID_ARGUMENT);
+    # a file shorter than the attribute word
+    tk_check("truncated_variable_file", mkfile("/tmp/vt_fw_efi/Probe-8be4df61-93ca-11d2-aa0d-00e098032b8c", "ab") == 0 && uefi_runtime_services_get_variable_host("/tmp/vt_fw_efi", "Probe", "8be4df61-93ca-11d2-aa0d-00e098032b8c", dat[0:256], &n, &a) == ERR_FW_UEFI_STATUS);
+    # secure boot variables: SecureBoot = 1, SetupMode = 0
+    dat[0] <- 1;
+    uefi_runtime_services_set_variable_host("/tmp/vt_fw_efi", "SecureBoot", "8be4df61-93ca-11d2-aa0d-00e098032b8c", 6, dat[0:1]);
+    dat[0] <- 0;
+    uefi_runtime_services_set_variable_host("/tmp/vt_fw_efi", "SetupMode", "8be4df61-93ca-11d2-aa0d-00e098032b8c", 6, dat[0:1]);
+    tk_check("secure_boot_enabled", secure_boot_state("/tmp/vt_fw_efi", &a) == 0 && a == 1);
+    dat[0] <- 1;
+    uefi_runtime_services_set_variable_host("/tmp/vt_fw_efi", "SetupMode", "8be4df61-93ca-11d2-aa0d-00e098032b8c", 6, dat[0:1]);
+    tk_check("setup_mode_too", secure_boot_state("/tmp/vt_fw_efi", &a) == 0 && a == 3);
+    dat[0] <- 1; dat[1] <- 1;
+    uefi_runtime_services_set_variable_host("/tmp/vt_fw_efi", "SetupMode", "8be4df61-93ca-11d2-aa0d-00e098032b8c", 6, dat[0:2]);
+    tk_check("wrong_size_counts_as_zero", secure_boot_state("/tmp/vt_fw_efi", &a) == 0 && a == 1);
+    tk_check("enumerate", uefi_runtime_services_enumerate_variables("/tmp/vt_fw_efi", names[0:4096], &n) == 0 && n == 4);
+    tk_check("enumerate_small_output", uefi_runtime_services_enumerate_variables("/tmp/vt_fw_efi", names[0:20], &n) == ERR_FW_BUFFER_TOO_SMALL);
+    tk_check("enumerate_missing", uefi_runtime_services_enumerate_variables("/tmp/vt_fw_nonexistent", names[0:4096], &n) == ERR_FW_HOST_UNAVAILABLE);
+    rmtree_efi();
+
+    # EFI_TIME against known dates
+    tk_check("time_epoch", uefi_time_from_unix(0, 0, &t) == 0 && t.year == 1970 && t.month == 1 && t.day == 1 && t.hour == 0 && t.minute == 0 && t.second == 0 && t.timezone == 2047);
+    tk_check("time_known_date", uefi_time_from_unix(1700000000, 123, &t) == 0 && t.year == 2023 && t.month == 11 && t.day == 14 && t.hour == 22 && t.minute == 13 && t.second == 20 && t.nanosecond == 123);
+    tk_check("time_leap_day", uefi_time_from_unix(951782400, 0, &t) == 0 && t.year == 2000 && t.month == 2 && t.day == 29);
+    tk_check("time_day_after_leap_day", uefi_time_from_unix(951782400 + 86400, 0, &t) == 0 && t.year == 2000 && t.month == 3 && t.day == 1);
+    tk_check("time_end_of_year", uefi_time_from_unix(946684799, 0, &t) == 0 && t.year == 1999 && t.month == 12 && t.day == 31 && t.hour == 23 && t.minute == 59 && t.second == 59);
+    tk_check("time_not_leap_century", uefi_time_from_unix(4107542400, 0, &t) == 0 && t.year == 2100 && t.month == 3 && t.day == 1);
+    tk_check("time_bad_nanoseconds", uefi_time_from_unix(0, 1000000000, &t) == ERR_FW_INVALID_ARGUMENT);
+    uefi_time_from_unix(1700000000, 0x01020304, &t);
+    tk_check("time_pack", uefi_time_pack(&t, raw[0:16]) == 0 && raw[0] == 0xE7 && raw[1] == 7 && raw[2] == 11 && raw[3] == 14 && raw[4] == 22 && raw[5] == 13 && raw[6] == 20 && raw[8] == 4 && raw[11] == 1 && raw[12] == 0xFF && raw[13] == 7 && raw[14] == 0);
+    tk_check("time_pack_small", uefi_time_pack(&t, raw[0:15]) == ERR_FW_BUFFER_TOO_SMALL);
+    tk_check("time_now_plausible", uefi_runtime_services_get_time(&t) == 0 && t.year >= 2024 && t.month >= 1 && t.month <= 12 && t.day >= 1 && t.day <= 31 && t.hour < 24);
+
+    # capsule header: guid, header size 28, flags, image size
+    i <- 0; $while (i < 64) { cap[i] <- 0; i += 1; }
+    put_word(cap[0:64], 16, 28); put_word(cap[0:64], 20, 0x10000 | 0x40000); put_word(cap[0:64], 24, 60);
+    tk_check("capsule_reset_flag", uefi_runtime_services_query_capsule_capabilities(cap[0:64], &r1, &r2, &r3) == 0 && r1 && r2 && !r3);
+    put_word(cap[0:64], 20, 0x10000 | 0x20000);
+    tk_check("capsule_populate_flag", uefi_runtime_services_query_capsule_capabilities(cap[0:64], &r1, &r2, &r3) == 0 && !r1 && r2 && r3);
+    put_word(cap[0:64], 20, 0x40000);
+    tk_check("capsule_reset_without_persist", uefi_runtime_services_query_capsule_capabilities(cap[0:64], &r1, &r2, &r3) == ERR_FW_CAPSULE_INVALID);
+    put_word(cap[0:64], 20, 0x80000);
+    tk_check("capsule_reserved_flag", uefi_runtime_services_query_capsule_capabilities(cap[0:64], &r1, &r2, &r3) == ERR_FW_CAPSULE_INVALID);
+    put_word(cap[0:64], 20, 0x10000); put_word(cap[0:64], 24, 90);
+    tk_check("capsule_image_size_over_buffer", uefi_runtime_services_query_capsule_capabilities(cap[0:64], &r1, &r2, &r3) == ERR_FW_CAPSULE_INVALID);
+    put_word(cap[0:64], 24, 60); put_word(cap[0:64], 16, 61);
+    tk_check("capsule_header_size_over_image", uefi_runtime_services_query_capsule_capabilities(cap[0:64], &r1, &r2, &r3) == ERR_FW_CAPSULE_INVALID);
+    put_word(cap[0:64], 16, 20);
+    tk_check("capsule_header_size_below_minimum", uefi_runtime_services_query_capsule_capabilities(cap[0:64], &r1, &r2, &r3) == ERR_FW_CAPSULE_INVALID);
+    tk_check("capsule_cut_header", uefi_runtime_services_query_capsule_capabilities(cap[0:27], &r1, &r2, &r3) == ERR_FW_CAPSULE_INVALID);
+    # update writes exactly image size bytes to the loader (a plain file stands in for the device)
+    put_word(cap[0:64], 16, 28); put_word(cap[0:64], 24, 50); cap[40] <- 0x77;
+    tk_check("loader_file", mkfile("/tmp/vt_fw_loader", "x") == 0);
+    tk_check("update_capsule", uefi_runtime_services_update_capsule("/tmp/vt_fw_loader", cap[0:64]) == 0);
+    tk_check("loader_received_image", fwio_read_file("/tmp/vt_fw_loader\0", dat[0:256], &n) == 0 && n == 50 && dat[40] == 0x77);
+    os_sys_unlink("/tmp/vt_fw_loader\0");
+    tk_check("update_without_device", uefi_runtime_services_update_capsule("/tmp/vt_fw_no_loader", cap[0:64]) == ERR_FW_HOST_UNAVAILABLE);
+    put_word(cap[0:64], 20, 0x40000);
+    tk_check("update_refuses_bad_header", uefi_runtime_services_update_capsule("/tmp/vt_fw_loader", cap[0:64]) == ERR_FW_CAPSULE_INVALID);
+
+    # reset: commands and the refusal without the token (the call itself is never made here)
+    tk_check("reset_commands", uefi_reset_command(0, &a) == 0 && a == 0x01234567 && uefi_reset_command(2, &b) == 0 && b == 0x4321FEDC && uefi_reset_command(3, &a) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("reset_without_token", uefi_runtime_services_reset_system(0, 0) == ERR_FW_NOT_CONFIRMED && uefi_runtime_services_reset_system(2, 12345) == ERR_FW_NOT_CONFIRMED);
+
+    # memory map handover: descriptors of 48 bytes: conventional 0x100000 + 3 pages, runtime 0x200000 + 1, ACPI reclaim 0x300000 + 2, zero pages skipped, unusable 0x400000 + 1
+    i <- 0; $while (i < 256) { map[i] <- 0; i += 1; }
+    put_word(map[0:256], 0, 7);  put_quad(map[0:256], 8, 0x100000); put_quad(map[0:256], 24, 3);
+    put_word(map[0:256], 48, 6); put_quad(map[0:256], 56, 0x200000); put_quad(map[0:256], 72, 1);
+    put_word(map[0:256], 96, 9); put_quad(map[0:256], 104, 0x300000); put_quad(map[0:256], 120, 2);
+    put_word(map[0:256], 144, 7); put_quad(map[0:256], 152, 0x500000); put_quad(map[0:256], 168, 0);
+    put_word(map[0:256], 192, 8); put_quad(map[0:256], 200, 0x400000); put_quad(map[0:256], 216, 1);
+    tk_check("handover", boot_info_descriptor_parse_uefi_handover(map[0:240], 48, ow[0:64], &n) == 0 && n == 4);
+    tk_check("handover_values", ow[0] == 0x100000 && ow[1] == 0x3000 && ow[2] == FW_MEM_USABLE && ow[3] == 0x200000 && ow[4] == 0x1000 && ow[5] == FW_MEM_RESERVED && ow[6] == 0x300000 && ow[7] == 0x2000 && ow[8] == FW_MEM_ACPI_RECLAIM && ow[9] == 0x400000 && ow[11] == FW_MEM_BAD);
+    tk_check("handover_stride_not_a_multiple", boot_info_descriptor_parse_uefi_handover(map[0:239], 48, ow[0:64], &n) == ERR_FW_MEMORY_MAP_INVALID);
+    tk_check("handover_stride_below_descriptor", boot_info_descriptor_parse_uefi_handover(map[0:240], 32, ow[0:64], &n) == ERR_FW_MEMORY_MAP_INVALID);
+    tk_check("handover_small_output", boot_info_descriptor_parse_uefi_handover(map[0:240], 48, ow[0:6], &n) == ERR_FW_BUFFER_TOO_SMALL);
+    put_quad(map[0:256], 24, 0xFFFFFFFFFFFF);
+    tk_check("handover_page_count_overflow", boot_info_descriptor_parse_uefi_handover(map[0:240], 48, ow[0:64], &n) == ERR_FW_MEMORY_MAP_INVALID);
+    put_quad(map[0:256], 24, 3); put_quad(map[0:256], 8, 0x100001);
+    tk_check("handover_unaligned_start", boot_info_descriptor_parse_uefi_handover(map[0:240], 48, ow[0:64], &n) == ERR_FW_MEMORY_MAP_INVALID);
+    put_quad(map[0:256], 8, 0xFFFFFFFFFFFFF000); put_quad(map[0:256], 24, 2);
+    tk_check("handover_range_wraps_address_space", boot_info_descriptor_parse_uefi_handover(map[0:240], 48, ow[0:64], &n) == ERR_FW_MEMORY_MAP_INVALID);
+
+    # runtime map files: two entries
+    os_sys_mkdir("/tmp/vt_fw_rmap\0", 0x1C0); os_sys_mkdir("/tmp/vt_fw_rmap/0\0", 0x1C0); os_sys_mkdir("/tmp/vt_fw_rmap/1\0", 0x1C0);
+    mkfile("/tmp/vt_fw_rmap/0/type", "0x5\n"); mkfile("/tmp/vt_fw_rmap/0/phys_addr", "0x7ff00000\n"); mkfile("/tmp/vt_fw_rmap/0/virt_addr", "0xffffffffff000000\n"); mkfile("/tmp/vt_fw_rmap/0/num_pages", "0x10\n"); mkfile("/tmp/vt_fw_rmap/0/attribute", "0x8000000000000008\n");
+    mkfile("/tmp/vt_fw_rmap/1/type", "0x6\n"); mkfile("/tmp/vt_fw_rmap/1/phys_addr", "0x7ff10000\n"); mkfile("/tmp/vt_fw_rmap/1/virt_addr", "0x0\n"); mkfile("/tmp/vt_fw_rmap/1/num_pages", "0x1\n"); mkfile("/tmp/vt_fw_rmap/1/attribute", "0x1\n");
+    tk_check("runtime_map", uefi_runtime_map_load("/tmp/vt_fw_rmap", ow[0:64], &n) == 0 && n == 2 && ow[0] == 5 && ow[1] == 0x7ff00000 && ow[2] == 0xFFFFFFFFFF000000 && ow[3] == 0x10 && ow[4] == 0x8000000000000008 && ow[5] == 6 && ow[6] == 0x7ff10000 && ow[8] == 1);
+    tk_check("runtime_map_small_output", uefi_runtime_map_load("/tmp/vt_fw_rmap", ow[0:9], &n) == ERR_FW_BUFFER_TOO_SMALL);
+    mkfile("/tmp/vt_fw_rmap/1/num_pages", "zz\n");
+    tk_check("runtime_map_bad_number", uefi_runtime_map_load("/tmp/vt_fw_rmap", ow[0:64], &n) == ERR_FW_HOST_IO);
+    rmtree_map();
+    tk_check("runtime_map_absent", uefi_runtime_map_load("/tmp/vt_fw_rmap", ow[0:64], &n) == ERR_FW_HOST_UNAVAILABLE);
+
+    # Linux setup header: version 2.15, loadflags 1, cmd line 0x20000, alignment 0x200000, init size 0x1000000
+    i <- 0; $while (i < 1024) { hdr[i] <- 0; i += 1; }
+    hdr[0x1F1] <- 0x1E; put_word(hdr[0:1024], 0x202, 0x53726448); hdr[0x206] <- 0x0F; hdr[0x207] <- 0x02; hdr[0x211] <- 1;
+    put_word(hdr[0:1024], 0x228, 0x20000); put_word(hdr[0:1024], 0x22C, 0x7FFFFFFF); put_word(hdr[0:1024], 0x230, 0x200000); put_word(hdr[0:1024], 0x260, 0x1000000);
+    tk_check("setup_header", boot_info_descriptor_parse_linux_setup(hdr[0:1024], &ls) == 0 && ls.version == 0x020F && ls.setup_sectors == 0x1E && ls.loaded_high && ls.cmd_line_ptr == 0x20000 && ls.initrd_addr_max == 0x7FFFFFFF && ls.kernel_alignment == 0x200000 && ls.init_size == 0x1000000);
+    hdr[0x206] <- 0x01; hdr[0x207] <- 0x00;
+    tk_check("setup_header_old_version_has_no_new_fields", boot_info_descriptor_parse_linux_setup(hdr[0:1024], &ls) == ERR_FW_INVALID_BOOT_MAGIC);
+    hdr[0x206] <- 0x04; hdr[0x207] <- 0x02;
+    tk_check("setup_header_version_gates_fields", boot_info_descriptor_parse_linux_setup(hdr[0:1024], &ls) == 0 && ls.cmd_line_ptr == 0x20000 && ls.kernel_alignment == 0 && ls.init_size == 0);
+    hdr[0x202] <- 'X';
+    tk_check("setup_header_bad_magic", boot_info_descriptor_parse_linux_setup(hdr[0:1024], &ls) == ERR_FW_INVALID_BOOT_MAGIC);
+    tk_check("setup_header_cut", boot_info_descriptor_parse_linux_setup(hdr[0:0x200], &ls) == ERR_FW_INVALID_BOOT_MAGIC);
+    $ret tk_finish();
+}

@@ -1,0 +1,163 @@
+$lang: 9;
+# power_host.vtra : platform power management over the Linux sysfs files and the model specific register device. Every function takes the directory it works in (the normal
+# one is named in each comment) so a test can build a fake tree; a facility the host lacks answers ERR_FW_HOST_UNAVAILABLE, or the specific missing code where the module has one.
+#   power_state_manager_ext_read_package_thermal_zone(class_dir = /sys/class/thermal, &millidegrees)   the zone of type x86_pkg_temp
+#   power_state_manager_ext_set_turbo_boost_enabled(cpu_dir = /sys/devices/system/cpu, on)       intel_pstate/no_turbo (inverted) or cpufreq/boost
+#   power_state_manager_ext_set_hwp_request(msr_dir = /dev/cpu, cpu, min, max, desired, epp)      MSR 0x774 (IA32_HWP_REQUEST) by positioned write
+#   power_state_manager_ext_cppc_caps(cpu_dir, cpu, &CppcCaps)                                    acpi_cppc/{highest_perf, nominal_perf, lowest_nonlinear_perf, lowest_perf}
+#   power_state_manager_ext_set_power_limit(rapl_dir = /sys/class/powercap, microwatts)           intel-rapl:0/constraint_0_power_limit_uw
+#   power_state_manager_ext_supported_c_states(cpu_dir, cpu, &[uint64] out, &n)                   cpuidle/state<N>: index, latency, residency (3 words each)
+#   power_state_manager_system_reset(kind, token)                                                 reboot(2), refused without the confirmation token
+$import: ../errors;
+$import: ../host;
+$import: ../uefi;
+
+$const: uint64 FW_MSR_HWP_REQUEST <- 0x774;
+$struct: CppcCaps { uint64 highest; uint64 nominal; uint64 lowest_nonlinear; uint64 lowest; }
+
+$fn:"fwpower_read_number"(&[uint8] p0, &uint64 v) -> int64 {
+    $var: Arr[uint8:32] d; $var: uint64 got <- 0; $var: int64 st <- fwio_read_file(p0, d[0:32], &got);
+    *v <- 0;
+    $if (st != 0) { $ret st; }
+    $if (!fwio_parse_dec(d[0:got], v)) { $ret ERR_FW_HOST_IO; }
+    $ret 0;
+}
+
+$fn:"power_state_manager_ext_read_package_thermal_zone"(str class_dir, &uint64 millidegrees) -> int64 {
+    $var: Arr[uint8:256] p; $var: Arr[uint8:32] t; $var: uint64 at <- 0; $var: uint64 base <- 0; $var: uint64 got <- 0; $var: uint64 z <- 0; $var: int64 st <- 0; $var: bool seen <- false;
+    *millidegrees <- 0;
+    $while (z < 64) {
+        at <- 0;
+        st <- fwio_path_new(p[0:256], &at, class_dir);
+        $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/thermal_zone"); }
+        $if (st == 0) { st <- fwio_path_add_dec(p[0:256], &at, z); }
+        $if (st != 0) { $ret st; }
+        base <- at;
+        st <- fwio_path_add(p[0:256], &at, "/type");
+        $if (st != 0) { $ret st; }
+        st <- fwio_read_file(p[0:at + 1], t[0:32], &got);
+        $if (st == 0) {
+            seen <- true;
+            $if (got >= 12 && fwb_sig_is(t[0:32], 0, "x86_pkg_temp")) {
+                at <- base;
+                st <- fwio_path_add(p[0:256], &at, "/temp");
+                $if (st != 0) { $ret st; }
+                $ret fwpower_read_number(p[0:at + 1], millidegrees);
+            }
+        } $else {
+            $if (st != ERR_FW_HOST_UNAVAILABLE) { $ret st; }
+        }
+        z += 1;
+    }
+    $ret ERR_FW_THERMAL_ZONE_MISSING;
+}
+
+$fn:"power_state_manager_ext_set_turbo_boost_enabled"(str cpu_dir, bool on) -> int64 {
+    $var: Arr[uint8:256] p; $var: Arr[uint8:2] d; $var: uint64 at <- 0; $var: int64 st <- fwio_path_new(p[0:256], &at, cpu_dir);
+    $if (st != 0) { $ret st; }
+    st <- fwio_path_add(p[0:256], &at, "/intel_pstate/no_turbo");
+    $if (st != 0) { $ret st; }
+    $if (fwio_exists(p[0:at + 1])) {
+        $if (on) { d[0] <- '0'; } $else { d[0] <- '1'; }
+        $ret fwio_write_file(p[0:at + 1], d[0:1], false);
+    }
+    at <- 0;
+    st <- fwio_path_new(p[0:256], &at, cpu_dir);
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/cpufreq/boost"); }
+    $if (st != 0) { $ret st; }
+    $if (fwio_exists(p[0:at + 1])) {
+        $if (on) { d[0] <- '1'; } $else { d[0] <- '0'; }
+        $ret fwio_write_file(p[0:at + 1], d[0:1], false);
+    }
+    $ret ERR_FW_HOST_UNAVAILABLE;
+}
+
+# IA32_HWP_REQUEST: minimum performance bits 7:0, maximum 15:8, desired 23:16, energy performance preference 31:24 (each at most 255); a minimum above the maximum is invalid
+$fn:"fw_hwp_request_encode"(uint64 min, uint64 max, uint64 desired, uint64 epp, &uint64 word) -> int64 {
+    *word <- 0;
+    $if (min > 255 || max > 255 || desired > 255 || epp > 255 || min > max) { $ret ERR_FW_INVALID_ARGUMENT; }
+    $if (desired != 0 && (desired < min || desired > max)) { $ret ERR_FW_INVALID_ARGUMENT; }
+    *word <- min | (max <&s 8) | (desired <&s 16) | (epp <&s 24);
+    $ret 0;
+}
+$fn:"power_state_manager_ext_set_hwp_request"(str msr_dir, uint64 cpu, uint64 min, uint64 max, uint64 desired, uint64 epp) -> int64 {
+    $var: Arr[uint8:256] p; $var: Arr[uint8:8] d; $var: uint64 at <- 0; $var: uint64 w <- 0; $var: uint64 i <- 0; $var: int64 st <- fw_hwp_request_encode(min, max, desired, epp, &w);
+    $if (st != 0) { $ret st; }
+    st <- fwio_path_new(p[0:256], &at, msr_dir);
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/"); }
+    $if (st == 0) { st <- fwio_path_add_dec(p[0:256], &at, cpu); }
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/msr"); }
+    $if (st != 0) { $ret st; }
+    $while (i < 8) { d[i] <- ((w >&s (8 * i)) & 255) as uint8; i += 1; }
+    $ret fwio_pwrite_file(p[0:at + 1], FW_MSR_HWP_REQUEST, d[0:8]);
+}
+
+$fn:"power_state_manager_ext_cppc_caps"(str cpu_dir, uint64 cpu, &CppcCaps caps) -> int64 {
+    $var: Arr[uint8:256] p; $var: uint64 at <- 0; $var: uint64 base <- 0; $var: int64 st <- fwio_path_new(p[0:256], &at, cpu_dir);
+    caps.highest <- 0; caps.nominal <- 0; caps.lowest_nonlinear <- 0; caps.lowest <- 0;
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/cpu"); }
+    $if (st == 0) { st <- fwio_path_add_dec(p[0:256], &at, cpu); }
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/acpi_cppc"); }
+    $if (st != 0) { $ret st; }
+    $if (!fwio_exists(p[0:at + 1])) { $ret ERR_FW_CPPC_UNSUPPORTED; }
+    base <- at;
+    st <- fwio_path_add(p[0:256], &at, "/highest_perf");
+    $if (st == 0) { st <- fwpower_read_number(p[0:at + 1], &caps.highest); }
+    at <- base;
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/nominal_perf"); }
+    $if (st == 0) { st <- fwpower_read_number(p[0:at + 1], &caps.nominal); }
+    at <- base;
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/lowest_nonlinear_perf"); }
+    $if (st == 0) { st <- fwpower_read_number(p[0:at + 1], &caps.lowest_nonlinear); }
+    at <- base;
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/lowest_perf"); }
+    $if (st == 0) { st <- fwpower_read_number(p[0:at + 1], &caps.lowest); }
+    $if (st != 0) { $ret st; }
+    $if (caps.lowest > caps.lowest_nonlinear || caps.lowest_nonlinear > caps.nominal || caps.nominal > caps.highest) { $ret ERR_FW_HOST_IO; }
+    $ret 0;
+}
+
+$fn:"power_state_manager_ext_set_power_limit"(str rapl_dir, uint64 microwatts) -> int64 {
+    $var: Arr[uint8:256] p; $var: Arr[uint8:24] d; $var: uint64 at <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 v <- microwatts; $var: Arr[uint8:24] r; $var: int64 st <- 0;
+    $if (microwatts == 0) { $ret ERR_FW_INVALID_ARGUMENT; }
+    st <- fwio_path_new(p[0:256], &at, rapl_dir);
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/intel-rapl:0/constraint_0_power_limit_uw"); }
+    $if (st != 0) { $ret st; }
+    $while (v > 0) { r[n] <- (48 + v % 10) as uint8; v <- v // 10; n += 1; }
+    $while (i < n) { d[i] <- r[n - 1 - i]; i += 1; }
+    $ret fwio_write_file(p[0:at + 1], d[0:n], false);
+}
+
+$fn:"power_state_manager_ext_supported_c_states"(str cpu_dir, uint64 cpu, &[uint64] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:256] p; $var: uint64 at <- 0; $var: uint64 base <- 0; $var: uint64 k <- 0; $var: uint64 root <- 0; $var: int64 st <- fwio_path_new(p[0:256], &at, cpu_dir);
+    $var: uint64 lat <- 0; $var: uint64 res <- 0;
+    *n <- 0;
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/cpu"); }
+    $if (st == 0) { st <- fwio_path_add_dec(p[0:256], &at, cpu); }
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/cpuidle"); }
+    $if (st != 0) { $ret st; }
+    $if (!fwio_exists(p[0:at + 1])) { $ret ERR_FW_HOST_UNAVAILABLE; }
+    root <- at;
+    $loop {
+        at <- root;
+        st <- fwio_path_add(p[0:256], &at, "/state");
+        $if (st == 0) { st <- fwio_path_add_dec(p[0:256], &at, k); }
+        $if (st != 0) { $ret st; }
+        $if (!fwio_exists(p[0:at + 1])) { $break; }
+        $if ((k + 1) * 3 > out.len) { *n <- k; $ret ERR_FW_BUFFER_TOO_SMALL; }
+        base <- at;
+        st <- fwio_path_add(p[0:256], &at, "/latency");
+        $if (st == 0) { st <- fwpower_read_number(p[0:at + 1], &lat); }
+        at <- base;
+        $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/residency"); }
+        $if (st == 0) { st <- fwpower_read_number(p[0:at + 1], &res); }
+        $if (st != 0) { *n <- k; $ret st; }
+        out[3 * k] <- k; out[3 * k + 1] <- lat; out[3 * k + 2] <- res;
+        k += 1;
+    }
+    *n <- k;
+    $if (k == 0) { $ret ERR_FW_HOST_UNAVAILABLE; }
+    $ret 0;
+}
+
+$fn:"power_state_manager_system_reset"(uint64 kind, uint64 token) -> int64 { $ret uefi_runtime_services_reset_system(kind, token); }

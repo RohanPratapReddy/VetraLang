@@ -92,6 +92,7 @@ $fn:"vx_native_enter"(uint64 entry, uint64 argc) -> uint64 {
 
 # debugger hook points (docs/platform/vvm/37 section 13, the table in docs/platform/vvm/38): `dbg` is a local of the loop, zero when nothing is attached, so the unattached cost is one test per record
 $fn:"vx_dbg_insn"(uint64 pc, uint64 fn) {
+    $var: uint64 r <- 0;
     $var: uint64 n <- vx_st[VX_ST_STEPS] + 1;
     vx_st[VX_ST_STEPS] <- n;
     $if (vx_st[VX_ST_STEPLIM] != 0 && n > vx_st[VX_ST_STEPLIM]) {
@@ -101,30 +102,47 @@ $fn:"vx_dbg_insn"(uint64 pc, uint64 fn) {
     $if (vx_st[VX_ST_HK_INSN] != 0) {
         $var: $fn(uint64, uint64) -> uint64 h <- vx_st[VX_ST_HK_INSN] as $fn(uint64, uint64) -> uint64;
         vx_st[VX_ST_EV_INSN] <- vx_st[VX_ST_EV_INSN] + 1;
-        h(pc, fn);
+        r <- h(pc, fn);
+        $if (r >= 256) { vx_st[VX_ST_HKACT] <- r; }
     }
     $ret;
 }
 
 $fn:"vx_dbg_call"(uint64 callee, uint64 depth) {
+    $var: uint64 r <- 0;
     $if (vx_st[VX_ST_HK_CALL] != 0) {
         $var: $fn(uint64, uint64) -> uint64 h <- vx_st[VX_ST_HK_CALL] as $fn(uint64, uint64) -> uint64;
         vx_st[VX_ST_EV_CALL] <- vx_st[VX_ST_EV_CALL] + 1;
-        h(callee, depth);
+        r <- h(callee, depth);
+        $if (r >= 256) { vx_st[VX_ST_HKACT] <- r; }
     }
     $ret;
 }
 
 $fn:"vx_dbg_ret"(uint64 fn, uint64 depth) {
+    $var: uint64 r <- 0;
     $if (vx_st[VX_ST_HK_RET] != 0) {
         $var: $fn(uint64, uint64) -> uint64 h <- vx_st[VX_ST_HK_RET] as $fn(uint64, uint64) -> uint64;
         vx_st[VX_ST_EV_RET] <- vx_st[VX_ST_EV_RET] + 1;
-        h(fn, depth);
+        r <- h(fn, depth);
+        $if (r >= 256) { vx_st[VX_ST_HKACT] <- r; }
     }
     $ret;
 }
 
 # vx_hook_set(kind, hook): kind 1 instruction (pc, function), 2 call (callee, depth), 3 return (function, depth), 4 trap (kind); vx_hook_clear removes every hook; vx_step_limit(n) sets the budget (0 none)
+# the action of a hook return word: abort (512) writes a line and exits with status 125; stop (256) ends the run: vx_run returns zero with VX_ST_STOPPED set and the frames abandoned (the run is not resumable)
+$fn:"vx_hook_finish"() -> uint64 {
+    $var: uint64 act <- vx_st[VX_ST_HKACT];
+    vx_st[VX_ST_HKACT] <- 0;
+    $if (act >= 512) {
+        $sys_write(2, "vetra: run aborted by a hook\n", 29);
+        $sys_exit(125);
+    }
+    vx_st[VX_ST_STOPPED] <- 1;
+    $ret 0;
+}
+
 $fn:"vx_hook_set"(uint64 kind, uint64 hook) {
     $if (kind >= 1 && kind <= 4) { vx_st[VX_ST_HK_INSN + kind - 1] <- hook; }
     $ret;
@@ -395,8 +413,9 @@ $fn:"vx_run"(uint64 uid) -> uint64 {
     $var: uint64 maxfr <- vx_st[VX_ST_MAXFR];
     $var: uint64 tier <- vx_st[VX_ST_TIER];
     $var: uint64 dbg <- (vx_st[VX_ST_HK_INSN] | vx_st[VX_ST_HK_CALL] | vx_st[VX_ST_HK_RET] | vx_st[VX_ST_STEPLIM]) != 0;
+    vx_st[VX_ST_HKACT] <- 0; vx_st[VX_ST_STOPPED] <- 0;
     $loop {
-        $if (dbg != 0) { vx_dbg_insn(pc, cur); }
+        $if (dbg != 0) { vx_dbg_insn(pc, cur); $if (vx_st[VX_ST_HKACT] != 0) { $ret vx_hook_finish(); } }
         op <- vx_op[pc] as uint64;
         sub <- vx_sub[pc] as uint64;
         a <- vx_a[pc] as uint64; b <- vx_b[pc] as uint64; c <- vx_c[pc] as uint64; d <- vx_d[pc] as uint64;

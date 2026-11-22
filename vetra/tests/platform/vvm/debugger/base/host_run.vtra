@@ -1,0 +1,156 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $vm::debugger;
+# host_run: the real host of the debug engine: RSP and DAP frames, ptrace sessions over a launched and an attached child, registers, memory, unwinding, ELF core files.
+$buf[uint8:1024] core;
+$buf[uint8:256] fr;
+$buf[uint8:256] pl;
+$buf[uint8:128] mem;
+$fn:"put"(&[uint8] b, uint64 at, uint64 n, uint64 v) { $var: uint64 i <- 0; $while (i < n) { b[at + i] <- ((v >&s (8 * i)) & 255) as uint8; i += 1; } $ret; }
+$fn:"text"(&[uint8] b, uint64 at, str s) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { b[at + i] <- s[i]; i += 1; } $ret at + s.len; }
+$fn:"same"(&[uint8] b, uint64 n, str s) -> bool { $var: uint64 i <- 0; $if (n != s.len) { $ret false; } $while (i < n) { $if (b[i] != s[i]) { $ret false; } i += 1; } $ret true; }
+
+# a core of one NT_PRSTATUS note (register i holds 1000 + i) and one PT_LOAD of 16 bytes at 0x400000
+$fn:"build_core"(&[uint8] c) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < c.len) { c[i] <- 0; i += 1; }
+    c[0] <- 127; c[1] <- 69; c[2] <- 76; c[3] <- 70; c[4] <- 2; c[5] <- 1; c[6] <- 1;
+    put(c, 16, 2, 4); put(c, 18, 2, 62); put(c, 20, 4, 1); put(c, 32, 8, 64); put(c, 52, 2, 64); put(c, 54, 2, 56); put(c, 56, 2, 2);
+    put(c, 64, 4, 4); put(c, 72, 8, 176); put(c, 96, 8, 356);
+    put(c, 120, 4, 1); put(c, 128, 8, 536); put(c, 136, 8, 0x400000); put(c, 152, 8, 16); put(c, 160, 8, 16);
+    put(c, 176, 4, 5); put(c, 180, 4, 336); put(c, 184, 4, 1);
+    c[188] <- 67; c[189] <- 79; c[190] <- 82; c[191] <- 69;
+    i <- 0;
+    $while (i < 27) { put(c, 196 + 112 + 8 * i, 8, 1000 + i); i += 1; }
+    i <- 0;
+    $while (i < 16) { c[536 + i] <- (0xA0 + i) as uint8; i += 1; }
+    $ret 552;
+}
+
+$fn:"tracee_loop"() -> int64 { $var: uint64 i <- 0; $while (i < 100000000) { $sys_call(35, 0, 0); i += 1; } $ret 0; }
+
+$fn:"main"() -> int64 {
+    $var: uint64 used <- 0; $var: uint64 at <- 0; $var: uint64 len <- 0; $var: int64 r <- 0; $var: int64 pid <- 0; $var: uint64 st <- 0;
+    $var: Arr[uint64:32] regs; $var: Arr[uint64:32] regs2; $var: Arr[uint64:16] frames; $var: uint64 i <- 0; $var: uint64 rip <- 0; $var: uint64 rsp <- 0;
+    $var: Arr[uint8:16] path; $var: Arr[uint8:8] a0; $var: Arr[uint8:8] a1; $var: Arr[uint64:3] argv; $var: Arr[uint64:1] envp; $var: Arr[uint8:32] zero; $var: uint64 w <- 0;
+    $var: int64 fd <- 0; $var: Arr[uint8:32] cp;
+    tk_init();
+
+    # RSP: checksums computed by hand (sum of bytes mod 256)
+    tk_check("rsp_sum_ok", dbg_rsp_checksum("OK") == 0x9a && dbg_rsp_checksum("g") == 0x67 && dbg_rsp_checksum("qSupported") == 0x37 && dbg_rsp_checksum("") == 0);
+    r <- dbg_rsp_encode("OK", fr[0:64]);
+    tk_check("rsp_encode_ok", r == 6 && fr[0] == 36 && fr[1] == 79 && fr[2] == 75 && fr[3] == 35 && fr[4] == 57 && fr[5] == 97);
+    r <- dbg_rsp_encode("g", fr[0:64]);
+    tk_check("rsp_encode_g", r == 5 && fr[3] == 54 && fr[4] == 55);
+    pl[0] <- 97; pl[1] <- 35; pl[2] <- 98;
+    r <- dbg_rsp_encode(pl[0:3], fr[0:64]);
+    tk_check("rsp_escape", r == 8 && fr[1] == 97 && fr[2] == 125 && fr[3] == 3 && fr[4] == 98 && fr[5] == 35 && fr[6] == 52 && fr[7] == 51);
+    r <- dbg_rsp_decode(fr[0:8], pl[0:16], &used);
+    tk_check("rsp_roundtrip_escape", r == 3 && used == 8 && pl[0] == 97 && pl[1] == 35 && pl[2] == 98);
+    r <- dbg_rsp_encode("qSupported", fr[0:64]);
+    tk_check("rsp_decode_q", dbg_rsp_decode(fr[0:64], pl[0:16], &used) == 10 && used == r as uint64 && same(pl[0:10], 10, "qSupported"));
+    tk_check("rsp_empty_payload", dbg_rsp_encode("", fr[0:8]) == 4 && fr[2] == 48 && fr[3] == 48 && dbg_rsp_decode(fr[0:4], pl[0:4], &used) == 0);
+    dbg_rsp_encode("OK", fr[0:64]);
+    fr[5] <- 98;
+    tk_check("rsp_bad_checksum", dbg_rsp_decode(fr[0:6], pl[0:16], &used) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION);
+    fr[5] <- 122;
+    tk_check("rsp_bad_hex", dbg_rsp_decode(fr[0:6], pl[0:16], &used) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION);
+    tk_check("rsp_truncated", dbg_rsp_decode(fr[0:5], pl[0:16], &used) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION && dbg_rsp_decode(fr[0:2], pl[0:16], &used) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION);
+    fr[0] <- 43;
+    tk_check("rsp_bad_start", dbg_rsp_decode(fr[0:6], pl[0:16], &used) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION);
+    fr[0] <- 36; fr[1] <- 125; fr[2] <- 35;
+    tk_check("rsp_escape_at_end", dbg_rsp_decode(fr[0:6], pl[0:16], &used) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION);
+    dbg_rsp_encode("OK", fr[0:64]);
+    tk_check("rsp_payload_too_small", dbg_rsp_decode(fr[0:6], pl[0:1], &used) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION && dbg_rsp_encode("OK", fr[0:5]) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION);
+
+    # DAP base protocol
+    r <- dbg_dap_encode("{\"a\":1}", fr[0:64]);
+    tk_check("dap_encode", r == 28 && fr[16] == 55 && fr[17] == 13 && fr[18] == 10 && fr[19] == 13 && fr[20] == 10 && fr[21] == 123);
+    tk_check("dap_decode", dbg_dap_decode(fr[0:28], &at, &len) == 0 && at == 21 && len == 7);
+    tk_check("dap_short_body", dbg_dap_decode(fr[0:27], &at, &len) == ERR_DEBUG_PROTOCOL_VIOLATION);
+    fr[16] <- 120;
+    tk_check("dap_non_numeric", dbg_dap_decode(fr[0:28], &at, &len) == ERR_DEBUG_PROTOCOL_VIOLATION);
+    fr[16] <- 55; fr[18] <- 32;
+    tk_check("dap_no_blank_line", dbg_dap_decode(fr[0:28], &at, &len) == ERR_DEBUG_PROTOCOL_VIOLATION);
+    pl[0] <- 0; i <- text(pl[0:64], 0, "Content-Length: 99999999999\r\n\r\nx");
+    tk_check("dap_huge_length", dbg_dap_decode(pl[0:i], &at, &len) == ERR_DEBUG_PROTOCOL_VIOLATION);
+    i <- text(pl[0:64], 0, "Content-Lengtx: 1\r\n\r\nx");
+    tk_check("dap_wrong_key", dbg_dap_decode(pl[0:i], &at, &len) == ERR_DEBUG_PROTOCOL_VIOLATION);
+    tk_check("dap_encode_small_out", dbg_dap_encode("{\"a\":1}", fr[0:20]) == ERR_DEBUG_PROTOCOL_VIOLATION);
+
+    # core file made by hand, held in a memory file
+    build_core(core[0:1024]);
+    cp[0] <- 99; cp[1] <- 111; cp[2] <- 114; cp[3] <- 101; cp[4] <- 0;
+    fd <- $sys_call(319, &cp[0], 0);
+    $sys_call(1, fd, &core[0], 552);
+    i <- text(pl[0:64], 0, "/proc/self/fd/");
+    pl[i] <- (48 + fd) as uint8; pl[i + 1] <- 0;
+    r <- dbg_core_open(pl[0:i + 2]);
+    tk_check("core_open", r >= 0);
+    $if (r >= 0) {
+        tk_check("core_registers", dbg_core_registers(r, regs[0:32]) == 0 && regs[0] == 1000 && regs[16] == 1016 && regs[26] == 1026);
+        tk_check("core_read", dbg_core_read(r, 0x400004, mem[0:8]) == 8 && mem[0] == 0xA4 && mem[7] == 0xAB);
+        tk_check("core_read_segment_end", dbg_core_read(r, 0x40000C, mem[0:32]) == 4 && mem[3] == 0xAF);
+        tk_check("core_read_unmapped", dbg_core_read(r, 0x500000, mem[0:8]) == 0 - ERR_DEBUG_REDACTED_REGION && dbg_core_read(r, 0x400010, mem[0:8]) == 0 - ERR_DEBUG_REDACTED_REGION);
+        tk_check("core_small_out", dbg_core_registers(r, regs[0:10]) == ERR_DEBUG_PROTOCOL_VIOLATION);
+        dbg_core_close(r);
+    }
+    core[16] <- 2;
+    $sys_call(18, fd, &core[0], 64, 0);
+    tk_check("core_not_a_core", dbg_core_open(pl[0:i + 2]) == 0 - ERR_DEBUG_CORE_FORMAT);
+    core[16] <- 4; core[18] <- 183;
+    $sys_call(18, fd, &core[0], 64, 0);
+    tk_check("core_other_machine", dbg_core_open(pl[0:i + 2]) == 0 - ERR_DEBUG_ARCH_UNSUPPORTED);
+    core[18] <- 62; core[0] <- 0;
+    $sys_call(18, fd, &core[0], 64, 0);
+    tk_check("core_bad_magic", dbg_core_open(pl[0:i + 2]) == 0 - ERR_DEBUG_CORE_FORMAT);
+    $sys_call(3, fd);
+    path[0] <- 47; path[1] <- 110; path[2] <- 111; path[3] <- 0;
+    tk_check("core_missing_file", dbg_core_open(path[0:4]) == 0 - ERR_DEBUG_NO_SUCH_TARGET);
+
+    # launch a program under ptrace: stopped at the exec; the stack holds argc, argv[0]
+    i <- text(pl[0:64], 0, "/bin/sleep"); pl[i] <- 0;
+    a0[0] <- 115; a0[1] <- 108; a0[2] <- 101; a0[3] <- 101; a0[4] <- 112; a0[5] <- 0;
+    a1[0] <- 51; a1[1] <- 48; a1[2] <- 0;
+    argv[0] <- &a0[0] as uint64; argv[1] <- &a1[0] as uint64; argv[2] <- 0; envp[0] <- 0;
+    pid <- dbg_launch(pl[0:i + 1], &argv[0], &envp[0]);
+    tk_check("launch", pid > 0);
+    $if (pid > 0) {
+        tk_check("regs_small_out", dbg_read_registers(pid as uint64, regs[0:5]) == ERR_DEBUG_PROTOCOL_VIOLATION);
+        tk_check("regs_read", dbg_read_registers(pid as uint64, regs[0:32]) == 0 && regs[16] != 0 && regs[19] != 0);
+        rip <- regs[16]; rsp <- regs[19];
+        tk_check("stack_argc", dbg_read_target_memory(pid as uint64, rsp, zero[0:8]) == 8 && zero[0] == 2 && zero[1] == 0);
+        tk_check("stack_argv_pointer", dbg_read_target_memory(pid as uint64, rsp + 8, zero[0:8]) == 8);
+        w <- 0; i <- 0; $while (i < 8) { w <- w | ((zero[i] as uint64) <&s (8 * i)); i += 1; }
+        tk_check("argv_string", dbg_read_target_memory(pid as uint64, w, zero[0:5]) == 5 && same(zero[0:5], 5, "sleep"));
+        tk_check("read_null_refused", dbg_read_target_memory(pid as uint64, 0, zero[0:8]) == 0 - ERR_DEBUG_REDACTED_REGION);
+        tk_check("read_empty_refused", dbg_read_target_memory(pid as uint64, rsp, zero[0:0]) == 0 - ERR_DEBUG_PROTOCOL_VIOLATION);
+        tk_check("unwind_one_frame_at_exec", dbg_unwind(pid as uint64, frames[0:16]) == 1 && frames[0] == rip);
+        tk_check("unwind_no_room", dbg_unwind(pid as uint64, frames[0:0]) == 0 - ERR_DEBUG_UNWIND_FAILED);
+        regs2[0] <- 0;
+        i <- 0; $while (i < 27) { regs2[i] <- regs[i]; i += 1; }
+        regs2[0] <- 0x1234567;
+        tk_check("regs_write", dbg_write_registers(pid as uint64, regs2[0:32]) == 0 && dbg_read_registers(pid as uint64, regs[0:32]) == 0 && regs[0] == 0x1234567 && regs[16] == rip);
+        zero[0] <- 0x41; zero[1] <- 0x42;
+        tk_check("mem_write_stack", dbg_write_target_memory(pid as uint64, rsp - 64, zero[0:2]) == 2 && dbg_read_target_memory(pid as uint64, rsp - 64, a0[0:2]) == 2 && a0[0] == 0x41 && a0[1] == 0x42);
+        tk_check("single_step", dbg_single_step(pid as uint64) == 0 && dbg_wait_stop(pid as uint64, &st) == 0 && (st & 0xFF) == 0x7F && ((st >&s 8) & 0xFF) == 5);
+        tk_check("rip_moved", dbg_read_registers(pid as uint64, regs[0:32]) == 0 && regs[16] != rip);
+        tk_check("detach_then_regs_fail", dbg_detach(pid as uint64) == 0 && dbg_read_registers(pid as uint64, regs[0:32]) == ERR_DEBUG_TARGET_RUNNING);
+        tk_check("kill", dbg_kill(pid as uint64) == 0);
+        tk_check("read_dead", dbg_read_target_memory(pid as uint64, rsp, zero[0:8]) == 0 - ERR_DEBUG_NO_SUCH_TARGET);
+    }
+    tk_check("launch_missing_program", dbg_launch(path[0:4], &argv[0], &envp[0]) == 0 - ERR_DEBUG_NO_SUCH_TARGET);
+
+    # attach to a running child of this process
+    pid <- $sys_call(57);
+    $if (pid == 0) { tracee_loop(); $sys_call(60, 0); }
+    tk_check("attach_missing_process", dbg_attach(4000000) == ERR_DEBUG_NO_SUCH_TARGET && dbg_attach(0) == ERR_DEBUG_NO_SUCH_TARGET);
+    tk_check("running_target_refused", dbg_read_registers(pid as uint64, regs[0:32]) == ERR_DEBUG_TARGET_RUNNING);
+    tk_check("attach_child", dbg_attach(pid as uint64) == 0);
+    tk_check("attached_regs", dbg_read_registers(pid as uint64, regs[0:32]) == 0 && regs[16] != 0);
+    tk_check("attached_unwind_in_text", dbg_unwind(pid as uint64, frames[0:16]) >= 1 && frames[0] == regs[16]);
+    tk_check("attach_twice_refused", dbg_attach(pid as uint64) == ERR_DEBUG_ALREADY_TRACED || dbg_attach(pid as uint64) == ERR_DEBUG_ATTACH_DENIED);
+    tk_check("attached_detach", dbg_detach(pid as uint64) == 0);
+    tk_check("attached_kill", dbg_kill(pid as uint64) == 0);
+    $ret tk_finish();
+}

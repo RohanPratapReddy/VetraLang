@@ -1495,7 +1495,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `SimdError` | `E10980..E10999` | absolute | 16 | `E10980`..`E10995` | 20 | [`std/systems/std-simd-library.md`](../std/systems/std-simd-library.md) |
 | `ProfilerError` | `E11000..E11005` | absolute | 6 | `E11000`..`E11005` | 6 | [`std/core/std-profiler-library.md`](../std/core/std-profiler-library.md) |
 | `GraphicsError` | `E11040..E11059` | absolute | 19 | `E11040`..`E11058` | 20 | [`std/graphics-flow/std-graphics-library.md`](../std/graphics-flow/std-graphics-library.md) |
-| `supervisor_sync_error` | `E11060..E11079` | absolute | 16 | `E11060`..`E11075` | 20 | [`std/systems/std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) |
+| `supervisor_sync_error` | `E11060..E11079` | absolute | 20 | `E11060`..`E11079` | 20 | [`std/systems/std-ring0-synchronizers-library.md`](../std/systems/std-ring0-synchronizers-library.md) |
 
 ### E12000-E12999 math, numerics, science
 
@@ -1912,7 +1912,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 131 | `std/core/url_tools` | 27 | 0 | 7800-7826 |
 | 132 | `std/core/value_container/base` | 22 | 22 | 14900-14921 |
 | 133 | `std/core/zoneinfo` | 10 | 0 | 1-10 |
-| 134 | `std/crypto/advanced_schemes` | 114 | 113 | 7490-7635 |
+| 134 | `std/crypto/advanced_schemes` | 117 | 113 | 7490-7635 |
 | 135 | `std/crypto/core` | 16 | 16 | 7020-7035 |
 | 136 | `std/crypto/primitives/hash` | 20 | 20 | 7450-7469 |
 | 137 | `std/crypto/primitives/number` | 20 | 20 | 7530-7549 |
@@ -2052,7 +2052,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 271 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
 | 272 | `std/systems/driver` | 30 | 30 | 10230-10259 |
 | 273 | `std/systems/engine` | 20 | 20 | 10360-10379 |
-| 274 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
+| 274 | `std/systems/firmware` | 29 | 20 | 1-10279 |
 | 275 | `std/systems/interrupts` | 30 | 30 | 8240-8269 |
 | 276 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
 | 277 | `std/systems/process` | 30 | 30 | 10101-10130 |

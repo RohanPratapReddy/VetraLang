@@ -1,0 +1,145 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::firmware;
+$import: $sc::os_services;
+# firmware_power: sysfs and register files on a fake tree under /tmp/vt_fw_pw built by the test (a regular file stands in for the register device and the SysRq trigger), the watchdog description,
+# the confirmation tokens, and the early log ring with wrap around and flush to a pipe.
+$buf[uint64:64] ow;
+$buf[uint8:16384] big;
+$buf[uint8:4096] rd;
+
+$fn:"cp"(str s, &[uint8] dst) -> uint64 { $var: uint64 i <- 0; $while (i < s.len) { dst[i] <- s[i]; i += 1; } dst[i] <- 0; $ret i; }
+$fn:"md"(str path) { $var: Arr[uint8:160] p; $var: uint64 n <- cp(path, p[0:160]); os_sys_mkdir(p[0:n + 1], 0x1C0); $ret; }
+$fn:"mkfile"(str path, str text) -> int64 {
+    $var: Arr[uint8:160] p; $var: Arr[uint8:64] d; $var: uint64 n <- cp(path, p[0:160]); $var: uint64 m <- cp(text, d[0:64]);
+    $ret fwio_write_file(p[0:n + 1], d[0:m], true);
+}
+# remove a tree: a name that cannot be listed is a file
+$fn:"rmtree"(&[uint8] path0) {
+    $var: Arr[uint8:1024] names; $var: Arr[uint8:256] child; $var: uint64 cnt <- 0; $var: uint64 i <- 0; $var: uint64 pos <- 0; $var: uint64 nl <- 0; $var: uint64 at <- 0; $var: uint64 pl <- 0;
+    $if (fwio_list_dir(path0, names[0:1024], &cnt) != 0) { os_sys_unlink(path0); $ret; }
+    pl <- 0; $while (path0[pl] != 0) { pl += 1; }
+    $while (i < cnt) {
+        nl <- 0; $while (names[pos + nl] != 0) { nl += 1; }
+        at <- 0; $while (at < pl) { child[at] <- path0[at]; at += 1; }
+        child[at] <- '/'; at += 1;
+        nl <- 0; $while (names[pos + nl] != 0) { child[at + nl] <- names[pos + nl]; nl += 1; }
+        child[at + nl] <- 0;
+        rmtree(child[0:at + nl + 1]);
+        pos += nl + 1; i += 1;
+    }
+    os_sys_rmdir(path0);
+    $ret;
+}
+$fn:"clean"() { $var: Arr[uint8:32] r; $var: uint64 n <- cp("/tmp/vt_fw_pw", r[0:32]); rmtree(r[0:n + 1]); $ret; }
+$fn:"slurp"(str path, &[uint8] out, &uint64 n) -> int64 { $var: Arr[uint8:160] p; $var: uint64 m <- cp(path, p[0:160]); $ret fwio_read_file(p[0:m + 1], out, n); }
+
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: CppcCaps cc; $var: WatchdogCaps wc; $var: Arr[uint8:160] p; $var: uint64 pn <- 0; $var: Arr[uint8:8] w; $var: Arr[uint8:8] fds;
+    tk_init();
+    clean();
+
+    # thermal: no zone, a zone of another type only, then the package zone
+    md("/tmp/vt_fw_pw"); md("/tmp/vt_fw_pw/thermal");
+    tk_check("thermal_no_zone", power_state_manager_ext_read_package_thermal_zone("/tmp/vt_fw_pw/thermal", &a) == ERR_FW_THERMAL_ZONE_MISSING);
+    md("/tmp/vt_fw_pw/thermal/thermal_zone0"); mkfile("/tmp/vt_fw_pw/thermal/thermal_zone0/type", "acpitz\n"); mkfile("/tmp/vt_fw_pw/thermal/thermal_zone0/temp", "20000\n");
+    tk_check("thermal_wrong_type_only", power_state_manager_ext_read_package_thermal_zone("/tmp/vt_fw_pw/thermal", &a) == ERR_FW_THERMAL_ZONE_MISSING);
+    md("/tmp/vt_fw_pw/thermal/thermal_zone2"); mkfile("/tmp/vt_fw_pw/thermal/thermal_zone2/type", "x86_pkg_temp\n"); mkfile("/tmp/vt_fw_pw/thermal/thermal_zone2/temp", "47500\n");
+    tk_check("thermal_package_zone_after_a_gap", power_state_manager_ext_read_package_thermal_zone("/tmp/vt_fw_pw/thermal", &a) == 0 && a == 47500);
+    mkfile("/tmp/vt_fw_pw/thermal/thermal_zone2/temp", "hot\n");
+    tk_check("thermal_garbage_temperature", power_state_manager_ext_read_package_thermal_zone("/tmp/vt_fw_pw/thermal", &a) == ERR_FW_HOST_IO);
+    tk_check("thermal_missing_directory", power_state_manager_ext_read_package_thermal_zone("/tmp/vt_fw_pw/nothing", &a) == ERR_FW_THERMAL_ZONE_MISSING);
+
+    # turbo: neither interface, no_turbo (inverted), boost
+    md("/tmp/vt_fw_pw/cpu");
+    tk_check("turbo_no_interface", power_state_manager_ext_set_turbo_boost_enabled("/tmp/vt_fw_pw/cpu", true) == ERR_FW_HOST_UNAVAILABLE);
+    md("/tmp/vt_fw_pw/cpu/cpufreq"); mkfile("/tmp/vt_fw_pw/cpu/cpufreq/boost", "0\n");
+    tk_check("turbo_boost_on", power_state_manager_ext_set_turbo_boost_enabled("/tmp/vt_fw_pw/cpu", true) == 0 && slurp("/tmp/vt_fw_pw/cpu/cpufreq/boost", rd[0:16], &n) == 0 && n == 1 && rd[0] == '1');
+    md("/tmp/vt_fw_pw/cpu/intel_pstate"); mkfile("/tmp/vt_fw_pw/cpu/intel_pstate/no_turbo", "0\n");
+    tk_check("turbo_off_writes_no_turbo_one", power_state_manager_ext_set_turbo_boost_enabled("/tmp/vt_fw_pw/cpu", false) == 0 && slurp("/tmp/vt_fw_pw/cpu/intel_pstate/no_turbo", rd[0:16], &n) == 0 && rd[0] == '1');
+    tk_check("turbo_on_writes_no_turbo_zero", power_state_manager_ext_set_turbo_boost_enabled("/tmp/vt_fw_pw/cpu", true) == 0 && slurp("/tmp/vt_fw_pw/cpu/intel_pstate/no_turbo", rd[0:16], &n) == 0 && rd[0] == '0');
+    tk_check("turbo_boost_untouched_when_pstate_present", slurp("/tmp/vt_fw_pw/cpu/cpufreq/boost", rd[0:16], &n) == 0 && rd[0] == '1');
+
+    # HWP request: min 10, max 200, desired 100, epp 64 -> 0x4064C80A in the register at offset 0x774
+    tk_check("hwp_encode", fw_hwp_request_encode(10, 200, 100, 64, &a) == 0 && a == 0x4064C80A);
+    tk_check("hwp_encode_min_above_max", fw_hwp_request_encode(201, 200, 0, 0, &a) == ERR_FW_INVALID_ARGUMENT && a == 0);
+    tk_check("hwp_encode_desired_outside", fw_hwp_request_encode(10, 200, 5, 0, &a) == ERR_FW_INVALID_ARGUMENT && fw_hwp_request_encode(10, 200, 201, 0, &a) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("hwp_encode_over_byte", fw_hwp_request_encode(0, 256, 0, 0, &a) == ERR_FW_INVALID_ARGUMENT && fw_hwp_request_encode(0, 255, 0, 256, &a) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("hwp_encode_desired_zero_means_autonomous", fw_hwp_request_encode(10, 200, 0, 0, &a) == 0 && a == 0x0000C80A);
+    md("/tmp/vt_fw_pw/msr"); md("/tmp/vt_fw_pw/msr/3"); mkfile("/tmp/vt_fw_pw/msr/3/msr", "");
+    tk_check("hwp_write", power_state_manager_ext_set_hwp_request("/tmp/vt_fw_pw/msr", 3, 10, 200, 100, 64) == 0);
+    pn <- cp("/tmp/vt_fw_pw/msr/3/msr", p[0:160]);
+    tk_check("hwp_register_bytes", fwio_pread_file(p[0:pn + 1], 0x774, w[0:8]) == 0 && w[0] == 0x0A && w[1] == 0xC8 && w[2] == 0x64 && w[3] == 0x40 && w[4] == 0 && w[7] == 0);
+    tk_check("hwp_no_such_cpu", power_state_manager_ext_set_hwp_request("/tmp/vt_fw_pw/msr", 4, 10, 200, 100, 64) == ERR_FW_HOST_UNAVAILABLE);
+    tk_check("hwp_invalid_before_io", power_state_manager_ext_set_hwp_request("/tmp/vt_fw_pw/msr", 4, 201, 200, 0, 0) == ERR_FW_INVALID_ARGUMENT);
+
+    # CPPC
+    tk_check("cppc_absent", power_state_manager_ext_cppc_caps("/tmp/vt_fw_pw/cpu", 0, &cc) == ERR_FW_CPPC_UNSUPPORTED);
+    md("/tmp/vt_fw_pw/cpu/cpu0"); md("/tmp/vt_fw_pw/cpu/cpu0/acpi_cppc");
+    mkfile("/tmp/vt_fw_pw/cpu/cpu0/acpi_cppc/highest_perf", "255\n"); mkfile("/tmp/vt_fw_pw/cpu/cpu0/acpi_cppc/nominal_perf", "200\n"); mkfile("/tmp/vt_fw_pw/cpu/cpu0/acpi_cppc/lowest_nonlinear_perf", "100\n"); mkfile("/tmp/vt_fw_pw/cpu/cpu0/acpi_cppc/lowest_perf", "50\n");
+    tk_check("cppc_caps", power_state_manager_ext_cppc_caps("/tmp/vt_fw_pw/cpu", 0, &cc) == 0 && cc.highest == 255 && cc.nominal == 200 && cc.lowest_nonlinear == 100 && cc.lowest == 50);
+    mkfile("/tmp/vt_fw_pw/cpu/cpu0/acpi_cppc/lowest_perf", "150\n");
+    tk_check("cppc_unordered_levels", power_state_manager_ext_cppc_caps("/tmp/vt_fw_pw/cpu", 0, &cc) == ERR_FW_HOST_IO);
+    mkfile("/tmp/vt_fw_pw/cpu/cpu0/acpi_cppc/lowest_perf", "x\n");
+    tk_check("cppc_garbage", power_state_manager_ext_cppc_caps("/tmp/vt_fw_pw/cpu", 0, &cc) == ERR_FW_HOST_IO);
+
+    # power limit
+    md("/tmp/vt_fw_pw/rapl");
+    tk_check("limit_absent", power_state_manager_ext_set_power_limit("/tmp/vt_fw_pw/rapl", 15000000) == ERR_FW_HOST_UNAVAILABLE);
+    md("/tmp/vt_fw_pw/rapl/intel-rapl:0"); mkfile("/tmp/vt_fw_pw/rapl/intel-rapl:0/constraint_0_power_limit_uw", "99999999999\n");
+    tk_check("limit_written", power_state_manager_ext_set_power_limit("/tmp/vt_fw_pw/rapl", 15000000) == 0 && slurp("/tmp/vt_fw_pw/rapl/intel-rapl:0/constraint_0_power_limit_uw", rd[0:32], &n) == 0 && n == 8 && rd[0] == '1' && rd[7] == '0');
+    tk_check("limit_zero_refused", power_state_manager_ext_set_power_limit("/tmp/vt_fw_pw/rapl", 0) == ERR_FW_INVALID_ARGUMENT);
+
+    # C states
+    tk_check("cstates_absent", power_state_manager_ext_supported_c_states("/tmp/vt_fw_pw/cpu", 0, ow[0:64], &n) == ERR_FW_HOST_UNAVAILABLE);
+    md("/tmp/vt_fw_pw/cpu/cpu0/cpuidle"); md("/tmp/vt_fw_pw/cpu/cpu0/cpuidle/state0"); md("/tmp/vt_fw_pw/cpu/cpu0/cpuidle/state1");
+    mkfile("/tmp/vt_fw_pw/cpu/cpu0/cpuidle/state0/latency", "0\n"); mkfile("/tmp/vt_fw_pw/cpu/cpu0/cpuidle/state0/residency", "0\n");
+    mkfile("/tmp/vt_fw_pw/cpu/cpu0/cpuidle/state1/latency", "2\n"); mkfile("/tmp/vt_fw_pw/cpu/cpu0/cpuidle/state1/residency", "4\n");
+    tk_check("cstates", power_state_manager_ext_supported_c_states("/tmp/vt_fw_pw/cpu", 0, ow[0:64], &n) == 0 && n == 2 && ow[0] == 0 && ow[1] == 0 && ow[3] == 1 && ow[4] == 2 && ow[5] == 4);
+    tk_check("cstates_small_output", power_state_manager_ext_supported_c_states("/tmp/vt_fw_pw/cpu", 0, ow[0:5], &n) == ERR_FW_BUFFER_TOO_SMALL && n == 1);
+    tk_check("cstates_empty_directory", power_state_manager_ext_supported_c_states("/tmp/vt_fw_pw/cpu", 1, ow[0:64], &n) == ERR_FW_HOST_UNAVAILABLE);
+
+    # watchdog
+    md("/tmp/vt_fw_pw/wd");
+    tk_check("watchdog_absent", hardware_watchdog_capabilities("/tmp/vt_fw_pw/wd", &wc) == ERR_FW_HOST_UNAVAILABLE && hardware_watchdog_boot_status("/tmp/vt_fw_pw/wd", &a) == ERR_FW_HOST_UNAVAILABLE);
+    md("/tmp/vt_fw_pw/wd/watchdog0"); mkfile("/tmp/vt_fw_pw/wd/watchdog0/identity", "iTCO_wdt\n");
+    tk_check("watchdog_identity_only", hardware_watchdog_capabilities("/tmp/vt_fw_pw/wd", &wc) == 0 && wc.identity_len == 8 && wc.identity[0] == 'i' && wc.timeout == 0 && wc.max_timeout == 0 && !wc.nowayout);
+    mkfile("/tmp/vt_fw_pw/wd/watchdog0/timeout", "30\n"); mkfile("/tmp/vt_fw_pw/wd/watchdog0/min_timeout", "2\n"); mkfile("/tmp/vt_fw_pw/wd/watchdog0/max_timeout", "613\n"); mkfile("/tmp/vt_fw_pw/wd/watchdog0/nowayout", "1\n"); mkfile("/tmp/vt_fw_pw/wd/watchdog0/bootstatus", "32\n");
+    tk_check("watchdog_full", hardware_watchdog_capabilities("/tmp/vt_fw_pw/wd", &wc) == 0 && wc.timeout == 30 && wc.min_timeout == 2 && wc.max_timeout == 613 && wc.nowayout);
+    tk_check("watchdog_boot_status", hardware_watchdog_boot_status("/tmp/vt_fw_pw/wd", &a) == 0 && a == 32);
+    mkfile("/tmp/vt_fw_pw/wd/watchdog0/min_timeout", "900\n");
+    tk_check("watchdog_min_above_max", hardware_watchdog_capabilities("/tmp/vt_fw_pw/wd", &wc) == ERR_FW_HOST_IO);
+    mkfile("/tmp/vt_fw_pw/wd/watchdog0/bootstatus", "none\n");
+    tk_check("watchdog_garbage_status", hardware_watchdog_boot_status("/tmp/vt_fw_pw/wd", &a) == ERR_FW_HOST_IO);
+
+    # confirmation tokens
+    tk_check("reset_refused", power_state_manager_system_reset(0, 0) == ERR_FW_NOT_CONFIRMED && power_state_manager_system_reset(2, FW_PANIC_CONFIRM) == ERR_FW_NOT_CONFIRMED);
+    tk_check("panic_refused", hardware_watchdog_trigger_panic_dump("/tmp/vt_fw_pw/sysrq", 0) == ERR_FW_NOT_CONFIRMED && hardware_watchdog_trigger_panic_dump("/tmp/vt_fw_pw/sysrq", 1) == ERR_FW_NOT_CONFIRMED);
+    tk_check("panic_nothing_written", slurp("/tmp/vt_fw_pw/sysrq", rd[0:16], &n) == ERR_FW_HOST_UNAVAILABLE);
+    mkfile("/tmp/vt_fw_pw/sysrq", "");
+    tk_check("panic_writes_c_to_the_trigger_file", hardware_watchdog_trigger_panic_dump("/tmp/vt_fw_pw/sysrq", FW_PANIC_CONFIRM) == 0 && slurp("/tmp/vt_fw_pw/sysrq", rd[0:16], &n) == 0 && n == 1 && rd[0] == 'c');
+    clean();
+
+    # early log
+    early_log_clear();
+    tk_check("log_empty", early_log_len() == 0 && early_log_read(rd[0:16], &n) == 0 && n == 0);
+    pn <- cp("boot ok", p[0:160]);
+    tk_check("log_one_line", early_log(p[0:pn]) == 0 && early_log_len() == 8 && early_log_read(rd[0:16], &n) == 0 && n == 8 && rd[0] == 'b' && rd[6] == 'k' && rd[7] == 10);
+    tk_check("log_second_line_follows", early_log(p[0:2]) == 0 && early_log_len() == 11 && early_log_read(rd[0:16], &n) == 0 && rd[8] == 'b' && rd[9] == 'o' && rd[10] == 10);
+    tk_check("log_read_small_buffer", early_log_read(rd[0:5], &n) == ERR_FW_BUFFER_TOO_SMALL && n == 5 && rd[0] == 'b');
+    early_log_clear();
+    i <- 0; $while (i < 5000) { big[i] <- (65 + i % 26) as uint8; i += 1; }
+    tk_check("log_overlong_message_keeps_tail", early_log(big[0:5000]) == 0 && early_log_len() == 4096 && early_log_read(big[5000:5000 + 4096], &n) == 0 && n == 4096);
+    tk_check("log_tail_content", big[5000] == (65 + (5000 - 4095) % 26) as uint8 && big[5000 + 4094] == (65 + 4999 % 26) as uint8 && big[5000 + 4095] == 10);
+    early_log_clear();
+    i <- 0; $while (i < 700) { early_log(p[0:pn]); i += 1; }
+    tk_check("log_wrap_many_lines", early_log_len() == 4096 && early_log_read(big[0:4096], &n) == 0 && n == 4096);
+    tk_check("log_wrap_alignment", big[4095] == 10 && big[4094] == 'k');
+    early_log_clear();
+    early_log(p[0:pn]);
+    tk_check("log_flush_to_pipe", os_sys_pipe(fds[0:8]) == 0 && early_log_flush(fds[4] as int64) == 0 && os_sys_read(fds[0] as int64, rd[0:16]) == 8 && rd[0] == 'b' && rd[7] == 10 && early_log_len() == 8);
+    os_sys_close(fds[0] as int64); os_sys_close(fds[4] as int64);
+    tk_check("log_flush_to_closed_descriptor", early_log_flush(999) == ERR_FW_HOST_IO);
+    early_log_clear();
+    $ret tk_finish();
+}

@@ -1,7 +1,7 @@
 $lang: 8;
 # typed.vtra : Result forms, target trait, breakpoint walks and stop future of the debug engine (doc sections 1 to 5).
 #   Option[T], Result[T, E]                      payload enums (E is a DebugError code)
-#   $trait DebugTarget { dt_launch, dt_attach, dt_read_register, dt_read_memory, dt_unwind_depth }     NoTarget answers ERR_DEBUG_NOT_IMPLEMENTED (the ptrace and wire protocol boundary)
+#   $trait DebugTarget { dt_launch, dt_attach, dt_read_register, dt_read_memory, dt_unwind_depth }     PtraceTarget runs the host functions of host.vtra (ptrace)
 #   dbg_open[T: DebugTarget](&T t, uint64 pid) -> Result[uint64, int64]      pid 0 launches, else attaches (ERR_DEBUG_NO_SUCH_TARGET for pid 0 with launch refused is the host's answer); Ok(session pid)
 #   dbg_read_checked[T: DebugTarget](&T t, uint64 address, uint64 length, uint64 limit) -> Result[uint64, int64]    length 0 or past limit: ERR_DEBUG_PROTOCOL_VIOLATION
 #   dbg_bp_each(&[DbgBp] t, fn(uint64) -> void f)          f(id) for every valid breakpoint
@@ -12,6 +12,7 @@ $lang: 8;
 $import: ./errors;
 $import: ./breakpoints;
 $import: ./ttd;
+$import: ./host;
 
 $enum: Option[T] { None, Some(T) }
 $enum: Result[T, E] { Ok(T), Err(E) }
@@ -23,13 +24,48 @@ $trait: DebugTarget {
     $fn:"dt_read_memory"(&Self self, uint64 address, uint64 length) -> Result[uint64, int64];
 }
 
-$struct: NoTarget { int64 unused; }
+# PtraceTarget: a process of this host under ptrace; path0 is the program of dt_launch (a NUL terminated path), pid the traced process once launched or attached
+$struct: PtraceTarget { uint64 pid; Arr[uint8:256] path0; }
 
-$impl: DebugTarget for NoTarget {
-    $fn:"dt_launch"(&Self self) -> Result[uint64, int64] { $ret Result[uint64, int64]::Err(ERR_DEBUG_NOT_IMPLEMENTED); }
-    $fn:"dt_attach"(&Self self, uint64 pid) -> int64 { $ret ERR_DEBUG_NOT_IMPLEMENTED; }
-    $fn:"dt_read_register"(&Self self, uint64 index) -> Result[uint64, int64] { $ret Result[uint64, int64]::Err(ERR_DEBUG_NOT_IMPLEMENTED); }
-    $fn:"dt_read_memory"(&Self self, uint64 address, uint64 length) -> Result[uint64, int64] { $ret Result[uint64, int64]::Err(ERR_DEBUG_NOT_IMPLEMENTED); }
+$impl: DebugTarget for PtraceTarget {
+    $fn:"dt_launch"(&Self self) -> Result[uint64, int64] {
+        $var: Arr[uint64:2] argv;
+        $var: Arr[uint64:1] envp;
+        $var: int64 r <- 0;
+        argv[0] <- &self.path0[0] as uint64; argv[1] <- 0; envp[0] <- 0;
+        r <- dbg_launch(self.path0[0:256], &argv[0], &envp[0]);
+        $if (r < 0) { $ret Result[uint64, int64]::Err(0 - r); }
+        self.pid <- r as uint64;
+        $ret Result[uint64, int64]::Ok(r as uint64);
+    }
+    $fn:"dt_attach"(&Self self, uint64 pid) -> int64 {
+        $var: int64 r <- dbg_attach(pid);
+        $if (r == 0) { self.pid <- pid; }
+        $ret r;
+    }
+    # register index into the 27 words of dbg_read_registers
+    $fn:"dt_read_register"(&Self self, uint64 index) -> Result[uint64, int64] {
+        $var: Arr[uint64:32] regs;
+        $var: int64 r <- 0;
+        $if (index >= 27) { $ret Result[uint64, int64]::Err(ERR_DEBUG_PROTOCOL_VIOLATION); }
+        r <- dbg_read_registers(self.pid, regs[0:32]);
+        $if (r < 0) { $ret Result[uint64, int64]::Err(r); }
+        $ret Result[uint64, int64]::Ok(regs[index]);
+    }
+    # the first min(length, 8) bytes at address as a little endian integer; longer reads use dbg_read_target_memory
+    $fn:"dt_read_memory"(&Self self, uint64 address, uint64 length) -> Result[uint64, int64] {
+        $var: Arr[uint8:8] b;
+        $var: uint64 n <- length;
+        $var: int64 r <- 0;
+        $var: uint64 v <- 0;
+        $var: uint64 i <- 0;
+        $if (n > 8) { n <- 8; }
+        $if (n == 0) { $ret Result[uint64, int64]::Err(ERR_DEBUG_PROTOCOL_VIOLATION); }
+        r <- dbg_read_target_memory(self.pid, address, b[0:n]);
+        $if (r < 0) { $ret Result[uint64, int64]::Err(0 - r); }
+        $while (i < r as uint64) { v <- v | ((b[i] as uint64) <&s (8 * i)); i += 1; }
+        $ret Result[uint64, int64]::Ok(v);
+    }
 }
 
 $fn:"dbg_open"[T: DebugTarget](&T t, uint64 pid) -> Result[uint64, int64] {

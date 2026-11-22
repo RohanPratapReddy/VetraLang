@@ -43,3 +43,11 @@ Model part `model` (level nine): closure bounded update and simulated CPU forms;
 ## Container adapters
 
 Part `container` (`supervisor_sync_container_<record>_encode(lim, fields..., body, dst, start, &end)` and `_decode(lim, buf, start, &fields..., &end)`; binary and text fields take a slice and return `<field>_len`). `body` is the caller's scratch buffer. Records: ring_message, mailbox_message, ipi_message. First two children: schema name (text) and version (uint 1).
+
+## User space forms and new sub-modules
+
+* `arch`: `critical_enter(&saved)` / `critical_exit(saved)` / `critical_current_mask(&mask)` (signal mask), `ipi_doorbell_write(cpu)`, `ipi_doorbell_wait(cpu, seen, timeout_ns, &now)`, `ipi_doorbell_count(cpu)` (64 slots of 64 bytes, futex word first), `tlb_invalidate_local(address)` (`ERR_SSYNC_NOT_SUPPORTED_ON_TARGET` for an unmapped address or a mapping that cannot be widened).
+* `gate` wide cell (24 bytes: guard, low, high): `gate_wide_init`, `gate_wide_load`, `gate_cas_once_wide(word, expected16, desired16, observed16)`, `tagged_cas_once(word, expected_pair, desired_pointer, observed_pair)`; outcomes 0 committed, 1 lost_race, 3 stale_tag, or `ERR_SSYNC_BOUND_EXCEEDED` when the guard stays busy.
+* `lease` (64 bytes: guard 0, owner 8, expiry 16, token 24, change counter 32): `lease_init`, `lease_acquire(l, owner, ttl_ns, now, &token)`, `lease_renew`, `lease_release`, `lease_revoke`, `lease_state`, `lease_wait_free`, `lease_clock_ns`.
+* `fencing` (16 bytes: issued 0, accepted 8): `fencing_init`, `fencing_issue`, `fencing_accept`, `fencing_high_mark`, `fencing_newer`.
+* `heartbeat` (32 bytes: last 0, count 8, interval 16, limit 24): `heartbeat_init`, `heartbeat_beat`, `heartbeat_missed`, `heartbeat_check`, `heartbeat_count`, `heartbeat_last`.

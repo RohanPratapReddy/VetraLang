@@ -119,6 +119,10 @@ $fn:"dbx_cmd_resume"() -> uint64 {
     }
     $if (dbx_tok_is(0, "packstep")) { dbx_step_begin(DBX_M_PACK, 1, 0); $ret 1; }
     $if (dbx_tok_is(0, "detach")) { dbx_o_str("detach"); dbx_nl(); dbx_detach(); $ret 1; }
+    # halt: pause by hook return word. The hooks are removed and the action word VX_HOOK_STOP is posted; the loop of vx_run sees it at the next record and returns to its caller with VX_ST_STOPPED set
+    $if (dbx_tok_is(0, "halt")) { dbx_o_str("halt"); dbx_nl(); dbx_detach(); vx_st[VX_ST_HKACT] <- VX_HOOK_STOP; $ret 1; }
+    # terminate: abort by hook return word: the run ends with a line on standard error and status 125 (abort N exits at once with status N)
+    $if (dbx_tok_is(0, "terminate")) { dbx_o_str("terminate"); dbx_nl(); dbx_detach(); vx_st[VX_ST_HKACT] <- VX_HOOK_ABORT; $ret 1; }
     $if (dbx_tok_is(0, "abort")) {
         n <- 0;
         $if (dbx_tok_count() > 1) { n <- dbx_arg(1); }
@@ -304,5 +308,5 @@ $fn:"dbx_exec_line"() -> uint64 {
 
 $fn:"dbx_cmd_resume_word"() -> bool {
     $ret dbx_tok_is(0, "continue") || dbx_tok_is(0, "c") || dbx_tok_is(0, "run") || dbx_tok_is(0, "stepi") || dbx_tok_is(0, "si") || dbx_tok_is(0, "step") || dbx_tok_is(0, "s") ||
-        dbx_tok_is(0, "next") || dbx_tok_is(0, "n") || dbx_tok_is(0, "finish") || dbx_tok_is(0, "until") || dbx_tok_is(0, "packstep") || dbx_tok_is(0, "detach") || dbx_tok_is(0, "abort");
+        dbx_tok_is(0, "next") || dbx_tok_is(0, "n") || dbx_tok_is(0, "finish") || dbx_tok_is(0, "until") || dbx_tok_is(0, "packstep") || dbx_tok_is(0, "detach") || dbx_tok_is(0, "halt") || dbx_tok_is(0, "terminate") || dbx_tok_is(0, "abort");
 }

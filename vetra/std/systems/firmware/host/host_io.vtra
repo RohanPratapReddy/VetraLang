@@ -1,0 +1,254 @@
+$lang: 9;
+# host_io.vtra : the only place of firmware that calls the operating system. Files are read and written with open, read, write, close, getdents and access (Linux x86_64 numbers);
+# every other part works on byte images. Paths are built in caller buffers as NUL terminated byte strings: fwio_path_new, fwio_path_add, fwio_path_add_dec.
+# Status: 0, ERR_FW_HOST_UNAVAILABLE (the file or directory is absent), ERR_FW_HOST_IO (any other kernel refusal), ERR_FW_BUFFER_TOO_SMALL (the data does not fit).
+$import: ../errors;
+
+$const: uint64 FWIO_NR_READ <- 0;
+$const: uint64 FWIO_NR_WRITE <- 1;
+$const: uint64 FWIO_NR_OPEN <- 2;
+$const: uint64 FWIO_NR_CLOSE <- 3;
+$const: uint64 FWIO_NR_ACCESS <- 21;
+$const: uint64 FWIO_NR_GETDENTS <- 217;
+$const: uint64 FWIO_NR_REBOOT <- 169;
+$const: uint64 FWIO_NR_CLOCK <- 228;
+
+# status of a negated errno from a kernel call (ENOENT 2, ENODEV 19, ENOTDIR 20, ENXIO 6)
+$fn:"fwio_errno_status"(int64 r) -> int64 {
+    $if (r == 0 - 2 || r == 0 - 19 || r == 0 - 20 || r == 0 - 6) { $ret ERR_FW_HOST_UNAVAILABLE; }
+    $ret ERR_FW_HOST_IO;
+}
+
+# path building: dst holds a NUL terminated string and `at` its length
+$fn:"fwio_path_new"(&[uint8] dst, &uint64 at, str base) -> int64 {
+    $var: uint64 i <- 0;
+    $if (base.len + 1 > dst.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < base.len) { dst[i] <- base[i]; i += 1; }
+    dst[i] <- 0;
+    *at <- i;
+    $ret 0;
+}
+$fn:"fwio_path_add"(&[uint8] dst, &uint64 at, str part) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- *at;
+    $if (n + part.len + 1 > dst.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < part.len) { dst[n + i] <- part[i]; i += 1; }
+    dst[n + i] <- 0;
+    *at <- n + i;
+    $ret 0;
+}
+$fn:"fwio_path_add_bytes"(&[uint8] dst, &uint64 at, &[uint8] part) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- *at;
+    $if (n + part.len + 1 > dst.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < part.len) { dst[n + i] <- part[i]; i += 1; }
+    dst[n + i] <- 0;
+    *at <- n + i;
+    $ret 0;
+}
+$fn:"fwio_path_add_dec"(&[uint8] dst, &uint64 at, uint64 v) -> int64 {
+    $var: Arr[uint8:20] d;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 m <- *at;
+    $if (v == 0) { d[0] <- '0'; n <- 1; }
+    $while (v > 0) { d[n] <- (48 + v % 10) as uint8; v <- v // 10; n += 1; }
+    $if (m + n + 1 > dst.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < n) { dst[m + i] <- d[n - 1 - i]; i += 1; }
+    dst[m + n] <- 0;
+    *at <- m + n;
+    $ret 0;
+}
+
+$fn:"fwio_exists"(&[uint8] path0) -> bool { $ret $sys_call(FWIO_NR_ACCESS, path0.ptr, 0) == 0; }
+
+# read the whole file into out; got is the byte count. A file longer than out gives ERR_FW_BUFFER_TOO_SMALL with got = out.len.
+$fn:"fwio_read_file"(&[uint8] path0, &[uint8] out, &uint64 got) -> int64 {
+    $var: int64 fd <- $sys_call(FWIO_NR_OPEN, path0.ptr, 0x80000, 0);
+    $var: int64 r <- 0;
+    $var: uint64 n <- 0;
+    $var: Arr[uint8:8] probe;
+    *got <- 0;
+    $if (fd < 0) { $ret fwio_errno_status(fd); }
+    $loop {
+        $if (n == out.len) { $break; }
+        r <- $sys_call(FWIO_NR_READ, fd, &out[n], out.len - n);
+        $if (r < 0) { $sys_call(FWIO_NR_CLOSE, fd); *got <- n; $ret fwio_errno_status(r); }
+        $if (r == 0) { $sys_call(FWIO_NR_CLOSE, fd); *got <- n; $ret 0; }
+        n += r as uint64;
+    }
+    r <- $sys_call(FWIO_NR_READ, fd, &probe[0], 1);
+    $sys_call(FWIO_NR_CLOSE, fd);
+    *got <- n;
+    $if (r > 0) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $ret 0;
+}
+
+# write data to a file; create makes and truncates it (mode 0600), otherwise the file must exist (sysfs attributes, device nodes)
+$fn:"fwio_write_file"(&[uint8] path0, &[uint8] data, bool create) -> int64 {
+    $var: uint64 flags <- 0x80201;
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 n <- 0;
+    $if (create) { flags <- 0x80241; }
+    fd <- $sys_call(FWIO_NR_OPEN, path0.ptr, flags, 0x180);
+    $if (fd < 0) { $ret fwio_errno_status(fd); }
+    $while (n < data.len) {
+        r <- $sys_call(FWIO_NR_WRITE, fd, &data[n], data.len - n);
+        $if (r <= 0) { $sys_call(FWIO_NR_CLOSE, fd); $ret ERR_FW_HOST_IO; }
+        n += r as uint64;
+    }
+    $sys_call(FWIO_NR_CLOSE, fd);
+    $ret 0;
+}
+
+# names of a directory (without . and ..) as NUL terminated strings one after the other in out; count is the number of names
+$fn:"fwio_list_dir"(&[uint8] path0, &[uint8] out, &uint64 count) -> int64 {
+    $var: int64 fd <- $sys_call(FWIO_NR_OPEN, path0.ptr, 0x90000, 0);
+    $var: Arr[uint8:2048] buf;
+    $var: int64 r <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 reclen <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 nl <- 0;
+    *count <- 0;
+    $if (fd < 0) { $ret fwio_errno_status(fd); }
+    $loop {
+        r <- $sys_call(FWIO_NR_GETDENTS, fd, &buf[0], 2048);
+        $if (r < 0) { $sys_call(FWIO_NR_CLOSE, fd); $ret fwio_errno_status(r); }
+        $if (r == 0) { $break; }
+        pos <- 0;
+        $while (pos + 19 <= (r as uint64)) {
+            reclen <- (buf[pos + 16] as uint64) | ((buf[pos + 17] as uint64) <&s 8);
+            $if (reclen < 20 || pos + reclen > (r as uint64)) { $sys_call(FWIO_NR_CLOSE, fd); $ret ERR_FW_HOST_IO; }
+            nl <- 0;
+            $while (pos + 19 + nl < pos + reclen && buf[pos + 19 + nl] != 0) { nl += 1; }
+            $if (!((nl == 1 && buf[pos + 19] == '.') || (nl == 2 && buf[pos + 19] == '.' && buf[pos + 20] == '.'))) {
+                $if (at + nl + 1 > out.len) { $sys_call(FWIO_NR_CLOSE, fd); $ret ERR_FW_BUFFER_TOO_SMALL; }
+                j <- 0;
+                $while (j < nl) { out[at + j] <- buf[pos + 19 + j]; j += 1; }
+                out[at + nl] <- 0;
+                at += nl + 1;
+                *count <- *count + 1;
+            }
+            pos += reclen;
+        }
+    }
+    $sys_call(FWIO_NR_CLOSE, fd);
+    $ret 0;
+}
+
+# decimal number at the start of b (digits only, a trailing line feed or space is allowed); false when there is no digit or the value overflows
+$fn:"fwio_parse_dec"(&[uint8] b, &uint64 v) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint64 d <- 0;
+    *v <- 0;
+    $while (i < b.len && b[i] >= '0' && b[i] <= '9') {
+        d <- (b[i] as uint64) - 48;
+        $if (acc > (0xFFFFFFFFFFFFFFFF - d) // 10) { $ret false; }
+        acc <- acc * 10 + d;
+        i += 1;
+    }
+    $if (i == 0) { $ret false; }
+    $if (i < b.len && b[i] != 10 && b[i] != 32 && b[i] != 0) { $ret false; }
+    *v <- acc;
+    $ret true;
+}
+$fn:"fwio_parse_hex"(&[uint8] b, &uint64 v) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 acc <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 start <- 0;
+    *v <- 0;
+    $if (b.len >= 2 && b[0] == '0' && (b[1] == 'x' || b[1] == 'X')) { i <- 2; }
+    start <- i;
+    $while (i < b.len) {
+        $if (b[i] >= '0' && b[i] <= '9') { d <- (b[i] as uint64) - 48; }
+        $else {
+            $if (b[i] >= 'a' && b[i] <= 'f') { d <- (b[i] as uint64) - 87; }
+            $else {
+                $if (b[i] >= 'A' && b[i] <= 'F') { d <- (b[i] as uint64) - 55; }
+                $else { $break; }
+            }
+        }
+        $if ((acc >&s 60) != 0) { $ret false; }
+        acc <- acc * 16 + d;
+        i += 1;
+    }
+    $if (i == start) { $ret false; }
+    $if (i < b.len && b[i] != 10 && b[i] != 32 && b[i] != 0) { $ret false; }
+    *v <- acc;
+    $ret true;
+}
+
+# little and big endian readers: half 2 bytes, word 4 bytes, quad 8 bytes; an out of range read answers 0 (callers check ranges first with fwb_fits)
+$fn:"fwb_fits"(&[uint8] b, uint64 off, uint64 n) -> bool { $ret off <= b.len && b.len - off >= n; }
+$fn:"fwb_le_half"(&[uint8] b, uint64 off) -> uint64 {
+    $if (!fwb_fits(b, off, 2)) { $ret 0; }
+    $ret (b[off] as uint64) | ((b[off + 1] as uint64) <&s 8);
+}
+$fn:"fwb_le_word"(&[uint8] b, uint64 off) -> uint64 {
+    $if (!fwb_fits(b, off, 4)) { $ret 0; }
+    $ret (b[off] as uint64) | ((b[off + 1] as uint64) <&s 8) | ((b[off + 2] as uint64) <&s 16) | ((b[off + 3] as uint64) <&s 24);
+}
+$fn:"fwb_le_quad"(&[uint8] b, uint64 off) -> uint64 { $ret fwb_le_word(b, off) | (fwb_le_word(b, off + 4) <&s 32); }
+$fn:"fwb_be_half"(&[uint8] b, uint64 off) -> uint64 {
+    $if (!fwb_fits(b, off, 2)) { $ret 0; }
+    $ret ((b[off] as uint64) <&s 8) | (b[off + 1] as uint64);
+}
+$fn:"fwb_be_word"(&[uint8] b, uint64 off) -> uint64 {
+    $if (!fwb_fits(b, off, 4)) { $ret 0; }
+    $ret ((b[off] as uint64) <&s 24) | ((b[off + 1] as uint64) <&s 16) | ((b[off + 2] as uint64) <&s 8) | (b[off + 3] as uint64);
+}
+$fn:"fwb_be_quad"(&[uint8] b, uint64 off) -> uint64 { $ret (fwb_be_word(b, off) <&s 32) | fwb_be_word(b, off + 4); }
+$fn:"fwb_put_be_half"(&[uint8] b, uint64 off, uint64 v) {
+    b[off] <- ((v >&s 8) & 255) as uint8; b[off + 1] <- (v & 255) as uint8;
+    $ret;
+}
+$fn:"fwb_put_be_word"(&[uint8] b, uint64 off, uint64 v) {
+    b[off] <- ((v >&s 24) & 255) as uint8; b[off + 1] <- ((v >&s 16) & 255) as uint8; b[off + 2] <- ((v >&s 8) & 255) as uint8; b[off + 3] <- (v & 255) as uint8;
+    $ret;
+}
+# true when a table signature of 4 characters at off equals the four character code
+$fn:"fwb_sig_is"(&[uint8] b, uint64 off, str sig) -> bool {
+    $var: uint64 i <- 0;
+    $if (sig.len > b.len || off > b.len - sig.len) { $ret false; }
+    $while (i < sig.len) { $if (b[off + i] != sig[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# copy a NUL terminated string of the image at off into out (at most out.len bytes, no NUL stored); n is the length; false when the image ends before the NUL
+$fn:"fwb_cstring"(&[uint8] b, uint64 off, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $while (off + i < b.len && b[off + i] != 0) {
+        $if (i < out.len) { out[i] <- b[off + i]; }
+        i += 1;
+    }
+    $if (off + i >= b.len) { $ret false; }
+    $if (i > out.len) { *n <- out.len; } $else { *n <- i; }
+    $ret true;
+}
+
+# positioned file access (model specific register files /dev/cpu/N/msr take the register number as the offset)
+$fn:"fwio_pwrite_file"(&[uint8] path0, uint64 offset, &[uint8] data) -> int64 {
+    $var: int64 fd <- $sys_call(FWIO_NR_OPEN, path0.ptr, 0x80001, 0);
+    $var: int64 r <- 0;
+    $if (fd < 0) { $ret fwio_errno_status(fd); }
+    r <- $sys_call(18, fd, data.ptr, data.len, offset);
+    $sys_call(FWIO_NR_CLOSE, fd);
+    $if (r < 0) { $ret fwio_errno_status(r); }
+    $if ((r as uint64) != data.len) { $ret ERR_FW_HOST_IO; }
+    $ret 0;
+}
+$fn:"fwio_pread_file"(&[uint8] path0, uint64 offset, &[uint8] out) -> int64 {
+    $var: int64 fd <- $sys_call(FWIO_NR_OPEN, path0.ptr, 0x80000, 0);
+    $var: int64 r <- 0;
+    $if (fd < 0) { $ret fwio_errno_status(fd); }
+    r <- $sys_call(17, fd, out.ptr, out.len, offset);
+    $sys_call(FWIO_NR_CLOSE, fd);
+    $if (r < 0) { $ret fwio_errno_status(r); }
+    $if ((r as uint64) != out.len) { $ret ERR_FW_HOST_IO; }
+    $ret 0;
+}

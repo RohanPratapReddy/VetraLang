@@ -19,7 +19,11 @@ $enum: supervisor_sync_error : uint16 {
     ERR_SSYNC_CRITICAL_TOO_LONG = 11072,
     ERR_SSYNC_UNALIGNED = 11073,
     ERR_SSYNC_NOT_SUPPORTED_ON_TARGET = 11074,
-    ERR_SSYNC_NOT_SYNC_GATE_CLASS = 11075
+    ERR_SSYNC_NOT_SYNC_GATE_CLASS = 11075,
+    ERR_SSYNC_LEASE_HELD = 11076,
+    ERR_SSYNC_LEASE_LOST = 11077,
+    ERR_SSYNC_FENCE_STALE = 11078,
+    ERR_SSYNC_HEARTBEAT_MISSED = 11079
 }
 
 $enum: gate_outcome : uint8 { committed = 0, lost_race = 1, bound_exceeded = 2, stale_tag = 3 }
@@ -43,6 +47,10 @@ $const: int64 SSYNC_E_CRITICAL_LONG <- supervisor_sync_error::ERR_SSYNC_CRITICAL
 $const: int64 SSYNC_E_UNALIGNED <- supervisor_sync_error::ERR_SSYNC_UNALIGNED as int64;
 $const: int64 SSYNC_E_NOT_SUPPORTED <- supervisor_sync_error::ERR_SSYNC_NOT_SUPPORTED_ON_TARGET as int64;
 $const: int64 SSYNC_E_NOT_GATE_CLASS <- supervisor_sync_error::ERR_SSYNC_NOT_SYNC_GATE_CLASS as int64;
+$const: int64 SSYNC_E_LEASE_HELD <- supervisor_sync_error::ERR_SSYNC_LEASE_HELD as int64;
+$const: int64 SSYNC_E_LEASE_LOST <- supervisor_sync_error::ERR_SSYNC_LEASE_LOST as int64;
+$const: int64 SSYNC_E_FENCE_STALE <- supervisor_sync_error::ERR_SSYNC_FENCE_STALE as int64;
+$const: int64 SSYNC_E_HEARTBEAT_MISSED <- supervisor_sync_error::ERR_SSYNC_HEARTBEAT_MISSED as int64;
 
 # budgets (defaults of section 2); a budget times the memory operations of one attempt stays below SSYNC_GATE_OPS_MAX
 $const: uint64 GATE_RETRY_MAX <- 8;
@@ -71,12 +79,16 @@ $fn:"supervisor_sync_error_message"(int64 code) -> str {
         $case 11073: { $ret "ERR_SSYNC_UNALIGNED"; }
         $case 11074: { $ret "ERR_SSYNC_NOT_SUPPORTED_ON_TARGET"; }
         $case 11075: { $ret "ERR_SSYNC_NOT_SYNC_GATE_CLASS"; }
+        $case 11076: { $ret "ERR_SSYNC_LEASE_HELD"; }
+        $case 11077: { $ret "ERR_SSYNC_LEASE_LOST"; }
+        $case 11078: { $ret "ERR_SSYNC_FENCE_STALE"; }
+        $case 11079: { $ret "ERR_SSYNC_HEARTBEAT_MISSED"; }
         else: { $ret ""; }
     }
     $ret "";
 }
 
-# retryable: BOUND_EXCEEDED, RING_FULL, SLOT_NOT_READY, SEQ_WRITER_ACTIVE, EPOCH_BEHIND, RETIRE_QUEUE_FULL, ACK_PENDING
+# retryable: LEASE_HELD, BOUND_EXCEEDED, RING_FULL, SLOT_NOT_READY, SEQ_WRITER_ACTIVE, EPOCH_BEHIND, RETIRE_QUEUE_FULL, ACK_PENDING
 $fn:"supervisor_sync_error_is_retryable"(int64 code) -> bool {
     $switch (code) {
         $case 11060: { $ret true; }
@@ -86,6 +98,7 @@ $fn:"supervisor_sync_error_is_retryable"(int64 code) -> bool {
         $case 11067: { $ret true; }
         $case 11068: { $ret true; }
         $case 11069: { $ret true; }
+        $case 11076: { $ret true; }
         else: { $ret false; }
     }
     $ret false;

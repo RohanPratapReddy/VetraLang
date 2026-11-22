@@ -1,0 +1,60 @@
+$lang: 9;
+# watchdog_host.vtra : the description of a hardware watchdog read from /sys/class/watchdog/watchdog0 (reading never starts the watchdog; opening /dev/watchdog would),
+# and the panic dump request through the magic SysRq interface, which crashes the machine on purpose and is therefore guarded by its own confirmation token.
+#   hardware_watchdog_capabilities(class_dir, &WatchdogCaps)    identity, timeout, min_timeout, max_timeout (0 when the driver gives none), nowayout
+#   hardware_watchdog_boot_status(class_dir, &status)           bootstatus bit mask of the reason of the last restart
+#   hardware_watchdog_trigger_panic_dump(sysrq_path, token)     writes "c" to the SysRq trigger (normally /proc/sysrq-trigger) when token is FW_PANIC_CONFIRM
+$import: ../errors;
+$import: ../host;
+
+$const: uint64 FW_PANIC_CONFIRM <- 0x50414E4943445550;
+$struct: WatchdogCaps { Arr[uint8:32] identity; uint64 identity_len; uint64 timeout; uint64 min_timeout; uint64 max_timeout; bool nowayout; }
+
+$fn:"fwwdt_path"(&[uint8] p, &uint64 at, str dir, str tail) -> int64 {
+    $var: int64 st <- fwio_path_new(p, at, dir);
+    $if (st == 0) { st <- fwio_path_add(p, at, "/watchdog0"); }
+    $if (st == 0) { st <- fwio_path_add(p, at, tail); }
+    $ret st;
+}
+# a numeric attribute: ERR_FW_HOST_UNAVAILABLE when the file is absent, so optional ones can be told apart
+$fn:"fwwdt_number"(str dir, str name, &uint64 v) -> int64 {
+    $var: Arr[uint8:256] p; $var: Arr[uint8:32] d; $var: uint64 at <- 0; $var: uint64 got <- 0; $var: int64 st <- fwwdt_path(p[0:256], &at, dir, name);
+    *v <- 0;
+    $if (st != 0) { $ret st; }
+    st <- fwio_read_file(p[0:at + 1], d[0:32], &got);
+    $if (st != 0) { $ret st; }
+    $if (!fwio_parse_dec(d[0:got], v)) { $ret ERR_FW_HOST_IO; }
+    $ret 0;
+}
+
+$fn:"hardware_watchdog_capabilities"(str class_dir, &WatchdogCaps caps) -> int64 {
+    $var: Arr[uint8:256] p; $var: uint64 at <- 0; $var: uint64 got <- 0; $var: uint64 v <- 0; $var: int64 st <- fwwdt_path(p[0:256], &at, class_dir, "/identity");
+    caps.identity_len <- 0; caps.timeout <- 0; caps.min_timeout <- 0; caps.max_timeout <- 0; caps.nowayout <- false;
+    $if (st != 0) { $ret st; }
+    st <- fwio_read_file(p[0:at + 1], caps.identity[0:32], &got);
+    $if (st != 0 && st != ERR_FW_BUFFER_TOO_SMALL) { $ret st; }
+    $while (got > 0 && (caps.identity[got - 1] == 10 || caps.identity[got - 1] == 0)) { got -= 1; }
+    caps.identity_len <- got;
+    st <- fwwdt_number(class_dir, "/timeout", &caps.timeout);
+    $if (st != 0 && st != ERR_FW_HOST_UNAVAILABLE) { $ret st; }
+    st <- fwwdt_number(class_dir, "/min_timeout", &caps.min_timeout);
+    $if (st != 0 && st != ERR_FW_HOST_UNAVAILABLE) { $ret st; }
+    st <- fwwdt_number(class_dir, "/max_timeout", &caps.max_timeout);
+    $if (st != 0 && st != ERR_FW_HOST_UNAVAILABLE) { $ret st; }
+    st <- fwwdt_number(class_dir, "/nowayout", &v);
+    $if (st != 0 && st != ERR_FW_HOST_UNAVAILABLE) { $ret st; }
+    caps.nowayout <- v != 0;
+    $if (caps.max_timeout != 0 && (caps.min_timeout > caps.max_timeout)) { $ret ERR_FW_HOST_IO; }
+    $ret 0;
+}
+
+$fn:"hardware_watchdog_boot_status"(str class_dir, &uint64 status) -> int64 { $ret fwwdt_number(class_dir, "/bootstatus", status); }
+
+$fn:"hardware_watchdog_trigger_panic_dump"(str sysrq_path, uint64 token) -> int64 {
+    $var: Arr[uint8:256] p; $var: Arr[uint8:2] d; $var: uint64 at <- 0; $var: int64 st <- 0;
+    $if (token != FW_PANIC_CONFIRM) { $ret ERR_FW_NOT_CONFIRMED; }
+    st <- fwio_path_new(p[0:256], &at, sysrq_path);
+    $if (st != 0) { $ret st; }
+    d[0] <- 'c';
+    $ret fwio_write_file(p[0:at + 1], d[0:1], false);
+}

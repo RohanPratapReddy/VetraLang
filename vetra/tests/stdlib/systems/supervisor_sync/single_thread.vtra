@@ -35,7 +35,7 @@ $fn:"gate_checks"() -> int64 {
     $if (tagged_index_cas_once(a, tagged_pack(9, 3), 8, &seen) != gate_outcome::lost_race as int64) { $ret 18; }
     $if (tagged_index_cas_once(a, tagged_pack(7, 3), 8, &seen) != 0) { $ret 19; }
     $if (atomic_load_u64(a) != tagged_pack(8, 4)) { $ret 20; }
-    $if (gate_has_double_word() || gate_cas_once_wide(a, a, a, a) != SSYNC_E_NOT_SUPPORTED) { $ret 21; }
+    $if (gate_has_double_word() || gate_wide_init(a + 8192, 1, 2) != 0 || gate_cas_once_wide(a + 8192, a + 8256, a + 8320, a + 8384) != 1) { $ret 21; }
     $ret 0;
 }
 $fn:"count_checks"() -> int64 {
@@ -161,7 +161,7 @@ $fn:"fsm_checks"() -> int64 {
     $if (fsm_commit_step(m, GATE_STAGED, commit_gate_fsm_next(GATE_STAGED, GATE_EV_ENTERED)) != 0) { $ret 111; }
     $if (fsm_commit_step(m, GATE_STAGED, GATE_ATTEMPTING) != 1 || atomic_load_u64(m) != GATE_ATTEMPTING) { $ret 112; }
     $if (fsm_commit_step(m, GATE_COMMITTED, FSM_NONE) != SSYNC_E_NOT_GATE_CLASS) { $ret 113; }
-    $if (critical_enter(&saved) != SSYNC_E_NOT_SUPPORTED) { $ret 114; }
+    $if (critical_enter(&saved) != SSYNC_OK || critical_exit(saved) != SSYNC_OK) { $ret 114; }
     $ret 0;
 }
 

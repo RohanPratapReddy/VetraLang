@@ -1,0 +1,349 @@
+$lang: 9;
+# acpi_tables.vtra : ACPI table parsers over byte images (Advanced Configuration and Power Interface specification, chapter 5) and the host loader.
+# Every parser takes the image of ONE table (or a packed set of tables for AcpiSet) and validates length, checksum and signature before it reads a field; offsets and counts
+# come from untrusted bytes, so every read is range checked (ERR_FW_TABLE_TRUNCATED) and every output array has a capacity (ERR_FW_BUFFER_TOO_SMALL).
+#   acpi_parser_new(&AcpiSet, img)               index the tables packed one after the other in img (at most 64); each must pass its checksum
+#   acpi_parser_find_all_tables(&AcpiSet, sig, &[uint64] offsets, &uint64 n)   offsets of every table with the four character code sig
+#   acpi_rsdp_parse(rsdp, &rsdt_addr, &xsdt_addr, &revision)     RSDP v1 (20 bytes) and v2 (extended checksum over the length field)
+#   acpi_root_entries(root, &[uint64] addrs, &uint64 n)          RSDT (4 byte) or XSDT (8 byte) entries
+#   acpi_parser_ext_*                                            FADT PM1a control, HPET base, MCFG, SRAT, SLIT, DMAR, S5 sleep type
+#   acpi_host_load(dir, img, &used, &AcpiSet)                    read every table file of dir (default /sys/firmware/acpi/tables) packed into img
+#   acpi_parser_ext_map_table(dir, sig, out, &n)                 one table file, checked
+$import: ../errors;
+$import: ../logic;
+$import: ../host;
+
+$struct: AcpiSet { Arr[uint64:64] sig; Arr[uint64:64] off; Arr[uint64:64] len; uint64 n; }
+
+$fn:"acpi_sig_code"(str sig) -> uint64 {
+    $if (sig.len != 4) { $ret 0; }
+    $ret firmware_fourcc(sig[0] as uint64, sig[1] as uint64, sig[2] as uint64, sig[3] as uint64);
+}
+
+# header, length and checksum of one table, then the signature
+$fn:"acpi_table_check"(&[uint8] t, str sig) -> int64 {
+    $var: int64 st <- 0;
+    $if (t.len < FW_ACPI_HEADER_LEN) { $ret ERR_FW_TABLE_TRUNCATED; }
+    st <- firmware_acpi_header_check(t);
+    $if (st != 0) { $ret st; }
+    $if (!fwb_sig_is(t, 0, sig)) { $ret ERR_FW_ACPI_TABLE_MISSING; }
+    $ret 0;
+}
+
+$fn:"acpi_parser_new"(&AcpiSet s, &[uint8] img) -> int64 {
+    $var: uint64 off <- 0;
+    $var: uint64 len <- 0;
+    s.n <- 0;
+    $while (off < img.len) {
+        $if (!fwb_fits(img, off, FW_ACPI_HEADER_LEN)) { $ret ERR_FW_TABLE_TRUNCATED; }
+        len <- fwb_le_word(img, off + 4);
+        $if (len < FW_ACPI_HEADER_LEN || !fwb_fits(img, off, len)) { $ret ERR_FW_TABLE_TRUNCATED; }
+        # FACS is not a system description table: it has no checksum (specification 5.2.10)
+        $if (!fwb_sig_is(img, off, "FACS") && firmware_checksum(img[off:off + len]) != 0) { $ret ERR_FW_ACPI_CHECKSUM_INVALID; }
+        $if (s.n == 64) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+        s.sig[s.n] <- fwb_le_word(img, off);
+        s.off[s.n] <- off;
+        s.len[s.n] <- len;
+        s.n += 1;
+        off += len;
+    }
+    $ret 0;
+}
+
+$fn:"acpi_parser_find_all_tables"(&AcpiSet s, uint64 sig, &[uint64] offsets, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    *n <- 0;
+    $while (i < s.n) {
+        $if (s.sig[i] == sig) {
+            $if (k == offsets.len) { *n <- k; $ret ERR_FW_BUFFER_TOO_SMALL; }
+            offsets[k] <- s.off[i];
+            k += 1;
+        }
+        i += 1;
+    }
+    *n <- k;
+    $ret 0;
+}
+
+$fn:"acpi_rsdp_parse"(&[uint8] r, &uint64 rsdt_addr, &uint64 xsdt_addr, &uint64 revision) -> int64 {
+    $var: uint64 len <- 0;
+    *rsdt_addr <- 0; *xsdt_addr <- 0; *revision <- 0;
+    $if (r.len < 20) { $ret ERR_FW_TABLE_TRUNCATED; }
+    $if (!fwb_sig_is(r, 0, "RSD PTR ")) { $ret ERR_FW_RSDP_NOT_FOUND; }
+    $if (firmware_checksum(r[0:20]) != 0) { $ret ERR_FW_ACPI_CHECKSUM_INVALID; }
+    *revision <- r[15] as uint64;
+    *rsdt_addr <- fwb_le_word(r, 16);
+    $if (r[15] >= 2) {
+        len <- fwb_le_word(r, 20);
+        $if (len < 36 || len > r.len) { $ret ERR_FW_TABLE_TRUNCATED; }
+        $if (firmware_checksum(r[0:len]) != 0) { $ret ERR_FW_ACPI_CHECKSUM_INVALID; }
+        *xsdt_addr <- fwb_le_quad(r, 24);
+    }
+    $ret 0;
+}
+
+$fn:"acpi_root_entries"(&[uint8] root, &[uint64] addrs, &uint64 n) -> int64 {
+    $var: bool wide <- false;
+    $var: uint64 len <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (root.len < FW_ACPI_HEADER_LEN) { $ret ERR_FW_TABLE_TRUNCATED; }
+    $if (fwb_sig_is(root, 0, "XSDT")) { wide <- true; }
+    $else { $if (!fwb_sig_is(root, 0, "RSDT")) { $ret ERR_FW_ACPI_TABLE_MISSING; } }
+    $if (firmware_acpi_header_check(root) != 0) { $ret ERR_FW_ACPI_CHECKSUM_INVALID; }
+    len <- fwb_le_word(root, 4);
+    $if (wide) { cnt <- (len - FW_ACPI_HEADER_LEN) // 8; } $else { cnt <- (len - FW_ACPI_HEADER_LEN) // 4; }
+    $if (cnt > addrs.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < cnt) {
+        $if (wide) { addrs[i] <- fwb_le_quad(root, FW_ACPI_HEADER_LEN + 8 * i); } $else { addrs[i] <- fwb_le_word(root, FW_ACPI_HEADER_LEN + 4 * i); }
+        i += 1;
+    }
+    *n <- cnt;
+    $ret 0;
+}
+
+# FADT (FACP): PM1a_CNT_BLK at 64 (4 bytes, I/O port); revision 3 and later also X_PM1a_CNT_BLK at 172 (generic address: space id at 172, address at 176) which wins when not 0.
+# space is 1 for system I/O and 0 for memory.
+$fn:"acpi_parser_ext_parse_fadt_pm1a_control"(&[uint8] t, &uint64 addr, &uint64 space) -> int64 {
+    $var: int64 st <- acpi_table_check(t, "FACP");
+    $var: uint64 len <- 0;
+    *addr <- 0; *space <- 1;
+    $if (st != 0) { $ret st; }
+    len <- fwb_le_word(t, 4);
+    $if (len < 68) { $ret ERR_FW_TABLE_TRUNCATED; }
+    *addr <- fwb_le_word(t, 64);
+    $if (t[8] >= 3 && len >= 184 && fwb_le_quad(t, 176) != 0) { *addr <- fwb_le_quad(t, 176); *space <- t[172] as uint64; }
+    $ret 0;
+}
+
+# HPET: event timer block id at 36 and the generic address of the register block at 40 (address field at 44)
+$fn:"acpi_parser_ext_parse_hpet_base_addr"(&[uint8] t, &uint64 base) -> int64 {
+    $var: int64 st <- acpi_table_check(t, "HPET");
+    *base <- 0;
+    $if (st != 0) { $ret st; }
+    $if (fwb_le_word(t, 4) < 52) { $ret ERR_FW_TABLE_TRUNCATED; }
+    *base <- fwb_le_quad(t, 44);
+    $ret 0;
+}
+
+# MCFG: 8 reserved bytes after the header, then 16 byte entries (base address 8, segment 2, start bus 1, end bus 1, reserved 4); out holds 4 words per entry: base, segment, start bus, end bus
+$fn:"acpi_parser_ext_parse_mcfg"(&[uint8] t, &[uint64] out, &uint64 n) -> int64 {
+    $var: int64 st <- acpi_table_check(t, "MCFG");
+    $var: uint64 len <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 o <- 0;
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    len <- fwb_le_word(t, 4);
+    $if (len < 44 || (len - 44) % 16 != 0) { $ret ERR_FW_TABLE_TRUNCATED; }
+    cnt <- (len - 44) // 16;
+    $if (cnt * 4 > out.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < cnt) {
+        o <- 44 + 16 * i;
+        out[4 * i] <- fwb_le_quad(t, o);
+        out[4 * i + 1] <- fwb_le_half(t, o + 8);
+        out[4 * i + 2] <- t[o + 10] as uint64;
+        out[4 * i + 3] <- t[o + 11] as uint64;
+        i += 1;
+    }
+    *n <- cnt;
+    $ret 0;
+}
+
+# SRAT: 12 reserved bytes after the header (entries start at 48). out holds 5 words per entry: kind, proximity domain, a, b, flags
+#   kind 0 processor local APIC (16 bytes): domain = byte 2 | bytes 9..11 << 8, a = APIC id, b = clock domain
+#   kind 1 memory (40 bytes): domain word at 2, a = base (8 bytes at 8), b = length (8 bytes at 16), flags word at 28
+#   kind 2 processor local x2APIC (24 bytes): domain word at 4, a = x2APIC id (word at 8), b = clock domain (word at 16), flags word at 12
+# other kinds are skipped; an entry whose length is under 2, over the table, or not the fixed length of its kind is ERR_FW_TABLE_TRUNCATED
+$fn:"acpi_parser_ext_parse_srat"(&[uint8] t, &[uint64] out, &uint64 n) -> int64 {
+    $var: int64 st <- acpi_table_check(t, "SRAT");
+    $var: uint64 len <- 0;
+    $var: uint64 off <- 48;
+    $var: uint64 k <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 el <- 0;
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    len <- fwb_le_word(t, 4);
+    $if (len < 48) { $ret ERR_FW_TABLE_TRUNCATED; }
+    $while (off < len) {
+        $if (len - off < 2) { $ret ERR_FW_TABLE_TRUNCATED; }
+        kind <- t[off] as uint64;
+        el <- t[off + 1] as uint64;
+        $if (el < 2 || el > len - off) { $ret ERR_FW_TABLE_TRUNCATED; }
+        $if (kind == 0 || kind == 1 || kind == 2) {
+            $if ((kind == 0 && el != 16) || (kind == 1 && el != 40) || (kind == 2 && el != 24)) { $ret ERR_FW_TABLE_TRUNCATED; }
+            $if ((k + 1) * 5 > out.len) { *n <- k; $ret ERR_FW_BUFFER_TOO_SMALL; }
+            out[5 * k] <- kind;
+            $if (kind == 0) {
+                out[5 * k + 1] <- (t[off + 2] as uint64) | ((t[off + 9] as uint64) <&s 8) | ((t[off + 10] as uint64) <&s 16) | ((t[off + 11] as uint64) <&s 24);
+                out[5 * k + 2] <- t[off + 3] as uint64; out[5 * k + 3] <- fwb_le_word(t, off + 12); out[5 * k + 4] <- fwb_le_word(t, off + 4);
+            }
+            $if (kind == 1) {
+                out[5 * k + 1] <- fwb_le_word(t, off + 2);
+                out[5 * k + 2] <- fwb_le_quad(t, off + 8); out[5 * k + 3] <- fwb_le_quad(t, off + 16); out[5 * k + 4] <- fwb_le_word(t, off + 28);
+            }
+            $if (kind == 2) {
+                out[5 * k + 1] <- fwb_le_word(t, off + 4);
+                out[5 * k + 2] <- fwb_le_word(t, off + 8); out[5 * k + 3] <- fwb_le_word(t, off + 16); out[5 * k + 4] <- fwb_le_word(t, off + 12);
+            }
+            k += 1;
+        }
+        off += el;
+    }
+    *n <- k;
+    $ret 0;
+}
+
+# SLIT: locality count (8 bytes at 36) then count * count distance bytes; the matrix is copied to out
+$fn:"acpi_parser_ext_parse_slit"(&[uint8] t, &uint64 localities, &[uint8] matrix) -> int64 {
+    $var: int64 st <- acpi_table_check(t, "SLIT");
+    $var: uint64 len <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    *localities <- 0;
+    $if (st != 0) { $ret st; }
+    len <- fwb_le_word(t, 4);
+    $if (len < 44) { $ret ERR_FW_TABLE_TRUNCATED; }
+    cnt <- fwb_le_quad(t, 36);
+    $if (cnt > 65535 || 44 + cnt * cnt > len) { $ret ERR_FW_TABLE_TRUNCATED; }
+    $if (cnt * cnt > matrix.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $while (i < cnt * cnt) { matrix[i] <- t[44 + i]; i += 1; }
+    *localities <- cnt;
+    $ret 0;
+}
+
+# DMAR: host address width at 36, flags at 37, then remapping structures from 48 (type word, length word). Each DRHD (type 0, at least 16 bytes) gives 3 words in out: register base, segment, flags
+$fn:"acpi_parser_ext_parse_dmar_iommu_units"(&[uint8] t, &[uint64] out, &uint64 n) -> int64 {
+    $var: int64 st <- acpi_table_check(t, "DMAR");
+    $var: uint64 len <- 0;
+    $var: uint64 off <- 48;
+    $var: uint64 k <- 0;
+    $var: uint64 el <- 0;
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    len <- fwb_le_word(t, 4);
+    $if (len < 48) { $ret ERR_FW_TABLE_TRUNCATED; }
+    $while (off < len) {
+        $if (len - off < 4) { $ret ERR_FW_TABLE_TRUNCATED; }
+        el <- fwb_le_half(t, off + 2);
+        $if (el < 4 || el > len - off) { $ret ERR_FW_TABLE_TRUNCATED; }
+        $if (fwb_le_half(t, off) == 0) {
+            $if (el < 16) { $ret ERR_FW_TABLE_TRUNCATED; }
+            $if ((k + 1) * 3 > out.len) { *n <- k; $ret ERR_FW_BUFFER_TOO_SMALL; }
+            out[3 * k] <- fwb_le_quad(t, off + 8);
+            out[3 * k + 1] <- fwb_le_half(t, off + 6);
+            out[3 * k + 2] <- t[off + 4] as uint64;
+            k += 1;
+        }
+        off += el;
+    }
+    *n <- k;
+    $ret 0;
+}
+
+# \_S5 sleep type of a DSDT or SSDT: the AML object "_S5_" is a Name holding a package whose first two elements are SLP_TYPa and SLP_TYPb (byte prefix, zero or one);
+# the name must follow the NameOp byte 0x08 directly or after a root prefix 0x5C. The pair is returned in typa and typb.
+$fn:"acpi_parser_ext_sleep_type"(&[uint8] t, &uint64 typa, &uint64 typb) -> int64 {
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 36;
+    $var: uint64 p <- 0;
+    $var: uint64 skip <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 elems <- 0;
+    *typa <- 0; *typb <- 0;
+    $if (t.len < FW_ACPI_HEADER_LEN) { $ret ERR_FW_TABLE_TRUNCATED; }
+    $if (firmware_acpi_header_check(t) != 0) { $ret ERR_FW_ACPI_CHECKSUM_INVALID; }
+    len <- fwb_le_word(t, 4);
+    $while (i + 4 <= len) {
+        $if (fwb_sig_is(t, i, "_S5_") && i >= 1 && (t[i - 1] == 0x08 || (t[i - 1] == 0x5C && i >= 2 && t[i - 2] == 0x08))) {
+            p <- i + 4;
+            $if (p + 2 > len || t[p] != 0x12) { $ret ERR_FW_ACPI_TABLE_MISSING; }
+            p += 1;
+            skip <- 1 + ((t[p] as uint64) >&s 6);
+            $if (p + skip + 1 > len) { $ret ERR_FW_TABLE_TRUNCATED; }
+            p += skip;
+            elems <- t[p] as uint64;
+            p += 1;
+            $if (elems < 2) { $ret ERR_FW_TABLE_TRUNCATED; }
+            got <- 0;
+            $while (got < 2) {
+                $if (p >= len) { $ret ERR_FW_TABLE_TRUNCATED; }
+                $if (t[p] == 0x0A) {
+                    $if (p + 2 > len) { $ret ERR_FW_TABLE_TRUNCATED; }
+                    v <- t[p + 1] as uint64; p += 2;
+                } $else {
+                    $if (t[p] == 0 || t[p] == 1) { v <- t[p] as uint64; p += 1; }
+                    $else { $ret ERR_FW_TABLE_TRUNCATED; }
+                }
+                $if (got == 0) { *typa <- v; } $else { *typb <- v; }
+                got += 1;
+            }
+            $ret 0;
+        }
+        i += 1;
+    }
+    $ret ERR_FW_ACPI_TABLE_MISSING;
+}
+
+# one table file of dir (the sysfs directory of the firmware tables, normally /sys/firmware/acpi/tables), read into out and checked; n is its length
+$fn:"acpi_parser_ext_map_table"(str dir, str sig, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:256] p;
+    $var: uint64 at <- 0;
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (sig.len != 4) { $ret ERR_FW_INVALID_ARGUMENT; }
+    st <- fwio_path_new(p[0:256], &at, dir);
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, "/"); }
+    $if (st == 0) { st <- fwio_path_add(p[0:256], &at, sig); }
+    $if (st != 0) { $ret st; }
+    st <- fwio_read_file(p[0:at + 1], out, &got);
+    $if (st != 0) { $ret st; }
+    $if (got < FW_ACPI_HEADER_LEN) { $ret ERR_FW_TABLE_TRUNCATED; }
+    st <- acpi_table_check(out[0:got], sig);
+    $if (st != 0) { $ret st; }
+    *n <- got;
+    $ret 0;
+}
+
+# every table file of dir packed one after the other into img (the entries data and dynamic are not tables); used is the packed size; s indexes them
+$fn:"acpi_host_load"(str dir, &[uint8] img, &uint64 used, &AcpiSet s) -> int64 {
+    $var: Arr[uint8:256] p;
+    $var: Arr[uint8:2048] names;
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    *used <- 0;
+    s.n <- 0;
+    st <- fwio_path_new(p[0:256], &at, dir);
+    $if (st != 0) { $ret st; }
+    st <- fwio_list_dir(p[0:at + 1], names[0:2048], &cnt);
+    $if (st != 0) { $ret st; }
+    base <- at;
+    $while (i < cnt) {
+        nl <- 0;
+        $while (names[pos + nl] != 0) { nl += 1; }
+        $if (!((nl == 4 && names[pos] == 'd' && names[pos + 1] == 'a') || (nl == 7 && names[pos] == 'd' && names[pos + 1] == 'y'))) {
+            at <- base;
+            st <- fwio_path_add(p[0:256], &at, "/");
+            $if (st == 0) { st <- fwio_path_add_bytes(p[0:256], &at, names[pos:pos + nl]); }
+            $if (st != 0) { $ret st; }
+            st <- fwio_read_file(p[0:at + 1], img[*used:img.len], &got);
+            $if (st != 0) { $ret st; }
+            *used <- *used + got;
+        }
+        pos += nl + 1;
+        i += 1;
+    }
+    $ret acpi_parser_new(s, img[0:*used]);
+}

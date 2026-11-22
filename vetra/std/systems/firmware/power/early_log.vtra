@@ -1,0 +1,49 @@
+$lang: 9;
+# early_log.vtra : the boot time log. A ring of 4096 bytes in static memory that needs no allocation and no system call to write: each message is stored followed by a line feed, and
+# when the ring is full the oldest bytes are overwritten (a message longer than the ring keeps its last 4095 bytes). The log is for a single thread of execution, as at boot.
+#   early_log(message)            append; the number of bytes the ring held before is dropped as needed
+#   early_log_len()               bytes currently held
+#   early_log_read(out, &n)       the held bytes oldest first, up to out.len (n is the number copied)
+#   early_log_clear()
+#   early_log_flush(fd)           write the held bytes to a descriptor (a serial console, /dev/kmsg, a file) and keep them; the descriptor's own error comes back as ERR_FW_HOST_IO
+$import: ../errors;
+$import: ../host;
+
+$const: uint64 FW_EARLY_LOG_SIZE <- 4096;
+$buf[uint8:4096] fw_early_ring;
+$static: uint64 fw_early_head;
+$static: uint64 fw_early_used;
+
+$fn:"early_log_len"() -> uint64 { $ret fw_early_used; }
+$fn:"early_log_clear"() { fw_early_head <- 0; fw_early_used <- 0; $ret; }
+$fn:"early_log_put_byte"(uint8 c) {
+    $var: uint64 at <- (fw_early_head + fw_early_used) % FW_EARLY_LOG_SIZE;
+    fw_early_ring[at] <- c;
+    $if (fw_early_used == FW_EARLY_LOG_SIZE) { fw_early_head <- (fw_early_head + 1) % FW_EARLY_LOG_SIZE; }
+    $else { fw_early_used += 1; }
+    $ret;
+}
+$fn:"early_log"(&[uint8] message) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < message.len) { early_log_put_byte(message[i]); i += 1; }
+    early_log_put_byte(10);
+    $ret 0;
+}
+$fn:"early_log_read"(&[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $while (i < fw_early_used && i < out.len) { out[i] <- fw_early_ring[(fw_early_head + i) % FW_EARLY_LOG_SIZE]; i += 1; }
+    *n <- i;
+    $if (i < fw_early_used) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $ret 0;
+}
+$fn:"early_log_flush"(int64 fd) -> int64 {
+    $var: Arr[uint8:4096] tmp; $var: uint64 n <- 0; $var: uint64 done <- 0; $var: int64 r <- 0; $var: int64 st <- early_log_read(tmp[0:4096], &n);
+    $if (st != 0) { $ret st; }
+    $while (done < n) {
+        r <- $sys_call(FWIO_NR_WRITE, fd, &tmp[done], n - done);
+        $if (r <= 0) { $ret ERR_FW_HOST_IO; }
+        done += r as uint64;
+    }
+    $ret 0;
+}

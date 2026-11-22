@@ -3,6 +3,7 @@ $import: $tk::testkit;
 $import: $vm::debugger;
 $fn:"tb"(bool b) { $if (b) { tk_str("T"); } $else { tk_str("F"); } $ret; }
 $fn:"main"() -> int64 {
+    $var: Arr[uint64:32] ur; $var: Arr[uint8:8] ub; $var: uint64 uu <- 0;
 
     tk_init();
     tk_i64(ERR_DEBUG_ATTACH_DENIED); tk_str(" ");
@@ -56,13 +57,12 @@ $fn:"main"() -> int64 {
     tk_str(dbg_error_name(9399)); tk_str(" ");
     tk_str(dbg_error_name(9440)); tk_str(" ");
     tk_str(dbg_error_name(0)); tk_str(" ");
-    tk_i64(dbg_launch()); tk_str(" ");
-    tk_i64(dbg_attach(7)); tk_str(" ");
-    tk_i64(dbg_open_core()); tk_str(" ");
-    tk_i64(dbg_unwind()); tk_str(" ");
-    tk_i64(dbg_read_registers()); tk_str(" ");
-    tk_i64(dbg_read_target_memory(1,2)); tk_str(" ");
-    tk_i64(dbg_protocol_frame()); tk_str(" ");
+    tk_i64(dbg_attach(4000000)); tk_str(" ");
+    tk_i64(dbg_attach(0)); tk_str(" ");
+    tk_i64(dbg_unwind(4000000, ur[0:4])); tk_str(" ");
+    tk_i64(dbg_read_registers(4000000, ur[0:32])); tk_str(" ");
+    tk_i64(dbg_read_target_memory(4000000, 2, ub[0:8])); tk_str(" ");
+    tk_i64(dbg_rsp_decode(ub[0:2], ub[0:8], &uu)); tk_str(" ");
     tk_nl();
     $ret tk_finish();
 }

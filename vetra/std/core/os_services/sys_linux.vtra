@@ -76,7 +76,10 @@ $fn:"os_sys_readlink"(&[uint8] path0, &[uint8] buf) -> int64 { $ret $sys_call(OS
 $fn:"os_sys_chmod"(&[uint8] path0, uint64 mode) -> int64 { $ret $sys_call(OS_SYS_NR_CHMOD, path0.ptr, mode); }
 $fn:"os_sys_fsync"(int64 fd) -> int64 { $ret $sys_call(OS_SYS_NR_FSYNC, fd); }
 $fn:"os_sys_flock"(int64 fd, uint64 op) -> int64 { $ret $sys_call(OS_SYS_NR_FLOCK, fd, op); }
-$fn:"os_sys_pipe"(&[uint8] fds) -> int64 { $ret $sys_call(OS_SYS_NR_PIPE, fds.ptr); }
+$fn:"os_sys_pipe"(&[uint8] fds) -> int64 {
+    $if (fds.len < 8) { $ret 0 - 22; }
+    $ret $sys_call(OS_SYS_NR_PIPE, fds.ptr);
+}
 
 $fn:"os_sys_mmap"(uint64 len, uint64 prot, uint64 flags, int64 fd, uint64 off) -> int64 { $ret $sys_call(OS_SYS_NR_MMAP, 0, len, prot, flags, fd, off); }
 $fn:"os_sys_munmap"(uint64 addr, uint64 len) -> int64 { $ret $sys_call(OS_SYS_NR_MUNMAP, addr, len); }
@@ -98,7 +101,10 @@ $fn:"os_sys_accept"(int64 fd) -> int64 { $ret $sys_call(OS_SYS_NR_ACCEPT, fd, 0,
 $fn:"os_sys_send"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(OS_SYS_NR_SENDTO, fd, buf.ptr, buf.len, 0, 0, 0); }
 $fn:"os_sys_recv"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(OS_SYS_NR_RECVFROM, fd, buf.ptr, buf.len, 0, 0, 0); }
 $fn:"os_sys_shutdown"(int64 fd, uint64 how) -> int64 { $ret $sys_call(OS_SYS_NR_SHUTDOWN, fd, how); }
-$fn:"os_sys_socketpair"(uint64 domain, uint64 kind, uint64 proto, &[uint8] fds) -> int64 { $ret $sys_call(OS_SYS_NR_SOCKETPAIR, domain, kind, proto, fds.ptr); }
+$fn:"os_sys_socketpair"(uint64 domain, uint64 kind, uint64 proto, &[uint8] fds) -> int64 {
+    $if (fds.len < 8) { $ret 0 - 22; }
+    $ret $sys_call(OS_SYS_NR_SOCKETPAIR, domain, kind, proto, fds.ptr);
+}
 
 $fn:"os_sys_clock_gettime"(uint64 id, &uint64 sec, &uint64 nsec) -> int64 {
     $var: Arr[uint64:2] ts;
@@ -123,11 +129,18 @@ $fn:"os_sys_sleep_ns"(uint64 ns) -> int64 {
     $ret $sys_call(OS_SYS_NR_NANOSLEEP, &ts[0], 0);
 }
 
-# sigaction(sig, handler, old): handler 0 default, 1 ignore; x86_64 needs SA_RESTORER for a real handler, so only default and ignore are offered here
+# sigaction(sig, handler, old): handler 0 default, 1 ignore; x86_64 needs SA_RESTORER for a real handler, so only default and ignore are offered here.
+# The kernel record is 32 bytes (handler, flags, restorer, 8 byte mask), so the previous action is read into a local 4 word record and only its handler word is stored in old.
 $fn:"os_sys_sigaction"(uint64 sig, uint64 handler, &uint64 old) -> int64 {
     $var: Arr[uint64:4] act;
+    $var: Arr[uint64:4] prev;
+    $var: int64 r <- 0;
     act[0] <- handler; act[1] <- 0; act[2] <- 0; act[3] <- 0;
-    $ret $sys_call(OS_SYS_NR_SIGACTION, sig, &act[0], old, 8);
+    prev[0] <- 0; prev[1] <- 0; prev[2] <- 0; prev[3] <- 0;
+    r <- $sys_call(OS_SYS_NR_SIGACTION, sig, &act[0], &prev[0], 8);
+    $if (r < 0) { $ret r; }
+    *old <- prev[0];
+    $ret r;
 }
 $fn:"os_sys_sigmask"(uint64 how, uint64 set, &uint64 old) -> int64 {
     $var: Arr[uint64:1] s;

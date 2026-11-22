@@ -1,0 +1,120 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::firmware;
+# firmware_fdt: a small device tree blob built byte by byte by a shell script (not by the parser): header version 17, one reserved range 0x80000000 + 0x1000,
+# root (#address-cells 2, #size-cells 1, compatible "acme,board") with memory@80000000 (reg 0x80000000 + 0x10000000) and soc (cells 1 and 1) holding uart@10000
+# (compatible "ns16550a" "ns8250", reg 0x10000 + 0x100). Hostile blobs are damaged copies. The host blob is checked when /sys/firmware/fdt exists.
+$buf[uint8:1024] blob;
+$buf[uint8:1024] bad;
+$buf[uint64:16] w;
+$buf[uint8:64] s1;
+$fn:"fill_blob"(&[uint8] b) {
+    b[0] <- 0xd0; b[1] <- 0x0d; b[2] <- 0xfe; b[3] <- 0xed; b[4] <- 0x00; b[5] <- 0x00; b[6] <- 0x01; b[7] <- 0x7a; b[8] <- 0x00; b[9] <- 0x00; b[10] <- 0x00; b[11] <- 0x48; b[12] <- 0x00; b[13] <- 0x00; b[14] <- 0x01; b[15] <- 0x44;
+    b[16] <- 0x00; b[17] <- 0x00; b[18] <- 0x00; b[19] <- 0x28; b[20] <- 0x00; b[21] <- 0x00; b[22] <- 0x00; b[23] <- 0x11; b[24] <- 0x00; b[25] <- 0x00; b[26] <- 0x00; b[27] <- 0x10; b[28] <- 0x00; b[29] <- 0x00; b[30] <- 0x00; b[31] <- 0x00;
+    b[32] <- 0x00; b[33] <- 0x00; b[34] <- 0x00; b[35] <- 0x36; b[36] <- 0x00; b[37] <- 0x00; b[38] <- 0x00; b[39] <- 0xfc; b[40] <- 0x00; b[41] <- 0x00; b[42] <- 0x00; b[43] <- 0x00; b[44] <- 0x80; b[45] <- 0x00; b[46] <- 0x00; b[47] <- 0x00;
+    b[48] <- 0x00; b[49] <- 0x00; b[50] <- 0x00; b[51] <- 0x00; b[52] <- 0x00; b[53] <- 0x00; b[54] <- 0x10; b[55] <- 0x00; b[56] <- 0x00; b[57] <- 0x00; b[58] <- 0x00; b[59] <- 0x00; b[60] <- 0x00; b[61] <- 0x00; b[62] <- 0x00; b[63] <- 0x00;
+    b[64] <- 0x00; b[65] <- 0x00; b[66] <- 0x00; b[67] <- 0x00; b[68] <- 0x00; b[69] <- 0x00; b[70] <- 0x00; b[71] <- 0x00; b[72] <- 0x00; b[73] <- 0x00; b[74] <- 0x00; b[75] <- 0x01; b[76] <- 0x00; b[77] <- 0x00; b[78] <- 0x00; b[79] <- 0x00;
+    b[80] <- 0x00; b[81] <- 0x00; b[82] <- 0x00; b[83] <- 0x03; b[84] <- 0x00; b[85] <- 0x00; b[86] <- 0x00; b[87] <- 0x04; b[88] <- 0x00; b[89] <- 0x00; b[90] <- 0x00; b[91] <- 0x00; b[92] <- 0x00; b[93] <- 0x00; b[94] <- 0x00; b[95] <- 0x02;
+    b[96] <- 0x00; b[97] <- 0x00; b[98] <- 0x00; b[99] <- 0x03; b[100] <- 0x00; b[101] <- 0x00; b[102] <- 0x00; b[103] <- 0x04; b[104] <- 0x00; b[105] <- 0x00; b[106] <- 0x00; b[107] <- 0x0f; b[108] <- 0x00; b[109] <- 0x00; b[110] <- 0x00; b[111] <- 0x01;
+    b[112] <- 0x00; b[113] <- 0x00; b[114] <- 0x00; b[115] <- 0x03; b[116] <- 0x00; b[117] <- 0x00; b[118] <- 0x00; b[119] <- 0x0b; b[120] <- 0x00; b[121] <- 0x00; b[122] <- 0x00; b[123] <- 0x1b; b[124] <- 0x61; b[125] <- 0x63; b[126] <- 0x6d; b[127] <- 0x65;
+    b[128] <- 0x2c; b[129] <- 0x62; b[130] <- 0x6f; b[131] <- 0x61; b[132] <- 0x72; b[133] <- 0x64; b[134] <- 0x00; b[135] <- 0x00; b[136] <- 0x00; b[137] <- 0x00; b[138] <- 0x00; b[139] <- 0x01; b[140] <- 0x6d; b[141] <- 0x65; b[142] <- 0x6d; b[143] <- 0x6f;
+    b[144] <- 0x72; b[145] <- 0x79; b[146] <- 0x40; b[147] <- 0x38; b[148] <- 0x30; b[149] <- 0x30; b[150] <- 0x30; b[151] <- 0x30; b[152] <- 0x30; b[153] <- 0x30; b[154] <- 0x30; b[155] <- 0x00; b[156] <- 0x00; b[157] <- 0x00; b[158] <- 0x00; b[159] <- 0x03;
+    b[160] <- 0x00; b[161] <- 0x00; b[162] <- 0x00; b[163] <- 0x07; b[164] <- 0x00; b[165] <- 0x00; b[166] <- 0x00; b[167] <- 0x26; b[168] <- 0x6d; b[169] <- 0x65; b[170] <- 0x6d; b[171] <- 0x6f; b[172] <- 0x72; b[173] <- 0x79; b[174] <- 0x00; b[175] <- 0x00;
+    b[176] <- 0x00; b[177] <- 0x00; b[178] <- 0x00; b[179] <- 0x03; b[180] <- 0x00; b[181] <- 0x00; b[182] <- 0x00; b[183] <- 0x0c; b[184] <- 0x00; b[185] <- 0x00; b[186] <- 0x00; b[187] <- 0x32; b[188] <- 0x00; b[189] <- 0x00; b[190] <- 0x00; b[191] <- 0x00;
+    b[192] <- 0x80; b[193] <- 0x00; b[194] <- 0x00; b[195] <- 0x00; b[196] <- 0x10; b[197] <- 0x00; b[198] <- 0x00; b[199] <- 0x00; b[200] <- 0x00; b[201] <- 0x00; b[202] <- 0x00; b[203] <- 0x02; b[204] <- 0x00; b[205] <- 0x00; b[206] <- 0x00; b[207] <- 0x01;
+    b[208] <- 0x73; b[209] <- 0x6f; b[210] <- 0x63; b[211] <- 0x00; b[212] <- 0x00; b[213] <- 0x00; b[214] <- 0x00; b[215] <- 0x03; b[216] <- 0x00; b[217] <- 0x00; b[218] <- 0x00; b[219] <- 0x04; b[220] <- 0x00; b[221] <- 0x00; b[222] <- 0x00; b[223] <- 0x00;
+    b[224] <- 0x00; b[225] <- 0x00; b[226] <- 0x00; b[227] <- 0x01; b[228] <- 0x00; b[229] <- 0x00; b[230] <- 0x00; b[231] <- 0x03; b[232] <- 0x00; b[233] <- 0x00; b[234] <- 0x00; b[235] <- 0x04; b[236] <- 0x00; b[237] <- 0x00; b[238] <- 0x00; b[239] <- 0x0f;
+    b[240] <- 0x00; b[241] <- 0x00; b[242] <- 0x00; b[243] <- 0x01; b[244] <- 0x00; b[245] <- 0x00; b[246] <- 0x00; b[247] <- 0x01; b[248] <- 0x75; b[249] <- 0x61; b[250] <- 0x72; b[251] <- 0x74; b[252] <- 0x40; b[253] <- 0x31; b[254] <- 0x30; b[255] <- 0x30;
+    b[256] <- 0x30; b[257] <- 0x30; b[258] <- 0x00; b[259] <- 0x00; b[260] <- 0x00; b[261] <- 0x00; b[262] <- 0x00; b[263] <- 0x03; b[264] <- 0x00; b[265] <- 0x00; b[266] <- 0x00; b[267] <- 0x10; b[268] <- 0x00; b[269] <- 0x00; b[270] <- 0x00; b[271] <- 0x1b;
+    b[272] <- 0x6e; b[273] <- 0x73; b[274] <- 0x31; b[275] <- 0x36; b[276] <- 0x35; b[277] <- 0x35; b[278] <- 0x30; b[279] <- 0x61; b[280] <- 0x00; b[281] <- 0x6e; b[282] <- 0x73; b[283] <- 0x38; b[284] <- 0x32; b[285] <- 0x35; b[286] <- 0x30; b[287] <- 0x00;
+    b[288] <- 0x00; b[289] <- 0x00; b[290] <- 0x00; b[291] <- 0x03; b[292] <- 0x00; b[293] <- 0x00; b[294] <- 0x00; b[295] <- 0x08; b[296] <- 0x00; b[297] <- 0x00; b[298] <- 0x00; b[299] <- 0x32; b[300] <- 0x00; b[301] <- 0x01; b[302] <- 0x00; b[303] <- 0x00;
+    b[304] <- 0x00; b[305] <- 0x00; b[306] <- 0x01; b[307] <- 0x00; b[308] <- 0x00; b[309] <- 0x00; b[310] <- 0x00; b[311] <- 0x02; b[312] <- 0x00; b[313] <- 0x00; b[314] <- 0x00; b[315] <- 0x02; b[316] <- 0x00; b[317] <- 0x00; b[318] <- 0x00; b[319] <- 0x02;
+    b[320] <- 0x00; b[321] <- 0x00; b[322] <- 0x00; b[323] <- 0x09; b[324] <- 0x23; b[325] <- 0x61; b[326] <- 0x64; b[327] <- 0x64; b[328] <- 0x72; b[329] <- 0x65; b[330] <- 0x73; b[331] <- 0x73; b[332] <- 0x2d; b[333] <- 0x63; b[334] <- 0x65; b[335] <- 0x6c;
+    b[336] <- 0x6c; b[337] <- 0x73; b[338] <- 0x00; b[339] <- 0x23; b[340] <- 0x73; b[341] <- 0x69; b[342] <- 0x7a; b[343] <- 0x65; b[344] <- 0x2d; b[345] <- 0x63; b[346] <- 0x65; b[347] <- 0x6c; b[348] <- 0x6c; b[349] <- 0x73; b[350] <- 0x00; b[351] <- 0x63;
+    b[352] <- 0x6f; b[353] <- 0x6d; b[354] <- 0x70; b[355] <- 0x61; b[356] <- 0x74; b[357] <- 0x69; b[358] <- 0x62; b[359] <- 0x6c; b[360] <- 0x65; b[361] <- 0x00; b[362] <- 0x64; b[363] <- 0x65; b[364] <- 0x76; b[365] <- 0x69; b[366] <- 0x63; b[367] <- 0x65;
+    b[368] <- 0x5f; b[369] <- 0x74; b[370] <- 0x79; b[371] <- 0x70; b[372] <- 0x65; b[373] <- 0x00; b[374] <- 0x72; b[375] <- 0x65; b[376] <- 0x67; b[377] <- 0x00;
+    $ret;
+}
+
+$fn:"copy_blob"() { $var: uint64 i <- 0; $while (i < 1024) { bad[i] <- blob[i]; i += 1; } $ret; }
+$fn:"put_be_word"(&[uint8] b, uint64 off, uint64 v) { b[off] <- ((v >&s 24) & 255) as uint8; b[off + 1] <- ((v >&s 16) & 255) as uint8; b[off + 2] <- ((v >&s 8) & 255) as uint8; b[off + 3] <- (v & 255) as uint8; $ret; }
+$fn:"same"(&[uint8] a, str s) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != s.len) { $ret false; }
+    $while (i < s.len) { $if (a[i] != s[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 node <- 0; $var: uint64 v <- 0; $var: uint64 q <- 0; $var: uint64 n <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 a <- 0; $var: uint64 s <- 0;
+    tk_init();
+    fill_blob(blob[0:1024]);
+    tk_check("header_ok", fdt_header_check(blob[0:378]) == 0 && fdt_total_size(blob[0:378]) == 378 && fdt_version(blob[0:378]) == 17);
+    tk_check("header_blob_longer_than_total_is_ok", fdt_header_check(blob[0:1024]) == 0);
+    tk_check("header_shorter_than_total", fdt_header_check(blob[0:377]) == ERR_FW_FDT_INVALID);
+    tk_check("header_too_short", fdt_header_check(blob[0:39]) == ERR_FW_FDT_INVALID);
+
+    tk_check("root_offset", fdt_path_offset(blob[0:378], "/", &node) == 0 && node == 72);
+    tk_check("memory_by_full_name", fdt_path_offset(blob[0:378], "/memory@80000000", &node) == 0 && node > 72);
+    tk_check("memory_without_unit", fdt_path_offset(blob[0:378], "/memory", &node) == 0 && node > 72);
+    tk_check("nested_uart", fdt_path_offset(blob[0:378], "/soc/uart", &node) == 0);
+    tk_check("path_missing", fdt_path_offset(blob[0:378], "/soc/spi", &node) == ERR_FW_NO_SUCH_PROPERTY);
+    tk_check("path_not_absolute", fdt_path_offset(blob[0:378], "soc", &node) == ERR_FW_INVALID_ARGUMENT);
+    tk_check("path_double_slash", fdt_path_offset(blob[0:378], "//soc//uart/", &node) == 0);
+    tk_check("prefix_is_not_a_match", fdt_path_offset(blob[0:378], "/so", &node) == ERR_FW_NO_SUCH_PROPERTY);
+
+    fdt_path_offset(blob[0:378], "/", &node);
+    tk_check("root_cells", fdt_prop_word(blob[0:378], node, "#address-cells", &v) == 0 && v == 2 && fdt_prop_word(blob[0:378], node, "#size-cells", &q) == 0 && q == 1);
+    tk_check("root_compatible_string", fdt_prop_string(blob[0:378], node, "compatible", s1[0:64], &n) == 0 && same(s1[0:n], "acme,board"));
+    tk_check("root_compatible_has", fdt_compatible_has(blob[0:378], node, "acme,board") == 0 && fdt_compatible_has(blob[0:378], node, "acme,boar") == ERR_FW_NO_SUCH_PROPERTY);
+    tk_check("property_of_child_not_found_on_parent", fdt_getprop(blob[0:378], node, "device_type", &off, &len) == ERR_FW_NO_SUCH_PROPERTY);
+    tk_check("word_of_string_property_is_wrong_length", fdt_prop_word(blob[0:378], node, "compatible", &v) == ERR_FW_FDT_INVALID);
+    tk_check("quad_of_word_property_is_wrong_length", fdt_prop_quad(blob[0:378], node, "#size-cells", &v) == ERR_FW_FDT_INVALID);
+    tk_check("string_small_output", fdt_prop_string(blob[0:378], node, "compatible", s1[0:3], &n) == ERR_FW_BUFFER_TOO_SMALL);
+    fdt_path_offset(blob[0:378], "/soc/uart", &node);
+    tk_check("uart_compatible_list", fdt_compatible_has(blob[0:378], node, "ns16550a") == 0 && fdt_compatible_has(blob[0:378], node, "ns8250") == 0 && fdt_compatible_has(blob[0:378], node, "ns8250x") == ERR_FW_NO_SUCH_PROPERTY);
+
+    tk_check("memory_reg", fdt_path_reg(blob[0:378], "/memory", 0, &a, &s) == 0 && a == 0x80000000 && s == 0x10000000);
+    tk_check("memory_reg_index_past_end", fdt_path_reg(blob[0:378], "/memory", 1, &a, &s) == ERR_FW_NO_SUCH_PROPERTY);
+    tk_check("uart_reg_uses_parent_cells", fdt_path_reg(blob[0:378], "/soc/uart", 0, &a, &s) == 0 && a == 0x10000 && s == 0x100);
+    tk_check("reg_missing", fdt_path_reg(blob[0:378], "/soc", 0, &a, &s) == ERR_FW_NO_SUCH_PROPERTY);
+
+    tk_check("mem_reserve", fdt_mem_reserve(blob[0:378], w[0:16], &n) == 0 && n == 1 && w[0] == 0x80000000 && w[1] == 0x1000);
+    tk_check("mem_reserve_small_output", fdt_mem_reserve(blob[0:378], w[0:1], &n) == ERR_FW_BUFFER_TOO_SMALL);
+
+    # hostile blobs
+    copy_blob(); bad[0] <- 0;
+    tk_check("bad_magic", fdt_header_check(bad[0:378]) == ERR_FW_FDT_INVALID && fdt_path_offset(bad[0:378], "/", &node) == ERR_FW_FDT_INVALID);
+    copy_blob(); put_be_word(bad[0:1024], 8, 74);
+    tk_check("unaligned_struct_offset", fdt_header_check(bad[0:378]) == ERR_FW_FDT_INVALID);
+    copy_blob(); put_be_word(bad[0:1024], 36, 4000);
+    tk_check("struct_size_past_total", fdt_header_check(bad[0:378]) == ERR_FW_FDT_INVALID);
+    copy_blob(); put_be_word(bad[0:1024], 32, 4000);
+    tk_check("strings_size_past_total", fdt_header_check(bad[0:378]) == ERR_FW_FDT_INVALID);
+    copy_blob(); put_be_word(bad[0:1024], 16, 0xFFFFFFF8);
+    tk_check("rsvmap_offset_wrapping", fdt_header_check(bad[0:378]) == ERR_FW_FDT_INVALID);
+    copy_blob(); put_be_word(bad[0:1024], 20, 15);
+    tk_check("version_too_old", fdt_header_check(bad[0:378]) == ERR_FW_FDT_INVALID);
+    copy_blob(); put_be_word(bad[0:1024], 24, 18);
+    tk_check("compatible_version_too_new", fdt_header_check(bad[0:378]) == ERR_FW_FDT_INVALID);
+    # property length past the structure block
+    copy_blob(); put_be_word(bad[0:1024], 72 + 8 + 4, 0x7FFFFFF0);
+    tk_check("property_length_huge", fdt_getprop(bad[0:378], 72, "#address-cells", &off, &len) == ERR_FW_FDT_INVALID);
+    # property name offset outside the strings block
+    copy_blob(); put_be_word(bad[0:1024], 72 + 8 + 8, 5000);
+    tk_check("property_name_offset_outside", fdt_getprop(bad[0:378], 72, "#address-cells", &off, &len) == ERR_FW_FDT_INVALID);
+    # an unknown token
+    copy_blob(); put_be_word(bad[0:1024], 72 + 8, 77);
+    tk_check("unknown_token", fdt_getprop(bad[0:378], 72, "#address-cells", &off, &len) == ERR_FW_FDT_INVALID);
+    # structure block with no END token: the walk stops at the end of the block
+    copy_blob(); put_be_word(bad[0:1024], 36, 0x30);
+    tk_check("struct_block_cut_short", fdt_path_offset(bad[0:378], "/soc/uart", &node) != 0);
+    # node name without a NUL before the end of the block
+    copy_blob(); bad[72 + 4] <- 'a'; bad[72 + 5] <- 'b'; bad[72 + 6] <- 'c'; bad[72 + 7] <- 'd';
+    tk_check("root_name_unterminated", fdt_path_offset(bad[0:378], "/soc", &node) != 0);
+    # reservation map without a terminator
+    copy_blob(); put_be_word(bad[0:1024], 16, 360);
+    tk_check("rsvmap_without_terminator", fdt_mem_reserve(bad[0:378], w[0:16], &n) == ERR_FW_FDT_INVALID);
+    tk_check("host_blob_or_absent", fdt_host_load("/sys/firmware/fdt", bad[0:1024], &n) == ERR_FW_HOST_UNAVAILABLE || fdt_host_load("/sys/firmware/fdt", bad[0:1024], &n) == 0 || fdt_host_load("/sys/firmware/fdt", bad[0:1024], &n) == ERR_FW_BUFFER_TOO_SMALL);
+    $ret tk_finish();
+}

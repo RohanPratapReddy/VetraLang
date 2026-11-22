@@ -68,7 +68,7 @@ for dbx in "$HERE"/sessions/*.dbx; do
     plainflags=$(printf '%s' "$fl" | sed 's/--diag//')
     ( cd "$HERE"; timeout 30 "$PLAIN" $plainflags --bindings="$GBIND" "$GLIST" > "$RUN/pout" 2> "$RUN/perr"; echo $? > "$RUN/prc" )
     # a script that is stopped by its budget changes the run by design, the others must equal the plain run
-    case $name in budget_*|abort_*) ;; *) [ "$(cat "$RUN/prc")" = "$st" ] && ok "$name: hooks off, same status" || bad "$name: hooks off status $(cat "$RUN/prc")" ;; esac
+    case $name in budget_*|abort_*|halt_*|terminate_*) ;; *) [ "$(cat "$RUN/prc")" = "$st" ] && ok "$name: hooks off, same status" || bad "$name: hooks off status $(cat "$RUN/prc")" ;; esac
 done
 [ "$nsess" -ge 30 ] && ok "sessions: $nsess scripts" || bad "sessions: only $nsess scripts"
 # 2 hooks off equivalence: a script that only continues leaves status, standard output and standard error of the program unchanged (the transcript lines are removed from the output)

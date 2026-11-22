@@ -15,13 +15,13 @@ $fn:"show"(Result[uint64, int64] r) -> int64 {
 }
 $fn:"main"() -> int64 {
     $var: MockExec m;
-    $var: NoHost n;
+    $var: LocalHost n;
     $var: ExecJob j;
     $var: Result[float64, int64] v <- exec_vote_float(1.0, 1.25, 5.0, 0.5);
     tk_init();
     m.workers <- 0;
-    tk_i64(show(exec_bring_up[MockExec](&m, 4))); tk_u64(m.workers); tk_i64(show(exec_bring_up[MockExec](&m, 0))); tk_i64(show(exec_bring_up[NoHost](&n, 2))); tk_nl();
-    tk_i64(show(exec_migrate[MockExec](&m, 0, 1, 4096, 0, 0))); tk_i64(show(exec_migrate[MockExec](&m, 0, 1, 4096, 1, 0))); tk_i64(show(exec_migrate[NoHost](&n, 0, 1, 4096, 0, 0))); tk_nl();
+    tk_i64(show(exec_bring_up[MockExec](&m, 4))); tk_u64(m.workers); tk_i64(show(exec_bring_up[MockExec](&m, 0))); tk_i64(show(exec_bring_up[LocalHost](&n, 2))); tk_nl();
+    tk_i64(show(exec_migrate[MockExec](&m, 0, 1, 4096, 0, 0))); tk_i64(show(exec_migrate[MockExec](&m, 0, 1, 4096, 1, 0))); tk_i64(show(exec_migrate[LocalHost](&n, 0, 1, 4096, 0, 0))); tk_nl();
     $match: v { Result[float64, int64]::Ok(x) => { tk_check("vote", x == 1.0); }, Result[float64, int64]::Err(e) => { tk_i64(e); } }
     v <- exec_vote_float(1.0, 3.0, 5.0, 0.5);
     $match: v { Result[float64, int64]::Ok(x) => { tk_str("ok"); }, Result[float64, int64]::Err(e) => { tk_i64(e); } }

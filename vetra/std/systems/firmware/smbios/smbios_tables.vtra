@@ -1,0 +1,262 @@
+$lang: 9;
+# smbios_tables.vtra : System Management BIOS reference specification (DMTF DSP0134) parsers over byte images.
+#   smbios_parser_locate(entry, &SmbiosLoc)           the 32 bit entry point (_SM_ with the _DMI_ intermediate part) or the 64 bit one (_SM3_), checksums verified
+#   smbios_host_load(dir, table, &tlen, &SmbiosLoc)   smbios_entry_point and DMI files of dir (normally /sys/firmware/dmi/tables)
+#   smbios_find(table, type, index, &off)             offset of the index-th structure of a type; formatted area and string set are range checked
+#   smbios_string(table, off, number, out, &n)        string number of the structure (1 based; 0 is "not specified" and gives n = 0)
+#   smbios_parser_bios_info / system_info / memory_devices / processors   typed records
+# Hostile input rules: a structure shorter than its header (4 bytes) or running past the table, a string set without its closing NUL pair, and a table longer than the
+# declared length are ERR_FW_SMBIOS_INVALID; no walk visits more structures than the table has bytes for.
+$import: ../errors;
+$import: ../logic;
+$import: ../host;
+
+$struct: SmbiosLoc { uint64 major; uint64 minor; uint64 table_addr; uint64 table_len; uint64 count; bool wide; }
+$struct: SmbiosBios { Arr[uint8:64] vendor; uint64 vendor_len; Arr[uint8:64] version; uint64 version_len; Arr[uint8:32] date; uint64 date_len; uint64 rom_kb; uint64 major; uint64 minor; }
+$struct: SmbiosSystem { Arr[uint8:64] manufacturer; uint64 manufacturer_len; Arr[uint8:64] product; uint64 product_len; Arr[uint8:64] version; uint64 version_len; Arr[uint8:64] serial; uint64 serial_len; Arr[uint8:16] uuid; }
+$struct: SmbiosMemory { uint64 handle; uint64 size_mb; uint64 form_factor; uint64 memory_type; uint64 speed_mhz; uint64 configured_mhz; Arr[uint8:32] locator; uint64 locator_len; Arr[uint8:32] manufacturer; uint64 manufacturer_len; Arr[uint8:32] part; uint64 part_len; }
+$struct: SmbiosProcessor { uint64 handle; uint64 kind; uint64 family; uint64 max_mhz; uint64 current_mhz; uint64 cores; uint64 threads; Arr[uint8:32] socket; uint64 socket_len; Arr[uint8:32] manufacturer; uint64 manufacturer_len; }
+
+$fn:"smbios_sum"(&[uint8] b) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 s <- 0;
+    $while (i < b.len) { s += b[i] as uint64; i += 1; }
+    $ret s & 255;
+}
+
+$fn:"smbios_parser_locate"(&[uint8] ep, &SmbiosLoc loc) -> int64 {
+    $var: uint64 len <- 0;
+    loc.major <- 0; loc.minor <- 0; loc.table_addr <- 0; loc.table_len <- 0; loc.count <- 0; loc.wide <- false;
+    $if (ep.len < 5) { $ret ERR_FW_TABLE_TRUNCATED; }
+    $if (fwb_sig_is(ep, 0, "_SM3_")) {
+        $if (ep.len < 24) { $ret ERR_FW_TABLE_TRUNCATED; }
+        len <- ep[6] as uint64;
+        $if (len < 24 || len > ep.len) { $ret ERR_FW_SMBIOS_INVALID; }
+        $if (smbios_sum(ep[0:len]) != 0) { $ret ERR_FW_SMBIOS_INVALID; }
+        loc.major <- ep[7] as uint64; loc.minor <- ep[8] as uint64;
+        loc.table_len <- fwb_le_word(ep, 12); loc.table_addr <- fwb_le_quad(ep, 16); loc.wide <- true;
+        $ret 0;
+    }
+    $if (fwb_sig_is(ep, 0, "_SM_")) {
+        $if (ep.len < 31) { $ret ERR_FW_TABLE_TRUNCATED; }
+        len <- ep[5] as uint64;
+        $if (len < 31 || len > ep.len) { $ret ERR_FW_SMBIOS_INVALID; }
+        $if (smbios_sum(ep[0:len]) != 0) { $ret ERR_FW_SMBIOS_INVALID; }
+        $if (!fwb_sig_is(ep, 16, "_DMI_") || smbios_sum(ep[16:31]) != 0) { $ret ERR_FW_SMBIOS_INVALID; }
+        loc.major <- ep[6] as uint64; loc.minor <- ep[7] as uint64;
+        loc.table_len <- fwb_le_half(ep, 22); loc.table_addr <- fwb_le_word(ep, 24); loc.count <- fwb_le_half(ep, 28);
+        $ret 0;
+    }
+    $ret ERR_FW_SMBIOS_INVALID;
+}
+
+$fn:"smbios_host_load"(str dir, &[uint8] table, &uint64 tlen, &SmbiosLoc loc) -> int64 {
+    $var: Arr[uint8:256] p;
+    $var: Arr[uint8:64] ep;
+    $var: uint64 at <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    *tlen <- 0;
+    st <- fwio_path_new(p[0:256], &at, dir);
+    $if (st != 0) { $ret st; }
+    base <- at;
+    st <- fwio_path_add(p[0:256], &at, "/smbios_entry_point");
+    $if (st != 0) { $ret st; }
+    st <- fwio_read_file(p[0:at + 1], ep[0:64], &got);
+    $if (st != 0) { $ret st; }
+    st <- smbios_parser_locate(ep[0:got], loc);
+    $if (st != 0) { $ret st; }
+    at <- base;
+    st <- fwio_path_add(p[0:256], &at, "/DMI");
+    $if (st != 0) { $ret st; }
+    st <- fwio_read_file(p[0:at + 1], table, &got);
+    $if (st != 0) { $ret st; }
+    $if (!loc.wide && got != loc.table_len) { $ret ERR_FW_SMBIOS_INVALID; }
+    $if (loc.wide && got > loc.table_len) { $ret ERR_FW_SMBIOS_INVALID; }
+    *tlen <- got;
+    $ret 0;
+}
+
+# end of the string set that follows the formatted area of the structure at off (length l): the offset after the closing NUL pair, or 0 when the table ends first
+$fn:"smbios_after_strings"(&[uint8] t, uint64 off, uint64 l) -> uint64 {
+    $var: uint64 p <- off + l;
+    $if (p >= t.len) { $ret 0; }
+    # a set with no strings is two NULs; otherwise strings each ending in NUL and one more NUL
+    $if (p + 1 < t.len && t[p] == 0 && t[p + 1] == 0) { $ret p + 2; }
+    $while (p + 1 < t.len) {
+        $if (t[p] == 0 && t[p + 1] == 0) { $ret p + 2; }
+        p += 1;
+    }
+    $ret 0;
+}
+
+# the structure at off must have a header, a formatted area inside the table and a closed string set; answers its type and length
+$fn:"smbios_structure_at"(&[uint8] t, uint64 off, &uint64 kind, &uint64 l, &uint64 next) -> int64 {
+    $if (!fwb_fits(t, off, 4)) { $ret ERR_FW_SMBIOS_INVALID; }
+    *kind <- t[off] as uint64; *l <- t[off + 1] as uint64;
+    $if (*l < 4 || !fwb_fits(t, off, *l)) { $ret ERR_FW_SMBIOS_INVALID; }
+    *next <- smbios_after_strings(t, off, *l);
+    $if (*next == 0) { $ret ERR_FW_SMBIOS_INVALID; }
+    $ret 0;
+}
+
+$fn:"smbios_parser_structures_count"(&[uint8] t, &uint64 n) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 kind <- 0; $var: uint64 l <- 0; $var: uint64 next <- 0; $var: int64 st <- 0;
+    *n <- 0;
+    $while (off < t.len) {
+        st <- smbios_structure_at(t, off, &kind, &l, &next);
+        $if (st != 0) { $ret st; }
+        *n <- *n + 1;
+        $if (kind == 127) { $ret 0; }
+        off <- next;
+    }
+    $ret 0;
+}
+
+$fn:"smbios_find"(&[uint8] t, uint64 want, uint64 index, &uint64 found) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 kind <- 0; $var: uint64 l <- 0; $var: uint64 next <- 0; $var: uint64 seen <- 0; $var: int64 st <- 0;
+    *found <- 0;
+    $while (off < t.len) {
+        st <- smbios_structure_at(t, off, &kind, &l, &next);
+        $if (st != 0) { $ret st; }
+        $if (kind == want) {
+            $if (seen == index) { *found <- off; $ret 0; }
+            seen += 1;
+        }
+        $if (kind == 127) { $ret ERR_FW_NO_SUCH_PROPERTY; }
+        off <- next;
+    }
+    $ret ERR_FW_NO_SUCH_PROPERTY;
+}
+
+# string number (1 based) of the structure at off; number 0 means "not specified" and gives an empty string
+$fn:"smbios_string"(&[uint8] t, uint64 off, uint64 number, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 k <- 1; $var: uint64 j <- 0; $var: uint64 l <- 0; $var: uint64 end <- 0;
+    *n <- 0;
+    $if (!fwb_fits(t, off, 4)) { $ret ERR_FW_SMBIOS_INVALID; }
+    l <- t[off + 1] as uint64;
+    $if (l < 4 || !fwb_fits(t, off, l)) { $ret ERR_FW_SMBIOS_INVALID; }
+    $if (number == 0) { $ret 0; }
+    end <- smbios_after_strings(t, off, l);
+    $if (end == 0) { $ret ERR_FW_SMBIOS_INVALID; }
+    p <- off + l;
+    $while (p < end - 1) {
+        $if (t[p] == 0) { $ret ERR_FW_SMBIOS_INVALID; }
+        j <- 0;
+        $while (p + j < end && t[p + j] != 0) { j += 1; }
+        $if (k == number) {
+            $if (j > out.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+            *n <- j;
+            $var: uint64 q <- 0;
+            $while (q < j) { out[q] <- t[p + q]; q += 1; }
+            $ret 0;
+        }
+        k += 1;
+        p += j + 1;
+    }
+    $ret ERR_FW_SMBIOS_INVALID;
+}
+
+$fn:"smbios_parser_bios_info"(&[uint8] t, &SmbiosBios r) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 l <- 0; $var: int64 st <- smbios_find(t, 0, 0, &off);
+    $if (st != 0) { $ret st; }
+    l <- t[off + 1] as uint64;
+    $if (l < 18) { $ret ERR_FW_SMBIOS_INVALID; }
+    st <- smbios_string(t, off, t[off + 4] as uint64, r.vendor[0:64], &r.vendor_len);
+    $if (st == 0) { st <- smbios_string(t, off, t[off + 5] as uint64, r.version[0:64], &r.version_len); }
+    $if (st == 0) { st <- smbios_string(t, off, t[off + 8] as uint64, r.date[0:32], &r.date_len); }
+    $if (st != 0) { $ret st; }
+    r.rom_kb <- ((t[off + 9] as uint64) + 1) * 64;
+    $if (t[off + 9] == 255 && l >= 26) {
+        # extended size: bits 15..14 unit (0 MB, 1 GB), bits 13..0 value
+        r.rom_kb <- (fwb_le_half(t, off + 24) & 0x3FFF) * 1024;
+        $if ((fwb_le_half(t, off + 24) >&s 14) == 1) { r.rom_kb <- r.rom_kb * 1024; }
+    }
+    r.major <- 0; r.minor <- 0;
+    $if (l >= 24) { r.major <- t[off + 20] as uint64; r.minor <- t[off + 21] as uint64; }
+    $ret 0;
+}
+
+$fn:"smbios_parser_system_info"(&[uint8] t, &SmbiosSystem r) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 l <- 0; $var: uint64 i <- 0; $var: int64 st <- smbios_find(t, 1, 0, &off);
+    $if (st != 0) { $ret st; }
+    l <- t[off + 1] as uint64;
+    $if (l < 8) { $ret ERR_FW_SMBIOS_INVALID; }
+    st <- smbios_string(t, off, t[off + 4] as uint64, r.manufacturer[0:64], &r.manufacturer_len);
+    $if (st == 0) { st <- smbios_string(t, off, t[off + 5] as uint64, r.product[0:64], &r.product_len); }
+    $if (st == 0) { st <- smbios_string(t, off, t[off + 6] as uint64, r.version[0:64], &r.version_len); }
+    $if (st == 0) { st <- smbios_string(t, off, t[off + 7] as uint64, r.serial[0:64], &r.serial_len); }
+    $if (st != 0) { $ret st; }
+    i <- 0;
+    $while (i < 16) { r.uuid[i] <- 0; i += 1; }
+    $if (l >= 25) { i <- 0; $while (i < 16) { r.uuid[i] <- t[off + 8 + i]; i += 1; } }
+    $ret 0;
+}
+
+# memory devices: up to out.len records; n is how many structures of type 17 the table holds (records beyond the capacity are counted, not stored, and give ERR_FW_BUFFER_TOO_SMALL)
+$fn:"smbios_parser_memory_devices"(&[uint8] t, &[SmbiosMemory] out, &uint64 n) -> int64 {
+    $var: uint64 idx <- 0; $var: uint64 off <- 0; $var: uint64 l <- 0; $var: uint64 sz <- 0; $var: int64 st <- 0; $var: uint64 total <- 0;
+    *n <- 0;
+    $loop {
+        st <- smbios_find(t, 17, idx, &off);
+        $if (st == ERR_FW_NO_SUCH_PROPERTY) { $break; }
+        $if (st != 0) { $ret st; }
+        total += 1;
+        $if (idx < out.len) {
+            l <- t[off + 1] as uint64;
+            $if (l < 21) { $ret ERR_FW_SMBIOS_INVALID; }
+            out[idx].handle <- fwb_le_half(t, off + 2);
+            sz <- fwb_le_half(t, off + 12);
+            out[idx].size_mb <- sz;
+            $if (sz == 0x7FFF && l >= 32) { out[idx].size_mb <- fwb_le_word(t, off + 28) & 0x7FFFFFFF; }
+            $else {
+                $if (sz == 0xFFFF) { out[idx].size_mb <- 0; }
+                $else { $if ((sz & 0x8000) != 0) { out[idx].size_mb <- (sz & 0x7FFF) // 1024; } }
+            }
+            out[idx].form_factor <- t[off + 14] as uint64;
+            out[idx].memory_type <- t[off + 18] as uint64;
+            out[idx].speed_mhz <- fwb_le_half(t, off + 21);
+            out[idx].configured_mhz <- 0;
+            $if (l >= 34) { out[idx].configured_mhz <- fwb_le_half(t, off + 32); }
+            out[idx].locator_len <- 0; out[idx].manufacturer_len <- 0; out[idx].part_len <- 0;
+            st <- smbios_string(t, off, t[off + 16] as uint64, out[idx].locator[0:32], &out[idx].locator_len);
+            $if (st == 0 && l >= 24) { st <- smbios_string(t, off, t[off + 23] as uint64, out[idx].manufacturer[0:32], &out[idx].manufacturer_len); }
+            $if (st == 0 && l >= 27) { st <- smbios_string(t, off, t[off + 26] as uint64, out[idx].part[0:32], &out[idx].part_len); }
+            $if (st != 0) { $ret st; }
+        }
+        idx += 1;
+    }
+    *n <- total;
+    $if (total > out.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $ret 0;
+}
+
+$fn:"smbios_parser_processors"(&[uint8] t, &[SmbiosProcessor] out, &uint64 n) -> int64 {
+    $var: uint64 idx <- 0; $var: uint64 off <- 0; $var: uint64 l <- 0; $var: int64 st <- 0; $var: uint64 total <- 0;
+    *n <- 0;
+    $loop {
+        st <- smbios_find(t, 4, idx, &off);
+        $if (st == ERR_FW_NO_SUCH_PROPERTY) { $break; }
+        $if (st != 0) { $ret st; }
+        total += 1;
+        $if (idx < out.len) {
+            l <- t[off + 1] as uint64;
+            $if (l < 26) { $ret ERR_FW_SMBIOS_INVALID; }
+            out[idx].handle <- fwb_le_half(t, off + 2);
+            out[idx].kind <- t[off + 5] as uint64;
+            out[idx].family <- t[off + 6] as uint64;
+            out[idx].max_mhz <- fwb_le_half(t, off + 20);
+            out[idx].current_mhz <- fwb_le_half(t, off + 22);
+            out[idx].cores <- 0; out[idx].threads <- 0;
+            $if (l >= 38) { out[idx].cores <- t[off + 35] as uint64; out[idx].threads <- t[off + 37] as uint64; }
+            out[idx].socket_len <- 0; out[idx].manufacturer_len <- 0;
+            st <- smbios_string(t, off, t[off + 4] as uint64, out[idx].socket[0:32], &out[idx].socket_len);
+            $if (st == 0) { st <- smbios_string(t, off, t[off + 7] as uint64, out[idx].manufacturer[0:32], &out[idx].manufacturer_len); }
+            $if (st != 0) { $ret st; }
+        }
+        idx += 1;
+    }
+    *n <- total;
+    $if (total > out.len) { $ret ERR_FW_BUFFER_TOO_SMALL; }
+    $ret 0;
+}

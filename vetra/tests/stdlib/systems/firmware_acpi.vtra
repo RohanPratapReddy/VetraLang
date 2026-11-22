@@ -1,0 +1,190 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::firmware;
+# firmware_acpi: table parsers over hand built images with hand derived answers, hostile images, and the host loader when the host has /sys/firmware/acpi/tables.
+$buf[uint8:512] tb;
+$buf[uint8:1024] pack;
+$buf[uint64:64] ow;
+$buf[uint8:64] mat;
+$buf[uint8:262144] big;
+$fn:"host_sums_ok"(&[uint8] img, &AcpiSet s) -> bool {
+    $var: uint64 facs <- acpi_sig_code("FACS");
+    $var: uint64 i <- 0;
+    $while (i < s.n) { $if (s.sig[i] != facs && unseal_sum(img[s.off[i]:img.len], s.len[i]) != 0) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"zero"(&[uint8] b) { $var: uint64 i <- 0; $while (i < b.len) { b[i] <- 0; i += 1; } $ret; }
+$fn:"put_word"(&[uint8] b, uint64 off, uint64 v) { b[off] <- (v & 255) as uint8; b[off + 1] <- ((v >&s 8) & 255) as uint8; b[off + 2] <- ((v >&s 16) & 255) as uint8; b[off + 3] <- ((v >&s 24) & 255) as uint8; $ret; }
+$fn:"put_quad"(&[uint8] b, uint64 off, uint64 v) { put_word(b, off, v & 0xFFFFFFFF); put_word(b, off + 4, v >&s 32); $ret; }
+# header: signature, length, revision, then the checksum byte so that all bytes sum to 0 mod 256
+$fn:"seal"(&[uint8] b, uint64 s0, uint64 s1, uint64 s2, uint64 s3, uint64 len, uint64 rev) {
+    $var: uint64 i <- 0; $var: uint64 sum <- 0;
+    b[0] <- s0 as uint8; b[1] <- s1 as uint8; b[2] <- s2 as uint8; b[3] <- s3 as uint8;
+    put_word(b, 4, len); b[8] <- rev as uint8; b[9] <- 0;
+    $while (i < len) { sum += b[i] as uint64; i += 1; }
+    b[9] <- ((256 - (sum & 255)) & 255) as uint8;
+    $ret;
+}
+$fn:"unseal_sum"(&[uint8] b, uint64 len) -> uint64 { $var: uint64 i <- 0; $var: uint64 sum <- 0; $while (i < len) { sum += b[i] as uint64; i += 1; } $ret sum & 255; }
+
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 c <- 0; $var: uint64 n <- 0; $var: uint64 used <- 0; $var: uint64 i <- 0; $var: uint64 sum <- 0;
+    $var: AcpiSet set; $var: int64 st <- 0;
+    tk_init();
+
+    # RSDP version one: 20 bytes, checksum at 8, revision 0, RSDT address 0x1000
+    zero(tb[0:512]);
+    tb[0] <- 'R'; tb[1] <- 'S'; tb[2] <- 'D'; tb[3] <- ' '; tb[4] <- 'P'; tb[5] <- 'T'; tb[6] <- 'R'; tb[7] <- ' ';
+    put_word(tb[0:512], 16, 0x1000);
+    i <- 0; sum <- 0; $while (i < 20) { sum += tb[i] as uint64; i += 1; } tb[8] <- ((256 - (sum & 255)) & 255) as uint8;
+    tk_check("rsdp_one", acpi_rsdp_parse(tb[0:20], &a, &b, &c) == 0 && a == 0x1000 && b == 0 && c == 0);
+    tb[17] <- 1;
+    tk_check("rsdp_bad_sum", acpi_rsdp_parse(tb[0:20], &a, &b, &c) == ERR_FW_ACPI_CHECKSUM_INVALID);
+    tb[17] <- 0; tb[0] <- 'X';
+    tk_check("rsdp_bad_signature", acpi_rsdp_parse(tb[0:20], &a, &b, &c) == ERR_FW_RSDP_NOT_FOUND);
+    tk_check("rsdp_short", acpi_rsdp_parse(tb[0:19], &a, &b, &c) == ERR_FW_TABLE_TRUNCATED);
+    # version two: 36 bytes, revision 2, length 36 at 20, XSDT address at 24, extended checksum at 32
+    zero(tb[0:512]);
+    tb[0] <- 'R'; tb[1] <- 'S'; tb[2] <- 'D'; tb[3] <- ' '; tb[4] <- 'P'; tb[5] <- 'T'; tb[6] <- 'R'; tb[7] <- ' ';
+    tb[15] <- 2; put_word(tb[0:512], 16, 0x2000); put_word(tb[0:512], 20, 36); put_quad(tb[0:512], 24, 0x123456789AB);
+    i <- 0; sum <- 0; $while (i < 20) { sum += tb[i] as uint64; i += 1; } tb[8] <- ((256 - (sum & 255)) & 255) as uint8;
+    i <- 0; sum <- 0; $while (i < 36) { sum += tb[i] as uint64; i += 1; } tb[32] <- ((256 - (sum & 255)) & 255) as uint8;
+    tk_check("rsdp_two", acpi_rsdp_parse(tb[0:36], &a, &b, &c) == 0 && a == 0x2000 && b == 0x123456789AB && c == 2);
+    tb[30] <- 9;
+    tk_check("rsdp_two_bad_extended", acpi_rsdp_parse(tb[0:36], &a, &b, &c) == ERR_FW_ACPI_CHECKSUM_INVALID);
+    put_word(tb[0:512], 20, 4000);
+    tk_check("rsdp_two_length_over", acpi_rsdp_parse(tb[0:36], &a, &b, &c) != 0);
+
+    # XSDT with two entries, RSDT with three
+    zero(tb[0:512]); put_quad(tb[0:512], 36, 0x7000); put_quad(tb[0:512], 44, 0x8000); seal(tb[0:512], 'X', 'S', 'D', 'T', 52, 1);
+    tk_check("xsdt_entries", acpi_root_entries(tb[0:52], ow[0:64], &n) == 0 && n == 2 && ow[0] == 0x7000 && ow[1] == 0x8000);
+    zero(tb[0:512]); put_word(tb[0:512], 36, 1); put_word(tb[0:512], 40, 2); put_word(tb[0:512], 44, 3); seal(tb[0:512], 'R', 'S', 'D', 'T', 48, 1);
+    tk_check("rsdt_entries", acpi_root_entries(tb[0:48], ow[0:64], &n) == 0 && n == 3 && ow[2] == 3);
+    tk_check("root_small_output", acpi_root_entries(tb[0:48], ow[0:2], &n) == ERR_FW_BUFFER_TOO_SMALL);
+    tb[40] <- 9;
+    tk_check("root_bad_checksum", acpi_root_entries(tb[0:48], ow[0:64], &n) == ERR_FW_ACPI_CHECKSUM_INVALID);
+    zero(tb[0:512]); seal(tb[0:512], 'F', 'A', 'C', 'P', 36, 1);
+    tk_check("root_wrong_signature", acpi_root_entries(tb[0:36], ow[0:64], &n) == ERR_FW_ACPI_TABLE_MISSING);
+
+    # FADT revision one (length 116): PM1a control block 0x604 at 64
+    zero(tb[0:512]); put_word(tb[0:512], 64, 0x604); seal(tb[0:512], 'F', 'A', 'C', 'P', 116, 1);
+    tk_check("fadt_block", acpi_parser_ext_parse_fadt_pm1a_control(tb[0:116], &a, &b) == 0 && a == 0x604 && b == 1);
+    # revision five (length 244): the extended memory address 0xFED00040 wins
+    zero(tb[0:512]); put_word(tb[0:512], 64, 0x604); tb[172] <- 0; put_quad(tb[0:512], 176, 0xFED00040); seal(tb[0:512], 'F', 'A', 'C', 'P', 244, 5);
+    tk_check("fadt_extended", acpi_parser_ext_parse_fadt_pm1a_control(tb[0:244], &a, &b) == 0 && a == 0xFED00040 && b == 0);
+    zero(tb[0:512]); put_word(tb[0:512], 64, 0x604); tb[172] <- 1; put_quad(tb[0:512], 176, 0); seal(tb[0:512], 'F', 'A', 'C', 'P', 244, 5);
+    tk_check("fadt_extended_zero_falls_back", acpi_parser_ext_parse_fadt_pm1a_control(tb[0:244], &a, &b) == 0 && a == 0x604 && b == 1);
+    zero(tb[0:512]); seal(tb[0:512], 'F', 'A', 'C', 'P', 60, 1);
+    tk_check("fadt_too_short", acpi_parser_ext_parse_fadt_pm1a_control(tb[0:60], &a, &b) == ERR_FW_TABLE_TRUNCATED);
+    zero(tb[0:512]); seal(tb[0:512], 'F', 'A', 'C', 'S', 116, 1);
+    tk_check("fadt_wrong_signature", acpi_parser_ext_parse_fadt_pm1a_control(tb[0:116], &a, &b) == ERR_FW_ACPI_TABLE_MISSING);
+
+    # HPET
+    zero(tb[0:512]); put_quad(tb[0:512], 44, 0xFED00000); seal(tb[0:512], 'H', 'P', 'E', 'T', 56, 1);
+    tk_check("hpet_base", acpi_parser_ext_parse_hpet_base_addr(tb[0:56], &a) == 0 && a == 0xFED00000);
+    zero(tb[0:512]); seal(tb[0:512], 'H', 'P', 'E', 'T', 48, 1);
+    tk_check("hpet_short", acpi_parser_ext_parse_hpet_base_addr(tb[0:48], &a) == ERR_FW_TABLE_TRUNCATED);
+
+    # MCFG: two entries of 16 bytes at 44
+    zero(tb[0:512]);
+    put_quad(tb[0:512], 44, 0xE0000000); tb[52] <- 0; tb[53] <- 0; tb[54] <- 0; tb[55] <- 255;
+    put_quad(tb[0:512], 60, 0xF0000000); tb[68] <- 1; tb[69] <- 0; tb[70] <- 16; tb[71] <- 31;
+    seal(tb[0:512], 'M', 'C', 'F', 'G', 76, 1);
+    tk_check("mcfg_two", acpi_parser_ext_parse_mcfg(tb[0:76], ow[0:64], &n) == 0 && n == 2 && ow[0] == 0xE0000000 && ow[3] == 255 && ow[4] == 0xF0000000 && ow[5] == 1 && ow[6] == 16 && ow[7] == 31);
+    zero(tb[0:512]); seal(tb[0:512], 'M', 'C', 'F', 'G', 50, 1);
+    tk_check("mcfg_misaligned", acpi_parser_ext_parse_mcfg(tb[0:50], ow[0:64], &n) == ERR_FW_TABLE_TRUNCATED);
+    zero(tb[0:512]); seal(tb[0:512], 'M', 'C', 'F', 'G', 76, 1);
+    tk_check("mcfg_small_output", acpi_parser_ext_parse_mcfg(tb[0:76], ow[0:7], &n) == ERR_FW_BUFFER_TOO_SMALL);
+
+    # SRAT: cpu affinity (domain 0x02 with high bytes 0x0A0B0C), memory affinity, x2apic affinity, an unknown kind skipped
+    zero(tb[0:512]);
+    tb[48] <- 0; tb[49] <- 16; tb[50] <- 2; tb[51] <- 7; put_word(tb[0:512], 52, 1); tb[57] <- 0x0C; tb[58] <- 0x0B; tb[59] <- 0x0A; put_word(tb[0:512], 60, 5);
+    tb[64] <- 1; tb[65] <- 40; put_word(tb[0:512], 66, 3); put_quad(tb[0:512], 72, 0x100000000); put_quad(tb[0:512], 80, 0x200000000); put_word(tb[0:512], 92, 3);
+    tb[104] <- 9; tb[105] <- 8;
+    tb[112] <- 2; tb[113] <- 24; put_word(tb[0:512], 116, 6); put_word(tb[0:512], 120, 0x300); put_word(tb[0:512], 124, 1); put_word(tb[0:512], 128, 8);
+    seal(tb[0:512], 'S', 'R', 'A', 'T', 136, 3);
+    tk_check("srat_entries", acpi_parser_ext_parse_srat(tb[0:136], ow[0:64], &n) == 0 && n == 3);
+    tk_check("srat_cpu", ow[0] == 0 && ow[1] == 0x0A0B0C02 && ow[2] == 7 && ow[3] == 5 && ow[4] == 1);
+    tk_check("srat_memory", ow[5] == 1 && ow[6] == 3 && ow[7] == 0x100000000 && ow[8] == 0x200000000 && ow[9] == 3);
+    tk_check("srat_x2apic", ow[10] == 2 && ow[11] == 6 && ow[12] == 0x300 && ow[13] == 8 && ow[14] == 1);
+    # an entry of length zero would never advance
+    tb[105] <- 0; seal(tb[0:512], 'S', 'R', 'A', 'T', 136, 3);
+    tk_check("srat_zero_length_entry", acpi_parser_ext_parse_srat(tb[0:136], ow[0:64], &n) == ERR_FW_TABLE_TRUNCATED);
+    tb[105] <- 8; tb[65] <- 200; seal(tb[0:512], 'S', 'R', 'A', 'T', 136, 3);
+    tk_check("srat_entry_over_table", acpi_parser_ext_parse_srat(tb[0:136], ow[0:64], &n) == ERR_FW_TABLE_TRUNCATED);
+    tb[65] <- 40; seal(tb[0:512], 'S', 'R', 'A', 'T', 136, 3);
+    tk_check("srat_small_output", acpi_parser_ext_parse_srat(tb[0:136], ow[0:9], &n) == ERR_FW_BUFFER_TOO_SMALL);
+
+    # SLIT: three localities, matrix 10 20 30 / 20 10 40 / 30 40 10
+    zero(tb[0:512]); put_quad(tb[0:512], 36, 3);
+    tb[44] <- 10; tb[45] <- 20; tb[46] <- 30; tb[47] <- 20; tb[48] <- 10; tb[49] <- 40; tb[50] <- 30; tb[51] <- 40; tb[52] <- 10;
+    seal(tb[0:512], 'S', 'L', 'I', 'T', 53, 1);
+    tk_check("slit_matrix", acpi_parser_ext_parse_slit(tb[0:53], &a, mat[0:64]) == 0 && a == 3 && mat[0] == 10 && mat[2] == 30 && mat[5] == 40 && mat[8] == 10);
+    zero(tb[0:512]); put_quad(tb[0:512], 36, 0xFFFFFFFF); seal(tb[0:512], 'S', 'L', 'I', 'T', 53, 1);
+    tk_check("slit_huge_count", acpi_parser_ext_parse_slit(tb[0:53], &a, mat[0:64]) == ERR_FW_TABLE_TRUNCATED);
+    zero(tb[0:512]); put_quad(tb[0:512], 36, 0xFFFFFFFFFFFFFFFF); seal(tb[0:512], 'S', 'L', 'I', 'T', 53, 1);
+    tk_check("slit_wrapping_count", acpi_parser_ext_parse_slit(tb[0:53], &a, mat[0:64]) == ERR_FW_TABLE_TRUNCATED);
+    zero(tb[0:512]); put_quad(tb[0:512], 36, 3); seal(tb[0:512], 'S', 'L', 'I', 'T', 52, 1);
+    tk_check("slit_matrix_cut", acpi_parser_ext_parse_slit(tb[0:52], &a, mat[0:64]) == ERR_FW_TABLE_TRUNCATED);
+
+    # DMAR: two DRHD (type 0) around one RMRR (type 1)
+    zero(tb[0:512]);
+    tb[36] <- 38; tb[37] <- 1;
+    put_word(tb[0:512], 48, 0); tb[50] <- 16; tb[51] <- 0; tb[52] <- 1; tb[54] <- 0; tb[55] <- 0; put_quad(tb[0:512], 56, 0xFED90000);
+    tb[64] <- 1; tb[65] <- 0; tb[66] <- 24; tb[67] <- 0;
+    tb[88] <- 0; tb[90] <- 16; tb[92] <- 0; tb[94] <- 2; tb[95] <- 0; put_quad(tb[0:512], 96, 0xFED91000);
+    seal(tb[0:512], 'D', 'M', 'A', 'R', 104, 1);
+    tk_check("dmar_units", acpi_parser_ext_parse_dmar_iommu_units(tb[0:104], ow[0:64], &n) == 0 && n == 2 && ow[0] == 0xFED90000 && ow[1] == 0 && ow[2] == 1 && ow[3] == 0xFED91000 && ow[4] == 2 && ow[5] == 0);
+    tb[66] <- 2; seal(tb[0:512], 'D', 'M', 'A', 'R', 104, 1);
+    tk_check("dmar_structure_length_below_header", acpi_parser_ext_parse_dmar_iommu_units(tb[0:104], ow[0:64], &n) == ERR_FW_TABLE_TRUNCATED);
+
+    # S5 sleep type
+    zero(tb[0:512]);
+    tb[36] <- 0x08; tb[37] <- '_'; tb[38] <- 'S'; tb[39] <- '5'; tb[40] <- '_'; tb[41] <- 0x12; tb[42] <- 0x08; tb[43] <- 4; tb[44] <- 0x0A; tb[45] <- 5; tb[46] <- 0x0A; tb[47] <- 3; tb[48] <- 0; tb[49] <- 0;
+    seal(tb[0:512], 'D', 'S', 'D', 'T', 50, 2);
+    tk_check("sleep_type_bytes", acpi_parser_ext_sleep_type(tb[0:50], &a, &b) == 0 && a == 5 && b == 3);
+    zero(tb[0:512]);
+    tb[36] <- 0x08; tb[37] <- 0x5C; tb[38] <- '_'; tb[39] <- 'S'; tb[40] <- '5'; tb[41] <- '_'; tb[42] <- 0x12; tb[43] <- 0x06; tb[44] <- 2; tb[45] <- 1; tb[46] <- 0;
+    seal(tb[0:512], 'D', 'S', 'D', 'T', 47, 2);
+    tk_check("sleep_type_root_prefix_zero_one", acpi_parser_ext_sleep_type(tb[0:47], &a, &b) == 0 && a == 1 && b == 0);
+    zero(tb[0:512]);
+    tb[36] <- '_'; tb[37] <- 'S'; tb[38] <- '5'; tb[39] <- '_'; tb[40] <- 0x12;
+    seal(tb[0:512], 'D', 'S', 'D', 'T', 44, 2);
+    tk_check("sleep_type_without_name_op", acpi_parser_ext_sleep_type(tb[0:44], &a, &b) == ERR_FW_ACPI_TABLE_MISSING);
+    zero(tb[0:512]);
+    tb[36] <- 0x08; tb[37] <- '_'; tb[38] <- 'S'; tb[39] <- '5'; tb[40] <- '_'; tb[41] <- 0x12; tb[42] <- 0x08; tb[43] <- 4; tb[44] <- 0x0A;
+    seal(tb[0:512], 'D', 'S', 'D', 'T', 45, 2);
+    tk_check("sleep_type_cut_inside_package", acpi_parser_ext_sleep_type(tb[0:45], &a, &b) == ERR_FW_TABLE_TRUNCATED);
+    zero(tb[0:512]); seal(tb[0:512], 'D', 'S', 'D', 'T', 40, 2);
+    tk_check("sleep_type_absent", acpi_parser_ext_sleep_type(tb[0:40], &a, &b) == ERR_FW_ACPI_TABLE_MISSING);
+
+    # a packed set of three tables, then find all
+    zero(pack[0:1024]);
+    zero(tb[0:512]); seal(tb[0:512], 'S', 'S', 'D', 'T', 40, 1); i <- 0; $while (i < 40) { pack[i] <- tb[i]; i += 1; }
+    zero(tb[0:512]); seal(tb[0:512], 'H', 'P', 'E', 'T', 56, 1); i <- 0; $while (i < 56) { pack[40 + i] <- tb[i]; i += 1; }
+    zero(tb[0:512]); seal(tb[0:512], 'S', 'S', 'D', 'T', 44, 1); i <- 0; $while (i < 44) { pack[96 + i] <- tb[i]; i += 1; }
+    tk_check("set_new", acpi_parser_new(&set, pack[0:140]) == 0 && set.n == 3);
+    tk_check("set_find_all", acpi_parser_find_all_tables(&set, acpi_sig_code("SSDT"), ow[0:8], &n) == 0 && n == 2 && ow[0] == 0 && ow[1] == 96);
+    tk_check("set_find_none", acpi_parser_find_all_tables(&set, acpi_sig_code("DMAR"), ow[0:8], &n) == 0 && n == 0);
+    tk_check("set_find_small_output", acpi_parser_find_all_tables(&set, acpi_sig_code("SSDT"), ow[0:1], &n) == ERR_FW_BUFFER_TOO_SMALL && n == 1);
+    tk_check("set_cut_image", acpi_parser_new(&set, pack[0:139]) == ERR_FW_TABLE_TRUNCATED);
+    pack[110] <- 77;
+    tk_check("set_bad_checksum", acpi_parser_new(&set, pack[0:140]) == ERR_FW_ACPI_CHECKSUM_INVALID);
+    pack[110] <- 0; put_word(pack[0:1024], 4, 3);
+    tk_check("set_length_below_header", acpi_parser_new(&set, pack[0:140]) == ERR_FW_TABLE_TRUNCATED);
+    tk_check("sig_code", acpi_sig_code("FACP") == 0x50434146 && acpi_sig_code("FAC") == 0);
+
+    # host: when the sysfs directory exists every table loads, passes its checksum and carries a printable signature
+    st <- acpi_host_load("/sys/firmware/acpi/tables", big[0:262144], &used, &set);
+    tk_check("host_load_or_absent", st == 0 || st == ERR_FW_HOST_UNAVAILABLE);
+    $if (st == 0) {
+        tk_check("host_tables_indexed", set.n > 0 && used > 36);
+        tk_check("host_tables_checksummed", host_sums_ok(big[0:262144], &set));
+        tk_check("host_fadt_found", acpi_parser_find_all_tables(&set, acpi_sig_code("FACP"), ow[0:8], &n) == 0 && n == 1);
+        tk_check("host_fadt_parses", acpi_parser_ext_parse_fadt_pm1a_control(big[ow[0]:262144], &a, &b) == 0 && a != 0);
+    }
+    tk_check("map_table_missing_dir", acpi_parser_ext_map_table("/nonexistent_dir_for_test", "FACP", pack[0:1024], &n) == ERR_FW_HOST_UNAVAILABLE);
+    tk_check("map_table_bad_signature_argument", acpi_parser_ext_map_table("/sys", "FAC", pack[0:1024], &n) == ERR_FW_INVALID_ARGUMENT);
+    $ret tk_finish();
+}

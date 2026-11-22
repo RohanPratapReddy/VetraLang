@@ -1,0 +1,57 @@
+$lang: 8;
+$import: $tk::testkit;
+$import: $vm::executor;
+# host_run: the real host of the execution engine: boot arena, worker pool, dispatch under the four models, page migration, checkpoint.
+$fn:"square"(uint64 x) -> int64 { $ret (x * x) as int64; }
+$fn:"drift"(uint64 x) -> int64 { $ret atomic_fetch_add_u64(exec_tier_base(5) as &uint8, 1) as int64; }
+$fn:"main"() -> int64 {
+    $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 i <- 0; $var: &uint64 p <- 0; $var: bool same <- true;
+    tk_init();
+    tk_check("boot_once", exec_boot() == 0 && exec_boot() == 0 && exec_booted() && exec_cpu_count() >= 1);
+    tk_check("tier_bases", exec_tier_base(0) != 0 && exec_tier_base(1) == exec_tier_base(0) + exec_tier_region_bytes() && exec_tier_base(6) == 0);
+    tk_check("pool_zero_refused", exec_pool_start(0) == ERR_EXEC_TC_CONFIG_INVALID);
+    tk_check("pool_huge_refused", exec_pool_start(65) == ERR_EXEC_POOL_SATURATED);
+    tk_check("dispatch_needs_pool", exec_dispatch(0) == ERR_EXEC_TC_CONFIG_INVALID);
+    tk_check("pool_start", exec_pool_start(3) == 0 && exec_pool_workers() == 3);
+    tk_check("pool_twice_refused", exec_pool_start(2) == ERR_EXEC_POOL_SATURATED);
+    tk_check("dispatch_needs_task", exec_dispatch(0) == ERR_EXEC_TC_CONFIG_INVALID);
+    exec_task_set(&square, 12);
+    tk_check("sise", exec_dispatch(0) == 0 && exec_streams() == 1 && exec_result(0) == 144 && exec_last_value() == 144);
+    tk_check("sime", exec_dispatch(1) == 0 && exec_last_value() == 144);
+    tk_check("mise_vote", exec_dispatch(2) == 0 && exec_streams() == 3 && exec_result(0) == 144 && exec_result(1) == 144 && exec_result(2) == 144 && exec_last_value() == 144);
+    tk_check("mime_streams", exec_dispatch(3) == 0 && exec_streams() == 3 && exec_result(0) == 144 && exec_result(1) == 169 && exec_result(2) == 196);
+    exec_task_set(&drift, 0);
+    tk_check("mise_divergence", exec_dispatch(2) == ERR_EXEC_MISE_DIVERGENCE && exec_streams() == 3);
+    exec_task_set(&square, 12);
+    tk_check("bad_model", exec_dispatch(4) == ERR_EXEC_TC_CONFIG_INVALID);
+    i <- 0; same <- true;
+    $while (i < 200) { $if (exec_dispatch(2) != 0 || exec_last_value() != 144) { same <- false; } i += 1; }
+    tk_check("repeat_dispatch", same);
+    tk_check("pool_stop", exec_pool_stop() == 0 && exec_pool_workers() == 0 && exec_dispatch(0) == ERR_EXEC_TC_CONFIG_INVALID);
+    tk_check("pool_restart", exec_pool_start(2) == 0 && exec_task_set(&square, 5) == 0 && exec_dispatch(3) == 0 && exec_result(0) == 25 && exec_result(1) == 36);
+    exec_pool_stop();
+    # page migration moves bytes between tier regions and releases the source
+    i <- 0;
+    $while (i < 4096) { p <- (exec_tier_base(2) + i) as &uint64; *p <- 0x1111000000000000 + i; i += 8; }
+    tk_check("migrate_ok", exec_page_migrate(2, 1, 4096) == 0);
+    same <- true; i <- 0;
+    $while (i < 4096) {
+        p <- (exec_tier_base(1) + i) as &uint64; $if (*p != 0x1111000000000000 + i) { same <- false; }
+        p <- (exec_tier_base(2) + i) as &uint64; $if (*p != 0) { same <- false; }
+        i += 8;
+    }
+    tk_check("migrate_content_and_release", same);
+    tk_check("migrate_equal_refused", exec_page_migrate(2, 2, 4096) == ERR_EXEC_PAGE_MIGRATE_REFUSED);
+    tk_check("migrate_tier_past_five", exec_page_migrate(0, 9, 4096) == ERR_EXEC_PAGE_MIGRATE_REFUSED && exec_page_migrate(9, 0, 4096) == ERR_EXEC_PAGE_MIGRATE_REFUSED);
+    tk_check("migrate_odd_size", exec_page_migrate(1, 3, 100) == ERR_EXEC_PAGE_MIGRATE_REFUSED && exec_page_migrate(1, 3, 0) == ERR_EXEC_PAGE_MIGRATE_REFUSED && exec_page_migrate(1, 3, 131072) == ERR_EXEC_PAGE_MIGRATE_REFUSED);
+    # checkpoint and restore
+    tk_check("restore_without_checkpoint", exec_restore() == ERR_EXEC_TC_CONFIG_INVALID);
+    tk_check("checkpoint_first", exec_checkpoint() == 0 && exec_checkpoint_seq() == 1);
+    tk_check("checkpoint_floor", exec_checkpoint() == ERR_EXEC_CKPT_INTERVAL_BELOW_FLOOR);
+    p <- exec_tier_base(1) as &uint64; *p <- 7;
+    tk_check("restore_rolls_back", exec_restore() == 0 && *p == 0x1111000000000000);
+    tk_check("tier_zero_untouched_by_restore", *(exec_tier_base(2) as &uint64) == 0);
+    tk_check("shutdown", exec_shutdown() == 0 && !exec_booted() && exec_tier_base(0) == 0);
+    tk_check("boot_after_shutdown", exec_boot() == 0 && exec_booted());
+    $ret tk_finish();
+}

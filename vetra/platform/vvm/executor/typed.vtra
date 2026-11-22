@@ -1,7 +1,7 @@
 $lang: 8;
 # typed.vtra : Result forms, host trait, float tolerance vote and dispatch future of the execution engine (doc sections 1 to 4).
 #   Option[T], Result[T, E]                      payload enums (E is an ExecEngineError code)
-#   $trait ExecHost { eh_boot, eh_pool_start, eh_dispatch, eh_migrate, eh_checkpoint }     NoHost answers ERR_EXEC_NOT_IMPLEMENTED
+#   $trait ExecHost { eh_boot, eh_pool_start, eh_dispatch, eh_migrate, eh_checkpoint }     LocalHost runs the host functions of host.vtra
 #   exec_bring_up[H: ExecHost](&H h, uint64 workers) -> Result[uint64, int64]      boot, then start the pool (workers 0 is ERR_EXEC_TC_CONFIG_INVALID); Ok(workers)
 #   exec_migrate[H: ExecHost](&H h, uint64 from, uint64 to, uint64 bytes, uint64 pinned, uint64 secret) -> Result[uint64, int64]     policy check, then the host move; Ok(cost in ns)
 #   exec_vote_float(float64 a, float64 b, float64 c, float64 tol) -> Result[float64, int64]     majority of three within tol (the first member of an agreeing pair); Err(ERR_EXEC_MISE_DIVERGENCE) when none agrees
@@ -12,6 +12,7 @@ $import: ./errors;
 $import: ./models;
 $import: ./tiers;
 $import: ./traffic;
+$import: ./host;
 
 $enum: Option[T] { None, Some(T) }
 $enum: Result[T, E] { Ok(T), Err(E) }
@@ -24,14 +25,14 @@ $trait: ExecHost {
     $fn:"eh_checkpoint"(&Self self) -> int64;
 }
 
-$struct: NoHost { int64 unused; }
+$struct: LocalHost { int64 unused; }
 
-$impl: ExecHost for NoHost {
-    $fn:"eh_boot"(&Self self) -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
-    $fn:"eh_pool_start"(&Self self, uint64 workers) -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
-    $fn:"eh_dispatch"(&Self self, uint64 model) -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
-    $fn:"eh_migrate"(&Self self, uint64 from, uint64 to, uint64 bytes) -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
-    $fn:"eh_checkpoint"(&Self self) -> int64 { $ret ERR_EXEC_NOT_IMPLEMENTED; }
+$impl: ExecHost for LocalHost {
+    $fn:"eh_boot"(&Self self) -> int64 { $ret exec_boot(); }
+    $fn:"eh_pool_start"(&Self self, uint64 workers) -> int64 { $ret exec_pool_start(workers); }
+    $fn:"eh_dispatch"(&Self self, uint64 model) -> int64 { $ret exec_dispatch(model); }
+    $fn:"eh_migrate"(&Self self, uint64 from, uint64 to, uint64 bytes) -> int64 { $ret exec_page_migrate(from, to, bytes); }
+    $fn:"eh_checkpoint"(&Self self) -> int64 { $ret exec_checkpoint(); }
 }
 
 $fn:"exec_bring_up"[H: ExecHost](&H h, uint64 workers) -> Result[uint64, int64] {

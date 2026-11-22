@@ -1,0 +1,42 @@
+$lang: 9;
+# heartbeat_ops.vtra : a heartbeat cell (32 bytes, 8 byte aligned): last beat in nanoseconds at 0, beat count 8, interval 16, miss limit 24. The clock is the caller's `now`; differences are serial
+# (read as signed), so a wrapped clock still measures. A clock that stands still or goes back counts no miss. A late beat that arrives out of order never moves the last beat backwards.
+$import: ../errors;
+
+$fn:"heartbeat_init"(&uint8 h, uint64 interval_ns, uint64 miss_limit, uint64 now) -> int64 {
+    $if (((h as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
+    $if (interval_ns == 0 || miss_limit == 0) { $ret SSYNC_E_BOUND; }
+    atomic_store_u64(h + 8, 0);
+    atomic_store_u64(h + 16, interval_ns);
+    atomic_store_u64(h + 24, miss_limit);
+    atomic_store_u64(h, now);
+    $ret SSYNC_OK;
+}
+# heartbeat_beat(h, now): records a beat; wait-free apart from a bounded compare and swap loop for the monotone last-beat value
+$fn:"heartbeat_beat"(&uint8 h, uint64 now) -> int64 {
+    $var: uint64 tries <- 0;
+    $var: uint64 cur <- atomic_load_acquire_u64(h);
+    $if (((h as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
+    atomic_fetch_add_u64(h + 8, 1);
+    $while (tries < GATE_RETRY_MAX) {
+        $if (((now - cur) as int64) <= 0) { $ret SSYNC_OK; }
+        $if (atomic_compare_exchange_u64(h, cur, now) == cur) { $ret SSYNC_OK; }
+        cur <- atomic_load_acquire_u64(h);
+        tries <- tries + 1;
+    }
+    $ret SSYNC_E_BOUND;
+}
+# whole intervals elapsed since the last beat (0 when none or when the clock did not advance)
+$fn:"heartbeat_missed"(&uint8 h, uint64 now) -> uint64 {
+    $var: uint64 d <- now - atomic_load_acquire_u64(h);
+    $var: uint64 iv <- atomic_load_u64(h + 16);
+    $if (((d) as int64) <= 0 || iv == 0) { $ret 0; }
+    $ret d // iv;
+}
+# 0 while fewer than miss_limit intervals were missed, ERR_SSYNC_HEARTBEAT_MISSED from then on
+$fn:"heartbeat_check"(&uint8 h, uint64 now) -> int64 {
+    $if (heartbeat_missed(h, now) >= atomic_load_u64(h + 24)) { $ret SSYNC_E_HEARTBEAT_MISSED; }
+    $ret SSYNC_OK;
+}
+$fn:"heartbeat_count"(&uint8 h) -> uint64 { $ret atomic_load_u64(h + 8); }
+$fn:"heartbeat_last"(&uint8 h) -> uint64 { $ret atomic_load_u64(h); }
