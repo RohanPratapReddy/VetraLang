@@ -1,0 +1,28 @@
+$lang: 8;
+# activation.vtra : complex activations. modrelu: z (|z| + b) / |z| when |z| + b > 0 else 0 (Arjovsky et al.); crelu: relu on both parts; zrelu: z when both parts are non-negative (first quadrant)
+# else 0; cardioid: 0.5 (1 + cos(arg z)) z; softmax of magnitudes writes real weights.
+$import: ../base;
+$import: ../errors;
+$import: ../funcs;
+$import: ../kernel;
+$fn:"cxnn_modrelu"(Cmplx z, float64 bias) -> Cmplx {
+    $var: float64 m <- cx_mag(z);
+    $if (m == 0.0 || m + bias <= 0.0) { $ret cx_zero(); }
+    $ret cx_scale(z, (m + bias) / m);
+}
+$fn:"cxnn_crelu"(Cmplx z) -> Cmplx {
+    $var: float64 re <- z.real; $var: float64 im <- z.imag;
+    $if (re < 0.0) { re <- 0.0; } $if (im < 0.0) { im <- 0.0; }
+    $ret cx_make(re, im);
+}
+$fn:"cxnn_zrelu"(Cmplx z) -> Cmplx { $if (z.real >= 0.0 && z.imag >= 0.0) { $ret z; } $ret cx_zero(); }
+$fn:"cxnn_cardioid"(Cmplx z) -> Cmplx { $ret cx_scale(z, 0.5 * (1.0 + cxk_cos(cx_phi(z)))); }
+$fn:"cxnn_softmax_magnitude"(&[Cmplx] x, &[float64] out) -> int64 {
+    $if (x.len == 0 || out.len != x.len) { $ret ERR_CMPLX_LENGTH; }
+    $var: float64 mx <- cx_mag(x[0]); $var: uint64 i <- 1;
+    $while (i < x.len) { $if (cx_mag(x[i]) > mx) { mx <- cx_mag(x[i]); } i += 1; }
+    $var: float64 s <- 0.0; i <- 0;
+    $while (i < x.len) { out[i] <- cxk_exp(cx_mag(x[i]) - mx); s <- s + out[i]; i += 1; }
+    i <- 0; $while (i < x.len) { out[i] <- out[i] / s; i += 1; }
+    $ret CX_OK;
+}

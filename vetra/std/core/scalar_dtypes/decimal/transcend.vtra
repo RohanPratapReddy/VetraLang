@@ -1,0 +1,212 @@
+$lang: 8;
+# transcend.vtra : exp, ln and their relatives, real powers and roots of Dec (faithful rounding through guard digits; see work.vtra).
+# exp reduces x = k ln 10 + r with the 130 digit stored constant (so huge arguments keep full accuracy), halves r eight times, sums the Taylor series and squares back; ln of a value near one sums the atanh series, other values are split as m 10^e and m is reduced by square roots; pow with a real exponent is exp(y ln x). |x| of 1e11 or more is outside the accurate range of exp: it overflows, or rounds the tiny result under the context mode.
+$import: ./errors;
+$import: ./digits;
+$import: ./core;
+$import: ./arith;
+$import: ./convert;
+$import: ./constants;
+$import: ./work;
+# exp(x) for finite x at the working precision (a quiet nan when it overflows the capacity); the result exponent carries k
+$fn:"dw_exp"(&Dec x, &DecCtx w) -> Dec {
+    $if (dc_is_zero(x)) { $ret dc_from_int(1); }
+    $if (dc_adjusted(x) > 10) { $if (x.sign) { $ret dw_tiny(false); } $ret dc_qnan(); }
+    $var: DecCtx big <- dw_big(); $var: Dec ln10f; dc_const_ln_ten(&ln10f); $var: Dec ln10 <- dw_ln_ten(w);
+    $var: Dec q <- dw_div(x, &ln10, w); $var: Dec qi; $var: int64 k <- 0;
+    $if (dc_rescale(&q, 0, DEC_ROUND_HALF_EVEN, &big, &qi) != 0 || dc_to_int(&qi, &k) != 0) { $ret dc_qnan(); }
+    $var: Dec kd <- dc_from_int(k); $var: Dec pk <- dw_mul(&kd, &ln10f, &big); $var: Dec rb <- dw_sub(x, &pk, &big);
+    $var: Dec r <- dw_fix(&rb, w);
+    $var: Dec h <- dw_div_int(&r, 256, w); $var: Dec one <- dc_from_int(1); $var: Dec sum <- one; $var: Dec term <- one;
+    $var: int64 n <- 1; $var: bool done <- false; $var: Dec t; $var: Dec nd;
+    $while (!done && n < 400) {
+        t <- dw_mul(&term, &h, w); term <- dw_div_int(&t, n, w); sum <- dw_add(&sum, &term, w);
+        $if (dw_small(&term, &sum, w)) { done <- true; } $else { n += 1; }
+    }
+    $var: int64 i <- 0; $while (i < 8) { sum <- dw_mul(&sum, &sum, w); i += 1; }
+    $if (sum.kind != DEC_FINITE) { $ret sum; }
+    sum.exp <- sum.exp + k; $ret sum;
+}
+$fn:"dc_exp"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $if (x.sign) { *out <- dc_zero(); } $else { *out <- x; } $ret DEC_OK; }
+    $var: Dec r <- dw_exp(&x, &w); $ret dw_leave(&r, c, out);
+}
+# exp(x) - 1: a direct series below one in magnitude (no cancellation), exp(x) - 1 above
+$fn:"dc_expm1"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $if (x.sign) { *out <- dc_from_int(-1); } $else { *out <- x; } $ret DEC_OK; }
+    $if (dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec r; $var: Dec one <- dc_from_int(1);
+    $if (dc_adjusted(&x) < 0) {
+        $var: Dec sum <- x; $var: Dec term <- x; $var: int64 n <- 2; $var: bool done <- false; $var: Dec t;
+        $while (!done && n < 400) {
+            t <- dw_mul(&term, &x, &w); term <- dw_div_int(&t, n, &w); sum <- dw_add(&sum, &term, &w);
+            $if (dw_small(&term, &sum, &w)) { done <- true; } $else { n += 1; }
+        }
+        r <- sum;
+    } $else { $var: Dec e <- dw_exp(&x, &w); r <- dw_sub(&e, &one, &w); }
+    $ret dw_leave(&r, c, out);
+}
+$fn:"dc_exp10"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $if (x.sign) { *out <- dc_zero(); } $else { *out <- x; } $ret DEC_OK; }
+    $var: int64 k <- 0;
+    $if (dw_is_int(&x) && dc_adjusted(&x) <= 12 && dc_to_int(&x, &k) == 0) { $var: Dec p <- dc_from_int(1); p.exp <- k; $ret dc_fix(&p, c, out); }
+    $var: DecCtx big <- dw_big(); $var: Dec ln10f; dc_const_ln_ten(&ln10f); $var: Dec y <- dw_mul(&x, &ln10f, &big); $var: Dec yw <- dw_fix(&y, &w);
+    $var: Dec r <- dw_exp(&yw, &w); $ret dw_leave(&r, c, out);
+}
+$fn:"dc_exp2"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $if (x.sign) { *out <- dc_zero(); } $else { *out <- x; } $ret DEC_OK; }
+    $var: int64 k <- 0;
+    $if (dw_is_int(&x) && dc_adjusted(&x) <= 5 && dc_to_int(&x, &k) == 0) { $var: Dec two <- dc_from_int(2); $ret dc_pow_int(&two, k, c, out); }
+    $var: DecCtx big <- dw_big(); $var: Dec ln2f; dc_const_ln_two(&ln2f); $var: Dec y <- dw_mul(&x, &ln2f, &big); $var: Dec yw <- dw_fix(&y, &w);
+    $var: Dec r <- dw_exp(&yw, &w); $ret dw_leave(&r, c, out);
+}
+# 2 atanh(t) with t = u / (2 + u) = ln(1 + u) for |u| below 0.2
+$fn:"dw_log1p_small"(&Dec u, &DecCtx w) -> Dec {
+    $if (dc_is_zero(u)) { $ret *u; }
+    $var: Dec two <- dc_from_int(2); $var: Dec d <- dw_add(&two, u, w); $var: Dec t <- dw_div(u, &d, w);
+    $var: Dec t2 <- dw_mul(&t, &t, w); $var: Dec term <- t; $var: Dec sum <- t; $var: int64 n <- 1; $var: bool done <- false; $var: Dec q;
+    $while (!done && n < 800) {
+        term <- dw_mul(&term, &t2, w); n += 2; q <- dw_div_int(&term, n, w); sum <- dw_add(&sum, &q, w);
+        $if (dw_small(&q, &sum, w)) { done <- true; }
+    }
+    $ret dw_mul_int(&sum, 2, w);
+}
+# ln(x) for finite x > 0 at the working precision
+$fn:"dw_ln"(&Dec x, &DecCtx w) -> Dec {
+    $var: DecCtx big <- dw_big(); $var: Dec one <- dc_from_int(1);
+    $var: Dec d <- dw_sub(x, &one, &big);
+    $if (d.kind != DEC_FINITE) { $ret dc_qnan(); }
+    $if (dc_is_zero(&d)) { $ret dc_zero(); }
+    $if (dc_adjusted(&d) <= -2) { $var: Dec dw2 <- dw_fix(&d, w); $ret dw_log1p_small(&dw2, w); }
+    $var: Dec m <- *x; $var: int64 e <- dc_adjusted(x); m.exp <- 1 - (x.ndig as int64);
+    $var: Dec c11 <- dw_lit("1.1"); $var: int64 sh <- 0;
+    $while (dc_cmp(&m, &c11) > 0) { m <- dw_sqrt(&m, w); sh += 1; }
+    $var: Dec dm <- dw_sub(&m, &one, &big); $var: Dec dmw <- dw_fix(&dm, w);
+    $var: Dec lm <- dw_log1p_small(&dmw, w); $var: Dec scale <- dc_from_uint(1 <&s (sh as uint64)); lm <- dw_mul(&lm, &scale, w);
+    $if (e == 0) { $ret lm; }
+    $var: Dec ln10f; dc_const_ln_ten(&ln10f); $var: Dec ed <- dc_from_int(e); $var: Dec el <- dw_mul(&ed, &ln10f, &big);
+    $var: Dec tot <- dw_add(&el, &lm, &big); $ret dw_fix(&tot, w);
+}
+$fn:"dc_ln"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (dc_is_zero(&x)) { *out <- dc_inf(true); $ret DEC_OK; }
+    $if (x.sign) { $ret ERR_DEC_INVALID; }
+    $if (x.kind == DEC_INF) { *out <- x; $ret DEC_OK; }
+    $var: Dec r <- dw_ln(&x, &w); $ret dw_leave(&r, c, out);
+}
+$fn:"dc_log1p"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $if (x.sign) { $ret ERR_DEC_INVALID; } *out <- x; $ret DEC_OK; }
+    $if (dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec one <- dc_from_int(1); $var: Dec mone <- dc_from_int(-1); $var: int64 cm <- dc_cmp(&x, &mone);
+    $if (cm < 0) { $ret ERR_DEC_INVALID; }
+    $if (cm == 0) { *out <- dc_inf(true); $ret DEC_OK; }
+    $var: Dec r;
+    $if (dc_adjusted(&x) <= -2) { r <- dw_log1p_small(&x, &w); }
+    $else { $var: DecCtx big <- dw_big(); $var: Dec y <- dw_add(&one, &x, &big); $var: Dec yw <- dw_fix(&y, &w); r <- dw_ln(&yw, &w); }
+    $ret dw_leave(&r, c, out);
+}
+# log with the divisor constant; exact for the powers of ten in log10
+$fn:"dw_log_over"(&Dec a, &DecCtx c, &Dec out, int64 which) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (dc_is_zero(&x)) { *out <- dc_inf(true); $ret DEC_OK; }
+    $if (x.sign) { $ret ERR_DEC_INVALID; }
+    $if (x.kind == DEC_INF) { *out <- x; $ret DEC_OK; }
+    $if (which == 10) {
+        $var: Dec n; dc_normalize(&x, &n);
+        $if (n.ndig == 1 && n.dig[0] == 1) { $var: Dec k <- dc_from_int(n.exp); $ret dc_fix(&k, c, out); }
+    }
+    $var: Dec l <- dw_ln(&x, &w); $var: Dec dv; $if (which == 10) { dv <- dw_ln_ten(&w); } $else { dv <- dw_ln_two(&w); }
+    $var: Dec r <- dw_div(&l, &dv, &w);
+    $if (dc_is_zero(&l)) { r <- dc_zero(); }
+    $ret dw_leave(&r, c, out);
+}
+$fn:"dc_log10"(&Dec a, &DecCtx c, &Dec out) -> int64 { $ret dw_log_over(a, c, out, 10); }
+$fn:"dc_log2"(&Dec a, &DecCtx c, &Dec out) -> int64 { $ret dw_log_over(a, c, out, 2); }
+# a^b: integer exponents by squaring (exact when representable), real exponents as exp(b ln a) for a > 0
+$fn:"dc_pow"(&Dec a, &Dec b, &DecCtx c, &Dec out) -> int64 {
+    $if (c.prec < 1 || c.prec > DEC_MAX_PREC) { $ret ERR_DEC_BAD_PARAM; }
+    $if (a.kind == DEC_SNAN || b.kind == DEC_SNAN) { $ret ERR_DEC_INVALID; }
+    $if (a.kind == DEC_QNAN || b.kind == DEC_QNAN) { *out <- dc_qnan(); $ret DEC_OK; }
+    $var: Dec one <- dc_from_int(1); $var: bool bint <- dw_is_int(b); $var: bool bodd <- dw_is_odd(b);
+    $if (dc_is_zero(b)) { $if (dc_is_zero(a)) { $ret ERR_DEC_INVALID; } *out <- one; $ret DEC_OK; }
+    $if (b.kind == DEC_INF) {
+        $var: Dec aa <- dc_abs(a); $var: int64 cm <- dc_cmp(&aa, &one);
+        $if (cm == 0) { $var: Dec o2 <- one; o2.ndig <- c.prec; $var: uint64 i <- 1; $while (i < c.prec) { o2.dig[i] <- 0; i += 1; } o2.exp <- 0 - ((c.prec as int64) - 1); *out <- o2; $ret DEC_OK; }
+        $if ((cm > 0) != b.sign) { *out <- dc_inf(false); $ret DEC_OK; }
+        *out <- dc_zero(); $ret DEC_OK;
+    }
+    $if (a.kind == DEC_INF) {
+        $if (b.sign) { $var: Dec z <- dc_zero(); z.sign <- a.sign && bodd; *out <- z; $ret DEC_OK; }
+        *out <- dc_inf(a.sign && bodd); $ret DEC_OK;
+    }
+    $if (dc_is_zero(a)) {
+        $if (b.sign) { $ret ERR_DEC_DIV_BY_ZERO; }
+        $var: Dec z2 <- dc_zero(); z2.sign <- a.sign && bodd; *out <- z2; $ret DEC_OK;
+    }
+    $var: int64 n <- 0;
+    $if (bint && dc_adjusted(b) < 9 && dc_to_int(b, &n) == 0) { $ret dc_pow_int(a, n, c, out); }
+    $if (a.sign && !bint) { $ret ERR_DEC_INVALID; }
+    $var: DecCtx w <- dw_ctx(c); $var: DecCtx big <- dw_big();
+    $var: Dec x <- dc_abs(a); x <- dw_fix(&x, &w); $var: Dec y <- dw_fix(b, &w);
+    $var: Dec lx <- dw_ln(&x, &w); $var: Dec p <- dw_mul(&y, &lx, &w);
+    $if (p.kind != DEC_FINITE) { $ret ERR_DEC_OVERFLOW; }
+    $var: bool neg <- a.sign && bodd;
+    $if (!dc_is_zero(&p) && dc_adjusted(&p) > 10) {
+        $if (p.sign) { $var: Dec t <- dw_tiny(neg); $ret dc_fix(&t, c, out); }
+        $ret ERR_DEC_OVERFLOW;
+    }
+    $var: Dec r <- dw_exp(&p, &w); $if (r.kind == DEC_FINITE) { r.sign <- neg; }
+    $ret dw_leave(&r, c, out);
+}
+# n-th root (n >= 1): exp(ln|a| / n) with the sign of a for odd n; an exactly representable root keeps the ideal exponent
+$fn:"dc_root"(&Dec a, int64 n, &DecCtx c, &Dec out) -> int64 {
+    $if (c.prec < 1 || c.prec > DEC_MAX_PREC || n < 1) { $ret ERR_DEC_BAD_PARAM; }
+    $if (a.kind == DEC_SNAN) { $ret ERR_DEC_INVALID; }
+    $if (a.kind == DEC_QNAN) { *out <- dc_qnan(); $ret DEC_OK; }
+    $if (n == 1) { $ret dc_fix(a, c, out); }
+    $if (n == 2) { $ret dc_sqrt(a, c, out); }
+    $var: bool odd <- n % 2 == 1;
+    $if (a.sign && !dc_is_zero(a) && !odd) { $ret ERR_DEC_INVALID; }
+    $if (a.kind == DEC_INF) { *out <- *a; $ret DEC_OK; }
+    $var: int64 ideal <- a.exp // n;
+    $if (dc_is_zero(a)) { $var: Dec z <- dc_zero(); z.sign <- a.sign; z.exp <- ideal; *out <- z; $ret DEC_OK; }
+    $var: DecCtx w <- dw_ctx(c); $var: Dec x <- dc_abs(a); x <- dw_fix(&x, &w);
+    $var: Dec l <- dw_ln(&x, &w); $var: Dec q <- dw_div_int(&l, n, &w); $var: Dec r <- dw_exp(&q, &w);
+    $if (r.kind != DEC_FINITE) { $ret ERR_DEC_OVERFLOW; }
+    r.sign <- a.sign;
+    $var: Dec cand; $var: int64 s <- dc_fix(&r, c, &cand); $if (s != 0) { $ret s; }
+    $var: DecCtx chk <- dc_ctx(90, DEC_ROUND_HALF_EVEN); chk.emin <- 0 - DEC_LIMIT_EXP; chk.emax <- DEC_LIMIT_EXP; $var: Dec pw;
+    $if (dc_pow_int(&cand, n, &chk, &pw) == 0 && dc_cmp(&pw, a) == 0) {
+        $while (cand.ndig > 1 && cand.dig[cand.ndig - 1] == 0 && cand.exp < ideal) { cand.ndig -= 1; cand.exp += 1; }
+    }
+    *out <- cand; $ret DEC_OK;
+}
+$fn:"dc_cbrt"(&Dec a, &DecCtx c, &Dec out) -> int64 { $ret dc_root(a, 3, c, out); }
+$fn:"dc_rsqrt"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (dc_is_zero(&x)) { $ret ERR_DEC_DIV_BY_ZERO; }
+    $if (x.sign) { $ret ERR_DEC_INVALID; }
+    $if (x.kind == DEC_INF) { *out <- dc_zero(); $ret DEC_OK; }
+    $var: Dec rt <- dw_sqrt(&x, &w); $var: Dec one <- dc_from_int(1); $var: Dec r <- dw_div(&one, &rt, &w);
+    $if (r.kind != DEC_FINITE) { $ret ERR_DEC_OVERFLOW; }
+    $ret dc_fix(&r, c, out);
+}
+# ln(1 + u) for finite u > -1 at the working precision (u not rounded when small)
+$fn:"dw_log1p"(&Dec u, &DecCtx w) -> Dec {
+    $if (dc_is_zero(u) || dc_adjusted(u) <= -2) { $ret dw_log1p_small(u, w); }
+    $var: DecCtx big <- dw_big(); $var: Dec one <- dc_from_int(1); $var: Dec y <- dw_add(&one, u, &big); $var: Dec yw <- dw_fix(&y, w);
+    $ret dw_ln(&yw, w);
+}

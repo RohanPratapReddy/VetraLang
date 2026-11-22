@@ -1,0 +1,87 @@
+$lang: 8;
+# hyper.vtra : hyperbolic and inverse hyperbolic functions of Dec. Small arguments use direct series (no cancellation); the inverse functions go through log1p of a cancellation free argument.
+$import: ./errors;
+$import: ./digits;
+$import: ./core;
+$import: ./arith;
+$import: ./convert;
+$import: ./work;
+$import: ./transcend;
+# sinh (cosh false) or cosh (true) series of |x| below one: x + x^3/3! ..., 1 + x^2/2! ...
+$fn:"dw_hyper_series"(&Dec x, bool cosh, &DecCtx w) -> Dec {
+    $var: Dec x2 <- dw_mul(x, x, w); $var: Dec term <- *x; $var: Dec sum <- *x; $var: int64 k <- 1; $var: int64 first <- 2; $var: bool done <- false; $var: Dec t;
+    $if (cosh) { term <- dc_from_int(1); sum <- term; first <- 1; }
+    $while (!done && k < 300) {
+        t <- dw_mul(&term, &x2, w); term <- dw_div_int(&t, (2 * k - 2 + first) * (2 * k - 1 + first), w); sum <- dw_add(&sum, &term, w);
+        $if (dw_small(&term, &sum, w)) { done <- true; } $else { k += 1; }
+    }
+    $ret sum;
+}
+# (exp(|x|) +- exp(-|x|)) / 2 for |x| of one or more
+$fn:"dw_hyper_exp"(&Dec x, bool cosh, &DecCtx w) -> Dec {
+    $var: Dec ax <- dc_abs(x); $var: Dec e <- dw_exp(&ax, w);
+    $if (e.kind != DEC_FINITE) { $ret e; }
+    $var: Dec one <- dc_from_int(1); $var: Dec inv <- dw_div(&one, &e, w); $var: Dec t;
+    $if (cosh) { t <- dw_add(&e, &inv, w); } $else { t <- dw_sub(&e, &inv, w); }
+    $ret dw_div_int(&t, 2, w);
+}
+$fn:"dc_sinh"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF || dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec r; $if (dc_adjusted(&x) < 0) { r <- dw_hyper_series(&x, false, &w); } $else { r <- dw_hyper_exp(&x, false, &w); r.sign <- x.sign; }
+    $ret dw_leave(&r, c, out);
+}
+$fn:"dc_cosh"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { *out <- dc_inf(false); $ret DEC_OK; }
+    $if (dc_is_zero(&x)) { *out <- dc_from_int(1); $ret DEC_OK; }
+    $var: Dec r; $if (dc_adjusted(&x) < 0) { r <- dw_hyper_series(&x, true, &w); } $else { r <- dw_hyper_exp(&x, true, &w); }
+    $ret dw_leave(&r, c, out);
+}
+$fn:"dc_tanh"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $var: Dec one <- dc_from_int(1);
+    $if (x.kind == DEC_INF) { $var: Dec o <- one; o.sign <- x.sign; *out <- o; $ret DEC_OK; }
+    $if (dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec r;
+    $if (dc_adjusted(&x) < 0) { $var: Dec sh <- dw_hyper_series(&x, false, &w); $var: Dec ch <- dw_hyper_series(&x, true, &w); r <- dw_div(&sh, &ch, &w); }
+    $else $if (dc_adjusted(&x) >= 3) { r <- one; r.sign <- x.sign; }
+    $else {
+        $var: Dec ax <- dc_abs(&x); $var: Dec e2a <- dw_mul_int(&ax, 2, &w); $var: Dec e2 <- dw_exp(&e2a, &w);
+        $var: Dec nu <- dw_sub(&e2, &one, &w); $var: Dec de <- dw_add(&e2, &one, &w); r <- dw_div(&nu, &de, &w); r.sign <- x.sign;
+    }
+    $ret dw_leave(&r, c, out);
+}
+$fn:"dc_asinh"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF || dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec one <- dc_from_int(1); $var: Dec ax <- dc_abs(&x); $var: Dec x2 <- dw_mul(&ax, &ax, &w); $var: Dec x21 <- dw_add(&x2, &one, &w);
+    $var: Dec rt <- dw_sqrt(&x21, &w); $var: Dec dn <- dw_add(&one, &rt, &w); $var: Dec fr <- dw_div(&x2, &dn, &w); $var: Dec u <- dw_add(&ax, &fr, &w);
+    $var: Dec r <- dw_log1p(&u, &w); r.sign <- x.sign; $ret dw_leave(&r, c, out);
+}
+$fn:"dc_acosh"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $var: Dec one <- dc_from_int(1);
+    $if (x.kind == DEC_INF) { $if (x.sign) { $ret ERR_DEC_INVALID; } *out <- x; $ret DEC_OK; }
+    $var: int64 cm <- dc_cmp(&x, &one);
+    $if (cm < 0) { $ret ERR_DEC_INVALID; }
+    $if (cm == 0) { *out <- dc_zero(); $ret DEC_OK; }
+    $var: Dec xm <- dw_sub(&x, &one, &w); $var: Dec xp <- dw_add(&x, &one, &w); $var: Dec pr <- dw_mul(&xm, &xp, &w); $var: Dec rt <- dw_sqrt(&pr, &w);
+    $var: Dec u <- dw_add(&xm, &rt, &w); $var: Dec r <- dw_log1p(&u, &w); $ret dw_leave(&r, c, out);
+}
+$fn:"dc_atanh"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $ret ERR_DEC_INVALID; }
+    $if (dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec one <- dc_from_int(1); $var: Dec ax <- dc_abs(&x); $var: int64 cm <- dc_cmp(&ax, &one);
+    $if (cm > 0) { $ret ERR_DEC_INVALID; }
+    $if (cm == 0) { $ret ERR_DEC_DIV_BY_ZERO; }
+    $var: Dec den <- dw_sub(&one, &ax, &w); $var: Dec two_x <- dw_mul_int(&ax, 2, &w); $var: Dec u <- dw_div(&two_x, &den, &w);
+    $var: Dec l <- dw_log1p(&u, &w); $var: Dec r <- dw_div_int(&l, 2, &w); r.sign <- x.sign; $ret dw_leave(&r, c, out);
+}

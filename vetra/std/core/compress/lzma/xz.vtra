@@ -5,11 +5,12 @@ $lang: 1;
 #         every stream of src (concatenated streams and zero stream padding); header, block header and index CRC-32 values, the block checks
 #         (none, CRC-32, CRC-64, SHA-256), the index records against the blocks seen, the footer and the backward size are all verified.
 #         memlimit nonzero: a dictionary size above it is ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED before any decoding.
-#         Filters: LZMA2 only (a Delta, BCJ or unknown filter is ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD)
+#         Filters: chains of up to four filters ending in LZMA2: Delta and the branch converters x86, PowerPC, IA64, ARM, ARM Thumb, SPARC, ARM64, RISC-V (filters.vtra) are undone in reverse order after the LZMA2 stage; an unknown filter id is ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD, a chain whose last filter is not LZMA2, an LZMA2 that is not last or bad filter properties are ERR_COMP_CORRUPT_HEADER_OR_MAGIC
 $import: ../errors;
 $import: ../support/checksum;
 $import: ../support/range_coder;
 $import: ./decoder;
+$import: ./filters;
 $import: $sc::hash::digest::sha256;
 
 $const: uint64 COMP_XZ_CHECK_NONE <- 0;
@@ -117,6 +118,9 @@ $fn:"compress_xz_stream"(&CompLzma m, &[uint8] src, uint64 start, &[uint8] dst, 
     $if (csz == 99) { $ret ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD; }
     at += 12;
     $var: Arr[uint64:2048] recs;
+    $var: Arr[uint64:4] cf;
+    $var: Arr[uint64:4] cp;
+    $var: uint64 fk <- 0;
     $while (true) {
         $if (at >= src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
         $if (src[at] == 0) { $break; }
@@ -138,18 +142,34 @@ $fn:"compress_xz_stream"(&CompLzma m, &[uint8] src, uint64 start, &[uint8] dst, 
             $if (k == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
             p += k; have_u <- 1;
         }
-        $if (nf != 1) { $ret ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD; }
-        k <- compress_xz_vli(src, p, at + hsz - 4, &fid);
-        $if (k == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-        p += k;
-        k <- compress_xz_vli(src, p, at + hsz - 4, &psz);
-        $if (k == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-        p += k;
-        $if (fid != 0x21) { $ret ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD; }
-        $if (psz != 1 || p + 1 > at + hsz - 4) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-        $if ((src[p] as uint64) > 40) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-        dsz <- compress_xz_dict_size(src[p] as uint64);
-        p += 1;
+        fk <- 0;
+        $while (fk < nf) {
+            k <- compress_xz_vli(src, p, at + hsz - 4, &fid);
+            $if (k == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            p += k;
+            k <- compress_xz_vli(src, p, at + hsz - 4, &psz);
+            $if (k == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            p += k;
+            $if (fid != 0x21 && !compress_xz_filter_known(fid)) { $ret ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD; }
+            $if (p + psz > at + hsz - 4) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $if (fk + 1 == nf && fid != 0x21) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            $if (fk + 1 != nf && fid == 0x21) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            cf[fk] <- fid;
+            cp[fk] <- 0;
+            $if (fid == 0x21) {
+                $if (psz != 1 || (src[p] as uint64) > 40) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                dsz <- compress_xz_dict_size(src[p] as uint64);
+            } $else $if (fid == 3) {
+                $if (psz != 1) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                cp[fk] <- (src[p] as uint64) + 1;
+            } $else {
+                $if (psz != 0 && psz != 4) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+                $if (psz == 4) { cp[fk] <- compress_le32(src, p); }
+                $if (cp[fk] % compress_xz_filter_align(fid) != 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
+            }
+            p += psz;
+            fk += 1;
+        }
         $while (p < at + hsz - 4) {
             $if (src[p] != 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
             p += 1;
@@ -163,6 +183,8 @@ $fn:"compress_xz_stream"(&CompLzma m, &[uint8] src, uint64 start, &[uint8] dst, 
         }
         st <- compress_lzma2_decode(m, src, bstart, dst, oe, dsz, lim, &ie, &oe2);
         $if (st != 0) { $ret st; }
+        fk <- nf - 1;
+        $while (fk > 0) { fk -= 1; compress_xz_filter_apply(cf[fk], cp[fk], false, dst[oe:oe2]); }
         $if (have_c != 0 && decl_c != ie - bstart) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
         $if (have_u != 0 && decl_u != oe2 - oe) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
         unpadded <- hsz + (ie - bstart) + csz;

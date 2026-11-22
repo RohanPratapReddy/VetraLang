@@ -1,0 +1,87 @@
+$lang: 8;
+# solve.vtra : LU factorisation with partial pivoting (pivot of largest magnitude), determinant, linear solve and inverse of n by n matrices.
+# A zero pivot (singular matrix) answers ERR_CMPLX_DIV_ZERO. work is a scratch of n * n entries, piv of n entries.
+$import: ../base;
+$import: ../errors;
+# factor lu (n * n, in place) into L (unit lower, below the diagonal) and U; piv[k] is the row swapped with row k; *sign receives +1 or -1 (the permutation parity)
+$fn:"cxla_lu_factor"(&[Cmplx] lu, uint64 n, &[uint64] piv, &int64 sign) -> int64 {
+    $if (lu.len != n * n || piv.len < n) { $ret ERR_CMPLX_LENGTH; }
+    $var: int64 sg <- 1; $var: uint64 k <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 best <- 0; $var: float64 bm <- 0.0; $var: Cmplx t <- cx_zero();
+    $while (k < n) {
+        best <- k; bm <- cx_mag_sq(lu[k * n + k]); i <- k + 1;
+        $while (i < n) { $if (cx_mag_sq(lu[i * n + k]) > bm) { bm <- cx_mag_sq(lu[i * n + k]); best <- i; } i += 1; }
+        piv[k] <- best;
+        $if (bm == 0.0) { *sign <- sg; $ret ERR_CMPLX_DIV_ZERO; }
+        $if (best != k) { j <- 0; $while (j < n) { t <- lu[k * n + j]; lu[k * n + j] <- lu[best * n + j]; lu[best * n + j] <- t; j += 1; } sg <- 0 - sg; }
+        i <- k + 1;
+        $while (i < n) {
+            $var: Cmplx f <- cx_zero(); cx_div(lu[i * n + k], lu[k * n + k], &f); lu[i * n + k] <- f;
+            j <- k + 1; $while (j < n) { lu[i * n + j] <- cx_sub(lu[i * n + j], cx_mul(f, lu[k * n + j])); j += 1; }
+            i += 1;
+        }
+        k += 1;
+    }
+    *sign <- sg; $ret CX_OK;
+}
+# solve L U x = P b for one right hand side
+$fn:"cxla_lu_solve"(&[Cmplx] lu, uint64 n, &[uint64] piv, &[Cmplx] b, &[Cmplx] x) -> int64 {
+    $if (lu.len != n * n || piv.len < n || b.len != n || x.len != n) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: Cmplx t <- cx_zero(); $var: uint64 p <- 0;
+    $while (i < n) { x[i] <- b[i]; i += 1; }
+    i <- 0; $while (i < n) { p <- piv[i]; $if (p != i) { t <- x[i]; x[i] <- x[p]; x[p] <- t; } i += 1; }
+    i <- 0; $while (i < n) { j <- 0; $while (j < i) { x[i] <- cx_sub(x[i], cx_mul(lu[i * n + j], x[j])); j += 1; } i += 1; }
+    i <- n; $while (i > 0) {
+        i -= 1; j <- i + 1; $while (j < n) { x[i] <- cx_sub(x[i], cx_mul(lu[i * n + j], x[j])); j += 1; }
+        $var: Cmplx q <- cx_zero(); cx_div(x[i], lu[i * n + i], &q); x[i] <- q;
+    }
+    $ret CX_OK;
+}
+$fn:"cxla_det"(&[Cmplx] a, uint64 n, &[Cmplx] work, &[uint64] piv, &Cmplx out) -> int64 {
+    $if (a.len != n * n || work.len != n * n) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 i <- 0; $while (i < n * n) { work[i] <- a[i]; i += 1; }
+    $var: int64 sg <- 1; $var: int64 st <- cxla_lu_factor(work, n, piv, &sg);
+    $if (st == ERR_CMPLX_DIV_ZERO) { *out <- cx_zero(); $ret CX_OK; }
+    $if (st != 0) { $ret st; }
+    $var: Cmplx d <- cx_one(); $if (sg < 0) { d <- cx_neg(d); }
+    i <- 0; $while (i < n) { d <- cx_mul(d, work[i * n + i]); i += 1; }
+    *out <- d; $ret CX_OK;
+}
+$fn:"cxla_solve"(&[Cmplx] a, uint64 n, &[Cmplx] b, &[Cmplx] work, &[uint64] piv, &[Cmplx] x) -> int64 {
+    $if (a.len != n * n || work.len != n * n) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 i <- 0; $while (i < n * n) { work[i] <- a[i]; i += 1; }
+    $var: int64 sg <- 1; $var: int64 st <- cxla_lu_factor(work, n, piv, &sg);
+    $if (st != 0) { $ret st; }
+    $ret cxla_lu_solve(work, n, piv, b, x);
+}
+# inverse by Gauss-Jordan elimination with partial pivoting on [work | out]
+$fn:"cxla_inverse"(&[Cmplx] a, uint64 n, &[Cmplx] work, &[Cmplx] out) -> int64 {
+    $if (a.len != n * n || work.len != n * n || out.len != n * n) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: uint64 best <- 0; $var: float64 bm <- 0.0; $var: Cmplx t <- cx_zero();
+    $while (i < n * n) { work[i] <- a[i]; out[i] <- cx_zero(); i += 1; }
+    i <- 0; $while (i < n) { out[i * n + i] <- cx_one(); i += 1; }
+    k <- 0;
+    $while (k < n) {
+        best <- k; bm <- cx_mag_sq(work[k * n + k]); i <- k + 1;
+        $while (i < n) { $if (cx_mag_sq(work[i * n + k]) > bm) { bm <- cx_mag_sq(work[i * n + k]); best <- i; } i += 1; }
+        $if (bm == 0.0) { $ret ERR_CMPLX_DIV_ZERO; }
+        $if (best != k) { j <- 0; $while (j < n) {
+            t <- work[k * n + j]; work[k * n + j] <- work[best * n + j]; work[best * n + j] <- t;
+            t <- out[k * n + j]; out[k * n + j] <- out[best * n + j]; out[best * n + j] <- t; j += 1; } }
+        $var: Cmplx pv <- work[k * n + k]; $var: Cmplx q <- cx_zero();
+        j <- 0; $while (j < n) {
+            cx_div(work[k * n + j], pv, &q); work[k * n + j] <- q;
+            cx_div(out[k * n + j], pv, &q); out[k * n + j] <- q; j += 1; }
+        i <- 0;
+        $while (i < n) {
+            $if (i != k) {
+                $var: Cmplx f <- work[i * n + k];
+                j <- 0; $while (j < n) {
+                    work[i * n + j] <- cx_sub(work[i * n + j], cx_mul(f, work[k * n + j]));
+                    out[i * n + j] <- cx_sub(out[i * n + j], cx_mul(f, out[k * n + j])); j += 1; }
+            }
+            i += 1;
+        }
+        k += 1;
+    }
+    $ret CX_OK;
+}

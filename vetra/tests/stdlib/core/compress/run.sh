@@ -29,6 +29,9 @@ sh "$GATE/contract.sh" compress std-compress-library "$HERE/contract.table" || r
 sh "$HERE/gen.sh" --check || rc=1
 sh "$VETRA/tests/tools/vtest.sh" "$HERE" || rc=1
 sh "$HERE/crosscheck.sh" || rc=1
+sh "$HERE/xz_filters.sh" || rc=1
+sh "$HERE/bz_random.sh" || rc=1
+sh "$HERE/bz_table.sh" || rc=1
 sh "$HERE/doc_census.sh" || rc=1
 [ $rc -eq 0 ] && echo "compress: all layers passed" || echo "compress: FAILURES"
 exit $rc

@@ -1,0 +1,54 @@
+$lang: 1;
+# limits_zstd : the edges of the Zstandard encoder: levels at and beyond the accepted range, destination buffers that are too small at every size class (the status is
+# ERR_COMP_DST_BUFFER_TOO_SMALL, nothing beyond the buffer is touched), a destination of exactly compress_zstd_bound bytes for incompressible input, and the skippable frame.
+$import: $ck::ckit;
+$import: $sc::compress;
+$static: CompZstdEnc ze;
+$static: CompZstd zd;
+$buf[uint8:262144] rd;
+$buf[uint8:300000] rc;
+$buf[uint8:262144] ro;
+$fn:"row"(str name, int64 st) {
+    tk_str(name); tk_str(" "); ck_status(st); tk_nl();
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 cl <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 b <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint32:9] sizes <- [0, 1, 12, 23, 24, 30, 100, 1000, 0];
+    tk_init();
+    ck_gen('t', 5000, rd[0:5000]);
+    row("level_high", compress_zstd_compress_ws(&ze, &zd, rd[0:5000], rc[0:300000], rd[0:0], 23, false, &cl));
+    row("level_low", compress_zstd_compress_ws(&ze, &zd, rd[0:5000], rc[0:300000], rd[0:0], -131073, false, &cl));
+    row("level_max", compress_zstd_compress_ws(&ze, &zd, rd[0:5000], rc[0:300000], rd[0:0], 22, false, &cl));
+    row("level_min", compress_zstd_compress_ws(&ze, &zd, rd[0:5000], rc[0:300000], rd[0:0], -131072, true, &cl));
+    st <- compress_zstd_decompress(&zd, rc[0:cl], ro[0:262144], 0, &ol);
+    row("level_min_decode", st);
+    # every destination length below the frame size is refused
+    st <- compress_zstd_compress_ws(&ze, &zd, rd[0:5000], rc[0:300000], rd[0:0], 3, true, &cl);
+    row("size_probe", st);
+    d <- 0; bad <- 0;
+    $while (d < cl) {
+        $if (compress_zstd_compress_ws(&ze, &zd, rd[0:5000], ro[0:d], rd[0:0], 3, true, &ol) != ERR_COMP_DST_BUFFER_TOO_SMALL) { bad += 1; }
+        d += 1;
+        $if (d > 40 && d + 50 < cl) { d += 37; }
+    }
+    tk_str("size_sweep "); tk_u64(bad); tk_nl();
+    row("size_exact", compress_zstd_compress_ws(&ze, &zd, rd[0:5000], ro[0:cl], rd[0:0], 3, true, &ol));
+    # incompressible input with the documented bound as destination
+    ck_gen('r', 70000, rd[0:70000]);
+    b <- compress_zstd_bound(70000);
+    row("bound_random", compress_zstd_compress_ws(&ze, &zd, rd[0:70000], rc[0:b], rd[0:0], 3, true, &cl));
+    row("bound_random_decode", compress_zstd_decompress(&zd, rc[0:cl], ro[0:262144], 0, &ol));
+    tk_str("bound_random_same "); tk_u64(ck_same(ro[0:ol], rd[0:70000]) as uint64); tk_u64(cl <= b as uint64); tk_nl();
+    # skippable frame in front of a frame
+    row("skippable", compress_zstd_skippable(3, rd[0:10], rc[0:300000], &cl));
+    tk_str("skippable_len "); tk_u64(cl); tk_nl();
+    row("skippable_small", compress_zstd_skippable(3, rd[0:10], rc[0:17], &cl));
+    row("skippable_nibble", compress_zstd_skippable(16, rd[0:10], rc[0:300000], &cl));
+    $ret tk_finish();
+}

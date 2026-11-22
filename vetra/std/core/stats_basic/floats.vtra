@@ -102,16 +102,6 @@ $fn:"stats_kernel_normal"(float64 u) -> float64 { $ret 0.3989422804014327 * stat
 $fn:"stats_kernel_rectangular"(float64 u) -> float64 { $if (u < -1.0 || u > 1.0) { $ret 0.0; } $ret 0.5; }
 $fn:"stats_kernel_triangular"(float64 u) -> float64 { $var: float64 v <- fabs(u); $if (v >= 1.0) { $ret 0.0; } $ret 1.0 - v; }
 $fn:"stats_kernel_parabolic"(float64 u) -> float64 { $if (u < -1.0 || u > 1.0) { $ret 0.0; } $ret 0.75 * (1.0 - u * u); }
-# density at x through a kernel code (KDE_* constants of gated)
-$fn:"stats_kde"(&[float64] a, float64 h, int64 kernel, float64 x, &float64 out) -> int64 {
-    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
-    $if (h <= 0.0) { $ret ERR_STATS_BAD_PARAM; }
-    $if (kernel == 0) { *out <- stats_kde_eval(a, h, |float64 u| -> float64 stats_kernel_normal(u), x); $ret STATS_OK; }
-    $if (kernel == 3) { *out <- stats_kde_eval(a, h, |float64 u| -> float64 stats_kernel_rectangular(u), x); $ret STATS_OK; }
-    $if (kernel == 4) { *out <- stats_kde_eval(a, h, |float64 u| -> float64 stats_kernel_triangular(u), x); $ret STATS_OK; }
-    $if (kernel == 5) { *out <- stats_kde_eval(a, h, |float64 u| -> float64 stats_kernel_parabolic(u), x); $ret STATS_OK; }
-    $ret ERR_STATS_NOT_IMPLEMENTED;
-}
 $fn:"stats_normaldist_new"(float64 mu, float64 sigma, &NormalDist out) -> int64 {
     $if (sigma < 0.0) { $ret ERR_STATS_BAD_PARAM; }
     out.mu <- mu; out.sigma <- sigma;
@@ -132,13 +122,13 @@ $fn:"stats_normaldist_pdf"(&NormalDist d, float64 x, &float64 out) -> int64 {
     *out <- 0.3989422804014327 * stats_fexp(-0.5 * z * z) / d.sigma;
     $ret STATS_OK;
 }
-# erf by its Maclaurin series, saturated beyond |x| of 5
+# erf by the series erf(x) = 2/sqrt(pi) exp(-x^2) sum 2^n x^(2n+1) / (1 3 .. 2n+1): every term is positive, so there is no cancellation; saturated beyond |x| of 6.5 (erfc is below 4e-20 there)
 $fn:"stats_erf"(float64 x) -> float64 {
-    $if (x > 5.0) { $ret 1.0; }
-    $if (x < -5.0) { $ret -1.0; }
-    $var: float64 t <- x; $var: float64 s <- x; $var: float64 x2 <- x * x; $var: int64 n <- 1;
-    $while (n < 120) { t <- -t * x2 / (n as float64); s <- s + t / ((2 * n + 1) as float64); n += 1; }
-    $ret 1.128379167095513 * s;
+    $if (x > 6.5) { $ret 1.0; }
+    $if (x < -6.5) { $ret -1.0; }
+    $var: float64 t <- x; $var: float64 s <- x; $var: float64 x2 <- 2.0 * x * x; $var: int64 n <- 1;
+    $while (n < 3000 && fabs(t) > 1e-18 * fabs(s)) { t <- t * x2 / ((2 * n + 1) as float64); s <- s + t; n += 1; }
+    $ret 1.128379167095513 * stats_fexp(0.0 - x * x) * s;
 }
 $fn:"stats_normaldist_cdf"(&NormalDist d, float64 x, &float64 out) -> int64 {
     $if (d.sigma == 0.0) { $ret ERR_STATS_DEGENERATE; }
@@ -195,21 +185,5 @@ $fn:"stats_normaldist_samples"(&NormalDist d, &StatsRng g, &[float64] out) -> in
     $if (d.sigma < 0.0) { $ret ERR_STATS_BAD_PARAM; }
     $var: uint64 i <- 0;
     $while (i < out.len) { out[i] <- d.mu + d.sigma * stats_std_inv_cdf(stats_rng_uniform(g)); i += 1; }
-    $ret STATS_OK;
-}
-# draws from the kernel density estimate: a random data point plus h times a kernel draw (normal, rectangular or triangular kernels)
-$fn:"stats_kde_random"(&[float64] a, float64 h, int64 kernel, &StatsRng g, &[float64] out) -> int64 {
-    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
-    $if (h <= 0.0) { $ret ERR_STATS_BAD_PARAM; }
-    $if (kernel != 0 && kernel != 3 && kernel != 4) { $ret ERR_STATS_NOT_IMPLEMENTED; }
-    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: float64 u <- 0.0; $var: float64 e <- 0.0;
-    $while (i < out.len) {
-        k <- ((stats_rng_uniform(g) * (a.len as float64)) as uint64) % a.len;
-        u <- stats_rng_uniform(g);
-        $if (kernel == 0) { e <- stats_std_inv_cdf(u); }
-        $if (kernel == 3) { e <- 2.0 * u - 1.0; }
-        $if (kernel == 4) { $if (u < 0.5) { e <- sqrt(2.0 * u) - 1.0; } $else { e <- 1.0 - sqrt(2.0 * (1.0 - u)); } }
-        out[i] <- a[k] + h * e; i += 1;
-    }
     $ret STATS_OK;
 }

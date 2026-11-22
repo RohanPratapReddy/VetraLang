@@ -20,14 +20,15 @@ $const: uint64 UUID_SAFE_UNKNOWN <- 2;
 $struct:Uuid {
     uint64 hi;
     uint64 lo;
+    uint64 safe;
 }
-$fn:"uuid_make"(uint64 hi, uint64 lo) -> Uuid { $ret Uuid { hi: hi, lo: lo }; }
-$fn:"uuid_nil"() -> Uuid { $ret Uuid { hi: 0, lo: 0 }; }
-$fn:"uuid_max"() -> Uuid { $ret Uuid { hi: 0xFFFFFFFFFFFFFFFF, lo: 0xFFFFFFFFFFFFFFFF }; }
-$fn:"uuid_namespace_dns"() -> Uuid { $ret Uuid { hi: 0x6ba7b8109dad11d1, lo: 0x80b400c04fd430c8 }; }
-$fn:"uuid_namespace_url"() -> Uuid { $ret Uuid { hi: 0x6ba7b8119dad11d1, lo: 0x80b400c04fd430c8 }; }
-$fn:"uuid_namespace_oid"() -> Uuid { $ret Uuid { hi: 0x6ba7b8129dad11d1, lo: 0x80b400c04fd430c8 }; }
-$fn:"uuid_namespace_x500"() -> Uuid { $ret Uuid { hi: 0x6ba7b8149dad11d1, lo: 0x80b400c04fd430c8 }; }
+$fn:"uuid_make"(uint64 hi, uint64 lo) -> Uuid { $ret Uuid { hi: hi, lo: lo, safe: UUID_SAFE_UNKNOWN }; }
+$fn:"uuid_nil"() -> Uuid { $ret Uuid { hi: 0, lo: 0, safe: UUID_SAFE_UNKNOWN }; }
+$fn:"uuid_max"() -> Uuid { $ret Uuid { hi: 0xFFFFFFFFFFFFFFFF, lo: 0xFFFFFFFFFFFFFFFF, safe: UUID_SAFE_UNKNOWN }; }
+$fn:"uuid_namespace_dns"() -> Uuid { $ret Uuid { hi: 0x6ba7b8109dad11d1, lo: 0x80b400c04fd430c8, safe: UUID_SAFE_UNKNOWN }; }
+$fn:"uuid_namespace_url"() -> Uuid { $ret Uuid { hi: 0x6ba7b8119dad11d1, lo: 0x80b400c04fd430c8, safe: UUID_SAFE_UNKNOWN }; }
+$fn:"uuid_namespace_oid"() -> Uuid { $ret Uuid { hi: 0x6ba7b8129dad11d1, lo: 0x80b400c04fd430c8, safe: UUID_SAFE_UNKNOWN }; }
+$fn:"uuid_namespace_x500"() -> Uuid { $ret Uuid { hi: 0x6ba7b8149dad11d1, lo: 0x80b400c04fd430c8, safe: UUID_SAFE_UNKNOWN }; }
 $fn:"uuid_is_nil"(&Uuid u) -> bool { $ret u.hi == 0 && u.lo == 0; }
 $fn:"uuid_is_max"(&Uuid u) -> bool { $ret u.hi == 0xFFFFFFFFFFFFFFFF && u.lo == 0xFFFFFFFFFFFFFFFF; }
 $fn:"uuid_eq"(&Uuid a, &Uuid b) -> bool { $ret a.hi == b.hi && a.lo == b.lo; }
@@ -44,7 +45,7 @@ $fn:"uuid_hash"(&Uuid u) -> uint64 { $ret (u.hi ^ hash_rotl64(u.lo, 31)) * 0x9E3
 $fn:"uuid_from_bytes"(&[uint8] b, &Uuid out) -> int64 {
     $if (b.len != 16) { $ret UUID_ERR_BAD_LENGTH; }
     out.hi <- hash_load_be64(b, 0);
-    out.lo <- hash_load_be64(b, 8);
+    out.lo <- hash_load_be64(b, 8); out.safe <- UUID_SAFE_UNKNOWN;
     $ret UUID_OK;
 }
 $fn:"uuid_to_bytes"(&Uuid u, &[uint8] out) {
@@ -55,7 +56,7 @@ $fn:"uuid_to_bytes"(&Uuid u, &[uint8] out) {
 $fn:"uuid_from_bytes_le"(&[uint8] b, &Uuid out) -> int64 {
     $if (b.len != 16) { $ret UUID_ERR_BAD_LENGTH; }
     out.hi <- (hash_load_le32(b, 0) <&s 32) | ((hash_load_le32(b, 4) & 0xFFFF) <&s 16) | ((hash_load_le32(b, 4) >&s 16) & 0xFFFF);
-    out.lo <- hash_load_be64(b, 8);
+    out.lo <- hash_load_be64(b, 8); out.safe <- UUID_SAFE_UNKNOWN;
     $ret UUID_OK;
 }
 $fn:"uuid_to_bytes_le"(&Uuid u, &[uint8] out) {
@@ -74,7 +75,7 @@ $fn:"uuid_clock_seq"(&Uuid u) -> uint64 { $ret ((uuid_clock_seq_hi_variant(u) & 
 $fn:"uuid_from_fields"(uint64 time_low, uint64 time_mid, uint64 time_hi_version, uint64 csh, uint64 csl, uint64 node, &Uuid out) -> int64 {
     $if (time_low > 0xFFFFFFFF || time_mid > 0xFFFF || time_hi_version > 0xFFFF || csh > 0xFF || csl > 0xFF || node > 0xFFFFFFFFFFFF) { $ret UUID_ERR_FIELD_RANGE; }
     out.hi <- (time_low <&s 32) | (time_mid <&s 16) | time_hi_version;
-    out.lo <- (csh <&s 56) | (csl <&s 48) | node;
+    out.lo <- (csh <&s 56) | (csl <&s 48) | node; out.safe <- UUID_SAFE_UNKNOWN;
     $ret UUID_OK;
 }
 $fn:"uuid_variant"(&Uuid u) -> uint64 {
@@ -89,7 +90,8 @@ $fn:"uuid_version"(&Uuid u) -> int64 {
     $if (uuid_variant(u) != UUID_VARIANT_RFC) { $ret 0 - 1; }
     $ret ((u.hi >&s 12) & 0xF) as int64;
 }
-$fn:"uuid_is_safe"(&Uuid u) -> uint64 { $ret UUID_SAFE_UNKNOWN; }
+# SafeUUID of Python: set by the generators that coordinate through process state (unsafe across processes), unknown for every value built from bytes, text or fields
+$fn:"uuid_is_safe"(&Uuid u) -> uint64 { $ret u.safe; }
 # the 60 bit timestamp of versions one and six, unix milliseconds for seven
 $fn:"uuid_time"(&Uuid u) -> uint64 {
     $var: int64 v <- uuid_version(u);
@@ -101,6 +103,6 @@ $fn:"uuid_time"(&Uuid u) -> uint64 {
 $fn:"uuid_with_version"(&Uuid u, uint64 version, &Uuid out) -> int64 {
     $if (version < 1 || version > 8) { $ret UUID_ERR_BAD_VERSION; }
     out.hi <- (u.hi & 0xFFFFFFFFFFFF0FFF) | (version <&s 12);
-    out.lo <- (u.lo & 0x3FFFFFFFFFFFFFFF) | 0x8000000000000000;
+    out.lo <- (u.lo & 0x3FFFFFFFFFFFFFFF) | 0x8000000000000000; out.safe <- UUID_SAFE_UNKNOWN;
     $ret UUID_OK;
 }

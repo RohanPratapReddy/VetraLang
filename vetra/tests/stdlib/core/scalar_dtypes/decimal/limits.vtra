@@ -1,0 +1,58 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sc::scalar_dtypes;
+$import: $dt::dt_help;
+# rounding modes of the functions, exponent limits (overflow, subnormal rounding, clamped zero), sums with far apart exponents
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: DecCtx c <- dc_ctx(5, 0); $var: Dec a; $var: Dec b; $var: Dec r; $var: int64 st <- 0; $var: int64 m <- 0;
+    dc_from_str("1", &a);
+    $while (m < 8) { c.rounding <- m; r <- dc_qnan(); st <- dc_exp(&a, &c, &r); tk_i64(st); tk_str(" "); dth_dec(&r); m += 1; }
+    dc_from_str("2", &a); m <- 0;
+    $while (m < 8) { c.rounding <- m; r <- dc_qnan(); st <- dc_ln(&a, &c, &r); tk_i64(st); tk_str(" "); dth_dec(&r); m += 1; }
+    dc_from_str("0.5", &a); m <- 0;
+    $while (m < 8) { c.rounding <- m; r <- dc_qnan(); st <- dc_ln(&a, &c, &r); tk_i64(st); tk_str(" "); dth_dec(&r); m += 1; }
+    c.rounding <- 0;
+    tk_str("limits"); tk_nl();
+    st <- dc_ctx_limits(&c, -10, 10); tk_i64(st); tk_nl();
+    st <- dc_ctx_limits(&c, 5, 10); tk_i64(st); tk_nl();
+    st <- dc_ctx_limits(&c, -10, -1); tk_i64(st); tk_nl();
+    dc_from_str("1E-11", &a); tk_i64(dc_is_subnormal(&a, &c) as int64); tk_i64(dc_is_normal(&a, &c) as int64); tk_nl();
+    dc_from_str("1E-10", &a); tk_i64(dc_is_subnormal(&a, &c) as int64); tk_i64(dc_is_normal(&a, &c) as int64); tk_nl();
+    dc_from_str("0", &a); tk_i64(dc_is_subnormal(&a, &c) as int64); tk_i64(dc_is_normal(&a, &c) as int64); tk_nl();
+    dc_from_str("Infinity", &a); tk_i64(dc_is_subnormal(&a, &c) as int64); tk_i64(dc_is_normal(&a, &c) as int64); tk_nl();
+    dc_from_str("1E+10", &a); dc_from_str("10", &b);
+    r <- dc_qnan(); st <- dc_mul(&a, &b, &c, &r); tk_i64(st); tk_nl();
+    dc_from_str("1E+9", &a);
+    r <- dc_qnan(); st <- dc_mul(&a, &b, &c, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    dc_from_str("1.2345E-12", &a); dc_from_str("0", &b);
+    r <- dc_qnan(); st <- dc_add(&a, &b, &c, &r); tk_i64(st); tk_str(" "); dth_dec(&r); tk_i64(dc_is_subnormal(&r, &c) as int64); tk_nl();
+    dc_from_str("1E-20", &a);
+    r <- dc_qnan(); st <- dc_add(&a, &b, &c, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    dc_from_str("9.9999E-11", &a);
+    r <- dc_qnan(); st <- dc_add(&a, &b, &c, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    dc_from_str("1E-20", &a); c.rounding <- DEC_ROUND_UP;
+    r <- dc_qnan(); st <- dc_add(&a, &b, &c, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    c.rounding <- 0;
+    tk_str("far"); tk_nl();
+    $var: DecCtx d <- dc_ctx(28, 0);
+    dc_from_str("1", &a); dc_from_str("1E-300", &b);
+    st <- dc_add(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    st <- dc_sub(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    d.rounding <- DEC_ROUND_DOWN; st <- dc_sub(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    d.rounding <- DEC_ROUND_UP; st <- dc_add(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    d.rounding <- DEC_ROUND_FLOOR; st <- dc_sub(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    d.rounding <- 0;
+    dc_from_str("1E-300", &a); dc_from_str("1", &b);
+    st <- dc_sub(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    dc_from_str("5", &a); dc_from_str("0E-300", &b);
+    st <- dc_add(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    dc_from_str("0E-300", &a); dc_from_str("0E-400", &b);
+    st <- dc_add(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    dc_from_str("-0E-400", &a); dc_from_str("0E-300", &b);
+    st <- dc_add(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    dc_from_str("1E+200", &a); dc_from_str("1E-200", &b);
+    st <- dc_add(&a, &b, &d, &r); tk_i64(st); tk_str(" "); dth_dec(&r);
+    st <- dc_exp(&a, &d, &r); tk_i64(st); tk_nl();
+    $ret tk_finish();
+}

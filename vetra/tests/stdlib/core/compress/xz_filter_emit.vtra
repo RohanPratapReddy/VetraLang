@@ -1,0 +1,35 @@
+$lang: 1;
+# xz_filter_emit : reads "<filter id> <filter property> <block size> <preset> <check>" and a newline, then the input bytes, from standard input, and writes the .xz of the
+# library writer with that filter chain and block size to standard output (the crosscheck of xz_filters.sh feeds it to the host xz).
+$import: $ck::ckit;
+$import: $sc::compress;
+$buf[uint8:32768] ein;
+$buf[uint8:32768] ework;
+$buf[uint8:65536] eout;
+$static: CompLzma elm;
+$static: CompLzmaEnc ele;
+$fn:"main"() -> int64 {
+    $var: uint64 total <- 0;
+    $var: int64 got <- 1;
+    $var: uint64 p <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $var: Arr[uint64:5] arg;
+    $var: uint64 ol <- 0;
+    $var: int64 st <- 0;
+    $while (got > 0 && total < 32768) {
+        got <- $sys_read(0, ein[total:32768], 32768 - total);
+        $if (got > 0) { total += got as uint64; }
+    }
+    $while (i < 5) {
+        v <- 0;
+        $while (p < total && ein[p] >= '0' && ein[p] <= '9') { v <- v * 10 + (ein[p] as uint64 - 0x30); p += 1; }
+        arg[i] <- v;
+        p += 1;
+        i += 1;
+    }
+    st <- compress_xz_compress_chain(&elm, &ele, ein[p:total], ework[0:32768], eout[0:65536], arg[3] as int64, arg[4], arg[2], arg[0], arg[1], &ol);
+    $if (st != 0) { $ret 1; }
+    $sys_write(1, eout, ol);
+    $ret 0;
+}

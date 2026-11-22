@@ -29,10 +29,10 @@ No part allocates. Workspaces are structs the caller declares (`$static:` or ins
 `zlib_gzip`: `compress_zlib_compress/decompress`, `compress_gzip_compress/decompress`, `compress_gzip_member`, `compress_inflate_wbits` (raw -15..-8, zlib 8..15, gzip 24..31, automatic 40..47).
 `lz_four`: `CompLz4`, `compress_lz4_compress/compress_hc/decompress/decompress_partial/block_decode`, `compress_lz4_frame_compress/frame_decompress`, `compress_lz4_bound`.
 `snappy`: `CompSnappy`, `compress_snappy_compress/uncompress/validate/uncompressed_length/compress_framed/uncompress_framed/bound`.
-`range_coder`: `CompRc`, `CompRcEnc`, `compress_rc_*`, `compress_rce_*`. `lzma_decoder`: `CompLzma`, `compress_lzma_run/raw_decode/alone_decode`, `compress_lzma2_decode`. `lzma_encoder`: `CompLzmaEnc`, `compress_lzma_encode`, `compress_lzma_alone_compress`, `compress_lzma2_compress`, `compress_xz_compress`. `xz`: `compress_xz_decompress`.
+`range_coder`: `CompRc`, `CompRcEnc`, `compress_rc_*`, `compress_rce_*`. `lzma_decoder`: `CompLzma`, `compress_lzma_run/raw_decode/alone_decode`, `compress_lzma2_decode`. `lzma_encoder`: `CompLzmaEnc`, `compress_lzma_encode`, `compress_lzma_alone_compress`, `compress_lzma2_compress`, `compress_xz_compress`. `xz`: `compress_xz_decompress` (filter chains). `filters`: `compress_xz_filter_apply`, `compress_xz_filter_known`, `compress_xz_filter_align`, `COMP_XZ_FILTER_*`. `chain_writer`: `compress_xz_compress_chain`. `bzip_two/random_table`: `compress_bz_rnums` (randomised block table).
 `bzip_two_decoder`: `CompBz`, `compress_bzip_two_decompress`. `bzip_two_encoder`: `CompBzEnc`, `compress_bzip_two_compress`, `compress_bzip_two_bound`.
 `vlz_decoder`: `compress_vlz_decode(m, src, work, dict, expect_len, &out_at, &out_len)`, `compress_vlz_header`. `vlz_reference_encoder`: `CompVlzEnc`, `compress_vlz_encode(m, w, raw, dict, dict_id, lc, lp, pb, work, dst, &out_len)`. `vlz_dictionary`: `compress_vlz_dict_one`, `compress_vlz_dict_one_length`.
-`zstd_decoder`: `CompZstd`, `compress_zstd_decompress`, `compress_zstd_decompress_dict`, `compress_zstd_frame_content_size`. `zstd_encoder`: `compress_zstd_compress`, `compress_zstd_skippable`, `compress_zstd_bound`.
+`zstd_decoder`: `CompZstd`, `compress_zstd_decompress`, `compress_zstd_decompress_dict`, `compress_zstd_frame_content_size`. `zstd_encoder` (with `fse_write`, `huf_write`, `match_find`, `block_write`): `CompZstdEnc`, `compress_zstd_compress_ws` (level, dictionary), `compress_zstd_compress`, `compress_zstd_skippable`, `compress_zstd_bound`.
 
 ## Behaviour contracts
 

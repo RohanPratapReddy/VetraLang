@@ -1,0 +1,149 @@
+$lang: 8;
+# trig.vtra : sin, cos, tan and the inverse functions of Dec. Arguments are reduced by pi/2 with the 130 digit constant and exact products, so |x| below 1e40 keeps full accuracy (larger arguments answer ERR_DEC_OVERFLOW); the series run on |r| below pi/4. Inverse functions use the atan series after four argument halvings.
+$import: ./errors;
+$import: ./digits;
+$import: ./core;
+$import: ./arith;
+$import: ./convert;
+$import: ./constants;
+$import: ./work;
+$import: ./transcend;
+# sin and cos of finite x (|x| below 1e40) at the working precision: quadrant reduction, then the Taylor series of the reduced argument
+$fn:"dw_sincos"(&Dec x, &DecCtx w, &Dec sn, &Dec cs) -> int64 {
+    $var: Dec r <- *x; $var: int64 quad <- 0;
+    $if (!dc_is_zero(x) && dc_adjusted(x) > -3) {
+        $if (dc_adjusted(x) > 40) { $ret ERR_DEC_OVERFLOW; }
+        $var: DecCtx big <- dw_big(); $var: Dec pf; dc_const_pi(&pf); $var: Dec half <- dw_lit("0.5"); $var: Dec p2f <- dw_mul(&pf, &half, &big); $var: Dec p2 <- dw_fix(&p2f, w);
+        $var: Dec qt <- dw_div(x, &p2, w); $var: Dec ni;
+        $if (dc_rescale(&qt, 0, DEC_ROUND_HALF_EVEN, &big, &ni) != 0) { $ret ERR_DEC_OVERFLOW; }
+        $var: int64 d0 <- 0; $var: int64 d1 <- 0;
+        $if (!dc_is_zero(&ni)) {
+            d0 <- ni.dig[ni.ndig - 1] as int64; $if (ni.ndig > 1) { d1 <- ni.dig[ni.ndig - 2] as int64; }
+            quad <- (d1 * 10 + d0) % 4; $if (ni.sign && quad != 0) { quad <- 4 - quad; }
+        }
+        $var: Dec pr <- dw_mul(&ni, &p2f, &big); $var: Dec rb <- dw_sub(x, &pr, &big);
+        $if (rb.kind != DEC_FINITE) { $ret ERR_DEC_OVERFLOW; }
+        r <- dw_fix(&rb, w);
+    }
+    $var: Dec r2 <- dw_mul(&r, &r, w); $var: Dec one <- dc_from_int(1);
+    $var: Dec term <- r; $var: Dec sum <- r; $var: int64 k <- 1; $var: bool done <- false; $var: Dec t; $var: Dec s0;
+    $while (!done && k < 300) {
+        t <- dw_mul(&term, &r2, w); term <- dw_div_int(&t, (2 * k) * (2 * k + 1), w); term.sign <- !term.sign; sum <- dw_add(&sum, &term, w);
+        $if (dw_small(&term, &sum, w)) { done <- true; } $else { k += 1; }
+    }
+    s0 <- sum;
+    term <- one; sum <- one; k <- 1; done <- false;
+    $while (!done && k < 300) {
+        t <- dw_mul(&term, &r2, w); term <- dw_div_int(&t, (2 * k - 1) * (2 * k), w); term.sign <- !term.sign; sum <- dw_add(&sum, &term, w);
+        $if (dw_small(&term, &one, w)) { done <- true; } $else { k += 1; }
+    }
+    $if (s0.kind != DEC_FINITE || sum.kind != DEC_FINITE) { $ret ERR_DEC_OVERFLOW; }
+    $if (quad == 0) { *sn <- s0; *cs <- sum; }
+    $else $if (quad == 1) { *sn <- sum; *cs <- dc_neg(&s0); }
+    $else $if (quad == 2) { *sn <- dc_neg(&s0); *cs <- dc_neg(&sum); }
+    $else { *sn <- dc_neg(&sum); *cs <- s0; }
+    $ret DEC_OK;
+}
+$fn:"dc_sin"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $ret ERR_DEC_INVALID; }
+    $if (dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec sn; $var: Dec cs; s <- dw_sincos(&x, &w, &sn, &cs); $if (s != 0) { $ret s; }
+    $ret dw_leave(&sn, c, out);
+}
+$fn:"dc_cos"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $ret ERR_DEC_INVALID; }
+    $if (dc_is_zero(&x)) { $var: Dec one <- dc_from_int(1); *out <- one; $ret DEC_OK; }
+    $var: Dec sn; $var: Dec cs; s <- dw_sincos(&x, &w, &sn, &cs); $if (s != 0) { $ret s; }
+    $ret dw_leave(&cs, c, out);
+}
+$fn:"dc_tan"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $ret ERR_DEC_INVALID; }
+    $if (dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec sn; $var: Dec cs; s <- dw_sincos(&x, &w, &sn, &cs); $if (s != 0) { $ret s; }
+    $if (dc_is_zero(&cs)) { $ret ERR_DEC_DIV_BY_ZERO; }
+    $var: Dec r <- dw_div(&sn, &cs, &w); $ret dw_leave(&r, c, out);
+}
+# atan of x >= 0 at the working precision
+$fn:"dw_atan_pos"(&Dec x, &DecCtx w) -> Dec {
+    $var: Dec one <- dc_from_int(1); $var: bool inv <- dc_cmp(x, &one) > 0; $var: Dec y <- *x;
+    $if (inv) { y <- dw_div(&one, x, w); }
+    $var: int64 i <- 0; $var: Dec y2; $var: Dec rt; $var: Dec dn;
+    $while (i < 4) { y2 <- dw_mul(&y, &y, w); y2 <- dw_add(&y2, &one, w); rt <- dw_sqrt(&y2, w); dn <- dw_add(&one, &rt, w); y <- dw_div(&y, &dn, w); i += 1; }
+    $var: Dec t2 <- dw_mul(&y, &y, w); $var: Dec term <- y; $var: Dec sum <- y; $var: int64 n <- 1; $var: bool done <- false; $var: Dec q;
+    $while (!done && n < 800) {
+        term <- dw_mul(&term, &t2, w); term.sign <- !term.sign; n += 2; q <- dw_div_int(&term, n, w); sum <- dw_add(&sum, &q, w);
+        $if (dw_small(&q, &sum, w)) { done <- true; }
+    }
+    sum <- dw_mul_int(&sum, 16, w);
+    $if (inv) { $var: Dec p2 <- dw_pi_half(w); sum <- dw_sub(&p2, &sum, w); }
+    $ret sum;
+}
+$fn:"dc_atan"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec r; $if (x.kind == DEC_INF) { r <- dw_pi_half(&w); } $else { $var: Dec ax <- dc_abs(&x); r <- dw_atan_pos(&ax, &w); }
+    r.sign <- x.sign; $ret dw_leave(&r, c, out);
+}
+$fn:"dc_asin"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $ret ERR_DEC_INVALID; }
+    $if (dc_is_zero(&x)) { *out <- x; $ret DEC_OK; }
+    $var: Dec one <- dc_from_int(1); $var: Dec ax <- dc_abs(&x); $var: int64 cm <- dc_cmp(&ax, &one);
+    $if (cm > 0) { $ret ERR_DEC_INVALID; }
+    $var: Dec r;
+    $if (cm == 0) { r <- dw_pi_half(&w); }
+    $else {
+        $var: Dec o1 <- dw_sub(&one, &ax, &w); $var: Dec o2 <- dw_add(&one, &ax, &w); $var: Dec pr <- dw_mul(&o1, &o2, &w); $var: Dec rt <- dw_sqrt(&pr, &w);
+        $var: Dec q <- dw_div(&ax, &rt, &w); r <- dw_atan_pos(&q, &w);
+    }
+    r.sign <- x.sign; $ret dw_leave(&r, c, out);
+}
+$fn:"dc_acos"(&Dec a, &DecCtx c, &Dec out) -> int64 {
+    $var: Dec x; $var: DecCtx w; $var: int64 s <- dw_enter(a, c, out, &x, &w);
+    $if (s == 1) { $ret DEC_OK; } $if (s != 0) { $ret s; }
+    $if (x.kind == DEC_INF) { $ret ERR_DEC_INVALID; }
+    $var: Dec one <- dc_from_int(1); $var: Dec ax <- dc_abs(&x); $var: int64 cm <- dc_cmp(&ax, &one);
+    $if (cm > 0) { $ret ERR_DEC_INVALID; }
+    $var: Dec r;
+    $if (cm == 0) { $if (x.sign) { r <- dw_pi(&w); } $else { *out <- dc_zero(); $ret DEC_OK; } }
+    $else {
+        $var: Dec o1 <- dw_sub(&one, &x, &w); $var: Dec o2 <- dw_add(&one, &x, &w); $var: Dec q <- dw_div(&o1, &o2, &w); $var: Dec rt <- dw_sqrt(&q, &w);
+        r <- dw_atan_pos(&rt, &w); r <- dw_mul_int(&r, 2, &w);
+    }
+    $ret dw_leave(&r, c, out);
+}
+# atan2(y, x): the angle of the point (x, y) in (-pi, pi], with the IEEE special cases for zeros and infinities
+$fn:"dc_atan2"(&Dec y, &Dec x, &DecCtx c, &Dec out) -> int64 {
+    $if (c.prec < 1 || c.prec > DEC_MAX_PREC) { $ret ERR_DEC_BAD_PARAM; }
+    $if (y.kind == DEC_SNAN || x.kind == DEC_SNAN) { $ret ERR_DEC_INVALID; }
+    $if (y.kind == DEC_QNAN || x.kind == DEC_QNAN) { *out <- dc_qnan(); $ret DEC_OK; }
+    $var: DecCtx w <- dw_ctx(c); $var: Dec r;
+    $var: bool yz <- dc_is_zero(y); $var: bool xz <- dc_is_zero(x);
+    $if (y.kind == DEC_INF && x.kind == DEC_INF) {
+        r <- dw_pi_half(&w); $var: Dec h <- dw_lit("0.5"); r <- dw_mul(&r, &h, &w);
+        $if (x.sign) { r <- dw_mul_int(&r, 3, &w); }
+        r.sign <- y.sign; $ret dw_leave(&r, c, out);
+    }
+    $if (y.kind == DEC_INF) { r <- dw_pi_half(&w); r.sign <- y.sign; $ret dw_leave(&r, c, out); }
+    $if (x.kind == DEC_INF) {
+        $if (!x.sign) { $var: Dec z <- dc_zero(); z.sign <- y.sign; *out <- z; $ret DEC_OK; }
+        r <- dw_pi(&w); r.sign <- y.sign; $ret dw_leave(&r, c, out);
+    }
+    $if (yz) {
+        $if (x.sign) { r <- dw_pi(&w); r.sign <- y.sign; $ret dw_leave(&r, c, out); }
+        $var: Dec z2 <- dc_zero(); z2.sign <- y.sign; *out <- z2; $ret DEC_OK;
+    }
+    $if (xz) { r <- dw_pi_half(&w); r.sign <- y.sign; $ret dw_leave(&r, c, out); }
+    $var: Dec ay <- dc_abs(y); $var: Dec ax <- dc_abs(x); ay <- dw_fix(&ay, &w); ax <- dw_fix(&ax, &w);
+    $var: Dec q <- dw_div(&ay, &ax, &w); r <- dw_atan_pos(&q, &w);
+    $if (x.sign) { $var: Dec pi <- dw_pi(&w); r <- dw_sub(&pi, &r, &w); }
+    r.sign <- y.sign; $ret dw_leave(&r, c, out);
+}

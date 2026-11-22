@@ -1,0 +1,173 @@
+$lang: 1;
+# match_find.vtra : the match finder and sequence collector of the compressing Zstandard encoder: a hash chain over four byte keys across the whole frame (and a dictionary
+# placed before it), repeat offset candidates, greedy or lazy choice, and the offset value mapping of RFC 8878 section 3.1.1.5 with the repeat offset history.
+# Positions are virtual: dictionary content first (dl bytes), then the source.
+#
+#   compress_zs_params(level, &depth, &lazy, &nice, &accel)   chain depth, lazy steps (0 .. 2), match length that ends a search, and the skip speed of the fast levels
+#   compress_zs_reset(w, src, dict)                           empties the hash table and indexes the dictionary content (w.dlen bytes from dict[w.doff ..])
+#   compress_zs_collect(w, src, dict, bs, be, depth, lazy, nice, accel, &nseq, &nlit, &ins)
+#         sequences and literals of the block [bs, be) (virtual positions); matches never cross be
+$import: ../errors;
+$import: ./fse_write;
+
+$const: uint64 COMP_ZS_WINDOW <- 131071;
+$const: uint64 COMP_ZS_MIN_MATCH <- 4;
+
+$fn:"compress_zs_params"(int64 level, &uint64 depth, &uint64 lazy, &uint64 nice, &uint64 accel) {
+    $var: int64 l <- level;
+    *accel <- 0; *lazy <- 0;
+    $if (l == 0) { l <- 3; }
+    $if (l < 0) {
+        *depth <- 1; *nice <- 24; *accel <- (0 - l) as uint64;
+        $if (*accel > 65536) { *accel <- 65536; }
+        $ret;
+    }
+    $if (l == 1) { *depth <- 1; *nice <- 16; $ret; }
+    $if (l == 2) { *depth <- 2; *nice <- 24; $ret; }
+    $if (l == 3) { *depth <- 4; *nice <- 32; $ret; }
+    $if (l == 4) { *depth <- 6; *lazy <- 1; *nice <- 40; $ret; }
+    $if (l == 5) { *depth <- 8; *lazy <- 1; *nice <- 48; $ret; }
+    $if (l == 6) { *depth <- 12; *lazy <- 1; *nice <- 64; $ret; }
+    $if (l == 7) { *depth <- 16; *lazy <- 1; *nice <- 80; $ret; }
+    $if (l == 8) { *depth <- 24; *lazy <- 1; *nice <- 96; $ret; }
+    $if (l == 9) { *depth <- 32; *lazy <- 1; *nice <- 128; $ret; }
+    $if (l == 10) { *depth <- 48; *lazy <- 1; *nice <- 160; $ret; }
+    $if (l == 11) { *depth <- 64; *lazy <- 1; *nice <- 192; $ret; }
+    $if (l == 12) { *depth <- 96; *lazy <- 2; *nice <- 224; $ret; }
+    $if (l == 13) { *depth <- 128; *lazy <- 2; *nice <- 256; $ret; }
+    $if (l == 14) { *depth <- 192; *lazy <- 2; *nice <- 320; $ret; }
+    $if (l == 15) { *depth <- 256; *lazy <- 2; *nice <- 384; $ret; }
+    $if (l == 16) { *depth <- 384; *lazy <- 2; *nice <- 512; $ret; }
+    $if (l == 17) { *depth <- 512; *lazy <- 2; *nice <- 768; $ret; }
+    $if (l == 18) { *depth <- 768; *lazy <- 2; *nice <- 1024; $ret; }
+    $if (l == 19) { *depth <- 1024; *lazy <- 2; *nice <- 2048; $ret; }
+    $if (l == 20) { *depth <- 1536; *lazy <- 2; *nice <- 4096; $ret; }
+    $if (l == 21) { *depth <- 2048; *lazy <- 2; *nice <- 8192; $ret; }
+    *depth <- 4096; *lazy <- 2; *nice <- 131072;
+    $ret;
+}
+
+# byte at virtual position p
+$fn:"compress_zs_vb"(&CompZstdEnc w, &[uint8] src, &[uint8] dict, uint64 p) -> uint64 {
+    $if (p < w.dlen) { $ret dict[w.doff + p] as uint64; }
+    $ret src[p - w.dlen] as uint64;
+}
+
+$fn:"compress_zs_hash"(&CompZstdEnc w, &[uint8] src, &[uint8] dict, uint64 p) -> uint64 {
+    $var: uint64 v <- compress_zs_vb(w, src, dict, p) | (compress_zs_vb(w, src, dict, p + 1) <&s 8) | (compress_zs_vb(w, src, dict, p + 2) <&s 16) | (compress_zs_vb(w, src, dict, p + 3) <&s 24);
+    $ret ((v * 2654435761) & 0xFFFFFFFF) >&s 16;
+}
+
+$fn:"compress_zs_insert"(&CompZstdEnc w, &[uint8] src, &[uint8] dict, uint64 p) {
+    $var: uint64 h <- compress_zs_hash(w, src, dict, p);
+    w.chain[p & 131071] <- w.head[h];
+    w.head[h] <- (p + 1) as uint32;
+    $ret;
+}
+
+# common length of the byte runs at virtual positions a < b, at most mx
+$fn:"compress_zs_match_len"(&CompZstdEnc w, &[uint8] src, &[uint8] dict, uint64 a, uint64 b, uint64 mx) -> uint64 {
+    $var: uint64 k <- 0;
+    $if (a >= w.dlen) {
+        $while (k < mx && src[a - w.dlen + k] == src[b - w.dlen + k]) { k += 1; }
+        $ret k;
+    }
+    $while (k < mx && compress_zs_vb(w, src, dict, a + k) == compress_zs_vb(w, src, dict, b + k)) { k += 1; }
+    $ret k;
+}
+
+$fn:"compress_zs_reset"(&CompZstdEnc w, &[uint8] src, &[uint8] dict) {
+    $var: uint64 i <- 0;
+    $while (i < 65536) { w.head[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i + 4 <= w.dlen) { compress_zs_insert(w, src, dict, i); i += 1; }
+    $ret;
+}
+
+# offset value of a match (1 .. 3 repeat codes, otherwise offset + 3) and the update of the repeat offset history
+$fn:"compress_zs_offval"(&CompZstdEnc w, uint64 ll, uint64 off) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (ll > 0) {
+        $if (off == w.r1) { $ret 1; }
+        $if (off == w.r2) { w.r2 <- w.r1; w.r1 <- off; $ret 2; }
+        $if (off == w.r3) { w.r3 <- w.r2; w.r2 <- w.r1; w.r1 <- off; $ret 3; }
+    } $else {
+        $if (off == w.r2) { w.r2 <- w.r1; w.r1 <- off; $ret 1; }
+        $if (off == w.r3) { w.r3 <- w.r2; w.r2 <- w.r1; w.r1 <- off; $ret 2; }
+        $if (w.r1 > 1 && off == w.r1 - 1) { w.r3 <- w.r2; w.r2 <- w.r1; w.r1 <- off; $ret 3; }
+    }
+    v <- off + 3;
+    w.r3 <- w.r2; w.r2 <- w.r1; w.r1 <- off;
+    $ret v;
+}
+
+# best match at virtual position p inside [p, be): *blen (0 when none) and *boff
+$fn:"compress_zs_find"(&CompZstdEnc w, &[uint8] src, &[uint8] dict, uint64 p, uint64 be, uint64 depth, uint64 nice, &uint64 blen, &uint64 boff) {
+    $var: uint64 mx <- be - p; $var: uint64 bl <- 0; $var: uint64 bo <- 0; $var: uint64 rl <- 0; $var: uint64 ro <- 0; $var: uint64 l <- 0; $var: uint64 r <- 0; $var: uint64 q <- 0;
+    $var: uint64 steps <- 0; $var: uint64 c <- 0; $var: uint64 cand <- 0; $var: uint64 nx <- 0;
+    *blen <- 0; *boff <- 0;
+    $if (mx < 4) { $ret; }
+    q <- 0;
+    $while (q < 3) {
+        $if (q == 0) { r <- w.r1; } $else $if (q == 1) { r <- w.r2; } $else { r <- w.r3; }
+        $if (r != 0 && r <= p && r <= 131071) {
+            l <- compress_zs_match_len(w, src, dict, p - r, p, mx);
+            $if (l >= 4 && l > rl) { rl <- l; ro <- r; }
+        }
+        q += 1;
+    }
+    c <- w.head[compress_zs_hash(w, src, dict, p)] as uint64;
+    $while (c != 0 && steps < depth) {
+        cand <- c - 1;
+        $if (cand >= p || p - cand > 131071) { $break; }
+        l <- compress_zs_match_len(w, src, dict, cand, p, mx);
+        $if (l > bl || (l == bl && l > 0 && p - cand < bo)) { bl <- l; bo <- p - cand; }
+        $if (l >= nice || l >= mx) { $break; }
+        nx <- w.chain[cand & 131071] as uint64;
+        $if (nx != 0 && nx - 1 >= cand) { $break; }
+        c <- nx;
+        steps += 1;
+    }
+    $if (rl >= 4 && rl + 1 >= bl) { bl <- rl; bo <- ro; }
+    $if (bl >= 4 && (bl > 4 || bo < 4096)) { *blen <- bl; *boff <- bo; }
+    $ret;
+}
+
+$fn:"compress_zs_collect"(&CompZstdEnc w, &[uint8] src, &[uint8] dict, uint64 bs, uint64 be, uint64 depth, uint64 lazy, uint64 nice, uint64 accel, &uint64 nseq, &uint64 nlit, &uint64 ins) {
+    $var: uint64 p <- bs; $var: uint64 anchor <- bs; $var: uint64 ns <- 0; $var: uint64 nl <- 0; $var: uint64 total <- w.dlen + src.len; $var: uint64 ml <- 0; $var: uint64 mo <- 0;
+    $var: uint64 ml2 <- 0; $var: uint64 mo2 <- 0; $var: uint64 lz <- 0; $var: uint64 k <- 0; $var: uint64 ll <- 0; $var: uint64 step <- 0; $var: bool moved <- true; $var: uint64 end <- 0;
+    $while (p + 4 <= be) {
+        $while (*ins < p && *ins + 4 <= total) { compress_zs_insert(w, src, dict, *ins); *ins <- *ins + 1; }
+        compress_zs_find(w, src, dict, p, be, depth, nice, &ml, &mo);
+        $if (ml == 0) {
+            step <- 1 + ((p - anchor) >&s 6) + accel;
+            p += step;
+            $continue;
+        }
+        # lazy evaluation: a longer match one or two bytes further wins
+        lz <- 0; moved <- true;
+        $while (lz < lazy && moved && ml < nice && p + 5 <= be) {
+            moved <- false;
+            $while (*ins <= p && *ins + 4 <= total) { compress_zs_insert(w, src, dict, *ins); *ins <- *ins + 1; }
+            compress_zs_find(w, src, dict, p + 1, be, depth, nice, &ml2, &mo2);
+            $if (ml2 > ml + 1) { p += 1; ml <- ml2; mo <- mo2; moved <- true; }
+            lz += 1;
+        }
+        # emit literals [anchor, p) and the match
+        ll <- p - anchor;
+        k <- 0;
+        $while (k < ll) { w.lit[nl + k] <- compress_zs_vb(w, src, dict, anchor + k) as uint8; k += 1; }
+        nl += ll;
+        w.sll[ns] <- ll as uint32; w.sml[ns] <- ml as uint32; w.sof[ns] <- mo as uint32;
+        w.sov[ns] <- compress_zs_offval(w, ll, mo) as uint32;
+        ns += 1;
+        p += ml; anchor <- p;
+    }
+    end <- be - anchor;
+    k <- 0;
+    $while (k < end) { w.lit[nl + k] <- compress_zs_vb(w, src, dict, anchor + k) as uint8; k += 1; }
+    nl += end;
+    $while (*ins < be && *ins + 4 <= total) { compress_zs_insert(w, src, dict, *ins); *ins <- *ins + 1; }
+    *nseq <- ns; *nlit <- nl;
+    $ret;
+}

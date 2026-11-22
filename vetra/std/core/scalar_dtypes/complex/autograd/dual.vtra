@@ -1,0 +1,57 @@
+$lang: 8;
+# dual.vtra : CxDual {Cmplx v; Cmplx d} carries a value and its derivative with respect to one complex variable (holomorphic functions; derivative d/dz).
+# Rules: (a + a' e)(b + b' e) = ab + (a'b + ab') e, quotients by the reciprocal rule, chain rule for the elementary functions. Division by zero gives the nan complex like cx_rdiv.
+# Reverse mode (gradient tape) is not built: forward mode gives one directional derivative per pass.
+$import: ../base;
+$import: ../errors;
+$import: ../funcs;
+$struct:CxDual { Cmplx v; Cmplx d; }
+$fn:"cxad_make"(Cmplx v, Cmplx d) -> CxDual { $var: CxDual r; r.v <- v; r.d <- d; $ret r; }
+$fn:"cxad_constant"(Cmplx v) -> CxDual { $ret cxad_make(v, cx_zero()); }
+$fn:"cxad_variable"(Cmplx v) -> CxDual { $ret cxad_make(v, cx_one()); }
+$fn:"cxad_add"(CxDual a, CxDual b) -> CxDual { $ret cxad_make(cx_add(a.v, b.v), cx_add(a.d, b.d)); }
+$fn:"cxad_sub"(CxDual a, CxDual b) -> CxDual { $ret cxad_make(cx_sub(a.v, b.v), cx_sub(a.d, b.d)); }
+$fn:"cxad_neg"(CxDual a) -> CxDual { $ret cxad_make(cx_neg(a.v), cx_neg(a.d)); }
+$fn:"cxad_mul"(CxDual a, CxDual b) -> CxDual { $ret cxad_make(cx_mul(a.v, b.v), cx_add(cx_mul(a.d, b.v), cx_mul(a.v, b.d))); }
+$fn:"cxad_scale"(CxDual a, Cmplx k) -> CxDual { $ret cxad_make(cx_mul(a.v, k), cx_mul(a.d, k)); }
+$fn:"cxad_div"(CxDual a, CxDual b) -> CxDual {
+    $var: Cmplx q <- cx_rdiv(a.v, b.v);
+    $ret cxad_make(q, cx_rdiv(cx_sub(a.d, cx_mul(q, b.d)), b.v));
+}
+# chain rule helper: f(v) with derivative f'(v) * d
+$fn:"cxad_chain"(CxDual a, Cmplx fv, Cmplx fd) -> CxDual { $ret cxad_make(fv, cx_mul(fd, a.d)); }
+$fn:"cxad_exp"(CxDual a) -> CxDual { $var: Cmplx e <- cx_exp(a.v); $ret cxad_chain(a, e, e); }
+$fn:"cxad_log"(CxDual a) -> CxDual { $ret cxad_chain(a, cx_log(a.v), cx_reciprocal(a.v)); }
+$fn:"cxad_sin"(CxDual a) -> CxDual { $ret cxad_chain(a, cx_sin(a.v), cx_cos(a.v)); }
+$fn:"cxad_cos"(CxDual a) -> CxDual { $ret cxad_chain(a, cx_cos(a.v), cx_neg(cx_sin(a.v))); }
+$fn:"cxad_sinh"(CxDual a) -> CxDual { $ret cxad_chain(a, cx_sinh(a.v), cx_cosh(a.v)); }
+$fn:"cxad_cosh"(CxDual a) -> CxDual { $ret cxad_chain(a, cx_cosh(a.v), cx_sinh(a.v)); }
+$fn:"cxad_tanh"(CxDual a) -> CxDual { $var: Cmplx t <- cx_tanh(a.v); $ret cxad_chain(a, t, cx_sub(cx_one(), cx_square(t))); }
+$fn:"cxad_sqrt"(CxDual a) -> CxDual { $var: Cmplx s <- cx_sqrt(a.v); $ret cxad_chain(a, s, cx_rdiv(cx_one(), cx_scale(s, 2.0))); }
+$fn:"cxad_pow_int"(CxDual a, int64 n) -> CxDual {
+    $if (n == 0) { $ret cxad_constant(cx_one()); }
+    $ret cxad_chain(a, cx_pow_int(a.v, n), cx_scale(cx_pow_int(a.v, n - 1), n as float64));
+}
+$fn:"cxad_pow"(CxDual a, Cmplx w) -> CxDual { $ret cxad_chain(a, cx_pow(a.v, w), cx_mul(w, cx_pow(a.v, cx_sub(w, cx_one())))); }
+# derivative of f at x
+$fn:"cxad_derivative"(fn(CxDual) -> CxDual f, Cmplx x, &Cmplx out) -> int64 {
+    $var: CxDual r <- f(cxad_variable(x)); *out <- r.d;
+    $if (cx_isnan(r.d) && !cx_isnan(x)) { $ret ERR_CMPLX_DOMAIN; }
+    $ret CX_OK;
+}
+# value and derivative together
+$fn:"cxad_value_and_derivative"(fn(CxDual) -> CxDual f, Cmplx x, &Cmplx value, &Cmplx deriv) {
+    $var: CxDual r <- f(cxad_variable(x)); *value <- r.v; *deriv <- r.d; $ret;
+}
+# Newton iteration z <- z - f(z) / f'(z) with forward-mode derivatives; stops when |step| <= tol; ERR_CMPLX_DOMAIN when the derivative vanishes or no convergence in iters steps
+$fn:"cxad_newton"(fn(CxDual) -> CxDual f, Cmplx start, float64 tol, uint64 iters, &Cmplx out) -> int64 {
+    $var: Cmplx z <- start; $var: uint64 k <- 0;
+    $while (k < iters) {
+        $var: CxDual r <- f(cxad_variable(z));
+        $if (cx_mag_sq(r.d) == 0.0 || cx_isnan(r.d)) { $ret ERR_CMPLX_DOMAIN; }
+        $var: Cmplx step <- cx_rdiv(r.v, r.d); z <- cx_sub(z, step);
+        $if (cx_mag(step) <= tol) { *out <- z; $ret CX_OK; }
+        k += 1;
+    }
+    $ret ERR_CMPLX_DOMAIN;
+}

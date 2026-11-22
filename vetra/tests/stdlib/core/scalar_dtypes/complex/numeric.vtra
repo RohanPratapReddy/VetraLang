@@ -1,0 +1,113 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sc::scalar_dtypes;
+$import: $dt::dt_help;
+$fn:"show"(&[Cmplx] a) { $var: uint64 i <- 0; $while (i < a.len) { dth_cx(a[i]); i += 1; } $ret; }
+$fn:"main"() -> int64 {
+    tk_init();
+    $var: Arr[Cmplx:16] x; $var: Arr[Cmplx:16] y; $var: Arr[Cmplx:16] z; $var: Arr[Cmplx:48] w; $var: Arr[uint64:8] pv; $var: Cmplx c <- cx_zero(); $var: int64 st <- 0; $var: uint64 i <- 0;
+    # fft: four points
+    x[0] <- cx_make(1.0, 0.0); x[1] <- cx_make(2.0, 0.0); x[2] <- cx_make(3.0, 0.0); x[3] <- cx_make(4.0, 0.0);
+    st <- cxfft_forward(x[0:4], y[0:4]); dth_st(st); show(y[0:4]);
+    st <- cxfft_inverse(y[0:4], z[0:4]); dth_st(st); show(z[0:4]);
+    # three points (direct sum)
+    st <- cxfft_forward(x[0:3], y[0:3]); dth_st(st); show(y[0:3]);
+    # eight points ramp: X0 = 28, X1 = -4 + 4 (1 + sqrt 2) i, X4 = -4
+    i <- 0; $while (i < 8) { x[i] <- cx_make(i as float64, 0.0); i += 1; }
+    st <- cxfft_forward(x[0:8], y[0:8]); dth_cx(y[0]); dth_cx(y[1]); dth_cx(y[4]); dth_cx(y[7]);
+    st <- cxfft_inverse(y[0:8], z[0:8]); dth_cx(z[5]); dth_cx(z[7]);
+    # impulse gives all ones; zero length ok; mismatch
+    i <- 0; $while (i < 8) { x[i] <- cx_zero(); i += 1; } x[0] <- cx_one();
+    cxfft_forward(x[0:8], y[0:8]); dth_cx(y[3]); dth_cx(y[6]);
+    st <- cxfft_forward(x[0:0], y[0:0]); dth_st(st);
+    st <- cxfft_forward(x[0:4], y[0:3]); dth_st(st);
+    # circular convolution of [1,2,0,0] and [0,1,0,0] is [0,1,2,0]
+    x[0] <- cx_make(1.0, 0.0); x[1] <- cx_make(2.0, 0.0); x[2] <- cx_zero(); x[3] <- cx_zero();
+    y[0] <- cx_zero(); y[1] <- cx_one(); y[2] <- cx_zero(); y[3] <- cx_zero();
+    st <- cxfft_convolve_circular(x[0:4], y[0:4], z[0:4], w[0:12]); dth_st(st); show(z[0:4]);
+    # linalg: A = [[1+i, 2], [3, 4-i]]
+    $var: Arr[Cmplx:4] a; $var: Arr[Cmplx:4] b; $var: Arr[Cmplx:4] r; $var: Arr[Cmplx:4] wk;
+    a[0] <- cx_make(1.0, 1.0); a[1] <- cx_make(2.0, 0.0); a[2] <- cx_make(3.0, 0.0); a[3] <- cx_make(4.0, -1.0);
+    st <- cxla_det(a[0:4], 2, wk[0:4], pv[0:8], &c); dth_st(st); dth_cx(c);
+    b[0] <- cx_one(); b[1] <- cx_zero();
+    st <- cxla_solve(a[0:4], 2, b[0:2], wk[0:4], pv[0:8], r[0:2]); dth_st(st); show(r[0:2]);
+    st <- cxla_inverse(a[0:4], 2, wk[0:4], r[0:4]); dth_st(st); show(r[0:4]);
+    st <- cxla_matmul(a[0:4], 2, 2, a[0:4], 2, r[0:4]); dth_st(st); show(r[0:4]);
+    $var: Arr[Cmplx:4] iv; cxla_inverse(a[0:4], 2, wk[0:4], iv[0:4]); cxla_matmul(a[0:4], 2, 2, iv[0:4], 2, r[0:4]); show(r[0:4]);
+    a[0] <- cx_one(); a[1] <- cx_make(2.0, 0.0); a[2] <- cx_make(2.0, 0.0); a[3] <- cx_make(4.0, 0.0);
+    st <- cxla_det(a[0:4], 2, wk[0:4], pv[0:8], &c); dth_st(st); dth_cx(c);
+    st <- cxla_solve(a[0:4], 2, b[0:2], wk[0:4], pv[0:8], r[0:2]); dth_st(st);
+    st <- cxla_inverse(a[0:4], 2, wk[0:4], r[0:4]); dth_st(st);
+    st <- cxla_matmul(a[0:4], 2, 2, a[0:3], 2, r[0:4]); dth_st(st);
+    # pivoting: [[0,1],[1,0]] has determinant -1
+    a[0] <- cx_zero(); a[1] <- cx_one(); a[2] <- cx_one(); a[3] <- cx_zero();
+    cxla_det(a[0:4], 2, wk[0:4], pv[0:8], &c); dth_cx(c);
+    # transposes, kron, trace, norm
+    a[0] <- cx_make(1.0, 1.0); a[1] <- cx_make(0.0, 2.0);
+    cxla_conj_transpose(a[0:2], 1, 2, r[0:2]); show(r[0:2]);
+    b[0] <- cx_one(); b[1] <- cx_i(); x[0] <- cx_one(); x[1] <- cx_make(2.0, 0.0);
+    st <- cxla_kron(x[0:2], 1, 2, b[0:2], 1, 2, r[0:4]); dth_st(st); show(r[0:4]);
+    a[0] <- cx_make(1.0, 2.0); a[1] <- cx_zero(); a[2] <- cx_zero(); a[3] <- cx_make(3.0, -1.0);
+    cxla_trace(a[0:4], 2, &c); dth_cx(c); dth_f(cxla_norm_frobenius(a[0:4])); tk_nl();
+    # tensor
+    x[0] <- cx_one(); x[1] <- cx_i(); x[2] <- cx_make(2.0, 0.0);
+    st <- cxt_cumsum(x[0:3], y[0:3]); dth_st(st); show(y[0:3]);
+    cxt_cumprod(x[0:3], y[0:3]); show(y[0:3]);
+    st <- cxt_hadamard(x[0:3], x[0:3], y[0:3]); dth_st(st); show(y[0:3]);
+    st <- cxt_hadamard(x[0:3], x[0:2], y[0:3]); dth_st(st);
+    x[0] <- cx_one(); x[1] <- cx_make(0.0, 3.0); x[2] <- cx_make(-2.0, 0.0);
+    $var: uint64 idx <- 9; st <- cxt_argmax_mag(x[0:3], &idx); tk_i64(st); tk_str(" "); tk_u64(idx); tk_nl();
+    st <- cxt_argmin_mag(x[0:3], &idx); tk_i64(st); tk_str(" "); tk_u64(idx); tk_nl();
+    st <- cxt_argmax_mag(x[0:0], &idx); dth_st(st);
+    x[0] <- cx_make(3.0, 4.0); x[1] <- cx_one(); dth_f(cxt_norm_l1(x[0:2])); dth_f(cxt_norm_inf(x[0:2])); tk_nl();
+    i <- 0; $while (i < 6) { w[i] <- cx_make((i + 1) as float64, 0.0); i += 1; }
+    cxt_sum_cols(w[0:6], 2, 3, y[0:3]); show(y[0:3]);
+    cxt_sum_rows(w[0:6], 2, 3, y[0:2]); show(y[0:2]);
+    st <- cxt_sum_rows(w[0:6], 2, 4, y[0:2]); dth_st(st);
+    st <- cxt_offset(1, 2, 2, 3, &idx); tk_i64(st); tk_str(" "); tk_u64(idx); tk_nl();
+    st <- cxt_offset(2, 0, 2, 3, &idx); dth_st(st);
+    # special functions
+    cxsp_gamma(cx_make(5.0, 0.0), &c); dth_cx(c);
+    cxsp_gamma(cx_make(0.5, 0.0), &c); dth_cx(c);
+    cxsp_gamma(cx_make(-0.5, 0.0), &c); dth_cx(c);
+    cxsp_gamma(cx_make(1.0, 1.0), &c); dth_cx(c);
+    st <- cxsp_gamma(cx_zero(), &c); dth_st(st);
+    st <- cxsp_gamma(cx_make(-2.0, 0.0), &c); dth_st(st);
+    cxsp_lgamma(cx_make(10.0, 0.0), &c); dth_cx(c);
+    cxsp_digamma(cx_make(1.0, 0.0), &c); dth_cx(c);
+    cxsp_digamma(cx_make(0.5, 0.0), &c); dth_cx(c);
+    cxsp_digamma(cx_make(-0.5, 0.0), &c); dth_cx(c);
+    dth_cx(cxsp_erf(cx_make(0.5, 0.0))); dth_cx(cxsp_erf(cx_make(1.0, 0.0))); dth_cx(cxsp_erf(cx_make(-1.0, 0.0)));
+    dth_cx(cxsp_erf(cx_make(3.5, 0.0))); dth_cx(cxsp_erf(cx_make(1.0, 1.0))); dth_cx(cxsp_erf(cx_zero()));
+    dth_cx(cxsp_bessel_i_zero(cx_make(1.0, 0.0))); dth_cx(cxsp_bessel_i_zero(cx_make(2.0, 0.0))); dth_cx(cxsp_bessel_i_zero(cx_zero()));
+    # autograd
+    $var: Cmplx d <- cx_zero();
+    st <- cxad_derivative(|CxDual v| -> CxDual cxad_pow_int(v, 2), cx_make(3.0, 1.0), &d); dth_st(st); dth_cx(d);
+    st <- cxad_derivative(|CxDual v| -> CxDual cxad_exp(v), cx_zero(), &d); dth_cx(d);
+    st <- cxad_derivative(|CxDual v| -> CxDual cxad_mul(cxad_sin(v), cxad_cos(v)), cx_make(0.3, 0.2), &d); dth_cx(d);
+    st <- cxad_derivative(|CxDual v| -> CxDual cxad_div(cxad_pow_int(v, 3), cxad_add(v, cxad_constant(cx_one()))), cx_one(), &d); dth_cx(d);
+    st <- cxad_newton(|CxDual v| -> CxDual cxad_add(cxad_pow_int(v, 2), cxad_constant(cx_one())), cx_make(0.5, 0.5), 0.000000000001, 50, &d); dth_st(st); dth_cx(d);
+    st <- cxad_newton(|CxDual v| -> CxDual cxad_add(cxad_pow_int(v, 2), cxad_constant(cx_one())), cx_zero(), 0.000000000001, 50, &d); dth_st(st);
+    # layers
+    a[0] <- cx_one(); a[1] <- cx_i(); a[2] <- cx_zero(); a[3] <- cx_one();
+    x[0] <- cx_one(); x[1] <- cx_one(); b[0] <- cx_one(); b[1] <- cx_zero();
+    st <- cxnn_linear(a[0:4], 2, 2, b[0:2], x[0:2], r[0:2]); dth_st(st); show(r[0:2]);
+    st <- cxnn_linear(a[0:4], 2, 2, b[0:0], x[0:2], r[0:2]); show(r[0:2]);
+    st <- cxnn_linear(a[0:4], 2, 2, b[0:2], x[0:1], r[0:2]); dth_st(st);
+    dth_cx(cxnn_modrelu(cx_make(3.0, 4.0), -2.0)); dth_cx(cxnn_modrelu(cx_make(0.6, 0.8), -2.0)); dth_cx(cxnn_modrelu(cx_zero(), 1.0));
+    dth_cx(cxnn_crelu(cx_make(-1.0, 2.0))); dth_cx(cxnn_zrelu(cx_make(1.0, -1.0))); dth_cx(cxnn_zrelu(cx_make(1.0, 2.0)));
+    dth_cx(cxnn_cardioid(cx_make(2.0, 0.0))); dth_cx(cxnn_cardioid(cx_make(-2.0, 0.0)));
+    x[0] <- cx_one(); x[1] <- cx_make(3.0, 0.0);
+    st <- cxnn_layer_norm(x[0:2], 0.0, b[0:0], b[0:0], y[0:2]); dth_st(st); show(y[0:2]);
+    x[0] <- cx_i(); x[1] <- cx_neg(cx_i());
+    cxnn_layer_norm(x[0:2], 0.0, b[0:0], b[0:0], y[0:2]); show(y[0:2]);
+    x[0] <- cx_make(2.0, 0.0); x[1] <- cx_make(2.0, 0.0);
+    st <- cxnn_layer_norm(x[0:2], 0.0, b[0:0], b[0:0], y[0:2]); dth_st(st);
+    st <- cxnn_layer_norm(x[0:2], 1.0, b[0:0], b[0:0], y[0:2]); show(y[0:2]);
+    st <- cxnn_layer_norm(x[0:0], 1.0, b[0:0], b[0:0], y[0:0]); dth_st(st);
+    $var: Arr[float64:4] sm; x[0] <- cx_make(0.0, 1.0); x[1] <- cx_make(1.0, 0.0);
+    st <- cxnn_softmax_magnitude(x[0:2], sm[0:2]); dth_st(st); dth_f(sm[0]); dth_f(sm[1]); tk_nl();
+    x[0] <- cx_zero(); x[1] <- cx_make(0.0, 1.0);
+    cxnn_softmax_magnitude(x[0:2], sm[0:2]); dth_f(sm[0]); dth_f(sm[1]); tk_nl();
+    $ret tk_finish();
+}

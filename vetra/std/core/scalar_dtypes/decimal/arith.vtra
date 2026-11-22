@@ -32,6 +32,34 @@ $fn:"dc_add_exact"(&Dec a, &Dec b, bool nb, int64 rounding, &Dec out) -> int64 {
     $if (dm_is_zero(z[0:200], nz) && a.sign == sb) { r.sign <- a.sign; }
     *out <- r; $ret DEC_OK;
 }
+# a +- b when the exponents are so far apart that the exact alignment does not fit: the smaller operand only matters as a sticky digit below the rounding position (or not at all when it is zero)
+$fn:"dc_add_far"(&Dec a, &Dec b, bool nb, &DecCtx c, &Dec out) -> int64 {
+    $var: bool sb <- b.sign; $if (nb) { sb <- !b.sign; }
+    $var: bool za <- dc_is_zero(a); $var: bool zb <- dc_is_zero(b); $var: Dec r <- dc_zero(); $var: int64 s <- 0;
+    $if (za && zb) {
+        r.exp <- a.exp; $if (b.exp < r.exp) { r.exp <- b.exp; }
+        r.sign <- a.sign; $if (a.sign != sb) { r.sign <- c.rounding == DEC_ROUND_FLOOR; }
+        *out <- r; $ret DEC_OK;
+    }
+    $var: bool abig <- zb; $if (!za && !zb) { abig <- dc_adjusted(a) >= dc_adjusted(b); }
+    $var: Dec big <- *b; $var: Dec small <- *a; $var: bool ssg <- a.sign; $var: bool bsg <- sb;
+    $if (abig) { big <- *a; small <- *b; ssg <- sb; bsg <- a.sign; }
+    $if (dc_is_zero(&small)) {
+        r <- big; r.sign <- bsg;
+        $var: uint64 pad <- 0; $if (big.ndig < c.prec) { pad <- c.prec - big.ndig; }
+        $var: uint64 i <- 0; $while (i < pad) { r.dig[big.ndig + i] <- 0; i += 1; }
+        r.ndig <- big.ndig + pad; r.exp <- big.exp - (pad as int64);
+        $ret dc_fix(&r, c, out);
+    }
+    $if (dc_adjusted(&big) - dc_adjusted(&small) <= (c.prec as int64) + 2) { $ret ERR_DEC_OVERFLOW; }
+    $var: Dec st <- dc_zero(); st.dig[0] <- 1; st.sign <- ssg;
+    $var: int64 e1 <- big.exp; $var: int64 e2 <- dc_adjusted(&big) - (c.prec as int64) - 3; $if (e2 < e1) { e1 <- e2; }
+    st.exp <- e1 - 1;
+    $var: Dec bb <- big; bb.sign <- bsg;
+    s <- dc_add_exact(&bb, &st, false, c.rounding, &r);
+    $if (s != 0) { $ret s; }
+    $ret dc_fix(&r, c, out);
+}
 $fn:"dc_addsub"(&Dec a, &Dec b, bool nb, &DecCtx c, &Dec out) -> int64 {
     $var: Dec nan; $var: int64 s <- dc_nan_in(a, b, &nan);
     $if (s < 0 || s == ERR_DEC_INVALID) { $ret ERR_DEC_INVALID; }
@@ -43,6 +71,7 @@ $fn:"dc_addsub"(&Dec a, &Dec b, bool nb, &DecCtx c, &Dec out) -> int64 {
     }
     $if (b.kind == DEC_INF) { *out <- dc_inf(sb); $ret DEC_OK; }
     $var: Dec r; s <- dc_add_exact(a, b, nb, c.rounding, &r);
+    $if (s == ERR_DEC_OVERFLOW) { $ret dc_add_far(a, b, nb, c, out); }
     $if (s != 0) { $ret s; }
     $ret dc_fix(&r, c, out);
 }

@@ -243,11 +243,6 @@ corrupt_units() {
             $tool < "$T/v.bin" > "$T/v.out" 2>/dev/null && cmp -s "$T/v.out" "$T/o.ref" && same=$((same + 1))
         done < "$T/flips.hex"
         tot=$((n * 8))
-        if [ "$c" = bz2 ]; then
-            # the randomised block flag (bit 7 of byte 14): the host decodes such a block, this library reports ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD (GAPS.md)
-            sed -n "$((14 * 8 + 8))p" "$T/flips.hex" | tr -d '\n' | xxd -r -p > "$T/v.bin"
-            $tool < "$T/v.bin" > "$T/v.out" 2>/dev/null && cmp -s "$T/v.out" "$T/o.ref" && same=$((same - 1))
-        fi
         echo "$c flips $tot same $same err $((tot - same)) diff 0 bad 0" >> "$OUT/corrupt.expect"
     done
     # snappy framed has no host tool: its sweep line is checked for diff 0 and bad 0 only by fuzz
@@ -255,6 +250,56 @@ corrupt_units() {
     instantiate fuzz.tpl fuzz.vtra "$T/rows_f"
 }
 
+roundtrip_zstd() {
+    for t in gzip awk; do have $t || return 1; done
+    f=$OUT/roundtrip_zstd.expect; : > "$f"
+    for k in z a s r t m w v; do
+        for n in 0 1 2 3 13 258 4097 70000 140000; do
+            rt_line "$f" "zstd_fast_$k${n}_5" $k $n
+            for v in 1 3 9 19; do rt_line "$f" "zstd_lvl_$k${n}_$v" $k $n; done
+        done
+    done
+}
+dictionary_zstd() {
+    for t in gzip awk; do have $t || return 1; done
+    f=$OUT/dictionary_zstd.expect; : > "$f"
+    rt_line "$f" "zdict_host_t600" t 600
+    echo "zdict_host_nodict ERR_COMP_DICTIONARY_MISMATCH" >> "$f"
+    rt_line "$f" "zdict_ent_t600_3" t 600
+    rt_line "$f" "zdict_ent_t600_1" t 600
+    rt_line "$f" "zdict_ent_t5000_3" t 5000
+    rt_line "$f" "zdict_ent_t70000_9" t 70000
+    rt_line "$f" "zdict_ent_r3000_3" r 3000
+    rt_line "$f" "zdict_ent_z1000_19" z 1000
+    rt_line "$f" "zdict_ent_t1_3" t 1
+    echo "zdict_ours_nodict ERR_COMP_DICTIONARY_MISMATCH" >> "$f"
+    rt_line "$f" "zdict_raw_t600_3" t 600
+    rt_line "$f" "zdict_raw_t70000_12" t 70000
+    rt_line "$f" "zdict_raw_v70000_1" v 70000
+    echo "zdict_short ERR_COMP_CORRUPT_HEADER_OR_MAGIC" >> "$f"
+    echo "zdict_header_only ERR_COMP_CORRUPT_HEADER_OR_MAGIC" >> "$f"
+    echo "zdict_id_zero ERR_COMP_CORRUPT_HEADER_OR_MAGIC" >> "$f"
+}
+limits_zstd() {
+    f=$OUT/limits_zstd.expect
+    cat > "$f" <<'EOT'
+level_high ERR_COMP_INVALID_LEVEL_OR_WBITS
+level_low ERR_COMP_INVALID_LEVEL_OR_WBITS
+level_max OK
+level_min OK
+level_min_decode OK
+size_probe OK
+size_sweep 0
+size_exact OK
+bound_random OK
+bound_random_decode OK
+bound_random_same 11
+skippable OK
+skippable_len 18
+skippable_small ERR_COMP_DST_BUFFER_TOO_SMALL
+skippable_nibble ERR_COMP_INVALID_LEVEL_OR_WBITS
+EOT
+}
 errors_expect() {
     awk '/^    ERR_COMP_[A-Z_]+ += [0-9]+,?$/ { n = $1; v = $3; sub(/,/, "", v); print n " " v }' "$HERE/../../../../../docs/std/core/std-compress-library.md" > "$OUT/errors.expect"
     echo "OK 0" >> "$OUT/errors.expect"
@@ -269,6 +314,9 @@ roundtrip_lz || true
 roundtrip_lzma || true
 roundtrip_bzip || true
 roundtrip_vlz || true
+roundtrip_zstd || true
+dictionary_zstd || true
+limits_zstd || true
 roundtrip_deflate || true
 fixtures_check || rc=1
 vector_units || true

@@ -1,0 +1,62 @@
+$lang: 1;
+# emit_zstd_tool : the Zstandard side of crosscheck_zstd.sh. Standard input: one header line "<mode> <level> <checksum> <kind> <n> <dictlen>" then dictlen dictionary bytes,
+# then (mode d) the frame. Mode e writes the frame our encoder makes for the generator bytes (ckit kind and length n) with the dictionary; mode d writes the bytes our decoder
+# makes of the frame with the dictionary. Exit 1 when the library reports an error.
+$import: $ck::ckit;
+$import: $sc::compress;
+$buf[uint8:600000] ein;
+$buf[uint8:262144] edata;
+$buf[uint8:600000] eout;
+$static: CompZstdEnc zenc;
+$static: CompZstd zdec;
+$fn:"num"(&uint64 p, &int64 v) {
+    $var: bool neg <- false;
+    $var: int64 r <- 0;
+    $while (ein[*p] == ' ') { *p <- *p + 1; }
+    $if (ein[*p] == '-') { neg <- true; *p <- *p + 1; }
+    $while (ein[*p] >= '0' && ein[*p] <= '9') { r <- r * 10 + (ein[*p] as int64 - 48); *p <- *p + 1; }
+    $if (neg) { r <- 0 - r; }
+    *v <- r;
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 mode <- 0;
+    $var: int64 level <- 0;
+    $var: int64 sum <- 0;
+    $var: int64 kind <- 0;
+    $var: int64 n <- 0;
+    $var: int64 dl <- 0;
+    $var: uint64 ol <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 d0 <- 0;
+    $var: uint64 end <- 0;
+    $while (got < 600000) {
+        r <- $sys_read(0, ein[got:600000], 600000 - got);
+        $if (r <= 0) { $break; }
+        got += r as uint64;
+    }
+    $if (got < 8) { $ret 2; }
+    mode <- ein[0] as uint64;
+    p <- 1;
+    num(&p, &level); num(&p, &sum);
+    $while (ein[p] == ' ') { p += 1; }
+    kind <- ein[p] as int64; p += 1;
+    num(&p, &n); num(&p, &dl);
+    p += 1;
+    d0 <- p;
+    end <- d0 + (dl as uint64);
+    $if (end > got) { $ret 2; }
+    $if (mode == 'e') {
+        $if (n > 262144) { $ret 2; }
+        ck_gen(kind as uint64, n as uint64, edata[0:n as uint64]);
+        st <- compress_zstd_compress_ws(&zenc, &zdec, edata[0:n as uint64], eout[0:600000], ein[d0:end], level, sum != 0, &ol);
+    } $else $if (mode == 'd') {
+        st <- compress_zstd_decompress_dict(&zdec, ein[end:got], eout[0:600000], ein[d0:end], 0, &ol);
+    } $else { $ret 2; }
+    $if (st != 0) { $ret 1; }
+    $sys_write(1, eout, ol);
+    $ret 0;
+}

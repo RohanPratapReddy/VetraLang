@@ -1,0 +1,23 @@
+$lang: 1;
+# bz_decode_tool : reads a bzip2 stream from standard input and writes the bytes of the library decoder to standard output (exit status 1 on a decoder error, 3 on
+# a bad input size); the crosscheck of bz_random.sh compares its output with the original bytes.
+$import: $ck::ckit;
+$import: $sc::compress;
+$buf[uint8:600000] bin;
+$buf[uint8:600000] bout;
+$static: CompBz dz;
+$fn:"main"() -> int64 {
+    $var: uint64 total <- 0;
+    $var: int64 got <- 1;
+    $var: uint64 ol <- 0;
+    $var: int64 st <- 0;
+    $while (got > 0 && total < 600000) {
+        got <- $sys_read(0, bin[total:600000], 600000 - total);
+        $if (got > 0) { total += got as uint64; }
+    }
+    $if (total == 0 || total >= 600000) { $ret 3; }
+    st <- compress_bzip_two_decompress(&dz, bin[0:total], bout[0:600000], 0, &ol);
+    $if (st != 0) { $ret 1; }
+    $sys_write(1, bout, ol);
+    $ret 0;
+}

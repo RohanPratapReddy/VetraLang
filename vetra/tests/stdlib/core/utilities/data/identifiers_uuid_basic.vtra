@@ -27,6 +27,26 @@ $fn:"main"() -> int64 {
     u <- uuid_v_custom(1, 2, 3); show("v_custom", &u); w <- uuid_nil(); $var: Uuid mx <- uuid_max();
     tk_check("nil_max", uuid_is_nil(&w) && uuid_is_max(&mx) && uuid_cmp(&w, &mx) == 0 - 1);
     tk_check("v_random_from", uuid_v_random_from(b[0:16], &u) == 0 && uuid_version(&u) == 4);
-    tk_check("stubs", uuid_v_random(&u) == UUID_ERR_ENTROPY_UNAVAILABLE && uuid_v_time(&u) == UUID_ERR_CLOCK_UNAVAILABLE);
+    # generators that read the clock and the entropy source
+    $var: Uuid p <- uuid_nil(); $var: Uuid q <- uuid_nil(); $var: int64 i <- 0; $var: int64 inc <- 1; $var: int64 diff <- 0; $var: uint64 nd <- 0;
+    tk_check("v_random", uuid_v_random(&p) == 0 && uuid_v_random(&q) == 0 && uuid_version(&p) == 4 && uuid_variant(&p) == UUID_VARIANT_RFC && !uuid_eq(&p, &q) && uuid_is_safe(&p) == UUID_SAFE_UNKNOWN);
+    tk_check("generate_time", uuid_v_time(&p) == 0 && uuid_version(&p) == 1 && uuid_variant(&p) == UUID_VARIANT_RFC && uuid_is_safe(&p) == UUID_SAFE_UNSAFE && uuid_time(&p) > 0x01EF000000000000 && uuid_time(&p) < 0x0210000000000000);
+    nd <- uuid_get_node();
+    tk_check("v_time_node", uuid_node(&p) == nd && (nd & 0x010000000000) != 0 && nd == uuid_get_node());
+    i <- 0; $while (i < 300) {
+        uuid_v_time_ordered(&q); $if (uuid_version(&q) != 6 || uuid_cmp(&p, &q) != 0 - 1 && i > 0) { inc <- 0; }
+        p <- q; i += 1;
+    }
+    tk_check("v_time_ordered_increases", inc == 1);
+    inc <- 1; i <- 0; $while (i < 300) { uuid_v_unix_ordered(&q); $if (uuid_version(&q) != 7 || (i > 0 && uuid_cmp(&p, &q) != 0 - 1)) { inc <- 0; } p <- q; i += 1; }
+    tk_check("v_unix_ordered_strictly_increases", inc == 1);
+    tk_check("v_unix_ordered_clock", uuid_time(&q) > 1700000000000 && uuid_time(&q) < 4102444800000);
+    tk_check("v_time_unique", uuid_v_time(&p) == 0 && uuid_v_time(&q) == 0 && !uuid_eq(&p, &q));
+    tk_check("is_safe_value_built", uuid_is_safe(&u) == UUID_SAFE_UNKNOWN && uuid_is_safe(&w) == UUID_SAFE_UNKNOWN);
+    # random fill of a buffer longer than sixteen bytes, and of an empty buffer
+    $var: Arr[uint8:300] big; $var: uint64 zeros <- 0; i <- 0;
+    tk_check("random_fill_big", uuid_random_fill(big[0:300]) == 0 && uuid_random_fill(big[0:0]) == 0);
+    $while (i < 300) { $if (big[i] == 0) { zeros += 1; } i += 1; }
+    tk_check("random_fill_filled", zeros < 20);
     $ret tk_finish();
 }

@@ -5,13 +5,14 @@ $lang: 1;
 #   $struct:CompBz   decoder workspace: the block vector of 900000 words (about 3.6 MiB), selectors and tables; declare it `$static:`
 #   compress_bzip_two_decompress(&CompBz z, &[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64
 #   compress_bzip_two_decompress_single(...)   same arguments; exactly one stream (trailing bytes, also a second stream, are ERR_COMP_CORRUPT_HEADER_OR_MAGIC); the mode form takes a bool single before out_len
-#         ERR_COMP_CORRUPT_HEADER_OR_MAGIC (magic, level digit, origin pointer, tables, selectors, symbol out of range, block too large, randomised blocks are
-#         ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD), ERR_COMP_CHECKSUM_MISMATCH (block or stream CRC), ERR_COMP_TRUNCATED_STREAM,
+#         ERR_COMP_CORRUPT_HEADER_OR_MAGIC (magic, level digit, origin pointer, tables, selectors, symbol out of range, block too large; randomised blocks are decoded with the reference table),
+#         ERR_COMP_CHECKSUM_MISMATCH (block or stream CRC), ERR_COMP_TRUNCATED_STREAM,
 #         ERR_COMP_DST_BUFFER_TOO_SMALL, ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED. Bytes after the last stream that do not start another stream are corrupt.
 $import: ../errors;
 $import: ../support/checksum;
 $import: ../flate/bitio;
 $import: ../flate/huffman;
+$import: ./random_table;
 
 $struct:CompBz {
     Arr[uint32:900000] tt;
@@ -23,6 +24,7 @@ $struct:CompBz {
     Arr[uint64:258] freq;
     Arr[uint64:257] cf;
     Arr[CompHuff:6] hd;
+    uint64 rnd;
 }
 
 # decodes one block into z.tt (low byte = symbol) and returns the number of symbols in *nblock; status 0 or an error
@@ -50,7 +52,7 @@ $fn:"compress_bz_block"(&CompBz z, &CompBitsMsb b, uint64 bsize, &uint64 nblock,
     $var: uint64 idx <- 0;
     $var: uint64 maxl <- 0;
     $var: Arr[CompHuff:6] hdummy;
-    $if (compress_msb_get(b, 1) != 0) { $ret ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD; }
+    z.rnd <- compress_msb_get(b, 1);
     *origptr <- compress_msb_get(b, 24);
     used16 <- compress_msb_get(b, 16);
     i <- 0;
@@ -181,6 +183,8 @@ $fn:"compress_bzip_two_decompress_mode"(&CompBz z, &[uint8] src, &[uint8] dst, u
     $var: uint64 run <- 0;
     $var: uint64 cnt <- 0;
     $var: uint64 ostart <- 0;
+    $var: uint64 rn <- 0;
+    $var: uint64 rt <- 0;
     $var: uint64 t <- 0;
     $var: uint64 at <- 0;
     $var: int64 st <- 0;
@@ -222,13 +226,18 @@ $fn:"compress_bzip_two_decompress_mode"(&CompBz z, &[uint8] src, &[uint8] dst, u
                 i += 1;
             }
             tpos <- (z.tt[orig] as uint64) >&s 8;
-            ostart <- oe;
+            ostart <- oe; rn <- 0; rt <- 0;
             prev <- 256;
             run <- 0;
             i <- 0;
             $while (i < nb) {
                 t <- z.tt[tpos] as uint64;
                 ch <- t & 255;
+                $if (z.rnd != 0) {
+                    $if (rn == 0) { rn <- compress_bz_rnums[rt]; rt += 1; $if (rt == 512) { rt <- 0; } }
+                    rn -= 1;
+                    $if (rn == 1) { ch <- ch ^ 1; }
+                }
                 tpos <- t >&s 8;
                 i += 1;
                 $if (run == 4) {

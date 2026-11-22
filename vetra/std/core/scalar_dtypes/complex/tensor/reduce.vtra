@@ -1,0 +1,56 @@
+$lang: 8;
+# reduce.vtra : element wise product, running sums, norms, extrema by magnitude, axis sums and flat indexing of row-major tensors (doc 2, 8 to 12 elementary parts).
+$import: ../base;
+$import: ../errors;
+$fn:"cxt_hadamard"(&[Cmplx] a, &[Cmplx] b, &[Cmplx] out) -> int64 {
+    $if (a.len != b.len || out.len != a.len) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 i <- 0; $while (i < a.len) { out[i] <- cx_mul(a[i], b[i]); i += 1; }
+    $ret CX_OK;
+}
+$fn:"cxt_cumsum"(&[Cmplx] a, &[Cmplx] out) -> int64 {
+    $if (out.len != a.len) { $ret ERR_CMPLX_LENGTH; }
+    $var: Cmplx s <- cx_zero(); $var: uint64 i <- 0; $while (i < a.len) { s <- cx_add(s, a[i]); out[i] <- s; i += 1; }
+    $ret CX_OK;
+}
+$fn:"cxt_cumprod"(&[Cmplx] a, &[Cmplx] out) -> int64 {
+    $if (out.len != a.len) { $ret ERR_CMPLX_LENGTH; }
+    $var: Cmplx s <- cx_one(); $var: uint64 i <- 0; $while (i < a.len) { s <- cx_mul(s, a[i]); out[i] <- s; i += 1; }
+    $ret CX_OK;
+}
+$fn:"cxt_norm_l1"(&[Cmplx] a) -> float64 { $var: float64 s <- 0.0; $var: uint64 i <- 0; $while (i < a.len) { s <- s + cx_mag(a[i]); i += 1; } $ret s; }
+$fn:"cxt_norm_inf"(&[Cmplx] a) -> float64 { $var: float64 s <- 0.0; $var: uint64 i <- 0; $while (i < a.len) { $if (cx_mag(a[i]) > s) { s <- cx_mag(a[i]); } i += 1; } $ret s; }
+# index of the first element of largest (smallest) magnitude; empty input answers ERR_CMPLX_LENGTH
+$fn:"cxt_argmax_mag"(&[Cmplx] a, &uint64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 b <- 0; $var: uint64 i <- 1; $while (i < a.len) { $if (cx_mag_sq(a[i]) > cx_mag_sq(a[b])) { b <- i; } i += 1; }
+    *out <- b; $ret CX_OK;
+}
+$fn:"cxt_argmin_mag"(&[Cmplx] a, &uint64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 b <- 0; $var: uint64 i <- 1; $while (i < a.len) { $if (cx_mag_sq(a[i]) < cx_mag_sq(a[b])) { b <- i; } i += 1; }
+    *out <- b; $ret CX_OK;
+}
+# sum along rows (out has m entries) and along columns (out has n entries) of an m by n matrix
+$fn:"cxt_sum_rows"(&[Cmplx] a, uint64 m, uint64 n, &[Cmplx] out) -> int64 {
+    $if (a.len != m * n || out.len != m) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: Cmplx s <- cx_zero();
+    $while (i < m) { s <- cx_zero(); j <- 0; $while (j < n) { s <- cx_add(s, a[i * n + j]); j += 1; } out[i] <- s; i += 1; }
+    $ret CX_OK;
+}
+$fn:"cxt_sum_cols"(&[Cmplx] a, uint64 m, uint64 n, &[Cmplx] out) -> int64 {
+    $if (a.len != m * n || out.len != n) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: Cmplx s <- cx_zero();
+    $while (j < n) { s <- cx_zero(); i <- 0; $while (i < m) { s <- cx_add(s, a[i * n + j]); i += 1; } out[j] <- s; j += 1; }
+    $ret CX_OK;
+}
+# flat offset of (row, col) in a matrix with ncols columns; out of range answers ERR_CMPLX_LENGTH
+$fn:"cxt_offset"(uint64 row, uint64 col, uint64 nrows, uint64 ncols, &uint64 out) -> int64 {
+    $if (row >= nrows || col >= ncols) { $ret ERR_CMPLX_LENGTH; }
+    *out <- row * ncols + col; $ret CX_OK;
+}
+# reverse and rotate copies
+$fn:"cxt_reverse"(&[Cmplx] a, &[Cmplx] out) -> int64 {
+    $if (out.len != a.len) { $ret ERR_CMPLX_LENGTH; }
+    $var: uint64 i <- 0; $while (i < a.len) { out[a.len - 1 - i] <- a[i]; i += 1; }
+    $ret CX_OK;
+}

@@ -1,0 +1,138 @@
+$lang: 8;
+# kernels.vtra : the nine kernel density kernels of Python statistics.kde (normal, logistic, sigmoid, rectangular, triangular, parabolic, quartic, triweight, cosine): density, cumulative distribution and inverse cumulative distribution per kernel code (KDE_* constants of gated), kernel density at a point (density and cumulative), draws from the estimate, and rank correlation.
+$import: ./errors;
+$import: ./gated;
+$import: ./floats;
+# sine by reduction to [-pi, pi] and the Maclaurin series
+$fn:"stats_fsin"(float64 x) -> float64 {
+    $var: float64 t <- x / 6.283185307179586; $var: int64 k <- t as int64;
+    $var: float64 kf <- k as float64;
+    $if (t - kf > 0.5) { kf <- kf + 1.0; }
+    $if (t - kf < -0.5) { kf <- kf - 1.0; }
+    $var: float64 r <- (x - kf * 6.283185307179586) - kf * (2.449293598294706 / 10000000000000000.0);
+    $var: float64 r2 <- r * r; $var: float64 term <- r; $var: float64 s <- r; $var: int64 i <- 1;
+    $while (i < 14) { term <- 0.0 - term * r2 / (((2 * i) * (2 * i + 1)) as float64); s <- s + term; i += 1; }
+    $ret s;
+}
+$fn:"stats_fatan"(float64 x) -> float64 {
+    $if (x < 0.0) { $ret 0.0 - stats_fatan(0.0 - x); }
+    $if (x > 1.0) { $ret 1.570796326794897 - stats_fatan(1.0 / x); }
+    $var: float64 y <- x; $var: int64 h <- 0;
+    $while (h < 3) { y <- y / (1.0 + sqrt(1.0 + y * y)); h += 1; }
+    $var: float64 y2 <- y * y; $var: float64 term <- y; $var: float64 s <- y; $var: int64 i <- 1;
+    $while (i < 16) { term <- 0.0 - term * y2; s <- s + term / ((2 * i + 1) as float64); i += 1; }
+    $ret 8.0 * s;
+}
+$fn:"stats_fasin"(float64 x) -> float64 {
+    $if (x >= 1.0) { $ret 1.570796326794897; }
+    $if (x <= -1.0) { $ret -1.570796326794897; }
+    $ret stats_fatan(x / sqrt((1.0 - x) * (1.0 + x)));
+}
+# kernel density at u (support [-1, 1] for the compact kernels)
+$fn:"stats_kernel_pdf"(int64 kernel, float64 u) -> float64 {
+    $var: float64 a <- fabs(u); $var: float64 w <- 0.0;
+    $if (kernel == KDE_NORMAL) { $ret 0.3989422804014327 * stats_fexp(-0.5 * u * u); }
+    $if (kernel == KDE_LOGISTIC) { $ret 1.0 / (stats_fexp(a) + 2.0 + stats_fexp(0.0 - a)); }
+    $if (kernel == KDE_SIGMOID) { $ret 0.6366197723675814 / (stats_fexp(a) + stats_fexp(0.0 - a)); }
+    $if (a > 1.0) { $ret 0.0; }
+    $if (kernel == KDE_RECTANGULAR) { $ret 0.5; }
+    $if (kernel == KDE_TRIANGULAR) { $ret 1.0 - a; }
+    w <- 1.0 - u * u;
+    $if (kernel == KDE_PARABOLIC) { $ret 0.75 * w; }
+    $if (kernel == KDE_QUARTIC) { $ret 0.9375 * w * w; }
+    $if (kernel == KDE_TRIWEIGHT) { $ret 1.09375 * w * w * w; }
+    $ret 0.7853981633974483 * stats_fsin(1.570796326794897 * (u + 1.0)) ;
+}
+# cumulative distribution of the kernel at u
+$fn:"stats_kernel_cdf"(int64 kernel, float64 u) -> float64 {
+    $var: float64 u2 <- u * u;
+    $if (kernel == KDE_NORMAL) { $ret 0.5 * (1.0 + stats_erf(u / 1.414213562373095)); }
+    $if (kernel == KDE_LOGISTIC) { $ret 1.0 / (1.0 + stats_fexp(0.0 - u)); }
+    $if (kernel == KDE_SIGMOID) { $ret 0.6366197723675814 * stats_fatan(stats_fexp(u)); }
+    $if (u <= -1.0) { $ret 0.0; }
+    $if (u >= 1.0) { $ret 1.0; }
+    $if (kernel == KDE_RECTANGULAR) { $ret 0.5 * (u + 1.0); }
+    $if (kernel == KDE_TRIANGULAR) {
+        $if (u < 0.0) { $ret 0.5 * (1.0 + u) * (1.0 + u); }
+        $ret 1.0 - 0.5 * (1.0 - u) * (1.0 - u);
+    }
+    $if (kernel == KDE_PARABOLIC) { $ret 0.5 + 0.25 * (3.0 * u - u * u2); }
+    $if (kernel == KDE_QUARTIC) { $ret 0.5 + 0.9375 * (u - 0.6666666666666666 * u * u2 + 0.2 * u * u2 * u2); }
+    $if (kernel == KDE_TRIWEIGHT) { $ret 0.5 + 1.09375 * (u - u * u2 + 0.6 * u * u2 * u2 - 0.1428571428571429 * u * u2 * u2 * u2); }
+    $ret 0.5 + 0.5 * stats_fsin(1.570796326794897 * u);
+}
+# inverse cumulative distribution (p in (0, 1)): closed forms where they exist, bisection of the cdf for the quartic and triweight kernels
+$fn:"stats_kernel_inv_cdf"(int64 kernel, float64 p) -> float64 {
+    $if (kernel == KDE_NORMAL) { $ret stats_std_inv_cdf(p); }
+    $if (kernel == KDE_LOGISTIC) { $ret stats_flog(p / (1.0 - p)); }
+    $if (kernel == KDE_SIGMOID) { $ret stats_flog(stats_fsin(1.570796326794897 * p) / stats_fsin(1.570796326794897 * (1.0 - p))); }
+    $if (kernel == KDE_RECTANGULAR) { $ret 2.0 * p - 1.0; }
+    $if (kernel == KDE_TRIANGULAR) { $if (p < 0.5) { $ret sqrt(2.0 * p) - 1.0; } $ret 1.0 - sqrt(2.0 * (1.0 - p)); }
+    $if (kernel == KDE_PARABOLIC) { $ret 2.0 * stats_fsin(stats_fasin(2.0 * p - 1.0) / 3.0); }
+    $if (kernel == KDE_COSINE) { $ret 0.6366197723675814 * stats_fasin(2.0 * p - 1.0); }
+    $var: float64 lo <- -1.0; $var: float64 hi <- 1.0; $var: float64 mid <- 0.0; $var: int64 i <- 0;
+    $while (i < 60) {
+        mid <- 0.5 * (lo + hi);
+        $if (stats_kernel_cdf(kernel, mid) < p) { lo <- mid; } $else { hi <- mid; }
+        i += 1;
+    }
+    $ret 0.5 * (lo + hi);
+}
+$fn:"stats_kernel_valid"(int64 kernel) -> bool { $ret kernel >= KDE_NORMAL && kernel <= KDE_COSINE; }
+# density estimate at x: (1 / (n h)) * sum k((x - a_i) / h)
+$fn:"stats_kde"(&[float64] a, float64 h, int64 kernel, float64 x, &float64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    $if (h <= 0.0) { $ret ERR_STATS_BAD_PARAM; }
+    $if (!stats_kernel_valid(kernel)) { $ret ERR_STATS_BAD_PARAM; }
+    $var: float64 s <- 0.0; $var: uint64 i <- 0;
+    $while (i < a.len) { s <- s + stats_kernel_pdf(kernel, (x - a[i]) / h); i += 1; }
+    *out <- s / ((a.len as float64) * h);
+    $ret STATS_OK;
+}
+# cumulative estimate at x: (1 / n) * sum K((x - a_i) / h)
+$fn:"stats_kde_cumulative"(&[float64] a, float64 h, int64 kernel, float64 x, &float64 out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    $if (h <= 0.0) { $ret ERR_STATS_BAD_PARAM; }
+    $if (!stats_kernel_valid(kernel)) { $ret ERR_STATS_BAD_PARAM; }
+    $var: float64 s <- 0.0; $var: uint64 i <- 0;
+    $while (i < a.len) { s <- s + stats_kernel_cdf(kernel, (x - a[i]) / h); i += 1; }
+    *out <- s / (a.len as float64);
+    $ret STATS_OK;
+}
+# draws from the estimate: a random data point plus h times a draw of the kernel (inverse cdf of a uniform)
+$fn:"stats_kde_random"(&[float64] a, float64 h, int64 kernel, &StatsRng g, &[float64] out) -> int64 {
+    $if (a.len == 0) { $ret ERR_STATS_EMPTY; }
+    $if (h <= 0.0) { $ret ERR_STATS_BAD_PARAM; }
+    $if (!stats_kernel_valid(kernel)) { $ret ERR_STATS_BAD_PARAM; }
+    $var: uint64 i <- 0; $var: uint64 k <- 0;
+    $while (i < out.len) {
+        k <- ((stats_rng_uniform(g) * (a.len as float64)) as uint64) % a.len;
+        out[i] <- a[k] + h * stats_kernel_inv_cdf(kernel, stats_rng_uniform(g)); i += 1;
+    }
+    $ret STATS_OK;
+}
+# average rank (1 based) of element i among all of a: ties share the mean of their positions
+$fn:"stats_rank_of"(&[float64] a, uint64 i) -> float64 {
+    $var: uint64 less <- 0; $var: uint64 same <- 0; $var: uint64 j <- 0;
+    $while (j < a.len) { $if (a[j] < a[i]) { less += 1; } $else $if (a[j] == a[i]) { same += 1; } j += 1; }
+    $ret (less as float64) + ((same + 1) as float64) * 0.5;
+}
+# Spearman rank correlation: the linear correlation of the average ranks (no scratch storage, quadratic time)
+$fn:"stats_fcorrelation_ranked"(&[float64] x, &[float64] y, &float64 out) -> int64 {
+    $if (x.len != y.len) { $ret ERR_STATS_LENGTH_MISMATCH; }
+    $if (x.len < 2) { $ret ERR_STATS_TOO_FEW; }
+    $var: float64 m <- ((x.len + 1) as float64) * 0.5; $var: float64 sxy <- 0.0; $var: float64 sxx <- 0.0; $var: float64 syy <- 0.0;
+    $var: float64 dx <- 0.0; $var: float64 dy <- 0.0; $var: uint64 i <- 0;
+    $while (i < x.len) {
+        dx <- stats_rank_of(x, i) - m; dy <- stats_rank_of(y, i) - m;
+        sxy <- sxy + dx * dy; sxx <- sxx + dx * dx; syy <- syy + dy * dy; i += 1;
+    }
+    $if (sxx == 0.0 || syy == 0.0) { $ret ERR_STATS_DEGENERATE; }
+    *out <- sxy / sqrt(sxx * syy);
+    $ret STATS_OK;
+}
+$fn:"stats_correlation"(&[float64] x, &[float64] y, int64 method, &float64 out) -> int64 {
+    $if (method == CORRELATION_LINEAR) { $ret stats_fcorrelation(x, y, out); }
+    $if (method == CORRELATION_RANKED) { $ret stats_fcorrelation_ranked(x, y, out); }
+    $ret ERR_STATS_BAD_PARAM;
+}

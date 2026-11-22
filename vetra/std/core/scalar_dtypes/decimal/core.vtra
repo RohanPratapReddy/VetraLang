@@ -5,8 +5,10 @@ $lang: 8;
 $import: ./errors;
 $import: ./digits;
 $struct:Dec { bool sign; uint8 kind; int64 exp; uint64 ndig; Arr[uint8:192] dig; }
-$struct:DecCtx { uint64 prec; int64 rounding; }
-$fn:"dc_ctx"(uint64 prec, int64 rounding) -> DecCtx { $var: DecCtx c; c.prec <- prec; c.rounding <- rounding; $ret c; }
+$struct:DecCtx { uint64 prec; int64 rounding; int64 emin; int64 emax; }
+$fn:"dc_ctx"(uint64 prec, int64 rounding) -> DecCtx { $var: DecCtx c; c.prec <- prec; c.rounding <- rounding; c.emin <- DEC_DEFAULT_EMIN; c.emax <- DEC_DEFAULT_EMAX; $ret c; }
+# exponent limits of a context: adjusted exponents above emax overflow, below emin are subnormal and are rounded to the quantum emin - prec + 1
+$fn:"dc_ctx_limits"(&DecCtx c, int64 emin, int64 emax) -> int64 { $if (emin > 0 || emax < 0 || emin < 0 - DEC_LIMIT_EXP || emax > DEC_LIMIT_EXP) { $ret ERR_DEC_BAD_PARAM; } c.emin <- emin; c.emax <- emax; $ret DEC_OK; }
 $fn:"dc_ctx_default"() -> DecCtx { $ret dc_ctx(DEC_DEFAULT_PREC, DEC_ROUND_HALF_EVEN); }
 $fn:"dc_zero"() -> Dec { $var: Dec d; d.sign <- false; d.kind <- DEC_FINITE; d.exp <- 0; d.ndig <- 1; d.dig[0] <- 0; $ret d; }
 $fn:"dc_inf"(bool sign) -> Dec { $var: Dec d <- dc_zero(); d.kind <- DEC_INF; d.sign <- sign; $ret d; }
@@ -27,8 +29,8 @@ $fn:"dc_is_infinite"(&Dec a) -> bool { $ret a.kind == DEC_INF; }
 $fn:"dc_is_finite"(&Dec a) -> bool { $ret a.kind == DEC_FINITE; }
 $fn:"dc_is_signed"(&Dec a) -> bool { $ret a.sign; }
 $fn:"dc_adjusted"(&Dec a) -> int64 { $ret a.exp + (a.ndig as int64) - 1; }
-$fn:"dc_is_normal"(&Dec a, &DecCtx c) -> bool { $ret a.kind == DEC_FINITE && !dc_is_zero(a); }
-$fn:"dc_is_subnormal"(&Dec a, &DecCtx c) -> bool { $ret false; }
+$fn:"dc_is_normal"(&Dec a, &DecCtx c) -> bool { $ret a.kind == DEC_FINITE && !dc_is_zero(a) && dc_adjusted(a) >= c.emin; }
+$fn:"dc_is_subnormal"(&Dec a, &DecCtx c) -> bool { $ret a.kind == DEC_FINITE && !dc_is_zero(a) && dc_adjusted(a) < c.emin; }
 $fn:"dc_is_canonical"(&Dec a) -> bool { $ret a.kind != DEC_FINITE || a.ndig == 1 || a.dig[0] != 0; }
 $fn:"dc_same_quantum"(&Dec a, &Dec b) -> bool {
     $if (a.kind != DEC_FINITE || b.kind != DEC_FINITE) { $ret a.kind == b.kind && a.kind != DEC_FINITE && (a.kind == DEC_INF || true); }
@@ -61,7 +63,7 @@ $fn:"dc_round_digits"(&[uint8] d, uint64 n, uint64 keep, int64 mode, bool sign, 
     }
     $ret;
 }
-# fix a finite value to the context precision (rounds when it has more digits)
+# fix a finite value to the context: round to the precision, overflow above emax, subnormal rounding to the quantum emin - prec + 1 below emin
 $fn:"dc_fix"(&Dec a, &DecCtx c, &Dec out) -> int64 {
     $var: Dec r <- *a;
     $if (a.kind == DEC_FINITE && a.ndig > c.prec) {
@@ -69,6 +71,27 @@ $fn:"dc_fix"(&Dec a, &DecCtx c, &Dec out) -> int64 {
         dc_round_digits(a.dig[0:192], a.ndig, c.prec, c.rounding, a.sign, t[0:192], &ea);
         $var: uint64 k <- 0; $while (k < c.prec) { r.dig[k] <- t[k]; k += 1; }
         r.ndig <- c.prec; r.exp <- a.exp + ea;
+    }
+    $if (r.kind == DEC_FINITE) {
+        $var: bool zero <- dm_is_zero(r.dig[0:192], r.ndig);
+        $if (!zero && dc_adjusted(&r) > c.emax) { $ret ERR_DEC_OVERFLOW; }
+        $var: int64 etiny <- c.emin - (c.prec as int64) + 1;
+        $if (r.exp < etiny) {
+            $if (zero) { r.exp <- etiny; r.ndig <- 1; r.dig[0] <- 0; }
+            $else {
+                $if (r.exp < etiny - (r.ndig as int64) - 2) { r.dig[0] <- 1; r.ndig <- 1; r.exp <- etiny - 2; }
+                $var: uint64 kd <- (etiny - r.exp) as uint64; $var: Arr[uint8:260] d; $var: Arr[uint8:260] t2; $var: uint64 n <- r.ndig; $var: uint64 pad <- 0; $var: int64 eb <- 0; $var: uint64 i <- 0;
+                $if (kd >= r.ndig) { pad <- kd + 1 - r.ndig; }
+                i <- 0; $while (i < pad) { d[i] <- 0; i += 1; }
+                i <- 0; $while (i < n) { d[pad + i] <- r.dig[i]; i += 1; }
+                n <- n + pad;
+                $var: uint64 keep <- n - kd; $var: uint64 kk <- keep;
+                dc_round_digits(d[0:260], n, keep, c.rounding, r.sign, t2[0:260], &eb);
+                $if (eb > (kd as int64)) { t2[keep] <- 0; kk <- keep + 1; }
+                i <- 0; $while (i < kk) { r.dig[i] <- t2[i]; i += 1; }
+                r.ndig <- dm_trim(r.dig[0:192], kk); r.exp <- etiny;
+            }
+        }
     }
     *out <- r; $ret DEC_OK;
 }
