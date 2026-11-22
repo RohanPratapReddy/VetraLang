@@ -241,3 +241,14 @@ Each section lists the asks of that agent with the number of rows the feature un
 - Float literals above 15 significant digits or with exponent below -22 are rejected; request full IEEE double literal syntax.
 - Only `sqrt` and `fabs` are float intrinsics; request `ln`, `exp`, `sin`, `cos`, `pow` (graph/kit/fmath carries `gln`, `gexp`).
 - `$handle` async tasks are needed for `spring_layout_async` and `max_weight_blossom_matching_async`.
+
+## Requests recorded by the math stub removal (advanced_math, numerics, transforms, signals, control)
+
+* **closures and function values as arguments**: the documents pass `Fn[float64(float64)]`, `Fn[$arr[float64](float64, &$arr[float64])]` and similar slots to quadrature, ODE, optimisation, MCMC and approximation pipelines. The built pipelines take the function as expression text of the symbolic arena (variables a to z; sin, cos, exp, log, + - * / ^), which excludes user functions with branches, loops or library calls such as Bessel functions; closures or function pointers would let `calc_execute_adaptive_gk_pipeline`, `comb_execute_nuts_hmc_posterior_pipeline`, `deq_execute_stiff_imex_pde_pipeline`, `root_execute_constrained_slsqp_pipeline` and `ser_execute_remez_aaa_approx_pipeline` take real callbacks.
+* **the state machine directive `$stmac` and `$struct: $state_*` states**: the five machines of the math documents (`advmath_solver_convergence_fsm`, `signal_acquisition_dsp_pipeline_fsm`, `transform_engine_pipeline_fsm`, `prng_entropy_seeding_fsm`) are built as pure transition functions over integer states and guard bit masks; the directive would give typed states with payload fields (`target_abs_tol`, `ring_seq_id`, ...) which the integer form cannot carry.
+* **generic element types (`Vec[T]`, `Mat[T]`, `$arr[T]`) and `Result[T, E]`**: every routine here is float64 or int64 with status codes and out parameters.
+* **async handles (`*_async` twins, `$await`)**: no `solve_ivp_async`, `minimize_async` or `quad_gk_async`; the synchronous pipelines are the only form.
+* **float32 and complex float value types**: complex values are separate re, im float64 parameters (`tr_cloggamma`, `num_cexp` and the Fourier rules return pairs).
+* **local `$buf` arrays inside functions**: scratch arrays are module level buffers, so the pipelines are not reentrant (one run at a time per module); a function local fixed size array would remove the hidden state.
+* **float literals of 17 digits**: a literal whose digits do not fit in 53 bits (digits as an integer above 2^53) or whose decimal scale exceeds 22 is rejected, so the Gauss-Kronrod nodes and weights are written as a 15 digit literal plus a small correction (`0.995657163025808 + 8.0735527280689 * 1.0e-17`).
+* **module private function names**: a test helper named `build` clashed with a library function of the same name in std/core (`wrong number of arguments in call` inside an unrelated file); module private names would avoid the clash.

@@ -1,0 +1,166 @@
+$lang: 6;
+# advanced_math/float/solvers/sampling.vtra : the no-U-turn Hamiltonian Monte Carlo sampler (Hoffman and Gelman, algorithm 3 with the step size search of algorithm 4 and the dual averaging of algorithm 6)
+# for a log density given as an expression of the symbolic arena (variables a, b, c ... in order). The gradient is the symbolic derivative; the generator is splitmix64 from the seed, so a seed fixes the chain.
+# Status: 0 ok, ADV_E_ARGUMENT (bad expression, dimension 1..8, lengths, warm up or sample counts), ADV_E_DOMAIN (the log density is not finite at the start point).
+$import: ../../common/gate;
+$import: ../../../numerics/float;
+$import: ../../../numerics/base;
+$import: ../symbolic;
+$buf[float64:26] nt_vars; $buf[int64:8] nt_g; $buf[float64:8] nt_gr;
+$buf[float64:320] nt_qm; $buf[float64:320] nt_pm; $buf[float64:320] nt_qp; $buf[float64:320] nt_pp; $buf[float64:320] nt_qn;
+$buf[float64:40] nt_n; $buf[float64:40] nt_a; $buf[float64:40] nt_na;
+$buf[float64:8] nt_sq; $buf[float64:8] nt_sp;
+$buf[float64:8] nt_tqm; $buf[float64:8] nt_tpm; $buf[float64:8] nt_tqp; $buf[float64:8] nt_tpp; $buf[float64:8] nt_q; $buf[float64:8] nt_qs; $buf[float64:8] nt_p;
+$buf[float64:8] nt_mean; $buf[float64:8] nt_m2;
+$static: int64 nt_e <- 0;
+$static: int64 nt_d <- 1;
+$static: uint64 nt_rng <- 0;
+$fn:"nt_uniform"() -> float64 { $var: uint64 z <- num_splitmix_next(&nt_rng); $ret (((z >&s 12) as float64) + 0.5) / 4503599627370496.0; }
+$fn:"nt_normal"() -> float64 {
+    $var: float64 u1 <- nt_uniform(); $var: float64 u2 <- nt_uniform();
+    $ret sqrt(0.0 - 2.0 * num_log(u1)) * num_cos(6.283185307179586 * u2);
+}
+# log density at q (-inf where the expression is undefined or not finite)
+$fn:"nt_logp"(&[float64] q) -> float64 {
+    $var: int64 i <- 0; $var: float64 v <- 0.0;
+    $while (i < nt_d) { nt_vars[i] <- q[i]; i <- i + 1; }
+    $if (sy_eval(nt_e, nt_vars[0:26], &v) != ADV_OK || num_isnan(v) || num_isinf(v)) { $ret 0.0 - num_f_inf(); }
+    $ret v;
+}
+$fn:"nt_grad"(&[float64] q, &[float64] g) -> int64 {
+    $var: int64 i <- 0; $var: float64 v <- 0.0;
+    $while (i < nt_d) { nt_vars[i] <- q[i]; i <- i + 1; }
+    i <- 0;
+    $while (i < nt_d) {
+        $if (sy_eval(nt_g[i], nt_vars[0:26], &v) != ADV_OK || num_isnan(v) || num_isinf(v)) { $ret ADV_E_DOMAIN; }
+        g[i] <- v; i <- i + 1;
+    }
+    $ret ADV_OK;
+}
+# one leapfrog step of size s (negative s runs backward); false when the gradient is undefined
+$fn:"nt_leap"(&[float64] q, &[float64] p, float64 s) -> bool {
+    $var: int64 i <- 0;
+    $if (nt_grad(q, nt_gr[0:8]) != ADV_OK) { $ret false; }
+    $while (i < nt_d) { p[i] <- p[i] + 0.5 * s * nt_gr[i]; q[i] <- q[i] + s * p[i]; i <- i + 1; }
+    $if (nt_grad(q, nt_gr[0:8]) != ADV_OK) { $ret false; }
+    i <- 0; $while (i < nt_d) { p[i] <- p[i] + 0.5 * s * nt_gr[i]; i <- i + 1; }
+    $ret true;
+}
+$fn:"nt_kinetic"(&[float64] p) -> float64 { $var: float64 s <- 0.0; $var: int64 i <- 0; $while (i < nt_d) { s <- s + p[i] * p[i]; i <- i + 1; } $ret 0.5 * s; }
+$fn:"nt_copy_slot"(int64 to, int64 from) {
+    $var: int64 i <- 0;
+    $while (i < 8) {
+        nt_qm[to * 8 + i] <- nt_qm[from * 8 + i]; nt_pm[to * 8 + i] <- nt_pm[from * 8 + i]; nt_qp[to * 8 + i] <- nt_qp[from * 8 + i];
+        nt_pp[to * 8 + i] <- nt_pp[from * 8 + i]; nt_qn[to * 8 + i] <- nt_qn[from * 8 + i]; i <- i + 1;
+    }
+    nt_n[to] <- nt_n[from]; nt_a[to] <- nt_a[from]; nt_na[to] <- nt_na[from];
+}
+# the tree of depth j in direction v (+1 or -1) from the state nt_sq, nt_sp; the result (edges, proposal, counts) is in slot; returns the continue flag
+$fn:"nt_build"(int64 slot, int64 j, int64 v, float64 eps, float64 logu, float64 h0) -> int64 {
+    $var: int64 i <- 0; $var: int64 o <- slot * 8;
+    $if (j == 0) {
+        $while (i < nt_d) { nt_qm[o + i] <- nt_sq[i]; nt_pm[o + i] <- nt_sp[i]; i <- i + 1; }
+        $var: bool ok <- nt_leap(nt_qm[o:o + 8], nt_pm[o:o + 8], (v as float64) * eps);
+        $var: float64 h <- 0.0 - num_f_inf();
+        $if (ok) { $var: float64 l <- nt_logp(nt_qm[o:o + 8]); $if (!num_isinf(l)) { h <- l - nt_kinetic(nt_pm[o:o + 8]); } }
+        $if (logu <= h) { nt_n[slot] <- 1.0; } $else { nt_n[slot] <- 0.0; }
+        nt_a[slot] <- 0.0; $if (!num_isinf(h)) { $var: float64 d <- h - h0; $if (d >= 0.0) { nt_a[slot] <- 1.0; } $else { nt_a[slot] <- num_exp(d); } }
+        nt_na[slot] <- 1.0; i <- 0;
+        $while (i < nt_d) { nt_qp[o + i] <- nt_qm[o + i]; nt_pp[o + i] <- nt_pm[o + i]; nt_qn[o + i] <- nt_qm[o + i]; i <- i + 1; }
+        $if (logu - 1000.0 < h) { $ret 1; }
+        $ret 0;
+    }
+    $var: int64 s1 <- nt_build(slot + 1, j - 1, v, eps, logu, h0);
+    nt_copy_slot(slot, slot + 1);
+    $if (s1 == 0) { $ret 0; }
+    $var: int64 o2 <- (slot + 2) * 8;
+    $if (v < 0) { i <- 0; $while (i < nt_d) { nt_sq[i] <- nt_qm[o + i]; nt_sp[i] <- nt_pm[o + i]; i <- i + 1; } }
+    $else { i <- 0; $while (i < nt_d) { nt_sq[i] <- nt_qp[o + i]; nt_sp[i] <- nt_pp[o + i]; i <- i + 1; } }
+    $var: int64 s2 <- nt_build(slot + 2, j - 1, v, eps, logu, h0);
+    $var: float64 n1 <- nt_n[slot]; $var: float64 n2 <- nt_n[slot + 2];
+    $if (n1 + n2 > 0.0 && nt_uniform() * (n1 + n2) < n2) { i <- 0; $while (i < nt_d) { nt_qn[o + i] <- nt_qn[o2 + i]; i <- i + 1; } }
+    $if (v < 0) { i <- 0; $while (i < nt_d) { nt_qm[o + i] <- nt_qm[o2 + i]; nt_pm[o + i] <- nt_pm[o2 + i]; i <- i + 1; } }
+    $else { i <- 0; $while (i < nt_d) { nt_qp[o + i] <- nt_qp[o2 + i]; nt_pp[o + i] <- nt_pp[o2 + i]; i <- i + 1; } }
+    nt_a[slot] <- nt_a[slot] + nt_a[slot + 2]; nt_na[slot] <- nt_na[slot] + nt_na[slot + 2]; nt_n[slot] <- n1 + n2;
+    $if (s2 == 0) { $ret 0; }
+    $var: float64 d1 <- 0.0; $var: float64 d2 <- 0.0; i <- 0;
+    $while (i < nt_d) { $var: float64 dq <- nt_qp[o + i] - nt_qm[o + i]; d1 <- d1 + dq * nt_pm[o + i]; d2 <- d2 + dq * nt_pp[o + i]; i <- i + 1; }
+    $if (d1 >= 0.0 && d2 >= 0.0) { $ret 1; }
+    $ret 0;
+}
+# one NUTS transition from nt_q with step eps: the new point is left in nt_q; returns the summed acceptance statistic and its count through the out parameters
+$fn:"nt_step"(float64 eps, &float64 asum, &float64 acount) {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 s <- 1; $var: float64 n <- 1.0;
+    $while (i < nt_d) { nt_p[i] <- nt_normal(); i <- i + 1; }
+    $var: float64 h0 <- nt_logp(nt_q[0:8]) - nt_kinetic(nt_p[0:8]);
+    $var: float64 logu <- h0 + num_log(nt_uniform());
+    i <- 0; $while (i < nt_d) { nt_tqm[i] <- nt_q[i]; nt_tqp[i] <- nt_q[i]; nt_tpm[i] <- nt_p[i]; nt_tpp[i] <- nt_p[i]; nt_qs[i] <- nt_q[i]; i <- i + 1; }
+    *asum <- 0.0; *acount <- 0.0;
+    $while (s == 1 && j < 10) {
+        $var: int64 v <- 1; $if (nt_uniform() < 0.5) { v <- 0 - 1; }
+        $if (v < 0) { i <- 0; $while (i < nt_d) { nt_sq[i] <- nt_tqm[i]; nt_sp[i] <- nt_tpm[i]; i <- i + 1; } }
+        $else { i <- 0; $while (i < nt_d) { nt_sq[i] <- nt_tqp[i]; nt_sp[i] <- nt_tpp[i]; i <- i + 1; } }
+        $var: int64 s2 <- nt_build(0, j, v, eps, logu, h0);
+        $if (v < 0) { i <- 0; $while (i < nt_d) { nt_tqm[i] <- nt_qm[i]; nt_tpm[i] <- nt_pm[i]; i <- i + 1; } }
+        $else { i <- 0; $while (i < nt_d) { nt_tqp[i] <- nt_qp[i]; nt_tpp[i] <- nt_pp[i]; i <- i + 1; } }
+        *asum <- *asum + nt_a[0]; *acount <- *acount + nt_na[0];
+        $if (s2 == 1 && nt_uniform() * n < nt_n[0]) { i <- 0; $while (i < nt_d) { nt_qs[i] <- nt_qn[i]; i <- i + 1; } }
+        n <- n + nt_n[0];
+        $var: float64 d1 <- 0.0; $var: float64 d2 <- 0.0; i <- 0;
+        $while (i < nt_d) { $var: float64 dq <- nt_tqp[i] - nt_tqm[i]; d1 <- d1 + dq * nt_tpm[i]; d2 <- d2 + dq * nt_tpp[i]; i <- i + 1; }
+        s <- 0; $if (s2 == 1 && d1 >= 0.0 && d2 >= 0.0) { s <- 1; }
+        j <- j + 1;
+    }
+    i <- 0; $while (i < nt_d) { nt_q[i] <- nt_qs[i]; i <- i + 1; }
+}
+# the step size search of algorithm 4 from the current point
+$fn:"nt_find_eps"() -> float64 {
+    $var: float64 eps <- 1.0; $var: int64 i <- 0; $var: int64 it <- 0;
+    $while (i < nt_d) { nt_p[i] <- nt_normal(); nt_sq[i] <- nt_q[i]; nt_sp[i] <- nt_p[i]; i <- i + 1; }
+    $var: float64 h0 <- nt_logp(nt_q[0:8]) - nt_kinetic(nt_p[0:8]);
+    $var: float64 a <- 1.0; $var: bool first <- true;
+    $while (it < 60) {
+        i <- 0; $while (i < nt_d) { nt_qm[i] <- nt_sq[i]; nt_pm[i] <- nt_sp[i]; i <- i + 1; }
+        $var: bool ok <- nt_leap(nt_qm[0:8], nt_pm[0:8], eps); $var: float64 h <- 0.0 - num_f_inf();
+        $if (ok) { $var: float64 l <- nt_logp(nt_qm[0:8]); $if (!num_isinf(l)) { h <- l - nt_kinetic(nt_pm[0:8]); } }
+        $var: float64 dh <- h - h0;
+        $if (first) { $if (dh > 0.0 - 0.6931471805599453) { a <- 1.0; } $else { a <- 0.0 - 1.0; } first <- false; }
+        $if (!(a * dh > 0.0 - a * 0.6931471805599453)) { $break; }
+        $if (a > 0.0) { eps <- eps * 2.0; } $else { eps <- eps * 0.5; }
+        it <- it + 1;
+    }
+    $ret eps;
+}
+# samples[k * dim + i]: draw k of variable i. summary: means (dim), variances (dim), the final step size, the mean acceptance statistic of the sampling draws.
+$fn:"comb_execute_nuts_hmc_posterior_pipeline"(str logp, int64 dim, &[float64] init, int64 warmup, int64 nsamples, uint64 seed, &[float64] samples, &[float64] summary) -> int64 {
+    $if (dim < 1 || dim > 8 || init.len < dim || warmup < 0 || nsamples < 1 || samples.len < dim * nsamples || summary.len < 2 * dim + 2) { $ret ADV_E_ARGUMENT; }
+    sy_reset(); $var: int64 st <- sy_parse(logp, &nt_e);
+    $if (st != ADV_OK) { $ret st; }
+    nt_d <- dim; nt_rng <- seed; $var: int64 i <- 0;
+    $while (i < dim) { nt_g[i] <- sy_diff(nt_e, i); $if (sy_cnt[1] != 0) { $ret ADV_E_OVERFLOW; } nt_q[i] <- init[i]; nt_mean[i] <- 0.0; nt_m2[i] <- 0.0; i <- i + 1; }
+    $if (num_isinf(nt_logp(nt_q[0:8]))) { $ret ADV_E_DOMAIN; }
+    $var: float64 eps <- nt_find_eps(); $var: float64 mu <- num_log(10.0 * eps); $var: float64 hbar <- 0.0; $var: float64 lebar <- 0.0;
+    $var: float64 asm <- 0.0; $var: float64 acn <- 0.0; $var: int64 m <- 1;
+    $while (m <= warmup) {
+        nt_step(eps, &asm, &acn);
+        $var: float64 mm <- m as float64; $var: float64 eta <- 1.0 / (mm + 10.0); $var: float64 alpha <- 0.0; $if (acn > 0.0) { alpha <- asm / acn; }
+        hbar <- (1.0 - eta) * hbar + eta * (0.8 - alpha);
+        $var: float64 le <- mu - sqrt(mm) / 0.05 * hbar; $var: float64 e2 <- num_pow(mm, 0.0 - 0.75);
+        lebar <- e2 * le + (1.0 - e2) * lebar; eps <- num_exp(le); m <- m + 1;
+    }
+    $if (warmup > 0) { eps <- num_exp(lebar); }
+    $var: float64 tot <- 0.0; $var: float64 cnt <- 0.0; $var: int64 k <- 0;
+    $while (k < nsamples) {
+        nt_step(eps, &asm, &acn); tot <- tot + asm; cnt <- cnt + acn; i <- 0;
+        $while (i < dim) {
+            samples[k * dim + i] <- nt_q[i];
+            $var: float64 dl <- nt_q[i] - nt_mean[i]; nt_mean[i] <- nt_mean[i] + dl / ((k + 1) as float64); nt_m2[i] <- nt_m2[i] + dl * (nt_q[i] - nt_mean[i]);
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    i <- 0;
+    $while (i < dim) { summary[i] <- nt_mean[i]; $if (nsamples > 1) { summary[dim + i] <- nt_m2[i] / ((nsamples - 1) as float64); } $else { summary[dim + i] <- 0.0; } i <- i + 1; }
+    summary[2 * dim] <- eps; summary[2 * dim + 1] <- tot / cnt;
+    $ret ADV_OK;
+}

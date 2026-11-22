@@ -1,0 +1,128 @@
+$lang: 6;
+# advanced_math/float/solvers/remez.vtra : the minimax (Remez exchange) polynomial approximation of an expression on [a, b] (degree 0..24): the reference starts at the Chebyshev extrema, each pass solves the
+# levelled error system sum c_j T_j(t_i) + (-1)^i E = f(x_i), then exchanges the reference for the alternating extrema of the error found on a dense grid and refined by golden section.
+# The polynomial is returned in the monomial basis of the mapped variable t = (2x - a - b) / (b - a) in [-1, 1]: p(x) = sum coef[j] t^j (the mapping keeps the coefficients well conditioned).
+# Status: 0 converged (equioscillation to a relative 1e-9), ADV_E_ARGUMENT (syntax, degree, interval, lengths), ADV_E_DOMAIN (the expression is not finite on the interval), ADV_E_SINGULAR (the levelled system is singular),
+# ADV_E_INEXACT (the extrema count or the pass limit failed: coef and the error hold the last pass).
+$import: ../../common/gate;
+$import: ../../../numerics/float;
+$import: ../symbolic;
+$buf[float64:26] rm_pa; $buf[float64:26] rm_pb; $buf[float64:26] rm_pn; $buf[float64:26] rm_vars; $buf[float64:32] rm_x; $buf[float64:32] rm_nx; $buf[float64:1100] rm_m; $buf[float64:26] rm_c; $buf[float64:26] rm_pw; $buf[float64:2048] rm_ex; $buf[float64:2048] rm_ee;
+$static: int64 rm_expr <- 0;
+$static: int64 rm_var <- 0;
+$buf[float64:2] rm_bd;
+$static: int64 rm_deg <- 1;
+$fn:"rm_f"(float64 x, &float64 out) -> int64 {
+    rm_vars[rm_var] <- x; $var: int64 st <- sy_eval(rm_expr, rm_vars[0:26], out);
+    $if (st != ADV_OK || num_isnan(*out) || num_isinf(*out)) { $ret ADV_E_DOMAIN; }
+    $ret ADV_OK;
+}
+$fn:"rm_t"(float64 x) -> float64 { $ret (2.0 * x - rm_bd[0] - rm_bd[1]) / (rm_bd[1] - rm_bd[0]); }
+# Chebyshev series value at t from rm_c[0 .. deg]
+$fn:"rm_cheb"(float64 t) -> float64 {
+    $var: float64 b1 <- 0.0; $var: float64 b2 <- 0.0; $var: int64 j <- rm_deg;
+    $while (j >= 1) { $var: float64 b0 <- 2.0 * t * b1 - b2 + rm_c[j]; b2 <- b1; b1 <- b0; j <- j - 1; }
+    $ret t * b1 - b2 + rm_c[0];
+}
+$fn:"rm_err"(float64 x, &float64 e) -> int64 { $var: float64 fv <- 0.0; $var: int64 st <- rm_f(x, &fv); $if (st != ADV_OK) { $ret st; } *e <- fv - rm_cheb(rm_t(x)); $ret ADV_OK; }
+$fn:"rm_gauss"(int64 m) -> bool {
+    $var: int64 w <- m + 1; $var: int64 col <- 0;
+    $while (col < m) {
+        $var: int64 p <- col; $var: int64 r <- col + 1;
+        $while (r < m) { $if (fabs(rm_m[r * w + col]) > fabs(rm_m[p * w + col])) { p <- r; } r <- r + 1; }
+        $if (fabs(rm_m[p * w + col]) < 1.0e-14) { $ret false; }
+        $if (p != col) { $var: int64 j <- 0; $while (j < w) { $var: float64 t <- rm_m[col * w + j]; rm_m[col * w + j] <- rm_m[p * w + j]; rm_m[p * w + j] <- t; j <- j + 1; } }
+        r <- col + 1;
+        $while (r < m) { $var: float64 f <- rm_m[r * w + col] / rm_m[col * w + col]; $var: int64 j2 <- col; $while (j2 < w) { rm_m[r * w + j2] <- rm_m[r * w + j2] - f * rm_m[col * w + j2]; j2 <- j2 + 1; } r <- r + 1; }
+        col <- col + 1;
+    }
+    $var: int64 i <- m - 1;
+    $while (i >= 0) { $var: float64 s <- rm_m[i * w + m]; $var: int64 j3 <- i + 1; $while (j3 < m) { s <- s - rm_m[i * w + j3] * rm_m[j3 * w + m]; j3 <- j3 + 1; } rm_m[i * w + m] <- s / rm_m[i * w + i]; i <- i - 1; }
+    $ret true;
+}
+$fn:"ser_execute_remez_aaa_approx_pipeline"(str expr, int64 var, float64 a, float64 b, int64 deg, &[float64] coef, &float64 maxerr) -> int64 {
+    $if (deg < 0 || deg > 24 || var < 0 || var > 25 || coef.len < deg + 1 || num_isnan(a) || num_isnan(b) || num_isinf(a) || num_isinf(b) || !(a < b)) { $ret ADV_E_ARGUMENT; }
+    sy_reset(); $var: int64 st <- sy_parse(expr, &rm_expr);
+    $if (st != ADV_OK) { $ret st; }
+    $var: int64 i <- 0; $while (i < 26) { rm_vars[i] <- 0.0; i <- i + 1; }
+    rm_var <- var; rm_bd[0] <- a; rm_bd[1] <- b; rm_deg <- deg;
+    $var: int64 np <- deg + 2; $var: int64 w <- np + 1;
+    i <- 0; $while (i < np) { rm_x[i] <- 0.5 * (a + b) - 0.5 * (b - a) * num_cos(3.141592653589793 * (i as float64) / ((np - 1) as float64)); i <- i + 1; }
+    $var: int64 pass <- 0; $var: bool conv <- false; $var: float64 emax <- 0.0; $var: float64 lev <- 0.0; $var: float64 fscale <- 0.0;
+    $while (pass < 60 && !conv) {
+        $var: int64 r <- 0; $var: int64 j <- 0;
+        r <- 0;
+        $while (r < np) {
+            $var: float64 t <- rm_t(rm_x[r]); $var: float64 t0 <- 1.0; $var: float64 t1 <- t; $var: float64 fv <- 0.0;
+            st <- rm_f(rm_x[r], &fv); $if (st != ADV_OK) { $ret st; }
+            $if (fabs(fv) > fscale) { fscale <- fabs(fv); }
+            j <- 0;
+            $while (j <= deg) {
+                $if (j == 0) { rm_m[r * w] <- 1.0; } $else { $if (j == 1) { rm_m[r * w + 1] <- t; } $else { $var: float64 t2 <- 2.0 * t * t1 - t0; t0 <- t1; t1 <- t2; rm_m[r * w + j] <- t2; } }
+                j <- j + 1;
+            }
+            $if (r % 2 == 0) { rm_m[r * w + deg + 1] <- 1.0; } $else { rm_m[r * w + deg + 1] <- 0.0 - 1.0; }
+            rm_m[r * w + np] <- fv; r <- r + 1;
+        }
+        $if (!rm_gauss(np)) { $ret ADV_E_SINGULAR; }
+        j <- 0; $while (j <= deg) { rm_c[j] <- rm_m[j * w + np]; j <- j + 1; }
+        lev <- fabs(rm_m[(deg + 1) * w + np]);
+        # error on a dense grid
+        $var: int64 ng <- 40 * np; $var: int64 g <- 0;
+        $while (g <= ng) { $var: float64 xg <- a + (b - a) * (g as float64) / (ng as float64); rm_ex[g] <- xg; st <- rm_err(xg, &rm_ee[g]); $if (st != ADV_OK) { $ret st; } g <- g + 1; }
+        # alternating extrema: runs of equal sign, the largest magnitude of each run (points are grid points, refined below)
+        $var: int64 ne <- 0; g <- 0;
+        $while (g <= ng) {
+            $var: int64 best <- g; $var: int64 h <- g;
+            $while (h + 1 <= ng && ((rm_ee[h + 1] >= 0.0) == (rm_ee[g] >= 0.0))) { h <- h + 1; $if (fabs(rm_ee[h]) > fabs(rm_ee[best])) { best <- h; } }
+            $if (ne < 32) { rm_nx[ne] <- rm_ex[best]; ne <- ne + 1; }
+            g <- h + 1;
+        }
+        # drop surplus extrema from the weaker end until np remain
+        $var: int64 s0 <- 0;
+        $while (ne - s0 > np) {
+            $var: float64 e0 <- 0.0; $var: float64 e1 <- 0.0; $var: int64 q <- 0;
+            st <- rm_err(rm_nx[s0], &e0); st <- rm_err(rm_nx[s0 + ne - s0 - 1], &e1);
+            $if (fabs(e0) < fabs(e1)) { s0 <- s0 + 1; } $else { ne <- ne - 1; }
+        }
+        $if (ne - s0 < np) { i <- 0; $while (i <= deg) { coef[i] <- 0.0; i <- i + 1; } $ret ADV_E_INEXACT; }
+        # refine each extremum by golden section between its neighbours on the grid
+        emax <- 0.0; i <- 0;
+        $while (i < np) {
+            $var: float64 xe <- rm_nx[s0 + i]; $var: float64 lo <- xe - (b - a) / (ng as float64); $var: float64 hi <- xe + (b - a) / (ng as float64);
+            $if (lo < a) { lo <- a; } $if (hi > b) { hi <- b; }
+            $var: float64 ee <- 0.0; $var: int64 gs <- 0;
+            $while (gs < 60) {
+                $var: float64 x1 <- hi - 0.6180339887498949 * (hi - lo); $var: float64 x2 <- lo + 0.6180339887498949 * (hi - lo); $var: float64 e1v <- 0.0; $var: float64 e2v <- 0.0;
+                st <- rm_err(x1, &e1v); st <- rm_err(x2, &e2v);
+                $if (fabs(e1v) > fabs(e2v)) { hi <- x2; } $else { lo <- x1; }
+                gs <- gs + 1;
+            }
+            xe <- 0.5 * (lo + hi); st <- rm_err(xe, &ee);
+            $var: float64 ea <- 0.0; $var: float64 eb <- 0.0; $var: float64 ex2 <- rm_nx[s0 + i]; st <- rm_err(ex2, &ea); st <- rm_err(a, &eb);
+            $if (i == 0 && fabs(eb) >= fabs(ee)) { xe <- a; ee <- eb; } $if (i == np - 1) { st <- rm_err(b, &eb); $if (fabs(eb) >= fabs(ee)) { xe <- b; ee <- eb; } }
+            $if (fabs(ea) > fabs(ee)) { xe <- ex2; ee <- ea; }
+            rm_x[i] <- xe; $if (fabs(ee) > emax) { emax <- fabs(ee); } i <- i + 1;
+        }
+        $if (emax - lev <= 1.0e-9 * lev + 1.0e-14 * (1.0 + fscale) || emax < 1.0e-13 * (1.0 + fscale)) { conv <- true; }
+        pass <- pass + 1;
+    }
+    # Chebyshev series to monomial coefficients in t: T0 = 1, T1 = t, T(j+1) = 2 t T(j) - T(j-1) as coefficient vectors
+    $var: int64 j2 <- 0; $var: int64 k <- 0;
+    i <- 0; $while (i <= deg) { coef[i] <- 0.0; rm_pa[i] <- 0.0; rm_pb[i] <- 0.0; i <- i + 1; }
+    rm_pa[0] <- 1.0; coef[0] <- rm_c[0];
+    $if (deg >= 1) { rm_pb[1] <- 1.0; coef[1] <- rm_c[1]; }
+    j2 <- 2;
+    $while (j2 <= deg) {
+        k <- 0;
+        $while (k <= deg) {
+            $var: float64 shifted <- 0.0; $if (k >= 1) { shifted <- rm_pb[k - 1]; }
+            rm_pn[k] <- 2.0 * shifted - rm_pa[k]; k <- k + 1;
+        }
+        k <- 0; $while (k <= deg) { rm_pa[k] <- rm_pb[k]; rm_pb[k] <- rm_pn[k]; coef[k] <- coef[k] + rm_c[j2] * rm_pn[k]; k <- k + 1; }
+        j2 <- j2 + 1;
+    }
+    *maxerr <- emax;
+    $if (conv) { $ret ADV_OK; }
+    $ret ADV_E_INEXACT;
+}

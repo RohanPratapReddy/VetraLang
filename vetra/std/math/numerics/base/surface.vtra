@@ -1,5 +1,5 @@
-# numerics/base/surface.vtra : the exported surface of the document as data (220 names) and the gated functions.
-# Kinds: 0 type or class, 1 function, 2 machine state. Every function of kind 1 has a stub `num_<name>() -> int64` answering ADV_E_GATE_NUMERICS.
+# numerics/base/surface.vtra : the exported surface of the document as data (220 names) and the machine transition functions that live at this level.
+# Kinds: 0 type or class, 1 function, 2 machine state. Name rows are data: the functions themselves are declared in the module family (their level 6 parts for the float64 routines and solvers), not here.
 $import: ../../advanced_math/common/gate;
 
 $fn:"num_surface_count"() -> int64 { $ret 220; }
@@ -402,4 +402,29 @@ $fn:"num_surface_kind"(int64 i) -> int64 {
     }
     $ret 0;
 }
-$fn:"num_prng_entropy_seeding_fsm"() -> int64 { $ret ADV_E_GATE_NUMERICS; }
+# prng_entropy_seeding_fsm of the numerics document (section 6): states 0 unseeded, 1 hw_entropy_collected, 2 engine_seeded, 3 distribution_sampling, 4 entropy_source_fault, 5 stream_jumped.
+# Guard bits: 1 hw_entropy_ok, 2 state_initialized, 4 dist_invoked, 8 sample_returned, 16 parallel_jump_invoked. The machine has no event: a guard decides (hw_entropy_ok false and true
+# from unseeded give the fault and the entropy state). The fault and jumped states have no outgoing transition. Unknown state gives -1; no enabled transition keeps the state.
+$fn:"num_prng_entropy_seeding_fsm"(int64 state, int64 guards) -> int64 {
+    $if (state < 0 || state > 5) { $ret -1; }
+    $if (state == 0) { $if ((guards & 1) != 0) { $ret 1; } $ret 4; }
+    $if (state == 1 && (guards & 2) != 0) { $ret 2; }
+    $if (state == 2) {
+        $if ((guards & 4) != 0) { $ret 3; }
+        $if ((guards & 16) != 0) { $ret 5; }
+    }
+    $if (state == 3 && (guards & 8) != 0) { $ret 2; }
+    $ret state;
+}
+$fn:"num_prng_seeding_state_name"(int64 s) -> str {
+    $switch (s) {
+        $case 0: { $ret "rng_unseeded"; }
+        $case 1: { $ret "rng_rdseed_entropy_collected"; }
+        $case 2: { $ret "rng_engine_seeded"; }
+        $case 3: { $ret "rng_distribution_sampling"; }
+        $case 4: { $ret "rng_entropy_source_fault"; }
+        $case 5: { $ret "rng_stream_jumped"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}

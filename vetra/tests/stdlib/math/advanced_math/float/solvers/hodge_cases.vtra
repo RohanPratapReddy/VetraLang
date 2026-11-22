@@ -1,0 +1,49 @@
+$lang: 6;
+# hodge_cases : the periodic Helmholtz-Hodge pipeline on fields built from known gradient, curl and constant parts; orthogonality, reconstruction and hostile inputs.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[float64:512] fx; $buf[float64:512] fy; $buf[float64:512] fz; $buf[float64:512] gx; $buf[float64:512] gy; $buf[float64:512] gz; $buf[float64:512] sx; $buf[float64:512] sy; $buf[float64:512] sz; $buf[float64:3] hv;
+$fn:"fill_field"() {
+    $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 c <- 0; $var: float64 d <- 6.283185307179586 / 8.0;
+    $while (a < 8) { b <- 0; $while (b < 8) { c <- 0; $while (c < 8) {
+        $var: int64 q <- (a * 8 + b) * 8 + c; $var: float64 x <- d * (a as float64); $var: float64 y <- d * (b as float64); $var: float64 z <- d * (c as float64);
+        fx[q] <- num_cos(x) * num_cos(y) + 0.5; fy[q] <- 0.0 - num_sin(x) * num_sin(y) + num_cos(z) + 0.0 - 1.0; fz[q] <- num_cos(x) + 2.0;
+        c <- c + 1; } b <- b + 1; } a <- a + 1; }
+}
+$fn:"main"() -> int64 {
+    $var: float64 res <- 0.0; $var: float64 eg <- 0.0; $var: float64 es <- 0.0; $var: float64 er <- 0.0; $var: int64 st <- 0;
+    $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 c <- 0; $var: float64 d <- 6.283185307179586 / 8.0;
+    tk_init(); fill_field();
+    st <- geo_execute_helmholtz_hodge_pipeline(8, d, fx[0:512], fy[0:512], fz[0:512], gx[0:512], gy[0:512], gz[0:512], sx[0:512], sy[0:512], sz[0:512], hv[0:3], &res);
+    tk_check("status", st == 0);
+    $while (a < 8) { b <- 0; $while (b < 8) { c <- 0; $while (c < 8) {
+        $var: int64 q <- (a * 8 + b) * 8 + c; $var: float64 x <- d * (a as float64); $var: float64 y <- d * (b as float64); $var: float64 z <- d * (c as float64);
+        $var: float64 t1 <- fabs(gx[q] - num_cos(x) * num_cos(y)); $var: float64 t2 <- fabs(gy[q] + num_sin(x) * num_sin(y)); $var: float64 t3 <- fabs(gz[q]);
+        $if (t1 > eg) { eg <- t1; } $if (t2 > eg) { eg <- t2; } $if (t3 > eg) { eg <- t3; }
+        $var: float64 u1 <- fabs(sx[q]); $var: float64 u2 <- fabs(sy[q] - num_cos(z)); $var: float64 u3 <- fabs(sz[q] - num_cos(x));
+        $if (u1 > es) { es <- u1; } $if (u2 > es) { es <- u2; } $if (u3 > es) { es <- u3; }
+        $var: float64 r1 <- fabs(gx[q] + sx[q] + hv[0] - fx[q]); $var: float64 r2 <- fabs(gy[q] + sy[q] + hv[1] - fy[q]); $var: float64 r3 <- fabs(gz[q] + sz[q] + hv[2] - fz[q]);
+        $if (r1 > er) { er <- r1; } $if (r2 > er) { er <- r2; } $if (r3 > er) { er <- r3; }
+        c <- c + 1; } b <- b + 1; } a <- a + 1; }
+    tk_check("irrotational_part_exact", eg < 1.0e-12);
+    tk_check("solenoidal_part_exact", es < 1.0e-12);
+    tk_check("harmonic_mean_vector", fabs(hv[0] - 0.5) < 1.0e-13 && fabs(hv[1] + 1.0) < 1.0e-13 && fabs(hv[2] - 2.0) < 1.0e-13);
+    tk_check("parts_sum_to_field", er < 1.0e-12);
+    tk_check("orthogonality_residual_small", res < 1.0e-12);
+    st <- geo_execute_helmholtz_hodge_pipeline(6, d, fx[0:512], fy[0:512], fz[0:512], gx[0:512], gy[0:512], gz[0:512], sx[0:512], sy[0:512], sz[0:512], hv[0:3], &res);
+    tk_check("non_power_of_two_size", st == 12007);
+    st <- geo_execute_helmholtz_hodge_pipeline(32, d, fx[0:512], fy[0:512], fz[0:512], gx[0:512], gy[0:512], gz[0:512], sx[0:512], sy[0:512], sz[0:512], hv[0:3], &res);
+    tk_check("grid_too_large", st == 12007);
+    st <- geo_execute_helmholtz_hodge_pipeline(8, d, fx[0:100], fy[0:512], fz[0:512], gx[0:512], gy[0:512], gz[0:512], sx[0:512], sy[0:512], sz[0:512], hv[0:3], &res);
+    tk_check("short_input_slice", st == 12007);
+    st <- geo_execute_helmholtz_hodge_pipeline(8, 0.0, fx[0:512], fy[0:512], fz[0:512], gx[0:512], gy[0:512], gz[0:512], sx[0:512], sy[0:512], sz[0:512], hv[0:3], &res);
+    tk_check("zero_spacing", st == 12004);
+    fz[5] <- num_f_nan();
+    st <- geo_execute_helmholtz_hodge_pipeline(8, d, fx[0:512], fy[0:512], fz[0:512], gx[0:512], gy[0:512], gz[0:512], sx[0:512], sy[0:512], sz[0:512], hv[0:3], &res);
+    tk_check("nan_field", st == 12000);
+    fill_field();
+    a <- 0; $while (a < 512) { fx[a] <- 1.5; fy[a] <- 0.0 - 2.0; fz[a] <- 0.0; a <- a + 1; }
+    st <- geo_execute_helmholtz_hodge_pipeline(8, d, fx[0:512], fy[0:512], fz[0:512], gx[0:512], gy[0:512], gz[0:512], sx[0:512], sy[0:512], sz[0:512], hv[0:3], &res);
+    tk_check("constant_field_is_all_harmonic", st == 0 && fabs(hv[0] - 1.5) < 1.0e-14 && fabs(hv[1] + 2.0) < 1.0e-14 && fabs(gx[7]) < 1.0e-14 && fabs(sy[300]) < 1.0e-14);
+    $ret tk_finish();
+}

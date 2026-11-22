@@ -1,0 +1,66 @@
+$lang: 6;
+# zdomain_cases : z domain partial fractions against hand derived residues (real, complex and polynomial parts) and the reconstruction identity H(w) = B(w) / A(w); hostile inputs.
+$import: $tk::testkit;
+$import: $sm::numerics::float;
+$buf[float64:8] b; $buf[float64:8] a; $buf[float64:8] rr; $buf[float64:8] ri; $buf[float64:8] pr; $buf[float64:8] pi; $buf[float64:8] kk;
+# max |sum r_i / (1 - p_i w) + sum k_j w^j - B(w) / A(w)| over real test points w
+$fn:"identity_error"(int64 nb, int64 na, int64 nk) -> float64 {
+    $var: float64 worst <- 0.0; $var: int64 t <- 0;
+    $while (t < 7) {
+        $var: float64 w <- 0.15 * ((t as float64) - 3.0) + 0.05; $var: float64 sr <- 0.0; $var: float64 si <- 0.0; $var: int64 i <- 0;
+        $while (i < na - 1) {
+            $var: float64 dr <- 1.0 - pr[i] * w; $var: float64 di <- 0.0 - pi[i] * w; $var: float64 dd <- dr * dr + di * di;
+            sr <- sr + (rr[i] * dr + ri[i] * di) / dd; si <- si + (ri[i] * dr - rr[i] * di) / dd; i <- i + 1;
+        }
+        i <- nk - 1; $var: float64 pk <- 0.0; $while (i >= 0) { pk <- pk * w + kk[i]; i <- i - 1; }
+        $var: float64 bn <- 0.0; i <- nb - 1; $while (i >= 0) { bn <- bn * w + b[i]; i <- i - 1; }
+        $var: float64 an <- 0.0; i <- na - 1; $while (i >= 0) { an <- an * w + a[i]; i <- i - 1; }
+        $var: float64 e <- fabs(sr + pk - bn / an) + fabs(si); $if (e > worst) { worst <- e; }
+        t <- t + 1;
+    }
+    $ret worst;
+}
+$fn:"has_pole"(int64 n, float64 re, float64 im) -> bool {
+    $var: int64 i <- 0; $while (i < n) { $if (fabs(pr[i] - re) < 1.0e-9 && fabs(pi[i] - im) < 1.0e-9) { $ret true; } i <- i + 1; } $ret false;
+}
+$fn:"pole_residue"(int64 n, float64 re, float64 im, float64 wr, float64 wi) -> bool {
+    $var: int64 i <- 0; $while (i < n) { $if (fabs(pr[i] - re) < 1.0e-9 && fabs(pi[i] - im) < 1.0e-9) { $ret fabs(rr[i] - wr) < 1.0e-9 && fabs(ri[i] - wi) < 1.0e-9; } i <- i + 1; } $ret false;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0;
+    tk_init();
+    b[0] <- 1.0; a[0] <- 1.0; a[1] <- 0.0 - 0.5;
+    st <- tr_residuez(b[0:1], a[0:2], 0.001, rr[0:1], ri[0:1], pr[0:1], pi[0:1], kk[0:1]);
+    tk_check("single_pole", st == 0 && fabs(pr[0] - 0.5) < 1.0e-12 && fabs(pi[0]) < 1.0e-12 && fabs(rr[0] - 1.0) < 1.0e-12 && fabs(ri[0]) < 1.0e-12);
+    b[0] <- 1.0; b[1] <- 2.0; a[0] <- 1.0; a[1] <- 0.0 - 0.75; a[2] <- 0.125;
+    st <- tr_residuez(b[0:2], a[0:3], 0.001, rr[0:2], ri[0:2], pr[0:2], pi[0:2], kk[0:1]);
+    tk_check("two_real_poles_residues_ten_and_minus_nine", st == 0 && pole_residue(2, 0.5, 0.0, 10.0, 0.0) && pole_residue(2, 0.25, 0.0, 0.0 - 9.0, 0.0));
+    tk_check("two_real_poles_identity", identity_error(2, 3, 0) < 1.0e-11);
+    b[0] <- 1.0; b[1] <- 0.0; b[2] <- 0.0; a[0] <- 1.0; a[1] <- 0.0; a[2] <- 0.25;
+    st <- tr_residuez(b[0:3], a[0:3], 0.001, rr[0:2], ri[0:2], pr[0:2], pi[0:2], kk[0:1]);
+    tk_check("complex_conjugate_poles", st == 0 && has_pole(2, 0.0, 0.5) && has_pole(2, 0.0, 0.0 - 0.5) && pole_residue(2, 0.0, 0.5, 0.5, 0.0) && pole_residue(2, 0.0, 0.0 - 0.5, 0.5, 0.0));
+    tk_check("complex_poles_identity", identity_error(3, 3, 1) < 1.0e-11);
+    b[0] <- 1.0; b[1] <- 2.0; b[2] <- 3.0; b[3] <- 4.0; a[0] <- 1.0; a[1] <- 0.0 - 0.5;
+    st <- tr_residuez(b[0:4], a[0:2], 0.001, rr[0:1], ri[0:1], pr[0:1], pi[0:1], kk[0:3]);
+    tk_check("polynomial_part_values_and_residue", st == 0 && fabs(kk[0] + 48.0) < 1.0e-10 && fabs(kk[1] + 22.0) < 1.0e-10 && fabs(kk[2] + 8.0) < 1.0e-10 && fabs(rr[0] - 49.0) < 1.0e-10 && fabs(pr[0] - 0.5) < 1.0e-12);
+    tk_check("polynomial_part_identity", identity_error(4, 2, 3) < 1.0e-11);
+    b[0] <- 1.0; b[1] <- 1.0; a[0] <- 1.0; a[1] <- 0.0 - 1.0; a[2] <- 0.0 - 0.25; a[3] <- 0.0 - 0.0625;
+    st <- tr_residuez(b[0:2], a[0:4], 0.001, rr[0:3], ri[0:3], pr[0:3], pi[0:3], kk[0:1]);
+    tk_check("three_poles_identity", st == 0 && identity_error(2, 4, 0) < 1.0e-10);
+    b[0] <- 1.0; a[0] <- 1.0; a[1] <- 0.0 - 1.0; a[2] <- 0.25;
+    st <- tr_residuez(b[0:1], a[0:3], 0.001, rr[0:2], ri[0:2], pr[0:2], pi[0:2], kk[0:1]);
+    tk_check("double_pole_rejected", st == 12005);
+    a[0] <- 0.0; a[1] <- 1.0; st <- tr_residuez(b[0:1], a[0:2], 0.001, rr[0:1], ri[0:1], pr[0:1], pi[0:1], kk[0:1]);
+    tk_check("zero_leading_denominator", st == 12005);
+    a[0] <- 1.0; a[1] <- 0.0; st <- tr_residuez(b[0:1], a[0:2], 0.001, rr[0:1], ri[0:1], pr[0:1], pi[0:1], kk[0:1]);
+    tk_check("pole_at_origin_rejected", st == 12005);
+    a[1] <- 0.0 - 0.5; b[0] <- num_f_nan(); st <- tr_residuez(b[0:1], a[0:2], 0.001, rr[0:1], ri[0:1], pr[0:1], pi[0:1], kk[0:1]);
+    tk_check("nan_numerator", st == 12004);
+    b[0] <- 1.0; st <- tr_residuez(b[0:1], a[0:1], 0.001, rr[0:1], ri[0:1], pr[0:1], pi[0:1], kk[0:1]);
+    tk_check("constant_denominator_rejected", st == 12007);
+    st <- tr_residuez(b[0:1], a[0:2], 0.001, rr[0:0], ri[0:1], pr[0:1], pi[0:1], kk[0:1]);
+    tk_check("short_output", st == 12007);
+    st <- tr_residuez(b[0:1], a[0:2], 0.0 - 1.0, rr[0:1], ri[0:1], pr[0:1], pi[0:1], kk[0:1]);
+    tk_check("negative_tolerance", st == 12004);
+    $ret tk_finish();
+}

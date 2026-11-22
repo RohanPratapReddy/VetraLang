@@ -1,5 +1,5 @@
-# transforms/surface.vtra : the exported surface of the document as data (96 names) and the gated functions.
-# Kinds: 0 type or class, 1 function, 2 machine state. Every function of kind 1 has a stub `tr_<name>() -> int64` answering ADV_E_GATE.
+# transforms/surface.vtra : the exported surface of the document as data (96 names) and the machine transition functions that live at this level.
+# Kinds: 0 type or class, 1 function, 2 machine state. Name rows are data: the functions themselves are declared in the module family (their level 6 parts for the float64 routines and solvers), not here.
 $import: ../advanced_math/common/gate;
 
 $fn:"tr_surface_count"() -> int64 { $ret 96; }
@@ -175,8 +175,38 @@ $fn:"tr_surface_kind"(int64 i) -> int64 {
     }
     $ret 0;
 }
-$fn:"tr_transform_engine_pipeline_fsm"() -> int64 { $ret ADV_E_GATE; }
-$fn:"tr_residuez"() -> int64 { $ret ADV_E_GATE; }
-$fn:"tr_fht"() -> int64 { $ret ADV_E_GATE; }
-$fn:"tr_ifht"() -> int64 { $ret ADV_E_GATE; }
-$fn:"tr_fhtoffset"() -> int64 { $ret ADV_E_GATE; }
+# transform_engine_pipeline_fsm of the transforms document (section 8): states 0 uninitialized, 1 planning_twiddles, 2 checking_roc_stability, 3 windowing_padding,
+# 4 executing_forward, 5 domain_filtering, 6 executing_inverse, 7 verified_complete. The machine has no event: the guards decide.
+# Guard bits: 1 planning_requested, 2 has_rational_poles, 4 twiddles_cached, 8 roc_verified, 16 input_padded, 32 apply_spectrum_op, 64 invert_directly, 128 spectrum_modified, 256 parseval_ok.
+# Guards are tried in the order of the document; no enabled transition keeps the state; an unknown state gives -1; verified_complete is terminal.
+$fn:"tr_transform_engine_pipeline_fsm"(int64 state, int64 guards) -> int64 {
+    $if (state < 0 || state > 7) { $ret -1; }
+    $if (state == 0 && (guards & 1) != 0) { $ret 1; }
+    $if (state == 1) {
+        $if ((guards & 2) != 0) { $ret 2; }
+        $if ((guards & 4) != 0) { $ret 3; }
+    }
+    $if (state == 2 && (guards & 8) != 0) { $ret 3; }
+    $if (state == 3 && (guards & 16) != 0) { $ret 4; }
+    $if (state == 4) {
+        $if ((guards & 32) != 0) { $ret 5; }
+        $if ((guards & 64) != 0) { $ret 6; }
+    }
+    $if (state == 5 && (guards & 128) != 0) { $ret 6; }
+    $if (state == 6 && (guards & 256) != 0) { $ret 7; }
+    $ret state;
+}
+$fn:"tr_transform_engine_state_name"(int64 s) -> str {
+    $switch (s) {
+        $case 0: { $ret "xf_uninitialized"; }
+        $case 1: { $ret "xf_planning_twiddles"; }
+        $case 2: { $ret "xf_checking_roc_stability"; }
+        $case 3: { $ret "xf_windowing_padding"; }
+        $case 4: { $ret "xf_executing_forward"; }
+        $case 5: { $ret "xf_domain_filtering"; }
+        $case 6: { $ret "xf_executing_inverse"; }
+        $case 7: { $ret "xf_verified_complete"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}

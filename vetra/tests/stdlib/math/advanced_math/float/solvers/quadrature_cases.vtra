@@ -1,0 +1,45 @@
+$lang: 6;
+# quadrature_cases : adaptive Gauss-Kronrod pipeline against closed forms (exact integrals, error function value, arctangent) and hostile inputs.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$fn:"near"(float64 a, float64 b, float64 tol) -> bool { $ret fabs(a - b) <= tol; }
+$fn:"run"(str ex, float64 a, float64 b, float64 ea, float64 er, &float64 r, &float64 e, &int64 n) -> int64 { $ret calc_execute_adaptive_gk_pipeline(ex, 23, a, b, ea, er, r, e, n); }
+$fn:"main"() -> int64 {
+    $var: float64 r <- 0.0; $var: float64 e <- 0.0; $var: int64 n <- 0; $var: int64 st <- 0;
+    tk_init();
+    st <- run("x^2", 0.0, 1.0, 0.0, 1.0e-12, &r, &e, &n);
+    tk_check("square", st == 0 && near(r, 0.3333333333333333, 1.0e-14) && e < 1.0e-12 && n == 21);
+    st <- run("sin(x)", 0.0, 3.141592653589793, 0.0, 1.0e-12, &r, &e, &n);
+    tk_check("sine_two", st == 0 && near(r, 2.0, 1.0e-13));
+    st <- run("exp(0-x*x)", 0.0, 1.0, 0.0, 1.0e-12, &r, &e, &n);
+    tk_check("gauss_erf_value", st == 0 && near(r, 0.746824132812427, 1.0e-13));
+    st <- run("1/(1+x^2)", 0.0 - 1.0, 1.0, 0.0, 1.0e-12, &r, &e, &n);
+    tk_check("arctangent_half_pi", st == 0 && near(r, 1.570796326794897, 1.0e-13));
+    st <- run("x^30", 0.0, 1.0, 0.0, 1.0e-13, &r, &e, &n);
+    tk_check("degree_thirty", st == 0 && near(r, 0.03225806451612903, 1.0e-15));
+    st <- run("x", 1.0, 0.0, 0.0, 1.0e-12, &r, &e, &n);
+    tk_check("reversed_bounds", st == 0 && near(r, 0.0 - 0.5, 1.0e-14));
+    st <- run("log(x)", 0.0, 1.0, 0.0, 1.0e-8, &r, &e, &n);
+    tk_check("endpoint_log_singularity", st == 0 && near(r, 0.0 - 1.0, 1.0e-7) && n > 21);
+    st <- run("exp(0-100*x*x)", 0.0 - 5.0, 5.0, 0.0, 1.0e-10, &r, &e, &n);
+    tk_check("narrow_peak_refines", st == 0 && near(r, 0.1772453850905516, 1.0e-10) && n > 21);
+    st <- run("x", 2.0, 2.0, 0.0, 1.0e-12, &r, &e, &n);
+    tk_check("empty_interval", st == 0 && r == 0.0 && n == 0);
+    st <- run("1/x", 0.0 - 1.0, 1.0, 0.0, 1.0e-8, &r, &e, &n);
+    tk_check("pole_at_midpoint_domain", st == 12000);
+    st <- run("log(x)", 0.0 - 1.0, 1.0, 0.0, 1.0e-8, &r, &e, &n);
+    tk_check("log_negative_domain", st == 12000);
+    st <- run("x +", 0.0, 1.0, 0.0, 1.0e-8, &r, &e, &n);
+    tk_check("syntax_error", st == 12004);
+    st <- run("x", 0.0, num_f_inf(), 0.0, 1.0e-8, &r, &e, &n);
+    tk_check("infinite_bound_rejected", st == 12004);
+    st <- run("x", num_f_nan(), 1.0, 0.0, 1.0e-8, &r, &e, &n);
+    tk_check("nan_bound_rejected", st == 12004);
+    st <- run("x", 0.0, 1.0, 0.0, 0.0, &r, &e, &n);
+    tk_check("zero_tolerance_rejected", st == 12004);
+    st <- run("x", 0.0, 1.0, 0.0 - 1.0, 1.0e-8, &r, &e, &n);
+    tk_check("negative_tolerance_rejected", st == 12004);
+    st <- run("x^(0-0.99)", 0.0, 1.0, 0.0, 1.0e-13, &r, &e, &n);
+    tk_check("limit_reached_inexact", st == 12008 && r > 60.0 && r < 100.0 && e > 1.0e-13);
+    $ret tk_finish();
+}

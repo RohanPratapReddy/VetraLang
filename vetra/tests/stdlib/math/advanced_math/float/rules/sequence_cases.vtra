@@ -1,0 +1,52 @@
+$lang: 6;
+# sequence_cases : closed forms of linear recurrences checked term by term against the integer recurrence (Fibonacci, repeated root, complex roots, mixed roots); hostile inputs.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[float64:8] c; $buf[float64:8] init; $buf[int64:8] kind; $buf[int64:8] pw; $buf[float64:8] rho; $buf[float64:8] th; $buf[float64:8] cf; $buf[int64:64] seq;
+# integer recurrence a(n + k) = sum c_j a(n + j) with integer c and initial values, 40 terms
+$fn:"fill"(int64 k, int64 terms) {
+    $var: int64 n <- k; $while (n < terms) { $var: int64 s <- 0; $var: int64 j <- 0; $while (j < k) { s <- s + (c[j] as int64) * seq[n - k + j]; j <- j + 1; } seq[n] <- s; n <- n + 1; }
+}
+# worst relative deviation of the closed form from seq over n = 0 .. terms - 1
+$fn:"deviation"(int64 k, int64 terms) -> float64 {
+    $var: float64 worst <- 0.0; $var: int64 n <- 0; $var: float64 v <- 0.0;
+    $while (n < terms) {
+        $var: int64 st <- acat_sequence_form_eval(kind[0:k], pw[0:k], rho[0:k], th[0:k], cf[0:k], n, &v);
+        $var: float64 d <- fabs(v - (seq[n] as float64)) / (1.0 + fabs(seq[n] as float64)); $if (d > worst) { worst <- d; } n <- n + 1;
+    }
+    $ret worst;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: float64 vv <- 0.0;
+    tk_init();
+    c[0] <- 1.0; c[1] <- 1.0; init[0] <- 0.0; init[1] <- 1.0; seq[0] <- 0; seq[1] <- 1; fill(2, 40);
+    st <- acat_sequence_closed_form(c[0:2], init[0:2], kind[0:2], pw[0:2], rho[0:2], th[0:2], cf[0:2]);
+    tk_check("fibonacci_binet", st == 0 && seq[39] == 63245986 && deviation(2, 40) < 1.0e-9);
+    c[0] <- 0.0 - 4.0; c[1] <- 4.0; init[0] <- 1.0; init[1] <- 4.0; seq[0] <- 1; seq[1] <- 4; fill(2, 30);
+    st <- acat_sequence_closed_form(c[0:2], init[0:2], kind[0:2], pw[0:2], rho[0:2], th[0:2], cf[0:2]);
+    tk_check("repeated_root_n_plus_one_times_two_power", st == 0 && seq[10] == 11264 && deviation(2, 30) < 1.0e-6);
+    c[0] <- 0.0 - 2.0; c[1] <- 2.0; init[0] <- 0.0; init[1] <- 1.0; seq[0] <- 0; seq[1] <- 1; fill(2, 30);
+    st <- acat_sequence_closed_form(c[0:2], init[0:2], kind[0:2], pw[0:2], rho[0:2], th[0:2], cf[0:2]);
+    tk_check("complex_roots_one_plus_minus_i", st == 0 && seq[5] == 0 - 4 && seq[9] == 16 && deviation(2, 30) < 1.0e-9);
+    c[0] <- 1.0; c[1] <- 0.0 - 1.0; c[2] <- 1.0; init[0] <- 1.0; init[1] <- 2.0; init[2] <- 3.0; seq[0] <- 1; seq[1] <- 2; seq[2] <- 3; fill(3, 40);
+    st <- acat_sequence_closed_form(c[0:3], init[0:3], kind[0:3], pw[0:3], rho[0:3], th[0:3], cf[0:3]);
+    tk_check("real_root_one_and_pair_of_i", st == 0 && deviation(3, 40) < 1.0e-9);
+    c[0] <- 6.0; c[1] <- 0.0 - 11.0; c[2] <- 6.0; init[0] <- 3.0; init[1] <- 1.0; init[2] <- 5.0; seq[0] <- 3; seq[1] <- 1; seq[2] <- 5; fill(3, 20);
+    st <- acat_sequence_closed_form(c[0:3], init[0:3], kind[0:3], pw[0:3], rho[0:3], th[0:3], cf[0:3]);
+    tk_check("three_real_roots_one_two_three", st == 0 && deviation(3, 20) < 1.0e-9);
+    c[0] <- 3.0; init[0] <- 2.0; seq[0] <- 2; fill(1, 20);
+    st <- acat_sequence_closed_form(c[0:1], init[0:1], kind[0:1], pw[0:1], rho[0:1], th[0:1], cf[0:1]);
+    tk_check("geometric_first_order", st == 0 && fabs(cf[0] - 2.0) < 1.0e-12 && fabs(rho[0] - 3.0) < 1.0e-12 && deviation(1, 20) < 1.0e-12);
+    c[0] <- 0.0; c[1] <- 0.0; init[0] <- 5.0; init[1] <- 7.0;
+    st <- acat_sequence_closed_form(c[0:2], init[0:2], kind[0:2], pw[0:2], rho[0:2], th[0:2], cf[0:2]);
+    tk_check("zero_root_needs_delta_terms", st == 12000);
+    st <- acat_sequence_closed_form(c[0:0], init[0:1], kind[0:2], pw[0:2], rho[0:2], th[0:2], cf[0:2]);
+    tk_check("empty_recurrence", st == 12004);
+    st <- acat_sequence_closed_form(c[0:2], init[0:1], kind[0:2], pw[0:2], rho[0:2], th[0:2], cf[0:2]);
+    tk_check("short_initial_values", st == 12004);
+    c[0] <- num_f_nan(); st <- acat_sequence_closed_form(c[0:2], init[0:2], kind[0:2], pw[0:2], rho[0:2], th[0:2], cf[0:2]);
+    tk_check("nan_coefficient", st == 12004);
+    st <- acat_sequence_form_eval(kind[0:2], pw[0:2], rho[0:2], th[0:2], cf[0:2], 0 - 1, &vv);
+    tk_check("negative_index_rejected", st == 12004);
+    $ret tk_finish();
+}

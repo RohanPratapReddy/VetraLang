@@ -165,19 +165,41 @@ $fn:"acat_limit_text"(str expr, int64 var, float64 point, int64 dir, &float64 ou
     *out <- r1; $ret ADV_OK;
 }
 $fn:"acat_sequence_limit_text"(str expr, int64 var, &float64 out) -> int64 { $ret acat_limit_text(expr, var, num_f_inf(), 1, out); }
-# residue of N/D at a simple pole z0: N(z0) / D'(z0)
+# residue of a rational type expression at z0 (a real point): quotients N / D of expressions analytic at z0 of any pole order up to 6 by the Taylor series of N and D (the coefficient of t^(m-1) of N(t) / (D(t) / t^m)),
+# sums, differences, negations and constant multiples by additivity; an expression analytic at z0 has residue 0; a point where the expression cannot be evaluated and is no quotient answers ADV_E_DOMAIN
+$buf[float64:16] ac_tn; $buf[float64:16] ac_td; $buf[float64:8] ac_tq; $buf[float64:26] ac_rv;
+$fn:"ac_taylor"(int64 node, int64 var, float64 z0, int64 count, &[float64] out) -> int64 {
+    $var: int64 i <- 0; $while (i < 26) { ac_rv[i] <- 0.0; i <- i + 1; }
+    ac_rv[var] <- z0; $var: int64 d <- node; $var: float64 fact <- 1.0; $var: int64 k <- 0;
+    $while (k < count) {
+        $var: float64 v <- 0.0; $var: int64 st <- sy_eval(d, ac_rv[0:26], &v); $if (st != ADV_OK) { $ret st; }
+        out[k] <- v / fact; d <- sy_diff(d, var); $if (sy_cnt[1] != 0) { $ret ADV_E_OVERFLOW; }
+        k <- k + 1; fact <- fact * (k as float64);
+    }
+    $ret ADV_OK;
+}
+$fn:"ac_residue_node"(int64 e, int64 var, float64 z0, &float64 out) -> int64 {
+    $var: int64 op <- sy_op[e]; $var: int64 st <- 0; $var: float64 r1 <- 0.0; $var: float64 r2 <- 0.0;
+    $if (op == 2 || op == 3) { st <- ac_residue_node(sy_a[e], var, z0, &r1); $if (st != ADV_OK) { $ret st; } st <- ac_residue_node(sy_b[e], var, z0, &r2); $if (st != ADV_OK) { $ret st; } $if (op == 2) { *out <- r1 + r2; } $else { *out <- r1 - r2; } $ret ADV_OK; }
+    $if (op == 7) { st <- ac_residue_node(sy_a[e], var, z0, &r1); $if (st != ADV_OK) { $ret st; } *out <- 0.0 - r1; $ret ADV_OK; }
+    $if (op == 4 && sy_is_const(sy_a[e])) { st <- ac_residue_node(sy_b[e], var, z0, &r1); $if (st != ADV_OK) { $ret st; } *out <- sy_v[sy_a[e]] * r1; $ret ADV_OK; }
+    $if (op == 4 && sy_is_const(sy_b[e])) { st <- ac_residue_node(sy_a[e], var, z0, &r1); $if (st != ADV_OK) { $ret st; } *out <- sy_v[sy_b[e]] * r1; $ret ADV_OK; }
+    $if (op != 5) { $var: int64 i <- 0; $while (i < 26) { ac_rv[i] <- 0.0; i <- i + 1; } ac_rv[var] <- z0; st <- sy_eval(e, ac_rv[0:26], &r1); $if (st != ADV_OK) { $ret ADV_E_DOMAIN; } *out <- 0.0; $ret ADV_OK; }
+    $if (sy_is_const(sy_b[e])) { *out <- 0.0; $ret ADV_OK; }
+    st <- ac_taylor(sy_b[e], var, z0, 12, ac_td[0:16]); $if (st != ADV_OK) { $ret st; }
+    $var: float64 big <- 1.0; $var: int64 k <- 0; $while (k < 12) { $if (fabs(ac_td[k]) > big) { big <- fabs(ac_td[k]); } k <- k + 1; }
+    $var: int64 m <- 0; $while (m < 12 && fabs(ac_td[m]) <= 1.0e-9 * big) { m <- m + 1; }
+    $if (m == 0) { *out <- 0.0; $ret ADV_OK; }
+    $if (m > 6) { $ret ADV_E_DOMAIN; }
+    st <- ac_taylor(sy_a[e], var, z0, m, ac_tn[0:16]); $if (st != ADV_OK) { $ret st; }
+    $var: int64 i2 <- 0;
+    $while (i2 < m) { $var: float64 s <- ac_tn[i2]; $var: int64 j <- 1; $while (j <= i2) { s <- s - ac_td[m + j] * ac_tq[i2 - j]; j <- j + 1; } ac_tq[i2] <- s / ac_td[m]; i2 <- i2 + 1; }
+    *out <- ac_tq[m - 1]; $ret ADV_OK;
+}
 $fn:"acat_residue_text"(str expr, int64 var, float64 z0, &float64 out) -> int64 {
     sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
     $if (st != ADV_OK) { $ret st; }
-    $if (sy_op[e] != 5) { $ret ADV_E_GATE; }
-    $var: int64 i <- 0; $while (i < 26) { ac_vars[i] <- 0.0; i <- i + 1; }
-    ac_vars[var] <- z0; $var: float64 dv <- 0.0; $var: float64 nv <- 0.0; $var: float64 dd <- 0.0;
-    st <- sy_eval(sy_b[e], ac_vars[0:26], &dv); $if (st != ADV_OK) { $ret st; }
-    $if (fabs(dv) > 1.0e-9) { *out <- 0.0; $ret ADV_OK; }
-    st <- sy_eval(sy_a[e], ac_vars[0:26], &nv); $if (st != ADV_OK) { $ret st; }
-    st <- sy_eval(sy_diff(sy_b[e], var), ac_vars[0:26], &dd); $if (st != ADV_OK) { $ret st; }
-    $if (fabs(dd) < 1.0e-12) { $ret ADV_E_GATE; }
-    *out <- nv / dd; $ret ADV_OK;
+    $ret ac_residue_node(e, var, z0, out);
 }
 # contour integral over a closed curve enclosing the listed simple poles: the value is i * out (out = 2 pi * sum of residues)
 $fn:"acat_contour_integral_text"(str expr, int64 var, &[float64] poles, &float64 out) -> int64 {

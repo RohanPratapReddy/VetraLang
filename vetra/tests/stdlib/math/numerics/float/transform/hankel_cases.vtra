@@ -1,0 +1,64 @@
+$lang: 6;
+# hankel_cases : the fast Hankel transform on a log grid against the analytic pair a(r) = r^(mu+1) exp(-r^2/2) -> A(k) = k^(mu+1) exp(-k^2/2), round trips, the complex log gamma against closed forms and hostile inputs.
+$import: $tk::testkit;
+$import: $sm::numerics::float;
+$buf[float64:256] a; $buf[float64:256] big; $buf[float64:256] back;
+$fn:"grid_pair"(int64 n, float64 dln, float64 mu, float64 off) {
+    $var: int64 j <- 0; $var: float64 jc <- ((n - 1) as float64) / 2.0;
+    $while (j < n) { $var: float64 r <- num_exp(((j as float64) - jc) * dln); a[j] <- num_pow(r, mu + 1.0) * num_exp(0.0 - r * r / 2.0); j <- j + 1; }
+}
+$fn:"main"() -> int64 {
+    $var: float64 re <- 0.0; $var: float64 im <- 0.0; $var: float64 off <- 0.0; $var: int64 st <- 0; $var: int64 j <- 0; $var: float64 worst <- 0.0; $var: float64 jc <- 127.5; $var: float64 phi <- 0.0; $var: float64 y <- 0.0;
+    tk_init();
+    st <- tr_cloggamma(0.5, 1.0, &re, &im);
+    tk_check("loggamma_modulus_half_line", st == 0 && fabs(re - 0.5 * num_log(3.141592653589793 / num_cosh(3.141592653589793))) < 1.0e-13);
+    st <- tr_cloggamma(0.5, 3.0, &re, &im);
+    tk_check("loggamma_modulus_half_line_three", st == 0 && fabs(re - 0.5 * num_log(3.141592653589793 / num_cosh(9.42477796076938))) < 1.0e-12);
+    st <- tr_cloggamma(1.0, 1.0, &re, &im);
+    tk_check("loggamma_one_plus_i_phase", st == 0 && fabs(im + 0.301640320467) < 1.0e-9 && fabs(re - num_log(num_hypot(0.498015668118356, 0.154949828301811))) < 1.0e-12);
+    st <- tr_cloggamma(10.0, 0.0, &re, &im);
+    tk_check("loggamma_real_ten", st == 0 && fabs(re - 12.8018274800815) < 1.0e-12 && fabs(im) < 1.0e-14);
+    st <- tr_cloggamma(0.5, 0.0, &re, &im);
+    tk_check("loggamma_half_value", st == 0 && fabs(re - 0.5723649429247001) < 1.0e-13);
+    st <- tr_cloggamma(0.0 - 1.0, 1.0, &re, &im);
+    tk_check("loggamma_left_half_plane_rejected", st == 12000);
+    st <- tr_fhtoffset(0.1, 0.5, 0.0, 0.0, &off);
+    tk_check("offset_status", st == 0);
+    st <- tr_fhtoffset(0.1, 0.5, 0.0, 0.0, &off);
+    tr_cloggamma(0.75, 15.70796326794897, &re, &im); phi <- im; tr_cloggamma(0.75, 15.70796326794897, &re, &y); phi <- phi + y + 31.41592653589793 * (0.6931471805599453 - off);
+    tk_check("offset_makes_last_coefficient_real", fabs(phi / 3.141592653589793 - num_roundeven(phi / 3.141592653589793)) < 1.0e-9);
+    grid_pair(256, 0.1, 0.5, 0.0);
+    st <- tr_fhtoffset(0.1, 0.5, 0.0, 0.0, &off);
+    st <- tr_fht(a[0:256], 0.1, 0.5, off, 0.0, big[0:256]);
+    tk_check("transform_status", st == 0);
+    worst <- 0.0; j <- 64;
+    $while (j < 192) {
+        $var: float64 k <- num_exp(off + ((j as float64) - 127.5) * 0.1 * 1.0);
+        $var: float64 want <- num_pow(k, 1.5) * num_exp(0.0 - k * k / 2.0);
+        $var: float64 d <- fabs(big[j] - want); $if (d > worst) { worst <- d; }
+        j <- j + 1;
+    }
+    tk_check("analytic_pair_order_half", worst < 2.0e-6);
+    st <- tr_ifht(big[0:256], 0.1, 0.5, off, 0.0, back[0:256]);
+    worst <- 0.0; j <- 0; $while (j < 256) { $var: float64 d2 <- fabs(back[j] - a[j]); $if (d2 > worst) { worst <- d2; } j <- j + 1; }
+    tk_check("round_trip_no_bias", st == 0 && worst < 1.0e-12);
+    st <- tr_fht(a[0:256], 0.1, 0.5, off, 0.3, big[0:256]); st <- tr_ifht(big[0:256], 0.1, 0.5, off, 0.3, back[0:256]);
+    worst <- 0.0; j <- 0; $while (j < 256) { $var: float64 d3 <- fabs(back[j] - a[j]); $if (d3 > worst) { worst <- d3; } j <- j + 1; }
+    tk_check("round_trip_with_bias", st == 0 && worst < 1.0e-11);
+    grid_pair(256, 0.1, 1.0, 0.0);
+    st <- tr_fhtoffset(0.1, 1.0, 0.0, 0.0, &off); st <- tr_fht(a[0:256], 0.1, 1.0, off, 0.0, big[0:256]);
+    worst <- 0.0; j <- 64;
+    $while (j < 192) { $var: float64 k2 <- num_exp(off + ((j as float64) - 127.5) * 0.1); $var: float64 want2 <- k2 * k2 * num_exp(0.0 - k2 * k2 / 2.0); $var: float64 d4 <- fabs(big[j] - want2); $if (d4 > worst) { worst <- d4; } j <- j + 1; }
+    tk_check("analytic_pair_order_one", worst < 2.0e-6);
+    st <- tr_fht(a[0:100], 0.1, 1.0, off, 0.0, big[0:100]);
+    tk_check("length_not_power_of_two", st == 12007);
+    st <- tr_fht(a[0:256], 0.0, 1.0, off, 0.0, big[0:256]);
+    tk_check("zero_step", st == 12004);
+    st <- tr_fht(a[0:256], 0.1, 0.0 - 1.5, off, 0.0, big[0:256]);
+    tk_check("order_below_pole", st == 12000);
+    st <- tr_fht(a[0:256], 0.1, 1.0, off, 0.0, big[0:64]);
+    tk_check("short_output", st == 12007);
+    st <- tr_fht(a[0:256], 0.1, num_f_nan(), off, 0.0, big[0:256]);
+    tk_check("nan_order", st == 12004);
+    $ret tk_finish();
+}

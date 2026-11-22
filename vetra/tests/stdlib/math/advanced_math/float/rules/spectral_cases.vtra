@@ -1,0 +1,61 @@
+$lang: 6;
+# spectral_cases : catalogued eigenvalues against characteristic polynomial roots (tridiagonal recurrence), trace identities and closed values; the matrix identities on integer matrices; hostile inputs.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[float64:64] a; $buf[float64:64] b;
+$fn:"eig"(int64 fam, int64 n, float64 p0, float64 p1, int64 k) -> float64 { $var: float64 v <- 0.0; $var: int64 st <- acat_eigen_catalog_lookup(fam, n, p0, p1, k, &v); $if (st != 0) { $ret 0.0 - 1.0e20; } $ret v; }
+# det(T - lambda I) of the n x n tridiagonal matrix with diagonal d0 (first), dm (middle), d1 (last) and off diagonals e
+$fn:"dettri"(int64 n, float64 d0, float64 dm, float64 d1, float64 e, float64 lam) -> float64 {
+    $var: float64 pm <- 1.0; $var: float64 pc <- d0 - lam; $var: int64 i <- 1;
+    $if (n == 1) { $ret pc; }
+    $while (i < n) { $var: float64 d <- dm; $if (i == n - 1) { d <- d1; } $var: float64 nx <- (d - lam) * pc - e * e * pm; pm <- pc; pc <- nx; i <- i + 1; }
+    $ret pc;
+}
+$fn:"fill"(int64 n, int64 s1, int64 s2) {
+    $var: int64 i <- 0; $while (i < n * n) { a[i] <- (((i * 7 + s1) % 11) as float64) - 5.0; b[i] <- (((i * 5 + s2) % 13) as float64) - 6.0; i <- i + 1; }
+}
+$fn:"res"(int64 kind, int64 n) -> float64 { $var: float64 r <- 0.0; $var: int64 st <- acat_matrix_identity(kind, a[0:64], b[0:64], n, &r); $if (st != 0) { $ret 0.0 - 1.0 * (st as float64); } $ret r; }
+$fn:"main"() -> int64 {
+    $var: int64 k <- 0; $var: float64 worst <- 0.0; $var: float64 s1 <- 0.0; $var: float64 s2 <- 0.0; $var: float64 v <- 0.0; $var: int64 st <- 0;
+    tk_init();
+    k <- 0; $while (k < 9) { $var: float64 l <- eig(0, 9, 2.0, 0.0 - 1.0, k); $var: float64 d <- fabs(dettri(9, 2.0, 2.0, 2.0, 1.0, l)); $if (d > worst) { worst <- d; } k <- k + 1; }
+    tk_check("toeplitz_eigenvalues_are_roots_of_the_determinant", worst < 1.0e-9);
+    tk_check("toeplitz_ascending_order", eig(0, 9, 2.0, 0.0 - 1.0, 0) < eig(0, 9, 2.0, 0.0 - 1.0, 8) && eig(0, 5, 2.0, 1.0, 0) < eig(0, 5, 2.0, 1.0, 4));
+    worst <- 0.0; k <- 0; $while (k < 8) { $var: float64 l2 <- eig(1, 8, 0.0, 0.0, k); $var: float64 d2 <- fabs(dettri(8, 1.0, 2.0, 1.0, 1.0, l2)); $if (d2 > worst) { worst <- d2; } k <- k + 1; }
+    tk_check("path_laplacian_eigenvalues_are_roots", worst < 1.0e-9);
+    s1 <- 0.0; s2 <- 0.0; k <- 0; $while (k < 7) { v <- eig(2, 7, 0.0, 0.0, k); s1 <- s1 + v; s2 <- s2 + v * v; k <- k + 1; }
+    tk_check("cycle_laplacian_trace_and_square_trace", fabs(s1 - 14.0) < 1.0e-12 && fabs(s2 - 42.0) < 1.0e-10);
+    tk_check("cycle_laplacian_ascending_with_pairs", eig(2, 6, 0.0, 0.0, 0) == 0.0 && fabs(eig(2, 6, 0.0, 0.0, 1) - eig(2, 6, 0.0, 0.0, 2)) < 1.0e-14 && fabs(eig(2, 6, 0.0, 0.0, 5) - 4.0) < 1.0e-12);
+    s1 <- 0.0; s2 <- 0.0; k <- 0; $while (k < 6) { v <- eig(3, 6, 0.0, 0.0, k); s1 <- s1 + v; s2 <- s2 + v * v; k <- k + 1; }
+    tk_check("complete_graph_laplacian", fabs(s1 - 30.0) < 1.0e-12 && fabs(s2 - 180.0) < 1.0e-12);
+    s1 <- 0.0; s2 <- 0.0; k <- 0; $while (k < 16) { v <- eig(4, 4, 0.0, 0.0, k); s1 <- s1 + v; s2 <- s2 + v * v; k <- k + 1; }
+    tk_check("hypercube_laplacian_traces", fabs(s1 - 64.0) < 1.0e-12 && fabs(s2 - 320.0) < 1.0e-10 && eig(4, 4, 0.0, 0.0, 0) == 0.0 && eig(4, 4, 0.0, 0.0, 15) == 8.0 && eig(4, 4, 0.0, 0.0, 4) == 2.0 && eig(4, 4, 0.0, 0.0, 5) == 4.0);
+    tk_check("scalar_family", eig(5, 4, 3.5, 0.0, 3) == 3.5);
+    st <- acat_eigen_catalog_lookup(9, 4, 0.0, 0.0, 0, &v);
+    tk_check("unknown_family", st == 12004);
+    st <- acat_eigen_catalog_lookup(1, 4, 0.0, 0.0, 4, &v);
+    tk_check("index_out_of_range", st == 12004);
+    st <- acat_eigen_catalog_lookup(4, 31, 0.0, 0.0, 0, &v);
+    tk_check("hypercube_dimension_too_large", st == 12004);
+    st <- acat_eigen_catalog_lookup(0, 0, 0.0, 0.0, 0, &v);
+    tk_check("zero_order", st == 12004);
+    st <- acat_eigen_catalog_lookup(0, 3, num_f_nan(), 0.0, 0, &v);
+    tk_check("nan_parameter", st == 12004);
+    fill(4, 3, 8);
+    tk_check("trace_cyclic", res(0, 4) < 1.0e-14);
+    tk_check("determinant_multiplicative", res(1, 4) < 1.0e-9);
+    tk_check("cayley_hamilton_four", res(2, 4) < 1.0e-10);
+    tk_check("sylvester_determinant", res(3, 4) < 1.0e-9);
+    tk_check("push_through", res(4, 4) < 1.0e-9);
+    fill(3, 1, 2);
+    tk_check("cayley_hamilton_three", res(2, 3) < 1.0e-11);
+    tk_check("trace_cyclic_three", res(0, 3) < 1.0e-14);
+    a[0] <- 1.0; b[0] <- 0.0 - 1.0;
+    tk_check("push_through_singular", res(4, 1) == 0.0 - 12005.0);
+    fill(7, 1, 2);
+    tk_check("size_seven_rejected", res(0, 7) == 0.0 - 12004.0);
+    tk_check("unknown_kind_rejected", res(5, 3) == 0.0 - 12004.0);
+    fill(3, 1, 2); a[4] <- num_f_nan();
+    tk_check("nan_entry", res(0, 3) == 0.0 - 12000.0);
+    $ret tk_finish();
+}

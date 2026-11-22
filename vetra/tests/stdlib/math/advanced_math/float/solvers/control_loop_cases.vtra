@@ -1,0 +1,70 @@
+$lang: 6;
+# control_loop_cases : the sampled control pipeline closed around its nominal plant: disturbance estimate convergence, zero steady state error with a constant disturbance, barrier and actuator limits, tick by tick equals stream, hostile inputs.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[float64:10] p; $buf[float64:6] st; $buf[float64:6] st2; $buf[float64:400] ys; $buf[float64:400] rs; $buf[float64:400] us; $buf[float64:400] us2; $buf[float64:1] y1; $buf[float64:1] r1; $buf[float64:1] u1;
+$fn:"params"(float64 ymax, float64 ulo, float64 uhi) {
+    p[0] <- 0.1; p[1] <- 2.0; p[2] <- 1.5; p[3] <- 0.0; p[4] <- ulo; p[5] <- uhi; p[6] <- 0.9; p[7] <- 0.1; p[8] <- 0.5; p[9] <- ymax;
+}
+$fn:"zero"(&[float64] s) { $var: int64 i <- 0; $while (i < 6) { s[i] <- 0.0; i <- i + 1; } }
+# closes the loop: plant y[k+1] = 0.9 y[k] + 0.1 (u + dist), one tick per call
+$fn:"closed"(int64 n, float64 dist, float64 ref, &[float64] s, &float64 ymax_seen, &int64 act) -> float64 {
+    $var: float64 y <- 0.0; $var: int64 k <- 0; $var: int64 a <- 0; $var: float64 up <- 0.0; *ymax_seen <- 0.0 - 100.0; *act <- 0;
+    $while (k < n) {
+        y1[0] <- y; r1[0] <- ref; us[k] <- 0.0;
+        up <- 0.0;
+        $var: int64 stt <- ctl_execute_sampled_control_pipeline(y1[0:1], r1[0:1], p[0:10], s, u1[0:1], &a);
+        *act <- *act + a; us[k] <- u1[0];
+        y <- 0.9 * y + 0.1 * (u1[0] + dist); $if (k >= 100 && y > *ymax_seen) { *ymax_seen <- y; }
+        k <- k + 1;
+    }
+    $ret y;
+}
+$fn:"main"() -> int64 {
+    $var: int64 sx <- 0; $var: int64 act <- 0; $var: float64 ym <- 0.0; $var: float64 yf <- 0.0; $var: int64 i <- 0; $var: bool same <- true; $var: int64 a2 <- 0;
+    tk_init();
+    params(100.0, 0.0 - 50.0, 50.0); zero(st[0:6]);
+    yf <- closed(400, 0.5, 1.0, st[0:6], &ym, &act);
+    tk_check("steady_state_error_zero_with_disturbance", fabs(yf - 1.0) < 1.0e-3);
+    tk_check("disturbance_estimate_converges", fabs(st[2] - 0.5) < 5.0e-3);
+    tk_check("no_safety_action_when_unconstrained", act == 0);
+    params(0.6, 0.0 - 50.0, 50.0); zero(st[0:6]);
+    yf <- closed(400, 0.5, 1.0, st[0:6], &ym, &act);
+    tk_check("barrier_holds_output_below_limit_after_estimate_settles", ym <= 0.6 + 1.0e-6 && fabs(yf - 0.6) < 1.0e-4 && act > 0);
+    params(100.0, 0.0 - 0.3, 0.3); zero(st[0:6]);
+    yf <- closed(400, 0.0, 1.0, st[0:6], &ym, &act);
+    sx <- 0; i <- 0; $while (i < 400) { $if (us[i] > 0.3 + 1.0e-12 || us[i] < 0.0 - 0.3 - 1.0e-12) { sx <- sx + 1; } i <- i + 1; }
+    tk_check("actuator_limits_respected", sx == 0 && act > 0);
+    params(100.0, 0.0 - 50.0, 50.0); zero(st[0:6]);
+    i <- 0; $while (i < 100) { ys[i] <- 0.01 * (i as float64); rs[i] <- 1.0; i <- i + 1; }
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:100], rs[0:100], p[0:10], st[0:6], us[0:100], &act);
+    zero(st2[0:6]); i <- 0;
+    $while (i < 100) { y1[0] <- ys[i]; r1[0] <- rs[i]; a2 <- ctl_execute_sampled_control_pipeline(y1[0:1], r1[0:1], p[0:10], st2[0:6], u1[0:1], &act); $if (u1[0] != us[i]) { same <- false; } i <- i + 1; }
+    tk_check("stream_equals_tick_by_tick", sx == 0 && same && st[0] == st2[0] && st[2] == st2[2]);
+    params(0.0 - 5.0, 0.0 - 0.2, 0.2); zero(st[0:6]); ys[0] <- 1.0; rs[0] <- 1.0;
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:1], rs[0:1], p[0:10], st[0:6], us[0:1], &act);
+    tk_check("barrier_unreachable_reports_inexact", sx == 12008 && us[0] == 0.0 - 0.2);
+    params(100.0, 0.0 - 5.0, 5.0); zero(st[0:6]); ys[0] <- num_f_nan();
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:1], rs[0:1], p[0:10], st[0:6], us[0:1], &act);
+    tk_check("nan_measurement", sx == 12000);
+    ys[0] <- 0.0; p[0] <- 0.0;
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:1], rs[0:1], p[0:10], st[0:6], us[0:1], &act);
+    tk_check("zero_sample_time", sx == 12004);
+    params(100.0, 5.0, 0.0 - 5.0);
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:1], rs[0:1], p[0:10], st[0:6], us[0:1], &act);
+    tk_check("reversed_actuator_range", sx == 12004);
+    params(100.0, 0.0 - 5.0, 5.0); p[7] <- 0.0;
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:1], rs[0:1], p[0:10], st[0:6], us[0:1], &act);
+    tk_check("zero_input_gain", sx == 12004);
+    params(100.0, 0.0 - 5.0, 5.0); p[8] <- 1.5;
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:1], rs[0:1], p[0:10], st[0:6], us[0:1], &act);
+    tk_check("observer_gain_out_of_range", sx == 12004);
+    params(100.0, 0.0 - 5.0, 5.0);
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:2], rs[0:1], p[0:10], st[0:6], us[0:2], &act);
+    tk_check("short_reference", sx == 12007);
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:2], rs[0:2], p[0:10], st[0:5], us[0:2], &act);
+    tk_check("short_state", sx == 12007);
+    sx <- ctl_execute_sampled_control_pipeline(ys[0:0], rs[0:0], p[0:10], st[0:6], us[0:0], &act);
+    tk_check("empty_stream_is_ok", sx == 0 && act == 0);
+    $ret tk_finish();
+}

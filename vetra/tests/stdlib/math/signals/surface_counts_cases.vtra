@@ -1,0 +1,13 @@
+$lang: 1;
+# surface_counts_cases : the name table of each surface part has exactly its declared count of non empty names, every kind is 0, 1 or 2, and nothing is named beyond the count.
+$import: $tk::testkit;
+$import: $sm::signals;
+$fn:"main"() -> int64 {
+    $var: int64 cnt <- 0; $var: int64 named <- 0; $var: int64 i <- 0; $var: int64 gaps <- 0; $var: int64 badkind <- 0;
+    tk_init();
+    cnt <- sig_surface_count(); named <- 0; i <- 0; gaps <- 0; badkind <- 0;
+    $while (i < cnt) { $if (sig_surface_name(i).len > 0) { named <- named + 1; } $else { gaps <- gaps + 1; } $var: int64 kd <- sig_surface_kind(i); $if (kd < 0 || kd > 2) { badkind <- badkind + 1; } i <- i + 1; }
+    tk_check("sig_names_fill_the_count", cnt > 0 && named == cnt && gaps == 0 && badkind == 0);
+    tk_check("sig_no_name_beyond_the_count", sig_surface_name(cnt).len == 0 && sig_surface_name(0 - 1).len == 0 && sig_surface_kind(cnt) == 0);
+    $ret tk_finish();
+}

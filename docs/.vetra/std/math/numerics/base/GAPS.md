@@ -5,8 +5,10 @@
 | Item | Status | Notes |
 | :--- | :--- | :--- |
 | splitmix, xoshiro, pcg, minstd, mt (engines match the C++ reference outputs), integer distributions, Q32.32 complex numbers, binary64 classification on bit patterns, valarray reductions | subset | integer, fixed point Q32.32 and exact rational forms; checked arithmetic, status codes |
-| exported names of the document | subset | kept as data in the surface part; every function name has a stub answering `ADV_E_GATE_NUMERICS` |
-| scalar float64 functions (constants, trig, exp, log, pow, rounding, erf, gamma) | done | moved to numerics_float (level six); stubs of those names removed here |
-| float32, complex float, fenv, payload and special functions | blocked | remaining stubs answer the gate code |
-| generic element types, closures as function slots, async, state machine `$stmac` | blocked | generics G3a, closures, async; function slots are polynomials or tables here |
-| special functions, float distributions, float complex, fenv rounding modes, bigint | blocked | see the stubs |
+| exported names of the document | subset | kept as data in the surface part (`*_surface_name`, `*_surface_kind`, counts checked by `surface_counts_cases`); the functions are declared in the module family, the float64 routines and solvers in the level six parts; no stub answers remain in the surface part |
+| scalar float64 functions (constants, trig, exp, log, pow, rounding, erf, gamma) | done | moved to numerics_float (level six); no entries of those names remain here |
+| float32, complex float types, fenv rounding modes | not built | not built (float64 only); no stub remains |
+| generic element types, closures as function slots, async twins | blocked | generics, closures, async (docs/std/language-feature-requests.md); function slots are expression text, polynomials or tables here |
+| state machines `$stmac` | done as functions | the machine directive `$stmac` is not available in the compiler this library builds with: each machine is a pure transition function `<prefix>_fsm(state, event, guards)` (or `(state, guards)` where the document has no events) plus a state name function, tested against the transition list of the document |
+| PRNG seeding machine | done | `num_prng_entropy_seeding_fsm` (transition function) |
+| float distributions, bigint | not built | no function exists; the document rows stay open |

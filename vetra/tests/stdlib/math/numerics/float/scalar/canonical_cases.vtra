@@ -1,0 +1,21 @@
+$lang: 6;
+# canonical_cases : iscanonical over characteristic binary64 encodings (zero, negative zero, subnormals, the largest finite value, infinities, quiet and signalling NaNs with payloads) and the classification it rests on.
+$import: $tk::testkit;
+$import: $sm::numerics::float;
+$fn:"canon_bits"(uint64 b) -> bool { $ret num_iscanonical(num_from_bits(b)); }
+$fn:"main"() -> int64 {
+    tk_init();
+    tk_check("positive_zero", canon_bits(0) && num_fpclassify(num_from_bits(0)) == 0);
+    tk_check("negative_zero", canon_bits(9223372036854775808) && num_fpclassify(num_from_bits(9223372036854775808)) == 0);
+    tk_check("smallest_subnormal", canon_bits(1) && num_fpclassify(num_from_bits(1)) == 1);
+    tk_check("largest_subnormal", canon_bits(4503599627370495) && num_fpclassify(num_from_bits(4503599627370495)) == 1);
+    tk_check("smallest_normal", canon_bits(4503599627370496) && num_fpclassify(num_from_bits(4503599627370496)) == 2);
+    tk_check("largest_finite", canon_bits(9218868437227405311) && num_fpclassify(num_from_bits(9218868437227405311)) == 2);
+    tk_check("positive_infinity", canon_bits(9218868437227405312) && num_fpclassify(num_from_bits(9218868437227405312)) == 3);
+    tk_check("negative_infinity", canon_bits(18442240474082181120) && num_fpclassify(num_from_bits(18442240474082181120)) == 3);
+    tk_check("quiet_nan_with_payload", canon_bits(9221120237041090561) && num_fpclassify(num_from_bits(9221120237041090561)) == 4);
+    tk_check("signalling_nan_with_payload", canon_bits(9218868437227405313) && num_fpclassify(num_from_bits(9218868437227405313)) == 4 && num_issignaling(num_from_bits(9218868437227405313)));
+    tk_check("negative_nan", canon_bits(18444492273895866368) && num_fpclassify(num_from_bits(18444492273895866368)) == 4);
+    tk_check("ordinary_values", num_iscanonical(1.5) && num_iscanonical(0.0 - 3.25) && num_iscanonical(num_f_nan()) && num_iscanonical(num_f_inf()));
+    $ret tk_finish();
+}

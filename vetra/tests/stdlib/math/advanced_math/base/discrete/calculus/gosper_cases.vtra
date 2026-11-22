@@ -1,0 +1,59 @@
+$lang: 1;
+# gosper_cases : Gosper summation against closed forms known by hand (geometric, polynomial, factorial, telescoping rational terms), non summable terms and hostile inputs.
+$import: $tk::testkit;
+$import: $sm::advanced_math::base;
+$buf[int64:8] p; $buf[int64:8] q; $buf[int64:40] on; $buf[int64:40] od;
+$fn:"ev"(&[int64] c, int64 n, int64 x) -> int64 { $var: int64 s <- 0; $var: int64 i <- n - 1; $while (i >= 0) { s <- s * x + c[i]; i <- i - 1; } $ret s; }
+# true when Num(n) / Den(n) equals pn(n) / pd(n) for n = 1 .. 6 (pn, pd given as ascending coefficient pairs of degree <= 2)
+$fn:"same"(int64 nn, int64 nd, int64 a0, int64 a1, int64 a2, int64 b0, int64 b1, int64 b2) -> bool {
+    $var: int64 x <- 1;
+    $while (x <= 6) {
+        $var: int64 pn <- a0 + a1 * x + a2 * x * x; $var: int64 pd <- b0 + b1 * x + b2 * x * x;
+        $if (ev(on[0:nn], nn, x) * pd != ev(od[0:nd], nd, x) * pn) { $ret false; }
+        x <- x + 1;
+    }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: int64 nn <- 0; $var: int64 nd <- 0;
+    tk_init();
+    p[0] <- 2; q[0] <- 1;
+    st <- dcalc_gosper_sum(p[0:1], q[0:1], on[0:40], od[0:40], &nn, &nd);
+    tk_check("geometric_two_power_sum_is_the_term", st == 0 && same(nn, nd, 1, 0, 0, 1, 0, 0));
+    p[0] <- 1; p[1] <- 1; q[0] <- 0; q[1] <- 1;
+    st <- dcalc_gosper_sum(p[0:2], q[0:2], on[0:40], od[0:40], &nn, &nd);
+    tk_check("sum_of_n_is_n_minus_one_over_two", st == 0 && same(nn, nd, 0 - 1, 1, 0, 2, 0, 0));
+    p[0] <- 1; p[1] <- 2; p[2] <- 1; q[0] <- 0; q[1] <- 0; q[2] <- 1;
+    st <- dcalc_gosper_sum(p[0:3], q[0:3], on[0:40], od[0:40], &nn, &nd);
+    tk_check("sum_of_squares", st == 0 && same(nn, nd, 1, 0 - 3, 2, 0, 6, 0));
+    p[0] <- 1; p[1] <- 2; p[2] <- 1; q[0] <- 0; q[1] <- 1; q[2] <- 0;
+    st <- dcalc_gosper_sum(p[0:3], q[0:2], on[0:40], od[0:40], &nn, &nd);
+    tk_check("n_times_factorial_sum_is_factorial_minus_one", st == 0 && same(nn, nd, 1, 0, 0, 0, 1, 0));
+    p[0] <- 0; p[1] <- 1; p[2] <- 0; q[0] <- 2; q[1] <- 1; q[2] <- 0;
+    st <- dcalc_gosper_sum(p[0:2], q[0:2], on[0:40], od[0:40], &nn, &nd);
+    tk_check("telescoping_one_over_n_times_n_plus_one", st == 0 && same(nn, nd, 0 - 1, 0 - 1, 0, 1, 0, 0));
+    p[0] <- 0; p[1] <- 1; q[0] <- 1; q[1] <- 1;
+    st <- dcalc_gosper_sum(p[0:2], q[0:2], on[0:40], od[0:40], &nn, &nd);
+    tk_check("harmonic_term_not_summable", st == 12000);
+    p[0] <- 2; p[1] <- 2; q[0] <- 0; q[1] <- 1;
+    st <- dcalc_gosper_sum(p[0:2], q[0:2], on[0:40], od[0:40], &nn, &nd);
+    tk_check("n_times_two_power_sum", st == 0 && same(nn, nd, 0 - 2, 1, 0, 0, 1, 0));
+    p[0] <- 2; p[1] <- 2; q[0] <- 2; q[1] <- 1;
+    st <- dcalc_gosper_sum(p[0:2], q[0:2], on[0:40], od[0:40], &nn, &nd);
+    tk_check("two_power_over_n_plus_one_not_summable", st == 12000);
+    p[0] <- 5; p[1] <- 0 - 1; q[0] <- 1; q[1] <- 1;
+    st <- dcalc_gosper_sum(p[0:2], q[0:2], on[0:40], od[0:40], &nn, &nd);
+    tk_check("binomial_row_not_summable", st == 12000);
+    p[0] <- 0; q[0] <- 1;
+    st <- dcalc_gosper_sum(p[0:1], q[0:1], on[0:40], od[0:40], &nn, &nd);
+    tk_check("zero_ratio_rejected", st == 12004);
+    p[0] <- 1; q[0] <- 0;
+    st <- dcalc_gosper_sum(p[0:1], q[0:1], on[0:40], od[0:40], &nn, &nd);
+    tk_check("zero_denominator_rejected", st == 12004);
+    p[0] <- 2; q[0] <- 1;
+    st <- dcalc_gosper_sum(p[0:0], q[0:1], on[0:40], od[0:40], &nn, &nd);
+    tk_check("empty_input", st == 12004);
+    st <- dcalc_gosper_sum(p[0:1], q[0:1], on[0:0], od[0:40], &nn, &nd);
+    tk_check("empty_output", st == 12004);
+    $ret tk_finish();
+}

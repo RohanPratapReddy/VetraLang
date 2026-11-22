@@ -10,7 +10,8 @@ $fn:"num_from_bits"(uint64 b) -> float64 { $var: uint64 v <- b; $var: &float64 p
 $fn:"num_fpclassify"(float64 x) -> int64 { $ret num_fpclassify_bits(num_bits_of(x)); }
 $fn:"num_isnormal"(float64 x) -> bool { $ret num_fpclassify_bits(num_bits_of(x)) == 2; }
 $fn:"num_issubnormal"(float64 x) -> bool { $ret num_fpclassify_bits(num_bits_of(x)) == 1; }
-$fn:"num_iscanonical"(float64 x) -> bool { $ret true; }
+# every encoding of a binary64 value is canonical (the binary interchange formats have no pseudo-denormals or unnormals); the answer is the classification of the bits being one of the five classes
+$fn:"num_iscanonical"(float64 x) -> bool { $var: int64 c <- num_fpclassify_bits(num_bits_of(x)); $ret c >= 0 && c <= 4; }
 $fn:"num_issignaling"(float64 x) -> bool { $var: uint64 b <- num_bits_of(x); $ret x != x && (b & 2251799813685248) == 0; }
 $fn:"num_isunordered"(float64 a, float64 b) -> bool { $ret a != a || b != b; }
 $fn:"num_iseqsig"(float64 a, float64 b) -> bool { $ret a == b; }

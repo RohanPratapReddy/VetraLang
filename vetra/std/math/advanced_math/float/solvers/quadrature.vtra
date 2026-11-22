@@ -1,0 +1,103 @@
+$lang: 6;
+# advanced_math/float/solvers/quadrature.vtra : adaptive Gauss-Kronrod quadrature (the 21 point rule with its embedded 10 point Gauss rule, QUADPACK dqk21 scaling) on an expression of the symbolic arena.
+# Status: 0 ok, ADV_E_ARGUMENT (bad expression, tolerances or limits), ADV_E_DOMAIN (a non finite integrand value), ADV_E_INEXACT (the subdivision limit was reached before the tolerance: result and error still hold the best estimate).
+$import: ../../common/gate;
+$import: ../../../numerics/float;
+$import: ../symbolic;
+$buf[float64:26] gk_vars;
+$buf[float64:256] gk_lo; $buf[float64:256] gk_hi; $buf[float64:256] gk_res; $buf[float64:256] gk_err;
+$buf[float64:10] fv1; $buf[float64:10] fv2;
+$buf[float64:11] gk_xgk; $buf[float64:11] gk_wgk; $buf[float64:5] gk_wg;
+$fn:"gk_tables"() {
+    gk_xgk[0] <- 0.995657163025808 + (8.07355272806890 * 1.0e-17);
+    gk_xgk[1] <- 0.973906528517171 + (7.20077964012084 * 1.0e-16);
+    gk_xgk[2] <- 0.930157491355708 + (2.26001207180060 * 1.0e-16);
+    gk_xgk[3] <- 0.865063366688984 + (5.10732096688423 * 1.0e-16);
+    gk_xgk[4] <- 0.780817726586416 + (8.97063717578345 * 1.0e-16);
+    gk_xgk[5] <- 0.679409568299024 + (4.06234327365115 * 1.0e-16);
+    gk_xgk[6] <- 0.562757134668604 + (6.83339000099273 * 1.0e-16);
+    gk_xgk[7] <- 0.433395394129247 + (1.90799265943166 * 1.0e-16);
+    gk_xgk[8] <- 0.294392862701460 + (1.98131126603104 * 1.0e-16);
+    gk_xgk[9] <- 0.148874338981631 + (2.10884826001130 * 1.0e-16);
+    gk_xgk[10] <- 0.0;
+    gk_wgk[0] <- 0.0116946388673718 + (7.42780643960622 * 1.0e-17);
+    gk_wgk[1] <- 0.0325581623079647 + (2.74788189724594 * 1.0e-17);
+    gk_wgk[2] <- 0.0547558965743519 + (9.60313813002446 * 1.0e-17);
+    gk_wgk[3] <- 0.0750396748109199 + (5.27670431409162 * 1.0e-17);
+    gk_wgk[4] <- 0.0931254545836976 + (5.53506546508337 * 1.0e-18);
+    gk_wgk[5] <- 0.109387158802297 + (6.41899210590326 * 1.0e-16);
+    gk_wgk[6] <- 0.123491976262065 + (8.51077958109831 * 1.0e-16);
+    gk_wgk[7] <- 0.134709217311473 + (3.25928054001772 * 1.0e-16);
+    gk_wgk[8] <- 0.142775938577060 + (8.07970942731387 * 1.0e-17);
+    gk_wgk[9] <- 0.147739104901338 + (4.91374841515972 * 1.0e-16);
+    gk_wgk[10] <- 0.149445554002916 + (9.05664936468390 * 1.0e-16);
+    gk_wg[0] <- 0.0666713443086881 + (3.75935688098933 * 1.0e-17);
+    gk_wg[1] <- 0.149451349150580 + (5.93145776339658 * 1.0e-16);
+    gk_wg[2] <- 0.219086362515982 + (4.39955349342282 * 1.0e-17);
+    gk_wg[3] <- 0.269266719309996 + (3.55091226921569 * 1.0e-16);
+    gk_wg[4] <- 0.295524224714752 + (8.70173892994651 * 1.0e-16);
+}
+$fn:"gk_f"(int64 e, int64 var, float64 x, &float64 out) -> int64 {
+    gk_vars[var] <- x; $var: int64 st <- sy_eval(e, gk_vars[0:26], out);
+    $if (st != ADV_OK) { $ret st; }
+    $if (num_isnan(*out) || num_isinf(*out)) { $ret ADV_E_DOMAIN; }
+    $ret ADV_OK;
+}
+# one 21 point panel: value, error estimate (QUADPACK scaling)
+$fn:"gk_panel"(int64 e, int64 var, float64 a, float64 b, &float64 result, &float64 abserr) -> int64 {
+    $var: float64 c <- 0.5 * (a + b); $var: float64 h <- 0.5 * (b - a); $var: float64 fc <- 0.0; $var: int64 st <- gk_f(e, var, c, &fc);
+    $if (st != ADV_OK) { $ret st; }
+    $var: float64 resg <- 0.0; $var: float64 resk <- gk_wgk[10] * fc; $var: float64 resabs <- fabs(resk);
+
+    $var: int64 j <- 0; $var: float64 x1 <- 0.0; $var: float64 x2 <- 0.0; $var: float64 fs <- 0.0;
+    $while (j < 5) {
+        $var: int64 k <- 2 * j + 1; $var: float64 d <- h * gk_xgk[k];
+        st <- gk_f(e, var, c - d, &x1); $if (st != ADV_OK) { $ret st; }
+        st <- gk_f(e, var, c + d, &x2); $if (st != ADV_OK) { $ret st; }
+        fv1[k] <- x1; fv2[k] <- x2; fs <- x1 + x2;
+        resg <- resg + gk_wg[j] * fs; resk <- resk + gk_wgk[k] * fs; resabs <- resabs + gk_wgk[k] * (fabs(x1) + fabs(x2));
+        j <- j + 1;
+    }
+    j <- 0;
+    $while (j < 5) {
+        $var: int64 k <- 2 * j; $var: float64 d <- h * gk_xgk[k];
+        st <- gk_f(e, var, c - d, &x1); $if (st != ADV_OK) { $ret st; }
+        st <- gk_f(e, var, c + d, &x2); $if (st != ADV_OK) { $ret st; }
+        fv1[k] <- x1; fv2[k] <- x2; fs <- x1 + x2;
+        resk <- resk + gk_wgk[k] * fs; resabs <- resabs + gk_wgk[k] * (fabs(x1) + fabs(x2));
+        j <- j + 1;
+    }
+    $var: float64 reskh <- resk * 0.5; $var: float64 resasc <- gk_wgk[10] * fabs(fc - reskh);
+    j <- 0; $while (j < 10) { resasc <- resasc + gk_wgk[j] * (fabs(fv1[j] - reskh) + fabs(fv2[j] - reskh)); j <- j + 1; }
+    $var: float64 ah <- fabs(h); *result <- resk * h; resabs <- resabs * ah; resasc <- resasc * ah;
+    $var: float64 err <- fabs((resk - resg) * h);
+    $if (resasc != 0.0 && err != 0.0) { $var: float64 r <- num_pow(200.0 * err / resasc, 1.5); $if (r > 1.0) { r <- 1.0; } err <- resasc * r; }
+    $var: float64 lo <- 50.0 * resabs / 4503599627370496.0; $if (lo > err) { err <- lo; }
+    *abserr <- err; $ret ADV_OK;
+}
+# integral of expr over [a, b] (finite bounds, a may exceed b) with the stop rule error <= max(epsabs, epsrel |result|); nevals counts integrand evaluations
+$fn:"calc_execute_adaptive_gk_pipeline"(str expr, int64 var, float64 a, float64 b, float64 epsabs, float64 epsrel, &float64 result, &float64 abserr, &int64 nevals) -> int64 {
+    *result <- 0.0; *abserr <- 0.0; *nevals <- 0;
+    $if (var < 0 || var > 25 || num_isnan(a) || num_isnan(b) || num_isinf(a) || num_isinf(b) || num_isnan(epsabs) || num_isnan(epsrel) || epsabs < 0.0 || epsrel < 0.0 || (epsabs == 0.0 && epsrel < 5.0e-14)) { $ret ADV_E_ARGUMENT; }
+    sy_reset(); $var: int64 e <- 0; $var: int64 st <- sy_parse(expr, &e);
+    $if (st != ADV_OK) { $ret st; }
+    gk_tables(); $var: int64 i <- 0; $while (i < 26) { gk_vars[i] <- 0.0; i <- i + 1; }
+    $if (a == b) { $ret ADV_OK; }
+    $var: float64 r0 <- 0.0; $var: float64 e0 <- 0.0; st <- gk_panel(e, var, a, b, &r0, &e0);
+    $if (st != ADV_OK) { $ret st; }
+    gk_lo[0] <- a; gk_hi[0] <- b; gk_res[0] <- r0; gk_err[0] <- e0; $var: int64 n <- 1; *nevals <- 21;
+    $var: float64 tot <- r0; $var: float64 terr <- e0;
+    $while (n < 200) {
+        $if (terr <= epsabs || terr <= epsrel * fabs(tot)) { $break; }
+        $var: int64 w <- 0; $var: int64 k <- 1; $while (k < n) { $if (gk_err[k] > gk_err[w]) { w <- k; } k <- k + 1; }
+        $var: float64 m <- 0.5 * (gk_lo[w] + gk_hi[w]); $var: float64 r1 <- 0.0; $var: float64 e1 <- 0.0; $var: float64 r2 <- 0.0; $var: float64 e2 <- 0.0;
+        st <- gk_panel(e, var, gk_lo[w], m, &r1, &e1); $if (st != ADV_OK) { $ret st; }
+        st <- gk_panel(e, var, m, gk_hi[w], &r2, &e2); $if (st != ADV_OK) { $ret st; }
+        *nevals <- *nevals + 42;
+        gk_lo[n] <- m; gk_hi[n] <- gk_hi[w]; gk_res[n] <- r2; gk_err[n] <- e2; gk_hi[w] <- m; gk_res[w] <- r1; gk_err[w] <- e1; n <- n + 1;
+        tot <- 0.0; terr <- 0.0; k <- 0; $while (k < n) { tot <- tot + gk_res[k]; terr <- terr + gk_err[k]; k <- k + 1; }
+    }
+    *result <- tot; *abserr <- terr;
+    $if (terr > epsabs && terr > epsrel * fabs(tot)) { $ret ADV_E_INEXACT; }
+    $ret ADV_OK;
+}

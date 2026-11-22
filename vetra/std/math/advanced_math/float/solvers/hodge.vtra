@@ -1,0 +1,72 @@
+$lang: 6;
+# advanced_math/float/solvers/hodge.vtra : the Helmholtz-Hodge pipeline on a periodic cubic grid of n x n x n points (n a power of two, 2 to 16, spacing d): the 3D spectral decomposition
+# F = g + s + h with g = grad(phi) (irrotational), s = curl(A) (solenoidal) and h the mean vector (harmonic part of the periodic domain). In Fourier space g(k) = k (k . F(k)) / |k|^2, s(k) = F(k) - g(k).
+# The wave numbers are 2 pi m / (n d) with m in [-n/2, n/2 - 1]; the Nyquist component of a wave number is taken as zero (the derivative of the Nyquist mode is not defined). Components are stored row major (x slowest).
+# Status: 0 ok, ADV_E_LENGTH (grid size or slice lengths), ADV_E_ARGUMENT (spacing), ADV_E_DOMAIN (non finite input).
+$import: ../../common/gate;
+$import: ../../../numerics/float;
+$buf[float64:4096] hh_xr; $buf[float64:4096] hh_xi; $buf[float64:4096] hh_yr; $buf[float64:4096] hh_yi; $buf[float64:4096] hh_zr; $buf[float64:4096] hh_zi;
+$buf[int64:3] hh_shape;
+$buf[float64:4096] hs_xr; $buf[float64:4096] hs_xi; $buf[float64:4096] hs_yr; $buf[float64:4096] hs_yi; $buf[float64:4096] hs_zr; $buf[float64:4096] hs_zi;
+$fn:"hh_invert"(&[float64] re, &[float64] im, int64 total, &[float64] out) -> int64 {
+    $var: int64 st <- tr_ifftn(re[0:total], im[0:total], hh_shape[0:3], 3); $var: int64 i <- 0;
+    $if (st != ADV_OK) { $ret st; }
+    $while (i < total) { out[i] <- re[i]; i <- i + 1; }
+    $ret ADV_OK;
+}
+$fn:"hh_wave"(int64 idx, int64 n, float64 d) -> float64 {
+    $if (n % 2 == 0 && idx == n // 2) { $ret 0.0; }
+    $var: int64 m <- idx; $if (idx > n // 2) { m <- idx - n; }
+    $ret 6.283185307179586 * (m as float64) / ((n as float64) * d);
+}
+# fx, fy, fz in; gx, gy, gz (irrotational), sx, sy, sz (solenoidal) out, h the mean vector (3 entries), residual = |sum g . s| / max(sum |F|^2, tiny)
+$fn:"geo_execute_helmholtz_hodge_pipeline"(int64 n, float64 d, &[float64] fx, &[float64] fy, &[float64] fz, &[float64] gx, &[float64] gy, &[float64] gz, &[float64] sx, &[float64] sy, &[float64] sz, &[float64] h, &float64 residual) -> int64 {
+    $if (n < 2 || n > 16 || (n & (n - 1)) != 0) { $ret ADV_E_LENGTH; }
+    $var: int64 total <- n * n * n;
+    $if (fx.len < total || fy.len < total || fz.len < total || gx.len < total || gy.len < total || gz.len < total || sx.len < total || sy.len < total || sz.len < total || h.len < 3) { $ret ADV_E_LENGTH; }
+    $if (num_isnan(d) || num_isinf(d) || d <= 0.0) { $ret ADV_E_ARGUMENT; }
+    $var: int64 i <- 0;
+    $while (i < total) {
+        $if (num_isnan(fx[i]) || num_isinf(fx[i]) || num_isnan(fy[i]) || num_isinf(fy[i]) || num_isnan(fz[i]) || num_isinf(fz[i])) { $ret ADV_E_DOMAIN; }
+        hh_xr[i] <- fx[i]; hh_yr[i] <- fy[i]; hh_zr[i] <- fz[i]; hh_xi[i] <- 0.0; hh_yi[i] <- 0.0; hh_zi[i] <- 0.0; i <- i + 1;
+    }
+    hh_shape[0] <- n; hh_shape[1] <- n; hh_shape[2] <- n;
+    $var: int64 st <- tr_fftn(hh_xr[0:total], hh_xi[0:total], hh_shape[0:3], 3); $if (st != ADV_OK) { $ret st; }
+    st <- tr_fftn(hh_yr[0:total], hh_yi[0:total], hh_shape[0:3], 3); $if (st != ADV_OK) { $ret st; }
+    st <- tr_fftn(hh_zr[0:total], hh_zi[0:total], hh_shape[0:3], 3); $if (st != ADV_OK) { $ret st; }
+    h[0] <- hh_xr[0] / (total as float64); h[1] <- hh_yr[0] / (total as float64); h[2] <- hh_zr[0] / (total as float64);
+    $var: int64 a <- 0; $var: int64 b <- 0; $var: int64 c <- 0;
+    $while (a < n) {
+        b <- 0;
+        $while (b < n) {
+            c <- 0;
+            $while (c < n) {
+                $var: int64 q <- (a * n + b) * n + c; $var: float64 kx <- hh_wave(a, n, d); $var: float64 ky <- hh_wave(b, n, d); $var: float64 kz <- hh_wave(c, n, d);
+                $var: float64 k2 <- kx * kx + ky * ky + kz * kz; $var: float64 dr <- 0.0; $var: float64 di <- 0.0;
+                $if (k2 > 0.0) { dr <- (kx * hh_xr[q] + ky * hh_yr[q] + kz * hh_zr[q]) / k2; di <- (kx * hh_xi[q] + ky * hh_yi[q] + kz * hh_zi[q]) / k2; }
+                $if (a == 0 && b == 0 && c == 0) {
+                    hs_xr[q] <- 0.0; hs_xi[q] <- 0.0; hs_yr[q] <- 0.0; hs_yi[q] <- 0.0; hs_zr[q] <- 0.0; hs_zi[q] <- 0.0;
+                    hh_xr[q] <- 0.0; hh_xi[q] <- 0.0; hh_yr[q] <- 0.0; hh_yi[q] <- 0.0; hh_zr[q] <- 0.0; hh_zi[q] <- 0.0;
+                } $else {
+                    hs_xr[q] <- hh_xr[q] - kx * dr; hs_xi[q] <- hh_xi[q] - kx * di; hs_yr[q] <- hh_yr[q] - ky * dr; hs_yi[q] <- hh_yi[q] - ky * di;
+                    hs_zr[q] <- hh_zr[q] - kz * dr; hs_zi[q] <- hh_zi[q] - kz * di;
+                    hh_xr[q] <- kx * dr; hh_xi[q] <- kx * di; hh_yr[q] <- ky * dr; hh_yi[q] <- ky * di; hh_zr[q] <- kz * dr; hh_zi[q] <- kz * di;
+                }
+                c <- c + 1;
+            }
+            b <- b + 1;
+        }
+        a <- a + 1;
+    }
+    st <- hh_invert(hh_xr[0:4096], hh_xi[0:4096], total, gx); $if (st != ADV_OK) { $ret st; }
+    st <- hh_invert(hh_yr[0:4096], hh_yi[0:4096], total, gy); $if (st != ADV_OK) { $ret st; }
+    st <- hh_invert(hh_zr[0:4096], hh_zi[0:4096], total, gz); $if (st != ADV_OK) { $ret st; }
+    st <- hh_invert(hs_xr[0:4096], hs_xi[0:4096], total, sx); $if (st != ADV_OK) { $ret st; }
+    st <- hh_invert(hs_yr[0:4096], hs_yi[0:4096], total, sy); $if (st != ADV_OK) { $ret st; }
+    st <- hh_invert(hs_zr[0:4096], hs_zi[0:4096], total, sz); $if (st != ADV_OK) { $ret st; }
+    $var: float64 dot <- 0.0; $var: float64 en <- 0.0; i <- 0;
+    $while (i < total) { dot <- dot + gx[i] * sx[i] + gy[i] * sy[i] + gz[i] * sz[i]; en <- en + fx[i] * fx[i] + fy[i] * fy[i] + fz[i] * fz[i]; i <- i + 1; }
+    $if (en < 1.0e-20) { en <- 1.0e-20; }
+    *residual <- fabs(dot) / en;
+    $ret ADV_OK;
+}

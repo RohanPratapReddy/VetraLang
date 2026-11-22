@@ -1,0 +1,42 @@
+$lang: 6;
+# sampling_cases : the no-U-turn sampler on densities with known moments (normal in one and two dimensions, shifted scale), determinism for a fixed seed and hostile inputs.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$buf[float64:8] init; $buf[float64:8] sum1; $buf[float64:8] sum2; $buf[float64:6000] sm1; $buf[float64:6000] sm2;
+$fn:"main"() -> int64 {
+    $var: int64 st <- 0; $var: int64 i <- 0; $var: bool same <- true;
+    tk_init();
+    init[0] <- 0.5;
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2", 1, init[0:1], 300, 3000, 7, sm1[0:3000], sum1[0:4]);
+    tk_check("standard_normal_status", st == 0);
+    tk_check("standard_normal_mean", fabs(sum1[0]) < 0.12);
+    tk_check("standard_normal_variance", fabs(sum1[1] - 1.0) < 0.2);
+    tk_check("standard_normal_step_acceptance", sum1[2] > 0.1 && sum1[2] < 8.0 && sum1[3] > 0.5 && sum1[3] <= 1.0);
+    init[0] <- 0.0; init[1] <- 0.0;
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-(a-3)*(a-3)/8 - (b+1)*(b+1)*2", 2, init[0:2], 300, 2500, 11, sm1[0:5000], sum1[0:6]);
+    tk_check("two_dim_status", st == 0);
+    tk_check("two_dim_means", fabs(sum1[0] - 3.0) < 0.35 && fabs(sum1[1] + 1.0) < 0.1);
+    tk_check("two_dim_variances", fabs(sum1[2] - 4.0) < 1.0 && fabs(sum1[3] - 0.25) < 0.07);
+    init[0] <- 0.5;
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2", 1, init[0:1], 50, 100, 8, sm2[0:100], sum2[0:4]);
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2", 1, init[0:1], 50, 100, 8, sm1[0:100], sum1[0:4]);
+    same <- true; i <- 0; $while (i < 100) { $if (sm1[i] != sm2[i]) { same <- false; } i <- i + 1; }
+    tk_check("repeat_is_identical", same);
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2", 1, init[0:1], 50, 100, 9, sm2[0:100], sum2[0:4]);
+    same <- true; i <- 0; $while (i < 100) { $if (sm1[i] != sm2[i]) { same <- false; } i <- i + 1; }
+    tk_check("other_seed_differs", !same);
+    init[0] <- 0.0;
+    st <- comb_execute_nuts_hmc_posterior_pipeline("log(a)", 1, init[0:1], 5, 10, 1, sm1[0:10], sum1[0:4]);
+    tk_check("log_density_undefined_at_start", st == 12000);
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2 +", 1, init[0:1], 5, 10, 1, sm1[0:10], sum1[0:4]);
+    tk_check("syntax_error", st == 12004);
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2", 0, init[0:1], 5, 10, 1, sm1[0:10], sum1[0:4]);
+    tk_check("zero_dimension", st == 12004);
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2", 1, init[0:1], 5, 0, 1, sm1[0:10], sum1[0:4]);
+    tk_check("zero_samples", st == 12004);
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2", 1, init[0:1], 5, 10, 1, sm1[0:5], sum1[0:4]);
+    tk_check("short_sample_slice", st == 12004);
+    st <- comb_execute_nuts_hmc_posterior_pipeline("0-a*a/2", 1, init[0:1], 5, 10, 1, sm1[0:10], sum1[0:3]);
+    tk_check("short_summary_slice", st == 12004);
+    $ret tk_finish();
+}

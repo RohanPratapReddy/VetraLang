@@ -1,0 +1,77 @@
+$lang: 6;
+# numerics/float/transform/zdomain.vtra : partial fractions of a z domain rational function (the semantics of scipy.signal.residuez).
+#   H = B(w) / A(w), w = z^-1, b and a in ascending powers of w:  H = sum_i r_i / (1 - p_i w) + sum_j k_j w^j.
+# The polynomial part k is the quotient of the long division of B by A in w. The poles are the roots of a_0 z^M + a_1 z^(M-1) + ... + a_M (Durand-Kerner, M <= 15) and
+# r_i = B(1 / p_i) / (a_0 prod_{j != i} (1 - p_j / p_i)).
+# Limits of this build: simple poles only (two poles closer than tol (1 + |p|) answer ADV_E_SINGULAR: multiplicities are not expanded), a_0 != 0 and a_M != 0 (no pole at the origin).
+# Status: 0 ok, ADV_E_LENGTH (slice lengths, degree), ADV_E_ARGUMENT (tolerance, non finite coefficients), ADV_E_SINGULAR (see above).
+$import: ../../../advanced_math/common/gate;
+$import: ../scalar;
+$import: ./more;
+$buf[float64:16] zd_c; $buf[float64:40] zd_num;
+# k needs max(0, b.len - a.len + 1) entries, r and p need a.len - 1 entries each
+$fn:"tr_residuez"(&[float64] b, &[float64] a, float64 tol, &[float64] rre, &[float64] rim, &[float64] pre, &[float64] pim, &[float64] k) -> int64 {
+    $var: int64 m <- a.len - 1; $var: int64 nb <- b.len; $var: int64 nk <- nb - a.len + 1; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 it <- 0;
+    $if (nk < 0) { nk <- 0; }
+    $if (m < 1 || m > 15 || nb < 1 || nb > 40 || rre.len < m || rim.len < m || pre.len < m || pim.len < m || k.len < nk) { $ret ADV_E_LENGTH; }
+    $if (num_isnan(tol) || num_isinf(tol) || tol < 0.0) { $ret ADV_E_ARGUMENT; }
+    $while (i < nb) { $if (num_isnan(b[i]) || num_isinf(b[i])) { $ret ADV_E_ARGUMENT; } zd_num[i] <- b[i]; i <- i + 1; }
+    i <- 0; $while (i <= m) { $if (num_isnan(a[i]) || num_isinf(a[i])) { $ret ADV_E_ARGUMENT; } zd_c[i] <- a[m - i]; i <- i + 1; }
+    $if (a[0] == 0.0 || a[m] == 0.0) { $ret ADV_E_SINGULAR; }
+    # long division of B by A in w from the highest power down
+    $var: int64 deg <- nb - 1;
+    $while (deg >= m) {
+        $var: float64 c <- zd_num[deg] / a[m];
+        k[deg - m] <- c;
+        j <- 0; $while (j <= m) { zd_num[deg - m + j] <- zd_num[deg - m + j] - c * a[j]; j <- j + 1; }
+        deg <- deg - 1;
+    }
+    # poles by Durand-Kerner on z^M + (a_1 / a_0) z^(M-1) + ...: ascending coefficients zd_c (divided by a_0 when evaluated)
+    $var: float64 rad <- 1.0; i <- 0; $while (i < m) { $var: float64 t <- fabs(zd_c[i] / a[0]); $if (t > rad) { rad <- t; } i <- i + 1; }
+    rad <- 1.0 + rad; i <- 0;
+    $while (i < m) { $var: float64 an <- 0.4 + 6.283185307179586 * (i as float64) / (m as float64); pre[i] <- rad * 0.5 * num_cos(an); pim[i] <- rad * 0.5 * num_sin(an); i <- i + 1; }
+    $while (it < 1000) {
+        $var: float64 big <- 0.0; i <- 0;
+        $while (i < m) {
+            $var: float64 vr <- 0.0; $var: float64 vi <- 0.0; tr_poly_eval_c(zd_c[0:16], m, pre[i], pim[i], &vr, &vi); vr <- vr / a[0]; vi <- vi / a[0];
+            $var: float64 dr <- 1.0; $var: float64 di <- 0.0; j <- 0;
+            $while (j < m) {
+                $if (j != i) { $var: float64 xr <- pre[i] - pre[j]; $var: float64 xi <- pim[i] - pim[j]; $var: float64 nr <- dr * xr - di * xi; di <- dr * xi + di * xr; dr <- nr; }
+                j <- j + 1;
+            }
+            $var: float64 den <- dr * dr + di * di; $if (den == 0.0) { den <- 1.0e-20; }
+            $var: float64 qr <- (vr * dr + vi * di) / den; $var: float64 qi <- (vi * dr - vr * di) / den;
+            pre[i] <- pre[i] - qr; pim[i] <- pim[i] - qi;
+            $var: float64 sz <- (fabs(qr) + fabs(qi)) / (1.0 + fabs(pre[i]) + fabs(pim[i])); $if (sz > big) { big <- sz; }
+            i <- i + 1;
+        }
+        $if (big < 1.0e-15) { $break; }
+        it <- it + 1;
+    }
+    i <- 0;
+    $while (i < m) {
+        j <- i + 1;
+        $while (j < m) {
+            $if (num_hypot(pre[i] - pre[j], pim[i] - pim[j]) < tol * (1.0 + num_hypot(pre[i], pim[i]))) { $ret ADV_E_SINGULAR; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    # residues: w = 1 / p
+    i <- 0;
+    $while (i < m) {
+        $var: float64 pm <- pre[i] * pre[i] + pim[i] * pim[i];
+        $if (pm == 0.0) { $ret ADV_E_SINGULAR; }
+        $var: float64 wr <- pre[i] / pm; $var: float64 wi <- 0.0 - pim[i] / pm; $var: float64 nr2 <- 0.0; $var: float64 ni2 <- 0.0;
+        tr_poly_eval_c(b, nb - 1, wr, wi, &nr2, &ni2);
+        $var: float64 dr2 <- a[0]; $var: float64 di2 <- 0.0; j <- 0;
+        $while (j < m) {
+            $if (j != i) { $var: float64 fr <- 1.0 - (pre[j] * wr - pim[j] * wi); $var: float64 fi <- 0.0 - (pre[j] * wi + pim[j] * wr); $var: float64 t1 <- dr2 * fr - di2 * fi; di2 <- dr2 * fi + di2 * fr; dr2 <- t1; }
+            j <- j + 1;
+        }
+        $var: float64 dd <- dr2 * dr2 + di2 * di2; $if (dd == 0.0) { $ret ADV_E_SINGULAR; }
+        rre[i] <- (nr2 * dr2 + ni2 * di2) / dd; rim[i] <- (ni2 * dr2 - nr2 * di2) / dd;
+        i <- i + 1;
+    }
+    $ret ADV_OK;
+}

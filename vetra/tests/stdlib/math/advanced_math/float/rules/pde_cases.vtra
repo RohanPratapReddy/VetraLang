@@ -1,0 +1,49 @@
+$lang: 6;
+# pde_cases : second order classification (Laplace, heat, wave, Tricomi sign change), and the separable solutions against exact single mode solutions and the series of x (L - x); hostile inputs.
+$import: $tk::testkit;
+$import: $sm::advanced_math::float;
+$fn:"kind_of"(float64 a, float64 b, float64 c) -> int64 { $var: int64 k <- 0; $var: int64 st <- acat_pde_classify(a, b, c, &k); $if (st != 0) { $ret 0 - st; } $ret k; }
+$fn:"main"() -> int64 {
+    $var: float64 u <- 0.0; $var: int64 st <- 0; $var: float64 e <- 0.0;
+    tk_init();
+    tk_check("laplace_elliptic", kind_of(1.0, 0.0, 1.0) == 0);
+    tk_check("heat_parabolic", kind_of(1.0, 0.0, 0.0) == 1);
+    tk_check("wave_hyperbolic", kind_of(1.0, 0.0, 0.0 - 4.0) == 2);
+    tk_check("mixed_term_hyperbolic", kind_of(0.0, 1.0, 0.0) == 2);
+    tk_check("perfect_square_parabolic", kind_of(1.0, 2.0, 1.0) == 1);
+    tk_check("elliptic_with_cross_term", kind_of(2.0, 1.0, 1.0) == 0);
+    tk_check("all_zero_rejected", kind_of(0.0, 0.0, 0.0) == 0 - 12004);
+    tk_check("nan_rejected", kind_of(num_f_nan(), 1.0, 1.0) == 0 - 12004);
+    st <- acat_pde_solve_separable(0, "sin(3.141592653589793*x/2)", 23, 2.0, 0.5, 0.3, 0.7, 20, &u);
+    e <- num_exp(0.0 - 0.5 * 0.3 * (3.141592653589793 / 2.0) * (3.141592653589793 / 2.0)) * num_sin(3.141592653589793 * 0.7 / 2.0);
+    tk_check("heat_single_mode_decay", st == 0 && fabs(u - e) < 1.0e-9);
+    st <- acat_pde_solve_separable(1, "sin(2*3.141592653589793*x/3)", 23, 3.0, 2.0, 0.4, 1.1, 20, &u);
+    e <- num_sin(2.0 * 3.141592653589793 * 1.1 / 3.0) * num_cos(2.0 * 3.141592653589793 * 2.0 * 0.4 / 3.0);
+    tk_check("wave_single_mode_oscillation", st == 0 && fabs(u - e) < 1.0e-9);
+    st <- acat_pde_solve_separable(2, "sin(3.141592653589793*x)", 23, 1.0, 2.0, 0.5, 0.25, 20, &u);
+    e <- num_sin(3.141592653589793 * 0.25) * num_sinh(3.141592653589793 * 1.5) / num_sinh(3.141592653589793 * 2.0);
+    tk_check("laplace_rectangle_single_mode", st == 0 && fabs(u - e) < 1.0e-9);
+    st <- acat_pde_solve_separable(0, "x*(1-x)", 23, 1.0, 1.0, 0.0, 0.3, 100, &u);
+    tk_check("heat_initial_parabola_recovered_at_time_zero", st == 0 && fabs(u - 0.21) < 1.0e-6);
+    st <- acat_pde_solve_separable(0, "x*(1-x)", 23, 1.0, 1.0, 0.1, 0.5, 100, &u);
+    e <- 0.0;
+    e <- 8.0 / (3.141592653589793 * 3.141592653589793 * 3.141592653589793) * (num_exp(0.0 - 3.141592653589793 * 3.141592653589793 * 0.1) - num_exp(0.0 - 9.0 * 3.141592653589793 * 3.141592653589793 * 0.1) / 27.0 + num_exp(0.0 - 25.0 * 3.141592653589793 * 3.141592653589793 * 0.1) / 125.0 - num_exp(0.0 - 49.0 * 3.141592653589793 * 3.141592653589793 * 0.1) / 343.0);
+    tk_check("heat_parabola_at_time_matches_odd_mode_series", st == 0 && fabs(u - e) < 1.0e-6);
+    st <- acat_pde_solve_separable(0, "x", 23, 1.0, 1.0, 0.0, 1.5, 10, &u);
+    tk_check("x_outside_interval", st == 12004);
+    st <- acat_pde_solve_separable(0, "x", 23, 1.0, 1.0, 0.0 - 1.0, 0.5, 10, &u);
+    tk_check("negative_time", st == 12004);
+    st <- acat_pde_solve_separable(2, "x", 23, 1.0, 1.0, 2.0, 0.5, 10, &u);
+    tk_check("y_above_height", st == 12004);
+    st <- acat_pde_solve_separable(3, "x", 23, 1.0, 1.0, 0.0, 0.5, 10, &u);
+    tk_check("unknown_kind", st == 12004);
+    st <- acat_pde_solve_separable(0, "x", 23, 1.0, 1.0, 0.0, 0.5, 300, &u);
+    tk_check("too_many_modes", st == 12004);
+    st <- acat_pde_solve_separable(0, "x +", 23, 1.0, 1.0, 0.0, 0.5, 10, &u);
+    tk_check("syntax_error", st == 12004);
+    st <- acat_pde_solve_separable(0, "log(x - 2)", 23, 1.0, 1.0, 0.0, 0.5, 10, &u);
+    tk_check("profile_not_finite", st == 12000);
+    st <- acat_pde_solve_separable(0, "x", 23, 0.0, 1.0, 0.0, 0.0, 10, &u);
+    tk_check("zero_length", st == 12004);
+    $ret tk_finish();
+}
