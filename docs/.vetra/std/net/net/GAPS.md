@@ -5,13 +5,13 @@ Rigorous tests still to write: IPv4 and IPv6 parse corpora (Python `ipaddress` a
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 2.1 IP addressing | subset | parse, RFC 5952 format, classification, CIDR network, contains, overlaps, netmask, socket addresses; no `hosts`, `subnets`, `supernet` iterators (see net_automation ipnet); mapped addresses print in hex form |
-| 2.2 TCP, 2.3 UDP, 2.4 Unix sockets | subset | `loopback`: in-memory hub, byte pipes, async client and server, handler trait, `NetResult[T]`; socket listen, bind, shutdown, close, resolve for literals are real state logic; open, connect, accept, send, recv, TLS, QUIC, interfaces stay stubs (need the OS) |
+| 2.2 TCP, 2.3 UDP, 2.4 Unix sockets | subset | `loopback`: in-memory hub, byte pipes, async client and server, handler trait, `NetResult[T]`; socket listen, bind, shutdown, close, resolve for literals are real state logic; open, connect, accept, send, recv, TLS wrap, interface listing are real over the OS; QUIC is not built |
 | RTT timer | done | `net_rtt_*` float64 RFC 6298 |
 | 2.5 DNS | subset | name rules, wire encode and decode with compression, query builder, response header and record walker, A and AAAA rdata, reverse names, type table; no resolver, no cache, no DNSSEC |
 | 2.6 interfaces and routes | blocked | stub |
 | 2.7 constants | subset | families and socket kinds; option and message flag constants are not defined |
 | 2B TLS, 2C to 2E socket, Twisted, Scapy | blocked | `net_tls_wrap` stub only |
-| 3 DPDK and AF_XDP, 4 QUIC, 5 netpoller | blocked | `net_quic_connect` stub; no state machines |
+| 3 DPDK and AF_XDP, 4 QUIC, 5 netpoller | blocked | `net_quic_connect` answers the platform error (QUIC transport, loss recovery and its TLS hook are not built; the TLS engine has no quic_tls_step); DPDK and AF_XDP need privileged devices; no netpoller |
 | 8.1 error taxonomy | subset | NetError band complete; QuicError and DpdkError bands not defined |
 
 | constant tables (socket_constants:socket) | vars | built | data tables added by the constants pass |
@@ -35,7 +35,7 @@ Rigorous tests still to write: RFC 3986 section 5.4 full vector table plus the a
 | 7.6 caching | subset | Cache-Control parse, current age, freshness lifetime; no store, no Vary, no revalidation |
 | 7.7 authentication | subset | Basic; Digest, Bearer flows and NTLM blocked (MD5 not imported here) |
 | 7.8 compression, charset, multipart, URLs | subset | URL parts, `hc_param_get` for charset and boundary; compression and multipart blocked; percent coding is `$sc::encoding` |
-| 7.9 to 7.11 HTTP/2, HTTP/3, Happy Eyeballs | blocked | stubs |
+| 7.9 to 7.11 HTTP/2, HTTP/3, Happy Eyeballs | blocked | not built: no HTTP/2 (HPACK, framing, streams) or HTTP/3 (needs QUIC) client; hc_h2_open and hc_h3_open do not exist; hc_send speaks HTTP/1.1 only |
 | 7.12 WebSocket | subset | accept key, frame write and read with masking (`client`) |
 | 8 pool | done | `client`: four slot pool, async fetch future; fingerprint machine blocked |
 | 10 error taxonomy | done | all 30 codes and names |

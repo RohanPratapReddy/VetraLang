@@ -17,8 +17,8 @@ $fn:"main"() -> int64 {
     tk_i64(net_result_unwrap_or[uint64](net_resolve_via("abcd", |&[uint8] x| -> int64 k), 0) as int64);
     net_rtt_init(&r); net_rtt_sample(&r, 100.0); net_rtt_sample(&r, 140.0);
     tk_i64(r.srtt as int64); tk_i64(r.rttvar as int64); tk_i64(r.rto as int64); tk_nl();
-    $var: NetSocket sk; sk.family <- AF_INET; sk.kind <- SOCK_STREAM; sk.state <- NET_SOCK_OPEN; sk.port <- 0;
-    tk_i64(net_socket_listen(&sk, 0)); tk_i64(net_socket_bind(&sk, AF_INET, "x", 8080)); tk_i64(net_socket_listen(&sk, 5)); tk_i64(sk.state as int64); tk_i64(sk.port as int64); tk_i64(net_socket_close(&sk)); tk_i64(net_socket_close(&sk)); tk_nl();
+    $var: NetSocket sk; $var: Arr[uint8:16] lb; lb[0] <- 127; lb[1] <- 0; lb[2] <- 0; lb[3] <- 1; net_socket_open(&sk, AF_INET, SOCK_STREAM);
+    tk_i64(net_socket_listen(&sk, 0)); tk_i64(net_socket_bind(&sk, AF_INET, lb[0:16], 0)); tk_i64(net_socket_listen(&sk, 5)); tk_i64(sk.state as int64); tk_i64((sk.port > 0) as int64); tk_i64(net_socket_close(&sk)); tk_i64(net_socket_close(&sk)); tk_nl();
     tk_i64(net_resolve_host("127.0.0.1", 80)); tk_i64(net_resolve_host("localhost", 80)); tk_i64(net_resolve_host("example.com", 80)); tk_nl();
     $ret tk_finish();
 }

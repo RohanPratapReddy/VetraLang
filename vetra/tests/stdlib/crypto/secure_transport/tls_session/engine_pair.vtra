@@ -1,0 +1,255 @@
+$lang: 9;
+# engine_pair : the client and server engines connected in memory (no sockets): handshakes fed byte by byte, bulk data, resumption (good, tampered, garbage and forged binder tickets), KeyUpdate and its flood limit,
+# and hostile peers (bit flips in every handshake record, truncation, oversize records, TLS 1.2 only hello, missing X25519 share, duplicate extensions, downgrade sentinel, wrong session id echo, alert handling).
+$import: $tk::testkit;
+$import: $cr::primitives;
+$import: $cr::secure_transport;
+$import: $cr::secure_transport::session;
+$import: $ik::pki_fixture;
+$import: $ik::iop_kit;
+$static: TlsConn ep_c;
+$static: TlsConn ep_s;
+$static: TlsConn ep_c2;
+$buf[uint8:1024] ep_ca;
+$buf[uint8:1024] ep_leaf;
+$buf[uint8:64] ep_seed;
+$buf[uint8:32] ep_tk;
+$buf[uint8:20000] ep_xfer;
+$buf[uint8:20000] ep_xfer2;
+$buf[uint8:131072] ep_big;
+$buf[uint8:131072] ep_big2;
+$buf[uint8:2048] ep_hello;
+$buf[uint8:2048] ep_rec;
+$buf[uint8:512] ep_name;
+$static: uint64 ep_cn <- 0;
+$static: uint64 ep_ln <- 0;
+
+$fn:"ep_setup"(&TlsConn c, &TlsConn s) {
+    tls_conn_init(c, 0);
+    tls_conn_set_server_name(c, "localhost");
+    tls_conn_set_anchors(c, ep_ca[0:ep_cn]);
+    tls_conn_init(s, 1);
+    tls_conn_set_chain(s, ep_leaf[0:ep_ln]);
+    tls_conn_set_key(s, ep_seed[0:32]);
+    tls_conn_set_ticket_key(s, ep_tk[0:32], 2);
+    $ret;
+}
+$static: uint64 ep_moved <- 0;
+$static: uint64 ep_sink_len <- 0;
+$buf[uint8:131072] ep_sink;
+# move all queued output of a to b in pieces of `chunk` bytes (a record the receiver cannot take yet because its application queue is full is retried after the application data was read into ep_sink);
+# the bytes moved are counted in ep_moved; the result is 0 or the first failing status
+$fn:"ep_move"(&TlsConn a, &TlsConn b, uint64 chunk) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 used <- 0; $var: uint64 off <- 0; $var: uint64 got <- 0; $var: int64 st <- 0;
+    ep_moved <- 0;
+    $loop {
+        tls_conn_drain(a, ep_xfer[0:chunk], &n);
+        $if (n == 0) { $break; }
+        ep_moved += n;
+        off <- 0;
+        $while (off < n) {
+            st <- tls_conn_feed(b, ep_xfer[off:n], &used);
+            $if (st != 0) { $ret st; }
+            off += used;
+            $if (used == 0) {
+                $if (tls_conn_read(b, ep_sink[ep_sink_len:131072], &got) != 0) { $ret ERR_SSL_WANT_WRITE; }
+                ep_sink_len += got;
+            }
+        }
+    }
+    $ret 0;
+}
+# run both directions until quiet; status of the first failure, else 0
+$fn:"ep_run"(&TlsConn c, &TlsConn s, uint64 chunk) -> int64 {
+    $var: uint64 m <- 1; $var: uint64 k <- 1; $var: uint64 rounds <- 0; $var: int64 st <- 0;
+    $while ((m > 0 || k > 0) && rounds < 64) {
+        st <- ep_move(c, s, chunk); $if (st != 0) { $ret st; }
+        m <- ep_moved;
+        st <- ep_move(s, c, chunk); $if (st != 0) { $ret st; }
+        k <- ep_moved;
+        rounds += 1;
+    }
+    $ret 0;
+}
+$fn:"ep_start"(&TlsConn c, &TlsConn s, uint64 chunk) -> int64 {
+    $var: int64 st <- tls_conn_begin(s);
+    $if (st != 0) { $ret st; }
+    st <- tls_conn_begin(c);
+    $if (st != 0) { $ret st; }
+    $ret ep_run(c, s, chunk);
+}
+$fn:"ep_say"(&TlsConn from, &TlsConn to, &[uint8] data, &[uint8] got) -> bool {
+    $var: uint64 n <- 0; $var: uint64 r <- 0; $var: uint64 total <- 0;
+    $if (tls_conn_write(from, data, &n) != 0 || n != data.len) { $ret false; }
+    $if (ep_run(from, to, 700) != 0) { $ret false; }
+    $loop {
+        $if (tls_conn_read(to, got[total:got.len], &r) != 0) { $break; }
+        total += r;
+    }
+    $ret total == data.len && tls_ct_equal(got[0:total], data);
+}
+# a ClientHello (message bytes) built by hand: flags bit 0 supported_versions, bit 1 X25519 share, bit 2 duplicate server_name, bit 3 signature algorithm, bit 4 TLS 1.2 only versions list
+$fn:"ep_build_hello"(uint64 flags, &[uint8] out) -> uint64 {
+    $var: uint64 p <- 0; $var: uint64 ext_at <- 0; $var: uint64 i <- 0;
+    $var: Arr[uint8:32] pub; $var: Arr[uint8:32] priv;
+    rng_os_fill(priv[0:32]);
+    $var: Arr[uint8:32] unused;
+    p <- 0;
+    out[0] <- 1; out[1] <- 0; out[2] <- 0; out[3] <- 0;
+    out[4] <- 3; out[5] <- 3;
+    i <- 0; $while (i < 32) { out[6 + i] <- (i * 7 + 1) as uint8; i += 1; }
+    out[38] <- 0;
+    out[39] <- 0; out[40] <- 2; out[41] <- 0x13; out[42] <- 0x01;
+    out[43] <- 1; out[44] <- 0;
+    ext_at <- 45;
+    p <- 47;
+    $if ((flags & 1) == 1) {
+        out[p] <- 0; out[p + 1] <- 43; out[p + 2] <- 0; out[p + 3] <- 3; out[p + 4] <- 2; out[p + 5] <- 3; out[p + 6] <- 4; p += 7;
+    }
+    $if ((flags & 16) == 16) {
+        out[p] <- 0; out[p + 1] <- 43; out[p + 2] <- 0; out[p + 3] <- 3; out[p + 4] <- 2; out[p + 5] <- 3; out[p + 6] <- 3; p += 7;
+    }
+    $if ((flags & 8) == 8) {
+        out[p] <- 0; out[p + 1] <- 13; out[p + 2] <- 0; out[p + 3] <- 4; out[p + 4] <- 0; out[p + 5] <- 2; out[p + 6] <- 8; out[p + 7] <- 7; p += 8;
+    }
+    $if ((flags & 2) == 2) {
+        x25519_base(pub[0:32], priv[0:32]);
+        out[p] <- 0; out[p + 1] <- 51; out[p + 2] <- 0; out[p + 3] <- 38; out[p + 4] <- 0; out[p + 5] <- 36; out[p + 6] <- 0; out[p + 7] <- 0x1d; out[p + 8] <- 0; out[p + 9] <- 32; p += 10;
+        i <- 0; $while (i < 32) { out[p + i] <- pub[i]; i += 1; }
+        p += 32;
+    }
+    $if ((flags & 4) == 4) {
+        out[p] <- 0; out[p + 1] <- 0; out[p + 2] <- 0; out[p + 3] <- 0; p += 4;
+        out[p] <- 0; out[p + 1] <- 0; out[p + 2] <- 0; out[p + 3] <- 0; p += 4;
+    }
+    out[ext_at] <- ((p - 47) >&s 8) as uint8; out[ext_at + 1] <- ((p - 47) & 255) as uint8;
+    out[1] <- ((p - 4) >&s 16) as uint8; out[2] <- (((p - 4) >&s 8) & 255) as uint8; out[3] <- ((p - 4) & 255) as uint8;
+    $ret p;
+}
+$fn:"ep_hello_record"(&[uint8] hello, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    out[0] <- 22; out[1] <- 3; out[2] <- 1; out[3] <- (hello.len >&s 8) as uint8; out[4] <- (hello.len & 255) as uint8;
+    $while (i < hello.len) { out[5 + i] <- hello[i]; i += 1; }
+    $ret 5 + hello.len;
+}
+$fn:"ep_hostile_hello"(uint64 flags, int64 want, uint64 want_alert) -> bool {
+    $var: uint64 n <- ep_build_hello(flags, ep_hello[0:2048]);
+    $var: uint64 m <- ep_hello_record(ep_hello[0:n], ep_rec[0:2048]);
+    $var: uint64 used <- 0;
+    $var: int64 st <- 0;
+    ep_setup(&ep_c, &ep_s);
+    tls_conn_begin(&ep_s);
+    st <- tls_conn_feed(&ep_s, ep_rec[0:m], &used);
+    $ret st == want && ep_s.state == 22 && ep_s.alert_out == want_alert;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 used <- 0; $var: int64 st <- 0; $var: uint64 flips_bad <- 0; $var: uint64 total <- 0; $var: uint64 r <- 0;
+    $var: Arr[uint8:2048] flight; $var: uint64 fl <- 0;
+    tk_init();
+    ep_cn <- iop_hex(fx_cert_ca(), ep_ca[0:1024]);
+    ep_ln <- iop_hex(fx_cert_leaf(), ep_leaf[0:1024]);
+    iop_hex(fx_seed_leaf(), ep_seed[0:64]);
+    iop_hex("101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f", ep_tk[0:32]);
+    # full handshakes at several feed granularities
+    ep_setup(&ep_c, &ep_s);
+    tk_check("handshake_whole", ep_start(&ep_c, &ep_s, 20000) == 0 && tls_conn_established(&ep_c) && tls_conn_established(&ep_s) && ep_c.suite == ep_s.suite);
+    ep_setup(&ep_c, &ep_s);
+    tk_check("handshake_one_byte", ep_start(&ep_c, &ep_s, 1) == 0 && tls_conn_established(&ep_c) && tls_conn_established(&ep_s));
+    ep_setup(&ep_c, &ep_s);
+    tk_check("handshake_seven_bytes", ep_start(&ep_c, &ep_s, 7) == 0 && tls_conn_established(&ep_c) && tls_conn_established(&ep_s));
+    tk_check("data_both_ways", ep_say(&ep_c, &ep_s, "client says hi", ep_xfer2[0:100]) && ep_say(&ep_s, &ep_c, "server says hello back", ep_xfer2[0:100]));
+    tk_check("secrets_agree", tls_ct_equal(ep_c.client_ap_secret[0:ep_c.hlen], ep_s.client_ap_secret[0:ep_s.hlen]) && tls_ct_equal(ep_c.exporter_master[0:32], ep_s.exporter_master[0:32]));
+    tk_check("export_matches", tls_conn_export(&ep_c, "L", "c", ep_xfer[0:40]) == 0 && tls_conn_export(&ep_s, "L", "c", ep_xfer2[0:40]) == 0 && tls_ct_equal(ep_xfer[0:40], ep_xfer2[0:40]) && tls_conn_export(&ep_s, "L", "d", ep_xfer2[0:40]) == 0 && !tls_ct_equal(ep_xfer[0:40], ep_xfer2[0:40]));
+    tk_check("binding_both_kinds", tls_conn_channel_binding(&ep_c, 0, ep_xfer[0:32], &n) == 0 && tls_conn_channel_binding(&ep_s, 0, ep_xfer2[0:32], &n) == 0 && tls_ct_equal(ep_xfer[0:32], ep_xfer2[0:32]) && tls_conn_channel_binding(&ep_c, 1, ep_xfer[0:32], &n) == 0 && tls_conn_channel_binding(&ep_s, 1, ep_xfer2[0:32], &n) == 0 && tls_ct_equal(ep_xfer[0:32], ep_xfer2[0:32]));
+    # bulk data over many records
+    i <- 0;
+    $while (i < 100000) { ep_big[i] <- ((i * 31 + (i >&s 8)) & 255) as uint8; i += 1; }
+    total <- 0; r <- 0;
+    $while (total < 100000) {
+        st <- tls_conn_write(&ep_c, ep_big[total:100000], &n);
+        $if (st != 0 && st != ERR_SSL_WANT_WRITE) { $break; }
+        total += n;
+        ep_run(&ep_c, &ep_s, 4000);
+        $loop { $if (tls_conn_read(&ep_s, ep_sink[ep_sink_len:131072], &used) != 0) { $break; } ep_sink_len += used; }
+    }
+    tk_check("bulk_transferred_intact", total == 100000 && ep_sink_len == 100000 && tls_ct_equal(ep_big[0:100000], ep_sink[0:100000]));
+    ep_sink_len <- 0;
+    tk_check("close_notify_roundtrip", tls_conn_close(&ep_c) == 0 && ep_run(&ep_c, &ep_s, 100) == 0 && tls_conn_read(&ep_s, ep_xfer[0:10], &n) == ERR_SSL_ZERO_RETURN && tls_conn_write(&ep_c, "x", &n) == ERR_SSL_ZERO_RETURN);
+    # KeyUpdate in both directions, then data
+    ep_setup(&ep_c, &ep_s);
+    ep_start(&ep_c, &ep_s, 20000);
+    tk_check("key_update_client", tls_conn_key_update(&ep_c, true) == 0 && ep_say(&ep_c, &ep_s, "after c update", ep_xfer2[0:100]) && ep_say(&ep_s, &ep_c, "after s update", ep_xfer2[0:100]));
+    tk_check("key_update_server", tls_conn_key_update(&ep_s, false) == 0 && ep_say(&ep_s, &ep_c, "s again", ep_xfer2[0:100]) && ep_say(&ep_c, &ep_s, "c again", ep_xfer2[0:100]));
+    i <- 0;
+    st <- 0;
+    $while (i < 12 && st == 0) { tls_conn_key_update(&ep_c, false); st <- ep_run(&ep_c, &ep_s, 20000); i += 1; }
+    tk_check("key_update_flood_refused", st == ERR_TLS_KEY_UPDATE_LIMIT && ep_s.alert_out != 0);
+    # resumption: good ticket, then tampered, garbage, forged binder
+    ep_setup(&ep_c, &ep_s);
+    ep_start(&ep_c, &ep_s, 20000);
+    tk_check("ticket_received", ep_c.ticket_got == 1 && ep_c.resumed == 0 && ep_s.resumed == 0);
+    ep_setup(&ep_c2, &ep_s);
+    tls_conn_set_session(&ep_c2, &ep_c.ticket_in);
+    tk_check("resumed", ep_start(&ep_c2, &ep_s, 3) == 0 && ep_c2.resumed == 1 && ep_s.resumed == 1 && ep_s.peer_chain_len == 0 && ep_say(&ep_c2, &ep_s, "resumed data", ep_xfer2[0:100]));
+    ep_setup(&ep_c2, &ep_s);
+    tls_conn_set_session(&ep_c2, &ep_c.ticket_in);
+    ep_c2.ticket_in.ticket[20] <- ep_c2.ticket_in.ticket[20] ^ 1;
+    tk_check("tampered_ticket_falls_back", ep_start(&ep_c2, &ep_s, 20000) == 0 && ep_c2.resumed == 0 && ep_s.resumed == 0 && tls_conn_established(&ep_c2));
+    ep_setup(&ep_c2, &ep_s);
+    tls_conn_set_session(&ep_c2, &ep_c.ticket_in);
+    i <- 0; $while (i < 60) { ep_c2.ticket_in.ticket[i] <- (i * 5) as uint8; i += 1; }
+    ep_c2.ticket_in.ticket_len <- 60;
+    tk_check("garbage_ticket_falls_back", ep_start(&ep_c2, &ep_s, 20000) == 0 && ep_c2.resumed == 0 && tls_conn_established(&ep_c2));
+    ep_setup(&ep_c2, &ep_s);
+    tls_conn_set_session(&ep_c2, &ep_c.ticket_in);
+    ep_c2.ticket_in.psk[3] <- ep_c2.ticket_in.psk[3] ^ 1;
+    tk_check("wrong_psk_binder_refused", ep_start(&ep_c2, &ep_s, 20000) == ERR_TLS_DECRYPT_FAILED && ep_s.alert_out == 51);
+    ep_setup(&ep_c2, &ep_s);
+    tls_conn_set_session(&ep_c2, &ep_c.ticket_in);
+    tls_conn_rotate_ticket_key(&ep_s); tls_conn_rotate_ticket_key(&ep_s);
+    tk_check("rotated_out_ticket_falls_back", ep_start(&ep_c2, &ep_s, 20000) == 0 && ep_c2.resumed == 0);
+    # hostile ClientHello
+    tk_check("hello_ok_shape", ep_hostile_hello(1 + 2 + 8, 0, 0) == false);
+    tk_check("tls_twelve_only_refused", ep_hostile_hello(16 + 2 + 8, ERR_TLS_UNSUPPORTED_VERSION, 70));
+    tk_check("no_versions_ext_refused", ep_hostile_hello(2 + 8, ERR_TLS_UNSUPPORTED_VERSION, 70));
+    tk_check("no_x25519_share_refused", ep_hostile_hello(1 + 8, ERR_TLS_NO_COMMON_GROUP, 40));
+    tk_check("duplicate_extension_refused", ep_hostile_hello(1 + 2 + 4 + 8, ERR_SSL_PROTOCOL_VIOLATION, 10));
+    tk_check("no_signature_alg_refused", ep_hostile_hello(1 + 2, ERR_TLS_NO_COMMON_SIGNATURE, 40));
+    # hostile records into a started server
+    ep_setup(&ep_c, &ep_s);
+    tls_conn_begin(&ep_s);
+    ep_xfer[0] <- 22; ep_xfer[1] <- 3; ep_xfer[2] <- 1; ep_xfer[3] <- 0x50; ep_xfer[4] <- 0x00;
+    tk_check("oversize_record_refused", tls_conn_feed(&ep_s, ep_xfer[0:5], &used) == ERR_TLS_RECORD_OVERFLOW && ep_s.alert_out == 22);
+    ep_setup(&ep_c, &ep_s);
+    tls_conn_begin(&ep_s);
+    ep_xfer[0] <- 'G'; ep_xfer[1] <- 'E'; ep_xfer[2] <- 'T'; ep_xfer[3] <- ' '; ep_xfer[4] <- '/'; ep_xfer[5] <- ' ';
+    tk_check("plain_http_refused", tls_conn_feed(&ep_s, ep_xfer[0:6], &used) == ERR_SSL_PROTOCOL_VIOLATION);
+    ep_setup(&ep_c, &ep_s);
+    tls_conn_begin(&ep_s);
+    ep_xfer[0] <- 22; ep_xfer[1] <- 3; ep_xfer[2] <- 1; ep_xfer[3] <- 0; ep_xfer[4] <- 0;
+    tk_check("empty_handshake_record_refused", tls_conn_feed(&ep_s, ep_xfer[0:5], &used) == ERR_SSL_PROTOCOL_VIOLATION);
+    ep_setup(&ep_c, &ep_s);
+    tls_conn_begin(&ep_s);
+    ep_xfer[0] <- 22; ep_xfer[1] <- 3; ep_xfer[2] <- 1; ep_xfer[3] <- 0; ep_xfer[4] <- 4; ep_xfer[5] <- 20; ep_xfer[6] <- 0; ep_xfer[7] <- 0; ep_xfer[8] <- 0;
+    tk_check("unexpected_finished_refused", tls_conn_feed(&ep_s, ep_xfer[0:9], &used) == ERR_SSL_PROTOCOL_VIOLATION && ep_s.alert_out == 10);
+    ep_setup(&ep_c, &ep_s);
+    tls_conn_begin(&ep_s);
+    ep_xfer[0] <- 21; ep_xfer[1] <- 3; ep_xfer[2] <- 3; ep_xfer[3] <- 0; ep_xfer[4] <- 2; ep_xfer[5] <- 2; ep_xfer[6] <- 40;
+    tk_check("fatal_alert_received", tls_conn_feed(&ep_s, ep_xfer[0:7], &used) == ERR_TLS_ALERT_RECEIVED && ep_s.alert_in == 40 && tls_conn_read(&ep_s, ep_xfer[0:5], &n) == ERR_TLS_ALERT_RECEIVED);
+    # bit flips in the server flight (ServerHello, EncryptedExtensions, Certificate, CertificateVerify, Finished): a fresh handshake per flipped position, every one refused by the client
+    flips_bad <- 0;
+    i <- 0;
+    $while (i < 2400) {
+        ep_setup(&ep_c, &ep_s);
+        tls_conn_begin(&ep_s); tls_conn_begin(&ep_c);
+        ep_move(&ep_c, &ep_s, 20000);
+        tls_conn_drain(&ep_s, ep_xfer[0:20000], &fl);
+        $if (i >= fl) { $break; }
+        ep_xfer[i] <- ep_xfer[i] ^ (1 <&s (i % 8)) as uint8;
+        st <- tls_conn_feed(&ep_c, ep_xfer[0:fl], &used);
+        $if (st == 0 && tls_conn_established(&ep_c)) { flips_bad += 1; }
+        i += 19;
+    }
+    tk_check("flight_bit_flips_refused", flips_bad == 0 && fl > 600);
+    $ret tk_finish();
+}

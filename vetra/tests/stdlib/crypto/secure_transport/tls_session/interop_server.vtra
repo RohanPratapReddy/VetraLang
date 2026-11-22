@@ -1,0 +1,211 @@
+$lang: 9;
+# interop_server : the server side of the TLS 1.3 engine against `openssl s_client` and `curl` (the independent peers) over loopback: three cipher suites, a client that verifies the chain and host name,
+# SNI, ALPN, server initiated KeyUpdate, tickets and resumption (session file of s_client), ticket key rotation, and HTTPS served to curl.
+$import: $tk::testkit;
+$import: $sc::os_services;
+$import: $cr::primitives;
+$import: $cr::secure_transport;
+$import: $cr::secure_transport::certificate;
+$import: $cr::secure_transport::session;
+$import: $ik::pki_fixture;
+$import: $ik::iop_kit;
+$static: TlsConn is_c;
+$buf[uint8:1024] is_leaf;
+$buf[uint8:1024] is_seed;
+$buf[uint8:2048] is_buf;
+$buf[uint8:2048] is_out;
+$buf[uint8:32] is_tk;
+
+$fn:"is_client_command"(uint64 port, &[uint8] suites, &[uint8] extra, &[uint8] feed, &[uint8] out) -> uint64 {
+    $var: uint64 p <- iop_cat(out, 0, "exec sh -c \"(");
+    p <- iop_cat(out, p, feed);
+    p <- iop_cat(out, p, ") | exec openssl s_client -quiet -connect 127.0.0.1:");
+    p <- iop_cat_num(out, p, port);
+    p <- iop_cat(out, p, " -CAfile "); p <- iop_cat(out, p, iop_dir[0:iop_dir_len]); p <- iop_cat(out, p, "/ca.pem");
+    p <- iop_cat(out, p, " -verify_return_error -verify_hostname localhost -servername localhost -tls1_3 -ciphersuites "); p <- iop_cat(out, p, suites);
+    p <- iop_cat(out, p, " "); p <- iop_cat(out, p, extra);
+    p <- iop_cat(out, p, " -keylogfile "); p <- iop_cat(out, p, iop_dir[0:iop_dir_len]); p <- iop_cat(out, p, "/keylog_peer.txt");
+    p <- iop_cat(out, p, " >"); p <- iop_cat(out, p, iop_dir[0:iop_dir_len]); p <- iop_cat(out, p, "/out.txt 2>&1\"");
+    $ret p;
+}
+$fn:"is_configure"(&TlsConn c) {
+    $var: uint64 n <- iop_hex(fx_cert_leaf(), is_leaf[0:1024]);
+    tls_conn_init(c, 1);
+    tls_conn_set_chain(c, is_leaf[0:n]);
+    iop_hex(fx_seed_leaf(), is_seed[0:64]);
+    tls_conn_set_key(c, is_seed[0:32]);
+    $ret;
+}
+# serve one connection: handshake, read a line, answer it in upper case; the status of the handshake
+$fn:"is_serve_line"(&TlsConn c, int64 lfd) -> int64 {
+    $var: int64 fd <- iop_accept(lfd, 4000);
+    $var: int64 st <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (fd < 0) { $ret 0 - 1; }
+    st <- tls_stream_handshake(c, fd, 3000);
+    $if (st != 0) { os_sys_close(fd); $ret st; }
+    st <- tls_stream_read(c, fd, is_buf[0:2048], &n, 3000);
+    $if (st == 0) {
+        $while (i < n) { $if (is_buf[i] >= 'a' && is_buf[i] <= 'z') { is_out[i] <- is_buf[i] - 32; } $else { is_out[i] <- is_buf[i]; } i += 1; }
+        tls_stream_write(c, fd, is_out[0:n], 3000);
+    }
+    tls_stream_close(c, fd);
+    os_sys_close(fd);
+    $ret 0;
+}
+$fn:"is_run"(&[uint8] suites, &[uint8] extra, &[uint8] feed, int64 status_want, &TlsConn c) -> bool {
+    $var: uint64 port <- 0;
+    $var: int64 lfd <- iop_listen(&port);
+    $var: Arr[uint8:900] cmd;
+    $var: uint64 n <- is_client_command(port, suites, extra, feed, cmd[0:900]);
+    $var: int64 pid <- iop_spawn(cmd[0:n]);
+    $var: int64 st <- is_serve_line(c, lfd);
+    iop_wait(pid);
+    os_sys_close(lfd);
+    $ret st == status_want;
+}
+# serve two lines with a server initiated KeyUpdate between them
+$fn:"is_serve_two"(&TlsConn c, int64 lfd) -> int64 {
+    $var: int64 fd <- iop_accept(lfd, 4000);
+    $var: int64 st <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (fd < 0) { $ret 0 - 1; }
+    st <- tls_stream_handshake(c, fd, 3000);
+    $if (st != 0) { os_sys_close(fd); $ret st; }
+    st <- tls_stream_read(c, fd, is_buf[0:2048], &n, 3000);
+    $if (st != 0) { os_sys_close(fd); $ret st; }
+    tls_stream_write(c, fd, "FIRST\n", 3000);
+    st <- tls_conn_key_update(c, true);
+    $if (st != 0) { os_sys_close(fd); $ret st; }
+    tls_stream_flush(c, fd, 3000);
+    st <- tls_stream_read(c, fd, is_buf[0:2048], &n, 3000);
+    $if (st == 0) { tls_stream_write(c, fd, "SECOND\n", 3000); }
+    tls_stream_close(c, fd);
+    os_sys_close(fd);
+    $ret st;
+}
+# HTTPS: read the request head, answer a fixed response
+$fn:"is_serve_http"(&TlsConn c, int64 lfd) -> int64 {
+    $var: int64 fd <- iop_accept(lfd, 4000);
+    $var: int64 st <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 got <- 0;
+    $if (fd < 0) { $ret 0 - 1; }
+    st <- tls_stream_handshake(c, fd, 3000);
+    $if (st != 0) { os_sys_close(fd); $ret st; }
+    $loop {
+        st <- tls_stream_read(c, fd, is_buf[got:2048], &n, 3000);
+        $if (st != 0) { $break; }
+        got += n;
+        $if (iop_find(is_buf[0:got], "\r\n\r\n")) { $break; }
+    }
+    $if (iop_find(is_buf[0:got], "GET / HTTP/1.1\r\n")) { tls_stream_write(c, fd, "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\nhello curl\n", 3000); }
+    tls_stream_close(c, fd);
+    os_sys_close(fd);
+    $ret 0;
+}
+$fn:"is_run_two"(&[uint8] feed, &TlsConn c) -> bool {
+    $var: uint64 port <- 0;
+    $var: int64 lfd <- iop_listen(&port);
+    $var: Arr[uint8:900] cmd;
+    $var: uint64 n <- is_client_command(port, "TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256", "", feed, cmd[0:900]);
+    $var: int64 pid <- iop_spawn(cmd[0:n]);
+    $var: int64 st <- is_serve_two(c, lfd);
+    iop_wait(pid);
+    os_sys_close(lfd);
+    $ret st == 0;
+}
+$fn:"is_run_curl"(&TlsConn c) -> bool {
+    $var: uint64 port <- 0;
+    $var: int64 lfd <- iop_listen(&port);
+    $var: Arr[uint8:900] cmd;
+    $var: uint64 p <- iop_cat(cmd[0:900], 0, "exec curl -sS --max-time 8 --cacert ");
+    $var: int64 pid <- 0;
+    $var: int64 st <- 0;
+    p <- iop_cat(cmd[0:900], p, iop_dir[0:iop_dir_len]); p <- iop_cat(cmd[0:900], p, "/ca.pem https://127.0.0.1:");
+    p <- iop_cat_num(cmd[0:900], p, port);
+    p <- iop_cat(cmd[0:900], p, "/ -o "); p <- iop_cat(cmd[0:900], p, iop_dir[0:iop_dir_len]); p <- iop_cat(cmd[0:900], p, "/out.txt 2>/dev/null");
+    pid <- iop_spawn(cmd[0:p]);
+    st <- is_serve_http(c, lfd);
+    iop_wait(pid);
+    os_sys_close(lfd);
+    $ret st == 0;
+}
+$buf[uint8:256] is_xbuf;
+$fn:"is_sess"(&[uint8] flag) -> &[uint8] {
+    $var: uint64 p <- iop_cat(is_xbuf[0:256], 0, flag);
+    p <- iop_cat(is_xbuf[0:256], p, iop_dir[0:iop_dir_len]);
+    p <- iop_cat(is_xbuf[0:256], p, "/sess.pem");
+    $ret is_xbuf[0:p];
+}
+$fn:"is_out_has"(&[uint8] text) -> bool {
+    $var: int64 n <- iop_read_file("out.txt", is_buf[0:2048]);
+    $if (n <= 0) { $ret false; }
+    $ret iop_find(is_buf[0:n as uint64], text);
+}
+$fn:"main"() -> int64 {
+    $var: bool ok <- false; $var: uint64 port <- 0; $var: uint64 n <- 0; $var: int64 lfd <- 0; $var: int64 pid <- 0; $var: int64 st <- 0; $var: int64 fd <- 0;
+    $var: Arr[uint8:900] cmd;
+    tk_init();
+    tk_check("workdir", iop_make_dir() == 0 && iop_write_fixtures());
+    is_configure(&is_c);
+    iop_path("keylog.txt"); is_c.keylog_fd <- os_sys_open(iop_scratch_two[0:512], 0x441, 0x180);
+    ok <- is_run("TLS_AES_128_GCM_SHA256", "", "printf 'hello server\\\\n'", 0, &is_c);
+    os_sys_close(is_c.keylog_fd);
+    tk_check("aes128_served", ok && is_c.suite == 0x1301 && is_out_has("HELLO SERVER") && tls_conn_established(&is_c));
+    tk_check("sni_recorded", is_c.sni_len == 9 && is_c.sni_seen[0] == 'l');
+    tk_check("keylog_agrees", iop_logs_agree());
+    is_configure(&is_c);
+    ok <- is_run("TLS_CHACHA20_POLY1305_SHA256", "", "printf 'chacha\\\\n'", 0, &is_c);
+    tk_check("chacha_served", ok && is_c.suite == 0x1303 && is_out_has("CHACHA"));
+    is_configure(&is_c);
+    ok <- is_run("TLS_AES_256_GCM_SHA384", "", "printf 'wide\\\\n'", 0, &is_c);
+    tk_check("aes256_served", ok && is_c.suite == 0x1302 && is_c.hlen == 48 && is_out_has("WIDE"));
+    is_configure(&is_c);
+    is_c.suite_order <- 1;
+    ok <- is_run("TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256", "", "printf 'order\\\\n'", 0, &is_c);
+    tk_check("server_preference", ok && is_c.suite == 0x1303);
+    is_configure(&is_c);
+    tls_conn_set_alpn(&is_c, "\x02h2\x08http/1.1");
+    ok <- is_run("TLS_AES_128_GCM_SHA256", "-alpn http/1.1", "printf 'alpn\\\\n'", 0, &is_c);
+    tk_check("alpn_negotiated", ok && is_c.alpn_len == 8 && is_c.alpn_selected[0] == 'h' && is_out_has("ALPN"));
+    is_configure(&is_c);
+    tls_conn_set_alpn(&is_c, "\x02h2");
+    ok <- is_run("TLS_AES_128_GCM_SHA256", "-alpn http/1.1", "printf 'alpn\\\\n'", ERR_SSL_NO_PROTOCOLS_AVAILABLE, &is_c);
+    tk_check("alpn_no_overlap_refused", ok && is_c.alert_out == 120);
+    is_configure(&is_c);
+    ok <- is_run("TLS_AES_128_GCM_SHA256", "", "printf 'one\\\\n'; sleep 0.3; printf 'two\\\\n'", 0, &is_c);
+    tk_check("plain_two_lines", ok);
+    is_configure(&is_c);
+    ok <- is_run_two("printf 'one\\\\n'; sleep 0.5; printf 'two\\\\n'", &is_c);
+    tk_check("server_key_update", ok && is_out_has("FIRST") && is_out_has("SECOND"));
+    is_configure(&is_c);
+    ok <- is_run_curl(&is_c);
+    tk_check("curl_https_ip_san", ok && is_out_has("hello curl"));
+    # tickets: two connections of s_client, the second resumes the session of the first (same ticket keys)
+    iop_hex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", is_tk[0:32]);
+    is_configure(&is_c);
+    tls_conn_set_ticket_key(&is_c, is_tk[0:32], 2);
+    iop_path("sess.pem");
+    ok <- is_run("TLS_AES_128_GCM_SHA256", is_sess("-sess_out "), "printf 'ticket\\\\n'", 0, &is_c);
+    tk_check("ticket_issued_full", ok && is_c.resumed == 0 && is_out_has("TICKET"));
+    is_configure(&is_c);
+    tls_conn_set_ticket_key(&is_c, is_tk[0:32], 2);
+    ok <- is_run("TLS_AES_128_GCM_SHA256", is_sess("-sess_in "), "printf 'again\\\\n'", 0, &is_c);
+    tk_check("ticket_resumed", ok && is_c.resumed == 1 && is_c.psk_used == 1 && is_out_has("AGAIN"));
+    is_configure(&is_c);
+    tls_conn_set_ticket_key(&is_c, is_tk[0:32], 2);
+    tls_conn_rotate_ticket_key(&is_c);
+    ok <- is_run("TLS_AES_128_GCM_SHA256", is_sess("-sess_in "), "printf 'rot\\\\n'", 0, &is_c);
+    tk_check("ticket_survives_one_rotation", ok && is_c.resumed == 1);
+    is_configure(&is_c);
+    tls_conn_set_ticket_key(&is_c, is_tk[0:32], 2);
+    tls_conn_rotate_ticket_key(&is_c);
+    tls_conn_rotate_ticket_key(&is_c);
+    ok <- is_run("TLS_AES_128_GCM_SHA256", is_sess("-sess_in "), "printf 'rot\\\\n'", 0, &is_c);
+    tk_check("ticket_dies_after_two_rotations", ok && is_c.resumed == 0 && is_out_has("ROT"));
+    iop_cleanup();
+    $ret tk_finish();
+}

@@ -1,0 +1,325 @@
+$lang: 9;
+# iop_kit : helpers of the interoperability tests (shared by import): hex decoding, a private work directory under /var/tmp, PEM files written with the library encoders, a shell command spawned in the
+# background (exec of OpenSSL or curl), a free loopback port, and clean-up. Everything the tests create is removed again by iop_cleanup.
+$import: $tk::testkit;
+$import: $sc::os_services;
+$import: $cr::secure_transport;
+$import: $cr::secure_transport::certificate;
+$import: ./pki_fixture;
+$buf[uint8:4096] iop_scratch;
+$buf[uint8:4096] iop_scratch_two;
+$buf[uint8:256] iop_cmd;
+$buf[uint8:128] iop_dir;
+$static: uint64 iop_dir_len <- 0;
+
+$fn:"iop_hv"(uint64 c) -> uint64 { $if (c >= 'a') { $ret c - 'a' + 10; } $ret c - '0'; }
+$fn:"iop_hex"(&[uint8] s, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len // 2) { out[i] <- ((iop_hv(s[2 * i] as uint64) * 16) + iop_hv(s[2 * i + 1] as uint64)) as uint8; i += 1; }
+    $ret i;
+}
+
+# text assembly into iop_cmd: iop_cat(at, text) -> next position
+$fn:"iop_cat"(&[uint8] out, uint64 at, &[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out[at + i] <- s[i]; i += 1; }
+    $ret at + s.len;
+}
+$fn:"iop_cat_num"(&[uint8] out, uint64 at, uint64 v) -> uint64 {
+    $var: uint64 div <- 1;
+    $while (v // div >= 10) { div *= 10; }
+    $while (div > 0) { out[at] <- (48 + (v // div) % 10) as uint8; at += 1; div <- div // 10; }
+    $ret at;
+}
+
+# a work directory /var/tmp/vtra_tls_<pid>; returns 0 on success
+$fn:"iop_make_dir"() -> int64 {
+    $var: uint64 p <- iop_cat(iop_dir[0:128], 0, "/var/tmp/vtra_tls_");
+    p <- iop_cat_num(iop_dir[0:128], p, os_sys_getpid() as uint64);
+    iop_dir_len <- p;
+    iop_dir[p] <- 0;
+    $ret os_sys_mkdir(iop_dir[0:p + 1], 0x1c0);
+}
+# the NUL terminated path of a file in the work directory, written to iop_scratch_two; returns the length without the NUL
+$fn:"iop_path"(&[uint8] name) -> uint64 {
+    $var: uint64 p <- iop_cat(iop_scratch_two[0:512], 0, iop_dir[0:iop_dir_len]);
+    p <- iop_cat(iop_scratch_two[0:512], p, "/");
+    p <- iop_cat(iop_scratch_two[0:512], p, name);
+    iop_scratch_two[p] <- 0;
+    $ret p;
+}
+$fn:"iop_write_file"(&[uint8] name, &[uint8] data) -> bool {
+    $var: uint64 n <- iop_path(name);
+    $var: int64 fd <- os_sys_open(iop_scratch_two[0:n + 1], 0x241, 0x180);
+    $var: int64 w <- 0;
+    $if (fd < 0) { $ret false; }
+    w <- os_sys_write(fd, data);
+    os_sys_close(fd);
+    $ret w == data.len as int64;
+}
+$fn:"iop_remove_file"(&[uint8] name) {
+    $var: uint64 n <- iop_path(name);
+    os_sys_unlink(iop_scratch_two[0:n + 1]);
+    $ret;
+}
+$fn:"iop_read_file"(&[uint8] name, &[uint8] out) -> int64 {
+    $var: uint64 n <- iop_path(name);
+    $var: int64 fd <- os_sys_open(iop_scratch_two[0:n + 1], 0, 0);
+    $var: int64 r <- 0;
+    $if (fd < 0) { $ret 0 - 1; }
+    r <- os_sys_read(fd, out);
+    os_sys_close(fd);
+    $ret r;
+}
+$fn:"iop_pem_file"(&[uint8] name, &[uint8] der, &[uint8] label) -> bool {
+    $var: uint64 n <- 0;
+    $if (pem_encode(der, label, iop_scratch[0:4096], &n) != 0) { $ret false; }
+    $ret iop_write_file(name, iop_scratch[0:n]);
+}
+# ca.pem, leaf.pem, leaf.key (PKCS#8), old.pem, old.key, other.pem, other.key, rogue_leaf.pem
+$buf[uint8:1024] iop_der;
+$fn:"iop_write_fixtures"() -> bool {
+    $var: uint64 n <- 0;
+    $var: Arr[uint8:48] k;
+    $var: bool ok <- true;
+    n <- iop_hex(fx_cert_ca(), iop_der[0:1024]); ok <- ok && iop_pem_file("ca.pem", iop_der[0:n], "CERTIFICATE");
+    n <- iop_hex(fx_cert_leaf(), iop_der[0:1024]); ok <- ok && iop_pem_file("leaf.pem", iop_der[0:n], "CERTIFICATE");
+    n <- iop_hex(fx_cert_old(), iop_der[0:1024]); ok <- ok && iop_pem_file("old.pem", iop_der[0:n], "CERTIFICATE");
+    n <- iop_hex(fx_cert_other(), iop_der[0:1024]); ok <- ok && iop_pem_file("other.pem", iop_der[0:n], "CERTIFICATE");
+    n <- iop_hex(fx_cert_rogue_leaf(), iop_der[0:1024]); ok <- ok && iop_pem_file("rogue_leaf.pem", iop_der[0:n], "CERTIFICATE");
+    n <- iop_hex(fx_seed_leaf(), iop_der[0:1024]); pkcs8_encode_ed25519(iop_der[0:32], k[0:48]); ok <- ok && iop_pem_file("leaf.key", k[0:48], "PRIVATE KEY");
+    n <- iop_hex(fx_seed_old(), iop_der[0:1024]); pkcs8_encode_ed25519(iop_der[0:32], k[0:48]); ok <- ok && iop_pem_file("old.key", k[0:48], "PRIVATE KEY");
+    n <- iop_hex(fx_seed_other(), iop_der[0:1024]); pkcs8_encode_ed25519(iop_der[0:32], k[0:48]); ok <- ok && iop_pem_file("other.key", k[0:48], "PRIVATE KEY");
+    $ret ok;
+}
+$fn:"iop_cleanup"() {
+    iop_remove_file("ca.pem"); iop_remove_file("leaf.pem"); iop_remove_file("leaf.key"); iop_remove_file("old.pem"); iop_remove_file("old.key");
+    iop_remove_file("other.pem"); iop_remove_file("other.key"); iop_remove_file("rogue_leaf.pem");
+    iop_remove_file("keylog.txt"); iop_remove_file("out.txt"); iop_remove_file("in.txt"); iop_remove_file("sess.pem"); iop_remove_file("keylog_peer.txt"); iop_remove_file("early.txt");
+    iop_dir[iop_dir_len] <- 0;
+    os_sys_rmdir(iop_dir[0:iop_dir_len + 1]);
+    $ret;
+}
+# run `exec <command text>` in the background with a minimal environment; returns the pid, or a negative errno
+$fn:"iop_spawn"(&[uint8] command) -> int64 {
+    $var: Arr[uint64:4] argv;
+    $var: Arr[uint64:2] envp;
+    $var: Arr[uint8:8] sh <- [115, 104, 0, 0, 0, 0, 0, 0];
+    $var: Arr[uint8:4] dash_c <- [45, 99, 0, 0];
+    $var: Arr[uint8:12] shpath <- [47, 98, 105, 110, 47, 115, 104, 0, 0, 0, 0, 0];
+    $var: Arr[uint8:40] penv <- [80, 65, 84, 72, 61, 47, 117, 115, 114, 47, 98, 105, 110, 58, 47, 98, 105, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    $var: Arr[uint8:1024] cmd;
+    $var: int64 pid <- 0;
+    $var: uint64 i <- 0;
+    $while (i < command.len && i < 1000) { cmd[i] <- command[i]; i += 1; }
+    cmd[i] <- 0;
+    argv[0] <- sh.ptr as uint64; argv[1] <- dash_c.ptr as uint64; argv[2] <- cmd.ptr as uint64; argv[3] <- 0;
+    envp[0] <- penv.ptr as uint64; envp[1] <- 0;
+    $if (os_sys_spawn(shpath[0:8], argv[0:4], envp[0:2], &pid) < 0) { $ret 0 - 1; }
+    $ret pid;
+}
+$fn:"iop_wait"(int64 pid) -> int64 {
+    $var: int64 st <- 0;
+    $loop { $if (os_sys_wait(pid, &st, 0) == 0 - 4) { $continue; } $break; }
+    $ret (st >&s 8) & 255;
+}
+$fn:"iop_kill"(int64 pid) {
+    os_sys_kill(pid, 15);
+    iop_wait(pid);
+    $ret;
+}
+# a loopback TCP port that was free a moment ago
+$fn:"iop_free_port"() -> uint64 {
+    $var: int64 fd <- os_sys_socket(2, 1, 0);
+    $var: Arr[uint8:16] sa;
+    $var: Arr[uint8:4] ln <- [16, 0, 0, 0];
+    $var: uint64 i <- 0;
+    $while (i < 16) { sa[i] <- 0; i += 1; }
+    sa[0] <- 2; sa[4] <- 127; sa[7] <- 1;
+    os_sys_bind(fd, &sa[0], 16);
+    $sys_call(51, fd, &sa[0], &ln[0]);
+    os_sys_close(fd);
+    $ret ((sa[2] as uint64) <&s 8) | (sa[3] as uint64);
+}
+# connect to 127.0.0.1:port, retrying for up to two seconds while the server starts; the descriptor or -1
+$fn:"iop_connect"(uint64 port) -> int64 {
+    $var: Arr[uint8:16] sa;
+    $var: uint64 tries <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 fd <- 0;
+    $while (tries < 200) {
+        fd <- os_sys_socket(2, 1 | 524288, 0);
+        i <- 0;
+        $while (i < 16) { sa[i] <- 0; i += 1; }
+        sa[0] <- 2; sa[2] <- ((port >&s 8) & 255) as uint8; sa[3] <- (port & 255) as uint8; sa[4] <- 127; sa[7] <- 1;
+        $if (os_sys_connect(fd, &sa[0], 16) == 0) { $ret fd; }
+        os_sys_close(fd);
+        os_sys_sleep_ns(10000000);
+        tries += 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"iop_find"(&[uint8] hay, &[uint8] needle) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (needle.len == 0) { $ret true; }
+    $while (i + needle.len <= hay.len) {
+        j <- 0;
+        $while (j < needle.len && hay[i + j] == needle[j]) { j += 1; }
+        $if (j == needle.len) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+# every line of the key log file `mine` occurs in the file `theirs`
+$buf[uint8:8192] iop_log_a;
+$buf[uint8:8192] iop_log_b;
+$fn:"iop_logs_agree"() -> bool {
+    $var: int64 a <- iop_read_file("keylog.txt", iop_log_a[0:8192]);
+    $var: int64 b <- iop_read_file("keylog_peer.txt", iop_log_b[0:8192]);
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 lines <- 0;
+    $if (a <= 0 || b <= 0) { $ret false; }
+    $while (i < a as uint64) {
+        $if (iop_log_a[i] == 10) {
+            $if (!iop_find(iop_log_b[0:b as uint64], iop_log_a[s:i])) { $ret false; }
+            lines += 1; s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret lines >= 5;
+}
+# the command text of an openssl s_server on `port` (suite list `suites`, extra options `extra`), reading the work directory files
+$fn:"iop_server_command"(uint64 port, &[uint8] cert, &[uint8] key, &[uint8] suites, &[uint8] extra, uint64 accepts, &[uint8] out) -> uint64 {
+    $var: uint64 p <- iop_cat(out, 0, "exec openssl s_server -accept 127.0.0.1:");
+    p <- iop_cat_num(out, p, port);
+    p <- iop_cat(out, p, " -cert "); p <- iop_cat(out, p, iop_dir[0:iop_dir_len]); p <- iop_cat(out, p, "/"); p <- iop_cat(out, p, cert);
+    p <- iop_cat(out, p, " -key "); p <- iop_cat(out, p, iop_dir[0:iop_dir_len]); p <- iop_cat(out, p, "/"); p <- iop_cat(out, p, key);
+    p <- iop_cat(out, p, " -tls1_3 -rev -quiet -naccept "); p <- iop_cat_num(out, p, accepts);
+    p <- iop_cat(out, p, " -ciphersuites "); p <- iop_cat(out, p, suites);
+    p <- iop_cat(out, p, " "); p <- iop_cat(out, p, extra);
+    p <- iop_cat(out, p, " -keylogfile "); p <- iop_cat(out, p, iop_dir[0:iop_dir_len]); p <- iop_cat(out, p, "/keylog_peer.txt");
+    p <- iop_cat(out, p, " </dev/null >"); p <- iop_cat(out, p, iop_dir[0:iop_dir_len]); p <- iop_cat(out, p, "/out.txt 2>&1");
+    $ret p;
+}
+
+# a listening socket on 127.0.0.1 with a kernel chosen port; the descriptor, the port in *port
+$fn:"iop_listen"(&uint64 port) -> int64 {
+    $var: int64 fd <- os_sys_socket(2, 1 | 524288, 0);
+    $var: Arr[uint8:16] sa;
+    $var: Arr[uint8:4] ln <- [16, 0, 0, 0];
+    $var: uint64 i <- 0;
+    $while (i < 16) { sa[i] <- 0; i += 1; }
+    sa[0] <- 2; sa[4] <- 127; sa[7] <- 1;
+    os_sys_bind(fd, &sa[0], 16);
+    os_sys_listen(fd, 4);
+    $sys_call(51, fd, &sa[0], &ln[0]);
+    *port <- ((sa[2] as uint64) <&s 8) | (sa[3] as uint64);
+    $ret fd;
+}
+# accept with a deadline in milliseconds: the connection descriptor or -1
+$fn:"iop_accept"(int64 lfd, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:8] p;
+    $var: int64 r <- 0;
+    p[0] <- (lfd & 255) as uint8; p[1] <- 0; p[2] <- 0; p[3] <- 0; p[4] <- 1; p[5] <- 0; p[6] <- 0; p[7] <- 0;
+    $loop { r <- os_sys_poll(&p[0], 1, timeout_ms); $if (r == 0 - 4) { $continue; } $break; }
+    $if (r <= 0) { $ret 0 - 1; }
+    $ret $sys_call(288, lfd, 0, 0, 524288);
+}
+
+# ---- scripted servers ----
+# iop_script(fd, script): a server side transcript, one command per line of `script` (lines separated by LF):
+#   ">text" send text and CRLF      "<text" read a line from the peer, which must begin with text (else the result is 1)      "*" read lines up to and including a lone dot
+#   "rHEX" send the bytes of the hex string as they are      "~N" sleep N milliseconds      "!" stop (the caller closes)      "#..." comment
+$buf[uint8:4096] iop_sline;
+$static: uint64 iop_sfill <- 0;
+$static: uint64 iop_spos <- 0;
+$buf[uint8:4096] iop_sbuf;
+# one line (without CRLF) of the peer into iop_sline; its length, or -1 at the end of the stream
+$fn:"iop_read_line"(int64 fd) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $loop {
+        i <- iop_spos;
+        $while (i < iop_sfill && iop_sbuf[i] != 10) { i += 1; }
+        $if (i < iop_sfill) {
+            n <- i - iop_spos;
+            $if (n > 0 && iop_sbuf[i - 1] == 13) { n -= 1; }
+            $var: uint64 k <- 0;
+            $while (k < n) { iop_sline[k] <- iop_sbuf[iop_spos + k]; k += 1; }
+            iop_spos <- i + 1;
+            $ret n as int64;
+        }
+        $if (iop_spos > 0) {
+            $var: uint64 j <- 0;
+            $while (iop_spos + j < iop_sfill) { iop_sbuf[j] <- iop_sbuf[iop_spos + j]; j += 1; }
+            iop_sfill <- j; iop_spos <- 0;
+        }
+        r <- os_sys_read(fd, iop_sbuf[iop_sfill:4096]);
+        $if (r <= 0) { $ret 0 - 1; }
+        iop_sfill += r as uint64;
+    }
+    $ret 0 - 1;
+}
+$fn:"iop_script"(int64 fd, &[uint8] script) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 n <- 0;
+    $var: Arr[uint8:1200] out;
+    iop_sfill <- 0; iop_spos <- 0;
+    $while (at < script.len) {
+        e <- at;
+        $while (e < script.len && script[e] != 10) { e += 1; }
+        $if (e > at) {
+            $if (script[at] == '>') {
+                i <- 0;
+                $while (at + 1 + i < e) { out[i] <- script[at + 1 + i]; i += 1; }
+                out[i] <- 13; out[i + 1] <- 10;
+                os_sys_write(fd, out[0:i + 2]);
+            }
+            $if (script[at] == '<') {
+                n <- iop_read_line(fd);
+                $if (n < 0) { $ret 2; }
+                $if (n as uint64 < e - at - 1) { $ret 1; }
+                i <- 0;
+                $while (i < e - at - 1 && iop_sline[i] == script[at + 1 + i]) { i += 1; }
+                $if (i != e - at - 1) { $ret 1; }
+            }
+            $if (script[at] == '*') {
+                $loop { n <- iop_read_line(fd); $if (n < 0) { $ret 2; } $if (n == 1 && iop_sline[0] == '.') { $break; } }
+            }
+            $if (script[at] == 'r') {
+                i <- 0;
+                $while (at + 1 + 2 * i + 1 < e) { out[i] <- ((iop_hv(script[at + 1 + 2 * i] as uint64) * 16) + iop_hv(script[at + 2 + 2 * i] as uint64)) as uint8; i += 1; }
+                os_sys_write(fd, out[0:i]);
+            }
+            $if (script[at] == '~') {
+                v <- 0; i <- at + 1;
+                $while (i < e) { v <- v * 10 + (script[i] as uint64 - 48); i += 1; }
+                os_sys_sleep_ns(v * 1000000);
+            }
+            $if (script[at] == '!') { $ret 0; }
+        }
+        at <- e + 1;
+    }
+    $ret 0;
+}
+# fork a child that accepts one connection on lfd and runs the script on it; the pid
+$fn:"iop_script_server"(int64 lfd, &[uint8] script) -> int64 {
+    $var: int64 pid <- os_sys_fork();
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $if (pid == 0) {
+        fd <- iop_accept(lfd, 4000);
+        $if (fd < 0) { os_sys_exit(3); }
+        r <- iop_script(fd, script);
+        os_sys_close(fd);
+        os_sys_exit(r);
+    }
+    $ret pid;
+}

@@ -8,12 +8,14 @@ $lang: 1;
 #   nntp_caps_next(&[uint8] text, &uint64 at, &uint64 ls, &uint64 le) -> bool   one capability line per call (a line is "NAME arg arg")
 #   nntp_decode_header(&[uint8] s, &[uint8] out, &uint64 len) -> int64   RFC 2047 words decoded (utf-8 and ascii kept as bytes), whitespace between adjacent encoded words dropped
 #   nntp_unstuff(&[uint8] data, &[uint8] out, &uint64 len, &uint64 consumed) -> int64   multi line block with dot unstuffing (1 when more data is needed)
-#   nntp_connect(...), nntp_login(...), nntp_group(...), nntp_article(...), nntp_post(...) -> ERR_LEGACY_UNSUPPORTED
+#   client over an MpSession: nntp_command(&MpSession c, &[uint8] line, &uint64 code, &[uint8] text, &uint64 n) -> int64 (the first reply line, classified by nntp_status), nntp_connect(&MpSession c, host, port, timeout_ms) -> int64 (200 or 201), nntp_login(&MpSession c, user, password, bool allow_plaintext) -> int64 (AUTHINFO USER and PASS, 281),
+#   nntp_group(&MpSession c, name, &uint64 count, &uint64 first, &uint64 last) -> int64 (211), nntp_article(&MpSession c, spec, &[uint8] out, &uint64 n) -> int64 (220, dot unstuffed block), nntp_post(&MpSession c, &[uint8] data) -> int64 (340 then the dot stuffed article, 240), nntp_quit(&MpSession c) -> int64
 
 $import: $sn::net::bytes;
 $import: $sc::mail_protocols::codec;
 $import: $sc::mail_protocols::pop;
 $import: ./errors;
+$import: $sc::mail_protocols::session;
 
 $const: uint64 NNTP_PORT <- 119;
 $const: uint64 NNTPS_PORT <- 563;
@@ -116,8 +118,146 @@ $fn:"nntp_decode_header"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
 
 $fn:"nntp_unstuff"(&[uint8] data, &[uint8] out, &uint64 len, &uint64 consumed) -> int64 { $ret mp_pop_body(data, out, len, consumed); }
 
-$fn:"nntp_connect"(&[uint8] host, uint64 port) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
-$fn:"nntp_login"(&[uint8] user, &[uint8] password) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
-$fn:"nntp_group"(&[uint8] name) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
-$fn:"nntp_article"(&[uint8] spec) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
-$fn:"nntp_post"(&[uint8] data) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+$fn:"nntp_send_line"(&MpSession c, &[uint8] line) -> int64 {
+    $var: Arr[uint8:1100] out;
+    $var: uint64 i <- 0;
+    $if (line.len > 1000) { $ret ERR_LEGACY_LINE_TOO_LONG; }
+    $while (i < line.len) { $if (line[i] == 13 || line[i] == 10) { $ret ERR_LEGACY_PROTO; } out[i] <- line[i]; i += 1; }
+    out[i] <- 13; out[i + 1] <- 10;
+    $if (mp_session_write(c, out[0:i + 2]) != 0) { $ret ERR_LEGACY_EOF; }
+    $ret LN_OK;
+}
+
+$fn:"nntp_read_status"(&MpSession c, &uint64 code, &[uint8] text, &uint64 n) -> int64 {
+    $var: uint64 ts <- 0;
+    $var: int64 st <- mp_session_read_line(c, text, n);
+    $if (st != 0) { $ret ERR_LEGACY_EOF; }
+    $ret nntp_status(text[0:*n], code, &ts);
+}
+
+$fn:"nntp_command"(&MpSession c, &[uint8] line, &uint64 code, &[uint8] text, &uint64 n) -> int64 {
+    $var: int64 st <- nntp_send_line(c, line);
+    $if (st != 0) { $ret st; }
+    $ret nntp_read_status(c, code, text, n);
+}
+
+$fn:"nntp_connect"(&MpSession c, &[uint8] host, uint64 port, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:1024] text;
+    $var: uint64 code <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- mp_session_connect(c, host, port, timeout_ms);
+    $if (st != 0) { $ret ERR_LEGACY_CONNECT; }
+    st <- nntp_read_status(c, &code, text[0:1024], &n);
+    $if ((st != 0 && code != 502) || (code != 200 && code != 201)) { mp_session_close(c); $ret ERR_LEGACY_CONNECT; }
+    $ret LN_OK;
+}
+
+$fn:"nntp_login"(&MpSession c, &[uint8] user, &[uint8] password, bool allow_plaintext) -> int64 {
+    $var: Arr[uint8:1100] cmd;
+    $var: Arr[uint8:1100] text;
+    $var: NetOut w;
+    $var: uint64 code <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $if (c.secure != 1 && !allow_plaintext) { $ret ERR_LEGACY_PLAINTEXT_DENIED; }
+    net_out_init(&w, cmd[0:1100]); net_out_str(&w, "AUTHINFO USER "); net_out_str(&w, user);
+    st <- nntp_command(c, cmd[0:w.pos], &code, text[0:1100], &n);
+    $if (code == 381) {
+        net_out_init(&w, cmd[0:1100]); net_out_str(&w, "AUTHINFO PASS "); net_out_str(&w, password);
+        st <- nntp_command(c, cmd[0:w.pos], &code, text[0:1100], &n);
+    }
+    $if (code != 281) { $if (st != 0) { $ret st; } $ret ERR_LEGACY_PERM; }
+    $ret LN_OK;
+}
+
+$fn:"nntp_group"(&MpSession c, &[uint8] name, &uint64 count, &uint64 first, &uint64 last) -> int64 {
+    $var: Arr[uint8:1100] cmd;
+    $var: Arr[uint8:1100] text;
+    $var: NetOut w;
+    $var: uint64 code <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 ns <- 0;
+    $var: int64 st <- 0;
+    net_out_init(&w, cmd[0:1100]); net_out_str(&w, "GROUP "); net_out_str(&w, name);
+    st <- nntp_command(c, cmd[0:w.pos], &code, text[0:1100], &n);
+    $if (st != 0) { $ret st; }
+    $if (code != 211 || !nntp_group_reply(text[0:n], count, first, last, &ns)) { $ret ERR_LEGACY_PROTO; }
+    $ret LN_OK;
+}
+
+# the lines of a multi line block up to the lone dot, unstuffed, CRLF terminated
+$fn:"nntp_read_block"(&MpSession c, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:1100] line;
+    $var: uint64 ln <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: bool over <- false;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $loop {
+        st <- mp_session_read_line(c, line[0:1100], &ln);
+        $if (st != 0) { $ret ERR_LEGACY_EOF; }
+        $if (ln == 1 && line[0] == '.') { $break; }
+        i <- 0;
+        $if (ln >= 2 && line[0] == '.' && line[1] == '.') { i <- 1; }
+        $if (at + (ln - i) + 2 > out.len) { over <- true; } $else {
+            $while (i < ln) { out[at] <- line[i]; at += 1; i += 1; }
+            out[at] <- 13; out[at + 1] <- 10; at += 2;
+        }
+    }
+    $if (over) { $ret ERR_LEGACY_SHORT_BUFFER; }
+    *n <- at;
+    $ret LN_OK;
+}
+
+$fn:"nntp_article"(&MpSession c, &[uint8] spec, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:1100] cmd;
+    $var: Arr[uint8:1100] text;
+    $var: NetOut w;
+    $var: uint64 code <- 0;
+    $var: uint64 tn <- 0;
+    $var: int64 st <- 0;
+    net_out_init(&w, cmd[0:1100]); net_out_str(&w, "ARTICLE "); net_out_str(&w, spec);
+    st <- nntp_command(c, cmd[0:w.pos], &code, text[0:1100], &tn);
+    $if (st != 0) { $ret st; }
+    $if (code != 220) { $ret ERR_LEGACY_PROTO; }
+    $ret nntp_read_block(c, out, n);
+}
+
+$fn:"nntp_post"(&MpSession c, &[uint8] data) -> int64 {
+    $var: Arr[uint8:1100] text;
+    $var: Arr[uint8:4100] q;
+    $var: uint64 code <- 0;
+    $var: uint64 tn <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 ls <- 0;
+    $var: int64 st <- nntp_command(c, "POST", &code, text[0:1100], &tn);
+    $if (st != 0) { $ret st; }
+    $if (code != 340) { $ret ERR_LEGACY_PERM; }
+    $while (at < data.len) {
+        end <- at + 2000;
+        $if (end >= data.len) { end <- data.len; }
+        $else { ls <- end; $while (ls > at && data[ls - 1] != 10) { ls -= 1; } $if (ls == at) { $ret ERR_LEGACY_LINE_TOO_LONG; } end <- ls; }
+        st <- mp_smtp_quote_data(data[at:end], q[0:4100], &n);
+        $if (st != 0) { $ret ERR_LEGACY_SHORT_BUFFER; }
+        $if (mp_session_write(c, q[0:n]) != 0) { $ret ERR_LEGACY_EOF; }
+        at <- end;
+    }
+    $if (data.len > 0 && data[data.len - 1] != 10) { $if (mp_session_write(c, "\r\n") != 0) { $ret ERR_LEGACY_EOF; } }
+    $if (mp_session_write(c, ".\r\n") != 0) { $ret ERR_LEGACY_EOF; }
+    st <- nntp_read_status(c, &code, text[0:1100], &tn);
+    $if (st != 0) { $ret st; }
+    $if (code != 240) { $ret ERR_LEGACY_DATA; }
+    $ret LN_OK;
+}
+
+$fn:"nntp_quit"(&MpSession c) -> int64 {
+    $var: Arr[uint8:512] text;
+    $var: uint64 code <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- nntp_command(c, "QUIT", &code, text[0:512], &n);
+    mp_session_close(c);
+    $ret st;
+}

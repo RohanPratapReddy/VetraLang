@@ -6,7 +6,7 @@ Import `$import: $cr::secure_transport;` (compile with `--root cr=<vetra>/std/cr
 
 Functions (core): ssl_suite_known ssl_suite_key_len ssl_suite_tag_len ssl_suite_default ssl_group_known ssl_group_hybrid ssl_sigalg_known ssl_alert_known ssl_alert_fatal ssl_context_check ssl_keyupdate_flood ssl_lower ssl_hostname_match ssl_record_header_check ssl_fsm_next 
 
-Stubs (answer `ERR_SSL_NOT_IMPLEMENTED`): ssl_context_new context_load_cert context_wrap_socket object_do_handshake object_read object_write bio_read bio_write session_resume channel_binding connector_connect acceptor_accept stream_read stream_write key_update ticket_rotate early_data ech_config keylog_open trust_store_load certifi_where openssl_connection_new dtls_handshake quic_tls_step
+Session API (real, in `session/api.vtra`, over the TLS 1.3 engine in `session/`): ssl_context_new context_load_cert context_wrap_socket object_do_handshake object_read object_write bio_read bio_write session_resume channel_binding connector_connect acceptor_accept stream_read stream_write key_update ticket_rotate ech_config keylog_open trust_store_load certifi_where openssl_connection_new. Not built (no function exists): early_data (0-RTT), dtls_handshake, quic_tls_step; see GAPS.md.
 
 ## certificates and public key infrastructure (parts `certificate_validation`, `certificate_der_codec`, `certificate_errors`, `certificate_pem`)
 

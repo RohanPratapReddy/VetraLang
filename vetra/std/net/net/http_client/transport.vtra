@@ -1,24 +1,318 @@
-$lang: 1;
-# transport.vtra : connection, TLS, HTTP/2, HTTP/3 and pool entry points (doc sections 2.4, 3, 7.9 to 7.12, 8).
-#   No network I/O exists in this module: every function validates its arguments and returns ERR_HTTP_NOT_BUILT (7242, the protocol error of the band), so callers see a registered error.
-#   hc_send(&[uint8] request) -> int64, hc_tls_handshake(&[uint8] server_name) -> int64, hc_h2_open(&[uint8] origin) -> int64, hc_h3_open(&[uint8] origin) -> int64,
-#   hc_pool_acquire(&[uint8] origin) -> int64, hc_websocket_upgrade(&[uint8] url) -> int64
-#   hc_connect(&[uint8] url, bool block_private) -> int64 also returns ERR_HTTP_INVALID_URL for a URL that does not parse and ERR_HTTP_SSRF_BLOCKED for a literal private address when block_private is set
-
+$lang: 9;
+# transport.vtra : connections, TLS, exchange, pool and WebSocket upgrade of the HTTP client over real sockets (doc sections 2.4, 3, 7.12, 8).
+#   $struct:HcSession { sock secure open family port host }      one connection to an origin (TCP, with TLS when secure); the TLS state of the current connection is kept in a module slot, so one secure connection is driven at a time
+#   hc_connect(&[uint8] url, bool block_private, &HcSession s, &[uint8] anchors, int64 timeout_ms) -> int64
+#         http, https, ws, wss URLs; ERR_HTTP_INVALID_URL, ERR_HTTP_SSRF_BLOCKED (block_private: a literal private address, or a host name that resolves to one), ERR_HTTP_DNS_FAILED (no resolver: literals, localhost and /etc/hosts only),
+#         ERR_HTTP_CONNECT_TIMEOUT or the ERR_NET_ status of the socket; for https the TLS handshake runs against `anchors` (concatenated DER) and the host name, failures of the certificate are ERR_HTTP_TLS_VERIFY
+#   hc_tls_handshake(&HcSession s, &[uint8] server_name, &[uint8] anchors, int64 timeout_ms) -> int64     TLS over an open session (also used by hc_connect)
+#   hc_send(&HcSession s, uint64 method, &[uint8] request, &[uint8] out, &uint64 len, int64 timeout_ms) -> int64
+#         write the request and read one complete response (head and body as framed: Content-Length, chunked, or until close) into out; ERR_HTTP_READ_TIMEOUT, ERR_HTTP_BODY_TOO_LARGE, ERR_HTTP_PROTOCOL
+#   hc_response_body(&[uint8] raw, uint64 method, &[uint8] body, &uint64 n) -> int64       the decoded body of a response produced by hc_send (chunked bodies are decoded)
+#   hc_close(&HcSession s)
+#   $struct:HcSessionPool { pool sess }, hc_session_pool_init(&HcSessionPool p), hc_pool_acquire(&HcSessionPool p, &[uint8] url, bool block_private, &[uint8] anchors, int64 timeout_ms, &uint64 slot) -> int64,
+#   hc_pool_release(&HcSessionPool p, uint64 slot, bool reusable) -> int64         four connections, keyed by origin; an idle one is reused when its peer has not closed it
+#   hc_websocket_upgrade(&HcSession s, &[uint8] url, int64 timeout_ms) -> int64, hc_websocket_upgrade_with_key(&HcSession s, &[uint8] url, &[uint8] key, int64 timeout_ms) -> int64   RFC 6455 section 4.1 client handshake
+#   Not built: HTTP/2 (hc_h2_open) and HTTP/3 (hc_h3_open): see docs/.vetra/std/net/net/GAPS.md.
+$import: $cr::secure_transport::session;
+$import: $cr::primitives;
+$import: $sc::encoding::baseenc;
+$import: ../common;
+$import: ../bytes;
+$import: ../ip;
+$import: ../socket;
 $import: ./common;
 $import: ./url;
+$import: ./headers;
+$import: ./message;
 $import: ./policy;
+$import: ./entry;
 
-$fn:"hc_connect"(&[uint8] url, bool block_private) -> int64 {
-    $var: HcUrl u;
-    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0) { $ret ERR_HTTP_INVALID_URL; }
-    $if (block_private && hc_host_blocked(hc_url_host(&u))) { $ret ERR_HTTP_SSRF_BLOCKED; }
-    $ret ERR_HTTP_NOT_BUILT;
+$struct: HcSession {
+    NetSocket sock;
+    uint64 secure;
+    uint64 open;
+    uint64 family;
+    uint64 port;
+    Arr[uint8:16] addr;
+    Arr[uint8:128] host;
+    uint64 host_len;
 }
 
-$fn:"hc_send"(&[uint8] request) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
-$fn:"hc_tls_handshake"(&[uint8] server_name) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
-$fn:"hc_h2_open"(&[uint8] origin) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
-$fn:"hc_h3_open"(&[uint8] origin) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
-$fn:"hc_pool_acquire"(&[uint8] origin) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
-$fn:"hc_websocket_upgrade"(&[uint8] url) -> int64 { $ret ERR_HTTP_NOT_BUILT; }
+$struct: HcSessionPool {
+    HcPool pool;
+    Arr[HcSession:4] sess;
+}
+
+$static: TlsConn hc_tls_slot;
+$static: Arr[uint8:65536] hc_scratch;
+
+$fn:"hc_close"(&HcSession s) {
+    $if (s.open == 1) {
+        $if (s.secure == 1) { tls_stream_close(&hc_tls_slot, s.sock.fd); }
+        net_socket_close(&s.sock);
+    }
+    s.open <- 0; s.secure <- 0;
+    $ret;
+}
+
+$fn:"hc_tls_status"(int64 st) -> int64 {
+    $if (st == ERR_TLS_UNKNOWN_CA || st == ERR_TLS_CERT_EXPIRED || st == ERR_TLS_CERT_NOT_YET_VALID || st == ERR_TLS_BAD_CERTIFICATE_CHAIN || st == ERR_SSL_HOSTNAME_MISMATCH || st == ERR_SSL_CERT_VERIFICATION || st == ERR_TLS_NO_COMMON_SIGNATURE) { $ret ERR_HTTP_TLS_VERIFY; }
+    $if (st == ERR_TLS_HANDSHAKE_TIMEOUT) { $ret ERR_HTTP_CONNECT_TIMEOUT; }
+    $ret st;
+}
+
+$fn:"hc_tls_handshake"(&HcSession s, &[uint8] server_name, &[uint8] anchors, int64 timeout_ms) -> int64 {
+    $var: int64 st <- 0;
+    $if (s.open != 1) { $ret ERR_NET_NOT_CONNECTED; }
+    tls_conn_init(&hc_tls_slot, 0);
+    tls_conn_set_server_name(&hc_tls_slot, server_name);
+    tls_conn_set_anchors(&hc_tls_slot, anchors);
+    hc_tls_slot.fd <- s.sock.fd;
+    st <- tls_stream_handshake(&hc_tls_slot, s.sock.fd, timeout_ms);
+    $if (st != 0) { $ret hc_tls_status(st); }
+    s.secure <- 1;
+    $ret 0;
+}
+
+$fn:"hc_connect"(&[uint8] url, bool block_private, &HcSession s, &[uint8] anchors, int64 timeout_ms) -> int64 {
+    $var: HcUrl u;
+    $var: Arr[uint8:16] a;
+    $var: Arr[uint8:64] text;
+    $var: uint64 fam <- 0;
+    $var: uint64 tl <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    s.open <- 0; s.secure <- 0;
+    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0) { $ret ERR_HTTP_INVALID_URL; }
+    $if (!(net_ieq(hc_url_scheme(&u), "http") || net_ieq(hc_url_scheme(&u), "https") || net_ieq(hc_url_scheme(&u), "ws") || net_ieq(hc_url_scheme(&u), "wss"))) { $ret ERR_HTTP_INVALID_URL; }
+    $if (hc_url_host(&u).len == 0 || hc_url_host(&u).len > 127) { $ret ERR_HTTP_INVALID_URL; }
+    $if (block_private && hc_host_blocked(hc_url_host(&u))) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    st <- net_resolve_address(hc_url_host(&u), a[0:16], &fam);
+    $if (st != 0) { $ret ERR_HTTP_DNS_FAILED; }
+    $if (block_private) {
+        $if (fam == AF_INET) { net_ip_format(4, a[0:16], text[0:64], &tl); } $else { net_ip_format(6, a[0:16], text[0:64], &tl); }
+        $if (hc_host_blocked(text[0:tl])) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    }
+    s.family <- fam; s.port <- hc_url_port(&u);
+    s.host_len <- hc_url_host(&u).len;
+    $while (i < s.host_len) { s.host[i] <- hc_url_host(&u)[i]; i += 1; }
+    i <- 0;
+    $while (i < 16) { s.addr[i] <- a[i]; i += 1; }
+    st <- net_socket_open(&s.sock, fam, SOCK_STREAM);
+    $if (st != 0) { $ret st; }
+    st <- net_socket_connect_timeout(&s.sock, fam, s.addr[0:16], s.port, timeout_ms);
+    $if (st == ERR_NET_TIMED_OUT) { net_socket_close(&s.sock); $ret ERR_HTTP_CONNECT_TIMEOUT; }
+    $if (st != 0) { net_socket_close(&s.sock); $ret st; }
+    s.open <- 1;
+    $if (hc_url_is_secure(&u)) {
+        st <- hc_tls_handshake(s, s.host[0:s.host_len], anchors, timeout_ms);
+        $if (st != 0) { hc_close(s); $ret st; }
+    }
+    $ret 0;
+}
+
+# read at least one byte into buf[at:]; the number of bytes in n (0 at the end of the stream)
+$fn:"hc_read_some"(&HcSession s, &[uint8] buf, &uint64 n, int64 timeout_ms) -> int64 {
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (s.secure == 1) {
+        st <- tls_stream_read(&hc_tls_slot, s.sock.fd, buf, n, timeout_ms);
+        $if (st == ERR_SSL_ZERO_RETURN || st == ERR_SSL_UNEXPECTED_EOF) { *n <- 0; $ret 0; }
+        $if (st == ERR_TLS_HANDSHAKE_TIMEOUT) { $ret ERR_HTTP_READ_TIMEOUT; }
+        $ret st;
+    }
+    st <- net_socket_recv_timeout(&s.sock, buf, n, timeout_ms);
+    $if (st == ERR_NET_TIMED_OUT) { $ret ERR_HTTP_READ_TIMEOUT; }
+    $ret st;
+}
+
+$fn:"hc_write_all"(&HcSession s, &[uint8] data, int64 timeout_ms) -> int64 {
+    $var: int64 st <- 0;
+    $if (s.secure == 1) { st <- tls_stream_write(&hc_tls_slot, s.sock.fd, data, timeout_ms); $if (st == ERR_TLS_HANDSHAKE_TIMEOUT) { $ret ERR_HTTP_WRITE_TIMEOUT; } $ret st; }
+    st <- net_socket_send_all(&s.sock, data, timeout_ms);
+    $if (st == ERR_NET_TIMED_OUT) { $ret ERR_HTTP_WRITE_TIMEOUT; }
+    $ret st;
+}
+
+$fn:"hc_send"(&HcSession s, uint64 method, &[uint8] request, &[uint8] out, &uint64 len, int64 timeout_ms) -> int64 {
+    $var: Arr[HcHeader:64] items;
+    $var: Arr[uint8:8192] arena;
+    $var: HcHeaders h;
+    $var: HcResponse r;
+    $var: uint64 got <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 blen <- 0;
+    $var: uint64 dn <- 0;
+    $var: uint64 used <- 0;
+    $var: bool head_done <- false;
+    $var: bool complete <- false;
+    $var: int64 st <- 0;
+    *len <- 0;
+    $if (s.open != 1) { $ret ERR_NET_NOT_CONNECTED; }
+    st <- hc_write_all(s, request, timeout_ms);
+    $if (st != 0) { $ret st; }
+    $while (!complete) {
+        $if (got >= out.len) { $ret ERR_HTTP_BODY_TOO_LARGE; }
+        st <- hc_read_some(s, out[got:out.len], &n, timeout_ms);
+        $if (st != 0) { $ret st; }
+        got += n;
+        $if (n == 0) {
+            $if (!head_done) { $ret ERR_HTTP_PROTOCOL; }
+            $if (kind == HC_BODY_UNTIL_CLOSE) { complete <- true; $continue; }
+            $ret ERR_HTTP_PROTOCOL;
+        }
+        $if (!head_done) {
+            hc_hdr_init(&h, items[0:64], arena[0:8192]);
+            st <- hc_response_parse_head(out[0:got], true, &h, &r);
+            $if (st == HC_NEED_MORE) { $continue; }
+            $if (st != 0) { $ret st; }
+            st <- hc_body_framing(method, r.status, &h, true, &kind, &blen);
+            $if (st != 0) { $ret st; }
+            head_done <- true;
+            $if (r.status == 101) { complete <- true; $continue; }
+        }
+        $if (kind == HC_BODY_NONE) { complete <- true; }
+        $if (kind == HC_BODY_LENGTH) {
+            $if (r.head_len + blen > out.len) { $ret ERR_HTTP_BODY_TOO_LARGE; }
+            $if (got >= r.head_len + blen) { complete <- true; got <- r.head_len + blen; }
+        }
+        $if (kind == HC_BODY_CHUNKED) {
+            st <- hc_chunked_decode(out[r.head_len:got], hc_scratch[0:65536], &dn, &used);
+            $if (st == 0) { complete <- true; got <- r.head_len + used; }
+            $else { $if (st != HC_NEED_MORE) { $ret st; } }
+        }
+    }
+    *len <- got;
+    $ret 0;
+}
+
+$fn:"hc_response_body"(&[uint8] raw, uint64 method, &[uint8] body, &uint64 n) -> int64 {
+    $var: Arr[HcHeader:64] items;
+    $var: Arr[uint8:8192] arena;
+    $var: HcHeaders h;
+    $var: HcResponse r;
+    $var: uint64 kind <- 0;
+    $var: uint64 blen <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    hc_hdr_init(&h, items[0:64], arena[0:8192]);
+    st <- hc_response_parse_head(raw, true, &h, &r);
+    $if (st != 0) { $ret st; }
+    st <- hc_body_framing(method, r.status, &h, true, &kind, &blen);
+    $if (st != 0) { $ret st; }
+    $if (kind == HC_BODY_NONE) { *n <- 0; $ret 0; }
+    $if (kind == HC_BODY_CHUNKED) { $ret hc_chunked_decode(raw[r.head_len:raw.len], body, n, &used); }
+    $if (kind == HC_BODY_LENGTH) {
+        $if (r.head_len + blen > raw.len) { $ret ERR_HTTP_PROTOCOL; }
+    } $else { blen <- raw.len - r.head_len; }
+    $if (blen > body.len) { $ret ERR_HTTP_BODY_TOO_LARGE; }
+    $while (i < blen) { body[i] <- raw[r.head_len + i]; i += 1; }
+    *n <- blen;
+    $ret 0;
+}
+
+# ---- pool ----
+$fn:"hc_session_pool_init"(&HcSessionPool p) {
+    $var: uint64 i <- 0;
+    hc_pool_init(&p.pool);
+    $while (i < 4) { p.sess[i].open <- 0; p.sess[i].secure <- 0; i += 1; }
+    $ret;
+}
+
+# true when the idle connection is still usable: nothing to read (a readable idle connection is closed or sends unsolicited data)
+$fn:"hc_session_alive"(&HcSession s) -> bool {
+    $var: uint64 rev <- 0;
+    $if (s.open != 1 || s.secure == 1) { $ret false; }
+    $if (net_socket_poll(&s.sock, NET_POLL_IN, 0, &rev) != 0) { $ret false; }
+    $ret rev == 0;
+}
+
+$fn:"hc_pool_acquire"(&HcSessionPool p, &[uint8] url, bool block_private, &[uint8] anchors, int64 timeout_ms, &uint64 slot) -> int64 {
+    $var: HcUrl u;
+    $var: Arr[uint8:256] origin;
+    $var: uint64 ol <- 0;
+    $var: uint64 key <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (hc_url_parse(url, &u) != 0 || hc_url_origin(&u, origin[0:256], &ol) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    key <- hc_pool_key(origin[0:ol]);
+    i <- 0;
+    $while (i < 4) {
+        $if (p.pool.state[i] == 1 && p.pool.key[i] == key) {
+            $if (hc_session_alive(&p.sess[i])) { p.pool.state[i] <- 2; p.pool.uses[i] += 1; *slot <- i; $ret 0; }
+            hc_close(&p.sess[i]); p.pool.state[i] <- 0;
+        }
+        i += 1;
+    }
+    st <- hc_pool_take(&p.pool, key, slot);
+    $if (st != 0) { $ret st; }
+    st <- hc_connect(url, block_private, &p.sess[*slot], anchors, timeout_ms);
+    $if (st != 0) { hc_pool_release(&p.pool, *slot, false); $ret st; }
+    $ret 0;
+}
+
+$fn:"hc_pool_release"(&HcSessionPool p, uint64 slot, bool reusable) -> int64 {
+    $if (slot >= 4) { $ret ERR_HTTP_PROTOCOL; }
+    $if (!reusable) { hc_close(&p.sess[slot]); }
+    $ret hc_pool_release(&p.pool, slot, reusable);
+}
+
+# ---- WebSocket upgrade (RFC 6455 section 4.1) ----
+$fn:"hc_websocket_upgrade_with_key"(&HcSession s, &[uint8] url, &[uint8] key, int64 timeout_ms) -> int64 {
+    $var: HcUrl u;
+    $var: Arr[uint8:1024] req;
+    $var: Arr[uint8:2048] resp;
+    $var: Arr[uint8:64] want;
+    $var: Arr[uint8:256] target;
+    $var: Arr[HcHeader:32] items;
+    $var: Arr[uint8:4096] arena;
+    $var: HcHeaders h;
+    $var: HcResponse r;
+    $var: NetOut w;
+    $var: uint64 tl <- 0;
+    $var: uint64 wl <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $if (hc_url_parse(url, &u) != 0 || hc_url_request_target(&u, target[0:256], &tl) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    $if (key.len != 24) { $ret ERR_HTTP_PROTOCOL; }
+    st <- hc_ws_accept_key(key, want[0:64], &wl);
+    $if (st != 0) { $ret st; }
+    net_out_init(&w, req[0:1024]);
+    net_out_str(&w, "GET "); net_out_str(&w, target[0:tl]); net_out_str(&w, " HTTP/1.1\r\nHost: "); net_out_str(&w, hc_url_host(&u));
+    $if (u.has_port == 1) { net_out_byte(&w, ':'); net_out_dec(&w, hc_url_port(&u)); }
+    net_out_str(&w, "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "); net_out_str(&w, key);
+    net_out_str(&w, "\r\nSec-WebSocket-Version: 13\r\n\r\n");
+    $if (net_out_status(&w) != 0) { $ret ERR_HTTP_HEADER_TOO_LARGE; }
+    st <- hc_write_all(s, req[0:w.pos], timeout_ms);
+    $if (st != 0) { $ret st; }
+    $loop {
+        $if (got >= 2048) { $ret ERR_HTTP_HEADER_TOO_LARGE; }
+        st <- hc_read_some(s, resp[got:2048], &n, timeout_ms);
+        $if (st != 0) { $ret st; }
+        $if (n == 0) { $ret ERR_HTTP_PROTOCOL; }
+        got += n;
+        hc_hdr_init(&h, items[0:32], arena[0:4096]);
+        st <- hc_response_parse_head(resp[0:got], true, &h, &r);
+        $if (st == HC_NEED_MORE) { $continue; }
+        $if (st != 0) { $ret st; }
+        $break;
+    }
+    $if (r.status != 101) { $ret ERR_HTTP_PROTOCOL; }
+    $if (!hc_list_has_token(hc_hdr_get(&h, "Connection"), "upgrade") || !net_ieq(net_trim(hc_hdr_get(&h, "Upgrade")), "websocket")) { $ret ERR_HTTP_PROTOCOL; }
+    $if (!net_eq(net_trim(hc_hdr_get(&h, "Sec-WebSocket-Accept")), want[0:wl])) { $ret ERR_HTTP_PROTOCOL; }
+    $ret 0;
+}
+
+$fn:"hc_websocket_upgrade"(&HcSession s, &[uint8] url, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:16] raw;
+    $var: Arr[uint8:32] key;
+    $var: EncError e;
+    $var: int64 b <- 0;
+    $if (rng_os_fill(raw[0:16]) != 0) { $ret ERR_HTTP_PROTOCOL; }
+    b <- enc_b64_encode(raw[0:16], false, key[0:32], &e);
+    $if (b != 24) { $ret ERR_HTTP_PROTOCOL; }
+    $ret hc_websocket_upgrade_with_key(s, url, key[0:24], timeout_ms);
+}

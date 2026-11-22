@@ -39,7 +39,7 @@ $fn:"main"() -> int64 {
     tk_bytes(hc_media_type(" text/html ; charset=x")); tk_nl();
     tk_check("noproxy", hc_no_proxy_match("api.example.com", "localhost, .example.com") && !hc_no_proxy_match("example.org", "localhost, .example.com") && hc_no_proxy_match("x", "*"));
     tk_check("blocked", hc_host_blocked("169.254.169.254") && hc_host_blocked("10.1.2.3") && hc_host_blocked("::1") && !hc_host_blocked("8.8.8.8") && !hc_host_blocked("example.com"));
-    tk_i64(hc_connect("http://169.254.169.254/latest/meta-data/", true)); tk_i64(hc_connect("http://example.com/", true)); tk_i64(hc_connect("http://a b/", false)); tk_nl();
+    $var: HcSession pol_s; $var: uint64 pol_i <- 0; $while (pol_i < 3) { $if (pol_i == 0) { tk_i64(hc_connect("http://169.254.169.254/latest/meta-data/", true, &pol_s, "", 100)); } $if (pol_i == 1) { tk_i64(hc_connect("http://example.invalid/", true, &pol_s, "", 100)); } $if (pol_i == 2) { tk_i64(hc_connect("http://a b/", false, &pol_s, "", 100)); } pol_i += 1; } tk_nl();
     tk_bytes(hc_status_reason(404)); tk_str(" "); tk_bytes(hc_status_primary_name(429)); tk_str(" "); tk_u64(hc_status_code_of_name("teapot")); tk_str(" "); tk_u64(hc_status_class(503)); tk_nl();
     $ret tk_finish();
 }

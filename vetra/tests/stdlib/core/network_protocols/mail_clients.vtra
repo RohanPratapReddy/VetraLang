@@ -1,0 +1,140 @@
+$lang: 9;
+# mail_clients : SMTP, POP3, IMAP clients and mailbox files over real loopback sockets and real files. The servers are written in this test as transcripts of the RFC examples (RFC 5321 appendix D.1,
+# RFC 1939 section 7, RFC 3501 sections 6 and 8) through the script engine of the kit; the mailbox files are compared byte for byte with the layouts of the mbox, MMDF and Maildir descriptions.
+# Hostile cases: command injection through addresses, broken and oversized replies, a server that hangs up, STARTTLS with injected plaintext, refused credentials, a plaintext login without the grant.
+$import: $tk::testkit;
+$import: $sc::os_services;
+$import: $sc::mail_protocols;
+$import: $sc::mail_protocols::smtp;
+$import: $sc::mail_protocols::pop;
+$import: $sc::mail_protocols::imap;
+$import: $sc::mail_protocols::mailbox;
+$import: $sc::mail_protocols::session;
+$import: $ik::iop_kit;
+$static: MpSession mc_s;
+$static: MpMailbox mc_a;
+$static: MpMailbox mc_b;
+$buf[uint8:4096] mc_reply;
+$buf[uint8:8192] mc_data;
+$buf[uint8:4096] mc_file;
+
+# a server running `script` on an ephemeral port; the port in *port, the pid as result
+$fn:"mc_serve"(&[uint8] script, &uint64 port) -> int64 {
+    $var: int64 lfd <- iop_listen(port);
+    $var: int64 pid <- iop_script_server(lfd, script);
+    os_sys_close(lfd);
+    $ret pid;
+}
+$fn:"mc_finish"(int64 pid) -> int64 {
+    $var: int64 ws <- 0;
+    os_sys_wait(pid, &ws, 0);
+    $ret (ws >&s 8) & 255;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 port <- 0; $var: uint64 code <- 0; $var: uint64 rl <- 0; $var: uint64 n <- 0; $var: uint64 exists <- 0; $var: uint64 cnt <- 0; $var: uint64 oct <- 0; $var: uint64 np <- 0;
+    $var: int64 pid <- 0; $var: int64 st <- 0;
+    tk_init();
+    tk_check("workdir", iop_make_dir() == 0);
+    # ---- SMTP: RFC 5321 appendix D.1 ----
+    pid <- mc_serve(">220 foo.com Simple Mail Transfer Service Ready\n<EHLO bar.com\n>250-foo.com greets bar.com\n>250-8BITMIME\n>250-SIZE\n>250-DSN\n>250 HELP\n<mail FROM:<Smith@bar.com>\n>250 OK\n<rcpt TO:<Jones@foo.com>\n>250 OK\n<DATA\n>354 Start mail input; end with <CRLF>.<CRLF>\n<Blah blah blah...\n<....etc. etc. etc.\n<.\n>250 OK\n<QUIT\n>221 foo.com Service closing transmission channel\n", &port);
+    tk_check("smtp_connect", mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000) == 0 && mc_s.open == 1);
+    tk_check("smtp_ehlo", mp_smtp_ehlo(&mc_s, "bar.com", mc_reply[0:4096], &rl) == 0 && mp_smtp_ehlo_has(mc_reply[0:rl], "8BITMIME") && mp_smtp_ehlo_has(mc_reply[0:rl], "size") && !mp_smtp_ehlo_has(mc_reply[0:rl], "STARTTLS"));
+    tk_check("smtp_send_dot_stuffed", mp_smtp_send(&mc_s, "Smith@bar.com", "Jones@foo.com", "Blah blah blah...\r\n...etc. etc. etc.") == 0);
+    tk_check("smtp_quit", mp_smtp_quit(&mc_s) == 0 && mc_s.open == 0 && mc_finish(pid) == 0);
+    # refusals map to their own statuses
+    pid <- mc_serve(">220 x ready\n<mail FROM:\n>553 5.1.8 bad sender\n<QUIT\n>221 bye\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("smtp_sender_refused", mp_smtp_send(&mc_s, "a@b.c", "d@e.f", "x") == ERR_MAIL_SENDER_REFUSED);
+    mp_session_close(&mc_s); mc_finish(pid);
+    pid <- mc_serve(">220 x ready\n<mail FROM:\n>250 OK\n<rcpt TO:\n>550 no such user\n!\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("smtp_recipient_refused", mp_smtp_send(&mc_s, "a@b.c", "d@e.f", "x") == ERR_MAIL_RECIPIENTS_REFUSED);
+    mp_session_close(&mc_s); mc_finish(pid);
+    pid <- mc_serve(">220 x ready\n<mail FROM:\n>250 OK\n<rcpt TO:\n>250 OK\n<DATA\n>554 transaction failed\n!\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("smtp_data_refused", mp_smtp_send(&mc_s, "a@b.c", "d@e.f", "x") == ERR_MAIL_DATA_REFUSED);
+    mp_session_close(&mc_s); mc_finish(pid);
+    # injection: CR or LF in an address never reaches the wire
+    pid <- mc_serve(">220 x ready\n!\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("smtp_injection_refused", mp_smtp_send(&mc_s, "a@b.c>\r\nRSET\r\n<", "d@e.f", "x") != 0 && mp_smtp_send(&mc_s, "a@b.c", "d@e.f\r\nDATA", "x") != 0);
+    mp_session_close(&mc_s); mc_finish(pid);
+    # broken servers
+    pid <- mc_serve(">2x0 not a code\n", &port);
+    tk_check("smtp_bad_greeting", mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000) != 0 && mc_s.open == 0);
+    mc_finish(pid);
+    pid <- mc_serve(">554 no service\n", &port);
+    tk_check("smtp_refused_greeting", mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000) == ERR_MAIL_CONNECT);
+    mc_finish(pid);
+    pid <- mc_serve(">220 x ready\n!\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("smtp_hangup_is_disconnected", mp_smtp_ehlo(&mc_s, "me", mc_reply[0:4096], &rl) == ERR_MAIL_DISCONNECTED);
+    mp_session_close(&mc_s); mc_finish(pid);
+    tk_check("smtp_connect_refused", mp_smtp_connect(&mc_s, "127.0.0.1", iop_free_port(), 500) == ERR_MAIL_CONNECT);
+    # AUTH PLAIN: the base64 of \0user\0password is AHVzZXIAcGFzcw==
+    pid <- mc_serve(">220 x ready\n<AUTH PLAIN AHVzZXIAcGFzcw==\n>235 2.7.0 Authentication successful\n<AUTH PLAIN\n>535 5.7.8 rejected\n!\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("smtp_login_ok", mp_smtp_login(&mc_s, "user", "pass", true) == 0);
+    tk_check("smtp_login_rejected", mp_smtp_login(&mc_s, "user", "bad", true) == ERR_MAIL_AUTH);
+    mp_session_close(&mc_s); mc_finish(pid);
+    pid <- mc_serve(">220 x ready\n!\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("smtp_plaintext_login_needs_grant", mp_smtp_login(&mc_s, "user", "pass", false) == ERR_MAIL_AUTH);
+    mp_session_close(&mc_s); mc_finish(pid);
+    # STARTTLS: the server answers 220 and then injects plaintext before the handshake (CVE-2011-0411 class): refused
+    pid <- mc_serve(">220 x ready\n<STARTTLS\n>220 go ahead\n>250 injected command response\n~200\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("starttls_injection_refused", mp_smtp_starttls(&mc_s, "localhost", "") == ERR_MAIL_TLS);
+    mp_session_close(&mc_s); mc_finish(pid);
+    pid <- mc_serve(">220 x ready\n<STARTTLS\n>454 TLS not available\n!\n", &port);
+    mp_smtp_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("starttls_refused_by_server", mp_smtp_starttls(&mc_s, "localhost", "") == ERR_MAIL_TLS);
+    mp_session_close(&mc_s); mc_finish(pid);
+    # ---- POP3: RFC 1939 ----
+    pid <- mc_serve(">+OK POP3 server ready\n<USER mrose\n>+OK mrose is a real hoopy frood\n<PASS secret\n>+OK mrose's maildrop has 2 messages (320 octets)\n<STAT\n>+OK 2 320\n<RETR 1\n>+OK 120 octets\n>From: a@b\n>\n>..dotted line\n>last\n>.\n<DELE 1\n>+OK message 1 deleted\n<QUIT\n>+OK dewey POP3 server signing off\n", &port);
+    tk_check("pop_connect", mp_pop_connect(&mc_s, "127.0.0.1", port, 2000) == 0);
+    tk_check("pop_login", mp_pop_login(&mc_s, "mrose", "secret", true) == 0);
+    tk_check("pop_stat", mp_pop_client_stat(&mc_s, &cnt, &oct) == 0 && cnt == 2 && oct == 320);
+    tk_check("pop_retr_unstuffed", mp_pop_retr(&mc_s, 1, mc_data[0:8192], &n) == 0 && n == 33 && mc_data[0] == 70 && mc_data[11] == 13 && mc_data[13] == 46 && mc_data[14] == 100);
+    tk_check("pop_dele_quit", mp_pop_dele(&mc_s, 1) == 0 && mp_pop_quit(&mc_s) == 0 && mc_finish(pid) == 0);
+    pid <- mc_serve(">+OK ready\n<USER x\n>+OK\n<PASS y\n>-ERR invalid password\n!\n", &port);
+    mp_pop_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("pop_bad_password", mp_pop_login(&mc_s, "x", "y", true) == ERR_MAIL_AUTH && mp_pop_login(&mc_s, "x", "y", false) == ERR_MAIL_AUTH);
+    mp_session_close(&mc_s); mc_finish(pid);
+    pid <- mc_serve("-ERR go away\n", &port);
+    tk_check("pop_error_greeting", mp_pop_connect(&mc_s, "127.0.0.1", port, 2000) == ERR_MAIL_CONNECT);
+    mc_finish(pid);
+    tk_check("pop_apop_refused_by_policy", mp_pop_apop_allowed() == ERR_MAIL_AUTH);
+    pid <- mc_serve(">+OK ready\n<RETR 1\n>+OK\n>no terminator\n!\n", &port);
+    mp_pop_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("pop_truncated_body", mp_pop_retr(&mc_s, 1, mc_data[0:8192], &n) == ERR_MAIL_DISCONNECTED);
+    mp_session_close(&mc_s); mc_finish(pid);
+    # ---- IMAP: RFC 3501 ----
+    pid <- mc_serve(">* OK IMAP4rev1 Service Ready\n<A1 LOGIN \"mrc\" \"secret\"\n>A1 OK LOGIN completed\n<A2 SELECT \"INBOX\"\n>* 172 EXISTS\n>* 1 RECENT\n>* FLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft)\n>A2 OK [READ-WRITE] SELECT completed\n<A3 FETCH 1 BODY[]\n>* 1 FETCH (BODY[] {11}\nr48656c6c6f20576f726c64\n>)\n>A3 OK FETCH completed\n<A4 FETCH 9 FLAGS\n>A4 NO no such message\n<A5 LOGOUT\n>* BYE IMAP4rev1 server terminating connection\n>A5 OK LOGOUT completed\n", &port);
+    tk_check("imap_connect", mp_imap_connect(&mc_s, "127.0.0.1", port, 2000) == 0 && mc_s.state == MP_IMAP_NONAUTH);
+    tk_check("imap_login", mp_imap_login(&mc_s, "mrc", "secret", true) == 0 && mc_s.state == MP_IMAP_AUTH);
+    tk_check("imap_select", mp_imap_select(&mc_s, "INBOX", false, &exists) == 0 && exists == 172 && mc_s.state == MP_IMAP_SELECTED);
+    tk_check("imap_fetch_literal", mp_imap_fetch(&mc_s, "1", "BODY[]", mc_data[0:8192], &n) == 0 && iop_find(mc_data[0:n], "Hello World") && iop_find(mc_data[0:n], "{11}"));
+    tk_check("imap_no_status", mp_imap_fetch(&mc_s, "9", "FLAGS", mc_data[0:8192], &n) == ERR_MAIL_IMAP_NO_BAD);
+    tk_check("imap_logout", mp_imap_logout(&mc_s) == 0 && mc_finish(pid) == 0);
+    pid <- mc_serve(">* OK ready\n!\n", &port);
+    mp_imap_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("imap_state_machine", mp_imap_select(&mc_s, "INBOX", false, &exists) == ERR_MAIL_IMAP_STATE && mp_imap_fetch(&mc_s, "1", "FLAGS", mc_data[0:8192], &n) == ERR_MAIL_IMAP_STATE && mp_imap_login(&mc_s, "u", "p", false) == ERR_MAIL_AUTH);
+    mp_session_close(&mc_s); mc_finish(pid);
+    pid <- mc_serve(">* OK ready\n<A1 LOGIN \"a\\\"b\" \"c\\\\d\"\n>A1 BAD command unknown\n!\n", &port);
+    mp_imap_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("imap_quoting_and_bad", mp_imap_login(&mc_s, "a\"b", "c\\d", true) == ERR_MAIL_AUTH);
+    mp_session_close(&mc_s); mc_finish(pid);
+    pid <- mc_serve(">* BYE going away\n", &port);
+    tk_check("imap_bye_greeting", mp_imap_connect(&mc_s, "127.0.0.1", port, 2000) == ERR_MAIL_CONNECT);
+    mc_finish(pid);
+    pid <- mc_serve(">* PREAUTH welcome\n!\n", &port);
+    tk_check("imap_preauth", mp_imap_connect(&mc_s, "127.0.0.1", port, 2000) == 0 && mc_s.state == MP_IMAP_AUTH);
+    mp_session_close(&mc_s); mc_finish(pid);
+    pid <- mc_serve(">* OK ready\n<A1 LOGIN\n>A1 OK\n<A2 SELECT\n>A2 OK\n<A3 FETCH 1 BODY[]\n>* 1 FETCH (BODY[] {99999999}\n!\n", &port);
+    mp_imap_connect(&mc_s, "127.0.0.1", port, 2000);
+    tk_check("imap_oversize_literal_is_refused", mp_imap_login(&mc_s, "u", "p", true) == 0 && mp_imap_select(&mc_s, "INBOX", false, &exists) == 0 && mp_imap_fetch(&mc_s, "1", "BODY[]", mc_data[0:64], &n) == ERR_MAIL_DISCONNECTED);
+    mp_session_close(&mc_s); mc_finish(pid);
+    iop_cleanup();
+    $ret tk_finish();
+}

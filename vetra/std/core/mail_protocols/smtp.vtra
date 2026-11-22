@@ -7,12 +7,15 @@ $lang: 1;
 #   mp_smtp_cmd(&[uint8] cmd, &[uint8] arg, &[uint8] out, &uint64 len) -> int64   "CMD arg\r\n" (CR or LF inside the argument is ERR_MAIL_PROTOCOL: command injection)
 #   mp_smtp_mail(&[uint8] sender, &[uint8] options, out, &len) -> int64, mp_smtp_rcpt(&[uint8] recip, &[uint8] options, out, &len) -> int64
 #   mp_smtp_auth_plain(user, password, out, &len) -> int64 (base64 of \0user\0password), mp_smtp_auth_login_user / pass(&[uint8] s, out, &len) -> int64, mp_smtp_auth_allowed(bool tls, bool allow_plaintext) -> int64
-#   mp_smtp_connect(...), mp_smtp_send(...) and the other client verbs return ERR_MAIL_UNSUPPORTED (no sockets)
+#   client over an MpSession (session part): mp_smtp_reply_read(&MpSession s, &uint64 code, &[uint8] reply, &uint64 rlen) -> int64 (whole reply, lines joined with CRLF), mp_smtp_command(&MpSession s, &[uint8] cmd, &[uint8] arg, &uint64 code, reply, &rlen) -> int64,
+#   mp_smtp_connect(&MpSession s, host, port, timeout_ms) -> int64 (greeting must be 220), mp_smtp_ehlo(&MpSession s, &[uint8] local, &[uint8] reply, &uint64 rlen) -> int64 (falls back to HELO), mp_smtp_starttls(&MpSession s, name, anchors) -> int64 (ERR_MAIL_TLS unless 220 and a verified handshake; the caller sends EHLO again),
+#   mp_smtp_login(&MpSession s, user, password, bool allow_plaintext) -> int64 (AUTH PLAIN; ERR_MAIL_AUTH on a plaintext link without the grant or a refused login), mp_smtp_send(&MpSession s, from, to, message) -> int64, mp_smtp_quit(&MpSession s) -> int64
 
 $import: $sn::net::bytes;
 $import: $sc::encoding::baseenc;
 $import: ./errors;
 $import: ./addr;
+$import: ./session;
 
 $const: uint64 SMTP_PORT <- 25;
 $const: uint64 SMTP_SSL_PORT <- 465;
@@ -162,6 +165,167 @@ $fn:"mp_smtp_auth_allowed"(bool tls, bool allow_plaintext) -> int64 {
     $ret ERR_MAIL_AUTH;
 }
 
-$fn:"mp_smtp_connect"(&[uint8] host, uint64 port) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
-$fn:"mp_smtp_send"(&[uint8] from_addr, &[uint8] to_addr, &[uint8] msg) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
-$fn:"mp_smtp_starttls"() -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
+$fn:"mp_smtp_reply_read"(&MpSession s, &uint64 code, &[uint8] reply, &uint64 rlen) -> int64 {
+    $var: Arr[uint8:1024] line;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 ts <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 lines <- 0;
+    $var: int64 st <- 0;
+    *rlen <- 0;
+    $loop {
+        st <- mp_session_read_line(s, line[0:1024], &n);
+        $if (st != 0) { $ret st; }
+        lines += 1;
+        $if (lines > 200 || at + n + 2 > reply.len) { $ret ERR_MAIL_PROTOCOL; }
+        $var: uint64 i <- 0;
+        $while (i < n) { reply[at + i] <- line[i]; i += 1; }
+        reply[at + n] <- 13; reply[at + n + 1] <- 10;
+        at += n + 2;
+        st <- mp_smtp_reply(reply[0:at], code, &ts, &used);
+        $if (st == MP_OK) { *rlen <- at; $ret MP_OK; }
+        $if (st != 1) { $ret st; }
+    }
+    $ret ERR_MAIL_PROTOCOL;
+}
+
+$fn:"mp_smtp_command"(&MpSession s, &[uint8] cmd, &[uint8] arg, &uint64 code, &[uint8] reply, &uint64 rlen) -> int64 {
+    $var: Arr[uint8:1200] out;
+    $var: uint64 n <- 0;
+    $var: int64 st <- mp_smtp_cmd(cmd, arg, out[0:1200], &n);
+    $if (st != 0) { $ret st; }
+    st <- mp_session_write(s, out[0:n]);
+    $if (st != 0) { $ret st; }
+    $ret mp_smtp_reply_read(s, code, reply, rlen);
+}
+
+$fn:"mp_smtp_connect"(&MpSession s, &[uint8] host, uint64 port, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:2048] reply;
+    $var: uint64 code <- 0;
+    $var: uint64 rl <- 0;
+    $var: int64 st <- mp_session_connect(s, host, port, timeout_ms);
+    $if (st != 0) { $ret st; }
+    st <- mp_smtp_reply_read(s, &code, reply[0:2048], &rl);
+    $if (st != 0) { mp_session_close(s); $ret st; }
+    $if (code != 220) { mp_session_close(s); $ret ERR_MAIL_CONNECT; }
+    $ret MP_OK;
+}
+
+$fn:"mp_smtp_ehlo"(&MpSession s, &[uint8] local, &[uint8] reply, &uint64 rlen) -> int64 {
+    $var: uint64 code <- 0;
+    $var: int64 st <- mp_smtp_command(s, "EHLO", local, &code, reply, rlen);
+    $if (st != 0) { $ret st; }
+    $if (code == 250) { $ret MP_OK; }
+    $if (code == 500 || code == 501 || code == 502 || code == 504) {
+        st <- mp_smtp_command(s, "HELO", local, &code, reply, rlen);
+        $if (st != 0) { $ret st; }
+        $if (code == 250) { $ret MP_OK; }
+    }
+    $ret ERR_MAIL_PROTOCOL;
+}
+
+$fn:"mp_smtp_starttls"(&MpSession s, &[uint8] name, &[uint8] anchors) -> int64 {
+    $var: Arr[uint8:512] reply;
+    $var: uint64 code <- 0;
+    $var: uint64 rl <- 0;
+    $var: int64 st <- mp_smtp_command(s, "STARTTLS", "", &code, reply[0:512], &rl);
+    $if (st != 0) { $ret st; }
+    $if (code != 220) { $ret ERR_MAIL_TLS; }
+    $ret mp_session_tls_start(s, name, anchors);
+}
+
+$fn:"mp_smtp_login"(&MpSession s, &[uint8] user, &[uint8] password, bool allow_plaintext) -> int64 {
+    $var: Arr[uint8:1100] b64;
+    $var: Arr[uint8:2200] arg;
+    $var: Arr[uint8:512] reply;
+    $var: NetOut w;
+    $var: uint64 n <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 rl <- 0;
+    $var: int64 st <- 0;
+    $var: bool secure <- s.secure == 1;
+    $if (mp_smtp_auth_allowed(secure, allow_plaintext) != MP_OK) { $ret ERR_MAIL_AUTH; }
+    st <- mp_smtp_auth_plain(user, password, b64[0:1100], &n);
+    $if (st != 0) { $ret st; }
+    net_out_init(&w, arg[0:2200]);
+    net_out_str(&w, "PLAIN "); net_out_str(&w, b64[0:n]);
+    st <- mp_smtp_command(s, "AUTH", arg[0:w.pos], &code, reply[0:512], &rl);
+    $if (st != 0) { $ret st; }
+    $if (code != 235) { $ret ERR_MAIL_AUTH; }
+    $ret MP_OK;
+}
+
+$fn:"mp_smtp_send"(&MpSession s, &[uint8] from_addr, &[uint8] to_addr, &[uint8] msg) -> int64 {
+    $var: Arr[uint8:700] out;
+    $var: Arr[uint8:512] reply;
+    $var: uint64 n <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 rl <- 0;
+    $var: int64 st <- mp_smtp_mail(from_addr, "", out[0:700], &n);
+    $if (st != 0) { $ret st; }
+    st <- mp_session_write(s, out[0:n]);
+    $if (st != 0) { $ret st; }
+    st <- mp_smtp_reply_read(s, &code, reply[0:512], &rl);
+    $if (st != 0) { $ret st; }
+    $if (code != 250) { $ret ERR_MAIL_SENDER_REFUSED; }
+    st <- mp_smtp_rcpt(to_addr, "", out[0:700], &n);
+    $if (st != 0) { $ret st; }
+    st <- mp_session_write(s, out[0:n]);
+    $if (st != 0) { $ret st; }
+    st <- mp_smtp_reply_read(s, &code, reply[0:512], &rl);
+    $if (st != 0) { $ret st; }
+    $if (code != 250 && code != 251) { $ret ERR_MAIL_RECIPIENTS_REFUSED; }
+    st <- mp_smtp_command(s, "DATA", "", &code, reply[0:512], &rl);
+    $if (st != 0) { $ret st; }
+    $if (code != 354) { $ret ERR_MAIL_DATA_REFUSED; }
+    st <- mp_smtp_send_data(s, msg);
+    $if (st != 0) { $ret st; }
+    st <- mp_smtp_reply_read(s, &code, reply[0:512], &rl);
+    $if (st != 0) { $ret st; }
+    $if (code != 250) { $ret ERR_MAIL_DATA_REFUSED; }
+    $ret MP_OK;
+}
+
+$fn:"mp_smtp_quit"(&MpSession s) -> int64 {
+    $var: Arr[uint8:512] reply;
+    $var: uint64 code <- 0;
+    $var: uint64 rl <- 0;
+    $var: int64 st <- mp_smtp_command(s, "QUIT", "", &code, reply[0:512], &rl);
+    mp_session_close(s);
+    $if (st != 0) { $ret st; }
+    $if (code != 221) { $ret ERR_MAIL_PROTOCOL; }
+    $ret MP_OK;
+}
+
+# the dot stuffed message in pieces of at most 2000 bytes cut at line ends (a line over 1000 bytes is refused, RFC 5321 section 4.5.3.1.6), then the terminator line;
+# a message that does not end with a line break gets one first
+$fn:"mp_smtp_send_data"(&MpSession s, &[uint8] msg) -> int64 {
+    $var: Arr[uint8:4100] q;
+    $var: uint64 at <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $while (at < msg.len) {
+        end <- at + 2000;
+        $if (end >= msg.len) { end <- msg.len; }
+        $else {
+            ls <- end;
+            $while (ls > at && msg[ls - 1] != 10) { ls -= 1; }
+            $if (ls == at) { $ret ERR_MAIL_PROTOCOL; }
+            end <- ls;
+        }
+        i <- at; ls <- at;
+        $while (i < end) { $if (msg[i] == 10 || msg[i] == 13) { $if (i - ls > 1000) { $ret ERR_MAIL_PROTOCOL; } ls <- i + 1; } i += 1; }
+        $if (end - ls > 1000) { $ret ERR_MAIL_PROTOCOL; }
+        st <- mp_smtp_quote_data(msg[at:end], q[0:4100], &n);
+        $if (st != 0) { $ret ERR_MAIL_SHORT_BUFFER; }
+        st <- mp_session_write(s, q[0:n]);
+        $if (st != 0) { $ret st; }
+        at <- end;
+    }
+    $if (msg.len > 0 && msg[msg.len - 1] != 10 && msg[msg.len - 1] != 13) { st <- mp_session_write(s, "\r\n"); $if (st != 0) { $ret st; } }
+    $ret mp_session_write(s, ".\r\n");
+}

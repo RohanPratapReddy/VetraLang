@@ -7,10 +7,13 @@ $lang: 1;
 #       ev TELNET_EV_DATA 1 (a..b data range, may hold doubled IAC), TELNET_EV_NEG 2 (a command DO/DONT/WILL/WONT, b option), TELNET_EV_SB 3 (a option, b..c payload), TELNET_EV_CMD 4 (a command byte)
 #   telnet_refuse(uint64 cmd, uint64 opt, &[uint8] out, &uint64 len) -> int64   default reply without a callback: DO gets WONT, WILL gets DONT, others none (len 0)
 #   telnet_read_until(&[uint8] buf, &[uint8] match) -> int64    index just after the match, -1 when absent
-#   telnet_plaintext_allowed(bool allow_plaintext) -> int64, telnet_connect(...) and the read verbs -> ERR_LEGACY_UNSUPPORTED
+#   telnet_plaintext_allowed(bool allow_plaintext) -> int64; client over an MpSession: telnet_connect(&MpSession c, host, port, bool allow_plaintext, timeout_ms) -> int64 (refused without the plaintext grant), telnet_write(&MpSession c, &[uint8] data) -> int64 (IAC doubled),
+#   telnet_read_all(&MpSession c, &[uint8] out, &uint64 n) -> int64 (data until the end of the stream; every DO gets WONT and every WILL gets DONT, subnegotiations are dropped), telnet_expect(&MpSession c, &[uint8] pattern, &[uint8] out, &uint64 n, &uint64 matched) -> int64 (data until the pattern appears:
+#   n bytes decoded in all, the match ends at matched; ERR_LEGACY_TIMEOUT when the timeout passes, ERR_LEGACY_EOF at the end of the stream)
 
 $import: $sn::net::bytes;
 $import: ./errors;
+$import: $sc::mail_protocols::session;
 
 $const: uint64 TELNET_PORT <- 23;
 $const: uint64 TELNET_IAC <- 255;
@@ -171,9 +174,103 @@ $fn:"telnet_plaintext_allowed"(bool allow_plaintext) -> int64 {
     $ret ERR_LEGACY_PLAINTEXT_DENIED;
 }
 
-$fn:"telnet_connect"(&[uint8] host, uint64 port, bool allow_plaintext) -> int64 {
+$fn:"telnet_connect"(&MpSession c, &[uint8] host, uint64 port, bool allow_plaintext, int64 timeout_ms) -> int64 {
     $if (!allow_plaintext) { $ret ERR_LEGACY_PLAINTEXT_DENIED; }
-    $ret ERR_LEGACY_UNSUPPORTED;
+    $if (mp_session_connect(c, host, port, timeout_ms) != 0) { $ret ERR_LEGACY_CONNECT; }
+    $ret LN_OK;
 }
-$fn:"telnet_read_all"() -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
-$fn:"telnet_expect"(&[uint8] pattern) -> int64 { $ret ERR_LEGACY_UNSUPPORTED; }
+
+$fn:"telnet_write"(&MpSession c, &[uint8] data) -> int64 {
+    $var: Arr[uint8:4096] esc;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $while (at < data.len) {
+        k <- data.len - at;
+        $if (k > 2000) { k <- 2000; }
+        st <- telnet_escape(data[at:at + k], esc[0:4096], &n);
+        $if (st != 0) { $ret st; }
+        $if (mp_session_write(c, esc[0:n]) != 0) { $ret ERR_LEGACY_EOF; }
+        at += k;
+    }
+    $ret LN_OK;
+}
+
+# decode the raw bytes of one read: data goes to out at *at, negotiations are answered; the number of raw bytes consumed (an incomplete command stays for the next read)
+$fn:"telnet_consume"(&MpSession c, &[uint8] raw, &[uint8] out, &uint64 at) -> uint64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 ev <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 rn <- 0;
+    $var: Arr[uint8:8] reply;
+    $var: int64 r <- 1;
+    $while (r == 1) {
+        r <- telnet_next(raw, &pos, &ev, &a, &b, &d);
+        $if (r == 1) {
+            $if (ev == 1) {
+                i <- a;
+                $while (i < b) {
+                    $if (*at < out.len) { out[*at] <- raw[i]; *at += 1; }
+                    $if (raw[i] == 255 && i + 1 < b) { i += 1; }
+                    i += 1;
+                }
+            }
+            $if (ev == 2) {
+                telnet_refuse(a, b, reply[0:8], &rn);
+                $if (rn > 0) { mp_session_write(c, reply[0:rn]); }
+            }
+        }
+    }
+    $ret pos;
+}
+
+$fn:"telnet_read_all"(&MpSession c, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:2048] raw;
+    $var: uint64 got <- 0;
+    $var: uint64 keep <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $loop {
+        st <- mp_session_read_some(c, raw[keep:2048], &k);
+        $if (st != 0) { $ret ERR_LEGACY_TIMEOUT; }
+        $if (k == 0) { $break; }
+        got <- keep + k;
+        used <- telnet_consume(c, raw[0:got], out, n);
+        keep <- got - used;
+        i <- 0;
+        $while (i < keep) { raw[i] <- raw[used + i]; i += 1; }
+    }
+    $ret LN_OK;
+}
+
+$fn:"telnet_expect"(&MpSession c, &[uint8] pattern, &[uint8] out, &uint64 n, &uint64 matched) -> int64 {
+    $var: Arr[uint8:2048] raw;
+    $var: uint64 got <- 0;
+    $var: uint64 keep <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 m <- 0;
+    $var: int64 st <- 0;
+    *n <- 0; *matched <- 0;
+    $loop {
+        st <- mp_session_read_some(c, raw[keep:2048], &k);
+        $if (st != 0) { $ret ERR_LEGACY_TIMEOUT; }
+        $if (k == 0) { $ret ERR_LEGACY_EOF; }
+        got <- keep + k;
+        used <- telnet_consume(c, raw[0:got], out, n);
+        keep <- got - used;
+        i <- 0;
+        $while (i < keep) { raw[i] <- raw[used + i]; i += 1; }
+        m <- telnet_read_until(out[0:*n], pattern);
+        $if (m >= 0) { *matched <- m as uint64; $ret LN_OK; }
+    }
+    $ret LN_OK;
+}

@@ -2,7 +2,7 @@ $lang: 9;
 # rigor_mail_proto : differential and known answer run of the protocol logic of mail_protocols: smtplib (quotedata, quoteaddr, replies, EHLO params,
 # command lines with the CR LF injection check, AUTH PLAIN and LOGIN, the plaintext rule), imaplib (Int2AP, internal date parse and format, the state
 # table, flags, literals, quoting, status lines), poplib (STAT, LIST, dot unstuffing), mbox (From_ line, mboxrd mangling with round trip, splitting),
-# Maildir names and flags, every error name of the band E7870 .. E7893 and the unsupported client verbs. Expected values from the host smtplib,
+# Maildir names and flags, every error name of the band E7870 .. E7893. Expected values from the host smtplib,
 # imaplib, base64, time and re modules (fixed seed), hex in and out.
 $import: $tk::testkit;
 $import: $sc::mail_protocols;
@@ -51,7 +51,6 @@ $fn:"mbn"(str x) { $var: uint64 n <- unh(x, ib[0:4096]); $var: uint64 at <- 0; $
 $fn:"mdn"(str x) { $var: uint64 n <- unh(x, ib[0:4096]); $var: uint64 k <- 0; $var: int64 st <- mp_maildir_flags_normalize(ib[0:n], ob[0:8192], &k); tk_str("mdn "); tk_str(x); tk_str(" "); tk_i64(st); tk_str(" "); hexo(ob[0:8192], k); tk_nl(); $ret; }
 $fn:"mdf"(str x) { $var: uint64 n <- unh(x, ib[0:4096]); $var: uint64 s <- 0; $var: uint64 e <- 0; $var: bool ok <- mp_maildir_flags(ib[0:n], &s, &e); tk_str("mdf "); tk_str(x); tk_str(" "); tk_u64(ok as uint64); $if (ok) { tk_str(" "); hexo(ib[s:e], e - s); } tk_nl(); $ret; }
 $fn:"mdu"(uint64 a, uint64 b, uint64 c, uint64 d, str hs) { $var: uint64 n <- unh(hs, jb[0:4096]); $var: uint64 k <- 0; $var: int64 st <- mp_maildir_unique(a, b, c, d, jb[0:n], ob[0:8192], &k); tk_str("mdu "); tk_u64(a); tk_str(" "); tk_u64(b); tk_str(" "); tk_u64(c); tk_str(" "); tk_u64(d); tk_str(" "); tk_str(hs); tk_str(" "); tk_i64(st); tk_str(" "); hexo(ob[0:8192], k); tk_nl(); $ret; }
-$fn:"unsup"() { tk_str("unsup "); tk_i64(mp_smtp_connect("h", 25)); tk_str(" "); tk_i64(mp_smtp_send("a", "b", "c")); tk_str(" "); tk_i64(mp_smtp_starttls()); tk_str(" "); tk_i64(mp_imap_connect("h", 143)); tk_str(" "); tk_i64(mp_imap_login("u", "p")); tk_str(" "); tk_i64(mp_imap_select("m", true)); tk_str(" "); tk_i64(mp_imap_fetch("1", "x")); tk_str(" "); tk_i64(mp_pop_connect("h", 110)); tk_str(" "); tk_i64(mp_pop_retr(1)); tk_str(" "); tk_i64(mp_pop_apop_allowed()); tk_str(" "); tk_i64(mp_mailbox_open("p", 0)); tk_str(" "); tk_i64(mp_mailbox_add("m")); tk_str(" "); tk_i64(mp_mailbox_lock()); tk_nl(); $ret; }
 $fn:"names"() { tk_str("names"); $var: int64 c <- 7870; $while (c <= 7893) { tk_str(" "); tk_bytes(mp_error_name(c)); c += 1; } tk_nl(); $ret; }
 $fn:"auth"() { tk_str("auth "); tk_i64(mp_smtp_auth_allowed(true, false)); tk_str(" "); tk_i64(mp_smtp_auth_allowed(false, true)); tk_str(" "); tk_i64(mp_smtp_auth_allowed(false, false)); tk_str(" "); tk_i64(mp_smtp_auth_allowed(true, true)); tk_nl(); $ret; }
 $fn:"main"() -> int64 {
@@ -691,7 +690,6 @@ $fn:"main"() -> int64 {
     mdf("3a322c46");
     mdf("783a322c793a322c7a");
     mdu(1700000000, 123456, 4242, 7, "682e6578616d706c65");
-    unsup();
     names();
     $ret tk_finish();
 }

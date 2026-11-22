@@ -272,7 +272,6 @@ $fn:"main"() -> int64 {
     gi("sendport big", ftp_sendport("1.2.3.4", 65536, ob[0:1024], &n), ERR_LEGACY_PROTO); gi("sendeprt big", ftp_sendeprt("1.2.3.4", 65536, ob[0:1024], &n), ERR_LEGACY_PROTO);
     gi("plain denied", ftp_plaintext_allowed(false, false), ERR_LEGACY_PLAINTEXT_DENIED); gi("plain tls", ftp_plaintext_allowed(true, false), 0); gi("plain allowed", ftp_plaintext_allowed(false, true), 0);
     gi("server host", ftp_pasv_use_server_host(false) as int64, 0);
-    gi("connect", ftp_connect("h", 21), ERR_LEGACY_UNSUPPORTED); gi("login", ftp_login("u", "p", ""), ERR_LEGACY_UNSUPPORTED);
     ftp_sanitize("PASS secret", ob[0:1024], &n); gs("sanitize pass", ob[0:n], "PASS ****"); ftp_sanitize("USER bob", ob[0:1024], &n); gs("sanitize user", ob[0:n], "USER bob");
     gi("reply more", ftp_reply("226-a\r\n", &a, &b, &c), 1); gi("reply bad", ftp_reply("xyz\r\n", &a, &b, &c), ERR_LEGACY_PROTO);
     freperr("2x0 bad\r\n");
@@ -316,7 +315,6 @@ $fn:"main"() -> int64 {
     gi("caps", k as int64, 3);
     gi("unstuff", nntp_unstuff("a\r\n..b\r\n.\r\nrest", ob[0:1024], &n, &a), 0); gs("unstuff text", ob[0:n], "a\n.b\n"); gi("unstuff used", a as int64, 11);
     gi("unstuff more", nntp_unstuff("a\r\nb\r\n", ob[0:1024], &n, &a), 1);
-    gi("nntp connect", nntp_connect("h", 119), ERR_LEGACY_UNSUPPORTED);
     gdone("nntp");
     $ret tk_finish();
 }

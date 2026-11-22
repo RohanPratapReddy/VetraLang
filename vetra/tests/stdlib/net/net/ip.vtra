@@ -44,7 +44,7 @@ $fn:"main"() -> int64 {
     net_cidr_parse("2001:db8::/32", addr[0:16], &fam, &pre); net_ip_parse("2001:db8:ffff::1", other[0:16], &fam2); tk_check("v6_contains", net_cidr_contains(fam, addr[0:16], pre, fam2, other[0:16]));
     net_ip_parse("2001:db9::1", other[0:16], &fam2); tk_check("v6_not_contains", !net_cidr_contains(fam, addr[0:16], pre, fam2, other[0:16]));
     sock("1.2.3.4:80"); sock("[::1]:443"); sock("[fe80::1%2]:22"); sock("1.2.3.4"); sock("[::1]"); sock("1.2.3.4:70000"); sock("::1:80"); sock("[::1]:80x");
-    tk_i64(net_socket_open(&sk, AF_INET, SOCK_STREAM)); tk_i64(net_socket_open(&sk, 99, SOCK_STREAM)); tk_i64(net_socket_send(&sk, "x", &pre)); tk_i64(net_resolve_host("example.com", 80)); tk_nl();
+    tk_i64(net_socket_open(&sk, AF_INET, SOCK_STREAM)); tk_i64(net_socket_send(&sk, "x", &pre)); net_socket_close(&sk); tk_i64(net_socket_open(&sk, 99, SOCK_STREAM)); tk_i64(net_resolve_host("example.com", 80)); tk_nl();
     tk_check("sock_fsm", net_socket_transition_ok(NET_SOCK_CLOSED, NET_OP_OPEN) && !net_socket_transition_ok(NET_SOCK_OPEN, NET_OP_SHUTDOWN) && net_socket_transition_ok(NET_SOCK_CONNECTED, NET_OP_SHUTDOWN));
     tk_bytes(net_error_name(7311)); tk_str(" "); tk_bytes(net_error_name(1)); tk_nl();
     $ret tk_finish();

@@ -1,0 +1,302 @@
+$lang: 1;
+# conn.vtra : the connection record of the TLS engine and the pieces every handshake part shares: output queue, handshake reassembly, transcript hash, alerts, key log.
+# The engine is a pure state machine over byte buffers (no sockets): bytes from the peer go in through tls_conn_feed (drive part), bytes for the peer come out through tls_conn_drain; socket
+# adapters (api part, net module) only move bytes. A TlsConn holds its buffers, so it is larger than 64 KiB and must live in a $static or a $buf-like global, never in a function frame.
+#   $struct:TlsConn      role (TLS_ROLE_CLIENT 0, TLS_ROLE_SERVER 1), state (TLS_ST_*), suite, keys, buffers, configuration (set with the tls_conn_set_* functions of the api part)
+#   tls_conn_init(&TlsConn c, uint64 role)           defaults: verify on, host name check on when a server name is set, no early data, no tickets
+#   tls_queue_record(&TlsConn c, uint64 type, &[uint8] body) -> int64          protect (when the write keys are active) and append one record to the output queue
+#   tls_queue_handshake(&TlsConn c, &[uint8] msg) -> int64                     append a handshake message (split over records of at most 16384 bytes)
+#   tls_transcript_add(&TlsConn c, &[uint8] msg), tls_transcript_hash(&TlsConn c, &[uint8] out)    running hash of all handshake messages (the hash is read from a copy of the context)
+#   tls_alert_code(int64 status) -> uint64           the alert description a status maps to; tls_fail(&TlsConn c, int64 status) -> int64   queue the fatal alert, move to the error state, return the status
+#   tls_keylog_line(&TlsConn c, &[uint8] label, &[uint8] secret)    NSS key log line "LABEL client_random_hex secret_hex" appended to the descriptor of the key log file
+$import: $cr::primitives;
+$import: $cr::primitives::curve;
+$import: $cr::core::secret;
+$import: $cr::secure_transport::transport;
+$import: $sc::os_services;
+$import: ./wire;
+$import: ./keys;
+$import: ./record;
+
+$const: uint64 TLS_ROLE_CLIENT <- 0;
+$const: uint64 TLS_ROLE_SERVER <- 1;
+$const: uint64 TLS_ST_START <- 0;
+$const: uint64 TLS_ST_WAIT_SERVER_HELLO <- 1;
+$const: uint64 TLS_ST_WAIT_ENCRYPTED_EXTENSIONS <- 2;
+$const: uint64 TLS_ST_WAIT_CERT_REQUEST_OR_CERT <- 3;
+$const: uint64 TLS_ST_WAIT_CERT <- 4;
+$const: uint64 TLS_ST_WAIT_CERT_VERIFY <- 5;
+$const: uint64 TLS_ST_WAIT_SERVER_FINISHED <- 6;
+$const: uint64 TLS_ST_WAIT_CLIENT_HELLO <- 10;
+$const: uint64 TLS_ST_WAIT_CLIENT_FINISHED <- 11;
+$const: uint64 TLS_ST_CONNECTED <- 20;
+$const: uint64 TLS_ST_CLOSED <- 21;
+$const: uint64 TLS_ST_ERROR <- 22;
+$const: uint64 TLS_INBUF <- 17408;
+$const: uint64 TLS_OUTBUF <- 20480;
+$const: uint64 TLS_HSBUF <- 20480;
+$const: uint64 TLS_APPBUF <- 16640;
+$const: uint64 TLS_CHAINBUF <- 14336;
+
+$struct: TlsSessionTicket {
+    uint64 valid;
+    uint64 suite;
+    uint64 lifetime;
+    uint64 age_add;
+    uint64 received;
+    uint64 max_early;
+    uint64 psk_len;
+    Arr[uint8:48] psk;
+    uint64 ticket_len;
+    Arr[uint8:400] ticket;
+}
+
+$struct: TlsConn {
+    uint64 role;
+    uint64 state;
+    uint64 suite;
+    uint64 hlen;
+    uint64 klen;
+    HashAlg halg;
+    uint64 resumed;
+    uint64 alert_in;
+    uint64 alert_out;
+    uint64 ccs_seen;
+    uint64 update_count;
+    uint64 update_window_start;
+    int64 fd;
+    int64 keylog_fd;
+    uint64 verify;
+    uint64 check_host;
+    uint64 skip_signature;
+    uint64 now_override;
+    &[uint8] server_name;
+    &[uint8] anchors;
+    &[uint8] chain;
+    &[uint8] alpn_offer;
+    Arr[uint8:32] key_seed;
+    uint64 has_key;
+    Arr[uint8:64] sign_key;
+    Arr[uint8:32] ticket_key;
+    uint64 ticket_keyed;
+    Arr[uint8:32] ticket_key_old;
+    uint64 ticket_keyed_old;
+    uint64 tickets_to_send;
+    uint64 ticket_lifetime;
+    uint64 accept_early;
+    uint64 max_early;
+    uint64 suite_order;
+    Arr[uint8:17408] inbuf;
+    uint64 inlen;
+    Arr[uint8:20480] outbuf;
+    uint64 outlen;
+    Arr[uint8:20480] hsbuf;
+    uint64 hslen;
+    Arr[uint8:16640] appbuf;
+    uint64 apphead;
+    uint64 applen;
+    Arr[uint8:14336] peer_chain;
+    uint64 peer_chain_len;
+    uint64 peer_leaf_len;
+    TlsCipher wr;
+    TlsCipher rd;
+    HashCtx th;
+    Arr[uint8:32] my_priv;
+    Arr[uint8:32] my_pub;
+    Arr[uint8:32] random_client;
+    Arr[uint8:32] random_server;
+    Arr[uint8:32] session_id;
+    uint64 session_id_len;
+    uint64 psk_offered;
+    uint64 psk_used;
+    uint64 psk_hash_len;
+    Arr[uint8:48] psk;
+    Arr[uint8:48] early_secret;
+    Arr[uint8:48] hs_secret;
+    Arr[uint8:48] master_secret;
+    Arr[uint8:48] client_hs_secret;
+    Arr[uint8:48] server_hs_secret;
+    Arr[uint8:48] client_ap_secret;
+    Arr[uint8:48] server_ap_secret;
+    Arr[uint8:48] exporter_master;
+    Arr[uint8:48] resumption_master;
+    Arr[uint8:48] finished_hash;
+    Arr[uint8:32] peer_pub_sig;
+    uint64 peer_sig_ok;
+    Arr[uint8:64] alpn_selected;
+    uint64 alpn_len;
+    Arr[uint8:255] sni_seen;
+    uint64 sni_len;
+    uint64 saw_cert_request;
+    TlsSessionTicket ticket_in;
+    uint64 ticket_got;
+    uint64 peer_close;
+    uint64 own_close;
+    uint64 ext_offered;
+    uint64 alert_force;
+    Arr[uint8:1024] hello_copy;
+    uint64 hello_len;
+    uint64 write_limit;
+}
+
+
+$fn:"tls_conn_init"(&TlsConn c, uint64 role) {
+    c.role <- role; c.state <- TLS_ST_START; c.suite <- 0; c.hlen <- 32; c.klen <- 0; c.halg <- HashAlg::Sha256;
+    c.resumed <- 0; c.alert_in <- 0; c.alert_out <- 0; c.ccs_seen <- 0; c.update_count <- 0; c.update_window_start <- 0;
+    c.fd <- 0 - 1; c.keylog_fd <- 0 - 1;
+    c.verify <- 1; c.check_host <- 1; c.skip_signature <- 0; c.now_override <- 0;
+    c.server_name <- ""; c.anchors <- ""; c.chain <- ""; c.alpn_offer <- "";
+    c.has_key <- 0; c.ticket_keyed <- 0; c.ticket_keyed_old <- 0; c.tickets_to_send <- 0; c.ticket_lifetime <- 86400;
+    c.accept_early <- 0; c.max_early <- 0; c.suite_order <- 0;
+    c.inlen <- 0; c.outlen <- 0; c.hslen <- 0; c.apphead <- 0; c.applen <- 0;
+    c.peer_chain_len <- 0; c.peer_leaf_len <- 0;
+    c.wr.active <- 0; c.wr.seq <- 0; c.rd.active <- 0; c.rd.seq <- 0;
+    c.session_id_len <- 0; c.psk_offered <- 0; c.psk_used <- 0; c.psk_hash_len <- 0;
+    c.peer_sig_ok <- 0; c.alpn_len <- 0; c.sni_len <- 0; c.saw_cert_request <- 0;
+    c.ticket_in.valid <- 0; c.ticket_got <- 0; c.peer_close <- 0; c.own_close <- 0; c.ext_offered <- 0; c.alert_force <- 0; c.write_limit <- 16384;
+    $ret;
+}
+
+$fn:"tls_alert_code"(int64 status) -> uint64 {
+    $if (status == ERR_TLS_DECRYPT_FAILED) { $ret 20; }
+    $if (status == ERR_TLS_RECORD_OVERFLOW) { $ret 22; }
+    $if (status == ERR_SSL_PROTOCOL_VIOLATION) { $ret 10; }
+    $if (status == ERR_SSL_NO_SHARED_CIPHER || status == ERR_TLS_NO_COMMON_GROUP || status == ERR_TLS_NO_COMMON_SIGNATURE) { $ret 40; }
+    $if (status == ERR_TLS_UNKNOWN_CA) { $ret 48; }
+    $if (status == ERR_TLS_CERT_EXPIRED || status == ERR_TLS_CERT_NOT_YET_VALID) { $ret 45; }
+    $if (status == ERR_TLS_BAD_CERTIFICATE_CHAIN || status == ERR_SSL_HOSTNAME_MISMATCH || status == ERR_SSL_CERT_VERIFICATION) { $ret 42; }
+    $if (status == ERR_TLS_UNSUPPORTED_VERSION) { $ret 70; }
+    $if (status == ERR_TLS_PEER_MISBEHAVED || status == ERR_TLS_DOWNGRADE_DETECTED) { $ret 47; }
+    $if (status == ERR_TLS_TICKET_INVALID) { $ret 47; }
+    $if (status == ERR_SSL_NO_PROTOCOLS_AVAILABLE) { $ret 120; }
+    $if (status == ERR_TLS_CONFIG_INVALID) { $ret 80; }
+    $ret 80;
+}
+
+$fn:"tls_queue_record"(&TlsConn c, uint64 type, &[uint8] body) -> int64 {
+    $var: int64 n <- 0;
+    $if (c.wr.active == 1) {
+        $if (c.outlen + body.len + 22 > TLS_OUTBUF) { $ret ERR_SSL_WANT_WRITE; }
+        n <- tls_record_seal(&c.wr, type, body, c.outbuf[c.outlen:TLS_OUTBUF]);
+    } $else {
+        $if (c.outlen + body.len + 5 > TLS_OUTBUF) { $ret ERR_SSL_WANT_WRITE; }
+        n <- tls_record_plain(type, 771, body, c.outbuf[c.outlen:TLS_OUTBUF]);
+    }
+    $if (n < 0) { $ret n; }
+    c.outlen += n as uint64;
+    $ret 0;
+}
+
+$fn:"tls_queue_handshake"(&TlsConn c, &[uint8] msg) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $while (at < msg.len) {
+        n <- msg.len - at;
+        $if (n > TLS_MAX_PLAIN) { n <- TLS_MAX_PLAIN; }
+        st <- tls_queue_record(c, TLS_TYPE_HANDSHAKE, msg[at:at + n]);
+        $if (st != 0) { $ret st; }
+        at += n;
+    }
+    $ret 0;
+}
+
+$fn:"tls_transcript_add"(&TlsConn c, &[uint8] msg) {
+    hash_ctx_update(&c.th, msg);
+    $ret;
+}
+
+$fn:"tls_transcript_hash"(&TlsConn c, &[uint8] out) {
+    $var: HashCtx t;
+    t <- c.th;
+    hash_ctx_final(&t, out);
+    $ret;
+}
+
+$fn:"tls_fail"(&TlsConn c, int64 status) -> int64 {
+    $var: Arr[uint8:2] al;
+    $if (c.state != TLS_ST_ERROR && c.state != TLS_ST_CLOSED) {
+        al[0] <- 2; al[1] <- tls_alert_code(status) as uint8;
+        $if (c.alert_force != 0) { al[1] <- c.alert_force as uint8; c.alert_force <- 0; }
+        c.alert_out <- al[1] as uint64;
+        tls_queue_record(c, TLS_TYPE_ALERT, al[0:2]);
+    }
+    c.state <- TLS_ST_ERROR;
+    $ret status;
+}
+
+$fn:"tls_hex_put"(&[uint8] out, uint64 at, &[uint8] b) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $while (i < b.len) {
+        v <- b[i] as uint64;
+        $if ((v >&s 4) < 10) { out[at] <- (48 + (v >&s 4)) as uint8; } $else { out[at] <- (87 + (v >&s 4)) as uint8; }
+        $if ((v & 15) < 10) { out[at + 1] <- (48 + (v & 15)) as uint8; } $else { out[at + 1] <- (87 + (v & 15)) as uint8; }
+        at += 2; i += 1;
+    }
+    $ret at;
+}
+
+$fn:"tls_keylog_line"(&TlsConn c, &[uint8] label, &[uint8] secret) {
+    $var: Arr[uint8:256] line;
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $if (c.keylog_fd < 0) { $ret; }
+    $while (i < label.len) { line[p] <- label[i]; p += 1; i += 1; }
+    line[p] <- 32; p += 1;
+    p <- tls_hex_put(line[0:256], p, c.random_client[0:32]);
+    line[p] <- 32; p += 1;
+    p <- tls_hex_put(line[0:256], p, secret);
+    line[p] <- 10; p += 1;
+    os_sys_write(c.keylog_fd, line[0:p]);
+    $ret;
+}
+
+$fn:"tls_clock_seconds"(&TlsConn c) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 ns <- 0;
+    $if (c.now_override != 0) { $ret c.now_override; }
+    os_sys_clock_gettime(0, &s, &ns);
+    $ret s;
+}
+
+# a handshake message header: type, 24 bit length; the body starts at 4
+$fn:"tls_hs_begin"(&[uint8] b, uint64 type) -> uint64 {
+    $var: uint64 p <- tls_put_byte(b, 0, type);
+    $ret tls_put_triple(b, p, 0);
+}
+$fn:"tls_hs_finish"(&[uint8] b, uint64 end) -> uint64 {
+    tls_put_triple(b, 1, end - 4);
+    $ret end;
+}
+
+# bit t of ext_offered is set when the ClientHello carried extension type t (types below 64); an extension answered by the server that was not offered is a protocol violation (RFC 8446 section 4.2)
+$fn:"tls_ext_mark"(&TlsConn c, uint64 type) {
+    $if (type < 64) { c.ext_offered |= 1 <&s type; }
+    $ret;
+}
+$fn:"tls_ext_was_offered"(&TlsConn c, uint64 type) -> bool {
+    $if (type >= 64) { $ret false; }
+    $ret ((c.ext_offered >&s type) & 1) == 1;
+}
+# scan the extension block of a ClientHello message and mark every type
+$fn:"tls_ext_mark_hello"(&TlsConn c, &[uint8] hello) {
+    $var: uint64 p <- 4 + 2 + 32;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 end <- 0;
+    $if (hello.len < p + 1) { $ret; }
+    p <- p + 1 + (hello[p] as uint64);
+    $if (!tls_has(hello, p, 2)) { $ret; }
+    p <- p + 2 + tls_get_short(hello, p);
+    $if (!tls_has(hello, p, 1)) { $ret; }
+    p <- p + 1 + (hello[p] as uint64);
+    $if (!tls_has(hello, p, 2)) { $ret; }
+    end <- p + 2 + tls_get_short(hello, p);
+    at <- p + 2;
+    $while (tls_has(hello, at, 4) && at < end) {
+        tls_ext_mark(c, tls_get_short(hello, at));
+        at <- at + 4 + tls_get_short(hello, at + 2);
+    }
+    $ret;
+}

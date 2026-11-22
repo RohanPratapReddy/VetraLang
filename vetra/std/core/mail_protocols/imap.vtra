@@ -8,11 +8,14 @@ $lang: 1;
 #   mp_imap_cmd_line(&[uint8] tag, &[uint8] cmd, &[uint8] args, &[uint8] out, &uint64 len) -> int64   "TAG CMD args\r\n"
 #   mp_imap_status_line(&[uint8] line, &[uint8] tag, &uint64 kind, &uint64 text_start) -> bool   tagged status of the command: kind 1 OK, 2 NO, 3 BAD, 4 BYE, 5 PREAUTH; untagged lines give kind 0 via mp_imap_untagged
 #   mp_imap_literal_len(&[uint8] line) -> int64    "{123}" at the end of a line, else -1;  mp_imap_quote(&[uint8] s, out, &len) -> int64 (quoted string)
-#   mp_imap_connect(...) and all protocol methods return ERR_MAIL_UNSUPPORTED (no sockets)
+#   client over an MpSession: mp_imap_connect(&MpSession s, host, port, timeout_ms) -> int64 (greeting "* OK" or "* PREAUTH"), mp_imap_run(&MpSession s, &[uint8] cmd, &[uint8] args, &[uint8] data, &uint64 n) -> int64 (the untagged lines and literals of the command, then the tagged status:
+#   0 OK, ERR_MAIL_IMAP_NO_BAD for NO and BAD, ERR_MAIL_IMAP_STATE when the command is not allowed in the current state), mp_imap_starttls(&MpSession s, name, anchors), mp_imap_login(&MpSession s, user, password, bool allow_plaintext) -> int64 (LOGIN with quoted strings; LOGINDISABLED is not checked: the server refuses),
+#   mp_imap_select(&MpSession s, mailbox, bool readonly, &uint64 exists) -> int64, mp_imap_fetch(&MpSession s, message_set, parts, &[uint8] data, &uint64 n) -> int64, mp_imap_logout(&MpSession s) -> int64
 
 $import: $sn::net::bytes;
 $import: $sn::net::http_client::date;
 $import: ./errors;
+$import: ./session;
 
 $const: uint64 IMAP_PORT <- 143;
 $const: uint64 IMAPS_PORT <- 993;
@@ -181,7 +184,142 @@ $fn:"mp_imap_quote"(&[uint8] s, &[uint8] out, &uint64 len) -> int64 {
     $ret net_out_status(&w);
 }
 
-$fn:"mp_imap_connect"(&[uint8] host, uint64 port) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
-$fn:"mp_imap_login"(&[uint8] user, &[uint8] password) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
-$fn:"mp_imap_select"(&[uint8] mailbox, bool readonly) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
-$fn:"mp_imap_fetch"(&[uint8] message_set, &[uint8] parts) -> int64 { $ret ERR_MAIL_UNSUPPORTED; }
+$fn:"mp_imap_connect"(&MpSession s, &[uint8] host, uint64 port, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:1024] line;
+    $var: uint64 n <- 0;
+    $var: int64 st <- mp_session_connect(s, host, port, timeout_ms);
+    $if (st != 0) { $ret st; }
+    st <- mp_session_read_line(s, line[0:1024], &n);
+    $if (st != 0) { mp_session_close(s); $ret st; }
+    $if (net_starts(line[0:n], "* OK")) { s.state <- MP_IMAP_NONAUTH; $ret MP_OK; }
+    $if (net_starts(line[0:n], "* PREAUTH")) { s.state <- MP_IMAP_AUTH; $ret MP_OK; }
+    mp_session_close(s);
+    $ret ERR_MAIL_CONNECT;
+}
+
+# run one command: the response lines before the tagged status are appended (CRLF terminated, literals inline) to data
+$fn:"mp_imap_run"(&MpSession s, &[uint8] cmd, &[uint8] args, &[uint8] data, &uint64 n) -> int64 {
+    $var: Arr[uint8:1200] out;
+    $var: Arr[uint8:2048] line;
+    $var: Arr[uint8:16] tag;
+    $var: Arr[uint8:16] num;
+    $var: NetOut w;
+    $var: uint64 len <- 0;
+    $var: uint64 ln <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 ts <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 lit <- 0;
+    $var: int64 st <- 0;
+    $var: bool over <- false;
+    *n <- 0;
+    $if (mp_imap_command_allowed(cmd, s.state) != MP_OK) { $ret ERR_MAIL_IMAP_STATE; }
+    s.counter += 1;
+    net_out_init(&w, tag[0:16]); net_out_byte(&w, 'A'); net_out_dec(&w, s.counter);
+    st <- mp_imap_cmd_line(tag[0:w.pos], cmd, args, out[0:1200], &len);
+    $if (st != 0) { $ret st; }
+    st <- mp_session_write(s, out[0:len]);
+    $if (st != 0) { $ret st; }
+    $loop {
+        st <- mp_session_read_line(s, line[0:2048], &ln);
+        $if (st != 0) { $ret st; }
+        $if (mp_imap_status_line(line[0:ln], tag[0:w.pos], &kind, &ts)) {
+            $if (over) { $ret ERR_MAIL_SHORT_BUFFER; }
+            *n <- at;
+            $if (kind == 1) { $ret MP_OK; }
+            $if (kind == 2 || kind == 3) { $ret ERR_MAIL_IMAP_NO_BAD; }
+            $ret ERR_MAIL_PROTOCOL;
+        }
+        $loop {
+            $if (at + ln + 2 > data.len) { over <- true; } $else {
+                i <- 0;
+                $while (i < ln) { data[at + i] <- line[i]; i += 1; }
+                data[at + ln] <- 13; data[at + ln + 1] <- 10; at += ln + 2;
+            }
+            lit <- mp_imap_literal_len(line[0:ln]);
+            $if (lit < 0) { $break; }
+            $if (at + (lit as uint64) > data.len) {
+                over <- true;
+                i <- 0;
+                $while (i < (lit as uint64)) { st <- mp_session_read_exact(s, line[0:1]); $if (st != 0) { $ret st; } i += 1; }
+            } $else {
+                st <- mp_session_read_exact(s, data[at:at + (lit as uint64)]);
+                $if (st != 0) { $ret st; }
+                at += lit as uint64;
+            }
+            st <- mp_session_read_line(s, line[0:2048], &ln);
+            $if (st != 0) { $ret st; }
+        }
+    }
+    $ret ERR_MAIL_PROTOCOL;
+}
+
+$fn:"mp_imap_starttls"(&MpSession s, &[uint8] name, &[uint8] anchors) -> int64 {
+    $var: Arr[uint8:512] data;
+    $var: uint64 n <- 0;
+    $var: int64 st <- mp_imap_run(s, "STARTTLS", "", data[0:512], &n);
+    $if (st != 0) { $ret ERR_MAIL_TLS; }
+    $ret mp_session_tls_start(s, name, anchors);
+}
+
+$fn:"mp_imap_login"(&MpSession s, &[uint8] user, &[uint8] password, bool allow_plaintext) -> int64 {
+    $var: Arr[uint8:700] qu;
+    $var: Arr[uint8:700] qp;
+    $var: Arr[uint8:1500] args;
+    $var: Arr[uint8:512] data;
+    $var: NetOut w;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $if (s.secure != 1 && !allow_plaintext) { $ret ERR_MAIL_AUTH; }
+    st <- mp_imap_quote(user, qu[0:700], &a);
+    $if (st != 0) { $ret st; }
+    st <- mp_imap_quote(password, qp[0:700], &b);
+    $if (st != 0) { $ret st; }
+    net_out_init(&w, args[0:1500]); net_out_str(&w, qu[0:a]); net_out_byte(&w, ' '); net_out_str(&w, qp[0:b]);
+    st <- mp_imap_run(s, "LOGIN", args[0:w.pos], data[0:512], &n);
+    $if (st != 0) { $ret ERR_MAIL_AUTH; }
+    s.state <- MP_IMAP_AUTH;
+    $ret MP_OK;
+}
+
+$fn:"mp_imap_select"(&MpSession s, &[uint8] mailbox, bool readonly, &uint64 exists) -> int64 {
+    $var: Arr[uint8:700] q;
+    $var: Arr[uint8:4096] data;
+    $var: uint64 a <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 v <- 0;
+    $var: int64 st <- mp_imap_quote(mailbox, q[0:700], &a);
+    *exists <- 0;
+    $if (st != 0) { $ret st; }
+    $if (readonly) { st <- mp_imap_run(s, "EXAMINE", q[0:a], data[0:4096], &n); } $else { st <- mp_imap_run(s, "SELECT", q[0:a], data[0:4096], &n); }
+    $if (st != 0) { $ret st; }
+    $while (at < n) {
+        e <- at;
+        $while (e < n && data[e] != 13) { e += 1; }
+        $if (e - at > 9 && data[at] == '*' && net_eq(data[e - 6:e], "EXISTS") && net_parse_dec(data[at + 2:e - 7], &v)) { *exists <- v; }
+        at <- e + 2;
+    }
+    s.state <- MP_IMAP_SELECTED;
+    $ret MP_OK;
+}
+
+$fn:"mp_imap_fetch"(&MpSession s, &[uint8] message_set, &[uint8] parts, &[uint8] data, &uint64 n) -> int64 {
+    $var: Arr[uint8:600] args;
+    $var: NetOut w;
+    net_out_init(&w, args[0:600]); net_out_str(&w, message_set); net_out_byte(&w, ' '); net_out_str(&w, parts);
+    $if (net_out_status(&w) != 0) { $ret ERR_MAIL_SHORT_BUFFER; }
+    $ret mp_imap_run(s, "FETCH", args[0:w.pos], data, n);
+}
+
+$fn:"mp_imap_logout"(&MpSession s) -> int64 {
+    $var: Arr[uint8:512] data;
+    $var: uint64 n <- 0;
+    $var: int64 st <- mp_imap_run(s, "LOGOUT", "", data[0:512], &n);
+    mp_session_close(s);
+    $ret st;
+}

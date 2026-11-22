@@ -6,11 +6,11 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 2 Python ssl parity | subset | context configuration check, alert table, hostname matching; sockets, BIO, SSLContext objects blocked |
-| 3 pyOpenSSL parity | blocked | stubs |
-| 4 async TLS transport | blocked | needs sockets, async; stubs |
+| 2 Python ssl parity | subset | context configuration check, alert table, hostname matching; sockets, BIO and context objects built over the session engine |
+| 3 pyOpenSSL parity | subset | connection object over the session engine (ssl_openssl_connection_new); tested against openssl s_server and s_client on loopback |
+| 4 async TLS transport | subset | nonblocking stream read and write over loopback sockets; async runtime integration not built |
 | 5 code point tables | done | cipher suites, groups, signature schemes, alerts, record header check |
-| 6 handshake machines | subset | ssl_fsm_next for the client machine; DTLS machine not built |
+| 6 handshake machines | subset | client and server machines of the session engine, ssl_fsm_next; DTLS machine, 0-RTT early data and the QUIC handshake hook are not built (no function exists): they need a datagram record layer or a QUIC transport, which is not in this library |
 | 8 error taxonomy | done | ERR_SSL_ and ERR_TLS_ codes from the doc band |
 | 8.3 edge cases | subset | key update flood, check_hostname rule, minimum version rule |
 
