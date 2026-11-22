@@ -1,0 +1,165 @@
+$lang: 1;
+# session.vtra : signed session cookies, CSRF tokens and the throttle of failed attempts.
+#   $struct:BoaSession { id[16] issued expires last_seen }
+#   boa_session_create(&BoaSession s, &[uint8] rnd, uint64 now, uint64 ttl) -> int64     rnd: 16 random bytes from the caller; ttl in seconds (1 .. 31536000)
+#   boa_session_touch(&BoaSession s, uint64 now, uint64 idle_limit) -> int64             ERR_ORM_AUTH_SESSION_EXPIRED when now is past expires, or idle_limit (0: none) seconds passed since last_seen; otherwise last_seen becomes now
+#   boa_session_cookie(&[uint8] key, &BoaSession s, &[uint8] out, &uint64 n) -> int64    <id>.<expires>.<tag> : base64url of the id, of the 8 byte big endian expiry, of HMAC-SHA256(key, id || expires)
+#   boa_session_open(&[uint8] key, &[uint8] cookie, uint64 now, &BoaSession s) -> int64  ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID for any malformed or forged cookie, ERR_ORM_AUTH_SESSION_EXPIRED after the expiry
+#   boa_csrf_token(&[uint8] key, &[uint8] session_id, &[uint8] rnd, &[uint8] out, &uint64 n) -> int64   <rnd>.<tag> with tag = HMAC-SHA256(key, "csrf" || session_id || rnd); rnd 16 bytes
+#   boa_csrf_verify(&[uint8] key, &[uint8] session_id, &[uint8] token) -> int64          0 or ERR_ORM_AUTH_CSRF_FAILED (a token of another session fails)
+#   $struct:BoaThrottle { window_start count limit window blocked_until }
+#   boa_throttle_init(&BoaThrottle t, uint64 limit, uint64 window)
+#   boa_throttle_check(&BoaThrottle t, uint64 now) -> int64    counts one attempt; more than limit attempts inside one window block until the window of the first attempt ends plus window: ERR_ORM_AUTH_RATE_LIMITED
+$import: $cr::core;
+$import: $cr::primitives;
+$import: ../errors;
+$import: ../core;
+$import: ../token/urltext;
+$import: ./text;
+
+$struct:BoaSession {
+    Arr[uint8:16] id;
+    uint64 issued;
+    uint64 expires;
+    uint64 last_seen;
+}
+
+$fn:"boa_session_create"(&BoaSession s, &[uint8] rnd, uint64 now, uint64 ttl) -> int64 {
+    $var: uint64 i <- 0;
+    $if (rnd.len != 16 || ttl == 0 || ttl > 31536000) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $while (i < 16) { s.id[i] <- rnd[i]; i += 1; }
+    s.issued <- now; s.expires <- now + ttl; s.last_seen <- now;
+    $ret 0;
+}
+
+$fn:"boa_session_touch"(&BoaSession s, uint64 now, uint64 idle_limit) -> int64 {
+    $if (now > s.expires) { $ret ERR_ORM_AUTH_SESSION_EXPIRED; }
+    $if (idle_limit > 0 && now > s.last_seen + idle_limit) { $ret ERR_ORM_AUTH_SESSION_EXPIRED; }
+    $if (now > s.last_seen) { s.last_seen <- now; }
+    $ret 0;
+}
+
+$fn:"boa_session_tag"(&[uint8] key, &BoaSession s, &[uint8] tag) -> int64 {
+    $var: Arr[uint8:24] msg;
+    $var: uint64 i <- 0;
+    $while (i < 16) { msg[i] <- s.id[i]; i += 1; }
+    i <- 0;
+    $while (i < 8) { msg[16 + i] <- ((s.expires >&s ((7 - i) * 8)) & 255) as uint8; i += 1; }
+    $if (hmac(HashAlg::Sha256, key, msg[0:24], tag) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_session_cookie"(&[uint8] key, &BoaSession s, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:32] tag;
+    $var: Arr[uint8:8] ex;
+    $var: Arr[uint8:16] id;
+    $var: uint64 o <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (boa_session_tag(key, s, tag[0:32]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $while (i < 8) { ex[i] <- ((s.expires >&s ((7 - i) * 8)) & 255) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 16) { id[i] <- s.id[i]; i += 1; }
+    $if (boa_urltext_encode(id[0:16], out, &w) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    o <- w;
+    $if (!boa_put_byte(out, &o, '.') || boa_urltext_encode(ex[0:8], out[o:out.len], &w) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    o += w;
+    $if (!boa_put_byte(out, &o, '.') || boa_urltext_encode(tag[0:32], out[o:out.len], &w) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    *n <- o + w;
+    $ret 0;
+}
+
+$fn:"boa_session_open"(&[uint8] key, &[uint8] cookie, uint64 now, &BoaSession s) -> int64 {
+    $var: Arr[uint8:40] a;
+    $var: Arr[uint8:16] b;
+    $var: Arr[uint8:48] c;
+    $var: Arr[uint8:32] want;
+    $var: BoaSession t;
+    $var: uint64 d1 <- 0;
+    $var: uint64 d2 <- 0;
+    $var: uint64 la <- 0;
+    $var: uint64 lb <- 0;
+    $var: uint64 lc <- 0;
+    $var: uint64 i <- 0;
+    $while (d1 < cookie.len && cookie[d1] != '.') { d1 += 1; }
+    $if (d1 >= cookie.len) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    d2 <- d1 + 1;
+    $while (d2 < cookie.len && cookie[d2] != '.') { d2 += 1; }
+    $if (d2 >= cookie.len) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    $if (boa_urltext_decode(cookie[0:d1], a[0:40], &la) != 0 || la != 16) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    $if (boa_urltext_decode(cookie[d1 + 1:d2], b[0:16], &lb) != 0 || lb != 8) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    $if (boa_urltext_decode(cookie[d2 + 1:cookie.len], c[0:48], &lc) != 0 || lc != 32) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    $while (i < 16) { t.id[i] <- a[i]; i += 1; }
+    t.expires <- 0; i <- 0;
+    $while (i < 8) { t.expires <- (t.expires <&s 8) | (b[i] as uint64); i += 1; }
+    $if (boa_session_tag(key, &t, want[0:32]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (!constant_time_compare(want[0:32], c[0:32])) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    $if (now > t.expires) { $ret ERR_ORM_AUTH_SESSION_EXPIRED; }
+    t.issued <- 0; t.last_seen <- now;
+    i <- 0;
+    $while (i < 16) { s.id[i] <- t.id[i]; i += 1; }
+    s.issued <- 0; s.expires <- t.expires; s.last_seen <- now;
+    $ret 0;
+}
+
+$fn:"boa_csrf_tag"(&[uint8] key, &[uint8] sid, &[uint8] rnd, &[uint8] tag) -> int64 {
+    $var: Arr[uint8:96] msg;
+    $var: uint64 o <- 0;
+    $if (!boa_put(msg[0:96], &o, "csrf") || !boa_put(msg[0:96], &o, sid) || !boa_put(msg[0:96], &o, rnd)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (hmac(HashAlg::Sha256, key, msg[0:o], tag) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_csrf_token"(&[uint8] key, &[uint8] session_id, &[uint8] rnd, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:32] tag;
+    $var: uint64 o <- 0;
+    $var: uint64 w <- 0;
+    *n <- 0;
+    $if (rnd.len != 16 || session_id.len == 0 || session_id.len > 64) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (boa_csrf_tag(key, session_id, rnd, tag[0:32]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (boa_urltext_encode(rnd, out, &w) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    o <- w;
+    $if (!boa_put_byte(out, &o, '.') || boa_urltext_encode(tag[0:32], out[o:out.len], &w) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    *n <- o + w;
+    $ret 0;
+}
+
+$fn:"boa_csrf_verify"(&[uint8] key, &[uint8] session_id, &[uint8] token) -> int64 {
+    $var: Arr[uint8:40] r;
+    $var: Arr[uint8:48] c;
+    $var: Arr[uint8:32] want;
+    $var: uint64 d <- 0;
+    $var: uint64 lr <- 0;
+    $var: uint64 lc <- 0;
+    $if (session_id.len == 0 || session_id.len > 64) { $ret ERR_ORM_AUTH_CSRF_FAILED; }
+    $while (d < token.len && token[d] != '.') { d += 1; }
+    $if (d >= token.len) { $ret ERR_ORM_AUTH_CSRF_FAILED; }
+    $if (boa_urltext_decode(token[0:d], r[0:40], &lr) != 0 || lr != 16) { $ret ERR_ORM_AUTH_CSRF_FAILED; }
+    $if (boa_urltext_decode(token[d + 1:token.len], c[0:48], &lc) != 0 || lc != 32) { $ret ERR_ORM_AUTH_CSRF_FAILED; }
+    $if (boa_csrf_tag(key, session_id, r[0:16], want[0:32]) != 0) { $ret ERR_ORM_AUTH_CSRF_FAILED; }
+    $if (!constant_time_compare(want[0:32], c[0:32])) { $ret ERR_ORM_AUTH_CSRF_FAILED; }
+    $ret 0;
+}
+
+$struct:BoaThrottle {
+    uint64 window_start;
+    uint64 count;
+    uint64 limit;
+    uint64 window;
+    uint64 blocked_until;
+}
+
+$fn:"boa_throttle_init"(&BoaThrottle t, uint64 limit, uint64 window) {
+    t.window_start <- 0; t.count <- 0; t.limit <- limit; t.window <- window; t.blocked_until <- 0;
+    $ret;
+}
+
+$fn:"boa_throttle_check"(&BoaThrottle t, uint64 now) -> int64 {
+    $if (t.blocked_until > 0 && now < t.blocked_until) { $ret ERR_ORM_AUTH_RATE_LIMITED; }
+    $if (t.blocked_until > 0 && now >= t.blocked_until) { t.blocked_until <- 0; t.count <- 0; t.window_start <- now; }
+    $if (t.count == 0 || now >= t.window_start + t.window) { t.window_start <- now; t.count <- 0; }
+    t.count += 1;
+    $if (t.count > t.limit) { t.blocked_until <- t.window_start + t.window + t.window; $ret ERR_ORM_AUTH_RATE_LIMITED; }
+    $ret 0;
+}

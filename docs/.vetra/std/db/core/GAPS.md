@@ -5,7 +5,7 @@ Rigorous tests still to write: placeholder scanner corpus (comments, nested quot
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 2 PEP 249 type constructors, value model | subset | null, int64, text, bytes, bool; no floats, decimals, dates |
-| 3 to 5 drivers (psycopg, asyncpg, MySQL, Oracle, ODBC) | blocked | need sockets, TLS, async; stubs return `ERR_DB_DRIVER_UNAVAILABLE` |
+| 3 to 5 drivers (psycopg, asyncpg, MySQL, Oracle, ODBC) | subset | byte codecs of PostgreSQL v3 (startup, simple and extended query with bound parameters, DataRow, ErrorResponse with SQLSTATE map, ReadyForQuery, CommandComplete), MySQL packets (COM_QUERY, text rows, OK, ERR, length encoded integers) and RESP2 (commands, replies), checked on hand derived byte fixtures (tests `wire`); `db_execute` / `db_fetch_row` over them. Connections, TLS, authentication exchanges (SCRAM, native password), binary formats, COPY and prepared MySQL statements need a socket layer and are not built; Oracle, ODBC, MSSQL have no codec (`ERR_DB_DRIVER_UNAVAILABLE`). The SQLite file format is covered by std/file, not here |
 | 5B exceptions and SQLSTATE map | subset | classes and the specific states 40001, 40P01, 57014, 25xxx, 34000, 08xxx |
 | 5C connection configuration | subset | URL parser; no percent decoding of fields inside the parser (`db_pct_decode` is separate) |
 | 5C COPY, LISTEN/NOTIFY, two step commit, pipeline | blocked | need a connection |

@@ -1,0 +1,164 @@
+$lang: 1;
+# jwt.vtra : JSON Web Token compact serialization (RFC 7519 with the signature rules of RFC 7515): HS256, HS384, HS512 and EdDSA (RFC 8037, Ed25519).
+#   algorithms BOA_ALG_HS256 0, BOA_ALG_HS384 1, BOA_ALG_HS512 2, BOA_ALG_EDDSA 3
+#   boa_jwt_alg_name(uint64 alg) -> &[uint8]
+#   boa_jwt_sign(uint64 alg, &[uint8] key, &[uint8] payload, &[uint8] out, &uint64 n) -> int64
+#       key: the secret (HMAC, any length) or the 64 byte Ed25519 secret key (seed then public key); out receives header.payload.signature (text); ERR_ORM_AUTH_VALIDATION_FAILED when out is too small
+#   boa_jwt_verify(uint64 alg, &[uint8] key, &[uint8] token, &[uint8] scratch, &uint64 plen) -> int64
+#       the algorithm is fixed by the caller: a header naming another one, "none", or a crit member is ERR_ORM_AUTH_TOKEN_ALG_REJECTED; key: the secret or the 32 byte public key;
+#       three parts exactly, strict base64url, signature checked before the payload is exposed (constant time); the payload bytes are scratch[0:plen]; scratch must hold the largest decoded part
+#   boa_jwt_claims_check(&[uint8] payload, uint64 now, uint64 leeway, &[uint8] iss, &[uint8] aud, bool need_exp) -> int64
+#       exp and nbf (NumericDate), iss and aud (string or array of strings) when the expected value is not empty; a wrong type is ERR_ORM_AUTH_VALIDATION_FAILED
+#   boa_jwt_header_text(uint64 alg, &[uint8] dst) -> uint64   the JSON header written to dst
+$import: $cr::core;
+$import: $cr::primitives;
+$import: ../errors;
+$import: ../core;
+$import: ./urltext;
+$import: ./json;
+
+$const: uint64 BOA_ALG_HS256 <- 0;
+$const: uint64 BOA_ALG_HS384 <- 1;
+$const: uint64 BOA_ALG_HS512 <- 2;
+$const: uint64 BOA_ALG_EDDSA <- 3;
+
+$fn:"boa_jwt_alg_name"(uint64 alg) -> &[uint8] {
+    $if (alg == 0) { $ret "HS256"; }
+    $if (alg == 1) { $ret "HS384"; }
+    $if (alg == 2) { $ret "HS512"; }
+    $ret "EdDSA";
+}
+
+$fn:"boa_jwt_header_text"(uint64 alg, &[uint8] dst) -> uint64 {
+    $var: &[uint8] pre <- "{\"alg\":\"";
+    $var: &[uint8] nm <- boa_jwt_alg_name(alg);
+    $var: &[uint8] post <- "\",\"typ\":\"JWT\"}";
+    $var: uint64 o <- 0;
+    $var: uint64 i <- 0;
+    $while (i < pre.len) { dst[o] <- pre[i]; o += 1; i += 1; }
+    i <- 0;
+    $while (i < nm.len) { dst[o] <- nm[i]; o += 1; i += 1; }
+    i <- 0;
+    $while (i < post.len) { dst[o] <- post[i]; o += 1; i += 1; }
+    $ret o;
+}
+
+$fn:"boa_jwt_hash"(uint64 alg) -> HashAlg {
+    $if (alg == 1) { $ret HashAlg::Sha384; }
+    $if (alg == 2) { $ret HashAlg::Sha512; }
+    $ret HashAlg::Sha256;
+}
+
+$fn:"boa_jwt_sign"(uint64 alg, &[uint8] key, &[uint8] payload, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:64] hdr;
+    $var: Arr[uint8:96] sig;
+    $var: uint64 hl <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 sl <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (alg > 3) { $ret ERR_ORM_AUTH_TOKEN_ALG_REJECTED; }
+    hl <- boa_jwt_header_text(alg, hdr[0:64]);
+    st <- boa_urltext_encode(hdr[0:hl], out, &w);
+    $if (st != 0) { $ret st; }
+    o <- w;
+    $if (o >= out.len) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    out[o] <- '.'; o += 1;
+    st <- boa_urltext_encode(payload, out[o:out.len], &w);
+    $if (st != 0) { $ret st; }
+    o += w;
+    $if (alg == 3) {
+        $if (key.len != 64) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        $if (ed25519_sign(key, out[0:o], sig[0:64]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        sl <- 64;
+    } $else {
+        sl <- hash_alg_digest_len(boa_jwt_hash(alg));
+        $if (hmac(boa_jwt_hash(alg), key, out[0:o], sig[0:64]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    }
+    $if (o >= out.len) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    out[o] <- '.'; o += 1;
+    st <- boa_urltext_encode(sig[0:sl], out[o:out.len], &w);
+    $if (st != 0) { $ret st; }
+    *n <- o + w;
+    $ret 0;
+}
+
+$fn:"boa_jwt_dot"(&[uint8] t, uint64 from) -> int64 {
+    $var: uint64 i <- from;
+    $while (i < t.len) { $if (t[i] == '.') { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"boa_jwt_verify"(uint64 alg, &[uint8] key, &[uint8] token, &[uint8] scratch, &uint64 plen) -> int64 {
+    $var: Arr[uint8:96] sig;
+    $var: Arr[uint8:64] want;
+    $var: int64 d1 <- boa_jwt_dot(token, 0);
+    $var: int64 d2 <- 0;
+    $var: uint64 hl <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    *plen <- 0;
+    $if (alg > 3) { $ret ERR_ORM_AUTH_TOKEN_ALG_REJECTED; }
+    $if (d1 < 1) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    d2 <- boa_jwt_dot(token, (d1 as uint64) + 1);
+    $if (d2 < 0 || (d2 as uint64) == (d1 as uint64) + 1 || (d2 as uint64) + 1 >= token.len) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    $if (boa_jwt_dot(token, (d2 as uint64) + 1) >= 0) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    a <- d1 as uint64; b <- d2 as uint64;
+    st <- boa_urltext_decode(token[0:a], scratch, &hl);
+    $if (st != 0) { $ret st; }
+    st <- boa_json_member(scratch[0:hl], "alg", &vs, &ve);
+    $if (st != 0) { $ret ERR_ORM_AUTH_TOKEN_ALG_REJECTED; }
+    $if (!boa_json_str_is(scratch[vs:ve], boa_jwt_alg_name(alg))) { $ret ERR_ORM_AUTH_TOKEN_ALG_REJECTED; }
+    $if (boa_json_member(scratch[0:hl], "crit", &vs, &ve) != 1) { $ret ERR_ORM_AUTH_TOKEN_ALG_REJECTED; }
+    st <- boa_urltext_decode(token[b + 1:token.len], sig[0:96], &sl);
+    $if (st != 0) { $ret st; }
+    $if (alg == 3) {
+        $if (sl != 64 || key.len != 32) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+        $if (ed25519_verify(key, token[0:b], sig[0:64]) != 0) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    } $else {
+        $if (sl != hash_alg_digest_len(boa_jwt_hash(alg))) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+        $if (hmac(boa_jwt_hash(alg), key, token[0:b], want[0:64]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        $if (!constant_time_compare(want[0:sl], sig[0:sl])) { $ret ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID; }
+    }
+    st <- boa_urltext_decode(token[a + 1:b], scratch, plen);
+    $if (st != 0) { $ret st; }
+    $ret 0;
+}
+
+$fn:"boa_jwt_claims_check"(&[uint8] payload, uint64 now, uint64 leeway, &[uint8] iss, &[uint8] aud, bool need_exp) -> int64 {
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 nbf <- 0;
+    $var: uint64 exp <- 0;
+    $var: int64 st <- boa_json_member(payload, "exp", &vs, &ve);
+    $if (st < 0) { $ret st; }
+    $if (st == 0) {
+        $if (!boa_json_uint(payload[vs:ve], &exp)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    } $else {
+        $if (need_exp) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        exp <- 99999999999999999;
+    }
+    st <- boa_json_member(payload, "nbf", &vs, &ve);
+    $if (st < 0) { $ret st; }
+    $if (st == 0) {
+        $if (!boa_json_uint(payload[vs:ve], &nbf)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    }
+    st <- boa_jwt_time_check(now, nbf, exp, leeway);
+    $if (st != 0) { $ret st; }
+    $if (iss.len > 0) {
+        st <- boa_json_member(payload, "iss", &vs, &ve);
+        $if (st != 0) { $ret ERR_ORM_AUTH_TOKEN_AUDIENCE_MISMATCH; }
+        $if (!boa_json_str_is(payload[vs:ve], iss)) { $ret ERR_ORM_AUTH_TOKEN_AUDIENCE_MISMATCH; }
+    }
+    $if (aud.len > 0) {
+        st <- boa_json_member(payload, "aud", &vs, &ve);
+        $if (st != 0) { $ret ERR_ORM_AUTH_TOKEN_AUDIENCE_MISMATCH; }
+        $if (!boa_json_str_in(payload[vs:ve], aud)) { $ret ERR_ORM_AUTH_TOKEN_AUDIENCE_MISMATCH; }
+    }
+    $ret 0;
+}

@@ -1,0 +1,120 @@
+$lang: 1;
+# json.vtra : scanner for the members of one JSON object (no tree, no allocation); enough for JWT headers, claims and JWKS entries.
+#   boa_json_ws(&[uint8] s, uint64 i) -> uint64                       index of the first byte at or after i that is not JSON white space
+#   boa_json_string_end(&[uint8] s, uint64 i, &uint64 end) -> bool    s[i] must be a quote; end is the index after the closing quote; escapes are skipped, a raw control byte is rejected
+#   boa_json_value_end(&[uint8] s, uint64 i, &uint64 end) -> bool     end of the value that starts at i (string, object or array up to depth 64, or a literal)
+#   boa_json_member(&[uint8] obj, &[uint8] key, &uint64 vs, &uint64 ve) -> int64    0 found (value is obj[vs:ve]); 1 absent; ERR_ORM_AUTH_VALIDATION_FAILED malformed; the first of equal names wins
+#   boa_json_uint(&[uint8] v, &uint64 out) -> bool                    digits with an optional fraction (dropped); no sign, no exponent, at most 18 integer digits
+#   boa_json_str_is(&[uint8] v, &[uint8] want) -> bool                v is a string without escapes equal to want
+#   boa_json_str_in(&[uint8] v, &[uint8] want) -> bool                v is that string, or an array that holds it
+$import: ../errors;
+$import: ../core;
+
+$fn:"boa_json_ws"(&[uint8] s, uint64 i) -> uint64 {
+    $var: uint64 j <- i;
+    $while (j < s.len && (s[j] == ' ' || s[j] == 9 || s[j] == 10 || s[j] == 13)) { j += 1; }
+    $ret j;
+}
+
+$fn:"boa_json_string_end"(&[uint8] s, uint64 i, &uint64 end) -> bool {
+    $var: uint64 j <- i + 1;
+    *end <- i;
+    $if (i >= s.len || s[i] != '"') { $ret false; }
+    $while (j < s.len) {
+        $if (s[j] == '"') { *end <- j + 1; $ret true; }
+        $if (s[j] < 32) { $ret false; }
+        $if (s[j] == '\\') { j += 1; $if (j >= s.len) { $ret false; } }
+        j += 1;
+    }
+    $ret false;
+}
+
+$fn:"boa_json_value_end"(&[uint8] s, uint64 i, &uint64 end) -> bool {
+    $var: uint64 j <- i;
+    $var: uint64 depth <- 0;
+    $var: uint64 e <- 0;
+    *end <- i;
+    $if (i >= s.len) { $ret false; }
+    $if (s[i] == '"') { $ret boa_json_string_end(s, i, end); }
+    $if (s[i] == '{' || s[i] == '[') {
+        $while (j < s.len) {
+            $if (s[j] == '"') {
+                $if (!boa_json_string_end(s, j, &e)) { $ret false; }
+                j <- e;
+            } $else {
+                $if (s[j] == '{' || s[j] == '[') { depth += 1; $if (depth > 64) { $ret false; } }
+                $if (s[j] == '}' || s[j] == ']') {
+                    $if (depth == 0) { $ret false; }
+                    depth -= 1;
+                    $if (depth == 0) { *end <- j + 1; $ret true; }
+                }
+                j += 1;
+            }
+        }
+        $ret false;
+    }
+    $while (j < s.len && s[j] != ',' && s[j] != '}' && s[j] != ']' && s[j] != ' ' && s[j] != 9 && s[j] != 10 && s[j] != 13) { j += 1; }
+    *end <- j;
+    $ret j > i;
+}
+
+$fn:"boa_json_member"(&[uint8] obj, &[uint8] key, &uint64 vs, &uint64 ve) -> int64 {
+    $var: uint64 i <- boa_json_ws(obj, 0);
+    $var: uint64 ke <- 0;
+    $var: uint64 ks <- 0;
+    $var: uint64 e <- 0;
+    $if (i >= obj.len || obj[i] != '{') { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    i <- boa_json_ws(obj, i + 1);
+    $if (i < obj.len && obj[i] == '}') { $ret 1; }
+    $while (i < obj.len) {
+        $if (!boa_json_string_end(obj, i, &ke)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        ks <- i + 1;
+        i <- boa_json_ws(obj, ke);
+        $if (i >= obj.len || obj[i] != ':') { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        i <- boa_json_ws(obj, i + 1);
+        $if (!boa_json_value_end(obj, i, &e)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        $if (boa_eq(obj[ks:ke - 1], key)) { *vs <- i; *ve <- e; $ret 0; }
+        i <- boa_json_ws(obj, e);
+        $if (i >= obj.len) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        $if (obj[i] == '}') { $ret 1; }
+        $if (obj[i] != ',') { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        i <- boa_json_ws(obj, i + 1);
+    }
+    $ret ERR_ORM_AUTH_VALIDATION_FAILED;
+}
+
+$fn:"boa_json_uint"(&[uint8] v, &uint64 out) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 r <- 0;
+    *out <- 0;
+    $while (i < v.len && v[i] >= '0' && v[i] <= '9') { r <- r * 10 + ((v[i] - '0') as uint64); i += 1; $if (i > 18) { $ret false; } }
+    $if (i == 0) { $ret false; }
+    $if (i < v.len) {
+        $if (v[i] != '.' || i + 1 >= v.len) { $ret false; }
+        i += 1;
+        $while (i < v.len && v[i] >= '0' && v[i] <= '9') { i += 1; }
+        $if (i != v.len) { $ret false; }
+    }
+    *out <- r;
+    $ret true;
+}
+
+$fn:"boa_json_str_is"(&[uint8] v, &[uint8] want) -> bool {
+    $if (v.len < 2 || v[0] != '"' || v[v.len - 1] != '"') { $ret false; }
+    $ret boa_eq(v[1:v.len - 1], want);
+}
+
+$fn:"boa_json_str_in"(&[uint8] v, &[uint8] want) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $if (v.len > 0 && v[0] == '"') { $ret boa_json_str_is(v, want); }
+    $if (v.len < 2 || v[0] != '[') { $ret false; }
+    i <- boa_json_ws(v, 1);
+    $while (i < v.len && v[i] != ']') {
+        $if (!boa_json_value_end(v, i, &e)) { $ret false; }
+        $if (boa_json_str_is(v[i:e], want)) { $ret true; }
+        i <- boa_json_ws(v, e);
+        $if (i < v.len && v[i] == ',') { i <- boa_json_ws(v, i + 1); }
+    }
+    $ret false;
+}

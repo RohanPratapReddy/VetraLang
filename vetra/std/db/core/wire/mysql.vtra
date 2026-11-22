@@ -1,0 +1,101 @@
+$lang: 1;
+# mysql.vtra : packet codec of the MySQL client protocol: command packets, text result set rows, OK and ERR packets (no sockets).
+#   packet: 3 byte little endian payload length, 1 byte sequence id, payload. Payloads of 16777215 bytes or more continue in the next packet and are refused here.
+#   dbmy_query(uint64 seq, &[uint8] sql, &[uint8] out, &uint64 n) -> int64     COM_QUERY (0x03); ERR_DB_DATA when sql is at least 16777215 bytes or out is too small
+#   dbmy_packet(&[uint8] inb, &uint64 pos, &uint64 seq, &uint64 body, &uint64 blen) -> int64     0 one packet (*pos moves), 1 incomplete, ERR_DB_PROTOCOL_VIOLATION for a continuation packet
+#   dbmy_kind(&[uint8] body) -> uint64     DBMY_OK 0 (first byte 0, at least 7 bytes), DBMY_ERR 1 (0xff), DBMY_EOF 2 (0xfe, under 9 bytes), DBMY_ROW 3 (anything else, also an empty body)
+#   dbmy_lenenc(&[uint8] b, &uint64 pos, &uint64 v, &bool isnull) -> bool     length encoded integer: < 251 one byte, 0xfb NULL, 0xfc 2, 0xfd 3, 0xfe 8 bytes; false for 0xff or a short buffer
+#   dbmy_text_row(&[uint8] body, uint64 ncols, &[DbVal] row) -> int64     ncols length encoded strings (0xfb is NULL) become DBV_TEXT views or DBV_NULL; ERR_DB_PROTOCOL_VIOLATION on a bad length, a short body or trailing bytes
+#   dbmy_ok(&[uint8] body, &uint64 affected, &uint64 insert_id) -> int64      OK packet; ERR_DB_PROTOCOL_VIOLATION for another kind or a bad integer
+#   dbmy_error(&[uint8] body, &uint64 code, &[uint8] state) -> int64          ERR packet: code (2 bytes LE), "#" and the five byte SQLSTATE (5 bytes copied; "HY000" when the packet has no marker), mapped by db_sqlstate_kind
+$import: ../errors;
+$import: ../value;
+
+$const: uint64 DBMY_OK <- 0;
+$const: uint64 DBMY_ERR <- 1;
+$const: uint64 DBMY_EOF <- 2;
+$const: uint64 DBMY_ROW <- 3;
+
+$fn:"dbmy_query"(uint64 seq, &[uint8] sql, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 l <- sql.len + 1;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (sql.len >= 16777215 || out.len < 5 + sql.len) { $ret ERR_DB_DATA; }
+    out[0] <- (l & 255) as uint8; out[1] <- ((l >&s 8) & 255) as uint8; out[2] <- ((l >&s 16) & 255) as uint8; out[3] <- (seq & 255) as uint8; out[4] <- 3;
+    $while (i < sql.len) { out[5 + i] <- sql[i]; i += 1; }
+    *n <- 5 + sql.len;
+    $ret 0;
+}
+
+$fn:"dbmy_packet"(&[uint8] inb, &uint64 pos, &uint64 seq, &uint64 body, &uint64 blen) -> int64 {
+    $var: uint64 l <- 0;
+    $if (*pos + 4 > inb.len) { $ret 1; }
+    l <- (inb[*pos] as uint64) | ((inb[*pos + 1] as uint64) <&s 8) | ((inb[*pos + 2] as uint64) <&s 16);
+    $if (l == 16777215) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $if (*pos + 4 + l > inb.len) { $ret 1; }
+    *seq <- inb[*pos + 3] as uint64; *body <- *pos + 4; *blen <- l;
+    *pos += 4 + l;
+    $ret 0;
+}
+
+$fn:"dbmy_kind"(&[uint8] body) -> uint64 {
+    $if (body.len == 0) { $ret 3; }
+    $if (body[0] == 0 && body.len >= 7) { $ret 0; }
+    $if (body[0] == 255) { $ret 1; }
+    $if (body[0] == 254 && body.len < 9) { $ret 2; }
+    $ret 3;
+}
+
+$fn:"dbmy_lenenc"(&[uint8] b, &uint64 pos, &uint64 v, &bool isnull) -> bool {
+    $var: uint64 p <- *pos;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 r <- 0;
+    *isnull <- false; *v <- 0;
+    $if (p >= b.len) { $ret false; }
+    $if (b[p] < 251) { *v <- b[p] as uint64; *pos <- p + 1; $ret true; }
+    $if (b[p] == 251) { *isnull <- true; *pos <- p + 1; $ret true; }
+    $if (b[p] == 255) { $ret false; }
+    $if (b[p] == 252) { w <- 2; } $else $if (b[p] == 253) { w <- 3; } $else { w <- 8; }
+    $if (p + 1 + w > b.len) { $ret false; }
+    $while (i < w) { r |= (b[p + 1 + i] as uint64) <&s (8 * i); i += 1; }
+    *v <- r; *pos <- p + 1 + w;
+    $ret true;
+}
+
+$fn:"dbmy_text_row"(&[uint8] body, uint64 ncols, &[DbVal] row) -> int64 {
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 l <- 0;
+    $var: bool nul <- false;
+    $if (ncols > row.len) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $while (i < ncols) {
+        $if (!dbmy_lenenc(body, &p, &l, &nul)) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+        $if (nul) { dbv_null(&row[i]); }
+        $else {
+            $if (l > body.len || p + l > body.len) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+            dbv_text(&row[i], body[p:p + l]); p += l;
+        }
+        i += 1;
+    }
+    $if (p != body.len) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $ret 0;
+}
+
+$fn:"dbmy_ok"(&[uint8] body, &uint64 affected, &uint64 insert_id) -> int64 {
+    $var: uint64 p <- 1;
+    $var: bool nul <- false;
+    *affected <- 0; *insert_id <- 0;
+    $if (dbmy_kind(body) != 0) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $if (!dbmy_lenenc(body, &p, affected, &nul) || nul || !dbmy_lenenc(body, &p, insert_id, &nul) || nul) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    $ret 0;
+}
+
+$fn:"dbmy_error"(&[uint8] body, &uint64 code, &[uint8] state) -> int64 {
+    $var: uint64 i <- 0;
+    $if (body.len < 3 || body[0] != 255 || state.len < 5) { $ret ERR_DB_PROTOCOL_VIOLATION; }
+    *code <- (body[1] as uint64) | ((body[2] as uint64) <&s 8);
+    $if (body.len >= 9 && body[3] == '#') { $while (i < 5) { state[i] <- body[4 + i]; i += 1; } }
+    $else { state[0] <- 'H'; state[1] <- 'Y'; state[2] <- '0'; state[3] <- '0'; state[4] <- '0'; }
+    $ret db_sqlstate_kind(state[0:5]) as int64;
+}

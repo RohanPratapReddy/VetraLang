@@ -1,0 +1,233 @@
+$lang: 9;
+# desktop store and runtime: sealed records, keyring, hybrid clock and convergent merge, sidecars, single instance, deep links, signed updater, crash report, shared memory ring
+$import: $tk::testkit;
+$import: $sb::desktop::store;
+$import: $sb::desktop::runtime;
+$import: $sb::desktop;
+$import: $cr::primitives;
+$buf[uint8:1024] tr_a;
+$buf[uint8:1024] tr_b;
+$buf[uint8:1024] tr_o;
+$buf[uint8:256] tr_k;
+$buf[uint8:256] tr_pk;
+$buf[uint8:128] tr_ring;
+$static: BdskStore tr_s;
+$static: BdskStore tr_s2;
+$static: BdskOpLog tr_l1;
+$static: BdskOpLog tr_l2;
+$static: BdskSidecars tr_sc;
+$static: BdskLinks tr_links;
+$static: BdskUpdater tr_u;
+$static: BdskShm tr_shm;
+$fn:"tr_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"tr_hex"(str h, &[uint8] dst) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < h.len) { dst[i] <- ((tk_hexval(h[i * 2] as uint64) <&s 4) | tk_hexval(h[i * 2 + 1] as uint64)) as uint8; i += 1; }
+    $ret i;
+}
+$fn:"tr_store"() {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:32] key2;
+    $var: Arr[uint8:32] chk;
+    $var: Arr[uint8:12] nonce;
+    $while (i < 32) { key[i] <- (i + 1) as uint8; key2[i] <- (i + 2) as uint8; i += 1; }
+    tk_check("store_open_bad_key_length", bdsk_store_open(&tr_s, key[0:16], tr_a[0:0]) == ERR_DESKTOP_SQLCIPHER_INVALID_KEY);
+    tk_check("store_open", bdsk_store_open(&tr_s, key[0:32], tr_a[0:0]) == 0);
+    bdsk_store_check(&tr_s, chk[0:32]);
+    tk_check("store_check_known", tr_hex("0a93fd1a9803c69ea5d8f5679ac1a63390026cbd8b03b768a81b59770e234eb7", tr_a[0:32]) == 32 && tr_eq(chk[0:32], tr_a[0:32]));
+    tk_check("store_put_get", bdsk_store_put(&tr_s, key[0:32], "greeting", "hello sealed world") == 0 && bdsk_store_get(&tr_s, key[0:32], "greeting", tr_o[0:100], &n) == 0 && tr_eq(tr_o[0:n], "hello sealed world"));
+    tk_check("store_sealed_not_plaintext", tr_s.lens[0] == 12 + 18 + 16 && !tr_eq(tr_s.blob[12:30], "hello sealed world"));
+    tk_check("store_wrong_key", bdsk_store_get(&tr_s, key2[0:32], "greeting", tr_o[0:100], &n) == ERR_DESKTOP_SQLCIPHER_INVALID_KEY);
+    tk_check("store_missing", bdsk_store_get(&tr_s, key[0:32], "nothing", tr_o[0:100], &n) == ERR_DESKTOP_KEYCHAIN_NOT_FOUND && bdsk_store_delete(&tr_s, "nothing") == ERR_DESKTOP_KEYCHAIN_NOT_FOUND);
+    tk_check("store_replace_and_delete", bdsk_store_put(&tr_s, key[0:32], "b", "two") == 0 && bdsk_store_put(&tr_s, key[0:32], "greeting", "changed") == 0 && tr_s.count == 2 && bdsk_store_get(&tr_s, key[0:32], "greeting", tr_o[0:100], &n) == 0 && tr_eq(tr_o[0:n], "changed")
+        && bdsk_store_delete(&tr_s, "greeting") == 0 && tr_s.count == 1 && bdsk_store_get(&tr_s, key[0:32], "b", tr_o[0:100], &n) == 0 && tr_eq(tr_o[0:n], "two"));
+    bdsk_store_put(&tr_s, key[0:32], "x", "payload");
+    tr_s.blob[tr_s.offs[1] + 12] <- tr_s.blob[tr_s.offs[1] + 12] ^ 1;
+    tk_check("store_bit_flip_detected", bdsk_store_get(&tr_s, key[0:32], "x", tr_o[0:100], &n) == ERR_DESKTOP_SQLCIPHER_INVALID_KEY);
+    tr_s.blob[tr_s.offs[1] + 12] <- tr_s.blob[tr_s.offs[1] + 12] ^ 1;
+    tk_check("store_bit_flip_undone", bdsk_store_get(&tr_s, key[0:32], "x", tr_o[0:100], &n) == 0);
+    tk_check("store_name_binds_record", bdsk_store_put(&tr_s2, key[0:32], "n", "v") == ERR_DESKTOP_KEYCHAIN_LOCKED && bdsk_store_open(&tr_s2, key[0:32], chk[0:32]) == 0 && bdsk_store_open(&tr_s2, key2[0:32], chk[0:32]) == ERR_DESKTOP_SQLCIPHER_INVALID_KEY && bdsk_store_open(&tr_s2, key[0:32], chk[0:31]) == ERR_DESKTOP_SQLCIPHER_INVALID_KEY);
+    tk_check("store_limits", bdsk_store_put(&tr_s, key[0:32], "", "v") != 0 && bdsk_store_put(&tr_s, key[0:32], "012345678901234567890123456789012", "v") != 0 && bdsk_store_put(&tr_s, key[0:16], "n", "v") != 0 && bdsk_store_put(&tr_s, key[0:32], "big", tr_a[0:1000]) == 0 && bdsk_store_put(&tr_s, key[0:32], "big2", tr_a[0:1000]) == 0 && bdsk_store_put(&tr_s, key[0:32], "big3", tr_a[0:1000]) == 0 && bdsk_store_put(&tr_s, key[0:32], "big4", tr_a[0:1000]) == ERR_DESKTOP_IO_ERRNO);
+    bdsk_store_close(&tr_s);
+    tk_check("store_closed", bdsk_store_get(&tr_s, key[0:32], "x", tr_o[0:100], &n) == ERR_DESKTOP_KEYCHAIN_LOCKED && tr_s.blob[5] == 0 && tr_s.check[3] == 0);
+    bdsk_store_open(&tr_s, key[0:32], tr_a[0:0]);
+    tk_check("keyring", bdsk_keyring_set(&tr_s, key[0:32], "com.example.app", "alice", "s3cret") == 0 && bdsk_keyring_get(&tr_s, key[0:32], "com.example.app", "alice", tr_o[0:100], &n) == 0 && tr_eq(tr_o[0:n], "s3cret")
+        && bdsk_keyring_get(&tr_s, key[0:32], "com.example.app", "bob", tr_o[0:100], &n) == ERR_DESKTOP_KEYCHAIN_NOT_FOUND && bdsk_keyring_delete(&tr_s, "com.example.app", "alice") == 0 && bdsk_keyring_get(&tr_s, key[0:32], "com.example.app", "alice", tr_o[0:100], &n) == ERR_DESKTOP_KEYCHAIN_NOT_FOUND);
+    tk_check("keyring_names", bdsk_keyring_set(&tr_s, key[0:32], "", "a", "x") != 0 && bdsk_keyring_set(&tr_s, key[0:32], "s", "", "x") != 0 && bdsk_keyring_set(&tr_s, key[0:32], "s\x00t", "a", "x") != 0 && bdsk_keyring_set(&tr_s, key[0:32], "0123456789012345678901234567890", "a", "x") != 0
+        && bdsk_keyring_set(&tr_s, key[0:32], "ab", "c", "1") == 0 && bdsk_keyring_set(&tr_s, key[0:32], "a", "bc", "2") == 0 && bdsk_keyring_get(&tr_s, key[0:32], "ab", "c", tr_o[0:100], &n) == 0 && tr_eq(tr_o[0:n], "1"));
+    bdsk_store_close(&tr_s);
+    tk_check("keyring_locked", bdsk_keyring_get(&tr_s, key[0:32], "ab", "c", tr_o[0:100], &n) == ERR_DESKTOP_KEYCHAIN_LOCKED && bdsk_keyring_set(&tr_s, key[0:32], "ab", "c", "x") == ERR_DESKTOP_KEYCHAIN_LOCKED);
+    $ret;
+}
+$fn:"tr_sync"() {
+    $var: uint64 last <- 0;
+    $var: uint64 t1 <- 0;
+    $var: uint64 t2 <- 0;
+    $var: uint64 t3 <- 0;
+    $var: uint64 merged <- 0;
+    $var: Arr[BdskOp:4] ops;
+    $var: Arr[BdskOp:4] ops2;
+    $var: uint64 pol <- 0;
+    t1 <- bdsk_hlc_next(&last, 1000);
+    t2 <- bdsk_hlc_next(&last, 1000);
+    t3 <- bdsk_hlc_next(&last, 900);
+    tk_check("hlc", t1 == (1000 <&s 16) && t2 == t1 + 1 && t3 == t2 + 1 && bdsk_hlc_next(&last, 1001) == (1001 <&s 16));
+    ops[0].ts <- 10; ops[0].replica <- 1; ops[0].key <- 5; ops[0].field <- 1; ops[0].patch <- "a1";
+    ops[1].ts <- 12; ops[1].replica <- 2; ops[1].key <- 5; ops[1].field <- 2; ops[1].patch <- "b2";
+    ops[2].ts <- 11; ops[2].replica <- 2; ops[2].key <- 5; ops[2].field <- 1; ops[2].patch <- "c1";
+    ops[3].ts <- 9; ops[3].replica <- 1; ops[3].key <- 7; ops[3].field <- 1; ops[3].patch <- "d";
+    $while (pol < 3) {
+        bdsk_log_init(&tr_l1); bdsk_log_init(&tr_l2);
+        bdsk_sync_merge(&tr_l1, ops[0:4], pol, &merged);
+        ops2[0] <- ops[3]; ops2[1] <- ops[2]; ops2[2] <- ops[1]; ops2[3] <- ops[0];
+        bdsk_sync_merge(&tr_l2, ops2[0:4], pol, &merged);
+        tk_check("merge_order_independent", tr_l1.count == tr_l2.count && tr_ops_equal(pol));
+        tk_check("merge_idempotent", bdsk_sync_merge(&tr_l1, ops[0:4], pol, &merged) == 0 && merged == 0);
+        pol += 1;
+    }
+    bdsk_log_init(&tr_l1);
+    bdsk_sync_merge(&tr_l1, ops[0:4], BDSK_CP_LWW_ROW, &merged);
+    tk_check("policy_row", tr_l1.count == 2 && merged == 3);
+    bdsk_log_init(&tr_l1);
+    bdsk_sync_merge(&tr_l1, ops[0:4], BDSK_CP_LWW_FIELD, &merged);
+    tk_check("policy_field", tr_l1.count == 3);
+    bdsk_log_init(&tr_l1);
+    bdsk_sync_merge(&tr_l1, ops[0:4], BDSK_CP_MULTI, &merged);
+    tk_check("policy_multi_keeps_every_replica", tr_l1.count == 4);
+    bdsk_log_init(&tr_l1);
+    bdsk_sync_merge(&tr_l1, ops[0:4], BDSK_CP_LWW_FIELD, &merged);
+    tk_check("pending", bdsk_log_pending(&tr_l1, 1, 0) == 1 && bdsk_log_pending(&tr_l1, 2, 11) == 1 && bdsk_log_pending(&tr_l1, 2, 12) == 0 && bdsk_log_pending(&tr_l1, 9, 0) == 0);
+    tk_check("policy_bad", bdsk_log_record(&tr_l1, &ops[0], 3) == ERR_DESKTOP_SYNC_FAILED);
+    bdsk_log_init(&tr_l1);
+    $var: uint64 q <- 0;
+    $var: BdskOp one;
+    one.ts <- 1; one.replica <- 1; one.field <- 0; one.patch <- "p";
+    $var: int64 st <- 0;
+    $while (q < 70 && st == 0) { one.key <- q; st <- bdsk_log_record(&tr_l1, &one, BDSK_CP_LWW_ROW); q += 1; }
+    tk_check("log_full", st == ERR_DESKTOP_SYNC_FAILED && tr_l1.count == 64);
+    $ret;
+}
+$fn:"tr_ops_equal"(uint64 pol) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < tr_l1.count) {
+        $if (tr_l1.ops[i].ts != tr_l2.ops[i].ts || tr_l1.ops[i].replica != tr_l2.ops[i].replica || tr_l1.ops[i].key != tr_l2.ops[i].key || tr_l1.ops[i].field != tr_l2.ops[i].field || !tr_eq(tr_l1.ops[i].patch, tr_l2.ops[i].patch)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"tr_runtime"() {
+    $var: uint64 n <- 0;
+    $var: uint64 rest <- 0;
+    $var: uint64 rn <- 0;
+    bdsk_sidecar_init(&tr_sc, 2, 1000);
+    tk_check("sidecar_allow", bdsk_sidecar_allow(&tr_sc, "ffmpeg-helper") == 0 && bdsk_sidecar_allow(&tr_sc, "worker_one.bin") == 0 && bdsk_sidecar_allow(&tr_sc, "../evil") != 0 && bdsk_sidecar_allow(&tr_sc, "a/b") != 0 && bdsk_sidecar_allow(&tr_sc, "") != 0 && bdsk_sidecar_allow(&tr_sc, "-x") != 0 && bdsk_sidecar_allow(&tr_sc, "A") != 0);
+    tk_check("sidecar_spawn_spec", bdsk_sidecar_spawn(&tr_sc, "ffmpeg-helper", "-i\nin.mp4\nout.webm", tr_o[0:200], &n) == 0 && tr_eq(tr_o[0:n], "ffmpeg-helper\x00-i\x00in.mp4\x00out.webm\x00\x00") && bdsk_sidecar_spawn(&tr_sc, "worker_one.bin", "", tr_o[0:200], &n) == 0 && tr_eq(tr_o[0:n], "worker_one.bin\x00\x00"));
+    tk_check("sidecar_not_allowed", bdsk_sidecar_spawn(&tr_sc, "/bin/sh", "-c\nid", tr_o[0:200], &n) == ERR_DESKTOP_CAPABILITY_DENIED && bdsk_sidecar_spawn(&tr_sc, "ffmpeg-helperx", "", tr_o[0:200], &n) == ERR_DESKTOP_CAPABILITY_DENIED);
+    tk_check("sidecar_bad_args", bdsk_sidecar_spawn(&tr_sc, "ffmpeg-helper", "a\n\nb", tr_o[0:200], &n) == ERR_DESKTOP_SIDECAR_SPAWN_FAILED && bdsk_sidecar_spawn(&tr_sc, "ffmpeg-helper", "a\x00b", tr_o[0:200], &n) == ERR_DESKTOP_SIDECAR_SPAWN_FAILED && bdsk_sidecar_spawn(&tr_sc, "ffmpeg-helper", "a\n", tr_o[0:200], &n) != 0 && bdsk_sidecar_spawn(&tr_sc, "ffmpeg-helper", "-i\nin", tr_o[0:10], &n) == ERR_DESKTOP_SIDECAR_SPAWN_FAILED);
+    tk_check("sidecar_restart_budget", bdsk_sidecar_restart_ok(&tr_sc, 100) && bdsk_sidecar_restart_ok(&tr_sc, 200) && !bdsk_sidecar_restart_ok(&tr_sc, 300) && bdsk_sidecar_restart_ok(&tr_sc, 1100) && !bdsk_sidecar_restart_ok(&tr_sc, 1150) && bdsk_sidecar_restart_ok(&tr_sc, 1250));
+    tk_check("instance_name", bdsk_instance_name("com.example.app", tr_o[0:64], &n) == 0 && tr_eq(tr_o[0:n], "vetra-8a464e05bf037af2432200c8687455fc") && bdsk_instance_name("", tr_o[0:64], &n) != 0 && bdsk_instance_name("a\x00b", tr_o[0:64], &n) != 0 && bdsk_instance_name("x", tr_o[0:10], &n) != 0);
+    tk_check("instance_acquire", bdsk_instance_acquire(false) == 0 && bdsk_instance_acquire(true) == ERR_DESKTOP_SECONDARY_INSTANCE_FORWARDED);
+    tk_check("forward_frame_known", bdsk_instance_forward_encode("open\nfile one.txt", tr_o[0:200], &n) == 0 && n == tr_hex("4244534b4657440000000002000000046f70656e0000000c66696c65206f6e652e747874", tr_a[0:200]) && tr_eq(tr_o[0:n], tr_a[0:n]));
+    tk_check("forward_roundtrip", bdsk_instance_forward_encode("open\nfile one.txt\n--flag", tr_o[0:200], &n) == 0 && bdsk_instance_forward_decode(tr_o[0:n], tr_b[0:200], &rn) == 0 && tr_eq(tr_b[0:rn], "open\nfile one.txt\n--flag"));
+    tk_check("forward_hostile", bdsk_instance_forward_decode("BDSKFWD\x00\x00\x00\x00\x01\x00\x00\x00\x05ab", tr_b[0:200], &rn) != 0 && bdsk_instance_forward_decode("BDSKFWD\x00\x00\x00\x00\x00", tr_b[0:200], &rn) != 0 && bdsk_instance_forward_decode("BDSKFWD\x00\x00\x00\x00\x21", tr_b[0:200], &rn) != 0
+        && bdsk_instance_forward_decode("XXXXXXX\x00\x00\x00\x00\x01\x00\x00\x00\x01a", tr_b[0:200], &rn) != 0 && bdsk_instance_forward_decode("BDSKFWD\x00\x00\x00\x00\x01\x00\x00\x00\x01az", tr_b[0:200], &rn) != 0 && bdsk_instance_forward_decode("BDSKFWD\x00\x00\x00\x00\x01\xff\xff\xff\xffa", tr_b[0:200], &rn) != 0
+        && bdsk_instance_forward_decode("BDSKFWD\x00\x00\x00\x00\x01\x00\x00\x00\x00", tr_b[0:200], &rn) != 0 && bdsk_instance_forward_decode("BDSK", tr_b[0:200], &rn) != 0 && bdsk_instance_forward_decode("", tr_b[0:200], &rn) != 0);
+    tk_check("forward_encode_hostile", bdsk_instance_forward_encode("", tr_o[0:200], &n) != 0 && bdsk_instance_forward_encode("a\n\nb", tr_o[0:200], &n) != 0 && bdsk_instance_forward_encode("a", tr_o[0:12], &n) != 0);
+    tk_check("deep_link_register", bdsk_deep_link_register(&tr_links, "myapp") == 0 && bdsk_deep_link_register(&tr_links, "MyApp") == ERR_DESKTOP_DEEP_LINK_REGISTRATION_FAILED && bdsk_deep_link_register(&tr_links, "http") != 0 && bdsk_deep_link_register(&tr_links, "FILE") != 0 && bdsk_deep_link_register(&tr_links, "javascript") != 0
+        && bdsk_deep_link_register(&tr_links, "1abc") != 0 && bdsk_deep_link_register(&tr_links, "a b") != 0 && bdsk_deep_link_register(&tr_links, "") != 0 && bdsk_deep_link_register(&tr_links, "my.app+x-y") == 0);
+    tk_check("deep_link_open", bdsk_deep_link_open(&tr_links, "myapp://open/project?id=5", &rest) == 0 && rest == 8 && bdsk_deep_link_open(&tr_links, "MYAPP://x", &rest) == 0 && bdsk_deep_link_open(&tr_links, "other://x", &rest) == ERR_DESKTOP_DEEP_LINK_REGISTRATION_FAILED);
+    tk_check("deep_link_hostile", bdsk_deep_link_open(&tr_links, "myapp://open/../etc", &rest) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_deep_link_open(&tr_links, "myapp://a/%2e%2E/b", &rest) != 0 && bdsk_deep_link_open(&tr_links, "myapp:/x", &rest) != 0 && bdsk_deep_link_open(&tr_links, "myapp://x\n", &rest) != 0 && bdsk_deep_link_open(&tr_links, "://x", &rest) != 0
+        && bdsk_deep_link_open(&tr_links, "myapp://", &rest) != 0 && bdsk_deep_link_open(&tr_links, "myapp://x?q=../y", &rest) == 0 && bdsk_deep_link_open(&tr_links, "myapp://..", &rest) != 0);
+    $ret;
+}
+$fn:"tr_updater"() {
+    $var: int64 c <- 0;
+    $var: Arr[uint8:32] pk;
+    tr_hex("79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664", pk[0:32]);
+    tk_check("semver_order", bdsk_semver_cmp("1.4.2", "1.4.1", &c) && c == 1 && bdsk_semver_cmp("1.4.2", "1.4.2", &c) && c == 0 && bdsk_semver_cmp("1.4.2", "1.10.0", &c) && c == -1 && bdsk_semver_cmp("2.0.0", "1.99.99", &c) && c == 1 && bdsk_semver_cmp("1.0.0+build5", "1.0.0", &c) && c == 0);
+    tk_check("semver_prerelease_rules", bdsk_semver_cmp("1.0.0-alpha", "1.0.0", &c) && c == -1 && bdsk_semver_cmp("1.0.0-alpha", "1.0.0-alpha.1", &c) && c == -1 && bdsk_semver_cmp("1.0.0-alpha.1", "1.0.0-alpha.beta", &c) && c == -1 && bdsk_semver_cmp("1.0.0-alpha.beta", "1.0.0-beta", &c) && c == -1
+        && bdsk_semver_cmp("1.0.0-beta.2", "1.0.0-beta.11", &c) && c == -1 && bdsk_semver_cmp("1.0.0-beta.11", "1.0.0-rc.1", &c) && c == -1 && bdsk_semver_cmp("1.0.0-rc.1", "1.0.0", &c) && c == -1);
+    tk_check("semver_bad", !bdsk_semver_cmp("1.4", "1.4.1", &c) && !bdsk_semver_cmp("1.4.x", "1.4.1", &c) && !bdsk_semver_cmp("01.4.1", "1.4.1", &c) && !bdsk_semver_cmp("1.4.1-", "1.4.1", &c) && !bdsk_semver_cmp("1.4.1+", "1.4.1", &c) && !bdsk_semver_cmp("", "1.4.1", &c) && !bdsk_semver_cmp("1.4.1.2", "1.4.1", &c) && !bdsk_semver_cmp("1.4.99999999999", "1.4.1", &c));
+    bdsk_updater_init(&tr_u);
+    tk_check("updater_no_newer", bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.4.2", "stable", "linux-x86_64", 3) == 1 && tr_u.state == 0 && bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "2.0.0", "stable", "linux-x86_64", 3) == 1 && tr_u.state == 0);
+    tk_check("updater_other_channel", bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "beta", "linux-x86_64", 3) == 1 && tr_u.state == 0);
+    tk_check("updater_rollout_bucket", bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "linux-x86_64", 25) == 1 && bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "linux-x86_64", 99) == 1 && bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "linux-x86_64", 100) == 1 && tr_u.state == 0);
+    tk_check("updater_missing_platform", bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "macos-arm", 3) == ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED && tr_u.state == 5 && bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "linux-x86_64", 3) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_updater_reset(&tr_u) == 0 && tr_u.state == 0);
+    tk_check("updater_malformed", bdsk_updater_check(&tr_u, "{\"version\":\"x\"}", "1.0.0", "stable", "p", 0) == ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED && bdsk_updater_reset(&tr_u) == 0 && bdsk_updater_check(&tr_u, "not json", "1.0.0", "stable", "p", 0) != 0 && bdsk_updater_reset(&tr_u) == 0 && bdsk_updater_check(&tr_u, "{}", "1.0.0", "stable", "p", 0) != 0 && bdsk_updater_reset(&tr_u) == 0
+        && bdsk_updater_check(&tr_u, "{\"version\":\"2.0.0\",\"rollout_percent\":101,\"platforms\":{}}", "1.0.0", "stable", "p", 0) != 0);
+    bdsk_updater_reset(&tr_u);
+    tk_check("updater_available", bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "linux-x86_64", 3) == 0 && tr_u.state == 2 && tr_eq(tr_u.version, "1.4.2") && tr_eq(tr_u.url, "https://dl.example/app-1.4.2.AppImage"));
+    tk_check("updater_apply_before_download_refused", bdsk_updater_apply(&tr_u, pk[0:32], "update-payload-bytes-0123456789") == ERR_DESKTOP_IPC_PAYLOAD_INVALID && tr_u.state == 2);
+    tk_check("updater_downloaded", bdsk_updater_downloaded(&tr_u) == 0 && tr_u.state == 3 && bdsk_updater_downloaded(&tr_u) != 0);
+    tk_check("updater_tampered_file", bdsk_updater_apply(&tr_u, pk[0:32], "update-payload-bytes-012345678X") == ERR_DESKTOP_UPDATE_DOWNLOAD_FAILED && tr_u.state == 5);
+    bdsk_updater_reset(&tr_u);
+    bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "linux-x86_64", 3); bdsk_updater_downloaded(&tr_u);
+    pk[5] <- pk[5] ^ 1;
+    tk_check("updater_wrong_key", bdsk_updater_apply(&tr_u, pk[0:32], "update-payload-bytes-0123456789") == ERR_DESKTOP_UPDATE_SIGNATURE_INVALID && tr_u.state == 5);
+    pk[5] <- pk[5] ^ 1;
+    bdsk_updater_reset(&tr_u);
+    bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/x\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"zmC+1vdsS7q5OACbhE3AXw5n0xtju+/DJQEb2KbFMASeuqgpvBexhcLbMfouIdMYkOVAJ98eZwqAckINstCYDw==\"}}}", "1.0.0", "stable", "linux-x86_64", 3); bdsk_updater_downloaded(&tr_u);
+    tk_check("updater_signature_over_other_data", bdsk_updater_apply(&tr_u, pk[0:32], "update-payload-bytes-0123456789") == ERR_DESKTOP_UPDATE_SIGNATURE_INVALID && tr_u.state == 5 && bdsk_updater_apply(&tr_u, pk[0:32], "update-payload-bytes-0123456789") != 0);
+    bdsk_updater_reset(&tr_u);
+    bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "windows-x86_64", 0); bdsk_updater_downloaded(&tr_u);
+    tk_check("updater_short_key", bdsk_updater_apply(&tr_u, pk[0:31], "update-payload-bytes-0123456789") == ERR_DESKTOP_UPDATE_SIGNATURE_INVALID && bdsk_updater_reset(&tr_u) == 0);
+    bdsk_updater_check(&tr_u, "{\"version\": \"1.4.2\", \"pub_date\": \"2026-11-01T12:00:00Z\", \"notes\": \"fixes\", \"channel\": \"stable\", \"rollout_percent\": 25, \"platforms\": {\"linux-x86_64\": {\"url\": \"https://dl.example/app-1.4.2.AppImage\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}, \"windows-x86_64\": {\"url\": \"https://dl.example/app.msi\", \"sha512\": \"1bb87aa9efe67b36ec23d7095aa7fa3003f0607c7c2b1079e1afba5ab9fa56ac5fad670ddb023723e40f83c9a6c22d252e424cf61c7de70765b87c5dfb17555d\", \"signature\": \"56zwkEMf9uBEdWcNC5LQywQn+QRgdla5ZqCvqOK/D5r42SPkujgSE3i9XuHXQRO5nHiVPngg5jIwvUV+H5wUDg==\"}}}", "1.0.0", "stable", "windows-x86_64", 0); bdsk_updater_downloaded(&tr_u);
+    tk_check("updater_apply_ok", bdsk_updater_apply(&tr_u, pk[0:32], "update-payload-bytes-0123456789") == 0 && tr_u.state == 4 && bdsk_updater_reset(&tr_u) != 0);
+    $ret;
+}
+$fn:"tr_crash"() {
+    $var: uint64 n <- 0;
+    $var: Arr[uint64:3] fr;
+    fr[0] <- 0x7f00deadbeef; fr[1] <- 4096; fr[2] <- 0xFFFFFFFFFFFFFFFF;
+    tk_check("crash_report", bdsk_crash_report("segv", "1.4.2", fr[0:3], "user=/home/alice/x token=abc123 ok", true, "alice\nabc123", 1024, tr_o[0:1024], &n) == 0
+        && tr_eq(tr_o[0:n], "vetra-crash-report\nkind: segv\nversion: 1.4.2\nframes: 3\n  0x00007f00deadbeef\n  0x0000000000001000\n  0xffffffffffffffff\nlog:\nuser=/home/[scrubbed]/x token=[scrubbed] ok\n"));
+    tk_check("crash_report_no_logs", bdsk_crash_report("abort", "2.0", fr[0:0], "secret", false, "", 1024, tr_o[0:1024], &n) == 0 && tr_eq(tr_o[0:n], "vetra-crash-report\nkind: abort\nversion: 2.0\nframes: 0\n"));
+    tk_check("crash_report_size_cap", bdsk_crash_report("segv", "1", fr[0:3], "", false, "", 60, tr_o[0:1024], &n) == ERR_DESKTOP_CRASH_REPORT_FAILED && bdsk_crash_report("segv", "1", fr[0:3], "", false, "", 1024, tr_o[0:40], &n) == ERR_DESKTOP_CRASH_REPORT_FAILED);
+    tk_check("crash_report_bad_fields", bdsk_crash_report("Segv", "1", fr[0:0], "", false, "", 1024, tr_o[0:1024], &n) != 0 && bdsk_crash_report("", "1", fr[0:0], "", false, "", 1024, tr_o[0:1024], &n) != 0 && bdsk_crash_report("k", "a b", fr[0:0], "", false, "", 1024, tr_o[0:1024], &n) != 0 && bdsk_crash_report("k", "", fr[0:0], "", false, "", 1024, tr_o[0:1024], &n) != 0
+        && bdsk_crash_report("k", "1", fr[0:0], "", false, "a\n\nb", 1024, tr_o[0:1024], &n) != 0 && bdsk_crash_report("k", "1\n", fr[0:0], "", false, "", 1024, tr_o[0:1024], &n) != 0);
+    tk_check("crash_consent", bdsk_crash_upload_ok(false, false) && bdsk_crash_upload_ok(true, true) && !bdsk_crash_upload_ok(true, false));
+    $ret;
+}
+$fn:"tr_ring_test"() {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    tk_check("shm_open", bdsk_shm_open(&tr_shm, "frames", tr_ring[0:128]) == 0 && bdsk_shm_open(&tr_shm, "frames", tr_ring[0:100]) != 0 && bdsk_shm_open(&tr_shm, "frames", tr_ring[0:32]) != 0 && bdsk_shm_open(&tr_shm, "Bad", tr_ring[0:128]) != 0 && bdsk_shm_open(&tr_shm, "", tr_ring[0:128]) != 0);
+    bdsk_shm_open(&tr_shm, "frames", tr_ring[0:128]);
+    tk_check("shm_roundtrip", bdsk_shm_read(&tr_shm, tr_o[0:100], &n) == 1 && bdsk_shm_write(&tr_shm, "hello") == 0 && bdsk_shm_write(&tr_shm, "second frame") == 0 && bdsk_shm_used(&tr_shm) == 9 + 16 && bdsk_shm_read(&tr_shm, tr_o[0:100], &n) == 0 && tr_eq(tr_o[0:n], "hello") && bdsk_shm_read(&tr_shm, tr_o[0:100], &n) == 0 && tr_eq(tr_o[0:n], "second frame") && bdsk_shm_read(&tr_shm, tr_o[0:100], &n) == 1);
+    tk_check("shm_limits", bdsk_shm_write(&tr_shm, "") == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_shm_write(&tr_shm, tr_a[0:124]) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_shm_write(&tr_shm, tr_a[0:123]) == 0 && bdsk_shm_write(&tr_shm, "x") == 1 && bdsk_shm_read(&tr_shm, tr_o[0:10], &n) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_shm_read(&tr_shm, tr_o[0:200], &n) == 0 && n == 123);
+    # wrap around many times with different lengths; every frame must come back intact in order
+    i <- 0; st <- 0;
+    $while (i < 200 && st == 0) {
+        k <- 0;
+        $while (k < 1 + i % 37) { tr_a[k] <- ((i + k) % 251) as uint8; k += 1; }
+        $if (bdsk_shm_write(&tr_shm, tr_a[0:1 + i % 37]) != 0) { st <- 1; }
+        $if (bdsk_shm_read(&tr_shm, tr_o[0:100], &n) != 0 || n != 1 + i % 37) { st <- 2; }
+        k <- 0;
+        $while (k < n) { $if (tr_o[k] != (((i + k) % 251) as uint8)) { st <- 3; } k += 1; }
+        i += 1;
+    }
+    tk_check("shm_wraparound", st == 0 && bdsk_shm_used(&tr_shm) == 0);
+    tr_ring[0] <- 0xFF; tr_ring[1] <- 0xFF; tr_ring[2] <- 0; tr_ring[3] <- 0;
+    tr_shm.head <- 0; tr_shm.tail <- 8;
+    tk_check("shm_corrupt_length_refused", bdsk_shm_read(&tr_shm, tr_o[0:200], &n) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && tr_shm.head == 0);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    tk_init();
+    tr_store();
+    tr_sync();
+    tr_runtime();
+    tr_updater();
+    tr_crash();
+    tr_ring_test();
+    $ret tk_finish();
+}

@@ -1,0 +1,51 @@
+$lang: 9;
+# fullstack router: route table shapes, priority, params, hostile paths, method tables, pages directory mapping
+$import: $tk::testkit;
+$import: $sb::fullstack::router;
+$import: $sb::fullstack;
+$buf[uint8:256] tr_a;
+$static: BfsRoutes tr_t;
+$static: BfsParams tr_p;
+$static: BfsMethods tr_m;
+$fn:"tr_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"res"(str path) -> int64 {
+    $var: uint64 id <- 0;
+    $var: int64 st <- bfs_router_resolve(&tr_t, path, &tr_p, &id);
+    $if (st == 0) { $ret id as int64; }
+    $ret -(st as int64) - 1000;
+}
+$fn:"param"(str name, str want) -> bool {
+    $var: uint64 n <- 0;
+    $ret bfs_param_get(&tr_p, name, tr_a[0:128], &n) && tr_eq(tr_a[0:n], want);
+}
+$fn:"page"(str f, str want, uint64 wk) -> bool {
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 99;
+    $ret bfs_pages_compat(f, tr_a[0:128], &n, &k) == 0 && k == wk && tr_eq(tr_a[0:n], want);
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 id <- 0;
+    tk_init();
+    bfs_route_init(&tr_t);
+    tk_check("add", bfs_route_add(&tr_t, "/", 1) == 0 && bfs_route_add(&tr_t, "/blog", 2) == 0 && bfs_route_add(&tr_t, "/blog/[id]", 3) == 0 && bfs_route_add(&tr_t, "/blog/new", 4) == 0 && bfs_route_add(&tr_t, "/docs/[...slug]", 5) == 0
+        && bfs_route_add(&tr_t, "/shop/[[...cat]]", 6) == 0 && bfs_route_add(&tr_t, "/(marketing)/about", 7) == 0 && bfs_route_add(&tr_t, "/_private/x", 8) == 1);
+    tk_check("add_conflict", bfs_route_add(&tr_t, "/blog/[slug]", 9) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_route_add(&tr_t, "/about", 9) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_route_add(&tr_t, "/a/[...x]/b", 9) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_route_add(&tr_t, "/p/[a]/[a]", 9) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_route_add(&tr_t, "/p/[]", 9) != 0);
+    tk_check("resolve_static_first", res("/") == 1 && res("/blog") == 2 && res("/blog/new") == 4 && res("/blog/42") == 3 && param("id", "42") && res("/about") == 7);
+    tk_check("resolve_catch_all", res("/docs/a/b/c") == 5 && param("slug", "a/b/c") && res("/docs") == -1001 && res("/shop") == 6 && res("/shop/x/y") == 6 && param("cat", "x/y"));
+    tk_check("resolve_percent", res("/blog/a%20b") == 3 && param("id", "a b") && res("/blog/%2e%2e") == -1002 && res("/blog/a%2fb") == -1002 && res("/blog/a%00b") == -1002);
+    tk_check("resolve_hostile", res("blog") == -1002 && res("/blog//x") == -1002 && res("/blog/../x") == -1002 && res("/blog/./x") == -1002 && res("") == -1002 && res("/blog/") == -1003 && res("/nope") == -1001);
+    bfs_methods_init(&tr_m);
+    tk_check("methods", bfs_method_register(&tr_m, "GET", 10) == 0 && bfs_method_register(&tr_m, "POST", 11) == 0 && bfs_method_register(&tr_m, "GET", 12) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_method_register(&tr_m, "get", 12) == ERR_FULLSTACK_ROUTE_CONFLICT);
+    tk_check("handler", bfs_route_handler(&tr_m, "GET", &id, tr_a[0:64], &n) == 0 && id == 10 && bfs_route_handler(&tr_m, "HEAD", &id, tr_a[0:64], &n) == 0 && id == 10 && bfs_route_handler(&tr_m, "POST", &id, tr_a[0:64], &n) == 0 && id == 11);
+    tk_check("handler_allow", bfs_route_handler(&tr_m, "DELETE", &id, tr_a[0:64], &n) == 405 && tr_eq(tr_a[0:n], "GET, HEAD, POST, OPTIONS") && bfs_route_handler(&tr_m, "OPTIONS", &id, tr_a[0:64], &n) == 204 && bfs_route_handler(&tr_m, "BREW", &id, tr_a[0:64], &n) == 501);
+    tk_check("pages", page("pages/index.vetra", "/", 0) && page("pages/blog/index.vetra", "/blog", 0) && page("pages/blog/[slug].vetra", "/blog/[slug]", 0) && page("pages/api/x.vetra", "/api/x", 1) && page("pages/_app.vetra", "", 2) && page("pages/_document.vetra", "", 3) && page("pages/_error.vetra", "", 4));
+    tk_check("pages_refused", bfs_pages_compat("pages/../x.vetra", tr_a[0:64], &n, &k) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_pages_compat("src/x.vetra", tr_a[0:64], &n, &k) != 0 && bfs_pages_compat("pages/x.txt", tr_a[0:64], &n, &k) != 0 && bfs_pages_compat("pages/a\\b.vetra", tr_a[0:64], &n, &k) != 0 && bfs_pages_compat("pages//x.vetra", tr_a[0:64], &n, &k) != 0);
+    $ret tk_finish();
+}

@@ -1,0 +1,113 @@
+$lang: 1;
+# command.vtra : command registry and the capability gate of the webview bridge (document sections 1.1 and 1.2).
+#   $struct:BdskRule { allow perm pattern }       allow 1 or 0 (deny); perm "<namespace>:<action>"; pattern a scope glob ('*' inside a segment, '**' across segments)
+#   bdsk_path_canon(&[uint8] p, &[uint8] out, &uint64 n) -> bool        removes empty and "." segments and resolves ".."; false when ".." climbs above the first segment, for a NUL byte or when out is too small
+#   bdsk_acl_check(&[BdskRule] rules, &[uint8] perm, &[uint8] target) -> bool    the target is canonicalised first; deny of any matching rule wins, then allow, else deny (default deny)
+#   $struct:BdskCmds { names name_lens perms perm_lens count }       up to 16 commands
+#   bdsk_command_register(&BdskCmds c, &[uint8] name, &[uint8] perm) -> int64     name snake_case (1..31), perm well formed; duplicate or full: ERR_DESKTOP_IPC_PAYLOAD_INVALID
+#   bdsk_command_invoke(&BdskCmds c, &[BdskRule] rules, &[uint8] name, &[uint8] target, &[uint8] origin, &[uint8] allowed_origin, &uint64 index) -> int64
+#       origin must equal allowed_origin (ERR_DESKTOP_IPC_ORIGIN_DENIED), the command must exist (ERR_DESKTOP_COMMAND_NOT_FOUND), the capability must allow the target (ERR_DESKTOP_CAPABILITY_DENIED); index is the command slot
+$import: ../errors;
+$import: ../core;
+$import: ../bytes;
+
+$struct:BdskRule {
+    uint64 allow;
+    &[uint8] perm;
+    &[uint8] pattern;
+}
+
+$fn:"bdsk_path_canon"(&[uint8] p, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 segs <- 0;
+    $var: uint64 j <- 0;
+    $var: Arr[uint64:64] starts;
+    *n <- 0;
+    $while (i < p.len) { $if (p[i] == 0) { $ret false; } i += 1; }
+    $if (p.len > 0 && p[0] == '/') { $if (!bdsk_put_byte(out, &o, '/')) { $ret false; } }
+    i <- 0;
+    $while (i <= p.len) {
+        $if (i == p.len || p[i] == '/') {
+            $if (i > s) {
+                $if (i - s == 1 && p[s] == '.') { s <- s; }
+                $else $if (i - s == 2 && p[s] == '.' && p[s + 1] == '.') {
+                    $if (segs == 0) { $ret false; }
+                    segs -= 1; o <- starts[segs];
+                } $else {
+                    $if (segs >= 64) { $ret false; }
+                    starts[segs] <- o;
+                    $if (segs > 0) { $if (!bdsk_put_byte(out, &o, '/')) { $ret false; } }
+                    j <- s;
+                    $while (j < i) { $if (!bdsk_put_byte(out, &o, p[j] as uint64)) { $ret false; } j += 1; }
+                    segs += 1;
+                }
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    *n <- o;
+    $ret true;
+}
+
+$fn:"bdsk_acl_check"(&[BdskRule] rules, &[uint8] perm, &[uint8] target) -> bool {
+    $var: Arr[uint8:512] t;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 deny <- 0;
+    $var: uint64 allow <- 0;
+    $if (!bdsk_permission_ok(perm) || !bdsk_path_canon(target, t[0:512], &n)) { $ret false; }
+    $while (i < rules.len) {
+        $if (bdsk_eq(rules[i].perm, perm) && bdsk_glob(rules[i].pattern, t[0:n])) {
+            $if (rules[i].allow == 1) { allow <- 1; } $else { deny <- 1; }
+        }
+        i += 1;
+    }
+    $ret bdsk_decide(deny, allow) == 1;
+}
+
+$struct:BdskCmds {
+    Arr[uint8:512] names;
+    Arr[uint64:16] name_lens;
+    Arr[uint8:1024] perms;
+    Arr[uint64:16] perm_lens;
+    uint64 count;
+}
+
+$fn:"bdsk_command_find"(&BdskCmds c, &[uint8] name) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool same <- true;
+    $while (i < c.count) {
+        $if (c.name_lens[i] == name.len) {
+            same <- true; k <- 0;
+            $while (k < name.len) { $if (c.names[i * 32 + k] != name[k]) { same <- false; } k += 1; }
+            $if (same) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"bdsk_command_register"(&BdskCmds c, &[uint8] name, &[uint8] perm) -> int64 {
+    $var: uint64 k <- 0;
+    $if (!bdsk_name_ok(name, 31) || !bdsk_permission_ok(perm) || perm.len > 63 || c.count >= 16 || bdsk_command_find(c, name) >= 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (k < name.len) { c.names[c.count * 32 + k] <- name[k]; k += 1; }
+    k <- 0;
+    $while (k < perm.len) { c.perms[c.count * 64 + k] <- perm[k]; k += 1; }
+    c.name_lens[c.count] <- name.len; c.perm_lens[c.count] <- perm.len;
+    c.count += 1;
+    $ret 0;
+}
+
+$fn:"bdsk_command_invoke"(&BdskCmds c, &[BdskRule] rules, &[uint8] name, &[uint8] target, &[uint8] origin, &[uint8] allowed_origin, &uint64 index) -> int64 {
+    $var: int64 at <- 0;
+    $if (!bdsk_eq(origin, allowed_origin) || origin.len == 0) { $ret ERR_DESKTOP_IPC_ORIGIN_DENIED; }
+    at <- bdsk_command_find(c, name);
+    $if (at < 0) { $ret ERR_DESKTOP_COMMAND_NOT_FOUND; }
+    $if (!bdsk_acl_check(rules, c.perms[(at as uint64) * 64:(at as uint64) * 64 + c.perm_lens[at]], target)) { $ret ERR_DESKTOP_CAPABILITY_DENIED; }
+    *index <- at as uint64;
+    $ret 0;
+}

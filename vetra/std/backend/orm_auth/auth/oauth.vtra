@@ -1,0 +1,143 @@
+$lang: 1;
+# oauth.vtra : OAuth 2.0 authorization code flow with PKCE (RFC 6749, RFC 7636) and the OpenID Connect ID token checks, as a protocol state machine over bytes (the transport is the caller's).
+#   stages BOA_OA_IDLE 0, BOA_OA_AUTH_SENT 1, BOA_OA_CODE_RECEIVED 2, BOA_OA_DONE 3, BOA_OA_FAILED 4
+#   $struct:BoaOauth { stage state[64] state_len nonce[64] nonce_len verifier[128] verifier_len }
+#   boa_oauth_init(&BoaOauth o)
+#   boa_pkce_challenge(&[uint8] verifier, &[uint8] out, &uint64 n) -> int64   S256: base64url(SHA-256(verifier)); the verifier is 43..128 characters of A-Z a-z 0-9 - . _ ~ (else ERR_ORM_AUTH_VALIDATION_FAILED)
+#   boa_oauth_authorize(&BoaOauth o, &[uint8] endpoint, &[uint8] client_id, &[uint8] redirect_uri, &[uint8] scope, &[uint8] state, &[uint8] nonce, &[uint8] verifier, &[uint8] out, &uint64 n) -> int64
+#       builds the authorization URL (every value percent-encoded, response_type=code, code_challenge_method=S256, nonce when not empty) and moves IDLE -> AUTH_SENT; state at least 16 characters
+#   boa_oauth_callback(&BoaOauth o, &[uint8] query, &[uint8] code, &uint64 n) -> int64
+#       AUTH_SENT only; error=... in the query is ERR_ORM_AUTH_ACCESS_DENIED (FAILED); a missing or different state is ERR_ORM_AUTH_OIDC_STATE_MISMATCH (FAILED, constant time compare); success: the decoded code, CODE_RECEIVED
+#   boa_oauth_token_request(&BoaOauth o, &[uint8] host, &[uint8] path, &[uint8] client_id, &[uint8] redirect_uri, &[uint8] code, &[uint8] out, &uint64 n) -> int64
+#       POST application/x-www-form-urlencoded with grant_type=authorization_code, code, redirect_uri, client_id, code_verifier; CODE_RECEIVED only
+#   boa_oidc_exchange(&BoaOauth o, uint64 alg, &[uint8] key, &[uint8] id_token, &[uint8] iss, &[uint8] aud, uint64 now, uint64 leeway, &[uint8] scratch) -> int64
+#       CODE_RECEIVED only: signature (algorithm fixed by alg), exp / nbf / iss / aud and the nonce must match what was sent; DONE on success, FAILED with the error otherwise
+$import: $cr::core;
+$import: $cr::primitives;
+$import: ../errors;
+$import: ../core;
+$import: ../token/urltext;
+$import: ../token/json;
+$import: ../token/jwt;
+$import: ./text;
+
+$const: uint64 BOA_OA_IDLE <- 0;
+$const: uint64 BOA_OA_AUTH_SENT <- 1;
+$const: uint64 BOA_OA_CODE_RECEIVED <- 2;
+$const: uint64 BOA_OA_DONE <- 3;
+$const: uint64 BOA_OA_FAILED <- 4;
+
+$struct:BoaOauth {
+    uint64 stage;
+    Arr[uint8:64] state;
+    uint64 state_len;
+    Arr[uint8:64] nonce;
+    uint64 nonce_len;
+    Arr[uint8:128] verifier;
+    uint64 verifier_len;
+}
+
+$fn:"boa_oauth_init"(&BoaOauth o) { o.stage <- 0; o.state_len <- 0; o.nonce_len <- 0; o.verifier_len <- 0; $ret; }
+
+$fn:"boa_pkce_challenge"(&[uint8] verifier, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:32] h;
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    *n <- 0;
+    $if (verifier.len < 43 || verifier.len > 128) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $while (i < verifier.len) {
+        c <- verifier[i] as uint64;
+        $if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~')) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        i += 1;
+    }
+    $if (hash_oneshot(HashAlg::Sha256, verifier, h[0:32]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret boa_urltext_encode(h[0:32], out, n);
+}
+
+$fn:"boa_oauth_param"(&[uint8] out, &uint64 o, &[uint8] name, &[uint8] value) -> bool {
+    $if (!boa_put_byte(out, o, 38)) { $ret false; }
+    $ret boa_put(out, o, name) && boa_put_byte(out, o, '=') && boa_pct_encode(out, o, value);
+}
+
+$fn:"boa_oauth_authorize"(&BoaOauth o, &[uint8] endpoint, &[uint8] client_id, &[uint8] redirect_uri, &[uint8] scope, &[uint8] state, &[uint8] nonce, &[uint8] verifier, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:48] ch;
+    $var: uint64 cl <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (o.stage != BOA_OA_IDLE) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (state.len < 16 || state.len > 64 || nonce.len > 64 || endpoint.len == 0 || client_id.len == 0 || redirect_uri.len == 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (boa_pkce_challenge(verifier, ch[0:48], &cl) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (!boa_put(out, &w, endpoint) || !boa_put(out, &w, "?response_type=code")) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (!boa_oauth_param(out, &w, "client_id", client_id) || !boa_oauth_param(out, &w, "redirect_uri", redirect_uri)
+        || !boa_oauth_param(out, &w, "scope", scope) || !boa_oauth_param(out, &w, "state", state)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (nonce.len > 0 && !boa_oauth_param(out, &w, "nonce", nonce)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (!boa_oauth_param(out, &w, "code_challenge", ch[0:cl]) || !boa_put(out, &w, "&code_challenge_method=S256")) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $while (i < state.len) { o.state[i] <- state[i]; i += 1; }
+    o.state_len <- state.len; i <- 0;
+    $while (i < nonce.len) { o.nonce[i] <- nonce[i]; i += 1; }
+    o.nonce_len <- nonce.len; i <- 0;
+    $while (i < verifier.len) { o.verifier[i] <- verifier[i]; i += 1; }
+    o.verifier_len <- verifier.len;
+    o.stage <- BOA_OA_AUTH_SENT;
+    *n <- w;
+    $ret 0;
+}
+
+$fn:"boa_oauth_callback"(&BoaOauth o, &[uint8] query, &[uint8] code, &uint64 n) -> int64 {
+    $var: Arr[uint8:96] st;
+    $var: Arr[uint8:64] er;
+    $var: uint64 sl <- 0;
+    $var: uint64 el <- 0;
+    $var: int64 s <- 0;
+    *n <- 0;
+    $if (o.stage != BOA_OA_AUTH_SENT) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (boa_query_get(query, "error", er[0:64], &el) == 0) { o.stage <- BOA_OA_FAILED; $ret ERR_ORM_AUTH_ACCESS_DENIED; }
+    s <- boa_query_get(query, "state", st[0:96], &sl);
+    $if (s != 0 || sl != o.state_len || !constant_time_compare(st[0:sl], o.state[0:o.state_len])) { o.stage <- BOA_OA_FAILED; $ret ERR_ORM_AUTH_OIDC_STATE_MISMATCH; }
+    s <- boa_query_get(query, "code", code, n);
+    $if (s != 0 || *n == 0) { o.stage <- BOA_OA_FAILED; *n <- 0; $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    o.stage <- BOA_OA_CODE_RECEIVED;
+    $ret 0;
+}
+
+$fn:"boa_oauth_token_request"(&BoaOauth o, &[uint8] host, &[uint8] path, &[uint8] client_id, &[uint8] redirect_uri, &[uint8] code, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:512] body;
+    $var: uint64 b <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (o.stage != BOA_OA_CODE_RECEIVED || host.len == 0 || path.len == 0 || path[0] != '/') { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $while (i < host.len) { $if (host[i] <= 32 || host[i] == 127) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } i += 1; }
+    i <- 0;
+    $while (i < path.len) { $if (path[i] <= 32 || path[i] == 127) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } i += 1; }
+    $if (!boa_put(body[0:512], &b, "grant_type=authorization_code") || !boa_put(body[0:512], &b, "&code=") || !boa_pct_encode(body[0:512], &b, code)
+        || !boa_put(body[0:512], &b, "&redirect_uri=") || !boa_pct_encode(body[0:512], &b, redirect_uri) || !boa_put(body[0:512], &b, "&client_id=") || !boa_pct_encode(body[0:512], &b, client_id)
+        || !boa_put(body[0:512], &b, "&code_verifier=") || !boa_pct_encode(body[0:512], &b, o.verifier[0:o.verifier_len])) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (!boa_put(out, &w, "POST ") || !boa_put(out, &w, path) || !boa_put(out, &w, " HTTP/1.1\r\nHost: ") || !boa_put(out, &w, host)
+        || !boa_put(out, &w, "\r\nContent-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\nConnection: close\r\nContent-Length: ")) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $var: Arr[uint8:24] num;
+    $var: uint64 k <- 0;
+    $var: uint64 r <- b;
+    $while (r > 0) { num[k] <- ('0' + r % 10) as uint8; r //= 10; k += 1; }
+    $while (k > 0) { k -= 1; $if (!boa_put_byte(out, &w, num[k] as uint64)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } }
+    $if (!boa_put(out, &w, "\r\n\r\n") || !boa_put(out, &w, body[0:b])) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    *n <- w;
+    $ret 0;
+}
+
+$fn:"boa_oidc_exchange"(&BoaOauth o, uint64 alg, &[uint8] key, &[uint8] id_token, &[uint8] iss, &[uint8] aud, uint64 now, uint64 leeway, &[uint8] scratch) -> int64 {
+    $var: uint64 pl <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: int64 s <- 0;
+    $if (o.stage != BOA_OA_CODE_RECEIVED) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    s <- boa_jwt_verify(alg, key, id_token, scratch, &pl);
+    $if (s == 0) { s <- boa_jwt_claims_check(scratch[0:pl], now, leeway, iss, aud, true); }
+    $if (s == 0 && o.nonce_len > 0) {
+        $if (boa_json_member(scratch[0:pl], "nonce", &vs, &ve) != 0 || ve - vs != o.nonce_len + 2 || !boa_json_str_is(scratch[vs:ve], o.nonce[0:o.nonce_len])) { s <- ERR_ORM_AUTH_OIDC_STATE_MISMATCH; }
+    }
+    $if (s != 0) { o.stage <- BOA_OA_FAILED; $ret s; }
+    o.stage <- BOA_OA_DONE;
+    $ret 0;
+}

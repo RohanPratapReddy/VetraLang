@@ -1,0 +1,84 @@
+$lang: 1;
+# bytes.vtra : bounded byte writer and small helpers shared by the parts of the fullstack module.
+#   bfs_put(&[uint8] out, &uint64 o, &[uint8] t) -> bool, bfs_put_byte(&[uint8] out, &uint64 o, uint64 b) -> bool, bfs_put_u64(&[uint8] out, &uint64 o, uint64 v) -> bool (decimal), bfs_put_hex(&[uint8] out, &uint64 o, uint64 v) -> bool (lower case, no leading zeros)
+#   bfs_put_html(&[uint8] out, &uint64 o, &[uint8] t) -> bool     text for element content and quoted attributes: & < > " ' become entities
+#   bfs_eq(&[uint8] a, &[uint8] b) -> bool, bfs_eq_nocase(&[uint8] a, &[uint8] b) -> bool, bfs_lower(uint64 c) -> uint64, bfs_has_ctl(&[uint8] t) -> bool (a byte below 32 or 127)
+#   bfs_fnv(&[uint8] t) -> uint64     64 bit FNV-1a (a non secret bucket hash)
+#   bfs_hex_digit(uint64 c) -> int64  value of a hex digit or -1
+$fn:"bfs_put"(&[uint8] out, &uint64 o, &[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $if (*o + t.len > out.len) { $ret false; }
+    $while (i < t.len) { out[*o + i] <- t[i]; i += 1; }
+    *o += t.len;
+    $ret true;
+}
+$fn:"bfs_put_byte"(&[uint8] out, &uint64 o, uint64 b) -> bool {
+    $if (*o >= out.len) { $ret false; }
+    out[*o] <- b as uint8; *o += 1;
+    $ret true;
+}
+$fn:"bfs_put_u64"(&[uint8] out, &uint64 o, uint64 v) -> bool {
+    $var: Arr[uint8:24] t;
+    $var: uint64 k <- 0;
+    $var: uint64 r <- v;
+    $if (r == 0) { $ret bfs_put_byte(out, o, '0'); }
+    $while (r > 0) { t[k] <- ('0' + r % 10) as uint8; r //= 10; k += 1; }
+    $while (k > 0) { k -= 1; $if (!bfs_put_byte(out, o, t[k] as uint64)) { $ret false; } }
+    $ret true;
+}
+$fn:"bfs_put_hex"(&[uint8] out, &uint64 o, uint64 v) -> bool {
+    $var: Arr[uint8:16] t;
+    $var: uint64 k <- 0;
+    $var: uint64 r <- v;
+    $var: uint64 d <- 0;
+    $if (r == 0) { $ret bfs_put_byte(out, o, '0'); }
+    $while (r > 0) { d <- r & 15; $if (d < 10) { t[k] <- ('0' + d) as uint8; } $else { t[k] <- ('a' + d - 10) as uint8; } r <- r >&s 4; k += 1; }
+    $while (k > 0) { k -= 1; $if (!bfs_put_byte(out, o, t[k] as uint64)) { $ret false; } }
+    $ret true;
+}
+$fn:"bfs_put_html"(&[uint8] out, &uint64 o, &[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 mark <- *o;
+    $var: bool ok <- true;
+    $while (i < t.len && ok) {
+        $if (t[i] == '&') { ok <- bfs_put(out, o, "&amp;"); }
+        $else $if (t[i] == '<') { ok <- bfs_put(out, o, "&lt;"); }
+        $else $if (t[i] == '>') { ok <- bfs_put(out, o, "&gt;"); }
+        $else $if (t[i] == '"') { ok <- bfs_put(out, o, "&quot;"); }
+        $else $if (t[i] == 39) { ok <- bfs_put(out, o, "&#39;"); }
+        $else { ok <- bfs_put_byte(out, o, t[i] as uint64); }
+        i += 1;
+    }
+    $if (!ok) { *o <- mark; }
+    $ret ok;
+}
+$fn:"bfs_lower"(uint64 c) -> uint64 { $if (c >= 'A' && c <= 'Z') { $ret c + 32; } $ret c; }
+$fn:"bfs_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"bfs_eq_nocase"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (bfs_lower(a[i] as uint64) != bfs_lower(b[i] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"bfs_has_ctl"(&[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len) { $if (t[i] < 32 || t[i] == 127) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"bfs_fnv"(&[uint8] t) -> uint64 {
+    $var: uint64 h <- 0xcbf29ce484222325;
+    $var: uint64 i <- 0;
+    $while (i < t.len) { h <- (h ^ (t[i] as uint64)) * 0x100000001b3; i += 1; }
+    $ret h;
+}
+$fn:"bfs_hex_digit"(uint64 c) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a' + 10) as int64; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A' + 10) as int64; }
+    $ret -1;
+}

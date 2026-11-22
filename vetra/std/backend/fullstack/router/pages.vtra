@@ -1,0 +1,52 @@
+$lang: 1;
+# pages.vtra : mapping of the pages directory to routes (document section 6).
+#   bfs_pages_compat(&[uint8] file, &[uint8] out, &uint64 n, &uint64 kind) -> int64
+#       file "pages/<path>.vetra": kinds BFS_PK_PAGE 0 (route pattern written to out: pages/index -> "/", pages/blog/index -> "/blog", pages/blog/[slug] -> "/blog/[slug]"), BFS_PK_API 1 (pages/api/x -> "/api/x"),
+#       BFS_PK_APP 2 (_app), BFS_PK_DOCUMENT 3 (_document), BFS_PK_ERROR 4 (_error), the last three at the top level only (out stays empty); ERR_FULLSTACK_ROUTE_CONFLICT for a path outside pages/, a missing extension,
+#       a "." or ".." or empty segment, a backslash or control byte, or a pattern the route table would refuse; the App Router wins on equal URL shapes (the caller adds app routes first: bfs_route_add then answers a conflict)
+$import: ../errors;
+$import: ../bytes;
+$import: ../core;
+
+$const: uint64 BFS_PK_PAGE <- 0;
+$const: uint64 BFS_PK_API <- 1;
+$const: uint64 BFS_PK_APP <- 2;
+$const: uint64 BFS_PK_DOCUMENT <- 3;
+$const: uint64 BFS_PK_ERROR <- 4;
+
+$fn:"bfs_pages_compat"(&[uint8] file, &[uint8] out, &uint64 n, &uint64 kind) -> int64 {
+    $var: &[uint8] pre <- "pages/";
+    $var: &[uint8] ext <- ".vetra";
+    $var: &[uint8] rel <- file[0:0];
+    $var: uint64 i <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 segs <- 0;
+    $var: uint64 last <- 0;
+    $var: &[uint8] seg <- file[0:0];
+    *n <- 0; *kind <- 0;
+    $if (file.len <= pre.len + ext.len || !bfs_eq(file[0:pre.len], pre) || !bfs_eq(file[file.len - ext.len:file.len], ext) || bfs_has_ctl(file)) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; }
+    rel <- file[pre.len:file.len - ext.len];
+    $while (i < rel.len) { $if (rel[i] == 92) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; } i += 1; }
+    $if (bfs_eq(rel, "_app")) { *kind <- BFS_PK_APP; $ret 0; }
+    $if (bfs_eq(rel, "_document")) { *kind <- BFS_PK_DOCUMENT; $ret 0; }
+    $if (bfs_eq(rel, "_error")) { *kind <- BFS_PK_ERROR; $ret 0; }
+    $if (rel.len >= 4 && bfs_eq(rel[0:4], "api/")) { *kind <- BFS_PK_API; }
+    i <- 0; st <- 0;
+    $while (i <= rel.len) {
+        $if (i == rel.len || rel[i] == '/') {
+            seg <- rel[st:i];
+            $if (seg.len == 0 || bfs_eq(seg, ".") || bfs_eq(seg, "..")) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; }
+            $if (i == rel.len && bfs_eq(seg, "index")) { st <- i + 1; }
+            $else {
+                $if (!bfs_put_byte(out, &o, '/') || !bfs_put(out, &o, seg)) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; }
+                segs += 1;
+                st <- i + 1;
+            }
+        }
+        i += 1;
+    }
+    $if (segs == 0) { $if (!bfs_put_byte(out, &o, '/')) { $ret ERR_FULLSTACK_ROUTE_CONFLICT; } }
+    *n <- o;
+    $ret 0;
+}

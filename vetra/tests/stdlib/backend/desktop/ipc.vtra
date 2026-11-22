@@ -1,0 +1,66 @@
+$lang: 9;
+# desktop ipc: path canonicalisation, capability scopes (default deny, deny wins, traversal), command table, events, back-pressured channel
+$import: $tk::testkit;
+$import: $sb::desktop::ipc;
+$import: $sb::desktop;
+$buf[uint8:1024] ti_o;
+$buf[uint8:256] ti_n;
+$buf[uint8:256] ti_p;
+$static: BdskCmds ti_c;
+$static: BdskEvents ti_e;
+$static: BdskChan ti_ch;
+$fn:"ti_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"canon"(str p, str want) -> bool {
+    $var: uint64 n <- 0;
+    $ret bdsk_path_canon(p, ti_o[0:512], &n) && ti_eq(ti_o[0:n], want);
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 nl <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 seq <- 0;
+    $var: Arr[BdskRule:4] r;
+    tk_init();
+    tk_check("canon_basic", canon("a/b/../c", "a/c") && canon("/a//b/./c/", "/a/b/c") && canon("$APPDATA/x", "$APPDATA/x") && canon("", "") && canon("a/..", "") && canon("/", "/") && canon("a/b/c/../../d", "a/d"));
+    tk_check("canon_escape_refused", !bdsk_path_canon("../x", ti_o[0:512], &n) && !bdsk_path_canon("a/../..", ti_o[0:512], &n) && !bdsk_path_canon("a\x00b", ti_o[0:512], &n) && !bdsk_path_canon("/..", ti_o[0:512], &n) && !bdsk_path_canon("abcdef", ti_o[0:4], &n));
+    r[0].allow <- 1; r[0].perm <- "fs:read"; r[0].pattern <- "$APPDATA/projects/**";
+    r[1].allow <- 0; r[1].perm <- "fs:read"; r[1].pattern <- "**/*.pem";
+    r[2].allow <- 0; r[2].perm <- "fs:read"; r[2].pattern <- "$APPDATA/projects/**/.secrets";
+    r[3].allow <- 1; r[3].perm <- "dialog:open"; r[3].pattern <- "**";
+    tk_check("acl_allow", bdsk_acl_check(r[0:4], "fs:read", "$APPDATA/projects/a/b.txt") && bdsk_acl_check(r[0:4], "fs:read", "$APPDATA/projects/../projects/a") && bdsk_acl_check(r[0:4], "dialog:open", "anything/here"));
+    tk_check("acl_default_deny", !bdsk_acl_check(r[0:4], "fs:write", "$APPDATA/projects/a") && !bdsk_acl_check(r[0:4], "fs:read", "$APPDATA/other/a") && !bdsk_acl_check(r[0:0], "fs:read", "$APPDATA/projects/a"));
+    tk_check("acl_deny_wins", !bdsk_acl_check(r[0:4], "fs:read", "$APPDATA/projects/k.pem") && !bdsk_acl_check(r[0:4], "fs:read", "$APPDATA/projects/x/.secrets"));
+    tk_check("acl_traversal", !bdsk_acl_check(r[0:4], "fs:read", "$APPDATA/projects/../../etc/passwd") && !bdsk_acl_check(r[0:4], "fs:read", "../$APPDATA/projects/a") && !bdsk_acl_check(r[0:4], "fs:read", "$APPDATA/projects/a\x00.pem"));
+    tk_check("acl_bad_permission", !bdsk_acl_check(r[0:4], "fsread", "$APPDATA/projects/a") && !bdsk_acl_check(r[0:4], "fs:", "$APPDATA/projects/a") && !bdsk_acl_check(r[0:4], ":read", "x") && !bdsk_acl_check(r[0:4], "a:b:c", "x"));
+    ti_c.count <- 0;
+    tk_check("register", bdsk_command_register(&ti_c, "unlock_secret", "vault:read") == 0 && bdsk_command_register(&ti_c, "stream_log", "fs:read") == 0 && ti_c.count == 2);
+    tk_check("register_bad", bdsk_command_register(&ti_c, "unlock_secret", "vault:read") == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_command_register(&ti_c, "Bad", "a:b") != 0 && bdsk_command_register(&ti_c, "", "a:b") != 0 && bdsk_command_register(&ti_c, "1abc", "a:b") != 0 && bdsk_command_register(&ti_c, "ok_name", "nocolon") != 0 && bdsk_command_register(&ti_c, "a-b", "a:b") != 0);
+    tk_check("invoke_ok", bdsk_command_invoke(&ti_c, r[0:4], "stream_log", "$APPDATA/projects/x", "app://localhost", "app://localhost", &idx) == 0 && idx == 1);
+    tk_check("invoke_origin", bdsk_command_invoke(&ti_c, r[0:4], "stream_log", "$APPDATA/projects/x", "https://evil.example", "app://localhost", &idx) == ERR_DESKTOP_IPC_ORIGIN_DENIED && bdsk_command_invoke(&ti_c, r[0:4], "stream_log", "x", "", "", &idx) == ERR_DESKTOP_IPC_ORIGIN_DENIED);
+    tk_check("invoke_unknown", bdsk_command_invoke(&ti_c, r[0:4], "nope", "x", "app://localhost", "app://localhost", &idx) == ERR_DESKTOP_COMMAND_NOT_FOUND);
+    tk_check("invoke_capability", bdsk_command_invoke(&ti_c, r[0:4], "unlock_secret", "x", "app://localhost", "app://localhost", &idx) == ERR_DESKTOP_CAPABILITY_DENIED && bdsk_command_invoke(&ti_c, r[0:4], "stream_log", "$APPDATA/projects/k.pem", "app://localhost", "app://localhost", &idx) == ERR_DESKTOP_CAPABILITY_DENIED);
+    tk_check("event_names", bdsk_event_name_ok("window/resized") && bdsk_event_name_ok("a:b-c_d") && !bdsk_event_name_ok("") && !bdsk_event_name_ok("a b") && !bdsk_event_name_ok("a.b") && !bdsk_event_name_ok("x\x00"));
+    tk_check("json_balanced", bdsk_json_balanced("{\"a\":[1,2,{\"b\":\"}]\"}]}") && bdsk_json_balanced("[1]") && bdsk_json_balanced("7") && !bdsk_json_balanced("") && !bdsk_json_balanced("{\"a\":[1}") && !bdsk_json_balanced("{\"a\":\"x") && !bdsk_json_balanced("[}") && !bdsk_json_balanced("]") && !bdsk_json_balanced("{\"a\":\"line\nbreak\"}") && !bdsk_json_balanced("{{"));
+    ti_e.head <- 0; ti_e.tail <- 0; ti_e.count <- 0;
+    tk_check("event_fifo", bdsk_event_emit(&ti_e, "first", "{\"n\":1}") == 0 && bdsk_event_emit(&ti_e, "second", "[2]") == 0 && bdsk_event_next(&ti_e, ti_n[0:128], &nl, ti_p[0:256], &pl) == 0 && ti_eq(ti_n[0:nl], "first") && ti_eq(ti_p[0:pl], "{\"n\":1}")
+        && bdsk_event_next(&ti_e, ti_n[0:128], &nl, ti_p[0:256], &pl) == 0 && ti_eq(ti_n[0:nl], "second") && ti_eq(ti_p[0:pl], "[2]") && bdsk_event_next(&ti_e, ti_n[0:128], &nl, ti_p[0:256], &pl) == 1);
+    tk_check("event_bad", bdsk_event_emit(&ti_e, "bad name", "{}") == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_event_emit(&ti_e, "ok", "{") == ERR_DESKTOP_IPC_PAYLOAD_INVALID && ti_e.count == 0);
+    bdsk_event_emit(&ti_e, "longer_event_name", "{\"k\":\"v\"}");
+    tk_check("event_small_buffer_keeps_frame", bdsk_event_next(&ti_e, ti_n[0:3], &nl, ti_p[0:256], &pl) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && ti_e.count == 1 && bdsk_event_next(&ti_e, ti_n[0:128], &nl, ti_p[0:5], &pl) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_event_next(&ti_e, ti_n[0:128], &nl, ti_p[0:256], &pl) == 0);
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $while (k < 100 && st == 0) { st <- bdsk_event_emit(&ti_e, "fill", "{\"payload\":\"0123456789012345678901234567890123456789\"}"); k += 1; }
+    tk_check("event_queue_full_then_wraps", st == ERR_DESKTOP_IO_ERRNO && k > 50 && bdsk_event_next(&ti_e, ti_n[0:128], &nl, ti_p[0:256], &pl) == 0 && bdsk_event_emit(&ti_e, "again", "{}") == 0);
+    bdsk_channel_init(&ti_ch, 2);
+    tk_check("channel_window", bdsk_channel_send(&ti_ch, &seq) == 0 && seq == 0 && bdsk_channel_send(&ti_ch, &seq) == 0 && seq == 1 && bdsk_channel_send(&ti_ch, &seq) == 1 && bdsk_channel_ack(&ti_ch, 1) == 0 && bdsk_channel_send(&ti_ch, &seq) == 0 && seq == 2);
+    tk_check("channel_ack_bounds", bdsk_channel_ack(&ti_ch, 4) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_channel_ack(&ti_ch, 0) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_channel_ack(&ti_ch, 3) == 0);
+    bdsk_channel_close(&ti_ch);
+    tk_check("channel_closed", bdsk_channel_send(&ti_ch, &seq) == ERR_DESKTOP_CANCELLED);
+    $ret tk_finish();
+}

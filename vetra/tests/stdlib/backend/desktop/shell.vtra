@@ -1,0 +1,160 @@
+$lang: 9;
+# desktop shell: windows, accelerators, shortcuts, menus, tray, D-Bus messages checked against the GLib reference marshaller, portal dialogs, clipboard
+$import: $tk::testkit;
+$import: $sb::desktop::shell;
+$import: $sb::desktop;
+$buf[uint8:1024] ts_a;
+$buf[uint8:1024] ts_b;
+$buf[uint8:1024] ts_o;
+$buf[uint8:128] ts_p;
+$static: BdskWindows ts_w;
+$static: BdskShortcuts ts_s;
+$static: BdskMenu ts_m;
+$static: BdskTray ts_t;
+$static: BdskClip ts_c;
+$fn:"ts_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"ts_hex"(str h, &[uint8] dst) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < h.len) { dst[i] <- ((tk_hexval(h[i * 2] as uint64) <&s 4) | tk_hexval(h[i * 2 + 1] as uint64)) as uint8; i += 1; }
+    $ret i;
+}
+$fn:"ts_windows"() {
+    $var: int64 sl <- 0;
+    ts_w.count <- 0;
+    tk_check("win_create", bdsk_window_create(&ts_w, "main", "app://localhost/index.html", 800, 600, "") == 0 && bdsk_window_create(&ts_w, "settings", "app://localhost/s.html", 400, 300, "main") == 0 && bdsk_window_create(&ts_w, "modal", "app://localhost/m.html", 200, 100, "settings") == 0 && ts_w.count == 3);
+    tk_check("win_create_bad", bdsk_window_create(&ts_w, "main", "app://localhost/x", 1, 1, "") == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_window_create(&ts_w, "Bad", "app://localhost/x", 1, 1, "") != 0 && bdsk_window_create(&ts_w, "w2", "https://evil.example/", 1, 1, "") != 0
+        && bdsk_window_create(&ts_w, "w2", "app://localhost/x", 0, 5, "") != 0 && bdsk_window_create(&ts_w, "w2", "app://localhost/x", 5, 16385, "") != 0 && bdsk_window_create(&ts_w, "w2", "app://localhost/x", 5, 5, "ghost") == ERR_DESKTOP_WINDOW_NOT_FOUND
+        && bdsk_window_create(&ts_w, "w2", "app://localhost/x\n", 5, 5, "") != 0 && bdsk_window_create(&ts_w, "", "app://localhost/x", 5, 5, "") != 0);
+    tk_check("win_remote", bdsk_window_create_remote(&ts_w, "docs", "https://docs.example/guide?x=1", "https://docs.example", 640, 480, "") == 0
+        && bdsk_window_create_remote(&ts_w, "w3", "https://docs.example.evil/x", "https://docs.example", 5, 5, "") == ERR_DESKTOP_IPC_ORIGIN_DENIED && bdsk_window_create_remote(&ts_w, "w3", "http://docs.example/x", "https://docs.example", 5, 5, "") == ERR_DESKTOP_IPC_ORIGIN_DENIED
+        && bdsk_window_create_remote(&ts_w, "w3", "https://docs.example/x", "http://docs.example", 5, 5, "") == ERR_DESKTOP_IPC_ORIGIN_DENIED);
+    tk_check("win_set", bdsk_window_set(&ts_w, "main", BDSK_WOP_SIZE, 1024, 768) == 0 && ts_w.w[0] == 1024 && bdsk_window_set(&ts_w, "main", BDSK_WOP_MAXIMIZE, 0, 0) == 0 && (ts_w.flags[0] & BDSK_WF_MAXIMIZED) != 0
+        && bdsk_window_set(&ts_w, "main", BDSK_WOP_MINIMIZE, 0, 0) == 0 && (ts_w.flags[0] & BDSK_WF_MAXIMIZED) == 0 && (ts_w.flags[0] & BDSK_WF_MINIMIZED) != 0 && bdsk_window_set(&ts_w, "main", BDSK_WOP_RESTORE, 0, 0) == 0 && (ts_w.flags[0] & 6) == 0
+        && bdsk_window_set(&ts_w, "main", BDSK_WOP_FULLSCREEN, 1, 0) == 0 && (ts_w.flags[0] & BDSK_WF_FULLSCREEN) != 0 && bdsk_window_set(&ts_w, "main", BDSK_WOP_FULLSCREEN, 0, 0) == 0 && (ts_w.flags[0] & BDSK_WF_FULLSCREEN) == 0
+        && bdsk_window_set(&ts_w, "main", BDSK_WOP_HIDE, 0, 0) == 0 && (ts_w.flags[0] & 1) == 0 && bdsk_window_set(&ts_w, "main", BDSK_WOP_SHOW, 0, 0) == 0 && (ts_w.flags[0] & 1) == 1);
+    tk_check("win_set_bad", bdsk_window_set(&ts_w, "ghost", 0, 1, 1) == ERR_DESKTOP_WINDOW_NOT_FOUND && bdsk_window_set(&ts_w, "main", BDSK_WOP_SIZE, 0, 5) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_window_set(&ts_w, "main", 99, 1, 1) == ERR_DESKTOP_IPC_PAYLOAD_INVALID);
+    tk_check("win_close_veto", bdsk_window_close(&ts_w, "settings", true) == ERR_DESKTOP_CANCELLED && ts_w.count == 4 && bdsk_window_find(&ts_w, "settings") == 1);
+    tk_check("win_close_children", bdsk_window_close(&ts_w, "settings", false) == 0 && ts_w.count == 2 && bdsk_window_find(&ts_w, "settings") < 0 && bdsk_window_find(&ts_w, "modal") < 0 && bdsk_window_find(&ts_w, "main") >= 0 && bdsk_window_find(&ts_w, "docs") >= 0 && bdsk_window_close(&ts_w, "settings", false) == ERR_DESKTOP_WINDOW_NOT_FOUND);
+    $var: int64 ax <- 0; $var: int64 ay <- 0;
+    bdsk_window_clamp(1900, 1000, 400, 300, 0, 0, 1920, 1080, &ax, &ay);
+    tk_check("win_clamp", ax == 1520 && ay == 780);
+    bdsk_window_clamp(0 - 50, 0 - 20, 400, 300, 0, 0, 1920, 1080, &ax, &ay);
+    tk_check("win_clamp_negative", ax == 0 && ay == 0);
+    bdsk_window_clamp(500, 500, 3000, 300, 0, 0, 1920, 1080, &ax, &ay);
+    tk_check("win_clamp_too_wide", ax == 0 && ay == 500);
+    bdsk_window_clamp(100, 100, 400, 300, 0, 0, 1920, 1080, &ax, &ay);
+    tk_check("win_clamp_inside", ax == 100 && ay == 100);
+    $ret;
+}
+$fn:"ts_menu"() {
+    $var: uint64 m <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 ck <- 9;
+    $var: Arr[BdskMenuItem:6] it;
+    tk_check("accel_parse", bdsk_accel_parse("CmdOrCtrl+Shift+P", false, &m, &k) == 0 && m == (BDSK_MOD_CTRL | BDSK_MOD_SHIFT) && k == 80 && bdsk_accel_parse("CmdOrCtrl+Shift+P", true, &m, &k) == 0 && m == (BDSK_MOD_CMD | BDSK_MOD_SHIFT)
+        && bdsk_accel_parse("alt+f12", false, &m, &k) == 0 && m == BDSK_MOD_ALT && k == 112 && bdsk_accel_parse("Ctrl+PageDown", false, &m, &k) == 0 && k == 214 && bdsk_accel_parse("F5", false, &m, &k) == 0 && m == 0 && k == 105 && bdsk_accel_parse("Option+3", true, &m, &k) == 0 && m == BDSK_MOD_ALT && k == 51);
+    tk_check("accel_bad", bdsk_accel_parse("", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl+", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl+Ctrl+A", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl+Shift", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl+AB", false, &m, &k) != 0
+        && bdsk_accel_parse("Cmd+A", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl+A+B", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl+F25", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl+F0", false, &m, &k) != 0 && bdsk_accel_parse("+A", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl++", false, &m, &k) != 0 && bdsk_accel_parse("Ctrl+F01", false, &m, &k) != 0);
+    ts_s.count <- 0;
+    tk_check("shortcut_register", bdsk_shortcut_register(&ts_s, "Ctrl+Shift+K", false, 1) == 0 && bdsk_shortcut_register(&ts_s, "F9", false, 2) == 0 && bdsk_shortcut_register(&ts_s, "Ctrl+Shift+K", false, 3) == ERR_DESKTOP_SHORTCUT_CONFLICT && bdsk_shortcut_register(&ts_s, "ctrl+shift+k", false, 3) == ERR_DESKTOP_SHORTCUT_CONFLICT
+        && bdsk_shortcut_register(&ts_s, "K", false, 4) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && bdsk_shortcut_register(&ts_s, "bogus", false, 5) != 0);
+    tk_check("shortcut_fire", bdsk_shortcut_fire(&ts_s, BDSK_MOD_CTRL | BDSK_MOD_SHIFT, 75, &h) && h == 1 && bdsk_shortcut_fire(&ts_s, 0, 109, &h) && h == 2 && !bdsk_shortcut_fire(&ts_s, BDSK_MOD_CTRL, 75, &h));
+    tk_check("shortcut_unregister", bdsk_shortcut_unregister(&ts_s, 1) == 0 && !bdsk_shortcut_fire(&ts_s, BDSK_MOD_CTRL | BDSK_MOD_SHIFT, 75, &h) && bdsk_shortcut_unregister(&ts_s, 1) != 0 && bdsk_shortcut_register(&ts_s, "Ctrl+Shift+K", false, 6) == 0 && ts_s.count == 2);
+    it[0].id <- "file"; it[0].text <- "File"; it[0].accel <- ""; it[0].parent <- -1; it[0].enabled <- 1; it[0].checked <- 0;
+    it[1].id <- "open"; it[1].text <- "Open"; it[1].accel <- "CmdOrCtrl+O"; it[1].parent <- 0; it[1].enabled <- 1; it[1].checked <- 0;
+    it[2].id <- ""; it[2].text <- ""; it[2].accel <- ""; it[2].parent <- 0; it[2].enabled <- 1; it[2].checked <- 0;
+    it[3].id <- "autosave"; it[3].text <- "Autosave"; it[3].accel <- ""; it[3].parent <- 0; it[3].enabled <- 1; it[3].checked <- 2;
+    it[4].id <- "quit"; it[4].text <- "Quit"; it[4].accel <- "CmdOrCtrl+Q"; it[4].parent <- 0; it[4].enabled <- 0; it[4].checked <- 0;
+    tk_check("menu_set", bdsk_menu_set(&ts_m, it[0:5], false) == 0 && bdsk_menu_find(&ts_m, "open") == 1 && bdsk_menu_find(&ts_m, "nope") < 0 && bdsk_menu_find(&ts_m, "") < 0);
+    tk_check("menu_click", bdsk_menu_click(&ts_m, "open", &ck) == 0 && ck == 0 && bdsk_menu_click(&ts_m, "autosave", &ck) == 0 && ck == 2 && bdsk_menu_click(&ts_m, "quit", &ck) == ERR_DESKTOP_CAPABILITY_DENIED && bdsk_menu_click(&ts_m, "file", &ck) == ERR_DESKTOP_CAPABILITY_DENIED && bdsk_menu_click(&ts_m, "zz", &ck) == ERR_DESKTOP_COMMAND_NOT_FOUND);
+    it[4].accel <- "CmdOrCtrl+O";
+    tk_check("menu_duplicate_accel_refused", bdsk_menu_set(&ts_m, it[0:5], false) == ERR_DESKTOP_IPC_PAYLOAD_INVALID && ts_m.count == 5);
+    it[4].accel <- "CmdOrCtrl+Q"; it[4].id <- "open";
+    tk_check("menu_duplicate_id_refused", bdsk_menu_set(&ts_m, it[0:5], false) != 0);
+    it[4].id <- "quit"; it[4].parent <- 4;
+    tk_check("menu_parent_not_earlier_refused", bdsk_menu_set(&ts_m, it[0:5], false) != 0);
+    it[4].parent <- -2;
+    tk_check("menu_bad_parent_refused", bdsk_menu_set(&ts_m, it[0:5], false) != 0);
+    it[4].parent <- 0; it[4].accel <- "Ctrl+Nonsense";
+    tk_check("menu_bad_accel_refused", bdsk_menu_set(&ts_m, it[0:5], false) != 0);
+    it[4].accel <- ""; it[4].checked <- 3;
+    tk_check("menu_bad_checked_refused", bdsk_menu_set(&ts_m, it[0:5], false) != 0);
+    it[4].checked <- 0; it[4].id <- "Quit";
+    tk_check("menu_bad_id_refused", bdsk_menu_set(&ts_m, it[0:5], false) != 0);
+    $ret;
+}
+$fn:"ts_png"() {
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 n <- ts_hex("89504e470d0a1a0a0000000d494844520000001000000020080200000090916836", ts_a[0:100]);
+    tk_check("png_size", n == 33 && bdsk_png_size(ts_a[0:n], &w, &h) && w == 16 && h == 32);
+    tk_check("png_bad", !bdsk_png_size(ts_a[0:32], &w, &h) && !bdsk_png_size("not a png at all, just plain text bytes", &w, &h));
+    ts_a[11] <- 12;
+    tk_check("png_bad_ihdr_length", !bdsk_png_size(ts_a[0:n], &w, &h));
+    ts_a[11] <- 13; ts_a[19] <- 0; ts_a[18] <- 0; ts_a[17] <- 0; ts_a[16] <- 0;
+    tk_check("png_zero_width", !bdsk_png_size(ts_a[0:n], &w, &h));
+    ts_a[16] <- 0; ts_a[17] <- 0; ts_a[18] <- 255; ts_a[19] <- 255;
+    tk_check("png_huge_width", !bdsk_png_size(ts_a[0:n], &w, &h));
+    $ret;
+}
+$fn:"ts_tray"() {
+    $var: uint64 n <- ts_hex("89504e470d0a1a0a0000000d494844520000001000000020080200000090916836", ts_a[0:100]);
+    tk_check("tray_set", bdsk_tray_set(&ts_t, "app_tray", "Vetra", ts_a[0:n], true) == 0 && ts_t.icon_w == 16 && ts_t.icon_h == 32 && ts_t.set == 1);
+    tk_check("tray_no_host", bdsk_tray_set(&ts_t, "app_tray", "Vetra", ts_a[0:n], false) == ERR_DESKTOP_NOT_SUPPORTED);
+    tk_check("tray_bad", bdsk_tray_set(&ts_t, "Bad Id", "t", ts_a[0:n], true) != 0 && bdsk_tray_set(&ts_t, "ok", "bad\ntip", ts_a[0:n], true) != 0 && bdsk_tray_set(&ts_t, "ok", "t", ts_a[0:10], true) != 0);
+    ts_a[18] <- 1;
+    tk_check("tray_icon_too_big", bdsk_tray_set(&ts_t, "ok", "t", ts_a[0:n], true) != 0);
+    $ret;
+}
+$fn:"ts_dbus"() {
+    $var: uint64 n <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 l <- 0;
+    tk_check("notify_full", bdsk_notification_show("Build done", "All 12 targets passed", "dialog-information", "open_build", 1, 7, ts_o[0:1024], &n) == 0 && n == ts_hex("6c0100018c000000070000009f00000001016f001e0000002f6f72672f667265656465736b746f702f4e6f74696669636174696f6e730000020173001d0000006f72672e667265656465736b746f702e4e6f74696669636174696f6e73000000060173001d0000006f72672e667265656465736b746f702e4e6f74696669636174696f6e73000000080167000d73757373736173617b73767d6900000000000003017300060000004e6f74696679000005000000766574726100000000000000120000006469616c6f672d696e666f726d6174696f6e00000a0000004275696c6420646f6e65000015000000416c6c203132207461726765747320706173736564000000150000000700000064656661756c7400040000004f70656e00000000100000000000000007000000757267656e63790001790001ffffffff", ts_b[0:1024]) && ts_eq(ts_o[0:n], ts_b[0:n]));
+    tk_check("notify_minimal", bdsk_notification_show("Hi", "", "", "", 255, 8, ts_o[0:1024], &n) == 0 && n == ts_hex("6c01000134000000080000009f00000001016f001e0000002f6f72672f667265656465736b746f702f4e6f74696669636174696f6e730000020173001d0000006f72672e667265656465736b746f702e4e6f74696669636174696f6e73000000060173001d0000006f72672e667265656465736b746f702e4e6f74696669636174696f6e73000000080167000d73757373736173617b73767d6900000000000003017300060000004e6f746966790000050000007665747261000000000000000000000000000000020000004869000000000000000000000000000000000000ffffffff", ts_b[0:1024]) && ts_eq(ts_o[0:n], ts_b[0:n]));
+    tk_check("notify_bad", bdsk_notification_show("", "b", "", "", 1, 1, ts_o[0:1024], &n) != 0 && bdsk_notification_show("t\x00x", "b", "", "", 1, 1, ts_o[0:1024], &n) != 0 && bdsk_notification_show("t", "b", "", "", 1, 0, ts_o[0:1024], &n) != 0 && bdsk_notification_show("t", "b", "", "", 1, 1, ts_o[0:50], &n) != 0);
+    tk_check("dialog_open_multiple_filters", bdsk_dialog_open(BDSK_DLG_OPEN, "Open project", "Images|*.png;*.jpg\nAll|*", true, "", 9, ts_o[0:1024], &n) == 0 && n == ts_hex("6c010001a200000009000000a100000001016f001f0000002f6f72672f667265656465736b746f702f706f7274616c2f6465736b746f700002017300220000006f72672e667265656465736b746f702e706f7274616c2e46696c6543686f6f736572000000000000060173001e0000006f72672e667265656465736b746f702e706f7274616c2e4465736b746f70000008016700077373617b73767d0000000003017300080000004f70656e46696c65000000000000000000000000000000000c0000004f70656e2070726f6a6563740000000082000000080000006d756c7469706c650001620001000000000000000700000066696c74657273000961287361287573292900004a0000000000000006000000496d6167657300001e00000000000000050000002a2e706e6700000000000000050000002a2e6a706700000003000000416c6c000a0000000000000000000000010000002a00", ts_b[0:1024]) && ts_eq(ts_o[0:n], ts_b[0:n]));
+    tk_check("dialog_save", bdsk_dialog_open(BDSK_DLG_SAVE, "Save as", "", false, "report.txt", 10, ts_o[0:1024], &n) == 0 && n == ts_hex("6c0100013b0000000a000000a100000001016f001f0000002f6f72672f667265656465736b746f702f706f7274616c2f6465736b746f700002017300220000006f72672e667265656465736b746f702e706f7274616c2e46696c6543686f6f736572000000000000060173001e0000006f72672e667265656465736b746f702e706f7274616c2e4465736b746f70000008016700077373617b73767d0000000003017300080000005361766546696c6500000000000000000000000000000000070000005361766520617300230000000c00000063757272656e745f6e616d65000173000a0000007265706f72742e74787400", ts_b[0:1024]) && ts_eq(ts_o[0:n], ts_b[0:n]));
+    tk_check("dialog_directory", bdsk_dialog_open(BDSK_DLG_DIR, "Pick folder", "", false, "", 11, ts_o[0:1024], &n) == 0 && n == ts_hex("6c010001380000000b000000a100000001016f001f0000002f6f72672f667265656465736b746f702f706f7274616c2f6465736b746f700002017300220000006f72672e667265656465736b746f702e706f7274616c2e46696c6543686f6f736572000000000000060173001e0000006f72672e667265656465736b746f702e706f7274616c2e4465736b746f70000008016700077373617b73767d0000000003017300080000004f70656e46696c65000000000000000000000000000000000b0000005069636b20666f6c646572001800000000000000090000006469726563746f72790001620000000001000000", ts_b[0:1024]) && ts_eq(ts_o[0:n], ts_b[0:n]));
+    tk_check("dialog_bad", bdsk_dialog_open(7, "t", "", false, "", 1, ts_o[0:1024], &n) != 0 && bdsk_dialog_open(BDSK_DLG_OPEN, "", "", false, "", 1, ts_o[0:1024], &n) != 0 && bdsk_dialog_open(BDSK_DLG_OPEN, "t", "NoBar", false, "", 1, ts_o[0:1024], &n) != 0
+        && bdsk_dialog_open(BDSK_DLG_OPEN, "t", "A|", false, "", 1, ts_o[0:1024], &n) != 0 && bdsk_dialog_open(BDSK_DLG_OPEN, "t", "|*.x", false, "", 1, ts_o[0:1024], &n) != 0 && bdsk_dialog_open(BDSK_DLG_OPEN, "t", "A|*.x;;*.y", false, "", 1, ts_o[0:1024], &n) != 0 && bdsk_dialog_open(BDSK_DLG_OPEN, "t", "A|*.x", false, "", 1, ts_o[0:40], &n) != 0);
+    tk_check("dialog_response_ok", ts_hex("000000005c00000004000000757269730002617300000000320000001e00000066696c653a2f2f2f686f6d652f752f4d79253230446f63732f612e74787400000900000066696c653a2f2f2f78000000080000007772697461626c650001620001000000", ts_b[0:1024]) > 0 && bdsk_dialog_response(ts_b[0:ts_hex("000000005c00000004000000757269730002617300000000320000001e00000066696c653a2f2f2f686f6d652f752f4d79253230446f63732f612e74787400000900000066696c653a2f2f2f78000000080000007772697461626c650001620001000000", ts_b[0:1024])], ts_p[0:128], &w) == 0 && ts_eq(ts_p[0:w], "/home/u/My Docs/a.txt"));
+    l <- ts_hex("0100000000000000", ts_b[0:1024]);
+    tk_check("dialog_response_cancelled", l == 8 && bdsk_dialog_response(ts_b[0:l], ts_p[0:128], &w) == ERR_DESKTOP_CANCELLED);
+    l <- ts_hex("000000005c00000004000000757269730002617300000000320000001e00000066696c653a2f2f2f686f6d652f752f4d79253230446f63732f612e74787400000900000066696c653a2f2f2f78000000080000007772697461626c650001620001000000", ts_b[0:1024]);
+    tk_check("dialog_response_truncated", bdsk_dialog_response(ts_b[0:l - 20], ts_p[0:128], &w) != 0 && bdsk_dialog_response(ts_b[0:6], ts_p[0:128], &w) != 0 && bdsk_dialog_response(ts_b[0:0], ts_p[0:128], &w) != 0 && bdsk_dialog_response(ts_b[0:l], ts_p[0:5], &w) != 0);
+    l <- ts_hex("000000002700000004000000757269730002617300000000130000000e00000066696c653a2f2f2f612f2e2e2f6200", ts_b[0:1024]);
+    tk_check("dialog_response_traversal_refused", bdsk_dialog_response(ts_b[0:l], ts_p[0:128], &w) == ERR_DESKTOP_IPC_PAYLOAD_INVALID);
+    $ret;
+}
+$fn:"ts_clip"() {
+    $var: uint64 n <- 0;
+    $var: uint64 pn <- ts_hex("89504e470d0a1a0a0000000d494844520000001000000020080200000090916836", ts_a[0:100]);
+    bdsk_clip_init(&ts_c);
+    tk_check("clip_empty", bdsk_clip_read_text(&ts_c, ts_o[0:100], &n) == 1 && bdsk_clip_read_png(&ts_c, ts_o[0:100], &n) == 1);
+    tk_check("clip_text", bdsk_clip_write_text(&ts_c, "héllo wörld") == 0 && bdsk_clip_read_text(&ts_c, ts_o[0:100], &n) == 0 && ts_eq(ts_o[0:n], "héllo wörld") && bdsk_clip_read_text(&ts_c, ts_o[0:3], &n) != 0);
+    tk_check("clip_png_replaces_text", bdsk_clip_write_png(&ts_c, ts_a[0:pn]) == 0 && bdsk_clip_read_text(&ts_c, ts_o[0:100], &n) == 1 && bdsk_clip_read_png(&ts_c, ts_o[0:100], &n) == 0 && n == pn && ts_eq(ts_o[0:n], ts_a[0:pn]));
+    tk_check("clip_bad", bdsk_clip_write_png(&ts_c, "not a png") != 0 && bdsk_clip_write_text(&ts_c, "a\x00b") != 0 && bdsk_clip_write_text(&ts_c, "\xc0\xaf") != 0 && bdsk_clip_write_text(&ts_c, "\xed\xa0\x80") != 0 && bdsk_clip_write_text(&ts_c, "\xf4\x90\x80\x80") != 0 && bdsk_clip_write_text(&ts_c, "\xe2\x82") != 0 && bdsk_clip_write_text(&ts_c, "\x80") != 0);
+    bdsk_clip_clear(&ts_c);
+    tk_check("clip_clear", bdsk_clip_read_png(&ts_c, ts_o[0:100], &n) == 1);
+    tk_check("utf8", bdsk_utf8_ok("a\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80") && !bdsk_utf8_ok("\xf0\x9f\x98") && bdsk_utf8_ok(""));
+    $ret;
+}
+$static: int64 ts_nx;
+$static: int64 ts_ny;
+$fn:"main"() -> int64 {
+    tk_init();
+    ts_windows();
+    ts_menu();
+    ts_png();
+    ts_tray();
+    ts_dbus();
+    ts_clip();
+    $ret tk_finish();
+}

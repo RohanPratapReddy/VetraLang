@@ -1,0 +1,144 @@
+$lang: 9;
+# fullstack server: head, locale, Flight rows, holes, streaming body, action ids (HMAC oracle: openssl), Origin check, cache, middleware, assets, static export
+$import: $tk::testkit;
+$import: $sb::fullstack::server;
+$import: $sb::fullstack;
+$buf[uint8:4096] ts_o;
+$buf[uint8:256] ts_a;
+$static: BfsHoles ts_h;
+$static: BfsActions ts_t;
+$static: BfsCache ts_c;
+$fn:"ts_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"neg"(str loc, str def, str acc, str want) -> bool {
+    $var: uint64 n <- 0;
+    $ret bfs_i18n_negotiate(loc, def, acc, ts_a[0:64], &n) == 0 && ts_eq(ts_a[0:n], want);
+}
+$fn:"cache_fill"() -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 o <- 0;
+    $var: bool ok <- true;
+    $while (i < 21) {
+        o <- 0;
+        ts_a[0] <- 107; ts_a[1] <- (97 + i) as uint8; o <- 2;
+        ok <- ok && bfs_cache_set(&ts_c, ts_a[0:o], "", "v", i + 1, BFS_CACHE_FOREVER) == 0;
+        i += 1;
+    }
+    $ret ok;
+}
+$fn:"image_key"(str src, uint64 w, uint64 q) -> uint64 {
+    $var: uint64 h <- bfs_fnv(src);
+    h <- (h ^ w) * 0x100000001b3; h <- (h ^ q) * 0x100000001b3; h <- (h ^ 0) * 0x100000001b3;
+    $ret h;
+}
+$fn:"export"(str pat, bool ts, str base, str want) -> bool {
+    $var: uint64 n <- 0;
+    $ret bfs_static_export(0, pat, ts, base, ts_o[0:128], &n) == 0 && ts_eq(ts_o[0:n], want);
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 kind <- 0;
+    $var: BfsMeta meta;
+    $var: Arr[BfsKv:2] og;
+    $var: Arr[BfsKv:1] ld;
+    $var: Arr[BfsMwRule:3] rules;
+    $var: Arr[uint64:3] widths;
+    $var: BfsImagePlan plan;
+    $var: BfsActionReq rq;
+    tk_init();
+    tk_check("json_ok", bfs_json_ok("{\"a\":[1,2,{\"b\":\"}]\"}]}") && bfs_json_ok("77") && bfs_json_ok("\"x\"") && bfs_json_ok(" [] ") && bfs_json_ok("true"));
+    tk_check("json_bad", !bfs_json_ok("") && !bfs_json_ok("{\"a\":[1}") && !bfs_json_ok("\"x") && !bfs_json_ok("{} {}") && !bfs_json_ok("[]]") && !bfs_json_ok("7 8") && !bfs_json_ok("{\"a\":\"l\nb\"}") && !bfs_json_ok("[}"));
+    meta.title <- "Post"; meta.title_template <- "%s | Site"; meta.default_title <- "Site"; meta.description <- "a \"quoted\" <b>"; meta.canonical <- "https://example.org/p?a=1&b=2";
+    meta.robots <- "index,follow"; meta.theme_color <- "#1a2B3c"; meta.manifest_url <- "/manifest.json";
+    og[0].k <- "title"; og[0].v <- "Hi & bye"; og[1].k <- "type"; og[1].v <- "article";
+    ld[0].k <- "x"; ld[0].v <- "{\"name\":\"</script><b>\"}";
+    tk_check("head_build", bfs_metadata_build(&meta, og[0:2], og[0:0], ld[0:1], ts_o[0:2048], &n) == 0
+        && ts_eq(ts_o[0:n], "<title>Post | Site</title><meta name=\"description\" content=\"a &quot;quoted&quot; &lt;b&gt;\"><link rel=\"canonical\" href=\"https://example.org/p?a=1&amp;b=2\"><meta name=\"robots\" content=\"index,follow\"><meta name=\"theme-color\" content=\"#1a2B3c\"><link rel=\"manifest\" href=\"/manifest.json\"><meta property=\"og:title\" content=\"Hi &amp; bye\"><meta property=\"og:type\" content=\"article\"><script type=\"application/ld+json\">{\"name\":\"\\u003c/script\\u003e\\u003cb\\u003e\"}</script>"));
+    meta.title <- "";
+    tk_check("head_default_title", bfs_metadata_build(&meta, og[0:0], og[0:0], ld[0:0], ts_o[0:2048], &n) == 0 && ts_eq(ts_o[0:13], "<title>Site</"));
+    meta.canonical <- "javascript:alert(1)";
+    tk_check("head_canonical_refused", bfs_metadata_build(&meta, og[0:0], og[0:0], ld[0:0], ts_o[0:2048], &n) == ERR_FULLSTACK_METADATA_INVALID && n == 0);
+    meta.canonical <- ""; meta.theme_color <- "red";
+    tk_check("head_color_refused", bfs_metadata_build(&meta, og[0:0], og[0:0], ld[0:0], ts_o[0:2048], &n) == ERR_FULLSTACK_METADATA_INVALID);
+    meta.theme_color <- ""; ld[0].v <- "{\"a\":";
+    tk_check("head_json_refused", bfs_metadata_build(&meta, og[0:0], og[0:0], ld[0:1], ts_o[0:2048], &n) == ERR_FULLSTACK_METADATA_INVALID);
+    ld[0].v <- "{}"; og[0].k <- "Bad Key";
+    tk_check("head_key_refused", bfs_metadata_build(&meta, og[0:1], og[0:0], ld[0:0], ts_o[0:2048], &n) == ERR_FULLSTACK_METADATA_INVALID);
+    og[0].k <- "ok";
+    tk_check("head_small_out", bfs_metadata_build(&meta, og[0:1], og[0:0], ld[0:0], ts_o[0:10], &n) == ERR_FULLSTACK_METADATA_INVALID && n == 0);
+    tk_check("locale_basic", neg("en,de,pt-BR", "en", "de-DE,de;q=0.9,en;q=0.8", "de") && neg("en,de,pt-BR", "en", "pt", "pt-BR") && neg("en,de,pt-BR", "en", "pt-PT", "pt-BR") && neg("en,de", "en", "fr", "en"));
+    tk_check("locale_q", neg("en,de,fr", "en", "fr;q=0.4, de;q=0.8", "de") && neg("en,de,fr", "en", "de;q=0, fr;q=0.1", "fr") && neg("en,de", "en", "de;q=abc", "en") && neg("en,de", "en", "*;q=0.5", "en") && neg("en,de", "en", "DE", "de") && neg("en,de", "en", "", "en"));
+    tk_check("locale_bad", bfs_i18n_negotiate("en,de", "fr", "de", ts_a[0:64], &n) == ERR_FULLSTACK_I18N_UNSUPPORTED_LOCALE && bfs_i18n_negotiate("en,d e", "en", "de", ts_a[0:64], &n) == ERR_FULLSTACK_I18N_UNSUPPORTED_LOCALE && bfs_i18n_negotiate("en,de", "en", "de", ts_a[0:1], &n) == ERR_FULLSTACK_I18N_UNSUPPORTED_LOCALE);
+    n <- 0;
+    tk_check("flight_rows", bfs_rsc_flight_encode(255, "J", "{\"a\":1}", ts_o[0:512], &n) == 0 && bfs_rsc_flight_encode(1, "T", "hello", ts_o[0:512], &n) == 0 && bfs_rsc_flight_encode(2, "", "[1,2]", ts_o[0:512], &n) == 0 && ts_eq(ts_o[0:n], "ff:J{\"a\":1}\n1:T5,hello\n2:[1,2]\n"));
+    m <- n;
+    tk_check("flight_refused", bfs_rsc_flight_encode(3, "X", "{}", ts_o[0:512], &n) == ERR_FULLSTACK_NON_SERIALIZABLE_PROP && bfs_rsc_flight_encode(3, "J", "{\"a\":\n1}", ts_o[0:512], &n) == ERR_FULLSTACK_NON_SERIALIZABLE_PROP && bfs_rsc_flight_encode(3, "J", "{", ts_o[0:512], &n) == ERR_FULLSTACK_NON_SERIALIZABLE_PROP && bfs_rsc_flight_encode(3, "J", "{}", ts_o[0:m + 2], &n) == ERR_FULLSTACK_ACTION_PAYLOAD_INVALID && n == m);
+    bfs_holes_init(&ts_h);
+    tk_check("hole_add", bfs_hole_add(&ts_h, 1) == 0 && bfs_hole_add(&ts_h, 2) == 0 && bfs_hole_add(&ts_h, 3) == 0 && bfs_hole_add(&ts_h, 2) == ERR_FULLSTACK_ROUTE_CONFLICT);
+    tk_check("suspense_out_of_order", bfs_suspense_resolve(&ts_h, 2, "{\"b\":\"<x>\"}", 5, 50, ts_o[0:256], &n) == 0 && ts_eq(ts_o[0:n], "2:J{\"b\":\"<x>\"}\n")
+        && bfs_suspense_resolve(&ts_h, 1, "[1]", 6, 50, ts_o[0:256], &n) == 0 && bfs_suspense_resolve(&ts_h, 1, "[1]", 6, 50, ts_o[0:256], &n) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_suspense_resolve(&ts_h, 9, "[1]", 6, 50, ts_o[0:256], &n) == ERR_FULLSTACK_ROUTE_CONFLICT);
+    tk_check("suspense_timeout", bfs_suspense_resolve(&ts_h, 3, "{}", 80, 50, ts_o[0:256], &n) == ERR_FULLSTACK_SUSPENSE_TIMEOUT && n > 8 && ts_o[0] == '3' && ts_o[1] == ':' && ts_o[2] == 'E' && ts_h.state[2] == 2);
+    tk_check("stream_body", bfs_ssr_stream("<p>shell</p>", &ts_h, ts_o[0:2048], &n) == 0 && ts_eq(ts_o[0:17], "c\r\n<p>shell</p>\r\n") && bfs_find(ts_o[17:40], "<template id=\"S:2\">") > 0 && ts_o[n - 5] == '0' && ts_o[n - 1] == 10);
+    tk_check("stream_escapes_payload", bfs_find(ts_o[0:n], "&lt;x&gt;") > bfs_find(ts_o[0:n], "S:2") && bfs_find(ts_o[0:n], "S:2") < bfs_find(ts_o[0:n], "S:1") && bfs_find(ts_o[0:n], "<x>") < 0 && bfs_find(ts_o[0:n], "$RX(\"B:3\"") > 0);
+    tk_check("stream_small_out", bfs_ssr_stream("<p>shell</p>", &ts_h, ts_o[0:40], &n) == ERR_FULLSTACK_ACTION_PAYLOAD_INVALID && n == 0);
+    tk_check("action_id_oracle", bfs_action_id("key1", "app/cart", "add", "s1", ts_a[0:32]) == 0 && ts_eq(ts_a[0:32], "UFHCIM7YSZRRGIHBBW2KMBQR27MXJJYE") && bfs_action_id("key1", "app/cart", "remove", "s1", ts_a[0:32]) == 0 && ts_eq(ts_a[0:32], "437PEDJJ5C6IQQSRPW5ZHI2VB6RR346B"));
+    tk_check("action_id_verify", bfs_action_id_verify("key1", "app/cart", "add", "s1", "UFHCIM7YSZRRGIHBBW2KMBQR27MXJJYE") == 0 && bfs_action_id_verify("key2", "app/cart", "add", "s1", "UFHCIM7YSZRRGIHBBW2KMBQR27MXJJYE") == ERR_FULLSTACK_INVALID_ACTION_ID
+        && bfs_action_id_verify("key1", "app/cart", "add", "s2", "UFHCIM7YSZRRGIHBBW2KMBQR27MXJJYE") == ERR_FULLSTACK_INVALID_ACTION_ID && bfs_action_id_verify("key1", "app/cart", "add", "s1", "UFHCIM7YSZRRGIHBBW2KMBQR27MXJJYF") == ERR_FULLSTACK_INVALID_ACTION_ID && bfs_action_id_verify("key1", "app/cart", "add", "s1", "short") == ERR_FULLSTACK_INVALID_ACTION_ID);
+    tk_check("csrf_origin", bfs_csrf_check("https://app.example.org", "app.example.org", "", "") == 0 && bfs_csrf_check("https://evil.example", "app.example.org", "", "") == ERR_FULLSTACK_CSRF_ORIGIN_MISMATCH && bfs_csrf_check("https://x.cdn.example", "app.example.org", "a.example, *.cdn.example", "") == 0
+        && bfs_csrf_check("null", "app.example.org", "", "") != 0 && bfs_csrf_check("https://app.example.org@evil.example", "app.example.org", "", "") != 0 && bfs_csrf_check("https://app.example.org.evil.example", "app.example.org", "", "") != 0 && bfs_csrf_check("https://cdn.example", "h", "*.cdn.example", "") != 0);
+    tk_check("csrf_no_origin", bfs_csrf_check("", "h", "", "same-origin") == 0 && bfs_csrf_check("", "h", "", "none") == 0 && bfs_csrf_check("", "h", "", "cross-site") != 0 && bfs_csrf_check("", "h", "", "") != 0);
+    bfs_actions_init(&ts_t);
+    tk_check("register", bfs_action_register(&ts_t, "app/cart", "add") == 0 && bfs_action_register(&ts_t, "app/cart", "remove") == 0 && bfs_action_register(&ts_t, "app/cart", "add") == ERR_FULLSTACK_INVALID_ACTION_ID && bfs_action_register(&ts_t, "", "x") != 0 && ts_t.count == 2);
+    rq.method <- "POST"; rq.origin <- "https://h.example"; rq.host <- "h.example"; rq.allowed <- ""; rq.fetch_site <- ""; rq.content_type <- "application/json"; rq.header_id <- "437PEDJJ5C6IQQSRPW5ZHI2VB6RR346B";
+    rq.body <- "{}"; rq.body_limit <- 1048576; rq.key <- "key1"; rq.salt <- "s1";
+    tk_check("call_json", bfs_server_action_call(&rq, &ts_t, &idx) == 0 && idx == 1);
+    rq.content_type <- "multipart/form-data; boundary=x"; rq.body <- "--x\r\nContent-Disposition: form-data; name=\"$ACTION_ID_UFHCIM7YSZRRGIHBBW2KMBQR27MXJJYE\"\r\n\r\n\r\n--x--";
+    tk_check("call_form", bfs_server_action_call(&rq, &ts_t, &idx) == 0 && idx == 0);
+    rq.method <- "GET";
+    tk_check("call_method", bfs_server_action_call(&rq, &ts_t, &idx) == 405);
+    rq.method <- "POST"; rq.body_limit <- 10;
+    tk_check("call_size", bfs_server_action_call(&rq, &ts_t, &idx) == 413);
+    rq.body_limit <- 1048576; rq.origin <- "https://evil.example";
+    tk_check("call_origin", bfs_server_action_call(&rq, &ts_t, &idx) == ERR_FULLSTACK_CSRF_ORIGIN_MISMATCH);
+    rq.origin <- "https://h.example"; rq.content_type <- "application/json"; rq.header_id <- "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    tk_check("call_forged", bfs_server_action_call(&rq, &ts_t, &idx) == ERR_FULLSTACK_INVALID_ACTION_ID);
+    rq.content_type <- "application/xml";
+    tk_check("call_content_type", bfs_server_action_call(&rq, &ts_t, &idx) == ERR_FULLSTACK_ACTION_PAYLOAD_INVALID);
+    rq.content_type <- "multipart/form-data"; rq.body <- "no field";
+    tk_check("call_form_missing", bfs_server_action_call(&rq, &ts_t, &idx) == ERR_FULLSTACK_ACTION_PAYLOAD_INVALID);
+    bfs_cache_init(&ts_c);
+    tk_check("cache_hit_stale", bfs_cache_set(&ts_c, "/blog", "posts, home", "page-v1", 100, 60) == 0 && bfs_cache_get(&ts_c, "/blog", 150, ts_o[0:64], &n) == 0 && ts_eq(ts_o[0:n], "page-v1") && bfs_cache_get(&ts_c, "/blog", 160, ts_o[0:64], &n) == 1 && bfs_cache_get(&ts_c, "/none", 160, ts_o[0:64], &n) == 2);
+    tk_check("cache_tag_stale_then_expire", bfs_cache_set(&ts_c, "/about", "home", "about", 100, BFS_CACHE_FOREVER) == 0 && bfs_revalidate_tag(&ts_c, "home", 1) == 2 && bfs_cache_get(&ts_c, "/about", 101, ts_o[0:64], &n) == 1 && bfs_revalidate_tag(&ts_c, "posts", 0) == 1 && bfs_cache_get(&ts_c, "/blog", 101, ts_o[0:64], &n) == 2 && bfs_revalidate_tag(&ts_c, "unknown", 0) == 0);
+    tk_check("cache_path", bfs_cache_set(&ts_c, "/x", "", "x", 100, BFS_CACHE_FOREVER) == 0 && bfs_revalidate_path(&ts_c, "/x", 0) == 1 && bfs_revalidate_path(&ts_c, "/x", 0) == 0 && bfs_cache_get(&ts_c, "/x", 100, ts_o[0:64], &n) == 2);
+    tk_check("cache_refused", bfs_cache_set(&ts_c, "", "", "v", 1, 5) == ERR_FULLSTACK_CACHE_HANDLER_FAILED && bfs_cache_set(&ts_c, "k", "a,b,c,d,e", "v", 1, 5) == ERR_FULLSTACK_CACHE_HANDLER_FAILED && bfs_cache_set(&ts_c, "k\n", "", "v", 1, 5) == ERR_FULLSTACK_CACHE_HANDLER_FAILED && bfs_cache_set(&ts_c, "never", "", "v", 1, 0) == 0 && bfs_cache_get(&ts_c, "never", 1, ts_o[0:64], &n) == 2 && bfs_cache_get(&ts_c, "/about", 1, ts_o[0:3], &n) == ERR_FULLSTACK_CACHE_HANDLER_FAILED);
+    tk_check("cache_evicts_oldest", cache_fill() && bfs_cache_get(&ts_c, "ka", 1, ts_o[0:64], &n) == 2 && bfs_cache_get(&ts_c, "ku", 1, ts_o[0:64], &n) == 0);
+    tk_check("glob", bfs_mw_match("/dashboard/**", "/dashboard") == 1 && bfs_mw_match("/dashboard/**", "/dashboard/a/b") == 1 && bfs_mw_match("/blog/:slug", "/blog/x") == 1 && bfs_mw_match("/blog/:slug", "/blog") == 0 && bfs_mw_match("/blog/:slug", "/blog/x/y") == 0 && bfs_mw_match("/a/*/c", "/a/b/c") == 1 && bfs_mw_match("/", "/") == 1 && bfs_mw_match("/files/:p*", "/files") == 1 && bfs_mw_match("/api", "/apix") == 0);
+    tk_check("glob_hostile", bfs_mw_match("/**", "/a/../b") == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_mw_match("/**", "/a/%2e%2E/b") == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_mw_match("/**", "/a\\b") == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_mw_match("/**", "a") == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_mw_match("/**", "/a\nb") == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_mw_match("/**", "/./a") != 0);
+    rules[0].pattern <- "/admin/**"; rules[0].exclude <- "/admin/login, /admin/public/**"; rules[0].kind <- 2; rules[0].target <- "/login"; rules[0].code <- 307;
+    rules[1].pattern <- "/old/:x"; rules[1].exclude <- ""; rules[1].kind <- 1; rules[1].target <- "/new"; rules[1].code <- 0;
+    rules[2].pattern <- "/**"; rules[2].exclude <- ""; rules[2].kind <- 2; rules[2].target <- "//evil.example"; rules[2].code <- 302;
+    tk_check("middleware_decision", bfs_middleware_run(rules[0:3], "/admin/users", &kind, &idx) == 0 && kind == 2 && idx == 0 && bfs_middleware_run(rules[0:2], "/admin/login", &kind, &idx) == 0 && kind == 0 && idx == 2 && bfs_middleware_run(rules[0:2], "/admin/public/a/b", &kind, &idx) == 0 && kind == 0
+        && bfs_middleware_run(rules[0:3], "/old/z", &kind, &idx) == 0 && kind == 1 && idx == 1);
+    tk_check("middleware_open_redirect_refused", bfs_middleware_run(rules[0:3], "/other", &kind, &idx) == ERR_FULLSTACK_ROUTE_CONFLICT);
+    rules[2].target <- "https://ok.example/a"; rules[2].code <- 302;
+    tk_check("middleware_redirect_ok", bfs_middleware_run(rules[0:3], "/other", &kind, &idx) == 0 && kind == 2 && idx == 2);
+    rules[2].code <- 200;
+    tk_check("middleware_bad_code", bfs_middleware_run(rules[0:3], "/other", &kind, &idx) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_middleware_run(rules[0:3], "/a/../b", &kind, &idx) == ERR_FULLSTACK_ROUTE_CONFLICT);
+    widths[0] <- 320; widths[1] <- 640; widths[2] <- 1080;
+    tk_check("image_plan", bfs_asset_optimize("img/a.png", 640, 75, "image/avif,image/webp,*/*", widths[0:3], 4000, 3000, &plan) == 0 && plan.fmt == 2 && plan.width == 640 && bfs_asset_optimize("img/a.png", 640, 75, "image/webp", widths[0:3], 100, 100, &plan) == 0 && plan.fmt == 1
+        && bfs_asset_optimize("img/a.png", 640, 75, "image/png", widths[0:3], 100, 100, &plan) == 0 && plan.fmt == 0 && bfs_image_cache_control().len == 35);
+    tk_check("image_key_content_addressed", bfs_asset_optimize("img/a.png", 640, 75, "", widths[0:3], 10, 10, &plan) == 0 && image_key("img/a.png", 640, 75) == plan.key && image_key("img/b.png", 640, 75) != plan.key && image_key("img/a.png", 320, 75) != plan.key && image_key("img/a.png", 640, 76) != plan.key);
+    tk_check("image_refused", bfs_asset_optimize("img/a.png", 641, 75, "", widths[0:3], 10, 10, &plan) == ERR_FULLSTACK_ASSET_OPTIMIZE_FAILED && bfs_asset_optimize("img/a.png", 640, 0, "", widths[0:3], 10, 10, &plan) != 0 && bfs_asset_optimize("img/a.png", 640, 101, "", widths[0:3], 10, 10, &plan) != 0
+        && bfs_asset_optimize("../etc/passwd", 640, 75, "", widths[0:3], 10, 10, &plan) != 0 && bfs_asset_optimize("/etc/passwd", 640, 75, "", widths[0:3], 10, 10, &plan) != 0 && bfs_asset_optimize("a\\b", 640, 75, "", widths[0:3], 10, 10, &plan) != 0
+        && bfs_asset_optimize("big.png", 640, 75, "", widths[0:3], 10001, 10000, &plan) != 0 && bfs_asset_optimize("big.png", 640, 75, "", widths[0:3], 10000, 10000, &plan) == 0 && bfs_asset_optimize("big.png", 640, 75, "", widths[0:3], 0, 10, &plan) != 0 && bfs_asset_optimize("big.png", 640, 75, "", widths[0:3], 18446744073709551615, 2, &plan) != 0);
+    tk_check("export_paths", export("/", false, "", "index.html") && export("/blog", false, "", "blog.html") && export("/blog/", false, "", "blog.html") && export("/blog/a", true, "", "blog/a/index.html") && export("/blog", false, "/docs/", "docs/blog.html") && export("/", false, "site", "site/index.html"));
+    tk_check("export_refused", bfs_static_export(3, "/x", false, "", ts_o[0:64], &n) == ERR_FULLSTACK_STATIC_EXPORT_UNSUPPORTED && bfs_static_export(4, "/x", false, "", ts_o[0:64], &n) != 0 && bfs_static_export(0, "/blog/[slug]", false, "", ts_o[0:64], &n) == ERR_FULLSTACK_STATIC_EXPORT_UNSUPPORTED && bfs_static_export(0, "/a/../b", false, "", ts_o[0:64], &n) == ERR_FULLSTACK_ROUTE_CONFLICT
+        && bfs_static_export(0, "x", false, "", ts_o[0:64], &n) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_static_export(0, "/x", false, "../out", ts_o[0:64], &n) == ERR_FULLSTACK_ROUTE_CONFLICT && bfs_static_export(0, "/blog", false, "", ts_o[0:3], &n) == ERR_FULLSTACK_STATIC_EXPORT_UNSUPPORTED && bfs_static_export(2, "/p", false, "", ts_o[0:64], &n) == 0);
+    $ret tk_finish();
+}

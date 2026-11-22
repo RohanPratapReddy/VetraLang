@@ -1,0 +1,64 @@
+$lang: 1;
+# otp.vtra : TOTP / HOTP verification (RFC 4226, RFC 6238) with a replay guard, and single use recovery codes.
+#   boa_totp_verify(uint64 alg, &[uint8] key, uint64 now, uint64 period, uint64 digits, uint64 skew, uint64 code, uint64 last_step, &uint64 step) -> int64
+#       alg 0 SHA-1, 1 SHA-256, 2 SHA-512 (the three of RFC 6238); steps now/period - skew .. + skew are tried (all of them, no early exit); a step at or below last_step is a replay;
+#       ERR_ORM_AUTH_TOTP_CODE_INVALID on no match or replay; step receives the matched step; digits 6..9; period 1..3600, skew at most 5
+#   boa_recovery_code_new(&[uint8] rnd, &[uint8] out) -> int64      10 base32 characters from 6 random bytes (out 10 bytes; rnd at least 6 bytes), 48 bits of entropy rounded to 50
+#   boa_recovery_code_hash(&[uint8] code, &[uint8] out) -> int64    SHA-256 of the upper case code; out 32 bytes; stored instead of the code
+#   boa_recovery_code_check(&[uint8] code, &[uint8] stored) -> bool constant time; the caller deletes the stored hash on success (single use)
+$import: $cr::core;
+$import: $cr::primitives;
+$import: ../errors;
+$import: ../core;
+$import: ./text;
+
+$fn:"boa_otp_hash"(uint64 alg) -> HashAlg {
+    $if (alg == 1) { $ret HashAlg::Sha256; }
+    $if (alg == 2) { $ret HashAlg::Sha512; }
+    $ret HashAlg::Sha1Legacy;
+}
+
+$fn:"boa_totp_verify"(uint64 alg, &[uint8] key, uint64 now, uint64 period, uint64 digits, uint64 skew, uint64 code, uint64 last_step, &uint64 step) -> int64 {
+    $var: uint64 base <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 hit <- 0;
+    $var: uint64 hs <- 0;
+    $if (alg > 2 || period == 0 || period > 3600 || digits < 6 || digits > 9 || skew > 5) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    base <- boa_totp_counter(now, period);
+    $while (d <= skew * 2) {
+        $if (base + d >= skew) {
+            s <- base + d - skew;
+            $if (hotp_verify(boa_otp_hash(alg), key, s, digits, code) == 0 && boa_totp_step_ok(s, last_step)) { hit <- 1; hs <- s; }
+        }
+        d += 1;
+    }
+    $if (hit == 0) { $ret ERR_ORM_AUTH_TOTP_CODE_INVALID; }
+    *step <- hs;
+    $ret 0;
+}
+
+$fn:"boa_recovery_code_new"(&[uint8] rnd, &[uint8] out) -> int64 {
+    $var: uint64 n <- 0;
+    $if (rnd.len < 6 || out.len < 10) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (!boa_base32_encode(rnd[0:6], out[0:10], &n) || n != 10) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_recovery_code_hash"(&[uint8] code, &[uint8] out) -> int64 {
+    $var: Arr[uint8:32] up;
+    $var: uint64 i <- 0;
+    $if (code.len == 0 || code.len > 32 || out.len < 32) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $while (i < code.len) {
+        $if (code[i] >= 'a' && code[i] <= 'z') { up[i] <- code[i] - 32; } $else { up[i] <- code[i]; }
+        i += 1;
+    }
+    $if (hash_oneshot(HashAlg::Sha256, up[0:code.len], out[0:32]) != 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_recovery_code_check"(&[uint8] code, &[uint8] stored) -> bool {
+    $var: Arr[uint8:32] h;
+    $if (stored.len != 32 || boa_recovery_code_hash(code, h[0:32]) != 0) { $ret false; }
+    $ret constant_time_compare(h[0:32], stored);
+}

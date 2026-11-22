@@ -1,0 +1,179 @@
+$lang: 1;
+# dialog.vtra : file dialogs as the xdg-desktop-portal FileChooser protocol over the D-Bus codec: the request calls and the decoding of the Response signal.
+#   dialog kinds BDSK_DLG_OPEN 0, BDSK_DLG_SAVE 1, BDSK_DLG_DIR 2
+#   bdsk_dialog_open(uint64 kind, &[uint8] title, &[uint8] filters, bool multiple, &[uint8] current_name, uint64 serial, &[uint8] out, &uint64 n) -> int64
+#       OpenFile (open, dir: option directory) or SaveFile (current_name) on org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop interface org.freedesktop.portal.FileChooser, parent window "" ;
+#       filters: lines  "Name|*.ext;*.ext2"  separated by line feeds (at most 8 filters, 8 patterns each, names without control bytes), sent as a(sa(us)) with glob patterns (type 0); open only: multiple;
+#       ERR_DESKTOP_IPC_PAYLOAD_INVALID for a bad kind, title (1..256), filter or when out is too small
+#   bdsk_dialog_response(&[uint8] body, &[uint8] path, &uint64 n) -> int64
+#       body of the Response signal (u a{sv}): code 0 with the first file:// uri of "uris" decoded to a path (percent escapes, absolute, no NUL, no ..); code 1 is ERR_DESKTOP_CANCELLED, code 2 ERR_DESKTOP_IO_ERRNO;
+#       a truncated or malformed body, a foreign scheme or an unusable path: ERR_DESKTOP_IPC_PAYLOAD_INVALID
+$import: ../errors;
+$import: ../bytes;
+$import: ./dbus;
+
+$const: uint64 BDSK_DLG_OPEN <- 0;
+$const: uint64 BDSK_DLG_SAVE <- 1;
+$const: uint64 BDSK_DLG_DIR <- 2;
+
+# one filter line: name, patterns; writes struct (s, a(us))
+$fn:"bdsk_dialog_filter_put"(&BdskDb w, &[uint8] line) -> bool {
+    $var: uint64 bar <- 0;
+    $var: uint64 lp <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 np <- 0;
+    $while (bar < line.len && line[bar] != '|') { bar += 1; }
+    $if (bar == 0 || bar + 1 >= line.len || bdsk_has_ctl(line)) { $ret false; }
+    bdsk_db_pad(w, 8);
+    bdsk_db_str(w, line[0:bar]);
+    bdsk_db_arr_begin(w, 8, &lp, &st);
+    s <- bar + 1; i <- s;
+    $while (i <= line.len) {
+        $if (i == line.len || line[i] == ';') {
+            $if (i == s || np >= 8) { $ret false; }
+            bdsk_db_pad(w, 8); bdsk_db_u32(w, 0); bdsk_db_str(w, line[s:i]);
+            np += 1; s <- i + 1;
+        }
+        i += 1;
+    }
+    bdsk_db_arr_end(w, lp, st);
+    $ret true;
+}
+
+$fn:"bdsk_dialog_open"(uint64 kind, &[uint8] title, &[uint8] filters, bool multiple, &[uint8] current_name, uint64 serial, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:3072] b;
+    $var: BdskDb w;
+    $var: uint64 lp <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 flp <- 0;
+    $var: uint64 fst <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 nf <- 0;
+    *n <- 0;
+    $if (kind > 2 || title.len == 0 || title.len > 256 || bdsk_has_ctl(title) || bdsk_has_ctl(current_name) || current_name.len > 255) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    bdsk_db_init(&w, b[0:3072]);
+    bdsk_db_str(&w, ""); bdsk_db_str(&w, title);
+    bdsk_db_arr_begin(&w, 8, &lp, &st);
+    $if (kind != BDSK_DLG_SAVE && multiple) { bdsk_db_pad(&w, 8); bdsk_db_str(&w, "multiple"); bdsk_db_var_bool(&w, 1); }
+    $if (kind == BDSK_DLG_DIR) { bdsk_db_pad(&w, 8); bdsk_db_str(&w, "directory"); bdsk_db_var_bool(&w, 1); }
+    $if (kind == BDSK_DLG_SAVE && current_name.len > 0) { bdsk_db_pad(&w, 8); bdsk_db_str(&w, "current_name"); bdsk_db_var_str(&w, current_name); }
+    $if (filters.len > 0) {
+        bdsk_db_pad(&w, 8); bdsk_db_str(&w, "filters"); bdsk_db_sig(&w, "a(sa(us))");
+        bdsk_db_arr_begin(&w, 8, &flp, &fst);
+        i <- 0; s <- 0;
+        $while (i <= filters.len) {
+            $if (i == filters.len || filters[i] == 10) {
+                $if (nf >= 8 || !bdsk_dialog_filter_put(&w, filters[s:i])) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+                nf += 1; s <- i + 1;
+            }
+            i += 1;
+        }
+        bdsk_db_arr_end(&w, flp, fst);
+    }
+    bdsk_db_arr_end(&w, lp, st);
+    $if (w.err != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if (kind == BDSK_DLG_SAVE) {
+        $ret bdsk_dbus_method_call(out, n, serial, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", "SaveFile", "ssa{sv}", b[0:w.len]);
+    }
+    $ret bdsk_dbus_method_call(out, n, serial, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", "OpenFile", "ssa{sv}", b[0:w.len]);
+}
+
+$fn:"bdsk_rd_u32"(&[uint8] b, &uint64 at, &uint64 v) -> bool {
+    $var: uint64 p <- (*at + 3) & ~3;
+    $if (p + 4 > b.len) { $ret false; }
+    *v <- (b[p] as uint64) | ((b[p + 1] as uint64) <&s 8) | ((b[p + 2] as uint64) <&s 16) | ((b[p + 3] as uint64) <&s 24);
+    *at <- p + 4;
+    $ret true;
+}
+
+# a string at *at: start and length; the NUL after it is checked
+$fn:"bdsk_rd_str"(&[uint8] b, &uint64 at, &uint64 s, &uint64 l) -> bool {
+    $var: uint64 n <- 0;
+    $if (!bdsk_rd_u32(b, at, &n) || n > b.len || *at + n + 1 > b.len || b[*at + n] != 0) { $ret false; }
+    *s <- *at; *l <- n; *at <- *at + n + 1;
+    $ret true;
+}
+
+$fn:"bdsk_dialog_uri_path"(&[uint8] uri, &[uint8] path, &uint64 n) -> int64 {
+    $var: &[uint8] pre <- "file://";
+    $var: uint64 i <- pre.len;
+    $var: uint64 o <- 0;
+    $var: int64 h <- 0;
+    $var: int64 l <- 0;
+    $var: uint64 c <- 0;
+    *n <- 0;
+    $if (uri.len <= pre.len || !bdsk_eq(uri[0:pre.len], pre) || uri[i] != '/') { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i < uri.len) {
+        c <- uri[i] as uint64;
+        $if (c == '%') {
+            $if (i + 2 >= uri.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            h <- bdsk_hex(uri[i + 1] as uint64); l <- bdsk_hex(uri[i + 2] as uint64);
+            $if (h < 0 || l < 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            c <- ((h * 16) + l) as uint64; i += 2;
+        }
+        $if (c == 0 || o >= path.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        path[o] <- c as uint8; o += 1; i += 1;
+    }
+    i <- 0;
+    $while (i + 2 < o) {
+        $if (path[i] == '/' && path[i + 1] == '.' && path[i + 2] == '.' && (i + 3 == o || path[i + 3] == '/')) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        i += 1;
+    }
+    *n <- o;
+    $ret 0;
+}
+
+$fn:"bdsk_hex"(uint64 c) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A' + 10) as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a' + 10) as int64; }
+    $ret -1;
+}
+
+$fn:"bdsk_dialog_response"(&[uint8] body, &[uint8] path, &uint64 n) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 code <- 0;
+    $var: uint64 alen <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 ks <- 0;
+    $var: uint64 kl <- 0;
+    $var: uint64 ss <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 cnt <- 0;
+    $var: uint64 vlen <- 0;
+    $var: uint64 v <- 0;
+    *n <- 0;
+    $if (!bdsk_rd_u32(body, &at, &code)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if (code == 1) { $ret ERR_DESKTOP_CANCELLED; }
+    $if (code != 0) { $ret ERR_DESKTOP_IO_ERRNO; }
+    $if (!bdsk_rd_u32(body, &at, &alen)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    at <- (at + 7) & ~7;
+    end <- at + alen;
+    $if (end > body.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (at < end) {
+        at <- (at + 7) & ~7;
+        $if (!bdsk_rd_str(body, &at, &ks, &kl) || at >= body.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        vlen <- body[at] as uint64; at += 1;
+        $if (at + vlen + 1 > body.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        $if (vlen == 2 && body[at] == 'a' && body[at + 1] == 's') {
+            at += 3;
+            $if (!bdsk_rd_u32(body, &at, &cnt)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            $if (bdsk_eq(body[ks:ks + kl], "uris")) {
+                $if (cnt == 0 || !bdsk_rd_str(body, &at, &ss, &sl)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+                $ret bdsk_dialog_uri_path(body[ss:ss + sl], path, n);
+            }
+            at += cnt;
+        } $else $if (vlen == 1 && (body[at] == 's' || body[at] == 'o')) {
+            at += 2;
+            $if (!bdsk_rd_str(body, &at, &ss, &sl)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        } $else $if (vlen == 1 && (body[at] == 'u' || body[at] == 'b' || body[at] == 'i')) {
+            at += 2;
+            $if (!bdsk_rd_u32(body, &at, &v)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        } $else $if (vlen == 1 && body[at] == 'y') { at += 3; }
+        $else { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    }
+    $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID;
+}

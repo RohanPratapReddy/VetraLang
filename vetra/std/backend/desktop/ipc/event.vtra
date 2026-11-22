@@ -1,0 +1,112 @@
+$lang: 1;
+# event.vtra : events (native to webview and back) in a bounded queue, and back-pressured channels.
+#   bdsk_event_name_ok(&[uint8] n) -> bool        [A-Za-z0-9_/:-]{1,128}
+#   bdsk_json_balanced(&[uint8] j) -> bool        non empty, at most 4096 bytes, no raw control byte inside a string, brackets and braces balanced outside strings, strings closed
+#   $struct:BdskEvents { data head tail count }   ring of frames  [name_len u8][payload_len u16 big endian][name][payload] in 4096 bytes (name_len limited to 128 here: names longer than 128 are refused)
+#   bdsk_event_emit(&BdskEvents q, &[uint8] name, &[uint8] payload) -> int64      ERR_DESKTOP_IPC_PAYLOAD_INVALID for a bad name or payload; ERR_DESKTOP_IO_ERRNO when the queue is full
+#   bdsk_event_next(&BdskEvents q, &[uint8] name, &uint64 nl, &[uint8] payload, &uint64 pl) -> int64     0 and the frame, 1 when empty; ERR_DESKTOP_IPC_PAYLOAD_INVALID when a buffer is too small (the frame stays)
+#   $struct:BdskChan { window sent acked closed }   bdsk_channel_init(&BdskChan c, uint64 window)
+#   bdsk_channel_send(&BdskChan c, &uint64 seq) -> int64   0 with the sequence number; 1 when the ack window is full (wait); ERR_DESKTOP_CANCELLED once closed
+#   bdsk_channel_ack(&BdskChan c, uint64 upto) -> int64     acknowledges frames below upto; ERR_DESKTOP_IPC_PAYLOAD_INVALID for upto beyond what was sent or behind what was acked
+#   bdsk_channel_close(&BdskChan c)
+$import: ../errors;
+$import: ../bytes;
+
+$fn:"bdsk_event_name_ok"(&[uint8] n) -> bool {
+    $var: uint64 i <- 0;
+    $if (n.len == 0 || n.len > 128) { $ret false; }
+    $while (i < n.len) {
+        $if (!((n[i] >= 'a' && n[i] <= 'z') || (n[i] >= 'A' && n[i] <= 'Z') || (n[i] >= '0' && n[i] <= '9') || n[i] == '_' || n[i] == '/' || n[i] == ':' || n[i] == '-')) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"bdsk_json_balanced"(&[uint8] j) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 depth <- 0;
+    $var: Arr[uint8:64] stack;
+    $if (j.len == 0 || j.len > 4096) { $ret false; }
+    $while (i < j.len) {
+        $if (j[i] == '"') {
+            i += 1;
+            $while (i < j.len && j[i] != '"') {
+                $if (j[i] < 32) { $ret false; }
+                $if (j[i] == '\\') { i += 1; }
+                i += 1;
+            }
+            $if (i >= j.len) { $ret false; }
+        } $else $if (j[i] == '{' || j[i] == '[') {
+            $if (depth >= 64) { $ret false; }
+            stack[depth] <- j[i]; depth += 1;
+        } $else $if (j[i] == '}' || j[i] == ']') {
+            $if (depth == 0) { $ret false; }
+            depth -= 1;
+            $if ((j[i] == '}' && stack[depth] != '{') || (j[i] == ']' && stack[depth] != '[')) { $ret false; }
+        } $else $if (j[i] < 32 && j[i] != 9 && j[i] != 10 && j[i] != 13) { $ret false; }
+        i += 1;
+    }
+    $ret depth == 0;
+}
+
+$struct:BdskEvents {
+    Arr[uint8:4096] data;
+    uint64 head;
+    uint64 tail;
+    uint64 count;
+}
+
+$fn:"bdsk_ev_put"(&BdskEvents q, uint64 b) { q.data[q.tail % 4096] <- b as uint8; q.tail += 1; $ret; }
+$fn:"bdsk_ev_get"(&BdskEvents q, uint64 at) -> uint64 { $ret q.data[(q.head + at) % 4096] as uint64; }
+
+$fn:"bdsk_event_emit"(&BdskEvents q, &[uint8] name, &[uint8] payload) -> int64 {
+    $var: uint64 need <- 3 + name.len + payload.len;
+    $var: uint64 i <- 0;
+    $if (!bdsk_event_name_ok(name) || !bdsk_json_balanced(payload)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if (q.tail - q.head + need > 4096) { $ret ERR_DESKTOP_IO_ERRNO; }
+    bdsk_ev_put(q, name.len); bdsk_ev_put(q, payload.len >&s 8); bdsk_ev_put(q, payload.len & 255);
+    $while (i < name.len) { bdsk_ev_put(q, name[i] as uint64); i += 1; }
+    i <- 0;
+    $while (i < payload.len) { bdsk_ev_put(q, payload[i] as uint64); i += 1; }
+    q.count += 1;
+    $ret 0;
+}
+
+$fn:"bdsk_event_next"(&BdskEvents q, &[uint8] name, &uint64 nl, &[uint8] payload, &uint64 pl) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 i <- 0;
+    $if (q.count == 0) { $ret 1; }
+    n <- bdsk_ev_get(q, 0); p <- (bdsk_ev_get(q, 1) <&s 8) | bdsk_ev_get(q, 2);
+    $if (name.len < n || payload.len < p) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i < n) { name[i] <- bdsk_ev_get(q, 3 + i) as uint8; i += 1; }
+    i <- 0;
+    $while (i < p) { payload[i] <- bdsk_ev_get(q, 3 + n + i) as uint8; i += 1; }
+    q.head += 3 + n + p; q.count -= 1;
+    *nl <- n; *pl <- p;
+    $ret 0;
+}
+
+$struct:BdskChan {
+    uint64 window;
+    uint64 sent;
+    uint64 acked;
+    uint64 closed;
+}
+
+$fn:"bdsk_channel_init"(&BdskChan c, uint64 window) { c.window <- window; c.sent <- 0; c.acked <- 0; c.closed <- 0; $ret; }
+
+$fn:"bdsk_channel_send"(&BdskChan c, &uint64 seq) -> int64 {
+    $if (c.closed == 1) { $ret ERR_DESKTOP_CANCELLED; }
+    $if (c.sent - c.acked >= c.window) { $ret 1; }
+    *seq <- c.sent; c.sent += 1;
+    $ret 0;
+}
+
+$fn:"bdsk_channel_ack"(&BdskChan c, uint64 upto) -> int64 {
+    $if (upto > c.sent || upto < c.acked) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    c.acked <- upto;
+    $ret 0;
+}
+
+$fn:"bdsk_channel_close"(&BdskChan c) { c.closed <- 1; $ret; }

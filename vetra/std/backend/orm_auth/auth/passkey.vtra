@@ -1,0 +1,195 @@
+$lang: 1;
+# passkey.vtra : WebAuthn (W3C level 2) registration and assertion for Ed25519 credentials (COSE alg -8), with a CBOR reader for the attestation object and the credential key.
+#   $struct:BoaPasskey { cred_id[64] cred_len pk[32] sign_count }
+#   boa_cbor_head(&[uint8] b, uint64 i, &uint64 major, &uint64 arg, &uint64 next) -> bool    one item head (RFC 8949); indefinite lengths and reserved forms are refused
+#   boa_cbor_skip(&[uint8] b, uint64 i, &uint64 next) -> bool                               a whole item (nesting up to 16)
+#   boa_cbor_map_find(&[uint8] b, uint64 i, uint64 key_major, &[uint8] key_text, int64 key_int, &uint64 vpos) -> int64   0 found (vpos: start of the value), 1 absent, ERR_ORM_AUTH_VALIDATION_FAILED malformed; key_major 3 text key, 0 or 1 integer key
+#   boa_passkey_register(&BoaPasskey p, &[uint8] rp_id, &[uint8] origin, &[uint8] challenge, &[uint8] client_data, &[uint8] att_object) -> int64
+#       clientData type webauthn.create, challenge (base64url) and origin equal; attestation format "none" only (other formats: ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED); authenticator data: rpIdHash = SHA-256(rp_id), user present and attested data flags, credential id and an OKP Ed25519 COSE key
+#   boa_passkey_assert(&BoaPasskey p, &[uint8] rp_id, &[uint8] origin, &[uint8] challenge, &[uint8] client_data, &[uint8] auth_data, &[uint8] sig) -> int64
+#       type webauthn.get, challenge, origin, rpIdHash, user present; signature over auth_data || SHA-256(client_data); the counter must grow when either side is not zero (clone detection), then it is stored
+$import: $cr::core;
+$import: $cr::primitives;
+$import: ../errors;
+$import: ../core;
+$import: ../token/urltext;
+$import: ../token/json;
+$import: ./text;
+
+$struct:BoaPasskey {
+    Arr[uint8:64] cred_id;
+    uint64 cred_len;
+    Arr[uint8:32] pk;
+    uint64 sign_count;
+}
+
+$fn:"boa_cbor_head"(&[uint8] b, uint64 i, &uint64 major, &uint64 arg, &uint64 next) -> bool {
+    $var: uint64 ib <- 0;
+    $var: uint64 ai <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $if (i >= b.len) { $ret false; }
+    ib <- b[i] as uint64;
+    ai <- ib & 31;
+    *major <- ib >&s 5;
+    $if (ai < 24) { *arg <- ai; *next <- i + 1; $ret true; }
+    $if (ai > 27) { $ret false; }
+    k <- 1 <&s (ai - 24);
+    $if (i + 1 + k > b.len) { $ret false; }
+    v <- 0;
+    $var: uint64 j <- 0;
+    $while (j < k) { v <- (v <&s 8) | (b[i + 1 + j] as uint64); j += 1; }
+    *arg <- v; *next <- i + 1 + k;
+    $ret true;
+}
+
+$fn:"boa_cbor_skip_d"(&[uint8] b, uint64 i, &uint64 next, uint64 depth) -> bool {
+    $var: uint64 mj <- 0;
+    $var: uint64 arg <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 c <- 0;
+    $if (depth > 16 || !boa_cbor_head(b, i, &mj, &arg, &p)) { $ret false; }
+    $if (mj == 0 || mj == 1 || mj == 7) { *next <- p; $ret true; }
+    $if (mj == 2 || mj == 3) {
+        $if (arg > b.len || p + arg > b.len) { $ret false; }
+        *next <- p + arg; $ret true;
+    }
+    $if (mj == 6) { $ret boa_cbor_skip_d(b, p, next, depth + 1); }
+    $if (arg > b.len) { $ret false; }
+    c <- arg;
+    $if (mj == 5) { c <- arg * 2; }
+    $while (c > 0) {
+        $if (!boa_cbor_skip_d(b, p, &p, depth + 1)) { $ret false; }
+        c -= 1;
+    }
+    *next <- p;
+    $ret true;
+}
+
+$fn:"boa_cbor_skip"(&[uint8] b, uint64 i, &uint64 next) -> bool { $ret boa_cbor_skip_d(b, i, next, 0); }
+
+$fn:"boa_cbor_map_find"(&[uint8] b, uint64 i, uint64 key_major, &[uint8] key_text, int64 key_int, &uint64 vpos) -> int64 {
+    $var: uint64 mj <- 0;
+    $var: uint64 arg <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 kp <- 0;
+    $var: uint64 km <- 0;
+    $var: uint64 ka <- 0;
+    $var: uint64 kn <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 end <- 0;
+    $var: bool match <- false;
+    $if (!boa_cbor_head(b, i, &mj, &arg, &p) || mj != 5 || arg > b.len) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    n <- arg;
+    $while (n > 0) {
+        kp <- p;
+        $if (!boa_cbor_head(b, kp, &km, &ka, &kn)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        match <- false;
+        $if (key_major == 3 && km == 3) {
+            $if (kn + ka > b.len) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+            match <- boa_eq(b[kn:kn + ka], key_text);
+        }
+        $if (key_major == 0 && km == 0 && key_int >= 0 && ka == (key_int as uint64)) { match <- true; }
+        $if (key_major == 1 && km == 1 && key_int < 0 && ka == ((0 - 1 - key_int) as uint64)) { match <- true; }
+        $if (!boa_cbor_skip(b, kp, &p)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        $if (match) { *vpos <- p; $ret 0; }
+        $if (!boa_cbor_skip(b, p, &end)) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+        p <- end;
+        n -= 1;
+    }
+    $ret 1;
+}
+
+# the byte or text string at position pos: its start and length
+$fn:"boa_cbor_string"(&[uint8] b, uint64 pos, uint64 want_major, &uint64 start, &uint64 len) -> bool {
+    $var: uint64 mj <- 0;
+    $var: uint64 arg <- 0;
+    $var: uint64 p <- 0;
+    $if (!boa_cbor_head(b, pos, &mj, &arg, &p) || mj != want_major || arg > b.len || p + arg > b.len) { $ret false; }
+    *start <- p; *len <- arg;
+    $ret true;
+}
+
+# clientDataJSON checks: type, challenge (base64url of the raw challenge), origin
+$fn:"boa_passkey_client_check"(&[uint8] cd, &[uint8] type_name, &[uint8] origin, &[uint8] challenge) -> int64 {
+    $var: Arr[uint8:96] ch;
+    $var: Arr[uint8:96] enc;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 n <- 0;
+    $if (boa_json_member(cd, "type", &vs, &ve) != 0 || !boa_json_str_is(cd[vs:ve], type_name)) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (boa_json_member(cd, "origin", &vs, &ve) != 0 || !boa_json_str_is(cd[vs:ve], origin)) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (challenge.len < 16 || challenge.len > 64) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (boa_urltext_encode(challenge, enc[0:96], &n) != 0) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (boa_json_member(cd, "challenge", &vs, &ve) != 0 || !boa_json_str_is(cd[vs:ve], enc[0:n])) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_passkey_authdata_check"(&[uint8] ad, &[uint8] rp_id, uint64 need_flags) -> int64 {
+    $var: Arr[uint8:32] h;
+    $if (ad.len < 37 || hash_oneshot(HashAlg::Sha256, rp_id, h[0:32]) != 0) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (!boa_eq(ad[0:32], h[0:32])) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if ((ad[32] as uint64 & need_flags) != need_flags) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $ret 0;
+}
+
+$fn:"boa_passkey_counter"(&[uint8] ad) -> uint64 {
+    $ret ((ad[33] as uint64) <&s 24) | ((ad[34] as uint64) <&s 16) | ((ad[35] as uint64) <&s 8) | (ad[36] as uint64);
+}
+
+$fn:"boa_passkey_register"(&BoaPasskey p, &[uint8] rp_id, &[uint8] origin, &[uint8] challenge, &[uint8] client_data, &[uint8] att_object) -> int64 {
+    $var: uint64 vpos <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 clen <- 0;
+    $var: uint64 cp <- 0;
+    $var: uint64 xs <- 0;
+    $var: uint64 xl <- 0;
+    $var: uint64 mj <- 0;
+    $var: uint64 arg <- 0;
+    $var: uint64 nx <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- boa_passkey_client_check(client_data, "webauthn.create", origin, challenge);
+    $if (st != 0) { $ret st; }
+    $if (boa_cbor_map_find(att_object, 0, 3, "fmt", 0, &vpos) != 0 || !boa_cbor_string(att_object, vpos, 3, &s, &l) || !boa_eq(att_object[s:s + l], "none")) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (boa_cbor_map_find(att_object, 0, 3, "authData", 0, &vpos) != 0 || !boa_cbor_string(att_object, vpos, 2, &s, &l)) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $var: &[uint8] ad <- att_object[s:s + l];
+    st <- boa_passkey_authdata_check(ad, rp_id, 65);
+    $if (st != 0) { $ret st; }
+    $if (ad.len < 55) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    clen <- ((ad[53] as uint64) <&s 8) | (ad[54] as uint64);
+    $if (clen == 0 || clen > 64 || 55 + clen >= ad.len) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    cp <- 55 + clen;
+    $if (boa_cbor_map_find(ad, cp, 0, "", 1, &vpos) != 0 || !boa_cbor_head(ad, vpos, &mj, &arg, &nx) || mj != 0 || arg != 1) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (boa_cbor_map_find(ad, cp, 0, "", 3, &vpos) != 0 || !boa_cbor_head(ad, vpos, &mj, &arg, &nx) || mj != 1 || arg != 7) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (boa_cbor_map_find(ad, cp, 1, "", 0 - 1, &vpos) != 0 || !boa_cbor_head(ad, vpos, &mj, &arg, &nx) || mj != 0 || arg != 6) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (boa_cbor_map_find(ad, cp, 1, "", 0 - 2, &vpos) != 0 || !boa_cbor_string(ad, vpos, 2, &xs, &xl) || xl != 32) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $while (i < clen) { p.cred_id[i] <- ad[55 + i]; i += 1; }
+    p.cred_len <- clen; i <- 0;
+    $while (i < 32) { p.pk[i] <- ad[xs + i]; i += 1; }
+    p.sign_count <- boa_passkey_counter(ad);
+    $ret 0;
+}
+
+$fn:"boa_passkey_assert"(&BoaPasskey p, &[uint8] rp_id, &[uint8] origin, &[uint8] challenge, &[uint8] client_data, &[uint8] auth_data, &[uint8] sig) -> int64 {
+    $var: Arr[uint8:400] msg;
+    $var: Arr[uint8:32] pk;
+    $var: uint64 o <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 cnt <- 0;
+    $var: int64 st <- boa_passkey_client_check(client_data, "webauthn.get", origin, challenge);
+    $if (st != 0) { $ret st; }
+    st <- boa_passkey_authdata_check(auth_data, rp_id, 1);
+    $if (st != 0) { $ret st; }
+    $if (sig.len != 64 || auth_data.len + 32 > 400) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    cnt <- boa_passkey_counter(auth_data);
+    $if ((cnt != 0 || p.sign_count != 0) && cnt <= p.sign_count) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (!boa_put(msg[0:400], &o, auth_data)) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    $if (hash_oneshot(HashAlg::Sha256, client_data, msg[o:o + 32]) != 0) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    o += 32;
+    $while (i < 32) { pk[i] <- p.pk[i]; i += 1; }
+    $if (ed25519_verify(pk[0:32], msg[0:o], sig) != 0) { $ret ERR_ORM_AUTH_PASSKEY_CHALLENGE_FAILED; }
+    p.sign_count <- cnt;
+    $ret 0;
+}

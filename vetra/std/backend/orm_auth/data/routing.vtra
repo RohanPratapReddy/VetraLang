@@ -1,0 +1,86 @@
+$lang: 1;
+# routing.vtra : database routing by model and operation, and the model signal registry (handlers are ids the caller dispatches; no closures are stored).
+#   $struct:BoaRoute { model read_db write_db }          model index, or BOA_ROUTE_ANY for every model
+#   boa_router_db(&[BoaRoute] routes, uint64 model, bool write, uint64 default_db) -> uint64     first route of the model, then the first any-model route, then default_db; write picks write_db, read picks read_db
+#   signal kinds BOA_SIG_PRE_SAVE 1, POST_SAVE 2, PRE_DELETE 3, POST_DELETE 4
+#   $struct:BoaSignals { kinds[32] models[32] handlers[32] count next_id }
+#   boa_signal_init(&BoaSignals g)
+#   boa_signal_connect(&BoaSignals g, uint64 kind, uint64 model, uint64 handler) -> int64   registers (BOA_ROUTE_ANY: every model); the same triple twice is refused; ERR_ORM_AUTH_VALIDATION_FAILED for a bad kind or a full table
+#   boa_signal_disconnect(&BoaSignals g, uint64 kind, uint64 model, uint64 handler) -> int64   0, or ERR_ORM_AUTH_NO_RESULT_FOUND
+#   boa_signal_dispatch(&BoaSignals g, uint64 kind, uint64 model, &[uint64] out) -> uint64     the handler ids in registration order that apply; at most out.len are stored, the total count is returned
+$import: ../errors;
+
+$const: uint64 BOA_ROUTE_ANY <- 0xFFFFFFFFFFFFFFFF;
+$const: uint64 BOA_SIG_PRE_SAVE <- 1;
+$const: uint64 BOA_SIG_POST_SAVE <- 2;
+$const: uint64 BOA_SIG_PRE_DELETE <- 3;
+$const: uint64 BOA_SIG_POST_DELETE <- 4;
+
+$struct:BoaRoute {
+    uint64 model;
+    uint64 read_db;
+    uint64 write_db;
+}
+
+$fn:"boa_router_db"(&[BoaRoute] routes, uint64 model, bool write, uint64 default_db) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: int64 any <- -1;
+    $while (i < routes.len) {
+        $if (routes[i].model == model) { $if (write) { $ret routes[i].write_db; } $ret routes[i].read_db; }
+        $if (routes[i].model == BOA_ROUTE_ANY && any < 0) { any <- i as int64; }
+        i += 1;
+    }
+    $if (any >= 0) { $if (write) { $ret routes[any].write_db; } $ret routes[any].read_db; }
+    $ret default_db;
+}
+
+$struct:BoaSignals {
+    Arr[uint64:32] kinds;
+    Arr[uint64:32] models;
+    Arr[uint64:32] handlers;
+    uint64 count;
+}
+
+$fn:"boa_signal_init"(&BoaSignals g) { g.count <- 0; $ret; }
+
+$fn:"boa_signal_find"(&BoaSignals g, uint64 kind, uint64 model, uint64 handler) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < g.count) {
+        $if (g.kinds[i] == kind && g.models[i] == model && g.handlers[i] == handler) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"boa_signal_connect"(&BoaSignals g, uint64 kind, uint64 model, uint64 handler) -> int64 {
+    $if (kind < 1 || kind > 4 || g.count >= 32 || boa_signal_find(g, kind, model, handler) >= 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    g.kinds[g.count] <- kind; g.models[g.count] <- model; g.handlers[g.count] <- handler;
+    g.count += 1;
+    $ret 0;
+}
+
+$fn:"boa_signal_disconnect"(&BoaSignals g, uint64 kind, uint64 model, uint64 handler) -> int64 {
+    $var: int64 at <- boa_signal_find(g, kind, model, handler);
+    $var: uint64 i <- 0;
+    $if (at < 0) { $ret ERR_ORM_AUTH_NO_RESULT_FOUND; }
+    i <- at as uint64;
+    $while (i + 1 < g.count) {
+        g.kinds[i] <- g.kinds[i + 1]; g.models[i] <- g.models[i + 1]; g.handlers[i] <- g.handlers[i + 1];
+        i += 1;
+    }
+    g.count -= 1;
+    $ret 0;
+}
+
+$fn:"boa_signal_dispatch"(&BoaSignals g, uint64 kind, uint64 model, &[uint64] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < g.count) {
+        $if (g.kinds[i] == kind && (g.models[i] == model || g.models[i] == BOA_ROUTE_ANY)) {
+            $if (n < out.len) { out[n] <- g.handlers[i]; }
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret n;
+}

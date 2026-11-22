@@ -1,0 +1,155 @@
+$lang: 1;
+# window.vtra : the window table of the app (document section 2): labels, parents, state flags, close with veto, and the clamp of a saved position to the connected monitor.
+#   $struct:BdskWindows { labels label_lens flags w h parent count }      up to 8 windows; flags BDSK_WF_VISIBLE 1, MAXIMIZED 2, MINIMIZED 4, FULLSCREEN 8, ON_TOP 16
+#   bdsk_window_create(&BdskWindows t, &[uint8] label, &[uint8] url, uint64 w, uint64 h, &[uint8] parent) -> int64
+#       label snake_case or - (1..31) and unique; url app://localhost/... (a remote https:// url needs the caller to allow it by passing it through bdsk_window_create_remote); size 1..16384; an unknown parent: ERR_DESKTOP_WINDOW_NOT_FOUND;
+#       a bad label, url, size or a full table or duplicate: ERR_DESKTOP_IPC_PAYLOAD_INVALID; the new window is visible
+#   bdsk_window_create_remote(&BdskWindows t, &[uint8] label, &[uint8] url, &[uint8] allowed_origin, uint64 w, uint64 h, &[uint8] parent) -> int64     https:// url whose origin (scheme and host) equals allowed_origin
+#   bdsk_window_find(&BdskWindows t, &[uint8] label) -> int64        slot or -1
+#   bdsk_window_set(&BdskWindows t, &[uint8] label, uint64 op, uint64 a, uint64 b) -> int64
+#       ops BDSK_WOP_SIZE 0 (a x b), MAXIMIZE 1, MINIMIZE 2, RESTORE 3, FULLSCREEN 4 (a 1 on, 0 off), ON_TOP 5 (a), HIDE 6, SHOW 7; ERR_DESKTOP_WINDOW_NOT_FOUND, ERR_DESKTOP_IPC_PAYLOAD_INVALID (bad size, bad op)
+#   bdsk_window_close(&BdskWindows t, &[uint8] label, bool veto) -> int64     close requested: a veto leaves the window and answers ERR_DESKTOP_CANCELLED; otherwise the window and its children are removed (slots compact)
+#   bdsk_window_clamp(int64 x, int64 y, uint64 w, uint64 h, int64 mx, int64 my, uint64 mw, uint64 mh, &int64 nx, &int64 ny)    moves the rectangle fully into the monitor when it fits, else its top left corner to the monitor corner
+$import: ../errors;
+$import: ../bytes;
+
+$const: uint64 BDSK_WF_VISIBLE <- 1;
+$const: uint64 BDSK_WF_MAXIMIZED <- 2;
+$const: uint64 BDSK_WF_MINIMIZED <- 4;
+$const: uint64 BDSK_WF_FULLSCREEN <- 8;
+$const: uint64 BDSK_WF_ON_TOP <- 16;
+$const: uint64 BDSK_WOP_SIZE <- 0;
+$const: uint64 BDSK_WOP_MAXIMIZE <- 1;
+$const: uint64 BDSK_WOP_MINIMIZE <- 2;
+$const: uint64 BDSK_WOP_RESTORE <- 3;
+$const: uint64 BDSK_WOP_FULLSCREEN <- 4;
+$const: uint64 BDSK_WOP_ON_TOP <- 5;
+$const: uint64 BDSK_WOP_HIDE <- 6;
+$const: uint64 BDSK_WOP_SHOW <- 7;
+
+$struct:BdskWindows {
+    Arr[uint8:256] labels;
+    Arr[uint64:8] label_lens;
+    Arr[uint64:8] flags;
+    Arr[uint64:8] w;
+    Arr[uint64:8] h;
+    Arr[int64:8] parent;
+    uint64 count;
+}
+
+$fn:"bdsk_window_label_ok"(&[uint8] l) -> bool {
+    $var: uint64 i <- 0;
+    $if (l.len == 0 || l.len > 31) { $ret false; }
+    $while (i < l.len) { $if (!((l[i] >= 'a' && l[i] <= 'z') || (l[i] >= '0' && l[i] <= '9') || l[i] == '_' || l[i] == '-')) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"bdsk_window_find"(&BdskWindows t, &[uint8] label) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool same <- true;
+    $while (i < t.count) {
+        $if (t.label_lens[i] == label.len) {
+            same <- true; k <- 0;
+            $while (k < label.len) { $if (t.labels[i * 32 + k] != label[k]) { same <- false; } k += 1; }
+            $if (same) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"bdsk_window_add"(&BdskWindows t, &[uint8] label, uint64 w, uint64 h, &[uint8] parent) -> int64 {
+    $var: int64 par <- -1;
+    $var: uint64 k <- 0;
+    $if (!bdsk_window_label_ok(label) || w == 0 || h == 0 || w > 16384 || h > 16384 || t.count >= 8 || bdsk_window_find(t, label) >= 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if (parent.len > 0) {
+        par <- bdsk_window_find(t, parent);
+        $if (par < 0) { $ret ERR_DESKTOP_WINDOW_NOT_FOUND; }
+    }
+    $while (k < label.len) { t.labels[t.count * 32 + k] <- label[k]; k += 1; }
+    t.label_lens[t.count] <- label.len; t.flags[t.count] <- BDSK_WF_VISIBLE; t.w[t.count] <- w; t.h[t.count] <- h; t.parent[t.count] <- par;
+    t.count += 1;
+    $ret 0;
+}
+
+$fn:"bdsk_window_create"(&BdskWindows t, &[uint8] label, &[uint8] url, uint64 w, uint64 h, &[uint8] parent) -> int64 {
+    $var: &[uint8] pre <- "app://localhost/";
+    $if (url.len < pre.len || !bdsk_eq(url[0:pre.len], pre) || bdsk_has_ctl(url)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $ret bdsk_window_add(t, label, w, h, parent);
+}
+
+$fn:"bdsk_window_create_remote"(&BdskWindows t, &[uint8] label, &[uint8] url, &[uint8] allowed_origin, uint64 w, uint64 h, &[uint8] parent) -> int64 {
+    $if (allowed_origin.len < 9 || !bdsk_eq(allowed_origin[0:8], "https://") || bdsk_has_ctl(url) || bdsk_has_ctl(allowed_origin)) { $ret ERR_DESKTOP_IPC_ORIGIN_DENIED; }
+    $if (url.len < allowed_origin.len || !bdsk_eq(url[0:allowed_origin.len], allowed_origin)) { $ret ERR_DESKTOP_IPC_ORIGIN_DENIED; }
+    $if (url.len > allowed_origin.len && url[allowed_origin.len] != '/' && url[allowed_origin.len] != '?' && url[allowed_origin.len] != '#') { $ret ERR_DESKTOP_IPC_ORIGIN_DENIED; }
+    $ret bdsk_window_add(t, label, w, h, parent);
+}
+
+$fn:"bdsk_window_set"(&BdskWindows t, &[uint8] label, uint64 op, uint64 a, uint64 b) -> int64 {
+    $var: int64 s <- bdsk_window_find(t, label);
+    $var: uint64 i <- 0;
+    $if (s < 0) { $ret ERR_DESKTOP_WINDOW_NOT_FOUND; }
+    i <- s as uint64;
+    $if (op == BDSK_WOP_SIZE) {
+        $if (a == 0 || b == 0 || a > 16384 || b > 16384) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        t.w[i] <- a; t.h[i] <- b; $ret 0;
+    }
+    $if (op == BDSK_WOP_MAXIMIZE) { t.flags[i] <- (t.flags[i] | BDSK_WF_MAXIMIZED) & ~BDSK_WF_MINIMIZED; $ret 0; }
+    $if (op == BDSK_WOP_MINIMIZE) { t.flags[i] <- (t.flags[i] | BDSK_WF_MINIMIZED) & ~BDSK_WF_MAXIMIZED; $ret 0; }
+    $if (op == BDSK_WOP_RESTORE) { t.flags[i] <- t.flags[i] & ~(BDSK_WF_MAXIMIZED | BDSK_WF_MINIMIZED); $ret 0; }
+    $if (op == BDSK_WOP_FULLSCREEN) { $if (a == 1) { t.flags[i] <- t.flags[i] | BDSK_WF_FULLSCREEN; } $else { t.flags[i] <- t.flags[i] & ~BDSK_WF_FULLSCREEN; } $ret 0; }
+    $if (op == BDSK_WOP_ON_TOP) { $if (a == 1) { t.flags[i] <- t.flags[i] | BDSK_WF_ON_TOP; } $else { t.flags[i] <- t.flags[i] & ~BDSK_WF_ON_TOP; } $ret 0; }
+    $if (op == BDSK_WOP_HIDE) { t.flags[i] <- t.flags[i] & ~BDSK_WF_VISIBLE; $ret 0; }
+    $if (op == BDSK_WOP_SHOW) { t.flags[i] <- t.flags[i] | BDSK_WF_VISIBLE; $ret 0; }
+    $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID;
+}
+
+# removes slot s, shifting the later ones down and fixing the parent links
+$fn:"bdsk_window_remove"(&BdskWindows t, uint64 s) {
+    $var: uint64 i <- s;
+    $var: uint64 k <- 0;
+    $while (i + 1 < t.count) {
+        k <- 0;
+        $while (k < 32) { t.labels[i * 32 + k] <- t.labels[(i + 1) * 32 + k]; k += 1; }
+        t.label_lens[i] <- t.label_lens[i + 1]; t.flags[i] <- t.flags[i + 1]; t.w[i] <- t.w[i + 1]; t.h[i] <- t.h[i + 1]; t.parent[i] <- t.parent[i + 1];
+        i += 1;
+    }
+    t.count -= 1;
+    i <- 0;
+    $while (i < t.count) {
+        $if (t.parent[i] == (s as int64)) { t.parent[i] <- -1; }
+        $else $if (t.parent[i] > (s as int64)) { t.parent[i] <- t.parent[i] - 1; }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"bdsk_window_close"(&BdskWindows t, &[uint8] label, bool veto) -> int64 {
+    $var: int64 s <- bdsk_window_find(t, label);
+    $var: uint64 i <- 0;
+    $if (s < 0) { $ret ERR_DESKTOP_WINDOW_NOT_FOUND; }
+    $if (veto) { $ret ERR_DESKTOP_CANCELLED; }
+    # children first (a child's slot may shift: search again each round)
+    $while (i < t.count) {
+        $if (t.parent[i] == s) { bdsk_window_remove(t, i); s <- bdsk_window_find(t, label); i <- 0; }
+        $else { i += 1; }
+    }
+    bdsk_window_remove(t, s as uint64);
+    $ret 0;
+}
+
+$fn:"bdsk_window_clamp"(int64 x, int64 y, uint64 w, uint64 h, int64 mx, int64 my, uint64 mw, uint64 mh, &int64 nx, &int64 ny) {
+    $var: int64 px <- x;
+    $var: int64 py <- y;
+    $if (w > mw) { px <- mx; } $else {
+        $if (px < mx) { px <- mx; }
+        $if (px + (w as int64) > mx + (mw as int64)) { px <- mx + (mw as int64) - (w as int64); }
+    }
+    $if (h > mh) { py <- my; } $else {
+        $if (py < my) { py <- my; }
+        $if (py + (h as int64) > my + (mh as int64)) { py <- my + (mh as int64) - (h as int64); }
+    }
+    *nx <- px; *ny <- py;
+    $ret;
+}

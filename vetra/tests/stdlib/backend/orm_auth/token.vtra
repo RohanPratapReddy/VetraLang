@@ -1,0 +1,88 @@
+$lang: 9;
+# orm_auth token: base64url, JSON scanner, JWT (RFC 7515 appendix A.1 HS256, RFC 8037 appendix A.4 EdDSA), claims, JWKS
+$import: $tk::testkit;
+$import: $sb::orm_auth::token;
+$import: $cr::primitives;
+$buf[uint8:1024] tj_scratch;
+$buf[uint8:1024] tj_out;
+$buf[uint8:256] tj_key;
+$fn:"tj_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 kl <- 0;
+    $var: uint64 alg <- 9;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 v <- 0;
+    $var: &[uint8] rfc <- "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    $var: &[uint8] rfck <- "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow";
+    tk_init();
+    # base64url
+    tk_check("urltext_enc", boa_urltext_encode("Example of Ed25519 signing", tj_out[0:200], &n) == 0 && tj_eq(tj_out[0:n], "RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc"));
+    tk_check("urltext_dec", boa_urltext_decode("RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc", tj_out[0:200], &n) == 0 && tj_eq(tj_out[0:n], "Example of Ed25519 signing"));
+    tk_check("urltext_padding_rejected", boa_urltext_decode("Zg==", tj_out[0:200], &n) != 0);
+    tk_check("urltext_standard_alphabet_rejected", boa_urltext_decode("a+b/", tj_out[0:200], &n) != 0);
+    tk_check("urltext_stray_bits_rejected", boa_urltext_decode("Zh", tj_out[0:200], &n) != 0);
+    tk_check("urltext_small_dst", boa_urltext_encode("abcdef", tj_out[0:4], &n) != 0);
+    # JSON scanner
+    tk_check("json_ws", boa_json_member("{ \"a\" : 1 ,\r\n \"b\":{\"x\":[1,{\"y\":\"}\"}]}, \"c\" : \"q\\\"z\" }", "c", &vs, &ve) == 0);
+    tk_check("json_absent", boa_json_member("{\"a\":1}", "b", &vs, &ve) == 1 && boa_json_member("{}", "b", &vs, &ve) == 1);
+    tk_check("json_malformed", boa_json_member("{\"a\" 1}", "a", &vs, &ve) != 0 && boa_json_member("[1]", "a", &vs, &ve) != 0 && boa_json_member("{\"a\":", "a", &vs, &ve) != 0 && boa_json_member("{\"a\":1", "b", &vs, &ve) != 0 && boa_json_member("{\"a\":\"x", "a", &vs, &ve) != 0);
+    tk_check("json_member_value", boa_json_member("{\"a\":{\"b\":2},\"b\":7}", "b", &vs, &ve) == 0 && ve - vs == 1);
+    tk_check("json_first_wins", boa_json_member("{\"a\":1,\"a\":2}", "a", &vs, &ve) == 0 && vs == 5);
+    tk_check("json_uint", boa_json_uint("1300819380", &v) && v == 1300819380 && boa_json_uint("12.75", &v) && v == 12 && !boa_json_uint("-1", &v) && !boa_json_uint("1e3", &v) && !boa_json_uint("", &v) && !boa_json_uint("1.", &v) && !boa_json_uint("1234567890123456789", &v));
+    tk_check("json_str_in", boa_json_str_in("\"a\"", "a") && boa_json_str_in("[\"x\", \"a\"]", "a") && !boa_json_str_in("[\"x\"]", "a") && !boa_json_str_in("[1,2]", "a") && !boa_json_str_in("7", "a") && !boa_json_str_in("[\"ab\"]", "a"));
+    # RFC 7515 A.1
+    boa_urltext_decode(rfck, tj_key[0:256], &kl);
+    tk_check("rfc_key_len", kl == 64);
+    tk_check("rfc_verify", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], rfc, tj_scratch[0:1024], &pl) == 0 && pl == 70);
+    tk_check("rfc_claims_ok", boa_jwt_claims_check(tj_scratch[0:pl], 1300819000, 0, "joe", "", true) == 0);
+    tk_check("rfc_claims_expired", boa_jwt_claims_check(tj_scratch[0:pl], 1300819381, 0, "", "", true) == ERR_ORM_AUTH_TOKEN_EXPIRED && boa_jwt_claims_check(tj_scratch[0:pl], 1300819381, 1, "", "", true) == 0);
+    tk_check("rfc_claims_issuer", boa_jwt_claims_check(tj_scratch[0:pl], 1300819000, 0, "jane", "", true) == ERR_ORM_AUTH_TOKEN_AUDIENCE_MISMATCH);
+    tk_check("rfc_claims_aud_missing", boa_jwt_claims_check(tj_scratch[0:pl], 1300819000, 0, "", "app", true) == ERR_ORM_AUTH_TOKEN_AUDIENCE_MISMATCH);
+    # hostile tokens
+    tk_check("wrong_alg", boa_jwt_verify(BOA_ALG_HS384, tj_key[0:kl], rfc, tj_scratch[0:1024], &pl) == ERR_ORM_AUTH_TOKEN_ALG_REJECTED && boa_jwt_verify(BOA_ALG_EDDSA, tj_key[0:32], rfc, tj_scratch[0:1024], &pl) == ERR_ORM_AUTH_TOKEN_ALG_REJECTED);
+    tk_check("wrong_key", boa_jwt_verify(BOA_ALG_HS256, tj_key[1:kl], rfc, tj_scratch[0:1024], &pl) == ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID);
+    tk_check("none_alg", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.", tj_scratch[0:1024], &pl) != 0);
+    tk_check("tampered_payload", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODEsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", tj_scratch[0:1024], &pl) == ERR_ORM_AUTH_TOKEN_SIGNATURE_INVALID);
+    tk_check("tampered_signature", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXl", tj_scratch[0:1024], &pl) != 0);
+    tk_check("two_parts", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], "eyJhbGciOiJIUzI1NiJ9.e30", tj_scratch[0:1024], &pl) != 0);
+    tk_check("four_parts", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], "a.b.c.d", tj_scratch[0:1024], &pl) != 0);
+    tk_check("empty_token", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], "", tj_scratch[0:1024], &pl) != 0 && boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], "..", tj_scratch[0:1024], &pl) != 0);
+    tk_check("short_signature", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.e30.AAAA", tj_scratch[0:1024], &pl) != 0);
+    tk_check("small_scratch", boa_jwt_verify(BOA_ALG_HS256, tj_key[0:kl], rfc, tj_scratch[0:20], &pl) == ERR_ORM_AUTH_VALIDATION_FAILED);
+    # sign round trips and an independent HMAC (openssl dgst -sha256 -hmac "secret" over the signing input)
+    tk_check("sign_hs256", boa_jwt_sign(BOA_ALG_HS256, "secret", "{\"sub\":\"u1\",\"exp\":2000000000}", tj_out[0:512], &n) == 0
+        && tj_eq(tj_out[0:n], "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImV4cCI6MjAwMDAwMDAwMH0.tZtrWifTYBtxjvIlfXC06lzMHyf_p6bwL_Z82AUTYtM"));
+    tk_check("sign_verify_all", boa_jwt_sign(BOA_ALG_HS384, "k", "{}", tj_out[0:512], &n) == 0 && boa_jwt_verify(BOA_ALG_HS384, "k", tj_out[0:n], tj_scratch[0:1024], &pl) == 0 && pl == 2
+        && boa_jwt_sign(BOA_ALG_HS512, "k", "{}", tj_out[0:512], &n) == 0 && boa_jwt_verify(BOA_ALG_HS512, "k", tj_out[0:n], tj_scratch[0:1024], &pl) == 0 && boa_jwt_verify(BOA_ALG_HS256, "k", tj_out[0:n], tj_scratch[0:1024], &pl) != 0);
+    tk_check("sign_small_out", boa_jwt_sign(BOA_ALG_HS256, "k", "{}", tj_out[0:30], &n) != 0 && boa_jwt_sign(9, "k", "{}", tj_out[0:300], &n) == ERR_ORM_AUTH_TOKEN_ALG_REJECTED);
+    # RFC 8037 A.4
+    boa_urltext_decode("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", tj_key[0:256], &kl);
+    tk_check("eddsa_rfc_verify", kl == 32 && boa_jwt_verify(BOA_ALG_EDDSA, tj_key[0:32], "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc.hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg", tj_scratch[0:1024], &pl) == 0 && tj_eq(tj_scratch[0:pl], "Example of Ed25519 signing"));
+    tk_check("eddsa_rfc_tamper", boa_jwt_verify(BOA_ALG_EDDSA, tj_key[0:32], "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmd.hgyY0il_MGCjP0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg", tj_scratch[0:1024], &pl) != 0);
+    $var: Arr[uint8:64] sk;
+    $var: Arr[uint8:32] pk;
+    boa_urltext_decode("nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A", tj_key[0:256], &kl);
+    $var: uint64 q <- 0;
+    $while (q < 32) { sk[q] <- tj_key[q]; q += 1; }
+    boa_urltext_decode("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", pk[0:32], &kl);
+    q <- 0;
+    $while (q < 32) { sk[32 + q] <- pk[q]; q += 1; }
+    tk_check("eddsa_sign_verify", boa_jwt_sign(BOA_ALG_EDDSA, sk[0:64], "{\"sub\":\"a\"}", tj_out[0:512], &n) == 0 && boa_jwt_verify(BOA_ALG_EDDSA, pk[0:32], tj_out[0:n], tj_scratch[0:1024], &pl) == 0 && pl == 11
+        && boa_jwt_verify(BOA_ALG_EDDSA, tj_key[0:32], tj_out[0:n], tj_scratch[0:1024], &pl) != 0);
+    # JWKS
+    tk_check("jwks_request", boa_jwks_request("idp.example", "/.well-known/jwks.json", tj_out[0:300], &n) == 0 && tj_eq(tj_out[0:n], "GET /.well-known/jwks.json HTTP/1.1\r\nHost: idp.example\r\nAccept: application/json\r\nConnection: close\r\n\r\n"));
+    tk_check("jwks_request_injection", boa_jwks_request("a\r\nX: y", "/k", tj_out[0:300], &n) != 0 && boa_jwks_request("h", "/k HTTP/1.1\r\nX: y", tj_out[0:300], &n) != 0 && boa_jwks_request("h", "k", tj_out[0:300], &n) != 0 && boa_jwks_request("h", "/k", tj_out[0:20], &n) != 0);
+    tk_check("jwks_response", boa_jwks_response_body("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"keys\":[]}", &vs) == 0 && vs == 51 && boa_jwks_response_body("HTTP/1.1 404 Not Found\r\n\r\n", &vs) == ERR_ORM_AUTH_JWKS_FETCH_FAILED && boa_jwks_response_body("HTTP/1.1 200 OK\r\nX: y", &vs) == ERR_ORM_AUTH_JWKS_FETCH_FAILED && boa_jwks_response_body("", &vs) != 0);
+    tk_check("jwks_find_ed", boa_jwks_find("{\"keys\":[{\"kty\":\"oct\",\"kid\":\"a\",\"k\":\"c2VjcmV0\"},{\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"kid\":\"b\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}]}", "b", tj_key[0:256], &kl, &alg) == 0 && kl == 32 && alg == BOA_ALG_EDDSA && tj_key[0] == 215);
+    tk_check("jwks_find_oct", boa_jwks_find("{\"keys\":[{\"kty\":\"oct\",\"kid\":\"a\",\"k\":\"c2VjcmV0\"}]}", "a", tj_key[0:256], &kl, &alg) == 0 && kl == 6 && alg == BOA_ALG_HS256 && tj_eq(tj_key[0:6], "secret"));
+    tk_check("jwks_find_missing", boa_jwks_find("{\"keys\":[{\"kty\":\"oct\",\"kid\":\"a\",\"k\":\"c2VjcmV0\"}]}", "z", tj_key[0:256], &kl, &alg) == ERR_ORM_AUTH_JWKS_FETCH_FAILED && boa_jwks_find("{}", "a", tj_key[0:256], &kl, &alg) != 0 && boa_jwks_find("{\"keys\":[{\"kid\":\"a\",\"kty\":\"RSA\"}]}", "a", tj_key[0:256], &kl, &alg) != 0 && boa_jwks_find("{\"keys\":[{\"kid\":\"a\",\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"x\":\"AAAA\"}]}", "a", tj_key[0:256], &kl, &alg) != 0);
+    $ret tk_finish();
+}

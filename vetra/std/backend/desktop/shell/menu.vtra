@@ -1,0 +1,225 @@
+$lang: 1;
+# menu.vtra : accelerators, the application menu model, global shortcuts and the tray icon (document section 2).
+#   bdsk_accel_parse(&[uint8] s, bool mac, &uint64 mods, &uint64 key) -> int64
+#       "Mod+Mod+Key": modifiers Cmd (mac only), Ctrl, CmdOrCtrl (Cmd on mac, else Ctrl), Alt, Option (= Alt), Shift, Super; mods bits BDSK_MOD_CTRL 1, ALT 2, SHIFT 4, SUPER 8, CMD 16; key: one letter or digit (upper cased),
+#       F1..F24 (codes 101..124), Enter 201, Space 202, Tab 203, Escape 204, Backspace 205, Delete 206, Up 207, Down 208, Left 209, Right 210, Home 211, End 212, PageUp 213, PageDown 214; letters and digits keep their ASCII code;
+#       ERR_DESKTOP_IPC_PAYLOAD_INVALID for an unknown part, a repeated modifier, a missing key or empty parts; matching is case insensitive for words
+#   $struct:BdskShortcuts { mods keys handlers count }       up to 16 global shortcuts
+#   bdsk_shortcut_register(&BdskShortcuts t, &[uint8] accel, bool mac, uint64 handler) -> int64     a shortcut needs a modifier unless it is a function key; the same (mods, key): ERR_DESKTOP_SHORTCUT_CONFLICT; full: ERR_DESKTOP_IPC_PAYLOAD_INVALID
+#   bdsk_shortcut_unregister(&BdskShortcuts t, uint64 handler) -> int64      0 or ERR_DESKTOP_IPC_PAYLOAD_INVALID
+#   bdsk_shortcut_fire(&BdskShortcuts t, uint64 mods, uint64 key, &uint64 handler) -> bool
+#   $struct:BdskMenuItem { id text accel parent enabled checked }    parent: index of the submenu item or -1; checked 0 none, 1 off, 2 on; an item with empty text and empty id is a separator
+#   $struct:BdskMenu { items count }       bdsk_menu_set(&BdskMenu m, &[BdskMenuItem] items, bool mac) -> int64
+#       at most 32 items, ids snake_case and unique (separators excepted), parents earlier in the list and nesting at most 4 deep, accelerators valid and unique; ERR_DESKTOP_IPC_PAYLOAD_INVALID otherwise (the menu is unchanged)
+#   bdsk_menu_find(&BdskMenu m, &[uint8] id) -> int64, bdsk_menu_click(&BdskMenu m, &[uint8] id, &uint64 checked) -> int64      a disabled item or a submenu: ERR_DESKTOP_CAPABILITY_DENIED; a checkable item toggles
+#   bdsk_png_size(&[uint8] png, &uint64 w, &uint64 h) -> bool       signature and a first IHDR chunk of length 13, sizes 1..4096
+#   $struct:BdskTray { id_len tooltip_len icon_w icon_h set }      bdsk_tray_set(&BdskTray t, &[uint8] id, &[uint8] tooltip, &[uint8] icon_png, bool host_available) -> int64
+#       a missing status notifier host (Linux): ERR_DESKTOP_NOT_SUPPORTED; id snake_case, tooltip at most 127 bytes without control bytes, icon a PNG within 256 x 256: ERR_DESKTOP_IPC_PAYLOAD_INVALID otherwise
+$import: ../errors;
+$import: ../bytes;
+
+$const: uint64 BDSK_MOD_CTRL <- 1;
+$const: uint64 BDSK_MOD_ALT <- 2;
+$const: uint64 BDSK_MOD_SHIFT <- 4;
+$const: uint64 BDSK_MOD_SUPER <- 8;
+$const: uint64 BDSK_MOD_CMD <- 16;
+
+$fn:"bdsk_lower"(uint64 c) -> uint64 { $if (c >= 'A' && c <= 'Z') { $ret c + 32; } $ret c; }
+
+$fn:"bdsk_word_is"(&[uint8] w, &[uint8] want) -> bool {
+    $var: uint64 i <- 0;
+    $if (w.len != want.len) { $ret false; }
+    $while (i < w.len) { $if (bdsk_lower(w[i] as uint64) != bdsk_lower(want[i] as uint64)) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"bdsk_key_code"(&[uint8] w) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 1;
+    $if (w.len == 1) {
+        $if (w[0] >= 'a' && w[0] <= 'z') { $ret (w[0] - 32) as uint64; }
+        $if ((w[0] >= 'A' && w[0] <= 'Z') || (w[0] >= '0' && w[0] <= '9')) { $ret w[0] as uint64; }
+        $ret 0;
+    }
+    $if ((w[0] == 'F' || w[0] == 'f') && w.len <= 3) {
+        $while (i < w.len) { $if (w[i] < '0' || w[i] > '9') { $ret 0; } n <- n * 10 + ((w[i] - '0') as uint64); i += 1; }
+        $if (n >= 1 && n <= 24 && !(w.len == 3 && w[1] == '0')) { $ret 100 + n; }
+        $ret 0;
+    }
+    $if (bdsk_word_is(w, "enter")) { $ret 201; } $if (bdsk_word_is(w, "space")) { $ret 202; } $if (bdsk_word_is(w, "tab")) { $ret 203; }
+    $if (bdsk_word_is(w, "escape")) { $ret 204; } $if (bdsk_word_is(w, "backspace")) { $ret 205; } $if (bdsk_word_is(w, "delete")) { $ret 206; }
+    $if (bdsk_word_is(w, "up")) { $ret 207; } $if (bdsk_word_is(w, "down")) { $ret 208; } $if (bdsk_word_is(w, "left")) { $ret 209; } $if (bdsk_word_is(w, "right")) { $ret 210; }
+    $if (bdsk_word_is(w, "home")) { $ret 211; } $if (bdsk_word_is(w, "end")) { $ret 212; } $if (bdsk_word_is(w, "pageup")) { $ret 213; } $if (bdsk_word_is(w, "pagedown")) { $ret 214; }
+    $ret 0;
+}
+
+$fn:"bdsk_accel_parse"(&[uint8] s, bool mac, &uint64 mods, &uint64 key) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 bit <- 0;
+    $var: uint64 k <- 0;
+    *mods <- 0; *key <- 0;
+    $if (s.len == 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i <= s.len) {
+        $if (i == s.len || s[i] == '+') {
+            $if (i == st) {
+
+                $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID;
+            }
+            $if (k != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            bit <- 0;
+            $if (bdsk_word_is(s[st:i], "ctrl") || bdsk_word_is(s[st:i], "control")) { bit <- BDSK_MOD_CTRL; }
+            $else $if (bdsk_word_is(s[st:i], "alt") || bdsk_word_is(s[st:i], "option")) { bit <- BDSK_MOD_ALT; }
+            $else $if (bdsk_word_is(s[st:i], "shift")) { bit <- BDSK_MOD_SHIFT; }
+            $else $if (bdsk_word_is(s[st:i], "super")) { bit <- BDSK_MOD_SUPER; }
+            $else $if (bdsk_word_is(s[st:i], "cmd") || bdsk_word_is(s[st:i], "command")) { $if (!mac) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; } bit <- BDSK_MOD_CMD; }
+            $else $if (bdsk_word_is(s[st:i], "cmdorctrl") || bdsk_word_is(s[st:i], "commandorcontrol")) { $if (mac) { bit <- BDSK_MOD_CMD; } $else { bit <- BDSK_MOD_CTRL; } }
+            $if (bit != 0) {
+                $if ((m & bit) != 0 || i == s.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+                m |= bit;
+            } $else {
+                k <- bdsk_key_code(s[st:i]);
+                $if (k == 0 || i != s.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    $if (k == 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    *mods <- m; *key <- k;
+    $ret 0;
+}
+
+$struct:BdskShortcuts {
+    Arr[uint64:16] mods;
+    Arr[uint64:16] keys;
+    Arr[uint64:16] handlers;
+    uint64 count;
+}
+
+$fn:"bdsk_shortcut_register"(&BdskShortcuts t, &[uint8] accel, bool mac, uint64 handler) -> int64 {
+    $var: uint64 m <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- bdsk_accel_parse(accel, mac, &m, &k);
+    $if (st != 0) { $ret st; }
+    $if (m == 0 && !(k > 100 && k <= 124)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i < t.count) { $if (t.mods[i] == m && t.keys[i] == k) { $ret ERR_DESKTOP_SHORTCUT_CONFLICT; } i += 1; }
+    $if (t.count >= 16) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    t.mods[t.count] <- m; t.keys[t.count] <- k; t.handlers[t.count] <- handler; t.count += 1;
+    $ret 0;
+}
+
+$fn:"bdsk_shortcut_unregister"(&BdskShortcuts t, uint64 handler) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < t.count) {
+        $if (t.handlers[i] == handler) {
+            $while (i + 1 < t.count) { t.mods[i] <- t.mods[i + 1]; t.keys[i] <- t.keys[i + 1]; t.handlers[i] <- t.handlers[i + 1]; i += 1; }
+            t.count -= 1;
+            $ret 0;
+        }
+        i += 1;
+    }
+    $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID;
+}
+
+$fn:"bdsk_shortcut_fire"(&BdskShortcuts t, uint64 mods, uint64 key, &uint64 handler) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.count) { $if (t.mods[i] == mods && t.keys[i] == key) { *handler <- t.handlers[i]; $ret true; } i += 1; }
+    $ret false;
+}
+
+$struct:BdskMenuItem {
+    &[uint8] id;
+    &[uint8] text;
+    &[uint8] accel;
+    int64 parent;
+    uint64 enabled;
+    uint64 checked;
+}
+
+$struct:BdskMenu {
+    &[BdskMenuItem] items;
+    uint64 count;
+}
+
+$fn:"bdsk_menu_set"(&BdskMenu m, &[BdskMenuItem] items, bool mac) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 depth <- 0;
+    $var: int64 p <- 0;
+    $var: uint64 am <- 0;
+    $var: uint64 ak <- 0;
+    $var: Arr[uint64:32] mods;
+    $var: Arr[uint64:32] keys;
+    $var: uint64 na <- 0;
+    $if (items.len > 32) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i < items.len) {
+        $if (items[i].id.len == 0 && items[i].text.len == 0) { i += 1; } $else {
+            $if (!bdsk_name_ok(items[i].id, 63) || items[i].text.len == 0 || items[i].text.len > 127 || bdsk_has_ctl(items[i].text) || items[i].checked > 2) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            j <- 0;
+            $while (j < i) { $if (bdsk_eq(items[j].id, items[i].id)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; } j += 1; }
+            depth <- 0; p <- items[i].parent;
+            $while (p >= 0) {
+                $if ((p as uint64) >= i) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+                depth += 1;
+                $if (depth > 4) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+                p <- items[p].parent;
+            }
+            $if (items[i].parent < -1) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            $if (items[i].accel.len > 0) {
+                $if (bdsk_accel_parse(items[i].accel, mac, &am, &ak) != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+                j <- 0;
+                $while (j < na) { $if (mods[j] == am && keys[j] == ak) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; } j += 1; }
+                mods[na] <- am; keys[na] <- ak; na += 1;
+            }
+            i += 1;
+        }
+    }
+    m.items <- items; m.count <- items.len;
+    $ret 0;
+}
+
+$fn:"bdsk_menu_find"(&BdskMenu m, &[uint8] id) -> int64 {
+    $var: uint64 i <- 0;
+    $if (id.len == 0) { $ret -1; }
+    $while (i < m.count) { $if (bdsk_eq(m.items[i].id, id)) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"bdsk_menu_click"(&BdskMenu m, &[uint8] id, &uint64 checked) -> int64 {
+    $var: int64 at <- bdsk_menu_find(m, id);
+    $var: uint64 i <- 0;
+    $if (at < 0) { $ret ERR_DESKTOP_COMMAND_NOT_FOUND; }
+    $while (i < m.count) { $if (m.items[i].parent == at) { $ret ERR_DESKTOP_CAPABILITY_DENIED; } i += 1; }
+    $if (m.items[at].enabled == 0) { $ret ERR_DESKTOP_CAPABILITY_DENIED; }
+    *checked <- m.items[at].checked;
+    $ret 0;
+}
+
+$fn:"bdsk_png_size"(&[uint8] png, &uint64 w, &uint64 h) -> bool {
+    $var: &[uint8] sig <- "\x89PNG\r\n\x1a\n";
+    $if (png.len < 33 || !bdsk_eq(png[0:8], sig)) { $ret false; }
+    $if (png[8] != 0 || png[9] != 0 || png[10] != 0 || png[11] != 13 || png[12] != 'I' || png[13] != 'H' || png[14] != 'D' || png[15] != 'R') { $ret false; }
+    *w <- ((png[16] as uint64) <&s 24) | ((png[17] as uint64) <&s 16) | ((png[18] as uint64) <&s 8) | (png[19] as uint64);
+    *h <- ((png[20] as uint64) <&s 24) | ((png[21] as uint64) <&s 16) | ((png[22] as uint64) <&s 8) | (png[23] as uint64);
+    $ret *w >= 1 && *w <= 4096 && *h >= 1 && *h <= 4096;
+}
+
+$struct:BdskTray {
+    uint64 id_len;
+    uint64 tooltip_len;
+    uint64 icon_w;
+    uint64 icon_h;
+    uint64 set;
+}
+
+$fn:"bdsk_tray_set"(&BdskTray t, &[uint8] id, &[uint8] tooltip, &[uint8] icon_png, bool host_available) -> int64 {
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    $if (!host_available) { $ret ERR_DESKTOP_NOT_SUPPORTED; }
+    $if (!bdsk_name_ok(id, 63) || tooltip.len > 127 || bdsk_has_ctl(tooltip) || !bdsk_png_size(icon_png, &w, &h) || w > 256 || h > 256) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    t.id_len <- id.len; t.tooltip_len <- tooltip.len; t.icon_w <- w; t.icon_h <- h; t.set <- 1;
+    $ret 0;
+}

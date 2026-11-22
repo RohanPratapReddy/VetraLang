@@ -1,0 +1,118 @@
+$lang: 1;
+# access.vtra : role based access with role inheritance, deny overrides, an ownership condition, and the admin site registry.
+#   $struct:BoaRule { effect role perm owner_only }     effect BOA_ALLOW 1 / BOA_DENY 2; role is a bit index 0..63; perm is a grant pattern (boa_perm_match: "*", "app.*", exact); owner_only 1 applies the rule only to the owner of the resource
+#   boa_roles_closure(&[uint64] parents, uint64 roles) -> uint64       parents[r] is the mask of the roles that role r inherits; the closure of a role mask (cycles end, at most 64 rounds)
+#   boa_policy_evaluate(&[BoaRule] rules, uint64 roles, &[uint64] parents, &[uint8] perm, bool is_owner) -> int64
+#       0 when allowed: some allow rule of a held role (inherited included) matches and no deny rule of a held role matches; ERR_ORM_AUTH_ACCESS_DENIED otherwise (default deny)
+#   $struct:BoaAdmin { names[16] name_lens actions[16] count }          admin site registry: model names (up to 31 bytes) and the allowed action masks (BOA_ACT_LIST 1, ADD 2, CHANGE 4, DELETE 8, VIEW 16)
+#   boa_admin_register(&BoaAdmin a, &[uint8] model, uint64 actions) -> int64    ERR_ORM_AUTH_VALIDATION_FAILED for an empty or long name, a duplicate, an empty action mask or a full registry
+#   boa_admin_perm(&[uint8] model, uint64 action, &[uint8] out, &uint64 n) -> int64      "admin.<model>.<list|add|change|delete|view>"
+#   boa_admin_check(&BoaAdmin a, &[BoaRule] rules, uint64 roles, &[uint64] parents, &[uint8] model, uint64 action, bool is_owner) -> int64   registered and action enabled, then the policy
+$import: ../errors;
+$import: ../core;
+$import: ./text;
+
+$const: uint64 BOA_ALLOW <- 1;
+$const: uint64 BOA_DENY <- 2;
+$const: uint64 BOA_ACT_LIST <- 1;
+$const: uint64 BOA_ACT_ADD <- 2;
+$const: uint64 BOA_ACT_CHANGE <- 4;
+$const: uint64 BOA_ACT_DELETE <- 8;
+$const: uint64 BOA_ACT_VIEW <- 16;
+
+$struct:BoaRule {
+    uint64 effect;
+    uint64 role;
+    &[uint8] perm;
+    uint64 owner_only;
+}
+
+$fn:"boa_roles_closure"(&[uint64] parents, uint64 roles) -> uint64 {
+    $var: uint64 cur <- roles;
+    $var: uint64 next <- roles;
+    $var: uint64 r <- 0;
+    $var: uint64 round <- 0;
+    $while (round < 64) {
+        r <- 0;
+        $while (r < 64 && r < parents.len) {
+            $if (((cur >&s r) & 1) == 1) { next |= parents[r]; }
+            r += 1;
+        }
+        $if (next == cur) { $ret cur; }
+        cur <- next;
+        round += 1;
+    }
+    $ret cur;
+}
+
+$fn:"boa_policy_evaluate"(&[BoaRule] rules, uint64 roles, &[uint64] parents, &[uint8] perm, bool is_owner) -> int64 {
+    $var: uint64 held <- boa_roles_closure(parents, roles);
+    $var: uint64 i <- 0;
+    $var: bool allowed <- false;
+    $while (i < rules.len) {
+        $if (rules[i].role < 64 && ((held >&s rules[i].role) & 1) == 1 && (rules[i].owner_only == 0 || is_owner) && boa_perm_match(rules[i].perm, perm)) {
+            $if (rules[i].effect == BOA_DENY) { $ret ERR_ORM_AUTH_ACCESS_DENIED; }
+            $if (rules[i].effect == BOA_ALLOW) { allowed <- true; }
+        }
+        i += 1;
+    }
+    $if (allowed) { $ret 0; }
+    $ret ERR_ORM_AUTH_ACCESS_DENIED;
+}
+
+$struct:BoaAdmin {
+    Arr[uint8:512] names;
+    Arr[uint64:16] name_lens;
+    Arr[uint64:16] actions;
+    uint64 count;
+}
+
+$fn:"boa_admin_find"(&BoaAdmin a, &[uint8] model) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: bool same <- true;
+    $while (i < a.count) {
+        $if (a.name_lens[i] == model.len) {
+            k <- 0; same <- true;
+            $while (k < model.len) { $if (a.names[i * 32 + k] != model[k]) { same <- false; } k += 1; }
+            $if (same) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn:"boa_admin_register"(&BoaAdmin a, &[uint8] model, uint64 actions) -> int64 {
+    $var: uint64 k <- 0;
+    $if (model.len == 0 || model.len > 31 || actions == 0 || (actions & 31) != actions || a.count >= 16 || boa_admin_find(a, model) >= 0) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $while (k < model.len) { $if (model[k] <= 32 || model[k] == '.' || model[k] == 127) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } k += 1; }
+    k <- 0;
+    $while (k < model.len) { a.names[a.count * 32 + k] <- model[k]; k += 1; }
+    a.name_lens[a.count] <- model.len;
+    a.actions[a.count] <- actions;
+    a.count += 1;
+    $ret 0;
+}
+
+$fn:"boa_admin_perm"(&[uint8] model, uint64 action, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 o <- 0;
+    *n <- 0;
+    $if (!boa_put(out, &o, "admin.") || !boa_put(out, &o, model) || !boa_put_byte(out, &o, '.')) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    $if (action == BOA_ACT_LIST) { $if (!boa_put(out, &o, "list")) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } }
+    $else $if (action == BOA_ACT_ADD) { $if (!boa_put(out, &o, "add")) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } }
+    $else $if (action == BOA_ACT_CHANGE) { $if (!boa_put(out, &o, "change")) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } }
+    $else $if (action == BOA_ACT_DELETE) { $if (!boa_put(out, &o, "delete")) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } }
+    $else $if (action == BOA_ACT_VIEW) { $if (!boa_put(out, &o, "view")) { $ret ERR_ORM_AUTH_VALIDATION_FAILED; } }
+    $else { $ret ERR_ORM_AUTH_VALIDATION_FAILED; }
+    *n <- o;
+    $ret 0;
+}
+
+$fn:"boa_admin_check"(&BoaAdmin a, &[BoaRule] rules, uint64 roles, &[uint64] parents, &[uint8] model, uint64 action, bool is_owner) -> int64 {
+    $var: Arr[uint8:96] p;
+    $var: uint64 n <- 0;
+    $var: int64 idx <- boa_admin_find(a, model);
+    $if (idx < 0 || (a.actions[idx] & action) == 0) { $ret ERR_ORM_AUTH_ACCESS_DENIED; }
+    $if (boa_admin_perm(model, action, p[0:96], &n) != 0) { $ret ERR_ORM_AUTH_ACCESS_DENIED; }
+    $ret boa_policy_evaluate(rules, roles, parents, p[0:n], is_owner);
+}

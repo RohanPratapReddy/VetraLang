@@ -1,0 +1,162 @@
+$lang: 1;
+# instance.vtra : single instance arbitration with argument forwarding, and deep link schemes (document section 4.2).
+#   bdsk_instance_name(&[uint8] mutex_id, &[uint8] out, &uint64 n) -> int64     "vetra-" and 32 lower case hex digits of SHA-256(mutex_id), the lock and socket name; mutex_id 1..128 bytes without NUL
+#   bdsk_instance_acquire(bool lock_held_by_other) -> int64      0: this process is the primary; ERR_DESKTOP_SECONDARY_INSTANCE_FORWARDED: forward argv to the primary and exit
+#   bdsk_instance_forward_encode(&[uint8] argv, &[uint8] out, &uint64 n) -> int64    frame "BDSKFWD" 0x00, u32 big endian count, then per argument u32 length and bytes; argv: arguments separated by line feeds (at most 32, each 1..4096 bytes)
+#   bdsk_instance_forward_decode(&[uint8] frame, &[uint8] out, &uint64 n) -> int64   back to line feed separated arguments; a bad magic, a count over 32, a length beyond the frame or trailing bytes: ERR_DESKTOP_IPC_PAYLOAD_INVALID
+#   $struct:BdskLinks { schemes lens count }        bdsk_deep_link_register(&BdskLinks l, &[uint8] scheme) -> int64
+#       RFC 3986 scheme (letter then letters, digits, + - .; 1..31); web, file, data, javascript, about and blob are refused (ERR_DESKTOP_DEEP_LINK_REGISTRATION_FAILED); a duplicate or a ninth scheme the same
+#   bdsk_deep_link_open(&BdskLinks l, &[uint8] uri, &uint64 rest) -> int64    the scheme must be registered (case insensitive), the uri must have no control bytes and no ".." segment in its path: 0 and rest = offset after "scheme://";
+#       ERR_DESKTOP_DEEP_LINK_REGISTRATION_FAILED for an unknown scheme, ERR_DESKTOP_IPC_PAYLOAD_INVALID for a malformed uri
+$import: $cr::core;
+$import: $cr::primitives;
+$import: ../errors;
+$import: ../bytes;
+
+$fn:"bdsk_instance_name"(&[uint8] mutex_id, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:32] h;
+    $var: uint64 o <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (mutex_id.len == 0 || mutex_id.len > 128 || out.len < 38) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i < mutex_id.len) { $if (mutex_id[i] == 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; } i += 1; }
+    $if (hash_oneshot(HashAlg::Sha256, mutex_id, h[0:32]) != 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    bdsk_put(out, &o, "vetra-");
+    i <- 0;
+    $while (i < 16) {
+        $if ((h[i] >&s 4) < 10) { bdsk_put_byte(out, &o, '0' + ((h[i] >&s 4) as uint64)); } $else { bdsk_put_byte(out, &o, 'a' + ((h[i] >&s 4) as uint64) - 10); }
+        $if ((h[i] & 15) < 10) { bdsk_put_byte(out, &o, '0' + ((h[i] & 15) as uint64)); } $else { bdsk_put_byte(out, &o, 'a' + ((h[i] & 15) as uint64) - 10); }
+        i += 1;
+    }
+    *n <- o;
+    $ret 0;
+}
+
+$fn:"bdsk_instance_acquire"(bool lock_held_by_other) -> int64 {
+    $if (lock_held_by_other) { $ret ERR_DESKTOP_SECONDARY_INSTANCE_FORWARDED; }
+    $ret 0;
+}
+
+$fn:"bdsk_put_be32"(&[uint8] out, &uint64 o, uint64 v) -> bool {
+    $ret bdsk_put_byte(out, o, (v >&s 24) & 255) && bdsk_put_byte(out, o, (v >&s 16) & 255) && bdsk_put_byte(out, o, (v >&s 8) & 255) && bdsk_put_byte(out, o, v & 255);
+}
+
+$fn:"bdsk_instance_forward_encode"(&[uint8] argv, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 o <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 cnt <- 0;
+    *n <- 0;
+    $if (argv.len == 0) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (i <= argv.len) { $if (i == argv.len || argv[i] == 10) { $if (i == st || i - st > 4096) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; } cnt += 1; st <- i + 1; } i += 1; }
+    $if (cnt > 32) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if (!bdsk_put(out, &o, "BDSKFWD") || !bdsk_put_byte(out, &o, 0) || !bdsk_put_be32(out, &o, cnt)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    i <- 0; st <- 0;
+    $while (i <= argv.len) {
+        $if (i == argv.len || argv[i] == 10) {
+            $if (!bdsk_put_be32(out, &o, i - st) || !bdsk_put(out, &o, argv[st:i])) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            st <- i + 1;
+        }
+        i += 1;
+    }
+    *n <- o;
+    $ret 0;
+}
+
+$fn:"bdsk_be32_at"(&[uint8] b, uint64 at) -> uint64 {
+    $ret ((b[at] as uint64) <&s 24) | ((b[at + 1] as uint64) <&s 16) | ((b[at + 2] as uint64) <&s 8) | (b[at + 3] as uint64);
+}
+
+$fn:"bdsk_instance_forward_decode"(&[uint8] frame, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 at <- 8;
+    $var: uint64 cnt <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 k <- 0;
+    *n <- 0;
+    $if (frame.len < 12 || !bdsk_eq(frame[0:8], "BDSKFWD\x00")) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    cnt <- bdsk_be32_at(frame, 8); at <- 12;
+    $if (cnt == 0 || cnt > 32) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $while (k < cnt) {
+        $if (at + 4 > frame.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        len <- bdsk_be32_at(frame, at); at += 4;
+        $if (len == 0 || len > 4096 || at + len > frame.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        $if (k > 0 && !bdsk_put_byte(out, &o, 10)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        $if (!bdsk_put(out, &o, frame[at:at + len])) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+        at += len; k += 1;
+    }
+    $if (at != frame.len) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    *n <- o;
+    $ret 0;
+}
+
+$struct:BdskLinks {
+    Arr[uint8:256] schemes;
+    Arr[uint64:8] lens;
+    uint64 count;
+}
+
+$fn:"bdsk_scheme_ok"(&[uint8] s) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $if (s.len == 0 || s.len > 31 || !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'))) { $ret false; }
+    $while (i < s.len) {
+        c <- s[i] as uint64;
+        $if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"bdsk_scheme_same"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 x <- 0;
+    $var: uint64 y <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) {
+        x <- a[i] as uint64; y <- b[i] as uint64;
+        $if (x >= 'A' && x <= 'Z') { x += 32; }
+        $if (y >= 'A' && y <= 'Z') { y += 32; }
+        $if (x != y) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn:"bdsk_deep_link_find"(&BdskLinks l, &[uint8] scheme) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < l.count) { $if (bdsk_scheme_same(l.schemes[i * 32:i * 32 + l.lens[i]], scheme)) { $ret i as int64; } i += 1; }
+    $ret -1;
+}
+
+$fn:"bdsk_deep_link_register"(&BdskLinks l, &[uint8] scheme) -> int64 {
+    $var: uint64 k <- 0;
+    $if (!bdsk_scheme_ok(scheme) || l.count >= 8 || bdsk_deep_link_find(l, scheme) >= 0) { $ret ERR_DESKTOP_DEEP_LINK_REGISTRATION_FAILED; }
+    $if (bdsk_scheme_same(scheme, "http") || bdsk_scheme_same(scheme, "https") || bdsk_scheme_same(scheme, "file") || bdsk_scheme_same(scheme, "data") || bdsk_scheme_same(scheme, "javascript")
+        || bdsk_scheme_same(scheme, "about") || bdsk_scheme_same(scheme, "blob") || bdsk_scheme_same(scheme, "ws") || bdsk_scheme_same(scheme, "wss")) { $ret ERR_DESKTOP_DEEP_LINK_REGISTRATION_FAILED; }
+    $while (k < scheme.len) { l.schemes[l.count * 32 + k] <- scheme[k]; k += 1; }
+    l.lens[l.count] <- scheme.len; l.count += 1;
+    $ret 0;
+}
+
+$fn:"bdsk_deep_link_open"(&BdskLinks l, &[uint8] uri, &uint64 rest) -> int64 {
+    $var: uint64 c <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 seg <- 0;
+    *rest <- 0;
+    $while (c < uri.len && uri[c] != ':') { c += 1; }
+    $if (c == 0 || c + 3 >= uri.len || uri[c + 1] != '/' || uri[c + 2] != '/' || uri.len > 2048 || bdsk_has_ctl(uri)) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+    $if (bdsk_deep_link_find(l, uri[0:c]) < 0) { $ret ERR_DESKTOP_DEEP_LINK_REGISTRATION_FAILED; }
+    i <- c + 3; seg <- i;
+    $while (i <= uri.len) {
+        $if (i == uri.len || uri[i] == '/' || uri[i] == '?' || uri[i] == '#') {
+            $if (i - seg == 2 && uri[seg] == '.' && uri[seg + 1] == '.') { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            $if (i - seg == 6 && uri[seg] == '%' && uri[seg + 1] == '2' && (uri[seg + 2] == 'e' || uri[seg + 2] == 'E') && uri[seg + 3] == '%' && uri[seg + 4] == '2' && (uri[seg + 5] == 'e' || uri[seg + 5] == 'E')) { $ret ERR_DESKTOP_IPC_PAYLOAD_INVALID; }
+            $if (i < uri.len && (uri[i] == '?' || uri[i] == '#')) { i <- uri.len; }
+            seg <- i + 1;
+        }
+        i += 1;
+    }
+    *rest <- c + 3;
+    $ret 0;
+}
