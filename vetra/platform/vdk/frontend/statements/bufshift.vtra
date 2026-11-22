@@ -1,0 +1,275 @@
+$lang: 1;
+$import: ../lexer;
+$import: ../diagnostics;
+$import: ../cursor;
+$import: ../types;
+$import: ../symbols;
+$import: ../emit;
+$import: ../intrinsics;
+$import: ../expressions;
+$import: $vbf::container;
+$import: $vbf::pools;
+$import: $vbf::text;
+$import: $vbf::writer;
+$import: $vbf::verifier;
+$import: $vbf::inode;
+# bufshift.vtra : the in place buffer shift and rotate statements `buf <<&s= n;` `buf >>&s= n;` `buf <<&r= n;` `buf >>&r= n;` and the same statement `buf <- buf OP n;`
+# (docs/conventions/constants,notations-and-operators.md 15.10.3). The receiver is a local `$buf`, an array variable (local or module level) or a slice variable or parameter; the
+# elements are moved whole, of any element type. Everything is emitted in existing VBF operations (no new operation): counted loops (header block with the index as parameter,
+# body, exit) over element pointers. A shift copies in the direction that reads every source before it is overwritten (left: ascending, right: descending) and then fills the
+# vacated elements with the zero element; a rotate by s = n mod len is the reversal of [0, a), [a, len) and [0, len) (a = s for left, len - s mod len for right), which needs no
+# temporary area. Counts and lengths are pairs (kind, value): kind 1 is a compile time constant (folded, immediate forms), kind 0 a run time value. The count is read as unsigned of its
+# own width; a negative literal is the error `a negative buffer count is not defined`. Result of the helpers: cv_bs[7] kind, cv_bs[8] value.
+# cv_bs slots: 0 element pointer, 1 element type, 2 pointer type, 3 array place address (arrays), 4 array type (arrays), 5 slice flag, 6 pointer made, 7 and 8 result, 9 exit block.
+$buf[uint64:16] cv_bs;
+
+# the operator ids of the statement forms: 24 `<<&s`, 25 `>>&s`, 26 `<<&r`, 27 `>>&r`; the token at i, with or without the equal sign; 0 when it is none of them
+$fn:"cv_bs_opid"(uint64 i, bool eq) -> uint64 {
+    $if (i >= fl_stat[0] || fl_tk_kind[i] != FL_T_PUNCT) { $ret 0; }
+    $if (eq) {
+        $if (cv_teq_at(i, "<<&s=")) { $ret 24; } $if (cv_teq_at(i, ">>&s=")) { $ret 25; } $if (cv_teq_at(i, "<<&r=")) { $ret 26; } $if (cv_teq_at(i, ">>&r=")) { $ret 27; }
+        $ret 0;
+    }
+    $if (cv_teq_at(i, "<<&s")) { $ret 24; } $if (cv_teq_at(i, ">>&s")) { $ret 25; } $if (cv_teq_at(i, "<<&r")) { $ret 26; } $if (cv_teq_at(i, ">>&r")) { $ret 27; }
+    $ret 0;
+}
+
+$fn:"cv_bs_res"(uint64 k, uint64 v) { cv_bs[7] <- k; cv_bs[8] <- v; $ret; }
+
+# a pair as a u64 value (a constant becomes an iconst of the current block)
+$fn:"cv_bs_mat"(uint64 k, uint64 v) -> uint64 {
+    $if (k == 1) { $ret cv_const(cv_ty_u64(), v as int64); }
+    $ret v;
+}
+
+# a op b on pairs, unsigned 64 bit, wrapping: op 1 add, 2 sub, 3 and, 4 urem (b is not zero), 5 shift right by the constant b. Constants fold; a constant second operand and a
+# constant first operand of a commutative operation use the immediate forms (the canonical level of the verifier requires it); a constant zero first operand of a subtraction is a negation
+$fn:"cv_bs_bin"(uint64 op, uint64 ak, uint64 av, uint64 bk, uint64 bv) {
+    $var: uint64 u <- cv_ty_u64(); $var: uint64 r <- 0; $var: uint64 id <- 0; $var: uint64 a <- 0;
+    $if (ak == 1 && bk == 1) {
+        $switch (op) {
+            $case 1: { r <- av + bv; } $case 2: { r <- av - bv; } $case 3: { r <- av & bv; } $case 4: { r <- av % bv; }
+            else: { r <- av >&s bv; }
+        }
+        cv_bs_res(1, r); $ret;
+    }
+    $if (bk == 1) {
+        $if ((op == 1 || op == 2) && bv == 0) { cv_bs_res(0, av); $ret; }
+        $switch (op) {
+            $case 1: { id <- cv_op2i(av, bv as int64, u, "add.i"); } $case 2: { id <- cv_op2i(av, bv as int64, u, "sub.i"); } $case 3: { id <- cv_op2i(av, bv as int64, u, "and.i"); }
+            $case 4: { id <- cv_op2i(av, bv as int64, u, "urem.i"); }
+            else: { id <- cv_op2i(av, bv as int64, u, "lshr.i"); }
+        }
+        cv_bs_res(0, id); $ret;
+    }
+    $if (ak == 1) {
+        $if (op == 1) { $if (av == 0) { cv_bs_res(0, bv); $ret; } id <- cv_op2i(bv, av as int64, u, "add.i"); cv_bs_res(0, id); $ret; }
+        $if (op == 3) { id <- cv_op2i(bv, av as int64, u, "and.i"); cv_bs_res(0, id); $ret; }
+        $if (op == 2 && av == 0) { id <- cv_op1(bv, u, "neg.wrap"); cv_bs_res(0, id); $ret; }
+        a <- cv_bs_mat(1, av);
+        $if (op == 2) { id <- cv_op2(a, bv, u, "sub.wrap"); } $else { id <- cv_op2(a, bv, u, "urem"); }
+        cv_bs_res(0, id); $ret;
+    }
+    $switch (op) {
+        $case 1: { id <- cv_op2(av, bv, u, "add.wrap"); } $case 2: { id <- cv_op2(av, bv, u, "sub.wrap"); } $case 3: { id <- cv_op2(av, bv, u, "and"); }
+        else: { id <- cv_op2(av, bv, u, "urem"); }
+    }
+    cv_bs_res(0, id);
+    $ret;
+}
+
+# a block label without parameters, and with one u64 parameter (its id is returned)
+$fn:"cv_bs_label"(uint64 sym) { cv_putb(sym); cv_put("():\n"); cv_c[7] <- 0; cv_c[6] <- 0; $ret; }
+$fn:"cv_bs_label_p"(uint64 sym) -> uint64 { $ret cv_pow_label(sym, 1, cv_ty_u64(), 0, 0); }
+$fn:"cv_bs_br"(uint64 sym) { cv_put("  ("); cv_putb(sym); cv_put("()) -> ctl : br\n"); $ret; }
+
+# branch to tsym when a < b (unsigned) else to fsym; not both constants
+$fn:"cv_bs_brult"(uint64 ak, uint64 av, uint64 bk, uint64 bv, uint64 tsym, uint64 fsym) {
+    $if (bk == 1) { cv_put("  ("); cv_putv(av); cv_put(", #"); cv_puts(bv as int64); cv_put(", "); cv_putb(tsym); cv_put("(), "); cv_putb(fsym); cv_put("()) -> ctl : brcmp.ult.i\n"); $ret; }
+    $if (ak == 1) { cv_put("  ("); cv_putv(bv); cv_put(", #"); cv_puts(av as int64); cv_put(", "); cv_putb(tsym); cv_put("(), "); cv_putb(fsym); cv_put("()) -> ctl : brcmp.ugt.i\n"); $ret; }
+    cv_put("  ("); cv_putv(av); cv_put(", "); cv_putv(bv); cv_put(", "); cv_putb(tsym); cv_put("(), "); cv_putb(fsym); cv_put("()) -> ctl : brcmp.ult\n");
+    $ret;
+}
+
+# branch to tsym when the run time value v is zero else to fsym
+$fn:"cv_bs_brzero"(uint64 v, uint64 tsym, uint64 fsym) {
+    cv_put("  ("); cv_putv(v); cv_put(", #0, "); cv_putb(tsym); cv_put("(), "); cv_putb(fsym); cv_put("()) -> ctl : brcmp.eq.i\n");
+    $ret;
+}
+
+# unsigned minimum of two pairs that are not both constants: blocks with a join parameter
+$fn:"cv_bs_min"(uint64 ak, uint64 av, uint64 bk, uint64 bv) {
+    $var: uint64 ssym <- 0; $var: uint64 gsym <- 0; $var: uint64 jsym <- 0; $var: uint64 x <- 0; $var: uint64 z <- 0;
+    $if (ak == 1 && bk == 1) { $if (av < bv) { cv_bs_res(1, av); } $else { cv_bs_res(1, bv); } $ret; }
+    $if (ak == 0 && bk == 0 && av == bv) { cv_bs_res(0, av); $ret; }
+    ssym <- cv_newsym(); gsym <- cv_newsym(); jsym <- cv_newsym();
+    cv_bs_brult(ak, av, bk, bv, ssym, gsym);
+    cv_bs_label(ssym);
+    x <- cv_bs_mat(ak, av);
+    cv_put("  ("); cv_putb(jsym); cv_putc('('); cv_putv(x); cv_put(")) -> ctl : br\n");
+    cv_bs_label(gsym);
+    x <- cv_bs_mat(bk, bv);
+    cv_put("  ("); cv_putb(jsym); cv_putc('('); cv_putv(x); cv_put(")) -> ctl : br\n");
+    z <- cv_bs_label_p(jsym);
+    cv_bs_res(0, z);
+    $ret;
+}
+
+# the pointer to the first element, made once (in the block of the first loop; every later loop is dominated by it)
+$fn:"cv_bs_ptr"() {
+    $if (cv_bs[6] == 1) { $ret; }
+    $if (cv_bs[5] == 0) { cv_bs[0] <- cv_arr_ptr(cv_bs[3], cv_bs[4]); }
+    cv_bs[6] <- 1;
+    $ret;
+}
+
+# the zero element stored at the element pointer ep
+$fn:"cv_bs_zero"(uint64 ep) {
+    $var: uint64 el <- cv_bs[1]; $var: uint64 z <- 0;
+    $if (cv_is_float(el)) { z <- cv_fconst_emit(el, 0); cv_store(z, ep); $ret; }
+    $if (cv_lk[cv_ty_lt(el)] == 0) { cv_store_imm(ep, 0); $ret; }
+    z <- cv_zero_value(el); cv_store(z, ep);
+    $ret;
+}
+
+# one counted loop of cnt rounds (nothing when cnt is the constant zero); t is the round. kind 0: P[t] <- P[t + x]; kind 1: i = x - t, P[i] <- P[i - y]; kind 2: P[x + t] <- zero;
+# kind 3: i = x + t, j = y - t, swap P[i] and P[j]
+$fn:"cv_bs_loop"(uint64 kind, uint64 ck, uint64 cv, uint64 xk, uint64 xv, uint64 yk, uint64 yv) {
+    $var: uint64 u <- cv_ty_u64(); $var: uint64 pty <- cv_bs[2]; $var: uint64 el <- cv_bs[1]; $var: uint64 hsym <- 0; $var: uint64 bsym <- 0; $var: uint64 xsym <- 0; $var: uint64 z0 <- 0;
+    $var: uint64 t <- 0; $var: uint64 t2 <- 0; $var: uint64 ix <- 0; $var: uint64 jx <- 0; $var: uint64 pi <- 0; $var: uint64 pj <- 0; $var: uint64 va <- 0; $var: uint64 vb <- 0;
+    $if (cv_c[11] != 0 || (ck == 1 && cv == 0)) { $ret; }
+    cv_bs_ptr();
+    hsym <- cv_newsym(); bsym <- cv_newsym(); xsym <- cv_newsym();
+    z0 <- cv_const(u, 0);
+    cv_put("  ("); cv_putb(hsym); cv_putc('('); cv_putv(z0); cv_put(")) -> ctl : br\n");
+    t <- cv_bs_label_p(hsym);
+    cv_bs_brult(0, t, ck, cv, bsym, xsym);
+    cv_bs_label(bsym);
+    $if (kind == 0) {
+        cv_bs_bin(1, 0, t, xk, xv); ix <- cv_bs_mat(cv_bs[7], cv_bs[8]);
+        pi <- cv_op2(cv_bs[0], ix, pty, "gep.elem.pu"); pj <- cv_op2(cv_bs[0], t, pty, "gep.elem.pu");
+        va <- cv_op1(pi, el, "load.n"); cv_store(va, pj);
+    }
+    $if (kind == 1) {
+        cv_bs_bin(2, xk, xv, 0, t); ix <- cv_bs_mat(cv_bs[7], cv_bs[8]);
+        cv_bs_bin(2, 0, ix, yk, yv); jx <- cv_bs_mat(cv_bs[7], cv_bs[8]);
+        pi <- cv_op2(cv_bs[0], jx, pty, "gep.elem.pu"); pj <- cv_op2(cv_bs[0], ix, pty, "gep.elem.pu");
+        va <- cv_op1(pi, el, "load.n"); cv_store(va, pj);
+    }
+    $if (kind == 2) {
+        cv_bs_bin(1, xk, xv, 0, t); ix <- cv_bs_mat(cv_bs[7], cv_bs[8]);
+        pi <- cv_op2(cv_bs[0], ix, pty, "gep.elem.pu");
+        cv_bs_zero(pi);
+    }
+    $if (kind == 3) {
+        cv_bs_bin(1, xk, xv, 0, t); ix <- cv_bs_mat(cv_bs[7], cv_bs[8]);
+        cv_bs_bin(2, yk, yv, 0, t); jx <- cv_bs_mat(cv_bs[7], cv_bs[8]);
+        pi <- cv_op2(cv_bs[0], ix, pty, "gep.elem.pu"); pj <- cv_op2(cv_bs[0], jx, pty, "gep.elem.pu");
+        va <- cv_op1(pi, el, "load.n"); vb <- cv_op1(pj, el, "load.n");
+        cv_store(vb, pi); cv_store(va, pj);
+    }
+    t2 <- cv_op2i(t, 1, u, "add.i");
+    cv_put("  ("); cv_putb(hsym); cv_putc('('); cv_putv(t2); cv_put(")) -> ctl : br\n");
+    cv_bs_label(xsym);
+    $ret;
+}
+
+# reverse the elements [lo, hi) in place (lo <= hi)
+$fn:"cv_bs_reverse"(uint64 lk, uint64 lv, uint64 hk, uint64 hv) {
+    $var: uint64 ck <- 0; $var: uint64 cv <- 0;
+    cv_bs_bin(2, hk, hv, lk, lv); cv_bs_bin(5, cv_bs[7], cv_bs[8], 1, 1);
+    ck <- cv_bs[7]; cv <- cv_bs[8];
+    $if (ck == 1 && cv == 0) { $ret; }
+    cv_bs_bin(2, hk, hv, 1, 1);
+    cv_bs_loop(3, ck, cv, lk, lv, cv_bs[7], cv_bs[8]);
+    $ret;
+}
+
+# the operation op (24 .. 27) on the receiver prepared in cv_bs, with the length (lk, lv) and the count (nk, nv) as unsigned 64 bit pairs
+$fn:"cv_bs_run"(uint64 op, uint64 lk, uint64 lv, uint64 nk, uint64 nv) {
+    $var: uint64 zk <- 0; $var: uint64 zv <- 0; $var: uint64 mk <- 0; $var: uint64 mv <- 0; $var: uint64 ak <- 0; $var: uint64 av <- 0; $var: uint64 sk <- 0; $var: uint64 sv <- 0;
+    $var: uint64 xsym <- 0; $var: uint64 rsym <- 0; $var: uint64 r2sym <- 0; $var: bool needx <- false;
+    $if (cv_c[11] != 0 || (lk == 1 && lv == 0) || (nk == 1 && nv == 0)) { $ret; }
+    $if (op == 24 || op == 25) {
+        cv_bs_min(nk, nv, lk, lv); zk <- cv_bs[7]; zv <- cv_bs[8];
+        cv_bs_bin(2, lk, lv, zk, zv); mk <- cv_bs[7]; mv <- cv_bs[8];
+        $if (op == 24) {
+            cv_bs_loop(0, mk, mv, nk, nv, 0, 0);
+            cv_bs_loop(2, zk, zv, mk, mv, 0, 0);
+        } $else {
+            $if (!(mk == 1 && mv == 0)) { cv_bs_bin(2, lk, lv, 1, 1); }
+            cv_bs_loop(1, mk, mv, cv_bs[7], cv_bs[8], nk, nv);
+            cv_bs_loop(2, zk, zv, 1, 0, 0, 0);
+        }
+        $ret;
+    }
+    $if (lk == 0) {
+        needx <- true; xsym <- cv_newsym(); rsym <- cv_newsym();
+        cv_bs_brzero(lv, xsym, rsym);
+        cv_bs_label(rsym);
+    }
+    cv_bs_bin(4, nk, nv, lk, lv); sk <- cv_bs[7]; sv <- cv_bs[8];
+    $if (op == 26) { ak <- sk; av <- sv; }
+    $else {
+        cv_bs_bin(2, lk, lv, sk, sv); cv_bs_bin(4, cv_bs[7], cv_bs[8], lk, lv); ak <- cv_bs[7]; av <- cv_bs[8];
+    }
+    $if (ak == 1 && av == 0) {
+        $if (needx) { cv_bs_br(xsym); cv_bs_label(xsym); }
+        $ret;
+    }
+    $if (ak == 0) {
+        $if (!needx) { needx <- true; xsym <- cv_newsym(); }
+        r2sym <- cv_newsym();
+        cv_bs_brzero(av, xsym, r2sym);
+        cv_bs_label(r2sym);
+    }
+    cv_bs_reverse(1, 0, ak, av);
+    cv_bs_reverse(ak, av, lk, lv);
+    cv_bs_reverse(1, 0, lk, lv);
+    $if (needx) { cv_bs_br(xsym); cv_bs_label(xsym); }
+    $ret;
+}
+
+# the statement at the cursor is `NAME OP= n;` or `NAME <- NAME OP n;` with OP one of the four buffer operators and NAME a buffer receiver; false leaves it to the other paths
+$fn:"cv_buf_stmt"(uint64 parent) -> bool {
+    $var: uint64 nm <- cv_c[0]; $var: uint64 t1 <- cv_c[0] + 1; $var: uint64 op <- 0; $var: bool form_b <- false; $var: int64 f <- 0; $var: int64 g <- 0 - 1; $var: bool arr <- false; $var: bool sl <- false;
+    $var: uint64 node <- 0; $var: uint64 lk <- 0; $var: uint64 lv <- 0; $var: uint64 nk <- 0; $var: uint64 nv <- 0; $var: uint64 ty <- 0; $var: uint64 el <- 0; $var: uint64 b <- 0;
+    $if (cv_c[11] != 0 || cv_tk() != FL_T_IDENT || t1 + 3 >= fl_stat[0]) { $ret false; }
+    op <- cv_bs_opid(t1, true);
+    $if (op == 0 && cv_teq_at(t1, "<-") && fl_tk_kind[t1 + 1] == FL_T_IDENT && cv_same(t1 + 1, nm)) { op <- cv_bs_opid(t1 + 2, false); form_b <- true; }
+    $if (op == 0) { $ret false; }
+    f <- cv_var_find(nm);
+    $if (f >= 0) {
+        $if (cv_vm[f as uint64] == 1 && cv_lk[cv_ty_lt(cv_vt[f as uint64])] == 4) { arr <- true; }
+        $if (cv_fr_slice(cv_vt[f as uint64])) { sl <- true; }
+    } $else { g <- cv_gl_find(nm); $if (g >= 0 && cv_lk[cv_ty_lt(cv_glt[g as uint64])] == 4) { arr <- true; } }
+    $if (!arr && !sl) { $ret false; }
+    node <- cv_nd(44, parent);
+    $if (f < 0) { cv_global_ref(node); ty <- cv_c[10]; cv_bs[3] <- cv_c[9]; } $else { cv_adv(); }
+    $if (f >= 0 && arr) { ty <- cv_vt[f as uint64]; cv_bs[3] <- cv_vcur[f as uint64]; }
+    cv_bs[6] <- 0;
+    $if (sl) {
+        ty <- cv_vt[f as uint64]; el <- cv_fr_elem(ty); cv_bs[0] <- cv_vcur[f as uint64]; cv_bs[5] <- 1;
+        lk <- 0; lv <- cv_vcur[(f as uint64) + 1];
+    } $else {
+        el <- cv_fr_elem(ty); cv_bs[4] <- ty; cv_bs[5] <- 0;
+        lk <- 1; lv <- cv_lb[cv_ty_lt(ty)];
+    }
+    cv_bs[1] <- el; cv_bs[2] <- cv_fr_ptrto(el);
+    $if (form_b) { cv_adv(); cv_adv(); cv_adv(); } $else { cv_adv(); }
+    cv_expr(1, 0, node);
+    $if (cv_c[11] != 0) { $ret true; }
+    $if (cv_c[8] == 4) { cv_load_place(); }
+    $if (cv_c[8] == 1) {
+        $if ((cv_c[9] as int64) < 0) { cv_fail("a negative buffer count is not defined"); $ret true; }
+        nk <- 1; nv <- cv_c[9];
+    } $else {
+        $if (cv_c[8] != 0 || cv_lk[cv_ty_lt(cv_c[10])] != 0 || cv_is_float(cv_c[10])) { cv_fail("operand of a buffer shift or rotate is not an integer"); $ret true; }
+        nk <- 0; nv <- cv_c[9]; b <- cv_ty_bits(cv_c[10]);
+        $if (b < 64) { nv <- cv_opt(cv_ty_u64(), nv, cv_ty_u64(), "zext"); }
+    }
+    cv_expect(";");
+    $if (cv_c[11] != 0) { $ret true; }
+    cv_bs_run(op, lk, lv, nk, nv);
+    $ret true;
+}

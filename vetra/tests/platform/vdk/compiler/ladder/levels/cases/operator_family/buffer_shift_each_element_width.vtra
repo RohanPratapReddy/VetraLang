@@ -1,0 +1,75 @@
+$fn:"digits_u8"(&[uint8] s) -> int64 {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < s.len as int64) {
+        acc <- acc * 10 + s[i] as int64;
+        i <- i + 1;
+    }
+    $ret acc;
+}
+$fn:"digits_u16"(&[uint16] s) -> int64 {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < s.len as int64) {
+        acc <- acc * 10 + s[i] as int64;
+        i <- i + 1;
+    }
+    $ret acc;
+}
+$fn:"digits_u32"(&[uint32] s) -> int64 {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < s.len as int64) {
+        acc <- acc * 10 + s[i] as int64;
+        i <- i + 1;
+    }
+    $ret acc;
+}
+$fn:"digits_i64"(&[int64] s) -> int64 {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < s.len as int64) {
+        acc <- acc * 10 + s[i];
+        i <- i + 1;
+    }
+    $ret acc;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:6] a;
+    $var: Arr[uint16:6] b;
+    $var: Arr[uint32:6] c;
+    $var: Arr[int64:6] d;
+    $var: int64 i <- 0;
+    $while (i < 6) {
+        a[i] <- (i + 1) as uint8;
+        b[i] <- (i + 1) as uint16;
+        c[i] <- (i + 1) as uint32;
+        d[i] <- i + 1;
+        i <- i + 1;
+    }
+    a <<&s= 2;
+    b <<&s= 2;
+    c <<&s= 2;
+    d <<&s= 2;
+    $if (digits_u8(a[0:6]) != 345600) { $ret 1; }
+    $if (digits_u16(b[0:6]) != 345600) { $ret 2; }
+    $if (digits_u32(c[0:6]) != 345600) { $ret 3; }
+    $if (digits_i64(d[0:6]) != 345600) { $ret 4; }
+    a >>&s= 1;
+    b >>&s= 1;
+    c >>&s= 1;
+    d >>&s= 1;
+    $if (digits_u8(a[0:6]) != 34560) { $ret 5; }
+    $if (digits_u16(b[0:6]) != 34560) { $ret 6; }
+    $if (digits_u32(c[0:6]) != 34560) { $ret 7; }
+    $if (digits_i64(d[0:6]) != 34560) { $ret 8; }
+    a >>&s= 6;
+    b <<&s= 7;
+    c >>&s= 100;
+    d <<&s= 6;
+    $if (digits_u8(a[0:6]) != 0) { $ret 9; }
+    $if (digits_u16(b[0:6]) != 0) { $ret 10; }
+    $if (digits_u32(c[0:6]) != 0) { $ret 11; }
+    $if (digits_i64(d[0:6]) != 0) { $ret 12; }
+    $ret 0;
+}

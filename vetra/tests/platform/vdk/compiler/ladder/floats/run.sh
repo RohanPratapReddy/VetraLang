@@ -65,6 +65,15 @@ for f in "$HERE"/cases/*.vtra; do
         [ "$got" = "$(cat "$d/$b.hex")" ] && t_pass "case/$b" || t_fail "case/$b" "output $got, want $(cat "$d/$b.hex")"
     else t_pass "case/$b"; fi
 done
+# ---- the integer exponent grid against the awk replay of the algorithm of 15.10.1 (power_grid.awk): bit exact, both widths
+for pw in double single; do
+    awk -v mode=src -v width=$pw -f "$HERE/power_grid.awk" > "$W/grid_$pw.vtra" 2> "$W/grid.err" || { t_fail "power_grid/$pw" "the generator failed: $(head -c 200 "$W/grid.err")"; continue; }
+    want=$(awk -v mode=hex -v width=$pw -f "$HERE/power_grid.awk")
+    rm -f "$W/grid_$pw"
+    if ! ( cd "$W" && env -i "$CANDIDATE" "grid_$pw.vtra" -o "$W/grid_$pw" --lang 6 > "$W/c.out" 2> "$W/c.err" < /dev/null ); then t_fail "power_grid/$pw" "rejected: $(head -c 200 "$W/c.err")"; continue; fi
+    got=$( cd "$W" && env -i timeout 5 "./grid_$pw" 2> /dev/null < /dev/null | od -An -v -tx1 | tr -d ' \n' )
+    if [ "$got" = "$want" ]; then t_pass "power_grid/$pw"; else t_fail "power_grid/$pw" "the output differs from the awk replay (first difference at byte $(printf '%s\n%s\n' "$got" "$want" | awk 'NR == 1 { a = $0 } NR == 2 { n = length(a); for (i = 1; i <= n; i += 2) if (substr(a, i, 2) != substr($0, i, 2)) { print (i - 1) / 2; exit } }'))"; fi
+done
 # ---- every row is emitted by a program of the corpus
 while IFS='	' read -r id holes hex; do
     if grep -q "$hex" "$W/dumps.txt"; then t_pass "rows_used/$id"; else t_fail "rows_used/$id" "the bytes $hex of the row never occur in the compiled corpus"; fi

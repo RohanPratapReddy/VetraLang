@@ -1,0 +1,31 @@
+# Power with a run time exponent inside conditions (&&, ||), loop headers, loop bodies with carried variables and a break; the expectation is the same program in host integers.
+$fn:"zero_first"(int64 x) -> int64 { $ret x; }
+$fn:"emit"(str s) { $sys_write(1, s.ptr, s.len); $ret; }
+$fn:"put"(int64 v) {
+    $var: Arr[uint8:24] b;
+    $var: uint64 u <- v as uint64;
+    $var: uint64 n <- 23;
+    b[23] <- 10;
+    $if (v < 0) { u <- 0 - u; }
+    $loop { n -= 1; b[n] <- (48 + u % 10) as uint8; u <- u // 10; $if (u == 0) { $break; } }
+    $if (v < 0) { n -= 1; b[n] <- 45; }
+    emit(b[n:24]);
+    $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 x <- 2;
+    $var: uint64 e <- 3;
+    $var: int64 n <- 0;
+    $var: int64 acc <- 0;
+    $while (x ** e < 1000000 && n < 10) { x <- x + 1; n += 1; acc <- acc + x ** (e - 1); }
+    put(x); put(n); put(acc);
+    $if (x ** e > 5 || n ** e == 7) { put(1); } $else { put(0); }
+    $var: int64 y <- (x ** 2 + x ** e) * (n ** 3);
+    put(y);
+    $var: int64 k <- 0;
+    $loop { k += 1; $if (k ** e >= 200) { $break; } }
+    put(k);
+    $var: bool t <- (k ** e == 216) && (x ** 2 == 100);
+    $if (t) { put(5); } $else { put(6); }
+    $ret 0;
+}

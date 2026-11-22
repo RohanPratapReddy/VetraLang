@@ -9,3 +9,4 @@ Corpus histogram groups (tests/platform/vdk/frontend/convert.sh, 12245 files, 12
 - Done: conditions with `&&`, `||`, `!` as control flow (cv_cj_run), assignment to `$buf` globals, skipping of dead statements after a terminator, pair `$ret`. Open: labelled break, `$for`, `$defer`, struct literals.
 
 - Done: `$for` over arrays, slices and strings (`cv_forseq`, element copy or `&x` pointer), `$match` over payload enums (`cv_pe_pat`, bindings of scalar fields, selector a name or field chain). Open: nested patterns, labelled break, `$defer`, tuples.
+- Done 2026-11-21: in place buffer shift and rotate statements (statements/bufshift.vtra: cv_buf_stmt, cv_bs_run; semantics docs/conventions/constants,notations-and-operators.md 15.10.3 and 15.11.3).

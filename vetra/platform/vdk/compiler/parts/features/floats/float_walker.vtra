@@ -162,6 +162,38 @@ $fn:"fw_compare"(int64 op, int64 single) -> int64 {
     $ret 0;
 }
 
+# fw_power(single, rk) -> 0; rax ** rbx for the base kind (single: float32) and the exponent kind rk: a float exponent of the base kind, an unsigned
+# 64 bit integer, or any other integer (signed, a flexible literal included). The rows are exactly the machine form of 15.10.1.
+$fn:"fw_power"(int64 single, int64 rk) -> int64 {
+    $if (fl_any(rk) != 0) {
+        $if (single != 0) { fe_power_float_single(); } $else { fe_power_float_double(); }
+        $ret 0;
+    }
+    $if (rk == TY_UINT64) {
+        $if (single != 0) { fe_power_int_unsigned_single(); } $else { fe_power_int_unsigned_double(); }
+        $ret 0;
+    }
+    $if (single != 0) { fe_power_int_signed_single(); } $else { fe_power_int_signed_double(); }
+    $ret 0;
+}
+
+# fw_finish(op, single, right) -> 0; the left operand waits on the stack: the right operand is evaluated, mov rbx, rax ; pop rax, then the construct of
+# the operator (the comparisons, + - * /, and **).
+$fn:"fw_finish"(int64 op, int64 single, int64 right) -> int64 {
+    te_expr(right);
+    tp_mov_rbx_rax();
+    tp_pop_rax();
+    st_add(SL_CG_DEPTH, -1);
+    $if (op == TK_OP_STARSTAR) {
+        fw_power(single, ty_kind(nd_get(right, NF_TYPE)));
+    } $else $if (op >= TK_OP_EQ && op <= TK_OP_GE) {
+        fw_compare(op, single);
+    } $else {
+        fw_arith(op, single);
+    }
+    $ret 0;
+}
+
 # fw_binary(node) -> 1 when the operands are floats: the left operand, push, the right operand, mov rbx, rax ; pop rax, then the construct.
 $fn:"fw_binary"(int64 node) -> int64 {
     $var: int64 op <- nd_get(node, NF_C);
@@ -170,15 +202,7 @@ $fn:"fw_binary"(int64 node) -> int64 {
     single <- fw_single(ty_kind(nd_get(nd_get(node, NF_A), NF_TYPE)));
     te_expr(nd_get(node, NF_A));
     cg_binary_begin();
-    te_expr(nd_get(node, NF_B));
-    tp_mov_rbx_rax();
-    tp_pop_rax();
-    st_add(SL_CG_DEPTH, -1);
-    $if (op >= TK_OP_EQ && op <= TK_OP_GE) {
-        fw_compare(op, single);
-    } $else {
-        fw_arith(op, single);
-    }
+    fw_finish(op, single, nd_get(node, NF_B));
     $ret 1;
 }
 

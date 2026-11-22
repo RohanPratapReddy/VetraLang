@@ -198,3 +198,86 @@ $fn:"xq_foreach"(int64 line, int64 hash, ptr name, int64 len, int64 coll, int64 
     nd_set(node, NF_D, sm_get(rec, SM_ADDR));
     $ret node;
 }
+
+# ---- in-place buffer shift and rotate (docs/conventions/constants,notations-and-operators.md 15.10.3)
+# ND_BUF_MOVE type = type of the receiver (an array or slice), a = receiver node (a local or parameter of array or slice type, or the array view of a
+# $buf), b = count, c = operation (0 shift towards the start, 1 shift towards the end, 2 rotate towards the start, 3 rotate towards the end: the
+# token kind of the operator minus TK_OP_BUFSHL), d = element size in bytes.
+
+# xq_buf_receiver(rec, line) -> the receiver node of the variable record rec when it is a buffer, array or slice variable, else 0.
+$fn:"xq_buf_receiver"(int64 rec, int64 line) -> int64 {
+    $var: int64 kind <- sm_kind(rec);
+    $var: int64 tw <- sm_get(rec, SM_TYPE);
+    $var: int64 tk <- ty_kind(tw);
+    $if (xq_mem_on() == 0) {
+        $ret 0;
+    }
+    $if ((kind == SK_LOCAL || kind == SK_PARAM) && (tk == TY_ARRAY || tk == TY_SLICE)) {
+        $ret ae_var_node(rec, line);
+    }
+    $if (kind == SK_BUF && lv_on(FT_BUFFERS) != 0 && tk == TY_ARRAY) {
+        $ret nd_new_full(ND_BUF, line, tw, rec, 0, 0);
+    }
+    $ret 0;
+}
+
+# xq_buf_move(form, rec, line) -> the ND_BUF_MOVE node of  buf OP= n ;  (form 3) or  buf <- buf OP n ;  (form 1, the same variable on both
+# sides and nothing after the count) with the cursor on the name of the variable rec; 0 with the cursor put back when the statement is neither.
+# A variable that is no buffer, array or slice is the message of the expression form; a negative literal count is its own message.
+$fn:"xq_buf_move"(int64 form, int64 rec, int64 line) -> int64 {
+    $var: int64 mark <- tc_mark();
+    $var: int64 op <- 0;
+    $var: int64 oline <- 0;
+    $var: int64 cline <- 0;
+    $var: int64 recv <- 0;
+    $var: int64 count <- 0;
+    $var: int64 node <- 0;
+    $var: int64 tw <- 0;
+    tc_next();
+    $if (form == 3) {
+        op <- xs_assop_binary(tc_kind());
+    } $else {
+        $if (tc_kind() != TK_OP_ASSIGN) {
+            tc_reset(mark);
+            $ret 0;
+        }
+        tc_next();
+        $if (tc_kind() != TK_IDENT || sm_lookup_var(tc_value(), tc_ptr(), tc_len()) != rec) {
+            tc_reset(mark);
+            $ret 0;
+        }
+        tc_next();
+        op <- tc_kind();
+    }
+    $if (op < TK_OP_BUFSHL || op > TK_OP_BUFROR || (form == 3 && (tc_kind() < TK_OP_BUFSHLEQ || tc_kind() > TK_OP_BUFROREQ))) {
+        tc_reset(mark);
+        $ret 0;
+    }
+    oline <- tc_line();
+    recv <- xq_buf_receiver(rec, line);
+    $if (recv == 0) {
+        dg_fail_id(MSG_OPERATOR_BUFFER_OPERAND, oline);
+    }
+    tc_next();
+    cline <- tc_line();
+    $if (form == 3) {
+        count <- pe_expr();
+    } $else {
+        count <- pe_climb(at_precedence(op) + 1);
+        $if (tc_kind() != TK_OP_SEMI) {
+            tc_reset(mark);
+            $ret 0;
+        }
+    }
+    $if (of_int_operand(count) == 0) {
+        dg_fail_id(MSG_OPERATOR_INTEGER_OPERANDS, oline);
+    }
+    $if (nd_get(count, NF_KIND) != ND_INT && of_negative_exponent(count) != 0) {
+        dg_fail_id(MSG_BUFFER_COUNT_NEGATIVE, cline);
+    }
+    tc_expect(TK_OP_SEMI);
+    tw <- nd_get(recv, NF_TYPE);
+    node <- nd_new_full(ND_BUF_MOVE, line, tw, recv, count, op - TK_OP_BUFSHL);
+    nd_set(node, NF_D, mt_size(mt_elem(tw)));
+    $ret node;
+}

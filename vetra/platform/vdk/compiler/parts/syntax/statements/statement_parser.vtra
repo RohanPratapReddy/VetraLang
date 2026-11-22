@@ -108,6 +108,9 @@ $fn:"pt_expr_stmt"() -> int64 {
             $ret st;
         }
     }
+    $if (tc_kind() >= TK_OP_BUFSHLEQ && tc_kind() <= TK_OP_BUFROREQ) {
+        dg_fail_id(MSG_OPERATOR_BUFFER_OPERAND, tc_line());
+    }
     $if (tc_kind() == TK_OP_ASSIGN) {
         tc_fail(MSG_THE_LEFT_SIDE_OF_ARROW_MUST_BE_A_VARIABLE_OR_A_STRUCT_FIELD);
     }
@@ -304,6 +307,12 @@ $fn:"pt_ident"() -> int64 {
     rec <- sm_lookup_var(tc_value(), tc_ptr(), tc_len());
     $if (rec == 0) {
         tc_fail(MSG_UNKNOWN_NAME);
+    }
+    $if (form == 1 || form == 3) {
+        agn <- xq_buf_move(form, rec, line);
+        $if (agn != 0) {
+            $ret agn;
+        }
     }
     agn <- aq_assign(form, rec, line);
     $if (agn != 0) {

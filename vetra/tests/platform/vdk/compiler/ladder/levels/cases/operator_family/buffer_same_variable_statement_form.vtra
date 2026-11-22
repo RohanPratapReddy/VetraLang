@@ -1,0 +1,48 @@
+$buf[int32:6] g;
+$fn:"digits"(&[int32] s) -> int64 {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < s.len as int64) {
+        acc <- acc * 10 + s[i] as int64;
+        i <- i + 1;
+    }
+    $ret acc;
+}
+$fn:"fill"() -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 6) {
+        g[i] <- (i + 1) as int32;
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn:"on_slice"(&[int32] s, int64 n) -> int64 {
+    s <- s <<&r n;
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[int32:6] a;
+    $var: int64 i <- 0;
+    $var: int64 n <- 1;
+    $while (i < 6) {
+        a[i] <- (i + 1) as int32;
+        i <- i + 1;
+    }
+    a <- a <<&s 2;
+    $if (digits(a[0:6]) != 345600) { $ret 1; }
+    a <- a >>&s 1;
+    $if (digits(a[0:6]) != 34560) { $ret 2; }
+    a <- a <<&r 2;
+    $if (digits(a[0:6]) != 456003) { $ret 3; }
+    a <- a >>&r n + 1;
+    $if (digits(a[0:6]) != 34560) { $ret 4; }
+    fill();
+    g <- g >>&r 2;
+    $if (digits(g[0:6]) != 561234) { $ret 5; }
+    g <- g <<&s n * 2;
+    $if (digits(g[0:6]) != 123400) { $ret 6; }
+    fill();
+    on_slice(g[1:5], 1);
+    $if (digits(g[0:6]) != 134526) { $ret 7; }
+    $ret 0;
+}

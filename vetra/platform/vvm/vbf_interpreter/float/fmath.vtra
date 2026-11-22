@@ -21,6 +21,47 @@ $fn:"vx_fm_zsign"(float64 r, float64 x) -> float64 {
     $ret r;
 }
 
+# y is an odd integer (every float above 2^53 - 1 is an even integer)
+$fn:"vx_fm_odd"(float64 y) -> bool {
+    $var: float64 h <- 0.0;
+    $if (y != num_trunc(y) || fabs(y) > 9007199254740991.0) { $ret false; }
+    h <- y * 0.5;
+    $ret h != num_trunc(h);
+}
+
+# fpow: the special cases of docs/conventions/constants,notations-and-operators.md 15.10.1 (IEEE 754 pow, C99 Annex F) exactly, then the kernel: an integer exponent of magnitude up to 1024 is the
+# square and multiply product of num_pown (a negative exponent takes the reciprocal of the base first), the exponent one half is the correctly rounded square root, every other finite case is exp(y * log(|x|)) with the sign of an odd integer exponent
+$fn:"vx_fm_pow"(float64 x, float64 y) -> float64 {
+    $var: float64 inf <- vx_fm_inf(); $var: float64 ax <- fabs(x); $var: bool odd <- vx_fm_odd(y); $var: float64 r <- 0.0;
+    $if (y == 0.0) { $ret 1.0; }
+    $if (x == 1.0) { $ret 1.0; }
+    $if (x != x || y != y) { $ret vx_fm_nan(); }
+    $if (fabs(y) == inf) {
+        $if (ax == 1.0) { $ret 1.0; }
+        $if (y > 0.0) { $if (ax > 1.0) { $ret inf; } $ret 0.0; }
+        $if (ax < 1.0) { $ret inf; }
+        $ret 0.0;
+    }
+    $if (ax == inf) {
+        $if (x > 0.0) { $if (y > 0.0) { $ret inf; } $ret 0.0; }
+        $if (y > 0.0) { $if (odd) { $ret 0.0 - inf; } $ret inf; }
+        $if (odd) { $ret vx_vf(0x8000000000000000, 64); }
+        $ret 0.0;
+    }
+    $if (x == 0.0) {
+        $if (y > 0.0) { $if (odd) { $ret x; } $ret 0.0; }
+        $if (odd && vx_fm_neg(x)) { $ret 0.0 - inf; }
+        $ret inf;
+    }
+    $if (x < 0.0 && y != num_trunc(y)) { $ret vx_fm_nan(); }
+    $if (y == 0.5) { $ret sqrt(x); }
+    $if (y == 2.0) { $ret x * x; }
+    $if (y == num_trunc(y) && fabs(y) <= 1024.0) { $ret num_pown(x, y as int64); }
+    r <- num_exp(y * num_log(ax));
+    $if (x < 0.0 && odd) { $ret 0.0 - r; }
+    $ret r;
+}
+
 $fn:"vx_fm_log1p"(float64 x) -> float64 {
     $var: float64 u <- 1.0 + x;
     $if (x != x || x < 0.0 - 1.0) { $ret vx_fm_nan(); }
@@ -200,12 +241,7 @@ $fn:"vx_fm_op"(uint64 op, float64 x, float64 y) -> float64 {
     $if (op == 0x1A1) { $ret vx_fm_ellip(x, 0); }
     $if (op == 0x1A2) { $ret vx_fm_ellip(x, 1); }
     $if (op == 0x1A3) { $ret num_riemann_zeta(x); }
-    $if (op == 0x1A8) {
-        $if (y == 0.0) { $ret 1.0; }
-        $if (x == 1.0) { $ret 1.0; }
-        $if (y == 2.0) { $ret x * x; }
-        $ret num_pow(x, y);
-    }
+    $if (op == 0x1A8) { $ret vx_fm_pow(x, y); }
     $if (op == 0x1A9) { $ret num_atan_two(x, y); }
     $if (op == 0x1AA) { $ret num_hypot(x, y); }
     $if (op == 0x1AB || op == 0x1AC) {

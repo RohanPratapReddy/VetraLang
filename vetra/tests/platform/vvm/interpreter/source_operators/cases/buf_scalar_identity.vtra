@@ -1,0 +1,128 @@
+# Scalar and buffer operators agree (15.10.3): a buffer of W bits holding an unsigned x (index 0 least significant) rotated or shifted in place packs back to the value the scalar operators give,
+# for W of 8, 16, 32 and 64 and every count from 0 to W + 2; each line is the packed value, the last line of a width is the number of disagreements with the scalar operators (0).
+$fn:"zero_first"(int64 x) -> int64 { $ret x; }
+$fn:"emit"(str s) { $sys_write(1, s.ptr, s.len); $ret; }
+$fn:"put"(int64 v) {
+    $var: Arr[uint8:24] b;
+    $var: uint64 u <- v as uint64;
+    $var: uint64 n <- 23;
+    b[23] <- 10;
+    $if (v < 0) { u <- 0 - u; }
+    $loop { n -= 1; b[n] <- (48 + u % 10) as uint8; u <- u // 10; $if (u == 0) { $break; } }
+    $if (v < 0) { n -= 1; b[n] <- 45; }
+    emit(b[n:24]);
+    $ret;
+}
+$fn:"ident_byte"(uint64 n) -> int64 {
+    $buf[uint8:8] bits;
+    $var: uint8 x <- 150 as uint8;
+    $var: uint8 m <- 0 - 1;
+    $var: uint8 cnt <- n as uint8;
+    $var: uint8 acc <- 0;
+    $var: uint8 want <- 0;
+    $var: int64 bad <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 op <- 0;
+    $while (op < 4) {
+        i <- 0;
+        $while (i < 8) { bits[i] <- ((x >&s (i as uint8)) & 1) as uint8; i += 1; }
+        $if (op == 0) { bits >>&r= n; want <- x <&r cnt; }
+        $if (op == 1) { bits <<&r= n; want <- x >&r cnt; }
+        $if (op == 2) { bits >>&s= n; want <- 0; $if (n < 8) { want <- x <&s cnt; } }
+        $if (op == 3) { bits <<&s= n; want <- 0; $if (n < 8) { want <- x >&s cnt; } }
+        acc <- 0; i <- 0;
+        $while (i < 8) { acc <- acc | ((bits[i] as uint8) <&s (i as uint8)); i += 1; }
+        $if (acc != want) { bad += 1; }
+        put(acc as int64);
+        op += 1;
+    }
+    $ret bad;
+}
+$fn:"ident_half"(uint64 n) -> int64 {
+    $buf[uint8:16] bits;
+    $var: uint16 x <- 42435 as uint16;
+    $var: uint16 m <- 0 - 1;
+    $var: uint16 cnt <- n as uint16;
+    $var: uint16 acc <- 0;
+    $var: uint16 want <- 0;
+    $var: int64 bad <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 op <- 0;
+    $while (op < 4) {
+        i <- 0;
+        $while (i < 16) { bits[i] <- ((x >&s (i as uint16)) & 1) as uint8; i += 1; }
+        $if (op == 0) { bits >>&r= n; want <- x <&r cnt; }
+        $if (op == 1) { bits <<&r= n; want <- x >&r cnt; }
+        $if (op == 2) { bits >>&s= n; want <- 0; $if (n < 16) { want <- x <&s cnt; } }
+        $if (op == 3) { bits <<&s= n; want <- 0; $if (n < 16) { want <- x >&s cnt; } }
+        acc <- 0; i <- 0;
+        $while (i < 16) { acc <- acc | ((bits[i] as uint16) <&s (i as uint16)); i += 1; }
+        $if (acc != want) { bad += 1; }
+        put(acc as int64);
+        op += 1;
+    }
+    $ret bad;
+}
+$fn:"ident_word"(uint64 n) -> int64 {
+    $buf[uint8:32] bits;
+    $var: uint32 x <- 2654435761 as uint32;
+    $var: uint32 m <- 0 - 1;
+    $var: uint32 cnt <- n as uint32;
+    $var: uint32 acc <- 0;
+    $var: uint32 want <- 0;
+    $var: int64 bad <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 op <- 0;
+    $while (op < 4) {
+        i <- 0;
+        $while (i < 32) { bits[i] <- ((x >&s (i as uint32)) & 1) as uint8; i += 1; }
+        $if (op == 0) { bits >>&r= n; want <- x <&r cnt; }
+        $if (op == 1) { bits <<&r= n; want <- x >&r cnt; }
+        $if (op == 2) { bits >>&s= n; want <- 0; $if (n < 32) { want <- x <&s cnt; } }
+        $if (op == 3) { bits <<&s= n; want <- 0; $if (n < 32) { want <- x >&s cnt; } }
+        acc <- 0; i <- 0;
+        $while (i < 32) { acc <- acc | ((bits[i] as uint32) <&s (i as uint32)); i += 1; }
+        $if (acc != want) { bad += 1; }
+        put(acc as int64);
+        op += 1;
+    }
+    $ret bad;
+}
+$fn:"ident_quad"(uint64 n) -> int64 {
+    $buf[uint8:64] bits;
+    $var: uint64 x <- 11400714819323198485 as uint64;
+    $var: uint64 m <- 0 - 1;
+    $var: uint64 cnt <- n as uint64;
+    $var: uint64 acc <- 0;
+    $var: uint64 want <- 0;
+    $var: int64 bad <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 op <- 0;
+    $while (op < 4) {
+        i <- 0;
+        $while (i < 64) { bits[i] <- ((x >&s (i as uint64)) & 1) as uint8; i += 1; }
+        $if (op == 0) { bits >>&r= n; want <- x <&r cnt; }
+        $if (op == 1) { bits <<&r= n; want <- x >&r cnt; }
+        $if (op == 2) { bits >>&s= n; want <- 0; $if (n < 64) { want <- x <&s cnt; } }
+        $if (op == 3) { bits <<&s= n; want <- 0; $if (n < 64) { want <- x >&s cnt; } }
+        acc <- 0; i <- 0;
+        $while (i < 64) { acc <- acc | ((bits[i] as uint64) <&s (i as uint64)); i += 1; }
+        $if (acc != want) { bad += 1; }
+        put(acc as int64);
+        op += 1;
+    }
+    $ret bad;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 bad <- 0;
+    n <- 0; $while (n < 8 + 3) { bad += ident_byte(n); n += 1; }
+    put(bad);
+    n <- 0; $while (n < 16 + 3) { bad += ident_half(n); n += 1; }
+    put(bad);
+    n <- 0; $while (n < 32 + 3) { bad += ident_word(n); n += 1; }
+    put(bad);
+    n <- 0; $while (n < 64 + 3) { bad += ident_quad(n); n += 1; }
+    put(bad);
+    $ret 0;
+}

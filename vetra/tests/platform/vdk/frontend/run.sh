@@ -36,6 +36,7 @@ sh "$HERE/quantity_literals.sh" "$RUN/convert_file" "$RUN/parse_file" || exit 1
 sh "$HERE/compiler_suffix_families.sh" "$BOOT_COMPILER" || exit 1
 sh "$HERE/convert.sh" "$RUN/convert_file" "$RUN/inode_flags" "$VETRA" || exit 1
 sh "$HERE/compound_equal.sh" "$RUN/convert_file" || exit 1
+sh "$HERE/operators.sh" "$RUN/convert_file" || exit 1
 sh "$HERE/memory.sh" "$RUN/convert_file" "$VETRA" || exit 1
 sh "$HERE/build_unit.sh" "$HERE/pack_file.vtra" "$RUN/pack_file" || { echo "run.sh: pack driver build failed"; exit 1; }
 sh "$HERE/packs.sh" "$RUN/pack_file" "$RUN/convert_file" || exit 1

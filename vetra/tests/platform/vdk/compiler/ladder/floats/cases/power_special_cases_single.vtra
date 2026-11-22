@@ -1,0 +1,100 @@
+$lang: 6;
+$fn:"same"(float32 got, float32 want) -> int64 {
+    $if (got != got) {
+        $if (want != want) { $ret 1; }
+        $ret 0;
+    }
+    $if (got == want) {
+        $if (got == 0.0) {
+            $if ((1.0 / got) == (1.0 / want)) { $ret 1; }
+            $ret 0;
+        }
+        $ret 1;
+    }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    $var: float32 zero <- 0.0;
+    $var: float32 nzero <- -0.0;
+    $var: float32 one <- 1.0;
+    $var: float32 mone <- -1.0;
+    $var: float32 two <- 2.0;
+    $var: float32 mtwo <- -2.0;
+    $var: float32 half <- 0.5;
+    $var: float32 mhalf <- -0.5;
+    $var: float32 inf <- 1.0 / zero;
+    $var: float32 ninf <- -inf;
+    $var: float32 nan <- zero / zero;
+    $var: float32 tf <- 3.0;
+    $var: float32 mtf <- -3.0;
+    $var: float32 ef <- 2.0;
+    $var: float32 mef <- -2.0;
+    $var: float32 huge <- 1.0e22;
+    $var: float32 mhuge <- -1.0e22;
+    $if (same(nan ** 0, 1.0) == 0) { $ret 1; }
+    $if (same(nan ** zero, 1.0) == 0) { $ret 2; }
+    $if (same(one ** nan, 1.0) == 0) { $ret 3; }
+    $if (same(one ** inf, 1.0) == 0) { $ret 4; }
+    $if (same(one ** ninf, 1.0) == 0) { $ret 5; }
+    $if (same(mone ** inf, 1.0) == 0) { $ret 6; }
+    $if (same(mone ** ninf, 1.0) == 0) { $ret 7; }
+    $if (same(nan ** ef, nan) == 0) { $ret 8; }
+    $if (same(two ** nan, nan) == 0) { $ret 9; }
+    $if (same(nan ** half, nan) == 0) { $ret 10; }
+    $if (same(zero ** mtf, inf) == 0) { $ret 11; }
+    $if (same(nzero ** mtf, ninf) == 0) { $ret 12; }
+    $if (same(zero ** mef, inf) == 0) { $ret 13; }
+    $if (same(nzero ** mef, inf) == 0) { $ret 14; }
+    $if (same(zero ** tf, zero) == 0) { $ret 15; }
+    $if (same(nzero ** tf, nzero) == 0) { $ret 16; }
+    $if (same(nzero ** ef, zero) == 0) { $ret 17; }
+    $if (same(zero ** half, zero) == 0) { $ret 18; }
+    $if (same(nzero ** half, zero) == 0) { $ret 19; }
+    $if (same(zero ** mhalf, inf) == 0) { $ret 20; }
+    $if (same(nzero ** mhalf, inf) == 0) { $ret 21; }
+    $if (same(inf ** mtf, zero) == 0) { $ret 22; }
+    $if (same(inf ** tf, inf) == 0) { $ret 23; }
+    $if (same(ninf ** tf, ninf) == 0) { $ret 24; }
+    $if (same(ninf ** ef, inf) == 0) { $ret 25; }
+    $if (same(ninf ** mtf, nzero) == 0) { $ret 26; }
+    $if (same(ninf ** mef, zero) == 0) { $ret 27; }
+    $if (same(inf ** half, inf) == 0) { $ret 28; }
+    $if (same(inf ** mhalf, zero) == 0) { $ret 29; }
+    $if (same(ninf ** half, inf) == 0) { $ret 30; }
+    $if (same(ninf ** mhalf, zero) == 0) { $ret 31; }
+    $if (same(half ** inf, zero) == 0) { $ret 32; }
+    $if (same(two ** inf, inf) == 0) { $ret 33; }
+    $if (same(half ** ninf, inf) == 0) { $ret 34; }
+    $if (same(two ** ninf, zero) == 0) { $ret 35; }
+    $if (same(mtwo ** half, nan) == 0) { $ret 36; }
+    $if (same(mtwo ** tf, -8.0) == 0) { $ret 37; }
+    $if (same(mtwo ** ef, 4.0) == 0) { $ret 38; }
+    $if (same(mhalf ** half, nan) == 0) { $ret 39; }
+    $if (same(zero ** zero, 1.0) == 0) { $ret 40; }
+    $if (same(nzero ** zero, 1.0) == 0) { $ret 41; }
+    $if (same(inf ** zero, 1.0) == 0) { $ret 42; }
+    $if (same(two ** huge, inf) == 0) { $ret 43; }
+    $if (same(half ** huge, zero) == 0) { $ret 44; }
+    $if (same(mtwo ** huge, inf) == 0) { $ret 45; }
+    $if (same(mhalf ** huge, zero) == 0) { $ret 46; }
+    $if (same(two ** mhuge, zero) == 0) { $ret 47; }
+    $if (same(half ** mhuge, inf) == 0) { $ret 48; }
+    $if (same(mone ** huge, 1.0) == 0) { $ret 49; }
+    $if (same(nan ** nan, nan) == 0) { $ret 50; }
+    $if (same(mtwo ** mtf, -0.125) == 0) { $ret 51; }
+    $if (same(mtwo ** mef, 0.25) == 0) { $ret 52; }
+    $if (same(inf ** inf, inf) == 0) { $ret 53; }
+    $if (same(inf ** ninf, zero) == 0) { $ret 54; }
+    $if (same(zero ** inf, zero) == 0) { $ret 55; }
+    $if (same(zero ** ninf, inf) == 0) { $ret 56; }
+    $if (same(nzero ** inf, zero) == 0) { $ret 57; }
+    $if (same(ninf ** inf, inf) == 0) { $ret 58; }
+    $if (same(ninf ** ninf, zero) == 0) { $ret 59; }
+    $if (same(two ** one, 2.0) == 0) { $ret 60; }
+    $if (same(nzero ** 3, nzero) == 0) { $ret 61; }
+    $if (same(nzero ** -3, ninf) == 0) { $ret 62; }
+    $if (same(inf ** -3, zero) == 0) { $ret 63; }
+    $if (same(zero ** 0, 1.0) == 0) { $ret 64; }
+    $if (same(nan ** -1, nan) == 0) { $ret 65; }
+    $ret 0;
+}

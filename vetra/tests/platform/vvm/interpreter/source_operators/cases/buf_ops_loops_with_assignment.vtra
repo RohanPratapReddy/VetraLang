@@ -1,0 +1,48 @@
+# The statement `buf <- buf OP n;` and the compound form inside loops, on a local array and on a slice parameter (the loop carries the receiver as an assigned variable); the expectation is the formulas of 15.10.3 in host integers.
+$fn:"zero_first"(int64 x) -> int64 { $ret x; }
+$fn:"emit"(str s) { $sys_write(1, s.ptr, s.len); $ret; }
+$fn:"put"(int64 v) {
+    $var: Arr[uint8:24] b;
+    $var: uint64 u <- v as uint64;
+    $var: uint64 n <- 23;
+    b[23] <- 10;
+    $if (v < 0) { u <- 0 - u; }
+    $loop { n -= 1; b[n] <- (48 + u % 10) as uint8; u <- u // 10; $if (u == 0) { $break; } }
+    $if (v < 0) { n -= 1; b[n] <- 45; }
+    emit(b[n:24]);
+    $ret;
+}
+$fn:"hash_s"(&[uint32] s) -> int64 {
+    $var: int64 h <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len) { h <- h * 1000003 + (s[i] as int64); i += 1; }
+    $ret h;
+}
+$fn:"loopy"(&[uint32] s) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 h <- 0;
+    $while (i < 6) {
+        s <- s <<&r i + 1;
+        h <- h * 7 + hash_s(s);
+        $if (i == 3) { s <- s >>&s 2; }
+        i += 1;
+    }
+    $ret h;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint32:7] a;
+    $var: uint64 i <- 0;
+    $var: int64 h <- 0;
+    $while (i < 7) { a[i] <- (i * i + 1) as uint32; i += 1; }
+    i <- 0;
+    $while (i < 5) {
+        a <- a >>&r i;
+        a <- a <<&s 1;
+        h <- h * 5 + hash_s(a[0:7]);
+        i += 1;
+    }
+    put(h);
+    put(loopy(a[1:6]));
+    put(hash_s(a[0:7]));
+    $ret 0;
+}

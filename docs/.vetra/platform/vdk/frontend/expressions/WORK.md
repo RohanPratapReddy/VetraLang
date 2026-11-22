@@ -11,3 +11,4 @@ Corpus histogram groups (tests/platform/vdk/frontend/convert.sh, 12245 files, 12
 - Done since: floats (float.vtra: literals, arithmetic, fcmp with brif, casts), array and struct literals as initializers (statements/memory.vtra cv_agg_init), array parameters. Open: payload enums, tuples, labelled break, `$for`, value forms of comparisons, intrinsics registry rows.
 
 - Done: comparison, `&&`, `||`, `!` as values (`cv_apply_cmp`, `cv_sc_value`), payload enum constructors (`payload.vtra`), `sqrt` and `fabs`. Open: atomics (blocked by VBF V9.05), `num_*`, `cpu_*`, tuples.
+- Done 2026-11-21: integer power with a run time exponent (math/power.vtra: cv_pow_loop, cv_pow_fold; 15.10.2 and 15.11.1); float power checked end to end (15.11.2).

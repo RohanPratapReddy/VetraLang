@@ -143,8 +143,12 @@ $fn:"xy_mem_store_op"(int64 node) -> int64 {
     xm_store_open(SH_SCALAR);
     xm_load(access);
     cg_binary_begin();
-    te_expr(nd_get(node, NF_B));
-    cg_binary_end(te_binary_op(op), te_flag(op, nd_get(node, NF_D)));
+    $if (lv_on_six(FT_FLOATS) != 0 && fl_any(ty_kind(tw)) != 0) {
+        fw_finish(op, fw_single(ty_kind(tw)), nd_get(node, NF_B));
+    } $else {
+        te_expr(nd_get(node, NF_B));
+        cg_binary_end(te_binary_op(op), te_flag(op, nd_get(node, NF_D)));
+    }
     cg_narrow(te_narrow(tw));
     xm_store_pop(access);
     $ret 0;
@@ -196,6 +200,34 @@ $fn:"xy_foreach"(int64 node) -> int64 {
     cg_binary_end(BOP_ADD, 0);
     cg_local_store(slot + 3);
     xg_for_close();
+    $ret 0;
+}
+
+# xy_buf_move(node) -> 0; ND_BUF_MOVE: the receiver as pointer and length (an array gets its constant length), both wait on the stack while the
+# count is evaluated (read as unsigned of its own width), then rdi = pointer, rsi = length, rdx = count, ecx = element size and the row of the operation.
+$fn:"xy_buf_move"(int64 node) -> int64 {
+    $var: int64 tw <- nd_get(node, NF_TYPE);
+    $var: int64 count <- nd_get(node, NF_B);
+    $var: int64 ck <- ty_kind(nd_get(count, NF_TYPE));
+    $var: int64 op <- nd_get(node, NF_C);
+    te_expr(nd_get(node, NF_A));
+    $if (ty_kind(tw) == TY_ARRAY) {
+        xm_array_length(mt_length(tw));
+    }
+    xm_store_open(SH_FAT);
+    te_expr(count);
+    $if (ck == TY_INT8) { cg_narrow(te_narrow(TY_UINT8)); }
+    $if (ck == TY_INT16) { cg_narrow(te_narrow(TY_UINT16)); }
+    $if (ck == TY_INT32) { cg_narrow(te_narrow(TY_UINT32)); }
+    tp_mov_rdx_rax();
+    tp_pop_rsi();
+    tp_pop_rdi();
+    st_add(SL_CG_DEPTH, -2);
+    xm_imm(xv_mov_ecx_imm32(), nd_get(node, NF_D), 4);
+    $if (op == 0) { xv_buffer_shift_left(); }
+    $if (op == 1) { xv_buffer_shift_right(); }
+    $if (op == 2) { xv_buffer_rotate_left(); }
+    $if (op == 3) { xv_buffer_rotate_right(); }
     $ret 0;
 }
 
@@ -337,6 +369,7 @@ $fn:"xy_stmt"(int64 node) -> int64 {
     $if (kind == ND_MEM_STORE) { xy_mem_store(node); $ret 1; }
     $if (kind == ND_MEM_STORE_OP) { xy_mem_store_op(node); $ret 1; }
     $if (kind == ND_FOREACH) { xy_foreach(node); $ret 1; }
+    $if (kind == ND_BUF_MOVE) { xy_buf_move(node); $ret 1; }
     $ret 0;
 }
 

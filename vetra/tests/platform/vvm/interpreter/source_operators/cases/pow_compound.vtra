@@ -1,0 +1,47 @@
+$fn:"zero_first"(int64 x) -> int64 { $ret x; }
+$fn:"emit"(str s) { $sys_write(1, s.ptr, s.len); $ret; }
+$fn:"put"(int64 v) {
+    $var: Arr[uint8:24] b;
+    $var: uint64 u <- v as uint64;
+    $var: uint64 n <- 23;
+    b[23] <- 10;
+    $if (v < 0) { u <- 0 - u; }
+    $loop { n -= 1; b[n] <- (48 + u % 10) as uint8; u <- u // 10; $if (u == 0) { $break; } }
+    $if (v < 0) { n -= 1; b[n] <- 45; }
+    emit(b[n:24]);
+    $ret;
+}
+# `x **= e;` is `x <- x ** e;` for a scalar variable, an array element, a pointer target and a struct field; the exponent may be a variable of any width
+$struct:Box { int64 v; uint16 w; }
+$fn:"bump"(&int64 p, uint64 e) { *p **= e; $ret; }
+$fn:"main"() -> int64 {
+    $var: int64 x <- 3;
+    $var: uint64 e <- 5;
+    x **= e;
+    put(x);
+    x **= 2;
+    put(x);
+    $var: uint8 small <- 7;
+    $var: uint8 se <- 3;
+    small **= se;
+    put(small as int64);
+    small **= small;
+    put(small as int64);
+    $var: Arr[int64:3] a;
+    a[0] <- 2; a[1] <- 0 - 3; a[2] <- 10;
+    $var: uint64 k <- 0;
+    $while (k < 3) { a[k] **= e + k; k += 1; }
+    put(a[0]); put(a[1]); put(a[2]);
+    $var: int64 t <- 6;
+    bump(&t, e);
+    put(t);
+    $var: Box bx <- Box { v: 0 - 2, w: 3 };
+    bx.v **= e + 60;
+    bx.w **= e;
+    put(bx.v);
+    put(bx.w as int64);
+    $var: int64 z <- 0;
+    z **= z;
+    put(z);
+    $ret 0;
+}

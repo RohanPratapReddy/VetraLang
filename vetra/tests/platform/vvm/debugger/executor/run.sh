@@ -73,7 +73,7 @@ done
 [ "$nsess" -ge 30 ] && ok "sessions: $nsess scripts" || bad "sessions: only $nsess scripts"
 # 2 hooks off equivalence: a script that only continues leaves status, standard output and standard error of the program unchanged (the transcript lines are removed from the output)
 printf 'continue\n' > "$RUN/go.dbx"
-for g in "source guests/sum_loop.vtra" "source guests/memory_walk.vtra" "source guests/write_out.vtra" "source guests/callable_table.vtra" "listing ../../../vdk/lowering/cases/recursive_call" "listing ../../../vdk/lowering/cases/bounds_trap" "listing ../../../vdk/lowering/cases/call_indirect"; do
+for g in "source guests/power_loop.vtra" "source guests/power_float.vtra" "source guests/buffer_shift_left.vtra" "source guests/buffer_shift_right.vtra" "source guests/buffer_rotate_left.vtra" "source guests/buffer_rotate_right.vtra" "source guests/sum_loop.vtra" "source guests/memory_walk.vtra" "source guests/write_out.vtra" "source guests/callable_table.vtra" "listing ../../../vdk/lowering/cases/recursive_call" "listing ../../../vdk/lowering/cases/bounds_trap" "listing ../../../vdk/lowering/cases/call_indirect"; do
     prep_guest "${g%% *}" "${g#* }" || { bad "equivalence: guest $g"; continue; }
     for mode in interpret tiered auto; do
         extra=; [ $mode = tiered ] && extra="--tierup=1:2"

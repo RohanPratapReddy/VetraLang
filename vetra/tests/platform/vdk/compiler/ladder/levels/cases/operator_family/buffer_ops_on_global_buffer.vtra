@@ -1,0 +1,52 @@
+$buf[int32:8] g;
+$buf[uint8:8] bytes;
+$fn:"digits_i32"(&[int32] s) -> int64 {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < s.len as int64) {
+        acc <- acc * 10 + s[i] as int64;
+        i <- i + 1;
+    }
+    $ret acc;
+}
+$fn:"digits_u8"(&[uint8] s) -> int64 {
+    $var: int64 acc <- 0;
+    $var: int64 i <- 0;
+    $while (i < s.len as int64) {
+        acc <- acc * 10 + s[i] as int64;
+        i <- i + 1;
+    }
+    $ret acc;
+}
+$fn:"fill"() -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 8) {
+        g[i] <- (i + 1) as int32;
+        bytes[i] <- (i + 1) as uint8;
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn:"main"() -> int64 {
+    fill();
+    g <<&s= 3;
+    bytes <<&s= 3;
+    $if (digits_i32(g[0:8]) != 45678000) { $ret 1; }
+    $if (digits_u8(bytes[0:8]) != 45678000) { $ret 2; }
+    fill();
+    g >>&s= 3;
+    bytes >>&s= 3;
+    $if (digits_i32(g[0:8]) != 12345) { $ret 3; }
+    $if (digits_u8(bytes[0:8]) != 12345) { $ret 4; }
+    fill();
+    g <<&r= 3;
+    bytes <<&r= 3;
+    $if (digits_i32(g[0:8]) != 45678123) { $ret 5; }
+    $if (digits_u8(bytes[0:8]) != 45678123) { $ret 6; }
+    fill();
+    g >>&r= 3;
+    bytes >>&r= 3;
+    $if (digits_i32(g[0:8]) != 67812345) { $ret 7; }
+    $if (digits_u8(bytes[0:8]) != 67812345) { $ret 8; }
+    $ret 0;
+}

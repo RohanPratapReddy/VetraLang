@@ -46,6 +46,7 @@ $fn:"of_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
     $var: int64 node <- 0;
     $var: int64 l <- 0;
     $var: int64 r <- 0;
+    $var: int64 tw <- 0;
     $if (op >= TK_OP_BUFSHL && op <= TK_OP_BUFROR) {
         dg_fail_id(MSG_OPERATOR_BUFFER_OPERAND, line);
     }
@@ -56,6 +57,14 @@ $fn:"of_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
         node <- nd_new_full(ND_BINARY, line, TY_BOOL, l, r, TK_OP_NE);
         nd_set(node, NF_D, at_flags(TY_BOOL, TY_BOOL));
         $ret node;
+    }
+    $if (op == TK_OP_STARSTAR) {
+        tw <- fl_power(left, right, line);
+        $if (tw != -1) {
+            node <- nd_new_full(ND_BINARY, line, tw, left, right, op);
+            nd_set(node, NF_D, at_flags(nd_get(left, NF_TYPE), nd_get(right, NF_TYPE)));
+            $ret node;
+        }
     }
     $if (of_int_operand(left) == 0 || of_int_operand(right) == 0) {
         dg_fail_id(MSG_OPERATOR_INTEGER_OPERANDS, line);

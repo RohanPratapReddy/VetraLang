@@ -1,0 +1,32 @@
+# In place buffer rotate and shift on an array of aggregate elements (a struct of an int32 and an int64): whole elements move, the vacated elements are the zero element.
+$fn:"zero_first"(int64 x) -> int64 { $ret x; }
+$fn:"zero_first"(int64 x) -> int64 { $ret x; }
+$fn:"emit"(str s) { $sys_write(1, s.ptr, s.len); $ret; }
+$fn:"put"(int64 v) {
+    $var: Arr[uint8:24] b;
+    $var: uint64 u <- v as uint64;
+    $var: uint64 n <- 23;
+    b[23] <- 10;
+    $if (v < 0) { u <- 0 - u; }
+    $loop { n -= 1; b[n] <- (48 + u % 10) as uint8; u <- u // 10; $if (u == 0) { $break; } }
+    $if (v < 0) { n -= 1; b[n] <- 45; }
+    emit(b[n:24]);
+    $ret;
+}
+$struct:Pt { int32 x; int64 y; }
+$fn:"hash_p"(&[Pt] s) -> int64 {
+    $var: int64 h <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.len) { h <- h * 1000003 + (s[i].x as int64) * 7 + s[i].y; i += 1; }
+    $ret h;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[Pt:5] a;
+    $var: uint64 i <- 0;
+    $while (i < 5) { a[i].x <- (i + 1) as int32; a[i].y <- (i + 1) as int64 * 100; i += 1; }
+    a <<&r= 2;
+    put(hash_p(a[0:5]));
+    a >>&s= 1;
+    put(hash_p(a[0:5]));
+    $ret 0;
+}

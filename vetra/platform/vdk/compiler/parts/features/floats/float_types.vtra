@@ -114,6 +114,30 @@ $fn:"fl_binary"(int64 op, int64 left, int64 right, int64 line) -> int64 {
     $ret lk;
 }
 
+# fl_power(left, right, line) -> the result type word of  left ** right  when the base is a float (docs/conventions/constants,notations-and-operators.md
+# 15.10.1), else -1 (the integer rule of the operator family applies). The result has the type of the base. The exponent is an integer of any
+# width and sign or a float of the type of the base (float32 and float64 do not mix); a flexible literal takes the kind of the other operand.
+# Any other exponent (a bool, a pointer) is the type mismatch.
+$fn:"fl_power"(int64 left, int64 right, int64 line) -> int64 {
+    $var: int64 lk <- ty_kind(nd_get(left, NF_TYPE));
+    $var: int64 rk <- ty_kind(nd_get(right, NF_TYPE));
+    $if (lv_on_six(FT_FLOATS) == 0 || fl_any(lk) == 0) { $ret -1; }
+    $if (fl_any(rk) != 0) {
+        $if (lk == TY_FLIT && rk != TY_FLIT) {
+            fl_retag(left, rk);
+            lk <- rk;
+        }
+        $if (rk == TY_FLIT && lk != TY_FLIT) {
+            fl_retag(right, lk);
+            rk <- lk;
+        }
+        $if (lk != rk) { fl_mismatch(line); }
+        $ret lk;
+    }
+    $if (sz_is_int(rk) == 0 && rk != TY_LIT) { fl_mismatch(line); }
+    $ret lk;
+}
+
 # fl_unary(kind, child, line) -> the type word of a unary operator over a float child (minus keeps the type), else -1; ! and ~ are
 # float.operator.
 $fn:"fl_unary"(int64 kind, int64 child, int64 line) -> int64 {

@@ -12,3 +12,5 @@
 | the driver | the flag `--debug` is added to a copy of the reference driver by `make_driver.sh`; the proper place is `vbfx_main.vtra` itself (a few lines) |
 | watches | a slot watch is bound to a frame index; reverse execution, conditions and expressions are not built |
 | rigorous tests | small tests only (36 sessions); rigorous end to end tests come in the final pass |
+
+2026-11-21 operator guests: tests/platform/vvm/debugger/executor/guests power_loop (integer `**` with a run time exponent, status 211), power_float (float `**`, status 67) and buffer_shift_left, buffer_shift_right, buffer_rotate_left, buffer_rotate_right (the in place buffer operators of docs/conventions/constants,notations-and-operators.md 15.10.3 on a slice, statuses 139, 9, 173, 91) with one scripted session each (breakpoints at the function entry and return, backtrace, locals, finish) and the hooks-off equivalence of run.sh in interpret, tiered and auto mode; the debugger needs no change for them (the converter emits existing operations only). The session transcripts show arena offsets of the buffer slots (`arena+0x...`), the same in every run.

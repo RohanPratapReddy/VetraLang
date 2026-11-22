@@ -23,5 +23,9 @@ cmp_pair "scalar increment" "$SC" 'x++;' 'x <- x + 1;'
 cmp_pair "scalar decrement" "$SC" 'x--;' 'x <- x - 1;'
 BC='$fn:"f"(int64 a, bool p, bool q) -> int64 { $var: bool x <- p; @S@ $ret a; }'
 for o in '&&' '||' '^^'; do cmp_pair "bool $o" "$BC" "x ${o}= q;" "x <- x $o q;"; done
+BU='$fn:"f"(uint64 n) -> int64 { $buf[uint32:6] x; x[0] <- 1; @S@ $ret x[1] as int64; }'
+for o in '<<&s' '>>&s' '<<&r' '>>&r'; do cmp_pair "buffer $o" "$BU" "x ${o}= n;" "x <- x $o n;"; done
+SL='$fn:"f"(&[uint16] x, uint64 n) { @S@ $ret; }'
+for o in '<<&s' '>>&s' '<<&r' '>>&r'; do cmp_pair "slice $o" "$SL" "x ${o}= n;" "x <- x $o n;"; done
 printf 'compound equal cases: pass %d fail %d\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

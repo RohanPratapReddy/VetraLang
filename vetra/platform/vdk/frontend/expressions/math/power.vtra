@@ -38,6 +38,60 @@ $fn:"cv_fbits_int"(uint64 n, bool neg, uint64 bits) -> uint64 {
     $ret sgn | ((lead + bias) <&s mb) | m;
 }
 
+# base ** n for two constants, any n of 64 bits: square and multiply modulo 2^64 (the caller wraps the product to the width of the type)
+$fn:"cv_pow_fold"(uint64 b, uint64 n) -> uint64 {
+    $var: uint64 r <- 1;
+    $while (n != 0) {
+        $if ((n & 1) == 1) { r <- r * b; }
+        n <- n >&s 1;
+        $if (n != 0) { b <- b * b; }
+    }
+    $ret r;
+}
+
+# a block label with np parameters (types ta, tb, tc) written at once; np parameters; returns the id of the first parameter (the others follow); the constant cache is reset as at every block start
+$fn:"cv_pow_label"(uint64 sym, uint64 np, uint64 ta, uint64 tb, uint64 tc) -> uint64 {
+    $var: uint64 v <- cv_newv(ta);
+    cv_putb(sym); cv_putc('('); cv_putv(v); cv_put(": "); cv_putt(cv_ty_lt(ta));
+    $if (np > 1) { cv_put(", "); cv_putv(cv_newv(tb)); cv_put(": "); cv_putt(cv_ty_lt(tb)); }
+    $if (np > 2) { cv_put(", "); cv_putv(cv_newv(tc)); cv_put(": "); cv_putt(cv_ty_lt(tc)); }
+    cv_put("):\n");
+    cv_c[7] <- 0; cv_c[6] <- 0;
+    $ret v;
+}
+
+# base ** e with a run time (or large constant) exponent: the square and multiply loop of docs/conventions/constants,notations-and-operators.md 15.10.2 in existing operations only. e is read as
+# unsigned of its own width (type et), the loop has at most that many rounds, the body has no branch: with bit = e & 1, factor = ((b - 1) & -bit) + 1 is b when the bit is set and 1 otherwise, and
+# every product wraps like `*`. Blocks: header(r, b, m) tests m != 0; body; exit(result).
+$fn:"cv_pow_loop"(uint64 bv, uint64 ev, uint64 bt, uint64 et, uint64 parent) {
+    $var: uint64 hsym <- cv_newsym(); $var: uint64 bsym <- cv_newsym(); $var: uint64 xsym <- cv_newsym(); $var: uint64 one <- 0; $var: uint64 r <- 0; $var: uint64 b <- 0; $var: uint64 m <- 0;
+    $var: uint64 x <- 0; $var: uint64 bit <- 0; $var: uint64 neg <- 0; $var: uint64 bm <- 0; $var: uint64 f <- 0; $var: uint64 r2 <- 0; $var: uint64 b2 <- 0; $var: uint64 m2 <- 0; $var: uint64 res <- 0;
+    $if (cv_c[11] != 0) { $ret; }
+    $if (cv_lk[cv_ty_lt(bt)] != 0 || cv_lk[cv_ty_lt(et)] != 0 || cv_is_float(bt) || cv_is_float(et)) { cv_fail("operand of the power operator not in the converted subset"); $ret; }
+    one <- cv_const(bt, 1);
+    cv_put("  (");
+    cv_putb(hsym); cv_putc('('); cv_putv(one); cv_put(", "); cv_putv(bv); cv_put(", "); cv_putv(ev); cv_put(")) -> ctl : br\n");
+    r <- cv_pow_label(hsym, 3, bt, bt, et); b <- r + 1; m <- r + 2;
+    cv_put("  ("); cv_putv(m); cv_put(", #0, "); cv_putb(bsym); cv_put("(), "); cv_putb(xsym); cv_putc('('); cv_putv(r); cv_put(")) -> ctl : brcmp.ne.i\n");
+    cv_pow_label_plain(bsym);
+    x <- m;
+    $if (cv_ty_bits(et) > cv_ty_bits(bt)) { x <- cv_opt(bt, m, bt, "trunc"); }
+    $if (cv_ty_bits(et) < cv_ty_bits(bt)) { x <- cv_opt(bt, m, bt, "zext"); }
+    bit <- cv_op2i(x, 1, bt, "and.i");
+    neg <- cv_op1(bit, bt, "neg.wrap");
+    bm <- cv_op2i(b, 1, bt, "sub.i");
+    bm <- cv_op2(bm, neg, bt, "and");
+    f <- cv_op2i(bm, 1, bt, "add.i");
+    r2 <- cv_op2(r, f, bt, "mul.wrap");
+    b2 <- cv_op2(b, b, bt, "mul.wrap");
+    m2 <- cv_op2i(m, 1, et, "lshr.i");
+    cv_put("  ("); cv_putb(hsym); cv_putc('('); cv_putv(r2); cv_put(", "); cv_putv(b2); cv_put(", "); cv_putv(m2); cv_put(")) -> ctl : br\n");
+    res <- cv_pow_label(xsym, 1, bt, 0, 0);
+    cv_nd(51, parent); cv_set(0, res, bt);
+    $ret;
+}
+$fn:"cv_pow_label_plain"(uint64 sym) { cv_putb(sym); cv_put("():\n"); cv_c[7] <- 0; cv_c[6] <- 0; $ret; }
+
 # the left operand is (lk, lv, lt); the right operand is the current result
 $fn:"cv_pow_apply"(uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 b <- 0; $var: uint64 id <- 0; $var: uint64 n <- 0; $var: uint64 acc <- 0; $var: uint64 base <- 0;
@@ -62,14 +116,15 @@ $fn:"cv_pow_apply"(uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
         cv_nd(51, parent); cv_set(0, id, lt); $ret;
     }
     $if ((lk == 0 && cv_lk[cv_ty_lt(lt)] != 0) || cv_is_float(rt)) { cv_fail("operand of the power operator not in the converted subset"); $ret; }
-    $if (rk != 1 || (rv as int64) < 0 || rv > 64) { cv_fail("integer power needs a constant exponent from zero to sixty four"); $ret; }
-    n <- rv;
-    $if (lk == 1) {
-        i <- 0; $while (i < n) { r <- r * lv; i += 1; }
-        cv_set(1, cv_wrap_imm(r, cv_ty_bits(lt), cv_ty_sg(lt)), lt); $ret;
+    $if (rk == 1 && (rv as int64) < 0) { cv_fail("a negative integer exponent is not defined"); $ret; }
+    $if (rk == 1 && lk == 1) { cv_set(1, cv_wrap_imm(cv_pow_fold(lv, rv), cv_ty_bits(lt), cv_ty_sg(lt)), lt); $ret; }
+    $if (lk == 1) { cv_set(1, lv, lt); base <- cv_mat(); } $else { base <- lv; }
+    $if (rk == 0 || rv > 64) {
+        $if (rk == 1) { cv_set(1, rv, rt); acc <- cv_mat(); } $else { acc <- rv; }
+        cv_pow_loop(base, acc, lt, rt, parent); $ret;
     }
+    n <- rv;
     $if (n == 0) { cv_set(1, 1, lt); $ret; }
-    base <- lv;
     $while (n > 0) {
         $if ((n & 1) == 1) {
             $if (have) { acc <- cv_op2(acc, base, lt, "mul.wrap"); } $else { acc <- base; have <- true; }

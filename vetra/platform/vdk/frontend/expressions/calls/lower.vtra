@@ -14,7 +14,7 @@ $import: $vbf::verifier;
 $import: $vbf::inode;
 # ---- expressions: the result is in cv_c[8] kind (0 value, 1 immediate, 2 void), cv_c[9] value or immediate, cv_c[10] front type
 $fn:"cv_const"(uint64 ty, int64 imm) -> uint64 {
-    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 bits <- cv_ty_bits(ty);
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 bits <- cv_ty_bits(ty); $if (bits < 64 && cv_lk[cv_ty_lt(ty)] == 0) { imm <- cv_wrap_imm(imm as uint64, bits, 1) as int64; }
     $while (i < cv_c[7]) { $if (cv_cty[i] == cv_ty_lt(ty) && cv_cval[i] == imm as uint64) { $ret cv_cid[i]; } i += 1; }
     v <- cv_newv(ty);
     cv_put("  (#"); cv_puts(imm); cv_put(") -> "); cv_putv(v); cv_put(" : iconst.");
@@ -85,7 +85,7 @@ $fn:"cv_binprec"() -> uint64 {
     $if (cv_is("|")) { $ret 5; }
     $if (cv_is("^")) { $ret 6; }
     $if (cv_is("&")) { $ret 7; }
-    $if (cv_is("<&s") || cv_is(">&s") || cv_is("<&r") || cv_is(">&r")) { $ret 8; }
+    $if (cv_is("<&s") || cv_is(">&s") || cv_is("<&r") || cv_is(">&r") || cv_is("<<&s") || cv_is(">>&s") || cv_is("<<&r") || cv_is(">>&r")) { $ret 8; }
     $if (cv_is("+") || cv_is("-")) { $ret 9; }
     $if (cv_is("*") || cv_is("//") || cv_is("%") || cv_is("/")) { $ret 10; }
     $if (cv_is("**")) { $ret 11; }
@@ -95,6 +95,7 @@ $fn:"cv_binop_id"() -> uint64 {
     $if (cv_is("==")) { $ret 12; } $if (cv_is("!=")) { $ret 13; } $if (cv_is("<")) { $ret 14; } $if (cv_is("<=")) { $ret 15; } $if (cv_is(">")) { $ret 16; } $if (cv_is(">=")) { $ret 17; }
     $if (cv_is("&&")) { $ret 18; } $if (cv_is("||")) { $ret 19; } $if (cv_is("^^")) { $ret 21; }
     $if (cv_is("+")) { $ret 1; } $if (cv_is("-")) { $ret 2; } $if (cv_is("*")) { $ret 3; } $if (cv_is("&")) { $ret 4; } $if (cv_is("|")) { $ret 5; }
+    $if (cv_is("<<&s")) { $ret 24; } $if (cv_is(">>&s")) { $ret 25; } $if (cv_is("<<&r")) { $ret 26; } $if (cv_is(">>&r")) { $ret 27; }
     $if (cv_is("<&r")) { $ret 22; } $if (cv_is(">&r")) { $ret 23; } $if (cv_is("^")) { $ret 6; } $if (cv_is("<&s")) { $ret 7; } $if (cv_is(">&s")) { $ret 8; } $if (cv_is("//")) { $ret 9; } $if (cv_is("/")) { $ret 11; } $if (cv_is("**")) { $ret 20; } $ret 10;
 }
 
@@ -190,6 +191,7 @@ $fn:"cv_rotate"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
 $fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
     $var: uint64 rk <- cv_c[8]; $var: uint64 rv <- cv_c[9]; $var: uint64 rt <- cv_c[10]; $var: uint64 ty <- lt; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: uint64 id <- 0;
     $var: uint64 sg <- 0;
+    $if (op >= 24) { cv_fail("buffer shift and rotate need a buffer variable as the left operand"); $ret; }
     $if (cv_stat[12] == 1 && lk == 0 && rk == 0 && cv_lk[cv_ty_lt(lt)] == 0 && cv_lk[cv_ty_lt(rt)] == 0 && !cv_is_float(lt) && !cv_is_float(rt) && cv_ty_bits(lt) != cv_ty_bits(rt) && op != 7 && op != 8 && op != 22 && op != 23) {
         $if (cv_ty_bits(lt) < cv_ty_bits(rt)) {
             $if (cv_ty_sg(lt) == 1) { a <- cv_opt(rt, lv, rt, "sext"); } $else { a <- cv_opt(rt, lv, rt, "zext"); }
@@ -208,7 +210,7 @@ $fn:"cv_apply"(uint64 op, uint64 lk, uint64 lv, uint64 lt, uint64 parent) {
         id <- 0;
     }
     $if (lk == 1 && rk == 0 && cv_lk[cv_ty_lt(rt)] == 0 && (op == 1 || op == 3 || op == 4 || op == 5 || op == 6)) {
-        a <- lv; b <- lt; lv <- rv; lt <- rt; lk <- 0; cv_set(1, a, b); rk <- 1; rv <- a; rt <- b;
+        a <- lv; b <- lt; lv <- rv; lt <- rt; lk <- 0; cv_set(1, a, b); rk <- 1; rv <- a; rt <- b; ty <- lt;
     }
     $if (lk == 1 && rk == 0 && op == 2 && lv == 0 && cv_lk[cv_ty_lt(rt)] == 0) {
         id <- cv_newv(rt);

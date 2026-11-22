@@ -1,0 +1,23 @@
+$fn:"zero_first"(int64 x) -> int64 { $ret x; }
+$fn:"emit"(str s) { $sys_write(1, s.ptr, s.len); $ret; }
+$fn:"put"(int64 v) {
+    $var: Arr[uint8:24] b;
+    $var: uint64 u <- v as uint64;
+    $var: uint64 n <- 23;
+    b[23] <- 10;
+    $if (v < 0) { u <- 0 - u; }
+    $loop { n -= 1; b[n] <- (48 + u % 10) as uint8; u <- u // 10; $if (u == 0) { $break; } }
+    $if (v < 0) { n -= 1; b[n] <- 45; }
+    emit(b[n:24]);
+    $ret;
+}
+$fn:"pw_squad"(int64 b, uint64 e) -> int64 { $ret b ** e; }
+$fn:"pw_uquad"(uint64 b, uint64 e) -> uint64 { $ret b ** e; }
+$fn:"main"() -> int64 {
+    $var: Arr[int64:14] bs <- [3, 2, 2, 2, 0, 1, 0 - 2, 0 - 2, 0 - 1, 7, 3, 0, 5, 12345];
+    $var: Arr[uint64:14] es <- [4, 62, 63, 64, 0, 18446744073709551615, 3, 63, 18446744073709551615, 20, 40, 5, 0, 12345];
+    $var: uint64 i <- 0;
+    $while (i < 14) { put(pw_squad(bs[i], es[i])); i += 1; }
+    put(pw_uquad(3, 41) as int64);
+    $ret 0;
+}
