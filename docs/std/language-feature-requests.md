@@ -281,3 +281,12 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **block bodied closures and closures inside closures**: closures are single expressions (`|uint64 a| -> uint64 expr`) and a closure cannot contain a closure; callbacks that need statements are named functions called from the expression.
 * **threads that run a closure with captured state**: `ThreadedIrqWorker` is a ring drained by `threaded_irq_worker_run` on the caller's thread or tick.
 * **`$handle[T]` results in std interfaces**: the awaiter, ITS commands, IPI call function and shootdown are blocking calls with a status and an explicit timeout.
+
+## Requests recorded by wave 3(c) (std/systems process, daemon, kernel)
+
+* **raw pointer load and store with acquire and release ordering, and futex addresses**: the `SharedMemoryChannel` ring of `process/host/shm` is read and written with pread and pwrite on the /dev/shm descriptor because a mapped address cannot be dereferenced; the zero system call fast path and the futex wake of the document need a mapped view type or pointer intrinsics.
+* **asynchronous signal handlers without hand assembled code**: `signals.vtra` builds the return trampoline (SA_RESTORER) and the handler (`lea ecx,[rdi-1]; lock bts [rip+0x34],rcx; ret`) as machine code bytes poked into an executable page; a compiler intrinsic for a signal safe handler and the restorer would replace the byte tables.
+* **calling a function value stored in a struct field** (`c.hook()` is "called value is not a function pointer"; a local copy is needed) and **closures with statement bodies and mutable captures** (`|s| -> int64 { x = x + 1; 0 }` is a syntax error): handlers and hooks are written as single expressions or named functions.
+* **a ternary conditional expression** (`$if` as an expression), again.
+* **`$cstr` path arguments** for the system call intrinsic: every host part copies a slice to a NUL terminated array (`proc_host_cstr`).
+* **a TLS client in a std library** for the syslog stream transport (library gap, not a language one): `syslog_sink_new` with the TLS transport answers ERR_DAEMON_NOT_SUPPORTED.

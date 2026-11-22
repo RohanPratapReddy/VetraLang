@@ -1,0 +1,29 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::daemon;
+$import: $stdlib::process;
+$buf[uint8:256] ob;
+$buf[uint8:256] eb;
+$fn:"main"() -> int64 {
+    $var: HostPidLock a; $var: HostPidLock b; $var: uint64 owner <- 0; $var: HostCommand c; $var: HostOutput o; $var: HostChild ch; $var: HostExit ex; $var: int64 r <- 0; $var: uint64 t0 <- 0; $var: uint64 t1 <- 0;
+    tk_init();
+    os_sys_unlink("/root/.tmp/vt_daemon.pid\0"); os_sys_unlink("/root/.tmp/vt_daemon.pid.start\0");
+    tk_i64(host_pid_lock_acquire("/root/.tmp/vt_daemon.pid", &a, &owner)); tk_check("held", a.held && a.fd >= 3);
+    tk_i64(host_pid_lock_acquire("/root/.tmp/vt_daemon.pid", &b, &owner)); tk_check("owner", owner as int64 == os_sys_getpid());
+    # file content is the pid and a line feed; a foreign flock agrees that the lock is held
+    host_command_new(&c, "cat"); host_command_arg(&c, "/root/.tmp/vt_daemon.pid"); command_output(&c, ob[0:256], eb[0:256], &o); tk_check("content", proc_host_get_dec(ob[0:256], 0, &t0) as int64 == os_sys_getpid() && ob[t0] == 10 && o.out_len == t0 + 1);
+    host_command_new(&c, "flock"); host_command_arg(&c, "-n"); host_command_arg(&c, "/root/.tmp/vt_daemon.pid"); host_command_arg(&c, "true"); command_status(&c, &ex); tk_i64(ex.code);
+    tk_check("alive", host_pid_owner_alive("/root/.tmp/vt_daemon.pid")); tk_i64(host_pid_lock_read_owner_pid("/root/.tmp/vt_daemon.pid") - os_sys_getpid());
+    tk_i64(host_pid_lock_release(&a)); tk_i64(host_pid_lock_release(&a)); tk_i64(host_pid_lock_read_owner_pid("/root/.tmp/vt_daemon.pid")); tk_check("gone", !host_pid_owner_alive("/root/.tmp/vt_daemon.pid")); tk_nl();
+    host_command_new(&c, "flock"); host_command_arg(&c, "-n"); host_command_arg(&c, "/root/.tmp/vt_daemon.pid"); host_command_arg(&c, "true"); command_status(&c, &ex); tk_i64(ex.code);
+    # a foreign holder: acquire fails, acquire_wait with a short budget fails, a long one succeeds after the holder ends
+    host_command_new(&c, "flock"); host_command_arg(&c, "/root/.tmp/vt_daemon.pid"); host_command_arg(&c, "sleep"); host_command_arg(&c, "0.4"); command_host_spawn(&c, &ch); os_sys_sleep_ns(150000000);
+    tk_i64(host_pid_lock_acquire("/root/.tmp/vt_daemon.pid", &b, &owner)); tk_i64(pid_lock_acquire_wait("/root/.tmp/vt_daemon.pid", 30, &b, &owner));
+    os_sys_clock_ns(1, &t0); r <- pid_lock_acquire_wait("/root/.tmp/vt_daemon.pid", 3000, &b, &owner); os_sys_clock_ns(1, &t1); tk_i64(r); tk_check("waited", (t1 - t0) > 100000000 && (t1 - t0) < 1500000000);
+    child_host_wait(&ch, &ex); tk_i64(host_pid_lock_release(&b)); tk_nl();
+    # atomic pid write, bad paths
+    tk_i64(host_pid_write_atomic("/root/.tmp/vt_daemon.pid", 4242)); tk_i64(host_pid_lock_read_owner_pid("/root/.tmp/vt_daemon.pid")); tk_i64(host_pid_write_atomic("rel", 1)); tk_i64(host_pid_write_atomic("/vetra_no_dir/x", 1));
+    tk_i64(host_pid_lock_acquire("rel", &b, &owner)); tk_i64(host_pid_lock_acquire("", &b, &owner)); tk_i64(host_pid_lock_acquire("/vetra_no_dir/x.pid", &b, &owner)); tk_nl();
+    os_sys_unlink("/root/.tmp/vt_daemon.pid\0");
+    $ret tk_finish();
+}

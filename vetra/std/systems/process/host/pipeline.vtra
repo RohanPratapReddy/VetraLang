@@ -1,0 +1,101 @@
+$lang: 1;
+# pipeline.vtra : the real Pipeline (doc 2.2): up to four stages joined by kernel pipes without a shell; the parent closes its copies of the inter stage pipes after each spawn.
+$import: ../errors;
+$import: ./base;
+$import: ./sys;
+$import: ./command;
+$import: ./spawn;
+$import: ./child;
+
+$const: uint64 PROC_PIPELINE_MAX <- 4;
+$struct: HostPipeline { Arr[HostCommand:4] stage; uint64 n; uint64 in_kind; int64 in_fd; uint64 out_kind; int64 out_fd; }
+$struct: HostPipelineChild { Arr[HostChild:4] child; uint64 n; }
+
+$fn:"host_pipeline_new"(&HostPipeline p) -> int64 { p.n <- 0; p.in_kind <- PROC_STDIO_INHERIT; p.in_fd <- -1; p.out_kind <- PROC_STDIO_INHERIT; p.out_fd <- -1; $ret 0; }
+$fn:"host_pipeline_stage"(&HostPipeline p, &HostCommand c) -> int64 {
+    $if (p.n >= PROC_PIPELINE_MAX) { $ret 0 - ERR_PROC_LIMIT_EXCEEDED; }
+    p.stage[p.n] <- *c;
+    p.n += 1;
+    $ret 0;
+}
+$fn:"pipeline_stdin_from"(&HostPipeline p, uint64 kind, int64 fd) -> int64 {
+    $if (!proc_host_stdio_ok(kind, 0)) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $if (kind == PROC_STDIO_FD && fd < 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    p.in_kind <- kind; p.in_fd <- fd; $ret 0;
+}
+$fn:"pipeline_stdout_to"(&HostPipeline p, uint64 kind, int64 fd) -> int64 {
+    $if (!proc_host_stdio_ok(kind, 1)) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $if (kind == PROC_STDIO_FD && fd < 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    p.out_kind <- kind; p.out_fd <- fd; $ret 0;
+}
+# spawns every stage left to right; on a failure the stages already started are killed and reaped
+$fn:"pipeline_spawn"(&HostPipeline p, &HostPipelineChild pc) -> int64 {
+    $var: uint64 i <- 0;
+    $var: Arr[int64:2] link;
+    $var: int64 r <- 0;
+    $var: int64 prev_read <- -1;
+    $var: HostExit ex;
+    $var: uint64 j <- 0;
+    pc.n <- 0;
+    $if (p.n == 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $while (i < p.n) {
+        $if (i == 0) { p.stage[i].stdin_kind <- p.in_kind; p.stage[i].stdin_fd <- p.in_fd; }
+        $else { p.stage[i].stdin_kind <- PROC_STDIO_FD; p.stage[i].stdin_fd <- prev_read; }
+        link[0] <- -1; link[1] <- -1;
+        $if (i + 1 < p.n) {
+            r <- proc_host_make_pipe(link[0:2]);
+            $if (r < 0) { r <- proc_host_status(r); $break; }
+            p.stage[i].stdout_kind <- PROC_STDIO_FD; p.stage[i].stdout_fd <- link[1];
+        } $else { p.stage[i].stdout_kind <- p.out_kind; p.stage[i].stdout_fd <- p.out_fd; }
+        r <- command_host_spawn(&p.stage[i], &pc.child[i]);
+        proc_host_close_fd(prev_read);
+        proc_host_close_fd(link[1]);
+        $if (r < 0) { proc_host_close_fd(link[0]); $break; }
+        prev_read <- link[0];
+        pc.n += 1;
+        i += 1;
+    }
+    $if (r < 0) {
+        j <- 0;
+        $while (j < pc.n) { child_host_kill(&pc.child[j]); child_host_wait(&pc.child[j], &ex); child_host_drop(&pc.child[j]); j += 1; }
+        pc.n <- 0;
+        $ret r;
+    }
+    $ret 0;
+}
+$fn:"pipeline_child_stages"(&HostPipelineChild pc) -> uint64 { $ret pc.n; }
+# one raw wait status per stage in stage order; the stage count
+$fn:"pipeline_child_wait_all"(&HostPipelineChild pc, &[uint64] raws) -> int64 {
+    $var: uint64 i <- 0;
+    $var: HostExit e;
+    $var: int64 r <- 0;
+    $if (raws.len < pc.n) { $ret 0 - ERR_PROC_LIMIT_EXCEEDED; }
+    $while (i < pc.n) {
+        r <- child_host_wait(&pc.child[i], &e);
+        $if (r < 0) { $ret r; }
+        raws[i] <- e.raw;
+        i += 1;
+    }
+    $ret pc.n as int64;
+}
+# shell default: the status of the last stage (every stage is reaped)
+$fn:"pipeline_host_wait_last"(&HostPipelineChild pc, &HostExit e) -> int64 {
+    $var: Arr[uint64:4] raws;
+    $var: int64 r <- pipeline_child_wait_all(pc, raws[0:4]);
+    $if (r < 0) { $ret r; }
+    proc_host_exit_of(raws[pc.n - 1], e);
+    $ret 0;
+}
+# set -o pipefail: the rightmost stage with a non zero status, else the last stage
+$fn:"pipeline_host_wait_pipefail"(&HostPipelineChild pc, &HostExit e) -> int64 {
+    $var: Arr[uint64:4] raws;
+    $var: int64 r <- pipeline_child_wait_all(pc, raws[0:4]);
+    $var: uint64 i <- pc.n;
+    $if (r < 0) { $ret r; }
+    $while (i > 0) {
+        i -= 1;
+        $if (raws[i] != 0) { proc_host_exit_of(raws[i], e); $ret 0; }
+    }
+    proc_host_exit_of(raws[pc.n - 1], e);
+    $ret 0;
+}

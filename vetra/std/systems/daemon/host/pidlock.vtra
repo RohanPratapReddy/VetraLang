@@ -1,0 +1,161 @@
+$lang: 9;
+# pidlock.vtra : the real PidLock (doc 2): open(O_CREAT|O_RDWR|O_CLOEXEC) + flock(LOCK_EX|LOCK_NB); liveness is the lock, never the file. A second instance gets ERR_DAEMON_PID_LOCK_HELD and
+# the owner pid. The file holds the decimal pid and a line feed; <path>.start holds the start time (clock ticks) of the owner for the stale check. Release is unlock, then unlink only
+# when the path still names the locked inode.
+$import: ../errors;
+$import: ../logic;
+$import: ./base;
+$import: $stdlib::process;
+$import: $sc::os_services;
+
+$struct: HostPidLock { int64 fd; Arr[uint8:240] path; uint64 path_len; bool held; }
+
+$fn:"proc_daemon_read_pid"(&[uint8] path0, &uint64 pid) -> int64 {
+    $var: Arr[uint8:32] b;
+    $var: int64 fd <- os_sys_open(path0, 0x80000, 0);
+    $var: int64 n <- 0;
+    $var: uint64 e <- 0;
+    $if (fd < 0) { $ret fd; }
+    n <- os_sys_read(fd, b[0:32]);
+    os_sys_close(fd);
+    $if (n <= 0 || b[0] < 48 || b[0] > 57) { $ret -1; }
+    *pid <- proc_host_get_dec(b[0:n as uint64], 0, &e);
+    $ret 0;
+}
+$fn:"proc_daemon_start_path"(&HostPidLock l, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: str suf <- ".start";
+    $while (i < l.path_len) { out[i] <- l.path[i]; i += 1; }
+    $var: uint64 j <- 0;
+    $while (j < suf.len) { out[i + j] <- suf[j]; j += 1; }
+    out[i + j] <- 0;
+    $ret i + j;
+}
+$fn:"host_pid_lock_acquire"(&[uint8] path, &HostPidLock l, &uint64 owner) -> int64 {
+    $var: int64 n <- proc_host_cstr(path, l.path[0:240]);
+    $var: int64 fd <- 0;
+    $var: int64 r <- 0;
+    $var: Arr[uint8:32] txt;
+    $var: uint64 t <- 0;
+    $var: Arr[uint8:260] sp;
+    $var: uint64 sl <- 0;
+    $var: uint64 pid <- 0;
+    $var: uint64 ticks <- 0;
+    l.held <- false; l.fd <- -1; *owner <- 0;
+    $if (n < 0) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    $if (path.len == 0 || path[0] != 47) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    l.path_len <- n as uint64;
+    fd <- os_sys_open(l.path[0:240], 0x80042, 0x1A4);
+    $if (fd < 0) { $ret 0 - ERR_DAEMON_PID_FILE_IO; }
+    r <- os_sys_flock(fd, 6);
+    $if (r < 0) {
+        $if (proc_daemon_read_pid(l.path[0:240], &pid) == 0) { *owner <- pid; }
+        os_sys_close(fd);
+        $if (r == 0 - 11) { $ret 0 - ERR_DAEMON_PID_LOCK_HELD; }
+        $ret 0 - ERR_DAEMON_PID_FILE_IO;
+    }
+    pid <- os_sys_getpid() as uint64;
+    t <- daemon_pid_text(pid, txt[0:32]);
+    r <- os_sys_ftruncate(fd, 0);
+    $if (r >= 0) { r <- os_sys_write(fd, txt[0:t]); }
+    $if (r < 0) { os_sys_close(fd); $ret 0 - ERR_DAEMON_PID_FILE_IO; }
+    l.fd <- fd; l.held <- true;
+    # record the start time beside the pid file
+    $if (proc_host_start_ticks(pid, &ticks) == 0) {
+        sl <- proc_daemon_start_path(l, sp[0:260]);
+        r <- os_sys_open(sp[0:260], 0x80241, 0x1A4);
+        $if (r >= 0) { t <- proc_host_put_dec(txt[0:32], 0, ticks); txt[t] <- 10; os_sys_write(r, txt[0:t + 1]); os_sys_close(r); }
+    }
+    $ret 0;
+}
+# retries every 10 ms until the previous owner exits, up to timeout_ms; ERR_DAEMON_PID_LOCK_HELD when time ran out
+$fn:"pid_lock_acquire_wait"(&[uint8] path, uint64 timeout_ms, &HostPidLock l, &uint64 owner) -> int64 {
+    $var: uint64 t0 <- 0;
+    $var: uint64 t1 <- 0;
+    $var: int64 r <- 0;
+    os_sys_clock_ns(1, &t0);
+    $loop {
+        r <- host_pid_lock_acquire(path, l, owner);
+        $if (r != 0 - ERR_DAEMON_PID_LOCK_HELD) { $ret r; }
+        os_sys_clock_ns(1, &t1);
+        $if ((t1 - t0) // 1000000 >= timeout_ms) { $ret r; }
+        os_sys_sleep_ns(10000000);
+    }
+    $ret r;
+}
+$fn:"host_pid_lock_release"(&HostPidLock l) -> int64 {
+    $var: StatResult a;
+    $var: StatResult b;
+    $var: Arr[uint8:260] sp;
+    $var: uint64 sl <- 0;
+    $if (!l.held) { $ret 0 - ERR_DAEMON_ILLEGAL_STATE; }
+    os_sys_flock(l.fd, 8);
+    $if (os_sys_fstat(l.fd, &a) == 0 && os_sys_stat(l.path[0:240], &b) == 0 && a.st_ino == b.st_ino) {
+        os_sys_unlink(l.path[0:240]);
+        sl <- proc_daemon_start_path(l, sp[0:260]);
+        os_sys_unlink(sp[0:260]);
+    }
+    os_sys_close(l.fd);
+    l.held <- false; l.fd <- -1;
+    $ret 0;
+}
+# the pid recorded in the file (readable by anyone), or 0 - ERR_DAEMON_PID_FILE_IO
+$fn:"host_pid_lock_read_owner_pid"(&[uint8] path) -> int64 {
+    $var: Arr[uint8:240] p0;
+    $var: uint64 pid <- 0;
+    $if (proc_host_cstr(path, p0[0:240]) < 0) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    $if (proc_daemon_read_pid(p0[0:240], &pid) != 0) { $ret 0 - ERR_DAEMON_PID_FILE_IO; }
+    $ret pid as int64;
+}
+# write_pid_atomic: temp file in the same directory, then rename; the file keeps mode 0644
+$fn:"host_pid_write_atomic"(&[uint8] path, uint64 pid) -> int64 {
+    $var: Arr[uint8:260] tmp;
+    $var: Arr[uint8:240] p0;
+    $var: Arr[uint8:32] txt;
+    $var: uint64 n <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 fd <- 0;
+    $var: str suf <- ".tmp";
+    $var: uint64 j <- 0;
+    $if (path.len == 0 || path.len > 230 || path[0] != 47 || proc_host_cstr(path, p0[0:240]) < 0) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    n <- path.len;
+    $while (j < n) { tmp[j] <- path[j]; j += 1; }
+    j <- 0;
+    $while (j < suf.len) { tmp[n + j] <- suf[j]; j += 1; }
+    tmp[n + j] <- 0;
+    t <- daemon_pid_text(pid, txt[0:32]);
+    fd <- os_sys_open(tmp[0:n + suf.len + 1], 0x80241, 0x1A4);
+    $if (fd < 0) { $ret 0 - ERR_DAEMON_PID_FILE_IO; }
+    $if (os_sys_write(fd, txt[0:t]) != t as int64 || os_sys_fsync(fd) < 0) { os_sys_close(fd); $ret 0 - ERR_DAEMON_PID_FILE_IO; }
+    os_sys_close(fd);
+    $if (os_sys_rename(tmp[0:n + suf.len + 1], p0[0:240]) < 0) { $ret 0 - ERR_DAEMON_PID_FILE_IO; }
+    $ret 0;
+}
+# true when the pid recorded in the file is alive and its start time equals the one recorded in <path>.start (a recycled pid is not the owner)
+$fn:"host_pid_owner_alive"(&[uint8] path) -> bool {
+    $var: Arr[uint8:260] sp;
+    $var: Arr[uint8:240] p0;
+    $var: Arr[uint8:32] b;
+    $var: uint64 pid <- 0;
+    $var: uint64 rec <- 0;
+    $var: uint64 now <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 fd <- 0;
+    $var: int64 n <- 0;
+    $var: str suf <- ".start";
+    $if (path.len == 0 || path.len > 230 || proc_host_cstr(path, p0[0:240]) < 0) { $ret false; }
+    $if (proc_daemon_read_pid(p0[0:240], &pid) != 0) { $ret false; }
+    $while (j < path.len) { sp[j] <- path[j]; j += 1; }
+    j <- 0;
+    $while (j < suf.len) { sp[path.len + j] <- suf[j]; j += 1; }
+    sp[path.len + j] <- 0;
+    fd <- os_sys_open(sp[0:path.len + suf.len + 1], 0x80000, 0);
+    $if (fd < 0) { $ret false; }
+    n <- os_sys_read(fd, b[0:32]);
+    os_sys_close(fd);
+    $if (n <= 0) { $ret false; }
+    rec <- proc_host_get_dec(b[0:n as uint64], 0, &e);
+    $if (proc_host_start_ticks(pid, &now) != 0) { $ret false; }
+    $ret now == rec;
+}

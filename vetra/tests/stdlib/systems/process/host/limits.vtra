@@ -1,0 +1,28 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::process;
+$buf[uint8:256] ob;
+$buf[uint8:256] eb;
+$fn:"main"() -> int64 {
+    $var: uint64 s <- 0; $var: uint64 h <- 0; $var: uint64 s0 <- 0; $var: uint64 h0 <- 0; $var: HostUsage u; $var: HostUsage v; $var: HostCommand c; $var: HostOutput o; $var: uint64 x <- 0; $var: uint64 i <- 0;
+    tk_init();
+    # the process's own limits equal what the shell reports
+    host_rlimit_get(7, &s0, &h0);
+    host_command_new(&c, "sh"); host_command_arg(&c, "-c"); host_command_arg(&c, "ulimit -Sn; ulimit -Hn"); command_output(&c, ob[0:256], eb[0:256], &o);
+    x <- proc_host_put_dec(eb[0:64], 0, s0); eb[x] <- 10; x <- proc_host_put_dec(eb[0:64], x + 1, h0); eb[x] <- 10; x += 1;
+    tk_check("shell_limits", o.out_len == x && ob[0] == eb[0] && ob[o.out_len - 1] == 10 && proc_host_get_u32(ob[0:256], 0) == proc_host_get_u32(eb[0:64], 0)); tk_nl();
+    tk_i64(host_rlimit_get(16, &s, &h)); tk_i64(host_rlimit_set(7, 1000, 10)); tk_i64(host_rlimit_set(99, 1, 1));
+    tk_i64(set_resource_limit("nofile", s0, h0)); tk_i64(set_resource_limit("NOFILE", 1, 1)); tk_i64(set_resource_limit("bogus", 1, 1)); tk_i64(set_resource_limit("", 1, 1)); tk_nl();
+    # lower and read back; raising the hard limit again as root works, so check the soft step and prlimit on this pid and on pid one
+    tk_i64(set_resource_limit("core", 100, 200)); host_rlimit_get(4, &s, &h); tk_u64(s); tk_str(" "); tk_u64(h); tk_nl();
+    tk_i64(rlimit_get_for(0, 4, &s, &h)); tk_u64(s); tk_str(" "); tk_u64(h); tk_i64(rlimit_get_for(1, 7, &s, &h)); tk_i64(rlimit_get_for(4000000, 7, &s, &h)); tk_i64(rlimit_get_for(0, 20, &s, &h)); tk_nl();
+    set_resource_limit("core", 0, 0xFFFFFFFFFFFFFFFF); host_rlimit_get(4, &s, &h); tk_u64(s); tk_str(" "); tk_u64(h); tk_nl();
+    tk_i64(host_rlimit_set(4, 0xFFFFFFFFFFFFFFFF, 5)); tk_nl();
+    # usage: self CPU time grows with work; children grow after a child runs
+    tk_i64(usage_self(&u)); tk_i64(usage_children(&v)); x <- v.user_time_us + v.system_time_us;
+    i <- 0; s <- 0; $while (i < 20000000) { s += i * i; i += 1; }
+    usage_self(&v); tk_check("cpu_grows", v.user_time_us + v.system_time_us > u.user_time_us + u.system_time_us && u.max_rss_kb > 0);
+    host_command_new(&c, "sh"); host_command_arg(&c, "-c"); host_command_arg(&c, "i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done"); command_output(&c, ob[0:256], eb[0:256], &o);
+    usage_children(&v); tk_check("child_usage", v.user_time_us + v.system_time_us > x && v.minor_page_faults > 0);
+    $ret tk_finish();
+}

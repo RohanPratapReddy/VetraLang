@@ -91,7 +91,7 @@ $fn:"address_space_manager_map_page"(&KAddrSpace a, uint64 va, uint64 pa, bool w
     $if (e != 0) { $ret e; }
     $if (!kernel_vaddr_canonical(va)) { $ret ERR_KERNEL_ADDRESS_OUT_OF_RANGE; }
     $if ((va & 4095) != 0 || (pa & 4095) != 0) { $ret ERR_KERNEL_INVALID_ALIGNMENT; }
-    $if (kas_find(a, va) >= 0) { $ret ERR_KERNEL_PAGE_ALREADY_MAPPED; }
+    $if (kas_find_covering(a, va) >= 0) { $ret ERR_KERNEL_PAGE_ALREADY_MAPPED; }
     $while (i < 64 && a.m[i].used != 0) { i += 1; }
     $if (i == 64) { $ret ERR_KERNEL_OUT_OF_PHYSICAL_FRAMES; }
     $if (writable) { f |= KERNEL_PTE_WRITABLE; }
@@ -106,9 +106,9 @@ $fn:"address_space_manager_unmap_page"(&KAddrSpace a, uint64 va) -> int64 {
     $ret 0;
 }
 $fn:"address_space_manager_translate"(&KAddrSpace a, uint64 vaddr) -> KernelRes[uint64] {
-    $var: int64 i <- kas_find(a, kernel_page_align_down(vaddr));
+    $var: int64 i <- kas_find_covering(a, vaddr);
     $if (i < 0) { $ret KernelRes[uint64]::Err(ERR_KERNEL_PAGE_NOT_MAPPED); }
-    $ret KernelRes[uint64]::Ok(a.m[i as uint64].pa | (vaddr & 4095));
+    $ret KernelRes[uint64]::Ok(a.m[i as uint64].pa + (vaddr - a.m[i as uint64].va));
 }
 $fn:"address_space_manager_protect_range"(&KAddrSpace a, uint64 va, uint64 pages, bool writable, bool executable) -> int64 {
     $var: int64 e <- kernel_map_check(writable, executable); $var: uint64 p <- 0; $var: int64 i <- 0; $var: uint64 f <- 1;
@@ -123,7 +123,7 @@ $fn:"address_space_manager_protect_range"(&KAddrSpace a, uint64 va, uint64 pages
 }
 # a fault on a mapped page whose write bit is missing is a protection fault (code), unmapped is page not mapped
 $fn:"address_space_manager_handle_page_fault"(&KAddrSpace a, uint64 vaddr, bool is_write) -> int64 {
-    $var: int64 i <- kas_find(a, kernel_page_align_down(vaddr));
+    $var: int64 i <- kas_find_covering(a, vaddr);
     $if (i < 0) { $ret ERR_KERNEL_PAGE_NOT_MAPPED; }
     $if (is_write && (a.m[i as uint64].flags & KERNEL_PTE_WRITABLE) == 0) { $ret ERR_KERNEL_INSUFFICIENT_RIGHTS; }
     $ret 0;
@@ -131,8 +131,8 @@ $fn:"address_space_manager_handle_page_fault"(&KAddrSpace a, uint64 vaddr, bool 
 $fn:"address_space_manager_broadcast_tlb_shootdown"(&KAddrSpace a) -> uint64 { a.tlb_epoch += 1; $ret a.tlb_epoch; }
 
 # IPC port: bounded ring of words, closed flag, timeouts counted in caller ticks
-$struct: KIpcPort { Arr[uint64:8] q; uint64 head; uint64 len; bool closed; uint64 reply_to; bool has_reply; }
-$fn:"ipc_port_create"(&KIpcPort p) -> int64 { p.head <- 0; p.len <- 0; p.closed <- false; p.has_reply <- false; $ret 0; }
+$struct: KIpcPort { Arr[uint64:8] q; uint64 head; uint64 len; bool closed; uint64 reply_to; bool has_reply; Arr[uint64:8] ps; uint64 ps_head; uint64 ps_len; uint64 rcv_waiting; }
+$fn:"ipc_port_create"(&KIpcPort p) -> int64 { p.head <- 0; p.len <- 0; p.closed <- false; p.has_reply <- false; p.ps_head <- 0; p.ps_len <- 0; p.rcv_waiting <- 0; $ret 0; }
 $fn:"ipc_port_try_send"(&KIpcPort p, uint64 msg) -> int64 {
     $if (p.closed) { $ret ERR_KERNEL_IPC_PORT_CLOSED; }
     $if (kernel_queue_full(p.len, 8)) { $ret ERR_KERNEL_ENDPOINT_QUEUE_FULL; }
@@ -141,6 +141,7 @@ $fn:"ipc_port_try_send"(&KIpcPort p, uint64 msg) -> int64 {
 }
 $fn:"ipc_port_receive_rendezvous"(&KIpcPort p) -> KernelRes[uint64] {
     $var: uint64 v <- 0;
+    $if (p.len == 0 && p.ps_len > 0) { v <- p.ps[p.ps_head]; p.ps_head <- (p.ps_head + 1) % 8; p.ps_len -= 1; $ret KernelRes[uint64]::Ok(v); }
     $if (p.len == 0) { $if (p.closed) { $ret KernelRes[uint64]::Err(ERR_KERNEL_IPC_PORT_CLOSED); } $ret KernelRes[uint64]::Err(ERR_KERNEL_IPC_TIMEOUT); }
     v <- p.q[p.head]; p.head <- (p.head + 1) % 8; p.len -= 1;
     $ret KernelRes[uint64]::Ok(v);
@@ -231,3 +232,17 @@ $fn:"irq_control_ack_irq"(&KIrqControl c, uint64 irq) -> int64 { $if (irq >= 64 
 $fn:"irq_control_unbind_irq"(&KIrqControl c, uint64 irq) -> int64 { $if (irq >= 64 || (c.bound & (1 <&s irq)) == 0) { $ret ERR_KERNEL_IRQ_NOT_BOUND; } c.bound &= (1 <&s irq) ^ 0xFFFFFFFFFFFFFFFF; $ret 0; }
 $fn:"kernel_res_or"(KernelRes[uint64] r, uint64 dflt) -> uint64 { $match: r { KernelRes[uint64]::Ok(v) => { $ret v; }, _ => { $ret dflt; } } $ret dflt; }
 $fn:"kernel_res_code"(KernelRes[uint64] r) -> int64 { $match: r { KernelRes[uint64]::Err(e) => { $ret e; }, _ => { $ret 0; } } $ret 0; }
+# the mapping that covers vaddr: a 4 KiB entry by its page, a huge entry (size in flag bits 56 and 57: 1 = 2 MiB, 2 = 1 GiB) by its range; -1 when none
+$fn:"kas_find_covering"(&KAddrSpace a, uint64 vaddr) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 sz <- 0;
+    $while (i < 64) {
+        $if (a.m[i].used != 0) {
+            sz <- kernel_page_size_bytes((a.m[i].flags >&s 56) & 3);
+            $if (sz == 0) { sz <- 4096; }
+            $if (vaddr >= a.m[i].va && vaddr - a.m[i].va < sz) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}

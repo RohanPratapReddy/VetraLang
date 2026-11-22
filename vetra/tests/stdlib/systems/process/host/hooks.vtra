@@ -1,0 +1,15 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::process;
+$buf[uint8:256] ob;
+$buf[uint8:256] eb;
+$fn:"main"() -> int64 {
+    $var: HostCommand c; $var: HostOutput o; $var: int64 r <- 0; $var: uint64 m <- 63;
+    tk_init();
+    host_command_new(&c, "sh"); host_command_arg(&c, "-c"); host_command_arg(&c, "umask");
+    command_ext_pre_exec(&c, || -> int64 proc_sys_umask(m) * 0);
+    tk_i64(command_output(&c, ob[0:256], eb[0:256], &o)); tk_bytes(ob[0:o.out_len]);
+    host_command_new(&c, "true"); command_ext_pre_exec(&c, || -> int64 0 - 13); tk_i64(command_output(&c, ob[0:256], eb[0:256], &o));
+    host_command_new(&c, "true"); command_ext_pre_exec(&c, || -> int64 0 - 2); tk_i64(command_output(&c, ob[0:256], eb[0:256], &o));
+    $ret tk_finish();
+}

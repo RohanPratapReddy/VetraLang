@@ -1,0 +1,206 @@
+$lang: 1;
+# info.vtra : the real ProcessInfoApi (doc 8): identity with the start time (immune to pid reuse), credentials, /proc readers (stat, exe, cmdline), the process tree, termination,
+# sessions, dumpable and no_new_privs. Results: >= 0 or 0 - ERR_*.
+$import: ../errors;
+$import: ./base;
+$import: ./sys;
+$import: $sc::os_services;
+
+$struct: HostProcId { uint64 pid; uint64 start_ticks; }
+$struct: HostCreds { uint64 uid; uint64 euid; uint64 suid; uint64 gid; uint64 egid; uint64 sgid; uint64 ngroups; Arr[uint64:64] groups; }
+$struct: HostProcInfo {
+    HostProcId id; HostProcId parent; bool has_parent; uint64 pgid; uint64 sid; uint64 state_char; uint64 rss_kb; uint64 vsize_kb; uint64 thread_count; uint64 cpu_time_us;
+    Arr[uint8:512] exe; uint64 exe_len; Arr[uint8:1024] cmdline; uint64 cmdline_len;
+}
+$buf[uint8:4096] proc_host_stat_text;
+
+# /proc/<pid>/<tail> into out as a NUL terminated path; the length
+$fn:"proc_host_proc_path"(uint64 pid, &[uint8] tail, &[uint8] out) -> uint64 {
+    $var: str base <- "/proc/";
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < base.len) { out[n] <- base[i]; n += 1; i += 1; }
+    n <- proc_host_put_dec(out, n, pid);
+    out[n] <- 47; n += 1;
+    i <- 0;
+    $while (i < tail.len) { out[n] <- tail[i]; n += 1; i += 1; }
+    out[n] <- 0;
+    $ret n;
+}
+# reads /proc/<pid>/stat into proc_host_stat_text; the length, ERR_PROC_NO_SUCH_PROCESS when the process is gone
+$fn:"proc_host_read_stat"(uint64 pid) -> int64 {
+    $var: Arr[uint8:64] p;
+    $var: uint64 n <- proc_host_proc_path(pid, "stat", p[0:64]);
+    $var: int64 r <- proc_host_read_file(p[0:n], proc_host_stat_text[0:4096]);
+    $if (r == 0 - ERR_SYSPROC_BINARY_NOT_FOUND) { $ret 0 - ERR_PROC_NO_SUCH_PROCESS; }
+    $if (r == 0 - ERR_PROC_NO_SUCH_PROCESS) { $ret r; }
+    $ret r;
+}
+# field n (3 = state, 4 = ppid, ... as numbered in proc(5)) of the stat text of length len: the number, or the first character for field 3
+$fn:"proc_host_stat_field"(uint64 len, uint64 n) -> uint64 {
+    $var: uint64 i <- len;
+    $var: uint64 f <- 2;
+    $var: uint64 e <- 0;
+    $var: uint64 v <- 0;
+    $while (i > 0 && proc_host_stat_text[i - 1] != 41) { i -= 1; }
+    $while (i < len && f < n) {
+        $if (proc_host_stat_text[i] == 32) { f += 1; }
+        i += 1;
+    }
+    $if (n == 3) { $ret proc_host_stat_text[i] as uint64; }
+    $ret proc_host_get_dec(proc_host_stat_text[0:len], i, &e);
+}
+$fn:"proc_host_start_ticks"(uint64 pid, &uint64 ticks) -> int64 {
+    $var: int64 n <- proc_host_read_stat(pid);
+    $if (n <= 0) { $ret n; }
+    *ticks <- proc_host_stat_field(n as uint64, 22);
+    $ret 0;
+}
+$fn:"process_info_api_current_id"(&HostProcId id) -> int64 {
+    id.pid <- os_sys_getpid() as uint64;
+    $ret proc_host_start_ticks(id.pid, &id.start_ticks);
+}
+# the parent: 1 and its id, or 0 when there is none (pid 1)
+$fn:"process_info_api_parent_id"(&HostProcId id) -> int64 {
+    $var: uint64 pp <- os_sys_getppid() as uint64;
+    $var: int64 r <- 0;
+    $if (pp == 0) { $ret 0; }
+    id.pid <- pp;
+    r <- proc_host_start_ticks(pp, &id.start_ticks);
+    $if (r < 0) { $ret r; }
+    $ret 1;
+}
+$fn:"process_info_api_credentials"(&HostCreds c) -> int64 {
+    $var: Arr[uint8:12] u;
+    $var: Arr[uint8:12] g;
+    $var: Arr[uint8:256] gl;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    r <- $sys_call(PROC_NR_GETRESUID, &u[0], &u[4], &u[8]);
+    $if (r < 0) { $ret proc_host_status(r); }
+    r <- $sys_call(PROC_NR_GETRESGID, &g[0], &g[4], &g[8]);
+    $if (r < 0) { $ret proc_host_status(r); }
+    c.uid <- proc_host_get_u32(u[0:12], 0); c.euid <- proc_host_get_u32(u[0:12], 4); c.suid <- proc_host_get_u32(u[0:12], 8);
+    c.gid <- proc_host_get_u32(g[0:12], 0); c.egid <- proc_host_get_u32(g[0:12], 4); c.sgid <- proc_host_get_u32(g[0:12], 8);
+    r <- $sys_call(PROC_NR_GETGROUPS, 64, &gl[0]);
+    $if (r < 0) { $ret proc_host_status(r); }
+    c.ngroups <- r as uint64;
+    $while (i < c.ngroups) { c.groups[i] <- proc_host_get_u32(gl[0:256], i * 4); i += 1; }
+    $ret 0;
+}
+$fn:"process_info_api_info"(uint64 pid, uint64 start_ticks, &HostProcInfo p) -> int64 {
+    $var: int64 n <- proc_host_read_stat(pid);
+    $var: Arr[uint8:64] path;
+    $var: uint64 pl <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 ppid <- 0;
+    $if (n < 0) { $ret n; }
+    $if (n == 0) { $ret 0 - ERR_PROC_NO_SUCH_PROCESS; }
+    p.id.pid <- pid; p.id.start_ticks <- proc_host_stat_field(n as uint64, 22);
+    $if (start_ticks != 0 && start_ticks != p.id.start_ticks) { $ret 0 - ERR_PROC_NO_SUCH_PROCESS; }
+    ppid <- proc_host_stat_field(n as uint64, 4);
+    p.has_parent <- false;
+    $if (ppid != 0) {
+        p.parent.pid <- ppid;
+        $if (proc_host_start_ticks(ppid, &p.parent.start_ticks) == 0) { p.has_parent <- true; }
+    }
+    p.state_char <- proc_host_stat_field(n as uint64, 3);
+    p.pgid <- proc_host_stat_field(n as uint64, 5); p.sid <- proc_host_stat_field(n as uint64, 6);
+    p.thread_count <- proc_host_stat_field(n as uint64, 20);
+    p.vsize_kb <- proc_host_stat_field(n as uint64, 23) // 1024;
+    p.rss_kb <- proc_host_stat_field(n as uint64, 24) * 4;
+    p.cpu_time_us <- (proc_host_stat_field(n as uint64, 14) + proc_host_stat_field(n as uint64, 15)) * 10000;
+    pl <- proc_host_proc_path(pid, "exe", path[0:64]);
+    r <- os_sys_readlink(path[0:pl + 1], p.exe[0:512]);
+    p.exe_len <- 0;
+    $if (r > 0) { p.exe_len <- r as uint64; }
+    pl <- proc_host_proc_path(pid, "cmdline", path[0:64]);
+    r <- proc_host_read_file(path[0:pl], p.cmdline[0:1024]);
+    p.cmdline_len <- 0;
+    $if (r > 0) { p.cmdline_len <- r as uint64; }
+    $ret 0;
+}
+# the transitive children of pid: their pids in out (breadth first); the count of descendants (more than out.len are counted, not stored)
+$fn:"process_info_api_descendants"(uint64 pid, &[uint64] out) -> int64 {
+    $var: Arr[uint8:2048] buf;
+    $var: Arr[uint8:8] dirz;
+    $var: int64 fd <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 ino <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 ne <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 q <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 cur <- 0;
+    $var: uint64 cand <- 0;
+    $var: int64 sl <- 0;
+    $var: bool known <- false;
+    $var: uint64 k <- 0;
+    $var: Arr[uint64:256] queue;
+    $var: uint64 qn <- 0;
+    $var: uint64 parent <- 0;
+    queue[0] <- pid; qn <- 1; q <- 0;
+    $while (q < qn) {
+        cur <- queue[q]; q += 1;
+        dirz[0] <- 47; dirz[1] <- 112; dirz[2] <- 114; dirz[3] <- 111; dirz[4] <- 99; dirz[5] <- 0;
+        fd <- os_sys_open(dirz[0:6], 0x10000, 0);
+        $if (fd < 0) { $ret proc_host_status(fd); }
+        $loop {
+            n <- os_sys_getdents(fd, buf[0:2048]);
+            $if (n <= 0) { $break; }
+            pos <- 0;
+            $while (os_dirent_next(buf[0:2048], n as uint64, &pos, &ino, &kind, &ns, &ne)) {
+                $if (buf[ns] >= 49 && buf[ns] <= 57) {
+                    cand <- proc_host_get_dec(buf[0:2048], ns, &e);
+                    sl <- proc_host_read_stat(cand);
+                    $if (sl > 0 && proc_host_stat_field(sl as uint64, 4) == cur) {
+                        known <- false; k <- 0;
+                        $while (k < qn) { $if (queue[k] == cand) { known <- true; } k += 1; }
+                        $if (!known && qn < 256) {
+                            queue[qn] <- cand; qn += 1;
+                            $if (count < out.len) { out[count] <- cand; }
+                            count += 1;
+                        }
+                    }
+                }
+            }
+        }
+        os_sys_close(fd);
+    }
+    $ret count as int64;
+}
+# true when pid exists and (start_ticks == 0 or its start time still matches): a reused pid is not alive
+$fn:"host_process_is_alive"(uint64 pid, uint64 start_ticks) -> bool {
+    $var: uint64 t <- 0;
+    $if (os_sys_kill(pid as int64, 0) < 0 && os_sys_kill(pid as int64, 0) != 0 - 1) { $ret false; }
+    $if (proc_host_start_ticks(pid, &t) != 0) { $ret false; }
+    $ret start_ticks == 0 || start_ticks == t;
+}
+# exit_group: the process ends at once with code & 255 (no unwinding is done here: the caller flushes what it owns first)
+$fn:"process_info_api_exit"(int64 code) -> int64 { $ret proc_sys_exit_now(code & 255); }
+# abort: the default action of SIGABRT (the handler is reset first) ends the process by the signal
+$fn:"process_info_api_abort"() -> int64 {
+    $var: Arr[uint64:4] act;
+    $var: Arr[uint64:1] m;
+    $var: Arr[uint64:1] o;
+    act[0] <- 0; act[1] <- 0; act[2] <- 0; act[3] <- 0; m[0] <- 0; o[0] <- 0;
+    $sys_call(PROC_NR_SIGACTION, 6, &act[0], 0, 8);
+    $sys_call(PROC_NR_SIGPROCMASK, 1, &m[0], &o[0], 8);
+    m[0] <- 1 <&s 5;
+    $sys_call(PROC_NR_SIGPROCMASK, 1, &m[0], &o[0], 8);
+    $ret os_sys_abort();
+}
+# setsid: the new session id (the caller must not lead a process group)
+$fn:"process_info_api_setsid"() -> int64 { $ret proc_host_status($sys_call(PROC_NR_SETSID)); }
+$fn:"process_info_api_set_dumpable"(bool on) -> int64 {
+    $var: uint64 v <- 0;
+    $if (on) { v <- 1; }
+    $ret proc_host_status(proc_sys_prctl(4, v, 0, 0, 0));
+}
+$fn:"host_process_dumpable"() -> int64 { $ret proc_host_status(proc_sys_prctl(3, 0, 0, 0, 0)); }
+# no_new_privs: one way switch (it cannot be cleared)
+$fn:"process_info_api_no_new_privs"() -> int64 { $ret proc_host_status(proc_sys_prctl(38, 1, 0, 0, 0)); }
+$fn:"host_process_no_new_privs"() -> int64 { $ret proc_host_status(proc_sys_prctl(39, 0, 0, 0, 0)); }

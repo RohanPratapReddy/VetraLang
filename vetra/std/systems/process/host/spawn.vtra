@@ -1,0 +1,315 @@
+$lang: 9;
+# spawn.vtra : real process creation on Linux x86_64 (doc 2): program resolution through PATH, argument and environment vectors, descriptor plumbing, the fixed order of
+# spawn time attributes in the child, and the exec status reported to the parent through a close-on-exec pipe (so a missing binary is ERR_SYSPROC_BINARY_NOT_FOUND, not a child exit 127).
+# Order in the child: process group or session, close-on-exec of every descriptor from 3, stream and passed descriptor dup, rlimit, niceness, affinity, working directory,
+# umask, groups, gid, uid, parent death signal, signal reset (handlers to default, mask cleared), exec.
+$import: ../errors;
+$import: ./base;
+$import: ./sys;
+$import: ./command;
+$import: $sc::os_services;
+
+$struct: HostChild { int64 pid; int64 stdin_fd; int64 stdout_fd; int64 stderr_fd; int64 pidfd; bool reaped; uint64 raw; bool kill_on_drop; int64 pgid; }
+$struct: HostExit { int64 code; bool success; int64 signal; bool core_dumped; uint64 raw; }
+
+$buf[uint8:65536] proc_host_env_store;
+$buf[uint64:1024] proc_host_env_in;
+$buf[uint64:1100] proc_host_envp;
+$buf[uint64:40] proc_host_argv;
+$buf[uint8:4200] proc_host_path_scratch;
+$buf[uint8:512] proc_host_resolved;
+
+# the wait status word as the document's ExitStatus
+$fn:"proc_host_exit_of"(uint64 raw, &HostExit e) {
+    e.raw <- raw;
+    $if ((raw & 0x7F) == 0) { e.code <- ((raw >&s 8) & 0xFF) as int64; e.signal <- 0; e.success <- ((raw >&s 8) & 0xFF) == 0; e.core_dumped <- false; $ret; }
+    e.code <- -1; e.signal <- (raw & 0x7F) as int64; e.success <- false; e.core_dumped <- (raw & 0x80) != 0;
+}
+
+# search PATH for the program; the resolved path (NUL terminated) lands in proc_host_resolved; 0 or 0 - ERR_*
+$fn:"proc_host_resolve"(&HostCommand c) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 pl <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 f <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 recs <- 0;
+    $var: Arr[uint8:5] key;
+    $var: bool have <- false;
+    $var: Arr[uint8:4096] pathv;
+    $var: bool denied <- false;
+    $var: StatResult st;
+    $var: bool slash <- false;
+    key[0] <- 80; key[1] <- 65; key[2] <- 84; key[3] <- 72; key[4] <- 0;
+    $while (i < c.prog_len) { $if (c.prog[i] == 47) { slash <- true; } i += 1; }
+    $if (slash) {
+        i <- 0;
+        $while (i <= c.prog_len) { proc_host_resolved[i] <- c.prog[i]; i += 1; }
+        $ret 0;
+    }
+    f <- proc_host_env_find(c, key[0:4]);
+    $if (f >= 0) {
+        at <- c.env_off[f as uint64] + 5;
+        $while (c.env[at + pl] != 0 && pl < 4095) { pathv[pl] <- c.env[at + pl]; pl += 1; }
+        have <- true;
+    } $else {
+        $if (!c.env_cleared) {
+            recs <- os_env_build(proc_host_env_store[0:65536], proc_host_env_in[0:1024]);
+            $if (recs > 0) {
+                n <- 0;
+                $while (n < recs as uint64) {
+                    at <- proc_host_env_in[n] - (proc_host_env_store.ptr as uint64);
+                    $if (proc_host_env_store[at] == 80 && proc_host_env_store[at + 1] == 65 && proc_host_env_store[at + 2] == 84 && proc_host_env_store[at + 3] == 72 && proc_host_env_store[at + 4] == 61) {
+                        j <- at + 5;
+                        $while (proc_host_env_store[j] != 0 && pl < 4095) { pathv[pl] <- proc_host_env_store[j]; pl += 1; j += 1; }
+                        have <- true;
+                    }
+                    n += 1;
+                }
+            }
+        }
+    }
+    $if (!have) {
+        $var: str dflt <- "/usr/local/bin:/usr/bin:/bin";
+        pl <- 0;
+        $while (pl < dflt.len) { pathv[pl] <- dflt[pl]; pl += 1; }
+    }
+    s <- 0;
+    i <- 0;
+    $while (i <= pl) {
+        $if (i == pl || pathv[i] == 58) {
+            at <- 0;
+            $if (i == s) { proc_host_path_scratch[0] <- 46; at <- 1; }
+            $else { j <- s; $while (j < i && at < 4000) { proc_host_path_scratch[at] <- pathv[j]; at += 1; j += 1; } }
+            proc_host_path_scratch[at] <- 47; at += 1;
+            j <- 0;
+            $while (j < c.prog_len && at < 4150) { proc_host_path_scratch[at] <- c.prog[j]; at += 1; j += 1; }
+            proc_host_path_scratch[at] <- 0;
+            $if (os_sys_stat(proc_host_path_scratch[0:at + 1], &st) == 0 && (st.st_mode & 0xF000) == 0x8000) {
+                $if (os_sys_access(proc_host_path_scratch[0:at + 1], 1) == 0) {
+                    $if (at >= 511) { $ret 0 - ERR_PROC_LIMIT_EXCEEDED; }
+                    j <- 0;
+                    $while (j <= at) { proc_host_resolved[j] <- proc_host_path_scratch[j]; j += 1; }
+                    $ret 0;
+                }
+                denied <- true;
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $if (denied) { $ret 0 - ERR_SYSPROC_PERMISSION_DENIED; }
+    $ret 0 - ERR_SYSPROC_BINARY_NOT_FOUND;
+}
+
+# builds the argument vector pointers in proc_host_argv: argv[0] is arg0 or the program as given
+$fn:"proc_host_build_argv"(&HostCommand c) -> int64 {
+    $var: uint64 i <- 0;
+    $if (c.argc + 2 > 40) { $ret 0 - ERR_PROC_LIMIT_EXCEEDED; }
+    $if (c.has_arg0) { proc_host_argv[0] <- c.arg0.ptr as uint64; } $else { proc_host_argv[0] <- c.prog.ptr as uint64; }
+    $while (i < c.argc) { proc_host_argv[i + 1] <- (c.args.ptr as uint64) + c.arg_off[i]; i += 1; }
+    proc_host_argv[c.argc + 1] <- 0;
+    $ret 0;
+}
+# builds the environment: inherited records not removed and not overridden, then the set entries
+$fn:"proc_host_build_envp"(&HostCommand c) -> int64 {
+    $var: int64 recs <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 out <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 klen <- 0;
+    $var: uint64 e <- 0;
+    $if (!c.env_cleared) {
+        recs <- os_env_build(proc_host_env_store[0:65536], proc_host_env_in[0:1024]);
+        $if (recs < 0) { recs <- 0; }
+        n <- 0;
+        $while (n < recs as uint64) {
+            at <- proc_host_env_in[n] - (proc_host_env_store.ptr as uint64);
+            klen <- 0;
+            $while (proc_host_env_store[at + klen] != 61 && proc_host_env_store[at + klen] != 0) { klen += 1; }
+            $if (proc_host_env_find(c, proc_host_env_store[at:at + klen]) < 0 && proc_host_rm_find(c, proc_host_env_store[at:at + klen]) < 0 && out < 1000) {
+                proc_host_envp[out] <- proc_host_env_in[n]; out += 1;
+            }
+            n += 1;
+        }
+    }
+    e <- 0;
+    $while (e < c.envc) { proc_host_envp[out] <- (c.env.ptr as uint64) + c.env_off[e]; out += 1; e += 1; }
+    proc_host_envp[out] <- 0;
+    $ret out as int64;
+}
+
+# child side: applies the attributes; the positive errno of the first failure, else 0
+$fn:"proc_host_child_setup"(&HostCommand c, int64 in_fd, int64 out_fd, int64 err_fd) -> int64 {
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    $var: Arr[int64:3] src;
+    $var: Arr[int64:8] psrc;
+    $var: Arr[uint64:2] lim;
+    $var: Arr[uint64:4] act;
+    $var: int64 nul <- -1;
+    $var: Arr[uint8:10] devnull;
+    $var: Arr[uint64:1] mask;
+    $var: Arr[uint8:128] gbuf;
+    $var: fn() -> int64 hook;
+    $var: Arr[uint64:1] oldm;
+    $var: uint64 which <- 0;
+    $var: int64 sfd <- 0;
+    $var: uint64 kind <- 0;
+    devnull[0] <- 47; devnull[1] <- 100; devnull[2] <- 101; devnull[3] <- 118; devnull[4] <- 47; devnull[5] <- 110; devnull[6] <- 117; devnull[7] <- 108; devnull[8] <- 108; devnull[9] <- 0;
+    $if (c.new_session) { r <- $sys_call(PROC_NR_SETSID); $if (r < 0) { $ret 0 - r; } }
+    $if (c.has_pgid && !c.new_session) { r <- proc_sys_setpgid(0, c.pgid as int64); $if (r < 0) { $ret 0 - r; } }
+    proc_sys_close_range_cloexec(3);
+    # sources of the three streams and the passed descriptors are moved above 64 (close on exec) so no dup can overwrite another source
+    which <- 0;
+    $while (which < 3) {
+        kind <- c.stdin_kind;
+        sfd <- in_fd;
+        $if (which == 1) { kind <- c.stdout_kind; sfd <- out_fd; }
+        $if (which == 2) { kind <- c.stderr_kind; sfd <- err_fd; }
+        $if (kind == PROC_STDIO_FD) { sfd <- c.stdin_fd; $if (which == 1) { sfd <- c.stdout_fd; } $if (which == 2) { sfd <- c.stderr_fd; } }
+        src[which] <- -1;
+        $if (kind == PROC_STDIO_FD || kind == PROC_STDIO_PIPED) {
+            r <- proc_sys_fcntl(sfd, 1030, 64);
+            $if (r < 0) { $ret 0 - r; }
+            src[which] <- r;
+        }
+        $if (kind == PROC_STDIO_NULL) {
+            $if (nul < 0) { nul <- proc_sys_open(devnull.ptr, 0x80002, 0); $if (nul < 0) { $ret 0 - nul; } }
+            r <- proc_sys_fcntl(nul, 1030, 64);
+            $if (r < 0) { $ret 0 - r; }
+            src[which] <- r;
+        }
+        which += 1;
+    }
+    i <- 0;
+    $while (i < c.npass) {
+        r <- proc_sys_fcntl(c.pass_parent[i], 1030, 64);
+        $if (r < 0) { $ret 0 - r; }
+        psrc[i] <- r;
+        i += 1;
+    }
+    which <- 0;
+    $while (which < 3) {
+        $if (src[which] >= 0) { r <- os_sys_dup_onto_flags(src[which], which as int64, 0); $if (r < 0) { $ret 0 - r; } }
+        which += 1;
+    }
+    $if (c.stdout_kind == PROC_STDIO_MERGE_STDERR) { r <- os_sys_dup_onto_flags(2, 1, 0); $if (r < 0) { $ret 0 - r; } }
+    $if (c.stderr_kind == PROC_STDIO_MERGE_STDOUT) { r <- os_sys_dup_onto_flags(1, 2, 0); $if (r < 0) { $ret 0 - r; } }
+    i <- 0;
+    $while (i < c.npass) { r <- os_sys_dup_onto_flags(psrc[i], c.pass_child[i], 0); $if (r < 0) { $ret 0 - r; } i += 1; }
+    i <- 0;
+    $while (i < c.nrlimit) {
+        lim[0] <- c.rl_soft[i]; lim[1] <- c.rl_hard[i];
+        r <- os_sys_setrlimit(c.rl_res[i], &lim[0]);
+        $if (r < 0) { $ret 0 - r; }
+        i += 1;
+    }
+    $if (c.has_nice) { r <- proc_sys_setpriority(0, c.nice); $if (r < 0) { $ret 0 - r; } }
+    $if (c.has_affinity) { r <- proc_sys_sched_setaffinity(0, 32, &c.affinity[0]); $if (r < 0) { $ret 0 - r; } }
+    $if (c.has_cwd) { r <- proc_sys_chdir(c.cwd[0:512]); $if (r < 0) { $ret 0 - r; } }
+    $if (c.has_umask) { proc_sys_umask(c.umask); }
+    $if (c.has_groups) {
+        i <- 0;
+        $while (i < c.ngroups) { proc_host_put_u32(gbuf[0:128], i * 4, c.groups[i]); i += 1; }
+        r <- proc_sys_setgroups(c.ngroups, &gbuf[0]); $if (r < 0) { $ret 0 - r; }
+    }
+    $if (c.has_gid) { r <- proc_sys_setgid(c.gid); $if (r < 0) { $ret 0 - r; } }
+    $if (c.has_uid) { r <- proc_sys_setuid(c.uid); $if (r < 0) { $ret 0 - r; } }
+    $if (c.pdeathsig != 0) { r <- proc_sys_prctl(1, c.pdeathsig, 0, 0, 0); $if (r < 0) { $ret 0 - r; } }
+    # signal state: every handler to default, the mask empty
+    i <- 1;
+    act[0] <- 0; act[1] <- 0; act[2] <- 0; act[3] <- 0;
+    $while (i <= 64) { $if (i != 9 && i != 19) { $sys_call(PROC_NR_SIGACTION, i, &act[0], 0, 8); } i += 1; }
+    mask[0] <- 0;
+    $sys_call(PROC_NR_SIGPROCMASK, 2, &mask[0], &oldm[0], 8);
+    $if (c.has_pre_exec) { hook <- c.pre_exec; r <- hook(); $if (r < 0) { $ret 0 - r; } }
+    $ret 0;
+}
+
+# creates the pipe pair of a stream: parent end and child end, both close-on-exec
+$fn:"proc_host_make_pipe"(&[int64] fds) -> int64 {
+    $var: Arr[uint8:8] raw;
+    $var: int64 r <- proc_sys_pipe_flags(&raw[0], 0x80000);
+    $if (r < 0) { $ret r; }
+    fds[0] <- proc_host_get_u32(raw[0:8], 0) as int64; fds[1] <- proc_host_get_u32(raw[0:8], 4) as int64;
+    $ret 0;
+}
+$fn:"proc_host_close_fd"(int64 fd) { $if (fd >= 0) { proc_sys_close(fd); } }
+
+# spawn: 0 and the child record, or 0 - ERR_*. Piped streams leave the parent ends in the record (stdin_fd write end, stdout_fd and stderr_fd read ends)
+$fn:"command_host_spawn"(&HostCommand c, &HostChild ch) -> int64 {
+    $var: int64 r <- 0;
+    $var: Arr[int64:2] pin;
+    $var: Arr[int64:2] pout;
+    $var: Arr[int64:2] perr;
+    $var: Arr[int64:2] pst;
+    $var: int64 pid <- 0;
+    $var: Arr[uint64:1] code;
+    $var: int64 got <- 0;
+    $var: int64 wst <- 0;
+    $var: int64 e <- 0;
+    pin[0] <- -1; pin[1] <- -1; pout[0] <- -1; pout[1] <- -1; perr[0] <- -1; perr[1] <- -1;
+    ch.pid <- 0; ch.stdin_fd <- -1; ch.stdout_fd <- -1; ch.stderr_fd <- -1; ch.pidfd <- -1; ch.reaped <- false; ch.raw <- 0; ch.kill_on_drop <- c.kill_on_drop; ch.pgid <- 0;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_PROC_NOT_SUPPORTED; }
+    $if (c.windows_only) { $ret 0 - ERR_PROC_NOT_SUPPORTED; }
+    $if (c.stdout_kind == PROC_STDIO_MERGE_STDERR && c.stderr_kind == PROC_STDIO_MERGE_STDOUT) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    r <- proc_host_resolve(c);
+    $if (r < 0) { $ret r; }
+    r <- proc_host_build_argv(c);
+    $if (r < 0) { $ret r; }
+    r <- proc_host_build_envp(c);
+    $if (r < 0) { $ret r; }
+    $if (c.stdin_kind == PROC_STDIO_PIPED) { r <- proc_host_make_pipe(pin[0:2]); $if (r < 0) { $ret proc_host_status(r); } }
+    $if (c.stdout_kind == PROC_STDIO_PIPED) { r <- proc_host_make_pipe(pout[0:2]); $if (r < 0) { proc_host_close_fd(pin[0]); proc_host_close_fd(pin[1]); $ret proc_host_status(r); } }
+    $if (c.stderr_kind == PROC_STDIO_PIPED) { r <- proc_host_make_pipe(perr[0:2]); $if (r < 0) { proc_host_close_fd(pin[0]); proc_host_close_fd(pin[1]); proc_host_close_fd(pout[0]); proc_host_close_fd(pout[1]); $ret proc_host_status(r); } }
+    r <- proc_host_make_pipe(pst[0:2]);
+    $if (r < 0) {
+        proc_host_close_fd(pin[0]); proc_host_close_fd(pin[1]); proc_host_close_fd(pout[0]); proc_host_close_fd(pout[1]); proc_host_close_fd(perr[0]); proc_host_close_fd(perr[1]);
+        $ret proc_host_status(r);
+    }
+    pid <- os_sys_fork();
+    $if (pid < 0) {
+        proc_host_close_fd(pin[0]); proc_host_close_fd(pin[1]); proc_host_close_fd(pout[0]); proc_host_close_fd(pout[1]); proc_host_close_fd(perr[0]); proc_host_close_fd(perr[1]);
+        proc_host_close_fd(pst[0]); proc_host_close_fd(pst[1]);
+        $ret proc_host_status(pid);
+    }
+    $if (pid == 0) {
+        e <- proc_host_child_setup(c, pin[0], pout[1], perr[1]);
+        $if (e == 0) {
+            e <- os_sys_exec(proc_host_resolved[0:512], &proc_host_argv[0], &proc_host_envp[0]);
+            e <- 0 - e;
+        }
+        code[0] <- e as uint64;
+        proc_sys_write(pst[1], &code[0], 8);
+        proc_sys_exit_now(127);
+    }
+    proc_host_close_fd(pst[1]);
+    proc_host_close_fd(pin[0]); proc_host_close_fd(pout[1]); proc_host_close_fd(perr[1]);
+    $loop {
+        got <- proc_sys_read(pst[0], &code[0], 8);
+        $if (got == 0 - 4) { $continue; }
+        $break;
+    }
+    proc_host_close_fd(pst[0]);
+    $if (got == 8) {
+        $loop { r <- proc_sys_wait4(pid, &wst, 0, 0); $if (r == 0 - 4) { $continue; } $break; }
+        proc_host_close_fd(pin[1]); proc_host_close_fd(pout[0]); proc_host_close_fd(perr[0]);
+        $ret 0 - proc_host_code(code[0] as int64);
+    }
+    ch.pid <- pid; ch.stdin_fd <- pin[1]; ch.stdout_fd <- pout[0]; ch.stderr_fd <- perr[0];
+    ch.pgid <- 0;
+    $if (c.has_pgid) { $if (c.pgid == 0) { ch.pgid <- pid; } $else { ch.pgid <- c.pgid as int64; } }
+    $if (c.new_session) { ch.pgid <- pid; }
+    r <- proc_sys_pidfd_open(pid);
+    $if (r >= 0) { ch.pidfd <- r; }
+    $ret 0;
+}
+$fn:"child_process_id"(&HostChild ch) -> int64 { $ret ch.pid; }
+# spawns the command in a new process group led by the child
+$fn:"command_ext_spawn_in_new_pgid"(&HostCommand c, &HostChild ch) -> int64 {
+    c.has_pgid <- true; c.pgid <- 0;
+    $ret command_host_spawn(c, ch);
+}

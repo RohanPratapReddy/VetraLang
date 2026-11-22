@@ -1,0 +1,498 @@
+$lang: 1;
+# topology.vtra : CPU affinity, SMT, cache and NUMA topology of the process module (doc 4, 4.2, 7, 11.2) read from /sys/devices/system and set through sched_setaffinity,
+# getcpu, set_mempolicy, mbind and migrate_pages. CpuMask is the caller's table of up to four words. Results: >= 0 or 0 - ERR_*.
+$import: ../errors;
+$import: ../logic;
+$import: ./base;
+$import: ./sys;
+$import: $sc::os_services;
+
+$struct: HostSmt { uint64 physical_cores; uint64 logical_threads; bool smt_enabled; }
+# level, kind (1 data, 2 instruction, 3 unified), size and line in bytes, shared_by mask
+$struct: HostCacheDomain { uint64 level; uint64 kind; uint64 size_bytes; uint64 line_bytes; Arr[uint64:4] shared_by; }
+$struct: HostNumaNode { uint64 node_id; Arr[uint64:4] cpus; uint64 mem_total_bytes; uint64 mem_free_bytes; Arr[uint64:16] distances; uint64 distance_count; }
+$const: uint64 PROC_NUMA_DEFAULT <- 0;
+$const: uint64 PROC_NUMA_BIND <- 1;
+$const: uint64 PROC_NUMA_PREFERRED <- 2;
+$const: uint64 PROC_NUMA_INTERLEAVE <- 3;
+$const: uint64 PROC_NUMA_LOCAL <- 4;
+$buf[uint8:4096] proc_host_topo_text;
+
+# builds the path /sys/devices/system/cpu/cpu<N>/<tail> in out; the length
+$fn:"proc_host_cpu_path"(uint64 cpu, &[uint8] tail, &[uint8] out) -> uint64 {
+    $var: str base <- "/sys/devices/system/cpu/cpu";
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < base.len) { out[n] <- base[i]; n += 1; i += 1; }
+    n <- proc_host_put_dec(out, n, cpu);
+    out[n] <- 47; n += 1;
+    i <- 0;
+    $while (i < tail.len) { out[n] <- tail[i]; n += 1; i += 1; }
+    $ret n;
+}
+# reads a small sysfs text file into proc_host_topo_text; the length (a trailing newline is dropped) or 0 - ERR_*
+$fn:"proc_host_sys_text"(&[uint8] path) -> int64 {
+    $var: int64 n <- proc_host_read_file(path, proc_host_topo_text[0:4096]);
+    $if (n < 0) { $ret n; }
+    $if (n > 0 && proc_host_topo_text[n as uint64 - 1] == 10) { n -= 1; }
+    $ret n;
+}
+$fn:"proc_host_cpu_file"(uint64 cpu, &[uint8] tail) -> int64 {
+    $var: Arr[uint8:160] p;
+    $var: uint64 n <- proc_host_cpu_path(cpu, tail, p[0:160]);
+    $ret proc_host_sys_text(p[0:n]);
+}
+$fn:"proc_host_cpu_number"(uint64 cpu, &[uint8] tail) -> int64 {
+    $var: int64 n <- proc_host_cpu_file(cpu, tail);
+    $var: uint64 e <- 0;
+    $if (n < 0) { $ret n; }
+    $if (n == 0) { $ret 0 - ERR_PROC_IO_ERRNO; }
+    $if (proc_host_topo_text[0] == 45) { $ret -1; }
+    $ret proc_host_get_dec(proc_host_topo_text[0:n as uint64], 0, &e) as int64;
+}
+$fn:"proc_host_cpulist_file"(&[uint8] path, &[uint64] mask) -> int64 {
+    $var: int64 n <- proc_host_sys_text(path);
+    $if (n < 0) { $ret n; }
+    $ret cpu_mask_parse(mask, proc_host_topo_text[0:n as uint64]);
+}
+$fn:"host_cpu_online"(&[uint64] mask) -> int64 {
+    $ret proc_host_cpulist_file("/sys/devices/system/cpu/online", mask);
+}
+# the CPUs this process may run on, intersected with the online CPUs; the CPU count
+$fn:"process_affinity_manager_ext_available_cpus"(&[uint64] mask) -> int64 {
+    $var: Arr[uint8:1024] raw;
+    $var: Arr[uint64:4] online;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    $if (mask.len < 4) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    r <- proc_sys_sched_getaffinity(0, 1024, &raw[0]);
+    $if (r < 0) { $ret proc_host_status(r); }
+    $while (i < 4) { mask[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 4 && i * 8 < r as uint64) { mask[i] <- proc_host_get_u64(raw[0:1024], i * 8); i += 1; }
+    r <- host_cpu_online(online[0:4]);
+    $if (r == 0) { cpu_mask_combine(mask, mask, online[0:4], 0); }
+    $ret cpu_mask_count(mask) as int64;
+}
+$fn:"proc_host_set_affinity"(int64 pid, &[uint64] mask) -> int64 {
+    $var: Arr[uint8:32] raw;
+    $var: uint64 i <- 0;
+    $var: uint64 any <- 0;
+    $if (mask.len == 0 || mask.len > 4) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    $while (i < 4) { $if (i < mask.len) { proc_host_put_u64(raw[0:32], i * 8, mask[i]); any |= mask[i]; } $else { proc_host_put_u64(raw[0:32], i * 8, 0); } i += 1; }
+    $if (any == 0) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    i <- proc_host_status_aff(proc_sys_sched_setaffinity(pid, 32, &raw[0]));
+    $ret i as int64;
+}
+$fn:"proc_host_status_aff"(int64 r) -> int64 {
+    $if (r == 0 - 22) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    $ret proc_host_status(r);
+}
+$fn:"process_affinity_manager_ext_set_process_affinity"(uint64 pid, &[uint64] mask) -> int64 {
+    $if (pid > 0x7FFFFFFF) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $ret proc_host_set_affinity(pid as int64, mask);
+}
+# the calling thread only
+$fn:"process_affinity_manager_set_thread_affinity"(&[uint64] mask) -> int64 { $ret proc_host_set_affinity(0, mask); }
+$fn:"host_pin_to_core"(uint64 cpu) -> int64 {
+    $var: Arr[uint64:4] m;
+    $var: Arr[uint64:4] av;
+    $if (cpu >= 256) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    cpu_mask_clear_all(m[0:4]);
+    cpu_mask_set(m[0:4], cpu);
+    $ret proc_host_set_affinity(0, m[0:4]);
+}
+# getcpu(2): the CPU and the NUMA node the calling thread runs on
+$fn:"proc_host_getcpu"(&uint64 cpu, &uint64 node) -> int64 {
+    $var: Arr[uint8:8] b;
+    $var: int64 r <- $sys_call(PROC_NR_GETCPU, &b[0], &b[4], 0);
+    $if (r < 0) { $ret proc_host_status(r); }
+    *cpu <- proc_host_get_u32(b[0:8], 0); *node <- proc_host_get_u32(b[0:8], 4);
+    $ret 0;
+}
+$fn:"process_affinity_manager_get_current_cpu"() -> int64 {
+    $var: uint64 c <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 r <- proc_host_getcpu(&c, &n);
+    $if (r < 0) { $ret r; }
+    $ret c as int64;
+}
+$fn:"process_affinity_manager_get_numa_node"() -> int64 {
+    $var: uint64 c <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 r <- proc_host_getcpu(&c, &n);
+    $if (r < 0) { $ret r; }
+    $ret n as int64;
+}
+# the SMT siblings (including cpu itself) from thread_siblings_list
+$fn:"sibling_cpus"(uint64 cpu, &[uint64] mask) -> int64 {
+    $var: int64 r <- 0;
+    $if (cpu >= 256 || mask.len < 4) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    r <- proc_host_cpu_file(cpu, "topology/thread_siblings_list");
+    $if (r < 0) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    r <- cpu_mask_parse(mask, proc_host_topo_text[0:r as uint64]);
+    $if (r < 0) { $ret r; }
+    $ret cpu_mask_count(mask) as int64;
+}
+# the package (socket) of cpu
+$fn:"package_of"(uint64 cpu) -> int64 {
+    $var: int64 r <- 0;
+    $if (cpu >= 256) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    r <- proc_host_cpu_number(cpu, "topology/physical_package_id");
+    $if (r < 0 && r != -1) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    $ret r;
+}
+# every online CPU whose core_id is `core` within the package of the first such CPU
+$fn:"core_cpus"(uint64 core, &[uint64] mask) -> int64 {
+    $var: Arr[uint64:4] online;
+    $var: uint64 c <- 0;
+    $var: int64 id <- 0;
+    $var: int64 pkg <- -2;
+    $var: int64 p <- 0;
+    $if (mask.len < 4) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    cpu_mask_clear_all(mask);
+    $if (host_cpu_online(online[0:4]) < 0) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    $while (c < 256) {
+        $if (cpu_mask_test(online[0:4], c)) {
+            id <- proc_host_cpu_number(c, "topology/core_id");
+            p <- proc_host_cpu_number(c, "topology/physical_package_id");
+            $if (id == core as int64 && (pkg == -2 || pkg == p)) { pkg <- p; cpu_mask_set(mask, c); }
+        }
+        c += 1;
+    }
+    $if (cpu_mask_count(mask) == 0) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    $ret cpu_mask_count(mask) as int64;
+}
+$fn:"process_affinity_manager_ext_get_smt_topology"(&HostSmt t) -> int64 {
+    $var: Arr[uint64:4] online;
+    $var: Arr[uint64:4] seen;
+    $var: Arr[uint64:4] sib;
+    $var: uint64 c <- 0;
+    $var: uint64 phys <- 0;
+    $var: uint64 logical <- 0;
+    cpu_mask_clear_all(seen[0:4]);
+    $if (host_cpu_online(online[0:4]) < 0) { $ret 0 - ERR_PROC_NOT_SUPPORTED; }
+    $while (c < 256) {
+        $if (cpu_mask_test(online[0:4], c)) {
+            logical += 1;
+            $if (!cpu_mask_test(seen[0:4], c)) {
+                phys += 1;
+                $if (sibling_cpus(c, sib[0:4]) < 0) { cpu_mask_clear_all(sib[0:4]); cpu_mask_set(sib[0:4], c); }
+                cpu_mask_combine(seen[0:4], seen[0:4], sib[0:4], 1);
+            }
+        }
+        c += 1;
+    }
+    t.physical_cores <- phys; t.logical_threads <- logical; t.smt_enabled <- logical > phys;
+    $ret 0;
+}
+# the CPU to use for core_id (itself, or with use_sibling its first other SMT sibling)
+$fn:"process_affinity_manager_ext_sibling_cpu"(uint64 core_id, bool use_sibling) -> int64 {
+    $var: Arr[uint64:4] sib;
+    $var: uint64 c <- 0;
+    $var: HostSmt t;
+    $var: int64 r <- 0;
+    $if (!use_sibling) { $ret core_id as int64; }
+    r <- process_affinity_manager_ext_get_smt_topology(&t);
+    $if (r < 0) { $ret r; }
+    $if (!t.smt_enabled) { $ret 0 - ERR_PROC_NOT_SUPPORTED; }
+    r <- sibling_cpus(core_id, sib[0:4]);
+    $if (r < 0) { $ret r; }
+    $while (c < 256) { $if (cpu_mask_test(sib[0:4], c) && c != core_id) { $ret c as int64; } c += 1; }
+    $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK;
+}
+$fn:"pin_to_smt_sibling"(uint64 core_id, bool use_sibling) -> int64 {
+    $var: int64 cpu <- process_affinity_manager_ext_sibling_cpu(core_id, use_sibling);
+    $if (cpu < 0) { $ret cpu; }
+    $ret host_pin_to_core(cpu as uint64);
+}
+# the thread of this process named pool_name get the mask: the worker pool of the document is the set of threads with that name (/proc/self/task/<tid>/comm)
+$fn:"isolate_worker_cluster"(&[uint64] cluster_mask, &[uint8] pool_name) -> int64 {
+    $var: Arr[uint8:512] buf;
+    $var: Arr[uint8:64] p;
+    $var: Arr[uint8:16] nm;
+    $var: int64 fd <- 0;
+    $var: int64 n <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 ino <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 ne <- 0;
+    $var: uint64 applied <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 tid <- 0;
+    $var: uint64 e <- 0;
+    $var: int64 r <- 0;
+    $var: str dir <- "/proc/self/task";
+    $var: Arr[uint8:16] dir0;
+    $var: Arr[uint8:64] cp;
+    $var: int64 len <- 0;
+    $var: bool same <- true;
+    $var: uint64 k <- 0;
+    $if (cpu_mask_count(cluster_mask) == 0 || pool_name.len == 0 || pool_name.len > 15) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
+    j <- 0;
+    $while (j < dir.len) { dir0[j] <- dir[j]; j += 1; }
+    dir0[j] <- 0;
+    fd <- os_sys_open(dir0[0:16], 0x10000, 0);
+    $if (fd < 0) { $ret proc_host_status(fd); }
+    $loop {
+        n <- os_sys_getdents(fd, buf[0:512]);
+        $if (n <= 0) { $break; }
+        pos <- 0;
+        $while (os_dirent_next(buf[0:512], n as uint64, &pos, &ino, &kind, &ns, &ne)) {
+            $if (buf[ns] >= 48 && buf[ns] <= 57) {
+                tid <- proc_host_get_dec(buf[0:512], ns, &e);
+                j <- 0;
+                $while (j < dir.len) { cp[j] <- dir[j]; j += 1; }
+                cp[j] <- 47; j += 1;
+                j <- proc_host_put_dec(cp[0:64], j, tid);
+                cp[j] <- 47; cp[j + 1] <- 99; cp[j + 2] <- 111; cp[j + 3] <- 109; cp[j + 4] <- 109;
+                len <- proc_host_read_file(cp[0:j + 5], nm[0:16]);
+                $if (len > 0 && nm[len as uint64 - 1] == 10) { len -= 1; }
+                same <- len == pool_name.len as int64;
+                k <- 0;
+                $while (same && k < pool_name.len) { $if (nm[k] != pool_name[k]) { same <- false; } k += 1; }
+                $if (same) {
+                    r <- proc_host_set_affinity(tid as int64, cluster_mask);
+                    $if (r < 0) { os_sys_close(fd); $ret r; }
+                    applied += 1;
+                }
+            }
+        }
+    }
+    os_sys_close(fd);
+    $ret applied as int64;
+}
+
+# ---- cache domains ----
+$fn:"proc_host_size_bytes"(&[uint8] s) -> uint64 {
+    $var: uint64 e <- 0;
+    $var: uint64 v <- proc_host_get_dec(s, 0, &e);
+    $if (e < s.len && s[e] == 75) { $ret v * 1024; }
+    $if (e < s.len && s[e] == 77) { $ret v * 1048576; }
+    $if (e < s.len && s[e] == 71) { $ret v * 1073741824; }
+    $ret v;
+}
+# reads cache/index<idx>/<name> of cpu into proc_host_topo_text; the length or 0 - ERR_*
+$fn:"proc_host_cache_file"(uint64 cpu, uint64 idx, &[uint8] name) -> int64 {
+    $var: Arr[uint8:64] tail;
+    $var: str pre <- "cache/index";
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    $while (len < pre.len) { tail[len] <- pre[len]; len += 1; }
+    len <- proc_host_put_dec(tail[0:64], len, idx);
+    tail[len] <- 47; len += 1;
+    $while (i < name.len) { tail[len + i] <- name[i]; i += 1; }
+    $ret proc_host_cpu_file(cpu, tail[0:len + name.len]);
+}
+# the distinct cache domains of the online CPUs (a cache is listed once, for the lowest CPU that shares it); the number stored in out (at most out.len)
+$fn:"cache_domains"(&[HostCacheDomain] out) -> int64 {
+    $var: Arr[uint64:4] online;
+    $var: Arr[uint64:4] sh;
+    $var: uint64 c <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 level <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 e <- 0;
+    $if (host_cpu_online(online[0:4]) < 0) { $ret 0 - ERR_PROC_NOT_SUPPORTED; }
+    $while (c < 256) {
+        $if (cpu_mask_test(online[0:4], c)) {
+            idx <- 0;
+            $while (idx < 8) {
+                r <- proc_host_cache_file(c, idx, "level");
+                $if (r < 0) { $break; }
+                level <- proc_host_get_dec(proc_host_topo_text[0:r as uint64], 0, &e);
+                r <- proc_host_cache_file(c, idx, "shared_cpu_list");
+                $if (r >= 0 && cpu_mask_parse(sh[0:4], proc_host_topo_text[0:r as uint64]) == 0 && cpu_mask_first(sh[0:4], &first) == 0 && first == c && n < out.len) {
+                    out[n].level <- level;
+                    out[n].shared_by[0] <- sh[0]; out[n].shared_by[1] <- sh[1]; out[n].shared_by[2] <- sh[2]; out[n].shared_by[3] <- sh[3];
+                    r <- proc_host_cache_file(c, idx, "type");
+                    kind <- 3;
+                    $if (r > 0 && proc_host_topo_text[0] == 68) { kind <- 1; }
+                    $if (r > 0 && proc_host_topo_text[0] == 73) { kind <- 2; }
+                    out[n].kind <- kind;
+                    r <- proc_host_cache_file(c, idx, "size");
+                    out[n].size_bytes <- 0;
+                    $if (r > 0) { out[n].size_bytes <- proc_host_size_bytes(proc_host_topo_text[0:r as uint64]); }
+                    r <- proc_host_cache_file(c, idx, "coherency_line_size");
+                    out[n].line_bytes <- 0;
+                    $if (r > 0) { out[n].line_bytes <- proc_host_get_dec(proc_host_topo_text[0:r as uint64], 0, &e); }
+                    n += 1;
+                }
+                idx += 1;
+            }
+        }
+        c += 1;
+    }
+    $ret n as int64;
+}
+
+# ---- NUMA ----
+$fn:"proc_host_node_path"(uint64 node, &[uint8] tail, &[uint8] out) -> uint64 {
+    $var: str base <- "/sys/devices/system/node/node";
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < base.len) { out[n] <- base[i]; n += 1; i += 1; }
+    n <- proc_host_put_dec(out, n, node);
+    out[n] <- 47; n += 1;
+    i <- 0;
+    $while (i < tail.len) { out[n] <- tail[i]; n += 1; i += 1; }
+    $ret n;
+}
+# the value in kB of a "Node N <key>:   <v> kB" line of the node's meminfo text (in proc_host_topo_text), in bytes; 0 when absent
+$fn:"proc_host_meminfo_key"(uint64 len, &[uint8] key) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 e <- 0;
+    $while (i + key.len < len) {
+        j <- 0;
+        $while (j < key.len && proc_host_topo_text[i + j] == key[j]) { j += 1; }
+        $if (j == key.len && proc_host_topo_text[i + j] == 58 && (i == 0 || proc_host_topo_text[i - 1] == 32)) {
+            j += 1;
+            $while (proc_host_topo_text[i + j] == 32) { j += 1; }
+            $ret proc_host_get_dec(proc_host_topo_text[0:len], i + j, &e) * 1024;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+# the nodes under /sys/devices/system/node in order: how many were stored in out (at most out.len); ERR_PROC_NUMA_UNAVAILABLE when the node directory is absent
+$fn:"numa_topology_nodes"(&[HostNumaNode] out) -> int64 {
+    $var: Arr[uint8:96] p;
+    $var: uint64 node <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 pl <- 0;
+    $var: Arr[uint8:40] cpath;
+    $var: int64 fd <- 0;
+    $var: str dir <- "/sys/devices/system/node";
+    $var: Arr[uint8:32] dirz;
+    $var: uint64 j <- 0;
+    $while (j < dir.len) { dirz[j] <- dir[j]; j += 1; }
+    dirz[j] <- 0;
+    fd <- os_sys_open(dirz[0:32], 0x10000, 0);
+    $if (fd < 0) { $ret 0 - ERR_PROC_NUMA_UNAVAILABLE; }
+    os_sys_close(fd);
+    $while (node < 1024 && n < out.len) {
+        pl <- proc_host_node_path(node, "cpulist", p[0:96]);
+        r <- proc_host_cpulist_file(p[0:pl], out[n].cpus[0:4]);
+        $if (r < 0) { node += 1; $if (node > 64 && n == 0) { $break; } $continue; }
+        out[n].node_id <- node;
+        pl <- proc_host_node_path(node, "meminfo", p[0:96]);
+        out[n].mem_total_bytes <- 0; out[n].mem_free_bytes <- 0;
+        r <- proc_host_read_file(p[0:pl], proc_host_topo_text[0:4096]);
+        $if (r > 0) {
+            out[n].mem_total_bytes <- proc_host_meminfo_key(r as uint64, "MemTotal");
+            out[n].mem_free_bytes <- proc_host_meminfo_key(r as uint64, "MemFree");
+        }
+        pl <- proc_host_node_path(node, "distance", p[0:96]);
+        out[n].distance_count <- 0;
+        r <- proc_host_sys_text(p[0:pl]);
+        $if (r > 0) {
+            i <- 0;
+            $while (i < r as uint64 && out[n].distance_count < 16) {
+                $if (proc_host_topo_text[i] >= 48 && proc_host_topo_text[i] <= 57) {
+                    out[n].distances[out[n].distance_count] <- proc_host_get_dec(proc_host_topo_text[0:r as uint64], i, &e);
+                    out[n].distance_count += 1; i <- e;
+                } $else { i += 1; }
+            }
+        }
+        n += 1; node += 1;
+    }
+    $ret n as int64;
+}
+# the node of a CPU: the node whose cpulist holds it
+$fn:"host_numa_node_of_cpu"(uint64 cpu) -> int64 {
+    $var: Arr[HostNumaNode:8] nodes;
+    $var: int64 n <- numa_topology_nodes(nodes[0:8]);
+    $var: int64 i <- 0;
+    $if (n < 0) { $ret n; }
+    $while (i < n) { $if (cpu_mask_test(nodes[i as uint64].cpus[0:4], cpu)) { $ret nodes[i as uint64].node_id as int64; } i += 1; }
+    $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK;
+}
+# the kernel mode of the document's NumaPolicy (Default, Bind, Preferred, Interleave, Local) = 0, 2, 1, 3, 4
+$fn:"proc_host_numa_mode"(uint64 policy) -> int64 {
+    $switch (policy) {
+        $case 0: { $ret 0; }
+        $case 1: { $ret 2; }
+        $case 2: { $ret 1; }
+        $case 3: { $ret 3; }
+        $case 4: { $ret 4; }
+        else: { $ret -1; }
+    }
+    $ret -1;
+}
+$fn:"proc_host_numa_status"(int64 r) -> int64 {
+    $if (r == 0 - 38 || r == 0 - 95) { $ret 0 - ERR_PROC_NUMA_UNAVAILABLE; }
+    $ret proc_host_status(r);
+}
+# set_mempolicy(2): nodes is a mask whose bit n selects node n (ignored for Default and Local)
+$fn:"numa_topology_set_mem_policy"(uint64 policy, &[uint64] nodes) -> int64 {
+    $var: int64 mode <- proc_host_numa_mode(policy);
+    $var: uint64 w <- 0;
+    $if (mode < 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $if (nodes.len > 0) { w <- nodes[0]; }
+    $if ((mode == 2 || mode == 3) && w == 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    $if (mode == 0 || mode == 4) { $ret proc_host_numa_status($sys_call(PROC_NR_SET_MEMPOLICY, mode, 0, 0)); }
+    $ret proc_host_numa_status($sys_call(PROC_NR_SET_MEMPOLICY, mode, &w, 65));
+}
+# mbind(2) of [addr, addr+len) (page aligned) to the node
+$fn:"numa_topology_bind_range"(uint64 addr, uint64 len, uint64 policy, uint64 node) -> int64 {
+    $var: int64 mode <- proc_host_numa_mode(policy);
+    $var: Arr[uint64:1] w;
+    $if (mode < 0 || node >= 64 || (addr & 4095) != 0 || len == 0) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    w[0] <- 1 <&s node;
+    $if (mode == 0 || mode == 4) { $ret proc_host_numa_status($sys_call(PROC_NR_MBIND, addr, len, mode, 0, 0, 0)); }
+    $ret proc_host_numa_status($sys_call(PROC_NR_MBIND, addr, len, mode, &w[0], 65, 0));
+}
+# migrate_pages(2) from one node to another: the number of pages that could not be moved
+$fn:"numa_topology_migrate_pages"(uint64 pid, uint64 from_node, uint64 to_node) -> int64 {
+    $var: Arr[uint64:1] a;
+    $var: Arr[uint64:1] b;
+    $if (from_node >= 64 || to_node >= 64 || pid > 0x7FFFFFFF) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
+    a[0] <- 1 <&s from_node; b[0] <- 1 <&s to_node;
+    $ret proc_host_numa_status($sys_call(PROC_NR_MIGRATE_PAGES, pid, 65, &a[0], &b[0]));
+}
+# bind to a node: memory policy Bind to it and affinity to its CPUs
+$fn:"host_bind_to_numa_node"(uint64 node) -> int64 {
+    $var: Arr[HostNumaNode:8] nodes;
+    $var: Arr[uint64:1] nm;
+    $var: int64 n <- numa_topology_nodes(nodes[0:8]);
+    $var: int64 i <- 0;
+    $var: int64 r <- 0;
+    $if (n < 0) { $ret n; }
+    $while (i < n) {
+        $if (nodes[i as uint64].node_id == node) {
+            $if (node >= 64) { $ret 0 - ERR_PROC_NUMA_UNAVAILABLE; }
+            nm[0] <- 1 <&s node;
+            r <- numa_topology_set_mem_policy(PROC_NUMA_BIND, nm[0:1]);
+            $if (r < 0) { $ret r; }
+            $ret proc_host_set_affinity(0, nodes[i as uint64].cpus[0:4]);
+        }
+        i += 1;
+    }
+    $ret 0 - ERR_PROC_NUMA_UNAVAILABLE;
+}
+# core class of a CPU from cpu_capacity: 0 Performance (the largest capacity), 1 Efficiency, 2 Unknown (no capacity file, as on a homogeneous x86 system)
+$fn:"process_affinity_manager_ext_core_class"(uint64 cpu) -> int64 {
+    $var: int64 cap <- proc_host_cpu_number(cpu, "cpu_capacity");
+    $var: int64 best <- 0;
+    $var: int64 v <- 0;
+    $var: uint64 c <- 0;
+    $var: Arr[uint64:4] online;
+    $if (cap < 0) { $ret 2; }
+    $if (host_cpu_online(online[0:4]) < 0) { $ret 2; }
+    $while (c < 256) {
+        $if (cpu_mask_test(online[0:4], c)) { v <- proc_host_cpu_number(c, "cpu_capacity"); $if (v > best) { best <- v; } }
+        c += 1;
+    }
+    $if (cap == best) { $ret 0; }
+    $ret 1;
+}

@@ -1,0 +1,27 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::daemon;
+$import: $stdlib::process;
+$fn:"inet"(uint64 kind, &uint64 port) -> int64 {
+    $var: Arr[uint8:16] sa; $var: Arr[uint8:4] l; $var: int64 fd <- 0; $var: uint64 i <- 0;
+    $while (i < 16) { sa[i] <- 0; i += 1; } sa[0] <- 2; sa[4] <- 127; sa[7] <- 1;
+    fd <- os_sys_socket(2, kind | 0x80000, 0); os_sys_bind(fd, &sa[0], 16);
+    proc_host_put_u32(l[0:4], 0, 16); $sys_call(51, fd, &sa[0], &l[0]); *port <- ((sa[2] as uint64) <&s 8) | (sa[3] as uint64);
+    $ret fd;
+}
+$fn:"main"() -> int64 {
+    $var: int64 ls <- 0; $var: int64 ds <- 0; $var: int64 tcp <- 0; $var: int64 udp <- 0; $var: int64 ab <- 0; $var: uint64 port <- 0; $var: uint64 uport <- 0; $var: Arr[int64:2] fds; $var: int64 f <- 0;
+    tk_init();
+    os_sys_unlink("/root/.tmp/vt_act.sock\0");
+    ls <- unix_domain_socket_bind_listener("/root/.tmp/vt_act.sock", true); ab <- unix_domain_socket_bind_abstract("vt_act_abstract");
+    f <- unix_domain_socket_connect("/root/.tmp/vt_act.sock", false, 0);
+    tk_i64(is_socket_unix(ls, 0, "")); tk_i64(is_socket_unix(ls, DAEMON_SOCK_STREAM, "")); tk_i64(is_socket_unix(ls, DAEMON_SOCK_LISTENING, "")); tk_i64(is_socket_unix(ls, DAEMON_SOCK_DATAGRAM, "")); tk_i64(is_socket_unix(ls, DAEMON_SOCK_SEQPACKET, "")); tk_nl();
+    tk_i64(is_socket_unix(ls, DAEMON_SOCK_STREAM, "/root/.tmp/vt_act.sock")); tk_i64(is_socket_unix(ls, 1, "/root/.tmp/other.sock")); tk_i64(is_socket_unix(ls, 1, "/root/.tmp/vt_act.soc")); tk_i64(is_socket_unix(ab, 4, "@vt_act_abstract")); tk_i64(is_socket_unix(ab, 4, "@vt_act_abstrac")); tk_i64(is_socket_unix(ab, 4, "vt_act_abstract")); tk_nl();
+    tk_i64(is_socket_unix(f, DAEMON_SOCK_LISTENING, "")); tk_i64(is_socket_unix(f, DAEMON_SOCK_STREAM, "")); host_pipe_anonymous(fds[0:2]); tk_i64(is_socket_unix(fds[0], 0, "")); tk_i64(is_socket_unix(-1, 0, "")); tk_i64(is_socket_unix(ls, 9, "")); tk_i64(is_socket_unix(99999, 0, "")); tk_nl();
+    host_uds_pair(2, fds[0:2]); tk_i64(is_socket_unix(fds[0], DAEMON_SOCK_DATAGRAM, "")); tk_i64(is_socket_unix(fds[0], DAEMON_SOCK_STREAM, "")); host_uds_pair(1, fds[0:2]); tk_i64(is_socket_unix(fds[1], DAEMON_SOCK_SEQPACKET, "")); tk_nl();
+    tcp <- inet(1, &port); os_sys_listen(tcp, 8); udp <- inet(2, &uport);
+    tk_i64(is_socket_inet(tcp, DAEMON_SOCK_LISTENING, port)); tk_i64(is_socket_inet(tcp, DAEMON_SOCK_STREAM, 0)); tk_i64(is_socket_inet(tcp, 1, port + 1)); tk_i64(is_socket_inet(tcp, DAEMON_SOCK_DATAGRAM, 0)); tk_i64(is_socket_inet(tcp, 1, 70000)); tk_i64(is_socket_unix(tcp, 0, "")); tk_i64(is_socket_inet(ls, 0, 0)); tk_nl();
+    tk_i64(is_socket_inet(udp, DAEMON_SOCK_DATAGRAM, uport)); tk_i64(is_socket_inet(udp, DAEMON_SOCK_LISTENING, 0)); tk_i64(is_socket_inet(udp, DAEMON_SOCK_ANY, uport)); tk_nl();
+    os_sys_close(ls); os_sys_close(ab); os_sys_close(f); os_sys_close(tcp); os_sys_close(udp); os_sys_unlink("/root/.tmp/vt_act.sock\0");
+    $ret tk_finish();
+}

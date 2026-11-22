@@ -1,0 +1,36 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::process;
+$buf[uint8:256] ob;
+$buf[uint8:256] eb;
+$fn:"main"() -> int64 {
+    $var: Arr[uint64:4] m; $var: Arr[uint64:4] m2; $var: HostSmt t; $var: Arr[HostCacheDomain:16] cd; $var: Arr[HostNumaNode:4] nn; $var: int64 n <- 0; $var: uint64 cpu <- 0; $var: uint64 i <- 0;
+    $var: HostCommand c; $var: HostOutput o; $var: uint64 x <- 0;
+    tk_init();
+    # oracle: nproc counts the affinity mask
+    n <- process_affinity_manager_ext_available_cpus(m[0:4]);
+    host_command_new(&c, "nproc"); command_output(&c, ob[0:256], eb[0:256], &o); x <- proc_host_get_dec(ob[0:256], 0, &cpu);
+    tk_check("available", n as uint64 == x && x > 0);
+    # cpulist text equals taskset's view
+    n <- cpu_mask_to_cpulist(m[0:4], eb[0:64]) as int64; host_command_new(&c, "sh"); host_command_arg(&c, "-c"); host_command_arg(&c, "taskset -pc $$ | sed 's/.*: //'"); command_output(&c, ob[0:256], eb[64:256], &o);
+    tk_check("taskset", o.out_len == n as uint64 + 1 && ob[0] == eb[0] && ob[n as uint64 - 1] == eb[n as uint64 - 1]);
+    # pin the thread to one CPU and compare with taskset in a child that inherits it
+    cpu_mask_first(m[0:4], &cpu); tk_i64(host_pin_to_core(cpu)); tk_check("current", process_affinity_manager_get_current_cpu() == cpu as int64);
+    host_command_new(&c, "sh"); host_command_arg(&c, "-c"); host_command_arg(&c, "taskset -pc $$ | sed 's/.*: //'"); command_output(&c, ob[0:256], eb[0:256], &o); tk_check("inherit", o.out_len >= 2 && proc_host_get_dec(ob[0:256], 0, &x) == cpu);
+    tk_i64(host_pin_to_core(900)); tk_i64(process_affinity_manager_set_thread_affinity(m2[0:0])); cpu_mask_clear_all(m2[0:4]); tk_i64(process_affinity_manager_set_thread_affinity(m2[0:4])); m2[0] <- 1 <&s 62; tk_i64(process_affinity_manager_set_thread_affinity(m2[0:4]));
+    tk_i64(process_affinity_manager_set_thread_affinity(m[0:4])); tk_i64(process_affinity_manager_ext_set_process_affinity(0, m[0:4])); tk_i64(process_affinity_manager_ext_set_process_affinity(4000000000, m[0:4])); tk_nl();
+    # topology against sysfs through the shell
+    tk_i64(sibling_cpus(0, m2[0:4])); tk_check("sib0", cpu_mask_test(m2[0:4], 0)); tk_i64(sibling_cpus(5000, m2[0:4]));
+    tk_i64(process_affinity_manager_ext_get_smt_topology(&t)); tk_check("smt", t.logical_threads >= t.physical_cores && t.physical_cores >= 1 && (t.smt_enabled == (t.logical_threads > t.physical_cores)));
+    tk_check("package", package_of(0) >= 0); tk_i64(package_of(99999)); tk_check("corecpus", core_cpus(0, m2[0:4]) > 0); tk_nl();
+    n <- cache_domains(cd[0:16]); tk_check("cache", n >= 2 && cd[0].level == 1 && cd[0].size_bytes >= 8192 && cd[0].line_bytes >= 16);
+    host_command_new(&c, "sh"); host_command_arg(&c, "-c"); host_command_arg(&c, "cat /sys/devices/system/cpu/cpu0/cache/index0/size"); command_output(&c, ob[0:256], eb[0:256], &o); tk_check("cachesize", proc_host_size_bytes(ob[0:o.out_len]) == cd[0].size_bytes);
+    n <- numa_topology_nodes(nn[0:4]); tk_check("nodes", n >= 1 && nn[0].mem_total_bytes > 0 && nn[0].distances[0] == 10 && nn[0].mem_free_bytes <= nn[0].mem_total_bytes && cpu_mask_count(nn[0].cpus[0:4]) >= 1);
+    host_command_new(&c, "sh"); host_command_arg(&c, "-c"); host_command_arg(&c, "sed -n 's/^Node 0 MemTotal: *\\([0-9]*\\) kB/\\1/p' /sys/devices/system/node/node0/meminfo"); command_output(&c, ob[0:256], eb[0:256], &o); tk_check("memtotal", proc_host_get_dec(ob[0:256], 0, &x) * 1024 == nn[0].mem_total_bytes);
+    tk_i64(host_numa_node_of_cpu(0)); tk_i64(numa_topology_set_mem_policy(0, m[0:0])); tk_i64(numa_topology_set_mem_policy(9, m[0:0])); m2[0] <- 0; tk_i64(numa_topology_set_mem_policy(1, m2[0:1])); tk_i64(numa_topology_set_mem_policy(0, m2[0:1]));
+    tk_i64(numa_topology_migrate_pages(0, 70, 0)); tk_i64(numa_topology_bind_range(1, 4096, 1, 0)); tk_nl();
+    # cluster isolation: the main thread has no pool name equal to this one
+    tk_i64(isolate_worker_cluster(m[0:4], "no_such_pool")); x <- proc_host_read_file("/proc/self/comm", ob[0:64]) as uint64 - 1; tk_i64(isolate_worker_cluster(m[0:4], ob[0:x])); tk_i64(isolate_worker_cluster(m2[0:0], "x")); tk_i64(isolate_worker_cluster(m[0:4], ""));
+    tk_i64(process_affinity_manager_ext_core_class(0)); tk_i64(pin_to_smt_sibling(0, true)); tk_nl();
+    $ret tk_finish();
+}

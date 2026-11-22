@@ -1,0 +1,20 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::process;
+$buf[uint8:4] ta;
+$buf[uint8:4] tb;
+$buf[uint8:16] got;
+$fn:"main"() -> int64 {
+    $var: HostSignalHandlers t; $var: int64 r <- 0; $var: Arr[int64:2] fds; $var: int64 pw <- 0;
+    tk_init();
+    host_pipe_anonymous(fds[0:2]); pw <- fds[1]; ta[0] <- 65; tb[0] <- 66;
+    host_signal_handlers_new(&t);
+    tk_i64(signal_dispatch(&t));
+    tk_i64(register_signal_handler(&t, 10, |uint64 s| -> int64 os_sys_write(pw, ta[0:1]) - 1));
+    tk_i64(register_signal_handler(&t, 12, |uint64 s| -> int64 os_sys_write(pw, tb[0:1]) - 1));
+    tk_i64(register_signal_handler(&t, 9, |uint64 s| -> int64 0)); tk_i64(register_signal_handler(&t, 11, |uint64 s| -> int64 0));
+    raise(10); raise(10); raise(12); tk_i64(signal_dispatch(&t)); r <- host_pipe_read(fds[0], got[0:16]); tk_i64(r); tk_bytes(got[0:r as uint64]); tk_i64(signal_dispatch(&t)); tk_nl();
+    register_signal_handler(&t, 14, |uint64 s| -> int64 0 - 5); raise(14); raise(12); tk_i64(signal_dispatch(&t)); tk_i64(signal_dispatch(&t)); tk_nl();
+    restore_default(10); restore_default(12); restore_default(14);
+    $ret tk_finish();
+}

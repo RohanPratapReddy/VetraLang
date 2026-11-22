@@ -1,0 +1,27 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::process;
+$buf[uint8:64] m;
+$buf[uint8:64] o;
+$fn:"main"() -> int64 {
+    $var: HostShm a; $var: HostShm b; $var: uint64 i <- 0; $var: uint64 sent <- 0; $var: int64 r <- 0; $var: HostCommand c; $var: HostChild ch; $var: HostExit ex;
+    tk_init();
+    host_shm_unlink(&a);
+    tk_i64(host_shm_create("/vt_ring_test", 192 + 8 * 4, 8, false, &a)); tk_u64(a.cap); tk_u64(a.generation);
+    tk_i64(host_shm_create("/vt_ring_test", 512, 8, false, &b)); tk_i64(host_shm_create("bad", 512, 8, false, &b)); tk_i64(host_shm_create("/a/b", 512, 8, false, &b)); tk_i64(host_shm_create("/x", 100, 8, false, &b)); tk_i64(host_shm_create("/x", 512, 0, false, &b)); tk_nl();
+    # wrap around and full: capacity 4 slots of 8 bytes
+    tk_i64(shared_memory_channel_open("/vt_ring_test", 8, &b)); tk_i64(shared_memory_channel_open("/vt_ring_test", 16, &b)); tk_i64(shared_memory_channel_open("/vt_missing", 8, &b)); tk_u64(b.cap); shared_memory_channel_open("/vt_ring_test", 8, &b);
+    i <- 0; $while (i < 6) { proc_host_put_u64(m[0:8], 0, 1000 + i); r <- host_shm_try_send(&a, m[0:8]); tk_i64(r); i += 1; } tk_nl();
+    tk_i64(host_shm_len(&b)); tk_i64(host_shm_try_send(&a, m[0:4]));
+    i <- 0; $while (i < 6) { r <- host_shm_try_recv(&b, o[0:8]); tk_i64(r); $if (r == 1) { tk_u64(proc_host_get_u64(o[0:8], 0)); } i += 1; } tk_nl();
+    i <- 0; $while (i < 11) { proc_host_put_u64(m[0:8], 0, i); host_shm_try_send(&a, m[0:8]); host_shm_try_recv(&b, o[0:8]); i += 1; } tk_i64(host_shm_len(&a)); tk_u64(proc_host_get_u64(o[0:8], 0)); tk_nl();
+    # blocking forms with timeouts
+    tk_i64(shared_memory_channel_recv(&b, o[0:8], 20)); i <- 0; $while (i < 4) { host_shm_try_send(&a, m[0:8]); i += 1; } tk_i64(shared_memory_channel_send(&a, m[0:8], 20)); tk_i64(shared_memory_channel_recv(&b, o[0:8], 20)); tk_i64(shared_memory_channel_send(&a, m[0:8], 20)); tk_nl();
+    # a second process produces: the child writes through its own descriptor to the same segment
+    host_shm_close(&b); host_shm_close(&a);
+    tk_i64(host_shm_create("/vt_ring_test", 192 + 8 * 4, 8, true, &a)); tk_u64(a.generation); tk_i64(host_shm_len(&a));
+    host_command_new(&c, "sh"); host_command_arg(&c, "-c"); host_command_arg(&c, "printf '\\007\\0\\0\\0\\0\\0\\0\\0' | dd of=/dev/shm/vt_ring_test bs=1 seek=192 conv=notrunc 2>/dev/null; printf '\\001\\0\\0\\0\\0\\0\\0\\0' | dd of=/dev/shm/vt_ring_test bs=1 seek=64 conv=notrunc 2>/dev/null");
+    command_host_spawn(&c, &ch); child_host_wait(&ch, &ex); tk_i64(host_shm_len(&a)); tk_i64(shared_memory_channel_recv(&a, o[0:8], 100)); tk_u64(proc_host_get_u64(o[0:8], 0)); tk_i64(host_shm_len(&a));
+    tk_i64(host_shm_unlink(&a)); tk_i64(host_shm_unlink(&a)); host_shm_close(&a); tk_i64(host_shm_len(&a)); tk_nl();
+    $ret tk_finish();
+}

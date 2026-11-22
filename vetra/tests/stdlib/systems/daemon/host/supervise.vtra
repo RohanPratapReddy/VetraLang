@@ -1,0 +1,45 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::daemon;
+$import: $stdlib::process;
+$buf[uint8:1024] ob;
+$buf[uint8:256] eb;
+$buf[uint8:128] rb;
+$fn:"sh"(&HostCommand c, &[uint8] script) -> int64 { host_command_new(c, "sh"); host_command_arg(c, "-c"); $ret host_command_arg(c, script); }
+$fn:"out"(&[uint8] script) -> uint64 { $var: HostCommand c; $var: HostOutput o; sh(&c, script); command_output(&c, ob[0:1024], eb[0:256], &o); $ret o.out_len; }
+$fn:"signal_later"(&[uint8] script, &HostChild h) -> int64 { $var: HostCommand c; sh(&c, script); $ret command_host_spawn(&c, h); }
+$fn:"main"() -> int64 {
+    $var: HostNotifier n; $var: HostNotifier none; $var: int64 code <- 0; $var: uint64 reloads <- 0; $var: HostChild h; $var: HostExit ex; $var: Arr[uint8:112] sa; $var: int64 srv <- 0; $var: int64 r <- 0; $var: uint64 i <- 0; $var: uint64 pid <- os_sys_getpid() as uint64;
+    $var: Arr[uint8:64] sp; $var: uint64 e <- 0; $var: HostChildSupervisor sup; $var: HostCommand a; $var: HostCommand b; $var: HostChildStatus stt; $var: Arr[int64:2] fds; $var: uint64 pl <- 0;
+    tk_init();
+    host_notifier_open_at("/vetra_none", &none); none.supported <- false;
+    # worker result, signals forwarded, grace and escalation
+    tk_i64(daemon_supervisor_run_supervised(&none, || -> int64 os_sys_sleep_ns(100000000) * 0 + 7, 1000, &code, &reloads)); tk_i64(code); tk_u64(reloads); tk_nl();
+    e <- proc_host_put_dec(sp[0:40], 0, pid);
+    os_sys_unlink("/root/.tmp/vt_sv.sock\0"); i <- 0; $while (i < 112) { sa[i] <- 0; i += 1; } sa[0] <- 1; proc_host_cstr("/root/.tmp/vt_sv.sock", sa[2:112]); srv <- os_sys_socket(1, 2 | 0x80000, 0); os_sys_bind(srv, &sa[0], 2 + 21 + 1); host_notifier_open_at("/root/.tmp/vt_sv.sock", &n);
+    sp[e] <- 0; pl <- 0;
+    $var: Arr[uint8:100] cmd1; i <- 0; $var: str pre <- "sleep 0.25; kill -TERM "; $while (i < pre.len) { cmd1[i] <- pre[i]; i += 1; } $var: uint64 k <- 0; $while (k < e) { cmd1[i + k] <- sp[k]; k += 1; }
+    signal_later(cmd1[0:i + e], &h);
+    tk_i64(daemon_supervisor_run_supervised(&n, || -> int64 os_sys_sleep_ns(5000000000), 1000, &code, &reloads)); tk_i64(code); tk_u64(reloads); child_host_wait(&h, &ex);
+    r <- os_sys_recv(srv, rb[0:64]); tk_bytes(rb[0:r as uint64]); tk_str("|"); r <- os_sys_recv(srv, rb[0:64]); tk_bytes(rb[0:r as uint64]); tk_nl();
+    $var: Arr[uint8:100] cmd2; i <- 0; $var: str pre2 <- "sleep 0.25; kill -HUP "; $while (i < pre2.len) { cmd2[i] <- pre2[i]; i += 1; } k <- 0; $while (k < e) { cmd2[i + k] <- sp[k]; k += 1; }
+    signal_later(cmd2[0:i + e], &h); tk_i64(daemon_supervisor_run_supervised(&none, || -> int64 os_sys_sleep_ns(5000000000), 1000, &code, &reloads)); tk_i64(code); tk_u64(reloads); child_host_wait(&h, &ex);
+    $var: Arr[uint8:100] cmd3; i <- 0; $var: str pre3 <- "sleep 0.25; kill -TERM "; $while (i < pre3.len) { cmd3[i] <- pre3[i]; i += 1; } k <- 0; $while (k < e) { cmd3[i + k] <- sp[k]; k += 1; }
+    signal_later(cmd3[0:i + e], &h); tk_i64(daemon_supervisor_run_supervised(&none, || -> int64 ignore(15) * 0 + os_sys_sleep_ns(5000000000), 150, &code, &reloads)); tk_i64(code); child_host_wait(&h, &ex);
+    tk_nl();
+    # ChildSupervisor: temporary children end the run, permanent crashers exhaust the budget, transient ones restart only on failure
+    host_child_supervisor_new(&sup, 0, 3, 10000, 7);
+    sh(&a, "exit 0"); host_child_supervisor_add(&sup, &a, DAEMON_POLICY_TEMPORARY, 100, 10, 40, 0); sh(&b, "sleep 0.2; exit 3"); host_child_supervisor_add(&sup, &b, DAEMON_POLICY_TEMPORARY, 100, 10, 40, 0);
+    tk_i64(child_supervisor_run(&sup, -1)); host_child_supervisor_status(&sup, 0, &stt); tk_u64(stt.restarts); tk_u64(stt.last_raw); tk_i64(stt.running as int64); host_child_supervisor_status(&sup, 1, &stt); tk_u64(stt.last_raw); tk_u64(stt.health); tk_i64(host_child_supervisor_status(&sup, 2, &stt)); tk_nl();
+    host_child_supervisor_new(&sup, 0, 3, 10000, 7); sh(&a, "exit 3"); host_child_supervisor_add(&sup, &a, DAEMON_POLICY_PERMANENT, 100, 10, 40, 200);
+    tk_i64(child_supervisor_run(&sup, -1)); host_child_supervisor_status(&sup, 0, &stt); tk_u64(stt.restarts); tk_u64(stt.last_raw); tk_nl();
+    host_child_supervisor_new(&sup, 3, 5, 10000, 7); host_child_supervisor_add(&sup, &a, DAEMON_POLICY_PERMANENT, 100, 10, 40, 0); tk_i64(child_supervisor_run(&sup, -1)); host_child_supervisor_status(&sup, 0, &stt); tk_u64(stt.restarts); tk_nl();
+    out("rm -f /root/.tmp/vt_cs.flag"); host_child_supervisor_new(&sup, 0, 5, 10000, 7); sh(&a, "if [ -f /root/.tmp/vt_cs.flag ]; then exit 0; else touch /root/.tmp/vt_cs.flag; exit 1; fi"); host_child_supervisor_add(&sup, &a, DAEMON_POLICY_TRANSIENT, 100, 10, 40, 0);
+    tk_i64(child_supervisor_run(&sup, -1)); host_child_supervisor_status(&sup, 0, &stt); tk_u64(stt.restarts); tk_u64(stt.last_raw); out("rm -f /root/.tmp/vt_cs.flag"); tk_nl();
+    # stop request: both children are stopped in reverse order and gone
+    os_sys_pipe(rb[0:8]); fds[0] <- proc_host_get_u32(rb[0:8], 0) as int64; fds[1] <- proc_host_get_u32(rb[0:8], 4) as int64;
+    host_child_supervisor_new(&sup, 0, 5, 10000, 7); sh(&a, "sleep 30"); host_child_supervisor_add(&sup, &a, DAEMON_POLICY_PERMANENT, 500, 10, 40, 0); sh(&b, "trap '' TERM; sleep 30"); host_child_supervisor_add(&sup, &b, DAEMON_POLICY_PERMANENT, 100, 10, 40, 0);
+    sh(&a, "sleep 0.3; echo x >&3"); command_ext_pass_fd(&a, fds[1], 3); command_host_spawn(&a, &h);
+    tk_i64(child_supervisor_run(&sup, fds[0])); host_child_supervisor_status(&sup, 0, &stt); tk_i64(stt.running as int64); tk_u64(stt.health); tk_u64(stt.last_raw); host_child_supervisor_status(&sup, 1, &stt); tk_u64(stt.last_raw); tk_nl();
+    $ret tk_finish();
+}

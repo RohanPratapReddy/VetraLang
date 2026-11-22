@@ -1,0 +1,103 @@
+$lang: 9;
+# privilege.vtra : the real privilege drop (doc 4): the order is fixed: chown of the runtime directory (while still privileged), chroot, setgroups, setgid, setuid, verification that
+# the old identity cannot be regained (setuid(0) must fail unless the target is root), the ambient capability set (kept capabilities are raised into the inheritable and
+# ambient sets after setuid), PR_SET_NO_NEW_PRIVS when requested. Failures: ERR_DAEMON_PRIVILEGE_DROP_FAILED, ERR_DAEMON_CAPABILITY_DROP_FAILED, ERR_DAEMON_CHROOT_FAILED.
+$import: ../errors;
+$import: ./base;
+$import: $stdlib::process;
+$import: $sc::os_services;
+
+$struct: HostPrivPolicy {
+    uint64 uid; uint64 gid; uint64 ngroups; Arr[uint64:32] groups;
+    bool set_no_new_privs; bool has_chroot; Arr[uint8:240] chroot_dir; bool has_chown; Arr[uint8:240] chown_dir;
+    uint64 keep_caps;
+}
+$const: uint64 DAEMON_CAP_NET_BIND_SERVICE <- 10;
+$const: uint64 DAEMON_CAP_SYS_NICE <- 23;
+
+$fn:"host_priv_policy_new"(&HostPrivPolicy p, uint64 uid, uint64 gid) -> int64 {
+    $if (uid > 0xFFFFFFFE || gid > 0xFFFFFFFE) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    p.uid <- uid; p.gid <- gid; p.ngroups <- 0; p.set_no_new_privs <- false; p.has_chroot <- false; p.has_chown <- false; p.keep_caps <- 0;
+    $ret 0;
+}
+$fn:"host_priv_policy_groups"(&HostPrivPolicy p, &[uint64] gids) -> int64 {
+    $var: uint64 i <- 0;
+    $if (gids.len > 32) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    $while (i < gids.len) { p.groups[i] <- gids[i]; i += 1; }
+    p.ngroups <- gids.len;
+    $ret 0;
+}
+$fn:"host_priv_policy_chroot"(&HostPrivPolicy p, &[uint8] dir) -> int64 {
+    $if (dir.len == 0 || dir[0] != 47 || proc_host_cstr(dir, p.chroot_dir[0:240]) < 0) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    p.has_chroot <- true; $ret 0;
+}
+$fn:"host_priv_policy_chown"(&HostPrivPolicy p, &[uint8] dir) -> int64 {
+    $if (dir.len == 0 || dir[0] != 47 || proc_host_cstr(dir, p.chown_dir[0:240]) < 0) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    p.has_chown <- true; $ret 0;
+}
+$fn:"host_priv_policy_keep_cap"(&HostPrivPolicy p, uint64 cap) -> int64 {
+    $if (cap > 40) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
+    p.keep_caps |= 1 <&s cap; $ret 0;
+}
+# capset (version 3): effective, permitted and inheritable sets are reduced to exactly the kept capabilities (the low then the high 32 bits)
+$fn:"daemon_host_caps_raise"(uint64 mask) -> int64 {
+    $var: Arr[uint8:8] hdr;
+    $var: Arr[uint8:24] d;
+    $var: int64 r <- 0;
+    $var: uint64 lo <- mask & 0xFFFFFFFF;
+    $var: uint64 hi <- (mask >&s 32) & 0xFFFFFFFF;
+    proc_host_put_u32(hdr[0:8], 0, 0x20080522); proc_host_put_u32(hdr[0:8], 4, 0);
+    r <- $sys_call(125, &hdr[0], &d[0]);
+    $if (r < 0) { $ret r; }
+    proc_host_put_u32(d[0:24], 0, lo); proc_host_put_u32(d[0:24], 4, lo); proc_host_put_u32(d[0:24], 8, lo);
+    proc_host_put_u32(d[0:24], 12, hi); proc_host_put_u32(d[0:24], 16, hi); proc_host_put_u32(d[0:24], 20, hi);
+    proc_host_put_u32(hdr[0:8], 4, 0);
+    $ret $sys_call(126, &hdr[0], &d[0]);
+}
+$fn:"signal_bus_dispatcher_ext_drop_privileges_with_policy"(&HostPrivPolicy p) -> int64 {
+    $var: Arr[uint8:128] gb;
+    $var: uint64 i <- 0;
+    $var: int64 r <- 0;
+    $var: uint64 cap <- 0;
+    $var: Arr[uint8:12] ids;
+    $if (os_sys_gate() != 0) { $ret 0 - ERR_DAEMON_NOT_SUPPORTED; }
+    $if (p.has_chown) { r <- os_sys_chown(p.chown_dir[0:240], p.uid as int64, p.gid as int64); $if (r < 0) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; } }
+    $if (p.has_chroot) {
+        r <- os_sys_chroot(p.chroot_dir[0:240]);
+        $if (r < 0) { $ret 0 - ERR_DAEMON_CHROOT_FAILED; }
+        gb[0] <- 47; gb[1] <- 0;
+        $if (os_sys_chdir(gb[0:2]) < 0) { $ret 0 - ERR_DAEMON_CHROOT_FAILED; }
+    }
+    $if (p.keep_caps != 0) { r <- proc_sys_prctl(8, 1, 0, 0, 0); $if (r < 0) { $ret 0 - ERR_DAEMON_CAPABILITY_DROP_FAILED; } }
+    $while (i < p.ngroups) { proc_host_put_u32(gb[0:128], i * 4, p.groups[i]); i += 1; }
+    r <- proc_sys_setgroups(p.ngroups, &gb[0]);
+    $if (r < 0) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; }
+    r <- proc_sys_setgid(p.gid);
+    $if (r < 0) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; }
+    r <- proc_sys_setuid(p.uid);
+    $if (r < 0) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; }
+    # verify: ids are the target's, and root cannot be regained
+    r <- $sys_call(118, &ids[0], &ids[4], &ids[8]);
+    $if (r < 0 || proc_host_get_u32(ids[0:12], 0) != p.uid || proc_host_get_u32(ids[0:12], 4) != p.uid || proc_host_get_u32(ids[0:12], 8) != p.uid) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; }
+    $if (p.uid != 0 && proc_sys_setuid(0) >= 0) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; }
+    $if (p.keep_caps != 0) {
+        r <- daemon_host_caps_raise(p.keep_caps);
+        $if (r < 0) { $ret 0 - ERR_DAEMON_CAPABILITY_DROP_FAILED; }
+        cap <- 0;
+        $while (cap <= 40) {
+            $if (((p.keep_caps >&s cap) & 1) == 1) { r <- proc_sys_prctl(47, 2, cap, 0, 0); $if (r < 0) { $ret 0 - ERR_DAEMON_CAPABILITY_DROP_FAILED; } }
+            cap += 1;
+        }
+    }
+    $if (p.set_no_new_privs) { r <- proc_sys_prctl(38, 1, 0, 0, 0); $if (r < 0) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; } }
+    $ret 0;
+}
+# the plain form: supplementary groups, gid, uid, verify
+$fn:"signal_bus_dispatcher_drop_privileges"(uint64 uid, uint64 gid, &[uint64] groups) -> int64 {
+    $var: HostPrivPolicy p;
+    $var: int64 r <- host_priv_policy_new(&p, uid, gid);
+    $if (r < 0) { $ret r; }
+    r <- host_priv_policy_groups(&p, groups);
+    $if (r < 0) { $ret r; }
+    $ret signal_bus_dispatcher_ext_drop_privileges_with_policy(&p);
+}
