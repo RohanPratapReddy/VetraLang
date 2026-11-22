@@ -1,0 +1,3 @@
+# advanced_schemes/hybrid_kem: interfaces
+
+X25519MLKEM768 (group 0, code point 0x11ec, draft-ietf-tls-ecdhe-mlkem): `pq_hybrid_keygen(group, seed96, share_out1216, dk_out2432)`, `pq_hybrid_encapsulate(group, client_share, rnd64, share_out1120, ss_out64)`, `pq_hybrid_decapsulate(group, dk, server_share, ss_out64)`. Shares are ML-KEM key or ciphertext followed by the X25519 public key; the secret is ML-KEM secret followed by X25519 secret. An all zero X25519 secret is `ERR_PQ_SMALL_ORDER_POINT`; groups 1 and 2 answer `ERR_PQ_HYBRID_GROUP_UNSUPPORTED` (no NIST curve key agreement in primitives, see GAPS.md).

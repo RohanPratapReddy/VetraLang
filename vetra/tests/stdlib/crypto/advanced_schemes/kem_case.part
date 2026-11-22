@@ -1,0 +1,63 @@
+$buf[uint8:64] kseed;
+$buf[uint8:32] kmsg;
+$buf[uint8:1568] kek;
+$buf[uint8:3168] kdk;
+$buf[uint8:1568] kct;
+$buf[uint8:1568] kct2;
+$buf[uint8:32] kss;
+$buf[uint8:32] kss2;
+$buf[uint8:32] kdig;
+$fn:"hexdig"(&[uint8] data, str want) -> bool {
+    sha3_256_digest(data, kdig[0:32]);
+    $ret tk_hexeq(kdig[0:32], want);
+}
+# one parameter set: keygen, encapsulate, decapsulate against openssl values; implicit rejection of two tampered ciphertexts
+$fn:"kem_case"(uint64 lvl, str ekh, str dkh, str cth, str ss, str rej0, str rej1) {
+    $var: uint64 i <- 0;
+    $var: uint64 el <- pq_mlkem_ek(lvl); $var: uint64 dl <- pq_mlkem_dk(lvl); $var: uint64 cl <- pq_mlkem_ct(lvl);
+    $while (i < 64) { kseed[i] <- (7 * i + lvl) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 32) { kmsg[i] <- (5 * i + 1) as uint8; i += 1; }
+    tk_check("keygen_status", pq_mlkem_keygen(lvl, kseed[0:64], kek[0:el], kdk[0:dl]) == 0);
+    tk_check("ek_digest", hexdig(kek[0:el], ekh));
+    tk_check("dk_digest", hexdig(kdk[0:dl], dkh));
+    tk_check("encaps_status", pq_mlkem_encapsulate(lvl, kek[0:el], kmsg[0:32], kct[0:cl], kss[0:32]) == 0);
+    tk_check("ct_digest", hexdig(kct[0:cl], cth));
+    tk_check("ss_openssl", tk_hexeq(kss[0:32], ss));
+    tk_check("decaps_status", pq_mlkem_decapsulate(lvl, kdk[0:dl], kct[0:cl], kss2[0:32]) == 0);
+    tk_check("ss_roundtrip", tk_hexeq(kss2[0:32], ss));
+    i <- 0;
+    $while (i < cl) { kct2[i] <- kct[i]; i += 1; }
+    kct2[0] <- (kct2[0] ^ 255) as uint8;
+    tk_check("reject_first_status", pq_mlkem_decapsulate(lvl, kdk[0:dl], kct2[0:cl], kss2[0:32]) == 0);
+    tk_check("reject_first_secret", tk_hexeq(kss2[0:32], rej0));
+    kct2[0] <- kct[0];
+    kct2[cl - 1] <- (kct2[cl - 1] ^ 255) as uint8;
+    tk_check("reject_last_status", pq_mlkem_decapsulate(lvl, kdk[0:dl], kct2[0:cl], kss2[0:32]) == 0);
+    tk_check("reject_last_secret", tk_hexeq(kss2[0:32], rej1));
+    $ret;
+}
+# hostile inputs: wrong lengths, an encapsulation key with a coefficient at 4095, a corrupted hash inside the private key, a bad level
+$fn:"hostile"() {
+    $var: uint64 el <- pq_mlkem_ek(1); $var: uint64 dl <- pq_mlkem_dk(1); $var: uint64 cl <- pq_mlkem_ct(1);
+    $var: uint64 i <- 0;
+    $while (i < 64) { kseed[i] <- (3 * i) as uint8; i += 1; }
+    tk_check("h_keygen", pq_mlkem_keygen(1, kseed[0:64], kek[0:el], kdk[0:dl]) == 0);
+    tk_check("h_seed_short", pq_mlkem_keygen(1, kseed[0:63], kek[0:el], kdk[0:dl]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_ek_buffer_short", pq_mlkem_keygen(1, kseed[0:64], kek[0:el - 1], kdk[0:dl]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_level", pq_mlkem_keygen(3, kseed[0:64], kek[0:el], kdk[0:dl]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_ek_short", pq_mlkem_encapsulate(1, kek[0:el - 1], kmsg[0:32], kct[0:cl], kss[0:32]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_msg_short", pq_mlkem_encapsulate(1, kek[0:el], kmsg[0:31], kct[0:cl], kss[0:32]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_ct_buffer", pq_mlkem_encapsulate(1, kek[0:el], kmsg[0:32], kct[0:cl - 1], kss[0:32]) == ERR_PQ_INVALID_PARAM_SIZE);
+    kek[0] <- 255; kek[1] <- (kek[1] | 15) as uint8;
+    tk_check("h_ek_modulus", pq_mlkem_encapsulate(1, kek[0:el], kmsg[0:32], kct[0:cl], kss[0:32]) == ERR_PQ_EK_MODULUS_CHECK);
+    tk_check("h_ek_check", pq_mlkem_ek_check(1, kek[0:el]) == ERR_PQ_EK_MODULUS_CHECK);
+    tk_check("h_dk_ek_modulus", pq_mlkem_dk_check(1, kdk[0:dl]) == 0);
+    kdk[768 * 3 + 40] <- (kdk[768 * 3 + 40] ^ 1) as uint8;
+    tk_check("h_dk_hash_flip", pq_mlkem_dk_check(1, kdk[0:dl]) == ERR_PQ_DK_HASH_CHECK);
+    tk_check("h_decaps_dk_hash", pq_mlkem_decapsulate(1, kdk[0:dl], kct[0:cl], kss[0:32]) == ERR_PQ_DK_HASH_CHECK);
+    tk_check("h_decaps_zeroed", tk_hexeq(kss[0:32], "0000000000000000000000000000000000000000000000000000000000000000"));
+    tk_check("h_decaps_ct_short", pq_mlkem_decapsulate(1, kdk[0:dl], kct[0:cl - 1], kss[0:32]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_decaps_dk_short", pq_mlkem_decapsulate(1, kdk[0:dl - 1], kct[0:cl], kss[0:32]) == ERR_PQ_INVALID_PARAM_SIZE);
+    $ret;
+}

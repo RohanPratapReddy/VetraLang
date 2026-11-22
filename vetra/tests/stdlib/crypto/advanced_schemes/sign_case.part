@@ -1,0 +1,107 @@
+$buf[uint8:32] sseed;
+$buf[uint8:32] srnd;
+$buf[uint8:32] szero;
+$buf[uint8:33] smsg;
+$buf[uint8:3] sctx;
+$buf[uint8:2592] spk;
+$buf[uint8:4896] ssk;
+$buf[uint8:4627] ssig;
+$buf[uint8:4627] sbad;
+$buf[uint8:256] sbig;
+$buf[uint8:32] sdig;
+$fn:"sdigest"(&[uint8] data, str want) -> bool {
+    sha3_256_digest(data, sdig[0:32]);
+    $ret tk_hexeq(sdig[0:32], want);
+}
+$fn:"sfill"(uint64 lvl) {
+    $var: uint64 i <- 0;
+    $while (i < 32) { sseed[i] <- (11 * i + lvl) as uint8; srnd[i] <- (9 * i + 1) as uint8; szero[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 33) { smsg[i] <- (13 * i + 5) as uint8; i += 1; }
+    sctx[0] <- 97; sctx[1] <- 98; sctx[2] <- 99;
+    $ret;
+}
+# one parameter set against openssl: key generation, three signatures (deterministic, injected randomness, with context), verification, and tampering
+$fn:"sign_case"(uint64 lvl, str pkh, str skh, str s0h, str s1h, str s2h) {
+    $var: uint64 pl <- pq_mldsa_pk(lvl); $var: uint64 sl <- pq_mldsa_sk(lvl); $var: uint64 gl <- pq_mldsa_sig(lvl);
+    $var: uint64 i <- 0; $var: uint64 pos <- 0;
+    sfill(lvl);
+    tk_check("keygen_status", pq_mldsa_keygen(lvl, sseed[0:32], spk[0:pl], ssk[0:sl]) == 0);
+    tk_check("pk_digest", sdigest(spk[0:pl], pkh));
+    tk_check("sk_digest", sdigest(ssk[0:sl], skh));
+    tk_check("sign_det_status", pq_mldsa_sign(lvl, ssk[0:sl], smsg[0:33], smsg[0:0], szero[0:32], ssig[0:gl]) == 0);
+    tk_check("sign_det_digest", sdigest(ssig[0:gl], s0h));
+    tk_check("verify_det", pq_mldsa_verify(lvl, spk[0:pl], smsg[0:33], smsg[0:0], ssig[0:gl]) == 0);
+    tk_check("sign_rnd_status", pq_mldsa_sign(lvl, ssk[0:sl], smsg[0:33], smsg[0:0], srnd[0:32], ssig[0:gl]) == 0);
+    tk_check("sign_rnd_digest", sdigest(ssig[0:gl], s1h));
+    tk_check("verify_rnd", pq_mldsa_verify(lvl, spk[0:pl], smsg[0:33], smsg[0:0], ssig[0:gl]) == 0);
+    tk_check("sign_ctx_status", pq_mldsa_sign(lvl, ssk[0:sl], smsg[0:33], sctx[0:3], szero[0:32], ssig[0:gl]) == 0);
+    tk_check("sign_ctx_digest", sdigest(ssig[0:gl], s2h));
+    tk_check("verify_ctx", pq_mldsa_verify(lvl, spk[0:pl], smsg[0:33], sctx[0:3], ssig[0:gl]) == 0);
+    tk_check("ctx_mismatch", pq_mldsa_verify(lvl, spk[0:pl], smsg[0:33], smsg[0:0], ssig[0:gl]) == ERR_PQ_INVALID_SIGNATURE);
+    tk_check("msg_mismatch", pq_mldsa_verify(lvl, spk[0:pl], smsg[0:32], sctx[0:3], ssig[0:gl]) == ERR_PQ_INVALID_SIGNATURE);
+    # flip one byte of every region: commitment hash, response vector, hint area, last byte
+    i <- 0;
+    $while (i < 4) {
+        $while (pos < gl) { sbad[pos] <- ssig[pos]; pos += 1; }
+        pos <- 0;
+        $if (i == 0) { pos <- 0; }
+        $if (i == 1) { pos <- 40 + lvl * 8; }
+        $if (i == 2) { pos <- gl // 2; }
+        $if (i == 3) { pos <- gl - 1; }
+        sbad[pos] <- (sbad[pos] ^ 1) as uint8;
+        tk_check("tampered_signature", pq_mldsa_verify(lvl, spk[0:pl], smsg[0:33], sctx[0:3], sbad[0:gl]) != 0);
+        pos <- 0;
+        i += 1;
+    }
+    $ret;
+}
+$fn:"hostile"() {
+    $var: uint64 pl <- pq_mldsa_pk(1); $var: uint64 sl <- pq_mldsa_sk(1); $var: uint64 gl <- pq_mldsa_sig(1);
+    $var: uint64 i <- 0; $var: uint64 off <- 0; $var: uint64 tot <- 0; $var: uint64 start <- 0; $var: uint64 found <- 0;
+    sfill(1);
+    pq_mldsa_keygen(1, sseed[0:32], spk[0:pl], ssk[0:sl]);
+    pq_mldsa_sign(1, ssk[0:sl], smsg[0:33], smsg[0:0], szero[0:32], ssig[0:gl]);
+    tk_check("h_sig_short", pq_mldsa_verify(1, spk[0:pl], smsg[0:33], smsg[0:0], ssig[0:gl - 1]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_pk_short", pq_mldsa_verify(1, spk[0:pl - 1], smsg[0:33], smsg[0:0], ssig[0:gl]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_level", pq_mldsa_verify(3, spk[0:pl], smsg[0:33], smsg[0:0], ssig[0:gl]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_ctx_long_verify", pq_mldsa_verify(1, spk[0:pl], smsg[0:33], sbig[0:256], ssig[0:gl]) == ERR_PQ_CONTEXT_TOO_LONG);
+    tk_check("h_ctx_long_sign", pq_mldsa_sign(1, ssk[0:sl], smsg[0:33], sbig[0:256], szero[0:32], sbad[0:gl]) == ERR_PQ_CONTEXT_TOO_LONG);
+    tk_check("h_ctx_max_sign", pq_mldsa_sign(1, ssk[0:sl], smsg[0:33], sbig[0:255], szero[0:32], sbad[0:gl]) == 0);
+    tk_check("h_ctx_max_verify", pq_mldsa_verify(1, spk[0:pl], smsg[0:33], sbig[0:255], sbad[0:gl]) == 0);
+    tk_check("h_rnd_short", pq_mldsa_sign(1, ssk[0:sl], smsg[0:33], smsg[0:0], szero[0:31], sbad[0:gl]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_sk_short", pq_mldsa_sign(1, ssk[0:sl - 1], smsg[0:33], smsg[0:0], szero[0:32], sbad[0:gl]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("h_sigbuf_short", pq_mldsa_sign(1, ssk[0:sl], smsg[0:33], smsg[0:0], szero[0:32], sbad[0:gl - 1]) == ERR_PQ_INVALID_PARAM_SIZE);
+    # malformed private key: a coefficient code of s1 above 2 eta (nibble 15)
+    i <- 0;
+    $while (i < sl) { sbad[i] <- ssk[i]; i += 1; }
+    sbad[128] <- 255; sbad[129] <- 255; sbad[130] <- 255; sbad[131] <- 255;
+    tk_check("h_malformed_sk", pq_mldsa_sign(1, sbad[0:sl], smsg[0:33], smsg[0:0], szero[0:32], ssig[0:gl]) == ERR_PQ_MALFORMED_KEY);
+    # non canonical hint encodings: count above omega, decreasing positions, nonzero tail
+    off <- 48 + 32 * 5 * 20;
+    i <- 0;
+    $while (i < gl) { sbad[i] <- ssig[i]; i += 1; }
+    sbad[off + 55 + 5] <- 56;
+    tk_check("h_hint_count_over_omega", pq_mldsa_verify(1, spk[0:pl], smsg[0:33], smsg[0:0], sbad[0:gl]) == ERR_PQ_INVALID_SIGNATURE);
+    i <- 0;
+    $while (i < gl) { sbad[i] <- ssig[i]; i += 1; }
+
+    tot <- ssig[off + 55 + 5] as uint64;
+    sbad[off + tot] <- 1;
+    tk_check("h_hint_nonzero_tail", tot < 55 && pq_mldsa_verify(1, spk[0:pl], smsg[0:33], smsg[0:0], sbad[0:gl]) == ERR_PQ_INVALID_SIGNATURE);
+    i <- 0;
+    $while (i < gl) { sbad[i] <- ssig[i]; i += 1; }
+    start <- 0; found <- 0; i <- 0;
+    $while (i < 6 && found == 0) {
+        $if ((ssig[off + 55 + i] as uint64) >= start + 2) { found <- 1; sbad[off + start] <- ssig[off + start + 1]; sbad[off + start + 1] <- ssig[off + start]; }
+        start <- ssig[off + 55 + i] as uint64;
+        i += 1;
+    }
+    tk_check("h_hint_not_increasing", found == 1 && pq_mldsa_verify(1, spk[0:pl], smsg[0:33], smsg[0:0], sbad[0:gl]) == ERR_PQ_INVALID_SIGNATURE);
+    # response with a coefficient at the norm bound: all bits set in the first response word
+    i <- 0;
+    $while (i < gl) { sbad[i] <- ssig[i]; i += 1; }
+    sbad[48] <- 0; sbad[49] <- 0; sbad[50] <- 0; sbad[51] <- 0; sbad[52] <- 0;
+    tk_check("h_response_out_of_bound", pq_mldsa_verify(1, spk[0:pl], smsg[0:33], smsg[0:0], sbad[0:gl]) == ERR_PQ_INVALID_SIGNATURE);
+    $ret;
+}

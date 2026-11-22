@@ -1,0 +1,68 @@
+$lang: 1;
+# hybrid_kem : X25519MLKEM768 against its two components (ML-KEM-768 checked against openssl in kem_vectors, X25519 in the dh_ecc suite): the shared secret is the
+# ML-KEM secret followed by the X25519 secret, the shares have the sizes of the table, and every malformed input is refused with its own status.
+$import: $tk::testkit;
+$import: $cr::advanced_schemes;
+$import: $cr::primitives;
+$buf[uint8:96] hseed;
+$buf[uint8:1216] hshare;
+$buf[uint8:2432] hdk;
+$buf[uint8:64] hrnd;
+$buf[uint8:1120] hsrv;
+$buf[uint8:64] hk1;
+$buf[uint8:64] hk2;
+$buf[uint8:32] cmp_pk;
+$buf[uint8:32] cmp_ss;
+$buf[uint8:1088] cmp_ct;
+$buf[uint8:32] cmp_mk;
+$buf[uint8:1184] cmp_ek;
+$buf[uint8:2400] cmp_dk;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 same <- 1;
+    tk_init();
+    $while (i < 96) { hseed[i] <- (i * 5 + 3) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 64) { hrnd[i] <- (i * 9 + 11) as uint8; i += 1; }
+    tk_check("keygen", pq_hybrid_keygen(0, hseed[0:96], hshare[0:1216], hdk[0:2432]) == 0);
+    tk_check("share_size", pq_hybrid_client_share(0) == 1216 && pq_hybrid_server_share(0) == 1120 && pq_hybrid_secret_len(0) == 64);
+    tk_check("encaps", pq_hybrid_encapsulate(0, hshare[0:1216], hrnd[0:64], hsrv[0:1120], hk1[0:64]) == 0);
+    tk_check("decaps", pq_hybrid_decapsulate(0, hdk[0:2432], hsrv[0:1120], hk2[0:64]) == 0);
+    tk_check("secrets_equal", constant_time_compare(hk1[0:64], hk2[0:64]));
+    # component values: ML-KEM half from the lattice functions, X25519 half from the curve function
+    pq_mlkem_keygen(1, hseed[0:64], cmp_ek[0:1184], cmp_dk[0:2400]);
+    pq_mlkem_encapsulate(1, cmp_ek[0:1184], hrnd[0:32], cmp_ct[0:1088], cmp_mk[0:32]);
+    x25519_base(cmp_pk[0:32], hrnd[32:64]);
+    x25519(cmp_ss[0:32], hrnd[32:64], hshare[1184:1216]);
+    i <- 0;
+    $while (i < 32) {
+        $if (hk1[i] != cmp_mk[i] || hk1[32 + i] != cmp_ss[i] || hsrv[1088 + i] != cmp_pk[i]) { same <- 0; }
+        i += 1;
+    }
+    $while (i < 1088 + 32) { $if (i < 1088 && hsrv[i] != cmp_ct[i]) { same <- 0; } i += 1; }
+    tk_check("components_match", same == 1);
+    tk_check("client_share_parts", constant_time_compare(hshare[0:1184], cmp_ek[0:1184]));
+    # unsupported groups, bad group, sizes
+    tk_check("group_p256", pq_hybrid_keygen(1, hseed[0:96], hshare[0:1216], hdk[0:2432]) == ERR_PQ_HYBRID_GROUP_UNSUPPORTED);
+    tk_check("group_p384", pq_hybrid_encapsulate(2, hshare[0:1216], hrnd[0:64], hsrv[0:1120], hk1[0:64]) == ERR_PQ_HYBRID_GROUP_UNSUPPORTED);
+    tk_check("group_bad", pq_hybrid_decapsulate(3, hdk[0:2432], hsrv[0:1120], hk2[0:64]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("seed_short", pq_hybrid_keygen(0, hseed[0:95], hshare[0:1216], hdk[0:2432]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("share_short", pq_hybrid_encapsulate(0, hshare[0:1215], hrnd[0:64], hsrv[0:1120], hk1[0:64]) == ERR_PQ_INVALID_PARAM_SIZE);
+    tk_check("dk_short", pq_hybrid_decapsulate(0, hdk[0:2431], hsrv[0:1120], hk2[0:64]) == ERR_PQ_INVALID_PARAM_SIZE);
+    # a low order X25519 peer value (all zero) and a ciphertext with a flipped byte (implicit rejection keeps the status 0, the secret changes)
+    i <- 0;
+    $while (i < 32) { hshare[1184 + i] <- 0; i += 1; }
+    tk_check("client_low_order", pq_hybrid_encapsulate(0, hshare[0:1216], hrnd[0:64], hsrv[0:1120], hk1[0:64]) == ERR_PQ_SMALL_ORDER_POINT);
+    same <- 1; i <- 0;
+    $while (i < 64) { $if (hk1[i] != 0) { same <- 0; } i += 1; }
+    tk_check("secret_wiped", same == 1);
+    pq_hybrid_keygen(0, hseed[0:96], hshare[0:1216], hdk[0:2432]);
+    pq_hybrid_encapsulate(0, hshare[0:1216], hrnd[0:64], hsrv[0:1120], hk1[0:64]);
+    i <- 0;
+    $while (i < 32) { hsrv[1088 + i] <- 0; i += 1; }
+    tk_check("server_low_order", pq_hybrid_decapsulate(0, hdk[0:2432], hsrv[0:1120], hk2[0:64]) == ERR_PQ_SMALL_ORDER_POINT);
+    pq_hybrid_encapsulate(0, hshare[0:1216], hrnd[0:64], hsrv[0:1120], hk1[0:64]);
+    hsrv[5] <- (hsrv[5] ^ 1) as uint8;
+    tk_check("tampered_ct_status", pq_hybrid_decapsulate(0, hdk[0:2432], hsrv[0:1120], hk2[0:64]) == 0);
+    tk_check("tampered_ct_secret", !constant_time_compare(hk1[0:64], hk2[0:64]));
+    $ret tk_finish();
+}

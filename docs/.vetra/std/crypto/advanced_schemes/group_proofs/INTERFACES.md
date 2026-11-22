@@ -1,0 +1,7 @@
+# advanced_schemes/group_proofs: interfaces
+
+Parts: `ristretto` (ristretto255 of RFC 9496 on the edwards25519 point code, scalars mod l), `transcript` (Fiat-Shamir transcript over cSHAKE256 "Vetra.ZK.Transcript.v1", docs 27.1 backend Shake256), `sigma` (Pedersen commitments, Schnorr, Chaum-Pedersen DLEQ, one-of-two OR), `vss` (Shamir over l, Feldman, Pedersen VSS), `frost` (FROST(Ed25519, SHA-512), RFC 9591), `psi` (DH private set intersection).
+
+Points and scalars are 32 byte encodings (scalars little endian below l). Public names: `zg_decode zg_encode zg_eq zg_base zg_neg zg_add zg_mul`, `zs_check zs_add zs_sub zs_mul zs_inv zs_from_wide zs_from_u64`, `zk_transcript_new/append/append_u64/challenge_bytes/challenge_scalar/fork`, `zk_pedersen_h/commit/open`, `zk_schnorr_prove/verify` (proof R || s), `zk_dleq_prove/verify` (R1 || R2 || s), `zk_or_prove/verify` (192 bytes), `zk_vss_split/zk_feldman_verify/zk_vss_reconstruct`, `zk_pedersen_vss_split/zk_pedersen_vss_verify`, `zk_frost_dealer_split/round_one/round_two/verify_share/aggregate`, `zk_psi_hash_to_point/blind/reblind/intersect`. Randomness is injected (nonce seeds, coefficient values); nonces are derived as SHAKE256(tag || seed || witness).
+
+Differences from the document, recorded in GAPS.md: the second Pedersen generator and the PSI hash are try-and-increment over SHAKE256 (the document names Elligator-squared); the transcript backend is Shake256 only (not Merlin/Strobe).

@@ -1,0 +1,132 @@
+$lang: 1;
+# frost : FROST(Ed25519, SHA-512) threshold signing (RFC 9591): every aggregate signature is checked with the Ed25519 verification of primitives (itself checked against
+# openssl) and one signature is a fixed known answer that openssl verified; dealer shares reconstruct the key; share verification, blame and malformed inputs.
+$import: $tk::testkit;
+$import: $ck::cryptokit;
+$import: $cr::advanced_schemes;
+$import: $cr::primitives;
+$buf[uint8:32] secret;
+$buf[uint8:256] rnd;
+$buf[uint8:320] shares;
+$buf[uint8:32] pk;
+$buf[uint8:320] vs;
+$buf[uint8:64] rr;
+$buf[uint8:320] nonces;
+$buf[uint8:320] comm;
+$buf[uint8:576] list;
+$buf[uint8:192] zs;
+$buf[uint8:64] sig;
+$buf[uint8:576] bad;
+$buf[uint8:8] msg;
+$buf[uint64:8] ids;
+$buf[uint8:32] tmp;
+
+$fn:"setup"(uint64 t, uint64 n) {
+    $var: uint64 i <- 0;
+    $while (i < 32) { secret[i] <- (i * 3 + 1) as uint8; i += 1; }
+    secret[31] <- 0;
+    i <- 0;
+    $while (i < 256) { rnd[i] <- (i * 7 + 5) as uint8; i += 1; }
+    i <- 0;
+    $while (i < 8) { msg[i] <- (104 + i) as uint8; i += 1; }
+    tk_check("dealer", zk_frost_dealer_split(secret[0:32], t, n, rnd[0:32 * (t - 1)], shares[0:32 * n], pk[0:32], vs[0:32 * n]) == 0);
+    $ret;
+}
+# participants ids[0..k) sign msg[0:len]; returns the aggregate status
+$fn:"sign_with"(uint64 k, uint64 len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 id <- 0;
+    $while (i < k) {
+        id <- ids[i];
+        j <- 0;
+        $while (j < 64) { rr[j] <- ((j * 5 + id * 11) % 256) as uint8; j += 1; }
+        tk_check("round_one", zk_frost_round_one(shares[32 * (id - 1):32 * id], rr[0:64], nonces[64 * i:64 * (i + 1)], comm[64 * i:64 * (i + 1)]) == 0);
+        j <- 0;
+        $while (j < 96) { list[96 * i + j] <- 0; j += 1; }
+        list[96 * i] <- id as uint8;
+        j <- 0;
+        $while (j < 64) { list[96 * i + 32 + j] <- comm[64 * i + j]; j += 1; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < k) {
+        tk_check("round_two", zk_frost_round_two(ids[i], shares[32 * (ids[i] - 1):32 * ids[i]], nonces[64 * i:64 * (i + 1)], pk[0:32], msg[0:len], list[0:96 * k], k, zs[32 * i:32 * (i + 1)]) == 0);
+        tk_check("verify_share", zk_frost_verify_share(ids[i], zs[32 * i:32 * (i + 1)], vs[32 * (ids[i] - 1):32 * ids[i]], pk[0:32], msg[0:len], list[0:96 * k], k) == 0);
+        i += 1;
+    }
+    $ret zk_frost_aggregate(pk[0:32], msg[0:len], list[0:96 * k], k, zs[0:32 * k], sig[0:64]);
+}
+
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0;
+    tk_init();
+    setup(2, 3);
+    ids[0] <- 1; ids[1] <- 3;
+    tk_check("aggregate_one_three", sign_with(2, 5) == 0);
+    tk_check("ed25519_accepts", ed25519_verify(pk[0:32], msg[0:5], sig[0:64]) == 0);
+    tk_check("known_answer_pk", tk_hexeq(pk[0:32], "601e5e78abf10380c2eebc0d407cfcf6997288026a3a32cd820a4ed951c0dc62"));
+    tk_check("known_answer_sig", tk_hexeq(sig[0:64], "01dd64be7637382cbc1406d2ff47ac6b43f8c40c70d7f5a2693affb52c3d5610a915eb1f7bdf6eff80f13d69d292eee40fcdbe8258889918112ab8a4ae5f2603"));
+    msg[0] <- 0;
+    tk_check("ed25519_rejects_other_message", ed25519_verify(pk[0:32], msg[0:5], sig[0:64]) != 0);
+    msg[0] <- 104;
+    ids[0] <- 1; ids[1] <- 2;
+    tk_check("aggregate_one_two", sign_with(2, 8) == 0);
+    tk_check("ed25519_accepts_two", ed25519_verify(pk[0:32], msg[0:8], sig[0:64]) == 0);
+    ids[0] <- 2; ids[1] <- 3;
+    tk_check("aggregate_two_three", sign_with(2, 0) == 0);
+    tk_check("ed25519_accepts_empty_message", ed25519_verify(pk[0:32], msg[0:0], sig[0:64]) == 0);
+    # more signers than the threshold
+    ids[0] <- 1; ids[1] <- 2; ids[2] <- 3;
+    tk_check("aggregate_all_three", sign_with(3, 5) == 0);
+    tk_check("ed25519_accepts_all", ed25519_verify(pk[0:32], msg[0:5], sig[0:64]) == 0);
+    # 3 of 5 with signers 2, 4, 5
+    setup(3, 5);
+    ids[0] <- 2; ids[1] <- 4; ids[2] <- 5;
+    tk_check("aggregate_three_of_five", sign_with(3, 5) == 0);
+    tk_check("ed25519_accepts_three_of_five", ed25519_verify(pk[0:32], msg[0:5], sig[0:64]) == 0);
+    # the shares are a degree 2 sharing: the key is rebuilt from shares 1, 3, 5 with the vss reconstruction
+    ids[0] <- 1; ids[1] <- 3; ids[2] <- 5;
+    i <- 0;
+    $while (i < 32) { bad[i] <- shares[i]; bad[32 + i] <- shares[64 + i]; bad[64 + i] <- shares[128 + i]; i += 1; }
+    tk_check("reconstruct", zk_vss_reconstruct(ids[0:8], bad[0:96], 3, tmp[0:32]) == 0 && constant_time_compare(tmp[0:32], secret[0:32]));
+    # blame: a corrupted response fails the share check and the aggregate
+    ids[0] <- 2; ids[1] <- 4; ids[2] <- 5;
+    sign_with(3, 5);
+    zs[40] <- (zs[40] ^ 1) as uint8;
+    tk_check("blame_share", zk_frost_verify_share(4, zs[32:64], vs[96:128], pk[0:32], msg[0:5], list[0:288], 3) == ERR_MPC_SHARE_VERIFICATION_FAILED);
+    tk_check("blame_aggregate", zk_frost_aggregate(pk[0:32], msg[0:5], list[0:288], 3, zs[0:96], sig[0:64]) == ERR_MPC_BLAME_DETECTED);
+    zs[40] <- (zs[40] ^ 1) as uint8;
+    tk_check("verify_share_wrong_key", zk_frost_verify_share(2, zs[0:32], vs[96:128], pk[0:32], msg[0:5], list[0:288], 3) == ERR_MPC_SHARE_VERIFICATION_FAILED);
+    tk_check("verify_share_other_message", zk_frost_verify_share(2, zs[0:32], vs[32:64], pk[0:32], msg[0:4], list[0:288], 3) == ERR_MPC_SHARE_VERIFICATION_FAILED);
+    # hostile commitment lists
+    i <- 0;
+    $while (i < 288) { bad[i] <- list[i]; i += 1; }
+    bad[96] <- 2;
+    tk_check("ids_not_increasing", zk_frost_round_two(2, shares[32:64], nonces[0:64], pk[0:32], msg[0:5], bad[0:288], 3, tmp[0:32]) == ERR_MPC_PARTY_ID_INVALID);
+    bad[96] <- 4; bad[0] <- 0;
+    tk_check("id_zero", zk_frost_round_two(2, shares[32:64], nonces[0:64], pk[0:32], msg[0:5], bad[0:288], 3, tmp[0:32]) == ERR_MPC_PARTY_ID_INVALID);
+    bad[0] <- 2; bad[96] <- 2;
+    tk_check("ids_duplicate", zk_frost_round_two(2, shares[32:64], nonces[0:64], pk[0:32], msg[0:5], bad[0:288], 3, tmp[0:32]) == ERR_MPC_PARTY_ID_INVALID);
+    bad[96] <- 4;
+    # identity commitment, a small order point (order 2: y = -1) and an undecodable point
+    i <- 0;
+    $while (i < 32) { bad[32 + i] <- 0; i += 1; }
+    bad[32] <- 1;
+    tk_check("identity_commitment", zk_frost_aggregate(pk[0:32], msg[0:5], bad[0:288], 3, zs[0:96], sig[0:64]) == ERR_ZK_MPC_FHE_INVALID_POINT);
+    ck_unhex("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", bad[32:64]);
+    tk_check("torsion_commitment", zk_frost_aggregate(pk[0:32], msg[0:5], bad[0:288], 3, zs[0:96], sig[0:64]) == ERR_ZK_MPC_FHE_INVALID_POINT);
+    i <- 0;
+    $while (i < 32) { bad[32 + i] <- 255; i += 1; }
+    tk_check("undecodable_commitment", zk_frost_aggregate(pk[0:32], msg[0:5], bad[0:288], 3, zs[0:96], sig[0:64]) == ERR_ZK_MPC_FHE_INVALID_POINT);
+    # a signer whose nonces do not match the published commitments
+    tk_check("commitment_mismatch", zk_frost_round_two(2, shares[32:64], nonces[64:128], pk[0:32], msg[0:5], list[0:288], 3, tmp[0:32]) == ERR_MPC_COMMITMENT_MISMATCH);
+    tk_check("unknown_identifier", zk_frost_round_two(3, shares[32:64], nonces[0:64], pk[0:32], msg[0:5], list[0:288], 3, tmp[0:32]) == ERR_MPC_PARTY_ID_INVALID);
+    tk_check("single_signer_list", zk_frost_aggregate(pk[0:32], msg[0:5], list[0:96], 1, zs[0:32], sig[0:64]) == ERR_MPC_THRESHOLD_INVALID);
+    ck_unhex("0100000000000000000000000000000000000000000000000000000000000000", tmp[0:32]);
+    tk_check("identity_group_key", zk_frost_aggregate(tmp[0:32], msg[0:5], list[0:288], 3, zs[0:96], sig[0:64]) == ERR_ZK_MPC_FHE_INVALID_POINT);
+    # dealer parameters
+    tk_check("dealer_threshold_one", zk_frost_dealer_split(secret[0:32], 1, 3, rnd[0:0], shares[0:96], pk[0:32], vs[0:96]) == ERR_MPC_THRESHOLD_INVALID);
+    tk_check("dealer_threshold_above_n", zk_frost_dealer_split(secret[0:32], 4, 3, rnd[0:96], shares[0:96], pk[0:32], vs[0:96]) == ERR_MPC_THRESHOLD_INVALID);
+    ck_unhex("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", tmp[0:32]);
+    tk_check("dealer_noncanonical_secret", zk_frost_dealer_split(tmp[0:32], 2, 3, rnd[0:32], shares[0:96], pk[0:32], vs[0:96]) == ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW);
+    $ret tk_finish();
+}

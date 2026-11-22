@@ -1,0 +1,65 @@
+$lang: 1;
+# kem.vtra : the X25519MLKEM768 hybrid key exchange (group 0; TLS code point 0x11ec, draft-ietf-tls-ecdhe-mlkem) built from ML-KEM-768 and X25519.
+#   pq_hybrid_keygen(group, &[uint8] seed96, &[uint8] share_out, &[uint8] dk_out) -> status
+#         seed = ML-KEM seed (64) || X25519 scalar (32); share = ML-KEM ek (1184) || X25519 public key (32) (1216 bytes); dk = ML-KEM dk (2400) || X25519 scalar (32)
+#   pq_hybrid_encapsulate(group, &[uint8] client_share, &[uint8] rnd64, &[uint8] share_out, &[uint8] ss_out) -> status
+#         rnd = ML-KEM message (32) || ephemeral X25519 scalar (32); share = ML-KEM ct (1088) || X25519 public key (32) (1120 bytes); ss = ML-KEM secret (32) || X25519 secret (32)
+#   pq_hybrid_decapsulate(group, &[uint8] dk, &[uint8] server_share, &[uint8] ss_out) -> status
+# The groups 1 (SecP256r1MLKEM768) and 2 (SecP384r1MLKEM1024) answer ERR_PQ_HYBRID_GROUP_UNSUPPORTED: the module has no NIST curve key agreement (docs/.vetra/std/crypto/advanced_schemes/GAPS.md).
+# A low order X25519 peer value (all zero secret) is ERR_PQ_SMALL_ORDER_POINT; the outputs are wiped on every failure.
+$import: $cr::core::secret;
+$import: $cr::primitives;
+$import: ../post_quantum_errors;
+$import: ../post_quantum_core;
+$import: ../lattice_kem;
+
+$fn:"hy_supported"(uint64 group) -> int64 {
+    $if (group == 0) { $ret 0; }
+    $if (group > 2) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $ret ERR_PQ_HYBRID_GROUP_UNSUPPORTED;
+}
+
+$fn:"pq_hybrid_keygen"(uint64 group, &[uint8] seed, &[uint8] share, &[uint8] dk) -> int64 {
+    $var: int64 st <- hy_supported(group);
+    $var: Arr[uint8:32] pk;
+    $var: uint64 i <- 0;
+    $if (st != 0) { $ret st; }
+    $if (seed.len != 96 || share.len != 1216 || dk.len != 2432) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    st <- pq_mlkem_keygen(1, seed[0:64], share[0:1184], dk[0:2400]);
+    $if (st != 0) { $ret st; }
+    st <- x25519_base(pk[0:32], seed[64:96]);
+    $if (st != 0) { $ret st; }
+    $while (i < 32) { share[1184 + i] <- pk[i]; dk[2400 + i] <- seed[64 + i]; i += 1; }
+    $ret 0;
+}
+
+$fn:"pq_hybrid_encapsulate"(uint64 group, &[uint8] cshare, &[uint8] rnd, &[uint8] share, &[uint8] ss) -> int64 {
+    $var: int64 st <- hy_supported(group);
+    $var: Arr[uint8:32] pk;
+    $var: Arr[uint8:32] xs;
+    $var: uint64 i <- 0;
+    $if (st != 0) { $ret st; }
+    $if (cshare.len != 1216 || rnd.len != 64 || share.len != 1120 || ss.len != 64) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    st <- pq_mlkem_encapsulate(1, cshare[0:1184], rnd[0:32], share[0:1088], ss[0:32]);
+    $if (st != 0) { secure_zero_u8(ss); $ret st; }
+    st <- x25519_base(pk[0:32], rnd[32:64]);
+    $if (st != 0) { secure_zero_u8(ss); $ret st; }
+    $if (x25519_agree(rnd[32:64], cshare[1184:1216], xs[0:32]) != 0) { secure_zero_u8(ss); secure_zero_u8(xs[0:32]); $ret ERR_PQ_SMALL_ORDER_POINT; }
+    $while (i < 32) { share[1088 + i] <- pk[i]; ss[32 + i] <- xs[i]; i += 1; }
+    secure_zero_u8(xs[0:32]);
+    $ret 0;
+}
+
+$fn:"pq_hybrid_decapsulate"(uint64 group, &[uint8] dk, &[uint8] share, &[uint8] ss) -> int64 {
+    $var: int64 st <- hy_supported(group);
+    $var: Arr[uint8:32] xs;
+    $var: uint64 i <- 0;
+    $if (st != 0) { $ret st; }
+    $if (dk.len != 2432 || share.len != 1120 || ss.len != 64) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    st <- pq_mlkem_decapsulate(1, dk[0:2400], share[0:1088], ss[0:32]);
+    $if (st != 0) { secure_zero_u8(ss); $ret st; }
+    $if (x25519_agree(dk[2400:2432], share[1088:1120], xs[0:32]) != 0) { secure_zero_u8(ss); secure_zero_u8(xs[0:32]); $ret ERR_PQ_SMALL_ORDER_POINT; }
+    $while (i < 32) { ss[32 + i] <- xs[i]; i += 1; }
+    secure_zero_u8(xs[0:32]);
+    $ret 0;
+}

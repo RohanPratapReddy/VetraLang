@@ -1,0 +1,115 @@
+$lang: 1;
+# tree.vtra : XMSS subtrees and the hypertree of SLH-DSA (FIPS 205 sections 6 and 7): node computation, signing, public key recovery, hypertree signing and verification.
+$import: $cr::core::secret;
+$import: ./address;
+$import: ./tweak;
+$import: ./wots;
+
+# node i at height z of the tree selected by the layer and tree words of adrs
+$fn:"slh_xmss_node"(&SlhCtx c, uint64 i, uint64 z, &[uint8] adrs, &[uint8] out) {
+    $var: Arr[uint8:32] lnode;
+    $var: Arr[uint8:32] rnode;
+    $if (z == 0) {
+        sa_set_type_clear(adrs, SA_WOTS_HASH);
+        sa_set_keypair(adrs, i);
+        slh_wots_pk_gen(c, adrs, out);
+        $ret;
+    }
+    slh_xmss_node(c, 2 * i, z - 1, adrs, lnode[0:c.n]);
+    slh_xmss_node(c, 2 * i + 1, z - 1, adrs, rnode[0:c.n]);
+    sa_set_type_clear(adrs, SA_TREE);
+    sa_set_height(adrs, z);
+    sa_set_index(adrs, i);
+    slh_h(c, adrs, lnode[0:c.n], rnode[0:c.n], out);
+    $ret;
+}
+
+# signature: WOTS+ signature (len n bytes) then the authentication path (hp n bytes)
+$fn:"slh_xmss_sign"(&SlhCtx c, &[uint8] msg, uint64 idx, &[uint8] adrs, &[uint8] sig) {
+    $var: uint64 j <- 0; $var: uint64 kk <- 0; $var: uint64 base <- c.len * c.n;
+    $while (j < c.hp) {
+        kk <- (idx >&s j) ^ 1;
+        slh_xmss_node(c, kk, j, adrs, sig[base + j * c.n:base + (j + 1) * c.n]);
+        j += 1;
+    }
+    sa_set_type_clear(adrs, SA_WOTS_HASH);
+    sa_set_keypair(adrs, idx);
+    slh_wots_sign(c, msg, adrs, sig[0:base]);
+    $ret;
+}
+
+$fn:"slh_xmss_pk_from_sig"(&SlhCtx c, uint64 idx, &[uint8] sig, &[uint8] msg, &[uint8] adrs, &[uint8] out) {
+    $var: Arr[uint8:32] node0;
+    $var: Arr[uint8:32] node1;
+    $var: uint64 k <- 0; $var: uint64 base <- c.len * c.n; $var: uint64 ti <- 0;
+    sa_set_type_clear(adrs, SA_WOTS_HASH);
+    sa_set_keypair(adrs, idx);
+    slh_wots_pk_from_sig(c, sig[0:base], msg, adrs, node0[0:c.n]);
+    sa_set_type_clear(adrs, SA_TREE);
+    sa_set_index(adrs, idx);
+    $while (k < c.hp) {
+        sa_set_height(adrs, k + 1);
+        ti <- sa_get_index(adrs);
+        $if (((idx >&s k) & 1) == 0) {
+            sa_set_index(adrs, ti // 2);
+            slh_h(c, adrs, node0[0:c.n], sig[base + k * c.n:base + (k + 1) * c.n], node1[0:c.n]);
+        } $else {
+            sa_set_index(adrs, (ti - 1) // 2);
+            slh_h(c, adrs, sig[base + k * c.n:base + (k + 1) * c.n], node0[0:c.n], node1[0:c.n]);
+        }
+        node0 <- node1;
+        k += 1;
+    }
+    k <- 0;
+    $while (k < c.n) { out[k] <- node0[k]; k += 1; }
+    $ret;
+}
+
+$fn:"slh_ht_mask"(uint64 v, uint64 bits) -> uint64 {
+    $if (bits >= 64) { $ret v; }
+    $ret v & ((1 <&s bits) - 1);
+}
+
+$fn:"slh_ht_sign"(&SlhCtx c, &[uint8] msg, uint64 idx_tree, uint64 idx_leaf, &[uint8] sig) {
+    $var: Arr[uint8:32] adrs;
+    $var: Arr[uint8:32] root;
+    $var: uint64 j <- 1; $var: uint64 xl <- (c.len + c.hp) * c.n; $var: uint64 tr <- idx_tree; $var: uint64 lf <- idx_leaf;
+    sa_zero(adrs[0:32]);
+    sa_set_tree(adrs[0:32], tr);
+    slh_xmss_sign(c, msg, lf, adrs[0:32], sig[0:xl]);
+    slh_xmss_pk_from_sig(c, lf, sig[0:xl], msg, adrs[0:32], root[0:c.n]);
+    $while (j < c.d) {
+        lf <- slh_ht_mask(tr, c.hp);
+        tr <- tr >&s c.hp;
+        sa_set_layer(adrs[0:32], j);
+        sa_set_tree(adrs[0:32], tr);
+        slh_xmss_sign(c, root[0:c.n], lf, adrs[0:32], sig[j * xl:(j + 1) * xl]);
+        $if (j < c.d - 1) {
+            slh_xmss_pk_from_sig(c, lf, sig[j * xl:(j + 1) * xl], root[0:c.n], adrs[0:32], root[0:c.n]);
+        }
+        j += 1;
+    }
+    $ret;
+}
+
+# 1 when the signature chain leads to pk_root
+$fn:"slh_ht_verify"(&SlhCtx c, &[uint8] msg, &[uint8] sig, uint64 idx_tree, uint64 idx_leaf, &[uint8] pk_root) -> uint64 {
+    $var: Arr[uint8:32] adrs;
+    $var: Arr[uint8:32] node;
+    $var: uint64 j <- 1; $var: uint64 xl <- (c.len + c.hp) * c.n; $var: uint64 tr <- idx_tree; $var: uint64 lf <- idx_leaf; $var: uint64 diff <- 0;
+    sa_zero(adrs[0:32]);
+    sa_set_tree(adrs[0:32], tr);
+    slh_xmss_pk_from_sig(c, lf, sig[0:xl], msg, adrs[0:32], node[0:c.n]);
+    $while (j < c.d) {
+        lf <- slh_ht_mask(tr, c.hp);
+        tr <- tr >&s c.hp;
+        sa_set_layer(adrs[0:32], j);
+        sa_set_tree(adrs[0:32], tr);
+        slh_xmss_pk_from_sig(c, lf, sig[j * xl:(j + 1) * xl], node[0:c.n], adrs[0:32], node[0:c.n]);
+        j += 1;
+    }
+    j <- 0;
+    $while (j < c.n) { diff |= (node[j] ^ pk_root[j]) as uint64; j += 1; }
+    $if (diff == 0) { $ret 1; }
+    $ret 0;
+}

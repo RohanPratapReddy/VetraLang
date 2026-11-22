@@ -1,0 +1,210 @@
+$lang: 1;
+# arith.vtra : the coefficient ring Z_3329[X]/(X^256 + 1) of ML-KEM (FIPS 203 sections 4.2 and 4.3): reduction, NTT, inverse NTT, product in the NTT domain,
+# sampling (SampleNTT, SamplePolyCBD), compression and bit packing. A polynomial is a slice of 256 uint64 coefficients in [0, 3329).
+# Reduction is Barrett (multiply and shift, then a masked correction): no division and no branch depends on a coefficient.
+$import: $cr::core::ct;
+$import: $cr::primitives;
+
+$const: uint64 LK_Q <- 3329;
+$const: uint64 LK_BARRETT <- 1290167;
+
+# x below 2^32 -> x mod 3329
+$fn:"lk_reduce"(uint64 x) -> uint64 {
+    $var: uint64 t <- (x * LK_BARRETT) >&s 32;
+    $var: uint64 r <- x - t * LK_Q;
+    $ret r - (LK_Q & ct_mask(ct_ge_u64(r, LK_Q)));
+}
+$fn:"lk_add"(uint64 a, uint64 b) -> uint64 { $ret lk_reduce(a + b); }
+$fn:"lk_sub"(uint64 a, uint64 b) -> uint64 { $ret lk_reduce(a + LK_Q - b); }
+$fn:"lk_mul"(uint64 a, uint64 b) -> uint64 { $ret lk_reduce(a * b); }
+
+# floor(y / 3329) for y below 2^26
+$fn:"lk_div_q"(uint64 y) -> uint64 {
+    $var: uint64 t <- (y * LK_BARRETT) >&s 32;
+    $var: uint64 r <- y - t * LK_Q;
+    $ret t + ct_ge_u64(r, LK_Q);
+}
+
+$fn:"lk_bitrev7"(uint64 v) -> uint64 {
+    $var: uint64 r <- 0; $var: uint64 i <- 0;
+    $while (i < 7) { r <- (r <&s 1) | ((v >&s i) & 1); i += 1; }
+    $ret r;
+}
+
+# tab: 256 words; tab[0..128) = zeta^BitRev7(i) (NTT roots), tab[128..256) = zeta^(2 BitRev7(i) + 1) (base case multiplication), zeta = 17
+$fn:"lk_tables"(&[uint64] tab) {
+    $var: Arr[uint64:256] pw;
+    $var: uint64 i <- 1;
+    pw[0] <- 1;
+    $while (i < 256) { pw[i] <- lk_mul(pw[i - 1], 17); i += 1; }
+    i <- 0;
+    $while (i < 128) {
+        tab[i] <- pw[lk_bitrev7(i)];
+        tab[128 + i] <- pw[2 * lk_bitrev7(i) + 1];
+        i += 1;
+    }
+    $ret;
+}
+
+$fn:"lk_ntt"(&[uint64] f, &[uint64] tab) {
+    $var: uint64 i <- 1; $var: uint64 len <- 128; $var: uint64 start <- 0; $var: uint64 j <- 0;
+    $var: uint64 zeta <- 0; $var: uint64 t <- 0;
+    $while (len >= 2) {
+        start <- 0;
+        $while (start < 256) {
+            zeta <- tab[i]; i += 1;
+            j <- start;
+            $while (j < start + len) {
+                t <- lk_mul(zeta, f[j + len]);
+                f[j + len] <- lk_sub(f[j], t);
+                f[j] <- lk_add(f[j], t);
+                j += 1;
+            }
+            start += 2 * len;
+        }
+        len <- len // 2;
+    }
+    $ret;
+}
+
+$fn:"lk_intt"(&[uint64] f, &[uint64] tab) {
+    $var: uint64 i <- 127; $var: uint64 len <- 2; $var: uint64 start <- 0; $var: uint64 j <- 0;
+    $var: uint64 zeta <- 0; $var: uint64 t <- 0;
+    $while (len <= 128) {
+        start <- 0;
+        $while (start < 256) {
+            zeta <- tab[i]; i -= 1;
+            j <- start;
+            $while (j < start + len) {
+                t <- f[j];
+                f[j] <- lk_add(t, f[j + len]);
+                f[j + len] <- lk_mul(zeta, lk_sub(f[j + len], t));
+                j += 1;
+            }
+            start += 2 * len;
+        }
+        len <- len * 2;
+    }
+    j <- 0;
+    $while (j < 256) { f[j] <- lk_mul(f[j], 3303); j += 1; }
+    $ret;
+}
+
+# out = a o b in the NTT domain (out may not alias a or b)
+$fn:"lk_basemul"(&[uint64] out, &[uint64] a, &[uint64] b, &[uint64] tab) {
+    $var: uint64 i <- 0;
+    $while (i < 128) {
+        out[2 * i] <- lk_add(lk_mul(a[2 * i], b[2 * i]), lk_mul(lk_mul(a[2 * i + 1], b[2 * i + 1]), tab[128 + i]));
+        out[2 * i + 1] <- lk_add(lk_mul(a[2 * i], b[2 * i + 1]), lk_mul(a[2 * i + 1], b[2 * i]));
+        i += 1;
+    }
+    $ret;
+}
+$fn:"lk_poly_add"(&[uint64] a, &[uint64] b) {
+    $var: uint64 i <- 0;
+    $while (i < 256) { a[i] <- lk_add(a[i], b[i]); i += 1; }
+    $ret;
+}
+$fn:"lk_poly_sub"(&[uint64] a, &[uint64] b) {
+    $var: uint64 i <- 0;
+    $while (i < 256) { a[i] <- lk_sub(a[i], b[i]); i += 1; }
+    $ret;
+}
+
+# SampleNTT (algorithm 7) from rho || j || i
+$fn:"lk_sample_ntt"(&[uint8] rho, uint64 j, uint64 i, &[uint64] out) {
+    $var: Keccak k;
+    $var: Arr[uint8:34] seed;
+    $var: Arr[uint8:3] c;
+    $var: uint64 n <- 0; $var: uint64 d1 <- 0; $var: uint64 d2 <- 0;
+    $while (n < 32) { seed[n] <- rho[n]; n += 1; }
+    seed[32] <- j as uint8; seed[33] <- i as uint8;
+    shake_init(&k, 128);
+    keccak_absorb(&k, seed[0:34]);
+    n <- 0;
+    $while (n < 256) {
+        keccak_squeeze(&k, c[0:3]);
+        d1 <- (c[0] as uint64) + 256 * ((c[1] as uint64) & 15);
+        d2 <- ((c[1] as uint64) >&s 4) + 16 * (c[2] as uint64);
+        $if (d1 < LK_Q) { out[n] <- d1; n += 1; }
+        $if (d2 < LK_Q && n < 256) { out[n] <- d2; n += 1; }
+    }
+    keccak_wipe(&k);
+    $ret;
+}
+
+# SamplePolyCBD (algorithm 8) over PRF_eta(s, b) = SHAKE256(s || b) of 64 eta bytes
+$fn:"lk_sample_cbd"(&[uint8] s, uint64 b, uint64 eta, &[uint64] out) {
+    $var: Keccak k;
+    $var: Arr[uint8:1] bb;
+    $var: Arr[uint8:192] buf;
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 x <- 0; $var: uint64 y <- 0; $var: uint64 pos <- 0;
+    bb[0] <- b as uint8;
+    shake_init(&k, 256);
+    keccak_absorb(&k, s);
+    keccak_absorb(&k, bb[0:1]);
+    keccak_squeeze(&k, buf[0:64 * eta]);
+    $while (i < 256) {
+        x <- 0; y <- 0; j <- 0;
+        $while (j < eta) {
+            pos <- 2 * i * eta + j;
+            x += ((buf[pos // 8] as uint64) >&s (pos % 8)) & 1;
+            pos <- 2 * i * eta + eta + j;
+            y += ((buf[pos // 8] as uint64) >&s (pos % 8)) & 1;
+            j += 1;
+        }
+        out[i] <- lk_sub(x, y);
+        i += 1;
+    }
+    keccak_wipe(&k);
+    secure_zero_u8(buf[0:192]);
+    $ret;
+}
+
+# ByteEncode_d (algorithm 5): 256 coefficients of d bits, little endian bit order, into 32 d bytes
+$fn:"lk_encode"(&[uint64] f, uint64 d, &[uint8] out) {
+    $var: uint64 i <- 0; $var: uint64 b <- 0; $var: uint64 p <- 0;
+    $while (i < 32 * d) { out[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < 256) {
+        b <- 0;
+        $while (b < d) {
+            p <- i * d + b;
+            out[p // 8] <- ((out[p // 8] as uint64) | (((f[i] >&s b) & 1) <&s (p % 8))) as uint8;
+            b += 1;
+        }
+        i += 1;
+    }
+    $ret;
+}
+
+# ByteDecode_d (algorithm 6); for d = 12 the values are NOT reduced here (callers check them with lk_modulus_ok)
+$fn:"lk_decode"(&[uint8] src, uint64 d, &[uint64] f) {
+    $var: uint64 i <- 0; $var: uint64 b <- 0; $var: uint64 p <- 0; $var: uint64 v <- 0;
+    $while (i < 256) {
+        v <- 0; b <- 0;
+        $while (b < d) {
+            p <- i * d + b;
+            v <- v | ((((src[p // 8] as uint64) >&s (p % 8)) & 1) <&s b);
+            b += 1;
+        }
+        f[i] <- v;
+        i += 1;
+    }
+    $ret;
+}
+
+# 1 when every decoded 12 bit coefficient is below q (the encapsulation key modulus check, section 7.2)
+$fn:"lk_modulus_ok"(&[uint64] f) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 bad <- 0;
+    $while (i < 256) { bad |= ct_ge_u64(f[i], LK_Q); i += 1; }
+    $ret bad ^ 1;
+}
+
+# Compress_d and Decompress_d (equations 4.7 and 4.8)
+$fn:"lk_compress"(uint64 x, uint64 d) -> uint64 {
+    $ret lk_div_q((x <&s d) + 1664) & ((1 <&s d) - 1);
+}
+$fn:"lk_decompress"(uint64 y, uint64 d) -> uint64 {
+    $ret (y * LK_Q + (1 <&s (d - 1))) >&s d;
+}

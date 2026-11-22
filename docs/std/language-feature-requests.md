@@ -321,3 +321,10 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **octal integer literals** (`0o600`): rejected as malformed, file modes are written in decimal or hexadecimal.
 * **a struct in a function frame is limited to 65536 bytes**: `PortIo` carries a 4096 byte simulated port table (ports 0 to 0xFFF) instead of the full 65536; a larger table needs `$static` storage declared by the caller.
 * **a conditional expression** (`cond ? a : b`) would shorten the width and direction selections of the MMIO and port I/O accessors (`$if` blocks are used).
+
+## Requests recorded by the advanced schemes stub removal (std/crypto advanced_schemes)
+
+* **integer widths above 16 limbs (1024 bits) in the big integer library, Montgomery contexts and a 64 by 64 to 128 bit multiply intrinsic**: Paillier (modulus at least 2048 bits, working modulus n^2 of 4096 bits), RSA key generation, OAEP and PSS (2048 bit moduli) and DSA verification cannot be written on `bn_*`; the reduction is shift and subtract (about 20k word operations per 256 bit product), which also makes a pairing (BN254 or BLS12-381 tower, Miller loop, final exponentiation) too slow to be useful.
+* **floating point with defined rounding in `$const_time` code** (FN-DSA / Falcon signing uses FFT sampling over binary64; CKKS encoding needs complex arithmetic): not expressible, so those entries stay open.
+* **a volatile or non-elidable store form for general (non `secure_zero`) secret copies and a secret-typed array element**: the lattice and hash-based code wipes with `secure_zero_*`; the sampling loops branch on secret-derived rejection flags as the standards do.
+* **recursion depth and frame size queries / a larger default stack for the unit runner**: ML-DSA signing (about 90 KiB of locals for the largest set) and SLH-DSA tree recursion run on the stack of the test runner; a documented stack bound would let the code size its buffers instead of relying on the default.

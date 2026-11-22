@@ -1,0 +1,63 @@
+$lang: 1;
+# psi.vtra : private set intersection by commutative blinding over ristretto255 (docs 4.7, semi-honest DH-PSI).
+#   zk_psi_hash_to_point(&[uint8] element, &[uint8] out32)           first valid ristretto encoding of SHAKE256("Vetra.PSI.v1" || counter || element)
+#   zk_psi_blind(&[uint8] element, &[uint8] key32, &[uint8] out32) -> status          k H(element)
+#   zk_psi_reblind(&[uint8] blinded32, &[uint8] key32, &[uint8] out32) -> status      k P; refuses a non canonical point or the identity
+#   zk_psi_intersect(&[uint8] a, na, &[uint8] b, nb, &[uint8] flags_out) -> count     double blinded 32 byte values; flags_out[i] = 1 when a[i] occurs in b (every pair is compared in constant time)
+# A party blinds its own elements with key a, the peer re-blinds them with key b (and the other way round): k_a k_b H(x) is the same point for equal elements, whatever the order.
+$import: $cr::core::ct;
+$import: $cr::core::secret;
+$import: $cr::primitives;
+$import: ../proof_computation_errors;
+$import: ./ristretto;
+
+$fn:"zk_psi_hash_to_point"(&[uint8] element, &[uint8] out) {
+    $var: Keccak k; $var: Arr[uint8:2] ctr; $var: Arr[uint64:16] p; $var: uint64 n <- 0;
+    $while (1 == 1) {
+        ctr[0] <- (n & 255) as uint8; ctr[1] <- ((n >&s 8) & 255) as uint8;
+        shake_init(&k, 256);
+        keccak_absorb(&k, "Vetra.PSI.v1"); keccak_absorb(&k, ctr[0:2]); keccak_absorb(&k, element);
+        keccak_squeeze(&k, out[0:32]);
+        out[31] <- out[31] & 127; out[0] <- out[0] & 254;
+        $if (zg_decode(p[0:16], out[0:32]) == 0) { $ret; }
+        n += 1;
+    }
+    $ret;
+}
+$fn:"zk_psi_blind"(&[uint8] element, &[uint8] key, &[uint8] out) -> int64 {
+    $var: Arr[uint8:32] h; $var: Arr[uint64:16] p; $var: Arr[uint64:16] q;
+    $if (zs_check(key) != 0 || out.len != 32) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    zk_psi_hash_to_point(element, h[0:32]);
+    zg_decode(p[0:16], h[0:32]);
+    zg_mul(q[0:16], key, p[0:16]);
+    zg_encode(out, q[0:16]);
+    secure_zero_u64(q[0:16]);
+    $ret 0;
+}
+$fn:"zk_psi_reblind"(&[uint8] blinded, &[uint8] key, &[uint8] out) -> int64 {
+    $var: Arr[uint8:32] idn; $var: Arr[uint64:16] p; $var: Arr[uint64:16] q; $var: uint64 i <- 0;
+    $if (zs_check(key) != 0 || out.len != 32) { $ret ERR_ZK_MPC_FHE_FIELD_ELEMENT_OVERFLOW; }
+    $if (blinded.len != 32 || zg_decode(p[0:16], blinded) != 0) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    $while (i < 32) { idn[i] <- 0; i += 1; }
+    $if (constant_time_compare(blinded, idn[0:32])) { $ret ERR_ZK_MPC_FHE_INVALID_POINT; }
+    zg_mul(q[0:16], key, p[0:16]);
+    zg_encode(out, q[0:16]);
+    secure_zero_u64(q[0:16]);
+    $ret 0;
+}
+$fn:"zk_psi_intersect"(&[uint8] a, uint64 na, &[uint8] b, uint64 nb, &[uint8] flags) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 hit <- 0; $var: uint64 count <- 0;
+    $if (a.len != 32 * na || b.len != 32 * nb || flags.len != na) { $ret ERR_MPC_PSI_SET_TOO_LARGE; }
+    $if (na > 1048576 || nb > 1048576) { $ret ERR_MPC_PSI_SET_TOO_LARGE; }
+    $while (i < na) {
+        hit <- 0; j <- 0;
+        $while (j < nb) {
+            hit |= ct_choice_from_u8(constant_time_compare(a[32 * i:32 * i + 32], b[32 * j:32 * j + 32]) as uint64);
+            j += 1;
+        }
+        flags[i] <- hit as uint8;
+        count += hit;
+        i += 1;
+    }
+    $ret count as int64;
+}
