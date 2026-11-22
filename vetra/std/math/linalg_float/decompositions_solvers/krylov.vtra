@@ -1,0 +1,119 @@
+$lang: 6;
+# linalg_float/decompositions_solvers/krylov.vtra : restarted GMRES with a Jacobi (diagonal) left preconditioner on a dense row major matrix.
+#   ldec_krylov_work_len(n) -> int64                       float64 entries of work that the solver needs
+#   ldec_solve_preconditioned_krylov_pipeline(n, a, b, x, work, &iters) -> int64
+#     solves a x = b to a relative preconditioned residual of 1e-10 (restart length min(n, 30), modified Gram-Schmidt with one
+#     re-orthogonalisation pass, Givens rotations on the Hessenberg columns); x starts at zero and receives the solution; iters counts inner steps.
+#     A zero diagonal entry uses the identity for that row. Status: 0, ADV_E_LENGTH, ADV_E_SINGULAR (non finite data or breakdown without
+#     convergence), LAF_E_NO_CONVERGENCE (after fifty restarts).
+$import: ../../advanced_math/common/gate;
+$const: int64 LAF_E_NO_CONVERGENCE <- 12254;
+$fn:"ldec_krylov_work_len"(int64 n) -> int64 {
+    $var: int64 m <- n;
+    $if (m > 30) { m <- 30; }
+    $ret (m + 1) * n + (m + 1) * m + 4 * (m + 1) + 2 * n;
+}
+$fn:"ldec_krylov_norm"(&[float64] v, int64 n) -> float64 {
+    $var: float64 s <- 0.0; $var: int64 i <- 0;
+    $while (i < n) { s <- s + v[i] * v[i]; i <- i + 1; }
+    $ret sqrt(s);
+}
+# w = minv * (a v)
+$fn:"ldec_krylov_apply"(&[float64] a, &[float64] minv, &[float64] v, &[float64] w, int64 n) {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: float64 s <- 0.0;
+    $while (i < n) { s <- 0.0; j <- 0; $while (j < n) { s <- s + a[i * n + j] * v[j]; j <- j + 1; } w[i] <- minv[i] * s; i <- i + 1; }
+}
+$fn:"ldec_solve_preconditioned_krylov_pipeline"(int64 n, &[float64] a, &[float64] b, &[float64] x, &[float64] work, &int64 iters) -> int64 {
+    $var: int64 m <- n; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 restart <- 0; $var: int64 total <- 0; $var: int64 pass <- 0;
+    $var: float64 s <- 0.0; $var: float64 beta <- 0.0; $var: float64 tol <- 0.0; $var: float64 hh <- 0.0; $var: float64 t <- 0.0; $var: float64 den <- 0.0;
+    $var: bool done <- false; $var: int64 used <- 0;
+    $if (m > 30) { m <- 30; }
+    $if (n < 1 || a.len < n * n || b.len < n || x.len < n || work.len < ldec_krylov_work_len(n)) { $ret ADV_E_LENGTH; }
+    $var: int64 o <- 0;
+    $var: &[float64] vv <- work[0:(m + 1) * n]; o <- (m + 1) * n;
+    $var: &[float64] h <- work[o:o + (m + 1) * m]; o <- o + (m + 1) * m;
+    $var: &[float64] cs <- work[o:o + m + 1]; o <- o + m + 1;
+    $var: &[float64] sn <- work[o:o + m + 1]; o <- o + m + 1;
+    $var: &[float64] g <- work[o:o + m + 1]; o <- o + m + 1;
+    $var: &[float64] y <- work[o:o + m + 1]; o <- o + m + 1;
+    $var: &[float64] w <- work[o:o + n]; o <- o + n;
+    $var: &[float64] minv <- work[o:o + n];
+    i <- 0;
+    $while (i < n) {
+        $if (a[i * n + i] != 0.0 && a[i * n + i] - a[i * n + i] == 0.0) { minv[i] <- 1.0 / a[i * n + i]; } $else { minv[i] <- 1.0; }
+        x[i] <- 0.0; i <- i + 1;
+    }
+    $var: float64 bn <- 0.0; i <- 0;
+    $while (i < n) { $if (b[i] - b[i] != 0.0) { $ret ADV_E_SINGULAR; } t <- minv[i] * b[i]; bn <- bn + t * t; i <- i + 1; }
+    bn <- sqrt(bn);
+    *iters <- 0;
+    $if (bn == 0.0) { $ret ADV_OK; }
+    tol <- 0.0000000001 * bn;
+    $while (restart < 50) {
+        # r = minv (b - a x) into vv[0]
+        i <- 0;
+        $while (i < n) {
+            s <- 0.0; j <- 0; $while (j < n) { s <- s + a[i * n + j] * x[j]; j <- j + 1; }
+            vv[i] <- minv[i] * (b[i] - s); i <- i + 1;
+        }
+        beta <- ldec_krylov_norm(vv[0:n], n);
+        $if (beta - beta != 0.0) { $ret ADV_E_SINGULAR; }
+        $if (beta <= tol) { $ret ADV_OK; }
+        i <- 0; $while (i < n) { vv[i] <- vv[i] / beta; i <- i + 1; }
+        i <- 0; $while (i <= m) { g[i] <- 0.0; i <- i + 1; }
+        g[0] <- beta;
+        done <- false; used <- 0; j <- 0;
+        $while (j < m && !done) {
+            ldec_krylov_apply(a, minv, vv[j * n:(j + 1) * n], w, n);
+            i <- 0; $while (i <= j) { h[i * m + j] <- 0.0; i <- i + 1; }
+            pass <- 0;
+            $while (pass < 2) {
+                i <- 0;
+                $while (i <= j) {
+                    s <- 0.0; k <- 0; $while (k < n) { s <- s + w[k] * vv[i * n + k]; k <- k + 1; }
+                    k <- 0; $while (k < n) { w[k] <- w[k] - s * vv[i * n + k]; k <- k + 1; }
+                    h[i * m + j] <- h[i * m + j] + s;
+                    i <- i + 1;
+                }
+                pass <- pass + 1;
+            }
+            hh <- ldec_krylov_norm(w, n);
+            h[(j + 1) * m + j] <- hh;
+            # rotations of the earlier columns
+            i <- 0;
+            $while (i < j) {
+                t <- cs[i] * h[i * m + j] + sn[i] * h[(i + 1) * m + j];
+                h[(i + 1) * m + j] <- 0.0 - sn[i] * h[i * m + j] + cs[i] * h[(i + 1) * m + j];
+                h[i * m + j] <- t;
+                i <- i + 1;
+            }
+            den <- sqrt(h[j * m + j] * h[j * m + j] + hh * hh);
+            $if (den <= 0.000000000000001 * beta) { $ret ADV_E_SINGULAR; }
+            cs[j] <- h[j * m + j] / den; sn[j] <- hh / den;
+            h[j * m + j] <- den; h[(j + 1) * m + j] <- 0.0;
+            g[j + 1] <- 0.0 - sn[j] * g[j]; g[j] <- cs[j] * g[j];
+            used <- j + 1; total <- total + 1;
+            $if (fabs(g[j + 1]) <= tol || hh <= 0.0000000000000001 * beta) { done <- true; }
+            $else {
+                k <- 0; $while (k < n) { vv[(j + 1) * n + k] <- w[k] / hh; k <- k + 1; }
+            }
+            j <- j + 1;
+        }
+        # back substitution on the used columns, x += V y
+        i <- used - 1;
+        $while (i >= 0) {
+            s <- g[i]; k <- i + 1;
+            $while (k < used) { s <- s - h[i * m + k] * y[k]; k <- k + 1; }
+            y[i] <- s / h[i * m + i];
+            i <- i - 1;
+        }
+        i <- 0;
+        $while (i < used) {
+            k <- 0; $while (k < n) { x[k] <- x[k] + y[i] * vv[i * n + k]; k <- k + 1; }
+            i <- i + 1;
+        }
+        *iters <- total;
+        restart <- restart + 1;
+    }
+    $ret LAF_E_NO_CONVERGENCE;
+}

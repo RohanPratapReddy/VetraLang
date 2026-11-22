@@ -2,11 +2,11 @@
 
 ## tensors (parts `tensors_autograd`, `tensors_core`, `tensors_float_ops`)
 
-Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 6001..6099). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are stubs answering the not-implemented status.
+Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 6001..6099). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are in the float parts (level six).
 
-dlc_numel, dlc_strides, dlc_ravel, dlc_broadcast, dlc_dtype_size, dlc_dtype_is_float, dlc_grad_exclusive, dlc_backward (stub).
+dlc_numel, dlc_strides, dlc_ravel, dlc_broadcast, dlc_dtype_size, dlc_dtype_is_float, dlc_grad_exclusive, dlc_tape_node, dlc_backward (scalar tape reverse mode, tensors/reverse.vtra).
 
-Float part `floatops` (language level 6): bit casts, small float codes (f16 bf16 fp8), elementwise and broadcast ops, matmul, reductions, series sin and cos (see the header of floatops.vtra). dlc_backward stays a stub.
+Float part `floatops` (language level 6): bit casts, small float codes (f16 bf16 fp8), elementwise and broadcast ops, matmul, reductions, series sin and cos (see the header of floatops.vtra). Reverse mode: dlc_tape_node and dlc_backward (reverse.vtra, scalar tape). Training pipelines: trn_loss_pipeline, trn_constraint_project, trn_distill, trn_lora_apply, trn_rl_rollout, trn_universal_step, trn_fit, trn_hpo_search, trn_mactf_train (pipelines.vtra). Serving: vll_engine_step, vll_grammar_*, vll_lora_load, vll_lora_delta, vll_disagg_handoff, vll_multimodal_preprocess, vll_mactf_rollout (engine.vtra). Layer streaming: alm_split_checkpoint, alm_stream_layer, alm_train_layerwise, alm_swarm_dispatch. Pipeline utilities: plu_lift_to_ppl, plu_migrate_pipeline, plu_save_pretrain, plu_load_pretrain, plu_vpu_run.
 
 ## layers (parts `layers`)
 
@@ -22,7 +22,7 @@ opt_pow_q16, opt_step_lr, opt_multistep_lr, opt_linear_warmup, opt_poly_lr, opt_
 
 ## precision and distributions (parts `precision_core`, `precision_distributions`)
 
-Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 6370..6399). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are stubs answering the not-implemented status.
+Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 6370..6399). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are in the float parts (level six).
 
 amp_scaler_init, amp_scale_update, amp_unscale_q16, amp_ckpt_segments, amp_dist_valid_probs, amp_autocast_f16 replaced by real functions (level six, float64).
 
@@ -30,7 +30,7 @@ Float part `dist` (language level 6): autocast round trips, inf checks, splitmix
 
 ## distributed (parts `distributed_collectives`, `distributed_core`)
 
-Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 6200..6239). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are stubs answering the not-implemented status.
+Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 6200..6239). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are in the float parts (level six).
 
 dist_group_check, dist_chunk_bounds, dist_ring_send_peer/recv_peer/chunk, dist_tp_shard, dist_pp_stage, dist_all_reduce replaced by real functions (level six, float64).
 
@@ -38,7 +38,7 @@ Float part `coll` (language level 6): in process ring all_reduce, broadcast, red
 
 ## domains (parts `domains_core`, `domains_floats`)
 
-Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 6240..6269). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are stubs answering the not-implemented status.
+Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 6240..6269). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are in the float parts (level six).
 
 vis_box_area, vis_iou_q16, vis_out_size, vis_nms_keep, vis_vocab_lookup, vis_resize replaced by real functions (level six, float64).
 
@@ -58,7 +58,7 @@ Facade `vpi.vtra`, parts `core` (integer codec and checks, errors 6400..6499) an
 
 ## quantization (parts `quantization_core`, `quantization_floats`)
 
-Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 9640..9659). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are stubs answering the not-implemented status.
+Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 9640..9659). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are in the float parts (level six).
 
 qnt_abs, qnt_max_abs, qnt_scale_q16, qnt_quantize, qnt_dequantize, qnt_quantize_row, qnt_pack_int4, qnt_unpack_int4, qnt_nf4_quantize replaced by real functions (level six, float64).
 
@@ -66,7 +66,7 @@ Float part `floats` (language level 6): asymmetric and per channel affine codes,
 
 ## model format (parts `model_format_core`, `model_format_tensor`)
 
-Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 8870..8889). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are stubs answering the not-implemented status.
+Import `$import: $sm::deep_learning::base;` (compile with `--root sm=<vetra>/std/ml_dl`). Status is an `int64` (0 success, else the band number 8870..8889). Reals are fixed point with 16 fraction bits (Q16) where the doc offers an integer form; floating point forms are in the float parts (level six).
 
 mdl_crc32c, mdl_magic_id, mdl_header_write, mdl_header_read, mdl_compress_of, mdl_aead_of, mdl_ecc_of, mdl_sharded_of, mdl_save replaced by real functions (level six, float64).
 

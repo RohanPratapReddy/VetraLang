@@ -11,7 +11,6 @@ $lang: 6;
 #   plu_moe_check(top_k, num_experts, capacity) -> int64                 ERR_PIP_MOE_ROUTER_INVALID
 #   plu_bind_check(&[uint64] adv, &[uint64] sig, count, a, s) -> int64   unique foreign key; ERR_PIP_BINDING_FK_CONFLICT
 #   plu_lifecycle_next(state, event) -> uint64                           0 created 1 running 2 paused 3 halted; events 0 start 1 pause 2 restart 3 hlt
-#   stubs ERR_PIP_NOT_IMPLEMENTED: plu_lift_to_ppl, plu_migrate_pipeline, plu_save_pretrain, plu_vpu_run
 
 $const: int64 ERR_PIP_MERMAID_SYNTAX <- 6130;
 $const: int64 ERR_PIP_GRAPH_CYCLE <- 6131;
@@ -37,11 +36,12 @@ $const: int64 ERR_PIP_VPU_STAGE_FAULT <- 6150;
 $const: int64 ERR_PIP_STREAM_STEP_FAIL <- 6151;
 $const: int64 ERR_PIP_NATIVE_LIFT_UNSAFE <- 6152;
 $const: int64 ERR_PIP_NATIVE_STAGE_HAZARD <- 6153;
-$const: int64 ERR_PIP_NOT_IMPLEMENTED <- 6199;
 $const: uint64 PLU_NEXUS_CONTROL_MAX <- 64;
 $const: uint64 PLU_LOW_PRIORITY_MAX <- 65536;
 $const: uint64 PLU_USER_INTR <- 0x00F2;
 
+$import: ./layered_inference;
+$import: ./training;
 $buf[uint64:64] plu_indeg;
 
 $fn:"plu_topo"(uint64 n, &[uint64] from, &[uint64] to, &[uint64] order) -> int64 {
@@ -161,7 +161,89 @@ $fn:"plu_lifecycle_next"(uint64 state, uint64 event) -> uint64 {
     $ret state;
 }
 
-$fn:"plu_lift_to_ppl"() -> int64 { $ret ERR_PIP_NOT_IMPLEMENTED; }
-$fn:"plu_migrate_pipeline"() -> int64 { $ret ERR_PIP_NOT_IMPLEMENTED; }
-$fn:"plu_save_pretrain"() -> int64 { $ret ERR_PIP_NOT_IMPLEMENTED; }
-$fn:"plu_vpu_run"() -> int64 { $ret ERR_PIP_NOT_IMPLEMENTED; }
+
+# plu_lift_to_ppl(n, &from, &to, &writes, &order, &stage, &nstages): schedule a node graph as pipeline stages; stage[i] is the length of the longest path into node i,
+#   order is a topological order, writes[i] the bit set of resources node i writes. Two nodes of one stage must not write the same resource:
+#   ERR_PIP_NATIVE_STAGE_HAZARD. ERR_PIP_NATIVE_LIFT_UNSAFE for no nodes or short slices, ERR_PIP_GRAPH_CYCLE and ERR_PIP_NODE_UNRESOLVED from the sort.
+$fn:"plu_lift_to_ppl"(uint64 n, &[uint64] from, &[uint64] to, &[uint64] writes, &[uint64] order, &[uint64] stage, &uint64 nstages) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 e <- 0; $var: uint64 u <- 0; $var: uint64 mx <- 0; $var: int64 st <- 0;
+    $if (n == 0 || writes.len < n || stage.len < n) { $ret ERR_PIP_NATIVE_LIFT_UNSAFE; }
+    st <- plu_topo(n, from, to, order);
+    $if (st != 0) { $ret st; }
+    i <- 0; $while (i < n) { stage[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < n) {
+        u <- order[i]; e <- 0;
+        $while (e < from.len) { $if (from[e] == u && stage[to[e]] < stage[u] + 1) { stage[to[e]] <- stage[u] + 1; } e += 1; }
+        i += 1;
+    }
+    i <- 0; $while (i < n) { $if (stage[i] > mx) { mx <- stage[i]; } i += 1; }
+    i <- 0;
+    $while (i < n) {
+        j <- i + 1;
+        $while (j < n) { $if (stage[i] == stage[j] && (writes[i] & writes[j]) != 0) { $ret ERR_PIP_NATIVE_STAGE_HAZARD; } j += 1; }
+        i += 1;
+    }
+    *nstages <- mx + 1;
+    $ret 0;
+}
+
+# plu_migrate_pipeline(&from, &to, &map, new_n): renumber the nodes of a graph (map[old] = new, injective, below new_n <= 64) in place.
+#   Any violation leaves the edges untouched: ERR_PIP_MIGRATION_ROLLBACK
+$fn:"plu_migrate_pipeline"(&[uint64] from, &[uint64] to, &[uint64] map, uint64 new_n) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 seen <- 0; $var: uint64 bit <- 0;
+    $if (new_n == 0 || new_n > 64 || to.len < from.len) { $ret ERR_PIP_MIGRATION_ROLLBACK; }
+    $while (i < map.len) {
+        $if (map[i] >= new_n) { $ret ERR_PIP_MIGRATION_ROLLBACK; }
+        bit <- 1 <&s map[i];
+        $if ((seen & bit) != 0) { $ret ERR_PIP_MIGRATION_ROLLBACK; }
+        seen <- seen | bit; i += 1;
+    }
+    i <- 0;
+    $while (i < from.len) { $if (from[i] >= map.len || to[i] >= map.len) { $ret ERR_PIP_MIGRATION_ROLLBACK; } i += 1; }
+    i <- 0;
+    $while (i < from.len) { from[i] <- map[from[i]]; to[i] <- map[to[i]]; i += 1; }
+    $ret 0;
+}
+
+# plu_save_pretrain(&words, &out, &len) / plu_load_pretrain(&data, &words, &n): container of a pretrained state vector: magic 0x4E525450, word count, the words
+#   (little endian), CRC32C of everything before; 12 + 8 count bytes. ERR_PIP_PRETRAIN_CORRUPT for a short buffer, bad magic or length, or a checksum mismatch
+$fn:"plu_put_le"(&[uint8] out, uint64 at, uint64 v, uint64 bytes) {
+    $var: uint64 i <- 0;
+    $while (i < bytes) { out[at + i] <- ((v >&s (8 * i)) & 255) as uint8; i += 1; }
+    $ret;
+}
+$fn:"plu_get_le"(&[uint8] d, uint64 at, uint64 bytes) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0;
+    $while (i < bytes) { v <- v | ((d[at + i] as uint64) <&s (8 * i)); i += 1; }
+    $ret v;
+}
+$fn:"plu_save_pretrain"(&[uint64] words, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 n <- words.len; $var: uint64 i <- 0; $var: uint64 body <- 8 + 8 * n;
+    $if (out.len < body + 4 || n > 0xFFFFFFFF) { $ret ERR_PIP_PRETRAIN_CORRUPT; }
+    plu_put_le(out, 0, 0x4E525450, 4); plu_put_le(out, 4, n, 4);
+    i <- 0; $while (i < n) { plu_put_le(out, 8 + 8 * i, words[i], 8); i += 1; }
+    plu_put_le(out, body, alm_crc32c(out[0:body]), 4);
+    *len <- body + 4;
+    $ret 0;
+}
+$fn:"plu_load_pretrain"(&[uint8] data, &[uint64] words, &uint64 n) -> int64 {
+    $var: uint64 cnt <- 0; $var: uint64 body <- 0; $var: uint64 i <- 0;
+    $if (data.len < 12 || plu_get_le(data, 0, 4) != 0x4E525450) { $ret ERR_PIP_PRETRAIN_CORRUPT; }
+    cnt <- plu_get_le(data, 4, 4);
+    $if (cnt > (data.len - 12) // 8) { $ret ERR_PIP_PRETRAIN_CORRUPT; }
+    body <- 8 + 8 * cnt;
+    $if (data.len != body + 4 || words.len < cnt) { $ret ERR_PIP_PRETRAIN_CORRUPT; }
+    $if (alm_crc32c(data[0:body]) != plu_get_le(data, body, 4)) { $ret ERR_PIP_PRETRAIN_CORRUPT; }
+    i <- 0; $while (i < cnt) { words[i] <- plu_get_le(data, 8 + 8 * i, 8); i += 1; }
+    *n <- cnt;
+    $ret 0;
+}
+
+# plu_vpu_run(host_present, &prog, &state): run a training program on the VPU host: ERR_PIP_VPU_HOST_MISSING without a host, ERR_PIP_VPU_STAGE_FAULT when the
+#   program (trn_run: NOP HALT MOV EPOCH SETSTEPS ACCUM OPTSTEP over state = step, epoch, steps per epoch, accumulation) faults
+$fn:"plu_vpu_run"(uint64 host_present, &[uint64] prog, &[uint64] state) -> int64 {
+    $if (host_present == 0) { $ret ERR_PIP_VPU_HOST_MISSING; }
+    $if (trn_run(prog, state) != 0) { $ret ERR_PIP_VPU_STAGE_FAULT; }
+    $ret 0;
+}

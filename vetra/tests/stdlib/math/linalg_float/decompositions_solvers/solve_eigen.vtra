@@ -1,0 +1,69 @@
+$lang: 6;
+# solve_eigen : float solvers of the decompositions module: preconditioned GMRES and Jacobi eigen decomposition.
+$import: $tk::testkit;
+$import: $sm::linalg_float::decompositions_solvers;
+$import: $sm::numerics::float;
+$buf[float64:9] a; $buf[float64:3] b; $buf[float64:3] x; $buf[float64:3000] wk;
+$buf[float64:1600] big; $buf[float64:40] bb; $buf[float64:40] bx;
+$buf[float64:25] t5; $buf[float64:5] ev; $buf[float64:25] vc; $buf[float64:30] ew;
+$fn:"m9"(float64 x) -> int64 { $ret num_lround(x * 1000000000.0); }
+$fn:"m6"(float64 x) -> int64 { $ret num_lround(x * 1000000.0); }
+$fn:"resid"(&[float64] a, &[float64] b, &[float64] x, int64 n) -> float64 {
+    $var: float64 m <- 0.0; $var: float64 s <- 0.0; $var: int64 i <- 0; $var: int64 j <- 0;
+    $while (i < n) { s <- b[i]; j <- 0; $while (j < n) { s <- s - a[i * n + j] * x[j]; j <- j + 1; } $if (fabs(s) > m) { m <- fabs(s); } i <- i + 1; }
+    $ret m;
+}
+$fn:"main"() -> int64 {
+    $var: int64 it <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 st <- 12345; $var: int64 k <- 0; $var: int64 k2 <- 0; $var: float64 r <- 0.0; $var: int64 sw <- 0; $var: float64 mx <- 0.0; $var: float64 s <- 0.0;
+    tk_init();
+    a[0] <- 4.0; a[1] <- 1.0; a[2] <- -1.0; a[3] <- 1.0; a[4] <- 3.0; a[5] <- 0.0; a[6] <- -1.0; a[7] <- 0.0; a[8] <- 2.0;
+    b[0] <- 1.0; b[1] <- 2.0; b[2] <- 3.0;
+    tk_i64(ldec_solve_preconditioned_krylov_pipeline(3, a[0:9], b[0:3], x[0:3], wk[0:3000], &it));
+    tk_str(" "); tk_i64(m9(x[0])); tk_str(" "); tk_i64(m9(x[1])); tk_str(" "); tk_i64(m9(x[2])); tk_str(" "); tk_i64(it <= 3); tk_nl();
+    # nonsymmetric diagonally dominant 40 by 40 with the restart path (pseudo random entries from an LCG)
+    i <- 0;
+    $while (i < 40) {
+        j <- 0;
+        $while (j < 40) {
+            st <- (st * 1103515245 + 12345) % 2147483648;
+            big[i * 40 + j] <- ((st // 65536) % 1000) as float64 / 1000.0 - 0.5;
+            j <- j + 1;
+        }
+        big[i * 40 + i] <- big[i * 40 + i] + 30.0 + i as float64; bb[i] <- 1.0 + i as float64; i <- i + 1;
+    }
+    tk_i64(ldec_solve_preconditioned_krylov_pipeline(40, big[0:1600], bb[0:40], bx[0:40], wk[0:3000], &it));
+    tk_str(" "); tk_i64(resid(big[0:1600], bb[0:40], bx[0:40], 40) < 0.0000001); tk_nl();
+    # a hard case beyond the restart: the work area is too small, a zero right hand side, a singular system
+    tk_i64(ldec_solve_preconditioned_krylov_pipeline(40, big[0:1600], bb[0:40], bx[0:40], wk[0:10], &it)); tk_str(" ");
+    b[0] <- 0.0; b[1] <- 0.0; b[2] <- 0.0; x[0] <- 7.0;
+    tk_i64(ldec_solve_preconditioned_krylov_pipeline(3, a[0:9], b[0:3], x[0:3], wk[0:3000], &it)); tk_str(" "); tk_i64(m6(x[0])); tk_str(" ");
+    a[0] <- 1.0; a[1] <- 1.0; a[2] <- 1.0; a[3] <- 1.0; a[4] <- 1.0; a[5] <- 1.0; a[6] <- 1.0; a[7] <- 1.0; a[8] <- 1.0; b[0] <- 1.0; b[1] <- 2.0; b[2] <- 3.0;
+    tk_i64(ldec_solve_preconditioned_krylov_pipeline(3, a[0:9], b[0:3], x[0:3], wk[0:3000], &it)); tk_nl();
+    # eigen: tridiagonal (2, -1) of order five has the eigenvalues 2 - 2 cos(k pi / 6)
+    i <- 0; $while (i < 25) { t5[i] <- 0.0; i <- i + 1; }
+    i <- 0; $while (i < 5) { t5[i * 5 + i] <- 2.0; $if (i < 4) { t5[i * 5 + i + 1] <- -1.0; t5[(i + 1) * 5 + i] <- -1.0; } i <- i + 1; }
+    tk_i64(ldec_eigh_jacobi(5, t5[0:25], ev[0:5], vc[0:25], ew[0:30], &sw));
+    i <- 0; $while (i < 5) { tk_str(" "); tk_i64(m9(ev[i])); i <- i + 1; } tk_nl();
+    # residual of every eigenpair and orthogonality of the vectors
+    mx <- 0.0; i <- 0;
+    $while (i < 5) {
+        j <- 0;
+        $while (j < 5) {
+            s <- 0.0; k <- 0;
+            $while (k < 5) { s <- s + t5[j * 5 + k] * vc[k * 5 + i]; k <- k + 1; }
+            s <- s - ev[i] * vc[j * 5 + i]; $if (fabs(s) > mx) { mx <- fabs(s); }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    tk_i64(mx < 0.000000000001); tk_str(" ");
+    mx <- 0.0; i <- 0;
+    $while (i < 5) { j <- 0; $while (j < 5) { s <- 0.0; k2 <- 0; $while (k2 < 5) { s <- s + vc[k2 * 5 + i] * vc[k2 * 5 + j]; k2 <- k2 + 1; } $if (i == j) { s <- s - 1.0; } $if (fabs(s) > mx) { mx <- fabs(s); } j <- j + 1; } i <- i + 1; }
+    tk_i64(mx < 0.000000000001); tk_nl();
+    # two by two: [[2,1],[1,2]] gives 1 and 3 with the vectors (1,-1) and (1,1) over sqrt 2
+    t5[0] <- 2.0; t5[1] <- 1.0; t5[2] <- 1.0; t5[3] <- 2.0;
+    tk_i64(ldec_eigh_jacobi(2, t5[0:4], ev[0:2], vc[0:4], ew[0:30], &sw)); tk_str(" "); tk_i64(m9(ev[0])); tk_str(" "); tk_i64(m9(ev[1])); tk_str(" ");
+    tk_i64(m6(vc[0])); tk_str(" "); tk_i64(m6(vc[2])); tk_str(" "); tk_i64(m6(vc[1])); tk_str(" "); tk_i64(m6(vc[3])); tk_nl();
+    t5[1] <- 2.0; tk_i64(ldec_eigh_jacobi(2, t5[0:4], ev[0:2], vc[0:4], ew[0:30], &sw)); tk_str(" "); tk_i64(ldec_eigh_jacobi(2, t5[0:4], ev[0:1], vc[0:4], ew[0:30], &sw)); tk_nl();
+    $ret tk_finish();
+}

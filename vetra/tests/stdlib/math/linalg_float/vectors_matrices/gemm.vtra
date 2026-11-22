@@ -1,0 +1,25 @@
+$lang: 6;
+# gemm : tiled product against a plain triple loop on exact integer data, a hand product and every status.
+$import: $tk::testkit;
+$import: $sm::linalg_float::vectors_matrices;
+$import: $sm::numerics::float;
+$buf[float64:210] a; $buf[float64:350] b; $buf[float64:15] c; $buf[float64:15] d; $buf[float64:6] s; $buf[float64:6] t; $buf[float64:4] u;
+$fn:"main"() -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: float64 x <- 0.0; $var: bool same <- true;
+    tk_init();
+    s[0] <- 1.0; s[1] <- 2.0; s[2] <- 3.0; s[3] <- 4.0; s[4] <- 5.0; s[5] <- 6.0; t[0] <- 7.0; t[1] <- 8.0; t[2] <- 9.0; t[3] <- 10.0; t[4] <- 11.0; t[5] <- 12.0;
+    tk_i64(vmat_execute_tiled_gemm_pipeline(s[0:6], 2, 3, t[0:6], 3, 2, u[0:4])); tk_str(" ");
+    tk_i64(num_lround(u[0])); tk_str(" "); tk_i64(num_lround(u[1])); tk_str(" "); tk_i64(num_lround(u[2])); tk_str(" "); tk_i64(num_lround(u[3])); tk_nl();
+    i <- 0; $while (i < 3) { k <- 0; $while (k < 70) { a[i * 70 + k] <- (i + k + 1) as float64; k <- k + 1; } i <- i + 1; }
+    k <- 0; $while (k < 70) { j <- 0; $while (j < 5) { b[k * 5 + j] <- (k - j) as float64; j <- j + 1; } k <- k + 1; }
+    tk_i64(vmat_execute_tiled_gemm_pipeline(a[0:210], 3, 70, b[0:350], 70, 5, c[0:15]));
+    tk_str(" "); tk_i64(num_lround(c[0])); tk_str(" "); tk_i64(num_lround(c[2 * 5 + 4])); tk_str(" "); tk_i64(num_lround(c[1 * 5 + 3])); tk_nl();
+    i <- 0;
+    $while (i < 3) { j <- 0; $while (j < 5) { x <- 0.0; k <- 0; $while (k < 70) { x <- x + a[i * 70 + k] * b[k * 5 + j]; k <- k + 1; } $if (x != c[i * 5 + j]) { same <- false; } j <- j + 1; } i <- i + 1; }
+    tk_i64(same); tk_nl();
+    tk_i64(vmat_execute_tiled_gemm_pipeline(a[0:210], 3, 70, b[0:350], 69, 5, c[0:15])); tk_str(" ");
+    tk_i64(vmat_execute_tiled_gemm_pipeline(a[0:210], 3, 70, b[0:350], 70, 5, c[0:14])); tk_str(" ");
+    tk_i64(vmat_execute_tiled_gemm_pipeline(a[0:210], 0 - 3, 70, b[0:350], 70, 5, c[0:15])); tk_str(" ");
+    tk_i64(vmat_execute_tiled_gemm_pipeline(a[0:210], 0, 0, b[0:350], 0, 5, c[0:15])); tk_nl();
+    $ret tk_finish();
+}

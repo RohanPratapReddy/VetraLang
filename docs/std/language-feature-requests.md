@@ -252,3 +252,23 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **local `$buf` arrays inside functions**: scratch arrays are module level buffers, so the pipelines are not reentrant (one run at a time per module); a function local fixed size array would remove the hidden state.
 * **float literals of 17 digits**: a literal whose digits do not fit in 53 bits (digits as an integer above 2^53) or whose decimal scale exceeds 22 is rejected, so the Gauss-Kronrod nodes and weights are written as a 15 digit literal plus a small correction (`0.995657163025808 + 8.0735527280689 * 1.0e-17`).
 * **module private function names**: a test helper named `build` clashed with a library function of the same name in std/core (`wrong number of arguments in call` inside an unrelated file); module private names would avoid the clash.
+
+## Stub removal wave 2(e) (std/math linalg, matrix_tensor, std/science physics, std/ml_dl)
+
+- **a float module under a level one facade**: the float64 parts of the linalg family (`std/math/linalg_float`) and the physics float part cannot live in the level one module folders (`linalg/...`) because a facade and its parts share one level and a deeper folder of another level is refused (ERR_PKG_VPI_BYPASS_FACADE for a sub-path import); request: a per-part level rule (a part of a higher level than its facade) so `linalg/decompositions_solvers/float` can sit next to its integer parts.
+- **local `$buf` or `Arr` scratch in a function body**: "declarations are not allowed inside a function body" for `$buf`; every pipeline that needs scratch (einsum labels, Groebner slots, Lindblad matrices) takes a caller work slice (documented sizes). Request: function local fixed size buffers.
+- **`else if` chains**: the language has no `$elif`; chains are written as nested `$else { $if ... }`.
+- **float literals beyond a decimal exponent of 22** are rejected (also `1.0e300`, `1.0e-300`), so infinity guards use `x - x != 0.0` and tiny pivots use `1.0e-20`.
+- **a function pointer table for BLAS and LAPACK**: `get_blas_funcs` and `get_lapack_funcs` resolve to the symbolic routine name (dtype prefix plus base name); a raw routine pointer needs the external call table (see the wave 1c request on stack and vector register arguments).
+- **float32 and complex arithmetic in the std profile**: the mixed precision product accumulates in compensated float64; float16 or float32 accumulators and complex float kernels stay blocked.
+- **classes and closures for the training API** (`UniversalTrainer` callbacks, `LossPipeline` from Mermaid text, generic models): the pipelines are flat functions over caller slices (linear and logistic models in `trn_fit`).
+- **integer promotion of UInt64 with signed integers** (`torch.promote_types`): no verified reference result was available, so the pair answers MTEN_E_DTYPE.
+
+## Requests recorded by the bus stub removal (std/systems/bus)
+
+* **closure bodies with statements**: a closure body is one expression, so stream sinks (`uart_channel_read_stream`, `can_bus_controller_receive_stream`, `gpio_pin_edge_stream`) can only return a computed value and cannot record what they saw; a block body (or a closure that may assign a captured variable) would let a sink collect frames and decide to close on a count.
+* **async handles and channels** (`$handle[Result[T, BusError]]`, `$chan[CanFrame]`, `$chan[GpioEvent]`, `$chan[I3cIbi]`, `$chan[$buf[u8]]`): every call is synchronous, waiting is virtual time in the models and `poll` in the host backend, and streams are closure sinks; a `$handle` type and channels would give the documented signatures and real overlap of a read stream with a write.
+* **`$list[T]`, `Option[T]`, tuples** in signatures (`transfer_chain($list[I2cTransaction])`, `read_jedec_id() -> (u8, u16)`, `receive_frame_timeout() -> Option[CanFrame]`): parallel slices and out parameters stand in; slices of structs as parameters would remove the parallel arrays of the chain and segment calls.
+* **`float32`** (`CanBitTiming.sample_point`, `PwmConfig.duty_cycle`, `uart_baud_error_percent`): sample points are permille integers and the baud error is in hundredths of a percent.
+* **a ternary or conditional expression** (`$if` as an expression): used in many one line helpers that now need a statement and a temporary.
+* **host access types**: `str` to NUL terminated path for `$sys_call` needs a copy into an array in every module (`bus_host_cpath`); a `$cstr` view or a path argument kind for the system call intrinsic would remove the copy and its 255 byte limit.

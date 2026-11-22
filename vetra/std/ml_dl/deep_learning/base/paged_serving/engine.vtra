@@ -1,0 +1,248 @@
+$lang: 6;
+# engine.vtra : serving engine step, grammar constrained decoding, multi LoRA, prefill to decode handoff, placeholder expansion and MACTF peer sampling (doc sections 1 to 11).
+#   vll_engine_step(&refs, &seq_len, &pending, &take, &nblocks, &tables, max_blocks, bt, budget, max_seqs, &scratch, &used) -> int64
+#       one iteration of continuous batching: vll_schedule picks the tokens, the KV blocks of every scheduled sequence grow to cover seq_len + take; when the pool is
+#       exhausted the last running sequence with blocks (a lower priority one) is preempted (blocks freed, seq_len and take zero, recomputed later); a sequence that still
+#       cannot grow is not run this step. tables holds max_blocks block ids per sequence, scratch at least max_blocks entries; used receives the tokens run.
+#       ERR_VLLM_SEQUENCE_TOO_LONG when a sequence needs more than max_blocks blocks, ERR_VLLM_ENGINE_NOT_READY for inconsistent slices
+#   vll_grammar_compile(pattern, &cls, &quant, &natoms) -> int64      regular pattern of atoms (literal, escape \x, ., [set], [^set] with ranges) each with an optional ? * + quantifier
+#       cls holds four 64 bit words (a 256 bit byte set) per atom, quant one word per atom (0 none, 1 ?, 2 *, 3 +); at most 63 atoms; ERR_VLLM_GRAMMAR_COMPILE_FAILED
+#   vll_grammar_start(natoms, &quant) -> uint64                       state set: bit i means atom i may be read next, bit natoms means the text so far is complete
+#   vll_grammar_step(set, byte, &cls, &quant, natoms) -> uint64       next state set (zero when the byte is not allowed)
+#   vll_grammar_accepts(set, natoms) -> uint64
+#   vll_grammar_mask(set, &cls, natoms, &mask) -> uint64              mask[b] = 1 when byte b may follow (256 entries), returns the count
+#   vll_lora_load(&meta, &alphas, &astore, &bstore, id, r, alpha, &a, &b, d_in, d_out, &slot) -> int64      meta holds four words per slot (id, rank, d_in, d_out); id zero is a free slot;
+#       loading an id again replaces its slot; the stores are split evenly into one region per slot; ERR_VLLM_ENGINE_NOT_READY when no slot is free or the adapter does not fit
+#   vll_lora_delta(&meta, &alphas, &astore, &bstore, id, &x, &y, &scratch) -> int64      y = y + (alpha / r) B (A x); ERR_VLLM_LORA_ADAPTER_NOT_FOUND; scratch at least r entries
+#   vll_kv_checksum(&kv, &table, n, block_floats) -> uint64           order dependent checksum of the blocks named by table
+#   vll_disagg_handoff(&src_kv, block_floats, &src_table, n, &dst_refs, &dst_kv, &dst_table, max_per_tick, &checksum) -> int64
+#       copies the blocks of a prefilled sequence into freshly allocated blocks of the decode pool and returns the checksum of the copy (equal to vll_kv_checksum of the source);
+#       ERR_VLLM_DISAGG_KV_HANDOFF_TIMEOUT when n exceeds the per tick transfer budget (nothing is allocated), ERR_VLLM_KV_BLOCK_EXHAUSTED when the decode pool is full
+#   vll_multimodal_preprocess(&tokens, image_token, &patches, &out, &out_len) -> int64      the k-th placeholder token is replaced by patches[k] copies; the placeholder count must equal patches.len
+#       (ERR_VLLM_MM_PREPROCESS_MISMATCH); ERR_VLLM_SEQUENCE_TOO_LONG when out is too small
+#   vll_mactf_rollout(&scores, kappa, u, &probs, &peer) -> int64      peer drawn from softmax(kappa score) by inverse cdf at u in [0, 1); ERR_VLLM_MACTF_KAPPA_DIVERGED for kappa negative, non finite or above 1000
+$import: ../layers;
+$import: ./core;
+$import: ./floats;
+
+$fn:"vll_engine_step"(&[uint64] refs, &[uint64] seq_len, &[uint64] pending, &[uint64] take, &[uint64] nblocks, &[uint64] tables, uint64 max_blocks, uint64 bt, uint64 budget, uint64 max_seqs, &[uint64] scratch, &uint64 used) -> int64 {
+    $var: uint64 n <- seq_len.len; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: uint64 need <- 0; $var: uint64 extra <- 0; $var: int64 st <- 0; $var: bool placed <- false; $var: bool retry <- true;
+    $var: uint64 total <- 0;
+    $if (pending.len != n || take.len != n || nblocks.len != n || bt == 0 || tables.len < n * max_blocks || scratch.len < max_blocks) { $ret ERR_VLLM_ENGINE_NOT_READY; }
+    vll_schedule(pending, take, budget, max_seqs);
+    i <- 0;
+    $while (i < n) {
+        $if (take[i] > 0) {
+            need <- vll_blocks_needed(seq_len[i] + take[i], bt);
+            $if (need > max_blocks) { $ret ERR_VLLM_SEQUENCE_TOO_LONG; }
+            extra <- 0;
+            $if (need > nblocks[i]) { extra <- need - nblocks[i]; }
+            placed <- true;
+            $if (extra > 0) {
+                placed <- false; retry <- true;
+                $while (retry) {
+                    st <- vll_alloc_seq(refs, extra, scratch);
+                    $if (st == 0) { placed <- true; retry <- false; }
+                    $else {
+                        # preempt the last running sequence below i that holds blocks
+                        j <- n; k <- n;
+                        $while (j > i + 1) { j -= 1; $if (nblocks[j] > 0 && k == n) { k <- j; } }
+                        $if (k == n) { retry <- false; }
+                        $else {
+                            j <- 0;
+                            $while (j < nblocks[k]) { vll_free(refs, tables[k * max_blocks + j]); j += 1; }
+                            nblocks[k] <- 0; seq_len[k] <- 0; take[k] <- 0;
+                        }
+                    }
+                }
+            }
+            $if (placed) {
+                j <- 0;
+                $while (j < extra) { tables[i * max_blocks + nblocks[i] + j] <- scratch[j]; j += 1; }
+                nblocks[i] += extra; seq_len[i] += take[i];
+            } $else { take[i] <- 0; }
+        }
+        i += 1;
+    }
+    i <- 0; $while (i < n) { total += take[i]; i += 1; }
+    *used <- total;
+    $ret 0;
+}
+
+$fn:"vll_cls_has"(&[uint64] cls, uint64 atom, uint64 b) -> bool {
+    $ret ((cls[atom * 4 + (b // 64)] >&s (b % 64)) & 1) == 1;
+}
+$fn:"vll_cls_add"(&[uint64] cls, uint64 atom, uint64 b) {
+    cls[atom * 4 + (b // 64)] <- cls[atom * 4 + (b // 64)] | (1 <&s (b % 64));
+    $ret;
+}
+$fn:"vll_grammar_compile"(str pattern, &[uint64] cls, &[uint64] quant, &uint64 natoms) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 c <- 0; $var: uint64 lo <- 0; $var: uint64 hi <- 0; $var: uint64 b <- 0; $var: bool neg <- false; $var: bool any <- false;
+    $var: uint64 cap <- quant.len;
+    $if (cap > 63) { cap <- 63; }
+    $if (cls.len < cap * 4) { cap <- cls.len // 4; }
+    $while (i < pattern.len) {
+        $if (k >= cap) { $ret ERR_VLLM_GRAMMAR_COMPILE_FAILED; }
+        b <- 0; $while (b < 4) { cls[k * 4 + b] <- 0; b += 1; }
+        quant[k] <- 0;
+        c <- pattern[i] as uint64;
+        $if (c == 42 || c == 43 || c == 63 || c == 40 || c == 41 || c == 124 || c == 123 || c == 125 || c == 93) { $ret ERR_VLLM_GRAMMAR_COMPILE_FAILED; }
+        $if (c == 46) { b <- 0; $while (b < 256) { vll_cls_add(cls, k, b); b += 1; } i += 1; }
+        $else { $if (c == 92) {
+            $if (i + 1 >= pattern.len) { $ret ERR_VLLM_GRAMMAR_COMPILE_FAILED; }
+            vll_cls_add(cls, k, pattern[i + 1] as uint64); i += 2;
+        } $else { $if (c == 91) {
+            i += 1; neg <- false; any <- false;
+            $if (i < pattern.len && pattern[i] == 94) { neg <- true; i += 1; }
+            $while (i < pattern.len && pattern[i] != 93) {
+                lo <- pattern[i] as uint64;
+                $if (lo == 92) { i += 1; $if (i >= pattern.len) { $ret ERR_VLLM_GRAMMAR_COMPILE_FAILED; } lo <- pattern[i] as uint64; }
+                hi <- lo;
+                $if (i + 2 < pattern.len && pattern[i + 1] == 45 && pattern[i + 2] != 93) {
+                    hi <- pattern[i + 2] as uint64;
+                    $if (hi < lo) { $ret ERR_VLLM_GRAMMAR_COMPILE_FAILED; }
+                    i += 2;
+                }
+                b <- lo; $while (b <= hi) { vll_cls_add(cls, k, b); b += 1; }
+                any <- true; i += 1;
+            }
+            $if (i >= pattern.len || !any) { $ret ERR_VLLM_GRAMMAR_COMPILE_FAILED; }
+            i += 1;
+            $if (neg) { b <- 0; $while (b < 4) { cls[k * 4 + b] <- ~cls[k * 4 + b]; b += 1; } }
+        } $else { vll_cls_add(cls, k, c); i += 1; } } }
+        $if (i < pattern.len) {
+            c <- pattern[i] as uint64;
+            $if (c == 63) { quant[k] <- 1; i += 1; }
+            $else { $if (c == 42) { quant[k] <- 2; i += 1; } $else { $if (c == 43) { quant[k] <- 3; i += 1; } } }
+        }
+        k += 1;
+    }
+    *natoms <- k;
+    $ret 0;
+}
+
+$fn:"vll_grammar_closure"(uint64 set, uint64 j0, uint64 natoms, &[uint64] quant) -> uint64 {
+    $var: uint64 j <- j0; $var: uint64 s <- set | (1 <&s j);
+    $while (j < natoms && (quant[j] == 1 || quant[j] == 2)) { j += 1; s <- s | (1 <&s j); }
+    $ret s;
+}
+$fn:"vll_grammar_start"(uint64 natoms, &[uint64] quant) -> uint64 { $ret vll_grammar_closure(0, 0, natoms, quant); }
+$fn:"vll_grammar_step"(uint64 set, uint64 byte, &[uint64] cls, &[uint64] quant, uint64 natoms) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 next <- 0;
+    $while (i < natoms) {
+        $if (((set >&s i) & 1) == 1 && vll_cls_has(cls, i, byte)) {
+            $if (quant[i] >= 2) { next <- next | (1 <&s i); }
+            next <- vll_grammar_closure(next, i + 1, natoms, quant);
+        }
+        i += 1;
+    }
+    $ret next;
+}
+$fn:"vll_grammar_accepts"(uint64 set, uint64 natoms) -> uint64 { $ret (set >&s natoms) & 1; }
+$fn:"vll_grammar_mask"(uint64 set, &[uint64] cls, uint64 natoms, &[uint8] mask) -> uint64 {
+    $var: uint64 b <- 0; $var: uint64 i <- 0; $var: uint64 cnt <- 0; $var: bool ok <- false;
+    $while (b < 256 && b < mask.len) {
+        ok <- false; i <- 0;
+        $while (i < natoms) { $if (((set >&s i) & 1) == 1 && vll_cls_has(cls, i, b)) { ok <- true; } i += 1; }
+        $if (ok) { mask[b] <- 1; cnt += 1; } $else { mask[b] <- 0; }
+        b += 1;
+    }
+    $ret cnt;
+}
+
+$fn:"vll_lora_find"(&[uint64] meta, uint64 id) -> uint64 {
+    $var: uint64 s <- 0;
+    $if (id == 0) { $ret VLL_NO_BLOCK; }
+    $while (s * 4 + 3 < meta.len) { $if (meta[s * 4] == id) { $ret s; } s += 1; }
+    $ret VLL_NO_BLOCK;
+}
+$fn:"vll_lora_load"(&[uint64] meta, &[float64] alphas, &[float64] astore, &[float64] bstore, uint64 id, uint64 r, float64 alpha, &[float64] a, &[float64] b, uint64 d_in, uint64 d_out, &uint64 slot) -> int64 {
+    $var: uint64 slots <- meta.len // 4; $var: uint64 s <- 0; $var: uint64 i <- 0; $var: uint64 ca <- 0; $var: uint64 cb <- 0;
+    $if (id == 0 || r == 0 || d_in == 0 || d_out == 0 || slots == 0 || alphas.len < slots || a.len < r * d_in || b.len < d_out * r) { $ret ERR_VLLM_ENGINE_NOT_READY; }
+    ca <- astore.len // slots; cb <- bstore.len // slots;
+    $if (r * d_in > ca || d_out * r > cb) { $ret ERR_VLLM_ENGINE_NOT_READY; }
+    s <- vll_lora_find(meta, id);
+    $if (s == VLL_NO_BLOCK) { s <- vll_lora_find(meta, 0); }
+    $if (s == VLL_NO_BLOCK) {
+        i <- 0; $while (i < slots && s == VLL_NO_BLOCK) { $if (meta[i * 4] == 0) { s <- i; } i += 1; }
+    }
+    $if (s == VLL_NO_BLOCK) { $ret ERR_VLLM_ENGINE_NOT_READY; }
+    meta[s * 4] <- id; meta[s * 4 + 1] <- r; meta[s * 4 + 2] <- d_in; meta[s * 4 + 3] <- d_out; alphas[s] <- alpha;
+    i <- 0; $while (i < r * d_in) { astore[s * ca + i] <- a[i]; i += 1; }
+    i <- 0; $while (i < d_out * r) { bstore[s * cb + i] <- b[i]; i += 1; }
+    *slot <- s;
+    $ret 0;
+}
+$fn:"vll_lora_delta"(&[uint64] meta, &[float64] alphas, &[float64] astore, &[float64] bstore, uint64 id, &[float64] x, &[float64] y, &[float64] scratch) -> int64 {
+    $var: uint64 s <- vll_lora_find(meta, id); $var: uint64 slots <- meta.len // 4; $var: uint64 r <- 0; $var: uint64 din <- 0; $var: uint64 dout <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $var: uint64 ca <- 0; $var: uint64 cb <- 0; $var: float64 acc <- 0.0; $var: float64 sc <- 0.0;
+    $if (s == VLL_NO_BLOCK) { $ret ERR_VLLM_LORA_ADAPTER_NOT_FOUND; }
+    r <- meta[s * 4 + 1]; din <- meta[s * 4 + 2]; dout <- meta[s * 4 + 3];
+    $if (x.len != din || y.len != dout || scratch.len < r) { $ret ERR_VLLM_ENGINE_NOT_READY; }
+    ca <- astore.len // slots; cb <- bstore.len // slots; sc <- alphas[s] / (r as float64);
+    i <- 0;
+    $while (i < r) { acc <- 0.0; j <- 0; $while (j < din) { acc <- acc + astore[s * ca + i * din + j] * x[j]; j += 1; } scratch[i] <- acc; i += 1; }
+    i <- 0;
+    $while (i < dout) { acc <- 0.0; j <- 0; $while (j < r) { acc <- acc + bstore[s * cb + i * r + j] * scratch[j]; j += 1; } y[i] <- y[i] + sc * acc; i += 1; }
+    $ret 0;
+}
+
+$fn:"vll_kv_checksum"(&[float64] kv, &[uint64] table, uint64 n, uint64 bf) -> uint64 {
+    $var: uint64 h <- 1469598103934665603; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: float64 v <- 0.0; $var: uint64 bits <- 0;
+    $while (i < n) {
+        j <- 0;
+        $while (j < bf) {
+            v <- kv[table[i] * bf + j]; bits <- *(&v as &uint64);
+            h <- (h ^ bits) * 1099511628211;
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret h;
+}
+$fn:"vll_disagg_handoff"(&[float64] src, uint64 bf, &[uint64] st, uint64 n, &[uint64] refs, &[float64] dst, &[uint64] dt, uint64 per_tick, &uint64 checksum) -> int64 {
+    $var: int64 r <- 0; $var: uint64 i <- 0; $var: uint64 j <- 0;
+    $if (bf == 0 || st.len < n || dt.len < n) { $ret ERR_VLLM_ENGINE_NOT_READY; }
+    $if (n > per_tick) { $ret ERR_VLLM_DISAGG_KV_HANDOFF_TIMEOUT; }
+    i <- 0; $while (i < n) { $if ((st[i] + 1) * bf > src.len) { $ret ERR_VLLM_ENGINE_NOT_READY; } i += 1; }
+    r <- vll_alloc_seq(refs, n, dt);
+    $if (r != 0) { $ret r; }
+    i <- 0; $while (i < n) { $if ((dt[i] + 1) * bf > dst.len) { $ret ERR_VLLM_ENGINE_NOT_READY; } i += 1; }
+    i <- 0;
+    $while (i < n) { j <- 0; $while (j < bf) { dst[dt[i] * bf + j] <- src[st[i] * bf + j]; j += 1; } i += 1; }
+    *checksum <- vll_kv_checksum(dst, dt, n, bf);
+    $ret 0;
+}
+
+$fn:"vll_multimodal_preprocess"(&[uint64] tokens, uint64 image_token, &[uint64] patches, &[uint64] out, &uint64 out_len) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 n <- 0; $var: uint64 p <- 0;
+    $while (i < tokens.len) { $if (tokens[i] == image_token) { k += 1; } i += 1; }
+    $if (k != patches.len) { $ret ERR_VLLM_MM_PREPROCESS_MISMATCH; }
+    i <- 0; k <- 0;
+    $while (i < tokens.len) {
+        $if (tokens[i] == image_token) {
+            p <- 0;
+            $while (p < patches[k]) { $if (n >= out.len) { $ret ERR_VLLM_SEQUENCE_TOO_LONG; } out[n] <- image_token; n += 1; p += 1; }
+            k += 1;
+        } $else {
+            $if (n >= out.len) { $ret ERR_VLLM_SEQUENCE_TOO_LONG; }
+            out[n] <- tokens[i]; n += 1;
+        }
+        i += 1;
+    }
+    *out_len <- n;
+    $ret 0;
+}
+
+$fn:"vll_mactf_rollout"(&[float64] scores, float64 kappa, float64 u, &[float64] probs, &uint64 peer) -> int64 {
+    $var: uint64 i <- 0; $var: int64 st <- 0;
+    $if (kappa != kappa || kappa < 0.0 || kappa > 1000.0) { $ret ERR_VLLM_MACTF_KAPPA_DIVERGED; }
+    $if (scores.len == 0 || probs.len < scores.len || !(u >= 0.0) || u >= 1.0) { $ret ERR_VLLM_INVALID_SAMPLING_PARAMS; }
+    $var: &[float64] pv <- probs[0:scores.len];
+    i <- 0; $while (i < scores.len) { pv[i] <- kappa * scores[i]; i += 1; }
+    $var: float64 mx <- pv[0]; i <- 0; $while (i < scores.len) { $if (pv[i] > mx) { mx <- pv[i]; } i += 1; }
+    $var: float64 sum <- 0.0; i <- 0; $while (i < scores.len) { pv[i] <- lay_exp(pv[i] - mx); sum <- sum + pv[i]; i += 1; }
+    i <- 0; $while (i < scores.len) { pv[i] <- pv[i] / sum; i += 1; }
+    *peer <- vll_sample(pv, u);
+    $ret st;
+}

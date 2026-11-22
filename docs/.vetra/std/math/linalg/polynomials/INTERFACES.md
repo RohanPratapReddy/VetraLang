@@ -9,4 +9,5 @@ Facade `../linalg_polynomials.vtra`, parts `intpoly`, `surface` in this folder. 
 | `Vec[T]`, `Mat[T]`, `Poly[T]` | caller owned `&[int64]` slices, row major, explicit dimensions | generics, allocation |
 | exported types and classes | names kept as data in `surface` (`poly_surface_name(i)`, `poly_surface_kind(i)`) | the real types |
 
-Built: integer polynomial arithmetic, composition, monic division, gcd mod p, resultant, Chebyshev, Hermite, Laguerre families. Prefix of the functions: `poly_`. Gated entries answer `ADV_E_GATE`.
+Built: integer polynomial arithmetic, composition, monic division, gcd mod p, resultant, Chebyshev, Hermite, Laguerre families. Prefix of the functions: `poly_`.
+Also built here: `poly_mon_pack` and `poly_execute_groebner_buchberger_pipeline` (Buchberger over GF(p), grevlex, packed monomials of 8 bits per variable).

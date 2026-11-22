@@ -9,4 +9,4 @@ Facade `../linalg_decompositions_solvers.vtra`, parts `exact`, `surface` in this
 | `Vec[T]`, `Mat[T]`, `Poly[T]` | caller owned `&[int64]` slices, row major, explicit dimensions | generics, allocation |
 | exported types and classes | names kept as data in `surface` (`ldec_surface_name(i)`, `ldec_surface_kind(i)`) | the real types |
 
-Built: fraction free solve and rank, inverse mod p, LU, Cholesky, power iteration (Q32.32). Prefix of the functions: `ldec_`. Gated entries answer `ADV_E_GATE_DECOMP`.
+Built: fraction free solve and rank, inverse mod p, LU, Cholesky, power iteration (Q32.32). Prefix of the functions: `ldec_`.

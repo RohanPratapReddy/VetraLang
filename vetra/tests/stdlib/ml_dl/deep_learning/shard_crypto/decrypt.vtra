@@ -1,0 +1,24 @@
+$lang: 6;
+# decrypt : shard decryption against the RFC 8439 section 2.8.2 tag, a seal and open round trip, tampering and length checks.
+$import: $tk::testkit;
+$import: $cr::primitives;
+$import: $sm::deep_learning::shard_crypto;
+$buf[uint8:32] key; $buf[uint8:12] nonce; $buf[uint8:12] aad; $buf[uint8:114] pt; $buf[uint8:114] ct; $buf[uint8:16] tag; $buf[uint8:114] back;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: str msg <- "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    tk_init();
+    i <- 0; $while (i < 32) { key[i] <- (128 + i) as uint8; i += 1; }
+    nonce[0] <- 7; nonce[1] <- 0; nonce[2] <- 0; nonce[3] <- 0; i <- 4; $while (i < 12) { nonce[i] <- (64 + i - 4) as uint8; i += 1; }
+    aad[0] <- 80; aad[1] <- 81; aad[2] <- 82; aad[3] <- 83; i <- 4; $while (i < 12) { aad[i] <- (192 + i - 4) as uint8; i += 1; }
+    i <- 0; $while (i < 114) { pt[i] <- msg[i]; i += 1; }
+    tk_i64(chacha_poly_seal(key[0:32], nonce[0:12], aad[0:12], pt[0:114], ct[0:114], tag[0:16])); tk_str(" "); tk_hexbytes(tag[0:16]); tk_nl();
+    tk_i64(alm_decrypt_shard(key[0:32], nonce[0:12], aad[0:12], ct[0:114], tag[0:16], back[0:114])); tk_str(" ");
+    i <- 0; $while (i < 114 && back[i] == pt[i]) { i += 1; } tk_u64(i); tk_nl();
+    ct[5] <- ct[5] ^ 1; tk_i64(alm_decrypt_shard(key[0:32], nonce[0:12], aad[0:12], ct[0:114], tag[0:16], back[0:114])); tk_str(" ");
+    ct[5] <- ct[5] ^ 1; aad[0] <- 0; tk_i64(alm_decrypt_shard(key[0:32], nonce[0:12], aad[0:12], ct[0:114], tag[0:16], back[0:114])); tk_str(" ");
+    aad[0] <- 80; tag[15] <- tag[15] ^ 128; tk_i64(alm_decrypt_shard(key[0:32], nonce[0:12], aad[0:12], ct[0:114], tag[0:16], back[0:114])); tk_str(" ");
+    tag[15] <- tag[15] ^ 128;
+    tk_i64(alm_decrypt_shard(key[0:31], nonce[0:12], aad[0:12], ct[0:114], tag[0:16], back[0:114])); tk_str(" "); tk_i64(alm_decrypt_shard(key[0:32], nonce[0:12], aad[0:12], ct[0:114], tag[0:15], back[0:114])); tk_str(" ");
+    tk_i64(alm_decrypt_shard(key[0:32], nonce[0:12], aad[0:12], ct[0:114], tag[0:16], back[0:100])); tk_nl();
+    $ret tk_finish();
+}

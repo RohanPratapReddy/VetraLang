@@ -1,0 +1,89 @@
+# linalg/vectors_matrices/routines.vtra : the BLAS and LAPACK routine name resolution of get_blas_funcs and get_lapack_funcs.
+#   vmat_blas_routine_name(id) -> str / vmat_lapack_routine_name(id) -> str        base names (without the precision prefix), "" past the end
+#   vmat_blas_routine_count() / vmat_lapack_routine_count()
+#   vmat_get_blas_funcs(name, dtype, &out, &len) -> int64      resolves a base name and a dtype to the full routine name written into out (bytes)
+#   vmat_get_lapack_funcs(name, dtype, &out, &len) -> int64    likewise for LAPACK
+#   dtype: 0 float32 (prefix s), 1 float64 (d), 2 complex64 (c), 3 complex128 (z). Status: 0, ADV_E_ARGUMENT (unknown name or dtype), ADV_E_DOMAIN (the
+#   routine does not exist for that precision family: dot is real only, dotu and dotc complex only, heev complex only, syev real only, ...), ADV_E_LENGTH (out too short).
+#   The result is the symbolic routine name of the reference BLAS (dgemm, zheev, ...): the routine itself is called by the typed bridge, not through a pointer.
+$import: ../../advanced_math/common/gate;
+$fn:"vmat_blas_routine_count"() -> int64 { $ret 24; }
+$fn:"vmat_blas_routine_name"(int64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "axpy"; }  $case 1: { $ret "scal"; }  $case 2: { $ret "copy"; }  $case 3: { $ret "swap"; }
+        $case 4: { $ret "dot"; }   $case 5: { $ret "dotu"; }  $case 6: { $ret "dotc"; }  $case 7: { $ret "nrm2"; }
+        $case 8: { $ret "asum"; }  $case 9: { $ret "iamax"; } $case 10: { $ret "gemv"; } $case 11: { $ret "ger"; }
+        $case 12: { $ret "gemm"; } $case 13: { $ret "symm"; } $case 14: { $ret "hemm"; } $case 15: { $ret "syrk"; }
+        $case 16: { $ret "herk"; } $case 17: { $ret "trsm"; } $case 18: { $ret "trmm"; } $case 19: { $ret "trsv"; }
+        $case 20: { $ret "symv"; } $case 21: { $ret "hemv"; } $case 22: { $ret "syr"; }  $case 23: { $ret "her"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+# availability: 1 real precisions, 2 complex precisions, 3 both
+$fn:"vmat_blas_routine_family"(int64 i) -> int64 {
+    $switch (i) {
+        $case 4: { $ret 1; } $case 5: { $ret 2; } $case 6: { $ret 2; } $case 14: { $ret 2; } $case 16: { $ret 2; }
+        $case 20: { $ret 1; } $case 21: { $ret 2; } $case 22: { $ret 1; } $case 23: { $ret 2; }
+        else: { $ret 3; }
+    }
+    $ret 3;
+}
+$fn:"vmat_lapack_routine_count"() -> int64 { $ret 30; }
+$fn:"vmat_lapack_routine_name"(int64 i) -> str {
+    $switch (i) {
+        $case 0: { $ret "gesv"; }  $case 1: { $ret "getrf"; } $case 2: { $ret "getrs"; } $case 3: { $ret "getri"; }
+        $case 4: { $ret "potrf"; } $case 5: { $ret "potrs"; } $case 6: { $ret "potri"; } $case 7: { $ret "geqrf"; }
+        $case 8: { $ret "orgqr"; } $case 9: { $ret "ungqr"; } $case 10: { $ret "gesvd"; } $case 11: { $ret "gesdd"; }
+        $case 12: { $ret "syev"; } $case 13: { $ret "heev"; } $case 14: { $ret "syevd"; } $case 15: { $ret "heevd"; }
+        $case 16: { $ret "geev"; } $case 17: { $ret "gees"; } $case 18: { $ret "gels"; } $case 19: { $ret "gelsd"; }
+        $case 20: { $ret "trtrs"; } $case 21: { $ret "trtri"; } $case 22: { $ret "sytrf"; } $case 23: { $ret "hetrf"; }
+        $case 24: { $ret "gtsv"; } $case 25: { $ret "ptsv"; } $case 26: { $ret "gecon"; } $case 27: { $ret "lange"; }
+        $case 28: { $ret "gebal"; } $case 29: { $ret "laswp"; }
+        else: { $ret ""; }
+    }
+    $ret "";
+}
+$fn:"vmat_lapack_routine_family"(int64 i) -> int64 {
+    $switch (i) {
+        $case 9: { $ret 2; } $case 12: { $ret 1; } $case 13: { $ret 2; } $case 14: { $ret 1; } $case 15: { $ret 2; } $case 23: { $ret 2; }
+        $case 8: { $ret 1; }
+        else: { $ret 3; }
+    }
+    $ret 3;
+}
+$fn:"vmat_routine_prefix"(int64 dtype) -> uint8 {
+    $switch (dtype) {
+        $case 0: { $ret 115; } $case 1: { $ret 100; } $case 2: { $ret 99; } $case 3: { $ret 122; }
+        else: { $ret 0; }
+    }
+    $ret 0;
+}
+$fn:"vmat_str_equal"(str a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# kind 0 blas, 1 lapack
+$fn:"vmat_resolve_routine"(int64 kind, str name, int64 dtype, &[uint8] out, &int64 len) -> int64 {
+    $var: int64 i <- 0; $var: int64 n <- 0; $var: int64 found <- -1; $var: int64 fam <- 0; $var: str cand <- ""; $var: uint8 pre <- vmat_routine_prefix(dtype);
+    $var: uint64 k <- 0;
+    $if (pre == 0) { $ret ADV_E_ARGUMENT; }
+    $if (kind == 0) { n <- vmat_blas_routine_count(); } $else { n <- vmat_lapack_routine_count(); }
+    $while (i < n && found < 0) {
+        $if (kind == 0) { cand <- vmat_blas_routine_name(i); } $else { cand <- vmat_lapack_routine_name(i); }
+        $if (vmat_str_equal(cand, name)) { found <- i; }
+        i <- i + 1;
+    }
+    $if (found < 0) { $ret ADV_E_ARGUMENT; }
+    $if (kind == 0) { fam <- vmat_blas_routine_family(found); } $else { fam <- vmat_lapack_routine_family(found); }
+    $if ((dtype < 2 && fam == 2) || (dtype >= 2 && fam == 1)) { $ret ADV_E_DOMAIN; }
+    $if (out.len < name.len + 1) { $ret ADV_E_LENGTH; }
+    out[0] <- pre; k <- 0;
+    $while (k < name.len) { out[k + 1] <- name[k]; k <- k + 1; }
+    *len <- name.len as int64 + 1;
+    $ret ADV_OK;
+}
+$fn:"vmat_get_blas_funcs"(str name, int64 dtype, &[uint8] out, &int64 len) -> int64 { $ret vmat_resolve_routine(0, name, dtype, out, len); }
+$fn:"vmat_get_lapack_funcs"(str name, int64 dtype, &[uint8] out, &int64 len) -> int64 { $ret vmat_resolve_routine(1, name, dtype, out, len); }

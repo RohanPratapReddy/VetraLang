@@ -1,8 +1,12 @@
-# linalg/polynomials/surface.vtra : the exported surface of the document as data (44 names) and the gated functions.
-# Kinds: 0 type or class, 1 function, 2 machine state. Every function of kind 1 has a stub `poly_<name>() -> int64` answering ADV_E_GATE.
+# linalg/polynomials/surface.vtra : the exported surface of the document as data (44 names).
+# Kinds: 0 type or class, 1 function, 2 machine state. Functions of kind 1 are defined in the sibling parts (level one) or in the float modules (level six); the count is derived from the name table.
 $import: ../../advanced_math/common/gate;
 
-$fn:"poly_surface_count"() -> int64 { $ret 44; }
+$fn:"poly_surface_count"() -> int64 {
+    $var: int64 n <- 0; $var: str s <- poly_surface_name(0);
+    $while (s.len > 0) { n <- n + 1; s <- poly_surface_name(n); }
+    $ret n;
+}
 
 $fn:"poly_surface_name"(int64 i) -> str {
     $switch (i) {
@@ -69,4 +73,3 @@ $fn:"poly_surface_kind"(int64 i) -> int64 {
     }
     $ret 0;
 }
-$fn:"poly_execute_groebner_buchberger_pipeline"() -> int64 { $ret ADV_E_GATE; }

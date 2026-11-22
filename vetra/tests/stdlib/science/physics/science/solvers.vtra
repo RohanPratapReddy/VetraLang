@@ -1,0 +1,40 @@
+$lang: 6;
+# solvers : steam saturation line, Lindblad step, Newton-Raphson load flow and the coupled step against hand and awk oracles.
+$import: $tk::testkit;
+$import: $sm::physics::float;
+$buf[float64:4] rr; $buf[float64:4] ri; $buf[float64:4] hr; $buf[float64:4] hi; $buf[float64:4] lr; $buf[float64:4] li; $buf[float64:1] gm; $buf[float64:64] wk;
+$buf[float64:4] g; $buf[float64:4] b; $buf[float64:2] p; $buf[float64:2] q; $buf[float64:2] v; $buf[float64:2] th; $buf[int64:2] kd; $buf[float64:40] pw;
+$buf[int64:7] da; $buf[int64:7] db;
+$fn:"m6"(float64 x) -> int64 { $ret num_lround(x * 1000000.0); }
+$fn:"m9"(float64 x) -> int64 { $ret num_lround(x * 1000000000.0); }
+$fn:"main"() -> int64 {
+    $var: float64 r <- 0.0; $var: int64 it <- 0; $var: int64 i <- 0;
+    tk_init();
+    thm_saturation_pressure_t(300.0, &r); tk_i64(m9(r)); tk_str(" "); thm_saturation_pressure_t(500.0, &r); tk_i64(m9(r)); tk_str(" ");
+    thm_saturation_pressure_t(373.15, &r); tk_i64(m9(r)); tk_nl();
+    thm_saturation_temperature_p(0.1, &r); tk_i64(m6(r)); tk_str(" "); thm_saturation_temperature_p(10.0, &r); tk_i64(m6(r)); tk_str(" ");
+    tk_i64(thm_saturation_pressure_t(200.0, &r)); tk_str(" "); tk_i64(thm_saturation_temperature_p(30.0, &r)); tk_nl();
+    # amplitude damping: rho = |1><1|, L = |0><1|, gamma 0.5, t = 1
+    rr[3] <- 1.0; lr[1] <- 1.0; gm[0] <- 0.5;
+    tk_i64(qtm_lindblad_evolve(2, rr[0:4], ri[0:4], hr[0:4], hi[0:4], lr[0:4], li[0:4], gm[0:1], 0.01, 100, wk[0:64]));
+    tk_str(" "); tk_i64(m6(rr[3])); tk_str(" "); tk_i64(m6(rr[0])); tk_nl();
+    # Rabi oscillation: H = sigma_x, rho = |0><0|, t = 1, P1 = sin(1)^2
+    i <- 0; $while (i < 4) { rr[i] <- 0.0; ri[i] <- 0.0; lr[i] <- 0.0; i <- i + 1; }
+    rr[0] <- 1.0; hr[1] <- 1.0; hr[2] <- 1.0;
+    qtm_lindblad_evolve(2, rr[0:4], ri[0:4], hr[0:4], hi[0:4], lr[0:0], li[0:0], gm[0:0], 0.01, 100, wk[0:64]);
+    tk_i64(m6(rr[3])); tk_str(" "); qtm_density_trace(2, rr[0:4], &r); tk_i64(m6(r)); tk_str(" "); tk_i64(qtm_density_trace(3, rr[0:4], &r)); tk_nl();
+    # two bus load flow: slack 1.0, series reactance 0.2, load 0.5 + 0.2j
+    g[0] <- 0.0; g[1] <- 0.0; g[2] <- 0.0; g[3] <- 0.0; b[0] <- -5.0; b[1] <- 5.0; b[2] <- 5.0; b[3] <- -5.0;
+    kd[0] <- 0; kd[1] <- 2; p[0] <- 0.0; p[1] <- -0.5; q[0] <- 0.0; q[1] <- -0.2; v[0] <- 1.0; v[1] <- 1.0; th[0] <- 0.0; th[1] <- 0.0;
+    tk_i64(ele_newton_raphson(2, kd[0:2], g[0:4], b[0:4], p[0:2], q[0:2], v[0:2], th[0:2], 0.000000000001, 20, pw[0:40], &it));
+    tk_str(" "); tk_i64(m9(v[1])); tk_str(" "); tk_i64(m9(th[1])); tk_str(" "); tk_i64(it > 1 && it < 8); tk_nl();
+    kd[0] <- 2; tk_i64(ele_newton_raphson(2, kd[0:2], g[0:4], b[0:4], p[0:2], q[0:2], v[0:2], th[0:2], 0.000001, 20, pw[0:40], &it)); tk_nl();
+    # a load beyond the maximum power transfer does not converge
+    kd[0] <- 0; p[1] <- -50.0; v[1] <- 1.0; th[1] <- 0.0;
+    tk_i64(ele_newton_raphson(2, kd[0:2], g[0:4], b[0:4], p[0:2], q[0:2], v[0:2], th[0:2], 0.000001, 20, pw[0:40], &it)); tk_nl();
+    i <- 0; $while (i < 7) { da[i] <- 0; db[i] <- 0; i <- i + 1; }
+    da[0] <- 2; da[1] <- 1; da[2] <- -2; db[0] <- 2; db[1] <- 1; db[2] <- -2;
+    tk_i64(scc_execute_coupled_step(0.5, 1.5, da[0:7], 2.0, db[0:7], &r)); tk_str(" "); tk_i64(m6(r)); tk_str(" ");
+    db[2] <- -1; tk_i64(scc_execute_coupled_step(0.5, 1.5, da[0:7], 2.0, db[0:7], &r)); tk_str(" "); tk_i64(scc_execute_coupled_step(0.0, 1.5, da[0:7], 2.0, da[0:7], &r)); tk_nl();
+    $ret tk_finish();
+}

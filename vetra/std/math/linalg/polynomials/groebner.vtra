@@ -1,0 +1,224 @@
+# linalg/polynomials/groebner.vtra : Buchberger algorithm over the prime field GF(p) (p < 2^31) in graded reverse lexicographic order.
+#   poly_mon_pack(e, nvars, &out) -> int64            exponent vector (each 0..255) to the packed monomial used below (8 bits per variable, nvars <= 7)
+#   poly_execute_groebner_buchberger_pipeline(nvars, p, in_coef, in_mon, in_len, np, cap, coef, mon, len, maxg, &ng) -> int64
+#     input polynomial i holds in_len[i] terms in in_coef[i*cap ..] and in_mon[i*cap ..] (any order, equal monomials are merged, coefficients any integers).
+#     Workspace: coef and mon with (maxg + 4) * cap entries, len with maxg + 4 entries. Output: the reduced Groebner basis (monic, leading terms descending)
+#     in the slots 0..ng-1 with the same layout. Pairs whose leading monomials are coprime are skipped (first criterion of Buchberger).
+#     Status: 0, ADV_E_LENGTH (buffers), ADV_E_ARGUMENT (p not a prime below 2^31 is not detected: p must be prime; nvars 1..7; no input polynomial),
+#     ADV_E_OVERFLOW (a polynomial needs more than cap terms, the basis more than maxg elements, or an exponent above 255).
+#     The ideal is the zero ideal when every input is zero: ng = 0.
+$import: ../../advanced_math/common/gate;
+$fn:"poly_gb_field"(int64 m, int64 i) -> int64 {
+    $var: int64 s <- m; $var: int64 k <- 0;
+    $while (k < i) { s <- s // 256; k <- k + 1; }
+    $ret s % 256;
+}
+$fn:"poly_mon_pack"(&[int64] e, int64 nvars, &int64 out) -> int64 {
+    $var: int64 i <- nvars - 1; $var: int64 m <- 0;
+    $if (nvars < 1 || nvars > 7 || e.len < nvars) { $ret ADV_E_LENGTH; }
+    $while (i >= 0) { $if (e[i] < 0 || e[i] > 255) { $ret ADV_E_OVERFLOW; } m <- m * 256 + e[i]; i <- i - 1; }
+    *out <- m; $ret ADV_OK;
+}
+$fn:"poly_gb_degree"(int64 m, int64 nv) -> int64 {
+    $var: int64 d <- 0; $var: int64 i <- 0;
+    $while (i < nv) { d <- d + poly_gb_field(m, i); i <- i + 1; }
+    $ret d;
+}
+# 1 when a > b in grevlex, -1 when a < b, 0 when equal
+$fn:"poly_gb_cmp"(int64 a, int64 b, int64 nv) -> int64 {
+    $var: int64 da <- poly_gb_degree(a, nv); $var: int64 db <- poly_gb_degree(b, nv); $var: int64 i <- nv - 1; $var: int64 ea <- 0; $var: int64 eb <- 0;
+    $if (da != db) { $if (da > db) { $ret 1; } $ret -1; }
+    $while (i >= 0) {
+        ea <- poly_gb_field(a, i); eb <- poly_gb_field(b, i);
+        $if (ea != eb) { $if (ea < eb) { $ret 1; } $ret -1; }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+$fn:"poly_gb_divides"(int64 a, int64 b, int64 nv) -> bool {
+    $var: int64 i <- 0;
+    $while (i < nv) { $if (poly_gb_field(a, i) > poly_gb_field(b, i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# b - a for a | b
+$fn:"poly_gb_quot"(int64 b, int64 a) -> int64 { $ret b - a; }
+# packed sum; false when a field leaves 0..255
+$fn:"poly_gb_mul_ok"(int64 a, int64 b, int64 nv) -> bool {
+    $var: int64 i <- 0;
+    $while (i < nv) { $if (poly_gb_field(a, i) + poly_gb_field(b, i) > 255) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn:"poly_gb_lcm"(int64 a, int64 b, int64 nv) -> int64 {
+    $var: int64 i <- nv - 1; $var: int64 m <- 0; $var: int64 ea <- 0; $var: int64 eb <- 0;
+    $while (i >= 0) {
+        ea <- poly_gb_field(a, i); eb <- poly_gb_field(b, i);
+        $if (eb > ea) { ea <- eb; }
+        m <- m * 256 + ea; i <- i - 1;
+    }
+    $ret m;
+}
+$fn:"poly_gb_powmod"(int64 b, int64 e, int64 p) -> int64 {
+    $var: int64 r <- 1; $var: int64 x <- b % p; $var: int64 k <- e;
+    $while (k > 0) { $if (k % 2 == 1) { r <- (r * x) % p; } x <- (x * x) % p; k <- k // 2; }
+    $ret r;
+}
+$fn:"poly_gb_inv"(int64 a, int64 p) -> int64 { $ret poly_gb_powmod(a, p - 2, p); }
+# slot dst = slot a + c * m * slot b (all terms nonzero mod p, descending); dst differs from a and b
+$fn:"poly_gb_axpy"(&[int64] coef, &[int64] mon, &[int64] len, int64 cap, int64 nv, int64 p, int64 dst, int64 a, int64 b, int64 c, int64 m) -> int64 {
+    $var: int64 ia <- 0; $var: int64 ib <- 0; $var: int64 n <- 0; $var: int64 la <- len[a]; $var: int64 lb <- len[b];
+    $var: int64 oa <- a * cap; $var: int64 ob <- b * cap; $var: int64 od <- dst * cap; $var: int64 mb <- 0; $var: int64 cb <- 0; $var: int64 cmp <- 0; $var: int64 v <- 0;
+    $while (ia < la || ib < lb) {
+        $if (ib < lb) {
+            $if (!poly_gb_mul_ok(mon[ob + ib], m, nv)) { $ret ADV_E_OVERFLOW; }
+            mb <- mon[ob + ib] + m; cb <- (coef[ob + ib] * c) % p;
+        }
+        $if (ia >= la) { cmp <- -1; } $else { $if (ib >= lb) { cmp <- 1; } $else { cmp <- poly_gb_cmp(mon[oa + ia], mb, nv); } }
+        $if (cmp > 0) {
+            $if (n >= cap) { $ret ADV_E_OVERFLOW; }
+            coef[od + n] <- coef[oa + ia]; mon[od + n] <- mon[oa + ia]; n <- n + 1; ia <- ia + 1;
+        } $else { $if (cmp < 0) {
+            $if (cb != 0) {
+                $if (n >= cap) { $ret ADV_E_OVERFLOW; }
+                coef[od + n] <- cb; mon[od + n] <- mb; n <- n + 1;
+            }
+            ib <- ib + 1;
+        } $else {
+            v <- (coef[oa + ia] + cb) % p;
+            $if (v != 0) {
+                $if (n >= cap) { $ret ADV_E_OVERFLOW; }
+                coef[od + n] <- v; mon[od + n] <- mon[oa + ia]; n <- n + 1;
+            }
+            ia <- ia + 1; ib <- ib + 1;
+        } }
+    }
+    len[dst] <- n; $ret ADV_OK;
+}
+$fn:"poly_gb_copy"(&[int64] coef, &[int64] mon, &[int64] len, int64 cap, int64 dst, int64 src) {
+    $var: int64 i <- 0;
+    $while (i < len[src]) { coef[dst * cap + i] <- coef[src * cap + i]; mon[dst * cap + i] <- mon[src * cap + i]; i <- i + 1; }
+    len[dst] <- len[src];
+}
+# normal form of slot h by the basis slots 0..ng-1 except excl, result in slot r (h is destroyed, t is scratch)
+$fn:"poly_gb_nf"(&[int64] coef, &[int64] mon, &[int64] len, int64 cap, int64 nv, int64 p, int64 ng, int64 excl, int64 h, int64 t, int64 r) -> int64 {
+    $var: int64 g <- 0; $var: int64 found <- 0; $var: int64 st <- 0; $var: int64 c <- 0; $var: int64 q <- 0; $var: int64 i <- 0; $var: int64 lm <- 0;
+    len[r] <- 0;
+    $while (len[h] > 0) {
+        lm <- mon[h * cap]; found <- -1; g <- 0;
+        $while (g < ng && found < 0) {
+            $if (g != excl && len[g] > 0 && poly_gb_divides(mon[g * cap], lm, nv)) { found <- g; }
+            g <- g + 1;
+        }
+        $if (found >= 0) {
+            q <- poly_gb_quot(lm, mon[found * cap]);
+            c <- (p - (coef[h * cap] * poly_gb_inv(coef[found * cap], p)) % p) % p;
+            st <- poly_gb_axpy(coef, mon, len, cap, nv, p, t, h, found, c, q);
+            $if (st != ADV_OK) { $ret st; }
+            poly_gb_copy(coef, mon, len, cap, h, t);
+        } $else {
+            $if (len[r] >= cap) { $ret ADV_E_OVERFLOW; }
+            coef[r * cap + len[r]] <- coef[h * cap]; mon[r * cap + len[r]] <- lm; len[r] <- len[r] + 1;
+            i <- 1;
+            $while (i < len[h]) { coef[h * cap + i - 1] <- coef[h * cap + i]; mon[h * cap + i - 1] <- mon[h * cap + i]; i <- i + 1; }
+            len[h] <- len[h] - 1;
+        }
+    }
+    $ret ADV_OK;
+}
+# normalise slot s: reduce coefficients mod p, merge equal monomials, drop zeros, sort descending (insertion sort)
+$fn:"poly_gb_clean"(&[int64] coef, &[int64] mon, int64 len_s, int64 cap, int64 s, int64 nv, int64 p, &int64 out_len) {
+    $var: int64 o <- s * cap; $var: int64 i <- 1; $var: int64 j <- 0; $var: int64 n <- len_s; $var: int64 c <- 0; $var: int64 m <- 0; $var: int64 w <- 0;
+    i <- 0; $while (i < n) { coef[o + i] <- ((coef[o + i] % p) + p) % p; i <- i + 1; }
+    i <- 1;
+    $while (i < n) {
+        c <- coef[o + i]; m <- mon[o + i]; j <- i - 1;
+        $while (j >= 0 && poly_gb_cmp(mon[o + j], m, nv) < 0) { coef[o + j + 1] <- coef[o + j]; mon[o + j + 1] <- mon[o + j]; j <- j - 1; }
+        coef[o + j + 1] <- c; mon[o + j + 1] <- m;
+        i <- i + 1;
+    }
+    w <- 0; i <- 0;
+    $while (i < n) {
+        $if (w > 0 && mon[o + w - 1] == mon[o + i]) { coef[o + w - 1] <- (coef[o + w - 1] + coef[o + i]) % p; }
+        $else { coef[o + w] <- coef[o + i]; mon[o + w] <- mon[o + i]; w <- w + 1; }
+        i <- i + 1;
+    }
+    i <- 0; n <- 0;
+    $while (i < w) { $if (coef[o + i] != 0) { coef[o + n] <- coef[o + i]; mon[o + n] <- mon[o + i]; n <- n + 1; } i <- i + 1; }
+    *out_len <- n;
+}
+$fn:"poly_execute_groebner_buchberger_pipeline"(int64 nvars, int64 p, &[int64] in_coef, &[int64] in_mon, &[int64] in_len, int64 np, int64 cap, &[int64] coef, &[int64] mon, &[int64] len, int64 maxg, &int64 ng) -> int64 {
+    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 g <- 0; $var: int64 n <- 0; $var: int64 st <- 0; $var: int64 cnt <- 0; $var: int64 l <- 0; $var: int64 c <- 0; $var: int64 inv <- 0;
+    $var: int64 hs <- maxg; $var: int64 ts <- maxg + 1; $var: int64 rs <- maxg + 2; $var: int64 ss <- maxg + 3; $var: int64 q1 <- 0; $var: int64 q2 <- 0; $var: int64 lcm <- 0;
+    $var: bool drop <- false;
+    $if (nvars < 1 || nvars > 7 || p < 2 || p > 2147483647 || np < 1 || cap < 1 || maxg < 1) { $ret ADV_E_ARGUMENT; }
+    $if (in_len.len < np || in_coef.len < np * cap || in_mon.len < np * cap || coef.len < (maxg + 4) * cap || mon.len < (maxg + 4) * cap || len.len < maxg + 4) { $ret ADV_E_LENGTH; }
+    *ng <- 0; g <- 0;
+    i <- 0;
+    $while (i < np) {
+        $if (in_len[i] < 0 || in_len[i] > cap) { $ret ADV_E_LENGTH; }
+        j <- 0; $while (j < in_len[i]) { coef[ss * cap + j] <- in_coef[i * cap + j]; mon[ss * cap + j] <- in_mon[i * cap + j]; j <- j + 1; }
+        poly_gb_clean(coef, mon, in_len[i], cap, ss, nvars, p, &n);
+        $if (n > 0) {
+            $if (g >= maxg) { $ret ADV_E_OVERFLOW; }
+            len[ss] <- n; poly_gb_copy(coef, mon, len, cap, g, ss); g <- g + 1;
+        }
+        i <- i + 1;
+    }
+    # Buchberger: every pair (i, k) with i < k, the basis grows while we go
+    k <- 1;
+    $while (k < g) {
+        i <- 0;
+        $while (i < k) {
+            lcm <- poly_gb_lcm(mon[i * cap], mon[k * cap], nvars);
+            $if (lcm != mon[i * cap] + mon[k * cap]) {
+                q1 <- poly_gb_quot(lcm, mon[i * cap]); q2 <- poly_gb_quot(lcm, mon[k * cap]);
+                # s = (1 / lc_i) q1 g_i - (1 / lc_k) q2 g_k, built in slot h: start with the first term in t
+                len[ts] <- 0;
+                st <- poly_gb_axpy(coef, mon, len, cap, nvars, p, hs, ts, i, poly_gb_inv(coef[i * cap], p), q1);
+                $if (st != ADV_OK) { $ret st; }
+                st <- poly_gb_axpy(coef, mon, len, cap, nvars, p, ss, hs, k, (p - poly_gb_inv(coef[k * cap], p)) % p, q2);
+                $if (st != ADV_OK) { $ret st; }
+                poly_gb_copy(coef, mon, len, cap, hs, ss);
+                st <- poly_gb_nf(coef, mon, len, cap, nvars, p, g, -1, hs, ts, rs);
+                $if (st != ADV_OK) { $ret st; }
+                $if (len[rs] > 0) {
+                    $if (g >= maxg) { $ret ADV_E_OVERFLOW; }
+                    poly_gb_copy(coef, mon, len, cap, g, rs); g <- g + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    # minimal basis: drop elements whose leading monomial is divisible by another one (equal leads keep the lower index)
+    i <- 0; cnt <- 0;
+    $while (i < g) {
+        drop <- false; j <- 0;
+        $while (j < g) {
+            $if (j != i && poly_gb_divides(mon[j * cap], mon[i * cap], nvars)) {
+                $if (mon[j * cap] != mon[i * cap] || j < i) { drop <- true; }
+            }
+            j <- j + 1;
+        }
+        $if (drop) { len[i] <- 0 - 1 - len[i]; }
+        i <- i + 1;
+    }
+    # compact the kept slots (marked ones have a negative length)
+    i <- 0; l <- 0;
+    $while (i < g) {
+        $if (len[i] >= 0) { $if (l != i) { poly_gb_copy(coef, mon, len, cap, l, i); } l <- l + 1; }
+        i <- i + 1;
+    }
+    g <- l;
+    # reduced: tails reduced by the other elements, then monic
+    i <- 0;
+    $while (i < g) {
+        poly_gb_copy(coef, mon, len, cap, hs, i);
+        st <- poly_gb_nf(coef, mon, len, cap, nvars, p, g, i, hs, ts, rs);
+        $if (st != ADV_OK) { $ret st; }
+        inv <- poly_gb_inv(coef[rs * cap], p);
+        j <- 0; $while (j < len[rs]) { coef[rs * cap + j] <- (coef[rs * cap + j] * inv) % p; j <- j + 1; }
+        i <- i + 1;
+        poly_gb_copy(coef, mon, len, cap, i - 1, rs);
+    }
+    *ng <- g; $ret ADV_OK;
+}

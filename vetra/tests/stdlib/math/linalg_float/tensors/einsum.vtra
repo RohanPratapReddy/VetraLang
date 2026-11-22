@@ -1,0 +1,61 @@
+$lang: 6;
+# einsum : Einstein summation against hand computed products, diagonals, traces, batches, broadcasting and hostile expressions.
+$import: $tk::testkit;
+$import: $sm::linalg_float::tensors;
+$import: $sm::numerics::float;
+$buf[int64:300] wk; $buf[float64:64] dat; $buf[int64:32] shp; $buf[int64:4] rnk; $buf[float64:32] out; $buf[int64:8] osh;
+$fn:"m6"(float64 x) -> int64 { $ret num_lround(x * 1000000.0); }
+$fn:"setd"(int64 at, float64 a, float64 b, float64 c, float64 d, float64 e, float64 f) {
+    dat[at] <- a; dat[at + 1] <- b; dat[at + 2] <- c; dat[at + 3] <- d; dat[at + 4] <- e; dat[at + 5] <- f; $ret;
+}
+$fn:"show"(int64 st, int64 rank) {
+    $var: int64 i <- 0; $var: int64 n <- 1;
+    tk_i64(st); tk_str(" r"); tk_i64(rank);
+    i <- 0; $while (i < rank) { tk_str(" "); tk_i64(osh[i]); n <- n * osh[i]; i <- i + 1; }
+    tk_str(" :"); i <- 0; $while (i < n) { tk_str(" "); tk_i64(m6(out[i])); i <- i + 1; }
+    tk_nl(); $ret;
+}
+$fn:"main"() -> int64 {
+    $var: int64 r <- 0; $var: int64 st <- 0;
+    tk_init();
+    # matrix product
+    setd(0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0); setd(6, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0);
+    shp[0] <- 2; shp[1] <- 3; shp[2] <- 3; shp[3] <- 2; rnk[0] <- 2; rnk[1] <- 2;
+    st <- ten_execute_einsum_contraction_pipeline("ij,jk->ik", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    st <- ten_execute_einsum_contraction_pipeline("ij,jk", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    # transpose, sum of all, row sums
+    shp[0] <- 2; shp[1] <- 3; rnk[0] <- 2;
+    st <- ten_execute_einsum_contraction_pipeline("ij->ji", 1, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    st <- ten_execute_einsum_contraction_pipeline("ij->", 1, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    st <- ten_execute_einsum_contraction_pipeline("ij->i", 1, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    # diagonal and trace of [[1,2],[3,4]]
+    setd(0, 1.0, 2.0, 3.0, 4.0, 0.0, 0.0); shp[0] <- 2; shp[1] <- 2;
+    st <- ten_execute_einsum_contraction_pipeline("ii->i", 1, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    st <- ten_execute_einsum_contraction_pipeline("ii", 1, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    # dot product, outer product, three operands
+    setd(0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0); shp[0] <- 3; shp[1] <- 3; rnk[0] <- 1; rnk[1] <- 1;
+    st <- ten_execute_einsum_contraction_pipeline("i,i", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    shp[0] <- 2; shp[1] <- 3;
+    st <- ten_execute_einsum_contraction_pipeline("i,j->ij", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    shp[0] <- 2; shp[1] <- 2; shp[2] <- 2; rnk[2] <- 1;
+    st <- ten_execute_einsum_contraction_pipeline("i,i,i->", 3, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    # batch product: b0 identity times B, b1 twice the identity times B
+    setd(0, 1.0, 0.0, 0.0, 1.0, 2.0, 0.0); dat[6] <- 0.0; dat[7] <- 2.0;
+    dat[8] <- 1.0; dat[9] <- 2.0; dat[10] <- 3.0; dat[11] <- 4.0; dat[12] <- 1.0; dat[13] <- 2.0; dat[14] <- 3.0; dat[15] <- 4.0;
+    shp[0] <- 2; shp[1] <- 2; shp[2] <- 2; shp[3] <- 2; shp[4] <- 2; shp[5] <- 2; rnk[0] <- 3; rnk[1] <- 3;
+    st <- ten_execute_einsum_contraction_pipeline("bij,bjk->bik", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    # a size one axis broadcasts: column [1,2] against [1,2,3] summed over j
+    setd(0, 1.0, 2.0, 1.0, 2.0, 3.0, 0.0); shp[0] <- 2; shp[1] <- 1; shp[2] <- 3; rnk[0] <- 2; rnk[1] <- 1;
+    st <- ten_execute_einsum_contraction_pipeline("ij,j", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300]); show(st, r);
+    # hostile: extent mismatch, bad character, unknown or repeated output label, wrong operand count, short output, shape query
+    shp[0] <- 2; shp[1] <- 3; shp[2] <- 2; shp[3] <- 2; rnk[0] <- 2; rnk[1] <- 2;
+    tk_i64(ten_execute_einsum_contraction_pipeline("ij,jk->ik", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300])); tk_str(" ");
+    tk_i64(ten_execute_einsum_contraction_pipeline("i1,jk->ik", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300])); tk_str(" ");
+    tk_i64(ten_execute_einsum_contraction_pipeline("ij,kl->z", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300])); tk_str(" ");
+    tk_i64(ten_execute_einsum_contraction_pipeline("ij,kl->ii", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300])); tk_str(" ");
+    tk_i64(ten_execute_einsum_contraction_pipeline("ij", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:32], osh[0:8], &r, wk[0:300])); tk_str(" ");
+    shp[2] <- 3;
+    tk_i64(ten_execute_einsum_contraction_pipeline("ij,jk->ik", 2, dat[0:64], shp[0:32], rnk[0:4], out[0:2], osh[0:8], &r, wk[0:300])); tk_str(" ");
+    tk_i64(ten_einsum_out_shape("ij,jk->ik", 2, shp[0:32], rnk[0:4], osh[0:8], &r, wk[0:300])); tk_str(" "); tk_i64(r); tk_str(" "); tk_i64(osh[0]); tk_i64(osh[1]); tk_nl();
+    $ret tk_finish();
+}

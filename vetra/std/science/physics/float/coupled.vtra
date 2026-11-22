@@ -1,0 +1,15 @@
+$lang: 6;
+# physics/float/coupled.vtra : dimension checked coupling of two conserved quantities (the compute step of the multiphysics machine).
+#   scc_execute_coupled_step(dt, a, a_dim, b, b_dim, &out) -> int64
+#       a and b are values with their seven exponent dimensions (m, kg, s, A, K, mol, cd); the sum is defined only when the dimensions agree
+#       dt must be positive and finite (SCF_E_DOMAIN). out = a + b, the conserved total of the coupled step.
+$import: ./physics;
+$const: int64 SCF_E_DIMENSION <- 12482;
+$fn:"scc_execute_coupled_step"(float64 dt, float64 a, &[int64] a_dim, float64 b, &[int64] b_dim, &float64 out) -> int64 {
+    $var: int64 i <- 0;
+    $if (a_dim.len != 7 || b_dim.len != 7) { $ret SCF_E_LENGTH; }
+    $if (!(dt > 0.0) || dt - dt != 0.0) { $ret SCF_E_DOMAIN; }
+    $while (i < 7) { $if (a_dim[i] != b_dim[i]) { $ret SCF_E_DIMENSION; } i <- i + 1; }
+    $var: float64 s <- a + b;
+    *out <- s; $ret SCF_OK;
+}

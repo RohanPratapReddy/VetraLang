@@ -1740,7 +1740,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E3840`-`E3999` | - | 1 | reserved |
 | `E4000`-`E4999` | $stmac state/transition rules | 0 | assigned |
 | `E5000`-`E5999` | Hardware arch, unsupported opcodes, memory-tier violations | 0 | assigned |
-| `E6000`-`E6499` | $std::dl / $ppl / autograd engine diagnostics and deep-learning runtime enums | 143 | assigned |
+| `E6000`-`E6499` | $std::dl / $ppl / autograd engine diagnostics and deep-learning runtime enums | 135 | assigned |
 | `E6500`-`E6999` | - | 1 | reserved |
 | `E7000`-`E7099` | Crypto core (PyCA parity set E7001-E7011 + CryptoError, _Reasons) | 16 | assigned |
 | `E7100`-`E7199` | SSL/TLS, pyOpenSSL, X.509 extensions (E7101-E7115) | 51 | assigned |
@@ -1750,23 +1750,23 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E7800`-`E7999` | - | 1 | reserved |
 | `E8000`-`E8099` | Relational DB / DB-API / ORM-NoSQL driver structs (E8001-E8022) + DB enums | 48 | assigned |
 | `E8100`-`E8199` | Graphs, trees, constraints, store formats (E8101-E8116 legacy set) + graph enums | 77 | assigned |
-| `E8200`-`E8299` | Interrupts, traps, hardware faults (E8201-E8218); E8230-E8239 reserved for async-plan names | 20 | assigned |
+| `E8200`-`E8299` | Interrupts, traps, hardware faults (E8201-E8218); E8230-E8239 reserved for async-plan names | 30 | assigned |
 | `E8300`-`E8399` | $vmem safety, ECC, checkpoint (E8301-E8317) + VmemErrc + VmemEngineError | 43 | assigned |
-| `E8400`-`E8499` | DataLoader / TensorData / sharding (E8401-E8408) + DataLoaderError | 3 | assigned |
+| `E8400`-`E8499` | DataLoader / TensorData / sharding (E8401-E8408) + DataLoaderError | 2 | assigned |
 | `E8500`-`E8599` | ORM, NoSQL, dataframe, DB-engine enums (DB family overflow) | 77 | assigned |
-| `E8600`-`E8899` | File formats, serialization, archives, codecs, models, external stores | 194 | assigned |
+| `E8600`-`E8899` | File formats, serialization, archives, codecs, models, external stores | 193 | assigned |
 | `E8900`-`E8999` | - | 1 | reserved |
 | `E9000`-`E9199` | Tensor engine / vector / matrix / polynomial (E9001-E9007, E9101-E9109) + enums | 24 | assigned |
 | `E9200`-`E9299` | Compiler / driver / test toolchain engines (E9201) + enums | 68 | assigned |
 | `E9300`-`E9399` | Bootstrap targets & backend gates (E9301, E9302) | 38 | assigned |
 | `E9400`-`E9499` | Debug, execution and interpreter engine enums | 60 | assigned |
-| `E9500`-`E9599` | Accelerator target gates (E9501 NEFF partition bounds) + ML dispatch / preprocessing / cluster-manifold over | 35 | assigned |
-| `E9600`-`E9699` | ML/DL runtime (MlError E9600..E9619; E9600 NotFitted, E9601 ConvergenceWarning) | 25 | assigned |
+| `E9500`-`E9599` | Accelerator target gates (E9501 NEFF partition bounds) + ML dispatch / preprocessing / cluster-manifold over | 33 | assigned |
+| `E9600`-`E9699` | ML/DL runtime (MlError E9600..E9619; E9600 NotFitted, E9601 ConvergenceWarning) | 21 | assigned |
 | `E9700`-`E9899` | Network / process / security / distribution engines (E9701 TinyPtrOutOfRange) | 107 | assigned |
 | `E9900`-`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel secur | 29 | assigned |
 | `E9980`-`E9999` | - | 1 | reserved |
 | `E10000`-`E11999` | Systems, backend, devtools, non-std (ProcessError E10101..E10130, kernel, bus, daemon, backend, devtools,  | 1216 | assigned |
-| `E12000`-`E12599` | Math, numerics, linear algebra, signals, science | 57 | assigned |
+| `E12000`-`E12599` | Math, numerics, linear algebra, signals, science | 54 | assigned |
 | `E12600`-`E12979` | - | 1 | reserved |
 | `E12980`-`E12999` | - | 1 | reserved |
 | `E13000`-`E13999` | Core std runtime: Errc (offset mode), channel/scan/cast/collection/iter/str/mem-op/exception/algo/sync/tim | 86 | assigned |
@@ -1893,14 +1893,14 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 112 | `std/core/pretty_print` | 3 | 0 | 1-3 |
 | 113 | `std/core/regex` | 20 | 20 | 14200-14219 |
 | 114 | `std/core/routines` | 20 | 18 | 22-13997 |
-| 115 | `std/core/scalar_dtypes/byte` | 7 | 0 | 1-7 |
+| 115 | `std/core/scalar_dtypes/byte` | 6 | 0 | 1-6 |
 | 116 | `std/core/scalar_dtypes/complex` | 6 | 0 | 8-14 |
 | 117 | `std/core/scalar_dtypes/decimal` | 6 | 0 | 15-20 |
-| 118 | `std/core/scalar_dtypes/fraction` | 7 | 0 | 22-28 |
+| 118 | `std/core/scalar_dtypes/fraction` | 6 | 0 | 22-27 |
 | 119 | `std/core/sched` | 3 | 0 | 1-3 |
 | 120 | `std/core/schema_rules` | 3 | 0 | 1-3 |
 | 121 | `std/core/serialization_marshal` | 8 | 8 | 8821-8846 |
-| 122 | `std/core/stats_basic` | 8 | 0 | 1-8 |
+| 122 | `std/core/stats_basic` | 7 | 0 | 1-7 |
 | 123 | `std/core/streams` | 10 | 10 | 14220-14229 |
 | 124 | `std/core/string/methods` | 1 | 1 | 13332-13332 |
 | 125 | `std/core/strings_format` | 12 | 11 | 13321-13332 |
@@ -2018,42 +2018,45 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 237 | `std/graphs/vgr` | 33 | 0 | 1-33 |
 | 238 | `std/loom/errors` | 200 | 0 | 10700-10899 |
 | 239 | `std/loom/sysdgn` | 13 | 0 | 15728641-15728896 |
-| 240 | `std/math/advanced_math/common` | 15 | 15 | 12000-12364 |
-| 241 | `std/ml_dl/deep_learning/base` | 48 | 47 | 6130-6369 |
-| 242 | `std/ml_dl/deep_learning/base/distributed` | 3 | 3 | 6200-6239 |
-| 243 | `std/ml_dl/deep_learning/base/domains` | 2 | 2 | 6240-6269 |
-| 244 | `std/ml_dl/deep_learning/base/model_format` | 8 | 8 | 8870-8889 |
-| 245 | `std/ml_dl/deep_learning/base/paged_serving` | 13 | 13 | 9660-9699 |
-| 246 | `std/ml_dl/deep_learning/base/precision` | 3 | 3 | 6370-6399 |
-| 247 | `std/ml_dl/deep_learning/base/quantization` | 3 | 3 | 9640-9659 |
-| 248 | `std/ml_dl/deep_learning/base/tensors` | 6 | 1 | 6001-6099 |
-| 249 | `std/ml_dl/deep_learning/base/training` | 64 | 64 | 6400-6499 |
-| 250 | `std/ml_dl/deep_learning/data_loading` | 3 | 3 | 8410-8449 |
-| 251 | `std/ml_dl/machine_learning/base` | 14 | 9 | 9540-9699 |
-| 252 | `std/ml_dl/machine_learning/estimator` | 4 | 4 | 9600-9619 |
-| 253 | `std/net/directory_services` | 3 | 0 | 1-3 |
-| 254 | `std/net/directory_services/naming` | 27 | 0 | 4-30 |
-| 255 | `std/net/message_queue` | 3 | 0 | 1-3 |
-| 256 | `std/net/net` | 31 | 30 | 7300-7329 |
-| 257 | `std/net/net/automation` | 20 | 20 | 7330-7349 |
-| 258 | `std/net/net/browser_scraping` | 10 | 10 | 7260-7269 |
-| 259 | `std/net/net/http_client` | 31 | 30 | 7230-7259 |
-| 260 | `std/net/net/socket` | 3 | 0 | 2-536870912 |
-| 261 | `std/net/remote_shell` | 3 | 0 | 1-3 |
-| 262 | `std/net/web_platform` | 8 | 0 | 1-8 |
-| 263 | `std/science/physics/base` | 17 | 17 | 12420-12559 |
-| 264 | `std/science/physics/float` | 2 | 1 | 12480-12481 |
-| 265 | `std/science/units/base` | 19 | 0 | 12980-12998 |
-| 266 | `std/systems/bus` | 34 | 34 | 10280-10313 |
-| 267 | `std/systems/container_images` | 3 | 0 | 1-3 |
-| 268 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
-| 269 | `std/systems/driver` | 30 | 30 | 10230-10259 |
-| 270 | `std/systems/engine` | 20 | 20 | 10360-10379 |
-| 271 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
-| 272 | `std/systems/interrupts` | 20 | 20 | 8240-8259 |
-| 273 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
-| 274 | `std/systems/process` | 30 | 30 | 10101-10130 |
-| 275 | `std/systems/simd` | 16 | 16 | 10980-10995 |
+| 240 | `std/math/advanced_math/common` | 11 | 11 | 12000-12364 |
+| 241 | `std/math/linalg_float/decompositions_solvers` | 1 | 1 | 12254-12254 |
+| 242 | `std/math/linalg_float/matrix_tensor` | 2 | 2 | 12361-12362 |
+| 243 | `std/math/matrix_tensor` | 2 | 2 | 12363-12365 |
+| 244 | `std/ml_dl/deep_learning/base` | 44 | 44 | 6130-6330 |
+| 245 | `std/ml_dl/deep_learning/base/distributed` | 2 | 2 | 6200-6201 |
+| 246 | `std/ml_dl/deep_learning/base/domains` | 1 | 1 | 6240-6240 |
+| 247 | `std/ml_dl/deep_learning/base/model_format` | 7 | 7 | 8870-8876 |
+| 248 | `std/ml_dl/deep_learning/base/paged_serving` | 12 | 12 | 9660-9671 |
+| 249 | `std/ml_dl/deep_learning/base/precision` | 2 | 2 | 6370-6371 |
+| 250 | `std/ml_dl/deep_learning/base/quantization` | 2 | 2 | 9640-9641 |
+| 251 | `std/ml_dl/deep_learning/base/tensors` | 6 | 0 | 6001-6006 |
+| 252 | `std/ml_dl/deep_learning/base/training` | 63 | 63 | 6400-6462 |
+| 253 | `std/ml_dl/deep_learning/data_loading` | 2 | 2 | 8410-8411 |
+| 254 | `std/ml_dl/machine_learning/base` | 9 | 6 | 9540-9691 |
+| 255 | `std/ml_dl/machine_learning/estimator` | 3 | 3 | 9600-9602 |
+| 256 | `std/net/directory_services` | 3 | 0 | 1-3 |
+| 257 | `std/net/directory_services/naming` | 27 | 0 | 4-30 |
+| 258 | `std/net/message_queue` | 3 | 0 | 1-3 |
+| 259 | `std/net/net` | 31 | 30 | 7300-7329 |
+| 260 | `std/net/net/automation` | 20 | 20 | 7330-7349 |
+| 261 | `std/net/net/browser_scraping` | 10 | 10 | 7260-7269 |
+| 262 | `std/net/net/http_client` | 31 | 30 | 7230-7259 |
+| 263 | `std/net/net/socket` | 3 | 0 | 2-536870912 |
+| 264 | `std/net/remote_shell` | 3 | 0 | 1-3 |
+| 265 | `std/net/web_platform` | 8 | 0 | 1-8 |
+| 266 | `std/science/physics/base` | 10 | 10 | 12420-12540 |
+| 267 | `std/science/physics/float` | 5 | 4 | 12480-12484 |
+| 268 | `std/science/units/base` | 19 | 0 | 12980-12998 |
+| 269 | `std/systems/bus` | 34 | 34 | 10280-10313 |
+| 270 | `std/systems/container_images` | 3 | 0 | 1-3 |
+| 271 | `std/systems/daemon` | 30 | 30 | 10330-10359 |
+| 272 | `std/systems/driver` | 30 | 30 | 10230-10259 |
+| 273 | `std/systems/engine` | 20 | 20 | 10360-10379 |
+| 274 | `std/systems/firmware` | 20 | 20 | 10260-10279 |
+| 275 | `std/systems/interrupts` | 30 | 30 | 8240-8269 |
+| 276 | `std/systems/kernel` | 30 | 30 | 10200-10229 |
+| 277 | `std/systems/process` | 30 | 30 | 10101-10130 |
+| 278 | `std/systems/simd` | 16 | 16 | 10980-10995 |
 <!-- err.vrg table: end -->
 
 ---

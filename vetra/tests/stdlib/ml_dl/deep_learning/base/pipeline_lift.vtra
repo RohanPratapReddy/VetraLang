@@ -1,0 +1,31 @@
+$lang: 6;
+# pipeline_lift : pipeline stage lifting, node renumbering, the pretrain container and the VPU program run.
+$import: $tk::testkit;
+$import: $sm::deep_learning::base;
+$buf[uint64:4] fr; $buf[uint64:4] to; $buf[uint64:4] wr; $buf[uint64:4] ord; $buf[uint64:4] stg; $buf[uint64:3] mp; $buf[uint64:3] wd; $buf[uint64:3] w2; $buf[uint8:40] bytes; $buf[uint64:4] prog; $buf[uint64:4] vs;
+$fn:"main"() -> int64 {
+    $var: uint64 ns <- 0; $var: uint64 len <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    tk_init();
+    fr[0] <- 0; to[0] <- 1; fr[1] <- 0; to[1] <- 2; fr[2] <- 1; to[2] <- 3; fr[3] <- 2; to[3] <- 3;
+    wr[0] <- 1; wr[1] <- 2; wr[2] <- 4; wr[3] <- 8;
+    tk_i64(plu_lift_to_ppl(4, fr[0:4], to[0:4], wr[0:4], ord[0:4], stg[0:4], &ns)); tk_str(" "); tk_u64(ns); tk_u64(stg[0]); tk_u64(stg[1]); tk_u64(stg[2]); tk_u64(stg[3]); tk_str(" ");
+    wr[2] <- 2; tk_i64(plu_lift_to_ppl(4, fr[0:4], to[0:4], wr[0:4], ord[0:4], stg[0:4], &ns)); tk_str(" ");
+    wr[2] <- 4; tk_i64(plu_lift_to_ppl(0, fr[0:4], to[0:4], wr[0:4], ord[0:4], stg[0:4], &ns)); tk_str(" ");
+    fr[1] <- 1; to[1] <- 0; tk_i64(plu_lift_to_ppl(4, fr[0:2], to[0:2], wr[0:4], ord[0:4], stg[0:4], &ns)); tk_nl();
+    fr[0] <- 0; to[0] <- 1; fr[1] <- 1; to[1] <- 2; mp[0] <- 2; mp[1] <- 0; mp[2] <- 1;
+    tk_i64(plu_migrate_pipeline(fr[0:2], to[0:2], mp[0:3], 3)); tk_u64(fr[0]); tk_u64(to[0]); tk_u64(fr[1]); tk_u64(to[1]); tk_str(" ");
+    fr[0] <- 0; to[0] <- 1; fr[1] <- 1; to[1] <- 2; mp[0] <- 0; mp[1] <- 0; mp[2] <- 1;
+    tk_i64(plu_migrate_pipeline(fr[0:2], to[0:2], mp[0:3], 3)); tk_u64(fr[0]); tk_u64(to[0]); tk_str(" ");
+    mp[0] <- 3; mp[1] <- 0; mp[2] <- 1; tk_i64(plu_migrate_pipeline(fr[0:2], to[0:2], mp[0:3], 3)); tk_str(" ");
+    mp[0] <- 2; to[1] <- 5; tk_i64(plu_migrate_pipeline(fr[0:2], to[0:2], mp[0:3], 3)); tk_u64(to[0]); tk_nl();
+    wd[0] <- 1; wd[1] <- 2; wd[2] <- 0xDEADBEEF;
+    tk_i64(plu_save_pretrain(wd[0:3], bytes[0:40], &len)); tk_str(" "); tk_u64(len); tk_str(" "); tk_hexbytes(bytes[0:36]); tk_nl();
+    tk_i64(plu_load_pretrain(bytes[0:36], w2[0:3], &n)); tk_str(" "); tk_u64(n); tk_u64(w2[0]); tk_u64(w2[1]); tk_u64(w2[2] == 0xDEADBEEF); tk_str(" ");
+    bytes[20] <- bytes[20] ^ 4; tk_i64(plu_load_pretrain(bytes[0:36], w2[0:3], &n)); tk_str(" "); bytes[20] <- bytes[20] ^ 4;
+    tk_i64(plu_load_pretrain(bytes[0:35], w2[0:3], &n)); tk_str(" "); bytes[0] <- 0; tk_i64(plu_load_pretrain(bytes[0:36], w2[0:3], &n)); tk_str(" "); tk_i64(plu_save_pretrain(wd[0:3], bytes[0:30], &len)); tk_nl();
+    # VPU: SETSTEPS 3, MOV 5, OPTSTEP gives step 6 epoch 1 steps per epoch 3
+    prog[0] <- trn_word(0, 65, 0, 0, 3); prog[1] <- trn_word(0, 4, 0, 0, 5); prog[2] <- trn_word(0, 34, 0, 0, 0); vs[0] <- 0; vs[1] <- 0; vs[2] <- 0; vs[3] <- 0;
+    tk_i64(plu_vpu_run(1, prog[0:3], vs[0:4])); tk_u64(vs[0]); tk_u64(vs[1]); tk_u64(vs[2]); tk_u64(vs[3]); tk_str(" ");
+    tk_i64(plu_vpu_run(0, prog[0:3], vs[0:4])); tk_str(" "); prog[3] <- trn_word(0, 200, 0, 0, 0); tk_i64(plu_vpu_run(1, prog[0:4], vs[0:4])); tk_nl();
+    $ret tk_finish();
+}

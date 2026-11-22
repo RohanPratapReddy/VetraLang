@@ -1,0 +1,84 @@
+$lang: 6;
+# reverse.vtra : reverse mode automatic differentiation on a scalar tape (doc sections 2.1, 3.2).
+#   The tape is five caller slices: ops (int64), ia, ib (parent indices, or the integer exponent of DLC_OP_POWI in ib), val (forward values), grad (adjoints);
+#   n is the node count. A node may only use parents with a smaller index, so a tape is acyclic and sorted.
+#   op codes: DLC_OP_LEAF 0, ADD 1, SUB 2, MUL 3, DIV 4, NEG 5, EXP 6, LOG 7, SIN 8, COS 9, TANH 10, RELU 11, SIGMOID 12, POWI 13 (ia ** ib, ib >= 0), SQRT 14
+#   dlc_tape_node(&ops, &ia, &ib, &val, &n, op, a, b, leaf_value) -> int64      appends one node and computes its value; the new index is n - 1
+#       ERR_DLC_SHAPE_MISMATCH for a full tape or a parent index outside 0..n-1, ERR_DLC_BAD_NODE for an unknown op or a negative exponent
+#   dlc_backward(&ops, &ia, &ib, &val, &grad, n, root) -> int64                 grad[i] = d val[root] / d val[i] for every node; ERR_DLC_SHAPE_MISMATCH for a bad root or short slices
+#       The derivative of relu at zero is zero; the adjoints of the two operands of one node accumulate (a node used twice, as in x * x, gets both).
+$import: ./core;
+$import: ./float_ops;
+$import: ../layers;
+$const: int64 ERR_DLC_BAD_NODE <- 6006;
+$const: int64 DLC_OP_LEAF <- 0;
+$const: int64 DLC_OP_ADD <- 1;
+$const: int64 DLC_OP_SUB <- 2;
+$const: int64 DLC_OP_MUL <- 3;
+$const: int64 DLC_OP_DIV <- 4;
+$const: int64 DLC_OP_NEG <- 5;
+$const: int64 DLC_OP_EXP <- 6;
+$const: int64 DLC_OP_LOG <- 7;
+$const: int64 DLC_OP_SIN <- 8;
+$const: int64 DLC_OP_COS <- 9;
+$const: int64 DLC_OP_TANH <- 10;
+$const: int64 DLC_OP_RELU <- 11;
+$const: int64 DLC_OP_SIGMOID <- 12;
+$const: int64 DLC_OP_POWI <- 13;
+$const: int64 DLC_OP_SQRT <- 14;
+$fn:"dlc_tape_node"(&[int64] ops, &[int64] ia, &[int64] ib, &[float64] val, &int64 n, int64 op, int64 a, int64 b, float64 leaf) -> int64 {
+    $var: int64 k <- *n; $var: float64 x <- 0.0; $var: float64 y <- 0.0;
+    $if (k >= ops.len || k >= ia.len || k >= ib.len || k >= val.len) { $ret ERR_DLC_SHAPE_MISMATCH; }
+    $if (op < 0 || op > 14) { $ret ERR_DLC_BAD_NODE; }
+    $if (op == 0) { ops[k] <- 0; ia[k] <- 0; ib[k] <- 0; val[k] <- leaf; *n <- k + 1; $ret 0; }
+    $if (a < 0 || a >= k) { $ret ERR_DLC_SHAPE_MISMATCH; }
+    x <- val[a];
+    $if (op == 1 || op == 2 || op == 3 || op == 4) {
+        $if (b < 0 || b >= k) { $ret ERR_DLC_SHAPE_MISMATCH; }
+        y <- val[b];
+        $if (op == 1) { x <- x + y; } $if (op == 2) { x <- x - y; } $if (op == 3) { x <- x * y; } $if (op == 4) { x <- x / y; }
+    }
+    $if (op == 5) { x <- 0.0 - x; }
+    $if (op == 6) { x <- lay_exp(x); }
+    $if (op == 7) { x <- lay_log(x); }
+    $if (op == 8) { x <- dlc_sin(x); }
+    $if (op == 9) { x <- dlc_cos(x); }
+    $if (op == 10) { x <- lay_tanh(x); }
+    $if (op == 11) { $if (x < 0.0) { x <- 0.0; } }
+    $if (op == 12) { x <- lay_sigmoid(x); }
+    $if (op == 13) { $if (b < 0) { $ret ERR_DLC_BAD_NODE; } x <- dlc_pow_int(x, b as uint64); }
+    $if (op == 14) { x <- sqrt(x); }
+    ops[k] <- op; ia[k] <- a; ib[k] <- b; val[k] <- x; *n <- k + 1;
+    $ret 0;
+}
+$fn:"dlc_backward"(&[int64] ops, &[int64] ia, &[int64] ib, &[float64] val, &[float64] grad, int64 n, int64 root) -> int64 {
+    $var: int64 i <- 0; $var: int64 op <- 0; $var: int64 a <- 0; $var: int64 b <- 0; $var: float64 g <- 0.0; $var: float64 x <- 0.0; $var: float64 y <- 0.0; $var: float64 d <- 0.0;
+    $if (n < 1 || root < 0 || root >= n || ops.len < n || ia.len < n || ib.len < n || val.len < n || grad.len < n) { $ret ERR_DLC_SHAPE_MISMATCH; }
+    i <- 0; $while (i < n) { grad[i] <- 0.0; i <- i + 1; }
+    grad[root] <- 1.0;
+    i <- root;
+    $while (i >= 0) {
+        g <- grad[i]; op <- ops[i]; a <- ia[i]; b <- ib[i];
+        $if (op != 0 && g != 0.0) {
+            $if (op == 1) { grad[a] <- grad[a] + g; grad[b] <- grad[b] + g; }
+            $if (op == 2) { grad[a] <- grad[a] + g; grad[b] <- grad[b] - g; }
+            $if (op == 3) { grad[a] <- grad[a] + g * val[b]; grad[b] <- grad[b] + g * val[a]; }
+            $if (op == 4) { grad[a] <- grad[a] + g / val[b]; grad[b] <- grad[b] - g * val[a] / (val[b] * val[b]); }
+            $if (op == 5) { grad[a] <- grad[a] - g; }
+            $if (op == 6) { grad[a] <- grad[a] + g * val[i]; }
+            $if (op == 7) { grad[a] <- grad[a] + g / val[a]; }
+            $if (op == 8) { grad[a] <- grad[a] + g * dlc_cos(val[a]); }
+            $if (op == 9) { grad[a] <- grad[a] - g * dlc_sin(val[a]); }
+            $if (op == 10) { grad[a] <- grad[a] + g * (1.0 - val[i] * val[i]); }
+            $if (op == 11) { $if (val[a] > 0.0) { grad[a] <- grad[a] + g; } }
+            $if (op == 12) { grad[a] <- grad[a] + g * val[i] * (1.0 - val[i]); }
+            $if (op == 13) {
+                $if (b == 0) { d <- 0.0; } $else { d <- (b as float64) * dlc_pow_int(val[a], (b - 1) as uint64); }
+                grad[a] <- grad[a] + g * d;
+            }
+            $if (op == 14) { grad[a] <- grad[a] + g * 0.5 / val[i]; }
+        }
+        i <- i - 1;
+    }
+    $ret 0;
+}

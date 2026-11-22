@@ -9,4 +9,4 @@ Facade `../linalg_tensors.vtra`, parts `shape`, `surface` in this folder. Import
 | `Vec[T]`, `Mat[T]`, `Poly[T]` | caller owned `&[int64]` slices, row major, explicit dimensions | generics, allocation |
 | exported types and classes | names kept as data in `surface` (`ten_surface_name(i)`, `ten_surface_kind(i)`) | the real types |
 
-Built: shape model: numel, strides, broadcast, ravel, unravel, permute, axis sum, transpose, tensordot as matmul. Prefix of the functions: `ten_`. Gated entries answer `ADV_E_GATE_MATRIX_TENSOR`.
+Built: shape model: numel, strides, broadcast, ravel, unravel, permute, axis sum, transpose, tensordot as matmul. Prefix of the functions: `ten_`.

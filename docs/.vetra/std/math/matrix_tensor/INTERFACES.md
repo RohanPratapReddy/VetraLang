@@ -9,4 +9,5 @@ Facade `../matrix_tensor.vtra`, parts `members`, `surface` in this folder. Impor
 | `Vec[T]`, `Mat[T]`, `Poly[T]` | caller owned `&[int64]` slices, row major, explicit dimensions | generics, allocation |
 | exported types and classes | names kept as data in `surface` (`mten_surface_name(i)`, `mten_surface_kind(i)`) | the real types |
 
-Built: the member table of the umbrella package. Prefix of the functions: `mten_`. Gated entries answer `ADV_E_GATE_MATRIX_TENSOR`.
+Built: the member table of the umbrella package. Prefix of the functions: `mten_`.
+Also built here: `mten_torch_promote_types`, `mten_broadcast_shape`, `mten_errstate_pack`, `mten_errstate_field`, `mten_seterr_scoped`, `mten_seterr_restore`, `mten_linalg_tensor_pipeline_fsm` (transition function). Errors MTEN_E_BROADCAST 12363, MTEN_E_DTYPE 12365.

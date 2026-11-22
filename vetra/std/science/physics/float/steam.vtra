@@ -1,0 +1,42 @@
+$lang: 6;
+# physics/float/steam.vtra : water and steam saturation line, region four of the industrial formulation (IAPWS-IF97).
+#   thm_saturation_pressure_t(t_kelvin, &p_mpa) -> int64     saturation pressure in MPa for 273.15 K <= t <= 647.096 K
+#   thm_saturation_temperature_p(p_mpa, &t_kelvin) -> int64  inverse: 0.000611213 MPa <= p <= 22.064 MPa
+# Status: 0, or SCF_E_DOMAIN outside the range. Accuracy: the published verification values agree to 1e-9 relative.
+$import: ./physics;
+$fn:"thm_if_n"(int64 i) -> float64 {
+    $switch (i) {
+        $case 1: { $ret 1167.0521452767; }
+        $case 2: { $ret -724213.16703206; }
+        $case 3: { $ret -17.073846940092; }
+        $case 4: { $ret 12020.82470247; }
+        $case 5: { $ret -3232555.0322333; }
+        $case 6: { $ret 14.91510861353; }
+        $case 7: { $ret -4823.2657361591; }
+        $case 8: { $ret 405113.40542057; }
+        $case 9: { $ret -0.23855557567849; }
+        else: { $ret 650.17534844798; }
+    }
+    $ret 0.0;
+}
+$fn:"thm_saturation_pressure_t"(float64 t, &float64 p) -> int64 {
+    $if (!(t >= 273.15) || t > 647.096) { $ret SCF_E_DOMAIN; }
+    $var: float64 th <- t + thm_if_n(9) / (t - thm_if_n(10));
+    $var: float64 a <- th * th + thm_if_n(1) * th + thm_if_n(2);
+    $var: float64 b <- thm_if_n(3) * th * th + thm_if_n(4) * th + thm_if_n(5);
+    $var: float64 c <- thm_if_n(6) * th * th + thm_if_n(7) * th + thm_if_n(8);
+    $var: float64 r <- 2.0 * c / (0.0 - b + sqrt(b * b - 4.0 * a * c));
+    $var: float64 r2 <- r * r;
+    *p <- r2 * r2; $ret SCF_OK;
+}
+$fn:"thm_saturation_temperature_p"(float64 p, &float64 t) -> int64 {
+    $if (!(p >= 0.000611213) || p > 22.064) { $ret SCF_E_DOMAIN; }
+    $var: float64 be <- sqrt(sqrt(p));
+    $var: float64 e <- be * be + thm_if_n(3) * be + thm_if_n(6);
+    $var: float64 f <- thm_if_n(1) * be * be + thm_if_n(4) * be + thm_if_n(7);
+    $var: float64 g <- thm_if_n(2) * be * be + thm_if_n(5) * be + thm_if_n(8);
+    $var: float64 d <- 2.0 * g / (0.0 - f - sqrt(f * f - 4.0 * e * g));
+    $var: float64 n10 <- thm_if_n(10);
+    $var: float64 s <- (n10 + d) * (n10 + d) - 4.0 * (thm_if_n(9) + n10 * d);
+    *t <- (n10 + d - sqrt(s)) * 0.5; $ret SCF_OK;
+}

@@ -9,7 +9,7 @@ Rigorous tests still to write: known answer tables against the reference librari
 | 0 foundations | subset | shape, stride, dtype model, float ops and casts (floatops) |
 | 1 package manifest | blocked | `$pkg` directive |
 | 2 nine parametric containers | subset | exclusivity check only; containers blocked (directives) |
-| 3 nn.Module, Variable, GradientTape, Model | blocked | classes, closures, floats; `dlc_backward` stub |
+| 3 nn.Module, Variable, GradientTape, Model | blocked | classes, closures, floats; reverse mode on a scalar tape is `dlc_backward` (tensors/reverse.vtra) |
 | 3 training state machine and step pipeline | blocked | state machine and pipeline directives |
 
 Float part built (floatops.vtra, level six): float32 and float64 tensor ops, broadcast, reductions, f16 bf16 fp8 casts, series trig. Still blocked: autograd (`dlc_backward`, needs the Variable and tape classes), containers and state machines. Rigorous tests to add: casts against a reference table over all codes, special values (inf, nan, subnormals), broadcast of rank over three.
@@ -78,14 +78,14 @@ Rigorous tests still to write: ring state machine over all transitions, KV tier 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 1 motivation, 2 bootstrap and topology directives | blocked | `$vmem`, `$pu`, `$store`, `$tc` directives |
-| 3 shard manifest and succinct store | subset | layer byte sizes, budget check, crc32c; split and store IO stub |
+| 3 shard manifest and succinct store | subset | layer byte sizes, budget check, crc32c; shard packing (`alm_split_checkpoint`) and verified streaming (`alm_stream_layer`) built; store IO not built; authenticated shard decryption is `alm_decrypt_shard` of the module shard_crypto (needs the crypto root) |
 | 4 vmem ring arena | subset | slot table with epochs; HugePage memory blocked |
 | 5 compression and fused dequant gemm | subset | sizes only; kernels blocked (GPU) |
 | 6 streaming pipeline | blocked | `$pl` `$ppl` directives, DMA |
 | 7 model zoo and MoE | subset | arch range check, expert check; model classes blocked |
 | 8 tiered KV cache | subset | page and byte math, tier choice, tail crop rule |
-| 9 layer wise training | stub | `alm_train_layerwise` |
-| 10 swarm | stub | `alm_swarm_dispatch` |
+| 9 layer wise training | subset | `alm_train_layerwise`: checkpointed backward schedule; the layer kernels themselves are not built |
+| 10 swarm | subset | `alm_swarm_dispatch`: capacity proportional layer split; transport is not built |
 | 11 state machine, errors, exports | subset | table state machine, error band; `$export` surface blocked |
 | 12 examples and tests | blocked | need hardware |
 
@@ -96,11 +96,11 @@ Rigorous tests still to write: block manager under random alloc, share, cow, fre
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 1 parity matrix, bootstrap | blocked | directives |
-| 2 engine, SamplingParams, AsyncEngineArgs, multimodal | subset | parameter validation; engine, async, multimodal stub (`vll_engine_step`, `vll_multimodal_preprocess`) |
-| 3 dispatch, batching, PagedAttention, prefix routing, multi-LoRA | subset | block manager with copy on write, scheduler budget, prefix match; load balancers, LoRA stub (`vll_lora_load`) |
-| 4 decoding, logits processors, speculative | subset | temperature, top-k, top-p, min-p, repetition penalty, sample, acceptance; grammar stub (`vll_grammar_compile`); eval graph and metrics blocked |
+| 2 engine, SamplingParams, AsyncEngineArgs, multimodal | subset | parameter validation; `vll_engine_step` (continuous batching with preemption), `vll_multimodal_preprocess` (placeholder expansion); async engine and image encoders not built |
+| 3 dispatch, batching, PagedAttention, prefix routing, multi-LoRA | subset | block manager with copy on write, scheduler budget, prefix match; load balancers not built; multi-LoRA registry and delta (`vll_lora_load`, `vll_lora_delta`) built |
+| 4 decoding, logits processors, speculative | subset | temperature, top-k, top-p, min-p, repetition penalty, sample, acceptance; grammar constrained masks (`vll_grammar_compile`, `vll_grammar_step`, `vll_grammar_mask`: regular patterns of atoms); eval graph and metrics blocked |
 | 5 token selection modules | subset | greedy and nucleus pieces; beam, contrastive and others blocked |
-| 6 and later: disaggregated pool, mactf rollout | stub | `vll_disagg_handoff`, `vll_mactf_rollout` |
+| 6 and later: disaggregated pool, mactf rollout | subset | `vll_disagg_handoff` (block copy with checksum), `vll_mactf_rollout` (kappa softmax peer sampling); network transport not built |
 | 11 state machine, errors, exports | subset | table state machine, error band; `$export` blocked |
 
 ## training (parts `training_core`, `training_floats`)
@@ -111,19 +111,19 @@ Rigorous tests still to write: scheduler tables against the reference, ISA progr
 | :--- | :--- | :--- |
 | 0 foundations and error band | done | all codes 6400..6462 |
 | 1 package manifest | blocked | `$pkg` directive |
-| 2.1 UniversalTrainer, callbacks | stub | `trn_universal_step`, `trn_fit` |
+| 2.1 UniversalTrainer, callbacks | subset | `trn_universal_step` (AdamW with clipping and ema), `trn_fit` (minibatch linear and logistic models); callbacks and generic models need closures |
 | 2.2 optimizers and 13 schedulers, RL helpers | subset | four mactf factors, clip, EMA, GAE, returns; optimizers live in deep_learning; Muon Sophia Lamb Lion blocked |
 | 2.3 73 algorithms | subset | registry range check only |
-| 2.4 loss pipeline, 2.5 constraint engine | stub | |
-| 2.6 continual and HPO | stub | `trn_hpo_search` |
+| 2.4 loss pipeline, 2.5 constraint engine | subset | `trn_loss_pipeline` (weighted loss graph), `trn_constraint_project` (box, non negative, simplex, L2 ball, sum zero); Mermaid text input and the 23 constraint kinds are not built |
+| 2.6 continual and HPO | subset | `trn_hpo_search` (grid over learning rates); continual learning not built |
 | 3.1 to 3.3 train blocks, config, pipeline | blocked | directives |
 | 3.4 training ISA | subset | word codec, opcode table, subset interpreter, vbin check |
-| 4 modality trainers, LoRA, kernels | stub | `trn_lora_apply`, quantization conflict checks done |
+| 4 modality trainers, LoRA, kernels | subset | `trn_lora_apply` (merge of a low rank delta), quantization conflict checks; modality trainers not built |
 | 5 classical estimators | blocked | see ml_* modules |
 | 6 mactf trainer, optimizer, watchdog | subset | guards, peer spec, signal source, weight projection |
 | 7 coopetition | subset | kappa softmax, entropy, compliance floor |
-| 8 distillation | stub | `trn_distill` |
-| 9 RL families | subset | discounted return, GAE; rest stub `trn_rl_rollout` |
+| 8 distillation | subset | `trn_distill` (temperature scaled KL plus cross entropy with gradient), `trn_mactf_train` (kappa softmax weights projected on the capped simplex); InfoNCE contrastive co-distillation not built |
+| 9 RL families | subset | discounted return, GAE; `trn_rl_rollout` (GAE with PPO clipped loss); DPO and other families not built |
 
 ## quantization (parts `quantization_core`, `quantization_floats`)
 
@@ -145,7 +145,7 @@ Rigorous tests still to write: known answer tables against the reference librari
 | :--- | :--- | :--- |
 | 1 64 byte header, security model | subset | header write and read with CRC32C, magic table, alignment checks; payload SHA-256 prefix and signing blocked (crypto composition not built) |
 | 2 per-format storage (safetensors, GGUF, ONNX, checkpoints and the rest) | subset | float tensor payload packing and `mdl_save` and `mdl_load` with payload crc (tensor.vtra); format specific headers (JSON, protobuf) not built |
-| 3 `$std::model` API, serialize state machine | blocked | async, classes, directives; `mdl_save` stub |
+| 3 `$std::model` API, serialize state machine | blocked | async, classes, directives; `mdl_save` and `mdl_load` exist for tensor payloads |
 | 4 errors | subset | five of the band 8870 .. 8889 members |
 
 ## pipeline utilities (parts `pipeline_utilities`)
@@ -157,11 +157,11 @@ Rigorous tests still to write: topological sort on random DAGs against an oracle
 | 0 foundations and error band | done | all codes |
 | 1 package manifest | blocked | `$pkg` directive |
 | 2 native `$pl` `$ppl` `$sig` containers | blocked | pipeline directives; lifecycle table in `plu_lifecycle_next` |
-| 3 pipeline models, bridge, mermaid parser | subset | topo sort, single letter mermaid edges, binding table check; bridge stub |
+| 3 pipeline models, bridge, mermaid parser | subset | topo sort, single letter mermaid edges, binding table check; bridge not built |
 | 4 permissions and MoE | subset | access matrix, trust, router check |
-| 5 planes, 6 vpu_runtime, 7 subsystems | stub | `plu_vpu_run`, hosts blocked |
+| 5 planes, 6 vpu_runtime, 7 subsystems | subset | `plu_vpu_run` runs a program through `trn_run`; VPU hosts blocked |
 | 8 lifecycle state machines | subset | table form |
-| 9 translated utility modules (89) | blocked | classes, files, vpu hosts; `plu_save_pretrain`, `plu_migrate_pipeline` stubs |
+| 9 translated utility modules (89) | blocked | classes, files, vpu hosts; `plu_save_pretrain`, `plu_load_pretrain`, `plu_migrate_pipeline`, `plu_lift_to_ppl` built over node tables |
 
 ## Value container mapping
 The unified value container is the storage format (docs/conventions/unified-value-container-format.md section 15); in memory values and the existing byte formats are unchanged. Part `model_format_container`.

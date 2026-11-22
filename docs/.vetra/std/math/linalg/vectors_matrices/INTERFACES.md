@@ -9,4 +9,5 @@ Facade `../linalg_vectors_matrices.vtra`, parts `intmat`, `surface` in this fold
 | `Vec[T]`, `Mat[T]`, `Poly[T]` | caller owned `&[int64]` slices, row major, explicit dimensions | generics, allocation |
 | exported types and classes | names kept as data in `surface` (`vmat_surface_name(i)`, `vmat_surface_kind(i)`) | the real types |
 
-Built: dot, norms, cross, transpose, matmul (checked and Q32.32), matpow, kron, toeplitz, vandermonde, Bareiss determinant. Prefix of the functions: `vmat_`. Gated entries answer `ADV_E_GATE_MATRIX_TENSOR`.
+Built: dot, norms, cross, transpose, matmul (checked and Q32.32), matpow, kron, toeplitz, vandermonde, Bareiss determinant. Prefix of the functions: `vmat_`.
+Also built here: `vmat_get_blas_funcs`, `vmat_get_lapack_funcs` (symbolic routine names by dtype) with the tables `vmat_blas_routine_name` and `vmat_lapack_routine_name`.
