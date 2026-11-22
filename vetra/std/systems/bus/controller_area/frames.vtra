@@ -1,0 +1,80 @@
+$lang: 9;
+# frames.vtra : CAN FD frames, timed receive and receive streams of the simulated controller (docs/std/systems/std-bus-library.md section 5).
+# Frames can be scheduled to arrive on the bus at an absolute virtual time (can_sim_inject_at); they pass the acceptance filters and land in the receive queue of 8 (a full queue drops the frame and counts rx_overruns).
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+$import: ./timing;
+
+# FD frame: payload of up to 64 bytes (a legal FD length), bit rate switch flag; a controller that is not in FD mode refuses it
+$fn:"can_bus_controller_send_frame_fd"(&CanCtl c, uint64 id, bool extended, bool brs, &[uint8] payload) -> int64 {
+    $var: uint64 dlc <- 0; $var: int64 e <- can_id_check(id, extended); $var: uint64 k <- 0; $var: uint64 at <- 0;
+    $if (!c.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $if (!c.fd) { $ret ERR_BUS_WRONG_MODE; }
+    $if (c.listen_only) { $ret ERR_BUS_WRONG_MODE; }
+    $if (can_bus_controller_error_state(c) == 2) { $ret ERR_BUS_BUS_OFF; }
+    $if (e != 0) { $ret e; }
+    $if (can_len_to_dlc(payload.len, &dlc) != 0 || can_dlc_to_len(dlc) != payload.len) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    c.sent += 1;
+    $if (c.loopback && can_accepts(c, id)) {
+        $if (c.len == 8) { $ret ERR_BUS_OVERRUN; }
+        at <- (c.head + c.len) % 8;
+        c.q[at].id <- id; c.q[at].len <- payload.len; c.q[at].data <- 0; c.q[at].flags <- CAN_FLAG_FD;
+        $if (extended) { c.q[at].flags |= CAN_FLAG_EXTENDED; }
+        $if (brs) { c.q[at].flags |= CAN_FLAG_BIT_RATE_SWITCH; }
+        $while (k < payload.len) { c.q[at].pl[k] <- payload[k]; k += 1; }
+        c.len += 1;
+    }
+    $ret 0;
+}
+# schedule a classic frame (id, length 0..8, data word) to arrive on the bus at an absolute virtual time in microseconds (at most 8 pending)
+$fn:"can_sim_inject_at"(&CanCtl c, uint64 t_us, uint64 id, uint64 len, uint64 data) -> int64 {
+    $if (c.nat == 8) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    $if (len > 8) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    c.at[c.nat] <- t_us; c.af[c.nat].id <- id; c.af[c.nat].len <- len; c.af[c.nat].data <- data; c.af[c.nat].flags <- 0; c.nat += 1; $ret 0;
+}
+$fn:"can_next_arrival"(&CanCtl c) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 best <- 8;
+    $while (i < c.nat) { $if (best == 8 || c.at[i] < c.at[best]) { best <- i; } i += 1; }
+    $ret best;
+}
+# move the scheduled frame i from the bus to the receive queue (filtered), remove it from the schedule
+$fn:"can_take_arrival"(&CanCtl c, uint64 i) -> int64 {
+    $var: uint64 at <- 0; $var: int64 r <- 0;
+    $if (can_accepts(c, c.af[i].id)) {
+        $if (c.len == 8) { c.rx_overruns += 1; r <- ERR_BUS_OVERRUN; }
+        $else {
+            at <- (c.head + c.len) % 8;
+            c.q[at].id <- c.af[i].id; c.q[at].len <- c.af[i].len; c.q[at].data <- c.af[i].data; c.q[at].flags <- 0; c.len += 1;
+        }
+    }
+    c.nat -= 1; c.at[i] <- c.at[c.nat]; c.af[i].id <- c.af[c.nat].id; c.af[i].len <- c.af[c.nat].len; c.af[i].data <- c.af[c.nat].data;
+    $ret r;
+}
+# wait up to timeout_ms of virtual time for a frame: ERR_BUS_TIMEOUT when none arrives
+$fn:"can_bus_controller_receive_frame_timeout"(&CanCtl c, uint64 timeout_ms, &CanFrame out) -> int64 {
+    $var: uint64 deadline <- c.now_us + timeout_ms * 1000; $var: uint64 i <- 0;
+    $if (!c.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $loop {
+        $if (c.len > 0) { $ret can_bus_controller_receive_frame(c, out); }
+        i <- can_next_arrival(c);
+        $if (i == 8 || c.at[i] > deadline) { $break; }
+        $if (c.at[i] > c.now_us) { c.now_us <- c.at[i]; }
+        can_take_arrival(c, i);
+    }
+    c.now_us <- deadline;
+    $ret ERR_BUS_TIMEOUT;
+}
+# stream of frames: the sink gets (id, length, data word, flags) of every received frame and answers nonzero to close the stream; the stream ends after idle_ms without a frame (count is the number delivered)
+$fn:"can_bus_controller_receive_stream"(&CanCtl c, uint64 idle_ms, fn(uint64, uint64, uint64, uint64) -> uint64 sink, &uint64 count) -> int64 {
+    $var: CanFrame f; $var: int64 e <- 0;
+    *count <- 0;
+    $loop {
+        e <- can_bus_controller_receive_frame_timeout(c, idle_ms, &f);
+        $if (e == ERR_BUS_TIMEOUT) { $ret 0; }
+        $if (e != 0) { $ret e; }
+        *count <- *count + 1;
+        $if (sink(f.id, f.len, f.data, f.flags) != 0) { $ret 0; }
+    }
+    $ret 0;
+}

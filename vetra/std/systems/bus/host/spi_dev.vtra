@@ -1,0 +1,52 @@
+$lang: 9;
+# spi_dev.vtra : real SPI through the spidev character devices (/dev/spidevB.C), Linux x86_64 ioctls: mode, bits per word, maximum speed and SPI_IOC_MESSAGE with a list of transfers (chip select kept between them unless cs_change).
+#   bus_host_spi_open(bus, cs) -> fd / bus_host_spi_configure(fd, mode, bits_per_word, speed_hz) -> 0
+#   bus_host_spi_transfer(fd, &tx, &rx, speed_hz) -> 0     one full duplex transfer (equal lengths)
+#   bus_host_spi_segments(fd, &tx, &rx, &[uint64] lens, &[uint64] cs_change, speed_hz) -> 0    several transfers in one SPI_IOC_MESSAGE (at most 8)
+# struct spi_ioc_transfer is 32 bytes: tx_buf u64, rx_buf u64, len u32, speed_hz u32, delay_usecs u16, bits_per_word u8, cs_change u8, tx_nbits u8, rx_nbits u8, word_delay_usecs u8, pad u8.
+$import: ./files;
+
+$const: uint64 BUS_HOST_SPI_WR_MODE <- 0x40016B01;
+$const: uint64 BUS_HOST_SPI_WR_BITS <- 0x40016B03;
+$const: uint64 BUS_HOST_SPI_WR_SPEED <- 0x40046B04;
+
+$fn:"bus_host_spi_open"(uint64 bus, uint64 cs) -> int64 {
+    $var: Arr[uint8:32] p; $var: str pre <- "/dev/spidev"; $var: uint64 i <- 0;
+    $if (bus > 9 || cs > 9) { $ret 0 - 22; }
+    $while (i < pre.len) { p[i] <- pre[i]; i += 1; }
+    p[i] <- (48 + bus) as uint8; p[i + 1] <- 46; p[i + 2] <- (48 + cs) as uint8; p[i + 3] <- 0;
+    $ret $sys_call(BUS_HOST_NR_OPEN, p.ptr, BUS_HOST_O_RDWR | BUS_HOST_O_CLOEXEC, 0);
+}
+$fn:"bus_host_spi_configure"(int64 fd, uint64 mode, uint64 bits_per_word, uint64 speed_hz) -> int64 {
+    $var: Arr[uint8:4] v; $var: int64 r <- 0;
+    $if (mode > 3 || bits_per_word == 0 || bits_per_word > 32 || speed_hz == 0) { $ret 0 - 22; }
+    v[0] <- mode as uint8; r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_SPI_WR_MODE, v.ptr);
+    $if (r < 0) { $ret r; }
+    v[0] <- bits_per_word as uint8; r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_SPI_WR_BITS, v.ptr);
+    $if (r < 0) { $ret r; }
+    bus_host_put_u32(v[0:4], 0, speed_hz);
+    $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_SPI_WR_SPEED, v.ptr);
+}
+$fn:"bus_host_spi_segments"(int64 fd, &[uint8] tx, &[uint8] rx, &[uint64] lens, &[uint64] cs_change, uint64 speed_hz) -> int64 {
+    $var: Arr[uint8:256] x; $var: uint64 m <- 0; $var: uint64 at <- 0; $var: uint64 total <- 0; $var: uint64 b <- 0; $var: uint64 req <- 0;
+    $if (lens.len == 0 || lens.len > 8 || cs_change.len != lens.len) { $ret 0 - 22; }
+    $while (m < lens.len) { total += lens[m]; m += 1; }
+    $if (total > tx.len || total > rx.len) { $ret 0 - 90; }
+    m <- 0;
+    $while (b < 256) { x[b] <- 0; b += 1; }
+    $while (m < lens.len) {
+        bus_host_put_u64(x[0:256], m * 32, (tx.ptr as uint64) + at); bus_host_put_u64(x[0:256], m * 32 + 8, (rx.ptr as uint64) + at);
+        bus_host_put_u32(x[0:256], m * 32 + 16, lens[m]); bus_host_put_u32(x[0:256], m * 32 + 20, speed_hz);
+        x[m * 32 + 25] <- 0; x[m * 32 + 26] <- 0;
+        $if (cs_change[m] != 0) { x[m * 32 + 27] <- 1; }
+        at += lens[m]; m += 1;
+    }
+    req <- 0x40006B00 | ((lens.len * 32) <&s 16);
+    $ret $sys_call(BUS_HOST_NR_IOCTL, fd, req, x.ptr);
+}
+$fn:"bus_host_spi_transfer"(int64 fd, &[uint8] tx, &[uint8] rx, uint64 speed_hz) -> int64 {
+    $var: Arr[uint64:1] ln; $var: Arr[uint64:1] cc;
+    $if (tx.len != rx.len || tx.len == 0) { $ret 0 - 22; }
+    ln[0] <- tx.len; cc[0] <- 0;
+    $ret bus_host_spi_segments(fd, tx, rx, ln[0:1], cc[0:1], speed_hz);
+}

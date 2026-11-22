@@ -1,0 +1,24 @@
+$lang: 9;
+# bus.vtra : the platform bus: devices of a device tree (nodes with a compatible property and a status other than disabled) and of the ACPI namespace of the host (devices with a hardware id).
+#   platform_bus_enumerate(blob, &Fdt d, &[uint64] out) -> count of node indices
+#   platform_bus_enumerate_acpi(&[uint8] names, &uint64 used) -> count of device names (NUL separated)
+#   platform_bus_status_enabled(blob, &Fdt d, node) -> true when status is absent, okay or ok
+$import: ../errors;
+$import: ../device_tree;
+$import: ../acpi;
+
+$fn:"platform_bus_status_enabled"(&[uint8] blob, &Fdt d, uint64 node) -> bool {
+    $var: uint64 off <- 0; $var: uint64 len <- 0;
+    $if (device_tree_find_property(blob, d, node, "status", &off, &len) != 0) { $ret true; }
+    $if (fdt_bytes_equal(blob, off, len - 1, "okay") || fdt_bytes_equal(blob, off, len - 1, "ok")) { $ret len > 0 && blob[off + len - 1] == 0; }
+    $ret false;
+}
+$fn:"platform_bus_enumerate"(&[uint8] blob, &Fdt d, &[uint64] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0;
+    $while (i < d.nnodes) {
+        $if (device_tree_find_property(blob, d, i, "compatible", &off, &len) == 0 && platform_bus_status_enabled(blob, d, i) && n < out.len) { out[n] <- i; n += 1; }
+        i += 1;
+    }
+    $ret n as int64;
+}
+$fn:"platform_bus_enumerate_acpi"(&[uint8] names, &uint64 used) -> int64 { $ret acpi_host_list(names, used); }

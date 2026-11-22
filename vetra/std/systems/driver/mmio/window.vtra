@@ -1,0 +1,129 @@
+$lang: 9;
+# window.vtra : the MMIO bridge of the driver library. An MmioWindow is a base address and a size: the base is the address of a real mapping (a BAR mapped
+# from a sysfs resource file, /dev/mem, or any host buffer that stands in for a simulated device), so the same code drives a simulated register file and a
+# real device. Accesses are plain loads and stores (the compiler never removes or merges memory accesses, see std/core memory ops) with fence instructions
+# where the document asks for ordering. Statuses are 0 or an ERR_DRIVER_* band code.
+#   mmio_window_over(&MmioWindow w, base, size)                      window over memory the caller owns (simulated device or any mapping)
+#   mmio_window_map_file(&MmioWindow w, str path, offset, size, writable)   mmap of a resource file (sysfs `resourceN`, `resourceN_wc`, /dev/mem); owned
+#   mmio_window_unmap(&MmioWindow w) / mmio_window_hot_unplug(&MmioWindow w) (marks the window removed: every access answers ERR_DRIVER_DEVICE_REMOVED)
+#   mmio_window_read(&MmioWindow w, off, width, &uint64 v) / mmio_window_write(&MmioWindow w, off, width, v)     checked: bounds, alignment (offset % width == 0), removed, unmapped
+#   mmio_region_ext_read_u32_checked(&MmioWindow, off, &uint64) / mmio_region_ext_write_u32_checked(&MmioWindow, off, v)   the 32 bit forms
+#   mmio_region_ext_read_u32_le / write_u32_le / write_u32_be (explicit byte order whatever the host order)
+#   mmio_region_ext_fence(&MmioWindow, kind) kind 0 full (mfence), 1 store (sfence), 2 load (lfence), 3 compiler only; mmio_region_ext_map_wc(&MmioWindow, str path, offset, size)
+#   mmio_region_ext_copy_to_device(&MmioWindow, off, &[uint8] src) / mmio_region_ext_copy_from_device(&MmioWindow, off, &[uint8] dst)  memcpy_toio / memcpy_fromio: 8 byte accesses when aligned, else 4, 2, 1
+$import: ../errors;
+$import: ../logic;
+$import: ../host;
+
+$struct: MmioWindow { uint64 base; uint64 size; bool mapped; bool removed; bool owned; uint64 fences; uint64 reads; uint64 writes; }
+
+$fn:"mmio_window_over"(&MmioWindow w, uint64 base, uint64 size) -> int64 {
+    $if (size == 0 || base == 0) { $ret ERR_DRIVER_BAR_SIZE_ZERO; }
+    w.base <- base; w.size <- size; w.mapped <- true; w.removed <- false; w.owned <- false; w.fences <- 0; w.reads <- 0; w.writes <- 0; $ret 0;
+}
+$fn:"mmio_window_map_path0"(&MmioWindow w, &[uint8] path0, uint64 offset, uint64 size, bool writable) -> int64 {
+    $var: uint64 prot <- DRIVER_HOST_PROT_READ; $var: uint64 flags <- DRIVER_HOST_O_RDONLY; $var: int64 fd <- 0; $var: int64 a <- 0;
+    $if (size == 0) { $ret ERR_DRIVER_BAR_SIZE_ZERO; }
+    $if (writable) { prot |= DRIVER_HOST_PROT_WRITE; flags <- DRIVER_HOST_O_RDWR | DRIVER_HOST_O_SYNC; }
+    fd <- driver_host_open_b(path0, flags);
+    $if (fd < 0) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    a <- driver_host_mmap(fd, offset, size, prot);
+    driver_host_close(fd);
+    $if (a < 0 && a > 0 - 4096) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    w.base <- a as uint64; w.size <- size; w.mapped <- true; w.removed <- false; w.owned <- true; w.fences <- 0; w.reads <- 0; w.writes <- 0; $ret 0;
+}
+$fn:"mmio_window_map_file"(&MmioWindow w, str path, uint64 offset, uint64 size, bool writable) -> int64 {
+    $var: Arr[uint8:256] p;
+    $if (driver_host_cpath(path, p[0:256]) < 0) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    $ret mmio_window_map_path0(w, p[0:256], offset, size, writable);
+}
+$fn:"mmio_region_ext_map_wc"(&MmioWindow w, str path, uint64 offset, uint64 size) -> int64 { $ret mmio_window_map_file(w, path, offset, size, true); }
+$fn:"mmio_window_unmap"(&MmioWindow w) -> int64 {
+    $if (!w.mapped) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    $if (w.owned && !w.removed) { driver_host_munmap(w.base, w.size); }
+    w.mapped <- false; $ret 0;
+}
+$fn:"mmio_window_hot_unplug"(&MmioWindow w) -> int64 { w.removed <- true; $ret 0; }
+$fn:"mmio_window_check"(&MmioWindow w, uint64 off, uint64 width) -> int64 {
+    $if (!w.mapped) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    $if (w.removed) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    $if (width != 1 && width != 2 && width != 4 && width != 8) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $ret driver_mmio_check(off, width, w.size);
+}
+$fn:"mmio_window_load"(uint64 addr, uint64 width) -> uint64 {
+    $if (width == 1) { $var: &uint8 p1 <- addr as &uint8; $ret *p1 as uint64; }
+    $if (width == 2) { $var: &uint16 p2 <- addr as &uint16; $ret *p2 as uint64; }
+    $if (width == 4) { $var: &uint32 p4 <- addr as &uint32; $ret *p4 as uint64; }
+    $var: &uint64 p8 <- addr as &uint64; $ret *p8;
+}
+$fn:"mmio_window_store"(uint64 addr, uint64 width, uint64 v) -> int64 {
+    $if (width == 1) { $var: &uint8 p1 <- addr as &uint8; *p1 <- (v & 0xFF) as uint8; $ret 0; }
+    $if (width == 2) { $var: &uint16 p2 <- addr as &uint16; *p2 <- (v & 0xFFFF) as uint16; $ret 0; }
+    $if (width == 4) { $var: &uint32 p4 <- addr as &uint32; *p4 <- (v & 0xFFFFFFFF) as uint32; $ret 0; }
+    $var: &uint64 p8 <- addr as &uint64; *p8 <- v; $ret 0;
+}
+$fn:"mmio_window_read"(&MmioWindow w, uint64 off, uint64 width, &uint64 v) -> int64 {
+    $var: int64 e <- mmio_window_check(w, off, width);
+    $if (e != 0) { $ret e; }
+    *v <- mmio_window_load(w.base + off, width); w.reads += 1; $ret 0;
+}
+$fn:"mmio_window_write"(&MmioWindow w, uint64 off, uint64 width, uint64 v) -> int64 {
+    $var: int64 e <- mmio_window_check(w, off, width);
+    $if (e != 0) { $ret e; }
+    mmio_window_store(w.base + off, width, v); w.writes += 1; $ret 0;
+}
+$fn:"mmio_region_ext_read_u32_checked"(&MmioWindow w, uint64 off, &uint64 v) -> int64 { $ret mmio_window_read(w, off, 4, v); }
+$fn:"mmio_region_ext_write_u32_checked"(&MmioWindow w, uint64 off, uint64 v) -> int64 { $ret mmio_window_write(w, off, 4, v); }
+$fn:"mmio_swap32"(uint64 v) -> uint64 {
+    $ret ((v & 255) <&s 24) | ((v & 0xFF00) <&s 8) | ((v >&s 8) & 0xFF00) | ((v >&s 24) & 255);
+}
+# the host is little endian: the explicit little endian forms are the plain access, the big endian write swaps
+$fn:"mmio_region_ext_read_u32_le"(&MmioWindow w, uint64 off, &uint64 v) -> int64 { $ret mmio_window_read(w, off, 4, v); }
+$fn:"mmio_region_ext_write_u32_le"(&MmioWindow w, uint64 off, uint64 v) -> int64 { $ret mmio_window_write(w, off, 4, v); }
+$fn:"mmio_region_ext_write_u32_be"(&MmioWindow w, uint64 off, uint64 v) -> int64 { $ret mmio_window_write(w, off, 4, mmio_swap32(v & 0xFFFFFFFF)); }
+$fn:"mmio_region_ext_read_u32_be_window"(&MmioWindow w, uint64 off, &uint64 v) -> int64 {
+    $var: uint64 raw <- 0; $var: int64 e <- mmio_window_read(w, off, 4, &raw);
+    $if (e != 0) { $ret e; }
+    *v <- mmio_swap32(raw); $ret 0;
+}
+$fn:"mmio_region_ext_fence"(&MmioWindow w, uint64 kind) -> int64 {
+    $if (kind > 3) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (kind == 0) { fence_full(); }
+    $if (kind == 1) { fence_store(); }
+    $if (kind == 2) { fence_load(); }
+    w.fences += 1; $ret 0;
+}
+$fn:"mmio_region_ext_copy_to_device"(&MmioWindow w, uint64 off, &[uint8] src) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 k <- 0; $var: uint64 step <- 1; $var: int64 e <- 0;
+    $if (src.len == 0) { $ret 0; }
+    $if (!w.mapped) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    $if (w.removed) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    $if (off > w.size || src.len > w.size - off) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $while (i < src.len) {
+        step <- 1;
+        $if (((off + i) & 7) == 0 && src.len - i >= 8) { step <- 8; } $else { $if (((off + i) & 3) == 0 && src.len - i >= 4) { step <- 4; } $else { $if (((off + i) & 1) == 0 && src.len - i >= 2) { step <- 2; } } }
+        v <- 0; k <- 0;
+        $while (k < step) { v |= (src[i + k] as uint64) <&s (8 * k); k += 1; }
+        e <- mmio_window_write(w, off + i, step, v);
+        $if (e != 0) { $ret e; }
+        i += step;
+    }
+    $ret 0;
+}
+$fn:"mmio_region_ext_copy_from_device"(&MmioWindow w, uint64 off, &[uint8] dst) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0; $var: uint64 k <- 0; $var: uint64 step <- 1; $var: int64 e <- 0;
+    $if (dst.len == 0) { $ret 0; }
+    $if (!w.mapped) { $ret ERR_DRIVER_BAR_UNMAPPED; }
+    $if (w.removed) { $ret ERR_DRIVER_DEVICE_REMOVED; }
+    $if (off > w.size || dst.len > w.size - off) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $while (i < dst.len) {
+        step <- 1;
+        $if (((off + i) & 7) == 0 && dst.len - i >= 8) { step <- 8; } $else { $if (((off + i) & 3) == 0 && dst.len - i >= 4) { step <- 4; } $else { $if (((off + i) & 1) == 0 && dst.len - i >= 2) { step <- 2; } } }
+        e <- mmio_window_read(w, off + i, step, &v);
+        $if (e != 0) { $ret e; }
+        k <- 0;
+        $while (k < step) { dst[i + k] <- ((v >&s (8 * k)) & 255) as uint8; k += 1; }
+        i += step;
+    }
+    $ret 0;
+}

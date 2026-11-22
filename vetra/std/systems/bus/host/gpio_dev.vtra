@@ -1,0 +1,77 @@
+$lang: 9;
+# gpio_dev.vtra : real GPIO through the character devices /dev/gpiochipN (uapi version two, Linux x86_64 ioctls): chip information, line requests with direction, drive, bias, debounce and edge detection,
+# value reads and writes, edge events. Chip names come from sysfs (/sys/class/gpio/gpiochipN).
+#   bus_host_gpio_chip_open(n) -> fd / bus_host_gpio_chip_info(fd, &[uint8] name, &uint64 lines) -> 0
+#   bus_host_gpio_request(chip_fd, offset, flags, debounce_us, initial, &line_fd) -> 0     one line; flags are BUS_HOST_GPIO_* bits
+#   bus_host_gpio_get(line_fd) -> 0 or 1 / bus_host_gpio_set(line_fd, value) -> 0 / bus_host_gpio_wait_edge(line_fd, timeout_ms, &level, &timestamp_ns) -> 1 edge, 0 timeout
+# struct gpio_v2_line_request is 592 bytes: offsets[64] u32 (0), consumer[32] (256), config (288: flags u64, num_attrs u32 at 296, padding[5] u32, attrs[10] of 24 bytes at 320), num_lines u32 (560), event_buffer_size u32 (564), padding[5] u32, fd s32 (588).
+# An attribute is { id u32, padding u32, value u64, mask u64 }: id 2 output values, id 3 debounce period in microseconds.
+$import: ./files;
+
+$const: uint64 BUS_HOST_GPIO_GET_CHIPINFO <- 0x8044B401;
+$const: uint64 BUS_HOST_GPIO_GET_LINE <- 0xC250B407;
+$const: uint64 BUS_HOST_GPIO_GET_VALUES <- 0xC010B40E;
+$const: uint64 BUS_HOST_GPIO_SET_VALUES <- 0xC010B40F;
+$const: uint64 BUS_HOST_GPIO_INPUT <- 4;
+$const: uint64 BUS_HOST_GPIO_OUTPUT <- 8;
+$const: uint64 BUS_HOST_GPIO_EDGE_RISING <- 16;
+$const: uint64 BUS_HOST_GPIO_EDGE_FALLING <- 32;
+$const: uint64 BUS_HOST_GPIO_OPEN_DRAIN <- 64;
+$const: uint64 BUS_HOST_GPIO_OPEN_SOURCE <- 128;
+$const: uint64 BUS_HOST_GPIO_PULL_UP <- 256;
+$const: uint64 BUS_HOST_GPIO_PULL_DOWN <- 512;
+
+$fn:"bus_host_gpio_chip_open"(uint64 n) -> int64 {
+    $var: Arr[uint8:32] p; $var: str pre <- "/dev/gpiochip"; $var: uint64 i <- 0;
+    $if (n > 99) { $ret 0 - 22; }
+    $while (i < pre.len) { p[i] <- pre[i]; i += 1; }
+    $if (n >= 10) { p[i] <- (48 + n // 10) as uint8; i += 1; }
+    p[i] <- (48 + n % 10) as uint8; p[i + 1] <- 0;
+    $ret $sys_call(BUS_HOST_NR_OPEN, p.ptr, BUS_HOST_O_RDWR | BUS_HOST_O_CLOEXEC, 0);
+}
+$fn:"bus_host_gpio_chip_info"(int64 fd, &[uint8] name, &uint64 lines) -> int64 {
+    $var: Arr[uint8:68] ci; $var: int64 r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_GPIO_GET_CHIPINFO, ci.ptr); $var: uint64 i <- 0;
+    $if (r < 0) { $ret r; }
+    $while (i < 32 && i < name.len && ci[i] != 0) { name[i] <- ci[i]; i += 1; }
+    $if (i < name.len) { name[i] <- 0; }
+    *lines <- bus_host_get_u32(ci[0:68], 64); $ret 0;
+}
+$fn:"bus_host_gpio_request"(int64 chip, uint64 offset, uint64 flags, uint64 debounce_us, uint64 initial, &int64 line_fd) -> int64 {
+    $var: Arr[uint8:592] q; $var: uint64 i <- 0; $var: uint64 na <- 0; $var: int64 r <- 0; $var: str who <- "vetra";
+    $while (i < 592) { q[i] <- 0; i += 1; }
+    bus_host_put_u32(q[0:592], 0, offset);
+    i <- 0; $while (i < who.len) { q[256 + i] <- who[i]; i += 1; }
+    bus_host_put_u64(q[0:592], 288, flags);
+    $if ((flags & BUS_HOST_GPIO_OUTPUT) != 0) {
+        bus_host_put_u32(q[0:592], 320 + na * 24, 2); bus_host_put_u64(q[0:592], 320 + na * 24 + 8, initial & 1); bus_host_put_u64(q[0:592], 320 + na * 24 + 16, 1); na += 1;
+    }
+    $if (debounce_us > 0) {
+        bus_host_put_u32(q[0:592], 320 + na * 24, 3); bus_host_put_u64(q[0:592], 320 + na * 24 + 8, debounce_us); bus_host_put_u64(q[0:592], 320 + na * 24 + 16, 1); na += 1;
+    }
+    bus_host_put_u32(q[0:592], 296, na);
+    bus_host_put_u32(q[0:592], 560, 1); bus_host_put_u32(q[0:592], 564, 16);
+    r <- $sys_call(BUS_HOST_NR_IOCTL, chip, BUS_HOST_GPIO_GET_LINE, q.ptr);
+    $if (r < 0) { $ret r; }
+    *line_fd <- bus_host_get_u32(q[0:592], 588) as int64; $ret 0;
+}
+$fn:"bus_host_gpio_get"(int64 line) -> int64 {
+    $var: Arr[uint8:16] v; $var: int64 r <- 0;
+    bus_host_put_u64(v[0:16], 0, 0); bus_host_put_u64(v[0:16], 8, 1);
+    r <- $sys_call(BUS_HOST_NR_IOCTL, line, BUS_HOST_GPIO_GET_VALUES, v.ptr);
+    $if (r < 0) { $ret r; }
+    $ret (bus_host_get_u64(v[0:16], 0) & 1) as int64;
+}
+$fn:"bus_host_gpio_set"(int64 line, uint64 value) -> int64 {
+    $var: Arr[uint8:16] v;
+    bus_host_put_u64(v[0:16], 0, value & 1); bus_host_put_u64(v[0:16], 8, 1);
+    $ret $sys_call(BUS_HOST_NR_IOCTL, line, BUS_HOST_GPIO_SET_VALUES, v.ptr);
+}
+# struct gpio_v2_line_event (48 bytes): timestamp_ns u64, id u32 (1 rising, 2 falling), offset u32, seqno u32, line_seqno u32, padding
+$fn:"bus_host_gpio_wait_edge"(int64 line, uint64 timeout_ms, &uint64 level, &uint64 timestamp_ns) -> int64 {
+    $var: int64 p <- bus_host_poll_in(line, timeout_ms); $var: Arr[uint8:48] ev; $var: int64 n <- 0;
+    $if (p <= 0) { $ret p; }
+    n <- $sys_call(BUS_HOST_NR_READ, line, ev.ptr, 48);
+    $if (n < 48) { $ret 0 - 5; }
+    *timestamp_ns <- bus_host_get_u64(ev[0:48], 0); *level <- 0; $if (bus_host_get_u32(ev[0:48], 8) == 1) { *level <- 1; }
+    $ret 1;
+}

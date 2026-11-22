@@ -50,9 +50,9 @@ $fn:"mmio_region_ext_unmap"(&MmioRegion r) -> int64 { r.mapped <- false; $ret 0;
 $fn:"mmio_region_ext_is_hot_unplugged"(&MmioRegion r) -> bool { $ret r.removed; }
 
 # register block: 16 registers of 32 bits with an access class each (driver_reg_apply_write)
-$struct: RegBlock { Arr[uint64:16] v; Arr[uint64:16] acc; uint64 n; }
-$fn:"register_block_new"(&RegBlock b, uint64 n) -> int64 { $var: uint64 i <- 0; $if (n == 0 || n > 16) { $ret ERR_DRIVER_NO_SUCH_REGISTER; } b.n <- n; $while (i < 16) { b.v[i] <- 0; b.acc[i] <- 0; i += 1; } $ret 0; }
-$fn:"register_block_define"(&RegBlock b, uint64 idx, uint64 access, uint64 reset) -> int64 { $if (idx >= b.n) { $ret ERR_DRIVER_NO_SUCH_REGISTER; } b.acc[idx] <- access; b.v[idx] <- reset; $ret 0; }
+$struct: RegBlock { Arr[uint64:16] v; Arr[uint64:16] acc; Arr[uint64:16] rst; uint64 n; }
+$fn:"register_block_new"(&RegBlock b, uint64 n) -> int64 { $var: uint64 i <- 0; $if (n == 0 || n > 16) { $ret ERR_DRIVER_NO_SUCH_REGISTER; } b.n <- n; $while (i < 16) { b.v[i] <- 0; b.acc[i] <- 0; b.rst[i] <- 0; i += 1; } $ret 0; }
+$fn:"register_block_define"(&RegBlock b, uint64 idx, uint64 access, uint64 reset) -> int64 { $if (idx >= b.n) { $ret ERR_DRIVER_NO_SUCH_REGISTER; } b.acc[idx] <- access; b.v[idx] <- reset; b.rst[idx] <- reset; $ret 0; }
 $fn:"register_block_read"(&RegBlock b, uint64 idx) -> DrvRes[uint64] {
     $var: uint64 v <- 0;
     $if (idx >= b.n) { $ret DrvRes[uint64]::Err(ERR_DRIVER_NO_SUCH_REGISTER); }
@@ -170,28 +170,61 @@ $fn:"dma_allocator_free_coherent"(&DmaAlloc a) -> int64 { $if (a.live == 0) { $r
 $fn:"dma_allocator_max_segment_size"(&DmaAlloc a) -> uint64 { $ret a.limit - a.next; }
 
 # IOMMU domain: iova page -> physical page table with unmapped fault code
-$struct: IommuDomain { Arr[uint64:16] iova; Arr[uint64:16] pa; Arr[uint64:16] used; uint64 devices; uint64 faults; }
-$fn:"iommu_domain_create"(&IommuDomain d) -> int64 { $var: uint64 i <- 0; $while (i < 16) { d.used[i] <- 0; i += 1; } d.devices <- 0; d.faults <- 0; $ret 0; }
+$struct: IommuDomain { Arr[uint64:16] iova; Arr[uint64:16] pa; Arr[uint64:16] used; uint64 devices; uint64 faults; uint64 ats_bdf_mask; Arr[uint64:4] pasid; Arr[uint64:4] pasid_root; Arr[uint64:4] pasid_bdf; Arr[uint64:4] pasid_used; fn(uint64) -> uint64 fault_h; uint64 has_fault_h; uint64 last_fault_iova; uint64 maps; uint64 unmaps; uint64 flushes; }
+$fn:"iommu_domain_create"(&IommuDomain d) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 16) { d.used[i] <- 0; i += 1; }
+    i <- 0; $while (i < 4) { d.pasid_used[i] <- 0; i += 1; }
+    d.devices <- 0; d.faults <- 0; d.ats_bdf_mask <- 0; d.has_fault_h <- 0; d.last_fault_iova <- 0; d.maps <- 0; d.unmaps <- 0; d.flushes <- 0; $ret 0;
+}
+# ATS: the device must be attached; ats_bdf_mask keeps the low 64 bit identifiers (bdf mod 64) of the devices that may keep translated addresses
+$fn:"iommu_domain_enable_ats"(&IommuDomain d, uint64 bdf) -> int64 {
+    $if (bdf > 0xFFFF) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (d.devices == 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    $if ((d.ats_bdf_mask & (1 <&s (bdf & 63))) != 0) { $ret ERR_DRIVER_ALREADY_BOUND; }
+    d.ats_bdf_mask |= 1 <&s (bdf & 63); $ret 0;
+}
+# PASID: 20 bit identifier, one entry per pasid, the root of the process page table must be page aligned, the device must have ATS enabled
+$fn:"iommu_domain_bind_pasid"(&IommuDomain d, uint64 bdf, uint64 pasid, uint64 root) -> int64 {
+    $var: uint64 i <- 0;
+    $if (pasid == 0 || pasid >= 1048576 || (root & 4095) != 0 || root == 0) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if ((d.ats_bdf_mask & (1 <&s (bdf & 63))) == 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
+    $while (i < 4) { $if (d.pasid_used[i] != 0 && d.pasid[i] == pasid && d.pasid_bdf[i] == bdf) { $ret ERR_DRIVER_ALREADY_BOUND; } i += 1; }
+    i <- 0; $while (i < 4 && d.pasid_used[i] != 0) { i += 1; }
+    $if (i == 4) { $ret ERR_DRIVER_DMA_ALLOC_FAILED; }
+    d.pasid_used[i] <- 1; d.pasid[i] <- pasid; d.pasid_root[i] <- root; d.pasid_bdf[i] <- bdf; $ret 0;
+}
+$fn:"iommu_domain_pasid_root"(&IommuDomain d, uint64 bdf, uint64 pasid) -> DrvRes[uint64] {
+    $var: uint64 i <- 0;
+    $while (i < 4) { $if (d.pasid_used[i] != 0 && d.pasid[i] == pasid && d.pasid_bdf[i] == bdf) { $ret DrvRes[uint64]::Ok(d.pasid_root[i]); } i += 1; }
+    $ret DrvRes[uint64]::Err(ERR_DRIVER_DEVICE_NOT_FOUND);
+}
+# the fault handler receives the faulting I/O virtual address of every DMA remapping fault; its answer is ignored
+$fn:"iommu_domain_fault_handler"(&IommuDomain d, fn(uint64) -> uint64 h) -> int64 { d.fault_h <- h; d.has_fault_h <- 1; $ret 0; }
+$fn:"iommu_domain_stat_maps"(&IommuDomain d) -> uint64 { $ret d.maps; }
+$fn:"iommu_domain_stat_unmaps"(&IommuDomain d) -> uint64 { $ret d.unmaps; }
+$fn:"iommu_domain_stat_flushes"(&IommuDomain d) -> uint64 { $ret d.flushes; }
 $fn:"iommu_domain_map_iova"(&IommuDomain d, uint64 iova, uint64 pa) -> int64 {
     $var: uint64 i <- 0;
     $if (((iova | pa) & 4095) != 0) { $ret ERR_DRIVER_DMA_MASK_UNSATISFIABLE; }
     $while (i < 16) { $if (d.used[i] != 0 && d.iova[i] == iova) { $ret ERR_DRIVER_ALREADY_BOUND; } i += 1; }
     i <- 0; $while (i < 16 && d.used[i] != 0) { i += 1; }
     $if (i == 16) { $ret ERR_DRIVER_DMA_ALLOC_FAILED; }
-    d.used[i] <- 1; d.iova[i] <- iova; d.pa[i] <- pa; $ret 0;
+    d.used[i] <- 1; d.iova[i] <- iova; d.pa[i] <- pa; d.maps += 1; $ret 0;
 }
 $fn:"iommu_domain_translate"(&IommuDomain d, uint64 iova) -> DrvRes[uint64] {
     $var: uint64 i <- 0; $var: uint64 pg <- iova & 0xFFFFFFFFFFFFF000;
     $while (i < 16) { $if (d.used[i] != 0 && d.iova[i] == pg) { $ret DrvRes[uint64]::Ok(d.pa[i] | (iova & 4095)); } i += 1; }
-    d.faults += 1; $ret DrvRes[uint64]::Err(ERR_DRIVER_IOMMU_FAULT);
+    d.faults += 1; d.last_fault_iova <- iova; $if (d.has_fault_h != 0) { $var: fn(uint64) -> uint64 fh <- d.fault_h; fh(iova); }
+    $ret DrvRes[uint64]::Err(ERR_DRIVER_IOMMU_FAULT);
 }
-$fn:"iommu_domain_unmap_iova"(&IommuDomain d, uint64 iova) -> int64 { $var: uint64 i <- 0; $while (i < 16) { $if (d.used[i] != 0 && d.iova[i] == iova) { d.used[i] <- 0; $ret 0; } i += 1; } $ret ERR_DRIVER_IOMMU_FAULT; }
+$fn:"iommu_domain_unmap_iova"(&IommuDomain d, uint64 iova) -> int64 { $var: uint64 i <- 0; $while (i < 16) { $if (d.used[i] != 0 && d.iova[i] == iova) { d.used[i] <- 0; d.unmaps += 1; d.flushes += 1; $ret 0; } i += 1; } $ret ERR_DRIVER_IOMMU_FAULT; }
 $fn:"iommu_domain_attach_device"(&IommuDomain d) -> int64 { d.devices += 1; $ret 0; }
 $fn:"iommu_domain_detach_device"(&IommuDomain d) -> int64 { $if (d.devices == 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; } d.devices -= 1; $ret 0; }
 $fn:"iommu_domain_stats"(&IommuDomain d) -> uint64 { $ret d.faults; }
 
 # interrupt controller: handlers per line, mask word, pending acknowledgement
-$struct: IrqCtl { Arr[fn(uint64) -> uint64:16] h; uint64 reg; uint64 masked; uint64 fired; uint64 affinity; }
+$struct: IrqCtl { Arr[fn(uint64) -> uint64:16] h; uint64 reg; uint64 masked; uint64 fired; uint64 affinity; uint64 pending; uint64 inservice; uint64 acked; uint64 inflight; uint64 storm; }
 $fn:"interrupt_controller_register_irq"(&IrqCtl c, uint64 line, fn(uint64) -> uint64 f) -> int64 {
     $if (line >= 16) { $ret ERR_DRIVER_IRQ_REGISTER_FAILED; }
     $if ((c.reg & (1 <&s line)) != 0) { $ret ERR_DRIVER_ALREADY_BOUND; }
@@ -203,8 +236,31 @@ $fn:"interrupt_controller_free_irq"(&IrqCtl c, uint64 line) -> int64 { $if (line
 $fn:"interrupt_controller_set_affinity"(&IrqCtl c, uint64 mask) -> int64 { $if (mask == 0) { $ret ERR_DRIVER_IRQ_REGISTER_FAILED; } c.affinity <- mask; $ret 0; }
 $fn:"interrupt_controller_raise"(&IrqCtl c, uint64 line) -> DrvRes[uint64] {
     $if (line >= 16 || (c.reg & (1 <&s line)) == 0) { $ret DrvRes[uint64]::Err(ERR_DRIVER_IRQ_REGISTER_FAILED); }
-    $if ((c.masked & (1 <&s line)) != 0) { $ret DrvRes[uint64]::Ok(0); }
-    $var: fn(uint64) -> uint64 f <- c.h[line]; c.fired += 1; $ret DrvRes[uint64]::Ok(f(line));
+    $if ((c.masked & (1 <&s line)) != 0) { c.pending |= 1 <&s line; $ret DrvRes[uint64]::Ok(0); }
+    $if ((c.inservice & (1 <&s line)) != 0) { c.storm += 1; $if (c.storm >= 1000) { $ret DrvRes[uint64]::Err(ERR_DRIVER_IRQ_STORM); } }
+    $var: fn(uint64) -> uint64 f <- c.h[line]; $var: uint64 r <- 0;
+    c.inservice |= 1 <&s line; c.inflight += 1; r <- f(line); c.inflight -= 1; c.fired += 1; $ret DrvRes[uint64]::Ok(r);
+}
+# top half acknowledge (EOI): the line must be registered and in service; a second acknowledge of the same delivery is a spurious one
+$fn:"interrupt_controller_acknowledge_irq"(&IrqCtl c, uint64 line) -> int64 {
+    $if (line >= 16 || (c.reg & (1 <&s line)) == 0) { $ret ERR_DRIVER_IRQ_REGISTER_FAILED; }
+    $if ((c.inservice & (1 <&s line)) == 0) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+    c.inservice &= (1 <&s line) ^ 0xFFFF; c.acked += 1; c.storm <- 0; $ret 0;
+}
+# synchronize_irq: no handler of the line may be running (called from inside the handler it would wait for itself); an interrupt latched while the line was
+# masked is delivered now when the line is unmasked, the number of deliveries goes to delivered
+$fn:"interrupt_controller_synchronize"(&IrqCtl c, uint64 line, &uint64 delivered) -> int64 {
+    $var: DrvRes[uint64] r <- DrvRes[uint64]::Ok(0);
+    *delivered <- 0;
+    $if (line >= 16 || (c.reg & (1 <&s line)) == 0) { $ret ERR_DRIVER_IRQ_REGISTER_FAILED; }
+    $if (c.inflight != 0) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+    $if ((c.pending & (1 <&s line)) != 0 && (c.masked & (1 <&s line)) == 0) {
+        c.pending &= (1 <&s line) ^ 0xFFFF;
+        r <- interrupt_controller_raise(c, line);
+        $if (drv_res_code(r) != 0) { $ret drv_res_code(r); }
+        *delivered <- 1;
+    }
+    $ret 0;
 }
 
 # power manager states D0..D3 with runtime reference counting
@@ -228,3 +284,43 @@ $fn:"clock_handle_enable"(&ClockHandle c) -> int64 { c.on <- true; $ret 0; }
 $fn:"clock_handle_disable"(&ClockHandle c) -> int64 { c.on <- false; $ret 0; }
 $fn:"clock_handle_set_rate"(&ClockHandle c, uint64 hz) -> int64 { $if (hz == 0) { $ret ERR_DRIVER_INVALID_OFFSET; } c.hz <- hz; $ret 0; }
 $fn:"clock_handle_rate_mhz"(&ClockHandle c) -> float64 { $ret (c.hz as float64) / 1000000.0; }
+
+# write only form for write one to clear and write only registers: the other fields are written as 0 for the write one types (they must not touch the bits that are set) and as the reset value for the others
+$fn:"register_block_write_field_only"(&RegBlock b, uint64 idx, uint64 lsb, uint64 width, uint64 val) -> int64 {
+    $var: uint64 base <- 0;
+    $if (idx >= b.n) { $ret ERR_DRIVER_NO_SUCH_REGISTER; }
+    $if (lsb >= 32 || width == 0 || lsb + width > 32) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (b.acc[idx] == DRIVER_ACC_RO || b.acc[idx] == DRIVER_ACC_RC) { $ret ERR_DRIVER_REGISTER_READ_ONLY; }
+    $if (b.acc[idx] != DRIVER_ACC_W1C && b.acc[idx] != DRIVER_ACC_W1S && b.acc[idx] != DRIVER_ACC_RW1C) { base <- b.rst[idx]; }
+    $ret register_block_write(b, idx, driver_field_set(base, lsb, width, val));
+}
+# decoded register map: one line per register "r<index> <access> 0x<8 hex digits>" ; the length of the text, 0 - ERR_DRIVER_INVALID_OFFSET when out is too small
+$fn:"register_block_access_name"(uint64 acc) -> str {
+    $switch (acc) {
+        $case 0: { $ret "RO"; }
+        $case 1: { $ret "WO"; }
+        $case 2: { $ret "RW"; }
+        $case 3: { $ret "W1C"; }
+        $case 4: { $ret "W1S"; }
+        $case 5: { $ret "RC"; }
+        else: { $ret "RW1C"; }
+    }
+    $ret "RW1C";
+}
+$fn:"register_block_dump"(&RegBlock b, &[uint8] out) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 w <- 0; $var: str an <- ""; $var: uint64 k <- 0; $var: uint64 d <- 0; $var: uint64 h <- 0; $var: uint64 nd <- 0; $var: uint64 t <- 0; $var: Arr[uint8:4] dig;
+    $while (i < b.n) {
+        an <- register_block_access_name(b.acc[i]);
+        $if (w + 1 + 2 + 1 + an.len + 1 + 10 + 1 > out.len) { $ret 0 - ERR_DRIVER_INVALID_OFFSET; }
+        out[w] <- 114; w += 1;
+        t <- i; nd <- 0; $if (t == 0) { dig[0] <- 48; nd <- 1; }
+        $while (t > 0) { dig[nd] <- (48 + t % 10) as uint8; t <- t // 10; nd += 1; }
+        $while (nd > 0) { nd -= 1; out[w] <- dig[nd]; w += 1; }
+        out[w] <- 32; w += 1;
+        k <- 0; $while (k < an.len) { out[w] <- an[k]; w += 1; k += 1; }
+        out[w] <- 32; out[w + 1] <- 48; out[w + 2] <- 120; w += 3;
+        k <- 0; $while (k < 8) { h <- (b.v[i] >&s (28 - 4 * k)) & 15; $if (h < 10) { out[w] <- (48 + h) as uint8; } $else { out[w] <- (87 + h) as uint8; } w += 1; k += 1; }
+        out[w] <- 10; w += 1; i += 1;
+    }
+    $ret w as int64;
+}

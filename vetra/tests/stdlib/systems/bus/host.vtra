@@ -1,0 +1,41 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::bus;
+$fn:"main"() -> int64 {
+    $var: Arr[uint64:16] nums; $var: Arr[uint8:64] buf; $var: int64 m <- 0; $var: int64 s <- 0; $var: int64 n <- 0; $var: uint64 mask <- 0; $var: Arr[uint8:32] nm; $var: Arr[uint8:44] t; $var: Arr[uint8:44] saved; $var: Arr[uint8:2] one; $var: int64 fd <- 0; $var: uint64 id <- 0; $var: uint64 len <- 0; $var: uint64 fl <- 0; $var: uint64 k <- 0; $var: Arr[uint64:1] ln; $var: Arr[uint64:1] cc;
+    tk_init();
+    tk_i64(bus_host_list_numbered("/sys/bus/i2c/devices", "nothing-", nums[0:16])); tk_i64(bus_host_list_numbered("/no/such/dir", "x", nums[0:16])); tk_nl();
+    # pseudo terminal pair: data both ways, raw mode, baud and stop bits (the kernel forces 8 data bits and no parity on a pty)
+    tk_i64(bus_host_uart_open_pair(&m, &s)); tk_check("slave name", bus_host_uart_slave_name(m, nm[0:32]) > 9 && nm[0] == 47 && nm[4] == 47); tk_i64(bus_host_uart_open("/no/such/tty"));
+    one[0] <- 104; one[1] <- 105; tk_i64(bus_host_uart_write(m, one[0:2])); tk_i64(bus_host_uart_read_timeout(s, buf[0:8], 500)); tk_hexbytes(buf[0:2]); tk_i64(bus_host_uart_read_timeout(s, buf[0:8], 20)); tk_nl();
+    one[0] <- 0x0A; one[1] <- 0x0D; tk_i64(bus_host_uart_write(s, one[0:2])); tk_i64(bus_host_uart_read_timeout(m, buf[0:8], 500)); tk_hexbytes(buf[0:2]); tk_nl();
+    tk_i64(bus_host_uart_configure(s, 57600, 8, 0, 1)); tk_i64(bus_host_uart_baud(s)); bus_host_uart_get_termios(s, t[0:44]); tk_hex(bus_host_get_u32(t[0:44], 8), 4); tk_nl();
+    tk_i64(bus_host_uart_configure(s, 9600, 8, 0, 2)); bus_host_uart_get_termios(s, t[0:44]); tk_hex(bus_host_get_u32(t[0:44], 8) & 0x40, 2); tk_i64(bus_host_uart_baud(s)); tk_i64(bus_host_uart_configure(s, 0, 8, 0, 1)); tk_i64(bus_host_uart_configure(s, 9600, 9, 0, 1)); tk_nl();
+    one[0] <- 65; one[1] <- 66; tk_i64(bus_host_uart_write(m, one[0:2])); tk_i64(bus_host_uart_available(s)); tk_i64(bus_host_uart_pending_tx(m)); tk_i64(bus_host_uart_flush_tx(m)); tk_i64(bus_host_uart_discard(s)); tk_i64(bus_host_uart_available(s)); tk_nl();
+    bus_host_close(m); bus_host_close(s);
+    # the real 16550 port: frame format read back from the driver (7 data bits, odd parity, 2 stop bits is 0x1BE0 with the arbitrary baud flag), modem lines, break, drain; the settings are restored
+    fd <- bus_host_uart_open("/dev/ttyS0");
+    $if (fd < 0) { tk_str("SKIP serial port: /dev/ttyS0 cannot be opened"); tk_nl(); }
+    $else {
+        bus_host_uart_get_termios(fd, saved[0:44]);
+        tk_i64(bus_host_uart_configure(fd, 19200, 7, 2, 2)); bus_host_uart_get_termios(fd, t[0:44]); tk_hex(bus_host_get_u32(t[0:44], 8), 4); tk_i64(bus_host_uart_baud(fd)); tk_nl();
+        tk_i64(bus_host_uart_set_rts(fd, false)); tk_i64(bus_host_uart_set_dtr(fd, false)); tk_hex(bus_host_uart_modem(fd) & 6, 1); tk_i64(bus_host_uart_set_rts(fd, true)); tk_i64(bus_host_uart_set_dtr(fd, true)); tk_hex(bus_host_uart_modem(fd) & 6, 1); tk_nl();
+        one[0] <- 0x55; tk_i64(bus_host_uart_write(fd, one[0:1])); tk_i64(bus_host_uart_flush_tx(fd)); tk_i64(bus_host_uart_pending_tx(fd)); tk_i64(bus_host_uart_send_break(fd, 20)); tk_nl();
+        bus_host_uart_set_termios(fd, saved[0:44]); bus_host_close(fd);
+    }
+    # i2c-dev: adapter functions and name against sysfs
+    tk_i64(bus_host_i2c_open(9)); fd <- bus_host_i2c_open(0);
+    $if (fd < 0) { tk_str("SKIP i2c: /dev/i2c-0 cannot be opened"); tk_nl(); }
+    $else {
+        tk_i64(bus_host_i2c_functions(fd, &mask)); tk_check("i2c funcs", (mask & 0x10000) != 0 || (mask & 1) != 0);
+        tk_i64(bus_host_i2c_adapter_name(0, buf[0:64])); tk_u64(buf[0] as uint64);
+        tk_i64(bus_host_i2c_transfer(fd, 0x77, buf[0:0], buf[0:0])); buf[0] <- 0; tk_i64(bus_host_i2c_transfer(fd, 0x50, buf[0:1], buf[0:0])); bus_host_close(fd);
+    }
+    # SocketCAN: the family exists, an interface that does not exist is ENODEV (no CAN interface is configured on this host: frame tests need vcan or hardware)
+    tk_i64(bus_host_can_open("nocan0", false)); tk_i64(bus_host_can_open("", false));
+    tk_i64(bus_host_spi_open(9, 9)); tk_i64(bus_host_gpio_chip_open(98)); tk_nl();
+    $if (bus_host_list_numbered("/sys/class/net", "can", nums[0:16]) <= 0) { tk_str("SKIP can frames: no CAN interface on this host (vcan and hardware need kernel modules)"); tk_nl(); }
+    $if (bus_host_spi_open(0, 0) < 0) { tk_str("SKIP spidev: no /dev/spidev node on this host (no SPI controller)"); tk_nl(); }
+    $if (bus_host_gpio_chip_open(0) < 0) { tk_str("SKIP gpio character device: no /dev/gpiochip node on this host (no GPIO controller)"); tk_nl(); }
+    $ret tk_finish();
+}

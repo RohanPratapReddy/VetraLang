@@ -1,0 +1,116 @@
+$lang: 9;
+# transfer.vtra : I2C controller transactions of the simulated bus (docs/std/systems/std-bus-library.md section 2.1): bus timing, one write then read transaction with a repeated start,
+# a chain of messages without a stop between them, and the two byte register pointer read of EEPROMs.
+# Device model: each device has a 64 byte register file and an address pointer; the first byte of a write sets the pointer, further bytes store at the pointer and advance it, a read returns bytes at the pointer and advances it.
+# A pointer beyond the register file is answered with ERR_BUS_NACK_ON_DATA. Arbitration loss is retried up to b.retries times (ERR_BUS_ARBITRATION_LOST after that); a slave that stretches the clock past b.stretch_us gives ERR_BUS_CLOCK_STRETCH_TIMEOUT.
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+# hooks of the simulated bus: lose the next n arbitrations, make the slaves stretch the clock beyond the timeout, corrupt the next PEC on the wire
+$fn:"i2c_sim_lose_arbitration"(&I2cBus b, uint64 n) -> int64 { b.arb_loss <- n; $ret 0; }
+$fn:"i2c_sim_stretch_clock"(&I2cBus b, bool on) -> int64 { b.stretch <- on; $ret 0; }
+$fn:"i2c_sim_corrupt_pec"(&I2cBus b, bool on) -> int64 { b.bad_pec <- on; $ret 0; }
+$fn:"i2c_sim_jam_bus"(&I2cBus b, bool on) -> int64 { b.stuck <- on; $ret 0; }
+
+# SCL low and high times in nanoseconds for a clock: the period less both edges, split 13:19 above 100 kHz (tLOW 1300 ns : tHIGH 600 ns at 400 kHz) and 11:20 at or below
+$fn:"i2c_scl_timing"(uint64 clock_hz, uint64 rise_ns, uint64 fall_ns, &uint64 low_ns, &uint64 high_ns) -> int64 {
+    $var: uint64 period <- 0; $var: uint64 usable <- 0; $var: uint64 low <- 0;
+    $if (clock_hz == 0) { $ret ERR_BUS_INVALID_CONFIG; }
+    period <- 1000000000 // clock_hz;
+    $if (rise_ns + fall_ns >= period) { $ret ERR_BUS_INVALID_CONFIG; }
+    usable <- period - rise_ns - fall_ns;
+    $if (clock_hz > 100000) { low <- usable * 13 // 19; } $else { low <- usable * 11 // 20; }
+    *low_ns <- low; *high_ns <- usable - low; $ret 0;
+}
+# open with a full timing record: clock, edge times, stretch timeout, transaction timeout, arbitration retries; the minimum tLOW and tHIGH of the speed class must be met
+$fn:"i2c_controller_open_with_timing"(&I2cBus b, uint64 clock_hz, uint64 rise_ns, uint64 fall_ns, uint64 stretch_timeout_us, uint64 timeout_ms, uint64 retries) -> int64 {
+    $var: uint64 low <- 0; $var: uint64 high <- 0; $var: int64 e <- i2c_scl_timing(clock_hz, rise_ns, fall_ns, &low, &high);
+    $if (e != 0) { $ret e; }
+    $if (stretch_timeout_us == 0 || timeout_ms == 0 || retries > 15) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (clock_hz <= 100000 && (low < 4700 || high < 4000)) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (clock_hz > 100000 && clock_hz <= 400000 && (low < 1300 || high < 600)) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (clock_hz > 400000 && clock_hz <= 1000000 && (low < 500 || high < 260)) { $ret ERR_BUS_INVALID_CONFIG; }
+    e <- i2c_controller_open(b, clock_hz);
+    $if (e != 0) { $ret e; }
+    b.rise_ns <- rise_ns; b.fall_ns <- fall_ns; b.stretch_us <- stretch_timeout_us; b.timeout_ms <- timeout_ms; b.retries <- retries;
+    $ret 0;
+}
+
+# start of a transaction: state of the bus, the arbitration retries, the address step (index of the device) and the clock stretch limit; a negative answer is the negated error code
+$fn:"i2c_begin"(&I2cBus b, uint64 addr) -> int64 {
+    $var: uint64 tries <- 0; $var: int64 e <- i2c_address_check(addr); $var: int64 di <- 0;
+    $if (!b.open) { $ret 0 - ERR_BUS_DEVICE_CLOSED; }
+    $if (e != 0) { $ret 0 - e; }
+    $if (b.stuck) { $ret 0 - ERR_BUS_BUS_BUSY; }
+    $while (b.arb_loss > 0 && tries < b.retries) { b.arb_loss -= 1; tries += 1; b.retried += 1; }
+    $if (b.arb_loss > 0) { b.arb_loss -= 1; $ret 0 - ERR_BUS_ARBITRATION_LOST; }
+    di <- i2c_find(b, addr);
+    $if (di < 0) { $ret 0 - ERR_BUS_NO_DEVICE; }
+    $if (b.stretch) { $ret 0 - ERR_BUS_CLOCK_STRETCH_TIMEOUT; }
+    $ret di;
+}
+$fn:"i2c_step_write"(&I2cBus b, uint64 di, &[uint8] wr) -> int64 {
+    $var: uint64 k <- 1;
+    $if (wr.len == 0) { $ret 0; }
+    b.d[di].ptr <- wr[0] as uint64;
+    $while (k < wr.len) {
+        $if (b.d[di].ptr >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+        b.d[di].reg[b.d[di].ptr] <- wr[k]; b.d[di].ptr += 1; k += 1;
+    }
+    $ret 0;
+}
+$fn:"i2c_step_read"(&I2cBus b, uint64 di, &[uint8] rd) -> int64 {
+    $var: uint64 k <- 0;
+    $while (k < rd.len) {
+        $if (b.d[di].ptr >= 64) { $ret ERR_BUS_NACK_ON_DATA; }
+        rd[k] <- b.d[di].reg[b.d[di].ptr]; b.d[di].ptr += 1; k += 1;
+    }
+    $ret 0;
+}
+# one transaction: write step, repeated start, read step; both empty is the quick command (address only probe)
+$fn:"i2c_controller_transfer"(&I2cBus b, uint64 addr, &[uint8] wr, &[uint8] rd) -> int64 {
+    $var: int64 di <- i2c_begin(b, addr); $var: int64 e <- 0;
+    $if (di < 0) { $ret 0 - di; }
+    e <- i2c_step_write(b, di as uint64, wr);
+    $if (e != 0) { $ret e; }
+    e <- i2c_step_read(b, di as uint64, rd);
+    $if (e != 0) { $ret e; }
+    b.xfers += 1; $ret 0;
+}
+# a chain of messages with a repeated start between them and one stop at the end: addrs, is_read (0 or 1), lens per message; data is the concatenation (write bytes are taken, read bytes are stored in place)
+# every address is checked before the first byte moves, so a missing device leaves the bus untouched
+$fn:"i2c_controller_transfer_chain"(&I2cBus b, &[uint64] addrs, &[uint64] is_read, &[uint64] lens, &[uint8] data) -> int64 {
+    $var: uint64 m <- 0; $var: uint64 total <- 0; $var: uint64 at <- 0; $var: int64 di <- 0; $var: int64 e <- 0;
+    $if (addrs.len == 0 || is_read.len != addrs.len || lens.len != addrs.len) { $ret ERR_BUS_INVALID_CONFIG; }
+    $while (m < addrs.len) {
+        $if (is_read[m] > 1 || (is_read[m] == 1 && lens[m] == 0)) { $ret ERR_BUS_INVALID_CONFIG; }
+        total += lens[m]; m += 1;
+    }
+    $if (total > data.len) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    di <- i2c_begin(b, addrs[0]);
+    $if (di < 0) { $ret 0 - di; }
+    m <- 1;
+    $while (m < addrs.len) {
+        $if (!i2c_address_valid(addrs[m])) { $ret ERR_BUS_INVALID_ADDRESS; }
+        $if (i2c_find(b, addrs[m]) < 0) { $ret ERR_BUS_NO_DEVICE; }
+        m += 1;
+    }
+    m <- 0;
+    $while (m < addrs.len) {
+        di <- i2c_find(b, addrs[m]);
+        $if (is_read[m] == 1) { e <- i2c_step_read(b, di as uint64, data[at:at + lens[m]]); } $else { e <- i2c_step_write(b, di as uint64, data[at:at + lens[m]]); }
+        $if (e != 0) { $ret e; }
+        at += lens[m]; m += 1;
+    }
+    b.xfers += 1; $ret 0;
+}
+# two byte big endian register pointer (24LC256 style EEPROMs): the pointer is the 16 bit register, out receives the bytes
+$fn:"i2c_controller_read_register16"(&I2cBus b, uint64 addr, uint64 reg, &[uint8] out) -> int64 {
+    $var: int64 di <- i2c_begin(b, addr); $var: uint64 k <- 0;
+    $if (di < 0) { $ret 0 - di; }
+    $if (reg > 65535 || out.len == 0) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (reg + out.len > 64) { $ret ERR_BUS_NACK_ON_DATA; }
+    $while (k < out.len) { out[k] <- b.d[di as uint64].reg[reg + k]; k += 1; }
+    b.d[di as uint64].ptr <- reg + out.len; b.xfers += 1; $ret 0;
+}

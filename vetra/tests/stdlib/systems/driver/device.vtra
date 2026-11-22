@@ -1,0 +1,66 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::driver;
+$fn:"main"() -> int64 {
+    $var: DeviceModel d; $var: DeviceInfoRec inf; $var: uint64 s <- 0; $var: uint64 l <- 0; $var: uint64 irq <- 0; $var: Arr[uint8:512] lg; $var: int64 n <- 0; $var: Arr[uint8:8] data; $var: Arr[uint8:8] back; $var: uint64 len <- 0;
+    $var: Arr[uint8:4096] arena; $var: uint64 w <- 0; $var: uint64 addr <- 0; $var: uint64 v <- 0; $var: Arr[uint8:64] mem; $var: DeviceModel h; $var: PciIdent pid; $var: Arr[uint8:16] bdf; $var: uint64 i <- 0; $var: str name <- "0000:00:03.0"; $var: uint64 got <- 0; $var: uint64 fl <- 0;
+    tk_init();
+    tk_check("init", device_model_init(&d, 7, 0, "0000:3b:00.0") == 0);
+    tk_check("init bad bus", device_model_init(&h, 7, 9, "x") == ERR_DRIVER_DEVICE_NOT_FOUND && device_model_init(&h, 7, 0, "") == ERR_DRIVER_DEVICE_NOT_FOUND);
+    device_model_add_mem(&d, 0xFE000000, 0x1000, false); device_model_add_io(&d, 0xC000, 32); device_model_add_mem(&d, 0xE0000000, 0x4000, true); device_model_add_irq(&d, 11, 3); device_model_add_irq(&d, 12, 1);
+    tk_check("zero mem refused", device_model_add_mem(&d, 0, 0, false) == ERR_DRIVER_BAR_SIZE_ZERO);
+    tk_check("bad io refused", device_model_add_io(&d, 65535, 2) == ERR_DRIVER_INVALID_OFFSET && device_model_add_io(&d, 0, 0) == ERR_DRIVER_INVALID_OFFSET);
+    tk_check("info", device_info(&d, &inf) == 0 && inf.id == 7 && inf.bus == 0 && inf.name_len == 12 && inf.resources == 5 && inf.dma_bits == 32);
+    tk_check("mem 0", device_resource_mem(&d, 0, &s, &l) == 0 && s == 0xFE000000 && l == 0x1000);
+    tk_check("mem 1 skips the io resource", device_resource_mem(&d, 1, &s, &l) == 0 && s == 0xE0000000 && l == 0x4000);
+    tk_check("mem 2 absent", device_resource_mem(&d, 2, &s, &l) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    tk_check("irq 1", device_resource_irq(&d, 1, &irq) == 0 && irq == 12 && device_resource_irq(&d, 2, &irq) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    tk_check("dma mask 40", device_set_dma_mask(&d, 40) == 0 && d.dma_bits == 40);
+    tk_check("dma mask over platform", device_set_dma_mask(&d, 65) == ERR_DRIVER_DMA_MASK_UNSATISFIABLE && device_set_dma_mask(&d, 0) == ERR_DRIVER_DMA_MASK_UNSATISFIABLE);
+    d.platform_dma_bits <- 36;
+    tk_check("dma mask not supported keeps old", device_set_dma_mask(&d, 48) == ERR_DRIVER_NOT_SUPPORTED && d.dma_bits == 40);
+    tk_check("no drvdata", device_drvdata(&d, back[0:8], &len) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    data[0] <- 1; data[1] <- 2; data[2] <- 3;
+    tk_check("drvdata set", device_set_drvdata(&d, data[0:3]) == 0 && device_drvdata(&d, back[0:8], &len) == 0 && len == 3 && back[2] == 3);
+    tk_check("drvdata small out", device_drvdata(&d, back[0:2], &len) == ERR_DRIVER_INVALID_OFFSET);
+    device_log(&d, 2, "probe ok"); device_log(&d, 0, "boom");
+    n <- device_log_read(&d, lg[0:512]);
+    tk_check("log lines", n == 55 && d.log_lines == 2);
+    tk_check("log first line", lg[0] == 48 && lg[12] == 58 && lg[14] == 73 && lg[18] == 58);
+    $while (i < 40) { device_log(&d, 3, "a long message to push the ring over its capacity"); i += 1; }
+    n <- device_log_read(&d, lg[0:512]);
+    tk_check("log ring drops oldest", n > 0 && n <= 512 && lg[(n as uint64) - 1] == 10 && lg[14] == 68);
+    device_log_clear(&d); tk_check("log clear", device_log_read(&d, lg[0:512]) == 0);
+    # managed resources: release order and counts
+    device_model_dma_arena(&d, arena.ptr as uint64, (arena.ptr as uint64) + 4096);
+    d.platform_dma_bits <- 64; device_set_dma_mask(&d, 64);
+    tk_check("map backed", devres_map_mem(&d, 0, mem.ptr as uint64, &w) == 0 && w == 0 && d.maps[0].size == 0x1000);
+    mem[4] <- 0x5A; mmio_window_read(&d.maps[0], 4, 1, &v); tk_check("window reads the backing memory", v == 0x5A);
+    tk_check("map absent index", devres_map_mem(&d, 9, mem.ptr as uint64, &w) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    tk_check("irq registered", devres_request_irq(&d, 3, |uint64 x| -> uint64 x * 2) == 0 && drv_res_or(interrupt_controller_raise(&d.irq, 3), 0) == 6);
+    tk_check("irq twice refused", devres_request_irq(&d, 3, |uint64 x| -> uint64 x) == ERR_DRIVER_ALREADY_BOUND);
+    tk_check("coherent", devres_alloc_coherent(&d, 256, 64, &addr) == 0 && addr >= (arena.ptr as uint64) && (addr & 63) == 0 && d.dma.live == 1);
+    device_clock_define(&d, "core", 100000000); device_reset_define(&d, "main", true);
+    tk_check("clock on", devres_enable_clock(&d, "core") == 0 && d.clk[0].clk.on);
+    tk_check("unknown clock", devres_enable_clock(&d, "bus") == ERR_DRIVER_DEVICE_NOT_FOUND);
+    tk_check("reset deasserted", devres_deassert_reset(&d, "main") == 0 && !d.rst[0].asserted);
+    tk_check("unknown reset", devres_deassert_reset(&d, "other") == ERR_DRIVER_DEVICE_NOT_FOUND);
+    device_devres_add_action(&d, |uint64 x| -> uint64 x + 1, 5);
+    tk_check("devres pending count", device_devres(&d, &v) == 0 && v == 6);
+    tk_check("remove releases five managed and one action", device_model_remove(&d) == 6);
+    tk_check("everything undone", !d.clk[0].clk.on && d.rst[0].asserted && d.dma.live == 0 && (d.irq.reg & 8) == 0 && !d.maps[0].mapped && d.removed);
+    tk_check("remove is idempotent", device_model_remove(&d) == 0);
+    # the device object of a real PCI function against lspci output
+    i <- 0; $while (i < name.len) { bdf[i] <- name[i]; i += 1; }
+    $if (device_model_from_pci(&h, 1, bdf[0:16], 12, &pid) != 0 || pid.vendor != 0x1AF4) { tk_str("SKIP pci sysfs device: 0000:00:03.0 is not the virtio network device of the reference host"); tk_nl(); }
+    $else {
+        tk_check("pci ident", pid.vendor == 0x1AF4 && pid.device == 0x1000 && (pid.class_code >&s 8) == 0x0200 && pid.irq == 10);
+        tk_check("pci io bar from lspci", device_resource_nth(&h, DEVICE_RES_IO, 0, &s, &l, &fl) == 0 && s == 0xC5A0 && l == 32);
+        tk_check("pci mem bar 1 from lspci", device_resource_mem(&h, 0, &s, &l) == 0 && s == 0xFEB91000 && l == 4096);
+        tk_check("pci mem bar 4 prefetchable 64 bit from lspci", device_resource_nth(&h, DEVICE_RES_MEM, 1, &s, &l, &fl) == 0 && s == 0xE0000000000 && l == 16384 && (fl & 1) == 1 && (fl >&s 8) == 4);
+        tk_check("pci irq resource", device_resource_irq(&h, 0, &irq) == 0 && irq == 10);
+        tk_check("pci bus 0 name", h.name_len == 12 && h.name[5] == 48 && h.name[6] == 48);
+    }
+    tk_check("pci missing function", device_model_from_pci(&h, 1, bdf[0:16], 5, &pid) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    $ret tk_finish();
+}

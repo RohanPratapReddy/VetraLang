@@ -1,0 +1,81 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::driver;
+$fn:"put"(&[uint8] b, &uint64 pos, str s) {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { b[*pos + i] <- s[i]; i += 1; }
+    b[*pos + s.len] <- 0; *pos <- *pos + s.len + 1;
+}
+$fn:"build"(&[uint8] b, str action, str devpath, str subsystem, str pci_class) -> uint64 {
+    $var: uint64 pos <- 0;
+    put(b, &pos, "kernel@x"); put(b, &pos, action); put(b, &pos, devpath); put(b, &pos, subsystem);
+    $if (pci_class.len > 0) { put(b, &pos, pci_class); }
+    put(b, &pos, "SEQNUM=77");
+    $ret pos;
+}
+$fn:"mk"(str p) -> int64 { $var: Arr[uint8:256] c; driver_host_cpath(p, c[0:256]); $ret $sys_call(83, c.ptr, 493); }
+$fn:"rm"(str p) -> int64 { $var: Arr[uint8:256] c; driver_host_cpath(p, c[0:256]); $ret $sys_call(87, c.ptr); }
+$fn:"rd"(str p) -> int64 { $var: Arr[uint8:256] c; driver_host_cpath(p, c[0:256]); $ret $sys_call(84, c.ptr); }
+$fn:"touch"(str p) -> int64 { $var: Arr[uint8:256] c; driver_host_cpath(p, c[0:256]); $var: int64 fd <- $sys_call(2, c.ptr, 0x41, 420); $if (fd >= 0) { $sys_call(3, fd); } $ret fd; }
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:512] m; $var: uint64 n <- 0; $var: HotplugEvent ev; $var: HotplugEvent ev2; $var: HotplugSub s; $var: Arr[uint8:512] names; $var: uint64 used <- 0; $var: int64 cnt <- 0; $var: Arr[uint8:64] nm; $var: uint64 i <- 0; $var: str dev <- "0000:00:03.0"; $var: uint64 st <- 0; $var: uint64 ln <- 0; $var: Arr[uint8:512] big; $var: int64 r <- 0; $var: Arr[uint8:64] data; $var: Arr[uint8:4] rb;
+    tk_init();
+    n <- build(m[0:512], "ACTION=add", "DEVPATH=/devices/pci0000:00/0000:00:03.0", "SUBSYSTEM=pci", "PCI_CLASS=20000");
+    tk_check("parse add", hotplug_parse_uevent(m[0:512], n, &ev) == 0 && ev.kind == HOTPLUG_INSERTION && ev.bus == 0 && ev.name_len == 12 && ev.name[0] == 48 && ev.name[11] == 48 && ev.pci_class == 0x20000);
+    n <- build(m[0:512], "ACTION=remove", "DEVPATH=/devices/pci0000:00/0000:00:03.0", "SUBSYSTEM=pci", "PCI_CLASS=20000");
+    s.fd <- 0 - 1; s.bus <- 0; s.npending <- 0;
+    hotplug_parse_uevent(m[0:512], n, &ev); hotplug_refine(&s, &ev);
+    tk_check("remove without an eject is a surprise removal", ev.kind == HOTPLUG_SURPRISE_REMOVAL);
+    nm[0] <- 48; i <- 0; $while (i < dev.len) { nm[i] <- dev[i]; i += 1; }
+    s.pending[0] <- hotplug_hash(nm[0:64], 12); s.npending <- 1;
+    hotplug_parse_uevent(m[0:512], n, &ev); hotplug_refine(&s, &ev);
+    tk_check("remove after an eject request is orderly", ev.kind == HOTPLUG_ORDERLY_REMOVAL && s.npending == 0);
+    hotplug_parse_uevent(m[0:512], n, &ev); hotplug_refine(&s, &ev);
+    tk_check("the request is consumed", ev.kind == HOTPLUG_SURPRISE_REMOVAL);
+    n <- build(m[0:512], "ACTION=remove", "DEVPATH=/devices/pci0000:00/0000:00:1c.0", "SUBSYSTEM=pci", "PCI_CLASS=60400");
+    hotplug_parse_uevent(m[0:512], n, &ev); hotplug_refine(&s, &ev);
+    tk_check("remove of a bridge is a link down", ev.kind == HOTPLUG_LINK_DOWN && ev.pci_class == 0x60400);
+    n <- build(m[0:512], "ACTION=change", "DEVPATH=/devices/pci0000:00/0000:00:03.0", "SUBSYSTEM=pci", "");
+    tk_check("change is no hotplug kind", hotplug_parse_uevent(m[0:512], n, &ev) == 0 && ev.kind == HOTPLUG_NONE);
+    n <- build(m[0:512], "ACTION=add", "DEVPATH=/devices/platform/serial8250", "SUBSYSTEM=platform", "");
+    tk_check("platform bus index", hotplug_parse_uevent(m[0:512], n, &ev) == 0 && ev.bus == 2 && ev.name_len == 10);
+    n <- build(m[0:512], "ACTION=add", "DEVPATH=/devices/x/y", "SUBSYSTEM=unknownbus", "");
+    tk_check("unknown subsystem gets no bus", hotplug_parse_uevent(m[0:512], n, &ev) == 0 && ev.bus == 99);
+    n <- build(m[0:512], "ACTION=add", "DEVPATH=/devices/pci0000:00/0000:00:04.0", "SUBSYSTEM=pci", "");
+    hotplug_parse_uevent(m[0:512], n, &ev2);
+    tk_check("device ids differ per device", ev.device_id != ev2.device_id && ev2.device_id != 0);
+    tk_check("missing action", hotplug_parse_uevent(m[0:6], 6, &ev) == ERR_DRIVER_INVALID_OFFSET);
+    n <- 0; put(m[0:512], &n, "kernel@y"); put(m[0:512], &n, "SUBSYSTEM=pci"); put(m[0:512], &n, "ACTION=add");
+    tk_check("missing devpath", hotplug_parse_uevent(m[0:512], n, &ev) == ERR_DRIVER_INVALID_OFFSET);
+    tk_check("subscribe bus range", hotplug_manager_subscribe(&s, 9) == ERR_DRIVER_INVALID_OFFSET);
+    # a real event from the kernel: asking a device to emit its add uevent (what udevadm trigger does)
+    $if (hotplug_manager_subscribe(&s, 0) != 0) { tk_str("SKIP live uevent: the netlink kernel uevent socket is not available"); tk_nl(); }
+    $else {
+        hotplug_manager_next(&s, 20, &ev);
+        data[0] <- 97; data[1] <- 100; data[2] <- 100;
+        r <- driver_host_write_file("/sys/bus/pci/devices/0000:00:03.0/uevent", data[0:3]);
+        $if (r < 0) { tk_str("SKIP live uevent: the uevent file of 0000:00:03.0 is not writable"); tk_nl(); }
+        $else {
+            cnt <- hotplug_manager_next(&s, 3000, &ev);
+            tk_check("kernel add event arrives", cnt == 1 && ev.kind == HOTPLUG_INSERTION && ev.bus == 0);
+            tk_check("event names the function", ev.name_len == 12 && ev.name[0] == 48 && ev.name[8] == 48 && ev.name[9] == 51);
+            tk_check("event carries the pci class", ev.pci_class == 0x20000);
+        }
+        hotplug_manager_unsubscribe(&s);
+        tk_check("unsubscribed", s.fd < 0);
+    }
+    # eject through a directory that stands in for sysfs
+    mk("/dev/vetra_hotplug_probe/"); mk("/dev/vetra_hotplug_probe/0000:00:09.0"); touch("/dev/vetra_hotplug_probe/0000:00:09.0/remove");
+    s.npending <- 0; s.fd <- 0 - 1;
+    nm[0] <- 48; nm[1] <- 48; nm[2] <- 48; nm[3] <- 48; nm[4] <- 58; nm[5] <- 48; nm[6] <- 48; nm[7] <- 58; nm[8] <- 48; nm[9] <- 57; nm[10] <- 46; nm[11] <- 48;
+    tk_check("eject writes remove", hotplug_manager_request_eject(&s, "/dev/vetra_hotplug_probe/", nm[0:64], 12) == 0 && s.npending == 1);
+    r <- driver_host_read_file("/dev/vetra_hotplug_probe/0000:00:09.0/remove", rb[0:4]);
+    tk_check("the file received 1", r == 2 && rb[0] == 49 && rb[1] == 10);
+    tk_check("eject of a missing device", hotplug_manager_request_eject(&s, "/dev/vetra_hotplug_probe/", nm[0:64], 5) == ERR_DRIVER_DEVICE_NOT_FOUND && s.npending == 1);
+    rm("/dev/vetra_hotplug_probe/0000:00:09.0/remove"); rd("/dev/vetra_hotplug_probe/0000:00:09.0"); rd("/dev/vetra_hotplug_probe/");
+    # rescan and listing of the pci bus
+    cnt <- hotplug_manager_rescan(0, names[0:512], &used);
+    tk_check("rescan lists functions", cnt > 0 && used > 0);
+    $if (cnt > 0) { driver_host_name_at(names[0:512], cnt as uint64, 0, &st, &ln); tk_check("first name is a function address", ln == 12 && names[st + 4] == 58 && names[st + 7] == 58 && names[st + 10] == 46); }
+    $ret tk_finish();
+}

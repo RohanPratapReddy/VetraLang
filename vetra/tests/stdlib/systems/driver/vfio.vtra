@@ -1,0 +1,39 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::driver;
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:32] b; $var: int64 n <- 0; $var: VfioDev v; $var: Arr[uint8:16] bdf; $var: str name <- "0000:00:03.0"; $var: uint64 i <- 0; $var: uint64 g <- 0; $var: uint64 fl <- 0; $var: uint64 sz <- 0; $var: uint64 off <- 0; $var: Arr[uint8:8] ev; $var: int64 efd <- 0; $var: MmioWindow w; $var: int64 r <- 0;
+    tk_init();
+    # the ioctl numbers of linux/vfio.h are _IO(';', 100 + n)
+    tk_check("ioctl numbers", VFIO_GET_API_VERSION == 0x3B64 && VFIO_CHECK_EXTENSION == 0x3B65 && VFIO_SET_IOMMU == 0x3B66 && VFIO_GROUP_GET_STATUS == 0x3B67 && VFIO_GROUP_SET_CONTAINER == 0x3B68 && VFIO_GROUP_GET_DEVICE_FD == 0x3B6A && VFIO_DEVICE_GET_INFO == 0x3B6B && VFIO_DEVICE_GET_REGION_INFO == 0x3B6C && VFIO_DEVICE_SET_IRQS == 0x3B6E && VFIO_DEVICE_RESET == 0x3B6F && VFIO_IOMMU_MAP_DMA == 0x3B71 && VFIO_IOMMU_UNMAP_DMA == 0x3B72);
+    tk_check("irq set bytes", vfio_irq_set_encode(3, 0, 1, 9, b[0:32]) == 24 && tk_hexeq(b[0:24], "180000002400000003000000000000000100000009000000"));
+    tk_check("irq set too small", vfio_irq_set_encode(3, 0, 1, 9, b[0:20]) == 0 - 22);
+    tk_check("dma map bytes read write", vfio_dma_map_encode(0x7F0000001000, 0x100000, 0x2000, true, b[0:32]) == 32 && tk_hexeq(b[0:32], "200000000300000000100000007f000000001000000000000020000000000000"));
+    tk_check("dma map read only", vfio_dma_map_encode(0x1000, 0x2000, 0x3000, false, b[0:32]) == 32 && b[4] == 1);
+    b[0] <- 32; b[1] <- 0; b[2] <- 0; b[3] <- 0; b[4] <- 0x0F; b[5] <- 0; b[6] <- 0; b[7] <- 0; i <- 8; $while (i < 16) { b[i] <- 0; i += 1; }
+    b[16] <- 0x00; b[17] <- 0x10; i <- 18; $while (i < 24) { b[i] <- 0; i += 1; } b[24] <- 0x00; b[25] <- 0x20; i <- 26; $while (i < 32) { b[i] <- 0; i += 1; }
+    tk_check("region info decode", vfio_region_info_decode(b[0:32], &fl, &sz, &off) == 0 && fl == 0x0F && sz == 0x1000 && off == 0x2000);
+    b[0] <- 16; tk_check("region info argsz too small", vfio_region_info_decode(b[0:32], &fl, &sz, &off) == ERR_DRIVER_INVALID_OFFSET);
+    # an eventfd as the kernel gives it to a device: a write adds, a read returns the counter
+    efd <- $sys_call(290, 0, 0x80000);
+    ev[0] <- 5; i <- 1; $while (i < 8) { ev[i] <- 0; i += 1; }
+    tk_check("eventfd", efd >= 0 && $sys_call(1, efd, ev.ptr, 8) == 8);
+    ev[0] <- 0; tk_check("eventfd counter", $sys_call(0, efd, ev.ptr, 8) == 8 && ev[0] == 5);
+    driver_host_close(efd);
+    i <- 0; $while (i < name.len) { bdf[i] <- name[i]; i += 1; }
+    r <- vfio_container_open(&v);
+    $if (r != 0) { tk_str("SKIP vfio container: /dev/vfio/vfio is absent or the kernel has no type one IOMMU extension"); tk_nl(); }
+    $else { tk_check("container api version zero and extension", v.container >= 0); vfio_device_close(&v); tk_check("closed", v.container < 0 && v.device < 0); }
+    $if (vfio_group_number(bdf[0:16], 12, &g) != 0) { tk_str("SKIP vfio device: the function 0000:00:03.0 has no IOMMU group on this host (no IOMMU is active)"); tk_nl(); }
+    $else {
+        tk_check("group number is the sysfs link target", g < 100000);
+        r <- vfio_device_open(&v, bdf[0:16], 12);
+        $if (r != 0) { tk_str("SKIP vfio device open: the group of 0000:00:03.0 is not bound to vfio-pci"); tk_nl(); }
+        $else { tk_check("region 0 maps", vfio_device_map_region(&v, 0, &w) == 0); vfio_device_close(&v); }
+    }
+    tk_check("device open without group", vfio_device_open(&v, bdf[0:16], 5) != 0);
+    tk_check("closed device refuses calls", vfio_device_reset(&v) == ERR_DRIVER_DEVICE_REMOVED && vfio_device_map_region(&v, 0, &w) == ERR_DRIVER_DEVICE_REMOVED && vfio_device_irq_eventfd(&v, 0, &efd) == ERR_DRIVER_DEVICE_REMOVED && vfio_device_dma_map(&v, 0x1000, 0x1000, 0x1000, true) == ERR_DRIVER_DEVICE_REMOVED);
+    v.container <- 5;
+    tk_check("dma map alignment", vfio_device_dma_map(&v, 0x1001, 0x1000, 0x1000, true) == ERR_DRIVER_DMA_MASK_UNSATISFIABLE && vfio_device_dma_map(&v, 0x1000, 0x1000, 0, true) == ERR_DRIVER_DMA_MASK_UNSATISFIABLE);
+    $ret tk_finish();
+}

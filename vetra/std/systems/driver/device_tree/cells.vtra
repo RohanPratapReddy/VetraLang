@@ -1,0 +1,85 @@
+$lang: 9;
+# cells.vtra : typed property reads of a parsed device tree: cells, string lists, compatible matching, reg with the address translation of the `ranges` properties up the tree.
+#   device_tree_find_compatible(blob, &Fdt d, str compatible, &[uint64] out) -> count of nodes whose compatible list contains the string
+#   device_tree_read_u32(blob, &Fdt d, node, str prop, index, &uint64 v)       big endian cell number `index` of the property
+#   device_tree_read_string_list(blob, &Fdt d, node, str prop, &[uint8] out, &uint64 used) -> count     NUL separated copy
+#   device_tree_cells(blob, &Fdt d, node, str prop, default) -> number of cells of #address-cells or #size-cells style property of the node
+#   device_tree_read_reg(blob, &Fdt d, node, index, &uint64 address, &uint64 size)     CPU address after the `ranges` of every parent bus (cells of at most two words)
+$import: ../errors;
+$import: ./blob;
+
+$fn:"device_tree_find_compatible"(&[uint8] blob, &Fdt d, str compat, &[uint64] out) -> int64 {
+    $var: uint64 n <- 0; $var: uint64 node <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 p <- 0; $var: uint64 l <- 0;
+    $while (node < d.nnodes) {
+        $if (device_tree_find_property(blob, d, node, "compatible", &off, &len) == 0) {
+            p <- 0;
+            $while (p < len) {
+                l <- 0; $while (p + l < len && blob[off + p + l] != 0) { l += 1; }
+                $if (fdt_bytes_equal(blob, off + p, l, compat)) { $if (n < out.len) { out[n] <- node; n += 1; } p <- len; } $else { p += l + 1; }
+            }
+        }
+        node += 1;
+    }
+    $ret n as int64;
+}
+$fn:"device_tree_read_u32"(&[uint8] blob, &Fdt d, uint64 node, str prop, uint64 index, &uint64 v) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 len <- 0; $var: int64 e <- device_tree_find_property(blob, d, node, prop, &off, &len);
+    $if (e != 0) { $ret e; }
+    $if ((index + 1) * 4 > len) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    *v <- fdt_be32(blob, off + index * 4); $ret 0;
+}
+$fn:"device_tree_read_string_list"(&[uint8] blob, &Fdt d, uint64 node, str prop, &[uint8] out, &uint64 used) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 len <- 0; $var: int64 e <- device_tree_find_property(blob, d, node, prop, &off, &len); $var: uint64 i <- 0; $var: uint64 n <- 0;
+    $if (e != 0) { $ret e; }
+    $if (len == 0 || blob[off + len - 1] != 0) { $ret 0 - ERR_DRIVER_DT_INVALID; }
+    $if (len > out.len) { $ret 0 - ERR_DRIVER_INVALID_OFFSET; }
+    $while (i < len) { out[i] <- blob[off + i]; $if (blob[off + i] == 0) { n += 1; } i += 1; }
+    *used <- len; $ret n as int64;
+}
+$fn:"device_tree_cells"(&[uint8] blob, &Fdt d, uint64 node, str prop, uint64 dflt) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (device_tree_read_u32(blob, d, node, prop, 0, &v) == 0) { $ret v; }
+    $ret dflt;
+}
+# read `cells` (1 or 2) big endian words at off as one number
+$fn:"fdt_read_cells"(&[uint8] blob, uint64 off, uint64 cells) -> uint64 {
+    $if (cells == 0) { $ret 0; }
+    $if (cells == 1) { $ret fdt_be32(blob, off); }
+    $ret (fdt_be32(blob, off) <&s 32) | fdt_be32(blob, off + 4);
+}
+# translate `addr` of the child space of bus node `bus` to the space of the parent of `bus` through the `ranges` property of bus
+$fn:"device_tree_translate_one"(&[uint8] blob, &Fdt d, uint64 bus, uint64 addr, &uint64 out) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 par <- d.nodes[bus].parent; $var: uint64 ca <- device_tree_cells(blob, d, bus, "#address-cells", 2); $var: uint64 cs <- device_tree_cells(blob, d, bus, "#size-cells", 1);
+    $var: uint64 pa <- device_tree_cells(blob, d, par, "#address-cells", 2); $var: uint64 ent <- 0; $var: uint64 p <- 0; $var: uint64 cba <- 0; $var: uint64 pba <- 0; $var: uint64 sz <- 0;
+    $if (device_tree_find_property(blob, d, bus, "ranges", &off, &len) != 0) { $ret ERR_DRIVER_DT_INVALID; }
+    $if (len == 0) { *out <- addr; $ret 0; }
+    $if (ca > 2 || pa > 2 || cs > 2 || ca == 0 || pa == 0) { $ret ERR_DRIVER_DT_INVALID; }
+    ent <- (ca + pa + cs) * 4;
+    $if (len % ent != 0) { $ret ERR_DRIVER_DT_INVALID; }
+    $while (p < len) {
+        cba <- fdt_read_cells(blob, off + p, ca); pba <- fdt_read_cells(blob, off + p + ca * 4, pa); sz <- fdt_read_cells(blob, off + p + (ca + pa) * 4, cs);
+        $if (addr >= cba && addr - cba < sz) { *out <- pba + (addr - cba); $ret 0; }
+        p += ent;
+    }
+    $ret ERR_DRIVER_DT_INVALID;
+}
+$fn:"device_tree_read_reg"(&[uint8] blob, &Fdt d, uint64 node, uint64 index, &uint64 address, &uint64 size) -> int64 {
+    $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 par <- 0; $var: uint64 ac <- 0; $var: uint64 sc <- 0; $var: uint64 ent <- 0; $var: uint64 a <- 0; $var: uint64 s <- 0; $var: uint64 bus <- 0; $var: int64 e <- 0; $var: uint64 t <- 0;
+    $if (node >= d.nnodes || d.nodes[node].parent == FDT_NONE) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    par <- d.nodes[node].parent;
+    e <- device_tree_find_property(blob, d, node, "reg", &off, &len);
+    $if (e != 0) { $ret e; }
+    ac <- device_tree_cells(blob, d, par, "#address-cells", 2); sc <- device_tree_cells(blob, d, par, "#size-cells", 1);
+    $if (ac > 2 || sc > 2) { $ret ERR_DRIVER_DT_INVALID; }
+    ent <- (ac + sc) * 4;
+    $if (ent == 0 || len % ent != 0) { $ret ERR_DRIVER_DT_INVALID; }
+    $if ((index + 1) * ent > len) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    a <- fdt_read_cells(blob, off + index * ent, ac); s <- fdt_read_cells(blob, off + index * ent + ac * 4, sc);
+    bus <- par;
+    $while (d.nodes[bus].parent != FDT_NONE) {
+        e <- device_tree_translate_one(blob, d, bus, a, &t);
+        $if (e != 0) { $ret e; }
+        a <- t; bus <- d.nodes[bus].parent;
+    }
+    *address <- a; *size <- s; $ret 0;
+}

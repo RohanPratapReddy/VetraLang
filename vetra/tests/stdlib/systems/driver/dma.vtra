@@ -1,0 +1,95 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::driver;
+$fn:"byte_at"(uint64 a) -> uint64 { $var: &uint8 p <- a as &uint8; $ret *p as uint64; }
+$fn:"put_byte"(uint64 a, uint64 v) { $var: &uint8 p <- a as &uint8; *p <- v as uint8; }
+$fn:"main"() -> int64 {
+    $var: DeviceModel d; $var: CoherentBuf b; $var: CoherentBuf b2; $var: int64 am <- driver_host_mmap_low(65536); $var: uint64 arena <- am as uint64; $var: uint64 i <- 0; $var: uint64 phys <- 0; $var: uint64 phys2 <- 0;
+    $var: DmaMaps m; $var: Arr[uint8:64] host; $var: uint64 bus <- 0; $var: IommuDomain dom; $var: Arr[uint64:8] si; $var: Arr[uint64:8] sl; $var: int64 n <- 0; $var: DrvRes[uint64] tr <- DrvRes[uint64]::Ok(0);
+    $var: DmaPool p; $var: uint64 a <- 0; $var: Arr[uint64:8] got; $var: bool ok <- true; $var: DeviceModel d2; $var: uint64 big <- 0;
+    tk_init();
+    tk_check("low arena", am > 0 && arena < 0x100000000);
+    device_model_init(&d, 1, 0, "dev0"); device_model_dma_arena(&d, arena, arena + 65536);
+    tk_check("coherent alloc", dma_allocator_alloc_coherent_in(&d, 100, 64, false, &b) == 0 && b.addr >= arena && (b.addr & 63) == 0 && b.live && b.owner == 0 && b.bus_addr == b.addr);
+    tk_check("alloc zero size", dma_allocator_alloc_coherent_in(&d, 0, 64, false, &b2) == ERR_DRIVER_DMA_ALLOC_FAILED);
+    tk_check("alloc bad align", dma_allocator_alloc_coherent_in(&d, 8, 0, false, &b2) == ERR_DRIVER_DMA_ALLOC_FAILED);
+    tk_check("alloc beyond arena", dma_allocator_alloc_coherent_in(&d, 1000000, 8, false, &b2) == ERR_DRIVER_DMA_ALLOC_FAILED);
+    tk_check("sync to device", dma_allocator_sync_for_device(&b, 0) == 0 && b.owner == 1 && b.cleans == 1 && b.invalidates == 0);
+    tk_check("double hand over refused", dma_allocator_sync_for_device(&b, 0) == ERR_DRIVER_DRIVER_INTERNAL);
+    tk_check("sync to cpu", dma_allocator_sync_for_cpu(&b, 1) == 0 && b.owner == 0 && b.invalidates == 1);
+    tk_check("sync to cpu without device ownership", dma_allocator_sync_for_cpu(&b, 1) == ERR_DRIVER_DRIVER_INTERNAL);
+    tk_check("sync from device invalidates only", dma_allocator_sync_for_device(&b, 1) == 0 && b.cleans == 1 && b.invalidates == 2);
+    dma_allocator_sync_for_cpu(&b, 1);
+    tk_check("sync bidirectional both", dma_allocator_sync_for_device(&b, 2) == 0 && b.cleans == 2 && b.invalidates == 4);
+    dma_allocator_sync_for_cpu(&b, 2);
+    tk_check("sync bad direction", dma_allocator_sync_for_device(&b, 3) == ERR_DRIVER_INVALID_OFFSET && dma_allocator_sync_for_cpu(&b, 9) == ERR_DRIVER_INVALID_OFFSET);
+    tk_check("fence kinds", dma_allocator_fence(0) == 0 && dma_allocator_fence(1) == 0 && dma_allocator_fence(2) == 0 && dma_allocator_fence(3) == ERR_DRIVER_INVALID_OFFSET);
+    tk_check("free plain", dma_allocator_free_coherent_buffer(&d, &b) == 0 && !b.live && d.dma.live == 0);
+    tk_check("double free", dma_allocator_free_coherent_buffer(&d, &b) == ERR_DRIVER_DRIVER_INTERNAL && dma_allocator_sync_for_device(&b, 0) == ERR_DRIVER_DRIVER_INTERNAL);
+    dma_allocator_alloc_coherent_in(&d, 32, 16, true, &b2);
+    i <- 0; $while (i < 32) { put_byte(b2.addr + i, 0xAA); i += 1; }
+    dma_allocator_free_coherent_buffer(&d, &b2);
+    ok <- true; i <- 0; $while (i < 32) { $if (byte_at(b2.addr + i) != 0) { ok <- false; } i += 1; }
+    tk_check("secret buffer zeroed on free", ok);
+    # a device that can only address 24 bits cannot use the arena
+    device_model_init(&d2, 2, 0, "dev1"); device_model_dma_arena(&d2, arena, arena + 65536); device_set_dma_mask(&d2, 24);
+    tk_check("mask unsatisfiable", dma_allocator_alloc_coherent_in(&d2, 64, 8, false, &b2) == ERR_DRIVER_DMA_MASK_UNSATISFIABLE);
+    # physical addresses
+    tk_check("identity", dma_phys_of(arena + 77, true, &phys) == 0 && phys == arena + 77);
+    $if (dma_phys_of(arena + 77, false, &phys) != 0) { tk_str("SKIP pagemap physical address: frame numbers are hidden or pagemap is not readable"); tk_nl(); }
+    $else {
+        dma_phys_of(arena + 77, false, &phys2);
+        tk_check("pagemap keeps the page offset", (phys % 4096) == 77 && phys == phys2 && phys >= 4096);
+    }
+    # streaming map: a direct mapping and a bounced one
+    device_set_dma_mask(&d, 32);
+    tk_check("direct map of low memory", dma_allocator_map_single(&d, &m, arena + 4096, 256, 0, true, &bus) == 0 && bus == arena + 4096 && m.bounces == 0);
+    tk_check("direct unmap", dma_allocator_unmap_single(&d, &m, bus, 256, 0) == 0);
+    tk_check("unmap unknown", dma_allocator_unmap_single(&d, &m, bus, 256, 0) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    i <- 0; $while (i < 64) { host[i] <- (i + 1) as uint8; i += 1; }
+    tk_check("bounce map to device", dma_allocator_map_single(&d, &m, host.ptr as uint64, 64, 0, true, &bus) == 0 && bus >= arena && bus < arena + 65536 && m.bounces == 1 && m.bounce_bytes == 64);
+    tk_check("bounce holds a copy", byte_at(bus) == 1 && byte_at(bus + 63) == 64);
+    put_byte(bus, 0x99);
+    tk_check("unmap wrong length", dma_allocator_unmap_single(&d, &m, bus, 32, 0) == ERR_DRIVER_INVALID_OFFSET);
+    tk_check("unmap to device keeps the original", dma_allocator_unmap_single(&d, &m, bus, 64, 0) == 0 && host[0] == 1 && d.dma.live == 0);
+    tk_check("bounce map from device", dma_allocator_map_single(&d, &m, host.ptr as uint64, 64, 1, true, &bus) == 0);
+    put_byte(bus + 5, 0x77); put_byte(bus + 63, 0x66);
+    tk_check("unmap from device copies back", dma_allocator_unmap_single(&d, &m, bus, 64, 1) == 0 && host[5] == 0x77 && host[63] == 0x66 && host[6] == 7);
+    tk_check("bounce map bidirectional", dma_allocator_map_single(&d, &m, host.ptr as uint64, 64, 2, true, &bus) == 0 && byte_at(bus + 6) == 7);
+    put_byte(bus + 6, 0x55);
+    tk_check("unmap bidirectional", dma_allocator_unmap_single(&d, &m, bus, 64, 2) == 0 && host[6] == 0x55);
+    tk_check("map bad arguments", dma_allocator_map_single(&d, &m, host.ptr as uint64, 0, 0, true, &bus) == ERR_DRIVER_INVALID_OFFSET && dma_allocator_map_single(&d, &m, host.ptr as uint64, 8, 3, true, &bus) == ERR_DRIVER_INVALID_OFFSET);
+    tk_check("bounce larger than the arena", dma_allocator_map_single(&d, &m, host.ptr as uint64, 64 + 0 * big, 0, true, &bus) == 0 && dma_allocator_unmap_single(&d, &m, bus, 64, 0) == 0);
+    # scatter gather through an IOMMU domain
+    iommu_domain_create(&dom); iommu_domain_attach_device(&dom);
+    n <- dma_allocator_map_scatter_gather(&dom, arena + 100, 9000, 0x100000, 4096, true, si[0:8], sl[0:8]);
+    tk_check("sg segments", n == 3 && si[0] == 0x100000 + 100 && sl[0] == 4096 && si[1] == 0x100000 + 100 + 4096 && sl[1] == 4096 && sl[2] == 808 && si[2] == 0x100000 + 100 + 8192);
+    tr <- iommu_domain_translate(&dom, 0x100000 + 100 + 5000);
+    tk_check("sg iova translates to the buffer", drv_res_or(tr, 0) == arena + 100 + 5000);
+    tk_check("sg maps three pages", iommu_domain_stat_maps(&dom) == 3);
+    n <- dma_allocator_map_scatter_gather(&dom, arena, 100, 0x100000, 4096, true, si[0:8], sl[0:8]);
+    tk_check("sg iova in use refused with rollback", n == 0 - ERR_DRIVER_ALREADY_BOUND && iommu_domain_stat_maps(&dom) == 3);
+    n <- dma_allocator_map_scatter_gather(&dom, arena, 17 * 4096, 0x200000, 65536, true, si[0:8], sl[0:8]);
+    tk_check("sg too many pages rolls back", n == 0 - ERR_DRIVER_DMA_ALLOC_FAILED && iommu_domain_stat_maps(&dom) - iommu_domain_stat_unmaps(&dom) == 3);
+    n <- dma_allocator_map_scatter_gather(&dom, arena, 4096, 0x300001, 4096, true, si[0:8], sl[0:8]);
+    tk_check("sg unaligned iova base", n == 0 - ERR_DRIVER_INVALID_OFFSET);
+    n <- dma_allocator_map_scatter_gather(&dom, arena + 4096, 4096 * 3, 0x400000, 4096, true, si[0:2], sl[0:2]);
+    tk_check("sg result array too small rolls back", n == 0 - ERR_DRIVER_DMA_ALLOC_FAILED && iommu_domain_stat_maps(&dom) - iommu_domain_stat_unmaps(&dom) == 3);
+    # pools
+    device_model_init(&d, 1, 0, "dev0"); device_model_dma_arena(&d, arena, arena + 65536);
+    tk_check("pool create", dma_allocator_pool_create(&d, &p, 48, 16, 64, 5) == 0 && dma_pool_free_blocks(&p) == 5);
+    ok <- true; i <- 0;
+    $while (i < 5) { $if (dma_allocator_pool_alloc(&p, &a) != 0) { ok <- false; } got[i] <- a; $if ((a & 15) != 0 || (a // 64) != ((a + 47) // 64)) { ok <- false; } i += 1; }
+    tk_check("blocks aligned and never cross the boundary", ok);
+    tk_check("blocks distinct", got[0] != got[1] && got[1] != got[2] && got[3] != got[4]);
+    tk_check("pool empty", dma_allocator_pool_alloc(&p, &a) == ERR_DRIVER_DMA_ALLOC_FAILED && dma_pool_free_blocks(&p) == 0);
+    tk_check("pool free", dma_allocator_pool_free(&p, got[2]) == 0 && dma_pool_free_blocks(&p) == 1);
+    tk_check("pool double free", dma_allocator_pool_free(&p, got[2]) == ERR_DRIVER_DRIVER_INTERNAL);
+    tk_check("pool foreign address", dma_allocator_pool_free(&p, got[0] + 1) == ERR_DRIVER_INVALID_OFFSET);
+    tk_check("pool reuses the freed block", dma_allocator_pool_alloc(&p, &a) == 0 && a == got[2]);
+    tk_check("pool bad parameters", dma_allocator_pool_create(&d, &p, 0, 16, 0, 1) == ERR_DRIVER_INVALID_OFFSET && dma_allocator_pool_create(&d, &p, 8, 3, 0, 1) == ERR_DRIVER_INVALID_OFFSET && dma_allocator_pool_create(&d, &p, 80, 16, 64, 1) == ERR_DRIVER_INVALID_OFFSET && dma_allocator_pool_create(&d, &p, 8, 8, 0, 65) == ERR_DRIVER_INVALID_OFFSET && dma_allocator_pool_create(&d, &p, 8, 8, 24, 1) == ERR_DRIVER_INVALID_OFFSET);
+    tk_check("pool bigger than the arena", dma_allocator_pool_create(&d, &p, 4096, 4096, 0, 64) == ERR_DRIVER_DMA_ALLOC_FAILED);
+    tk_check("pool of 64 blocks", dma_allocator_pool_create(&d, &p, 64, 64, 0, 64) == 0 && dma_pool_free_blocks(&p) == 64);
+    driver_host_munmap(arena, 65536);
+    $ret tk_finish();
+}

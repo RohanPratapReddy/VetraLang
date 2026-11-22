@@ -1,0 +1,103 @@
+$lang: 9;
+# resources.vtra : decoder of the ACPI resource template of a _CRS buffer (ACPI specification 6.5 chapter 6.4): small items (IRQ, DMA, I/O port, fixed I/O, end tag) and large items (Memory24, Memory32, Fixed Memory32, Word, DWord and QWord address spaces, Extended IRQ).
+#   acpi_device_crs_resources(&[uint8] buf, &AcpiResources r) -> 0 ; entries are inclusive ranges: kind ACPI_RES_IO, MEMORY, IRQ (start = line), DMA (start = channel), BUS
+# A template without end tag, an item that runs past the buffer or a length that does not fit its type answers ERR_DRIVER_ACPI_EVAL; more than 32 entries ERR_DRIVER_DRIVER_INTERNAL.
+$import: ../errors;
+
+$const: uint64 ACPI_RES_IO <- 1;
+$const: uint64 ACPI_RES_MEMORY <- 2;
+$const: uint64 ACPI_RES_IRQ <- 3;
+$const: uint64 ACPI_RES_DMA <- 4;
+$const: uint64 ACPI_RES_BUS <- 5;
+$struct: AcpiRes { uint64 kind; uint64 start; uint64 end; uint64 flags; }
+$struct: AcpiResources { uint64 n; Arr[AcpiRes:32] r; }
+
+$fn:"acpi_le"(&[uint8] b, uint64 at, uint64 bytes) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- 0;
+    $while (i < bytes) { v |= (b[at + i] as uint64) <&s (8 * i); i += 1; }
+    $ret v;
+}
+$fn:"acpi_res_add"(&AcpiResources r, uint64 kind, uint64 start, uint64 end, uint64 flags) -> int64 {
+    $if (r.n >= 32) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+    r.r[r.n].kind <- kind; r.r[r.n].start <- start; r.r[r.n].end <- end; r.r[r.n].flags <- flags; r.n += 1; $ret 0;
+}
+# range of an address space descriptor: minimum, maximum, length (length zero: the range is minimum to maximum)
+$fn:"acpi_range_end"(uint64 mn, uint64 mx, uint64 len) -> uint64 { $if (len == 0) { $ret mx; } $ret mn + len - 1; }
+$fn:"acpi_device_crs_resources"(&[uint8] buf, &AcpiResources r) -> int64 {
+    $var: uint64 p <- 0; $var: uint64 tag <- 0; $var: uint64 name <- 0; $var: uint64 len <- 0; $var: uint64 b <- 0; $var: uint64 mask <- 0; $var: uint64 i <- 0; $var: int64 e <- 0; $var: uint64 mn <- 0; $var: uint64 mx <- 0; $var: uint64 ln <- 0; $var: uint64 kind <- 0; $var: uint64 cnt <- 0;
+    r.n <- 0;
+    $loop {
+        $if (p >= buf.len) { $ret ERR_DRIVER_ACPI_EVAL; }
+        tag <- buf[p] as uint64;
+        $if ((tag & 0x80) == 0) {
+            name <- (tag >&s 3) & 15; len <- tag & 7; b <- p + 1;
+            $if (b + len > buf.len) { $ret ERR_DRIVER_ACPI_EVAL; }
+            $if (name == 15) { $if (len != 1) { $ret ERR_DRIVER_ACPI_EVAL; } $ret 0; }
+            $if (name == 4) {
+                $if (len != 2 && len != 3) { $ret ERR_DRIVER_ACPI_EVAL; }
+                mask <- acpi_le(buf, b, 2); i <- 0;
+                $while (i < 16) { $if ((mask & (1 <&s i)) != 0) { e <- acpi_res_add(r, ACPI_RES_IRQ, i, i, acpi_irq_info(buf, b, len)); $if (e != 0) { $ret e; } } i += 1; }
+            }
+            $if (name == 5) {
+                $if (len != 2) { $ret ERR_DRIVER_ACPI_EVAL; }
+                mask <- buf[b] as uint64; i <- 0;
+                $while (i < 8) { $if ((mask & (1 <&s i)) != 0) { e <- acpi_res_add(r, ACPI_RES_DMA, i, i, buf[b + 1] as uint64); $if (e != 0) { $ret e; } } i += 1; }
+            }
+            $if (name == 8) {
+                $if (len != 7) { $ret ERR_DRIVER_ACPI_EVAL; }
+                mn <- acpi_le(buf, b + 1, 2); mx <- acpi_le(buf, b + 3, 2); ln <- buf[b + 6] as uint64;
+                e <- acpi_res_add(r, ACPI_RES_IO, mn, acpi_range_end(mn, mx, ln), buf[b] as uint64); $if (e != 0) { $ret e; }
+            }
+            $if (name == 9) {
+                $if (len != 3) { $ret ERR_DRIVER_ACPI_EVAL; }
+                mn <- acpi_le(buf, b, 2); ln <- buf[b + 2] as uint64;
+                e <- acpi_res_add(r, ACPI_RES_IO, mn, mn + ln - 1, 0); $if (e != 0) { $ret e; }
+            }
+            p <- b + len;
+        } $else {
+            name <- tag & 0x7F;
+            $if (p + 3 > buf.len) { $ret ERR_DRIVER_ACPI_EVAL; }
+            len <- acpi_le(buf, p + 1, 2); b <- p + 3;
+            $if (b + len > buf.len) { $ret ERR_DRIVER_ACPI_EVAL; }
+            $if (name == 1) {
+                $if (len != 9) { $ret ERR_DRIVER_ACPI_EVAL; }
+                mn <- acpi_le(buf, b + 1, 2) <&s 8; mx <- acpi_le(buf, b + 3, 2) <&s 8; ln <- acpi_le(buf, b + 7, 2) <&s 8;
+                e <- acpi_res_add(r, ACPI_RES_MEMORY, mn, acpi_range_end(mn, mx, ln), buf[b] as uint64); $if (e != 0) { $ret e; }
+            }
+            $if (name == 5) {
+                $if (len != 17) { $ret ERR_DRIVER_ACPI_EVAL; }
+                mn <- acpi_le(buf, b + 1, 4); mx <- acpi_le(buf, b + 5, 4); ln <- acpi_le(buf, b + 13, 4);
+                e <- acpi_res_add(r, ACPI_RES_MEMORY, mn, acpi_range_end(mn, mx, ln), buf[b] as uint64); $if (e != 0) { $ret e; }
+            }
+            $if (name == 6) {
+                $if (len != 9) { $ret ERR_DRIVER_ACPI_EVAL; }
+                mn <- acpi_le(buf, b + 1, 4); ln <- acpi_le(buf, b + 5, 4);
+                e <- acpi_res_add(r, ACPI_RES_MEMORY, mn, mn + ln - 1, buf[b] as uint64); $if (e != 0) { $ret e; }
+            }
+            $if (name == 7 || name == 8 || name == 10) {
+                # type, general flags, type specific flags, then granularity, minimum, maximum, translation, length of 4, 2 or 8 bytes after the three bytes
+                $var: uint64 w <- 4;
+                $if (name == 8) { w <- 2; }
+                $if (name == 10) { w <- 8; }
+                $if (len < 3 + 5 * w) { $ret ERR_DRIVER_ACPI_EVAL; }
+                kind <- buf[b] as uint64;
+                mn <- acpi_le(buf, b + 3 + w, w); mx <- acpi_le(buf, b + 3 + 2 * w, w); ln <- acpi_le(buf, b + 3 + 4 * w, w);
+                $if (kind == 0) { e <- acpi_res_add(r, ACPI_RES_MEMORY, mn, acpi_range_end(mn, mx, ln), buf[b + 1] as uint64); }
+                $if (kind == 1) { e <- acpi_res_add(r, ACPI_RES_IO, mn, acpi_range_end(mn, mx, ln), buf[b + 1] as uint64); }
+                $if (kind == 2) { e <- acpi_res_add(r, ACPI_RES_BUS, mn, acpi_range_end(mn, mx, ln), buf[b + 1] as uint64); }
+                $if (e != 0) { $ret e; }
+            }
+            $if (name == 9) {
+                $if (len < 6) { $ret ERR_DRIVER_ACPI_EVAL; }
+                cnt <- buf[b + 1] as uint64;
+                $if (len < 2 + cnt * 4) { $ret ERR_DRIVER_ACPI_EVAL; }
+                i <- 0;
+                $while (i < cnt) { mn <- acpi_le(buf, b + 2 + i * 4, 4); e <- acpi_res_add(r, ACPI_RES_IRQ, mn, mn, buf[b] as uint64); $if (e != 0) { $ret e; } i += 1; }
+            }
+            p <- b + len;
+        }
+    }
+    $ret ERR_DRIVER_ACPI_EVAL;
+}
+# the optional third byte of an IRQ descriptor (bit 0 edge triggered, bit 3 active low, bit 4 shareable, bit 5 wake); without it the default is edge triggered, active high, exclusive
+$fn:"acpi_irq_info"(&[uint8] buf, uint64 b, uint64 len) -> uint64 { $if (len == 3) { $ret buf[b + 2] as uint64; } $ret 1; }

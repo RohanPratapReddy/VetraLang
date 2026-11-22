@@ -1,0 +1,74 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::driver;
+$fn:"hx"(&[uint8] out, str hex) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 < hex.len) { out[i] <- ((tk_hexval(hex[i * 2] as uint64) <&s 4) | tk_hexval(hex[i * 2 + 1] as uint64)) as uint8; i += 1; }
+    $ret i;
+}
+$fn:"same_resources"(&AcpiResources a, &AcpiResources b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.n != b.n) { $ret false; }
+    $while (i < a.n) { $if (a.r[i].kind != b.r[i].kind || a.r[i].start != b.r[i].start || a.r[i].end != b.r[i].end) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:256] buf; $var: uint64 n <- 0; $var: AcpiResources r; $var: AcpiResources q; $var: Arr[uint8:16384] dsdt; $var: int64 dl <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 nth <- 0; $var: uint64 decoded <- 0;
+    $var: Arr[uint8:2048] names; $var: uint64 used <- 0; $var: int64 cnt <- 0; $var: Arr[uint8:512] text; $var: Arr[uint8:64] nm; $var: uint64 p <- 0; $var: uint64 l <- 0; $var: uint64 k <- 0; $var: int64 tl <- 0; $var: uint64 matched <- 0; $var: uint64 pnp_devices <- 0; $var: uint64 pn <- 0;
+    $var: uint64 kind <- 0; $var: uint64 iv <- 0; $var: uint64 tlen <- 0; $var: Arr[uint8:64] out; $var: bool ok <- true; $var: uint64 j <- 0;
+    tk_init();
+    n <- hx(buf[0:256], "4701f803f80301082210007900");
+    tk_check("com resources", acpi_device_crs_resources(buf[0:n], &r) == 0 && r.n == 2 && r.r[0].kind == ACPI_RES_IO && r.r[0].start == 0x3f8 && r.r[0].end == 0x3ff && r.r[1].kind == ACPI_RES_IRQ && r.r[1].start == 4 && r.r[1].end == 4);
+    n <- hx(buf[0:256], "4701f203f20301044701f703f70301012240002a04007900");
+    tk_check("floppy resources", acpi_device_crs_resources(buf[0:n], &r) == 0 && r.n == 4 && r.r[0].start == 0x3f2 && r.r[0].end == 0x3f5 && r.r[1].start == 0x3f7 && r.r[1].end == 0x3f7 && r.r[2].kind == ACPI_RES_IRQ && r.r[2].start == 6 && r.r[3].kind == ACPI_RES_DMA && r.r[3].start == 2);
+    n <- hx(buf[0:256], "860900010000e0fe000010007900");
+    tk_check("fixed memory", acpi_device_crs_resources(buf[0:n], &r) == 0 && r.n == 1 && r.r[0].kind == ACPI_RES_MEMORY && r.r[0].start == 0xFEE00000 && r.r[0].end == 0xFEEFFFFF);
+    n <- hx(buf[0:256], "89060001010b0000007900");
+    tk_check("extended irq", acpi_device_crs_resources(buf[0:n], &r) == 0 && r.n == 1 && r.r[0].kind == ACPI_RES_IRQ && r.r[0].start == 11);
+    n <- hx(buf[0:256], "871700000c0000000000000000c0ffffffdf00000000000000207900");
+    tk_check("dword memory space", acpi_device_crs_resources(buf[0:n], &r) == 0 && r.n == 1 && r.r[0].kind == ACPI_RES_MEMORY && r.r[0].start == 0xC0000000 && r.r[0].end == 0xDFFFFFFF);
+    n <- hx(buf[0:256], "880d00020c0000000000ff00000000017900");
+    tk_check("word bus space", acpi_device_crs_resources(buf[0:n], &r) == 0 && r.n == 1 && r.r[0].kind == ACPI_RES_BUS && r.r[0].start == 0 && r.r[0].end == 255);
+    n <- hx(buf[0:256], "4701f803f8030108"); tk_check("no end tag", acpi_device_crs_resources(buf[0:n], &r) == ERR_DRIVER_ACPI_EVAL);
+    n <- hx(buf[0:256], "4701f803f803"); tk_check("truncated item", acpi_device_crs_resources(buf[0:n], &r) == ERR_DRIVER_ACPI_EVAL);
+    n <- hx(buf[0:256], "860900010000"); tk_check("truncated large item", acpi_device_crs_resources(buf[0:n], &r) == ERR_DRIVER_ACPI_EVAL);
+    n <- hx(buf[0:256], "46f803f80301087900"); tk_check("bad io length", acpi_device_crs_resources(buf[0:n], &r) == ERR_DRIVER_ACPI_EVAL);
+    n <- hx(buf[0:256], ""); tk_check("empty template", acpi_device_crs_resources(buf[0:0], &r) == ERR_DRIVER_ACPI_EVAL);
+    # the _DSD package of the specification: rate (dword), mode (string), blob (buffer), on (one)
+    n <- hx(buf[0:256], "ffff085f445344124e040211130a1014d8ffdaba6e8c4d8a91bc9bbf4aa301123604120d020d72617465000c40420f00120e020d6d6f6465000d6661737400120e020d626c6f620011050a02aabb1207020d6f6e0001");
+    tk_check("dsd integer", acpi_device_dsd_property(buf[0:n], "rate", &kind, &iv, out[0:64], &tlen) == 0 && kind == ACPI_DSD_INTEGER && iv == 1000000);
+    tk_check("dsd string", acpi_device_dsd_property(buf[0:n], "mode", &kind, &iv, out[0:64], &tlen) == 0 && kind == ACPI_DSD_STRING && tlen == 4 && out[0] == 102 && out[3] == 116);
+    tk_check("dsd buffer", acpi_device_dsd_property(buf[0:n], "blob", &kind, &iv, out[0:64], &tlen) == 0 && kind == ACPI_DSD_BUFFER && tlen == 2 && out[0] == 0xaa && out[1] == 0xbb);
+    tk_check("dsd one", acpi_device_dsd_property(buf[0:n], "on", &kind, &iv, out[0:64], &tlen) == 0 && kind == ACPI_DSD_INTEGER && iv == 1);
+    tk_check("dsd missing key", acpi_device_dsd_property(buf[0:n], "nope", &kind, &iv, out[0:64], &tlen) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    tk_check("dsd truncated", acpi_device_dsd_property(buf[0:30], "rate", &kind, &iv, out[0:64], &tlen) != 0);
+    n <- hx(buf[0:256], "ffff085f445344124e040211130a1014d8ffdaba6e8c4d8a91bc9bbf4aa300123604120d020d72617465000c40420f00120e020d6d6f6465000d6661737400120e020d626c6f620011050a02aabb1207020d6f6e0001");
+    tk_check("dsd other uuid", acpi_device_dsd_property(buf[0:n], "rate", &kind, &iv, out[0:64], &tlen) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    # the real DSDT of this host: every _CRS buffer decodes, and the resource lists of the kernel (PnP) are found among them (independent oracle: /sys/bus/pnp/devices/*/resources)
+    dl <- acpi_table_read("DSDT", dsdt[0:16384]);
+    tk_check("dsdt read", dl > 36 && dsdt[0] == 68 && dsdt[1] == 83 && dsdt[2] == 68 && dsdt[3] == 84);
+    nth <- 0; decoded <- 0; ok <- true;
+    $while (acpi_aml_named_buffer(dsdt[0:dl as uint64], "_CRS", nth, &off, &len) == 0) {
+        $if (acpi_device_crs_resources(dsdt[off:off + len], &q) == 0) { decoded += 1; } $else { ok <- false; }
+        nth += 1;
+    }
+    tk_check("every crs decodes", ok && decoded >= 1 && decoded == nth);
+    cnt <- driver_host_list_names("/sys/bus/pnp/devices", names[0:2048], &used); p <- 0; k <- 0; pnp_devices <- 0; matched <- 0;
+    $while (k < cnt as uint64) {
+        l <- 0; $while (names[p + l] != 0) { l += 1; }
+        tl <- acpi_pnp_read_b(names[p:p + l], l, text[0:512]);
+        $if (tl > 0 && acpi_pnp_resources(text[0:tl as uint64], tl as uint64, &r) == 0 && r.n > 0) {
+            pnp_devices += 1; nth <- 0; ok <- false;
+            $while (!ok && acpi_aml_named_buffer(dsdt[0:dl as uint64], "_CRS", nth, &off, &len) == 0) {
+                $if (acpi_device_crs_resources(dsdt[off:off + len], &q) == 0 && same_resources(&r, &q)) { ok <- true; }
+                nth += 1;
+            }
+            $if (ok) { matched += 1; }
+        }
+        p += l + 1; k += 1;
+    }
+    tk_check("pnp devices found", pnp_devices >= 1);
+    tk_check("every pnp resource list equals a crs of the dsdt", matched == pnp_devices);
+    tk_check("dsd absent from this dsdt", acpi_device_dsd_property(dsdt[0:dl as uint64], "nothing", &kind, &iv, out[0:64], &tlen) == ERR_DRIVER_DEVICE_NOT_FOUND);
+    $ret tk_finish();
+}

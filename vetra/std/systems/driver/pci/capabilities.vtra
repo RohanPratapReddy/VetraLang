@@ -1,0 +1,56 @@
+$lang: 9;
+# capabilities.vtra : the capability lists of a configuration space (document section 4.1).
+#   pci_cfg_find_capability(&PciCfgX c, id, &uint64 off) -> status        the standard list from the pointer at 0x34 (needs Status bit 4), at most 48 entries, loop guarded; ERR_DRIVER_NO_SUCH_REGISTER when absent
+#   pci_device_ext_find_ext_capability(&PciCfgX c, id, &uint64 off) -> status    the extended list from 0x100, 4 byte aligned links, at most 480 entries; needs a 4096 byte space
+#   pci_cfg_capability_ids(&PciCfgX c, &[uint64] ids) -> count            the ids of the standard list in order
+$import: ../errors;
+$import: ./config;
+
+$const: uint64 PCI_CAP_PM <- 0x01;
+$const: uint64 PCI_CAP_MSI <- 0x05;
+$const: uint64 PCI_CAP_VENDOR <- 0x09;
+$const: uint64 PCI_CAP_PCIE <- 0x10;
+$const: uint64 PCI_CAP_MSIX <- 0x11;
+$const: uint64 PCI_EXT_CAP_AER <- 0x0001;
+$const: uint64 PCI_EXT_CAP_ATS <- 0x000F;
+$const: uint64 PCI_EXT_CAP_SRIOV <- 0x0010;
+$const: uint64 PCI_EXT_CAP_PASID <- 0x001B;
+$const: uint64 PCI_EXT_CAP_DPC <- 0x001D;
+$const: uint64 PCI_EXT_CAP_L1SS <- 0x001E;
+
+$fn:"pci_cfg_find_capability"(&PciCfgX c, uint64 id, &uint64 off) -> int64 {
+    $var: uint64 st <- 0; $var: uint64 p <- 0; $var: uint64 hops <- 0; $var: uint64 cid <- 0; $var: uint64 nx <- 0;
+    $if (pci_cfg_read(c, PCI_CFG_STATUS, 2, &st) != 0 || (st & PCI_STATUS_CAP_LIST) == 0) { $ret ERR_DRIVER_NO_SUCH_REGISTER; }
+    $if (pci_cfg_read(c, PCI_CFG_CAP_PTR, 1, &p) != 0) { $ret ERR_DRIVER_NO_SUCH_REGISTER; }
+    p &= 0xFC;
+    $while (p >= 0x40 && hops < 48) {
+        $if (pci_cfg_read(c, p, 1, &cid) != 0 || pci_cfg_read(c, p + 1, 1, &nx) != 0) { $ret ERR_DRIVER_NO_SUCH_REGISTER; }
+        $if (cid == id) { *off <- p; $ret 0; }
+        p <- nx & 0xFC; hops += 1;
+    }
+    $ret ERR_DRIVER_NO_SUCH_REGISTER;
+}
+$fn:"pci_cfg_capability_ids"(&PciCfgX c, &[uint64] ids) -> int64 {
+    $var: uint64 st <- 0; $var: uint64 p <- 0; $var: uint64 hops <- 0; $var: uint64 cid <- 0; $var: uint64 nx <- 0; $var: uint64 n <- 0;
+    $if (pci_cfg_read(c, PCI_CFG_STATUS, 2, &st) != 0 || (st & PCI_STATUS_CAP_LIST) == 0) { $ret 0; }
+    $if (pci_cfg_read(c, PCI_CFG_CAP_PTR, 1, &p) != 0) { $ret 0; }
+    p &= 0xFC;
+    $while (p >= 0x40 && hops < 48 && n < ids.len) {
+        $if (pci_cfg_read(c, p, 1, &cid) != 0 || pci_cfg_read(c, p + 1, 1, &nx) != 0) { $ret n as int64; }
+        ids[n] <- cid; n += 1; p <- nx & 0xFC; hops += 1;
+    }
+    $ret n as int64;
+}
+$fn:"pci_device_ext_find_ext_capability"(&PciCfgX c, uint64 id, &uint64 off) -> int64 {
+    $var: uint64 p <- 0x100; $var: uint64 hops <- 0; $var: uint64 h <- 0;
+    $if (c.len < 4096) { $ret ERR_DRIVER_NO_SUCH_REGISTER; }
+    $while (hops < 480) {
+        $if (pci_cfg_read(c, p, 4, &h) != 0) { $ret ERR_DRIVER_NO_SUCH_REGISTER; }
+        $if (h == 0 || h == 0xFFFFFFFF) { $ret ERR_DRIVER_NO_SUCH_REGISTER; }
+        $if ((h & 0xFFFF) == id) { *off <- p; $ret 0; }
+        p <- (h >&s 20) & 0xFFC;
+        $if (p < 0x100) { $ret ERR_DRIVER_NO_SUCH_REGISTER; }
+        hops += 1;
+    }
+    $ret ERR_DRIVER_NO_SUCH_REGISTER;
+}

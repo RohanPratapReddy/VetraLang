@@ -1,0 +1,83 @@
+$lang: 9;
+# edges.vtra : waiting for edges and edge streams of the simulated GPIO port (docs/std/systems/std-bus-library.md section 7).
+# Input edges are logged in a ring of 16 events (pin, new level, time; the oldest is dropped and counted in ev_lost when the ring is full). Future changes of the external line can be scheduled
+# (gpio_sim_schedule, at most 16) and are applied in time order while a wait or a stream moves the virtual time; with a debounce time a change is committed after it has been stable for that time.
+$import: ../errors;
+$import: ../model;
+
+$fn:"gpio_sim_schedule"(&GpioPort g, uint64 pin, bool v, uint64 t_us) -> int64 {
+    $if (pin >= 32) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if (g.sc_n == 16) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    g.sc_t[g.sc_n] <- t_us; g.sc_pin[g.sc_n] <- pin; g.sc_v[g.sc_n] <- 0; $if (v) { g.sc_v[g.sc_n] <- 1; } g.sc_n += 1; $ret 0;
+}
+# the earliest time at which something happens (a scheduled change or a debounce commit), 0 - 1 when nothing is pending
+$fn:"gpio_next_time"(&GpioPort g) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 best <- 0 - 1; $var: uint64 t <- 0;
+    $while (i < g.sc_n) { $if (g.sc_t[i] < best) { best <- g.sc_t[i]; } i += 1; }
+    i <- 0;
+    $while (i < 32) {
+        $if ((g.pend_mask & (1 <&s i)) != 0) { t <- g.pend_since[i] + g.debounce[i]; $if (t < best) { best <- t; } }
+        i += 1;
+    }
+    $ret best;
+}
+# run the simulated line up to time t: scheduled changes in time order, debounce commits in between
+$fn:"gpio_sim_run_until"(&GpioPort g, uint64 t) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 best <- 0; $var: uint64 tm <- 0;
+    $loop {
+        best <- 16;
+        i <- 0;
+        $while (i < g.sc_n) { $if (g.sc_t[i] <= t && (best == 16 || g.sc_t[i] < g.sc_t[best])) { best <- i; } i += 1; }
+        $if (best == 16) { $break; }
+        tm <- g.sc_t[best];
+        gpio_sim_advance(g, tm);
+        gpio_sim_drive(g, g.sc_pin[best], g.sc_v[best] == 1);
+        g.sc_n -= 1; g.sc_t[best] <- g.sc_t[g.sc_n]; g.sc_pin[best] <- g.sc_pin[g.sc_n]; g.sc_v[best] <- g.sc_v[g.sc_n];
+    }
+    gpio_sim_advance(g, t);
+    $ret 0;
+}
+# take the oldest logged event of the pin that matches the edge mask (1 rising, 2 falling, 3 both); 1 when found
+$fn:"gpio_take_event"(&GpioPort g, uint64 pin, uint64 edge, &uint64 t_us, &uint64 level) -> bool {
+    $var: uint64 i <- 0; $var: uint64 at <- 0; $var: uint64 lv <- 0;
+    $while (i < g.ev_len) {
+        at <- (g.ev_head + i) % 16; lv <- g.ev_level[at];
+        $if (g.ev_pin[at] == pin && (((edge & GPIO_EDGE_RISING) != 0 && lv == 1) || ((edge & GPIO_EDGE_FALLING) != 0 && lv == 0))) {
+            *t_us <- g.ev_t[at]; *level <- lv;
+            $var: uint64 j <- i;
+            $while (j + 1 < g.ev_len) { g.ev_pin[(g.ev_head + j) % 16] <- g.ev_pin[(g.ev_head + j + 1) % 16]; g.ev_level[(g.ev_head + j) % 16] <- g.ev_level[(g.ev_head + j + 1) % 16]; g.ev_t[(g.ev_head + j) % 16] <- g.ev_t[(g.ev_head + j + 1) % 16]; j += 1; }
+            g.ev_len -= 1;
+            $ret true;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+# wait up to timeout_ms of virtual time for an edge on an input pin; ERR_BUS_TIMEOUT when none comes. t_us is the event time, level the new level
+$fn:"gpio_pin_wait_for_edge"(&GpioPort g, uint64 pin, uint64 edge, uint64 timeout_ms, &uint64 t_us, &uint64 level) -> int64 {
+    $var: uint64 deadline <- g.now_us + timeout_ms * 1000; $var: uint64 nt <- 0;
+    $if (pin >= 32 || edge == 0 || edge > 3) { $ret ERR_BUS_INVALID_CONFIG; }
+    $if ((g.claimed & (1 <&s pin)) == 0 || (g.dir & (1 <&s pin)) != 0) { $ret ERR_BUS_WRONG_MODE; }
+    $loop {
+        $if (gpio_take_event(g, pin, edge, t_us, level)) { $ret 0; }
+        nt <- gpio_next_time(g);
+        $if (nt > deadline) { $break; }
+        gpio_sim_run_until(g, nt);
+    }
+    gpio_sim_run_until(g, deadline);
+    $if (gpio_take_event(g, pin, edge, t_us, level)) { $ret 0; }
+    $ret ERR_BUS_TIMEOUT;
+}
+# stream of edges of a pin: the sink gets (pin, level, time) and answers nonzero to close the stream; the stream ends after idle_ms without an edge (count is the number delivered)
+$fn:"gpio_pin_edge_stream"(&GpioPort g, uint64 pin, uint64 edge, uint64 idle_ms, fn(uint64, uint64, uint64) -> uint64 sink, &uint64 count) -> int64 {
+    $var: uint64 t <- 0; $var: uint64 lv <- 0; $var: int64 e <- 0;
+    *count <- 0;
+    $loop {
+        e <- gpio_pin_wait_for_edge(g, pin, edge, idle_ms, &t, &lv);
+        $if (e == ERR_BUS_TIMEOUT) { $ret 0; }
+        $if (e != 0) { $ret e; }
+        *count <- *count + 1;
+        $if (sink(pin, lv, t) != 0) { $ret 0; }
+    }
+    $ret 0;
+}

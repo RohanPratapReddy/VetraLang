@@ -1,0 +1,26 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::bus;
+$fn:"main"() -> int64 {
+    $var: I2cBus b; $var: Arr[uint8:40] d; $var: uint64 n <- 0; $var: Arr[uint8:4] w;
+    tk_init();
+    i2c_controller_open(&b, 100000); i2c_sim_attach(&b, 0x48, 0);
+    w[0] <- 0x90; w[1] <- 5; w[2] <- 0x91; w[3] <- 0x3C; tk_hex(smbus_pec(w[0:4]), 2); tk_nl();
+    d[0] <- 0x3C; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_WRITE_BYTE_DATA, 5, d[0:1], true, &n));
+    d[0] <- 0; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_READ_BYTE_DATA, 5, d[0:1], true, &n)); tk_hex(d[0] as uint64, 2); tk_u64(n); tk_nl();
+    i2c_sim_corrupt_pec(&b, true);
+    d[0] <- 0x77; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_WRITE_BYTE_DATA, 5, d[0:1], true, &n)); tk_hex(b.d[0].reg[5] as uint64, 2);
+    d[0] <- 0; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_READ_BYTE_DATA, 5, d[0:1], true, &n)); tk_hex(d[0] as uint64, 2); tk_u64(n);
+    tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_READ_BYTE_DATA, 5, d[0:1], false, &n)); i2c_sim_corrupt_pec(&b, false); tk_nl();
+    d[0] <- 0x34; d[1] <- 0x12; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_WRITE_WORD_DATA, 8, d[0:2], false, &n));
+    d[0] <- 0; d[1] <- 0; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_READ_WORD_DATA, 8, d[0:2], true, &n)); tk_hexbytes(d[0:2]); tk_u64(n); tk_nl();
+    d[0] <- 0x01; d[1] <- 0x01; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_PROCESS_CALL, 8, d[0:2], true, &n)); tk_hexbytes(d[0:2]); tk_nl();
+    d[0] <- 1; d[1] <- 2; d[2] <- 3; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_BLOCK_WRITE, 16, d[0:3], true, &n)); tk_hex(b.d[0].reg[16] as uint64, 2);
+    d[0] <- 0; d[1] <- 0; d[2] <- 0; d[3] <- 0; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_BLOCK_READ, 16, d[0:8], true, &n)); tk_u64(n); tk_hexbytes(d[0:3]); tk_nl();
+    tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_BLOCK_READ, 40, d[0:8], true, &n)); tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_BLOCK_READ, 60, d[0:8], true, &n));
+    d[0] <- 1; d[1] <- 2; d[2] <- 3; tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_BLOCK_PROCESS_CALL, 24, d[0:3], true, &n)); tk_hexbytes(d[0:3]); tk_u64(n); tk_nl();
+    tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_HOST_NOTIFY, 0, d[0:2], false, &n)); tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_I2C_BLOCK_READ, 16, d[0:4], true, &n)); tk_i64(i2c_controller_smbus_transfer(&b, 0x48, 14, 0, d[0:2], false, &n)); tk_nl();
+    tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_I2C_BLOCK_READ, 16, d[0:4], false, &n)); tk_hexbytes(d[0:4]); tk_i64(i2c_controller_smbus_transfer(&b, 0x49, SMBUS_QUICK_COMMAND, 0, d[0:0], false, &n)); tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_QUICK_COMMAND, 0, d[0:0], false, &n)); tk_nl();
+    tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_SEND_BYTE, 9, d[0:0], true, &n)); tk_i64(i2c_controller_smbus_transfer(&b, 0x48, SMBUS_RECEIVE_BYTE, 0, d[0:1], true, &n)); tk_hex(d[0] as uint64, 2); tk_nl();
+    $ret tk_finish();
+}

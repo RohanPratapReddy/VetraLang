@@ -1,0 +1,26 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::bus;
+$fn:"main"() -> int64 {
+    $var: UartCh u; $var: UartRx rx; $var: UartTx tx; $var: Arr[uint8:40] d; $var: Arr[uint8:40] r; $var: uint64 got <- 0; $var: uint64 chunks <- 0; $var: uint64 seen <- 0; $var: uint64 sum <- 0; $var: uint64 s <- 0;
+    tk_init();
+    uart_channel_open(&u, 84000000, 115200);
+    d[0] <- 65; d[1] <- 66; d[2] <- 67;
+    uart_sim_hold_tx(&u, true); tk_i64(uart_channel_write(&u, d[0:3])); tk_u64(u.txlen); tk_u64(uart_channel_bytes_available(&u)); tk_i64(uart_channel_flush_tx(&u));
+    tk_hex(uart_channel_line_status(&u), 2);
+    uart_sim_hold_tx(&u, false); tk_u64(u.txlen); tk_u64(uart_channel_bytes_available(&u)); tk_i64(uart_channel_flush_tx(&u)); tk_u64(u.now_us); tk_hex(uart_channel_line_status(&u), 2); tk_nl();
+    tk_u64(uart_channel_read(&u, r[0:8])); tk_hexbytes(r[0:3]); tk_nl();
+    tk_i64(uart_channel_read_timeout(&u, r[0:4], 5, &got)); tk_u64(got); tk_u64(u.now_us); tk_nl();
+    uart_sim_inject_at(&u, 20000, 0x31); uart_sim_inject_at(&u, 30000, 0x32); uart_sim_inject_at(&u, 90000, 0x33);
+    tk_i64(uart_channel_read_timeout(&u, r[0:4], 50, &got)); tk_u64(got); tk_hexbytes(r[0:1]); tk_u64(u.now_us);
+    tk_i64(uart_channel_read_timeout(&u, r[0:4], 10, &got)); tk_i64(uart_channel_read_timeout(&u, r[0:4], 100, &got)); tk_hexbytes(r[0:1]); tk_nl();
+    uart_sim_inject_at(&u, 200000, 1); uart_sim_inject_at(&u, 200100, 2); uart_sim_inject_at(&u, 200200, 3);
+    tk_i64(uart_channel_read_stream(&u, 2, 150, |&[uint8] c| -> uint64 c.len - c.len, &chunks)); tk_u64(chunks); tk_nl();
+    uart_sim_inject_at(&u, 300000, 1); uart_sim_inject_at(&u, 300100, 2); uart_sim_inject_at(&u, 300200, 3); tk_i64(uart_channel_read_stream(&u, 2, 150, |&[uint8] c| -> uint64 c.len, &chunks)); tk_u64(chunks); tk_u64(uart_channel_bytes_available(&u)); tk_nl();
+    tk_i64(uart_channel_send_break(&u, 0)); tk_u64(u.now_us); tk_hex(uart_channel_line_status(&u), 2); tk_hex(uart_channel_line_status(&u), 2); uart_channel_discard_rx(&u);
+    tk_i64(uart_channel_send_break(&u, 0)); uart_channel_discard_rx(&u); u.now_us <- 0; u.lsr <- 0;
+    tk_nl();
+    tk_i64(uart_channel_split(&u, &rx, &tx)); tk_i64(uart_channel_split(&u, &rx, &tx)); tk_i64(uart_channel_write(&u, d[0:1])); tk_i64(uart_tx_write(&u, &tx, d[0:2])); tk_u64(bus_res_or(uart_rx_read(&u, &rx, r[0:8]), 99)); tk_hexbytes(r[0:2]); tk_nl();
+    tk_i64(uart_tx_close(&u, &rx, &tx)); tk_i64(uart_tx_write(&u, &tx, d[0:1])); tk_i64(uart_rx_close(&u, &rx, &tx)); tk_i64(uart_tx_write(&u, &tx, d[0:1])); tk_nl();
+    $ret tk_finish();
+}

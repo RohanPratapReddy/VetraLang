@@ -1,0 +1,45 @@
+$lang: 9;
+# segments.vtra : SPI transfers of several segments, clocked reads and DMA transfers (docs/std/systems/std-bus-library.md section 3).
+# Chip select follows the Linux spi_transfer rules: it is asserted at the first segment and released after the last one unless hold_cs is set; a segment with cs_change set releases it before the next segment
+# (and on the last segment keeps it asserted). The device is the closure over the byte shifted in; bit order handling is spi_wire_byte (least significant bit first reverses the bits seen by the device).
+$import: ../errors;
+$import: ../logic;
+$import: ../model;
+
+$fn:"spi_bus_transfer_segments"(&SpiBus b, &[uint8] tx, &[uint8] rx, &[uint64] lens, &[uint64] cs_change, fn(uint64) -> uint64 dev) -> int64 {
+    $var: uint64 m <- 0; $var: uint64 total <- 0; $var: uint64 at <- 0; $var: uint64 k <- 0;
+    $if (!b.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $if (lens.len == 0 || cs_change.len != lens.len) { $ret ERR_BUS_INVALID_CONFIG; }
+    $while (m < lens.len) { total += lens[m]; m += 1; }
+    $if (total > tx.len || total > rx.len) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    m <- 0;
+    $while (m < lens.len) {
+        spi_cs_begin(b);
+        k <- 0;
+        $while (k < lens[m]) { rx[at + k] <- spi_wire_byte(b, dev(spi_wire_byte(b, tx[at + k] as uint64)) as uint64) as uint8; b.words += 1; k += 1; }
+        at += lens[m];
+        $if (m + 1 < lens.len) { $if (cs_change[m] != 0) { b.cs_active <- false; } }
+        $else { $if (cs_change[m] == 0) { spi_cs_end(b); } }
+        m += 1;
+    }
+    $ret 0;
+}
+# clock rx.len bytes in while the master sends tx_fill on every word
+$fn:"spi_bus_read_only"(&SpiBus b, &[uint8] rx, uint64 tx_fill, fn(uint64) -> uint64 dev) -> int64 {
+    $var: uint64 i <- 0;
+    $if (!b.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    spi_cs_begin(b);
+    $while (i < rx.len) { rx[i] <- spi_wire_byte(b, dev(spi_wire_byte(b, tx_fill & 255)) as uint64) as uint8; i += 1; b.words += 1; }
+    spi_cs_end(b);
+    $ret 0;
+}
+# DMA transfer: both buffers have the same length of 1..65535 (the 16 bit transfer count of the DMA engine) and must be word aligned (DMA coherent); a misaligned buffer answers ERR_BUS_DMA_FAULT
+$fn:"spi_bus_transfer_dma"(&SpiBus b, &[uint8] tx, &[uint8] rx, fn(uint64) -> uint64 dev) -> int64 {
+    $var: int64 e <- 0;
+    $if (!b.open) { $ret ERR_BUS_DEVICE_CLOSED; }
+    $if (tx.len != rx.len || tx.len == 0 || tx.len > 65535) { $ret ERR_BUS_BUFFER_TOO_LARGE; }
+    $if (((tx.ptr as uint64) & 3) != 0 || ((rx.ptr as uint64) & 3) != 0) { $ret ERR_BUS_DMA_FAULT; }
+    e <- spi_bus_transfer_full_duplex(b, tx, rx, dev);
+    $if (e == 0) { b.dma_transfers += 1; }
+    $ret e;
+}

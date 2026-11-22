@@ -1,0 +1,19 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $stdlib::bus;
+$fn:"main"() -> int64 {
+    $var: QspiBus q; $var: Arr[uint8:300] d; $var: Arr[uint8:300] r; $var: uint64 got <- 0; $var: uint64 m <- 0; $var: uint64 dv <- 0; $var: uint64 base <- 0; $var: uint64 i <- 0; $var: Arr[uint8:1] none;
+    tk_init();
+    tk_i64(qspi_bus_open(&q, 200000000)); tk_i64(qspi_bus_open(&q, 50000000)); tk_i64(qspi_bus_read_jedec_id(&q, &m, &dv)); tk_hex(m, 2); tk_str(" "); tk_hex(dv, 4); tk_nl();
+    d[0] <- 0x12; d[1] <- 0xF0; d[2] <- 0x0F;
+    tk_i64(qspi_bus_command(&q, 0x02, 3, 0x100, 0, 1, d[0:3], r[0:0], &got)); tk_i64(qspi_bus_command(&q, 0x06, 0, 0, 0, 1, none[0:0], r[0:0], &got)); tk_i64(qspi_bus_command(&q, 0x05, 0, 0, 0, 1, none[0:0], r[0:1], &got)); tk_hexbytes(r[0:1]);
+    tk_i64(qspi_bus_command(&q, 0x02, 3, 0x1FE, 0, 1, d[0:3], r[0:0], &got)); tk_i64(qspi_bus_command(&q, 0x05, 0, 0, 0, 1, none[0:0], r[0:1], &got)); tk_hexbytes(r[0:1]); tk_nl();
+    tk_i64(qspi_bus_command(&q, 0x03, 3, 0x1FE, 0, 1, none[0:0], r[0:4], &got)); tk_hexbytes(r[0:4]); tk_u64(got);
+    tk_i64(qspi_bus_command(&q, 0x03, 3, 0x100, 0, 1, none[0:0], r[0:3], &got)); tk_hexbytes(r[0:3]); tk_nl();
+    tk_i64(qspi_bus_command(&q, 0x0B, 3, 0x100, 8, 1, none[0:0], r[0:3], &got)); tk_hexbytes(r[0:3]); tk_i64(qspi_bus_command(&q, 0x0B, 3, 0x100, 0, 1, none[0:0], r[0:3], &got)); tk_i64(qspi_bus_command(&q, 0x6B, 3, 0x100, 8, 1, none[0:0], r[0:3], &got)); tk_i64(qspi_bus_command(&q, 0x6B, 3, 0x100, 8, 4, none[0:0], r[0:3], &got)); tk_i64(qspi_bus_command(&q, 0xEB, 3, 0x100, 6, 4, none[0:0], r[0:3], &got)); tk_hexbytes(r[0:2]); tk_i64(qspi_bus_command(&q, 0x6B, 3, 0x100, 8, 8, none[0:0], r[0:3], &got)); tk_i64(qspi_bus_command(&q, 0x99, 0, 0, 0, 1, none[0:0], r[0:3], &got)); tk_nl();
+    tk_i64(qspi_bus_command(&q, 0x20, 3, 0x100, 0, 1, none[0:0], r[0:0], &got)); qspi_bus_command(&q, 0x06, 0, 0, 0, 1, none[0:0], r[0:0], &got); tk_i64(qspi_bus_command(&q, 0x20, 3, 0x100, 0, 1, none[0:0], r[0:0], &got)); qspi_bus_command(&q, 0x03, 3, 0x100, 0, 1, none[0:0], r[0:3], &got); tk_hexbytes(r[0:3]); tk_i64(qspi_bus_command(&q, 0x20, 3, 0x9000, 0, 1, none[0:0], r[0:0], &got)); tk_nl();
+    qspi_bus_command(&q, 0x06, 0, 0, 0, 1, none[0:0], r[0:0], &got); i <- 0; $while (i < 300) { d[i] <- 0; i += 1; } tk_i64(qspi_bus_command(&q, 0x02, 3, 0, 0, 1, d[0:257], r[0:0], &got));
+    qspi_bus_command(&q, 0x06, 0, 0, 0, 1, none[0:0], r[0:0], &got); d[0] <- 0xA5; tk_i64(qspi_bus_command(&q, 0x32, 3, 0x40, 0, 1, d[0:1], r[0:0], &got)); tk_i64(qspi_bus_command(&q, 0x32, 3, 0x40, 0, 4, d[0:1], r[0:0], &got));
+    tk_i64(qspi_bus_enter_memory_mapped(&q, 0x6B, 8, 4, &base)); tk_hex(base, 8); tk_i64(qspi_bus_enter_memory_mapped(&q, 0x6B, 8, 4, &base)); tk_i64(qspi_bus_command(&q, 0x03, 3, 0, 0, 1, none[0:0], r[0:1], &got)); tk_i64(qspi_bus_xip_read(&q, 0x90000040, r[0:2])); tk_hexbytes(r[0:2]); tk_i64(qspi_bus_xip_read(&q, 0x8FFFFFFF, r[0:2])); tk_i64(qspi_bus_xip_read(&q, 0x90003FFF, r[0:2])); tk_i64(qspi_bus_exit_memory_mapped(&q)); tk_i64(qspi_bus_exit_memory_mapped(&q)); tk_i64(qspi_bus_enter_memory_mapped(&q, 0x9F, 0, 1, &base)); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,58 @@
+$lang: 9;
+# coherent.vtra : coherent DMA buffers of a device (document section 7.1).
+#   dma_allocator_alloc_coherent_in(&DeviceModel d, size, align, secret, &CoherentBuf out) -> status      from the DMA arena of the device under its DMA mask (device_set_dma_mask, device_model_dma_arena);
+#                                                              the buffer starts owned by the CPU; ERR_DRIVER_DMA_ALLOC_FAILED, ERR_DRIVER_DMA_MASK_UNSATISFIABLE
+#   dma_allocator_free_coherent_buffer(&DeviceModel d, &CoherentBuf b) -> status     a secret buffer is zeroed first with stores the compiler can not drop
+#   dma_allocator_sync_for_device(&CoherentBuf b, dir) / dma_allocator_sync_for_cpu(&CoherentBuf b, dir)   ownership hand over with the cache maintenance of the direction (clean before the device reads,
+#                                                              invalidate before the CPU reads) counted in cleans and invalidates, and a full fence; dir 0 to device, 1 from device, 2 bidirectional
+#   dma_allocator_fence(kind) kind 0 full (mfence), 1 read (lfence), 2 write (sfence)
+$import: ../errors;
+$import: ../model;
+$import: ../device;
+
+$const: uint64 DMA_DIR_TO_DEVICE <- 0;
+$const: uint64 DMA_DIR_FROM_DEVICE <- 1;
+$const: uint64 DMA_DIR_BIDIRECTIONAL <- 2;
+$const: uint64 DMA_DIR_NONE <- 3;
+$struct: CoherentBuf { uint64 addr; uint64 bus_addr; uint64 size; uint64 align; bool secret; bool live; uint64 owner; uint64 cleans; uint64 invalidates; }
+
+$fn:"dma_allocator_fence"(uint64 kind) -> int64 {
+    $if (kind == 0) { fence_full(); $ret 0; }
+    $if (kind == 1) { fence_load(); $ret 0; }
+    $if (kind == 2) { fence_store(); $ret 0; }
+    $ret ERR_DRIVER_INVALID_OFFSET;
+}
+$fn:"dma_allocator_alloc_coherent_in"(&DeviceModel d, uint64 size, uint64 align, bool secret, &CoherentBuf out) -> int64 {
+    $var: DrvRes[uint64] r <- DrvRes[uint64]::Ok(0);
+    d.dma.mask_bits <- d.dma_bits;
+    r <- dma_allocator_alloc_coherent(&d.dma, size, align);
+    $if (drv_res_code(r) != 0) { $ret drv_res_code(r); }
+    out.addr <- drv_res_or(r, 0); out.bus_addr <- out.addr; out.size <- size; out.align <- align; out.secret <- secret; out.live <- true; out.owner <- 0; out.cleans <- 0; out.invalidates <- 0;
+    $ret 0;
+}
+$fn:"dma_allocator_free_coherent_buffer"(&DeviceModel d, &CoherentBuf b) -> int64 {
+    $var: uint64 i <- 0; $var: &uint8 p <- 0 as &uint8;
+    $if (!b.live) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+    $if (b.secret) {
+        $while (i < b.size) { p <- (b.addr + i) as &uint8; *p <- 0; i += 1; }
+        fence_full();
+    }
+    b.live <- false;
+    $ret dma_allocator_free_coherent(&d.dma);
+}
+$fn:"dma_allocator_sync_for_device"(&CoherentBuf b, uint64 dir) -> int64 {
+    $if (!b.live) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+    $if (dir >= DMA_DIR_NONE) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (b.owner != 0) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+    $if (dir != DMA_DIR_FROM_DEVICE) { b.cleans += 1; }
+    $if (dir != DMA_DIR_TO_DEVICE) { b.invalidates += 1; }
+    fence_full(); b.owner <- 1; $ret 0;
+}
+$fn:"dma_allocator_sync_for_cpu"(&CoherentBuf b, uint64 dir) -> int64 {
+    $if (!b.live) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+    $if (dir >= DMA_DIR_NONE) { $ret ERR_DRIVER_INVALID_OFFSET; }
+    $if (b.owner != 1) { $ret ERR_DRIVER_DRIVER_INTERNAL; }
+    fence_full();
+    $if (dir != DMA_DIR_TO_DEVICE) { b.invalidates += 1; }
+    b.owner <- 0; $ret 0;
+}
