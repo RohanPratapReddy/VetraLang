@@ -1,0 +1,30 @@
+$lang: 9;
+$import: $tk::testkit;
+
+$import: $sf::external_store_formats::readers;
+$import: $sf::external_store_formats::errors;
+$import: $sf::external_store_formats::models;
+$fn:"main"() -> int64 {
+    $var: EsInfo inf;
+    tk_init();
+    tk_check("onnx", es_onnx_read("\x08\x08\x3a\x20\x0a\x05\x22\x03\x41\x64\x64\x0a\x06\x22\x04\x52\x65\x6c\x75\x0a\x05\x22\x03\x4d\x75\x6c\x2a\x03\x42\x01\x77\x2a\x03\x42\x01\x62", &inf) == 0 && inf.version == 8 && inf.count_a == 3 && inf.count_b == 2);
+    tk_check("onnx_no_graph", es_onnx_read("\x08\x08", &inf) == ERR_EXT_GRAPH_INVALID);
+    tk_check("onnx_truncated", es_onnx_read("\x08\x08\x3a\x20\x0a\x05\x22\x03\x41", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("onnx_bad_version", es_onnx_read("\x08\x63\x3a\x00", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("coreml", es_coreml_read("\x08\x04\x12\x03\x22\x01\x78\xa2\x1f\x03\x22\x01\x79", &inf) == 0 && inf.version == 4 && inf.count_a == 3 && inf.count_b == 500);
+    tk_check("coreml_truncated", es_coreml_read("\x08\x04\x12\x09\x22", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("tflite", es_tflite_read("\x18\x00\x00\x00\x54\x46\x4c\x33\x0e\x00\x10\x00\x04\x00\x00\x00\x08\x00\x00\x00\x0c\x00\x00\x00\x10\x00\x00\x00\x03\x00\x00\x00\x08\x00\x00\x00\x10\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00", &inf) == 0 && inf.version == 3 && inf.count_a == 2 && inf.count_b == 1);
+    tk_check("tflite_vector_overrun", es_tflite_read("\x18\x00\x00\x00\x54\x46\x4c\x33\x0e\x00\x10\x00\x04\x00\x00\x00\x08\x00\x00\x00\x0c\x00\x00\x00\x10\x00\x00\x00\x03\x00\x00\x00\x08\x00\x00\x00\x10\x00\x00\x00\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("tflite_short", es_tflite_read("\x18\x00\x00\x00TFL3", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("capnp", es_capnp_verify("\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00", &inf) == 0 && inf.count_a == 1 && inf.count_b == 2);
+    tk_check("capnp_length_mismatch", es_capnp_verify("\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("capnp_far_pointer", es_capnp_verify("\x00\x00\x00\x00\x02\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("thrift", es_thrift_read("\x15\xac\x02\x18\x02\x68\x69\x19\x25\x02\x04\x21\x4c\x16\x0e\x00\x00", &inf) == 0 && inf.count_a == 5 && inf.count_b == 6 && inf.version == 9);
+    tk_check("thrift_truncated", es_thrift_read("\x15\xac\x02\x18\x05\x68", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("thrift_trailing", es_thrift_read("\x15\x02\x00\x00", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("thrift_deep", es_thrift_read("\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c\x1c", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("ion", es_ion_read("\xe0\x01\x00\xea\x21\x05\x83abc\x00", &inf) == 0 && inf.count_a == 2 && inf.count_b == 1);
+    tk_check("ion_truncated", es_ion_read("\xe0\x01\x00\xea\x85ab", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    tk_check("ion_no_marker", es_ion_read("\x21\x05\x00\x00", &inf) == ERR_EXT_WIRE_FORMAT_INVALID);
+    $ret tk_finish();
+}

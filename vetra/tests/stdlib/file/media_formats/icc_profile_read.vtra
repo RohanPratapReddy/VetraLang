@@ -1,0 +1,28 @@
+$lang: 9;
+# icc_profile_read : a three tag profile built by an independent script is read; truncations and broken ranges are refused
+$import: $tk::testkit;
+$import: $sf::media_formats::image::icc;
+$buf[uint8:1024] src;
+$buf[uint64:8] sg;
+$buf[uint64:8] of;
+$buf[uint64:8] sz;
+$fn:"hexload"(&[uint8] s, &[uint8] out) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i + 1 < s.len) { out[i // 2] <- (tk_hexval(s[i] as uint64) * 16 + tk_hexval(s[i + 1] as uint64)) as uint8; i += 2; }
+    $ret s.len // 2;
+}
+$fn:"main"() -> int64 {
+    $var: MfIccInfo info; $var: uint64 n <- hexload("000000e06c636d73021000006d6e74725247422058595a2000000000000000000000000061637370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000364657363000000a80000001477747074000000bc0000001463707274000000d000000010646573630000000000000003735247420000000058595a20000000000000f6d6000100000000d32d74657874000000006672656500000000", src[0:1024]); $var: uint64 i <- 0; $var: uint64 bad <- 0; $var: int64 st <- 0;
+    tk_init();
+    st <- mf_icc_profile_read(src[0:n], &info, sg[0:8], of[0:8], sz[0:8]);
+    tk_label("read"); tk_i64(st); tk_str(" "); tk_u64(info.size == n); tk_str(" "); tk_u64(info.version_major); tk_str(" "); tk_u64(info.version_minor); tk_str(" "); tk_hex(info.device_class, 8); tk_str(" "); tk_hex(info.colour_space, 8); tk_str(" "); tk_hex(info.pcs, 8); tk_str(" "); tk_u64(info.tag_count); tk_nl();
+    tk_label("tags"); tk_hex(sg[0], 8); tk_str(" "); tk_u64(of[0]); tk_str(" "); tk_u64(sz[0]); tk_str(" "); tk_hex(sg[2], 8); tk_str(" "); tk_u64(of[2]); tk_str(" "); tk_u64(sz[2]); tk_nl();
+    tk_label("find"); tk_i64(mf_icc_tag_find(sg[0:8], info.tag_count, 0x77747074)); tk_str(" "); tk_i64(mf_icc_tag_find(sg[0:8], info.tag_count, 0x41414141)); tk_nl();
+    $while (i < n) { st <- mf_icc_profile_read(src[0:i], &info, sg[0:8], of[0:8], sz[0:8]); $if (st == 0) { bad += 1; } i += 1; }
+    tk_label("truncations_accepted"); tk_u64(bad); tk_nl();
+    src[137] <- 0xff; st <- mf_icc_profile_read(src[0:n], &info, sg[0:8], of[0:8], sz[0:8]);
+    tk_label("range_refused"); tk_i64(st == ERR_MEDIA_INVALID_ICC_PROFILE); tk_nl();
+    src[137] <- 0; src[36] <- 0x58; st <- mf_icc_profile_read(src[0:n], &info, sg[0:8], of[0:8], sz[0:8]);
+    tk_label("magic_refused"); tk_i64(st == ERR_MEDIA_INVALID_ICC_PROFILE); tk_nl();
+    $ret tk_finish();
+}

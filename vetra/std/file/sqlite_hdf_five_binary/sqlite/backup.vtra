@@ -1,0 +1,14 @@
+$lang: 1;
+# backup.vtra : whole database page copy into another image, checked for the page size, the size header and the file change counter.
+$import: $sf::sqlite_hdf_five_binary::errors;
+$import: ./common;
+$import: ./btree;
+
+# copies pages 1..pages of src into dst (dst keeps its capacity); the copy opens as a database whose change counter equals the source counter
+$fn:"bfs_backup"(&BfSqDb src, &[uint8] dst, &BfSqDb out) -> int64 {
+    $var: uint64 n <- src.pages * src.ps; $var: uint64 i <- 0;
+    $if (dst.len < n) { $ret ERR_BIN_SQLITE_FULL; }
+    $while (i < n) { dst[i] <- src.img[i]; i += 1; }
+    bfs_wr(dst, 28, src.pages, 4); bfs_wr(dst, 92, bfs_rd(dst, 24, 4), 4);
+    $ret bfs_db_open(out, dst);
+}

@@ -1,0 +1,64 @@
+$lang: 9;
+# lease.vtra : advisory lease locks with expiry and monotonically increasing fencing tokens (doc section 6; the table lives in one process, a shared backend is not built).
+#   $struct:BwkLocks { slots next_fence }  (32 leases)       bwk_lock_init(&BwkLocks t)
+#   bwk_lock_acquire(&BwkLocks t, &[uint8] key, &[uint8] owner, uint64 ttl_ms, uint64 now_ms, &uint64 fence) -> int64
+#         0 and a new fencing token (larger than every earlier token); the same owner acquiring again renews and keeps its token.
+#         ERR_WORKERS_ADVISORY_LOCK_HELD (another owner holds an unexpired lease), ERR_WORKERS_RATE_LIMITED (table full), ERR_WORKERS_UNKNOWN_TASK (empty key or owner or a zero ttl)
+#   bwk_lock_renew(&BwkLocks t, &[uint8] key, &[uint8] owner, uint64 fence, uint64 ttl_ms, uint64 now_ms) -> int64     0, ERR_WORKERS_ADVISORY_LOCK_HELD when the lease expired or belongs to someone else
+#   bwk_lock_release(&BwkLocks t, &[uint8] key, &[uint8] owner, uint64 fence) -> int64     1 released; 0 when the lease is gone, expired or stolen (never an error, as the document says)
+#   bwk_lock_fence_ok(&BwkLocks t, &[uint8] key, uint64 fence) -> bool     the resource side check: a token below the highest one issued for the key is stale
+$import: ../errors;
+$import: ../base;
+
+$struct:BwkLease { uint64 live; uint64 key_h; uint64 owner_h; uint64 fence; uint64 expires_ms; uint64 high; }
+$struct:BwkLocks { Arr[BwkLease:32] slots; uint64 next_fence; }
+
+$fn:"bwk_lock_init"(&BwkLocks t) { $var: uint64 i <- 0; t.next_fence <- 1; $while (i < 32) { t.slots[i].live <- 0; t.slots[i].high <- 0; i += 1; } $ret; }
+$fn:"bwk_lock_slot"(&BwkLocks t, uint64 kh) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < 32) { $if ((t.slots[i].live == 1 || t.slots[i].high != 0) && t.slots[i].key_h == kh) { $ret i; } i += 1; }
+    $ret 32;
+}
+$fn:"bwk_lock_acquire"(&BwkLocks t, &[uint8] key, &[uint8] owner, uint64 ttl_ms, uint64 now_ms, &uint64 fence) -> int64 {
+    $var: uint64 kh <- bwk_fnv(key); $var: uint64 oh <- bwk_fnv(owner); $var: uint64 s <- 0; $var: uint64 i <- 0;
+    $if (key.len == 0 || owner.len == 0 || ttl_ms == 0) { $ret ERR_WORKERS_UNKNOWN_TASK; }
+    s <- bwk_lock_slot(t, kh);
+    $if (s == 32) {
+        i <- 0;
+        $while (i < 32) { $if (t.slots[i].live == 0 && t.slots[i].high == 0) { s <- i; $break; } i += 1; }
+        $if (s == 32) {
+            # reuse a slot whose lease expired and that carries no fencing history we must keep: the oldest expired one
+            i <- 0;
+            $while (i < 32) { $if (t.slots[i].expires_ms <= now_ms) { s <- i; $break; } i += 1; }
+        }
+        $if (s == 32) { $ret ERR_WORKERS_RATE_LIMITED; }
+        t.slots[s].key_h <- kh; t.slots[s].live <- 0; t.slots[s].high <- 0; t.slots[s].expires_ms <- 0;
+    }
+    $if (t.slots[s].live == 1 && t.slots[s].expires_ms > now_ms) {
+        $if (t.slots[s].owner_h != oh) { $ret ERR_WORKERS_ADVISORY_LOCK_HELD; }
+        t.slots[s].expires_ms <- now_ms + ttl_ms;
+        *fence <- t.slots[s].fence;
+        $ret 0;
+    }
+    t.slots[s].live <- 1; t.slots[s].owner_h <- oh; t.slots[s].fence <- t.next_fence; t.slots[s].high <- t.next_fence;
+    t.slots[s].expires_ms <- now_ms + ttl_ms;
+    *fence <- t.next_fence; t.next_fence += 1;
+    $ret 0;
+}
+$fn:"bwk_lock_renew"(&BwkLocks t, &[uint8] key, &[uint8] owner, uint64 fence, uint64 ttl_ms, uint64 now_ms) -> int64 {
+    $var: uint64 s <- bwk_lock_slot(t, bwk_fnv(key));
+    $if (s == 32 || t.slots[s].live == 0 || t.slots[s].expires_ms <= now_ms || t.slots[s].owner_h != bwk_fnv(owner) || t.slots[s].fence != fence) { $ret ERR_WORKERS_ADVISORY_LOCK_HELD; }
+    t.slots[s].expires_ms <- now_ms + ttl_ms;
+    $ret 0;
+}
+$fn:"bwk_lock_release"(&BwkLocks t, &[uint8] key, &[uint8] owner, uint64 fence) -> int64 {
+    $var: uint64 s <- bwk_lock_slot(t, bwk_fnv(key));
+    $if (s == 32 || t.slots[s].live == 0 || t.slots[s].owner_h != bwk_fnv(owner) || t.slots[s].fence != fence) { $ret 0; }
+    t.slots[s].live <- 0;
+    $ret 1;
+}
+$fn:"bwk_lock_fence_ok"(&BwkLocks t, &[uint8] key, uint64 fence) -> bool {
+    $var: uint64 s <- bwk_lock_slot(t, bwk_fnv(key));
+    $if (s == 32) { $ret true; }
+    $ret fence >= t.slots[s].high;
+}

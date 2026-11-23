@@ -1,0 +1,84 @@
+$lang: 9;
+# cookie.vtra : the Cookie request header and Set-Cookie construction (RFC 6265 sections 4.1, 4.2, 5.4; prefixes and SameSite=None rule of RFC 6265bis).
+#   bke_cookie_get(&[uint8] header, &[uint8] name, &[uint8] val, &uint64 len) -> bool     first cookie of that name in "a=1; b=2"; a value in double quotes loses the quotes; pairs without '=' are skipped
+#   $struct:BkeCookieAttr { max_age has_max_age path domain secure http_only same_site }    path and domain are text (empty = absent); same_site 0 none given, 1 Strict, 2 Lax, 3 None
+#   bke_set_cookie_write(&[uint8] name, &[uint8] value, &BkeCookieAttr a, &[uint8] out, &uint64 len) -> int64
+#         0; ERR_BACKEND_CONFIG_INVALID for a name that is not a token, a value with a control byte, space, double quote, comma, semicolon or backslash, a path or domain with a control byte or semicolon,
+#         SameSite=None without Secure, a __Secure- name without Secure, a __Host- name without Secure, Path=/ and an empty Domain; ERR_BACKEND_HEADER_TOO_LARGE when out is short (max 4096 bytes)
+$import: $sn::net;
+$import: ../errors;
+
+$struct:BkeCookieAttr {
+    int64 max_age;
+    uint64 has_max_age;
+    &[uint8] path;
+    &[uint8] domain;
+    uint64 secure;
+    uint64 http_only;
+    uint64 same_site;
+}
+
+$fn:"bke_cookie_get"(&[uint8] header, &[uint8] name, &[uint8] val, &uint64 len) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 eq <- 0;
+    $var: &[uint8] pair <- header[0:0];
+    $var: &[uint8] v <- header[0:0];
+    $var: uint64 k <- 0;
+    $while (i <= header.len) {
+        $if (i == header.len || header[i] == ';') {
+            pair <- net_trim(header[s:i]);
+            eq <- 0;
+            $while (eq < pair.len && pair[eq] != '=') { eq += 1; }
+            $if (eq < pair.len && net_eq(net_trim(pair[0:eq]), name)) {
+                v <- net_trim(pair[eq + 1:pair.len]);
+                $if (v.len >= 2 && v[0] == '"' && v[v.len - 1] == '"') { v <- v[1:v.len - 1]; }
+                $if (v.len > val.len) { $ret false; }
+                k <- 0;
+                $while (k < v.len) { val[k] <- v[k]; k += 1; }
+                *len <- v.len;
+                $ret true;
+            }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn:"bke_cookie_octet_ok"(uint64 c) -> bool {
+    $ret c > 32 && c < 127 && c != '"' && c != ',' && c != ';' && c != 92;
+}
+
+$fn:"bke_cookie_attr_text_ok"(&[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len) { $if (t[i] < 32 || t[i] == 127 || t[i] == ';') { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn:"bke_set_cookie_write"(&[uint8] name, &[uint8] value, &BkeCookieAttr a, &[uint8] out, &uint64 len) -> int64 {
+    $var: NetOut w;
+    $var: uint64 i <- 0;
+    $if (!hc_hdr_token_ok(name)) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    $while (i < value.len) { $if (!bke_cookie_octet_ok(value[i] as uint64)) { $ret ERR_BACKEND_CONFIG_INVALID; } i += 1; }
+    $if (!bke_cookie_attr_text_ok(a.path) || !bke_cookie_attr_text_ok(a.domain)) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    $if (a.same_site == 3 && a.secure == 0) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    $if (net_starts(name, "__Secure-") && a.secure == 0) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    $if (net_starts(name, "__Host-") && (a.secure == 0 || a.domain.len != 0 || !net_eq(a.path, "/"))) { $ret ERR_BACKEND_CONFIG_INVALID; }
+    net_out_init(&w, out);
+    net_out_str(&w, name); net_out_byte(&w, '='); net_out_str(&w, value);
+    $if (a.has_max_age == 1) {
+        net_out_str(&w, "; Max-Age=");
+        $if (a.max_age < 0) { net_out_byte(&w, '-'); net_out_dec(&w, (0 - a.max_age) as uint64); } $else { net_out_dec(&w, a.max_age as uint64); }
+    }
+    $if (a.domain.len > 0) { net_out_str(&w, "; Domain="); net_out_str(&w, a.domain); }
+    $if (a.path.len > 0) { net_out_str(&w, "; Path="); net_out_str(&w, a.path); }
+    $if (a.secure == 1) { net_out_str(&w, "; Secure"); }
+    $if (a.http_only == 1) { net_out_str(&w, "; HttpOnly"); }
+    $if (a.same_site == 1) { net_out_str(&w, "; SameSite=Strict"); }
+    $if (a.same_site == 2) { net_out_str(&w, "; SameSite=Lax"); }
+    $if (a.same_site == 3) { net_out_str(&w, "; SameSite=None"); }
+    *len <- w.pos;
+    $if (net_out_status(&w) != 0 || w.pos > 4096) { $ret ERR_BACKEND_HEADER_TOO_LARGE; }
+    $ret 0;
+}

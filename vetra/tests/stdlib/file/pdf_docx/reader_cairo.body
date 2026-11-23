@@ -1,0 +1,21 @@
+$buf[uint64:256] offs;
+$buf[uint64:256] kind;
+$buf[uint64:256] aux;
+$buf[uint8:65536] work;
+$buf[uint8:65536] work2;
+$buf[uint8:65536] cbuf;
+$buf[uint8:4096] out;
+$static: PdfDoc doc;
+$static: PdfText txt;
+$fn:"same"(&[uint8] a, &[uint8] b) -> bool { $var: uint64 i <- 0; $if (a.len != b.len) { $ret false; } $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; } $ret true; }
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: uint64 pg <- 0; $var: uint64 tl <- 0;
+    tk_init();
+    pdf_doc_init(&doc, fx_cairo[0:5968], offs[0:256], kind[0:256], aux[0:256], work[0:65536], work2[0:65536]);
+    tk_check("open", pdf_doc_open(&doc) == 0 && doc.repaired == 0);
+    tk_check("count", pdf_page_count(&doc, &n) == 0 && n == 1);
+    tk_check("page_get", pdf_page_get(&doc, 0, &pg) == 0 && pdf_page_get(&doc, 1, &pg) == ERR_DOC_PAGE_OUT_OF_RANGE);
+    pdf_page_get(&doc, 0, &pg);
+    tk_check("text", pdf_page_text(&doc, pg, &txt, cbuf[0:65536], out[0:4096], &tl) == 0 && same(out[0:tl], "Hello World\nSecond line here"));
+    $ret tk_finish();
+}

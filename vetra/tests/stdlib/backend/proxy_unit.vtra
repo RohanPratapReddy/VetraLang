@@ -1,0 +1,32 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend;
+$import: $sn::net;
+
+$buf[uint8:4096] g_out;
+$buf[uint8:2048] g_arena;
+$buf[uint8:256] g_pb;
+$fn:"main"() -> int64 {
+    $var: BkeLimits lim; $var: BkeRequest r; $var: HcHeaders h; $var: Arr[HcHeader:32] hi; $var: Arr[uint8:2048] ha; $var: Arr[HcHeader:32] si; $var: BkeCtx c;
+    $var: BkeServer s; $var: BkeServer s2; $var: BkeServer s3; $var: NetSocket cl; $var: uint64 port <- 0;
+    tk_init();
+    bke_limits_default(&lim);
+    tk_check("hop_by_hop", bke_hop_by_hop("Connection", "") && bke_hop_by_hop("Transfer-Encoding", "") && bke_hop_by_hop("X-Custom", "x-custom, close") && !bke_hop_by_hop("Content-Type", "close") && !bke_hop_by_hop("Accept", ""));
+    hc_hdr_init(&h, hi[0:32], ha[0:2048]);
+    bke_http_request_parse("GET /x HTTP/1.1\r\nHost: a\r\nVia: 1.1 vetra\r\n\r\n", &lim, &h, g_pb[0:256], &r);
+    bke_ctx_init(&c, si[0:32], g_arena[0:2048], g_out[0:4096]);
+    bke_ctx_bind(&c, "GET /x HTTP/1.1\r\nHost: a\r\nVia: 1.1 vetra\r\n\r\n", &r, &h, g_pb[0:256], g_pb[0:0]);
+    tk_check("proxy_loop", bke_proxy_forward(&c, "127.0.0.1", 9, 500) == ERR_BACKEND_PROXY_LOOP);
+    hc_hdr_init(&h, hi[0:32], ha[0:2048]);
+    bke_http_request_parse("GET /x HTTP/1.1\r\nHost: a\r\n\r\n", &lim, &h, g_pb[0:256], &r);
+    bke_ctx_bind(&c, "GET /x HTTP/1.1\r\nHost: a\r\n\r\n", &r, &h, g_pb[0:256], g_pb[0:0]);
+    # a port nobody listens on: bind then close to get a free one
+    bke_http_server(&s); bke_listen(&s, "127.0.0.1", 0, 4); port <- s.port; bke_server_close(&s);
+    tk_check("upstream_refused", bke_proxy_forward(&c, "127.0.0.1", port, 500) == ERR_BACKEND_UPSTREAM_UNREACHABLE);
+    bke_http_server(&s); bke_http_server(&s2); bke_listen(&s, "127.0.0.1", 0, 4);
+    tk_check("bind_in_use", bke_listen(&s2, "127.0.0.1", s.port, 4) == ERR_BACKEND_BIND_FAILED);
+    bke_http_server(&s3);
+    tk_check("bind_bad_host", bke_listen(&s3, "999.1.1.1", 0, 4) == ERR_BACKEND_BIND_FAILED);
+    bke_server_close(&s);
+    $ret tk_finish();
+}

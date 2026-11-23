@@ -1,0 +1,87 @@
+$lang: 9;
+# arrow_roundtrip : IPC file and stream writer then reader, column types, nulls, structure of the bytes, hostile metadata
+$import: $tk::testkit;
+$import: $sf::parquet_arrow;
+$buf[uint8:16384] fbuf;
+$buf[int64:64] ival;
+$buf[uint8:64] valid;
+$buf[uint64:64] boff;
+$buf[uint8:512] bdata;
+$buf[int64:64] rival;
+$buf[uint8:64] rvalid;
+$buf[uint64:64] rboff;
+$buf[uint8:512] rbdata;
+$buf[uint8:32] nm;
+$static: PaTable tab;
+$static: PaTable back;
+$fn:"setup"() {
+    $var: uint64 i <- 0;
+    # a bool (nullable), b int32, c int64 (nullable), d double, e utf8 (nullable): five rows
+    tab.ncols <- 5; tab.nrows <- 5;
+    tab.ctype[0] <- 0; tab.ctype[1] <- 1; tab.ctype[2] <- 2; tab.ctype[3] <- 5; tab.ctype[4] <- 6;
+    tab.nullable[0] <- 1; tab.nullable[1] <- 0; tab.nullable[2] <- 1; tab.nullable[3] <- 0; tab.nullable[4] <- 1;
+    tab.utf8[4] <- 1;
+    i <- 0; $while (i < 26) { nm[i] <- ('a' + i) as uint8; i += 1; }
+    i <- 0; $while (i < 5) { tab.noff[i] <- i; tab.nlen[i] <- 1; i += 1; }
+    tab.names <- nm[0:32];
+    i <- 0; $while (i < 64) { valid[i] <- 1; ival[i] <- 0; i += 1; }
+    ival[0] <- 1; ival[1] <- 0; ival[2] <- 1; ival[3] <- 1; ival[4] <- 0; valid[3] <- 0;
+    ival[5] <- 1; ival[6] <- -2; ival[7] <- 2147483647; ival[8] <- -2147483648; ival[9] <- 0;
+    ival[10] <- 100000000000; ival[11] <- 0; ival[12] <- -5; ival[13] <- 0; ival[14] <- 9; valid[11] <- 0; valid[13] <- 0;
+    ival[15] <- 0x3ff0000000000000; ival[16] <- 0x4000000000000000; ival[17] <- 0; ival[18] <- 0x3ff8000000000000; ival[19] <- 0x7ff0000000000000;
+    bdata[0] <- 'o'; bdata[1] <- 'n'; bdata[2] <- 'e'; bdata[3] <- 't'; bdata[4] <- 'w'; bdata[5] <- 'o'; bdata[6] <- 'z';
+    valid[21] <- 0;
+    boff[24] <- 0; boff[25] <- 3; boff[26] <- 3; boff[27] <- 6; boff[28] <- 6; boff[29] <- 7;
+    tab.ival <- ival[0:64]; tab.valid <- valid[0:64]; tab.boff <- boff[0:64]; tab.bdata <- bdata[0:512];
+    back.ival <- rival[0:64]; back.valid <- rvalid[0:64]; back.boff <- rboff[0:64]; back.bdata <- rbdata[0:512];
+}
+$fn:"equal"() -> bool {
+    $var: uint64 i <- 0; $var: uint64 ok <- 1; $var: uint64 a <- 0; $var: uint64 n <- 0;
+    $if (back.ncols != 5 || back.nrows != 5) { $ret false; }
+    $while (i < 5) {
+        a <- 0; $while (a < 4) {
+            $if (rvalid[a * 5 + i] != valid[a * 5 + i]) { ok <- 0; }
+            $if (valid[a * 5 + i] == 1 && rival[a * 5 + i] != ival[a * 5 + i]) { ok <- 0; }
+            a += 1;
+        }
+        $if (rvalid[20 + i] != valid[20 + i]) { ok <- 0; }
+        $if (valid[20 + i] == 1) {
+            $if (rboff[24 + i + 1] - rboff[24 + i] != boff[24 + i + 1] - boff[24 + i]) { ok <- 0; }
+            n <- 0; $while (n < boff[24 + i + 1] - boff[24 + i]) { $if (rbdata[rboff[24 + i] + n] != bdata[boff[24 + i] + n]) { ok <- 0; } n += 1; }
+        }
+        i += 1;
+    }
+    a <- 0; $while (a < 5) { $if (back.ctype[a] != tab.ctype[a] || back.nullable[a] != tab.nullable[a] || back.nlen[a] != 1 || fbuf[back.noff[a]] != ('a' + a) as uint8 && back.names[back.noff[a]] != ('a' + a) as uint8) { ok <- 0; } a += 1; }
+    $ret ok == 1 && back.utf8[4] == 1;
+}
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 good <- 0; $var: uint64 m <- 0;
+    tk_init(); setup();
+    st <- pa_arrow_ipc_write(&tab, 1, fbuf[0:16384], &n);
+    tk_check("write_file", st == 0 && n > 200 && fbuf[0] == 'A' && fbuf[n - 1] == '1' && fbuf[8] == 255 && fbuf[11] == 255);
+    tk_check("magic", pa_arrow_file_check(fbuf[0:n]) == 0 && pa_arrow_message(fbuf[8:n], &m) == 0 && m % 8 == 0);
+    st <- pa_arrow_ipc_read(fbuf[0:n], &back);
+    tk_check("read_file", st == 0 && equal());
+    st <- pa_arrow_ipc_write(&tab, 0, fbuf[0:16384], &n);
+    tk_check("write_stream", st == 0 && fbuf[0] == 255 && fbuf[n - 1] == 0 && fbuf[n - 8] == 255);
+    st <- pa_arrow_stream_read(fbuf[0:n], &back);
+    tk_check("read_stream", st == 0 && equal());
+    st <- pa_arrow_ipc_read(fbuf[0:n], &back);
+    tk_check("auto_detect", st == 0 && equal());
+    pa_arrow_ipc_write(&tab, 1, fbuf[0:16384], &n);
+    tk_check("stream_refuses_file", pa_arrow_stream_read(fbuf[0:n], &back) == ERR_PARQUET_ARROW_INVALID_MAGIC);
+    tk_check("small_out", pa_arrow_ipc_write(&tab, 1, fbuf[0:100], &m) == ERR_PARQUET_ARROW_IO);
+    tab.ctype[1] <- 3;
+    tk_check("bad_type", pa_arrow_ipc_write(&tab, 1, fbuf[0:16384], &m) == ERR_PARQUET_ARROW_WRITE_SCHEMA_MISMATCH);
+    tab.ctype[1] <- 1;
+    pa_arrow_ipc_write(&tab, 1, fbuf[0:16384], &n);
+    # hostile: every truncation fails cleanly; every single byte flip either fails or decodes without crashing
+    i <- 0; good <- 0;
+    $while (i < n) { $if (pa_arrow_ipc_read(fbuf[0:i], &back) == 0) { good += 1; } i += 1; }
+    tk_label("truncations_accepted"); tk_u64(good); tk_nl();
+    i <- 8; good <- 0;
+    $while (i < n - 10) { fbuf[i] <- fbuf[i] ^ 0xff; pa_arrow_ipc_read(fbuf[0:n], &back); fbuf[i] <- fbuf[i] ^ 0xff; i += 1; }
+    st <- pa_arrow_ipc_read(fbuf[0:n], &back);
+    tk_check("still_reads", st == 0 && equal());
+    $ret tk_finish();
+}

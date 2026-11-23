@@ -1,0 +1,50 @@
+$lang: 9;
+# parquet_fixture : a file built by an independent generator (fresh Thrift compact, RLE hybrid, delta and codec encoders from the format specification; gzip and zstd by host tools):
+# dictionary byte array column with a dictionary page, DELTA_BINARY_PACKED int64 in a version two page, gzip PLAIN int32, zstd PLAIN optional double, RLE boolean.
+$import: $tk::testkit;
+$import: $sf::parquet_arrow;
+$buf[uint8:16384] pagebuf;
+$buf[uint8:16384] dictb;
+$buf[int64:256] dint;
+$buf[uint64:512] doffb;
+$buf[uint64:256] levb;
+$buf[int64:64] rival;
+$buf[uint8:64] rvalid;
+$buf[uint64:64] rboff;
+$buf[uint8:512] rbdata;
+$static: PaMeta meta;
+$static: PaColumn ws;
+$fn:"setup"() {
+    ws.page <- pagebuf[0:16384]; ws.dictbuf <- dictb[0:16384]; ws.dint <- dint[0:256]; ws.doff <- doffb[0:512]; ws.lev <- levb[0:256]; ws.verify_crc <- 1;
+    ws.ival <- rival[0:64]; ws.valid <- rvalid[0:64]; ws.boff <- rboff[0:64]; ws.bdata <- rbdata[0:512];
+}
+$fn:"main"() -> int64 {
+    $var: &[uint8] fx <- "\x50\x41\x52\x31\x15\x04\x15\x30\x15\x30\x15\xb1\x89\x91\xec\x09\x3c\x15\x06\x15\x00\x00\x00\x03\x00\x00\x00\x72\x65\x64\x05\x00\x00\x00\x67\x72\x65\x65\x6e\x04\x00\x00\x00\x62\x6c\x75\x65\x15\x00\x15\x1a\x15\x1a\x2c\x15\x14\x15\x10\x15\x06\x15\x06\x00\x00\x03\x00\x00\x00\x05\xf7\x03\x02\x05\x64\xa1\x00\x00\x15\x06\x15\x32\x15\x32\x5c\x15\x14\x15\x00\x15\x14\x15\x0a\x15\x00\x15\x00\x12\x00\x00\x20\x04\x0a\x0e\xcd\x01\x08\x07\x00\x00\x65\x67\xc6\x00\x76\x67\x67\x83\x68\x00\x00\x00\x00\x00\x00\x15\x00\x15\x50\x15\x6a\x2c\x15\x14\x15\x00\x15\x06\x15\x06\x00\x00\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\x63\x64\x60\x60\xf8\xf7\xff\xff\xff\x07\x93\x59\x18\x58\x80\x6c\x56\x20\x76\xb8\xf1\xed\x3f\x3b\x90\xe6\x00\x62\x4e\x20\x06\x4a\xd7\x03\x00\x3c\x1d\xe2\x41\x28\x00\x00\x00\x15\x00\x15\x8e\x01\x15\x82\x01\x2c\x15\x14\x15\x00\x15\x06\x15\x06\x00\x00\x28\xb5\x2f\xfd\x04\x58\xa5\x01\x00\x44\x02\x03\x00\x00\x00\x05\x7b\x03\x00\xf8\x3f\x00\x02\xc0\x00\x00\x00\x20\x5f\xa0\x02\x42\x00\x6e\x86\x1b\xf0\xf9\x21\x09\x40\x00\xe0\xbf\x00\x20\x40\x06\x00\x33\x33\x00\x33\xc0\x3d\x20\x3d\x68\x43\x00\x5c\xcd\x1c\xac\x87\x15\x00\x15\x0e\x15\x0e\x2c\x15\x14\x15\x06\x15\x06\x15\x06\x00\x00\x03\x00\x00\x00\x05\xff\x01\x15\x04\x19\x6c\x48\x06\x73\x63\x68\x65\x6d\x61\x15\x0a\x00\x15\x0c\x25\x02\x18\x01\x64\x00\x15\x04\x25\x00\x18\x01\x6e\x00\x15\x02\x25\x00\x18\x01\x67\x00\x15\x0a\x25\x02\x18\x01\x7a\x00\x15\x00\x25\x00\x18\x01\x62\x00\x16\x14\x19\x1c\x19\x5c\x26\x5e\x1c\x15\x0c\x19\x35\x10\x00\x06\x19\x18\x01\x64\x15\x00\x16\x14\x16\x92\x01\x16\x92\x01\x26\x5e\x26\x08\x00\x00\x26\x9a\x01\x1c\x15\x04\x19\x15\x0a\x19\x18\x01\x6e\x15\x00\x16\x14\x16\x5e\x16\x5e\x26\x9a\x01\x00\x00\x26\xf8\x01\x1c\x15\x02\x19\x15\x00\x19\x18\x01\x67\x15\x04\x16\x14\x16\x50\x16\x8c\x01\x26\xf8\x01\x00\x00\x26\x84\x03\x1c\x15\x0a\x19\x25\x00\x06\x19\x18\x01\x7a\x15\x0c\x16\x14\x16\x8e\x01\x16\xa8\x01\x26\x84\x03\x00\x00\x26\xac\x04\x1c\x15\x00\x19\x15\x06\x19\x18\x01\x62\x15\x00\x16\x14\x16\x0e\x16\x30\x26\xac\x04\x00\x00\x16\xd4\x04\x16\x14\x00\x28\x1d\x69\x6e\x64\x65\x70\x65\x6e\x64\x65\x6e\x74\x20\x66\x69\x78\x74\x75\x72\x65\x20\x67\x65\x6e\x65\x72\x61\x74\x6f\x72\x00\xed\x00\x00\x00\x50\x41\x52\x31";    $var: int64 st <- 0; $var: uint64 i <- 0; $var: uint64 ok <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0;
+    tk_init(); setup();
+    st <- pa_schema_read(fx, &meta);
+    tk_check("schema", st == 0 && meta.ncols == 5 && meta.nrg == 1 && meta.num_rows == 10 && meta.s_type[1] == 6 && meta.s_rep[1] == 1 && meta.s_type[2] == 2 && meta.s_type[4] == 5 && meta.k_codec[2] == 2 && meta.k_codec[3] == 6);
+    pa_schema_name(&meta, 0, &off, &len);
+    tk_check("name", len == 1 && fx[off] == 'd');
+    st <- pa_column_chunk_decode(fx, &meta, 0, 0, &ws);
+    # d: red green blue null green green red blue blue red
+    tk_check("dict_column", st == 0 && ws.nnull == 1 && rvalid[3] == 0 && rvalid[0] == 1 && rboff[1] - rboff[0] == 3 && rbdata[rboff[0]] == 'r' && rboff[2] - rboff[1] == 5 && rbdata[rboff[1]] == 'g' && rboff[3] - rboff[2] == 4 && rboff[4] == rboff[3] && rboff[5] - rboff[4] == 5 && rboff[10] - rboff[9] == 3 && ws.blen == 3 + 5 + 4 + 5 + 5 + 3 + 4 + 4 + 3);
+    st <- pa_column_chunk_decode(fx, &meta, 0, 1, &ws);
+    tk_check("delta_v2", st == 0 && rival[0] == 7 && rival[1] == 5 && rival[2] == 5 && rival[3] == 100 && rival[4] == -3 && rival[5] == 12 && rival[6] == 12 && rival[7] == 12 && rival[8] == 40 && rival[9] == 41);
+    st <- pa_column_chunk_decode(fx, &meta, 0, 2, &ws);
+    tk_check("gzip_plain", st == 0 && rival[0] == 1 && rival[1] == -2 && rival[2] == 300000 && rival[5] == -600000 && rival[9] == 2147483647);
+    st <- pa_column_chunk_decode(fx, &meta, 0, 3, &ws);
+    # z doubles as raw bits: 1.5 = 0x3ff8000000000000, -2.25 = 0xc002000000000000, 0.0, -0.5 = 0xbfe0000000000000
+    tk_check("zstd_double", st == 0 && ws.nnull == 2 && rvalid[2] == 0 && rvalid[7] == 0 && rival[0] == 0x3ff8000000000000 && (rival[1] as uint64) == 0xc002000000000000 && rival[4] == 0 && (rival[6] as uint64) == 0xbfe0000000000000 && rival[8] == 0x4000000000000000 && rival[9] == 0x4020000000000000);
+    st <- pa_column_chunk_decode(fx, &meta, 0, 4, &ws);
+    tk_check("rle_bool", st == 0 && rival[0] == 1 && rival[8] == 1 && rival[9] == 0);
+    tk_check("range", pa_column_chunk_decode(fx, &meta, 1, 0, &ws) == ERR_PARQUET_ARROW_ROW_GROUP_OUT_OF_RANGE && pa_column_chunk_decode(fx, &meta, 0, 9, &ws) == ERR_PARQUET_ARROW_COLUMN_NOT_FOUND);
+    # a smaller output buffer is refused, never overrun
+    ws.ival <- rival[0:5];
+    tk_check("small_buffer", pa_column_chunk_decode(fx, &meta, 0, 1, &ws) == ERR_PARQUET_ARROW_INVALID_ARRAY);
+    ws.ival <- rival[0:64];
+    # truncations of the file at every length are refused or decode cleanly, never crash
+    i <- 0; ok <- 0;
+    $while (i < fx.len) { $if (pa_schema_read(fx[0:i], &meta) == 0) { ok += 1; } i += 1; }
+    tk_label("truncated_footers_accepted"); tk_u64(ok); tk_nl();
+    $ret tk_finish();
+}

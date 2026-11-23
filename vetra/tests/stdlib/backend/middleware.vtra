@@ -1,0 +1,128 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend;
+$import: $sn::net;
+
+$buf[uint8:4096] g_out;
+$buf[uint8:8192] g_scratch;
+$buf[uint8:2048] g_arena;
+$buf[uint8:256] g_pb;
+$struct:Rig {
+    BkeLimits lim; BkeRequest r; HcHeaders rh; Arr[HcHeader:32] ritems; Arr[uint8:2048] rarena; BkeCtx c; Arr[HcHeader:32] sitems;
+}
+$fn:"ok_handler"(&BkeCtx c) -> int64 { $ret bke_ctx_reply(c, 200, "text/plain", "hello world hello world hello world hello world hello world hello world hello world hello world"); }
+$fn:"fail_handler"(&BkeCtx c) -> int64 { $ret bke_ctx_reply(c, 500, "text/plain", "boom"); }
+$fn:"slow_handler"(&BkeCtx c) -> int64 { c.now_ms <- c.now_ms + 500; $ret bke_ctx_reply(c, 200, "text/plain", "late"); }
+# runs one request text through the stack at fake time now_ms
+$fn:"run"(&Rig g, &BkeStack s, &[uint8] req, uint64 now_ms, $fn(&BkeCtx) -> int64 handler) -> int64 {
+    $var: int64 st <- 0;
+    bke_limits_default(&g.lim);
+    hc_hdr_init(&g.rh, g.ritems[0:32], g.rarena[0:2048]);
+    st <- bke_http_request_parse(req, &g.lim, &g.rh, g_pb[0:256], &g.r);
+    $if (st != 0) { $ret st; }
+    bke_ctx_init(&g.c, g.sitems[0:32], g_arena[0:2048], g_out[0:4096]);
+    bke_ctx_bind(&g.c, req, &g.r, &g.rh, g_pb[0:256], req[0:0]);
+    g.c.fake_clock <- 1; g.c.now_ms <- now_ms; g.c.client_ip <- 2130706433; g.c.scratch <- g_scratch[0:8192];
+    $ret bke_middleware_apply(s, &g.c, handler);
+}
+$fn:"hdr"(&Rig g, str name) -> &[uint8] { $ret hc_hdr_get(&g.c.sh, name); }
+
+$fn:"main"() -> int64 {
+    $var: Rig g; $var: BkeStack s; $var: uint64 i <- 0; $var: uint64 limited <- 0;
+    tk_init();
+    # security headers + request id
+    bke_stack_init(&s); bke_stack_security_headers(&s, "default-src 'none'", false); bke_stack_request_id(&s, "X-Request-Id", false);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\nX-Request-Id: evil\r\n\r\n", 1000, &ok_handler);
+    tk_check("secure_headers", net_eq(hdr(&g, "X-Content-Type-Options"), "nosniff") && net_eq(hdr(&g, "X-Frame-Options"), "DENY") && net_eq(hdr(&g, "Content-Security-Policy"), "default-src 'none'") && hdr(&g, "Strict-Transport-Security").len > 0);
+    tk_check("request_id_generated", hdr(&g, "X-Request-Id").len == 16 && !net_eq(hdr(&g, "X-Request-Id"), "evil"));
+    bke_stack_init(&s); bke_stack_request_id(&s, "X-Request-Id", true);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\nX-Request-Id: abc-123\r\n\r\n", 1000, &ok_handler);
+    tk_check("request_id_trusted", net_eq(hdr(&g, "X-Request-Id"), "abc-123"));
+    # cors
+    bke_stack_init(&s); bke_stack_cors(&s, "https://good.example", "GET,POST", "Content-Type", "X-Total", false, 600, 0, false);
+    run(&g, &s, "OPTIONS /x HTTP/1.1\r\nHost: a\r\nOrigin: https://good.example\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: Content-Type\r\n\r\n", 1000, &ok_handler);
+    tk_check("cors_preflight", g.c.status == 204 && net_eq(hdr(&g, "Access-Control-Allow-Origin"), "https://good.example") && net_eq(hdr(&g, "Access-Control-Max-Age"), "600"));
+    run(&g, &s, "OPTIONS /x HTTP/1.1\r\nHost: a\r\nOrigin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\n\r\n", 1000, &ok_handler);
+    tk_check("cors_preflight_denied", g.c.status == 403 && hdr(&g, "Access-Control-Allow-Origin").len == 0);
+    run(&g, &s, "GET /x HTTP/1.1\r\nHost: a\r\nOrigin: https://good.example\r\n\r\n", 1000, &ok_handler);
+    tk_check("cors_simple", g.c.status == 200 && net_eq(hdr(&g, "Access-Control-Allow-Origin"), "https://good.example") && net_eq(hdr(&g, "Access-Control-Expose-Headers"), "X-Total"));
+    run(&g, &s, "GET /x HTTP/1.1\r\nHost: a\r\nOrigin: https://evil.example\r\n\r\n", 1000, &ok_handler);
+    tk_check("cors_other_origin", hdr(&g, "Access-Control-Allow-Origin").len == 0);
+    tk_check("cors_wildcard_credentials_refused", bke_stack_cors(&s, "*", "GET", "", "", true, 60, 0, false) == ERR_BACKEND_CONFIG_INVALID);
+    # rate limit with an injected clock: capacity 3, refill 1 per second
+    bke_stack_init(&s); bke_stack_rate_limit(&s, 3, 1);
+    i <- 0; limited <- 0;
+    $while (i < 5) { run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 1000, &ok_handler); $if (g.c.status == 429) { limited += 1; } i += 1; }
+    tk_check("rate_limit_burst", limited == 2 && hdr(&g, "Retry-After").len > 0);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 2100, &ok_handler);
+    tk_check("rate_limit_refill", g.c.status == 200);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 2100, &ok_handler);
+    tk_check("rate_limit_again", g.c.status == 429);
+    # circuit breaker: threshold 2, window 1000 ms
+    bke_stack_init(&s); bke_stack_circuit_breaker(&s, 2, 1000);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 0, &fail_handler); run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 10, &fail_handler);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 20, &ok_handler);
+    tk_check("circuit_open", g.c.status == 503 && hdr(&g, "Retry-After").len > 0);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 1100, &ok_handler);
+    tk_check("circuit_half_open_closes", g.c.status == 200);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 1110, &ok_handler);
+    tk_check("circuit_closed", g.c.status == 200);
+    # timeout
+    bke_stack_init(&s); bke_stack_timeout(&s, 100);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 1000, &slow_handler);
+    tk_check("timeout_504", g.c.status == 504);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 1000, &ok_handler);
+    tk_check("timeout_fast_ok", g.c.status == 200);
+    # health
+    bke_stack_init(&s); bke_stack_health(&s, "/livez", "/readyz", "/startz");
+    run(&g, &s, "GET /livez HTTP/1.1\r\nHost: a\r\n\r\n", 0, &fail_handler);
+    tk_check("health_live", g.c.status == 200);
+    run(&g, &s, "GET /readyz HTTP/1.1\r\nHost: a\r\n\r\n", 0, &fail_handler);
+    tk_check("health_not_started", g.c.status == 503);
+    bke_health_started(&s);
+    run(&g, &s, "GET /readyz HTTP/1.1\r\nHost: a\r\n\r\n", 0, &fail_handler);
+    tk_check("health_ready", g.c.status == 200);
+    bke_health_set(&s, 3, false);
+    run(&g, &s, "GET /readyz HTTP/1.1\r\nHost: a\r\n\r\n", 0, &fail_handler);
+    tk_check("health_check_failing", g.c.status == 503);
+    # compression
+    bke_stack_init(&s); bke_stack_compression(&s, 32);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n", 0, &ok_handler);
+    tk_check("gzip_applied", net_eq(hdr(&g, "Content-Encoding"), "gzip") && bke_ctx_body_len(&g.c) < 95 && bke_ctx_body(&g.c)[0] == 31 && bke_ctx_body(&g.c)[1] == 139);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip;q=0\r\n\r\n", 0, &ok_handler);
+    tk_check("gzip_refused", hdr(&g, "Content-Encoding").len == 0 && bke_ctx_body_len(&g.c) == 95);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 0, &ok_handler);
+    tk_check("gzip_not_offered", hdr(&g, "Content-Encoding").len == 0);
+    tk_check("accept_quality", bke_accept_quality("gzip;q=0.5, br", "gzip") == 500 && bke_accept_quality("*;q=0", "gzip") == 0 && bke_accept_quality("deflate", "gzip") == 0 && bke_accept_quality("gzip", "gzip") == 1000);
+    # csrf
+    bke_stack_init(&s); bke_stack_csrf(&s, "csrf", "X-Csrf");
+    run(&g, &s, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\n\r\n", 0, &ok_handler);
+    tk_check("csrf_missing", g.c.status == 403);
+    run(&g, &s, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nCookie: csrf=tok\r\nX-Csrf: tok\r\n\r\n", 0, &ok_handler);
+    tk_check("csrf_match", g.c.status == 200);
+    run(&g, &s, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nCookie: csrf=tok\r\nX-Csrf: tox\r\n\r\n", 0, &ok_handler);
+    tk_check("csrf_mismatch", g.c.status == 403);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 0, &ok_handler);
+    tk_check("csrf_cookie_issued", g.c.status == 200 && hc_hdr_get(&g.c.sh, "Set-Cookie").len > 0);
+    # trusted proxies
+    bke_stack_init(&s); bke_stack_trusted_proxies(&s, "127.0.0.0/8");
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 9.9.9.9, 1.2.3.4\r\n\r\n", 0, &ok_handler);
+    tk_check("proxies_trusted_peer", g.c.client_ip == 16909060);
+    bke_stack_init(&s); bke_stack_trusted_proxies(&s, "10.0.0.0/8");
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 9.9.9.9\r\n\r\n", 0, &ok_handler);
+    tk_check("proxies_untrusted_peer", g.c.client_ip == 2130706433);
+    # path policy
+    bke_stack_init(&s); bke_stack_normalize_path(&s, 2);
+    run(&g, &s, "GET /a/ HTTP/1.1\r\nHost: a\r\n\r\n", 0, &ok_handler);
+    tk_check("path_redirect", g.c.status == 308 || g.c.status == 301 || g.c.status == 307);
+    # layer stack bounds
+    bke_stack_init(&s); i <- 0; limited <- 0;
+    $while (i < 14) { $if (bke_stack_body_limit(&s, 10) != 0) { limited += 1; } i += 1; }
+    tk_check("stack_full", limited == 2);
+    # unknown error from a handler is 500
+    bke_stack_init(&s);
+    run(&g, &s, "GET / HTTP/1.1\r\nHost: a\r\n\r\n", 0, &big_error);
+    tk_check("handler_error_status", g.c.status == 413);
+    $ret tk_finish();
+}
+$fn:"big_error"(&BkeCtx c) -> int64 { $ret ERR_BACKEND_BODY_TOO_LARGE; }

@@ -1,0 +1,48 @@
+$lang: 9;
+# bytes.vtra : little endian words in byte buffers, copying, hashing.
+#   bwk_put_u64(&[uint8] b, uint64 at, uint64 v), bwk_get_u64(&[uint8] b, uint64 at) -> uint64      8 bytes little endian (the caller keeps at + 8 <= b.len)
+#   bwk_copy(&[uint8] dst, uint64 at, &[uint8] src) -> uint64    copies src into dst[at..]; returns the bytes copied (clipped to the room)
+#   bwk_fnv(&[uint8] s) -> uint64      FNV-1a 64 bit
+#   bwk_hex_put(&[uint8] out, uint64 at, &[uint8] src) -> uint64   lowercase hex of src into out[at..], returns the new offset
+#   bwk_dec_put(&[uint8] out, uint64 at, uint64 v) -> uint64      decimal digits, returns the new offset (0 when out is too short, never wraps)
+
+$fn:"bwk_put_u64"(&[uint8] b, uint64 at, uint64 v) {
+    $var: uint64 i <- 0;
+    $while (i < 8) { b[at + i] <- ((v >&s (i * 8)) & 255) as uint8; i += 1; }
+    $ret;
+}
+$fn:"bwk_get_u64"(&[uint8] b, uint64 at) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 v <- 0;
+    $while (i < 8) { v <- v | ((b[at + i] as uint64) <&s (i * 8)); i += 1; }
+    $ret v;
+}
+$fn:"bwk_copy"(&[uint8] dst, uint64 at, &[uint8] src) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < src.len && at + i < dst.len) { dst[at + i] <- src[i]; i += 1; }
+    $ret i;
+}
+$fn:"bwk_fnv"(&[uint8] s) -> uint64 {
+    $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0;
+    $while (i < s.len) { h <- h ^ (s[i] as uint64); h <- h * 1099511628211; i += 1; }
+    $ret h;
+}
+$fn:"bwk_hex_digit"(uint64 v) -> uint8 {
+    $if (v < 10) { $ret ('0' + v) as uint8; }
+    $ret ('a' + (v - 10)) as uint8;
+}
+$fn:"bwk_hex_put"(&[uint8] out, uint64 at, &[uint8] src) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 p <- at;
+    $while (i < src.len && p + 2 <= out.len) {
+        out[p] <- bwk_hex_digit((src[i] as uint64) >&s 4); out[p + 1] <- bwk_hex_digit((src[i] as uint64) & 15);
+        p += 2; i += 1;
+    }
+    $ret p;
+}
+$fn:"bwk_dec_put"(&[uint8] out, uint64 at, uint64 v) -> uint64 {
+    $var: Arr[uint8:24] t; $var: uint64 n <- 0; $var: uint64 x <- v; $var: uint64 i <- 0;
+    $if (x == 0) { t[0] <- '0'; n <- 1; }
+    $while (x > 0) { t[n] <- ('0' + x % 10) as uint8; x <- x // 10; n += 1; }
+    $if (at + n > out.len) { $ret 0; }
+    $while (i < n) { out[at + i] <- t[n - 1 - i]; i += 1; }
+    $ret at + n;
+}

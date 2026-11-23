@@ -1,0 +1,102 @@
+$lang: 9;
+# outbox.vtra : outbox and inbox over a durable record log (doc section 7). The record is fsynced before the call returns, so an event staged is never lost; the caller stages it in the same step as the domain
+# change (the atomicity with a database transaction belongs to the database module). Record kinds in the log: 1 staged event, 2 delivered mark, 3 failed attempt, 4 parked (attempts used up), 5 inbox entry.
+#   bwk_outbox_append(&BwkLog l, &[uint8] payload, &uint64 id) -> int64      id is the sequence number (1 up, no gaps); 0, ERR_WORKERS_TASK_SERIALIZATION_FAILED (log full), ERR_WORKERS_BROKER_UNREACHABLE (I/O)
+#   bwk_outbox_relay(&BwkLog l, $fn(uint64, &[uint8]) -> int64 publisher, uint64 max_batch, uint64 max_attempts, &uint64 delivered) -> int64
+#         publishes the staged events in id order that are neither delivered nor parked, at most max_batch; publisher(id, payload) answers 0 for delivered (the id is the idempotency key for the receiver).
+#         A failure records the attempt (a parked event after max_attempts attempts, skipped from then on) and stops the batch so the order is kept: ERR_WORKERS_OUTBOX_RELAY_FAILED. *delivered counts this call.
+#   bwk_outbox_pending(&BwkLog l) -> uint64      staged events neither delivered nor parked;  bwk_outbox_parked(&BwkLog l) -> uint64
+#   bwk_inbox_dedupe(&BwkLog l, &[uint8] consumer, &[uint8] message_id, $fn() -> int64 handler) -> int64
+#         1 when the handler ran and succeeded (the pair is recorded after the success, so a crash in between redelivers: at least once), 0 for a duplicate (handler not run), a negative status when
+#         the handler failed (nothing recorded, the message can come again) or the log failed. Empty consumer or message id: ERR_WORKERS_UNKNOWN_TASK.
+$import: ../errors;
+$import: ../base;
+$import: ../log;
+
+$fn:"bwk_log_text_eq"(&[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# counts the records of kind k with sequence number seq (seq 0 counts every record of the kind)
+$fn:"bwk_log_count"(&BwkLog l, uint64 k, uint64 seq) -> uint64 {
+    $var: uint64 pos <- 0; $var: uint64 kind <- 0; $var: uint64 sq <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 n <- 0;
+    $loop {
+        pos <- bwk_log_next(l, pos, &kind, &sq, &off, &len);
+        $if (pos == 0) { $break; }
+        $if (kind == k && (seq == 0 || sq == seq)) { n += 1; }
+    }
+    $ret n;
+}
+$fn:"bwk_log_last_seq"(&BwkLog l) -> uint64 {
+    $var: uint64 pos <- 0; $var: uint64 kind <- 0; $var: uint64 sq <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 m <- 0;
+    $loop {
+        pos <- bwk_log_next(l, pos, &kind, &sq, &off, &len);
+        $if (pos == 0) { $break; }
+        $if (kind == 1 && sq > m) { m <- sq; }
+    }
+    $ret m;
+}
+$fn:"bwk_outbox_append"(&BwkLog l, &[uint8] payload, &uint64 id) -> int64 {
+    $var: uint64 n <- bwk_log_last_seq(l) + 1;
+    $var: int64 r <- bwk_log_append(l, 1, n, payload);
+    $if (r != 0) { $ret r; }
+    *id <- n;
+    $ret 0;
+}
+$fn:"bwk_outbox_state"(&BwkLog l, uint64 id) -> uint64 {
+    $if (bwk_log_count(l, 2, id) > 0) { $ret 2; }
+    $if (bwk_log_count(l, 4, id) > 0) { $ret 4; }
+    $ret 1;
+}
+$fn:"bwk_outbox_pending"(&BwkLog l) -> uint64 {
+    $var: uint64 pos <- 0; $var: uint64 kind <- 0; $var: uint64 sq <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0; $var: uint64 n <- 0;
+    $loop {
+        pos <- bwk_log_next(l, pos, &kind, &sq, &off, &len);
+        $if (pos == 0) { $break; }
+        $if (kind == 1 && bwk_outbox_state(l, sq) == 1) { n += 1; }
+    }
+    $ret n;
+}
+$fn:"bwk_outbox_parked"(&BwkLog l) -> uint64 { $ret bwk_log_count(l, 4, 0); }
+$fn:"bwk_outbox_relay"(&BwkLog l, $fn(uint64, &[uint8]) -> int64 publisher, uint64 max_batch, uint64 max_attempts, &uint64 delivered) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 kind <- 0; $var: uint64 sq <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0; $var: int64 r <- 0; $var: uint64 tries <- 0;
+    *delivered <- 0;
+    $loop {
+        $if (*delivered >= max_batch) { $break; }
+        pos <- bwk_log_next(l, pos, &kind, &sq, &off, &len);
+        $if (pos == 0) { $break; }
+        $if (kind != 1 || bwk_outbox_state(l, sq) != 1) { $continue; }
+        r <- publisher(sq, bwk_log_payload(l, off, len));
+        $if (r == 0) {
+            r <- bwk_log_append(l, 2, sq, "");
+            $if (r != 0) { $ret r; }
+            *delivered <- *delivered + 1;
+            $continue;
+        }
+        r <- bwk_log_append(l, 3, sq, "");
+        $if (r != 0) { $ret r; }
+        tries <- bwk_log_count(l, 3, sq);
+        $if (tries >= max_attempts) { bwk_log_append(l, 4, sq, ""); }
+        $ret ERR_WORKERS_OUTBOX_RELAY_FAILED;
+    }
+    $ret 0;
+}
+$fn:"bwk_inbox_dedupe"(&BwkLog l, &[uint8] consumer, &[uint8] message_id, $fn() -> int64 handler) -> int64 {
+    $var: Arr[uint8:512] key; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 pos <- 0; $var: uint64 kind <- 0; $var: uint64 sq <- 0; $var: uint64 off <- 0; $var: uint64 len <- 0; $var: int64 r <- 0;
+    $if (consumer.len == 0 || message_id.len == 0 || consumer.len + message_id.len + 1 > 512) { $ret ERR_WORKERS_UNKNOWN_TASK; }
+    i <- 0; $while (i < consumer.len) { key[n] <- consumer[i]; n += 1; i += 1; }
+    key[n] <- 0; n += 1;
+    i <- 0; $while (i < message_id.len) { key[n] <- message_id[i]; n += 1; i += 1; }
+    $loop {
+        pos <- bwk_log_next(l, pos, &kind, &sq, &off, &len);
+        $if (pos == 0) { $break; }
+        $if (kind == 5 && bwk_log_text_eq(bwk_log_payload(l, off, len), key[0:n])) { $ret 0; }
+    }
+    r <- handler();
+    $if (r != 0) { $ret r; }
+    r <- bwk_log_append(l, 5, 0, key[0:n]);
+    $if (r != 0) { $ret r; }
+    $ret 1;
+}

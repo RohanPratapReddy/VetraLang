@@ -1,0 +1,175 @@
+$lang: 9;
+# audit.vtra : model drops: keras archives, PMML documents, npy to safetensors conversion, and the audit entry that picks a reader by magic bytes and answers its verdict.
+#   es_find_bytes(&[uint8] b, uint64 from, &[uint8] pat) -> int64      index of the first match at or after from, -1 when none
+#   es_keras_read(&[uint8] b, &[uint8] scratch, &EsInfo info) -> int64     zip with config.json, metadata.json and model.weights.h5 (all three required); config.json is extracted into scratch (expansion limit) and a layer of class Lambda
+#         (code carrying) is ERR_EXT_SANDBOX_VIOLATION; count_a = zip entries, count_b = class_name members (the model and its layers); the older single hdf5 file format is ERR_EXT_UNSUPPORTED, a missing member ERR_EXT_CORRUPTED
+#   es_pmml_read(&[uint8] b, &EsInfo info) -> int64      DOCTYPE or ENTITY declarations are ERR_EXT_SANDBOX_VIOLATION; root PMML with a version attribute (version = major * 100 + minor) closed by the end tag; count_a = model elements, count_b = DataField elements
+#   es_convert_to_safetensors(&[uint8] npy, &[uint8] name, &[uint8] out, &uint64 out_len) -> int64    one tensor; little endian C order only (others ERR_EXT_CONVERSION_INCOMPATIBLE), up to four dimensions (more ERR_EXT_TENSOR_LAYOUT_INVALID),
+#         element kinds bool, signed, unsigned, float of the sizes safetensors knows; out too small or header damage reported as the band status
+#   es_audit_model_drop(&[uint8] b, &[uint8] scratch, &EsInfo info) -> int64     detects the format, runs its reader and returns its status; kind = detected format id, other fields from the reader; unknown is ERR_EXT_UNKNOWN_FORMAT, hdf5 ERR_EXT_UNSUPPORTED
+$import: $sf::external_store_formats::errors;
+$import: $sf::external_store_formats::core;
+$import: $sf::external_store_formats::models;
+$import: $sf::external_store_formats::readers::protobuf;
+$import: $sf::external_store_formats::readers::flatbuffer;
+$import: $sf::external_store_formats::readers::framing;
+$import: $sf::external_store_formats::readers::scientific;
+$import: $sf::external_store_formats::readers::pickle;
+$import: $sf::archive_bundle;
+$import: $sf::sqlite_hdf_five_binary::errors;
+$import: $sf::sqlite_hdf_five_binary::models;
+$import: $sf::sqlite_hdf_five_binary::tensors;
+
+$fn:"es_find_bytes"(&[uint8] b, uint64 from, &[uint8] pat) -> int64 {
+    $var: uint64 i <- from;
+    $if (pat.len == 0 || pat.len > b.len) { $ret 0 - 1; }
+    $while (i + pat.len <= b.len) {
+        $if (es_starts(b, i, pat)) { $ret i as int64; }
+        i += 1;
+    }
+    $ret 0 - 1;
+}
+$fn:"es_same_name"(&[uint8] a, &[uint8] s) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != s.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != s[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"es_zip_has"(&[uint8] b, &[uint8] suffix) -> bool {
+    $var: ZipReader z; $var: ArcEntry e; $var: Arr[uint8:512] nb; $var: int64 st <- 0;
+    st <- arc_zip_open(&z, b, 512, 0, 1000);
+    $if (st != 0) { $ret false; }
+    $while (true) {
+        st <- arc_zip_next(&z, nb[0:512], &e);
+        $if (st != 0) { $ret false; }
+        $if (e.name_len >= suffix.len && es_starts(nb[0:e.name_len], e.name_len - suffix.len, suffix)) { $ret true; }
+    }
+    $ret false;
+}
+$fn:"es_keras_read"(&[uint8] b, &[uint8] scratch, &EsInfo info) -> int64 {
+    $var: ZipReader z; $var: ArcEntry e; $var: Arr[uint8:512] nb; $var: int64 st <- 0; $var: uint64 clen <- 0; $var: uint64 have <- 0; $var: int64 p <- 0; $var: uint64 from <- 0;
+    info.kind <- 0; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len >= 8 && b[0] == 0x89 && es_starts(b, 1, "HDF")) { $ret ERR_EXT_UNSUPPORTED; }
+    st <- arc_zip_open(&z, b, 512, 0, 1000);
+    $if (st != 0) { $ret ERR_EXT_CORRUPTED; }
+    $while (true) {
+        st <- arc_zip_next(&z, nb[0:512], &e);
+        $if (st == 1) { $break; }
+        $if (st != 0) { $ret ERR_EXT_CORRUPTED; }
+        info.count_a += 1;
+        $if (es_same_name(nb[0:e.name_len], "config.json")) {
+            st <- arc_zip_extract(&z, &e, scratch, &clen);
+            $if (st != 0) { $ret ERR_EXT_CORRUPTED; }
+            have += 1;
+        }
+        $if (es_same_name(nb[0:e.name_len], "metadata.json")) { have += 10; }
+        $if (es_same_name(nb[0:e.name_len], "model.weights.h5")) { have += 100; }
+    }
+    $if (have != 111) { $ret ERR_EXT_CORRUPTED; }
+    $if (clen == 0) { $ret ERR_EXT_CORRUPTED; }
+    from <- 0;
+    $while (true) {
+        p <- es_find_bytes(scratch[0:clen], from, "\"class_name\"");
+        $if (p < 0) { $break; }
+        info.count_b += 1; from <- (p as uint64) + 12;
+        $while (from < clen && (scratch[from] == ' ' || scratch[from] == ':' || scratch[from] == 9 || scratch[from] == 10 || scratch[from] == 13)) { from += 1; }
+        $if (es_starts(scratch[0:clen], from, "\"Lambda\"")) { $ret ERR_EXT_SANDBOX_VIOLATION; }
+    }
+    $ret 0;
+}
+$fn:"es_pmml_name"(&[uint8] b, uint64 at, &[uint8] name) -> bool {
+    $if (!es_starts(b, at, "<")) { $ret false; }
+    $if (!es_starts(b, at + 1, name)) { $ret false; }
+    $if (at + 1 + name.len >= b.len) { $ret false; }
+    $var: uint64 c <- b[at + 1 + name.len] as uint64;
+    $ret c == ' ' || c == '>' || c == '/' || c == 9 || c == 10 || c == 13;
+}
+$fn:"es_pmml_read"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 i <- 0; $var: int64 p <- 0; $var: uint64 v <- 0; $var: uint64 d <- 0; $var: uint64 maj <- 0; $var: uint64 mnr <- 0;
+    info.kind <- 0; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (es_find_bytes(b, 0, "<!DOCTYPE") >= 0 || es_find_bytes(b, 0, "<!ENTITY") >= 0) { $ret ERR_EXT_SANDBOX_VIOLATION; }
+    p <- es_find_bytes(b, 0, "<PMML");
+    $if (p < 0) { $ret ERR_EXT_CORRUPTED; }
+    i <- p as uint64;
+    p <- es_find_bytes(b, i, "version=\"");
+    $if (p < 0) { $ret ERR_EXT_CORRUPTED; }
+    v <- (p as uint64) + 9;
+    $while (v < b.len && b[v] >= '0' && b[v] <= '9') { maj <- maj * 10 + ((b[v] - '0') as uint64); v += 1; d += 1; }
+    $if (d == 0 || v >= b.len || b[v] != '.') { $ret ERR_EXT_CORRUPTED; }
+    v += 1; d <- 0;
+    $while (v < b.len && b[v] >= '0' && b[v] <= '9') { mnr <- mnr * 10 + ((b[v] - '0') as uint64); v += 1; d += 1; }
+    $if (d == 0 || maj > 9 || mnr > 99) { $ret ERR_EXT_CORRUPTED; }
+    info.version <- maj * 100 + mnr;
+    $if (es_find_bytes(b, i, "</PMML>") < 0) { $ret ERR_EXT_CORRUPTED; }
+    $while (i < b.len) {
+        $if (b[i] == '<') {
+            $if (es_pmml_name(b, i, "DataField")) { info.count_b += 1; }
+            $if (es_pmml_name(b, i, "TreeModel") || es_pmml_name(b, i, "RegressionModel") || es_pmml_name(b, i, "NeuralNetwork") || es_pmml_name(b, i, "MiningModel")
+                || es_pmml_name(b, i, "GeneralRegressionModel") || es_pmml_name(b, i, "SupportVectorMachineModel") || es_pmml_name(b, i, "NaiveBayesModel")
+                || es_pmml_name(b, i, "ClusteringModel") || es_pmml_name(b, i, "AssociationModel") || es_pmml_name(b, i, "RuleSetModel") || es_pmml_name(b, i, "Scorecard")
+                || es_pmml_name(b, i, "NearestNeighborModel") || es_pmml_name(b, i, "BaselineModel") || es_pmml_name(b, i, "TimeSeriesModel") || es_pmml_name(b, i, "TextModel")
+                || es_pmml_name(b, i, "GaussianProcessModel") || es_pmml_name(b, i, "BayesianNetworkModel") || es_pmml_name(b, i, "SequenceModel") || es_pmml_name(b, i, "AnomalyDetectionModel")) { info.count_a += 1; }
+        }
+        i += 1;
+    }
+    $if (info.count_a == 0) { $ret ERR_EXT_GRAPH_INVALID; }
+    $ret 0;
+}
+$fn:"es_npy_dtype"(&[uint8] f, uint64 kind_at, uint64 size) -> int64 {
+    $var: uint64 k <- f[kind_at] as uint64;
+    $if (k == 'b' && size == 1) { $ret 0; }
+    $if (k == 'u') { $if (size == 1) { $ret 1; } $if (size == 2) { $ret 4; } $if (size == 4) { $ret 8; } $if (size == 8) { $ret 11; } }
+    $if (k == 'i') { $if (size == 1) { $ret 2; } $if (size == 2) { $ret 3; } $if (size == 4) { $ret 7; } $if (size == 8) { $ret 10; } }
+    $if (k == 'f') { $if (size == 2) { $ret 5; } $if (size == 4) { $ret 9; } $if (size == 8) { $ret 12; } }
+    $ret 0 - 1;
+}
+$fn:"es_convert_to_safetensors"(&[uint8] npy, &[uint8] name, &[uint8] out, &uint64 out_len) -> int64 {
+    $var: BfNpy r; $var: int64 st <- 0; $var: int64 d <- 0; $var: int64 dt <- 0; $var: uint64 i <- 0; $var: uint64 nd <- 0; $var: uint64 cur <- 0; $var: bool any <- false;
+    $var: Arr[uint64:1] nlen; $var: Arr[uint64:1] dtype; $var: Arr[uint64:4] shape; $var: Arr[uint64:1] ndim; $var: Arr[uint64:1] dlen;
+    st <- bf_npy_load(npy, &r);
+    $if (st != 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $if (name.len == 0) { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    d <- bf_find(npy, 10, "'descr': '");
+    i <- (d as uint64) + 10;
+    $if (npy[i] == '>') { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    $if (npy[i] == '<' || npy[i] == '|' || npy[i] == '=') { i += 1; }
+    $if (r.fortran) { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    dt <- es_npy_dtype(npy, i, r.elem_size);
+    $if (dt < 0) { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    d <- bf_find(npy, 10, "'shape': (");
+    i <- (d as uint64) + 10;
+    $while (i < r.data_off && npy[i] != ')') {
+        $if (npy[i] >= '0' && npy[i] <= '9') { cur <- cur * 10 + ((npy[i] - '0') as uint64); any <- true; }
+        $else { $if (any) { $if (nd >= 4) { $ret ERR_EXT_TENSOR_LAYOUT_INVALID; } shape[nd] <- cur; nd += 1; cur <- 0; any <- false; } }
+        i += 1;
+    }
+    $if (any) { $if (nd >= 4) { $ret ERR_EXT_TENSOR_LAYOUT_INVALID; } shape[nd] <- cur; nd += 1; }
+    nlen[0] <- name.len; dtype[0] <- dt as uint64; ndim[0] <- nd; dlen[0] <- r.count * r.elem_size;
+    st <- bf_safetensors_save(name, nlen[0:1], dtype[0:1], shape[0:4], ndim[0:1], dlen[0:1], npy[r.data_off:r.data_off + dlen[0]], 1, out, out_len);
+    $if (st == ERR_BIN_BOUNDS_EXCEEDED) { $ret ERR_EXT_CORRUPTED; }
+    $if (st != 0) { $ret ERR_EXT_TENSOR_LAYOUT_INVALID; }
+    $ret 0;
+}
+$fn:"es_audit_model_drop"(&[uint8] b, &[uint8] scratch, &EsInfo info) -> int64 {
+    $var: uint64 k <- es_detect(b); $var: int64 bp <- 0; $var: int64 st <- 0; $var: uint64 hl <- 0; $var: uint64 dof <- 0; $var: BfNpy r;
+    info.kind <- k; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (k == 0) { $ret ERR_EXT_UNKNOWN_FORMAT; }
+    $if (k == 1) {
+        $if (es_zip_has(b, "data.pkl")) { st <- es_pytorch_load(b, scratch, info); }
+        $else { st <- es_keras_read(b, scratch, info); }
+        info.kind <- k; $ret st;
+    }
+    $if (k == 2) { st <- es_pk_scan(b, 2, info); info.kind <- k; $ret st; }
+    $if (k == 3) { $ret es_safetensors_load(b, &hl, &dof); }
+    $if (k == 4) { st <- es_gguf_read(b, info); info.kind <- k; $ret st; }
+    $if (k == 5) { st <- bf_npy_load(b, &r); $if (st != 0) { $ret ERR_EXT_CORRUPTED; } info.count_a <- r.count; $ret 0; }
+    $if (k == 6) { $ret ERR_EXT_UNSUPPORTED; }
+    $if (k == 7) { $ret 0; }
+    $if (k == 8) { st <- es_ion_read(b, info); info.kind <- k; $ret st; }
+    $if (k == 9) { st <- es_netcdf_read(b, info); info.kind <- k; $ret st; }
+    $if (k == 10) { $ret es_fits_read(b, &bp, &dof); }
+    $if (k == 11) { st <- es_mat_read(b, scratch, info); info.kind <- k; $ret st; }
+    $if (k == 12) { st <- es_rdata_read(b, scratch, info); info.kind <- k; $ret st; }
+    $if (k == 14) { st <- es_tflite_read(b, info); info.kind <- k; $ret st; }
+    $ret ERR_EXT_UNSUPPORTED;
+}

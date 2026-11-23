@@ -1,0 +1,138 @@
+$lang: 1;
+# decode.vtra : BMP decoder into RGBA (eight bits per channel): core, info, v4 and v5 headers; one, four, eight, sixteen, twenty four and thirty two bits per pixel;
+# palettes, bit field masks, RLE8 and RLE4, bottom up and top down rows. Pixels the RLE deltas skip stay transparent black.
+#   mf_bmp_decode(&[uint8] src, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64
+#     ERR_MEDIA_INVALID_MAGIC, ERR_MEDIA_TRUNCATED, ERR_MEDIA_CORRUPT_STREAM, ERR_MEDIA_DECODE_BOMB_BLOCKED (w*h*4 over max_bytes or dst),
+#     ERR_MEDIA_UNSUPPORTED_CODEC (jpeg or png compression inside bmp, other bit counts)
+$import: ../../errors;
+$import: ../../core;
+$import: ../common;
+
+$fn:"bmp_mask_shift"(uint64 m) -> uint64 { $var: uint64 s <- 0; $if (m == 0) { $ret 0; } $while ((m & 1) == 0) { m <- m >&s 1; s += 1; } $ret s; }
+$fn:"bmp_mask_bits"(uint64 m) -> uint64 { $var: uint64 s <- 0; $if (m == 0) { $ret 0; } $while ((m & 1) == 0) { m <- m >&s 1; } $while (m != 0) { s += (m & 1); m <- m >&s 1; } $ret s; }
+# extracts one channel of a pixel value with its mask, scaled to eight bits; an empty mask gives dflt
+$fn:"bmp_channel"(uint64 v, uint64 mask, uint64 dflt) -> uint64 {
+    $var: uint64 bits <- bmp_mask_bits(mask); $var: uint64 x <- 0;
+    $if (mask == 0 || bits == 0) { $ret dflt; }
+    x <- (v & mask) >&s bmp_mask_shift(mask);
+    $if (bits >= 8) { $ret x >&s (bits - 8); }
+    $ret x * 255 // ((1 <&s bits) - 1);
+}
+$fn:"bmp_put"(&[uint8] dst, uint64 o, uint64 r, uint64 g, uint64 b, uint64 a) { dst[o] <- r as uint8; dst[o + 1] <- g as uint8; dst[o + 2] <- b as uint8; dst[o + 3] <- a as uint8; }
+$fn:"bmp_put_index"(&[uint8] src, uint64 pal, uint64 pe, uint64 npal, uint64 idx, &[uint8] dst, uint64 o) -> bool {
+    $if (idx >= npal) { $ret false; }
+    bmp_put(dst, o, src[pal + idx * pe + 2] as uint64, src[pal + idx * pe + 1] as uint64, src[pal + idx * pe] as uint64, 255);
+    $ret true;
+}
+$fn:"mf_bmp_decode"(&[uint8] src, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64 {
+    $var: uint64 dib <- 0; $var: uint64 off <- 0; $var: uint64 wd <- 0; $var: uint64 ht <- 0; $var: uint64 hr <- 0; $var: uint64 bpp <- 0; $var: uint64 comp <- 0; $var: uint64 used <- 0;
+    $var: bool top <- false; $var: uint64 pal <- 0; $var: uint64 pe <- 4; $var: uint64 npal <- 0; $var: uint64 stride <- 0; $var: uint64 y <- 0; $var: uint64 x <- 0; $var: uint64 yi <- 0;
+    $var: uint64 mr <- 0; $var: uint64 mg <- 0; $var: uint64 mb <- 0; $var: uint64 ma <- 0; $var: uint64 v <- 0; $var: uint64 row <- 0; $var: uint64 o <- 0; $var: uint64 i <- 0;
+    $var: uint64 p <- 0; $var: uint64 c <- 0; $var: uint64 d <- 0; $var: uint64 k <- 0; $var: uint64 cx <- 0; $var: uint64 cy <- 0; $var: uint64 idx <- 0; $var: bool eob <- false;
+    $if (src.len < 26) { $ret ERR_MEDIA_TRUNCATED; }
+    $if (!mf_starts(src, 0, "BM")) { $ret ERR_MEDIA_INVALID_MAGIC; }
+    off <- mf_le32(src, 10); dib <- mf_le32(src, 14);
+    $if (dib == 12) {
+        wd <- mf_le16(src, 18); ht <- mf_le16(src, 20); bpp <- mf_le16(src, 24); pe <- 3;
+    } $else {
+        $if (dib < 40 || dib > 256 || src.len < 14 + dib) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        wd <- mf_le32(src, 18); hr <- mf_le32(src, 22); bpp <- mf_le16(src, 28); comp <- mf_le32(src, 30); used <- mf_le32(src, 46);
+        $if (hr >= 2147483648) { top <- true; ht <- 4294967296 - hr; } $else { ht <- hr; }
+        $if (wd >= 2147483648) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    }
+    $if (wd == 0 || ht == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (wd > 65535 || ht > 65535 || wd * ht > max_bytes // 4 || wd * ht * 4 > dst.len) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    $if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if (comp > 3) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if ((comp == 1 && bpp != 8) || (comp == 2 && bpp != 4) || (comp == 3 && bpp != 16 && bpp != 32)) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    pal <- 14 + dib;
+    $if (bpp <= 8) {
+        npal <- 1 <&s bpp;
+        $if (used != 0 && used < npal) { npal <- used; }
+        $if (dib == 40 && comp == 3) { pal += 12; }
+        $if (pal + npal * pe > src.len) { $ret ERR_MEDIA_TRUNCATED; }
+    }
+    $if (comp == 3) {
+        $if (dib >= 52) { mr <- mf_le32(src, 54); mg <- mf_le32(src, 58); mb <- mf_le32(src, 62); }
+        $if (dib >= 56) { ma <- mf_le32(src, 66); }
+        $if (dib == 40) { $if (src.len < 66) { $ret ERR_MEDIA_TRUNCATED; } mr <- mf_le32(src, 54); mg <- mf_le32(src, 58); mb <- mf_le32(src, 62); }
+        $if (mr == 0 && mg == 0 && mb == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    } $else {
+        $if (bpp == 16) { mr <- 0x7C00; mg <- 0x3E0; mb <- 0x1F; }
+        $if (bpp == 32) { mr <- 0xFF0000; mg <- 0xFF00; mb <- 0xFF; }
+    }
+    $if (off > src.len) { $ret ERR_MEDIA_TRUNCATED; }
+    # clear the image: skipped RLE pixels stay transparent black
+    i <- 0; $while (i < wd * ht * 4) { dst[i] <- 0; i += 1; }
+    $if (comp == 1 || comp == 2) {
+        p <- off; cx <- 0; cy <- 0; eob <- false;
+        $while (!eob) {
+            $if (p + 2 > src.len) { $ret ERR_MEDIA_TRUNCATED; }
+            c <- src[p] as uint64; d <- src[p + 1] as uint64; p += 2;
+            $if (c > 0) {
+                k <- 0;
+                $while (k < c) {
+                    $if (cx >= wd || cy >= ht) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                    $if (comp == 1) { idx <- d; } $else { $if (k % 2 == 0) { idx <- d >&s 4; } $else { idx <- d & 15; } }
+                    yi <- cy; $if (!top) { yi <- ht - 1 - cy; }
+                    $if (!bmp_put_index(src, pal, pe, npal, idx, dst, (yi * wd + cx) * 4)) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                    cx += 1; k += 1;
+                }
+            } $else {
+                $if (d == 0) { cx <- 0; cy += 1; }
+                $if (d == 1) { eob <- true; }
+                $if (d == 2) {
+                    $if (p + 2 > src.len) { $ret ERR_MEDIA_TRUNCATED; }
+                    cx += src[p] as uint64; cy += src[p + 1] as uint64; p += 2;
+                    $if (cx > wd || cy > ht) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                }
+                $if (d >= 3) {
+                    k <- 0;
+                    $if (comp == 1) { i <- d; } $else { i <- (d + 1) // 2; }
+                    $if (p + i + (i % 2) > src.len) { $ret ERR_MEDIA_TRUNCATED; }
+                    $while (k < d) {
+                        $if (cx >= wd || cy >= ht) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                        $if (comp == 1) { idx <- src[p + k] as uint64; } $else { v <- src[p + k // 2] as uint64; $if (k % 2 == 0) { idx <- v >&s 4; } $else { idx <- v & 15; } }
+                        yi <- cy; $if (!top) { yi <- ht - 1 - cy; }
+                        $if (!bmp_put_index(src, pal, pe, npal, idx, dst, (yi * wd + cx) * 4)) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                        cx += 1; k += 1;
+                    }
+                    p += i + (i % 2);
+                }
+                $if (cy > ht) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+            }
+        }
+        *w <- wd; *h <- ht;
+        $ret 0;
+    }
+    stride <- ((wd * bpp + 31) // 32) * 4;
+    $if (off + stride * ht > src.len) { $ret ERR_MEDIA_TRUNCATED; }
+    y <- 0;
+    $while (y < ht) {
+        yi <- y; $if (!top) { yi <- ht - 1 - y; }
+        row <- off + y * stride;
+        x <- 0;
+        $while (x < wd) {
+            o <- (yi * wd + x) * 4;
+            $if (bpp <= 8) {
+                $if (bpp == 8) { idx <- src[row + x] as uint64; }
+                $if (bpp == 4) { v <- src[row + x // 2] as uint64; $if (x % 2 == 0) { idx <- v >&s 4; } $else { idx <- v & 15; } }
+                $if (bpp == 1) { idx <- ((src[row + x // 8] as uint64) >&s (7 - x % 8)) & 1; }
+                $if (!bmp_put_index(src, pal, pe, npal, idx, dst, o)) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+            }
+            $if (bpp == 24) { bmp_put(dst, o, src[row + x * 3 + 2] as uint64, src[row + x * 3 + 1] as uint64, src[row + x * 3] as uint64, 255); }
+            $if (bpp == 16) {
+                v <- mf_le16(src, row + x * 2);
+                bmp_put(dst, o, bmp_channel(v, mr, 0), bmp_channel(v, mg, 0), bmp_channel(v, mb, 0), bmp_channel(v, ma, 255));
+            }
+            $if (bpp == 32) {
+                v <- mf_le32(src, row + x * 4);
+                bmp_put(dst, o, bmp_channel(v, mr, 0), bmp_channel(v, mg, 0), bmp_channel(v, mb, 0), bmp_channel(v, ma, 255));
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    *w <- wd; *h <- ht;
+    $ret 0;
+}

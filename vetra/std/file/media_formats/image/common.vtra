@@ -1,0 +1,5 @@
+$lang: 1;
+# common.vtra : byte helpers shared by the image codecs (big endian 16 bit read, little endian writers, clamp).
+$fn:"mf_be16"(&[uint8] b, uint64 o) -> uint64 { $ret (b[o] as uint64) * 256 + (b[o + 1] as uint64); }
+$fn:"mf_put_be"(&[uint8] o, uint64 at, uint64 v, uint64 n) { $var: uint64 i <- 0; $while (i < n) { o[at + n - 1 - i] <- ((v >&s (8 * i)) & 255) as uint8; i += 1; } }
+$fn:"mf_clamp_byte"(int64 v) -> uint64 { $if (v < 0) { $ret 0; } $if (v > 255) { $ret 255; } $ret v as uint64; }

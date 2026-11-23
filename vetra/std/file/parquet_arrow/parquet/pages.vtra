@@ -1,0 +1,295 @@
+$lang: 1;
+# pages.vtra : column chunk decoding (page headers, decompression, levels, PLAIN, dictionary, RLE, DELTA_BINARY_PACKED, DELTA_LENGTH_BYTE_ARRAY).
+#   $struct:PaColumn      caller buffers and results of one column chunk:
+#         ival  one entry per row: int32 and int64 values, float and double raw bit patterns, booleans 0 or 1 (ival.len >= rows; also the temporary of byte array columns)
+#         valid one byte per row, 1 when the value is present
+#         boff, bdata   byte array and fixed length columns: row r is bdata[boff[r]:boff[r+1]] (boff.len >= rows + 1), blen is the byte count
+#         page, dictbuf decompression workspaces of one data page and of the dictionary page; dint, doff the dictionary (numbers; start and length pairs into dictbuf)
+#         lev           level and dictionary index workspace (>= number of values)
+#         verify_crc    1: a page crc that is present must match
+#   pa_decompress(uint64 codec, &[uint8] src, &[uint8] dst, &uint64 out_len) -> int64    codec 0 none, 1 snappy, 2 gzip, 6 zstd, 7 lz4 raw; others ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING
+#   pa_column_chunk_decode(&[uint8] f, &PaMeta m, uint64 rg, uint64 col, &PaColumn out) -> int64
+#         ERR_PARQUET_ARROW_ROW_GROUP_OUT_OF_RANGE, _COLUMN_NOT_FOUND, _THRIFT_FOOTER_CORRUPT (page header), _DECOMPRESSION_FAILED, _CHECKSUM (as _INVALID_ARRAY for crc),
+#         _UNSUPPORTED_ENCODING, _LEVEL_DECODE_FAILED, _DICTIONARY_OVERFLOW, _INVALID_ARRAY (a buffer is too small or counts disagree)
+#   pa_row_group_read(&[uint8] f, &PaMeta m, uint64 rg, uint64 col, &PaColumn out) -> int64    one column of one row group (same as pa_column_chunk_decode after the range check)
+$import: ../errors;
+$import: ../core;
+$import: $sc::compress::support::checksum;
+$import: $sc::compress::block::snappy;
+$import: $sc::compress::block::lz_four;
+$import: $sc::compress::flate::zlib_gzip;
+$import: $sc::compress::zstd::decoder;
+$import: ./thrift_compact;
+$import: ./footer;
+$import: ./encodings;
+
+$struct: PaColumn {
+    uint64 nrows; uint64 nnull; uint64 blen; uint64 verify_crc;
+    &[int64] ival; &[uint8] valid; &[uint64] boff; &[uint8] bdata;
+    &[uint8] page; &[uint8] dictbuf; &[int64] dint; &[uint64] doff; &[uint64] lev;
+}
+$static: CompZstd pa_zstd_ws;
+
+$fn:"pa_decompress"(uint64 codec, &[uint8] src, &[uint8] dst, &uint64 out_len) -> int64 {
+    $var: uint64 i <- 0; $var: int64 st <- 0;
+    $if (codec == 0) {
+        $if (src.len > dst.len) { $ret ERR_PARQUET_ARROW_DECOMPRESSION_FAILED; }
+        $while (i < src.len) { dst[i] <- src[i]; i += 1; }
+        *out_len <- src.len; $ret 0;
+    }
+    $if (codec == 1) { st <- compress_snappy_uncompress(src, dst, dst.len, out_len); }
+    $else { $if (codec == 2) { st <- compress_gzip_decompress(src, dst, dst.len, out_len); }
+    $else { $if (codec == 6) { st <- compress_zstd_decompress(&pa_zstd_ws, src, dst, dst.len, out_len); }
+    $else { $if (codec == 7) { st <- compress_lz4_decompress(src, dst, dst.len, out_len); }
+    $else { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; } } } }
+    $if (st != 0) { $ret ERR_PARQUET_ARROW_DECOMPRESSION_FAILED; }
+    $ret 0;
+}
+$fn:"pa_le_at"(&[uint8] b, uint64 off, uint64 n) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 i <- n;
+    $while (i > 0) { i -= 1; v <- v * 256 + (b[off + i] as uint64); }
+    $ret v;
+}
+# one fixed width PLAIN value (int32 sign extended, others raw)
+$fn:"pa_plain_value"(&[uint8] b, uint64 off, uint64 ptype) -> int64 {
+    $var: uint64 v <- 0;
+    $if (ptype == 1) { v <- pa_le_at(b, off, 4); $if (v >= 2147483648) { $ret (v as int64) - 4294967296; } $ret v as int64; }
+    $if (ptype == 4) { $ret pa_le_at(b, off, 4) as int64; }
+    $ret pa_le_at(b, off, 8) as int64;
+}
+$fn:"pa_fixed_size"(uint64 ptype) -> uint64 { $if (ptype == 1 || ptype == 4) { $ret 4; } $if (ptype == 2 || ptype == 5) { $ret 8; } $ret 0; }
+# decodes the PLAIN dictionary page in dictbuf (count entries)
+$fn:"pa_dict_load"(&PaColumn out, uint64 ptype, uint64 tlen, uint64 raw_len, uint64 count) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 pos <- 0; $var: uint64 sz <- pa_fixed_size(ptype); $var: uint64 n <- 0;
+    $if (ptype == 0 || ptype == 3) { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; }
+    $if (ptype == 6 || ptype == 7) {
+        $if (out.doff.len < count * 2) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+        $while (i < count) {
+            $if (ptype == 7) { n <- tlen; } $else {
+                $if (pos + 4 > raw_len) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+                n <- pa_le_at(out.dictbuf, pos, 4); pos += 4;
+            }
+            $if (n > raw_len - pos) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+            out.doff[i * 2] <- pos; out.doff[i * 2 + 1] <- n; pos += n; i += 1;
+        }
+        $ret 0;
+    }
+    $if (out.dint.len < count || count * sz > raw_len) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    $while (i < count) { out.dint[i] <- pa_plain_value(out.dictbuf, i * sz, ptype); i += 1; }
+    $ret 0;
+}
+$fn:"pa_append_bytes"(&PaColumn out, &[uint8] src, uint64 off, uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $if (n > out.bdata.len - out.blen) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    $while (i < n) { out.bdata[out.blen + i] <- src[off + i]; i += 1; }
+    out.blen += n;
+    $ret 0;
+}
+# decodes the values of one data page (vals: bytes after the levels) for the rows base .. base + nv whose valid flag is set
+$fn:"pa_values_decode"(&PaColumn out, &[uint8] vals, uint64 enc, uint64 ptype, uint64 tlen, uint64 base, uint64 nv, uint64 nonnull, uint64 dict_count) -> int64 {
+    $var: uint64 r <- 0; $var: uint64 j <- 0; $var: uint64 sz <- pa_fixed_size(ptype); $var: int64 st <- 0; $var: uint64 pos <- 0; $var: uint64 n <- 0; $var: uint64 w <- 0; $var: uint64 used <- 0; $var: uint64 idx <- 0;
+    $var: uint64 jj <- 0;
+    $if (ptype == 3) { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; }
+    $if (ptype == 6 || ptype == 7) {
+        $if (enc == 0) {
+            r <- 0; j <- 0;
+            $while (r < nv) {
+                $if (out.valid[base + r] == 1) {
+                    $if (ptype == 7) { n <- tlen; } $else {
+                        $if (pos + 4 > vals.len) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+                        n <- pa_le_at(vals, pos, 4); pos += 4;
+                    }
+                    $if (n > vals.len - pos) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+                    st <- pa_append_bytes(out, vals, pos, n); $if (st != 0) { $ret st; }
+                    pos += n;
+                }
+                out.boff[base + r + 1] <- out.blen; r += 1;
+            }
+            $ret 0;
+        }
+        $if (enc == 6 && ptype == 6) {
+            st <- pa_delta_decode(vals, nonnull, out.ival, &used); $if (st != 0) { $ret st; }
+            pos <- used; r <- 0; j <- 0;
+            $while (r < nv) {
+                $if (out.valid[base + r] == 1) {
+                    n <- out.ival[j] as uint64; j += 1;
+                    $if (out.ival[j - 1] < 0 || n > vals.len - pos) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+                    st <- pa_append_bytes(out, vals, pos, n); $if (st != 0) { $ret st; }
+                    pos += n;
+                }
+                out.boff[base + r + 1] <- out.blen; r += 1;
+            }
+            $ret 0;
+        }
+        $if (enc == 2 || enc == 8) {
+            $if (vals.len < 1) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+            w <- vals[0] as uint64;
+            st <- pa_hybrid_decode(vals[1:vals.len], w, nonnull, out.lev); $if (st != 0) { $ret st; }
+            r <- 0; j <- 0;
+            $while (r < nv) {
+                $if (out.valid[base + r] == 1) {
+                    idx <- out.lev[j]; j += 1;
+                    $if (idx >= dict_count) { $ret ERR_PARQUET_ARROW_DICTIONARY_OVERFLOW; }
+                    st <- pa_append_bytes(out, out.dictbuf, out.doff[idx * 2], out.doff[idx * 2 + 1]); $if (st != 0) { $ret st; }
+                }
+                out.boff[base + r + 1] <- out.blen; r += 1;
+            }
+            $ret 0;
+        }
+        $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING;
+    }
+    # numbers and booleans: compact decode into ival[base ..], then spread to the valid rows from the back
+    $if (enc == 0) {
+        $if (ptype == 0) {
+            $if (vals.len * 8 < nonnull) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+            j <- 0; $while (j < nonnull) { out.ival[base + j] <- pa_bool_plain_get(vals, j) as int64; j += 1; }
+        } $else {
+            $if (nonnull * sz > vals.len) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+            j <- 0; $while (j < nonnull) { out.ival[base + j] <- pa_plain_value(vals, j * sz, ptype); j += 1; }
+        }
+    } $else { $if ((enc == 2 || enc == 8) && ptype != 0) {
+        $if (vals.len < 1) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+        w <- vals[0] as uint64;
+        st <- pa_hybrid_decode(vals[1:vals.len], w, nonnull, out.lev); $if (st != 0) { $ret st; }
+        j <- 0;
+        $while (j < nonnull) {
+            $if (out.lev[j] >= dict_count) { $ret ERR_PARQUET_ARROW_DICTIONARY_OVERFLOW; }
+            out.ival[base + j] <- out.dint[out.lev[j]]; j += 1;
+        }
+    } $else { $if (enc == 3 && ptype == 0) {
+        $if (vals.len < 4) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+        n <- pa_le_at(vals, 0, 4);
+        $if (n > vals.len - 4) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+        st <- pa_hybrid_decode(vals[4:4 + n], 1, nonnull, out.lev); $if (st != 0) { $ret st; }
+        j <- 0; $while (j < nonnull) { out.ival[base + j] <- out.lev[j] as int64; j += 1; }
+    } $else { $if (enc == 5 && (ptype == 1 || ptype == 2)) {
+        st <- pa_delta_decode(vals, nonnull, out.ival[base:base + nonnull], &used); $if (st != 0) { $ret st; }
+    } $else { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; } } } }
+    j <- nonnull; r <- nv;
+    $while (r > 0) {
+        r -= 1;
+        $if (out.valid[base + r] == 1) { j -= 1; jj <- j; out.ival[base + r] <- out.ival[base + jj]; } $else { out.ival[base + r] <- 0; }
+    }
+    $ret 0;
+}
+# parses one page header at pos; fills the fields and returns the position after the header (0 on error with err set)
+$struct: PaPage { uint64 ptype; uint64 usize; uint64 csize; uint64 has_crc; uint64 crc; uint64 nvals; uint64 enc; uint64 def_len; uint64 rep_len; uint64 is_comp; uint64 hdr_end; }
+$fn:"pa_page_header"(&[uint8] f, uint64 pos, &PaPage p) -> int64 {
+    $var: PaTc c; $var: uint64 last <- 0; $var: uint64 t <- 0; $var: int64 id <- 0; $var: uint64 l2 <- 0; $var: uint64 t2 <- 0; $var: int64 id2 <- 0;
+    pa_tc_open(&c, f, pos);
+    p.ptype <- 99; p.usize <- 0; p.csize <- 0; p.has_crc <- 0; p.crc <- 0; p.nvals <- 0; p.enc <- 0; p.def_len <- 0; p.rep_len <- 0; p.is_comp <- 1;
+    id <- pa_tc_field(&c, &last, &t);
+    $while (id > 0 && c.err == 0) {
+        $if (id == 1 && t == 5) { p.ptype <- pa_tc_ivar(&c) as uint64; }
+        $else { $if (id == 2 && t == 5) { p.usize <- pa_tc_ivar(&c) as uint64; }
+        $else { $if (id == 3 && t == 5) { p.csize <- pa_tc_ivar(&c) as uint64; }
+        $else { $if (id == 4 && t == 5) { p.crc <- (pa_tc_ivar(&c) as uint64) % 4294967296; p.has_crc <- 1; }
+        $else { $if ((id == 5 || id == 7 || id == 8) && t == 12) {
+            l2 <- 0; id2 <- pa_tc_field(&c, &l2, &t2);
+            $while (id2 > 0 && c.err == 0) {
+                $if (id2 == 1 && t2 == 5) { p.nvals <- pa_tc_ivar(&c) as uint64; }
+                $else { $if (id == 8 && id2 == 4 && t2 == 5) { p.enc <- pa_tc_ivar(&c) as uint64; }
+                $else { $if (id != 8 && id2 == 2 && t2 == 5) { p.enc <- pa_tc_ivar(&c) as uint64; }
+                $else { $if (id == 8 && id2 == 5 && t2 == 5) { p.def_len <- pa_tc_ivar(&c) as uint64; }
+                $else { $if (id == 8 && id2 == 6 && t2 == 5) { p.rep_len <- pa_tc_ivar(&c) as uint64; }
+                $else { $if (id == 8 && id2 == 7 && (t2 == 1 || t2 == 2)) { $if (t2 == 2) { p.is_comp <- 0; } }
+                $else { pa_tc_skip(&c, t2, 2); } } } } } }
+                id2 <- pa_tc_field(&c, &l2, &t2);
+            }
+        }
+        $else { pa_tc_skip(&c, t, 1); } } } } }
+        id <- pa_tc_field(&c, &last, &t);
+    }
+    $if (c.err != 0) { $ret c.err; }
+    p.hdr_end <- c.pos;
+    $ret 0;
+}
+$fn:"pa_column_chunk_decode"(&[uint8] f, &PaMeta m, uint64 rg, uint64 col, &PaColumn out) -> int64 {
+    $var: uint64 k <- 0; $var: uint64 s <- 0; $var: uint64 ptype <- 0; $var: uint64 tlen <- 0; $var: uint64 optional <- 0; $var: uint64 pos <- 0; $var: uint64 end <- 0; $var: uint64 codec <- 0;
+    $var: PaPage p; $var: int64 st <- 0; $var: uint64 done <- 0; $var: uint64 total <- 0; $var: uint64 raw <- 0; $var: uint64 dict_count <- 0; $var: uint64 have_dict <- 0;
+    $var: uint64 lv <- 0; $var: uint64 nonnull <- 0; $var: uint64 i <- 0; $var: uint64 vstart <- 0; $var: uint64 ll <- 0; $var: uint64 body_end <- 0; $var: uint64 clen <- 0; $var: uint64 rl <- 0;
+    $if (rg >= m.nrg) { $ret ERR_PARQUET_ARROW_ROW_GROUP_OUT_OF_RANGE; }
+    $if (col >= m.ncols) { $ret ERR_PARQUET_ARROW_COLUMN_NOT_FOUND; }
+    k <- rg * m.ncols + col; s <- m.c_schema[col]; ptype <- m.s_type[s]; tlen <- m.s_tlen[s]; optional <- m.s_rep[s]; codec <- m.k_codec[k];
+    total <- m.k_nvals[k];
+    $if (total != m.rg_rows[rg]) { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; }
+    $if (out.ival.len < total || out.valid.len < total || out.boff.len < total + 1 || out.lev.len < total) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    pos <- m.k_data[k];
+    $if (m.k_dict[k] > 0 && m.k_dict[k] < pos) { pos <- m.k_dict[k]; }
+    $if (m.k_csize[k] > f.len || pos > f.len - m.k_csize[k]) { $ret ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT; }
+    end <- pos + m.k_csize[k];
+    out.nrows <- 0; out.nnull <- 0; out.blen <- 0; out.boff[0] <- 0;
+    $while (pos < end && done < total) {
+        st <- pa_page_header(f[0:end], pos, &p);
+        $if (st != 0) { $ret st; }
+        $if (p.csize > end - p.hdr_end) { $ret ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT; }
+        body_end <- p.hdr_end + p.csize;
+        $if (p.has_crc == 1 && out.verify_crc == 1 && compress_crc32(0, f[p.hdr_end:body_end]) != p.crc) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+        $if (p.ptype == 2) {
+            $if (p.usize > out.dictbuf.len) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+            st <- pa_decompress(codec, f[p.hdr_end:body_end], out.dictbuf[0:p.usize], &raw);
+            $if (st != 0) { $ret st; }
+            $if (raw != p.usize) { $ret ERR_PARQUET_ARROW_DECOMPRESSION_FAILED; }
+            st <- pa_dict_load(out, ptype, tlen, raw, p.nvals);
+            $if (st != 0) { $ret st; }
+            dict_count <- p.nvals; have_dict <- 1;
+        } $else { $if (p.ptype == 0 || p.ptype == 3) {
+            $if (p.nvals == 0 || p.nvals > total - done) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+            $if (p.usize > out.page.len) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+            $if (p.ptype == 0) {
+                st <- pa_decompress(codec, f[p.hdr_end:body_end], out.page[0:p.usize], &raw);
+                $if (st != 0) { $ret st; }
+                $if (raw != p.usize) { $ret ERR_PARQUET_ARROW_DECOMPRESSION_FAILED; }
+                vstart <- 0; ll <- 0;
+            } $else {
+                rl <- p.rep_len + p.def_len;
+                $if (rl > p.csize || rl > p.usize) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+                i <- 0; $while (i < rl) { out.page[i] <- f[p.hdr_end + i]; i += 1; }
+                $if (p.is_comp == 1 && codec != 0) {
+                    st <- pa_decompress(codec, f[p.hdr_end + rl:body_end], out.page[rl:p.usize], &raw);
+                    $if (st != 0) { $ret st; }
+                    $if (raw + rl != p.usize) { $ret ERR_PARQUET_ARROW_DECOMPRESSION_FAILED; }
+                } $else {
+                    $if (p.csize != p.usize) { $ret ERR_PARQUET_ARROW_DECOMPRESSION_FAILED; }
+                    i <- rl; $while (i < p.usize) { out.page[i] <- f[p.hdr_end + i]; i += 1; }
+                }
+                raw <- p.usize;
+            }
+            # definition levels
+            nonnull <- p.nvals;
+            $if (optional == 1) {
+                $if (p.ptype == 0) {
+                    $if (raw < 4) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+                    ll <- pa_le_at(out.page, 0, 4);
+                    $if (ll > raw - 4) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+                    st <- pa_hybrid_decode(out.page[4:4 + ll], 1, p.nvals, out.lev); $if (st != 0) { $ret st; }
+                    vstart <- 4 + ll;
+                } $else {
+                    $if (p.rep_len != 0) { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; }
+                    st <- pa_hybrid_decode(out.page[0:p.def_len], 1, p.nvals, out.lev); $if (st != 0) { $ret st; }
+                    vstart <- rl;
+                }
+                nonnull <- 0; i <- 0;
+                $while (i < p.nvals) {
+                    $if (out.lev[i] > 1) { $ret ERR_PARQUET_ARROW_LEVEL_DECODE_FAILED; }
+                    out.valid[done + i] <- out.lev[i] as uint8; nonnull += out.lev[i]; i += 1;
+                }
+            } $else {
+                $if (p.ptype == 3) { vstart <- rl; } $else { vstart <- 0; }
+                i <- 0; $while (i < p.nvals) { out.valid[done + i] <- 1; i += 1; }
+            }
+            st <- pa_values_decode(out, out.page[vstart:raw], p.enc, ptype, tlen, done, p.nvals, nonnull, dict_count);
+            $if (st != 0) { $ret st; }
+            out.nnull += p.nvals - nonnull;
+            done += p.nvals;
+        } $else { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; } }
+        pos <- body_end;
+    }
+    $if (done != total) { $ret ERR_PARQUET_ARROW_INVALID_ARRAY; }
+    out.nrows <- done;
+    $ret 0;
+}
+$fn:"pa_row_group_read"(&[uint8] f, &PaMeta m, uint64 rg, uint64 col, &PaColumn out) -> int64 {
+    $if (rg >= m.nrg) { $ret ERR_PARQUET_ARROW_ROW_GROUP_OUT_OF_RANGE; }
+    $ret pa_column_chunk_decode(f, m, rg, col, out);
+}

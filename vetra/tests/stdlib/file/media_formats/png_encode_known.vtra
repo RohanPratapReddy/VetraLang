@@ -1,0 +1,16 @@
+$lang: 9;
+# png_encode_known : the bytes of a tiny encoded image, checked once by an independent reader (chunk checksums, zlib inflate, filter reversal)
+$import: $tk::testkit;
+$import: $sf::media_formats::image::png;
+$static: CompDeflate ws;
+$buf[uint8:512] work;
+$buf[uint8:512] enc;
+$fn:"main"() -> int64 {
+    $var: uint64 i <- 0; $var: uint64 n <- 0; $var: int64 st <- 0;
+    $var: &[uint8] pix <- "\x01\x02\x03\xff\x10\x20\x30\xff\x11\x22\x33\x80\x00\x00\x00\x00\xff\xff\xff\xff\x7f\x7e\x7d\x7c";
+    tk_init();
+    st <- mf_png_encode(&ws, pix, 3, 2, work[0:512], enc[0:512], 6, &n);
+    tk_label("status"); tk_i64(st); tk_str(" "); tk_u64(n); tk_nl();
+    tk_hexbytes(enc[0:n]); tk_nl();
+    $ret tk_finish();
+}

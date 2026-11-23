@@ -1,0 +1,160 @@
+$lang: 1;
+# footer.vtra : Parquet FileMetaData reader for flat schemas (docs/.vetra/std/file/parquet_arrow/parquet/INTERFACES.md).
+#   $struct:PaMeta   fixed capacity tables: 64 schema elements, 32 leaf columns, 16 row groups, 512 column chunks (row group * ncols + column)
+#   pa_footer_parse(&[uint8] f, &PaMeta m) -> int64       0 or ERR_PARQUET_ARROW_INVALID_MAGIC, _THRIFT_FOOTER_CORRUPT, _FOOTER_TOO_LARGE (a table is full), _SCHEMA_MISMATCH (nested or repeated
+#         columns, row counts that disagree), _UNSUPPORTED_ENCODING (encrypted footer, PARE magic), _ROW_GROUP_OUT_OF_RANGE
+#   pa_schema_read(&[uint8] f, &PaMeta m) -> int64        same as pa_footer_parse, the schema tables of m are the result
+#   pa_schema_name(&PaMeta m, uint64 col, &uint64 off, &uint64 len)   position of the leaf column name in the file bytes
+#   statistics: k_min and k_max hold int32 and int64 minimum and maximum; k_has bit one is set for the minimum, bit two for the maximum
+$import: ../errors;
+$import: ../core;
+$import: ./thrift_compact;
+
+$struct: PaMeta {
+    uint64 nschema; Arr[uint64:64] s_type; Arr[uint64:64] s_rep; Arr[uint64:64] s_nchild; Arr[uint64:64] s_noff; Arr[uint64:64] s_nlen; Arr[uint64:64] s_conv; Arr[uint64:64] s_tlen;
+    uint64 version; uint64 num_rows; uint64 ncols; Arr[uint64:32] c_schema;
+    uint64 nrg; Arr[uint64:16] rg_rows; Arr[uint64:16] rg_bytes;
+    Arr[uint64:512] k_codec; Arr[uint64:512] k_nvals; Arr[uint64:512] k_data; Arr[uint64:512] k_dict; Arr[uint64:512] k_csize; Arr[uint64:512] k_usize;
+    Arr[uint64:512] k_has; Arr[int64:512] k_min; Arr[int64:512] k_max; Arr[uint64:512] k_nulls; Arr[uint64:512] k_type;
+}
+$fn:"pa_schema_name"(&PaMeta m, uint64 col, &uint64 off, &uint64 len) {
+    *off <- m.s_noff[m.c_schema[col]]; *len <- m.s_nlen[m.c_schema[col]];
+}
+$fn:"pa_i64_le"(&[uint8] b, uint64 off, uint64 n) -> int64 {
+    $var: uint64 v <- 0; $var: uint64 i <- n;
+    $while (i > 0) { i -= 1; v <- v * 256 + (b[off + i] as uint64); }
+    $if (n == 4 && v >= 2147483648) { $ret (v as int64) - 4294967296; }
+    $ret v as int64;
+}
+$fn:"pa_stats_parse"(&PaTc c, &PaMeta m, uint64 k, uint64 ptype) {
+    $var: uint64 last <- 0; $var: uint64 t <- 0; $var: int64 id <- 0; $var: uint64 off <- 0; $var: uint64 n <- 0;
+    id <- pa_tc_field(c, &last, &t);
+    $while (id > 0 && c.err == 0) {
+        $if (id == 3 && t == 6) { m.k_nulls[k] <- pa_tc_ivar(c) as uint64; }
+        $else { $if ((id == 5 || id == 6 || id == 1 || id == 2) && t == 8) {
+            n <- pa_tc_binary(c, &off);
+            $if (c.err == 0 && ((ptype == 1 && n == 4) || (ptype == 2 && n == 8))) {
+                $if (id == 6 || id == 2) { m.k_min[k] <- pa_i64_le(c.b, off, n); m.k_has[k] <- m.k_has[k] | 1; }
+                $if (id == 5 || id == 1) { m.k_max[k] <- pa_i64_le(c.b, off, n); m.k_has[k] <- m.k_has[k] | 2; }
+            }
+        } $else { pa_tc_skip(c, t, 1); } }
+        id <- pa_tc_field(c, &last, &t);
+    }
+}
+$fn:"pa_colmeta_parse"(&PaTc c, &PaMeta m, uint64 k) {
+    $var: uint64 last <- 0; $var: uint64 t <- 0; $var: int64 id <- 0;
+    id <- pa_tc_field(c, &last, &t);
+    $while (id > 0 && c.err == 0) {
+        $if (id == 1 && t == 5) { m.k_type[k] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 4 && t == 5) { m.k_codec[k] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 5 && t == 6) { m.k_nvals[k] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 6 && t == 6) { m.k_usize[k] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 7 && t == 6) { m.k_csize[k] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 9 && t == 6) { m.k_data[k] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 11 && t == 6) { m.k_dict[k] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 12 && t == 12) { pa_stats_parse(c, m, k, m.k_type[k]); }
+        $else { pa_tc_skip(c, t, 1); } } } } } } } }
+        id <- pa_tc_field(c, &last, &t);
+    }
+}
+$fn:"pa_chunk_parse"(&PaTc c, &PaMeta m, uint64 k) {
+    $var: uint64 last <- 0; $var: uint64 t <- 0; $var: int64 id <- 0;
+    id <- pa_tc_field(c, &last, &t);
+    $while (id > 0 && c.err == 0) {
+        $if (id == 3 && t == 12) { pa_colmeta_parse(c, m, k); }
+        $else { $if (id == 1 && t == 8) { c.err <- ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; } $else { pa_tc_skip(c, t, 1); } }
+        id <- pa_tc_field(c, &last, &t);
+    }
+}
+$fn:"pa_rowgroup_parse"(&PaTc c, &PaMeta m, uint64 rg) -> int64 {
+    $var: uint64 last <- 0; $var: uint64 t <- 0; $var: int64 id <- 0; $var: uint64 n <- 0; $var: uint64 et <- 0; $var: uint64 i <- 0;
+    id <- pa_tc_field(c, &last, &t);
+    $while (id > 0 && c.err == 0) {
+        $if (id == 1 && t == 9) {
+            n <- pa_tc_list(c, &et);
+            $if (c.err != 0) { $ret c.err; }
+            $if (n != m.ncols || et != 12) { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; }
+            $while (i < n && c.err == 0) { pa_chunk_parse(c, m, rg * m.ncols + i); i += 1; }
+        }
+        $else { $if (id == 2 && t == 6) { m.rg_bytes[rg] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 3 && t == 6) { m.rg_rows[rg] <- pa_tc_ivar(c) as uint64; }
+        $else { pa_tc_skip(c, t, 1); } } }
+        id <- pa_tc_field(c, &last, &t);
+    }
+    $ret c.err;
+}
+$fn:"pa_schema_element_parse"(&PaTc c, &PaMeta m, uint64 i) {
+    $var: uint64 last <- 0; $var: uint64 t <- 0; $var: int64 id <- 0; $var: uint64 off <- 0;
+    m.s_rep[i] <- 0; m.s_type[i] <- 0; m.s_nchild[i] <- 0; m.s_conv[i] <- 99; m.s_tlen[i] <- 0; m.s_noff[i] <- 0; m.s_nlen[i] <- 0;
+    id <- pa_tc_field(c, &last, &t);
+    $while (id > 0 && c.err == 0) {
+        $if (id == 1 && t == 5) { m.s_type[i] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 2 && t == 5) { m.s_tlen[i] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 3 && t == 5) { m.s_rep[i] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 4 && t == 8) { m.s_nlen[i] <- pa_tc_binary(c, &off); m.s_noff[i] <- off; }
+        $else { $if (id == 5 && t == 5) { m.s_nchild[i] <- pa_tc_ivar(c) as uint64; }
+        $else { $if (id == 6 && t == 5) { m.s_conv[i] <- pa_tc_ivar(c) as uint64; }
+        $else { pa_tc_skip(c, t, 1); } } } } } }
+        id <- pa_tc_field(c, &last, &t);
+    }
+}
+$fn:"pa_footer_parse"(&[uint8] f, &PaMeta m) -> int64 {
+    $var: uint64 flen <- 0; $var: int64 st <- 0; $var: PaTc c; $var: uint64 last <- 0; $var: uint64 t <- 0; $var: int64 id <- 0;
+    $var: uint64 n <- 0; $var: uint64 et <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 sum <- 0;
+    $if (f.len >= 12 && pa_starts(f, 0, "PARE") && pa_starts(f, f.len - 4, "PARE")) { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; }
+    st <- pa_footer_len(f, &flen);
+    $if (st != 0) { $ret st; }
+    $if (flen > 16777216) { $ret ERR_PARQUET_ARROW_FOOTER_TOO_LARGE; }
+    m.nschema <- 0; m.version <- 0; m.num_rows <- 0; m.ncols <- 0; m.nrg <- 0;
+    $while (i < 512) { m.k_codec[i] <- 0; m.k_nvals[i] <- 0; m.k_data[i] <- 0; m.k_dict[i] <- 0; m.k_csize[i] <- 0; m.k_usize[i] <- 0; m.k_has[i] <- 0; m.k_min[i] <- 0; m.k_max[i] <- 0; m.k_nulls[i] <- 0; m.k_type[i] <- 0; i += 1; }
+    pa_tc_open(&c, f[0:f.len - 8], f.len - 8 - flen);
+    id <- pa_tc_field(&c, &last, &t);
+    $while (id > 0 && c.err == 0) {
+        $if (id == 1 && t == 5) { m.version <- pa_tc_ivar(&c) as uint64; }
+        $else { $if (id == 3 && t == 6) { m.num_rows <- pa_tc_ivar(&c) as uint64; }
+        $else { $if (id == 2 && t == 9) {
+            n <- pa_tc_list(&c, &et);
+            $if (c.err != 0) { $ret c.err; }
+            $if (et != 12 || n < 1) { $ret ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT; }
+            $if (n > 64) { $ret ERR_PARQUET_ARROW_FOOTER_TOO_LARGE; }
+            m.nschema <- n; i <- 0;
+            $while (i < n && c.err == 0) { pa_schema_element_parse(&c, m, i); i += 1; }
+            $if (c.err != 0) { $ret c.err; }
+            $if (m.s_nchild[0] != n - 1) { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; }
+            i <- 1;
+            $while (i < n) {
+                $if (m.s_nchild[i] != 0 || m.s_rep[i] > 1) { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; }
+                $if (m.s_type[i] > 7) { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; }
+                $if (m.ncols >= 32) { $ret ERR_PARQUET_ARROW_FOOTER_TOO_LARGE; }
+                m.c_schema[m.ncols] <- i; m.ncols += 1; i += 1;
+            }
+        }
+        $else { $if (id == 4 && t == 9) {
+            $if (m.nschema == 0) { $ret ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT; }
+            n <- pa_tc_list(&c, &et);
+            $if (c.err != 0) { $ret c.err; }
+            $if (et != 12) { $ret ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT; }
+            $if (n > 16) { $ret ERR_PARQUET_ARROW_FOOTER_TOO_LARGE; }
+            m.nrg <- n; i <- 0;
+            $while (i < n && c.err == 0) { st <- pa_rowgroup_parse(&c, m, i); $if (st != 0) { $ret st; } i += 1; }
+        }
+        $else { $if (id == 8) { $ret ERR_PARQUET_ARROW_UNSUPPORTED_ENCODING; }
+        $else { pa_tc_skip(&c, t, 1); } } } } }
+        id <- pa_tc_field(&c, &last, &t);
+    }
+    $if (c.err != 0) { $ret c.err; }
+    $if (m.nschema == 0) { $ret ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT; }
+    i <- 0;
+    $while (i < m.nrg) {
+        sum += m.rg_rows[i];
+        k <- 0;
+        $while (k < m.ncols) {
+            $if (m.k_type[i * m.ncols + k] != m.s_type[m.c_schema[k]]) { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; }
+            k += 1;
+        }
+        i += 1;
+    }
+    $if (sum != m.num_rows) { $ret ERR_PARQUET_ARROW_SCHEMA_MISMATCH; }
+    $ret 0;
+}
+$fn:"pa_schema_read"(&[uint8] f, &PaMeta m) -> int64 { $ret pa_footer_parse(f, m); }

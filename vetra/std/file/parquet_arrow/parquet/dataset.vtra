@@ -1,0 +1,31 @@
+$lang: 9;
+# dataset.vtra : row group pruning over column statistics.
+#   pa_dataset_scan(&[uint8] f, uint64 col, int64 lo, int64 hi, &PaMeta m, fn(uint64, uint64) -> int64 visit) -> int64
+#         parses the footer of f into m; calls visit(row_group, rows) for every row group whose int32 or int64 statistics of column col may hold a value in [lo, hi]
+#         (row groups without statistics are kept); a nonzero visit result stops the scan and is returned as is.
+#         result: the number of row groups visited (>= 0) or a negative status (0 - ERR_...) for footer errors, ERR_PARQUET_ARROW_COLUMN_NOT_FOUND, ERR_PARQUET_ARROW_PREDICATE_TYPE_ERROR (lo above hi)
+#   pa_row_group_may_match(&PaMeta m, uint64 rg, uint64 col, int64 lo, int64 hi) -> bool
+$import: ../errors;
+$import: ./footer;
+
+$fn:"pa_row_group_may_match"(&PaMeta m, uint64 rg, uint64 col, int64 lo, int64 hi) -> bool {
+    $var: uint64 k <- rg * m.ncols + col;
+    $if (m.k_has[k] != 3) { $ret true; }
+    $if (m.k_max[k] < lo || m.k_min[k] > hi) { $ret false; }
+    $ret true;
+}
+$fn:"pa_dataset_scan"(&[uint8] f, uint64 col, int64 lo, int64 hi, &PaMeta m, fn(uint64, uint64) -> int64 visit) -> int64 {
+    $var: int64 st <- pa_footer_parse(f, m); $var: uint64 g <- 0; $var: int64 n <- 0; $var: int64 r <- 0;
+    $if (st != 0) { $ret 0 - st; }
+    $if (col >= m.ncols) { $ret 0 - ERR_PARQUET_ARROW_COLUMN_NOT_FOUND; }
+    $if (lo > hi) { $ret 0 - ERR_PARQUET_ARROW_PREDICATE_TYPE_ERROR; }
+    $while (g < m.nrg) {
+        $if (pa_row_group_may_match(m, g, col, lo, hi)) {
+            r <- visit(g, m.rg_rows[g]);
+            $if (r != 0) { $ret r; }
+            n += 1;
+        }
+        g += 1;
+    }
+    $ret n;
+}

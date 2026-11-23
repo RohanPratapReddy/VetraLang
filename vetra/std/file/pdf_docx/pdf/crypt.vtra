@@ -1,0 +1,186 @@
+$lang: 1;
+# crypt.vtra : the standard security handler of ISO 32000 section 7.6 (revisions two to four: RC4 with 40 to 128 bit keys, AES with 128 bit keys), pure functions over byte buffers.
+#   pdf_md5(&[uint8] data, &[uint8] out16)                         MD5 (RFC 1321), needed by the key algorithms of the standard
+#   pdf_rc4(&[uint8] key, &[uint8] buf)                            RC4 in place
+#   pdf_crypt_key_compute(&[uint8] pass, &[uint8] o, uint64 p, &[uint8] id0, uint64 rev, uint64 keybytes, bool meta, &[uint8] key)    algorithm 2: key (keybytes long) from the padded password, /O, /P (low 32 bits), first /ID string
+#   pdf_crypt_user_check(&[uint8] key, &[uint8] u, &[uint8] id0, uint64 rev) -> bool        algorithms 4 to 6: the /U entry matches the key
+#   pdf_crypt_stream(uint64 mode, &[uint8] key, uint64 num, uint64 gen, &[uint8] buf, &uint64 len) -> int64     decrypts in place; mode 1 RC4, 2 AESV2 (iv in the first 16 bytes, PKCS padding removed, len shrinks); ERR_DOC_WRONG_PASSWORD on bad AES padding
+#   pdf_crypt_encrypt(uint64 mode, &[uint8] key, uint64 num, uint64 gen, &[uint8] src, &[uint8] dst, &uint64 len) -> int64   AES uses a synthetic IV (SHA-256 of key, object number and data, first 16 bytes), RC4 has none
+$import: ../errors;
+$import: $cr::primitives;
+$import: $sc::hash::digest::sha256;
+
+$static: Arr[uint32:64] pdf_md5_k <- [3614090360, 3905402710, 606105819, 3250441966, 4118548399, 1200080426, 2821735955, 4249261313, 1770035416, 2336552879, 4294925233, 2304563134, 1804603682, 4254626195, 2792965006, 1236535329, 4129170786, 3225465664, 643717713, 3921069994, 3593408605, 38016083, 3634488961, 3889429448, 568446438, 3275163606, 4107603335, 1163531501, 2850285829, 4243563512, 1735328473, 2368359562, 4294588738, 2272392833, 1839030562, 4259657740, 2763975236, 1272893353, 4139469664, 3200236656, 681279174, 3936430074, 3572445317, 76029189, 3654602809, 3873151461, 530742520, 3299628645, 4096336452, 1126891415, 2878612391, 4237533241, 1700485571, 2399980690, 4293915773, 2240044497, 1873313359, 4264355552, 2734768916, 1309151649, 4149444226, 3174756917, 718787259, 3951481745];
+$static: Arr[uint8:16] pdf_md5_s <- [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+$static: Arr[uint8:32] pdf_pad <- [0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A];
+
+$fn:"pdf_md5_block"(&[uint64] st, &[uint8] blk) {
+    $var: Arr[uint64:16] m; $var: uint64 i <- 0; $var: uint64 a <- st[0]; $var: uint64 b <- st[1]; $var: uint64 c <- st[2]; $var: uint64 d <- st[3];
+    $var: uint64 f <- 0; $var: uint64 g <- 0; $var: uint64 t <- 0; $var: uint64 sh <- 0; $var: uint64 x <- 0;
+    $while (i < 16) { m[i] <- (blk[i * 4] as uint64) | ((blk[i * 4 + 1] as uint64) <&s 8) | ((blk[i * 4 + 2] as uint64) <&s 16) | ((blk[i * 4 + 3] as uint64) <&s 24); i += 1; }
+    i <- 0;
+    $while (i < 64) {
+        $if (i < 16) { f <- (b & c) | ((b ^ 4294967295) & d); g <- i; }
+        $else $if (i < 32) { f <- (d & b) | ((d ^ 4294967295) & c); g <- (5 * i + 1) % 16; }
+        $else $if (i < 48) { f <- b ^ c ^ d; g <- (3 * i + 5) % 16; }
+        $else { f <- c ^ (b | (d ^ 4294967295)); g <- (7 * i) % 16; }
+        x <- (a + f + (pdf_md5_k[i] as uint64) + m[g]) & 4294967295;
+        sh <- pdf_md5_s[(i // 16) * 4 + (i % 4)] as uint64;
+        t <- d; d <- c; c <- b;
+        b <- (b + (((x <&s sh) | (x >&s (32 - sh))) & 4294967295)) & 4294967295;
+        a <- t;
+        i += 1;
+    }
+    st[0] <- (st[0] + a) & 4294967295; st[1] <- (st[1] + b) & 4294967295; st[2] <- (st[2] + c) & 4294967295; st[3] <- (st[3] + d) & 4294967295;
+    $ret;
+}
+$fn:"pdf_md5"(&[uint8] data, &[uint8] out) {
+    $var: Arr[uint64:4] st; $var: Arr[uint8:128] tail; $var: uint64 full <- (data.len // 64) * 64; $var: uint64 i <- 0; $var: uint64 r <- data.len - full; $var: uint64 tl <- 0; $var: uint64 bits <- data.len * 8;
+    st[0] <- 0x67452301; st[1] <- 0xefcdab89; st[2] <- 0x98badcfe; st[3] <- 0x10325476;
+    $while (i < full) { pdf_md5_block(st[0:4], data[i:i + 64]); i += 64; }
+    i <- 0;
+    $while (i < 128) { tail[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < r) { tail[i] <- data[full + i]; i += 1; }
+    tail[r] <- 0x80;
+    $if (r < 56) { tl <- 64; } $else { tl <- 128; }
+    i <- 0;
+    $while (i < 8) { tail[tl - 8 + i] <- ((bits >&s (8 * i)) & 255) as uint8; i += 1; }
+    pdf_md5_block(st[0:4], tail[0:64]);
+    $if (tl == 128) { pdf_md5_block(st[0:4], tail[64:128]); }
+    i <- 0;
+    $while (i < 16) { out[i] <- ((st[i // 4] >&s (8 * (i % 4))) & 255) as uint8; i += 1; }
+    $ret;
+}
+$fn:"pdf_rc4"(&[uint8] key, &[uint8] buf) {
+    $var: Arr[uint8:256] s; $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 t <- 0; $var: uint64 k <- 0;
+    $if (key.len == 0) { $ret; }
+    $while (i < 256) { s[i] <- i as uint8; i += 1; }
+    i <- 0;
+    $while (i < 256) { j <- (j + (s[i] as uint64) + (key[i % key.len] as uint64)) & 255; t <- s[i] as uint64; s[i] <- s[j]; s[j] <- t as uint8; i += 1; }
+    i <- 0; j <- 0; k <- 0;
+    $while (k < buf.len) {
+        i <- (i + 1) & 255; j <- (j + (s[i] as uint64)) & 255; t <- s[i] as uint64; s[i] <- s[j]; s[j] <- t as uint8;
+        buf[k] <- buf[k] ^ s[((s[i] as uint64) + (s[j] as uint64)) & 255];
+        k += 1;
+    }
+    $ret;
+}
+$fn:"pdf_crypt_key_compute"(&[uint8] pass, &[uint8] o, uint64 p, &[uint8] id0, uint64 rev, uint64 keybytes, bool meta, &[uint8] key) {
+    $var: Arr[uint8:512] buf; $var: Arr[uint8:16] h; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 r <- 0;
+    $if (keybytes > 16) { keybytes <- 16; }
+    $while (n < 32) { $if (n < pass.len) { buf[n] <- pass[n]; } $else { buf[n] <- pdf_pad[n - pass.len]; } n += 1; }
+    i <- 0;
+    $while (i < 32 && i < o.len) { buf[n] <- o[i]; n += 1; i += 1; }
+    i <- 0;
+    $while (i < 4) { buf[n] <- ((p >&s (8 * i)) & 255) as uint8; n += 1; i += 1; }
+    i <- 0;
+    $while (i < id0.len && n < 500) { buf[n] <- id0[i]; n += 1; i += 1; }
+    $if (rev >= 4 && !meta) { buf[n] <- 255; buf[n + 1] <- 255; buf[n + 2] <- 255; buf[n + 3] <- 255; n += 4; }
+    pdf_md5(buf[0:n], h[0:16]);
+    $if (rev >= 3) {
+        r <- 0;
+        $while (r < 50) { pdf_md5(h[0:keybytes], h[0:16]); r += 1; }
+    }
+    i <- 0;
+    $while (i < keybytes) { key[i] <- h[i]; i += 1; }
+    $ret;
+}
+$fn:"pdf_crypt_user_check"(&[uint8] key, &[uint8] u, &[uint8] id0, uint64 rev) -> bool {
+    $var: Arr[uint8:64] buf; $var: Arr[uint8:16] h; $var: Arr[uint8:32] t; $var: Arr[uint8:16] k2; $var: uint64 i <- 0; $var: uint64 r <- 0; $var: uint64 j <- 0; $var: uint64 n <- 0;
+    $if (u.len < 16) { $ret false; }
+    $if (rev == 2) {
+        i <- 0; $while (i < 32) { t[i] <- pdf_pad[i]; i += 1; }
+        pdf_rc4(key, t[0:32]);
+        i <- 0; $while (i < 32) { $if (i >= u.len || t[i] != u[i]) { $ret false; } i += 1; }
+        $ret true;
+    }
+    i <- 0; $while (i < 32) { buf[i] <- pdf_pad[i]; i += 1; }
+    n <- 32; i <- 0;
+    $while (i < id0.len && n < 64) { buf[n] <- id0[i]; n += 1; i += 1; }
+    pdf_md5(buf[0:n], h[0:16]);
+    i <- 0; $while (i < 16) { t[i] <- h[i]; i += 1; }
+    r <- 0;
+    $while (r < 20) {
+        j <- 0; $while (j < key.len) { k2[j] <- key[j] ^ (r as uint8); j += 1; }
+        pdf_rc4(k2[0:key.len], t[0:16]);
+        r += 1;
+    }
+    i <- 0; $while (i < 16) { $if (t[i] != u[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"pdf_crypt_object_key"(uint64 mode, &[uint8] key, uint64 num, uint64 gen, &[uint8] out) -> uint64 {
+    $var: Arr[uint8:64] buf; $var: Arr[uint8:16] h; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 kl <- 0;
+    $while (i < key.len) { buf[n] <- key[i]; n += 1; i += 1; }
+    buf[n] <- (num & 255) as uint8; buf[n + 1] <- ((num >&s 8) & 255) as uint8; buf[n + 2] <- ((num >&s 16) & 255) as uint8; buf[n + 3] <- (gen & 255) as uint8; buf[n + 4] <- ((gen >&s 8) & 255) as uint8; n += 5;
+    $if (mode == 2) { buf[n] <- 0x73; buf[n + 1] <- 0x41; buf[n + 2] <- 0x6C; buf[n + 3] <- 0x54; n += 4; }
+    pdf_md5(buf[0:n], h[0:16]);
+    kl <- key.len + 5;
+    $if (kl > 16) { kl <- 16; }
+    i <- 0; $while (i < kl) { out[i] <- h[i]; i += 1; }
+    $ret kl;
+}
+$fn:"pdf_crypt_stream"(uint64 mode, &[uint8] key, uint64 num, uint64 gen, &[uint8] buf, &uint64 len) -> int64 {
+    $var: Arr[uint8:16] ok; $var: uint64 kl <- pdf_crypt_object_key(mode, key, num, gen, ok[0:16]); $var: uint64 n <- buf.len; $var: uint64 pad <- 0; $var: uint64 i <- 0; $var: int64 st <- 0; $var: Arr[uint8:16] iv;
+    $if (mode == 1) { pdf_rc4(ok[0:kl], buf); *len <- n; $ret 0; }
+    $if (mode == 2) {
+        $if (n < 32 || n % 16 != 0) { $ret ERR_DOC_WRONG_PASSWORD; }
+        st <- pdf_aes_cbc_decrypt_inplace(ok[0:kl], buf[0:n]);
+        $if (st != 0) { $ret ERR_DOC_ENCRYPTION_UNSUPPORTED; }
+        n -= 16;
+        i <- 0; $while (i < n) { buf[i] <- buf[i + 16]; i += 1; }
+        pad <- buf[n - 1] as uint64;
+        $if (pad == 0 || pad > 16 || pad > n) { $ret ERR_DOC_WRONG_PASSWORD; }
+        *len <- n - pad; $ret 0;
+    }
+    $ret ERR_DOC_ENCRYPTION_UNSUPPORTED;
+}
+$fn:"pdf_crypt_encrypt"(uint64 mode, &[uint8] key, uint64 num, uint64 gen, &[uint8] src, &[uint8] dst, &uint64 len) -> int64 {
+    $var: Arr[uint8:16] ok; $var: uint64 kl <- pdf_crypt_object_key(mode, key, num, gen, ok[0:16]); $var: uint64 i <- 0; $var: Arr[uint8:32] dg; $var: Arr[uint8:16] iv; $var: uint64 padn <- 0; $var: uint64 total <- 0;
+    $var: Arr[uint8:64] seed; $var: Sha256 sh; $var: int64 st <- 0;
+    $if (mode == 1) {
+        $if (dst.len < src.len) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+        i <- 0; $while (i < src.len) { dst[i] <- src[i]; i += 1; }
+        pdf_rc4(ok[0:kl], dst[0:src.len]); *len <- src.len; $ret 0;
+    }
+    $if (mode == 2) {
+        padn <- 16 - (src.len % 16); total <- 16 + src.len + padn;
+        $if (dst.len < total) { $ret ERR_DOC_RESOURCE_LIMIT_EXCEEDED; }
+        hash_sha256_init(&sh);
+        hash_sha256_update(&sh, key); hash_sha256_update(&sh, ok[0:kl]); hash_sha256_update(&sh, src);
+        hash_sha256_finish(&sh, dg[0:32]);
+        i <- 0; $while (i < 16) { iv[i] <- dg[i]; dst[i] <- dg[i]; i += 1; }
+        i <- 0; $while (i < src.len) { dst[16 + i] <- src[i]; i += 1; }
+        i <- 0; $while (i < padn) { dst[16 + src.len + i] <- padn as uint8; i += 1; }
+        st <- pdf_aes_cbc_encrypt_inplace(ok[0:kl], dst[0:total]);
+        $if (st != 0) { $ret ERR_DOC_ENCRYPTION_UNSUPPORTED; }
+        *len <- total; $ret 0;
+    }
+    $ret ERR_DOC_ENCRYPTION_UNSUPPORTED;
+}
+# buf = iv (16 bytes) + ciphertext blocks; the plaintext blocks replace the ciphertext in buf[16:], the iv stays in front
+$fn:"pdf_aes_cbc_decrypt_inplace"(&[uint8] key, &[uint8] buf) -> int64 {
+    $var: AesKey k; $var: Arr[uint8:16] prev; $var: Arr[uint8:16] cur; $var: int64 st <- aes_key_init(&k, key); $var: uint64 i <- 16; $var: uint64 j <- 0;
+    $if (st != 0) { $ret st; }
+    $while (j < 16) { prev[j] <- buf[j]; j += 1; }
+    $while (i + 16 <= buf.len) {
+        j <- 0; $while (j < 16) { cur[j] <- buf[i + j]; j += 1; }
+        aes_decrypt_block(&k, buf[i:i + 16], buf[i:i + 16]);
+        j <- 0; $while (j < 16) { buf[i + j] <- buf[i + j] ^ prev[j]; prev[j] <- cur[j]; j += 1; }
+        i += 16;
+    }
+    aes_key_wipe(&k);
+    $ret 0;
+}
+# buf = iv (16 bytes) + plaintext blocks (already padded); the blocks after the iv are encrypted in place
+$fn:"pdf_aes_cbc_encrypt_inplace"(&[uint8] key, &[uint8] buf) -> int64 {
+    $var: AesKey k; $var: int64 st <- aes_key_init(&k, key); $var: uint64 i <- 16; $var: uint64 j <- 0;
+    $if (st != 0) { $ret st; }
+    $while (i + 16 <= buf.len) {
+        j <- 0; $while (j < 16) { buf[i + j] <- buf[i + j] ^ buf[i - 16 + j]; j += 1; }
+        aes_encrypt_block(&k, buf[i:i + 16], buf[i:i + 16]);
+        i += 16;
+    }
+    aes_key_wipe(&k);
+    $ret 0;
+}

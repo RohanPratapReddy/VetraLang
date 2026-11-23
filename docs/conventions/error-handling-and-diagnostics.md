@@ -1765,7 +1765,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | `E9700`-`E9899` | Network / process / security / distribution engines (E9701 TinyPtrOutOfRange) | 107 | assigned |
 | `E9900`-`E9979` | Unified compute and memory: backend targets, scheduling, residency, command routing, device and kernel secur | 29 | assigned |
 | `E9980`-`E9999` | - | 1 | reserved |
-| `E10000`-`E11999` | Systems, backend, devtools, non-std (ProcessError E10101..E10130, kernel, bus, daemon, backend, devtools,  | 1216 | assigned |
+| `E10000`-`E11999` | Systems, backend, devtools, non-std (ProcessError E10101..E10130, kernel, bus, daemon, backend, devtools,  | 1215 | assigned |
 | `E12000`-`E12599` | Math, numerics, linear algebra, signals, science | 54 | assigned |
 | `E12600`-`E12979` | - | 1 | reserved |
 | `E12980`-`E12999` | - | 1 | reserved |
@@ -1849,10 +1849,10 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 68 | `platform/vvm/vbf_interpreter/base` | 11 | 6 | 9460-9470 |
 | 69 | `std/backend/api` | 21 | 21 | 10410-10430 |
 | 70 | `std/backend/backend` | 31 | 30 | 10380-10410 |
-| 71 | `std/backend/desktop` | 21 | 21 | 10500-10520 |
-| 72 | `std/backend/fullstack` | 16 | 16 | 10480-10495 |
-| 73 | `std/backend/orm_auth` | 31 | 30 | 10430-10460 |
-| 74 | `std/backend/workers` | 21 | 19 | 10460-10480 |
+| 71 | `std/backend/desktop` | 20 | 20 | 10500-10519 |
+| 72 | `std/backend/fullstack` | 15 | 15 | 10480-10494 |
+| 73 | `std/backend/orm_auth` | 30 | 29 | 10430-10459 |
+| 74 | `std/backend/workers` | 20 | 20 | 10460-10479 |
 | 75 | `std/cache/cache` | 13 | 13 | 14600-14699 |
 | 76 | `std/core/algorithms/base` | 15 | 15 | 13380-13394 |
 | 77 | `std/core/algorithms/base/graph` | 29 | 29 | 8130-8158 |
@@ -1946,7 +1946,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 165 | `std/devtools/debugger/print_inspect` | 8 | 8 | 11416-11423 |
 | 166 | `std/devtools/debugger/step_debug` | 8 | 8 | 11400-11407 |
 | 167 | `std/devtools/debugger/step_debug/enhanced` | 8 | 8 | 11408-11415 |
-| 168 | `std/devtools/devtools` | 20 | 19 | 10520-10539 |
+| 168 | `std/devtools/devtools` | 20 | 20 | 10520-10539 |
 | 169 | `std/devtools/editor_support/editor_widget` | 4 | 4 | 11942-11945 |
 | 170 | `std/devtools/editor_support/language_server` | 7 | 7 | 11934-11940 |
 | 171 | `std/devtools/editor_support/semantic_token` | 6 | 6 | 11950-11955 |
@@ -1997,7 +1997,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 216 | `std/devtools/webui` | 20 | 20 | 10640-10659 |
 | 217 | `std/file/archive_bundle` | 15 | 15 | 8740-8757 |
 | 218 | `std/file/csv_tsv` | 10 | 10 | 8620-8638 |
-| 219 | `std/file/excel` | 21 | 21 | 8760-8780 |
+| 219 | `std/file/excel` | 21 | 20 | 8760-8780 |
 | 220 | `std/file/external_store_formats` | 11 | 10 | 8890-8900 |
 | 221 | `std/file/geospatial_formats` | 4 | 0 | 1-4 |
 | 222 | `std/file/json_jsonl` | 9 | 9 | 8600-8614 |
@@ -2007,7 +2007,7 @@ The binary `platform/vre/registry/err.vrg` is the source of truth of this regist
 | 226 | `std/file/notebook_cells` | 2 | 0 | 1-2 |
 | 227 | `std/file/object_store` | 4 | 0 | 1-4 |
 | 228 | `std/file/parquet_arrow` | 21 | 21 | 8700-8720 |
-| 229 | `std/file/pdf_docx` | 21 | 19 | 8780-8800 |
+| 229 | `std/file/pdf_docx` | 20 | 20 | 8780-8799 |
 | 230 | `std/file/sqlite_hdf_five_binary` | 21 | 19 | 8720-8740 |
 | 231 | `std/file/text_markdown` | 4 | 4 | 8680-8691 |
 | 232 | `std/file/xml_html` | 7 | 7 | 8640-8656 |

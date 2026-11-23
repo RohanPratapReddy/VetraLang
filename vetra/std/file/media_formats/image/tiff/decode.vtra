@@ -1,0 +1,191 @@
+$lang: 1;
+# decode.vtra : TIFF decoder of the first image directory into RGBA (eight bits per channel), both byte orders.
+# Supported: compression none, LZW (MSB first, early change), PackBits, deflate (codes eight and 32946); predictor two (eight bit); photometric white is zero, black is zero,
+# RGB, palette; one, two, four, eight and sixteen bits per sample; one, three or four samples (the fourth is alpha); chunky planar configuration; strips.
+#   mf_tiff_decode(&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64
+#     work needs the raw image: h * ceil(w * bits * samples / 8) bytes; ERR_MEDIA_INVALID_MAGIC, _TRUNCATED, _CORRUPT_STREAM, _UNSUPPORTED_CODEC (tiles, JPEG, planar, other layouts),
+#     _DECODE_BOMB_BLOCKED (sizes over max_bytes, dst or work)
+$import: $sc::compress::flate::zlib_gzip;
+$import: $sc::compress::errors;
+$import: ../../errors;
+$import: ../../core;
+$import: ../common;
+
+$fn:"tif_u16"(&[uint8] b, uint64 o, bool le) -> uint64 { $if (le) { $ret mf_le16(b, o); } $ret mf_be16(b, o); }
+$fn:"tif_u32"(&[uint8] b, uint64 o, bool le) -> uint64 { $if (le) { $ret mf_le32(b, o); } $ret mf_be32(b, o); }
+# value k of the tag whose directory entry is at e (short or long); 0xFFFFFFFFFFFF when out of range
+$fn:"tif_value"(&[uint8] b, uint64 e, bool le, uint64 k) -> uint64 {
+    $var: uint64 typ <- tif_u16(b, e + 2, le); $var: uint64 cnt <- tif_u32(b, e + 4, le); $var: uint64 sz <- 0; $var: uint64 base <- e + 8;
+    $if (typ == 3) { sz <- 2; } $else { $if (typ == 4) { sz <- 4; } $else { $if (typ == 1) { sz <- 1; } $else { $ret 0xFFFFFFFFFFFF; } } }
+    $if (k >= cnt) { $ret 0xFFFFFFFFFFFF; }
+    $if (cnt * sz > 4) { base <- tif_u32(b, e + 8, le); }
+    $if (base + (k + 1) * sz > b.len) { $ret 0xFFFFFFFFFFFF; }
+    $if (sz == 1) { $ret b[base + k] as uint64; }
+    $if (sz == 2) { $ret tif_u16(b, base + k * 2, le); }
+    $ret tif_u32(b, base + k * 4, le);
+}
+$fn:"tif_find"(&[uint8] b, uint64 ifd, uint64 n, bool le, uint64 tag) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (tif_u16(b, ifd + 2 + i * 12, le) == tag) { $ret ifd + 2 + i * 12; } i += 1; }
+    $ret 0;
+}
+$fn:"tif_packbits"(&[uint8] s, uint64 from, uint64 to, &[uint8] out, uint64 at, uint64 limit) -> int64 {
+    $var: uint64 p <- from; $var: uint64 o <- at; $var: uint64 c <- 0; $var: uint64 k <- 0;
+    $while (p < to && o < limit) {
+        c <- s[p] as uint64; p += 1;
+        $if (c < 128) {
+            c += 1; $if (p + c > to || o + c > limit) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+            k <- 0; $while (k < c) { out[o + k] <- s[p + k]; k += 1; }
+            p += c; o += c;
+        } $else {
+            $if (c != 128) {
+                c <- 257 - c; $if (p >= to || o + c > limit) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                k <- 0; $while (k < c) { out[o + k] <- s[p]; k += 1; }
+                p += 1; o += c;
+            }
+        }
+    }
+    $if (o != limit) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $ret 0;
+}
+# TIFF LZW (MSB first, 9 to 12 bit codes, one code early width change)
+$fn:"tif_lzw"(&[uint8] s, uint64 from, uint64 to, &[uint8] out, uint64 at, uint64 limit) -> int64 {
+    $var: Arr[uint16:4096] prefix; $var: Arr[uint8:4096] suffix; $var: Arr[uint8:4096] stack;
+    $var: uint64 p <- from; $var: uint64 acc <- 0; $var: uint64 nb <- 0; $var: uint64 width <- 9; $var: uint64 next <- 258; $var: uint64 old <- 4096; $var: uint64 code <- 0;
+    $var: uint64 o <- at; $var: uint64 sp <- 0; $var: uint64 cur <- 0; $var: uint64 first <- 0; $var: uint64 i <- 0;
+    $while (i < 256) { prefix[i] <- 0; suffix[i] <- i as uint8; i += 1; }
+    $while (o < limit) {
+        $while (nb < width) { $if (p >= to) { $ret ERR_MEDIA_TRUNCATED; } acc <- ((acc <&s 8) | (s[p] as uint64)) & 0xFFFFFF; p += 1; nb += 8; }
+        code <- (acc >&s (nb - width)) & ((1 <&s width) - 1); nb -= width;
+        $if (code == 257) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (code == 256) { next <- 258; width <- 9; old <- 4096; }
+        $else {
+            $if (old == 4096) {
+                $if (code >= 256) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                out[o] <- code as uint8; o += 1; first <- code; old <- code;
+            } $else {
+                $if (code > next) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                cur <- code; sp <- 0;
+                $if (code == next) { stack[sp] <- first as uint8; sp += 1; cur <- old; }
+                $while (cur >= 256) {
+                    $if (cur < 258 || cur >= next || sp >= 4095) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                    stack[sp] <- suffix[cur]; sp += 1; cur <- prefix[cur] as uint64;
+                }
+                stack[sp] <- cur as uint8; sp += 1; first <- cur;
+                $while (sp > 0 && o < limit) { sp -= 1; out[o] <- stack[sp]; o += 1; }
+                $if (next < 4096) {
+                    prefix[next] <- old as uint16; suffix[next] <- first as uint8; next += 1;
+                    $if (next + 1 == (1 <&s width) && width < 12) { width += 1; }
+                }
+                old <- code;
+            }
+        }
+    }
+    $ret 0;
+}
+$fn:"mf_tiff_decode"(&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64 {
+    $var: bool le <- true; $var: uint64 ifd <- 0; $var: uint64 n <- 0; $var: uint64 e <- 0; $var: uint64 wd <- 0; $var: uint64 ht <- 0; $var: uint64 bps <- 8; $var: uint64 comp <- 1;
+    $var: uint64 photo <- 1; $var: uint64 spp <- 1; $var: uint64 rps <- 0; $var: uint64 pred <- 1; $var: uint64 planar <- 1; $var: uint64 extra <- 0; $var: uint64 rb <- 0;
+    $var: uint64 nstrips <- 0; $var: uint64 s <- 0; $var: uint64 so <- 0; $var: uint64 sc <- 0; $var: uint64 rows <- 0; $var: uint64 row0 <- 0; $var: uint64 want <- 0;
+    $var: uint64 y <- 0; $var: uint64 x <- 0; $var: uint64 o <- 0; $var: uint64 r <- 0; $var: uint64 g <- 0; $var: uint64 b <- 0; $var: uint64 a <- 255; $var: uint64 v <- 0; $var: uint64 k <- 0;
+    $var: uint64 pal <- 0; $var: uint64 npal <- 0; $var: uint64 ol <- 0; $var: uint64 ie <- 0; $var: uint64 i <- 0; $var: uint64 bit <- 0; $var: uint64 ch <- 0; $var: uint64 bpp <- 0;
+    $var: int64 st <- 0;
+    $if (src.len < 8) { $ret ERR_MEDIA_TRUNCATED; }
+    $if (src[0] == 'I' && src[1] == 'I') { le <- true; } $else { $if (src[0] == 'M' && src[1] == 'M') { le <- false; } $else { $ret ERR_MEDIA_INVALID_MAGIC; } }
+    $if (tif_u16(src, 2, le) != 42) { $ret ERR_MEDIA_INVALID_MAGIC; }
+    ifd <- tif_u32(src, 4, le);
+    $if (ifd + 2 > src.len) { $ret ERR_MEDIA_TRUNCATED; }
+    n <- tif_u16(src, ifd, le);
+    $if (ifd + 2 + n * 12 > src.len || n == 0) { $ret ERR_MEDIA_TRUNCATED; }
+    e <- tif_find(src, ifd, n, le, 256); $if (e == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; } wd <- tif_value(src, e, le, 0);
+    e <- tif_find(src, ifd, n, le, 257); $if (e == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; } ht <- tif_value(src, e, le, 0);
+    e <- tif_find(src, ifd, n, le, 258); $if (e != 0) { bps <- tif_value(src, e, le, 0); }
+    e <- tif_find(src, ifd, n, le, 259); $if (e != 0) { comp <- tif_value(src, e, le, 0); }
+    e <- tif_find(src, ifd, n, le, 262); $if (e == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; } photo <- tif_value(src, e, le, 0);
+    e <- tif_find(src, ifd, n, le, 277); $if (e != 0) { spp <- tif_value(src, e, le, 0); }
+    e <- tif_find(src, ifd, n, le, 278); $if (e != 0) { rps <- tif_value(src, e, le, 0); }
+    e <- tif_find(src, ifd, n, le, 284); $if (e != 0) { planar <- tif_value(src, e, le, 0); }
+    e <- tif_find(src, ifd, n, le, 317); $if (e != 0) { pred <- tif_value(src, e, le, 0); }
+    $if (wd == 0 || ht == 0 || wd == 0xFFFFFFFFFFFF || ht == 0xFFFFFFFFFFFF) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (wd > 65535 || ht > 65535 || wd * ht > max_bytes // 4 || wd * ht * 4 > dst.len) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    $if (tif_find(src, ifd, n, le, 322) != 0 || planar != 1 || (comp != 1 && comp != 5 && comp != 8 && comp != 32946 && comp != 32773)) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if (bps != 1 && bps != 2 && bps != 4 && bps != 8 && bps != 16) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if (spp != 1 && spp != 3 && spp != 4) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if ((photo == 2 && spp < 3) || (photo != 2 && spp != 1) || photo > 3) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if ((photo == 2 || spp > 1) && bps < 8) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if (pred != 1 && (pred != 2 || bps != 8)) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if (rps == 0 || rps > ht) { rps <- ht; }
+    rb <- (wd * bps * spp + 7) // 8;
+    $if (rb * ht > work.len || rb * ht > max_bytes) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    nstrips <- (ht + rps - 1) // rps;
+    e <- tif_find(src, ifd, n, le, 273); $if (e == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (tif_u32(src, e + 4, le) != nstrips) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $var: uint64 ecnt <- e;
+    $var: uint64 ebc <- tif_find(src, ifd, n, le, 279);
+    $if (ebc == 0 || tif_u32(src, ebc + 4, le) != nstrips) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    s <- 0;
+    $while (s < nstrips) {
+        so <- tif_value(src, ecnt, le, s); sc <- tif_value(src, ebc, le, s);
+        $if (so == 0xFFFFFFFFFFFF || sc == 0xFFFFFFFFFFFF) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (so > src.len || sc > src.len - so) { $ret ERR_MEDIA_TRUNCATED; }
+        row0 <- s * rps; rows <- rps; $if (row0 + rows > ht) { rows <- ht - row0; }
+        want <- rows * rb;
+        $if (comp == 1) {
+            $if (sc < want) { $ret ERR_MEDIA_TRUNCATED; }
+            i <- 0; $while (i < want) { work[row0 * rb + i] <- src[so + i]; i += 1; }
+        }
+        $if (comp == 32773) { st <- tif_packbits(src, so, so + sc, work, row0 * rb, row0 * rb + want); $if (st != 0) { $ret st; } }
+        $if (comp == 5) { st <- tif_lzw(src, so, so + sc, work, row0 * rb, row0 * rb + want); $if (st != 0) { $ret st; } }
+        $if (comp == 8 || comp == 32946) {
+            st <- compress_zlib_decompress(src[so:so + sc], work[row0 * rb:row0 * rb + want], "", want, &ie, &ol);
+            $if (st != 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+            $if (ol != want) { $ret ERR_MEDIA_TRUNCATED; }
+        }
+        $if (pred == 2) {
+            y <- 0;
+            $while (y < rows) {
+                x <- spp;
+                $while (x < wd * spp) { work[(row0 + y) * rb + x] <- ((work[(row0 + y) * rb + x] as uint64 + work[(row0 + y) * rb + x - spp] as uint64) & 255) as uint8; x += 1; }
+                y += 1;
+            }
+        }
+        s += 1;
+    }
+    $if (photo == 3) {
+        e <- tif_find(src, ifd, n, le, 320); $if (e == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        npal <- 1 <&s bps; $if (bps > 8 || tif_u32(src, e + 4, le) != npal * 3) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        pal <- e;
+    }
+    y <- 0;
+    $while (y < ht) {
+        x <- 0;
+        $while (x < wd) {
+            o <- (y * wd + x) * 4; a <- 255;
+            $if (spp == 1) {
+                bit <- x * bps;
+                $if (bps == 16) { v <- tif_u16(work, y * rb + x * 2, le) >&s 8; }
+                $if (bps == 8) { v <- work[y * rb + x] as uint64; }
+                $if (bps < 8) { v <- ((work[y * rb + bit // 8] as uint64) >&s (8 - bps - bit % 8)) & ((1 <&s bps) - 1); }
+                $if (photo == 3) {
+                    r <- tif_value(src, pal, le, v) >&s 8; g <- tif_value(src, pal, le, npal + v) >&s 8; b <- tif_value(src, pal, le, 2 * npal + v) >&s 8;
+                } $else {
+                    $if (bps < 8) { v <- v * 255 // ((1 <&s bps) - 1); }
+                    $if (photo == 0) { v <- 255 - v; }
+                    r <- v; g <- v; b <- v;
+                }
+            } $else {
+                ch <- 0;
+                $while (ch < spp) {
+                    $if (bps == 16) { v <- tif_u16(work, y * rb + (x * spp + ch) * 2, le) >&s 8; } $else { v <- work[y * rb + x * spp + ch] as uint64; }
+                    $if (ch == 0) { r <- v; } $if (ch == 1) { g <- v; } $if (ch == 2) { b <- v; } $if (ch == 3) { a <- v; }
+                    ch += 1;
+                }
+            }
+            dst[o] <- r as uint8; dst[o + 1] <- g as uint8; dst[o + 2] <- b as uint8; dst[o + 3] <- a as uint8;
+            x += 1;
+        }
+        y += 1;
+    }
+    *w <- wd; *h <- ht;
+    $ret 0;
+}

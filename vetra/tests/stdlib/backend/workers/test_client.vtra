@@ -1,0 +1,39 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::workers;
+$import: $sb::backend;
+$import: $sn::net;
+
+$buf[uint8:8192] g_o;
+$fn:"app"(&BkeCtx c) -> int64 {
+    $if (net_eq(bke_ctx_path(c), "/echo")) { $ret bke_ctx_reply(c, 200, "text/plain", c.body); }
+    $if (net_eq(bke_ctx_path(c), "/denied")) { $ret ERR_BACKEND_RATE_LIMITED; }
+    $ret bke_ctx_reply(c, 200, "text/plain", "home");
+}
+$fn:"call"(&BkeStack s, str req, uint64 now, &uint64 n, &uint64 st) -> int64 { $ret bwk_test_client(s, &app, req, now, g_o[0:8192], n, st); }
+$fn:"has"(&[uint8] hay, str needle) -> bool {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: bool m <- true;
+    $while (i + needle.len <= hay.len) {
+        m <- true; j <- 0;
+        $while (j < needle.len) { $if (hay[i + j] != needle[j]) { m <- false; $break; } j += 1; }
+        $if (m) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+$fn:"main"() -> int64 {
+    $var: BkeStack s; $var: uint64 n <- 0; $var: uint64 st <- 0;
+    tk_init();
+    bke_stack_init(&s);
+    tk_check("get", call(&s, "GET / HTTP/1.1\r\nHost: t\r\n\r\n", 1700000000000, &n, &st) == 0 && st == 200 && has(g_o[0:n], "\r\n\r\nhome") && has(g_o[0:n], "Date: Tue, 14 Nov 2023 22:13:20 GMT\r\n"));
+    tk_check("post_chunked", call(&s, "POST /echo HTTP/1.1\r\nHost: t\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", 0, &n, &st) == 0 && st == 200 && has(g_o[0:n], "\r\n\r\nabcde"));
+    tk_check("handler_status", call(&s, "GET /denied HTTP/1.1\r\nHost: t\r\n\r\n", 0, &n, &st) == 0 && st == 429);
+    tk_check("smuggling_answered_400", call(&s, "POST /echo HTTP/1.1\r\nHost: t\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", 0, &n, &st) == 0 && st == 400 && has(g_o[0:n], "Connection: close"));
+    tk_check("traversal_403", call(&s, "GET /../x HTTP/1.1\r\nHost: t\r\n\r\n", 0, &n, &st) == 0 && st == 403);
+    tk_check("incomplete", call(&s, "GET / HTTP/1.1\r\nHost: t\r\n", 0, &n, &st) == ERR_WORKERS_TASK_SERIALIZATION_FAILED && call(&s, "POST /echo HTTP/1.1\r\nHost: t\r\nContent-Length: 9\r\n\r\nabc", 0, &n, &st) == ERR_WORKERS_TASK_SERIALIZATION_FAILED);
+    tk_check("head", call(&s, "HEAD / HTTP/1.1\r\nHost: t\r\n\r\n", 0, &n, &st) == 0 && st == 200 && !has(g_o[0:n], "home") && has(g_o[0:n], "Content-Length: 4"));
+    bke_stack_rate_limit(&s, 1, 1);
+    tk_check("middleware_with_clock", call(&s, "GET / HTTP/1.1\r\nHost: t\r\n\r\n", 5000, &n, &st) == 0 && st == 200 && call(&s, "GET / HTTP/1.1\r\nHost: t\r\n\r\n", 5000, &n, &st) == 0 && st == 429 && call(&s, "GET / HTTP/1.1\r\nHost: t\r\n\r\n", 6000, &n, &st) == 0 && st == 200);
+    tk_check("short_out", bwk_test_client(&s, &app, "GET / HTTP/1.1\r\nHost: t\r\n\r\n", 9000, g_o[0:10], &n, &st) == ERR_WORKERS_TASK_SERIALIZATION_FAILED);
+    $ret tk_finish();
+}

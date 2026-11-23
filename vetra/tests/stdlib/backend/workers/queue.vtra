@@ -1,0 +1,95 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::workers;
+$import: $sc::os_services;
+$import: $sn::net;
+
+$static: BwkQueue g_q;
+$static: BwkQueue g_q2;
+$static: BwkPool g_pool;
+$buf[uint64:4] g_hand;
+$fn:"handler_ok"(&[uint8] p) -> int64 { g_hand[0] <- g_hand[0] + 1; $ret 0; }
+$fn:"handler_flaky"(&[uint8] p) -> int64 { g_hand[1] <- g_hand[1] + 1; $if (p.len == 1 && p[0] == 'x') { $ret 5; } $ret 0; }
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:64] o; $var: uint64 len <- 0; $var: uint64 id <- 0; $var: uint64 id2 <- 0; $var: uint64 at <- 0; $var: uint64 retry <- 0; $var: uint64 r <- 0; $var: uint64 f <- 0; $var: uint64 d <- 0; $var: uint64 cnt <- 0; $var: uint64 gid <- 0; $var: uint64 i <- 0; $var: uint64 k <- 0; $var: uint64 ok <- 0;
+    tk_init();
+    bwk_queue_init(&g_q, 100, 2, 1000, 500);
+    tk_check("enqueue_reserve", bwk_queue_enqueue(&g_q, "low", 1, 2, "", 0, &id) == 0 && bwk_queue_enqueue(&g_q, "high", 9, 2, "", 0, &id2) == 0 && bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id, &at) == 0 && net_eq(o[0:len], "high") && id == id2 && at == 1);
+    tk_check("priority_then_fifo", bwk_queue_enqueue(&g_q, "low2", 1, 2, "", 0, &id2) == 0 && bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id2, &at) == 0 && net_eq(o[0:len], "low") && bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id2, &at) == 0 && net_eq(o[0:len], "low2") && bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id2, &at) == 0 && id2 == 0);
+    # visibility timeout: all three are in flight; at 500 they come back, high first
+    tk_check("visibility_redelivery", bwk_queue_reserve(&g_q, 499, o[0:64], &len, &id2, &at) == 0 && id2 == 0 && bwk_queue_reserve(&g_q, 500, o[0:64], &len, &id2, &at) == 0 && net_eq(o[0:len], "high") && at == 2);
+    tk_check("ack", bwk_queue_ack(&g_q, id2) == 0 && bwk_queue_ack(&g_q, id2) == ERR_WORKERS_UNKNOWN_TASK && bwk_queue_ack(&g_q, 12345) == ERR_WORKERS_UNKNOWN_TASK);
+    # nack: backoff of the execution count (initial 100, factor 2): execution 2 waits 200
+    tk_check("nack_backoff", bwk_queue_reserve(&g_q, 500, o[0:64], &len, &id, &at) == 0 && at == 2 && bwk_queue_nack(&g_q, id, 500, &retry) == 0 && retry == 700 && bwk_queue_reserve(&g_q, 699, o[0:64], &len, &id2, &at) == 0 && id2 != id);
+    # retries used up: max_retries 2 means three executions, then the dead letter queue
+    bwk_queue_init(&g_q, 100, 2, 1000, 500);
+    bwk_queue_enqueue(&g_q, "t", 5, 2, "", 0, &id);
+    bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id2, &at); bwk_queue_nack(&g_q, id, 0, &retry);
+    bwk_queue_reserve(&g_q, 1000, o[0:64], &len, &id2, &at); bwk_queue_nack(&g_q, id, 1000, &retry);
+    bwk_queue_reserve(&g_q, 5000, o[0:64], &len, &id2, &at);
+    tk_check("moved_to_dlq", at == 3 && bwk_queue_nack(&g_q, id, 5000, &retry) == ERR_WORKERS_TASK_MOVED_TO_DLQ);
+    bwk_queue_stats(&g_q, &r, &f, &d);
+    tk_check("stats_dead", r == 0 && f == 0 && d == 1 && bwk_dlq_peek(&g_q, 0, &id2, &at, &cnt) && id2 == id && at == (ERR_WORKERS_TASK_MOVED_TO_DLQ as uint64) && cnt == 3 && !bwk_dlq_peek(&g_q, 1, &id2, &at, &cnt));
+    tk_check("replay_unknown", bwk_dlq_replay(&g_q, 999, 6000, &cnt) == ERR_WORKERS_UNKNOWN_TASK);
+    tk_check("replay_dead", bwk_dlq_replay(&g_q, id, 6000, &cnt) == 0 && cnt == 1 && bwk_queue_reserve(&g_q, 6000, o[0:64], &len, &id2, &at) == 0 && id2 == id && at == 1);
+    # a task that times out in flight past its executions goes to the dead letter queue
+    bwk_queue_init(&g_q, 100, 2, 1000, 500);
+    bwk_queue_enqueue(&g_q, "t", 5, 0, "", 0, &id);
+    bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id2, &at);
+    tk_check("timeout_to_dlq", bwk_queue_reserve(&g_q, 500, o[0:64], &len, &id2, &at) == 0 && id2 == 0 && bwk_dlq_peek(&g_q, 0, &id2, &at, &cnt) && at == (ERR_WORKERS_TASK_TIMEOUT as uint64));
+    # unique keys, revoke, limits
+    bwk_queue_init(&g_q, 100, 2, 1000, 500);
+    tk_check("unique_key", bwk_queue_enqueue(&g_q, "a", 1, 1, "job-1", 0, &id) == 0 && bwk_queue_enqueue(&g_q, "b", 1, 1, "job-1", 0, &id2) == ERR_WORKERS_DUPLICATE_TASK && bwk_queue_enqueue(&g_q, "b", 1, 1, "job-2", 0, &id2) == 0);
+    tk_check("revoke", bwk_queue_revoke(&g_q, id) == 0 && bwk_queue_revoke(&g_q, id) == ERR_WORKERS_UNKNOWN_TASK && bwk_queue_enqueue(&g_q, "a", 1, 1, "job-1", 0, &id) == 0);
+    bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id2, &at);
+    tk_check("revoke_in_flight", bwk_queue_revoke(&g_q, id2) == ERR_WORKERS_TASK_REVOKED);
+    tk_check("small_buffer_keeps_task", bwk_queue_reserve(&g_q, 0, o[0:0], &len, &id2, &at) == ERR_WORKERS_TASK_SERIALIZATION_FAILED && bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id2, &at) == 0 && id2 != 0);
+    bwk_queue_init(&g_q, 100, 2, 1000, 500); i <- 0; ok <- 0;
+    $while (i < 65) { $if (bwk_queue_enqueue(&g_q, "p", 1, 1, "", 0, &id) == 0) { ok += 1; } i += 1; }
+    tk_check("slots_full", ok == 64 && bwk_queue_enqueue(&g_q, "p", 1, 1, "", 0, &id) == ERR_WORKERS_RATE_LIMITED);
+    bwk_queue_init(&g_q, 100, 2, 1000, 500);
+    tk_check("payload_too_big", bwk_queue_enqueue(&g_q, g_big(), 1, 1, "", 0, &id) == ERR_WORKERS_TASK_SERIALIZATION_FAILED);
+    # heap compaction: payloads of 3000 bytes in and out never run the 8 KiB heap dry
+    i <- 0; ok <- 0;
+    $while (i < 20) {
+        $if (bwk_queue_enqueue(&g_q, g_mid(), 1, 1, "", 0, &id) == 0) { ok += 1; }
+        bwk_queue_reserve(&g_q, 0, g_o4(), &len, &id2, &at); bwk_queue_ack(&g_q, id2);
+        i += 1;
+    }
+    tk_check("compaction", ok == 20);
+    # canvas group
+    bwk_queue_init(&g_q, 100, 2, 1000, 500);
+    tk_check("group", bwk_canvas_group(&g_q, "a\nb\nc", 1, 1, 0, &gid, &cnt) == 0 && cnt == 3 && bwk_canvas_group_pending(&g_q, gid) == 3);
+    bwk_queue_reserve(&g_q, 0, o[0:64], &len, &id, &at); bwk_queue_ack(&g_q, id);
+    tk_check("group_pending_drops", bwk_canvas_group_pending(&g_q, gid) == 2 && bwk_canvas_group_pending(&g_q, 0) == 0);
+    # snapshot round trip and corruption
+    os_sys_unlink("bwk_q_snap.bin\0"); os_sys_unlink("bwk_q_snap.tmp\0");
+    tk_check("save", bwk_queue_save(&g_q, "bwk_q_snap.bin\0", "bwk_q_snap.tmp\0") == 0);
+    bwk_queue_init(&g_q2, 1, 1, 1, 1);
+    tk_check("load", bwk_queue_load(&g_q2, "bwk_q_snap.bin\0") == 0 && bwk_queue_reserve(&g_q2, 0, o[0:64], &len, &id2, &at) == 0 && net_eq(o[0:len], "b"));
+    tk_check("load_missing", bwk_queue_load(&g_q2, "bwk_q_none.bin\0") == ERR_WORKERS_BROKER_UNREACHABLE);
+    flip("bwk_q_snap.bin\0");
+    bwk_queue_init(&g_q2, 1, 1, 1, 1);
+    tk_check("load_corrupt_refused", bwk_queue_load(&g_q2, "bwk_q_snap.bin\0") == ERR_WORKERS_TASK_SERIALIZATION_FAILED && g_q2.next_id == 1);
+    os_sys_unlink("bwk_q_snap.bin\0"); os_sys_unlink("bwk_q_snap.tmp\0");
+    # worker pool on real threads: 40 good tasks and 2 that always fail
+    bwk_queue_init(&g_q, 1, 1, 5, 100000); i <- 0;
+    $while (i < 40) { bwk_queue_enqueue(&g_q, "g", 1, 1, "", bwk_clock_wall_ms(), &id); i += 1; }
+    bwk_queue_enqueue(&g_q, "x", 1, 1, "", bwk_clock_wall_ms(), &id); bwk_queue_enqueue(&g_q, "x", 1, 1, "", bwk_clock_wall_ms(), &id);
+    tk_check("pool_bad_worker_count", bwk_pool_start(&g_pool, &g_q, &handler_flaky, 0) == ERR_WORKERS_UNKNOWN_TASK && bwk_pool_start(&g_pool, &g_q, &handler_flaky, 9) == ERR_WORKERS_UNKNOWN_TASK);
+    tk_check("pool_start", bwk_pool_start(&g_pool, &g_q, &handler_flaky, 4) == 0);
+    tk_check("pool_drain_stop", bwk_pool_stop(&g_pool, true) == 0 && bwk_pool_processed(&g_pool) == 40 && bwk_pool_failed(&g_pool) == 4 && g_hand[1] == 44);
+    bwk_queue_stats(&g_q, &r, &f, &d);
+    tk_check("pool_dead_letters", r == 0 && f == 0 && d == 2);
+    $ret tk_finish();
+}
+$buf[uint8:9000] g_bigbuf;
+$fn:"g_big"() -> &[uint8] { $ret g_bigbuf[0:9000]; }
+$fn:"g_mid"() -> &[uint8] { $ret g_bigbuf[0:3000]; }
+$buf[uint8:4096] g_out4;
+$fn:"g_o4"() -> &[uint8] { $ret g_out4[0:4096]; }
+$fn:"flip"(&[uint8] path0) {
+    $var: int64 fd <- os_sys_open(path0, 2, 0); $var: Arr[uint8:1] b;
+    os_sys_lseek(fd, 100, 0); os_sys_read(fd, b[0:1]); b[0] <- b[0] ^ 255; os_sys_lseek(fd, 100, 0); os_sys_write(fd, b[0:1]); os_sys_close(fd);
+    $ret;
+}

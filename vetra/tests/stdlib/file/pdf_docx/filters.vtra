@@ -1,0 +1,59 @@
+$lang: 9;
+# filters : PDF filters against the examples of ISO 32000 (LZW 7.4.4.2, RunLength, ASCII85, hex) and the PNG and TIFF predictors; hostile: bad A85 groups, truncated run lengths, LZW code beyond the table, output limits
+$import: $tk::testkit;
+$import: $sf::pdf_docx;
+$buf[uint8:64] o;
+$buf[uint8:16] lz;
+$fn:"same"(&[uint8] a, &[uint8] b) -> bool { $var: uint64 i <- 0; $if (a.len != b.len) { $ret false; } $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; } $ret true; }
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: int64 st <- 0;
+    tk_init();
+    st <- pdf_filter_hex("48656C6c6F>", o[0:64], &n);
+    tk_check("hex", st == 0 && same(o[0:n], "Hello"));
+    st <- pdf_filter_hex("4>", o[0:64], &n);
+    tk_check("hex_odd", st == 0 && n == 1 && o[0] == 0x40);
+    tk_check("hex_bad", pdf_filter_hex("4G>", o[0:64], &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL);
+    st <- pdf_filter_ascii_eighty_five("<~87cURD]i,\"Ebo7~>", o[0:64], &n);
+    tk_check("a85", st == 0 && same(o[0:n], "Hello World"));
+    st <- pdf_filter_ascii_eighty_five("9jqo^~>", o[0:64], &n);
+    tk_check("a85_plain", st == 0 && same(o[0:n], "Man "));
+    tk_check("a85_zero", pdf_filter_ascii_eighty_five("z~>", o[0:64], &n) == 0 && n == 4 && o[3] == 0);
+    tk_check("a85_bad", pdf_filter_ascii_eighty_five("s8W-!s~>", o[0:64], &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL && pdf_filter_ascii_eighty_five("9~>", o[0:64], &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL);
+    tk_check("a85_limit", pdf_filter_ascii_eighty_five("<~87cURD]i,\"Ebo7~>", o[0:4], &n) != 0);
+    # run length: copy 3 literal, repeat 'x' 4 times (257 - 253), end of data
+    lz[0] <- 2; lz[1] <- 'a'; lz[2] <- 'b'; lz[3] <- 'c'; lz[4] <- 253; lz[5] <- 'x'; lz[6] <- 128;
+    st <- pdf_filter_run_length(lz[0:7], o[0:64], &n);
+    tk_check("run_length", st == 0 && same(o[0:n], "abcxxxx"));
+    tk_check("run_length_cut", pdf_filter_run_length(lz[0:3], o[0:64], &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL);
+    # the LZW example of the standard: 45 45 45 45 45 65 45 45 45 66 <- 80 0B 60 50 22 0C 0C 85 01
+    lz[0] <- 0x80; lz[1] <- 0x0B; lz[2] <- 0x60; lz[3] <- 0x50; lz[4] <- 0x22; lz[5] <- 0x0C; lz[6] <- 0x0C; lz[7] <- 0x85; lz[8] <- 0x01;
+    st <- pdf_filter_lzw(lz[0:9], o[0:64], 1, &n);
+    tk_check("lzw", st == 0 && n == 10 && o[0] == 45 && o[4] == 45 && o[5] == 65 && o[6] == 45 && o[8] == 45 && o[9] == 66);
+    tk_check("lzw_limit", pdf_filter_lzw(lz[0:9], o[0:5], 1, &n) == ERR_DOC_RESOURCE_LIMIT_EXCEEDED);
+    # code 300 right after a clear is outside the table
+    lz[0] <- 0x80; lz[1] <- 0x0B; lz[2] <- 0x60; lz[3] <- 0x50; lz[4] <- 0x22; lz[5] <- 0x0C; lz[6] <- 0x0C; lz[7] <- 0x85; lz[8] <- 0x01;
+    lz[0] <- 0x80; lz[1] <- 0x4B; lz[2] <- 0x00;
+    tk_check("lzw_bad_code", pdf_filter_lzw(lz[0:3], o[0:64], 1, &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL);
+    # PNG up predictor over two rows of three bytes: row0 type 2 (up on zero row), row1 type 2 adds the row above
+    lz[0] <- 2; lz[1] <- 1; lz[2] <- 2; lz[3] <- 3; lz[4] <- 2; lz[5] <- 1; lz[6] <- 1; lz[7] <- 1;
+    st <- pdf_predictor_apply(lz[0:8], 8, 12, 1, 8, 3, &n);
+    tk_check("png_up", st == 0 && n == 6 && lz[0] == 1 && lz[2] == 3 && lz[3] == 2 && lz[4] == 3 && lz[5] == 4);
+    # PNG sub (1) and average/paeth rows
+    lz[0] <- 1; lz[1] <- 5; lz[2] <- 1; lz[3] <- 1;
+    st <- pdf_predictor_apply(lz[0:4], 4, 11, 1, 8, 3, &n);
+    tk_check("png_sub", st == 0 && lz[0] == 5 && lz[1] == 6 && lz[2] == 7);
+    lz[0] <- 9; lz[1] <- 1;
+    tk_check("png_bad_type", pdf_predictor_apply(lz[0:2], 2, 12, 1, 8, 1, &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL);
+    lz[0] <- 10; lz[1] <- 20; lz[2] <- 1; lz[3] <- 2;
+    st <- pdf_predictor_apply(lz[0:4], 4, 2, 1, 8, 4, &n);
+    tk_check("tiff", st == 0 && lz[1] == 30 && lz[2] == 31 && lz[3] == 33);
+    tk_check("predictor_hostile", pdf_predictor_apply(lz[0:4], 4, 12, 0, 8, 4, &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL && pdf_predictor_apply(lz[0:4], 4, 12, 1, 8, 2000000, &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL);
+    # flate: a stored block
+    lz[0] <- 0x78; lz[1] <- 0x01; lz[2] <- 1; lz[3] <- 2; lz[4] <- 0; lz[5] <- 0xFD; lz[6] <- 0xFF; lz[7] <- 'h'; lz[8] <- 'i';
+    st <- pdf_filter_flate(lz[0:9], o[0:64], &n);
+    tk_check("flate_stored", st == 0 && same(o[0:n], "hi"));
+    tk_check("flate_header_bad", pdf_filter_flate("zz", o[0:64], &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL);
+    tk_check("flate_cut", pdf_filter_flate(lz[0:5], o[0:64], &n) == ERR_DOC_STREAM_DECOMPRESS_FAIL);
+    tk_check("flate_limit", pdf_filter_flate(lz[0:9], o[0:1], &n) == ERR_DOC_RESOURCE_LIMIT_EXCEEDED);
+    $ret tk_finish();
+}

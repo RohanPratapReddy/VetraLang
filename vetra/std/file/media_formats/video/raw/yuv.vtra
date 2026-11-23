@@ -1,0 +1,16 @@
+$lang: 9;
+# yuv.vtra : integer YCbCr to RGB conversion (BT.601, video range 16..235 luma, 16..240 chroma).
+#   mf_yuv_clamp(int64 v) -> uint8     mf_yuv_rgb(uint64 y, uint64 u, uint64 v, &[uint8] out, uint64 at)   writes red, green, blue at out[at..at+3]
+$fn:"mf_yuv_clamp"(int64 v) -> uint8 {
+    $if (v < 0) { $ret 0; }
+    $if (v > 255) { $ret 255; }
+    $ret v as uint8;
+}
+# floor of x / 256 for x above minus 2^20
+$fn:"mf_yuv_shift"(int64 x) -> int64 { $ret (((x + 1048576) as uint64) // 256) as int64 - 4096; }
+$fn:"mf_yuv_rgb"(uint64 y, uint64 u, uint64 v, &[uint8] out, uint64 at) {
+    $var: int64 c <- 298 * ((y as int64) - 16); $var: int64 d <- (u as int64) - 128; $var: int64 e <- (v as int64) - 128;
+    out[at] <- mf_yuv_clamp(mf_yuv_shift(c + 409 * e + 128));
+    out[at + 1] <- mf_yuv_clamp(mf_yuv_shift(c - 100 * d - 208 * e + 128));
+    out[at + 2] <- mf_yuv_clamp(mf_yuv_shift(c + 516 * d + 128));
+}

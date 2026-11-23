@@ -1,0 +1,68 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend;
+$import: $sn::net;
+
+$buf[uint64:8] g_log;
+$buf[uint64:1] g_n;
+$fn:"make_one"(&[uint64] deps) -> uint64 { g_n[0] <- g_n[0] + 1; $ret 100 + g_n[0]; }
+$fn:"make_sum"(&[uint64] deps) -> uint64 { $ret deps[0] + 1000; }
+$fn:"make_two"(&[uint64] deps) -> uint64 { $ret deps[0] + deps[1]; }
+$fn:"drop_a"(uint64 v) -> int64 { g_log[0] <- g_log[0] * 10 + 1; $ret 0; }
+$fn:"drop_b"(uint64 v) -> int64 { g_log[0] <- g_log[0] * 10 + 2; $ret 0; }
+$fn:"main"() -> int64 {
+    $var: BkeDi d; $var: BkeDiScope sc; $var: uint64 v <- 0; $var: uint64 w <- 0; $var: Arr[uint64:2] deps; $var: Arr[uint64:4] all; $var: uint64 n <- 0;
+    $var: BkeConfig cfg; $var: Arr[BkeConfigEntry:32] items; $var: Arr[uint8:1024] arena; $var: uint64 u <- 0;
+    tk_init();
+    g_n[0] <- 0; g_log[0] <- 0;
+    bke_di_new(&d); bke_di_scope_begin(&sc);
+    deps[0] <- 1;
+    tk_check("reg", bke_di_register(&d, 1, BKE_DI_SINGLETON, deps[0:0], &make_one, &drop_a) == 0 && bke_di_register(&d, 2, BKE_DI_SINGLETON, deps[0:1], &make_sum, &drop_b) == 0);
+    tk_check("resolve_chain", bke_di_resolve(&d, &sc, 2, &v) == 0 && v == 1101);
+    tk_check("singleton_once", bke_di_resolve(&d, &sc, 1, &w) == 0 && w == 101 && g_n[0] == 1);
+    tk_check("missing", bke_di_resolve(&d, &sc, 77, &v) == ERR_BACKEND_DI_MISSING_PROVIDER);
+    tk_check("dispose_reverse", bke_di_dispose(&d) == 0 && g_log[0] == 21);
+    # cycle
+    bke_di_new(&d); deps[0] <- 4; bke_di_register(&d, 3, BKE_DI_SINGLETON, deps[0:1], &make_sum, 0); deps[0] <- 3; bke_di_register(&d, 4, BKE_DI_SINGLETON, deps[0:1], &make_sum, 0);
+    tk_check("cycle", bke_di_resolve(&d, &sc, 3, &v) == ERR_BACKEND_DI_CYCLE_DETECTED && bke_di_verify_acyclic(&d) == ERR_BACKEND_DI_CYCLE_DETECTED);
+    # captive: singleton depending on scoped
+    bke_di_new(&d); bke_di_register(&d, 5, BKE_DI_SCOPED, deps[0:0], &make_one, 0); deps[0] <- 5; bke_di_register(&d, 6, BKE_DI_SINGLETON, deps[0:1], &make_sum, 0);
+    tk_check("captive", bke_di_verify_lifetimes(&d) == ERR_BACKEND_DI_CAPTIVE_DEPENDENCY && bke_di_resolve(&d, &sc, 6, &v) == ERR_BACKEND_DI_CAPTIVE_DEPENDENCY);
+    # scoped value is per scope
+    g_n[0] <- 0;
+    tk_check("scoped", bke_di_resolve(&d, &sc, 5, &v) == 0 && bke_di_resolve(&d, &sc, 5, &w) == 0 && v == w);
+    bke_di_scope_end(&d, &sc); bke_di_scope_begin(&sc);
+    tk_check("scoped_new_scope", bke_di_resolve(&d, &sc, 5, &w) == 0 && w != v);
+    # transient, multi binding, override, limits
+    bke_di_new(&d); g_n[0] <- 0;
+    bke_di_register(&d, 8, BKE_DI_TRANSIENT, deps[0:0], &make_one, 0);
+    tk_check("transient", bke_di_resolve(&d, &sc, 8, &v) == 0 && bke_di_resolve(&d, &sc, 8, &w) == 0 && v != w);
+    bke_di_register(&d, 9, BKE_DI_TRANSIENT, deps[0:0], &make_one, 0); bke_di_register(&d, 9, BKE_DI_TRANSIENT, deps[0:0], &make_one, 0);
+    tk_check("multi_binding", bke_di_resolve_all(&d, &sc, 9, all[0:4], &n) == 0 && n == 2 && all[0] != all[1]);
+    bke_di_override(&d, 8, 4242);
+    tk_check("override", bke_di_resolve(&d, &sc, 8, &v) == 0 && v == 4242);
+    tk_check("bad_lifetime", bke_di_register(&d, 10, 9, deps[0:0], &make_one, 0) == ERR_BACKEND_CONFIG_INVALID && bke_di_register(&d, 10, BKE_DI_SINGLETON, deps[0:0], 0, 0) == ERR_BACKEND_CONFIG_INVALID);
+    # configuration layers
+    bke_app_config(&cfg, items[0:32], arena[0:1024], "");
+    bke_config_set(&cfg, "port", "80", BKE_CFG_DEFAULT);
+    bke_config_load_toml(&cfg, "# c\nport = 8080\n[db]\nhost = \"h1\"\nname = 'n1'\n[a.b]\nk = true\n", BKE_CFG_FILE);
+    tk_check("toml", bke_config_u64(&cfg, "port", 0, &u) == 0 && u == 8080 && net_eq(bke_config_get(&cfg, "db.host"), "h1") && net_eq(bke_config_get(&cfg, "db.name"), "n1") && bke_config_bool(&cfg, "a.b.k", false));
+    bke_config_load_dotenv(&cfg, "export PORT_X=1\nport=9090 # comment\nmsg=\"a\\tb\"\n", 2);
+    tk_check("dotenv_overrides_file", bke_config_u64(&cfg, "port", 0, &u) == 0 && u == 9090 && net_eq(bke_config_get(&cfg, "msg"), "a\tb"));
+    bke_config_load_environ(&cfg, "APP_PORT=7000\0APP_DB__HOST=h2\0OTHER=x\0", "APP_", 3);
+    tk_check("environ_overrides_dotenv", bke_config_u64(&cfg, "port", 0, &u) == 0 && u == 7000 && net_eq(bke_config_get(&cfg, "db.host"), "h2") && !bke_config_has(&cfg, "other"));
+    bke_config_load_flags(&cfg, "--port=6000\n--verbose\n--name\nbob", 4);
+    tk_check("flags_win", bke_config_u64(&cfg, "port", 0, &u) == 0 && u == 6000 && bke_config_bool(&cfg, "verbose", false) && net_eq(bke_config_get(&cfg, "name"), "bob"));
+    bke_config_set(&cfg, "port", "1", BKE_CFG_FILE);
+    tk_check("lower_layer_ignored", bke_config_u64(&cfg, "port", 0, &u) == 0 && u == 6000);
+    bke_config_set(&cfg, "bad", "12ab", BKE_CFG_FILE);
+    tk_check("not_a_number", bke_config_u64(&cfg, "bad", 5, &u) == ERR_BACKEND_CONFIG_INVALID && bke_config_u64(&cfg, "absent", 5, &u) == 0 && u == 5);
+    tk_check("toml_malformed", bke_config_load_toml(&cfg, "this is not toml\n", 1) == ERR_BACKEND_CONFIG_INVALID && bke_config_set(&cfg, "", "x", 1) == ERR_BACKEND_CONFIG_INVALID);
+    tk_check("bool_words", !bke_config_bool(&cfg, "none", false) && bke_config_bool(&cfg, "none", true));
+    # ACME pieces: RFC 8037 appendix A.3 JWK thumbprint of the Ed25519 public key
+    $var: Arr[uint8:256] o; $var: uint64 ol <- 0; $var: Arr[uint8:128] t; $var: uint64 tl <- 0;
+    tk_check("jwk", bke_acme_jwk_ed25519("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", o[0:256], &ol) == 0 && net_eq(o[0:ol], "{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo\"}"));
+    tk_check("thumbprint_rfc8037", bke_acme_thumbprint(o[0:ol], t[0:128], &tl) == 0 && net_eq(t[0:tl], "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"));
+    tk_check("key_authorization", bke_acme_key_authorization("tok", t[0:tl], o[0:256], &ol) == 0 && net_eq(o[0:ol], "tok.kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"));
+    $ret tk_finish();
+}

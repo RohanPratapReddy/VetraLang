@@ -7,7 +7,7 @@ $fn:"bke_status_valid"(uint64 code) -> bool { $ret code >= 100 && code <= 599; }
 $fn:"bke_status_class"(uint64 code) -> uint64 { $ret code // 100; }
 $fn:"bke_status_clamp"(uint64 code) -> uint64 { $if (code >= 100 && code <= 599) { $ret code; } $ret 500; }
 $fn:"bke_error_http_status"(int64 err, uint64 reading) -> uint64 {
-    $if (err == ERR_BACKEND_BODY_TOO_LARGE) { $ret 413; }
+    $if (err == ERR_BACKEND_BODY_TOO_LARGE || err == ERR_BACKEND_DECOMPRESSION_LIMIT) { $ret 413; }
     $if (err == ERR_BACKEND_HEADER_TOO_LARGE) { $ret 431; }
     $if (err == ERR_BACKEND_REQUEST_TIMEOUT) { $if (reading == 1) { $ret 408; } $ret 504; }
     $if (err == ERR_BACKEND_RATE_LIMITED) { $ret 429; }

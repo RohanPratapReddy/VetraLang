@@ -1,0 +1,121 @@
+$lang: 1;
+# thrift_compact.vtra : Thrift compact protocol reader and writer over caller buffers (parquet footer and page headers).
+#   $struct:PaTc { b pos err }       reader cursor; err becomes ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT on any bound or format violation and stays set
+#   pa_tc_open(&PaTc c, &[uint8] b, uint64 pos)
+#   pa_tc_uvar(&PaTc c) -> uint64    pa_tc_ivar(&PaTc c) -> int64 (zigzag)     pa_tc_byte(&PaTc c) -> uint64
+#   pa_tc_binary(&PaTc c, &uint64 off) -> uint64      length of a binary or string field; off is its first byte
+#   pa_tc_field(&PaTc c, &uint64 last, &uint64 ftype) -> int64     next field id; 0 at the stop byte; -1 on error
+#   pa_tc_list(&PaTc c, &uint64 etype) -> uint64       element count of a list or set (checked against the bytes left)
+#   pa_tc_skip(&PaTc c, uint64 ftype, uint64 depth)    skips a value of any type; depth above 24 is an error (nesting bomb guard)
+#   $struct:PaTw { out pos err }      writer cursor; err is set instead of writing past the end
+#   pa_tw_open pa_tw_byte pa_tw_uvar pa_tw_ivar pa_tw_field pa_tw_stop pa_tw_binary pa_tw_list
+$import: ../errors;
+$import: ../core;
+
+$struct: PaTc { &[uint8] b; uint64 pos; int64 err; }
+$fn:"pa_tc_open"(&PaTc c, &[uint8] b, uint64 pos) { c.b <- b; c.pos <- pos; c.err <- 0; }
+$fn:"pa_tc_fail"(&PaTc c) { c.err <- ERR_PARQUET_ARROW_THRIFT_FOOTER_CORRUPT; }
+$fn:"pa_tc_byte"(&PaTc c) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (c.err != 0 || c.pos >= c.b.len) { pa_tc_fail(c); $ret 0; }
+    v <- c.b[c.pos] as uint64; c.pos += 1;
+    $ret v;
+}
+$fn:"pa_tc_uvar"(&PaTc c) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 n <- 0;
+    $if (c.err != 0) { $ret 0; }
+    n <- pa_varint(c.b, c.pos, &v);
+    $if (n == 0) { pa_tc_fail(c); $ret 0; }
+    c.pos += n;
+    $ret v;
+}
+$fn:"pa_tc_ivar"(&PaTc c) -> int64 { $var: uint64 v <- pa_tc_uvar(c); $ret pa_zigzag_decode(v); }
+$fn:"pa_tc_binary"(&PaTc c, &uint64 off) -> uint64 {
+    $var: uint64 n <- pa_tc_uvar(c);
+    $if (c.err != 0) { $ret 0; }
+    $if (n > c.b.len - c.pos) { pa_tc_fail(c); $ret 0; }
+    *off <- c.pos; c.pos += n;
+    $ret n;
+}
+$fn:"pa_tc_field"(&PaTc c, &uint64 last, &uint64 ftype) -> int64 {
+    $var: uint64 h <- pa_tc_byte(c); $var: int64 id <- 0;
+    $if (c.err != 0) { $ret 0 - 1; }
+    $if (h == 0) { $ret 0; }
+    *ftype <- h % 16;
+    $if (*ftype == 0 || *ftype > 12) { pa_tc_fail(c); $ret 0 - 1; }
+    $if (h // 16 != 0) { id <- (*last as int64) + ((h // 16) as int64); }
+    $else { id <- pa_tc_ivar(c); $if (c.err != 0) { $ret 0 - 1; } }
+    $if (id <= 0 || id > 32767) { pa_tc_fail(c); $ret 0 - 1; }
+    *last <- id as uint64;
+    $ret id;
+}
+$fn:"pa_tc_list"(&PaTc c, &uint64 etype) -> uint64 {
+    $var: uint64 h <- pa_tc_byte(c); $var: uint64 n <- 0;
+    $if (c.err != 0) { $ret 0; }
+    *etype <- h % 16; n <- h // 16;
+    $if (n == 15) { n <- pa_tc_uvar(c); }
+    $if (*etype == 0 || *etype > 12 || n > c.b.len - c.pos) { pa_tc_fail(c); $ret 0; }
+    $ret n;
+}
+$fn:"pa_tc_skip"(&PaTc c, uint64 ftype, uint64 depth) {
+    $var: uint64 last <- 0; $var: uint64 t <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 off <- 0; $var: int64 id <- 0; $var: uint64 kt <- 0; $var: uint64 h <- 0;
+    $if (c.err != 0) { $ret; }
+    $if (depth > 24) { pa_tc_fail(c); $ret; }
+    $if (ftype == 1 || ftype == 2) { $ret; }
+    $if (ftype == 3) { pa_tc_byte(c); $ret; }
+    $if (ftype == 4 || ftype == 5 || ftype == 6) { pa_tc_uvar(c); $ret; }
+    $if (ftype == 7) { $if (c.pos + 8 > c.b.len) { pa_tc_fail(c); $ret; } c.pos += 8; $ret; }
+    $if (ftype == 8) { pa_tc_binary(c, &off); $ret; }
+    $if (ftype == 9 || ftype == 10) {
+        n <- pa_tc_list(c, &t);
+        $while (i < n && c.err == 0) { $if (t == 1 || t == 2) { pa_tc_byte(c); } $else { pa_tc_skip(c, t, depth + 1); } i += 1; }
+        $ret;
+    }
+    $if (ftype == 11) {
+        n <- pa_tc_uvar(c);
+        $if (c.err != 0 || n == 0) { $ret; }
+        $if (n > c.b.len - c.pos) { pa_tc_fail(c); $ret; }
+        h <- pa_tc_byte(c); kt <- h // 16; t <- h % 16;
+        $while (i < n && c.err == 0) {
+            $if (kt == 1 || kt == 2) { pa_tc_byte(c); } $else { pa_tc_skip(c, kt, depth + 1); }
+            $if (t == 1 || t == 2) { pa_tc_byte(c); } $else { pa_tc_skip(c, t, depth + 1); }
+            i += 1;
+        }
+        $ret;
+    }
+    $if (ftype == 12) {
+        id <- pa_tc_field(c, &last, &t);
+        $while (id > 0 && c.err == 0) { pa_tc_skip(c, t, depth + 1); id <- pa_tc_field(c, &last, &t); }
+        $ret;
+    }
+    pa_tc_fail(c);
+}
+
+$struct: PaTw { &[uint8] out; uint64 pos; int64 err; }
+$fn:"pa_tw_open"(&PaTw w, &[uint8] out, uint64 pos) { w.out <- out; w.pos <- pos; w.err <- 0; }
+$fn:"pa_tw_byte"(&PaTw w, uint64 v) {
+    $if (w.pos >= w.out.len) { w.err <- ERR_PARQUET_ARROW_IO; $ret; }
+    w.out[w.pos] <- (v % 256) as uint8; w.pos += 1;
+}
+$fn:"pa_tw_uvar"(&PaTw w, uint64 v) {
+    $var: uint64 x <- v;
+    $while (x >= 128) { pa_tw_byte(w, x % 128 + 128); x <- x // 128; }
+    pa_tw_byte(w, x);
+}
+$fn:"pa_tw_ivar"(&PaTw w, int64 v) {
+    $if (v >= 0) { pa_tw_uvar(w, (v as uint64) * 2); } $else { pa_tw_uvar(w, ((0 - (v + 1)) as uint64) * 2 + 1); }
+}
+$fn:"pa_tw_field"(&PaTw w, &uint64 last, uint64 id, uint64 ftype) {
+    $if (id > *last && id - *last <= 15) { pa_tw_byte(w, (id - *last) * 16 + ftype); }
+    $else { pa_tw_byte(w, ftype); pa_tw_ivar(w, id as int64); }
+    *last <- id;
+}
+$fn:"pa_tw_stop"(&PaTw w) { pa_tw_byte(w, 0); }
+$fn:"pa_tw_binary"(&PaTw w, &[uint8] s) {
+    $var: uint64 i <- 0;
+    pa_tw_uvar(w, s.len);
+    $while (i < s.len) { pa_tw_byte(w, s[i] as uint64); i += 1; }
+}
+$fn:"pa_tw_list"(&PaTw w, uint64 etype, uint64 n) {
+    $if (n < 15) { pa_tw_byte(w, n * 16 + etype); } $else { pa_tw_byte(w, 15 * 16 + etype); pa_tw_uvar(w, n); }
+}

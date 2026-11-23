@@ -1,0 +1,207 @@
+$lang: 9;
+# decode.vtra : FLAC stream reader (metadata blocks, frames, fixed and LPC subframes, rice residuals, stereo decorrelation, CRC-8 and CRC-16 checks).
+#   mf_flac_info(&[uint8] b, &MfFlac f) -> int64       parses "fLaC" and the metadata blocks (STREAMINFO required first); fills rate, channels, bits, total, data_off
+#   mf_flac_decode(&[uint8] b, &MfFlac f, &[int64] pcm, &uint64 frames_out) -> int64
+#       decodes every frame to interleaved signed samples (pcm length must hold total * channels when total is known, else the decode stops with
+#       ERR_MEDIA_DECODE_BOMB_BLOCKED); verifies the header CRC-8 and the frame CRC-16 (ERR_MEDIA_CHECKSUM_MISMATCH); ERR_MEDIA_TRUNCATED, ERR_MEDIA_SYNC_LOST,
+#       ERR_MEDIA_CORRUPT_STREAM for reserved codes; *frames_out is the number of sample frames (samples per channel).
+$import: ../../errors;
+$import: ./bits;
+$struct: MfFlac { uint64 rate; uint64 channels; uint64 bits; uint64 total; uint64 min_block; uint64 max_block; uint64 data_off; uint64 comment_off; uint64 comment_len; }
+
+$fn:"mf_flac_info"(&[uint8] b, &MfFlac f) -> int64 {
+    $var: uint64 o <- 4; $var: uint64 last <- 0; $var: uint64 ty <- 0; $var: uint64 len <- 0; $var: uint64 first <- 1; $var: uint64 u <- 0; $var: MfBits r;
+    f.comment_off <- 0; f.comment_len <- 0;
+    $if (b.len < 4 || b[0] != 'f' || b[1] != 'L' || b[2] != 'a' || b[3] != 'C') { $ret ERR_MEDIA_INVALID_MAGIC; }
+    $while (last == 0) {
+        $if (o + 4 > b.len) { $ret ERR_MEDIA_TRUNCATED; }
+        last <- (b[o] as uint64) >&s 7; ty <- (b[o] as uint64) & 127;
+        len <- (b[o + 1] as uint64) * 65536 + (b[o + 2] as uint64) * 256 + (b[o + 3] as uint64);
+        o += 4;
+        $if (o + len > b.len) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (first == 1 && ty != 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        $if (ty == 127) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        $if (ty == 0) {
+            $if (len != 34 || first == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+            mf_bits_init(&r, b, o);
+            f.min_block <- mf_bits_get(&r, 16); f.max_block <- mf_bits_get(&r, 16);
+            u <- mf_bits_get(&r, 24); u <- mf_bits_get(&r, 24);
+            f.rate <- mf_bits_get(&r, 20); f.channels <- mf_bits_get(&r, 3) + 1; f.bits <- mf_bits_get(&r, 5) + 1;
+            f.total <- (mf_bits_get(&r, 4) <&s 32) | mf_bits_get(&r, 32);
+            $if (f.rate == 0 || f.min_block < 16 || f.max_block < f.min_block) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        }
+        $if (ty == 4) { f.comment_off <- o; f.comment_len <- len; }
+        first <- 0;
+        o += len;
+    }
+    f.data_off <- o;
+    $ret 0;
+}
+
+# one residual of the frame into out[from..to) (bs samples total, order warmup samples already placed); returns 0 or an error
+$fn:"mf_flac_residual"(&MfBits r, &[int64] out, uint64 order, uint64 bs) -> int64 {
+    $var: uint64 method <- mf_bits_get(r, 2); $var: uint64 po <- 0;
+    $var: uint64 parts <- 0; $var: uint64 p <- 0; $var: uint64 n <- 0; $var: uint64 k <- 0; $var: uint64 i <- 0; $var: uint64 at <- order;
+    $var: uint64 q <- 0; $var: uint64 u <- 0; $var: uint64 bit <- 0; $var: uint64 esc <- 0; $var: uint64 ew <- 0; $var: uint64 pbits <- 4;
+    $if (method > 1) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (method == 1) { pbits <- 5; }
+    po <- mf_bits_get(r, 4); parts <- 1 <&s po;
+    $if (bs % parts != 0 || bs // parts < order) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $while (p < parts) {
+        n <- bs // parts; $if (p == 0) { n <- n - order; }
+        k <- mf_bits_get(r, pbits);
+        esc <- (1 <&s pbits) - 1; ew <- 0;
+        $if (k == esc) { ew <- mf_bits_get(r, 5); }
+        i <- 0;
+        $while (i < n) {
+            $if (r.over != 0) { $ret ERR_MEDIA_TRUNCATED; }
+            $if (k == esc) {
+                out[at] <- mf_bits_get_signed(r, ew);
+            } $else {
+                q <- 0; bit <- mf_bits_get(r, 1);
+                $while (bit == 0 && r.over == 0) { q += 1; bit <- mf_bits_get(r, 1); $if (q > 4194304) { $ret ERR_MEDIA_CORRUPT_STREAM; } }
+                u <- (q <&s k) | mf_bits_get(r, k);
+                $if ((u & 1) == 0) { out[at] <- (u >&s 1) as int64; } $else { out[at] <- 0 - ((u >&s 1) as int64) - 1; }
+            }
+            at += 1; i += 1;
+        }
+        p += 1;
+    }
+    $ret 0;
+}
+
+# adds the prediction of a fixed polynomial order (0..4) to the residual held in s (warmup in place)
+$fn:"mf_flac_fixed"(&[int64] s, uint64 order, uint64 bs) {
+    $var: uint64 i <- order; $var: int64 pred <- 0;
+    $while (i < bs) {
+        $if (order == 1) { pred <- s[i - 1]; }
+        $else $if (order == 2) { pred <- 2 * s[i - 1] - s[i - 2]; }
+        $else $if (order == 3) { pred <- 3 * s[i - 1] - 3 * s[i - 2] + s[i - 3]; }
+        $else $if (order == 4) { pred <- 4 * s[i - 1] - 6 * s[i - 2] + 4 * s[i - 3] - s[i - 4]; }
+        $else { pred <- 0; }
+        s[i] <- s[i] + pred; i += 1;
+    }
+}
+
+# decodes one subframe into s[0..bs); bps is the sample width of this channel
+$fn:"mf_flac_subframe"(&MfBits r, &[int64] s, uint64 bs, uint64 bps) -> int64 {
+    $var: uint64 ty <- 0; $var: uint64 wasted <- 0; $var: uint64 i <- 0; $var: uint64 order <- 0; $var: int64 st <- 0; $var: int64 v <- 0;
+    $var: Arr[int64:32] coef; $var: uint64 prec <- 0; $var: int64 shift <- 0; $var: int64 pred <- 0; $var: uint64 j <- 0; $var: uint64 bit <- 0;
+    $if (mf_bits_get(r, 1) != 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    ty <- mf_bits_get(r, 6);
+    $if (mf_bits_get(r, 1) == 1) {
+        wasted <- 1; bit <- mf_bits_get(r, 1);
+        $while (bit == 0 && r.over == 0) { wasted += 1; bit <- mf_bits_get(r, 1); }
+    }
+    $if (wasted >= bps) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    bps <- bps - wasted;
+    $if (ty == 0) {
+        v <- mf_bits_get_signed(r, bps);
+        $while (i < bs) { s[i] <- v; i += 1; }
+    } $else $if (ty == 1) {
+        $while (i < bs) { s[i] <- mf_bits_get_signed(r, bps); i += 1; }
+    } $else $if (ty >= 8 && ty <= 12) {
+        order <- ty - 8;
+        $if (order > bs) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        $while (i < order) { s[i] <- mf_bits_get_signed(r, bps); i += 1; }
+        st <- mf_flac_residual(r, s, order, bs);
+        $if (st != 0) { $ret st; }
+        mf_flac_fixed(s, order, bs);
+    } $else $if (ty >= 32) {
+        order <- ty - 31;
+        $if (order > bs) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        $while (i < order) { s[i] <- mf_bits_get_signed(r, bps); i += 1; }
+        prec <- mf_bits_get(r, 4);
+        $if (prec == 15) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        prec += 1;
+        shift <- mf_bits_get_signed(r, 5);
+        $if (shift < 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        j <- 0;
+        $while (j < order) { coef[j] <- mf_bits_get_signed(r, prec); j += 1; }
+        st <- mf_flac_residual(r, s, order, bs);
+        $if (st != 0) { $ret st; }
+        i <- order;
+        $while (i < bs) {
+            pred <- 0; j <- 0;
+            $while (j < order) { pred <- pred + coef[j] * s[i - 1 - j]; j += 1; }
+            s[i] <- s[i] + mf_asr(pred, shift as uint64); i += 1;
+        }
+    } $else { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (r.over != 0) { $ret ERR_MEDIA_TRUNCATED; }
+    $if (wasted > 0) { i <- 0; $while (i < bs) { s[i] <- s[i] * ((1 <&s wasted) as int64); i += 1; } }
+    $ret 0;
+}
+
+$static: Arr[int64:36864] mf_flac_scratch;
+$fn:"mf_flac_decode"(&[uint8] b, &MfFlac f, &[int64] pcm, &uint64 frames_out) -> int64 {
+    $var: int64 st <- mf_flac_info(b, f); $var: uint64 o <- f.data_off; $var: uint64 done <- 0; $var: MfBits r; $var: uint64 hs <- 0;
+    $var: uint64 bsc <- 0; $var: uint64 rc <- 0; $var: uint64 cc <- 0; $var: uint64 sc <- 0; $var: uint64 bs <- 0; $var: uint64 nch <- 0; $var: uint64 bps <- 0;
+    $var: uint64 c <- 0; $var: uint64 i <- 0; $var: uint64 u <- 0; $var: uint64 ln <- 0; $var: uint64 endb <- 0; $var: uint64 rate <- 0;
+    $var: int64 m <- 0; $var: int64 sd <- 0; $var: int64 lo <- 0; $var: int64 hi <- 0; $var: uint64 mask <- 0;
+    $if (st != 0) { $ret st; }
+    $if (f.total != 0 && f.total * f.channels > pcm.len) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    *frames_out <- 0;
+    $while (o < b.len) {
+        $if (o + 6 > b.len) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (b[o] != 0xff || (b[o + 1] & 0xfe) != 0xf8) { $ret ERR_MEDIA_SYNC_LOST; }
+        bsc <- (b[o + 2] as uint64) >&s 4; rc <- (b[o + 2] as uint64) & 15;
+        cc <- (b[o + 3] as uint64) >&s 4; sc <- ((b[o + 3] as uint64) >&s 1) & 7;
+        $if ((b[o + 3] & 1) != 0 || bsc == 0 || rc == 15 || sc == 3 || cc > 10) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        # UTF-8 style frame or sample number: only its length matters here
+        hs <- 4; u <- b[o + 4] as uint64;
+        $if (u >= 0xfe) { hs <- 11; } $else $if (u >= 0xfc) { hs <- 10; } $else $if (u >= 0xf8) { hs <- 9; } $else $if (u >= 0xf0) { hs <- 8; } $else $if (u >= 0xe0) { hs <- 7; } $else $if (u >= 0xc0) { hs <- 6; } $else $if (u >= 0x80) { $ret ERR_MEDIA_CORRUPT_STREAM; } $else { hs <- 5; }
+        $if (u == 0xff) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        i <- o + hs;
+        $if (bsc == 1) { bs <- 192; } $else $if (bsc >= 2 && bsc <= 5) { bs <- 576 <&s (bsc - 2); }
+        $else $if (bsc == 6) { $if (i + 1 > b.len) { $ret ERR_MEDIA_TRUNCATED; } bs <- (b[i] as uint64) + 1; i += 1; }
+        $else $if (bsc == 7) { $if (i + 2 > b.len) { $ret ERR_MEDIA_TRUNCATED; } bs <- (b[i] as uint64) * 256 + (b[i + 1] as uint64) + 1; i += 2; }
+        $else { bs <- 256 <&s (bsc - 8); }
+        rate <- f.rate;
+        $if (rc == 12) { i += 1; } $else $if (rc == 13 || rc == 14) { i += 2; }
+        $if (i + 1 > b.len) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (mf_crc_eight(b[o:i]) != (b[i] as uint64)) { $ret ERR_MEDIA_CHECKSUM_MISMATCH; }
+        i += 1;
+        $if (bs > 4608) { $ret ERR_MEDIA_PACKET_TOO_LARGE; }
+        $if (cc < 8) { nch <- cc + 1; } $else { nch <- 2; }
+        $if (nch != f.channels) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+        $if (sc == 0) { bps <- f.bits; } $else $if (sc == 1) { bps <- 8; } $else $if (sc == 2) { bps <- 12; } $else $if (sc == 4) { bps <- 16; } $else $if (sc == 5) { bps <- 20; } $else $if (sc == 6) { bps <- 24; } $else { bps <- 32; }
+        $if ((done + bs) * nch > pcm.len) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+        mf_bits_init(&r, b, i);
+        c <- 0;
+        $while (c < nch) {
+            ln <- bps;
+            $if (cc == 8 && c == 1) { ln <- bps + 1; }
+            $if (cc == 9 && c == 0) { ln <- bps + 1; }
+            $if (cc == 10 && c == 1) { ln <- bps + 1; }
+            st <- mf_flac_subframe(&r, mf_flac_scratch[c * 4608:(c + 1) * 4608], bs, ln);
+            $if (st != 0) { $ret st; }
+            c += 1;
+        }
+        mf_bits_align(&r);
+        endb <- mf_bits_bytepos(&r);
+        $if (endb + 2 > b.len) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (mf_crc_sixteen(b[o:endb]) != (b[endb] as uint64) * 256 + (b[endb + 1] as uint64)) { $ret ERR_MEDIA_CHECKSUM_MISMATCH; }
+        i <- 0;
+        $while (i < bs) {
+            c <- 0;
+            $if (cc == 8) {
+                lo <- mf_flac_scratch[(0) * 4608 + i]; hi <- lo - mf_flac_scratch[(1) * 4608 + i];
+                pcm[(done + i) * nch] <- lo; pcm[(done + i) * nch + 1] <- hi;
+            } $else $if (cc == 9) {
+                hi <- mf_flac_scratch[(1) * 4608 + i]; lo <- hi + mf_flac_scratch[(0) * 4608 + i];
+                pcm[(done + i) * nch] <- lo; pcm[(done + i) * nch + 1] <- hi;
+            } $else $if (cc == 10) {
+                sd <- mf_flac_scratch[(1) * 4608 + i]; m <- mf_flac_scratch[(0) * 4608 + i] * 2 + (sd & 1);
+                pcm[(done + i) * nch] <- mf_asr(m + sd, 1); pcm[(done + i) * nch + 1] <- mf_asr(m - sd, 1);
+            } $else {
+                $while (c < nch) { pcm[(done + i) * nch + c] <- mf_flac_scratch[(c) * 4608 + i]; c += 1; }
+            }
+            i += 1;
+        }
+        done += bs;
+        o <- endb + 2;
+    }
+    $if (f.total != 0 && done != f.total) { $ret ERR_MEDIA_TRUNCATED; }
+    *frames_out <- done;
+    $ret 0;
+}

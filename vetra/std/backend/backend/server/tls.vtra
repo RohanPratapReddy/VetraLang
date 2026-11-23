@@ -1,0 +1,133 @@
+$lang: 9;
+# tls.vtra : server TLS configuration (doc 2.1 TlsServerConfig) over the TLS 1.3 engine of std/crypto secure_transport.
+#   bke_tls_config(&BkeServer s, &[uint8] cert_pem_path, &[uint8] key_pem_path, &[uint8] alpn, uint64 min_version) -> int64
+#         reads the certificate chain (every CERTIFICATE block, leaf first) and the PKCS#8 private key, checks the certificate parses, is inside its validity window now, that the key belongs to the leaf, and
+#         installs the context so that bke_serve answers over TLS (s.tls_on 1). alpn is a comma separated list of h3, h2, http/1.1 (an empty list means http/1.1); it must contain http/1.1 because the
+#         connection loop speaks HTTP/1.1 only (h2 and h3 entries are accepted and ignored). min_version 0 is TLS 1.2 or later, 1 is TLS 1.3 only; the engine speaks TLS 1.3 only, so both are served as 1.3.
+#         ERR_BACKEND_TLS_CONFIG_INVALID for an unreadable or malformed file, an expired or not yet valid certificate, a key that is not an Ed25519 PKCS#8 key (the only key type of the engine), a key that does
+#         not match the leaf, or a bad alpn or min_version.
+#   bke_tls_active() -> bool, bke_tls_conn() -> &TlsConn is not exported: the connection loop uses the module level connection record
+$import: $sn::net;
+$import: $sc::os_services;
+$import: $cr::secure_transport;
+$import: $cr::secure_transport::certificate;
+$import: $cr::secure_transport::session;
+$import: ../errors;
+$import: ./listener;
+$import: ./config;
+
+$const: uint64 BKE_TLS_CHAIN_MAX <- 16384;
+
+$buf[uint8:65536] bke_tls_pem;
+$buf[uint8:16384] bke_tls_chain;
+$buf[uint8:4096] bke_tls_keyder;
+$static: SslContext bke_tls_ctx;
+$static: TlsConn bke_tls_conn;
+$static: uint64 bke_tls_ready <- 0;
+
+$fn:"bke_tls_active"() -> bool { $ret bke_tls_ready == 1; }
+
+$fn:"bke_tls_alpn_ok"(&[uint8] alpn) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: &[uint8] t <- alpn[0:0];
+    $var: bool h1 <- false;
+    $if (alpn.len == 0) { $ret true; }
+    $while (i <= alpn.len) {
+        $if (i == alpn.len || alpn[i] == ',') {
+            t <- net_trim(alpn[s:i]);
+            $if (net_eq(t, "http/1.1")) { h1 <- true; }
+            $else $if (!net_eq(t, "h2") && !net_eq(t, "h3")) { $ret false; }
+            s <- i + 1;
+        }
+        i += 1;
+    }
+    $ret h1;
+}
+
+$fn:"bke_tls_config"(&BkeServer s, &[uint8] cert_path, &[uint8] key_path, &[uint8] alpn, uint64 min_version) -> int64 {
+    $var: int64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 total <- 0;
+    $var: int64 st <- 0;
+    $var: X509Cert xc;
+    $var: uint64 alg <- 0;
+    $var: Arr[uint8:32] seed;
+    $var: uint64 now <- 0;
+    $var: int64 e <- 0;
+    $var: uint64 first_len <- 0;
+    $var: int64 end <- 0;
+    $if (min_version > 1 || !bke_tls_alpn_ok(alpn)) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    n <- bke_cfg_read(cert_path, bke_tls_pem[0:65536]);
+    $if (n <= 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    # every CERTIFICATE block
+    at <- 0; total <- 0;
+    $loop {
+        $if (net_find(bke_tls_pem[at:n as uint64], "-----BEGIN CERTIFICATE-----", 0) < 0) { $break; }
+        st <- pem_decode(bke_tls_pem[at:n as uint64], "CERTIFICATE", bke_tls_chain[total:BKE_TLS_CHAIN_MAX], &got);
+        $if (st != 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+        $if (total == 0) { first_len <- got; }
+        total += got;
+        end <- net_find(bke_tls_pem[at:n as uint64], "-----END CERTIFICATE-----", 0);
+        $if (end < 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+        at += end as uint64 + 25;
+    }
+    $if (total == 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    st <- x509_parse(bke_tls_chain[0:first_len], &xc);
+    $if (st != 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    now <- bke_clock_unix();
+    $if (now < xc.not_before || now > xc.not_after) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    n <- bke_cfg_read(key_path, bke_tls_pem[0:65536]);
+    $if (n <= 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    st <- pem_decode(bke_tls_pem[0:n as uint64], "PRIVATE KEY", bke_tls_keyder[0:4096], &got);
+    $if (st != 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    st <- pkcs8_decode(bke_tls_keyder[0:got], &alg, seed[0:32]);
+    $if (st != 0 || alg != X509_KEY_ED25519) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    ssl_context_new(&bke_tls_ctx, 1);
+    st <- ssl_context_load_cert(&bke_tls_ctx, bke_tls_chain[0:total], seed[0:32]);
+    secure_zero_bytes(seed[0:32]);
+    $if (st != 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    bke_tls_ready <- 1;
+    s.tls_on <- 1;
+    $ret 0;
+}
+
+$fn:"bke_clock_unix"() -> uint64 {
+    $var: uint64 sec <- 0;
+    $var: uint64 nsec <- 0;
+    os_sys_clock_gettime(0, &sec, &nsec);
+    $ret sec;
+}
+
+$fn:"secure_zero_bytes"(&[uint8] b) {
+    $var: uint64 i <- 0;
+    $while (i < b.len) { b[i] <- 0; i += 1; }
+    $ret;
+}
+
+# the connection side: one TLS connection per serving process (the engine record is module level)
+$fn:"bke_tls_handshake"(&NetSocket c, uint64 timeout_ms) -> int64 {
+    $var: int64 st <- ssl_context_wrap_socket(&bke_tls_ctx, c.fd, "", &bke_tls_conn, timeout_ms as int64);
+    $if (st != 0) { $ret ERR_BACKEND_TLS_CONFIG_INVALID; }
+    $ret 0;
+}
+
+# bytes of application data: status 0 with got > 0, 0 with got 0 at the orderly end, ERR_NET_TIMED_OUT, else another status
+$fn:"bke_tls_read"(&NetSocket c, &[uint8] out, &uint64 got, int64 timeout_ms) -> int64 {
+    $var: int64 st <- ssl_stream_read(&bke_tls_conn, out, got, timeout_ms);
+    $if (st == 0) { $ret 0; }
+    *got <- 0;
+    $if (st == ERR_SSL_ZERO_RETURN || st == ERR_SSL_UNEXPECTED_EOF) { $ret 0; }
+    $if (st == ERR_SSL_WANT_READ || st == ERR_TLS_HANDSHAKE_TIMEOUT) { $ret ERR_NET_TIMED_OUT; }
+    $ret st;
+}
+
+$fn:"bke_tls_write"(&NetSocket c, &[uint8] data, int64 timeout_ms) -> int64 {
+    $ret ssl_stream_write(&bke_tls_conn, data, timeout_ms);
+}
+
+$fn:"bke_tls_finish"(&NetSocket c) {
+    tls_stream_close(&bke_tls_conn, c.fd);
+    $ret;
+}

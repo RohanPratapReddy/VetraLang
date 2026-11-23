@@ -1,0 +1,38 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend;
+$import: $sn::net;
+
+# parses the head, then reads the body from the rest; returns the body read status
+$buf[uint8:256] g_out;
+$struct:BodyCase { BkeLimits lim; BkeRequest r; uint64 blen; uint64 used; }
+$fn:"body_of"(&BodyCase g, &[uint8] req) -> int64 {
+    $var: Arr[HcHeader:64] items; $var: Arr[uint8:2048] arena; $var: Arr[uint8:256] pb; $var: HcHeaders h;
+    $var: int64 st <- 0;
+    hc_hdr_init(&h, items[0:64], arena[0:2048]);
+    st <- bke_http_request_parse(req, &g.lim, &h, pb[0:256], &g.r);
+    $if (st != 0) { $ret st; }
+    $ret bke_http_body_read(req[g.r.head_len:req.len], &g.r, &g.lim, g_out[0:256], &g.blen, &g.used);
+}
+$fn:"main"() -> int64 {
+    $var: BodyCase g;
+    tk_init();
+    bke_limits_default(&g.lim);
+    tk_check("cl_body", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello") == 0 && net_eq(g_out[0:g.blen], "hello") && g.used == 5);
+    tk_check("cl_short", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhel") == HC_NEED_MORE);
+    tk_check("chunked", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6;ext=1\r\n world\r\n0\r\n\r\n") == 0 && net_eq(g_out[0:g.blen], "hello world"));
+    tk_check("chunked_trailer", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\nX-T: 1\r\n\r\n") == 0 && net_eq(g_out[0:g.blen], "abc"));
+    tk_check("chunked_partial", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel") == HC_NEED_MORE);
+    tk_check("chunk_bad_hex", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nhello\r\n0\r\n\r\n") == ERR_BACKEND_PROTOCOL_VIOLATION);
+    tk_check("chunk_missing_crlf", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloXX0\r\n\r\n") == ERR_BACKEND_PROTOCOL_VIOLATION);
+    tk_check("chunk_size_huge", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFFFFFFFFFF\r\nx\r\n0\r\n\r\n") != 0);
+    tk_check("chunk_empty_size", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n\r\nx\r\n0\r\n\r\n") == ERR_BACKEND_PROTOCOL_VIOLATION);
+    tk_check("chunk_bare_lf", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5\nhello\r\n0\r\n\r\n") == ERR_BACKEND_PROTOCOL_VIOLATION);
+    g.lim.max_body_bytes <- 4;
+    tk_check("cl_over_limit", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello") == ERR_BACKEND_BODY_TOO_LARGE);
+    tk_check("chunked_over_limit", body_of(&g, "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n") == ERR_BACKEND_BODY_TOO_LARGE);
+    tk_check("precheck", bke_body_precheck(&g.r, &g.lim) == 0 || bke_body_precheck(&g.r, &g.lim) == ERR_BACKEND_BODY_TOO_LARGE);
+    bke_limits_default(&g.lim);
+    tk_check("no_body_get", body_of(&g, "GET / HTTP/1.1\r\nHost: a\r\n\r\nGET /x") == 0 && g.blen == 0 && g.used == 0);
+    $ret tk_finish();
+}

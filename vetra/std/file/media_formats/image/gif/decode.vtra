@@ -1,0 +1,175 @@
+$lang: 1;
+# decode.vtra : GIF decoder (87a and 89a): global and local palettes, LZW with variable code width, interlaced frames, transparency, disposal methods one to three,
+# graphic control delays. Every frame is composited on the logical screen (transparent black start) and written whole into dst as RGBA.
+#   mf_gif_decode(&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &[uint64] delay_cs, &uint64 w, &uint64 h, &uint64 frames) -> int64
+#     work needs 9 * w * h bytes (canvas, saved canvas, frame indexes); dst holds up to dst.len / (w*h*4) frames, delay_cs one entry per frame (its length bounds the frames);
+#     ERR_MEDIA_INVALID_MAGIC, _TRUNCATED, _CORRUPT_STREAM (bad LZW code, frame outside the screen), _DECODE_BOMB_BLOCKED (screen or frames over max_bytes, dst or work too small)
+$import: ../../errors;
+$import: ../../core;
+$import: ../common;
+
+$struct: GifBits { uint64 pos; uint64 blk_end; uint64 acc; uint64 nbits; uint64 over; }
+# next payload byte of the sub-block chain: 256 when the terminator or the end of the data is reached
+$fn:"gif_next_byte"(&[uint8] s, &GifBits g) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (g.pos >= g.blk_end) {
+        $if (g.pos >= s.len) { g.over <- 1; $ret 256; }
+        n <- s[g.pos] as uint64;
+        $if (n == 0) { g.pos += 1; g.blk_end <- g.pos; g.over <- 1; $ret 256; }
+        $if (g.pos + 1 + n > s.len) { g.over <- 1; $ret 256; }
+        g.blk_end <- g.pos + 1 + n; g.pos += 1;
+    }
+    n <- s[g.pos] as uint64; g.pos += 1;
+    $ret n;
+}
+$fn:"gif_get_code"(&[uint8] s, &GifBits g, uint64 width) -> uint64 {
+    $var: uint64 b <- 0; $var: uint64 r <- 0;
+    $while (g.nbits < width) {
+        b <- gif_next_byte(s, g);
+        $if (b == 256) { $ret 4096; }
+        g.acc <- g.acc | (b <&s g.nbits); g.nbits += 8;
+    }
+    r <- g.acc & ((1 <&s width) - 1); g.acc <- g.acc >&s width; g.nbits -= width;
+    $ret r;
+}
+# skips to the end of a sub-block chain starting at pos; returns the position after the terminator or 0xFFFFFFFFFFFF on truncation
+$fn:"gif_skip_blocks"(&[uint8] s, uint64 pos) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 p <- pos;
+    $while (true) {
+        $if (p >= s.len) { $ret 0xFFFFFFFFFFFF; }
+        n <- s[p] as uint64; p += 1;
+        $if (n == 0) { $ret p; }
+        p += n;
+    }
+    $ret 0xFFFFFFFFFFFF;
+}
+# LZW decode of one image into indexes (count pixels) ; src position is the minimum code size byte; returns status, *end the position after the chain
+$fn:"gif_lzw"(&[uint8] s, uint64 pos, &[uint8] out, uint64 count, &uint64 end) -> int64 {
+    $var: GifBits g; $var: Arr[uint16:4096] prefix; $var: Arr[uint8:4096] suffix; $var: Arr[uint8:4097] stack;
+    $var: uint64 mcs <- 0; $var: uint64 clear <- 0; $var: uint64 eoi <- 0; $var: uint64 next <- 0; $var: uint64 width <- 0; $var: uint64 code <- 0; $var: uint64 old <- 4096;
+    $var: uint64 n <- 0; $var: uint64 sp <- 0; $var: uint64 cur <- 0; $var: uint64 first <- 0; $var: uint64 i <- 0; $var: uint64 e <- 0;
+    $if (pos >= s.len) { $ret ERR_MEDIA_TRUNCATED; }
+    mcs <- s[pos] as uint64;
+    $if (mcs < 2 || mcs > 8) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    g.pos <- pos + 1; g.blk_end <- pos + 1; g.acc <- 0; g.nbits <- 0; g.over <- 0;
+    clear <- 1 <&s mcs; eoi <- clear + 1; next <- clear + 2; width <- mcs + 1;
+    i <- 0; $while (i < clear) { prefix[i] <- 0; suffix[i] <- i as uint8; i += 1; }
+    $while (n < count) {
+        code <- gif_get_code(s, &g, width);
+        $if (code == 4096) { $ret ERR_MEDIA_TRUNCATED; }
+        $if (code == clear) { next <- clear + 2; width <- mcs + 1; old <- 4096; }
+        $else {
+            $if (code == eoi) { $ret ERR_MEDIA_TRUNCATED; }
+            $if (old == 4096) {
+                $if (code >= clear) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                out[n] <- code as uint8; n += 1; first <- code; old <- code;
+            } $else {
+                cur <- code; sp <- 0;
+                $if (code > next || (code == next && next >= 4096)) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                $if (code == next) { stack[sp] <- first as uint8; sp += 1; cur <- old; }
+                $while (cur >= clear) {
+                    $if (cur < clear + 2 || cur >= next || sp >= 4096) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                    stack[sp] <- suffix[cur]; sp += 1; cur <- prefix[cur] as uint64;
+                }
+                stack[sp] <- cur as uint8; sp += 1; first <- cur;
+                $while (sp > 0 && n < count) { sp -= 1; out[n] <- stack[sp]; n += 1; }
+                $if (next < 4096) {
+                    prefix[next] <- old as uint16; suffix[next] <- first as uint8; next += 1;
+                    $if (next == (1 <&s width) && width < 12) { width += 1; }
+                }
+                old <- code;
+            }
+        }
+    }
+    # the image data may or may not carry the end code; skip the rest of the chain
+    e <- gif_skip_blocks(s, g.blk_end);
+    $if (g.blk_end <= pos + 1) { e <- gif_skip_blocks(s, pos + 1); }
+    $if (e == 0xFFFFFFFFFFFF) { $ret ERR_MEDIA_TRUNCATED; }
+    *end <- e;
+    $ret 0;
+}
+$fn:"mf_gif_decode"(&[uint8] src, &[uint8] work, &[uint8] dst, uint64 max_bytes, &[uint64] delay_cs, &uint64 w, &uint64 h, &uint64 frames) -> int64 {
+    $var: uint64 sw <- 0; $var: uint64 sh <- 0; $var: uint64 pos <- 13; $var: uint64 gpal <- 0; $var: uint64 gn <- 0; $var: uint64 fr <- 0; $var: uint64 fb <- 0;
+    $var: uint64 disp <- 0; $var: uint64 tflag <- 0; $var: uint64 tidx <- 0; $var: uint64 delay <- 0; $var: uint64 b <- 0; $var: uint64 n <- 0;
+    $var: uint64 fx <- 0; $var: uint64 fy <- 0; $var: uint64 fw <- 0; $var: uint64 fh <- 0; $var: uint64 flags <- 0; $var: uint64 pal <- 0; $var: uint64 pn <- 0;
+    $var: uint64 end <- 0; $var: uint64 i <- 0; $var: uint64 y <- 0; $var: uint64 x <- 0; $var: uint64 row <- 0; $var: uint64 idx <- 0; $var: uint64 o <- 0; $var: uint64 ix <- 0;
+    $var: uint64 pass <- 0; $var: uint64 rr <- 0; $var: uint64 done <- 0; $var: int64 st <- 0; $var: uint64 cvs <- 0; $var: uint64 sav <- 0; $var: uint64 idxr <- 0; $var: uint64 pdisp <- 0;
+    $var: uint64 px <- 0; $var: uint64 py <- 0; $var: uint64 pw <- 0; $var: uint64 ph <- 0;
+    $if (src.len < 13) { $ret ERR_MEDIA_TRUNCATED; }
+    $if (!mf_starts(src, 0, "GIF87a") && !mf_starts(src, 0, "GIF89a")) { $ret ERR_MEDIA_INVALID_MAGIC; }
+    sw <- mf_le16(src, 6); sh <- mf_le16(src, 8); flags <- src[10] as uint64;
+    $if (sw == 0 || sh == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    fb <- sw * sh * 4;
+    $if (fb > max_bytes || fb > dst.len || fb * 2 + sw * sh > work.len) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    $if ((flags & 128) != 0) { gn <- 1 <&s ((flags & 7) + 1); gpal <- pos; pos += gn * 3; $if (pos > src.len) { $ret ERR_MEDIA_TRUNCATED; } }
+    cvs <- 0; sav <- fb; idxr <- fb * 2;
+    i <- 0; $while (i < fb) { work[i] <- 0; i += 1; }
+    $while (done == 0) {
+        $if (pos >= src.len) { $ret ERR_MEDIA_TRUNCATED; }
+        b <- src[pos] as uint64; pos += 1;
+        $if (b == 0x3B) { done <- 1; }
+        $else {
+            $if (b == 0x21) {
+                $if (pos >= src.len) { $ret ERR_MEDIA_TRUNCATED; }
+                $if (src[pos] == 0xF9 && pos + 6 <= src.len && src[pos + 1] == 4) {
+                    disp <- ((src[pos + 2] as uint64) >&s 2) & 7; tflag <- (src[pos + 2] as uint64) & 1; delay <- mf_le16(src, pos + 3); tidx <- src[pos + 5] as uint64;
+                }
+                pos <- gif_skip_blocks(src, pos + 1);
+                $if (pos == 0xFFFFFFFFFFFF) { $ret ERR_MEDIA_TRUNCATED; }
+            } $else {
+                $if (b != 0x2C) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                $if (pos + 9 > src.len) { $ret ERR_MEDIA_TRUNCATED; }
+                fx <- mf_le16(src, pos); fy <- mf_le16(src, pos + 2); fw <- mf_le16(src, pos + 4); fh <- mf_le16(src, pos + 6); flags <- src[pos + 8] as uint64; pos += 9;
+                $if (fw == 0 || fh == 0 || fx + fw > sw || fy + fh > sh) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                pal <- gpal; pn <- gn;
+                $if ((flags & 128) != 0) { pn <- 1 <&s ((flags & 7) + 1); pal <- pos; pos += pn * 3; $if (pos > src.len) { $ret ERR_MEDIA_TRUNCATED; } }
+                $if (pn == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                $if ((fr + 1) * fb > dst.len || fr >= delay_cs.len || (fr + 1) * fb > max_bytes) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+                st <- gif_lzw(src, pos, work[cvs + fb * 2:cvs + fb * 2 + fw * fh], fw * fh, &end);
+                $if (st != 0) { $ret st; }
+                pos <- end;
+                # save for disposal three, then draw
+                $if (disp == 3) { i <- 0; $while (i < fb) { work[sav + i] <- work[cvs + i]; i += 1; } }
+                y <- 0; pass <- 0; rr <- 0;
+                $while (y < fh) {
+                    row <- y;
+                    $if ((flags & 64) != 0) { row <- gif_row(y, fh); }
+                    $if (row < fh) {
+                        x <- 0;
+                        $while (x < fw) {
+                            idx <- work[idxr + y * fw + x] as uint64;
+                            $if (idx >= pn) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+                            $if (!(tflag == 1 && idx == tidx)) {
+                                o <- ((fy + row) * sw + fx + x) * 4;
+                                work[o] <- src[pal + idx * 3]; work[o + 1] <- src[pal + idx * 3 + 1]; work[o + 2] <- src[pal + idx * 3 + 2]; work[o + 3] <- 255;
+                            }
+                            x += 1;
+                        }
+                    }
+                    y += 1;
+                }
+                i <- 0; $while (i < fb) { dst[fr * fb + i] <- work[cvs + i]; i += 1; }
+                delay_cs[fr] <- delay;
+                fr += 1;
+                # disposal of this frame, applied before the next one
+                $if (disp == 2) {
+                    y <- 0;
+                    $while (y < fh) { x <- 0; $while (x < fw) { o <- ((fy + y) * sw + fx + x) * 4; work[o] <- 0; work[o + 1] <- 0; work[o + 2] <- 0; work[o + 3] <- 0; x += 1; } y += 1; }
+                }
+                $if (disp == 3) { i <- 0; $while (i < fb) { work[cvs + i] <- work[sav + i]; i += 1; } }
+                disp <- 0; tflag <- 0; delay <- 0;
+            }
+        }
+    }
+    $if (fr == 0) { $ret ERR_MEDIA_TRUNCATED; }
+    *w <- sw; *h <- sh; *frames <- fr;
+    $ret 0;
+}
+# image row of the y-th stored row of an interlaced frame (passes: 0 step 8, 4 step 8, 2 step 4, 1 step 2)
+$fn:"gif_row"(uint64 y, uint64 fh) -> uint64 {
+    $var: uint64 p0 <- (fh + 7) // 8; $var: uint64 p1 <- (fh + 3) // 8; $var: uint64 p2 <- (fh + 1) // 4;
+    $if (y < p0) { $ret y * 8; }
+    $if (y < p0 + p1) { $ret 4 + (y - p0) * 8; }
+    $if (y < p0 + p1 + p2) { $ret 2 + (y - p0 - p1) * 4; }
+    $ret 1 + (y - p0 - p1 - p2) * 2;
+}

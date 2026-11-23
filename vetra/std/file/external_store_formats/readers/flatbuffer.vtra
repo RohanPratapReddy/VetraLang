@@ -1,0 +1,59 @@
+$lang: 9;
+# flatbuffer.vtra : flatbuffers tables and the tflite model header.
+#   es_fb_field(&[uint8] b, uint64 table, uint64 index, &uint64 at) -> int64    0 field present (at: absolute position of its value), 1 absent, 2 table or vtable outside the buffer
+#   es_fb_vector(&[uint8] b, uint64 at, &uint64 start, &uint64 count, uint64 elem) -> int64    follows the offset stored at `at`; 0 when the elements fit, else 2
+#   es_tflite_read(&[uint8] b, &EsInfo info) -> int64    identifier TFL then the version digit, model version (must be 3) in version, count_a = subgraphs, count_b = buffers; ERR_EXT_WIRE_FORMAT_INVALID for anything out of range
+$import: $sf::external_store_formats::errors;
+$import: $sf::external_store_formats::models;
+
+$fn:"es_fb_field"(&[uint8] b, uint64 table, uint64 index, &uint64 at) -> int64 {
+    $var: uint64 back <- 0; $var: uint64 vt <- 0; $var: uint64 vsz <- 0; $var: uint64 off <- 0;
+    $if (table + 4 > b.len) { $ret 2; }
+    back <- es_le(b, table, 4);
+    $if (back >= 2147483648) { $ret 2; }
+    $if (back > table) { $ret 2; }
+    vt <- table - back;
+    $if (vt + 4 > b.len) { $ret 2; }
+    vsz <- es_le(b, vt, 2);
+    $if (vsz < 4 || vt + vsz > b.len) { $ret 2; }
+    $if (4 + 2 * index + 2 > vsz) { $ret 1; }
+    off <- es_le(b, vt + 4 + 2 * index, 2);
+    $if (off == 0) { $ret 1; }
+    $if (table + off >= b.len) { $ret 2; }
+    *at <- table + off; $ret 0;
+}
+$fn:"es_fb_vector"(&[uint8] b, uint64 at, &uint64 start, &uint64 count, uint64 elem) -> int64 {
+    $var: uint64 rel <- 0; $var: uint64 p <- 0; $var: uint64 n <- 0;
+    $if (at + 4 > b.len) { $ret 2; }
+    rel <- es_le(b, at, 4); p <- at + rel;
+    $if (p < at || p + 4 > b.len) { $ret 2; }
+    n <- es_le(b, p, 4);
+    $if (n > (b.len - p - 4) // elem) { $ret 2; }
+    *start <- p + 4; *count <- n; $ret 0;
+}
+$fn:"es_tflite_read"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 root <- 0; $var: uint64 at <- 0; $var: uint64 st <- 0; $var: uint64 cnt <- 0; $var: int64 r <- 0; $var: uint64 tbl <- 0;
+    info.kind <- 14; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len < 12 || !es_starts(b, 4, "TFL")) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    root <- es_le(b, 0, 4);
+    $if (root + 4 > b.len) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    tbl <- root;
+    r <- es_fb_field(b, tbl, 0, &at);
+    $if (r != 0 || at + 4 > b.len) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    info.version <- es_le(b, at, 4);
+    $if (info.version != 3) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    r <- es_fb_field(b, tbl, 2, &at);
+    $if (r == 2) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $if (r == 0) {
+        $if (es_fb_vector(b, at, &st, &cnt, 4) != 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        info.count_a <- cnt;
+    }
+    r <- es_fb_field(b, tbl, 4, &at);
+    $if (r == 2) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $if (r == 0) {
+        $if (es_fb_vector(b, at, &st, &cnt, 4) != 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        info.count_b <- cnt;
+    }
+    $if (info.count_a == 0) { $ret ERR_EXT_GRAPH_INVALID; }
+    $ret 0;
+}

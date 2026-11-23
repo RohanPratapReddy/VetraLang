@@ -328,3 +328,13 @@ Each section lists the asks of that agent with the number of rows the feature un
 * **floating point with defined rounding in `$const_time` code** (FN-DSA / Falcon signing uses FFT sampling over binary64; CKKS encoding needs complex arithmetic): not expressible, so those entries stay open.
 * **a volatile or non-elidable store form for general (non `secure_zero`) secret copies and a secret-typed array element**: the lattice and hash-based code wipes with `secure_zero_*`; the sampling loops branch on secret-derived rejection flags as the standards do.
 * **recursion depth and frame size queries / a larger default stack for the unit runner**: ML-DSA signing (about 90 KiB of locals for the largest set) and SLH-DSA tree recursion run on the stack of the test runner; a documented stack bound would let the code size its buffers instead of relying on the default.
+* **a datagram socket event wait with a timer wheel in the runtime (poll over many fds with deadlines) and a monotonic clock read usable from `$lang: 9` library code**: QUIC loss recovery, DTLS retransmission and 0-RTT replay windows need timer driven state machines; std/net and secure_transport answer the registered platform error (net_quic_connect) or have no function (dtls_handshake, quic_tls_step, early_data, hc_h2_open, hc_h3_open) until the transports exist.
+
+## Requests recorded by the stub removal of std/backend (desktop, fullstack, orm_auth) and std/db
+
+* **a socket layer reachable from `$lang: 1` library code** (connect, send, receive with deadlines, TLS client): the database wire codecs (PostgreSQL, MySQL, RESP) stop at request bytes and reply bytes; `db_connect` answers ERR_DB_DRIVER_UNAVAILABLE until a connection can be opened. The same limit keeps `bfs_*` cache backends and the OAuth/JWKS fetches as encoders and checkers.
+* **identifiers named `in` and `type` as parameters**: both are rejected ("expected identifier"), so codecs use `inb` and `mtype`.
+* **a growable or heap allocated byte buffer in library code**: every function takes the caller's output slice and answers a "too small" status; the chunked streaming body and the Flight rows are assembled whole rather than flushed in pieces.
+* **a slice of slices (`&[&[uint8]]`) and a map**: lists of strings (JSON-LD documents, tags, allowed origins) are passed as comma separated text or as arrays of two slice structs.
+* **a conditional expression** (`cond ? a : b`) is not accepted; `$if` blocks are used.
+* **xxh3-128**: the document names it for cache and image keys; FNV-1a (64 bit) is used for non secret keys until a hash with that name exists in the crypto library.

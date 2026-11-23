@@ -1,0 +1,237 @@
+$lang: 9;
+$import: ../errors;
+$import: ../core;
+$import: ../xlsx;
+$import: ./ole;
+# biff.vtra : the xls reader (BIFF8 workbook stream inside an OLE2 compound file, MS-XLS).
+#   xl_biff_read(&[uint8] file, &XlWb wb, &XlExt e, &[uint8] scratch) -> int64
+#       scratch receives the Workbook stream (it must be at least as large as the stream); wb and e are reset
+#       Reads: sheet names and order (BOUNDSHEET), date system, shared strings with CONTINUE records, UTF-16 and 8 bit strings with rich text and phonetic data skipped,
+#       NUMBER, RK, MULRK, LABELSST, LABEL, BOOLERR, BLANK, FORMULA (the cached result: number, boolean, error; a string result from the STRING record that follows),
+#       MERGEDCELLS. Formula tokens are not decompiled (the cell is a value cell), cell formats are not read (style 0).
+#       0, ERR_EXCEL_INVALID_WORKBOOK (not a compound file, no stream, damaged records), ERR_EXCEL_UNSUPPORTED_FORMAT_OP (BIFF versions before 8),
+#       ERR_EXCEL_ENCRYPTED_WORKBOOK (FILEPASS), ERR_EXCEL_LIMIT_EXCEEDED
+#   xl_rk_value(uint64 rk) -> float64     the RK number encoding (30 bit integer or high bits of a double, optionally divided by 100)
+#   xl_f64_from_le(&[uint8] b, uint64 at) -> float64
+
+$fn:"xl_f64_from_le"(&[uint8] b, uint64 at) -> float64 {
+    $var: uint64 bits <- 0; $var: uint64 i <- 8;
+    $while (i > 0) { i -= 1; bits <- bits * 256 + (b[at + i] as uint64); }
+    $ret *((&bits) as &float64);
+}
+$fn:"xl_rk_value"(uint64 rk) -> float64 {
+    $var: float64 v <- 0.0; $var: uint64 bits <- 0; $var: uint64 q <- 0;
+    $if (rk % 4 >= 2) {
+        q <- rk // 4;
+        $if (q >= 536870912) { v <- 0.0 - ((1073741824 - q) as float64); } $else { v <- q as float64; }
+    } $else {
+        bits <- (rk - rk % 4) * 4294967296;
+        v <- *((&bits) as &float64);
+    }
+    $if (rk % 2 == 1) { v <- v / 100.0; }
+    $ret v;
+}
+# reader over the records of a stream; a string that crosses the end of its record continues in a CONTINUE record whose first byte is a new width flag
+$struct:XlBr { &[uint8] s; uint64 pos; uint64 rend; uint64 over; }
+$fn:"xb_next_record"(&XlBr r) -> bool {
+    $if (r.pos + 4 > r.s.len) { r.over <- 1; $ret false; }
+    $if (xo_u16(r.s, r.pos) != 0x003C) { r.over <- 1; $ret false; }
+    r.rend <- r.pos + 4 + xo_u16(r.s, r.pos + 2);
+    r.pos <- r.pos + 4;
+    $if (r.rend > r.s.len) { r.over <- 1; $ret false; }
+    $ret true;
+}
+$fn:"xb_byte"(&XlBr r) -> uint64 {
+    $if (r.pos >= r.rend) { $if (!xb_next_record(r)) { $ret 0; } }
+    $if (r.pos >= r.s.len) { r.over <- 1; $ret 0; }
+    r.pos += 1;
+    $ret r.s[r.pos - 1] as uint64;
+}
+$fn:"xb_u16"(&XlBr r) -> uint64 { $var: uint64 a <- xb_byte(r); $ret a + xb_byte(r) * 256; }
+$fn:"xb_u32"(&XlBr r) -> uint64 { $var: uint64 a <- xb_u16(r); $ret a + xb_u16(r) * 65536; }
+# reads a string of cch characters (flags byte already consumed: wide, skip counts) appending UTF-8 to out at `at`; returns the new end
+$fn:"xb_chars"(&XlBr r, uint64 cch, bool wide0, &[uint8] out, uint64 at) -> uint64 {
+    $var: uint64 i <- 0; $var: uint64 o <- at; $var: bool wide <- wide0; $var: uint64 cp <- 0; $var: uint64 lo <- 0; $var: uint64 fl <- 0; $var: uint64 hi <- 0;
+    $while (i < cch && r.over == 0) {
+        $if (r.pos >= r.rend) {
+            $if (!xb_next_record(r)) { $ret o; }
+            fl <- xb_byte(r); wide <- (fl % 2) == 1;
+        }
+        $if (wide) { cp <- xb_byte(r); cp <- cp + xb_byte(r) * 256; } $else { cp <- xb_byte(r); }
+        $if (cp >= 55296 && cp < 56320 && wide && i + 1 < cch) {
+            # high surrogate: the low surrogate follows
+            $if (r.pos >= r.rend) { $if (!xb_next_record(r)) { $ret o; } fl <- xb_byte(r); wide <- (fl % 2) == 1; }
+            lo <- xb_byte(r); lo <- lo + xb_byte(r) * 256;
+            $if (lo >= 56320 && lo < 57344) { cp <- 65536 + (cp - 55296) * 1024 + (lo - 56320); i += 1; } $else { cp <- 65533; }
+        } $else $if (cp >= 55296 && cp < 57344) { cp <- 65533; }
+        o <- xx_utf8(out, o, cp);
+        i += 1;
+    }
+    $ret o;
+}
+# a unicode string with a 16 bit length (SST items, LABEL, STRING): flags, optional rich and phonetic counts, characters, trailing runs skipped
+$fn:"xb_unicode"(&XlBr r, bool long_len, &[uint8] out, &uint64 len) -> int64 {
+    $var: uint64 cch <- 0; $var: uint64 fl <- 0; $var: uint64 runs <- 0; $var: uint64 ext <- 0; $var: uint64 o <- 0; $var: uint64 i <- 0;
+    $if (long_len) { cch <- xb_u16(r); } $else { cch <- xb_byte(r); }
+    fl <- xb_byte(r);
+    $if ((fl // 8) % 2 == 1) { runs <- xb_u16(r); }
+    $if ((fl // 4) % 2 == 1) { ext <- xb_u32(r); }
+    $if (cch > 32767) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    o <- xb_chars(r, cch, fl % 2 == 1, out, 0);
+    $if (o >= out.len && cch > 0) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+    i <- 0; $while (i < runs * 4 + ext && r.over == 0) { xb_byte(r); i += 1; }
+    $if (r.over != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    *len <- o;
+    $ret 0;
+}
+$fn:"xb_error_text"(uint64 code, &[uint8] out) -> uint64 {
+    $var: &[uint8] t <- "#VALUE!"; $var: uint64 i <- 0;
+    $if (code == 0) { t <- "#NULL!"; } $else $if (code == 7) { t <- "#DIV/0!"; } $else $if (code == 15) { t <- "#VALUE!"; } $else $if (code == 23) { t <- "#REF!"; }
+    $else $if (code == 29) { t <- "#NAME?"; } $else $if (code == 36) { t <- "#NUM!"; } $else $if (code == 42) { t <- "#N/A"; }
+    $while (i < t.len) { out[i] <- t[i]; i += 1; }
+    $ret t.len;
+}
+$fn:"xb_put_cell"(&XlWb wb, uint64 sheet, uint64 col0, uint64 row0, uint64 kind, float64 num, &[uint8] text, bool has_text, &uint64 slot) -> int64 {
+    $var: int64 st <- 0; $var: uint64 pk <- 0; $var: uint64 ci <- 0;
+    st <- xl_wb_cell_slot(wb, sheet, col0 + 1, row0 + 1, &ci);
+    $if (st != 0) { $ret st; }
+    $if (has_text) { st <- xl_wb_pool_put(wb, text, &pk); $if (st != 0) { $ret st; } wb.cstr[ci] <- pk; }
+    wb.ca[ci] <- xl_cell_pack(sheet, col0 + 1, kind, 0); wb.cnum[ci] <- num;
+    *slot <- ci;
+    $ret 0;
+}
+$fn:"xl_biff_read"(&[uint8] file, &XlWb wb, &XlExt e, &[uint8] scratch) -> int64 {
+    $var: Arr[uint8:16384] mini; $var: uint64 n <- 0; $var: int64 st <- 0; $var: uint64 pos <- 0; $var: uint64 id <- 0; $var: uint64 len <- 0; $var: uint64 d <- 0;
+    $var: Arr[uint64:8] sh_off; $var: uint64 nsh <- 0; $var: Arr[uint8:512] nm; $var: uint64 nl <- 0; $var: XlBr br; $var: Arr[uint8:4096] tb; $var: uint64 tl <- 0;
+    $var: Arr[uint64:768] sst; $var: uint64 nsst <- 0; $var: uint64 total <- 0; $var: uint64 k <- 0; $var: uint64 pk <- 0; $var: uint64 ver <- 0; $var: bool in_globals <- true;
+    xl_wb_init(wb); xl_ext_init(e);
+    st <- xl_ole_stream(file, "Workbook", scratch, mini[0:16384], &n);
+    $if (st != 0) { st <- xl_ole_stream(file, "Book", scratch, mini[0:16384], &n); }
+    $if (st != 0) { $ret st; }
+    $var: &[uint8] s <- scratch[0:n];
+    $if (n < 4 || xo_u16(s, 0) != 0x0809 || xo_u16(s, 2) < 8) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    ver <- xo_u16(s, 4);
+    $if (ver != 0x0600) { $ret ERR_EXCEL_UNSUPPORTED_FORMAT_OP; }
+    pos <- 0;
+    # global substream
+    $while (in_globals) {
+        $if (pos + 4 > n) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        id <- xo_u16(s, pos); len <- xo_u16(s, pos + 2); d <- pos + 4;
+        $if (d + len > n) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        $if (id == 0x002F) { $ret ERR_EXCEL_ENCRYPTED_WORKBOOK; }
+        $if (id == 0x000A) { in_globals <- false; }
+        $if (id == 0x0022 && len >= 2) { wb.date1904 <- xo_u16(s, d); }
+        $if (id == 0x0085 && len >= 8) {
+            $if (nsh >= 8) { $ret ERR_EXCEL_LIMIT_EXCEEDED; }
+            sh_off[nsh] <- xo_u32(s, d);
+            br.s <- s; br.pos <- d + 6; br.rend <- d + len; br.over <- 0;
+            st <- xb_unicode(&br, false, nm[0:512], &nl);
+            $if (st != 0) { $ret st; }
+            st <- xl_wb_sheet_add(wb, nm[0:nl]);
+            $if (st != 0) { $ret st; }
+            nsh += 1;
+        }
+        $if (id == 0x00FC && len >= 8) {
+            br.s <- s; br.pos <- d + 8; br.rend <- d + len; br.over <- 0;
+            total <- xo_u32(s, d + 4);
+            k <- 0;
+            $while (k < total && br.over == 0) {
+                $if (br.pos >= br.rend && !xb_next_record(&br)) { $break; }
+                st <- xb_unicode(&br, true, tb[0:4096], &tl);
+                $if (st != 0) { $ret st; }
+                $if (nsst < 768) {
+                    st <- xl_wb_pool_put(wb, tb[0:tl], &pk);
+                    $if (st != 0) { $ret st; }
+                    sst[nsst] <- pk; nsst += 1;
+                }
+                k += 1;
+            }
+            $if (br.over != 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        }
+        pos <- d + len;
+    }
+    $if (nsh == 0) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+    $var: uint64 sh <- 0; $var: uint64 slot <- 0; $var: bool last_formula <- false; $var: uint64 row <- 0; $var: uint64 col <- 0; $var: float64 v <- 0.0; $var: uint64 j <- 0; $var: uint64 c2 <- 0;
+    $var: uint64 cnt <- 0; $var: uint64 idx <- 0; $var: uint64 kk <- 0; $var: bool done_sheet <- false; $var: uint64 b0 <- 0; $var: uint64 b1 <- 0; $var: Arr[uint8:4096] tb2; $var: uint64 tl2 <- 0;
+    $while (sh < nsh) {
+        pos <- sh_off[sh];
+        $if (pos + 4 > n || xo_u16(s, pos) != 0x0809) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+        done_sheet <- false; last_formula <- false;
+        $while (!done_sheet) {
+            $if (pos + 4 > n) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+            id <- xo_u16(s, pos); len <- xo_u16(s, pos + 2); d <- pos + 4;
+            $if (d + len > n) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+            $if (id == 0x000A) { done_sheet <- true; }
+            $if ((id == 0x0203 || id == 0x027E || id == 0x00FD || id == 0x0201 || id == 0x0205 || id == 0x0006 || id == 0x0204) && len >= 6) {
+                row <- xo_u16(s, d); col <- xo_u16(s, d + 2);
+                $if (row >= 65536 || col >= 256) { $ret ERR_EXCEL_INVALID_CELL_COORD; }
+                last_formula <- false;
+                $if (id == 0x0203 && len >= 14) { st <- xb_put_cell(wb, sh, col, row, XL_KIND_NUMBER, xl_f64_from_le(s, d + 6), "", false, &slot); }
+                $else $if (id == 0x027E && len >= 10) { st <- xb_put_cell(wb, sh, col, row, XL_KIND_NUMBER, xl_rk_value(xo_u32(s, d + 6)), "", false, &slot); }
+                $else $if (id == 0x00FD && len >= 10) {
+                    idx <- xo_u32(s, d + 6);
+                    $if (idx >= nsst) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+                    st <- xl_wb_cell_slot(wb, sh, col + 1, row + 1, &slot);
+                    $if (st == 0) { wb.cstr[slot] <- sst[idx]; wb.ca[slot] <- xl_cell_pack(sh, col + 1, XL_KIND_TEXT, 0); wb.cnum[slot] <- 0.0; }
+                }
+                $else $if (id == 0x0201) { st <- xb_put_cell(wb, sh, col, row, XL_KIND_BLANK, 0.0, "", false, &slot); }
+                $else $if (id == 0x0205 && len >= 8) {
+                    $if (s[d + 7] == 0) {
+                        v <- 0.0; $if (s[d + 6] != 0) { v <- 1.0; }
+                        st <- xb_put_cell(wb, sh, col, row, XL_KIND_BOOL, v, "", false, &slot);
+                    } $else {
+                        tl2 <- xb_error_text(s[d + 6] as uint64, tb2[0:4096]);
+                        st <- xb_put_cell(wb, sh, col, row, XL_KIND_ERROR, 0.0, tb2[0:tl2], true, &slot);
+                    }
+                }
+                $else $if (id == 0x0204 && len >= 8) {
+                    br.s <- s; br.pos <- d + 6; br.rend <- d + len; br.over <- 0;
+                    st <- xb_unicode(&br, true, tb2[0:4096], &tl2);
+                    $if (st == 0) { st <- xb_put_cell(wb, sh, col, row, XL_KIND_TEXT, 0.0, tb2[0:tl2], true, &slot); }
+                }
+                $else $if (id == 0x0006 && len >= 20) {
+                    # result bytes 6..13: a double, or 0xFFFF in the last two bytes marks string, boolean, error or empty
+                    $if (s[d + 12] == 0xFF && s[d + 13] == 0xFF) {
+                        b0 <- s[d + 6] as uint64; b1 <- s[d + 8] as uint64;
+                        $if (b0 == 1) { v <- 0.0; $if (b1 != 0) { v <- 1.0; } st <- xb_put_cell(wb, sh, col, row, XL_KIND_BOOL, v, "", false, &slot); }
+                        $else $if (b0 == 2) { tl2 <- xb_error_text(b1, tb2[0:4096]); st <- xb_put_cell(wb, sh, col, row, XL_KIND_ERROR, 0.0, tb2[0:tl2], true, &slot); }
+                        $else { st <- xb_put_cell(wb, sh, col, row, XL_KIND_TEXT, 0.0, "", true, &slot); last_formula <- (b0 == 0); }
+                    } $else { st <- xb_put_cell(wb, sh, col, row, XL_KIND_NUMBER, xl_f64_from_le(s, d + 6), "", false, &slot); }
+                }
+                $if (st != 0) { $ret st; }
+            }
+            $if (id == 0x0207 && last_formula && len >= 3) {
+                br.s <- s; br.pos <- d; br.rend <- d + len; br.over <- 0;
+                st <- xb_unicode(&br, true, tb2[0:4096], &tl2);
+                $if (st != 0) { $ret st; }
+                st <- xl_wb_pool_put(wb, tb2[0:tl2], &pk); $if (st != 0) { $ret st; }
+                wb.cstr[slot] <- pk; last_formula <- false;
+            }
+            $if (id == 0x00BD && len >= 6) {
+                row <- xo_u16(s, d); col <- xo_u16(s, d + 2);
+                $if (row >= 65536) { $ret ERR_EXCEL_INVALID_CELL_COORD; }
+                c2 <- xo_u16(s, d + len - 2);
+                $if (c2 < col || c2 >= 256 || (c2 - col + 1) * 6 + 6 != len) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+                j <- col;
+                $while (j <= c2) {
+                    st <- xb_put_cell(wb, sh, j, row, XL_KIND_NUMBER, xl_rk_value(xo_u32(s, d + 4 + (j - col) * 6 + 2)), "", false, &slot);
+                    $if (st != 0) { $ret st; }
+                    j += 1;
+                }
+            }
+            $if (id == 0x00E5 && len >= 2) {
+                cnt <- xo_u16(s, d);
+                $if (2 + cnt * 8 > len) { $ret ERR_EXCEL_INVALID_WORKBOOK; }
+                kk <- 0;
+                $while (kk < cnt) {
+                    st <- xl_wb_merge(wb, e, sh, xo_u16(s, d + 2 + kk * 8 + 4) + 1, xo_u16(s, d + 2 + kk * 8) + 1, xo_u16(s, d + 2 + kk * 8 + 6) + 1, xo_u16(s, d + 2 + kk * 8 + 2) + 1);
+                    $if (st != 0) { $ret st; }
+                    kk += 1;
+                }
+            }
+            pos <- d + len;
+        }
+        sh += 1;
+    }
+    $ret 0;
+}

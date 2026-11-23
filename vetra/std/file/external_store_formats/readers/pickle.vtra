@@ -1,0 +1,153 @@
+$lang: 9;
+# pickle.vtra : model files that carry a pickle stream (PyTorch checkpoints, joblib dumps). The stream is walked opcode by opcode and never executed; every GLOBAL and STACK_GLOBAL is checked against a per-format allowlist.
+#   es_pk_scan(&[uint8] b, uint64 mode, &EsInfo info) -> int64     mode 1 torch (rebuild functions, storages, OrderedDict, persistent ids), mode 2 joblib (numpy array wrapper, ndarray, dtype, reconstruct, OrderedDict);
+#         version = protocol, count_a = array or tensor rebuild calls (REDUCE of an allowed rebuild callable), count_b = allowed globals; a global outside the list is ERR_EXT_SANDBOX_VIOLATION, an estimator package (sklearn, xgboost, lightgbm) ERR_EXT_ESTIMATOR_NOT_ALLOWED,
+#         INST, OBJ, EXT and text persistent ids ERR_EXT_SANDBOX_VIOLATION, an unknown opcode ERR_EXT_UNSUPPORTED, a length past the end or a missing STOP ERR_EXT_CORRUPTED
+#   es_pytorch_load(&[uint8] b, &[uint8] scratch, &EsInfo info) -> int64    zip checkpoint: the entry named data.pkl is extracted into scratch (its size is the expansion limit) and scanned in mode 1; count_b = storage entries (data folder); legacy streams are ERR_EXT_UNSUPPORTED
+#   es_joblib_load(&[uint8] b, &EsInfo info) -> int64                       joblib file: pickle stream scanned in mode 2 (numpy arrays are stored as wrapper objects followed by raw bytes after STOP, which are not read)
+$import: $sf::external_store_formats::errors;
+$import: $sf::external_store_formats::models;
+$import: $sf::archive_bundle;
+
+$fn:"es_pk_line"(&[uint8] b, uint64 i) -> uint64 {
+    $var: uint64 j <- i;
+    $while (j < b.len && b[j] != 10) { j += 1; }
+    $if (j >= b.len) { $ret 0; }
+    $ret j + 1 - i;
+}
+# bytes after the opcode (operands), 0 - 1 style failure is 4294967295
+$fn:"es_pk_arg"(&[uint8] b, uint64 i, uint64 op) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 m <- 0;
+    $if (op == 0x80 || op == 'K' || op == 'q' || op == 'h' || op == 0x82) { $ret 1; }
+    $if (op == 'M' || op == 0x83) { $ret 2; }
+    $if (op == 'J' || op == 'r' || op == 'j' || op == 0x84) { $ret 4; }
+    $if (op == 'G') { $ret 8; }
+    $if (op == 0x95) { $ret 8; }
+    $if (op == 0x8c || op == 'C' || op == 0x8a) { $if (i >= b.len) { $ret 4294967295; } $ret 1 + (b[i] as uint64); }
+    $if (op == 'X' || op == 'T' || op == 'B' || op == 0x8b) { $if (i + 4 > b.len) { $ret 4294967295; } $ret 4 + es_le(b, i, 4); }
+    $if (op == 0x8d || op == 0x8e || op == 0x96) { $if (i + 8 > b.len) { $ret 4294967295; } $ret 8 + es_le(b, i, 8); }
+    $if (op == 'U') { $if (i >= b.len) { $ret 4294967295; } $ret 1 + (b[i] as uint64); }
+    $if (op == 'F' || op == 'I' || op == 'L' || op == 'S' || op == 'V' || op == 'g' || op == 'p' || op == 'P') { n <- es_pk_line(b, i); $if (n == 0) { $ret 4294967295; } $ret n; }
+    $if (op == 'c') {
+        n <- es_pk_line(b, i); $if (n == 0) { $ret 4294967295; }
+        m <- es_pk_line(b, i + n); $if (m == 0) { $ret 4294967295; }
+        $ret n + m;
+    }
+    $if (op == '(' || op == '.' || op == '0' || op == '1' || op == '2' || op == ']' || op == 'a' || op == 'e' || op == 'l' || op == ')' || op == 't' || op == 0x85 || op == 0x86 || op == 0x87
+        || op == '}' || op == 'd' || op == 's' || op == 'u' || op == 'N' || op == 0x88 || op == 0x89 || op == 0x94 || op == 0x8f || op == 0x90 || op == 0x91 || op == 'R' || op == 'b' || op == 0x93
+        || op == 0x81 || op == 0x92 || op == 'Q') { $ret 0; }
+    $ret 4294967294;
+}
+$fn:"es_pk_same"(&[uint8] b, uint64 off, uint64 len, &[uint8] s) -> bool {
+    $var: uint64 i <- 0;
+    $if (len != s.len) { $ret false; }
+    $while (i < len) { $if (b[off + i] != s[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# global check: 0 allowed, 1 allowed and counts as an array or tensor rebuild, else the band status
+$fn:"es_pk_global"(&[uint8] b, uint64 mo, uint64 ml, uint64 no, uint64 nl, uint64 mode) -> int64 {
+    $if (es_pk_same(b, mo, ml, "collections") && es_pk_same(b, no, nl, "OrderedDict")) { $ret 0; }
+    $if (mode == 1) {
+        $if (es_pk_same(b, mo, ml, "torch._utils") && (es_pk_same(b, no, nl, "_rebuild_tensor_v2") || es_pk_same(b, no, nl, "_rebuild_tensor"))) { $ret 1; }
+        $if (es_pk_same(b, mo, ml, "torch._utils") && es_pk_same(b, no, nl, "_rebuild_parameter")) { $ret 0; }
+        $if (es_pk_same(b, mo, ml, "torch") && nl >= 7 && es_pk_same(b, no + nl - 7, 7, "Storage")) { $ret 0; }
+        $if (es_pk_same(b, mo, ml, "torch") && es_pk_same(b, no, nl, "Size")) { $ret 0; }
+    }
+    $if (mode == 2) {
+        $if (es_pk_same(b, mo, ml, "joblib.numpy_pickle") && es_pk_same(b, no, nl, "NumpyArrayWrapper")) { $ret 1; }
+        $if (es_pk_same(b, mo, ml, "numpy") && (es_pk_same(b, no, nl, "ndarray") || es_pk_same(b, no, nl, "dtype"))) { $ret 0; }
+        $if ((es_pk_same(b, mo, ml, "numpy.core.multiarray") || es_pk_same(b, mo, ml, "numpy._core.multiarray")) && es_pk_same(b, no, nl, "_reconstruct")) { $ret 0; }
+    }
+    $if (es_starts(b[mo:mo + ml], 0, "sklearn") || es_starts(b[mo:mo + ml], 0, "xgboost") || es_starts(b[mo:mo + ml], 0, "lightgbm")) { $ret ERR_EXT_ESTIMATOR_NOT_ALLOWED; }
+    $ret ERR_EXT_SANDBOX_VIOLATION;
+}
+$fn:"es_pk_scan"(&[uint8] b, uint64 mode, &EsInfo info) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 op <- 0; $var: uint64 a <- 0; $var: uint64 n <- 0; $var: uint64 m <- 0; $var: int64 g <- 0;
+    $var: uint64 s1o <- 0; $var: uint64 s1l <- 0; $var: uint64 s2o <- 0; $var: uint64 s2l <- 0; $var: uint64 last_str <- 0; $var: uint64 memo_n <- 0;
+    $var: Arr[uint64:256] mo; $var: Arr[uint64:256] ml; $var: uint64 so <- 0; $var: uint64 sl <- 0; $var: uint64 idx <- 0; $var: bool pushed <- false; $var: Arr[uint64:256] mf; $var: uint64 pend <- 0; $var: uint64 z <- 0;
+    info.kind <- 2; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $while (z < 256) { mo[z] <- 0; ml[z] <- 0; mf[z] <- 0; z += 1; }
+    $if (b.len < 2) { $ret ERR_EXT_CORRUPTED; }
+    $while (i < b.len) {
+        op <- b[i] as uint64; i += 1; pushed <- false; so <- 0; sl <- 0;
+        $if (op == 'i' || op == 'o' || op == 0x82 || op == 0x83 || op == 0x84 || op == 'P') { $ret ERR_EXT_SANDBOX_VIOLATION; }
+        $if (op == 'Q' && mode != 1) { $ret ERR_EXT_SANDBOX_VIOLATION; }
+        a <- es_pk_arg(b, i, op);
+        $if (a == 4294967294) { $ret ERR_EXT_UNSUPPORTED; }
+        $if (a == 4294967295 || a > b.len - i) { $ret ERR_EXT_CORRUPTED; }
+        $if (op == 0x80) { info.version <- b[i] as uint64; }
+        $if (op == 0x8c || op == 'X' || op == 0x8d) {
+            $if (op == 0x8c) { so <- i + 1; sl <- (b[i] as uint64); } $else { $if (op == 'X') { so <- i + 4; sl <- es_le(b, i, 4); } $else { so <- i + 8; sl <- es_le(b, i, 8); } }
+            pushed <- true;
+        }
+        $if (op == 'h' || op == 'j') {
+            $if (op == 'h') { idx <- b[i] as uint64; } $else { idx <- es_le(b, i, 4); }
+            $if (idx < 256 && ml[idx] > 0) { so <- mo[idx]; sl <- ml[idx]; pushed <- true; }
+            $else { s1o <- 0; s1l <- 0; s2o <- 0; s2l <- 0; }
+        }
+        $if (pushed) { s2o <- s1o; s2l <- s1l; s1o <- so; s1l <- sl; last_str <- 1; } $else { $if (op != 0x94 && op != 'q' && op != 'r') { last_str <- 0; } }
+        $if ((op == 'h' || op == 'j') && idx < 256 && mf[idx] == 1) { pend <- 1; last_str <- 2; }
+        $if (op == 'R') { $if (pend == 1) { info.count_a += 1; pend <- 0; } }
+        $if (op == 0x94) {
+            $if (last_str == 1 && memo_n < 256) { mo[memo_n] <- s1o; ml[memo_n] <- s1l; }
+            $if (last_str == 2 && memo_n < 256) { mf[memo_n] <- 1; }
+            memo_n += 1;
+        }
+        $if (op == 'q') {
+            idx <- b[i] as uint64;
+            $if (last_str == 1 && idx < 256) { mo[idx] <- s1o; ml[idx] <- s1l; }
+            $if (last_str == 2 && idx < 256) { mf[idx] <- 1; }
+        }
+        $if (op == 'c') {
+            n <- es_pk_line(b, i); m <- es_pk_line(b, i + n);
+            g <- es_pk_global(b, i, n - 1, i + n, m - 1, mode);
+            $if (g < 0 || g > 1) { $ret g; }
+            info.count_b += 1; $if (g == 1) { pend <- 1; last_str <- 2; }
+        }
+        $if (op == 0x93) {
+            $if (s1l == 0 || s2l == 0) { $ret ERR_EXT_SANDBOX_VIOLATION; }
+            g <- es_pk_global(b, s2o, s2l, s1o, s1l, mode);
+            $if (g < 0 || g > 1) { $ret g; }
+            info.count_b += 1; $if (g == 1) { pend <- 1; last_str <- 2; }
+        }
+        i += a;
+        $if (op == '.') { $ret 0; }
+    }
+    $ret ERR_EXT_CORRUPTED;
+}
+$fn:"es_pytorch_load"(&[uint8] b, &[uint8] scratch, &EsInfo info) -> int64 {
+    $var: ZipReader z; $var: ArcEntry e; $var: Arr[uint8:512] nb; $var: int64 st <- 0; $var: uint64 plen <- 0; $var: bool found <- false; $var: uint64 k <- 0; $var: uint64 nstore <- 0;
+    info.kind <- 1; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len < 4) { $ret ERR_EXT_CORRUPTED; }
+    $if (b[0] == 0x80) { $ret ERR_EXT_UNSUPPORTED; }
+    st <- arc_zip_open(&z, b, 512, 0, 1000);
+    $if (st != 0) { $ret ERR_EXT_CORRUPTED; }
+    $while (true) {
+        st <- arc_zip_next(&z, nb[0:512], &e);
+        $if (st == 1) { $break; }
+        $if (st != 0) { $ret ERR_EXT_CORRUPTED; }
+        $if (e.kind != ARC_FILE) { }
+        $else {
+            $if (e.name_len >= 8 && es_starts(nb[0:e.name_len], e.name_len - 8, "data.pkl")) {
+                $if (found) { $ret ERR_EXT_CORRUPTED; }
+                st <- arc_zip_extract(&z, &e, scratch, &plen);
+                $if (st != 0) { $ret ERR_EXT_CORRUPTED; }
+                found <- true;
+            }
+            k <- 0;
+            $while (k + 6 <= e.name_len) {
+                $if (es_starts(nb[0:e.name_len], k, "/data/")) { nstore += 1; $break; }
+                k += 1;
+            }
+        }
+    }
+    $if (!found) { $ret ERR_EXT_CORRUPTED; }
+    st <- es_pk_scan(scratch[0:plen], 1, info);
+    info.kind <- 1; info.count_b <- nstore;
+    $ret st;
+}
+$fn:"es_joblib_load"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: int64 st <- es_pk_scan(b, 2, info);
+    info.kind <- 2;
+    $ret st;
+}

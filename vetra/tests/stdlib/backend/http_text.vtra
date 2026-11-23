@@ -1,0 +1,70 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::backend;
+$import: $sn::net;
+
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:256] o; $var: uint64 n <- 0; $var: BkeCookieAttr a; $var: uint64 vs <- 0; $var: uint64 ve <- 0;
+    $var: int64 num <- 0; $var: bool b <- false; $var: uint64 st <- 0; $var: uint64 pos <- 0; $var: Arr[uint8:64] k; $var: Arr[uint8:64] v; $var: uint64 kl <- 0; $var: uint64 vl <- 0;
+    $var: Arr[HcHeader:16] items; $var: Arr[uint8:512] arena; $var: HcHeaders h;
+    tk_init();
+    # percent (RFC 3986 2.1)
+    tk_check("pct_decode", bke_percent_decode("a%20b%2Fc+d", true, o[0:256], &n) == 0 && net_eq(o[0:n], "a b/c d"));
+    tk_check("pct_plus_kept", bke_percent_decode("a+b", false, o[0:256], &n) == 0 && net_eq(o[0:n], "a+b"));
+    tk_check("pct_bad", bke_percent_decode("%", false, o[0:256], &n) == ERR_BACKEND_PROTOCOL_VIOLATION && bke_percent_decode("%4", false, o[0:256], &n) == ERR_BACKEND_PROTOCOL_VIOLATION && bke_percent_decode("%zz", false, o[0:256], &n) == ERR_BACKEND_PROTOCOL_VIOLATION);
+    tk_check("pct_encode", bke_percent_encode("a b/é~", false, o[0:256], &n) == 0 && net_eq(o[0:n], "a%20b%2F%C3%A9~"));
+    tk_check("pct_encode_slash", bke_percent_encode("/a b", true, o[0:256], &n) == 0 && net_eq(o[0:n], "/a%20b"));
+    # path normalise
+    tk_check("norm_dots", bke_path_normalize("/a/./b/../c", o[0:256], &n) == 0 && net_eq(o[0:n], "/a/c"));
+    tk_check("norm_encoded_slash", bke_path_normalize("/a%2fb", o[0:256], &n) == 0 && net_eq(o[0:n], "/a%2Fb"));
+    tk_check("norm_no_double_decode", bke_path_normalize("/a%252e%252e/b", o[0:256], &n) == 0 && net_eq(o[0:n], "/a%252e%252e/b"));
+    tk_check("norm_climb", bke_path_normalize("/a/../../b", o[0:256], &n) == ERR_BACKEND_PATH_TRAVERSAL && bke_path_normalize("/%2e%2E/x", o[0:256], &n) == ERR_BACKEND_PATH_TRAVERSAL);
+    tk_check("norm_nul_ctl", bke_path_normalize("/a%00", o[0:256], &n) == ERR_BACKEND_PROTOCOL_VIOLATION && bke_path_normalize("/a%0d%0ab", o[0:256], &n) == ERR_BACKEND_PROTOCOL_VIOLATION);
+    tk_check("norm_relative", bke_path_normalize("a/b", o[0:256], &n) == ERR_BACKEND_PROTOCOL_VIOLATION);
+    # query
+    tk_check("query_pairs", bke_query_next("a=1&b=x%20y&a=3&c", &pos, k[0:64], &kl, v[0:64], &vl) == 1 && net_eq(k[0:kl], "a") && net_eq(v[0:vl], "1")
+        && bke_query_next("a=1&b=x%20y&a=3&c", &pos, k[0:64], &kl, v[0:64], &vl) == 1 && net_eq(v[0:vl], "x y")
+        && bke_query_next("a=1&b=x%20y&a=3&c", &pos, k[0:64], &kl, v[0:64], &vl) == 1 && net_eq(v[0:vl], "3")
+        && bke_query_next("a=1&b=x%20y&a=3&c", &pos, k[0:64], &kl, v[0:64], &vl) == 1 && net_eq(k[0:kl], "c") && vl == 0
+        && bke_query_next("a=1&b=x%20y&a=3&c", &pos, k[0:64], &kl, v[0:64], &vl) == 0);
+    tk_check("query_get", bke_query_get("a=1&b=2&a=3", "b", v[0:64], &vl) && net_eq(v[0:vl], "2") && !bke_query_get("a=1", "z", v[0:64], &vl));
+    tk_check("query_bad_escape", bke_query_next("a=%zz", &pos, k[0:64], &kl, v[0:64], &vl) < 0 || pos > 0);
+    # target forms
+    tk_check("target_fragment", bke_target_split("/a#frag", HC_GET, &vs, &ve, &st) == ERR_BACKEND_PROTOCOL_VIOLATION);
+    tk_check("target_authority", bke_target_split("host:80", HC_CONNECT, &vs, &ve, &st) == 0 && st == 2);
+    tk_check("target_asterisk", bke_target_split("*", HC_OPTIONS, &vs, &ve, &st) == 0 && st == 3 && bke_target_split("*", HC_GET, &vs, &ve, &st) != 0);
+    tk_check("target_absolute", bke_target_split("http://h/p?q=1", HC_GET, &vs, &ve, &st) == 0 && st == 1);
+    # cookies (RFC 6265)
+    tk_check("cookie_get", bke_cookie_get("a=1; b=2; c=\"3\"", "b", o[0:256], &n) && net_eq(o[0:n], "2") && bke_cookie_get("a=1; b=2; c=\"3\"", "c", o[0:256], &n) && net_eq(o[0:n], "3") && !bke_cookie_get("a=1", "z", o[0:256], &n));
+    tk_check("cookie_first_wins", bke_cookie_get("a=1; a=2", "a", o[0:256], &n) && net_eq(o[0:n], "1"));
+    a.max_age <- 60; a.has_max_age <- 1; a.path <- "/"; a.domain <- ""; a.secure <- 1; a.http_only <- 1; a.same_site <- 2;
+    tk_check("set_cookie", bke_set_cookie_write("sid", "abc", &a, o[0:256], &n) == 0 && net_eq(o[0:n], "sid=abc; Max-Age=60; Path=/; Secure; HttpOnly; SameSite=Lax"));
+    tk_check("set_cookie_injection", bke_set_cookie_write("sid", "a\r\nSet-Cookie: x=1", &a, o[0:256], &n) == ERR_BACKEND_CONFIG_INVALID && bke_set_cookie_write("s;id", "a", &a, o[0:256], &n) == ERR_BACKEND_CONFIG_INVALID && bke_set_cookie_write("sid", "a;b", &a, o[0:256], &n) == ERR_BACKEND_CONFIG_INVALID);
+    a.secure <- 0; a.same_site <- 3;
+    tk_check("samesite_none_needs_secure", bke_set_cookie_write("sid", "a", &a, o[0:256], &n) == ERR_BACKEND_CONFIG_INVALID);
+    a.same_site <- 0;
+    tk_check("secure_prefix", bke_set_cookie_write("__Secure-id", "a", &a, o[0:256], &n) == ERR_BACKEND_CONFIG_INVALID && bke_set_cookie_write("__Host-id", "a", &a, o[0:256], &n) == ERR_BACKEND_CONFIG_INVALID);
+    # json (RFC 8259)
+    tk_check("json_valid", bke_json_valid("{\"a\":[1,2.5e3,true,null,\"x\"]}") && bke_json_valid("[]") && bke_json_valid("\"s\""));
+    tk_check("json_invalid", !bke_json_valid("{\"a\":1,}") && !bke_json_valid("[01]") && !bke_json_valid("{'a':1}") && !bke_json_valid("[1] x") && !bke_json_valid("[NaN]") && !bke_json_valid("\"\\ud800\"") && !bke_json_valid("[1,,2]") && !bke_json_valid(""));
+    tk_check("json_path", bke_json_path("{\"a\":{\"b\":[10,{\"c\":\"deep\"}]}}", "a.b.1.c", &vs, &ve) && ve - vs == 6);
+    tk_check("json_text", bke_json_text("{\"a\":\"x\\u00e9\\n\"}", "a", o[0:256], &n) == 0 && n == 4 && o[0] == 'x' && o[1] == 195 && o[2] == 169 && o[3] == 10);
+    tk_check("json_number", bke_json_number("{\"n\":-42}", "n", &num) == 0 && num == 0 - 42 && bke_json_number("{\"n\":1.5}", "n", &num) != 0 && bke_json_number("{\"n\":\"4\"}", "n", &num) != 0);
+    tk_check("json_bool", bke_json_bool("{\"t\":true,\"f\":false}", "t", &b) == 0 && b && bke_json_bool("{\"t\":true,\"f\":false}", "f", &b) == 0 && !b);
+    tk_check("json_last_dup_wins", bke_json_number("{\"a\":1,\"a\":2}", "a", &num) == 0 && num == 2);
+    tk_check("json_count", bke_json_count("[1,[2,3],{\"a\":1}]") == 3 && bke_json_count("{\"a\":1,\"b\":2}") == 2 && bke_json_count("5") == 0);
+    tk_check("json_absent", !bke_json_path("{\"a\":1}", "b", &vs, &ve) && !bke_json_path("[1]", "5", &vs, &ve));
+    # response writing
+    hc_hdr_init(&h, items[0:16], arena[0:512]);
+    hc_hdr_add(&h, "Content-Type", "text/plain"); hc_hdr_add(&h, "Content-Length", "999"); hc_hdr_add(&h, "Transfer-Encoding", "chunked");
+    tk_check("response", bke_http_response_write(200, &h, "hi", false, false, o[0:256], &n) == 0 && net_eq(o[0:n], "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nhi"));
+    tk_check("response_head", bke_http_response_write(200, &h, "hi", true, true, o[0:256], &n) == 0 && net_eq(o[0:n], "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"));
+    tk_check("response_204", bke_http_response_write(204, &h, "", false, false, o[0:256], &n) == 0 && net_eq(o[0:n], "HTTP/1.1 204 No Content\r\nContent-Type: text/plain\r\n\r\n"));
+    tk_check("response_bad_status", bke_http_response_write(99, &h, "", false, false, o[0:256], &n) == 0 && net_eq(o[0:21], "HTTP/1.1 500 Internal"));
+    tk_check("response_short_buffer", bke_http_response_write(200, &h, "hi", false, false, o[0:20], &n) == ERR_BACKEND_HEADER_TOO_LARGE);
+    tk_check("chunks", bke_http_chunk("hello", o[0:256], &n) == 0 && net_eq(o[0:n], "5\r\nhello\r\n") && bke_http_chunk_end(o[0:256], &n) == 0 && net_eq(o[0:n], "0\r\n\r\n"));
+    # error documents (RFC 9457)
+    tk_check("problem", bke_error_to_problem(ERR_BACKEND_BODY_TOO_LARGE, 0, "/up", o[0:256], &n, &st) == 0 && st == 413 && bke_json_valid(o[0:n]) && bke_json_number(o[0:n], "status", &num) == 0 && num == 413);
+    tk_check("problem_escapes_instance", bke_error_to_problem(ERR_BACKEND_INTERNAL, 0, "/a\"b\r\n", o[0:256], &n, &st) == 0 && bke_json_valid(o[0:n]));
+    $ret tk_finish();
+}

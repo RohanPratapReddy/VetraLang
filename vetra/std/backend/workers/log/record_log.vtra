@@ -1,0 +1,91 @@
+$lang: 9;
+# record_log.vtra : durable append-only record log over one file; every append is followed by fsync. A record is a 32 byte header (tag with kind, sequence, payload length, checksum) and the payload.
+#   $struct:BwkLog { fd, wpos, buf }     the whole log is mirrored in buf (64 KiB); a record that is torn or has a bad checksum ends the log there (it is overwritten by the next append)
+#   bwk_log_open(&BwkLog l, &[uint8] path0) -> int64     creates the file when absent (mode 0600), loads and verifies it; 0, ERR_WORKERS_BROKER_UNREACHABLE (open or read failed), ERR_WORKERS_TASK_SERIALIZATION_FAILED (file larger than 64 KiB)
+#   bwk_log_append(&BwkLog l, uint64 kind, uint64 seq, &[uint8] payload) -> int64     0 once the record is on disk, ERR_WORKERS_TASK_SERIALIZATION_FAILED (log full), ERR_WORKERS_BROKER_UNREACHABLE
+#   bwk_log_next(&BwkLog l, uint64 pos, &uint64 kind, &uint64 seq, &uint64 off, &uint64 len) -> uint64     reads the record at pos (start with 0) and returns the position of the next one, 0 at the end
+#   bwk_log_payload(&BwkLog l, uint64 off, uint64 len) -> &[uint8]      bytes of a record payload; bwk_log_close(&BwkLog l)
+$import: $sc::os_services;
+$import: ../errors;
+$import: ../base;
+
+$const: uint64 BWK_LOG_MAGIC <- 0x42574B4C00000000;
+$const: uint64 BWK_LOG_CAP <- 65536;
+$const: uint64 BWK_LOG_HEAD <- 32;
+
+$struct:BwkLog {
+    int64 fd;
+    uint64 wpos;
+    Arr[uint8:65536] buf;
+}
+
+$fn:"bwk_log_sum"(uint64 kind, uint64 seq, &[uint8] payload) -> uint64 {
+    $ret bwk_fnv(payload) ^ (kind * 31 + seq * 1000003 + payload.len);
+}
+
+# position after the valid record at pos inside the first end bytes, 0 when none
+$fn:"bwk_log_scan"(&BwkLog l, uint64 pos, uint64 end) -> uint64 {
+    $var: uint64 n <- 0; $var: uint64 tag <- 0; $var: uint64 kind <- 0;
+    $if (pos + BWK_LOG_HEAD > end) { $ret 0; }
+    tag <- bwk_get_u64(bwk_log_view(l), pos);
+    $if ((tag & 0xFFFFFFFFFFFFFF00) != BWK_LOG_MAGIC) { $ret 0; }
+    kind <- tag & 255;
+    n <- bwk_get_u64(bwk_log_view(l), pos + 16);
+    $if (n > BWK_LOG_CAP || pos + BWK_LOG_HEAD + n > end) { $ret 0; }
+    $if (bwk_get_u64(bwk_log_view(l), pos + 24) != bwk_log_sum(kind, bwk_get_u64(bwk_log_view(l), pos + 8), bwk_log_view(l)[pos + BWK_LOG_HEAD:pos + BWK_LOG_HEAD + n])) { $ret 0; }
+    $ret pos + BWK_LOG_HEAD + n;
+}
+
+$fn:"bwk_log_open"(&BwkLog l, &[uint8] path0) -> int64 {
+    $var: int64 got <- 0; $var: uint64 total <- 0; $var: uint64 pos <- 0; $var: uint64 nx <- 0;
+    l.fd <- os_sys_open(path0, 66, 384);
+    l.wpos <- 0;
+    $if (l.fd < 0) { $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+    $loop {
+        $if (total >= BWK_LOG_CAP) { $break; }
+        got <- os_sys_read(l.fd, bwk_log_view(l)[total:BWK_LOG_CAP]);
+        $if (got < 0) { os_sys_close(l.fd); $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+        $if (got == 0) { $break; }
+        total += got as uint64;
+    }
+    $if (total >= BWK_LOG_CAP) {
+        got <- os_sys_read(l.fd, bwk_log_view(l)[0:1]);
+        $if (got > 0) { os_sys_close(l.fd); $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+    }
+    $loop {
+        nx <- bwk_log_scan(l, pos, total);
+        $if (nx == 0) { $break; }
+        pos <- nx;
+    }
+    l.wpos <- pos;
+    $ret 0;
+}
+
+$fn:"bwk_log_append"(&BwkLog l, uint64 kind, uint64 seq, &[uint8] payload) -> int64 {
+    $var: uint64 n <- payload.len; $var: uint64 at <- l.wpos; $var: int64 w <- 0; $var: uint64 done <- 0;
+    $if (at + BWK_LOG_HEAD + n > BWK_LOG_CAP) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+    bwk_put_u64(bwk_log_view(l), at, BWK_LOG_MAGIC + (kind & 255)); bwk_put_u64(bwk_log_view(l), at + 8, seq); bwk_put_u64(bwk_log_view(l), at + 16, n);
+    bwk_put_u64(bwk_log_view(l), at + 24, bwk_log_sum(kind & 255, seq, payload));
+    bwk_copy(bwk_log_view(l), at + BWK_LOG_HEAD, payload);
+    $if (os_sys_lseek(l.fd, at as int64, 0) < 0) { $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+    $while (done < BWK_LOG_HEAD + n) {
+        w <- os_sys_write(l.fd, bwk_log_view(l)[at + done:at + BWK_LOG_HEAD + n]);
+        $if (w <= 0) { $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+        done += w as uint64;
+    }
+    $if (os_sys_fsync(l.fd) < 0) { $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+    l.wpos <- at + BWK_LOG_HEAD + n;
+    $ret 0;
+}
+
+$fn:"bwk_log_next"(&BwkLog l, uint64 pos, &uint64 kind, &uint64 seq, &uint64 off, &uint64 len) -> uint64 {
+    $var: uint64 nx <- bwk_log_scan(l, pos, l.wpos);
+    $if (nx == 0) { $ret 0; }
+    *kind <- bwk_get_u64(bwk_log_view(l), pos) & 255; *seq <- bwk_get_u64(bwk_log_view(l), pos + 8);
+    *off <- pos + BWK_LOG_HEAD; *len <- bwk_get_u64(bwk_log_view(l), pos + 16);
+    $ret nx;
+}
+
+$fn:"bwk_log_payload"(&BwkLog l, uint64 off, uint64 len) -> &[uint8] { $ret bwk_log_view(l)[off:off + len]; }
+$fn:"bwk_log_close"(&BwkLog l) { os_sys_close(l.fd); l.fd <- 0 - 1; $ret; }
+$fn:"bwk_log_view"(&BwkLog l) -> &[uint8] { $ret l.buf[0:BWK_LOG_CAP]; }

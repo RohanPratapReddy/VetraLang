@@ -4,20 +4,20 @@ $lang: 1;
 # empty names, a column set that fits only when every name is on its own row).
 $import: $tk::testkit;
 $import: $stdlib::interactive_shell;
-$buf[uint8:8192] ob;
-$buf[uint8:4096] nb;
-$buf[uint8:64] nm;
-$fn:"digest"(&DebugTx tx) -> uint64 {
+$buf[uint8:8192] col_ob;
+$buf[uint8:4096] col_nb;
+$buf[uint8:64] col_nm;
+$fn:"col_digest"(&DebugTx tx) -> uint64 {
     $var: &[uint8] v <- debug_tx_view(tx);
     $var: uint64 h <- 1469598103934665603;
     $var: uint64 i <- 0;
     $while (i < v.len) { h <- h * 1000003 + (v[i] as uint64); i += 1; }
     $ret h;
 }
-$fn:"show"(str label, uint64 k, &DebugTx tx) {
+$fn:"col_show"(str label, uint64 k, &DebugTx tx) {
     tk_str(label); tk_str(" "); tk_u64(k); tk_str(" ");
 }
-$fn:"fixed"(uint64 which) {
+$fn:"col_fixed"(uint64 which) {
     $var: DebugTx tx;
     $var: Arr[ShItem:8] it;
     $var: uint64 n <- 0;
@@ -30,9 +30,9 @@ $fn:"fixed"(uint64 which) {
     $if (which == 5) { it[0].s <- "aa"; it[1].s <- "bb"; it[2].s <- "cc"; it[3].s <- "dd"; it[4].s <- "ee"; it[5].s <- "ff"; it[6].s <- "gg"; n <- 7; w <- 10; }
     $if (which == 6) { it[0].s <- "abcdefghijkl"; it[1].s <- "abcdefghijkl"; it[2].s <- "abcdefghijkl"; n <- 3; w <- 12; }
     $if (which == 7) { it[0].s <- "a"; it[1].s <- "bb"; it[2].s <- "ccc"; it[3].s <- ""; it[4].s <- "e"; n <- 5; w <- 20; }
-    debug_tx_init(&tx, ob[0:8192]);
+    debug_tx_init(&tx, col_ob[0:8192]);
     sh_columnize(&tx, it[0:8], n, w);
-    tk_str("fix "); tk_u64(which); tk_str(" "); tk_u64(debug_tx_len(&tx)); tk_str(" "); tk_u64(digest(&tx)); tk_nl();
+    tk_str("fix "); tk_u64(which); tk_str(" "); tk_u64(debug_tx_len(&tx)); tk_str(" "); tk_u64(col_digest(&tx)); tk_nl();
     $ret;
 }
 $fn:"main"() -> int64 {
@@ -59,17 +59,17 @@ $fn:"main"() -> int64 {
         j <- 0; at <- 0;
         $while (j < n) {
             st <- tk_lcg(st); ln <- 1 + ((st >&s 33) % mx);
-            it[j].s <- nb[at:at + ln];
+            it[j].s <- col_nb[at:at + ln];
             q <- 0;
-            $while (q < ln) { st <- tk_lcg(st); nb[at + q] <- (97 + ((st >&s 40) % 26)) as uint8; q += 1; }
+            $while (q < ln) { st <- tk_lcg(st); col_nb[at + q] <- (97 + ((st >&s 40) % 26)) as uint8; q += 1; }
             at += ln; j += 1;
         }
-        debug_tx_init(&tx, ob[0:8192]);
+        debug_tx_init(&tx, col_ob[0:8192]);
         sh_columnize(&tx, it[0:64], n, w);
-        tk_str("col "); tk_u64(k); tk_str(" "); tk_u64(n); tk_str(" "); tk_u64(w); tk_str(" "); tk_u64(mx); tk_str(" "); tk_u64(debug_tx_len(&tx)); tk_str(" "); tk_u64(digest(&tx)); tk_nl();
+        tk_str("col "); tk_u64(k); tk_str(" "); tk_u64(n); tk_str(" "); tk_u64(w); tk_str(" "); tk_u64(mx); tk_str(" "); tk_u64(debug_tx_len(&tx)); tk_str(" "); tk_u64(col_digest(&tx)); tk_nl();
         k += 1;
     }
     j <- 0;
-    $while (j < 8) { fixed(j); j += 1; }
+    $while (j < 8) { col_fixed(j); j += 1; }
     $ret tk_finish();
 }

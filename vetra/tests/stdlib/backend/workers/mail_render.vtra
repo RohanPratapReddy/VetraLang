@@ -1,0 +1,44 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::workers;
+$import: $sn::net;
+
+$fn:"rend"(str t, str v, &[uint8] out, &uint64 n) -> int64 { $ret bwk_mail_render(t, v, out, n); }
+$fn:"main"() -> int64 {
+    $var: Arr[uint8:512] o; $var: uint64 n <- 0; $var: Arr[uint8:900] m; $var: uint64 ml <- 0;
+    tk_init();
+    tk_check("plain_var", rend("Hello {{name}}!", "name=Bob", o[0:512], &n) == 0 && net_eq(o[0:n], "Hello Bob!"));
+    tk_check("escape_html", rend("{{x}}", "x=<a href=\"u\">&'</a>", o[0:512], &n) == 0 && net_eq(o[0:n], "&lt;a href=&quot;u&quot;&gt;&amp;&#39;&lt;/a&gt;"));
+    tk_check("raw_triple", rend("{{{x}}}", "x=<b>", o[0:512], &n) == 0 && net_eq(o[0:n], "<b>"));
+    tk_check("value_with_equals", rend("{{x}}", "x=a=b\ny=2", o[0:512], &n) == 0 && net_eq(o[0:n], "a=b"));
+    tk_check("section_shown", rend("A{{#vip}}[{{name}}]{{/vip}}B", "vip=yes\nname=Z", o[0:512], &n) == 0 && net_eq(o[0:n], "A[Z]B"));
+    tk_check("section_hidden", rend("A{{#vip}}[x]{{/vip}}B", "vip=false", o[0:512], &n) == 0 && net_eq(o[0:n], "AB") && rend("A{{#vip}}[x]{{/vip}}B", "z=1", o[0:512], &n) == 0 && net_eq(o[0:n], "AB") && rend("A{{#vip}}[x]{{/vip}}B", "vip=", o[0:512], &n) == 0 && net_eq(o[0:n], "AB"));
+    tk_check("inverted", rend("{{^vip}}no{{/vip}}", "a=1", o[0:512], &n) == 0 && net_eq(o[0:n], "no") && rend("{{^vip}}no{{/vip}}", "vip=1", o[0:512], &n) == 0 && n == 0);
+    tk_check("nested", rend("{{#a}}1{{#b}}2{{/b}}3{{/a}}", "a=1\nb=1", o[0:512], &n) == 0 && net_eq(o[0:n], "123") && rend("{{#a}}1{{#b}}2{{/b}}3{{/a}}", "a=1", o[0:512], &n) == 0 && net_eq(o[0:n], "13"));
+    tk_check("comment", rend("a{{! note }}b", "", o[0:512], &n) == 0 && net_eq(o[0:n], "ab"));
+    tk_check("unknown_var", rend("{{nope}}", "a=1", o[0:512], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED);
+    tk_check("unterminated", rend("{{name", "name=x", o[0:512], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED && rend("{{#a}}x", "a=1", o[0:512], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED);
+    tk_check("unbalanced_close", rend("x{{/a}}", "a=1", o[0:512], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED && rend("{{#a}}x{{/b}}", "a=1\nb=1", o[0:512], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED);
+    tk_check("bad_names", rend("{{ }}", "a=1", o[0:512], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED && rend("{{a b}}", "a=1", o[0:512], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED && rend("{{}}", "a=1", o[0:512], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED);
+    tk_check("out_too_short", rend("{{x}}", "x=0123456789", o[0:5], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED && rend("0123456789", "", o[0:5], &n) == ERR_WORKERS_TEMPLATE_RENDER_FAILED);
+    tk_check("no_recursive_expansion", rend("{{a}}", "a={{b}}\nb=X", o[0:512], &n) == 0 && net_eq(o[0:n], "{{b}}"));
+    tk_check("header_safe", bwk_mail_header_safe("a b") && !bwk_mail_header_safe("a\r\nBcc: x") && !bwk_mail_header_safe("a\nb"));
+    # message format; 1700000000 s is Tue, 14 Nov 2023 22:13:20 UTC (GNU date)
+    tk_check("message_plain", bwk_mail_message("a@x.org", "b@y.org", "Hi", "line1\nline2", "", 1700000000000, "id1@x.org", m[0:900], &ml) == 0
+        && net_eq(m[0:ml], "Date: Tue, 14 Nov 2023 22:13:20 +0000\r\nFrom: a@x.org\r\nTo: b@y.org\r\nSubject: Hi\r\nMessage-ID: <id1@x.org>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\nline1\r\nline2\r\n"));
+    tk_check("message_subject_encoded", bwk_mail_message("a@x.org", "b@y.org", "Caf\xc3\xa9", "t", "", 0, "", m[0:900], &ml) == 0 && has(m[0:ml], "Date: Thu, 1 Jan 1970 00:00:00 +0000\r\n") && has(m[0:ml], "Subject: =?UTF-8?B?Q2Fmw6k=?=\r\n"));
+    tk_check("message_alt", bwk_mail_message("a@x.org", "b@y.org", "S", "txt", "<p>h</p>", 0, "", m[0:900], &ml) == 0 && ml > 200);
+    tk_check("message_injection", bwk_mail_message("a@x.org", "b@y.org", "x\r\nBcc: evil@z.org", "t", "", 0, "", m[0:900], &ml) == ERR_WORKERS_TEMPLATE_RENDER_FAILED && bwk_mail_message("a@x.org\r\nX: y", "b@y.org", "s", "t", "", 0, "", m[0:900], &ml) == ERR_WORKERS_TEMPLATE_RENDER_FAILED && bwk_mail_message("", "b@y.org", "s", "t", "", 0, "", m[0:900], &ml) == ERR_WORKERS_TEMPLATE_RENDER_FAILED);
+    tk_check("message_short_out", bwk_mail_message("a@x.org", "b@y.org", "S", "txt", "", 0, "", m[0:50], &ml) == ERR_WORKERS_TEMPLATE_RENDER_FAILED);
+    $ret tk_finish();
+}
+$fn:"has"(&[uint8] hay, str needle) -> bool {
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: bool m <- true;
+    $while (i + needle.len <= hay.len) {
+        m <- true; j <- 0;
+        $while (j < needle.len) { $if (hay[i + j] != needle[j]) { m <- false; $break; } j += 1; }
+        $if (m) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}

@@ -1,0 +1,409 @@
+$lang: 9;
+# connection.vtra : the accept loop and the HTTP/1.1 connection loop (doc 2.1 table, 2.4, 3).
+#   bke_serve(&BkeServer s, &BkeStack stack, $fn(&BkeCtx) -> int64 handler, uint64 max_conns) -> int64
+#         accepts connections on the listener of bke_listen until bke_shutdown (or max_conns accepted connections when max_conns is not 0, used by tests) and serves them. Each connection is served by the loop below,
+#         in this process (fork_per_conn 0: sequential, state shared) or in a child process (fork_per_conn 1: a slow client never blocks the others; middleware state is then per connection process).
+#         At the stop request the state moves to draining, the loop waits for the children up to drain_timeout_ms and the state becomes stopped. Result 0, ERR_BACKEND_DRAIN_TIMEOUT when children outlived the drain.
+#         More than max_conns concurrent connection processes are answered 503 (ERR_BACKEND_OVERLOADED) and counted in s.rejected.
+#   bke_serve_connection(&BkeServer s, &NetSocket c, &BkeStack stack, $fn(&BkeCtx) -> int64 handler) -> int64
+#         the keep-alive loop of one accepted connection: reads the head with the header deadline (slowloris: 408 and close when the head is not complete in header_timeout_ms from its first byte; an idle connection
+#         is closed after idle_timeout_ms without a byte), applies the Host policy (allowed_hosts, 421), the limits (431, 413 before reading the body, 100-continue after the check), reads the body at least at
+#         min_body_rate bytes per second, runs the chain and the handler, writes the response (Date header, HEAD without body, file bodies by sendfile) and keeps the connection while HTTP rules and
+#         max_requests allow. Errors are answered with the problem document of bke_error_to_problem and close the connection when bke_error_closes says so.
+#   One server per process: the buffers of the connection loop are module level.
+$import: $sn::net;
+$import: $sc::os_services;
+$import: ../errors;
+$import: ../core;
+$import: ../message;
+$import: ../context;
+$import: ../http/request;
+$import: ../http/body;
+$import: ../http/response;
+$import: ../middleware/layer;
+$import: ../middleware/apply;
+$import: ./listener;
+$import: ./tls;
+
+$buf[uint8:65536] bke_rbuf;
+$buf[uint8:1114112] bke_rawbody;
+$buf[uint8:1048576] bke_bodydec;
+$buf[HcHeader:128] bke_req_items;
+$buf[uint8:65536] bke_req_arena;
+$buf[uint8:9000] bke_pathbuf;
+$buf[uint8:65536] bke_headbuf;
+$buf[HcHeader:64] bke_resp_items;
+$buf[uint8:16384] bke_resp_arena;
+$buf[uint8:1048576] bke_outbuf;
+$buf[uint8:1114112] bke_wbuf;
+$buf[uint8:1114112] bke_scratch;
+$static: HcHeaders bke_req_h;
+$static: BkeCtx bke_ctx;
+
+# milliseconds left until a deadline (monotonic ms), at least 1
+$fn:"bke_left"(uint64 deadline) -> int64 {
+    $var: uint64 now <- bke_clock_ms(1);
+    $if (now >= deadline) { $ret 0; }
+    $ret (deadline - now) as int64;
+}
+
+$fn:"bke_peer_ip"(&NetSocket c) -> uint64 {
+    $var: Arr[uint8:32] sa;
+    $var: Arr[uint8:4] ln;
+    $var: uint64 k <- 0;
+    $while (k < 32) { sa[k] <- 0; k += 1; }
+    ln[0] <- 32; ln[1] <- 0; ln[2] <- 0; ln[3] <- 0;
+    $if ($sys_call(51, c.fd, &sa[0], &ln[0]) < 0) { $ret 0; }
+    $if (sa[0] != 2) { $ret 0; }
+    $ret ((sa[4] as uint64) <&s 24) | ((sa[5] as uint64) <&s 16) | ((sa[6] as uint64) <&s 8) | (sa[7] as uint64);
+}
+
+# writes the bytes; the status of the socket call
+$fn:"bke_conn_write"(&BkeServer s, &NetSocket c, &[uint8] data) -> int64 {
+    $if (s.tls_on == 1) { $ret bke_tls_write(c, data, s.write_timeout_ms as int64); }
+    $ret net_socket_send_all(c, data, s.write_timeout_ms as int64);
+}
+
+$fn:"bke_conn_error"(&BkeServer s, &NetSocket c, int64 err, uint64 reading, uint64 head_only) -> int64 {
+    $var: Arr[uint8:512] pj;
+    $var: uint64 n <- 0;
+    $var: uint64 st <- 0;
+    $var: uint64 len <- 0;
+    $var: Arr[HcHeader:8] hi;
+    $var: Arr[uint8:512] ha;
+    $var: HcHeaders h;
+    $var: Arr[uint8:4096] out;
+    hc_hdr_init(&h, hi[0:8], ha[0:512]);
+    bke_error_to_problem(err, reading, "", pj[0:512], &n, &st);
+    hc_hdr_add(&h, "Content-Type", "application/problem+json");
+    $if (bke_http_response_write(st, &h, pj[0:n], head_only == 1, bke_error_closes(err, reading), out[0:4096], &len) != 0) { $ret ERR_BACKEND_INTERNAL; }
+    $ret bke_conn_write(s, c, out[0:len]);
+}
+
+$fn:"bke_host_ok"(&BkeServer s, &HcHeaders h) -> bool {
+    $var: &[uint8] host <- hc_hdr_get(h, "host");
+    $var: uint64 i <- 0;
+    $if (s.allowed_hosts.len == 0) { $ret true; }
+    $if (host.len > 0 && host[0] == '[') { i <- 0; $while (i < host.len && host[i] != ']') { i += 1; } $if (i < host.len) { i += 1; } $ret hc_list_has_token(s.allowed_hosts, host[0:i]); }
+    $while (i < host.len && host[i] != ':') { i += 1; }
+    $ret hc_list_has_token(s.allowed_hosts, host[0:i]);
+}
+
+# reads until the head parses; have is the byte count in bke_rbuf; returns 0 (head ready), 1 (closed or idle without bytes), or a negative status after answering the error
+$fn:"bke_conn_read_head"(&BkeServer s, &NetSocket c, &uint64 have, &BkeRequest r) -> int64 {
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    $var: int64 ps <- 0;
+    $var: uint64 deadline <- 0;
+    $var: uint64 began <- 0;
+    $var: int64 left <- 0;
+    $if (*have > 0) { began <- 1; deadline <- bke_clock_ms(1) + s.header_timeout_ms; }
+    $loop {
+        $if (*have > 0) {
+            hc_hdr_init(&bke_req_h, bke_req_items[0:128], bke_req_arena[0:65536]);
+            ps <- bke_http_request_parse(bke_rbuf[0:*have], &s.limits, &bke_req_h, bke_pathbuf[0:9000], r);
+            $if (ps == 0) { $ret 0; }
+            $if (ps != HC_NEED_MORE) { bke_conn_error(s, c, ps, 1, 0); $ret 0 - 1; }
+            $if (*have >= bke_rbuf.len) { bke_conn_error(s, c, ERR_BACKEND_HEADER_TOO_LARGE, 1, 0); $ret 0 - 1; }
+        }
+        $if (began == 0) { left <- s.idle_timeout_ms as int64; }
+        $else {
+            left <- bke_left(deadline);
+            $if (left == 0) { bke_conn_error(s, c, ERR_BACKEND_REQUEST_TIMEOUT, 1, 0); $ret 0 - 1; }
+        }
+        st <- bke_io_recv(s, c, bke_rbuf[*have:bke_rbuf.len], &got, left);
+        $if (st == ERR_NET_TIMED_OUT) {
+            $if (began == 0) { $ret 1; }
+            bke_conn_error(s, c, ERR_BACKEND_REQUEST_TIMEOUT, 1, 0); $ret 0 - 1;
+        }
+        $if (st != 0 || got == 0) { $ret 1; }
+        $if (began == 0) { began <- 1; deadline <- bke_clock_ms(1) + s.header_timeout_ms; }
+        *have += got;
+    }
+    $ret 0;
+}
+
+# fills bke_bodydec with the body; leftover bytes after the body are moved to the front of bke_rbuf (new have in *have). 0, 1 closed, negative after answering
+$fn:"bke_conn_read_body"(&BkeServer s, &NetSocket c, &BkeRequest r, &uint64 have, &uint64 body_len) -> int64 {
+    $var: uint64 pending <- *have - r.head_len;
+    $var: uint64 got <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 raw <- 0;
+    $var: uint64 consumed <- 0;
+    $var: uint64 budget <- 0;
+    $var: uint64 deadline <- 0;
+    $var: int64 left <- 0;
+    $var: int64 st <- 0;
+    $var: int64 bs <- 0;
+    *body_len <- 0;
+    $if (r.body_kind == HC_BODY_NONE) {
+        k <- 0;
+        $while (k < pending) { bke_rbuf[k] <- bke_rbuf[r.head_len + k]; k += 1; }
+        *have <- pending;
+        $ret 0;
+    }
+    bs <- bke_body_precheck(r, &s.limits);
+    $if (bs != 0) { bke_conn_error(s, c, bs, 1, 0); $ret 0 - 1; }
+    $if (r.expect_continue == 1) { st <- bke_conn_write(s, c, "HTTP/1.1 100 Continue\r\n\r\n"); $if (st != 0) { $ret 1; } }
+    budget <- s.header_timeout_ms;
+    $if (r.body_kind == HC_BODY_LENGTH && s.min_body_rate > 0) { budget <- budget + r.content_length * 1000 // s.min_body_rate; }
+    $if (r.body_kind == HC_BODY_CHUNKED && s.min_body_rate > 0) { budget <- budget + s.limits.max_body_bytes * 1000 // s.min_body_rate; }
+    deadline <- bke_clock_ms(1) + budget;
+    $if (r.body_kind == HC_BODY_LENGTH) {
+        k <- 0;
+        $while (k < pending && k < r.content_length) { bke_rawbody[k] <- bke_rbuf[r.head_len + k]; k += 1; }
+        raw <- k;
+        $while (raw < r.content_length) {
+            left <- bke_left(deadline);
+            $if (left == 0) { bke_conn_error(s, c, ERR_BACKEND_REQUEST_TIMEOUT, 1, 0); $ret 0 - 1; }
+            st <- bke_io_recv(s, c, bke_rawbody[raw:r.content_length], &got, left);
+            $if (st == ERR_NET_TIMED_OUT) { bke_conn_error(s, c, ERR_BACKEND_REQUEST_TIMEOUT, 1, 0); $ret 0 - 1; }
+            $if (st != 0 || got == 0) { $ret 1; }
+            raw += got;
+        }
+        $if (r.content_length < pending) {
+            k <- 0;
+            $while (k < pending - r.content_length) { bke_rbuf[k] <- bke_rbuf[r.head_len + r.content_length + k]; k += 1; }
+            *have <- pending - r.content_length;
+        } $else { *have <- 0; }
+        *body_len <- r.content_length;
+        k <- 0;
+        $while (k < r.content_length) { bke_bodydec[k] <- bke_rawbody[k]; k += 1; }
+        $ret 0;
+    }
+    k <- 0;
+    $while (k < pending) { bke_rawbody[k] <- bke_rbuf[r.head_len + k]; k += 1; }
+    raw <- pending;
+    $loop {
+        bs <- bke_http_body_read(bke_rawbody[0:raw], r, &s.limits, bke_bodydec[0:1048576], body_len, &consumed);
+        $if (bs == 0) { $break; }
+        $if (bs != HC_NEED_MORE) { bke_conn_error(s, c, bs, 1, 0); $ret 0 - 1; }
+        $if (raw >= bke_rawbody.len) { bke_conn_error(s, c, ERR_BACKEND_BODY_TOO_LARGE, 1, 0); $ret 0 - 1; }
+        left <- bke_left(deadline);
+        $if (left == 0) { bke_conn_error(s, c, ERR_BACKEND_REQUEST_TIMEOUT, 1, 0); $ret 0 - 1; }
+        st <- bke_io_recv(s, c, bke_rawbody[raw:bke_rawbody.len], &got, left);
+        $if (st == ERR_NET_TIMED_OUT) { bke_conn_error(s, c, ERR_BACKEND_REQUEST_TIMEOUT, 1, 0); $ret 0 - 1; }
+        $if (st != 0 || got == 0) { $ret 1; }
+        raw += got;
+    }
+    k <- 0;
+    $while (k < raw - consumed && k < bke_rbuf.len) { bke_rbuf[k] <- bke_rawbody[consumed + k]; k += 1; }
+    *have <- k;
+    $ret 0;
+}
+
+$fn:"bke_send_file"(&BkeServer s, &NetSocket c, int64 fd, uint64 offset, uint64 count) -> int64 {
+    $var: uint64 left <- count;
+    $var: uint64 rev <- 0;
+    $var: int64 n <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint8:8192] buf;
+    $var: uint64 got <- 0;
+    os_sys_lseek(fd, offset as int64, 0);
+    $if (s.tls_on == 1) {
+        $while (left > 0) {
+            n <- os_sys_read(fd, buf[0:8192]);
+            $if (n <= 0) { $ret ERR_BACKEND_IO_ERRNO; }
+            got <- n as uint64;
+            $if (got > left) { got <- left; }
+            st <- bke_tls_write(c, buf[0:got], s.write_timeout_ms as int64);
+            $if (st != 0) { $ret ERR_BACKEND_CLIENT_DISCONNECTED; }
+            left -= got;
+        }
+        $ret 0;
+    }
+    $while (left > 0) {
+        st <- net_socket_poll(c, NET_POLL_OUT, s.write_timeout_ms as int64, &rev);
+        $if (st != 0 || rev == 0) { $ret ERR_BACKEND_REQUEST_TIMEOUT; }
+        n <- os_sys_sendfile(c.fd, fd, left);
+        $if (n < 0) {
+            # no sendfile for this descriptor pair: copy through a buffer
+            n <- os_sys_read(fd, buf[0:8192]);
+            $if (n <= 0) { $ret ERR_BACKEND_IO_ERRNO; }
+            got <- n as uint64;
+            $if (got > left) { got <- left; }
+            st <- net_socket_send_all(c, buf[0:got], s.write_timeout_ms as int64);
+            $if (st != 0) { $ret ERR_BACKEND_CLIENT_DISCONNECTED; }
+            left -= got;
+        } $else $if (n == 0) { $ret ERR_BACKEND_IO_ERRNO; }
+        $else { left -= n as uint64; }
+    }
+    $ret 0;
+}
+
+$fn:"bke_serve_connection"(&BkeServer s, &NetSocket c, &BkeStack stack, $fn(&BkeCtx) -> int64 handler) -> int64 {
+    $var: uint64 have <- 0;
+    $var: BkeRequest r;
+    $var: uint64 body_len <- 0;
+    $var: uint64 served <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 close <- 0;
+    $var: uint64 ip <- bke_peer_ip(c);
+    $var: Arr[uint8:32] date;
+    $var: uint64 dl <- 0;
+    $var: uint64 now <- 0;
+    $var: uint64 k <- 0;
+    $if (s.tls_on == 1 && bke_tls_handshake(c, s.header_timeout_ms) != 0) { net_socket_close(c); $ret 0; }
+    $loop {
+        st <- bke_conn_read_head(s, c, &have, &r);
+        $if (st != 0) { $break; }
+        $if (!bke_host_ok(s, &bke_req_h)) { bke_conn_error(s, c, ERR_BACKEND_HOST_INVALID, 1, 0); $break; }
+        k <- 0;
+        $while (k < r.head_len) { bke_headbuf[k] <- bke_rbuf[k]; k += 1; }
+        st <- bke_conn_read_body(s, c, &r, &have, &body_len);
+        $if (st != 0) { $break; }
+        bke_ctx_init(&bke_ctx, bke_resp_items[0:64], bke_resp_arena[0:16384], bke_outbuf[0:1048576]);
+        bke_ctx.scratch <- bke_scratch[0:1114112];
+        bke_ctx_bind(&bke_ctx, bke_headbuf[0:r.head_len], &r, &bke_req_h, bke_pathbuf[0:9000], bke_bodydec[0:body_len]);
+        bke_ctx.client_ip <- ip;
+        served += 1;
+        close <- 0;
+        $if (r.keep_alive == 0 || served >= s.max_requests) { close <- 1; }
+        st <- bke_run_request(s, c, stack, handler, &r, &close);
+        s.served += 1;
+        $if (st != 0 || close == 1) { $break; }
+    }
+    $if (s.tls_on == 1) { bke_tls_finish(c); }
+    net_socket_close(c);
+    $ret 0;
+}
+
+# runs the chain and the handler and writes the response; close is in/out
+$fn:"bke_run_request"(&BkeServer s, &NetSocket c, &BkeStack stack, $fn(&BkeCtx) -> int64 handler, &BkeRequest r, &uint64 close) -> int64 {
+    $var: int64 st <- 0;
+    $var: int64 hr <- 0;
+    $var: uint64 len <- 0;
+    $var: Arr[uint8:32] date;
+    $var: uint64 dl <- 0;
+    $var: uint64 clen <- 0;
+    $var: bool head_only <- false;
+    $var: Arr[uint8:24] clb;
+    $var: NetOut w;
+    $var: int64 fd <- 0 - 1;
+    $if (stack.count > 0) { st <- bke_middleware_apply(stack, &bke_ctx, handler); }
+    $else {
+        hr <- handler(&bke_ctx);
+        $if (hr != 0) { bke_ctx_error(&bke_ctx, hr); }
+    }
+    $if (bke_ctx.close == 1) { *close <- 1; }
+    hc_http_date_format((bke_ctx.now_ms // 1000) as int64, date[0:32], &dl);
+    $if (!hc_hdr_has(&bke_ctx.sh, "date")) { hc_hdr_set(&bke_ctx.sh, "Date", date[0:dl]); }
+    head_only <- bke_ctx.is_head == 1;
+    fd <- bke_ctx.file_fd;
+    $if (fd >= 0) {
+        # file body: the head carries the length of the file part, the bytes follow by sendfile
+        clen <- bke_ctx.file_len;
+        bke_response_status_line_for(&bke_ctx, clen, *close == 1, bke_wbuf[0:1114112], &len);
+        st <- bke_conn_write(s, c, bke_wbuf[0:len]);
+        $if (st == 0 && !head_only && bke_ctx.status != 304) { st <- bke_send_file(s, c, fd, bke_ctx.file_offset, clen); }
+        os_sys_close(fd);
+        $if (st != 0) { *close <- 1; $ret st; }
+        $ret 0;
+    }
+    $if (bke_http_response_write(bke_ctx.status, &bke_ctx.sh, bke_ctx_body(&bke_ctx), head_only, *close == 1, bke_wbuf[0:1114112], &len) != 0) {
+        bke_conn_error(s, c, ERR_BACKEND_INTERNAL, 0, 0); *close <- 1; $ret 1;
+    }
+    st <- bke_conn_write(s, c, bke_wbuf[0:len]);
+    $if (st != 0) { *close <- 1; $ret st; }
+    $ret 0;
+}
+
+# head of a response whose body of clen bytes is sent separately: the writer is given an empty body but the length is forced
+$fn:"bke_response_status_line_for"(&BkeCtx x, uint64 clen, bool close, &[uint8] out, &uint64 len) {
+    $var: NetOut w;
+    net_out_init(&w, out);
+    bke_response_status_line(&w, bke_status_clamp(x.status));
+    bke_response_headers(&w, &x.sh);
+    $if (!((x.status >= 100 && x.status < 200) || x.status == 204)) { net_out_str(&w, "Content-Length: "); net_out_dec(&w, clen); net_out_str(&w, "\r\n"); }
+    $if (close) { net_out_str(&w, "Connection: close\r\n"); }
+    net_out_str(&w, "\r\n");
+    *len <- w.pos;
+    $ret;
+}
+
+$fn:"bke_reap"(&BkeServer s, bool block) {
+    $var: int64 ws <- 0;
+    $var: int64 r <- 0;
+    $loop {
+        r <- os_sys_wait(0 - 1, &ws, 1);
+        $if (r <= 0) { $break; }
+        $if (s.children > 0) { s.children -= 1; }
+    }
+    $ret;
+}
+
+$fn:"bke_serve"(&BkeServer s, &BkeStack stack, $fn(&BkeCtx) -> int64 handler, uint64 max_conns) -> int64 {
+    $var: NetSocket cs;
+    $var: Arr[uint8:16] pf;
+    $var: int64 r <- 0;
+    $var: uint64 accepted <- 0;
+    $var: int64 pid <- 0;
+    $var: uint64 deadline <- 0;
+    $var: uint64 next <- 0;
+    $var: Arr[uint8:512] oj;
+    $var: uint64 n <- 0;
+    $var: uint64 st2 <- 0;
+    $var: uint64 len <- 0;
+    $var: Arr[uint8:2048] ob;
+    $var: Arr[HcHeader:4] hi;
+    $var: Arr[uint8:256] ha;
+    $var: HcHeaders hh;
+    $var: uint64 k <- 0;
+    $if (s.lsock.state != NET_SOCK_LISTENING) { $ret ERR_BACKEND_LIFECYCLE_HOOK_FAILED; }
+    $while (s.state != 3 && s.state != 4) {
+        bke_reap(s, false);
+        $if (max_conns != 0 && accepted >= max_conns) { $break; }
+        # poll the listener and the shutdown pipe
+        pf[0] <- (s.lsock.fd & 255) as uint8; pf[1] <- ((s.lsock.fd >&s 8) & 255) as uint8; pf[2] <- 0; pf[3] <- 0; pf[4] <- 1; pf[5] <- 0; pf[6] <- 0; pf[7] <- 0;
+        pf[8] <- (s.stop_r & 255) as uint8; pf[9] <- ((s.stop_r >&s 8) & 255) as uint8; pf[10] <- 0; pf[11] <- 0; pf[12] <- 1; pf[13] <- 0; pf[14] <- 0; pf[15] <- 0;
+        r <- os_sys_poll(&pf[0], 2, 100);
+        $if (r < 0 && r != 0 - 4) { $break; }
+        $if (r > 0 && pf[14] != 0) {
+            next <- bke_fsm_next(s.state, 6);
+            $if (next != 99) { s.state <- next; }
+            $break;
+        }
+        $if (r > 0 && pf[6] != 0) {
+            $if (net_socket_accept(&s.lsock, &cs) != 0) { $continue; }
+            accepted += 1;
+            $if (s.fork_per_conn == 1) {
+                $if (s.children >= s.max_conns) {
+                    s.rejected += 1;
+                    hc_hdr_init(&hh, hi[0:4], ha[0:256]);
+                    bke_error_to_problem(ERR_BACKEND_OVERLOADED, 0, "", oj[0:512], &n, &st2);
+                    hc_hdr_add(&hh, "Content-Type", "application/problem+json");
+                    $if (bke_http_response_write(st2, &hh, oj[0:n], false, true, ob[0:2048], &len) == 0) { net_socket_send_all(&cs, ob[0:len], 1000); }
+                    net_socket_close(&cs);
+                    $continue;
+                }
+                pid <- os_sys_fork();
+                $if (pid == 0) {
+                    net_socket_close(&s.lsock);
+                    bke_serve_connection(s, &cs, stack, handler);
+                    os_sys_exit(0);
+                }
+                $if (pid > 0) { s.children += 1; }
+                net_socket_close(&cs);
+            } $else {
+                bke_serve_connection(s, &cs, stack, handler);
+            }
+        }
+    }
+    next <- bke_fsm_next(s.state, 6);
+    $if (next != 99) { s.state <- next; }
+    deadline <- bke_clock_ms(1) + s.drain_timeout_ms;
+    $while (s.children > 0 && bke_clock_ms(1) < deadline) {
+        bke_reap(s, false);
+        $if (s.children > 0) { os_sys_sleep_ns(10000000); }
+    }
+    next <- bke_fsm_next(s.state, 7);
+    $if (next != 99) { s.state <- next; }
+    $if (s.children > 0) { $ret ERR_BACKEND_DRAIN_TIMEOUT; }
+    $ret 0;
+}
+
+$fn:"bke_io_recv"(&BkeServer s, &NetSocket c, &[uint8] buf, &uint64 got, int64 timeout_ms) -> int64 {
+    $if (s.tls_on == 1) { $ret bke_tls_read(c, buf, got, timeout_ms); }
+    $ret net_socket_recv_timeout(c, buf, got, timeout_ms);
+}

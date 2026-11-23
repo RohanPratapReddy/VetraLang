@@ -1,0 +1,63 @@
+$lang: 1;
+$import: $tk::testkit;
+$import: $sb::workers;
+
+$fn:"nxt"(str e, uint64 after_s) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (bwk_cron_next(e, after_s * 1000, &n) != 0) { $ret 0; }
+    $ret n // 1000;
+}
+$fn:"main"() -> int64 {
+    $var: BwkCron t; $var: uint64 id <- 0; $var: uint64 id2 <- 0; $var: Arr[uint64:8] ids; $var: uint64 n <- 0; $var: uint64 y2 <- 0; $var: int64 yy <- 0; $var: uint64 mm <- 0; $var: uint64 dd <- 0;
+    tk_init();
+    # calendar arithmetic against GNU date
+    tk_check("days_epoch", bwk_days_from_civil(1970, 1, 1) == 0 && bwk_days_from_civil(2024, 2, 29) == 19782 && bwk_days_from_civil(1969, 12, 31) == 0 - 1);
+    bwk_civil_from_days(19782, &yy, &mm, &dd);
+    tk_check("civil_roundtrip", yy == 2024 && mm == 2 && dd == 29);
+    # known answers computed with GNU date
+    tk_check("leap_day", nxt("0 0 29 2 *", 1709164799) == 1709164800);
+    tk_check("next_leap_day", nxt("0 0 29 2 *", 1709251200) == 1835395200);
+    tk_check("every_quarter_hour", nxt("*/15 * * * *", 1686824430) == 1686825000);
+    tk_check("noon", nxt("0 12 * * *", 1709164799) == 1709208000);
+    tk_check("weekly_sunday", nxt("@weekly", 1686824430) == 1687046400);
+    tk_check("six_field_monday", nxt("6 5 4 * * 1", 1686824430) == 1687147506);
+    tk_check("union_dom_dow", nxt("0 0 0 13 * 5", 1686824430) == 1686873600);
+    tk_check("sunday_seven", nxt("0 0 0 * * 7", 1686824430) == 1687046400);
+    tk_check("strictly_after", nxt("0 0 * * * *", 1686825600) == 1686826800);
+    tk_check("year_rollover", nxt("0 0 1 1 *", 1735689599) == 1735689600);
+    tk_check("every", nxt("@every 5m", 1686824430) == 1686824730 && nxt("@every 30s", 1686824430) == 1686824460 && nxt("@every 2h", 1686824430) == 1686831630);
+    tk_check("impossible_date", nxt("0 0 31 2 *", 1686824430) == 0);
+    tk_check("parse_errors", nxt("", 0) == 0 && nxt("* * * *", 0) == 0 && nxt("61 * * * *", 0) == 0 && nxt("* 24 * * *", 0) == 0 && nxt("* * 0 * *", 0) == 0 && nxt("* * * 13 *", 0) == 0 && nxt("@every 0s", 0) == 0 && nxt("@every 5x", 0) == 0 && nxt("@nope", 0) == 0 && nxt("*/0 * * * *", 0) == 0 && nxt("a b c d e", 0) == 0);
+    tk_check("error_code", bwk_cron_next("bogus", 0, &n) == ERR_WORKERS_CRON_PARSE);
+    # table with an injected clock
+    bwk_cron_init(&t);
+    tk_check("register", bwk_cron_register(&t, "tick", "@every 10s", 1, 5, false, 1000000, &id) == 0 && id == 1 && bwk_cron_next_time(&t, id) == 1010000);
+    tk_check("register_dup_bad", bwk_cron_register(&t, "tick", "@every 10s", 1, 5, false, 0, &id2) == ERR_WORKERS_DUPLICATE_TASK && bwk_cron_register(&t, "x", "nope", 1, 5, false, 0, &id2) == ERR_WORKERS_CRON_PARSE && bwk_cron_register(&t, "x", "@daily", 7, 5, false, 0, &id2) == ERR_WORKERS_CRON_PARSE);
+    bwk_cron_due(&t, 1005000, ids[0:8], &n);
+    tk_check("not_due", n == 0);
+    bwk_cron_due(&t, 1010000, ids[0:8], &n);
+    tk_check("due_once", n == 1 && ids[0] == id && bwk_cron_next_time(&t, id) == 1020000);
+    # downtime: three ticks missed, fire once policy
+    bwk_cron_due(&t, 1055000, ids[0:8], &n);
+    tk_check("misfire_fire_once", n == 1 && bwk_cron_next_time(&t, id) == 1060000 && bwk_cron_fired(&t, id) == 2);
+    bwk_cron_register(&t, "all", "@every 10s", 2, 2, false, 1000000, &id2);
+    bwk_cron_due(&t, 1055000, ids[0:8], &n);
+    tk_check("misfire_fire_all_capped", n == 3 && ids[0] == id2);
+    bwk_cron_register(&t, "skip", "@every 10s", 0, 2, false, 1100000, &id2);
+    bwk_cron_due(&t, 1155000, ids[0:8], &n);
+    tk_check("misfire_skip", bwk_cron_fired(&t, id2) == 0 && bwk_cron_next_time(&t, id2) == 1160000);
+    bwk_cron_remove(&t, "tick"); bwk_cron_remove(&t, "all"); bwk_cron_remove(&t, "skip");
+    # overlap prevention and pause
+    bwk_cron_register(&t, "ov", "@every 10s", 1, 0, true, 2000000, &id);
+    bwk_cron_due(&t, 2010000, ids[0:8], &n);
+    tk_check("overlap_first", n == 1);
+    bwk_cron_due(&t, 2020000, ids[0:8], &n);
+    tk_check("overlap_skipped", n == 0 && bwk_cron_next_time(&t, id) == 2030000);
+    bwk_cron_done(&t, id);
+    bwk_cron_due(&t, 2030000, ids[0:8], &n);
+    tk_check("overlap_after_done", n == 1);
+    bwk_cron_done(&t, id); bwk_cron_pause(&t, "ov", true);
+    bwk_cron_due(&t, 2040000, ids[0:8], &n);
+    tk_check("paused", n == 0 && bwk_cron_pause(&t, "none", true) == ERR_WORKERS_UNKNOWN_TASK && bwk_cron_done(&t, 99) == ERR_WORKERS_UNKNOWN_TASK);
+    $ret tk_finish();
+}

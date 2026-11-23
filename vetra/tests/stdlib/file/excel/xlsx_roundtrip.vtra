@@ -1,0 +1,28 @@
+$lang: 9;
+$import: $tk::testkit;
+$import: $sf::excel::xlsx::model;
+$import: $sf::excel::xlsx::writer;
+$import: $sf::excel::xlsx::reader;
+$import: $sf::excel::xlsx::text;
+$import: $sc::compress::flate::deflate;
+$static: XlWb wb;
+$static: XlWb rd;
+$static: XlExt ex;
+$static: XlExt rx;
+$static: CompDeflate ws;
+$buf[uint8:65536] scratch;
+$buf[uint8:65536] pkg;
+$fn:"main"() -> int64 {
+    $var: uint64 n <- 0; $var: int64 st <- 0;
+    tk_init();
+    xl_wb_init(&wb); xl_ext_init(&ex);
+    xl_wb_sheet_add(&wb, "Data");
+    xl_wb_put_text(&wb, 0, 1, 1, "Name"); xl_wb_put_number(&wb, 0, 2, 1, 1.5);
+    st <- xl_workbook_save_to_buffer(&wb, &ex, &ws, scratch[0:65536], pkg[0:65536], 6, &n);
+    tk_label("save"); tk_i64(st); tk_nl();
+    tk_label("len"); tk_u64(n); tk_nl();
+    st <- xl_workbook_open(pkg[0:n], &rd, &rx, scratch[0:65536]);
+    tk_label("open"); tk_i64(st); tk_nl();
+    tk_label("cells"); tk_u64(rd.ncell); tk_nl(); tk_hexbytes(pkg[0:n]); tk_nl();
+    $ret tk_finish();
+}

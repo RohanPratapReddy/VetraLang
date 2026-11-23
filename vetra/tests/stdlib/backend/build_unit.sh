@@ -9,4 +9,4 @@ T=${1%.vtra}.pkroot.vtra
 trap 'rm -f "$T"' EXIT
 trap 'exit 130' INT TERM
 sed '1,3s/^\$lang:[ 	]*[0-9]*;[ 	]*$/#/' "$1" > "$T" || exit 2
-"$BOOT_COMPILER" "$T" -o "$2" --arena-mb "${ARENA_MB:-48}" --root sc="$VETRA/std/core" --root sb="$VETRA/std/backend" --root cr="$VETRA/std/crypto" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support/text" --lang 9
+"$BOOT_COMPILER" "$T" -o "$2" --arena-mb "${ARENA_MB:-48}" --root sc="$VETRA/std/core" --root stdlib="$VETRA/std/core" --root sb="$VETRA/std/backend" --root cr="$VETRA/std/crypto" --root sd="$VETRA/std/db" --root sn="$VETRA/std/net" --root sf="$VETRA/std/file" --root bt="$VETRA/platform/vdk/lib" --root tk="$VETRA/tests/stdlib/support/text" --lang 9

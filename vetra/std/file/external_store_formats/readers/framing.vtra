@@ -1,0 +1,139 @@
+$lang: 9;
+# framing.vtra : schema-less wire formats, verified without a schema: Cap'n Proto messages, Thrift compact structs, binary Ion streams.
+#   es_capnp_verify(&[uint8] b, &EsInfo info) -> int64    segment table (count minus one, then sizes in words, padded to eight bytes) must cover the buffer exactly; the root pointer must be a struct pointer inside segment zero; count_a = segments, count_b = words
+#   es_thrift_read(&[uint8] b, &EsInfo info) -> int64     compact protocol struct (no envelope); nesting up to 32 deep; count_a = top-level fields, count_b = all fields, version = field id of the last top-level field
+#   es_ion_read(&[uint8] b, &EsInfo info) -> int64        version marker E0 01 00 EA, then top-level values (annotation wrappers and padding included); count_a = values, count_b = padding items; lengths past the end are ERR_EXT_WIRE_FORMAT_INVALID
+$import: $sf::external_store_formats::errors;
+$import: $sf::external_store_formats::models;
+
+$fn:"es_capnp_verify"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 segs <- 0; $var: uint64 i <- 0; $var: uint64 words <- 0; $var: uint64 hdr <- 0; $var: uint64 sz <- 0; $var: uint64 ptr <- 0; $var: uint64 off <- 0;
+    info.kind <- 0; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len < 16) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    segs <- es_le(b, 0, 4) + 1;
+    $if (segs > 512) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    hdr <- 4 + 4 * segs; hdr <- (hdr + 7) // 8 * 8;
+    $if (hdr > b.len) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $while (i < segs) {
+        sz <- es_le(b, 4 + 4 * i, 4);
+        $if (sz > b.len) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        $if (i == 0) { $if (sz == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; } info.version <- sz; }
+        words += sz; i += 1;
+    }
+    $if (words * 8 != b.len - hdr) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    ptr <- es_le(b, hdr, 8);
+    $if (ptr % 4 != 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    off <- (ptr // 4) % 1073741824;
+    $if (off >= 536870912) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $if (1 + off + (ptr // 4294967296) % 65536 + ptr // 281474976710656 > info.version) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    info.count_a <- segs; info.count_b <- words; info.version <- 0;
+    $ret 0;
+}
+# Thrift compact: skip one value of the given type at pos; returns the new position or 0 on error
+$fn:"es_thrift_skip"(&[uint8] b, uint64 pos, uint64 ty, uint64 depth, &uint64 nfields) -> uint64 {
+    $var: uint64 v <- 0; $var: uint64 u <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0; $var: uint64 et <- 0; $var: uint64 last <- 0; $var: uint64 hd <- 0; $var: uint64 kt <- 0;
+    $if (depth > 32 || pos > b.len) { $ret 0; }
+    $if (ty == 1 || ty == 2) { $ret pos; }
+    $if (ty == 3) { $if (pos + 1 > b.len) { $ret 0; } $ret pos + 1; }
+    $if (ty == 4 || ty == 5 || ty == 6) { u <- es_varint_at(b, pos, &v); $if (u == 0) { $ret 0; } $ret pos + u; }
+    $if (ty == 7) { $if (pos + 8 > b.len) { $ret 0; } $ret pos + 8; }
+    $if (ty == 8) {
+        u <- es_varint_at(b, pos, &n); $if (u == 0) { $ret 0; }
+        $if (n > b.len - pos - u) { $ret 0; }
+        $ret pos + u + n;
+    }
+    $if (ty == 9 || ty == 10) {
+        $if (pos + 1 > b.len) { $ret 0; }
+        hd <- b[pos] as uint64; pos += 1; n <- hd // 16; et <- hd % 16;
+        $if (n == 15) { u <- es_varint_at(b, pos, &n); $if (u == 0) { $ret 0; } pos += u; }
+        $if (n > b.len) { $ret 0; }
+        i <- 0;
+        $while (i < n) {
+            $if (et == 1 || et == 2) { $if (pos + 1 > b.len) { $ret 0; } pos += 1; }
+            $else { pos <- es_thrift_skip(b, pos, et, depth + 1, nfields); $if (pos == 0) { $ret 0; } }
+            i += 1;
+        }
+        $ret pos;
+    }
+    $if (ty == 11) {
+        u <- es_varint_at(b, pos, &n); $if (u == 0) { $ret 0; } pos += u;
+        $if (n == 0) { $ret pos; }
+        $if (n > b.len || pos + 1 > b.len) { $ret 0; }
+        hd <- b[pos] as uint64; pos += 1; kt <- hd // 16; et <- hd % 16;
+        i <- 0;
+        $while (i < n) {
+            $if (kt == 1 || kt == 2) { $if (pos + 1 > b.len) { $ret 0; } pos += 1; }
+            $else { pos <- es_thrift_skip(b, pos, kt, depth + 1, nfields); $if (pos == 0) { $ret 0; } }
+            $if (et == 1 || et == 2) { $if (pos + 1 > b.len) { $ret 0; } pos += 1; }
+            $else { pos <- es_thrift_skip(b, pos, et, depth + 1, nfields); $if (pos == 0) { $ret 0; } }
+            i += 1;
+        }
+        $ret pos;
+    }
+    $if (ty == 12) {
+        last <- 0;
+        $while (true) {
+            $if (pos + 1 > b.len) { $ret 0; }
+            hd <- b[pos] as uint64; pos += 1;
+            $if (hd == 0) { $ret pos; }
+            et <- hd % 16; v <- hd // 16;
+            $if (v == 0) { u <- es_varint_at(b, pos, &v); $if (u == 0) { $ret 0; } pos += u; last <- v // 2; }
+            $else { last <- last + v; }
+            *nfields += 1;
+            $if (et == 1 || et == 2) { }
+            $else { pos <- es_thrift_skip(b, pos, et, depth + 1, nfields); $if (pos == 0) { $ret 0; } }
+        }
+    }
+    $ret 0;
+}
+$fn:"es_thrift_read"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 pos <- 0; $var: uint64 hd <- 0; $var: uint64 v <- 0; $var: uint64 u <- 0; $var: uint64 last <- 0; $var: uint64 nf <- 0; $var: uint64 et <- 0; $var: uint64 sub <- 0;
+    info.kind <- 0; info.version <- 0; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len < 1) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $while (true) {
+        $if (pos + 1 > b.len) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        hd <- b[pos] as uint64; pos += 1;
+        $if (hd == 0) { $break; }
+        et <- hd % 16; v <- hd // 16;
+        $if (v == 0) { u <- es_varint_at(b, pos, &v); $if (u == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; } pos += u; last <- (v // 2) % 2147483648; }
+        $else { last <- last + v; }
+        info.count_a += 1; info.version <- last; nf += 1;
+        $if (et == 1 || et == 2) { }
+        $else { pos <- es_thrift_skip(b, pos, et, 1, &sub); $if (pos == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; } }
+    }
+    $if (pos != b.len) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    info.count_b <- nf + sub;
+    $ret 0;
+}
+# Ion: skip one value at pos (type descriptor, optional length); returns the new position or 0; ty out: high nibble
+$fn:"es_ion_skip"(&[uint8] b, uint64 pos, &uint64 ty) -> uint64 {
+    $var: uint64 d <- 0; $var: uint64 l <- 0; $var: uint64 u <- 0; $var: uint64 n <- 0; $var: uint64 i <- 0;
+    $if (pos >= b.len) { $ret 0; }
+    d <- b[pos] as uint64; pos += 1; *ty <- d // 16; l <- d % 16;
+    $if (l == 15 || *ty == 1) { $ret pos; }
+    $if (*ty == 15) { $ret 0; }
+    $if (*ty == 13 && l == 1) { l <- 14; }
+    $if (l == 14) {
+        i <- 0; n <- 0;
+        $while (true) {
+            $if (pos >= b.len || i >= 4) { $ret 0; }
+            n <- n * 128 + ((b[pos] as uint64) % 128); i += 1; pos += 1;
+            $if (b[pos - 1] >= 128) { $break; }
+        }
+        l <- n;
+    }
+    $if (l > b.len - pos) { $ret 0; }
+    $ret pos + l;
+}
+$fn:"es_ion_read"(&[uint8] b, &EsInfo info) -> int64 {
+    $var: uint64 pos <- 4; $var: uint64 ty <- 0; $var: uint64 np <- 0;
+    info.kind <- 8; info.version <- 1; info.count_a <- 0; info.count_b <- 0;
+    $if (b.len < 4 || b[0] != 0xe0 || b[1] != 1 || b[2] != 0 || b[3] != 0xea) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $while (pos < b.len) {
+        np <- es_ion_skip(b, pos, &ty);
+        $if (np == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        $if (ty == 0) { info.count_b += 1; } $else { info.count_a += 1; }
+        pos <- np;
+    }
+    $ret 0;
+}

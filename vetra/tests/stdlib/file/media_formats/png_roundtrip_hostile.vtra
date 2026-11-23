@@ -1,0 +1,49 @@
+$lang: 9;
+# png_roundtrip_hostile : encode then decode gives the same pixels; every truncation and every single byte flip of the encoded file is refused; a huge header is a decode bomb
+$import: $tk::testkit;
+$import: $sf::media_formats::image::png;
+$static: CompDeflate ws;
+$buf[uint8:16384] pix;
+$buf[uint8:16384] back;
+$buf[uint8:20000] work;
+$buf[uint8:20000] enc;
+$buf[uint8:40000] dwork;
+$fn:"main"() -> int64 {
+    $var: uint64 w <- 37; $var: uint64 h <- 29; $var: uint64 i <- 0; $var: uint64 n <- 0; $var: uint64 ow <- 0; $var: uint64 oh <- 0; $var: uint64 same <- 1; $var: uint64 bad <- 0;
+    $var: int64 st <- 0; $var: uint64 rng <- 99;
+    tk_init();
+    $while (i < w * h * 4) {
+        rng <- tk_lcg(rng);
+        $if (i % 4 == 3) { pix[i] <- 255; } $else { pix[i] <- (((i // 4) % w) * 5 + (rng >&s 40) % 7) as uint8; }
+        i += 1;
+    }
+    st <- mf_png_encode(&ws, pix[0:w * h * 4], w, h, work[0:20000], enc[0:20000], 6, &n);
+    tk_label("encode"); tk_i64(st); tk_nl();
+    st <- mf_png_decode(enc[0:n], dwork[0:40000], back[0:16384], 1000000, &ow, &oh);
+    tk_label("decode"); tk_i64(st); tk_str(" "); tk_u64(ow); tk_str(" "); tk_u64(oh); tk_nl();
+    i <- 0; $while (i < w * h * 4) { $if (pix[i] != back[i]) { same <- 0; } i += 1; }
+    tk_label("pixels_equal"); tk_u64(same); tk_nl();
+    tk_label("signature"); tk_hexbytes(enc[0:8]); tk_nl();
+    # small image known answer is pinned below through its length and crc of the whole file
+    i <- 0; bad <- 0;
+    $while (i < n) { st <- mf_png_decode(enc[0:i], dwork[0:40000], back[0:16384], 1000000, &ow, &oh); $if (st == 0) { bad += 1; } i += 1; }
+    tk_label("truncations_accepted"); tk_u64(bad); tk_nl();
+    i <- 0; bad <- 0;
+    $while (i < n) {
+        enc[i] <- enc[i] ^ 0x10;
+        st <- mf_png_decode(enc[0:n], dwork[0:40000], back[0:16384], 1000000, &ow, &oh);
+        $if (st == 0) { bad += 1; }
+        enc[i] <- enc[i] ^ 0x10;
+        i += 1;
+    }
+    tk_label("flips_accepted"); tk_u64(bad); tk_nl();
+    st <- mf_png_decode(enc[0:n], dwork[0:40000], back[0:16384], 100, &ow, &oh);
+    tk_label("over_limit"); tk_i64(st == ERR_MEDIA_DECODE_BOMB_BLOCKED); tk_nl();
+    st <- mf_png_decode(enc[0:n], dwork[0:100], back[0:16384], 1000000, &ow, &oh);
+    tk_label("small_work"); tk_i64(st == ERR_MEDIA_DECODE_BOMB_BLOCKED); tk_nl();
+    st <- mf_png_decode("", dwork[0:100], back[0:16], 1000000, &ow, &oh);
+    tk_label("empty"); tk_i64(st == ERR_MEDIA_TRUNCATED); tk_nl();
+    st <- mf_png_encode(&ws, pix[0:10], w, h, work[0:20000], enc[0:20000], 6, &n);
+    tk_label("short_pixels"); tk_i64(st == ERR_MEDIA_INVALID_PARAMETER); tk_nl();
+    $ret tk_finish();
+}

@@ -1,0 +1,68 @@
+$lang: 9;
+# snapshot.vtra : durable copy of the whole queue in one file (written to a temporary file, fsync, atomic rename; verified on load).
+#   bwk_queue_save(&BwkQueue q, &[uint8] path0, &[uint8] tmp0) -> int64      0, ERR_WORKERS_BROKER_UNREACHABLE (I/O failed)
+#   bwk_queue_load(&BwkQueue q, &[uint8] path0) -> int64      0, ERR_WORKERS_BROKER_UNREACHABLE (cannot open), ERR_WORKERS_TASK_SERIALIZATION_FAILED (wrong size, magic or checksum; the queue is left unchanged)
+# Paths are NUL terminated byte strings.
+$import: $sc::os_services;
+$import: ../errors;
+$import: ../base;
+$import: ./store;
+
+$const: uint64 BWK_SNAP_MAGIC <- 0x42574B5153000001;
+$const: uint64 BWK_SNAP_HEAD <- 64;
+$const: uint64 BWK_SNAP_TASKS <- 5632;
+$const: uint64 BWK_SNAP_SIZE <- 13888;
+$buf[uint8:16384] bwk_snap_buf;
+
+$fn:"bwk_snap_view"() -> &[uint8] { $ret bwk_snap_buf[0:BWK_SNAP_SIZE]; }
+
+$fn:"bwk_queue_save"(&BwkQueue q, &[uint8] path0, &[uint8] tmp0) -> int64 {
+    $var: &[uint8] b <- bwk_snap_view(); $var: uint64 i <- 0; $var: uint64 at <- BWK_SNAP_HEAD; $var: int64 fd <- 0; $var: uint64 done <- 0; $var: int64 w <- 0;
+    bwk_put_u64(b, 0, BWK_SNAP_MAGIC); bwk_put_u64(b, 16, q.hp); bwk_put_u64(b, 24, q.next_id); bwk_put_u64(b, 32, q.initial_ms);
+    bwk_put_u64(b, 40, q.multiplier); bwk_put_u64(b, 48, q.max_ms); bwk_put_u64(b, 56, q.visibility_ms);
+    $while (i < BWK_Q_SLOTS) {
+        bwk_put_u64(b, at, q.tasks[i].id); bwk_put_u64(b, at + 8, q.tasks[i].state); bwk_put_u64(b, at + 16, q.tasks[i].attempts);
+        bwk_put_u64(b, at + 24, q.tasks[i].max_retries); bwk_put_u64(b, at + 32, q.tasks[i].visible_ms); bwk_put_u64(b, at + 40, q.tasks[i].prio);
+        bwk_put_u64(b, at + 48, q.tasks[i].off); bwk_put_u64(b, at + 56, q.tasks[i].len); bwk_put_u64(b, at + 64, q.tasks[i].key);
+        bwk_put_u64(b, at + 72, q.tasks[i].group); bwk_put_u64(b, at + 80, q.tasks[i].last_err);
+        at += 88; i += 1;
+    }
+    bwk_copy(b, BWK_SNAP_HEAD + BWK_SNAP_TASKS, bwk_queue_heap(q));
+    bwk_put_u64(b, 8, bwk_fnv(b[16:BWK_SNAP_SIZE]));
+    fd <- os_sys_open(tmp0, 577, 384);
+    $if (fd < 0) { $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+    $while (done < BWK_SNAP_SIZE) {
+        w <- os_sys_write(fd, b[done:BWK_SNAP_SIZE]);
+        $if (w <= 0) { os_sys_close(fd); $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+        done += w as uint64;
+    }
+    $if (os_sys_fsync(fd) < 0) { os_sys_close(fd); $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+    os_sys_close(fd);
+    $if (os_sys_rename(tmp0, path0) < 0) { $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+    $ret 0;
+}
+
+$fn:"bwk_queue_load"(&BwkQueue q, &[uint8] path0) -> int64 {
+    $var: &[uint8] b <- bwk_snap_view(); $var: uint64 i <- 0; $var: uint64 at <- BWK_SNAP_HEAD; $var: int64 fd <- 0; $var: uint64 total <- 0; $var: int64 r <- 0;
+    fd <- os_sys_open(path0, 0, 0);
+    $if (fd < 0) { $ret ERR_WORKERS_BROKER_UNREACHABLE; }
+    $loop {
+        r <- os_sys_read(fd, bwk_snap_buf[total:BWK_SNAP_SIZE + 1]);
+        $if (r <= 0) { $break; }
+        total += r as uint64;
+        $if (total > BWK_SNAP_SIZE) { $break; }
+    }
+    os_sys_close(fd);
+    $if (total != BWK_SNAP_SIZE || bwk_get_u64(b, 0) != BWK_SNAP_MAGIC || bwk_get_u64(b, 8) != bwk_fnv(b[16:BWK_SNAP_SIZE])) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+    q.hp <- bwk_get_u64(b, 16); q.next_id <- bwk_get_u64(b, 24); q.initial_ms <- bwk_get_u64(b, 32);
+    q.multiplier <- bwk_get_u64(b, 40); q.max_ms <- bwk_get_u64(b, 48); q.visibility_ms <- bwk_get_u64(b, 56);
+    $while (i < BWK_Q_SLOTS) {
+        q.tasks[i].id <- bwk_get_u64(b, at); q.tasks[i].state <- bwk_get_u64(b, at + 8); q.tasks[i].attempts <- bwk_get_u64(b, at + 16);
+        q.tasks[i].max_retries <- bwk_get_u64(b, at + 24); q.tasks[i].visible_ms <- bwk_get_u64(b, at + 32); q.tasks[i].prio <- bwk_get_u64(b, at + 40);
+        q.tasks[i].off <- bwk_get_u64(b, at + 48); q.tasks[i].len <- bwk_get_u64(b, at + 56); q.tasks[i].key <- bwk_get_u64(b, at + 64);
+        q.tasks[i].group <- bwk_get_u64(b, at + 72); q.tasks[i].last_err <- bwk_get_u64(b, at + 80);
+        at += 88; i += 1;
+    }
+    bwk_copy(bwk_queue_heap(q), 0, b[BWK_SNAP_HEAD + BWK_SNAP_TASKS:BWK_SNAP_SIZE]);
+    $ret 0;
+}
