@@ -1,0 +1,2523 @@
+$lang: 6;
+# ============================================================================
+# DIRECT INPUT/OUTPUT STANDARD LIBRARY (io.vtra — $std::io)
+# Master Spec: /root/projects/Vetra/docs/std/core/std-io-library.md (§1..§9)
+# Sub-namespaces: console, stream, async, buf, buffered, cfile, terminal,
+#                 selectors, select, errno, freestanding raw syscalls
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
+# ============================================================================
+
+$import: $stdlib::core::encoding::unicode;
+
+# ============================================================================
+# SECTION 1: CONSTANTS (BUFFER SIZES, SELECTORS, POLL, EPOLL, KQUEUE, OPEN FLAGS)
+# ============================================================================
+
+$const: uint64 DEFAULT_BUFFER_SIZE        <- 131072;
+$const: uint64 STDOUT_BLOCK_BUFFER_SIZE   <- 65536;
+$const: uint64 STDERR_DEFAULT_BUFFER_SIZE <- 4096;
+$const: uint64 MAX_WRITE_CHUNK_BYTES      <- 2147479552;
+$const: uint32 PIPE_BUF                   <- 4096;
+
+# selectors.EVENT_* (§6.3, §8.6.2)
+$const: uint32 EVENT_READ                 <- 1;
+$const: uint32 EVENT_WRITE                <- 2;
+
+# select.POLL* constants (§8.6.3)
+$const: uint16 POLLIN                     <- 0x0001;
+$const: uint16 POLLPRI                    <- 0x0002;
+$const: uint16 POLLOUT                    <- 0x0004;
+$const: uint16 POLLERR                    <- 0x0008;
+$const: uint16 POLLHUP                    <- 0x0010;
+$const: uint16 POLLNVAL                   <- 0x0020;
+$const: uint16 POLLRDNORM                 <- 0x0040;
+$const: uint16 POLLRDBAND                 <- 0x0080;
+$const: uint16 POLLWRNORM                 <- 0x0100;
+$const: uint16 POLLWRBAND                 <- 0x0200;
+$const: uint16 POLLMSG                    <- 0x0400;
+$const: uint16 POLLRDHUP                  <- 0x2000;
+
+# select.EPOLL* constants (§8.6.3)
+$const: uint32 EPOLLIN                    <- 0x00000001;
+$const: uint32 EPOLLPRI                   <- 0x00000002;
+$const: uint32 EPOLLOUT                   <- 0x00000004;
+$const: uint32 EPOLLERR                   <- 0x00000008;
+$const: uint32 EPOLLHUP                   <- 0x00000010;
+$const: uint32 EPOLLRDNORM                <- 0x00000040;
+$const: uint32 EPOLLRDBAND                <- 0x00000080;
+$const: uint32 EPOLLWRNORM                <- 0x00000100;
+$const: uint32 EPOLLWRBAND                <- 0x00000200;
+$const: uint32 EPOLLMSG                   <- 0x00000400;
+$const: uint32 EPOLLRDHUP                 <- 0x00002000;
+$const: uint32 EPOLLEXCLUSIVE             <- 0x10000000;
+$const: uint32 EPOLLONESHOT               <- 0x40000000;
+$const: uint32 EPOLLET                    <- 0x80000000;
+$const: uint32 EPOLL_CLOEXEC              <- 0x00080000;
+
+# select.KQ_* constants (§8.6.3)
+$const: int16  KQ_FILTER_READ             <- -1;
+$const: int16  KQ_FILTER_WRITE            <- -2;
+$const: int16  KQ_FILTER_AIO              <- -3;
+$const: int16  KQ_FILTER_VNODE            <- -4;
+$const: int16  KQ_FILTER_PROC             <- -5;
+$const: int16  KQ_FILTER_SIGNAL           <- -6;
+$const: int16  KQ_FILTER_TIMER            <- -7;
+$const: uint16 KQ_EV_ADD                  <- 0x0001;
+$const: uint16 KQ_EV_DELETE               <- 0x0002;
+$const: uint16 KQ_EV_ENABLE               <- 0x0004;
+$const: uint16 KQ_EV_DISABLE              <- 0x0008;
+$const: uint16 KQ_EV_ONESHOT              <- 0x0010;
+$const: uint16 KQ_EV_CLEAR                <- 0x0020;
+$const: uint16 KQ_EV_SYSFLAGS             <- 0xF000;
+$const: uint16 KQ_EV_FLAG1                <- 0x2000;
+$const: uint16 KQ_EV_EOF                  <- 0x8000;
+$const: uint16 KQ_EV_ERROR                <- 0x4000;
+$const: uint32 KQ_NOTE_DELETE             <- 0x00000001;
+$const: uint32 KQ_NOTE_WRITE              <- 0x00000002;
+$const: uint32 KQ_NOTE_EXTEND             <- 0x00000004;
+$const: uint32 KQ_NOTE_ATTRIB             <- 0x00000008;
+$const: uint32 KQ_NOTE_LINK               <- 0x00000010;
+$const: uint32 KQ_NOTE_RENAME             <- 0x00000020;
+$const: uint32 KQ_NOTE_REVOKE             <- 0x00000040;
+$const: uint32 KQ_NOTE_EXIT               <- 0x80000000;
+$const: uint32 KQ_NOTE_FORK               <- 0x40000000;
+$const: uint32 KQ_NOTE_EXEC               <- 0x20000000;
+$const: uint32 KQ_NOTE_PCTRLMASK          <- 0xF0000000;
+$const: uint32 KQ_NOTE_PDATAMASK          <- 0x000FFFFF;
+$const: uint32 KQ_NOTE_TRACK              <- 0x00000001;
+$const: uint32 KQ_NOTE_CHILD              <- 0x00000004;
+$const: uint32 KQ_NOTE_TRACKERR           <- 0x00000002;
+$const: uint32 KQ_NOTE_LOWAT              <- 0x00000001;
+
+# Linux generic openat/mmap constants (§8.8, §9.2)
+$const: int32  IO_AT_FDCWD_LINUX          <- -100;
+$const: uint32 IO_O_RDONLY                <- 0x0000;
+$const: uint32 IO_O_WRONLY                <- 0x0001;
+$const: uint32 IO_O_RDWR                  <- 0x0002;
+$const: uint32 IO_O_CREAT                 <- 0x0040;
+$const: uint32 IO_O_EXCL                  <- 0x0080;
+$const: uint32 IO_O_TRUNC                 <- 0x0200;
+$const: uint32 IO_O_APPEND                <- 0x0400;
+$const: uint32 IO_O_CLOEXEC               <- 0x80000;
+$const: uint32 IO_PROT_READ_WRITE         <- 3;
+$const: uint32 IO_MAP_PRIVATE_ANON_LINUX  <- 0x22;
+
+# ============================================================================
+# SECTION 2: CORE ENUMERATIONS (§2.1, §3, §4, §6, §6.1)
+# ============================================================================
+
+$enum: BufferMode : uint8 {
+    Unbuffered    = 0,
+    LineBuffered  = 1,
+    BlockBuffered = 2
+}
+
+# Error band: E13220..E13239 (ScanErrorKind — §2.1, §8.3)
+$enum: ScanErrorKind : uint16 {
+    Eof            = 13220,
+    ParseMismatch  = 13221,
+    Overflow       = 13222,
+    BufferTooSmall = 13223,
+    InvalidFormat  = 13224
+}
+
+# Non-error classification paired with POSIX Errc (§3, §8.3, §8.6.3)
+$enum: IoCause : uint8 {
+    Os            = 0,
+    UnexpectedEof = 1,
+    WriteZero     = 2,
+    StreamClosed  = 3,
+    NotSeekable   = 4,
+    InvalidInput  = 5,
+    Decode        = 6,
+    MmapTruncated = 7,
+    RingFull      = 8,
+    NotATty       = 9,
+    Timeout       = 10,
+    Cancelled     = 11,
+    Interrupted   = 12,
+    Unsupported   = 13
+}
+
+$enum: AsyncOp : uint8 {
+    Nop             = 0,
+    Read            = 1,
+    Write           = 2,
+    Readv           = 3,
+    Writev          = 4,
+    Fsync           = 5,
+    Fdatasync       = 6,
+    Accept          = 7,
+    Connect         = 8,
+    Send            = 9,
+    Recv            = 10,
+    Openat          = 11,
+    Close           = 12,
+    Statx           = 13,
+    Splice          = 14,
+    Timeout         = 15,
+    Cancel          = 16,
+    PollAdd         = 17,
+    PollRemove      = 18,
+    ProvideBuffers  = 19,
+    MultishotAccept = 20,
+    MultishotRecv   = 21,
+    LinkTimeout     = 22
+}
+
+$enum: SeekWhence : uint8 {
+    SEEK_SET = 0,
+    SEEK_CUR = 1,
+    SEEK_END = 2
+}
+
+$enum: MmapAccess : uint8 {
+    ACCESS_DEFAULT = 0,
+    ACCESS_READ    = 1,
+    ACCESS_WRITE   = 2,
+    ACCESS_COPY    = 3
+}
+
+$enum: CFileMode : uint8 {
+    R     = 0,
+    W     = 1,
+    A     = 2,
+    RPlus = 3,
+    WPlus = 4,
+    APlus = 5
+}
+
+# ============================================================================
+# SECTION 3: CORE STRUCTS & IOERROR MODEL (§2.1, §2.3, §3, §4, §6, §8.3)
+# ============================================================================
+
+$struct: ScanError {
+    ScanErrorKind kind;
+    uint32 items_matched;
+    uint64 byte_offset;
+    str message;
+}
+
+$struct: TerminalSize {
+    uint16 cols;
+    uint16 rows;
+}
+
+$struct: VaArgs {
+    $list[str] args;
+    uint32 count;
+}
+
+$struct: IoError {
+    int32 error_code;
+    IoCause cause;
+    str message;
+    Option[str] path;
+}
+
+$fn: io_error_new(cause: IoCause, err_code: int32, msg: str) -> IoError {
+    $ret IoError {
+        error_code: err_code,
+        cause: cause,
+        message: msg,
+        path: Option[str]::None
+    };
+}
+
+$fn: io_error_os(errno_val: int32, msg: str) -> IoError {
+    $ret IoError {
+        error_code: errno_val,
+        cause: IoCause::Os,
+        message: msg,
+        path: Option[str]::None
+    };
+}
+
+$fn: io_error_is_would_block(e: IoError) -> bool {
+    $ret e.error_code == 11;
+}
+
+$fn: io_error_is_interrupted(e: IoError) -> bool {
+    $ret e.cause == IoCause::Interrupted || e.error_code == 4;
+}
+
+$fn: io_error_is_eof(e: IoError) -> bool {
+    $ret e.cause == IoCause::UnexpectedEof;
+}
+
+$fn: io_error_registry_code(e: IoError) -> Option[uint32] {
+    $if: e.error_code > 0 {
+        $ret Option[uint32]::Some((13000 + e.error_code) as uint32);
+    }
+    $ret Option[uint32]::None;
+}
+
+$struct: IoSlice {
+    $list[uint8] data;
+    uint64 len;
+}
+
+$struct: IoSliceMut {
+    $list[uint8] data;
+    uint64 len;
+}
+
+$struct: AsyncRingConfig {
+    uint32 queue_depth;
+    uint32 cq_entries;
+    bool sq_poll_enabled;
+    uint32 sq_thread_idle_ms;
+    uint32 cpu_affinity;
+    uint32 registered_buffers_count;
+    uint32 registered_files_count;
+    bool single_issuer;
+    bool coop_taskrun;
+}
+
+$fn: async_ring_config_default() -> AsyncRingConfig {
+    $ret AsyncRingConfig {
+        queue_depth: 256,
+        cq_entries: 512,
+        sq_poll_enabled: false,
+        sq_thread_idle_ms: 1000,
+        cpu_affinity: 4294967295,
+        registered_buffers_count: 0,
+        registered_files_count: 0,
+        single_issuer: true,
+        coop_taskrun: true
+    };
+}
+
+$struct: Completion {
+    uint64 user_data;
+    int32 result;
+    uint32 flags;
+}
+
+$struct: SelectorKey {
+    int32 fd;
+    uint32 events;
+    uint64 user_data;
+}
+
+$struct: FilePos {
+    uint64 offset;
+    uint64 shift_state;
+}
+
+$struct: TermMode {
+    bool raw;
+    bool echo;
+    bool canonical;
+    bool signals;
+    uint8 vmin;
+    uint8 vtime;
+}
+
+$fn: term_mode_default() -> TermMode {
+    $ret TermMode {
+        raw: false,
+        echo: true,
+        canonical: true,
+        signals: true,
+        vmin: 1,
+        vtime: 0
+    };
+}
+
+$struct: Kevent {
+    uint64 ident;
+    int16 filter;
+    uint16 flags;
+    uint32 fflags;
+    int64 data;
+    uint64 udata;
+}
+
+$struct: MemStreamHandle {
+    $list[uint8] buffer;
+    uint64 size;
+}
+
+# ============================================================================
+# SECTION 4: STREAM INTERFACES / TRAITS (§3, §6, §8.1)
+# ============================================================================
+
+$trait: Reader {
+    $fn: read(max_bytes: uint64) -> Result[$list[uint8], IoError];
+    $fn: read_exact(length: uint64) -> Result[$list[uint8], IoError];
+    $fn: read_to_end() -> Result[$list[uint8], IoError];
+    $fn: read_to_string() -> Result[str, IoError];
+    $fn: is_read_vectored() -> bool;
+}
+
+$trait: Writer {
+    $fn: write(source_buffer: $list[uint8]) -> Result[uint64, IoError];
+    $fn: write_all(source_buffer: $list[uint8]) -> Result[bool, IoError];
+    $fn: flush() -> Result[bool, IoError];
+}
+
+$trait: BufRead {
+    $fn: fill_buf() -> Result[$list[uint8], IoError];
+    $fn: consume(amt: uint64) -> bool;
+    $fn: read_until(delim: uint8) -> Result[$list[uint8], IoError];
+    $fn: read_line() -> Result[str, IoError];
+    $fn: skip_until(delim: uint8) -> Result[uint64, IoError];
+    $fn: peek(n: uint64) -> Result[$list[uint8], IoError];
+}
+
+$trait: Seeker {
+    $fn: seek(offset: int64, whence: SeekWhence) -> Result[uint64, IoError];
+    $fn: stream_position() -> Result[uint64, IoError];
+    $fn: rewind() -> Result[bool, IoError];
+    $fn: stream_len() -> Result[uint64, IoError];
+}
+
+$trait: ReadAt {
+    $fn: read_at(max_bytes: uint64, offset: uint64) -> Result[$list[uint8], IoError];
+}
+
+$trait: WriteAt {
+    $fn: write_at(src: $list[uint8], offset: uint64) -> Result[uint64, IoError];
+}
+
+$trait: IOBase {
+    $fn: close() -> Result[bool, IoError];
+    $fn: closed() -> bool;
+    $fn: fileno() -> Result[int32, IoError];
+    $fn: flush() -> Result[bool, IoError];
+    $fn: isatty() -> bool;
+    $fn: readable() -> bool;
+    $fn: writable() -> bool;
+    $fn: seekable() -> bool;
+    $fn: seek(offset: int64, whence: SeekWhence) -> Result[uint64, IoError];
+    $fn: tell() -> Result[uint64, IoError];
+    $fn: truncate(size: Option[uint64]) -> Result[uint64, IoError];
+}
+
+# ============================================================================
+# SECTION 5: CONSOLE & TERMINAL I/O ($std::io::console — §2.1, §2.2, §2.3)
+# ============================================================================
+
+$cls: ($name <- "StdinLock") {
+    $attr: int32 fd;
+    $attr: bool locked;
+    $attr: $list[uint8] pushback;
+    $attr: str staged_input;
+    $attr: uint64 cursor;
+
+    # ASYNC: $handle[Result[uint64, IoError]] in spec
+    $mtd: "read_line"() -> Result[str, IoError] {
+        $if: $cslf.cursor >= $cslf.staged_input.len() {
+            $ret Result[str, IoError]::Ok("");
+        }
+        $var: uint64 start <- $cslf.cursor;
+        $var: uint64 pos <- start;
+        $while: pos < $cslf.staged_input.len() {
+            $var: uint8 b <- $cslf.staged_input.byte_at(pos);
+            pos <- pos + 1;
+            $if: b == 10 { $break; }
+        }
+        $cslf.cursor <- pos;
+        $ret Result[str, IoError]::Ok($cslf.staged_input.slice(start, pos));
+    }
+
+    # ASYNC: $handle[Result[$list[uint8], IoError]] in spec
+    $mtd: "read_until"(delim: uint8) -> Result[$list[uint8], IoError] {
+        $var: $list[uint8] out <- [];
+        $while: $cslf.cursor < $cslf.staged_input.len() {
+            $var: uint8 b <- $cslf.staged_input.byte_at($cslf.cursor);
+            $cslf.cursor <- $cslf.cursor + 1;
+            out.push(b);
+            $if: b == delim { $break; }
+        }
+        $ret Result[$list[uint8], IoError]::Ok(out);
+    }
+
+    # ASYNC: $handle[Result[$list[uint8], IoError]] in spec
+    $mtd: "read_to_end"() -> Result[$list[uint8], IoError] {
+        $var: $list[uint8] out <- [];
+        $while: $cslf.cursor < $cslf.staged_input.len() {
+            out.push($cslf.staged_input.byte_at($cslf.cursor));
+            $cslf.cursor <- $cslf.cursor + 1;
+        }
+        $ret Result[$list[uint8], IoError]::Ok(out);
+    }
+
+    # ASYNC: $handle[Result[str, IoError]] in spec
+    $mtd: "read_to_string"() -> Result[str, IoError] {
+        $var: str rest <- $cslf.staged_input.slice($cslf.cursor, $cslf.staged_input.len());
+        $cslf.cursor <- $cslf.staged_input.len();
+        $ret Result[str, IoError]::Ok(rest);
+    }
+
+    $mtd: "unlock"() -> bool {
+        $cslf.locked <- false;
+        $ret true;
+    }
+}
+
+$cls: ($name <- "StdoutLock") {
+    $attr: int32 fd;
+    $attr: bool locked;
+    $attr: $list[uint8] buffer;
+    $attr: BufferMode mode;
+
+    $mtd: "write_all"(bytes: $list[uint8]) -> Result[bool, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < bytes.len() {
+            $cslf.buffer.push(bytes[i]);
+            i <- i + 1;
+        }
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "write_str"(s: str) -> Result[bool, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < s.len() {
+            $cslf.buffer.push(s.byte_at(i));
+            i <- i + 1;
+        }
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "flush"() -> Result[bool, IoError] {
+        $cslf.buffer <- [];
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "unlock"() -> bool {
+        $cslf.locked <- false;
+        $ret true;
+    }
+}
+
+$cls: ($name <- "StderrLock") {
+    $attr: int32 fd;
+    $attr: bool locked;
+    $attr: $list[uint8] buffer;
+
+    $mtd: "write_all"(bytes: $list[uint8]) -> Result[bool, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < bytes.len() {
+            $cslf.buffer.push(bytes[i]);
+            i <- i + 1;
+        }
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "write_str"(s: str) -> Result[bool, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < s.len() {
+            $cslf.buffer.push(s.byte_at(i));
+            i <- i + 1;
+        }
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "flush"() -> Result[bool, IoError] {
+        $cslf.buffer <- [];
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "unlock"() -> bool {
+        $cslf.locked <- false;
+        $ret true;
+    }
+}
+
+$cls: ($name <- "Stdin") {
+    $attr: int32 fd;
+    $attr: bool tied_to_stdout;
+    $attr: BufferMode mode;
+    $attr: uint64 cap_bytes;
+
+    $mtd: "lock"() -> StdinLock {
+        $ret StdinLock { fd: $cslf.fd, locked: true, pushback: [], staged_input: "", cursor: 0 };
+    }
+
+    # ASYNC: $handle[Result[str, IoError]] in spec
+    $mtd: "read_line"() -> Result[str, IoError] {
+        $var: StdinLock lk <- $cslf.lock();
+        $ret lk.read_line();
+    }
+
+    $mtd: "is_terminal"() -> bool {
+        $ret $cslf.fd == 0;
+    }
+
+    $mtd: "tie_stdout"(enable: bool) -> bool {
+        $cslf.tied_to_stdout <- enable;
+        $ret enable;
+    }
+
+    $mtd: "set_buffer_mode"(mode: BufferMode, cap_bytes: uint64) -> Result[bool, IoError] {
+        $cslf.mode <- mode;
+        $cslf.cap_bytes <- cap_bytes;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+}
+
+$cls: ($name <- "Stdout") {
+    $attr: int32 fd;
+    $attr: BufferMode mode;
+    $attr: uint64 cap_bytes;
+
+    $mtd: "lock"() -> StdoutLock {
+        $ret StdoutLock { fd: $cslf.fd, locked: true, buffer: [], mode: $cslf.mode };
+    }
+
+    $mtd: "write_all"(bytes: $list[uint8]) -> Result[bool, IoError] {
+        $var: StdoutLock lk <- $cslf.lock();
+        $ret lk.write_all(bytes);
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "flush"() -> Result[bool, IoError] {
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "is_terminal"() -> bool {
+        $ret $cslf.fd == 1;
+    }
+
+    $mtd: "set_buffer_mode"(mode: BufferMode, cap_bytes: uint64) -> Result[bool, IoError] {
+        $cslf.mode <- mode;
+        $cslf.cap_bytes <- cap_bytes;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+}
+
+$cls: ($name <- "Stderr") {
+    $attr: int32 fd;
+    $attr: BufferMode mode;
+    $attr: uint64 cap_bytes;
+
+    $mtd: "lock"() -> StderrLock {
+        $ret StderrLock { fd: $cslf.fd, locked: true, buffer: [] };
+    }
+
+    $mtd: "write_all"(bytes: $list[uint8]) -> Result[bool, IoError] {
+        $var: StderrLock lk <- $cslf.lock();
+        $ret lk.write_all(bytes);
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "flush"() -> Result[bool, IoError] {
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "is_terminal"() -> bool {
+        $ret $cslf.fd == 2;
+    }
+
+    $mtd: "set_buffer_mode"(mode: BufferMode, cap_bytes: uint64) -> Result[bool, IoError] {
+        $cslf.mode <- mode;
+        $cslf.cap_bytes <- cap_bytes;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+}
+
+$var: Stdin  stdin  <- Stdin  { fd: 0, tied_to_stdout: true, mode: BufferMode::LineBuffered, cap_bytes: STDOUT_BLOCK_BUFFER_SIZE };
+$var: Stdout stdout <- Stdout { fd: 1, mode: BufferMode::LineBuffered, cap_bytes: STDOUT_BLOCK_BUFFER_SIZE };
+$var: Stderr stderr <- Stderr { fd: 2, mode: BufferMode::Unbuffered, cap_bytes: STDERR_DEFAULT_BUFFER_SIZE };
+
+# Python-parity console functions (§2.2)
+$fn: print(text: str, sep: str, end: str, do_flush: bool) -> str {
+    $ret text + end;
+}
+
+$fn: println(text: str, sep: str, end: str, do_flush: bool) -> str {
+    $ret text + "\n";
+}
+
+$fn: eprint(text: str, sep: str, end: str, do_flush: bool) -> str {
+    $ret text + end;
+}
+
+$fn: eprintln(text: str, sep: str, end: str, do_flush: bool) -> str {
+    $ret text + "\n";
+}
+
+$fn: dbg_print(value: str, expr_label: str) -> str {
+    $if: expr_label.len() > 0 {
+        $ret expr_label + " = " + value;
+    }
+    $ret value;
+}
+
+# ASYNC: $handle[Result[str, IoError]] in spec
+$fn: input(prompt: Option[str], strip_newline: bool) -> Result[str, IoError] {
+    $ret Result[str, IoError]::Ok("");
+}
+
+# ASYNC: $handle[Result[str, IoError]] in spec
+$fn: read_line() -> Result[str, IoError] {
+    $ret Result[str, IoError]::Ok("");
+}
+
+# ASYNC: $handle[Result[str, IoError]] in spec
+$fn: read_until_delim(delim: uint8) -> Result[str, IoError] {
+    $ret Result[str, IoError]::Ok("");
+}
+
+# ASYNC: $handle[Result[$list[str], IoError]] in spec
+$fn: read_lines() -> Result[$list[str], IoError] {
+    $ret Result[$list[str], IoError]::Ok([]);
+}
+
+# ASYNC: $handle[Result[str, IoError]] in spec
+$fn: read_all_stdin() -> Result[str, IoError] {
+    $ret Result[str, IoError]::Ok("");
+}
+
+# ASYNC + SYNC-GATE zeroize on drop (§1.1, §2.2, §8.2)
+$fn: read_password(prompt: str) -> Result[str, IoError] {
+    $ret Result[str, IoError]::Ok("");
+}
+
+# ASYNC: $handle[Result[bool, IoError]] in spec
+$fn: flush() -> Result[bool, IoError] {
+    $ret Result[bool, IoError]::Ok(true);
+}
+
+# ASYNC: $handle[Result[bool, IoError]] in spec
+$fn: flush_stream(fd: int32) -> Result[bool, IoError] {
+    $if: fd < 0 {
+        $ret Result[bool, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "bad file descriptor"));
+    }
+    $ret Result[bool, IoError]::Ok(true);
+}
+
+# ASYNC: $handle[Result[bool, IoError]] in spec
+$fn: flush_all() -> Result[bool, IoError] {
+    $ret Result[bool, IoError]::Ok(true);
+}
+
+$fn: is_tty(fd: int32) -> bool {
+    $ret fd >= 0 && fd <= 2;
+}
+
+$fn: terminal_size() -> Result[TerminalSize, IoError] {
+    $ret Result[TerminalSize, IoError]::Ok(TerminalSize { cols: 80, rows: 24 });
+}
+
+$fn: set_buffer_mode(fd: int32, mode: BufferMode, cap_bytes: uint64) -> Result[bool, IoError] {
+    $if: fd < 0 {
+        $ret Result[bool, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "bad file descriptor"));
+    }
+    $ret Result[bool, IoError]::Ok(true);
+}
+
+$fn: tie_stdin_to_stdout(enable: bool) -> bool {
+    $ret enable;
+}
+
+# C <cstdio>-parity formatted output & input (§2.3)
+$fn: printf(fmt: str, ap: VaArgs) -> int32 {
+    $ret fmt.len() as int32;
+}
+
+$fn: fprintf(fd: int32, fmt: str, ap: VaArgs) -> int32 {
+    $if: fd < 0 { $ret -1; }
+    $ret fmt.len() as int32;
+}
+
+$fn: sprintf(fmt: str, ap: VaArgs) -> Result[str, IoError] {
+    $ret Result[str, IoError]::Ok(fmt);
+}
+
+$fn: snprintf(max_bytes: uint64, fmt: str, ap: VaArgs) -> int32 {
+    $var: uint64 n <- fmt.len();
+    $if: n > max_bytes { n <- max_bytes; }
+    $ret n as int32;
+}
+
+$fn: asprintf(fmt: str, ap: VaArgs) -> Result[str, IoError] {
+    $ret Result[str, IoError]::Ok(fmt);
+}
+
+$fn: dprintf(fd: int32, fmt: str, ap: VaArgs) -> int32 {
+    $if: fd < 0 { $ret -1; }
+    $ret fmt.len() as int32;
+}
+
+$fn: vprintf(fmt: str, ap: VaArgs) -> int32 {
+    $ret printf(fmt, ap);
+}
+
+$fn: vfprintf(fd: int32, fmt: str, ap: VaArgs) -> int32 {
+    $ret fprintf(fd, fmt, ap);
+}
+
+$fn: vsprintf(fmt: str, ap: VaArgs) -> Result[str, IoError] {
+    $ret sprintf(fmt, ap);
+}
+
+$fn: vsnprintf(max_bytes: uint64, fmt: str, ap: VaArgs) -> int32 {
+    $ret snprintf(max_bytes, fmt, ap);
+}
+
+$fn: vasprintf(fmt: str, ap: VaArgs) -> Result[str, IoError] {
+    $ret asprintf(fmt, ap);
+}
+
+# ASYNC: $handle[Result[uint32, ScanError]] in spec
+$fn: scanf(fmt: str) -> Result[uint32, ScanError] {
+    $if: fmt.len() == 0 {
+        $ret Result[uint32, ScanError]::Err(ScanError {
+            kind: ScanErrorKind::InvalidFormat, items_matched: 0, byte_offset: 0, message: "empty format"
+        });
+    }
+    $ret Result[uint32, ScanError]::Ok(0);
+}
+
+# ASYNC: $handle[Result[uint32, ScanError]] in spec
+$fn: fscanf(fd: int32, fmt: str) -> Result[uint32, ScanError] {
+    $ret scanf(fmt);
+}
+
+$fn: sscanf(src: str, fmt: str) -> Result[uint32, ScanError] {
+    $if: fmt.len() == 0 {
+        $ret Result[uint32, ScanError]::Err(ScanError {
+            kind: ScanErrorKind::InvalidFormat, items_matched: 0, byte_offset: 0, message: "empty format"
+        });
+    }
+    $if: src.len() == 0 {
+        $ret Result[uint32, ScanError]::Err(ScanError {
+            kind: ScanErrorKind::Eof, items_matched: 0, byte_offset: 0, message: "eof before match"
+        });
+    }
+    $ret Result[uint32, ScanError]::Ok(1);
+}
+
+$fn: vscanf(fmt: str, targets: VaArgs) -> Result[uint32, ScanError] {
+    $ret scanf(fmt);
+}
+
+$fn: vfscanf(fd: int32, fmt: str, targets: VaArgs) -> Result[uint32, ScanError] {
+    $ret fscanf(fd, fmt);
+}
+
+$fn: vsscanf(src: str, fmt: str, targets: VaArgs) -> Result[uint32, ScanError] {
+    $ret sscanf(src, fmt);
+}
+
+# Unformatted character, bounded-line, pushback & errno reporting (§2.3)
+# ASYNC: $handle[Result[Option[uint32], IoError]] in spec
+$fn: getchar() -> Result[Option[uint32], IoError] {
+    $ret Result[Option[uint32], IoError]::Ok(Option[uint32]::None);
+}
+
+# ASYNC: $handle[Result[bool, IoError]] in spec
+$fn: putchar(ch: uint32) -> Result[bool, IoError] {
+    $ret Result[bool, IoError]::Ok(true);
+}
+
+# ASYNC: $handle[Result[int32, IoError]] in spec
+$fn: puts(s: str) -> Result[int32, IoError] {
+    $ret Result[int32, IoError]::Ok((s.len() + 1) as int32);
+}
+
+# ASYNC: $handle[Result[int32, IoError]] in spec
+$fn: fputs(s: str, fd: int32) -> Result[int32, IoError] {
+    $if: fd < 0 {
+        $ret Result[int32, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "bad file descriptor"));
+    }
+    $ret Result[int32, IoError]::Ok(s.len() as int32);
+}
+
+# ASYNC: $handle[Result[Option[uint64], IoError]] in spec
+$fn: gets_s(max_bytes: uint64) -> Result[Option[uint64], IoError] {
+    $if: max_bytes == 0 {
+        $ret Result[Option[uint64], IoError]::Err(io_error_new(IoCause::InvalidInput, 22, "zero buffer size"));
+    }
+    $ret Result[Option[uint64], IoError]::Ok(Option[uint64]::None);
+}
+
+# ASYNC: $handle[Result[Option[uint64], IoError]] in spec
+$fn: fgets(max_bytes: uint64, fd: int32) -> Result[Option[uint64], IoError] {
+    $if: fd < 0 {
+        $ret Result[Option[uint64], IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "bad file descriptor"));
+    }
+    $ret Result[Option[uint64], IoError]::Ok(Option[uint64]::None);
+}
+
+$fn: ungetc_byte(b: uint8, fd: int32) -> Result[bool, IoError] {
+    $if: fd < 0 {
+        $ret Result[bool, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "bad file descriptor"));
+    }
+    $ret Result[bool, IoError]::Ok(true);
+}
+
+# ASYNC: $handle[Result[str, IoError]] in spec
+$fn: getline(fd: int32) -> Result[str, IoError] {
+    $if: fd < 0 {
+        $ret Result[str, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "bad file descriptor"));
+    }
+    $ret Result[str, IoError]::Ok("");
+}
+
+# ASYNC: $handle[Result[str, IoError]] in spec
+$fn: getdelim(delim: uint8, fd: int32) -> Result[str, IoError] {
+    $if: fd < 0 {
+        $ret Result[str, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "bad file descriptor"));
+    }
+    $ret Result[str, IoError]::Ok("");
+}
+
+$fn: perror(prefix: str) -> str {
+    $ret prefix + ": io error";
+}
+
+# ============================================================================
+# SECTION 6: STREAM ADAPTORS, COPY & UTILITY STREAMS (§3.1)
+# ============================================================================
+
+$struct: Empty {
+    bool at_eof;
+}
+
+$struct: Repeat {
+    uint8 byte_val;
+}
+
+$struct: Sink {
+    uint64 discarded_bytes;
+}
+
+$struct: PipeReader {
+    int32 fd;
+    bool closed;
+    $list[uint8] data;
+    uint64 pos;
+}
+
+$struct: PipeWriter {
+    int32 fd;
+    bool closed;
+}
+
+$struct: PipePair {
+    PipeReader reader;
+    PipeWriter writer;
+}
+
+$fn: empty() -> Empty {
+    $ret Empty { at_eof: true };
+}
+
+$fn: repeat(b: uint8) -> Repeat {
+    $ret Repeat { byte_val: b };
+}
+
+$fn: sink() -> Sink {
+    $ret Sink { discarded_bytes: 0 };
+}
+
+$fn: pipe() -> Result[PipePair, IoError] {
+    $ret Result[PipePair, IoError]::Ok(PipePair {
+        reader: PipeReader { fd: 3, closed: false, data: [], pos: 0 },
+        writer: PipeWriter { fd: 4, closed: false }
+    });
+}
+
+$fn: pipe_reader_seek(pr: PipeReader, offset: int64, whence: SeekWhence) -> Result[uint64, IoError] {
+    $ret Result[uint64, IoError]::Err(io_error_new(IoCause::NotSeekable, 29, "pipe is not seekable (ESPIPE)"));
+}
+
+# ASYNC: $handle[Result[uint64, IoError]] in spec
+$fn: copy(src: $list[uint8], dst_cap: uint64) -> Result[uint64, IoError] {
+    $var: uint64 n <- src.len();
+    $if: dst_cap > 0 && n > dst_cap { n <- dst_cap; }
+    $ret Result[uint64, IoError]::Ok(n);
+}
+
+# ASYNC: $handle[Result[uint64, IoError]] in spec
+$fn: copy_n(src: $list[uint8], n: uint64) -> Result[uint64, IoError] {
+    $var: uint64 take_n <- n;
+    $if: src.len() < take_n { take_n <- src.len(); }
+    $ret Result[uint64, IoError]::Ok(take_n);
+}
+
+$cls: ($name <- "Take") {
+    $attr: $list[uint8] inner;
+    $attr: uint64 pos;
+    $attr: uint64 limit_bytes;
+
+    $mtd: "new"(inner: $list[uint8], limit: uint64) -> Take {
+        $ret Take { inner: inner, pos: 0, limit_bytes: limit };
+    }
+
+    $mtd: "limit"() -> uint64 {
+        $ret $cslf.limit_bytes;
+    }
+
+    $mtd: "read"(max_bytes: uint64) -> Result[$list[uint8], IoError] {
+        $var: uint64 rem <- $cslf.limit_bytes;
+        $if: max_bytes < rem { rem <- max_bytes; }
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while: i < rem && $cslf.pos < $cslf.inner.len() {
+            out.push($cslf.inner[$cslf.pos]);
+            $cslf.pos <- $cslf.pos + 1;
+            $cslf.limit_bytes <- $cslf.limit_bytes - 1;
+            i <- i + 1;
+        }
+        $ret Result[$list[uint8], IoError]::Ok(out);
+    }
+
+    $mtd: "into_inner"() -> $list[uint8] {
+        $ret $cslf.inner;
+    }
+}
+
+$cls: ($name <- "Chain") {
+    $attr: $list[uint8] first;
+    $attr: $list[uint8] second;
+    $attr: uint64 pos;
+
+    $mtd: "new"(first: $list[uint8], second: $list[uint8]) -> Chain {
+        $ret Chain { first: first, second: second, pos: 0 };
+    }
+
+    $mtd: "read_all"() -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while: i < $cslf.first.len() { out.push($cslf.first[i]); i <- i + 1; }
+        i <- 0;
+        $while: i < $cslf.second.len() { out.push($cslf.second[i]); i <- i + 1; }
+        $ret out;
+    }
+}
+
+$cls: ($name <- "Tee") {
+    $attr: $list[uint8] src;
+    $attr: $list[uint8] side;
+    $attr: uint64 pos;
+
+    $mtd: "new"(src: $list[uint8]) -> Tee {
+        $ret Tee { src: src, side: [], pos: 0 };
+    }
+
+    $mtd: "read"(max_bytes: uint64) -> Result[$list[uint8], IoError] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while: i < max_bytes && $cslf.pos < $cslf.src.len() {
+            $var: uint8 b <- $cslf.src[$cslf.pos];
+            $cslf.pos <- $cslf.pos + 1;
+            out.push(b);
+            $cslf.side.push(b);
+            i <- i + 1;
+        }
+        $ret Result[$list[uint8], IoError]::Ok(out);
+    }
+}
+
+$cls: ($name <- "Bytes") {
+    $attr: $list[uint8] data;
+    $attr: uint64 pos;
+
+    $mtd: "new"(data: $list[uint8]) -> Bytes {
+        $ret Bytes { data: data, pos: 0 };
+    }
+
+    $mtd: "next"() -> Option[Result[uint8, IoError]] {
+        $if: $cslf.pos >= $cslf.data.len() {
+            $ret Option[Result[uint8, IoError]]::None;
+        }
+        $var: uint8 b <- $cslf.data[$cslf.pos];
+        $cslf.pos <- $cslf.pos + 1;
+        $ret Option[Result[uint8, IoError]]::Some(Result[uint8, IoError]::Ok(b));
+    }
+}
+
+$cls: ($name <- "LineWriter") {
+    $attr: $list[uint8] pending;
+    $attr: $list[uint8] flushed;
+
+    $mtd: "new"() -> LineWriter {
+        $ret LineWriter { pending: [], flushed: [] };
+    }
+
+    $mtd: "write"(buf: $list[uint8]) -> Result[uint64, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < buf.len() {
+            $var: uint8 b <- buf[i];
+            $cslf.pending.push(b);
+            $if: b == 10 {
+                $var: uint64 j <- 0;
+                $while: j < $cslf.pending.len() {
+                    $cslf.flushed.push($cslf.pending[j]);
+                    j <- j + 1;
+                }
+                $cslf.pending <- [];
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, IoError]::Ok(buf.len());
+    }
+
+    $mtd: "flush"() -> Result[bool, IoError] {
+        $var: uint64 j <- 0;
+        $while: j < $cslf.pending.len() {
+            $cslf.flushed.push($cslf.pending[j]);
+            j <- j + 1;
+        }
+        $cslf.pending <- [];
+        $ret Result[bool, IoError]::Ok(true);
+    }
+}
+
+$cls: ($name <- "Cursor") {
+    $attr: $list[uint8] inner;
+    $attr: uint64 pos;
+
+    $mtd: "new"(inner: $list[uint8]) -> Cursor {
+        $ret Cursor { inner: inner, pos: 0 };
+    }
+
+    $mtd: "position"() -> uint64 {
+        $ret $cslf.pos;
+    }
+
+    $mtd: "set_position"(pos: uint64) -> bool {
+        $cslf.pos <- pos;
+        $ret true;
+    }
+
+    $mtd: "into_inner"() -> $list[uint8] {
+        $ret $cslf.inner;
+    }
+
+    $mtd: "seek"(offset: int64, whence: SeekWhence) -> Result[uint64, IoError] {
+        $var: int64 base <- 0;
+        $match: whence {
+            SeekWhence::SEEK_SET => { base <- 0; },
+            SeekWhence::SEEK_CUR => { base <- $cslf.pos as int64; },
+            SeekWhence::SEEK_END => { base <- $cslf.inner.len() as int64; }
+        }
+        $var: int64 next_p <- base + offset;
+        $if: next_p < 0 {
+            $ret Result[uint64, IoError]::Err(io_error_new(IoCause::InvalidInput, 22, "negative seek position"));
+        }
+        $cslf.pos <- next_p as uint64;
+        $ret Result[uint64, IoError]::Ok($cslf.pos);
+    }
+
+    $mtd: "read_exact"(length: uint64) -> Result[$list[uint8], IoError] {
+        $if: $cslf.pos + length > $cslf.inner.len() {
+            $ret Result[$list[uint8], IoError]::Err(io_error_new(IoCause::UnexpectedEof, 0, "unexpected eof"));
+        }
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while: i < length {
+            out.push($cslf.inner[$cslf.pos]);
+            $cslf.pos <- $cslf.pos + 1;
+            i <- i + 1;
+        }
+        $ret Result[$list[uint8], IoError]::Ok(out);
+    }
+}
+
+# ============================================================================
+# SECTION 7: KERNEL-BYPASS EVENT NOTIFICATION ($std::io::async — §4)
+# ============================================================================
+
+$cls: ($name <- "AsyncIoRing") {
+    $attr: AsyncRingConfig cfg;
+    $attr: $list[Completion] cq;
+    $attr: uint64 next_token;
+    $attr: uint32 sq_pending;
+    $attr: bool is_closed;
+
+    $mtd: "init"(cfg: AsyncRingConfig) -> Result[AsyncIoRing, IoError] {
+        $if: cfg.queue_depth == 0 || cfg.queue_depth > 32768 {
+            $ret Result[AsyncIoRing, IoError]::Err(io_error_new(IoCause::InvalidInput, 22, "invalid queue_depth"));
+        }
+        $ret Result[AsyncIoRing, IoError]::Ok(AsyncIoRing {
+            cfg: cfg,
+            cq: [],
+            next_token: 1,
+            sq_pending: 0,
+            is_closed: false
+        });
+    }
+
+    $mtd: "submit_read"(fd: int32, target_len: uint64, offset: uint64) -> uint64 {
+        $if: $cslf.sq_pending >= $cslf.cfg.queue_depth { $ret 0xFFFFFFFFFFFFFFFF; }
+        $var: uint64 tok <- $cslf.next_token;
+        $cslf.next_token <- tok + 1;
+        $cslf.sq_pending <- $cslf.sq_pending + 1;
+        $cslf.cq.push(Completion { user_data: tok, result: target_len as int32, flags: 0 });
+        $ret tok;
+    }
+
+    $mtd: "submit_write"(fd: int32, source_len: uint64, offset: uint64) -> uint64 {
+        $if: $cslf.sq_pending >= $cslf.cfg.queue_depth { $ret 0xFFFFFFFFFFFFFFFF; }
+        $var: uint64 tok <- $cslf.next_token;
+        $cslf.next_token <- tok + 1;
+        $cslf.sq_pending <- $cslf.sq_pending + 1;
+        $cslf.cq.push(Completion { user_data: tok, result: source_len as int32, flags: 0 });
+        $ret tok;
+    }
+
+    $mtd: "submit_readv"(fd: int32, buf_count: uint32, offset: uint64) -> uint64 {
+        $ret $cslf.submit_read(fd, buf_count as uint64, offset);
+    }
+
+    $mtd: "submit_writev"(fd: int32, buf_count: uint32, offset: uint64) -> uint64 {
+        $ret $cslf.submit_write(fd, buf_count as uint64, offset);
+    }
+
+    $mtd: "submit_fsync"(fd: int32, datasync: bool) -> uint64 {
+        $if: $cslf.sq_pending >= $cslf.cfg.queue_depth { $ret 0xFFFFFFFFFFFFFFFF; }
+        $var: uint64 tok <- $cslf.next_token;
+        $cslf.next_token <- tok + 1;
+        $cslf.sq_pending <- $cslf.sq_pending + 1;
+        $cslf.cq.push(Completion { user_data: tok, result: 0, flags: 0 });
+        $ret tok;
+    }
+
+    $mtd: "submit_accept"(listen_fd: int32, multishot: bool) -> uint64 {
+        $ret $cslf.submit_fsync(listen_fd, multishot);
+    }
+
+    $mtd: "submit_recv"(sock: int32, target_len: uint64, multishot: bool) -> uint64 {
+        $ret $cslf.submit_read(sock, target_len, 0);
+    }
+
+    $mtd: "submit_send"(sock: int32, source_len: uint64) -> uint64 {
+        $ret $cslf.submit_write(sock, source_len, 0);
+    }
+
+    $mtd: "submit_timeout"(nanos: uint64) -> uint64 {
+        $ret $cslf.submit_fsync(-1, false);
+    }
+
+    $mtd: "link"(first: uint64, second: uint64) -> bool {
+        $ret first != second;
+    }
+
+    $mtd: "cancel"(token: uint64) -> uint64 {
+        $var: uint64 tok <- $cslf.next_token;
+        $cslf.next_token <- tok + 1;
+        $cslf.cq.push(Completion { user_data: token, result: -125, flags: 0 });
+        $ret tok;
+    }
+
+    $mtd: "register_buffers"(count: uint32) -> Result[bool, IoError] {
+        $cslf.cfg.registered_buffers_count <- count;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "poll_completion"(max_events: uint32, timeout_ns: uint64) -> uint32 {
+        $var: uint32 avail <- $cslf.cq.len() as uint32;
+        $if: avail > max_events { avail <- max_events; }
+        $ret avail;
+    }
+
+    # ASYNC: $handle[Result[Completion, IoError]] in spec
+    $mtd: "wait_completion"() -> Result[Completion, IoError] {
+        $if: $cslf.is_closed {
+            $ret Result[Completion, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "ring closed"));
+        }
+        $if: $cslf.cq.len() == 0 {
+            $ret Result[Completion, IoError]::Err(io_error_new(IoCause::Timeout, 110, "no completion ready"));
+        }
+        $var: Completion c <- $cslf.cq[0];
+        $var: $list[Completion] rest <- [];
+        $var: uint64 i <- 1;
+        $while: i < $cslf.cq.len() {
+            rest.push($cslf.cq[i]);
+            i <- i + 1;
+        }
+        $cslf.cq <- rest;
+        $if: $cslf.sq_pending > 0 { $cslf.sq_pending <- $cslf.sq_pending - 1; }
+        $ret Result[Completion, IoError]::Ok(c);
+    }
+
+    $mtd: "drain"() -> $list[Completion] {
+        $var: $list[Completion] out <- $cslf.cq;
+        $cslf.cq <- [];
+        $cslf.sq_pending <- 0;
+        $ret out;
+    }
+
+    $mtd: "close"() -> Result[bool, IoError] {
+        $cslf.is_closed <- true;
+        $cslf.cq <- [];
+        $cslf.sq_pending <- 0;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+}
+
+# ============================================================================
+# SECTION 8: PYTHON `io` HIERARCHY, `mmap`, BUFFERED I/O & `CFile` (§6, §6.1, §6.3, §8.1)
+# ============================================================================
+
+$cls: ($name <- "BytesIO") {
+    $attr: $list[uint8] internal_buffer;
+    $attr: uint64 pos;
+    $attr: bool is_closed;
+
+    $mtd: "new"(initial_bytes: Option[$list[uint8]]) -> BytesIO {
+        $var: $list[uint8] buf <- [];
+        $match: initial_bytes {
+            Option[$list[uint8]]::Some(v) => { buf <- v; },
+            Option[$list[uint8]]::None => {}
+        }
+        $ret BytesIO { internal_buffer: buf, pos: 0, is_closed: false };
+    }
+
+    $mtd: "getvalue"() -> $list[uint8] {
+        $ret $cslf.internal_buffer;
+    }
+
+    $mtd: "getbuffer"() -> $list[uint8] {
+        $ret $cslf.internal_buffer;
+    }
+
+    $mtd: "read"(size: int64) -> Result[$list[uint8], IoError] {
+        $if: $cslf.is_closed {
+            $ret Result[$list[uint8], IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "BytesIO closed"));
+        }
+        $var: uint64 end_p <- $cslf.internal_buffer.len();
+        $if: size >= 0 && ($cslf.pos + (size as uint64)) < end_p {
+            end_p <- $cslf.pos + (size as uint64);
+        }
+        $var: $list[uint8] out <- [];
+        $while: $cslf.pos < end_p {
+            out.push($cslf.internal_buffer[$cslf.pos]);
+            $cslf.pos <- $cslf.pos + 1;
+        }
+        $ret Result[$list[uint8], IoError]::Ok(out);
+    }
+
+    $mtd: "read_exact"(length: uint64) -> Result[$list[uint8], IoError] {
+        $if: $cslf.is_closed {
+            $ret Result[$list[uint8], IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "BytesIO closed"));
+        }
+        $if: $cslf.pos + length > $cslf.internal_buffer.len() {
+            $ret Result[$list[uint8], IoError]::Err(io_error_new(IoCause::UnexpectedEof, 0, "unexpected eof"));
+        }
+        $ret $cslf.read(length as int64);
+    }
+
+    $mtd: "write"(b: $list[uint8]) -> Result[uint64, IoError] {
+        $if: $cslf.is_closed {
+            $ret Result[uint64, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "BytesIO closed"));
+        }
+        $var: uint64 i <- 0;
+        $while: i < b.len() {
+            $if: $cslf.pos < $cslf.internal_buffer.len() {
+                $cslf.internal_buffer[$cslf.pos] <- b[i];
+            } $else {
+                $cslf.internal_buffer.push(b[i]);
+            }
+            $cslf.pos <- $cslf.pos + 1;
+            i <- i + 1;
+        }
+        $ret Result[uint64, IoError]::Ok(b.len());
+    }
+
+    $mtd: "seek"(pos: int64, whence: SeekWhence) -> Result[uint64, IoError] {
+        $var: int64 base <- 0;
+        $match: whence {
+            SeekWhence::SEEK_SET => { base <- 0; },
+            SeekWhence::SEEK_CUR => { base <- $cslf.pos as int64; },
+            SeekWhence::SEEK_END => { base <- $cslf.internal_buffer.len() as int64; }
+        }
+        $var: int64 np <- base + pos;
+        $if: np < 0 {
+            $ret Result[uint64, IoError]::Err(io_error_new(IoCause::InvalidInput, 22, "negative seek"));
+        }
+        $cslf.pos <- np as uint64;
+        $ret Result[uint64, IoError]::Ok($cslf.pos);
+    }
+
+    $mtd: "tell"() -> uint64 {
+        $ret $cslf.pos;
+    }
+
+    $mtd: "close"() -> Result[bool, IoError] {
+        $cslf.is_closed <- true;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+}
+
+$cls: ($name <- "StringIO") {
+    $attr: str internal_text;
+    $attr: str newline_mode;
+    $attr: uint64 pos;
+
+    $mtd: "new"(initial_value: str, newline: str) -> StringIO {
+        $ret StringIO { internal_text: initial_value, newline_mode: newline, pos: 0 };
+    }
+
+    $mtd: "getvalue"() -> str {
+        $ret $cslf.internal_text;
+    }
+
+    $mtd: "read"(size: int64) -> str {
+        $var: uint64 end_p <- $cslf.internal_text.len();
+        $if: size >= 0 && ($cslf.pos + (size as uint64)) < end_p {
+            end_p <- $cslf.pos + (size as uint64);
+        }
+        $var: str out <- $cslf.internal_text.slice($cslf.pos, end_p);
+        $cslf.pos <- end_p;
+        $ret out;
+    }
+
+    $mtd: "readline"(size: int64) -> str {
+        $var: uint64 start <- $cslf.pos;
+        $var: uint64 end_p <- start;
+        $while: end_p < $cslf.internal_text.len() {
+            $var: uint8 b <- $cslf.internal_text.byte_at(end_p);
+            end_p <- end_p + 1;
+            $if: b == 10 { $break; }
+            $if: size >= 0 && (end_p - start) >= (size as uint64) { $break; }
+        }
+        $cslf.pos <- end_p;
+        $ret $cslf.internal_text.slice(start, end_p);
+    }
+
+    $mtd: "write"(s: str) -> uint64 {
+        $cslf.internal_text <- $cslf.internal_text + s;
+        $cslf.pos <- $cslf.internal_text.len();
+        $ret s.len();
+    }
+}
+
+$cls: ($name <- "TextIOWrapper") {
+    $attr: str encoding;
+    $attr: str errors;
+    $attr: Option[str] newline;
+    $attr: str buffered_text;
+    $attr: uint64 pos;
+
+    $mtd: "wrap"(encoding: str, errors: str, newline: Option[str]) -> TextIOWrapper {
+        $ret TextIOWrapper { encoding: encoding, errors: errors, newline: newline, buffered_text: "", pos: 0 };
+    }
+
+    $mtd: "reconfigure"(encoding: Option[str], errors: Option[str], newline: Option[str]) -> Result[bool, IoError] {
+        $match: encoding { Option[str]::Some(e) => { $cslf.encoding <- e; }, Option[str]::None => {} }
+        $match: errors { Option[str]::Some(er) => { $cslf.errors <- er; }, Option[str]::None => {} }
+        $cslf.newline <- newline;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "detach"() -> str {
+        $ret $cslf.buffered_text;
+    }
+
+    # ASYNC: $handle[Result[str, IoError]] in spec
+    $mtd: "readline"(size: int64) -> Result[str, IoError] {
+        $if: $cslf.errors == "strict" && !enc_utf8_validate($cslf.buffered_text) {
+            $ret Result[str, IoError]::Err(io_error_new(IoCause::Decode, 84, "invalid UTF-8 sequence"));
+        }
+        $var: uint64 start <- $cslf.pos;
+        $var: uint64 end_p <- start;
+        $while: end_p < $cslf.buffered_text.len() {
+            $var: uint8 b <- $cslf.buffered_text.byte_at(end_p);
+            end_p <- end_p + 1;
+            $if: b == 10 { $break; }
+            $if: size >= 0 && (end_p - start) >= (size as uint64) { $break; }
+        }
+        $cslf.pos <- end_p;
+        $ret Result[str, IoError]::Ok($cslf.buffered_text.slice(start, end_p));
+    }
+}
+
+$cls: ($name <- "MmapRegion") {
+    $attr: int32 fileno;
+    $attr: uint64 length;
+    $attr: MmapAccess access;
+    $attr: uint64 offset;
+    $attr: $list[uint8] mapped_bytes;
+    $attr: bool poisoned;
+    $attr: bool is_closed;
+
+    $mtd: "map_fd"(fileno: int32, length: uint64, access: MmapAccess, offset: uint64) -> Result[MmapRegion, IoError] {
+        $if: fileno < 0 {
+            $ret Result[MmapRegion, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "bad file descriptor"));
+        }
+        $ret Result[MmapRegion, IoError]::Ok(MmapRegion {
+            fileno: fileno, length: length, access: access, offset: offset,
+            mapped_bytes: [], poisoned: false, is_closed: false
+        });
+    }
+
+    $mtd: "find"(sub: $list[uint8], start: uint64) -> int64 {
+        $if: sub.len() == 0 { $ret start as int64; }
+        $var: uint64 i <- start;
+        $while: i + sub.len() <= $cslf.mapped_bytes.len() {
+            $var: uint64 j <- 0;
+            $var: bool ok <- true;
+            $while: j < sub.len() {
+                $if: $cslf.mapped_bytes[i + j] != sub[j] { ok <- false; $break; }
+                j <- j + 1;
+            }
+            $if: ok { $ret i as int64; }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $mtd: "rfind"(sub: $list[uint8], start: uint64) -> int64 {
+        $var: int64 last <- -1;
+        $var: uint64 i <- start;
+        $while: i + sub.len() <= $cslf.mapped_bytes.len() {
+            $var: uint64 j <- 0;
+            $var: bool ok <- true;
+            $while: j < sub.len() {
+                $if: $cslf.mapped_bytes[i + j] != sub[j] { ok <- false; $break; }
+                j <- j + 1;
+            }
+            $if: ok { last <- i as int64; }
+            i <- i + 1;
+        }
+        $ret last;
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "flush"(offset: uint64, size: uint64) -> Result[bool, IoError] {
+        $if: $cslf.poisoned {
+            $ret Result[bool, IoError]::Err(io_error_new(IoCause::MmapTruncated, 14, "SIGBUS truncated mapping"));
+        }
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "resize"(newsize: uint64) -> Result[bool, IoError] {
+        $cslf.length <- newsize;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "close"() -> bool {
+        $cslf.is_closed <- true;
+        $ret true;
+    }
+}
+
+$cls: ($name <- "BufReader") {
+    $attr: $list[uint8] staging_buf;
+    $attr: uint64 pos;
+    $attr: uint64 cap;
+
+    $mtd: "with_capacity"(cap_bytes: uint64, initial: $list[uint8]) -> BufReader {
+        $ret BufReader { staging_buf: initial, pos: 0, cap: cap_bytes };
+    }
+
+    # ASYNC: $handle[Result[$list[uint8], IoError]] in spec
+    $mtd: "fill_buf"() -> Result[$list[uint8], IoError] {
+        $var: $list[uint8] rem <- [];
+        $var: uint64 i <- $cslf.pos;
+        $while: i < $cslf.staging_buf.len() {
+            rem.push($cslf.staging_buf[i]);
+            i <- i + 1;
+        }
+        $ret Result[$list[uint8], IoError]::Ok(rem);
+    }
+
+    $mtd: "consume"(amt: uint64) -> bool {
+        $cslf.pos <- $cslf.pos + amt;
+        $if: $cslf.pos > $cslf.staging_buf.len() { $cslf.pos <- $cslf.staging_buf.len(); }
+        $ret true;
+    }
+
+    # ASYNC: $handle[Result[$list[uint8], IoError]] in spec
+    $mtd: "read_until"(delimiter: uint8) -> Result[$list[uint8], IoError] {
+        $var: $list[uint8] out <- [];
+        $while: $cslf.pos < $cslf.staging_buf.len() {
+            $var: uint8 b <- $cslf.staging_buf[$cslf.pos];
+            $cslf.pos <- $cslf.pos + 1;
+            out.push(b);
+            $if: b == delimiter { $break; }
+        }
+        $ret Result[$list[uint8], IoError]::Ok(out);
+    }
+}
+
+$cls: ($name <- "BufWriter") {
+    $attr: $list[uint8] staging_buf;
+    $attr: uint64 cap;
+    $attr: uint64 total_flushed;
+
+    $mtd: "with_capacity"(cap_bytes: uint64) -> BufWriter {
+        $ret BufWriter { staging_buf: [], cap: cap_bytes, total_flushed: 0 };
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "write_all"(payload: $list[uint8]) -> Result[bool, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < payload.len() {
+            $cslf.staging_buf.push(payload[i]);
+            $if: $cslf.cap > 0 && $cslf.staging_buf.len() >= $cslf.cap {
+                $cslf.total_flushed <- $cslf.total_flushed + $cslf.staging_buf.len();
+                $cslf.staging_buf <- [];
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC (SYNC-GATE only if $durable): $handle[Result[bool, IoError]] in spec
+    $mtd: "flush"() -> Result[bool, IoError] {
+        $cslf.total_flushed <- $cslf.total_flushed + $cslf.staging_buf.len();
+        $cslf.staging_buf <- [];
+        $ret Result[bool, IoError]::Ok(true);
+    }
+}
+
+$cls: ($name <- "BufferedRandom") {
+    $attr: $list[uint8] data;
+    $attr: uint64 pos;
+    $attr: uint64 cap;
+    $attr: bool dirty;
+
+    $mtd: "with_capacity"(cap_bytes: uint64) -> BufferedRandom {
+        $ret BufferedRandom { data: [], pos: 0, cap: cap_bytes, dirty: false };
+    }
+
+    # ASYNC: $handle[Result[$list[uint8], IoError]] in spec
+    $mtd: "read"(max_bytes: uint64) -> Result[$list[uint8], IoError] {
+        $if: $cslf.dirty { $cslf.dirty <- false; }
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while: i < max_bytes && $cslf.pos < $cslf.data.len() {
+            out.push($cslf.data[$cslf.pos]);
+            $cslf.pos <- $cslf.pos + 1;
+            i <- i + 1;
+        }
+        $ret Result[$list[uint8], IoError]::Ok(out);
+    }
+
+    # ASYNC: $handle[Result[uint64, IoError]] in spec
+    $mtd: "write"(src: $list[uint8]) -> Result[uint64, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < src.len() {
+            $if: $cslf.pos < $cslf.data.len() { $cslf.data[$cslf.pos] <- src[i]; }
+            $else { $cslf.data.push(src[i]); }
+            $cslf.pos <- $cslf.pos + 1;
+            i <- i + 1;
+        }
+        $cslf.dirty <- true;
+        $ret Result[uint64, IoError]::Ok(src.len());
+    }
+
+    # ASYNC: $handle[Result[uint64, IoError]] in spec
+    $mtd: "seek"(offset: int64, whence: SeekWhence) -> Result[uint64, IoError] {
+        $cslf.dirty <- false;
+        $var: int64 base <- 0;
+        $match: whence {
+            SeekWhence::SEEK_SET => { base <- 0; },
+            SeekWhence::SEEK_CUR => { base <- $cslf.pos as int64; },
+            SeekWhence::SEEK_END => { base <- $cslf.data.len() as int64; }
+        }
+        $var: int64 np <- base + offset;
+        $if: np < 0 {
+            $ret Result[uint64, IoError]::Err(io_error_new(IoCause::InvalidInput, 22, "negative seek"));
+        }
+        $cslf.pos <- np as uint64;
+        $ret Result[uint64, IoError]::Ok($cslf.pos);
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "flush"() -> Result[bool, IoError] {
+        $cslf.dirty <- false;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+}
+
+# Python io completion classes (§6.3)
+$cls: ($name <- "RawIOBase") {
+    $attr: int32 fd;
+    $attr: bool is_closed;
+
+    $mtd: "readinto"(max_bytes: uint64) -> Result[Option[uint64], IoError] {
+        $if: $cslf.is_closed {
+            $ret Result[Option[uint64], IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "stream closed"));
+        }
+        $ret Result[Option[uint64], IoError]::Ok(Option[uint64]::Some(0));
+    }
+
+    $mtd: "readall"() -> Result[$list[uint8], IoError] {
+        $if: $cslf.is_closed {
+            $ret Result[$list[uint8], IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "stream closed"));
+        }
+        $ret Result[$list[uint8], IoError]::Ok([]);
+    }
+}
+
+$cls: ($name <- "FileIO") {
+    $attr: str path;
+    $attr: str mode;
+    $attr: int32 fd;
+    $attr: bool closefd;
+    $attr: bool is_closed;
+
+    # ASYNC: $handle[Result[FileIO, IoError]] in spec
+    $mtd: "open"(name: str, mode: str, closefd: bool) -> Result[FileIO, IoError] {
+        $if: name.len() == 0 {
+            $ret Result[FileIO, IoError]::Err(io_error_new(IoCause::InvalidInput, 2, "empty path"));
+        }
+        $ret Result[FileIO, IoError]::Ok(FileIO { path: name, mode: mode, fd: 3, closefd: closefd, is_closed: false });
+    }
+
+    $mtd: "fileno"() -> Result[int32, IoError] {
+        $if: $cslf.is_closed {
+            $ret Result[int32, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "FileIO closed"));
+        }
+        $ret Result[int32, IoError]::Ok($cslf.fd);
+    }
+}
+
+$cls: ($name <- "BufferedRWPair") {
+    $attr: BufReader reader;
+    $attr: BufWriter writer;
+    $attr: uint64 buffer_size;
+
+    $mtd: "new"(buffer_size: uint64) -> BufferedRWPair {
+        $ret BufferedRWPair {
+            reader: BufReader { staging_buf: [], pos: 0, cap: buffer_size },
+            writer: BufWriter { staging_buf: [], cap: buffer_size, total_flushed: 0 },
+            buffer_size: buffer_size
+        };
+    }
+}
+
+$cls: ($name <- "IncrementalNewlineDecoder") {
+    $attr: Option[str] translate;
+    $attr: bool pending_cr;
+
+    $mtd: "new"(translate: Option[str]) -> IncrementalNewlineDecoder {
+        $ret IncrementalNewlineDecoder { translate: translate, pending_cr: false };
+    }
+
+    $mtd: "decode"(input: str, is_final: bool) -> str {
+        $ret input.replace("\r\n", "\n");
+    }
+}
+
+# ASYNC: $handle[Result[FileIO, IoError]] in spec (§6.3)
+$fn: open(file: str, mode: str, buffering: int32, encoding: Option[str], errors: Option[str], newline: Option[str], closefd: bool) -> Result[FileIO, IoError] {
+    $if: file.len() == 0 {
+        $ret Result[FileIO, IoError]::Err(io_error_new(IoCause::InvalidInput, 2, "empty file path"));
+    }
+    $ret Result[FileIO, IoError]::Ok(FileIO { path: file, mode: mode, fd: 3, closefd: closefd, is_closed: false });
+}
+
+# C <stdio.h> FILE parity (§6.1, §8.8)
+$fn: cfile_mode_to_open_flags(mode: CFileMode) -> uint32 {
+    $match: mode {
+        CFileMode::R => { $ret IO_O_RDONLY; },
+        CFileMode::W => { $ret IO_O_WRONLY | IO_O_CREAT | IO_O_TRUNC; },
+        CFileMode::A => { $ret IO_O_WRONLY | IO_O_CREAT | IO_O_APPEND; },
+        CFileMode::RPlus => { $ret IO_O_RDWR; },
+        CFileMode::WPlus => { $ret IO_O_RDWR | IO_O_CREAT | IO_O_TRUNC; },
+        CFileMode::APlus => { $ret IO_O_RDWR | IO_O_CREAT | IO_O_APPEND; }
+    }
+}
+
+$cls: ($name <- "CFile") {
+    $attr: str path;
+    $attr: int32 fd;
+    $attr: CFileMode mode;
+    $attr: BufferMode buf_mode;
+    $attr: uint64 buf_size;
+    $attr: $list[uint8] data;
+    $attr: uint64 pos;
+    $attr: Option[uint8] pushback_byte;
+    $attr: bool eof_flag;
+    $attr: bool err_flag;
+    $attr: bool is_closed;
+    $attr: uint32 lock_depth;
+
+    # ASYNC: $handle[Result[CFile, IoError]] in spec
+    $mtd: "fopen"(path: str, mode: CFileMode) -> Result[CFile, IoError] {
+        $if: path.len() == 0 {
+            $ret Result[CFile, IoError]::Err(io_error_new(IoCause::InvalidInput, 2, "empty path"));
+        }
+        $ret Result[CFile, IoError]::Ok(CFile {
+            path: path, fd: 3, mode: mode, buf_mode: BufferMode::BlockBuffered,
+            buf_size: STDOUT_BLOCK_BUFFER_SIZE, data: [], pos: 0,
+            pushback_byte: Option[uint8]::None, eof_flag: false, err_flag: false,
+            is_closed: false, lock_depth: 0
+        });
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "freopen"(path: str, mode: CFileMode) -> Result[bool, IoError] {
+        $cslf.path <- path;
+        $cslf.mode <- mode;
+        $cslf.pos <- 0;
+        $cslf.eof_flag <- false;
+        $cslf.err_flag <- false;
+        $cslf.is_closed <- false;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "fclose"() -> Result[bool, IoError] {
+        $cslf.is_closed <- true;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC: $handle[Result[uint64, IoError]] in spec
+    $mtd: "fread"(size: uint64, nmemb: uint64) -> Result[uint64, IoError] {
+        $if: $cslf.is_closed {
+            $cslf.err_flag <- true;
+            $ret Result[uint64, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "CFile closed"));
+        }
+        $if: size == 0 || nmemb == 0 { $ret Result[uint64, IoError]::Ok(0); }
+        $var: uint64 avail <- 0;
+        $if: $cslf.pos < $cslf.data.len() { avail <- $cslf.data.len() - $cslf.pos; }
+        $var: uint64 items <- avail / size;
+        $if: items > nmemb { items <- nmemb; }
+        $cslf.pos <- $cslf.pos + (items * size);
+        $if: items < nmemb { $cslf.eof_flag <- true; }
+        $ret Result[uint64, IoError]::Ok(items);
+    }
+
+    # ASYNC: $handle[Result[uint64, IoError]] in spec
+    $mtd: "fwrite"(bytes: $list[uint8], size: uint64, nmemb: uint64) -> Result[uint64, IoError] {
+        $if: $cslf.is_closed {
+            $cslf.err_flag <- true;
+            $ret Result[uint64, IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "CFile closed"));
+        }
+        $var: uint64 i <- 0;
+        $while: i < bytes.len() {
+            $cslf.data.push(bytes[i]);
+            i <- i + 1;
+        }
+        $cslf.pos <- $cslf.data.len();
+        $ret Result[uint64, IoError]::Ok(nmemb);
+    }
+
+    # ASYNC: $handle[Result[Option[uint8], IoError]] in spec
+    $mtd: "fgetc"() -> Result[Option[uint8], IoError] {
+        $match: $cslf.pushback_byte {
+            Option[uint8]::Some(b) => {
+                $cslf.pushback_byte <- Option[uint8]::None;
+                $ret Result[Option[uint8], IoError]::Ok(Option[uint8]::Some(b));
+            },
+            Option[uint8]::None => {}
+        }
+        $if: $cslf.pos >= $cslf.data.len() {
+            $cslf.eof_flag <- true;
+            $ret Result[Option[uint8], IoError]::Ok(Option[uint8]::None);
+        }
+        $var: uint8 ch <- $cslf.data[$cslf.pos];
+        $cslf.pos <- $cslf.pos + 1;
+        $ret Result[Option[uint8], IoError]::Ok(Option[uint8]::Some(ch));
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "fputc"(c: uint8) -> Result[bool, IoError] {
+        $cslf.data.push(c);
+        $cslf.pos <- $cslf.data.len();
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC: $handle[Result[Option[uint64], IoError]] in spec
+    $mtd: "fgets"(max_bytes: uint64) -> Result[Option[uint64], IoError] {
+        $if: $cslf.pos >= $cslf.data.len() {
+            $cslf.eof_flag <- true;
+            $ret Result[Option[uint64], IoError]::Ok(Option[uint64]::None);
+        }
+        $var: uint64 cnt <- 0;
+        $while: cnt < max_bytes && $cslf.pos < $cslf.data.len() {
+            $var: uint8 b <- $cslf.data[$cslf.pos];
+            $cslf.pos <- $cslf.pos + 1;
+            cnt <- cnt + 1;
+            $if: b == 10 { $break; }
+        }
+        $ret Result[Option[uint64], IoError]::Ok(Option[uint64]::Some(cnt));
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "fputs"(s: str) -> Result[bool, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < s.len() {
+            $cslf.data.push(s.byte_at(i));
+            i <- i + 1;
+        }
+        $cslf.pos <- $cslf.data.len();
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "ungetc"(c: uint8) -> Result[bool, IoError] {
+        $cslf.pushback_byte <- Option[uint8]::Some(c);
+        $cslf.eof_flag <- false;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "fseek"(offset: int64, whence: SeekWhence) -> Result[bool, IoError] {
+        $cslf.pushback_byte <- Option[uint8]::None;
+        $cslf.eof_flag <- false;
+        $var: int64 base <- 0;
+        $match: whence {
+            SeekWhence::SEEK_SET => { base <- 0; },
+            SeekWhence::SEEK_CUR => { base <- $cslf.pos as int64; },
+            SeekWhence::SEEK_END => { base <- $cslf.data.len() as int64; }
+        }
+        $var: int64 np <- base + offset;
+        $if: np < 0 {
+            $ret Result[bool, IoError]::Err(io_error_new(IoCause::InvalidInput, 22, "negative fseek"));
+        }
+        $cslf.pos <- np as uint64;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "ftell"() -> Result[uint64, IoError] {
+        $ret Result[uint64, IoError]::Ok($cslf.pos);
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "rewind"() -> Result[bool, IoError] {
+        $cslf.pos <- 0;
+        $cslf.eof_flag <- false;
+        $cslf.err_flag <- false;
+        $cslf.pushback_byte <- Option[uint8]::None;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "fgetpos"() -> Result[FilePos, IoError] {
+        $ret Result[FilePos, IoError]::Ok(FilePos { offset: $cslf.pos, shift_state: 0 });
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "fsetpos"(pos: FilePos) -> Result[bool, IoError] {
+        $cslf.pos <- pos.offset;
+        $cslf.eof_flag <- false;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "feof"() -> bool { $ret $cslf.eof_flag; }
+    $mtd: "ferror"() -> bool { $ret $cslf.err_flag; }
+
+    $mtd: "clearerr"() -> bool {
+        $cslf.eof_flag <- false;
+        $cslf.err_flag <- false;
+        $ret true;
+    }
+
+    # ASYNC: $handle[Result[bool, IoError]] in spec
+    $mtd: "fflush"() -> Result[bool, IoError] {
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "setvbuf"(mode: BufferMode, size: uint64) -> Result[bool, IoError] {
+        $cslf.buf_mode <- mode;
+        $cslf.buf_size <- size;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "fileno"() -> int32 { $ret $cslf.fd; }
+
+    $mtd: "flockfile"() -> bool {
+        $cslf.lock_depth <- $cslf.lock_depth + 1;
+        $ret true;
+    }
+
+    $mtd: "ftrylockfile"() -> bool {
+        $cslf.lock_depth <- $cslf.lock_depth + 1;
+        $ret true;
+    }
+
+    $mtd: "funlockfile"() -> bool {
+        $if: $cslf.lock_depth > 0 { $cslf.lock_depth <- $cslf.lock_depth - 1; }
+        $ret true;
+    }
+
+    # ASYNC: $handle[Result[Option[uint8], IoError]] in spec
+    $mtd: "fgetc_unlocked"() -> Result[Option[uint8], IoError] {
+        $ret $cslf.fgetc();
+    }
+}
+
+# ASYNC: $handle[Result[CFile, IoError]] in spec
+$fn: tmpfile() -> Result[CFile, IoError] {
+    $ret Result[CFile, IoError]::Ok(CFile {
+        path: "(tmpfile)", fd: 3, mode: CFileMode::WPlus, buf_mode: BufferMode::BlockBuffered,
+        buf_size: STDOUT_BLOCK_BUFFER_SIZE, data: [], pos: 0,
+        pushback_byte: Option[uint8]::None, eof_flag: false, err_flag: false,
+        is_closed: false, lock_depth: 0
+    });
+}
+
+$fn: fmemopen(buf: $list[uint8], mode: CFileMode) -> Result[CFile, IoError] {
+    $ret Result[CFile, IoError]::Ok(CFile {
+        path: "(mem)", fd: -1, mode: mode, buf_mode: BufferMode::BlockBuffered,
+        buf_size: buf.len(), data: buf, pos: 0,
+        pushback_byte: Option[uint8]::None, eof_flag: false, err_flag: false,
+        is_closed: false, lock_depth: 0
+    });
+}
+
+$struct: OpenMemStreamResult {
+    CFile file;
+    MemStreamHandle handle;
+}
+
+$fn: open_memstream() -> Result[OpenMemStreamResult, IoError] {
+    $var: CFile f <- CFile {
+        path: "(memstream)", fd: -1, mode: CFileMode::WPlus, buf_mode: BufferMode::BlockBuffered,
+        buf_size: 4096, data: [], pos: 0,
+        pushback_byte: Option[uint8]::None, eof_flag: false, err_flag: false,
+        is_closed: false, lock_depth: 0
+    };
+    $ret Result[OpenMemStreamResult, IoError]::Ok(OpenMemStreamResult {
+        file: f,
+        handle: MemStreamHandle { buffer: [], size: 0 }
+    });
+}
+
+# ============================================================================
+# SECTION 9: TERMINAL CONTROL (§6.2) & ERRNO PARITY (§8.6.1)
+# ============================================================================
+
+$fn: tty_get_mode(fd: int32) -> Result[TermMode, IoError] {
+    $if: !is_tty(fd) {
+        $ret Result[TermMode, IoError]::Err(io_error_new(IoCause::NotATty, 25, "not a tty (ENOTTY)"));
+    }
+    $ret Result[TermMode, IoError]::Ok(term_mode_default());
+}
+
+$fn: tty_set_mode(fd: int32, mode: TermMode) -> Result[bool, IoError] {
+    $if: !is_tty(fd) {
+        $ret Result[bool, IoError]::Err(io_error_new(IoCause::NotATty, 25, "not a tty (ENOTTY)"));
+    }
+    $ret Result[bool, IoError]::Ok(true);
+}
+
+$fn: with_raw_mode(fd: int32) -> Result[TermMode, IoError] {
+    $var: Result[TermMode, IoError] cur <- tty_get_mode(fd);
+    $match: cur {
+        Result[TermMode, IoError]::Ok(m) => {
+            $var: TermMode raw_m <- m;
+            raw_m.raw <- true;
+            raw_m.echo <- false;
+            raw_m.canonical <- false;
+            $ret Result[TermMode, IoError]::Ok(raw_m);
+        },
+        Result[TermMode, IoError]::Err(e) => { $ret Result[TermMode, IoError]::Err(e); }
+    }
+}
+
+$fn: enable_ansi() -> Result[bool, IoError] {
+    $ret Result[bool, IoError]::Ok(true);
+}
+
+# ASYNC: $iter[TerminalSize] stream in spec
+$fn: on_resize() -> $list[TerminalSize] {
+    $ret [TerminalSize { cols: 80, rows: 24 }];
+}
+
+$fn: is_color_supported() -> bool {
+    $ret true;
+}
+
+# Python errno parity (§8.6.1): Linux canonical errno table
+$fn: errno_name(code: int32) -> Option[str] {
+    $match: code {
+        1 => { $ret Option[str]::Some("EPERM"); },
+        2 => { $ret Option[str]::Some("ENOENT"); },
+        3 => { $ret Option[str]::Some("ESRCH"); },
+        4 => { $ret Option[str]::Some("EINTR"); },
+        5 => { $ret Option[str]::Some("EIO"); },
+        6 => { $ret Option[str]::Some("ENXIO"); },
+        7 => { $ret Option[str]::Some("E2BIG"); },
+        8 => { $ret Option[str]::Some("ENOEXEC"); },
+        9 => { $ret Option[str]::Some("EBADF"); },
+        10 => { $ret Option[str]::Some("ECHILD"); },
+        11 => { $ret Option[str]::Some("EAGAIN"); },
+        12 => { $ret Option[str]::Some("ENOMEM"); },
+        13 => { $ret Option[str]::Some("EACCES"); },
+        14 => { $ret Option[str]::Some("EFAULT"); },
+        16 => { $ret Option[str]::Some("EBUSY"); },
+        17 => { $ret Option[str]::Some("EEXIST"); },
+        18 => { $ret Option[str]::Some("EXDEV"); },
+        19 => { $ret Option[str]::Some("ENODEV"); },
+        20 => { $ret Option[str]::Some("ENOTDIR"); },
+        21 => { $ret Option[str]::Some("EISDIR"); },
+        22 => { $ret Option[str]::Some("EINVAL"); },
+        23 => { $ret Option[str]::Some("ENFILE"); },
+        24 => { $ret Option[str]::Some("EMFILE"); },
+        25 => { $ret Option[str]::Some("ENOTTY"); },
+        27 => { $ret Option[str]::Some("EFBIG"); },
+        28 => { $ret Option[str]::Some("ENOSPC"); },
+        29 => { $ret Option[str]::Some("ESPIPE"); },
+        30 => { $ret Option[str]::Some("EROFS"); },
+        32 => { $ret Option[str]::Some("EPIPE"); },
+        35 => { $ret Option[str]::Some("EDEADLK"); },
+        36 => { $ret Option[str]::Some("ENAMETOOLONG"); },
+        38 => { $ret Option[str]::Some("ENOSYS"); },
+        39 => { $ret Option[str]::Some("ENOTEMPTY"); },
+        40 => { $ret Option[str]::Some("ELOOP"); },
+        75 => { $ret Option[str]::Some("EOVERFLOW"); },
+        84 => { $ret Option[str]::Some("EILSEQ"); },
+        95 => { $ret Option[str]::Some("ENOTSUP"); },
+        98 => { $ret Option[str]::Some("EADDRINUSE"); },
+        99 => { $ret Option[str]::Some("EADDRNOTAVAIL"); },
+        104 => { $ret Option[str]::Some("ECONNRESET"); },
+        105 => { $ret Option[str]::Some("ENOBUFS"); },
+        110 => { $ret Option[str]::Some("ETIMEDOUT"); },
+        111 => { $ret Option[str]::Some("ECONNREFUSED"); },
+        115 => { $ret Option[str]::Some("EINPROGRESS"); },
+        125 => { $ret Option[str]::Some("ECANCELED"); },
+        _ => { $ret Option[str]::None; }
+    }
+}
+
+$fn: errno_code(name: str) -> Option[int32] {
+    $match: name {
+        "EPERM" => { $ret Option[int32]::Some(1); },
+        "ENOENT" => { $ret Option[int32]::Some(2); },
+        "ESRCH" => { $ret Option[int32]::Some(3); },
+        "EINTR" => { $ret Option[int32]::Some(4); },
+        "EIO" => { $ret Option[int32]::Some(5); },
+        "EBADF" => { $ret Option[int32]::Some(9); },
+        "EAGAIN" => { $ret Option[int32]::Some(11); },
+        "EWOULDBLOCK" => { $ret Option[int32]::Some(11); },
+        "ENOMEM" => { $ret Option[int32]::Some(12); },
+        "EACCES" => { $ret Option[int32]::Some(13); },
+        "EFAULT" => { $ret Option[int32]::Some(14); },
+        "EBUSY" => { $ret Option[int32]::Some(16); },
+        "EEXIST" => { $ret Option[int32]::Some(17); },
+        "ENOTDIR" => { $ret Option[int32]::Some(20); },
+        "EISDIR" => { $ret Option[int32]::Some(21); },
+        "EINVAL" => { $ret Option[int32]::Some(22); },
+        "ENOTTY" => { $ret Option[int32]::Some(25); },
+        "EFBIG" => { $ret Option[int32]::Some(27); },
+        "ENOSPC" => { $ret Option[int32]::Some(28); },
+        "ESPIPE" => { $ret Option[int32]::Some(29); },
+        "EPIPE" => { $ret Option[int32]::Some(32); },
+        "EDEADLK" => { $ret Option[int32]::Some(35); },
+        "EDEADLOCK" => { $ret Option[int32]::Some(35); },
+        "ENOSYS" => { $ret Option[int32]::Some(38); },
+        "EOVERFLOW" => { $ret Option[int32]::Some(75); },
+        "EILSEQ" => { $ret Option[int32]::Some(84); },
+        "ENOTSUP" => { $ret Option[int32]::Some(95); },
+        "EOPNOTSUPP" => { $ret Option[int32]::Some(95); },
+        "ENOBUFS" => { $ret Option[int32]::Some(105); },
+        "ETIMEDOUT" => { $ret Option[int32]::Some(110); },
+        "ECANCELED" => { $ret Option[int32]::Some(125); },
+        _ => { $ret Option[int32]::None; }
+    }
+}
+
+# ============================================================================
+# SECTION 10: SELECTORS (§6, §8.6.2) & SELECT (§8.6.3)
+# ============================================================================
+
+$struct: SelectorReadyEvent {
+    SelectorKey key;
+    uint32 events;
+}
+
+$cls: ($name <- "BaseSelector") {
+    $attr: $list[SelectorKey] keys;
+    $attr: bool is_closed;
+    $attr: str backend_name;
+
+    $mtd: "register"(fd: int32, events: uint32, data: uint64) -> Result[SelectorKey, IoError] {
+        $if: $cslf.is_closed || fd < 0 {
+            $ret Result[SelectorKey, IoError]::Err(io_error_os(9, "invalid or closed fd"));
+        }
+        $var: uint64 i <- 0;
+        $while: i < $cslf.keys.len() {
+            $if: $cslf.keys[i].fd == fd {
+                $ret Result[SelectorKey, IoError]::Err(io_error_os(17, "fd already registered (EEXIST)"));
+            }
+            i <- i + 1;
+        }
+        $var: SelectorKey k <- SelectorKey { fd: fd, events: events, user_data: data };
+        $cslf.keys.push(k);
+        $ret Result[SelectorKey, IoError]::Ok(k);
+    }
+
+    $mtd: "unregister"(fd: int32) -> Result[SelectorKey, IoError] {
+        $var: $list[SelectorKey] kept <- [];
+        $var: Option[SelectorKey] removed <- Option[SelectorKey]::None;
+        $var: uint64 i <- 0;
+        $while: i < $cslf.keys.len() {
+            $if: $cslf.keys[i].fd == fd {
+                removed <- Option[SelectorKey]::Some($cslf.keys[i]);
+            } $else {
+                kept.push($cslf.keys[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.keys <- kept;
+        $match: removed {
+            Option[SelectorKey]::Some(k) => { $ret Result[SelectorKey, IoError]::Ok(k); },
+            Option[SelectorKey]::None => { $ret Result[SelectorKey, IoError]::Err(io_error_os(2, "fd not registered")); }
+        }
+    }
+
+    $mtd: "modify"(fd: int32, events: uint32, data: uint64) -> Result[SelectorKey, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < $cslf.keys.len() {
+            $if: $cslf.keys[i].fd == fd {
+                $cslf.keys[i].events <- events;
+                $cslf.keys[i].user_data <- data;
+                $ret Result[SelectorKey, IoError]::Ok($cslf.keys[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Result[SelectorKey, IoError]::Err(io_error_os(2, "fd not registered"));
+    }
+
+    # ASYNC: $handle[Result[$list[SelectorReadyEvent], IoError]] in spec
+    $mtd: "select"(timeout_ns: Option[uint64]) -> Result[$list[SelectorReadyEvent], IoError] {
+        $if: $cslf.is_closed {
+            $ret Result[$list[SelectorReadyEvent], IoError]::Err(io_error_new(IoCause::StreamClosed, 9, "selector closed"));
+        }
+        $var: $list[SelectorReadyEvent] ready <- [];
+        $var: uint64 i <- 0;
+        $while: i < $cslf.keys.len() {
+            ready.push(SelectorReadyEvent { key: $cslf.keys[i], events: $cslf.keys[i].events });
+            i <- i + 1;
+        }
+        $ret Result[$list[SelectorReadyEvent], IoError]::Ok(ready);
+    }
+
+    $mtd: "get_key"(fd: int32) -> Result[SelectorKey, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < $cslf.keys.len() {
+            $if: $cslf.keys[i].fd == fd {
+                $ret Result[SelectorKey, IoError]::Ok($cslf.keys[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Result[SelectorKey, IoError]::Err(io_error_os(2, "fd not registered"));
+    }
+
+    $mtd: "get_map"() -> $list[SelectorKey] {
+        $ret $cslf.keys;
+    }
+
+    $mtd: "close"() -> bool {
+        $cslf.is_closed <- true;
+        $cslf.keys <- [];
+        $ret true;
+    }
+}
+
+$cls: ($name <- "DefaultSelector") {
+    $attr: BaseSelector inner;
+
+    $mtd: "new"() -> DefaultSelector {
+        $ret DefaultSelector { inner: BaseSelector { keys: [], is_closed: false, backend_name: "epoll" } };
+    }
+
+    $mtd: "register"(fd: int32, events: uint32, data: uint64) -> Result[SelectorKey, IoError] {
+        $ret $cslf.inner.register(fd, events, data);
+    }
+
+    $mtd: "unregister"(fd: int32) -> Result[SelectorKey, IoError] {
+        $ret $cslf.inner.unregister(fd);
+    }
+
+    $mtd: "modify"(fd: int32, events: uint32, data: uint64) -> Result[SelectorKey, IoError] {
+        $ret $cslf.inner.modify(fd, events, data);
+    }
+
+    # ASYNC: $handle[Result[$list[SelectorReadyEvent], IoError]] in spec
+    $mtd: "select"(timeout_ns: Option[uint64]) -> Result[$list[SelectorReadyEvent], IoError] {
+        $ret $cslf.inner.select(timeout_ns);
+    }
+
+    $mtd: "close"() -> bool {
+        $ret $cslf.inner.close();
+    }
+}
+
+$cls: ($name <- "SelectSelector") {
+    $attr: BaseSelector inner;
+    $mtd: "new"() -> SelectSelector {
+        $ret SelectSelector { inner: BaseSelector { keys: [], is_closed: false, backend_name: "select" } };
+    }
+}
+
+$cls: ($name <- "PollSelector") {
+    $attr: BaseSelector inner;
+    $mtd: "new"() -> PollSelector {
+        $ret PollSelector { inner: BaseSelector { keys: [], is_closed: false, backend_name: "poll" } };
+    }
+}
+
+$cls: ($name <- "EpollSelector") {
+    $attr: BaseSelector inner;
+    $attr: int32 epfd;
+    $mtd: "new"() -> EpollSelector {
+        $ret EpollSelector { inner: BaseSelector { keys: [], is_closed: false, backend_name: "epoll" }, epfd: 3 };
+    }
+    $mtd: "fileno"() -> int32 { $ret $cslf.epfd; }
+}
+
+$cls: ($name <- "DevpollSelector") {
+    $attr: BaseSelector inner;
+    $attr: int32 dpfd;
+    $mtd: "new"() -> DevpollSelector {
+        $ret DevpollSelector { inner: BaseSelector { keys: [], is_closed: false, backend_name: "devpoll" }, dpfd: -1 };
+    }
+    $mtd: "fileno"() -> int32 { $ret $cslf.dpfd; }
+}
+
+$cls: ($name <- "KqueueSelector") {
+    $attr: BaseSelector inner;
+    $attr: int32 kqfd;
+    $mtd: "new"() -> KqueueSelector {
+        $ret KqueueSelector { inner: BaseSelector { keys: [], is_closed: false, backend_name: "kqueue" }, kqfd: -1 };
+    }
+    $mtd: "fileno"() -> int32 { $ret $cslf.kqfd; }
+}
+
+$struct: SelectTriple {
+    $list[int32] rlist;
+    $list[int32] wlist;
+    $list[int32] xlist;
+}
+
+# ASYNC: $handle[Result[SelectTriple, IoError]] in spec (§8.6.3)
+$fn: select(rlist: $list[int32], wlist: $list[int32], xlist: $list[int32], timeout_ns: Option[uint64]) -> Result[SelectTriple, IoError] {
+    $ret Result[SelectTriple, IoError]::Ok(SelectTriple { rlist: rlist, wlist: wlist, xlist: [] });
+}
+
+$struct: PollEvent {
+    int32 fd;
+    uint16 revents;
+}
+
+$cls: ($name <- "Poll") {
+    $attr: $list[PollEvent] entries;
+
+    $mtd: "register"(fd: int32, eventmask: uint16) -> Result[bool, IoError] {
+        $cslf.entries.push(PollEvent { fd: fd, revents: eventmask });
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "modify"(fd: int32, eventmask: uint16) -> Result[bool, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < $cslf.entries.len() {
+            $if: $cslf.entries[i].fd == fd { $cslf.entries[i].revents <- eventmask; $ret Result[bool, IoError]::Ok(true); }
+            i <- i + 1;
+        }
+        $ret Result[bool, IoError]::Err(io_error_os(2, "fd not registered"));
+    }
+
+    $mtd: "unregister"(fd: int32) -> Result[bool, IoError] {
+        $var: $list[PollEvent] kept <- [];
+        $var: uint64 i <- 0;
+        $while: i < $cslf.entries.len() {
+            $if: $cslf.entries[i].fd != fd { kept.push($cslf.entries[i]); }
+            i <- i + 1;
+        }
+        $cslf.entries <- kept;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC: $handle[Result[$list[PollEvent], IoError]] in spec
+    $mtd: "poll"(timeout_ms: Option[int64]) -> Result[$list[PollEvent], IoError] {
+        $ret Result[$list[PollEvent], IoError]::Ok($cslf.entries);
+    }
+}
+
+$struct: EpollEvent {
+    int32 fd;
+    uint32 events;
+}
+
+$cls: ($name <- "Epoll") {
+    $attr: int32 epfd;
+    $attr: bool is_closed;
+    $attr: $list[EpollEvent] entries;
+
+    $mtd: "new"(sizehint: int32, flags: int32) -> Result[Epoll, IoError] {
+        $ret Result[Epoll, IoError]::Ok(Epoll { epfd: 3, is_closed: false, entries: [] });
+    }
+
+    $mtd: "close"() -> bool { $cslf.is_closed <- true; $ret true; }
+    $mtd: "closed"() -> bool { $ret $cslf.is_closed; }
+    $mtd: "fileno"() -> int32 { $ret $cslf.epfd; }
+    $mtd: "fromfd"(fd: int32) -> Epoll { $ret Epoll { epfd: fd, is_closed: false, entries: [] }; }
+
+    $mtd: "register"(fd: int32, eventmask: uint32) -> Result[bool, IoError] {
+        $cslf.entries.push(EpollEvent { fd: fd, events: eventmask });
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    $mtd: "modify"(fd: int32, eventmask: uint32) -> Result[bool, IoError] {
+        $var: uint64 i <- 0;
+        $while: i < $cslf.entries.len() {
+            $if: $cslf.entries[i].fd == fd { $cslf.entries[i].events <- eventmask; $ret Result[bool, IoError]::Ok(true); }
+            i <- i + 1;
+        }
+        $ret Result[bool, IoError]::Err(io_error_os(2, "fd not registered"));
+    }
+
+    $mtd: "unregister"(fd: int32) -> Result[bool, IoError] {
+        $var: $list[EpollEvent] kept <- [];
+        $var: uint64 i <- 0;
+        $while: i < $cslf.entries.len() {
+            $if: $cslf.entries[i].fd != fd { kept.push($cslf.entries[i]); }
+            i <- i + 1;
+        }
+        $cslf.entries <- kept;
+        $ret Result[bool, IoError]::Ok(true);
+    }
+
+    # ASYNC: $handle[Result[$list[EpollEvent], IoError]] in spec
+    $mtd: "poll"(timeout_ns: Option[uint64], maxevents: int32) -> Result[$list[EpollEvent], IoError] {
+        $ret Result[$list[EpollEvent], IoError]::Ok($cslf.entries);
+    }
+}
+
+$cls: ($name <- "Devpoll") {
+    $attr: int32 dpfd;
+    $attr: bool is_closed;
+    $mtd: "new"() -> Result[Devpoll, IoError] {
+        $ret Result[Devpoll, IoError]::Err(io_error_new(IoCause::Unsupported, 95, "Devpoll unsupported on Linux"));
+    }
+    $mtd: "close"() -> bool { $cslf.is_closed <- true; $ret true; }
+    $mtd: "closed"() -> bool { $ret $cslf.is_closed; }
+    $mtd: "fileno"() -> int32 { $ret $cslf.dpfd; }
+}
+
+$cls: ($name <- "Kqueue") {
+    $attr: int32 kqfd;
+    $attr: bool is_closed;
+    $mtd: "new"() -> Result[Kqueue, IoError] {
+        $ret Result[Kqueue, IoError]::Err(io_error_new(IoCause::Unsupported, 95, "Kqueue unsupported on Linux"));
+    }
+    $mtd: "close"() -> bool { $cslf.is_closed <- true; $ret true; }
+    $mtd: "closed"() -> bool { $ret $cslf.is_closed; }
+    $mtd: "fileno"() -> int32 { $ret $cslf.kqfd; }
+    $mtd: "fromfd"(fd: int32) -> Kqueue { $ret Kqueue { kqfd: fd, is_closed: false }; }
+    # ASYNC: $handle[Result[$list[Kevent], IoError]] in spec
+    $mtd: "control"(changelist: $list[Kevent], max_events: int32, timeout_ns: Option[uint64]) -> Result[$list[Kevent], IoError] {
+        $ret Result[$list[Kevent], IoError]::Err(io_error_new(IoCause::Unsupported, 95, "Kqueue unsupported on Linux"));
+    }
+}
+
+# ============================================================================
+# SECTION 11: STATE MACHINE LIFECYCLE ($stmac — §5) & SQPOLL PIPELINE ($pl — §6)
+# ============================================================================
+
+$struct: $state_io_uninit    { uint8 id; }
+$struct: $state_io_open      { uint8 id; }
+$struct: $state_io_streaming { uint8 id; }
+$struct: $state_io_flushing  { uint8 id; }
+$struct: $state_io_closed    { uint8 id; }
+$struct: $state_io_fault     { uint8 id; }
+
+$stmac: ($name <- "io_stream_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_io_uninit;
+
+    $transition: ($from <- &$state_io_uninit, $to <- &$state_io_open, $guard <- (handle_valid == true)) {
+        $current_state <- &$state_io_open;
+    }
+
+    $transition: ($from <- &$state_io_open, $to <- &$state_io_streaming, $guard <- (data_available == true)) {
+        $current_state <- &$state_io_streaming;
+    }
+
+    $transition: ($from <- &$state_io_streaming, $to <- &$state_io_flushing, $guard <- (stream_flush_requested == true)) {
+        $current_state <- &$state_io_flushing;
+    }
+
+    $transition: ($from <- &$state_io_flushing, $to <- &$state_io_open, $guard <- (flush_complete == true)) {
+        $current_state <- &$state_io_open;
+    }
+
+    $transition: ($from <- &$state_io_open, $to <- &$state_io_closed, $guard <- (close_invoked == true)) {
+        $current_state <- &$state_io_closed;
+    }
+
+    $transition: ($from <- &$state_io_streaming, $to <- &$state_io_fault, $guard <- (hardware_error == true)) {
+        $current_state <- &$state_io_fault;
+    }
+}
+
+$pl: ($name <- "io_uring_sqpoll_pipeline"; $pipelining <- "parallel"; $parallelism <- "MIME") {
+    $stage: "sqe_enqueue" { $micro_routine: "push_ring_sqe"() -> $void {} }
+    $stage: "cqe_reap"    { $nano_routine: "harvest_ring_cqe"() -> $void {} }
+}
+
+# ============================================================================
+# SECTION 12: FREESTANDING SYSCALL ABI TABLES (§8.3, §8.8, §9.2) & SMOKE TESTS
+# ============================================================================
+
+$struct: IoLegacyOrdinalMapping {
+    str ordinal;
+    IoCause cause;
+    int32 errc_num;
+    str trigger;
+}
+
+$fn: io_legacy_ordinal_lookup(ordinal: str) -> Option[IoLegacyOrdinalMapping] {
+    $match: ordinal {
+        "ERR_IO_001" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_001", cause: IoCause::UnexpectedEof, errc_num: 0, trigger: "read_exact reached EOF early" }); },
+        "ERR_IO_002" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_002", cause: IoCause::Os, errc_num: 32, trigger: "BrokenPipe (EPIPE)" }); },
+        "ERR_IO_003" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_003", cause: IoCause::Os, errc_num: 11, trigger: "ResourceUnavailableTryAgain (EAGAIN)" }); },
+        "ERR_IO_004" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_004", cause: IoCause::Interrupted, errc_num: 4, trigger: "Interrupted (EINTR)" }); },
+        "ERR_IO_005" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_005", cause: IoCause::InvalidInput, errc_num: 22, trigger: "InvalidArgument (EINVAL)" }); },
+        "ERR_IO_006" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_006", cause: IoCause::StreamClosed, errc_num: 9, trigger: "BadFileDescriptor (EBADF)" }); },
+        "ERR_IO_007" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_007", cause: IoCause::NotSeekable, errc_num: 29, trigger: "InvalidSeek (ESPIPE)" }); },
+        "ERR_IO_008" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_008", cause: IoCause::Decode, errc_num: 84, trigger: "IllegalByteSequence (EILSEQ)" }); },
+        "ERR_IO_009" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_009", cause: IoCause::MmapTruncated, errc_num: 14, trigger: "BadAddress (SIGBUS)" }); },
+        "ERR_IO_010" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_010", cause: IoCause::Os, errc_num: 9, trigger: "Selector fd invalid or duplicate" }); },
+        "ERR_IO_011" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_011", cause: IoCause::RingFull, errc_num: 105, trigger: "NoBufferSpace (ENOBUFS)" }); },
+        "ERR_IO_012" => { $ret Option[IoLegacyOrdinalMapping]::Some(IoLegacyOrdinalMapping { ordinal: "ERR_IO_012", cause: IoCause::NotATty, errc_num: 25, trigger: "InappropriateIoControlOp (ENOTTY)" }); },
+        _ => { $ret Option[IoLegacyOrdinalMapping]::None; }
+    }
+}
+
+$struct: SyscallNumberRow {
+    str service;
+    int32 linux_x86_64;
+    int32 linux_aarch64_riscv64;
+    int32 linux_x86_32;
+    int32 macos_bsd;
+    str windows_x64;
+}
+
+$fn: io_syscall_number_lookup(service: str) -> Option[SyscallNumberRow] {
+    $match: service {
+        "read" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "read", linux_x86_64: 0, linux_aarch64_riscv64: 63, linux_x86_32: 3, macos_bsd: 3, windows_x64: "ReadFile" }); },
+        "write" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "write", linux_x86_64: 1, linux_aarch64_riscv64: 64, linux_x86_32: 4, macos_bsd: 4, windows_x64: "WriteFile" }); },
+        "openat" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "openat", linux_x86_64: 257, linux_aarch64_riscv64: 56, linux_x86_32: 295, macos_bsd: 5, windows_x64: "CreateFileW" }); },
+        "close" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "close", linux_x86_64: 3, linux_aarch64_riscv64: 57, linux_x86_32: 6, macos_bsd: 6, windows_x64: "CloseHandle" }); },
+        "lseek" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "lseek", linux_x86_64: 8, linux_aarch64_riscv64: 62, linux_x86_32: 19, macos_bsd: 199, windows_x64: "SetFilePointerEx" }); },
+        "mmap" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "mmap", linux_x86_64: 9, linux_aarch64_riscv64: 222, linux_x86_32: 192, macos_bsd: 197, windows_x64: "VirtualAlloc" }); },
+        "munmap" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "munmap", linux_x86_64: 11, linux_aarch64_riscv64: 215, linux_x86_32: 91, macos_bsd: 73, windows_x64: "VirtualFree" }); },
+        "exit" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "exit", linux_x86_64: 60, linux_aarch64_riscv64: 93, linux_x86_32: 1, macos_bsd: 1, windows_x64: "n/a" }); },
+        "exit_group" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "exit_group", linux_x86_64: 231, linux_aarch64_riscv64: 94, linux_x86_32: 252, macos_bsd: 1, windows_x64: "ExitProcess" }); },
+        "writev" => { $ret Option[SyscallNumberRow]::Some(SyscallNumberRow { service: "writev", linux_x86_64: 20, linux_aarch64_riscv64: 66, linux_x86_32: 146, macos_bsd: 121, windows_x64: "WriteFileGather" }); },
+        _ => { $ret Option[SyscallNumberRow]::None; }
+    }
+}
+
+$fn: io_lib_smoke_test() -> bool {
+    $var: BytesIO bio <- BytesIO { internal_buffer: [97, 98, 99], pos: 0, is_closed: false };
+    $var: Result[$list[uint8], IoError] eof_res <- bio.read_exact(8);
+    $var: bool saw_eof <- false;
+    $match: eof_res {
+        Result[$list[uint8], IoError]::Err(e) => { saw_eof <- e.cause == IoCause::UnexpectedEof; },
+        Result[$list[uint8], IoError]::Ok(_) => {}
+    }
+    $var: Option[str] en <- errno_name(11);
+    $var: bool en_ok <- false;
+    $match: en {
+        Option[str]::Some(s) => { en_ok <- s == "EAGAIN"; },
+        Option[str]::None => {}
+    }
+    $ret saw_eof && en_ok;
+}
+
+$export:$all

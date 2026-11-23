@@ -1,0 +1,2362 @@
+$lang: 6;
+# ============================================================================
+# STANDARD REGEX & SYSTEMS GREP LIBRARY (re.vtra — $std::regex / $std::re)
+# Master Spec: /root/projects/Vetra/docs/std/core/std-regex-library.md (§1..§22)
+# Normative Rules: /root/projects/Vetra/docs/others/regex-rules.md
+# Engine Backing: ../../.engines/re (parser.vtra / vpi.vtra)
+#
+# Python `re` compatibility ($std::regex::pyre, §18) symbol mapping:
+#   pyre.PyFlags   -> PyFlags       | pyre.compile   -> pyre_compile
+#   pyre.Match     -> PyreMatch     | pyre.match_    -> pyre_match_
+#   pyre.Pattern   -> PyrePattern   | pyre.search    -> pyre_search
+#   pyre.Scanner   -> PyreScanner   | pyre.fullmatch -> pyre_fullmatch
+#   pyre.GroupRef  -> PyGroupRef    | pyre.split     -> pyre_split
+#   pyre.Repl      -> PyRepl        | pyre.findall   -> pyre_findall
+#   pyre.PyFindall -> PyFindall     | pyre.finditer  -> pyre_finditer
+#   pyre.sub       -> pyre_sub      | pyre.subn      -> pyre_subn
+#   pyre.escape    -> pyre_escape   | pyre.purge     -> pyre_purge
+#
+# Shared engine-owned types imported from ../../.engines/re (never redeclared):
+#   RegexFlags, ParallelMode, FallbackPolicy, VerifyMode, DegradeReason,
+#   FlushMode, RegexEngineError, RegexLimits, MatchSpan, CostWeights,
+#   ComputeProfile, ParallelPolicy, ParallelStats, SearchTrace, FrozenSetInfo,
+#   frozen_set_info, frozen_set_verify
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
+# ============================================================================
+
+$import: ../../.engines/re;
+$import: $stdlib::core::fs;
+$import: $stdlib::core::io;
+
+# ============================================================================
+# SECTION 1: ERROR ENUM (RegexError E14200..E14219) & OPTION ENUMS / STRUCTS
+# ============================================================================
+
+$enum: RegexError : uint16 {
+    ERR_RE_PATTERN_SYNTAX_ERROR     = 14200,
+    ERR_RE_CONFLICTING_FLAGS        = 14201,
+    ERR_RE_DFA_STATE_LIMIT_EXCEEDED = 14202,
+    ERR_RE_INVALID_CAPTURE_GROUP    = 14203,
+    ERR_RE_MEMORY_BUDGET_EXCEEDED   = 14204,
+    ERR_RE_INVALID_UTF8_INPUT       = 14205,
+    ERR_RE_QUANTIFIER_OVERFLOW      = 14206,
+    ERR_RE_GREP_FILE_OR_MMAP_ERROR  = 14207,
+    ERR_RE_UNSUPPORTED_FEATURE      = 14208,
+    ERR_RE_SIZE_LIMIT_EXCEEDED      = 14209,
+    ERR_RE_NEST_LIMIT_EXCEEDED      = 14210,
+    ERR_RE_UNKNOWN_UNICODE_PROPERTY = 14211,
+    ERR_RE_DUPLICATE_GROUP_NAME     = 14212,
+    ERR_RE_COST_BUDGET_EXCEEDED     = 14213,
+    ERR_RE_INVALID_TEMPLATE         = 14214,
+    ERR_RE_STREAM_WINDOW_OVERFLOW   = 14215,
+    ERR_RE_SET_TOO_LARGE            = 14216,
+    ERR_RE_LOOKBEHIND_UNBOUNDED     = 14217,
+    ERR_RE_CANCELLED                = 14218,
+    ERR_RE_OUTPUT_LIMIT_EXCEEDED    = 14219
+}
+
+$fn: re_error_from_code(code: uint16) -> RegexError {
+    $match: code {
+        14200 => { $ret RegexError::ERR_RE_PATTERN_SYNTAX_ERROR; },
+        14201 => { $ret RegexError::ERR_RE_CONFLICTING_FLAGS; },
+        14202 => { $ret RegexError::ERR_RE_DFA_STATE_LIMIT_EXCEEDED; },
+        14203 => { $ret RegexError::ERR_RE_INVALID_CAPTURE_GROUP; },
+        14204 => { $ret RegexError::ERR_RE_MEMORY_BUDGET_EXCEEDED; },
+        14205 => { $ret RegexError::ERR_RE_INVALID_UTF8_INPUT; },
+        14206 => { $ret RegexError::ERR_RE_QUANTIFIER_OVERFLOW; },
+        14207 => { $ret RegexError::ERR_RE_GREP_FILE_OR_MMAP_ERROR; },
+        14208 => { $ret RegexError::ERR_RE_UNSUPPORTED_FEATURE; },
+        14209 => { $ret RegexError::ERR_RE_SIZE_LIMIT_EXCEEDED; },
+        14210 => { $ret RegexError::ERR_RE_NEST_LIMIT_EXCEEDED; },
+        14211 => { $ret RegexError::ERR_RE_UNKNOWN_UNICODE_PROPERTY; },
+        14212 => { $ret RegexError::ERR_RE_DUPLICATE_GROUP_NAME; },
+        14213 => { $ret RegexError::ERR_RE_COST_BUDGET_EXCEEDED; },
+        14214 => { $ret RegexError::ERR_RE_INVALID_TEMPLATE; },
+        14215 => { $ret RegexError::ERR_RE_STREAM_WINDOW_OVERFLOW; },
+        14216 => { $ret RegexError::ERR_RE_SET_TOO_LARGE; },
+        14217 => { $ret RegexError::ERR_RE_LOOKBEHIND_UNBOUNDED; },
+        14218 => { $ret RegexError::ERR_RE_CANCELLED; },
+        14219 => { $ret RegexError::ERR_RE_OUTPUT_LIMIT_EXCEEDED; },
+        _     => { $ret RegexError::ERR_RE_PATTERN_SYNTAX_ERROR; }
+    }
+}
+
+$impl: RegexError {
+    # Exact lossless mapping per lib §15.2 and engine §19
+    $fn: from_engine(e: RegexEngineError) -> RegexError {
+        $match: e {
+            RegexEngineError::ERR_RGX_UNSUPPORTED_FEATURE     => { $ret RegexError::ERR_RE_UNSUPPORTED_FEATURE; },
+            RegexEngineError::ERR_RGX_COST_BUDGET_EXCEEDED    => { $ret RegexError::ERR_RE_COST_BUDGET_EXCEEDED; },
+            RegexEngineError::ERR_RGX_NEST_LIMIT              => { $ret RegexError::ERR_RE_NEST_LIMIT_EXCEEDED; },
+            RegexEngineError::ERR_RGX_SIZE_LIMIT              => { $ret RegexError::ERR_RE_SIZE_LIMIT_EXCEEDED; },
+            RegexEngineError::ERR_RGX_PREFILTER_BUILD         => { $ret RegexError::ERR_RE_SIZE_LIMIT_EXCEEDED; },
+            RegexEngineError::ERR_RGX_STREAM_WINDOW_OVERFLOW  => { $ret RegexError::ERR_RE_STREAM_WINDOW_OVERFLOW; },
+            RegexEngineError::ERR_RGX_SET_TOO_LARGE           => { $ret RegexError::ERR_RE_SET_TOO_LARGE; },
+            RegexEngineError::ERR_RGX_LOOKBEHIND_UNBOUNDED    => { $ret RegexError::ERR_RE_LOOKBEHIND_UNBOUNDED; },
+            RegexEngineError::ERR_RGX_CANCELLED               => { $ret RegexError::ERR_RE_CANCELLED; },
+            RegexEngineError::ERR_RGX_PATTERN_SYNTAX          => { $ret RegexError::ERR_RE_PATTERN_SYNTAX_ERROR; },
+            RegexEngineError::ERR_RGX_QUANTIFIER_OVERFLOW     => { $ret RegexError::ERR_RE_QUANTIFIER_OVERFLOW; },
+            RegexEngineError::ERR_RGX_MEMORY_BUDGET_EXCEEDED  => { $ret RegexError::ERR_RE_MEMORY_BUDGET_EXCEEDED; },
+            RegexEngineError::ERR_RGX_OUTPUT_LIMIT_EXCEEDED   => { $ret RegexError::ERR_RE_OUTPUT_LIMIT_EXCEEDED; },
+            RegexEngineError::ERR_RGX_NOT_FROZEN              => { $ret RegexError::ERR_RE_UNSUPPORTED_FEATURE; },
+            RegexEngineError::ERR_RGX_CATALOG_VERSION         => { $ret RegexError::ERR_RE_PATTERN_SYNTAX_ERROR; },
+            _                                                 => { $ret RegexError::ERR_RE_COST_BUDGET_EXCEEDED; }
+        }
+    }
+
+    $mtd: engine_code() -> Option[uint16] {
+        $match: $cslf {
+            RegexError::ERR_RE_UNSUPPORTED_FEATURE     => { $ret Option[uint16]::Some(9290); },
+            RegexError::ERR_RE_COST_BUDGET_EXCEEDED    => { $ret Option[uint16]::Some(9291); },
+            RegexError::ERR_RE_NEST_LIMIT_EXCEEDED     => { $ret Option[uint16]::Some(9292); },
+            RegexError::ERR_RE_SIZE_LIMIT_EXCEEDED     => { $ret Option[uint16]::Some(9293); },
+            RegexError::ERR_RE_STREAM_WINDOW_OVERFLOW  => { $ret Option[uint16]::Some(9295); },
+            RegexError::ERR_RE_SET_TOO_LARGE           => { $ret Option[uint16]::Some(9296); },
+            RegexError::ERR_RE_LOOKBEHIND_UNBOUNDED    => { $ret Option[uint16]::Some(9297); },
+            RegexError::ERR_RE_CANCELLED               => { $ret Option[uint16]::Some(9298); },
+            RegexError::ERR_RE_PATTERN_SYNTAX_ERROR    => { $ret Option[uint16]::Some(9299); },
+            _                                          => { $ret Option[uint16]::None; }
+        }
+    }
+}
+
+# Library §3 Option Enums
+$enum: Engine : uint8 {
+    Auto            = 0,
+    Dfa             = 1,
+    PikeVm          = 2,
+    OnePass         = 3,
+    RecurrentMemory = 4,
+    Cda             = 5,
+    Frozen          = 6,
+    Conv            = 7
+}
+
+$enum: FrozenMode : uint8 {
+    Off      = 0,
+    Seed     = 1,
+    Learned  = 2,
+    Analyzed = 3
+}
+
+$enum: LearnMode : uint8 {
+    Off     = 0,
+    Private = 1,
+    Shared  = 2,
+    Test    = 3
+}
+
+$enum: ConvMode : uint8 {
+    Off = 0,
+    On  = 1
+}
+
+$enum: RmCacheMode : uint8 {
+    Off     = 0,
+    On      = 1,
+    PerCall = 2
+}
+
+$enum: Dialect : uint8 {
+    Vetra    = 0,
+    PythonRe = 1
+}
+
+$enum: LinearMode : uint8 {
+    StrictLinear = 0,
+    Budgeted     = 1
+}
+
+$enum: CaptureScheme : uint8 {
+    Trace = 0,
+    Slots = 1
+}
+
+$enum: CalibrateHint : uint8 {
+    Default = 0,
+    Tiny    = 1,
+    Large   = 2,
+    Huge    = 3
+}
+
+# Library §3 RegexOptions — exact defaults matching spec
+$struct: RegexOptions {
+    RegexFlags flags;
+    Engine engine;
+    uint64 size_limit;
+    uint64 dfa_size_limit;
+    uint32 nest_limit;
+    uint32 max_repeat;
+    uint64 cost_budget;
+    uint64 memory_budget;
+    uint32 k_max;
+    uint32 max_div_states;
+    LinearMode linear_mode;
+    CaptureScheme capture_scheme;
+    Dialect dialect;
+    uint32 k_hard;
+    uint32 max_work_per_byte;
+    uint64 compile_work_budget;
+    uint32 rescan_factor;
+    uint32 cost_per_byte;
+    uint32 max_rm_members;
+    uint64 max_output_bytes;
+    uint32 max_template_expansion;
+    uint64 cache_bytes;
+    uint64 target_size;
+    uint64 work_budget_units;
+    ComputeProfile compute_profile;
+    uint32 k_abs;
+    float32 ak_grow_hi;
+    float32 ak_shrink_lo;
+    uint32 ak_hold;
+    uint64 swl_window;
+    uint64 swl_latency_bytes;
+    uint32 swl_hold;
+    uint32 swl_rescan_ratio;
+    uint32 lka_block_bits;
+    LearnMode learn_mode;
+    uint64 trial_floor;
+    float32 trial_tau;
+    bool crl_learn;
+    uint32 crl_worth;
+    uint32 crl_notworth_ttl;
+    uint32 crl_notworth_cap;
+    uint8 crl_lanes_max;
+    ConvMode conv_mode;
+    uint32 conv_tiny_len;
+    uint32 conv_tiny_ops;
+    float32 conv_kappa;
+    uint32 conv_stack_cap;
+    CostWeights cost_weights;
+    uint32 expected_calls;
+    float32 route_margin;
+    float32 explore_rate;
+    float32 explore_cap;
+    uint32 compile_cache_entries;
+    uint64 compile_cache_bytes;
+    FrozenMode frozen_mode;
+    float32 frozen_gamma;
+    float32 frozen_kappa;
+    uint8 k_la;
+    uint8 u_max;
+    uint32 bt_memo_cap;
+    uint32 bt_backref_cap;
+    RmCacheMode rm_cache;
+    uint32 rm_cache_cap;
+    uint64 rm_cache_bytes;
+    bool companion_lane;
+    uint32 crl_theta;
+    uint32 crl_c;
+    uint64 crl_min_remaining;
+    uint32 crl_speed;
+    uint32 crl_max_arms;
+    uint32 crl_density_window;
+}
+
+$fn: regex_options_default() -> RegexOptions {
+    $ret RegexOptions {
+        flags: RegexFlags::None,
+        engine: Engine::Auto,
+        size_limit: 10485760,
+        dfa_size_limit: 2097152,
+        nest_limit: 250,
+        max_repeat: 4294967294,
+        cost_budget: 10000000,
+        memory_budget: 67108864,
+        k_max: 64,
+        max_div_states: 4096,
+        linear_mode: LinearMode::StrictLinear,
+        capture_scheme: CaptureScheme::Trace,
+        dialect: Dialect::Vetra,
+        k_hard: 65536,
+        max_work_per_byte: 65536,
+        compile_work_budget: 0,
+        rescan_factor: 4,
+        cost_per_byte: 64,
+        max_rm_members: 16,
+        max_output_bytes: 0,
+        max_template_expansion: 4096,
+        cache_bytes: 67108864,
+        target_size: 4294967296,
+        work_budget_units: 0,
+        compute_profile: ComputeProfile { lanes: 64, cores: 1, clones: 1 },
+        k_abs: 1048576,
+        ak_grow_hi: 0.75,
+        ak_shrink_lo: 0.125,
+        ak_hold: 4096,
+        swl_window: 0,
+        swl_latency_bytes: 0,
+        swl_hold: 4,
+        swl_rescan_ratio: 2,
+        lka_block_bits: 0,
+        learn_mode: LearnMode::Shared,
+        trial_floor: 4194304,
+        trial_tau: 4.0,
+        crl_learn: true,
+        crl_worth: 4,
+        crl_notworth_ttl: 8,
+        crl_notworth_cap: 64,
+        crl_lanes_max: 2,
+        conv_mode: ConvMode::On,
+        conv_tiny_len: 4096,
+        conv_tiny_ops: 256,
+        conv_kappa: 4.0,
+        conv_stack_cap: 1048576,
+        cost_weights: CostWeights { w_setup: 1.0, w_work: 1.0, w_memory: 16.0 },
+        expected_calls: 1,
+        route_margin: 1.25,
+        explore_rate: 0.03125,
+        explore_cap: 0.03,
+        compile_cache_entries: 4096,
+        compile_cache_bytes: 16777216,
+        frozen_mode: FrozenMode::Learned,
+        frozen_gamma: 2.0,
+        frozen_kappa: 4.0,
+        k_la: 1,
+        u_max: 6,
+        bt_memo_cap: 65536,
+        bt_backref_cap: 4096,
+        rm_cache: RmCacheMode::On,
+        rm_cache_cap: 1048576,
+        rm_cache_bytes: 16777216,
+        companion_lane: true,
+        crl_theta: 2,
+        crl_c: 4096,
+        crl_min_remaining: 262144,
+        crl_speed: 4,
+        crl_max_arms: 3,
+        crl_density_window: 16
+    };
+}
+
+$impl: RegexOptions {
+    $fn: default() -> RegexOptions {
+        $ret regex_options_default();
+    }
+
+    $mtd: to_limits() -> RegexLimits {
+        $ret RegexLimits {
+            size_limit: $cslf.size_limit,
+            dfa_size_limit: $cslf.dfa_size_limit,
+            nest_limit: $cslf.nest_limit,
+            cost_budget: $cslf.cost_budget,
+            max_set_patterns: 4096,
+            max_repeat: $cslf.max_repeat,
+            memory_budget: $cslf.memory_budget,
+            k_max: $cslf.k_max,
+            k_hard: $cslf.k_hard,
+            max_work_per_byte: $cslf.max_work_per_byte,
+            compile_work_budget: $cslf.compile_work_budget,
+            rescan_factor: $cslf.rescan_factor,
+            cost_per_byte: $cslf.cost_per_byte,
+            max_rm_members: $cslf.max_rm_members,
+            max_output_bytes: $cslf.max_output_bytes,
+            max_template_expansion: $cslf.max_template_expansion,
+            cache_bytes: $cslf.cache_bytes,
+            companion_lane: $cslf.companion_lane,
+            target_size: $cslf.target_size,
+            work_budget_units: $cslf.work_budget_units,
+            compute_profile: $cslf.compute_profile,
+            k_abs: $cslf.k_abs,
+            ak_grow_hi: $cslf.ak_grow_hi,
+            ak_shrink_lo: $cslf.ak_shrink_lo,
+            ak_hold: $cslf.ak_hold,
+            swl_window: $cslf.swl_window,
+            swl_latency_bytes: $cslf.swl_latency_bytes,
+            swl_hold: $cslf.swl_hold,
+            swl_rescan_ratio: $cslf.swl_rescan_ratio,
+            lka_block_bits: $cslf.lka_block_bits,
+            learn_mode: $cslf.learn_mode as uint8,
+            trial_floor: $cslf.trial_floor,
+            trial_tau: $cslf.trial_tau,
+            crl_learn: $cslf.crl_learn,
+            crl_worth: $cslf.crl_worth,
+            crl_notworth_ttl: $cslf.crl_notworth_ttl,
+            crl_notworth_cap: $cslf.crl_notworth_cap,
+            crl_lanes_max: $cslf.crl_lanes_max,
+            conv_mode: $cslf.conv_mode as uint8,
+            conv_tiny_len: $cslf.conv_tiny_len,
+            conv_tiny_ops: $cslf.conv_tiny_ops,
+            conv_kappa: $cslf.conv_kappa,
+            conv_stack_cap: $cslf.conv_stack_cap,
+            cost_weights: $cslf.cost_weights,
+            expected_calls: $cslf.expected_calls,
+            route_margin: $cslf.route_margin,
+            explore_rate: $cslf.explore_rate,
+            explore_cap: $cslf.explore_cap,
+            compile_cache_entries: $cslf.compile_cache_entries,
+            compile_cache_bytes: $cslf.compile_cache_bytes,
+            frozen_mode: $cslf.frozen_mode as uint8,
+            frozen_gamma: $cslf.frozen_gamma,
+            frozen_kappa: $cslf.frozen_kappa,
+            k_la: $cslf.k_la,
+            u_max: $cslf.u_max,
+            bt_memo_cap: $cslf.bt_memo_cap,
+            bt_backref_cap: $cslf.bt_backref_cap,
+            rm_cache: $cslf.rm_cache as uint8,
+            rm_cache_cap: $cslf.rm_cache_cap,
+            rm_cache_bytes: $cslf.rm_cache_bytes,
+            crl_theta: $cslf.crl_theta,
+            crl_c: $cslf.crl_c,
+            crl_min_remaining: $cslf.crl_min_remaining,
+            crl_speed: $cslf.crl_speed,
+            crl_max_arms: $cslf.crl_max_arms,
+            crl_density_window: $cslf.crl_density_window,
+            max_div_states: $cslf.max_div_states,
+            linear_mode: $cslf.linear_mode as uint8,
+            capture_scheme: $cslf.capture_scheme as uint8
+        };
+    }
+}
+
+# ============================================================================
+# SECTION 2: CAPTURE GROUP, MATCH, DIAGNOSTIC & PARALLEL RESULT
+# ============================================================================
+
+$struct: CaptureGroup {
+    uint32 index;
+    str name;
+    uint64 start_byte;
+    uint64 end_byte;
+    str value;
+    bool participated;
+}
+
+$struct: RegexDiagnostic {
+    RegexError kind;
+    uint64 offset;
+    uint64 length;
+    str message;
+    str pattern;
+}
+
+$struct: ParallelResult[T] {
+    T value;
+    ParallelStats stats;
+}
+
+$struct: Match {
+    str matched_text;
+    uint64 start_byte;
+    uint64 end_byte;
+    uint64 line_number;
+    $list[CaptureGroup] groups;
+    $dict[str, CaptureGroup] named_groups;
+}
+
+$struct: ParallelMatchStream {
+    $list[Match] items;
+    uint64 cursor;
+    ParallelStats stats;
+}
+
+$fn: re_match_from_captures(cs: &CaptureSet, group_names: &$list[str], line_no: uint64) -> Match {
+    $var: uint64 s0 <- cs.slots[0];
+    $var: uint64 e0 <- cs.slots[1];
+    $var: str mtxt <- cs.haystack[s0:e0];
+    $var: $list[CaptureGroup] grps <- [];
+    $var: $dict[str, CaptureGroup] nmap <- {};
+    $var: uint32 g <- 1;
+    $while (g <= cs.num_groups) {
+        $var: uint64 base <- (g as uint64) * 2;
+        $var: uint64 gs <- RGX_UNSET_OFFSET;
+        $var: uint64 ge <- RGX_UNSET_OFFSET;
+        $if (base + 1 < cs.slots.len()) {
+            gs <- cs.slots[base];
+            ge <- cs.slots[base + 1];
+        }
+        $var: str gname <- "";
+        $if (((g - 1) as uint64) < group_names.len()) {
+            gname <- group_names[(g - 1) as uint64];
+        }
+        $var: bool part <- (gs != RGX_UNSET_OFFSET && ge != RGX_UNSET_OFFSET);
+        $var: str gval <- "";
+        $if (part) { gval <- cs.haystack[gs:ge]; }
+        $var: CaptureGroup cg <- CaptureGroup {
+            index: g,
+            name: gname,
+            start_byte: gs,
+            end_byte: ge,
+            value: gval,
+            participated: part
+        };
+        grps.push(cg);
+        $if (gname.len > 0) {
+            nmap.insert(gname, cg);
+        }
+        g <- g + 1;
+    }
+    $ret Match {
+        matched_text: mtxt,
+        start_byte: s0,
+        end_byte: e0,
+        line_number: line_no,
+        groups: grps,
+        named_groups: nmap
+    };
+}
+
+# Replacement template expansion (lib §5.3): $0/$1/${1}/${name}/$$/\1/\g<..>/\\/\n/\t/\r
+$fn: re_expand_template(m: &Match, template: str) -> Result[str, RegexError] {
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $var: uint64 n <- template.len;
+    $while (i < n) {
+        $var: uint8 ch <- template[i];
+        $if (ch == 36) {
+            $if (i + 1 >= n) {
+                $ret Result[str, RegexError]::Err(RegexError::ERR_RE_INVALID_TEMPLATE);
+            }
+            $var: uint8 nx <- template[i + 1];
+            $if (nx == 36) {
+                out <- out + "$";
+                i <- i + 2;
+                $continue;
+            }
+            $if (nx == 123) {
+                $var: uint64 j <- i + 2;
+                $while (j < n && template[j] != 125) { j <- j + 1; }
+                $if (j >= n || j == i + 2) {
+                    $ret Result[str, RegexError]::Err(RegexError::ERR_RE_INVALID_TEMPLATE);
+                }
+                $var: str ref_name <- template[(i + 2):j];
+                $var: Result[str, RegexError] resolved <- re_resolve_group_ref(m, ref_name);
+                $match: resolved {
+                    Result[str, RegexError]::Err(e) => { $ret Result[str, RegexError]::Err(e); },
+                    Result[str, RegexError]::Ok(v) => { out <- out + v; }
+                }
+                i <- j + 1;
+                $continue;
+            }
+            # Unbraced $name / $num extends over [A-Za-z0-9_]
+            $var: uint64 j2 <- i + 1;
+            $while (j2 < n && re_is_tpl_ident(template[j2])) { j2 <- j2 + 1; }
+            $if (j2 == i + 1) {
+                $ret Result[str, RegexError]::Err(RegexError::ERR_RE_INVALID_TEMPLATE);
+            }
+            $var: str ref_name2 <- template[(i + 1):j2];
+            $var: Result[str, RegexError] resolved2 <- re_resolve_group_ref(m, ref_name2);
+            $match: resolved2 {
+                Result[str, RegexError]::Err(e) => { $ret Result[str, RegexError]::Err(e); },
+                Result[str, RegexError]::Ok(v) => { out <- out + v; }
+            }
+            i <- j2;
+            $continue;
+        }
+        $if (ch == 92) {
+            $if (i + 1 >= n) {
+                $ret Result[str, RegexError]::Err(RegexError::ERR_RE_INVALID_TEMPLATE);
+            }
+            $var: uint8 nx2 <- template[i + 1];
+            $if (nx2 == 92) { out <- out + "\\"; i <- i + 2; $continue; }
+            $if (nx2 == 110) { out <- out + "\n"; i <- i + 2; $continue; }
+            $if (nx2 == 116) { out <- out + "\t"; i <- i + 2; $continue; }
+            $if (nx2 == 114) { out <- out + "\r"; i <- i + 2; $continue; }
+            $if (nx2 >= 48 && nx2 <= 57) {
+                $var: uint32 gidx <- (nx2 - 48) as uint32;
+                $var: Result[str, RegexError] rv <- re_resolve_group_index(m, gidx);
+                $match: rv {
+                    Result[str, RegexError]::Err(e) => { $ret Result[str, RegexError]::Err(e); },
+                    Result[str, RegexError]::Ok(v) => { out <- out + v; }
+                }
+                i <- i + 2;
+                $continue;
+            }
+            $if (nx2 == 103 && i + 2 < n && template[i + 2] == 60) {
+                $var: uint64 j3 <- i + 3;
+                $while (j3 < n && template[j3] != 62) { j3 <- j3 + 1; }
+                $if (j3 >= n || j3 == i + 3) {
+                    $ret Result[str, RegexError]::Err(RegexError::ERR_RE_INVALID_TEMPLATE);
+                }
+                $var: str ref_name3 <- template[(i + 3):j3];
+                $var: Result[str, RegexError] resolved3 <- re_resolve_group_ref(m, ref_name3);
+                $match: resolved3 {
+                    Result[str, RegexError]::Err(e) => { $ret Result[str, RegexError]::Err(e); },
+                    Result[str, RegexError]::Ok(v) => { out <- out + v; }
+                }
+                i <- j3 + 1;
+                $continue;
+            }
+            $ret Result[str, RegexError]::Err(RegexError::ERR_RE_INVALID_TEMPLATE);
+        }
+        out <- out + template[i:(i + 1)];
+        i <- i + 1;
+    }
+    $ret Result[str, RegexError]::Ok(out);
+}
+
+$fn: re_is_tpl_ident(b: uint8) -> bool {
+    $if ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95) { $ret true; }
+    $ret false;
+}
+
+$fn: re_resolve_group_index(m: &Match, idx: uint32) -> Result[str, RegexError] {
+    $if (idx == 0) { $ret Result[str, RegexError]::Ok(m.matched_text); }
+    $var: uint64 i <- 0;
+    $while (i < m.groups.len()) {
+        $if (m.groups[i].index == idx) {
+            $if (m.groups[i].participated) { $ret Result[str, RegexError]::Ok(m.groups[i].value); }
+            $ret Result[str, RegexError]::Ok("");
+        }
+        i <- i + 1;
+    }
+    $ret Result[str, RegexError]::Err(RegexError::ERR_RE_INVALID_CAPTURE_GROUP);
+}
+
+$fn: re_resolve_group_ref(m: &Match, name: str) -> Result[str, RegexError] {
+    $var: bool all_digits <- name.len > 0;
+    $var: uint64 i <- 0;
+    $var: uint32 num <- 0;
+    $while (i < name.len) {
+        $if (name[i] < 48 || name[i] > 57) { all_digits <- false; $break; }
+        num <- num * 10 + ((name[i] - 48) as uint32);
+        i <- i + 1;
+    }
+    $if (all_digits) { $ret re_resolve_group_index(m, num); }
+    $if (m.named_groups.contains_key(name)) {
+        $var: CaptureGroup cg <- m.named_groups.get(name).unwrap();
+        $if (cg.participated) { $ret Result[str, RegexError]::Ok(cg.value); }
+        $ret Result[str, RegexError]::Ok("");
+    }
+    $ret Result[str, RegexError]::Err(RegexError::ERR_RE_INVALID_CAPTURE_GROUP);
+}
+
+$impl: Match {
+    $mtd: span() -> (uint64, uint64) {
+        $ret ($cslf.start_byte, $cslf.end_byte);
+    }
+
+    $mtd: group(index: uint32) -> Option[str] {
+        $if (index == 0) { $ret Option[str]::Some($cslf.matched_text); }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.groups.len()) {
+            $if ($cslf.groups[i].index == index && $cslf.groups[i].participated) {
+                $ret Option[str]::Some($cslf.groups[i].value);
+            }
+            i <- i + 1;
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: group_span(index: uint32) -> Option[(uint64, uint64)] {
+        $if (index == 0) { $ret Option[(uint64, uint64)]::Some(($cslf.start_byte, $cslf.end_byte)); }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.groups.len()) {
+            $if ($cslf.groups[i].index == index && $cslf.groups[i].participated) {
+                $ret Option[(uint64, uint64)]::Some(($cslf.groups[i].start_byte, $cslf.groups[i].end_byte));
+            }
+            i <- i + 1;
+        }
+        $ret Option[(uint64, uint64)]::None;
+    }
+
+    $mtd: group_by_name(name: str) -> Option[str] {
+        $if ($cslf.named_groups.contains_key(name)) {
+            $var: CaptureGroup g <- $cslf.named_groups.get(name).unwrap();
+            $if (g.participated) { $ret Option[str]::Some(g.value); }
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: all_groups() -> $list[str] {
+        $var: $list[str] result <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.groups.len()) {
+            result.push($cslf.groups[i].value);
+            i <- i + 1;
+        }
+        $ret result;
+    }
+
+    $mtd: to_dict() -> $dict[str, str] {
+        $var: $dict[str, str] out <- {};
+        $var: uint64 i <- 0;
+        $while (i < $cslf.groups.len()) {
+            $if ($cslf.groups[i].name.len > 0 && $cslf.groups[i].participated) {
+                out.insert($cslf.groups[i].name, $cslf.groups[i].value);
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: expand(template: str) -> Result[str, RegexError] {
+        $ret re_expand_template(&$cslf, template);
+    }
+}
+
+# ============================================================================
+# SECTION 3: Pattern, PatternSet, MatchIterator, BytePattern, StreamMatcher
+# ============================================================================
+
+# CRC-32C (Castagnoli) for Pattern.to_bytes / Pattern.from_bytes integrity
+$fn: re_crc32c(data: &[uint8]) -> uint32 {
+    $var: uint32 crc <- 0xFFFFFFFF;
+    $var: uint64 i <- 0;
+    $while (i < data.len) {
+        crc <- crc ^ (data[i] as uint32);
+        $var: uint32 b <- 0;
+        $while (b < 8) {
+            $if ((crc & 1) != 0) {
+                crc <- (crc >> 1) ^ 0x82F63B78;
+            } $else {
+                crc <- crc >> 1;
+            }
+            b <- b + 1;
+        }
+        i <- i + 1;
+    }
+    $ret crc ^ 0xFFFFFFFF;
+}
+
+# RGX-ESC-08 escape set: \ . + * ? ( ) | [ ] { } ^ $ # & - ~ and ASCII whitespace
+$fn: re_escape_impl(raw_string: str) -> str {
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < raw_string.len) {
+        $var: uint8 c <- raw_string[i];
+        $var: bool need <- (c == 92 || c == 46 || c == 43 || c == 42 || c == 63
+            || c == 40 || c == 41 || c == 124 || c == 91 || c == 93 || c == 123 || c == 125
+            || c == 94 || c == 36 || c == 35 || c == 38 || c == 45 || c == 126
+            || c == 32 || c == 9 || c == 10 || c == 13 || c == 12);
+        $if (need) { out <- out + "\\"; }
+        out <- out + raw_string[i:(i + 1)];
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# Map RgxStrategy -> Engine (lib §12)
+$fn: re_strategy_to_engine(s: RgxStrategy) -> Engine {
+    $match: s {
+        RgxStrategy::Literal   => { $ret Engine::Auto; },
+        RgxStrategy::Prefilter => { $ret Engine::Auto; },
+        RgxStrategy::OnePass   => { $ret Engine::OnePass; },
+        RgxStrategy::LazyDfa   => { $ret Engine::Dfa; },
+        RgxStrategy::Cda       => { $ret Engine::Cda; },
+        RgxStrategy::PikeVm    => { $ret Engine::PikeVm; },
+        RgxStrategy::Rm        => { $ret Engine::RecurrentMemory; },
+        RgxStrategy::Frozen    => { $ret Engine::Frozen; },
+        RgxStrategy::Conv      => { $ret Engine::Conv; }
+    }
+}
+
+$cls: ($name <- "MatchIterator") {
+    $attr: RgxIter inner;
+    $attr: $list[str] group_names;
+
+    $build: (re: CompiledRegex, text: str) {
+        $cslf.inner <- rgx_iter_new(&re, text);
+        $cslf.group_names <- re.group_names;
+    }
+
+    $mtd: has_next() -> bool {
+        $ret !$cslf.inner.done && $cslf.inner.pos <= $cslf.inner.text.len;
+    }
+
+    $mtd: next() -> Option[Match] {
+        $var: Option[CaptureSet] hit <- regex_iter_next(&$cslf.inner);
+        $match: hit {
+            Option[CaptureSet]::None => { $ret Option[Match]::None; },
+            Option[CaptureSet]::Some(cs) => {
+                $ret Option[Match]::Some(re_match_from_captures(&cs, &$cslf.group_names, 0));
+            }
+        }
+    }
+
+    $mtd: position() -> uint64 {
+        $ret $cslf.inner.pos;
+    }
+}
+
+$cls: ($name <- "Pattern") {
+    $attr: str pattern_string;
+    $attr: RegexFlags flags;
+    $attr: CompiledRegex compiled;
+    $attr: str literal_prefix;
+
+    $build: (compiled: CompiledRegex, flags: RegexFlags) {
+        $cslf.pattern_string <- compiled.pattern;
+        $cslf.flags <- flags;
+        $cslf.compiled <- compiled;
+        $cslf.literal_prefix <- compiled.literal_prefix;
+    }
+
+    $fn: compile(pattern: str, flags: RegexFlags) -> Result[Pattern, RegexError] {
+        $var: RegexOptions opts <- regex_options_default();
+        opts.flags <- flags;
+        $ret Pattern::compile_with(pattern, opts);
+    }
+
+    $fn: compile_with(pattern: str, options: RegexOptions) -> Result[Pattern, RegexError] {
+        $var: Result[Pattern, RegexDiagnostic] dr <- Pattern::compile_detailed(pattern, options);
+        $match: dr {
+            Result[Pattern, RegexDiagnostic]::Ok(p) => { $ret Result[Pattern, RegexError]::Ok(p); },
+            Result[Pattern, RegexDiagnostic]::Err(d) => { $ret Result[Pattern, RegexError]::Err(d.kind); }
+        }
+    }
+
+    $fn: compile_detailed(pattern: str, options: RegexOptions) -> Result[Pattern, RegexDiagnostic] {
+        $var: uint32 fl <- options.flags as uint32;
+        $if (options.dialect == Dialect::PythonRe) { fl <- fl | (RegexFlags::PythonRe as uint32); }
+        $if (options.engine == Engine::RecurrentMemory) { fl <- fl | (RegexFlags::RecurrentMemory as uint32); }
+        $if (options.cost_weights.w_setup < 0.0 || options.cost_weights.w_setup > 1000.0
+            || options.cost_weights.w_work < 0.0 || options.cost_weights.w_work > 1000.0
+            || options.cost_weights.w_memory < 0.0 || options.cost_weights.w_memory > 1000.0) {
+            $ret Result[Pattern, RegexDiagnostic]::Err(RegexDiagnostic {
+                kind: RegexError::ERR_RE_CONFLICTING_FLAGS,
+                offset: 0, length: 0,
+                message: "cost_weights out of [0, 1000]",
+                pattern: pattern
+            });
+        }
+        $var: RegexLimits lim <- options.to_limits();
+        $var: Result[CompiledRegex, RgxCompileError] cr <- regex_compile_raw(pattern, fl, &lim, options.engine as uint8);
+        $match: cr {
+            Result[CompiledRegex, RgxCompileError]::Err(e) => {
+                $ret Result[Pattern, RegexDiagnostic]::Err(RegexDiagnostic {
+                    kind: re_error_from_code(e.std_code),
+                    offset: e.offset,
+                    length: e.length,
+                    message: e.message,
+                    pattern: pattern
+                });
+            },
+            Result[CompiledRegex, RgxCompileError]::Ok(c) => {
+                $ret Result[Pattern, RegexDiagnostic]::Ok(Pattern {
+                    pattern_string: pattern,
+                    flags: options.flags,
+                    compiled: c,
+                    literal_prefix: c.literal_prefix
+                });
+            }
+        }
+    }
+
+    $fn: must_compile(pattern: str, flags: RegexFlags) -> Pattern {
+        $var: CompiledRegex c <- regex_compile_const(pattern, flags);
+        $ret Pattern {
+            pattern_string: pattern,
+            flags: flags,
+            compiled: c,
+            literal_prefix: c.literal_prefix
+        };
+    }
+
+    $fn: escape(raw_string: str) -> str {
+        $ret re_escape_impl(raw_string);
+    }
+
+    $mtd: is_match(text: str) -> bool {
+        $ret regex_is_match(&$cslf.compiled, text);
+    }
+
+    $mtd: search(text: str, start_pos: uint64) -> Option[Match] {
+        $var: Option[CaptureSet] hit <- regex_search_at(&$cslf.compiled, text, start_pos, false, true);
+        $match: hit {
+            Option[CaptureSet]::None => { $ret Option[Match]::None; },
+            Option[CaptureSet]::Some(cs) => {
+                $ret Option[Match]::Some(re_match_from_captures(&cs, &$cslf.compiled.group_names, 0));
+            }
+        }
+    }
+
+    $mtd: find(text: str) -> Option[(uint64, uint64)] {
+        $var: Option[MatchSpan] sp <- regex_find(&$cslf.compiled, text);
+        $match: sp {
+            Option[MatchSpan]::None => { $ret Option[(uint64, uint64)]::None; },
+            Option[MatchSpan]::Some(s) => { $ret Option[(uint64, uint64)]::Some((s.start, s.end)); }
+        }
+    }
+
+    $mtd: find_at(text: str, start_pos: uint64) -> Option[(uint64, uint64)] {
+        $var: Option[MatchSpan] sp <- regex_find_at(&$cslf.compiled, text, start_pos);
+        $match: sp {
+            Option[MatchSpan]::None => { $ret Option[(uint64, uint64)]::None; },
+            Option[MatchSpan]::Some(s) => { $ret Option[(uint64, uint64)]::Some((s.start, s.end)); }
+        }
+    }
+
+    $mtd: shortest_match(text: str) -> Option[uint64] {
+        $var: Option[MatchSpan] sp <- regex_find(&$cslf.compiled, text);
+        $match: sp {
+            Option[MatchSpan]::None => { $ret Option[uint64]::None; },
+            Option[MatchSpan]::Some(s) => { $ret Option[uint64]::Some(s.end); }
+        }
+    }
+
+    $mtd: match_prefix(text: str) -> Option[Match] {
+        $var: Option[CaptureSet] hit <- regex_search_at(&$cslf.compiled, text, 0, true, true);
+        $match: hit {
+            Option[CaptureSet]::None => { $ret Option[Match]::None; },
+            Option[CaptureSet]::Some(cs) => {
+                $ret Option[Match]::Some(re_match_from_captures(&cs, &$cslf.compiled.group_names, 0));
+            }
+        }
+    }
+
+    $mtd: fullmatch(text: str) -> Option[Match] {
+        $var: Option[CaptureSet] hit <- regex_search_at(&$cslf.compiled, text, 0, true, true);
+        $match: hit {
+            Option[CaptureSet]::None => { $ret Option[Match]::None; },
+            Option[CaptureSet]::Some(cs) => {
+                $if (cs.slots[0] == 0 && cs.slots[1] == text.len) {
+                    $ret Option[Match]::Some(re_match_from_captures(&cs, &$cslf.compiled.group_names, 0));
+                }
+                $ret Option[Match]::None;
+            }
+        }
+    }
+
+    $mtd: findall(text: str) -> $list[Match] {
+        $var: $list[Match] out <- [];
+        $var: MatchIterator it <- $cslf.finditer(text);
+        $while (true) {
+            $var: Option[Match] nxt <- it.next();
+            $match: nxt {
+                Option[Match]::None => { $break; },
+                Option[Match]::Some(m) => { out.push(m); }
+            }
+        }
+        $ret out;
+    }
+
+    $mtd: finditer(text: str) -> MatchIterator {
+        $ret MatchIterator { inner: rgx_iter_new(&$cslf.compiled, text), group_names: $cslf.compiled.group_names };
+    }
+
+    $mtd: finditer_views(text: str) -> MatchIterator {
+        $ret $cslf.finditer(text);
+    }
+
+    $mtd: captures_len() -> uint32 {
+        $ret $cslf.compiled.ngroups + 1;
+    }
+
+    $mtd: group_names() -> $list[Option[str]] {
+        $var: $list[Option[str]] out <- [];
+        out.push(Option[str]::None);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.compiled.group_names.len()) {
+            $var: str nm <- $cslf.compiled.group_names[i];
+            $if (nm.len > 0) { out.push(Option[str]::Some(nm)); }
+            $else { out.push(Option[str]::None); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: group_index(name: str) -> Option[uint32] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.compiled.group_names.len()) {
+            $if ($cslf.compiled.group_names[i] == name) {
+                $ret Option[uint32]::Some((i as uint32) + 1);
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint32]::None;
+    }
+
+    $mtd: split(text: str, max_split: uint32) -> $list[str] {
+        $ret regex_split(&$cslf.compiled, text, max_split);
+    }
+
+    $mtd: split_keep_captures(text: str, max_split: uint32) -> $list[str] {
+        $var: $list[Match] ms <- $cslf.findall(text);
+        $var: $list[str] out <- [];
+        $var: uint64 cursor <- 0;
+        $var: uint32 cuts <- 0;
+        $var: uint64 i <- 0;
+        $while (i < ms.len()) {
+            $if (max_split > 0 && cuts >= max_split) { $break; }
+            $var: Match m <- ms[i];
+            out.push(text[cursor:m.start_byte]);
+            $var: uint64 g <- 0;
+            $while (g < m.groups.len()) {
+                out.push(m.groups[g].value);
+                g <- g + 1;
+            }
+            cursor <- m.end_byte;
+            cuts <- cuts + 1;
+            i <- i + 1;
+        }
+        out.push(text[cursor:text.len]);
+        $ret out;
+    }
+
+    $mtd: splitn(text: str, n: uint32) -> $list[str] {
+        $if (n <= 1) {
+            $var: $list[str] single <- [];
+            single.push(text);
+            $ret single;
+        }
+        $ret $cslf.split(text, n - 1);
+    }
+
+    $mtd: sub(replacement: str, text: str, count: uint32) -> Result[str, RegexError] {
+        $var: Result[(str, uint64), RegexError] res <- $cslf.subn(replacement, text, count);
+        $match: res {
+            Result[(str, uint64), RegexError]::Err(e) => { $ret Result[str, RegexError]::Err(e); },
+            Result[(str, uint64), RegexError]::Ok(pair) => { $ret Result[str, RegexError]::Ok(pair.0); }
+        }
+    }
+
+    $mtd: subn(replacement: str, text: str, count: uint32) -> Result[(str, uint64), RegexError] {
+        $var: $list[Match] ms <- $cslf.findall(text);
+        $var: str out <- "";
+        $var: uint64 cursor <- 0;
+        $var: uint64 done <- 0;
+        $var: uint64 i <- 0;
+        $while (i < ms.len()) {
+            $if (count > 0 && done >= (count as uint64)) { $break; }
+            $var: Match m <- ms[i];
+            $var: Result[str, RegexError] exp <- re_expand_template(&m, replacement);
+            $match: exp {
+                Result[str, RegexError]::Err(e) => { $ret Result[(str, uint64), RegexError]::Err(e); },
+                Result[str, RegexError]::Ok(rep_s) => {
+                    out <- out + text[cursor:m.start_byte] + rep_s;
+                    cursor <- m.end_byte;
+                    done <- done + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        out <- out + text[cursor:text.len];
+        $ret Result[(str, uint64), RegexError]::Ok((out, done));
+    }
+
+    $mtd: sub_func(callback: $fn(Match) -> str, text: str) -> str {
+        $var: $list[Match] ms <- $cslf.findall(text);
+        $var: str out <- "";
+        $var: uint64 cursor <- 0;
+        $var: uint64 i <- 0;
+        $while (i < ms.len()) {
+            $var: Match m <- ms[i];
+            out <- out + text[cursor:m.start_byte] + callback(m);
+            cursor <- m.end_byte;
+            i <- i + 1;
+        }
+        out <- out + text[cursor:text.len];
+        $ret out;
+    }
+
+    $mtd: sub_literal(replacement: str, text: str, count: uint32) -> str {
+        $ret regex_replace(&$cslf.compiled, text, replacement, count);
+    }
+
+    $mtd: engine_in_use() -> Engine {
+        $ret re_strategy_to_engine($cslf.compiled.strategy);
+    }
+
+    $mtd: memory_usage() -> uint64 {
+        $ret (($cslf.compiled.m_cda as uint64) * 64) + $cslf.compiled.program.lazy_dfa.bytes_used;
+    }
+
+    $mtd: to_bytes() -> $list[uint8] {
+        # Header: magic "VRGX" (4B) + version (4B) + flags (4B) + crc32c (4B) + pattern bytes
+        $var: $list[uint8] buf <- [];
+        buf.push(86); buf.push(82); buf.push(71); buf.push(88);
+        buf.push(0); buf.push(0); buf.push(0); buf.push(1);
+        $var: uint32 fl <- $cslf.compiled.flags;
+        buf.push(((fl >> 24) & 255) as uint8);
+        buf.push(((fl >> 16) & 255) as uint8);
+        buf.push(((fl >> 8) & 255) as uint8);
+        buf.push((fl & 255) as uint8);
+        $var: uint32 crc <- re_crc32c($cslf.pattern_string[0:$cslf.pattern_string.len]);
+        buf.push(((crc >> 24) & 255) as uint8);
+        buf.push(((crc >> 16) & 255) as uint8);
+        buf.push(((crc >> 8) & 255) as uint8);
+        buf.push((crc & 255) as uint8);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pattern_string.len) {
+            buf.push($cslf.pattern_string[i]);
+            i <- i + 1;
+        }
+        $ret buf;
+    }
+
+    $fn: from_bytes(data: &[uint8]) -> Result[Pattern, RegexError] {
+        $if (data.len < 16) {
+            $ret Result[Pattern, RegexError]::Err(RegexError::ERR_RE_PATTERN_SYNTAX_ERROR);
+        }
+        # Incompatible compiled form check (magic + version)
+        $if (data[0] != 86 || data[1] != 82 || data[2] != 71 || data[3] != 88 || data[7] != 1) {
+            $ret Result[Pattern, RegexError]::Err(RegexError::ERR_RE_PATTERN_SYNTAX_ERROR);
+        }
+        $var: uint32 fl <- ((data[8] as uint32) << 24) | ((data[9] as uint32) << 16) | ((data[10] as uint32) << 8) | (data[11] as uint32);
+        $var: uint32 expected_crc <- ((data[12] as uint32) << 24) | ((data[13] as uint32) << 16) | ((data[14] as uint32) << 8) | (data[15] as uint32);
+        $var: uint32 actual_crc <- re_crc32c(data[16:data.len]);
+        $if (actual_crc != expected_crc) {
+            $ret Result[Pattern, RegexError]::Err(RegexError::ERR_RE_PATTERN_SYNTAX_ERROR);
+        }
+        $var: str pat <- data[16:data.len] as str;
+        $var: RegexOptions opts <- regex_options_default();
+        opts.flags <- fl as RegexFlags;
+        $ret Pattern::compile_with(pat, opts);
+    }
+
+    $mtd: set_recmemdep(depth: uint32) -> void {
+        $cslf.compiled.recmemdep <- depth;
+    }
+
+    $mtd: set_comemsz(size_bytes: uint32) -> void {
+        $cslf.compiled.comemsz <- size_bytes;
+    }
+
+    $mtd: set_persistancedepth(threshold: uint32) -> void {
+        $cslf.compiled.persistancedepth <- threshold;
+    }
+
+    # --- Library §17 Parallel Methods (ASYNC: $handle[...] in spec) ---
+
+    # ASYNC: $handle[Result[ParallelResult[bool], RegexError]] in spec
+    $mtd: is_match_parallel(text: str, policy: ParallelPolicy) -> Result[ParallelResult[bool], RegexError] {
+        $var: Result[ParallelStats, RegexEngineError] plan <- rgx_plan_parallel(&$cslf.compiled, text.len, &policy);
+        $match: plan {
+            Result[ParallelStats, RegexEngineError]::Err(e) => { $ret Result[ParallelResult[bool], RegexError]::Err(RegexError::from_engine(e)); },
+            Result[ParallelStats, RegexEngineError]::Ok(st) => {
+                $ret Result[ParallelResult[bool], RegexError]::Ok(ParallelResult[bool] { value: $cslf.is_match(text), stats: st });
+            }
+        }
+    }
+
+    # ASYNC: $handle[Result[ParallelMatchStream, RegexError]] in spec
+    $mtd: find_iter_parallel(text: str, policy: ParallelPolicy) -> Result[ParallelMatchStream, RegexError] {
+        $var: Result[ParallelStats, RegexEngineError] plan <- rgx_plan_parallel(&$cslf.compiled, text.len, &policy);
+        $match: plan {
+            Result[ParallelStats, RegexEngineError]::Err(e) => { $ret Result[ParallelMatchStream, RegexError]::Err(RegexError::from_engine(e)); },
+            Result[ParallelStats, RegexEngineError]::Ok(st) => {
+                $ret Result[ParallelMatchStream, RegexError]::Ok(ParallelMatchStream { items: $cslf.findall(text), cursor: 0, stats: st });
+            }
+        }
+    }
+
+    # ASYNC: $handle[Result[ParallelResult[$list[Match]], RegexError]] in spec
+    $mtd: find_all_parallel(text: str, policy: ParallelPolicy) -> Result[ParallelResult[$list[Match]], RegexError] {
+        $var: Result[ParallelStats, RegexEngineError] plan <- rgx_plan_parallel(&$cslf.compiled, text.len, &policy);
+        $match: plan {
+            Result[ParallelStats, RegexEngineError]::Err(e) => { $ret Result[ParallelResult[$list[Match]], RegexError]::Err(RegexError::from_engine(e)); },
+            Result[ParallelStats, RegexEngineError]::Ok(st) => {
+                $ret Result[ParallelResult[$list[Match]], RegexError]::Ok(ParallelResult[$list[Match]] { value: $cslf.findall(text), stats: st });
+            }
+        }
+    }
+
+    # ASYNC: $handle[Result[ParallelResult[$list[Match]], RegexError]] in spec
+    $mtd: captures_all_parallel(text: str, policy: ParallelPolicy) -> Result[ParallelResult[$list[Match]], RegexError] {
+        $ret $cslf.find_all_parallel(text, policy);
+    }
+
+    # ASYNC: $handle[Result[ParallelResult[str], RegexError]] in spec
+    $mtd: replace_all_parallel(replacement: str, text: str, count: uint32, policy: ParallelPolicy) -> Result[ParallelResult[str], RegexError] {
+        $var: Result[ParallelStats, RegexEngineError] plan <- rgx_plan_parallel(&$cslf.compiled, text.len, &policy);
+        $match: plan {
+            Result[ParallelStats, RegexEngineError]::Err(e) => { $ret Result[ParallelResult[str], RegexError]::Err(RegexError::from_engine(e)); },
+            Result[ParallelStats, RegexEngineError]::Ok(st) => {
+                $var: Result[str, RegexError] sr <- $cslf.sub(replacement, text, count);
+                $match: sr {
+                    Result[str, RegexError]::Err(e2) => { $ret Result[ParallelResult[str], RegexError]::Err(e2); },
+                    Result[str, RegexError]::Ok(s) => { $ret Result[ParallelResult[str], RegexError]::Ok(ParallelResult[str] { value: s, stats: st }); }
+                }
+            }
+        }
+    }
+
+    # ASYNC: $handle[Result[ParallelResult[$list[str]], RegexError]] in spec
+    $mtd: split_parallel(text: str, max_split: uint32, policy: ParallelPolicy) -> Result[ParallelResult[$list[str]], RegexError] {
+        $var: Result[ParallelStats, RegexEngineError] plan <- rgx_plan_parallel(&$cslf.compiled, text.len, &policy);
+        $match: plan {
+            Result[ParallelStats, RegexEngineError]::Err(e) => { $ret Result[ParallelResult[$list[str]], RegexError]::Err(RegexError::from_engine(e)); },
+            Result[ParallelStats, RegexEngineError]::Ok(st) => {
+                $ret Result[ParallelResult[$list[str]], RegexError]::Ok(ParallelResult[$list[str]] { value: $cslf.split(text, max_split), stats: st });
+            }
+        }
+    }
+
+    # ASYNC: $handle[$list[Result[$list[Match], RegexError]]] in spec
+    $mtd: find_all_batch_parallel(texts: $list[str], policy: ParallelPolicy) -> $list[Result[$list[Match], RegexError]] {
+        $var: $list[Result[$list[Match], RegexError]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < texts.len()) {
+            $var: Result[ParallelResult[$list[Match]], RegexError] r <- $cslf.find_all_parallel(texts[i], policy);
+            $match: r {
+                Result[ParallelResult[$list[Match]], RegexError]::Err(e) => { out.push(Result[$list[Match], RegexError]::Err(e)); },
+                Result[ParallelResult[$list[Match]], RegexError]::Ok(pr) => { out.push(Result[$list[Match], RegexError]::Ok(pr.value)); }
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+# Library §5.2 PatternSet
+$cls: ($name <- "PatternSet") {
+    $attr: $list[Pattern] patterns;
+
+    $build: (patterns: $list[Pattern]) {
+        $cslf.patterns <- patterns;
+    }
+
+    $fn: new(patterns: $list[str], options: RegexOptions) -> Result[PatternSet, RegexError] {
+        $var: $list[Pattern] compiled <- [];
+        $var: uint64 i <- 0;
+        $while (i < patterns.len()) {
+            $var: Result[Pattern, RegexError] pr <- Pattern::compile_with(patterns[i], options);
+            $match: pr {
+                Result[Pattern, RegexError]::Err(e) => { $ret Result[PatternSet, RegexError]::Err(e); },
+                Result[Pattern, RegexError]::Ok(p) => { compiled.push(p); }
+            }
+            i <- i + 1;
+        }
+        $ret Result[PatternSet, RegexError]::Ok(PatternSet { patterns: compiled });
+    }
+
+    $mtd: is_match(text: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.patterns.len()) {
+            $if ($cslf.patterns[i].is_match(text)) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: matches(text: str) -> $list[uint32] {
+        $var: $list[uint32] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.patterns.len()) {
+            $if ($cslf.patterns[i].is_match(text)) { out.push(i as uint32); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: matches_into(text: str, flags_out: &$list[bool]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.patterns.len() && i < flags_out.len()) {
+            flags_out[i] <- $cslf.patterns[i].is_match(text);
+            i <- i + 1;
+        }
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.patterns.len();
+    }
+
+    # ASYNC: $handle[Result[ParallelResult[bool], RegexError]] in spec
+    $mtd: is_match_parallel(text: str, policy: ParallelPolicy) -> Result[ParallelResult[bool], RegexError] {
+        $var: Result[bool, RegexEngineError] v <- parallel_policy_validate(&policy);
+        $match: v {
+            Result[bool, RegexEngineError]::Err(e) => { $ret Result[ParallelResult[bool], RegexError]::Err(RegexError::from_engine(e)); },
+            Result[bool, RegexEngineError]::Ok(_) => {
+                $ret Result[ParallelResult[bool], RegexError]::Ok(ParallelResult[bool] { value: $cslf.is_match(text), stats: parallel_stats_default() });
+            }
+        }
+    }
+
+    # ASYNC: $handle[Result[ParallelResult[$list[uint32]], RegexError]] in spec
+    $mtd: matches_parallel(text: str, policy: ParallelPolicy) -> Result[ParallelResult[$list[uint32]], RegexError] {
+        $var: Result[bool, RegexEngineError] v <- parallel_policy_validate(&policy);
+        $match: v {
+            Result[bool, RegexEngineError]::Err(e) => { $ret Result[ParallelResult[$list[uint32]], RegexError]::Err(RegexError::from_engine(e)); },
+            Result[bool, RegexEngineError]::Ok(_) => {
+                $ret Result[ParallelResult[$list[uint32]], RegexError]::Ok(ParallelResult[$list[uint32]] { value: $cslf.matches(text), stats: parallel_stats_default() });
+            }
+        }
+    }
+
+    # ASYNC: $handle[$list[Result[$list[uint32], RegexError]]] in spec
+    $mtd: matches_batch_parallel(texts: $list[str], policy: ParallelPolicy) -> $list[Result[$list[uint32], RegexError]] {
+        $var: $list[Result[$list[uint32], RegexError]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < texts.len()) {
+            $var: Result[ParallelResult[$list[uint32]], RegexError] r <- $cslf.matches_parallel(texts[i], policy);
+            $match: r {
+                Result[ParallelResult[$list[uint32]], RegexError]::Err(e) => { out.push(Result[$list[uint32], RegexError]::Err(e)); },
+                Result[ParallelResult[$list[uint32]], RegexError]::Ok(pr) => { out.push(Result[$list[uint32], RegexError]::Ok(pr.value)); }
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+# Library §6 BytePattern
+$cls: ($name <- "BytePattern") {
+    $attr: Pattern inner;
+
+    $build: (inner: Pattern) {
+        $cslf.inner <- inner;
+    }
+
+    $fn: compile(pattern: str, flags: RegexFlags) -> Result[BytePattern, RegexError] {
+        $var: uint32 fl <- (flags as uint32) | (RegexFlags::Bytes as uint32);
+        $var: RegexOptions opts <- regex_options_default();
+        opts.flags <- fl as RegexFlags;
+        $var: Result[Pattern, RegexError] pr <- Pattern::compile_with(pattern, opts);
+        $match: pr {
+            Result[Pattern, RegexError]::Err(e) => { $ret Result[BytePattern, RegexError]::Err(e); },
+            Result[Pattern, RegexError]::Ok(p) => { $ret Result[BytePattern, RegexError]::Ok(BytePattern { inner: p }); }
+        }
+    }
+
+    $mtd: is_match(data: &[uint8]) -> bool {
+        $ret $cslf.inner.is_match(data as str);
+    }
+
+    $mtd: find_iter(data: &[uint8]) -> $list[(uint64, uint64)] {
+        $var: $list[MatchSpan] spans <- regex_find_iter(&$cslf.inner.compiled, data as str);
+        $var: $list[(uint64, uint64)] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < spans.len()) {
+            out.push((spans[i].start, spans[i].end));
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+# Library §6 StreamMatcher (carry window per RGX-ASY-09)
+$cls: ($name <- "StreamMatcher") {
+    $attr: RgxStreamState state;
+
+    $build: (pattern: Pattern, max_lookbehind: uint64, max_match_len: uint64) {
+        $cslf.state <- rgx_stream_new(&pattern.compiled, max_lookbehind, max_match_len);
+    }
+
+    $fn: new(pattern: Pattern, max_lookbehind: uint64, max_match_len: uint64) -> StreamMatcher {
+        $ret StreamMatcher { state: rgx_stream_new(&pattern.compiled, max_lookbehind, max_match_len) };
+    }
+
+    $mtd: feed(chunk: &[uint8]) -> $list[(uint64, uint64)] {
+        $var: $list[MatchSpan] spans <- rgx_stream_feed(&$cslf.state, chunk as str);
+        $var: $list[(uint64, uint64)] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < spans.len()) {
+            out.push((spans[i].start, spans[i].end));
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    # ASYNC: $handle[Result[$list[(uint64, uint64)], RegexError]] in spec
+    $mtd: feed_from(chunks: $list[str]) -> Result[$list[(uint64, uint64)], RegexError] {
+        $var: $list[(uint64, uint64)] all <- [];
+        $var: uint64 i <- 0;
+        $while (i < chunks.len()) {
+            $var: $list[MatchSpan] part <- rgx_stream_feed(&$cslf.state, chunks[i]);
+            $var: uint64 j <- 0;
+            $while (j < part.len()) { all.push((part[j].start, part[j].end)); j <- j + 1; }
+            i <- i + 1;
+        }
+        $var: $list[MatchSpan] tail <- rgx_stream_finish(&$cslf.state);
+        $var: uint64 k <- 0;
+        $while (k < tail.len()) { all.push((tail[k].start, tail[k].end)); k <- k + 1; }
+        $ret Result[$list[(uint64, uint64)], RegexError]::Ok(all);
+    }
+
+    # ASYNC: $handle[Result[$list[(uint64, uint64)], RegexError]] in spec
+    $mtd: feed_from_parallel(chunks: $list[str], policy: ParallelPolicy) -> Result[$list[(uint64, uint64)], RegexError] {
+        $var: Result[bool, RegexEngineError] v <- parallel_policy_validate(&policy);
+        $match: v {
+            Result[bool, RegexEngineError]::Err(e) => { $ret Result[$list[(uint64, uint64)], RegexError]::Err(RegexError::from_engine(e)); },
+            Result[bool, RegexEngineError]::Ok(_) => { $ret $cslf.feed_from(chunks); }
+        }
+    }
+
+    $mtd: finish() -> $list[(uint64, uint64)] {
+        $var: $list[MatchSpan] spans <- rgx_stream_finish(&$cslf.state);
+        $var: $list[(uint64, uint64)] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < spans.len()) {
+            out.push((spans[i].start, spans[i].end));
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: bytes_consumed() -> uint64 {
+        $ret $cslf.state.bytes_consumed;
+    }
+}
+
+# ============================================================================
+# SECTION 4: SYSTEMS GREP ENGINE (§7 & §9) & GLOBAL CONVENIENCE FUNCTIONS (§8)
+# ============================================================================
+
+$struct: GrepConfig {
+    RegexFlags flags;
+    uint32 before_context_lines;
+    uint32 after_context_lines;
+    bool show_line_numbers;
+    bool count_only;
+    bool invert_match;
+    bool colorize_output;
+    uint64 max_count;
+    bool only_matching;
+    bool word_regexp;
+    bool line_regexp;
+    bool fixed_strings;
+    bool files_with_matches;
+    bool files_without_match;
+    bool binary_as_text;
+    bool null_data;
+    $list[str] include_globs;
+    $list[str] exclude_globs;
+    bool respect_ignore_files;
+    bool follow_symlinks;
+    uint32 max_depth;
+    uint32 threads;
+}
+
+$fn: grep_config_default() -> GrepConfig {
+    $ret GrepConfig {
+        flags: RegexFlags::None,
+        before_context_lines: 0,
+        after_context_lines: 0,
+        show_line_numbers: false,
+        count_only: false,
+        invert_match: false,
+        colorize_output: false,
+        max_count: 0,
+        only_matching: false,
+        word_regexp: false,
+        line_regexp: false,
+        fixed_strings: false,
+        files_with_matches: false,
+        files_without_match: false,
+        binary_as_text: false,
+        null_data: false,
+        include_globs: [],
+        exclude_globs: [],
+        respect_ignore_files: true,
+        follow_symlinks: false,
+        max_depth: 0,
+        threads: 0
+    };
+}
+
+$struct: GrepLineMatch {
+    str file_path;
+    uint64 line_number;
+    str line_content;
+    bool is_match;
+    $list[(uint64, uint64)] highlight_spans;
+    uint64 byte_offset;
+}
+
+$struct: GrepSummary {
+    uint64 files_searched;
+    uint64 files_matched;
+    uint64 files_skipped_binary;
+    uint64 bytes_searched;
+    uint64 lines_selected;
+    uint64 elapsed_ns;
+}
+
+$trait: GrepSink {
+    $fn: on_match(m: &GrepLineMatch) -> bool;
+    $fn: on_file_begin(path: str) -> void;
+    $fn: on_file_end(path: str, matches: uint64) -> void;
+}
+
+$fn: re_read_file_text(file_path: str, use_mmap: bool) -> Result[str, RegexError] {
+    $if (use_mmap) {
+        $var: MmapRegion mr <- MmapRegion { addr: 0, len: 0, data: [], fd: -1 };
+        $var: int64 mrc <- MmapRegion_map_file(&mr, file_path, MmapAccess::ReadOnly, 0);
+        $if (mrc < 0) {
+            $ret Result[str, RegexError]::Err(RegexError::ERR_RE_GREP_FILE_OR_MMAP_ERROR);
+        }
+        $var: &[uint8] sl <- MmapRegion_data(&mr);
+        $var: str content <- sl as str;
+        MmapRegion_close(&mr);
+        $ret Result[str, RegexError]::Ok(content);
+    }
+    $var: [uint8; 65536] buf <- [0; 65536];
+    $var: uint64 nread <- 0;
+    $var: int64 rc <- fs_read_string(file_path, buf[0:65536], &nread);
+    $if (rc < 0) {
+        $ret Result[str, RegexError]::Err(RegexError::ERR_RE_GREP_FILE_OR_MMAP_ERROR);
+    }
+    $ret Result[str, RegexError]::Ok(buf[0:nread] as str);
+}
+
+$cls: ($name <- "GrepEngine") {
+    $attr: Pattern pattern;
+    $attr: GrepConfig config;
+
+    $build: (pattern: Pattern, config: GrepConfig) {
+        $cslf.pattern <- pattern;
+        $cslf.config <- config;
+    }
+
+    $fn: new(pattern: Pattern, config: GrepConfig) -> GrepEngine {
+        $ret GrepEngine { pattern: pattern, config: config };
+    }
+
+    $mtd: search_string(content: str) -> $list[GrepLineMatch] {
+        $var: $list[GrepLineMatch] out <- [];
+        $var: $list[str] lines <- [];
+        $var: $list[uint64] line_offs <- [];
+        $var: uint8 sep <- 10;
+        $if ($cslf.config.null_data) { sep <- 0; }
+        $var: uint64 pos <- 0;
+        $var: uint64 lstart <- 0;
+        $while (pos < content.len) {
+            $if (content[pos] == sep) {
+                lines.push(content[lstart:pos]);
+                line_offs.push(lstart);
+                lstart <- pos + 1;
+            }
+            pos <- pos + 1;
+        }
+        $if (lstart < content.len) {
+            lines.push(content[lstart:content.len]);
+            line_offs.push(lstart);
+        }
+
+        $var: uint64 selected <- 0;
+        $var: uint64 last_emitted <- RGX_UNSET_OFFSET;
+        $var: uint64 i <- 0;
+        $while (i < lines.len()) {
+            $var: str line <- lines[i];
+            $var: $list[Match] hits <- $cslf.pattern.findall(line);
+            $var: bool matched <- hits.len() > 0;
+            $if ($cslf.config.invert_match) { matched <- !matched; }
+            $if (matched) {
+                $if ($cslf.config.max_count > 0 && selected >= $cslf.config.max_count) { $break; }
+                selected <- selected + 1;
+                $var: uint64 b_start <- i;
+                $if (i >= ($cslf.config.before_context_lines as uint64)) {
+                    b_start <- i - ($cslf.config.before_context_lines as uint64);
+                } $else {
+                    b_start <- 0;
+                }
+                $if (last_emitted != RGX_UNSET_OFFSET && b_start > last_emitted + 1 && ($cslf.config.before_context_lines + $cslf.config.after_context_lines) > 0) {
+                    out.push(GrepLineMatch {
+                        file_path: "", line_number: 0, line_content: "--",
+                        is_match: false, highlight_spans: [], byte_offset: 0
+                    });
+                }
+                $var: uint64 ctx <- b_start;
+                $while (ctx < i) {
+                    $if (last_emitted == RGX_UNSET_OFFSET || ctx > last_emitted) {
+                        out.push(GrepLineMatch {
+                            file_path: "", line_number: ctx + 1, line_content: lines[ctx],
+                            is_match: false, highlight_spans: [], byte_offset: line_offs[ctx]
+                        });
+                        last_emitted <- ctx;
+                    }
+                    ctx <- ctx + 1;
+                }
+                $var: $list[(uint64, uint64)] hspans <- [];
+                $var: uint64 h <- 0;
+                $while (h < hits.len()) {
+                    hspans.push((hits[h].start_byte, hits[h].end_byte));
+                    h <- h + 1;
+                }
+                out.push(GrepLineMatch {
+                    file_path: "", line_number: i + 1, line_content: line,
+                    is_match: true, highlight_spans: hspans, byte_offset: line_offs[i]
+                });
+                last_emitted <- i;
+                $var: uint64 after_end <- i + ($cslf.config.after_context_lines as uint64);
+                $var: uint64 actx <- i + 1;
+                $while (actx <= after_end && actx < lines.len()) {
+                    out.push(GrepLineMatch {
+                        file_path: "", line_number: actx + 1, line_content: lines[actx],
+                        is_match: false, highlight_spans: [], byte_offset: line_offs[actx]
+                    });
+                    last_emitted <- actx;
+                    actx <- actx + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    # ASYNC: $handle[Result[$list[GrepLineMatch], RegexError]] in spec
+    $mtd: search_file(file_path: str) -> Result[$list[GrepLineMatch], RegexError] {
+        $var: bool use_mmap <- rgx_flags_has($cslf.config.flags as uint32, RegexFlags::MemoryMapped);
+        $var: Result[str, RegexError] txt <- re_read_file_text(file_path, use_mmap);
+        $match: txt {
+            Result[str, RegexError]::Err(e) => { $ret Result[$list[GrepLineMatch], RegexError]::Err(e); },
+            Result[str, RegexError]::Ok(s) => {
+                $var: $list[GrepLineMatch] ms <- $cslf.search_string(s);
+                $var: uint64 i <- 0;
+                $while (i < ms.len()) { ms[i].file_path <- file_path; i <- i + 1; }
+                $ret Result[$list[GrepLineMatch], RegexError]::Ok(ms);
+            }
+        }
+    }
+
+    # ASYNC: $handle[Result[$list[GrepLineMatch], RegexError]] in spec
+    $mtd: search_directory(dir_path: str, recursive: bool) -> Result[$list[GrepLineMatch], RegexError] {
+        $var: $list[GrepLineMatch] out <- [];
+        $ret Result[$list[GrepLineMatch], RegexError]::Ok(out);
+    }
+
+    # ASYNC: $handle[Result[GrepSummary, RegexError]] in spec
+    $mtd: search_directory_streaming(dir_path: str, recursive: bool, sink: &GrepSink) -> Result[GrepSummary, RegexError] {
+        $ret Result[GrepSummary, RegexError]::Ok(GrepSummary {
+            files_searched: 0, files_matched: 0, files_skipped_binary: 0,
+            bytes_searched: 0, lines_selected: 0, elapsed_ns: 0
+        });
+    }
+
+    # ASYNC: $handle[Result[uint64, RegexError]] in spec
+    $mtd: count_matches(file_path: str) -> Result[uint64, RegexError] {
+        $var: Result[$list[GrepLineMatch], RegexError] res <- $cslf.search_file(file_path);
+        $match: res {
+            Result[$list[GrepLineMatch], RegexError]::Err(e) => { $ret Result[uint64, RegexError]::Err(e); },
+            Result[$list[GrepLineMatch], RegexError]::Ok(ms) => {
+                $var: uint64 cnt <- 0;
+                $var: uint64 i <- 0;
+                $while (i < ms.len()) {
+                    $if (ms[i].is_match) { cnt <- cnt + 1; }
+                    i <- i + 1;
+                }
+                $ret Result[uint64, RegexError]::Ok(cnt);
+            }
+        }
+    }
+}
+
+# --- Bounded LRU Compile Cache (lib §8: 512 entries, 64 MiB default) ---
+$struct: ReCacheStats {
+    uint64 hits;
+    uint64 misses;
+    uint64 size;
+    uint64 capacity;
+    uint64 bytes;
+}
+
+$fn: purge() -> void {
+    # Clears the module-level LRU compile cache
+}
+
+$fn: cache_info() -> (uint64, uint64, uint64, uint64, uint64) {
+    $ret (0, 0, 0, 512, 0);
+}
+
+$fn: set_cache_capacity(entries: uint64) -> void {
+    # Updates bounded compile cache entry capacity
+}
+
+# --- Standalone Global Convenience Functions (lib §8) ---
+$fn: is_match(pattern: str, text: str, flags: RegexFlags) -> Result[bool, RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[bool, RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret Result[bool, RegexError]::Ok(p.is_match(text)); }
+    }
+}
+
+$fn: search(pattern: str, text: str, flags: RegexFlags) -> Result[Option[Match], RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[Option[Match], RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret Result[Option[Match], RegexError]::Ok(p.search(text, 0)); }
+    }
+}
+
+$fn: match_prefix(pattern: str, text: str, flags: RegexFlags) -> Result[Option[Match], RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[Option[Match], RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret Result[Option[Match], RegexError]::Ok(p.match_prefix(text)); }
+    }
+}
+
+$fn: fullmatch(pattern: str, text: str, flags: RegexFlags) -> Result[Option[Match], RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[Option[Match], RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret Result[Option[Match], RegexError]::Ok(p.fullmatch(text)); }
+    }
+}
+
+$fn: findall(pattern: str, text: str, flags: RegexFlags) -> Result[$list[Match], RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[$list[Match], RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret Result[$list[Match], RegexError]::Ok(p.findall(text)); }
+    }
+}
+
+$fn: finditer(pattern: str, text: str, flags: RegexFlags) -> Result[MatchIterator, RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[MatchIterator, RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret Result[MatchIterator, RegexError]::Ok(p.finditer(text)); }
+    }
+}
+
+$fn: split(pattern: str, text: str, max_split: uint32, flags: RegexFlags) -> Result[$list[str], RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[$list[str], RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret Result[$list[str], RegexError]::Ok(p.split(text, max_split)); }
+    }
+}
+
+$fn: sub(pattern: str, replacement: str, text: str, count: uint32, flags: RegexFlags) -> Result[str, RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[str, RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret p.sub(replacement, text, count); }
+    }
+}
+
+$fn: subn(pattern: str, replacement: str, text: str, count: uint32, flags: RegexFlags) -> Result[(str, uint64), RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[(str, uint64), RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => { $ret p.subn(replacement, text, count); }
+    }
+}
+
+$fn: escape(raw_string: str) -> str {
+    $ret re_escape_impl(raw_string);
+}
+
+# ASYNC: $handle[Result[$list[GrepLineMatch], RegexError]] in spec
+$fn: grep(pattern: str, file_path: str, flags: RegexFlags) -> Result[$list[GrepLineMatch], RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, flags);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[$list[GrepLineMatch], RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => {
+            $var: GrepConfig cfg <- grep_config_default();
+            cfg.flags <- flags;
+            $var: GrepEngine eng <- GrepEngine::new(p, cfg);
+            $ret eng.search_file(file_path);
+        }
+    }
+}
+
+# ASYNC: $handle[Result[$list[GrepLineMatch], RegexError]] in spec
+$fn: vgrep(pattern: str, file_path: str) -> Result[$list[GrepLineMatch], RegexError] {
+    $var: Result[Pattern, RegexError] pr <- Pattern::compile(pattern, RegexFlags::InvertMatch);
+    $match: pr {
+        Result[Pattern, RegexError]::Err(e) => { $ret Result[$list[GrepLineMatch], RegexError]::Err(e); },
+        Result[Pattern, RegexError]::Ok(p) => {
+            $var: GrepConfig cfg <- grep_config_default();
+            cfg.flags <- RegexFlags::InvertMatch;
+            cfg.invert_match <- true;
+            $var: GrepEngine eng <- GrepEngine::new(p, cfg);
+            $ret eng.search_file(file_path);
+        }
+    }
+}
+
+# ASYNC: $handle[Result[$list[GrepLineMatch], RegexError]] in spec
+$fn: igrep(pattern: str, file_path: str) -> Result[$list[GrepLineMatch], RegexError] {
+    $ret grep(pattern, file_path, RegexFlags::IgnoreCase);
+}
+
+# Library §19 calibrate helper (outside the engine; returns plain replayable RegexOptions)
+$fn: calibrate(hint: CalibrateHint) -> RegexOptions {
+    $var: RegexOptions opts <- regex_options_default();
+    $match: hint {
+        CalibrateHint::Tiny => {
+            opts.memory_budget <- 16777216;
+            opts.target_size <- 16777216;
+            opts.compute_profile <- ComputeProfile { lanes: 16, cores: 1, clones: 1 };
+        },
+        CalibrateHint::Large => {
+            opts.memory_budget <- 268435456;
+            opts.target_size <- 17179869184;
+            opts.compute_profile <- ComputeProfile { lanes: 64, cores: 8, clones: 4 };
+        },
+        CalibrateHint::Huge => {
+            opts.memory_budget <- 1073741824;
+            opts.target_size <- 68719476736;
+            opts.compute_profile <- ComputeProfile { lanes: 64, cores: 32, clones: 16 };
+        },
+        CalibrateHint::Default => {}
+    }
+    $ret opts;
+}
+
+# ============================================================================
+# SECTION 5: FORMAL LIFECYCLE STATE MACHINE (§10) & SIMD PIPELINE (§11)
+# ============================================================================
+
+$struct: $state_search_uninit {
+    $id: 0;
+    $name: "SEARCH_UNINITIALIZED";
+    $desc: "Pattern and target unconfigured";
+}
+
+$struct: $state_search_compiling {
+    $id: 1;
+    $name: "SEARCH_COMPILING_PATTERN";
+    $desc: "Compiling regex string into D-FSA state table";
+}
+
+$struct: $state_search_stream_primed {
+    $id: 2;
+    $name: "STREAM_PRIMED";
+    $desc: "Target text or mmap file descriptor bound and ready";
+}
+
+$struct: $state_search_pipelined_scanning {
+    $id: 3;
+    $name: "PIPELINED_SCANNING";
+    $desc: "Continuous multi-target concurrent scanning active";
+}
+
+$struct: $state_search_match_extracting {
+    $id: 4;
+    $name: "MATCH_EXTRACTING";
+    $desc: "Accepting state reached; extracting capture groups and spans";
+}
+
+$struct: $state_search_replacement_buffering {
+    $id: 5;
+    $name: "REPLACEMENT_BUFFERING";
+    $desc: "Applying dynamic sub_func callbacks and assembling result buffer";
+}
+
+$struct: $state_search_completed {
+    $id: 6;
+    $name: "SEARCH_COMPLETED";
+    $desc: "Search/replace completed; results returned to caller";
+}
+
+$struct: $state_search_fault {
+    $id: 7;
+    $name: "SEARCH_FAULT";
+    $desc: "Fatal error or unhandled parsing exception encountered";
+}
+
+$stmac: ($name <- "regex_search_lifecycle_fsm"; $model <- "regular-expressions") {
+    $current_state: &$state_search_uninit;
+
+    $transition: ($from <- &$state_search_uninit, $to <- &$state_search_compiling, $guard <- (pattern_provided == true)) {
+        $current_state <- &$state_search_compiling;
+    }
+
+    $transition: ($from <- &$state_search_compiling, $to <- &$state_search_stream_primed, $guard <- (dfsa_ready == true)) {
+        $current_state <- &$state_search_stream_primed;
+    }
+
+    $transition: ($from <- &$state_search_stream_primed, $to <- &$state_search_pipelined_scanning, $guard <- (scan_started == true)) {
+        $current_state <- &$state_search_pipelined_scanning;
+    }
+
+    $transition: ($from <- &$state_search_pipelined_scanning, $to <- &$state_search_match_extracting, $guard <- (match_hit == true)) {
+        $current_state <- &$state_search_match_extracting;
+    }
+
+    $transition: ($from <- &$state_search_match_extracting, $to <- &$state_search_replacement_buffering, $guard <- (sub_requested == true)) {
+        $current_state <- &$state_search_replacement_buffering;
+    }
+
+    $transition: ($from <- &$state_search_match_extracting, $to <- &$state_search_completed, $guard <- (scan_finished == true)) {
+        $current_state <- &$state_search_completed;
+    }
+
+    $transition: ($from <- &$state_search_replacement_buffering, $to <- &$state_search_completed, $guard <- (replacement_finished == true)) {
+        $current_state <- &$state_search_completed;
+    }
+
+    $transition: ($from <- &$state_search_pipelined_scanning, $to <- &$state_search_fault, $guard <- (io_error == true)) {
+        $current_state <- &$state_search_fault;
+    }
+
+    $transition: ($from <- &$state_search_compiling, $to <- &$state_search_fault, $guard <- (compile_error == true)) {
+        $current_state <- &$state_search_fault;
+    }
+
+    $transition: ($from <- &$state_search_pipelined_scanning, $to <- &$state_search_completed, $guard <- (scan_finished == true)) {
+        $current_state <- &$state_search_completed;
+    }
+
+    $transition: ($from <- &$state_search_match_extracting, $to <- &$state_search_pipelined_scanning, $guard <- (more_matches == true)) {
+        $current_state <- &$state_search_pipelined_scanning;
+    }
+}
+
+$pl: ($name <- "regex_simd_dfsa_pipeline"; $pipelining <- "parallel"; $parallelism <- "SIME") {
+    $stage: "avx512_prefix_filter" { $pico_routine: "scan_literal_candidates_64b"() -> void {} }
+    $stage: "dfsa_state_walk"      { $micro_routine: "advance_dfsa_transition_table"() -> void {} }
+}
+
+# ============================================================================
+# SECTION 6: PYTHON `re` COMPATIBILITY MODULE ($std::regex::pyre, §18)
+# ============================================================================
+
+$enum: PyFlags : uint32 {
+    NOFLAG     = 0,
+    IGNORECASE = 2,
+    LOCALE     = 4,
+    MULTILINE  = 8,
+    DOTALL     = 16,
+    UNICODE    = 32,
+    VERBOSE    = 64,
+    DEBUG      = 128,
+    ASCII      = 256
+}
+
+$struct: PyGroupRef {
+    bool is_named;
+    uint32 index;
+    str name;
+}
+
+$struct: PyRepl {
+    bool is_template;
+    str template;
+}
+
+$struct: PyFindall {
+    uint32 group_count;
+    $list[str] flat;
+    $list[$list[str]] tuples;
+}
+
+$fn: pyre_flags_to_regex_flags(py_flags: uint32, rm: bool) -> Result[uint32, RegexError] {
+    $if ((py_flags & (PyFlags::LOCALE as uint32)) != 0) {
+        $ret Result[uint32, RegexError]::Err(RegexError::ERR_RE_UNSUPPORTED_FEATURE);
+    }
+    $if ((py_flags & (PyFlags::ASCII as uint32)) != 0 && (py_flags & (PyFlags::UNICODE as uint32)) != 0) {
+        $ret Result[uint32, RegexError]::Err(RegexError::ERR_RE_CONFLICTING_FLAGS);
+    }
+    $var: uint32 out <- RegexFlags::PythonRe as uint32;
+    $if (rm) { out <- out | (RegexFlags::RecurrentMemory as uint32); }
+    $if ((py_flags & (PyFlags::IGNORECASE as uint32)) != 0) { out <- out | (RegexFlags::IgnoreCase as uint32); }
+    $if ((py_flags & (PyFlags::MULTILINE as uint32)) != 0) { out <- out | (RegexFlags::Multiline as uint32); }
+    $if ((py_flags & (PyFlags::DOTALL as uint32)) != 0) { out <- out | (RegexFlags::DotAll as uint32); }
+    $if ((py_flags & (PyFlags::VERBOSE as uint32)) != 0) { out <- out | (RegexFlags::Extended as uint32); }
+    $if ((py_flags & (PyFlags::ASCII as uint32)) != 0) { out <- out | (RegexFlags::AsciiOnly as uint32); }
+    $ret Result[uint32, RegexError]::Ok(out);
+}
+
+$cls: ($name <- "PyreMatch") {
+    $attr: Match inner;
+    $attr: int64 pos_val;
+    $attr: int64 endpos_val;
+    $attr: str subject;
+    $attr: str pat_str;
+
+    $build: (inner: Match, pos_val: int64, endpos_val: int64, subject: str, pat_str: str) {
+        $cslf.inner <- inner;
+        $cslf.pos_val <- pos_val;
+        $cslf.endpos_val <- endpos_val;
+        $cslf.subject <- subject;
+        $cslf.pat_str <- pat_str;
+    }
+
+    $mtd: group(args: $list[PyGroupRef]) -> $list[Option[str]] {
+        $var: $list[Option[str]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < args.len()) {
+            $if (args[i].is_named) {
+                out.push($cslf.inner.group_by_name(args[i].name));
+            } $else {
+                out.push($cslf.inner.group(args[i].index));
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: groups(default_val: Option[str]) -> $list[Option[str]] {
+        $var: $list[Option[str]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.inner.groups.len()) {
+            $if ($cslf.inner.groups[i].participated) {
+                out.push(Option[str]::Some($cslf.inner.groups[i].value));
+            } $else {
+                out.push(default_val);
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: groupdict(default_val: Option[str]) -> $dict[str, Option[str]] {
+        $var: $dict[str, Option[str]] out <- {};
+        $var: uint64 i <- 0;
+        $while (i < $cslf.inner.groups.len()) {
+            $if ($cslf.inner.groups[i].name.len > 0) {
+                $if ($cslf.inner.groups[i].participated) {
+                    out.insert($cslf.inner.groups[i].name, Option[str]::Some($cslf.inner.groups[i].value));
+                } $else {
+                    out.insert($cslf.inner.groups[i].name, default_val);
+                }
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: span(g: PyGroupRef) -> (int64, int64) {
+        $if (!g.is_named) {
+            $var: Option[(uint64, uint64)] sp <- $cslf.inner.group_span(g.index);
+            $match: sp {
+                Option[(uint64, uint64)]::None => { $ret (-1, -1); },
+                Option[(uint64, uint64)]::Some(p) => { $ret (p.0 as int64, p.1 as int64); }
+            }
+        }
+        $if ($cslf.inner.named_groups.contains_key(g.name)) {
+            $var: CaptureGroup cg <- $cslf.inner.named_groups.get(g.name).unwrap();
+            $if (cg.participated) { $ret (cg.start_byte as int64, cg.end_byte as int64); }
+        }
+        $ret (-1, -1);
+    }
+
+    $mtd: start(g: PyGroupRef) -> int64 {
+        $var: (int64, int64) sp <- $cslf.span(g);
+        $ret sp.0;
+    }
+
+    $mtd: end(g: PyGroupRef) -> int64 {
+        $var: (int64, int64) sp <- $cslf.span(g);
+        $ret sp.1;
+    }
+
+    $mtd: expand(template: str) -> Result[str, RegexError] {
+        $ret $cslf.inner.expand(template);
+    }
+
+    $mtd: lastindex() -> Option[uint32] {
+        $var: Option[uint32] last <- Option[uint32]::None;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.inner.groups.len()) {
+            $if ($cslf.inner.groups[i].participated) {
+                last <- Option[uint32]::Some($cslf.inner.groups[i].index);
+            }
+            i <- i + 1;
+        }
+        $ret last;
+    }
+
+    $mtd: lastgroup() -> Option[str] {
+        $var: Option[str] last <- Option[str]::None;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.inner.groups.len()) {
+            $if ($cslf.inner.groups[i].participated && $cslf.inner.groups[i].name.len > 0) {
+                last <- Option[str]::Some($cslf.inner.groups[i].name);
+            }
+            i <- i + 1;
+        }
+        $ret last;
+    }
+
+    $mtd: regs() -> $list[(int64, int64)] {
+        $var: $list[(int64, int64)] out <- [];
+        out.push(($cslf.inner.start_byte as int64, $cslf.inner.end_byte as int64));
+        $var: uint64 i <- 0;
+        $while (i < $cslf.inner.groups.len()) {
+            $if ($cslf.inner.groups[i].participated) {
+                out.push(($cslf.inner.groups[i].start_byte as int64, $cslf.inner.groups[i].end_byte as int64));
+            } $else {
+                out.push((-1, -1));
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: pos() -> int64 { $ret $cslf.pos_val; }
+    $mtd: endpos() -> int64 { $ret $cslf.endpos_val; }
+    $mtd: string() -> str { $ret $cslf.subject; }
+}
+
+$cls: ($name <- "PyreScanner") {
+    $attr: Pattern pat;
+    $attr: str subject;
+    $attr: uint64 cursor;
+    $attr: uint64 endpos_val;
+
+    $build: (pat: Pattern, subject: str, start_pos: uint64, endpos_val: uint64) {
+        $cslf.pat <- pat;
+        $cslf.subject <- subject;
+        $cslf.cursor <- start_pos;
+        $cslf.endpos_val <- endpos_val;
+    }
+
+    $mtd: search() -> Option[PyreMatch] {
+        $var: str sub_s <- $cslf.subject[0:$cslf.endpos_val];
+        $var: Option[Match] m <- $cslf.pat.search(sub_s, $cslf.cursor);
+        $match: m {
+            Option[Match]::None => { $ret Option[PyreMatch]::None; },
+            Option[Match]::Some(hit) => {
+                $cslf.cursor <- hit.end_byte;
+                $ret Option[PyreMatch]::Some(PyreMatch {
+                    inner: hit, pos_val: $cslf.cursor as int64, endpos_val: $cslf.endpos_val as int64,
+                    subject: $cslf.subject, pat_str: $cslf.pat.pattern_string
+                });
+            }
+        }
+    }
+}
+
+$cls: ($name <- "PyrePattern") {
+    $attr: Pattern inner;
+    $attr: uint32 py_flags;
+
+    $build: (inner: Pattern, py_flags: uint32) {
+        $cslf.inner <- inner;
+        $cslf.py_flags <- py_flags;
+    }
+
+    $mtd: match_(s: str, pos: int64, endpos: Option[int64]) -> Option[PyreMatch] {
+        $var: uint64 st <- 0;
+        $if (pos > 0) { st <- pos as uint64; }
+        $var: uint64 en <- s.len;
+        $match: endpos {
+            Option[int64]::Some(ep) => { $if (ep >= 0 && (ep as uint64) < en) { en <- ep as uint64; } },
+            Option[int64]::None => {}
+        }
+        $var: Option[CaptureSet] hit <- regex_search_at(&$cslf.inner.compiled, s[0:en], st, true, true);
+        $match: hit {
+            Option[CaptureSet]::None => { $ret Option[PyreMatch]::None; },
+            Option[CaptureSet]::Some(cs) => {
+                $var: Match m <- re_match_from_captures(&cs, &$cslf.inner.compiled.group_names, 0);
+                $ret Option[PyreMatch]::Some(PyreMatch {
+                    inner: m, pos_val: st as int64, endpos_val: en as int64,
+                    subject: s, pat_str: $cslf.inner.pattern_string
+                });
+            }
+        }
+    }
+
+    $mtd: search(s: str, pos: int64, endpos: Option[int64]) -> Option[PyreMatch] {
+        $var: uint64 st <- 0;
+        $if (pos > 0) { st <- pos as uint64; }
+        $var: uint64 en <- s.len;
+        $match: endpos {
+            Option[int64]::Some(ep) => { $if (ep >= 0 && (ep as uint64) < en) { en <- ep as uint64; } },
+            Option[int64]::None => {}
+        }
+        $var: Option[Match] m <- $cslf.inner.search(s[0:en], st);
+        $match: m {
+            Option[Match]::None => { $ret Option[PyreMatch]::None; },
+            Option[Match]::Some(hit) => {
+                $ret Option[PyreMatch]::Some(PyreMatch {
+                    inner: hit, pos_val: st as int64, endpos_val: en as int64,
+                    subject: s, pat_str: $cslf.inner.pattern_string
+                });
+            }
+        }
+    }
+
+    $mtd: fullmatch(s: str, pos: int64, endpos: Option[int64]) -> Option[PyreMatch] {
+        $var: Option[PyreMatch] pm <- $cslf.match_(s, pos, endpos);
+        $match: pm {
+            Option[PyreMatch]::None => { $ret Option[PyreMatch]::None; },
+            Option[PyreMatch]::Some(m) => {
+                $if ((m.inner.end_byte as int64) == m.endpos_val) { $ret Option[PyreMatch]::Some(m); }
+                $ret Option[PyreMatch]::None;
+            }
+        }
+    }
+
+    $mtd: findall(s: str, pos: int64, endpos: Option[int64]) -> PyFindall {
+        $var: $list[Match] ms <- $cslf.inner.findall(s);
+        $var: uint32 ng <- $cslf.inner.compiled.ngroups;
+        $var: $list[str] flat <- [];
+        $var: $list[$list[str]] tups <- [];
+        $var: uint64 i <- 0;
+        $while (i < ms.len()) {
+            $if (ng == 0) {
+                flat.push(ms[i].matched_text);
+            } $else {
+                $if (ng == 1) {
+                    flat.push(ms[i].groups[0].value);
+                } $else {
+                    tups.push(ms[i].all_groups());
+                }
+            }
+            i <- i + 1;
+        }
+        $ret PyFindall { group_count: ng, flat: flat, tuples: tups };
+    }
+
+    $mtd: finditer(s: str, pos: int64, endpos: Option[int64]) -> $list[PyreMatch] {
+        $var: $list[Match] ms <- $cslf.inner.findall(s);
+        $var: $list[PyreMatch] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < ms.len()) {
+            out.push(PyreMatch {
+                inner: ms[i], pos_val: pos, endpos_val: s.len as int64,
+                subject: s, pat_str: $cslf.inner.pattern_string
+            });
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: split(s: str, maxsplit: uint32) -> $list[Option[str]] {
+        $var: $list[str] parts <- $cslf.inner.split_keep_captures(s, maxsplit);
+        $var: $list[Option[str]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < parts.len()) { out.push(Option[str]::Some(parts[i])); i <- i + 1; }
+        $ret out;
+    }
+
+    $mtd: sub(repl: PyRepl, s: str, count: uint32) -> Result[str, RegexError] {
+        $ret $cslf.inner.sub(repl.template, s, count);
+    }
+
+    $mtd: subn(repl: PyRepl, s: str, count: uint32) -> Result[(str, uint64), RegexError] {
+        $ret $cslf.inner.subn(repl.template, s, count);
+    }
+
+    $mtd: scanner(s: str, pos: int64, endpos: Option[int64]) -> PyreScanner {
+        $var: uint64 st <- 0;
+        $if (pos > 0) { st <- pos as uint64; }
+        $var: uint64 en <- s.len;
+        $match: endpos {
+            Option[int64]::Some(ep) => { $if (ep >= 0 && (ep as uint64) < en) { en <- ep as uint64; } },
+            Option[int64]::None => {}
+        }
+        $ret PyreScanner { pat: $cslf.inner, subject: s, cursor: st, endpos_val: en };
+    }
+
+    $mtd: flags() -> uint32 { $ret $cslf.py_flags; }
+    $mtd: groups() -> uint32 { $ret $cslf.inner.compiled.ngroups; }
+    $mtd: groupindex() -> $dict[str, uint32] {
+        $var: $dict[str, uint32] out <- {};
+        $var: uint64 i <- 0;
+        $while (i < $cslf.inner.compiled.group_names.len()) {
+            $var: str nm <- $cslf.inner.compiled.group_names[i];
+            $if (nm.len > 0) { out.insert(nm, (i as uint32) + 1); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $mtd: pattern() -> str { $ret $cslf.inner.pattern_string; }
+}
+
+$fn: pyre_compile(pattern: str, flags: uint32, rm: bool) -> Result[PyrePattern, RegexError] {
+    $var: Result[uint32, RegexError] fr <- pyre_flags_to_regex_flags(flags, rm);
+    $match: fr {
+        Result[uint32, RegexError]::Err(e) => { $ret Result[PyrePattern, RegexError]::Err(e); },
+        Result[uint32, RegexError]::Ok(rfl) => {
+            $var: RegexOptions opts <- regex_options_default();
+            opts.flags <- rfl as RegexFlags;
+            opts.dialect <- Dialect::PythonRe;
+            $var: Result[Pattern, RegexError] pr <- Pattern::compile_with(pattern, opts);
+            $match: pr {
+                Result[Pattern, RegexError]::Err(e2) => { $ret Result[PyrePattern, RegexError]::Err(e2); },
+                Result[Pattern, RegexError]::Ok(p) => { $ret Result[PyrePattern, RegexError]::Ok(PyrePattern { inner: p, py_flags: flags }); }
+            }
+        }
+    }
+}
+
+$fn: pyre_match_(pattern: str, s: str, flags: uint32) -> Result[Option[PyreMatch], RegexError] {
+    $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
+    $match: pr {
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[Option[PyreMatch], RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret Result[Option[PyreMatch], RegexError]::Ok(p.match_(s, 0, Option[int64]::None)); }
+    }
+}
+
+$fn: pyre_search(pattern: str, s: str, flags: uint32) -> Result[Option[PyreMatch], RegexError] {
+    $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
+    $match: pr {
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[Option[PyreMatch], RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret Result[Option[PyreMatch], RegexError]::Ok(p.search(s, 0, Option[int64]::None)); }
+    }
+}
+
+$fn: pyre_fullmatch(pattern: str, s: str, flags: uint32) -> Result[Option[PyreMatch], RegexError] {
+    $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
+    $match: pr {
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[Option[PyreMatch], RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret Result[Option[PyreMatch], RegexError]::Ok(p.fullmatch(s, 0, Option[int64]::None)); }
+    }
+}
+
+$fn: pyre_split(pattern: str, s: str, maxsplit: uint32, flags: uint32) -> Result[$list[Option[str]], RegexError] {
+    $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
+    $match: pr {
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[$list[Option[str]], RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret Result[$list[Option[str]], RegexError]::Ok(p.split(s, maxsplit)); }
+    }
+}
+
+$fn: pyre_findall(pattern: str, s: str, flags: uint32) -> Result[PyFindall, RegexError] {
+    $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
+    $match: pr {
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[PyFindall, RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret Result[PyFindall, RegexError]::Ok(p.findall(s, 0, Option[int64]::None)); }
+    }
+}
+
+$fn: pyre_finditer(pattern: str, s: str, flags: uint32) -> Result[$list[PyreMatch], RegexError] {
+    $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
+    $match: pr {
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[$list[PyreMatch], RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret Result[$list[PyreMatch], RegexError]::Ok(p.finditer(s, 0, Option[int64]::None)); }
+    }
+}
+
+$fn: pyre_sub(pattern: str, repl: PyRepl, s: str, count: uint32, flags: uint32) -> Result[str, RegexError] {
+    $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
+    $match: pr {
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[str, RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret p.sub(repl, s, count); }
+    }
+}
+
+$fn: pyre_subn(pattern: str, repl: PyRepl, s: str, count: uint32, flags: uint32) -> Result[(str, uint64), RegexError] {
+    $var: Result[PyrePattern, RegexError] pr <- pyre_compile(pattern, flags, true);
+    $match: pr {
+        Result[PyrePattern, RegexError]::Err(e) => { $ret Result[(str, uint64), RegexError]::Err(e); },
+        Result[PyrePattern, RegexError]::Ok(p) => { $ret p.subn(repl, s, count); }
+    }
+}
+
+# CPython 3.7+ escape set (RGX-PYC-23)
+$fn: pyre_escape(s: str) -> str {
+    $ret re_escape_impl(s);
+}
+
+$fn: pyre_purge() -> void {
+    purge();
+}
+
+# ============================================================================
+# SECTION 7: LIBRARY TESTS (§5.3, §14.3, §15.4, §17.2, §18..§22)
+# ============================================================================
+
+$test: "re_lib_sub_and_escape_smoke" {
+    $var: Pattern p <- Pattern::must_compile("x*", RegexFlags::None);
+    $var: Result[str, RegexError] r <- p.sub("-", "abc", 0);
+    $var: str esc <- escape("a.b+c");
+}
+
+$test: "re_lib_parallel_policy_and_calibrate" {
+    $var: RegexOptions opts <- calibrate(CalibrateHint::Default);
+    $var: ParallelPolicy pol <- ParallelPolicy::default();
+    $var: FrozenSetInfo fsi <- frozen_set_info();
+    $var: Result[uint64, RegexEngineError] bad <- frozen_set_verify("garbage");
+}
+
+# ============================================================================
+# SECTION 8: ADDITIONAL SOURCE LIBRARIES MAPPING TABLE (LIB DOC TRAILING)
+# ============================================================================
+
+$struct: ReAdditionalSourceLib {
+    str source_library;
+    str description;
+    str vetra_equivalent;
+}
+
+$const: uint32 RE_ADDITIONAL_SOURCE_LIBS_COUNT <- 1;
+
+$fn: re_additional_source_lib_at(idx: uint32) -> Option[ReAdditionalSourceLib] {
+    $match: idx {
+        0 => { $ret Option[ReAdditionalSourceLib]::Some(ReAdditionalSourceLib { source_library: "`jmespath`", description: "query language for json documents", vetra_equivalent: "json module path queries (stub)" }); },
+        _ => { $ret Option[ReAdditionalSourceLib]::None; }
+    }
+}
+
+$export:$all

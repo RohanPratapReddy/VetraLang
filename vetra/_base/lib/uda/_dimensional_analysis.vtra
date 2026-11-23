@@ -1,0 +1,2965 @@
+$lang: 6;
+# ============================================================================
+# EXHAUSTIVE CROSS-DOMAIN DIMENSIONAL ANALYSIS ENGINE (_dimensional_analysis.vtra)
+# Source: /root/projects/Vetra/.dmp/.si/master_dimensional_analysis.md (§0..§16)
+# Coverage: 100% across all 23 tables (310 rows), 62 verified Pi-groups in Q^13,
+#           21 exact RREF nullspace derivations, 16 SI7->Q13 collision diagnostics,
+#           plus Vetra $stdlib::science::units::base & docs/adv-math-calc imports.
+# ============================================================================
+
+# Local SI units/constants and scientific formulas
+$import: ./_conversions;
+$import: ./_functional;
+
+# Vetra 8-base compile-time & runtime unit/dimension/Buckingham stdlib
+$import: $stdlib::science::units::base;
+
+# Imported from docs/adv-math-calc packages (parallel session; not duplicated here):
+#   - Calculus & differential/integral operators (§1.4) -> $stdlib::math::advanced_math::base::{calculus_limits,geometry_fields}
+#   - Linear algebra / RREF / matrix basis (§2.1, §3.4)   -> $stdlib::math::{linalg,linalg_float}
+#   - Integral & spectral transforms (§1.4)               -> $stdlib::math::{transforms,signals}
+#   - Series / asymptotics / special functions (§1.2,§3.2)-> $stdlib::math::advanced_math::{base::series_approx,float::special}
+#   - Control theory transfer/PID (§9)                    -> $stdlib::math::control
+$import: $stdlib::math::numerics::base;
+$import: $stdlib::math::numerics::float;
+$import: $stdlib::math::advanced_math::base;
+$import: $stdlib::math::advanced_math::base::calculus_limits;
+$import: $stdlib::math::advanced_math::base::geometry_fields;
+$import: $stdlib::math::advanced_math::base::series_approx;
+$import: $stdlib::math::advanced_math::float;
+$import: $stdlib::math::advanced_math::float::special;
+$import: $stdlib::math::linalg;
+$import: $stdlib::math::linalg_float;
+$import: $stdlib::math::transforms;
+$import: $stdlib::math::signals;
+$import: $stdlib::math::control;
+
+# ----------------------------------------------------------------------------
+# §0.1-§3.4 Enumerations, Exact Rational Arithmetic & Q^13 Algebra
+# ----------------------------------------------------------------------------
+
+$enum: BaseDim13 : uint8 {
+    L      = 0,
+    L_PERP = 1,
+    M      = 2,
+    T      = 3,
+    I      = 4,
+    THETA  = 5,
+    N      = 6,
+    J      = 7,
+    A      = 8,
+    OMEGA  = 9,
+    B      = 10,
+    C      = 11,
+    V      = 12
+}
+
+$enum: StevensScale : uint8 {
+    NOMINAL         = 0,
+    ORDINAL         = 1,
+    INTERVAL_AFFINE = 2,
+    RATIO           = 3,
+    LOGARITHMIC     = 4
+}
+
+$enum: SianoOrient : uint8 {
+    SCALAR_1_0 = 0,
+    DIR_1_X    = 1,
+    DIR_1_Y    = 2,
+    DIR_1_Z    = 3
+}
+
+$enum: SelfSimRegime : uint8 {
+    TYPE_I_COMPLETE    = 0,
+    TYPE_II_INCOMPLETE = 1,
+    TYPE_III_NONE      = 2
+}
+
+$enum: UnitSystemKind : uint8 {
+    BIPM_SI         = 0,
+    CHARGE_SI_UCUM  = 1,
+    CGS_GAUSSIAN    = 2,
+    NATURAL_HEP     = 3,
+    PLANCK          = 4,
+    ATOMIC_HARTREE  = 5,
+    GEOMETRIZED     = 6
+}
+
+$enum: PiDiagKind : uint8 {
+    UNIQUE_LAW           = 0,
+    MULTI_PARAM_FAMILY   = 1,
+    MISSING_DIMENSION    = 2,
+    SPURIOUS_SEPARATION  = 3,
+    REPEATING_BASIS_HINT = 4
+}
+
+$enum: CollisionKind : uint8 {
+    NONE                        = 0,
+    ENERGY_VS_TORQUE            = 1,
+    FREQUENCY_VS_OMEGA_BQ_RATE  = 2,
+    DOSE_GY_VS_SV_GEOPOTENTIAL  = 3,
+    PRESSURE_VS_ENERGY_DENSITY  = 4,
+    LUMINOUS_CD_VS_LUMEN        = 5,
+    LUMINANCE_VS_ILLUMINANCE    = 6,
+    ACTION_HBAR_VS_HARDWARE_EDP = 7,
+    DIMENSIONLESS_SI7_COLLAPSE  = 8,
+    ENTROPY_VS_KB_VS_LANDAUER   = 9,
+    MANNING_EMPIRICAL_FRACTION  = 10,
+    AFFINE_ORIGIN_TRAP          = 11,
+    VETRA_KIB_VS_IEC_KIB        = 12,
+    GEOMETRIZED_NATURAL_DROP    = 13,
+    DIFF_ENTROPY_RESCALE_OFFSET = 14,
+    IRRATIONAL_ANGULAR_PARSEC   = 15,
+    BARENBLATT_TYPE_II_EXPONENT = 16
+}
+
+$fn: _da_abs_i64(x: int64) -> int64 {
+    $if (x < 0) { $ret 0 - x; }
+    $ret x;
+}
+
+$fn: _da_gcd_i64(a: int64, b: int64) -> int64 {
+    $var: int64 x <- _da_abs_i64(a);
+    $var: int64 y <- _da_abs_i64(b);
+    $while (y != 0) {
+        $var: int64 t <- x % y;
+        x <- y;
+        y <- t;
+    }
+    $if (x <= 0) { $ret 1; }
+    $ret x;
+}
+
+$fn: _da_lcm_i64(a: int64, b: int64) -> int64 {
+    $var: int64 x <- _da_abs_i64(a);
+    $var: int64 y <- _da_abs_i64(b);
+    $if (x == 0 || y == 0) { $ret 0; }
+    $ret (x // _da_gcd_i64(x, y)) * y;
+}
+
+$struct: Rat64 {
+    int64 num;
+    int64 den;
+}
+
+$impl: Rat64 {
+    $fn: zero() -> Rat64 {
+        $ret Rat64 { num: 0, den: 1 };
+    }
+
+    $fn: one() -> Rat64 {
+        $ret Rat64 { num: 1, den: 1 };
+    }
+
+    $fn: from_int(n: int64) -> Rat64 {
+        $ret Rat64 { num: n, den: 1 };
+    }
+
+    $fn: new(num: int64, den: int64) -> Rat64 {
+        $if (den == 0) { $ret Rat64 { num: 0, den: 1 }; }
+        $var: int64 n <- num;
+        $var: int64 d <- den;
+        $if (d < 0) {
+            n <- 0 - n;
+            d <- 0 - d;
+        }
+        $if (n == 0) { $ret Rat64 { num: 0, den: 1 }; }
+        $var: int64 g <- _da_gcd_i64(n, d);
+        $ret Rat64 { num: n // g, den: d // g };
+    }
+
+    $mtd: is_zero() -> bool {
+        $ret $cslf.num == 0;
+    }
+
+    $mtd: neg() -> Rat64 {
+        $ret Rat64 { num: 0 - $cslf.num, den: $cslf.den };
+    }
+
+    $mtd: abs() -> Rat64 {
+        $ret Rat64 { num: _da_abs_i64($cslf.num), den: $cslf.den };
+    }
+
+    $mtd: add(o: Rat64) -> Rat64 {
+        $var: int64 g <- _da_gcd_i64($cslf.den, o.den);
+        $var: int64 d1 <- $cslf.den // g;
+        $var: int64 d2 <- o.den // g;
+        $ret Rat64::new($cslf.num * d2 + o.num * d1, d1 * o.den);
+    }
+
+    $mtd: sub(o: Rat64) -> Rat64 {
+        $ret $cslf.add(o.neg());
+    }
+
+    $mtd: mul(o: Rat64) -> Rat64 {
+        $var: int64 g1 <- _da_gcd_i64($cslf.num, o.den);
+        $var: int64 g2 <- _da_gcd_i64(o.num, $cslf.den);
+        $ret Rat64::new(($cslf.num // g1) * (o.num // g2), ($cslf.den // g2) * (o.den // g1));
+    }
+
+    $mtd: inv() -> Option[Rat64] {
+        $if ($cslf.num == 0) { $ret Option[Rat64]::None; }
+        $ret Option[Rat64]::Some(Rat64::new($cslf.den, $cslf.num));
+    }
+
+    $mtd: div(o: Rat64) -> Option[Rat64] {
+        $if (o.num == 0) { $ret Option[Rat64]::None; }
+        $ret Option[Rat64]::Some($cslf.mul(Rat64::new(o.den, o.num)));
+    }
+
+    $mtd: eq(o: Rat64) -> bool {
+        $ret $cslf.num == o.num && $cslf.den == o.den;
+    }
+
+    $mtd: to_f64() -> float64 {
+        $ret ($cslf.num as float64) / ($cslf.den as float64);
+    }
+}
+
+$struct: Dim13 {
+    Arr[Rat64:13] e;
+    StevensScale  scale;
+    SianoOrient   orient;
+}
+
+$impl: Dim13 {
+    $fn: zero() -> Dim13 {
+        $var: Arr[Rat64:13] e <- [Rat64 { num: 0, den: 1 }; 13];
+        $ret Dim13 { e: e, scale: StevensScale::RATIO, orient: SianoOrient::SCALAR_1_0 };
+    }
+
+    $fn: base(b: BaseDim13) -> Dim13 {
+        $var: Arr[Rat64:13] e <- [Rat64 { num: 0, den: 1 }; 13];
+        e[b as uint64] <- Rat64 { num: 1, den: 1 };
+        $ret Dim13 { e: e, scale: StevensScale::RATIO, orient: SianoOrient::SCALAR_1_0 };
+    }
+
+    $fn: from_ints(
+        e0: int64, e1: int64, e2: int64, e3: int64, e4: int64, e5: int64, e6: int64,
+        e7: int64, e8: int64, e9: int64, e10: int64, e11: int64, e12: int64
+    ) -> Dim13 {
+        $var: Arr[Rat64:13] e <- [Rat64 { num: 0, den: 1 }; 13];
+        e[0] <- Rat64::from_int(e0);   e[1] <- Rat64::from_int(e1);
+        e[2] <- Rat64::from_int(e2);   e[3] <- Rat64::from_int(e3);
+        e[4] <- Rat64::from_int(e4);   e[5] <- Rat64::from_int(e5);
+        e[6] <- Rat64::from_int(e6);   e[7] <- Rat64::from_int(e7);
+        e[8] <- Rat64::from_int(e8);   e[9] <- Rat64::from_int(e9);
+        e[10] <- Rat64::from_int(e10); e[11] <- Rat64::from_int(e11);
+        e[12] <- Rat64::from_int(e12);
+        $ret Dim13 { e: e, scale: StevensScale::RATIO, orient: SianoOrient::SCALAR_1_0 };
+    }
+
+    $fn: from_rats(
+        r0: Rat64, r1: Rat64, r2: Rat64, r3: Rat64, r4: Rat64, r5: Rat64, r6: Rat64,
+        r7: Rat64, r8: Rat64, r9: Rat64, r10: Rat64, r11: Rat64, r12: Rat64
+    ) -> Dim13 {
+        $var: Arr[Rat64:13] e <- [Rat64 { num: 0, den: 1 }; 13];
+        e[0] <- r0;   e[1] <- r1;   e[2] <- r2;   e[3] <- r3;
+        e[4] <- r4;   e[5] <- r5;   e[6] <- r6;   e[7] <- r7;
+        e[8] <- r8;   e[9] <- r9;   e[10] <- r10; e[11] <- r11;
+        e[12] <- r12;
+        $ret Dim13 { e: e, scale: StevensScale::RATIO, orient: SianoOrient::SCALAR_1_0 };
+    }
+
+    $mtd: with_scale(s: StevensScale) -> Dim13 {
+        $ret Dim13 { e: $cslf.e, scale: s, orient: $cslf.orient };
+    }
+
+    $mtd: with_orient(o: SianoOrient) -> Dim13 {
+        $ret Dim13 { e: $cslf.e, scale: $cslf.scale, orient: o };
+    }
+
+    # §3.1 Siano cyclic Abelian orientation group: 1_0^2 = 1_x^2 = 1_y^2 = 1_z^2 = 1_0; 1_x*1_y = 1_z (cyclic)
+    $fn: siano_mul(a: SianoOrient, b: SianoOrient) -> SianoOrient {
+        $if (a == SianoOrient::SCALAR_1_0) { $ret b; }
+        $if (b == SianoOrient::SCALAR_1_0) { $ret a; }
+        $if (a == b) { $ret SianoOrient::SCALAR_1_0; }
+        $if ((a == SianoOrient::DIR_1_X && b == SianoOrient::DIR_1_Y) || (a == SianoOrient::DIR_1_Y && b == SianoOrient::DIR_1_X)) {
+            $ret SianoOrient::DIR_1_Z;
+        }
+        $if ((a == SianoOrient::DIR_1_Y && b == SianoOrient::DIR_1_Z) || (a == SianoOrient::DIR_1_Z && b == SianoOrient::DIR_1_Y)) {
+            $ret SianoOrient::DIR_1_X;
+        }
+        $ret SianoOrient::DIR_1_Y;
+    }
+
+    # §1.1 [X * Y] = [X] + [Y]
+    $mtd: mul(o: Dim13) -> Dim13 {
+        $var: Arr[Rat64:13] out <- [Rat64 { num: 0, den: 1 }; 13];
+        $var: uint64 i <- 0;
+        $while (i < 13) {
+            out[i] <- $cslf.e[i].add(o.e[i]);
+            i <- i + 1;
+        }
+        $ret Dim13 { e: out, scale: $cslf.scale, orient: Dim13::siano_mul($cslf.orient, o.orient) };
+    }
+
+    # §1.1 [X / Y] = [X] - [Y]
+    $mtd: div(o: Dim13) -> Dim13 {
+        $var: Arr[Rat64:13] out <- [Rat64 { num: 0, den: 1 }; 13];
+        $var: uint64 i <- 0;
+        $while (i < 13) {
+            out[i] <- $cslf.e[i].sub(o.e[i]);
+            i <- i + 1;
+        }
+        $ret Dim13 { e: out, scale: $cslf.scale, orient: Dim13::siano_mul($cslf.orient, o.orient) };
+    }
+
+    # §1.1 [X^q] = q * [X]
+    $mtd: pow_rat(q: Rat64) -> Dim13 {
+        $var: Arr[Rat64:13] out <- [Rat64 { num: 0, den: 1 }; 13];
+        $var: uint64 i <- 0;
+        $while (i < 13) {
+            out[i] <- $cslf.e[i].mul(q);
+            i <- i + 1;
+        }
+        $var: SianoOrient next_o <- SianoOrient::SCALAR_1_0;
+        $if ((q.num % 2) != 0 && q.den == 1) { next_o <- $cslf.orient; }
+        $ret Dim13 { e: out, scale: $cslf.scale, orient: next_o };
+    }
+
+    $mtd: pow_int(k: int64) -> Dim13 {
+        $ret $cslf.pow_rat(Rat64::from_int(k));
+    }
+
+    $mtd: eq_exponents(o: Dim13) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < 13) {
+            $if (!$cslf.e[i].eq(o.e[i])) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: eq(o: Dim13) -> bool {
+        $ret $cslf.eq_exponents(o) && $cslf.scale == o.scale && $cslf.orient == o.orient;
+    }
+
+    $mtd: is_dimensionless() -> bool {
+        $var: uint64 i <- 0;
+        $while (i < 13) {
+            $if (!$cslf.e[i].is_zero()) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    # §1.1 Fourier Principle + §1.3 Stevens Scale + §3.1 Siano Orientability
+    $mtd: can_add(o: Dim13) -> bool {
+        $if (!$cslf.eq_exponents(o)) { $ret false; }
+        $if ($cslf.orient != o.orient) { $ret false; }
+        $if ($cslf.scale == StevensScale::NOMINAL || o.scale == StevensScale::NOMINAL) { $ret false; }
+        $if ($cslf.scale == StevensScale::ORDINAL || o.scale == StevensScale::ORDINAL) { $ret false; }
+        $ret $cslf.scale == o.scale;
+    }
+
+    # §1.2 Transcendental & Analytic Function Argument Rule: [z] == 0
+    $mtd: can_apply_transcendental() -> bool {
+        $ret $cslf.is_dimensionless() && ($cslf.scale == StevensScale::RATIO || $cslf.scale == StevensScale::LOGARITHMIC);
+    }
+
+    # §1.2 Bridgman Power-Law Monomial Dimension: sum_i p_i * [x_i]
+    $fn: bridgman_monomial_dim(dims: &[Dim13], exps: &[Rat64]) -> Option[Dim13] {
+        $if (dims.len != exps.len) { $ret Option[Dim13]::None; }
+        $var: Dim13 acc <- Dim13::zero();
+        $var: uint64 i <- 0;
+        $while (i < dims.len) {
+            acc <- acc.mul(dims[i].pow_rat(exps[i]));
+            i <- i + 1;
+        }
+        $ret Option[Dim13]::Some(acc);
+    }
+}
+
+$struct: Dim7 {
+    Arr[Rat64:7] e;
+}
+
+$struct: Dim8Vetra {
+    Arr[Rat64:8] e;
+}
+
+$struct: DimHuntley {
+    Rat64 lx;
+    Rat64 ly;
+    Rat64 lz;
+    Rat64 m_inert;
+    Rat64 m_grav;
+    Rat64 t;
+    Rat64 i_cur;
+    Rat64 theta;
+    Rat64 n_mol;
+    Rat64 j_cd;
+    Rat64 a_rad;
+    Rat64 omega_sr;
+    Rat64 b_bit;
+    Rat64 c_cnt;
+    Rat64 v_val;
+}
+
+$struct: PiKernel13 {
+    uint32             rank;
+    uint32             nullity;
+    $list[Arr[int64:16]] basis;
+}
+
+$struct: PredictResult13 {
+    bool         consistent;
+    PiDiagKind   diag;
+    Arr[Rat64:15] exponents;
+    uint32       rank_in;
+    uint32       rank_aug;
+}
+
+$struct: SyntheticUnitSpec {
+    Dim13 dim;
+    bool  is_coherent;
+    CollisionKind si7_collision;
+    CollisionKind q13_collision;
+}
+
+# ----------------------------------------------------------------------------
+# §0.1 & §0.2 Canonical Projections & Cross-Domain Bridge Constants
+# ----------------------------------------------------------------------------
+$struct: DimProjections {}
+
+$impl: DimProjections {
+    # §0.1 [01..13] Retrieve canonical basis dimension vector and name
+    $fn: base_dim(b: BaseDim13) -> Dim13 {
+        $ret Dim13::base(b);
+    }
+
+    $fn: canonical_unit_name(b: BaseDim13) -> str {
+        $match: b {
+            BaseDim13::L      => { $ret "m"; },
+            BaseDim13::L_PERP => { $ret "m_perp"; },
+            BaseDim13::M      => { $ret "kg"; },
+            BaseDim13::T      => { $ret "s"; },
+            BaseDim13::I      => { $ret "A"; },
+            BaseDim13::THETA  => { $ret "K"; },
+            BaseDim13::N      => { $ret "mol"; },
+            BaseDim13::J      => { $ret "cd"; },
+            BaseDim13::A      => { $ret "rad"; },
+            BaseDim13::OMEGA  => { $ret "sr"; },
+            BaseDim13::B      => { $ret "bit"; },
+            BaseDim13::C      => { $ret "ent"; },
+            BaseDim13::V      => { $ret "USD"; }
+        }
+    }
+
+    # §0.2 [01] BIPM Isotropic SI Projection pi_SI: Q^13 -> Q^7 (L_perp -> L; A,Omega,B,C,V -> 1)
+    $fn: project_si7(d: Dim13) -> Dim7 {
+        $var: Arr[Rat64:7] e <- [Rat64 { num: 0, den: 1 }; 7];
+        e[0] <- d.e[0].add(d.e[1]);
+        e[1] <- d.e[2];
+        e[2] <- d.e[3];
+        e[3] <- d.e[4];
+        e[4] <- d.e[5];
+        e[5] <- d.e[6];
+        e[6] <- d.e[7];
+        $ret Dim7 { e: e };
+    }
+
+    # §0.2 [02] Vetra 8-Base Projection pi_Vetra8: Q^13 -> Q^8 (L_perp -> L; B -> D; A,Omega,C,V -> 1)
+    $fn: project_vetra8(d: Dim13) -> Dim8Vetra {
+        $var: Arr[Rat64:8] e <- [Rat64 { num: 0, den: 1 }; 8];
+        e[0] <- d.e[0].add(d.e[1]);
+        e[1] <- d.e[2];
+        e[2] <- d.e[3];
+        e[3] <- d.e[4];
+        e[4] <- d.e[5];
+        e[5] <- d.e[6];
+        e[6] <- d.e[7];
+        e[7] <- d.e[10];
+        $ret Dim8Vetra { e: e };
+    }
+
+    # §0.2 [03] Arc-Length Constant k_theta = 1 m/(m*rad) [A^-1]
+    $fn: bridge_arc_length_k_theta() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0);
+    }
+
+    $fn: arc_length_from_angle(r_m: float64, theta_rad: float64) -> Option[float64] {
+        $if (r_m < 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(r_m * theta_rad);
+    }
+
+    # §0.2 [04] Solid-Angle Metric Bridge k_Omega = 1 sr/rad^2 [Omega * A^-2]
+    $fn: bridge_solid_angle_k_omega() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, -2, 1, 0, 0, 0);
+    }
+
+    $fn: solid_angle_from_polar(theta_rad: float64, dtheta_rad: float64, dphi_rad: float64) -> Option[float64] {
+        $if (dtheta_rad < 0.0 || dphi_rad < 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(num_sin(theta_rad) * dtheta_rad * dphi_rad);
+    }
+
+    # §0.2 [05] Boltzmann-Landauer Bridge k_B * ln(2) [M L^2 T^-2 Theta^-1 B^-1]
+    $fn: bridge_boltzmann_landauer() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -2, 0, -1, 0, 0, 0, 0, -1, 0, 0);
+    }
+
+    $fn: landauer_heat_per_bit(temp_k: float64, bits: float64) -> Option[float64] {
+        $if (temp_k < 0.0 || bits < 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some($K_B_BOLTZMANN * $NATURAL_LOGARITHM_OF_2 * temp_k * bits);
+    }
+
+    # §0.2 [06] Avogadro Bridge N_A [C * N^-1]
+    $fn: bridge_avogadro() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0);
+    }
+
+    $fn: entities_from_moles(moles: float64) -> Option[float64] {
+        $if (moles < 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some($N_A_AVOGADRO * moles);
+    }
+
+    # §0.2 [07] Photopic Efficacy Bridge K_cd = 683 lm/W [J Omega M^-1 L^-2 T^3]
+    $fn: bridge_photopic_k_cd() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, -1, 3, 0, 0, 0, 1, 0, 1, 0, 0, 0);
+    }
+
+    $fn: luminous_flux_from_radiant(watts: float64, photopic_rel_eff: float64) -> Option[float64] {
+        $if (watts < 0.0 || photopic_rel_eff < 0.0 || photopic_rel_eff > 1.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(($K_CD_LUMINOUS_EFFICACY as float64) * photopic_rel_eff * watts);
+    }
+
+    # §0.2 [08] Energy/Token Price Bridges p_E [V M^-1 L^-2 T^2] and p_tok [V C^-1]
+    $fn: bridge_energy_price() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, -1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+    }
+
+    $fn: bridge_token_price() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 1);
+    }
+
+    $fn: energy_token_cost_usd(energy_j: float64, p_e_usd_per_j: float64, n_tokens: float64, p_tok_usd: float64) -> Option[float64] {
+        $if (energy_j < 0.0 || p_e_usd_per_j < 0.0 || n_tokens < 0.0 || p_tok_usd < 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(energy_j * p_e_usd_per_j + n_tokens * p_tok_usd);
+    }
+}
+
+# ----------------------------------------------------------------------------
+# §1.3 Stevens Scale Taxonomy & Permissible Operations (All 5 Scales)
+# ----------------------------------------------------------------------------
+$struct: StevensScaleRules {}
+
+$impl: StevensScaleRules {
+    $fn: can_compare_eq(s: StevensScale) -> bool {
+        $ret true;
+    }
+
+    $fn: can_order(s: StevensScale) -> bool {
+        $ret s != StevensScale::NOMINAL;
+    }
+
+    $fn: can_subtract_interval(s: StevensScale) -> bool {
+        $ret s == StevensScale::INTERVAL_AFFINE || s == StevensScale::RATIO || s == StevensScale::LOGARITHMIC;
+    }
+
+    $fn: can_multiply_ratio(s: StevensScale) -> bool {
+        $ret s == StevensScale::RATIO;
+    }
+
+    $fn: can_add_log(s: StevensScale) -> bool {
+        $ret s == StevensScale::LOGARITHMIC;
+    }
+
+    # Difference of two Interval (affine) readings yields a Ratio interval of identical exponents
+    $fn: affine_difference_dim(a: Dim13, b: Dim13) -> Option[Dim13] {
+        $if (!a.eq_exponents(b)) { $ret Option[Dim13]::None; }
+        $if (a.scale != StevensScale::INTERVAL_AFFINE && a.scale != StevensScale::RATIO) { $ret Option[Dim13]::None; }
+        $if (b.scale != StevensScale::INTERVAL_AFFINE && b.scale != StevensScale::RATIO) { $ret Option[Dim13]::None; }
+        $ret Option[Dim13]::Some(Dim13 { e: a.e, scale: StevensScale::RATIO, orient: a.orient });
+    }
+
+    # Affine weighted average sum(w_i * x_i) requires sum(w_i) == 1
+    $fn: affine_weighted_avg_valid(weights: &[float64]) -> bool {
+        $if (weights.len == 0) { $ret false; }
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < weights.len) {
+            acc += weights[i];
+            i <- i + 1;
+        }
+        $ret fabs(acc - 1.0) <= 1.0e-12;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# §1.4 Calculus, Operators, Transforms, Fractional Operators & Tensors (13 Rows)
+# ----------------------------------------------------------------------------
+$struct: OperatorDimensions {}
+
+$impl: OperatorDimensions {
+    # [01] Derivative (1st / n-th): [y] * [x]^-n
+    $fn: deriv_nth(y: Dim13, x: Dim13, n: int64) -> Dim13 {
+        $ret y.mul(x.pow_int(0 - n));
+    }
+
+    # [02a] Definite integral: [y] * [x] (checks limit homogeneity [a] == [b] == [x])
+    $fn: integral_1d(y: Dim13, x: Dim13, lim_a: Dim13, lim_b: Dim13) -> Option[Dim13] {
+        $if (!lim_a.eq_exponents(x) || !lim_b.eq_exponents(x)) { $ret Option[Dim13]::None; }
+        $ret Option[Dim13]::Some(y.mul(x));
+    }
+
+    # [02b] Multiple 3D volume integral: [f] * [x]^3
+    $fn: integral_vol_3d(f: Dim13, x: Dim13) -> Dim13 {
+        $ret f.mul(x.pow_int(3));
+    }
+
+    # [03a] Gradient / Div / Curl: [phi] * L^-1
+    $fn: grad_div_curl(phi: Dim13) -> Dim13 {
+        $ret phi.mul(Dim13::base(BaseDim13::L).pow_int(-1));
+    }
+
+    # [03b] Laplacian: [phi] * L^-2
+    $fn: laplacian(phi: Dim13) -> Dim13 {
+        $ret phi.mul(Dim13::base(BaseDim13::L).pow_int(-2));
+    }
+
+    # [04] Jacobian determinant: prod [x_i] / prod [u_j]
+    $fn: jacobian_det(x_dims: &[Dim13], u_dims: &[Dim13]) -> Dim13 {
+        $var: Dim13 num_d <- Dim13::zero();
+        $var: uint64 i <- 0;
+        $while (i < x_dims.len) {
+            num_d <- num_d.mul(x_dims[i]);
+            i <- i + 1;
+        }
+        $var: Dim13 den_d <- Dim13::zero();
+        i <- 0;
+        $while (i < u_dims.len) {
+            den_d <- den_d.mul(u_dims[i]);
+            i <- i + 1;
+        }
+        $ret num_d.div(den_d);
+    }
+
+    # [05a] Dirac delta 1D: [x]^-1
+    $fn: dirac_delta_1d(x: Dim13) -> Dim13 {
+        $ret x.pow_int(-1);
+    }
+
+    # [05b] Dirac delta d-D: prod_{i=1}^d [x_i]^-1
+    $fn: dirac_delta_nd(coords: &[Dim13]) -> Dim13 {
+        $var: Dim13 acc <- Dim13::zero();
+        $var: uint64 i <- 0;
+        $while (i < coords.len) {
+            acc <- acc.mul(coords[i].pow_int(-1));
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+
+    # [06a] Kronecker delta: dimensionless 1
+    $fn: kronecker_delta() -> Dim13 {
+        $ret Dim13::zero();
+    }
+
+    # [06b] Metric tensor component g_{mu,nu}: [ds]^2 * [x^mu]^-1 * [x^nu]^-1
+    $fn: metric_tensor_component(ds: Dim13, x_mu: Dim13, x_nu: Dim13) -> Dim13 {
+        $ret ds.pow_int(2).div(x_mu.mul(x_nu));
+    }
+
+    # [07] Fourier / Laplace transform: [f] * [t]
+    $fn: fourier_laplace_transform(f: Dim13, t: Dim13) -> Dim13 {
+        $ret f.mul(t);
+    }
+
+    # [08] Power spectral density S_xx(f): [x]^2 * T
+    $fn: power_spectral_density(x: Dim13) -> Dim13 {
+        $ret x.pow_int(2).mul(Dim13::base(BaseDim13::T));
+    }
+
+    # [09] Continuous Wavelet Transform: [f] * [t]^(1/2)
+    $fn: continuous_wavelet_transform(f: Dim13, t: Dim13) -> Dim13 {
+        $ret f.mul(t.pow_rat(Rat64::new(1, 2)));
+    }
+
+    # [10] Mellin transform M{f}(s): [f] * [x]^Re(s)
+    $fn: mellin_transform(f: Dim13, x: Dim13, re_s: Rat64) -> Dim13 {
+        $ret f.mul(x.pow_rat(re_s));
+    }
+
+    # [11] Caputo fractional derivative ^C D_t^alpha f(t): [f] * [t]^-alpha
+    $fn: caputo_fractional_deriv(f: Dim13, t: Dim13, alpha: Rat64) -> Option[Dim13] {
+        $if (alpha.num <= 0) { $ret Option[Dim13]::None; }
+        $ret Option[Dim13]::Some(f.mul(t.pow_rat(alpha.neg())));
+    }
+
+    # [12] Differential p-form intrinsic dimension: [comp] * prod [dx^{i_k}] (preserved by d)
+    $fn: differential_p_form(comp: Dim13, form_coords: &[Dim13]) -> Dim13 {
+        $var: Dim13 acc <- comp;
+        $var: uint64 i <- 0;
+        $while (i < form_coords.len) {
+            acc <- acc.mul(form_coords[i]);
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+
+    # [13a] Probability density function p_X(x): [X]^-1
+    $fn: pdf_dim(x: Dim13) -> Dim13 {
+        $ret x.pow_int(-1);
+    }
+
+    # [13b] Cumulative distribution function F_X(x): strictly 1
+    $fn: cdf_dim() -> Dim13 {
+        $ret Dim13::zero();
+    }
+}
+
+# ----------------------------------------------------------------------------
+# §2 & §16.1 Exact Rational RREF Buckingham Pi Engine Over Q^13
+# ----------------------------------------------------------------------------
+$struct: BuckinghamEngine13 {}
+
+$impl: BuckinghamEngine13 {
+    # §2.1 & §16.1 Exact rational RREF nullspace over Q^13 columns (n_vars <= 16)
+    $fn: nullspace_q13(cols: &[Dim13]) -> PiKernel13 {
+        $var: uint64 n_vars <- cols.len;
+        $if (n_vars == 0 || n_vars > 16) {
+            $var: $list[Arr[int64:16]] empty <- [];
+            $ret PiKernel13 { rank: 0, nullity: 0, basis: empty };
+        }
+        $var: Arr[Rat64:208] m <- [Rat64 { num: 0, den: 1 }; 208];
+        $var: uint64 r <- 0;
+        $while (r < 13) {
+            $var: uint64 c <- 0;
+            $while (c < n_vars) {
+                m[r * 16 + c] <- cols[c].e[r];
+                c <- c + 1;
+            }
+            r <- r + 1;
+        }
+
+        $var: Arr[uint64:13] pivots <- [0; 13];
+        $var: Arr[bool:16] is_pivot <- [false; 16];
+        $var: uint64 rank_cnt <- 0;
+        $var: uint64 col <- 0;
+        $while (col < n_vars && rank_cnt < 13) {
+            $var: int64 piv <- -1;
+            $var: uint64 rr <- rank_cnt;
+            $while (rr < 13) {
+                $if (!m[rr * 16 + col].is_zero()) {
+                    piv <- rr as int64;
+                    $break;
+                }
+                rr <- rr + 1;
+            }
+            $if (piv >= 0) {
+                $var: uint64 pu <- piv as uint64;
+                $if (pu != rank_cnt) {
+                    $var: uint64 j <- 0;
+                    $while (j < n_vars) {
+                        $var: Rat64 tmp <- m[rank_cnt * 16 + j];
+                        m[rank_cnt * 16 + j] <- m[pu * 16 + j];
+                        m[pu * 16 + j] <- tmp;
+                        j <- j + 1;
+                    }
+                }
+                $match: m[rank_cnt * 16 + col].inv() {
+                    Option[Rat64]::Some(inv) => {
+                        $var: uint64 j2 <- 0;
+                        $while (j2 < n_vars) {
+                            m[rank_cnt * 16 + j2] <- m[rank_cnt * 16 + j2].mul(inv);
+                            j2 <- j2 + 1;
+                        }
+                    },
+                    Option[Rat64]::None => {}
+                }
+                $var: uint64 row_i <- 0;
+                $while (row_i < 13) {
+                    $if (row_i != rank_cnt && !m[row_i * 16 + col].is_zero()) {
+                        $var: Rat64 factor <- m[row_i * 16 + col];
+                        $var: uint64 j3 <- 0;
+                        $while (j3 < n_vars) {
+                            $var: Rat64 term <- factor.mul(m[rank_cnt * 16 + j3]);
+                            m[row_i * 16 + j3] <- m[row_i * 16 + j3].sub(term);
+                            j3 <- j3 + 1;
+                        }
+                    }
+                    row_i <- row_i + 1;
+                }
+                pivots[rank_cnt] <- col;
+                is_pivot[col] <- true;
+                rank_cnt <- rank_cnt + 1;
+            }
+            col <- col + 1;
+        }
+
+        $var: $list[Arr[int64:16]] basis <- [];
+        $var: uint64 fc <- 0;
+        $while (fc < n_vars) {
+            $if (!is_pivot[fc]) {
+                $var: Arr[Rat64:16] rvec <- [Rat64 { num: 0, den: 1 }; 16];
+                rvec[fc] <- Rat64::one();
+                $var: uint64 ri <- 0;
+                $while (ri < rank_cnt) {
+                    $var: uint64 pc <- pivots[ri];
+                    rvec[pc] <- m[ri * 16 + fc].neg();
+                    ri <- ri + 1;
+                }
+                $var: int64 lcm_d <- 1;
+                $var: uint64 j4 <- 0;
+                $while (j4 < n_vars) {
+                    lcm_d <- _da_lcm_i64(lcm_d, rvec[j4].den);
+                    j4 <- j4 + 1;
+                }
+                $var: Arr[int64:16] ivec <- [0; 16];
+                $var: int64 g <- 0;
+                j4 <- 0;
+                $while (j4 < n_vars) {
+                    $var: int64 val <- rvec[j4].num * (lcm_d // rvec[j4].den);
+                    ivec[j4] <- val;
+                    $if (val != 0) {
+                        $if (g == 0) { g <- _da_abs_i64(val); }
+                        $else { g <- _da_gcd_i64(g, val); }
+                    }
+                    j4 <- j4 + 1;
+                }
+                $if (g > 1) {
+                    j4 <- 0;
+                    $while (j4 < n_vars) {
+                        ivec[j4] <- ivec[j4] // g;
+                        j4 <- j4 + 1;
+                    }
+                }
+                basis.push(ivec);
+            }
+            fc <- fc + 1;
+        }
+        $ret PiKernel13 {
+            rank: rank_cnt as uint32,
+            nullity: (n_vars - rank_cnt) as uint32,
+            basis: basis
+        };
+    }
+
+    $fn: nullspace_q13_list(cols: $list[Dim13]) -> PiKernel13 {
+        $ret BuckinghamEngine13::nullspace_q13(cols.slice(0, cols.len()));
+    }
+
+    $fn: rank_q13(cols: &[Dim13]) -> uint32 {
+        $var: PiKernel13 k <- BuckinghamEngine13::nullspace_q13(cols);
+        $ret k.rank;
+    }
+
+    # §1.1 & §16.2 Verify all additive terms share identical Q^13 exponents, scale, and orient
+    $fn: check_terms_homogeneous(terms: &[Dim13]) -> bool {
+        $if (terms.len == 0) { $ret false; }
+        $var: uint64 i <- 1;
+        $while (i < terms.len) {
+            $if (!terms[0].can_add(terms[i])) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    $fn: check_equation_homogeneous(lhs_terms: &[Dim13], rhs_terms: &[Dim13]) -> bool {
+        $if (lhs_terms.len == 0 || rhs_terms.len == 0) { $ret false; }
+        $if (!BuckinghamEngine13::check_terms_homogeneous(lhs_terms)) { $ret false; }
+        $if (!BuckinghamEngine13::check_terms_homogeneous(rhs_terms)) { $ret false; }
+        $ret lhs_terms[0].can_add(rhs_terms[0]);
+    }
+
+    # §2.2 Solve D_in * x = d_target over Q^13 (inputs.len <= 15) and diagnose rank deficiency
+    $fn: predict_target_exponents(inputs: &[Dim13], target: Dim13) -> PredictResult13 {
+        $var: uint64 n_in <- inputs.len;
+        $var: Arr[Rat64:15] exps <- [Rat64 { num: 0, den: 1 }; 15];
+        $if (n_in == 0 || n_in > 15) {
+            $ret PredictResult13 {
+                consistent: false, diag: PiDiagKind::MISSING_DIMENSION,
+                exponents: exps, rank_in: 0, rank_aug: 0
+            };
+        }
+        $var: uint64 r_in <- BuckinghamEngine13::rank_q13(inputs) as uint64;
+        $var: Arr[Rat64:208] m <- [Rat64 { num: 0, den: 1 }; 208];
+        $var: uint64 r <- 0;
+        $while (r < 13) {
+            $var: uint64 c <- 0;
+            $while (c < n_in) {
+                m[r * 16 + c] <- inputs[c].e[r];
+                c <- c + 1;
+            }
+            m[r * 16 + n_in] <- target.e[r];
+            r <- r + 1;
+        }
+        $var: Arr[uint64:13] pivs <- [0; 13];
+        $var: uint64 rank_aug <- 0;
+        $var: uint64 col <- 0;
+        $var: bool target_inconsistent <- false;
+        $while (col <= n_in && rank_aug < 13) {
+            $var: int64 piv <- -1;
+            $var: uint64 rr <- rank_aug;
+            $while (rr < 13) {
+                $if (!m[rr * 16 + col].is_zero()) {
+                    piv <- rr as int64;
+                    $break;
+                }
+                rr <- rr + 1;
+            }
+            $if (piv >= 0) {
+                $if (col == n_in) {
+                    target_inconsistent <- true;
+                    rank_aug <- rank_aug + 1;
+                    $break;
+                }
+                $var: uint64 pu <- piv as uint64;
+                $if (pu != rank_aug) {
+                    $var: uint64 j <- 0;
+                    $while (j <= n_in) {
+                        $var: Rat64 tmp <- m[rank_aug * 16 + j];
+                        m[rank_aug * 16 + j] <- m[pu * 16 + j];
+                        m[pu * 16 + j] <- tmp;
+                        j <- j + 1;
+                    }
+                }
+                $match: m[rank_aug * 16 + col].inv() {
+                    Option[Rat64]::Some(inv) => {
+                        $var: uint64 j2 <- 0;
+                        $while (j2 <= n_in) {
+                            m[rank_aug * 16 + j2] <- m[rank_aug * 16 + j2].mul(inv);
+                            j2 <- j2 + 1;
+                        }
+                    },
+                    Option[Rat64]::None => {}
+                }
+                $var: uint64 ri <- 0;
+                $while (ri < 13) {
+                    $if (ri != rank_aug && !m[ri * 16 + col].is_zero()) {
+                        $var: Rat64 f <- m[ri * 16 + col];
+                        $var: uint64 j3 <- 0;
+                        $while (j3 <= n_in) {
+                            m[ri * 16 + j3] <- m[ri * 16 + j3].sub(f.mul(m[rank_aug * 16 + j3]));
+                            j3 <- j3 + 1;
+                        }
+                    }
+                    ri <- ri + 1;
+                }
+                pivs[rank_aug] <- col;
+                rank_aug <- rank_aug + 1;
+            }
+            col <- col + 1;
+        }
+        $if (target_inconsistent || rank_aug > r_in) {
+            $ret PredictResult13 {
+                consistent: false, diag: PiDiagKind::MISSING_DIMENSION,
+                exponents: exps, rank_in: r_in as uint32, rank_aug: rank_aug as uint32
+            };
+        }
+        $var: uint64 k <- 0;
+        $while (k < rank_aug) {
+            exps[pivs[k]] <- m[k * 16 + n_in];
+            k <- k + 1;
+        }
+        $var: PiDiagKind diag <- PiDiagKind::UNIQUE_LAW;
+        $if (n_in > r_in) { diag <- PiDiagKind::MULTI_PARAM_FAMILY; }
+        $ret PredictResult13 {
+            consistent: true, diag: diag, exponents: exps,
+            rank_in: r_in as uint32, rank_aug: rank_aug as uint32
+        };
+    }
+
+    # §2.2 Diagnose repeating-variable rank / spurious L_perp or Angle separation
+    $fn: diagnose_spurious_separation(inputs: &[Dim13], target: Dim13) -> PiDiagKind {
+        $var: PredictResult13 raw <- BuckinghamEngine13::predict_target_exponents(inputs, target);
+        $if (raw.consistent) { $ret raw.diag; }
+        $var: $list[Dim13] collapsed <- [];
+        $var: uint64 i <- 0;
+        $while (i < inputs.len) {
+            $var: Dim13 d <- inputs[i];
+            d.e[0] <- d.e[0].add(d.e[1]); d.e[1] <- Rat64::zero();
+            d.e[8] <- Rat64::zero(); d.e[9] <- Rat64::zero();
+            collapsed.push(d);
+            i <- i + 1;
+        }
+        $var: Dim13 tc <- target;
+        tc.e[0] <- tc.e[0].add(tc.e[1]); tc.e[1] <- Rat64::zero();
+        tc.e[8] <- Rat64::zero(); tc.e[9] <- Rat64::zero();
+        $var: PredictResult13 col_res <- BuckinghamEngine13::predict_target_exponents(collapsed.slice(0, collapsed.len()), tc);
+        $if (col_res.consistent) { $ret PiDiagKind::SPURIOUS_SEPARATION; }
+        $ret PiDiagKind::MISSING_DIMENSION;
+    }
+
+    # §2.3 Verify product prod_i dims[i]^exps[i] == 0 in Q^13 and check coherent unit collision-freedom
+    $fn: verify_pi_monomial_dimensionless(dims: &[Dim13], exps: &[Rat64]) -> bool {
+        $match: Dim13::bridgman_monomial_dim(dims, exps) {
+            Option[Dim13]::Some(d) => { $ret d.is_dimensionless(); },
+            Option[Dim13]::None    => { $ret false; }
+        }
+    }
+
+    $fn: diagnose_model(inputs: &[Dim13], target: Dim13) -> PiDiagKind {
+        $ret BuckinghamEngine13::diagnose_spurious_separation(inputs, target);
+    }
+
+    $fn: is_coherent_unit_collision_free(candidate: Dim13, existing: &[Dim13]) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < existing.len) {
+            $if (candidate.eq(existing[i])) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    # §16.2 Bridge integer Dim13 (pi_Vetra8) to std/science/units/base 24-slot int64 record
+    $fn: to_vetra8_record_slots(d: Dim13, out_rec24: &[int64]) -> bool {
+        $if (out_rec24.len < 24) { $ret false; }
+        $var: Dim8Vetra v8 <- DimProjections::project_vetra8(d);
+        $var: int64 lcm_d <- 1;
+        $var: uint64 i <- 0;
+        $while (i < 8) {
+            lcm_d <- _da_lcm_i64(lcm_d, v8.e[i].den);
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < 24) { out_rec24[i] <- 0; i <- i + 1; }
+        i <- 0;
+        $while (i < 8) {
+            out_rec24[4 + i] <- v8.e[i].num * (lcm_d // v8.e[i].den);
+            i <- i + 1;
+        }
+        out_rec24[12] <- lcm_d;
+        $ret un_dim_norm(out_rec24) == UN_OK;
+    }
+}
+
+# ----------------------------------------------------------------------------
+# §3.1-§3.4 Advanced Dimensional Theory: Huntley/Siano, Barenblatt, QFT/RG, GL(Q) Basis
+# ----------------------------------------------------------------------------
+$struct: AdvancedDimTheory {}
+
+$impl: AdvancedDimTheory {
+    # §3.1 Collapse Huntley anisotropic directional/gravitational basis into Q^13
+    $fn: huntley_to_dim13(h: DimHuntley) -> Dim13 {
+        $var: Arr[Rat64:13] e <- [Rat64 { num: 0, den: 1 }; 13];
+        e[0] <- h.lx.add(h.ly);
+        e[1] <- h.lz;
+        e[2] <- h.m_inert.add(h.m_grav);
+        e[3] <- h.t;
+        e[4] <- h.i_cur;
+        e[5] <- h.theta;
+        e[6] <- h.n_mol;
+        e[7] <- h.j_cd;
+        e[8] <- h.a_rad;
+        e[9] <- h.omega_sr;
+        e[10] <- h.b_bit;
+        e[11] <- h.c_cnt;
+        e[12] <- h.v_val;
+        $ret Dim13 { e: e, scale: StevensScale::RATIO, orient: SianoOrient::SCALAR_1_0 };
+    }
+
+    # §3.1 Siano work (1_0) vs torque (1_z) addition guard: returns false (distinct orientation)
+    $fn: check_work_vs_torque_addable(o_force: SianoOrient, o_disp: SianoOrient, o_arm: SianoOrient) -> bool {
+        $ret Dim13::siano_mul(o_force, o_disp) == Dim13::siano_mul(o_arm, o_force);
+    }
+
+    # §3.2 Barenblatt asymptotic classification (Type I / Type II / Type III)
+    $fn: classify_self_similarity(finite_nonzero_limit: bool, anomalous_power_gamma: float64, oscillatory: bool) -> SelfSimRegime {
+        $if (oscillatory) { $ret SelfSimRegime::TYPE_III_NONE; }
+        $if (finite_nonzero_limit && fabs(anomalous_power_gamma) <= 1.0e-12) {
+            $ret SelfSimRegime::TYPE_I_COMPLETE;
+        }
+        $ret SelfSimRegime::TYPE_II_INCOMPLETE;
+    }
+
+    $fn: barenblatt_type_i_sedov_radius(c_dimless: float64, e0_j: float64, rho0: float64, t_s: float64) -> Option[float64] {
+        $if (e0_j <= 0.0 || rho0 <= 0.0 || t_s <= 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(c_dimless * num_pow((e0_j * t_s * t_s) / rho0, 0.2));
+    }
+
+    $fn: barenblatt_type_ii_scale(pi2: float64, gamma_anom: float64, psi_val: float64) -> Option[float64] {
+        $if (pi2 <= 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(num_pow(pi2, gamma_anom) * psi_val);
+    }
+
+    # §3.3 QFT d-dimensional spacetime field & coupling mass dimensions: [phi] = E^((d-2)/2), [lambda] = E^(4-d)
+    $fn: qft_scalar_field_energy_exp(d_spacetime: Rat64) -> Rat64 {
+        $var: Rat64 half <- Rat64::new(1, 2);
+        $ret d_spacetime.sub(Rat64::from_int(2)).mul(half);
+    }
+
+    $fn: qft_phi4_coupling_energy_exp(d_spacetime: Rat64) -> Rat64 {
+        $ret Rat64::from_int(4).sub(d_spacetime);
+    }
+
+    $fn: qft_dimreg_beta_phi4(eps_dim: float64, lam_r: float64) -> float64 {
+        $var: float64 pi2 <- ($PI) * ($PI);
+        $ret (0.0 - eps_dim) * lam_r + (3.0 * lam_r * lam_r) / (16.0 * pi2);
+    }
+
+    $fn: qft_dimensional_transmutation_lambda(mu_scale: float64, b0: float64, g_mu: float64) -> Option[float64] {
+        $if (mu_scale <= 0.0 || b0 <= 0.0 || g_mu == 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(mu_scale * num_exp((0.0 - 1.0) / (b0 * g_mu * g_mu)));
+    }
+
+    $fn: qft_anomalous_scaling_dim(d_canonical: float64, gamma_anomalous: float64) -> float64 {
+        $ret d_canonical + gamma_anomalous;
+    }
+
+    # §3.4 System 1: BIPM SI identity map (Q^13 -> Q^7)
+    $fn: basis_bipm_si(d: Dim13) -> Dim7 {
+        $ret DimProjections::project_si7(d);
+    }
+
+    # §3.4 System 2: Charge-Based SI / UCUM: alpha_Q = alpha_I, alpha_T' = alpha_T - alpha_I
+    $fn: to_charge_si_ucum(d: Dim13) -> Dim13 {
+        $var: Dim13 out <- d;
+        out.e[3] <- d.e[3].sub(d.e[4]);
+        $ret out;
+    }
+
+    $fn: from_charge_si_ucum(d_charge: Dim13) -> Dim13 {
+        $var: Dim13 out <- d_charge;
+        out.e[3] <- d_charge.e[3].add(d_charge.e[4]);
+        $ret out;
+    }
+
+    # §3.4 System 3: CGS Gaussian EM (eliminates I via 4*pi*eps0 = 1: M^(a_M + a_I/2) L^(a_L + 3 a_I/2) T^(a_T - 2 a_I)?)
+    # Verify on [q] = T I -> M^(1/2) L^(3/2) T^-1; [E] = M L T^-3 I^-1 -> M^(1/2) L^(-1/2) T^-1; [eps0]=M^-1 L^-3 T^4 I^2 -> 1
+    $fn: to_cgs_gaussian_mlt(d: Dim13) -> Option[TripleF64] {
+        $if (!d.e[5].is_zero() || !d.e[6].is_zero() || !d.e[7].is_zero()) { $ret Option[TripleF64]::None; }
+        $var: float64 al <- d.e[0].to_f64() + d.e[1].to_f64();
+        $var: float64 am <- d.e[2].to_f64();
+        $var: float64 at <- d.e[3].to_f64();
+        $var: float64 ai <- d.e[4].to_f64();
+        $var: float64 m_g <- am + 0.5 * ai;
+        $var: float64 l_g <- al + 1.5 * ai;
+        $var: float64 t_g <- at - 2.0 * ai;
+        $ret Option[TripleF64]::Some(TripleF64 { a: m_g, b: l_g, c: t_g });
+    }
+
+    # §3.4 System 4: Natural HEP (Heaviside-Lorentz): n_E = alpha_M + alpha_Theta + alpha_I - alpha_L - alpha_T
+    $fn: to_natural_hep_energy_exp(d: Dim13) -> Rat64 {
+        $var: Rat64 al <- d.e[0].add(d.e[1]);
+        $ret d.e[2].add(d.e[5]).add(d.e[4]).sub(al).sub(d.e[3]);
+    }
+
+    # §3.4 System 5: Planck Units (M, L, T, Theta, I -> all collapsed to dimensionless scales)
+    $fn: planck_units_base() -> QuadF64 {
+        $var: float64 hbar <- $REDUCED_PLANCK_CONSTANT_DIRAC;
+        $var: float64 c <- $C_SPEED_OF_LIGHT as float64;
+        $var: float64 g <- $NEWTONIAN_CONSTANT_OF_GRAVITATION;
+        $var: float64 kb <- $K_B_BOLTZMANN;
+        $var: float64 l_p <- sqrt((hbar * g) / (c * c * c));
+        $var: float64 m_p <- sqrt((hbar * c) / g);
+        $var: float64 t_p <- sqrt((hbar * g) / (c * c * c * c * c));
+        $var: float64 temp_p <- (m_p * c * c) / kb;
+        $ret QuadF64 { a: l_p, b: m_p, c: t_p, d: temp_p };
+    }
+
+    # §3.4 System 6: Atomic Units (Hartree: a0, E_h, hbar/E_h, v_0 = alpha*c)
+    $fn: atomic_hartree_base() -> QuadF64 {
+        $var: float64 a0 <- $BOHR_RADIUS;
+        $var: float64 eh <- $HARTREE_JOULE_RELATIONSHIP;
+        $var: float64 tau_au <- $REDUCED_PLANCK_CONSTANT_DIRAC / eh;
+        $var: float64 c_au <- 1.0 / $FINE_STRUCTURE_CONSTANT;
+        $ret QuadF64 { a: a0, b: eh, c: tau_au, d: c_au };
+    }
+
+    # §3.4 System 7: Geometrized (G = c = 1): [L]_geom = alpha_L + alpha_T + alpha_M
+    $fn: to_geometrized_length_exp(d: Dim13) -> Rat64 {
+        $ret d.e[0].add(d.e[1]).add(d.e[3]).add(d.e[2]);
+    }
+}
+
+# ============================================================================
+# §4.1 Mechanics & Materials (27) + §4.2 Mechanical/Materials Pi-Groups (9)
+# ============================================================================
+$struct: DimMechanicsMaterials {}
+
+$impl: DimMechanicsMaterials {
+    # [01] Displacement / Arc length s [m]
+    $fn: dim_displacement() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+
+    # [02] Vertical height / Wall-normal delta [m_perp]
+    $fn: dim_vertical_height() -> Dim13 {
+        $ret (Dim13::from_ints(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_Z);
+    }
+
+    # [03] Linear velocity v [m/s]
+    $fn: dim_linear_velocity() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+
+    # [04] Acceleration a, g [m/s^2]
+    $fn: dim_acceleration() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+
+    # [05] Jerk j (3rd derivative) [m/s^3]
+    $fn: dim_jerk() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 0, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+
+    # [06] Absement A [m*s]
+    $fn: dim_absement() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+
+    # [07] Plane angle theta [rad]
+    $fn: dim_plane_angle() -> Dim13 {
+        $ret (Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_Z);
+    }
+
+    # [08] Angular velocity omega vs Frequency f [rad/s]
+    $fn: dim_angular_velocity() -> Dim13 {
+        $ret (Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_Z);
+    }
+
+    # [09] Angular acceleration alpha [rad/s^2]
+    $fn: dim_angular_acceleration() -> Dim13 {
+        $ret (Dim13::from_ints(0, 0, 0, -2, 0, 0, 0, 0, 1, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_Z);
+    }
+
+    # [10] Force F / Weight mg [N]
+    $fn: dim_force() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+
+    # [11] Torque / Moment tau [N*m/rad]
+    $fn: dim_torque() -> Dim13 {
+        $ret (Dim13::from_ints(1, 1, 1, -2, 0, 0, 0, 0, -1, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_Z);
+    }
+
+    # [12] Linear momentum p / Impulse [kg*m/s]
+    $fn: dim_linear_momentum() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+
+    # [13] Angular momentum L_ang [J*s/rad]
+    $fn: dim_angular_momentum() -> Dim13 {
+        $ret (Dim13::from_ints(1, 1, 1, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_Z);
+    }
+
+    # [14] Moment of inertia I [kg*m^2/rad^2]
+    $fn: dim_moment_of_inertia() -> Dim13 {
+        $ret Dim13::from_ints(0, 2, 1, 0, 0, 0, 0, 0, -2, 0, 0, 0, 0);
+    }
+
+    # [15] Energy / Work E, W [J]
+    $fn: dim_energy_work() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [16] Power P [W]
+    $fn: dim_power() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [17] Hamilton's Action S / Planck hbar [J*s]
+    $fn: dim_action_planck() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [18] Gravitational constant G [m^3/(kg*s^2)]
+    $fn: dim_gravitation_g() -> Dim13 {
+        $ret Dim13::from_ints(3, 0, -1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [19] Stress / Pressure / Moduli [Pa]
+    $fn: dim_stress_pressure() -> Dim13 {
+        $ret Dim13::from_ints(-1, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [20] Strain epsilon / Poisson ratio nu [1]
+    $fn: dim_strain() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [21] Compliance S_ijkl [Pa^-1]
+    $fn: dim_compliance() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, -1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [22] Spring stiffness k / Surface energy [N/m]
+    $fn: dim_spring_stiffness() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [23] Flexural rigidity EI [N*m^2]
+    $fn: dim_flexural_rigidity() -> Dim13 {
+        $ret Dim13::from_ints(3, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [24] Fracture toughness K_Ic [Pa*m^(1/2)]
+    $fn: dim_fracture_toughness() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(-1, 2), Rat64::new(0, 1), Rat64::new(1, 1), Rat64::new(-2, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [25] Energy release rate G_c / J-integral [J/m^2]
+    $fn: dim_energy_release_rate() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [26] Paris crack growth law C (m=3) [(m/cyc)/(Pa*m^0.5)^3]
+    $fn: dim_paris_law_coeff() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(5, 2), Rat64::new(0, 1), Rat64::new(-3, 1), Rat64::new(6, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(-1, 1), Rat64::new(0, 1));
+    }
+
+    # [27] Mechanical damping c [N*s/m]
+    $fn: dim_mechanical_damping() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+        # §4.2 [01] Cauchy strain epsilon = DeltaL / L0
+        $fn: pi_cauchy_strain(delta_l: float64, l0: float64) -> Option[float64] {
+            $if (l0 == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(delta_l / l0);
+        }
+
+        # §4.2 [02] Elasticity Mach M_e = v / sqrt(E / rho)
+        $fn: pi_elasticity_mach(v: float64, young_e: float64, rho: float64) -> Option[float64] {
+            $if (young_e <= 0.0 || rho <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(v / sqrt(young_e / rho));
+        }
+
+        # §4.2 [03] Slenderness ratio lambda_s = L_eff / r_g
+        $fn: pi_slenderness_ratio(l_eff: float64, r_g: float64) -> Option[float64] {
+            $if (l_eff < 0.0 || r_g <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(l_eff / r_g);
+        }
+
+        # §4.2 [04] Weibull stress ratio & brittle survival P_s = exp(-(sigma/sigma0)^m)
+        $fn: pi_weibull_survival(sigma: float64, sigma0: float64, m_mod: float64) -> Option[PairF64] {
+            $if (sigma < 0.0 || sigma0 <= 0.0 || m_mod <= 0.0) { $ret Option[PairF64]::None; }
+            $var: float64 r <- num_pow(sigma / sigma0, m_mod);
+            $ret Option[PairF64]::Some(PairF64 { a: r, b: num_exp(0.0 - r) });
+        }
+
+        # §4.2 [05] Zener anisotropy A_Z = 2*C44 / (C11 - C12)
+        $fn: pi_zener_anisotropy(c11: float64, c12: float64, c44: float64) -> Option[float64] {
+            $var: float64 den <- c11 - c12;
+            $if (fabs(den) <= 1.0e-300) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((2.0 * c44) / den);
+        }
+
+        # §4.2 [06] Damping ratio zeta = c / (2*sqrt(m*k))
+        $fn: pi_damping_ratio(c_damp: float64, mass: float64, k_stiff: float64) -> Option[float64] {
+            $if (mass <= 0.0 || k_stiff <= 0.0 || c_damp < 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(c_damp / (2.0 * sqrt(mass * k_stiff)));
+        }
+
+        # §4.2 [07] Pilling-Bedworth PBR = V_ox / (n * V_metal)
+        $fn: pi_pilling_bedworth(v_oxide: float64, n_stoich: float64, v_metal: float64) -> Option[float64] {
+            $if (v_oxide < 0.0 || n_stoich <= 0.0 || v_metal <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(v_oxide / (n_stoich * v_metal));
+        }
+
+        # §4.2 [08] Deborah number De = tau_relax / t_obs
+        $fn: pi_deborah_number(tau_relax: float64, t_obs: float64) -> Option[float64] {
+            $if (tau_relax < 0.0 || t_obs <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(tau_relax / t_obs);
+        }
+
+        # §4.2 [09] Weissenberg number Wi = gamma_dot * tau_relax
+        $fn: pi_weissenberg_number(shear_rate: float64, tau_relax: float64) -> Option[float64] {
+            $if (tau_relax < 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(shear_rate * tau_relax);
+        }
+
+}
+
+# ============================================================================
+# §5.1 Fluid & Thermal Base Vectors (9) + §5.2 Dimensionless Pi-Groups (44)
+# ============================================================================
+$struct: DimFluidsThermo {}
+
+$impl: DimFluidsThermo {
+    # [01] Density rho [kg/m^3]
+    $fn: dim_density() -> Dim13 {
+        $ret Dim13::from_ints(-3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [02] Dynamic viscosity mu [Pa*s]
+    $fn: dim_dynamic_viscosity() -> Dim13 {
+        $ret Dim13::from_ints(-1, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [03] Kinematic viscosity nu / Diffusivity [m^2/s]
+    $fn: dim_kinematic_viscosity() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [04] Surface tension sigma [N/m]
+    $fn: dim_surface_tension() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [05] Specific heat c_p, c_v / Specific entropy [J/(kg*K)]
+    $fn: dim_specific_heat() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 0, -2, 0, -1, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [06] Thermal conductivity k [W/(m*K)]
+    $fn: dim_thermal_conductivity() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, 1, -3, 0, -1, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [07] Heat transfer coefficient h_conv [W/(m^2*K)]
+    $fn: dim_heat_transfer_coeff() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -3, 0, -1, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [08] Entropy S (Thermodynamic) [J/K]
+    $fn: dim_thermodynamic_entropy() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -2, 0, -1, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [09] Heat flux q'' [W/m^2]
+    $fn: dim_heat_flux() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+        # §5.2 All 44 Dimensionless Groups (Pi-Numbers Verified === 0 in Q^13)
+        $fn: pi_reynolds(rho: float64, u: float64, len_l: float64, mu: float64) -> Option[float64] {
+            $if (rho < 0.0 || len_l < 0.0 || mu <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((rho * fabs(u) * len_l) / mu);
+        }
+
+        $fn: pi_mach(u: float64, c_sound: float64) -> Option[float64] {
+            $if (c_sound <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(fabs(u) / c_sound);
+        }
+
+        $fn: pi_froude(u: float64, g: float64, len_l: float64) -> Option[float64] {
+            $if (g <= 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(fabs(u) / sqrt(g * len_l));
+        }
+
+        $fn: pi_weber(rho: float64, u: float64, len_l: float64, sigma: float64) -> Option[float64] {
+            $if (rho < 0.0 || len_l < 0.0 || sigma <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((rho * u * u * len_l) / sigma);
+        }
+
+        $fn: pi_capillary(mu: float64, u: float64, sigma: float64) -> Option[float64] {
+            $if (mu < 0.0 || sigma <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((mu * fabs(u)) / sigma);
+        }
+
+        $fn: pi_ohnesorge(mu: float64, rho: float64, sigma: float64, len_l: float64) -> Option[float64] {
+            $if (mu < 0.0 || rho <= 0.0 || sigma <= 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(mu / sqrt(rho * sigma * len_l));
+        }
+
+        $fn: pi_bond_eotvos(delta_rho: float64, g: float64, len_l: float64, sigma: float64) -> Option[float64] {
+            $if (g < 0.0 || len_l < 0.0 || sigma <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((delta_rho * g * len_l * len_l) / sigma);
+        }
+
+        $fn: pi_laplace_suratman(rho: float64, sigma: float64, len_l: float64, mu: float64) -> Option[float64] {
+            $if (rho < 0.0 || sigma < 0.0 || len_l < 0.0 || mu <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((rho * sigma * len_l) / (mu * mu));
+        }
+
+        $fn: pi_morton(g: float64, mu: float64, delta_rho: float64, rho: float64, sigma: float64) -> Option[float64] {
+            $if (g < 0.0 || mu < 0.0 || rho <= 0.0 || sigma <= 0.0) { $ret Option[float64]::None; }
+            $var: float64 mu4 <- mu * mu * mu * mu;
+            $ret Option[float64]::Some((g * mu4 * delta_rho) / (rho * rho * sigma * sigma * sigma));
+        }
+
+        $fn: pi_knudsen(lambda_mfp: float64, len_l: float64) -> Option[float64] {
+            $if (lambda_mfp < 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(lambda_mfp / len_l);
+        }
+
+        $fn: pi_strouhal(freq: float64, len_l: float64, u: float64) -> Option[float64] {
+            $if (freq < 0.0 || len_l < 0.0 || u == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((freq * len_l) / fabs(u));
+        }
+
+        $fn: pi_keulegan_carpenter(u0: float64, period: float64, diam: float64) -> Option[float64] {
+            $if (period < 0.0 || diam <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((fabs(u0) * period) / diam);
+        }
+
+        $fn: pi_euler_pressure(delta_p: float64, rho: float64, u: float64) -> Option[float64] {
+            $if (rho <= 0.0 || u == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(delta_p / (rho * u * u));
+        }
+
+        $fn: pi_cavitation(p_abs: float64, p_vapor: float64, rho: float64, u: float64) -> Option[float64] {
+            $if (rho <= 0.0 || u == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((p_abs - p_vapor) / (0.5 * rho * u * u));
+        }
+
+        $fn: pi_rossby(u: float64, f_cor: float64, len_l: float64) -> Option[float64] {
+            $if (f_cor == 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(fabs(u) / (fabs(f_cor) * len_l));
+        }
+
+        $fn: pi_ekman(nu: float64, omega: float64, len_l: float64) -> Option[float64] {
+            $if (nu < 0.0 || omega == 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(nu / (fabs(omega) * len_l * len_l));
+        }
+
+        $fn: pi_taylor(omega: float64, r_cyl: float64, nu: float64) -> Option[float64] {
+            $if (r_cyl < 0.0 || nu <= 0.0) { $ret Option[float64]::None; }
+            $var: float64 r4 <- r_cyl * r_cyl * r_cyl * r_cyl;
+            $ret Option[float64]::Some((4.0 * omega * omega * r4) / (nu * nu));
+        }
+
+        $fn: pi_prandtl(nu: float64, alpha: float64) -> Option[float64] {
+            $if (nu < 0.0 || alpha <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(nu / alpha);
+        }
+
+        $fn: pi_nusselt(h_conv: float64, len_l: float64, k_fluid: float64) -> Option[float64] {
+            $if (h_conv < 0.0 || len_l < 0.0 || k_fluid <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((h_conv * len_l) / k_fluid);
+        }
+
+        $fn: pi_biot(h_conv: float64, len_l: float64, k_solid: float64) -> Option[float64] {
+            $if (h_conv < 0.0 || len_l < 0.0 || k_solid <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((h_conv * len_l) / k_solid);
+        }
+
+        $fn: pi_fourier_thermal(alpha: float64, t_time: float64, len_l: float64) -> Option[float64] {
+            $if (alpha < 0.0 || t_time < 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((alpha * t_time) / (len_l * len_l));
+        }
+
+        $fn: pi_peclet_thermal(u: float64, len_l: float64, alpha: float64) -> Option[float64] {
+            $if (len_l < 0.0 || alpha <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((fabs(u) * len_l) / alpha);
+        }
+
+        $fn: pi_grashof(g: float64, beta_exp: float64, delta_t: float64, len_l: float64, nu: float64) -> Option[float64] {
+            $if (g < 0.0 || len_l < 0.0 || nu <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((g * beta_exp * fabs(delta_t) * len_l * len_l * len_l) / (nu * nu));
+        }
+
+        $fn: pi_rayleigh(g: float64, beta_exp: float64, delta_t: float64, len_l: float64, nu: float64, alpha: float64) -> Option[float64] {
+            $if (g < 0.0 || len_l < 0.0 || nu <= 0.0 || alpha <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((g * beta_exp * fabs(delta_t) * len_l * len_l * len_l) / (nu * alpha));
+        }
+
+        $fn: pi_archimedes(g: float64, len_l: float64, rho_f: float64, rho_p: float64, mu: float64) -> Option[float64] {
+            $if (g < 0.0 || len_l < 0.0 || rho_f < 0.0 || mu <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((g * len_l * len_l * len_l * rho_f * (rho_p - rho_f)) / (mu * mu));
+        }
+
+        $fn: pi_eckert(u: float64, cp: float64, delta_t: float64) -> Option[float64] {
+            $if (cp <= 0.0 || delta_t == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((u * u) / (cp * fabs(delta_t)));
+        }
+
+        $fn: pi_brinkman(mu: float64, u: float64, k_cond: float64, delta_t: float64) -> Option[float64] {
+            $if (mu < 0.0 || k_cond <= 0.0 || delta_t == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((mu * u * u) / (k_cond * fabs(delta_t)));
+        }
+
+        $fn: pi_graetz(d_hyd: float64, len_l: float64, re_num: float64, pr_num: float64) -> Option[float64] {
+            $if (d_hyd < 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((d_hyd / len_l) * re_num * pr_num);
+        }
+
+        $fn: pi_jakob(cp: float64, delta_t: float64, h_fg: float64) -> Option[float64] {
+            $if (cp <= 0.0 || h_fg <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((cp * fabs(delta_t)) / h_fg);
+        }
+
+        $fn: pi_stefan(cp: float64, delta_t: float64, h_f: float64) -> Option[float64] {
+            $if (cp <= 0.0 || h_f <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((cp * fabs(delta_t)) / h_f);
+        }
+
+        $fn: pi_schmidt(nu: float64, diff_d: float64) -> Option[float64] {
+            $if (nu < 0.0 || diff_d <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(nu / diff_d);
+        }
+
+        $fn: pi_sherwood(h_m: float64, len_l: float64, diff_d: float64) -> Option[float64] {
+            $if (h_m < 0.0 || len_l < 0.0 || diff_d <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((h_m * len_l) / diff_d);
+        }
+
+        $fn: pi_lewis(alpha: float64, diff_d: float64) -> Option[float64] {
+            $if (alpha < 0.0 || diff_d <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(alpha / diff_d);
+        }
+
+        $fn: pi_peclet_mass(u: float64, len_l: float64, diff_d: float64) -> Option[float64] {
+            $if (len_l < 0.0 || diff_d <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((fabs(u) * len_l) / diff_d);
+        }
+
+        $fn: pi_marangoni(dsigma_dt: float64, len_l: float64, delta_t: float64, mu: float64, alpha: float64) -> Option[float64] {
+            $if (len_l < 0.0 || mu <= 0.0 || alpha <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(((0.0 - dsigma_dt) * len_l * delta_t) / (mu * alpha));
+        }
+
+        $fn: pi_hartmann(b_mag: float64, len_l: float64, sigma_e: float64, mu: float64) -> Option[float64] {
+            $if (len_l < 0.0 || sigma_e < 0.0 || mu <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(fabs(b_mag) * len_l * sqrt(sigma_e / mu));
+        }
+
+        $fn: pi_magnetic_reynolds(sigma_e: float64, u: float64, len_l: float64) -> Option[float64] {
+            $if (sigma_e < 0.0 || len_l < 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some($VACUUM_MAGNETIC_PERMEABILITY * sigma_e * fabs(u) * len_l);
+        }
+
+        $fn: pi_alfven_mach(u: float64, rho: float64, b_mag: float64) -> Option[float64] {
+            $if (rho < 0.0 || b_mag == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((fabs(u) * sqrt($VACUUM_MAGNETIC_PERMEABILITY * rho)) / fabs(b_mag));
+        }
+
+        $fn: pi_stuart_interaction(sigma_e: float64, b_mag: float64, len_l: float64, rho: float64, u: float64) -> Option[float64] {
+            $if (sigma_e < 0.0 || len_l < 0.0 || rho <= 0.0 || u == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((sigma_e * b_mag * b_mag * len_l) / (rho * fabs(u)));
+        }
+
+        $fn: pi_lundquist(sigma_e: float64, v_alfven: float64, len_l: float64) -> Option[float64] {
+            $if (sigma_e < 0.0 || v_alfven < 0.0 || len_l < 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some($VACUUM_MAGNETIC_PERMEABILITY * sigma_e * v_alfven * len_l);
+        }
+
+        $fn: pi_dean(re_num: float64, diam: float64, r_curve: float64) -> Option[float64] {
+            $if (diam < 0.0 || r_curve <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(re_num * sqrt(diam / (2.0 * r_curve)));
+        }
+
+        $fn: pi_stokes_particle(rho_p: float64, d_p: float64, u: float64, mu: float64, len_l: float64) -> Option[float64] {
+            $if (rho_p < 0.0 || d_p < 0.0 || mu <= 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((rho_p * d_p * d_p * fabs(u)) / (18.0 * mu * len_l));
+        }
+
+        $fn: pi_darcy_friction(delta_p: float64, diam: float64, rho: float64, len_l: float64, u: float64) -> Option[float64] {
+            $if (diam < 0.0 || rho <= 0.0 || len_l <= 0.0 || u == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((2.0 * delta_p * diam) / (rho * len_l * u * u));
+        }
+
+        $fn: pi_bejan_fluid(delta_p: float64, len_l: float64, mu: float64, alpha: float64) -> Option[float64] {
+            $if (len_l < 0.0 || mu <= 0.0 || alpha <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((delta_p * len_l * len_l) / (mu * alpha));
+        }
+
+}
+
+# ============================================================================
+# §6.1 SI vs Gaussian-CGS EM (16 pairs) + §6.2 Optics/Plasma/Acoustics (14)
+# ============================================================================
+$struct: DimElectromagOptics {}
+
+$impl: DimElectromagOptics {
+    # [01] Electric charge q [C]
+    $fn: dim_charge() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_charge_cgs() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(3, 2), Rat64::new(0, 1), Rat64::new(1, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [02] Electric potential phi, V [V]
+    $fn: dim_electric_potential() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -3, -1, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_electric_potential_cgs() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(1, 2), Rat64::new(0, 1), Rat64::new(1, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [03] Electric field E [V/m]
+    $fn: dim_electric_field() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 1, -3, -1, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+    $fn: dim_electric_field_cgs() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(-1, 2), Rat64::new(0, 1), Rat64::new(1, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [04] Electric displacement D / Surface charge [C/m^2]
+    $fn: dim_electric_displacement() -> Dim13 {
+        $ret (Dim13::from_ints(-2, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+    $fn: dim_electric_displacement_cgs() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(-1, 2), Rat64::new(0, 1), Rat64::new(1, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [05] Magnetic flux density B [T]
+    $fn: dim_magnetic_flux_density() -> Dim13 {
+        $ret (Dim13::from_ints(0, 0, 1, -2, -1, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_Z);
+    }
+    $fn: dim_magnetic_flux_density_cgs() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(-1, 2), Rat64::new(0, 1), Rat64::new(1, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [06] Magnetic field strength H / Surface current [A/m]
+    $fn: dim_magnetic_field_h() -> Dim13 {
+        $ret (Dim13::from_ints(-1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_Z);
+    }
+    $fn: dim_magnetic_field_h_cgs() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(-1, 2), Rat64::new(0, 1), Rat64::new(1, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [07] Magnetic flux Phi_B [Wb]
+    $fn: dim_magnetic_flux() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -2, -1, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_magnetic_flux_cgs() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(3, 2), Rat64::new(0, 1), Rat64::new(1, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [08] Capacitance C [F]
+    $fn: dim_capacitance() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, -1, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_capacitance_cgs() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [09] Inductance L [H]
+    $fn: dim_inductance() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -2, -2, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_inductance_cgs() -> Dim13 {
+        $ret Dim13::from_ints(-1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [10] Resistance R / Impedance Z [Ohm]
+    $fn: dim_resistance() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -3, -2, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_resistance_cgs() -> Dim13 {
+        $ret Dim13::from_ints(-1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [11] Resistivity rho_e [Ohm*m]
+    $fn: dim_resistivity() -> Dim13 {
+        $ret Dim13::from_ints(3, 0, 1, -3, -2, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_resistivity_cgs() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [12] Permittivity eps0 [F/m]
+    $fn: dim_permittivity() -> Dim13 {
+        $ret Dim13::from_ints(-3, 0, -1, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_permittivity_cgs() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [13] Permeability mu0 [H/m]
+    $fn: dim_permeability() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, 1, -2, -2, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    $fn: dim_permeability_cgs() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [14] Electric dipole p [C*m]
+    $fn: dim_electric_dipole() -> Dim13 {
+        $ret (Dim13::from_ints(1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+    $fn: dim_electric_dipole_cgs() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(5, 2), Rat64::new(0, 1), Rat64::new(1, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [15] Poynting vector S [W/m^2]
+    $fn: dim_poynting_vector() -> Dim13 {
+        $ret (Dim13::from_ints(0, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0)).with_scale(StevensScale::RATIO).with_orient(SianoOrient::DIR_1_X);
+    }
+    $fn: dim_poynting_vector_cgs() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [16] Spectral noise density e_n [V/sqrt(Hz)]
+    $fn: dim_voltage_noise_psd() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(2, 1), Rat64::new(0, 1), Rat64::new(1, 1), Rat64::new(-5, 2), Rat64::new(-1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+    $fn: dim_voltage_noise_psd_cgs() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [17] Radiant flux Phi_e [W]
+    $fn: dim_radiant_flux() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [18] Luminous flux Phi_v [lm = cd*sr]
+    $fn: dim_luminous_flux() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0);
+    }
+
+    # [19] Radiant intensity I_e [W/sr]
+    $fn: dim_radiant_intensity() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -3, 0, 0, 0, 0, 0, -1, 0, 0, 0);
+    }
+
+    # [20] Luminous intensity I_v [cd]
+    $fn: dim_luminous_intensity() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0);
+    }
+
+    # [21] Irradiance E_e / Exitancy M_e [W/m^2]
+    $fn: dim_irradiance() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [22] Illuminance E_v [lx = lm/m^2]
+    $fn: dim_illuminance() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0);
+    }
+
+    # [23] Radiance L_e [W/(m^2*sr)]
+    $fn: dim_radiance() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -3, 0, 0, 0, 0, 0, -1, 0, 0, 0);
+    }
+
+    # [24] Luminance L_v [cd/m^2 = nit]
+    $fn: dim_luminance() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0);
+    }
+
+    # [25] Nonlinear susceptibility chi^(2) [m/V]
+    $fn: dim_chi2_nonlinear() -> Dim13 {
+        $ret Dim13::from_ints(-1, 0, -1, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [26] Nonlinear susceptibility chi^(3) [m^2/V^2]
+    $fn: dim_chi3_nonlinear() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, -2, 6, 2, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [27] Acoustic impedance Z_a (specific) [Pa*s/m = rayl]
+    $fn: dim_acoustic_impedance_spec() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [28] Acoustic wave impedance Z_w [Pa*s/m^3]
+    $fn: dim_acoustic_impedance_wave() -> Dim13 {
+        $ret Dim13::from_ints(-4, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [29] Fresnel number N_F [1]
+    $fn: dim_fresnel_number() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [30] Plasma parameter Lambda / Beta beta_p [1]
+    $fn: dim_plasma_beta_param() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+        # §6.1 [17] Verify eps0 * mu0 * c^2 == 1 and Z0 = sqrt(mu0 / eps0) dimensions are valid
+        $fn: check_em_vacuum_identities() -> bool {
+            $var: Dim13 eps0 <- DimElectromagOptics::dim_permittivity();
+            $var: Dim13 mu0 <- DimElectromagOptics::dim_permeability();
+            $var: Dim13 c <- DimMechanicsMaterials::dim_linear_velocity();
+            $var: Dim13 prod <- eps0.mul(mu0).mul(c.pow_int(2));
+            $var: Dim13 z0 <- mu0.div(eps0).pow_rat(Rat64::new(1, 2));
+            $var: Dim13 ohm <- DimElectromagOptics::dim_resistance();
+            $ret prod.is_dimensionless() && z0.eq_exponents(ohm);
+        }
+
+        # §6.2 [13] Fresnel number N_F = a^2 / (lambda * z)
+        $fn: pi_fresnel_number(radius_a: float64, wavelength: float64, z_dist: float64) -> Option[float64] {
+            $if (radius_a < 0.0 || wavelength <= 0.0 || z_dist <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((radius_a * radius_a) / (wavelength * z_dist));
+        }
+
+        # §6.2 [14] Plasma parameter Lambda & Plasma beta = 2 * mu0 * p / B^2
+        $fn: pi_plasma_beta(p_thermal: float64, b_mag: float64) -> Option[float64] {
+            $if (p_thermal < 0.0 || b_mag == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((2.0 * $VACUUM_MAGNETIC_PERMEABILITY * p_thermal) / (b_mag * b_mag));
+        }
+
+}
+
+# ============================================================================
+# §7 Quantum Mechanics, Atomic, Nuclear, Particle Physics & Astrophysics (14)
+# ============================================================================
+$struct: DimQuantumAstro {}
+
+$impl: DimQuantumAstro {
+    # [01] Wavefunction psi(x) in 3D [m^(-3/2)]
+    $fn: dim_wavefunction_3d() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(-3, 2), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [02] Scattering cross-section sigma_tot [m^2]
+    $fn: dim_scattering_cross_section() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [03] Differential cross-section dsigma/dOmega [m^2/sr]
+    $fn: dim_diff_cross_section() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0);
+    }
+
+    # [04] Luminosity (collider) L [m^-2*s^-1*ent]
+    $fn: dim_collider_luminosity() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+    }
+
+    # [05] Decay rate Gamma vs Lifetime tau [s^-1]
+    $fn: dim_decay_rate() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [06] Scalar / Gauge / Spinor field (SI ratio note) [GeV..GeV^(3/2)]
+    $fn: dim_qft_field_dimensionless_si() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [07] Fermi coupling G_F [J*m^3]
+    $fn: dim_fermi_coupling_gf() -> Dim13 {
+        $ret Dim13::from_ints(5, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [08] Chiral condensates / Nucleon mass [kg]
+    $fn: dim_chiral_condensate_nucleon() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [09] Hubble parameter H0 [s^-1]
+    $fn: dim_hubble_parameter() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [10] Critical density rho_c [kg/m^3]
+    $fn: dim_critical_density_universe() -> Dim13 {
+        $ret Dim13::from_ints(-3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [11] Jeans mass M_J [kg]
+    $fn: dim_jeans_mass() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [12] Eddington luminosity L_Edd [W]
+    $fn: dim_eddington_luminosity() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [13] Schwarzschild radius r_s [m]
+    $fn: dim_schwarzschild_radius() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [14] Hawking temperature T_H [K]
+    $fn: dim_hawking_temperature() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+        # §7 Compute natural-unit energy exponent E^n_E for any Q^13 dimension
+        $fn: natural_energy_exponent(d: Dim13) -> Rat64 {
+            $ret AdvancedDimTheory::to_natural_hep_energy_exp(d);
+        }
+
+        # §7 Compute wavefunction dimension in arbitrary d spatial dimensions: L^(-d/2)
+        $fn: dim_wavefunction_nd(spatial_d: int64) -> Dim13 {
+            $var: Dim13 out <- Dim13::zero();
+            out.e[0] <- Rat64::new(0 - spatial_d, 2);
+            $ret out;
+        }
+
+}
+
+# ============================================================================
+# §8 Chemistry, Kinetics, Electrochemistry, Catalysis & Surface Science (15)
+# ============================================================================
+$struct: DimChemistry {}
+
+$impl: DimChemistry {
+    # [01] Molar concentration [X] [mol/m^3]
+    $fn: dim_molar_concentration() -> Dim13 {
+        $ret Dim13::from_ints(-3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [02] Molality b_i [mol/kg]
+    $fn: dim_molality() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, -1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [03] n-th order rate constant k_2 (n=2) [m^3/(mol*s)]
+    $fn: dim_rate_const_2nd() -> Dim13 {
+        $ret Dim13::from_ints(3, 0, 0, -1, 0, 0, -1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [04] 0-th order rate constant k_0 [mol/(m^3*s)]
+    $fn: dim_rate_const_0th() -> Dim13 {
+        $ret Dim13::from_ints(-3, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [05] Catalytic activity / kat [kat = mol/s]
+    $fn: dim_catalytic_activity() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [06] Chemical potential mu_i / Molar Gibbs [J/mol]
+    $fn: dim_chemical_potential() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -2, 0, 0, -1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [07] Faraday constant F = N_A * e [C/mol]
+    $fn: dim_faraday_constant() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 1, 1, 0, -1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [08] Molar ionic conductivity Lambda_m [S*m^2/mol]
+    $fn: dim_molar_ionic_conductivity() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, -1, 3, 2, 0, -1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [09] Electrophoretic mobility mu_e [m^2/(V*s)]
+    $fn: dim_electrophoretic_mobility() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, -1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [10] Specific surface area a_BET [m^2/kg]
+    $fn: dim_specific_surface_area() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [11] Langmuir adsorption constant K_L [Pa^-1]
+    $fn: dim_langmuir_k() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, -1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [12] Damkohler I (Da_I) [1]
+    $fn: dim_damkohler_1() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [13] Damkohler II (Da_II) [1]
+    $fn: dim_damkohler_2() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [14] Thiele modulus phi [1]
+    $fn: dim_thiele_modulus() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [15] Hatta number Ha [1]
+    $fn: dim_hatta_number() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+        # §8 [03b] General n-th order reaction rate constant: N^(1-n) * L^(3n-3) * T^-1
+        $fn: dim_rate_const_nth(order_n: Rat64) -> Dim13 {
+            $var: Rat64 one <- Rat64::one();
+            $var: Rat64 three <- Rat64::from_int(3);
+            $var: Arr[Rat64:13] e <- [Rat64 { num: 0, den: 1 }; 13];
+            e[0] <- three.mul(order_n.sub(one));
+            e[3] <- Rat64::from_int(-1);
+            e[6] <- one.sub(order_n);
+            $ret Dim13 { e: e, scale: StevensScale::RATIO, orient: SianoOrient::SCALAR_1_0 };
+        }
+
+        # §8 [12..15] Chemical engineering Pi-groups: Da_I, Da_II, Thiele phi, Hatta Ha
+        $fn: pi_damkohler_1(k1: float64, tau_res: float64) -> Option[float64] {
+            $if (k1 < 0.0 || tau_res < 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(k1 * tau_res);
+        }
+
+        $fn: pi_damkohler_2(k1: float64, len_l: float64, diff_d: float64) -> Option[float64] {
+            $if (k1 < 0.0 || len_l < 0.0 || diff_d <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((k1 * len_l * len_l) / diff_d);
+        }
+
+        $fn: pi_thiele_modulus(len_l: float64, k1: float64, d_eff: float64) -> Option[float64] {
+            $if (len_l < 0.0 || k1 < 0.0 || d_eff <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(len_l * sqrt(k1 / d_eff));
+        }
+
+        $fn: pi_hatta_number(k1: float64, d_a: float64, k_l: float64) -> Option[float64] {
+            $if (k1 < 0.0 || d_a < 0.0 || k_l <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(sqrt(k1 * d_a) / k_l);
+        }
+
+}
+
+# ============================================================================
+# §9 Pure & Applied Mathematics, Probability, Stochastic Calculus & Control Theory (12 rows)
+# ============================================================================
+$struct: DimMathProbControl {}
+
+$impl: DimMathProbControl {
+    # [01] Probability P(A) / CDF F_X(x): strictly dimensionless 1
+    $fn: dim_probability() -> Dim13 {
+        $ret Dim13::zero();
+    }
+
+    # [02] Probability density p_X(x): [X]^-1
+    $fn: dim_pdf(x: Dim13) -> Dim13 {
+        $ret x.pow_int(-1);
+    }
+
+    # [03] k-th Moment mu_k / Cumulant kappa_k: [X]^k
+    $fn: dim_moment_k(x: Dim13, k: int64) -> Dim13 {
+        $ret x.pow_int(k);
+    }
+
+    # [04] Skewness / Kurtosis: dimensionless shape invariants 1
+    $fn: dim_skewness_kurtosis() -> Dim13 {
+        $ret Dim13::zero();
+    }
+
+    # [05a] Covariance Cov(X, Y): [X] * [Y]
+    $fn: dim_covariance(x: Dim13, y: Dim13) -> Dim13 {
+        $ret x.mul(y);
+    }
+
+    # [05b] Regression slope beta_{Y|X}: [Y] * [X]^-1
+    $fn: dim_regression_slope(x: Dim13, y: Dim13) -> Dim13 {
+        $ret y.div(x);
+    }
+
+    # [06] Fisher Information I(theta): [theta]^-2
+    $fn: dim_fisher_information(theta: Dim13) -> Dim13 {
+        $ret theta.pow_int(-2);
+    }
+
+    # [07] Differential Entropy h(X): carries log scale shift +ln(a) under X -> a*X
+    $fn: diff_entropy_scale_shift(h_old: float64, scale_a: float64) -> Option[float64] {
+        $if (scale_a <= 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(h_old + num_log(scale_a));
+    }
+
+    # [08] Wiener process W_t / dW_t: T^(1/2)
+    $fn: dim_wiener_process() -> Dim13 {
+        $ret Dim13::base(BaseDim13::T).pow_rat(Rat64::new(1, 2));
+    }
+
+    # [09] Ito SDE diffusion coeff b(X_t, t): [X] * T^(-1/2)
+    $fn: dim_ito_diffusion(x: Dim13) -> Dim13 {
+        $ret x.mul(Dim13::base(BaseDim13::T).pow_rat(Rat64::new(-1, 2)));
+    }
+
+    # [10] Lyapunov exponent lambda_max: T^-1
+    $fn: dim_lyapunov_exponent() -> Dim13 {
+        $ret Dim13::base(BaseDim13::T).pow_int(-1);
+    }
+
+    # [11] PID Gains (K_p = [u]/[e], K_i = [u]/([e]*T), K_d = [u]*T/[e])
+    $fn: dim_pid_kp(u: Dim13, err: Dim13) -> Dim13 { $ret u.div(err); }
+    $fn: dim_pid_ki(u: Dim13, err: Dim13) -> Dim13 { $ret u.div(err.mul(Dim13::base(BaseDim13::T))); }
+    $fn: dim_pid_kd(u: Dim13, err: Dim13) -> Dim13 { $ret u.mul(Dim13::base(BaseDim13::T)).div(err); }
+
+    # [12] Transfer function G(s): [Y]/[U] vs Impulse response g(t): ([Y]/[U]) * T^-1
+    $fn: dim_transfer_function(y: Dim13, u: Dim13) -> Dim13 {
+        $ret y.div(u);
+    }
+
+    $fn: dim_impulse_response(y: Dim13, u: Dim13) -> Dim13 {
+        $ret y.div(u).mul(Dim13::base(BaseDim13::T).pow_int(-1));
+    }
+}
+
+# ============================================================================
+# §10 Biology, Medicine, Biophysics, Pharmacology & Ecology (14)
+# ============================================================================
+$struct: DimBiologyMedicine {}
+
+$impl: DimBiologyMedicine {
+    # [01] Basal metabolic rate (Kleiber B0*M^3/4) [W]
+    $fn: dim_basal_metabolic_rate() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [02] Enzyme V_max [mol/(m^3*s)]
+    $fn: dim_enzyme_vmax() -> Dim13 {
+        $ret Dim13::from_ints(-3, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [03] Catalytic efficiency k_cat / K_m [m^3/(mol*s)]
+    $fn: dim_catalytic_efficiency() -> Dim13 {
+        $ret Dim13::from_ints(3, 0, 0, -1, 0, 0, -1, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [04] Specific membrane capacitance C_m [F/m^2]
+    $fn: dim_membrane_capacitance_spec() -> Dim13 {
+        $ret Dim13::from_ints(-4, 0, -1, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [05] Womersley number alpha_W [1]
+    $fn: dim_womersley_number() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [06] Vascular resistance (Wood unit) [Pa*s/m^3]
+    $fn: dim_vascular_resistance() -> Dim13 {
+        $ret Dim13::from_ints(-4, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [07] Pharmacokinetic Clearance CL [m^3/s]
+    $fn: dim_pk_clearance() -> Dim13 {
+        $ret Dim13::from_ints(3, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [08] Volume of distribution V_d [m^3]
+    $fn: dim_volume_distribution() -> Dim13 {
+        $ret Dim13::from_ints(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [09] Exposure AUC_0->inf [kg*s/m^3]
+    $fn: dim_pk_auc() -> Dim13 {
+        $ret Dim13::from_ints(-3, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [10] Basic reproduction number R0 [1]
+    $fn: dim_basic_reproduction_r0() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [11] Herd immunity threshold p_c [1]
+    $fn: dim_herd_immunity_pc() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [12] Genome / Sequence length [bp (ent)]
+    $fn: dim_genome_length() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+    }
+
+    # [13] Net Primary Productivity (NPP) [kg/(m^2*s)]
+    $fn: dim_net_primary_productivity() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [14] Radiological Absorbed/Equiv Dose D, H [Gy / Sv = J/kg]
+    $fn: dim_radiological_dose() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+        # §10 [05] Womersley number alpha_W = R * sqrt(omega / nu)
+        $fn: pi_womersley_alpha(r_artery: float64, omega: float64, nu_visc: float64) -> Option[float64] {
+            $if (r_artery < 0.0 || omega < 0.0 || nu_visc <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(r_artery * sqrt(omega / nu_visc));
+        }
+
+        # §10 [10..11] Basic reproduction number R0 = beta / gamma_rec & Herd immunity p_c = 1 - 1/R0
+        $fn: pi_r0_and_herd_immunity(beta_rate: float64, gamma_rec: float64) -> Option[PairF64] {
+            $if (beta_rate < 0.0 || gamma_rec <= 0.0) { $ret Option[PairF64]::None; }
+            $var: float64 r0 <- beta_rate / gamma_rec;
+            $var: float64 pc <- 0.0;
+            $if (r0 > 1.0) { pc <- 1.0 - (1.0 / r0); }
+            $ret Option[PairF64]::Some(PairF64 { a: r0, b: pc });
+        }
+
+        # §10 [08] Pharmacokinetic half-life t_1/2 = ln(2) * V_d / CL [T]
+        $fn: pk_half_life(v_d: float64, cl: float64) -> Option[float64] {
+            $if (v_d < 0.0 || cl <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(($NATURAL_LOGARITHM_OF_2 * v_d) / cl);
+        }
+
+}
+
+# ============================================================================
+# §11 Geography, Geodesy, GIS, Hydrology, Seismology & Climate Science (17)
+# ============================================================================
+$struct: DimGeoClimate {}
+
+$impl: DimGeoClimate {
+    # [01] Geodetic latitude / longitude (phi, lam) [rad]
+    $fn: dim_geodetic_lat_lon() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0);
+    }
+
+    # [02] Meridional / Prime vertical radius R_M, R_N [m]
+    $fn: dim_earth_curvature_radius() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [03] Raster Ground Sample Distance GSD [m/px]
+    $fn: dim_raster_gsd() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0);
+    }
+
+    # [04] Map scale ratio S_map [1]
+    $fn: dim_map_scale_ratio() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [05] Topographic terrain slope G_slope [m_perp/m]
+    $fn: dim_terrain_slope() -> Dim13 {
+        $ret Dim13::from_ints(-1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [06] Drainage density D_d [m^-1]
+    $fn: dim_drainage_density() -> Dim13 {
+        $ret Dim13::from_ints(-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [07] Darcy hydraulic conductivity K_h [m/s]
+    $fn: dim_hydraulic_conductivity() -> Dim13 {
+        $ret Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [08] Aquifer transmissivity T_aq [m*m_perp/s]
+    $fn: dim_aquifer_transmissivity() -> Dim13 {
+        $ret Dim13::from_ints(1, 1, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [09] Manning roughness n [s/m^(1/3)]
+    $fn: dim_manning_roughness() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(-1, 3), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(1, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [10] Shields parameter theta_Sh [1]
+    $fn: dim_shields_parameter() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [11] Seismic moment M0 [N*m]
+    $fn: dim_seismic_moment() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [12] Environmental lapse rate Gamma_atm [K/m_perp]
+    $fn: dim_environmental_lapse_rate() -> Dim13 {
+        $ret Dim13::from_ints(0, -1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [13] Ertel Potential Vorticity q_PV [K*m^2/(kg*s)]
+    $fn: dim_ertel_potential_vorticity() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, -1, -1, 0, 1, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [14] Burger number Bu [1]
+    $fn: dim_burger_number() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [15] Gradient Richardson Ri_g [1]
+    $fn: dim_gradient_richardson() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [16] Radiative forcing Delta F [W/m^2]
+    $fn: dim_radiative_forcing() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [17] Ozone column (Dobson Unit) [mol/m^2]
+    $fn: dim_ozone_column_du() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+    }
+
+        # §11 [09] Manning SI-to-US-customary conversion factor = (1 / 0.3048)^(1/3) ~ 1.48592
+        $fn: manning_us_conversion_factor() -> float64 {
+            $ret num_cbrt(1.0 / 0.3048);
+        }
+
+        # §11 [10] Shields parameter theta_Sh = tau_b / ((rho_s - rho_f) * g * d_p)
+        $fn: pi_shields_parameter(tau_b: float64, rho_s: float64, rho_f: float64, g: float64, d_p: float64) -> Option[float64] {
+            $var: float64 dr <- rho_s - rho_f;
+            $if (dr <= 0.0 || g <= 0.0 || d_p <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(tau_b / (dr * g * d_p));
+        }
+
+        # §11 [14] Burger number Bu = (N_BV * H / (f_0 * L))^2
+        $fn: pi_burger_number(n_bv: float64, height_h: float64, f0: float64, len_l: float64) -> Option[float64] {
+            $if (f0 == 0.0 || len_l <= 0.0) { $ret Option[float64]::None; }
+            $var: float64 r <- (n_bv * height_h) / (f0 * len_l);
+            $ret Option[float64]::Some(r * r);
+        }
+
+        # §11 [15] Gradient Richardson Ri_g = N_BV^2 / (du/dz)^2
+        $fn: pi_gradient_richardson(n_bv: float64, du_dz: float64) -> Option[float64] {
+            $if (du_dz == 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some((n_bv * n_bv) / (du_dz * du_dz));
+        }
+
+}
+
+# ============================================================================
+# §12 Computing, Information Theory, ML/DL Scaling & Quantum Computing (14)
+# ============================================================================
+$struct: DimComputingAi {}
+
+$impl: DimComputingAi {
+    # [01] Shannon Entropy H(X) / Mutual Info [bit]
+    $fn: dim_shannon_entropy() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
+    }
+
+    # [02] Channel capacity C_ch / Bandwidth [bit/s]
+    $fn: dim_channel_capacity() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1, 0, 0);
+    }
+
+    # [03] Spectral efficiency eta_spec = C_ch / W [bit]
+    $fn: dim_spectral_efficiency() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
+    }
+
+    # [04] Landauer erasure energy per bit [J/bit]
+    $fn: dim_landauer_erasure() -> Dim13 {
+        $ret Dim13::from_ints(2, 0, 1, -2, 0, 0, 0, 0, 0, 0, -1, 0, 0);
+    }
+
+    # [05] Compute operation throughput pi [FLOP/s]
+    $fn: dim_compute_throughput() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+    }
+
+    # [06] Arithmetic Intensity & Roofline ridge [FLOP/bit]
+    $fn: dim_arithmetic_intensity() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 1, 0);
+    }
+
+    # [07] Memory / Network Bandwidth beta_BW [bit/s]
+    $fn: dim_memory_bandwidth() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1, 0, 0);
+    }
+
+    # [08] Bandwidth-Delay Product (BDP) [bit]
+    $fn: dim_bandwidth_delay_product() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
+    }
+
+    # [09] Energy Efficiency (FLOP/J) [FLOP/J]
+    $fn: dim_energy_efficiency_flop_j() -> Dim13 {
+        $ret Dim13::from_ints(-2, 0, -1, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+    }
+
+    # [10] Little's Law Queue Length L_q [req (ent)]
+    $fn: dim_littles_law_queue() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+    }
+
+    # [11] Chinchilla Compute Budget 6ND [FLOP (ent)]
+    $fn: dim_chinchilla_budget() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+    }
+
+    # [12] KV-Cache Footprint [bit]
+    $fn: dim_kv_cache_footprint() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0);
+    }
+
+    # [13] Model FLOPs Utilization (MFU) [1]
+    $fn: dim_model_flops_utilization() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [14] Qubit coherence T1, T2 [s]
+    $fn: dim_qubit_coherence_time() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+        # §12 [06, 08, 11..13] Roofline ridge, BDP, Chinchilla 6ND, KV-cache bits, and MFU
+        $fn: eval_roofline_ridge_and_intensity(pi_peak: float64, bw_bit_s: float64, flops: float64, bits_moved: float64) -> Option[PairF64] {
+            $if (pi_peak <= 0.0 || bw_bit_s <= 0.0 || flops < 0.0 || bits_moved <= 0.0) { $ret Option[PairF64]::None; }
+            $ret Option[PairF64]::Some(PairF64 { a: pi_peak / bw_bit_s, b: flops / bits_moved });
+        }
+
+        $fn: eval_bdp_bits(bw_bit_s: float64, rtt_s: float64) -> Option[float64] {
+            $if (bw_bit_s < 0.0 || rtt_s < 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(bw_bit_s * rtt_s);
+        }
+
+        $fn: eval_chinchilla_flops(n_params: float64, d_tokens: float64) -> Option[float64] {
+            $if (n_params < 0.0 || d_tokens < 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(6.0 * n_params * d_tokens);
+        }
+
+        $fn: eval_kv_cache_bits(n_layers: uint64, n_kv_heads: uint64, head_dim: uint64, seq_len: uint64, bits_per_elem: uint64) -> uint64 {
+            $ret 2 * n_layers * n_kv_heads * head_dim * seq_len * bits_per_elem;
+        }
+
+        $fn: eval_mfu(observed_flops_s: float64, peak_flops_s: float64) -> Option[float64] {
+            $if (observed_flops_s < 0.0 || peak_flops_s <= 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(observed_flops_s / peak_flops_s);
+        }
+
+}
+
+# ============================================================================
+# §13 Economics, Quantitative Finance, Operations & Cloud/AI Unit Economics (10)
+# ============================================================================
+$struct: DimEconomicsFinance {}
+
+$impl: DimEconomicsFinance {
+    # [01] Asset Price S_t / Option Value V [USD]
+    $fn: dim_asset_price() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+    }
+
+    # [02] Interest / Discount / Hazard Rate [s^-1]
+    $fn: dim_interest_rate() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [03] Return Volatility sigma [s^(-1/2)]
+    $fn: dim_return_volatility() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(-1, 2), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [04] Sharpe Ratio / Information Ratio [s^(-1/2)]
+    $fn: dim_sharpe_ratio() -> Dim13 {
+        $ret Dim13::from_rats(Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(-1, 2), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1));
+    }
+
+    # [05] Option Delta dV/dS [1]
+    $fn: dim_option_delta() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [06] Option Theta dV/dt [USD/s]
+    $fn: dim_option_theta() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+    }
+
+    # [07] Option Rho dV/dr [USD*s]
+    $fn: dim_option_rho() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+    }
+
+    # [08] Price Elasticity of Demand [1]
+    $fn: dim_price_elasticity() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    }
+
+    # [09] AI Inference Token Price [USD/token]
+    $fn: dim_ai_token_price() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 1);
+    }
+
+    # [10] Energy-Adjusted AI Cost [USD/token]
+    $fn: dim_energy_adjusted_token_cost() -> Dim13 {
+        $ret Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 1);
+    }
+
+        # §13 Verify Black-Scholes PDE terms Theta, (1/2)sigma^2*S^2*Gamma, r*S*Delta, r*V all have dimension [V T^-1]
+        $fn: check_black_scholes_pde_homogeneous() -> bool {
+            $var: Dim13 s <- DimEconomicsFinance::dim_asset_price();
+            $var: Dim13 sig <- DimEconomicsFinance::dim_return_volatility();
+            $var: Dim13 r <- DimEconomicsFinance::dim_interest_rate();
+            $var: Dim13 theta <- DimEconomicsFinance::dim_option_theta();
+            $var: Dim13 gamma <- Dim13::base(BaseDim13::V).pow_int(-1);
+            $var: Dim13 t2 <- sig.pow_int(2).mul(s.pow_int(2)).mul(gamma);
+            $var: Dim13 t3 <- r.mul(s);
+            $var: Dim13 t4 <- r.mul(s);
+            $var: Arr[Dim13:4] terms <- [theta, t2, t3, t4];
+            $ret BuckinghamEngine13::check_terms_homogeneous(terms.slice(0, 4));
+        }
+
+        # §13 Multi-period Sharpe ratio horizon scaling S(T) = S_1 * sqrt(T)
+        $fn: sharpe_horizon_scale(sharpe_annual: float64, horizon_years: float64) -> Option[float64] {
+            $if (horizon_years < 0.0) { $ret Option[float64]::None; }
+            $ret Option[float64]::Some(sharpe_annual * sqrt(horizon_years));
+        }
+
+}
+
+# ============================================================================
+# §14 Worked End-to-End Matrix-Nullspace Derivations (21) & Unit Synthesis
+# ============================================================================
+$struct: WorkedDerivations14 {}
+
+$impl: WorkedDerivations14 {
+    # [01] 1. Simple Pendulum Period (Mechanics) | expected rank=3, nullity=1
+    $fn: derive_01_pendulum_period() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # l
+        cols.push(Dim13::from_ints(1, 0, 0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # g
+        cols.push(Dim13::from_ints(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # m
+        cols.push(Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # t_p
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [02] 2. Taylor-Sedov Blast Wave Radius (Explosion Physics) | expected rank=3, nullity=1
+    $fn: derive_02_sedov_taylor_blast() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(2, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # E_0
+        cols.push(Dim13::from_ints(-3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # rho_0
+        cols.push(Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # t
+        cols.push(Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # R
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [03] 3. Kolmogorov -5/3 Turbulence Spectrum (Turbulence) | expected rank=2, nullity=1
+    $fn: derive_03_kolmogorov_spectrum() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(2, 0, 0, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # eps
+        cols.push(Dim13::from_ints(-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # k
+        cols.push(Dim13::from_ints(3, 0, 0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # E_k
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [04] 4. Steady Incompressible Pipe/Sphere Drag (Fluid Mechanics) | expected rank=3, nullity=2
+    $fn: derive_04_pipe_sphere_drag() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(-3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # rho
+        cols.push(Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # u
+        cols.push(Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # D
+        cols.push(Dim13::from_ints(-1, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # mu
+        cols.push(Dim13::from_ints(1, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # F_D
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [05] 5. Gravity-Capillary Deep-Water Dispersion (Wave Hydrodynamics) | expected rank=3, nullity=2
+    $fn: derive_05_gravity_capillary_waves() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(1, 0, 0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # g
+        cols.push(Dim13::from_ints(-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # k
+        cols.push(Dim13::from_ints(-3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # rho
+        cols.push(Dim13::from_ints(0, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # sigma
+        cols.push(Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # omega
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [06] 6. Planck Mass & Planck Length Synthesis (Quantum Gravity) | expected rank=3, nullity=2
+    $fn: derive_06_planck_mass_length() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(2, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # hbar
+        cols.push(Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # c
+        cols.push(Dim13::from_ints(3, 0, -1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # G
+        cols.push(Dim13::from_ints(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # m_P
+        cols.push(Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # ell_P
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [07] 7. Bekenstein-Hawking Black Hole Temperature (Relativistic QFT) | expected rank=4, nullity=2
+    $fn: derive_07_hawking_temperature() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(2, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # hbar
+        cols.push(Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # c
+        cols.push(Dim13::from_ints(3, 0, -1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # G
+        cols.push(Dim13::from_ints(2, 0, 1, -2, 0, -1, 0, 0, 0, 0, 0, 0, 0)); # k_B
+        cols.push(Dim13::from_ints(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # M_bh
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)); # T_H
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [08] 8. Bohr Atomic Radius (Atomic Physics) | expected rank=4, nullity=1
+    $fn: derive_08_bohr_atomic_radius() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(-3, 0, -1, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0)); # eps0
+        cols.push(Dim13::from_ints(2, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # hbar
+        cols.push(Dim13::from_ints(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # m_e
+        cols.push(Dim13::from_ints(0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0)); # e_q
+        cols.push(Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # a_0
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [09] 9. Stefan-Boltzmann Blackbody T^4 Law (Radiation Thermo) | expected rank=4, nullity=1
+    $fn: derive_09_stefan_boltzmann_law() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(2, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # hbar
+        cols.push(Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # c
+        cols.push(Dim13::from_ints(2, 0, 1, -2, 0, -1, 0, 0, 0, 0, 0, 0, 0)); # k_B
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)); # T
+        cols.push(Dim13::from_ints(0, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # j_star
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [10] 10. Larmor Accelerated Charge Radiation (Electrodynamics) | expected rank=4, nullity=1
+    $fn: derive_10_larmor_radiation() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0)); # q
+        cols.push(Dim13::from_ints(1, 0, 0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # a
+        cols.push(Dim13::from_ints(-3, 0, -1, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0)); # eps0
+        cols.push(Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # c
+        cols.push(Dim13::from_ints(2, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # P_rad
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [11] 11. Hagen-Poiseuille Pipe Resistance (Viscous Flow) | expected rank=3, nullity=1
+    $fn: derive_11_hagen_poiseuille_resistance() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(-1, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # mu
+        cols.push(Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # R
+        cols.push(Dim13::from_ints(3, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # Q
+        cols.push(Dim13::from_ints(-2, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # dp_dx
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [12] 12. Griffith Brittle Fracture Stress (Solid Mechanics) | expected rank=2, nullity=2
+    $fn: derive_12_griffith_fracture() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(-1, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # E
+        cols.push(Dim13::from_ints(0, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # gamma_s
+        cols.push(Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # a
+        cols.push(Dim13::from_ints(-1, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # sigma_f
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [13] 13. 2nd-Order Chemical Half-Life (Reaction Kinetics) | expected rank=2, nullity=1
+    $fn: derive_13_second_order_half_life() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(3, 0, 0, -1, 0, 0, -1, 0, 0, 0, 0, 0, 0)); # k_2
+        cols.push(Dim13::from_ints(-3, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0)); # C_0
+        cols.push(Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # t_half
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [14] 14. Kleiber Mammalian Beat Invariant (Biophysics) | expected rank=3, nullity=1
+    $fn: derive_14_kleiber_heartbeat() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # f_hr
+        cols.push(Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # tau_life
+        cols.push(Dim13::from_ints(0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # M_b
+        cols.push(Dim13::from_ints(2, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # B_met
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [15] 15. Seismic Shear-Wave Velocity (Geophysics) | expected rank=2, nullity=1
+    $fn: derive_15_seismic_shear_velocity() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(-1, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # mu_s
+        cols.push(Dim13::from_ints(-3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # rho
+        cols.push(Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # v_s
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [16] 16. Open-Channel Chezy Flow (Anisotropic Huntley) | expected rank=3, nullity=1
+    $fn: derive_16_chezy_open_channel_huntley() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(0, 1, 0, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # g_z
+        cols.push(Dim13::from_ints(0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # R_z
+        cols.push(Dim13::from_ints(-1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # S_zx
+        cols.push(Dim13::from_ints(1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # u_x
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [17] 17. Shannon-Hartley Thermal SNR Ratio (Information Theory) | expected rank=3, nullity=1
+    $fn: derive_17_shannon_hartley_snr() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(2, 0, 1, -2, 0, -1, 0, 0, 0, 0, 0, 0, 0)); # k_B
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)); # T_n
+        cols.push(Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # W_bw
+        cols.push(Dim13::from_ints(2, 0, 1, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # P_sig
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [18] 18. Landauer Bit-Erasure Work (Thermocomputing) | expected rank=3, nullity=1
+    $fn: derive_18_landauer_erasure_work() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(2, 0, 1, -2, 0, -1, 0, 0, 0, 0, -1, 0, 0)); # k_BL
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)); # T
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0)); # I_bit
+        cols.push(Dim13::from_ints(2, 0, 1, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # E_er
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [19] 19. Roofline Compute Ridge Balance (Computer Arch.) | expected rank=3, nullity=2
+    $fn: derive_19_roofline_ridge_balance() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1, 0)); # pi_peak
+        cols.push(Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1, 0, 0)); # beta_bw
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0)); # N_flops
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0)); # N_bytes
+        cols.push(Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # t_exec
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [20] 20. Black-Scholes Volatility Diffusion (Quant. Finance) | expected rank=2, nullity=2
+    $fn: derive_20_black_scholes_diffusion() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)); # S
+        cols.push(Dim13::from_rats(Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(-1, 2), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1), Rat64::new(0, 1))); # sigma_v
+        cols.push(Dim13::from_ints(0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # dt
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)); # sigma_dS
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # [21] 21. Bettencourt-West Urban Infrastructure Length (Urban Geography) | expected rank=2, nullity=2
+    $fn: derive_21_urban_infrastructure_length() -> PiKernel13 {
+        $var: $list[Dim13] cols <- [];
+        cols.push(Dim13::from_ints(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # A_city
+        cols.push(Dim13::from_ints(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0)); # N_pop
+        cols.push(Dim13::from_ints(-2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0)); # rho_0
+        cols.push(Dim13::from_ints(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)); # L_infra
+        $ret BuckinghamEngine13::nullspace_q13_list(cols);
+    }
+
+    # §14.2 Step-by-Step Protocol: Synthesize Thermodynamic-Economic Compute Efficiency Units
+    # Inputs: pi_ops [C T^-1], E_tot [M L^2 T^-2], K_USD [V], dt [T]
+    # Targets: FLOP/J [C M^-1 L^-2 T^2], FLOP/USD [C V^-1], USD*J/FLOP [V M L^2 T^-2 C^-1]
+    $fn: synthesize_compute_efficiency_units() -> SyntheticUnitSpec {
+        $var: Dim13 n_ops <- Dim13::base(BaseDim13::C);
+        $var: Dim13 e_tot <- DimMechanicsMaterials::dim_energy_work();
+        $var: Dim13 flop_per_j <- n_ops.div(e_tot);
+        $ret SyntheticUnitSpec {
+            dim: flop_per_j,
+            is_coherent: true,
+            si7_collision: CollisionKind::DIMENSIONLESS_SI7_COLLAPSE,
+            q13_collision: CollisionKind::NONE
+        };
+    }
+
+    $fn: eval_compute_efficiency_metrics(pi_ops: float64, dt_s: float64, e_tot_j: float64, cost_usd: float64) -> Option[TripleF64] {
+        $if (pi_ops < 0.0 || dt_s <= 0.0 || e_tot_j <= 0.0 || cost_usd <= 0.0) { $ret Option[TripleF64]::None; }
+        $var: float64 n_ops <- pi_ops * dt_s;
+        $if (n_ops <= 0.0) { $ret Option[TripleF64]::None; }
+        $var: float64 flop_per_j <- n_ops / e_tot_j;
+        $var: float64 flop_per_usd <- n_ops / cost_usd;
+        $var: float64 ece_usd_j_per_flop <- (cost_usd * e_tot_j) / n_ops;
+        $ret Option[TripleF64]::Some(TripleF64 { a: flop_per_j, b: flop_per_usd, c: ece_usd_j_per_flop });
+    }
+}
+
+# ============================================================================
+# §15 Exhaustive Dimensional Collisions, Ambiguities & Anti-Patterns (16 Rows)
+# ============================================================================
+$struct: CollisionDiagnostics15 {}
+
+$impl: CollisionDiagnostics15 {
+    # Classify whether two distinct Q^13 quantities collide under coarse SI7 projection
+    $fn: detect_si7_collision(a: Dim13, b: Dim13) -> CollisionKind {
+        $var: Dim7 sa <- DimProjections::project_si7(a);
+        $var: Dim7 sb <- DimProjections::project_si7(b);
+        $var: bool eq_si7 <- true;
+        $var: uint64 i <- 0;
+        $while (i < 7) {
+            $if (!sa.e[i].eq(sb.e[i])) { eq_si7 <- false; $break; }
+            i <- i + 1;
+        }
+        $if (!eq_si7) {
+            $var: uint64 f <- 0;
+            $while (f < 13) {
+                $if (a.e[f].den != 1 || b.e[f].den != 1) { $ret CollisionKind::MANNING_EMPIRICAL_FRACTION; }
+                f <- f + 1;
+            }
+            $ret CollisionKind::NONE;
+        }
+        $if (a.eq(b)) { $ret CollisionKind::NONE; }
+        $if (a.scale == StevensScale::INTERVAL_AFFINE || b.scale == StevensScale::INTERVAL_AFFINE) {
+            $ret CollisionKind::AFFINE_ORIGIN_TRAP;
+        }
+        $if (sa.e[1].num == 1 && sa.e[0].num == 2 && sa.e[2].num == -2) {
+            $ret CollisionKind::ENERGY_VS_TORQUE;
+        }
+        $if (sa.e[2].num == -1 && sa.e[0].num == 0 && sa.e[1].num == 0) {
+            $ret CollisionKind::FREQUENCY_VS_OMEGA_BQ_RATE;
+        }
+        $if (sa.e[0].num == 2 && sa.e[2].num == -2 && sa.e[1].num == 0) {
+            $ret CollisionKind::DOSE_GY_VS_SV_GEOPOTENTIAL;
+        }
+        $if (sa.e[1].num == 1 && sa.e[0].num == -1 && sa.e[2].num == -2) {
+            $ret CollisionKind::PRESSURE_VS_ENERGY_DENSITY;
+        }
+        $if (sa.e[6].num == 1 && sa.e[0].num == 0) {
+            $ret CollisionKind::LUMINOUS_CD_VS_LUMEN;
+        }
+        $if (sa.e[6].num == 1 && sa.e[0].num == -2) {
+            $ret CollisionKind::LUMINANCE_VS_ILLUMINANCE;
+        }
+        $if (sa.e[1].num == 1 && sa.e[0].num == 2 && sa.e[2].num == -1) {
+            $ret CollisionKind::ACTION_HBAR_VS_HARDWARE_EDP;
+        }
+        $if (sa.e[1].num == 1 && sa.e[0].num == 2 && sa.e[2].num == -2 && sa.e[4].num == -1) {
+            $ret CollisionKind::ENTROPY_VS_KB_VS_LANDAUER;
+        }
+        $var: bool is_zero7 <- true;
+        i <- 0;
+        $while (i < 7) {
+            $if (!sa.e[i].is_zero()) { is_zero7 <- false; $break; }
+            i <- i + 1;
+        }
+        $if (is_zero7) { $ret CollisionKind::DIMENSIONLESS_SI7_COLLAPSE; }
+        $ret CollisionKind::NONE;
+    }
+
+    # [01] Energy [M L^2 T^-2] vs Torque [M L L_perp T^-2 A^-1] (collides in SI7, safe in Q^13)
+    $fn: check_energy_vs_torque() -> CollisionKind {
+        $ret CollisionDiagnostics15::detect_si7_collision(
+            DimMechanicsMaterials::dim_energy_work(),
+            DimMechanicsMaterials::dim_torque()
+        );
+    }
+
+    # [02] Frequency [T^-1] vs Angular velocity [A T^-1] vs Activity [C T^-1]
+    $fn: check_frequency_vs_omega_vs_bq() -> bool {
+        $var: Dim13 hz <- DimQuantumAstro::dim_decay_rate();
+        $var: Dim13 omega <- DimMechanicsMaterials::dim_angular_velocity();
+        $var: Dim13 bq <- Dim13::from_ints(0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1, 0);
+        $ret !hz.eq(omega) && !hz.eq(bq) && !omega.eq(bq);
+    }
+
+    # [03] Gy vs Sv radiation weighting separation
+    $fn: check_gy_to_sv_weighting(dose_gy: float64, rbe_weight: float64) -> Option[float64] {
+        $if (dose_gy < 0.0 || rbe_weight <= 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(dose_gy * rbe_weight);
+    }
+
+    # [04] Pressure [SCALAR_1_0] vs Deviatoric Stress [DIR_1_X] orientation guard
+    $fn: check_pressure_vs_deviatoric_addable() -> bool {
+        $var: Dim13 p <- DimMechanicsMaterials::dim_stress_pressure().with_orient(SianoOrient::SCALAR_1_0);
+        $var: Dim13 tau <- DimMechanicsMaterials::dim_stress_pressure().with_orient(SianoOrient::DIR_1_X);
+        $ret !p.can_add(tau);
+    }
+
+    # [05..06] Photometric candela vs lumen (Omega factor 4*pi for isotropic point source) & cd/m^2 vs lx
+    $fn: check_photometric_omega_separation() -> bool {
+        $var: Dim13 cd <- DimElectromagOptics::dim_luminous_intensity();
+        $var: Dim13 lm <- DimElectromagOptics::dim_luminous_flux();
+        $var: Dim13 nit <- DimElectromagOptics::dim_luminance();
+        $var: Dim13 lx <- DimElectromagOptics::dim_illuminance();
+        $ret !cd.eq(lm) && !nit.eq(lx);
+    }
+
+    # [07] Action [M L^2 T^-1] vs Hardware EDP per op [M L^2 T^-1 C^-1]
+    $fn: check_action_vs_edp_per_op() -> bool {
+        $var: Dim13 hbar <- DimMechanicsMaterials::dim_action_planck();
+        $var: Dim13 edp_op <- hbar.div(Dim13::base(BaseDim13::C));
+        $ret !hbar.eq(edp_op);
+    }
+
+    # [08] Check silent SI7 zero collapse is prevented across {strain, rad, sr, bit, tok, USD}
+    $fn: check_no_silent_dimensionless_collapse() -> bool {
+        $var: Dim13 rad <- Dim13::base(BaseDim13::A);
+        $var: Dim13 bit <- Dim13::base(BaseDim13::B);
+        $var: Dim13 tok <- Dim13::base(BaseDim13::C);
+        $var: Dim13 usd <- Dim13::base(BaseDim13::V);
+        $ret !rad.can_add(bit) && !bit.can_add(tok) && !tok.can_add(usd);
+    }
+
+    # [09] Thermodynamic entropy S [J/K] vs Landauer bit cost k_B * ln(2) [J/(K*bit)]
+    $fn: check_entropy_vs_landauer_bridge() -> bool {
+        $var: Dim13 s_th <- DimFluidsThermo::dim_thermodynamic_entropy();
+        $var: Dim13 kbl <- DimProjections::bridge_boltzmann_landauer();
+        $ret !s_th.eq(kbl);
+    }
+
+    # [10] Manning empirical non-integer L^(-1/3) T warning & US conversion multiplier
+    $fn: check_manning_fractional_exponent() -> float64 {
+        $ret DimGeoClimate::manning_us_conversion_factor();
+    }
+
+    # [11] Affine origin trap: reject multiplying raw Celsius unless lifted to Kelvin Ratio scale
+    $fn: check_affine_ideal_gas_guard(temp_k: float64, scale: StevensScale) -> Option[float64] {
+        $if (scale != StevensScale::RATIO || temp_k < 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(temp_k);
+    }
+
+    # [12] Vetra bit-based KiB (1024 bit) vs IEC KiB (1024 B = 8192 bit): factor 8x check
+    $fn: vetra_kib_bits_vs_iec_kib_bits(n_kib: float64) -> PairF64 {
+        $ret PairF64 { a: n_kib * 1024.0, b: n_kib * 8192.0 };
+    }
+
+    # [13] Inverse Geometrized length -> mass restoration m = r * c^2 / G
+    $fn: restore_mass_from_geometrized_length(len_m: float64) -> Option[float64] {
+        $if (len_m < 0.0) { $ret Option[float64]::None; }
+        $var: float64 c <- $C_SPEED_OF_LIGHT as float64;
+        $ret Option[float64]::Some((len_m * c * c) / $NEWTONIAN_CONSTANT_OF_GRAVITATION);
+    }
+
+    # [14] Warn on raw differential entropy h(X) offset under X -> a*X (+ln a)
+    $fn: check_diff_entropy_offset_warning(scale_a: float64) -> Option[float64] {
+        $if (scale_a <= 0.0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some(num_log(scale_a));
+    }
+
+    # [15] Exact symbolic irrational factor check: parsec [m] & degree [rad]
+    $fn: check_irrational_parsec_and_degree() -> PairF64 {
+        $var: float64 pc_from_au <- (648000.0 / $PI) * $ASTRONOMICAL_UNIT_IAU_2012_EXACT;
+        $var: float64 rad_per_deg <- $PI / 180.0;
+        $ret PairF64 { a: pc_from_au, b: rad_per_deg };
+    }
+
+    # [16] Barenblatt Type II incomplete similarity anomalous exponent diagnostic (not fixed by Q^13 nullspace)
+    $fn: check_barenblatt_anomalous_exponent(gamma_emp: float64) -> SelfSimRegime {
+        $ret AdvancedDimTheory::classify_self_similarity(false, gamma_emp, false);
+    }
+}
+
+# Exports every locally defined enum, struct, $impl, and public function
+$export:$all
