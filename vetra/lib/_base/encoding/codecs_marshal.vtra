@@ -1,0 +1,775 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA CODECS, WIRE FRAMES, ZERO-COPY ARENA & CODE MARSHAL (encoding/codecs_marshal.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$enum: EncBaseVariant : uint8 {
+    Base16          <- 0,
+    Base32          <- 1,
+    Base32Hex       <- 2,
+    Base58          <- 3,
+    Base64          <- 4,
+    Base64Url       <- 5,
+    Base85          <- 6,
+    QuotedPrintable <- 7
+}
+
+$enum: CborMajorKind : uint8 {
+    Uint        <- 0,
+    Nint        <- 1,
+    Bytes       <- 2,
+    Text        <- 3,
+    Array       <- 4,
+    Map         <- 5,
+    Tag         <- 6,
+    SimpleFloat <- 7
+}
+
+$fn: _enc_cm_hex_nibble(n: uint8, upper: bool) -> uint8 {
+    $if (n < 10) {
+        $ret 48 + n;
+    }
+    $if (upper) {
+        $ret 65 + (n - 10);
+    }
+    $ret 97 + (n - 10);
+}
+
+$fn: _enc_cm_hex_val(ch: uint8) -> int16 {
+    $if (ch >= 48 && ch <= 57) { $ret (ch - 48) as int16; }
+    $if (ch >= 65 && ch <= 70) { $ret (ch - 55) as int16; }
+    $if (ch >= 97 && ch <= 102) { $ret (ch - 87) as int16; }
+    $ret -1;
+}
+
+$fn: _enc_cm_b64_char(idx: uint8, url_safe: bool) -> uint8 {
+    $if (idx < 26) { $ret 65 + idx; }
+    $if (idx < 52) { $ret 97 + (idx - 26); }
+    $if (idx < 62) { $ret 48 + (idx - 52); }
+    $if (idx == 62) {
+        $if (url_safe) { $ret 45; }
+        $ret 43;
+    }
+    $if (url_safe) { $ret 95; }
+    $ret 47;
+}
+
+$fn: _enc_cm_b64_val(ch: uint8) -> int16 {
+    $if (ch >= 65 && ch <= 90) { $ret (ch - 65) as int16; }
+    $if (ch >= 97 && ch <= 122) { $ret (ch - 71) as int16; }
+    $if (ch >= 48 && ch <= 57) { $ret (ch + 4) as int16; }
+    $if (ch == 43 || ch == 45) { $ret 62; }
+    $if (ch == 47 || ch == 95) { $ret 63; }
+    $ret -1;
+}
+
+$struct: BaseCodecEngine {
+    EncBaseVariant default_variant;
+    bool           strict_padding;
+    uint64         bytes_encoded;
+    uint64         bytes_decoded;
+}
+
+$impl: BaseCodecEngine {
+    $fn: new(variant: EncBaseVariant, strict: bool) -> BaseCodecEngine {
+        $ret BaseCodecEngine {
+            default_variant: variant,
+            strict_padding: strict,
+            bytes_encoded: 0,
+            bytes_decoded: 0
+        };
+    }
+
+    $mtd: encode_b16(data: $list[uint8], upper: bool) -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < data.len()) {
+            $var: uint8 b <- data[i];
+            out.push(_enc_cm_hex_nibble((b >> 4) & 0x0F, upper));
+            out.push(_enc_cm_hex_nibble(b & 0x0F, upper));
+            i <- i + 1;
+        }
+        $cslf.bytes_encoded <- $cslf.bytes_encoded + data.len();
+        $ret out;
+    }
+
+    $mtd: decode_b16(src: $list[uint8]) -> Result[$list[uint8], EncodingErrorKind] {
+        $if ((src.len() % 2) != 0) {
+            $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+        }
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < src.len()) {
+            $var: int16 hi <- _enc_cm_hex_val(src[i]);
+            $var: int16 lo <- _enc_cm_hex_val(src[i + 1]);
+            $if (hi < 0 || lo < 0) {
+                $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+            }
+            out.push((((hi as uint8) << 4) | (lo as uint8)));
+            i <- i + 2;
+        }
+        $cslf.bytes_decoded <- $cslf.bytes_decoded + out.len();
+        $ret Result[$list[uint8], EncodingErrorKind]::Ok(out);
+    }
+
+    $mtd: encode_b64(data: $list[uint8], url_safe: bool, pad: bool) -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $var: uint64 n <- data.len();
+        $while (i < n) {
+            $var: uint32 b0 <- data[i] as uint32;
+            $var: uint32 b1 <- 0;
+            $var: uint32 b2 <- 0;
+            $var: uint8 rem <- 1;
+            $if (i + 1 < n) {
+                b1 <- data[i + 1] as uint32;
+                rem <- 2;
+            }
+            $if (i + 2 < n) {
+                b2 <- data[i + 2] as uint32;
+                rem <- 3;
+            }
+            $var: uint32 triple <- (b0 << 16) | (b1 << 8) | b2;
+            out.push(_enc_cm_b64_char(((triple >> 18) & 0x3F) as uint8, url_safe));
+            out.push(_enc_cm_b64_char(((triple >> 12) & 0x3F) as uint8, url_safe));
+            $if (rem >= 2) {
+                out.push(_enc_cm_b64_char(((triple >> 6) & 0x3F) as uint8, url_safe));
+            } $else $if (pad) {
+                out.push(61);
+            }
+            $if (rem >= 3) {
+                out.push(_enc_cm_b64_char((triple & 0x3F) as uint8, url_safe));
+            } $else $if (pad) {
+                out.push(61);
+            }
+            i <- i + 3;
+        }
+        $cslf.bytes_encoded <- $cslf.bytes_encoded + n;
+        $ret out;
+    }
+
+    $mtd: decode_b64(src: $list[uint8]) -> Result[$list[uint8], EncodingErrorKind] {
+        $var: $list[uint8] clean <- [];
+        $var: uint64 i <- 0;
+        $while (i < src.len()) {
+            $var: uint8 ch <- src[i];
+            $if (ch != 32 && ch != 10 && ch != 13 && ch != 9) {
+                clean.push(ch);
+            }
+            i <- i + 1;
+        }
+        $if ((clean.len() % 4) != 0) {
+            $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+        }
+        $var: $list[uint8] out <- [];
+        $var: uint64 j <- 0;
+        $while (j < clean.len()) {
+            $var: uint8 c0 <- clean[j];
+            $var: uint8 c1 <- clean[j + 1];
+            $var: uint8 c2 <- clean[j + 2];
+            $var: uint8 c3 <- clean[j + 3];
+            $var: int16 v0 <- _enc_cm_b64_val(c0);
+            $var: int16 v1 <- _enc_cm_b64_val(c1);
+            $if (v0 < 0 || v1 < 0) {
+                $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+            }
+            $var: int16 v2 <- 0;
+            $var: int16 v3 <- 0;
+            $var: bool p2 <- c2 == 61;
+            $var: bool p3 <- c3 == 61;
+            $if (!p2) {
+                v2 <- _enc_cm_b64_val(c2);
+                $if (v2 < 0) {
+                    $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+                }
+            }
+            $if (!p3) {
+                $if (p2) {
+                    $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+                }
+                v3 <- _enc_cm_b64_val(c3);
+                $if (v3 < 0) {
+                    $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+                }
+            }
+            $if ($cslf.strict_padding && p2 && ((v1 & 0x0F) != 0)) {
+                $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+            }
+            $if ($cslf.strict_padding && p3 && !p2 && ((v2 & 0x03) != 0)) {
+                $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_INVALID_BASE_N);
+            }
+            $var: uint32 quad <- ((v0 as uint32) << 18) | ((v1 as uint32) << 12) | ((v2 as uint32) << 6) | (v3 as uint32);
+            out.push(((quad >> 16) & 0xFF) as uint8);
+            $if (!p2) { out.push(((quad >> 8) & 0xFF) as uint8); }
+            $if (!p3) { out.push((quad & 0xFF) as uint8); }
+            j <- j + 4;
+        }
+        $cslf.bytes_decoded <- $cslf.bytes_decoded + out.len();
+        $ret Result[$list[uint8], EncodingErrorKind]::Ok(out);
+    }
+
+    $mtd: encoded_len_b32(n: uint64) -> uint64 {
+        $ret ((n + 4) / 5) * 8;
+    }
+
+    $mtd: encoded_len_b58_upper(n: uint64) -> uint64 {
+        $ret (n * 138) / 100 + 2;
+    }
+
+    $mtd: encoded_len_b85(n: uint64) -> uint64 {
+        $ret ((n + 3) / 4) * 5;
+    }
+
+    $mtd: encode_qp(data: $list[uint8]) -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < data.len()) {
+            $var: uint8 b <- data[i];
+            $if (b >= 33 && b <= 126 && b != 61) {
+                out.push(b);
+            } $else {
+                out.push(61);
+                out.push(_enc_cm_hex_nibble((b >> 4) & 0x0F, true));
+                out.push(_enc_cm_hex_nibble(b & 0x0F, true));
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: PunycodeCodec {
+    uint32 base;
+    uint32 tmin;
+    uint32 tmax;
+    uint32 skew;
+    uint32 damp;
+    uint32 initial_bias;
+    uint32 initial_n;
+}
+
+$impl: PunycodeCodec {
+    $fn: new() -> PunycodeCodec {
+        $ret PunycodeCodec {
+            base: 36,
+            tmin: 1,
+            tmax: 26,
+            skew: 38,
+            damp: 700,
+            initial_bias: 72,
+            initial_n: 128
+        };
+    }
+
+    $mtd: adapt_bias(delta: uint32, numpoints: uint32, firsttime: bool) -> uint32 {
+        $var: uint32 d <- delta;
+        $if (firsttime) {
+            d <- d / $cslf.damp;
+        } $else {
+            d <- d / 2;
+        }
+        d <- d + (d / numpoints);
+        $var: uint32 k <- 0;
+        $var: uint32 limit <- (($cslf.base - $cslf.tmin) * $cslf.tmax) / 2;
+        $while (d > limit) {
+            d <- d / ($cslf.base - $cslf.tmin);
+            k <- k + $cslf.base;
+        }
+        $ret k + ((($cslf.base - $cslf.tmin + 1) * d) / (d + $cslf.skew));
+    }
+
+    $mtd: encode_digit(d: uint32) -> uint8 {
+        $if (d < 26) { $ret (97 + d) as uint8; }
+        $ret (48 + (d - 26)) as uint8;
+    }
+
+    $mtd: encode_codepoints(cps: $list[uint32]) -> Result[$list[uint8], EncodingErrorKind] {
+        $var: $list[uint8] out <- [];
+        $var: uint32 basic_cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < cps.len()) {
+            $if (cps[i] < 128) {
+                out.push(cps[i] as uint8);
+                basic_cnt <- basic_cnt + 1;
+            }
+            i <- i + 1;
+        }
+        $var: uint32 h <- basic_cnt;
+        $var: uint32 b <- basic_cnt;
+        $if (b > 0) {
+            out.push(45);
+        }
+        $var: uint32 n <- $cslf.initial_n;
+        $var: uint32 delta <- 0;
+        $var: uint32 bias <- $cslf.initial_bias;
+        $var: uint32 total <- cps.len() as uint32;
+        $while (h < total) {
+            $var: uint32 m <- 0x10FFFF;
+            $var: uint64 j <- 0;
+            $while (j < cps.len()) {
+                $var: uint32 cp <- cps[j];
+                $if (cp >= n && cp < m) { m <- cp; }
+                j <- j + 1;
+            }
+            $if (m - n > (0xFFFFFFFF - delta) / (h + 1)) {
+                $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW);
+            }
+            delta <- delta + (m - n) * (h + 1);
+            n <- m;
+            j <- 0;
+            $while (j < cps.len()) {
+                $var: uint32 cp2 <- cps[j];
+                $if (cp2 < n) {
+                    delta <- delta + 1;
+                    $if (delta == 0) {
+                        $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW);
+                    }
+                } $else $if (cp2 == n) {
+                    $var: uint32 q <- delta;
+                    $var: uint32 k <- $cslf.base;
+                    $var: bool done <- false;
+                    $while (!done) {
+                        $var: uint32 t <- $cslf.tmin;
+                        $if (k > bias + $cslf.tmax) {
+                            t <- $cslf.tmax;
+                        } $else $if (k > bias) {
+                            t <- k - bias;
+                        }
+                        $if (q < t) {
+                            done <- true;
+                        } $else {
+                            $var: uint32 span <- $cslf.base - t;
+                            out.push($cslf.encode_digit(t + ((q - t) % span)));
+                            q <- (q - t) / span;
+                            k <- k + $cslf.base;
+                        }
+                    }
+                    out.push($cslf.encode_digit(q));
+                    bias <- $cslf.adapt_bias(delta, h + 1, h == b);
+                    delta <- 0;
+                    h <- h + 1;
+                }
+                j <- j + 1;
+            }
+            delta <- delta + 1;
+            n <- n + 1;
+        }
+        $ret Result[$list[uint8], EncodingErrorKind]::Ok(out);
+    }
+}
+
+$struct: VarintCodec {
+    uint32 max_bytes;
+}
+
+$impl: VarintCodec {
+    $fn: new() -> VarintCodec {
+        $ret VarintCodec { max_bytes: ENC_VARINT_MAX_BYTES };
+    }
+
+    $mtd: encode_u64(val: uint64) -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint64 v <- val;
+        $var: bool cont <- true;
+        $while (cont) {
+            $var: uint8 byte_val <- (v & 0x7F) as uint8;
+            v <- v >> 7;
+            $if (v != 0) {
+                out.push(byte_val | 0x80);
+            } $else {
+                out.push(byte_val);
+                cont <- false;
+            }
+        }
+        $ret out;
+    }
+
+    $mtd: decode_u64(buf: $list[uint8], offset: uint64) -> Result[(uint64, uint64), EncodingErrorKind] {
+        $var: uint64 acc <- 0;
+        $var: uint32 shift <- 0;
+        $var: uint64 idx <- offset;
+        $var: uint32 step <- 0;
+        $while (idx < buf.len()) {
+            $if (step >= $cslf.max_bytes) {
+                $ret Result[(uint64, uint64), EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_VARINT_OVERFLOW_OR_TRUNCATED);
+            }
+            $var: uint8 b <- buf[idx];
+            $if (step == 9 && (b & 0x7F) > 1) {
+                $ret Result[(uint64, uint64), EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_VARINT_OVERFLOW_OR_TRUNCATED);
+            }
+            acc <- acc | (((b & 0x7F) as uint64) << shift);
+            idx <- idx + 1;
+            $if ((b & 0x80) == 0) {
+                $ret Result[(uint64, uint64), EncodingErrorKind]::Ok((acc, idx));
+            }
+            shift <- shift + 7;
+            step <- step + 1;
+        }
+        $ret Result[(uint64, uint64), EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_VARINT_OVERFLOW_OR_TRUNCATED);
+    }
+
+    $mtd: encode_zigzag_i64(n: int64) -> uint64 {
+        $ret ((n << 1) ^ (n >> 63)) as uint64;
+    }
+
+    $mtd: decode_zigzag_i64(u: uint64) -> int64 {
+        $ret ((u >> 1) as int64) ^ (-((u & 1) as int64));
+    }
+}
+
+$struct: CborValue {
+    CborMajorKind kind;
+    uint64        u_val;
+    int64         i_val;
+    bool          b_val;
+    float64       f_val;
+    str           text_val;
+    $list[uint8]  raw_bytes;
+    uint64        tag_id;
+}
+
+$impl: CborValue {
+    $fn: from_uint(v: uint64) -> CborValue {
+        $ret CborValue {
+            kind: CborMajorKind::Uint,
+            u_val: v,
+            i_val: 0,
+            b_val: false,
+            f_val: 0.0,
+            text_val: "",
+            raw_bytes: [],
+            tag_id: 0
+        };
+    }
+
+    $fn: from_text(s: str) -> CborValue {
+        $ret CborValue {
+            kind: CborMajorKind::Text,
+            u_val: 0,
+            i_val: 0,
+            b_val: false,
+            f_val: 0.0,
+            text_val: s,
+            raw_bytes: [],
+            tag_id: 0
+        };
+    }
+
+    $fn: from_bool(b: bool) -> CborValue {
+        $ret CborValue {
+            kind: CborMajorKind::SimpleFloat,
+            u_val: 0,
+            i_val: 0,
+            b_val: b,
+            f_val: 0.0,
+            text_val: "",
+            raw_bytes: [],
+            tag_id: 0
+        };
+    }
+
+    $mtd: encode_head(major: uint8, arg: uint64) -> $list[uint8] {
+        $var: $list[uint8] out <- [];
+        $var: uint8 m <- (major & 0x07) << 5;
+        $if (arg < 24) {
+            out.push(m | (arg as uint8));
+        } $else $if (arg <= 0xFF) {
+            out.push(m | 24);
+            out.push(arg as uint8);
+        } $else $if (arg <= 0xFFFF) {
+            out.push(m | 25);
+            out.push(((arg >> 8) & 0xFF) as uint8);
+            out.push((arg & 0xFF) as uint8);
+        } $else $if (arg <= 0xFFFFFFFF) {
+            out.push(m | 26);
+            out.push(((arg >> 24) & 0xFF) as uint8);
+            out.push(((arg >> 16) & 0xFF) as uint8);
+            out.push(((arg >> 8) & 0xFF) as uint8);
+            out.push((arg & 0xFF) as uint8);
+        } $else {
+            out.push(m | 27);
+            out.push(((arg >> 56) & 0xFF) as uint8);
+            out.push(((arg >> 48) & 0xFF) as uint8);
+            out.push(((arg >> 40) & 0xFF) as uint8);
+            out.push(((arg >> 32) & 0xFF) as uint8);
+            out.push(((arg >> 24) & 0xFF) as uint8);
+            out.push(((arg >> 16) & 0xFF) as uint8);
+            out.push(((arg >> 8) & 0xFF) as uint8);
+            out.push((arg & 0xFF) as uint8);
+        }
+        $ret out;
+    }
+
+    $mtd: encode_canonical() -> $list[uint8] {
+        $match: $cslf.kind {
+            CborMajorKind::Uint => { $ret $cslf.encode_head(0, $cslf.u_val); },
+            CborMajorKind::Nint => { $ret $cslf.encode_head(1, $cslf.u_val); },
+            CborMajorKind::SimpleFloat => {
+                $var: uint8 code <- 20;
+                $if ($cslf.b_val) { code <- 21; }
+                $ret $cslf.encode_head(7, code as uint64);
+            },
+            _ => { $ret $cslf.encode_head(3, $cslf.raw_bytes.len()); }
+        }
+    }
+}
+
+$struct: MsgPackFrame {
+    uint8        tag_byte;
+    $list[uint8] payload;
+}
+
+$impl: MsgPackFrame {
+    $fn: pack_nil() -> MsgPackFrame {
+        $ret MsgPackFrame { tag_byte: 0xC0, payload: [0xC0] };
+    }
+
+    $fn: pack_bool(v: bool) -> MsgPackFrame {
+        $var: uint8 t <- 0xC2;
+        $if (v) { t <- 0xC3; }
+        $ret MsgPackFrame { tag_byte: t, payload: [t] };
+    }
+
+    $fn: pack_u64(v: uint64) -> MsgPackFrame {
+        $var: $list[uint8] buf <- [];
+        $var: uint8 tag <- 0xCF;
+        $if (v <= 127) {
+            tag <- v as uint8;
+            buf.push(tag);
+        } $else $if (v <= 0xFF) {
+            tag <- 0xCC;
+            buf.push(tag);
+            buf.push(v as uint8);
+        } $else $if (v <= 0xFFFF) {
+            tag <- 0xCD;
+            buf.push(tag);
+            buf.push(((v >> 8) & 0xFF) as uint8);
+            buf.push((v & 0xFF) as uint8);
+        } $else $if (v <= 0xFFFFFFFF) {
+            tag <- 0xCE;
+            buf.push(tag);
+            buf.push(((v >> 24) & 0xFF) as uint8);
+            buf.push(((v >> 16) & 0xFF) as uint8);
+            buf.push(((v >> 8) & 0xFF) as uint8);
+            buf.push((v & 0xFF) as uint8);
+        } $else {
+            buf.push(tag);
+            buf.push(((v >> 56) & 0xFF) as uint8);
+            buf.push(((v >> 48) & 0xFF) as uint8);
+            buf.push(((v >> 40) & 0xFF) as uint8);
+            buf.push(((v >> 32) & 0xFF) as uint8);
+            buf.push(((v >> 24) & 0xFF) as uint8);
+            buf.push(((v >> 16) & 0xFF) as uint8);
+            buf.push(((v >> 8) & 0xFF) as uint8);
+            buf.push((v & 0xFF) as uint8);
+        }
+        $ret MsgPackFrame { tag_byte: tag, payload: buf };
+    }
+
+    $mtd: wire_len() -> uint64 {
+        $ret $cslf.payload.len();
+    }
+}
+
+$struct: ZeroCopyArenaSerializer {
+    uint64 arena_bytes;
+    uint64 cursor;
+    uint32 align_bytes;
+    uint64 schema_hash;
+}
+
+$impl: ZeroCopyArenaSerializer {
+    $fn: new(cap_bytes: uint64, align_bytes: uint32, schema_hash: uint64) -> ZeroCopyArenaSerializer {
+        $var: uint32 al <- align_bytes;
+        $if (al < 8) { al <- 8; }
+        $ret ZeroCopyArenaSerializer {
+            arena_bytes: cap_bytes,
+            cursor: 0,
+            align_bytes: al,
+            schema_hash: schema_hash
+        };
+    }
+
+    $mtd: alloc_aligned(size: uint64, obj_align: uint32) -> Result[uint64, SerializeErrorKind] {
+        $var: uint64 al <- obj_align as uint64;
+        $if (al < ($cslf.align_bytes as uint64)) { al <- $cslf.align_bytes as uint64; }
+        $var: uint64 aligned <- (($cslf.cursor + al - 1) / al) * al;
+        $if (aligned + size > $cslf.arena_bytes) {
+            $ret Result[uint64, SerializeErrorKind]::Err(SerializeErrorKind::ERR_SER_LIMIT_EXCEEDED);
+        }
+        $cslf.cursor <- aligned + size;
+        $ret Result[uint64, SerializeErrorKind]::Ok(aligned);
+    }
+
+    $mtd: validate_rel_ptr(slot_off: uint64, rel_delta: int64, target_size: uint64, req_align: uint32) -> Result[uint64, SerializeErrorKind] {
+        $if (rel_delta == 0) {
+            $ret Result[uint64, SerializeErrorKind]::Err(SerializeErrorKind::ERR_SER_RELPTR_OUT_OF_BOUNDS);
+        }
+        $var: int64 target_signed <- (slot_off as int64) + rel_delta;
+        $if (target_signed < 0) {
+            $ret Result[uint64, SerializeErrorKind]::Err(SerializeErrorKind::ERR_SER_RELPTR_OUT_OF_BOUNDS);
+        }
+        $var: uint64 target <- target_signed as uint64;
+        $if (target + target_size > $cslf.arena_bytes) {
+            $ret Result[uint64, SerializeErrorKind]::Err(SerializeErrorKind::ERR_SER_RELPTR_OUT_OF_BOUNDS);
+        }
+        $if ((target % (req_align as uint64)) != 0) {
+            $ret Result[uint64, SerializeErrorKind]::Err(SerializeErrorKind::ERR_SER_MISALIGNED_PAYLOAD);
+        }
+        $ret Result[uint64, SerializeErrorKind]::Ok(target);
+    }
+}
+
+$struct: CodeMarshalTable {
+    uint32       abi_version;
+    $list[int64] const_ints;
+    $list[str]   const_strs;
+    $list[str]   fn_names;
+    bool         deterministic_strip;
+}
+
+$impl: CodeMarshalTable {
+    $fn: new(abi_ver: uint32, strip_dbg: bool) -> CodeMarshalTable {
+        $ret CodeMarshalTable {
+            abi_version: abi_ver,
+            const_ints: [],
+            const_strs: [],
+            fn_names: [],
+            deterministic_strip: strip_dbg
+        };
+    }
+
+    $mtd: intern_i64(v: int64) -> uint32 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.const_ints.len()) {
+            $if ($cslf.const_ints[i] == v) { $ret i as uint32; }
+            i <- i + 1;
+        }
+        $cslf.const_ints.push(v);
+        $ret ($cslf.const_ints.len() - 1) as uint32;
+    }
+
+    $mtd: intern_str(s: str) -> uint32 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.const_strs.len()) {
+            $if ($cslf.const_strs[i] == s) { $ret i as uint32; }
+            i <- i + 1;
+        }
+        $cslf.const_strs.push(s);
+        $ret ($cslf.const_strs.len() - 1) as uint32;
+    }
+
+    $mtd: verify_bytecode(opcodes: $list[uint8], max_const_idx: uint32) -> Result[bool, SerializeErrorKind] {
+        $var: uint64 i <- 0;
+        $while (i < opcodes.len()) {
+            $var: uint8 op <- opcodes[i];
+            $if (op > 0x7F) {
+                $ret Result[bool, SerializeErrorKind]::Err(SerializeErrorKind::ERR_SER_BYTECODE_VERIFICATION_FAILED);
+            }
+            i <- i + 1;
+        }
+        $if (max_const_idx as uint64 >= $cslf.const_ints.len() + $cslf.const_strs.len()) {
+            $ret Result[bool, SerializeErrorKind]::Err(SerializeErrorKind::ERR_SER_BYTECODE_VERIFICATION_FAILED);
+        }
+        $ret Result[bool, SerializeErrorKind]::Ok(true);
+    }
+}
+
+$struct: HtmlEntityTable {
+    $list[str]    names;
+    $list[uint32] codepoints;
+}
+
+$impl: HtmlEntityTable {
+    $fn: new() -> HtmlEntityTable {
+        $var: $list[str] n <- ["amp", "lt", "gt", "quot", "apos", "nbsp", "copy", "reg", "euro", "Alpha", "alpha"];
+        $var: $list[uint32] c <- [38, 60, 62, 34, 39, 160, 169, 174, 8364, 913, 945];
+        $ret HtmlEntityTable { names: n, codepoints: c };
+    }
+
+    $mtd: lookup_codepoint(name: str) -> Result[uint32, EncodingErrorKind] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.names.len()) {
+            $if ($cslf.names[i] == name) {
+                $ret Result[uint32, EncodingErrorKind]::Ok($cslf.codepoints[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint32, EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_HTML_ENTITY_UNKNOWN);
+    }
+
+    $mtd: lookup_name(cp: uint32) -> Option[str] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.codepoints.len()) {
+            $if ($cslf.codepoints[i] == cp) {
+                $ret Option[str]::Some($cslf.names[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: count() -> uint64 {
+        $ret $cslf.names.len();
+    }
+}
+
+$fn: encoding_codecs_marshal_smoke_test() -> bool {
+    $var: BaseCodecEngine eng <- BaseCodecEngine::new(EncBaseVariant::Base64, true);
+    $var: $list[uint8] raw <- [102, 111, 111, 98, 97, 114];
+    $var: $list[uint8] b64 <- eng.encode_b64(raw, false, true);
+    $var: bool b64_ok <- false;
+    $match: eng.decode_b64(b64) {
+        Result[$list[uint8], EncodingErrorKind]::Ok(dec) => {
+            b64_ok <- dec.len() == 6 && dec[0] == 102 && dec[5] == 114;
+        },
+        Result[$list[uint8], EncodingErrorKind]::Err(_) => {}
+    }
+
+    $var: $list[uint8] hex <- eng.encode_b16(raw, true);
+    $var: bool hex_ok <- hex.len() == 12 && hex[0] == 54 && hex[1] == 54;
+
+    $var: VarintCodec vc <- VarintCodec::new();
+    $var: $list[uint8] vbuf <- vc.encode_u64(300);
+    $var: bool var_ok <- vbuf.len() == 2 && vbuf[0] == 0xAC && vbuf[1] == 0x02 && vc.decode_zigzag_i64(vc.encode_zigzag_i64(-42)) == -42;
+
+    $var: CborValue cv <- CborValue::from_uint(1000000);
+    $var: $list[uint8] cbor <- cv.encode_canonical();
+    $var: bool cbor_ok <- cbor.len() == 5 && cbor[0] == 0x1A && cbor[4] == 0x40;
+
+    $var: MsgPackFrame mf <- MsgPackFrame::pack_u64(300);
+    $var: bool mp_ok <- mf.wire_len() == 3 && mf.tag_byte == 0xCD;
+
+    $var: ZeroCopyArenaSerializer arena <- ZeroCopyArenaSerializer::new(4096, 64, 9911);
+    $var: bool arena_ok <- false;
+    $match: arena.alloc_aligned(128, 64) {
+        Result[uint64, SerializeErrorKind]::Ok(off) => {
+            $match: arena.validate_rel_ptr(off, 64, 32, 64) {
+                Result[uint64, SerializeErrorKind]::Ok(tgt) => { arena_ok <- tgt == 64; },
+                Result[uint64, SerializeErrorKind]::Err(_) => {}
+            }
+        },
+        Result[uint64, SerializeErrorKind]::Err(_) => {}
+    }
+
+    $var: CodeMarshalTable cmt <- CodeMarshalTable::new(1, true);
+    $var: uint32 cidx <- cmt.intern_i64(777);
+    $var: bool vmar_ok <- false;
+    $match: cmt.verify_bytecode([0x01, 0x02, 0x10], cidx) {
+        Result[bool, SerializeErrorKind]::Ok(ok) => { vmar_ok <- ok; },
+        Result[bool, SerializeErrorKind]::Err(_) => {}
+    }
+
+    $var: HtmlEntityTable ht <- HtmlEntityTable::new();
+    $var: bool html_ok <- false;
+    $match: ht.lookup_codepoint("euro") {
+        Result[uint32, EncodingErrorKind]::Ok(cp) => { html_ok <- cp == 8364; },
+        Result[uint32, EncodingErrorKind]::Err(_) => {}
+    }
+
+    $ret b64_ok && hex_ok && var_ok && cbor_ok && mp_ok && arena_ok && vmar_ok && html_ok;
+}
+
+$export: $all;

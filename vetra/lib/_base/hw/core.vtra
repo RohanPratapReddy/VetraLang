@@ -1,0 +1,333 @@
+$lang: 6;
+# ============================================================================
+# VETRA HARDWARE, SIMD, INTERRUPTS, KERNEL, DRIVER, BUS, ENGINE CORE (hw/core.vtra)
+# Specs:
+#   docs/std/systems/std-{simd,interrupts,kernel,driver,firmware,bus,daemon,engine,container-images}-library.md
+#   docs/std/core/std-{cmath,decimal-float,stats-basic,url-tools,http-servers,mail-protocols,legacy-net-clients}-library.md
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# 1. HARDWARE & SYSTEMS CONSTANTS
+# ----------------------------------------------------------------------------
+
+$const: uint32 HW_X86_IDT_ENTRIES         <- 256;
+$const: uint32 HW_VPU_REG_COUNT           <- 32;
+$const: uint64 HW_PAGE_SIZE_4K            <- 4096;
+$const: uint16 HW_FTP_DEFAULT_PORT        <- 21;
+$const: uint16 HW_SMTP_DEFAULT_PORT       <- 25;
+$const: uint16 HW_IMAP_DEFAULT_PORT       <- 143;
+$const: uint16 HW_HTTP_DEFAULT_PORT       <- 80;
+
+# ----------------------------------------------------------------------------
+# 2. REGISTERED ERROR BANDS (hw/core.vtra exclusive)
+# ----------------------------------------------------------------------------
+
+# band E8240..E8269
+@error_band("E8240..E8269")
+$enum: InterruptExtError : uint16 {
+    ERR_IRQX_RING_OVERFLOW             <- 8240,
+    ERR_IRQX_DOMAIN_MISSING            <- 8241,
+    ERR_IRQX_HIERARCHY_ALLOC_FAILED    <- 8242,
+    ERR_IRQX_IRTE_EXHAUSTED            <- 8243,
+    ERR_IRQX_REMAP_NOT_SUPPORTED       <- 8244,
+    ERR_IRQX_IPI_TARGET_OFFLINE        <- 8245,
+    ERR_IRQX_IPI_TIMEOUT               <- 8246,
+    ERR_IRQX_AFFINITY_EMPTY            <- 8247,
+    ERR_IRQX_STORM_THROTTLED           <- 8248,
+    ERR_IRQX_INVALID_VECTOR            <- 8249,
+    ERR_IRQX_VECTOR_COLLISION          <- 8250,
+    ERR_IRQX_PRIVILEGE_VIOLATION       <- 8251,
+    ERR_IRQX_EOI_SEQUENCE              <- 8252,
+    ERR_IRQX_STACK_OVERFLOW            <- 8253,
+    ERR_IRQX_ISR_HEAP_FORBIDDEN        <- 8254,
+    ERR_IRQX_REENTRANCY_VIOLATION      <- 8255,
+    ERR_IRQX_CONTROLLER_UNINIT         <- 8256,
+    ERR_IRQX_SPURIOUS                  <- 8257,
+    ERR_IRQX_BAD_TRIGGER_MODE          <- 8258
+}
+
+# band E10200..E10229
+@error_band("E10200..E10229")
+$enum: KernelError : uint16 {
+    ERR_KERN_CAPABILITY_REVOKED        <- 10200,
+    ERR_KERN_INSUFFICIENT_RIGHTS       <- 10201,
+    ERR_KERN_GRANT_DENIED              <- 10202,
+    ERR_KERN_DERIVATION_DEPTH_EXCEEDED <- 10203,
+    ERR_KERN_PAGE_ALREADY_MAPPED       <- 10204,
+    ERR_KERN_PAGE_NOT_MAPPED           <- 10205,
+    ERR_KERN_WX_POLICY_VIOLATION       <- 10206,
+    ERR_KERN_OUT_OF_PHYSICAL_FRAMES    <- 10207,
+    ERR_KERN_IPC_PORT_CLOSED           <- 10208,
+    ERR_KERN_IPC_TIMEOUT               <- 10209,
+    ERR_KERN_IPC_PAYLOAD_TOO_LARGE     <- 10210,
+    ERR_KERN_INVALID_TCB_STATE         <- 10211,
+    ERR_KERN_INVALID_CAPABILITY        <- 10212,
+    ERR_KERN_SLOT_OCCUPIED             <- 10213,
+    ERR_KERN_SLOT_EMPTY                <- 10214,
+    ERR_KERN_INVALID_ALIGNMENT         <- 10215,
+    ERR_KERN_ADDRESS_OUT_OF_RANGE      <- 10216,
+    ERR_KERN_DEADLINE_MISSED           <- 10217,
+    ERR_KERN_ADMISSION_REJECTED        <- 10218
+}
+
+# band E10230..E10259
+@error_band("E10230..E10259")
+$enum: DriverError : uint16 {
+    ERR_DRV_DEVICE_NOT_FOUND           <- 10230,
+    ERR_DRV_BAR_UNMAPPED               <- 10231,
+    ERR_DRV_BAR_SIZE_ZERO              <- 10232,
+    ERR_DRV_INVALID_OFFSET             <- 10233,
+    ERR_DRV_DMA_ALLOC_FAILED           <- 10234,
+    ERR_DRV_DMA_RING_FULL              <- 10235,
+    ERR_DRV_DMA_TIMEOUT                <- 10236,
+    ERR_DRV_IOMMU_MAP_FAILED           <- 10237,
+    ERR_DRV_IOMMU_FAULT                <- 10238,
+    ERR_DRV_UNALIGNED_MMIO             <- 10239,
+    ERR_DRV_PCI_BDF_INVALID            <- 10240,
+    ERR_DRV_CAPABILITY_MISSING         <- 10241,
+    ERR_DRV_HOTPLUG_REMOVED            <- 10242,
+    ERR_DRV_POWER_STATE_INVALID        <- 10243,
+    ERR_DRV_DEFERRED_PROBE             <- 10244,
+    ERR_DRV_RESOURCE_BUSY              <- 10245,
+    ERR_DRV_RESET_TIMEOUT              <- 10246,
+    ERR_DRV_IOCTL_UNSUPPORTED          <- 10247,
+    ERR_DRV_BOUNCE_BUFFER_FULL         <- 10248
+}
+
+# band E10260..E10279
+@error_band("E10260..E10279")
+$enum: FirmwareError : uint16 {
+    ERR_FW_INVALID_BOOT_MAGIC          <- 10260,
+    ERR_FW_RSDP_NOT_FOUND              <- 10261,
+    ERR_FW_ACPI_CHECKSUM_INVALID       <- 10262,
+    ERR_FW_ACPI_TABLE_MISSING          <- 10263,
+    ERR_FW_SLEEP_STATE_UNSUPPORTED     <- 10264,
+    ERR_FW_WATCHDOG_INIT_FAILED        <- 10265,
+    ERR_FW_TPM_LOCALITY_BUSY           <- 10266,
+    ERR_FW_TPM_PCR_EXTEND_FAILED       <- 10267,
+    ERR_FW_UEFI_VAR_NOT_FOUND          <- 10268,
+    ERR_FW_UEFI_VAR_AUTH_FAILED        <- 10269,
+    ERR_FW_SMBIOS_INVALID              <- 10270,
+    ERR_FW_MEMORY_MAP_INVALID          <- 10271,
+    ERR_FW_WATCHDOG_LOCKED             <- 10272,
+    ERR_FW_CPPC_UNSUPPORTED            <- 10273,
+    ERR_FW_THERMAL_ZONE_MISSING        <- 10274,
+    ERR_FW_TPM_NOT_PRESENT             <- 10275
+}
+
+# band E10280..E10329
+@error_band("E10280..E10329")
+$enum: BusError : uint16 {
+    ERR_BUS_NO_DEVICE                  <- 10280,
+    ERR_BUS_NACK_ON_DATA               <- 10281,
+    ERR_BUS_ARBITRATION_LOST           <- 10282,
+    ERR_BUS_CLOCK_STRETCH_TIMEOUT      <- 10283,
+    ERR_BUS_BUS_BUSY                   <- 10284,
+    ERR_BUS_TIMEOUT                    <- 10285,
+    ERR_BUS_OVERRUN                    <- 10286,
+    ERR_BUS_UNDERRUN                   <- 10287,
+    ERR_BUS_FRAMING                    <- 10288,
+    ERR_BUS_PARITY                     <- 10289,
+    ERR_BUS_BREAK_DETECTED             <- 10290,
+    ERR_BUS_CRC                        <- 10291,
+    ERR_BUS_BIT_STUFFING               <- 10292,
+    ERR_BUS_BUS_OFF                    <- 10293,
+    ERR_BUS_INVALID_ADDRESS            <- 10294,
+    ERR_BUS_INVALID_CONFIG             <- 10295,
+    ERR_BUS_CS_CONFLICT                <- 10296,
+    ERR_BUS_DMA_FAULT                  <- 10297,
+    ERR_BUS_BUFFER_TOO_LARGE           <- 10298,
+    ERR_BUS_DEVICE_CLOSED              <- 10299,
+    ERR_BUS_DEVICE_REMOVED             <- 10300,
+    ERR_BUS_IBI_OVERFLOW               <- 10301,
+    ERR_BUS_LINE_NOISE                 <- 10302,
+    ERR_BUS_ACK_ERROR                  <- 10303,
+    ERR_BUS_FORM_ERROR                 <- 10304,
+    ERR_BUS_NOT_SUPPORTED              <- 10305
+}
+
+# band E10330..E10359
+@error_band("E10330..E10359")
+$enum: DaemonError : uint16 {
+    ERR_DAEMON_DETACH_FAILED           <- 10330,
+    ERR_DAEMON_SETSID_FAILED           <- 10331,
+    ERR_DAEMON_PID_LOCK_HELD           <- 10332,
+    ERR_DAEMON_PID_FILE_IO             <- 10333,
+    ERR_DAEMON_PRIVILEGE_DROP_FAILED   <- 10334,
+    ERR_DAEMON_CAPABILITY_DROP_FAILED  <- 10335,
+    ERR_DAEMON_NOTIFY_SOCKET_MISSING   <- 10336,
+    ERR_DAEMON_NOTIFY_SEND_FAILED      <- 10337,
+    ERR_DAEMON_SIGNAL_MASK_FAILED      <- 10338,
+    ERR_DAEMON_DRAIN_TIMEOUT           <- 10339,
+    ERR_DAEMON_CONTROL_SOCKET_BIND     <- 10340,
+    ERR_DAEMON_NOT_SUPPORTED           <- 10341,
+    ERR_DAEMON_CHILD_EXITED_EARLY      <- 10342,
+    ERR_DAEMON_CHILD_UNHEALTHY         <- 10343,
+    ERR_DAEMON_RESTART_BUDGET_EXCEEDED <- 10344,
+    ERR_DAEMON_READINESS_TIMEOUT       <- 10345,
+    ERR_DAEMON_RELOAD_FAILED           <- 10346,
+    ERR_DAEMON_ILLEGAL_STATE           <- 10347,
+    ERR_DAEMON_WATCHDOG_EXPIRED        <- 10348
+}
+
+# band E10360..E10379
+@error_band("E10360..E10379")
+$enum: EngineError : uint16 {
+    ERR_ENG_INVALID_OPCODE             <- 10360,
+    ERR_ENG_REGISTER_OUT_OF_RANGE      <- 10361,
+    ERR_ENG_STACK_OVERFLOW             <- 10362,
+    ERR_ENG_STACK_UNDERFLOW            <- 10363,
+    ERR_ENG_DIVISION_BY_ZERO           <- 10364,
+    ERR_ENG_MEMORY_BOUNDS_FAULT        <- 10365,
+    ERR_ENG_JIT_ALLOC_FAILED           <- 10366,
+    ERR_ENG_JIT_COMPILE_FAILED         <- 10367,
+    ERR_ENG_DEOPT_SAFEPOINT_MISSING    <- 10368,
+    ERR_ENG_PIPELINE_HAZARD_TIMEOUT    <- 10369,
+    ERR_ENG_WX_VIOLATION               <- 10370,
+    ERR_ENG_PRIVILEGE_VIOLATION        <- 10371,
+    ERR_ENG_CYCLE_LIMIT_EXCEEDED       <- 10372,
+    ERR_ENG_UNALIGNED_ACCESS           <- 10373,
+    ERR_ENG_CODE_CACHE_FULL            <- 10374,
+    ERR_ENG_IC_TABLE_FULL              <- 10375
+}
+
+# band E10980..E10999
+@error_band("E10980..E10999")
+$enum: SimdError : uint16 {
+    ERR_SIMD_FEATURE_UNSUPPORTED       <- 10980,
+    ERR_SIMD_MISALIGNED                <- 10981,
+    ERR_SIMD_LANE_INDEX_OUT_OF_RANGE   <- 10982,
+    ERR_SIMD_LENGTH_MISMATCH           <- 10983,
+    ERR_SIMD_GATHER_INDEX_OOB          <- 10984,
+    ERR_SIMD_SHUFFLE_INDEX_INVALID     <- 10985,
+    ERR_SIMD_SCALABLE_VL_UNSUPPORTED   <- 10986,
+    ERR_SIMD_TILE_CONFIG_INVALID       <- 10987,
+    ERR_SIMD_MASK_WIDTH_MISMATCH       <- 10988,
+    ERR_SIMD_ROUNDING_MODE_UNSUPPORTED <- 10989,
+    ERR_SIMD_DIVIDE_BY_ZERO_LANE       <- 10990,
+    ERR_SIMD_OVERFLOW_TRAP             <- 10991,
+    ERR_SIMD_DENORMAL_POLICY_INVALID   <- 10992,
+    ERR_SIMD_NAN_REDUCTION_FAULT       <- 10993,
+    ERR_SIMD_BUFFER_TOO_SMALL          <- 10994,
+    ERR_SIMD_OS_XSAVE_DISABLED         <- 10995
+}
+
+# ----------------------------------------------------------------------------
+# 3. ERROR HELPERS & HARDWARE IRQ/DMA LIFECYCLE FSM ($stmac)
+# ----------------------------------------------------------------------------
+
+$fn: hw_irqx_error_name(err: InterruptExtError) -> str {
+    $match: err {
+        InterruptExtError::ERR_IRQX_RING_OVERFLOW          => { $ret "ERR_IRQX_RING_OVERFLOW"; },
+        InterruptExtError::ERR_IRQX_DOMAIN_MISSING         => { $ret "ERR_IRQX_DOMAIN_MISSING"; },
+        InterruptExtError::ERR_IRQX_HIERARCHY_ALLOC_FAILED => { $ret "ERR_IRQX_HIERARCHY_ALLOC_FAILED"; },
+        InterruptExtError::ERR_IRQX_IRTE_EXHAUSTED         => { $ret "ERR_IRQX_IRTE_EXHAUSTED"; },
+        InterruptExtError::ERR_IRQX_REMAP_NOT_SUPPORTED    => { $ret "ERR_IRQX_REMAP_NOT_SUPPORTED"; },
+        InterruptExtError::ERR_IRQX_IPI_TARGET_OFFLINE     => { $ret "ERR_IRQX_IPI_TARGET_OFFLINE"; },
+        InterruptExtError::ERR_IRQX_IPI_TIMEOUT            => { $ret "ERR_IRQX_IPI_TIMEOUT"; },
+        InterruptExtError::ERR_IRQX_AFFINITY_EMPTY         => { $ret "ERR_IRQX_AFFINITY_EMPTY"; },
+        InterruptExtError::ERR_IRQX_STORM_THROTTLED        => { $ret "ERR_IRQX_STORM_THROTTLED"; },
+        InterruptExtError::ERR_IRQX_INVALID_VECTOR         => { $ret "ERR_IRQX_INVALID_VECTOR"; },
+        InterruptExtError::ERR_IRQX_VECTOR_COLLISION       => { $ret "ERR_IRQX_VECTOR_COLLISION"; },
+        InterruptExtError::ERR_IRQX_PRIVILEGE_VIOLATION    => { $ret "ERR_IRQX_PRIVILEGE_VIOLATION"; },
+        InterruptExtError::ERR_IRQX_EOI_SEQUENCE           => { $ret "ERR_IRQX_EOI_SEQUENCE"; },
+        InterruptExtError::ERR_IRQX_STACK_OVERFLOW         => { $ret "ERR_IRQX_STACK_OVERFLOW"; },
+        InterruptExtError::ERR_IRQX_ISR_HEAP_FORBIDDEN     => { $ret "ERR_IRQX_ISR_HEAP_FORBIDDEN"; },
+        InterruptExtError::ERR_IRQX_REENTRANCY_VIOLATION   => { $ret "ERR_IRQX_REENTRANCY_VIOLATION"; },
+        InterruptExtError::ERR_IRQX_CONTROLLER_UNINIT      => { $ret "ERR_IRQX_CONTROLLER_UNINIT"; },
+        InterruptExtError::ERR_IRQX_SPURIOUS               => { $ret "ERR_IRQX_SPURIOUS"; },
+        InterruptExtError::ERR_IRQX_BAD_TRIGGER_MODE       => { $ret "ERR_IRQX_BAD_TRIGGER_MODE"; }
+    }
+}
+
+$fn: hw_kernel_error_name(err: KernelError) -> str {
+    $match: err {
+        KernelError::ERR_KERN_CAPABILITY_REVOKED        => { $ret "ERR_KERN_CAPABILITY_REVOKED"; },
+        KernelError::ERR_KERN_INSUFFICIENT_RIGHTS       => { $ret "ERR_KERN_INSUFFICIENT_RIGHTS"; },
+        KernelError::ERR_KERN_GRANT_DENIED              => { $ret "ERR_KERN_GRANT_DENIED"; },
+        KernelError::ERR_KERN_DERIVATION_DEPTH_EXCEEDED => { $ret "ERR_KERN_DERIVATION_DEPTH_EXCEEDED"; },
+        KernelError::ERR_KERN_PAGE_ALREADY_MAPPED       => { $ret "ERR_KERN_PAGE_ALREADY_MAPPED"; },
+        KernelError::ERR_KERN_PAGE_NOT_MAPPED           => { $ret "ERR_KERN_PAGE_NOT_MAPPED"; },
+        KernelError::ERR_KERN_WX_POLICY_VIOLATION       => { $ret "ERR_KERN_WX_POLICY_VIOLATION"; },
+        KernelError::ERR_KERN_OUT_OF_PHYSICAL_FRAMES    => { $ret "ERR_KERN_OUT_OF_PHYSICAL_FRAMES"; },
+        KernelError::ERR_KERN_IPC_PORT_CLOSED           => { $ret "ERR_KERN_IPC_PORT_CLOSED"; },
+        KernelError::ERR_KERN_IPC_TIMEOUT               => { $ret "ERR_KERN_IPC_TIMEOUT"; },
+        KernelError::ERR_KERN_IPC_PAYLOAD_TOO_LARGE     => { $ret "ERR_KERN_IPC_PAYLOAD_TOO_LARGE"; },
+        KernelError::ERR_KERN_INVALID_TCB_STATE         => { $ret "ERR_KERN_INVALID_TCB_STATE"; },
+        KernelError::ERR_KERN_INVALID_CAPABILITY        => { $ret "ERR_KERN_INVALID_CAPABILITY"; },
+        KernelError::ERR_KERN_SLOT_OCCUPIED             => { $ret "ERR_KERN_SLOT_OCCUPIED"; },
+        KernelError::ERR_KERN_SLOT_EMPTY                => { $ret "ERR_KERN_SLOT_EMPTY"; },
+        KernelError::ERR_KERN_INVALID_ALIGNMENT         => { $ret "ERR_KERN_INVALID_ALIGNMENT"; },
+        KernelError::ERR_KERN_ADDRESS_OUT_OF_RANGE      => { $ret "ERR_KERN_ADDRESS_OUT_OF_RANGE"; },
+        KernelError::ERR_KERN_DEADLINE_MISSED           => { $ret "ERR_KERN_DEADLINE_MISSED"; },
+        KernelError::ERR_KERN_ADMISSION_REJECTED        => { $ret "ERR_KERN_ADMISSION_REJECTED"; }
+    }
+}
+
+$fn: hw_simd_error_name(err: SimdError) -> str {
+    $match: err {
+        SimdError::ERR_SIMD_FEATURE_UNSUPPORTED       => { $ret "ERR_SIMD_FEATURE_UNSUPPORTED"; },
+        SimdError::ERR_SIMD_MISALIGNED                => { $ret "ERR_SIMD_MISALIGNED"; },
+        SimdError::ERR_SIMD_LANE_INDEX_OUT_OF_RANGE   => { $ret "ERR_SIMD_LANE_INDEX_OUT_OF_RANGE"; },
+        SimdError::ERR_SIMD_LENGTH_MISMATCH           => { $ret "ERR_SIMD_LENGTH_MISMATCH"; },
+        SimdError::ERR_SIMD_GATHER_INDEX_OOB          => { $ret "ERR_SIMD_GATHER_INDEX_OOB"; },
+        SimdError::ERR_SIMD_SHUFFLE_INDEX_INVALID     => { $ret "ERR_SIMD_SHUFFLE_INDEX_INVALID"; },
+        SimdError::ERR_SIMD_SCALABLE_VL_UNSUPPORTED   => { $ret "ERR_SIMD_SCALABLE_VL_UNSUPPORTED"; },
+        SimdError::ERR_SIMD_TILE_CONFIG_INVALID       => { $ret "ERR_SIMD_TILE_CONFIG_INVALID"; },
+        SimdError::ERR_SIMD_MASK_WIDTH_MISMATCH       => { $ret "ERR_SIMD_MASK_WIDTH_MISMATCH"; },
+        SimdError::ERR_SIMD_ROUNDING_MODE_UNSUPPORTED => { $ret "ERR_SIMD_ROUNDING_MODE_UNSUPPORTED"; },
+        SimdError::ERR_SIMD_DIVIDE_BY_ZERO_LANE       => { $ret "ERR_SIMD_DIVIDE_BY_ZERO_LANE"; },
+        SimdError::ERR_SIMD_OVERFLOW_TRAP             => { $ret "ERR_SIMD_OVERFLOW_TRAP"; },
+        SimdError::ERR_SIMD_DENORMAL_POLICY_INVALID   => { $ret "ERR_SIMD_DENORMAL_POLICY_INVALID"; },
+        SimdError::ERR_SIMD_NAN_REDUCTION_FAULT       => { $ret "ERR_SIMD_NAN_REDUCTION_FAULT"; },
+        SimdError::ERR_SIMD_BUFFER_TOO_SMALL          => { $ret "ERR_SIMD_BUFFER_TOO_SMALL"; },
+        SimdError::ERR_SIMD_OS_XSAVE_DISABLED         => { $ret "ERR_SIMD_OS_XSAVE_DISABLED"; }
+    }
+}
+
+$struct: $state_hw_uninit       { uint8 id; str label; }
+$struct: $state_hw_irq_armed    { uint8 id; str label; uint32 vector_id; }
+$struct: $state_hw_top_half     { uint8 id; str label; uint32 cpu_id; }
+$struct: $state_hw_dma_active   { uint8 id; str label; uint64 ring_tail; }
+$struct: $state_hw_bottom_half  { uint8 id; str label; uint32 queued_completions; }
+$struct: $state_hw_fault_masked { uint8 id; str label; uint16 err_code; }
+
+$stmac: ($name <- "hw_irq_dma_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_hw_uninit;
+
+    $transition: ($from <- &$state_hw_uninit, $to <- &$state_hw_irq_armed, $guard <- (bars_and_idt_ready == true)) {
+        $current_state <- &$state_hw_irq_armed;
+    }
+    $transition: ($from <- &$state_hw_irq_armed, $to <- &$state_hw_top_half, $guard <- (irq_asserted == true)) {
+        $current_state <- &$state_hw_top_half;
+    }
+    $transition: ($from <- &$state_hw_top_half, $to <- &$state_hw_dma_active, $guard <- (dma_submitted == true)) {
+        $current_state <- &$state_hw_dma_active;
+    }
+    $transition: ($from <- &$state_hw_dma_active, $to <- &$state_hw_bottom_half, $guard <- (eoi_sent == true)) {
+        $current_state <- &$state_hw_bottom_half;
+    }
+    $transition: ($from <- &$state_hw_bottom_half, $to <- &$state_hw_irq_armed, $guard <- (completion_drained == true)) {
+        $current_state <- &$state_hw_irq_armed;
+    }
+    $transition: ($from <- &$state_hw_top_half, $to <- &$state_hw_fault_masked, $guard <- (storm_or_iommu_fault == true)) {
+        $current_state <- &$state_hw_fault_masked;
+    }
+    $transition: ($from <- &$state_hw_dma_active, $to <- &$state_hw_fault_masked, $guard <- (dma_timeout == true)) {
+        $current_state <- &$state_hw_fault_masked;
+    }
+}
+
+$fn: hw_core_smoke_test() -> bool {
+    $ret hw_irqx_error_name(InterruptExtError::ERR_IRQX_VECTOR_COLLISION) == "ERR_IRQX_VECTOR_COLLISION"
+        && hw_kernel_error_name(KernelError::ERR_KERN_WX_POLICY_VIOLATION) == "ERR_KERN_WX_POLICY_VIOLATION"
+        && hw_simd_error_name(SimdError::ERR_SIMD_MISALIGNED) == "ERR_SIMD_MISALIGNED"
+        && (DriverError::ERR_DRV_DMA_RING_FULL as uint16) == 10235
+        && (FirmwareError::ERR_FW_ACPI_CHECKSUM_INVALID as uint16) == 10262
+        && (BusError::ERR_BUS_ARBITRATION_LOST as uint16) == 10282
+        && (DaemonError::ERR_DAEMON_PID_LOCK_HELD as uint16) == 10332
+        && (EngineError::ERR_ENG_WX_VIOLATION as uint16) == 10370;
+}
+
+$export: $all;

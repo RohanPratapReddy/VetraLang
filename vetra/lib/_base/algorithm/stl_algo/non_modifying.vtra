@@ -1,0 +1,497 @@
+$lang: 6;
+# ============================================================================
+# VETRA STL NON-MODIFYING SEQUENCE ALGORITHMS (stl_algo/non_modifying.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§22, §41.1, §41.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: StlMismatch {
+    uint64 first_idx;
+    uint64 second_idx;
+    bool   all_matched;
+}
+
+$fn: _nm_kmp_lps[T](pat: &$list[T]) -> $list[uint64] {
+    $var: uint64 m <- pat.len();
+    $var: $list[uint64] lps <- [];
+    $var: uint64 k <- 0;
+    $while (k < m) {
+        lps.push(0);
+        k <- k + 1;
+    }
+    $var: uint64 matched <- 0;
+    $var: uint64 i <- 1;
+    $while (i < m) {
+        $if (pat[i] == pat[matched]) {
+            matched <- matched + 1;
+            lps[i] <- matched;
+            i <- i + 1;
+        } $elif (matched > 0) {
+            matched <- lps[matched - 1];
+        } $else {
+            lps[i] <- 0;
+            i <- i + 1;
+        }
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret lps;
+}
+
+$fn: for_each[T](xs: &$list[T], f: $fn(T) -> void) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        f(xs[i]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret i;
+}
+
+$fn: for_each_n[T](xs: &$list[T], n: uint64, f: $fn(T) -> void) -> uint64 {
+    $var: uint64 limit <- algo_min_u64(n, xs.len());
+    $var: uint64 i <- 0;
+    $while (i < limit) {
+        f(xs[i]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret i;
+}
+
+$fn: all_of[T](xs: &$list[T], pred: $fn(T) -> bool) -> bool {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!pred(xs[i])) {
+            $ret false;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret true;
+}
+
+$fn: any_of[T](xs: &$list[T], pred: $fn(T) -> bool) -> bool {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(xs[i])) {
+            $ret true;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret false;
+}
+
+$fn: none_of[T](xs: &$list[T], pred: $fn(T) -> bool) -> bool {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(xs[i])) {
+            $ret false;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret true;
+}
+
+$fn: stl_count[T](xs: &$list[T], val: T) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 c <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (xs[i] == val) {
+            c <- c + 1;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret c;
+}
+
+$fn: count_if[T](xs: &$list[T], pred: $fn(T) -> bool) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 c <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(xs[i])) {
+            c <- c + 1;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret c;
+}
+
+$fn: stl_find[T](xs: &$list[T], val: T) -> Option[uint64] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (xs[i] == val) {
+            $ret Option[uint64]::Some(i);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: find_if[T](xs: &$list[T], pred: $fn(T) -> bool) -> Option[uint64] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(xs[i])) {
+            $ret Option[uint64]::Some(i);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: find_if_not[T](xs: &$list[T], pred: $fn(T) -> bool) -> Option[uint64] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!pred(xs[i])) {
+            $ret Option[uint64]::Some(i);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: find_last[T](xs: &$list[T], val: T) -> Option[uint64] {
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (xs[i] == val) {
+            $ret Option[uint64]::Some(i);
+        }
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: find_last_if[T](xs: &$list[T], pred: $fn(T) -> bool) -> Option[uint64] {
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (pred(xs[i])) {
+            $ret Option[uint64]::Some(i);
+        }
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: find_end[T](haystack: &$list[T], needle: &$list[T]) -> Option[uint64] {
+    $var: uint64 n <- haystack.len();
+    $var: uint64 m <- needle.len();
+    $if (m == 0) {
+        $ret Option[uint64]::Some(n);
+    }
+    $if (m > n) {
+        $ret Option[uint64]::None;
+    }
+    $var: $list[uint64] lps <- _nm_kmp_lps[T](needle);
+    $var: Option[uint64] last_pos <- Option[uint64]::None;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < n) {
+        $if (haystack[i] == needle[j]) {
+            i <- i + 1;
+            j <- j + 1;
+            $if (j == m) {
+                last_pos <- Option[uint64]::Some(i - m);
+                j <- lps[j - 1];
+            }
+        } $elif (j > 0) {
+            j <- lps[j - 1];
+        } $else {
+            i <- i + 1;
+        }
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+    }
+    $ret last_pos;
+}
+
+$fn: find_first_of[T](xs: &$list[T], targets: &$list[T]) -> Option[uint64] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 m <- targets.len();
+    $if (n == 0 || m == 0) {
+        $ret Option[uint64]::None;
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: T cur <- xs[i];
+        $var: uint64 j <- 0;
+        $while (j < m) {
+            $if (cur == targets[j]) {
+                $ret Option[uint64]::Some(i);
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: adjacent_find[T](xs: &$list[T]) -> Option[uint64] {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) {
+        $ret Option[uint64]::None;
+    }
+    $var: uint64 i <- 0;
+    $while (i + 1 < n) {
+        $if (xs[i] == xs[i + 1]) {
+            $ret Option[uint64]::Some(i);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: mismatch[T](a: &$list[T], b: &$list[T]) -> StlMismatch {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: uint64 lim <- algo_min_u64(na, nb);
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $if (a[i] != b[i]) {
+            $ret StlMismatch { first_idx: i, second_idx: i, all_matched: false };
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret StlMismatch { first_idx: lim, second_idx: lim, all_matched: na == nb };
+}
+
+$fn: stl_equal[T](a: &$list[T], b: &$list[T]) -> bool {
+    $if (a.len() != b.len()) {
+        $ret false;
+    }
+    $var: uint64 n <- a.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (a[i] != b[i]) {
+            $ret false;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret true;
+}
+
+$fn: lexicographical_compare[T](a: &$list[T], b: &$list[T]) -> bool {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: uint64 lim <- algo_min_u64(na, nb);
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $if (a[i] < b[i]) { $ret true; }
+        $if (b[i] < a[i]) { $ret false; }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret na < nb;
+}
+
+$fn: lexicographical_compare_3way[T](a: &$list[T], b: &$list[T]) -> AlgoOrdering {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: uint64 lim <- algo_min_u64(na, nb);
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $if (a[i] < b[i]) { $ret AlgoOrdering::Less; }
+        $if (b[i] < a[i]) { $ret AlgoOrdering::Greater; }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $if (na < nb) { $ret AlgoOrdering::Less; }
+    $if (na > nb) { $ret AlgoOrdering::Greater; }
+    $ret AlgoOrdering::Equal;
+}
+
+$fn: starts_with[T](xs: &$list[T], prefix: &$list[T]) -> bool {
+    $var: uint64 m <- prefix.len();
+    $if (m > xs.len()) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        $if (xs[i] != prefix[i]) {
+            $ret false;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret true;
+}
+
+$fn: ends_with[T](xs: &$list[T], suffix: &$list[T]) -> bool {
+    $var: uint64 n <- xs.len();
+    $var: uint64 m <- suffix.len();
+    $if (m > n) {
+        $ret false;
+    }
+    $var: uint64 offset <- n - m;
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        $if (xs[offset + i] != suffix[i]) {
+            $ret false;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret true;
+}
+
+$fn: stl_contains[T](xs: &$list[T], val: T) -> bool {
+    $match: stl_find[T](xs, val) {
+        Option[uint64]::Some(_) => { $ret true; },
+        Option[uint64]::None => { $ret false; }
+    }
+}
+
+$fn: stl_search[T](haystack: &$list[T], needle: &$list[T]) -> Option[uint64] {
+    $var: uint64 n <- haystack.len();
+    $var: uint64 m <- needle.len();
+    $if (m == 0) {
+        $ret Option[uint64]::Some(0);
+    }
+    $if (m > n) {
+        $ret Option[uint64]::None;
+    }
+    $var: $list[uint64] lps <- _nm_kmp_lps[T](needle);
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $while (i < n) {
+        $if (haystack[i] == needle[j]) {
+            i <- i + 1;
+            j <- j + 1;
+            $if (j == m) {
+                $ret Option[uint64]::Some(i - m);
+            }
+        } $elif (j > 0) {
+            j <- lps[j - 1];
+        } $else {
+            i <- i + 1;
+        }
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: contains_subrange[T](haystack: &$list[T], needle: &$list[T]) -> bool {
+    $match: stl_search[T](haystack, needle) {
+        Option[uint64]::Some(_) => { $ret true; },
+        Option[uint64]::None => { $ret false; }
+    }
+}
+
+$fn: search_n[T](xs: &$list[T], count: uint64, val: T) -> Option[uint64] {
+    $if (count == 0) {
+        $ret Option[uint64]::Some(0);
+    }
+    $var: uint64 n <- xs.len();
+    $if (count > n) {
+        $ret Option[uint64]::None;
+    }
+    $var: uint64 run <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (xs[i] == val) {
+            run <- run + 1;
+            $if (run == count) {
+                $ret Option[uint64]::Some((i + 1) - count);
+            }
+        } $else {
+            run <- 0;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: _nm_is_even(x: int64) -> bool { $ret (x % 2) == 0; }
+$fn: _nm_is_positive(x: int64) -> bool { $ret x > 0; }
+$fn: _nm_noop_visit(x: int64) -> void { $var: int64 keep <- x; }
+
+$fn: stl_algo_non_modifying_smoke_test() -> bool {
+    $var: $list[int64] empty <- [];
+    $var: $list[int64] nums <- [2, 4, 6, 6, 8, 2, 4, 6];
+    $var: $list[int64] pat <- [2, 4, 6];
+    $var: $list[int64] suf <- [4, 6];
+    $var: $list[int64] targets <- [99, 6, 8];
+
+    $var: bool ok <- true;
+    ok <- ok && (for_each[int64](&nums, _nm_noop_visit) == 8);
+    ok <- ok && (for_each_n[int64](&nums, 3, _nm_noop_visit) == 3);
+    ok <- ok && all_of[int64](&nums, _nm_is_even) && all_of[int64](&empty, _nm_is_even);
+    ok <- ok && any_of[int64](&nums, _nm_is_positive) && !any_of[int64](&empty, _nm_is_positive);
+    ok <- ok && none_of[int64](&empty, _nm_is_positive) && !none_of[int64](&nums, _nm_is_even);
+    ok <- ok && (stl_count[int64](&nums, 6) == 3) && (count_if[int64](&nums, _nm_is_even) == 8);
+
+    $match: stl_find[int64](&nums, 6) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 2); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: find_last[int64](&nums, 6) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 7); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: find_if[int64](&nums, _nm_is_positive) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 0); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: find_if_not[int64](&nums, _nm_is_even) {
+        Option[uint64]::Some(_) => { ok <- false; },
+        Option[uint64]::None => {}
+    }
+    $match: find_last_if[int64](&nums, _nm_is_positive) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 7); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: stl_search[int64](&nums, &pat) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 0); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: find_end[int64](&nums, &pat) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 5); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: find_first_of[int64](&nums, &targets) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 2); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: adjacent_find[int64](&nums) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 2); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: search_n[int64](&nums, 2, 6) {
+        Option[uint64]::Some(idx) => { ok <- ok && (idx == 2); },
+        Option[uint64]::None => { ok <- false; }
+    }
+
+    $var: $list[int64] cmp_b <- [2, 4, 7];
+    $var: StlMismatch mm <- mismatch[int64](&pat, &cmp_b);
+    ok <- ok && !mm.all_matched && (mm.first_idx == 2);
+    ok <- ok && stl_equal[int64](&pat, &pat) && !stl_equal[int64](&pat, &cmp_b);
+    ok <- ok && lexicographical_compare[int64](&pat, &cmp_b);
+    ok <- ok && (lexicographical_compare_3way[int64](&pat, &cmp_b) == AlgoOrdering::Less);
+    ok <- ok && starts_with[int64](&nums, &pat) && ends_with[int64](&nums, &suf);
+    ok <- ok && stl_contains[int64](&nums, 8) && contains_subrange[int64](&nums, &pat);
+    $ret ok;
+}
+
+$export: $all;

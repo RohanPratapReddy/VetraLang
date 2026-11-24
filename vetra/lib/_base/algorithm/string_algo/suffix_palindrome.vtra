@@ -1,0 +1,957 @@
+$lang: 6;
+# ============================================================================
+# VETRA SUFFIX ARRAYS, PALINDROMES, LYNDON & BWT (algorithm/string_algo/suffix_palindrome.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§5, §18)
+# Pure Vetra $lang: 6 | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC RESULT STRUCTS & INTERNAL HELPERS
+# ============================================================================
+
+$struct: ManacherResult {
+    uint64        start;
+    uint64        length;
+    str           longest;
+    $list[uint64] odd_radii;
+    $list[uint64] even_radii;
+}
+
+$struct: _SpSamEdge {
+    uint8  ch;
+    uint64 to;
+}
+
+$struct: _SpSamState {
+    uint64             max_len;
+    uint64             link;
+    $list[_SpSamEdge]  next;
+}
+
+$struct: _SpEertreeEdge {
+    uint8  ch;
+    uint64 to;
+}
+
+$struct: _SpEertreeNode {
+    int64                 plen;
+    uint64                sufflink;
+    $list[_SpEertreeEdge] next;
+}
+
+$fn: _sp_is_lms(is_s: &$list[bool], i: uint64) -> bool {
+    $ret i > 0 && is_s[i] && !is_s[i - 1];
+}
+
+$fn: _sp_induce_sort(
+    t_arr: &$list[uint64],
+    is_s: &$list[bool],
+    bkt_size: &$list[uint64],
+    sa: &mut $list[uint64]
+) -> void {
+    $var: uint64 n <- t_arr.len();
+    $var: uint64 k <- bkt_size.len();
+    $var: $list[uint64] bkt_head <- [];
+    $var: $list[uint64] bkt_tail <- [];
+    $var: uint64 sum <- 0;
+    $var: uint64 c <- 0;
+    $while (c < k) {
+        bkt_head.push(sum);
+        sum <- sum + bkt_size[c];
+        bkt_tail.push(sum);
+        c <- c + 1;
+    }
+
+    # Left-to-right pass for L-type suffixes
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 s <- sa[i];
+        $if (s != ALGO_NIL_U64 && s > 0) {
+            $var: uint64 j <- s - 1;
+            $if (!is_s[j]) {
+                $var: uint64 ch <- t_arr[j];
+                sa[bkt_head[ch]] <- j;
+                bkt_head[ch] <- bkt_head[ch] + 1;
+            }
+        }
+        i <- i + 1;
+    }
+
+    # Right-to-left pass for S-type suffixes
+    $var: uint64 r <- n;
+    $while (r > 0) {
+        r <- r - 1;
+        $var: uint64 s <- sa[r];
+        $if (s != ALGO_NIL_U64 && s > 0) {
+            $var: uint64 j <- s - 1;
+            $if (is_s[j]) {
+                $var: uint64 ch <- t_arr[j];
+                bkt_tail[ch] <- bkt_tail[ch] - 1;
+                sa[bkt_tail[ch]] <- j;
+            }
+        }
+    }
+}
+
+$fn: _sp_sais_rec(t_arr: &$list[uint64], alpha_sz: uint64) -> $list[uint64] {
+    $var: uint64 n <- t_arr.len();
+    $if (n == 0) { $ret []; }
+    $if (n == 1) { $ret [0]; }
+    $if (n == 2) {
+        $if (t_arr[0] < t_arr[1]) { $ret [0, 1]; }
+        $ret [1, 0];
+    }
+
+    $var: $list[bool] is_s <- [];
+    $var: uint64 zi <- 0;
+    $while (zi < n) { is_s.push(false); zi <- zi + 1; }
+    is_s[n - 1] <- true;
+    $var: uint64 idx <- n - 1;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $if (t_arr[idx] < t_arr[idx + 1]) {
+            is_s[idx] <- true;
+        } $elif (t_arr[idx] > t_arr[idx + 1]) {
+            is_s[idx] <- false;
+        } $else {
+            is_s[idx] <- is_s[idx + 1];
+        }
+    }
+
+    $var: $list[uint64] bkt_size <- [];
+    $var: uint64 c <- 0;
+    $while (c < alpha_sz) { bkt_size.push(0); c <- c + 1; }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        bkt_size[t_arr[i]] <- bkt_size[t_arr[i]] + 1;
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] bkt_tail <- [];
+    $var: uint64 sum <- 0;
+    c <- 0;
+    $while (c < alpha_sz) {
+        sum <- sum + bkt_size[c];
+        bkt_tail.push(sum);
+        c <- c + 1;
+    }
+
+    $var: $list[uint64] sa <- [];
+    i <- 0;
+    $while (i < n) { sa.push(ALGO_NIL_U64); i <- i + 1; }
+
+    $var: $list[uint64] lms_pos <- [];
+    i <- 1;
+    $while (i < n) {
+        $if (_sp_is_lms(&is_s, i)) {
+            lms_pos.push(i);
+            $var: uint64 ch <- t_arr[i];
+            bkt_tail[ch] <- bkt_tail[ch] - 1;
+            sa[bkt_tail[ch]] <- i;
+        }
+        i <- i + 1;
+    }
+
+    _sp_induce_sort(t_arr, &is_s, &bkt_size, &mut sa);
+
+    # Compact sorted LMS indices
+    $var: uint64 lms_cnt <- lms_pos.len();
+    $var: uint64 write_p <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if (_sp_is_lms(&is_s, sa[i])) {
+            sa[write_p] <- sa[i];
+            write_p <- write_p + 1;
+        }
+        i <- i + 1;
+    }
+    i <- lms_cnt;
+    $while (i < n) { sa[i] <- ALGO_NIL_U64; i <- i + 1; }
+
+    # Name LMS substrings
+    $var: uint64 cur_name <- 0;
+    $var: uint64 prev_lms <- sa[0];
+    $var: $list[uint64] lms_names <- [];
+    i <- 0;
+    $while (i < n) { lms_names.push(ALGO_NIL_U64); i <- i + 1; }
+    lms_names[prev_lms] <- 0;
+
+    $var: uint64 li <- 1;
+    $while (li < lms_cnt) {
+        $var: uint64 cur_lms <- sa[li];
+        $var: bool diff <- false;
+        $var: uint64 d <- 0;
+        $while (true) {
+            $if (prev_lms + d >= n || cur_lms + d >= n) {
+                diff <- true;
+                $break;
+            }
+            $if (t_arr[prev_lms + d] != t_arr[cur_lms + d] || is_s[prev_lms + d] != is_s[cur_lms + d]) {
+                diff <- true;
+                $break;
+            }
+            $if (d > 0 && (_sp_is_lms(&is_s, prev_lms + d) || _sp_is_lms(&is_s, cur_lms + d))) {
+                $if (!(_sp_is_lms(&is_s, prev_lms + d) && _sp_is_lms(&is_s, cur_lms + d))) {
+                    diff <- true;
+                }
+                $break;
+            }
+            d <- d + 1;
+        }
+        $if (diff) { cur_name <- cur_name + 1; }
+        lms_names[cur_lms] <- cur_name;
+        prev_lms <- cur_lms;
+        li <- li + 1;
+    }
+
+    $var: $list[uint64] sub_t <- [];
+    i <- 0;
+    $while (i < lms_cnt) {
+        sub_t.push(lms_names[lms_pos[i]]);
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] sub_sa <- [];
+    $if (cur_name + 1 < lms_cnt) {
+        sub_sa <- _sp_sais_rec(&sub_t, cur_name + 1);
+    } $else {
+        i <- 0;
+        $while (i < lms_cnt) { sub_sa.push(0); i <- i + 1; }
+        i <- 0;
+        $while (i < lms_cnt) {
+            sub_sa[sub_t[i]] <- i;
+            i <- i + 1;
+        }
+    }
+
+    # Final induced sort from sorted LMS order
+    i <- 0;
+    $while (i < n) { sa[i] <- ALGO_NIL_U64; i <- i + 1; }
+    $var: $list[uint64] tail2 <- [];
+    sum <- 0;
+    c <- 0;
+    $while (c < alpha_sz) {
+        sum <- sum + bkt_size[c];
+        tail2.push(sum);
+        c <- c + 1;
+    }
+
+    $var: uint64 rev_i <- lms_cnt;
+    $while (rev_i > 0) {
+        rev_i <- rev_i - 1;
+        $var: uint64 orig_idx <- lms_pos[sub_sa[rev_i]];
+        $var: uint64 ch <- t_arr[orig_idx];
+        tail2[ch] <- tail2[ch] - 1;
+        sa[tail2[ch]] <- orig_idx;
+    }
+    _sp_induce_sort(t_arr, &is_s, &bkt_size, &mut sa);
+    $ret sa;
+}
+
+$fn: _sp_counting_sort_dbl(sa: &mut $list[uint64], rk: &$list[int64], off: uint64, n: uint64, alpha: uint64) -> void {
+    $var: uint64 m <- algo_max_u64(alpha, n + 1);
+    $var: $list[uint64] cnt <- [];
+    $var: uint64 i <- 0;
+    $while (i < m) { cnt.push(0); i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j < n) {
+        $var: uint64 pos <- sa[j] + off;
+        $var: uint64 key <- 0;
+        $if (pos < n) { key <- (rk[pos] + 1) as uint64; }
+        cnt[key] <- cnt[key] + 1;
+        j <- j + 1;
+    }
+    $var: uint64 p <- 1;
+    $while (p < m) {
+        cnt[p] <- cnt[p] + cnt[p - 1];
+        p <- p + 1;
+    }
+    $var: $list[uint64] out <- [];
+    i <- 0;
+    $while (i < n) { out.push(0); i <- i + 1; }
+    $var: uint64 rev <- n;
+    $while (rev > 0) {
+        rev <- rev - 1;
+        $var: uint64 cur <- sa[rev];
+        $var: uint64 pos <- cur + off;
+        $var: uint64 key <- 0;
+        $if (pos < n) { key <- (rk[pos] + 1) as uint64; }
+        cnt[key] <- cnt[key] - 1;
+        out[cnt[key]] <- cur;
+    }
+    i <- 0;
+    $while (i < n) { sa[i] <- out[i]; i <- i + 1; }
+}
+
+$fn: _sp_sam_get(edges: &$list[_SpSamEdge], ch: uint8) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].ch == ch) { $ret edges[i].to; }
+        i <- i + 1;
+    }
+    $ret ALGO_NIL_U64;
+}
+
+$fn: _sp_sam_set(edges: &mut $list[_SpSamEdge], ch: uint8, to: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].ch == ch) { edges[i].to <- to; $ret; }
+        i <- i + 1;
+    }
+    edges.push(_SpSamEdge { ch: ch, to: to });
+}
+
+$fn: _sp_eertree_get(edges: &$list[_SpEertreeEdge], ch: uint8) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].ch == ch) { $ret edges[i].to; }
+        i <- i + 1;
+    }
+    $ret ALGO_NIL_U64;
+}
+
+# ============================================================================
+# SECTION 2: SUFFIX ARRAYS, LCP & SUBSTRING QUERIES
+# ============================================================================
+
+$fn: suffix_array_sais(s: str) -> $list[uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret []; }
+    $if (n == 1) { $ret [0]; }
+    $var: $list[uint64] t_arr <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        t_arr.push((s.byte_at(i) as uint64) + 1);
+        i <- i + 1;
+    }
+    t_arr.push(0);
+    $var: $list[uint64] full <- _sp_sais_rec(&t_arr, 257);
+    $var: $list[uint64] out <- [];
+    $var: uint64 k <- 1;
+    $while (k < full.len()) {
+        out.push(full[k]);
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: suffix_array_doubling(s: str) -> $list[uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret []; }
+    $var: $list[uint64] sa <- [];
+    $var: $list[int64] rk <- [];
+    $var: $list[int64] tmp <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        sa.push(i);
+        rk.push(s.byte_at(i) as int64);
+        tmp.push(0);
+        i <- i + 1;
+    }
+    _sp_counting_sort_dbl(&mut sa, &rk, 0, n, 257);
+    tmp[sa[0]] <- 0;
+    i <- 1;
+    $while (i < n) {
+        $var: int64 diff <- $if (rk[sa[i]] != rk[sa[i - 1]]) { 1 } $else { 0 };
+        tmp[sa[i]] <- tmp[sa[i - 1]] + diff;
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) { rk[i] <- tmp[i]; i <- i + 1; }
+
+    $var: uint64 k <- 1;
+    $while (k < n) {
+        $var: uint64 alph <- (rk[sa[n - 1]] + 2) as uint64;
+        _sp_counting_sort_dbl(&mut sa, &rk, k, n, alph);
+        _sp_counting_sort_dbl(&mut sa, &rk, 0, n, alph);
+        tmp[sa[0]] <- 0;
+        $var: uint64 idx <- 1;
+        $while (idx < n) {
+            $var: uint64 a <- sa[idx - 1];
+            $var: uint64 b <- sa[idx];
+            $var: int64 a2 <- $if (a + k < n) { rk[a + k] } $else { -1 };
+            $var: int64 b2 <- $if (b + k < n) { rk[b + k] } $else { -1 };
+            $var: int64 diff <- $if (rk[a] != rk[b] || a2 != b2) { 1 } $else { 0 };
+            tmp[b] <- tmp[a] + diff;
+            idx <- idx + 1;
+        }
+        $var: uint64 cp <- 0;
+        $while (cp < n) { rk[cp] <- tmp[cp]; cp <- cp + 1; }
+        $if (rk[sa[n - 1]] == ((n - 1) as int64)) { $break; }
+        k <- k * 2;
+    }
+    $ret sa;
+}
+
+$fn: suffix_array(s: str) -> $list[uint64] {
+    $ret suffix_array_sais(s);
+}
+
+$fn: lcp_kasai(s: str, sa: &$list[uint64]) -> $list[uint64] {
+    $var: uint64 n <- s.len();
+    $var: $list[uint64] lcp <- [];
+    $if (n == 0 || sa.len() != n) { $ret lcp; }
+    $var: $list[uint64] rank <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        lcp.push(0);
+        rank.push(0);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        rank[sa[i]] <- i;
+        i <- i + 1;
+    }
+    $var: uint64 h <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+        $var: uint64 r <- rank[i];
+        $if (r == 0) {
+            lcp[0] <- 0;
+            h <- 0;
+        } $else {
+            $var: uint64 prev <- sa[r - 1];
+            $while (i + h < n && prev + h < n && s.byte_at(i + h) == s.byte_at(prev + h)) {
+                h <- h + 1;
+            }
+            lcp[r] <- h;
+            $if (h > 0) { h <- h - 1; }
+        }
+        i <- i + 1;
+    }
+    $ret lcp;
+}
+
+$fn: lcp_array(s: str, sa: &$list[uint64]) -> $list[uint64] {
+    $ret lcp_kasai(s, sa);
+}
+
+$fn: longest_repeated_substring(s: str) -> str {
+    $var: uint64 n <- s.len();
+    $if (n <= 1) { $ret ""; }
+    $var: $list[uint64] sa <- suffix_array(s);
+    $var: $list[uint64] lcp <- lcp_array(s, &sa);
+    $var: uint64 best_len <- 0;
+    $var: uint64 best_pos <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (lcp[i] > best_len) {
+            best_len <- lcp[i];
+            best_pos <- sa[i];
+        }
+        i <- i + 1;
+    }
+    $if (best_len == 0) { $ret ""; }
+    $ret s.slice(best_pos, best_pos + best_len);
+}
+
+$fn: longest_common_substring(s1: str, s2: str) -> str {
+    $if (s1.len() == 0 || s2.len() == 0) { $ret ""; }
+    $var: $list[_SpSamState] states <- [];
+    states.push(_SpSamState { max_len: 0, link: ALGO_NIL_U64, next: [] });
+    $var: uint64 last <- 0;
+
+    $var: uint64 i <- 0;
+    $while (i < s1.len()) {
+        $var: uint8 ch <- s1.byte_at(i);
+        $var: uint64 cur <- states.len();
+        states.push(_SpSamState { max_len: states[last].max_len + 1, link: 0, next: [] });
+        $var: uint64 p <- last;
+        $while (p != ALGO_NIL_U64 && _sp_sam_get(&states[p].next, ch) == ALGO_NIL_U64) {
+            _sp_sam_set(&mut states[p].next, ch, cur);
+            p <- states[p].link;
+        }
+        $if (p == ALGO_NIL_U64) {
+            states[cur].link <- 0;
+        } $else {
+            $var: uint64 q <- _sp_sam_get(&states[p].next, ch);
+            $if (states[p].max_len + 1 == states[q].max_len) {
+                states[cur].link <- q;
+            } $else {
+                $var: uint64 clone <- states.len();
+                $var: $list[_SpSamEdge] ce <- [];
+                $var: uint64 ei <- 0;
+                $while (ei < states[q].next.len()) { ce.push(states[q].next[ei]); ei <- ei + 1; }
+                states.push(_SpSamState { max_len: states[p].max_len + 1, link: states[q].link, next: ce });
+                $while (p != ALGO_NIL_U64 && _sp_sam_get(&states[p].next, ch) == q) {
+                    _sp_sam_set(&mut states[p].next, ch, clone);
+                    p <- states[p].link;
+                }
+                states[q].link <- clone;
+                states[cur].link <- clone;
+            }
+        }
+        last <- cur;
+        i <- i + 1;
+    }
+
+    $var: uint64 v <- 0;
+    $var: uint64 cur_len <- 0;
+    $var: uint64 best_len <- 0;
+    $var: uint64 best_end <- 0;
+    i <- 0;
+    $while (i < s2.len()) {
+        $var: uint8 ch <- s2.byte_at(i);
+        $while (v != 0 && _sp_sam_get(&states[v].next, ch) == ALGO_NIL_U64) {
+            v <- states[v].link;
+            cur_len <- states[v].max_len;
+        }
+        $var: uint64 nxt <- _sp_sam_get(&states[v].next, ch);
+        $if (nxt != ALGO_NIL_U64) {
+            v <- nxt;
+            cur_len <- cur_len + 1;
+        }
+        $if (cur_len > best_len) {
+            best_len <- cur_len;
+            best_end <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $if (best_len == 0) { $ret ""; }
+    $ret s2.slice(best_end - best_len, best_end);
+}
+
+# ============================================================================
+# SECTION 3: PALINDROMES, LYNDON WORDS, MIN ROTATION & BWT / MTF
+# ============================================================================
+
+$fn: manacher(s: str) -> ManacherResult {
+    $var: uint64 n <- s.len();
+    $if (n == 0) {
+        $ret ManacherResult { start: 0, length: 0, longest: "", odd_radii: [], even_radii: [] };
+    }
+    $var: $list[uint64] d1 <- [];
+    $var: $list[uint64] d2 <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { d1.push(0); d2.push(0); i <- i + 1; }
+
+    # Odd-length palindromes
+    $var: uint64 l <- 0;
+    $var: uint64 r <- 0;
+    $var: bool has_box <- false;
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 k <- 1;
+        $if (has_box && i <= r) {
+            $var: uint64 mirror <- l + (r - i);
+            k <- algo_min_u64(d1[mirror], r - i + 1);
+        }
+        $while (i >= k && i + k < n && s.byte_at(i - k) == s.byte_at(i + k)) {
+            k <- k + 1;
+        }
+        d1[i] <- k;
+        $if (!has_box || i + k - 1 > r) {
+            l <- i + 1 - k;
+            r <- i + k - 1;
+            has_box <- true;
+        }
+        i <- i + 1;
+    }
+
+    # Even-length palindromes (d2[i] = half-length centered between i-1 and i)
+    has_box <- false;
+    l <- 0;
+    r <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 k <- 0;
+        $if (has_box && i <= r) {
+            $var: uint64 mirror <- l + (r - i) + 1;
+            $if (mirror < n) {
+                k <- algo_min_u64(d2[mirror], r - i + 1);
+            }
+        }
+        $while (i >= k + 1 && i + k < n && s.byte_at(i - k - 1) == s.byte_at(i + k)) {
+            k <- k + 1;
+        }
+        d2[i] <- k;
+        $if (k > 0 && (!has_box || i + k - 1 > r)) {
+            l <- i - k;
+            r <- i + k - 1;
+            has_box <- true;
+        }
+        i <- i + 1;
+    }
+
+    $var: uint64 best_start <- 0;
+    $var: uint64 best_len <- 1;
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 odd_len <- 2 * d1[i] - 1;
+        $if (odd_len > best_len) {
+            best_len <- odd_len;
+            best_start <- i + 1 - d1[i];
+        }
+        $var: uint64 even_len <- 2 * d2[i];
+        $if (even_len > best_len) {
+            best_len <- even_len;
+            best_start <- i - d2[i];
+        }
+        i <- i + 1;
+    }
+
+    $ret ManacherResult {
+        start: best_start,
+        length: best_len,
+        longest: s.slice(best_start, best_start + best_len),
+        odd_radii: d1,
+        even_radii: d2
+    };
+}
+
+$fn: palindromic_tree_count(s: str) -> uint64 {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret 0; }
+    $var: $list[_SpEertreeNode] tree <- [];
+    # Node 0: empty even root (len 0, link 1); Node 1: imaginary odd root (len -1, link 1)
+    tree.push(_SpEertreeNode { plen: 0, sufflink: 1, next: [] });
+    tree.push(_SpEertreeNode { plen: -1, sufflink: 1, next: [] });
+
+    $var: uint64 suff <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 ch <- s.byte_at(i);
+        $var: uint64 cur <- suff;
+        $while (true) {
+            $var: int64 prev_idx <- (i as int64) - 1 - tree[cur].plen;
+            $if (prev_idx >= 0 && s.byte_at(prev_idx as uint64) == ch) {
+                $break;
+            }
+            cur <- tree[cur].sufflink;
+        }
+        $var: uint64 existing <- _sp_eertree_get(&tree[cur].next, ch);
+        $if (existing != ALGO_NIL_U64) {
+            suff <- existing;
+            i <- i + 1;
+            $continue;
+        }
+        $var: uint64 nxt_id <- tree.len();
+        $var: int64 new_len <- tree[cur].plen + 2;
+        tree.push(_SpEertreeNode { plen: new_len, sufflink: 0, next: [] });
+        tree[cur].next.push(_SpEertreeEdge { ch: ch, to: nxt_id });
+
+        $if (new_len == 1) {
+            tree[nxt_id].sufflink <- 0;
+        } $else {
+            $var: uint64 p <- tree[cur].sufflink;
+            $while (true) {
+                $var: int64 prev_idx <- (i as int64) - 1 - tree[p].plen;
+                $if (prev_idx >= 0 && s.byte_at(prev_idx as uint64) == ch) {
+                    $break;
+                }
+                p <- tree[p].sufflink;
+            }
+            tree[nxt_id].sufflink <- _sp_eertree_get(&tree[p].next, ch);
+        }
+        suff <- nxt_id;
+        i <- i + 1;
+    }
+    $ret tree.len() - 2;
+}
+
+$fn: eertree_distinct_count(s: str) -> uint64 {
+    $ret palindromic_tree_count(s);
+}
+
+$fn: duval_lyndon_factorization(s: str) -> $list[str] {
+    $var: $list[str] factors <- [];
+    $var: uint64 n <- s.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $var: uint64 k <- i;
+        $while (j < n && s.byte_at(k) <= s.byte_at(j)) {
+            $if (s.byte_at(k) < s.byte_at(j)) {
+                k <- i;
+            } $else {
+                k <- k + 1;
+            }
+            j <- j + 1;
+        }
+        $var: uint64 period <- j - k;
+        $while (i <= k) {
+            factors.push(s.slice(i, i + period));
+            i <- i + period;
+        }
+    }
+    $ret factors;
+}
+
+$fn: booth_minimal_rotation(s: str) -> uint64 {
+    $var: uint64 n <- s.len();
+    $if (n <= 1) { $ret 0; }
+    $var: $list[int64] f <- [];
+    $var: uint64 z <- 0;
+    $while (z < 2 * n) { f.push(-1); z <- z + 1; }
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 1;
+    $while (j < 2 * n) {
+        $var: uint8 sj <- s.byte_at(j % n);
+        $var: int64 i <- f[j - k - 1];
+        $while (i != -1 && sj != s.byte_at((k + ((i + 1) as uint64)) % n)) {
+            $if (sj < s.byte_at((k + ((i + 1) as uint64)) % n)) {
+                k <- j - ((i + 1) as uint64);
+            }
+            i <- f[i as uint64];
+        }
+        $if (sj != s.byte_at((k + ((i + 1) as uint64)) % n)) {
+            $if (sj < s.byte_at(k % n)) {
+                k <- j;
+            }
+            f[j - k] <- -1;
+        } $else {
+            f[j - k] <- i + 1;
+        }
+        j <- j + 1;
+    }
+    $ret k % n;
+}
+
+$fn: _sp_cmp_cyclic_rot(s: str, a: uint64, b: uint64) -> int8 {
+    $var: uint64 n <- s.len();
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint8 ca <- s.byte_at((a + k) % n);
+        $var: uint8 cb <- s.byte_at((b + k) % n);
+        $if (ca < cb) { $ret -1; }
+        $if (ca > cb) { $ret 1; }
+        k <- k + 1;
+    }
+    $if (a < b) { $ret -1; }
+    $if (a > b) { $ret 1; }
+    $ret 0;
+}
+
+$fn: bwt_encode(s: str) -> $tuple[str, uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret ("", 0); }
+
+    $var: $list[uint64] rots <- [];
+    $var: $list[uint64] rk <- [];
+    $var: $list[uint64] tmp <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        rots.push(i);
+        rk.push(s.byte_at(i) as uint64);
+        tmp.push(0);
+        i <- i + 1;
+    }
+
+    # Prefix doubling cyclic rotation sort with deterministic tie-breaking
+    $var: $list[uint64] buf <- [];
+    i <- 0;
+    $while (i < n) { buf.push(0); i <- i + 1; }
+    $var: uint64 step <- 1;
+    $while (step < n) {
+        $var: uint64 width <- 1;
+        $while (width < n) {
+            $var: uint64 lo <- 0;
+            $while (lo < n) {
+                $var: uint64 mid <- algo_min_u64(lo + width, n);
+                $var: uint64 hi <- algo_min_u64(lo + 2 * width, n);
+                $var: uint64 p1 <- lo;
+                $var: uint64 p2 <- mid;
+                $var: uint64 dst <- lo;
+                $while (p1 < mid && p2 < hi) {
+                    $var: uint64 a <- rots[p1];
+                    $var: uint64 b <- rots[p2];
+                    $var: uint64 a2 <- rk[(a + step) % n];
+                    $var: uint64 b2 <- rk[(b + step) % n];
+                    $var: bool le <- (rk[a] < rk[b]) || (rk[a] == rk[b] && (a2 < b2 || (a2 == b2 && a <= b)));
+                    $if (le) { buf[dst] <- a; p1 <- p1 + 1; }
+                    $else     { buf[dst] <- b; p2 <- p2 + 1; }
+                    dst <- dst + 1;
+                }
+                $while (p1 < mid) { buf[dst] <- rots[p1]; p1 <- p1 + 1; dst <- dst + 1; }
+                $while (p2 < hi)  { buf[dst] <- rots[p2]; p2 <- p2 + 1; dst <- dst + 1; }
+                lo <- hi;
+            }
+            i <- 0;
+            $while (i < n) { rots[i] <- buf[i]; i <- i + 1; }
+            width <- width * 2;
+        }
+
+        tmp[rots[0]] <- 0;
+        i <- 1;
+        $while (i < n) {
+            $var: uint64 a <- rots[i - 1];
+            $var: uint64 b <- rots[i];
+            $var: bool eq <- (rk[a] == rk[b]) && (rk[(a + step) % n] == rk[(b + step) % n]);
+            tmp[b] <- $if (eq) { tmp[a] } $else { tmp[a] + 1 };
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < n) { rk[i] <- tmp[i]; i <- i + 1; }
+        step <- step * 2;
+    }
+
+    # Final comparison order ensuring canonical primary index when periodic
+    $var: uint64 w <- 1;
+    $while (w < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- algo_min_u64(lo + w, n);
+            $var: uint64 hi <- algo_min_u64(lo + 2 * w, n);
+            $var: uint64 p1 <- lo;
+            $var: uint64 p2 <- mid;
+            $var: uint64 dst <- lo;
+            $while (p1 < mid && p2 < hi) {
+                $var: uint64 a <- rots[p1];
+                $var: uint64 b <- rots[p2];
+                $var: bool le <- (rk[a] < rk[b]) || (rk[a] == rk[b] && a <= b);
+                $if (le) { buf[dst] <- a; p1 <- p1 + 1; }
+                $else     { buf[dst] <- b; p2 <- p2 + 1; }
+                dst <- dst + 1;
+            }
+            $while (p1 < mid) { buf[dst] <- rots[p1]; p1 <- p1 + 1; dst <- dst + 1; }
+            $while (p2 < hi)  { buf[dst] <- rots[p2]; p2 <- p2 + 1; dst <- dst + 1; }
+            lo <- hi;
+        }
+        i <- 0;
+        $while (i < n) { rots[i] <- buf[i]; i <- i + 1; }
+        w <- w * 2;
+    }
+
+    $var: $list[uint8] bwt <- [];
+    $var: uint64 primary_idx <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if (rots[i] == 0) { primary_idx <- i; }
+        bwt.push(s.byte_at((rots[i] + n - 1) % n));
+        i <- i + 1;
+    }
+    $ret (bwt as str, primary_idx);
+}
+
+$fn: bwt_decode_lf(bwt: str, primary_idx: uint64) -> Result[str, AlgoError] {
+    $var: uint64 n <- bwt.len();
+    $if (n == 0) {
+        $if (primary_idx == 0) { $ret Result[str, AlgoError]::Ok(""); }
+        $ret Result[str, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $if (primary_idx >= n) {
+        $ret Result[str, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+
+    $var: $list[uint64] counts <- [];
+    $var: uint64 c <- 0;
+    $while (c < 256) { counts.push(0); c <- c + 1; }
+    $var: $list[uint64] occ <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 ch <- bwt.byte_at(i) as uint64;
+        occ.push(counts[ch]);
+        counts[ch] <- counts[ch] + 1;
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] c_start <- [];
+    $var: uint64 cum <- 0;
+    c <- 0;
+    $while (c < 256) {
+        c_start.push(cum);
+        cum <- cum + counts[c];
+        c <- c + 1;
+    }
+
+    $var: $list[uint8] out <- [];
+    i <- 0;
+    $while (i < n) { out.push(0); i <- i + 1; }
+
+    $var: uint64 row <- primary_idx;
+    $var: uint64 write_p <- n;
+    $while (write_p > 0) {
+        write_p <- write_p - 1;
+        $var: uint8 ch <- bwt.byte_at(row);
+        out[write_p] <- ch;
+        row <- c_start[ch as uint64] + occ[row];
+    }
+    $ret Result[str, AlgoError]::Ok(out as str);
+}
+
+$fn: mtf_encode(s: str) -> $list[uint8] {
+    $var: $list[uint8] alpha <- [];
+    $var: uint64 c <- 0;
+    $while (c < 256) { alpha.push(c as uint8); c <- c + 1; }
+
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $var: uint8 b <- s.byte_at(i);
+        $var: uint64 pos <- 0;
+        $while (pos < 256 && alpha[pos] != b) { pos <- pos + 1; }
+        out.push(pos as uint8);
+        $while (pos > 0) {
+            alpha[pos] <- alpha[pos - 1];
+            pos <- pos - 1;
+        }
+        alpha[0] <- b;
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: mtf_decode(codes: &$list[uint8]) -> str {
+    $var: $list[uint8] alpha <- [];
+    $var: uint64 c <- 0;
+    $while (c < 256) { alpha.push(c as uint8); c <- c + 1; }
+
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < codes.len()) {
+        $var: uint64 pos <- codes[i] as uint64;
+        $var: uint8 b <- alpha[pos];
+        out.push(b);
+        $while (pos > 0) {
+            alpha[pos] <- alpha[pos - 1];
+            pos <- pos - 1;
+        }
+        alpha[0] <- b;
+        i <- i + 1;
+    }
+    $ret out as str;
+}
+
+# ============================================================================
+# SECTION 4: SMOKE TEST
+# ============================================================================
+
+$fn: string_algo_suffix_palindrome_smoke_test() -> bool {
+    # 1. SA-IS == Doubling & Kasai LCP + LRS + LCS
+    $var: $list[uint64] sa1 <- suffix_array("banana");
+    $var: $list[uint64] sa2 <- suffix_array_doubling("banana");
+    $var: bool sa_ok <- (sa1.len() == 6) && (sa2.len() == 6)
+        && (sa1[0] == 5) && (sa1[1] == 3) && (sa1[2] == 1) && (sa1[3] == 0) && (sa1[4] == 4) && (sa1[5] == 2);
+    $var: uint64 si <- 0;
+    $while (si < 6) { sa_ok <- sa_ok && (sa1[si] == sa2[si]); si <- si + 1; }
+    $var: $list[uint64] lcp <- lcp_array("banana", &sa1);
+    $var: bool lcp_ok <- (lcp[0] == 0) && (lcp[1] == 1) && (lcp[2] == 3) && (lcp[3] == 0) && (lcp[4] == 0) && (lcp[5] == 2);
+    $var: bool sub_ok <- (longest_repeated_substring("banana") == "ana")
+        && (longest_common_substring("abcdefg", "xyzbcdeqq") == "bcde");
+
+    # 2. Manacher, Eertree, Duval Lyndon, Booth minimal rotation
+    $var: ManacherResult mr <- manacher("babad");
+    $var: bool pal_ok <- (mr.length == 3) && ((mr.longest == "bab") || (mr.longest == "aba"))
+        && (palindromic_tree_count("ababa") == 5)
+        && (eertree_distinct_count("aaa") == 3);
+    $var: $list[str] lyn <- duval_lyndon_factorization("abaababa");
+    $var: bool lyn_ok <- (lyn.len() >= 2) && (booth_minimal_rotation("bca") == 2) && (booth_minimal_rotation("bba") == 2);
+
+    # 3. BWT + LF decode + MTF roundtrip
+    $var: $tuple[str, uint64] bw <- bwt_encode("banana");
+    $var: bool bwt_ok <- false;
+    $match: bwt_decode_lf(bw.0, bw.1) {
+        Result[str, AlgoError]::Ok(dec) => { bwt_ok <- dec == "banana"; },
+        Result[str, AlgoError]::Err(_) => {}
+    }
+    $var: $list[uint8] mtf_c <- mtf_encode("banana");
+    $var: bool mtf_ok <- mtf_decode(&mtf_c) == "banana";
+
+    $ret sa_ok && lcp_ok && sub_ok && pal_ok && lyn_ok && bwt_ok && mtf_ok;
+}
+
+$export: $all;

@@ -1,0 +1,430 @@
+$lang: 6;
+# ============================================================================
+# TEMPLATES, NUMERIC LIMITS, TYPE LISTS & SPECIALIZATIONS (generics/generics_templates.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-generic-programming-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: NumericLimits {
+    str     type_name;
+    uint32  bits;
+    uint32  digits;
+    bool    is_signed;
+    bool    is_integer;
+    bool    is_exact;
+    int64   min_i64;
+    uint64  max_u64;
+    float64 eps_f64;
+}
+
+$impl: NumericLimits {
+    $fn: for_i8() -> NumericLimits {
+        $ret NumericLimits {
+            type_name: "int8", bits: 8, digits: 7, is_signed: true, is_integer: true,
+            is_exact: true, min_i64: -128, max_u64: 127, eps_f64: 0.0
+        };
+    }
+
+    $fn: for_u8() -> NumericLimits {
+        $ret NumericLimits {
+            type_name: "uint8", bits: 8, digits: 8, is_signed: false, is_integer: true,
+            is_exact: true, min_i64: 0, max_u64: 255, eps_f64: 0.0
+        };
+    }
+
+    $fn: for_i32() -> NumericLimits {
+        $ret NumericLimits {
+            type_name: "int32", bits: 32, digits: 31, is_signed: true, is_integer: true,
+            is_exact: true, min_i64: -2147483648, max_u64: 2147483647, eps_f64: 0.0
+        };
+    }
+
+    $fn: for_u32() -> NumericLimits {
+        $ret NumericLimits {
+            type_name: "uint32", bits: 32, digits: 32, is_signed: false, is_integer: true,
+            is_exact: true, min_i64: 0, max_u64: 4294967295, eps_f64: 0.0
+        };
+    }
+
+    $fn: for_i64() -> NumericLimits {
+        $ret NumericLimits {
+            type_name: "int64", bits: 64, digits: 63, is_signed: true, is_integer: true,
+            is_exact: true, min_i64: -9223372036854775807 - 1, max_u64: 9223372036854775807, eps_f64: 0.0
+        };
+    }
+
+    $fn: for_u64() -> NumericLimits {
+        $ret NumericLimits {
+            type_name: "uint64", bits: 64, digits: 64, is_signed: false, is_integer: true,
+            is_exact: true, min_i64: 0, max_u64: 18446744073709551615, eps_f64: 0.0
+        };
+    }
+
+    $fn: for_f64() -> NumericLimits {
+        $ret NumericLimits {
+            type_name: "float64", bits: 64, digits: 53, is_signed: true, is_integer: false,
+            is_exact: false, min_i64: 0, max_u64: 0, eps_f64: 2.220446049250313e-16
+        };
+    }
+
+    $mtd: min_i64_val() -> int64 { $ret $cslf.min_i64; }
+    $mtd: max_u64_val() -> uint64 { $ret $cslf.max_u64; }
+    $mtd: epsilon_f64() -> float64 { $ret $cslf.eps_f64; }
+    $mtd: bit_width() -> uint32 { $ret $cslf.bits; }
+}
+
+$struct: IndexSequence {
+    $list[uint64] indices;
+}
+
+$impl: IndexSequence {
+    $fn: new(items: $list[uint64]) -> IndexSequence {
+        $ret IndexSequence { indices: items };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.indices.len();
+    }
+
+    $mtd: at(pos: uint64) -> Result[uint64, GenericsError] {
+        $if (pos >= $cslf.indices.len()) {
+            $ret Result[uint64, GenericsError]::Err(GenericsError::ERR_GEN_PACK_ARITY_MISMATCH);
+        }
+        $ret Result[uint64, GenericsError]::Ok($cslf.indices[pos]);
+    }
+
+    $mtd: sum() -> uint64 {
+        $var: uint64 s <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.indices.len()) {
+            s <- s + $cslf.indices[i];
+            i <- i + 1;
+        }
+        $ret s;
+    }
+
+    $mtd: reverse() -> IndexSequence {
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- $cslf.indices.len();
+        $while (i > 0) {
+            i <- i - 1;
+            out.push($cslf.indices[i]);
+        }
+        $ret IndexSequence { indices: out };
+    }
+}
+
+$struct: MakeIndexSequence {
+    uint64 start;
+    uint64 count;
+}
+
+$impl: MakeIndexSequence {
+    $fn: build(count: uint64) -> IndexSequence {
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < count) {
+            out.push(i);
+            i <- i + 1;
+        }
+        $ret IndexSequence::new(out);
+    }
+
+    $fn: build_offset(start: uint64, count: uint64) -> IndexSequence {
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < count) {
+            out.push(start + i);
+            i <- i + 1;
+        }
+        $ret IndexSequence::new(out);
+    }
+}
+
+$struct: TypeList {
+    $list[TypeInfo] items;
+}
+
+$impl: TypeList {
+    $fn: empty() -> TypeList {
+        $ret TypeList { items: [] };
+    }
+
+    $fn: from_items(items: $list[TypeInfo]) -> TypeList {
+        $ret TypeList { items: items };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.items.len();
+    }
+
+    $mtd: head() -> Result[TypeInfo, GenericsError] {
+        $if ($cslf.items.len() == 0) {
+            $ret Result[TypeInfo, GenericsError]::Err(GenericsError::ERR_GEN_PACK_ARITY_MISMATCH);
+        }
+        $ret Result[TypeInfo, GenericsError]::Ok($cslf.items[0]);
+    }
+
+    $mtd: tail() -> TypeList {
+        $var: $list[TypeInfo] out <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.items.len()) {
+            out.push($cslf.items[i]);
+            i <- i + 1;
+        }
+        $ret TypeList { items: out };
+    }
+
+    $mtd: at(idx: uint64) -> Result[TypeInfo, GenericsError] {
+        $if (idx >= $cslf.items.len()) {
+            $ret Result[TypeInfo, GenericsError]::Err(GenericsError::ERR_GEN_PACK_ARITY_MISMATCH);
+        }
+        $ret Result[TypeInfo, GenericsError]::Ok($cslf.items[idx]);
+    }
+
+    $mtd: contains(target_name: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i].name() == target_name) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: index_of(target_name: str) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i].name() == target_name) { $ret i as int64; }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $mtd: append(item: TypeInfo) -> TypeList {
+        $var: $list[TypeInfo] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            out.push($cslf.items[i]);
+            i <- i + 1;
+        }
+        out.push(item);
+        $ret TypeList { items: out };
+    }
+
+    $mtd: unique() -> TypeList {
+        $var: $list[TypeInfo] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $var: bool dup <- false;
+            $var: uint64 j <- 0;
+            $while (j < out.len()) {
+                $if (out[j].hash_code() == $cslf.items[i].hash_code()) {
+                    dup <- true;
+                    $break;
+                }
+                j <- j + 1;
+            }
+            $if (!dup) { out.push($cslf.items[i]); }
+            i <- i + 1;
+        }
+        $ret TypeList { items: out };
+    }
+
+    $mtd: sort_by_align_desc() -> TypeList {
+        $var: $list[TypeInfo] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            out.push($cslf.items[i]);
+            i <- i + 1;
+        }
+        $var: uint64 n <- out.len();
+        $var: uint64 a <- 0;
+        $while (a < n) {
+            $var: uint64 b <- a + 1;
+            $while (b < n) {
+                $if (out[b].align_bytes > out[a].align_bytes) {
+                    $var: TypeInfo tmp <- out[a];
+                    out[a] <- out[b];
+                    out[b] <- tmp;
+                }
+                b <- b + 1;
+            }
+            a <- a + 1;
+        }
+        $ret TypeList { items: out };
+    }
+
+    $mtd: total_bytes() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            total <- total + ($cslf.items[i].size_bytes as uint64);
+            i <- i + 1;
+        }
+        $ret total;
+    }
+}
+
+$struct: _GenSpecEntry {
+    str    template_name;
+    str    pattern_key;
+    uint32 specificity_rank;
+    str    resolved_target;
+}
+
+$struct: TemplateSpecializationTable {
+    $list[_GenSpecEntry] entries;
+    uint32               max_depth;
+}
+
+$impl: TemplateSpecializationTable {
+    $fn: new(max_depth: uint32) -> TemplateSpecializationTable {
+        $var: uint32 d <- max_depth;
+        $if (d == 0) { d <- GEN_MAX_INSTANTIATION_DEPTH; }
+        $ret TemplateSpecializationTable { entries: [], max_depth: d };
+    }
+
+    $mtd: add_entry(tpl_name: str, pat_key: str, rank: uint32, target: str) -> void {
+        $cslf.entries.push(_GenSpecEntry {
+            template_name: tpl_name,
+            pattern_key: pat_key,
+            specificity_rank: rank,
+            resolved_target: target
+        });
+    }
+
+    $mtd: resolve_best(tpl_name: str, query_key: str, depth: uint32) -> Result[str, GenericsError] {
+        $if (depth > $cslf.max_depth) {
+            $ret Result[str, GenericsError]::Err(GenericsError::ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT);
+        }
+        $var: uint32 best_rank <- 0;
+        $var: uint32 ties <- 0;
+        $var: str best_target <- "";
+        $var: bool matched <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $var: _GenSpecEntry e <- $cslf.entries[i];
+            $if (e.template_name == tpl_name && (e.pattern_key == query_key || e.pattern_key == "*")) {
+                $if (!matched || e.specificity_rank > best_rank) {
+                    best_rank <- e.specificity_rank;
+                    best_target <- e.resolved_target;
+                    ties <- 1;
+                    matched <- true;
+                } $elif (e.specificity_rank == best_rank) {
+                    ties <- ties + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $if (!matched) {
+            $ret Result[str, GenericsError]::Err(GenericsError::ERR_GEN_INVALID_SPECIALIZATION);
+        }
+        $if (ties > 1) {
+            $ret Result[str, GenericsError]::Err(GenericsError::ERR_GEN_AMBIGUOUS_PARTIAL_SPEC);
+        }
+        $ret Result[str, GenericsError]::Ok(best_target);
+    }
+}
+
+$struct: GenericBox {
+    TypeId       inner_type;
+    $list[uint8] payload;
+    bool         occupied;
+}
+
+$impl: GenericBox {
+    $fn: new(tid: TypeId, bytes: $list[uint8]) -> GenericBox {
+        $ret GenericBox { inner_type: tid, payload: bytes, occupied: true };
+    }
+
+    $mtd: is_valid() -> bool {
+        $ret $cslf.occupied;
+    }
+
+    $mtd: size_bytes() -> uint64 {
+        $ret $cslf.payload.len();
+    }
+
+    $mtd: type_hash() -> uint64 {
+        $ret $cslf.inner_type.hash_id;
+    }
+
+    $mtd: take_bytes() -> $list[uint8] {
+        $var: $list[uint8] out <- $cslf.payload;
+        $cslf.payload <- [];
+        $cslf.occupied <- false;
+        $ret out;
+    }
+}
+
+$struct: PhantomData {
+    uint64 marker_tag;
+    uint8  variance_mode;
+}
+
+$impl: PhantomData {
+    $fn: marker(tag_id: uint64, variance_mode: uint8) -> PhantomData {
+        $ret PhantomData { marker_tag: tag_id, variance_mode: variance_mode };
+    }
+
+    $mtd: is_covariant() -> bool { $ret $cslf.variance_mode == 0; }
+    $mtd: is_contravariant() -> bool { $ret $cslf.variance_mode == 1; }
+    $mtd: is_invariant() -> bool { $ret $cslf.variance_mode == 2; }
+    $mtd: zero_size() -> uint32 { $ret 0; }
+}
+
+$struct: StaticAssertRule {
+    str  rule_name;
+    bool condition;
+    str  diagnostic_msg;
+}
+
+$impl: StaticAssertRule {
+    $fn: new(name: str, cond: bool, msg: str) -> StaticAssertRule {
+        $ret StaticAssertRule { rule_name: name, condition: cond, diagnostic_msg: msg };
+    }
+
+    $mtd: evaluate() -> Result[bool, GenericsError] {
+        $if (!$cslf.condition) {
+            $ret Result[bool, GenericsError]::Err(GenericsError::ERR_GEN_CONSTRAINT_UNSATISFIED);
+        }
+        $ret Result[bool, GenericsError]::Ok(true);
+    }
+}
+
+$fn: generics_templates_smoke_test() -> bool {
+    $var: NumericLimits lim <- NumericLimits::for_i64();
+    $var: IndexSequence seq <- MakeIndexSequence::build(4);
+    $var: IndexSequence rev <- seq.reverse();
+    $var: TypeId t1 <- TypeId::from_hash(1, TypeKindTag::UnsignedInt, "u8");
+    $var: TypeId t2 <- TypeId::from_hash(2, TypeKindTag::UnsignedInt, "u64");
+    $var: TypeInfo ti1 <- TypeInfo::new(t1, 1, 1, 1, 1, GEN_FLAG_TRIVIAL_COPY, 0);
+    $var: TypeInfo ti2 <- TypeInfo::new(t2, 8, 8, 2, 1, GEN_FLAG_TRIVIAL_COPY, 0);
+    $var: TypeList tl <- TypeList::from_items([ti1, ti2, ti1]).unique().sort_by_align_desc();
+
+    $var: TemplateSpecializationTable tbl <- TemplateSpecializationTable::new(256);
+    tbl.add_entry("VecStorage", "*", 1, "VecStorage_Generic");
+    tbl.add_entry("VecStorage", "bool", 10, "VecStorage_BitPacked");
+    $var: bool spec_ok <- false;
+    $match: tbl.resolve_best("VecStorage", "bool", 1) {
+        Result[str, GenericsError]::Ok(s) => { spec_ok <- (s == "VecStorage_BitPacked"); },
+        Result[str, GenericsError]::Err(_) => { spec_ok <- false; }
+    }
+
+    $var: GenericBox gb <- GenericBox::new(t2, [1, 2, 3, 4, 5, 6, 7, 8]);
+    $var: PhantomData pd <- PhantomData::marker(77, 0);
+    $var: StaticAssertRule sar <- StaticAssertRule::new("pow2_check", true, "must be power of 2");
+    $var: bool assert_ok <- false;
+    $match: sar.evaluate() {
+        Result[bool, GenericsError]::Ok(b) => { assert_ok <- b; },
+        Result[bool, GenericsError]::Err(_) => { assert_ok <- false; }
+    }
+
+    $ret lim.digits == 63 && seq.sum() == 6 && rev.len() == 4
+        && tl.len() == 2 && tl.total_bytes() == 9
+        && spec_ok && gb.is_valid() && gb.size_bytes() == 8
+        && pd.is_covariant() && pd.zero_size() == 0 && assert_ok;
+}
+
+$export: $all;

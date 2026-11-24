@@ -1,0 +1,3199 @@
+$lang: 6;
+# ============================================================================
+# VETRA GO SYSTEMS CONTAINERS (ds/ecosystem/go_systems_containers.vtra)
+# bbolt / Pebble / BadgerDB / Prometheus / VictoriaMetrics,
+# Kubernetes client-go (tools/cache, util/workqueue) & etcd,
+# CockroachDB / valyala / Go Streaming & Data Structures
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS (FILE-PRIVATE _Sgo* / _sgo_*)
+# ============================================================================
+
+$const: uint8   _SGO_SWISS_EMPTY   <- 0x80;
+$const: uint8   _SGO_SWISS_DELETED <- 0xFE;
+$const: float64 _SGO_LN2           <- 0.69314718055994530942;
+$const: float64 _SGO_E             <- 2.71828182845904523536;
+$const: uint32  _SGO_CF_KICKS      <- 500;
+$const: uint64  _SGO_SEED          <- 0x9E3779B97F4A7C15;
+
+$fn: _sgo_mix64(x: uint64, seed: uint64) -> uint64 {
+    $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >> 31);
+}
+
+$fn: _sgo_hash_str(s: str, seed: uint64) -> uint64 {
+    $var: uint64 h <- 0xCBF29CE484222325 ^ seed;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        h <- h ^ (s.byte_at(i) as uint64);
+        h <- h * 0x100000001B3;
+        i <- i + 1;
+    }
+    $ret _sgo_mix64(h, seed);
+}
+
+$fn: _sgo_str_cmp(a: str, b: str) -> int32 {
+    $var: uint64 n <- a.len();
+    $if (b.len() < n) { n <- b.len(); }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 ba <- a.byte_at(i);
+        $var: uint8 bb <- b.byte_at(i);
+        $if (ba < bb) { $ret -1; }
+        $if (ba > bb) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret -1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+
+$fn: _sgo_str_eq(a: str, b: str) -> bool {
+    $ret _sgo_str_cmp(a, b) == 0;
+}
+
+$fn: _sgo_ln(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret -1.0e300; }
+    $var: int64 k <- 0;
+    $var: float64 m <- x;
+    $while (m >= 2.0) { m <- m * 0.5; k <- k + 1; }
+    $while (m < 0.5)  { m <- m * 2.0; k <- k - 1; }
+    $var: float64 t <- (m - 1.0) / (m + 1.0);
+    $var: float64 t2 <- t * t;
+    $var: float64 term <- t;
+    $var: float64 sum <- 0.0;
+    $var: uint32 n <- 1;
+    $while (n <= 31) {
+        sum <- sum + term / (n as float64);
+        term <- term * t2;
+        n <- n + 2;
+    }
+    $ret 2.0 * sum + (k as float64) * _SGO_LN2;
+}
+
+$fn: _sgo_ceil_u64(x: float64) -> uint64 {
+    $if (x <= 0.0) { $ret 0; }
+    $var: uint64 i <- x as uint64;
+    $if ((i as float64) < x) { $ret i + 1; }
+    $ret i;
+}
+
+$fn: _sgo_clz_u64(x: uint64) -> uint32 {
+    $if (x == 0) { $ret 64; }
+    $var: uint32 c <- 0;
+    $var: uint64 v <- x;
+    $while ((v & 0x8000000000000000) == 0) {
+        c <- c + 1;
+        v <- v << 1;
+    }
+    $ret c;
+}
+
+$fn: _sgo_ctz_u64(x: uint64) -> uint32 {
+    $if (x == 0) { $ret 64; }
+    $var: uint32 c <- 0;
+    $var: uint64 v <- x;
+    $while ((v & 1) == 0) {
+        c <- c + 1;
+        v <- v >> 1;
+    }
+    $ret c;
+}
+
+$fn: _sgo_f64_to_bits(v_in: float64) -> uint64 {
+    $if (v_in != v_in) { $ret 0x7FF8000000000000; }
+    $if (v_in == 0.0) {
+        $if ((1.0 / v_in) < 0.0) { $ret 0x8000000000000000; }
+        $ret 0;
+    }
+    $var: uint64 sign <- 0;
+    $var: float64 v <- v_in;
+    $if (v < 0.0) { sign <- 1; v <- -v; }
+    $if ((v * 0.5) == v) { $ret (sign << 63) | 0x7FF0000000000000; }
+    $var: uint64 exp <- 1023;
+    $var: float64 m <- v;
+    $while (m >= 2.0 && exp < 2046) { m <- m * 0.5; exp <- exp + 1; }
+    $while (m < 1.0 && exp > 0) { m <- m * 2.0; exp <- exp - 1; }
+    $if (exp == 0) {
+        m <- v;
+        $var: uint32 k <- 0;
+        $while (k < 1022) { m <- m * 2.0; k <- k + 1; }
+        $var: uint64 mant <- 0;
+        $var: uint32 b <- 0;
+        $while (b < 52) {
+            m <- m * 2.0;
+            mant <- mant << 1;
+            $if (m >= 1.0) { mant <- mant | 1; m <- m - 1.0; }
+            b <- b + 1;
+        }
+        $ret (sign << 63) | mant;
+    }
+    m <- m - 1.0;
+    $var: uint64 mant <- 0;
+    $var: uint32 b <- 0;
+    $while (b < 52) {
+        m <- m * 2.0;
+        mant <- mant << 1;
+        $if (m >= 1.0) { mant <- mant | 1; m <- m - 1.0; }
+        b <- b + 1;
+    }
+    $ret (sign << 63) | (exp << 52) | mant;
+}
+
+$fn: _sgo_bits_to_f64(bits: uint64) -> float64 {
+    $var: uint64 sign <- (bits >> 63) & 1;
+    $var: uint64 exp <- (bits >> 52) & 0x7FF;
+    $var: uint64 mant <- bits & 0x000FFFFFFFFFFFFF;
+    $if (exp == 0x7FF) {
+        $if (mant != 0) { $ret 0.0 / 0.0; }
+        $var: float64 inf_v <- 1.0 / 0.0;
+        $if (sign == 1) { $ret -inf_v; }
+        $ret inf_v;
+    }
+    $if (exp == 0 && mant == 0) {
+        $if (sign == 1) { $ret -0.0; }
+        $ret 0.0;
+    }
+    $if (exp == 0) {
+        $var: float64 val <- mant as float64;
+        $var: uint32 k <- 0;
+        $while (k < 1074) { val <- val * 0.5; k <- k + 1; }
+        $if (sign == 1) { $ret -val; }
+        $ret val;
+    }
+    $var: float64 val <- 1.0 + ((mant as float64) / 4503599627370496.0);
+    $var: int64 e <- (exp as int64) - 1023;
+    $if (e > 0) {
+        $var: float64 base <- 2.0;
+        $var: uint64 p <- e as uint64;
+        $while (p > 0) {
+            $if ((p & 1) != 0) { val <- val * base; }
+            p <- p >> 1;
+            $if (p > 0) { base <- base * base; }
+        }
+    } $elif (e < 0) {
+        $var: float64 base <- 0.5;
+        $var: uint64 p <- (-e) as uint64;
+        $while (p > 0) {
+            $if ((p & 1) != 0) { val <- val * base; }
+            p <- p >> 1;
+            $if (p > 0) { base <- base * base; }
+        }
+    }
+    $if (sign == 1) { $ret -val; }
+    $ret val;
+}
+
+$struct: _SgoBboltBucket {
+    str           name;
+    uint64        parent_id;
+    $list[uint64] children;
+    $list[str]    keys;
+    $list[str]    vals;
+}
+
+$struct: _SgoSkipNode {
+    uint64        key;
+    int64         val;
+    $list[uint64] next;
+}
+
+$struct: _SgoDeltaItem {
+    uint8 kind;
+    int64 val;
+}
+
+$struct: _SgoIvNode {
+    int64  lo;
+    int64  hi;
+    int64  max_hi;
+    int64  val;
+    uint64 left;
+    uint64 right;
+    int32  height;
+}
+
+$struct: _SgoCrIvPage {
+    $list[int64] starts;
+    $list[int64] ends;
+    $list[int64] vals;
+    int64        max_end;
+}
+
+$struct: _SgoLruNode {
+    uint64 key;
+    int64  val;
+    uint8  seg;
+    uint64 prev;
+    uint64 next;
+    bool   alive;
+}
+
+$struct: _SgoCuckooBucket {
+    uint16 s0;
+    uint16 s1;
+    uint16 s2;
+    uint16 s3;
+}
+
+$struct: _SgoCentroid {
+    float64 mean;
+    float64 weight;
+}
+
+$struct: _SgoBpNode[K, V] {
+    $list[K]      keys;
+    $list[V]      vals;
+    $list[uint64] children;
+    bool          is_leaf;
+    uint64        next_leaf;
+}
+
+$struct: _SgoSegNode {
+    int64 sum_v;
+    int64 min_v;
+    int64 max_v;
+    int64 lazy;
+}
+
+# ============================================================================
+# SECTION 2: bbolt / Pebble / BadgerDB / Prometheus / VictoriaMetrics
+# ============================================================================
+
+$struct: BboltBucketTree {
+    $list[_SgoBboltBucket] buckets;
+}
+
+$impl: BboltBucketTree {
+    $fn: new() -> BboltBucketTree {
+        $ret BboltBucketTree {
+            buckets: [_SgoBboltBucket { name: "$root", parent_id: DSA_NIL_U64, children: [], keys: [], vals: [] }]
+        };
+    }
+
+    $mtd: create_bucket(parent_id: uint64, name: str) -> Option[uint64] {
+        $if (parent_id >= $cslf.buckets.len()) { $ret Option[uint64]::None; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.buckets[parent_id].children.len()) {
+            $var: uint64 cid <- $cslf.buckets[parent_id].children[i];
+            $if (_sgo_str_eq($cslf.buckets[cid].name, name)) { $ret Option[uint64]::Some(cid); }
+            i <- i + 1;
+        }
+        $var: uint64 nid <- $cslf.buckets.len();
+        $cslf.buckets.push(_SgoBboltBucket {
+            name: name, parent_id: parent_id, children: [], keys: [], vals: []
+        });
+        $cslf.buckets[parent_id].children.push(nid);
+        $ret Option[uint64]::Some(nid);
+    }
+
+    $mtd: bucket(parent_id: uint64, name: str) -> Option[uint64] {
+        $if (parent_id >= $cslf.buckets.len()) { $ret Option[uint64]::None; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.buckets[parent_id].children.len()) {
+            $var: uint64 cid <- $cslf.buckets[parent_id].children[i];
+            $if (_sgo_str_eq($cslf.buckets[cid].name, name)) { $ret Option[uint64]::Some(cid); }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: _lower_bound(bid: uint64, key: str) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.buckets[bid].keys.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $if (_sgo_str_cmp($cslf.buckets[bid].keys[mid], key) < 0) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: put(bid: uint64, key: str, val: str) -> bool {
+        $if (bid >= $cslf.buckets.len()) { $ret false; }
+        $var: uint64 pos <- $cslf._lower_bound(bid, key);
+        $if (pos < $cslf.buckets[bid].keys.len() && _sgo_str_eq($cslf.buckets[bid].keys[pos], key)) {
+            $cslf.buckets[bid].vals[pos] <- val;
+            $ret true;
+        }
+        $cslf.buckets[bid].keys.push(key);
+        $cslf.buckets[bid].vals.push(val);
+        $var: uint64 i <- $cslf.buckets[bid].keys.len() - 1;
+        $while (i > pos) {
+            $cslf.buckets[bid].keys[i] <- $cslf.buckets[bid].keys[i - 1];
+            $cslf.buckets[bid].vals[i] <- $cslf.buckets[bid].vals[i - 1];
+            i <- i - 1;
+        }
+        $cslf.buckets[bid].keys[pos] <- key;
+        $cslf.buckets[bid].vals[pos] <- val;
+        $ret true;
+    }
+
+    $mtd: get(bid: uint64, key: str) -> Option[str] {
+        $if (bid >= $cslf.buckets.len()) { $ret Option[str]::None; }
+        $var: uint64 pos <- $cslf._lower_bound(bid, key);
+        $if (pos < $cslf.buckets[bid].keys.len() && _sgo_str_eq($cslf.buckets[bid].keys[pos], key)) {
+            $ret Option[str]::Some($cslf.buckets[bid].vals[pos]);
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: delete(bid: uint64, key: str) -> bool {
+        $if (bid >= $cslf.buckets.len()) { $ret false; }
+        $var: uint64 pos <- $cslf._lower_bound(bid, key);
+        $if (pos >= $cslf.buckets[bid].keys.len() || !_sgo_str_eq($cslf.buckets[bid].keys[pos], key)) {
+            $ret false;
+        }
+        $var: uint64 last <- $cslf.buckets[bid].keys.len() - 1;
+        $var: uint64 i <- pos;
+        $while (i < last) {
+            $cslf.buckets[bid].keys[i] <- $cslf.buckets[bid].keys[i + 1];
+            $cslf.buckets[bid].vals[i] <- $cslf.buckets[bid].vals[i + 1];
+            i <- i + 1;
+        }
+        $cslf.buckets[bid].keys.pop();
+        $cslf.buckets[bid].vals.pop();
+        $ret true;
+    }
+
+    $mtd: range_scan(bid: uint64, lo: str, hi: str) -> $list[str] {
+        $var: $list[str] out <- [];
+        $if (bid >= $cslf.buckets.len()) { $ret out; }
+        $var: uint64 pos <- $cslf._lower_bound(bid, lo);
+        $while (pos < $cslf.buckets[bid].keys.len() && _sgo_str_cmp($cslf.buckets[bid].keys[pos], hi) <= 0) {
+            out.push($cslf.buckets[bid].vals[pos]);
+            pos <- pos + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: bucket_len(bid: uint64) -> uint64 {
+        $if (bid >= $cslf.buckets.len()) { $ret 0; }
+        $ret $cslf.buckets[bid].keys.len();
+    }
+}
+
+$struct: BboltFreeList {
+    $list[uint64]        free_ids;
+    $list[uint64]        pend_txids;
+    $list[$list[uint64]] pend_pages;
+}
+
+$impl: BboltFreeList {
+    $fn: new(init_free_pages: $list[uint64]) -> BboltFreeList {
+        $var: BboltFreeList fl <- BboltFreeList { free_ids: [], pend_txids: [], pend_pages: [] };
+        $var: uint64 i <- 0;
+        $while (i < init_free_pages.len()) {
+            fl._insert_free_sorted(init_free_pages[i]);
+            i <- i + 1;
+        }
+        $ret fl;
+    }
+
+    $mtd: _insert_free_sorted(pid: uint64) -> void {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.free_ids.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $if ($cslf.free_ids[mid] < pid) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $if (lo < $cslf.free_ids.len() && $cslf.free_ids[lo] == pid) { $ret; }
+        $cslf.free_ids.push(pid);
+        $var: uint64 i <- $cslf.free_ids.len() - 1;
+        $while (i > lo) {
+            $cslf.free_ids[i] <- $cslf.free_ids[i - 1];
+            i <- i - 1;
+        }
+        $cslf.free_ids[lo] <- pid;
+    }
+
+    $mtd: free(txid: uint64, pid: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pend_txids.len()) {
+            $if ($cslf.pend_txids[i] == txid) {
+                $cslf.pend_pages[i].push(pid);
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.pend_txids.push(txid);
+        $cslf.pend_pages.push([pid]);
+    }
+
+    $mtd: release(txid: uint64) -> uint64 {
+        $var: uint64 released <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pend_txids.len()) {
+            $if ($cslf.pend_txids[i] <= txid) {
+                $var: uint64 j <- 0;
+                $while (j < $cslf.pend_pages[i].len()) {
+                    $cslf._insert_free_sorted($cslf.pend_pages[i][j]);
+                    released <- released + 1;
+                    j <- j + 1;
+                }
+                $cslf.pend_pages[i] <- [];
+            }
+            i <- i + 1;
+        }
+        $ret released;
+    }
+
+    $mtd: allocate(n_contig: uint64) -> Option[uint64] {
+        $if (n_contig == 0 || $cslf.free_ids.len() < n_contig) { $ret Option[uint64]::None; }
+        $var: uint64 run_start <- 0;
+        $var: uint64 run_len <- 1;
+        $if (n_contig == 1) {
+            $var: uint64 pid <- $cslf.free_ids[0];
+            $var: $list[uint64] nf <- [];
+            $var: uint64 k <- 1;
+            $while (k < $cslf.free_ids.len()) { nf.push($cslf.free_ids[k]); k <- k + 1; }
+            $cslf.free_ids <- nf;
+            $ret Option[uint64]::Some(pid);
+        }
+        $var: uint64 i <- 1;
+        $while (i < $cslf.free_ids.len()) {
+            $if ($cslf.free_ids[i] == $cslf.free_ids[i - 1] + 1) {
+                run_len <- run_len + 1;
+                $if (run_len == n_contig) {
+                    $var: uint64 start_pid <- $cslf.free_ids[run_start];
+                    $var: $list[uint64] nf <- [];
+                    $var: uint64 k <- 0;
+                    $while (k < $cslf.free_ids.len()) {
+                        $if (k < run_start || k >= run_start + n_contig) { nf.push($cslf.free_ids[k]); }
+                        k <- k + 1;
+                    }
+                    $cslf.free_ids <- nf;
+                    $ret Option[uint64]::Some(start_pid);
+                }
+            } $else {
+                run_start <- i;
+                run_len <- 1;
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: free_count() -> uint64 { $ret $cslf.free_ids.len(); }
+
+    $mtd: pending_count() -> uint64 {
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pend_pages.len()) { cnt <- cnt + $cslf.pend_pages[i].len(); i <- i + 1; }
+        $ret cnt;
+    }
+}
+
+$struct: PebbleMemTable {
+    $list[str]    keys;
+    $list[str]    vals;
+    $list[uint64] seqs;
+    $list[bool]   is_del;
+    uint64        next_seq;
+    uint64        bytes_used;
+    uint64        max_bytes;
+}
+
+$impl: PebbleMemTable {
+    $fn: new(max_bytes: uint64 = 4194304) -> PebbleMemTable {
+        $ret PebbleMemTable {
+            keys: [], vals: [], seqs: [], is_del: [], next_seq: 1, bytes_used: 0, max_bytes: max_bytes
+        };
+    }
+
+    $mtd: _lower_bound(k: str) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.keys.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $if (_sgo_str_cmp($cslf.keys[mid], k) < 0) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _upsert(k: str, v: str, del: bool) -> uint64 {
+        $var: uint64 seq <- $cslf.next_seq;
+        $cslf.next_seq <- $cslf.next_seq + 1;
+        $var: uint64 pos <- $cslf._lower_bound(k);
+        $if (pos < $cslf.keys.len() && _sgo_str_eq($cslf.keys[pos], k)) {
+            $cslf.vals[pos] <- v;
+            $cslf.seqs[pos] <- seq;
+            $cslf.is_del[pos] <- del;
+            $cslf.bytes_used <- $cslf.bytes_used + k.len() + v.len() + 16;
+            $ret seq;
+        }
+        $cslf.keys.push(k);
+        $cslf.vals.push(v);
+        $cslf.seqs.push(seq);
+        $cslf.is_del.push(del);
+        $var: uint64 i <- $cslf.keys.len() - 1;
+        $while (i > pos) {
+            $cslf.keys[i] <- $cslf.keys[i - 1];
+            $cslf.vals[i] <- $cslf.vals[i - 1];
+            $cslf.seqs[i] <- $cslf.seqs[i - 1];
+            $cslf.is_del[i] <- $cslf.is_del[i - 1];
+            i <- i - 1;
+        }
+        $cslf.keys[pos] <- k;
+        $cslf.vals[pos] <- v;
+        $cslf.seqs[pos] <- seq;
+        $cslf.is_del[pos] <- del;
+        $cslf.bytes_used <- $cslf.bytes_used + k.len() + v.len() + 24;
+        $ret seq;
+    }
+
+    $mtd: set(k: str, v: str) -> uint64 { $ret $cslf._upsert(k, v, false); }
+    $mtd: delete(k: str) -> uint64 { $ret $cslf._upsert(k, "", true); }
+
+    $mtd: get(k: str) -> Option[str] {
+        $var: uint64 pos <- $cslf._lower_bound(k);
+        $if (pos < $cslf.keys.len() && _sgo_str_eq($cslf.keys[pos], k)) {
+            $if ($cslf.is_del[pos]) { $ret Option[str]::None; }
+            $ret Option[str]::Some($cslf.vals[pos]);
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: should_flush() -> bool { $ret $cslf.bytes_used >= $cslf.max_bytes; }
+    $mtd: bytes_approx() -> uint64 { $ret $cslf.bytes_used; }
+    $mtd: len() -> uint64 { $ret $cslf.keys.len(); }
+}
+
+$struct: BadgerSkiplistArena {
+    $list[_SgoSkipNode] nodes;
+    uint32              max_level;
+    uint32              cur_level;
+    uint64              rng_state;
+    uint64              arena_bytes;
+    uint64              size_len;
+}
+
+$impl: BadgerSkiplistArena {
+    $fn: new(max_level: uint32 = 16) -> BadgerSkiplistArena {
+        $var: uint32 ml <- max_level;
+        $if (ml < 2) { ml <- 2; }
+        $if (ml > 24) { ml <- 24; }
+        $var: $list[uint64] hn <- [];
+        $var: uint32 i <- 0;
+        $while (i < ml) { hn.push(DSA_NIL_U64); i <- i + 1; }
+        $ret BadgerSkiplistArena {
+            nodes: [_SgoSkipNode { key: 0, val: 0, next: hn }],
+            max_level: ml, cur_level: 1, rng_state: 0x243F6A8885A308D3,
+            arena_bytes: 64, size_len: 0
+        };
+    }
+
+    $mtd: _random_level() -> uint32 {
+        $var: uint32 lvl <- 1;
+        $while (lvl < $cslf.max_level) {
+            $cslf.rng_state <- _sgo_mix64($cslf.rng_state, lvl as uint64);
+            $if (($cslf.rng_state & 3) != 0) { $ret lvl; }
+            lvl <- lvl + 1;
+        }
+        $ret lvl;
+    }
+
+    $mtd: put(k: uint64, v: int64) -> void {
+        $var: $list[uint64] upd <- [];
+        $var: uint32 l <- 0;
+        $while (l < $cslf.max_level) { upd.push(0); l <- l + 1; }
+        $var: uint64 cur <- 0;
+        $var: uint32 lvl <- $cslf.cur_level;
+        $while (lvl > 0) {
+            $var: uint32 li <- lvl - 1;
+            $var: uint64 nxt <- $cslf.nodes[cur].next[li];
+            $while (nxt != DSA_NIL_U64 && $cslf.nodes[nxt].key < k) {
+                cur <- nxt;
+                nxt <- $cslf.nodes[cur].next[li];
+            }
+            upd[li] <- cur;
+            lvl <- lvl - 1;
+        }
+        $var: uint64 cand <- $cslf.nodes[cur].next[0];
+        $if (cand != DSA_NIL_U64 && $cslf.nodes[cand].key == k) {
+            $cslf.nodes[cand].val <- v;
+            $ret;
+        }
+        $var: uint32 nlvl <- $cslf._random_level();
+        $if (nlvl > $cslf.cur_level) {
+            $var: uint32 j <- $cslf.cur_level;
+            $while (j < nlvl) { upd[j] <- 0; j <- j + 1; }
+            $cslf.cur_level <- nlvl;
+        }
+        $var: $list[uint64] nxts <- [];
+        $var: uint32 j <- 0;
+        $while (j < nlvl) { nxts.push($cslf.nodes[upd[j]].next[j]); j <- j + 1; }
+        $var: uint64 nid <- $cslf.nodes.len();
+        $cslf.nodes.push(_SgoSkipNode { key: k, val: v, next: nxts });
+        j <- 0;
+        $while (j < nlvl) { $cslf.nodes[upd[j]].next[j] <- nid; j <- j + 1; }
+        $cslf.arena_bytes <- $cslf.arena_bytes + 24 + ((nlvl as uint64) * 8);
+        $cslf.size_len <- $cslf.size_len + 1;
+    }
+
+    $mtd: _find_ge_node(k: uint64) -> uint64 {
+        $var: uint64 cur <- 0;
+        $var: uint32 lvl <- $cslf.cur_level;
+        $while (lvl > 0) {
+            $var: uint32 li <- lvl - 1;
+            $var: uint64 nxt <- $cslf.nodes[cur].next[li];
+            $while (nxt != DSA_NIL_U64 && $cslf.nodes[nxt].key < k) {
+                cur <- nxt;
+                nxt <- $cslf.nodes[cur].next[li];
+            }
+            lvl <- lvl - 1;
+        }
+        $ret $cslf.nodes[cur].next[0];
+    }
+
+    $mtd: get(k: uint64) -> Option[int64] {
+        $var: uint64 nd <- $cslf._find_ge_node(k);
+        $if (nd != DSA_NIL_U64 && $cslf.nodes[nd].key == k) {
+            $ret Option[int64]::Some($cslf.nodes[nd].val);
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: seek_ge(k: uint64) -> Option[$tuple[uint64, int64]] {
+        $var: uint64 nd <- $cslf._find_ge_node(k);
+        $if (nd != DSA_NIL_U64) {
+            $ret Option[$tuple[uint64, int64]]::Some(($cslf.nodes[nd].key, $cslf.nodes[nd].val));
+        }
+        $ret Option[$tuple[uint64, int64]]::None;
+    }
+
+    $mtd: mem_size() -> uint64 { $ret $cslf.arena_bytes; }
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+}
+
+$struct: PromLabelSet {
+    $list[str] names;
+    $list[str] values;
+}
+
+$impl: PromLabelSet {
+    $fn: new() -> PromLabelSet { $ret PromLabelSet { names: [], values: [] }; }
+
+    $mtd: _lower_bound(name: str) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.names.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $if (_sgo_str_cmp($cslf.names[mid], name) < 0) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: set(name: str, val: str) -> void {
+        $var: uint64 pos <- $cslf._lower_bound(name);
+        $if (pos < $cslf.names.len() && _sgo_str_eq($cslf.names[pos], name)) {
+            $cslf.values[pos] <- val;
+            $ret;
+        }
+        $cslf.names.push(name);
+        $cslf.values.push(val);
+        $var: uint64 i <- $cslf.names.len() - 1;
+        $while (i > pos) {
+            $cslf.names[i] <- $cslf.names[i - 1];
+            $cslf.values[i] <- $cslf.values[i - 1];
+            i <- i - 1;
+        }
+        $cslf.names[pos] <- name;
+        $cslf.values[pos] <- val;
+    }
+
+    $mtd: get(name: str) -> Option[str] {
+        $var: uint64 pos <- $cslf._lower_bound(name);
+        $if (pos < $cslf.names.len() && _sgo_str_eq($cslf.names[pos], name)) {
+            $ret Option[str]::Some($cslf.values[pos]);
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: del(name: str) -> bool {
+        $var: uint64 pos <- $cslf._lower_bound(name);
+        $if (pos >= $cslf.names.len() || !_sgo_str_eq($cslf.names[pos], name)) { $ret false; }
+        $var: uint64 last <- $cslf.names.len() - 1;
+        $var: uint64 i <- pos;
+        $while (i < last) {
+            $cslf.names[i] <- $cslf.names[i + 1];
+            $cslf.values[i] <- $cslf.values[i + 1];
+            i <- i + 1;
+        }
+        $cslf.names.pop();
+        $cslf.values.pop();
+        $ret true;
+    }
+
+    $mtd: hash64() -> uint64 {
+        $var: uint64 h <- 0xCBF29CE484222325;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.names.len()) {
+            h <- _sgo_mix64(h ^ _sgo_hash_str($cslf.names[i], 0x11), _sgo_hash_str($cslf.values[i], 0x22));
+            i <- i + 1;
+        }
+        $ret h;
+    }
+
+    $mtd: equals(other: PromLabelSet) -> bool {
+        $if ($cslf.names.len() != other.names.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.names.len()) {
+            $if (!_sgo_str_eq($cslf.names[i], other.names[i]) || !_sgo_str_eq($cslf.values[i], other.values[i])) {
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.names.len(); }
+}
+
+$struct: PromXorChunk {
+    $list[uint8] bits_buf;
+    uint64       bit_len;
+    uint64       sample_count;
+    int64        t_prev;
+    int64        t_delta;
+    uint64       v_prev_bits;
+    uint32       prev_lz;
+    uint32       prev_tz;
+}
+
+$impl: PromXorChunk {
+    $fn: new() -> PromXorChunk {
+        $ret PromXorChunk {
+            bits_buf: [], bit_len: 0, sample_count: 0,
+            t_prev: 0, t_delta: 0, v_prev_bits: 0, prev_lz: 255, prev_tz: 0
+        };
+    }
+
+    $mtd: _write_bit(b: uint8) -> void {
+        $var: uint64 rem <- $cslf.bit_len & 7;
+        $if (rem == 0) { $cslf.bits_buf.push(0); }
+        $if ((b & 1) != 0) {
+            $var: uint64 bi <- $cslf.bit_len >> 3;
+            $cslf.bits_buf[bi] <- $cslf.bits_buf[bi] | (((1 as uint64) << (7 - rem)) as uint8);
+        }
+        $cslf.bit_len <- $cslf.bit_len + 1;
+    }
+
+    $mtd: _write_bits(val: uint64, nbits: uint32) -> void {
+        $var: uint32 k <- nbits;
+        $while (k > 0) {
+            k <- k - 1;
+            $cslf._write_bit(((val >> (k as uint64)) & 1) as uint8);
+        }
+    }
+
+    $mtd: _read_bit(pos: uint64) -> uint8 {
+        $var: uint64 bi <- pos >> 3;
+        $var: uint64 rem <- pos & 7;
+        $ret ((($cslf.bits_buf[bi] as uint64) >> (7 - rem)) & 1) as uint8;
+    }
+
+    $mtd: _read_bits(pos_start: uint64, nbits: uint32) -> uint64 {
+        $var: uint64 acc <- 0;
+        $var: uint32 i <- 0;
+        $while (i < nbits) {
+            acc <- (acc << 1) | ($cslf._read_bit(pos_start + (i as uint64)) as uint64);
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: _encode_xor(v_bits: uint64) -> void {
+        $var: uint64 x <- v_bits ^ $cslf.v_prev_bits;
+        $if (x == 0) {
+            $cslf._write_bit(0);
+        } $else {
+            $cslf._write_bit(1);
+            $var: uint32 lz <- _sgo_clz_u64(x);
+            $if (lz > 31) { lz <- 31; }
+            $var: uint32 tz <- _sgo_ctz_u64(x);
+            $if ($cslf.prev_lz != 255 && lz >= $cslf.prev_lz && tz >= $cslf.prev_tz) {
+                $cslf._write_bit(0);
+                $var: uint32 mbits <- 64 - $cslf.prev_lz - $cslf.prev_tz;
+                $cslf._write_bits(x >> ($cslf.prev_tz as uint64), mbits);
+            } $else {
+                $cslf._write_bit(1);
+                $var: uint32 mbits <- 64 - lz - tz;
+                $cslf._write_bits(lz as uint64, 5);
+                $cslf._write_bits((mbits - 1) as uint64, 6);
+                $cslf._write_bits(x >> (tz as uint64), mbits);
+                $cslf.prev_lz <- lz;
+                $cslf.prev_tz <- tz;
+            }
+        }
+        $cslf.v_prev_bits <- v_bits;
+    }
+
+    $mtd: append(ts: int64, val: float64) -> void {
+        $var: uint64 vb <- _sgo_f64_to_bits(val);
+        $if ($cslf.sample_count == 0) {
+            $cslf._write_bits(ts as uint64, 64);
+            $cslf._write_bits(vb, 64);
+            $cslf.t_prev <- ts;
+            $cslf.v_prev_bits <- vb;
+            $cslf.sample_count <- 1;
+            $ret;
+        }
+        $if ($cslf.sample_count == 1) {
+            $var: int64 dt <- ts - $cslf.t_prev;
+            $cslf._write_bits(dt as uint64, 64);
+            $cslf.t_delta <- dt;
+            $cslf.t_prev <- ts;
+            $cslf._encode_xor(vb);
+            $cslf.sample_count <- 2;
+            $ret;
+        }
+        $var: int64 dt <- ts - $cslf.t_prev;
+        $var: int64 dod <- dt - $cslf.t_delta;
+        $if (dod == 0) {
+            $cslf._write_bit(0);
+        } $elif (dod >= -63 && dod <= 64) {
+            $cslf._write_bits(2, 2);
+            $cslf._write_bits((dod + 63) as uint64, 7);
+        } $elif (dod >= -255 && dod <= 256) {
+            $cslf._write_bits(6, 3);
+            $cslf._write_bits((dod + 255) as uint64, 9);
+        } $elif (dod >= -2047 && dod <= 2048) {
+            $cslf._write_bits(14, 4);
+            $cslf._write_bits((dod + 2047) as uint64, 12);
+        } $else {
+            $cslf._write_bits(15, 4);
+            $cslf._write_bits(dod as uint64, 64);
+        }
+        $cslf.t_delta <- dt;
+        $cslf.t_prev <- ts;
+        $cslf._encode_xor(vb);
+        $cslf.sample_count <- $cslf.sample_count + 1;
+    }
+
+    $mtd: decode_all() -> $list[$tuple[int64, float64]] {
+        $var: $list[$tuple[int64, float64]] out <- [];
+        $if ($cslf.sample_count == 0) { $ret out; }
+        $var: uint64 pos <- 0;
+        $var: int64 cur_t <- $cslf._read_bits(pos, 64) as int64;
+        pos <- pos + 64;
+        $var: uint64 cur_vb <- $cslf._read_bits(pos, 64);
+        pos <- pos + 64;
+        out.push((cur_t, _sgo_bits_to_f64(cur_vb)));
+        $if ($cslf.sample_count == 1) { $ret out; }
+
+        $var: int64 cur_dt <- $cslf._read_bits(pos, 64) as int64;
+        pos <- pos + 64;
+        cur_t <- cur_t + cur_dt;
+        $var: uint32 dlz <- 0;
+        $var: uint32 dtz <- 0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.sample_count) {
+            $if (i >= 2) {
+                $var: uint8 b0 <- $cslf._read_bit(pos);
+                pos <- pos + 1;
+                $var: int64 dod <- 0;
+                $if (b0 != 0) {
+                    $var: uint8 b1 <- $cslf._read_bit(pos);
+                    pos <- pos + 1;
+                    $if (b1 == 0) {
+                        dod <- ($cslf._read_bits(pos, 7) as int64) - 63;
+                        pos <- pos + 7;
+                    } $else {
+                        $var: uint8 b2 <- $cslf._read_bit(pos);
+                        pos <- pos + 1;
+                        $if (b2 == 0) {
+                            dod <- ($cslf._read_bits(pos, 9) as int64) - 255;
+                            pos <- pos + 9;
+                        } $else {
+                            $var: uint8 b3 <- $cslf._read_bit(pos);
+                            pos <- pos + 1;
+                            $if (b3 == 0) {
+                                dod <- ($cslf._read_bits(pos, 12) as int64) - 2047;
+                                pos <- pos + 12;
+                            } $else {
+                                dod <- $cslf._read_bits(pos, 64) as int64;
+                                pos <- pos + 64;
+                            }
+                        }
+                    }
+                }
+                cur_dt <- cur_dt + dod;
+                cur_t <- cur_t + cur_dt;
+            }
+            $var: uint8 vb0 <- $cslf._read_bit(pos);
+            pos <- pos + 1;
+            $if (vb0 != 0) {
+                $var: uint8 vb1 <- $cslf._read_bit(pos);
+                pos <- pos + 1;
+                $if (vb1 != 0) {
+                    dlz <- $cslf._read_bits(pos, 5) as uint32;
+                    pos <- pos + 5;
+                    $var: uint32 mb <- ($cslf._read_bits(pos, 6) as uint32) + 1;
+                    pos <- pos + 6;
+                    dtz <- 64 - dlz - mb;
+                }
+                $var: uint32 mbits <- 64 - dlz - dtz;
+                $var: uint64 xpart <- $cslf._read_bits(pos, mbits);
+                pos <- pos + (mbits as uint64);
+                cur_vb <- cur_vb ^ (xpart << (dtz as uint64));
+            }
+            out.push((cur_t, _sgo_bits_to_f64(cur_vb)));
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.sample_count; }
+    $mtd: byte_len() -> uint64 { $ret $cslf.bits_buf.len(); }
+}
+
+$struct: PromHistogramBuckets {
+    $list[float64] upper_bounds;
+    $list[uint64]  counts;
+    float64        sum_val;
+    uint64         total_count;
+}
+
+$impl: PromHistogramBuckets {
+    $fn: new(bounds: $list[float64]) -> PromHistogramBuckets {
+        $var: $list[uint64] cnts <- [];
+        $var: uint64 i <- 0;
+        $while (i <= bounds.len()) { cnts.push(0); i <- i + 1; }
+        $ret PromHistogramBuckets {
+            upper_bounds: bounds, counts: cnts, sum_val: 0.0, total_count: 0
+        };
+    }
+
+    $mtd: observe(v: float64) -> void {
+        $if (v != v) { $ret; }
+        $cslf.sum_val <- $cslf.sum_val + v;
+        $cslf.total_count <- $cslf.total_count + 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.upper_bounds.len()) {
+            $if (v <= $cslf.upper_bounds[i]) {
+                $cslf.counts[i] <- $cslf.counts[i] + 1;
+            }
+            i <- i + 1;
+        }
+        $cslf.counts[$cslf.upper_bounds.len()] <- $cslf.counts[$cslf.upper_bounds.len()] + 1;
+    }
+
+    $mtd: bucket_count(idx: uint64) -> uint64 {
+        $if (idx >= $cslf.counts.len()) { $ret 0; }
+        $ret $cslf.counts[idx];
+    }
+
+    $mtd: quantile(q: float64) -> float64 {
+        $if ($cslf.total_count == 0 || $cslf.upper_bounds.len() == 0) { $ret 0.0; }
+        $if (q <= 0.0) { $ret 0.0; }
+        $if (q >= 1.0) { $ret $cslf.upper_bounds[$cslf.upper_bounds.len() - 1]; }
+        $var: float64 rank <- q * ($cslf.total_count as float64);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.upper_bounds.len()) {
+            $var: float64 c <- $cslf.counts[i] as float64;
+            $if (c >= rank) {
+                $var: float64 prev_c <- 0.0;
+                $var: float64 prev_b <- 0.0;
+                $if (i > 0) {
+                    prev_c <- $cslf.counts[i - 1] as float64;
+                    prev_b <- $cslf.upper_bounds[i - 1];
+                }
+                $if (c <= prev_c) { $ret $cslf.upper_bounds[i]; }
+                $ret prev_b + (($cslf.upper_bounds[i] - prev_b) * ((rank - prev_c) / (c - prev_c)));
+            }
+            i <- i + 1;
+        }
+        $ret $cslf.upper_bounds[$cslf.upper_bounds.len() - 1];
+    }
+
+    $mtd: reset() -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.counts.len()) { $cslf.counts[i] <- 0; i <- i + 1; }
+        $cslf.sum_val <- 0.0;
+        $cslf.total_count <- 0;
+    }
+
+    $mtd: count() -> uint64 { $ret $cslf.total_count; }
+    $mtd: sum() -> float64 { $ret $cslf.sum_val; }
+}
+
+$struct: VmFastQueue {
+    $list[int64] ring;
+    uint64       head;
+    uint64       tail;
+    uint64       ring_count;
+    uint64       mask;
+    $list[int64] overflow;
+    uint64       overflow_head;
+}
+
+$impl: VmFastQueue {
+    $fn: new(ring_cap: uint64 = 64) -> VmFastQueue {
+        $var: uint64 cap <- dsa_next_pow2_u64(ring_cap);
+        $if (cap < 4) { cap <- 4; }
+        $var: $list[int64] r <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { r.push(0); i <- i + 1; }
+        $ret VmFastQueue {
+            ring: r, head: 0, tail: 0, ring_count: 0, mask: cap - 1, overflow: [], overflow_head: 0
+        };
+    }
+
+    $mtd: push(v: int64) -> void {
+        $if ($cslf.ring_count <= $cslf.mask) {
+            $cslf.ring[$cslf.tail] <- v;
+            $cslf.tail <- ($cslf.tail + 1) & $cslf.mask;
+            $cslf.ring_count <- $cslf.ring_count + 1;
+        } $else {
+            $cslf.overflow.push(v);
+        }
+    }
+
+    $mtd: pop() -> Option[int64] {
+        $if ($cslf.ring_count > 0) {
+            $var: int64 out <- $cslf.ring[$cslf.head];
+            $cslf.head <- ($cslf.head + 1) & $cslf.mask;
+            $cslf.ring_count <- $cslf.ring_count - 1;
+            $if ($cslf.overflow_head < $cslf.overflow.len()) {
+                $var: int64 ov <- $cslf.overflow[$cslf.overflow_head];
+                $cslf.overflow_head <- $cslf.overflow_head + 1;
+                $if ($cslf.overflow_head >= $cslf.overflow.len()) {
+                    $cslf.overflow <- [];
+                    $cslf.overflow_head <- 0;
+                }
+                $cslf.ring[$cslf.tail] <- ov;
+                $cslf.tail <- ($cslf.tail + 1) & $cslf.mask;
+                $cslf.ring_count <- $cslf.ring_count + 1;
+            }
+            $ret Option[int64]::Some(out);
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: overflow_len() -> uint64 { $ret $cslf.overflow.len() - $cslf.overflow_head; }
+    $mtd: len() -> uint64 { $ret $cslf.ring_count + $cslf.overflow_len(); }
+}
+
+# ============================================================================
+# SECTION 3: KUBERNETES client-go (tools/cache, util/workqueue) & etcd
+# ============================================================================
+
+$struct: K8sDeltaFifo {
+    $list[str]                queue_keys;
+    $list[str]                delta_keys;
+    $list[$list[_SgoDeltaItem]] delta_lists;
+    $list[str]                known_keys;
+    $list[int64]              known_vals;
+}
+
+$impl: K8sDeltaFifo {
+    $fn: new() -> K8sDeltaFifo {
+        $ret K8sDeltaFifo {
+            queue_keys: [], delta_keys: [], delta_lists: [], known_keys: [], known_vals: []
+        };
+    }
+
+    $mtd: _find_delta_slot(key: str) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.delta_keys.len()) {
+            $if (_sgo_str_eq($cslf.delta_keys[i], key)) { $ret Option[uint64]::Some(i); }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: _set_known(key: str, val: int64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.known_keys.len()) {
+            $if (_sgo_str_eq($cslf.known_keys[i], key)) { $cslf.known_vals[i] <- val; $ret; }
+            i <- i + 1;
+        }
+        $cslf.known_keys.push(key);
+        $cslf.known_vals.push(val);
+    }
+
+    $mtd: _del_known(key: str) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.known_keys.len()) {
+            $if (_sgo_str_eq($cslf.known_keys[i], key)) {
+                $var: uint64 last <- $cslf.known_keys.len() - 1;
+                $cslf.known_keys[i] <- $cslf.known_keys[last];
+                $cslf.known_vals[i] <- $cslf.known_vals[last];
+                $cslf.known_keys.pop();
+                $cslf.known_vals.pop();
+                $ret;
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: _queue_action(key: str, kind: uint8, val: int64) -> void {
+        $match: $cslf._find_delta_slot(key) {
+            Option[uint64]::Some(di) => {
+                $cslf.delta_lists[di].push(_SgoDeltaItem { kind: kind, val: val });
+            },
+            Option[uint64]::None => {
+                $cslf.queue_keys.push(key);
+                $cslf.delta_keys.push(key);
+                $cslf.delta_lists.push([_SgoDeltaItem { kind: kind, val: val }]);
+            }
+        }
+    }
+
+    $mtd: add(key: str, val: int64) -> void {
+        $cslf._set_known(key, val);
+        $cslf._queue_action(key, 0, val);
+    }
+
+    $mtd: update(key: str, val: int64) -> void {
+        $cslf._set_known(key, val);
+        $cslf._queue_action(key, 1, val);
+    }
+
+    $mtd: delete(key: str, val: int64) -> void {
+        $cslf._del_known(key);
+        $cslf._queue_action(key, 2, val);
+    }
+
+    $mtd: resync(keys: $list[str], vals: $list[int64]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < keys.len() && i < vals.len()) {
+            $cslf._set_known(keys[i], vals[i]);
+            $cslf._queue_action(keys[i], 3, vals[i]);
+            i <- i + 1;
+        }
+    }
+
+    $mtd: pop() -> Option[$tuple[str, uint8, int64]] {
+        $if ($cslf.queue_keys.len() == 0) { $ret Option[$tuple[str, uint8, int64]]::None; }
+        $var: str k <- $cslf.queue_keys[0];
+        $var: $list[str] nq <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.queue_keys.len()) { nq.push($cslf.queue_keys[i]); i <- i + 1; }
+        $cslf.queue_keys <- nq;
+        $match: $cslf._find_delta_slot(k) {
+            Option[uint64]::Some(di) => {
+                $var: $list[_SgoDeltaItem] dl <- $cslf.delta_lists[di];
+                $var: _SgoDeltaItem last_d <- dl[dl.len() - 1];
+                $var: uint64 last <- $cslf.delta_keys.len() - 1;
+                $cslf.delta_keys[di] <- $cslf.delta_keys[last];
+                $cslf.delta_lists[di] <- $cslf.delta_lists[last];
+                $cslf.delta_keys.pop();
+                $cslf.delta_lists.pop();
+                $ret Option[$tuple[str, uint8, int64]]::Some((k, last_d.kind, last_d.val));
+            },
+            Option[uint64]::None => { $ret Option[$tuple[str, uint8, int64]]::None; }
+        }
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.queue_keys.len(); }
+}
+
+$struct: K8sIndexerStore {
+    $list[str]        obj_keys;
+    $list[int64]      obj_vals;
+    $list[str]        idx_names;
+    $list[str]        idx_vals;
+    $list[$list[str]] idx_obj_keys;
+}
+
+$impl: K8sIndexerStore {
+    $fn: new() -> K8sIndexerStore {
+        $ret K8sIndexerStore {
+            obj_keys: [], obj_vals: [], idx_names: [], idx_vals: [], idx_obj_keys: []
+        };
+    }
+
+    $mtd: put(key: str, val: int64, idx_name: str, idx_val: str) -> void {
+        $cslf.delete(key);
+        $cslf.obj_keys.push(key);
+        $cslf.obj_vals.push(val);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.idx_names.len()) {
+            $if (_sgo_str_eq($cslf.idx_names[i], idx_name) && _sgo_str_eq($cslf.idx_vals[i], idx_val)) {
+                $cslf.idx_obj_keys[i].push(key);
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.idx_names.push(idx_name);
+        $cslf.idx_vals.push(idx_val);
+        $cslf.idx_obj_keys.push([key]);
+    }
+
+    $mtd: get(key: str) -> Option[int64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.obj_keys.len()) {
+            $if (_sgo_str_eq($cslf.obj_keys[i], key)) { $ret Option[int64]::Some($cslf.obj_vals[i]); }
+            i <- i + 1;
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: delete(key: str) -> bool {
+        $var: bool found <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.obj_keys.len()) {
+            $if (_sgo_str_eq($cslf.obj_keys[i], key)) {
+                $var: uint64 last <- $cslf.obj_keys.len() - 1;
+                $cslf.obj_keys[i] <- $cslf.obj_keys[last];
+                $cslf.obj_vals[i] <- $cslf.obj_vals[last];
+                $cslf.obj_keys.pop();
+                $cslf.obj_vals.pop();
+                found <- true;
+                $break;
+            }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < $cslf.idx_obj_keys.len()) {
+            $var: $list[str] kept <- [];
+            $var: uint64 j <- 0;
+            $while (j < $cslf.idx_obj_keys[i].len()) {
+                $if (!_sgo_str_eq($cslf.idx_obj_keys[i][j], key)) {
+                    kept.push($cslf.idx_obj_keys[i][j]);
+                }
+                j <- j + 1;
+            }
+            $cslf.idx_obj_keys[i] <- kept;
+            i <- i + 1;
+        }
+        $ret found;
+    }
+
+    $mtd: by_index(idx_name: str, idx_val: str) -> $list[int64] {
+        $var: $list[int64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.idx_names.len()) {
+            $if (_sgo_str_eq($cslf.idx_names[i], idx_name) && _sgo_str_eq($cslf.idx_vals[i], idx_val)) {
+                $var: uint64 j <- 0;
+                $while (j < $cslf.idx_obj_keys[i].len()) {
+                    $match: $cslf.get($cslf.idx_obj_keys[i][j]) {
+                        Option[int64]::Some(v) => { out.push(v); },
+                        Option[int64]::None => {}
+                    }
+                    j <- j + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.obj_keys.len(); }
+}
+
+$struct: K8sThreadSafeStore {
+    K8sIndexerStore inner;
+    uint64          epoch;
+}
+
+$impl: K8sThreadSafeStore {
+    $fn: new() -> K8sThreadSafeStore {
+        $ret K8sThreadSafeStore { inner: K8sIndexerStore::new(), epoch: 0 };
+    }
+
+    $mtd: add(key: str, val: int64, idx_name: str, idx_val: str) -> void {
+        $cslf.inner.put(key, val, idx_name, idx_val);
+        $cslf.epoch <- $cslf.epoch + 1;
+    }
+
+    $mtd: update(key: str, val: int64, idx_name: str, idx_val: str) -> void {
+        $cslf.inner.put(key, val, idx_name, idx_val);
+        $cslf.epoch <- $cslf.epoch + 1;
+    }
+
+    $mtd: delete(key: str) -> bool {
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret $cslf.inner.delete(key);
+    }
+
+    $mtd: get(key: str) -> Option[int64] { $ret $cslf.inner.get(key); }
+    $mtd: list() -> $list[int64] { $ret $cslf.inner.obj_vals; }
+    $mtd: list_keys() -> $list[str] { $ret $cslf.inner.obj_keys; }
+    $mtd: by_index(idx_name: str, idx_val: str) -> $list[int64] { $ret $cslf.inner.by_index(idx_name, idx_val); }
+    $mtd: len() -> uint64 { $ret $cslf.inner.len(); }
+}
+
+$struct: K8sRateLimitingQueue {
+    $list[str]    queue;
+    $list[str]    dirty;
+    $list[str]    processing;
+    $list[str]    fail_keys;
+    $list[uint64] fail_counts;
+    uint64        base_delay_ms;
+    uint64        max_delay_ms;
+}
+
+$impl: K8sRateLimitingQueue {
+    $fn: new(base_delay_ms: uint64 = 5, max_delay_ms: uint64 = 1000000) -> K8sRateLimitingQueue {
+        $ret K8sRateLimitingQueue {
+            queue: [], dirty: [], processing: [], fail_keys: [], fail_counts: [],
+            base_delay_ms: base_delay_ms, max_delay_ms: max_delay_ms
+        };
+    }
+
+    $mtd: _contains(xs: $list[str], item: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) {
+            $if (_sgo_str_eq(xs[i], item)) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: _remove_str(xs: $list[str], item: str) -> $list[str] {
+        $var: $list[str] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) {
+            $if (!_sgo_str_eq(xs[i], item)) { out.push(xs[i]); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: add(item: str) -> void {
+        $if ($cslf._contains($cslf.dirty, item)) { $ret; }
+        $cslf.dirty.push(item);
+        $if (!$cslf._contains($cslf.processing, item)) {
+            $cslf.queue.push(item);
+        }
+    }
+
+    $mtd: get() -> Option[str] {
+        $if ($cslf.queue.len() == 0) { $ret Option[str]::None; }
+        $var: str item <- $cslf.queue[0];
+        $var: $list[str] nq <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.queue.len()) { nq.push($cslf.queue[i]); i <- i + 1; }
+        $cslf.queue <- nq;
+        $cslf.processing.push(item);
+        $cslf.dirty <- $cslf._remove_str($cslf.dirty, item);
+        $ret Option[str]::Some(item);
+    }
+
+    $mtd: done(item: str) -> void {
+        $cslf.processing <- $cslf._remove_str($cslf.processing, item);
+        $if ($cslf._contains($cslf.dirty, item)) {
+            $cslf.queue.push(item);
+        }
+    }
+
+    $mtd: add_rate_limited(item: str) -> uint64 {
+        $var: uint64 cnt <- 0;
+        $var: bool found <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fail_keys.len()) {
+            $if (_sgo_str_eq($cslf.fail_keys[i], item)) {
+                cnt <- $cslf.fail_counts[i];
+                $cslf.fail_counts[i] <- cnt + 1;
+                found <- true;
+                $break;
+            }
+            i <- i + 1;
+        }
+        $if (!found) {
+            $cslf.fail_keys.push(item);
+            $cslf.fail_counts.push(1);
+        }
+        $var: uint64 shift <- cnt;
+        $if (shift > 30) { shift <- 30; }
+        $var: uint64 delay <- $cslf.base_delay_ms << shift;
+        $if (delay > $cslf.max_delay_ms) { delay <- $cslf.max_delay_ms; }
+        $cslf.add(item);
+        $ret delay;
+    }
+
+    $mtd: forget(item: str) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fail_keys.len()) {
+            $if (_sgo_str_eq($cslf.fail_keys[i], item)) {
+                $var: uint64 last <- $cslf.fail_keys.len() - 1;
+                $cslf.fail_keys[i] <- $cslf.fail_keys[last];
+                $cslf.fail_counts[i] <- $cslf.fail_counts[last];
+                $cslf.fail_keys.pop();
+                $cslf.fail_counts.pop();
+                $ret;
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: num_requeues(item: str) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fail_keys.len()) {
+            $if (_sgo_str_eq($cslf.fail_keys[i], item)) { $ret $cslf.fail_counts[i]; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.queue.len(); }
+}
+
+$struct: K8sDelayingQueue {
+    $list[str]    ready_q;
+    $list[str]    heap_items;
+    $list[uint64] heap_ready_at;
+}
+
+$impl: K8sDelayingQueue {
+    $fn: new() -> K8sDelayingQueue {
+        $ret K8sDelayingQueue { ready_q: [], heap_items: [], heap_ready_at: [] };
+    }
+
+    $mtd: _sift_up(idx_in: uint64) -> void {
+        $var: uint64 i <- idx_in;
+        $while (i > 0) {
+            $var: uint64 p <- (i - 1) / 2;
+            $if ($cslf.heap_ready_at[i] < $cslf.heap_ready_at[p]) {
+                $var: uint64 tr <- $cslf.heap_ready_at[i];
+                $var: str ti <- $cslf.heap_items[i];
+                $cslf.heap_ready_at[i] <- $cslf.heap_ready_at[p];
+                $cslf.heap_items[i] <- $cslf.heap_items[p];
+                $cslf.heap_ready_at[p] <- tr;
+                $cslf.heap_items[p] <- ti;
+                i <- p;
+            } $else { $ret; }
+        }
+    }
+
+    $mtd: _sift_down(idx_in: uint64) -> void {
+        $var: uint64 n <- $cslf.heap_items.len();
+        $var: uint64 i <- idx_in;
+        $while (true) {
+            $var: uint64 l <- (2 * i) + 1;
+            $var: uint64 r <- l + 1;
+            $var: uint64 sm <- i;
+            $if (l < n && $cslf.heap_ready_at[l] < $cslf.heap_ready_at[sm]) { sm <- l; }
+            $if (r < n && $cslf.heap_ready_at[r] < $cslf.heap_ready_at[sm]) { sm <- r; }
+            $if (sm == i) { $ret; }
+            $var: uint64 tr <- $cslf.heap_ready_at[i];
+            $var: str ti <- $cslf.heap_items[i];
+            $cslf.heap_ready_at[i] <- $cslf.heap_ready_at[sm];
+            $cslf.heap_items[i] <- $cslf.heap_items[sm];
+            $cslf.heap_ready_at[sm] <- tr;
+            $cslf.heap_items[sm] <- ti;
+            i <- sm;
+        }
+    }
+
+    $mtd: add_after(item: str, delay_ms: uint64, now_ms: uint64) -> void {
+        $if (delay_ms == 0) { $cslf.ready_q.push(item); $ret; }
+        $cslf.heap_items.push(item);
+        $cslf.heap_ready_at.push(now_ms + delay_ms);
+        $cslf._sift_up($cslf.heap_items.len() - 1);
+    }
+
+    $mtd: tick(now_ms: uint64) -> uint64 {
+        $var: uint64 promoted <- 0;
+        $while ($cslf.heap_items.len() > 0 && $cslf.heap_ready_at[0] <= now_ms) {
+            $cslf.ready_q.push($cslf.heap_items[0]);
+            $var: uint64 last <- $cslf.heap_items.len() - 1;
+            $cslf.heap_items[0] <- $cslf.heap_items[last];
+            $cslf.heap_ready_at[0] <- $cslf.heap_ready_at[last];
+            $cslf.heap_items.pop();
+            $cslf.heap_ready_at.pop();
+            $if ($cslf.heap_items.len() > 0) { $cslf._sift_down(0); }
+            promoted <- promoted + 1;
+        }
+        $ret promoted;
+    }
+
+    $mtd: get() -> Option[str] {
+        $if ($cslf.ready_q.len() == 0) { $ret Option[str]::None; }
+        $var: str out <- $cslf.ready_q[0];
+        $var: $list[str] nq <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.ready_q.len()) { nq.push($cslf.ready_q[i]); i <- i + 1; }
+        $cslf.ready_q <- nq;
+        $ret Option[str]::Some(out);
+    }
+
+    $mtd: waiting_len() -> uint64 { $ret $cslf.heap_items.len(); }
+    $mtd: len() -> uint64 { $ret $cslf.ready_q.len(); }
+}
+
+$struct: EtcdIntervalTree {
+    $list[_SgoIvNode] nodes;
+    uint64           root;
+    uint64           size_len;
+}
+
+$impl: EtcdIntervalTree {
+    $fn: new() -> EtcdIntervalTree {
+        $ret EtcdIntervalTree { nodes: [], root: DSA_NIL_U64, size_len: 0 };
+    }
+
+    $mtd: _h(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[idx].height;
+    }
+
+    $mtd: _update(idx: uint64) -> void {
+        $var: int32 hl <- $cslf._h($cslf.nodes[idx].left);
+        $var: int32 hr <- $cslf._h($cslf.nodes[idx].right);
+        $if (hl > hr) { $cslf.nodes[idx].height <- hl + 1; } $else { $cslf.nodes[idx].height <- hr + 1; }
+        $var: int64 mh <- $cslf.nodes[idx].hi;
+        $if ($cslf.nodes[idx].left != DSA_NIL_U64 && $cslf.nodes[$cslf.nodes[idx].left].max_hi > mh) {
+            mh <- $cslf.nodes[$cslf.nodes[idx].left].max_hi;
+        }
+        $if ($cslf.nodes[idx].right != DSA_NIL_U64 && $cslf.nodes[$cslf.nodes[idx].right].max_hi > mh) {
+            mh <- $cslf.nodes[$cslf.nodes[idx].right].max_hi;
+        }
+        $cslf.nodes[idx].max_hi <- mh;
+    }
+
+    $mtd: _rot_right(y: uint64) -> uint64 {
+        $var: uint64 x <- $cslf.nodes[y].left;
+        $var: uint64 t2 <- $cslf.nodes[x].right;
+        $cslf.nodes[x].right <- y;
+        $cslf.nodes[y].left <- t2;
+        $cslf._update(y);
+        $cslf._update(x);
+        $ret x;
+    }
+
+    $mtd: _rot_left(x: uint64) -> uint64 {
+        $var: uint64 y <- $cslf.nodes[x].right;
+        $var: uint64 t2 <- $cslf.nodes[y].left;
+        $cslf.nodes[y].left <- x;
+        $cslf.nodes[x].right <- t2;
+        $cslf._update(x);
+        $cslf._update(y);
+        $ret y;
+    }
+
+    $mtd: _insert_rec(node: uint64, lo: int64, hi: int64, val: int64) -> uint64 {
+        $if (node == DSA_NIL_U64) {
+            $var: uint64 nid <- $cslf.nodes.len();
+            $cslf.nodes.push(_SgoIvNode {
+                lo: lo, hi: hi, max_hi: hi, val: val, left: DSA_NIL_U64, right: DSA_NIL_U64, height: 1
+            });
+            $cslf.size_len <- $cslf.size_len + 1;
+            $ret nid;
+        }
+        $if (lo < $cslf.nodes[node].lo || (lo == $cslf.nodes[node].lo && hi < $cslf.nodes[node].hi)) {
+            $cslf.nodes[node].left <- $cslf._insert_rec($cslf.nodes[node].left, lo, hi, val);
+        } $else {
+            $cslf.nodes[node].right <- $cslf._insert_rec($cslf.nodes[node].right, lo, hi, val);
+        }
+        $cslf._update(node);
+        $var: int32 bf <- $cslf._h($cslf.nodes[node].left) - $cslf._h($cslf.nodes[node].right);
+        $if (bf > 1) {
+            $var: uint64 lc <- $cslf.nodes[node].left;
+            $if (lo > $cslf.nodes[lc].lo) { $cslf.nodes[node].left <- $cslf._rot_left(lc); }
+            $ret $cslf._rot_right(node);
+        }
+        $if (bf < -1) {
+            $var: uint64 rc <- $cslf.nodes[node].right;
+            $if (lo < $cslf.nodes[rc].lo) { $cslf.nodes[node].right <- $cslf._rot_right(rc); }
+            $ret $cslf._rot_left(node);
+        }
+        $ret node;
+    }
+
+    $mtd: insert(lo: int64, hi: int64, val: int64) -> void {
+        $cslf.root <- $cslf._insert_rec($cslf.root, lo, hi, val);
+    }
+
+    $mtd: _query_rec(node: uint64, qlo: int64, qhi: int64, out: &mut $list[int64]) -> void {
+        $if (node == DSA_NIL_U64) { $ret; }
+        $if ($cslf.nodes[node].max_hi < qlo) { $ret; }
+        $cslf._query_rec($cslf.nodes[node].left, qlo, qhi, out);
+        $if ($cslf.nodes[node].lo <= qhi && $cslf.nodes[node].hi >= qlo) {
+            out.push($cslf.nodes[node].val);
+        }
+        $if ($cslf.nodes[node].lo <= qhi) {
+            $cslf._query_rec($cslf.nodes[node].right, qlo, qhi, out);
+        }
+    }
+
+    $mtd: intersects(lo: int64, hi: int64) -> $list[int64] {
+        $var: $list[int64] out <- [];
+        $cslf._query_rec($cslf.root, lo, hi, &mut out);
+        $ret out;
+    }
+
+    $mtd: stab(pt: int64) -> $list[int64] { $ret $cslf.intersects(pt, pt); }
+    $mtd: contains_point(pt: int64) -> bool { $ret $cslf.stab(pt).len() > 0; }
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+}
+
+$struct: EtcdLeaseQueue {
+    $list[uint64] heap_ids;
+    $list[int64]  heap_exp;
+}
+
+$impl: EtcdLeaseQueue {
+    $fn: new() -> EtcdLeaseQueue { $ret EtcdLeaseQueue { heap_ids: [], heap_exp: [] }; }
+
+    $mtd: _swap(i: uint64, j: uint64) -> void {
+        $var: uint64 tid <- $cslf.heap_ids[i];
+        $var: int64 tex <- $cslf.heap_exp[i];
+        $cslf.heap_ids[i] <- $cslf.heap_ids[j];
+        $cslf.heap_exp[i] <- $cslf.heap_exp[j];
+        $cslf.heap_ids[j] <- tid;
+        $cslf.heap_exp[j] <- tex;
+    }
+
+    $mtd: _up(idx_in: uint64) -> void {
+        $var: uint64 i <- idx_in;
+        $while (i > 0) {
+            $var: uint64 p <- (i - 1) / 2;
+            $if ($cslf.heap_exp[i] < $cslf.heap_exp[p]) { $cslf._swap(i, p); i <- p; } $else { $ret; }
+        }
+    }
+
+    $mtd: _down(idx_in: uint64) -> void {
+        $var: uint64 n <- $cslf.heap_ids.len();
+        $var: uint64 i <- idx_in;
+        $while (true) {
+            $var: uint64 l <- (2 * i) + 1;
+            $var: uint64 r <- l + 1;
+            $var: uint64 sm <- i;
+            $if (l < n && $cslf.heap_exp[l] < $cslf.heap_exp[sm]) { sm <- l; }
+            $if (r < n && $cslf.heap_exp[r] < $cslf.heap_exp[sm]) { sm <- r; }
+            $if (sm == i) { $ret; }
+            $cslf._swap(i, sm);
+            i <- sm;
+        }
+    }
+
+    $mtd: grant(lease_id: uint64, expiry_ms: int64) -> void {
+        $if ($cslf.keepalive(lease_id, expiry_ms)) { $ret; }
+        $cslf.heap_ids.push(lease_id);
+        $cslf.heap_exp.push(expiry_ms);
+        $cslf._up($cslf.heap_ids.len() - 1);
+    }
+
+    $mtd: keepalive(lease_id: uint64, new_expiry_ms: int64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.heap_ids.len()) {
+            $if ($cslf.heap_ids[i] == lease_id) {
+                $var: int64 old <- $cslf.heap_exp[i];
+                $cslf.heap_exp[i] <- new_expiry_ms;
+                $if (new_expiry_ms < old) { $cslf._up(i); } $else { $cslf._down(i); }
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: revoke(lease_id: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.heap_ids.len()) {
+            $if ($cslf.heap_ids[i] == lease_id) {
+                $var: uint64 last <- $cslf.heap_ids.len() - 1;
+                $if (i != last) {
+                    $cslf.heap_ids[i] <- $cslf.heap_ids[last];
+                    $cslf.heap_exp[i] <- $cslf.heap_exp[last];
+                }
+                $cslf.heap_ids.pop();
+                $cslf.heap_exp.pop();
+                $if (i < $cslf.heap_ids.len()) { $cslf._down(i); $cslf._up(i); }
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: expire_before(now_ms: int64) -> $list[uint64] {
+        $var: $list[uint64] expired <- [];
+        $while ($cslf.heap_ids.len() > 0 && $cslf.heap_exp[0] <= now_ms) {
+            expired.push($cslf.heap_ids[0]);
+            $var: uint64 last <- $cslf.heap_ids.len() - 1;
+            $cslf.heap_ids[0] <- $cslf.heap_ids[last];
+            $cslf.heap_exp[0] <- $cslf.heap_exp[last];
+            $cslf.heap_ids.pop();
+            $cslf.heap_exp.pop();
+            $if ($cslf.heap_ids.len() > 0) { $cslf._down(0); }
+        }
+        $ret expired;
+    }
+
+    $mtd: peek_expiry() -> Option[int64] {
+        $if ($cslf.heap_exp.len() == 0) { $ret Option[int64]::None; }
+        $ret Option[int64]::Some($cslf.heap_exp[0]);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.heap_ids.len(); }
+}
+
+# ============================================================================
+# SECTION 4: COCKROACHDB / VALYALA / GO STREAMING & DATA STRUCTURES
+# ============================================================================
+
+$struct: ValyalaByteBufferPool {
+    $list[uint64] calls;
+    $list[uint64] pooled_caps;
+    uint64        default_size;
+    uint64        max_size;
+    uint64        total_calls;
+}
+
+$impl: ValyalaByteBufferPool {
+    $fn: new() -> ValyalaByteBufferPool {
+        $var: $list[uint64] c <- [];
+        $var: uint64 i <- 0;
+        $while (i < 20) { c.push(0); i <- i + 1; }
+        $ret ValyalaByteBufferPool {
+            calls: c, pooled_caps: [], default_size: 64, max_size: 4294967296, total_calls: 0
+        };
+    }
+
+    $mtd: _size_idx(sz: uint64) -> uint64 {
+        $var: uint64 idx <- 0;
+        $var: uint64 cap <- 64;
+        $while (idx < 19 && sz > cap) {
+            cap <- cap * 2;
+            idx <- idx + 1;
+        }
+        $ret idx;
+    }
+
+    $mtd: get_buf_cap() -> uint64 {
+        $if ($cslf.pooled_caps.len() > 0) {
+            $var: uint64 c <- $cslf.pooled_caps[$cslf.pooled_caps.len() - 1];
+            $cslf.pooled_caps.pop();
+            $if (c < $cslf.default_size) { $ret $cslf.default_size; }
+            $ret c;
+        }
+        $ret $cslf.default_size;
+    }
+
+    $mtd: calibrate() -> uint64 {
+        $var: uint64 max_sum <- 0;
+        $var: uint64 def_idx <- 0;
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.calls.len()) {
+            $var: uint64 sz <- (64 as uint64) << i;
+            $var: uint64 weight <- $cslf.calls[i] * sz;
+            total <- total + $cslf.calls[i];
+            $if (weight > max_sum) { max_sum <- weight; def_idx <- i; }
+            i <- i + 1;
+        }
+        $cslf.default_size <- (64 as uint64) << def_idx;
+        # Max size covers 95th percentile bucket
+        $var: uint64 target <- (total * 95) / 100;
+        $var: uint64 acc <- 0;
+        $var: uint64 max_idx <- def_idx;
+        i <- 0;
+        $while (i < $cslf.calls.len()) {
+            acc <- acc + $cslf.calls[i];
+            $if (acc >= target) { max_idx <- i; $break; }
+            i <- i + 1;
+        }
+        $cslf.max_size <- (64 as uint64) << max_idx;
+        $if ($cslf.max_size < $cslf.default_size) { $cslf.max_size <- $cslf.default_size; }
+        $ret $cslf.default_size;
+    }
+
+    $mtd: put_buf_cap(cap_bytes: uint64) -> bool {
+        $var: uint64 idx <- $cslf._size_idx(cap_bytes);
+        $cslf.calls[idx] <- $cslf.calls[idx] + 1;
+        $cslf.total_calls <- $cslf.total_calls + 1;
+        $if (($cslf.total_calls & 31) == 0) { $cslf.calibrate(); }
+        $if (cap_bytes > $cslf.max_size) { $ret false; }
+        $cslf.pooled_caps.push(cap_bytes);
+        $ret true;
+    }
+
+    $mtd: default_size_bytes() -> uint64 { $ret $cslf.default_size; }
+    $mtd: max_size_bytes() -> uint64 { $ret $cslf.max_size; }
+    $mtd: pooled_count() -> uint64 { $ret $cslf.pooled_caps.len(); }
+}
+
+$struct: CockroachIntervalBTree {
+    $list[_SgoCrIvPage] pages;
+    uint64              page_cap;
+    uint64              size_len;
+}
+
+$impl: CockroachIntervalBTree {
+    $fn: new(page_cap: uint64 = 16) -> CockroachIntervalBTree {
+        $var: uint64 pc <- page_cap;
+        $if (pc < 4) { pc <- 4; }
+        $ret CockroachIntervalBTree { pages: [], page_cap: pc, size_len: 0 };
+    }
+
+    $mtd: _recalc_page_max(pi: uint64) -> void {
+        $var: int64 mx <- $cslf.pages[pi].ends[0];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.pages[pi].ends.len()) {
+            $if ($cslf.pages[pi].ends[i] > mx) { mx <- $cslf.pages[pi].ends[i]; }
+            i <- i + 1;
+        }
+        $cslf.pages[pi].max_end <- mx;
+    }
+
+    $mtd: set(start: int64, end: int64, val: int64) -> void {
+        $cslf.size_len <- $cslf.size_len + 1;
+        $if ($cslf.pages.len() == 0) {
+            $cslf.pages.push(_SgoCrIvPage { starts: [start], ends: [end], vals: [val], max_end: end });
+            $ret;
+        }
+        $var: uint64 pi <- 0;
+        $while (pi + 1 < $cslf.pages.len()) {
+            $var: $list[int64] nxt_s <- $cslf.pages[pi + 1].starts;
+            $if (nxt_s[0] > start) { $break; }
+            pi <- pi + 1;
+        }
+        $var: uint64 pos <- 0;
+        $while (pos < $cslf.pages[pi].starts.len() && $cslf.pages[pi].starts[pos] < start) { pos <- pos + 1; }
+        $cslf.pages[pi].starts.push(start);
+        $cslf.pages[pi].ends.push(end);
+        $cslf.pages[pi].vals.push(val);
+        $var: uint64 i <- $cslf.pages[pi].starts.len() - 1;
+        $while (i > pos) {
+            $cslf.pages[pi].starts[i] <- $cslf.pages[pi].starts[i - 1];
+            $cslf.pages[pi].ends[i] <- $cslf.pages[pi].ends[i - 1];
+            $cslf.pages[pi].vals[i] <- $cslf.pages[pi].vals[i - 1];
+            i <- i - 1;
+        }
+        $cslf.pages[pi].starts[pos] <- start;
+        $cslf.pages[pi].ends[pos] <- end;
+        $cslf.pages[pi].vals[pos] <- val;
+        $cslf._recalc_page_max(pi);
+
+        $if ($cslf.pages[pi].starts.len() > $cslf.page_cap) {
+            $var: uint64 mid <- $cslf.pages[pi].starts.len() / 2;
+            $var: _SgoCrIvPage rp <- _SgoCrIvPage { starts: [], ends: [], vals: [], max_end: 0 };
+            $var: uint64 k <- mid;
+            $while (k < $cslf.pages[pi].starts.len()) {
+                rp.starts.push($cslf.pages[pi].starts[k]);
+                rp.ends.push($cslf.pages[pi].ends[k]);
+                rp.vals.push($cslf.pages[pi].vals[k]);
+                k <- k + 1;
+            }
+            $while ($cslf.pages[pi].starts.len() > mid) {
+                $cslf.pages[pi].starts.pop();
+                $cslf.pages[pi].ends.pop();
+                $cslf.pages[pi].vals.pop();
+            }
+            $cslf._recalc_page_max(pi);
+            $cslf.pages.push(rp);
+            $var: uint64 p <- $cslf.pages.len() - 1;
+            $while (p > pi + 1) {
+                $var: _SgoCrIvPage tmp <- $cslf.pages[p];
+                $cslf.pages[p] <- $cslf.pages[p - 1];
+                $cslf.pages[p - 1] <- tmp;
+                p <- p - 1;
+            }
+            $cslf._recalc_page_max(pi + 1);
+        }
+    }
+
+    $mtd: overlaps(start: int64, end: int64) -> $list[int64] {
+        $var: $list[int64] out <- [];
+        $var: uint64 pi <- 0;
+        $while (pi < $cslf.pages.len()) {
+            $if ($cslf.pages[pi].starts.len() > 0 && $cslf.pages[pi].starts[0] <= end && $cslf.pages[pi].max_end >= start) {
+                $var: uint64 i <- 0;
+                $while (i < $cslf.pages[pi].starts.len()) {
+                    $if ($cslf.pages[pi].starts[i] <= end && $cslf.pages[pi].ends[i] >= start) {
+                        out.push($cslf.pages[pi].vals[i]);
+                    }
+                    i <- i + 1;
+                }
+            }
+            pi <- pi + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+}
+
+$struct: CockroachSwissMap {
+    $list[uint8]  ctrl;
+    $list[uint64] keys;
+    $list[int64]  vals;
+    uint64        count_len;
+    uint64        tombstones;
+}
+
+$impl: CockroachSwissMap {
+    $fn: new(init_cap: uint64 = 16) -> CockroachSwissMap {
+        $var: uint64 cap <- dsa_next_pow2_u64(init_cap);
+        $if (cap < 16) { cap <- 16; }
+        $var: $list[uint8] ct <- [];
+        $var: $list[uint64] ks <- [];
+        $var: $list[int64] vs <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { ct.push(_SGO_SWISS_EMPTY); ks.push(0); vs.push(0); i <- i + 1; }
+        $ret CockroachSwissMap { ctrl: ct, keys: ks, vals: vs, count_len: 0, tombstones: 0 };
+    }
+
+    $mtd: _rehash(new_cap: uint64) -> void {
+        $var: uint64 cap <- dsa_next_pow2_u64(new_cap);
+        $if (cap < 16) { cap <- 16; }
+        $var: $list[uint8] nc <- [];
+        $var: $list[uint64] nk <- [];
+        $var: $list[int64] nv <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { nc.push(_SGO_SWISS_EMPTY); nk.push(0); nv.push(0); i <- i + 1; }
+        $var: uint64 mask <- cap - 1;
+        i <- 0;
+        $while (i < $cslf.ctrl.len()) {
+            $if ($cslf.ctrl[i] < 0x80) {
+                $var: uint64 hv <- _sgo_mix64($cslf.keys[i], _SGO_SEED);
+                $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+                $var: uint64 pos <- hv & mask;
+                $while (nc[pos] != _SGO_SWISS_EMPTY) { pos <- (pos + 1) & mask; }
+                nc[pos] <- h2;
+                nk[pos] <- $cslf.keys[i];
+                nv[pos] <- $cslf.vals[i];
+            }
+            i <- i + 1;
+        }
+        $cslf.ctrl <- nc;
+        $cslf.keys <- nk;
+        $cslf.vals <- nv;
+        $cslf.tombstones <- 0;
+    }
+
+    $mtd: put(k: uint64, v: int64) -> Option[int64] {
+        $if ((($cslf.count_len + $cslf.tombstones + 1) * 8) >= ($cslf.ctrl.len() * 7)) {
+            $var: uint64 tgt <- $cslf.ctrl.len();
+            $if (($cslf.count_len * 2) >= $cslf.ctrl.len()) { tgt <- tgt * 2; }
+            $cslf._rehash(tgt);
+        }
+        $var: uint64 mask <- $cslf.ctrl.len() - 1;
+        $var: uint64 hv <- _sgo_mix64(k, _SGO_SEED);
+        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint64 pos <- hv & mask;
+        $var: uint64 first_del <- DSA_NIL_U64;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.ctrl.len()) {
+            $var: uint8 c <- $cslf.ctrl[pos];
+            $if (c == _SGO_SWISS_EMPTY) {
+                $var: uint64 dst <- pos;
+                $if (first_del != DSA_NIL_U64) { dst <- first_del; $cslf.tombstones <- $cslf.tombstones - 1; }
+                $cslf.ctrl[dst] <- h2;
+                $cslf.keys[dst] <- k;
+                $cslf.vals[dst] <- v;
+                $cslf.count_len <- $cslf.count_len + 1;
+                $ret Option[int64]::None;
+            }
+            $if (c == _SGO_SWISS_DELETED) {
+                $if (first_del == DSA_NIL_U64) { first_del <- pos; }
+            } $elif (c == h2 && $cslf.keys[pos] == k) {
+                $var: int64 old <- $cslf.vals[pos];
+                $cslf.vals[pos] <- v;
+                $ret Option[int64]::Some(old);
+            }
+            pos <- (pos + 1) & mask;
+            step <- step + 1;
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: get(k: uint64) -> Option[int64] {
+        $var: uint64 mask <- $cslf.ctrl.len() - 1;
+        $var: uint64 hv <- _sgo_mix64(k, _SGO_SEED);
+        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint64 pos <- hv & mask;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.ctrl.len()) {
+            $var: uint8 c <- $cslf.ctrl[pos];
+            $if (c == _SGO_SWISS_EMPTY) { $ret Option[int64]::None; }
+            $if (c == h2 && $cslf.keys[pos] == k) { $ret Option[int64]::Some($cslf.vals[pos]); }
+            pos <- (pos + 1) & mask;
+            step <- step + 1;
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: delete(k: uint64) -> Option[int64] {
+        $var: uint64 mask <- $cslf.ctrl.len() - 1;
+        $var: uint64 hv <- _sgo_mix64(k, _SGO_SEED);
+        $var: uint8 h2 <- ((hv >> 57) & 0x7F) as uint8;
+        $var: uint64 pos <- hv & mask;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.ctrl.len()) {
+            $var: uint8 c <- $cslf.ctrl[pos];
+            $if (c == _SGO_SWISS_EMPTY) { $ret Option[int64]::None; }
+            $if (c == h2 && $cslf.keys[pos] == k) {
+                $var: int64 old <- $cslf.vals[pos];
+                $cslf.ctrl[pos] <- _SGO_SWISS_DELETED;
+                $cslf.count_len <- $cslf.count_len - 1;
+                $cslf.tombstones <- $cslf.tombstones + 1;
+                $ret Option[int64]::Some(old);
+            }
+            pos <- (pos + 1) & mask;
+            step <- step + 1;
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: contains(k: uint64) -> bool {
+        $match: $cslf.get(k) { Option[int64]::Some(_) => { $ret true; }, Option[int64]::None => { $ret false; } }
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+}
+
+$struct: GoSegmentedLru {
+    $list[_SgoLruNode] nodes;
+    uint64             prob_head;
+    uint64             prob_tail;
+    uint64             prot_head;
+    uint64             prot_tail;
+    uint64             prob_cap;
+    uint64             prot_cap;
+    uint64             prob_len;
+    uint64             prot_len;
+}
+
+$impl: GoSegmentedLru {
+    $fn: new(prob_cap: uint64 = 8, prot_cap: uint64 = 16) -> GoSegmentedLru {
+        $var: uint64 pb <- prob_cap;
+        $if (pb < 1) { pb <- 1; }
+        $var: uint64 pt <- prot_cap;
+        $if (pt < 1) { pt <- 1; }
+        $ret GoSegmentedLru {
+            nodes: [], prob_head: DSA_NIL_U64, prob_tail: DSA_NIL_U64,
+            prot_head: DSA_NIL_U64, prot_tail: DSA_NIL_U64,
+            prob_cap: pb, prot_cap: pt, prob_len: 0, prot_len: 0
+        };
+    }
+
+    $mtd: _unlink(idx: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[idx].prev;
+        $var: uint64 n <- $cslf.nodes[idx].next;
+        $if ($cslf.nodes[idx].seg == 0) {
+            $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.prob_head <- n; }
+            $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.prob_tail <- p; }
+            $cslf.prob_len <- $cslf.prob_len - 1;
+        } $else {
+            $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.prot_head <- n; }
+            $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.prot_tail <- p; }
+            $cslf.prot_len <- $cslf.prot_len - 1;
+        }
+        $cslf.nodes[idx].prev <- DSA_NIL_U64;
+        $cslf.nodes[idx].next <- DSA_NIL_U64;
+    }
+
+    $mtd: _push_prob(idx: uint64) -> void {
+        $cslf.nodes[idx].seg <- 0;
+        $cslf.nodes[idx].prev <- DSA_NIL_U64;
+        $cslf.nodes[idx].next <- $cslf.prob_head;
+        $if ($cslf.prob_head != DSA_NIL_U64) { $cslf.nodes[$cslf.prob_head].prev <- idx; } $else { $cslf.prob_tail <- idx; }
+        $cslf.prob_head <- idx;
+        $cslf.prob_len <- $cslf.prob_len + 1;
+    }
+
+    $mtd: _push_prot(idx: uint64) -> void {
+        $cslf.nodes[idx].seg <- 1;
+        $cslf.nodes[idx].prev <- DSA_NIL_U64;
+        $cslf.nodes[idx].next <- $cslf.prot_head;
+        $if ($cslf.prot_head != DSA_NIL_U64) { $cslf.nodes[$cslf.prot_head].prev <- idx; } $else { $cslf.prot_tail <- idx; }
+        $cslf.prot_head <- idx;
+        $cslf.prot_len <- $cslf.prot_len + 1;
+    }
+
+    $mtd: _find(k: uint64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].alive && $cslf.nodes[i].key == k) { $ret i; }
+            i <- i + 1;
+        }
+        $ret DSA_NIL_U64;
+    }
+
+    $mtd: _evict_prob_tail() -> void {
+        $if ($cslf.prob_tail != DSA_NIL_U64) {
+            $var: uint64 ev <- $cslf.prob_tail;
+            $cslf._unlink(ev);
+            $cslf.nodes[ev].alive <- false;
+        }
+    }
+
+    $mtd: _demote_prot_tail() -> void {
+        $if ($cslf.prot_tail != DSA_NIL_U64) {
+            $var: uint64 dm <- $cslf.prot_tail;
+            $cslf._unlink(dm);
+            $if ($cslf.prob_len >= $cslf.prob_cap) { $cslf._evict_prob_tail(); }
+            $cslf._push_prob(dm);
+        }
+    }
+
+    $mtd: get(k: uint64) -> Option[int64] {
+        $var: uint64 idx <- $cslf._find(k);
+        $if (idx == DSA_NIL_U64) { $ret Option[int64]::None; }
+        $cslf._unlink(idx);
+        $if ($cslf.prot_len >= $cslf.prot_cap) { $cslf._demote_prot_tail(); }
+        $cslf._push_prot(idx);
+        $ret Option[int64]::Some($cslf.nodes[idx].val);
+    }
+
+    $mtd: put(k: uint64, v: int64) -> void {
+        $var: uint64 idx <- $cslf._find(k);
+        $if (idx != DSA_NIL_U64) {
+            $cslf.nodes[idx].val <- v;
+            $cslf._unlink(idx);
+            $if ($cslf.prot_len >= $cslf.prot_cap) { $cslf._demote_prot_tail(); }
+            $cslf._push_prot(idx);
+            $ret;
+        }
+        $if ($cslf.prob_len >= $cslf.prob_cap) { $cslf._evict_prob_tail(); }
+        $var: uint64 nid <- $cslf.nodes.len();
+        $cslf.nodes.push(_SgoLruNode {
+            key: k, val: v, seg: 0, prev: DSA_NIL_U64, next: DSA_NIL_U64, alive: true
+        });
+        $cslf._push_prob(nid);
+    }
+
+    $mtd: probation_len() -> uint64 { $ret $cslf.prob_len; }
+    $mtd: protected_len() -> uint64 { $ret $cslf.prot_len; }
+    $mtd: len() -> uint64 { $ret $cslf.prob_len + $cslf.prot_len; }
+}
+
+$struct: GoTinyLfu {
+    GoSegmentedLru cache;
+    $list[uint8]   sketch;
+    uint64         sketch_w;
+    $list[uint64]  doorkeeper;
+    uint64         dk_bits;
+    uint64         samples;
+    uint64         reset_threshold;
+}
+
+$impl: GoTinyLfu {
+    $fn: new(prob_cap: uint64 = 4, prot_cap: uint64 = 8) -> GoTinyLfu {
+        $var: uint64 w <- 64;
+        $var: $list[uint8] sk <- [];
+        $var: uint64 i <- 0;
+        $while (i < (4 * w)) { sk.push(0); i <- i + 1; }
+        $var: $list[uint64] dk <- [];
+        i <- 0;
+        $while (i < 4) { dk.push(0); i <- i + 1; }
+        $ret GoTinyLfu {
+            cache: GoSegmentedLru::new(prob_cap, prot_cap),
+            sketch: sk, sketch_w: w, doorkeeper: dk, dk_bits: 256,
+            samples: 0, reset_threshold: (prob_cap + prot_cap) * 10
+        };
+    }
+
+    $mtd: _record_freq(k: uint64) -> void {
+        $cslf.samples <- $cslf.samples + 1;
+        $if ($cslf.samples >= $cslf.reset_threshold) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.sketch.len()) { $cslf.sketch[i] <- $cslf.sketch[i] >> 1; i <- i + 1; }
+            i <- 0;
+            $while (i < $cslf.doorkeeper.len()) { $cslf.doorkeeper[i] <- 0; i <- i + 1; }
+            $cslf.samples <- $cslf.samples / 2;
+        }
+        $var: uint64 b1 <- _sgo_mix64(k, 0x11) % $cslf.dk_bits;
+        $var: uint64 b2 <- _sgo_mix64(k, 0x22) % $cslf.dk_bits;
+        $var: bool seen <- (($cslf.doorkeeper[b1 >> 6] >> (b1 & 63)) & 1) == 1
+                        && (($cslf.doorkeeper[b2 >> 6] >> (b2 & 63)) & 1) == 1;
+        $cslf.doorkeeper[b1 >> 6] <- $cslf.doorkeeper[b1 >> 6] | ((1 as uint64) << (b1 & 63));
+        $cslf.doorkeeper[b2 >> 6] <- $cslf.doorkeeper[b2 >> 6] | ((1 as uint64) << (b2 & 63));
+        $if (!seen) { $ret; }
+        $var: uint64 r <- 0;
+        $while (r < 4) {
+            $var: uint64 col <- _sgo_mix64(k, (r + 1) * 0x517CC1B727220A95) % $cslf.sketch_w;
+            $var: uint64 idx <- (r * $cslf.sketch_w) + col;
+            $if ($cslf.sketch[idx] < 15) { $cslf.sketch[idx] <- $cslf.sketch[idx] + 1; }
+            r <- r + 1;
+        }
+    }
+
+    $mtd: estimate_freq(k: uint64) -> uint64 {
+        $var: uint8 best <- 15;
+        $var: uint64 r <- 0;
+        $while (r < 4) {
+            $var: uint64 col <- _sgo_mix64(k, (r + 1) * 0x517CC1B727220A95) % $cslf.sketch_w;
+            $var: uint8 v <- $cslf.sketch[(r * $cslf.sketch_w) + col];
+            $if (v < best) { best <- v; }
+            r <- r + 1;
+        }
+        $var: uint64 b1 <- _sgo_mix64(k, 0x11) % $cslf.dk_bits;
+        $var: uint64 b2 <- _sgo_mix64(k, 0x22) % $cslf.dk_bits;
+        $var: uint64 dk <- 0;
+        $if ((($cslf.doorkeeper[b1 >> 6] >> (b1 & 63)) & 1) == 1 && (($cslf.doorkeeper[b2 >> 6] >> (b2 & 63)) & 1) == 1) {
+            dk <- 1;
+        }
+        $ret (best as uint64) + dk;
+    }
+
+    $mtd: get(k: uint64) -> Option[int64] {
+        $cslf._record_freq(k);
+        $ret $cslf.cache.get(k);
+    }
+
+    $mtd: put(k: uint64, v: int64) -> bool {
+        $cslf._record_freq(k);
+        $var: uint64 idx <- $cslf.cache._find(k);
+        $if (idx != DSA_NIL_U64) {
+            $cslf.cache.put(k, v);
+            $ret true;
+        }
+        $if ($cslf.cache.prob_len >= $cslf.cache.prob_cap && $cslf.cache.prob_tail != DSA_NIL_U64) {
+            $var: uint64 vic_k <- $cslf.cache.nodes[$cslf.cache.prob_tail].key;
+            $if ($cslf.estimate_freq(k) < $cslf.estimate_freq(vic_k)) {
+                $ret false;
+            }
+        }
+        $cslf.cache.put(k, v);
+        $ret true;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.cache.len(); }
+}
+
+$struct: GoCuckooFilter {
+    $list[_SgoCuckooBucket] buckets;
+    uint64                  num_buckets;
+    uint64                  item_count;
+    uint64                  seed;
+    uint64                  rng_state;
+}
+
+$impl: GoCuckooFilter {
+    $fn: new(capacity: uint64 = 128, seed: uint64 = 0x9E3779B97F4A7C15) -> GoCuckooFilter {
+        $var: uint64 nb <- dsa_next_pow2_u64((capacity + 3) / 4);
+        $if (nb < 16) { nb <- 16; }
+        $var: $list[_SgoCuckooBucket] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < nb) { b.push(_SgoCuckooBucket { s0: 0, s1: 0, s2: 0, s3: 0 }); i <- i + 1; }
+        $ret GoCuckooFilter {
+            buckets: b, num_buckets: nb, item_count: 0, seed: seed, rng_state: seed ^ 0xA0761D6478BD642F
+        };
+    }
+
+    $mtd: _fp(h: uint64) -> uint16 {
+        $var: uint16 fp <- ((h >> 48) & 0xFFFF) as uint16;
+        $if (fp == 0) { $ret 1; }
+        $ret fp;
+    }
+
+    $mtd: _b_insert(bi: uint64, fp: uint16) -> bool {
+        $if ($cslf.buckets[bi].s0 == 0) { $cslf.buckets[bi].s0 <- fp; $ret true; }
+        $if ($cslf.buckets[bi].s1 == 0) { $cslf.buckets[bi].s1 <- fp; $ret true; }
+        $if ($cslf.buckets[bi].s2 == 0) { $cslf.buckets[bi].s2 <- fp; $ret true; }
+        $if ($cslf.buckets[bi].s3 == 0) { $cslf.buckets[bi].s3 <- fp; $ret true; }
+        $ret false;
+    }
+
+    $mtd: _b_has(bi: uint64, fp: uint16) -> bool {
+        $var: _SgoCuckooBucket b <- $cslf.buckets[bi];
+        $ret b.s0 == fp || b.s1 == fp || b.s2 == fp || b.s3 == fp;
+    }
+
+    $mtd: _b_del(bi: uint64, fp: uint16) -> bool {
+        $if ($cslf.buckets[bi].s0 == fp) { $cslf.buckets[bi].s0 <- 0; $ret true; }
+        $if ($cslf.buckets[bi].s1 == fp) { $cslf.buckets[bi].s1 <- 0; $ret true; }
+        $if ($cslf.buckets[bi].s2 == fp) { $cslf.buckets[bi].s2 <- 0; $ret true; }
+        $if ($cslf.buckets[bi].s3 == fp) { $cslf.buckets[bi].s3 <- 0; $ret true; }
+        $ret false;
+    }
+
+    $mtd: insert(item: uint64) -> bool {
+        $var: uint64 h <- _sgo_mix64(item, $cslf.seed);
+        $var: uint16 fp <- $cslf._fp(h);
+        $var: uint64 mask <- $cslf.num_buckets - 1;
+        $var: uint64 i1 <- h & mask;
+        $var: uint64 i2 <- i1 ^ (_sgo_mix64(fp as uint64, 0x517CC1B727220A95) & mask);
+        $if ($cslf._b_insert(i1, fp) || $cslf._b_insert(i2, fp)) {
+            $cslf.item_count <- $cslf.item_count + 1;
+            $ret true;
+        }
+        $var: uint64 cur_b <- i1;
+        $var: uint16 cur_fp <- fp;
+        $var: uint32 kick <- 0;
+        $while (kick < _SGO_CF_KICKS) {
+            $cslf.rng_state <- _sgo_mix64($cslf.rng_state, kick as uint64);
+            $var: uint64 slot <- $cslf.rng_state & 3;
+            $var: uint16 ev <- 0;
+            $if (slot == 0) { ev <- $cslf.buckets[cur_b].s0; $cslf.buckets[cur_b].s0 <- cur_fp; }
+            $elif (slot == 1) { ev <- $cslf.buckets[cur_b].s1; $cslf.buckets[cur_b].s1 <- cur_fp; }
+            $elif (slot == 2) { ev <- $cslf.buckets[cur_b].s2; $cslf.buckets[cur_b].s2 <- cur_fp; }
+            $else { ev <- $cslf.buckets[cur_b].s3; $cslf.buckets[cur_b].s3 <- cur_fp; }
+            cur_fp <- ev;
+            cur_b <- cur_b ^ (_sgo_mix64(cur_fp as uint64, 0x517CC1B727220A95) & mask);
+            $if ($cslf._b_insert(cur_b, cur_fp)) {
+                $cslf.item_count <- $cslf.item_count + 1;
+                $ret true;
+            }
+            kick <- kick + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: lookup(item: uint64) -> bool {
+        $var: uint64 h <- _sgo_mix64(item, $cslf.seed);
+        $var: uint16 fp <- $cslf._fp(h);
+        $var: uint64 mask <- $cslf.num_buckets - 1;
+        $var: uint64 i1 <- h & mask;
+        $var: uint64 i2 <- i1 ^ (_sgo_mix64(fp as uint64, 0x517CC1B727220A95) & mask);
+        $ret $cslf._b_has(i1, fp) || $cslf._b_has(i2, fp);
+    }
+
+    $mtd: delete(item: uint64) -> bool {
+        $var: uint64 h <- _sgo_mix64(item, $cslf.seed);
+        $var: uint16 fp <- $cslf._fp(h);
+        $var: uint64 mask <- $cslf.num_buckets - 1;
+        $var: uint64 i1 <- h & mask;
+        $var: uint64 i2 <- i1 ^ (_sgo_mix64(fp as uint64, 0x517CC1B727220A95) & mask);
+        $if ($cslf._b_del(i1, fp) || $cslf._b_del(i2, fp)) {
+            $cslf.item_count <- $cslf.item_count - 1;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.item_count; }
+}
+
+$struct: GoCountMinSketch {
+    uint64        depth;
+    uint64        width;
+    $list[uint64] table;
+    $list[uint64] seeds;
+    uint64        total;
+}
+
+$impl: GoCountMinSketch {
+    $fn: new(width: uint64 = 64, depth: uint64 = 4, seed: uint64 = 0x9E3779B97F4A7C15) -> GoCountMinSketch {
+        $var: uint64 w <- width;
+        $if (w < 8) { w <- 8; }
+        $var: uint64 d <- depth;
+        $if (d < 1) { d <- 1; }
+        $var: $list[uint64] tbl <- [];
+        $var: uint64 i <- 0;
+        $while (i < w * d) { tbl.push(0); i <- i + 1; }
+        $var: $list[uint64] sd <- [];
+        $var: SplitMix64Hasher rng <- SplitMix64Hasher::new(seed);
+        $var: uint64 r <- 0;
+        $while (r < d) { sd.push(rng.next_u64()); r <- r + 1; }
+        $ret GoCountMinSketch { depth: d, width: w, table: tbl, seeds: sd, total: 0 };
+    }
+
+    $mtd: add(item: uint64, count: uint64 = 1) -> void {
+        $var: uint64 r <- 0;
+        $while (r < $cslf.depth) {
+            $var: uint64 col <- _sgo_mix64(item, $cslf.seeds[r]) % $cslf.width;
+            $var: uint64 idx <- (r * $cslf.width) + col;
+            $cslf.table[idx] <- $cslf.table[idx] + count;
+            r <- r + 1;
+        }
+        $cslf.total <- $cslf.total + count;
+    }
+
+    $mtd: estimate(item: uint64) -> uint64 {
+        $var: uint64 best <- DSA_NIL_U64;
+        $var: uint64 r <- 0;
+        $while (r < $cslf.depth) {
+            $var: uint64 col <- _sgo_mix64(item, $cslf.seeds[r]) % $cslf.width;
+            $var: uint64 v <- $cslf.table[(r * $cslf.width) + col];
+            $if (v < best) { best <- v; }
+            r <- r + 1;
+        }
+        $ret best;
+    }
+
+    $mtd: merge(other: GoCountMinSketch) -> Result[void, DataStructureError] {
+        $if ($cslf.depth != other.depth || $cslf.width != other.width) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.table.len()) { $cslf.table[i] <- $cslf.table[i] + other.table[i]; i <- i + 1; }
+        $cslf.total <- $cslf.total + other.total;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: total_count() -> uint64 { $ret $cslf.total; }
+}
+
+$struct: GoTDigest {
+    $list[_SgoCentroid] centroids;
+    float64             compression;
+    float64             total_weight;
+    float64             min_val;
+    float64             max_val;
+    uint64              max_centroids;
+}
+
+$impl: GoTDigest {
+    $fn: new(compression: float64 = 100.0) -> GoTDigest {
+        $var: float64 comp <- compression;
+        $if (comp < 10.0) { comp <- 10.0; }
+        $ret GoTDigest {
+            centroids: [], compression: comp, total_weight: 0.0,
+            min_val: 0.0, max_val: 0.0, max_centroids: ((comp * 2.0) as uint64) + 16
+        };
+    }
+
+    $mtd: _sort_centroids() -> void {
+        $var: uint64 n <- $cslf.centroids.len();
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            $var: _SgoCentroid key <- $cslf.centroids[i];
+            $var: uint64 j <- i;
+            $while (j > 0 && $cslf.centroids[j - 1].mean > key.mean) {
+                $cslf.centroids[j] <- $cslf.centroids[j - 1];
+                j <- j - 1;
+            }
+            $cslf.centroids[j] <- key;
+            i <- i + 1;
+        }
+    }
+
+    $mtd: compress() -> void {
+        $if ($cslf.centroids.len() <= 1 || $cslf.total_weight <= 0.0) { $ret; }
+        $cslf._sort_centroids();
+        $var: $list[_SgoCentroid] merged <- [];
+        $var: float64 cur_mean <- $cslf.centroids[0].mean;
+        $var: float64 cur_w <- $cslf.centroids[0].weight;
+        $var: float64 w_so_far <- 0.0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.centroids.len()) {
+            $var: _SgoCentroid nxt <- $cslf.centroids[i];
+            $var: float64 q <- (w_so_far + cur_w + (nxt.weight * 0.5)) / $cslf.total_weight;
+            $var: float64 k_scale <- 4.0 * $cslf.total_weight * q * (1.0 - q) / $cslf.compression;
+            $if (k_scale < 1.0) { k_scale <- 1.0; }
+            $if ((cur_w + nxt.weight) <= k_scale) {
+                $var: float64 nw <- cur_w + nxt.weight;
+                cur_mean <- ((cur_mean * cur_w) + (nxt.mean * nxt.weight)) / nw;
+                cur_w <- nw;
+            } $else {
+                merged.push(_SgoCentroid { mean: cur_mean, weight: cur_w });
+                w_so_far <- w_so_far + cur_w;
+                cur_mean <- nxt.mean;
+                cur_w <- nxt.weight;
+            }
+            i <- i + 1;
+        }
+        merged.push(_SgoCentroid { mean: cur_mean, weight: cur_w });
+        $cslf.centroids <- merged;
+    }
+
+    $mtd: add(x: float64, w: float64 = 1.0) -> void {
+        $if (x != x || w <= 0.0) { $ret; }
+        $if ($cslf.total_weight == 0.0) { $cslf.min_val <- x; $cslf.max_val <- x; }
+        $else {
+            $if (x < $cslf.min_val) { $cslf.min_val <- x; }
+            $if (x > $cslf.max_val) { $cslf.max_val <- x; }
+        }
+        $cslf.centroids.push(_SgoCentroid { mean: x, weight: w });
+        $cslf.total_weight <- $cslf.total_weight + w;
+        $if ($cslf.centroids.len() > $cslf.max_centroids) { $cslf.compress(); }
+    }
+
+    $mtd: quantile(q: float64) -> Option[float64] {
+        $if ($cslf.total_weight <= 0.0 || $cslf.centroids.len() == 0) { $ret Option[float64]::None; }
+        $cslf.compress();
+        $if (q <= 0.0) { $ret Option[float64]::Some($cslf.min_val); }
+        $if (q >= 1.0) { $ret Option[float64]::Some($cslf.max_val); }
+        $if ($cslf.centroids.len() == 1) { $ret Option[float64]::Some($cslf.centroids[0].mean); }
+        $var: float64 idx_w <- q * $cslf.total_weight;
+        $var: float64 prev_mid <- 0.0;
+        $var: float64 prev_mean <- $cslf.min_val;
+        $var: float64 cum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.centroids.len()) {
+            $var: float64 w <- $cslf.centroids[i].weight;
+            $var: float64 mid <- cum + (w * 0.5);
+            $if (idx_w <= mid) {
+                $if (mid <= prev_mid) { $ret Option[float64]::Some($cslf.centroids[i].mean); }
+                $var: float64 frac <- (idx_w - prev_mid) / (mid - prev_mid);
+                $ret Option[float64]::Some(prev_mean + (frac * ($cslf.centroids[i].mean - prev_mean)));
+            }
+            prev_mid <- mid;
+            prev_mean <- $cslf.centroids[i].mean;
+            cum <- cum + w;
+            i <- i + 1;
+        }
+        $ret Option[float64]::Some($cslf.max_val);
+    }
+
+    $mtd: cdf(x: float64) -> float64 {
+        $if ($cslf.total_weight <= 0.0 || $cslf.centroids.len() == 0) { $ret 0.0; }
+        $cslf.compress();
+        $if (x < $cslf.min_val) { $ret 0.0; }
+        $if (x >= $cslf.max_val) { $ret 1.0; }
+        $var: float64 cum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.centroids.len()) {
+            $if (x < $cslf.centroids[i].mean) {
+                $ret (cum + ($cslf.centroids[i].weight * 0.5)) / $cslf.total_weight;
+            }
+            cum <- cum + $cslf.centroids[i].weight;
+            i <- i + 1;
+        }
+        $ret 1.0;
+    }
+
+    $mtd: centroid_count() -> uint64 { $ret $cslf.centroids.len(); }
+    $mtd: count() -> float64 { $ret $cslf.total_weight; }
+}
+
+$struct: GoHdrHistogram {
+    uint64        lowest;
+    uint64        highest;
+    uint32        sig_figs;
+    $list[uint64] bucket_lo;
+    $list[uint64] bucket_hi;
+    $list[uint64] counts;
+    uint64        total_cnt;
+    uint64        min_v;
+    uint64        max_v;
+    uint64        sum_v;
+}
+
+$impl: GoHdrHistogram {
+    $fn: new(lowest: uint64 = 1, highest: uint64 = 1000000, sig_figs: uint32 = 2) -> GoHdrHistogram {
+        $var: uint64 lo_t <- lowest;
+        $if (lo_t < 1) { lo_t <- 1; }
+        $var: uint64 hi_t <- highest;
+        $if (hi_t < lo_t * 2) { hi_t <- lo_t * 2; }
+        $var: uint32 sf <- sig_figs;
+        $if (sf < 1) { sf <- 1; }
+        $if (sf > 3) { sf <- 3; }
+        $var: uint64 sub_cnt <- 10;
+        $if (sf == 2) { sub_cnt <- 100; }
+        $elif (sf == 3) { sub_cnt <- 1000; }
+        $var: $list[uint64] blo <- [];
+        $var: $list[uint64] bhi <- [];
+        $var: $list[uint64] cnts <- [];
+        $var: uint64 cur <- 0;
+        $var: uint64 step <- lo_t;
+        $while (cur <= hi_t) {
+            $var: uint64 k <- 0;
+            $while (k < sub_cnt && cur <= hi_t) {
+                $var: uint64 nc <- cur + step;
+                blo.push(cur); bhi.push(nc); cnts.push(0);
+                cur <- nc;
+                k <- k + 1;
+            }
+            step <- step * 2;
+        }
+        $ret GoHdrHistogram {
+            lowest: lo_t, highest: hi_t, sig_figs: sf,
+            bucket_lo: blo, bucket_hi: bhi, counts: cnts,
+            total_cnt: 0, min_v: DSA_NIL_U64, max_v: 0, sum_v: 0
+        };
+    }
+
+    $mtd: _find_bucket(val: uint64) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.bucket_lo.len();
+        $while (lo + 1 < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $if ($cslf.bucket_lo[mid] <= val) { lo <- mid; } $else { hi <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: record_value(val: uint64) -> bool {
+        $if (val > $cslf.highest || $cslf.counts.len() == 0) { $ret false; }
+        $var: uint64 bi <- $cslf._find_bucket(val);
+        $cslf.counts[bi] <- $cslf.counts[bi] + 1;
+        $cslf.total_cnt <- $cslf.total_cnt + 1;
+        $cslf.sum_v <- $cslf.sum_v + val;
+        $if (val < $cslf.min_v) { $cslf.min_v <- val; }
+        $if (val > $cslf.max_v) { $cslf.max_v <- val; }
+        $ret true;
+    }
+
+    $mtd: value_at_quantile(q: float64) -> uint64 {
+        $if ($cslf.total_cnt == 0) { $ret 0; }
+        $if (q <= 0.0) { $ret $cslf.min_v; }
+        $if (q >= 1.0) { $ret $cslf.max_v; }
+        $var: uint64 target <- _sgo_ceil_u64(q * ($cslf.total_cnt as float64));
+        $if (target < 1) { target <- 1; }
+        $var: uint64 acc <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.counts.len()) {
+            acc <- acc + $cslf.counts[i];
+            $if (acc >= target) {
+                $var: uint64 mid <- ($cslf.bucket_lo[i] + $cslf.bucket_hi[i] - 1) / 2;
+                $if (mid < $cslf.min_v) { mid <- $cslf.min_v; }
+                $if (mid > $cslf.max_v) { mid <- $cslf.max_v; }
+                $ret mid;
+            }
+            i <- i + 1;
+        }
+        $ret $cslf.max_v;
+    }
+
+    $mtd: mean() -> float64 {
+        $if ($cslf.total_cnt == 0) { $ret 0.0; }
+        $ret ($cslf.sum_v as float64) / ($cslf.total_cnt as float64);
+    }
+
+    $mtd: total_count() -> uint64 { $ret $cslf.total_cnt; }
+}
+
+$struct: GoBPlusTree[K, V] {
+    $list[_SgoBpNode[K, V]] nodes;
+    uint64                   root;
+    uint64                   max_keys;
+    uint64                   size_len;
+}
+
+$impl: GoBPlusTree[K, V] {
+    $fn: new(order: uint64 = 16) -> GoBPlusTree[K, V] {
+        $var: uint64 mk <- order;
+        $if (mk < 3) { mk <- 3; }
+        $ret GoBPlusTree[K, V] {
+            nodes: [_SgoBpNode[K, V] { keys: [], vals: [], children: [], is_leaf: true, next_leaf: DSA_NIL_U64 }],
+            root: 0, max_keys: mk, size_len: 0
+        };
+    }
+
+    $mtd: _find_leaf(k: K, path: &mut $list[uint64]) -> uint64 {
+        $var: uint64 cur <- $cslf.root;
+        $while (!$cslf.nodes[cur].is_leaf) {
+            path.push(cur);
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[cur].keys.len() && k >= $cslf.nodes[cur].keys[i]) { i <- i + 1; }
+            cur <- $cslf.nodes[cur].children[i];
+        }
+        $ret cur;
+    }
+
+    $mtd: insert(k: K, v: V) -> Option[V] {
+        $var: $list[uint64] path <- [];
+        $var: uint64 leaf <- $cslf._find_leaf(k, &mut path);
+        $var: uint64 pos <- 0;
+        $while (pos < $cslf.nodes[leaf].keys.len() && $cslf.nodes[leaf].keys[pos] < k) { pos <- pos + 1; }
+        $if (pos < $cslf.nodes[leaf].keys.len() && $cslf.nodes[leaf].keys[pos] == k) {
+            $var: V old <- $cslf.nodes[leaf].vals[pos];
+            $cslf.nodes[leaf].vals[pos] <- v;
+            $ret Option[V]::Some(old);
+        }
+        $cslf.nodes[leaf].keys.push(k);
+        $cslf.nodes[leaf].vals.push(v);
+        $var: uint64 i <- $cslf.nodes[leaf].keys.len() - 1;
+        $while (i > pos) {
+            $cslf.nodes[leaf].keys[i] <- $cslf.nodes[leaf].keys[i - 1];
+            $cslf.nodes[leaf].vals[i] <- $cslf.nodes[leaf].vals[i - 1];
+            i <- i - 1;
+        }
+        $cslf.nodes[leaf].keys[pos] <- k;
+        $cslf.nodes[leaf].vals[pos] <- v;
+        $cslf.size_len <- $cslf.size_len + 1;
+
+        $if ($cslf.nodes[leaf].keys.len() <= $cslf.max_keys) { $ret Option[V]::None; }
+        $var: uint64 mid <- $cslf.nodes[leaf].keys.len() / 2;
+        $var: uint64 rleaf <- $cslf.nodes.len();
+        $cslf.nodes.push(_SgoBpNode[K, V] {
+            keys: [], vals: [], children: [], is_leaf: true, next_leaf: $cslf.nodes[leaf].next_leaf
+        });
+        $cslf.nodes[leaf].next_leaf <- rleaf;
+        $var: uint64 m <- mid;
+        $while (m < $cslf.nodes[leaf].keys.len()) {
+            $cslf.nodes[rleaf].keys.push($cslf.nodes[leaf].keys[m]);
+            $cslf.nodes[rleaf].vals.push($cslf.nodes[leaf].vals[m]);
+            m <- m + 1;
+        }
+        $while ($cslf.nodes[leaf].keys.len() > mid) {
+            $cslf.nodes[leaf].keys.pop();
+            $cslf.nodes[leaf].vals.pop();
+        }
+        $var: K up_key <- $cslf.nodes[rleaf].keys[0];
+        $var: uint64 right_child <- rleaf;
+        $var: uint64 left_child <- leaf;
+
+        $while (path.len() > 0) {
+            $var: uint64 par <- path[path.len() - 1];
+            path.pop();
+            $var: uint64 ipos <- 0;
+            $while (ipos < $cslf.nodes[par].keys.len() && $cslf.nodes[par].keys[ipos] < up_key) { ipos <- ipos + 1; }
+            $cslf.nodes[par].keys.push(up_key);
+            $cslf.nodes[par].children.push(right_child);
+            $var: uint64 j <- $cslf.nodes[par].keys.len() - 1;
+            $while (j > ipos) {
+                $cslf.nodes[par].keys[j] <- $cslf.nodes[par].keys[j - 1];
+                $cslf.nodes[par].children[j + 1] <- $cslf.nodes[par].children[j];
+                j <- j - 1;
+            }
+            $cslf.nodes[par].keys[ipos] <- up_key;
+            $cslf.nodes[par].children[ipos + 1] <- right_child;
+            $if ($cslf.nodes[par].keys.len() <= $cslf.max_keys) { $ret Option[V]::None; }
+            $var: uint64 pmid <- $cslf.nodes[par].keys.len() / 2;
+            $var: K prom <- $cslf.nodes[par].keys[pmid];
+            $var: uint64 rint <- $cslf.nodes.len();
+            $cslf.nodes.push(_SgoBpNode[K, V] {
+                keys: [], vals: [], children: [], is_leaf: false, next_leaf: DSA_NIL_U64
+            });
+            $var: uint64 x <- pmid + 1;
+            $while (x < $cslf.nodes[par].keys.len()) {
+                $cslf.nodes[rint].keys.push($cslf.nodes[par].keys[x]);
+                x <- x + 1;
+            }
+            x <- pmid + 1;
+            $while (x < $cslf.nodes[par].children.len()) {
+                $cslf.nodes[rint].children.push($cslf.nodes[par].children[x]);
+                x <- x + 1;
+            }
+            $while ($cslf.nodes[par].keys.len() > pmid) { $cslf.nodes[par].keys.pop(); }
+            $while ($cslf.nodes[par].children.len() > pmid + 1) { $cslf.nodes[par].children.pop(); }
+            up_key <- prom;
+            left_child <- par;
+            right_child <- rint;
+        }
+
+        $var: uint64 nroot <- $cslf.nodes.len();
+        $cslf.nodes.push(_SgoBpNode[K, V] {
+            keys: [up_key], vals: [], children: [left_child, right_child], is_leaf: false, next_leaf: DSA_NIL_U64
+        });
+        $cslf.root <- nroot;
+        $ret Option[V]::None;
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $var: $list[uint64] path <- [];
+        $var: uint64 leaf <- $cslf._find_leaf(k, &mut path);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[leaf].keys.len()) {
+            $if ($cslf.nodes[leaf].keys[i] == k) { $ret Option[V]::Some($cslf.nodes[leaf].vals[i]); }
+            i <- i + 1;
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: range_scan(lo: K, hi: K) -> $list[$tuple[K, V]] {
+        $var: $list[$tuple[K, V]] out <- [];
+        $var: $list[uint64] path <- [];
+        $var: uint64 leaf <- $cslf._find_leaf(lo, &mut path);
+        $while (leaf != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[leaf].keys.len()) {
+                $var: K k <- $cslf.nodes[leaf].keys[i];
+                $if (k > hi) { $ret out; }
+                $if (k >= lo) { out.push((k, $cslf.nodes[leaf].vals[i])); }
+                i <- i + 1;
+            }
+            leaf <- $cslf.nodes[leaf].next_leaf;
+        }
+        $ret out;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+}
+
+$struct: GoSparseSet {
+    $list[uint64] dense;
+    $list[uint64] sparse;
+    uint64        universe;
+}
+
+$impl: GoSparseSet {
+    $fn: new(universe: uint64) -> GoSparseSet {
+        $var: $list[uint64] sp <- [];
+        $var: uint64 i <- 0;
+        $while (i < universe) { sp.push(DSA_NIL_U64); i <- i + 1; }
+        $ret GoSparseSet { dense: [], sparse: sp, universe: universe };
+    }
+
+    $mtd: contains(x: uint64) -> bool {
+        $if (x >= $cslf.universe) { $ret false; }
+        $var: uint64 di <- $cslf.sparse[x];
+        $ret di < $cslf.dense.len() && $cslf.dense[di] == x;
+    }
+
+    $mtd: insert(x: uint64) -> bool {
+        $if (x >= $cslf.universe || $cslf.contains(x)) { $ret false; }
+        $cslf.sparse[x] <- $cslf.dense.len();
+        $cslf.dense.push(x);
+        $ret true;
+    }
+
+    $mtd: remove(x: uint64) -> bool {
+        $if (!$cslf.contains(x)) { $ret false; }
+        $var: uint64 di <- $cslf.sparse[x];
+        $var: uint64 last_val <- $cslf.dense[$cslf.dense.len() - 1];
+        $cslf.dense[di] <- last_val;
+        $cslf.sparse[last_val] <- di;
+        $cslf.dense.pop();
+        $cslf.sparse[x] <- DSA_NIL_U64;
+        $ret true;
+    }
+
+    $mtd: clear() -> void { $cslf.dense <- []; }
+    $mtd: values() -> $list[uint64] { $ret $cslf.dense; }
+    $mtd: len() -> uint64 { $ret $cslf.dense.len(); }
+}
+
+$struct: GoDisjointSet {
+    $list[uint64] parent;
+    $list[uint64] size_arr;
+    uint64        comp_count;
+}
+
+$impl: GoDisjointSet {
+    $fn: new(n: uint64) -> GoDisjointSet {
+        $var: $list[uint64] p <- [];
+        $var: $list[uint64] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { p.push(i); s.push(1); i <- i + 1; }
+        $ret GoDisjointSet { parent: p, size_arr: s, comp_count: n };
+    }
+
+    $mtd: find(x: uint64) -> uint64 {
+        $if (x >= $cslf.parent.len()) { $ret DSA_NIL_U64; }
+        $var: uint64 cur <- x;
+        $while ($cslf.parent[cur] != cur) {
+            $cslf.parent[cur] <- $cslf.parent[$cslf.parent[cur]];
+            cur <- $cslf.parent[cur];
+        }
+        $ret cur;
+    }
+
+    $mtd: union(a: uint64, b: uint64) -> bool {
+        $var: uint64 ra <- $cslf.find(a);
+        $var: uint64 rb <- $cslf.find(b);
+        $if (ra == DSA_NIL_U64 || rb == DSA_NIL_U64 || ra == rb) { $ret false; }
+        $if ($cslf.size_arr[ra] < $cslf.size_arr[rb]) {
+            $var: uint64 t <- ra; ra <- rb; rb <- t;
+        }
+        $cslf.parent[rb] <- ra;
+        $cslf.size_arr[ra] <- $cslf.size_arr[ra] + $cslf.size_arr[rb];
+        $cslf.comp_count <- $cslf.comp_count - 1;
+        $ret true;
+    }
+
+    $mtd: connected(a: uint64, b: uint64) -> bool {
+        $var: uint64 ra <- $cslf.find(a);
+        $var: uint64 rb <- $cslf.find(b);
+        $ret ra != DSA_NIL_U64 && ra == rb;
+    }
+
+    $mtd: components() -> uint64 { $ret $cslf.comp_count; }
+    $mtd: len() -> uint64 { $ret $cslf.parent.len(); }
+}
+
+$struct: GoFenwickTree {
+    $list[int64] bit;
+    uint64       n;
+}
+
+$impl: GoFenwickTree {
+    $fn: new(n: uint64) -> GoFenwickTree {
+        $var: $list[int64] b <- [];
+        $var: uint64 i <- 0;
+        $while (i <= n) { b.push(0); i <- i + 1; }
+        $ret GoFenwickTree { bit: b, n: n };
+    }
+
+    $fn: from_list(xs: $list[int64]) -> GoFenwickTree {
+        $var: GoFenwickTree ft <- GoFenwickTree::new(xs.len());
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) { ft.add(i, xs[i]); i <- i + 1; }
+        $ret ft;
+    }
+
+    $mtd: add(idx: uint64, delta: int64) -> void {
+        $if (idx >= $cslf.n) { $ret; }
+        $var: uint64 i <- idx + 1;
+        $while (i <= $cslf.n) {
+            $cslf.bit[i] <- $cslf.bit[i] + delta;
+            i <- i + (i & ((~i) + 1));
+        }
+    }
+
+    $mtd: prefix_sum(idx_excl: uint64) -> int64 {
+        $var: uint64 i <- idx_excl;
+        $if (i > $cslf.n) { i <- $cslf.n; }
+        $var: int64 acc <- 0;
+        $while (i > 0) {
+            acc <- acc + $cslf.bit[i];
+            i <- i - (i & ((~i) + 1));
+        }
+        $ret acc;
+    }
+
+    $mtd: range_sum(l: uint64, r: uint64) -> int64 {
+        $if (l >= r) { $ret 0; }
+        $ret $cslf.prefix_sum(r) - $cslf.prefix_sum(l);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.n; }
+}
+
+$struct: GoSegmentTree {
+    $list[_SgoSegNode] tree;
+    uint64             n;
+}
+
+$impl: GoSegmentTree {
+    $fn: from_list(xs: $list[int64]) -> GoSegmentTree {
+        $var: uint64 n <- xs.len();
+        $var: $list[_SgoSegNode] tr <- [];
+        $var: uint64 sz <- (4 * n) + 4;
+        $var: uint64 i <- 0;
+        $while (i < sz) {
+            tr.push(_SgoSegNode { sum_v: 0, min_v: 0, max_v: 0, lazy: 0 });
+            i <- i + 1;
+        }
+        $var: GoSegmentTree st <- GoSegmentTree { tree: tr, n: n };
+        $if (n > 0) { st._build(1, 0, n - 1, xs); }
+        $ret st;
+    }
+
+    $mtd: _pull(v: uint64) -> void {
+        $var: uint64 l <- 2 * v;
+        $var: uint64 r <- (2 * v) + 1;
+        $cslf.tree[v].sum_v <- $cslf.tree[l].sum_v + $cslf.tree[r].sum_v;
+        $if ($cslf.tree[l].min_v < $cslf.tree[r].min_v) { $cslf.tree[v].min_v <- $cslf.tree[l].min_v; }
+        $else { $cslf.tree[v].min_v <- $cslf.tree[r].min_v; }
+        $if ($cslf.tree[l].max_v > $cslf.tree[r].max_v) { $cslf.tree[v].max_v <- $cslf.tree[l].max_v; }
+        $else { $cslf.tree[v].max_v <- $cslf.tree[r].max_v; }
+    }
+
+    $mtd: _build(v: uint64, tl: uint64, tr: uint64, xs: $list[int64]) -> void {
+        $if (tl == tr) {
+            $var: int64 x <- xs[tl];
+            $cslf.tree[v] <- _SgoSegNode { sum_v: x, min_v: x, max_v: x, lazy: 0 };
+            $ret;
+        }
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $cslf._build(2 * v, tl, tm, xs);
+        $cslf._build((2 * v) + 1, tm + 1, tr, xs);
+        $cslf._pull(v);
+    }
+
+    $mtd: _apply(v: uint64, tl: uint64, tr: uint64, d: int64) -> void {
+        $cslf.tree[v].sum_v <- $cslf.tree[v].sum_v + (d * ((tr - tl + 1) as int64));
+        $cslf.tree[v].min_v <- $cslf.tree[v].min_v + d;
+        $cslf.tree[v].max_v <- $cslf.tree[v].max_v + d;
+        $cslf.tree[v].lazy <- $cslf.tree[v].lazy + d;
+    }
+
+    $mtd: _push(v: uint64, tl: uint64, tr: uint64) -> void {
+        $if ($cslf.tree[v].lazy != 0) {
+            $var: uint64 tm <- tl + ((tr - tl) / 2);
+            $var: int64 d <- $cslf.tree[v].lazy;
+            $cslf._apply(2 * v, tl, tm, d);
+            $cslf._apply((2 * v) + 1, tm + 1, tr, d);
+            $cslf.tree[v].lazy <- 0;
+        }
+    }
+
+    $mtd: _add_rec(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64, d: int64) -> void {
+        $if (l > r) { $ret; }
+        $if (l == tl && r == tr) { $cslf._apply(v, tl, tr, d); $ret; }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $if (l <= tm) {
+            $var: uint64 rr <- r;
+            $if (tm < rr) { rr <- tm; }
+            $cslf._add_rec(2 * v, tl, tm, l, rr, d);
+        }
+        $if (r > tm) {
+            $var: uint64 ll <- l;
+            $if ((tm + 1) > ll) { ll <- tm + 1; }
+            $cslf._add_rec((2 * v) + 1, tm + 1, tr, ll, r, d);
+        }
+        $cslf._pull(v);
+    }
+
+    $mtd: range_add(l: uint64, r: uint64, delta: int64) -> void {
+        $if ($cslf.n == 0 || l > r || r >= $cslf.n) { $ret; }
+        $cslf._add_rec(1, 0, $cslf.n - 1, l, r, delta);
+    }
+
+    $mtd: _qsum(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64) -> int64 {
+        $if (l > r) { $ret 0; }
+        $if (l == tl && r == tr) { $ret $cslf.tree[v].sum_v; }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: int64 acc <- 0;
+        $if (l <= tm) {
+            $var: uint64 rr <- r;
+            $if (tm < rr) { rr <- tm; }
+            acc <- acc + $cslf._qsum(2 * v, tl, tm, l, rr);
+        }
+        $if (r > tm) {
+            $var: uint64 ll <- l;
+            $if ((tm + 1) > ll) { ll <- tm + 1; }
+            acc <- acc + $cslf._qsum((2 * v) + 1, tm + 1, tr, ll, r);
+        }
+        $ret acc;
+    }
+
+    $mtd: _qmin(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64) -> int64 {
+        $if (l == tl && r == tr) { $ret $cslf.tree[v].min_v; }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: bool has <- false;
+        $var: int64 best <- 0;
+        $if (l <= tm) {
+            $var: uint64 rr <- r;
+            $if (tm < rr) { rr <- tm; }
+            best <- $cslf._qmin(2 * v, tl, tm, l, rr);
+            has <- true;
+        }
+        $if (r > tm) {
+            $var: uint64 ll <- l;
+            $if ((tm + 1) > ll) { ll <- tm + 1; }
+            $var: int64 rv <- $cslf._qmin((2 * v) + 1, tm + 1, tr, ll, r);
+            $if (!has || rv < best) { best <- rv; }
+        }
+        $ret best;
+    }
+
+    $mtd: _qmax(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64) -> int64 {
+        $if (l == tl && r == tr) { $ret $cslf.tree[v].max_v; }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: bool has <- false;
+        $var: int64 best <- 0;
+        $if (l <= tm) {
+            $var: uint64 rr <- r;
+            $if (tm < rr) { rr <- tm; }
+            best <- $cslf._qmax(2 * v, tl, tm, l, rr);
+            has <- true;
+        }
+        $if (r > tm) {
+            $var: uint64 ll <- l;
+            $if ((tm + 1) > ll) { ll <- tm + 1; }
+            $var: int64 rv <- $cslf._qmax((2 * v) + 1, tm + 1, tr, ll, r);
+            $if (!has || rv > best) { best <- rv; }
+        }
+        $ret best;
+    }
+
+    $mtd: query_sum(l: uint64, r: uint64) -> int64 {
+        $if ($cslf.n == 0 || l > r || r >= $cslf.n) { $ret 0; }
+        $ret $cslf._qsum(1, 0, $cslf.n - 1, l, r);
+    }
+
+    $mtd: query_min(l: uint64, r: uint64) -> Option[int64] {
+        $if ($cslf.n == 0 || l > r || r >= $cslf.n) { $ret Option[int64]::None; }
+        $ret Option[int64]::Some($cslf._qmin(1, 0, $cslf.n - 1, l, r));
+    }
+
+    $mtd: query_max(l: uint64, r: uint64) -> Option[int64] {
+        $if ($cslf.n == 0 || l > r || r >= $cslf.n) { $ret Option[int64]::None; }
+        $ret Option[int64]::Some($cslf._qmax(1, 0, $cslf.n - 1, l, r));
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.n; }
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: _sgo_opt_i64_eq(opt: Option[int64], want: int64) -> bool {
+    $match: opt { Option[int64]::Some(v) => { $ret v == want; }, Option[int64]::None => { $ret false; } }
+}
+
+$fn: _sgo_opt_str_eq(opt: Option[str], want: str) -> bool {
+    $match: opt { Option[str]::Some(s) => { $ret _sgo_str_eq(s, want); }, Option[str]::None => { $ret false; } }
+}
+
+$fn: _sgo_opt_u64_eq(opt: Option[uint64], want: uint64) -> bool {
+    $match: opt { Option[uint64]::Some(v) => { $ret v == want; }, Option[uint64]::None => { $ret false; } }
+}
+
+$fn: ecosystem_go_systems_containers_smoke_test() -> bool {
+    # 1. bbolt / Pebble / Badger / Prometheus / VictoriaMetrics
+    $var: BboltBucketTree bbt <- BboltBucketTree::new();
+    $var: uint64 bid <- 0;
+    $match: bbt.create_bucket(0, "users") { Option[uint64]::Some(id) => { bid <- id; }, Option[uint64]::None => {} }
+    bbt.put(bid, "b", "2"); bbt.put(bid, "a", "1");
+    $var: BboltFreeList bfl <- BboltFreeList::new([1, 2, 3, 5, 10, 11]);
+    bfl.free(7, 20);
+    bfl.release(7);
+    $var: PebbleMemTable pmt <- PebbleMemTable::new(4096);
+    pmt.set("k1", "v1"); pmt.set("k2", "v2"); pmt.delete("k1");
+    $var: BadgerSkiplistArena bsk <- BadgerSkiplistArena::new(8);
+    bsk.put(10, 100); bsk.put(20, 200);
+    $var: PromLabelSet pls <- PromLabelSet::new();
+    pls.set("job", "api"); pls.set("env", "prod");
+    $var: PromXorChunk xchk <- PromXorChunk::new();
+    xchk.append(1000, 1.5);
+    xchk.append(1015, 2.25);
+    xchk.append(1030, 2.25);
+    $var: $list[$tuple[int64, float64]] dec <- xchk.decode_all();
+    $var: PromHistogramBuckets phb <- PromHistogramBuckets::new([1.0, 5.0, 10.0]);
+    phb.observe(0.5); phb.observe(3.0); phb.observe(8.0);
+    $var: VmFastQueue vfq <- VmFastQueue::new(4);
+    vfq.push(1); vfq.push(2); vfq.push(3); vfq.push(4); vfq.push(5);
+    $var: bool stor_ok <- _sgo_opt_str_eq(bbt.get(bid, "a"), "1")
+      && _sgo_opt_u64_eq(bfl.allocate(3), 1)
+      && pmt.len() == 2 && _sgo_opt_str_eq(pmt.get("k2"), "v2")
+      && _sgo_opt_i64_eq(bsk.get(20), 200)
+      && pls.len() == 2 && dec.len() == 3 && dec[2].0 == 1030 && dec[2].1 == 2.25
+      && phb.count() == 3 && vfq.overflow_len() == 1 && _sgo_opt_i64_eq(vfq.pop(), 1);
+
+    # 2. K8s & etcd
+    $var: K8sDeltaFifo df <- K8sDeltaFifo::new();
+    df.add("pod/a", 1); df.update("pod/a", 2);
+    $var: K8sIndexerStore kis <- K8sIndexerStore::new();
+    kis.put("pod/a", 10, "ns", "default");
+    $var: K8sThreadSafeStore tss <- K8sThreadSafeStore::new();
+    tss.add("pod/b", 20, "ns", "kube-system");
+    $var: K8sRateLimitingQueue rlq <- K8sRateLimitingQueue::new(10, 1000);
+    $var: uint64 d0 <- rlq.add_rate_limited("job/1");
+    $var: uint64 d1 <- rlq.add_rate_limited("job/1");
+    $var: K8sDelayingQueue dq <- K8sDelayingQueue::new();
+    dq.add_after("ev1", 50, 100);
+    dq.tick(160);
+    $var: EtcdIntervalTree eit <- EtcdIntervalTree::new();
+    eit.insert(10, 20, 1); eit.insert(15, 25, 2);
+    $var: EtcdLeaseQueue elq <- EtcdLeaseQueue::new();
+    elq.grant(101, 500); elq.grant(102, 200);
+    elq.keepalive(102, 800);
+    $var: bool k8s_ok <- df.len() == 1 && kis.by_index("ns", "default").len() == 1
+      && tss.len() == 1 && d0 == 10 && d1 == 20
+      && _sgo_opt_str_eq(dq.get(), "ev1")
+      && eit.stab(17).len() == 2 && elq.expire_before(600).len() == 1;
+
+    # 3. Cockroach / valyala / Go streaming & DS
+    $var: ValyalaByteBufferPool bbp <- ValyalaByteBufferPool::new();
+    bbp.put_buf_cap(256);
+    $var: CockroachIntervalBTree cib <- CockroachIntervalBTree::new(4);
+    cib.set(1, 5, 10); cib.set(3, 8, 20);
+    $var: CockroachSwissMap csm <- CockroachSwissMap::new(16);
+    csm.put(7, 70); csm.put(9, 90); csm.delete(7);
+    $var: GoSegmentedLru slru <- GoSegmentedLru::new(2, 2);
+    slru.put(1, 10); slru.put(2, 20); slru.get(1);
+    $var: GoTinyLfu tlfu <- GoTinyLfu::new(2, 2);
+    tlfu.put(1, 10); tlfu.get(1); tlfu.put(2, 20);
+    $var: GoCuckooFilter gcf <- GoCuckooFilter::new(64);
+    gcf.insert(44);
+    $var: GoCountMinSketch gcms <- GoCountMinSketch::new(64, 4);
+    gcms.add(5, 9);
+    $var: GoTDigest gtd <- GoTDigest::new(50.0);
+    gtd.add(10.0, 1.0); gtd.add(20.0, 1.0);
+    $var: GoHdrHistogram ghdr <- GoHdrHistogram::new(1, 10000, 2);
+    ghdr.record_value(50);
+    $var: GoBPlusTree[int64, int64] gbpt <- GoBPlusTree[int64, int64]::new(4);
+    gbpt.insert(10, 100); gbpt.insert(5, 50); gbpt.insert(20, 200);
+    $var: GoSparseSet gss <- GoSparseSet::new(16);
+    gss.insert(3); gss.insert(9); gss.remove(3);
+    $var: GoDisjointSet gdsu <- GoDisjointSet::new(4);
+    gdsu.union(0, 1); gdsu.union(1, 2);
+    $var: GoFenwickTree gft <- GoFenwickTree::from_list([1, 2, 3, 4]);
+    gft.add(2, 5);
+    $var: GoSegmentTree gst <- GoSegmentTree::from_list([2, 4, 6, 8]);
+    gst.range_add(1, 2, 3);
+    $var: bool ds_ok <- bbp.pooled_count() == 1 && cib.overlaps(4, 4).len() == 2
+      && !csm.contains(7) && _sgo_opt_i64_eq(csm.get(9), 90)
+      && slru.protected_len() == 1 && tlfu.len() == 2
+      && gcf.lookup(44) && gcms.estimate(5) >= 9 && gtd.count() == 2.0 && ghdr.total_count() == 1
+      && gbpt.range_scan(5, 15).len() == 2 && gss.contains(9) && gdsu.connected(0, 2)
+      && gft.range_sum(0, 4) == 15 && gst.query_sum(0, 3) == 26
+      && _sgo_opt_i64_eq(gst.query_min(0, 3), 2);
+
+    $ret stor_ok && k8s_ok && ds_ok;
+}
+
+$export: $all;

@@ -1,0 +1,1132 @@
+$lang: 6;
+# ============================================================================
+# VETRA UNIVERSE-BOUNDED INTEGER HEAPS:
+# VAN EMDE BOAS TREE, X-FAST TRIE & Y-FAST TRIE
+# Path: vetra/lib/_base/container/ds/heap/integer_heaps.vtra
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL ARITHMETIC & HASH MAP HELPERS
+# ============================================================================
+
+$fn: _ih_bit_width(u: uint64) -> uint8 {
+    $if (u <= 2) { $ret 1; }
+    $var: uint64 p <- 1;
+    $var: uint8 b <- 0;
+    $while (p < u && b < 64) {
+        p <- p << 1;
+        b <- b + 1;
+    }
+    $ret b;
+}
+
+$struct: _VebNode {
+    uint64        u;
+    uint8         lower_bits;
+    uint64        lower_mask;
+    uint64        min_val;
+    uint64        max_val;
+    uint64        summary;
+    $list[uint64] clusters;
+}
+
+$struct: _XfSlot {
+    uint64 key;
+    uint64 val;
+    uint8  state;   # 0 = empty, 1 = occupied, 2 = deleted
+}
+
+$struct: _XfPrefixMap {
+    $list[_XfSlot]   slots;
+    uint64           count;
+    uint64           used;
+    SplitMix64Hasher hasher;
+}
+
+$impl: _XfPrefixMap {
+    $fn: new(seed: uint64) -> _XfPrefixMap {
+        $var: $list[_XfSlot] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < 16) {
+            s.push(_XfSlot { key: 0, val: DSA_NIL_U64, state: 0 });
+            i <- i + 1;
+        }
+        $ret _XfPrefixMap {
+            slots: s,
+            count: 0,
+            used: 0,
+            hasher: SplitMix64Hasher::new(seed)
+        };
+    }
+
+    $mtd: _rehash(new_cap: uint64) -> void {
+        $var: $list[_XfSlot] old <- $cslf.slots;
+        $var: $list[_XfSlot] nw <- [];
+        $var: uint64 i <- 0;
+        $while (i < new_cap) {
+            nw.push(_XfSlot { key: 0, val: DSA_NIL_U64, state: 0 });
+            i <- i + 1;
+        }
+        $cslf.slots <- nw;
+        $cslf.count <- 0;
+        $cslf.used <- 0;
+        i <- 0;
+        $while (i < old.len()) {
+            $if (old[i].state == 1) {
+                $cslf.put(old[i].key, old[i].val);
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: get(k: uint64) -> Option[uint64] {
+        $var: uint64 cap <- $cslf.slots.len();
+        $var: uint64 mask <- cap - 1;
+        $var: uint64 idx <- $cslf.hasher.hash_u64(k) & mask;
+        $var: uint64 step <- 0;
+        $while (step < cap) {
+            $var: uint8 st <- $cslf.slots[idx].state;
+            $if (st == 0) { $ret Option[uint64]::None; }
+            $if (st == 1 && $cslf.slots[idx].key == k) {
+                $ret Option[uint64]::Some($cslf.slots[idx].val);
+            }
+            idx <- (idx + 1) & mask;
+            step <- step + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: put(k: uint64, v: uint64) -> void {
+        $var: uint64 cap <- $cslf.slots.len();
+        $if (($cslf.used + 1) * 10 >= cap * 7) {
+            $cslf._rehash(cap * 2);
+            cap <- $cslf.slots.len();
+        }
+        $var: uint64 mask <- cap - 1;
+        $var: uint64 idx <- $cslf.hasher.hash_u64(k) & mask;
+        $var: uint64 first_del <- DSA_NIL_U64;
+        $var: uint64 step <- 0;
+        $while (step < cap) {
+            $var: uint8 st <- $cslf.slots[idx].state;
+            $if (st == 0) {
+                $var: uint64 tgt <- idx;
+                $if (first_del != DSA_NIL_U64) {
+                    tgt <- first_del;
+                } $else {
+                    $cslf.used <- $cslf.used + 1;
+                }
+                $cslf.slots[tgt] <- _XfSlot { key: k, val: v, state: 1 };
+                $cslf.count <- $cslf.count + 1;
+                $ret;
+            }
+            $if (st == 1 && $cslf.slots[idx].key == k) {
+                $cslf.slots[idx].val <- v;
+                $ret;
+            }
+            $if (st == 2 && first_del == DSA_NIL_U64) {
+                first_del <- idx;
+            }
+            idx <- (idx + 1) & mask;
+            step <- step + 1;
+        }
+    }
+
+    $mtd: remove(k: uint64) -> void {
+        $var: uint64 cap <- $cslf.slots.len();
+        $var: uint64 mask <- cap - 1;
+        $var: uint64 idx <- $cslf.hasher.hash_u64(k) & mask;
+        $var: uint64 step <- 0;
+        $while (step < cap) {
+            $var: uint8 st <- $cslf.slots[idx].state;
+            $if (st == 0) { $ret; }
+            $if (st == 1 && $cslf.slots[idx].key == k) {
+                $cslf.slots[idx].state <- 2;
+                $cslf.count <- $cslf.count - 1;
+                $ret;
+            }
+            idx <- (idx + 1) & mask;
+            step <- step + 1;
+        }
+    }
+}
+
+$struct: _XfTrieNode {
+    uint64 left_child;
+    uint64 right_child;
+    uint64 left_desc;
+    uint64 right_desc;
+    bool   occupied;
+}
+
+$struct: _XfLeaf {
+    uint64 key;
+    uint64 prev;
+    uint64 next;
+    bool   occupied;
+}
+
+$struct: _YfBucket {
+    uint64        rep;
+    $list[uint64] keys;
+    bool          occupied;
+}
+
+# ============================================================================
+# SECTION 2: VanEmdeBoasTree[U] (Recursive sqrt(U) Cluster Decomposition)
+# ============================================================================
+
+$struct: VanEmdeBoasTree[U] {
+    $list[_VebNode] nodes;
+    uint64          root;
+    uint64          universe;
+    uint64          size_len;
+}
+
+$impl: VanEmdeBoasTree[U] {
+    $fn: new(universe_u: uint64 = 65536) -> VanEmdeBoasTree[U] {
+        $var: uint64 u <- dsa_next_pow2_u64(universe_u);
+        $if (u < 2) { u <- 2; }
+        $var: VanEmdeBoasTree[U] veb <- VanEmdeBoasTree[U] {
+            nodes: [],
+            root: DSA_NIL_U64,
+            universe: u,
+            size_len: 0
+        };
+        veb.root <- veb._alloc_node(u);
+        $ret veb;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _alloc_node(u: uint64) -> uint64 {
+        $var: uint8 bits <- _ih_bit_width(u);
+        $var: uint8 lo_bits <- bits / 2;
+        $var: uint64 lo_mask <- (1 << lo_bits) - 1;
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_VebNode {
+            u: u,
+            lower_bits: lo_bits,
+            lower_mask: lo_mask,
+            min_val: DSA_NIL_U64,
+            max_val: DSA_NIL_U64,
+            summary: DSA_NIL_U64,
+            clusters: []
+        });
+        $ret idx;
+    }
+
+    $mtd: _ensure_clusters(v: uint64) -> void {
+        $if ($cslf.nodes[v].u <= 2) { $ret; }
+        $if ($cslf.nodes[v].clusters.len() == 0) {
+            $var: uint8 bits <- _ih_bit_width($cslf.nodes[v].u);
+            $var: uint8 hi_bits <- bits - $cslf.nodes[v].lower_bits;
+            $var: uint64 hi_sqrt <- 1 << hi_bits;
+            $var: uint64 lo_sqrt <- 1 << $cslf.nodes[v].lower_bits;
+            $cslf.nodes[v].summary <- $cslf._alloc_node(hi_sqrt);
+            $var: uint64 i <- 0;
+            $while (i < hi_sqrt) {
+                $cslf.nodes[v].clusters.push(DSA_NIL_U64);
+                i <- i + 1;
+            }
+            $if ($cslf.nodes[v].u <= 2) { $ret; }
+            # lo_sqrt available for child allocations
+            $if (lo_sqrt == 0) { $ret; }
+        }
+    }
+
+    $mtd: _high(v: uint64, x: uint64) -> uint64 {
+        $ret x >> $cslf.nodes[v].lower_bits;
+    }
+
+    $mtd: _low(v: uint64, x: uint64) -> uint64 {
+        $ret x & $cslf.nodes[v].lower_mask;
+    }
+
+    $mtd: _index(v: uint64, hi: uint64, lo: uint64) -> uint64 {
+        $ret (hi << $cslf.nodes[v].lower_bits) | lo;
+    }
+
+    $mtd: _member_at(v: uint64, x: uint64) -> bool {
+        $if (v == DSA_NIL_U64 || $cslf.nodes[v].min_val == DSA_NIL_U64) { $ret false; }
+        $if (x == $cslf.nodes[v].min_val || x == $cslf.nodes[v].max_val) { $ret true; }
+        $if ($cslf.nodes[v].u == 2 || $cslf.nodes[v].clusters.len() == 0) { $ret false; }
+        $var: uint64 c <- $cslf._high(v, x);
+        $var: uint64 cl <- $cslf.nodes[v].clusters[c];
+        $ret $cslf._member_at(cl, $cslf._low(v, x));
+    }
+
+    $mtd: member(x: uint64) -> bool {
+        $if (x >= $cslf.universe) { $ret false; }
+        $ret $cslf._member_at($cslf.root, x);
+    }
+
+    $mtd: _insert_at(v: uint64, x_in: uint64) -> void {
+        $var: uint64 x <- x_in;
+        $if ($cslf.nodes[v].min_val == DSA_NIL_U64) {
+            $cslf.nodes[v].min_val <- x;
+            $cslf.nodes[v].max_val <- x;
+            $ret;
+        }
+        $if (x < $cslf.nodes[v].min_val) {
+            $var: uint64 tmp <- x;
+            x <- $cslf.nodes[v].min_val;
+            $cslf.nodes[v].min_val <- tmp;
+        }
+        $if ($cslf.nodes[v].u > 2) {
+            $cslf._ensure_clusters(v);
+            $var: uint64 c <- $cslf._high(v, x);
+            $var: uint64 lo <- $cslf._low(v, x);
+            $var: uint64 lo_u <- 1 << $cslf.nodes[v].lower_bits;
+            $if ($cslf.nodes[v].clusters[c] == DSA_NIL_U64) {
+                $var: uint64 cl <- $cslf._alloc_node(lo_u);
+                $cslf.nodes[v].clusters[c] <- cl;
+            }
+            $var: uint64 cl <- $cslf.nodes[v].clusters[c];
+            $if ($cslf.nodes[cl].min_val == DSA_NIL_U64) {
+                $cslf._insert_at($cslf.nodes[v].summary, c);
+                $cslf.nodes[cl].min_val <- lo;
+                $cslf.nodes[cl].max_val <- lo;
+            } $else {
+                $cslf._insert_at(cl, lo);
+            }
+        }
+        $if (x > $cslf.nodes[v].max_val) {
+            $cslf.nodes[v].max_val <- x;
+        }
+    }
+
+    $mtd: insert(x: uint64) -> Result[void, TreeContainerError] {
+        $if (x >= $cslf.universe) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
+        }
+        $if (!$cslf._member_at($cslf.root, x)) {
+            $cslf._insert_at($cslf.root, x);
+            $cslf.size_len <- $cslf.size_len + 1;
+        }
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: _successor_at(v: uint64, x: uint64) -> Option[uint64] {
+        $if (v == DSA_NIL_U64 || $cslf.nodes[v].min_val == DSA_NIL_U64) {
+            $ret Option[uint64]::None;
+        }
+        $if ($cslf.nodes[v].u == 2) {
+            $if (x == 0 && $cslf.nodes[v].max_val == 1) {
+                $ret Option[uint64]::Some(1);
+            }
+            $ret Option[uint64]::None;
+        }
+        $if (x < $cslf.nodes[v].min_val) {
+            $ret Option[uint64]::Some($cslf.nodes[v].min_val);
+        }
+        $if ($cslf.nodes[v].clusters.len() == 0) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 c <- $cslf._high(v, x);
+        $var: uint64 lo <- $cslf._low(v, x);
+        $var: uint64 cl <- $cslf.nodes[v].clusters[c];
+        $if (cl != DSA_NIL_U64 && $cslf.nodes[cl].max_val != DSA_NIL_U64 && lo < $cslf.nodes[cl].max_val) {
+            $match: $cslf._successor_at(cl, lo) {
+                Option[uint64]::Some(off) => { $ret Option[uint64]::Some($cslf._index(v, c, off)); },
+                Option[uint64]::None => { $ret Option[uint64]::None; }
+            }
+        }
+        $match: $cslf._successor_at($cslf.nodes[v].summary, c) {
+            Option[uint64]::None => { $ret Option[uint64]::None; },
+            Option[uint64]::Some(succ_c) => {
+                $var: uint64 scl <- $cslf.nodes[v].clusters[succ_c];
+                $var: uint64 off <- $cslf.nodes[scl].min_val;
+                $ret Option[uint64]::Some($cslf._index(v, succ_c, off));
+            }
+        }
+    }
+
+    $mtd: successor(x: uint64) -> Option[uint64] {
+        $if (x >= $cslf.universe) { $ret Option[uint64]::None; }
+        $ret $cslf._successor_at($cslf.root, x);
+    }
+
+    $mtd: _predecessor_at(v: uint64, x: uint64) -> Option[uint64] {
+        $if (v == DSA_NIL_U64 || $cslf.nodes[v].min_val == DSA_NIL_U64) {
+            $ret Option[uint64]::None;
+        }
+        $if ($cslf.nodes[v].u == 2) {
+            $if (x == 1 && $cslf.nodes[v].min_val == 0) {
+                $ret Option[uint64]::Some(0);
+            }
+            $ret Option[uint64]::None;
+        }
+        $if (x > $cslf.nodes[v].max_val) {
+            $ret Option[uint64]::Some($cslf.nodes[v].max_val);
+        }
+        $if ($cslf.nodes[v].clusters.len() == 0) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 c <- $cslf._high(v, x);
+        $var: uint64 lo <- $cslf._low(v, x);
+        $var: uint64 cl <- $cslf.nodes[v].clusters[c];
+        $if (cl != DSA_NIL_U64 && $cslf.nodes[cl].min_val != DSA_NIL_U64 && lo > $cslf.nodes[cl].min_val) {
+            $match: $cslf._predecessor_at(cl, lo) {
+                Option[uint64]::Some(off) => { $ret Option[uint64]::Some($cslf._index(v, c, off)); },
+                Option[uint64]::None => { $ret Option[uint64]::None; }
+            }
+        }
+        $match: $cslf._predecessor_at($cslf.nodes[v].summary, c) {
+            Option[uint64]::Some(pred_c) => {
+                $var: uint64 pcl <- $cslf.nodes[v].clusters[pred_c];
+                $var: uint64 off <- $cslf.nodes[pcl].max_val;
+                $ret Option[uint64]::Some($cslf._index(v, pred_c, off));
+            },
+            Option[uint64]::None => {
+                $if ($cslf.nodes[v].min_val != DSA_NIL_U64 && x > $cslf.nodes[v].min_val) {
+                    $ret Option[uint64]::Some($cslf.nodes[v].min_val);
+                }
+                $ret Option[uint64]::None;
+            }
+        }
+    }
+
+    $mtd: predecessor(x: uint64) -> Option[uint64] {
+        $if ($cslf.nodes[$cslf.root].min_val == DSA_NIL_U64) { $ret Option[uint64]::None; }
+        $if (x >= $cslf.universe) { $ret Option[uint64]::Some($cslf.nodes[$cslf.root].max_val); }
+        $ret $cslf._predecessor_at($cslf.root, x);
+    }
+
+    $mtd: _delete_at(v: uint64, x_in: uint64) -> void {
+        $var: uint64 x <- x_in;
+        $if ($cslf.nodes[v].min_val == $cslf.nodes[v].max_val) {
+            $cslf.nodes[v].min_val <- DSA_NIL_U64;
+            $cslf.nodes[v].max_val <- DSA_NIL_U64;
+            $ret;
+        }
+        $if ($cslf.nodes[v].u == 2) {
+            $if (x == 0) {
+                $cslf.nodes[v].min_val <- 1;
+            } $else {
+                $cslf.nodes[v].min_val <- 0;
+            }
+            $cslf.nodes[v].max_val <- $cslf.nodes[v].min_val;
+            $ret;
+        }
+        $if ($cslf.nodes[v].clusters.len() == 0) { $ret; }
+        $if (x == $cslf.nodes[v].min_val) {
+            $var: uint64 sum_idx <- $cslf.nodes[v].summary;
+            $var: uint64 first_c <- $cslf.nodes[sum_idx].min_val;
+            $var: uint64 fcl <- $cslf.nodes[v].clusters[first_c];
+            x <- $cslf._index(v, first_c, $cslf.nodes[fcl].min_val);
+            $cslf.nodes[v].min_val <- x;
+        }
+        $var: uint64 c <- $cslf._high(v, x);
+        $var: uint64 lo <- $cslf._low(v, x);
+        $var: uint64 cl <- $cslf.nodes[v].clusters[c];
+        $cslf._delete_at(cl, lo);
+        $if ($cslf.nodes[cl].min_val == DSA_NIL_U64) {
+            $cslf._delete_at($cslf.nodes[v].summary, c);
+            $if (x == $cslf.nodes[v].max_val) {
+                $var: uint64 sum_max <- $cslf.nodes[$cslf.nodes[v].summary].max_val;
+                $if (sum_max == DSA_NIL_U64) {
+                    $cslf.nodes[v].max_val <- $cslf.nodes[v].min_val;
+                } $else {
+                    $var: uint64 scl <- $cslf.nodes[v].clusters[sum_max];
+                    $cslf.nodes[v].max_val <- $cslf._index(v, sum_max, $cslf.nodes[scl].max_val);
+                }
+            }
+        } $else {
+            $if (x == $cslf.nodes[v].max_val) {
+                $cslf.nodes[v].max_val <- $cslf._index(v, c, $cslf.nodes[cl].max_val);
+            }
+        }
+    }
+
+    $mtd: delete(x: uint64) -> Result[bool, TreeContainerError] {
+        $if (x >= $cslf.universe) {
+            $ret Result[bool, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
+        }
+        $if (!$cslf._member_at($cslf.root, x)) {
+            $ret Result[bool, TreeContainerError]::Ok(false);
+        }
+        $cslf._delete_at($cslf.root, x);
+        $cslf.size_len <- $cslf.size_len - 1;
+        $ret Result[bool, TreeContainerError]::Ok(true);
+    }
+
+    $mtd: minimum() -> Option[uint64] {
+        $var: uint64 m <- $cslf.nodes[$cslf.root].min_val;
+        $if (m == DSA_NIL_U64) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some(m);
+    }
+
+    $mtd: maximum() -> Option[uint64] {
+        $var: uint64 m <- $cslf.nodes[$cslf.root].max_val;
+        $if (m == DSA_NIL_U64) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some(m);
+    }
+}
+
+# ============================================================================
+# SECTION 3: XFastTrie[U] (Level-Wise Prefix Hash Maps + Doubly-Linked Leaves)
+# ============================================================================
+
+$struct: XFastTrie[U] {
+    uint8               word_bits;
+    $list[_XfPrefixMap] levels;
+    $list[_XfTrieNode]  trie_nodes;
+    $list[_XfLeaf]      leaves;
+    uint64              root_node;
+    uint64              head_leaf;
+    uint64              tail_leaf;
+    uint64              size_len;
+}
+
+$impl: XFastTrie[U] {
+    $fn: new(w_bits: uint8 = 16) -> XFastTrie[U] {
+        $var: uint8 w <- w_bits;
+        $if (w == 0 || w > 63) { w <- 16; }
+        $var: $list[_XfPrefixMap] lvls <- [];
+        $var: uint8 i <- 0;
+        $while (i <= w) {
+            lvls.push(_XfPrefixMap::new(0x9E3779B97F4A7C15 + (i as uint64)));
+            i <- i + 1;
+        }
+        $var: $list[_XfTrieNode] tnodes <- [];
+        tnodes.push(_XfTrieNode {
+            left_child: DSA_NIL_U64,
+            right_child: DSA_NIL_U64,
+            left_desc: DSA_NIL_U64,
+            right_desc: DSA_NIL_U64,
+            occupied: true
+        });
+        $var: XFastTrie[U] xf <- XFastTrie[U] {
+            word_bits: w,
+            levels: lvls,
+            trie_nodes: tnodes,
+            leaves: [],
+            root_node: 0,
+            head_leaf: DSA_NIL_U64,
+            tail_leaf: DSA_NIL_U64,
+            size_len: 0
+        };
+        xf.levels[0].put(0, 0);
+        $ret xf;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _prefix_at(x: uint64, level: uint8) -> uint64 {
+        $if (level == 0) { $ret 0; }
+        $var: uint8 shift <- $cslf.word_bits - level;
+        $ret x >> shift;
+    }
+
+    $mtd: _bit_at_level(x: uint64, level: uint8) -> uint64 {
+        $var: uint8 shift <- $cslf.word_bits - level;
+        $ret (x >> shift) & 1;
+    }
+
+    $mtd: member(x: uint64) -> bool {
+        $if ($cslf.word_bits < 64 && (x >> $cslf.word_bits) != 0) { $ret false; }
+        $match: $cslf.levels[$cslf.word_bits].get(x) {
+            Option[uint64]::Some(_) => { $ret true; },
+            Option[uint64]::None => { $ret false; }
+        }
+    }
+
+    $mtd: _longest_prefix_node(x: uint64) -> $tuple[uint8, uint64] {
+        $var: uint8 lo <- 0;
+        $var: uint8 hi <- $cslf.word_bits;
+        $var: uint8 best_lvl <- 0;
+        $var: uint64 best_node <- $cslf.root_node;
+        $while (lo <= hi) {
+            $var: uint8 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 pref <- $cslf._prefix_at(x, mid);
+            $match: $cslf.levels[mid].get(pref) {
+                Option[uint64]::Some(nidx) => {
+                    best_lvl <- mid;
+                    best_node <- nidx;
+                    $if (mid == $cslf.word_bits) { $ret (best_lvl, best_node); }
+                    lo <- mid + 1;
+                },
+                Option[uint64]::None => {
+                    $if (mid == 0) { $ret (best_lvl, best_node); }
+                    hi <- mid - 1;
+                }
+            }
+        }
+        $ret (best_lvl, best_node);
+    }
+
+    $mtd: _candidate_leaf_near(x: uint64) -> Option[uint64] {
+        $if ($cslf.size_len == 0) { $ret Option[uint64]::None; }
+        $var: $tuple[uint8, uint64] lcp <- $cslf._longest_prefix_node(x);
+        $var: uint8 lvl <- lcp.0;
+        $var: uint64 u <- lcp.1;
+        $if (lvl == $cslf.word_bits) {
+            $ret Option[uint64]::Some(u);
+        }
+        $var: uint64 bit <- $cslf._bit_at_level(x, lvl + 1);
+        $var: uint64 cand <- DSA_NIL_U64;
+        $if (bit == 0) {
+            cand <- $cslf.trie_nodes[u].right_desc;
+            $if (cand == DSA_NIL_U64) { cand <- $cslf.trie_nodes[u].left_desc; }
+        } $else {
+            cand <- $cslf.trie_nodes[u].left_desc;
+            $if (cand == DSA_NIL_U64) { cand <- $cslf.trie_nodes[u].right_desc; }
+        }
+        $if (cand == DSA_NIL_U64) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some(cand);
+    }
+
+    $mtd: successor(x: uint64) -> Option[uint64] {
+        $if ($cslf.size_len == 0) { $ret Option[uint64]::None; }
+        $match: $cslf._candidate_leaf_near(x) {
+            Option[uint64]::None => { $ret Option[uint64]::None; },
+            Option[uint64]::Some(lf) => {
+                $var: uint64 cur <- lf;
+                $if ($cslf.leaves[cur].key > x) {
+                    $while ($cslf.leaves[cur].prev != DSA_NIL_U64 && $cslf.leaves[$cslf.leaves[cur].prev].key > x) {
+                        cur <- $cslf.leaves[cur].prev;
+                    }
+                    $ret Option[uint64]::Some($cslf.leaves[cur].key);
+                }
+                $var: uint64 nxt <- $cslf.leaves[cur].next;
+                $if (nxt == DSA_NIL_U64) { $ret Option[uint64]::None; }
+                $ret Option[uint64]::Some($cslf.leaves[nxt].key);
+            }
+        }
+    }
+
+    $mtd: predecessor(x: uint64) -> Option[uint64] {
+        $if ($cslf.size_len == 0) { $ret Option[uint64]::None; }
+        $match: $cslf._candidate_leaf_near(x) {
+            Option[uint64]::None => { $ret Option[uint64]::None; },
+            Option[uint64]::Some(lf) => {
+                $var: uint64 cur <- lf;
+                $if ($cslf.leaves[cur].key < x) {
+                    $while ($cslf.leaves[cur].next != DSA_NIL_U64 && $cslf.leaves[$cslf.leaves[cur].next].key < x) {
+                        cur <- $cslf.leaves[cur].next;
+                    }
+                    $ret Option[uint64]::Some($cslf.leaves[cur].key);
+                }
+                $var: uint64 prv <- $cslf.leaves[cur].prev;
+                $if (prv == DSA_NIL_U64) { $ret Option[uint64]::None; }
+                $ret Option[uint64]::Some($cslf.leaves[prv].key);
+            }
+        }
+    }
+
+    $mtd: _update_descendants(node_idx: uint64) -> void {
+        $var: uint64 lc <- $cslf.trie_nodes[node_idx].left_child;
+        $var: uint64 rc <- $cslf.trie_nodes[node_idx].right_child;
+        # left_desc = leftmost leaf in left subtree (or right subtree if left empty)
+        $var: uint64 ld <- DSA_NIL_U64;
+        $if (lc != DSA_NIL_U64) {
+            ld <- $cslf.trie_nodes[lc].left_desc;
+        } $else {
+            $if (rc != DSA_NIL_U64) { ld <- $cslf.trie_nodes[rc].left_desc; }
+        }
+        $var: uint64 rd <- DSA_NIL_U64;
+        $if (rc != DSA_NIL_U64) {
+            rd <- $cslf.trie_nodes[rc].right_desc;
+        } $else {
+            $if (lc != DSA_NIL_U64) { rd <- $cslf.trie_nodes[lc].right_desc; }
+        }
+        $cslf.trie_nodes[node_idx].left_desc <- ld;
+        $cslf.trie_nodes[node_idx].right_desc <- rd;
+    }
+
+    $mtd: insert(x: uint64) -> Result[void, TreeContainerError] {
+        $if ($cslf.word_bits < 64 && (x >> $cslf.word_bits) != 0) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
+        }
+        $if ($cslf.member(x)) {
+            $ret Result[void, TreeContainerError]::Ok(void);
+        }
+        # Find successor/predecessor leaf before mutating trie to splice DLL in O(1)
+        $var: uint64 pred_lf <- DSA_NIL_U64;
+        $var: uint64 succ_lf <- DSA_NIL_U64;
+        $if ($cslf.size_len > 0) {
+            $match: $cslf._candidate_leaf_near(x) {
+                Option[uint64]::Some(cand) => {
+                    $if ($cslf.leaves[cand].key < x) {
+                        pred_lf <- cand;
+                        $while (pred_lf != DSA_NIL_U64 && $cslf.leaves[pred_lf].next != DSA_NIL_U64 && $cslf.leaves[$cslf.leaves[pred_lf].next].key < x) {
+                            pred_lf <- $cslf.leaves[pred_lf].next;
+                        }
+                        succ_lf <- $cslf.leaves[pred_lf].next;
+                    } $else {
+                        succ_lf <- cand;
+                        $while (succ_lf != DSA_NIL_U64 && $cslf.leaves[succ_lf].prev != DSA_NIL_U64 && $cslf.leaves[$cslf.leaves[succ_lf].prev].key > x) {
+                            succ_lf <- $cslf.leaves[succ_lf].prev;
+                        }
+                        pred_lf <- $cslf.leaves[succ_lf].prev;
+                    }
+                },
+                Option[uint64]::None => {}
+            }
+        }
+        $var: uint64 new_lf <- $cslf.leaves.len();
+        $cslf.leaves.push(_XfLeaf { key: x, prev: pred_lf, next: succ_lf, occupied: true });
+        $if (pred_lf != DSA_NIL_U64) {
+            $cslf.leaves[pred_lf].next <- new_lf;
+        } $else {
+            $cslf.head_leaf <- new_lf;
+        }
+        $if (succ_lf != DSA_NIL_U64) {
+            $cslf.leaves[succ_lf].prev <- new_lf;
+        } $else {
+            $cslf.tail_leaf <- new_lf;
+        }
+        $cslf.levels[$cslf.word_bits].put(x, new_lf);
+
+        # Walk top-down creating missing internal nodes down to level w - 1
+        $var: $list[uint64] path <- [$cslf.root_node];
+        $var: uint64 cur <- $cslf.root_node;
+        $var: uint8 lvl <- 1;
+        $while (lvl < $cslf.word_bits) {
+            $var: uint64 bit <- $cslf._bit_at_level(x, lvl);
+            $var: uint64 nxt <- $cslf.trie_nodes[cur].left_child;
+            $if (bit == 1) { nxt <- $cslf.trie_nodes[cur].right_child; }
+            $if (nxt == DSA_NIL_U64) {
+                nxt <- $cslf.trie_nodes.len();
+                $cslf.trie_nodes.push(_XfTrieNode {
+                    left_child: DSA_NIL_U64,
+                    right_child: DSA_NIL_U64,
+                    left_desc: new_lf,
+                    right_desc: new_lf,
+                    occupied: true
+                });
+                $if (bit == 0) {
+                    $cslf.trie_nodes[cur].left_child <- nxt;
+                } $else {
+                    $cslf.trie_nodes[cur].right_child <- nxt;
+                }
+                $cslf.levels[lvl].put($cslf._prefix_at(x, lvl), nxt);
+            }
+            path.push(nxt);
+            cur <- nxt;
+            lvl <- lvl + 1;
+        }
+        # Attach leaf at level w
+        $var: uint64 leaf_bit <- x & 1;
+        $if (leaf_bit == 0) {
+            $cslf.trie_nodes[cur].left_child <- new_lf;
+        } $else {
+            $cslf.trie_nodes[cur].right_child <- new_lf;
+        }
+        # Propagate descendent pointers bottom-up along path
+        $var: uint64 p_i <- path.len();
+        $while (p_i > 0) {
+            p_i <- p_i - 1;
+            $var: uint64 nd <- path[p_i];
+            $if (p_i == path.len() - 1) {
+                # Parent of leaves: children are leaf indices directly
+                $var: uint64 lc <- $cslf.trie_nodes[nd].left_child;
+                $var: uint64 rc <- $cslf.trie_nodes[nd].right_child;
+                $if (lc != DSA_NIL_U64) { $cslf.trie_nodes[nd].left_desc <- lc; } $else { $cslf.trie_nodes[nd].left_desc <- rc; }
+                $if (rc != DSA_NIL_U64) { $cslf.trie_nodes[nd].right_desc <- rc; } $else { $cslf.trie_nodes[nd].right_desc <- lc; }
+            } $else {
+                $cslf._update_descendants(nd);
+            }
+        }
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: delete(x: uint64) -> Result[bool, TreeContainerError] {
+        $if ($cslf.word_bits < 64 && (x >> $cslf.word_bits) != 0) {
+            $ret Result[bool, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
+        }
+        $var: uint64 lf <- DSA_NIL_U64;
+        $match: $cslf.levels[$cslf.word_bits].get(x) {
+            Option[uint64]::None => { $ret Result[bool, TreeContainerError]::Ok(false); },
+            Option[uint64]::Some(v) => { lf <- v; }
+        }
+        $cslf.levels[$cslf.word_bits].remove(x);
+
+        # Unlink leaf from doubly-linked list
+        $var: uint64 prv <- $cslf.leaves[lf].prev;
+        $var: uint64 nxt <- $cslf.leaves[lf].next;
+        $if (prv != DSA_NIL_U64) { $cslf.leaves[prv].next <- nxt; } $else { $cslf.head_leaf <- nxt; }
+        $if (nxt != DSA_NIL_U64) { $cslf.leaves[nxt].prev <- prv; } $else { $cslf.tail_leaf <- prv; }
+        $cslf.leaves[lf].occupied <- false;
+        $cslf.size_len <- $cslf.size_len - 1;
+
+        # Collect path of internal nodes and prune empty subtrees bottom-up
+        $var: $list[uint64] path <- [$cslf.root_node];
+        $var: uint64 cur <- $cslf.root_node;
+        $var: uint8 lvl <- 1;
+        $while (lvl < $cslf.word_bits) {
+            $var: uint64 bit <- $cslf._bit_at_level(x, lvl);
+            $if (bit == 0) {
+                cur <- $cslf.trie_nodes[cur].left_child;
+            } $else {
+                cur <- $cslf.trie_nodes[cur].right_child;
+            }
+            path.push(cur);
+            lvl <- lvl + 1;
+        }
+
+        $var: uint64 last_nd <- path[path.len() - 1];
+        $if ((x & 1) == 0) {
+            $cslf.trie_nodes[last_nd].left_child <- DSA_NIL_U64;
+        } $else {
+            $cslf.trie_nodes[last_nd].right_child <- DSA_NIL_U64;
+        }
+        $var: uint64 lc0 <- $cslf.trie_nodes[last_nd].left_child;
+        $var: uint64 rc0 <- $cslf.trie_nodes[last_nd].right_child;
+        $if (lc0 != DSA_NIL_U64) { $cslf.trie_nodes[last_nd].left_desc <- lc0; } $else { $cslf.trie_nodes[last_nd].left_desc <- rc0; }
+        $if (rc0 != DSA_NIL_U64) { $cslf.trie_nodes[last_nd].right_desc <- rc0; } $else { $cslf.trie_nodes[last_nd].right_desc <- lc0; }
+
+        $var: uint64 idx <- path.len() - 1;
+        $while (idx > 0) {
+            $var: uint64 child <- path[idx];
+            $var: uint64 parent <- path[idx - 1];
+            $var: uint8 c_lvl <- idx as uint8;
+            $if ($cslf.trie_nodes[child].left_child == DSA_NIL_U64 && $cslf.trie_nodes[child].right_child == DSA_NIL_U64) {
+                $cslf.levels[c_lvl].remove($cslf._prefix_at(x, c_lvl));
+                $cslf.trie_nodes[child].occupied <- false;
+                $if ($cslf.trie_nodes[parent].left_child == child) {
+                    $cslf.trie_nodes[parent].left_child <- DSA_NIL_U64;
+                } $else {
+                    $cslf.trie_nodes[parent].right_child <- DSA_NIL_U64;
+                }
+            }
+            $cslf._update_descendants(parent);
+            idx <- idx - 1;
+        }
+        $ret Result[bool, TreeContainerError]::Ok(true);
+    }
+}
+
+# ============================================================================
+# SECTION 4: YFastTrie[U] (XFastTrie Representatives + Theta(log U) Buckets)
+# ============================================================================
+
+$struct: YFastTrie[U] {
+    XFastTrie[U]     reps;
+    _XfPrefixMap     rep_to_bucket;
+    $list[_YfBucket] buckets;
+    uint64           bucket_cap;
+    uint64           size_len;
+}
+
+$impl: YFastTrie[U] {
+    $fn: new(w_bits: uint8 = 16) -> YFastTrie[U] {
+        $var: uint8 w <- w_bits;
+        $if (w == 0 || w > 63) { w <- 16; }
+        $var: uint64 bcap <- (w as uint64) * 2;
+        $if (bcap < 4) { bcap <- 4; }
+        $ret YFastTrie[U] {
+            reps: XFastTrie[U]::new(w),
+            rep_to_bucket: _XfPrefixMap::new(0x517CC1B727220A95),
+            buckets: [],
+            bucket_cap: bcap,
+            size_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _find_bucket_id_ge(x: uint64) -> Option[uint64] {
+        $if ($cslf.reps.member(x)) {
+            $ret $cslf.rep_to_bucket.get(x);
+        }
+        $match: $cslf.reps.successor(x) {
+            Option[uint64]::None => { $ret Option[uint64]::None; },
+            Option[uint64]::Some(r) => { $ret $cslf.rep_to_bucket.get(r); }
+        }
+    }
+
+    $mtd: _bucket_contains(bid: uint64, x: uint64) -> bool {
+        $var: uint64 n <- $cslf.buckets[bid].keys.len();
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- n;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 v <- $cslf.buckets[bid].keys[mid];
+            $if (v == x) { $ret true; }
+            $if (v < x) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret false;
+    }
+
+    $mtd: _bucket_insert_sorted(bid: uint64, x: uint64) -> bool {
+        $var: uint64 n <- $cslf.buckets[bid].keys.len();
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- n;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 v <- $cslf.buckets[bid].keys[mid];
+            $if (v == x) { $ret false; }
+            $if (v < x) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $var: $list[uint64] nk <- [];
+        $var: uint64 i <- 0;
+        $while (i < lo) { nk.push($cslf.buckets[bid].keys[i]); i <- i + 1; }
+        nk.push(x);
+        $while (i < n) { nk.push($cslf.buckets[bid].keys[i]); i <- i + 1; }
+        $cslf.buckets[bid].keys <- nk;
+        $ret true;
+    }
+
+    $mtd: _bucket_remove_sorted(bid: uint64, x: uint64) -> bool {
+        $var: uint64 n <- $cslf.buckets[bid].keys.len();
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- n;
+        $var: uint64 found <- DSA_NIL_U64;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 v <- $cslf.buckets[bid].keys[mid];
+            $if (v == x) {
+                found <- mid;
+                lo <- hi;
+            } $else {
+                $if (v < x) { lo <- mid + 1; } $else { hi <- mid; }
+            }
+        }
+        $if (found == DSA_NIL_U64) { $ret false; }
+        $var: $list[uint64] nk <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (i != found) { nk.push($cslf.buckets[bid].keys[i]); }
+            i <- i + 1;
+        }
+        $cslf.buckets[bid].keys <- nk;
+        $ret true;
+    }
+
+    $mtd: _split_bucket(bid: uint64) -> void {
+        $var: uint64 n <- $cslf.buckets[bid].keys.len();
+        $var: uint64 mid <- n / 2;
+        $var: $list[uint64] lk <- [];
+        $var: $list[uint64] rk <- [];
+        $var: uint64 i <- 0;
+        $while (i < mid) { lk.push($cslf.buckets[bid].keys[i]); i <- i + 1; }
+        $while (i < n) { rk.push($cslf.buckets[bid].keys[i]); i <- i + 1; }
+
+        $var: uint64 old_rep <- $cslf.buckets[bid].rep;
+        $var: uint64 left_rep <- lk[lk.len() - 1];
+        $var: uint64 right_rep <- rk[rk.len() - 1];
+
+        $cslf.buckets[bid].keys <- lk;
+        $cslf.buckets[bid].rep <- left_rep;
+        $var: uint64 rbid <- $cslf.buckets.len();
+        $cslf.buckets.push(_YfBucket { rep: right_rep, keys: rk, occupied: true });
+
+        $if (old_rep != left_rep) {
+            $cslf.reps.delete(old_rep);
+            $cslf.rep_to_bucket.remove(old_rep);
+            $cslf.reps.insert(left_rep);
+            $cslf.rep_to_bucket.put(left_rep, bid);
+        }
+        $cslf.reps.insert(right_rep);
+        $cslf.rep_to_bucket.put(right_rep, rbid);
+    }
+
+    $mtd: member(x: uint64) -> bool {
+        $if ($cslf.reps.word_bits < 64 && (x >> $cslf.reps.word_bits) != 0) { $ret false; }
+        $match: $cslf._find_bucket_id_ge(x) {
+            Option[uint64]::None => { $ret false; },
+            Option[uint64]::Some(bid) => { $ret $cslf._bucket_contains(bid, x); }
+        }
+    }
+
+    $mtd: insert(x: uint64) -> Result[void, TreeContainerError] {
+        $if ($cslf.reps.word_bits < 64 && (x >> $cslf.reps.word_bits) != 0) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
+        }
+        $if ($cslf.reps.len() == 0) {
+            $var: uint64 bid <- $cslf.buckets.len();
+            $cslf.buckets.push(_YfBucket { rep: x, keys: [x], occupied: true });
+            $cslf.reps.insert(x);
+            $cslf.rep_to_bucket.put(x, bid);
+            $cslf.size_len <- 1;
+            $ret Result[void, TreeContainerError]::Ok(void);
+        }
+        $match: $cslf._find_bucket_id_ge(x) {
+            Option[uint64]::Some(bid) => {
+                $if ($cslf._bucket_insert_sorted(bid, x)) {
+                    $cslf.size_len <- $cslf.size_len + 1;
+                    $if ($cslf.buckets[bid].keys.len() > $cslf.bucket_cap) {
+                        $cslf._split_bucket(bid);
+                    }
+                }
+            },
+            Option[uint64]::None => {
+                # x exceeds maximum representative across all buckets
+                $var: uint64 max_rep <- $cslf.reps.leaves[$cslf.reps.tail_leaf].key;
+                $match: $cslf.rep_to_bucket.get(max_rep) {
+                    Option[uint64]::Some(bid) => {
+                        $cslf._bucket_insert_sorted(bid, x);
+                        $cslf.reps.delete(max_rep);
+                        $cslf.rep_to_bucket.remove(max_rep);
+                        $cslf.buckets[bid].rep <- x;
+                        $cslf.reps.insert(x);
+                        $cslf.rep_to_bucket.put(x, bid);
+                        $cslf.size_len <- $cslf.size_len + 1;
+                        $if ($cslf.buckets[bid].keys.len() > $cslf.bucket_cap) {
+                            $cslf._split_bucket(bid);
+                        }
+                    },
+                    Option[uint64]::None => {}
+                }
+            }
+        }
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: delete(x: uint64) -> Result[bool, TreeContainerError] {
+        $if ($cslf.reps.word_bits < 64 && (x >> $cslf.reps.word_bits) != 0) {
+            $ret Result[bool, TreeContainerError]::Err(TreeContainerError::ERR_TREE_UNIVERSE_OVERFLOW);
+        }
+        $match: $cslf._find_bucket_id_ge(x) {
+            Option[uint64]::None => { $ret Result[bool, TreeContainerError]::Ok(false); },
+            Option[uint64]::Some(bid) => {
+                $if (!$cslf._bucket_remove_sorted(bid, x)) {
+                    $ret Result[bool, TreeContainerError]::Ok(false);
+                }
+                $cslf.size_len <- $cslf.size_len - 1;
+                $var: uint64 old_rep <- $cslf.buckets[bid].rep;
+                $if ($cslf.buckets[bid].keys.len() == 0) {
+                    $cslf.buckets[bid].occupied <- false;
+                    $cslf.reps.delete(old_rep);
+                    $cslf.rep_to_bucket.remove(old_rep);
+                } $else {
+                    $if (x == old_rep) {
+                        $var: uint64 new_rep <- $cslf.buckets[bid].keys[$cslf.buckets[bid].keys.len() - 1];
+                        $cslf.reps.delete(old_rep);
+                        $cslf.rep_to_bucket.remove(old_rep);
+                        $cslf.buckets[bid].rep <- new_rep;
+                        $cslf.reps.insert(new_rep);
+                        $cslf.rep_to_bucket.put(new_rep, bid);
+                    }
+                }
+                $ret Result[bool, TreeContainerError]::Ok(true);
+            }
+        }
+    }
+
+    $mtd: successor(x: uint64) -> Option[uint64] {
+        $match: $cslf.reps.successor(x) {
+            Option[uint64]::None => { $ret Option[uint64]::None; },
+            Option[uint64]::Some(r) => {
+                $match: $cslf.rep_to_bucket.get(r) {
+                    Option[uint64]::None => { $ret Option[uint64]::None; },
+                    Option[uint64]::Some(bid) => {
+                        $var: uint64 n <- $cslf.buckets[bid].keys.len();
+                        $var: uint64 lo <- 0;
+                        $var: uint64 hi <- n;
+                        $while (lo < hi) {
+                            $var: uint64 mid <- lo + ((hi - lo) / 2);
+                            $if ($cslf.buckets[bid].keys[mid] <= x) { lo <- mid + 1; } $else { hi <- mid; }
+                        }
+                        $if (lo < n) { $ret Option[uint64]::Some($cslf.buckets[bid].keys[lo]); }
+                        $ret Option[uint64]::None;
+                    }
+                }
+            }
+        }
+    }
+
+    $mtd: predecessor(x: uint64) -> Option[uint64] {
+        $if ($cslf.size_len == 0 || x == 0) { $ret Option[uint64]::None; }
+        $var: Option[uint64] r_ge <- Option[uint64]::None;
+        $if ($cslf.reps.member(x)) {
+            r_ge <- Option[uint64]::Some(x);
+        } $else {
+            r_ge <- $cslf.reps.successor(x);
+        }
+        $match: r_ge {
+            Option[uint64]::Some(r) => {
+                $match: $cslf.rep_to_bucket.get(r) {
+                    Option[uint64]::Some(bid) => {
+                        $var: uint64 n <- $cslf.buckets[bid].keys.len();
+                        $var: uint64 lo <- 0;
+                        $var: uint64 hi <- n;
+                        $while (lo < hi) {
+                            $var: uint64 mid <- lo + ((hi - lo) / 2);
+                            $if ($cslf.buckets[bid].keys[mid] < x) { lo <- mid + 1; } $else { hi <- mid; }
+                        }
+                        $if (lo > 0) {
+                            $ret Option[uint64]::Some($cslf.buckets[bid].keys[lo - 1]);
+                        }
+                    },
+                    Option[uint64]::None => {}
+                }
+            },
+            Option[uint64]::None => {}
+        }
+        $ret $cslf.reps.predecessor(x);
+    }
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: heap_integer_smoke_test() -> bool {
+    # 1. VanEmdeBoasTree
+    $var: VanEmdeBoasTree[uint64] veb <- VanEmdeBoasTree[uint64]::new(256);
+    veb.insert(5);
+    veb.insert(42);
+    veb.insert(100);
+    veb.insert(200);
+    veb.delete(42);
+    $var: bool veb_ok <- veb.member(100) && (!veb.member(42)) && (veb.len() == 3);
+    $match: veb.successor(10) {
+        Option[uint64]::Some(s) => { veb_ok <- veb_ok && (s == 100); },
+        Option[uint64]::None => { $ret false; }
+    }
+    $match: veb.predecessor(100) {
+        Option[uint64]::Some(p) => { veb_ok <- veb_ok && (p == 5); },
+        Option[uint64]::None => { $ret false; }
+    }
+
+    # 2. XFastTrie
+    $var: XFastTrie[uint64] xf <- XFastTrie[uint64]::new(16);
+    xf.insert(12);
+    xf.insert(55);
+    xf.insert(120);
+    xf.insert(400);
+    xf.delete(55);
+    $var: bool xf_ok <- xf.member(120) && (!xf.member(55)) && (xf.len() == 3);
+    $match: xf.successor(20) {
+        Option[uint64]::Some(s) => { xf_ok <- xf_ok && (s == 120); },
+        Option[uint64]::None => { $ret false; }
+    }
+    $match: xf.predecessor(400) {
+        Option[uint64]::Some(p) => { xf_ok <- xf_ok && (p == 120); },
+        Option[uint64]::None => { $ret false; }
+    }
+
+    # 3. YFastTrie (triggers bucket splits when exceeding 2*w)
+    $var: YFastTrie[uint64] yf <- YFastTrie[uint64]::new(8);
+    $var: uint64 k <- 1;
+    $while (k <= 40) {
+        yf.insert(k * 5);
+        k <- k + 1;
+    }
+    yf.delete(100);
+    $var: bool yf_ok <- yf.member(105) && (!yf.member(100)) && (yf.len() == 39);
+    $match: yf.successor(97) {
+        Option[uint64]::Some(s) => { yf_ok <- yf_ok && (s == 105); },
+        Option[uint64]::None => { $ret false; }
+    }
+    $match: yf.predecessor(105) {
+        Option[uint64]::Some(p) => { yf_ok <- yf_ok && (p == 95); },
+        Option[uint64]::None => { $ret false; }
+    }
+
+    $ret veb_ok && xf_ok && yf_ok;
+}
+
+$export: $all;

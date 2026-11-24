@@ -1,0 +1,676 @@
+$lang: 6;
+# ============================================================================
+# VETRA SUCCINCT & COMPRESSED DATA STRUCTURES (ds/assoc_flat/compressed.vtra)
+# FmIndex (BWT + C + sampled Occ), LoudsTree (rank1/select0),
+# CsrDeltaGraph (zigzag varint), WaveletMatrixFrame (rank/quantile)
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: FmIndex (BWT + C Table + Sampled Occurrence Matrix)
+# ============================================================================
+
+$struct: FmIndex {
+    $list[uint8]  bwt;
+    $list[uint64] c_table;
+    $list[uint32] sym_of;
+    $list[uint64] occ_ckpts;
+    uint64        sigma;
+    uint64        sample_rate;
+    uint64        text_len;
+}
+
+$fn: _fm_cmp_rot(raw: &$list[uint8], a: uint64, b: uint64) -> int8 {
+    $var: uint64 n <- raw.len();
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint8 ca <- raw[(a + k) % n];
+        $var: uint8 cb <- raw[(b + k) % n];
+        $if (ca < cb) { $ret -1; }
+        $if (ca > cb) { $ret 1; }
+        k <- k + 1;
+    }
+    $if (a < b) { $ret -1; }
+    $if (a > b) { $ret 1; }
+    $ret 0;
+}
+
+$impl: FmIndex {
+    $fn: build(text: str, sample_rate: uint64 = 16) -> FmIndex {
+        $var: uint64 rate <- sample_rate;
+        $if (rate == 0) { rate <- 16; }
+
+        $var: $list[uint8] raw <- [];
+        $var: uint64 i <- 0;
+        $while (i < text.len()) {
+            raw.push(text.byte_at(i));
+            i <- i + 1;
+        }
+        raw.push(0);
+        $var: uint64 n <- raw.len();
+
+        $var: $list[uint64] sa <- [];
+        $var: $list[uint64] tmp <- [];
+        i <- 0;
+        $while (i < n) {
+            sa.push(i);
+            tmp.push(0);
+            i <- i + 1;
+        }
+
+        # Iterative bottom-up merge sort over cyclic rotations
+        $var: uint64 width <- 1;
+        $while (width < n) {
+            $var: uint64 start <- 0;
+            $while (start < n) {
+                $var: uint64 mid <- start + width;
+                $if (mid > n) { mid <- n; }
+                $var: uint64 end <- start + (width << 1);
+                $if (end > n) { end <- n; }
+                $var: uint64 p1 <- start;
+                $var: uint64 p2 <- mid;
+                $var: uint64 dst <- start;
+                $while (p1 < mid && p2 < end) {
+                    $if (_fm_cmp_rot(&raw, sa[p1], sa[p2]) <= 0) {
+                        tmp[dst] <- sa[p1];
+                        p1 <- p1 + 1;
+                    } $else {
+                        tmp[dst] <- sa[p2];
+                        p2 <- p2 + 1;
+                    }
+                    dst <- dst + 1;
+                }
+                $while (p1 < mid) {
+                    tmp[dst] <- sa[p1];
+                    p1 <- p1 + 1;
+                    dst <- dst + 1;
+                }
+                $while (p2 < end) {
+                    tmp[dst] <- sa[p2];
+                    p2 <- p2 + 1;
+                    dst <- dst + 1;
+                }
+                start <- end;
+            }
+            $var: uint64 cp <- 0;
+            $while (cp < n) {
+                sa[cp] <- tmp[cp];
+                cp <- cp + 1;
+            }
+            width <- width << 1;
+        }
+
+        $var: $list[uint8] bwt <- [];
+        $var: $list[uint64] freq <- [];
+        $var: $list[uint32] sym_of <- [];
+        i <- 0;
+        $while (i < 256) {
+            freq.push(0);
+            sym_of.push(DSA_NIL_U32);
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 prev_pos <- (sa[i] + n - 1) % n;
+            $var: uint8 ch <- raw[prev_pos];
+            bwt.push(ch);
+            freq[ch as uint64] <- freq[ch as uint64] + 1;
+            i <- i + 1;
+        }
+
+        $var: $list[uint64] c_table <- [];
+        $var: uint64 cum <- 0;
+        $var: uint64 sigma <- 0;
+        i <- 0;
+        $while (i < 256) {
+            c_table.push(cum);
+            $if (freq[i] > 0) {
+                sym_of[i] <- sigma as uint32;
+                sigma <- sigma + 1;
+            }
+            cum <- cum + freq[i];
+            i <- i + 1;
+        }
+
+        $var: $list[uint64] running <- [];
+        i <- 0;
+        $while (i < sigma) {
+            running.push(0);
+            i <- i + 1;
+        }
+        $var: $list[uint64] ckpts <- [];
+        i <- 0;
+        $while (i < n) {
+            $if ((i % rate) == 0) {
+                $var: uint64 s <- 0;
+                $while (s < sigma) {
+                    ckpts.push(running[s]);
+                    s <- s + 1;
+                }
+            }
+            $var: uint32 sy <- sym_of[bwt[i] as uint64];
+            running[sy as uint64] <- running[sy as uint64] + 1;
+            i <- i + 1;
+        }
+        $if ((n % rate) == 0) {
+            $var: uint64 s2 <- 0;
+            $while (s2 < sigma) {
+                ckpts.push(running[s2]);
+                s2 <- s2 + 1;
+            }
+        }
+
+        $ret FmIndex {
+            bwt: bwt,
+            c_table: c_table,
+            sym_of: sym_of,
+            occ_ckpts: ckpts,
+            sigma: sigma,
+            sample_rate: rate,
+            text_len: n
+        };
+    }
+
+    $mtd: bwt_len() -> uint64 {
+        $ret $cslf.text_len;
+    }
+
+    $mtd: _occ(ch: uint8, pos: uint64) -> uint64 {
+        $var: uint32 sy <- $cslf.sym_of[ch as uint64];
+        $if (sy == DSA_NIL_U32) { $ret 0; }
+        $var: uint64 p <- pos;
+        $if (p > $cslf.text_len) { p <- $cslf.text_len; }
+        $var: uint64 ck <- p / $cslf.sample_rate;
+        $var: uint64 max_ck <- ($cslf.occ_ckpts.len() / $cslf.sigma) - 1;
+        $if (ck > max_ck) { ck <- max_ck; }
+        $var: uint64 cnt <- $cslf.occ_ckpts[ck * $cslf.sigma + (sy as uint64)];
+        $var: uint64 i <- ck * $cslf.sample_rate;
+        $while (i < p) {
+            $if ($cslf.bwt[i] == ch) { cnt <- cnt + 1; }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+
+    $mtd: count(pattern: str) -> uint64 {
+        $if (pattern.len() == 0) { $ret 0; }
+        $var: uint64 l <- 0;
+        $var: uint64 r <- $cslf.text_len;
+        $var: uint64 idx <- pattern.len();
+        $while (idx > 0) {
+            idx <- idx - 1;
+            $var: uint8 ch <- pattern.byte_at(idx);
+            $if ($cslf.sym_of[ch as uint64] == DSA_NIL_U32) { $ret 0; }
+            $var: uint64 base <- $cslf.c_table[ch as uint64];
+            l <- base + $cslf._occ(ch, l);
+            r <- base + $cslf._occ(ch, r);
+            $if (l >= r) { $ret 0; }
+        }
+        $ret r - l;
+    }
+}
+
+# ============================================================================
+# SECTION 2: LoudsTree (Level-Order Unary Degree Sequence Succinct Tree)
+# ============================================================================
+
+$struct: LoudsTree {
+    $list[uint64] words;
+    uint64        bit_len;
+    uint64        nodes_cnt;
+}
+
+$impl: LoudsTree {
+    $fn: build_from_degrees(degrees: $list[uint64]) -> Result[LoudsTree, DataStructureError] {
+        $var: uint64 n <- degrees.len();
+        $if (n == 0) {
+            $ret Result[LoudsTree, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: $list[uint8] seq <- [1, 0];
+        $var: uint64 edge_sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: uint64 d <- degrees[i];
+            edge_sum <- edge_sum + d;
+            $var: uint64 k <- 0;
+            $while (k < d) {
+                seq.push(1);
+                k <- k + 1;
+            }
+            seq.push(0);
+            i <- i + 1;
+        }
+        $if (edge_sum + 1 != n) {
+            $ret Result[LoudsTree, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+
+        $var: uint64 blen <- seq.len();
+        $var: uint64 nwords <- (blen + 63) / 64;
+        $var: $list[uint64] words <- [];
+        i <- 0;
+        $while (i < nwords) {
+            words.push(0);
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < blen) {
+            $if (seq[i] == 1) {
+                $var: uint64 w <- i >> 6;
+                $var: uint64 b <- i & 63;
+                words[w] <- words[w] | (1 << b);
+            }
+            i <- i + 1;
+        }
+        $ret Result[LoudsTree, DataStructureError]::Ok(
+            LoudsTree { words: words, bit_len: blen, nodes_cnt: n }
+        );
+    }
+
+    $mtd: node_count() -> uint64 { $ret $cslf.nodes_cnt; }
+
+    $mtd: _bit_at(pos: uint64) -> uint8 {
+        $var: uint64 w <- pos >> 6;
+        $var: uint64 b <- pos & 63;
+        $ret (($cslf.words[w] >> b) & 1) as uint8;
+    }
+
+    $mtd: rank1(pos: uint64) -> uint64 {
+        $var: uint64 limit <- pos;
+        $if (limit >= $cslf.bit_len) { limit <- $cslf.bit_len - 1; }
+        $var: uint64 cnt <- 0;
+        $var: uint64 full_words <- limit >> 6;
+        $var: uint64 wi <- 0;
+        $while (wi < full_words) {
+            $var: uint64 v <- $cslf.words[wi];
+            $while (v != 0) { v <- v & (v - 1); cnt <- cnt + 1; }
+            wi <- wi + 1;
+        }
+        $var: uint64 rem <- limit & 63;
+        $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
+        $if (rem < 63) { mask <- (1 << (rem + 1)) - 1; }
+        $var: uint64 tail_v <- $cslf.words[full_words] & mask;
+        $while (tail_v != 0) { tail_v <- tail_v & (tail_v - 1); cnt <- cnt + 1; }
+        $ret cnt;
+    }
+
+    $mtd: select0(k_th: uint64) -> Option[uint64] {
+        $if (k_th == 0) { $ret Option[uint64]::None; }
+        $var: uint64 seen <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bit_len) {
+            $if ($cslf._bit_at(i) == 0) {
+                seen <- seen + 1;
+                $if (seen == k_th) { $ret Option[uint64]::Some(i); }
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: _select1(k_th: uint64) -> Option[uint64] {
+        $if (k_th == 0) { $ret Option[uint64]::None; }
+        $var: uint64 seen <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bit_len) {
+            $if ($cslf._bit_at(i) == 1) {
+                seen <- seen + 1;
+                $if (seen == k_th) { $ret Option[uint64]::Some(i); }
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: degree(node: uint64) -> uint64 {
+        $if (node >= $cslf.nodes_cnt) { $ret 0; }
+        $var: uint64 s0 <- 0;
+        $var: uint64 s1 <- 0;
+        $match: $cslf.select0(node + 1) { Option[uint64]::Some(p) => { s0 <- p + 1; }, Option[uint64]::None => { $ret 0; } }
+        $match: $cslf.select0(node + 2) { Option[uint64]::Some(p) => { s1 <- p; }, Option[uint64]::None => { $ret 0; } }
+        $ret s1 - s0;
+    }
+
+    $mtd: first_child(node: uint64) -> Option[uint64] {
+        $if (node >= $cslf.nodes_cnt || $cslf.degree(node) == 0) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 start <- 0;
+        $match: $cslf.select0(node + 1) { Option[uint64]::Some(p) => { start <- p + 1; }, Option[uint64]::None => { $ret Option[uint64]::None; } }
+        $ret Option[uint64]::Some($cslf.rank1(start) - 1);
+    }
+
+    $mtd: parent(node: uint64) -> Option[uint64] {
+        $if (node == 0 || node >= $cslf.nodes_cnt) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 pos1 <- 0;
+        $match: $cslf._select1(node + 1) { Option[uint64]::Some(p) => { pos1 <- p; }, Option[uint64]::None => { $ret Option[uint64]::None; } }
+        $var: uint64 zeros_before <- (pos1 + 1) - $cslf.rank1(pos1);
+        $if (zeros_before == 0) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some(zeros_before - 1);
+    }
+}
+
+# ============================================================================
+# SECTION 3: CsrDeltaGraph (Delta-Varint Encoded CSR Neighbor Offsets)
+# ============================================================================
+
+$struct: CsrDeltaGraph {
+    uint64        num_vertices;
+    uint64        num_edges;
+    $list[uint64] row_byte_offsets;
+    $list[uint8]  packed_deltas;
+}
+
+$fn: _cdg_push_varint(buf: &$list[uint8], v_in: uint64) -> void {
+    $var: uint64 v <- v_in;
+    $while (v >= 128) {
+        buf.push(((v & 127) | 128) as uint8);
+        v <- v >> 7;
+    }
+    buf.push((v & 127) as uint8);
+}
+
+$fn: _cdg_zigzag_encode(d: int64) -> uint64 {
+    $ret ((d << 1) ^ (d >> 63)) as uint64;
+}
+
+$fn: _cdg_zigzag_decode(u: uint64) -> int64 {
+    $ret ((u >> 1) as int64) ^ (-((u & 1) as int64));
+}
+
+$impl: CsrDeltaGraph {
+    $fn: from_csr(row_ptr: $list[uint64], col_idx: $list[uint64]) -> Result[CsrDeltaGraph, DataStructureError] {
+        $if (row_ptr.len() == 0) {
+            $ret Result[CsrDeltaGraph, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: uint64 n <- row_ptr.len() - 1;
+        $if (row_ptr[n] > col_idx.len()) {
+            $ret Result[CsrDeltaGraph, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: $list[uint64] offs <- [];
+        $var: $list[uint8] packed <- [];
+        $var: uint64 u <- 0;
+        $while (u < n) {
+            $var: uint64 r0 <- row_ptr[u];
+            $var: uint64 r1 <- row_ptr[u + 1];
+            $if (r1 < r0 || r1 > col_idx.len()) {
+                $ret Result[CsrDeltaGraph, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+            }
+            offs.push(packed.len());
+            $var: uint64 deg <- r1 - r0;
+            _cdg_push_varint(&packed, deg);
+            $var: int64 prev <- 0;
+            $var: uint64 ei <- r0;
+            $while (ei < r1) {
+                $var: int64 cur <- col_idx[ei] as int64;
+                _cdg_push_varint(&packed, _cdg_zigzag_encode(cur - prev));
+                prev <- cur;
+                ei <- ei + 1;
+            }
+            u <- u + 1;
+        }
+        offs.push(packed.len());
+        $ret Result[CsrDeltaGraph, DataStructureError]::Ok(CsrDeltaGraph {
+            num_vertices: n,
+            num_edges: row_ptr[n],
+            row_byte_offsets: offs,
+            packed_deltas: packed
+        });
+    }
+
+    $mtd: vertex_count() -> uint64 { $ret $cslf.num_vertices; }
+    $mtd: edge_count() -> uint64 { $ret $cslf.num_edges; }
+
+    $mtd: decode_neighbors(u: uint64) -> Result[$list[uint64], DataStructureError] {
+        $if (u >= $cslf.num_vertices) {
+            $ret Result[$list[uint64], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 pos <- $cslf.row_byte_offsets[u];
+        $var: uint64 end_pos <- $cslf.row_byte_offsets[u + 1];
+        $var: uint64 deg <- 0;
+        $var: uint64 shift <- 0;
+        $while (pos < end_pos) {
+            $var: uint8 b <- $cslf.packed_deltas[pos];
+            pos <- pos + 1;
+            deg <- deg | (((b & 127) as uint64) << shift);
+            $if ((b & 128) == 0) { $break; }
+            shift <- shift + 7;
+        }
+
+        $var: $list[uint64] out <- [];
+        $var: int64 prev <- 0;
+        $var: uint64 k <- 0;
+        $while (k < deg && pos < end_pos) {
+            $var: uint64 raw_u <- 0;
+            $var: uint64 sh <- 0;
+            $while (pos < end_pos) {
+                $var: uint8 b2 <- $cslf.packed_deltas[pos];
+                pos <- pos + 1;
+                raw_u <- raw_u | (((b2 & 127) as uint64) << sh);
+                $if ((b2 & 128) == 0) { $break; }
+                sh <- sh + 7;
+            }
+            $var: int64 cur <- prev + _cdg_zigzag_decode(raw_u);
+            out.push(cur as uint64);
+            prev <- cur;
+            k <- k + 1;
+        }
+        $ret Result[$list[uint64], DataStructureError]::Ok(out);
+    }
+}
+
+# ============================================================================
+# SECTION 4: WaveletMatrixFrame (Succinct Bitmatrix Rank & Quantile)
+# ============================================================================
+
+$struct: WaveletMatrixFrame {
+    uint64               seq_len;
+    uint32               bit_width;
+    $list[$list[uint64]] levels_words;
+    $list[uint64]        zeros_count;
+}
+
+$fn: _wm_popcnt_u64(x: uint64) -> uint64 {
+    $var: uint64 v <- x;
+    $var: uint64 c <- 0;
+    $while (v != 0) { v <- v & (v - 1); c <- c + 1; }
+    $ret c;
+}
+
+$impl: WaveletMatrixFrame {
+    $fn: build(seq: $list[uint32], bit_width: uint32 = 32) -> WaveletMatrixFrame {
+        $var: uint64 n <- seq.len();
+        $var: uint32 bw <- bit_width;
+        $if (bw == 0 || bw > 32) { bw <- 32; }
+        $var: $list[uint32] cur <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { cur.push(seq[i]); i <- i + 1; }
+
+        $var: $list[$list[uint64]] lwords <- [];
+        $var: $list[uint64] zcnt <- [];
+        $var: uint64 nwords <- (n + 63) / 64;
+
+        $var: uint32 lvl <- 0;
+        $while (lvl < bw) {
+            $var: uint32 shift <- (bw - 1) - lvl;
+            $var: $list[uint64] words <- [];
+            $var: uint64 wi <- 0;
+            $while (wi < nwords) { words.push(0); wi <- wi + 1; }
+
+            $var: $list[uint32] zeros <- [];
+            $var: $list[uint32] ones <- [];
+            i <- 0;
+            $while (i < n) {
+                $var: uint32 v <- cur[i];
+                $var: uint32 b <- (v >> shift) & 1;
+                $if (b == 1) {
+                    words[i >> 6] <- words[i >> 6] | (1 << (i & 63));
+                    ones.push(v);
+                } $else {
+                    zeros.push(v);
+                }
+                i <- i + 1;
+            }
+            zcnt.push(zeros.len());
+            lwords.push(words);
+
+            $var: $list[uint32] nxt <- [];
+            i <- 0;
+            $while (i < zeros.len()) { nxt.push(zeros[i]); i <- i + 1; }
+            i <- 0;
+            $while (i < ones.len()) { nxt.push(ones[i]); i <- i + 1; }
+            cur <- nxt;
+            lvl <- lvl + 1;
+        }
+
+        $ret WaveletMatrixFrame {
+            seq_len: n,
+            bit_width: bw,
+            levels_words: lwords,
+            zeros_count: zcnt
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.seq_len; }
+
+    $mtd: _bit_at(lvl: uint64, pos: uint64) -> uint32 {
+        $ret (($cslf.levels_words[lvl][pos >> 6] >> (pos & 63)) & 1) as uint32;
+    }
+
+    $mtd: _rank1_before(lvl: uint64, end_pos: uint64) -> uint64 {
+        $if (end_pos == 0) { $ret 0; }
+        $var: uint64 lim <- end_pos;
+        $if (lim > $cslf.seq_len) { lim <- $cslf.seq_len; }
+        $var: uint64 full <- lim >> 6;
+        $var: uint64 cnt <- 0;
+        $var: uint64 wi <- 0;
+        $while (wi < full) {
+            cnt <- cnt + _wm_popcnt_u64($cslf.levels_words[lvl][wi]);
+            wi <- wi + 1;
+        }
+        $var: uint64 rem <- lim & 63;
+        $if (rem > 0) {
+            $var: uint64 mask <- (1 << rem) - 1;
+            cnt <- cnt + _wm_popcnt_u64($cslf.levels_words[lvl][full] & mask);
+        }
+        $ret cnt;
+    }
+
+    $mtd: _rank0_before(lvl: uint64, end_pos: uint64) -> uint64 {
+        $ret end_pos - $cslf._rank1_before(lvl, end_pos);
+    }
+
+    $mtd: access(idx: uint64) -> Result[uint32, DataStructureError] {
+        $if (idx >= $cslf.seq_len) {
+            $ret Result[uint32, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 pos <- idx;
+        $var: uint32 ans <- 0;
+        $var: uint32 lvl <- 0;
+        $while (lvl < $cslf.bit_width) {
+            $var: uint32 b <- $cslf._bit_at(lvl as uint64, pos);
+            $if (b == 0) {
+                pos <- $cslf._rank0_before(lvl as uint64, pos);
+            } $else {
+                ans <- ans | (1 << (($cslf.bit_width - 1) - lvl));
+                pos <- $cslf.zeros_count[lvl as uint64] + $cslf._rank1_before(lvl as uint64, pos);
+            }
+            lvl <- lvl + 1;
+        }
+        $ret Result[uint32, DataStructureError]::Ok(ans);
+    }
+
+    $mtd: rank_eq(sym: uint32, end_pos: uint64) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- end_pos;
+        $if (hi > $cslf.seq_len) { hi <- $cslf.seq_len; }
+        $var: uint32 lvl <- 0;
+        $while (lvl < $cslf.bit_width) {
+            $var: uint32 b <- (sym >> (($cslf.bit_width - 1) - lvl)) & 1;
+            $if (b == 0) {
+                lo <- $cslf._rank0_before(lvl as uint64, lo);
+                hi <- $cslf._rank0_before(lvl as uint64, hi);
+            } $else {
+                lo <- $cslf.zeros_count[lvl as uint64] + $cslf._rank1_before(lvl as uint64, lo);
+                hi <- $cslf.zeros_count[lvl as uint64] + $cslf._rank1_before(lvl as uint64, hi);
+            }
+            $if (lo >= hi) { $ret 0; }
+            lvl <- lvl + 1;
+        }
+        $ret hi - lo;
+    }
+
+    $mtd: quantile(l_idx: uint64, r_idx: uint64, k: uint64) -> Result[uint32, DataStructureError] {
+        $if (l_idx >= r_idx || r_idx > $cslf.seq_len || k >= (r_idx - l_idx)) {
+            $ret Result[uint32, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 lo <- l_idx;
+        $var: uint64 hi <- r_idx;
+        $var: uint64 rem <- k;
+        $var: uint32 ans <- 0;
+        $var: uint32 lvl <- 0;
+        $while (lvl < $cslf.bit_width) {
+            $var: uint64 z_lo <- $cslf._rank0_before(lvl as uint64, lo);
+            $var: uint64 z_hi <- $cslf._rank0_before(lvl as uint64, hi);
+            $var: uint64 z_cnt <- z_hi - z_lo;
+            $if (rem < z_cnt) {
+                lo <- z_lo;
+                hi <- z_hi;
+            } $else {
+                rem <- rem - z_cnt;
+                ans <- ans | (1 << (($cslf.bit_width - 1) - lvl));
+                lo <- $cslf.zeros_count[lvl as uint64] + (lo - z_lo);
+                hi <- $cslf.zeros_count[lvl as uint64] + (hi - z_hi);
+            }
+            lvl <- lvl + 1;
+        }
+        $ret Result[uint32, DataStructureError]::Ok(ans);
+    }
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: assoc_compressed_smoke_test() -> bool {
+    $var: FmIndex fm <- FmIndex::build("abracadabra", 4);
+    $var: bool fm_ok <- fm.bwt_len() == 12 && fm.count("abra") == 2 && fm.count("cad") == 1 && fm.count("xyz") == 0;
+
+    $var: bool louds_ok <- false;
+    $match: LoudsTree::build_from_degrees([2, 1, 0, 0]) {
+        Result[LoudsTree, DataStructureError]::Ok(lt) => {
+            $var: bool p3 <- false;
+            $match: lt.parent(3) { Option[uint64]::Some(p) => { p3 <- p == 1; }, Option[uint64]::None => {} }
+            $var: bool c0 <- false;
+            $match: lt.first_child(0) { Option[uint64]::Some(c) => { c0 <- c == 1; }, Option[uint64]::None => {} }
+            louds_ok <- lt.node_count() == 4 && lt.degree(0) == 2 && p3 && c0;
+        },
+        Result[LoudsTree, DataStructureError]::Err(_) => {}
+    }
+
+    $var: bool csr_ok <- false;
+    $match: CsrDeltaGraph::from_csr([0, 2, 3, 3], [1, 2, 2]) {
+        Result[CsrDeltaGraph, DataStructureError]::Ok(cg) => {
+            $match: cg.decode_neighbors(0) {
+                Result[$list[uint64], DataStructureError]::Ok(nbrs) => {
+                    csr_ok <- cg.vertex_count() == 3 && cg.edge_count() == 3 && nbrs.len() == 2 && nbrs[0] == 1 && nbrs[1] == 2;
+                },
+                Result[$list[uint64], DataStructureError]::Err(_) => {}
+            }
+        },
+        Result[CsrDeltaGraph, DataStructureError]::Err(_) => {}
+    }
+
+    $var: WaveletMatrixFrame wm <- WaveletMatrixFrame::build([5, 1, 4, 2, 5, 3], 4);
+    $var: bool wm_acc <- false;
+    $match: wm.access(2) { Result[uint32, DataStructureError]::Ok(v) => { wm_acc <- v == 4; }, Result[uint32, DataStructureError]::Err(_) => {} }
+    $var: bool wm_q <- false;
+    $match: wm.quantile(1, 5, 1) { Result[uint32, DataStructureError]::Ok(v) => { wm_q <- v == 2; }, Result[uint32, DataStructureError]::Err(_) => {} }
+    $var: bool wm_ok <- wm.len() == 6 && wm.rank_eq(5, 6) == 2 && wm_acc && wm_q;
+
+    $ret fm_ok && louds_ok && csr_ok && wm_ok;
+}
+
+$export: $all;

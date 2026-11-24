@@ -1,0 +1,1424 @@
+$lang: 6;
+# ============================================================================
+# VETRA DISTRIBUTION, NETWORK, PARALLEL & TOPOLOGICAL SORTS
+# Path: algorithm/sort/distribution_parallel.vtra
+# Spec: docs/std/core/std-algorithms-library.md (§2.1, §10, §16.3, §55)
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS
+# ============================================================================
+
+$fn: _dp_swap_i64(s: &mut $list[int64], i: uint64, j: uint64) -> void {
+    $if (i != j) {
+        $var: int64 tmp <- s[i];
+        s[i] <- s[j];
+        s[j] <- tmp;
+    }
+}
+
+$fn: _dp_swap_u64(s: &mut $list[uint64], i: uint64, j: uint64) -> void {
+    $if (i != j) {
+        $var: uint64 tmp <- s[i];
+        s[i] <- s[j];
+        s[j] <- tmp;
+    }
+}
+
+$fn: _dp_swap_f64(s: &mut $list[float64], i: uint64, j: uint64) -> void {
+    $if (i != j) {
+        $var: float64 tmp <- s[i];
+        s[i] <- s[j];
+        s[j] <- tmp;
+    }
+}
+
+$fn: _dp_cswap_i64(s: &mut $list[int64], i: uint64, j: uint64) -> void {
+    $if (s[i] > s[j]) {
+        _dp_swap_i64(s, i, j);
+    }
+}
+
+$fn: _dp_cswap_u64(s: &mut $list[uint64], i: uint64, j: uint64) -> void {
+    $if (s[i] > s[j]) {
+        _dp_swap_u64(s, i, j);
+    }
+}
+
+$fn: _dp_cswap_f64(s: &mut $list[float64], i: uint64, j: uint64) -> void {
+    $if (algo_total_order_f64(s[i], s[j]) == AlgoOrdering::Greater) {
+        _dp_swap_f64(s, i, j);
+    }
+}
+
+$fn: _dp_ins_i64(s: &mut $list[int64], lo: uint64, hi_excl: uint64) -> void {
+    $if (hi_excl <= lo + 1) { $ret; }
+    $var: uint64 i <- lo + 1;
+    $while (i < hi_excl) {
+        $var: int64 key <- s[i];
+        $var: uint64 j <- i;
+        $while (j > lo && s[j - 1] > key) {
+            s[j] <- s[j - 1];
+            j <- j - 1;
+        }
+        s[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _dp_ins_u64(s: &mut $list[uint64], lo: uint64, hi_excl: uint64) -> void {
+    $if (hi_excl <= lo + 1) { $ret; }
+    $var: uint64 i <- lo + 1;
+    $while (i < hi_excl) {
+        $var: uint64 key <- s[i];
+        $var: uint64 j <- i;
+        $while (j > lo && s[j - 1] > key) {
+            s[j] <- s[j - 1];
+            j <- j - 1;
+        }
+        s[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _dp_ins_f64(s: &mut $list[float64], lo: uint64, hi_excl: uint64) -> void {
+    $if (hi_excl <= lo + 1) { $ret; }
+    $var: uint64 i <- lo + 1;
+    $while (i < hi_excl) {
+        $var: float64 key <- s[i];
+        $var: uint64 j <- i;
+        $while (j > lo && algo_total_order_f64(s[j - 1], key) == AlgoOrdering::Greater) {
+            s[j] <- s[j - 1];
+            j <- j - 1;
+        }
+        s[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _dp_i64_to_ordered_u64(v: int64) -> uint64 {
+    $if (v < 0) {
+        $var: uint64 offset <- (-(v + 1)) as uint64;
+        $ret 0x7FFFFFFFFFFFFFFF - offset;
+    }
+    $ret 0x8000000000000000 + (v as uint64);
+}
+
+$fn: _dp_floor_log2(n: uint64) -> uint64 {
+    $var: uint64 v <- n;
+    $var: uint64 r <- 0;
+    $while (v > 1) {
+        v <- v >> 1;
+        r <- r + 1;
+    }
+    $ret r;
+}
+
+# ============================================================================
+# SECTION 2: SORTING NETWORKS & PARALLEL POOL RUNNER (§2.1, §10)
+# ============================================================================
+
+$struct: SortNetwork4 {
+    uint64 comparisons_per_call;
+    uint64 invocations;
+}
+
+$impl: SortNetwork4 {
+    $fn: new() -> SortNetwork4 {
+        $ret SortNetwork4 { comparisons_per_call: 5, invocations: 0 };
+    }
+
+    $mtd: sort4_i64(a_in: int64, b_in: int64, c_in: int64, d_in: int64) -> (int64, int64, int64, int64) {
+        $var: int64 a <- a_in;
+        $var: int64 b <- b_in;
+        $var: int64 c <- c_in;
+        $var: int64 d <- d_in;
+        $var: int64 t <- 0;
+        # Optimal 5-comparator network: (0,2), (1,3), (0,1), (2,3), (1,2)
+        $if (a > c) { t <- a; a <- c; c <- t; }
+        $if (b > d) { t <- b; b <- d; d <- t; }
+        $if (a > b) { t <- a; a <- b; b <- t; }
+        $if (c > d) { t <- c; c <- d; d <- t; }
+        $if (b > c) { t <- b; b <- c; c <- t; }
+        $cslf.invocations <- $cslf.invocations + 1;
+        $ret (a, b, c, d);
+    }
+
+    $mtd: sort4_slice_i64(s: &mut $list[int64], offset: uint64) -> Result[void, AlgoError] {
+        $if (offset + 4 > s.len()) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        _dp_cswap_i64(s, offset, offset + 2);
+        _dp_cswap_i64(s, offset + 1, offset + 3);
+        _dp_cswap_i64(s, offset, offset + 1);
+        _dp_cswap_i64(s, offset + 2, offset + 3);
+        _dp_cswap_i64(s, offset + 1, offset + 2);
+        $cslf.invocations <- $cslf.invocations + 1;
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $mtd: sort4_slice_u64(s: &mut $list[uint64], offset: uint64) -> Result[void, AlgoError] {
+        $if (offset + 4 > s.len()) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        _dp_cswap_u64(s, offset, offset + 2);
+        _dp_cswap_u64(s, offset + 1, offset + 3);
+        _dp_cswap_u64(s, offset, offset + 1);
+        _dp_cswap_u64(s, offset + 2, offset + 3);
+        _dp_cswap_u64(s, offset + 1, offset + 2);
+        $cslf.invocations <- $cslf.invocations + 1;
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $mtd: sort4_slice_f64(s: &mut $list[float64], offset: uint64) -> Result[void, AlgoError] {
+        $if (offset + 4 > s.len()) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        _dp_cswap_f64(s, offset, offset + 2);
+        _dp_cswap_f64(s, offset + 1, offset + 3);
+        _dp_cswap_f64(s, offset, offset + 1);
+        _dp_cswap_f64(s, offset + 2, offset + 3);
+        _dp_cswap_f64(s, offset + 1, offset + 2);
+        $cslf.invocations <- $cslf.invocations + 1;
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+}
+
+$struct: SortNetwork8 {
+    uint64 comparisons_per_call;
+    uint64 invocations;
+}
+
+$impl: SortNetwork8 {
+    $fn: new() -> SortNetwork8 {
+        $ret SortNetwork8 { comparisons_per_call: 19, invocations: 0 };
+    }
+
+    $mtd: sort8_slice_i64(s: &mut $list[int64], offset: uint64) -> Result[void, AlgoError] {
+        $if (offset + 8 > s.len()) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        # Optimal 19-comparator Batcher odd-even sorting network for 8 wires
+        _dp_cswap_i64(s, offset + 0, offset + 1);
+        _dp_cswap_i64(s, offset + 2, offset + 3);
+        _dp_cswap_i64(s, offset + 4, offset + 5);
+        _dp_cswap_i64(s, offset + 6, offset + 7);
+        _dp_cswap_i64(s, offset + 0, offset + 2);
+        _dp_cswap_i64(s, offset + 1, offset + 3);
+        _dp_cswap_i64(s, offset + 4, offset + 6);
+        _dp_cswap_i64(s, offset + 5, offset + 7);
+        _dp_cswap_i64(s, offset + 1, offset + 2);
+        _dp_cswap_i64(s, offset + 5, offset + 6);
+        _dp_cswap_i64(s, offset + 0, offset + 4);
+        _dp_cswap_i64(s, offset + 1, offset + 5);
+        _dp_cswap_i64(s, offset + 2, offset + 6);
+        _dp_cswap_i64(s, offset + 3, offset + 7);
+        _dp_cswap_i64(s, offset + 2, offset + 4);
+        _dp_cswap_i64(s, offset + 3, offset + 5);
+        _dp_cswap_i64(s, offset + 1, offset + 2);
+        _dp_cswap_i64(s, offset + 3, offset + 4);
+        _dp_cswap_i64(s, offset + 5, offset + 6);
+        $cslf.invocations <- $cslf.invocations + 1;
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $mtd: sort8_slice_u64(s: &mut $list[uint64], offset: uint64) -> Result[void, AlgoError] {
+        $if (offset + 8 > s.len()) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        _dp_cswap_u64(s, offset + 0, offset + 1);
+        _dp_cswap_u64(s, offset + 2, offset + 3);
+        _dp_cswap_u64(s, offset + 4, offset + 5);
+        _dp_cswap_u64(s, offset + 6, offset + 7);
+        _dp_cswap_u64(s, offset + 0, offset + 2);
+        _dp_cswap_u64(s, offset + 1, offset + 3);
+        _dp_cswap_u64(s, offset + 4, offset + 6);
+        _dp_cswap_u64(s, offset + 5, offset + 7);
+        _dp_cswap_u64(s, offset + 1, offset + 2);
+        _dp_cswap_u64(s, offset + 5, offset + 6);
+        _dp_cswap_u64(s, offset + 0, offset + 4);
+        _dp_cswap_u64(s, offset + 1, offset + 5);
+        _dp_cswap_u64(s, offset + 2, offset + 6);
+        _dp_cswap_u64(s, offset + 3, offset + 7);
+        _dp_cswap_u64(s, offset + 2, offset + 4);
+        _dp_cswap_u64(s, offset + 3, offset + 5);
+        _dp_cswap_u64(s, offset + 1, offset + 2);
+        _dp_cswap_u64(s, offset + 3, offset + 4);
+        _dp_cswap_u64(s, offset + 5, offset + 6);
+        $cslf.invocations <- $cslf.invocations + 1;
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $mtd: sort8_slice_f64(s: &mut $list[float64], offset: uint64) -> Result[void, AlgoError] {
+        $if (offset + 8 > s.len()) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        _dp_cswap_f64(s, offset + 0, offset + 1);
+        _dp_cswap_f64(s, offset + 2, offset + 3);
+        _dp_cswap_f64(s, offset + 4, offset + 5);
+        _dp_cswap_f64(s, offset + 6, offset + 7);
+        _dp_cswap_f64(s, offset + 0, offset + 2);
+        _dp_cswap_f64(s, offset + 1, offset + 3);
+        _dp_cswap_f64(s, offset + 4, offset + 6);
+        _dp_cswap_f64(s, offset + 5, offset + 7);
+        _dp_cswap_f64(s, offset + 1, offset + 2);
+        _dp_cswap_f64(s, offset + 5, offset + 6);
+        _dp_cswap_f64(s, offset + 0, offset + 4);
+        _dp_cswap_f64(s, offset + 1, offset + 5);
+        _dp_cswap_f64(s, offset + 2, offset + 6);
+        _dp_cswap_f64(s, offset + 3, offset + 7);
+        _dp_cswap_f64(s, offset + 2, offset + 4);
+        _dp_cswap_f64(s, offset + 3, offset + 5);
+        _dp_cswap_f64(s, offset + 1, offset + 2);
+        _dp_cswap_f64(s, offset + 3, offset + 4);
+        _dp_cswap_f64(s, offset + 5, offset + 6);
+        $cslf.invocations <- $cslf.invocations + 1;
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+}
+
+$struct: ParallelPoolRunner {
+    str    pool_name;
+    uint32 min_split_grain;
+    uint64 tasks_dispatched;
+    uint64 chunks_stolen;
+}
+
+$impl: ParallelPoolRunner {
+    $fn: new(pool: str = "tc_default_bulk", grain: uint32 = 2048) -> ParallelPoolRunner {
+        $var: uint32 g <- grain;
+        $if (g == 0) { g <- 1; }
+        $ret ParallelPoolRunner {
+            pool_name:        pool,
+            min_split_grain:  g,
+            tasks_dispatched: 0,
+            chunks_stolen:    0
+        };
+    }
+
+    $fn: default() -> ParallelPoolRunner {
+        $ret ParallelPoolRunner::new("tc_default_bulk", ALGO_DEFAULT_PAR_GRAIN as uint32);
+    }
+
+    $mtd: reset_stats() -> void {
+        $cslf.tasks_dispatched <- 0;
+        $cslf.chunks_stolen <- 0;
+    }
+
+    $mtd: chunk_count(total_len: uint64) -> uint64 {
+        $if (total_len == 0) { $ret 0; }
+        $var: uint64 grain <- $cslf.min_split_grain as uint64;
+        $if (grain == 0) { grain <- 1; }
+        $ret (total_len + grain - 1) / grain;
+    }
+
+    $mtd: sort_i64(data: &mut $list[int64], stable: bool = false) -> Result[SortMetrics, AlgoError] {
+        $var: SortMetrics m <- SortMetrics::default();
+        $var: uint64 n <- data.len();
+        $if (n < 2) { $ret Result[SortMetrics, AlgoError]::Ok(m); }
+
+        $var: uint64 grain <- $cslf.min_split_grain as uint64;
+        $if (grain < 32) { grain <- 32; }
+
+        $if (stable || n <= grain) {
+            $var: uint64 c <- 0;
+            $while (c < n) {
+                $var: uint64 end <- c + grain;
+                $if (end > n) { end <- n; }
+                _dp_ins_i64(data, c, end);
+                $cslf.tasks_dispatched <- $cslf.tasks_dispatched + 1;
+                c <- c + grain;
+                $yield;
+            }
+            $var: $list[int64] buf <- [];
+            $var: uint64 i <- 0;
+            $while (i < n) { buf.push(data[i]); i <- i + 1; }
+            $var: uint64 w <- grain;
+            $while (w < n) {
+                $var: uint64 lo <- 0;
+                $while (lo + w < n) {
+                    $var: uint64 mid <- lo + w;
+                    $var: uint64 hi <- lo + (w << 1);
+                    $if (hi > n) { hi <- n; }
+                    $var: uint64 p <- lo;
+                    $var: uint64 q <- mid;
+                    $var: uint64 dst <- lo;
+                    $while (p < mid && q < hi) {
+                        m.comparisons <- m.comparisons + 1;
+                        $if (data[p] <= data[q]) {
+                            buf[dst] <- data[p];
+                            p <- p + 1;
+                        } $else {
+                            buf[dst] <- data[q];
+                            q <- q + 1;
+                        }
+                        dst <- dst + 1;
+                    }
+                    $while (p < mid) { buf[dst] <- data[p]; p <- p + 1; dst <- dst + 1; }
+                    $while (q < hi) { buf[dst] <- data[q]; q <- q + 1; dst <- dst + 1; }
+                    $var: uint64 k <- lo;
+                    $while (k < hi) { data[k] <- buf[k]; k <- k + 1; }
+                    $cslf.tasks_dispatched <- $cslf.tasks_dispatched + 1;
+                    lo <- lo + (w << 1);
+                }
+                w <- w << 1;
+                $yield;
+            }
+        } $else {
+            ips4o_sample_sort(data);
+            $var: uint64 chunks <- $cslf.chunk_count(n);
+            $cslf.tasks_dispatched <- $cslf.tasks_dispatched + chunks;
+            $if (chunks > 1) {
+                $cslf.chunks_stolen <- $cslf.chunks_stolen + (chunks - 1);
+            }
+            m.comparisons <- n * (_dp_floor_log2(n) + 1);
+        }
+        $ret Result[SortMetrics, AlgoError]::Ok(m);
+    }
+
+    $mtd: sort_f64(data: &mut $list[float64], stable: bool = false) -> Result[SortMetrics, AlgoError] {
+        $var: SortMetrics m <- SortMetrics::default();
+        $var: uint64 n <- data.len();
+        $if (n < 2) { $ret Result[SortMetrics, AlgoError]::Ok(m); }
+        $var: uint64 grain <- $cslf.min_split_grain as uint64;
+        $if (grain < 32) { grain <- 32; }
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            $var: uint64 end <- c + grain;
+            $if (end > n) { end <- n; }
+            _dp_ins_f64(data, c, end);
+            $cslf.tasks_dispatched <- $cslf.tasks_dispatched + 1;
+            c <- c + grain;
+            $yield;
+        }
+        $var: $list[float64] buf <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { buf.push(data[i]); i <- i + 1; }
+        $var: uint64 w <- grain;
+        $while (w < n) {
+            $var: uint64 lo <- 0;
+            $while (lo + w < n) {
+                $var: uint64 mid <- lo + w;
+                $var: uint64 hi <- lo + (w << 1);
+                $if (hi > n) { hi <- n; }
+                $var: uint64 p <- lo;
+                $var: uint64 q <- mid;
+                $var: uint64 dst <- lo;
+                $while (p < mid && q < hi) {
+                    m.comparisons <- m.comparisons + 1;
+                    $var: AlgoOrdering ord <- algo_total_order_f64(data[p], data[q]);
+                    $if (ord != AlgoOrdering::Greater) {
+                        buf[dst] <- data[p];
+                        p <- p + 1;
+                    } $else {
+                        buf[dst] <- data[q];
+                        q <- q + 1;
+                    }
+                    dst <- dst + 1;
+                }
+                $while (p < mid) { buf[dst] <- data[p]; p <- p + 1; dst <- dst + 1; }
+                $while (q < hi) { buf[dst] <- data[q]; q <- q + 1; dst <- dst + 1; }
+                $var: uint64 k <- lo;
+                $while (k < hi) { data[k] <- buf[k]; k <- k + 1; }
+                lo <- lo + (w << 1);
+            }
+            w <- w << 1;
+            $yield;
+        }
+        $if (stable) { m.runs_detected <- $cslf.chunk_count(n); }
+        $ret Result[SortMetrics, AlgoError]::Ok(m);
+    }
+}
+
+# ============================================================================
+# SECTION 3: NON-COMPARISON, DISTRIBUTION, PARALLEL & EXTERNAL SORTS (§16.3)
+# ============================================================================
+
+$fn: counting_sort_range(s: &mut $list[int64], lo_val: int64, hi_val: int64) -> Result[void, AlgoError] {
+    $if (lo_val > hi_val) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Result[void, AlgoError]::Ok(void); }
+
+    $var: uint64 span <- ((hi_val - lo_val) as uint64) + 1;
+    $if (span > ALGO_OUTPUT_LIMIT_DEFAULT) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: $list[uint64] cnt <- [];
+    $var: uint64 k <- 0;
+    $while (k < span) {
+        cnt.push(0);
+        k <- k + 1;
+    }
+
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: int64 v <- s[i];
+        $if (v < lo_val || v > hi_val) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        $var: uint64 idx <- (v - lo_val) as uint64;
+        cnt[idx] <- cnt[idx] + 1;
+        i <- i + 1;
+    }
+
+    $var: uint64 acc <- 0;
+    k <- 0;
+    $while (k < span) {
+        acc <- acc + cnt[k];
+        cnt[k] <- acc;
+        k <- k + 1;
+    }
+
+    $var: $list[int64] out <- [];
+    i <- 0;
+    $while (i < n) { out.push(0); i <- i + 1; }
+
+    $var: uint64 rev <- n;
+    $while (rev > 0) {
+        rev <- rev - 1;
+        $var: int64 v <- s[rev];
+        $var: uint64 idx <- (v - lo_val) as uint64;
+        cnt[idx] <- cnt[idx] - 1;
+        out[cnt[idx]] <- v;
+    }
+    i <- 0;
+    $while (i < n) {
+        s[i] <- out[i];
+        i <- i + 1;
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: pigeonhole_sort(s: &mut $list[int64]) -> Result[void, AlgoError] {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret Result[void, AlgoError]::Ok(void); }
+    $var: int64 min_v <- s[0];
+    $var: int64 max_v <- s[0];
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (s[i] < min_v) { min_v <- s[i]; }
+        $if (s[i] > max_v) { max_v <- s[i]; }
+        i <- i + 1;
+    }
+    $var: uint64 span <- ((max_v - min_v) as uint64) + 1;
+    $if (span > ALGO_OUTPUT_LIMIT_DEFAULT) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+
+    $var: $list[$list[int64]] holes <- [];
+    $var: uint64 h <- 0;
+    $while (h < span) {
+        holes.push([]);
+        h <- h + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 idx <- (s[i] - min_v) as uint64;
+        holes[idx].push(s[i]);
+        i <- i + 1;
+    }
+
+    $var: uint64 out_pos <- 0;
+    h <- 0;
+    $while (h < span) {
+        $var: uint64 j <- 0;
+        $while (j < holes[h].len()) {
+            s[out_pos] <- holes[h][j];
+            out_pos <- out_pos + 1;
+            j <- j + 1;
+        }
+        h <- h + 1;
+        $if ((h % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: radix_sort_lsd_u64(s: &mut $list[uint64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: $list[uint64] tmp <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { tmp.push(0); i <- i + 1; }
+
+    $var: uint64 shift <- 0;
+    $while (shift < 64) {
+        $var: $list[uint64] cnt <- [];
+        $var: uint64 b <- 0;
+        $while (b < 256) { cnt.push(0); b <- b + 1; }
+
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 d <- (s[i] >> shift) & 255;
+            cnt[d] <- cnt[d] + 1;
+            i <- i + 1;
+        }
+
+        $var: uint64 first_d <- (s[0] >> shift) & 255;
+        $if (cnt[first_d] != n) {
+            $var: uint64 acc <- 0;
+            b <- 0;
+            $while (b < 256) {
+                $var: uint64 c <- cnt[b];
+                cnt[b] <- acc;
+                acc <- acc + c;
+                b <- b + 1;
+            }
+            i <- 0;
+            $while (i < n) {
+                $var: uint64 v <- s[i];
+                $var: uint64 d <- (v >> shift) & 255;
+                tmp[cnt[d]] <- v;
+                cnt[d] <- cnt[d] + 1;
+                i <- i + 1;
+            }
+            i <- 0;
+            $while (i < n) {
+                s[i] <- tmp[i];
+                i <- i + 1;
+            }
+        }
+        shift <- shift + 8;
+        $if ((shift % 16) == 0) { $yield; }
+    }
+}
+
+$fn: _dp_msd_radix_u64(s: &mut $list[uint64], lo: uint64, hi_excl: uint64, shift: uint64, skip_common: bool) -> void {
+    $var: uint64 n <- hi_excl - lo;
+    $if (n <= 32) {
+        _dp_ins_u64(s, lo, hi_excl);
+        $ret;
+    }
+
+    $var: uint64 cur_shift <- shift;
+    $if (skip_common) {
+        $var: uint64 diff <- 0;
+        $var: uint64 first_v <- s[lo];
+        $var: uint64 i <- lo + 1;
+        $while (i < hi_excl) {
+            diff <- diff | (s[i] ^ first_v);
+            i <- i + 1;
+        }
+        $if (diff == 0) { $ret; }
+        $while (cur_shift >= 8 && ((diff >> cur_shift) & 255) == 0) {
+            cur_shift <- cur_shift - 8;
+        }
+    }
+
+    $var: $list[uint64] cnt <- [];
+    $var: $list[uint64] b_start <- [];
+    $var: $list[uint64] b_cur <- [];
+    $var: uint64 b <- 0;
+    $while (b < 256) {
+        cnt.push(0);
+        b_start.push(0);
+        b_cur.push(0);
+        b <- b + 1;
+    }
+
+    $var: uint64 i <- lo;
+    $while (i < hi_excl) {
+        $var: uint64 d <- (s[i] >> cur_shift) & 255;
+        cnt[d] <- cnt[d] + 1;
+        i <- i + 1;
+    }
+
+    $var: uint64 acc <- lo;
+    b <- 0;
+    $while (b < 256) {
+        b_start[b] <- acc;
+        b_cur[b] <- acc;
+        acc <- acc + cnt[b];
+        b <- b + 1;
+    }
+
+    # In-place American-flag / Ska cycle permutation across 256 buckets
+    b <- 0;
+    $while (b < 256) {
+        $var: uint64 b_end <- b_start[b] + cnt[b];
+        $while (b_cur[b] < b_end) {
+            $var: uint64 pos <- b_cur[b];
+            $var: uint64 v <- s[pos];
+            $var: uint64 target_b <- (v >> cur_shift) & 255;
+            $if (target_b == b) {
+                b_cur[b] <- b_cur[b] + 1;
+            } $else {
+                $while (target_b != b) {
+                    $var: uint64 dst <- b_cur[target_b];
+                    b_cur[target_b] <- dst + 1;
+                    $var: uint64 displaced <- s[dst];
+                    s[dst] <- v;
+                    v <- displaced;
+                    target_b <- (v >> cur_shift) & 255;
+                }
+                s[pos] <- v;
+                b_cur[b] <- b_cur[b] + 1;
+            }
+        }
+        b <- b + 1;
+    }
+
+    $if (cur_shift >= 8) {
+        $var: uint64 next_shift <- cur_shift - 8;
+        b <- 0;
+        $while (b < 256) {
+            $if (cnt[b] > 1) {
+                _dp_msd_radix_u64(s, b_start[b], b_start[b] + cnt[b], next_shift, skip_common);
+            }
+            b <- b + 1;
+        }
+    }
+}
+
+$fn: radix_sort_msd_u64(s: &mut $list[uint64]) -> void {
+    $if (s.len() < 2) { $ret; }
+    _dp_msd_radix_u64(s, 0, s.len(), 56, false);
+}
+
+$fn: ska_sort_u64(s: &mut $list[uint64]) -> void {
+    $if (s.len() < 2) { $ret; }
+    _dp_msd_radix_u64(s, 0, s.len(), 56, true);
+}
+
+$fn: american_flag_sort_u64(s: &mut $list[uint64]) -> void {
+    $if (s.len() < 2) { $ret; }
+    _dp_msd_radix_u64(s, 0, s.len(), 56, false);
+}
+
+$fn: bucket_sort_f64(s: &mut $list[float64], lo: float64 = 0.0, hi: float64 = 1.0) -> Result[void, AlgoError] {
+    $if (algo_is_nan_f64(lo) || algo_is_nan_f64(hi) || lo >= hi) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Result[void, AlgoError]::Ok(void); }
+
+    $var: $list[$list[float64]] buckets <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { buckets.push([]); i <- i + 1; }
+
+    $var: float64 span <- hi - lo;
+    i <- 0;
+    $while (i < n) {
+        $var: float64 x <- s[i];
+        $if (algo_is_nan_f64(x)) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (x < lo || x > hi) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        $var: uint64 bi <- (((x - lo) / span) * (n as float64)) as uint64;
+        $if (bi >= n) { bi <- n - 1; }
+        buckets[bi].push(x);
+        i <- i + 1;
+    }
+
+    $var: uint64 out_pos <- 0;
+    $var: uint64 b <- 0;
+    $while (b < n) {
+        $if (buckets[b].len() > 1) {
+            _dp_ins_f64(&mut buckets[b], 0, buckets[b].len());
+        }
+        $var: uint64 j <- 0;
+        $while (j < buckets[b].len()) {
+            s[out_pos] <- buckets[b][j];
+            out_pos <- out_pos + 1;
+            j <- j + 1;
+        }
+        b <- b + 1;
+        $if ((b % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: flashsort_f64(s: &mut $list[float64]) -> Result[void, AlgoError] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Result[void, AlgoError]::Ok(void); }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (algo_is_nan_f64(s[i])) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $if (n < 2) { $ret Result[void, AlgoError]::Ok(void); }
+
+    $var: float64 min_val <- s[0];
+    $var: uint64 max_idx <- 0;
+    i <- 1;
+    $while (i < n) {
+        $if (algo_total_order_f64(s[i], min_val) == AlgoOrdering::Less) { min_val <- s[i]; }
+        $if (algo_total_order_f64(s[i], s[max_idx]) == AlgoOrdering::Greater) { max_idx <- i; }
+        i <- i + 1;
+    }
+    $if (algo_total_order_f64(min_val, s[max_idx]) == AlgoOrdering::Equal) {
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $var: float64 max_val <- s[max_idx];
+    $var: float64 span <- max_val - min_val;
+    $if (span <= 0.0 || span > ALGO_INF_F64) {
+        _dp_ins_f64(s, 0, n);
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $var: uint64 m <- (0.43 * (n as float64)) as uint64;
+    $if (m < 2) { m <- 2; }
+    $var: float64 c1 <- ((m - 1) as float64) / span;
+
+    $var: $list[uint64] cls <- [];
+    $var: uint64 k <- 0;
+    $while (k < m) { cls.push(0); k <- k + 1; }
+
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 ki <- (c1 * (s[i] - min_val)) as uint64;
+        $if (ki >= m) { ki <- m - 1; }
+        cls[ki] <- cls[ki] + 1;
+        i <- i + 1;
+    }
+    k <- 1;
+    $while (k < m) {
+        cls[k] <- cls[k] + cls[k - 1];
+        k <- k + 1;
+    }
+
+    _dp_swap_f64(s, 0, max_idx);
+    $var: uint64 nmove <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 cur_k <- m - 1;
+    $while (nmove < n - 1) {
+        $while (j >= cls[cur_k]) {
+            j <- j + 1;
+            $if (j >= n) { $break; }
+            cur_k <- (c1 * (s[j] - min_val)) as uint64;
+            $if (cur_k >= m) { cur_k <- m - 1; }
+        }
+        $if (j >= n) { $break; }
+        $var: float64 flash <- s[j];
+        $while (j < cls[cur_k]) {
+            cur_k <- (c1 * (flash - min_val)) as uint64;
+            $if (cur_k >= m) { cur_k <- m - 1; }
+            $if (cls[cur_k] == 0) { $break; }
+            cls[cur_k] <- cls[cur_k] - 1;
+            $var: uint64 dest <- cls[cur_k];
+            $var: float64 hold <- s[dest];
+            s[dest] <- flash;
+            flash <- hold;
+            nmove <- nmove + 1;
+        }
+        $if ((nmove % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    _dp_ins_f64(s, 0, n);
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: _dp_spread_range(s: &mut $list[int64], lo: uint64, hi_excl: uint64) -> void {
+    $var: uint64 n <- hi_excl - lo;
+    $if (n <= 32) {
+        _dp_ins_i64(s, lo, hi_excl);
+        $ret;
+    }
+    $var: uint64 min_k <- _dp_i64_to_ordered_u64(s[lo]);
+    $var: uint64 max_k <- min_k;
+    $var: uint64 i <- lo + 1;
+    $while (i < hi_excl) {
+        $var: uint64 ku <- _dp_i64_to_ordered_u64(s[i]);
+        $if (ku < min_k) { min_k <- ku; }
+        $if (ku > max_k) { max_k <- ku; }
+        i <- i + 1;
+    }
+    $var: uint64 diff <- max_k - min_k;
+    $if (diff == 0) { $ret; }
+
+    $var: uint64 high_bit <- _dp_floor_log2(diff);
+    $var: uint64 shift <- 0;
+    $if (high_bit >= 7) { shift <- high_bit - 7; }
+
+    $var: $list[$list[int64]] bins <- [];
+    $var: uint64 b <- 0;
+    $while (b < 256) { bins.push([]); b <- b + 1; }
+
+    i <- lo;
+    $while (i < hi_excl) {
+        $var: uint64 d <- ((_dp_i64_to_ordered_u64(s[i]) - min_k) >> shift) & 255;
+        bins[d].push(s[i]);
+        i <- i + 1;
+    }
+
+    $var: uint64 pos <- lo;
+    b <- 0;
+    $while (b < 256) {
+        $var: uint64 b_len <- bins[b].len();
+        $if (b_len > 0) {
+            $var: uint64 start <- pos;
+            $var: uint64 j <- 0;
+            $while (j < b_len) {
+                s[pos] <- bins[b][j];
+                pos <- pos + 1;
+                j <- j + 1;
+            }
+            $if (b_len > 1) {
+                $if (b_len == n) {
+                    _dp_ins_i64(s, start, pos);
+                } $else {
+                    _dp_spread_range(s, start, pos);
+                }
+            }
+        }
+        b <- b + 1;
+    }
+}
+
+$fn: spreadsort_i64(s: &mut $list[int64]) -> void {
+    $if (s.len() < 2) { $ret; }
+    _dp_spread_range(s, 0, s.len());
+}
+
+$fn: strand_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: $list[int64] rem <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { rem.push(s[i]); i <- i + 1; }
+    $var: $list[int64] result <- [];
+
+    $while (rem.len() > 0) {
+        $var: $list[int64] strand <- [rem[0]];
+        $var: $list[int64] next_rem <- [];
+        $var: uint64 r <- 1;
+        $while (r < rem.len()) {
+            $if (rem[r] >= strand[strand.len() - 1]) {
+                strand.push(rem[r]);
+            } $else {
+                next_rem.push(rem[r]);
+            }
+            r <- r + 1;
+        }
+        rem <- next_rem;
+
+        $var: $list[int64] merged <- [];
+        $var: uint64 p <- 0;
+        $var: uint64 q <- 0;
+        $while (p < result.len() && q < strand.len()) {
+            $if (result[p] <= strand[q]) {
+                merged.push(result[p]);
+                p <- p + 1;
+            } $else {
+                merged.push(strand[q]);
+                q <- q + 1;
+            }
+        }
+        $while (p < result.len()) { merged.push(result[p]); p <- p + 1; }
+        $while (q < strand.len()) { merged.push(strand[q]); q <- q + 1; }
+        result <- merged;
+    }
+
+    i <- 0;
+    $while (i < n) {
+        s[i] <- result[i];
+        i <- i + 1;
+    }
+}
+
+$struct: _DpBitonicItem {
+    uint64 val;
+    bool   is_pad;
+}
+
+$fn: _dp_bitonic_gt(a: _DpBitonicItem, b: _DpBitonicItem) -> bool {
+    $if (a.is_pad && !b.is_pad) { $ret true; }
+    $if (!a.is_pad && b.is_pad) { $ret false; }
+    $if (a.is_pad && b.is_pad) { $ret false; }
+    $ret a.val > b.val;
+}
+
+$fn: bitonic_sort_u64(s: &mut $list[uint64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 p2 <- 1;
+    $while (p2 < n) { p2 <- p2 << 1; }
+
+    $var: $list[_DpBitonicItem] work <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        work.push(_DpBitonicItem { val: s[i], is_pad: false });
+        i <- i + 1;
+    }
+    $while (i < p2) {
+        work.push(_DpBitonicItem { val: 0, is_pad: true });
+        i <- i + 1;
+    }
+
+    $var: uint64 k <- 2;
+    $var: uint64 steps <- 0;
+    $while (k <= p2) {
+        $var: uint64 j <- k >> 1;
+        $while (j > 0) {
+            i <- 0;
+            $while (i < p2) {
+                $var: uint64 ixj <- i ^ j;
+                $if (ixj > i) {
+                    $var: bool asc <- (i & k) == 0;
+                    $var: bool swap_needed <- false;
+                    $if (asc) {
+                        $if (_dp_bitonic_gt(work[i], work[ixj])) { swap_needed <- true; }
+                    } $else {
+                        $if (_dp_bitonic_gt(work[ixj], work[i])) { swap_needed <- true; }
+                    }
+                    $if (swap_needed) {
+                        $var: _DpBitonicItem tmp <- work[i];
+                        work[i] <- work[ixj];
+                        work[ixj] <- tmp;
+                    }
+                }
+                i <- i + 1;
+                steps <- steps + 1;
+                $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+            j <- j >> 1;
+        }
+        k <- k << 1;
+    }
+
+    i <- 0;
+    $while (i < n) {
+        s[i] <- work[i].val;
+        i <- i + 1;
+    }
+}
+
+$fn: batcher_odd_even_mergesort(s: &mut $list[uint64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 p2 <- 1;
+    $while (p2 < n) { p2 <- p2 << 1; }
+
+    $var: $list[_DpBitonicItem] work <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        work.push(_DpBitonicItem { val: s[i], is_pad: false });
+        i <- i + 1;
+    }
+    $while (i < p2) {
+        work.push(_DpBitonicItem { val: 0, is_pad: true });
+        i <- i + 1;
+    }
+
+    $var: uint64 p <- 1;
+    $var: uint64 steps <- 0;
+    $while (p < p2) {
+        $var: uint64 k <- p;
+        $while (k >= 1) {
+            $var: uint64 j <- k % p;
+            $while (j <= p2 - 1 - k) {
+                $var: uint64 off <- 0;
+                $while (off < k && j + off + k < p2) {
+                    $var: uint64 a <- j + off;
+                    $var: uint64 b <- a + k;
+                    $if ((a / (p << 1)) == (b / (p << 1))) {
+                        $if (_dp_bitonic_gt(work[a], work[b])) {
+                            $var: _DpBitonicItem tmp <- work[a];
+                            work[a] <- work[b];
+                            work[b] <- tmp;
+                        }
+                    }
+                    off <- off + 1;
+                    steps <- steps + 1;
+                    $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+                }
+                j <- j + (k << 1);
+            }
+            k <- k >> 1;
+        }
+        p <- p << 1;
+    }
+
+    i <- 0;
+    $while (i < n) {
+        s[i] <- work[i].val;
+        i <- i + 1;
+    }
+}
+
+$fn: _dp_ips4o_range(s: &mut $list[int64], lo: uint64, hi_excl: uint64) -> void {
+    $var: uint64 n <- hi_excl - lo;
+    $if (n <= 64) {
+        _dp_ins_i64(s, lo, hi_excl);
+        $ret;
+    }
+
+    # Oversample splitters across k=16 buckets (oversampling factor 8 => 128 samples)
+    $var: uint64 k_buckets <- 16;
+    $var: uint64 sample_cnt <- 128;
+    $if (sample_cnt > n) { sample_cnt <- n; }
+    $var: $list[int64] samples <- [];
+    $var: uint64 idx <- 0;
+    $while (idx < sample_cnt) {
+        $var: uint64 pos <- lo + ((idx * n) / sample_cnt);
+        samples.push(s[pos]);
+        idx <- idx + 1;
+    }
+    _dp_ins_i64(&mut samples, 0, samples.len());
+
+    $var: $list[int64] splitters <- [];
+    $var: uint64 b <- 1;
+    $while (b < k_buckets) {
+        $var: uint64 s_idx <- (b * samples.len()) / k_buckets;
+        splitters.push(samples[s_idx]);
+        b <- b + 1;
+    }
+
+    $var: bool all_same <- splitters[0] == splitters[splitters.len() - 1];
+    $if (all_same) {
+        # Equal-heavy range: 3-way partition around splitters[0]
+        $var: int64 piv <- splitters[0];
+        $var: uint64 lt <- lo;
+        $var: uint64 cur <- lo;
+        $var: uint64 gt <- hi_excl - 1;
+        $while (cur <= gt) {
+            $if (s[cur] < piv) {
+                _dp_swap_i64(s, lt, cur);
+                lt <- lt + 1;
+                cur <- cur + 1;
+            } $elif (s[cur] > piv) {
+                _dp_swap_i64(s, cur, gt);
+                $if (gt == 0) { $break; }
+                gt <- gt - 1;
+            } $else {
+                cur <- cur + 1;
+            }
+        }
+        $if (lt > lo) { _dp_ips4o_range(s, lo, lt); }
+        $if (gt + 1 < hi_excl) { _dp_ips4o_range(s, gt + 1, hi_excl); }
+        $ret;
+    }
+
+    $var: $list[$list[int64]] buckets <- [];
+    b <- 0;
+    $while (b < k_buckets) {
+        buckets.push([]);
+        b <- b + 1;
+    }
+
+    $var: uint64 i <- lo;
+    $while (i < hi_excl) {
+        $var: int64 x <- s[i];
+        $var: uint64 bl <- 0;
+        $var: uint64 bh <- splitters.len();
+        $while (bl < bh) {
+            $var: uint64 mid <- bl + ((bh - bl) >> 1);
+            $if (x < splitters[mid]) {
+                bh <- mid;
+            } $else {
+                bl <- mid + 1;
+            }
+        }
+        buckets[bl].push(x);
+        i <- i + 1;
+    }
+
+    $var: uint64 write_pos <- lo;
+    b <- 0;
+    $while (b < k_buckets) {
+        $var: uint64 blen <- buckets[b].len();
+        $if (blen > 0) {
+            $var: uint64 bstart <- write_pos;
+            $var: uint64 j <- 0;
+            $while (j < blen) {
+                s[write_pos] <- buckets[b][j];
+                write_pos <- write_pos + 1;
+                j <- j + 1;
+            }
+            $if (blen > 1 && blen < n) {
+                _dp_ips4o_range(s, bstart, write_pos);
+            } $elif (blen == n) {
+                _dp_ins_i64(s, bstart, write_pos);
+            }
+        }
+        b <- b + 1;
+    }
+}
+
+$fn: ips4o_sample_sort(s: &mut $list[int64]) -> void {
+    $if (s.len() < 2) { $ret; }
+    _dp_ips4o_range(s, 0, s.len());
+}
+
+# ASYNC: $handle[Result[SortMetrics, AlgoError]] in spec (§10)
+$fn: par_sort(s: &mut $list[int64], tc_name: str = "tc_default_bulk", stable: bool = false) -> Result[SortMetrics, AlgoError] {
+    $var: ParallelPoolRunner runner <- ParallelPoolRunner::new(tc_name, ALGO_DEFAULT_PAR_GRAIN as uint32);
+    $ret runner.sort_i64(s, stable);
+}
+
+$struct: _DpKWayNode {
+    int64  val;
+    uint64 run_idx;
+    uint64 elem_idx;
+}
+
+$fn: _dp_kway_sift_down(h: &mut $list[_DpKWayNode], idx_in: uint64) -> void {
+    $var: uint64 n <- h.len();
+    $var: uint64 idx <- idx_in;
+    $var: _DpKWayNode item <- h[idx];
+    $while ((idx << 1) + 1 < n) {
+        $var: uint64 c <- (idx << 1) + 1;
+        $var: uint64 r <- c + 1;
+        $if (r < n && h[r].val < h[c].val) { c <- r; }
+        $if (h[c].val < item.val) {
+            h[idx] <- h[c];
+            idx <- c;
+        } $else {
+            $break;
+        }
+    }
+    h[idx] <- item;
+}
+
+$fn: external_k_way_merge_sort(s: &mut $list[int64], chunk_size: uint64 = 64) -> Result[void, AlgoError] {
+    $if (chunk_size == 0) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret Result[void, AlgoError]::Ok(void); }
+
+    # Phase 1: Produce bounded RAM-slab sorted runs
+    $var: $list[$list[int64]] runs <- [];
+    $var: uint64 pos <- 0;
+    $while (pos < n) {
+        $var: uint64 end <- pos + chunk_size;
+        $if (end > n) { end <- n; }
+        $var: $list[int64] run <- [];
+        $var: uint64 i <- pos;
+        $while (i < end) {
+            run.push(s[i]);
+            i <- i + 1;
+        }
+        ips4o_sample_sort(&mut run);
+        runs.push(run);
+        pos <- end;
+        $yield;
+    }
+
+    # Phase 2: k-way Min-Heap merge across sorted runs
+    $var: $list[_DpKWayNode] heap <- [];
+    $var: uint64 r <- 0;
+    $while (r < runs.len()) {
+        $if (runs[r].len() > 0) {
+            heap.push(_DpKWayNode { val: runs[r][0], run_idx: r, elem_idx: 0 });
+        }
+        r <- r + 1;
+    }
+    $if (heap.len() > 1) {
+        $var: uint64 p <- heap.len() >> 1;
+        $while (p > 0) {
+            p <- p - 1;
+            _dp_kway_sift_down(&mut heap, p);
+        }
+    }
+
+    $var: uint64 out_pos <- 0;
+    $while (heap.len() > 0) {
+        $var: _DpKWayNode top <- heap[0];
+        s[out_pos] <- top.val;
+        out_pos <- out_pos + 1;
+        $var: uint64 nxt <- top.elem_idx + 1;
+        $if (nxt < runs[top.run_idx].len()) {
+            heap[0] <- _DpKWayNode {
+                val:      runs[top.run_idx][nxt],
+                run_idx:  top.run_idx,
+                elem_idx: nxt
+            };
+            _dp_kway_sift_down(&mut heap, 0);
+        } $else {
+            $var: uint64 last <- heap.len() - 1;
+            heap[0] <- heap[last];
+            heap.pop();
+            $if (heap.len() > 1) { _dp_kway_sift_down(&mut heap, 0); }
+        }
+        $if ((out_pos % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: topological_kahn_sort(num_nodes: uint64, edges: &$list[AlgoEdge]) -> Result[$list[uint64], AlgoError] {
+    $var: $list[uint64] indeg <- [];
+    $var: $list[$list[uint64]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < num_nodes) {
+        indeg.push(0);
+        adj.push([]);
+        i <- i + 1;
+    }
+
+    $var: uint64 e <- 0;
+    $while (e < edges.len()) {
+        $var: uint64 u <- edges[e].u;
+        $var: uint64 v <- edges[e].v;
+        $if (u >= num_nodes || v >= num_nodes) {
+            $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        adj[u].push(v);
+        indeg[v] <- indeg[v] + 1;
+        e <- e + 1;
+    }
+
+    $var: $list[uint64] queue <- [];
+    i <- 0;
+    $while (i < num_nodes) {
+        $if (indeg[i] == 0) { queue.push(i); }
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] order <- [];
+    $var: uint64 q_head <- 0;
+    $while (q_head < queue.len()) {
+        $var: uint64 u <- queue[q_head];
+        q_head <- q_head + 1;
+        order.push(u);
+        $var: uint64 k <- 0;
+        $while (k < adj[u].len()) {
+            $var: uint64 v <- adj[u][k];
+            indeg[v] <- indeg[v] - 1;
+            $if (indeg[v] == 0) { queue.push(v); }
+            k <- k + 1;
+        }
+        $if ((q_head % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    $if (order.len() != num_nodes) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_GRAPH_HAS_CYCLE);
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(order);
+}
+
+# ============================================================================
+# SECTION 4: SMOKE TEST
+# ============================================================================
+
+$fn: _dp_sorted_i64(s: &$list[int64]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < s.len()) {
+        $if (s[i - 1] > s[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _dp_sorted_u64(s: &$list[uint64]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < s.len()) {
+        $if (s[i - 1] > s[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _dp_sorted_f64(s: &$list[float64]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < s.len()) {
+        $if (algo_total_order_f64(s[i - 1], s[i]) == AlgoOrdering::Greater) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: sort_distribution_parallel_smoke_test() -> bool {
+    $var: $list[int64] c_in <- [5, -1, 3, 5, 0, -2, 3, 1];
+    $var: bool c_ok <- false;
+    $match: counting_sort_range(&mut c_in, -2, 5) {
+        Result[void, AlgoError]::Ok(_) => { c_ok <- _dp_sorted_i64(&c_in); },
+        Result[void, AlgoError]::Err(_) => {}
+    }
+
+    $var: $list[int64] p_in <- [8, 3, 2, 7, 4, 6, 8, 1];
+    $var: bool p_ok <- false;
+    $match: pigeonhole_sort(&mut p_in) {
+        Result[void, AlgoError]::Ok(_) => { p_ok <- _dp_sorted_i64(&p_in); },
+        Result[void, AlgoError]::Err(_) => {}
+    }
+
+    $var: $list[uint64] u1 <- [0xFFFFFFFFFFFFFFFF, 42, 0, 9999999, 17, 1024, 5];
+    $var: $list[uint64] u2 <- [0xFFFFFFFFFFFFFFFF, 42, 0, 9999999, 17, 1024, 5];
+    $var: $list[uint64] u3 <- [0xFFFFFFFFFFFFFFFF, 42, 0, 9999999, 17, 1024, 5];
+    $var: $list[uint64] u4 <- [0xFFFFFFFFFFFFFFFF, 42, 0, 9999999, 17, 1024, 5];
+    $var: $list[uint64] u5 <- [0xFFFFFFFFFFFFFFFF, 42, 0, 9999999, 17, 1024, 5];
+    $var: $list[uint64] u6 <- [0xFFFFFFFFFFFFFFFF, 42, 0, 9999999, 17, 1024, 5];
+
+    radix_sort_lsd_u64(&mut u1);
+    radix_sort_msd_u64(&mut u2);
+    ska_sort_u64(&mut u3);
+    american_flag_sort_u64(&mut u4);
+    bitonic_sort_u64(&mut u5);
+    batcher_odd_even_mergesort(&mut u6);
+
+    $var: $list[float64] fb <- [0.78, 0.17, 0.39, 0.26, 0.72, 0.94, 0.21, 0.12, 0.23, 0.68];
+    $var: bool bk_ok <- false;
+    $match: bucket_sort_f64(&mut fb, 0.0, 1.0) {
+        Result[void, AlgoError]::Ok(_) => { bk_ok <- _dp_sorted_f64(&fb); },
+        Result[void, AlgoError]::Err(_) => {}
+    }
+
+    $var: $list[float64] ff <- [9.5, -0.0, 0.0, 3.1, -4.2, 7.7, 1.2];
+    $var: bool fl_ok <- false;
+    $match: flashsort_f64(&mut ff) {
+        Result[void, AlgoError]::Ok(_) => { fl_ok <- _dp_sorted_f64(&ff); },
+        Result[void, AlgoError]::Err(_) => {}
+    }
+
+    $var: $list[int64] sp <- [40, -10, 5, 99, -50, 0, 12, 7, -3, 18];
+    $var: $list[int64] st <- [40, -10, 5, 99, -50, 0, 12, 7, -3, 18];
+    $var: $list[int64] ip <- [40, -10, 5, 99, -50, 0, 12, 7, -3, 18];
+    $var: $list[int64] ps <- [40, -10, 5, 99, -50, 0, 12, 7, -3, 18];
+    $var: $list[int64] ek <- [40, -10, 5, 99, -50, 0, 12, 7, -3, 18];
+
+    spreadsort_i64(&mut sp);
+    strand_sort_i64(&mut st);
+    ips4o_sample_sort(&mut ip);
+
+    $var: bool par_ok <- false;
+    $match: par_sort(&mut ps, "tc_default_bulk", true) {
+        Result[SortMetrics, AlgoError]::Ok(_) => { par_ok <- _dp_sorted_i64(&ps); },
+        Result[SortMetrics, AlgoError]::Err(_) => {}
+    }
+    $var: bool ext_ok <- false;
+    $match: external_k_way_merge_sort(&mut ek, 3) {
+        Result[void, AlgoError]::Ok(_) => { ext_ok <- _dp_sorted_i64(&ek); },
+        Result[void, AlgoError]::Err(_) => {}
+    }
+
+    $var: SortNetwork4 net4 <- SortNetwork4::new();
+    $var: (int64, int64, int64, int64) n4 <- net4.sort4_i64(4, 1, 3, 2);
+    $var: SortNetwork8 net8 <- SortNetwork8::new();
+    $var: $list[int64] n8_arr <- [8, 3, 6, 1, 7, 2, 5, 4];
+    $var: bool n8_ok <- false;
+    $match: net8.sort8_slice_i64(&mut n8_arr, 0) {
+        Result[void, AlgoError]::Ok(_) => { n8_ok <- _dp_sorted_i64(&n8_arr); },
+        Result[void, AlgoError]::Err(_) => {}
+    }
+
+    $var: $list[AlgoEdge] dag <- [
+        AlgoEdge { u: 0, v: 2, weight: 1.0 },
+        AlgoEdge { u: 1, v: 2, weight: 1.0 },
+        AlgoEdge { u: 2, v: 3, weight: 1.0 }
+    ];
+    $var: bool topo_ok <- false;
+    $match: topological_kahn_sort(4, &dag) {
+        Result[$list[uint64], AlgoError]::Ok(ord) => {
+            topo_ok <- (ord.len() == 4) && (ord[2] == 2) && (ord[3] == 3);
+        },
+        Result[$list[uint64], AlgoError]::Err(_) => {}
+    }
+
+    $ret c_ok && p_ok
+        && _dp_sorted_u64(&u1) && _dp_sorted_u64(&u2) && _dp_sorted_u64(&u3)
+        && _dp_sorted_u64(&u4) && _dp_sorted_u64(&u5) && _dp_sorted_u64(&u6)
+        && bk_ok && fl_ok && _dp_sorted_i64(&sp) && _dp_sorted_i64(&st)
+        && _dp_sorted_i64(&ip) && par_ok && ext_ok
+        && (n4.0 == 1 && n4.1 == 2 && n4.2 == 3 && n4.3 == 4) && n8_ok && topo_ok;
+}
+
+$export: $all;

@@ -1,0 +1,811 @@
+$lang: 6;
+# ============================================================================
+# VETRA SPARSE MATRIX FORMATS (graph_sparse/sparse_matrix.vtra)
+# Spec: docs/conventions/dsa-containers-and-algorithms-conventions.md (§1.8)
+# Containers: CsrMatrix[T], CscMatrix[T], CooMatrix[T], DokMatrix[T], LilMatrix[T]
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: CsrMatrix[T] & CscMatrix[T] & CooMatrix[T] STRUCT DEFINITIONS
+# ============================================================================
+
+$struct: CsrMatrix[T] {
+    uint64        rows;
+    uint64        cols;
+    $list[uint64] indptr;
+    $list[uint64] indices;
+    $list[T]      data;
+}
+
+$struct: CscMatrix[T] {
+    uint64        rows;
+    uint64        cols;
+    $list[uint64] col_ptr;
+    $list[uint64] row_idx;
+    $list[T]      data;
+}
+
+$struct: CooMatrix[T] {
+    uint64        rows;
+    uint64        cols;
+    $list[uint64] row_idx;
+    $list[uint64] col_idx;
+    $list[T]      vals;
+}
+
+# ============================================================================
+# SECTION 2: CsrMatrix[T] IMPLEMENTATION
+# ============================================================================
+
+$impl: CsrMatrix[T] {
+    $fn: new(rows: uint64, cols: uint64, indptr: $list[uint64], indices: $list[uint64], data: $list[T]) -> Result[CsrMatrix[T], GraphStoreError] {
+        $if (indptr.len() != rows + 1 || indices.len() != data.len()) {
+            $ret Result[CsrMatrix[T], GraphStoreError]::Err(GraphStoreError::ERR_GRAPH_STORE_UNSORTED_INPUT);
+        }
+        $ret Result[CsrMatrix[T], GraphStoreError]::Ok(CsrMatrix[T] {
+            rows: rows,
+            cols: cols,
+            indptr: indptr,
+            indices: indices,
+            data: data
+        });
+    }
+
+    $fn: zeros(rows: uint64, cols: uint64) -> CsrMatrix[T] {
+        $var: $list[uint64] ptr <- [];
+        $var: uint64 i <- 0;
+        $while (i <= rows) { ptr.push(0); i <- i + 1; }
+        $ret CsrMatrix[T] { rows: rows, cols: cols, indptr: ptr, indices: [], data: [] };
+    }
+
+    $mtd: nnz() -> uint64 {
+        $ret $cslf.data.len();
+    }
+
+    $mtd: get(r: uint64, c: uint64) -> Option[T] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) { $ret Option[T]::None; }
+        $var: uint64 p <- $cslf.indptr[r];
+        $var: uint64 end <- $cslf.indptr[r + 1];
+        $while (p < end) {
+            $if ($cslf.indices[p] == c) {
+                $ret Option[T]::Some($cslf.data[p]);
+            }
+            p <- p + 1;
+        }
+        $ret Option[T]::None;
+    }
+
+    $mtd: spmv(x: &$list[T]) -> Result[$list[T], DataStructureError] {
+        $if (x.len() != $cslf.cols) {
+            $ret Result[$list[T], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: $list[T] y <- [];
+        $if ($cslf.rows == 0 || $cslf.cols == 0) {
+            $ret Result[$list[T], DataStructureError]::Ok(y);
+        }
+        $var: T zero_t <- x[0] - x[0];
+        $var: uint64 r <- 0;
+        $while (r < $cslf.rows) {
+            $var: T acc <- zero_t;
+            $var: uint64 p <- $cslf.indptr[r];
+            $var: uint64 end <- $cslf.indptr[r + 1];
+            $while (p < end) {
+                acc <- acc + ($cslf.data[p] * x[$cslf.indices[p]]);
+                p <- p + 1;
+            }
+            y.push(acc);
+            r <- r + 1;
+        }
+        $ret Result[$list[T], DataStructureError]::Ok(y);
+    }
+
+    $mtd: transpose_to_csc() -> CscMatrix[T] {
+        # Transpose A^T stored in CSC has identical buffers to A stored in CSR
+        $var: $list[uint64] cp <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.indptr.len()) { cp.push($cslf.indptr[i]); i <- i + 1; }
+        $var: $list[uint64] ri <- [];
+        $var: $list[T] d <- [];
+        $var: uint64 j <- 0;
+        $while (j < $cslf.indices.len()) {
+            ri.push($cslf.indices[j]);
+            d.push($cslf.data[j]);
+            j <- j + 1;
+        }
+        $ret CscMatrix[T] {
+            rows: $cslf.cols,
+            cols: $cslf.rows,
+            col_ptr: cp,
+            row_idx: ri,
+            data: d
+        };
+    }
+
+    $mtd: to_coo() -> CooMatrix[T] {
+        $var: $list[uint64] r_idx <- [];
+        $var: $list[uint64] c_idx <- [];
+        $var: $list[T] vals <- [];
+        $var: uint64 r <- 0;
+        $while (r < $cslf.rows) {
+            $var: uint64 p <- $cslf.indptr[r];
+            $var: uint64 end <- $cslf.indptr[r + 1];
+            $while (p < end) {
+                r_idx.push(r);
+                c_idx.push($cslf.indices[p]);
+                vals.push($cslf.data[p]);
+                p <- p + 1;
+            }
+            r <- r + 1;
+        }
+        $ret CooMatrix[T] {
+            rows: $cslf.rows,
+            cols: $cslf.cols,
+            row_idx: r_idx,
+            col_idx: c_idx,
+            vals: vals
+        };
+    }
+}
+
+# ============================================================================
+# SECTION 3: CscMatrix[T] IMPLEMENTATION
+# ============================================================================
+
+$impl: CscMatrix[T] {
+    $fn: new(rows: uint64, cols: uint64, col_ptr: $list[uint64], row_idx: $list[uint64], data: $list[T]) -> Result[CscMatrix[T], GraphStoreError] {
+        $if (col_ptr.len() != cols + 1 || row_idx.len() != data.len()) {
+            $ret Result[CscMatrix[T], GraphStoreError]::Err(GraphStoreError::ERR_GRAPH_STORE_UNSORTED_INPUT);
+        }
+        $ret Result[CscMatrix[T], GraphStoreError]::Ok(CscMatrix[T] {
+            rows: rows,
+            cols: cols,
+            col_ptr: col_ptr,
+            row_idx: row_idx,
+            data: data
+        });
+    }
+
+    $fn: zeros(rows: uint64, cols: uint64) -> CscMatrix[T] {
+        $var: $list[uint64] cp <- [];
+        $var: uint64 i <- 0;
+        $while (i <= cols) { cp.push(0); i <- i + 1; }
+        $ret CscMatrix[T] { rows: rows, cols: cols, col_ptr: cp, row_idx: [], data: [] };
+    }
+
+    $mtd: nnz() -> uint64 {
+        $ret $cslf.data.len();
+    }
+
+    $mtd: get(r: uint64, c: uint64) -> Option[T] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) { $ret Option[T]::None; }
+        $var: uint64 p <- $cslf.col_ptr[c];
+        $var: uint64 end <- $cslf.col_ptr[c + 1];
+        $while (p < end) {
+            $if ($cslf.row_idx[p] == r) {
+                $ret Option[T]::Some($cslf.data[p]);
+            }
+            p <- p + 1;
+        }
+        $ret Option[T]::None;
+    }
+
+    $mtd: spmv_t(x: &$list[T]) -> Result[$list[T], DataStructureError] {
+        # Computes y = A^T * x in O(nnz) contiguous column dot products
+        $if (x.len() != $cslf.rows) {
+            $ret Result[$list[T], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: $list[T] y <- [];
+        $if ($cslf.rows == 0 || $cslf.cols == 0) {
+            $ret Result[$list[T], DataStructureError]::Ok(y);
+        }
+        $var: T zero_t <- x[0] - x[0];
+        $var: uint64 c <- 0;
+        $while (c < $cslf.cols) {
+            $var: T acc <- zero_t;
+            $var: uint64 p <- $cslf.col_ptr[c];
+            $var: uint64 end <- $cslf.col_ptr[c + 1];
+            $while (p < end) {
+                acc <- acc + ($cslf.data[p] * x[$cslf.row_idx[p]]);
+                p <- p + 1;
+            }
+            y.push(acc);
+            c <- c + 1;
+        }
+        $ret Result[$list[T], DataStructureError]::Ok(y);
+    }
+
+    $mtd: to_csr() -> CsrMatrix[T] {
+        $var: uint64 n_nz <- $cslf.data.len();
+        $var: $list[uint64] indptr <- [];
+        $var: $list[uint64] next_pos <- [];
+        $var: uint64 r <- 0;
+        $while (r <= $cslf.rows) {
+            indptr.push(0);
+            r <- r + 1;
+        }
+        $var: uint64 k <- 0;
+        $while (k < n_nz) {
+            $var: uint64 row <- $cslf.row_idx[k];
+            indptr[row + 1] <- indptr[row + 1] + 1;
+            k <- k + 1;
+        }
+        $var: uint64 r2 <- 0;
+        $while (r2 < $cslf.rows) {
+            indptr[r2 + 1] <- indptr[r2 + 1] + indptr[r2];
+            next_pos.push(indptr[r2]);
+            r2 <- r2 + 1;
+        }
+        $var: $list[uint64] indices <- [];
+        $var: $list[T] out_data <- [];
+        $if (n_nz > 0) {
+            $var: T init_t <- $cslf.data[0];
+            $var: uint64 z <- 0;
+            $while (z < n_nz) {
+                indices.push(0);
+                out_data.push(init_t);
+                z <- z + 1;
+            }
+        }
+        # Iterating c ascending guarantees sorted column indices within every CSR row
+        $var: uint64 c <- 0;
+        $while (c < $cslf.cols) {
+            $var: uint64 p <- $cslf.col_ptr[c];
+            $var: uint64 end <- $cslf.col_ptr[c + 1];
+            $while (p < end) {
+                $var: uint64 row2 <- $cslf.row_idx[p];
+                $var: uint64 dst <- next_pos[row2];
+                indices[dst] <- c;
+                out_data[dst] <- $cslf.data[p];
+                next_pos[row2] <- dst + 1;
+                p <- p + 1;
+            }
+            c <- c + 1;
+        }
+        $ret CsrMatrix[T] {
+            rows: $cslf.rows,
+            cols: $cslf.cols,
+            indptr: indptr,
+            indices: indices,
+            data: out_data
+        };
+    }
+}
+
+# ============================================================================
+# SECTION 4: CooMatrix[T] IMPLEMENTATION
+# ============================================================================
+
+$impl: CooMatrix[T] {
+    $fn: new(rows: uint64, cols: uint64) -> CooMatrix[T] {
+        $ret CooMatrix[T] {
+            rows: rows,
+            cols: cols,
+            row_idx: [],
+            col_idx: [],
+            vals: []
+        };
+    }
+
+    $mtd: nnz() -> uint64 {
+        $ret $cslf.vals.len();
+    }
+
+    $mtd: push_triple(r: uint64, c: uint64, val: T) -> Result[void, DataStructureError] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $cslf.row_idx.push(r);
+        $cslf.col_idx.push(c);
+        $cslf.vals.push(val);
+        $ret Result[void, DataStructureError]::Ok(());
+    }
+
+    $mtd: _sort_perm(perm: &$list[uint64], lo: uint64, hi: uint64, by_col_major: bool) -> void {
+        $if (hi - lo <= 1) { $ret; }
+        $var: uint64 mid <- lo + ((hi - lo) / 2);
+        $cslf._sort_perm(perm, lo, mid, by_col_major);
+        $cslf._sort_perm(perm, mid, hi, by_col_major);
+        $var: $list[uint64] tmp <- [];
+        $var: uint64 i <- lo;
+        $var: uint64 j <- mid;
+        $while (i < mid && j < hi) {
+            $var: uint64 ia <- perm[i];
+            $var: uint64 ib <- perm[j];
+            $var: bool take_left <- false;
+            $if (!by_col_major) {
+                take_left <- $cslf.row_idx[ia] < $cslf.row_idx[ib]
+                  || ($cslf.row_idx[ia] == $cslf.row_idx[ib] && $cslf.col_idx[ia] <= $cslf.col_idx[ib]);
+            } $else {
+                take_left <- $cslf.col_idx[ia] < $cslf.col_idx[ib]
+                  || ($cslf.col_idx[ia] == $cslf.col_idx[ib] && $cslf.row_idx[ia] <= $cslf.row_idx[ib]);
+            }
+            $if (take_left) {
+                tmp.push(ia);
+                i <- i + 1;
+            } $else {
+                tmp.push(ib);
+                j <- j + 1;
+            }
+        }
+        $while (i < mid) { tmp.push(perm[i]); i <- i + 1; }
+        $while (j < hi) { tmp.push(perm[j]); j <- j + 1; }
+        $var: uint64 k <- 0;
+        $while (k < tmp.len()) {
+            perm[lo + k] <- tmp[k];
+            k <- k + 1;
+        }
+    }
+
+    $mtd: sum_duplicates() -> void {
+        $var: uint64 n <- $cslf.vals.len();
+        $if (n <= 1) { $ret; }
+        $var: $list[uint64] perm <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { perm.push(i); i <- i + 1; }
+        $cslf._sort_perm(&perm, 0, n, false);
+
+        $var: $list[uint64] out_r <- [];
+        $var: $list[uint64] out_c <- [];
+        $var: $list[T] out_v <- [];
+
+        $var: uint64 first <- perm[0];
+        $var: uint64 cur_r <- $cslf.row_idx[first];
+        $var: uint64 cur_c <- $cslf.col_idx[first];
+        $var: T cur_v <- $cslf.vals[first];
+
+        $var: uint64 k <- 1;
+        $while (k < n) {
+            $var: uint64 idx <- perm[k];
+            $var: uint64 nr <- $cslf.row_idx[idx];
+            $var: uint64 nc <- $cslf.col_idx[idx];
+            $if (nr == cur_r && nc == cur_c) {
+                cur_v <- cur_v + $cslf.vals[idx];
+            } $else {
+                out_r.push(cur_r);
+                out_c.push(cur_c);
+                out_v.push(cur_v);
+                cur_r <- nr;
+                cur_c <- nc;
+                cur_v <- $cslf.vals[idx];
+            }
+            k <- k + 1;
+        }
+        out_r.push(cur_r);
+        out_c.push(cur_c);
+        out_v.push(cur_v);
+
+        $cslf.row_idx <- out_r;
+        $cslf.col_idx <- out_c;
+        $cslf.vals <- out_v;
+    }
+
+    $mtd: to_csr() -> CsrMatrix[T] {
+        $cslf.sum_duplicates();
+        $var: $list[uint64] indptr <- [];
+        $var: uint64 r <- 0;
+        $while (r <= $cslf.rows) { indptr.push(0); r <- r + 1; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.row_idx.len()) {
+            indptr[$cslf.row_idx[i] + 1] <- indptr[$cslf.row_idx[i] + 1] + 1;
+            i <- i + 1;
+        }
+        $var: uint64 r2 <- 0;
+        $while (r2 < $cslf.rows) {
+            indptr[r2 + 1] <- indptr[r2 + 1] + indptr[r2];
+            r2 <- r2 + 1;
+        }
+        $ret CsrMatrix[T] {
+            rows: $cslf.rows,
+            cols: $cslf.cols,
+            indptr: indptr,
+            indices: $cslf.col_idx,
+            data: $cslf.vals
+        };
+    }
+
+    $mtd: to_csc() -> CscMatrix[T] {
+        $cslf.sum_duplicates();
+        $var: uint64 n <- $cslf.vals.len();
+        $var: $list[uint64] perm <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { perm.push(i); i <- i + 1; }
+        $if (n > 1) {
+            $cslf._sort_perm(&perm, 0, n, true);
+        }
+        $var: $list[uint64] col_ptr <- [];
+        $var: uint64 c <- 0;
+        $while (c <= $cslf.cols) { col_ptr.push(0); c <- c + 1; }
+        $var: $list[uint64] r_out <- [];
+        $var: $list[T] d_out <- [];
+        $var: uint64 k <- 0;
+        $while (k < n) {
+            $var: uint64 idx <- perm[k];
+            $var: uint64 col <- $cslf.col_idx[idx];
+            col_ptr[col + 1] <- col_ptr[col + 1] + 1;
+            r_out.push($cslf.row_idx[idx]);
+            d_out.push($cslf.vals[idx]);
+            k <- k + 1;
+        }
+        $var: uint64 c2 <- 0;
+        $while (c2 < $cslf.cols) {
+            col_ptr[c2 + 1] <- col_ptr[c2 + 1] + col_ptr[c2];
+            c2 <- c2 + 1;
+        }
+        $ret CscMatrix[T] {
+            rows: $cslf.rows,
+            cols: $cslf.cols,
+            col_ptr: col_ptr,
+            row_idx: r_out,
+            data: d_out
+        };
+    }
+}
+
+# ============================================================================
+# SECTION 5: DokMatrix[T] (Dictionary of Keys (r, c) -> val via Robin Hood Hash)
+# ============================================================================
+
+$struct: _DokSlot[T] {
+    uint64    row;
+    uint64    col;
+    Option[T] val;
+    int64     dist;
+}
+
+$struct: DokMatrix[T] {
+    uint64           rows;
+    uint64           cols;
+    $list[_DokSlot[T]] table;
+    uint64           cap_pow2;
+    uint64           count;
+    SplitMix64Hasher hasher;
+}
+
+$impl: DokMatrix[T] {
+    $fn: new(rows: uint64, cols: uint64) -> DokMatrix[T] {
+        $var: uint64 cap <- 16;
+        $var: $list[_DokSlot[T]] tbl <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            tbl.push(_DokSlot[T] { row: 0, col: 0, val: Option[T]::None, dist: -1 });
+            i <- i + 1;
+        }
+        $ret DokMatrix[T] {
+            rows: rows,
+            cols: cols,
+            table: tbl,
+            cap_pow2: cap,
+            count: 0,
+            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+        };
+    }
+
+    $mtd: nnz() -> uint64 {
+        $ret $cslf.count;
+    }
+
+    $mtd: _hash_rc(r: uint64, c: uint64) -> uint64 {
+        $var: uint64 h1 <- $cslf.hasher.hash_u64(r);
+        $var: uint64 h2 <- $cslf.hasher.hash_u64(c ^ 0x517CC1B727220A95);
+        $ret $cslf.hasher.hash_u64(h1 ^ (h2 * 0x9E3779B97F4A7C15));
+    }
+
+    $mtd: _insert_slot(r: uint64, c: uint64, v: Option[T]) -> bool {
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 idx <- $cslf._hash_rc(r, c) & mask;
+        $var: uint64 cur_r <- r;
+        $var: uint64 cur_c <- c;
+        $var: Option[T] cur_v <- v;
+        $var: int64 d <- 0;
+
+        $while (true) {
+            $var: _DokSlot[T] sl <- $cslf.table[idx];
+            $if (sl.dist < 0) {
+                $cslf.table[idx] <- _DokSlot[T] { row: cur_r, col: cur_c, val: cur_v, dist: d };
+                $ret true;
+            }
+            $if (sl.row == cur_r && sl.col == cur_c) {
+                $cslf.table[idx].val <- cur_v;
+                $ret false;
+            }
+            $if (sl.dist < d) {
+                $cslf.table[idx] <- _DokSlot[T] { row: cur_r, col: cur_c, val: cur_v, dist: d };
+                cur_r <- sl.row;
+                cur_c <- sl.col;
+                cur_v <- sl.val;
+                d <- sl.dist;
+            }
+            idx <- (idx + 1) & mask;
+            d <- d + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: _rehash(new_cap: uint64) -> void {
+        $var: $list[_DokSlot[T]] old <- $cslf.table;
+        $var: $list[_DokSlot[T]] nxt <- [];
+        $var: uint64 i <- 0;
+        $while (i < new_cap) {
+            nxt.push(_DokSlot[T] { row: 0, col: 0, val: Option[T]::None, dist: -1 });
+            i <- i + 1;
+        }
+        $cslf.table <- nxt;
+        $cslf.cap_pow2 <- new_cap;
+        $var: uint64 k <- 0;
+        $while (k < old.len()) {
+            $if (old[k].dist >= 0) {
+                $cslf._insert_slot(old[k].row, old[k].col, old[k].val);
+            }
+            k <- k + 1;
+        }
+    }
+
+    $mtd: set(r: uint64, c: uint64, val: T) -> Result[void, DataStructureError] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $if (($cslf.count + 1) * 4 >= $cslf.cap_pow2 * 3) {
+            $cslf._rehash($cslf.cap_pow2 * 2);
+        }
+        $if ($cslf._insert_slot(r, c, Option[T]::Some(val))) {
+            $cslf.count <- $cslf.count + 1;
+        }
+        $ret Result[void, DataStructureError]::Ok(());
+    }
+
+    $mtd: get(r: uint64, c: uint64) -> Option[T] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) { $ret Option[T]::None; }
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 idx <- $cslf._hash_rc(r, c) & mask;
+        $var: int64 d <- 0;
+        $while (true) {
+            $var: _DokSlot[T] sl <- $cslf.table[idx];
+            $if (sl.dist < 0 || d > sl.dist) {
+                $ret Option[T]::None;
+            }
+            $if (sl.row == r && sl.col == c) {
+                $ret sl.val;
+            }
+            idx <- (idx + 1) & mask;
+            d <- d + 1;
+        }
+        $ret Option[T]::None;
+    }
+
+    $mtd: erase(r: uint64, c: uint64) -> bool {
+        $if (r >= $cslf.rows || c >= $cslf.cols) { $ret false; }
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 idx <- $cslf._hash_rc(r, c) & mask;
+        $var: int64 d <- 0;
+        $while (true) {
+            $var: _DokSlot[T] sl <- $cslf.table[idx];
+            $if (sl.dist < 0 || d > sl.dist) { $ret false; }
+            $if (sl.row == r && sl.col == c) {
+                # Tombstone-free backward-shift deletion
+                $var: uint64 cur <- idx;
+                $while (true) {
+                    $var: uint64 nxt <- (cur + 1) & mask;
+                    $var: _DokSlot[T] nsl <- $cslf.table[nxt];
+                    $if (nsl.dist <= 0) {
+                        $cslf.table[cur] <- _DokSlot[T] { row: 0, col: 0, val: Option[T]::None, dist: -1 };
+                        $cslf.count <- $cslf.count - 1;
+                        $ret true;
+                    }
+                    $cslf.table[cur] <- _DokSlot[T] {
+                        row: nsl.row,
+                        col: nsl.col,
+                        val: nsl.val,
+                        dist: nsl.dist - 1
+                    };
+                    cur <- nxt;
+                }
+            }
+            idx <- (idx + 1) & mask;
+            d <- d + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: to_coo() -> CooMatrix[T] {
+        $var: CooMatrix[T] coo <- CooMatrix[T]::new($cslf.rows, $cslf.cols);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.table.len()) {
+            $var: _DokSlot[T] sl <- $cslf.table[i];
+            $if (sl.dist >= 0) {
+                $match: sl.val {
+                    Option[T]::Some(v) => { coo.push_triple(sl.row, sl.col, v); },
+                    Option[T]::None => {}
+                }
+            }
+            i <- i + 1;
+        }
+        $ret coo;
+    }
+
+    $mtd: to_csr() -> CsrMatrix[T] {
+        $var: CooMatrix[T] coo <- $cslf.to_coo();
+        $ret coo.to_csr();
+    }
+}
+
+# ============================================================================
+# SECTION 6: LilMatrix[T] (Row-Indexed Sorted List-of-Lists)
+# ============================================================================
+
+$struct: _LilEntry[T] {
+    uint64 col;
+    T      val;
+}
+
+$struct: LilMatrix[T] {
+    uint64                  rows;
+    uint64                  cols;
+    $list[$list[_LilEntry[T]]] row_lists;
+    uint64                  count;
+}
+
+$impl: LilMatrix[T] {
+    $fn: new(rows: uint64, cols: uint64) -> LilMatrix[T] {
+        $var: $list[$list[_LilEntry[T]]] rls <- [];
+        $var: uint64 i <- 0;
+        $while (i < rows) { rls.push([]); i <- i + 1; }
+        $ret LilMatrix[T] {
+            rows: rows,
+            cols: cols,
+            row_lists: rls,
+            count: 0
+        };
+    }
+
+    $mtd: nnz() -> uint64 {
+        $ret $cslf.count;
+    }
+
+    $mtd: set(r: uint64, c: uint64, val: T) -> Result[void, DataStructureError] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.row_lists[r].len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mc <- $cslf.row_lists[r][mid].col;
+            $if (mc == c) {
+                $cslf.row_lists[r][mid].val <- val;
+                $ret Result[void, DataStructureError]::Ok(());
+            }
+            $if (mc < c) { lo <- mid + 1; }
+            $else { hi <- mid; }
+        }
+        $cslf.row_lists[r].push(_LilEntry[T] { col: c, val: val });
+        $var: uint64 p <- $cslf.row_lists[r].len() - 1;
+        $while (p > lo) {
+            $cslf.row_lists[r][p] <- $cslf.row_lists[r][p - 1];
+            p <- p - 1;
+        }
+        $cslf.row_lists[r][lo] <- _LilEntry[T] { col: c, val: val };
+        $cslf.count <- $cslf.count + 1;
+        $ret Result[void, DataStructureError]::Ok(());
+    }
+
+    $mtd: get(r: uint64, c: uint64) -> Option[T] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) { $ret Option[T]::None; }
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.row_lists[r].len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mc <- $cslf.row_lists[r][mid].col;
+            $if (mc == c) { $ret Option[T]::Some($cslf.row_lists[r][mid].val); }
+            $if (mc < c) { lo <- mid + 1; }
+            $else { hi <- mid; }
+        }
+        $ret Option[T]::None;
+    }
+
+    $mtd: to_csr() -> CsrMatrix[T] {
+        $var: $list[uint64] indptr <- [0];
+        $var: $list[uint64] indices <- [];
+        $var: $list[T] data <- [];
+        $var: uint64 r <- 0;
+        $while (r < $cslf.rows) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.row_lists[r].len()) {
+                indices.push($cslf.row_lists[r][i].col);
+                data.push($cslf.row_lists[r][i].val);
+                i <- i + 1;
+            }
+            indptr.push(indices.len());
+            r <- r + 1;
+        }
+        $ret CsrMatrix[T] {
+            rows: $cslf.rows,
+            cols: $cslf.cols,
+            indptr: indptr,
+            indices: indices,
+            data: data
+        };
+    }
+}
+
+# ============================================================================
+# SECTION 7: SMOKE TEST
+# ============================================================================
+
+$fn: graph_sparse_matrix_smoke_test() -> bool {
+    # 1. CooMatrix[float64] with duplicate merge -> CsrMatrix & CscMatrix
+    $var: CooMatrix[float64] coo <- CooMatrix[float64]::new(3, 3);
+    coo.push_triple(0, 0, 2.0);
+    coo.push_triple(0, 0, 1.0);
+    coo.push_triple(0, 2, 4.0);
+    coo.push_triple(2, 1, 5.0);
+    coo.sum_duplicates();
+    $var: CsrMatrix[float64] csr <- coo.to_csr();
+    $var: bool csr_get_ok <- false;
+    $match: csr.get(0, 0) {
+        Option[float64]::Some(v) => { csr_get_ok <- v == 3.0; },
+        Option[float64]::None => {}
+    }
+    $var: $list[float64] x <- [2.0, 3.0, 1.0];
+    $var: bool spmv_ok <- false;
+    $match: csr.spmv(&x) {
+        Result[$list[float64], DataStructureError]::Ok(y) => {
+            spmv_ok <- y.len() == 3 && y[0] == 10.0 && y[1] == 0.0 && y[2] == 15.0;
+        },
+        Result[$list[float64], DataStructureError]::Err(_) => {}
+    }
+    $var: CscMatrix[float64] csc_t <- csr.transpose_to_csc();
+    $var: CooMatrix[float64] back_coo <- csr.to_coo();
+    $var: bool coo_csr_ok <- coo.nnz() == 3 && csr.nnz() == 3 && csr_get_ok && spmv_ok
+      && csc_t.nnz() == 3 && back_coo.nnz() == 3;
+
+    # 2. CscMatrix[float64] -> spmv_t -> to_csr
+    $var: CscMatrix[float64] csc <- coo.to_csc();
+    $var: bool csc_get_ok <- false;
+    $match: csc.get(2, 1) {
+        Option[float64]::Some(v2) => { csc_get_ok <- v2 == 5.0; },
+        Option[float64]::None => {}
+    }
+    $var: bool spmv_t_ok <- false;
+    $match: csc.spmv_t(&x) {
+        Result[$list[float64], DataStructureError]::Ok(yt) => {
+            spmv_t_ok <- yt.len() == 3 && yt[0] == 6.0 && yt[1] == 5.0 && yt[2] == 8.0;
+        },
+        Result[$list[float64], DataStructureError]::Err(_) => {}
+    }
+    $var: CsrMatrix[float64] csr2 <- csc.to_csr();
+    $var: bool csc_ok <- csc.nnz() == 3 && csc_get_ok && spmv_t_ok && csr2.nnz() == 3;
+
+    # 3. DokMatrix[float64]
+    $var: DokMatrix[float64] dok <- DokMatrix[float64]::new(3, 3);
+    dok.set(0, 1, 7.0);
+    dok.set(2, 2, 9.0);
+    dok.set(1, 0, 3.0);
+    $var: bool dok_erased <- dok.erase(1, 0);
+    $var: bool dok_get_ok <- false;
+    $match: dok.get(0, 1) {
+        Option[float64]::Some(v3) => { dok_get_ok <- v3 == 7.0; },
+        Option[float64]::None => {}
+    }
+    $var: CsrMatrix[float64] dok_csr <- dok.to_csr();
+    $var: bool dok_ok <- dok.nnz() == 2 && dok_erased && dok_get_ok && dok_csr.nnz() == 2;
+
+    # 4. LilMatrix[float64]
+    $var: LilMatrix[float64] lil <- LilMatrix[float64]::new(3, 3);
+    lil.set(0, 2, 8.0);
+    lil.set(0, 0, 1.0);
+    lil.set(2, 1, 6.0);
+    $var: bool lil_get_ok <- false;
+    $match: lil.get(0, 0) {
+        Option[float64]::Some(v4) => { lil_get_ok <- v4 == 1.0; },
+        Option[float64]::None => {}
+    }
+    $var: CsrMatrix[float64] lil_csr <- lil.to_csr();
+    $var: bool lil_ok <- lil.nnz() == 3 && lil_get_ok && lil_csr.nnz() == 3;
+
+    $ret coo_csr_ok && csc_ok && dok_ok && lil_ok;
+}
+
+$export: $all;

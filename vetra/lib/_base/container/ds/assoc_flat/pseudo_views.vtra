@@ -1,0 +1,878 @@
+$lang: 6;
+# ============================================================================
+# VETRA BITSET, PACKED BOOL, VALARRAY, SPAN, MDSPAN, STRVIEW & ALGEBRAIC TYPES
+# (ds/assoc_flat/pseudo_views.vtra)
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: LAYOUT & DYNAMIC BOX ENUMS + BIT HELPERS
+# ============================================================================
+
+$enum: MdLayoutPolicy : uint8 {
+    LayoutRight  = 0,
+    LayoutLeft   = 1,
+    LayoutStride = 2
+}
+
+$enum: AnyBoxKind : uint8 {
+    Empty   = 0,
+    Int64   = 1,
+    Uint64  = 2,
+    Float64 = 3,
+    Bool    = 4,
+    Str     = 5,
+    Bytes   = 6
+}
+
+$fn: _pv_popcnt_u64(x: uint64) -> uint64 {
+    $var: uint64 v <- x;
+    $var: uint64 c <- 0;
+    $while (v != 0) {
+        v <- v & (v - 1);
+        c <- c + 1;
+    }
+    $ret c;
+}
+
+$fn: _pv_ctz_u64(x: uint64) -> uint64 {
+    $if (x == 0) { $ret 64; }
+    $var: uint64 v <- x;
+    $var: uint64 c <- 0;
+    $while ((v & 1) == 0) {
+        v <- v >> 1;
+        c <- c + 1;
+    }
+    $ret c;
+}
+
+$fn: _pv_tail_mask(bit_len: uint64) -> uint64 {
+    $var: uint64 rem <- bit_len & 63;
+    $if (rem == 0) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret (1 << rem) - 1;
+}
+
+# ============================================================================
+# SECTION 2: BitSet[N] & PackedBoolVec
+# ============================================================================
+
+$struct: BitSet[N] {
+    $list[uint64] words;
+    uint64        bit_len;
+}
+
+$impl: BitSet[N] {
+    $fn: new() -> BitSet[N] {
+        $var: uint64 n_words <- (N + 63) / 64;
+        $var: $list[uint64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < n_words) {
+            w.push(0);
+            i <- i + 1;
+        }
+        $ret BitSet[N] { words: w, bit_len: N };
+    }
+
+    $fn: from_u64(mask: uint64) -> BitSet[N] {
+        $var: BitSet[N] b <- BitSet[N]::new();
+        $if (b.words.len() > 0) {
+            $var: uint64 m <- mask;
+            $if (N < 64) {
+                m <- m & _pv_tail_mask(N);
+            }
+            b.words[0] <- m;
+        }
+        $ret b;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.bit_len;
+    }
+
+    $mtd: _sanitize_tail() -> void {
+        $if ($cslf.words.len() > 0 && $cslf.bit_len > 0) {
+            $var: uint64 last <- $cslf.words.len() - 1;
+            $cslf.words[last] <- $cslf.words[last] & _pv_tail_mask($cslf.bit_len);
+        }
+    }
+
+    $mtd: set(pos: uint64, val: bool = true) -> Result[void, ContainerUsageError] {
+        $if (pos >= $cslf.bit_len) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 w <- pos >> 6;
+        $var: uint64 b <- pos & 63;
+        $if (val) {
+            $cslf.words[w] <- $cslf.words[w] | (1 << b);
+        } $else {
+            $cslf.words[w] <- $cslf.words[w] & (~(1 << b));
+        }
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+
+    $mtd: reset(pos: uint64) -> Result[void, ContainerUsageError] {
+        $ret $cslf.set(pos, false);
+    }
+
+    $mtd: flip(pos: uint64) -> Result[void, ContainerUsageError] {
+        $if (pos >= $cslf.bit_len) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 w <- pos >> 6;
+        $var: uint64 b <- pos & 63;
+        $cslf.words[w] <- $cslf.words[w] ^ (1 << b);
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+
+    $mtd: test(pos: uint64) -> Result[bool, ContainerUsageError] {
+        $if (pos >= $cslf.bit_len) {
+            $ret Result[bool, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 w <- pos >> 6;
+        $var: uint64 b <- pos & 63;
+        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[w] >> b) & 1) == 1);
+    }
+
+    $mtd: all() -> bool {
+        $if ($cslf.bit_len == 0) { $ret true; }
+        $var: uint64 last <- $cslf.words.len() - 1;
+        $var: uint64 i <- 0;
+        $while (i < last) {
+            $if ($cslf.words[i] != 0xFFFFFFFFFFFFFFFF) { $ret false; }
+            i <- i + 1;
+        }
+        $ret $cslf.words[last] == _pv_tail_mask($cslf.bit_len);
+    }
+
+    $mtd: any() -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            $if ($cslf.words[i] != 0) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: none() -> bool {
+        $ret !$cslf.any();
+    }
+
+    $mtd: count() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            total <- total + _pv_popcnt_u64($cslf.words[i]);
+            i <- i + 1;
+        }
+        $ret total;
+    }
+
+    $mtd: and_with(other: &BitSet[N]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len() && i < other.words.len()) {
+            $cslf.words[i] <- $cslf.words[i] & other.words[i];
+            i <- i + 1;
+        }
+        $cslf._sanitize_tail();
+    }
+
+    $mtd: or_with(other: &BitSet[N]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len() && i < other.words.len()) {
+            $cslf.words[i] <- $cslf.words[i] | other.words[i];
+            i <- i + 1;
+        }
+        $cslf._sanitize_tail();
+    }
+
+    $mtd: xor_with(other: &BitSet[N]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len() && i < other.words.len()) {
+            $cslf.words[i] <- $cslf.words[i] ^ other.words[i];
+            i <- i + 1;
+        }
+        $cslf._sanitize_tail();
+    }
+
+    $mtd: find_first() -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            $if ($cslf.words[i] != 0) {
+                $var: uint64 bit <- (i << 6) + _pv_ctz_u64($cslf.words[i]);
+                $if (bit < $cslf.bit_len) { $ret Option[uint64]::Some(bit); }
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: find_next(pos: uint64) -> Option[uint64] {
+        $var: uint64 start <- pos + 1;
+        $if (start >= $cslf.bit_len) { $ret Option[uint64]::None; }
+        $var: uint64 w <- start >> 6;
+        $var: uint64 b <- start & 63;
+        $var: uint64 cur <- $cslf.words[w] >> b;
+        $if (cur != 0) {
+            $var: uint64 bit <- start + _pv_ctz_u64(cur);
+            $if (bit < $cslf.bit_len) { $ret Option[uint64]::Some(bit); }
+        }
+        $var: uint64 i <- w + 1;
+        $while (i < $cslf.words.len()) {
+            $if ($cslf.words[i] != 0) {
+                $var: uint64 bit2 <- (i << 6) + _pv_ctz_u64($cslf.words[i]);
+                $if (bit2 < $cslf.bit_len) { $ret Option[uint64]::Some(bit2); }
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: to_u64() -> Result[uint64, ContainerUsageError] {
+        $var: uint64 i <- 1;
+        $while (i < $cslf.words.len()) {
+            $if ($cslf.words[i] != 0) {
+                $ret Result[uint64, ContainerUsageError]::Err(
+                    ContainerUsageError::ERR_CONTAINER_USAGE_BITSET_OVERFLOW
+                );
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.words.len() == 0) { $ret Result[uint64, ContainerUsageError]::Ok(0); }
+        $ret Result[uint64, ContainerUsageError]::Ok($cslf.words[0]);
+    }
+}
+
+$struct: PackedBoolVec {
+    $list[uint64] words;
+    uint64        bit_len;
+}
+
+$impl: PackedBoolVec {
+    $fn: new() -> PackedBoolVec {
+        $ret PackedBoolVec { words: [], bit_len: 0 };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.bit_len;
+    }
+
+    $mtd: push(val: bool) -> void {
+        $var: uint64 w <- $cslf.bit_len >> 6;
+        $var: uint64 b <- $cslf.bit_len & 63;
+        $if (w >= $cslf.words.len()) {
+            $cslf.words.push(0);
+        }
+        $if (val) {
+            $cslf.words[w] <- $cslf.words[w] | (1 << b);
+        } $else {
+            $cslf.words[w] <- $cslf.words[w] & (~(1 << b));
+        }
+        $cslf.bit_len <- $cslf.bit_len + 1;
+    }
+
+    $mtd: get(pos: uint64) -> Result[bool, ContainerUsageError] {
+        $if (pos >= $cslf.bit_len) {
+            $ret Result[bool, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 w <- pos >> 6;
+        $var: uint64 b <- pos & 63;
+        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[w] >> b) & 1) == 1);
+    }
+
+    $mtd: set(pos: uint64, val: bool) -> Result[void, ContainerUsageError] {
+        $if (pos >= $cslf.bit_len) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 w <- pos >> 6;
+        $var: uint64 b <- pos & 63;
+        $if (val) {
+            $cslf.words[w] <- $cslf.words[w] | (1 << b);
+        } $else {
+            $cslf.words[w] <- $cslf.words[w] & (~(1 << b));
+        }
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+
+    $mtd: pop() -> Option[bool] {
+        $if ($cslf.bit_len == 0) { $ret Option[bool]::None; }
+        $var: uint64 pos <- $cslf.bit_len - 1;
+        $var: uint64 w <- pos >> 6;
+        $var: uint64 b <- pos & 63;
+        $var: bool out <- (($cslf.words[w] >> b) & 1) == 1;
+        $cslf.words[w] <- $cslf.words[w] & (~(1 << b));
+        $cslf.bit_len <- pos;
+        $if ($cslf.words.len() > (($cslf.bit_len + 63) / 64)) {
+            $cslf.words.pop();
+        }
+        $ret Option[bool]::Some(out);
+    }
+
+    $mtd: count_ones() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            total <- total + _pv_popcnt_u64($cslf.words[i]);
+            i <- i + 1;
+        }
+        $ret total;
+    }
+}
+
+# ============================================================================
+# SECTION 3: ValArray[T], Span[T], MdSpan[T, Rank], StrView
+# ============================================================================
+
+$struct: ValArray[T] {
+    $list[T] items;
+}
+
+$impl: ValArray[T] {
+    $fn: new() -> ValArray[T] {
+        $ret ValArray[T] { items: [] };
+    }
+
+    $fn: from_list(items: $list[T]) -> ValArray[T] {
+        $ret ValArray[T] { items: items };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.items.len();
+    }
+
+    $mtd: at(idx: uint64) -> Option[T] {
+        $if (idx >= $cslf.items.len()) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[idx]);
+    }
+
+    $mtd: add(other: &ValArray[T]) -> Result[ValArray[T], ContainerUsageError] {
+        $if ($cslf.items.len() != other.items.len()) {
+            $ret Result[ValArray[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_LENGTH_ERROR);
+        }
+        $var: $list[T] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            out.push($cslf.items[i] + other.items[i]);
+            i <- i + 1;
+        }
+        $ret Result[ValArray[T], ContainerUsageError]::Ok(ValArray[T] { items: out });
+    }
+
+    $mtd: sub(other: &ValArray[T]) -> Result[ValArray[T], ContainerUsageError] {
+        $if ($cslf.items.len() != other.items.len()) {
+            $ret Result[ValArray[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_LENGTH_ERROR);
+        }
+        $var: $list[T] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            out.push($cslf.items[i] - other.items[i]);
+            i <- i + 1;
+        }
+        $ret Result[ValArray[T], ContainerUsageError]::Ok(ValArray[T] { items: out });
+    }
+
+    $mtd: mul(other: &ValArray[T]) -> Result[ValArray[T], ContainerUsageError] {
+        $if ($cslf.items.len() != other.items.len()) {
+            $ret Result[ValArray[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_LENGTH_ERROR);
+        }
+        $var: $list[T] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            out.push($cslf.items[i] * other.items[i]);
+            i <- i + 1;
+        }
+        $ret Result[ValArray[T], ContainerUsageError]::Ok(ValArray[T] { items: out });
+    }
+
+    $mtd: sum() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $var: T acc <- $cslf.items[0];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.items.len()) {
+            acc <- acc + $cslf.items[i];
+            i <- i + 1;
+        }
+        $ret Option[T]::Some(acc);
+    }
+
+    $mtd: min_val() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $var: T best <- $cslf.items[0];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i] < best) { best <- $cslf.items[i]; }
+            i <- i + 1;
+        }
+        $ret Option[T]::Some(best);
+    }
+
+    $mtd: max_val() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $var: T best <- $cslf.items[0];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i] > best) { best <- $cslf.items[i]; }
+            i <- i + 1;
+        }
+        $ret Option[T]::Some(best);
+    }
+
+    $mtd: apply_shift(shift: int64, fill_val: T) -> ValArray[T] {
+        $var: uint64 n <- $cslf.items.len();
+        $var: $list[T] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: int64 src <- (i as int64) + shift;
+            $if (src >= 0 && (src as uint64) < n) {
+                out.push($cslf.items[src as uint64]);
+            } $else {
+                out.push(fill_val);
+            }
+            i <- i + 1;
+        }
+        $ret ValArray[T] { items: out };
+    }
+
+    $mtd: slice_strided(start: uint64, count: uint64, stride: uint64) -> Result[ValArray[T], ContainerUsageError] {
+        $if (stride == 0) {
+            $ret Result[ValArray[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_INVALID_ARGUMENT);
+        }
+        $var: $list[T] out <- [];
+        $var: uint64 k <- 0;
+        $while (k < count) {
+            $var: uint64 pos <- start + k * stride;
+            $if (pos >= $cslf.items.len()) {
+                $ret Result[ValArray[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+            }
+            out.push($cslf.items[pos]);
+            k <- k + 1;
+        }
+        $ret Result[ValArray[T], ContainerUsageError]::Ok(ValArray[T] { items: out });
+    }
+}
+
+$struct: Span[T] {
+    $list[T] data;
+    uint64   offset;
+    uint64   count;
+}
+
+$impl: Span[T] {
+    $fn: from_slice(items: $list[T], start: uint64, count: uint64) -> Result[Span[T], ContainerUsageError] {
+        $if (start > items.len() || start + count > items.len()) {
+            $ret Result[Span[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[Span[T], ContainerUsageError]::Ok(Span[T] { data: items, offset: start, count: count });
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.count; }
+    $mtd: empty() -> bool { $ret $cslf.count == 0; }
+
+    $mtd: front() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.data[$cslf.offset]);
+    }
+
+    $mtd: back() -> Option[T] {
+        $if ($cslf.count == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.data[$cslf.offset + $cslf.count - 1]);
+    }
+
+    $mtd: at(idx: uint64) -> Result[T, ContainerUsageError] {
+        $if (idx >= $cslf.count) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.data[$cslf.offset + idx]);
+    }
+
+    $mtd: first(count: uint64) -> Result[Span[T], ContainerUsageError] {
+        $if (count > $cslf.count) {
+            $ret Result[Span[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[Span[T], ContainerUsageError]::Ok(Span[T] { data: $cslf.data, offset: $cslf.offset, count: count });
+    }
+
+    $mtd: last(count: uint64) -> Result[Span[T], ContainerUsageError] {
+        $if (count > $cslf.count) {
+            $ret Result[Span[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[Span[T], ContainerUsageError]::Ok(
+            Span[T] { data: $cslf.data, offset: $cslf.offset + ($cslf.count - count), count: count }
+        );
+    }
+
+    $mtd: subspan(off: uint64, count: uint64) -> Result[Span[T], ContainerUsageError] {
+        $if (off > $cslf.count || off + count > $cslf.count) {
+            $ret Result[Span[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[Span[T], ContainerUsageError]::Ok(
+            Span[T] { data: $cslf.data, offset: $cslf.offset + off, count: count }
+        );
+    }
+}
+
+$struct: MdSpan[T, Rank] {
+    $list[T]       data;
+    uint64         rows;
+    uint64         cols;
+    uint64         row_stride;
+    uint64         col_stride;
+    MdLayoutPolicy layout;
+    uint64         rank_val;
+}
+
+$impl: MdSpan[T, Rank] {
+    $fn: new_2d(
+        data: $list[T],
+        rows: uint64,
+        cols: uint64,
+        layout: MdLayoutPolicy = MdLayoutPolicy::LayoutRight
+    ) -> Result[MdSpan[T, Rank], ContainerUsageError] {
+        $if (data.len() < rows * cols) {
+            $ret Result[MdSpan[T, Rank], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 rs <- cols;
+        $var: uint64 cs <- 1;
+        $if (layout == MdLayoutPolicy::LayoutLeft) {
+            rs <- 1;
+            cs <- rows;
+        }
+        $ret Result[MdSpan[T, Rank], ContainerUsageError]::Ok(MdSpan[T, Rank] {
+            data: data,
+            rows: rows,
+            cols: cols,
+            row_stride: rs,
+            col_stride: cs,
+            layout: layout,
+            rank_val: Rank
+        });
+    }
+
+    $fn: new_strided_2d(
+        data: $list[T],
+        rows: uint64,
+        cols: uint64,
+        row_stride: uint64,
+        col_stride: uint64
+    ) -> Result[MdSpan[T, Rank], ContainerUsageError] {
+        $if (rows > 0 && cols > 0) {
+            $var: uint64 max_idx <- (rows - 1) * row_stride + (cols - 1) * col_stride;
+            $if (max_idx >= data.len()) {
+                $ret Result[MdSpan[T, Rank], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+            }
+        }
+        $ret Result[MdSpan[T, Rank], ContainerUsageError]::Ok(MdSpan[T, Rank] {
+            data: data,
+            rows: rows,
+            cols: cols,
+            row_stride: row_stride,
+            col_stride: col_stride,
+            layout: MdLayoutPolicy::LayoutStride,
+            rank_val: Rank
+        });
+    }
+
+    $mtd: extent(dim: uint64) -> uint64 {
+        $if (dim == 0) { $ret $cslf.rows; }
+        $if (dim == 1) { $ret $cslf.cols; }
+        $ret 0;
+    }
+
+    $mtd: stride(dim: uint64) -> uint64 {
+        $if (dim == 0) { $ret $cslf.row_stride; }
+        $if (dim == 1) { $ret $cslf.col_stride; }
+        $ret 0;
+    }
+
+    $mtd: at_2d(r: uint64, c: uint64) -> Result[T, ContainerUsageError] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 idx <- r * $cslf.row_stride + c * $cslf.col_stride;
+        $if (idx >= $cslf.data.len()) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.data[idx]);
+    }
+
+    $mtd: set_2d(r: uint64, c: uint64, val: T) -> Result[void, ContainerUsageError] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 idx <- r * $cslf.row_stride + c * $cslf.col_stride;
+        $if (idx >= $cslf.data.len()) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $cslf.data[idx] <- val;
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+}
+
+$struct: StrView {
+    str    data;
+    uint64 start;
+    uint64 byte_len;
+}
+
+$impl: StrView {
+    $fn: from_str(s: str) -> StrView {
+        $ret StrView { data: s, start: 0, byte_len: s.len() };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.byte_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.byte_len == 0; }
+
+    $mtd: byte_at(idx: uint64) -> Result[uint8, ContainerUsageError] {
+        $if (idx >= $cslf.byte_len) {
+            $ret Result[uint8, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[uint8, ContainerUsageError]::Ok($cslf.data.byte_at($cslf.start + idx));
+    }
+
+    $mtd: slice(off: uint64, count: uint64) -> Result[StrView, ContainerUsageError] {
+        $if (off > $cslf.byte_len || off + count > $cslf.byte_len) {
+            $ret Result[StrView, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[StrView, ContainerUsageError]::Ok(
+            StrView { data: $cslf.data, start: $cslf.start + off, byte_len: count }
+        );
+    }
+
+    $mtd: starts_with(prefix: &StrView) -> bool {
+        $if (prefix.byte_len > $cslf.byte_len) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < prefix.byte_len) {
+            $if ($cslf.data.byte_at($cslf.start + i) != prefix.data.byte_at(prefix.start + i)) {
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: eq_str(other: &StrView) -> bool {
+        $ret $cslf.byte_len == other.byte_len && $cslf.starts_with(other);
+    }
+}
+
+# ============================================================================
+# SECTION 4: OptionBox[T], Variant[A, B], AnyBox, Pair[A, B], Tuple3[A, B, C]
+# ============================================================================
+
+$struct: OptionBox[T] {
+    bool     present;
+    $list[T] box;
+}
+
+$impl: OptionBox[T] {
+    $fn: some(val: T) -> OptionBox[T] {
+        $ret OptionBox[T] { present: true, box: [val] };
+    }
+
+    $fn: none() -> OptionBox[T] {
+        $ret OptionBox[T] { present: false, box: [] };
+    }
+
+    $mtd: is_some() -> bool { $ret $cslf.present; }
+    $mtd: is_none() -> bool { $ret !$cslf.present; }
+
+    $mtd: unwrap_or(fallback: T) -> T {
+        $if ($cslf.present && $cslf.box.len() > 0) { $ret $cslf.box[0]; }
+        $ret fallback;
+    }
+
+    $mtd: try_get() -> Result[T, ContainerUsageError] {
+        $if (!$cslf.present || $cslf.box.len() == 0) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.box[0]);
+    }
+}
+
+$struct: Variant[A, B] {
+    uint8    tag;
+    $list[A] first_box;
+    $list[B] second_box;
+}
+
+$impl: Variant[A, B] {
+    $fn: from_first(a: A) -> Variant[A, B] {
+        $ret Variant[A, B] { tag: 0, first_box: [a], second_box: [] };
+    }
+
+    $fn: from_second(b: B) -> Variant[A, B] {
+        $ret Variant[A, B] { tag: 1, first_box: [], second_box: [b] };
+    }
+
+    $mtd: index() -> uint8 { $ret $cslf.tag; }
+    $mtd: holds_first() -> bool { $ret $cslf.tag == 0; }
+    $mtd: holds_second() -> bool { $ret $cslf.tag == 1; }
+
+    $mtd: get_first() -> Option[A] {
+        $if ($cslf.tag == 0 && $cslf.first_box.len() > 0) { $ret Option[A]::Some($cslf.first_box[0]); }
+        $ret Option[A]::None;
+    }
+
+    $mtd: get_second() -> Option[B] {
+        $if ($cslf.tag == 1 && $cslf.second_box.len() > 0) { $ret Option[B]::Some($cslf.second_box[0]); }
+        $ret Option[B]::None;
+    }
+}
+
+$struct: AnyBox {
+    AnyBoxKind    kind;
+    int64         i_val;
+    uint64        u_val;
+    float64       f_val;
+    bool          b_val;
+    str           s_val;
+    $list[uint8]  bytes_val;
+}
+
+$impl: AnyBox {
+    $fn: empty() -> AnyBox {
+        $ret AnyBox {
+            kind: AnyBoxKind::Empty, i_val: 0, u_val: 0, f_val: 0.0, b_val: false, s_val: "", bytes_val: []
+        };
+    }
+
+    $fn: from_i64(v: int64) -> AnyBox {
+        $ret AnyBox {
+            kind: AnyBoxKind::Int64, i_val: v, u_val: 0, f_val: 0.0, b_val: false, s_val: "", bytes_val: []
+        };
+    }
+
+    $fn: from_u64(v: uint64) -> AnyBox {
+        $ret AnyBox {
+            kind: AnyBoxKind::Uint64, i_val: 0, u_val: v, f_val: 0.0, b_val: false, s_val: "", bytes_val: []
+        };
+    }
+
+    $fn: from_f64(v: float64) -> AnyBox {
+        $ret AnyBox {
+            kind: AnyBoxKind::Float64, i_val: 0, u_val: 0, f_val: v, b_val: false, s_val: "", bytes_val: []
+        };
+    }
+
+    $fn: from_bool(v: bool) -> AnyBox {
+        $ret AnyBox {
+            kind: AnyBoxKind::Bool, i_val: 0, u_val: 0, f_val: 0.0, b_val: v, s_val: "", bytes_val: []
+        };
+    }
+
+    $fn: from_str(v: str) -> AnyBox {
+        $ret AnyBox {
+            kind: AnyBoxKind::Str, i_val: 0, u_val: 0, f_val: 0.0, b_val: false, s_val: v, bytes_val: []
+        };
+    }
+
+    $fn: from_bytes(v: $list[uint8]) -> AnyBox {
+        $ret AnyBox {
+            kind: AnyBoxKind::Bytes, i_val: 0, u_val: 0, f_val: 0.0, b_val: false, s_val: "", bytes_val: v
+        };
+    }
+
+    $mtd: has_value() -> bool { $ret $cslf.kind != AnyBoxKind::Empty; }
+
+    $mtd: as_i64() -> Option[int64] {
+        $if ($cslf.kind == AnyBoxKind::Int64) { $ret Option[int64]::Some($cslf.i_val); }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: as_u64() -> Option[uint64] {
+        $if ($cslf.kind == AnyBoxKind::Uint64) { $ret Option[uint64]::Some($cslf.u_val); }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: as_f64() -> Option[float64] {
+        $if ($cslf.kind == AnyBoxKind::Float64) { $ret Option[float64]::Some($cslf.f_val); }
+        $ret Option[float64]::None;
+    }
+
+    $mtd: as_bool() -> Option[bool] {
+        $if ($cslf.kind == AnyBoxKind::Bool) { $ret Option[bool]::Some($cslf.b_val); }
+        $ret Option[bool]::None;
+    }
+
+    $mtd: as_str() -> Option[str] {
+        $if ($cslf.kind == AnyBoxKind::Str) { $ret Option[str]::Some($cslf.s_val); }
+        $ret Option[str]::None;
+    }
+
+    $mtd: as_bytes() -> Option[$list[uint8]] {
+        $if ($cslf.kind == AnyBoxKind::Bytes) { $ret Option[$list[uint8]]::Some($cslf.bytes_val); }
+        $ret Option[$list[uint8]]::None;
+    }
+}
+
+$struct: Pair[A, B] {
+    A first;
+    B second;
+}
+
+$impl: Pair[A, B] {
+    $fn: new(a: A, b: B) -> Pair[A, B] {
+        $ret Pair[A, B] { first: a, second: b };
+    }
+}
+
+$struct: Tuple3[A, B, C] {
+    A first;
+    B second;
+    C third;
+}
+
+$impl: Tuple3[A, B, C] {
+    $fn: new(a: A, b: B, c: C) -> Tuple3[A, B, C] {
+        $ret Tuple3[A, B, C] { first: a, second: b, third: c };
+    }
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: assoc_pseudo_views_smoke_test() -> bool {
+    $var: BitSet[128] bs <- BitSet[128]::from_u64(5);
+    bs.set(64, true);
+    $var: bool bs_over <- false;
+    $match: bs.to_u64() {
+        Result[uint64, ContainerUsageError]::Ok(_) => {},
+        Result[uint64, ContainerUsageError]::Err(e) => { bs_over <- e == ContainerUsageError::ERR_CONTAINER_USAGE_BITSET_OVERFLOW; }
+    }
+    $var: bool bs_cnt <- bs.count() == 3;
+    $var: bool bs_first <- false;
+    $match: bs.find_first() { Option[uint64]::Some(idx) => { bs_first <- idx == 0; }, Option[uint64]::None => {} }
+    $var: bool bs_next <- false;
+    $match: bs.find_next(2) { Option[uint64]::Some(idx) => { bs_next <- idx == 64; }, Option[uint64]::None => {} }
+
+    $var: PackedBoolVec pb <- PackedBoolVec::new();
+    pb.push(true);
+    pb.push(false);
+    pb.push(true);
+    $var: bool pb_ok <- pb.len() == 3 && pb.count_ones() == 2;
+
+    $var: ValArray[int64] va1 <- ValArray[int64]::from_list([1, 2, 3, 4]);
+    $var: ValArray[int64] va2 <- ValArray[int64]::from_list([10, 20, 30, 40]);
+    $var: bool va_ok <- false;
+    $match: va1.add(&va2) {
+        Result[ValArray[int64], ContainerUsageError]::Ok(s) => {
+            $match: s.sum() { Option[int64]::Some(tot) => { va_ok <- tot == 110; }, Option[int64]::None => {} }
+        },
+        Result[ValArray[int64], ContainerUsageError]::Err(_) => {}
+    }
+
+    $var: StrView sv <- StrView::from_str("vetra_ds");
+    $var: StrView pfx <- StrView::from_str("vetra");
+    $var: bool sv_ok <- sv.starts_with(&pfx) && sv.len() == 8;
+
+    $var: OptionBox[int64] ob <- OptionBox[int64]::some(99);
+    $var: Variant[int64, str] vr <- Variant[int64, str]::from_second("ok");
+    $var: AnyBox ab <- AnyBox::from_i64(777);
+    $var: Pair[int64, int64] pr <- Pair[int64, int64]::new(1, 2);
+    $var: Tuple3[int64, int64, int64] tp <- Tuple3[int64, int64, int64]::new(1, 2, 3);
+
+    $ret bs_over && bs_cnt && bs_first && bs_next && pb_ok && va_ok && sv_ok && ob.unwrap_or(0) == 99 && vr.holds_second() && ab.has_value() && pr.second == 2 && tp.third == 3;
+}
+
+$export: $all;

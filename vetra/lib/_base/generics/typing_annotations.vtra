@@ -1,0 +1,404 @@
+$lang: 6;
+# ============================================================================
+# TYPING, FUTURE GATES & ANNOTATIONS (generics/typing_annotations.vtra)
+# Specs:
+#   /root/projects/Vetra/docs/std/core/std-future-typing-annotations-library.md
+#   /root/projects/Vetra/docs/std/core/std-annotationlib-library.md
+# ============================================================================
+
+$import: ./core;
+
+$enum: AnnotationFormat : uint8 {
+    Value                <- 1,
+    ValueWithFakeGlobals <- 2,
+    ForwardRef           <- 3,
+    String               <- 4
+}
+
+$fn: _gen_typ_try_parse_format(v: int32) -> Result[AnnotationFormat, TypingError] {
+    $if (v == 1) { $ret Result[AnnotationFormat, TypingError]::Ok(AnnotationFormat::Value); }
+    $if (v == 2) { $ret Result[AnnotationFormat, TypingError]::Ok(AnnotationFormat::ValueWithFakeGlobals); }
+    $if (v == 3) { $ret Result[AnnotationFormat, TypingError]::Ok(AnnotationFormat::ForwardRef); }
+    $if (v == 4) { $ret Result[AnnotationFormat, TypingError]::Ok(AnnotationFormat::String); }
+    $ret Result[AnnotationFormat, TypingError]::Err(TypingError::ERR_TYPING_INVALID_FORMAT);
+}
+
+$fn: _gen_typ_contains_str(items: $list[str], target: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < items.len()) {
+        $if (items[i] == target) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$struct: ForwardRef {
+    str  arg;
+    str  module_name;
+    bool is_argument;
+    bool is_class;
+}
+
+$impl: ForwardRef {
+    $fn: new(arg: str, module_name: str, is_argument: bool, is_class: bool) -> ForwardRef {
+        $ret ForwardRef {
+            arg: arg,
+            module_name: module_name,
+            is_argument: is_argument,
+            is_class: is_class
+        };
+    }
+
+    $mtd: repr() -> str {
+        $ret "ForwardRef(" + $cslf.arg + ")";
+    }
+
+    $mtd: evaluate(known_symbols: $list[str], fmt: AnnotationFormat) -> Result[str, TypingError] {
+        $if (fmt == AnnotationFormat::String) {
+            $ret Result[str, TypingError]::Ok($cslf.arg);
+        }
+        $if (_gen_typ_contains_str(known_symbols, $cslf.arg)) {
+            $ret Result[str, TypingError]::Ok($cslf.arg);
+        }
+        $if (fmt == AnnotationFormat::ForwardRef) {
+            $ret Result[str, TypingError]::Ok($cslf.repr());
+        }
+        $if (fmt == AnnotationFormat::ValueWithFakeGlobals) {
+            $ret Result[str, TypingError]::Err(TypingError::ERR_TYPING_INVALID_FORMAT);
+        }
+        $ret Result[str, TypingError]::Err(TypingError::ERR_TYPING_UNRESOLVED_FORWARD_REF);
+    }
+}
+
+$struct: TypeVarDesc {
+    str  name;
+    str  bound_name;
+    str  default_name;
+    uint8 variance_kind;
+}
+
+$impl: TypeVarDesc {
+    $fn: new(name: str, variance_kind: uint8) -> TypeVarDesc {
+        $ret TypeVarDesc { name: name, bound_name: "", default_name: "", variance_kind: variance_kind };
+    }
+
+    $mtd: with_bound(b: str) -> TypeVarDesc {
+        $ret TypeVarDesc {
+            name: $cslf.name,
+            bound_name: b,
+            default_name: $cslf.default_name,
+            variance_kind: $cslf.variance_kind
+        };
+    }
+
+    $mtd: with_default(d: str) -> TypeVarDesc {
+        $ret TypeVarDesc {
+            name: $cslf.name,
+            bound_name: $cslf.bound_name,
+            default_name: d,
+            variance_kind: $cslf.variance_kind
+        };
+    }
+
+    $mtd: is_covariant() -> bool { $ret $cslf.variance_kind == 0; }
+    $mtd: is_contravariant() -> bool { $ret $cslf.variance_kind == 1; }
+    $mtd: is_invariant() -> bool { $ret $cslf.variance_kind == 2; }
+}
+
+$struct: ParamSpecDesc {
+    str        name;
+    $list[str] param_types;
+    bool       has_kwargs;
+}
+
+$impl: ParamSpecDesc {
+    $fn: new(name: str) -> ParamSpecDesc {
+        $ret ParamSpecDesc { name: name, param_types: [], has_kwargs: false };
+    }
+
+    $mtd: add_param_type(t: str) -> void {
+        $cslf.param_types.push(t);
+    }
+
+    $mtd: set_kwargs(enabled: bool) -> void {
+        $cslf.has_kwargs <- enabled;
+    }
+
+    $mtd: arity() -> uint64 {
+        $ret $cslf.param_types.len();
+    }
+
+    $mtd: format_sig(ret_type: str) -> str {
+        $var: str acc <- "Fn(";
+        $var: uint64 i <- 0;
+        $while (i < $cslf.param_types.len()) {
+            $if (i > 0) { acc <- acc + ", "; }
+            acc <- acc + $cslf.param_types[i];
+            i <- i + 1;
+        }
+        $if ($cslf.has_kwargs) {
+            $if ($cslf.param_types.len() > 0) { acc <- acc + ", "; }
+            acc <- acc + "**kwargs";
+        }
+        $ret acc + ") -> " + ret_type;
+    }
+}
+
+$struct: TypeAliasDesc {
+    str        alias_name;
+    str        target_expr;
+    $list[str] type_params;
+}
+
+$impl: TypeAliasDesc {
+    $fn: new(name: str, target: str) -> TypeAliasDesc {
+        $ret TypeAliasDesc { alias_name: name, target_expr: target, type_params: [] };
+    }
+
+    $mtd: add_param(p: str) -> void {
+        $cslf.type_params.push(p);
+    }
+
+    $mtd: expand(depth: uint32) -> Result[str, TypingError] {
+        $if (depth > GEN_MAX_ALIAS_DEPTH) {
+            $ret Result[str, TypingError]::Err(TypingError::ERR_TYPING_CYCLIC_ALIAS);
+        }
+        $ret Result[str, TypingError]::Ok($cslf.target_expr);
+    }
+}
+
+$struct: ProtocolContract {
+    str        protocol_name;
+    $list[str] required_methods;
+    bool       runtime_checkable;
+}
+
+$impl: ProtocolContract {
+    $fn: new(name: str, runtime_checkable: bool) -> ProtocolContract {
+        $ret ProtocolContract {
+            protocol_name: name,
+            required_methods: [],
+            runtime_checkable: runtime_checkable
+        };
+    }
+
+    $mtd: add_method(method_name: str) -> void {
+        $cslf.required_methods.push(method_name);
+    }
+
+    $mtd: check_structural(provided: $list[str]) -> Result[bool, TypingError] {
+        $if (!$cslf.runtime_checkable) {
+            $ret Result[bool, TypingError]::Err(TypingError::ERR_TYPING_PROTOCOL_NOT_CHECKABLE);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.required_methods.len()) {
+            $if (!_gen_typ_contains_str(provided, $cslf.required_methods[i])) {
+                $ret Result[bool, TypingError]::Err(TypingError::ERR_TYPING_TYPE_MISMATCH);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, TypingError]::Ok(true);
+    }
+}
+
+$struct: _GenTypFieldSpec {
+    str  field_name;
+    str  expected_type;
+    bool required;
+    bool readonly;
+}
+
+$struct: TypedDictSchema {
+    str                    dict_name;
+    $list[_GenTypFieldSpec] fields;
+    bool                   closed;
+}
+
+$impl: TypedDictSchema {
+    $fn: new(name: str, closed: bool) -> TypedDictSchema {
+        $ret TypedDictSchema { dict_name: name, fields: [], closed: closed };
+    }
+
+    $mtd: add_field(fname: str, ftype: str, required: bool, readonly: bool) -> void {
+        $cslf.fields.push(_GenTypFieldSpec {
+            field_name: fname,
+            expected_type: ftype,
+            required: required,
+            readonly: readonly
+        });
+    }
+
+    $mtd: validate(keys: $list[str], key_types: $list[str]) -> Result[bool, TypingError] {
+        $if (keys.len() != key_types.len()) {
+            $ret Result[bool, TypingError]::Err(TypingError::ERR_TYPING_TYPE_MISMATCH);
+        }
+        $var: uint64 fi <- 0;
+        $while (fi < $cslf.fields.len()) {
+            $var: _GenTypFieldSpec f <- $cslf.fields[fi];
+            $var: bool found <- false;
+            $var: uint64 ki <- 0;
+            $while (ki < keys.len()) {
+                $if (keys[ki] == f.field_name) {
+                    found <- true;
+                    $if (key_types[ki] != f.expected_type) {
+                        $ret Result[bool, TypingError]::Err(TypingError::ERR_TYPING_TYPE_MISMATCH);
+                    }
+                    $break;
+                }
+                ki <- ki + 1;
+            }
+            $if (f.required && !found) {
+                $ret Result[bool, TypingError]::Err(TypingError::ERR_TYPING_MISSING_KEY);
+            }
+            fi <- fi + 1;
+        }
+        $if ($cslf.closed) {
+            $var: uint64 ki <- 0;
+            $while (ki < keys.len()) {
+                $var: bool known <- false;
+                $var: uint64 fj <- 0;
+                $while (fj < $cslf.fields.len()) {
+                    $if ($cslf.fields[fj].field_name == keys[ki]) { known <- true; $break; }
+                    fj <- fj + 1;
+                }
+                $if (!known) {
+                    $ret Result[bool, TypingError]::Err(TypingError::ERR_TYPING_EXTRA_KEY);
+                }
+                ki <- ki + 1;
+            }
+        }
+        $ret Result[bool, TypingError]::Ok(true);
+    }
+}
+
+$struct: FutureFeatureRegistry {
+    $list[str] known_features;
+    uint64     enabled_mask;
+}
+
+$impl: FutureFeatureRegistry {
+    $fn: default_v1() -> FutureFeatureRegistry {
+        $ret FutureFeatureRegistry {
+            known_features: [
+                "nested_scopes", "generators", "division", "absolute_import",
+                "with_statement", "print_function", "unicode_literals",
+                "generator_stop", "annotations", "deferred_annotations"
+            ],
+            enabled_mask: 1023
+        };
+    }
+
+    $mtd: has_feature(name: str) -> bool {
+        $ret _gen_typ_contains_str($cslf.known_features, name);
+    }
+
+    $mtd: enable_feature(name: str) -> Result[uint64, TypingError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.known_features.len()) {
+            $if ($cslf.known_features[i] == name) {
+                $cslf.enabled_mask <- $cslf.enabled_mask | (1 << i);
+                $ret Result[uint64, TypingError]::Ok($cslf.enabled_mask);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint64, TypingError]::Err(TypingError::ERR_TYPING_UNKNOWN_FEATURE);
+    }
+}
+
+$fn: evaluate_annotation(expr: str, known: $list[str], fmt: AnnotationFormat, depth: uint32) -> Result[str, TypingError] {
+    $if (depth > GEN_MAX_ALIAS_DEPTH) {
+        $ret Result[str, TypingError]::Err(TypingError::ERR_TYPING_CYCLIC_ALIAS);
+    }
+    $var: ForwardRef fref <- ForwardRef::new(expr, "<module>", false, false);
+    $ret fref.evaluate(known, fmt);
+}
+
+$fn: get_annotations(field_names: $list[str], exprs: $list[str], fmt: AnnotationFormat, known: $list[str]) -> Result[$list[str], TypingError] {
+    $if (field_names.len() != exprs.len()) {
+        $ret Result[$list[str], TypingError]::Err(TypingError::ERR_TYPING_TYPE_MISMATCH);
+    }
+    $var: $list[str] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < field_names.len()) {
+        $match: evaluate_annotation(exprs[i], known, fmt, 0) {
+            Result[str, TypingError]::Ok(resolved) => {
+                out.push(field_names[i] + ": " + resolved);
+            },
+            Result[str, TypingError]::Err(e) => {
+                $ret Result[$list[str], TypingError]::Err(e);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[str], TypingError]::Ok(out);
+}
+
+$fn: type_repr(base_name: str, args: $list[str], optional_flag: bool) -> str {
+    $var: str r <- base_name;
+    $if (args.len() > 0) {
+        r <- r + "[";
+        $var: uint64 i <- 0;
+        $while (i < args.len()) {
+            $if (i > 0) { r <- r + ", "; }
+            r <- r + args[i];
+            i <- i + 1;
+        }
+        r <- r + "]";
+    }
+    $if (optional_flag) {
+        $ret "Option[" + r + "]";
+    }
+    $ret r;
+}
+
+$fn: generics_typing_annotations_smoke_test() -> bool {
+    $var: FutureFeatureRegistry ffr <- FutureFeatureRegistry::default_v1();
+    $var: bool f_ok <- ffr.has_feature("annotations") && !ffr.has_feature("no_such_feature");
+    $var: bool unk_err <- false;
+    $match: ffr.enable_feature("bad_gate") {
+        Result[uint64, TypingError]::Ok(_) => { unk_err <- false; },
+        Result[uint64, TypingError]::Err(e) => { unk_err <- (e == TypingError::ERR_TYPING_UNKNOWN_FEATURE); }
+    }
+
+    $var: bool fmt_bad <- false;
+    $match: _gen_typ_try_parse_format(99) {
+        Result[AnnotationFormat, TypingError]::Ok(_) => { fmt_bad <- false; },
+        Result[AnnotationFormat, TypingError]::Err(e) => { fmt_bad <- (e == TypingError::ERR_TYPING_INVALID_FORMAT); }
+    }
+
+    $var: bool ann_ok <- false;
+    $match: get_annotations(["id", "next"], ["int64", "Node"], AnnotationFormat::ForwardRef, ["int64"]) {
+        Result[$list[str], TypingError]::Ok(lst) => {
+            ann_ok <- lst.len() == 2 && lst[1] == "next: ForwardRef(Node)";
+        },
+        Result[$list[str], TypingError]::Err(_) => { ann_ok <- false; }
+    }
+
+    $var: ProtocolContract proto <- ProtocolContract::new("SupportsClose", true);
+    proto.add_method("close");
+    $var: bool proto_ok <- false;
+    $match: proto.check_structural(["open", "close"]) {
+        Result[bool, TypingError]::Ok(b) => { proto_ok <- b; },
+        Result[bool, TypingError]::Err(_) => { proto_ok <- false; }
+    }
+
+    $var: TypedDictSchema td <- TypedDictSchema::new("UserRec", true);
+    td.add_field("uid", "uint64", true, true);
+    $var: bool td_ok <- false;
+    $match: td.validate(["uid"], ["uint64"]) {
+        Result[bool, TypingError]::Ok(b) => { td_ok <- b; },
+        Result[bool, TypingError]::Err(_) => { td_ok <- false; }
+    }
+
+    $var: ParamSpecDesc pspec <- ParamSpecDesc::new("P");
+    pspec.add_param_type("int32");
+    $var: TypeVarDesc tv <- TypeVarDesc::new("T", 0).with_bound("Ord").with_default("int64");
+    $var: TypeAliasDesc ta <- TypeAliasDesc::new("PairList", "$list[Pair]");
+    $var: str rep <- type_repr("$dict", ["str", "int64"], true);
+
+    $ret f_ok && unk_err && fmt_bad && ann_ok && proto_ok && td_ok
+        && pspec.format_sig("bool") == "Fn(int32) -> bool"
+        && tv.is_covariant() && rep == "Option[$dict[str, int64]]";
+}
+
+$export: $all;

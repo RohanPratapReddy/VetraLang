@@ -1,0 +1,431 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA LOGGING, SYNTAX HIGHLIGHTING, DISASSEMBLER & REPL (diag/logging_highlight_repl.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$enum: HlTokenKind : uint8 {
+    Keyword    <- 0,
+    Ident      <- 1,
+    Number     <- 2,
+    StringLit  <- 3,
+    Comment    <- 4,
+    Operator   <- 5,
+    Sigil      <- 6,
+    Whitespace <- 7
+}
+
+$struct: LogRecord {
+    str    logger_name;
+    uint32 levelno;
+    str    levelname;
+    str    pathname;
+    uint32 lineno;
+    str    message;
+    int64  created_ns;
+    uint64 routine_id;
+}
+
+$impl: LogRecord {
+    $fn: new(logger_name: str, levelno: uint32, pathname: str, lineno: uint32, message: str, created_ns: int64) -> LogRecord {
+        $var: str lname <- "INFO";
+        $if (levelno >= DIAG_LOG_LEVEL_CRITICAL) { lname <- "CRITICAL"; }
+        $else $if (levelno >= DIAG_LOG_LEVEL_ERROR) { lname <- "ERROR"; }
+        $else $if (levelno >= DIAG_LOG_LEVEL_WARNING) { lname <- "WARNING"; }
+        $else $if (levelno >= DIAG_LOG_LEVEL_INFO) { lname <- "INFO"; }
+        $else $if (levelno >= DIAG_LOG_LEVEL_DEBUG) { lname <- "DEBUG"; }
+        $else { lname <- "NOTSET"; }
+        $ret LogRecord {
+            logger_name: logger_name,
+            levelno: levelno,
+            levelname: lname,
+            pathname: pathname,
+            lineno: lineno,
+            message: message,
+            created_ns: created_ns,
+            routine_id: 0
+        };
+    }
+
+    $mtd: format_line() -> str {
+        $ret $cslf.levelname + ":" + $cslf.logger_name + ":" + $cslf.message;
+    }
+}
+
+$struct: DiagLogger {
+    str    name;
+    uint32 level;
+    bool   propagate;
+    bool   disabled;
+    uint64 emitted_count;
+}
+
+$impl: DiagLogger {
+    $fn: new(name: str, level: uint32) -> DiagLogger {
+        $ret DiagLogger {
+            name: name,
+            level: level,
+            propagate: true,
+            disabled: false,
+            emitted_count: 0
+        };
+    }
+
+    $mtd: set_level_by_name(lvl_name: str) -> Result[void, LoggingError] {
+        $if (lvl_name == "DEBUG") { $cslf.level <- DIAG_LOG_LEVEL_DEBUG; }
+        $else $if (lvl_name == "INFO") { $cslf.level <- DIAG_LOG_LEVEL_INFO; }
+        $else $if (lvl_name == "WARNING" || lvl_name == "WARN") { $cslf.level <- DIAG_LOG_LEVEL_WARNING; }
+        $else $if (lvl_name == "ERROR") { $cslf.level <- DIAG_LOG_LEVEL_ERROR; }
+        $else $if (lvl_name == "CRITICAL") { $cslf.level <- DIAG_LOG_LEVEL_CRITICAL; }
+        $else {
+            $ret Result[void, LoggingError]::Err(LoggingError::ERR_LOG_UNKNOWN_LEVEL);
+        }
+        $ret Result[void, LoggingError]::Ok(void);
+    }
+
+    $mtd: is_enabled_for(levelno: uint32) -> bool {
+        $ret !$cslf.disabled && levelno >= $cslf.level;
+    }
+
+    $mtd: log_message(levelno: uint32, msg: str, ts_ns: int64) -> Option[LogRecord] {
+        $if (!$cslf.is_enabled_for(levelno)) {
+            $ret Option[LogRecord]::None;
+        }
+        $cslf.emitted_count <- $cslf.emitted_count + 1;
+        $ret Option[LogRecord]::Some(LogRecord::new($cslf.name, levelno, "<vetra>", 1, msg, ts_ns));
+    }
+}
+
+$struct: RotatingFileHandler {
+    str    base_filename;
+    uint64 max_bytes;
+    uint32 backup_count;
+    uint64 current_bytes;
+    uint32 rollovers;
+    bool   closed;
+}
+
+$impl: RotatingFileHandler {
+    $fn: new(filename: str, max_bytes: uint64, backup_count: uint32) -> RotatingFileHandler {
+        $ret RotatingFileHandler {
+            base_filename: filename,
+            max_bytes: max_bytes,
+            backup_count: backup_count,
+            current_bytes: 0,
+            rollovers: 0,
+            closed: false
+        };
+    }
+
+    $mtd: should_rollover(next_bytes: uint64) -> bool {
+        $ret $cslf.max_bytes > 0 && ($cslf.current_bytes + next_bytes) > $cslf.max_bytes;
+    }
+
+    $mtd: emit(rec: LogRecord) -> Result[uint64, LoggingError] {
+        $if ($cslf.closed) {
+            $ret Result[uint64, LoggingError]::Err(LoggingError::ERR_LOG_HANDLER_CLOSED);
+        }
+        $var: str line <- rec.format_line();
+        $var: uint64 sz <- line.len() + 1;
+        $if ($cslf.should_rollover(sz)) {
+            $cslf.current_bytes <- 0;
+            $cslf.rollovers <- $cslf.rollovers + 1;
+        }
+        $cslf.current_bytes <- $cslf.current_bytes + sz;
+        $ret Result[uint64, LoggingError]::Ok(sz);
+    }
+
+    $mtd: close() -> void {
+        $cslf.closed <- true;
+    }
+}
+
+$struct: StructuredJsonFormatter {
+    bool include_timestamp;
+    bool include_logger;
+}
+
+$impl: StructuredJsonFormatter {
+    $fn: new(include_ts: bool, include_logger: bool) -> StructuredJsonFormatter {
+        $ret StructuredJsonFormatter { include_timestamp: include_ts, include_logger: include_logger };
+    }
+
+    $mtd: format_record(rec: LogRecord) -> str {
+        $var: str out <- "{\"level\":\"" + rec.levelname + "\"";
+        $if ($cslf.include_logger) {
+            out <- out + ",\"logger\":\"" + rec.logger_name + "\"";
+        }
+        $if ($cslf.include_timestamp) {
+            out <- out + ",\"ts_ns\":" + (rec.created_ns as str);
+        }
+        $ret out + ",\"msg\":\"" + rec.message + "\"}";
+    }
+}
+
+$struct: SyntaxLexer {
+    $list[HlTokenKind] token_kinds;
+    $list[uint32]      token_starts;
+    $list[uint32]      token_lens;
+}
+
+$impl: SyntaxLexer {
+    $fn: new() -> SyntaxLexer {
+        $ret SyntaxLexer { token_kinds: [], token_starts: [], token_lens: [] };
+    }
+
+    $mtd: push_token(kind: HlTokenKind, start: uint32, len: uint32) -> void {
+        $cslf.token_kinds.push(kind);
+        $cslf.token_starts.push(start);
+        $cslf.token_lens.push(len);
+    }
+
+    $mtd: classify_ascii_word(word: str) -> HlTokenKind {
+        $if (word == "$fn" || word == "$if" || word == "$else" || word == "$while" || word == "$ret" || word == "$struct" || word == "$enum") {
+            $ret HlTokenKind::Keyword;
+        }
+        $if (word == "$var" || word == "$const" || word == "$cslf" || word == "$export") {
+            $ret HlTokenKind::Sigil;
+        }
+        $ret HlTokenKind::Ident;
+    }
+
+    $mtd: token_count() -> uint64 {
+        $ret $cslf.token_kinds.len();
+    }
+}
+
+$struct: HighlightTheme {
+    str    theme_name;
+    uint32 fg_rgb;
+    uint32 bg_rgb;
+}
+
+$impl: HighlightTheme {
+    $fn: new(name: str, fg_rgb: uint32, bg_rgb: uint32) -> HighlightTheme {
+        $ret HighlightTheme { theme_name: name, fg_rgb: fg_rgb, bg_rgb: bg_rgb };
+    }
+
+    $mtd: _luma_255(rgb: uint32) -> uint32 {
+        $var: uint32 r <- (rgb >> 16) & 0xFF;
+        $var: uint32 g <- (rgb >> 8) & 0xFF;
+        $var: uint32 b <- rgb & 0xFF;
+        $ret (2126 * r + 7152 * g + 722 * b) / 10000;
+    }
+
+    $mtd: verify_contrast(min_delta: uint32) -> Result[bool, ReplError] {
+        $var: uint32 lf <- $cslf._luma_255($cslf.fg_rgb);
+        $var: uint32 lb <- $cslf._luma_255($cslf.bg_rgb);
+        $var: uint32 delta <- 0;
+        $if (lf >= lb) { delta <- lf - lb; } $else { delta <- lb - lf; }
+        $if (delta < min_delta) {
+            $ret Result[bool, ReplError]::Err(ReplError::ERR_REPL_THEME_CONTRAST);
+        }
+        $ret Result[bool, ReplError]::Ok(true);
+    }
+}
+
+$struct: SemanticTokenEncoder {
+    uint32        prev_line;
+    uint32        prev_col;
+    $list[uint32] data;
+}
+
+$impl: SemanticTokenEncoder {
+    $fn: new() -> SemanticTokenEncoder {
+        $ret SemanticTokenEncoder { prev_line: 0, prev_col: 0, data: [] };
+    }
+
+    $mtd: push_token(line: uint32, col: uint32, length: uint32, tok_type: uint32, modifiers: uint32) -> Result[void, ReplError] {
+        $if (line < $cslf.prev_line || (line == $cslf.prev_line && col < $cslf.prev_col)) {
+            $ret Result[void, ReplError]::Err(ReplError::ERR_REPL_SYNTAX);
+        }
+        $var: uint32 d_line <- line - $cslf.prev_line;
+        $var: uint32 d_col <- col;
+        $if (d_line == 0) { d_col <- col - $cslf.prev_col; }
+        $cslf.data.push(d_line);
+        $cslf.data.push(d_col);
+        $cslf.data.push(length);
+        $cslf.data.push(tok_type);
+        $cslf.data.push(modifiers);
+        $cslf.prev_line <- line;
+        $cslf.prev_col <- col;
+        $ret Result[void, ReplError]::Ok(void);
+    }
+
+    $mtd: token_count() -> uint64 {
+        $ret $cslf.data.len() / 5;
+    }
+}
+
+$struct: BytecodeDisassembler {
+    uint32        decoded_count;
+    $list[uint8]  opcodes;
+    $list[str]    mnemonics;
+}
+
+$impl: BytecodeDisassembler {
+    $fn: new() -> BytecodeDisassembler {
+        $ret BytecodeDisassembler { decoded_count: 0, opcodes: [], mnemonics: [] };
+    }
+
+    $mtd: decode_opcode(op: uint8) -> Result[str, ReplError] {
+        $cslf.decoded_count <- $cslf.decoded_count + 1;
+        $if (op == 0x01) { $ret Result[str, ReplError]::Ok("LOAD_CONST"); }
+        $if (op == 0x02) { $ret Result[str, ReplError]::Ok("LOAD_FAST"); }
+        $if (op == 0x03) { $ret Result[str, ReplError]::Ok("STORE_FAST"); }
+        $if (op == 0x10) { $ret Result[str, ReplError]::Ok("BINARY_ADD"); }
+        $if (op == 0x20) { $ret Result[str, ReplError]::Ok("CALL"); }
+        $if (op == 0x30) { $ret Result[str, ReplError]::Ok("RETURN_VALUE"); }
+        $ret Result[str, ReplError]::Err(ReplError::ERR_REPL_BAD_OPCODE);
+    }
+
+    $mtd: stack_effect(op: uint8) -> Result[int32, ReplError] {
+        $if (op == 0x01 || op == 0x02) { $ret Result[int32, ReplError]::Ok(1); }
+        $if (op == 0x03 || op == 0x10 || op == 0x30) { $ret Result[int32, ReplError]::Ok(-1); }
+        $if (op == 0x20) { $ret Result[int32, ReplError]::Ok(0); }
+        $ret Result[int32, ReplError]::Err(ReplError::ERR_REPL_BAD_OPCODE);
+    }
+}
+
+$struct: SymbolTableAnalyzer {
+    str          scope_name;
+    $list[str]   locals;
+    $list[str]   globals;
+    $list[str]   frees;
+}
+
+$impl: SymbolTableAnalyzer {
+    $fn: new(scope_name: str) -> SymbolTableAnalyzer {
+        $ret SymbolTableAnalyzer { scope_name: scope_name, locals: [], globals: [], frees: [] };
+    }
+
+    $mtd: add_local(sym: str) -> void {
+        $cslf.locals.push(sym);
+    }
+
+    $mtd: add_global(sym: str) -> void {
+        $cslf.globals.push(sym);
+    }
+
+    $mtd: is_local(sym: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.locals.len()) {
+            $if ($cslf.locals[i] == sym) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: InteractiveReplSession {
+    str        prompt_ps1;
+    str        prompt_ps2;
+    $list[str] line_buffer;
+    $list[str] history;
+    int32      history_limit;
+    bool       has_evaluator;
+}
+
+$impl: InteractiveReplSession {
+    $fn: new(history_limit: int32, has_eval: bool) -> InteractiveReplSession {
+        $ret InteractiveReplSession {
+            prompt_ps1: DIAG_REPL_PS1,
+            prompt_ps2: DIAG_REPL_PS2,
+            line_buffer: [],
+            history: [],
+            history_limit: history_limit,
+            has_evaluator: has_eval
+        };
+    }
+
+    $mtd: push_line(line: str, ends_with_colon: bool) -> Result[bool, ReplError] {
+        $cslf.line_buffer.push(line);
+        $if (line != "") {
+            $cslf.history.push(line);
+        }
+        $if (ends_with_colon) {
+            $ret Result[bool, ReplError]::Ok(true);
+        }
+        $if (!$cslf.has_evaluator) {
+            $ret Result[bool, ReplError]::Err(ReplError::ERR_REPL_NO_EVALUATOR);
+        }
+        $cslf.line_buffer <- [];
+        $ret Result[bool, ReplError]::Ok(false);
+    }
+
+    $mtd: history_item(one_based_idx: uint32) -> Result[str, ReplError] {
+        $if (one_based_idx == 0 || (one_based_idx as uint64) > $cslf.history.len()) {
+            $ret Result[str, ReplError]::Err(ReplError::ERR_REPL_BAD_INDEX);
+        }
+        $ret Result[str, ReplError]::Ok($cslf.history[(one_based_idx - 1) as uint64]);
+    }
+
+    $mtd: reset_buffer() -> void {
+        $cslf.line_buffer <- [];
+    }
+}
+
+$fn: diag_logging_highlight_repl_smoke_test() -> bool {
+    $var: DiagLogger dl <- DiagLogger::new("app.net", DIAG_LOG_LEVEL_INFO);
+    $var: bool log_ok <- false;
+    $match: dl.log_message(DIAG_LOG_LEVEL_ERROR, "timeout", 1000) {
+        Option[LogRecord]::Some(rec) => {
+            $var: StructuredJsonFormatter jf <- StructuredJsonFormatter::new(true, true);
+            $var: str js <- jf.format_record(rec);
+            $var: RotatingFileHandler rf <- RotatingFileHandler::new("app.log", 1024, 3);
+            $match: rf.emit(rec) {
+                Result[uint64, LoggingError]::Ok(n) => { log_ok <- n > 0 && dl.emitted_count == 1 && js.len() > 20; },
+                Result[uint64, LoggingError]::Err(_) => {}
+            }
+        },
+        Option[LogRecord]::None => {}
+    }
+
+    $var: SyntaxLexer sl <- SyntaxLexer::new();
+    $var: HlTokenKind tk <- sl.classify_ascii_word("$fn");
+    sl.push_token(tk, 0, 3);
+    $var: HighlightTheme th <- HighlightTheme::new("dark_high_contrast", 0xF5F5F5, 0x101010);
+    $var: bool theme_ok <- false;
+    $match: th.verify_contrast(120) {
+        Result[bool, ReplError]::Ok(ok) => { theme_ok <- ok && tk == HlTokenKind::Keyword && sl.token_count() == 1; },
+        Result[bool, ReplError]::Err(_) => {}
+    }
+
+    $var: SemanticTokenEncoder ste <- SemanticTokenEncoder::new();
+    $var: bool ste_ok <- false;
+    $match: ste.push_token(2, 4, 5, 1, 0) {
+        Result[void, ReplError]::Ok(_) => {
+            $match: ste.push_token(2, 12, 3, 2, 0) {
+                Result[void, ReplError]::Ok(_) => { ste_ok <- ste.token_count() == 2 && ste.data[6] == 8; },
+                Result[void, ReplError]::Err(_) => {}
+            }
+        },
+        Result[void, ReplError]::Err(_) => {}
+    }
+
+    $var: BytecodeDisassembler bd <- BytecodeDisassembler::new();
+    $var: bool dis_ok <- false;
+    $match: bd.decode_opcode(0x01) {
+        Result[str, ReplError]::Ok(mn) => { dis_ok <- mn == "LOAD_CONST"; },
+        Result[str, ReplError]::Err(_) => {}
+    }
+
+    $var: SymbolTableAnalyzer sta <- SymbolTableAnalyzer::new("f");
+    sta.add_local("x");
+    $var: InteractiveReplSession repl <- InteractiveReplSession::new(100, true);
+    $var: bool repl_ok <- false;
+    $match: repl.push_line("let a <- 1;", false) {
+        Result[bool, ReplError]::Ok(more) => {
+            $match: repl.history_item(1) {
+                Result[str, ReplError]::Ok(h) => { repl_ok <- !more && h == "let a <- 1;"; },
+                Result[str, ReplError]::Err(_) => {}
+            }
+        },
+        Result[bool, ReplError]::Err(_) => {}
+    }
+
+    $ret log_ok && theme_ok && ste_ok && dis_ok && sta.is_local("x") && repl_ok;
+}
+
+$export: $all;

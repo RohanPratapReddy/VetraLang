@@ -1,0 +1,1851 @@
+$lang: 6;
+# ============================================================================
+# VETRA LINEAR ALGEBRA, FFT & NUMERICAL OPTIMIZATION (math_nt/linalg_numerical.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§8.2, §20)
+# Pure Vetra $lang: 6 | Imports: ../core | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL MATH HELPERS & CONSTANTS
+# ============================================================================
+
+$const: float64 _LA_PI  <- 3.14159265358979323846;
+$const: float64 _LA_TAU <- 6.28318530717958647692;
+
+$fn: _la_is_finite(x: float64) -> bool {
+    $ret (x == x) && ((x - x) == 0.0);
+}
+
+$fn: _la_list_finite(arr: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        $if (!_la_is_finite(arr[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _la_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 52) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (algo_abs_f64(nxt - g) <= 1.0e-15 * nxt) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: _la_sin(x: float64) -> float64 {
+    $var: float64 r <- x;
+    $var: int64 q <- (r / _LA_TAU) as int64;
+    r <- r - (q as float64) * _LA_TAU;
+    $if (r > _LA_PI) { r <- r - _LA_TAU; }
+    $if (r < -_LA_PI) { r <- r + _LA_TAU; }
+    $var: float64 r2 <- r * r;
+    $var: float64 term <- r;
+    $var: float64 sum <- r;
+    $var: uint32 k <- 1;
+    $while (k <= 15) {
+        term <- -term * r2 / (((2 * k) * (2 * k + 1)) as float64);
+        sum <- sum + term;
+        k <- k + 1;
+    }
+    $ret sum;
+}
+
+$fn: _la_cos(x: float64) -> float64 {
+    $ret _la_sin(x + 0.5 * _LA_PI);
+}
+
+$fn: _la_dot(a: &$list[float64], b: &$list[float64]) -> float64 {
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        acc <- acc + a[i] * b[i];
+        i <- i + 1;
+    }
+    $ret acc;
+}
+
+$fn: _la_norm2(a: &$list[float64]) -> float64 {
+    $ret _la_sqrt(_la_dot(a, a));
+}
+
+$fn: _la_mat_vec(a: &$list[float64], x: &$list[float64], rows: uint64, cols: uint64) -> $list[float64] {
+    $var: $list[float64] y <- [];
+    $var: uint64 r <- 0;
+    $while (r < rows) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 c <- 0;
+        $while (c < cols) {
+            acc <- acc + a[r * cols + c] * x[c];
+            c <- c + 1;
+        }
+        y.push(acc);
+        r <- r + 1;
+    }
+    $ret y;
+}
+
+$fn: _la_fft_core(re: &mut $list[float64], im: &mut $list[float64], invert: bool) -> Result[void, AlgoError] {
+    $var: uint64 n <- re.len();
+    $if (n == 0) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (im.len() != n || (n & (n - 1)) != 0) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(re) || !_la_list_finite(im)) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: uint64 i <- 1;
+    $var: uint64 j <- 0;
+    $while (i < n) {
+        $var: uint64 bit <- n >> 1;
+        $while ((j & bit) != 0) {
+            j <- j ^ bit;
+            bit <- bit >> 1;
+        }
+        j <- j ^ bit;
+        $if (i < j) {
+            $var: float64 tr <- re[i];
+            re[i] <- re[j];
+            re[j] <- tr;
+            $var: float64 ti <- im[i];
+            im[i] <- im[j];
+            im[j] <- ti;
+        }
+        i <- i + 1;
+    }
+
+    $var: float64 sign <- -1.0;
+    $if (invert) { sign <- 1.0; }
+    $var: uint64 len <- 2;
+    $while (len <= n) {
+        $var: float64 ang <- sign * _LA_TAU / (len as float64);
+        $var: float64 wlen_re <- _la_cos(ang);
+        $var: float64 wlen_im <- _la_sin(ang);
+        $var: uint64 half <- len >> 1;
+        $var: uint64 idx <- 0;
+        $while (idx < n) {
+            $var: float64 w_re <- 1.0;
+            $var: float64 w_im <- 0.0;
+            $var: uint64 off <- 0;
+            $while (off < half) {
+                $var: uint64 p <- idx + off;
+                $var: uint64 q <- p + half;
+                $var: float64 u_re <- re[p];
+                $var: float64 u_im <- im[p];
+                $var: float64 v_re <- re[q] * w_re - im[q] * w_im;
+                $var: float64 v_im <- re[q] * w_im + im[q] * w_re;
+                re[p] <- u_re + v_re;
+                im[p] <- u_im + v_im;
+                re[q] <- u_re - v_re;
+                im[q] <- u_im - v_im;
+                $var: float64 nxt_re <- w_re * wlen_re - w_im * wlen_im;
+                $var: float64 nxt_im <- w_re * wlen_im + w_im * wlen_re;
+                w_re <- nxt_re;
+                w_im <- nxt_im;
+                off <- off + 1;
+            }
+            idx <- idx + len;
+        }
+        len <- len << 1;
+    }
+
+    $if (invert) {
+        $var: float64 inv_n <- 1.0 / (n as float64);
+        $var: uint64 k <- 0;
+        $while (k < n) {
+            re[k] <- re[k] * inv_n;
+            im[k] <- im[k] * inv_n;
+            k <- k + 1;
+        }
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: _la_simplex_pivot_loop(tab: &mut $list[float64], basis: &mut $list[uint64], m: uint64, cols: uint64, num_vars: uint64, max_iters: uint32) -> Result[uint32, AlgoError] {
+    $var: uint64 obj_row <- m;
+    $var: uint64 rhs_col <- cols - 1;
+    $var: uint32 iters <- 0;
+    $var: uint32 degen_streak <- 0;
+
+    $while (iters < max_iters) {
+        # Choose entering column: Dantzig largest negative reduced cost, switching to Bland after 50 degenerate steps
+        $var: uint64 enter_col <- ALGO_NIL_U64;
+        $var: float64 best_rc <- -1.0e-10;
+        $var: uint64 j <- 0;
+        $while (j < num_vars) {
+            $var: float64 rc <- tab[obj_row * cols + j];
+            $if (degen_streak >= 50) {
+                $if (rc < -1.0e-10) {
+                    enter_col <- j;
+                    $break;
+                }
+            } $else {
+                $if (rc < best_rc) {
+                    best_rc <- rc;
+                    enter_col <- j;
+                }
+            }
+            j <- j + 1;
+        }
+        $if (enter_col == ALGO_NIL_U64) {
+            $ret Result[uint32, AlgoError]::Ok(iters);
+        }
+
+        # Minimum ratio test for leaving row
+        $var: uint64 leave_row <- ALGO_NIL_U64;
+        $var: float64 min_ratio <- ALGO_INF_F64;
+        $var: uint64 r <- 0;
+        $while (r < m) {
+            $var: float64 a_re <- tab[r * cols + enter_col];
+            $if (a_re > 1.0e-12) {
+                $var: float64 ratio <- tab[r * cols + rhs_col] / a_re;
+                $if (ratio < min_ratio - 1.0e-12 || (algo_abs_f64(ratio - min_ratio) <= 1.0e-12 && leave_row != ALGO_NIL_U64 && basis[r] < basis[leave_row])) {
+                    min_ratio <- ratio;
+                    leave_row <- r;
+                }
+            }
+            r <- r + 1;
+        }
+        $if (leave_row == ALGO_NIL_U64) {
+            $ret Result[uint32, AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+        }
+        $if (min_ratio <= 1.0e-12) {
+            degen_streak <- degen_streak + 1;
+        } $else {
+            degen_streak <- 0;
+        }
+
+        # Pivot at (leave_row, enter_col)
+        $var: float64 piv <- tab[leave_row * cols + enter_col];
+        $var: uint64 c <- 0;
+        $while (c < cols) {
+            tab[leave_row * cols + c] <- tab[leave_row * cols + c] / piv;
+            c <- c + 1;
+        }
+        $var: uint64 rr <- 0;
+        $while (rr <= m) {
+            $if (rr != leave_row) {
+                $var: float64 factor <- tab[rr * cols + enter_col];
+                $if (algo_abs_f64(factor) > 0.0) {
+                    $var: uint64 cc <- 0;
+                    $while (cc < cols) {
+                        tab[rr * cols + cc] <- tab[rr * cols + cc] - factor * tab[leave_row * cols + cc];
+                        cc <- cc + 1;
+                    }
+                    tab[rr * cols + enter_col] <- 0.0;
+                }
+            }
+            rr <- rr + 1;
+        }
+        basis[leave_row] <- enter_col;
+        iters <- iters + 1;
+        $if (((iters as uint64) % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint32, AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+}
+
+# ============================================================================
+# SECTION 2: RESULT STRUCTS
+# ============================================================================
+
+$struct: NelderMeadResult {
+    $list[float64] x;
+    float64        fx;
+    uint32         iterations;
+    bool           converged;
+}
+
+$struct: SimplexResult {
+    float64        optimal_value;
+    $list[float64] solution;
+    uint32         iterations;
+    bool           bounded_feasible;
+}
+
+$struct: LinAlgQrResult {
+    $list[float64] q;
+    $list[float64] r;
+    uint64         rows;
+    uint64         cols;
+}
+
+$struct: LinAlgEigenResult {
+    $list[float64] eigenvalues;
+    $list[float64] eigenvectors;
+    uint64         n;
+    uint32         sweeps;
+    bool           converged;
+}
+
+# ============================================================================
+# SECTION 3: LINEAR SYSTEMS, DECOMPOSITIONS & EIGENSOLVERS
+# ============================================================================
+
+$fn: gaussian_elimination_solve(a: &$list[float64], b: &$list[float64], n: uint64) -> Result[$list[float64], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != (n * n) || b.len() != n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(a) || !_la_list_finite(b)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] mat <- [];
+    $var: $list[float64] rhs <- [];
+    $var: uint64 i <- 0;
+    $while (i < n * n) { mat.push(a[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < n) { rhs.push(b[i]); i <- i + 1; }
+
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint64 piv <- k;
+        $var: float64 max_abs <- algo_abs_f64(mat[k * n + k]);
+        $var: uint64 r <- k + 1;
+        $while (r < n) {
+            $var: float64 v <- algo_abs_f64(mat[r * n + k]);
+            $if (v > max_abs) {
+                max_abs <- v;
+                piv <- r;
+            }
+            r <- r + 1;
+        }
+        $if (max_abs <= ALGO_FLOAT_EPS) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $if (piv != k) {
+            $var: uint64 c <- k;
+            $while (c < n) {
+                $var: float64 tmp <- mat[k * n + c];
+                mat[k * n + c] <- mat[piv * n + c];
+                mat[piv * n + c] <- tmp;
+                c <- c + 1;
+            }
+            $var: float64 tr <- rhs[k];
+            rhs[k] <- rhs[piv];
+            rhs[piv] <- tr;
+        }
+        $var: float64 diag <- mat[k * n + k];
+        $var: uint64 rr <- k + 1;
+        $while (rr < n) {
+            $var: float64 factor <- mat[rr * n + k] / diag;
+            mat[rr * n + k] <- 0.0;
+            $var: uint64 cc <- k + 1;
+            $while (cc < n) {
+                mat[rr * n + cc] <- mat[rr * n + cc] - factor * mat[k * n + cc];
+                cc <- cc + 1;
+            }
+            rhs[rr] <- rhs[rr] - factor * rhs[k];
+            rr <- rr + 1;
+        }
+        k <- k + 1;
+    }
+
+    $var: $list[float64] x <- [];
+    i <- 0;
+    $while (i < n) { x.push(0.0); i <- i + 1; }
+    $var: uint64 idx <- n;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $var: float64 s <- rhs[idx];
+        $var: uint64 c2 <- idx + 1;
+        $while (c2 < n) {
+            s <- s - mat[idx * n + c2] * x[c2];
+            c2 <- c2 + 1;
+        }
+        x[idx] <- s / mat[idx * n + idx];
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: lu_decompose_solve(a: &$list[float64], b: &$list[float64], n: uint64) -> Result[$list[float64], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != (n * n) || b.len() != n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(a) || !_la_list_finite(b)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] lu <- [];
+    $var: $list[uint64] perm <- [];
+    $var: uint64 i <- 0;
+    $while (i < n * n) { lu.push(a[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < n) { perm.push(i); i <- i + 1; }
+
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint64 piv <- k;
+        $var: float64 max_v <- algo_abs_f64(lu[k * n + k]);
+        $var: uint64 r <- k + 1;
+        $while (r < n) {
+            $var: float64 av <- algo_abs_f64(lu[r * n + k]);
+            $if (av > max_v) {
+                max_v <- av;
+                piv <- r;
+            }
+            r <- r + 1;
+        }
+        $if (max_v <= ALGO_FLOAT_EPS) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $if (piv != k) {
+            $var: uint64 c <- 0;
+            $while (c < n) {
+                $var: float64 tmp <- lu[k * n + c];
+                lu[k * n + c] <- lu[piv * n + c];
+                lu[piv * n + c] <- tmp;
+                c <- c + 1;
+            }
+            $var: uint64 tp <- perm[k];
+            perm[k] <- perm[piv];
+            perm[piv] <- tp;
+        }
+        $var: uint64 rr <- k + 1;
+        $while (rr < n) {
+            lu[rr * n + k] <- lu[rr * n + k] / lu[k * n + k];
+            $var: uint64 cc <- k + 1;
+            $while (cc < n) {
+                lu[rr * n + cc] <- lu[rr * n + cc] - lu[rr * n + k] * lu[k * n + cc];
+                cc <- cc + 1;
+            }
+            rr <- rr + 1;
+        }
+        k <- k + 1;
+    }
+
+    # Forward substitution L y = P b
+    $var: $list[float64] y <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: float64 s <- b[perm[i]];
+        $var: uint64 j <- 0;
+        $while (j < i) {
+            s <- s - lu[i * n + j] * y[j];
+            j <- j + 1;
+        }
+        y.push(s);
+        i <- i + 1;
+    }
+
+    # Back substitution U x = y
+    $var: $list[float64] x <- [];
+    i <- 0;
+    $while (i < n) { x.push(0.0); i <- i + 1; }
+    $var: uint64 idx <- n;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $var: float64 s2 <- y[idx];
+        $var: uint64 j2 <- idx + 1;
+        $while (j2 < n) {
+            s2 <- s2 - lu[idx * n + j2] * x[j2];
+            j2 <- j2 + 1;
+        }
+        x[idx] <- s2 / lu[idx * n + idx];
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: cholesky_decompose_solve(a: &$list[float64], b: &$list[float64], n: uint64) -> Result[$list[float64], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != (n * n) || b.len() != n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(a) || !_la_list_finite(b)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] lmat <- [];
+    $var: uint64 z <- 0;
+    $while (z < n * n) { lmat.push(0.0); z <- z + 1; }
+
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j <= i) {
+            $if (algo_abs_f64(a[i * n + j] - a[j * n + i]) > 1.0e-8) {
+                $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            $var: float64 sum <- a[i * n + j];
+            $var: uint64 k <- 0;
+            $while (k < j) {
+                sum <- sum - lmat[i * n + k] * lmat[j * n + k];
+                k <- k + 1;
+            }
+            $if (i == j) {
+                $if (sum <= ALGO_FLOAT_EPS) {
+                    $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+                }
+                lmat[i * n + j] <- _la_sqrt(sum);
+            } $else {
+                lmat[i * n + j] <- sum / lmat[j * n + j];
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[float64] y <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: float64 s <- b[i];
+        $var: uint64 j2 <- 0;
+        $while (j2 < i) {
+            s <- s - lmat[i * n + j2] * y[j2];
+            j2 <- j2 + 1;
+        }
+        y.push(s / lmat[i * n + i]);
+        i <- i + 1;
+    }
+
+    $var: $list[float64] x <- [];
+    i <- 0;
+    $while (i < n) { x.push(0.0); i <- i + 1; }
+    $var: uint64 idx <- n;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $var: float64 s2 <- y[idx];
+        $var: uint64 j3 <- idx + 1;
+        $while (j3 < n) {
+            s2 <- s2 - lmat[j3 * n + idx] * x[j3];
+            j3 <- j3 + 1;
+        }
+        x[idx] <- s2 / lmat[idx * n + idx];
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: gram_schmidt_qr(a: &$list[float64], m: uint64, n: uint64) -> Result[LinAlgQrResult, AlgoError] {
+    $if (m == 0 || n == 0) {
+        $ret Result[LinAlgQrResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (m < n || a.len() != (m * n)) {
+        $ret Result[LinAlgQrResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(a)) {
+        $ret Result[LinAlgQrResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] q <- [];
+    $var: $list[float64] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < m * n) { q.push(a[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < n * n) { r.push(0.0); i <- i + 1; }
+
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 norm_sq <- 0.0;
+        $var: uint64 row <- 0;
+        $while (row < m) {
+            $var: float64 val <- q[row * n + k];
+            norm_sq <- norm_sq + val * val;
+            row <- row + 1;
+        }
+        $var: float64 norm <- _la_sqrt(norm_sq);
+        $if (norm <= ALGO_FLOAT_EPS) {
+            $ret Result[LinAlgQrResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        r[k * n + k] <- norm;
+        row <- 0;
+        $while (row < m) {
+            q[row * n + k] <- q[row * n + k] / norm;
+            row <- row + 1;
+        }
+        $var: uint64 j <- k + 1;
+        $while (j < n) {
+            $var: float64 dot <- 0.0;
+            row <- 0;
+            $while (row < m) {
+                dot <- dot + q[row * n + k] * q[row * n + j];
+                row <- row + 1;
+            }
+            r[k * n + j] <- dot;
+            row <- 0;
+            $while (row < m) {
+                q[row * n + j] <- q[row * n + j] - dot * q[row * n + k];
+                row <- row + 1;
+            }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $ret Result[LinAlgQrResult, AlgoError]::Ok(LinAlgQrResult { q: q, r: r, rows: m, cols: n });
+}
+
+$fn: power_iteration_dominant(a: &$list[float64], n: uint64, max_iter: uint32, tol: float64) -> Result[(float64, $list[float64]), AlgoError] {
+    $if (n == 0) {
+        $ret Result[(float64, $list[float64]), AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != (n * n)) {
+        $ret Result[(float64, $list[float64]), AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(a) || tol <= 0.0) {
+        $ret Result[(float64, $list[float64]), AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] v <- [];
+    $var: float64 inv_sqrt <- 1.0 / _la_sqrt(n as float64);
+    $var: uint64 i <- 0;
+    $while (i < n) { v.push(inv_sqrt); i <- i + 1; }
+
+    $var: float64 lambda <- 0.0;
+    $var: uint32 iter <- 0;
+    $while (iter < max_iter) {
+        $var: $list[float64] w <- _la_mat_vec(a, &v, n, n);
+        $var: float64 norm <- _la_norm2(&w);
+        $if (norm <= ALGO_FLOAT_EPS) {
+            $ret Result[(float64, $list[float64]), AlgoError]::Ok((0.0, v));
+        }
+        i <- 0;
+        $while (i < n) { w[i] <- w[i] / norm; i <- i + 1; }
+        $var: $list[float64] aw <- _la_mat_vec(a, &w, n, n);
+        $var: float64 next_lambda <- _la_dot(&w, &aw);
+        $if (iter > 0 && algo_abs_f64(next_lambda - lambda) <= tol) {
+            $ret Result[(float64, $list[float64]), AlgoError]::Ok((next_lambda, w));
+        }
+        lambda <- next_lambda;
+        v <- w;
+        iter <- iter + 1;
+    }
+    $ret Result[(float64, $list[float64]), AlgoError]::Ok((lambda, v));
+}
+
+$fn: jacobi_eigen_symmetric(a: &$list[float64], n: uint64, max_sweeps: uint32, tol: float64) -> Result[LinAlgEigenResult, AlgoError] {
+    $if (n == 0) {
+        $ret Result[LinAlgEigenResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != (n * n)) {
+        $ret Result[LinAlgEigenResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(a) || tol <= 0.0) {
+        $ret Result[LinAlgEigenResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] d <- [];
+    $var: $list[float64] v <- [];
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            $if (algo_abs_f64(a[r * n + c] - a[c * n + r]) > 1.0e-8) {
+                $ret Result[LinAlgEigenResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            d.push(a[r * n + c]);
+            $if (r == c) { v.push(1.0); } $else { v.push(0.0); }
+            c <- c + 1;
+        }
+        r <- r + 1;
+    }
+
+    $var: uint32 sweep <- 0;
+    $var: bool converged <- false;
+    $while (sweep < max_sweeps) {
+        $var: float64 max_off <- 0.0;
+        $var: uint64 p <- 0;
+        $while (p < n) {
+            $var: uint64 q <- p + 1;
+            $while (q < n) {
+                $var: float64 apq <- d[p * n + q];
+                $var: float64 abs_apq <- algo_abs_f64(apq);
+                $if (abs_apq > max_off) { max_off <- abs_apq; }
+                $if (abs_apq > tol) {
+                    $var: float64 tau <- (d[q * n + q] - d[p * n + p]) / (2.0 * apq);
+                    $var: float64 t <- 0.0;
+                    $if (tau >= 0.0) {
+                        t <- 1.0 / (tau + _la_sqrt(1.0 + tau * tau));
+                    } $else {
+                        t <- -1.0 / (-tau + _la_sqrt(1.0 + tau * tau));
+                    }
+                    $var: float64 c_rot <- 1.0 / _la_sqrt(1.0 + t * t);
+                    $var: float64 s_rot <- t * c_rot;
+
+                    $var: float64 app <- d[p * n + p];
+                    $var: float64 aqq <- d[q * n + q];
+                    d[p * n + p] <- app - t * apq;
+                    d[q * n + q] <- aqq + t * apq;
+                    d[p * n + q] <- 0.0;
+                    d[q * n + p] <- 0.0;
+
+                    $var: uint64 k <- 0;
+                    $while (k < n) {
+                        $if (k != p && k != q) {
+                            $var: float64 akp <- d[k * n + p];
+                            $var: float64 akq <- d[k * n + q];
+                            $var: float64 nkp <- c_rot * akp - s_rot * akq;
+                            $var: float64 nkq <- s_rot * akp + c_rot * akq;
+                            d[k * n + p] <- nkp;
+                            d[p * n + k] <- nkp;
+                            d[k * n + q] <- nkq;
+                            d[q * n + k] <- nkq;
+                        }
+                        $var: float64 vkp <- v[k * n + p];
+                        $var: float64 vkq <- v[k * n + q];
+                        v[k * n + p] <- c_rot * vkp - s_rot * vkq;
+                        v[k * n + q] <- s_rot * vkp + c_rot * vkq;
+                        k <- k + 1;
+                    }
+                }
+                q <- q + 1;
+            }
+            p <- p + 1;
+        }
+        sweep <- sweep + 1;
+        $if (max_off <= tol) {
+            converged <- true;
+            $break;
+        }
+        $yield;
+    }
+
+    $var: $list[float64] eigs <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { eigs.push(d[i * n + i]); i <- i + 1; }
+    # Sort eigenvalues descending and permute eigenvector columns accordingly
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 best <- i;
+        $var: uint64 j <- i + 1;
+        $while (j < n) {
+            $if (eigs[j] > eigs[best]) { best <- j; }
+            j <- j + 1;
+        }
+        $if (best != i) {
+            $var: float64 te <- eigs[i];
+            eigs[i] <- eigs[best];
+            eigs[best] <- te;
+            $var: uint64 row <- 0;
+            $while (row < n) {
+                $var: float64 tv <- v[row * n + i];
+                v[row * n + i] <- v[row * n + best];
+                v[row * n + best] <- tv;
+                row <- row + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[LinAlgEigenResult, AlgoError]::Ok(LinAlgEigenResult {
+        eigenvalues: eigs,
+        eigenvectors: v,
+        n: n,
+        sweeps: sweep,
+        converged: converged
+    });
+}
+
+# ============================================================================
+# SECTION 4: FFT, POLYNOMIAL EVALUATION & INTERPOLATION
+# ============================================================================
+
+$fn: fft_cooley_tukey(re: &mut $list[float64], im: &mut $list[float64]) -> Result[void, AlgoError] {
+    $ret _la_fft_core(re, im, false);
+}
+
+$fn: ifft_cooley_tukey(re: &mut $list[float64], im: &mut $list[float64]) -> Result[void, AlgoError] {
+    $ret _la_fft_core(re, im, true);
+}
+
+$fn: fft_convolve_f64(a: &$list[float64], b: &$list[float64]) -> Result[$list[float64], AlgoError] {
+    $if (a.len() == 0 || b.len() == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_la_list_finite(a) || !_la_list_finite(b)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 out_len <- a.len() + b.len() - 1;
+    $var: uint64 n <- 1;
+    $while (n < out_len) { n <- n << 1; }
+
+    $var: $list[float64] fa_re <- [];
+    $var: $list[float64] fa_im <- [];
+    $var: $list[float64] fb_re <- [];
+    $var: $list[float64] fb_im <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (i < a.len()) { fa_re.push(a[i]); } $else { fa_re.push(0.0); }
+        fa_im.push(0.0);
+        $if (i < b.len()) { fb_re.push(b[i]); } $else { fb_re.push(0.0); }
+        fb_im.push(0.0);
+        i <- i + 1;
+    }
+
+    $match: fft_cooley_tukey(&mut fa_re, &mut fa_im) {
+        Result[void, AlgoError]::Err(e1) => { $ret Result[$list[float64], AlgoError]::Err(e1); },
+        Result[void, AlgoError]::Ok(_) => {}
+    }
+    $match: fft_cooley_tukey(&mut fb_re, &mut fb_im) {
+        Result[void, AlgoError]::Err(e2) => { $ret Result[$list[float64], AlgoError]::Err(e2); },
+        Result[void, AlgoError]::Ok(_) => {}
+    }
+
+    i <- 0;
+    $while (i < n) {
+        $var: float64 pr <- fa_re[i] * fb_re[i] - fa_im[i] * fb_im[i];
+        $var: float64 pi <- fa_re[i] * fb_im[i] + fa_im[i] * fb_re[i];
+        fa_re[i] <- pr;
+        fa_im[i] <- pi;
+        i <- i + 1;
+    }
+    $match: ifft_cooley_tukey(&mut fa_re, &mut fa_im) {
+        Result[void, AlgoError]::Err(e3) => { $ret Result[$list[float64], AlgoError]::Err(e3); },
+        Result[void, AlgoError]::Ok(_) => {}
+    }
+    $var: $list[float64] out <- [];
+    i <- 0;
+    $while (i < out_len) { out.push(fa_re[i]); i <- i + 1; }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: horner_poly_eval(coeffs: &$list[float64], x: float64) -> Result[float64, AlgoError] {
+    $if (coeffs.len() == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_la_is_finite(x) || !_la_list_finite(coeffs)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- coeffs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        acc <- acc * x + coeffs[i];
+    }
+    $ret Result[float64, AlgoError]::Ok(acc);
+}
+
+$fn: lagrange_interpolate(xs: &$list[float64], ys: &$list[float64], x: float64) -> Result[float64, AlgoError] {
+    $if (xs.len() == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (xs.len() != ys.len()) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_is_finite(x) || !_la_list_finite(xs) || !_la_list_finite(ys)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: uint64 n <- xs.len();
+    $var: float64 total <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 term <- ys[i];
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $if (i != j) {
+                $var: float64 denom <- xs[i] - xs[j];
+                $if (algo_abs_f64(denom) <= ALGO_FLOAT_EPS) {
+                    $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+                }
+                term <- term * ((x - xs[j]) / denom);
+            }
+            j <- j + 1;
+        }
+        total <- total + term;
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(total);
+}
+
+$fn: barycentric_interpolate(xs: &$list[float64], ys: &$list[float64], x: float64) -> Result[float64, AlgoError] {
+    $if (xs.len() == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (xs.len() != ys.len()) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_is_finite(x) || !_la_list_finite(xs) || !_la_list_finite(ys)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: uint64 n <- xs.len();
+    $var: $list[float64] w <- [];
+    $var: uint64 j <- 0;
+    $while (j < n) {
+        $if (algo_abs_f64(x - xs[j]) <= ALGO_FLOAT_EPS) {
+            $ret Result[float64, AlgoError]::Ok(ys[j]);
+        }
+        $var: float64 prod <- 1.0;
+        $var: uint64 k <- 0;
+        $while (k < n) {
+            $if (j != k) {
+                $var: float64 diff <- xs[j] - xs[k];
+                $if (algo_abs_f64(diff) <= ALGO_FLOAT_EPS) {
+                    $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+                }
+                prod <- prod * diff;
+            }
+            k <- k + 1;
+        }
+        w.push(1.0 / prod);
+        j <- j + 1;
+    }
+
+    $var: float64 num <- 0.0;
+    $var: float64 den <- 0.0;
+    j <- 0;
+    $while (j < n) {
+        $var: float64 term <- w[j] / (x - xs[j]);
+        num <- num + term * ys[j];
+        den <- den + term;
+        j <- j + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(num / den);
+}
+
+# ============================================================================
+# SECTION 5: ROOT FINDING, QUADRATURE & ODE INTEGRATION
+# ============================================================================
+
+$fn: newton_raphson_root(f: $fn(float64) -> float64, df: $fn(float64) -> float64, x0: float64, tol: float64, max_iter: uint32) -> Result[float64, AlgoError] {
+    $if (!_la_is_finite(x0) || !_la_is_finite(tol) || tol <= 0.0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 x <- x0;
+    $var: uint32 iter <- 0;
+    $while (iter < max_iter) {
+        $var: float64 fx <- f(x);
+        $if (!_la_is_finite(fx)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_abs_f64(fx) <= tol) {
+            $ret Result[float64, AlgoError]::Ok(x);
+        }
+        $var: float64 dfx <- df(x);
+        $if (!_la_is_finite(dfx) || algo_abs_f64(dfx) <= 1.0e-15) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $var: float64 step <- fx / dfx;
+        x <- x - step;
+        $if (algo_abs_f64(step) <= tol) {
+            $ret Result[float64, AlgoError]::Ok(x);
+        }
+        iter <- iter + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(x);
+}
+
+$fn: brent_root_find(f: $fn(float64) -> float64, a_in: float64, b_in: float64, tol: float64, max_iter: uint32) -> Result[float64, AlgoError] {
+    $if (!_la_is_finite(a_in) || !_la_is_finite(b_in) || !_la_is_finite(tol) || tol <= 0.0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 a <- a_in;
+    $var: float64 b <- b_in;
+    $var: float64 fa <- f(a);
+    $var: float64 fb <- f(b);
+    $if (!_la_is_finite(fa) || !_la_is_finite(fb) || (fa * fb) > 0.0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (algo_abs_f64(fa) < algo_abs_f64(fb)) {
+        $var: float64 tx <- a; a <- b; b <- tx;
+        $var: float64 tf <- fa; fa <- fb; fb <- tf;
+    }
+    $var: float64 c <- a;
+    $var: float64 fc <- fa;
+    $var: bool mflag <- true;
+    $var: float64 d <- 0.0;
+    $var: float64 s <- b;
+    $var: uint32 iter <- 0;
+
+    $while (iter < max_iter && algo_abs_f64(fb) > tol && algo_abs_f64(b - a) > tol) {
+        $if (fa != fc && fb != fc) {
+            # Inverse quadratic interpolation
+            s <- (a * fb * fc) / ((fa - fb) * (fa - fc))
+               + (b * fa * fc) / ((fb - fa) * (fb - fc))
+               + (c * fa * fb) / ((fc - fa) * (fc - fb));
+        } $else {
+            # Secant step
+            s <- b - fb * (b - a) / (fb - fa);
+        }
+        $var: float64 lo_bound <- (3.0 * a + b) * 0.25;
+        $var: bool outside_ab <- !((s > lo_bound && s < b) || (s < lo_bound && s > b));
+        $var: bool step_too_big <- false;
+        $if (mflag) {
+            step_too_big <- algo_abs_f64(s - b) >= 0.5 * algo_abs_f64(b - c) || algo_abs_f64(b - c) < tol;
+        } $else {
+            step_too_big <- algo_abs_f64(s - b) >= 0.5 * algo_abs_f64(c - d) || algo_abs_f64(c - d) < tol;
+        }
+        $if (outside_ab || step_too_big) {
+            s <- 0.5 * (a + b);
+            mflag <- true;
+        } $else {
+            mflag <- false;
+        }
+        $var: float64 fs <- f(s);
+        $if (!_la_is_finite(fs)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        d <- c;
+        c <- b;
+        fc <- fb;
+        $if (fa * fs < 0.0) {
+            b <- s;
+            fb <- fs;
+        } $else {
+            a <- s;
+            fa <- fs;
+        }
+        $if (algo_abs_f64(fa) < algo_abs_f64(fb)) {
+            $var: float64 tx2 <- a; a <- b; b <- tx2;
+            $var: float64 tf2 <- fa; fa <- fb; fb <- tf2;
+        }
+        iter <- iter + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(b);
+}
+
+$fn: bisection_root_find(f: $fn(float64) -> float64, a_in: float64, b_in: float64, tol: float64, max_iter: uint32) -> Result[float64, AlgoError] {
+    $if (!_la_is_finite(a_in) || !_la_is_finite(b_in) || !_la_is_finite(tol) || tol <= 0.0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 lo <- a_in;
+    $var: float64 hi <- b_in;
+    $var: float64 flo <- f(lo);
+    $var: float64 fhi <- f(hi);
+    $if (!_la_is_finite(flo) || !_la_is_finite(fhi) || (flo * fhi) > 0.0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (algo_abs_f64(flo) <= tol) { $ret Result[float64, AlgoError]::Ok(lo); }
+    $if (algo_abs_f64(fhi) <= tol) { $ret Result[float64, AlgoError]::Ok(hi); }
+
+    $var: uint32 iter <- 0;
+    $var: float64 mid <- 0.5 * (lo + hi);
+    $while (iter < max_iter) {
+        mid <- 0.5 * (lo + hi);
+        $var: float64 fmid <- f(mid);
+        $if (!_la_is_finite(fmid)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_abs_f64(fmid) <= tol || 0.5 * algo_abs_f64(hi - lo) <= tol) {
+            $ret Result[float64, AlgoError]::Ok(mid);
+        }
+        $if (flo * fmid <= 0.0) {
+            hi <- mid;
+            fhi <- fmid;
+        } $else {
+            lo <- mid;
+            flo <- fmid;
+        }
+        iter <- iter + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(mid);
+}
+
+$fn: simpson_integrate(f: $fn(float64) -> float64, a: float64, b: float64, n_panels: uint64) -> Result[float64, AlgoError] {
+    $if (!_la_is_finite(a) || !_la_is_finite(b) || n_panels < 2 || (n_panels % 2) != 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 h <- (b - a) / (n_panels as float64);
+    $var: float64 sum <- f(a) + f(b);
+    $var: uint64 i <- 1;
+    $while (i < n_panels) {
+        $var: float64 val <- f(a + (i as float64) * h);
+        $if (!_la_is_finite(val)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if ((i % 2) == 1) {
+            sum <- sum + 4.0 * val;
+        } $else {
+            sum <- sum + 2.0 * val;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[float64, AlgoError]::Ok(sum * (h / 3.0));
+}
+
+$fn: gauss_legendre_integrate_5pt(f: $fn(float64) -> float64, a: float64, b: float64, panels: uint64) -> Result[float64, AlgoError] {
+    $if (!_la_is_finite(a) || !_la_is_finite(b) || panels == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] nodes <- [
+        -0.90617984593866399280,
+        -0.53846931010568309104,
+         0.0,
+         0.53846931010568309104,
+         0.90617984593866399280
+    ];
+    $var: $list[float64] weights <- [
+        0.23692688505618908751,
+        0.47862867049936646804,
+        0.56888888888888888889,
+        0.47862867049936646804,
+        0.23692688505618908751
+    ];
+    $var: float64 step <- (b - a) / (panels as float64);
+    $var: float64 total <- 0.0;
+    $var: uint64 p <- 0;
+    $while (p < panels) {
+        $var: float64 x0 <- a + (p as float64) * step;
+        $var: float64 x1 <- x0 + step;
+        $var: float64 mid <- 0.5 * (x0 + x1);
+        $var: float64 half <- 0.5 * (x1 - x0);
+        $var: float64 acc <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < 5) {
+            $var: float64 fv <- f(mid + half * nodes[k]);
+            $if (!_la_is_finite(fv)) {
+                $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            acc <- acc + weights[k] * fv;
+            k <- k + 1;
+        }
+        total <- total + half * acc;
+        p <- p + 1;
+        $if ((p % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[float64, AlgoError]::Ok(total);
+}
+
+$fn: rk4_ode_step(f: $fn(float64, float64) -> float64, t: float64, y: float64, h: float64) -> Result[float64, AlgoError] {
+    $if (!_la_is_finite(t) || !_la_is_finite(y) || !_la_is_finite(h)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 k1 <- f(t, y);
+    $var: float64 k2 <- f(t + 0.5 * h, y + 0.5 * h * k1);
+    $var: float64 k3 <- f(t + 0.5 * h, y + 0.5 * h * k2);
+    $var: float64 k4 <- f(t + h, y + h * k3);
+    $var: float64 next_y <- y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+    $if (!_la_is_finite(next_y)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $ret Result[float64, AlgoError]::Ok(next_y);
+}
+
+# ============================================================================
+# SECTION 6: OPTIMIZATION KERNELS (§8.2)
+# ============================================================================
+
+$fn: simplex_optimize(c: &$list[float64], a: &$list[float64], b: &$list[float64], m: uint64, n: uint64) -> Result[SimplexResult, AlgoError] {
+    $if (m == 0 || n == 0) {
+        $ret Result[SimplexResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (c.len() != n || b.len() != m || a.len() != (m * n)) {
+        $ret Result[SimplexResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(c) || !_la_list_finite(a) || !_la_list_finite(b)) {
+        $ret Result[SimplexResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    # Count artificial variables for rows with b[i] < 0 after flipping sign
+    $var: uint64 art_count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        $if (b[i] < 0.0) { art_count <- art_count + 1; }
+        i <- i + 1;
+    }
+
+    $var: uint64 total_vars <- n + m + art_count;
+    $var: uint64 cols <- total_vars + 1;
+    $var: uint64 rhs_col <- cols - 1;
+    $var: $list[float64] tab <- [];
+    $var: uint64 z <- 0;
+    $while (z < (m + 1) * cols) { tab.push(0.0); z <- z + 1; }
+
+    $var: $list[uint64] basis <- [];
+    $var: uint64 art_cursor <- n + m;
+    i <- 0;
+    $while (i < m) {
+        $var: float64 sgn <- 1.0;
+        $if (b[i] < 0.0) { sgn <- -1.0; }
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            tab[i * cols + j] <- sgn * a[i * n + j];
+            j <- j + 1;
+        }
+        $if (b[i] >= 0.0) {
+            tab[i * cols + (n + i)] <- 1.0;
+            basis.push(n + i);
+        } $else {
+            # Surplus (-1) and Artificial (+1)
+            tab[i * cols + (n + i)] <- -1.0;
+            tab[i * cols + art_cursor] <- 1.0;
+            basis.push(art_cursor);
+            art_cursor <- art_cursor + 1;
+        }
+        tab[i * cols + rhs_col] <- sgn * b[i];
+        i <- i + 1;
+    }
+
+    $var: uint32 total_iters <- 0;
+
+    # Phase I when artificial variables exist
+    $if (art_count > 0) {
+        $var: uint64 k <- n + m;
+        $while (k < total_vars) {
+            tab[m * cols + k] <- 1.0;
+            k <- k + 1;
+        }
+        i <- 0;
+        $while (i < m) {
+            $if (basis[i] >= (n + m)) {
+                $var: uint64 col <- 0;
+                $while (col < cols) {
+                    tab[m * cols + col] <- tab[m * cols + col] - tab[i * cols + col];
+                    col <- col + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $match: _la_simplex_pivot_loop(&mut tab, &mut basis, m, cols, total_vars, 10000) {
+            Result[uint32, AlgoError]::Err(e) => { $ret Result[SimplexResult, AlgoError]::Err(e); },
+            Result[uint32, AlgoError]::Ok(it1) => { total_iters <- total_iters + it1; }
+        }
+        $if (tab[m * cols + rhs_col] < -1.0e-7) {
+            $ret Result[SimplexResult, AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+        }
+        # Pivot out any artificial variable still sitting in basis at zero level
+        i <- 0;
+        $while (i < m) {
+            $if (basis[i] >= (n + m)) {
+                $var: uint64 enter <- ALGO_NIL_U64;
+                $var: uint64 col2 <- 0;
+                $while (col2 < (n + m)) {
+                    $if (algo_abs_f64(tab[i * cols + col2]) > 1.0e-10) {
+                        enter <- col2;
+                        $break;
+                    }
+                    col2 <- col2 + 1;
+                }
+                $if (enter != ALGO_NIL_U64) {
+                    $var: float64 piv <- tab[i * cols + enter];
+                    $var: uint64 cc <- 0;
+                    $while (cc < cols) { tab[i * cols + cc] <- tab[i * cols + cc] / piv; cc <- cc + 1; }
+                    $var: uint64 rr <- 0;
+                    $while (rr <= m) {
+                        $if (rr != i) {
+                            $var: float64 f <- tab[rr * cols + enter];
+                            $var: uint64 cc2 <- 0;
+                            $while (cc2 < cols) {
+                                tab[rr * cols + cc2] <- tab[rr * cols + cc2] - f * tab[i * cols + cc2];
+                                cc2 <- cc2 + 1;
+                            }
+                        }
+                        rr <- rr + 1;
+                    }
+                    basis[i] <- enter;
+                }
+            }
+            i <- i + 1;
+        }
+    }
+
+    # Phase II: install true objective -c and eliminate basic variables
+    $var: uint64 phase2_vars <- n + m;
+    $var: uint64 col3 <- 0;
+    $while (col3 < cols) { tab[m * cols + col3] <- 0.0; col3 <- col3 + 1; }
+    col3 <- 0;
+    $while (col3 < n) {
+        tab[m * cols + col3] <- -c[col3];
+        col3 <- col3 + 1;
+    }
+    i <- 0;
+    $while (i < m) {
+        $var: uint64 bv <- basis[i];
+        $if (bv < phase2_vars) {
+            $var: float64 f2 <- tab[m * cols + bv];
+            $if (algo_abs_f64(f2) > 0.0) {
+                $var: uint64 c4 <- 0;
+                $while (c4 < cols) {
+                    tab[m * cols + c4] <- tab[m * cols + c4] - f2 * tab[i * cols + c4];
+                    c4 <- c4 + 1;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $match: _la_simplex_pivot_loop(&mut tab, &mut basis, m, cols, phase2_vars, 10000) {
+        Result[uint32, AlgoError]::Err(e2) => { $ret Result[SimplexResult, AlgoError]::Err(e2); },
+        Result[uint32, AlgoError]::Ok(it2) => { total_iters <- total_iters + it2; }
+    }
+
+    $var: $list[float64] sol <- [];
+    i <- 0;
+    $while (i < n) { sol.push(0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < m) {
+        $if (basis[i] < n) {
+            $var: float64 val <- tab[i * cols + rhs_col];
+            $if (val < 0.0 && val > -1.0e-10) { val <- 0.0; }
+            sol[basis[i]] <- val;
+        }
+        i <- i + 1;
+    }
+    $ret Result[SimplexResult, AlgoError]::Ok(SimplexResult {
+        optimal_value: tab[m * cols + rhs_col],
+        solution: sol,
+        iterations: total_iters,
+        bounded_feasible: true
+    });
+}
+
+$fn: nelder_mead(objective: $fn(&$list[float64]) -> float64, x0: &$list[float64], tol: float64, max_iter: uint32) -> Result[NelderMeadResult, AlgoError] {
+    $var: uint64 n <- x0.len();
+    $if (n == 0) {
+        $ret Result[NelderMeadResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_la_list_finite(x0) || !_la_is_finite(tol) || tol <= 0.0) {
+        $ret Result[NelderMeadResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    # Build initial (n + 1) simplex using 5% step (or 0.00025 at zero coordinate)
+    $var: $list[$list[float64]] pts <- [];
+    $var: $list[float64] vals <- [];
+    $var: uint64 v <- 0;
+    $while (v <= n) {
+        $var: $list[float64] p <- [];
+        $var: uint64 d <- 0;
+        $while (d < n) { p.push(x0[d]); d <- d + 1; }
+        $if (v > 0) {
+            $var: uint64 ax <- v - 1;
+            $if (p[ax] == 0.0) {
+                p[ax] <- 0.00025;
+            } $else {
+                p[ax] <- p[ax] * 1.05;
+            }
+        }
+        $var: float64 fv <- objective(&p);
+        $if (!_la_is_finite(fv)) {
+            $ret Result[NelderMeadResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        pts.push(p);
+        vals.push(fv);
+        v <- v + 1;
+    }
+
+    $var: uint32 iter <- 0;
+    $var: bool converged <- false;
+    $while (iter < max_iter) {
+        # Sort vertices by function value ascending
+        $var: uint64 i <- 1;
+        $while (i <= n) {
+            $var: $list[float64] kp <- pts[i];
+            $var: float64 kv <- vals[i];
+            $var: uint64 j <- i;
+            $while (j > 0 && vals[j - 1] > kv) {
+                pts[j] <- pts[j - 1];
+                vals[j] <- vals[j - 1];
+                j <- j - 1;
+            }
+            pts[j] <- kp;
+            vals[j] <- kv;
+            i <- i + 1;
+        }
+
+        # Check simplex diameter and function spread
+        $var: float64 f_spread <- vals[n] - vals[0];
+        $var: float64 max_dist <- 0.0;
+        $var: uint64 vi <- 1;
+        $while (vi <= n) {
+            $var: uint64 d2 <- 0;
+            $while (d2 < n) {
+                $var: float64 df <- algo_abs_f64(pts[vi][d2] - pts[0][d2]);
+                $if (df > max_dist) { max_dist <- df; }
+                d2 <- d2 + 1;
+            }
+            vi <- vi + 1;
+        }
+        $if (f_spread < tol && max_dist < tol) {
+            converged <- true;
+            $break;
+        }
+
+        # Centroid of best n vertices
+        $var: $list[float64] cent <- [];
+        $var: uint64 d3 <- 0;
+        $while (d3 < n) {
+            $var: float64 s <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < n) { s <- s + pts[k][d3]; k <- k + 1; }
+            cent.push(s / (n as float64));
+            d3 <- d3 + 1;
+        }
+
+        # Reflection (alpha = 1.0)
+        $var: $list[float64] xr <- [];
+        d3 <- 0;
+        $while (d3 < n) { xr.push(cent[d3] + (cent[d3] - pts[n][d3])); d3 <- d3 + 1; }
+        $var: float64 fr <- objective(&xr);
+
+        $if (fr >= vals[0] && fr < vals[n - 1]) {
+            pts[n] <- xr;
+            vals[n] <- fr;
+        } $else {
+            $if (fr < vals[0]) {
+                # Expansion (gamma = 2.0)
+                $var: $list[float64] xe <- [];
+                d3 <- 0;
+                $while (d3 < n) { xe.push(cent[d3] + 2.0 * (xr[d3] - cent[d3])); d3 <- d3 + 1; }
+                $var: float64 fe <- objective(&xe);
+                $if (fe < fr) {
+                    pts[n] <- xe;
+                    vals[n] <- fe;
+                } $else {
+                    pts[n] <- xr;
+                    vals[n] <- fr;
+                }
+            } $else {
+                # Contraction (rho = 0.5)
+                $var: bool do_shrink <- false;
+                $if (fr < vals[n]) {
+                    $var: $list[float64] xc <- [];
+                    d3 <- 0;
+                    $while (d3 < n) { xc.push(cent[d3] + 0.5 * (xr[d3] - cent[d3])); d3 <- d3 + 1; }
+                    $var: float64 fc <- objective(&xc);
+                    $if (fc <= fr) {
+                        pts[n] <- xc;
+                        vals[n] <- fc;
+                    } $else {
+                        do_shrink <- true;
+                    }
+                } $else {
+                    $var: $list[float64] xic <- [];
+                    d3 <- 0;
+                    $while (d3 < n) { xic.push(cent[d3] + 0.5 * (pts[n][d3] - cent[d3])); d3 <- d3 + 1; }
+                    $var: float64 fic <- objective(&xic);
+                    $if (fic < vals[n]) {
+                        pts[n] <- xic;
+                        vals[n] <- fic;
+                    } $else {
+                        do_shrink <- true;
+                    }
+                }
+                $if (do_shrink) {
+                    $var: uint64 sv <- 1;
+                    $while (sv <= n) {
+                        d3 <- 0;
+                        $while (d3 < n) {
+                            pts[sv][d3] <- pts[0][d3] + 0.5 * (pts[sv][d3] - pts[0][d3]);
+                            d3 <- d3 + 1;
+                        }
+                        vals[sv] <- objective(&pts[sv]);
+                        sv <- sv + 1;
+                    }
+                }
+            }
+        }
+        iter <- iter + 1;
+        $if (((iter as uint64) % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    # Final best vertex selection
+    $var: uint64 best_i <- 0;
+    $var: uint64 bi <- 1;
+    $while (bi <= n) {
+        $if (vals[bi] < vals[best_i]) { best_i <- bi; }
+        bi <- bi + 1;
+    }
+    $ret Result[NelderMeadResult, AlgoError]::Ok(NelderMeadResult {
+        x: pts[best_i],
+        fx: vals[best_i],
+        iterations: iter,
+        converged: converged
+    });
+}
+
+$fn: golden_section(f: $fn(float64) -> float64, lo_in: float64, hi_in: float64, tol: float64) -> Result[float64, AlgoError] {
+    $if (!_la_is_finite(lo_in) || !_la_is_finite(hi_in) || !_la_is_finite(tol) || tol <= 0.0 || lo_in >= hi_in) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 inv_phi <- 0.61803398874989484820;
+    $var: float64 inv_phi2 <- 0.38196601125010515180;
+    $var: float64 a <- lo_in;
+    $var: float64 b <- hi_in;
+    $var: float64 h <- b - a;
+    $var: float64 c <- a + inv_phi2 * h;
+    $var: float64 d <- a + inv_phi * h;
+    $var: float64 fc <- f(c);
+    $var: float64 fd <- f(d);
+    $if (!_la_is_finite(fc) || !_la_is_finite(fd)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint32 iters <- 0;
+    $while (h > tol && iters < 200) {
+        $if (fc < fd) {
+            b <- d;
+            d <- c;
+            fd <- fc;
+            h <- inv_phi * h;
+            c <- a + inv_phi2 * h;
+            fc <- f(c);
+        } $else {
+            a <- c;
+            c <- d;
+            fc <- fd;
+            h <- inv_phi * h;
+            d <- a + inv_phi * h;
+            fd <- f(d);
+        }
+        iters <- iters + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(0.5 * (a + b));
+}
+
+$fn: gradient_descent_armijo(f: $fn(&$list[float64]) -> float64, grad: $fn(&$list[float64]) -> $list[float64], x0: &$list[float64], tol: float64, max_iter: uint32) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- x0.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_la_list_finite(x0) || !_la_is_finite(tol) || tol <= 0.0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] x <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { x.push(x0[i]); i <- i + 1; }
+
+    $var: uint32 iter <- 0;
+    $while (iter < max_iter) {
+        $var: $list[float64] g <- grad(&x);
+        $if (g.len() != n) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $var: float64 gnorm2 <- _la_dot(&g, &g);
+        $if (_la_sqrt(gnorm2) <= tol) {
+            $ret Result[$list[float64], AlgoError]::Ok(x);
+        }
+        $var: float64 fx <- f(&x);
+        $var: float64 alpha <- 1.0;
+        $var: uint32 ls <- 0;
+        $while (ls < 40) {
+            $var: $list[float64] cand <- [];
+            i <- 0;
+            $while (i < n) { cand.push(x[i] - alpha * g[i]); i <- i + 1; }
+            $var: float64 f_cand <- f(&cand);
+            $if (f_cand <= fx - 1.0e-4 * alpha * gnorm2) {
+                x <- cand;
+                $break;
+            }
+            alpha <- alpha * 0.5;
+            ls <- ls + 1;
+        }
+        $if (ls == 40) { $break; }
+        iter <- iter + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: conjugate_gradient_solve(a: &$list[float64], b: &$list[float64], n: uint64, tol: float64, max_iter: uint32) -> Result[$list[float64], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != (n * n) || b.len() != n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(a) || !_la_list_finite(b) || tol <= 0.0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] x <- [];
+    $var: $list[float64] r <- [];
+    $var: $list[float64] p <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        x.push(0.0);
+        r.push(b[i]);
+        p.push(b[i]);
+        i <- i + 1;
+    }
+
+    $var: float64 rs_old <- _la_dot(&r, &r);
+    $if (_la_sqrt(rs_old) <= tol) {
+        $ret Result[$list[float64], AlgoError]::Ok(x);
+    }
+
+    $var: uint32 iter <- 0;
+    $while (iter < max_iter) {
+        $var: $list[float64] ap <- _la_mat_vec(a, &p, n, n);
+        $var: float64 p_ap <- _la_dot(&p, &ap);
+        $if (p_ap <= 1.0e-15) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $var: float64 alpha <- rs_old / p_ap;
+        i <- 0;
+        $while (i < n) {
+            x[i] <- x[i] + alpha * p[i];
+            r[i] <- r[i] - alpha * ap[i];
+            i <- i + 1;
+        }
+        $var: float64 rs_new <- _la_dot(&r, &r);
+        $if (_la_sqrt(rs_new) <= tol) {
+            $ret Result[$list[float64], AlgoError]::Ok(x);
+        }
+        $var: float64 beta <- rs_new / rs_old;
+        i <- 0;
+        $while (i < n) {
+            p[i] <- r[i] + beta * p[i];
+            i <- i + 1;
+        }
+        rs_old <- rs_new;
+        iter <- iter + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: bfgs_quasi_newton_step(x: &$list[float64], grad_curr: &$list[float64], x_next: &$list[float64], grad_next: &$list[float64], h_inv: &mut $list[float64], n: uint64) -> Result[$list[float64], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (x.len() != n || grad_curr.len() != n || x_next.len() != n || grad_next.len() != n || h_inv.len() != (n * n)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_la_list_finite(x) || !_la_list_finite(grad_curr) || !_la_list_finite(x_next) || !_la_list_finite(grad_next) || !_la_list_finite(h_inv)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] s <- [];
+    $var: $list[float64] y <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        s.push(x_next[i] - x[i]);
+        y.push(grad_next[i] - grad_curr[i]);
+        i <- i + 1;
+    }
+    $var: float64 sy <- _la_dot(&s, &y);
+    $var: float64 sn <- _la_norm2(&s);
+    $var: float64 yn <- _la_norm2(&y);
+
+    $if (sy > 1.0e-12 * sn * yn) {
+        $var: float64 rho <- 1.0 / sy;
+        $var: $list[float64] hy <- _la_mat_vec(h_inv, &y, n, n);
+        $var: float64 y_hy <- _la_dot(&y, &hy);
+        $var: float64 factor <- (1.0 + rho * y_hy) * rho;
+        $var: $list[float64] updated <- [];
+        $var: uint64 r <- 0;
+        $while (r < n) {
+            $var: uint64 c <- 0;
+            $while (c < n) {
+                $var: float64 hij <- h_inv[r * n + c];
+                $var: float64 term <- hij - rho * (s[r] * hy[c] + hy[r] * s[c]) + factor * s[r] * s[c];
+                updated.push(term);
+                c <- c + 1;
+            }
+            r <- r + 1;
+        }
+        i <- 0;
+        $while (i < n * n) {
+            h_inv[i] <- updated[i];
+            i <- i + 1;
+        }
+    }
+
+    $var: $list[float64] dir <- _la_mat_vec(h_inv, grad_next, n, n);
+    i <- 0;
+    $while (i < n) {
+        dir[i] <- -dir[i];
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(dir);
+}
+
+# ============================================================================
+# SECTION 7: SMOKE TEST HELPERS & SUITE
+# ============================================================================
+
+$fn: _la_smoke_cubic(x: float64) -> float64 {
+    $ret x * x * x - x - 2.0;
+}
+
+$fn: _la_smoke_cubic_deriv(x: float64) -> float64 {
+    $ret 3.0 * x * x - 1.0;
+}
+
+$fn: _la_smoke_quad(x: float64) -> float64 {
+    $ret (x - 2.5) * (x - 2.5) + 1.0;
+}
+
+$fn: _la_smoke_exp_ode(t: float64, y: float64) -> float64 {
+    $ret y;
+}
+
+$fn: _la_smoke_rosen2(x: &$list[float64]) -> float64 {
+    $var: float64 dx <- x[0] - 3.0;
+    $var: float64 dy <- x[1] + 2.0;
+    $ret dx * dx + 2.0 * dy * dy;
+}
+
+$fn: _la_smoke_rosen2_grad(x: &$list[float64]) -> $list[float64] {
+    $ret [2.0 * (x[0] - 3.0), 4.0 * (x[1] + 2.0)];
+}
+
+$fn: math_nt_linalg_numerical_smoke_test() -> bool {
+    # 1. Gaussian, LU, Cholesky, CG on SPD 2x2: [[4, 1], [1, 3]] x = [1, 2] -> [1/11, 7/11]
+    $var: $list[float64] a2 <- [4.0, 1.0, 1.0, 3.0];
+    $var: $list[float64] b2 <- [1.0, 2.0];
+    $var: bool lin_ok <- false;
+    $match: gaussian_elimination_solve(&a2, &b2, 2) {
+        Result[$list[float64], AlgoError]::Err(_) => {},
+        Result[$list[float64], AlgoError]::Ok(xg) => {
+            $match: lu_decompose_solve(&a2, &b2, 2) {
+                Result[$list[float64], AlgoError]::Err(_) => {},
+                Result[$list[float64], AlgoError]::Ok(xl) => {
+                    $match: cholesky_decompose_solve(&a2, &b2, 2) {
+                        Result[$list[float64], AlgoError]::Err(_) => {},
+                        Result[$list[float64], AlgoError]::Ok(xc) => {
+                            $match: conjugate_gradient_solve(&a2, &b2, 2, 1.0e-10, 50) {
+                                Result[$list[float64], AlgoError]::Err(_) => {},
+                                Result[$list[float64], AlgoError]::Ok(xcg) => {
+                                    $var: float64 ex0 <- 1.0 / 11.0;
+                                    $var: float64 ex1 <- 7.0 / 11.0;
+                                    lin_ok <- algo_abs_f64(xg[0] - ex0) < 1.0e-9 && algo_abs_f64(xg[1] - ex1) < 1.0e-9
+                                      && algo_abs_f64(xl[0] - ex0) < 1.0e-9 && algo_abs_f64(xc[1] - ex1) < 1.0e-9
+                                      && algo_abs_f64(xcg[0] - ex0) < 1.0e-9;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # 2. QR & Eigenvalues of [[2, 1], [1, 2]] -> eigs 3, 1
+    $var: bool eig_ok <- false;
+    $match: gram_schmidt_qr(&[1.0, 1.0, 0.0, 1.0], 2, 2) {
+        Result[LinAlgQrResult, AlgoError]::Err(_) => {},
+        Result[LinAlgQrResult, AlgoError]::Ok(qr) => {
+            $match: jacobi_eigen_symmetric(&[2.0, 1.0, 1.0, 2.0], 2, 50, 1.0e-12) {
+                Result[LinAlgEigenResult, AlgoError]::Err(_) => {},
+                Result[LinAlgEigenResult, AlgoError]::Ok(eg) => {
+                    $match: power_iteration_dominant(&[2.0, 1.0, 1.0, 2.0], 2, 60, 1.0e-10) {
+                        Result[(float64, $list[float64]), AlgoError]::Err(_) => {},
+                        Result[(float64, $list[float64]), AlgoError]::Ok(pw) => {
+                            eig_ok <- qr.q.len() == 4 && eg.converged
+                              && algo_abs_f64(eg.eigenvalues[0] - 3.0) < 1.0e-9
+                              && algo_abs_f64(eg.eigenvalues[1] - 1.0) < 1.0e-9
+                              && algo_abs_f64(pw.0 - 3.0) < 1.0e-8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # 3. FFT Convolution [1, 2, 3] * [4, 5] = [4, 13, 22, 15]
+    $var: bool fft_ok <- false;
+    $match: fft_convolve_f64(&[1.0, 2.0, 3.0], &[4.0, 5.0]) {
+        Result[$list[float64], AlgoError]::Err(_) => {},
+        Result[$list[float64], AlgoError]::Ok(conv) => {
+            fft_ok <- conv.len() == 4
+              && algo_abs_f64(conv[0] - 4.0) < 1.0e-8
+              && algo_abs_f64(conv[1] - 13.0) < 1.0e-8
+              && algo_abs_f64(conv[2] - 22.0) < 1.0e-8
+              && algo_abs_f64(conv[3] - 15.0) < 1.0e-8;
+        }
+    }
+
+    # 4. Polynomials, roots, quadrature, ODE
+    $var: bool poly_ok <- false;
+    $match: horner_poly_eval(&[1.0, 2.0, 3.0], 2.0) {
+        Result[float64, AlgoError]::Err(_) => {},
+        Result[float64, AlgoError]::Ok(pv) => {
+            $match: lagrange_interpolate(&[0.0, 1.0, 2.0], &[1.0, 3.0, 7.0], 1.5) {
+                Result[float64, AlgoError]::Err(_) => {},
+                Result[float64, AlgoError]::Ok(lv) => {
+                    $match: barycentric_interpolate(&[0.0, 1.0, 2.0], &[1.0, 3.0, 7.0], 1.5) {
+                        Result[float64, AlgoError]::Err(_) => {},
+                        Result[float64, AlgoError]::Ok(bv) => {
+                            poly_ok <- algo_abs_f64(pv - 17.0) < 1.0e-9
+                              && algo_abs_f64(lv - 4.75) < 1.0e-9
+                              && algo_abs_f64(bv - 4.75) < 1.0e-9;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    $var: bool root_ok <- false;
+    $match: newton_raphson_root(_la_smoke_cubic, _la_smoke_cubic_deriv, 1.5, 1.0e-10, 50) {
+        Result[float64, AlgoError]::Err(_) => {},
+        Result[float64, AlgoError]::Ok(rn) => {
+            $match: brent_root_find(_la_smoke_cubic, 1.0, 2.0, 1.0e-10, 80) {
+                Result[float64, AlgoError]::Err(_) => {},
+                Result[float64, AlgoError]::Ok(rb) => {
+                    $match: bisection_root_find(_la_smoke_cubic, 1.0, 2.0, 1.0e-9, 80) {
+                        Result[float64, AlgoError]::Err(_) => {},
+                        Result[float64, AlgoError]::Ok(rbi) => {
+                            root_ok <- algo_abs_f64(rn - rb) < 1.0e-8 && algo_abs_f64(rb - rbi) < 1.0e-7;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    $var: bool quad_ok <- false;
+    $match: gauss_legendre_integrate_5pt(_la_smoke_quad, 0.0, 3.0, 4) {
+        Result[float64, AlgoError]::Err(_) => {},
+        Result[float64, AlgoError]::Ok(gq) => {
+            $match: simpson_integrate(_la_smoke_quad, 0.0, 3.0, 10) {
+                Result[float64, AlgoError]::Err(_) => {},
+                Result[float64, AlgoError]::Ok(sq) => {
+                    $match: rk4_ode_step(_la_smoke_exp_ode, 0.0, 1.0, 0.1) {
+                        Result[float64, AlgoError]::Err(_) => {},
+                        Result[float64, AlgoError]::Ok(rk) => {
+                            # integral_0^3 ((x-2.5)^2 + 1) dx = 8.25; exp(0.1) ~ 1.105170918
+                            quad_ok <- algo_abs_f64(gq - 8.25) < 1.0e-9
+                              && algo_abs_f64(sq - 8.25) < 1.0e-9
+                              && algo_abs_f64(rk - 1.1051709180756) < 1.0e-7;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # 5. Simplex, Nelder-Mead, Golden section, Armijo GD, BFGS
+    $var: bool opt_ok <- false;
+    $match: simplex_optimize(&[3.0, 2.0], &[1.0, 1.0, 1.0, 0.0, 0.0, 1.0], &[4.0, 2.0, 3.0], 3, 2) {
+        Result[SimplexResult, AlgoError]::Err(_) => {},
+        Result[SimplexResult, AlgoError]::Ok(sr) => {
+            $match: nelder_mead(_la_smoke_rosen2, &[0.0, 0.0], 1.0e-7, 1000) {
+                Result[NelderMeadResult, AlgoError]::Err(_) => {},
+                Result[NelderMeadResult, AlgoError]::Ok(nm) => {
+                    $match: golden_section(_la_smoke_quad, 0.0, 5.0, 1.0e-8) {
+                        Result[float64, AlgoError]::Err(_) => {},
+                        Result[float64, AlgoError]::Ok(gs) => {
+                            $match: gradient_descent_armijo(_la_smoke_rosen2, _la_smoke_rosen2_grad, &[0.0, 0.0], 1.0e-7, 500) {
+                                Result[$list[float64], AlgoError]::Err(_) => {},
+                                Result[$list[float64], AlgoError]::Ok(gd) => {
+                                    $var: $list[float64] hinv <- [1.0, 0.0, 0.0, 1.0];
+                                    $match: bfgs_quasi_newton_step(&[0.0, 0.0], &[-6.0, 8.0], &[1.0, -1.0], &[-4.0, 4.0], &mut hinv, 2) {
+                                        Result[$list[float64], AlgoError]::Err(_) => {},
+                                        Result[$list[float64], AlgoError]::Ok(bdir) => {
+                                            opt_ok <- sr.bounded_feasible
+                                              && algo_abs_f64(sr.optimal_value - 10.0) < 1.0e-8
+                                              && nm.converged && algo_abs_f64(nm.fx) < 1.0e-6
+                                              && algo_abs_f64(gs - 2.5) < 1.0e-7
+                                              && algo_abs_f64(gd[0] - 3.0) < 1.0e-5
+                                              && bdir.len() == 2;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    $ret lin_ok && eig_ok && fft_ok && poly_ok && root_ok && quad_ok && opt_ok;
+}
+
+$export: $all;

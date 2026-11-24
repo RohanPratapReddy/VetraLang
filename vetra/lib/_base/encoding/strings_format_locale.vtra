@@ -1,0 +1,432 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA STRINGS, CHARCONV, FORMAT, LOCALE & PRETTY PRINT (encoding/strings_format_locale.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$enum: EncCharsFormat : uint8 {
+    General    <- 0,
+    Scientific <- 1,
+    Fixed      <- 2,
+    Hex        <- 4
+}
+
+$enum: EncLocaleCategory : uint8 {
+    Ctype    <- 0,
+    Collate  <- 1,
+    Time     <- 2,
+    Monetary <- 3,
+    Numeric  <- 4,
+    Messages <- 5,
+    All      <- 6
+}
+
+$struct: EncFormatSpec {
+    uint8  align_ch;
+    uint8  sign_ch;
+    bool   alt_form;
+    bool   zero_pad;
+    uint32 width;
+    int32  precision;
+    uint8  type_ch;
+}
+
+$struct: EncToCharsResult {
+    uint64 written;
+    bool   ok;
+    uint16 error_code;
+}
+
+$struct: EncFromCharsResult {
+    uint64  consumed;
+    int64   int_val;
+    float64 float_val;
+    bool    ok;
+    uint16  error_code;
+}
+
+$struct: FormatArgs {
+    $list[str]   str_args;
+    $list[int64] int_args;
+    $list[uint8] arg_kinds;
+}
+
+$impl: FormatArgs {
+    $fn: new() -> FormatArgs {
+        $ret FormatArgs { str_args: [], int_args: [], arg_kinds: [] };
+    }
+
+    $mtd: push_str(s: str) -> void {
+        $cslf.str_args.push(s);
+        $cslf.int_args.push(0);
+        $cslf.arg_kinds.push(0);
+    }
+
+    $mtd: push_i64(v: int64) -> void {
+        $cslf.str_args.push("");
+        $cslf.int_args.push(v);
+        $cslf.arg_kinds.push(1);
+    }
+
+    $mtd: count() -> uint64 {
+        $ret $cslf.arg_kinds.len();
+    }
+
+    $mtd: render_at(idx: uint64) -> Result[str, StrError] {
+        $if (idx >= $cslf.arg_kinds.len()) {
+            $ret Result[str, StrError]::Err(StrError::ERR_STRFMT_FORMAT_ARG_COUNT_MISMATCH);
+        }
+        $if ($cslf.arg_kinds[idx] == 0) {
+            $ret Result[str, StrError]::Ok($cslf.str_args[idx]);
+        }
+        $ret Result[str, StrError]::Ok(($cslf.int_args[idx] as str));
+    }
+
+    $mtd: parse_basic_spec(spec_bytes: $list[uint8]) -> Result[EncFormatSpec, StrError] {
+        $var: EncFormatSpec sp <- EncFormatSpec {
+            align_ch: 62,
+            sign_ch: 45,
+            alt_form: false,
+            zero_pad: false,
+            width: 0,
+            precision: -1,
+            type_ch: 115
+        };
+        $var: uint64 i <- 0;
+        $if (i < spec_bytes.len() && spec_bytes[i] == 35) {
+            sp.alt_form <- true;
+            i <- i + 1;
+        }
+        $if (i < spec_bytes.len() && spec_bytes[i] == 48) {
+            sp.zero_pad <- true;
+            i <- i + 1;
+        }
+        $while (i < spec_bytes.len() && spec_bytes[i] >= 48 && spec_bytes[i] <= 57) {
+            sp.width <- sp.width * 10 + ((spec_bytes[i] - 48) as uint32);
+            i <- i + 1;
+        }
+        $if (i < spec_bytes.len() && spec_bytes[i] == 46) {
+            i <- i + 1;
+            $var: int32 p <- 0;
+            $while (i < spec_bytes.len() && spec_bytes[i] >= 48 && spec_bytes[i] <= 57) {
+                p <- p * 10 + ((spec_bytes[i] - 48) as int32);
+                i <- i + 1;
+            }
+            sp.precision <- p;
+        }
+        $if (i < spec_bytes.len()) {
+            sp.type_ch <- spec_bytes[i];
+            i <- i + 1;
+        }
+        $if (i != spec_bytes.len()) {
+            $ret Result[EncFormatSpec, StrError]::Err(StrError::ERR_STRFMT_FORMAT_SPEC_INVALID);
+        }
+        $ret Result[EncFormatSpec, StrError]::Ok(sp);
+    }
+}
+
+$struct: CharConv {
+    uint32 default_base;
+}
+
+$impl: CharConv {
+    $fn: new() -> CharConv {
+        $ret CharConv { default_base: 10 };
+    }
+
+    $mtd: to_chars_i64(val: int64, base: uint32, max_buf: uint64) -> ($list[uint8], EncToCharsResult) {
+        $if (base < 2 || base > 36) {
+            $ret ([], EncToCharsResult { written: 0, ok: false, error_code: StrError::ERR_STRFMT_INVALID_BASE as uint16 });
+        }
+        $var: $list[uint8] rev <- [];
+        $var: bool neg <- val < 0;
+        $var: uint64 u <- 0;
+        $if (neg) { u <- (-val) as uint64; } $else { u <- val as uint64; }
+        $if (u == 0) {
+            rev.push(48);
+        } $else {
+            $var: uint64 b <- base as uint64;
+            $while (u > 0) {
+                $var: uint64 rem <- u % b;
+                $if (rem < 10) {
+                    rev.push((48 + rem) as uint8);
+                } $else {
+                    rev.push((97 + (rem - 10)) as uint8);
+                }
+                u <- u / b;
+            }
+        }
+        $if (neg) { rev.push(45); }
+        $if (rev.len() > max_buf) {
+            $ret ([], EncToCharsResult { written: 0, ok: false, error_code: StrError::ERR_STRFMT_BUFFER_TOO_SMALL as uint16 });
+        }
+        $var: $list[uint8] out <- [];
+        $var: uint64 k <- rev.len();
+        $while (k > 0) {
+            k <- k - 1;
+            out.push(rev[k]);
+        }
+        $ret (out, EncToCharsResult { written: out.len(), ok: true, error_code: 0 });
+    }
+
+    $mtd: from_chars_i64(buf: $list[uint8], base: uint32) -> EncFromCharsResult {
+        $if (base < 2 || base > 36) {
+            $ret EncFromCharsResult { consumed: 0, int_val: 0, float_val: 0.0, ok: false, error_code: StrError::ERR_STRFMT_INVALID_BASE as uint16 };
+        }
+        $if (buf.len() == 0) {
+            $ret EncFromCharsResult { consumed: 0, int_val: 0, float_val: 0.0, ok: false, error_code: StrError::ERR_STRFMT_PARSE_OVERFLOW_OR_SYNTAX as uint16 };
+        }
+        $var: uint64 i <- 0;
+        $var: bool neg <- false;
+        $if (buf[0] == 45) {
+            neg <- true;
+            i <- 1;
+        }
+        $var: int64 acc <- 0;
+        $var: uint64 digits <- 0;
+        $var: bool stop <- false;
+        $while (i < buf.len() && !stop) {
+            $var: uint8 c <- buf[i];
+            $var: int32 d <- -1;
+            $if (c >= 48 && c <= 57) { d <- (c - 48) as int32; }
+            $else $if (c >= 97 && c <= 122) { d <- (c - 87) as int32; }
+            $else $if (c >= 65 && c <= 90) { d <- (c - 55) as int32; }
+            $if (d < 0 || (d as uint32) >= base) {
+                stop <- true;
+            } $else {
+                acc <- acc * (base as int64) + (d as int64);
+                digits <- digits + 1;
+                i <- i + 1;
+            }
+        }
+        $if (digits == 0) {
+            $ret EncFromCharsResult { consumed: 0, int_val: 0, float_val: 0.0, ok: false, error_code: StrError::ERR_STRFMT_PARSE_OVERFLOW_OR_SYNTAX as uint16 };
+        }
+        $if (neg) { acc <- -acc; }
+        $ret EncFromCharsResult { consumed: i, int_val: acc, float_val: acc as float64, ok: true, error_code: 0 };
+    }
+}
+
+$struct: TextWrapper {
+    uint32 width;
+    str    initial_indent;
+    str    subsequent_indent;
+    bool   break_long_words;
+}
+
+$impl: TextWrapper {
+    $fn: new(width: uint32) -> Result[TextWrapper, StrError] {
+        $if (width == 0) {
+            $ret Result[TextWrapper, StrError]::Err(StrError::ERR_STRFMT_PRETTY_BAD_BOUNDS);
+        }
+        $ret Result[TextWrapper, StrError]::Ok(TextWrapper {
+            width: width,
+            initial_indent: "",
+            subsequent_indent: "",
+            break_long_words: true
+        });
+    }
+
+    $mtd: wrap_words(words: $list[str]) -> $list[str] {
+        $var: $list[str] lines <- [];
+        $var: str cur <- $cslf.initial_indent;
+        $var: uint64 cur_len <- 0;
+        $var: uint64 i <- 0;
+        $while (i < words.len()) {
+            $var: str w <- words[i];
+            $var: uint64 wlen <- w.len();
+            $if (cur_len == 0) {
+                cur <- cur + w;
+                cur_len <- wlen;
+            } $else $if (cur_len + 1 + wlen <= ($cslf.width as uint64)) {
+                cur <- cur + " " + w;
+                cur_len <- cur_len + 1 + wlen;
+            } $else {
+                lines.push(cur);
+                cur <- $cslf.subsequent_indent + w;
+                cur_len <- wlen;
+            }
+            i <- i + 1;
+        }
+        $if (cur_len > 0) {
+            lines.push(cur);
+        }
+        $ret lines;
+    }
+}
+
+$struct: StrMethodsCatalog {
+    bool strict_unicode;
+}
+
+$impl: StrMethodsCatalog {
+    $fn: new(strict: bool) -> StrMethodsCatalog {
+        $ret StrMethodsCatalog { strict_unicode: strict };
+    }
+
+    $mtd: is_ascii_digit(ch: uint8) -> bool {
+        $ret ch >= 48 && ch <= 57;
+    }
+
+    $mtd: is_ascii_alpha(ch: uint8) -> bool {
+        $ret (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122);
+    }
+
+    $mtd: is_ascii_space(ch: uint8) -> bool {
+        $ret ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 11 || ch == 12;
+    }
+
+    $mtd: to_ascii_upper_byte(ch: uint8) -> uint8 {
+        $if (ch >= 97 && ch <= 122) { $ret ch - 32; }
+        $ret ch;
+    }
+
+    $mtd: to_ascii_lower_byte(ch: uint8) -> uint8 {
+        $if (ch >= 65 && ch <= 90) { $ret ch + 32; }
+        $ret ch;
+    }
+
+    $mtd: is_stringprep_control(cp: uint32) -> bool {
+        $ret cp <= 0x1F || cp == 0x7F || (cp >= 0x80 && cp <= 0x9F);
+    }
+}
+
+$struct: LocaleInfo {
+    str               locale_name;
+    str               decimal_point;
+    str               thousands_sep;
+    str               currency_symbol;
+    EncLocaleCategory active_category;
+}
+
+$impl: LocaleInfo {
+    $fn: c_default() -> LocaleInfo {
+        $ret LocaleInfo {
+            locale_name: "C",
+            decimal_point: ".",
+            thousands_sep: "",
+            currency_symbol: "",
+            active_category: EncLocaleCategory::All
+        };
+    }
+
+    $mtd: set_locale(name: str) -> Result[str, StrError] {
+        $if (name != "C" && name != "POSIX" && name != "en_US.UTF-8" && name != "C.UTF-8") {
+            $ret Result[str, StrError]::Err(StrError::ERR_STRFMT_UNKNOWN_LOCALE);
+        }
+        $cslf.locale_name <- name;
+        $if (name == "en_US.UTF-8") {
+            $cslf.thousands_sep <- ",";
+            $cslf.currency_symbol <- "$";
+        }
+        $ret Result[str, StrError]::Ok($cslf.locale_name);
+    }
+
+    $mtd: verify_mo_magic(magic: uint32) -> Result[bool, StrError] {
+        $if (magic != LOCALE_MO_LE_MAGIC && magic != LOCALE_MO_BE_MAGIC) {
+            $ret Result[bool, StrError]::Err(StrError::ERR_STRFMT_BAD_CATALOG);
+        }
+        $ret Result[bool, StrError]::Ok(true);
+    }
+
+    $mtd: eval_english_plural(n: uint64) -> uint32 {
+        $if (n == 1) { $ret 0; }
+        $ret 1;
+    }
+}
+
+$struct: PrettyPrinter {
+    uint32 indent;
+    uint32 width;
+    uint32 max_depth;
+    uint32 max_items;
+    str    fillvalue;
+}
+
+$impl: PrettyPrinter {
+    $fn: new(indent: uint32, width: uint32, max_depth: uint32) -> Result[PrettyPrinter, StrError] {
+        $if (width == 0 || max_depth == 0) {
+            $ret Result[PrettyPrinter, StrError]::Err(StrError::ERR_STRFMT_PRETTY_BAD_BOUNDS);
+        }
+        $ret Result[PrettyPrinter, StrError]::Ok(PrettyPrinter {
+            indent: indent,
+            width: width,
+            max_depth: max_depth,
+            max_items: 6,
+            fillvalue: "..."
+        });
+    }
+
+    $mtd: format_i64_list(items: $list[int64], depth: uint32) -> str {
+        $if (depth >= $cslf.max_depth) {
+            $ret $cslf.fillvalue;
+        }
+        $var: str out <- "[";
+        $var: uint64 lim <- items.len();
+        $var: bool clipped <- false;
+        $if (lim > ($cslf.max_items as uint64)) {
+            lim <- $cslf.max_items as uint64;
+            clipped <- true;
+        }
+        $var: uint64 i <- 0;
+        $while (i < lim) {
+            $if (i > 0) { out <- out + ", "; }
+            out <- out + (items[i] as str);
+            i <- i + 1;
+        }
+        $if (clipped) {
+            $if (lim > 0) { out <- out + ", "; }
+            out <- out + $cslf.fillvalue;
+        }
+        $ret out + "]";
+    }
+}
+
+$fn: encoding_strings_format_locale_smoke_test() -> bool {
+    $var: FormatArgs fa <- FormatArgs::new();
+    fa.push_str("node");
+    fa.push_i64(42);
+    $var: bool fmt_ok <- false;
+    $match: fa.render_at(1) {
+        Result[str, StrError]::Ok(s) => { fmt_ok <- s == "42"; },
+        Result[str, StrError]::Err(_) => {}
+    }
+
+    $var: CharConv cc <- CharConv::new();
+    $var: ($list[uint8], EncToCharsResult) tc <- cc.to_chars_i64(255, 16, 16);
+    $var: EncFromCharsResult fc <- cc.from_chars_i64(tc.0, 16);
+    $var: bool cc_ok <- tc.1.ok && tc.0.len() == 2 && tc.0[0] == 102 && fc.ok && fc.int_val == 255;
+
+    $var: bool wrap_ok <- false;
+    $match: TextWrapper::new(10) {
+        Result[TextWrapper, StrError]::Ok(tw) => {
+            $var: $list[str] lines <- tw.wrap_words(["hello", "world", "vetra"]);
+            wrap_ok <- lines.len() == 2;
+        },
+        Result[TextWrapper, StrError]::Err(_) => {}
+    }
+
+    $var: StrMethodsCatalog cat <- StrMethodsCatalog::new(true);
+    $var: bool cat_ok <- cat.is_ascii_digit(53) && cat.to_ascii_upper_byte(97) == 65 && cat.is_stringprep_control(0x07);
+
+    $var: LocaleInfo loc <- LocaleInfo::c_default();
+    $var: bool loc_ok <- false;
+    $match: loc.verify_mo_magic(LOCALE_MO_LE_MAGIC) {
+        Result[bool, StrError]::Ok(ok) => { loc_ok <- ok && loc.eval_english_plural(1) == 0 && loc.eval_english_plural(3) == 1; },
+        Result[bool, StrError]::Err(_) => {}
+    }
+
+    $var: bool pp_ok <- false;
+    $match: PrettyPrinter::new(2, 80, 4) {
+        Result[PrettyPrinter, StrError]::Ok(pp) => {
+            $var: str rendered <- pp.format_i64_list([1, 2, 3, 4, 5, 6, 7], 0);
+            pp_ok <- rendered == "[1, 2, 3, 4, 5, 6, ...]";
+        },
+        Result[PrettyPrinter, StrError]::Err(_) => {}
+    }
+
+    $ret fmt_ok && cc_ok && wrap_ok && cat_ok && loc_ok && pp_ok;
+}
+
+$export: $all;

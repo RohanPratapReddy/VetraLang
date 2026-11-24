@@ -1,0 +1,344 @@
+$lang: 6;
+# ============================================================================
+# FILE SYSTEM & DIRECT NVME CORE (fs/core.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-fs-library.md
+# ============================================================================
+
+$const: uint32 FS_DEFAULT_MODE      <- 420;    # 0o644
+$const: uint32 FS_DIR_DEFAULT_MODE  <- 493;    # 0o755
+$const: uint32 FS_PRIVATE_FILE_MODE <- 384;    # 0o600
+$const: uint32 FS_PATH_MAX          <- 4096;
+$const: uint32 FS_NAME_MAX          <- 255;
+$const: uint64 FS_NVME_PAGE_SIZE    <- 4096;
+$const: uint32 FS_DEFAULT_IO_DEPTH  <- 256;
+$const: uint32 FS_SYMLINK_MAX_DEPTH <- 40;
+
+# ============================================================================
+# SECTION 1: REGISTERED @error_band ENUM (fs/core.vtra ONLY)
+# ============================================================================
+
+@error_band("E13940..E13959")
+$enum: FsErrorKind : uint16 {
+    ERR_FS_NOT_FOUND             = 13940,
+    ERR_FS_PERMISSION_DENIED     = 13941,
+    ERR_FS_ALREADY_EXISTS        = 13942,
+    ERR_FS_IS_A_DIRECTORY        = 13943,
+    ERR_FS_NOT_A_DIRECTORY       = 13944,
+    ERR_FS_UNEXPECTED_EOF        = 13945,
+    ERR_FS_SYMLINK_LOOP          = 13946,
+    ERR_FS_CROSS_DEVICE_LINK     = 13947,
+    ERR_FS_STORAGE_FULL          = 13948,
+    ERR_FS_INVALID_PATH_ENCODING = 13949,
+    ERR_FS_NVME_DMA_UNALIGNED    = 13950,
+    ERR_FS_NVME_IO_TIMEOUT       = 13951,
+    ERR_FS_NOT_EMPTY             = 13952,
+    ERR_FS_NAME_TOO_LONG         = 13953,
+    ERR_FS_BUSY                  = 13954,
+    ERR_FS_INVALID_ARGUMENT      = 13955
+}
+
+$fn: fs_error_code(err: FsErrorKind) -> uint16 {
+    $ret err as uint16;
+}
+
+# ============================================================================
+# SECTION 2: CORE FILE FLAGS, MODES, METADATA, PERMISSIONS & SPACE INFO
+# ============================================================================
+
+$enum: FsFileType : uint8 {
+    Regular     <- 0,
+    Directory   <- 1,
+    Symlink     <- 2,
+    BlockDevice <- 3,
+    CharDevice  <- 4,
+    Fifo        <- 5,
+    Socket      <- 6,
+    Other       <- 7
+}
+
+$struct: OpenFlags {
+    bool   read;
+    bool   write;
+    bool   append;
+    bool   truncate;
+    bool   create;
+    bool   create_new;
+    bool   direct;
+    bool   dsync;
+    uint32 mode;
+}
+
+$impl: OpenFlags {
+    $fn: read_only() -> OpenFlags {
+        $ret OpenFlags {
+            read: true, write: false, append: false, truncate: false,
+            create: false, create_new: false, direct: false, dsync: false, mode: FS_DEFAULT_MODE
+        };
+    }
+
+    $fn: write_create() -> OpenFlags {
+        $ret OpenFlags {
+            read: false, write: true, append: false, truncate: true,
+            create: true, create_new: false, direct: false, dsync: false, mode: FS_DEFAULT_MODE
+        };
+    }
+
+    $fn: append_create() -> OpenFlags {
+        $ret OpenFlags {
+            read: false, write: true, append: true, truncate: false,
+            create: true, create_new: false, direct: false, dsync: false, mode: FS_DEFAULT_MODE
+        };
+    }
+
+    $fn: create_new() -> OpenFlags {
+        $ret OpenFlags {
+            read: false, write: true, append: false, truncate: false,
+            create: true, create_new: true, direct: false, dsync: false, mode: FS_DEFAULT_MODE
+        };
+    }
+
+    $fn: from_mode_str(mode_str: str) -> Result[OpenFlags, FsErrorKind] {
+        $if (mode_str == "r" || mode_str == "rb") {
+            $ret Result[OpenFlags, FsErrorKind]::Ok(OpenFlags::read_only());
+        }
+        $if (mode_str == "w" || mode_str == "wb") {
+            $ret Result[OpenFlags, FsErrorKind]::Ok(OpenFlags::write_create());
+        }
+        $if (mode_str == "a" || mode_str == "ab") {
+            $ret Result[OpenFlags, FsErrorKind]::Ok(OpenFlags::append_create());
+        }
+        $if (mode_str == "x" || mode_str == "xb") {
+            $ret Result[OpenFlags, FsErrorKind]::Ok(OpenFlags::create_new());
+        }
+        $if (mode_str == "r+" || mode_str == "r+b") {
+            $var: OpenFlags f <- OpenFlags::read_only();
+            f.write <- true;
+            $ret Result[OpenFlags, FsErrorKind]::Ok(f);
+        }
+        $if (mode_str == "w+" || mode_str == "w+b") {
+            $var: OpenFlags f <- OpenFlags::write_create();
+            f.read <- true;
+            $ret Result[OpenFlags, FsErrorKind]::Ok(f);
+        }
+        $ret Result[OpenFlags, FsErrorKind]::Err(FsErrorKind::ERR_FS_INVALID_ARGUMENT);
+    }
+
+    $mtd: to_posix_mask() -> uint32 {
+        $var: uint32 flags <- 0;
+        $if ($cslf.read && $cslf.write) { flags <- 2; }
+        $elif ($cslf.write) { flags <- 1; }
+        $if ($cslf.create) { flags <- flags | 64; }
+        $if ($cslf.create_new) { flags <- flags | 128; }
+        $if ($cslf.truncate) { flags <- flags | 512; }
+        $if ($cslf.append) { flags <- flags | 1024; }
+        $if ($cslf.direct) { flags <- flags | 16384; }
+        $ret flags;
+    }
+}
+
+$struct: FileMode {
+    uint32 raw_bits;
+}
+
+$impl: FileMode {
+    $fn: from_bits(bits: uint32) -> FileMode {
+        $ret FileMode { raw_bits: bits & 4095 };
+    }
+
+    $mtd: bits() -> uint32 { $ret $cslf.raw_bits; }
+
+    $mtd: is_owner_rw() -> bool {
+        $ret ($cslf.raw_bits & 384) == 384;
+    }
+
+    $mtd: apply_umask(umask: uint32) -> FileMode {
+        $ret FileMode { raw_bits: $cslf.raw_bits & (umask ^ 4095) };
+    }
+}
+
+$struct: Permissions {
+    uint32 mode;
+    bool   readonly;
+}
+
+$impl: Permissions {
+    $fn: from_mode(mode: uint32) -> Permissions {
+        $var: bool ro <- (mode & 146) == 0;  # no write bit (0222)
+        $ret Permissions { mode: mode & 4095, readonly: ro };
+    }
+
+    $mtd: set_readonly(ro: bool) -> void {
+        $cslf.readonly <- ro;
+        $if (ro) {
+            $cslf.mode <- $cslf.mode & (146 ^ 4095);
+        } $else {
+            $cslf.mode <- $cslf.mode | 128;
+        }
+    }
+
+    $mtd: owner_can_write() -> bool {
+        $ret !$cslf.readonly && ($cslf.mode & 128) != 0;
+    }
+}
+
+$struct: FileMetadata {
+    uint64      size_bytes;
+    uint64      created_ns;
+    uint64      modified_ns;
+    uint64      accessed_ns;
+    FsFileType  file_type;
+    Permissions perms;
+    uint64      inode;
+    uint64      device;
+    uint32      block_size;
+}
+
+$impl: FileMetadata {
+    $fn: new(size: uint64, ftype: FsFileType, mode: uint32, inode: uint64) -> FileMetadata {
+        $ret FileMetadata {
+            size_bytes: size,
+            created_ns: 0,
+            modified_ns: 0,
+            accessed_ns: 0,
+            file_type: ftype,
+            perms: Permissions::from_mode(mode),
+            inode: inode,
+            device: 1,
+            block_size: 4096
+        };
+    }
+
+    $mtd: is_file() -> bool { $ret $cslf.file_type == FsFileType::Regular; }
+    $mtd: is_dir() -> bool { $ret $cslf.file_type == FsFileType::Directory; }
+    $mtd: is_symlink() -> bool { $ret $cslf.file_type == FsFileType::Symlink; }
+    $mtd: is_readonly() -> bool { $ret $cslf.perms.readonly; }
+    $mtd: size() -> uint64 { $ret $cslf.size_bytes; }
+}
+
+$struct: SpaceInfo {
+    uint64 capacity_bytes;
+    uint64 free_bytes;
+    uint64 available_bytes;
+    uint64 block_size;
+    bool   read_only;
+    bool   case_sensitive;
+}
+
+$impl: SpaceInfo {
+    $fn: new(cap: uint64, free_b: uint64, avail_b: uint64, blk_sz: uint64) -> SpaceInfo {
+        $ret SpaceInfo {
+            capacity_bytes: cap,
+            free_bytes: free_b,
+            available_bytes: avail_b,
+            block_size: blk_sz,
+            read_only: false,
+            case_sensitive: true
+        };
+    }
+
+    $mtd: used_bytes() -> uint64 {
+        $if ($cslf.capacity_bytes <= $cslf.free_bytes) { $ret 0; }
+        $ret $cslf.capacity_bytes - $cslf.free_bytes;
+    }
+
+    $mtd: is_full() -> bool {
+        $ret $cslf.available_bytes == 0;
+    }
+}
+
+# ============================================================================
+# SECTION 3: FORMAL STATE MACHINE ($stmac — $state_fs_*)
+# ============================================================================
+
+$struct: $state_fs_idle {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_fs_sqe_prepped {
+    uint32 id;
+    str    name;
+    uint8  op_code;
+}
+
+$struct: $state_fs_sq_submitted {
+    uint32 id;
+    str    name;
+    uint64 req_id;
+}
+
+$struct: $state_fs_kernel_inflight {
+    uint32 id;
+    str    name;
+    uint32 inflight_count;
+}
+
+$struct: $state_fs_cqe_reaped {
+    uint32 id;
+    str    name;
+    int32  res_code;
+}
+
+$struct: $state_fs_sync_gated {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_fs_completed {
+    uint32 id;
+    str    name;
+    uint64 bytes_done;
+}
+
+$struct: $state_fs_faulted {
+    uint32 id;
+    str    name;
+    uint16 err_code;
+}
+
+$stmac: ($name <- "fs_io_uring_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_fs_idle;
+
+    $transition: ($from <- &$state_fs_idle, $to <- &$state_fs_sqe_prepped, $guard <- (sq_slot_acquired == true)) {
+        $current_state <- &$state_fs_sqe_prepped;
+    }
+    $transition: ($from <- &$state_fs_sqe_prepped, $to <- &$state_fs_sq_submitted, $guard <- (ring_submitted == true)) {
+        $current_state <- &$state_fs_sq_submitted;
+    }
+    $transition: ($from <- &$state_fs_sq_submitted, $to <- &$state_fs_kernel_inflight, $guard <- (kernel_picked == true)) {
+        $current_state <- &$state_fs_kernel_inflight;
+    }
+    $transition: ($from <- &$state_fs_kernel_inflight, $to <- &$state_fs_cqe_reaped, $guard <- (cq_head_advanced == true)) {
+        $current_state <- &$state_fs_cqe_reaped;
+    }
+    $transition: ($from <- &$state_fs_cqe_reaped, $to <- &$state_fs_sync_gated, $guard <- (requires_durability_fence == true)) {
+        $current_state <- &$state_fs_sync_gated;
+    }
+    $transition: ($from <- &$state_fs_sync_gated, $to <- &$state_fs_completed, $guard <- (fsync_ok == true)) {
+        $current_state <- &$state_fs_completed;
+    }
+    $transition: ($from <- &$state_fs_cqe_reaped, $to <- &$state_fs_completed, $guard <- (requires_durability_fence == false && res_code >= 0)) {
+        $current_state <- &$state_fs_completed;
+    }
+    $transition: ($from <- &$state_fs_cqe_reaped, $to <- &$state_fs_faulted, $guard <- (res_code < 0)) {
+        $current_state <- &$state_fs_faulted;
+    }
+}
+
+$fn: fs_core_smoke_test() -> bool {
+    $var: bool mode_ok <- false;
+    $match: OpenFlags::from_mode_str("w+b") {
+        Result[OpenFlags, FsErrorKind]::Ok(f) => {
+            mode_ok <- f.read && f.write && f.truncate && f.create;
+        },
+        Result[OpenFlags, FsErrorKind]::Err(_) => { mode_ok <- false; }
+    }
+    $var: FileMode fm <- FileMode::from_bits(FS_DIR_DEFAULT_MODE).apply_umask(18);  # 0o755 & ~0o022 = 0o755
+    $var: FileMetadata meta <- FileMetadata::new(4096, FsFileType::Regular, FS_DEFAULT_MODE, 99);
+    $var: SpaceInfo sp <- SpaceInfo::new(10000, 4000, 3500, 4096);
+    $ret mode_ok && fm.bits() == 493 && meta.is_file() && meta.size() == 4096
+        && sp.used_bytes() == 6000 && !sp.is_full()
+        && fs_error_code(FsErrorKind::ERR_FS_NVME_DMA_UNALIGNED) == 13950;
+}
+
+$export: $all;

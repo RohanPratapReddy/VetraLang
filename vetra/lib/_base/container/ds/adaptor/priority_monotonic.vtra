@@ -1,0 +1,461 @@
+$lang: 6;
+# ============================================================================
+# VETRA PRIORITY QUEUE, MONOTONIC STACK & MONOTONIC QUEUE (ds/adaptor/priority_monotonic.vtra)
+# Spec: docs/std/core/std-data-structures-library.md (§4.4, §9, §77)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PRIORITY QUEUE (PriorityQueue[T, Ctr, Cmp]) - Floyd Heapify
+# ============================================================================
+
+$struct: _AdaptorLessCmp {
+    uint8 tag;
+}
+
+$struct: _AdaptorGreaterCmp {
+    uint8 tag;
+}
+
+$struct: PriorityQueue[T, Ctr, Cmp] {
+    $list[T]                 heap;
+    bool                     min_heap;
+    Option[$fn(T, T) -> bool] custom_cmp;
+}
+
+$impl: PriorityQueue[T, Ctr, Cmp] {
+    $fn: new() -> PriorityQueue[T, Ctr, Cmp] {
+        $ret PriorityQueue[T, Ctr, Cmp] {
+            heap: [],
+            min_heap: false,
+            custom_cmp: Option[$fn(T, T) -> bool]::None
+        };
+    }
+
+    $fn: new_min() -> PriorityQueue[T, Ctr, Cmp] {
+        $ret PriorityQueue[T, Ctr, Cmp] {
+            heap: [],
+            min_heap: true,
+            custom_cmp: Option[$fn(T, T) -> bool]::None
+        };
+    }
+
+    $fn: with_cmp(cmp_fn: $fn(T, T) -> bool) -> PriorityQueue[T, Ctr, Cmp] {
+        $ret PriorityQueue[T, Ctr, Cmp] {
+            heap: [],
+            min_heap: false,
+            custom_cmp: Option[$fn(T, T) -> bool]::Some(cmp_fn)
+        };
+    }
+
+    $fn: from_vec(items: $list[T]) -> PriorityQueue[T, Ctr, Cmp] {
+        $var: PriorityQueue[T, Ctr, Cmp] pq <- PriorityQueue[T, Ctr, Cmp] {
+            heap: items,
+            min_heap: false,
+            custom_cmp: Option[$fn(T, T) -> bool]::None
+        };
+        pq._floyd_heapify();
+        $ret pq;
+    }
+
+    $fn: from_vec_min(items: $list[T]) -> PriorityQueue[T, Ctr, Cmp] {
+        $var: PriorityQueue[T, Ctr, Cmp] pq <- PriorityQueue[T, Ctr, Cmp] {
+            heap: items,
+            min_heap: true,
+            custom_cmp: Option[$fn(T, T) -> bool]::None
+        };
+        pq._floyd_heapify();
+        $ret pq;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.heap.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.heap.len() == 0;
+    }
+
+    $mtd: _higher_priority(child_val: T, parent_val: T) -> bool {
+        $match: $cslf.custom_cmp {
+            Option[$fn(T, T) -> bool]::Some(cmp_fn) => { $ret cmp_fn(parent_val, child_val); },
+            Option[$fn(T, T) -> bool]::None => {
+                $if ($cslf.min_heap) {
+                    $ret child_val < parent_val;
+                }
+                $ret parent_val < child_val;
+            }
+        }
+    }
+
+    $mtd: _sift_up(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $var: T item <- $cslf.heap[idx];
+        $while (idx > 0) {
+            $var: uint64 parent <- (idx - 1) >> 1;
+            $if ($cslf._higher_priority(item, $cslf.heap[parent])) {
+                $cslf.heap[idx] <- $cslf.heap[parent];
+                idx <- parent;
+            } $else {
+                $break;
+            }
+        }
+        $cslf.heap[idx] <- item;
+    }
+
+    $mtd: _sift_down(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $var: uint64 n <- $cslf.heap.len();
+        $var: uint64 half <- n >> 1;
+        $if (idx >= half) { $ret; }
+        $var: T item <- $cslf.heap[idx];
+        $while (idx < half) {
+            $var: uint64 child <- (idx << 1) + 1;
+            $var: uint64 right <- child + 1;
+            $if (right < n && $cslf._higher_priority($cslf.heap[right], $cslf.heap[child])) {
+                child <- right;
+            }
+            $if ($cslf._higher_priority($cslf.heap[child], item)) {
+                $cslf.heap[idx] <- $cslf.heap[child];
+                idx <- child;
+            } $else {
+                $break;
+            }
+        }
+        $cslf.heap[idx] <- item;
+    }
+
+    $mtd: _floyd_heapify() -> void {
+        $var: uint64 n <- $cslf.heap.len();
+        $var: uint64 i <- n >> 1;
+        $while (i > 0) {
+            i <- i - 1;
+            $cslf._sift_down(i);
+        }
+    }
+
+    $mtd: push(val: T) -> void {
+        $cslf.heap.push(val);
+        $cslf._sift_up($cslf.heap.len() - 1);
+    }
+
+    $mtd: pop() -> Option[T] {
+        $var: uint64 n <- $cslf.heap.len();
+        $if (n == 0) {
+            $ret Option[T]::None;
+        }
+        $var: T top_val <- $cslf.heap[0];
+        $var: T tail_val <- $cslf.heap[n - 1];
+        $cslf.heap.pop();
+        $if (n > 1) {
+            $cslf.heap[0] <- tail_val;
+            $cslf._sift_down(0);
+        }
+        $ret Option[T]::Some(top_val);
+    }
+
+    $mtd: try_pop() -> Result[T, ContainerUsageError] {
+        $match: $cslf.pop() {
+            Option[T]::Some(v) => { $ret Result[T, ContainerUsageError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_EMPTY_ADAPTOR_POP); }
+        }
+    }
+
+    $mtd: top() -> Option[T] {
+        $if ($cslf.heap.len() == 0) {
+            $ret Option[T]::None;
+        }
+        $ret Option[T]::Some($cslf.heap[0]);
+    }
+
+    $mtd: replace(item: T) -> Result[T, ContainerUsageError] {
+        $if ($cslf.heap.len() == 0) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_EMPTY_ADAPTOR_POP);
+        }
+        $var: T old_top <- $cslf.heap[0];
+        $cslf.heap[0] <- item;
+        $cslf._sift_down(0);
+        $ret Result[T, ContainerUsageError]::Ok(old_top);
+    }
+}
+
+# ============================================================================
+# SECTION 2: MONOTONIC STACK (MonotonicStack[T, Cmp])
+# ============================================================================
+
+$struct: MonotonicStack[T, Cmp] {
+    $list[T]                 items;
+    bool                     non_decreasing;
+    Option[$fn(T, T) -> bool] evict_pred;
+}
+
+$impl: MonotonicStack[T, Cmp] {
+    $fn: new_increasing() -> MonotonicStack[T, Cmp] {
+        $ret MonotonicStack[T, Cmp] {
+            items: [],
+            non_decreasing: true,
+            evict_pred: Option[$fn(T, T) -> bool]::None
+        };
+    }
+
+    $fn: new_decreasing() -> MonotonicStack[T, Cmp] {
+        $ret MonotonicStack[T, Cmp] {
+            items: [],
+            non_decreasing: false,
+            evict_pred: Option[$fn(T, T) -> bool]::None
+        };
+    }
+
+    $fn: with_cmp(evict_fn: $fn(T, T) -> bool) -> MonotonicStack[T, Cmp] {
+        $ret MonotonicStack[T, Cmp] {
+            items: [],
+            non_decreasing: true,
+            evict_pred: Option[$fn(T, T) -> bool]::Some(evict_fn)
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.items.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.items.len() == 0;
+    }
+
+    $mtd: _should_evict(stack_top: T, incoming: T) -> bool {
+        $match: $cslf.evict_pred {
+            Option[$fn(T, T) -> bool]::Some(fn_ev) => { $ret fn_ev(stack_top, incoming); },
+            Option[$fn(T, T) -> bool]::None => {
+                $if ($cslf.non_decreasing) {
+                    $ret stack_top > incoming;
+                }
+                $ret stack_top < incoming;
+            }
+        }
+    }
+
+    $mtd: push_evict(val: T) -> $list[T] {
+        $var: $list[T] evicted <- [];
+        $while ($cslf.items.len() > 0) {
+            $var: T cur_top <- $cslf.items[$cslf.items.len() - 1];
+            $if ($cslf._should_evict(cur_top, val)) {
+                $cslf.items.pop();
+                evicted.push(cur_top);
+            } $else {
+                $break;
+            }
+        }
+        $cslf.items.push(val);
+        $ret evicted;
+    }
+
+    $mtd: extremum() -> Option[T] {
+        $if ($cslf.items.len() == 0) {
+            $ret Option[T]::None;
+        }
+        $ret Option[T]::Some($cslf.items[0]);
+    }
+
+    $mtd: top() -> Option[T] {
+        $if ($cslf.items.len() == 0) {
+            $ret Option[T]::None;
+        }
+        $ret Option[T]::Some($cslf.items[$cslf.items.len() - 1]);
+    }
+}
+
+# ============================================================================
+# SECTION 3: MONOTONIC QUEUE (MonotonicQueue[T, Cmp]) - Sliding Window Extrema
+# ============================================================================
+
+$struct: MonotonicQueue[T, Cmp] {
+    $list[(uint64, T)]        dq;
+    uint64                    head;
+    bool                      is_max;
+    Option[$fn(T, T) -> bool] evict_pred;
+}
+
+$impl: MonotonicQueue[T, Cmp] {
+    $fn: new_max_window() -> MonotonicQueue[T, Cmp] {
+        $ret MonotonicQueue[T, Cmp] {
+            dq: [],
+            head: 0,
+            is_max: true,
+            evict_pred: Option[$fn(T, T) -> bool]::None
+        };
+    }
+
+    $fn: new_min_window() -> MonotonicQueue[T, Cmp] {
+        $ret MonotonicQueue[T, Cmp] {
+            dq: [],
+            head: 0,
+            is_max: false,
+            evict_pred: Option[$fn(T, T) -> bool]::None
+        };
+    }
+
+    $fn: with_cmp(evict_fn: $fn(T, T) -> bool) -> MonotonicQueue[T, Cmp] {
+        $ret MonotonicQueue[T, Cmp] {
+            dq: [],
+            head: 0,
+            is_max: true,
+            evict_pred: Option[$fn(T, T) -> bool]::Some(evict_fn)
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.dq.len() - $cslf.head;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.head >= $cslf.dq.len();
+    }
+
+    $mtd: _should_evict(back_val: T, incoming: T) -> bool {
+        $match: $cslf.evict_pred {
+            Option[$fn(T, T) -> bool]::Some(fn_ev) => { $ret fn_ev(back_val, incoming); },
+            Option[$fn(T, T) -> bool]::None => {
+                $if ($cslf.is_max) {
+                    $ret back_val <= incoming;
+                }
+                $ret back_val >= incoming;
+            }
+        }
+    }
+
+    $mtd: push_indexed(idx: uint64, val: T) -> void {
+        $while ($cslf.dq.len() > $cslf.head) {
+            $var: (uint64, T) back_item <- $cslf.dq[$cslf.dq.len() - 1];
+            $if ($cslf._should_evict(back_item.1, val)) {
+                $cslf.dq.pop();
+            } $else {
+                $break;
+            }
+        }
+        $cslf.dq.push((idx, val));
+    }
+
+    $mtd: pop_expired(min_idx: uint64) -> uint64 {
+        $var: uint64 popped <- 0;
+        $while ($cslf.head < $cslf.dq.len()) {
+            $if ($cslf.dq[$cslf.head].0 < min_idx) {
+                $cslf.head <- $cslf.head + 1;
+                popped <- popped + 1;
+            } $else {
+                $break;
+            }
+        }
+        $if ($cslf.head >= 64 && ($cslf.head * 2) >= $cslf.dq.len()) {
+            $var: $list[(uint64, T)] compacted <- [];
+            $var: uint64 i <- $cslf.head;
+            $while (i < $cslf.dq.len()) {
+                compacted.push($cslf.dq[i]);
+                i <- i + 1;
+            }
+            $cslf.dq <- compacted;
+            $cslf.head <- 0;
+        }
+        $ret popped;
+    }
+
+    $mtd: extremum() -> Option[T] {
+        $if ($cslf.head >= $cslf.dq.len()) {
+            $ret Option[T]::None;
+        }
+        $ret Option[T]::Some($cslf.dq[$cslf.head].1);
+    }
+}
+
+$fn: _pm_min_cmp_i64(parent_val: int64, child_val: int64) -> bool {
+    $ret child_val < parent_val;
+}
+
+$fn: adaptor_priority_monotonic_smoke_test() -> bool {
+    # 1. PriorityQueue Floyd heapify + replace + pop
+    $var: PriorityQueue[int64, $list[int64], _AdaptorLessCmp] pq <- PriorityQueue[int64, $list[int64], _AdaptorLessCmp]::from_vec([3, 9, 1, 7, 5]);
+    $var: bool pq_ok <- (pq.len() == 5);
+    $match: pq.top() {
+        Option[int64]::Some(t) => { pq_ok <- pq_ok && (t == 9); },
+        Option[int64]::None => { pq_ok <- false; }
+    }
+    $match: pq.replace(6) {
+        Result[int64, ContainerUsageError]::Ok(old) => { pq_ok <- pq_ok && (old == 9); },
+        Result[int64, ContainerUsageError]::Err(_) => { pq_ok <- false; }
+    }
+    $match: pq.try_pop() {
+        Result[int64, ContainerUsageError]::Ok(nxt) => { pq_ok <- pq_ok && (nxt == 7); },
+        Result[int64, ContainerUsageError]::Err(_) => { pq_ok <- false; }
+    }
+    pq.push(15);
+    $match: pq.pop() {
+        Option[int64]::Some(p) => { pq_ok <- pq_ok && (p == 15); },
+        Option[int64]::None => { pq_ok <- false; }
+    }
+
+    $var: PriorityQueue[int64, $list[int64], _AdaptorGreaterCmp] min_pq <- PriorityQueue[int64, $list[int64], _AdaptorGreaterCmp]::with_cmp(_pm_min_cmp_i64);
+    min_pq.push(40);
+    min_pq.push(10);
+    min_pq.push(25);
+    $match: min_pq.pop() {
+        Option[int64]::Some(m) => { pq_ok <- pq_ok && (m == 10); },
+        Option[int64]::None => { pq_ok <- false; }
+    }
+
+    # 2. MonotonicStack (increasing + decreasing)
+    $var: MonotonicStack[int64, _AdaptorLessCmp] ms_inc <- MonotonicStack[int64, _AdaptorLessCmp]::new_increasing();
+    ms_inc.push_evict(3);
+    ms_inc.push_evict(5);
+    $var: $list[int64] ev1 <- ms_inc.push_evict(2);
+    $var: bool ms_ok <- (ev1.len() == 2) && (ev1[0] == 5) && (ev1[1] == 3) && (ms_inc.len() == 1);
+    $match: ms_inc.extremum() {
+        Option[int64]::Some(ex) => { ms_ok <- ms_ok && (ex == 2); },
+        Option[int64]::None => { ms_ok <- false; }
+    }
+
+    $var: MonotonicStack[int64, _AdaptorGreaterCmp] ms_dec <- MonotonicStack[int64, _AdaptorGreaterCmp]::new_decreasing();
+    ms_dec.push_evict(10);
+    ms_dec.push_evict(4);
+    $var: $list[int64] ev2 <- ms_dec.push_evict(7);
+    ms_ok <- ms_ok && (ev2.len() == 1) && (ev2[0] == 4) && (ms_dec.len() == 2);
+
+    # 3. MonotonicQueue sliding window k=3 on [1, 3, -1, -3, 5, 3, 6, 7]
+    $var: $list[int64] arr <- [1, 3, -1, -3, 5, 3, 6, 7];
+    $var: MonotonicQueue[int64, _AdaptorLessCmp] mq <- MonotonicQueue[int64, _AdaptorLessCmp]::new_max_window();
+    $var: $list[int64] max_wins <- [];
+    $var: uint64 wi <- 0;
+    $while (wi < arr.len()) {
+        mq.push_indexed(wi, arr[wi]);
+        $if (wi >= 3) {
+            mq.pop_expired(wi - 2);
+        }
+        $if (wi >= 2) {
+            $match: mq.extremum() {
+                Option[int64]::Some(mx) => { max_wins.push(mx); },
+                Option[int64]::None => {}
+            }
+        }
+        wi <- wi + 1;
+    }
+    $var: bool mq_ok <- (max_wins.len() == 6)
+        && (max_wins[0] == 3)
+        && (max_wins[1] == 3)
+        && (max_wins[2] == 5)
+        && (max_wins[3] == 5)
+        && (max_wins[4] == 6)
+        && (max_wins[5] == 7);
+
+    $var: MonotonicQueue[int64, _AdaptorGreaterCmp] mq_min <- MonotonicQueue[int64, _AdaptorGreaterCmp]::new_min_window();
+    mq_min.push_indexed(0, 8);
+    mq_min.push_indexed(1, 2);
+    mq_min.pop_expired(1);
+    $match: mq_min.extremum() {
+        Option[int64]::Some(mn) => { mq_ok <- mq_ok && (mn == 2) && (mq_min.len() == 1); },
+        Option[int64]::None => { mq_ok <- false; }
+    }
+
+    $ret pq_ok && ms_ok && mq_ok;
+}
+
+$export: $all;

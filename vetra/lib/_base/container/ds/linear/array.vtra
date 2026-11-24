@@ -1,0 +1,435 @@
+$lang: 6;
+# ============================================================================
+# VETRA LINEAR ARRAY CONTAINERS (ds/linear/array.vtra)
+# Spec: docs/std/core/std-data-structures-library.md (§4.1, §5.1, §8, §73.2)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: STATIC ARRAY (StaticArray[T, N])
+# ============================================================================
+
+$struct: StaticArray[T, N] {
+    Arr[T:N] elems;
+    uint64   fixed_cap;
+}
+
+$impl: StaticArray[T, N] {
+    $fn: new(init_val: T) -> StaticArray[T, N] {
+        $var: Arr[T:N] buf <- [init_val; N];
+        $ret StaticArray[T, N] { elems: buf, fixed_cap: N };
+    }
+
+    $fn: from_arr(buf: Arr[T:N]) -> StaticArray[T, N] {
+        $ret StaticArray[T, N] { elems: buf, fixed_cap: N };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.fixed_cap;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.fixed_cap == 0;
+    }
+
+    $mtd: at(idx: uint64) -> Result[T, DataStructureError] {
+        $if (idx >= $cslf.fixed_cap) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $ret Result[T, DataStructureError]::Ok($cslf.elems[idx]);
+    }
+
+    $mtd: set(idx: uint64, val: T) -> Result[void, DataStructureError] {
+        $if (idx >= $cslf.fixed_cap) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $cslf.elems[idx] <- val;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: unchecked(idx: uint64) -> T {
+        $ret $cslf.elems[idx];
+    }
+
+    $mtd: front() -> Result[T, DataStructureError] {
+        $if ($cslf.fixed_cap == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $ret Result[T, DataStructureError]::Ok($cslf.elems[0]);
+    }
+
+    $mtd: back() -> Result[T, DataStructureError] {
+        $if ($cslf.fixed_cap == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $ret Result[T, DataStructureError]::Ok($cslf.elems[$cslf.fixed_cap - 1]);
+    }
+
+    $mtd: fill(val: T) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fixed_cap) {
+            $cslf.elems[i] <- val;
+            i <- i + 1;
+        }
+    }
+
+    $mtd: swap(other: &mut StaticArray[T, N]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fixed_cap) {
+            $var: T tmp <- $cslf.elems[i];
+            $cslf.elems[i] <- other.elems[i];
+            other.elems[i] <- tmp;
+            i <- i + 1;
+        }
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fixed_cap) {
+            out.push($cslf.elems[i]);
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 2: DYNAMIC ARRAY (DynamicArray[T]) - 2x Grow, 1/4 Shrink (Floor 8)
+# ============================================================================
+
+$struct: DynamicArray[T] {
+    $list[Option[T]] buf;
+    uint64           size_len;
+    uint64           cap_len;
+    uint64           iter_epoch;
+}
+
+$impl: DynamicArray[T] {
+    $fn: new() -> DynamicArray[T] {
+        $ret DynamicArray[T]::with_capacity(DSA_DEFAULT_ARRAY_CAP);
+    }
+
+    $fn: with_capacity(initial_cap: uint64 = 8) -> DynamicArray[T] {
+        $var: uint64 cap <- initial_cap;
+        $if (cap < 1) {
+            cap <- 1;
+        }
+        $var: $list[Option[T]] slab <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            slab.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $ret DynamicArray[T] {
+            buf: slab,
+            size_len: 0,
+            cap_len: cap,
+            iter_epoch: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: capacity() -> uint64 {
+        $ret $cslf.cap_len;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.size_len == 0;
+    }
+
+    $mtd: _check_bounds(index: int64) -> Result[uint64, DataStructureError] {
+        $var: int64 idx <- index;
+        $if (idx < 0) {
+            idx <- idx + ($cslf.size_len as int64);
+        }
+        $if (idx < 0 || (idx as uint64) >= $cslf.size_len) {
+            $ret Result[uint64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $ret Result[uint64, DataStructureError]::Ok(idx as uint64);
+    }
+
+    $mtd: _resize(new_cap: uint64) -> Result[void, DataStructureError] {
+        $if (new_cap < $cslf.size_len) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: $list[Option[T]] next_buf <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.size_len) {
+            next_buf.push($cslf.buf[i]);
+            i <- i + 1;
+        }
+        $while (i < new_cap) {
+            next_buf.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $cslf.buf <- next_buf;
+        $cslf.cap_len <- new_cap;
+        $cslf.iter_epoch <- $cslf.iter_epoch + 1;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: _maybe_shrink() -> void {
+        $if ($cslf.size_len > 0 && $cslf.size_len <= ($cslf.cap_len / 4) && $cslf.cap_len > DSA_DEFAULT_ARRAY_CAP) {
+            $var: uint64 halved <- $cslf.cap_len / 2;
+            $if (halved < DSA_DEFAULT_ARRAY_CAP) {
+                halved <- DSA_DEFAULT_ARRAY_CAP;
+            }
+            $cslf._resize(halved);
+        }
+    }
+
+    $mtd: reserve(min_cap: uint64) -> Result[void, DataStructureError] {
+        $if (min_cap > 0x3FFFFFFFFFFFFFFF) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
+        }
+        $if (min_cap <= $cslf.cap_len) {
+            $ret Result[void, DataStructureError]::Ok(void);
+        }
+        $var: uint64 target <- $cslf.cap_len;
+        $if (target == 0) {
+            target <- DSA_DEFAULT_ARRAY_CAP;
+        }
+        $while (target < min_cap) {
+            $if (target > 0x1FFFFFFFFFFFFFFF) {
+                target <- min_cap;
+                $break;
+            }
+            target <- target * 2;
+        }
+        $ret $cslf._resize(target);
+    }
+
+    $mtd: append(value: T) -> Result[void, DataStructureError] {
+        $if ($cslf.size_len == $cslf.cap_len) {
+            $var: uint64 grown <- DSA_DEFAULT_ARRAY_CAP;
+            $if ($cslf.cap_len > 0) {
+                $if ($cslf.cap_len > 0x1FFFFFFFFFFFFFFF) {
+                    $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
+                }
+                grown <- $cslf.cap_len * 2;
+            }
+            $match: $cslf._resize(grown) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[void, DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+        }
+        $cslf.buf[$cslf.size_len] <- Option[T]::Some(value);
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: push_back(value: T) -> Result[void, DataStructureError] {
+        $ret $cslf.append(value);
+    }
+
+    $mtd: emplace_back(value: T) -> Result[uint64, DataStructureError] {
+        $match: $cslf.append(value) {
+            Result[void, DataStructureError]::Err(e) => { $ret Result[uint64, DataStructureError]::Err(e); },
+            Result[void, DataStructureError]::Ok(_) => { $ret Result[uint64, DataStructureError]::Ok($cslf.size_len - 1); }
+        }
+    }
+
+    $mtd: insert(index: int64, value: T) -> Result[void, DataStructureError] {
+        $var: int64 n <- $cslf.size_len as int64;
+        $var: int64 norm <- index;
+        $if (norm < 0) {
+            norm <- norm + n;
+            $if (norm < 0) { norm <- 0; }
+        } $elif (norm > n) {
+            norm <- n;
+        }
+        $var: uint64 pos <- norm as uint64;
+        $if ($cslf.size_len == $cslf.cap_len) {
+            $var: uint64 grown <- DSA_DEFAULT_ARRAY_CAP;
+            $if ($cslf.cap_len > 0) {
+                grown <- $cslf.cap_len * 2;
+            }
+            $match: $cslf._resize(grown) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[void, DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+        }
+        $var: uint64 i <- $cslf.size_len;
+        $while (i > pos) {
+            $cslf.buf[i] <- $cslf.buf[i - 1];
+            i <- i - 1;
+        }
+        $cslf.buf[pos] <- Option[T]::Some(value);
+        $cslf.size_len <- $cslf.size_len + 1;
+        $cslf.iter_epoch <- $cslf.iter_epoch + 1;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: pop(index: int64 = -1) -> Result[T, DataStructureError] {
+        $var: uint64 idx <- 0;
+        $match: $cslf._check_bounds(index) {
+            Result[uint64, DataStructureError]::Err(e) => { $ret Result[T, DataStructureError]::Err(e); },
+            Result[uint64, DataStructureError]::Ok(ok_idx) => { idx <- ok_idx; }
+        }
+        $var: Option[T] slot <- $cslf.buf[idx];
+        $var: uint64 i <- idx;
+        $while (i + 1 < $cslf.size_len) {
+            $cslf.buf[i] <- $cslf.buf[i + 1];
+            i <- i + 1;
+        }
+        $cslf.size_len <- $cslf.size_len - 1;
+        $cslf.buf[$cslf.size_len] <- Option[T]::None;
+        $cslf.iter_epoch <- $cslf.iter_epoch + 1;
+        $cslf._maybe_shrink();
+        $match: slot {
+            Option[T]::Some(val) => { $ret Result[T, DataStructureError]::Ok(val); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: remove(index: int64) -> Result[T, DataStructureError] {
+        $ret $cslf.pop(index);
+    }
+
+    $mtd: swap_remove(index: int64) -> Result[T, DataStructureError] {
+        $var: uint64 idx <- 0;
+        $match: $cslf._check_bounds(index) {
+            Result[uint64, DataStructureError]::Err(e) => { $ret Result[T, DataStructureError]::Err(e); },
+            Result[uint64, DataStructureError]::Ok(ok_idx) => { idx <- ok_idx; }
+        }
+        $var: Option[T] slot <- $cslf.buf[idx];
+        $var: uint64 last <- $cslf.size_len - 1;
+        $if (idx != last) {
+            $cslf.buf[idx] <- $cslf.buf[last];
+        }
+        $cslf.buf[last] <- Option[T]::None;
+        $cslf.size_len <- last;
+        $cslf.iter_epoch <- $cslf.iter_epoch + 1;
+        $cslf._maybe_shrink();
+        $match: slot {
+            Option[T]::Some(val) => { $ret Result[T, DataStructureError]::Ok(val); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: get(index: int64) -> Result[T, DataStructureError] {
+        $var: uint64 idx <- 0;
+        $match: $cslf._check_bounds(index) {
+            Result[uint64, DataStructureError]::Err(e) => { $ret Result[T, DataStructureError]::Err(e); },
+            Result[uint64, DataStructureError]::Ok(ok_idx) => { idx <- ok_idx; }
+        }
+        $match: $cslf.buf[idx] {
+            Option[T]::Some(val) => { $ret Result[T, DataStructureError]::Ok(val); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: set(index: int64, value: T) -> Result[void, DataStructureError] {
+        $var: uint64 idx <- 0;
+        $match: $cslf._check_bounds(index) {
+            Result[uint64, DataStructureError]::Err(e) => { $ret Result[void, DataStructureError]::Err(e); },
+            Result[uint64, DataStructureError]::Ok(ok_idx) => { idx <- ok_idx; }
+        }
+        $cslf.buf[idx] <- Option[T]::Some(value);
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: clear() -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.size_len) {
+            $cslf.buf[i] <- Option[T]::None;
+            i <- i + 1;
+        }
+        $cslf.size_len <- 0;
+        $cslf.iter_epoch <- $cslf.iter_epoch + 1;
+    }
+
+    $mtd: retain(pred: $fn(T) -> bool) -> uint64 {
+        $var: uint64 write_idx <- 0;
+        $var: uint64 read_idx <- 0;
+        $while (read_idx < $cslf.size_len) {
+            $match: $cslf.buf[read_idx] {
+                Option[T]::Some(val) => {
+                    $if (pred(val)) {
+                        $if (write_idx != read_idx) {
+                            $cslf.buf[write_idx] <- Option[T]::Some(val);
+                        }
+                        write_idx <- write_idx + 1;
+                    }
+                },
+                Option[T]::None => {}
+            }
+            read_idx <- read_idx + 1;
+        }
+        $var: uint64 removed <- $cslf.size_len - write_idx;
+        $var: uint64 clr <- write_idx;
+        $while (clr < $cslf.size_len) {
+            $cslf.buf[clr] <- Option[T]::None;
+            clr <- clr + 1;
+        }
+        $cslf.size_len <- write_idx;
+        $if (removed > 0) {
+            $cslf.iter_epoch <- $cslf.iter_epoch + 1;
+            $cslf._maybe_shrink();
+        }
+        $ret removed;
+    }
+}
+
+$fn: _arr_is_even_i64(x: int64) -> bool {
+    $ret (x % 2) == 0;
+}
+
+$fn: linear_array_smoke_test() -> bool {
+    $var: StaticArray[int64, 4] sa1 <- StaticArray[int64, 4]::new(7);
+    $var: StaticArray[int64, 4] sa2 <- StaticArray[int64, 4]::new(0);
+    sa1.set(0, 11);
+    sa1.set(3, 44);
+    sa2.fill(99);
+    sa1.swap(&mut sa2);
+
+    $var: bool sa_ok <- (sa1.len() == 4) && !sa1.is_empty() && (sa1.unchecked(1) == 99);
+    $match: sa2.front() {
+        Result[int64, DataStructureError]::Ok(v) => { sa_ok <- sa_ok && (v == 11); },
+        Result[int64, DataStructureError]::Err(_) => { sa_ok <- false; }
+    }
+    $match: sa2.back() {
+        Result[int64, DataStructureError]::Ok(v) => { sa_ok <- sa_ok && (v == 44); },
+        Result[int64, DataStructureError]::Err(_) => { sa_ok <- false; }
+    }
+    $match: sa2.at(9) {
+        Result[int64, DataStructureError]::Ok(_) => { sa_ok <- false; },
+        Result[int64, DataStructureError]::Err(e) => {
+            sa_ok <- sa_ok && (e == DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+    }
+
+    $var: DynamicArray[int64] da <- DynamicArray[int64]::new();
+    $var: int64 k <- 0;
+    $while (k < 20) {
+        da.push_back(k);
+        k <- k + 1;
+    }
+    $var: bool da_grow <- (da.len() == 20) && (da.capacity() == 32);
+
+    da.insert(0, -100);
+    da.insert(-1, 555);
+    $var: bool da_neg <- false;
+    $match: da.get(-1) {
+        Result[int64, DataStructureError]::Ok(v) => { da_neg <- (v == 19); },
+        Result[int64, DataStructureError]::Err(_) => {}
+    }
+
+    $var: uint64 removed <- da.retain(_arr_is_even_i64);
+    $var: bool da_retain <- (removed > 0) && (da.len() > 0);
+
+    $while (da.len() > 2) {
+        da.pop(-1);
+    }
+    $var: bool da_shrink <- (da.capacity() <= 16) && (da.len() == 2);
+    da.clear();
+    $ret sa_ok && da_grow && da_neg && da_retain && da_shrink && da.is_empty();
+}
+
+$export: $all;

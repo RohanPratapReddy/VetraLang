@@ -1,0 +1,155 @@
+$lang: 6;
+# ============================================================================
+# VETRA FIXED POWER-OF-TWO RING BUFFER (ds/adaptor/ring_buffer.vtra)
+# Spec: docs/std/core/std-data-structures-library.md (§9, SPSC bitmask)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: RingBuffer[T, N] {
+    $list[Option[T]] buf;
+    uint64           head;
+    uint64           tail;
+    uint64           count;
+    uint64           cap_pow2;
+    uint64           mask;
+}
+
+$impl: RingBuffer[T, N] {
+    $fn: new() -> RingBuffer[T, N] {
+        $var: uint64 cap <- dsa_next_pow2_u64(N);
+        $var: $list[Option[T]] slab <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            slab.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $ret RingBuffer[T, N] {
+            buf: slab,
+            head: 0,
+            tail: 0,
+            count: 0,
+            cap_pow2: cap,
+            mask: cap - 1
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.count;
+    }
+
+    $mtd: capacity() -> uint64 {
+        $ret $cslf.cap_pow2;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.count == 0;
+    }
+
+    $mtd: is_full() -> bool {
+        $ret $cslf.count == $cslf.cap_pow2;
+    }
+
+    $mtd: try_push(val: T) -> Result[void, CollectionError] {
+        $if ($cslf.count == $cslf.cap_pow2) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_FULL);
+        }
+        $cslf.buf[$cslf.tail] <- Option[T]::Some(val);
+        $cslf.tail <- ($cslf.tail + 1) & $cslf.mask;
+        $cslf.count <- $cslf.count + 1;
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+
+    $mtd: try_pop() -> Result[T, CollectionError] {
+        $if ($cslf.count == 0) {
+            $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY);
+        }
+        $var: Option[T] slot <- $cslf.buf[$cslf.head];
+        $cslf.buf[$cslf.head] <- Option[T]::None;
+        $cslf.head <- ($cslf.head + 1) & $cslf.mask;
+        $cslf.count <- $cslf.count - 1;
+        $match: slot {
+            Option[T]::Some(v) => { $ret Result[T, CollectionError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        }
+    }
+
+    $mtd: push_overwrite(val: T) -> Option[T] {
+        $if ($cslf.count == $cslf.cap_pow2) {
+            $var: Option[T] evicted <- $cslf.buf[$cslf.head];
+            $cslf.buf[$cslf.tail] <- Option[T]::Some(val);
+            $cslf.head <- ($cslf.head + 1) & $cslf.mask;
+            $cslf.tail <- ($cslf.tail + 1) & $cslf.mask;
+            $ret evicted;
+        }
+        $cslf.buf[$cslf.tail] <- Option[T]::Some(val);
+        $cslf.tail <- ($cslf.tail + 1) & $cslf.mask;
+        $cslf.count <- $cslf.count + 1;
+        $ret Option[T]::None;
+    }
+
+    $mtd: peek() -> Option[T] {
+        $if ($cslf.count == 0) {
+            $ret Option[T]::None;
+        }
+        $ret $cslf.buf[$cslf.head];
+    }
+
+    $mtd: drain_all() -> $list[T] {
+        $var: $list[T] out <- [];
+        $while ($cslf.count > 0) {
+            $match: $cslf.try_pop() {
+                Result[T, CollectionError]::Ok(v) => { out.push(v); },
+                Result[T, CollectionError]::Err(_) => { $break; }
+            }
+        }
+        $cslf.head <- 0;
+        $cslf.tail <- 0;
+        $ret out;
+    }
+
+    $mtd: clear() -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.cap_pow2) {
+            $cslf.buf[i] <- Option[T]::None;
+            i <- i + 1;
+        }
+        $cslf.head <- 0;
+        $cslf.tail <- 0;
+        $cslf.count <- 0;
+    }
+}
+
+$fn: adaptor_ring_buffer_smoke_test() -> bool {
+    $var: RingBuffer[int64, 5] rb <- RingBuffer[int64, 5]::new();
+    $var: bool cap_ok <- (rb.capacity() == 8) && rb.is_empty();
+
+    $var: int64 i <- 0;
+    $while (i < 8) {
+        rb.try_push(i * 10);
+        i <- i + 1;
+    }
+    $var: bool full_ok <- rb.is_full();
+    $match: rb.try_push(999) {
+        Result[void, CollectionError]::Err(e) => { full_ok <- full_ok && (e == CollectionError::ERR_COLL_FULL); },
+        Result[void, CollectionError]::Ok(_) => { full_ok <- false; }
+    }
+
+    $var: bool ov_ok <- false;
+    $match: rb.push_overwrite(80) {
+        Option[int64]::Some(evicted) => { ov_ok <- (evicted == 0) && (rb.len() == 8); },
+        Option[int64]::None => {}
+    }
+    $match: rb.peek() {
+        Option[int64]::Some(hd) => { ov_ok <- ov_ok && (hd == 10); },
+        Option[int64]::None => { ov_ok <- false; }
+    }
+
+    $var: $list[int64] drained <- rb.drain_all();
+    $var: bool drain_ok <- (drained.len() == 8) && (drained[0] == 10) && (drained[7] == 80) && rb.is_empty();
+    rb.clear();
+    $ret cap_ok && full_ok && ov_ok && drain_ok;
+}
+
+$export: $all;

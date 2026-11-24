@@ -1,0 +1,600 @@
+$lang: 6;
+# ============================================================================
+# VETRA SUFFIX STRUCTURES (ds/string_ds/suffix.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-data-structures-library.md (§13)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: SuffixTree (UKKONEN ONLINE O(n) CONSTRUCTION)
+# ============================================================================
+
+$struct: _StEdge {
+    uint32 ch;
+    uint64 child;
+}
+
+$struct: _StNode {
+    uint64         start;
+    uint64         end;
+    uint64         suffix_link;
+    uint64         leaf_count;
+    $list[_StEdge] edges;
+}
+
+$struct: SuffixTree {
+    str            source;
+    $list[uint32]  text;
+    $list[_StNode] nodes;
+    uint64         orig_len;
+}
+
+$fn: _st_edge_len(n: &_StNode, cur_end: uint64) -> uint64 {
+    $var: uint64 e <- cur_end;
+    $if (n.end != DSA_NIL_U64) { e <- n.end; }
+    $ret e - n.start;
+}
+
+$impl: SuffixTree {
+    $fn: _find_edge(edges: &$list[_StEdge], ch: uint32) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < edges.len()) {
+            $if (edges[i].ch == ch) { $ret i; }
+            i <- i + 1;
+        }
+        $ret DSA_NIL_U64;
+    }
+
+    $fn: build(s: str) -> SuffixTree {
+        $var: $list[uint32] txt <- [];
+        $var: uint64 si <- 0;
+        $while (si < s.len()) {
+            txt.push(s.byte_at(si) as uint32);
+            si <- si + 1;
+        }
+        # Unique sentinel symbol outside byte range [0..255]
+        txt.push(256);
+
+        $var: $list[_StNode] ns <- [];
+        ns.push(_StNode { start: 0, end: 0, suffix_link: DSA_NIL_U64, leaf_count: 0, edges: [] });
+
+        $var: uint64 active_node <- 0;
+        $var: uint64 active_edge <- 0;
+        $var: uint64 active_len <- 0;
+        $var: uint64 remainder <- 0;
+        $var: uint64 leaf_end <- 0;
+        $var: uint64 pos <- 0;
+
+        $while (pos < txt.len()) {
+            leaf_end <- pos + 1;
+            remainder <- remainder + 1;
+            $var: uint64 last_new <- DSA_NIL_U64;
+
+            $while (remainder > 0) {
+                $if (active_len == 0) { active_edge <- pos; }
+                $var: uint32 a_ch <- txt[active_edge];
+                $var: uint64 e_pos <- SuffixTree::_find_edge(&ns[active_node].edges, a_ch);
+
+                $if (e_pos == DSA_NIL_U64) {
+                    $var: uint64 leaf_idx <- ns.len();
+                    ns.push(_StNode { start: pos, end: DSA_NIL_U64, suffix_link: DSA_NIL_U64, leaf_count: 1, edges: [] });
+                    ns[active_node].edges.push(_StEdge { ch: a_ch, child: leaf_idx });
+                    $if (last_new != DSA_NIL_U64) {
+                        ns[last_new].suffix_link <- active_node;
+                        last_new <- DSA_NIL_U64;
+                    }
+                } $else {
+                    $var: uint64 nxt <- ns[active_node].edges[e_pos].child;
+                    $var: uint64 elen <- _st_edge_len(&ns[nxt], leaf_end);
+                    $if (active_len >= elen) {
+                        active_edge <- active_edge + elen;
+                        active_len <- active_len - elen;
+                        active_node <- nxt;
+                        $continue;
+                    }
+                    $var: uint32 next_ch <- txt[ns[nxt].start + active_len];
+                    $if (next_ch == txt[pos]) {
+                        $if (last_new != DSA_NIL_U64 && active_node != 0) {
+                            ns[last_new].suffix_link <- active_node;
+                            last_new <- DSA_NIL_U64;
+                        }
+                        active_len <- active_len + 1;
+                        $break;
+                    }
+                    # Split edge into internal `split_node`
+                    $var: uint64 split_end <- ns[nxt].start + active_len;
+                    $var: uint64 split_idx <- ns.len();
+                    ns.push(_StNode { start: ns[nxt].start, end: split_end, suffix_link: 0, leaf_count: 0, edges: [] });
+                    ns[active_node].edges[e_pos].child <- split_idx;
+
+                    $var: uint64 new_leaf <- ns.len();
+                    ns.push(_StNode { start: pos, end: DSA_NIL_U64, suffix_link: DSA_NIL_U64, leaf_count: 1, edges: [] });
+
+                    ns[nxt].start <- split_end;
+                    ns[split_idx].edges.push(_StEdge { ch: next_ch, child: nxt });
+                    ns[split_idx].edges.push(_StEdge { ch: txt[pos], child: new_leaf });
+
+                    $if (last_new != DSA_NIL_U64) {
+                        ns[last_new].suffix_link <- split_idx;
+                    }
+                    last_new <- split_idx;
+                }
+
+                remainder <- remainder - 1;
+                $if (active_node == 0 && active_len > 0) {
+                    active_len <- active_len - 1;
+                    active_edge <- pos - remainder + 1;
+                } $elif (active_node != 0) {
+                    $if (ns[active_node].suffix_link != DSA_NIL_U64) {
+                        active_node <- ns[active_node].suffix_link;
+                    } $else {
+                        active_node <- 0;
+                    }
+                }
+            }
+            pos <- pos + 1;
+        }
+
+        # Compute bottom-up leaf_count iteratively
+        $var: $list[uint64] order <- [];
+        $var: $list[uint64] stk <- [0];
+        $while (stk.len() > 0) {
+            $var: uint64 u <- stk[stk.len() - 1];
+            stk.pop();
+            order.push(u);
+            $var: uint64 ei <- 0;
+            $while (ei < ns[u].edges.len()) {
+                stk.push(ns[u].edges[ei].child);
+                ei <- ei + 1;
+            }
+        }
+        $var: uint64 oi <- order.len();
+        $while (oi > 0) {
+            oi <- oi - 1;
+            $var: uint64 u <- order[oi];
+            $if (ns[u].edges.len() == 0) {
+                ns[u].leaf_count <- 1;
+            } $else {
+                $var: uint64 sum <- 0;
+                $var: uint64 ei <- 0;
+                $while (ei < ns[u].edges.len()) {
+                    sum <- sum + ns[ns[u].edges[ei].child].leaf_count;
+                    ei <- ei + 1;
+                }
+                ns[u].leaf_count <- sum;
+            }
+        }
+
+        $ret SuffixTree {
+            source: s,
+            text: txt,
+            nodes: ns,
+            orig_len: s.len()
+        };
+    }
+
+    $mtd: state_count() -> uint64 { $ret $cslf.nodes.len(); }
+
+    $mtd: _match_node(pat: str) -> uint64 {
+        $if (pat.len() == 0) { $ret 0; }
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < pat.len()) {
+            $var: uint32 pch <- pat.byte_at(i) as uint32;
+            $var: uint64 e_pos <- SuffixTree::_find_edge(&$cslf.nodes[cur].edges, pch);
+            $if (e_pos == DSA_NIL_U64) { $ret DSA_NIL_U64; }
+            $var: uint64 child <- $cslf.nodes[cur].edges[e_pos].child;
+            $var: uint64 elen <- _st_edge_len(&$cslf.nodes[child], $cslf.text.len());
+            $var: uint64 k <- 0;
+            $while (k < elen && i + k < pat.len()) {
+                $if ($cslf.text[$cslf.nodes[child].start + k] != (pat.byte_at(i + k) as uint32)) {
+                    $ret DSA_NIL_U64;
+                }
+                k <- k + 1;
+            }
+            $if (i + k == pat.len()) {
+                $ret child;
+            }
+            i <- i + elen;
+            cur <- child;
+        }
+        $ret cur;
+    }
+
+    $mtd: contains(pat: str) -> bool {
+        $ret $cslf._match_node(pat) != DSA_NIL_U64;
+    }
+
+    $mtd: count_occurrences(pat: str) -> uint64 {
+        $if (pat.len() == 0) { $ret $cslf.orig_len; }
+        $var: uint64 node <- $cslf._match_node(pat);
+        $if (node == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[node].leaf_count;
+    }
+
+    $mtd: longest_repeated_substr() -> str {
+        $if ($cslf.orig_len == 0) { $ret ""; }
+        $var: uint64 best_depth <- 0;
+        $var: uint64 best_end <- 0;
+        $var: $list[uint64] stk_u <- [0];
+        $var: $list[uint64] stk_d <- [0];
+        $while (stk_u.len() > 0) {
+            $var: uint64 u <- stk_u[stk_u.len() - 1];
+            $var: uint64 d <- stk_d[stk_d.len() - 1];
+            stk_u.pop();
+            stk_d.pop();
+            $if (u != 0 && $cslf.nodes[u].edges.len() >= 2 && $cslf.nodes[u].leaf_count >= 2 && d > best_depth) {
+                best_depth <- d;
+                best_end <- $cslf.nodes[u].end;
+            }
+            $var: uint64 ei <- 0;
+            $while (ei < $cslf.nodes[u].edges.len()) {
+                $var: uint64 cid <- $cslf.nodes[u].edges[ei].child;
+                $if ($cslf.nodes[cid].edges.len() > 0) {
+                    $var: uint64 elen <- _st_edge_len(&$cslf.nodes[cid], $cslf.text.len());
+                    stk_u.push(cid);
+                    stk_d.push(d + elen);
+                }
+                ei <- ei + 1;
+            }
+        }
+        $if (best_depth == 0) { $ret ""; }
+        $ret $cslf.source.slice(best_end - best_depth, best_end);
+    }
+}
+
+# ============================================================================
+# SECTION 2: SuffixArray (+ KASAI O(n) LCP ARRAY)
+# ============================================================================
+
+$struct: SuffixArray {
+    str           source;
+    $list[uint32] sa;
+    $list[uint32] lcp;
+}
+
+$fn: _sa_counting_sort(sa: &mut $list[uint32], rk: &$list[int64], offset: uint64, n: uint64, alphabet: uint64) -> void {
+    $var: uint64 m <- alphabet;
+    $if (n + 1 > m) { m <- n + 1; }
+    $var: $list[uint64] cnt <- [];
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        cnt.push(0);
+        i <- i + 1;
+    }
+    $var: uint64 j <- 0;
+    $while (j < n) {
+        $var: uint64 pos <- (sa[j] as uint64) + offset;
+        $var: uint64 key <- 0;
+        $if (pos < n) { key <- (rk[pos] + 1) as uint64; }
+        cnt[key] <- cnt[key] + 1;
+        j <- j + 1;
+    }
+    $var: uint64 p <- 1;
+    $while (p < m) {
+        cnt[p] <- cnt[p] + cnt[p - 1];
+        p <- p + 1;
+    }
+    $var: $list[uint32] out <- [];
+    $var: uint64 zi <- 0;
+    $while (zi < n) {
+        out.push(0);
+        zi <- zi + 1;
+    }
+    $var: uint64 rev <- n;
+    $while (rev > 0) {
+        rev <- rev - 1;
+        $var: uint32 cur <- sa[rev];
+        $var: uint64 pos <- (cur as uint64) + offset;
+        $var: uint64 key <- 0;
+        $if (pos < n) { key <- (rk[pos] + 1) as uint64; }
+        cnt[key] <- cnt[key] - 1;
+        out[cnt[key]] <- cur;
+    }
+    $var: uint64 cpy <- 0;
+    $while (cpy < n) {
+        sa[cpy] <- out[cpy];
+        cpy <- cpy + 1;
+    }
+}
+
+$impl: SuffixArray {
+    $fn: build(s: str) -> SuffixArray {
+        $var: uint64 n <- s.len();
+        $var: $list[uint32] sa_arr <- [];
+        $var: $list[uint32] lcp_arr <- [];
+        $if (n == 0) {
+            $ret SuffixArray { source: s, sa: sa_arr, lcp: lcp_arr };
+        }
+
+        $var: $list[int64] rk <- [];
+        $var: $list[int64] tmp_rk <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            sa_arr.push(i as uint32);
+            rk.push(s.byte_at(i) as int64);
+            tmp_rk.push(0);
+            lcp_arr.push(0);
+            i <- i + 1;
+        }
+
+        # Initial sort by single byte
+        _sa_counting_sort(&mut sa_arr, &rk, 0, n, 257);
+        tmp_rk[sa_arr[0] as uint64] <- 0;
+        $var: uint64 ri <- 1;
+        $while (ri < n) {
+            $var: uint32 prev_s <- sa_arr[ri - 1];
+            $var: uint32 cur_s <- sa_arr[ri];
+            $var: int64 add <- 0;
+            $if (rk[cur_s as uint64] != rk[prev_s as uint64]) { add <- 1; }
+            tmp_rk[cur_s as uint64] <- tmp_rk[prev_s as uint64] + add;
+            ri <- ri + 1;
+        }
+        $var: uint64 ci <- 0;
+        $while (ci < n) { rk[ci] <- tmp_rk[ci]; ci <- ci + 1; }
+
+        $var: uint64 k <- 1;
+        $while (k < n) {
+            $var: uint64 alph <- (rk[sa_arr[n - 1] as uint64] + 2) as uint64;
+            _sa_counting_sort(&mut sa_arr, &rk, k, n, alph);
+            _sa_counting_sort(&mut sa_arr, &rk, 0, n, alph);
+
+            tmp_rk[sa_arr[0] as uint64] <- 0;
+            $var: uint64 idx <- 1;
+            $while (idx < n) {
+                $var: uint64 a <- sa_arr[idx - 1] as uint64;
+                $var: uint64 b <- sa_arr[idx] as uint64;
+                $var: int64 a2 <- -1;
+                $if (a + k < n) { a2 <- rk[a + k]; }
+                $var: int64 b2 <- -1;
+                $if (b + k < n) { b2 <- rk[b + k]; }
+                $var: int64 diff <- 0;
+                $if (rk[a] != rk[b] || a2 != b2) { diff <- 1; }
+                tmp_rk[b] <- tmp_rk[a] + diff;
+                idx <- idx + 1;
+            }
+            $var: uint64 c2 <- 0;
+            $while (c2 < n) { rk[c2] <- tmp_rk[c2]; c2 <- c2 + 1; }
+            $if (rk[sa_arr[n - 1] as uint64] == ((n - 1) as int64)) { $break; }
+            k <- k * 2;
+        }
+
+        # Kasai O(n) LCP construction
+        $var: $list[uint64] pos_in_sa <- [];
+        $var: uint64 pi <- 0;
+        $while (pi < n) { pos_in_sa.push(0); pi <- pi + 1; }
+        $var: uint64 si <- 0;
+        $while (si < n) {
+            pos_in_sa[sa_arr[si] as uint64] <- si;
+            si <- si + 1;
+        }
+        $var: uint64 h <- 0;
+        $var: uint64 ii <- 0;
+        $while (ii < n) {
+            $var: uint64 rpos <- pos_in_sa[ii];
+            $if (rpos == 0) {
+                lcp_arr[0] <- 0;
+                h <- 0;
+            } $else {
+                $var: uint64 prev_suf <- sa_arr[rpos - 1] as uint64;
+                $while (ii + h < n && prev_suf + h < n && s.byte_at(ii + h) == s.byte_at(prev_suf + h)) {
+                    h <- h + 1;
+                }
+                lcp_arr[rpos] <- h as uint32;
+                $if (h > 0) { h <- h - 1; }
+            }
+            ii <- ii + 1;
+        }
+
+        $ret SuffixArray { source: s, sa: sa_arr, lcp: lcp_arr };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.sa.len(); }
+
+    $mtd: lcp_at(idx: uint64) -> Option[uint32] {
+        $if (idx >= $cslf.lcp.len()) { $ret Option[uint32]::None; }
+        $ret Option[uint32]::Some($cslf.lcp[idx]);
+    }
+
+    $mtd: suffix_at(idx: uint64) -> Option[uint32] {
+        $if (idx >= $cslf.sa.len()) { $ret Option[uint32]::None; }
+        $ret Option[uint32]::Some($cslf.sa[idx]);
+    }
+
+    $mtd: _cmp_suffix_pat(sa_idx: uint64, pat: str) -> Ordering {
+        $var: uint64 start <- $cslf.sa[sa_idx] as uint64;
+        $var: uint64 rem <- $cslf.source.len() - start;
+        $var: uint64 m <- rem;
+        $if (pat.len() < m) { m <- pat.len(); }
+        $var: uint64 i <- 0;
+        $while (i < m) {
+            $var: uint8 a <- $cslf.source.byte_at(start + i);
+            $var: uint8 b <- pat.byte_at(i);
+            $if (a < b) { $ret Ordering::Less; }
+            $if (a > b) { $ret Ordering::Greater; }
+            i <- i + 1;
+        }
+        $if (rem < pat.len()) { $ret Ordering::Less; }
+        $ret Ordering::Equal;
+    }
+
+    $mtd: lower_bound(pat: str) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.sa.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: Ordering ord <- $cslf._cmp_suffix_pat(mid, pat);
+            $if (ord == Ordering::Less) {
+                lo <- mid + 1;
+            } $else {
+                hi <- mid;
+            }
+        }
+        $ret lo;
+    }
+
+    $mtd: contains(pat: str) -> bool {
+        $if (pat.len() == 0) { $ret true; }
+        $var: uint64 lb <- $cslf.lower_bound(pat);
+        $if (lb >= $cslf.sa.len()) { $ret false; }
+        $ret $cslf._cmp_suffix_pat(lb, pat) == Ordering::Equal;
+    }
+}
+
+# ============================================================================
+# SECTION 3: SuffixAutomaton (MINIMAL DAWG)
+# ============================================================================
+
+$struct: _SamEdge {
+    uint8  ch;
+    uint64 to;
+}
+
+$struct: _SamState {
+    uint64         max_len;
+    uint64         link;
+    $list[_SamEdge] next;
+}
+
+$struct: SuffixAutomaton {
+    $list[_SamState] states;
+    uint64           last;
+}
+
+$impl: SuffixAutomaton {
+    $fn: new() -> SuffixAutomaton {
+        $var: $list[_SamState] st <- [];
+        st.push(_SamState { max_len: 0, link: DSA_NIL_U64, next: [] });
+        $ret SuffixAutomaton { states: st, last: 0 };
+    }
+
+    $fn: _get_next(edges: &$list[_SamEdge], ch: uint8) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < edges.len()) {
+            $if (edges[i].ch == ch) { $ret edges[i].to; }
+            i <- i + 1;
+        }
+        $ret DSA_NIL_U64;
+    }
+
+    $fn: _set_next(edges: &mut $list[_SamEdge], ch: uint8, to: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < edges.len()) {
+            $if (edges[i].ch == ch) {
+                edges[i].to <- to;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        edges.push(_SamEdge { ch: ch, to: to });
+    }
+
+    $mtd: extend(ch: uint8) -> void {
+        $var: uint64 cur <- $cslf.states.len();
+        $cslf.states.push(_SamState {
+            max_len: $cslf.states[$cslf.last].max_len + 1,
+            link: 0,
+            next: []
+        });
+        $var: uint64 p <- $cslf.last;
+        $while (p != DSA_NIL_U64 && SuffixAutomaton::_get_next(&$cslf.states[p].next, ch) == DSA_NIL_U64) {
+            SuffixAutomaton::_set_next(&mut $cslf.states[p].next, ch, cur);
+            p <- $cslf.states[p].link;
+        }
+        $if (p == DSA_NIL_U64) {
+            $cslf.states[cur].link <- 0;
+        } $else {
+            $var: uint64 q <- SuffixAutomaton::_get_next(&$cslf.states[p].next, ch);
+            $if ($cslf.states[p].max_len + 1 == $cslf.states[q].max_len) {
+                $cslf.states[cur].link <- q;
+            } $else {
+                $var: uint64 clone <- $cslf.states.len();
+                $var: $list[_SamEdge] cloned_edges <- [];
+                $var: uint64 ei <- 0;
+                $while (ei < $cslf.states[q].next.len()) {
+                    cloned_edges.push($cslf.states[q].next[ei]);
+                    ei <- ei + 1;
+                }
+                $cslf.states.push(_SamState {
+                    max_len: $cslf.states[p].max_len + 1,
+                    link: $cslf.states[q].link,
+                    next: cloned_edges
+                });
+                $while (p != DSA_NIL_U64 && SuffixAutomaton::_get_next(&$cslf.states[p].next, ch) == q) {
+                    SuffixAutomaton::_set_next(&mut $cslf.states[p].next, ch, clone);
+                    p <- $cslf.states[p].link;
+                }
+                $cslf.states[q].link <- clone;
+                $cslf.states[cur].link <- clone;
+            }
+        }
+        $cslf.last <- cur;
+    }
+
+    $fn: build(s: str) -> SuffixAutomaton {
+        $var: SuffixAutomaton sam <- SuffixAutomaton::new();
+        $var: uint64 i <- 0;
+        $while (i < s.len()) {
+            sam.extend(s.byte_at(i));
+            i <- i + 1;
+        }
+        $ret sam;
+    }
+
+    $mtd: state_count() -> uint64 { $ret $cslf.states.len(); }
+
+    $mtd: contains(pat: str) -> bool {
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < pat.len()) {
+            $var: uint64 nxt <- SuffixAutomaton::_get_next(&$cslf.states[cur].next, pat.byte_at(i));
+            $if (nxt == DSA_NIL_U64) { $ret false; }
+            cur <- nxt;
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: distinct_substrings_count() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.states.len()) {
+            $var: uint64 lk <- $cslf.states[i].link;
+            $var: uint64 link_len <- 0;
+            $if (lk != DSA_NIL_U64) { link_len <- $cslf.states[lk].max_len; }
+            total <- total + ($cslf.states[i].max_len - link_len);
+            i <- i + 1;
+        }
+        $ret total;
+    }
+}
+
+# ============================================================================
+# SECTION 4: SMOKE TEST
+# ============================================================================
+
+$fn: string_suffix_smoke_test() -> bool {
+    # 1. SuffixTree
+    $var: SuffixTree st <- SuffixTree::build("banana");
+    $var: bool st_ok <- st.contains("nan") && !st.contains("apple") && (st.count_occurrences("ana") == 2) && (st.count_occurrences("a") == 3) && (st.longest_repeated_substr() == "ana") && (st.state_count() >= 7);
+
+    # 2. SuffixArray + Kasai LCP
+    $var: SuffixArray sa <- SuffixArray::build("banana");
+    $var: uint64 lb <- sa.lower_bound("ana");
+    $var: bool lcp_ok <- false;
+    $match: sa.lcp_at(2) {
+        Option[uint32]::Some(v) => { lcp_ok <- v == 3; },
+        Option[uint32]::None => {}
+    }
+    $var: bool sa_ok <- (sa.len() == 6) && sa.contains("nana") && !sa.contains("xyz") && (lb == 1) && lcp_ok;
+
+    # 3. SuffixAutomaton ("ababa" has 9 distinct non-empty substrings)
+    $var: SuffixAutomaton sam <- SuffixAutomaton::build("ababa");
+    $var: bool sam_ok <- sam.contains("bab") && !sam.contains("bb") && (sam.distinct_substrings_count() == 9) && (sam.state_count() <= 9);
+
+    $ret st_ok && sa_ok && sam_ok;
+}
+
+$export: $all;

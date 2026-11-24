@@ -1,0 +1,63 @@
+$lang: 6;
+# ============================================================================
+# PACKAGE FACADE (vetra/lib/_base/hw/vpi.vtra)
+# Spec: docs/std/{core,crypto,cache,systems}/std-*-library.md; docs/engines/memory-safety.md; docs/conventions/imports-and-exports.md §11
+# ============================================================================
+
+$pub $module: core;
+$pub $module: simd_intrinsics;
+$pub $module: interrupts_kernel_driver;
+$pub $module: bus_firmware_daemon_engine;
+$pub $module: core_net_math_helpers;
+$pub $module: hw_ext;
+
+$const: str BASE_HW_PKG_NAME <- "std_base_hw";
+$const: uint32 BASE_HW_REEXPORT_COUNT <- 86;
+
+# --- Exhaustive Selective Import from ./core (26 public symbols) ---
+$import: ./core::{
+    HW_X86_IDT_ENTRIES, HW_VPU_REG_COUNT, HW_PAGE_SIZE_4K, HW_FTP_DEFAULT_PORT,
+    HW_SMTP_DEFAULT_PORT, HW_IMAP_DEFAULT_PORT, HW_HTTP_DEFAULT_PORT, InterruptExtError,
+    KernelError, DriverError, FirmwareError, BusError, DaemonError, EngineError, SimdError,
+    hw_irqx_error_name, hw_kernel_error_name, hw_simd_error_name, $state_hw_uninit,
+    $state_hw_irq_armed, $state_hw_top_half, $state_hw_dma_active, $state_hw_bottom_half,
+    $state_hw_fault_masked, hw_irq_dma_lifecycle_fsm, hw_core_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./simd_intrinsics (6 public symbols) ---
+$import: ./simd_intrinsics::{
+    SimdMask, SimdVecI64x4, SimdVecF64x4, SimdVecI32x8, SimdVecU8x32,
+    hw_simd_intrinsics_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./interrupts_kernel_driver (13 public symbols) ---
+$import: ./interrupts_kernel_driver::{
+    HwIdtGateType, HwCapRights, IdtBuilder, LocalApic, GicV3Controller, RiscvPlic,
+    InterruptDisableGuard, IsrErrorBridge, CapabilityToken, MmioRegion, DmaRingDescriptor,
+    IommuDomain, hw_interrupts_kernel_driver_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./bus_firmware_daemon_engine (15 public symbols) ---
+$import: ./bus_firmware_daemon_engine::{
+    HwI2cSpeed, HwSpiMode, HwPowerState, HwRestartStrategy, I2cController, SpiBus, CanFrame,
+    PcieConfigSpace, AcpiTableHeader, PowerStateGovernor, DaemonSupervisor, ServiceWatchdog,
+    VpuExecutionEngine, OciImageManifest, hw_bus_firmware_daemon_engine_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./core_net_math_helpers (12 public symbols) ---
+$import: ./core_net_math_helpers::{
+    UrlParsed, MimeTypeTable, RobotsRule, BasicHttpServer, SmtpEnvelope, HwImapSessionState,
+    ImapCommand, BaseFtpSession, CmathFunctions, DecimalFloat128, BasicStatsAccumulator,
+    hw_core_net_math_helpers_smoke_test
+};
+
+# --- Exhaustive Selective Import from ./hw_ext (14 public symbols) ---
+$import: ./hw_ext::{
+    NvmeSubmissionQueue, NvmeCompletionQueue, VirtioSplitVring, PcieBarAllocator,
+    PcieMsixTable, UsbTransferUrb, CanFdFrameCodec, FdtDeviceTreeParser, AcpiMadtEntry,
+    SimdMatrix4x4F64, SimdCrc32cAccelerator, CpuTopologyCacheMap, ThermalGovernorLoop,
+    hw_hw_ext_smoke_test
+};
+
+$export: $all;
+# exports: end

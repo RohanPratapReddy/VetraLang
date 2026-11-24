@@ -1,0 +1,1353 @@
+$lang: 6;
+# ============================================================================
+# VETRA STRING PATTERN MATCHING ALGORITHMS (algorithm/string_algo/matching.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§5, §18)
+# Pure Vetra $lang: 6 | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC MATCH TYPES & INTERNAL HELPERS
+# ============================================================================
+
+$enum: MatchKind : uint8 {
+    All             = 0,
+    LeftmostFirst   = 1,
+    LeftmostLongest = 2
+}
+
+$struct: MatchSpan {
+    uint32 pattern_index;
+    uint64 start_offset;
+    uint64 end_offset;
+    str    matched_text;
+}
+
+$struct: _SmAcEdge {
+    uint8  ch;
+    uint64 next_state;
+}
+
+$struct: _SmAcNode {
+    $list[_SmAcEdge] edges;
+    uint64           fail;
+    uint64           dict_link;
+    $list[uint32]    outputs;
+}
+
+$fn: _sm_norm_byte(b: uint8, ascii_ci: bool) -> uint8 {
+    $if (ascii_ci && b >= 65 && b <= 90) {
+        $ret b + 32;
+    }
+    $ret b;
+}
+
+$fn: _sm_ac_find_edge(edges: &$list[_SmAcEdge], ch: uint8) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].ch == ch) {
+            $ret edges[i].next_state;
+        }
+        i <- i + 1;
+    }
+    $ret ALGO_NIL_U64;
+}
+
+$fn: _sm_sort_spans(spans: &mut $list[MatchSpan]) -> void {
+    $var: uint64 n <- spans.len();
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: MatchSpan key <- spans[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: MatchSpan prev <- spans[j - 1];
+            $var: bool swap_needed <- false;
+            $if (prev.start_offset > key.start_offset) {
+                swap_needed <- true;
+            } $elif (prev.start_offset == key.start_offset) {
+                $if (prev.end_offset > key.end_offset) {
+                    swap_needed <- true;
+                } $elif (prev.end_offset == key.end_offset && prev.pattern_index > key.pattern_index) {
+                    swap_needed <- true;
+                }
+            }
+            $if (!swap_needed) { $break; }
+            spans[j] <- prev;
+            j <- j - 1;
+        }
+        spans[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _sm_add_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $if (m <= 1) { $ret 0; }
+    $var: uint64 aa <- a % m;
+    $var: uint64 bb <- b % m;
+    $var: uint64 rem <- m - aa;
+    $if (bb >= rem) { $ret bb - rem; }
+    $ret aa + bb;
+}
+
+$fn: _sm_sub_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $if (m <= 1) { $ret 0; }
+    $var: uint64 aa <- a % m;
+    $var: uint64 bb <- b % m;
+    $if (aa >= bb) { $ret aa - bb; }
+    $ret m - (bb - aa);
+}
+
+$fn: _sm_mul_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $if (m <= 1) { $ret 0; }
+    $var: uint64 x <- a % m;
+    $var: uint64 y <- b % m;
+    $var: uint64 res <- 0;
+    $while (y > 0) {
+        $if ((y & 1) != 0) {
+            res <- _sm_add_mod(res, x, m);
+        }
+        x <- _sm_add_mod(x, x, m);
+        y <- y >> 1;
+    }
+    $ret res;
+}
+
+$fn: _sm_exact_eq_at(pat: str, text: str, start: uint64) -> bool {
+    $var: uint64 m <- pat.len();
+    $if (start + m > text.len()) { $ret false; }
+    $var: uint64 j <- 0;
+    $while (j < m) {
+        $if (pat.byte_at(j) != text.byte_at(start + j)) {
+            $ret false;
+        }
+        j <- j + 1;
+    }
+    $ret true;
+}
+
+# ============================================================================
+# SECTION 2: AhoCorasick AUTOMATON (BFS FAILURE + DICTIONARY SUFFIX LINKS)
+# ============================================================================
+
+$struct: AhoCorasick {
+    $list[_SmAcNode] nodes;
+    $list[uint64]    pat_lens;
+    MatchKind        kind;
+    bool             ascii_case_insensitive;
+    uint64           pat_count;
+}
+
+$impl: AhoCorasick {
+    $fn: compile(
+        patterns: &$list[str],
+        kind: MatchKind = MatchKind::All,
+        ascii_case_insensitive: bool = false
+    ) -> Result[AhoCorasick, AlgoError] {
+        $if (patterns.len() == 0) {
+            $ret Result[AhoCorasick, AlgoError]::Err(AlgoError::ERR_ALGO_PATTERN_SET_EMPTY);
+        }
+
+        $var: $list[_SmAcNode] ns <- [];
+        ns.push(_SmAcNode { edges: [], fail: 0, dict_link: ALGO_NIL_U64, outputs: [] });
+        $var: $list[uint64] plens <- [];
+
+        $var: uint64 pi <- 0;
+        $while (pi < patterns.len()) {
+            $var: str pat <- patterns[pi];
+            $if (pat.len() == 0 && kind != MatchKind::All) {
+                $ret Result[AhoCorasick, AlgoError]::Err(AlgoError::ERR_ALGO_PATTERN_SET_EMPTY);
+            }
+            plens.push(pat.len());
+            $var: uint64 cur <- 0;
+            $var: uint64 j <- 0;
+            $while (j < pat.len()) {
+                $var: uint8 ch <- _sm_norm_byte(pat.byte_at(j), ascii_case_insensitive);
+                $var: uint64 nxt <- _sm_ac_find_edge(&ns[cur].edges, ch);
+                $if (nxt == ALGO_NIL_U64) {
+                    nxt <- ns.len();
+                    ns.push(_SmAcNode { edges: [], fail: 0, dict_link: ALGO_NIL_U64, outputs: [] });
+                    ns[cur].edges.push(_SmAcEdge { ch: ch, next_state: nxt });
+                }
+                cur <- nxt;
+                j <- j + 1;
+            }
+            ns[cur].outputs.push(pi as uint32);
+            pi <- pi + 1;
+        }
+
+        # Breadth-first failure link and dictionary suffix link construction
+        $var: $list[uint64] queue <- [];
+        $var: uint64 q_head <- 0;
+        $var: uint64 e0 <- 0;
+        $while (e0 < ns[0].edges.len()) {
+            $var: uint64 child <- ns[0].edges[e0].next_state;
+            ns[child].fail <- 0;
+            ns[child].dict_link <- ALGO_NIL_U64;
+            queue.push(child);
+            e0 <- e0 + 1;
+        }
+
+        $var: uint64 iters <- 0;
+        $while (q_head < queue.len()) {
+            $var: uint64 u <- queue[q_head];
+            q_head <- q_head + 1;
+            $var: uint64 ei <- 0;
+            $while (ei < ns[u].edges.len()) {
+                iters <- iters + 1;
+                $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+                $var: uint8 ch <- ns[u].edges[ei].ch;
+                $var: uint64 v <- ns[u].edges[ei].next_state;
+                $var: uint64 f <- ns[u].fail;
+                $while (f != 0 && _sm_ac_find_edge(&ns[f].edges, ch) == ALGO_NIL_U64) {
+                    f <- ns[f].fail;
+                }
+                $var: uint64 target <- _sm_ac_find_edge(&ns[f].edges, ch);
+                $if (target != ALGO_NIL_U64 && target != v) {
+                    ns[v].fail <- target;
+                } $else {
+                    ns[v].fail <- 0;
+                }
+                $var: uint64 fv <- ns[v].fail;
+                $if (fv != 0 && ns[fv].outputs.len() > 0) {
+                    ns[v].dict_link <- fv;
+                } $else {
+                    ns[v].dict_link <- ns[fv].dict_link;
+                }
+                queue.push(v);
+                ei <- ei + 1;
+            }
+        }
+
+        $ret Result[AhoCorasick, AlgoError]::Ok(AhoCorasick {
+            nodes: ns,
+            pat_lens: plens,
+            kind: kind,
+            ascii_case_insensitive: ascii_case_insensitive,
+            pat_count: patterns.len()
+        });
+    }
+
+    $mtd: pattern_count() -> uint64 {
+        $ret $cslf.pat_count;
+    }
+
+    $mtd: state_count() -> uint64 {
+        $ret $cslf.nodes.len();
+    }
+
+    $mtd: contains_any(text: str) -> bool {
+        $if ($cslf.nodes[0].outputs.len() > 0) {
+            $ret true;
+        }
+        $var: uint64 state <- 0;
+        $var: uint64 i <- 0;
+        $while (i < text.len()) {
+            $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+            $var: uint8 ch <- _sm_norm_byte(text.byte_at(i), $cslf.ascii_case_insensitive);
+            $while (state != 0 && _sm_ac_find_edge(&$cslf.nodes[state].edges, ch) == ALGO_NIL_U64) {
+                state <- $cslf.nodes[state].fail;
+            }
+            $var: uint64 nxt <- _sm_ac_find_edge(&$cslf.nodes[state].edges, ch);
+            $if (nxt != ALGO_NIL_U64) {
+                state <- nxt;
+            }
+            $if ($cslf.nodes[state].outputs.len() > 0 || $cslf.nodes[state].dict_link != ALGO_NIL_U64) {
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: is_match(text: str) -> bool {
+        $ret $cslf.contains_any(text);
+    }
+
+    $mtd: find_all(text: str) -> $list[MatchSpan] {
+        $var: $list[MatchSpan] raw <- [];
+        $if ($cslf.kind == MatchKind::All && $cslf.nodes[0].outputs.len() > 0) {
+            $var: uint64 r0 <- 0;
+            $while (r0 < $cslf.nodes[0].outputs.len()) {
+                raw.push(MatchSpan {
+                    pattern_index: $cslf.nodes[0].outputs[r0],
+                    start_offset: 0,
+                    end_offset: 0,
+                    matched_text: ""
+                });
+                r0 <- r0 + 1;
+            }
+        }
+
+        $var: uint64 state <- 0;
+        $var: uint64 i <- 0;
+        $while (i < text.len()) {
+            $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+            $var: uint8 ch <- _sm_norm_byte(text.byte_at(i), $cslf.ascii_case_insensitive);
+            $while (state != 0 && _sm_ac_find_edge(&$cslf.nodes[state].edges, ch) == ALGO_NIL_U64) {
+                state <- $cslf.nodes[state].fail;
+            }
+            $var: uint64 nxt <- _sm_ac_find_edge(&$cslf.nodes[state].edges, ch);
+            $if (nxt != ALGO_NIL_U64) {
+                state <- nxt;
+            }
+
+            $var: uint64 cur <- state;
+            $while (cur != ALGO_NIL_U64 && cur != 0) {
+                $var: uint64 oi <- 0;
+                $while (oi < $cslf.nodes[cur].outputs.len()) {
+                    $var: uint32 pid <- $cslf.nodes[cur].outputs[oi];
+                    $var: uint64 plen <- $cslf.pat_lens[pid as uint64];
+                    $var: uint64 end_off <- i + 1;
+                    $var: uint64 start_off <- end_off - plen;
+                    raw.push(MatchSpan {
+                        pattern_index: pid,
+                        start_offset: start_off,
+                        end_offset: end_off,
+                        matched_text: text.slice(start_off, end_off)
+                    });
+                    oi <- oi + 1;
+                }
+                cur <- $cslf.nodes[cur].dict_link;
+            }
+
+            $if ($cslf.kind == MatchKind::All && $cslf.nodes[0].outputs.len() > 0) {
+                $var: uint64 re <- 0;
+                $while (re < $cslf.nodes[0].outputs.len()) {
+                    raw.push(MatchSpan {
+                        pattern_index: $cslf.nodes[0].outputs[re],
+                        start_offset: i + 1,
+                        end_offset: i + 1,
+                        matched_text: ""
+                    });
+                    re <- re + 1;
+                }
+            }
+            i <- i + 1;
+        }
+
+        _sm_sort_spans(&mut raw);
+        $if ($cslf.kind == MatchKind::All) {
+            $ret raw;
+        }
+
+        $var: $list[MatchSpan] filtered <- [];
+        $var: uint64 cursor <- 0;
+        $var: uint64 idx <- 0;
+        $while (idx < raw.len()) {
+            $if (raw[idx].start_offset < cursor) {
+                idx <- idx + 1;
+                $continue;
+            }
+            $var: uint64 grp_start <- raw[idx].start_offset;
+            $var: MatchSpan chosen <- raw[idx];
+            $var: uint64 k <- idx + 1;
+            $while (k < raw.len() && raw[k].start_offset == grp_start) {
+                $var: MatchSpan cand <- raw[k];
+                $if ($cslf.kind == MatchKind::LeftmostLongest) {
+                    $if (cand.end_offset > chosen.end_offset || (cand.end_offset == chosen.end_offset && cand.pattern_index < chosen.pattern_index)) {
+                        chosen <- cand;
+                    }
+                } $else {
+                    $if (cand.pattern_index < chosen.pattern_index || (cand.pattern_index == chosen.pattern_index && cand.end_offset > chosen.end_offset)) {
+                        chosen <- cand;
+                    }
+                }
+                k <- k + 1;
+            }
+            filtered.push(chosen);
+            cursor <- chosen.end_offset;
+            idx <- k;
+        }
+        $ret filtered;
+    }
+}
+
+# ============================================================================
+# SECTION 3: SINGLE-PATTERN SEARCHERS (NAIVE, KMP, Z, RABIN-KARP, BM, BMH, TWO-WAY, BITAP)
+# ============================================================================
+
+$fn: naive_string_search(pattern: str, text: str) -> $list[uint64] {
+    $var: $list[uint64] hits <- [];
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0) {
+        $var: uint64 p <- 0;
+        $while (p <= n) {
+            hits.push(p);
+            p <- p + 1;
+        }
+        $ret hits;
+    }
+    $if (m > n) { $ret hits; }
+    $var: uint64 limit <- n - m;
+    $var: uint64 i <- 0;
+    $while (i <= limit) {
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+        $if (_sm_exact_eq_at(pattern, text, i)) {
+            hits.push(i);
+        }
+        i <- i + 1;
+    }
+    $ret hits;
+}
+
+$fn: kmp_failure_table(pattern: str) -> $list[uint64] {
+    $var: uint64 m <- pattern.len();
+    $var: $list[uint64] pi <- [];
+    $if (m == 0) { $ret pi; }
+    $var: uint64 z <- 0;
+    $while (z < m) { pi.push(0); z <- z + 1; }
+    $var: uint64 j <- 0;
+    $var: uint64 i <- 1;
+    $while (i < m) {
+        $var: uint8 ch <- pattern.byte_at(i);
+        $while (j > 0 && pattern.byte_at(j) != ch) {
+            j <- pi[j - 1];
+        }
+        $if (pattern.byte_at(j) == ch) {
+            j <- j + 1;
+        }
+        pi[i] <- j;
+        i <- i + 1;
+    }
+    $ret pi;
+}
+
+$fn: kmp_search(pattern: str, text: str) -> $list[uint64] {
+    $var: $list[uint64] hits <- [];
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0) {
+        $var: uint64 p <- 0;
+        $while (p <= n) {
+            hits.push(p);
+            p <- p + 1;
+        }
+        $ret hits;
+    }
+    $if (m > n) { $ret hits; }
+
+    $var: $list[uint64] pi <- kmp_failure_table(pattern);
+    $var: uint64 j <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+        $var: uint8 tc <- text.byte_at(i);
+        $while (j > 0 && pattern.byte_at(j) != tc) {
+            j <- pi[j - 1];
+        }
+        $if (pattern.byte_at(j) == tc) {
+            j <- j + 1;
+        }
+        $if (j == m) {
+            hits.push(i + 1 - m);
+            j <- pi[j - 1];
+        }
+        i <- i + 1;
+    }
+    $ret hits;
+}
+
+$fn: _sm_z_u16(seq: &$list[uint16]) -> $list[uint64] {
+    $var: uint64 n <- seq.len();
+    $var: $list[uint64] z <- [];
+    $if (n == 0) { $ret z; }
+    $var: uint64 k <- 0;
+    $while (k < n) { z.push(0); k <- k + 1; }
+    z[0] <- n;
+    $var: uint64 l <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        $if (i <= r) {
+            $var: uint64 rem <- r - i + 1;
+            $var: uint64 mirror <- z[i - l];
+            z[i] <- algo_min_u64(rem, mirror);
+        }
+        $while (i + z[i] < n && seq[z[i]] == seq[i + z[i]]) {
+            z[i] <- z[i] + 1;
+        }
+        $if (i + z[i] > r + 1 || (z[i] > 0 && i + z[i] - 1 > r)) {
+            l <- i;
+            r <- i + z[i] - 1;
+        }
+        i <- i + 1;
+    }
+    $ret z;
+}
+
+$fn: z_function(s: str) -> $list[uint64] {
+    $var: uint64 n <- s.len();
+    $var: $list[uint16] seq <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        seq.push(s.byte_at(i) as uint16);
+        i <- i + 1;
+    }
+    $ret _sm_z_u16(&seq);
+}
+
+$fn: z_algorithm_search(pattern: str, text: str) -> $list[uint64] {
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0) {
+        $ret naive_string_search(pattern, text);
+    }
+    $if (m > n) { $ret []; }
+
+    $var: $list[uint16] seq <- [];
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        seq.push(pattern.byte_at(i) as uint16);
+        i <- i + 1;
+    }
+    seq.push(256);
+    i <- 0;
+    $while (i < n) {
+        seq.push(text.byte_at(i) as uint16);
+        i <- i + 1;
+    }
+    $var: $list[uint64] z <- _sm_z_u16(&seq);
+    $var: $list[uint64] hits <- [];
+    $var: uint64 pos <- m + 1;
+    $while (pos < z.len()) {
+        $if (z[pos] == m) {
+            hits.push(pos - m - 1);
+        }
+        pos <- pos + 1;
+    }
+    $ret hits;
+}
+
+$fn: rabin_karp(pattern: str, text: str, modulus: uint64 = 2305843009213693951) -> $list[uint64] {
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0 || modulus <= 1) {
+        $ret naive_string_search(pattern, text);
+    }
+    $if (m > n) { $ret []; }
+
+    $var: uint64 base <- 257 % modulus;
+    $if (base == 0) { base <- 3; }
+    $var: uint64 high_pow <- 1;
+    $var: uint64 pat_h <- 0;
+    $var: uint64 txt_h <- 0;
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        $if (i > 0) {
+            high_pow <- _sm_mul_mod(high_pow, base, modulus);
+        }
+        pat_h <- _sm_add_mod(_sm_mul_mod(pat_h, base, modulus), (pattern.byte_at(i) as uint64) + 1, modulus);
+        txt_h <- _sm_add_mod(_sm_mul_mod(txt_h, base, modulus), (text.byte_at(i) as uint64) + 1, modulus);
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] hits <- [];
+    $var: uint64 limit <- n - m;
+    $var: uint64 pos <- 0;
+    $while (pos <= limit) {
+        $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+        $if (pat_h == txt_h && _sm_exact_eq_at(pattern, text, pos)) {
+            hits.push(pos);
+        }
+        $if (pos < limit) {
+            $var: uint64 lead <- _sm_mul_mod((text.byte_at(pos) as uint64) + 1, high_pow, modulus);
+            $var: uint64 shifted <- _sm_sub_mod(txt_h, lead, modulus);
+            txt_h <- _sm_add_mod(_sm_mul_mod(shifted, base, modulus), (text.byte_at(pos + m) as uint64) + 1, modulus);
+        }
+        pos <- pos + 1;
+    }
+    $ret hits;
+}
+
+$fn: rabin_karp_multi(patterns: &$list[str], text: str) -> $list[MatchSpan] {
+    $var: $list[MatchSpan] out <- [];
+    $if (patterns.len() == 0) { $ret out; }
+
+    $var: $list[uint64] distinct_lens <- [];
+    $var: uint64 pi <- 0;
+    $while (pi < patterns.len()) {
+        $var: uint64 plen <- patterns[pi].len();
+        $if (plen == 0) {
+            $var: uint64 e <- 0;
+            $while (e <= text.len()) {
+                out.push(MatchSpan { pattern_index: pi as uint32, start_offset: e, end_offset: e, matched_text: "" });
+                e <- e + 1;
+            }
+        } $elif (plen <= text.len()) {
+            $var: bool seen <- false;
+            $var: uint64 di <- 0;
+            $while (di < distinct_lens.len()) {
+                $if (distinct_lens[di] == plen) { seen <- true; $break; }
+                di <- di + 1;
+            }
+            $if (!seen) { distinct_lens.push(plen); }
+        }
+        pi <- pi + 1;
+    }
+
+    $var: uint64 mod_p <- 1000000007;
+    $var: uint64 base <- 257;
+    $var: uint64 li <- 0;
+    $while (li < distinct_lens.len()) {
+        $var: uint64 m <- distinct_lens[li];
+        $var: $list[$list[uint64]] buckets <- [];
+        $var: uint64 bi <- 0;
+        $while (bi < 512) { buckets.push([]); bi <- bi + 1; }
+
+        $var: uint64 p_idx <- 0;
+        $while (p_idx < patterns.len()) {
+            $if (patterns[p_idx].len() == m) {
+                $var: uint64 h <- 0;
+                $var: uint64 k <- 0;
+                $while (k < m) {
+                    h <- (h * base + (patterns[p_idx].byte_at(k) as uint64) + 1) % mod_p;
+                    k <- k + 1;
+                }
+                buckets[h & 511].push(p_idx);
+            }
+            p_idx <- p_idx + 1;
+        }
+
+        $var: uint64 high_pow <- 1;
+        $var: uint64 txt_h <- 0;
+        $var: uint64 i <- 0;
+        $while (i < m) {
+            $if (i > 0) { high_pow <- (high_pow * base) % mod_p; }
+            txt_h <- (txt_h * base + (text.byte_at(i) as uint64) + 1) % mod_p;
+            i <- i + 1;
+        }
+
+        $var: uint64 limit <- text.len() - m;
+        $var: uint64 pos <- 0;
+        $while (pos <= limit) {
+            $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+            $var: uint64 slot <- txt_h & 511;
+            $var: uint64 ci <- 0;
+            $while (ci < buckets[slot].len()) {
+                $var: uint64 pid <- buckets[slot][ci];
+                $if (_sm_exact_eq_at(patterns[pid], text, pos)) {
+                    out.push(MatchSpan {
+                        pattern_index: pid as uint32,
+                        start_offset: pos,
+                        end_offset: pos + m,
+                        matched_text: text.slice(pos, pos + m)
+                    });
+                }
+                ci <- ci + 1;
+            }
+            $if (pos < limit) {
+                $var: uint64 lead <- (((text.byte_at(pos) as uint64) + 1) * high_pow) % mod_p;
+                $var: uint64 rem <- (txt_h + mod_p - lead) % mod_p;
+                txt_h <- (rem * base + (text.byte_at(pos + m) as uint64) + 1) % mod_p;
+            }
+            pos <- pos + 1;
+        }
+        li <- li + 1;
+    }
+
+    _sm_sort_spans(&mut out);
+    $ret out;
+}
+
+$fn: boyer_moore_horspool(pattern: str, text: str) -> Option[uint64] {
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0) { $ret Option[uint64]::Some(0); }
+    $if (m > n) { $ret Option[uint64]::None; }
+
+    $var: $list[uint64] skip <- [];
+    $var: uint64 c <- 0;
+    $while (c < 256) { skip.push(m); c <- c + 1; }
+    $var: uint64 i <- 0;
+    $while (i + 1 < m) {
+        skip[pattern.byte_at(i) as uint64] <- m - 1 - i;
+        i <- i + 1;
+    }
+
+    $var: uint64 pos <- 0;
+    $var: uint64 limit <- n - m;
+    $while (pos <= limit) {
+        $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+        $var: uint64 j <- m;
+        $var: bool matched <- true;
+        $while (j > 0) {
+            j <- j - 1;
+            $if (pattern.byte_at(j) != text.byte_at(pos + j)) {
+                matched <- false;
+                $break;
+            }
+        }
+        $if (matched) { $ret Option[uint64]::Some(pos); }
+        $var: uint64 sh <- skip[text.byte_at(pos + m - 1) as uint64];
+        $if (sh == 0) { sh <- 1; }
+        pos <- pos + sh;
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: boyer_moore(pattern: str, text: str) -> Option[uint64] {
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0) { $ret Option[uint64]::Some(0); }
+    $if (m > n) { $ret Option[uint64]::None; }
+
+    # Bad-character rightmost occurrence table
+    $var: $list[int64] bad_char <- [];
+    $var: uint64 c <- 0;
+    $while (c < 256) { bad_char.push(-1); c <- c + 1; }
+    $var: uint64 bi <- 0;
+    $while (bi < m) {
+        bad_char[pattern.byte_at(bi) as uint64] <- bi as int64;
+        bi <- bi + 1;
+    }
+
+    # Good-suffix shift table via strong suffix borders
+    $var: $list[uint64] shift <- [];
+    $var: $list[uint64] bpos <- [];
+    $var: uint64 k <- 0;
+    $while (k <= m) {
+        shift.push(0);
+        bpos.push(0);
+        k <- k + 1;
+    }
+
+    $var: uint64 i <- m;
+    $var: uint64 j <- m + 1;
+    bpos[i] <- j;
+    $while (i > 0) {
+        $while (j <= m && pattern.byte_at(i - 1) != pattern.byte_at(j - 1)) {
+            $if (shift[j] == 0) {
+                shift[j] <- j - i;
+            }
+            j <- bpos[j];
+        }
+        i <- i - 1;
+        j <- j - 1;
+        bpos[i] <- j;
+    }
+
+    $var: uint64 b <- bpos[0];
+    $var: uint64 s_idx <- 0;
+    $while (s_idx <= m) {
+        $if (shift[s_idx] == 0) {
+            shift[s_idx] <- b;
+        }
+        $if (s_idx == b) {
+            b <- bpos[b];
+        }
+        s_idx <- s_idx + 1;
+    }
+
+    $var: uint64 pos <- 0;
+    $var: uint64 limit <- n - m;
+    $while (pos <= limit) {
+        $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+        $var: uint64 p <- m;
+        $var: bool ok <- true;
+        $while (p > 0) {
+            p <- p - 1;
+            $if (pattern.byte_at(p) != text.byte_at(pos + p)) {
+                ok <- false;
+                $var: uint64 gs_shift <- shift[p + 1];
+                $var: int64 bc_pos <- bad_char[text.byte_at(pos + p) as uint64];
+                $var: int64 bc_diff <- (p as int64) - bc_pos;
+                $var: uint64 bc_shift <- 1;
+                $if (bc_diff > 1) { bc_shift <- bc_diff as uint64; }
+                $var: uint64 step <- algo_max_u64(gs_shift, bc_shift);
+                $if (step == 0) { step <- 1; }
+                pos <- pos + step;
+                $break;
+            }
+        }
+        $if (ok) {
+            $ret Option[uint64]::Some(pos);
+        }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: _sm_max_suffix(pat: str, rev_cmp: bool) -> $tuple[uint64, uint64] {
+    $var: uint64 m <- pat.len();
+    $var: int64 ms <- -1;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 1;
+    $var: uint64 p <- 1;
+    $while (j + k < m) {
+        $var: uint8 a <- pat.byte_at(j + k);
+        $var: uint8 b <- pat.byte_at((ms + (k as int64)) as uint64);
+        $var: int8 cmp <- 0;
+        $if (a < b) {
+            cmp <- $if (rev_cmp) { 1 } $else { -1 };
+        } $elif (a > b) {
+            cmp <- $if (rev_cmp) { -1 } $else { 1 };
+        }
+        $if (cmp < 0) {
+            j <- j + k;
+            k <- 1;
+            p <- ((j as int64) - ms) as uint64;
+        } $elif (cmp == 0) {
+            $if (k != p) {
+                k <- k + 1;
+            } $else {
+                j <- j + p;
+                k <- 1;
+            }
+        } $else {
+            ms <- j as int64;
+            j <- (ms + 1) as uint64;
+            k <- 1;
+            p <- 1;
+        }
+    }
+    $ret ((ms + 1) as uint64, p);
+}
+
+$fn: two_way_search(pattern: str, text: str) -> Option[uint64] {
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0) { $ret Option[uint64]::Some(0); }
+    $if (m > n) { $ret Option[uint64]::None; }
+
+    $var: $tuple[uint64, uint64] s1 <- _sm_max_suffix(pattern, false);
+    $var: $tuple[uint64, uint64] s2 <- _sm_max_suffix(pattern, true);
+    $var: uint64 ell <- s1.0;
+    $var: uint64 per <- s1.1;
+    $if (s2.0 > ell) {
+        ell <- s2.0;
+        per <- s2.1;
+    }
+
+    # Check if prefix pattern[0..ell] matches pattern[per..per+ell]
+    $var: bool small_period <- true;
+    $if (ell + per > m) {
+        small_period <- false;
+    } $else {
+        $var: uint64 c <- 0;
+        $while (c < ell) {
+            $if (pattern.byte_at(c) != pattern.byte_at(per + c)) {
+                small_period <- false;
+                $break;
+            }
+            c <- c + 1;
+        }
+    }
+
+    $var: uint64 pos <- 0;
+    $var: uint64 mem <- 0;
+    $var: uint64 limit <- n - m;
+    $if (!small_period) {
+        per <- algo_max_u64(ell, m - ell) + 1;
+        $while (pos <= limit) {
+            $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+            $var: uint64 i <- ell;
+            $while (i < m && pattern.byte_at(i) == text.byte_at(pos + i)) {
+                i <- i + 1;
+            }
+            $if (i < m) {
+                pos <- pos + (i - ell + 1);
+            } $else {
+                $var: uint64 j <- ell;
+                $var: bool left_ok <- true;
+                $while (j > 0) {
+                    j <- j - 1;
+                    $if (pattern.byte_at(j) != text.byte_at(pos + j)) {
+                        left_ok <- false;
+                        $break;
+                    }
+                }
+                $if (left_ok) { $ret Option[uint64]::Some(pos); }
+                pos <- pos + per;
+            }
+        }
+    } $else {
+        $while (pos <= limit) {
+            $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+            $var: uint64 i <- algo_max_u64(ell, mem);
+            $while (i < m && pattern.byte_at(i) == text.byte_at(pos + i)) {
+                i <- i + 1;
+            }
+            $if (i < m) {
+                pos <- pos + (i - ell + 1);
+                mem <- 0;
+            } $else {
+                $var: uint64 j <- ell;
+                $var: bool left_ok <- true;
+                $while (j > mem) {
+                    j <- j - 1;
+                    $if (pattern.byte_at(j) != text.byte_at(pos + j)) {
+                        left_ok <- false;
+                        $break;
+                    }
+                }
+                $if (left_ok) { $ret Option[uint64]::Some(pos); }
+                pos <- pos + per;
+                mem <- m - per;
+            }
+        }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: shift_or_bitap(pattern: str, text: str) -> Option[uint64] {
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0) { $ret Option[uint64]::Some(0); }
+    $if (m > n) { $ret Option[uint64]::None; }
+
+    $if (m <= 64) {
+        $var: uint64 all_ones <- 0xFFFFFFFFFFFFFFFF;
+        $var: $list[uint64] mask <- [];
+        $var: uint64 c <- 0;
+        $while (c < 256) { mask.push(all_ones); c <- c + 1; }
+        $var: uint64 j <- 0;
+        $while (j < m) {
+            $var: uint64 b <- pattern.byte_at(j) as uint64;
+            mask[b] <- mask[b] & (~(1 << j));
+            j <- j + 1;
+        }
+        $var: uint64 state <- all_ones;
+        $var: uint64 hit_bit <- 1 << (m - 1);
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+            state <- (state << 1) | mask[text.byte_at(i) as uint64];
+            $if ((state & hit_bit) == 0) {
+                $ret Option[uint64]::Some(i + 1 - m);
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    # Multi-word Shift-Or for |pattern| > 64
+    $var: uint64 words <- (m + 63) / 64;
+    $var: $list[uint64] mask_w <- [];
+    $var: uint64 total_slots <- 256 * words;
+    $var: uint64 s <- 0;
+    $while (s < total_slots) { mask_w.push(0xFFFFFFFFFFFFFFFF); s <- s + 1; }
+    $var: uint64 pj <- 0;
+    $while (pj < m) {
+        $var: uint64 ch <- pattern.byte_at(pj) as uint64;
+        $var: uint64 w <- pj >> 6;
+        $var: uint64 bit <- pj & 63;
+        $var: uint64 idx <- ch * words + w;
+        mask_w[idx] <- mask_w[idx] & (~(1 << bit));
+        pj <- pj + 1;
+    }
+    $var: $list[uint64] state_w <- [];
+    $var: uint64 wi <- 0;
+    $while (wi < words) { state_w.push(0xFFFFFFFFFFFFFFFF); wi <- wi + 1; }
+    $var: uint64 hit_w <- (m - 1) >> 6;
+    $var: uint64 hit_b <- 1 << ((m - 1) & 63);
+    $var: uint64 ti <- 0;
+    $while (ti < n) {
+        $if ((ti % ALGO_YIELD_QUANTUM) == 0 && ti > 0) { $yield; }
+        $var: uint64 ch <- text.byte_at(ti) as uint64;
+        $var: uint64 carry <- 0;
+        $var: uint64 w <- 0;
+        $while (w < words) {
+            $var: uint64 next_carry <- (state_w[w] >> 63) & 1;
+            $var: uint64 shifted <- (state_w[w] << 1) | carry;
+            state_w[w] <- shifted | mask_w[ch * words + w];
+            carry <- next_carry;
+            w <- w + 1;
+        }
+        $if ((state_w[hit_w] & hit_b) == 0) {
+            $ret Option[uint64]::Some(ti + 1 - m);
+        }
+        ti <- ti + 1;
+    }
+    $ret Option[uint64]::None;
+}
+
+# ============================================================================
+# SECTION 4: MULTI-PATTERN & APPROXIMATE SEARCHERS
+# ============================================================================
+
+$fn: commentz_walter_search(patterns: &$list[str], text: str) -> $list[MatchSpan] {
+    $var: $list[MatchSpan] out <- [];
+    $if (patterns.len() == 0) { $ret out; }
+
+    $var: uint64 n <- text.len();
+    $var: uint64 m_min <- ALGO_NIL_U64;
+    $var: $list[_SmAcNode] rev_nodes <- [];
+    rev_nodes.push(_SmAcNode { edges: [], fail: 0, dict_link: ALGO_NIL_U64, outputs: [] });
+
+    $var: uint64 pi <- 0;
+    $while (pi < patterns.len()) {
+        $var: str p <- patterns[pi];
+        $var: uint64 plen <- p.len();
+        $if (plen == 0) {
+            $var: uint64 e <- 0;
+            $while (e <= n) {
+                out.push(MatchSpan { pattern_index: pi as uint32, start_offset: e, end_offset: e, matched_text: "" });
+                e <- e + 1;
+            }
+        } $else {
+            $if (plen < m_min) { m_min <- plen; }
+            $var: uint64 cur <- 0;
+            $var: uint64 j <- plen;
+            $while (j > 0) {
+                j <- j - 1;
+                $var: uint8 ch <- p.byte_at(j);
+                $var: uint64 nxt <- _sm_ac_find_edge(&rev_nodes[cur].edges, ch);
+                $if (nxt == ALGO_NIL_U64) {
+                    nxt <- rev_nodes.len();
+                    rev_nodes.push(_SmAcNode { edges: [], fail: 0, dict_link: ALGO_NIL_U64, outputs: [] });
+                    rev_nodes[cur].edges.push(_SmAcEdge { ch: ch, next_state: nxt });
+                }
+                cur <- nxt;
+            }
+            rev_nodes[cur].outputs.push(pi as uint32);
+        }
+        pi <- pi + 1;
+    }
+
+    $if (m_min == ALGO_NIL_U64 || m_min > n) {
+        _sm_sort_spans(&mut out);
+        $ret out;
+    }
+
+    # Horspool bad-character shift anchored on window right byte
+    $var: $list[uint64] bc_shift <- [];
+    $var: uint64 c <- 0;
+    $while (c < 256) { bc_shift.push(m_min); c <- c + 1; }
+    pi <- 0;
+    $while (pi < patterns.len()) {
+        $var: str p <- patterns[pi];
+        $var: uint64 plen <- p.len();
+        $if (plen > 1) {
+            $var: uint64 lim <- algo_min_u64(plen - 1, m_min - 1);
+            $var: uint64 d <- 1;
+            $while (d <= lim) {
+                $var: uint64 b <- p.byte_at(plen - 1 - d) as uint64;
+                $if (d < bc_shift[b]) {
+                    bc_shift[b] <- d;
+                }
+                d <- d + 1;
+            }
+        }
+        pi <- pi + 1;
+    }
+
+    $var: uint64 pos <- m_min - 1;
+    $while (pos < n) {
+        $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+        $var: uint64 state <- 0;
+        $var: uint64 back <- 0;
+        $while (back <= pos) {
+            $var: uint8 ch <- text.byte_at(pos - back);
+            $var: uint64 nxt <- _sm_ac_find_edge(&rev_nodes[state].edges, ch);
+            $if (nxt == ALGO_NIL_U64) { $break; }
+            state <- nxt;
+            $var: uint64 oi <- 0;
+            $while (oi < rev_nodes[state].outputs.len()) {
+                $var: uint32 pid <- rev_nodes[state].outputs[oi];
+                $var: uint64 plen <- patterns[pid as uint64].len();
+                $var: uint64 start_off <- pos + 1 - plen;
+                out.push(MatchSpan {
+                    pattern_index: pid,
+                    start_offset: start_off,
+                    end_offset: pos + 1,
+                    matched_text: text.slice(start_off, pos + 1)
+                });
+                oi <- oi + 1;
+            }
+            back <- back + 1;
+        }
+        $var: uint64 sh <- bc_shift[text.byte_at(pos) as uint64];
+        $if (sh == 0) { sh <- 1; }
+        pos <- pos + sh;
+    }
+
+    _sm_sort_spans(&mut out);
+    $ret out;
+}
+
+$fn: wu_manber_search(patterns: &$list[str], text: str) -> $list[MatchSpan] {
+    $var: $list[MatchSpan] out <- [];
+    $if (patterns.len() == 0) { $ret out; }
+    $var: uint64 n <- text.len();
+    $var: uint64 l_min <- ALGO_NIL_U64;
+
+    $var: uint64 pi <- 0;
+    $while (pi < patterns.len()) {
+        $var: uint64 plen <- patterns[pi].len();
+        $if (plen == 0) {
+            $var: uint64 e <- 0;
+            $while (e <= n) {
+                out.push(MatchSpan { pattern_index: pi as uint32, start_offset: e, end_offset: e, matched_text: "" });
+                e <- e + 1;
+            }
+        } $elif (plen < l_min) {
+            l_min <- plen;
+        }
+        pi <- pi + 1;
+    }
+
+    $if (l_min == ALGO_NIL_U64 || l_min > n) {
+        _sm_sort_spans(&mut out);
+        $ret out;
+    }
+
+    $var: uint64 blk <- $if (l_min >= 2) { 2 } $else { 1 };
+    $var: uint64 t_sz <- 4096;
+    $var: uint64 default_sh <- l_min - blk + 1;
+    $var: $list[uint64] shift_tbl <- [];
+    $var: $list[$list[uint64]] hash_tbl <- [];
+    $var: uint64 ti <- 0;
+    $while (ti < t_sz) {
+        shift_tbl.push(default_sh);
+        hash_tbl.push([]);
+        ti <- ti + 1;
+    }
+
+    pi <- 0;
+    $while (pi < patterns.len()) {
+        $var: str p <- patterns[pi];
+        $if (p.len() > 0) {
+            $var: uint64 j <- 0;
+            $while (j <= l_min - blk) {
+                $var: uint64 b0 <- p.byte_at(j) as uint64;
+                $var: uint64 h <- b0;
+                $if (blk == 2) {
+                    $var: uint64 b1 <- p.byte_at(j + 1) as uint64;
+                    h <- ((b0 * 257) ^ b1) & 4095;
+                }
+                $var: uint64 sh <- (l_min - blk) - j;
+                $if (sh < shift_tbl[h]) {
+                    shift_tbl[h] <- sh;
+                }
+                $if (sh == 0) {
+                    hash_tbl[h].push(pi);
+                }
+                j <- j + 1;
+            }
+        }
+        pi <- pi + 1;
+    }
+
+    $var: uint64 pos <- l_min - 1;
+    $while (pos < n) {
+        $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+        $var: uint64 h <- text.byte_at(pos) as uint64;
+        $if (blk == 2) {
+            $var: uint64 b0 <- text.byte_at(pos - 1) as uint64;
+            $var: uint64 b1 <- text.byte_at(pos) as uint64;
+            h <- ((b0 * 257) ^ b1) & 4095;
+        }
+        $var: uint64 sh <- shift_tbl[h];
+        $if (sh > 0) {
+            pos <- pos + sh;
+        } $else {
+            $var: uint64 start <- pos + 1 - l_min;
+            $var: uint64 ci <- 0;
+            $while (ci < hash_tbl[h].len()) {
+                $var: uint64 pid <- hash_tbl[h][ci];
+                $var: str p <- patterns[pid];
+                $if (_sm_exact_eq_at(p, text, start)) {
+                    out.push(MatchSpan {
+                        pattern_index: pid as uint32,
+                        start_offset: start,
+                        end_offset: start + p.len(),
+                        matched_text: text.slice(start, start + p.len())
+                    });
+                }
+                ci <- ci + 1;
+            }
+            pos <- pos + 1;
+        }
+    }
+
+    _sm_sort_spans(&mut out);
+    $ret out;
+}
+
+$fn: shift_and_approx_search(pattern: str, text: str, max_mismatches: uint64) -> $list[uint64] {
+    $var: uint64 m <- pattern.len();
+    $var: uint64 n <- text.len();
+    $if (m == 0) {
+        $ret naive_string_search(pattern, text);
+    }
+    $if (m > n) { $ret []; }
+
+    $var: uint64 k <- algo_min_u64(max_mismatches, m);
+    $var: $list[uint64] hits <- [];
+
+    $if (m <= 64) {
+        $var: $list[uint64] peq <- [];
+        $var: uint64 c <- 0;
+        $while (c < 256) { peq.push(0); c <- c + 1; }
+        $var: uint64 j <- 0;
+        $while (j < m) {
+            $var: uint64 ch <- pattern.byte_at(j) as uint64;
+            peq[ch] <- peq[ch] | (1 << j);
+            j <- j + 1;
+        }
+        $var: $list[uint64] r <- [];
+        $var: $list[uint64] old_r <- [];
+        $var: uint64 d <- 0;
+        $while (d <= k) { r.push(0); old_r.push(0); d <- d + 1; }
+        $var: uint64 hit_bit <- 1 << (m - 1);
+
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+            d <- 0;
+            $while (d <= k) { old_r[d] <- r[d]; d <- d + 1; }
+            $var: uint64 bmask <- peq[text.byte_at(i) as uint64];
+            r[0] <- ((old_r[0] << 1) | 1) & bmask;
+            d <- 1;
+            $while (d <= k) {
+                $var: uint64 match_step <- ((old_r[d] << 1) | 1) & bmask;
+                $var: uint64 sub_step <- (old_r[d - 1] << 1) | 1;
+                r[d] <- match_step | sub_step;
+                d <- d + 1;
+            }
+            $if ((r[k] & hit_bit) != 0) {
+                hits.push(i + 1 - m);
+            }
+            i <- i + 1;
+        }
+        $ret hits;
+    }
+
+    # Multi-word k-mismatch Shift-And for |pattern| > 64
+    $var: uint64 words <- (m + 63) / 64;
+    $var: $list[uint64] peq_w <- [];
+    $var: uint64 slots <- 256 * words;
+    $var: uint64 s <- 0;
+    $while (s < slots) { peq_w.push(0); s <- s + 1; }
+    $var: uint64 pj <- 0;
+    $while (pj < m) {
+        $var: uint64 ch <- pattern.byte_at(pj) as uint64;
+        $var: uint64 idx <- ch * words + (pj >> 6);
+        peq_w[idx] <- peq_w[idx] | (1 << (pj & 63));
+        pj <- pj + 1;
+    }
+
+    $var: $list[uint64] rw <- [];
+    $var: $list[uint64] old_rw <- [];
+    $var: uint64 tot_w <- (k + 1) * words;
+    $var: uint64 z <- 0;
+    $while (z < tot_w) { rw.push(0); old_rw.push(0); z <- z + 1; }
+    $var: uint64 hit_w <- (m - 1) >> 6;
+    $var: uint64 hit_b <- 1 << ((m - 1) & 63);
+
+    $var: uint64 ti <- 0;
+    $while (ti < n) {
+        $if ((ti % ALGO_YIELD_QUANTUM) == 0 && ti > 0) { $yield; }
+        z <- 0;
+        $while (z < tot_w) { old_rw[z] <- rw[z]; z <- z + 1; }
+        $var: uint64 ch <- text.byte_at(ti) as uint64;
+        $var: uint64 c0 <- 1;
+        $var: uint64 w <- 0;
+        $while (w < words) {
+            $var: uint64 nc <- (old_rw[w] >> 63) & 1;
+            rw[w] <- ((old_rw[w] << 1) | c0) & peq_w[ch * words + w];
+            c0 <- nc;
+            w <- w + 1;
+        }
+        $var: uint64 d <- 1;
+        $while (d <= k) {
+            $var: uint64 cd <- 1;
+            $var: uint64 cp <- 1;
+            w <- 0;
+            $while (w < words) {
+                $var: uint64 cur_i <- d * words + w;
+                $var: uint64 prev_i <- (d - 1) * words + w;
+                $var: uint64 ncd <- (old_rw[cur_i] >> 63) & 1;
+                $var: uint64 ncp <- (old_rw[prev_i] >> 63) & 1;
+                $var: uint64 m_step <- ((old_rw[cur_i] << 1) | cd) & peq_w[ch * words + w];
+                $var: uint64 s_step <- (old_rw[prev_i] << 1) | cp;
+                rw[cur_i] <- m_step | s_step;
+                cd <- ncd;
+                cp <- ncp;
+                w <- w + 1;
+            }
+            d <- d + 1;
+        }
+        $if ((rw[k * words + hit_w] & hit_b) != 0) {
+            hits.push(ti + 1 - m);
+        }
+        ti <- ti + 1;
+    }
+    $ret hits;
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: string_algo_matching_smoke_test() -> bool {
+    # 1. Single-pattern searchers on overlapping & general cases
+    $var: $list[uint64] kmp_h <- kmp_search("aa", "aaaa");
+    $var: $list[uint64] naive_h <- naive_string_search("aa", "aaaa");
+    $var: $list[uint64] z_h <- z_algorithm_search("ana", "banana");
+    $var: $list[uint64] rk_h <- rabin_karp("ana", "banana");
+    $var: $list[uint64] z_vals <- z_function("abacaba");
+    $var: $list[uint64] pi <- kmp_failure_table("ababc");
+    $var: bool single_ok <- (kmp_h.len() == 3) && (kmp_h[0] == 0) && (kmp_h[2] == 2)
+        && (naive_h.len() == 3) && (z_h.len() == 2) && (z_h[0] == 1) && (z_h[1] == 3)
+        && (rk_h.len() == 2) && (z_vals[4] == 3) && (pi[3] == 2) && (pi[4] == 0);
+
+    $var: bool bm_ok <- false;
+    $match: boyer_moore("abra", "abacadabrabracabracadabra") {
+        Option[uint64]::Some(pos) => { bm_ok <- pos == 6; },
+        Option[uint64]::None => {}
+    }
+    $var: bool bmh_ok <- false;
+    $match: boyer_moore_horspool("needle", "haystack_needle_tail") {
+        Option[uint64]::Some(pos) => { bmh_ok <- pos == 9; },
+        Option[uint64]::None => {}
+    }
+    $var: bool tw_ok <- false;
+    $match: two_way_search("ababab", "xxabababcc") {
+        Option[uint64]::Some(pos) => { tw_ok <- pos == 2; },
+        Option[uint64]::None => {}
+    }
+    $var: bool bitap_ok <- false;
+    $match: shift_or_bitap("vetra", "hello_vetra_lang") {
+        Option[uint64]::Some(pos) => { bitap_ok <- pos == 6; },
+        Option[uint64]::None => {}
+    }
+
+    # 2. Aho-Corasick All + LeftmostLongest + empty pattern rejection
+    $var: bool ac_ok <- false;
+    $match: AhoCorasick::compile(&["he", "she", "his", "hers"], MatchKind::All, false) {
+        Result[AhoCorasick, AlgoError]::Err(_) => {},
+        Result[AhoCorasick, AlgoError]::Ok(ac) => {
+            $var: $list[MatchSpan] hits <- ac.find_all("ushers");
+            ac_ok <- ac.contains_any("ushers") && (ac.pattern_count() == 4) && (hits.len() == 3);
+        }
+    }
+    $var: bool ac_ll_ok <- false;
+    $match: AhoCorasick::compile(&["ab", "abcd", "cd"], MatchKind::LeftmostLongest, false) {
+        Result[AhoCorasick, AlgoError]::Err(_) => {},
+        Result[AhoCorasick, AlgoError]::Ok(ac2) => {
+            $var: $list[MatchSpan] ll_hits <- ac2.find_all("xxabcdyy");
+            ac_ll_ok <- (ll_hits.len() == 1) && (ll_hits[0].start_offset == 2) && (ll_hits[0].end_offset == 6);
+        }
+    }
+    $var: bool ac_err_ok <- false;
+    $match: AhoCorasick::compile(&[], MatchKind::All, false) {
+        Result[AhoCorasick, AlgoError]::Err(e) => { ac_err_ok <- e == AlgoError::ERR_ALGO_PATTERN_SET_EMPTY; },
+        Result[AhoCorasick, AlgoError]::Ok(_) => {}
+    }
+
+    # 3. Multi-pattern & approximate
+    $var: $list[str] mp <- ["he", "she", "hers"];
+    $var: $list[MatchSpan] rk_m <- rabin_karp_multi(&mp, "ushers");
+    $var: $list[MatchSpan] cw_m <- commentz_walter_search(&mp, "ushers");
+    $var: $list[MatchSpan] wm_m <- wu_manber_search(&mp, "ushers");
+    $var: $list[uint64] approx_h <- shift_and_approx_search("abcd", "xxaxcdyyabzd", 1);
+    $var: bool multi_ok <- (rk_m.len() == 3) && (cw_m.len() == 3) && (wm_m.len() == 3)
+        && (approx_h.len() == 2) && (approx_h[0] == 2) && (approx_h[1] == 8);
+
+    $ret single_ok && bm_ok && bmh_ok && tw_ok && bitap_ok && ac_ok && ac_ll_ok && ac_err_ok && multi_ok;
+}
+
+$export: $all;

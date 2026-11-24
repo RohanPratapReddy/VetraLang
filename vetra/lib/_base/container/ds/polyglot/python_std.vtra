@@ -1,0 +1,1227 @@
+$lang: 6;
+# ============================================================================
+# VETRA PYTHON BUILT-INS, COLLECTIONS, HEAPQ, BISECT, QUEUE & ARRAY PARITY
+# (ds/polyglot/python_std.vtra)
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PyList, PyTuple, PyStr, PyBytes, PyByteArray, PyMemoryView
+# ============================================================================
+
+$struct: PyList[T] { $list[T] items; }
+$impl: PyList[T] {
+    $fn: new() -> PyList[T] { $ret PyList[T] { items: [] }; }
+    $fn: from_list(items: $list[T]) -> PyList[T] { $ret PyList[T] { items: items }; }
+    $mtd: len() -> uint64 { $ret $cslf.items.len(); }
+    $mtd: append(v: T) -> void { $cslf.items.push(v); }
+    $mtd: extend(other: &$list[T]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < other.len()) { $cslf.items.push(other[i]); i <- i + 1; }
+    }
+    $mtd: insert(idx: int64, v: T) -> void {
+        $var: int64 n <- $cslf.items.len() as int64;
+        $var: int64 pos <- idx;
+        $if (pos < 0) { pos <- pos + n; }
+        $if (pos < 0) { pos <- 0; }
+        $if (pos > n) { pos <- n; }
+        $var: uint64 p <- pos as uint64;
+        $cslf.items.push(v);
+        $var: uint64 i <- $cslf.items.len() - 1;
+        $while (i > p) { $cslf.items[i] <- $cslf.items[i - 1]; i <- i - 1; }
+        $cslf.items[p] <- v;
+    }
+    $mtd: pop() -> Result[T, ContainerUsageError] {
+        $if ($cslf.items.len() == 0) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: T v <- $cslf.items[$cslf.items.len() - 1];
+        $cslf.items.pop();
+        $ret Result[T, ContainerUsageError]::Ok(v);
+    }
+    $mtd: get(idx: int64) -> Result[T, ContainerUsageError] {
+        $var: int64 n <- $cslf.items.len() as int64;
+        $var: int64 i <- idx;
+        $if (i < 0) { i <- i + n; }
+        $if (i < 0 || i >= n) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.items[i as uint64]);
+    }
+    $mtd: set(idx: int64, val: T) -> Result[void, ContainerUsageError] {
+        $var: int64 n <- $cslf.items.len() as int64;
+        $var: int64 i <- idx;
+        $if (i < 0) { i <- i + n; }
+        $if (i < 0 || i >= n) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $cslf.items[i as uint64] <- val;
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+    $mtd: reverse() -> void {
+        $if ($cslf.items.len() < 2) { $ret; }
+        $var: uint64 l <- 0;
+        $var: uint64 r <- $cslf.items.len() - 1;
+        $while (l < r) {
+            $var: T tmp <- $cslf.items[l];
+            $cslf.items[l] <- $cslf.items[r];
+            $cslf.items[r] <- tmp;
+            l <- l + 1;
+            r <- r - 1;
+        }
+    }
+    $mtd: clear() -> void { $cslf.items <- []; }
+}
+
+$struct: PyTuple[T] { $list[T] items; }
+$impl: PyTuple[T] {
+    $fn: from_list(items: $list[T]) -> PyTuple[T] { $ret PyTuple[T] { items: items }; }
+    $mtd: len() -> uint64 { $ret $cslf.items.len(); }
+    $mtd: get(idx: uint64) -> Result[T, ContainerUsageError] {
+        $if (idx >= $cslf.items.len()) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.items[idx]);
+    }
+    $mtd: count(val: T) -> uint64 {
+        $var: uint64 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) { $if ($cslf.items[i] == val) { c <- c + 1; } i <- i + 1; }
+        $ret c;
+    }
+}
+
+$struct: PyStr { str inner; }
+$impl: PyStr {
+    $fn: from_str(s: str) -> PyStr { $ret PyStr { inner: s }; }
+    $mtd: len() -> uint64 { $ret $cslf.inner.len(); }
+    $mtd: byte_at(idx: uint64) -> Result[uint8, ContainerUsageError] {
+        $if (idx >= $cslf.inner.len()) {
+            $ret Result[uint8, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[uint8, ContainerUsageError]::Ok($cslf.inner.byte_at(idx));
+    }
+    $mtd: slice(start: uint64, stop: uint64) -> PyStr {
+        $var: uint64 s <- start;
+        $var: uint64 e <- stop;
+        $if (e > $cslf.inner.len()) { e <- $cslf.inner.len(); }
+        $if (s >= e) { $ret PyStr { inner: "" }; }
+        $ret PyStr { inner: $cslf.inner.slice(s, e) };
+    }
+    $mtd: starts_with(pfx: str) -> bool {
+        $if (pfx.len() > $cslf.inner.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < pfx.len()) {
+            $if ($cslf.inner.byte_at(i) != pfx.byte_at(i)) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $mtd: to_str() -> str { $ret $cslf.inner; }
+}
+
+$struct: PyBytes { $list[uint8] data; }
+$impl: PyBytes {
+    $fn: from_list(data: $list[uint8]) -> PyBytes { $ret PyBytes { data: data }; }
+    $mtd: len() -> uint64 { $ret $cslf.data.len(); }
+    $mtd: get(idx: uint64) -> Result[uint8, ContainerUsageError] {
+        $if (idx >= $cslf.data.len()) {
+            $ret Result[uint8, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[uint8, ContainerUsageError]::Ok($cslf.data[idx]);
+    }
+    $mtd: slice(start: uint64, stop: uint64) -> PyBytes {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- start;
+        $var: uint64 e <- stop;
+        $if (e > $cslf.data.len()) { e <- $cslf.data.len(); }
+        $while (i < e) { out.push($cslf.data[i]); i <- i + 1; }
+        $ret PyBytes { data: out };
+    }
+}
+
+$struct: PyByteArray { $list[uint8] data; }
+$impl: PyByteArray {
+    $fn: new() -> PyByteArray { $ret PyByteArray { data: [] }; }
+    $fn: from_list(data: $list[uint8]) -> PyByteArray { $ret PyByteArray { data: data }; }
+    $mtd: len() -> uint64 { $ret $cslf.data.len(); }
+    $mtd: append(b: uint8) -> void { $cslf.data.push(b); }
+    $mtd: pop() -> Option[uint8] {
+        $if ($cslf.data.len() == 0) { $ret Option[uint8]::None; }
+        $var: uint8 b <- $cslf.data[$cslf.data.len() - 1];
+        $cslf.data.pop();
+        $ret Option[uint8]::Some(b);
+    }
+    $mtd: set(idx: uint64, b: uint8) -> Result[void, ContainerUsageError] {
+        $if (idx >= $cslf.data.len()) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $cslf.data[idx] <- b;
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+    $mtd: get(idx: uint64) -> Result[uint8, ContainerUsageError] {
+        $if (idx >= $cslf.data.len()) {
+            $ret Result[uint8, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[uint8, ContainerUsageError]::Ok($cslf.data[idx]);
+    }
+    $mtd: clear() -> void { $cslf.data <- []; }
+}
+
+$struct: PyMemoryView {
+    $list[uint8] data;
+    uint64       offset;
+    uint64       view_len;
+    bool         readonly;
+}
+$impl: PyMemoryView {
+    $fn: from_bytes(data: $list[uint8], readonly: bool = true) -> PyMemoryView {
+        $ret PyMemoryView { data: data, offset: 0, view_len: data.len(), readonly: readonly };
+    }
+    $mtd: len() -> uint64 { $ret $cslf.view_len; }
+    $mtd: byte_at(idx: uint64) -> Result[uint8, ContainerUsageError] {
+        $if (idx >= $cslf.view_len) {
+            $ret Result[uint8, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[uint8, ContainerUsageError]::Ok($cslf.data[$cslf.offset + idx]);
+    }
+    $mtd: set_byte(idx: uint64, b: uint8) -> Result[void, ContainerUsageError] {
+        $if ($cslf.readonly) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_INVALID_ARGUMENT);
+        }
+        $if (idx >= $cslf.view_len) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $cslf.data[$cslf.offset + idx] <- b;
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+    $mtd: slice(start: uint64, count: uint64) -> Result[PyMemoryView, ContainerUsageError] {
+        $if (start > $cslf.view_len || start + count > $cslf.view_len) {
+            $ret Result[PyMemoryView, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[PyMemoryView, ContainerUsageError]::Ok(
+            PyMemoryView { data: $cslf.data, offset: $cslf.offset + start, view_len: count, readonly: $cslf.readonly }
+        );
+    }
+}
+
+# ============================================================================
+# SECTION 2: CPython 3.7+ COMPACT DICT, PySet, PyFrozenSet
+# ============================================================================
+
+$struct: _PyDictEntry[K, V] {
+    uint64 hv;
+    K      key;
+    V      value;
+    bool   alive;
+}
+
+$struct: PyDictItem[K, V] {
+    K key;
+    V value;
+}
+
+$struct: PyDict[K, V] {
+    $list[int64]              indices;    # -1 empty, -2 dummy, >=0 dense entry index
+    $list[_PyDictEntry[K, V]] entries;    # dense insertion-ordered array
+    uint64                    active_count;
+    uint64                    used_slots;
+    SplitMix64Hasher          hasher;
+}
+
+$impl: PyDict[K, V] {
+    $fn: new() -> PyDict[K, V] {
+        $var: $list[int64] idx <- [];
+        $var: uint64 i <- 0;
+        $while (i < 8) { idx.push(-1); i <- i + 1; }
+        $ret PyDict[K, V] {
+            indices: idx, entries: [], active_count: 0, used_slots: 0,
+            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.active_count; }
+
+    $mtd: _rebuild(new_cap: uint64) -> void {
+        $var: uint64 cap <- dsa_next_pow2_u64(new_cap);
+        $if (cap < 8) { cap <- 8; }
+        $var: $list[int64] nidx <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { nidx.push(-1); i <- i + 1; }
+        $var: $list[_PyDictEntry[K, V]] nent <- [];
+        $var: uint64 mask <- cap - 1;
+        i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive) {
+                $var: uint64 dense_i <- nent.len();
+                nent.push($cslf.entries[i]);
+                $var: uint64 hv <- $cslf.entries[i].hv;
+                $var: uint64 perturb <- hv;
+                $var: uint64 slot <- hv & mask;
+                $while (nidx[slot] >= 0) {
+                    slot <- ((slot * 5) + 1 + perturb) & mask;
+                    perturb <- perturb >> 5;
+                }
+                nidx[slot] <- dense_i as int64;
+            }
+            i <- i + 1;
+        }
+        $cslf.indices <- nidx;
+        $cslf.entries <- nent;
+        $cslf.used_slots <- nent.len();
+    }
+
+    $mtd: _lookup_slot(key: K, hv: uint64) -> int64 {
+        $var: uint64 mask <- $cslf.indices.len() - 1;
+        $var: uint64 perturb <- hv;
+        $var: uint64 slot <- hv & mask;
+        $var: int64 first_dummy <- -1;
+        $while (true) {
+            $var: int64 idx_v <- $cslf.indices[slot];
+            $if (idx_v == -1) {
+                $if (first_dummy >= 0) { $ret first_dummy; }
+                $ret slot as int64;
+            }
+            $if (idx_v == -2) {
+                $if (first_dummy < 0) { first_dummy <- slot as int64; }
+            } $else {
+                $var: uint64 ei <- idx_v as uint64;
+                $if ($cslf.entries[ei].hv == hv && $cslf.entries[ei].key == key) {
+                    $ret slot as int64;
+                }
+            }
+            slot <- ((slot * 5) + 1 + perturb) & mask;
+            perturb <- perturb >> 5;
+        }
+    }
+
+    $mtd: set_item(key: K, val: V) -> void {
+        $if ((($cslf.used_slots + 1) * 3) >= ($cslf.indices.len() * 2)) {
+            $var: uint64 target <- $cslf.indices.len();
+            $if (($cslf.active_count * 2) >= $cslf.indices.len()) { target <- target * 2; }
+            $cslf._rebuild(target);
+        }
+        $var: uint64 hv <- $cslf.hasher.hash_u64(key.hash() as uint64);
+        $var: uint64 slot <- $cslf._lookup_slot(key, hv) as uint64;
+        $var: int64 cur <- $cslf.indices[slot];
+        $if (cur >= 0) {
+            $cslf.entries[cur as uint64].value <- val;
+            $ret;
+        }
+        $var: uint64 ei <- $cslf.entries.len();
+        $cslf.entries.push(_PyDictEntry[K, V] { hv: hv, key: key, value: val, alive: true });
+        $if (cur == -1) { $cslf.used_slots <- $cslf.used_slots + 1; }
+        $cslf.indices[slot] <- ei as int64;
+        $cslf.active_count <- $cslf.active_count + 1;
+    }
+
+    $mtd: get_item(key: K) -> Option[V] {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(key.hash() as uint64);
+        $var: uint64 slot <- $cslf._lookup_slot(key, hv) as uint64;
+        $var: int64 cur <- $cslf.indices[slot];
+        $if (cur >= 0) { $ret Option[V]::Some($cslf.entries[cur as uint64].value); }
+        $ret Option[V]::None;
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(key.hash() as uint64);
+        $var: uint64 slot <- $cslf._lookup_slot(key, hv) as uint64;
+        $ret $cslf.indices[slot] >= 0;
+    }
+
+    $mtd: pop(key: K) -> Option[V] {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(key.hash() as uint64);
+        $var: uint64 slot <- $cslf._lookup_slot(key, hv) as uint64;
+        $var: int64 cur <- $cslf.indices[slot];
+        $if (cur < 0) { $ret Option[V]::None; }
+        $var: uint64 ei <- cur as uint64;
+        $var: V out <- $cslf.entries[ei].value;
+        $cslf.entries[ei].alive <- false;
+        $cslf.indices[slot] <- -2;
+        $cslf.active_count <- $cslf.active_count - 1;
+        $ret Option[V]::Some(out);
+    }
+
+    $mtd: keys() -> $list[K] {
+        $var: $list[K] ks <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive) { ks.push($cslf.entries[i].key); }
+            i <- i + 1;
+        }
+        $ret ks;
+    }
+
+    $mtd: values() -> $list[V] {
+        $var: $list[V] vs <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive) { vs.push($cslf.entries[i].value); }
+            i <- i + 1;
+        }
+        $ret vs;
+    }
+
+    $mtd: get_or_default(key: K, fallback: V) -> V {
+        $match: $cslf.get_item(key) {
+            Option[V]::Some(v) => { $ret v; },
+            Option[V]::None => { $ret fallback; }
+        }
+    }
+
+    $mtd: clear() -> void {
+        $var: $list[int64] idx <- [];
+        $var: uint64 i <- 0;
+        $while (i < 8) { idx.push(-1); i <- i + 1; }
+        $cslf.indices <- idx;
+        $cslf.entries <- [];
+        $cslf.active_count <- 0;
+        $cslf.used_slots <- 0;
+    }
+}
+
+$struct: PySet[K] { PyDict[K, uint8] core; }
+$impl: PySet[K] {
+    $fn: new() -> PySet[K] { $ret PySet[K] { core: PyDict[K, uint8]::new() }; }
+    $mtd: len() -> uint64 { $ret $cslf.core.len(); }
+    $mtd: add(k: K) -> void { $cslf.core.set_item(k, 1); }
+    $mtd: contains(k: K) -> bool { $ret $cslf.core.contains(k); }
+    $mtd: discard(k: K) -> bool {
+        $match: $cslf.core.pop(k) { Option[uint8]::Some(_) => { $ret true; }, Option[uint8]::None => { $ret false; } }
+    }
+    $mtd: remove(k: K) -> Result[void, CollectionError] {
+        $if ($cslf.discard(k)) { $ret Result[void, CollectionError]::Ok(void); }
+        $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING);
+    }
+    $mtd: union_with(o: &PySet[K]) -> PySet[K] {
+        $var: PySet[K] res <- PySet[K]::new();
+        $var: $list[K] k1 <- $cslf.core.keys();
+        $var: uint64 i <- 0;
+        $while (i < k1.len()) { res.add(k1[i]); i <- i + 1; }
+        $var: $list[K] k2 <- o.core.keys();
+        i <- 0;
+        $while (i < k2.len()) { res.add(k2[i]); i <- i + 1; }
+        $ret res;
+    }
+    $mtd: intersection(o: &PySet[K]) -> PySet[K] {
+        $var: PySet[K] res <- PySet[K]::new();
+        $var: $list[K] ks <- $cslf.core.keys();
+        $var: uint64 i <- 0;
+        $while (i < ks.len()) {
+            $if (o.contains(ks[i])) { res.add(ks[i]); }
+            i <- i + 1;
+        }
+        $ret res;
+    }
+    $mtd: clear() -> void { $cslf.core.clear(); }
+}
+
+$struct: PyFrozenSet[K] { PyDict[K, uint8] core; }
+$impl: PyFrozenSet[K] {
+    $fn: from_list(items: $list[K]) -> PyFrozenSet[K] {
+        $var: PyDict[K, uint8] d <- PyDict[K, uint8]::new();
+        $var: uint64 i <- 0;
+        $while (i < items.len()) { d.set_item(items[i], 1); i <- i + 1; }
+        $ret PyFrozenSet[K] { core: d };
+    }
+    $mtd: len() -> uint64 { $ret $cslf.core.len(); }
+    $mtd: contains(k: K) -> bool { $ret $cslf.core.contains(k); }
+    $mtd: is_subset(o: &PyFrozenSet[K]) -> bool {
+        $var: $list[K] ks <- $cslf.core.keys();
+        $var: uint64 i <- 0;
+        $while (i < ks.len()) {
+            $if (!o.contains(ks[i])) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+}
+
+# ============================================================================
+# SECTION 3: COLLECTIONS (PyDeque, PyCounter, PyDefaultDict, PyOrderedDict,
+#            PyChainMap, PyNamedTuple, PyUserDict, PyUserList, PyUserString)
+# ============================================================================
+
+$struct: PyDeque[T] {
+    $list[T]       ring;
+    uint64         head;
+    uint64         count_len;
+    Option[uint64] maxlen;
+}
+
+$impl: PyDeque[T] {
+    $fn: new(maxlen: Option[uint64] = Option[uint64]::None) -> PyDeque[T] {
+        $ret PyDeque[T] { ring: [], head: 0, count_len: 0, maxlen: maxlen };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+
+    $mtd: _ensure_cap(seed: T) -> void {
+        $var: uint64 cur_cap <- $cslf.ring.len();
+        $if (cur_cap > $cslf.count_len) { $ret; }
+        $var: uint64 ncap <- cur_cap * 2;
+        $if (ncap < 8) { ncap <- 8; }
+        $var: $list[T] nb <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count_len) {
+            nb.push($cslf.ring[($cslf.head + i) % cur_cap]);
+            i <- i + 1;
+        }
+        $while (nb.len() < ncap) { nb.push(seed); }
+        $cslf.ring <- nb;
+        $cslf.head <- 0;
+    }
+
+    $mtd: append(val: T) -> void {
+        $match: $cslf.maxlen {
+            Option[uint64]::Some(mx) => {
+                $if (mx == 0) { $ret; }
+                $if ($cslf.count_len >= mx) { $cslf.popleft(); }
+            },
+            Option[uint64]::None => {}
+        }
+        $cslf._ensure_cap(val);
+        $var: uint64 cap <- $cslf.ring.len();
+        $cslf.ring[($cslf.head + $cslf.count_len) % cap] <- val;
+        $cslf.count_len <- $cslf.count_len + 1;
+    }
+
+    $mtd: appendleft(val: T) -> void {
+        $match: $cslf.maxlen {
+            Option[uint64]::Some(mx) => {
+                $if (mx == 0) { $ret; }
+                $if ($cslf.count_len >= mx) { $cslf.pop(); }
+            },
+            Option[uint64]::None => {}
+        }
+        $cslf._ensure_cap(val);
+        $var: uint64 cap <- $cslf.ring.len();
+        $cslf.head <- ($cslf.head + cap - 1) % cap;
+        $cslf.ring[$cslf.head] <- val;
+        $cslf.count_len <- $cslf.count_len + 1;
+    }
+
+    $mtd: pop() -> Result[T, ContainerUsageError] {
+        $if ($cslf.count_len == 0) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $cslf.count_len <- $cslf.count_len - 1;
+        $ret Result[T, ContainerUsageError]::Ok($cslf.ring[($cslf.head + $cslf.count_len) % $cslf.ring.len()]);
+    }
+
+    $mtd: popleft() -> Result[T, ContainerUsageError] {
+        $if ($cslf.count_len == 0) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: T out <- $cslf.ring[$cslf.head];
+        $cslf.head <- ($cslf.head + 1) % $cslf.ring.len();
+        $cslf.count_len <- $cslf.count_len - 1;
+        $ret Result[T, ContainerUsageError]::Ok(out);
+    }
+
+    $mtd: rotate(steps: int64 = 1) -> void {
+        $if ($cslf.count_len <= 1) { $ret; }
+        $var: int64 n <- $cslf.count_len as int64;
+        $var: int64 s <- ((steps % n) + n) % n;
+        $var: uint64 k <- s as uint64;
+        $var: uint64 i <- 0;
+        $while (i < k) {
+            $match: $cslf.pop() {
+                Result[T, ContainerUsageError]::Ok(v) => { $cslf.appendleft(v); },
+                Result[T, ContainerUsageError]::Err(_) => {}
+            }
+            i <- i + 1;
+        }
+    }
+}
+
+$struct: PyCountEntry[K] { K key; int64 count; }
+$struct: PyCounter[K] { PyDict[K, int64] counts; }
+$impl: PyCounter[K] {
+    $fn: new() -> PyCounter[K] { $ret PyCounter[K] { counts: PyDict[K, int64]::new() }; }
+    $fn: from_list(items: $list[K]) -> PyCounter[K] {
+        $var: PyCounter[K] c <- PyCounter[K]::new();
+        c.update(items);
+        $ret c;
+    }
+    $mtd: get_count(k: K) -> int64 {
+        $match: $cslf.counts.get_item(k) { Option[int64]::Some(v) => { $ret v; }, Option[int64]::None => { $ret 0; } }
+    }
+    $mtd: update(items: $list[K]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < items.len()) {
+            $var: int64 cur <- $cslf.get_count(items[i]);
+            $cslf.counts.set_item(items[i], cur + 1);
+            i <- i + 1;
+        }
+    }
+    $mtd: subtract(items: $list[K]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < items.len()) {
+            $var: int64 cur <- $cslf.get_count(items[i]);
+            $cslf.counts.set_item(items[i], cur - 1);
+            i <- i + 1;
+        }
+    }
+    $mtd: most_common(n: Option[uint64] = Option[uint64]::None) -> $list[PyCountEntry[K]] {
+        $var: $list[PyCountEntry[K]] all <- [];
+        $var: $list[K] ks <- $cslf.counts.keys();
+        $var: uint64 i <- 0;
+        $while (i < ks.len()) {
+            all.push(PyCountEntry[K] { key: ks[i], count: $cslf.get_count(ks[i]) });
+            i <- i + 1;
+        }
+        # Stable insertion sort descending by count
+        i <- 1;
+        $while (i < all.len()) {
+            $var: PyCountEntry[K] cur <- all[i];
+            $var: uint64 j <- i;
+            $while (j > 0 && all[j - 1].count < cur.count) {
+                all[j] <- all[j - 1];
+                j <- j - 1;
+            }
+            all[j] <- cur;
+            i <- i + 1;
+        }
+        $var: uint64 limit <- all.len();
+        $match: n {
+            Option[uint64]::Some(m) => { $if (m < limit) { limit <- m; } },
+            Option[uint64]::None => {}
+        }
+        $var: $list[PyCountEntry[K]] out <- [];
+        i <- 0;
+        $while (i < limit) { out.push(all[i]); i <- i + 1; }
+        $ret out;
+    }
+    $mtd: total() -> int64 {
+        $var: $list[K] ks <- $cslf.counts.keys();
+        $var: int64 t <- 0;
+        $var: uint64 i <- 0;
+        $while (i < ks.len()) { t <- t + $cslf.get_count(ks[i]); i <- i + 1; }
+        $ret t;
+    }
+    $mtd: elements() -> $list[K] {
+        $var: $list[K] ks <- $cslf.counts.keys();
+        $var: $list[K] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < ks.len()) {
+            $var: int64 cnt <- $cslf.get_count(ks[i]);
+            $var: int64 r <- 0;
+            $while (r < cnt) { out.push(ks[i]); r <- r + 1; }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.counts.len(); }
+}
+
+$struct: PyDefaultDict[K, V] {
+    PyDict[K, V] inner;
+    V            default_val;
+}
+$impl: PyDefaultDict[K, V] {
+    $fn: new(default_val: V) -> PyDefaultDict[K, V] {
+        $ret PyDefaultDict[K, V] { inner: PyDict[K, V]::new(), default_val: default_val };
+    }
+    $mtd: get_or_insert(key: K) -> V {
+        $match: $cslf.inner.get_item(key) {
+            Option[V]::Some(v) => { $ret v; },
+            Option[V]::None => {
+                $cslf.inner.set_item(key, $cslf.default_val);
+                $ret $cslf.default_val;
+            }
+        }
+    }
+    $mtd: set_item(key: K, val: V) -> void { $cslf.inner.set_item(key, val); }
+    $mtd: contains(key: K) -> bool { $ret $cslf.inner.contains(key); }
+    $mtd: len() -> uint64 { $ret $cslf.inner.len(); }
+}
+
+$struct: _PyOrdNode[K, V] {
+    K      key;
+    V      val;
+    uint64 prev;
+    uint64 next;
+    bool   active;
+}
+
+$struct: PyOrderedDict[K, V] {
+    PyDict[K, uint64]       index;
+    $list[_PyOrdNode[K, V]] nodes;
+    uint64                  head;
+    uint64                  tail;
+    uint64                  free_head;
+}
+
+$impl: PyOrderedDict[K, V] {
+    $fn: new() -> PyOrderedDict[K, V] {
+        $ret PyOrderedDict[K, V] {
+            index: PyDict[K, uint64]::new(), nodes: [], head: DSA_NIL_U64, tail: DSA_NIL_U64, free_head: DSA_NIL_U64
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.index.len(); }
+
+    $mtd: _unlink(ni: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[ni].prev;
+        $var: uint64 n <- $cslf.nodes[ni].next;
+        $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.head <- n; }
+        $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.tail <- p; }
+        $cslf.nodes[ni].prev <- DSA_NIL_U64;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+    }
+
+    $mtd: _link_back(ni: uint64) -> void {
+        $cslf.nodes[ni].prev <- $cslf.tail;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+        $if ($cslf.tail != DSA_NIL_U64) { $cslf.nodes[$cslf.tail].next <- ni; }
+        $else { $cslf.head <- ni; }
+        $cslf.tail <- ni;
+    }
+
+    $mtd: _link_front(ni: uint64) -> void {
+        $cslf.nodes[ni].prev <- DSA_NIL_U64;
+        $cslf.nodes[ni].next <- $cslf.head;
+        $if ($cslf.head != DSA_NIL_U64) { $cslf.nodes[$cslf.head].prev <- ni; }
+        $else { $cslf.tail <- ni; }
+        $cslf.head <- ni;
+    }
+
+    $mtd: set_item(key: K, val: V) -> void {
+        $match: $cslf.index.get_item(key) {
+            Option[uint64]::Some(ni) => {
+                $cslf.nodes[ni].val <- val;
+            },
+            Option[uint64]::None => {
+                $var: uint64 ni <- DSA_NIL_U64;
+                $if ($cslf.free_head != DSA_NIL_U64) {
+                    ni <- $cslf.free_head;
+                    $cslf.free_head <- $cslf.nodes[ni].next;
+                    $cslf.nodes[ni] <- _PyOrdNode[K, V] {
+                        key: key, val: val, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+                    };
+                } $else {
+                    ni <- $cslf.nodes.len();
+                    $cslf.nodes.push(_PyOrdNode[K, V] {
+                        key: key, val: val, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+                    });
+                }
+                $cslf._link_back(ni);
+                $cslf.index.set_item(key, ni);
+            }
+        }
+    }
+
+    $mtd: get_item(key: K) -> Option[V] {
+        $match: $cslf.index.get_item(key) {
+            Option[uint64]::Some(ni) => { $ret Option[V]::Some($cslf.nodes[ni].val); },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: move_to_end(key: K, last: bool = true) -> Result[void, CollectionError] {
+        $match: $cslf.index.get_item(key) {
+            Option[uint64]::Some(ni) => {
+                $cslf._unlink(ni);
+                $if (last) { $cslf._link_back(ni); } $else { $cslf._link_front(ni); }
+                $ret Result[void, CollectionError]::Ok(void);
+            },
+            Option[uint64]::None => {
+                $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING);
+            }
+        }
+    }
+
+    $mtd: popitem_last() -> Result[PyDictItem[K, V], ContainerUsageError] {
+        $if ($cslf.tail == DSA_NIL_U64) {
+            $ret Result[PyDictItem[K, V], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 ni <- $cslf.tail;
+        $var: K k <- $cslf.nodes[ni].key;
+        $var: V v <- $cslf.nodes[ni].val;
+        $cslf._unlink(ni);
+        $cslf.index.pop(k);
+        $cslf.nodes[ni].active <- false;
+        $cslf.nodes[ni].next <- $cslf.free_head;
+        $cslf.free_head <- ni;
+        $ret Result[PyDictItem[K, V], ContainerUsageError]::Ok(PyDictItem[K, V] { key: k, value: v });
+    }
+
+    $mtd: popitem_first() -> Result[PyDictItem[K, V], ContainerUsageError] {
+        $if ($cslf.head == DSA_NIL_U64) {
+            $ret Result[PyDictItem[K, V], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 ni <- $cslf.head;
+        $var: K k <- $cslf.nodes[ni].key;
+        $var: V v <- $cslf.nodes[ni].val;
+        $cslf._unlink(ni);
+        $cslf.index.pop(k);
+        $cslf.nodes[ni].active <- false;
+        $cslf.nodes[ni].next <- $cslf.free_head;
+        $cslf.free_head <- ni;
+        $ret Result[PyDictItem[K, V], ContainerUsageError]::Ok(PyDictItem[K, V] { key: k, value: v });
+    }
+
+    $mtd: keys() -> $list[K] {
+        $var: $list[K] out <- [];
+        $var: uint64 cur <- $cslf.head;
+        $while (cur != DSA_NIL_U64) {
+            out.push($cslf.nodes[cur].key);
+            cur <- $cslf.nodes[cur].next;
+        }
+        $ret out;
+    }
+}
+
+$struct: PyChainMap[K, V] {
+    $list[PyDict[K, V]] maps;
+}
+
+$impl: PyChainMap[K, V] {
+    $fn: new(maps: $list[PyDict[K, V]]) -> PyChainMap[K, V] {
+        $ret PyChainMap[K, V] { maps: maps };
+    }
+
+    $mtd: new_child(m: Option[PyDict[K, V]] = Option[PyDict[K, V]]::None) -> PyChainMap[K, V] {
+        $var: $list[PyDict[K, V]] out <- [];
+        $match: m {
+            Option[PyDict[K, V]]::Some(d) => { out.push(d); },
+            Option[PyDict[K, V]]::None => { out.push(PyDict[K, V]::new()); }
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.maps.len()) { out.push($cslf.maps[i]); i <- i + 1; }
+        $ret PyChainMap[K, V] { maps: out };
+    }
+
+    $mtd: parents() -> PyChainMap[K, V] {
+        $var: $list[PyDict[K, V]] out <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.maps.len()) { out.push($cslf.maps[i]); i <- i + 1; }
+        $ret PyChainMap[K, V] { maps: out };
+    }
+
+    $mtd: get_item(key: K) -> Option[V] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.maps.len()) {
+            $match: $cslf.maps[i].get_item(key) {
+                Option[V]::Some(v) => { $ret Option[V]::Some(v); },
+                Option[V]::None => {}
+            }
+            i <- i + 1;
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: set_item(key: K, val: V) -> Result[void, ContainerUsageError] {
+        $if ($cslf.maps.len() == 0) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $cslf.maps[0].set_item(key, val);
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+
+    $mtd: layer_count() -> uint64 { $ret $cslf.maps.len(); }
+}
+
+$struct: PyNamedTuple[A, B, C] {
+    $list[str] names;
+    A f0;
+    B f1;
+    C f2;
+}
+$impl: PyNamedTuple[A, B, C] {
+    $fn: new(names: $list[str], f0: A, f1: B, f2: C) -> PyNamedTuple[A, B, C] {
+        $ret PyNamedTuple[A, B, C] { names: names, f0: f0, f1: f1, f2: f2 };
+    }
+    $mtd: len() -> uint64 { $ret 3; }
+    $mtd: field_names() -> $list[str] { $ret $cslf.names; }
+}
+
+$struct: PyUserDict[K, V] { PyDict[K, V] data; }
+$impl: PyUserDict[K, V] {
+    $fn: new() -> PyUserDict[K, V] { $ret PyUserDict[K, V] { data: PyDict[K, V]::new() }; }
+    $mtd: set_item(k: K, v: V) -> void { $cslf.data.set_item(k, v); }
+    $mtd: get_item(k: K) -> Option[V] { $ret $cslf.data.get_item(k); }
+    $mtd: len() -> uint64 { $ret $cslf.data.len(); }
+}
+
+$struct: PyUserList[T] { PyList[T] data; }
+$impl: PyUserList[T] {
+    $fn: new() -> PyUserList[T] { $ret PyUserList[T] { data: PyList[T]::new() }; }
+    $mtd: append(v: T) -> void { $cslf.data.append(v); }
+    $mtd: get(i: int64) -> Result[T, ContainerUsageError] { $ret $cslf.data.get(i); }
+    $mtd: len() -> uint64 { $ret $cslf.data.len(); }
+}
+
+$struct: PyUserString { PyStr data; }
+$impl: PyUserString {
+    $fn: new(s: str) -> PyUserString { $ret PyUserString { data: PyStr::from_str(s) }; }
+    $mtd: len() -> uint64 { $ret $cslf.data.len(); }
+    $mtd: to_str() -> str { $ret $cslf.data.to_str(); }
+}
+
+# ============================================================================
+# SECTION 4: heapq (MIN + MAX VARIANTS) & bisect
+# ============================================================================
+
+$fn: _py_heap_cmp[T](a: T, b: T, is_max: bool) -> bool {
+    $if (is_max) { $ret a > b; }
+    $ret a < b;
+}
+
+$fn: _py_sift_up[T](heap: &$list[T], idx_in: uint64, is_max: bool) -> void {
+    $var: uint64 idx <- idx_in;
+    $while (idx > 0) {
+        $var: uint64 p <- (idx - 1) >> 1;
+        $if (_py_heap_cmp(heap[idx], heap[p], is_max)) {
+            $var: T tmp <- heap[p];
+            heap[p] <- heap[idx];
+            heap[idx] <- tmp;
+            idx <- p;
+        } $else {
+            $break;
+        }
+    }
+}
+
+$fn: _py_sift_down[T](heap: &$list[T], idx_in: uint64, is_max: bool) -> void {
+    $var: uint64 n <- heap.len();
+    $var: uint64 idx <- idx_in;
+    $while (true) {
+        $var: uint64 best <- idx;
+        $var: uint64 l <- (idx << 1) + 1;
+        $var: uint64 r <- l + 1;
+        $if (l < n && _py_heap_cmp(heap[l], heap[best], is_max)) { best <- l; }
+        $if (r < n && _py_heap_cmp(heap[r], heap[best], is_max)) { best <- r; }
+        $if (best == idx) { $break; }
+        $var: T tmp <- heap[idx];
+        heap[idx] <- heap[best];
+        heap[best] <- tmp;
+        idx <- best;
+    }
+}
+
+$fn: py_heapify[T](heap: &$list[T]) -> void {
+    $if (heap.len() <= 1) { $ret; }
+    $var: uint64 i <- heap.len() >> 1;
+    $while (i > 0) { i <- i - 1; _py_sift_down(heap, i, false); }
+}
+
+$fn: py_heappush[T](heap: &$list[T], item: T) -> void {
+    heap.push(item);
+    _py_sift_up(heap, heap.len() - 1, false);
+}
+
+$fn: py_heappop[T](heap: &$list[T]) -> Result[T, CollectionError] {
+    $if (heap.len() == 0) { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+    $var: T out <- heap[0];
+    $var: uint64 last <- heap.len() - 1;
+    heap[0] <- heap[last];
+    heap.pop();
+    $if (heap.len() > 0) { _py_sift_down(heap, 0, false); }
+    $ret Result[T, CollectionError]::Ok(out);
+}
+
+$fn: py_heapreplace[T](heap: &$list[T], item: T) -> Result[T, CollectionError] {
+    $if (heap.len() == 0) { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+    $var: T out <- heap[0];
+    heap[0] <- item;
+    _py_sift_down(heap, 0, false);
+    $ret Result[T, CollectionError]::Ok(out);
+}
+
+$fn: py_heappushpop[T](heap: &$list[T], item: T) -> T {
+    $if (heap.len() > 0 && heap[0] < item) {
+        $var: T out <- heap[0];
+        heap[0] <- item;
+        _py_sift_down(heap, 0, false);
+        $ret out;
+    }
+    $ret item;
+}
+
+$fn: py_heapify_max[T](heap: &$list[T]) -> void {
+    $if (heap.len() <= 1) { $ret; }
+    $var: uint64 i <- heap.len() >> 1;
+    $while (i > 0) { i <- i - 1; _py_sift_down(heap, i, true); }
+}
+
+$fn: py_heappush_max[T](heap: &$list[T], item: T) -> void {
+    heap.push(item);
+    _py_sift_up(heap, heap.len() - 1, true);
+}
+
+$fn: py_heappop_max[T](heap: &$list[T]) -> Result[T, CollectionError] {
+    $if (heap.len() == 0) { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+    $var: T out <- heap[0];
+    $var: uint64 last <- heap.len() - 1;
+    heap[0] <- heap[last];
+    heap.pop();
+    $if (heap.len() > 0) { _py_sift_down(heap, 0, true); }
+    $ret Result[T, CollectionError]::Ok(out);
+}
+
+$fn: py_heappushpop_max[T](heap: &$list[T], item: T) -> T {
+    $if (heap.len() > 0 && item < heap[0]) {
+        $var: T out <- heap[0];
+        heap[0] <- item;
+        _py_sift_down(heap, 0, true);
+        $ret out;
+    }
+    $ret item;
+}
+
+$fn: py_heapreplace_max[T](heap: &$list[T], item: T) -> Result[T, CollectionError] {
+    $if (heap.len() == 0) { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+    $var: T out <- heap[0];
+    heap[0] <- item;
+    _py_sift_down(heap, 0, true);
+    $ret Result[T, CollectionError]::Ok(out);
+}
+
+$fn: py_nlargest[T](n: uint64, items: &$list[T]) -> $list[T] {
+    $if (n == 0 || items.len() == 0) { $ret []; }
+    $var: $list[T] h <- [];
+    $var: uint64 i <- 0;
+    $while (i < items.len()) {
+        $if (h.len() < n) {
+            py_heappush(&h, items[i]);
+        } $elif (h[0] < items[i]) {
+            py_heapreplace(&h, items[i]);
+        }
+        i <- i + 1;
+    }
+    $var: $list[T] rev <- [];
+    $while (h.len() > 0) {
+        $match: py_heappop(&h) { Result[T, CollectionError]::Ok(v) => { rev.push(v); }, Result[T, CollectionError]::Err(_) => {} }
+    }
+    $var: $list[T] out <- [];
+    $var: uint64 k <- rev.len();
+    $while (k > 0) { k <- k - 1; out.push(rev[k]); }
+    $ret out;
+}
+
+$fn: py_nsmallest[T](n: uint64, items: &$list[T]) -> $list[T] {
+    $if (n == 0 || items.len() == 0) { $ret []; }
+    $var: $list[T] h <- [];
+    $var: uint64 i <- 0;
+    $while (i < items.len()) {
+        $if (h.len() < n) {
+            py_heappush_max(&h, items[i]);
+        } $elif (items[i] < h[0]) {
+            py_heapreplace_max(&h, items[i]);
+        }
+        i <- i + 1;
+    }
+    $var: $list[T] rev <- [];
+    $while (h.len() > 0) {
+        $match: py_heappop_max(&h) { Result[T, CollectionError]::Ok(v) => { rev.push(v); }, Result[T, CollectionError]::Err(_) => {} }
+    }
+    $var: $list[T] out <- [];
+    $var: uint64 k <- rev.len();
+    $while (k > 0) { k <- k - 1; out.push(rev[k]); }
+    $ret out;
+}
+
+$struct: PyMinHeap[T] { $list[T] items; }
+$impl: PyMinHeap[T] {
+    $fn: new() -> PyMinHeap[T] { $ret PyMinHeap[T] { items: [] }; }
+    $fn: from_list(xs: $list[T]) -> PyMinHeap[T] {
+        $var: $list[T] h <- xs;
+        py_heapify(&h);
+        $ret PyMinHeap[T] { items: h };
+    }
+    $mtd: push(v: T) -> void { py_heappush(&$cslf.items, v); }
+    $mtd: pop() -> Result[T, CollectionError] { $ret py_heappop(&$cslf.items); }
+    $mtd: peek() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[0]);
+    }
+    $mtd: len() -> uint64 { $ret $cslf.items.len(); }
+}
+
+$fn: py_bisect_left[T](arr: &$list[T], x: T, lo_in: uint64 = 0) -> uint64 {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- arr.len();
+    $if (lo > hi) { lo <- hi; }
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (arr[mid] < x) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn: py_bisect_right[T](arr: &$list[T], x: T, lo_in: uint64 = 0) -> uint64 {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- arr.len();
+    $if (lo > hi) { lo <- hi; }
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (x < arr[mid]) { hi <- mid; } $else { lo <- mid + 1; }
+    }
+    $ret lo;
+}
+
+$fn: py_insort_left[T](arr: &$list[T], x: T) -> void {
+    $var: uint64 pos <- py_bisect_left(arr, x, 0);
+    arr.push(x);
+    $var: uint64 i <- arr.len() - 1;
+    $while (i > pos) { arr[i] <- arr[i - 1]; i <- i - 1; }
+    arr[pos] <- x;
+}
+
+$fn: py_insort_right[T](arr: &$list[T], x: T) -> void {
+    $var: uint64 pos <- py_bisect_right(arr, x, 0);
+    arr.push(x);
+    $var: uint64 i <- arr.len() - 1;
+    $while (i > pos) { arr[i] <- arr[i - 1]; i <- i - 1; }
+    arr[pos] <- x;
+}
+
+# ============================================================================
+# SECTION 5: queue & array (PyQueue, PyLifoQueue, PyPriorityQueue, PySimpleQueue, PyTypedArray)
+# ============================================================================
+
+$struct: PyQueue[T] { PyDeque[T] buf; uint64 maxsize; }
+$impl: PyQueue[T] {
+    $fn: new(maxsize: uint64 = 0) -> PyQueue[T] { $ret PyQueue[T] { buf: PyDeque[T]::new(Option[uint64]::None), maxsize: maxsize }; }
+    $mtd: qsize() -> uint64 { $ret $cslf.buf.len(); }
+    $mtd: empty() -> bool { $ret $cslf.buf.len() == 0; }
+    $mtd: full() -> bool { $ret $cslf.maxsize > 0 && $cslf.buf.len() >= $cslf.maxsize; }
+    $mtd: put(v: T) -> Result[void, CollectionError] {
+        $if ($cslf.full()) { $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_FULL); }
+        $cslf.buf.append(v);
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+    $mtd: get() -> Result[T, CollectionError] {
+        $match: $cslf.buf.popleft() {
+            Result[T, ContainerUsageError]::Ok(v) => { $ret Result[T, CollectionError]::Ok(v); },
+            Result[T, ContainerUsageError]::Err(_) => { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        }
+    }
+}
+
+$struct: PyLifoQueue[T] { $list[T] buf; uint64 maxsize; }
+$impl: PyLifoQueue[T] {
+    $fn: new(maxsize: uint64 = 0) -> PyLifoQueue[T] { $ret PyLifoQueue[T] { buf: [], maxsize: maxsize }; }
+    $mtd: qsize() -> uint64 { $ret $cslf.buf.len(); }
+    $mtd: empty() -> bool { $ret $cslf.buf.len() == 0; }
+    $mtd: full() -> bool { $ret $cslf.maxsize > 0 && $cslf.buf.len() >= $cslf.maxsize; }
+    $mtd: put(v: T) -> Result[void, CollectionError] {
+        $if ($cslf.full()) { $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_FULL); }
+        $cslf.buf.push(v);
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+    $mtd: get() -> Result[T, CollectionError] {
+        $if ($cslf.buf.len() == 0) { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        $var: T out <- $cslf.buf[$cslf.buf.len() - 1];
+        $cslf.buf.pop();
+        $ret Result[T, CollectionError]::Ok(out);
+    }
+}
+
+$struct: PyPriorityQueue[T] { PyMinHeap[T] heap; uint64 maxsize; }
+$impl: PyPriorityQueue[T] {
+    $fn: new(maxsize: uint64 = 0) -> PyPriorityQueue[T] {
+        $ret PyPriorityQueue[T] { heap: PyMinHeap[T]::new(), maxsize: maxsize };
+    }
+    $mtd: qsize() -> uint64 { $ret $cslf.heap.len(); }
+    $mtd: empty() -> bool { $ret $cslf.heap.len() == 0; }
+    $mtd: full() -> bool { $ret $cslf.maxsize > 0 && $cslf.heap.len() >= $cslf.maxsize; }
+    $mtd: put(v: T) -> Result[void, CollectionError] {
+        $if ($cslf.full()) { $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_FULL); }
+        $cslf.heap.push(v);
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+    $mtd: get() -> Result[T, CollectionError] { $ret $cslf.heap.pop(); }
+}
+
+$struct: PySimpleQueue[T] { PyDeque[T] buf; }
+$impl: PySimpleQueue[T] {
+    $fn: new() -> PySimpleQueue[T] { $ret PySimpleQueue[T] { buf: PyDeque[T]::new(Option[uint64]::None) }; }
+    $mtd: qsize() -> uint64 { $ret $cslf.buf.len(); }
+    $mtd: empty() -> bool { $ret $cslf.buf.len() == 0; }
+    $mtd: put(v: T) -> void { $cslf.buf.append(v); }
+    $mtd: get() -> Result[T, CollectionError] {
+        $match: $cslf.buf.popleft() {
+            Result[T, ContainerUsageError]::Ok(v) => { $ret Result[T, CollectionError]::Ok(v); },
+            Result[T, ContainerUsageError]::Err(_) => { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        }
+    }
+}
+
+$struct: PyTypedArray[T] {
+    str      typecode_str;
+    $list[T] items;
+}
+$impl: PyTypedArray[T] {
+    $fn: new(typecode: str) -> PyTypedArray[T] { $ret PyTypedArray[T] { typecode_str: typecode, items: [] }; }
+    $fn: from_list(typecode: str, items: $list[T]) -> PyTypedArray[T] {
+        $ret PyTypedArray[T] { typecode_str: typecode, items: items };
+    }
+    $mtd: typecode() -> str { $ret $cslf.typecode_str; }
+    $mtd: len() -> uint64 { $ret $cslf.items.len(); }
+    $mtd: append(v: T) -> void { $cslf.items.push(v); }
+    $mtd: get(idx: uint64) -> Result[T, ContainerUsageError] {
+        $if (idx >= $cslf.items.len()) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.items[idx]);
+    }
+    $mtd: set(idx: uint64, v: T) -> Result[void, ContainerUsageError] {
+        $if (idx >= $cslf.items.len()) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $cslf.items[idx] <- v;
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+}
+
+# ============================================================================
+# SECTION 6: SMOKE TEST
+# ============================================================================
+
+$fn: polyglot_python_std_smoke_test() -> bool {
+    $var: PyDict[uint64, int64] d <- PyDict[uint64, int64]::new();
+    d.set_item(3, 30);
+    d.set_item(1, 10);
+    d.set_item(2, 20);
+    d.pop(1);
+    $var: $list[uint64] dks <- d.keys();
+    $var: bool dict_ok <- d.len() == 2 && dks.len() == 2 && dks[0] == 3 && dks[1] == 2;
+
+    $var: PyDeque[int64] pd <- PyDeque[int64]::new(Option[uint64]::Some(3));
+    pd.append(1); pd.append(2); pd.append(3); pd.append(4);
+    $var: bool pd_ok <- false;
+    $match: pd.popleft() { Result[int64, ContainerUsageError]::Ok(v) => { pd_ok <- v == 2; }, Result[int64, ContainerUsageError]::Err(_) => {} }
+
+    $var: PyOrderedDict[uint64, int64] od <- PyOrderedDict[uint64, int64]::new();
+    od.set_item(10, 1); od.set_item(20, 2); od.set_item(30, 3);
+    od.move_to_end(10, true);
+    $var: $list[uint64] oks <- od.keys();
+    $var: bool od_ok <- oks.len() == 3 && oks[0] == 20 && oks[2] == 10;
+
+    $var: PyCounter[uint64] cnt <- PyCounter[uint64]::from_list([5, 5, 5, 2, 2, 9]);
+    $var: $list[PyCountEntry[uint64]] mc <- cnt.most_common(Option[uint64]::Some(1));
+    $var: bool cnt_ok <- mc.len() == 1 && mc[0].key == 5 && mc[0].count == 3 && cnt.total() == 6;
+
+    $var: $list[int64] hp <- [9, 2, 7, 1, 5];
+    py_heapify(&hp);
+    $var: bool hp_ok <- false;
+    $match: py_heappop(&hp) { Result[int64, CollectionError]::Ok(v) => { hp_ok <- v == 1; }, Result[int64, CollectionError]::Err(_) => {} }
+
+    $var: $list[int64] sorted <- [10, 20, 20, 40];
+    $var: uint64 bl <- py_bisect_left(&sorted, 20, 0);
+    $var: uint64 br <- py_bisect_right(&sorted, 20, 0);
+    py_insort_left(&sorted, 25);
+
+    $var: PyPriorityQueue[int64] pq <- PyPriorityQueue[int64]::new(4);
+    pq.put(50); pq.put(10);
+    $var: bool pq_ok <- false;
+    $match: pq.get() { Result[int64, CollectionError]::Ok(v) => { pq_ok <- v == 10; }, Result[int64, CollectionError]::Err(_) => {} }
+
+    $ret dict_ok && pd_ok && od_ok && cnt_ok && hp_ok && bl == 1 && br == 3 && sorted.len() == 5 && pq_ok;
+}
+
+$export: $all;

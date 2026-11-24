@@ -1,0 +1,402 @@
+$lang: 6;
+# ============================================================================
+# OS ENVIRONMENT, PLATFORM INFO & USER CREDENTIALS (vetra/lib/_base/os/os_platform_creds.vtra)
+# Specs: std-os-services-library.md, std-platform-info-library.md, std-user-credentials-library.md
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ./core;
+
+$fn: _osplat_has_forbidden_env_char(s: str) -> bool {
+    $if (s == "") { $ret true; }
+    $ret false;
+}
+
+$struct: OsEnvEntry {
+    str key;
+    str val;
+}
+
+$struct: OsEnvTable {
+    $list[OsEnvEntry] entries;
+    bool locked;
+}
+
+$impl: OsEnvTable {
+    $fn: new() -> OsEnvTable {
+        $ret OsEnvTable { entries: [], locked: false };
+    }
+    $mtd: len() -> uint64 {
+        $ret $cslf.entries.len();
+    }
+    $mtd: get(key: str) -> Option[str] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key == key) {
+                $ret Option[str]::Some($cslf.entries[i].val);
+            }
+            i <- i + 1;
+        }
+        $ret Option[str]::None;
+    }
+    $mtd: contains(key: str) -> bool {
+        $match: $cslf.get(key) {
+            Option[str]::Some(_) => { $ret true; },
+            Option[str]::None    => { $ret false; }
+        }
+    }
+    $mtd: set(key: str, value: str) -> Result[void, ProcessError] {
+        $if ($cslf.locked) {
+            $ret Result[void, ProcessError]::Err(ProcessError::ERR_PROC_PERMISSION_DENIED);
+        }
+        $if (_osplat_has_forbidden_env_char(key)) {
+            $ret Result[void, ProcessError]::Err(ProcessError::ERR_PROC_INVALID_ARGUMENT);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key == key) {
+                $cslf.entries[i].val <- value;
+                $ret Result[void, ProcessError]::Ok(void);
+            }
+            i <- i + 1;
+        }
+        $cslf.entries.push(OsEnvEntry { key: key, val: value });
+        $ret Result[void, ProcessError]::Ok(void);
+    }
+    $mtd: unset(key: str) -> Result[bool, ProcessError] {
+        $if ($cslf.locked) {
+            $ret Result[bool, ProcessError]::Err(ProcessError::ERR_PROC_PERMISSION_DENIED);
+        }
+        $var: $list[OsEnvEntry] next <- [];
+        $var: bool removed <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key == key) {
+                removed <- true;
+            } $else {
+                next.push($cslf.entries[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.entries <- next;
+        $ret Result[bool, ProcessError]::Ok(removed);
+    }
+    $mtd: keys() -> $list[str] {
+        $var: $list[str] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            out.push($cslf.entries[i].key);
+            i <- i + 1;
+        }
+        $ret out;
+    }
+    $mtd: set_locked(state: bool) -> void {
+        $cslf.locked <- state;
+    }
+}
+
+$fn: os_getcwd_sim(env: &OsEnvTable, fallback_dir: str) -> str {
+    $match: env.get("PWD") {
+        Option[str]::Some(p) => {
+            $if (p != "") { $ret p; }
+            $ret fallback_dir;
+        },
+        Option[str]::None => { $ret fallback_dir; }
+    }
+}
+
+$fn: os_umask_set(current_mask: &mut uint32, new_mask: uint32) -> uint32 {
+    $var: uint32 prev <- current_mask & 0x01FF;
+    current_mask <- new_mask & 0x01FF;
+    $ret prev;
+}
+
+$struct: PlatformInfo {
+    str    sysname;
+    str    nodename;
+    str    release;
+    str    version;
+    str    machine;
+    str    processor;
+    str    bits;
+    str    linkage;
+    str    libc_name;
+    str    libc_version;
+    uint32 cpu_cores;
+    bool   little_endian;
+}
+
+$impl: PlatformInfo {
+    $fn: detect_linux_x86_64(host_node: str, cores: uint32) -> PlatformInfo {
+        $var: uint32 effective_cores <- cores;
+        $if (effective_cores == 0) { effective_cores <- 1; }
+        $ret PlatformInfo {
+            sysname: "Linux",
+            nodename: host_node,
+            release: "6.8.0-vetra",
+            version: "#1 SMP Vetra",
+            machine: "x86_64",
+            processor: "x86_64",
+            bits: "64bit",
+            linkage: "ELF",
+            libc_name: "glibc",
+            libc_version: "2.39",
+            cpu_cores: effective_cores,
+            little_endian: true
+        };
+    }
+    $fn: custom(sysname: str, node: str, release: str, ver: str, machine: str, bits: str, linkage: str, cores: uint32, le: bool) -> PlatformInfo {
+        $ret PlatformInfo {
+            sysname: sysname,
+            nodename: node,
+            release: release,
+            version: ver,
+            machine: machine,
+            processor: machine,
+            bits: bits,
+            linkage: linkage,
+            libc_name: "libc",
+            libc_version: "1.0",
+            cpu_cores: cores,
+            little_endian: le
+        };
+    }
+    $mtd: platform_string(terse: bool) -> str {
+        $if (terse) {
+            $ret $cslf.sysname + "-" + $cslf.release;
+        }
+        $ret $cslf.sysname + "-" + $cslf.release + "-" + $cslf.machine + "-" + $cslf.libc_name + "-" + $cslf.libc_version;
+    }
+    $mtd: system_alias() -> str {
+        $if ($cslf.sysname == "Darwin") { $ret "macOS"; }
+        $if ($cslf.sysname == "SunOS") { $ret "Solaris"; }
+        $ret $cslf.sysname;
+    }
+    $mtd: is_posix() -> bool {
+        $ret $cslf.sysname != "Windows";
+    }
+    $mtd: pointer_bits() -> uint32 {
+        $if ($cslf.bits == "32bit") { $ret 32; }
+        $ret 64;
+    }
+}
+
+$fn: os_uname_info(sysname: str, nodename: str, release: str, version: str, machine: str) -> PlatformInfo {
+    $ret PlatformInfo::custom(sysname, nodename, release, version, machine, "64bit", "ELF", 4, true);
+}
+
+$struct: PasswdEntry {
+    str    pw_name;
+    str    pw_passwd;
+    uint32 pw_uid;
+    uint32 pw_gid;
+    str    pw_gecos;
+    str    pw_dir;
+    str    pw_shell;
+}
+
+$impl: PasswdEntry {
+    $fn: new(name: str, uid: uint32, gid: uint32, gecos: str, home: str, shell: str) -> PasswdEntry {
+        $ret PasswdEntry {
+            pw_name: name,
+            pw_passwd: "x",
+            pw_uid: uid,
+            pw_gid: gid,
+            pw_gecos: gecos,
+            pw_dir: home,
+            pw_shell: shell
+        };
+    }
+    $mtd: is_root() -> bool {
+        $ret $cslf.pw_uid == 0;
+    }
+    $mtd: field_at(idx: uint32) -> Option[str] {
+        $if (idx == 0) { $ret Option[str]::Some($cslf.pw_name); }
+        $if (idx == 1) { $ret Option[str]::Some($cslf.pw_passwd); }
+        $if (idx == 4) { $ret Option[str]::Some($cslf.pw_gecos); }
+        $if (idx == 5) { $ret Option[str]::Some($cslf.pw_dir); }
+        $if (idx == 6) { $ret Option[str]::Some($cslf.pw_shell); }
+        $ret Option[str]::None;
+    }
+}
+
+$struct: GroupEntry {
+    str        gr_name;
+    str        gr_passwd;
+    uint32     gr_gid;
+    $list[str] gr_mem;
+}
+
+$impl: GroupEntry {
+    $fn: new(name: str, gid: uint32, members: $list[str]) -> GroupEntry {
+        $ret GroupEntry {
+            gr_name: name,
+            gr_passwd: "x",
+            gr_gid: gid,
+            gr_mem: members
+        };
+    }
+    $mtd: member_count() -> uint64 {
+        $ret $cslf.gr_mem.len();
+    }
+    $mtd: has_member(user: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.gr_mem.len()) {
+            $if ($cslf.gr_mem[i] == user) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: OsNetrcRecord {
+    str  machine;
+    str  login;
+    str  account;
+    str  secret_token;
+    bool is_default;
+}
+
+$struct: NetrcCredentials {
+    $list[OsNetrcRecord] hosts;
+    uint32               file_mode;
+}
+
+$impl: NetrcCredentials {
+    $fn: new(mode: uint32) -> NetrcCredentials {
+        $ret NetrcCredentials { hosts: [], file_mode: mode };
+    }
+    $mtd: check_permissions(allow_loose: bool) -> Result[void, ProcessError] {
+        $if (!allow_loose && ($cslf.file_mode & 0x003F) != 0) {
+            $ret Result[void, ProcessError]::Err(ProcessError::ERR_PROC_PERMISSION_DENIED);
+        }
+        $ret Result[void, ProcessError]::Ok(void);
+    }
+    $mtd: add_host(machine: str, login: str, account: str, secret_token: str) -> void {
+        $var: bool is_def <- machine == "default";
+        $cslf.hosts.push(OsNetrcRecord {
+            machine: machine,
+            login: login,
+            account: account,
+            secret_token: secret_token,
+            is_default: is_def
+        });
+    }
+    $mtd: authenticators(host: str) -> Option[OsNetrcRecord] {
+        $var: Option[OsNetrcRecord] def_match <- Option[OsNetrcRecord]::None;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.hosts.len()) {
+            $if ($cslf.hosts[i].machine == host && !$cslf.hosts[i].is_default) {
+                $ret Option[OsNetrcRecord]::Some($cslf.hosts[i]);
+            }
+            $if ($cslf.hosts[i].is_default) {
+                def_match <- Option[OsNetrcRecord]::Some($cslf.hosts[i]);
+            }
+            i <- i + 1;
+        }
+        $ret def_match;
+    }
+    $mtd: render_masked() -> str {
+        $var: str out <- "";
+        $var: uint64 i <- 0;
+        $while (i < $cslf.hosts.len()) {
+            $var: OsNetrcRecord rec <- $cslf.hosts[i];
+            out <- out + "machine " + rec.machine + " login " + rec.login + " password <redacted>\n";
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: UserCredentials {
+    uint32        uid;
+    uint32        euid;
+    uint32        suid;
+    uint32        gid;
+    uint32        egid;
+    uint32        sgid;
+    $list[uint32] groups;
+}
+
+$impl: UserCredentials {
+    $fn: new(uid: uint32, gid: uint32, groups: $list[uint32]) -> UserCredentials {
+        $ret UserCredentials {
+            uid: uid,
+            euid: uid,
+            suid: uid,
+            gid: gid,
+            egid: gid,
+            sgid: gid,
+            groups: groups
+        };
+    }
+    $mtd: is_privileged() -> bool {
+        $ret $cslf.euid == 0 || $cslf.uid == 0;
+    }
+    $mtd: has_group(target_gid: uint32) -> bool {
+        $if ($cslf.gid == target_gid || $cslf.egid == target_gid) { $ret true; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.groups.len()) {
+            $if ($cslf.groups[i] == target_gid) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+    $mtd: set_euid(new_euid: uint32) -> Result[void, ProcessError] {
+        $if ($cslf.euid != 0 && new_euid != $cslf.uid && new_euid != $cslf.suid) {
+            $ret Result[void, ProcessError]::Err(ProcessError::ERR_PROC_PERMISSION_DENIED);
+        }
+        $cslf.euid <- new_euid;
+        $ret Result[void, ProcessError]::Ok(void);
+    }
+    $mtd: resolve_user_name(env: &OsEnvTable, passwd_db: &$list[PasswdEntry]) -> Result[str, ProcessError] {
+        $match: env.get("LOGNAME") {
+            Option[str]::Some(v) => { $if (v != "") { $ret Result[str, ProcessError]::Ok(v); } },
+            Option[str]::None    => {}
+        }
+        $match: env.get("USER") {
+            Option[str]::Some(v) => { $if (v != "") { $ret Result[str, ProcessError]::Ok(v); } },
+            Option[str]::None    => {}
+        }
+        $var: uint64 i <- 0;
+        $while (i < passwd_db.len()) {
+            $if (passwd_db[i].pw_uid == $cslf.uid) {
+                $ret Result[str, ProcessError]::Ok(passwd_db[i].pw_name);
+            }
+            i <- i + 1;
+        }
+        $ret Result[str, ProcessError]::Err(ProcessError::ERR_PROC_NO_SUCH_PROCESS);
+    }
+}
+
+$fn: os_platform_creds_smoke_test() -> bool {
+    $var: OsEnvTable env <- OsEnvTable::new();
+    $var: Result[void, ProcessError] r1 <- env.set("PWD", "/workspace/vetra");
+    $var: Result[void, ProcessError] r2 <- env.set("USER", "builder");
+    $var: bool env_ok <- env.contains("PWD") && (os_getcwd_sim(&env, "/") == "/workspace/vetra");
+
+    $var: uint32 mask <- 0x0012;
+    $var: uint32 prev <- os_umask_set(&mut mask, 0x0027);
+    $var: bool umask_ok <- prev == 0x0012 && mask == 0x0027;
+
+    $var: PlatformInfo p <- os_uname_info("Darwin", "mac-node", "24.1.0", "Darwin Kernel", "arm64");
+    $var: bool plat_ok <- p.system_alias() == "macOS" && p.pointer_bits() == 64;
+
+    $var: PasswdEntry pw <- PasswdEntry::new("root", 0, 0, "System Admin", "/root", "/bin/sh");
+    $var: GroupEntry grp <- GroupEntry::new("wheel", 0, ["root", "builder"]);
+    $var: NetrcCredentials netrc <- NetrcCredentials::new(0x0180);
+    netrc.add_host("repo.example", "ci", "acct", "topsecret");
+    netrc.add_host("default", "anon", "none", "pub");
+    $var: bool perm_ok <- true;
+    $match: netrc.check_permissions(false) {
+        Result[void, ProcessError]::Ok(_)  => { perm_ok <- true; },
+        Result[void, ProcessError]::Err(_) => { perm_ok <- false; }
+    }
+    $var: UserCredentials creds <- UserCredentials::new(1000, 1000, [0, 100]);
+    $var: bool creds_ok <- creds.has_group(100) && pw.is_root() && grp.has_member("builder");
+    $match: r1 { Result[void, ProcessError]::Ok(_) => {}, Result[void, ProcessError]::Err(_) => { env_ok <- false; } }
+    $match: r2 { Result[void, ProcessError]::Ok(_) => {}, Result[void, ProcessError]::Err(_) => { env_ok <- false; } }
+    $ret env_ok && umask_ok && plat_ok && perm_ok && creds_ok;
+}
+
+$export: $all;

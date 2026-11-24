@@ -1,0 +1,359 @@
+$lang: 6;
+# ============================================================================
+# VETRA GENERICS EXTENDED CONTAINERS (generics/generics_ext.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: _GenExtVtableEntry {
+    uint64 type_id;
+    uint64 method_hash;
+    uint64 fn_slot;
+}
+
+$struct: VtableDispatchTable {
+    $list[_GenExtVtableEntry] entries;
+}
+
+$impl: VtableDispatchTable {
+    $fn: new() -> VtableDispatchTable {
+        $ret VtableDispatchTable { entries: [] };
+    }
+
+    $mtd: register_slot(type_id: uint64, method_hash: uint64, fn_slot: uint64) -> uint64 {
+        $cslf.entries.push(_GenExtVtableEntry { type_id: type_id, method_hash: method_hash, fn_slot: fn_slot });
+        $ret $cslf.entries.len();
+    }
+
+    $mtd: resolve(type_id: uint64, method_hash: uint64) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].type_id == type_id && $cslf.entries[i].method_hash == method_hash) {
+                $ret $cslf.entries[i].fn_slot $as int64;
+            }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+}
+
+$struct: TraitObjectFatPtr {
+    uint64 data_ptr;
+    uint64 vtable_id;
+    uint64 type_id;
+}
+
+$impl: TraitObjectFatPtr {
+    $fn: new(data_ptr: uint64, vtable_id: uint64, type_id: uint64) -> TraitObjectFatPtr {
+        $ret TraitObjectFatPtr { data_ptr: data_ptr, vtable_id: vtable_id, type_id: type_id };
+    }
+
+    $mtd: matches_type(expected_type_id: uint64) -> bool {
+        $ret $cslf.type_id == expected_type_id;
+    }
+}
+
+$struct: _GenExtTypeRec {
+    uint64 type_id;
+    str    name;
+    uint64 size_bytes;
+    uint64 align_bytes;
+}
+
+$struct: GenericTypeRegistry {
+    $list[_GenExtTypeRec] types;
+}
+
+$impl: GenericTypeRegistry {
+    $fn: new() -> GenericTypeRegistry {
+        $ret GenericTypeRegistry { types: [] };
+    }
+
+    $mtd: register(type_id: uint64, name: str, size_bytes: uint64, align_bytes: uint64) -> uint64 {
+        $cslf.types.push(_GenExtTypeRec {
+            type_id: type_id,
+            name: name,
+            size_bytes: size_bytes,
+            align_bytes: align_bytes,
+        });
+        $ret $cslf.types.len();
+    }
+
+    $mtd: size_of(type_id: uint64) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.types.len()) {
+            $if ($cslf.types[i].type_id == type_id) { $ret $cslf.types[i].size_bytes $as int64; }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+}
+
+$struct: _GenExtDiBinding {
+    uint64 service_key;
+    uint64 instance_id;
+    uint32 lifetime_kind;
+}
+
+$struct: DependencyInjectionContainer {
+    $list[_GenExtDiBinding] bindings;
+}
+
+$impl: DependencyInjectionContainer {
+    $fn: new() -> DependencyInjectionContainer {
+        $ret DependencyInjectionContainer { bindings: [] };
+    }
+
+    $mtd: bind(service_key: uint64, instance_id: uint64, lifetime_kind: uint32) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bindings.len()) {
+            $if ($cslf.bindings[i].service_key == service_key) {
+                $cslf.bindings[i].instance_id <- instance_id;
+                $cslf.bindings[i].lifetime_kind <- lifetime_kind;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $cslf.bindings.push(_GenExtDiBinding {
+            service_key: service_key,
+            instance_id: instance_id,
+            lifetime_kind: lifetime_kind,
+        });
+        $ret true;
+    }
+
+    $mtd: resolve(service_key: uint64) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bindings.len()) {
+            $if ($cslf.bindings[i].service_key == service_key) {
+                $ret $cslf.bindings[i].instance_id $as int64;
+            }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+}
+
+$struct: ServiceLifetimeScope {
+    uint64 scope_id;
+    $list[uint64] owned_instances;
+    bool   disposed;
+}
+
+$impl: ServiceLifetimeScope {
+    $fn: new(scope_id: uint64) -> ServiceLifetimeScope {
+        $ret ServiceLifetimeScope { scope_id: scope_id, owned_instances: [], disposed: false };
+    }
+
+    $mtd: track(instance_id: uint64) -> bool {
+        $if ($cslf.disposed) { $ret false; }
+        $cslf.owned_instances.push(instance_id);
+        $ret true;
+    }
+
+    $mtd: dispose() -> uint64 {
+        $var: uint64 n <- $cslf.owned_instances.len();
+        $cslf.owned_instances <- [];
+        $cslf.disposed <- true;
+        $ret n;
+    }
+}
+
+$struct: ReflectionFieldDescriptor {
+    str    field_name;
+    uint64 offset_bytes;
+    uint64 size_bytes;
+    uint64 type_id;
+}
+
+$struct: ReflectionStructSchema {
+    str struct_name;
+    $list[ReflectionFieldDescriptor] fields;
+    uint64 total_size;
+}
+
+$impl: ReflectionStructSchema {
+    $fn: new(name: str) -> ReflectionStructSchema {
+        $ret ReflectionStructSchema { struct_name: name, fields: [], total_size: 0 };
+    }
+
+    $mtd: add_field(fname: str, size_bytes: uint64, type_id: uint64) -> uint64 {
+        $var: uint64 off <- $cslf.total_size;
+        $cslf.fields.push(ReflectionFieldDescriptor {
+            field_name: fname,
+            offset_bytes: off,
+            size_bytes: size_bytes,
+            type_id: type_id,
+        });
+        $cslf.total_size <- $cslf.total_size + size_bytes;
+        $ret off;
+    }
+
+    $mtd: field_offset(fname: str) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.fields.len()) {
+            $if ($cslf.fields[i].field_name == fname) { $ret $cslf.fields[i].offset_bytes $as int64; }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+}
+
+$struct: ComposePipelineChain {
+    $list[uint64] stage_ids;
+}
+
+$impl: ComposePipelineChain {
+    $fn: new() -> ComposePipelineChain {
+        $ret ComposePipelineChain { stage_ids: [] };
+    }
+
+    $mtd: then_stage(stage_id: uint64) -> uint64 {
+        $cslf.stage_ids.push(stage_id);
+        $ret $cslf.stage_ids.len();
+    }
+
+    $mtd: eval_linear(seed: int64) -> int64 {
+        $var: int64 acc <- seed;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stage_ids.len()) {
+            acc <- acc + ($cslf.stage_ids[i] $as int64);
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+}
+
+$struct: CurriedFunctionTable {
+    $list[int64] bound_args;
+    uint64 expected_arity;
+}
+
+$impl: CurriedFunctionTable {
+    $fn: new(arity: uint64) -> CurriedFunctionTable {
+        $ret CurriedFunctionTable { bound_args: [], expected_arity: arity };
+    }
+
+    $mtd: apply_arg(arg: int64) -> bool {
+        $if ($cslf.bound_args.len() >= $cslf.expected_arity) { $ret false; }
+        $cslf.bound_args.push(arg);
+        $ret $cslf.bound_args.len() == $cslf.expected_arity;
+    }
+
+    $mtd: sum_bound() -> int64 {
+        $var: int64 s <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.bound_args.len()) {
+            s <- s + $cslf.bound_args[i];
+            i <- i + 1;
+        }
+        $ret s;
+    }
+}
+
+$struct: _GenExtMemoItem {
+    uint64 key_hash;
+    int64  val;
+}
+
+$struct: MemoizationKeyCache {
+    $list[_GenExtMemoItem] items;
+    uint64 hits;
+    uint64 misses;
+}
+
+$impl: MemoizationKeyCache {
+    $fn: new() -> MemoizationKeyCache {
+        $ret MemoizationKeyCache { items: [], hits: 0, misses: 0 };
+    }
+
+    $mtd: put(key_hash: uint64, val: int64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i].key_hash == key_hash) {
+                $cslf.items[i].val <- val;
+                $ret $cslf.items.len();
+            }
+            i <- i + 1;
+        }
+        $cslf.items.push(_GenExtMemoItem { key_hash: key_hash, val: val });
+        $ret $cslf.items.len();
+    }
+
+    $mtd: get(key_hash: uint64) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i].key_hash == key_hash) {
+                $cslf.hits <- $cslf.hits + 1;
+                $ret $cslf.items[i].val;
+            }
+            i <- i + 1;
+        }
+        $cslf.misses <- $cslf.misses + 1;
+        $ret -1;
+    }
+}
+
+$struct: BitFlags64 {
+    uint64 bits;
+}
+
+$impl: BitFlags64 {
+    $fn: empty() -> BitFlags64 { $ret BitFlags64 { bits: 0 }; }
+    $fn: from_bits(b: uint64) -> BitFlags64 { $ret BitFlags64 { bits: b }; }
+
+    $mtd: insert(mask: uint64) -> uint64 {
+        $cslf.bits <- $cslf.bits | mask;
+        $ret $cslf.bits;
+    }
+
+    $mtd: remove(mask: uint64) -> uint64 {
+        $cslf.bits <- $cslf.bits & (~mask);
+        $ret $cslf.bits;
+    }
+
+    $mtd: contains(mask: uint64) -> bool {
+        $ret ($cslf.bits & mask) == mask;
+    }
+}
+
+$struct: TaggedUnionBox {
+    uint32 tag;
+    int64  int_val;
+    float64 float_val;
+}
+
+$impl: TaggedUnionBox {
+    $fn: from_int(v: int64) -> TaggedUnionBox {
+        $ret TaggedUnionBox { tag: 1, int_val: v, float_val: 0.0 };
+    }
+
+    $fn: from_float(v: float64) -> TaggedUnionBox {
+        $ret TaggedUnionBox { tag: 2, int_val: 0, float_val: v };
+    }
+
+    $mtd: is_int() -> bool { $ret $cslf.tag == 1; }
+    $mtd: is_float() -> bool { $ret $cslf.tag == 2; }
+}
+
+$fn: generics_generics_ext_smoke_test() -> bool {
+    $var: VtableDispatchTable vt <- VtableDispatchTable::new();
+    vt.register_slot(7, 99, 42);
+    $if (vt.resolve(7, 99) != 42) { $ret false; }
+
+    $var: DependencyInjectionContainer di <- DependencyInjectionContainer::new();
+    di.bind(10, 500, 1);
+    $if (di.resolve(10) != 500) { $ret false; }
+
+    $var: ReflectionStructSchema sc <- ReflectionStructSchema::new("Point");
+    sc.add_field("x", 8, 1);
+    sc.add_field("y", 8, 1);
+    $if (sc.field_offset("y") != 8 || sc.total_size != 16) { $ret false; }
+
+    $var: BitFlags64 bf <- BitFlags64::empty();
+    bf.insert(0x05);
+    $if (!bf.contains(0x01) || !bf.contains(0x04)) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

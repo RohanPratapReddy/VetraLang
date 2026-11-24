@@ -1,0 +1,757 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT PYTHON BUILTINS, ITERTOOLS, FUNCTOOLS & MORE-ITERTOOLS
+# (polyglot/python_itertools.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§45.4, §39.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: PyGroupRun[T] {
+    int64    key;
+    $list[T] items;
+}
+
+$struct: PyPartitionPair[T] {
+    $list[T] falsy;
+    $list[T] truthy;
+}
+
+$fn: _py_merge_sort_i64(xs: &mut $list[int64], buf: &mut $list[int64], lo: uint64, hi: uint64, rev: bool) -> void {
+    $if (hi <= lo + 1) { $ret; }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    _py_merge_sort_i64(xs, buf, lo, mid, rev);
+    _py_merge_sort_i64(xs, buf, mid, hi, rev);
+    $var: uint64 i <- lo;
+    $var: uint64 j <- mid;
+    $var: uint64 k <- lo;
+    $while (i < mid && j < hi) {
+        $var: bool take_left <- true;
+        $if (rev) {
+            take_left <- xs[i] >= xs[j];
+        } $else {
+            take_left <- xs[i] <= xs[j];
+        }
+        $if (take_left) {
+            buf[k] <- xs[i];
+            i <- i + 1;
+        } $else {
+            buf[k] <- xs[j];
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $while (i < mid) { buf[k] <- xs[i]; i <- i + 1; k <- k + 1; }
+    $while (j < hi) { buf[k] <- xs[j]; j <- j + 1; k <- k + 1; }
+    $var: uint64 c <- lo;
+    $while (c < hi) { xs[c] <- buf[c]; c <- c + 1; }
+}
+
+$fn: py_sorted_i64(xs: &$list[int64], reverse: bool) -> $list[int64] {
+    $var: uint64 n <- xs.len();
+    $var: $list[int64] out <- [];
+    $var: $list[int64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(xs[i]);
+        buf.push(xs[i]);
+        i <- i + 1;
+    }
+    $if (n > 1) {
+        _py_merge_sort_i64(&mut out, &mut buf, 0, n, reverse);
+    }
+    $ret out;
+}
+
+$fn: py_reversed_i64(xs: &$list[int64]) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        out.push(xs[i]);
+    }
+    $ret out;
+}
+
+$fn: py_enumerate_i64(xs: &$list[int64], start: int64) -> $list[$tuple[int64, int64]] {
+    $var: $list[$tuple[int64, int64]] out <- [];
+    $var: int64 idx <- start;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        out.push((idx, xs[i]));
+        idx <- idx + 1;
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_zip_i64(a: &$list[int64], b: &$list[int64]) -> $list[$tuple[int64, int64]] {
+    $var: $list[$tuple[int64, int64]] out <- [];
+    $var: uint64 lim <- algo_min_u64(a.len(), b.len());
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        out.push((a[i], b[i]));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_zip_strict_i64(a: &$list[int64], b: &$list[int64]) -> Result[$list[$tuple[int64, int64]], IterError] {
+    $if (a.len() != b.len()) {
+        $ret Result[$list[$tuple[int64, int64]], IterError]::Err(IterError::ERR_ITER_LENGTH_MISMATCH);
+    }
+    $ret Result[$list[$tuple[int64, int64]], IterError]::Ok(py_zip_i64(a, b));
+}
+
+$fn: py_all_true(xs: &$list[bool]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!xs[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: py_any_true(xs: &$list[bool]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i]) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: py_sum_i64(xs: &$list[int64], start: int64) -> int64 {
+    $var: int64 total <- start;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        total <- total + xs[i];
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret total;
+}
+
+$fn: py_sum_f64(xs: &$list[float64], start: float64) -> float64 {
+    # Neumaier compensated summation matching Python high-precision fsum semantics
+    $var: float64 s <- start;
+    $var: float64 c <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: float64 x <- xs[i];
+        $var: float64 t <- s + x;
+        $if (algo_abs_f64(s) >= algo_abs_f64(x)) {
+            c <- c + ((s - t) + x);
+        } $else {
+            c <- c + ((x - t) + s);
+        }
+        s <- t;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret s + c;
+}
+
+$fn: py_min_i64(xs: &$list[int64]) -> Result[int64, IterError] {
+    $if (xs.len() == 0) {
+        $ret Result[int64, IterError]::Err(IterError::ERR_ITER_EMPTY);
+    }
+    $var: int64 best <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        $if (xs[i] < best) { best <- xs[i]; }
+        i <- i + 1;
+    }
+    $ret Result[int64, IterError]::Ok(best);
+}
+
+$fn: py_max_i64(xs: &$list[int64]) -> Result[int64, IterError] {
+    $if (xs.len() == 0) {
+        $ret Result[int64, IterError]::Err(IterError::ERR_ITER_EMPTY);
+    }
+    $var: int64 best <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        $if (xs[i] > best) { best <- xs[i]; }
+        i <- i + 1;
+    }
+    $ret Result[int64, IterError]::Ok(best);
+}
+
+$fn: py_map_i64(xs: &$list[int64], fn_op: $fn(int64) -> int64) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        out.push(fn_op(xs[i]));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_filter_positive(xs: &$list[int64]) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i] > 0) { out.push(xs[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_count(start: int64, step: int64, limit: uint64) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $var: int64 cur <- start;
+    $var: uint64 i <- 0;
+    $while (i < limit) {
+        out.push(cur);
+        cur <- cur + step;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: py_cycle[T](xs: &$list[T], limit: uint64) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < limit) {
+        out.push(xs[i % n]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: py_repeat[T](val: T, times: uint64) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < times) {
+        out.push(val);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_accumulate(xs: &$list[int64], op: $fn(int64, int64) -> int64) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $if (xs.len() == 0) { $ret out; }
+    $var: int64 acc <- xs[0];
+    out.push(acc);
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        acc <- op(acc, xs[i]);
+        out.push(acc);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_batched[T](xs: &$list[T], n: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 len <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < len) {
+        $var: $list[T] batch <- [];
+        $var: uint64 end <- algo_min_u64(i + n, len);
+        $while (i < end) {
+            batch.push(xs[i]);
+            i <- i + 1;
+        }
+        out.push(batch);
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: py_chain[T](parts: &$list[$list[T]]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: uint64 j <- 0;
+        $while (j < parts[i].len()) {
+            out.push(parts[i][j]);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_compress[T](data: &$list[T], selectors: &$list[bool]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 lim <- algo_min_u64(data.len(), selectors.len());
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $if (selectors[i]) { out.push(data[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_dropwhile[T](xs: &$list[T], pred: $fn(T) -> bool) -> $list[T] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n && pred(xs[i])) {
+        i <- i + 1;
+    }
+    $var: $list[T] out <- [];
+    $while (i < n) {
+        out.push(xs[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_filterfalse[T](xs: &$list[T], pred: $fn(T) -> bool) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!pred(xs[i])) { out.push(xs[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_groupby_runs[T](xs: &$list[T], key_fn: $fn(T) -> int64) -> $list[PyGroupRun[T]] {
+    $var: $list[PyGroupRun[T]] runs <- [];
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret runs; }
+    $var: int64 cur_key <- key_fn(xs[0]);
+    $var: $list[T] cur_items <- [xs[0]];
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: int64 k <- key_fn(xs[i]);
+        $if (k == cur_key) {
+            cur_items.push(xs[i]);
+        } $else {
+            runs.push(PyGroupRun[T] { key: cur_key, items: cur_items });
+            cur_key <- k;
+            cur_items <- [xs[i]];
+        }
+        i <- i + 1;
+    }
+    runs.push(PyGroupRun[T] { key: cur_key, items: cur_items });
+    $ret runs;
+}
+
+$fn: py_islice[T](xs: &$list[T], start: uint64, stop: uint64, step: uint64) -> Result[$list[T], AlgoError] {
+    $if (step == 0) {
+        $ret Result[$list[T], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[T] out <- [];
+    $var: uint64 lim <- algo_min_u64(stop, xs.len());
+    $var: uint64 i <- start;
+    $while (i < lim) {
+        out.push(xs[i]);
+        i <- i + step;
+    }
+    $ret Result[$list[T], AlgoError]::Ok(out);
+}
+
+$fn: py_pairwise[T](xs: &$list[T]) -> $list[$tuple[T, T]] {
+    $var: $list[$tuple[T, T]] out <- [];
+    $if (xs.len() < 2) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i + 1 < xs.len()) {
+        out.push((xs[i], xs[i + 1]));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_starmap_add(pairs: &$list[$tuple[int64, int64]]) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < pairs.len()) {
+        out.push(pairs[i].0 + pairs[i].1);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_takewhile[T](xs: &$list[T], pred: $fn(T) -> bool) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len() && pred(xs[i])) {
+        out.push(xs[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_tee_split[T](xs: &$list[T], n: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: $list[T] copy <- [];
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) {
+            copy.push(xs[i]);
+            i <- i + 1;
+        }
+        out.push(copy);
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: py_zip_longest[T](a: &$list[T], b: &$list[T], fillvalue: T) -> $list[$tuple[T, T]] {
+    $var: $list[$tuple[T, T]] out <- [];
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: uint64 lim <- algo_max_u64(na, nb);
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $var: T va <- fillvalue;
+        $var: T vb <- fillvalue;
+        $if (i < na) { va <- a[i]; }
+        $if (i < nb) { vb <- b[i]; }
+        out.push((va, vb));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_product[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
+    $var: $list[$tuple[A, B]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: uint64 j <- 0;
+        $while (j < b.len()) {
+            out.push((a[i], b[j]));
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_permutations[T](xs: &$list[T], r: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (r == 0) {
+        out.push([]);
+        $ret out;
+    }
+    $if (r > n) { $ret out; }
+    $var: $list[uint64] indices <- [];
+    $var: uint64 k <- 0;
+    $while (k < n) { indices.push(k); k <- k + 1; }
+    $var: $list[uint64] cycles <- [];
+    $var: uint64 c <- 0;
+    $while (c < r) { cycles.push(n - c); c <- c + 1; }
+    $var: $list[T] first_p <- [];
+    $var: uint64 f <- 0;
+    $while (f < r) { first_p.push(xs[indices[f]]); f <- f + 1; }
+    out.push(first_p);
+
+    $var: bool running <- true;
+    $while (running) {
+        $var: uint64 i <- r;
+        $var: bool emitted <- false;
+        $while (i > 0) {
+            i <- i - 1;
+            cycles[i] <- cycles[i] - 1;
+            $if (cycles[i] == 0) {
+                $var: uint64 head_idx <- indices[i];
+                $var: uint64 m <- i;
+                $while (m + 1 < n) {
+                    indices[m] <- indices[m + 1];
+                    m <- m + 1;
+                }
+                indices[n - 1] <- head_idx;
+                cycles[i] <- n - i;
+            } $else {
+                $var: uint64 j <- n - cycles[i];
+                $var: uint64 tmp <- indices[i];
+                indices[i] <- indices[j];
+                indices[j] <- tmp;
+                $var: $list[T] row <- [];
+                $var: uint64 p <- 0;
+                $while (p < r) { row.push(xs[indices[p]]); p <- p + 1; }
+                out.push(row);
+                emitted <- true;
+                $break;
+            }
+        }
+        $if (!emitted) { running <- false; }
+        $if ((out.len() % ALGO_YIELD_QUANTUM) == 0 && out.len() > 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: py_combinations[T](xs: &$list[T], r: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (r == 0) {
+        out.push([]);
+        $ret out;
+    }
+    $if (r > n) { $ret out; }
+    $var: $list[uint64] indices <- [];
+    $var: uint64 k <- 0;
+    $while (k < r) { indices.push(k); k <- k + 1; }
+    $while (true) {
+        $var: $list[T] row <- [];
+        $var: uint64 p <- 0;
+        $while (p < r) { row.push(xs[indices[p]]); p <- p + 1; }
+        out.push(row);
+        $var: uint64 i <- r;
+        $var: bool found <- false;
+        $while (i > 0) {
+            i <- i - 1;
+            $if (indices[i] != (i + n - r)) {
+                found <- true;
+                $break;
+            }
+        }
+        $if (!found) { $break; }
+        indices[i] <- indices[i] + 1;
+        $var: uint64 j <- i + 1;
+        $while (j < r) {
+            indices[j] <- indices[j - 1] + 1;
+            j <- j + 1;
+        }
+    }
+    $ret out;
+}
+
+$fn: py_combinations_with_replacement[T](xs: &$list[T], r: uint64) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (r == 0) {
+        out.push([]);
+        $ret out;
+    }
+    $if (n == 0) { $ret out; }
+    $var: $list[uint64] indices <- [];
+    $var: uint64 k <- 0;
+    $while (k < r) { indices.push(0); k <- k + 1; }
+    $while (true) {
+        $var: $list[T] row <- [];
+        $var: uint64 p <- 0;
+        $while (p < r) { row.push(xs[indices[p]]); p <- p + 1; }
+        out.push(row);
+        $var: uint64 i <- r;
+        $var: bool found <- false;
+        $while (i > 0) {
+            i <- i - 1;
+            $if (indices[i] != n - 1) {
+                found <- true;
+                $break;
+            }
+        }
+        $if (!found) { $break; }
+        $var: uint64 next_v <- indices[i] + 1;
+        $var: uint64 j <- i;
+        $while (j < r) {
+            indices[j] <- next_v;
+            j <- j + 1;
+        }
+    }
+    $ret out;
+}
+
+$fn: py_functools_reduce[T, U](xs: &$list[T], init: U, op: $fn(U, T) -> U) -> U {
+    $var: U acc <- init;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        acc <- op(acc, xs[i]);
+        i <- i + 1;
+    }
+    $ret acc;
+}
+
+$fn: py_more_chunked[T](xs: &$list[T], n: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $ret py_batched[T](xs, n);
+}
+
+$fn: py_more_windowed[T](xs: &$list[T], n: uint64, step: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (n == 0 || step == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] wins <- [];
+    $var: uint64 len <- xs.len();
+    $if (n > len) {
+        $ret Result[$list[$list[T]], AlgoError]::Ok(wins);
+    }
+    $var: uint64 i <- 0;
+    $while (i + n <= len) {
+        $var: $list[T] w <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            w.push(xs[i + j]);
+            j <- j + 1;
+        }
+        wins.push(w);
+        i <- i + step;
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(wins);
+}
+
+$fn: py_more_flatten[T](nested: &$list[$list[T]]) -> $list[T] {
+    $ret py_chain[T](nested);
+}
+
+$fn: py_more_unique_everseen[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: T cur <- xs[i];
+        $var: bool seen <- false;
+        $var: uint64 j <- 0;
+        $while (j < out.len()) {
+            $if (out[j] == cur) { seen <- true; $break; }
+            j <- j + 1;
+        }
+        $if (!seen) { out.push(cur); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: py_more_partition[T](xs: &$list[T], pred: $fn(T) -> bool) -> PyPartitionPair[T] {
+    $var: $list[T] f_items <- [];
+    $var: $list[T] t_items <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (pred(xs[i])) {
+            t_items.push(xs[i]);
+        } $else {
+            f_items.push(xs[i]);
+        }
+        i <- i + 1;
+    }
+    $ret PyPartitionPair[T] { falsy: f_items, truthy: t_items };
+}
+
+$fn: py_more_interleave[T](lists: &$list[$list[T]]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 m <- lists.len();
+    $if (m == 0) { $ret out; }
+    $var: uint64 min_len <- lists[0].len();
+    $var: uint64 k <- 1;
+    $while (k < m) {
+        min_len <- algo_min_u64(min_len, lists[k].len());
+        k <- k + 1;
+    }
+    $var: uint64 row <- 0;
+    $while (row < min_len) {
+        $var: uint64 col <- 0;
+        $while (col < m) {
+            out.push(lists[col][row]);
+            col <- col + 1;
+        }
+        row <- row + 1;
+    }
+    $ret out;
+}
+
+$fn: py_more_divide[T](xs: &$list[T], n: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 len <- xs.len();
+    $var: uint64 base_sz <- len / n;
+    $var: uint64 rem <- len % n;
+    $var: uint64 pos <- 0;
+    $var: uint64 b <- 0;
+    $while (b < n) {
+        $var: uint64 take_sz <- base_sz;
+        $if (b < rem) { take_sz <- take_sz + 1; }
+        $var: $list[T] chunk <- [];
+        $var: uint64 j <- 0;
+        $while (j < take_sz) {
+            chunk.push(xs[pos + j]);
+            j <- j + 1;
+        }
+        out.push(chunk);
+        pos <- pos + take_sz;
+        b <- b + 1;
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: _py_add_i64(a: int64, b: int64) -> int64 { $ret a + b; }
+$fn: _py_sq_i64(x: int64) -> int64 { $ret x * x; }
+$fn: _py_lt3(x: int64) -> bool { $ret x < 3; }
+$fn: _py_mod2(x: int64) -> int64 { $ret x % 2; }
+$fn: _py_is_even(x: int64) -> bool { $ret (x % 2) == 0; }
+
+$fn: polyglot_python_itertools_smoke_test() -> bool {
+    $var: $list[int64] nums <- [3, 1, 4, 1, 5];
+    $var: $list[int64] s_asc <- py_sorted_i64(&nums, false);
+    $var: $list[int64] s_dsc <- py_sorted_i64(&nums, true);
+    $var: $list[int64] rev <- py_reversed_i64(&nums);
+    $var: bool ok <- (s_asc[0] == 1) && (s_dsc[0] == 5) && (rev[0] == 5) && (rev[4] == 3);
+
+    $var: $list[$tuple[int64, int64]] en <- py_enumerate_i64(&nums, 10);
+    $var: $list[$tuple[int64, int64]] zp <- py_zip_i64(&[1, 2], &[3, 4, 5]);
+    ok <- ok && (en[0].0 == 10) && (en[0].1 == 3) && (zp.len() == 2);
+    $match: py_zip_strict_i64(&[1, 2], &[3]) {
+        Result[$list[$tuple[int64, int64]], IterError]::Ok(_) => { ok <- false; },
+        Result[$list[$tuple[int64, int64]], IterError]::Err(e) => { ok <- ok && (e == IterError::ERR_ITER_LENGTH_MISMATCH); }
+    }
+
+    ok <- ok && py_all_true(&[true, true]) && py_any_true(&[false, true]);
+    ok <- ok && (py_sum_i64(&nums, 10) == 24) && (py_sum_f64(&[1.0e16, 1.0, -1.0e16], 0.0) == 1.0);
+    $match: py_min_i64(&nums) { Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 1); }, Result[int64, IterError]::Err(_) => { ok <- false; } }
+    $match: py_max_i64(&nums) { Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 5); }, Result[int64, IterError]::Err(_) => { ok <- false; } }
+
+    $var: $list[int64] mp <- py_map_i64(&[2, 3], _py_sq_i64);
+    $var: $list[int64] fp <- py_filter_positive(&[-2, 0, 5, -1, 8]);
+    $var: $list[int64] cnt <- py_count(10, 2, 4);
+    $var: $list[int64] cyc <- py_cycle[int64](&[1, 2], 5);
+    $var: $list[int64] rep <- py_repeat[int64](9, 3);
+    $var: $list[int64] acc <- py_accumulate(&[1, 2, 3, 4], _py_add_i64);
+    ok <- ok && (mp[1] == 9) && (fp.len() == 2) && (cnt[3] == 16) && (cyc[4] == 1) && (rep.len() == 3) && (acc[3] == 10);
+
+    $match: py_batched[int64](&[1, 2, 3, 4, 5], 2) {
+        Result[$list[$list[int64]], AlgoError]::Ok(b) => { ok <- ok && (b.len() == 3) && (py_chain[int64](&b).len() == 5); },
+        Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $var: $list[int64] comp <- py_compress[int64](&[10, 20, 30], &[true, false, true]);
+    $var: $list[int64] dw <- py_dropwhile[int64](&[1, 2, 4, 1], _py_lt3);
+    $var: $list[int64] tw <- py_takewhile[int64](&[1, 2, 4, 1], _py_lt3);
+    $var: $list[int64] ff <- py_filterfalse[int64](&[1, 2, 3, 4], _py_lt3);
+    $var: $list[PyGroupRun[int64]] gr <- py_groupby_runs[int64](&[2, 4, 1, 3, 6], _py_mod2);
+    ok <- ok && (comp.len() == 2) && (dw.len() == 2) && (tw.len() == 2) && (ff[0] == 3) && (gr.len() == 3) && (gr[0].items.len() == 2);
+
+    $match: py_islice[int64](&[0, 1, 2, 3, 4, 5], 1, 6, 2) {
+        Result[$list[int64], AlgoError]::Ok(sl) => { ok <- ok && (sl.len() == 3) && (sl[2] == 5); },
+        Result[$list[int64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (py_pairwise[int64](&[1, 2, 3]).len() == 2) && (py_starmap_add(&[(1, 2), (3, 4)])[1] == 7);
+    ok <- ok && (py_tee_split[int64](&[1, 2], 3).len() == 3) && (py_zip_longest[int64](&[1], &[2, 3], 0)[1].0 == 0);
+    ok <- ok && (py_product[int64, int64](&[1, 2], &[3, 4]).len() == 4);
+    ok <- ok && (py_permutations[int64](&[1, 2, 3], 2).len() == 6)
+        && (py_combinations[int64](&[1, 2, 3, 4], 2).len() == 6)
+        && (py_combinations_with_replacement[int64](&[1, 2, 3], 2).len() == 6);
+    ok <- ok && (py_functools_reduce[int64, int64](&[1, 2, 3], 0, _py_add_i64) == 6);
+
+    $match: py_more_chunked[int64](&[1, 2, 3], 2) {
+        Result[$list[$list[int64]], AlgoError]::Ok(c) => { ok <- ok && (py_more_flatten[int64](&c).len() == 3); },
+        Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: py_more_windowed[int64](&[1, 2, 3, 4, 5], 3, 2) {
+        Result[$list[$list[int64]], AlgoError]::Ok(w) => { ok <- ok && (w.len() == 2) && (w[1][0] == 3); },
+        Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (py_more_unique_everseen[int64](&[1, 2, 1, 3, 2]).len() == 3);
+    $var: PyPartitionPair[int64] mp2 <- py_more_partition[int64](&[1, 2, 3, 4], _py_is_even);
+    ok <- ok && (mp2.falsy.len() == 2) && (mp2.truthy.len() == 2);
+    ok <- ok && (py_more_interleave[int64](&[[1, 2, 3], [10, 20]]).len() == 4);
+    $match: py_more_divide[int64](&[1, 2, 3, 4, 5], 2) {
+        Result[$list[$list[int64]], AlgoError]::Ok(dv) => { ok <- ok && (dv[0].len() == 3) && (dv[1].len() == 2); },
+        Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $ret ok;
+}
+
+$export: $all;

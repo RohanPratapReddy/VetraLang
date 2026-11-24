@@ -1,0 +1,307 @@
+$lang: 6;
+# ============================================================================
+# VETRA DIAGNOSTICS EXTENDED OBSERVABILITY & FUZZING (diag/diag_ext.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: _DiagExtFlightEv {
+    uint64 ts_ns;
+    uint32 kind;
+    int64  value;
+}
+
+$struct: FlightRecorderRing {
+    $list[_DiagExtFlightEv] ring;
+    uint64 capacity;
+    uint64 total_events;
+}
+
+$impl: FlightRecorderRing {
+    $fn: new(cap: uint64) -> FlightRecorderRing {
+        $ret FlightRecorderRing { ring: [], capacity: cap, total_events: 0 };
+    }
+
+    $mtd: record(ts_ns: uint64, kind: uint32, value: int64) -> uint64 {
+        $var: _DiagExtFlightEv ev <- _DiagExtFlightEv { ts_ns: ts_ns, kind: kind, value: value };
+        $if ($cslf.ring.len() < $cslf.capacity) {
+            $cslf.ring.push(ev);
+        } $elif ($cslf.capacity > 0) {
+            $cslf.ring[$cslf.total_events % $cslf.capacity] <- ev;
+        }
+        $cslf.total_events <- $cslf.total_events + 1;
+        $ret $cslf.total_events;
+    }
+}
+
+$struct: OtelTraceSpan {
+    uint64 trace_id;
+    uint64 span_id;
+    uint64 parent_span_id;
+    uint64 start_ns;
+    uint64 end_ns;
+    uint32 status_code;
+}
+
+$impl: OtelTraceSpan {
+    $fn: start(trace_id: uint64, span_id: uint64, parent_id: uint64, now_ns: uint64) -> OtelTraceSpan {
+        $ret OtelTraceSpan {
+            trace_id: trace_id,
+            span_id: span_id,
+            parent_span_id: parent_id,
+            start_ns: now_ns,
+            end_ns: 0,
+            status_code: 0,
+        };
+    }
+
+    $mtd: finish(now_ns: uint64, status: uint32) -> uint64 {
+        $cslf.end_ns <- now_ns;
+        $cslf.status_code <- status;
+        $if ($cslf.end_ns >= $cslf.start_ns) { $ret $cslf.end_ns - $cslf.start_ns; }
+        $ret 0;
+    }
+}
+
+$struct: OtelMetricHistogram {
+    uint64 count;
+    float64 sum_val;
+    float64 min_val;
+    float64 max_val;
+}
+
+$impl: OtelMetricHistogram {
+    $fn: new() -> OtelMetricHistogram {
+        $ret OtelMetricHistogram { count: 0, sum_val: 0.0, min_val: 0.0, max_val: 0.0 };
+    }
+
+    $mtd: observe(v: float64) -> uint64 {
+        $if ($cslf.count == 0) {
+            $cslf.min_val <- v;
+            $cslf.max_val <- v;
+        } $else {
+            $if (v < $cslf.min_val) { $cslf.min_val <- v; }
+            $if (v > $cslf.max_val) { $cslf.max_val <- v; }
+        }
+        $cslf.sum_val <- $cslf.sum_val + v;
+        $cslf.count <- $cslf.count + 1;
+        $ret $cslf.count;
+    }
+}
+
+$struct: CoverageBitmapTracker {
+    $list[uint8] edges;
+    uint64 unique_edges;
+}
+
+$impl: CoverageBitmapTracker {
+    $fn: new(size: uint64) -> CoverageBitmapTracker {
+        $var: $list[uint8] e <- [];
+        $var: uint64 i <- 0;
+        $while (i < size) { e.push(0); i <- i + 1; }
+        $ret CoverageBitmapTracker { edges: e, unique_edges: 0 };
+    }
+
+    $mtd: hit_edge(edge_id: uint64) -> bool {
+        $if ($cslf.edges.len() == 0) { $ret false; }
+        $var: uint64 idx <- edge_id % $cslf.edges.len();
+        $var: bool is_new <- $cslf.edges[idx] == 0;
+        $if (is_new) { $cslf.unique_edges <- $cslf.unique_edges + 1; }
+        $if ($cslf.edges[idx] < 255) { $cslf.edges[idx] <- $cslf.edges[idx] + 1; }
+        $ret is_new;
+    }
+}
+
+$struct: FuzzCorpusMutator {
+    uint64 rng_state;
+    uint64 mutations;
+}
+
+$impl: FuzzCorpusMutator {
+    $fn: new(seed: uint64) -> FuzzCorpusMutator {
+        $ret FuzzCorpusMutator { rng_state: seed | 1, mutations: 0 };
+    }
+
+    $mtd: flip_bit(buf: $list[uint8]) -> $list[uint8] {
+        $if (buf.len() == 0) { $ret buf; }
+        $cslf.rng_state <- ($cslf.rng_state * 6364136223846793005) + 1;
+        $var: uint64 idx <- $cslf.rng_state % buf.len();
+        $var: uint8 bit <- (1 << (($cslf.rng_state >> 8) % 8)) $as uint8;
+        buf[idx] <- buf[idx] ^ bit;
+        $cslf.mutations <- $cslf.mutations + 1;
+        $ret buf;
+    }
+}
+
+$struct: StructuredLogRingBuffer {
+    $list[str] lines;
+    uint64 capacity;
+    uint64 dropped;
+}
+
+$impl: StructuredLogRingBuffer {
+    $fn: new(cap: uint64) -> StructuredLogRingBuffer {
+        $ret StructuredLogRingBuffer { lines: [], capacity: cap, dropped: 0 };
+    }
+
+    $mtd: append(line: str) -> uint64 {
+        $if ($cslf.lines.len() < $cslf.capacity) {
+            $cslf.lines.push(line);
+        } $else {
+            $cslf.dropped <- $cslf.dropped + 1;
+        }
+        $ret $cslf.lines.len();
+    }
+}
+
+$struct: MetricsAlertRuleEngine {
+    float64 threshold;
+    uint32  consecutive_breaches;
+    uint32  required_breaches;
+    bool    firing;
+}
+
+$impl: MetricsAlertRuleEngine {
+    $fn: new(threshold: float64, req: uint32) -> MetricsAlertRuleEngine {
+        $ret MetricsAlertRuleEngine { threshold: threshold, consecutive_breaches: 0, required_breaches: req, firing: false };
+    }
+
+    $mtd: evaluate(sample: float64) -> bool {
+        $if (sample > $cslf.threshold) {
+            $cslf.consecutive_breaches <- $cslf.consecutive_breaches + 1;
+            $if ($cslf.consecutive_breaches >= $cslf.required_breaches) { $cslf.firing <- true; }
+        } $else {
+            $cslf.consecutive_breaches <- 0;
+            $cslf.firing <- false;
+        }
+        $ret $cslf.firing;
+    }
+}
+
+$struct: CallGraphProfiler {
+    $list[uint64] caller_ids;
+    $list[uint64] callee_ids;
+    $list[uint64] call_counts;
+}
+
+$impl: CallGraphProfiler {
+    $fn: new() -> CallGraphProfiler {
+        $ret CallGraphProfiler { caller_ids: [], callee_ids: [], call_counts: [] };
+    }
+
+    $mtd: record_edge(caller: uint64, callee: uint64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.caller_ids.len()) {
+            $if ($cslf.caller_ids[i] == caller && $cslf.callee_ids[i] == callee) {
+                $cslf.call_counts[i] <- $cslf.call_counts[i] + 1;
+                $ret $cslf.call_counts[i];
+            }
+            i <- i + 1;
+        }
+        $cslf.caller_ids.push(caller);
+        $cslf.callee_ids.push(callee);
+        $cslf.call_counts.push(1);
+        $ret 1;
+    }
+}
+
+$struct: MemoryLeakDetectorTable {
+    $list[uint64] live_ptrs;
+    $list[uint64] live_sizes;
+}
+
+$impl: MemoryLeakDetectorTable {
+    $fn: new() -> MemoryLeakDetectorTable {
+        $ret MemoryLeakDetectorTable { live_ptrs: [], live_sizes: [] };
+    }
+
+    $mtd: on_alloc(ptr: uint64, sz: uint64) -> uint64 {
+        $cslf.live_ptrs.push(ptr);
+        $cslf.live_sizes.push(sz);
+        $ret $cslf.live_ptrs.len();
+    }
+
+    $mtd: on_free(ptr: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.live_ptrs.len()) {
+            $if ($cslf.live_ptrs[i] == ptr && $cslf.live_sizes[i] > 0) {
+                $cslf.live_sizes[i] <- 0;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: leaked_bytes() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.live_sizes.len()) {
+            total <- total + $cslf.live_sizes[i];
+            i <- i + 1;
+        }
+        $ret total;
+    }
+}
+
+$struct: AssertionDiffFormatter {
+    int64 expected;
+    int64 actual;
+}
+
+$impl: AssertionDiffFormatter {
+    $fn: new(exp: int64, act: int64) -> AssertionDiffFormatter {
+        $ret AssertionDiffFormatter { expected: exp, actual: act };
+    }
+
+    $mtd: delta() -> int64 { $ret $cslf.actual - $cslf.expected; }
+    $mtd: is_equal() -> bool { $ret $cslf.expected == $cslf.actual; }
+}
+
+$struct: BenchmarkStatsSummary {
+    uint64 iterations;
+    uint64 total_ns;
+    uint64 min_ns;
+    uint64 max_ns;
+}
+
+$impl: BenchmarkStatsSummary {
+    $fn: new() -> BenchmarkStatsSummary {
+        $ret BenchmarkStatsSummary { iterations: 0, total_ns: 0, min_ns: 0, max_ns: 0 };
+    }
+
+    $mtd: add_sample(ns: uint64) -> uint64 {
+        $if ($cslf.iterations == 0) {
+            $cslf.min_ns <- ns;
+            $cslf.max_ns <- ns;
+        } $else {
+            $if (ns < $cslf.min_ns) { $cslf.min_ns <- ns; }
+            $if (ns > $cslf.max_ns) { $cslf.max_ns <- ns; }
+        }
+        $cslf.total_ns <- $cslf.total_ns + ns;
+        $cslf.iterations <- $cslf.iterations + 1;
+        $ret $cslf.iterations;
+    }
+
+    $mtd: mean_ns() -> uint64 {
+        $if ($cslf.iterations == 0) { $ret 0; }
+        $ret $cslf.total_ns / $cslf.iterations;
+    }
+}
+
+$fn: diag_diag_ext_smoke_test() -> bool {
+    $var: FlightRecorderRing fr <- FlightRecorderRing::new(4);
+    $if (fr.record(100, 1, 42) != 1) { $ret false; }
+
+    $var: CoverageBitmapTracker cov <- CoverageBitmapTracker::new(16);
+    $if (!cov.hit_edge(5) || cov.hit_edge(5) || cov.unique_edges != 1) { $ret false; }
+
+    $var: MemoryLeakDetectorTable mld <- MemoryLeakDetectorTable::new();
+    mld.on_alloc(0x1000, 64);
+    mld.on_alloc(0x2000, 128);
+    mld.on_free(0x1000);
+    $if (mld.leaked_bytes() != 128) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

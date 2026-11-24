@@ -1,0 +1,387 @@
+$lang: 6;
+# ============================================================================
+# VETRA MEMORY CORE KERNEL (mem/core.vtra — $std::mem::core)
+# Specs:
+#   docs/std/core/std-mem-library.md
+#   docs/std/core/std-memory-ops-and-casting-library.md
+#   docs/std/core/std-memory-resources-library.md
+# ============================================================================
+
+$const: uint64 MEM_CACHE_LINE_BYTES   <- 64;
+$const: uint64 MEM_PAGE_BYTES         <- 4096;
+$const: uint64 MEM_HUGEPAGE_2M_BYTES  <- 2097152;
+$const: uint64 MEM_DEFAULT_ALIGN      <- 16;
+$const: uint64 MEM_MIN_BUDDY_SIZE     <- 64;
+$const: uint32 MEM_POISON_BYTE        <- 221;
+$const: uint64 MEM_MAX_ISIZE          <- 9223372036854775807;
+
+# ============================================================================
+# SECTION 1: REGISTERED ERROR BANDS (core.vtra exclusive)
+# ============================================================================
+
+@error_band("E13960..E13979")
+$enum: MemError : uint16 {
+    ERR_MEM_INVALID_BUDDY_BOUNDS       = 13960,
+    ERR_MEM_INVALID_ALIGNMENT          = 13961,
+    ERR_MEM_ALLOCATOR_OUT_OF_MEMORY    = 13962,
+    ERR_MEM_DMA_PAGE_LOCK_FAILED       = 13963,
+    ERR_MEM_INVALID_STACK_MARKER       = 13964,
+    ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR = 13965,
+    ERR_MEM_SHARED_REFCOUNT_OVERFLOW   = 13966,
+    ERR_MEM_DMA_BUS_ADDR_UNAVAILABLE   = 13967,
+    ERR_MEM_HEAP_CORRUPTION            = 13968,
+    ERR_MEM_LEAK_DETECTED              = 13969,
+    ERR_MEM_TIER_UNAVAILABLE           = 13970,
+    ERR_MEM_POOL_INTEGRITY             = 13971,
+    ERR_MEM_ZERO_SIZE_FORBIDDEN        = 13972,
+    ERR_MEM_SLAB_EXHAUSTED             = 13973,
+    ERR_MEM_BUDDY_ALREADY_FREE         = 13974,
+    ERR_MEM_REGION_TOO_SMALL           = 13975
+}
+
+@error_band("E13240..E13259")
+$enum: MemOpErrorKind : uint16 {
+    ERR_MEMOP_ALIGNMENT       = 13240,
+    ERR_MEMOP_OUT_OF_RANGE    = 13241,
+    ERR_MEMOP_LAYOUT_INVALID  = 13242,
+    ERR_MEMOP_OVERLAP         = 13243,
+    ERR_MEMOP_BORROW_CONFLICT = 13244,
+    ERR_MEMOP_BAD_CAST        = 13245,
+    ERR_MEMOP_INVALID_ARGUMENT = 13246,
+    ERR_MEMOP_VMEM_SYSTEM     = 13247,
+    ERR_MEMOP_PROTECTION      = 13248,
+    ERR_MEMOP_PIN_LIMIT       = 13249,
+    ERR_MEMOP_LENGTH_MISMATCH = 13250
+}
+
+@error_band("E13350..E13364")
+$enum: CastErrorKind : uint16 {
+    ERR_CAST_OVERFLOW           = 13350,
+    ERR_CAST_UNDERFLOW          = 13351,
+    ERR_CAST_SIGN_LOSS          = 13352,
+    ERR_CAST_PRECISION_LOSS     = 13353,
+    ERR_CAST_NAN_OR_INFINITY    = 13354,
+    ERR_CAST_INVALID_ENUM_TAG   = 13355,
+    ERR_CAST_ALIGNMENT_MISMATCH = 13356,
+    ERR_CAST_SIZE_NOT_DIVISIBLE = 13357,
+    ERR_CAST_CAPABILITY_DENIED  = 13358,
+    ERR_CAST_PROVENANCE_INVALID = 13359
+}
+
+@error_band("E14480..E14499")
+$enum: MemResError : uint16 {
+    ERR_MEMRES_BAD_ALLOC                 = 14480,
+    ERR_MEMRES_BAD_ARRAY_NEW_LENGTH      = 14481,
+    ERR_MEMRES_RESOURCE_MISMATCH_DEALLOC = 14482,
+    ERR_MEMRES_ALIGNMENT_NOT_POW2        = 14483,
+    ERR_MEMRES_NOT_SHARED_OWNED          = 14484,
+    ERR_MEMRES_DANGLING_UPSTREAM         = 14485,
+    ERR_MEMRES_SIZE_OVERFLOW             = 14486,
+    ERR_MEMRES_OUT_OF_RANGE              = 14487,
+    ERR_MEMRES_REFCOUNT_OVERFLOW         = 14488,
+    ERR_MEMRES_WOULD_BLOCK               = 14489,
+    ERR_MEMRES_TIER_UNAVAILABLE          = 14490,
+    ERR_MEMRES_TIER_NOT_ADDRESSABLE      = 14491,
+    ERR_MEMRES_THREAD_CONFINED           = 14492
+}
+
+# ============================================================================
+# SECTION 2: $vmem TIERS, LAYOUT, STATS & ALIGNMENT PRIMITIVES
+# ============================================================================
+
+$enum: MemVmemTier : uint8 {
+    Tier0Cache   = 0,
+    Tier1Vram    = 1,
+    Tier2Dram    = 2,
+    Tier3Cxl     = 3,
+    Tier4Zram    = 4,
+    Tier5Storage = 5
+}
+
+$enum: MemAllocatorKind : uint8 {
+    Arena      = 0,
+    Slab       = 1,
+    Pool       = 2,
+    Buddy      = 3,
+    Bump       = 4,
+    Tlsf       = 5,
+    TieredVmem = 6,
+    Monotonic  = 7,
+    UnsyncPool = 8,
+    SyncPool   = 9
+}
+
+$fn: mem_is_power_of_two(x: uint64) -> bool {
+    $if (x == 0) {
+        $ret false;
+    }
+    $ret (x & (x - 1)) == 0;
+}
+
+$fn: mem_align_up(addr: uint64, align: uint64) -> uint64 {
+    $if (align <= 1) {
+        $ret addr;
+    }
+    $if (mem_is_power_of_two(align)) {
+        $var: uint64 mask <- align - 1;
+        $ret (addr + mask) & (mask ^ 18446744073709551615);
+    }
+    $var: uint64 rem <- addr % align;
+    $if (rem == 0) {
+        $ret addr;
+    }
+    $ret addr + (align - rem);
+}
+
+$fn: mem_align_down(addr: uint64, align: uint64) -> uint64 {
+    $if (align <= 1) {
+        $ret addr;
+    }
+    $if (mem_is_power_of_two(align)) {
+        $var: uint64 mask <- align - 1;
+        $ret addr & (mask ^ 18446744073709551615);
+    }
+    $ret addr - (addr % align);
+}
+
+$fn: mem_next_pow2(x: uint64) -> uint64 {
+    $if (x <= 1) {
+        $ret 1;
+    }
+    $var: uint64 p <- 1;
+    $while (p < x && p < 9223372036854775808) {
+        p <- p * 2;
+    }
+    $ret p;
+}
+
+$fn: mem_error_code(err: MemError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: mem_tier_latency_ns(tier: MemVmemTier) -> uint64 {
+    $match: tier {
+        MemVmemTier::Tier0Cache   => { $ret 2; },
+        MemVmemTier::Tier1Vram    => { $ret 35; },
+        MemVmemTier::Tier2Dram    => { $ret 65; },
+        MemVmemTier::Tier3Cxl     => { $ret 180; },
+        MemVmemTier::Tier4Zram    => { $ret 950; },
+        MemVmemTier::Tier5Storage => { $ret 15000; }
+    }
+}
+
+$struct: MemLayout {
+    uint64 size;
+    uint64 align;
+}
+
+$impl: MemLayout {
+    $fn: new(size: uint64, align: uint64) -> Result[MemLayout, MemError] {
+        $if (!mem_is_power_of_two(align)) {
+            $ret Result[MemLayout, MemError]::Err(MemError::ERR_MEM_INVALID_ALIGNMENT);
+        }
+        $var: uint64 padded <- mem_align_up(size, align);
+        $if (padded > MEM_MAX_ISIZE) {
+            $ret Result[MemLayout, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+        }
+        $ret Result[MemLayout, MemError]::Ok(MemLayout {
+            size: size,
+            align: align
+        });
+    }
+
+    $mtd: pad_to_align() -> uint64 {
+        $ret mem_align_up($cslf.size, $cslf.align);
+    }
+
+    $mtd: array_layout(count: uint64) -> Result[MemLayout, MemError] {
+        $var: uint64 stride <- $cslf.pad_to_align();
+        $if (count > 0 && stride > (MEM_MAX_ISIZE / count)) {
+            $ret Result[MemLayout, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+        }
+        $ret MemLayout::new(stride * count, $cslf.align);
+    }
+}
+
+$struct: MemStats {
+    uint64  allocations;
+    uint64  deallocations;
+    uint64  failed_allocations;
+    uint64  bytes_in_use;
+    uint64  bytes_high_water;
+    uint64  bytes_reserved;
+    uint64  live_objects;
+    float64 fragmentation_index;
+}
+
+$impl: MemStats {
+    $fn: zero(reserved_bytes: uint64) -> MemStats {
+        $ret MemStats {
+            allocations: 0,
+            deallocations: 0,
+            failed_allocations: 0,
+            bytes_in_use: 0,
+            bytes_high_water: 0,
+            bytes_reserved: reserved_bytes,
+            live_objects: 0,
+            fragmentation_index: 0.0
+        };
+    }
+
+    $mtd: record_alloc(bytes: uint64) -> void {
+        $cslf.allocations <- $cslf.allocations + 1;
+        $cslf.bytes_in_use <- $cslf.bytes_in_use + bytes;
+        $cslf.live_objects <- $cslf.live_objects + 1;
+        $if ($cslf.bytes_in_use > $cslf.bytes_high_water) {
+            $cslf.bytes_high_water <- $cslf.bytes_in_use;
+        }
+    }
+
+    $mtd: record_free(bytes: uint64) -> void {
+        $cslf.deallocations <- $cslf.deallocations + 1;
+        $if ($cslf.bytes_in_use >= bytes) {
+            $cslf.bytes_in_use <- $cslf.bytes_in_use - bytes;
+        } $else {
+            $cslf.bytes_in_use <- 0;
+        }
+        $if ($cslf.live_objects > 0) {
+            $cslf.live_objects <- $cslf.live_objects - 1;
+        }
+    }
+
+    $mtd: record_fail() -> void {
+        $cslf.failed_allocations <- $cslf.failed_allocations + 1;
+    }
+
+    $mtd: update_fragmentation(largest_free: uint64, total_free: uint64) -> float64 {
+        $if (total_free == 0) {
+            $cslf.fragmentation_index <- 0.0;
+            $ret 0.0;
+        }
+        $var: float64 ratio <- (largest_free as float64) / (total_free as float64);
+        $var: float64 frag <- 1.0 - ratio;
+        $if (frag < 0.0) {
+            frag <- 0.0;
+        }
+        $cslf.fragmentation_index <- frag;
+        $ret frag;
+    }
+}
+
+$struct: MemTierPolicy {
+    MemVmemTier tier;
+    bool        numa_local;
+    bool        huge_pages;
+    bool        zero_on_free;
+}
+
+$impl: MemTierPolicy {
+    $fn: dram_default() -> MemTierPolicy {
+        $ret MemTierPolicy {
+            tier: MemVmemTier::Tier2Dram,
+            numa_local: true,
+            huge_pages: false,
+            zero_on_free: false
+        };
+    }
+
+    $fn: cache_scratch() -> MemTierPolicy {
+        $ret MemTierPolicy {
+            tier: MemVmemTier::Tier0Cache,
+            numa_local: true,
+            huge_pages: false,
+            zero_on_free: true
+        };
+    }
+}
+
+$struct: MemAllocResult {
+    uint64      addr;
+    uint64      size;
+    uint64      align;
+    MemVmemTier tier;
+}
+
+# ============================================================================
+# SECTION 3: ALLOCATOR LIFECYCLE STATE MACHINE ($stmac)
+# ============================================================================
+
+$struct: $state_mem_uninit {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_mem_ready {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_mem_allocating {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_mem_coalescing {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_mem_exhausted {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_mem_released {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$stmac: ($name <- "mem_allocator_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_mem_uninit;
+
+    $transition: ($from <- &$state_mem_uninit, $to <- &$state_mem_ready, $guard <- (backing_region_mapped == true)) {
+        $current_state <- &$state_mem_ready;
+    }
+    $transition: ($from <- &$state_mem_ready, $to <- &$state_mem_allocating, $guard <- (alloc_request_valid == true)) {
+        $current_state <- &$state_mem_allocating;
+    }
+    $transition: ($from <- &$state_mem_allocating, $to <- &$state_mem_ready, $guard <- (block_assigned == true)) {
+        $current_state <- &$state_mem_ready;
+    }
+    $transition: ($from <- &$state_mem_allocating, $to <- &$state_mem_exhausted, $guard <- (capacity_exceeded == true)) {
+        $current_state <- &$state_mem_exhausted;
+    }
+    $transition: ($from <- &$state_mem_ready, $to <- &$state_mem_coalescing, $guard <- (block_released == true)) {
+        $current_state <- &$state_mem_coalescing;
+    }
+    $transition: ($from <- &$state_mem_coalescing, $to <- &$state_mem_ready, $guard <- (merge_complete == true)) {
+        $current_state <- &$state_mem_ready;
+    }
+    $transition: ($from <- &$state_mem_exhausted, $to <- &$state_mem_coalescing, $guard <- (reclaim_triggered == true)) {
+        $current_state <- &$state_mem_coalescing;
+    }
+    $transition: ($from <- &$state_mem_ready, $to <- &$state_mem_released, $guard <- (arena_reset_or_drop == true)) {
+        $current_state <- &$state_mem_released;
+    }
+}
+
+$fn: mem_core_smoke_test() -> bool {
+    $var: bool p1 <- mem_is_power_of_two(64);
+    $var: bool p2 <- !mem_is_power_of_two(48);
+    $var: uint64 u <- mem_align_up(65, 64);
+    $var: uint64 d <- mem_align_down(127, 64);
+    $var: Result[MemLayout, MemError] lay <- MemLayout::new(24, 16);
+    $var: MemStats st <- MemStats::zero(4096);
+    st.record_alloc(128);
+    $var: bool code_ok <- mem_error_code(MemError::ERR_MEM_INVALID_BUDDY_BOUNDS) == 13960;
+    $var: bool tier_ok <- mem_tier_latency_ns(MemVmemTier::Tier0Cache) < mem_tier_latency_ns(MemVmemTier::Tier2Dram);
+    $ret p1 && p2 && (u == 128) && (d == 64) && lay.is_ok() && (st.bytes_in_use == 128) && code_ok && tier_ok;
+}
+
+$export: $all;

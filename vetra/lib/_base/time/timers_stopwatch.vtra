@@ -1,0 +1,322 @@
+$lang: 6;
+# ============================================================================
+# TIMERS, STOPWATCHES, WHEELS & RATE LIMIT TICKERS (time/timers_stopwatch.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-time-library.md (§8)
+# ============================================================================
+
+$import: ./core;
+
+$struct: Stopwatch {
+    uint64 started_ns;
+    uint64 accumulated_ns;
+    uint64 last_lap_ns;
+    bool   running;
+}
+
+$impl: Stopwatch {
+    $fn: new() -> Stopwatch {
+        $ret Stopwatch { started_ns: 0, accumulated_ns: 0, last_lap_ns: 0, running: false };
+    }
+
+    $mtd: start(now_ns: uint64) -> void {
+        $cslf.started_ns <- now_ns;
+        $cslf.accumulated_ns <- 0;
+        $cslf.last_lap_ns <- 0;
+        $cslf.running <- true;
+    }
+
+    $mtd: stop(now_ns: uint64) -> TimeDuration {
+        $if ($cslf.running && now_ns >= $cslf.started_ns) {
+            $cslf.accumulated_ns <- $cslf.accumulated_ns + (now_ns - $cslf.started_ns);
+        }
+        $cslf.running <- false;
+        $ret TimeDuration::from_nanos($cslf.accumulated_ns);
+    }
+
+    $mtd: resume(now_ns: uint64) -> void {
+        $if (!$cslf.running) {
+            $cslf.started_ns <- now_ns;
+            $cslf.running <- true;
+        }
+    }
+
+    $mtd: elapsed(now_ns: uint64) -> TimeDuration {
+        $var: uint64 total <- $cslf.accumulated_ns;
+        $if ($cslf.running && now_ns >= $cslf.started_ns) {
+            total <- total + (now_ns - $cslf.started_ns);
+        }
+        $ret TimeDuration::from_nanos(total);
+    }
+
+    $mtd: lap(now_ns: uint64) -> TimeDuration {
+        $var: uint64 total <- $cslf.elapsed(now_ns).as_nanos();
+        $var: uint64 delta <- 0;
+        $if (total >= $cslf.last_lap_ns) {
+            delta <- total - $cslf.last_lap_ns;
+        }
+        $cslf.last_lap_ns <- total;
+        $ret TimeDuration::from_nanos(delta);
+    }
+}
+
+$struct: DeadlineTimer {
+    uint64 deadline_ns;
+    bool   cancelled;
+}
+
+$impl: DeadlineTimer {
+    $fn: from_instant(when: TimeInstant) -> DeadlineTimer {
+        $ret DeadlineTimer { deadline_ns: when.nanos(), cancelled: false };
+    }
+
+    $fn: from_duration(now_ns: uint64, d: TimeDuration) -> DeadlineTimer {
+        $ret DeadlineTimer { deadline_ns: now_ns + d.as_nanos(), cancelled: false };
+    }
+
+    $mtd: is_expired(now_ns: uint64) -> bool {
+        $ret !$cslf.cancelled && now_ns >= $cslf.deadline_ns;
+    }
+
+    $mtd: remaining(now_ns: uint64) -> TimeDuration {
+        $if ($cslf.cancelled || now_ns >= $cslf.deadline_ns) {
+            $ret TimeDuration::zero();
+        }
+        $ret TimeDuration::from_nanos($cslf.deadline_ns - now_ns);
+    }
+
+    $mtd: cancel() -> void {
+        $cslf.cancelled <- true;
+    }
+
+    $mtd: check_wait(now_ns: uint64) -> Result[void, TimeError] {
+        $if ($cslf.cancelled) {
+            $ret Result[void, TimeError]::Err(TimeError::ERR_TIME_CANCELLED);
+        }
+        $if (now_ns >= $cslf.deadline_ns) {
+            $ret Result[void, TimeError]::Err(TimeError::ERR_TIME_TIMED_OUT);
+        }
+        $ret Result[void, TimeError]::Ok(void);
+    }
+}
+
+$struct: _TimTmrWheelNode {
+    uint64 handle_id;
+    uint64 fire_ns;
+    uint64 task_token;
+    bool   active;
+}
+
+$struct: HierarchicalTimerWheel {
+    uint64                  tick_resolution_ns;
+    uint32                  wheel_levels;
+    uint64                  current_tick_ns;
+    uint64                  next_handle_id;
+    $list[_TimTmrWheelNode] nodes;
+}
+
+$impl: HierarchicalTimerWheel {
+    $fn: new(tick_res_ns: uint64, levels: uint32) -> HierarchicalTimerWheel {
+        $var: uint64 res <- tick_res_ns;
+        $if (res == 0) { res <- TIME_NS_PER_MS; }
+        $var: uint32 lvls <- levels;
+        $if (lvls == 0 || lvls > 11) { lvls <- TIME_DEFAULT_WHEEL_LEVELS; }
+        $ret HierarchicalTimerWheel {
+            tick_resolution_ns: res,
+            wheel_levels: lvls,
+            current_tick_ns: 0,
+            next_handle_id: 1,
+            nodes: []
+        };
+    }
+
+    $mtd: schedule_at(when_ns: uint64, task_token: uint64) -> uint64 {
+        $var: uint64 hid <- $cslf.next_handle_id;
+        $cslf.next_handle_id <- $cslf.next_handle_id + 1;
+        $cslf.nodes.push(_TimTmrWheelNode {
+            handle_id: hid,
+            fire_ns: when_ns,
+            task_token: task_token,
+            active: true
+        });
+        $ret hid;
+    }
+
+    $mtd: schedule_after(delay: TimeDuration, task_token: uint64) -> uint64 {
+        $ret $cslf.schedule_at($cslf.current_tick_ns + delay.as_nanos(), task_token);
+    }
+
+    $mtd: cancel(handle_id: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].active && $cslf.nodes[i].handle_id == handle_id) {
+                $cslf.nodes[i].active <- false;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: advance_to(now_ns: uint64) -> $list[uint64] {
+        $var: $list[uint64] fired <- [];
+        $if (now_ns < $cslf.current_tick_ns) { $ret fired; }
+        $cslf.current_tick_ns <- now_ns;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].active && $cslf.nodes[i].fire_ns <= now_ns) {
+                $cslf.nodes[i].active <- false;
+                fired.push($cslf.nodes[i].task_token);
+            }
+            i <- i + 1;
+        }
+        $ret fired;
+    }
+
+    $mtd: next_expiry() -> Option[uint64] {
+        $var: bool has_min <- false;
+        $var: uint64 best <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].active) {
+                $if (!has_min || $cslf.nodes[i].fire_ns < best) {
+                    best <- $cslf.nodes[i].fire_ns;
+                    has_min <- true;
+                }
+            }
+            i <- i + 1;
+        }
+        $if (!has_min) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some(best);
+    }
+
+    $mtd: active_count() -> uint64 {
+        $var: uint64 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].active) { c <- c + 1; }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+}
+
+$struct: RateLimiterTicker {
+    uint64 interval_ns;
+    uint32 burst;
+    uint32 available;
+    uint64 last_tick_ns;
+}
+
+$impl: RateLimiterTicker {
+    $fn: new(interval_ns: uint64, burst: uint32) -> RateLimiterTicker {
+        $var: uint64 iv <- interval_ns;
+        $if (iv == 0) { iv <- 1000000; }
+        $ret RateLimiterTicker {
+            interval_ns: iv,
+            burst: burst,
+            available: burst,
+            last_tick_ns: 0
+        };
+    }
+
+    $mtd: try_tick(now_ns: uint64) -> bool {
+        $if ($cslf.last_tick_ns == 0) {
+            $cslf.last_tick_ns <- now_ns;
+        } $elif (now_ns > $cslf.last_tick_ns) {
+            $var: uint64 ticks <- (now_ns - $cslf.last_tick_ns) / $cslf.interval_ns;
+            $if (ticks > 0) {
+                $var: uint64 nxt <- ($cslf.available as uint64) + ticks;
+                $if (nxt > ($cslf.burst as uint64)) { nxt <- $cslf.burst as uint64; }
+                $cslf.available <- nxt as uint32;
+                $cslf.last_tick_ns <- $cslf.last_tick_ns + ticks * $cslf.interval_ns;
+            }
+        }
+        $if ($cslf.available == 0) { $ret false; }
+        $cslf.available <- $cslf.available - 1;
+        $ret true;
+    }
+}
+
+$struct: PeriodicInterval {
+    uint64 period_ns;
+    uint64 next_tick_ns;
+    bool   skip_missed;
+}
+
+$impl: PeriodicInterval {
+    $fn: new(start_ns: uint64, period_ns: uint64, skip_missed: bool) -> PeriodicInterval {
+        $var: uint64 p <- period_ns;
+        $if (p == 0) { p <- 1000000; }
+        $ret PeriodicInterval { period_ns: p, next_tick_ns: start_ns + p, skip_missed: skip_missed };
+    }
+
+    $mtd: poll_tick(now_ns: uint64) -> uint64 {
+        $if (now_ns < $cslf.next_tick_ns) { $ret 0; }
+        $var: uint64 fired <- 1 + (now_ns - $cslf.next_tick_ns) / $cslf.period_ns;
+        $if ($cslf.skip_missed) {
+            $cslf.next_tick_ns <- $cslf.next_tick_ns + fired * $cslf.period_ns;
+            $ret 1;
+        }
+        $cslf.next_tick_ns <- $cslf.next_tick_ns + $cslf.period_ns;
+        $ret 1;
+    }
+}
+
+$struct: AdaptiveSpinSleep {
+    uint64 spin_threshold_ns;
+    uint64 yield_threshold_ns;
+    uint64 spin_count;
+}
+
+$impl: AdaptiveSpinSleep {
+    $fn: new(spin_thresh_ns: uint64, yield_thresh_ns: uint64) -> AdaptiveSpinSleep {
+        $ret AdaptiveSpinSleep {
+            spin_threshold_ns: spin_thresh_ns,
+            yield_threshold_ns: yield_thresh_ns,
+            spin_count: 0
+        };
+    }
+
+    $mtd: select_strategy(remaining_ns: uint64) -> uint8 {
+        $if (remaining_ns <= $cslf.spin_threshold_ns) {
+            $cslf.spin_count <- $cslf.spin_count + 1;
+            $ret 0;  # spin wait
+        }
+        $if (remaining_ns <= $cslf.yield_threshold_ns) {
+            $ret 1;  # cooperative $yield
+        }
+        $ret 2;      # park on timer wheel
+    }
+}
+
+$fn: time_timers_stopwatch_smoke_test() -> bool {
+    $var: Stopwatch sw <- Stopwatch::new();
+    sw.start(1000);
+    $var: TimeDuration lap1 <- sw.lap(1500);
+    $var: TimeDuration stopped <- sw.stop(2500);
+
+    $var: DeadlineTimer dt <- DeadlineTimer::from_duration(1000, TimeDuration::from_millis(5));
+    $var: bool dt_ok <- !dt.is_expired(2000) && dt.is_expired(6000000);
+
+    $var: HierarchicalTimerWheel wheel <- HierarchicalTimerWheel::new(1000000, 6);
+    $var: uint64 h1 <- wheel.schedule_after(TimeDuration::from_millis(2), 101);
+    $var: uint64 h2 <- wheel.schedule_after(TimeDuration::from_millis(5), 202);
+    $var: bool c_ok <- wheel.cancel(h2);
+    $var: $list[uint64] fired <- wheel.advance_to(3000000);
+
+    $var: RateLimiterTicker rlt <- RateLimiterTicker::new(1000000, 2);
+    $var: bool t1 <- rlt.try_tick(1000);
+    $var: bool t2 <- rlt.try_tick(1000);
+    $var: bool t3 <- rlt.try_tick(1000);
+
+    $var: PeriodicInterval piv <- PeriodicInterval::new(0, 1000, true);
+    $var: uint64 pt <- piv.poll_tick(3500);
+    $var: AdaptiveSpinSleep ass <- AdaptiveSpinSleep::new(50000, 200000);
+
+    $ret lap1.as_nanos() == 500 && stopped.as_nanos() == 1500 && dt_ok
+        && c_ok && fired.len() == 1 && fired[0] == 101 && wheel.active_count() == 0
+        && t1 && t2 && !t3 && pt == 1 && piv.next_tick_ns == 4000
+        && ass.select_strategy(10000) == 0 && ass.select_strategy(500000) == 2;
+}
+
+$export: $all;

@@ -1,0 +1,486 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA DEBUGGER, REDACTION, PROFILER & BENCHMARKING (diag/debug_profiler.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$enum: DiagRedactMode : uint8 {
+    Off      <- 0,
+    Standard <- 1,
+    Strict   <- 2
+}
+
+$enum: DiagComplexityClass : uint8 {
+    ConstO1  <- 0,
+    LogN     <- 1,
+    LinearN  <- 2,
+    NLogN    <- 3,
+    QuadN2   <- 4
+}
+
+$struct: BreakpointTable {
+    $list[uint32] ids;
+    $list[str]    files;
+    $list[uint32] lines;
+    $list[bool]   enabled;
+    $list[uint32] ignore_counts;
+    $list[uint32] hit_counts;
+    uint32        next_id;
+}
+
+$impl: BreakpointTable {
+    $fn: new() -> BreakpointTable {
+        $ret BreakpointTable {
+            ids: [],
+            files: [],
+            lines: [],
+            enabled: [],
+            ignore_counts: [],
+            hit_counts: [],
+            next_id: 1
+        };
+    }
+
+    $mtd: add(file: str, line: uint32) -> Result[uint32, DebugLibError] {
+        $if (line == 0) {
+            $ret Result[uint32, DebugLibError]::Err(DebugLibError::ERR_DBGLIB_BAD_LINE);
+        }
+        $var: uint32 id <- $cslf.next_id;
+        $cslf.next_id <- $cslf.next_id + 1;
+        $cslf.ids.push(id);
+        $cslf.files.push(file);
+        $cslf.lines.push(line);
+        $cslf.enabled.push(true);
+        $cslf.ignore_counts.push(0);
+        $cslf.hit_counts.push(0);
+        $ret Result[uint32, DebugLibError]::Ok(id);
+    }
+
+    $mtd: set_enabled(bp_id: uint32, on: bool) -> Result[void, DebugLibError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ids.len()) {
+            $if ($cslf.ids[i] == bp_id) {
+                $cslf.enabled[i] <- on;
+                $ret Result[void, DebugLibError]::Ok(void);
+            }
+            i <- i + 1;
+        }
+        $ret Result[void, DebugLibError]::Err(DebugLibError::ERR_DBGLIB_BAD_BREAKPOINT_NUM);
+    }
+
+    $mtd: check_hit(file: str, line: uint32) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ids.len()) {
+            $if ($cslf.enabled[i] && $cslf.files[i] == file && $cslf.lines[i] == line) {
+                $cslf.hit_counts[i] <- $cslf.hit_counts[i] + 1;
+                $if ($cslf.hit_counts[i] > $cslf.ignore_counts[i]) {
+                    $ret true;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: active_count() -> uint32 {
+        $var: uint32 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.enabled.len()) {
+            $if ($cslf.enabled[i]) { cnt <- cnt + 1; }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+}
+
+$struct: WatchExpression {
+    str    expr_text;
+    uint64 last_val_hash;
+    uint32 change_count;
+    bool   armed;
+}
+
+$impl: WatchExpression {
+    $fn: new(expr_text: str, init_hash: uint64) -> WatchExpression {
+        $ret WatchExpression {
+            expr_text: expr_text,
+            last_val_hash: init_hash,
+            change_count: 0,
+            armed: true
+        };
+    }
+
+    $mtd: evaluate(new_hash: uint64) -> bool {
+        $if (!$cslf.armed) { $ret false; }
+        $if (new_hash != $cslf.last_val_hash) {
+            $cslf.last_val_hash <- new_hash;
+            $cslf.change_count <- $cslf.change_count + 1;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+$struct: StackFrameInspector {
+    $list[str]    fn_names;
+    $list[str]    file_names;
+    $list[uint32] line_nos;
+    $list[str]    local_summaries;
+}
+
+$impl: StackFrameInspector {
+    $fn: new() -> StackFrameInspector {
+        $ret StackFrameInspector { fn_names: [], file_names: [], line_nos: [], local_summaries: [] };
+    }
+
+    $mtd: push_frame(fn_name: str, file: str, line: uint32, locals_summary: str) -> void {
+        $cslf.fn_names.push(fn_name);
+        $cslf.file_names.push(file);
+        $cslf.line_nos.push(line);
+        $cslf.local_summaries.push(locals_summary);
+    }
+
+    $mtd: depth() -> uint64 {
+        $ret $cslf.fn_names.len();
+    }
+
+    $mtd: format_frame(idx: uint64) -> Result[str, DebugLibError] {
+        $if (idx >= $cslf.fn_names.len()) {
+            $ret Result[str, DebugLibError]::Err(DebugLibError::ERR_DBGLIB_SOURCE_UNAVAILABLE);
+        }
+        $ret Result[str, DebugLibError]::Ok(
+            $cslf.file_names[idx] + ":" + ($cslf.line_nos[idx] as str) + " in " + $cslf.fn_names[idx] + " [" + $cslf.local_summaries[idx] + "]"
+        );
+    }
+}
+
+$struct: SecretRedactor {
+    DiagRedactMode mode;
+    uint64         redacted_count;
+}
+
+$impl: SecretRedactor {
+    $fn: new(mode: DiagRedactMode) -> SecretRedactor {
+        $ret SecretRedactor { mode: mode, redacted_count: 0 };
+    }
+
+    $mtd: is_sensitive_name(name: str) -> bool {
+        $ret name == "password" || name == "secret" || name == "token" || name == "api_key" || name == "private_key";
+    }
+
+    $mtd: redact_value(name: str, val: str, is_release_build: bool) -> Result[str, DebugLibError] {
+        $if (is_release_build && $cslf.mode == DiagRedactMode::Off) {
+            $ret Result[str, DebugLibError]::Err(DebugLibError::ERR_DBGLIB_REDACTION_LEAK_BLOCKED);
+        }
+        $if ($cslf.mode != DiagRedactMode::Off && $cslf.is_sensitive_name(name)) {
+            $cslf.redacted_count <- $cslf.redacted_count + 1;
+            $ret Result[str, DebugLibError]::Ok("<REDACTED>");
+        }
+        $ret Result[str, DebugLibError]::Ok(val);
+    }
+}
+
+$struct: PostMortemDump {
+    uint16     fault_code;
+    str        fault_reason;
+    $list[str] frames;
+    bool       sealed;
+}
+
+$impl: PostMortemDump {
+    $fn: new() -> PostMortemDump {
+        $ret PostMortemDump { fault_code: 0, fault_reason: "", frames: [], sealed: false };
+    }
+
+    $mtd: capture(code: uint16, reason: str, frames: $list[str]) -> Result[void, DebugLibError] {
+        $if ($cslf.sealed) {
+            $ret Result[void, DebugLibError]::Err(DebugLibError::ERR_DBGLIB_POSTMORTEM_REENTRANT);
+        }
+        $cslf.fault_code <- code;
+        $cslf.fault_reason <- reason;
+        $cslf.frames <- frames;
+        $cslf.sealed <- true;
+        $ret Result[void, DebugLibError]::Ok(void);
+    }
+
+    $mtd: frame_count() -> uint64 {
+        $ret $cslf.frames.len();
+    }
+}
+
+$struct: TimeAndSpaceComplexityEstimator {
+    $list[uint64] sizes;
+    $list[uint64] ns_samples;
+}
+
+$impl: TimeAndSpaceComplexityEstimator {
+    $fn: new() -> TimeAndSpaceComplexityEstimator {
+        $ret TimeAndSpaceComplexityEstimator { sizes: [], ns_samples: [] };
+    }
+
+    $mtd: add_sample(n: uint64, elapsed_ns: uint64) -> void {
+        $cslf.sizes.push(n);
+        $cslf.ns_samples.push(elapsed_ns);
+    }
+
+    $mtd: fit_class() -> Result[DiagComplexityClass, ProfilerError] {
+        $if ($cslf.sizes.len() < 2) {
+            $ret Result[DiagComplexityClass, ProfilerError]::Err(ProfilerError::ERR_PROF_INSUFFICIENT_SAMPLES);
+        }
+        $var: uint64 last <- $cslf.sizes.len() - 1;
+        $var: uint64 n0 <- $cslf.sizes[0];
+        $var: uint64 n1 <- $cslf.sizes[last];
+        $var: uint64 t0 <- $cslf.ns_samples[0];
+        $var: uint64 t1 <- $cslf.ns_samples[last];
+        $if (n0 == 0 || t0 == 0) {
+            $ret Result[DiagComplexityClass, ProfilerError]::Ok(DiagComplexityClass::ConstO1);
+        }
+        $var: uint64 size_ratio <- n1 / n0;
+        $var: uint64 time_ratio <- t1 / t0;
+        $if (time_ratio <= 2) {
+            $ret Result[DiagComplexityClass, ProfilerError]::Ok(DiagComplexityClass::ConstO1);
+        }
+        $if (size_ratio > 1 && time_ratio >= size_ratio * size_ratio / 2) {
+            $ret Result[DiagComplexityClass, ProfilerError]::Ok(DiagComplexityClass::QuadN2);
+        }
+        $if (time_ratio > size_ratio * 2) {
+            $ret Result[DiagComplexityClass, ProfilerError]::Ok(DiagComplexityClass::NLogN);
+        }
+        $ret Result[DiagComplexityClass, ProfilerError]::Ok(DiagComplexityClass::LinearN);
+    }
+}
+
+$struct: SamplingProfiler {
+    bool          active;
+    uint32        max_samples;
+    $list[uint64] timestamps_ns;
+    $list[str]    leaf_symbols;
+    uint32        dropped;
+}
+
+$impl: SamplingProfiler {
+    $fn: new(max_samples: uint32) -> SamplingProfiler {
+        $ret SamplingProfiler {
+            active: false,
+            max_samples: max_samples,
+            timestamps_ns: [],
+            leaf_symbols: [],
+            dropped: 0
+        };
+    }
+
+    $mtd: start() -> Result[void, ProfilerError] {
+        $if ($cslf.active) {
+            $ret Result[void, ProfilerError]::Err(ProfilerError::ERR_PROF_SESSION_ALREADY_ACTIVE);
+        }
+        $cslf.active <- true;
+        $ret Result[void, ProfilerError]::Ok(void);
+    }
+
+    $mtd: record_sample(ts_ns: uint64, sym: str) -> void {
+        $if (!$cslf.active) { $ret; }
+        $if ($cslf.timestamps_ns.len() >= ($cslf.max_samples as uint64)) {
+            $cslf.dropped <- $cslf.dropped + 1;
+            $ret;
+        }
+        $cslf.timestamps_ns.push(ts_ns);
+        $cslf.leaf_symbols.push(sym);
+    }
+
+    $mtd: stop() -> uint64 {
+        $cslf.active <- false;
+        $ret $cslf.timestamps_ns.len();
+    }
+}
+
+$struct: AllocationTracker {
+    $list[uint64] ptrs;
+    $list[uint64] sizes;
+    uint64        live_bytes;
+    uint64        peak_bytes;
+    uint64        total_allocs;
+}
+
+$impl: AllocationTracker {
+    $fn: new() -> AllocationTracker {
+        $ret AllocationTracker { ptrs: [], sizes: [], live_bytes: 0, peak_bytes: 0, total_allocs: 0 };
+    }
+
+    $mtd: record_alloc(ptr_val: uint64, sz: uint64) -> void {
+        $cslf.ptrs.push(ptr_val);
+        $cslf.sizes.push(sz);
+        $cslf.live_bytes <- $cslf.live_bytes + sz;
+        $cslf.total_allocs <- $cslf.total_allocs + 1;
+        $if ($cslf.live_bytes > $cslf.peak_bytes) {
+            $cslf.peak_bytes <- $cslf.live_bytes;
+        }
+    }
+
+    $mtd: record_free(ptr_val: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ptrs.len()) {
+            $if ($cslf.ptrs[i] == ptr_val && $cslf.sizes[i] > 0) {
+                $var: uint64 sz <- $cslf.sizes[i];
+                $cslf.sizes[i] <- 0;
+                $if ($cslf.live_bytes >= sz) {
+                    $cslf.live_bytes <- $cslf.live_bytes - sz;
+                }
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: assert_no_leaks(budget_bytes: uint64) -> Result[void, ProfilerError] {
+        $if ($cslf.live_bytes > budget_bytes) {
+            $ret Result[void, ProfilerError]::Err(ProfilerError::ERR_PROF_LEAK_ASSERTION_FAILED);
+        }
+        $ret Result[void, ProfilerError]::Ok(void);
+    }
+}
+
+$struct: FlameGraphExporter {
+    $list[str]    stacks;
+    $list[uint64] counts;
+}
+
+$impl: FlameGraphExporter {
+    $fn: new() -> FlameGraphExporter {
+        $ret FlameGraphExporter { stacks: [], counts: [] };
+    }
+
+    $mtd: add_stack(folded: str, weight: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stacks.len()) {
+            $if ($cslf.stacks[i] == folded) {
+                $cslf.counts[i] <- $cslf.counts[i] + weight;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.stacks.push(folded);
+        $cslf.counts.push(weight);
+    }
+
+    $mtd: export_collapsed() -> str {
+        $var: str out <- "";
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stacks.len()) {
+            $if (i > 0) { out <- out + "\n"; }
+            out <- out + $cslf.stacks[i] + " " + ($cslf.counts[i] as str);
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: QuickBenchRunner {
+    str           bench_name;
+    $list[uint64] samples_ns;
+    uint64        budget_ns;
+}
+
+$impl: QuickBenchRunner {
+    $fn: new(name: str, budget_ns: uint64) -> QuickBenchRunner {
+        $ret QuickBenchRunner { bench_name: name, samples_ns: [], budget_ns: budget_ns };
+    }
+
+    $mtd: record_ns(ns: uint64) -> void {
+        $cslf.samples_ns.push(ns);
+    }
+
+    $mtd: mean_ns() -> Result[uint64, ProfilerError] {
+        $if ($cslf.samples_ns.len() == 0) {
+            $ret Result[uint64, ProfilerError]::Err(ProfilerError::ERR_PROF_INSUFFICIENT_SAMPLES);
+        }
+        $var: uint64 sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.samples_ns.len()) {
+            sum <- sum + $cslf.samples_ns[i];
+            i <- i + 1;
+        }
+        $ret Result[uint64, ProfilerError]::Ok(sum / $cslf.samples_ns.len());
+    }
+
+    $mtd: check_budget() -> Result[bool, ProfilerError] {
+        $match: $cslf.mean_ns() {
+            Result[uint64, ProfilerError]::Ok(m) => {
+                $if ($cslf.budget_ns > 0 && m > $cslf.budget_ns) {
+                    $ret Result[bool, ProfilerError]::Err(ProfilerError::ERR_PROF_BUDGET_EXCEEDED);
+                }
+                $ret Result[bool, ProfilerError]::Ok(true);
+            },
+            Result[uint64, ProfilerError]::Err(e) => { $ret Result[bool, ProfilerError]::Err(e); }
+        }
+    }
+}
+
+$fn: diag_debug_profiler_smoke_test() -> bool {
+    $var: BreakpointTable bt <- BreakpointTable::new();
+    $var: bool bp_ok <- false;
+    $match: bt.add("main.vtra", 42) {
+        Result[uint32, DebugLibError]::Ok(id) => {
+            bp_ok <- id == 1 && bt.check_hit("main.vtra", 42) && bt.active_count() == 1;
+        },
+        Result[uint32, DebugLibError]::Err(_) => {}
+    }
+
+    $var: WatchExpression w <- WatchExpression::new("x", 11);
+    $var: bool watch_ok <- w.evaluate(22) && w.change_count == 1 && !w.evaluate(22);
+
+    $var: StackFrameInspector sf <- StackFrameInspector::new();
+    sf.push_frame("compute", "math.vtra", 18, "n=5");
+    $var: SecretRedactor sr <- SecretRedactor::new(DiagRedactMode::Standard);
+    $var: bool sec_ok <- false;
+    $match: sr.redact_value("api_key", "xyz", true) {
+        Result[str, DebugLibError]::Ok(s) => { sec_ok <- s == "<REDACTED>" && sr.redacted_count == 1; },
+        Result[str, DebugLibError]::Err(_) => {}
+    }
+
+    $var: PostMortemDump pmd <- PostMortemDump::new();
+    $var: bool pmd_ok <- false;
+    $match: pmd.capture(14570, "panic", ["f0", "f1"]) {
+        Result[void, DebugLibError]::Ok(_) => { pmd_ok <- pmd.frame_count() == 2 && pmd.sealed; },
+        Result[void, DebugLibError]::Err(_) => {}
+    }
+
+    $var: TimeAndSpaceComplexityEstimator ce <- TimeAndSpaceComplexityEstimator::new();
+    ce.add_sample(100, 1000);
+    ce.add_sample(1000, 10000);
+    $var: bool comp_ok <- false;
+    $match: ce.fit_class() {
+        Result[DiagComplexityClass, ProfilerError]::Ok(c) => { comp_ok <- c == DiagComplexityClass::LinearN; },
+        Result[DiagComplexityClass, ProfilerError]::Err(_) => {}
+    }
+
+    $var: SamplingProfiler sp <- SamplingProfiler::new(8);
+    $var: bool sp_ok <- false;
+    $match: sp.start() {
+        Result[void, ProfilerError]::Ok(_) => {
+            sp.record_sample(100, "hot_loop");
+            sp_ok <- sp.stop() == 1;
+        },
+        Result[void, ProfilerError]::Err(_) => {}
+    }
+
+    $var: AllocationTracker at <- AllocationTracker::new();
+    at.record_alloc(0x1000, 256);
+    $var: bool alloc_ok <- at.peak_bytes == 256 && at.record_free(0x1000) && at.live_bytes == 0;
+
+    $var: FlameGraphExporter fg <- FlameGraphExporter::new();
+    fg.add_stack("main;parse", 3);
+    $var: QuickBenchRunner qbr <- QuickBenchRunner::new("hash", 500);
+    qbr.record_ns(100);
+    qbr.record_ns(200);
+    $var: bool bench_ok <- false;
+    $match: qbr.check_budget() {
+        Result[bool, ProfilerError]::Ok(ok) => { bench_ok <- ok; },
+        Result[bool, ProfilerError]::Err(_) => {}
+    }
+
+    $ret bp_ok && watch_ok && sf.depth() == 1 && sec_ok && pmd_ok && comp_ok && sp_ok && alloc_ok && fg.export_collapsed() == "main;parse 3" && bench_ok;
+}
+
+$export: $all;

@@ -1,0 +1,566 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT GO slices, sort, cmp & samber/lo PARITY
+# (polyglot/go_slices_sort.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§45.4, §39.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: GoBinarySearchResult {
+    uint64 index;
+    bool   found;
+}
+
+$struct: GoDiffPair[T] {
+    $list[T] left;
+    $list[T] right;
+}
+
+$struct: GoModBucket {
+    int64        bucket;
+    $list[int64] items;
+}
+
+$struct: GoPartitionBucket[T] {
+    int64    key;
+    $list[T] items;
+}
+
+$fn: _go_contains[T](xs: &$list[T], v: T) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i] == v) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: _go_merge_stable[T](xs: &mut $list[T], buf: &mut $list[T], lo: uint64, mid: uint64, hi: uint64, less: $fn(T, T) -> bool) -> void {
+    $var: uint64 i <- lo;
+    $var: uint64 j <- mid;
+    $var: uint64 k <- lo;
+    $while (i < mid && j < hi) {
+        $if (less(xs[j], xs[i])) {
+            buf[k] <- xs[j];
+            j <- j + 1;
+        } $else {
+            buf[k] <- xs[i];
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    $while (i < mid) { buf[k] <- xs[i]; i <- i + 1; k <- k + 1; }
+    $while (j < hi) { buf[k] <- xs[j]; j <- j + 1; k <- k + 1; }
+    $var: uint64 c <- lo;
+    $while (c < hi) { xs[c] <- buf[c]; c <- c + 1; }
+}
+
+$fn: go_slices_sort[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: T key <- xs[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && key < xs[j - 1]) {
+            xs[j] <- xs[j - 1];
+            j <- j - 1;
+        }
+        xs[j] <- key;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: go_slices_sort_stable[T](xs: &mut $list[T], less: $fn(T, T) -> bool) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: $list[T] buf <- [];
+    $var: uint64 z <- 0;
+    $while (z < n) { buf.push(xs[z]); z <- z + 1; }
+    $var: uint64 width <- 1;
+    $while (width < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- algo_min_u64(lo + width, n);
+            $var: uint64 hi <- algo_min_u64(lo + (width << 1), n);
+            $if (mid < hi && less(xs[mid], xs[mid - 1])) {
+                _go_merge_stable[T](xs, &mut buf, lo, mid, hi, less);
+            }
+            lo <- lo + (width << 1);
+        }
+        width <- width << 1;
+        $yield;
+    }
+}
+
+$fn: go_slices_is_sorted[T](xs: &$list[T]) -> bool {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (xs[i] < xs[i - 1]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: go_slices_binary_search[T](xs: &$list[T], target: T) -> GoBinarySearchResult {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (xs[mid] < target) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $var: bool ok <- lo < xs.len() && !(target < xs[lo]);
+    $ret GoBinarySearchResult { index: lo, found: ok };
+}
+
+$fn: go_slices_contains[T](xs: &$list[T], v: T) -> bool {
+    $ret _go_contains[T](xs, v);
+}
+
+$fn: go_slices_index[T](xs: &$list[T], v: T) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i] == v) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: go_slices_equal[T](a: &$list[T], b: &$list[T]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (a[i] != b[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: go_slices_compare[T](a: &$list[T], b: &$list[T]) -> int8 {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: uint64 lim <- algo_min_u64(na, nb);
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $if (a[i] < b[i]) { $ret -1; }
+        $if (b[i] < a[i]) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (na < nb) { $ret -1; }
+    $if (na > nb) { $ret 1; }
+    $ret 0;
+}
+
+$fn: go_slices_compact[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 w <- 1;
+    $var: uint64 r <- 1;
+    $while (r < n) {
+        $if (xs[r] != xs[w - 1]) {
+            xs[w] <- xs[r];
+            w <- w + 1;
+        }
+        r <- r + 1;
+    }
+    $while (xs.len() > w) { xs.pop(); }
+}
+
+$fn: go_slices_clip[T](xs: &$list[T], len_limit: uint64) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 lim <- algo_min_u64(len_limit, xs.len());
+    $var: uint64 i <- 0;
+    $while (i < lim) { out.push(xs[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: go_slices_clone[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: go_slices_concat[T](slices: &$list[$list[T]]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < slices.len()) {
+        $var: uint64 j <- 0;
+        $while (j < slices[i].len()) { out.push(slices[i][j]); j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: go_slices_delete[T](xs: &mut $list[T], i: uint64, j: uint64) -> Result[void, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (i > j || j > n) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 del_len <- j - i;
+    $if (del_len == 0) { $ret Result[void, AlgoError]::Ok(void); }
+    $var: uint64 r <- j;
+    $var: uint64 w <- i;
+    $while (r < n) {
+        xs[w] <- xs[r];
+        w <- w + 1;
+        r <- r + 1;
+    }
+    $while (xs.len() > w) { xs.pop(); }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: go_slices_delete_func[T](xs: &mut $list[T], del: $fn(T) -> bool) -> void {
+    $var: uint64 n <- xs.len();
+    $var: uint64 w <- 0;
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        $if (!del(xs[r])) {
+            xs[w] <- xs[r];
+            w <- w + 1;
+        }
+        r <- r + 1;
+    }
+    $while (xs.len() > w) { xs.pop(); }
+}
+
+$fn: go_slices_insert[T](xs: &mut $list[T], idx: uint64, vals: &$list[T]) -> Result[void, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (idx > n) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 m <- vals.len();
+    $if (m == 0) { $ret Result[void, AlgoError]::Ok(void); }
+    $var: uint64 k <- 0;
+    $while (k < m) { xs.push(vals[k]); k <- k + 1; }
+    $var: uint64 r <- n;
+    $var: uint64 w <- n + m;
+    $while (r > idx) {
+        r <- r - 1;
+        w <- w - 1;
+        xs[w] <- xs[r];
+    }
+    $var: uint64 j <- 0;
+    $while (j < m) {
+        xs[idx + j] <- vals[j];
+        j <- j + 1;
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: go_slices_replace[T](xs: &mut $list[T], i: uint64, j: uint64, vals: &$list[T]) -> Result[void, AlgoError] {
+    $match: go_slices_delete[T](xs, i, j) {
+        Result[void, AlgoError]::Ok(_) => {},
+        Result[void, AlgoError]::Err(e) => { $ret Result[void, AlgoError]::Err(e); }
+    }
+    $ret go_slices_insert[T](xs, i, vals);
+}
+
+$fn: go_slices_reverse[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 l <- 0;
+    $var: uint64 r <- n - 1;
+    $while (l < r) {
+        $var: T tmp <- xs[l];
+        xs[l] <- xs[r];
+        xs[r] <- tmp;
+        l <- l + 1;
+        r <- r - 1;
+    }
+}
+
+$fn: go_slices_min[T](xs: &$list[T]) -> Result[T, IterError] {
+    $if (xs.len() == 0) {
+        $ret Result[T, IterError]::Err(IterError::ERR_ITER_EMPTY);
+    }
+    $var: T mn <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        $if (xs[i] < mn) { mn <- xs[i]; }
+        i <- i + 1;
+    }
+    $ret Result[T, IterError]::Ok(mn);
+}
+
+$fn: go_slices_max[T](xs: &$list[T]) -> Result[T, IterError] {
+    $if (xs.len() == 0) {
+        $ret Result[T, IterError]::Err(IterError::ERR_ITER_EMPTY);
+    }
+    $var: T mx <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        $if (mx < xs[i]) { mx <- xs[i]; }
+        i <- i + 1;
+    }
+    $ret Result[T, IterError]::Ok(mx);
+}
+
+$fn: go_slices_grow[T](xs: &$list[T], n: uint64, zero_val: T) -> $list[T] {
+    $var: $list[T] out <- go_slices_clone[T](xs);
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(zero_val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: go_slices_chunk[T](xs: &$list[T], n: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: $list[T] ch <- [];
+        $var: uint64 end <- algo_min_u64(i + n, xs.len());
+        $while (i < end) { ch.push(xs[i]); i <- i + 1; }
+        out.push(ch);
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: go_slices_repeat[T](xs: &$list[T], count: uint64) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 c <- 0;
+    $while (c < count) {
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+        c <- c + 1;
+    }
+    $ret out;
+}
+
+$fn: go_sort_search_first_true(n: uint64, pred: $fn(uint64) -> bool) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (!pred(mid)) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: go_cmp_compare_f64(a: float64, b: float64) -> int8 {
+    $var: bool na <- algo_is_nan_f64(a);
+    $var: bool nb <- algo_is_nan_f64(b);
+    $if (na && nb) { $ret 0; }
+    $if (na) { $ret -1; }
+    $if (nb) { $ret 1; }
+    $if (a < b) { $ret -1; }
+    $if (a > b) { $ret 1; }
+    $ret 0;
+}
+
+$fn: go_cmp_or_i64(vals: &$list[int64]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < vals.len()) {
+        $if (vals[i] != 0) { $ret vals[i]; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+$fn: go_lo_uniq[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!_go_contains[T](&out, xs[i])) {
+            out.push(xs[i]);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: go_lo_flatten[T](nested: &$list[$list[T]]) -> $list[T] {
+    $ret go_slices_concat[T](nested);
+}
+
+$fn: go_lo_difference[T](a: &$list[T], b: &$list[T]) -> GoDiffPair[T] {
+    $var: $list[T] l <- [];
+    $var: $list[T] r <- [];
+    $var: uint64 ia <- 0;
+    $while (ia < a.len()) {
+        $if (!_go_contains[T](b, a[ia])) { l.push(a[ia]); }
+        ia <- ia + 1;
+    }
+    $var: uint64 ib <- 0;
+    $while (ib < b.len()) {
+        $if (!_go_contains[T](a, b[ib])) { r.push(b[ib]); }
+        ib <- ib + 1;
+    }
+    $ret GoDiffPair[T] { left: l, right: r };
+}
+
+$fn: go_lo_intersect[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (_go_contains[T](b, a[i]) && !_go_contains[T](&out, a[i])) {
+            out.push(a[i]);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: go_lo_union[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- go_lo_uniq[T](a);
+    $var: uint64 i <- 0;
+    $while (i < b.len()) {
+        $if (!_go_contains[T](&out, b[i])) {
+            out.push(b[i]);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: go_lo_group_by_mod(xs: &$list[int64], modulus: int64) -> Result[$list[GoModBucket], AlgoError] {
+    $if (modulus <= 0) {
+        $ret Result[$list[GoModBucket], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[GoModBucket] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: int64 rem <- xs[i] % modulus;
+        $if (rem < 0) { rem <- rem + modulus; }
+        $var: bool found <- false;
+        $var: uint64 b <- 0;
+        $while (b < out.len()) {
+            $if (out[b].bucket == rem) {
+                out[b].items.push(xs[i]);
+                found <- true;
+                $break;
+            }
+            b <- b + 1;
+        }
+        $if (!found) {
+            out.push(GoModBucket { bucket: rem, items: [xs[i]] });
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[GoModBucket], AlgoError]::Ok(out);
+}
+
+$fn: go_lo_partition_by[T](xs: &$list[T], key_fn: $fn(T) -> int64) -> $list[GoPartitionBucket[T]] {
+    $var: $list[GoPartitionBucket[T]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: int64 k <- key_fn(xs[i]);
+        $var: bool found <- false;
+        $var: uint64 b <- 0;
+        $while (b < out.len()) {
+            $if (out[b].key == k) {
+                out[b].items.push(xs[i]);
+                found <- true;
+                $break;
+            }
+            b <- b + 1;
+        }
+        $if (!found) {
+            out.push(GoPartitionBucket[T] { key: k, items: [xs[i]] });
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: go_lo_shuffle[T](xs: &$list[T], rng: &mut AlgoRng) -> $list[T] {
+    $var: $list[T] out <- go_slices_clone[T](xs);
+    $var: uint64 n <- out.len();
+    $if (n <= 1) { $ret out; }
+    $var: uint64 i <- n - 1;
+    $while (i > 0) {
+        $var: uint64 j <- rng.range_u64(i + 1);
+        $var: T tmp <- out[i];
+        out[i] <- out[j];
+        out[j] <- tmp;
+        i <- i - 1;
+    }
+    $ret out;
+}
+
+$fn: go_lo_sample[T](xs: &$list[T], count: uint64, rng: &mut AlgoRng) -> $list[T] {
+    $var: $list[T] shuf <- go_lo_shuffle[T](xs, rng);
+    $ret go_slices_clip[T](&shuf, count);
+}
+
+$fn: go_lo_associate_index(xs: &$list[int64]) -> $list[$tuple[int64, uint64]] {
+    $var: $list[$tuple[int64, uint64]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        out.push((xs[i], i));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _go_less_i64(a: int64, b: int64) -> bool { $ret a < b; }
+$fn: _go_is_neg(x: int64) -> bool { $ret x < 0; }
+$fn: _go_ge4(i: uint64) -> bool { $ret i >= 4; }
+$fn: _go_mod2(x: int64) -> int64 { $ret x % 2; }
+
+$fn: polyglot_go_slices_sort_smoke_test() -> bool {
+    $var: $list[int64] s <- [5, 2, 4, 1, 3];
+    go_slices_sort[int64](&mut s);
+    $var: bool ok <- go_slices_is_sorted[int64](&s) && (s[0] == 1) && (s[4] == 5);
+    $var: $list[int64] st <- [5, 2, 4, 1, 3];
+    go_slices_sort_stable[int64](&mut st, _go_less_i64);
+    ok <- ok && go_slices_equal[int64](&s, &st);
+
+    $var: GoBinarySearchResult bs <- go_slices_binary_search[int64](&s, 4);
+    ok <- ok && bs.found && (bs.index == 3)
+        && go_slices_contains[int64](&s, 2)
+        && (go_slices_index[int64](&s, 5) == 4)
+        && (go_slices_compare[int64](&[1, 2], &[1, 3]) == -1);
+
+    $var: $list[int64] cmp <- [1, 1, 2, 2, 2, 3];
+    go_slices_compact[int64](&mut cmp);
+    ok <- ok && (cmp.len() == 3) && (go_slices_clip[int64](&cmp, 2).len() == 2);
+    ok <- ok && (go_slices_concat[int64](&[[1, 2], [3]]).len() == 3);
+
+    $var: $list[int64] mut_s <- [10, 20, 30, 40];
+    go_slices_delete[int64](&mut mut_s, 1, 3);
+    go_slices_insert[int64](&mut mut_s, 1, &[25, 26]);
+    go_slices_replace[int64](&mut mut_s, 1, 2, &[99]);
+    go_slices_delete_func[int64](&mut mut_s, _go_is_neg);
+    go_slices_reverse[int64](&mut mut_s);
+    ok <- ok && (mut_s.len() == 4) && (mut_s[0] == 40);
+
+    $match: go_slices_min[int64](&s) { Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 1); }, Result[int64, IterError]::Err(_) => { ok <- false; } }
+    $match: go_slices_max[int64](&s) { Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 5); }, Result[int64, IterError]::Err(_) => { ok <- false; } }
+    ok <- ok && (go_slices_grow[int64](&[1], 3, 0).len() == 4) && (go_slices_repeat[int64](&[1, 2], 3).len() == 6);
+    $match: go_slices_chunk[int64](&s, 2) { Result[$list[$list[int64]], AlgoError]::Ok(c) => { ok <- ok && (c.len() == 3); }, Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; } }
+
+    ok <- ok && (go_sort_search_first_true(10, _go_ge4) == 4);
+    ok <- ok && (go_cmp_compare_f64(1.0, 2.0) == -1) && (go_cmp_or_i64(&[0, 0, 7, 9]) == 7);
+
+    $var: $list[int64] u <- go_lo_uniq[int64](&[1, 2, 1, 3, 2]);
+    ok <- ok && (u.len() == 3) && (go_lo_flatten[int64](&[[1], [2, 3]]).len() == 3);
+    $var: GoDiffPair[int64] df <- go_lo_difference[int64](&[1, 2, 3], &[2, 3, 4]);
+    ok <- ok && (df.left.len() == 1) && (df.left[0] == 1) && (df.right[0] == 4);
+    ok <- ok && (go_lo_intersect[int64](&[1, 2, 3], &[2, 3, 4]).len() == 2);
+    ok <- ok && (go_lo_union[int64](&[1, 2], &[2, 3]).len() == 3);
+    $match: go_lo_group_by_mod(&[1, 2, 3, 4], 2) { Result[$list[GoModBucket], AlgoError]::Ok(gb) => { ok <- ok && (gb.len() == 2); }, Result[$list[GoModBucket], AlgoError]::Err(_) => { ok <- false; } }
+    ok <- ok && (go_lo_partition_by[int64](&[1, 2, 3, 4], _go_mod2).len() == 2);
+
+    $var: AlgoRng rng <- AlgoRng::new(101);
+    ok <- ok && (go_lo_shuffle[int64](&s, &mut rng).len() == 5)
+        && (go_lo_sample[int64](&s, 2, &mut rng).len() == 2)
+        && (go_lo_associate_index(&[10, 20])[1].1 == 1);
+    $ret ok;
+}
+
+$export: $all;

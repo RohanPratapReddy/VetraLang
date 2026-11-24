@@ -1,0 +1,780 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT JS/TS Array.prototype.* & lodash-es / es-toolkit PARITY
+# (polyglot/js_ts_array.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§45.4, §39.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: JsGroupBucket[T] {
+    int64    key;
+    $list[T] items;
+}
+
+$struct: JsPartitionPair[T] {
+    $list[T] truthy;
+    $list[T] falsy;
+}
+
+$struct: JsKeyedItem[T] {
+    int64 key;
+    T     item;
+}
+
+$struct: JsCountBucket {
+    int64  key;
+    uint64 count;
+}
+
+$fn: _js_resolve_idx(idx: int64, len: uint64) -> uint64 {
+    $if (idx < 0) {
+        $var: int64 rel <- (len as int64) + idx;
+        $if (rel <= 0) { $ret 0; }
+        $ret rel as uint64;
+    }
+    $ret algo_min_u64(idx as uint64, len);
+}
+
+$fn: _js_contains[T](xs: &$list[T], v: T) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i] == v) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: js_array_map[T, U](xs: &$list[T], fn_op: $fn(T, uint64) -> U) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        out.push(fn_op(xs[i], i));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_array_filter[T](xs: &$list[T], pred: $fn(T, uint64) -> bool) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (pred(xs[i], i)) { out.push(xs[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_array_reduce[T, U](xs: &$list[T], init: U, fn_op: $fn(U, T, uint64) -> U) -> U {
+    $var: U acc <- init;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        acc <- fn_op(acc, xs[i], i);
+        i <- i + 1;
+    }
+    $ret acc;
+}
+
+$fn: js_array_reduce_right[T, U](xs: &$list[T], init: U, fn_op: $fn(U, T, uint64) -> U) -> U {
+    $var: U acc <- init;
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        acc <- fn_op(acc, xs[i], i);
+    }
+    $ret acc;
+}
+
+$fn: js_array_every[T](xs: &$list[T], pred: $fn(T) -> bool) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!pred(xs[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: js_array_some[T](xs: &$list[T], pred: $fn(T) -> bool) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (pred(xs[i])) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: js_array_find[T](xs: &$list[T], pred: $fn(T) -> bool) -> Option[T] {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (pred(xs[i])) { $ret Option[T]::Some(xs[i]); }
+        i <- i + 1;
+    }
+    $ret Option[T]::None;
+}
+
+$fn: js_array_find_index[T](xs: &$list[T], pred: $fn(T) -> bool) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (pred(xs[i])) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: js_array_find_last[T](xs: &$list[T], pred: $fn(T) -> bool) -> Option[T] {
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (pred(xs[i])) { $ret Option[T]::Some(xs[i]); }
+    }
+    $ret Option[T]::None;
+}
+
+$fn: js_array_find_last_index[T](xs: &$list[T], pred: $fn(T) -> bool) -> int64 {
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $if (pred(xs[i])) { $ret i as int64; }
+    }
+    $ret -1;
+}
+
+$fn: js_array_index_of[T](xs: &$list[T], search_elem: T, from_idx: int64) -> int64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- _js_resolve_idx(from_idx, n);
+    $while (i < n) {
+        $if (xs[i] == search_elem) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+$fn: js_array_includes[T](xs: &$list[T], search_elem: T, from_idx: int64) -> bool {
+    $ret js_array_index_of[T](xs, search_elem, from_idx) >= 0;
+}
+
+$fn: js_array_last_index_of[T](xs: &$list[T], search_elem: T, from_idx: int64) -> int64 {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret -1; }
+    $var: uint64 k <- n - 1;
+    $if (from_idx >= 0) {
+        k <- algo_min_u64(from_idx as uint64, n - 1);
+    } $else {
+        $var: int64 rel <- (n as int64) + from_idx;
+        $if (rel < 0) { $ret -1; }
+        k <- rel as uint64;
+    }
+    $var: uint64 pos <- k + 1;
+    $while (pos > 0) {
+        pos <- pos - 1;
+        $if (xs[pos] == search_elem) { $ret pos as int64; }
+    }
+    $ret -1;
+}
+
+$fn: js_array_flat[T](nested: &$list[$list[T]]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < nested.len()) {
+        $var: uint64 j <- 0;
+        $while (j < nested[i].len()) {
+            out.push(nested[i][j]);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_array_flat_map[T, U](xs: &$list[T], fn_op: $fn(T) -> $list[U]) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: $list[U] sub <- fn_op(xs[i]);
+        $var: uint64 j <- 0;
+        $while (j < sub.len()) {
+            out.push(sub[j]);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_array_join(xs: &$list[str], sep: str) -> str {
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (i > 0) { out <- out + sep; }
+        out <- out + xs[i];
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_array_slice[T](xs: &$list[T], start: int64, end_idx: int64) -> $list[T] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 s <- _js_resolve_idx(start, n);
+    $var: uint64 e <- _js_resolve_idx(end_idx, n);
+    $var: $list[T] out <- [];
+    $while (s < e) {
+        out.push(xs[s]);
+        s <- s + 1;
+    }
+    $ret out;
+}
+
+$fn: js_array_splice[T](xs: &mut $list[T], start: int64, delete_count: uint64, items: &$list[T]) -> $list[T] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 actual_start <- _js_resolve_idx(start, n);
+    $var: uint64 actual_del <- algo_min_u64(delete_count, n - actual_start);
+    $var: $list[T] deleted <- [];
+    $var: uint64 d <- 0;
+    $while (d < actual_del) {
+        deleted.push(xs[actual_start + d]);
+        d <- d + 1;
+    }
+    $var: uint64 ins_len <- items.len();
+    $var: uint64 tail_start <- actual_start + actual_del;
+    $var: uint64 new_len <- (n - actual_del) + ins_len;
+    $if (ins_len < actual_del) {
+        $var: uint64 w <- actual_start + ins_len;
+        $var: uint64 r <- tail_start;
+        $while (r < n) {
+            xs[w] <- xs[r];
+            w <- w + 1;
+            r <- r + 1;
+        }
+        $while (xs.len() > new_len) { xs.pop(); }
+    } $elif (ins_len > actual_del) {
+        $while (xs.len() < new_len) { xs.push(items[0]); }
+        $var: uint64 r2 <- n;
+        $var: uint64 w2 <- new_len;
+        $while (r2 > tail_start) {
+            r2 <- r2 - 1;
+            w2 <- w2 - 1;
+            xs[w2] <- xs[r2];
+        }
+    }
+    $var: uint64 j <- 0;
+    $while (j < ins_len) {
+        xs[actual_start + j] <- items[j];
+        j <- j + 1;
+    }
+    $ret deleted;
+}
+
+$fn: js_array_concat[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { out.push(a[i]); i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j < b.len()) { out.push(b[j]); j <- j + 1; }
+    $ret out;
+}
+
+$fn: js_array_fill[T](xs: &mut $list[T], val: T, start: int64, end_idx: int64) -> void {
+    $var: uint64 n <- xs.len();
+    $var: uint64 s <- _js_resolve_idx(start, n);
+    $var: uint64 e <- _js_resolve_idx(end_idx, n);
+    $while (s < e) {
+        xs[s] <- val;
+        s <- s + 1;
+    }
+}
+
+$fn: js_array_copy_within[T](xs: &mut $list[T], target: int64, start: int64, end_idx: int64) -> void {
+    $var: uint64 n <- xs.len();
+    $var: uint64 to <- _js_resolve_idx(target, n);
+    $var: uint64 from <- _js_resolve_idx(start, n);
+    $var: uint64 fin <- _js_resolve_idx(end_idx, n);
+    $if (fin <= from || to >= n) { $ret; }
+    $var: uint64 count <- algo_min_u64(fin - from, n - to);
+    $if (from < to && to < from + count) {
+        $var: uint64 i <- count;
+        $while (i > 0) {
+            i <- i - 1;
+            xs[to + i] <- xs[from + i];
+        }
+    } $else {
+        $var: uint64 i <- 0;
+        $while (i < count) {
+            xs[to + i] <- xs[from + i];
+            i <- i + 1;
+        }
+    }
+}
+
+$fn: js_array_to_sorted[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+    $var: uint64 n <- out.len();
+    $var: uint64 k <- 1;
+    $while (k < n) {
+        $var: T key <- out[k];
+        $var: uint64 j <- k;
+        $while (j > 0 && key < out[j - 1]) {
+            out[j] <- out[j - 1];
+            j <- j - 1;
+        }
+        out[j] <- key;
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: js_array_to_reversed[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        out.push(xs[i]);
+    }
+    $ret out;
+}
+
+$fn: js_array_to_spliced[T](xs: &$list[T], start: int64, delete_count: uint64, items: &$list[T]) -> $list[T] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 actual_start <- _js_resolve_idx(start, n);
+    $var: uint64 actual_del <- algo_min_u64(delete_count, n - actual_start);
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < actual_start) { out.push(xs[i]); i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j < items.len()) { out.push(items[j]); j <- j + 1; }
+    $var: uint64 k <- actual_start + actual_del;
+    $while (k < n) { out.push(xs[k]); k <- k + 1; }
+    $ret out;
+}
+
+$fn: js_array_with[T](xs: &$list[T], index: int64, value: T) -> Result[$list[T], AlgoError] {
+    $var: int64 n <- xs.len() as int64;
+    $var: int64 actual <- index;
+    $if (actual < 0) { actual <- actual + n; }
+    $if (actual < 0 || actual >= n) {
+        $ret Result[$list[T], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+    out[actual as uint64] <- value;
+    $ret Result[$list[T], AlgoError]::Ok(out);
+}
+
+$fn: js_array_at[T](xs: &$list[T], index: int64) -> Option[T] {
+    $var: int64 n <- xs.len() as int64;
+    $var: int64 actual <- index;
+    $if (actual < 0) { actual <- actual + n; }
+    $if (actual < 0 || actual >= n) { $ret Option[T]::None; }
+    $ret Option[T]::Some(xs[actual as uint64]);
+}
+
+$fn: js_array_from_range(start: int64, stop: int64, step: int64) -> Result[$list[int64], AlgoError] {
+    $if (step == 0) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[int64] out <- [];
+    $var: int64 cur <- start;
+    $if (step > 0) {
+        $while (cur < stop) {
+            out.push(cur);
+            cur <- cur + step;
+            $if ((out.len() % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+    } $else {
+        $while (cur > stop) {
+            out.push(cur);
+            cur <- cur + step;
+            $if ((out.len() % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+    }
+    $ret Result[$list[int64], AlgoError]::Ok(out);
+}
+
+$fn: js_array_group_by[T](xs: &$list[T], key_fn: $fn(T) -> int64) -> $list[JsGroupBucket[T]] {
+    $var: $list[JsGroupBucket[T]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: int64 k <- key_fn(xs[i]);
+        $var: bool found <- false;
+        $var: uint64 b <- 0;
+        $while (b < out.len()) {
+            $if (out[b].key == k) {
+                out[b].items.push(xs[i]);
+                found <- true;
+                $break;
+            }
+            b <- b + 1;
+        }
+        $if (!found) {
+            out.push(JsGroupBucket[T] { key: k, items: [xs[i]] });
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_chunk[T](xs: &$list[T], size: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (size == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: $list[T] ch <- [];
+        $var: uint64 end <- algo_min_u64(i + size, xs.len());
+        $while (i < end) { ch.push(xs[i]); i <- i + 1; }
+        out.push(ch);
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: js_lodash_compact(xs: &$list[int64]) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i] != 0) { out.push(xs[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_difference[T](xs: &$list[T], exclude: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!_js_contains[T](exclude, xs[i])) {
+            out.push(xs[i]);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_intersection[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (_js_contains[T](b, a[i]) && !_js_contains[T](&out, a[i])) {
+            out.push(a[i]);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_union[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (!_js_contains[T](&out, a[i])) { out.push(a[i]); }
+        i <- i + 1;
+    }
+    $var: uint64 j <- 0;
+    $while (j < b.len()) {
+        $if (!_js_contains[T](&out, b[j])) { out.push(b[j]); }
+        j <- j + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_xor[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (!_js_contains[T](b, a[i]) && !_js_contains[T](&out, a[i])) { out.push(a[i]); }
+        i <- i + 1;
+    }
+    $var: uint64 j <- 0;
+    $while (j < b.len()) {
+        $if (!_js_contains[T](a, b[j]) && !_js_contains[T](&out, b[j])) { out.push(b[j]); }
+        j <- j + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_uniq[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!_js_contains[T](&out, xs[i])) { out.push(xs[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_flatten_deep[T](nested: &$list[$list[$list[T]]]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < nested.len()) {
+        $var: uint64 j <- 0;
+        $while (j < nested[i].len()) {
+            $var: uint64 k <- 0;
+            $while (k < nested[i][j].len()) {
+                out.push(nested[i][j][k]);
+                k <- k + 1;
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_zip[T](lists: &$list[$list[T]], pad_val: T) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 m <- lists.len();
+    $if (m == 0) { $ret out; }
+    $var: uint64 max_len <- 0;
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        max_len <- algo_max_u64(max_len, lists[i].len());
+        i <- i + 1;
+    }
+    $var: uint64 r <- 0;
+    $while (r < max_len) {
+        $var: $list[T] row <- [];
+        $var: uint64 c <- 0;
+        $while (c < m) {
+            $if (r < lists[c].len()) {
+                row.push(lists[c][r]);
+            } $else {
+                row.push(pad_val);
+            }
+            c <- c + 1;
+        }
+        out.push(row);
+        r <- r + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_unzip[T](rows: &$list[$list[T]]) -> $list[$list[T]] {
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 n <- rows.len();
+    $if (n == 0) { $ret out; }
+    $var: uint64 cols <- rows[0].len();
+    $var: uint64 c <- 0;
+    $while (c < cols) {
+        $var: $list[T] col <- [];
+        $var: uint64 r <- 0;
+        $while (r < n) {
+            $if (c < rows[r].len()) { col.push(rows[r][c]); }
+            r <- r + 1;
+        }
+        out.push(col);
+        c <- c + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_partition[T](xs: &$list[T], pred: $fn(T) -> bool) -> JsPartitionPair[T] {
+    $var: $list[T] tr <- [];
+    $var: $list[T] fl <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (pred(xs[i])) { tr.push(xs[i]); } $else { fl.push(xs[i]); }
+        i <- i + 1;
+    }
+    $ret JsPartitionPair[T] { truthy: tr, falsy: fl };
+}
+
+$fn: js_lodash_sort_by[T](xs: &$list[T], key_fn: $fn(T) -> int64) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: $list[int64] keys <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        out.push(xs[i]);
+        keys.push(key_fn(xs[i]));
+        i <- i + 1;
+    }
+    $var: uint64 n <- out.len();
+    $var: uint64 k <- 1;
+    $while (k < n) {
+        $var: T cur_v <- out[k];
+        $var: int64 cur_k <- keys[k];
+        $var: uint64 j <- k;
+        $while (j > 0 && cur_k < keys[j - 1]) {
+            out[j] <- out[j - 1];
+            keys[j] <- keys[j - 1];
+            j <- j - 1;
+        }
+        out[j] <- cur_v;
+        keys[j] <- cur_k;
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_key_by[T](xs: &$list[T], key_fn: $fn(T) -> int64) -> $list[JsKeyedItem[T]] {
+    $var: $list[JsKeyedItem[T]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: int64 k <- key_fn(xs[i]);
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < out.len()) {
+            $if (out[j].key == k) {
+                out[j].item <- xs[i];
+                found <- true;
+                $break;
+            }
+            j <- j + 1;
+        }
+        $if (!found) {
+            out.push(JsKeyedItem[T] { key: k, item: xs[i] });
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_count_by[T](xs: &$list[T], key_fn: $fn(T) -> int64) -> $list[JsCountBucket] {
+    $var: $list[JsCountBucket] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: int64 k <- key_fn(xs[i]);
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < out.len()) {
+            $if (out[j].key == k) {
+                out[j].count <- out[j].count + 1;
+                found <- true;
+                $break;
+            }
+            j <- j + 1;
+        }
+        $if (!found) {
+            out.push(JsCountBucket { key: k, count: 1 });
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_sample_size[T](xs: &$list[T], n: uint64, rng: &mut AlgoRng) -> $list[T] {
+    $var: $list[T] pool <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { pool.push(xs[i]); i <- i + 1; }
+    $var: uint64 lim <- algo_min_u64(n, pool.len());
+    $var: $list[T] out <- [];
+    $var: uint64 k <- 0;
+    $while (k < lim) {
+        $var: uint64 rem <- pool.len() - k;
+        $var: uint64 pick <- k + rng.range_u64(rem);
+        $var: T tmp <- pool[k];
+        pool[k] <- pool[pick];
+        pool[pick] <- tmp;
+        out.push(pool[k]);
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: js_lodash_debounce_window_clamp(timestamps_ms: &$list[uint64], wait_ms: uint64, min_gap_ms: uint64, max_gap_ms: uint64) -> Result[$list[uint64], IterError] {
+    $if (min_gap_ms > max_gap_ms) {
+        $ret Result[$list[uint64], IterError]::Err(IterError::ERR_ITER_CLAMP_BOUNDS);
+    }
+    $var: uint64 clamped_wait <- wait_ms;
+    $if (clamped_wait < min_gap_ms) { clamped_wait <- min_gap_ms; }
+    $if (clamped_wait > max_gap_ms) { clamped_wait <- max_gap_ms; }
+    $var: $list[uint64] emitted <- [];
+    $var: uint64 n <- timestamps_ms.len();
+    $if (n == 0) {
+        $ret Result[$list[uint64], IterError]::Ok(emitted);
+    }
+    $var: uint64 pending_ts <- timestamps_ms[0];
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: uint64 t <- timestamps_ms[i];
+        $if (t >= pending_ts + clamped_wait) {
+            emitted.push(pending_ts + clamped_wait);
+        }
+        pending_ts <- t;
+        i <- i + 1;
+    }
+    emitted.push(pending_ts + clamped_wait);
+    $ret Result[$list[uint64], IterError]::Ok(emitted);
+}
+
+$fn: _js_map_add_idx(x: int64, i: uint64) -> int64 { $ret x + (i as int64); }
+$fn: _js_flt_even_idx(x: int64, i: uint64) -> bool { $ret (x % 2) == 0 && i > 0; }
+$fn: _js_red_add(acc: int64, x: int64, i: uint64) -> int64 { $ret acc + x + (i as int64); }
+$fn: _js_is_gt2(x: int64) -> bool { $ret x > 2; }
+$fn: _js_is_even(x: int64) -> bool { $ret (x % 2) == 0; }
+$fn: _js_dup_list(x: int64) -> $list[int64] { $ret [x, x + 10]; }
+$fn: _js_mod2(x: int64) -> int64 { $ret x % 2; }
+$fn: _js_neg_key(x: int64) -> int64 { $ret -x; }
+
+$fn: polyglot_js_ts_array_smoke_test() -> bool {
+    $var: $list[int64] arr <- [1, 2, 3, 4];
+    $var: $list[int64] mp <- js_array_map[int64, int64](&arr, _js_map_add_idx);
+    $var: $list[int64] fl <- js_array_filter[int64](&arr, _js_flt_even_idx);
+    $var: int64 rl <- js_array_reduce[int64, int64](&arr, 0, _js_red_add);
+    $var: int64 rr <- js_array_reduce_right[int64, int64](&arr, 0, _js_red_add);
+    $var: bool ok <- (mp[3] == 7) && (fl.len() == 2) && (rl == 16) && (rr == 16);
+
+    ok <- ok && !js_array_every[int64](&arr, _js_is_gt2) && js_array_some[int64](&arr, _js_is_gt2);
+    $match: js_array_find[int64](&arr, _js_is_gt2) { Option[int64]::Some(v) => { ok <- ok && (v == 3); }, Option[int64]::None => { ok <- false; } }
+    $match: js_array_find_last[int64](&arr, _js_is_gt2) { Option[int64]::Some(v) => { ok <- ok && (v == 4); }, Option[int64]::None => { ok <- false; } }
+    ok <- ok && (js_array_find_index[int64](&arr, _js_is_gt2) == 2)
+        && (js_array_find_last_index[int64](&arr, _js_is_gt2) == 3)
+        && js_array_includes[int64](&arr, 3, -2)
+        && (js_array_index_of[int64](&arr, 3, 0) == 2)
+        && (js_array_last_index_of[int64](&[1, 2, 1, 2], 1, -1) == 2);
+
+    ok <- ok && (js_array_flat[int64](&[[1, 2], [3]]).len() == 3)
+        && (js_array_flat_map[int64, int64](&[1, 2], _js_dup_list).len() == 4)
+        && (js_array_join(&["x", "y", "z"], "-") == "x-y-z")
+        && (js_array_slice[int64](&arr, -3, -1).len() == 2)
+        && (js_array_concat[int64](&[1], &[2, 3]).len() == 3);
+
+    $var: $list[int64] cw <- [1, 2, 3, 4, 5];
+    js_array_copy_within[int64](&mut cw, 1, 0, 3);
+    ok <- ok && (cw[1] == 1) && (cw[2] == 2) && (cw[3] == 3);
+    js_array_fill[int64](&mut cw, 9, -2, 5);
+    ok <- ok && (cw[3] == 9) && (cw[4] == 9);
+
+    $var: $list[int64] ts <- js_array_to_sorted[int64](&[4, 1, 3, 2]);
+    $var: $list[int64] tr <- js_array_to_reversed[int64](&arr);
+    $var: $list[int64] tsp <- js_array_to_spliced[int64](&arr, 1, 2, &[99]);
+    ok <- ok && (ts[0] == 1) && (tr[0] == 4) && (tsp.len() == 3) && (tsp[1] == 99);
+    $var: $list[int64] sp_mut <- [1, 2, 3, 4];
+    $var: $list[int64] sp_del <- js_array_splice[int64](&mut sp_mut, 1, 2, &[88]);
+    ok <- ok && (sp_del.len() == 2) && (sp_mut.len() == 3) && (sp_mut[1] == 88);
+
+    $match: js_array_with[int64](&arr, -1, 77) { Result[$list[int64], AlgoError]::Ok(w) => { ok <- ok && (w[3] == 77); }, Result[$list[int64], AlgoError]::Err(_) => { ok <- false; } }
+    $match: js_array_at[int64](&arr, -2) { Option[int64]::Some(v) => { ok <- ok && (v == 3); }, Option[int64]::None => { ok <- false; } }
+    $match: js_array_from_range(0, 10, 3) { Result[$list[int64], AlgoError]::Ok(rg) => { ok <- ok && (rg.len() == 4) && (rg[3] == 9); }, Result[$list[int64], AlgoError]::Err(_) => { ok <- false; } }
+    ok <- ok && (js_array_group_by[int64](&arr, _js_mod2).len() == 2);
+
+    $match: js_lodash_chunk[int64](&arr, 2) { Result[$list[$list[int64]], AlgoError]::Ok(c) => { ok <- ok && (c.len() == 2); }, Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; } }
+    ok <- ok && (js_lodash_compact(&[0, 1, 0, 2]).len() == 2)
+        && (js_lodash_difference[int64](&[1, 2, 3], &[2]).len() == 2)
+        && (js_lodash_intersection[int64](&[1, 2], &[2, 3]).len() == 1)
+        && (js_lodash_union[int64](&[1, 2], &[2, 3]).len() == 3)
+        && (js_lodash_xor[int64](&[1, 2], &[2, 3]).len() == 2)
+        && (js_lodash_uniq[int64](&[1, 1, 2, 1]).len() == 2)
+        && (js_lodash_flatten_deep[int64](&[[[1, 2]], [[3]]]).len() == 3);
+
+    $var: $list[$list[int64]] zp <- js_lodash_zip[int64](&[[1, 2], [10]], 0);
+    $var: $list[$list[int64]] uzp <- js_lodash_unzip[int64](&zp);
+    $var: JsPartitionPair[int64] lp <- js_lodash_partition[int64](&arr, _js_is_even);
+    $var: $list[int64] lsb <- js_lodash_sort_by[int64](&arr, _js_neg_key);
+    $var: $list[JsKeyedItem[int64]] lkb <- js_lodash_key_by[int64](&[1, 3, 2], _js_mod2);
+    $var: $list[JsCountBucket] lcb <- js_lodash_count_by[int64](&arr, _js_mod2);
+    $var: AlgoRng rng <- AlgoRng::new(55);
+    $var: $list[int64] smp <- js_lodash_sample_size[int64](&arr, 2, &mut rng);
+    ok <- ok && (zp[1][1] == 0) && (uzp.len() == 2) && (lp.truthy.len() == 2) && (lsb[0] == 4)
+        && (lkb.len() == 2) && (lcb[0].count == 2) && (smp.len() == 2);
+
+    $match: js_lodash_debounce_window_clamp(&[100, 120, 300], 50, 10, 200) {
+        Result[$list[uint64], IterError]::Ok(db) => { ok <- ok && (db.len() == 2) && (db[0] == 170) && (db[1] == 350); },
+        Result[$list[uint64], IterError]::Err(_) => { ok <- false; }
+    }
+    $ret ok;
+}
+
+$export: $all;

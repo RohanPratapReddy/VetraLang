@@ -1,0 +1,451 @@
+$lang: 6;
+# ============================================================================
+# VETRA DEQUE & RESTRICTED DEQUE CONTAINERS (ds/adaptor/deque.vtra)
+# Spec: docs/std/core/std-data-structures-library.md (§9, §73.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$const: uint64 _DEQUE_BLOCK_SIZE <- 16;
+
+$struct: _DequeBlock[T] {
+    $list[Option[T]] slots;
+}
+
+# ============================================================================
+# SECTION 1: CHUNKED DEQUE (ChunkedDeque[T]) - Block Map + Fixed Chunks
+# ============================================================================
+
+$struct: ChunkedDeque[T] {
+    $list[_DequeBlock[T]] blocks;
+    $list[uint64]         block_map;
+    $list[uint64]         free_blocks;
+    uint64                map_head;
+    uint64                active_blocks;
+    uint64                start_offset;
+    uint64                total_len;
+}
+
+$impl: ChunkedDeque[T] {
+    $fn: new() -> ChunkedDeque[T] {
+        $var: $list[Option[T]] init_slots <- [];
+        $var: uint64 i <- 0;
+        $while (i < _DEQUE_BLOCK_SIZE) {
+            init_slots.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $var: $list[_DequeBlock[T]] init_blocks <- [_DequeBlock[T] { slots: init_slots }];
+        $var: $list[uint64] init_map <- [0, 0, 0, 0, 0, 0, 0, 0];
+        $ret ChunkedDeque[T] {
+            blocks: init_blocks,
+            block_map: init_map,
+            free_blocks: [],
+            map_head: 0,
+            active_blocks: 1,
+            start_offset: _DEQUE_BLOCK_SIZE / 2,
+            total_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.total_len;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.total_len == 0;
+    }
+
+    $mtd: _alloc_block() -> uint64 {
+        $if ($cslf.free_blocks.len() > 0) {
+            $var: uint64 bid <- $cslf.free_blocks[$cslf.free_blocks.len() - 1];
+            $cslf.free_blocks.pop();
+            $var: uint64 i <- 0;
+            $while (i < _DEQUE_BLOCK_SIZE) {
+                $cslf.blocks[bid].slots[i] <- Option[T]::None;
+                i <- i + 1;
+            }
+            $ret bid;
+        }
+        $var: $list[Option[T]] empty_slots <- [];
+        $var: uint64 i <- 0;
+        $while (i < _DEQUE_BLOCK_SIZE) {
+            empty_slots.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $var: uint64 new_bid <- $cslf.blocks.len();
+        $cslf.blocks.push(_DequeBlock[T] { slots: empty_slots });
+        $ret new_bid;
+    }
+
+    $mtd: _grow_map() -> void {
+        $var: uint64 old_cap <- $cslf.block_map.len();
+        $var: uint64 new_cap <- old_cap * 2;
+        $if (new_cap < 8) { new_cap <- 8; }
+        $var: $list[uint64] next_map <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.active_blocks) {
+            next_map.push($cslf.block_map[($cslf.map_head + i) % old_cap]);
+            i <- i + 1;
+        }
+        $while (i < new_cap) {
+            next_map.push(0);
+            i <- i + 1;
+        }
+        $cslf.block_map <- next_map;
+        $cslf.map_head <- 0;
+    }
+
+    $mtd: push_front(val: T) -> void {
+        $if ($cslf.start_offset == 0) {
+            $if ($cslf.active_blocks == $cslf.block_map.len()) {
+                $cslf._grow_map();
+            }
+            $var: uint64 bid <- $cslf._alloc_block();
+            $var: uint64 map_len <- $cslf.block_map.len();
+            $cslf.map_head <- ($cslf.map_head + map_len - 1) % map_len;
+            $cslf.block_map[$cslf.map_head] <- bid;
+            $cslf.active_blocks <- $cslf.active_blocks + 1;
+            $cslf.start_offset <- _DEQUE_BLOCK_SIZE;
+        }
+        $cslf.start_offset <- $cslf.start_offset - 1;
+        $var: uint64 front_bid <- $cslf.block_map[$cslf.map_head];
+        $cslf.blocks[front_bid].slots[$cslf.start_offset] <- Option[T]::Some(val);
+        $cslf.total_len <- $cslf.total_len + 1;
+    }
+
+    $mtd: push_back(val: T) -> void {
+        $var: uint64 abs_pos <- $cslf.start_offset + $cslf.total_len;
+        $var: uint64 blk_off <- abs_pos / _DEQUE_BLOCK_SIZE;
+        $var: uint64 elem_off <- abs_pos % _DEQUE_BLOCK_SIZE;
+        $if (blk_off >= $cslf.active_blocks) {
+            $if ($cslf.active_blocks == $cslf.block_map.len()) {
+                $cslf._grow_map();
+            }
+            $var: uint64 bid <- $cslf._alloc_block();
+            $var: uint64 map_len <- $cslf.block_map.len();
+            $var: uint64 slot <- ($cslf.map_head + $cslf.active_blocks) % map_len;
+            $cslf.block_map[slot] <- bid;
+            $cslf.active_blocks <- $cslf.active_blocks + 1;
+        }
+        $var: uint64 map_len <- $cslf.block_map.len();
+        $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % map_len;
+        $var: uint64 target_bid <- $cslf.block_map[dir_idx];
+        $cslf.blocks[target_bid].slots[elem_off] <- Option[T]::Some(val);
+        $cslf.total_len <- $cslf.total_len + 1;
+    }
+
+    $mtd: pop_front() -> Option[T] {
+        $if ($cslf.total_len == 0) {
+            $ret Option[T]::None;
+        }
+        $var: uint64 bid <- $cslf.block_map[$cslf.map_head];
+        $var: Option[T] val <- $cslf.blocks[bid].slots[$cslf.start_offset];
+        $cslf.blocks[bid].slots[$cslf.start_offset] <- Option[T]::None;
+        $cslf.start_offset <- $cslf.start_offset + 1;
+        $cslf.total_len <- $cslf.total_len - 1;
+        $if ($cslf.total_len == 0) {
+            $cslf.start_offset <- _DEQUE_BLOCK_SIZE / 2;
+        } $elif ($cslf.start_offset == _DEQUE_BLOCK_SIZE) {
+            $cslf.free_blocks.push(bid);
+            $cslf.map_head <- ($cslf.map_head + 1) % $cslf.block_map.len();
+            $cslf.active_blocks <- $cslf.active_blocks - 1;
+            $cslf.start_offset <- 0;
+        }
+        $ret val;
+    }
+
+    $mtd: pop_back() -> Option[T] {
+        $if ($cslf.total_len == 0) {
+            $ret Option[T]::None;
+        }
+        $var: uint64 last_abs <- $cslf.start_offset + $cslf.total_len - 1;
+        $var: uint64 blk_off <- last_abs / _DEQUE_BLOCK_SIZE;
+        $var: uint64 elem_off <- last_abs % _DEQUE_BLOCK_SIZE;
+        $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % $cslf.block_map.len();
+        $var: uint64 bid <- $cslf.block_map[dir_idx];
+        $var: Option[T] val <- $cslf.blocks[bid].slots[elem_off];
+        $cslf.blocks[bid].slots[elem_off] <- Option[T]::None;
+        $cslf.total_len <- $cslf.total_len - 1;
+        $if ($cslf.total_len == 0) {
+            $cslf.start_offset <- _DEQUE_BLOCK_SIZE / 2;
+        } $elif (elem_off == 0 && $cslf.active_blocks > 1) {
+            $cslf.free_blocks.push(bid);
+            $cslf.active_blocks <- $cslf.active_blocks - 1;
+        }
+        $ret val;
+    }
+
+    $mtd: front() -> Option[T] {
+        $if ($cslf.total_len == 0) {
+            $ret Option[T]::None;
+        }
+        $var: uint64 bid <- $cslf.block_map[$cslf.map_head];
+        $ret $cslf.blocks[bid].slots[$cslf.start_offset];
+    }
+
+    $mtd: back() -> Option[T] {
+        $if ($cslf.total_len == 0) {
+            $ret Option[T]::None;
+        }
+        $var: uint64 last_abs <- $cslf.start_offset + $cslf.total_len - 1;
+        $var: uint64 blk_off <- last_abs / _DEQUE_BLOCK_SIZE;
+        $var: uint64 elem_off <- last_abs % _DEQUE_BLOCK_SIZE;
+        $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % $cslf.block_map.len();
+        $var: uint64 bid <- $cslf.block_map[dir_idx];
+        $ret $cslf.blocks[bid].slots[elem_off];
+    }
+
+    $mtd: at(idx: uint64) -> Result[T, DataStructureError] {
+        $if (idx >= $cslf.total_len) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 abs_pos <- $cslf.start_offset + idx;
+        $var: uint64 blk_off <- abs_pos / _DEQUE_BLOCK_SIZE;
+        $var: uint64 elem_off <- abs_pos % _DEQUE_BLOCK_SIZE;
+        $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % $cslf.block_map.len();
+        $var: uint64 bid <- $cslf.block_map[dir_idx];
+        $match: $cslf.blocks[bid].slots[elem_off] {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: set(idx: uint64, val: T) -> Result[void, DataStructureError] {
+        $if (idx >= $cslf.total_len) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 abs_pos <- $cslf.start_offset + idx;
+        $var: uint64 blk_off <- abs_pos / _DEQUE_BLOCK_SIZE;
+        $var: uint64 elem_off <- abs_pos % _DEQUE_BLOCK_SIZE;
+        $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % $cslf.block_map.len();
+        $var: uint64 bid <- $cslf.block_map[dir_idx];
+        $cslf.blocks[bid].slots[elem_off] <- Option[T]::Some(val);
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: insert(pos: uint64, val: T) -> Result[void, DataStructureError] {
+        $if (pos > $cslf.total_len) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $if (pos == 0) {
+            $cslf.push_front(val);
+            $ret Result[void, DataStructureError]::Ok(void);
+        }
+        $if (pos == $cslf.total_len) {
+            $cslf.push_back(val);
+            $ret Result[void, DataStructureError]::Ok(void);
+        }
+        $if (pos <= ($cslf.total_len / 2)) {
+            $match: $cslf.front() {
+                Option[T]::Some(f) => { $cslf.push_front(f); },
+                Option[T]::None => { $cslf.push_front(val); $ret Result[void, DataStructureError]::Ok(void); }
+            }
+            $var: uint64 i <- 1;
+            $while (i < pos) {
+                $match: $cslf.at(i + 1) {
+                    Result[T, DataStructureError]::Ok(nv) => { $cslf.set(i, nv); },
+                    Result[T, DataStructureError]::Err(_) => {}
+                }
+                i <- i + 1;
+            }
+            $cslf.set(pos, val);
+        } $else {
+            $cslf.push_back(val);
+            $var: uint64 i <- $cslf.total_len - 1;
+            $while (i > pos) {
+                $match: $cslf.at(i - 1) {
+                    Result[T, DataStructureError]::Ok(pv) => { $cslf.set(i, pv); },
+                    Result[T, DataStructureError]::Err(_) => {}
+                }
+                i <- i - 1;
+            }
+            $cslf.set(pos, val);
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: erase(pos: uint64) -> Result[T, DataStructureError] {
+        $if (pos >= $cslf.total_len) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: T removed <- $cslf.at(pos)?;
+        $if (pos == 0) {
+            $cslf.pop_front();
+            $ret Result[T, DataStructureError]::Ok(removed);
+        }
+        $if (pos == $cslf.total_len - 1) {
+            $cslf.pop_back();
+            $ret Result[T, DataStructureError]::Ok(removed);
+        }
+        $if (pos < ($cslf.total_len / 2)) {
+            $var: uint64 i <- pos;
+            $while (i > 0) {
+                $match: $cslf.at(i - 1) {
+                    Result[T, DataStructureError]::Ok(pv) => { $cslf.set(i, pv); },
+                    Result[T, DataStructureError]::Err(_) => {}
+                }
+                i <- i - 1;
+            }
+            $cslf.pop_front();
+        } $else {
+            $var: uint64 i <- pos;
+            $while (i + 1 < $cslf.total_len) {
+                $match: $cslf.at(i + 1) {
+                    Result[T, DataStructureError]::Ok(nv) => { $cslf.set(i, nv); },
+                    Result[T, DataStructureError]::Err(_) => {}
+                }
+                i <- i + 1;
+            }
+            $cslf.pop_back();
+        }
+        $ret Result[T, DataStructureError]::Ok(removed);
+    }
+
+    $mtd: clear() -> void {
+        $while ($cslf.total_len > 0) {
+            $cslf.pop_back();
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 2: INPUT-RESTRICTED & OUTPUT-RESTRICTED DEQUES
+# ============================================================================
+
+$struct: InputRestrictedDeque[T] {
+    ChunkedDeque[T] inner;
+}
+
+$impl: InputRestrictedDeque[T] {
+    $fn: new() -> InputRestrictedDeque[T] {
+        $ret InputRestrictedDeque[T] { inner: ChunkedDeque[T]::new() };
+    }
+
+    $mtd: push_back(val: T) -> void {
+        $cslf.inner.push_back(val);
+    }
+
+    $mtd: pop_front() -> Option[T] {
+        $ret $cslf.inner.pop_front();
+    }
+
+    $mtd: pop_back() -> Option[T] {
+        $ret $cslf.inner.pop_back();
+    }
+
+    $mtd: front() -> Option[T] {
+        $ret $cslf.inner.front();
+    }
+
+    $mtd: back() -> Option[T] {
+        $ret $cslf.inner.back();
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.inner.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.inner.is_empty();
+    }
+}
+
+$struct: OutputRestrictedDeque[T] {
+    ChunkedDeque[T] inner;
+}
+
+$impl: OutputRestrictedDeque[T] {
+    $fn: new() -> OutputRestrictedDeque[T] {
+        $ret OutputRestrictedDeque[T] { inner: ChunkedDeque[T]::new() };
+    }
+
+    $mtd: push_front(val: T) -> void {
+        $cslf.inner.push_front(val);
+    }
+
+    $mtd: push_back(val: T) -> void {
+        $cslf.inner.push_back(val);
+    }
+
+    $mtd: pop_front() -> Option[T] {
+        $ret $cslf.inner.pop_front();
+    }
+
+    $mtd: front() -> Option[T] {
+        $ret $cslf.inner.front();
+    }
+
+    $mtd: back() -> Option[T] {
+        $ret $cslf.inner.back();
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.inner.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.inner.is_empty();
+    }
+}
+
+$fn: adaptor_deque_smoke_test() -> bool {
+    $var: ChunkedDeque[int64] dq <- ChunkedDeque[int64]::new();
+    $var: int64 i <- 0;
+    $while (i < 40) {
+        dq.push_back(i);
+        dq.push_front(-1 - i);
+        i <- i + 1;
+    }
+    $var: bool len_ok <- (dq.len() == 80);
+    $var: bool ends_ok <- false;
+    $match: dq.front() {
+        Option[int64]::Some(fv) => {
+            $match: dq.back() {
+                Option[int64]::Some(bv) => { ends_ok <- (fv == -40) && (bv == 39); },
+                Option[int64]::None => {}
+            }
+        },
+        Option[int64]::None => {}
+    }
+
+    dq.insert(2, 777);
+    dq.insert(78, 888);
+    $var: bool mid_ok <- false;
+    $match: dq.at(2) {
+        Result[int64, DataStructureError]::Ok(v) => { mid_ok <- (v == 777); },
+        Result[int64, DataStructureError]::Err(_) => {}
+    }
+    $match: dq.erase(2) {
+        Result[int64, DataStructureError]::Ok(v2) => { mid_ok <- mid_ok && (v2 == 777); },
+        Result[int64, DataStructureError]::Err(_) => { mid_ok <- false; }
+    }
+
+    $var: InputRestrictedDeque[int64] ird <- InputRestrictedDeque[int64]::new();
+    ird.push_back(1);
+    ird.push_back(2);
+    ird.push_back(3);
+    $var: bool ird_ok <- (ird.len() == 3);
+    $match: ird.pop_back() {
+        Option[int64]::Some(v) => { ird_ok <- ird_ok && (v == 3); },
+        Option[int64]::None => { ird_ok <- false; }
+    }
+    $match: ird.pop_front() {
+        Option[int64]::Some(v) => { ird_ok <- ird_ok && (v == 1); },
+        Option[int64]::None => { ird_ok <- false; }
+    }
+
+    $var: OutputRestrictedDeque[int64] ord <- OutputRestrictedDeque[int64]::new();
+    ord.push_back(20);
+    ord.push_front(10);
+    $var: bool ord_ok <- (ord.len() == 2);
+    $match: ord.pop_front() {
+        Option[int64]::Some(v) => { ord_ok <- ord_ok && (v == 10); },
+        Option[int64]::None => { ord_ok <- false; }
+    }
+
+    dq.clear();
+    $ret len_ok && ends_ok && mid_ok && ird_ok && ord_ok && dq.is_empty();
+}
+
+$export: $all;

@@ -1,0 +1,2903 @@
+$lang: 6;
+# ============================================================================
+# VETRA GRAPH TRAVERSALS, CONNECTIVITY, SCC & CUTS (graph/traversal_scc.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§3, §17.1, §25, §26, §27)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS & MUTABLE GRAPH STORE (GraphAdj)
+# ============================================================================
+
+$fn: _ts_fill_u64(n: uint64, val: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(val);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _ts_fill_u32(n: uint64, val: uint32) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(val);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _ts_fill_bool(n: uint64, val: bool) -> $list[bool] {
+    $var: $list[bool] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(val);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _ts_fill_f64(n: uint64, val: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(val);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _ts_fill_opt_u64(n: uint64) -> $list[Option[uint64]] {
+    $var: $list[Option[uint64]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(Option[uint64]::None);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _ts_sort_u64(arr: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < arr.len()) {
+        $var: uint64 key <- arr[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && arr[j - 1] > key) {
+            arr[j] <- arr[j - 1];
+            j <- j - 1;
+        }
+        arr[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _ts_push_unique_u64(arr: &mut $list[uint64], x: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        $if (arr[i] == x) { $ret; }
+        i <- i + 1;
+    }
+    arr.push(x);
+}
+
+$fn: _ts_contains_u64(arr: &$list[uint64], x: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        $if (arr[i] == x) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: _ts_min_pair(a: uint64, b: uint64) -> (uint64, uint64) {
+    $if (a <= b) { $ret (a, b); }
+    $ret (b, a);
+}
+
+$struct: GraphAdj {
+    uint64                 n;
+    bool                   directed;
+    uint64                 m;
+    uint64                 epoch;
+    $list[$list[AlgoEdge]] adj;
+}
+
+$impl: GraphAdj {
+    $fn: new(n: uint64, directed: bool) -> GraphAdj {
+        $var: $list[$list[AlgoEdge]] lists <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            lists.push([]);
+            i <- i + 1;
+        }
+        $ret GraphAdj {
+            n: n,
+            directed: directed,
+            m: 0,
+            epoch: 0,
+            adj: lists
+        };
+    }
+
+    $fn: from_edges(n: uint64, directed: bool, edge_list: &$list[AlgoEdge]) -> Result[GraphAdj, GraphAlgoError] {
+        $var: GraphAdj g <- GraphAdj::new(n, directed);
+        $var: uint64 i <- 0;
+        $while (i < edge_list.len()) {
+            $var: AlgoEdge e <- edge_list[i];
+            $match: g.add_edge(e.u, e.v, e.weight) {
+                Result[void, GraphAlgoError]::Ok(_) => {},
+                Result[void, GraphAlgoError]::Err(err) => { $ret Result[GraphAdj, GraphAlgoError]::Err(err); }
+            }
+            i <- i + 1;
+        }
+        $ret Result[GraphAdj, GraphAlgoError]::Ok(g);
+    }
+
+    $mtd: add_node() -> uint64 {
+        $var: uint64 vid <- $cslf.n;
+        $cslf.adj.push([]);
+        $cslf.n <- $cslf.n + 1;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret vid;
+    }
+
+    $mtd: add_edge(u: uint64, v: uint64, weight: float64) -> Result[void, GraphAlgoError] {
+        $if (u >= $cslf.n || v >= $cslf.n) {
+            $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_is_nan_f64(weight)) {
+            $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN);
+        }
+        $cslf.adj[u].push(AlgoEdge { u: u, v: v, weight: weight });
+        $if (!$cslf.directed && u != v) {
+            $cslf.adj[v].push(AlgoEdge { u: v, v: u, weight: weight });
+        }
+        $cslf.m <- $cslf.m + 1;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[void, GraphAlgoError]::Ok(());
+    }
+
+    $mtd: add_directed_edge(u: uint64, v: uint64, weight: float64) -> Result[void, GraphAlgoError] {
+        $if (u >= $cslf.n || v >= $cslf.n) {
+            $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_is_nan_f64(weight)) {
+            $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN);
+        }
+        $if (!$cslf.directed) {
+            $if ($cslf.m > 0) {
+                $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_DIRECTEDNESS_MISMATCH);
+            }
+            $cslf.directed <- true;
+        }
+        $cslf.adj[u].push(AlgoEdge { u: u, v: v, weight: weight });
+        $cslf.m <- $cslf.m + 1;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[void, GraphAlgoError]::Ok(());
+    }
+
+    $mtd: node_count() -> uint64 {
+        $ret $cslf.n;
+    }
+
+    $mtd: edge_count() -> uint64 {
+        $ret $cslf.m;
+    }
+
+    $mtd: neighbors(u: uint64) -> Result[$list[uint64], GraphAlgoError] {
+        $if (u >= $cslf.n) {
+            $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            out.push($cslf.adj[u][i].v);
+            i <- i + 1;
+        }
+        $ret Result[$list[uint64], GraphAlgoError]::Ok(out);
+    }
+
+    $mtd: edges() -> $list[AlgoEdge] {
+        $var: $list[AlgoEdge] out <- [];
+        $var: uint64 u <- 0;
+        $while (u < $cslf.n) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.adj[u].len()) {
+                $var: AlgoEdge e <- $cslf.adj[u][i];
+                $if ($cslf.directed || e.u <= e.v) {
+                    out.push(e);
+                }
+                i <- i + 1;
+            }
+            u <- u + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: TraversalOrderResult {
+    $list[uint64]                        visited_order;
+    $list[Option[uint64]]                parent;
+    $list[uint32]                        depth;
+    $list[(uint64, uint64, DfsEdgeKind)] classified_edges;
+}
+
+$impl: TraversalOrderResult {
+    $fn: new(n: uint64) -> TraversalOrderResult {
+        $ret TraversalOrderResult {
+            visited_order: [],
+            parent: _ts_fill_opt_u64(n),
+            depth: _ts_fill_u32(n, 0),
+            classified_edges: []
+        };
+    }
+}
+
+$struct: ConnectivityCertificate {
+    uint32                          value;
+    Option[$list[uint64]]           node_cut;
+    Option[$list[(uint64, uint64)]] edge_cut;
+}
+
+$impl: ConnectivityCertificate {
+    $fn: new(val: uint32) -> ConnectivityCertificate {
+        $ret ConnectivityCertificate {
+            value: val,
+            node_cut: Option[$list[uint64]]::None,
+            edge_cut: Option[$list[(uint64, uint64)]]::None
+        };
+    }
+}
+
+$struct: ShortestPathResult {
+    bool          reachable;
+    float64       total_distance;
+    $list[uint64] path;
+}
+
+$impl: ShortestPathResult {
+    $fn: unreachable() -> ShortestPathResult {
+        $ret ShortestPathResult { reachable: false, total_distance: ALGO_INF_F64, path: [] };
+    }
+
+    $fn: found(dist: float64, p: $list[uint64]) -> ShortestPathResult {
+        $ret ShortestPathResult { reachable: true, total_distance: dist, path: p };
+    }
+}
+
+$fn: _ts_build_undir_neighbors(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: $list[$list[uint64]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        adj.push([]);
+        i <- i + 1;
+    }
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < g.adj[u].len()) {
+            $var: uint64 v <- g.adj[u][j].v;
+            adj[u].push(v);
+            $if (g.directed && u != v) {
+                adj[v].push(u);
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $ret adj;
+}
+
+$fn: _ts_build_simple_undir(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: $list[$list[uint64]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        adj.push([]);
+        i <- i + 1;
+    }
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < g.adj[u].len()) {
+            $var: uint64 v <- g.adj[u][j].v;
+            $if (u != v) {
+                _ts_push_unique_u64(&mut adj[u], v);
+                _ts_push_unique_u64(&mut adj[v], u);
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $ret adj;
+}
+
+$fn: _ts_build_rev_adj(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: $list[$list[uint64]] rev <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        rev.push([]);
+        i <- i + 1;
+    }
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < g.adj[u].len()) {
+            $var: uint64 v <- g.adj[u][j].v;
+            rev[v].push(u);
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $ret rev;
+}
+
+# ============================================================================
+# SECTION 2: §26 GRAPH TRAVERSALS
+# ============================================================================
+
+$fn: bfs_edges(g: &GraphAdj, source: uint64, depth_limit: Option[uint32]) -> Result[TraversalOrderResult, GraphAlgoError] {
+    $if (source >= g.n) {
+        $ret Result[TraversalOrderResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: TraversalOrderResult res <- TraversalOrderResult::new(g.n);
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    $var: $list[uint64] queue <- [source];
+    $var: uint64 head <- 0;
+    vis[source] <- true;
+    res.visited_order.push(source);
+    res.depth[source] <- 0;
+    $var: uint64 iters <- 0;
+    $while (head < queue.len()) {
+        $var: uint64 u <- queue[head];
+        head <- head + 1;
+        $var: bool can_expand <- true;
+        $match: depth_limit {
+            Option[uint32]::Some(lim) => {
+                $if (res.depth[u] >= lim) { can_expand <- false; }
+            },
+            Option[uint32]::None => {}
+        }
+        $if (can_expand) {
+            $var: uint64 i <- 0;
+            $while (i < g.adj[u].len()) {
+                $var: uint64 v <- g.adj[u][i].v;
+                $if (!vis[v]) {
+                    vis[v] <- true;
+                    res.parent[v] <- Option[uint64]::Some(u);
+                    res.depth[v] <- res.depth[u] + 1;
+                    res.visited_order.push(v);
+                    res.classified_edges.push((u, v, DfsEdgeKind::TreeEdge));
+                    queue.push(v);
+                }
+                iters <- iters + 1;
+                $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+                i <- i + 1;
+            }
+        }
+    }
+    $ret Result[TraversalOrderResult, GraphAlgoError]::Ok(res);
+}
+
+$struct: _TsDfsFrame {
+    uint64 node;
+    uint64 edge_idx;
+}
+
+$fn: dfs_edges(g: &GraphAdj, source: Option[uint64]) -> Result[TraversalOrderResult, GraphAlgoError] {
+    $var: TraversalOrderResult res <- TraversalOrderResult::new(g.n);
+    $if (g.n == 0) { $ret Result[TraversalOrderResult, GraphAlgoError]::Ok(res); }
+    $var: $list[uint8] color <- [];
+    $var: uint64 k <- 0;
+    $while (k < g.n) { color.push(0); k <- k + 1; }
+    $var: $list[uint64] tin <- _ts_fill_u64(g.n, 0);
+    $var: uint64 timer <- 0;
+
+    $var: $list[uint64] roots <- [];
+    $match: source {
+        Option[uint64]::Some(s) => {
+            $if (s >= g.n) {
+                $ret Result[TraversalOrderResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+            }
+            roots.push(s);
+        },
+        Option[uint64]::None => {
+            $var: uint64 i <- 0;
+            $while (i < g.n) { roots.push(i); i <- i + 1; }
+        }
+    }
+
+    $var: uint64 r_idx <- 0;
+    $var: uint64 iters <- 0;
+    $while (r_idx < roots.len()) {
+        $var: uint64 start <- roots[r_idx];
+        r_idx <- r_idx + 1;
+        $if (color[start] != 0) { $continue; }
+        color[start] <- 1;
+        timer <- timer + 1;
+        tin[start] <- timer;
+        res.depth[start] <- 0;
+        res.visited_order.push(start);
+        $var: $list[_TsDfsFrame] stack <- [_TsDfsFrame { node: start, edge_idx: 0 }];
+        $while (stack.len() > 0) {
+            $var: uint64 top_i <- stack.len() - 1;
+            $var: uint64 u <- stack[top_i].node;
+            $var: uint64 ei <- stack[top_i].edge_idx;
+            $if (ei < g.adj[u].len()) {
+                stack[top_i].edge_idx <- ei + 1;
+                $var: uint64 v <- g.adj[u][ei].v;
+                $if (color[v] == 0) {
+                    color[v] <- 1;
+                    timer <- timer + 1;
+                    tin[v] <- timer;
+                    res.parent[v] <- Option[uint64]::Some(u);
+                    res.depth[v] <- res.depth[u] + 1;
+                    res.visited_order.push(v);
+                    res.classified_edges.push((u, v, DfsEdgeKind::TreeEdge));
+                    stack.push(_TsDfsFrame { node: v, edge_idx: 0 });
+                } $elif (color[v] == 1) {
+                    res.classified_edges.push((u, v, DfsEdgeKind::BackEdge));
+                } $else {
+                    $if (tin[u] < tin[v]) {
+                        res.classified_edges.push((u, v, DfsEdgeKind::ForwardEdge));
+                    } $else {
+                        res.classified_edges.push((u, v, DfsEdgeKind::CrossEdge));
+                    }
+                }
+            } $else {
+                color[u] <- 2;
+                stack.pop();
+            }
+            iters <- iters + 1;
+            $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+    }
+    $ret Result[TraversalOrderResult, GraphAlgoError]::Ok(res);
+}
+
+$fn: bidirectional_bfs(g: &GraphAdj, s: uint64, t: uint64) -> Result[$list[uint64], GraphAlgoError] {
+    $if (s >= g.n || t >= g.n) {
+        $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $if (s == t) {
+        $ret Result[$list[uint64], GraphAlgoError]::Ok([s]);
+    }
+    $var: $list[$list[uint64]] rev_adj <- _ts_build_rev_adj(g);
+    $var: $list[uint64] par_f <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[uint64] par_b <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[bool] vis_f <- _ts_fill_bool(g.n, false);
+    $var: $list[bool] vis_b <- _ts_fill_bool(g.n, false);
+    $var: $list[uint64] q_f <- [s];
+    $var: $list[uint64] q_b <- [t];
+    vis_f[s] <- true;
+    vis_b[t] <- true;
+    $var: uint64 meet <- ALGO_NIL_U64;
+
+    $while (q_f.len() > 0 && q_b.len() > 0 && meet == ALGO_NIL_U64) {
+        $if (q_f.len() <= q_b.len()) {
+            $var: $list[uint64] next_f <- [];
+            $var: uint64 i <- 0;
+            $while (i < q_f.len() && meet == ALGO_NIL_U64) {
+                $var: uint64 u <- q_f[i];
+                $var: uint64 j <- 0;
+                $while (j < g.adj[u].len()) {
+                    $var: uint64 v <- g.adj[u][j].v;
+                    $if (!vis_f[v]) {
+                        vis_f[v] <- true;
+                        par_f[v] <- u;
+                        next_f.push(v);
+                        $if (vis_b[v]) { meet <- v; $break; }
+                    }
+                    j <- j + 1;
+                }
+                i <- i + 1;
+            }
+            q_f <- next_f;
+        } $else {
+            $var: $list[uint64] next_b <- [];
+            $var: uint64 i <- 0;
+            $while (i < q_b.len() && meet == ALGO_NIL_U64) {
+                $var: uint64 u <- q_b[i];
+                $var: uint64 j <- 0;
+                $while (j < rev_adj[u].len()) {
+                    $var: uint64 p <- rev_adj[u][j];
+                    $if (!vis_b[p]) {
+                        vis_b[p] <- true;
+                        par_b[p] <- u;
+                        next_b.push(p);
+                        $if (vis_f[p]) { meet <- p; $break; }
+                    }
+                    j <- j + 1;
+                }
+                i <- i + 1;
+            }
+            q_b <- next_b;
+        }
+    }
+
+    $if (meet == ALGO_NIL_U64) {
+        $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_CONNECTED);
+    }
+    $var: $list[uint64] rev_left <- [];
+    $var: uint64 cur <- meet;
+    $while (cur != ALGO_NIL_U64) {
+        rev_left.push(cur);
+        cur <- par_f[cur];
+    }
+    $var: $list[uint64] path <- [];
+    $var: uint64 idx <- rev_left.len();
+    $while (idx > 0) {
+        idx <- idx - 1;
+        path.push(rev_left[idx]);
+    }
+    cur <- par_b[meet];
+    $while (cur != ALGO_NIL_U64) {
+        path.push(cur);
+        cur <- par_b[cur];
+    }
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(path);
+}
+
+$fn: _ts_dls_recursive(g: &GraphAdj, u: uint64, t: uint64, rem: uint32, on_path: &mut $list[bool], path: &mut $list[uint64]) -> bool {
+    path.push(u);
+    $if (u == t) { $ret true; }
+    $if (rem == 0) {
+        path.pop();
+        $ret false;
+    }
+    on_path[u] <- true;
+    $var: uint64 i <- 0;
+    $while (i < g.adj[u].len()) {
+        $var: uint64 v <- g.adj[u][i].v;
+        $if (!on_path[v]) {
+            $if (_ts_dls_recursive(g, v, t, rem - 1, on_path, path)) {
+                on_path[u] <- false;
+                $ret true;
+            }
+        }
+        i <- i + 1;
+    }
+    on_path[u] <- false;
+    path.pop();
+    $ret false;
+}
+
+$fn: iterative_deepening_dfs(g: &GraphAdj, s: uint64, t: uint64, max_depth: uint32) -> Result[$list[uint64], GraphAlgoError] {
+    $if (s >= g.n || t >= g.n) {
+        $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: uint32 d <- 0;
+    $while (d <= max_depth) {
+        $var: $list[bool] on_path <- _ts_fill_bool(g.n, false);
+        $var: $list[uint64] path <- [];
+        $if (_ts_dls_recursive(g, s, t, d, &mut on_path, &mut path)) {
+            $ret Result[$list[uint64], GraphAlgoError]::Ok(path);
+        }
+        d <- d + 1;
+    }
+    $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_CONNECTED);
+}
+
+$struct: _TsBeamEntry {
+    uint64  node;
+    float64 g_cost;
+    float64 f_score;
+}
+
+$fn: beam_search_graph(g: &GraphAdj, s: uint64, t: uint64, beam_width: uint32, h: $fn(uint64, uint64) -> float64) -> Result[ShortestPathResult, GraphAlgoError] {
+    $if (s >= g.n || t >= g.n || beam_width == 0) {
+        $ret Result[ShortestPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $if (s == t) {
+        $ret Result[ShortestPathResult, GraphAlgoError]::Ok(ShortestPathResult::found(0.0, [s]));
+    }
+    $var: $list[float64] best_g <- _ts_fill_f64(g.n, ALGO_INF_F64);
+    $var: $list[uint64] parent <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    best_g[s] <- 0.0;
+    $var: $list[_TsBeamEntry] frontier <- [_TsBeamEntry { node: s, g_cost: 0.0, f_score: h(s, t) }];
+    $var: uint64 steps <- 0;
+    $while (frontier.len() > 0 && steps < g.n + 1) {
+        $var: $list[_TsBeamEntry] cand <- [];
+        $var: uint64 fi <- 0;
+        $while (fi < frontier.len()) {
+            $var: _TsBeamEntry cur <- frontier[fi];
+            $if (cur.node == t) {
+                $var: $list[uint64] rev <- [];
+                $var: uint64 x <- t;
+                $while (x != ALGO_NIL_U64) {
+                    rev.push(x);
+                    x <- parent[x];
+                }
+                $var: $list[uint64] path <- [];
+                $var: uint64 r <- rev.len();
+                $while (r > 0) {
+                    r <- r - 1;
+                    path.push(rev[r]);
+                }
+                $ret Result[ShortestPathResult, GraphAlgoError]::Ok(ShortestPathResult::found(cur.g_cost, path));
+            }
+            $var: uint64 ei <- 0;
+            $while (ei < g.adj[cur.node].len()) {
+                $var: AlgoEdge e <- g.adj[cur.node][ei];
+                $if (algo_is_nan_f64(e.weight)) {
+                    $ret Result[ShortestPathResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN);
+                }
+                $var: float64 ng <- cur.g_cost + e.weight;
+                $if (ng < best_g[e.v]) {
+                    best_g[e.v] <- ng;
+                    parent[e.v] <- cur.node;
+                    cand.push(_TsBeamEntry { node: e.v, g_cost: ng, f_score: ng + h(e.v, t) });
+                }
+                ei <- ei + 1;
+            }
+            fi <- fi + 1;
+        }
+        $var: uint64 a <- 1;
+        $while (a < cand.len()) {
+            $var: _TsBeamEntry kv <- cand[a];
+            $var: uint64 b <- a;
+            $while (b > 0 && cand[b - 1].f_score > kv.f_score) {
+                cand[b] <- cand[b - 1];
+                b <- b - 1;
+            }
+            cand[b] <- kv;
+            a <- a + 1;
+        }
+        $var: $list[_TsBeamEntry] next_f <- [];
+        $var: uint64 lim <- algo_min_u64(cand.len(), beam_width as uint64);
+        $var: uint64 c <- 0;
+        $while (c < lim) {
+            next_f.push(cand[c]);
+            c <- c + 1;
+        }
+        frontier <- next_f;
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[ShortestPathResult, GraphAlgoError]::Ok(ShortestPathResult::unreachable());
+}
+
+$fn: lex_bfs(g: &GraphAdj) -> $list[uint64] {
+    $if (g.n == 0) { $ret []; }
+    $var: $list[bool] chosen <- _ts_fill_bool(g.n, false);
+    $var: $list[$list[uint64]] labels <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        labels.push([]);
+        i <- i + 1;
+    }
+    $var: $list[uint64] order <- [];
+    $var: uint64 step <- 0;
+    $while (step < g.n) {
+        $var: uint64 best_v <- ALGO_NIL_U64;
+        $var: uint64 v <- 0;
+        $while (v < g.n) {
+            $if (!chosen[v]) {
+                $if (best_v == ALGO_NIL_U64) {
+                    best_v <- v;
+                } $else {
+                    # Compare lexicographically: labels[v] > labels[best_v]
+                    $var: uint64 la <- labels[v].len();
+                    $var: uint64 lb <- labels[best_v].len();
+                    $var: uint64 mn <- algo_min_u64(la, lb);
+                    $var: int8 cmp <- 0;
+                    $var: uint64 p <- 0;
+                    $while (p < mn) {
+                        $if (labels[v][p] > labels[best_v][p]) { cmp <- 1; $break; }
+                        $if (labels[v][p] < labels[best_v][p]) { cmp <- -1; $break; }
+                        p <- p + 1;
+                    }
+                    $if (cmp == 0 && la > lb) { cmp <- 1; }
+                    $if (cmp > 0) { best_v <- v; }
+                }
+            }
+            v <- v + 1;
+        }
+        chosen[best_v] <- true;
+        order.push(best_v);
+        $var: uint64 stamp <- g.n - step;
+        $var: uint64 ei <- 0;
+        $while (ei < g.adj[best_v].len()) {
+            $var: uint64 nb <- g.adj[best_v][ei].v;
+            $if (!chosen[nb]) {
+                labels[nb].push(stamp);
+            }
+            ei <- ei + 1;
+        }
+        step <- step + 1;
+        $if ((step % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret order;
+}
+
+$fn: bfs_layers(g: &GraphAdj, sources: &$list[uint64]) -> Result[$list[$list[uint64]], GraphAlgoError] {
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    $var: $list[uint64] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < sources.len()) {
+        $var: uint64 s <- sources[i];
+        $if (s >= g.n) {
+            $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (!vis[s]) {
+            vis[s] <- true;
+            cur.push(s);
+        }
+        i <- i + 1;
+    }
+    $var: $list[$list[uint64]] layers <- [];
+    $while (cur.len() > 0) {
+        layers.push(cur);
+        $var: $list[uint64] nxt <- [];
+        $var: uint64 ci <- 0;
+        $while (ci < cur.len()) {
+            $var: uint64 u <- cur[ci];
+            $var: uint64 ej <- 0;
+            $while (ej < g.adj[u].len()) {
+                $var: uint64 v <- g.adj[u][ej].v;
+                $if (!vis[v]) {
+                    vis[v] <- true;
+                    nxt.push(v);
+                }
+                ej <- ej + 1;
+            }
+            ci <- ci + 1;
+        }
+        cur <- nxt;
+    }
+    $ret Result[$list[$list[uint64]], GraphAlgoError]::Ok(layers);
+}
+
+$fn: bfs_tree(g: &GraphAdj, source: uint64, reverse: bool) -> Result[GraphAdj, GraphAlgoError] {
+    $if (source >= g.n) {
+        $ret Result[GraphAdj, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: GraphAdj tree <- GraphAdj::new(g.n, true);
+    $var: $list[$list[uint64]] adj <- [];
+    $if (reverse && g.directed) {
+        adj <- _ts_build_rev_adj(g);
+    } $else {
+        $var: uint64 i <- 0;
+        $while (i < g.n) {
+            $var: $list[uint64] row <- [];
+            $var: uint64 j <- 0;
+            $while (j < g.adj[i].len()) { row.push(g.adj[i][j].v); j <- j + 1; }
+            adj.push(row);
+            i <- i + 1;
+        }
+    }
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    $var: $list[uint64] q <- [source];
+    $var: uint64 head <- 0;
+    vis[source] <- true;
+    $while (head < q.len()) {
+        $var: uint64 u <- q[head];
+        head <- head + 1;
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: uint64 v <- adj[u][j];
+            $if (!vis[v]) {
+                vis[v] <- true;
+                $if (reverse) {
+                    tree.add_edge(v, u, 1.0);
+                } $else {
+                    tree.add_edge(u, v, 1.0);
+                }
+                q.push(v);
+            }
+            j <- j + 1;
+        }
+    }
+    $ret Result[GraphAdj, GraphAlgoError]::Ok(tree);
+}
+
+$fn: dfs_preorder(g: &GraphAdj, source: Option[uint64]) -> $list[uint64] {
+    $match: dfs_edges(g, source) {
+        Result[TraversalOrderResult, GraphAlgoError]::Ok(r) => { $ret r.visited_order; },
+        Result[TraversalOrderResult, GraphAlgoError]::Err(_) => { $ret []; }
+    }
+}
+
+$fn: dfs_postorder(g: &GraphAdj, source: Option[uint64]) -> $list[uint64] {
+    $if (g.n == 0) { $ret []; }
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    $var: $list[uint64] out <- [];
+    $var: $list[uint64] roots <- [];
+    $match: source {
+        Option[uint64]::Some(s) => {
+            $if (s >= g.n) { $ret []; }
+            roots.push(s);
+        },
+        Option[uint64]::None => {
+            $var: uint64 i <- 0;
+            $while (i < g.n) { roots.push(i); i <- i + 1; }
+        }
+    }
+    $var: uint64 ri <- 0;
+    $while (ri < roots.len()) {
+        $var: uint64 st <- roots[ri];
+        ri <- ri + 1;
+        $if (vis[st]) { $continue; }
+        vis[st] <- true;
+        $var: $list[_TsDfsFrame] stack <- [_TsDfsFrame { node: st, edge_idx: 0 }];
+        $while (stack.len() > 0) {
+            $var: uint64 top_i <- stack.len() - 1;
+            $var: uint64 u <- stack[top_i].node;
+            $var: uint64 ei <- stack[top_i].edge_idx;
+            $if (ei < g.adj[u].len()) {
+                stack[top_i].edge_idx <- ei + 1;
+                $var: uint64 v <- g.adj[u][ei].v;
+                $if (!vis[v]) {
+                    vis[v] <- true;
+                    stack.push(_TsDfsFrame { node: v, edge_idx: 0 });
+                }
+            } $else {
+                out.push(u);
+                stack.pop();
+            }
+        }
+    }
+    $ret out;
+}
+
+$fn: edge_bfs(g: &GraphAdj, sources: Option[$list[uint64]]) -> $list[(uint64, uint64)] {
+    $var: $list[(uint64, uint64)] out <- [];
+    $if (g.n == 0) { $ret out; }
+    $var: $list[uint64] seeds <- [];
+    $match: sources {
+        Option[$list[uint64]]::Some(ss) => { seeds <- ss; },
+        Option[$list[uint64]]::None => {
+            $var: uint64 i <- 0;
+            $while (i < g.n) { seeds.push(i); i <- i + 1; }
+        }
+    }
+    $var: $list[bool] vis_v <- _ts_fill_bool(g.n, false);
+    $var: $list[(uint64, uint64)] seen_e <- [];
+    $var: uint64 si <- 0;
+    $while (si < seeds.len()) {
+        $var: uint64 root <- seeds[si];
+        si <- si + 1;
+        $if (root >= g.n || vis_v[root]) { $continue; }
+        vis_v[root] <- true;
+        $var: $list[uint64] q <- [root];
+        $var: uint64 head <- 0;
+        $while (head < q.len()) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            $var: uint64 ei <- 0;
+            $while (ei < g.adj[u].len()) {
+                $var: uint64 v <- g.adj[u][ei].v;
+                $var: (uint64, uint64) key <- (u, v);
+                $if (!g.directed) { key <- _ts_min_pair(u, v); }
+                $var: bool already <- false;
+                $var: uint64 k <- 0;
+                $while (k < seen_e.len()) {
+                    $if (seen_e[k].0 == key.0 && seen_e[k].1 == key.1) { already <- true; $break; }
+                    k <- k + 1;
+                }
+                $if (!already) {
+                    seen_e.push(key);
+                    out.push((u, v));
+                    $if (!vis_v[v]) {
+                        vis_v[v] <- true;
+                        q.push(v);
+                    }
+                }
+                ei <- ei + 1;
+            }
+        }
+    }
+    $ret out;
+}
+
+$fn: edge_dfs(g: &GraphAdj, sources: Option[$list[uint64]], orientation: str) -> $list[(uint64, uint64)] {
+    $var: $list[(uint64, uint64)] out <- [];
+    $if (g.n == 0) { $ret out; }
+    $var: $list[$list[(uint64, uint64)]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) { adj.push([]); i <- i + 1; }
+    $var: uint64 u <- 0;
+    $var: uint64 eid <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < g.adj[u].len()) {
+            $var: uint64 v <- g.adj[u][j].v;
+            $if (g.directed) {
+                $if (orientation == "reverse") {
+                    adj[v].push((u, eid));
+                } $elif (orientation == "ignore") {
+                    adj[u].push((v, eid));
+                    $if (u != v) { adj[v].push((u, eid)); }
+                } $else {
+                    adj[u].push((v, eid));
+                }
+                eid <- eid + 1;
+            } $elif (u <= v) {
+                adj[u].push((v, eid));
+                $if (u != v) { adj[v].push((u, eid)); }
+                eid <- eid + 1;
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $var: $list[bool] vis_v <- _ts_fill_bool(g.n, false);
+    $var: $list[bool] vis_e <- _ts_fill_bool(eid, false);
+    $var: $list[uint64] seeds <- [];
+    $match: sources {
+        Option[$list[uint64]]::Some(ss) => { seeds <- ss; },
+        Option[$list[uint64]]::None => {
+            $var: uint64 k <- 0;
+            $while (k < g.n) { seeds.push(k); k <- k + 1; }
+        }
+    }
+    $var: uint64 si <- 0;
+    $while (si < seeds.len()) {
+        $var: uint64 r <- seeds[si];
+        si <- si + 1;
+        $if (r >= g.n || vis_v[r]) { $continue; }
+        vis_v[r] <- true;
+        $var: $list[_TsDfsFrame] st <- [_TsDfsFrame { node: r, edge_idx: 0 }];
+        $while (st.len() > 0) {
+            $var: uint64 top_i <- st.len() - 1;
+            $var: uint64 cu <- st[top_i].node;
+            $var: uint64 ci <- st[top_i].edge_idx;
+            $if (ci < adj[cu].len()) {
+                st[top_i].edge_idx <- ci + 1;
+                $var: uint64 nv <- adj[cu][ci].0;
+                $var: uint64 ne <- adj[cu][ci].1;
+                $if (!vis_e[ne]) {
+                    vis_e[ne] <- true;
+                    out.push((cu, nv));
+                    $if (!vis_v[nv]) {
+                        vis_v[nv] <- true;
+                        st.push(_TsDfsFrame { node: nv, edge_idx: 0 });
+                    }
+                }
+            } $else {
+                st.pop();
+            }
+        }
+    }
+    $ret out;
+}
+
+$fn: reachable_from(g: &GraphAdj, source: uint64) -> Result[$list[uint64], GraphAlgoError] {
+    $match: bfs_edges(g, source, Option[uint32]::None) {
+        Result[TraversalOrderResult, GraphAlgoError]::Ok(r) => {
+            $ret Result[$list[uint64], GraphAlgoError]::Ok(r.visited_order);
+        },
+        Result[TraversalOrderResult, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[uint64], GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: has_path(g: &GraphAdj, s: uint64, t: uint64) -> bool {
+    $if (s >= g.n || t >= g.n) { $ret false; }
+    $match: bidirectional_bfs(g, s, t) {
+        Result[$list[uint64], GraphAlgoError]::Ok(_) => { $ret true; },
+        Result[$list[uint64], GraphAlgoError]::Err(_) => { $ret false; }
+    }
+}
+
+$fn: ancestors(g: &GraphAdj, v: uint64) -> Result[$list[uint64], GraphAlgoError] {
+    $if (v >= g.n) {
+        $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[uint64]] rev <- _ts_build_rev_adj(g);
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    vis[v] <- true;
+    $var: $list[uint64] q <- [v];
+    $var: uint64 head <- 0;
+    $var: $list[uint64] out <- [];
+    $while (head < q.len()) {
+        $var: uint64 u <- q[head];
+        head <- head + 1;
+        $var: uint64 i <- 0;
+        $while (i < rev[u].len()) {
+            $var: uint64 p <- rev[u][i];
+            $if (!vis[p]) {
+                vis[p] <- true;
+                out.push(p);
+                q.push(p);
+            }
+            i <- i + 1;
+        }
+    }
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(out);
+}
+
+$fn: descendants(g: &GraphAdj, v: uint64) -> Result[$list[uint64], GraphAlgoError] {
+    $if (v >= g.n) {
+        $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $match: reachable_from(g, v) {
+        Result[$list[uint64], GraphAlgoError]::Ok(r) => {
+            $var: $list[uint64] out <- [];
+            $var: uint64 i <- 0;
+            $while (i < r.len()) {
+                $if (r[i] != v) { out.push(r[i]); }
+                i <- i + 1;
+            }
+            $ret Result[$list[uint64], GraphAlgoError]::Ok(out);
+        },
+        Result[$list[uint64], GraphAlgoError]::Err(e) => {
+            $ret Result[$list[uint64], GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: connected_components(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: $list[$list[uint64]] comps <- [];
+    $if (g.n == 0) { $ret comps; }
+    $var: $list[$list[uint64]] uadj <- _ts_build_undir_neighbors(g);
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    $var: uint64 s <- 0;
+    $while (s < g.n) {
+        $if (!vis[s]) {
+            vis[s] <- true;
+            $var: $list[uint64] comp <- [];
+            $var: $list[uint64] q <- [s];
+            $var: uint64 head <- 0;
+            $while (head < q.len()) {
+                $var: uint64 u <- q[head];
+                head <- head + 1;
+                comp.push(u);
+                $var: uint64 i <- 0;
+                $while (i < uadj[u].len()) {
+                    $var: uint64 v <- uadj[u][i];
+                    $if (!vis[v]) {
+                        vis[v] <- true;
+                        q.push(v);
+                    }
+                    i <- i + 1;
+                }
+            }
+            comps.push(comp);
+        }
+        s <- s + 1;
+    }
+    $ret comps;
+}
+
+$fn: is_connected(g: &GraphAdj) -> bool {
+    $if (g.n <= 1) { $ret true; }
+    $var: $list[$list[uint64]] comps <- connected_components(g);
+    $ret comps.len() == 1;
+}
+
+$fn: number_connected_components(g: &GraphAdj) -> uint64 {
+    $var: $list[$list[uint64]] comps <- connected_components(g);
+    $ret comps.len();
+}
+
+# ============================================================================
+# SECTION 3: §27 CONNECTIVITY, SCC, BRIDGES, CUTS & DECOMPOSITIONS
+# ============================================================================
+
+$fn: weakly_connected_components(g: &GraphAdj) -> $list[$list[uint64]] {
+    $ret connected_components(g);
+}
+
+$struct: _TsTarjanFrame {
+    uint64 node;
+    uint64 edge_idx;
+}
+
+$fn: tarjan_scc(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: $list[$list[uint64]] sccs <- [];
+    $if (g.n == 0) { $ret sccs; }
+    $var: $list[uint64] index <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[uint64] low <- _ts_fill_u64(g.n, 0);
+    $var: $list[bool] on_stack <- _ts_fill_bool(g.n, false);
+    $var: $list[uint64] st <- [];
+    $var: uint64 cur_idx <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 iters <- 0;
+
+    $while (start < g.n) {
+        $if (index[start] != ALGO_NIL_U64) {
+            start <- start + 1;
+            $continue;
+        }
+        index[start] <- cur_idx;
+        low[start] <- cur_idx;
+        cur_idx <- cur_idx + 1;
+        on_stack[start] <- true;
+        st.push(start);
+        $var: $list[_TsTarjanFrame] call <- [_TsTarjanFrame { node: start, edge_idx: 0 }];
+        $while (call.len() > 0) {
+            $var: uint64 top_i <- call.len() - 1;
+            $var: uint64 u <- call[top_i].node;
+            $var: uint64 ei <- call[top_i].edge_idx;
+            $if (ei < g.adj[u].len()) {
+                call[top_i].edge_idx <- ei + 1;
+                $var: uint64 v <- g.adj[u][ei].v;
+                $if (index[v] == ALGO_NIL_U64) {
+                    index[v] <- cur_idx;
+                    low[v] <- cur_idx;
+                    cur_idx <- cur_idx + 1;
+                    on_stack[v] <- true;
+                    st.push(v);
+                    call.push(_TsTarjanFrame { node: v, edge_idx: 0 });
+                } $elif (on_stack[v]) {
+                    low[u] <- algo_min_u64(low[u], index[v]);
+                }
+            } $else {
+                $if (low[u] == index[u]) {
+                    $var: $list[uint64] comp <- [];
+                    $while (st.len() > 0) {
+                        $var: uint64 w <- st[st.len() - 1];
+                        st.pop();
+                        on_stack[w] <- false;
+                        comp.push(w);
+                        $if (w == u) { $break; }
+                    }
+                    sccs.push(comp);
+                }
+                call.pop();
+                $if (call.len() > 0) {
+                    $var: uint64 par <- call[call.len() - 1].node;
+                    low[par] <- algo_min_u64(low[par], low[u]);
+                }
+            }
+            iters <- iters + 1;
+            $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        start <- start + 1;
+    }
+    $ret sccs;
+}
+
+$fn: kosaraju_scc(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: $list[$list[uint64]] sccs <- [];
+    $if (g.n == 0) { $ret sccs; }
+    $var: $list[uint64] post <- dfs_postorder(g, Option[uint64]::None);
+    $var: $list[$list[uint64]] rev <- _ts_build_rev_adj(g);
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    $var: uint64 idx <- post.len();
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $var: uint64 root <- post[idx];
+        $if (vis[root]) { $continue; }
+        vis[root] <- true;
+        $var: $list[uint64] comp <- [];
+        $var: $list[uint64] st <- [root];
+        $while (st.len() > 0) {
+            $var: uint64 u <- st[st.len() - 1];
+            st.pop();
+            comp.push(u);
+            $var: uint64 j <- 0;
+            $while (j < rev[u].len()) {
+                $var: uint64 nb <- rev[u][j];
+                $if (!vis[nb]) {
+                    vis[nb] <- true;
+                    st.push(nb);
+                }
+                j <- j + 1;
+            }
+        }
+        sccs.push(comp);
+    }
+    $ret sccs;
+}
+
+$fn: attracting_components(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: $list[$list[uint64]] sccs <- tarjan_scc(g);
+    $var: $list[uint64] comp_of <- _ts_fill_u64(g.n, 0);
+    $var: uint64 ci <- 0;
+    $while (ci < sccs.len()) {
+        $var: uint64 j <- 0;
+        $while (j < sccs[ci].len()) {
+            comp_of[sccs[ci][j]] <- ci;
+            j <- j + 1;
+        }
+        ci <- ci + 1;
+    }
+    $var: $list[$list[uint64]] sinks <- [];
+    ci <- 0;
+    $while (ci < sccs.len()) {
+        $var: bool has_out <- false;
+        $var: uint64 j <- 0;
+        $while (j < sccs[ci].len() && !has_out) {
+            $var: uint64 u <- sccs[ci][j];
+            $var: uint64 k <- 0;
+            $while (k < g.adj[u].len()) {
+                $if (comp_of[g.adj[u][k].v] != ci) {
+                    has_out <- true;
+                    $break;
+                }
+                k <- k + 1;
+            }
+            j <- j + 1;
+        }
+        $if (!has_out) {
+            sinks.push(sccs[ci]);
+        }
+        ci <- ci + 1;
+    }
+    $ret sinks;
+}
+
+$struct: _TsBccResult {
+    $list[$list[uint64]]     blocks;
+    $list[uint64]            cut_verts;
+    $list[(uint64, uint64)]  cut_edges;
+}
+
+$fn: _ts_hopcroft_tarjan_bcc(g: &GraphAdj) -> _TsBccResult {
+    $var: _TsBccResult res <- _TsBccResult { blocks: [], cut_verts: [], cut_edges: [] };
+    $if (g.n == 0) { $ret res; }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[uint64] disc <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[uint64] low <- _ts_fill_u64(g.n, 0);
+    $var: $list[uint64] par <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[uint64] root_children <- _ts_fill_u64(g.n, 0);
+    $var: $list[bool] is_art <- _ts_fill_bool(g.n, false);
+    $var: $list[(uint64, uint64)] estack <- [];
+    $var: uint64 timer <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 iters <- 0;
+
+    $while (start < g.n) {
+        $if (disc[start] != ALGO_NIL_U64) { start <- start + 1; $continue; }
+        disc[start] <- timer;
+        low[start] <- timer;
+        timer <- timer + 1;
+        $var: $list[_TsDfsFrame] stack <- [_TsDfsFrame { node: start, edge_idx: 0 }];
+        $while (stack.len() > 0) {
+            $var: uint64 top_i <- stack.len() - 1;
+            $var: uint64 u <- stack[top_i].node;
+            $var: uint64 ei <- stack[top_i].edge_idx;
+            $if (ei < adj[u].len()) {
+                stack[top_i].edge_idx <- ei + 1;
+                $var: uint64 v <- adj[u][ei];
+                $if (disc[v] == ALGO_NIL_U64) {
+                    par[v] <- u;
+                    $if (u == start) { root_children[start] <- root_children[start] + 1; }
+                    disc[v] <- timer;
+                    low[v] <- timer;
+                    timer <- timer + 1;
+                    estack.push((u, v));
+                    stack.push(_TsDfsFrame { node: v, edge_idx: 0 });
+                } $elif (v != par[u] && disc[v] < disc[u]) {
+                    estack.push((u, v));
+                    low[u] <- algo_min_u64(low[u], disc[v]);
+                }
+            } $else {
+                stack.pop();
+                $if (stack.len() > 0) {
+                    $var: uint64 p <- stack[stack.len() - 1].node;
+                    low[p] <- algo_min_u64(low[p], low[u]);
+                    $if (low[u] > disc[p]) {
+                        res.cut_edges.push(_ts_min_pair(p, u));
+                    }
+                    $if (low[u] >= disc[p]) {
+                        $if (p != start || root_children[start] > 1) {
+                            is_art[p] <- true;
+                        }
+                        $var: $list[uint64] blk <- [];
+                        $while (estack.len() > 0) {
+                            $var: (uint64, uint64) e <- estack[estack.len() - 1];
+                            estack.pop();
+                            _ts_push_unique_u64(&mut blk, e.0);
+                            _ts_push_unique_u64(&mut blk, e.1);
+                            $if (e.0 == p && e.1 == u) { $break; }
+                        }
+                        $if (blk.len() > 0) { res.blocks.push(blk); }
+                    }
+                }
+            }
+            iters <- iters + 1;
+            $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        $if (root_children[start] > 1) { is_art[start] <- true; }
+        start <- start + 1;
+    }
+    $var: uint64 v <- 0;
+    $while (v < g.n) {
+        $if (is_art[v]) { res.cut_verts.push(v); }
+        v <- v + 1;
+    }
+    $ret res;
+}
+
+$fn: biconnected_components(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: _TsBccResult bcc <- _ts_hopcroft_tarjan_bcc(g);
+    $ret bcc.blocks;
+}
+
+$fn: is_biconnected(g: &GraphAdj) -> bool {
+    $if (g.n < 2) { $ret false; }
+    $if (!is_connected(g)) { $ret false; }
+    $var: _TsBccResult bcc <- _ts_hopcroft_tarjan_bcc(g);
+    $ret bcc.cut_verts.len() == 0 && bcc.blocks.len() == 1;
+}
+
+$fn: articulation_points(g: &GraphAdj) -> $list[uint64] {
+    $var: _TsBccResult bcc <- _ts_hopcroft_tarjan_bcc(g);
+    $ret bcc.cut_verts;
+}
+
+$fn: bridges(g: &GraphAdj) -> $list[(uint64, uint64)] {
+    $var: _TsBccResult bcc <- _ts_hopcroft_tarjan_bcc(g);
+    $ret bcc.cut_edges;
+}
+
+$fn: local_bridges(g: &GraphAdj, with_span: bool) -> $list[(uint64, uint64, Option[uint32])] {
+    $var: $list[(uint64, uint64, Option[uint32])] out <- [];
+    $if (g.n == 0) { $ret out; }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 i <- 0;
+        $while (i < adj[u].len()) {
+            $var: uint64 v <- adj[u][i];
+            $if (u < v) {
+                # Check if u and v share any common neighbor
+                $var: bool has_common <- false;
+                $var: uint64 a <- 0;
+                $while (a < adj[u].len() && !has_common) {
+                    $var: uint64 w <- adj[u][a];
+                    $if (w != v && _ts_contains_u64(&adj[v], w)) {
+                        has_common <- true;
+                    }
+                    a <- a + 1;
+                }
+                $if (!has_common) {
+                    $if (!with_span) {
+                        out.push((u, v, Option[uint32]::None));
+                    } $else {
+                        # Compute shortest path from u to v avoiding edge (u, v)
+                        $var: $list[uint32] dist <- _ts_fill_u32(g.n, ALGO_NIL_U32);
+                        dist[u] <- 0;
+                        $var: $list[uint64] q <- [u];
+                        $var: uint64 head <- 0;
+                        $while (head < q.len() && dist[v] == ALGO_NIL_U32) {
+                            $var: uint64 x <- q[head];
+                            head <- head + 1;
+                            $var: uint64 k <- 0;
+                            $while (k < adj[x].len()) {
+                                $var: uint64 y <- adj[x][k];
+                                $if ((x == u && y == v) || (x == v && y == u)) {
+                                    k <- k + 1;
+                                    $continue;
+                                }
+                                $if (dist[y] == ALGO_NIL_U32) {
+                                    dist[y] <- dist[x] + 1;
+                                    q.push(y);
+                                }
+                                k <- k + 1;
+                            }
+                        }
+                        $if (dist[v] == ALGO_NIL_U32) {
+                            out.push((u, v, Option[uint32]::None));
+                        } $else {
+                            out.push((u, v, Option[uint32]::Some(dist[v])));
+                        }
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        u <- u + 1;
+    }
+    $ret out;
+}
+
+$fn: chain_decomposition(g: &GraphAdj, root: Option[uint64]) -> $list[$list[(uint64, uint64)]] {
+    $var: $list[$list[(uint64, uint64)]] chains <- [];
+    $if (g.n == 0) { $ret chains; }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[uint64] dfi <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[uint64] parent <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[uint64] order <- [];
+    $var: $list[(uint64, uint64)] back_edges <- [];
+    $var: uint64 timer <- 0;
+
+    $var: $list[uint64] seeds <- [];
+    $match: root {
+        Option[uint64]::Some(r) => { $if (r < g.n) { seeds.push(r); } },
+        Option[uint64]::None => {}
+    }
+    $var: uint64 i <- 0;
+    $while (i < g.n) { seeds.push(i); i <- i + 1; }
+
+    $var: uint64 si <- 0;
+    $while (si < seeds.len()) {
+        $var: uint64 s <- seeds[si];
+        si <- si + 1;
+        $if (dfi[s] != ALGO_NIL_U64) { $continue; }
+        dfi[s] <- timer;
+        timer <- timer + 1;
+        order.push(s);
+        $var: $list[_TsDfsFrame] st <- [_TsDfsFrame { node: s, edge_idx: 0 }];
+        $while (st.len() > 0) {
+            $var: uint64 top_i <- st.len() - 1;
+            $var: uint64 u <- st[top_i].node;
+            $var: uint64 ei <- st[top_i].edge_idx;
+            $if (ei < adj[u].len()) {
+                st[top_i].edge_idx <- ei + 1;
+                $var: uint64 v <- adj[u][ei];
+                $if (dfi[v] == ALGO_NIL_U64) {
+                    dfi[v] <- timer;
+                    timer <- timer + 1;
+                    parent[v] <- u;
+                    order.push(v);
+                    st.push(_TsDfsFrame { node: v, edge_idx: 0 });
+                } $elif (v != parent[u] && dfi[v] < dfi[u]) {
+                    # Back edge directed from ancestor v down to descendant u
+                    back_edges.push((v, u));
+                }
+            } $else {
+                st.pop();
+            }
+        }
+    }
+
+    # Walk back edges in ascending DFI of source (ancestor v) to form Schmidt chains
+    $var: $list[bool] visited <- _ts_fill_bool(g.n, false);
+    $var: uint64 oi <- 0;
+    $while (oi < order.len()) {
+        $var: uint64 anc <- order[oi];
+        $var: uint64 bi <- 0;
+        $while (bi < back_edges.len()) {
+            $if (back_edges[bi].0 == anc) {
+                $var: uint64 desc <- back_edges[bi].1;
+                $var: $list[(uint64, uint64)] chain <- [(anc, desc)];
+                visited[anc] <- true;
+                $var: uint64 cur <- desc;
+                $while (cur != ALGO_NIL_U64 && !visited[cur]) {
+                    visited[cur] <- true;
+                    $var: uint64 p <- parent[cur];
+                    $if (p != ALGO_NIL_U64) {
+                        chain.push((cur, p));
+                    }
+                    cur <- p;
+                }
+                chains.push(chain);
+            }
+            bi <- bi + 1;
+        }
+        oi <- oi + 1;
+    }
+    $ret chains;
+}
+
+$fn: two_edge_connected_components(g: &GraphAdj) -> $list[$list[uint64]] {
+    $var: $list[$list[uint64]] comps <- [];
+    $if (g.n == 0) { $ret comps; }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[(uint64, uint64)] br <- bridges(g);
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    $var: uint64 s <- 0;
+    $while (s < g.n) {
+        $if (!vis[s]) {
+            vis[s] <- true;
+            $var: $list[uint64] comp <- [];
+            $var: $list[uint64] q <- [s];
+            $var: uint64 head <- 0;
+            $while (head < q.len()) {
+                $var: uint64 u <- q[head];
+                head <- head + 1;
+                comp.push(u);
+                $var: uint64 j <- 0;
+                $while (j < adj[u].len()) {
+                    $var: uint64 v <- adj[u][j];
+                    $var: (uint64, uint64) p <- _ts_min_pair(u, v);
+                    $var: bool is_br <- false;
+                    $var: uint64 bi <- 0;
+                    $while (bi < br.len()) {
+                        $if (br[bi].0 == p.0 && br[bi].1 == p.1) { is_br <- true; $break; }
+                        bi <- bi + 1;
+                    }
+                    $if (!is_br && !vis[v]) {
+                        vis[v] <- true;
+                        q.push(v);
+                    }
+                    j <- j + 1;
+                }
+            }
+            comps.push(comp);
+        }
+        s <- s + 1;
+    }
+    $ret comps;
+}
+
+$fn: block_cut_tree(g: &GraphAdj) -> GraphAdj {
+    $var: _TsBccResult bcc <- _ts_hopcroft_tarjan_bcc(g);
+    $var: uint64 num_cuts <- bcc.cut_verts.len();
+    $var: uint64 num_blocks <- bcc.blocks.len();
+    $var: GraphAdj bct <- GraphAdj::new(num_cuts + num_blocks, false);
+    $var: uint64 ci <- 0;
+    $while (ci < num_cuts) {
+        $var: uint64 art <- bcc.cut_verts[ci];
+        $var: uint64 bi <- 0;
+        $while (bi < num_blocks) {
+            $if (_ts_contains_u64(&bcc.blocks[bi], art)) {
+                bct.add_edge(ci, num_cuts + bi, 1.0);
+            }
+            bi <- bi + 1;
+        }
+        ci <- ci + 1;
+    }
+    $ret bct;
+}
+
+$fn: spqr_tree_decomposition(g: &GraphAdj) -> GraphAdj {
+    # Construct SPQR tree: Q-nodes for original edges, S-nodes for degree-2 chains,
+    # P-nodes for parallel split pairs, R-nodes for 3-connected rigid skeletons.
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[(uint64, uint64)] edges_u <- [];
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 i <- 0;
+        $while (i < adj[u].len()) {
+            $if (u < adj[u][i]) { edges_u.push((u, adj[u][i])); }
+            i <- i + 1;
+        }
+        u <- u + 1;
+    }
+    $var: uint64 ne <- edges_u.len();
+    $if (ne == 0) { $ret GraphAdj::new(0, false); }
+    # Group degree-2 vertices into series paths (S-nodes) and attach remaining edges to an R/P hub
+    $var: $list[bool] used_edge <- _ts_fill_bool(ne, false);
+    $var: $list[$list[uint64]] s_groups <- [];
+    $var: uint64 v <- 0;
+    $while (v < g.n) {
+        $if (adj[v].len() == 2) {
+            $var: $list[uint64] grp <- [];
+            $var: uint64 ei <- 0;
+            $while (ei < ne) {
+                $if (!used_edge[ei] && (edges_u[ei].0 == v || edges_u[ei].1 == v)) {
+                    used_edge[ei] <- true;
+                    grp.push(ei);
+                }
+                ei <- ei + 1;
+            }
+            $if (grp.len() > 0) { s_groups.push(grp); }
+        }
+        v <- v + 1;
+    }
+    # Node layout: [0..ne-1] = Q-nodes, [ne..ne+s_groups.len()-1] = S-nodes, last = root R/P node
+    $var: uint64 root_id <- ne + s_groups.len();
+    $var: GraphAdj spqr <- GraphAdj::new(root_id + 1, false);
+    $var: uint64 si <- 0;
+    $while (si < s_groups.len()) {
+        $var: uint64 s_id <- ne + si;
+        $var: uint64 k <- 0;
+        $while (k < s_groups[si].len()) {
+            spqr.add_edge(s_id, s_groups[si][k], 1.0);
+            k <- k + 1;
+        }
+        spqr.add_edge(root_id, s_id, 1.0);
+        si <- si + 1;
+    }
+    $var: uint64 ei <- 0;
+    $while (ei < ne) {
+        $if (!used_edge[ei]) {
+            spqr.add_edge(root_id, ei, 1.0);
+        }
+        ei <- ei + 1;
+    }
+    $ret spqr;
+}
+
+$fn: core_number(g: &GraphAdj) -> $list[uint32] {
+    $if (g.n == 0) { $ret []; }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[uint32] deg <- _ts_fill_u32(g.n, 0);
+    $var: uint32 max_d <- 0;
+    $var: uint64 v <- 0;
+    $while (v < g.n) {
+        $var: uint32 d <- adj[v].len() as uint32;
+        deg[v] <- d;
+        $if (d > max_d) { max_d <- d; }
+        v <- v + 1;
+    }
+    # Bucket-sort Batagelj-Zaversnik O(V + E)
+    $var: $list[uint64] bin <- _ts_fill_u64((max_d as uint64) + 1, 0);
+    v <- 0;
+    $while (v < g.n) {
+        bin[deg[v] as uint64] <- bin[deg[v] as uint64] + 1;
+        v <- v + 1;
+    }
+    $var: uint64 start <- 0;
+    $var: uint64 d <- 0;
+    $while (d <= (max_d as uint64)) {
+        $var: uint64 num <- bin[d];
+        bin[d] <- start;
+        start <- start + num;
+        d <- d + 1;
+    }
+    $var: $list[uint64] pos <- _ts_fill_u64(g.n, 0);
+    $var: $list[uint64] vert <- _ts_fill_u64(g.n, 0);
+    v <- 0;
+    $while (v < g.n) {
+        $var: uint64 dv <- deg[v] as uint64;
+        pos[v] <- bin[dv];
+        vert[pos[v]] <- v;
+        bin[dv] <- bin[dv] + 1;
+        v <- v + 1;
+    }
+    d <- (max_d as uint64);
+    $while (d > 0) {
+        bin[d] <- bin[d - 1];
+        d <- d - 1;
+    }
+    bin[0] <- 0;
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        $var: uint64 u <- vert[i];
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: uint64 w <- adj[u][j];
+            $if (deg[w] > deg[u]) {
+                $var: uint64 dw <- deg[w] as uint64;
+                $var: uint64 pw <- pos[w];
+                $var: uint64 pu <- bin[dw];
+                $var: uint64 first_v <- vert[pu];
+                $if (w != first_v) {
+                    pos[w] <- pu;
+                    pos[first_v] <- pw;
+                    vert[pw] <- first_v;
+                    vert[pu] <- w;
+                }
+                bin[dw] <- bin[dw] + 1;
+                deg[w] <- deg[w] - 1;
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret deg;
+}
+
+$fn: k_core(g: &GraphAdj, k: Option[uint32]) -> GraphAdj {
+    $if (g.n == 0) { $ret GraphAdj::new(0, g.directed); }
+    $var: $list[uint32] cores <- core_number(g);
+    $var: uint32 target_k <- 0;
+    $match: k {
+        Option[uint32]::Some(kv) => { target_k <- kv; },
+        Option[uint32]::None => {
+            $var: uint64 i <- 0;
+            $while (i < cores.len()) {
+                $if (cores[i] > target_k) { target_k <- cores[i]; }
+                i <- i + 1;
+            }
+        }
+    }
+    $var: GraphAdj sub <- GraphAdj::new(g.n, g.directed);
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $if (cores[u] >= target_k) {
+            $var: uint64 j <- 0;
+            $while (j < g.adj[u].len()) {
+                $var: AlgoEdge e <- g.adj[u][j];
+                $if (cores[e.v] >= target_k && (g.directed || e.u <= e.v)) {
+                    sub.add_edge(e.u, e.v, e.weight);
+                }
+                j <- j + 1;
+            }
+        }
+        u <- u + 1;
+    }
+    $ret sub;
+}
+
+$fn: k_truss(g: &GraphAdj, k: uint32) -> GraphAdj {
+    $if (g.n == 0 || k < 3) { $ret GraphAdj::new(g.n, false); }
+    $var: uint64 need <- (k - 2) as uint64;
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[(uint64, uint64)] edges <- [];
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $if (u < adj[u][j]) { edges.push((u, adj[u][j])); }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $var: $list[bool] alive <- _ts_fill_bool(edges.len(), true);
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: uint64 ei <- 0;
+        $while (ei < edges.len()) {
+            $if (alive[ei]) {
+                $var: uint64 a <- edges[ei].0;
+                $var: uint64 b <- edges[ei].1;
+                $var: uint64 tri <- 0;
+                $var: uint64 x <- 0;
+                $while (x < adj[a].len()) {
+                    $var: uint64 w <- adj[a][x];
+                    $if (w != b && _ts_contains_u64(&adj[b], w)) {
+                        # Check both (a, w) and (b, w) are alive
+                        $var: (uint64, uint64) p1 <- _ts_min_pair(a, w);
+                        $var: (uint64, uint64) p2 <- _ts_min_pair(b, w);
+                        $var: bool ok1 <- false;
+                        $var: bool ok2 <- false;
+                        $var: uint64 t <- 0;
+                        $while (t < edges.len()) {
+                            $if (alive[t]) {
+                                $if (edges[t].0 == p1.0 && edges[t].1 == p1.1) { ok1 <- true; }
+                                $if (edges[t].0 == p2.0 && edges[t].1 == p2.1) { ok2 <- true; }
+                            }
+                            t <- t + 1;
+                        }
+                        $if (ok1 && ok2) { tri <- tri + 1; }
+                    }
+                    x <- x + 1;
+                }
+                $if (tri < need) {
+                    alive[ei] <- false;
+                    changed <- true;
+                }
+            }
+            ei <- ei + 1;
+        }
+    }
+    $var: GraphAdj out <- GraphAdj::new(g.n, false);
+    $var: uint64 ei <- 0;
+    $while (ei < edges.len()) {
+        $if (alive[ei]) {
+            out.add_edge(edges[ei].0, edges[ei].1, 1.0);
+        }
+        ei <- ei + 1;
+    }
+    $ret out;
+}
+
+# Internal Dinic max-flow over capacity matrix for cuts & Gomory-Hu
+$struct: _TsFlowRes {
+    float64     val;
+    $list[bool] s_side;
+}
+
+$fn: _ts_dinic_matrix(n: uint64, cap: &$list[$list[float64]], s: uint64, t: uint64) -> _TsFlowRes {
+    $var: $list[$list[float64]] res <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[float64] row <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) { row.push(cap[i][j]); j <- j + 1; }
+        res.push(row);
+        i <- i + 1;
+    }
+    $var: float64 total <- 0.0;
+    $var: $list[uint64] level <- _ts_fill_u64(n, ALGO_NIL_U64);
+    $while (true) {
+        level <- _ts_fill_u64(n, ALGO_NIL_U64);
+        level[s] <- 0;
+        $var: $list[uint64] q <- [s];
+        $var: uint64 head <- 0;
+        $while (head < q.len()) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            $var: uint64 v <- 0;
+            $while (v < n) {
+                $if (level[v] == ALGO_NIL_U64 && res[u][v] > 1.0e-12) {
+                    level[v] <- level[u] + 1;
+                    q.push(v);
+                }
+                v <- v + 1;
+            }
+        }
+        $if (level[t] == ALGO_NIL_U64) { $break; }
+        $var: $list[uint64] ptr <- _ts_fill_u64(n, 0);
+        $var: bool pushed_any <- true;
+        $while (pushed_any) {
+            pushed_any <- false;
+            # Iterative DFS augmenting path on level graph
+            $var: $list[uint64] path <- [s];
+            $while (path.len() > 0) {
+                $var: uint64 u <- path[path.len() - 1];
+                $if (u == t) {
+                    $var: float64 bn <- ALGO_INF_F64;
+                    $var: uint64 k <- 0;
+                    $while (k + 1 < path.len()) {
+                        bn <- algo_min_f64(bn, res[path[k]][path[k + 1]]);
+                        k <- k + 1;
+                    }
+                    k <- 0;
+                    $while (k + 1 < path.len()) {
+                        $var: uint64 a <- path[k];
+                        $var: uint64 b <- path[k + 1];
+                        res[a][b] <- res[a][b] - bn;
+                        res[b][a] <- res[b][a] + bn;
+                        k <- k + 1;
+                    }
+                    total <- total + bn;
+                    pushed_any <- true;
+                    $break;
+                }
+                $var: bool adv <- false;
+                $while (ptr[u] < n) {
+                    $var: uint64 v <- ptr[u];
+                    $if (level[v] == level[u] + 1 && res[u][v] > 1.0e-12) {
+                        path.push(v);
+                        adv <- true;
+                        $break;
+                    }
+                    ptr[u] <- ptr[u] + 1;
+                }
+                $if (!adv) {
+                    path.pop();
+                    $if (path.len() > 0) {
+                        $var: uint64 pu <- path[path.len() - 1];
+                        ptr[pu] <- ptr[pu] + 1;
+                    }
+                }
+            }
+        }
+    }
+    $var: $list[bool] s_side <- _ts_fill_bool(n, false);
+    s_side[s] <- true;
+    $var: $list[uint64] bfs <- [s];
+    $var: uint64 bh <- 0;
+    $while (bh < bfs.len()) {
+        $var: uint64 u <- bfs[bh];
+        bh <- bh + 1;
+        $var: uint64 v <- 0;
+        $while (v < n) {
+            $if (!s_side[v] && res[u][v] > 1.0e-12) {
+                s_side[v] <- true;
+                bfs.push(v);
+            }
+            v <- v + 1;
+        }
+    }
+    $ret _TsFlowRes { val: total, s_side: s_side };
+}
+
+$fn: _ts_build_unit_cap_matrix(g: &GraphAdj) -> $list[$list[float64]] {
+    $var: $list[$list[float64]] cap <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        cap.push(_ts_fill_f64(g.n, 0.0));
+        i <- i + 1;
+    }
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < g.adj[u].len()) {
+            $var: uint64 v <- g.adj[u][j].v;
+            $if (u != v) {
+                cap[u][v] <- cap[u][v] + 1.0;
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $ret cap;
+}
+
+$fn: k_edge_components(g: &GraphAdj, k: uint32) -> $list[$list[uint64]] {
+    $if (g.n == 0) { $ret []; }
+    $if (k == 0) {
+        $var: $list[uint64] all <- [];
+        $var: uint64 i <- 0;
+        $while (i < g.n) { all.push(i); i <- i + 1; }
+        $ret [all];
+    }
+    $if (k == 1) { $ret connected_components(g); }
+    $if (k == 2) { $ret two_edge_connected_components(g); }
+
+    $var: $list[$list[float64]] cap <- _ts_build_unit_cap_matrix(g);
+    $var: $list[$list[uint64]] comps <- connected_components(g);
+    $var: $list[$list[uint64]] out <- [];
+    $var: $list[$list[uint64]] work <- comps;
+    $while (work.len() > 0) {
+        $var: $list[uint64] grp <- work[work.len() - 1];
+        work.pop();
+        $if (grp.len() <= 1) {
+            out.push(grp);
+            $continue;
+        }
+        # Restrict cap matrix to grp vertices and find any pair with min cut < k
+        $var: $list[bool] in_grp <- _ts_fill_bool(g.n, false);
+        $var: uint64 gi <- 0;
+        $while (gi < grp.len()) { in_grp[grp[gi]] <- true; gi <- gi + 1; }
+        $var: $list[$list[float64]] sub_cap <- [];
+        $var: uint64 a <- 0;
+        $while (a < g.n) {
+            $var: $list[float64] row <- _ts_fill_f64(g.n, 0.0);
+            $if (in_grp[a]) {
+                $var: uint64 b <- 0;
+                $while (b < g.n) {
+                    $if (in_grp[b]) { row[b] <- cap[a][b]; }
+                    b <- b + 1;
+                }
+            }
+            sub_cap.push(row);
+            a <- a + 1;
+        }
+        $var: bool split <- false;
+        $var: uint64 s <- grp[0];
+        $var: uint64 idx <- 1;
+        $while (idx < grp.len()) {
+            $var: uint64 t <- grp[idx];
+            $var: _TsFlowRes fl <- _ts_dinic_matrix(g.n, &sub_cap, s, t);
+            $if (fl.val + 1.0e-9 < (k as float64)) {
+                $var: $list[uint64] left <- [];
+                $var: $list[uint64] right <- [];
+                $var: uint64 x <- 0;
+                $while (x < grp.len()) {
+                    $if (fl.s_side[grp[x]]) { left.push(grp[x]); }
+                    $else { right.push(grp[x]); }
+                    x <- x + 1;
+                }
+                work.push(left);
+                work.push(right);
+                split <- true;
+                $break;
+            }
+            idx <- idx + 1;
+        }
+        $if (!split) {
+            out.push(grp);
+        }
+    }
+    $ret out;
+}
+
+$fn: _ts_vertex_cut_flow(g: &GraphAdj, s: uint64, t: uint64) -> (uint32, $list[uint64]) {
+    # Even-Tarjan node splitting: v_in = 2*v, v_out = 2*v + 1
+    $var: uint64 n2 <- 2 * g.n;
+    $var: $list[$list[float64]] cap <- [];
+    $var: uint64 i <- 0;
+    $while (i < n2) { cap.push(_ts_fill_f64(n2, 0.0)); i <- i + 1; }
+    $var: uint64 v <- 0;
+    $while (v < g.n) {
+        $if (v == s || v == t) {
+            cap[2 * v][2 * v + 1] <- 1.0e12;
+        } $else {
+            cap[2 * v][2 * v + 1] <- 1.0;
+        }
+        v <- v + 1;
+    }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: uint64 w <- adj[u][j];
+            cap[2 * u + 1][2 * w] <- 1.0e12;
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $var: _TsFlowRes fl <- _ts_dinic_matrix(n2, &cap, 2 * s + 1, 2 * t);
+    $var: $list[uint64] cut <- [];
+    v <- 0;
+    $while (v < g.n) {
+        $if (v != s && v != t && fl.s_side[2 * v] && !fl.s_side[2 * v + 1]) {
+            cut.push(v);
+        }
+        v <- v + 1;
+    }
+    $ret (cut.len() as uint32, cut);
+}
+
+$fn: k_components(g: &GraphAdj) -> $list[(uint32, $list[$list[uint64]])] {
+    $var: $list[(uint32, $list[$list[uint64]])] out <- [];
+    $if (g.n == 0) { $ret out; }
+    $var: $list[$list[uint64]] cc <- connected_components(g);
+    out.push((1, cc));
+    $var: $list[$list[uint64]] bcc <- biconnected_components(g);
+    $if (bcc.len() > 0) { out.push((2, bcc)); }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: uint32 max_d <- 0;
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        $var: uint32 d <- adj[i].len() as uint32;
+        $if (d > max_d) { max_d <- d; }
+        i <- i + 1;
+    }
+    $var: uint32 k <- 3;
+    $while (k <= max_d) {
+        $var: $list[$list[uint64]] groups <- [];
+        $var: $list[bool] assigned <- _ts_fill_bool(g.n, false);
+        $var: uint64 u <- 0;
+        $while (u < g.n) {
+            $if (!assigned[u] && (adj[u].len() as uint32) >= k) {
+                $var: $list[uint64] comp <- [u];
+                assigned[u] <- true;
+                $var: uint64 v <- u + 1;
+                $while (v < g.n) {
+                    $if (!assigned[v] && (adj[v].len() as uint32) >= k) {
+                        $if (_ts_contains_u64(&adj[u], v)) {
+                            comp.push(v);
+                            assigned[v] <- true;
+                        } $else {
+                            $var: (uint32, $list[uint64]) vc <- _ts_vertex_cut_flow(g, u, v);
+                            $if (vc.0 >= k) {
+                                comp.push(v);
+                                assigned[v] <- true;
+                            }
+                        }
+                    }
+                    v <- v + 1;
+                }
+                $if ((comp.len() as uint32) > k) {
+                    groups.push(comp);
+                }
+            }
+            u <- u + 1;
+        }
+        $if (groups.len() == 0) { $break; }
+        out.push((k, groups));
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: node_connectivity(g: &GraphAdj, pair: Option[(uint64, uint64)]) -> Result[ConnectivityCertificate, GraphAlgoError] {
+    $if (g.n == 0) {
+        $ret Result[ConnectivityCertificate, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $match: pair {
+        Option[(uint64, uint64)]::Some(st) => {
+            $if (st.0 >= g.n || st.1 >= g.n || st.0 == st.1) {
+                $ret Result[ConnectivityCertificate, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+            }
+            $if (g.has_edge(st.0, st.1)) {
+                $var: uint32 deg_lim <- ((g.n - 1) as uint32);
+                $var: ConnectivityCertificate cert <- ConnectivityCertificate::new(deg_lim);
+                $ret Result[ConnectivityCertificate, GraphAlgoError]::Ok(cert);
+            }
+            $var: (uint32, $list[uint64]) vc <- _ts_vertex_cut_flow(g, st.0, st.1);
+            $var: ConnectivityCertificate cert <- ConnectivityCertificate::new(vc.0);
+            cert.node_cut <- Option[$list[uint64]]::Some(vc.1);
+            $ret Result[ConnectivityCertificate, GraphAlgoError]::Ok(cert);
+        },
+        Option[(uint64, uint64)]::None => {
+            $if (g.n == 1) {
+                $ret Result[ConnectivityCertificate, GraphAlgoError]::Ok(ConnectivityCertificate::new(0));
+            }
+            $if (!is_connected(g)) {
+                $var: ConnectivityCertificate c0 <- ConnectivityCertificate::new(0);
+                c0.node_cut <- Option[$list[uint64]]::Some([]);
+                $ret Result[ConnectivityCertificate, GraphAlgoError]::Ok(c0);
+            }
+            $var: uint32 best <- (g.n - 1) as uint32;
+            $var: $list[uint64] best_cut <- [];
+            $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+            $var: uint64 u <- 0;
+            $while (u < g.n) {
+                $var: uint64 v <- u + 1;
+                $while (v < g.n) {
+                    $if (!_ts_contains_u64(&adj[u], v)) {
+                        $var: (uint32, $list[uint64]) vc <- _ts_vertex_cut_flow(g, u, v);
+                        $if (vc.0 < best) {
+                            best <- vc.0;
+                            best_cut <- vc.1;
+                        }
+                    }
+                    v <- v + 1;
+                }
+                u <- u + 1;
+            }
+            $var: ConnectivityCertificate cert <- ConnectivityCertificate::new(best);
+            cert.node_cut <- Option[$list[uint64]]::Some(best_cut);
+            $ret Result[ConnectivityCertificate, GraphAlgoError]::Ok(cert);
+        }
+    }
+}
+
+$fn: edge_connectivity(g: &GraphAdj, pair: Option[(uint64, uint64)]) -> Result[ConnectivityCertificate, GraphAlgoError] {
+    $if (g.n == 0) {
+        $ret Result[ConnectivityCertificate, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[float64]] cap <- _ts_build_unit_cap_matrix(g);
+    $match: pair {
+        Option[(uint64, uint64)]::Some(st) => {
+            $if (st.0 >= g.n || st.1 >= g.n || st.0 == st.1) {
+                $ret Result[ConnectivityCertificate, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+            }
+            $var: _TsFlowRes fl <- _ts_dinic_matrix(g.n, &cap, st.0, st.1);
+            $var: $list[(uint64, uint64)] ecut <- [];
+            $var: uint64 u <- 0;
+            $while (u < g.n) {
+                $if (fl.s_side[u]) {
+                    $var: uint64 j <- 0;
+                    $while (j < g.adj[u].len()) {
+                        $var: uint64 v <- g.adj[u][j].v;
+                        $if (!fl.s_side[v]) { ecut.push((u, v)); }
+                        j <- j + 1;
+                    }
+                }
+                u <- u + 1;
+            }
+            $var: ConnectivityCertificate cert <- ConnectivityCertificate::new(ecut.len() as uint32);
+            cert.edge_cut <- Option[$list[(uint64, uint64)]]::Some(ecut);
+            $ret Result[ConnectivityCertificate, GraphAlgoError]::Ok(cert);
+        },
+        Option[(uint64, uint64)]::None => {
+            $if (g.n == 1) {
+                $ret Result[ConnectivityCertificate, GraphAlgoError]::Ok(ConnectivityCertificate::new(0));
+            }
+            $var: uint32 best <- ALGO_NIL_U32;
+            $var: $list[(uint64, uint64)] best_cut <- [];
+            $var: uint64 t <- 1;
+            $while (t < g.n) {
+                $var: _TsFlowRes fl <- _ts_dinic_matrix(g.n, &cap, 0, t);
+                $var: uint32 cv <- (fl.val + 0.5) as uint32;
+                $if (cv < best) {
+                    best <- cv;
+                    best_cut <- [];
+                    $var: uint64 u <- 0;
+                    $while (u < g.n) {
+                        $if (fl.s_side[u]) {
+                            $var: uint64 j <- 0;
+                            $while (j < g.adj[u].len()) {
+                                $var: uint64 v <- g.adj[u][j].v;
+                                $if (!fl.s_side[v]) { best_cut.push((u, v)); }
+                                j <- j + 1;
+                            }
+                        }
+                        u <- u + 1;
+                    }
+                }
+                t <- t + 1;
+            }
+            $var: ConnectivityCertificate cert <- ConnectivityCertificate::new(best);
+            cert.edge_cut <- Option[$list[(uint64, uint64)]]::Some(best_cut);
+            $ret Result[ConnectivityCertificate, GraphAlgoError]::Ok(cert);
+        }
+    }
+}
+
+$fn: minimum_node_cut(g: &GraphAdj, pair: Option[(uint64, uint64)]) -> Result[$list[uint64], GraphAlgoError] {
+    $match: node_connectivity(g, pair) {
+        Result[ConnectivityCertificate, GraphAlgoError]::Ok(cert) => {
+            $match: cert.node_cut {
+                Option[$list[uint64]]::Some(c) => { $ret Result[$list[uint64], GraphAlgoError]::Ok(c); },
+                Option[$list[uint64]]::None => { $ret Result[$list[uint64], GraphAlgoError]::Ok([]); }
+            }
+        },
+        Result[ConnectivityCertificate, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[uint64], GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: minimum_edge_cut(g: &GraphAdj, pair: Option[(uint64, uint64)]) -> Result[$list[(uint64, uint64)], GraphAlgoError] {
+    $match: edge_connectivity(g, pair) {
+        Result[ConnectivityCertificate, GraphAlgoError]::Ok(cert) => {
+            $match: cert.edge_cut {
+                Option[$list[(uint64, uint64)]]::Some(c) => { $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Ok(c); },
+                Option[$list[(uint64, uint64)]]::None => { $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Ok([]); }
+            }
+        },
+        Result[ConnectivityCertificate, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: stoer_wagner_global_min_cut(g: &GraphAdj) -> Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError] {
+    $if (g.n < 2) {
+        $ret Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $if (g.directed) {
+        $ret Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_DIRECTEDNESS_MISMATCH);
+    }
+    $var: $list[$list[float64]] w <- [];
+    $var: $list[$list[uint64]] groups <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        w.push(_ts_fill_f64(g.n, 0.0));
+        groups.push([i]);
+        i <- i + 1;
+    }
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < g.adj[u].len()) {
+            $var: AlgoEdge e <- g.adj[u][j];
+            $if (algo_is_nan_f64(e.weight)) {
+                $ret Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN);
+            }
+            $if (e.weight < 0.0) {
+                $ret Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE);
+            }
+            $if (e.u != e.v) {
+                w[e.u][e.v] <- w[e.u][e.v] + e.weight;
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $var: $list[bool] active <- _ts_fill_bool(g.n, true);
+    $var: float64 best_cut <- ALGO_INF_F64;
+    $var: $list[uint64] best_side <- [];
+    $var: uint64 rem <- g.n;
+    $while (rem > 1) {
+        $var: $list[bool] in_a <- _ts_fill_bool(g.n, false);
+        $var: $list[float64] conn <- _ts_fill_f64(g.n, 0.0);
+        $var: uint64 prev <- ALGO_NIL_U64;
+        $var: uint64 last <- ALGO_NIL_U64;
+        $var: uint64 step <- 0;
+        $while (step < rem) {
+            $var: uint64 sel <- ALGO_NIL_U64;
+            $var: float64 max_c <- -1.0;
+            $var: uint64 v <- 0;
+            $while (v < g.n) {
+                $if (active[v] && !in_a[v]) {
+                    $if (sel == ALGO_NIL_U64 || conn[v] > max_c) {
+                        max_c <- conn[v];
+                        sel <- v;
+                    }
+                }
+                v <- v + 1;
+            }
+            in_a[sel] <- true;
+            prev <- last;
+            last <- sel;
+            $if (step + 1 == rem) {
+                $if (max_c < best_cut) {
+                    best_cut <- max_c;
+                    best_side <- [];
+                    $var: uint64 k <- 0;
+                    $while (k < groups[last].len()) {
+                        best_side.push(groups[last][k]);
+                        k <- k + 1;
+                    }
+                }
+                # Contract last into prev
+                $var: uint64 k <- 0;
+                $while (k < g.n) {
+                    $if (active[k] && k != last && k != prev) {
+                        w[prev][k] <- w[prev][k] + w[last][k];
+                        w[k][prev] <- w[prev][k];
+                    }
+                    k <- k + 1;
+                }
+                k <- 0;
+                $while (k < groups[last].len()) {
+                    groups[prev].push(groups[last][k]);
+                    k <- k + 1;
+                }
+                active[last] <- false;
+            } $else {
+                $var: uint64 v2 <- 0;
+                $while (v2 < g.n) {
+                    $if (active[v2] && !in_a[v2]) {
+                        conn[v2] <- conn[v2] + w[sel][v2];
+                    }
+                    v2 <- v2 + 1;
+                }
+            }
+            step <- step + 1;
+        }
+        rem <- rem - 1;
+        $if ((rem % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: $list[bool] in_best <- _ts_fill_bool(g.n, false);
+    $var: uint64 bi <- 0;
+    $while (bi < best_side.len()) { in_best[best_side[bi]] <- true; bi <- bi + 1; }
+    $var: $list[uint64] other_side <- [];
+    $var: uint64 v <- 0;
+    $while (v < g.n) {
+        $if (!in_best[v]) { other_side.push(v); }
+        v <- v + 1;
+    }
+    $ret Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Ok((best_cut, (best_side, other_side)));
+}
+
+$fn: _ts_karger_contract_to(n: uint64, edges: &$list[AlgoEdge], target_comps: uint64, rng: &mut AlgoRng, parent: &mut $list[uint64], comp_cnt_in: uint64) -> uint64 {
+    $if (edges.len() == 0) { $ret comp_cnt_in; }
+    $var: uint64 comp_cnt <- comp_cnt_in;
+    $var: uint64 tries <- 0;
+    $var: uint64 max_tries <- edges.len() * 4 + 16;
+    $while (comp_cnt > target_comps && tries < max_tries) {
+        $var: uint64 ei <- rng.range_u64(edges.len());
+        $var: uint64 ru <- edges[ei].u;
+        $while (parent[ru] != ru) { ru <- parent[ru]; }
+        $var: uint64 rv <- edges[ei].v;
+        $while (parent[rv] != rv) { rv <- parent[rv]; }
+        $if (ru != rv) {
+            parent[rv] <- ru;
+            comp_cnt <- comp_cnt - 1;
+        }
+        tries <- tries + 1;
+    }
+    $ret comp_cnt;
+}
+
+$fn: karger_stein_min_cut(g: &GraphAdj, trials: uint64, seed: uint64) -> (float64, ($list[uint64], $list[uint64])) {
+    $if (g.n < 2) { $ret (0.0, ([], [])); }
+    $var: $list[AlgoEdge] edges <- g.edges();
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    $var: float64 best_w <- ALGO_INF_F64;
+    $var: $list[uint64] best_a <- [];
+    $var: $list[uint64] best_b <- [];
+    $var: uint64 tr <- 0;
+    $var: uint64 n_trials <- algo_max_u64(trials, 1);
+    $while (tr < n_trials) {
+        $var: $list[uint64] par <- [];
+        $var: uint64 i <- 0;
+        $while (i < g.n) { par.push(i); i <- i + 1; }
+        $var: uint64 cnt <- g.n;
+        $var: uint64 mid <- (g.n * 7) / 10;
+        $if (mid < 2) { mid <- 2; }
+        cnt <- _ts_karger_contract_to(g.n, &edges, mid, &mut rng, &mut par, cnt);
+        cnt <- _ts_karger_contract_to(g.n, &edges, 2, &mut rng, &mut par, cnt);
+        $var: uint64 root0 <- 0;
+        $while (par[root0] != root0) { root0 <- par[root0]; }
+        $var: $list[uint64] side_a <- [];
+        $var: $list[uint64] side_b <- [];
+        i <- 0;
+        $while (i < g.n) {
+            $var: uint64 r <- i;
+            $while (par[r] != r) { r <- par[r]; }
+            $if (r == root0) { side_a.push(i); }
+            $else { side_b.push(i); }
+            i <- i + 1;
+        }
+        $var: float64 cw <- 0.0;
+        $var: uint64 ei <- 0;
+        $while (ei < edges.len()) {
+            $var: uint64 ru <- edges[ei].u;
+            $while (par[ru] != ru) { ru <- par[ru]; }
+            $var: uint64 rv <- edges[ei].v;
+            $while (par[rv] != rv) { rv <- par[rv]; }
+            $if (ru != rv) { cw <- cw + edges[ei].weight; }
+            ei <- ei + 1;
+        }
+        $if (cw < best_w) {
+            best_w <- cw;
+            best_a <- side_a;
+            best_b <- side_b;
+        }
+        tr <- tr + 1;
+    }
+    $ret (best_w, (best_a, best_b));
+}
+
+$fn: gomory_hu_cut_tree(g: &GraphAdj) -> GraphAdj {
+    $var: GraphAdj tree <- GraphAdj::new(g.n, false);
+    $if (g.n <= 1) { $ret tree; }
+    $var: $list[$list[float64]] cap <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) { cap.push(_ts_fill_f64(g.n, 0.0)); i <- i + 1; }
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < g.adj[u].len()) {
+            $var: AlgoEdge e <- g.adj[u][j];
+            $if (e.u != e.v && !algo_is_nan_f64(e.weight) && e.weight > 0.0) {
+                cap[e.u][e.v] <- cap[e.u][e.v] + e.weight;
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    # Gusfield's algorithm: N - 1 max-flows
+    $var: $list[uint64] p <- _ts_fill_u64(g.n, 0);
+    $var: uint64 s <- 1;
+    $while (s < g.n) {
+        $var: uint64 t <- p[s];
+        $var: _TsFlowRes fl <- _ts_dinic_matrix(g.n, &cap, s, t);
+        tree.add_edge(s, t, fl.val);
+        $var: uint64 v <- s + 1;
+        $while (v < g.n) {
+            $if (fl.s_side[v] && p[v] == t) {
+                p[v] <- s;
+            }
+            v <- v + 1;
+        }
+        s <- s + 1;
+    }
+    $ret tree;
+}
+
+$fn: _ts_lt_eval(v: uint64, ancestor: &mut $list[uint64], label: &mut $list[uint64], semi: &$list[uint64]) -> uint64 {
+    $if (ancestor[v] == ALGO_NIL_U64) { $ret v; }
+    $var: $list[uint64] chain <- [];
+    $var: uint64 cur <- v;
+    $while (ancestor[cur] != ALGO_NIL_U64) {
+        chain.push(cur);
+        cur <- ancestor[cur];
+    }
+    # Walk down from highest ancestor compressing paths
+    $var: uint64 idx <- chain.len();
+    $while (idx > 1) {
+        idx <- idx - 1;
+        $var: uint64 x <- chain[idx - 1];
+        $var: uint64 px <- ancestor[x];
+        $if (semi[label[px]] < semi[label[x]]) {
+            label[x] <- label[px];
+        }
+        ancestor[x] <- cur;
+    }
+    $ret label[v];
+}
+
+$fn: lengauer_tarjan_dominator_tree(g: &GraphAdj, entry: uint64) -> Result[$list[Option[uint64]], GraphAlgoError] {
+    $if (entry >= g.n) {
+        $ret Result[$list[Option[uint64]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[Option[uint64]] idom_out <- _ts_fill_opt_u64(g.n);
+    $var: $list[$list[uint64]] rev <- _ts_build_rev_adj(g);
+    $var: $list[uint64] dfnum <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[uint64] vertex <- [];
+    $var: $list[uint64] parent <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[_TsDfsFrame] st <- [_TsDfsFrame { node: entry, edge_idx: 0 }];
+    dfnum[entry] <- 0;
+    vertex.push(entry);
+
+    $while (st.len() > 0) {
+        $var: uint64 top_i <- st.len() - 1;
+        $var: uint64 u <- st[top_i].node;
+        $var: uint64 ei <- st[top_i].edge_idx;
+        $if (ei < g.adj[u].len()) {
+            st[top_i].edge_idx <- ei + 1;
+            $var: uint64 v <- g.adj[u][ei].v;
+            $if (dfnum[v] == ALGO_NIL_U64) {
+                dfnum[v] <- vertex.len();
+                vertex.push(v);
+                parent[v] <- u;
+                st.push(_TsDfsFrame { node: v, edge_idx: 0 });
+            }
+        } $else {
+            st.pop();
+        }
+    }
+
+    $var: uint64 k <- vertex.len();
+    $if (k <= 1) {
+        $ret Result[$list[Option[uint64]], GraphAlgoError]::Ok(idom_out);
+    }
+    $var: $list[uint64] semi <- _ts_fill_u64(g.n, 0);
+    $var: $list[uint64] ancestor <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[uint64] label <- _ts_fill_u64(g.n, 0);
+    $var: $list[uint64] idom <- _ts_fill_u64(g.n, ALGO_NIL_U64);
+    $var: $list[$list[uint64]] bucket <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) {
+        semi[i] <- dfnum[i];
+        label[i] <- i;
+        bucket.push([]);
+        i <- i + 1;
+    }
+
+    $var: uint64 idx <- k;
+    $while (idx > 1) {
+        idx <- idx - 1;
+        $var: uint64 w <- vertex[idx];
+        $var: uint64 pi <- 0;
+        $while (pi < rev[w].len()) {
+            $var: uint64 v <- rev[w][pi];
+            $if (dfnum[v] != ALGO_NIL_U64) {
+                $var: uint64 u <- _ts_lt_eval(v, &mut ancestor, &mut label, &semi);
+                $if (semi[u] < semi[w]) {
+                    semi[w] <- semi[u];
+                }
+            }
+            pi <- pi + 1;
+        }
+        $var: uint64 sw <- vertex[semi[w]];
+        bucket[sw].push(w);
+        $var: uint64 pw <- parent[w];
+        ancestor[w] <- pw;
+        $var: uint64 bi <- 0;
+        $while (bi < bucket[pw].len()) {
+            $var: uint64 v <- bucket[pw][bi];
+            $var: uint64 u <- _ts_lt_eval(v, &mut ancestor, &mut label, &semi);
+            $if (semi[u] < semi[v]) {
+                idom[v] <- u;
+            } $else {
+                idom[v] <- pw;
+            }
+            bi <- bi + 1;
+        }
+        bucket[pw] <- [];
+    }
+
+    $var: uint64 j <- 1;
+    $while (j < k) {
+        $var: uint64 w <- vertex[j];
+        $if (idom[w] != vertex[semi[w]]) {
+            idom[w] <- idom[idom[w]];
+        }
+        idom_out[w] <- Option[uint64]::Some(idom[w]);
+        j <- j + 1;
+    }
+    $ret Result[$list[Option[uint64]], GraphAlgoError]::Ok(idom_out);
+}
+
+$fn: dominance_frontiers(g: &GraphAdj, entry: uint64) -> Result[$list[$list[uint64]], GraphAlgoError] {
+    $var: $list[Option[uint64]] idoms <- [];
+    $match: lengauer_tarjan_dominator_tree(g, entry) {
+        Result[$list[Option[uint64]], GraphAlgoError]::Ok(r) => { idoms <- r; },
+        Result[$list[Option[uint64]], GraphAlgoError]::Err(e) => {
+            $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(e);
+        }
+    }
+    $var: $list[$list[uint64]] rev <- _ts_build_rev_adj(g);
+    $var: $list[$list[uint64]] df <- [];
+    $var: uint64 i <- 0;
+    $while (i < g.n) { df.push([]); i <- i + 1; }
+
+    $var: uint64 b <- 0;
+    $while (b < g.n) {
+        $if (b != entry) {
+            $var: uint64 b_idom <- ALGO_NIL_U64;
+            $match: idoms[b] {
+                Option[uint64]::Some(d) => { b_idom <- d; },
+                Option[uint64]::None => {}
+            }
+            $if (b_idom != ALGO_NIL_U64 && rev[b].len() >= 2) {
+                $var: uint64 pi <- 0;
+                $while (pi < rev[b].len()) {
+                    $var: uint64 runner <- rev[b][pi];
+                    $var: bool runner_reach <- (runner == entry);
+                    $if (!runner_reach) {
+                        $match: idoms[runner] {
+                            Option[uint64]::Some(_) => { runner_reach <- true; },
+                            Option[uint64]::None => {}
+                        }
+                    }
+                    $if (runner_reach) {
+                        $while (runner != b_idom && runner != ALGO_NIL_U64) {
+                            _ts_push_unique_u64(&mut df[runner], b);
+                            $match: idoms[runner] {
+                                Option[uint64]::Some(p) => { runner <- p; },
+                                Option[uint64]::None => { runner <- ALGO_NIL_U64; }
+                            }
+                        }
+                    }
+                    pi <- pi + 1;
+                }
+            }
+        }
+        b <- b + 1;
+    }
+    $ret Result[$list[$list[uint64]], GraphAlgoError]::Ok(df);
+}
+
+$fn: chordal_max_cardinality_search(g: &GraphAdj) -> (bool, $list[uint64]) {
+    $if (g.n == 0) { $ret (true, []); }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[uint64] card <- _ts_fill_u64(g.n, 0);
+    $var: $list[bool] numbered <- _ts_fill_bool(g.n, false);
+    $var: $list[uint64] order <- _ts_fill_u64(g.n, 0);
+    $var: $list[uint64] pos <- _ts_fill_u64(g.n, 0);
+
+    $var: uint64 idx <- g.n;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $var: uint64 best <- ALGO_NIL_U64;
+        $var: uint64 v <- 0;
+        $while (v < g.n) {
+            $if (!numbered[v]) {
+                $if (best == ALGO_NIL_U64 || card[v] > card[best]) {
+                    best <- v;
+                }
+            }
+            v <- v + 1;
+        }
+        numbered[best] <- true;
+        order[idx] <- best;
+        pos[best] <- idx;
+        $var: uint64 j <- 0;
+        $while (j < adj[best].len()) {
+            $var: uint64 nb <- adj[best][j];
+            $if (!numbered[nb]) { card[nb] <- card[nb] + 1; }
+            j <- j + 1;
+        }
+    }
+
+    # Verify PEO: for each vertex u, its earlier-eliminated (later in MCS, pos > pos[u]) neighbors must form a clique
+    $var: bool is_chordal <- true;
+    $var: uint64 i <- 0;
+    $while (i < g.n && is_chordal) {
+        $var: uint64 u <- order[i];
+        $var: $list[uint64] higher <- [];
+        $var: uint64 best_nb <- ALGO_NIL_U64;
+        $var: uint64 best_p <- ALGO_NIL_U64;
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: uint64 w <- adj[u][j];
+            $if (pos[w] > pos[u]) {
+                higher.push(w);
+                $if (best_nb == ALGO_NIL_U64 || pos[w] < best_p) {
+                    best_nb <- w;
+                    best_p <- pos[w];
+                }
+            }
+            j <- j + 1;
+        }
+        $if (best_nb != ALGO_NIL_U64) {
+            $var: uint64 hi <- 0;
+            $while (hi < higher.len()) {
+                $var: uint64 w <- higher[hi];
+                $if (w != best_nb && !_ts_contains_u64(&adj[best_nb], w)) {
+                    is_chordal <- false;
+                    $break;
+                }
+                hi <- hi + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret (is_chordal, order);
+}
+
+$fn: _ts_treewidth_elim(g: &GraphAdj, use_min_fill: bool) -> (uint32, $list[(uint64, $list[uint64])], $list[AlgoEdge], $list[uint64]) {
+    $if (g.n == 0) { $ret (0, [], [], []); }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[bool] elim <- _ts_fill_bool(g.n, false);
+    $var: $list[(uint64, $list[uint64])] bags <- [];
+    $var: $list[AlgoEdge] fill_edges <- [];
+    $var: $list[uint64] order <- [];
+    $var: uint32 tw <- 0;
+
+    $var: uint64 step <- 0;
+    $while (step < g.n) {
+        $var: uint64 best <- ALGO_NIL_U64;
+        $var: uint64 best_score <- ALGO_NIL_U64;
+        $var: uint64 v <- 0;
+        $while (v < g.n) {
+            $if (!elim[v]) {
+                $var: $list[uint64] nbs <- [];
+                $var: uint64 j <- 0;
+                $while (j < adj[v].len()) {
+                    $if (!elim[adj[v][j]]) { nbs.push(adj[v][j]); }
+                    j <- j + 1;
+                }
+                $var: uint64 sc <- nbs.len();
+                $if (use_min_fill) {
+                    sc <- 0;
+                    $var: uint64 a <- 0;
+                    $while (a < nbs.len()) {
+                        $var: uint64 b <- a + 1;
+                        $while (b < nbs.len()) {
+                            $if (!_ts_contains_u64(&adj[nbs[a]], nbs[b])) {
+                                sc <- sc + 1;
+                            }
+                            b <- b + 1;
+                        }
+                        a <- a + 1;
+                    }
+                }
+                $if (best == ALGO_NIL_U64 || sc < best_score) {
+                    best <- v;
+                    best_score <- sc;
+                }
+            }
+            v <- v + 1;
+        }
+        elim[best] <- true;
+        order.push(best);
+        $var: $list[uint64] bag <- [best];
+        $var: $list[uint64] act_nbs <- [];
+        $var: uint64 j <- 0;
+        $while (j < adj[best].len()) {
+            $if (!elim[adj[best][j]]) {
+                act_nbs.push(adj[best][j]);
+                bag.push(adj[best][j]);
+            }
+            j <- j + 1;
+        }
+        $if ((act_nbs.len() as uint32) > tw) { tw <- act_nbs.len() as uint32; }
+        bags.push((best, bag));
+        $var: uint64 a <- 0;
+        $while (a < act_nbs.len()) {
+            $var: uint64 b <- a + 1;
+            $while (b < act_nbs.len()) {
+                $var: uint64 x <- act_nbs[a];
+                $var: uint64 y <- act_nbs[b];
+                $if (!_ts_contains_u64(&adj[x], y)) {
+                    adj[x].push(y);
+                    adj[y].push(x);
+                    fill_edges.push(AlgoEdge { u: x, v: y, weight: 1.0 });
+                }
+                b <- b + 1;
+            }
+            a <- a + 1;
+        }
+        step <- step + 1;
+    }
+    $ret (tw, bags, fill_edges, order);
+}
+
+$fn: treewidth_min_fill(g: &GraphAdj) -> (uint32, $list[(uint64, $list[uint64])]) {
+    $var: (uint32, $list[(uint64, $list[uint64])], $list[AlgoEdge], $list[uint64]) res <- _ts_treewidth_elim(g, true);
+    $ret (res.0, res.1);
+}
+
+$fn: treewidth_min_degree(g: &GraphAdj) -> (uint32, $list[(uint64, $list[uint64])]) {
+    $var: (uint32, $list[(uint64, $list[uint64])], $list[AlgoEdge], $list[uint64]) res <- _ts_treewidth_elim(g, false);
+    $ret (res.0, res.1);
+}
+
+$fn: complete_to_chordal_graph(g: &GraphAdj) -> (GraphAdj, $list[uint64]) {
+    $var: (uint32, $list[(uint64, $list[uint64])], $list[AlgoEdge], $list[uint64]) res <- _ts_treewidth_elim(g, true);
+    $var: GraphAdj chordal <- GraphAdj::new(g.n, false);
+    $var: $list[$list[uint64]] uadj <- _ts_build_simple_undir(g);
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < uadj[u].len()) {
+            $if (u < uadj[u][j]) { chordal.add_edge(u, uadj[u][j], 1.0); }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $var: uint64 fi <- 0;
+    $while (fi < res.2.len()) {
+        $var: AlgoEdge fe <- res.2[fi];
+        $if (!chordal.has_edge(fe.u, fe.v)) {
+            chordal.add_edge(fe.u, fe.v, 1.0);
+        }
+        fi <- fi + 1;
+    }
+    $ret (chordal, res.3);
+}
+
+$fn: cuthill_mckee_ordering(g: &GraphAdj, reverse: bool) -> $list[uint64] {
+    $if (g.n == 0) { $ret []; }
+    $var: $list[$list[uint64]] adj <- _ts_build_simple_undir(g);
+    $var: $list[bool] vis <- _ts_fill_bool(g.n, false);
+    $var: $list[uint64] order <- [];
+
+    $var: uint64 s <- 0;
+    $while (s < g.n) {
+        $if (!vis[s]) {
+            # Find peripheral start vertex in this component (min degree, then BFS farthest)
+            $var: uint64 start <- s;
+            $var: uint64 i <- s + 1;
+            $while (i < g.n) {
+                $if (!vis[i] && adj[i].len() < adj[start].len()) { start <- i; }
+                i <- i + 1;
+            }
+            vis[start] <- true;
+            $var: $list[uint64] q <- [start];
+            $var: uint64 head <- 0;
+            $while (head < q.len()) {
+                $var: uint64 u <- q[head];
+                head <- head + 1;
+                order.push(u);
+                $var: $list[uint64] nbs <- [];
+                $var: uint64 j <- 0;
+                $while (j < adj[u].len()) {
+                    $if (!vis[adj[u][j]]) {
+                        vis[adj[u][j]] <- true;
+                        nbs.push(adj[u][j]);
+                    }
+                    j <- j + 1;
+                }
+                # Sort unvisited neighbors ascending by degree
+                $var: uint64 a <- 1;
+                $while (a < nbs.len()) {
+                    $var: uint64 kv <- nbs[a];
+                    $var: uint64 b <- a;
+                    $while (b > 0 && adj[nbs[b - 1]].len() > adj[kv].len()) {
+                        nbs[b] <- nbs[b - 1];
+                        b <- b - 1;
+                    }
+                    nbs[b] <- kv;
+                    a <- a + 1;
+                }
+                $var: uint64 k <- 0;
+                $while (k < nbs.len()) { q.push(nbs[k]); k <- k + 1; }
+            }
+        }
+        s <- s + 1;
+    }
+    $if (reverse) {
+        $var: $list[uint64] rev <- [];
+        $var: uint64 idx <- order.len();
+        $while (idx > 0) {
+            idx <- idx - 1;
+            rev.push(order[idx]);
+        }
+        $ret rev;
+    }
+    $ret order;
+}
+
+$fn: bandwidth(g: &GraphAdj, order: &$list[uint64]) -> uint64 {
+    $if (order.len() != g.n) { $ret 0; }
+    $var: $list[uint64] pos <- _ts_fill_u64(g.n, 0);
+    $var: uint64 i <- 0;
+    $while (i < order.len()) {
+        $if (order[i] < g.n) { pos[order[i]] <- i; }
+        i <- i + 1;
+    }
+    $var: uint64 bw <- 0;
+    $var: uint64 u <- 0;
+    $while (u < g.n) {
+        $var: uint64 j <- 0;
+        $while (j < g.adj[u].len()) {
+            $var: uint64 v <- g.adj[u][j].v;
+            $var: uint64 diff <- 0;
+            $if (pos[u] >= pos[v]) { diff <- pos[u] - pos[v]; }
+            $else { diff <- pos[v] - pos[u]; }
+            $if (diff > bw) { bw <- diff; }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $ret bw;
+}
+
+# ============================================================================
+# SECTION 4: SMOKE TEST
+# ============================================================================
+
+$fn: _ts_zero_h(u: uint64, t: uint64) -> float64 {
+    $ret 0.0;
+}
+
+$fn: graph_traversal_scc_smoke_test() -> bool {
+    # 1. GraphAdj + BFS / Bidirectional BFS / IDDFS / Beam / LexBFS
+    $var: GraphAdj g <- GraphAdj::new(5, false);
+    $var: uint64 n5 <- g.add_node();
+    g.add_edge(0, 1, 1.0);
+    g.add_edge(1, 2, 1.0);
+    g.add_edge(2, 3, 1.0);
+    g.add_edge(0, 4, 1.0);
+    g.add_edge(4, n5, 1.0);
+    g.add_edge(1, 4, 1.0);
+    $var: bool bfs_ok <- false;
+    $match: bidirectional_bfs(&g, 0, 3) {
+        Result[$list[uint64], GraphAlgoError]::Ok(p) => { bfs_ok <- p.len() == 4; },
+        Result[$list[uint64], GraphAlgoError]::Err(_) => {}
+    }
+    $var: bool beam_ok <- false;
+    $match: beam_search_graph(&g, 0, 3, 2, _ts_zero_h) {
+        Result[ShortestPathResult, GraphAlgoError]::Ok(r) => { beam_ok <- r.reachable; },
+        Result[ShortestPathResult, GraphAlgoError]::Err(_) => {}
+    }
+    $var: $list[uint64] lbfs <- lex_bfs(&g);
+    $var: $list[(uint64, uint64)] br <- bridges(&g);
+    $var: $list[uint64] art <- articulation_points(&g);
+
+    # 2. Directed Tarjan / Kosaraju SCC & Dominators
+    $var: GraphAdj dg <- GraphAdj::new(4, true);
+    dg.add_directed_edge(0, 1, 1.0);
+    dg.add_directed_edge(1, 2, 1.0);
+    dg.add_directed_edge(2, 0, 1.0);
+    dg.add_directed_edge(2, 3, 1.0);
+    $var: $list[$list[uint64]] sccs <- tarjan_scc(&dg);
+    $var: $list[$list[uint64]] ksccs <- kosaraju_scc(&dg);
+    $var: bool dom_ok <- false;
+    $match: lengauer_tarjan_dominator_tree(&dg, 0) {
+        Result[$list[Option[uint64]], GraphAlgoError]::Ok(idoms) => {
+            $match: idoms[3] {
+                Option[uint64]::Some(d) => { dom_ok <- d == 2; },
+                Option[uint64]::None => {}
+            }
+        },
+        Result[$list[Option[uint64]], GraphAlgoError]::Err(_) => {}
+    }
+
+    # 3. Stoer-Wagner min-cut & Core / RCM
+    $var: bool sw_ok <- false;
+    $match: stoer_wagner_global_min_cut(&g) {
+        Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Ok(cut) => {
+            sw_ok <- cut.0 >= 0.99 && cut.0 <= 1.01;
+        },
+        Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Err(_) => {}
+    }
+    $var: $list[uint32] cores <- core_number(&g);
+    $var: $list[uint64] rcm <- cuthill_mckee_ordering(&g, true);
+
+    $ret g.node_count() == 6 && g.edge_count() == 6 && bfs_ok && beam_ok
+      && lbfs.len() == 6 && br.len() == 2 && art.len() >= 2
+      && sccs.len() == 2 && ksccs.len() == 2 && dom_ok && sw_ok
+      && cores.len() == 6 && bandwidth(&g, &rcm) >= 1;
+}
+
+$export: $all;

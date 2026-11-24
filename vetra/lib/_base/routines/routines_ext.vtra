@@ -1,0 +1,341 @@
+$lang: 6;
+# ============================================================================
+# VETRA ROUTINES EXTENDED CONTAINERS & SCHEDULERS (routines/routines_ext.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: _RtnExtFrame {
+    uint64 frame_id;
+    uint64 state_pc;
+    int64  yield_val;
+    bool   done;
+}
+
+$struct: CoroutineFramePool {
+    $list[_RtnExtFrame] frames;
+    uint64 next_id;
+}
+
+$impl: CoroutineFramePool {
+    $fn: new() -> CoroutineFramePool {
+        $ret CoroutineFramePool { frames: [], next_id: 1 };
+    }
+
+    $mtd: spawn() -> uint64 {
+        $var: uint64 fid <- $cslf.next_id;
+        $cslf.next_id <- $cslf.next_id + 1;
+        $cslf.frames.push(_RtnExtFrame { frame_id: fid, state_pc: 0, yield_val: 0, done: false });
+        $ret fid;
+    }
+
+    $mtd: step(fid: uint64, next_pc: uint64, val: int64, is_done: bool) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.frames.len()) {
+            $if ($cslf.frames[i].frame_id == fid && !$cslf.frames[i].done) {
+                $cslf.frames[i].state_pc <- next_pc;
+                $cslf.frames[i].yield_val <- val;
+                $cslf.frames[i].done <- is_done;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: active_count() -> uint64 {
+        $var: uint64 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.frames.len()) {
+            $if (!$cslf.frames[i].done) { c <- c + 1; }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+}
+
+$struct: _RtnExtCancelNode {
+    uint64 node_id;
+    uint64 parent_id;
+    bool   cancelled;
+}
+
+$struct: StructuredCancelTree {
+    $list[_RtnExtCancelNode] nodes;
+    uint64 next_id;
+}
+
+$impl: StructuredCancelTree {
+    $fn: new() -> StructuredCancelTree {
+        $ret StructuredCancelTree {
+            nodes: [_RtnExtCancelNode { node_id: 1, parent_id: 0, cancelled: false }],
+            next_id: 2,
+        };
+    }
+
+    $mtd: add_child(parent_id: uint64) -> uint64 {
+        $var: uint64 nid <- $cslf.next_id;
+        $cslf.next_id <- $cslf.next_id + 1;
+        $var: bool p_cancel <- $cslf.is_cancelled(parent_id);
+        $cslf.nodes.push(_RtnExtCancelNode { node_id: nid, parent_id: parent_id, cancelled: p_cancel });
+        $ret nid;
+    }
+
+    $mtd: is_cancelled(node_id: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].node_id == node_id) { $ret $cslf.nodes[i].cancelled; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: cancel_subtree(root_id: uint64) -> uint64 {
+        $var: uint64 count <- 0;
+        $var: $list[uint64] stack <- [root_id];
+        $while (stack.len() > 0) {
+            $var: uint64 cur <- stack[stack.len() - 1];
+            stack.pop();
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes.len()) {
+                $if ($cslf.nodes[i].node_id == cur && !$cslf.nodes[i].cancelled) {
+                    $cslf.nodes[i].cancelled <- true;
+                    count <- count + 1;
+                }
+                $if ($cslf.nodes[i].parent_id == cur && !$cslf.nodes[i].cancelled) {
+                    stack.push($cslf.nodes[i].node_id);
+                }
+                i <- i + 1;
+            }
+        }
+        $ret count;
+    }
+}
+
+$struct: _RtnExtPriTask {
+    uint64 task_id;
+    uint32 priority;
+}
+
+$struct: PriorityWorkStealingPool {
+    $list[_RtnExtPriTask] queue;
+    uint64 completed;
+}
+
+$impl: PriorityWorkStealingPool {
+    $fn: new() -> PriorityWorkStealingPool {
+        $ret PriorityWorkStealingPool { queue: [], completed: 0 };
+    }
+
+    $mtd: submit(task_id: uint64, priority: uint32) -> uint64 {
+        $cslf.queue.push(_RtnExtPriTask { task_id: task_id, priority: priority });
+        $ret $cslf.queue.len();
+    }
+
+    $mtd: pop_highest() -> int64 {
+        $if ($cslf.queue.len() == 0) { $ret -1; }
+        $var: uint64 best <- 0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.queue.len()) {
+            $if ($cslf.queue[i].priority > $cslf.queue[best].priority) { best <- i; }
+            i <- i + 1;
+        }
+        $var: uint64 tid <- $cslf.queue[best].task_id;
+        $var: uint64 last <- $cslf.queue.len() - 1;
+        $cslf.queue[best] <- $cslf.queue[last];
+        $cslf.queue.pop();
+        $cslf.completed <- $cslf.completed + 1;
+        $ret tid $as int64;
+    }
+}
+
+$struct: _RtnExtDeadline {
+    uint64 task_id;
+    uint64 deadline_ns;
+    bool   fired;
+}
+
+$struct: DeadlineWheelScheduler {
+    uint64 now_ns;
+    $list[_RtnExtDeadline] timers;
+}
+
+$impl: DeadlineWheelScheduler {
+    $fn: new(start_ns: uint64) -> DeadlineWheelScheduler {
+        $ret DeadlineWheelScheduler { now_ns: start_ns, timers: [] };
+    }
+
+    $mtd: schedule(task_id: uint64, delay_ns: uint64) -> uint64 {
+        $var: uint64 dl <- $cslf.now_ns + delay_ns;
+        $cslf.timers.push(_RtnExtDeadline { task_id: task_id, deadline_ns: dl, fired: false });
+        $ret dl;
+    }
+
+    $mtd: advance_and_fire(delta_ns: uint64) -> uint64 {
+        $cslf.now_ns <- $cslf.now_ns + delta_ns;
+        $var: uint64 fired_cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.timers.len()) {
+            $if (!$cslf.timers[i].fired && $cslf.timers[i].deadline_ns <= $cslf.now_ns) {
+                $cslf.timers[i].fired <- true;
+                fired_cnt <- fired_cnt + 1;
+            }
+            i <- i + 1;
+        }
+        $ret fired_cnt;
+    }
+}
+
+$struct: AdaptiveBackpressureQueue {
+    $list[int64] items;
+    uint64 low_watermark;
+    uint64 high_watermark;
+    bool   throttled;
+}
+
+$impl: AdaptiveBackpressureQueue {
+    $fn: new(low_wm: uint64, high_wm: uint64) -> AdaptiveBackpressureQueue {
+        $ret AdaptiveBackpressureQueue {
+            items: [],
+            low_watermark: low_wm,
+            high_watermark: high_wm,
+            throttled: false,
+        };
+    }
+
+    $mtd: push(val: int64) -> bool {
+        $if ($cslf.items.len() >= $cslf.high_watermark) {
+            $cslf.throttled <- true;
+            $ret false;
+        }
+        $cslf.items.push(val);
+        $if ($cslf.items.len() >= $cslf.high_watermark) { $cslf.throttled <- true; }
+        $ret true;
+    }
+
+    $mtd: pop() -> int64 {
+        $if ($cslf.items.len() == 0) { $ret -1; }
+        $var: int64 first <- $cslf.items[0];
+        $var: $list[int64] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.items.len()) {
+            rest.push($cslf.items[i]);
+            i <- i + 1;
+        }
+        $cslf.items <- rest;
+        $if ($cslf.items.len() <= $cslf.low_watermark) { $cslf.throttled <- false; }
+        $ret first;
+    }
+}
+
+$struct: ReactiveStreamSubscription {
+    uint64 demand;
+    uint64 delivered;
+    bool   cancelled;
+}
+
+$impl: ReactiveStreamSubscription {
+    $fn: new() -> ReactiveStreamSubscription {
+        $ret ReactiveStreamSubscription { demand: 0, delivered: 0, cancelled: false };
+    }
+
+    $mtd: request(n: uint64) -> uint64 {
+        $if ($cslf.cancelled) { $ret 0; }
+        $cslf.demand <- $cslf.demand + n;
+        $ret $cslf.demand;
+    }
+
+    $mtd: emit_one() -> bool {
+        $if ($cslf.cancelled || $cslf.demand == 0) { $ret false; }
+        $cslf.demand <- $cslf.demand - 1;
+        $cslf.delivered <- $cslf.delivered + 1;
+        $ret true;
+    }
+
+    $mtd: cancel() -> bool {
+        $cslf.cancelled <- true;
+        $cslf.demand <- 0;
+        $ret true;
+    }
+}
+
+$struct: PipelineStageMetrics {
+    uint64 processed;
+    uint64 stalls;
+    uint64 total_latency_ns;
+    uint64 max_latency_ns;
+}
+
+$impl: PipelineStageMetrics {
+    $fn: new() -> PipelineStageMetrics {
+        $ret PipelineStageMetrics { processed: 0, stalls: 0, total_latency_ns: 0, max_latency_ns: 0 };
+    }
+
+    $mtd: record(latency_ns: uint64, stalled: bool) -> uint64 {
+        $cslf.processed <- $cslf.processed + 1;
+        $if (stalled) { $cslf.stalls <- $cslf.stalls + 1; }
+        $cslf.total_latency_ns <- $cslf.total_latency_ns + latency_ns;
+        $if (latency_ns > $cslf.max_latency_ns) { $cslf.max_latency_ns <- latency_ns; }
+        $ret $cslf.processed;
+    }
+
+    $mtd: avg_latency_ns() -> uint64 {
+        $if ($cslf.processed == 0) { $ret 0; }
+        $ret $cslf.total_latency_ns / $cslf.processed;
+    }
+}
+
+$struct: SupervisionRestartPolicy {
+    uint32 strategy_kind;
+    uint32 max_restarts;
+    uint32 current_restarts;
+}
+
+$impl: SupervisionRestartPolicy {
+    $fn: new(strategy_kind: uint32, max_restarts: uint32) -> SupervisionRestartPolicy {
+        $ret SupervisionRestartPolicy {
+            strategy_kind: strategy_kind,
+            max_restarts: max_restarts,
+            current_restarts: 0,
+        };
+    }
+
+    $mtd: on_child_failure() -> bool {
+        $if ($cslf.current_restarts >= $cslf.max_restarts) { $ret false; }
+        $cslf.current_restarts <- $cslf.current_restarts + 1;
+        $ret true;
+    }
+
+    $mtd: reset_window() -> uint32 {
+        $var: uint32 prev <- $cslf.current_restarts;
+        $cslf.current_restarts <- 0;
+        $ret prev;
+    }
+}
+
+$fn: routines_routines_ext_smoke_test() -> bool {
+    $var: CoroutineFramePool pool <- CoroutineFramePool::new();
+    $var: uint64 f1 <- pool.spawn();
+    $if (!pool.step(f1, 1, 77, true) || pool.active_count() != 0) { $ret false; }
+
+    $var: StructuredCancelTree ct <- StructuredCancelTree::new();
+    $var: uint64 c1 <- ct.add_child(1);
+    $var: uint64 c2 <- ct.add_child(c1);
+    $if (ct.cancel_subtree(c1) != 2 || !ct.is_cancelled(c2)) { $ret false; }
+
+    $var: PriorityWorkStealingPool wsp <- PriorityWorkStealingPool::new();
+    wsp.submit(10, 1);
+    wsp.submit(20, 9);
+    $if (wsp.pop_highest() != 20) { $ret false; }
+
+    $var: DeadlineWheelScheduler dws <- DeadlineWheelScheduler::new(100);
+    dws.schedule(1, 50);
+    $if (dws.advance_and_fire(60) != 1) { $ret false; }
+
+    $var: ReactiveStreamSubscription sub <- ReactiveStreamSubscription::new();
+    sub.request(2);
+    $if (!sub.emit_one() || !sub.emit_one() || sub.emit_one()) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

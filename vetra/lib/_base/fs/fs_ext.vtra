@@ -1,0 +1,336 @@
+$lang: 6;
+# ============================================================================
+# VETRA FILESYSTEM EXTENDED CONTAINERS (fs/fs_ext.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: _FsExtInode {
+    uint64 ino;
+    uint32 mode;
+    uint64 size_bytes;
+    uint32 nlink;
+}
+
+$struct: VfsInodeTable {
+    $list[_FsExtInode] inodes;
+    uint64 next_ino;
+}
+
+$impl: VfsInodeTable {
+    $fn: new() -> VfsInodeTable {
+        $ret VfsInodeTable { inodes: [], next_ino: 1 };
+    }
+
+    $mtd: alloc_inode(mode: uint32) -> uint64 {
+        $var: uint64 ino <- $cslf.next_ino;
+        $cslf.next_ino <- $cslf.next_ino + 1;
+        $cslf.inodes.push(_FsExtInode { ino: ino, mode: mode, size_bytes: 0, nlink: 1 });
+        $ret ino;
+    }
+
+    $mtd: set_size(ino: uint64, size_bytes: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.inodes.len()) {
+            $if ($cslf.inodes[i].ino == ino) {
+                $cslf.inodes[i].size_bytes <- size_bytes;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: _FsExtDentry {
+    str    path;
+    uint64 ino;
+}
+
+$struct: VfsDentryCache {
+    $list[_FsExtDentry] entries;
+    uint64 hits;
+    uint64 misses;
+}
+
+$impl: VfsDentryCache {
+    $fn: new() -> VfsDentryCache {
+        $ret VfsDentryCache { entries: [], hits: 0, misses: 0 };
+    }
+
+    $mtd: insert(path: str, ino: uint64) -> uint64 {
+        $cslf.entries.push(_FsExtDentry { path: path, ino: ino });
+        $ret $cslf.entries.len();
+    }
+
+    $mtd: lookup(path: str) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].path == path) {
+                $cslf.hits <- $cslf.hits + 1;
+                $ret $cslf.entries[i].ino $as int64;
+            }
+            i <- i + 1;
+        }
+        $cslf.misses <- $cslf.misses + 1;
+        $ret -1;
+    }
+}
+
+$struct: _FsExtMount {
+    str prefix;
+    str fs_type;
+    bool read_only;
+}
+
+$struct: PathMountTable {
+    $list[_FsExtMount] mounts;
+}
+
+$impl: PathMountTable {
+    $fn: new() -> PathMountTable {
+        $ret PathMountTable { mounts: [] };
+    }
+
+    $mtd: mount(prefix: str, fs_type: str, read_only: bool) -> uint64 {
+        $cslf.mounts.push(_FsExtMount { prefix: prefix, fs_type: fs_type, read_only: read_only });
+        $ret $cslf.mounts.len();
+    }
+
+    $mtd: is_mounted(prefix: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.mounts.len()) {
+            $if ($cslf.mounts[i].prefix == prefix) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: _FsExtWatch {
+    uint64 wd;
+    str    path;
+    uint32 event_mask;
+}
+
+$struct: InotifyWatchTable {
+    $list[_FsExtWatch] watches;
+    uint64 next_wd;
+}
+
+$impl: InotifyWatchTable {
+    $fn: new() -> InotifyWatchTable {
+        $ret InotifyWatchTable { watches: [], next_wd: 1 };
+    }
+
+    $mtd: add_watch(path: str, mask: uint32) -> uint64 {
+        $var: uint64 wd <- $cslf.next_wd;
+        $cslf.next_wd <- $cslf.next_wd + 1;
+        $cslf.watches.push(_FsExtWatch { wd: wd, path: path, event_mask: mask });
+        $ret wd;
+    }
+
+    $mtd: matches_event(wd: uint64, ev_bit: uint32) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.watches.len()) {
+            $if ($cslf.watches[i].wd == wd) {
+                $ret ($cslf.watches[i].event_mask & ev_bit) != 0;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: FileDescriptorTable {
+    $list[int64] fd_to_ino;
+    $list[uint64] fd_offsets;
+}
+
+$impl: FileDescriptorTable {
+    $fn: new() -> FileDescriptorTable {
+        $ret FileDescriptorTable { fd_to_ino: [0, 0, 0], fd_offsets: [0, 0, 0] };
+    }
+
+    $mtd: open_fd(ino: int64) -> uint64 {
+        $var: uint64 fd <- $cslf.fd_to_ino.len();
+        $cslf.fd_to_ino.push(ino);
+        $cslf.fd_offsets.push(0);
+        $ret fd;
+    }
+
+    $mtd: seek_fd(fd: uint64, offset: uint64) -> bool {
+        $if (fd >= $cslf.fd_offsets.len() || $cslf.fd_to_ino[fd] < 0) { $ret false; }
+        $cslf.fd_offsets[fd] <- offset;
+        $ret true;
+    }
+
+    $mtd: close_fd(fd: uint64) -> bool {
+        $if (fd >= $cslf.fd_to_ino.len() || $cslf.fd_to_ino[fd] < 0) { $ret false; }
+        $cslf.fd_to_ino[fd] <- -1;
+        $ret true;
+    }
+}
+
+$struct: TarArchiveHeader {
+    str    name;
+    uint32 mode;
+    uint64 size_bytes;
+    uint64 mtime;
+    uint8  typeflag;
+    uint32 checksum;
+}
+
+$impl: TarArchiveHeader {
+    $fn: new(name: str, mode: uint32, size_bytes: uint64, mtime: uint64) -> TarArchiveHeader {
+        $var: uint32 cksum <- (mode & 0xFFFF) + ((size_bytes & 0xFFFF) $as uint32) + 256;
+        $ret TarArchiveHeader {
+            name: name,
+            mode: mode,
+            size_bytes: size_bytes,
+            mtime: mtime,
+            typeflag: 48,
+            checksum: cksum,
+        };
+    }
+
+    $mtd: padded_blocks() -> uint64 {
+        $ret 1 + (($cslf.size_bytes + 511) / 512);
+    }
+}
+
+$struct: ZipLocalFileHeader {
+    uint32 signature;
+    uint16 method;
+    uint32 crc32;
+    uint32 compressed_size;
+    uint32 uncompressed_size;
+    str    filename;
+}
+
+$impl: ZipLocalFileHeader {
+    $fn: new_stored(filename: str, crc32: uint32, size: uint32) -> ZipLocalFileHeader {
+        $ret ZipLocalFileHeader {
+            signature: 0x04034B50,
+            method: 0,
+            crc32: crc32,
+            compressed_size: size,
+            uncompressed_size: size,
+            filename: filename,
+        };
+    }
+
+    $mtd: is_valid_sig() -> bool {
+        $ret $cslf.signature == 0x04034B50;
+    }
+}
+
+$struct: _FsExtWalFrame {
+    uint64 lsn;
+    uint32 checksum;
+    int64  payload;
+}
+
+$struct: WalJournalLog {
+    $list[_FsExtWalFrame] frames;
+    uint64 next_lsn;
+    uint64 checkpoint_lsn;
+}
+
+$impl: WalJournalLog {
+    $fn: new() -> WalJournalLog {
+        $ret WalJournalLog { frames: [], next_lsn: 1, checkpoint_lsn: 0 };
+    }
+
+    $mtd: append(payload: int64) -> uint64 {
+        $var: uint64 lsn <- $cslf.next_lsn;
+        $cslf.next_lsn <- $cslf.next_lsn + 1;
+        $var: uint32 csum <- ((lsn $as uint32) * 2654435761) ^ ((payload $as uint32) * 2246822519);
+        $cslf.frames.push(_FsExtWalFrame { lsn: lsn, checksum: csum, payload: payload });
+        $ret lsn;
+    }
+
+    $mtd: verify_and_replay_from(start_lsn: uint64) -> uint64 {
+        $var: uint64 valid <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.frames.len()) {
+            $var: _FsExtWalFrame f <- $cslf.frames[i];
+            $if (f.lsn >= start_lsn) {
+                $var: uint32 expected <- ((f.lsn $as uint32) * 2654435761) ^ ((f.payload $as uint32) * 2246822519);
+                $if (f.checksum == expected) { valid <- valid + 1; }
+            }
+            i <- i + 1;
+        }
+        $ret valid;
+    }
+}
+
+$struct: MappedRingFile {
+    $list[uint8] backing;
+    uint64 write_cursor;
+}
+
+$impl: MappedRingFile {
+    $fn: new(size: uint64) -> MappedRingFile {
+        $var: $list[uint8] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < size) { b.push(0); i <- i + 1; }
+        $ret MappedRingFile { backing: b, write_cursor: 0 };
+    }
+
+    $mtd: write_wrap(byte_val: uint8) -> uint64 {
+        $if ($cslf.backing.len() == 0) { $ret 0; }
+        $var: uint64 pos <- $cslf.write_cursor % $cslf.backing.len();
+        $cslf.backing[pos] <- byte_val;
+        $cslf.write_cursor <- $cslf.write_cursor + 1;
+        $ret pos;
+    }
+}
+
+$struct: DirectoryDiffScanner {
+    $list[str] before_paths;
+    $list[str] after_paths;
+}
+
+$impl: DirectoryDiffScanner {
+    $fn: new(before_paths: $list[str], after_paths: $list[str]) -> DirectoryDiffScanner {
+        $ret DirectoryDiffScanner { before_paths: before_paths, after_paths: after_paths };
+    }
+
+    $mtd: count_added() -> uint64 {
+        $var: uint64 added <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.after_paths.len()) {
+            $var: bool found <- false;
+            $var: uint64 j <- 0;
+            $while (j < $cslf.before_paths.len()) {
+                $if ($cslf.after_paths[i] == $cslf.before_paths[j]) { found <- true; }
+                j <- j + 1;
+            }
+            $if (!found) { added <- added + 1; }
+            i <- i + 1;
+        }
+        $ret added;
+    }
+}
+
+$fn: fs_fs_ext_smoke_test() -> bool {
+    $var: VfsInodeTable it <- VfsInodeTable::new();
+    $var: uint64 ino <- it.alloc_inode(0o644);
+    $if (ino != 1 || !it.set_size(ino, 4096)) { $ret false; }
+
+    $var: VfsDentryCache dc <- VfsDentryCache::new();
+    dc.insert("/etc/hosts", ino);
+    $if (dc.lookup("/etc/hosts") != 1) { $ret false; }
+
+    $var: TarArchiveHeader tar <- TarArchiveHeader::new("a.txt", 420, 600, 1000);
+    $if (tar.padded_blocks() != 3) { $ret false; }
+
+    $var: WalJournalLog wal <- WalJournalLog::new();
+    wal.append(12345);
+    wal.append(67890);
+    $if (wal.verify_and_replay_from(1) != 2) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

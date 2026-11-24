@@ -1,0 +1,504 @@
+$lang: 6;
+# ============================================================================
+# VETRA MEMORY EXTENDED CONTAINERS & ALLOCATORS (mem/mem_ext.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: _MemExtMagSlot {
+    uint64 ptr;
+    uint64 size_class;
+    bool   live;
+}
+
+$struct: SizeClassSlabCache {
+    $list[uint64] class_sizes;
+    $list[uint64] mag_counts;
+    $list[_MemExtMagSlot] slots;
+    uint64 next_addr;
+    uint64 total_allocs;
+    uint64 total_frees;
+}
+
+$impl: SizeClassSlabCache {
+    $fn: new(base_addr: uint64) -> SizeClassSlabCache {
+        $var: $list[uint64] sizes <- [16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+        $var: $list[uint64] counts <- [0, 0, 0, 0, 0, 0, 0, 0, 0];
+        $ret SizeClassSlabCache {
+            class_sizes: sizes,
+            mag_counts: counts,
+            slots: [],
+            next_addr: base_addr,
+            total_allocs: 0,
+            total_frees: 0,
+        };
+    }
+
+    $mtd: pick_class(req_bytes: uint64) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.class_sizes.len()) {
+            $if (req_bytes <= $cslf.class_sizes[i]) {
+                $ret i $as int64;
+            }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $mtd: alloc(req_bytes: uint64) -> uint64 {
+        $var: int64 cls_idx <- $cslf.pick_class(req_bytes);
+        $if (cls_idx < 0) { $ret 0; }
+        $var: uint64 cid <- cls_idx $as uint64;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.slots.len()) {
+            $if (!$cslf.slots[i].live && $cslf.slots[i].size_class == cid) {
+                $cslf.slots[i].live <- true;
+                $cslf.mag_counts[cid] <- $cslf.mag_counts[cid] + 1;
+                $cslf.total_allocs <- $cslf.total_allocs + 1;
+                $ret $cslf.slots[i].ptr;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 addr <- $cslf.next_addr;
+        $cslf.next_addr <- $cslf.next_addr + $cslf.class_sizes[cid];
+        $cslf.slots.push(_MemExtMagSlot { ptr: addr, size_class: cid, live: true });
+        $cslf.mag_counts[cid] <- $cslf.mag_counts[cid] + 1;
+        $cslf.total_allocs <- $cslf.total_allocs + 1;
+        $ret addr;
+    }
+
+    $mtd: free(ptr: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.slots.len()) {
+            $if ($cslf.slots[i].live && $cslf.slots[i].ptr == ptr) {
+                $cslf.slots[i].live <- false;
+                $var: uint64 cid <- $cslf.slots[i].size_class;
+                $if ($cslf.mag_counts[cid] > 0) {
+                    $cslf.mag_counts[cid] <- $cslf.mag_counts[cid] - 1;
+                }
+                $cslf.total_frees <- $cslf.total_frees + 1;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: live_count() -> uint64 {
+        $ret $cslf.total_allocs - $cslf.total_frees;
+    }
+}
+
+$struct: _MemExtPte {
+    uint64 vpn;
+    uint64 ppn;
+    uint64 flags;
+    bool   present;
+    bool   dirty;
+    bool   accessed;
+}
+
+$struct: VirtualPageTable {
+    $list[_MemExtPte] entries;
+    $list[uint64] tlb_vpn;
+    $list[uint64] tlb_ppn;
+    uint64 tlb_cap;
+    uint64 tlb_hits;
+    uint64 tlb_misses;
+}
+
+$impl: VirtualPageTable {
+    $fn: new(tlb_capacity: uint64) -> VirtualPageTable {
+        $var: uint64 cap <- tlb_capacity;
+        $if (cap == 0) { cap <- 16; }
+        $ret VirtualPageTable {
+            entries: [],
+            tlb_vpn: [],
+            tlb_ppn: [],
+            tlb_cap: cap,
+            tlb_hits: 0,
+            tlb_misses: 0,
+        };
+    }
+
+    $mtd: map_page(vpn: uint64, ppn: uint64, flags: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].vpn == vpn) {
+                $cslf.entries[i].ppn <- ppn;
+                $cslf.entries[i].flags <- flags;
+                $cslf.entries[i].present <- true;
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $cslf.entries.push(_MemExtPte {
+            vpn: vpn,
+            ppn: ppn,
+            flags: flags,
+            present: true,
+            dirty: false,
+            accessed: false,
+        });
+        $ret true;
+    }
+
+    $mtd: translate(vaddr: uint64, is_write: bool) -> int64 {
+        $var: uint64 vpn <- vaddr >> 12;
+        $var: uint64 off <- vaddr & 0xFFF;
+        $var: uint64 t <- 0;
+        $while (t < $cslf.tlb_vpn.len()) {
+            $if ($cslf.tlb_vpn[t] == vpn) {
+                $cslf.tlb_hits <- $cslf.tlb_hits + 1;
+                $ret (($cslf.tlb_ppn[t] << 12) | off) $as int64;
+            }
+            t <- t + 1;
+        }
+        $cslf.tlb_misses <- $cslf.tlb_misses + 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].vpn == vpn && $cslf.entries[i].present) {
+                $cslf.entries[i].accessed <- true;
+                $if (is_write) { $cslf.entries[i].dirty <- true; }
+                $if ($cslf.tlb_vpn.len() >= $cslf.tlb_cap) {
+                    $cslf.tlb_vpn[0] <- vpn;
+                    $cslf.tlb_ppn[0] <- $cslf.entries[i].ppn;
+                } $else {
+                    $cslf.tlb_vpn.push(vpn);
+                    $cslf.tlb_ppn.push($cslf.entries[i].ppn);
+                }
+                $ret (($cslf.entries[i].ppn << 12) | off) $as int64;
+            }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $mtd: flush_tlb() -> uint64 {
+        $var: uint64 prev <- $cslf.tlb_vpn.len();
+        $cslf.tlb_vpn <- [];
+        $cslf.tlb_ppn <- [];
+        $ret prev;
+    }
+}
+
+$struct: MemoryPoolArena64 {
+    uint64 base_addr;
+    uint64 slot_size;
+    uint64 capacity;
+    uint64 free_bitmap;
+    uint64 used_count;
+}
+
+$impl: MemoryPoolArena64 {
+    $fn: new(base_addr: uint64, slot_size: uint64, cap: uint64) -> MemoryPoolArena64 {
+        $var: uint64 c <- cap;
+        $if (c > 64) { c <- 64; }
+        $ret MemoryPoolArena64 {
+            base_addr: base_addr,
+            slot_size: slot_size,
+            capacity: c,
+            free_bitmap: 0,
+            used_count: 0,
+        };
+    }
+
+    $mtd: alloc_slot() -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.capacity) {
+            $var: uint64 mask <- 1 << i;
+            $if (($cslf.free_bitmap & mask) == 0) {
+                $cslf.free_bitmap <- $cslf.free_bitmap | mask;
+                $cslf.used_count <- $cslf.used_count + 1;
+                $ret ($cslf.base_addr + (i * $cslf.slot_size)) $as int64;
+            }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $mtd: free_slot(addr: uint64) -> bool {
+        $if (addr < $cslf.base_addr || $cslf.slot_size == 0) { $ret false; }
+        $var: uint64 idx <- (addr - $cslf.base_addr) / $cslf.slot_size;
+        $if (idx >= $cslf.capacity) { $ret false; }
+        $var: uint64 mask <- 1 << idx;
+        $if (($cslf.free_bitmap & mask) == 0) { $ret false; }
+        $cslf.free_bitmap <- $cslf.free_bitmap & (~mask);
+        $cslf.used_count <- $cslf.used_count - 1;
+        $ret true;
+    }
+}
+
+$struct: _MemExtFreeBlock {
+    uint64 offset;
+    uint64 length;
+}
+
+$struct: IntrusiveFreeListAllocator {
+    uint64 total_bytes;
+    $list[_MemExtFreeBlock] free_blocks;
+    uint64 allocated_bytes;
+}
+
+$impl: IntrusiveFreeListAllocator {
+    $fn: new(total_bytes: uint64) -> IntrusiveFreeListAllocator {
+        $ret IntrusiveFreeListAllocator {
+            total_bytes: total_bytes,
+            free_blocks: [_MemExtFreeBlock { offset: 0, length: total_bytes }],
+            allocated_bytes: 0,
+        };
+    }
+
+    $mtd: alloc_first_fit(size: uint64) -> int64 {
+        $if (size == 0) { $ret -1; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.free_blocks.len()) {
+            $if ($cslf.free_blocks[i].length >= size) {
+                $var: uint64 off <- $cslf.free_blocks[i].offset;
+                $cslf.free_blocks[i].offset <- off + size;
+                $cslf.free_blocks[i].length <- $cslf.free_blocks[i].length - size;
+                $cslf.allocated_bytes <- $cslf.allocated_bytes + size;
+                $ret off $as int64;
+            }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $mtd: dealloc_and_coalesce(offset: uint64, size: uint64) -> bool {
+        $if (size == 0 || offset + size > $cslf.total_bytes) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.free_blocks.len()) {
+            $if ($cslf.free_blocks[i].offset + $cslf.free_blocks[i].length == offset) {
+                $cslf.free_blocks[i].length <- $cslf.free_blocks[i].length + size;
+                $if ($cslf.allocated_bytes >= size) { $cslf.allocated_bytes <- $cslf.allocated_bytes - size; }
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $cslf.free_blocks.push(_MemExtFreeBlock { offset: offset, length: size });
+        $if ($cslf.allocated_bytes >= size) { $cslf.allocated_bytes <- $cslf.allocated_bytes - size; }
+        $ret true;
+    }
+}
+
+$struct: RingBufferAllocator {
+    uint64 capacity;
+    uint64 head;
+    uint64 tail;
+    uint64 used;
+}
+
+$impl: RingBufferAllocator {
+    $fn: new(capacity: uint64) -> RingBufferAllocator {
+        $ret RingBufferAllocator { capacity: capacity, head: 0, tail: 0, used: 0 };
+    }
+
+    $mtd: alloc_contiguous(size: uint64) -> int64 {
+        $if (size == 0 || size > ($cslf.capacity - $cslf.used)) { $ret -1; }
+        $var: uint64 pos <- $cslf.head;
+        $if (pos + size > $cslf.capacity) {
+            $if (size > $cslf.tail) { $ret -1; }
+            pos <- 0;
+        }
+        $cslf.head <- (pos + size) % $cslf.capacity;
+        $cslf.used <- $cslf.used + size;
+        $ret pos $as int64;
+    }
+
+    $mtd: release_oldest(size: uint64) -> bool {
+        $if (size > $cslf.used) { $ret false; }
+        $cslf.tail <- ($cslf.tail + size) % $cslf.capacity;
+        $cslf.used <- $cslf.used - size;
+        $ret true;
+    }
+}
+
+$struct: RegionSnapshotAllocator {
+    uint64 capacity;
+    uint64 cursor;
+    $list[uint64] snapshots;
+}
+
+$impl: RegionSnapshotAllocator {
+    $fn: new(capacity: uint64) -> RegionSnapshotAllocator {
+        $ret RegionSnapshotAllocator { capacity: capacity, cursor: 0, snapshots: [] };
+    }
+
+    $mtd: push_snapshot() -> uint64 {
+        $cslf.snapshots.push($cslf.cursor);
+        $ret $cslf.snapshots.len();
+    }
+
+    $mtd: alloc(size: uint64) -> int64 {
+        $if ($cslf.cursor + size > $cslf.capacity) { $ret -1; }
+        $var: uint64 out <- $cslf.cursor;
+        $cslf.cursor <- $cslf.cursor + size;
+        $ret out $as int64;
+    }
+
+    $mtd: rollback_snapshot() -> bool {
+        $if ($cslf.snapshots.len() == 0) { $ret false; }
+        $var: uint64 last <- $cslf.snapshots[$cslf.snapshots.len() - 1];
+        $cslf.snapshots.pop();
+        $cslf.cursor <- last;
+        $ret true;
+    }
+}
+
+$struct: AlignedSliceView {
+    uint64 base_addr;
+    uint64 length;
+    uint64 align_bytes;
+}
+
+$impl: AlignedSliceView {
+    $fn: new(base_addr: uint64, length: uint64, align_bytes: uint64) -> AlignedSliceView {
+        $var: uint64 a <- align_bytes;
+        $if (a == 0) { a <- 1; }
+        $ret AlignedSliceView { base_addr: base_addr, length: length, align_bytes: a };
+    }
+
+    $mtd: is_aligned() -> bool {
+        $ret ($cslf.base_addr % $cslf.align_bytes) == 0;
+    }
+
+    $mtd: subslice(start: uint64, count: uint64) -> AlignedSliceView {
+        $if (start > $cslf.length) {
+            $ret AlignedSliceView { base_addr: $cslf.base_addr + $cslf.length, length: 0, align_bytes: $cslf.align_bytes };
+        }
+        $var: uint64 avail <- $cslf.length - start;
+        $var: uint64 n <- count;
+        $if (n > avail) { n <- avail; }
+        $ret AlignedSliceView { base_addr: $cslf.base_addr + start, length: n, align_bytes: $cslf.align_bytes };
+    }
+}
+
+$struct: SharedRefCountBox {
+    int64  payload;
+    uint64 strong_count;
+    uint64 weak_count;
+    bool   dropped;
+}
+
+$impl: SharedRefCountBox {
+    $fn: new(val: int64) -> SharedRefCountBox {
+        $ret SharedRefCountBox { payload: val, strong_count: 1, weak_count: 0, dropped: false };
+    }
+
+    $mtd: clone_strong() -> uint64 {
+        $if ($cslf.dropped) { $ret 0; }
+        $cslf.strong_count <- $cslf.strong_count + 1;
+        $ret $cslf.strong_count;
+    }
+
+    $mtd: downgrade_weak() -> uint64 {
+        $cslf.weak_count <- $cslf.weak_count + 1;
+        $ret $cslf.weak_count;
+    }
+
+    $mtd: upgrade_weak() -> bool {
+        $if ($cslf.strong_count == 0 || $cslf.dropped) { $ret false; }
+        $cslf.strong_count <- $cslf.strong_count + 1;
+        $ret true;
+    }
+
+    $mtd: release_strong() -> bool {
+        $if ($cslf.strong_count == 0) { $ret false; }
+        $cslf.strong_count <- $cslf.strong_count - 1;
+        $if ($cslf.strong_count == 0) {
+            $cslf.dropped <- true;
+            $cslf.payload <- 0;
+        }
+        $ret $cslf.dropped;
+    }
+}
+
+$struct: HazardMemGuard {
+    uint64 slot_id;
+    uint64 protected_ptr;
+    bool   active;
+}
+
+$impl: HazardMemGuard {
+    $fn: new(slot_id: uint64) -> HazardMemGuard {
+        $ret HazardMemGuard { slot_id: slot_id, protected_ptr: 0, active: false };
+    }
+
+    $mtd: protect(ptr: uint64) -> bool {
+        $cslf.protected_ptr <- ptr;
+        $cslf.active <- true;
+        $ret true;
+    }
+
+    $mtd: clear() -> bool {
+        $cslf.protected_ptr <- 0;
+        $cslf.active <- false;
+        $ret true;
+    }
+}
+
+$struct: ZeroCopyCowBuffer {
+    $list[uint8] data;
+    uint64 ref_count;
+    uint64 cow_clones;
+}
+
+$impl: ZeroCopyCowBuffer {
+    $fn: new(initial: $list[uint8]) -> ZeroCopyCowBuffer {
+        $ret ZeroCopyCowBuffer { data: initial, ref_count: 1, cow_clones: 0 };
+    }
+
+    $mtd: share() -> uint64 {
+        $cslf.ref_count <- $cslf.ref_count + 1;
+        $ret $cslf.ref_count;
+    }
+
+    $mtd: write_byte(idx: uint64, val: uint8) -> bool {
+        $if (idx >= $cslf.data.len()) { $ret false; }
+        $if ($cslf.ref_count > 1) {
+            $cslf.ref_count <- 1;
+            $cslf.cow_clones <- $cslf.cow_clones + 1;
+        }
+        $cslf.data[idx] <- val;
+        $ret true;
+    }
+
+    $mtd: read_byte(idx: uint64) -> int32 {
+        $if (idx >= $cslf.data.len()) { $ret -1; }
+        $ret $cslf.data[idx] $as int32;
+    }
+}
+
+$fn: mem_mem_ext_smoke_test() -> bool {
+    $var: SizeClassSlabCache slab <- SizeClassSlabCache::new(0x10000);
+    $var: uint64 p1 <- slab.alloc(48);
+    $if (p1 == 0 || slab.live_count() != 1) { $ret false; }
+    $if (!slab.free(p1) || slab.live_count() != 0) { $ret false; }
+
+    $var: VirtualPageTable vpt <- VirtualPageTable::new(8);
+    vpt.map_page(5, 99, 3);
+    $var: int64 pa <- vpt.translate((5 << 12) | 0x2A, true);
+    $if (pa != (((99 << 12) | 0x2A) $as int64)) { $ret false; }
+
+    $var: MemoryPoolArena64 pool <- MemoryPoolArena64::new(0x4000, 64, 16);
+    $var: int64 s0 <- pool.alloc_slot();
+    $if (s0 != 0x4000 || !pool.free_slot(0x4000)) { $ret false; }
+
+    $var: RegionSnapshotAllocator reg <- RegionSnapshotAllocator::new(1024);
+    reg.push_snapshot();
+    $if (reg.alloc(128) != 0 || !reg.rollback_snapshot() || reg.cursor != 0) { $ret false; }
+
+    $var: SharedRefCountBox rc <- SharedRefCountBox::new(42);
+    rc.clone_strong();
+    rc.release_strong();
+    $if (rc.dropped || !rc.release_strong() || !rc.dropped) { $ret false; }
+
+    $var: ZeroCopyCowBuffer cow <- ZeroCopyCowBuffer::new([1, 2, 3]);
+    cow.share();
+    cow.write_byte(1, 9);
+    $if (cow.cow_clones != 1 || cow.read_byte(1) != 9) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

@@ -1,0 +1,375 @@
+$lang: 6;
+# ============================================================================
+# GENERICS, RTTI, TYPING, FUNCTOOLS & DECORATORS CORE (generics/core.vtra)
+# Specs:
+#   /root/projects/Vetra/docs/std/core/std-generic-programming-library.md
+#   /root/projects/Vetra/docs/std/core/std-future-typing-annotations-library.md
+#   /root/projects/Vetra/docs/std/core/std-annotationlib-library.md
+#   /root/projects/Vetra/docs/std/core/std-higher-order-functions-library.md
+#   /root/projects/Vetra/docs/std/core/std-operator-funcs-library.md
+#   /root/projects/Vetra/docs/std/core/std-bit-fields-library.md
+# ============================================================================
+
+$const: uint32 GEN_MAX_INSTANTIATION_DEPTH <- 256;
+$const: uint32 GEN_MAX_EXPANSION_DEPTH     <- 64;
+$const: uint32 GEN_MAX_ALIAS_DEPTH         <- 64;
+$const: uint64 GEN_DEFAULT_LRU_CAP         <- 128;
+$const: uint16 GEN_FLAG_ABSTRACT           <- 1;
+$const: uint16 GEN_FLAG_FINAL              <- 2;
+$const: uint16 GEN_FLAG_SEALED             <- 4;
+$const: uint16 GEN_FLAG_POLYMORPHIC        <- 8;
+$const: uint16 GEN_FLAG_TRIVIAL_COPY       <- 16;
+$const: uint16 GEN_FLAG_NEEDS_DROP         <- 32;
+
+# ============================================================================
+# SECTION 1: REGISTERED @error_band ENUMS (generics/core.vtra ONLY)
+# ============================================================================
+
+@error_band("E14440..E14459")
+$enum: GenericsError : uint16 {
+    ERR_GEN_CONSTRAINT_UNSATISFIED       = 14440,
+    ERR_GEN_RECURSIVE_INSTANTIATION_LIMIT = 14441,
+    ERR_GEN_AMBIGUOUS_PARTIAL_SPEC       = 14442,
+    ERR_GEN_NOT_OBJECT_SAFE              = 14443,
+    ERR_GEN_PACK_ARITY_MISMATCH          = 14444,
+    ERR_GEN_HYGIENE_CAPTURE_CONFLICT     = 14445,
+    ERR_GEN_MISSING_EXTERN_INSTANTIATION = 14446,
+    ERR_GEN_VARIANCE_VIOLATION           = 14447,
+    ERR_GEN_OVERLAPPING_IMPL             = 14448,
+    ERR_GEN_ORPHAN_IMPL                  = 14449,
+    ERR_GEN_CONST_PARAM_TYPE_INVALID     = 14450,
+    ERR_GEN_CANNOT_INFER                 = 14451,
+    ERR_GEN_INVALID_SPECIALIZATION       = 14452
+}
+
+@error_band("E13377..E13378")
+$enum: RttiError : uint16 {
+    ERR_RTTI_BAD_TYPEID = 13377,
+    ERR_RTTI_BAD_CAST   = 13378
+}
+
+@error_band("E14040..E14059")
+$enum: TypingError : uint16 {
+    ERR_TYPING_UNRESOLVED_FORWARD_REF = 14040,
+    ERR_TYPING_CYCLIC_ALIAS           = 14041,
+    ERR_TYPING_MISSING_KEY            = 14042,
+    ERR_TYPING_EXTRA_KEY              = 14043,
+    ERR_TYPING_READONLY_VIOLATION     = 14044,
+    ERR_TYPING_PROTOCOL_NOT_CHECKABLE = 14045,
+    ERR_TYPING_UNREACHABLE            = 14046,
+    ERR_TYPING_UNKNOWN_FEATURE        = 14047,
+    ERR_TYPING_INVALID_FORMAT         = 14048,
+    ERR_TYPING_TYPE_MISMATCH          = 14049,
+    ERR_TYPING_PARAMSPEC_PLACEMENT    = 14050,
+    ERR_TYPING_FINAL_VIOLATION        = 14051,
+    ERR_TYPING_BAD_GUARD_SIGNATURE    = 14052
+}
+
+@error_band("E14020..E14039")
+$enum: FunctoolsError : uint16 {
+    ERR_FUNC_FROZEN_INSTANCE        = 14020,
+    ERR_FUNC_INVALID_FIELD_DEFAULT  = 14021,
+    ERR_FUNC_EMPTY_REDUCE           = 14022,
+    ERR_FUNC_ENUM_CONSTRAINT        = 14023,
+    ERR_FUNC_BAD_COUNT              = 14024,
+    ERR_FUNC_UNHASHABLE_ARGS        = 14025,
+    ERR_FUNC_INVALID_BATCH          = 14026,
+    ERR_FUNC_INVALID_SLICE          = 14027,
+    ERR_FUNC_ABSTRACT_INSTANTIATION = 14028,
+    ERR_FUNC_COPY_FAILED            = 14029,
+    ERR_FUNC_DEAD_WEAKREF           = 14030,
+    ERR_FUNC_NOT_WEAKREFABLE        = 14031,
+    ERR_FUNC_BIND_FAILED            = 14032
+}
+
+@error_band("E14060..E14079")
+$enum: DecoratorError : uint16 {
+    ERR_DEC_MEMO_UNHASHABLE        = 14060,
+    ERR_DEC_RATE_LIMITED           = 14061,
+    ERR_DEC_INVALID_PARAM          = 14062,
+    ERR_DEC_PROCEED_REUSE          = 14063,
+    ERR_DEC_BUILD_FAILED           = 14064,
+    ERR_DEC_RETRY_EXHAUSTED        = 14065,
+    ERR_DEC_TARGET_MISMATCH        = 14066,
+    ERR_DEC_BORROW_CONFLICT        = 14067,
+    ERR_DEC_STMAC_INVALID          = 14068,
+    ERR_DEC_MIXIN_COLLISION        = 14069,
+    ERR_DEC_CYCLE_DETECTED         = 14070,
+    ERR_DEC_INVALID_HOOK_PHASE     = 14071,
+    ERR_DEC_CONCURRENT_STATE_UNSAFE = 14072
+}
+
+$fn: generics_error_code(err: GenericsError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: rtti_error_code(err: RttiError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: typing_error_code(err: TypingError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: functools_error_code(err: FunctoolsError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: decorator_error_code(err: DecoratorError) -> uint16 {
+    $ret err as uint16;
+}
+
+# ============================================================================
+# SECTION 2: TYPE IDENTITY & RTTI DESCRIPTORS
+# ============================================================================
+
+$enum: TypeKindTag : uint8 {
+    Void         <- 0,
+    Bool         <- 1,
+    SignedInt    <- 2,
+    UnsignedInt  <- 3,
+    Float        <- 4,
+    Char         <- 5,
+    Str          <- 6,
+    Struct       <- 7,
+    Class        <- 8,
+    Enum         <- 9,
+    Trait        <- 10,
+    Pointer      <- 11,
+    Reference    <- 12,
+    Slice        <- 13,
+    Array        <- 14,
+    Tuple        <- 15,
+    Function     <- 16,
+    GenericParam <- 17,
+    TypeAlias    <- 18,
+    Protocol     <- 19
+}
+
+$fn: _gen_fnv1a64(bytes: $list[uint8]) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        h <- h ^ (bytes[i] as uint64);
+        h <- h * 1099511628211;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+$struct: TypeId {
+    uint64      hash_id;
+    TypeKindTag kind;
+    str         canonical_name;
+}
+
+$impl: TypeId {
+    $fn: from_hash(h: uint64, kind: TypeKindTag, name: str) -> TypeId {
+        $ret TypeId { hash_id: h, kind: kind, canonical_name: name };
+    }
+
+    $fn: of_bytes(bytes: $list[uint8], kind: TypeKindTag, name: str) -> TypeId {
+        $var: uint64 h <- _gen_fnv1a64(bytes);
+        $ret TypeId { hash_id: h, kind: kind, canonical_name: name };
+    }
+
+    $mtd: raw_hash() -> uint64 {
+        $ret $cslf.hash_id;
+    }
+
+    $mtd: equals(other: TypeId) -> bool {
+        $ret $cslf.hash_id == other.hash_id && $cslf.canonical_name == other.canonical_name;
+    }
+
+    $mtd: less_than(other: TypeId) -> bool {
+        $if ($cslf.hash_id != other.hash_id) {
+            $ret $cslf.hash_id < other.hash_id;
+        }
+        $ret $cslf.canonical_name < other.canonical_name;
+    }
+}
+
+$struct: TypeInfo {
+    TypeId      type_id;
+    uint32      size_bytes;
+    uint32      align_bytes;
+    uint32      preorder;
+    uint32      subtree_size;
+    uint16      flags;
+    uint64      parent_hash;
+    $list[uint64] trait_hashes;
+}
+
+$impl: TypeInfo {
+    $fn: new(
+        id: TypeId,
+        size_b: uint32,
+        align_b: uint32,
+        preorder: uint32,
+        subtree_sz: uint32,
+        flags: uint16,
+        parent_h: uint64
+    ) -> TypeInfo {
+        $var: uint32 safe_align <- align_b;
+        $if (safe_align == 0) { safe_align <- 1; }
+        $var: uint32 safe_sub <- subtree_sz;
+        $if (safe_sub == 0) { safe_sub <- 1; }
+        $ret TypeInfo {
+            type_id: id,
+            size_bytes: size_b,
+            align_bytes: safe_align,
+            preorder: preorder,
+            subtree_size: safe_sub,
+            flags: flags,
+            parent_hash: parent_h,
+            trait_hashes: []
+        };
+    }
+
+    $mtd: name() -> str {
+        $ret $cslf.type_id.canonical_name;
+    }
+
+    $mtd: hash_code() -> uint64 {
+        $ret $cslf.type_id.hash_id;
+    }
+
+    $mtd: kind() -> TypeKindTag {
+        $ret $cslf.type_id.kind;
+    }
+
+    $mtd: is_polymorphic() -> bool {
+        $ret ($cslf.flags & GEN_FLAG_POLYMORPHIC) != 0;
+    }
+
+    $mtd: is_trivially_copyable() -> bool {
+        $ret ($cslf.flags & GEN_FLAG_TRIVIAL_COPY) != 0;
+    }
+
+    $mtd: needs_drop() -> bool {
+        $ret ($cslf.flags & GEN_FLAG_NEEDS_DROP) != 0;
+    }
+
+    $mtd: is_derived_from(base: TypeInfo) -> bool {
+        $if ($cslf.preorder < base.preorder) {
+            $ret false;
+        }
+        $ret ($cslf.preorder - base.preorder) < base.subtree_size;
+    }
+
+    $mtd: add_trait_hash(th: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.trait_hashes.len()) {
+            $if ($cslf.trait_hashes[i] == th) { $ret; }
+            i <- i + 1;
+        }
+        $cslf.trait_hashes.push(th);
+    }
+
+    $mtd: implements_hash(th: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.trait_hashes.len()) {
+            $if ($cslf.trait_hashes[i] == th) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: equals(rhs: TypeInfo) -> bool {
+        $ret $cslf.type_id.hash_id == rhs.type_id.hash_id;
+    }
+
+    $mtd: before(rhs: TypeInfo) -> bool {
+        $ret $cslf.type_id.hash_id < rhs.type_id.hash_id;
+    }
+}
+
+# ============================================================================
+# SECTION 3: FORMAL STATE MACHINE ($stmac — $state_gen_*)
+# ============================================================================
+
+$struct: $state_gen_unparsed {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_gen_params_bound {
+    uint32 id;
+    str    name;
+    uint32 param_count;
+}
+
+$struct: $state_gen_constraints_eval {
+    uint32 id;
+    str    name;
+    uint32 requires_count;
+}
+
+$struct: $state_gen_spec_selected {
+    uint32 id;
+    str    name;
+    uint32 specificity_rank;
+}
+
+$struct: $state_gen_monomorphized {
+    uint32 id;
+    str    name;
+    uint32 depth;
+}
+
+$struct: $state_gen_rtti_verified {
+    uint32 id;
+    str    name;
+    uint64 type_hash;
+}
+
+$struct: $state_gen_rejected {
+    uint32 id;
+    str    name;
+    uint16 error_code;
+}
+
+$stmac: ($name <- "generics_resolution_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_gen_unparsed;
+
+    $transition: ($from <- &$state_gen_unparsed, $to <- &$state_gen_params_bound, $guard <- (params_parsed == true)) {
+        $current_state <- &$state_gen_params_bound;
+    }
+    $transition: ($from <- &$state_gen_params_bound, $to <- &$state_gen_constraints_eval, $guard <- (arity_valid == true)) {
+        $current_state <- &$state_gen_constraints_eval;
+    }
+    $transition: ($from <- &$state_gen_params_bound, $to <- &$state_gen_rejected, $guard <- (arity_valid == false)) {
+        $current_state <- &$state_gen_rejected;
+    }
+    $transition: ($from <- &$state_gen_constraints_eval, $to <- &$state_gen_spec_selected, $guard <- (constraints_satisfied == true)) {
+        $current_state <- &$state_gen_spec_selected;
+    }
+    $transition: ($from <- &$state_gen_constraints_eval, $to <- &$state_gen_rejected, $guard <- (constraints_satisfied == false)) {
+        $current_state <- &$state_gen_rejected;
+    }
+    $transition: ($from <- &$state_gen_spec_selected, $to <- &$state_gen_monomorphized, $guard <- (depth <= GEN_MAX_INSTANTIATION_DEPTH)) {
+        $current_state <- &$state_gen_monomorphized;
+    }
+    $transition: ($from <- &$state_gen_spec_selected, $to <- &$state_gen_rejected, $guard <- (depth > GEN_MAX_INSTANTIATION_DEPTH)) {
+        $current_state <- &$state_gen_rejected;
+    }
+    $transition: ($from <- &$state_gen_monomorphized, $to <- &$state_gen_rtti_verified, $guard <- (rtti_checked == true)) {
+        $current_state <- &$state_gen_rtti_verified;
+    }
+}
+
+$fn: generics_core_smoke_test() -> bool {
+    $var: TypeId base_id <- TypeId::of_bytes([66, 97, 115, 101], TypeKindTag::Class, "Base");
+    $var: TypeId sub_id <- TypeId::of_bytes([68, 101, 114], TypeKindTag::Class, "Derived");
+    $var: TypeInfo base_ti <- TypeInfo::new(base_id, 16, 8, 10, 4, GEN_FLAG_POLYMORPHIC, 0);
+    $var: TypeInfo sub_ti <- TypeInfo::new(sub_id, 24, 8, 12, 1, GEN_FLAG_POLYMORPHIC, base_id.raw_hash());
+    $var: bool der_ok <- sub_ti.is_derived_from(base_ti) && !base_ti.is_derived_from(sub_ti);
+    $var: bool codes_ok <- generics_error_code(GenericsError::ERR_GEN_CONSTRAINT_UNSATISFIED) == 14440
+        && rtti_error_code(RttiError::ERR_RTTI_BAD_CAST) == 13378
+        && typing_error_code(TypingError::ERR_TYPING_UNRESOLVED_FORWARD_REF) == 14040
+        && functools_error_code(FunctoolsError::ERR_FUNC_EMPTY_REDUCE) == 14022
+        && decorator_error_code(DecoratorError::ERR_DEC_RATE_LIMITED) == 14061;
+    $ret der_ok && codes_ok && sub_ti.is_polymorphic();
+}
+
+$export: $all;

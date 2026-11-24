@@ -1,0 +1,1143 @@
+$lang: 6;
+# ============================================================================
+# VETRA GO CLOUD, STORAGE, CONSENSUS & STDLIB SYSTEMS ALGORITHMS
+# (ecosystem/go_systems_algo.vtra)
+# Parity: Prometheus (TSDB Gorilla/XOR, PromQL rate/quantile/HoltWinters),
+#         CockroachDB (MVCC/HLC/RangeSplit), Pebble (Bloom/InternalKey/LSM), bbolt,
+#         etcd/raft, jump/HRW/ketama/maglev, rate limiting, Go stdlib bits/binary/netip,
+#         gonum mat & stat extensions
+# Pure Vetra $lang: 6 | Imports: ../core | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC RESULT STRUCTS & PRIVATE HELPERS
+# ============================================================================
+
+$struct: PromHistogramBucket {
+    float64 upper_bound;
+    float64 cumulative_count;
+}
+
+$struct: PromHoltWintersResult {
+    float64 smoothed;
+    float64 trend;
+    float64 prediction;
+}
+
+$struct: CrdbMvccVersion {
+    int64 timestamp;
+    int64 value;
+    bool  is_tombstone;
+}
+
+$struct: CrdbHlcTimestamp {
+    int64  wall_time;
+    uint32 logical;
+}
+
+$struct: PebbleInternalKey {
+    str    user_key;
+    uint64 seq_num;
+    uint8  kind;
+}
+
+$struct: GoTokenBucketState {
+    float64 tokens;
+    int64   last_ts_ns;
+    bool    allowed;
+}
+
+$struct: GoUvarintDecodeResult {
+    uint64 value;
+    uint64 bytes_read;
+}
+
+$struct: GoMat2x2 {
+    float64 a00;
+    float64 a01;
+    float64 a10;
+    float64 a11;
+}
+
+$struct: GoVec2 {
+    float64 x0;
+    float64 x1;
+}
+
+$const: float64 _SGOA_LN2 <- 0.69314718055994530942;
+
+$fn: _sgoa_is_finite(x: float64) -> bool {
+    $ret (x == x) && ((x - x) == 0.0);
+}
+
+$fn: _sgoa_list_finite(xs: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!_sgoa_is_finite(xs[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _sgoa_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 k <- 0;
+    $while (k < 56) {
+        $var: float64 nxt <- 0.5 * (g + (x / g));
+        $if (algo_abs_f64(nxt - g) <= 1.0e-15 * algo_max_f64(1.0, nxt)) { $ret nxt; }
+        g <- nxt;
+        k <- k + 1;
+    }
+    $ret g;
+}
+
+$fn: _sgoa_ln(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret -1.0e300; }
+    $var: int64 k <- 0;
+    $var: float64 m <- x;
+    $while (m >= 2.0) { m <- m * 0.5; k <- k + 1; }
+    $while (m < 0.5) { m <- m * 2.0; k <- k - 1; }
+    $var: float64 t <- (m - 1.0) / (m + 1.0);
+    $var: float64 t2 <- t * t;
+    $var: float64 term <- t;
+    $var: float64 sum <- 0.0;
+    $var: uint32 n <- 1;
+    $while (n <= 35) {
+        sum <- sum + term / (n as float64);
+        term <- term * t2;
+        n <- n + 2;
+    }
+    $ret 2.0 * sum + (k as float64) * _SGOA_LN2;
+}
+
+$fn: _sgoa_f64_to_ieee_bits(x: float64) -> uint64 {
+    $if (x != x) { $ret 0x7FF8000000000000; }
+    $if (x == 0.0) {
+        $if ((1.0 / x) < 0.0) { $ret 0x8000000000000000; }
+        $ret 0;
+    }
+    $var: uint64 sign <- 0;
+    $var: float64 ax <- x;
+    $if (ax < 0.0) {
+        sign <- 1;
+        ax <- -ax;
+    }
+    $if (ax > 1.7976931348623157e308) {
+        $ret (sign << 63) | 0x7FF0000000000000;
+    }
+    $var: int64 exp <- 0;
+    $var: float64 m <- ax;
+    $while (m >= 2.0) {
+        m <- m * 0.5;
+        exp <- exp + 1;
+    }
+    $while ((m < 1.0) && (exp > -1022)) {
+        m <- m * 2.0;
+        exp <- exp - 1;
+    }
+    $if (m < 1.0) {
+        # Subnormal: scale by 2^52 to form integer mantissa
+        $var: uint64 sub_frac <- ((m * 4503599627370496.0) + 0.5) as uint64;
+        $if (sub_frac >= 0x0010000000000000) {
+            $ret (sign << 63) | 0x0010000000000000;
+        }
+        $ret (sign << 63) | (sub_frac & 0x000FFFFFFFFFFFFF);
+    }
+    $var: uint64 biased <- (exp + 1023) as uint64;
+    $var: uint64 frac <- (((m - 1.0) * 4503599627370496.0) + 0.5) as uint64;
+    $if (frac >= 0x0010000000000000) {
+        frac <- 0;
+        biased <- biased + 1;
+    }
+    $ret (sign << 63) | ((biased & 0x7FF) << 52) | (frac & 0x000FFFFFFFFFFFFF);
+}
+
+$fn: _sgoa_fnv1a_str(s: str, seed: uint64) -> uint64 {
+    $var: uint64 h <- 14695981039346656037 ^ seed;
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        h <- h ^ (s.byte_at(i) as uint64);
+        h <- h * 1099511628211;
+        i <- i + 1;
+    }
+    $ret h;
+}
+
+$fn: _sgoa_mix64(x: uint64) -> uint64 {
+    $var: uint64 z <- x;
+    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >> 31);
+}
+
+$fn: _sgoa_cmp_str(a: str, b: str) -> AlgoOrdering {
+    $var: uint64 lim <- algo_min_u64(a.len(), b.len());
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $var: uint8 ba <- a.byte_at(i);
+        $var: uint8 bb <- b.byte_at(i);
+        $if (ba < bb) { $ret AlgoOrdering::Less; }
+        $if (ba > bb) { $ret AlgoOrdering::Greater; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret AlgoOrdering::Less; }
+    $if (a.len() > b.len()) { $ret AlgoOrdering::Greater; }
+    $ret AlgoOrdering::Equal;
+}
+
+$fn: _sgoa_sort_f64_copy(xs: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+    $var: uint64 a <- 1;
+    $while (a < out.len()) {
+        $var: float64 key <- out[a];
+        $var: uint64 b <- a;
+        $while ((b > 0) && (algo_total_order_f64(out[b - 1], key) == AlgoOrdering::Greater)) {
+            out[b] <- out[b - 1];
+            b <- b - 1;
+        }
+        out[b] <- key;
+        a <- a + 1;
+    }
+    $ret out;
+}
+
+$fn: _sgoa_extrapolated_increase(timestamps_ms: &$list[int64], values: &$list[float64], range_start_ms: int64, range_end_ms: int64) -> Result[float64, AlgoError] {
+    $var: uint64 n <- timestamps_ms.len();
+    $if ((n < 2) || (values.len() != n)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((range_end_ms <= range_start_ms) || !_sgoa_list_finite(values)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (timestamps_ms[i] <= timestamps_ms[i - 1]) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        i <- i + 1;
+    }
+    $var: float64 result_val <- 0.0;
+    $var: float64 prev_v <- values[0];
+    i <- 1;
+    $while (i < n) {
+        $var: float64 cur_v <- values[i];
+        $if (cur_v < prev_v) {
+            result_val <- result_val + cur_v;
+        } $else {
+            result_val <- result_val + (cur_v - prev_v);
+        }
+        prev_v <- cur_v;
+        i <- i + 1;
+    }
+    $var: float64 sampled_interval <- ((timestamps_ms[n - 1] - timestamps_ms[0]) as float64) / 1000.0;
+    $var: float64 avg_step <- sampled_interval / ((n - 1) as float64);
+    $var: float64 dur_to_start <- ((timestamps_ms[0] - range_start_ms) as float64) / 1000.0;
+    $var: float64 dur_to_end <- ((range_end_ms - timestamps_ms[n - 1]) as float64) / 1000.0;
+    $if (dur_to_start < 0.0) { dur_to_start <- 0.0; }
+    $if (dur_to_end < 0.0) { dur_to_end <- 0.0; }
+    $var: float64 max_extrap <- avg_step * 1.1;
+    $if (dur_to_start > max_extrap) { dur_to_start <- max_extrap; }
+    $if (dur_to_end > max_extrap) { dur_to_end <- max_extrap; }
+    $var: float64 duration_to_zero <- 0.0;
+    $if ((result_val > 0.0) && (sampled_interval > 0.0) && (values[0] >= 0.0)) {
+        duration_to_zero <- sampled_interval * (values[0] / result_val);
+        $if (duration_to_zero < dur_to_start) { dur_to_start <- duration_to_zero; }
+    }
+    $var: float64 extrap_interval <- sampled_interval + dur_to_start + dur_to_end;
+    $var: float64 total_increase <- result_val * (extrap_interval / sampled_interval);
+    $ret Result[float64, AlgoError]::Ok(total_increase);
+}
+
+# ============================================================================
+# SECTION 2: PROMETHEUS TSDB & PROMQL (9 EXPORTS)
+# ============================================================================
+
+$fn: prom_xor_float_delta_bits(prev_val: float64, cur_val: float64) -> uint64 {
+    $var: uint64 pb <- _sgoa_f64_to_ieee_bits(prev_val);
+    $var: uint64 cb <- _sgoa_f64_to_ieee_bits(cur_val);
+    $ret pb ^ cb;
+}
+
+$fn: prom_double_delta_timestamp(t_prev2: int64, t_prev1: int64, t_cur: int64) -> int64 {
+    $ret (t_cur - t_prev1) - (t_prev1 - t_prev2);
+}
+
+$fn: prom_rate_extrapolated(timestamps_ms: &$list[int64], values: &$list[float64], range_start_ms: int64, range_end_ms: int64) -> Result[float64, AlgoError] {
+    $match: _sgoa_extrapolated_increase(timestamps_ms, values, range_start_ms, range_end_ms) {
+        Result[float64, AlgoError]::Ok(inc) => {
+            $var: float64 win_s <- ((range_end_ms - range_start_ms) as float64) / 1000.0;
+            $ret Result[float64, AlgoError]::Ok(inc / win_s);
+        },
+        Result[float64, AlgoError]::Err(e) => { $ret Result[float64, AlgoError]::Err(e); }
+    }
+}
+
+$fn: prom_irate_instant(timestamps_ms: &$list[int64], values: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- timestamps_ms.len();
+    $if ((n < 2) || (values.len() != n) || !_sgoa_list_finite(values)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 dt_ms <- timestamps_ms[n - 1] - timestamps_ms[n - 2];
+    $if (dt_ms <= 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 v_prev <- values[n - 2];
+    $var: float64 v_last <- values[n - 1];
+    $var: float64 dv <- $if (v_last < v_prev) { v_last } $else { v_last - v_prev };
+    $ret Result[float64, AlgoError]::Ok(dv / ((dt_ms as float64) / 1000.0));
+}
+
+$fn: prom_increase_counter(timestamps_ms: &$list[int64], values: &$list[float64], range_start_ms: int64, range_end_ms: int64) -> Result[float64, AlgoError] {
+    $ret _sgoa_extrapolated_increase(timestamps_ms, values, range_start_ms, range_end_ms);
+}
+
+$fn: prom_resets_count(values: &$list[float64]) -> uint64 {
+    $if (values.len() < 2) { $ret 0; }
+    $var: uint64 resets <- 0;
+    $var: uint64 i <- 1;
+    $while (i < values.len()) {
+        $if (values[i] < values[i - 1]) {
+            resets <- resets + 1;
+        }
+        i <- i + 1;
+    }
+    $ret resets;
+}
+
+$fn: prom_histogram_quantile(q: float64, buckets: &$list[PromHistogramBucket]) -> Result[float64, AlgoError] {
+    $if (algo_is_nan_f64(q)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (q < 0.0) { $ret Result[float64, AlgoError]::Ok(-ALGO_INF_F64); }
+    $if (q > 1.0) { $ret Result[float64, AlgoError]::Ok(ALGO_INF_F64); }
+    $var: uint64 n <- buckets.len();
+    $if (n < 2) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if ((buckets[i].upper_bound <= buckets[i - 1].upper_bound) || (buckets[i].cumulative_count < buckets[i - 1].cumulative_count)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        i <- i + 1;
+    }
+    $var: float64 total <- buckets[n - 1].cumulative_count;
+    $if (total <= 0.0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: float64 rank <- q * total;
+    $var: uint64 b <- 0;
+    $while ((b + 1 < n) && (buckets[b].cumulative_count < rank)) {
+        b <- b + 1;
+    }
+    $if ((b == n - 1) && (buckets[b].upper_bound >= 1.0e300)) {
+        $ret Result[float64, AlgoError]::Ok(buckets[n - 2].upper_bound);
+    }
+    $var: float64 bucket_start <- 0.0;
+    $var: float64 count_start <- 0.0;
+    $if (b > 0) {
+        bucket_start <- buckets[b - 1].upper_bound;
+        count_start <- buckets[b - 1].cumulative_count;
+    } $elif (buckets[0].upper_bound <= 0.0) {
+        $ret Result[float64, AlgoError]::Ok(buckets[0].upper_bound);
+    }
+    $var: float64 bucket_end <- buckets[b].upper_bound;
+    $var: float64 count_end <- buckets[b].cumulative_count;
+    $if (count_end <= count_start) {
+        $ret Result[float64, AlgoError]::Ok(bucket_end);
+    }
+    $ret Result[float64, AlgoError]::Ok(bucket_start + (bucket_end - bucket_start) * ((rank - count_start) / (count_end - count_start)));
+}
+
+$fn: prom_holt_winters_predict(values: &$list[float64], sf: float64, tf: float64) -> Result[PromHoltWintersResult, AlgoError] {
+    $var: uint64 n <- values.len();
+    $if ((n < 2) || (sf <= 0.0) || (sf >= 1.0) || (tf <= 0.0) || (tf >= 1.0) || !_sgoa_list_finite(values)) {
+        $ret Result[PromHoltWintersResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 s <- values[0];
+    $var: float64 b <- values[1] - values[0];
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: float64 s_prev <- s;
+        s <- sf * values[i] + (1.0 - sf) * (s_prev + b);
+        b <- tf * (s - s_prev) + (1.0 - tf) * b;
+        i <- i + 1;
+    }
+    $ret Result[PromHoltWintersResult, AlgoError]::Ok(PromHoltWintersResult {
+        smoothed: s, trend: b, prediction: s + b
+    });
+}
+
+$fn: prom_subquery_step_align(query_ts_ms: int64, step_ms: int64, offset_ms: int64) -> Result[int64, AlgoError] {
+    $if (step_ms <= 0) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 t <- query_ts_ms - offset_ms;
+    $var: int64 rem <- t % step_ms;
+    $if (rem < 0) { rem <- rem + step_ms; }
+    $ret Result[int64, AlgoError]::Ok((t - rem) + offset_ms);
+}
+
+# ============================================================================
+# SECTION 3: COCKROACHDB / PEBBLE / BBOLT STORAGE KERNELS (7 EXPORTS)
+# ============================================================================
+
+$fn: crdb_mvcc_resolve_timestamp(versions: &$list[CrdbMvccVersion], read_ts: int64) -> Option[int64] {
+    $var: bool found <- false;
+    $var: int64 best_ts <- 0;
+    $var: int64 best_val <- 0;
+    $var: bool best_tomb <- false;
+    $var: uint64 i <- 0;
+    $while (i < versions.len()) {
+        $var: CrdbMvccVersion v <- versions[i];
+        $if (v.timestamp <= read_ts) {
+            $if (!found || (v.timestamp > best_ts)) {
+                found <- true;
+                best_ts <- v.timestamp;
+                best_val <- v.value;
+                best_tomb <- v.is_tombstone;
+            }
+        }
+        i <- i + 1;
+    }
+    $if (!found || best_tomb) { $ret Option[int64]::None; }
+    $ret Option[int64]::Some(best_val);
+}
+
+$fn: crdb_hlc_advance(local: CrdbHlcTimestamp, remote: CrdbHlcTimestamp, physical_now: int64) -> CrdbHlcTimestamp {
+    $var: int64 max_wall <- algo_max_i64(physical_now, algo_max_i64(local.wall_time, remote.wall_time));
+    $if ((max_wall == local.wall_time) && (max_wall == remote.wall_time)) {
+        $var: uint32 mx <- $if (local.logical > remote.logical) { local.logical } $else { remote.logical };
+        $ret CrdbHlcTimestamp { wall_time: max_wall, logical: mx + 1 };
+    }
+    $if (max_wall == local.wall_time) {
+        $ret CrdbHlcTimestamp { wall_time: max_wall, logical: local.logical + 1 };
+    }
+    $if (max_wall == remote.wall_time) {
+        $ret CrdbHlcTimestamp { wall_time: max_wall, logical: remote.logical + 1 };
+    }
+    $ret CrdbHlcTimestamp { wall_time: max_wall, logical: 0 };
+}
+
+$fn: crdb_range_split_load_key(sorted_keys: &$list[int64], key_loads: &$list[float64], target_fraction: float64) -> Result[uint64, AlgoError] {
+    $var: uint64 n <- sorted_keys.len();
+    $if ((n < 2) || (key_loads.len() != n)) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if ((target_fraction <= 0.0) || (target_fraction >= 1.0) || !_sgoa_is_finite(target_fraction) || !_sgoa_list_finite(key_loads)) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 total <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if ((i > 0) && (sorted_keys[i] < sorted_keys[i - 1])) {
+            $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        $if (key_loads[i] < 0.0) {
+            $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        total <- total + key_loads[i];
+        i <- i + 1;
+    }
+    $if (total <= ALGO_FLOAT_EPS) {
+        $ret Result[uint64, AlgoError]::Ok(n / 2);
+    }
+    $var: float64 target <- target_fraction * total;
+    $var: float64 pref <- 0.0;
+    $var: uint64 best_idx <- 1;
+    $var: float64 best_err <- ALGO_INF_F64;
+    i <- 0;
+    $while (i + 1 < n) {
+        pref <- pref + key_loads[i];
+        $var: float64 err <- algo_abs_f64(pref - target);
+        $if (err < best_err) {
+            best_err <- err;
+            best_idx <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(best_idx);
+}
+
+$fn: pebble_table_bloom_may_contain(filter_bits: &$list[uint8], num_probes: uint32, key_hash: uint64) -> bool {
+    $if ((filter_bits.len() == 0) || (num_probes == 0)) { $ret false; }
+    $var: uint64 total_bits <- filter_bits.len() * 8;
+    $var: uint32 h <- (key_hash & 0xFFFFFFFF) as uint32;
+    $var: uint32 delta <- ((h >> 17) | (h << 15));
+    $var: uint32 i <- 0;
+    $while (i < num_probes) {
+        $var: uint64 bit_pos <- (h as uint64) % total_bits;
+        $var: uint64 byte_idx <- bit_pos >> 3;
+        $var: uint32 bit_off <- (bit_pos & 7) as uint32;
+        $if (((filter_bits[byte_idx] >> bit_off) & 1) == 0) {
+            $ret false;
+        }
+        h <- h + delta;
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: pebble_internal_key_compare(a: &PebbleInternalKey, b: &PebbleInternalKey) -> AlgoOrdering {
+    $var: AlgoOrdering ucmp <- _sgoa_cmp_str(a.user_key, b.user_key);
+    $if (ucmp != AlgoOrdering::Equal) { $ret ucmp; }
+    # Higher sequence number orders before lower sequence number
+    $if (a.seq_num > b.seq_num) { $ret AlgoOrdering::Less; }
+    $if (a.seq_num < b.seq_num) { $ret AlgoOrdering::Greater; }
+    $if (a.kind > b.kind) { $ret AlgoOrdering::Less; }
+    $if (a.kind < b.kind) { $ret AlgoOrdering::Greater; }
+    $ret AlgoOrdering::Equal;
+}
+
+$fn: pebble_lsm_compaction_score(level_bytes: &$list[uint64], level_targets: &$list[uint64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- level_bytes.len();
+    $if ((n == 0) || (level_targets.len() != n)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: float64 max_score <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (level_targets[i] == 0) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: float64 score <- (level_bytes[i] as float64) / (level_targets[i] as float64);
+        $if (score > max_score) { max_score <- score; }
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(max_score);
+}
+
+$fn: bbolt_page_branch_search(separators: &$list[int64], key: int64) -> uint64 {
+    $var: uint64 n <- separators.len();
+    $if (n == 0) { $ret 0; }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (separators[mid] <= key) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $if (lo == 0) { $ret 0; }
+    $ret lo - 1;
+}
+
+# ============================================================================
+# SECTION 4: ETCD RAFT, DISTRIBUTED HASHING & RATE LIMITING (11 EXPORTS)
+# ============================================================================
+
+$fn: raft_log_match_term(log_terms: &$list[uint64], prev_log_index: uint64, prev_log_term: uint64) -> bool {
+    $if (prev_log_index == 0) { $ret prev_log_term == 0; }
+    $if (prev_log_index > log_terms.len()) { $ret false; }
+    $ret log_terms[prev_log_index - 1] == prev_log_term;
+}
+
+$fn: raft_quorum_commit_index(match_indices: &$list[uint64], log_terms: &$list[uint64], current_term: uint64, current_commit: uint64) -> uint64 {
+    $var: uint64 n <- match_indices.len();
+    $if (n == 0) { $ret current_commit; }
+    $var: $list[uint64] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { sorted.push(match_indices[i]); i <- i + 1; }
+    $var: uint64 a <- 1;
+    $while (a < n) {
+        $var: uint64 key <- sorted[a];
+        $var: uint64 b <- a;
+        $while ((b > 0) && (sorted[b - 1] > key)) {
+            sorted[b] <- sorted[b - 1];
+            b <- b - 1;
+        }
+        sorted[b] <- key;
+        a <- a + 1;
+    }
+    $var: uint64 majority_idx <- sorted[(n - 1) / 2];
+    $if ((majority_idx > current_commit) && (majority_idx <= log_terms.len())) {
+        $if (log_terms[majority_idx - 1] == current_term) {
+            $ret majority_idx;
+        }
+    }
+    $ret current_commit;
+}
+
+$fn: raft_election_elapsed_randomized(election_timeout: uint64, seed: uint64) -> uint64 {
+    $if (election_timeout == 0) { $ret 0; }
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    $ret election_timeout + rng.range_u64(election_timeout);
+}
+
+$fn: go_jump_consistent_hash(key_in: uint64, num_buckets: uint64) -> Result[uint64, AlgoError] {
+    $if (num_buckets == 0) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 key <- key_in;
+    $var: int64 b <- -1;
+    $var: int64 j <- 0;
+    $var: int64 nb <- num_buckets as int64;
+    $while (j < nb) {
+        b <- j;
+        key <- key * 2862933555777941757 + 1;
+        $var: float64 num <- ((b + 1) as float64) * 2147483648.0;
+        $var: float64 den <- ((key >> 33) + 1) as float64;
+        j <- (num / den) as int64;
+    }
+    $ret Result[uint64, AlgoError]::Ok(b as uint64);
+}
+
+$fn: go_rendezvous_highest_random_weight(key: str, nodes: &$list[str]) -> Result[uint64, AlgoError] {
+    $if (nodes.len() == 0) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: uint64 kh <- _sgoa_fnv1a_str(key, 0);
+    $var: uint64 best_idx <- 0;
+    $var: uint64 best_score <- 0;
+    $var: uint64 i <- 0;
+    $while (i < nodes.len()) {
+        $var: uint64 nh <- _sgoa_fnv1a_str(nodes[i], 0x9E3779B97F4A7C15);
+        $var: uint64 score <- _sgoa_mix64(kh ^ (nh * 0xBF58476D1CE4E5B9));
+        $if ((i == 0) || (score > best_score)) {
+            best_score <- score;
+            best_idx <- i;
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(best_idx);
+}
+
+$fn: go_ketama_ring_lookup(ring_hashes: &$list[uint64], ring_nodes: &$list[uint64], key_hash: uint64) -> Result[uint64, AlgoError] {
+    $var: uint64 n <- ring_hashes.len();
+    $if ((n == 0) || (ring_nodes.len() != n)) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (ring_hashes[mid] < key_hash) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $if (lo == n) { $ret Result[uint64, AlgoError]::Ok(ring_nodes[0]); }
+    $ret Result[uint64, AlgoError]::Ok(ring_nodes[lo]);
+}
+
+$fn: go_maglev_permutation_entry(offset: uint64, skip: uint64, table_size: uint64, rank: uint64) -> Result[uint64, AlgoError] {
+    $if ((table_size == 0) || (skip == 0) || (skip >= table_size)) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $ret Result[uint64, AlgoError]::Ok(((offset % table_size) + (rank % table_size) * skip) % table_size);
+}
+
+$fn: go_token_bucket_allow(state: GoTokenBucketState, rate_per_sec: float64, burst: float64, now_ns: int64, cost: float64) -> Result[GoTokenBucketState, AlgoError] {
+    $if ((rate_per_sec < 0.0) || (burst <= 0.0) || (cost < 0.0) || !_sgoa_is_finite(rate_per_sec) || !_sgoa_is_finite(burst)) {
+        $ret Result[GoTokenBucketState, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 dt_sec <- 0.0;
+    $if (now_ns > state.last_ts_ns) {
+        dt_sec <- ((now_ns - state.last_ts_ns) as float64) * 1.0e-9;
+    }
+    $var: float64 tokens <- algo_min_f64(burst, state.tokens + dt_sec * rate_per_sec);
+    $var: int64 next_ts <- $if (now_ns > state.last_ts_ns) { now_ns } $else { state.last_ts_ns };
+    $if (tokens >= cost) {
+        $ret Result[GoTokenBucketState, AlgoError]::Ok(GoTokenBucketState {
+            tokens: tokens - cost, last_ts_ns: next_ts, allowed: true
+        });
+    }
+    $ret Result[GoTokenBucketState, AlgoError]::Ok(GoTokenBucketState {
+        tokens: tokens, last_ts_ns: next_ts, allowed: false
+    });
+}
+
+$fn: go_leaky_bucket_delay(last_leak_ns: int64, rate_ns_per_req: int64, burst_ns: int64, now_ns: int64) -> Result[int64, AlgoError] {
+    $if ((rate_ns_per_req <= 0) || (burst_ns < 0)) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 tat <- $if (last_leak_ns > now_ns) { last_leak_ns } $else { now_ns };
+    $var: int64 allow_at <- tat - burst_ns;
+    $if (now_ns >= allow_at) {
+        $ret Result[int64, AlgoError]::Ok(0);
+    }
+    $ret Result[int64, AlgoError]::Ok(allow_at - now_ns);
+}
+
+$fn: go_aimd_congestion_window(cwnd: float64, acked: bool, min_cwnd: float64, max_cwnd: float64, inc: float64, mult: float64) -> Result[float64, AlgoError] {
+    $if ((min_cwnd <= 0.0) || (max_cwnd < min_cwnd) || (inc < 0.0) || (mult <= 0.0) || (mult > 1.0) || !_sgoa_is_finite(cwnd)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 nxt <- cwnd;
+    $if (acked) {
+        nxt <- cwnd + inc / algo_max_f64(1.0, cwnd);
+    } $else {
+        nxt <- cwnd * mult;
+    }
+    $ret Result[float64, AlgoError]::Ok(algo_clamp_f64(nxt, min_cwnd, max_cwnd));
+}
+
+$fn: go_exponential_backoff_jitter(base_ms: uint64, max_ms: uint64, attempt: uint64, seed: uint64) -> uint64 {
+    $if ((base_ms == 0) || (max_ms == 0)) { $ret 0; }
+    $var: uint64 shift <- algo_min_u64(attempt, 30);
+    $var: uint64 cap <- base_ms;
+    $var: uint64 s <- 0;
+    $while (s < shift) {
+        $if (cap >= (max_ms >> 1)) {
+            cap <- max_ms;
+            $break;
+        }
+        cap <- cap << 1;
+        s <- s + 1;
+    }
+    $if (cap > max_ms) { cap <- max_ms; }
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    $ret rng.range_u64(cap + 1);
+}
+
+# ============================================================================
+# SECTION 5: GO STDLIB (BINARY, BITS, NETIP) & GONUM EXTENSIONS (21 EXPORTS)
+# ============================================================================
+
+$fn: go_uvarint_encode(v_in: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 v <- v_in;
+    $while (v >= 0x80) {
+        out.push(((v & 0x7F) | 0x80) as uint8);
+        v <- v >> 7;
+    }
+    out.push(v as uint8);
+    $ret out;
+}
+
+$fn: go_uvarint_decode(buf: &$list[uint8]) -> Result[GoUvarintDecodeResult, AlgoError] {
+    $var: uint64 x <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < buf.len()) {
+        $var: uint8 b <- buf[i];
+        $if (i == 9) {
+            $if (b > 1) {
+                $ret Result[GoUvarintDecodeResult, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+            }
+        } $elif (i > 9) {
+            $ret Result[GoUvarintDecodeResult, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+        }
+        $if (b < 0x80) {
+            $var: uint64 res <- x | ((b as uint64) << s);
+            $ret Result[GoUvarintDecodeResult, AlgoError]::Ok(GoUvarintDecodeResult {
+                value: res, bytes_read: i + 1
+            });
+        }
+        x <- x | (((b & 0x7F) as uint64) << s);
+        s <- s + 7;
+        i <- i + 1;
+    }
+    $ret Result[GoUvarintDecodeResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+}
+
+$fn: go_varint_zigzag_encode(v: int64) -> uint64 {
+    $if (v >= 0) {
+        $ret (v as uint64) << 1;
+    }
+    $var: uint64 abs_m1 <- (-(v + 1)) as uint64;
+    $ret (abs_m1 << 1) | 1;
+}
+
+$fn: go_varint_zigzag_decode(u: uint64) -> int64 {
+    $var: uint64 half <- u >> 1;
+    $if ((u & 1) == 0) {
+        $ret half as int64;
+    }
+    $ret -(half as int64) - 1;
+}
+
+$fn: go_bits_leading_zeros64(x_in: uint64) -> uint32 {
+    $if (x_in == 0) { $ret 64; }
+    $var: uint64 x <- x_in;
+    $var: uint32 n <- 0;
+    $if ((x >> 32) == 0) { n <- n + 32; x <- x << 32; }
+    $if ((x >> 48) == 0) { n <- n + 16; x <- x << 16; }
+    $if ((x >> 56) == 0) { n <- n + 8; x <- x << 8; }
+    $if ((x >> 60) == 0) { n <- n + 4; x <- x << 4; }
+    $if ((x >> 62) == 0) { n <- n + 2; x <- x << 2; }
+    $if ((x >> 63) == 0) { n <- n + 1; }
+    $ret n;
+}
+
+$fn: go_bits_trailing_zeros64(x_in: uint64) -> uint32 {
+    $if (x_in == 0) { $ret 64; }
+    $var: uint64 x <- x_in;
+    $var: uint32 n <- 0;
+    $if ((x & 0xFFFFFFFF) == 0) { n <- n + 32; x <- x >> 32; }
+    $if ((x & 0xFFFF) == 0) { n <- n + 16; x <- x >> 16; }
+    $if ((x & 0xFF) == 0) { n <- n + 8; x <- x >> 8; }
+    $if ((x & 0xF) == 0) { n <- n + 4; x <- x >> 4; }
+    $if ((x & 0x3) == 0) { n <- n + 2; x <- x >> 2; }
+    $if ((x & 0x1) == 0) { n <- n + 1; }
+    $ret n;
+}
+
+$fn: go_bits_ones_count64(x_in: uint64) -> uint32 {
+    $var: uint64 x <- x_in;
+    x <- x - ((x >> 1) & 0x5555555555555555);
+    x <- (x & 0x3333333333333333) + ((x >> 2) & 0x3333333333333333);
+    x <- (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0F;
+    x <- x + (x >> 8);
+    x <- x + (x >> 16);
+    x <- x + (x >> 32);
+    $ret (x & 0x7F) as uint32;
+}
+
+$fn: go_bits_reverse64(x_in: uint64) -> uint64 {
+    $var: uint64 x <- x_in;
+    x <- ((x >> 1) & 0x5555555555555555) | ((x & 0x5555555555555555) << 1);
+    x <- ((x >> 2) & 0x3333333333333333) | ((x & 0x3333333333333333) << 2);
+    x <- ((x >> 4) & 0x0F0F0F0F0F0F0F0F) | ((x & 0x0F0F0F0F0F0F0F0F) << 4);
+    x <- ((x >> 8) & 0x00FF00FF00FF00FF) | ((x & 0x00FF00FF00FF00FF) << 8);
+    x <- ((x >> 16) & 0x0000FFFF0000FFFF) | ((x & 0x0000FFFF0000FFFF) << 16);
+    $ret (x >> 32) | (x << 32);
+}
+
+$fn: go_bits_rotate_left64(x: uint64, k: int64) -> uint64 {
+    $var: int64 m <- k % 64;
+    $if (m < 0) { m <- m + 64; }
+    $if (m == 0) { $ret x; }
+    $var: uint64 n <- m as uint64;
+    $ret (x << n) | (x >> (64 - n));
+}
+
+$fn: go_netip_prefix_contains(prefix_addr: uint32, prefix_len: uint8, addr: uint32) -> Result[bool, AlgoError] {
+    $if (prefix_len > 32) {
+        $ret Result[bool, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $if (prefix_len == 0) { $ret Result[bool, AlgoError]::Ok(true); }
+    $var: uint32 shift <- 32 - (prefix_len as uint32);
+    $ret Result[bool, AlgoError]::Ok(((prefix_addr ^ addr) >> shift) == 0);
+}
+
+$fn: go_netip_common_prefix_len(a: uint32, b: uint32) -> uint32 {
+    $var: uint32 diff <- a ^ b;
+    $if (diff == 0) { $ret 32; }
+    $var: uint32 n <- 0;
+    $if ((diff >> 16) == 0) { n <- n + 16; diff <- diff << 16; }
+    $if ((diff >> 24) == 0) { n <- n + 8; diff <- diff << 8; }
+    $if ((diff >> 28) == 0) { n <- n + 4; diff <- diff << 4; }
+    $if ((diff >> 30) == 0) { n <- n + 2; diff <- diff << 2; }
+    $if ((diff >> 31) == 0) { n <- n + 1; }
+    $ret n;
+}
+
+$fn: gonum_mat_trace(mat: &$list[$list[float64]]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- mat.len();
+    $if (n == 0) { $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $var: float64 tr <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if ((mat[i].len() != n) || !_sgoa_list_finite(&mat[i])) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        tr <- tr + mat[i][i];
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(tr);
+}
+
+$fn: gonum_mat_frobenius_norm(mat: &$list[$list[float64]]) -> Result[float64, AlgoError] {
+    $var: uint64 rows <- mat.len();
+    $if (rows == 0) { $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $var: uint64 cols <- mat[0].len();
+    $var: float64 ss <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < rows) {
+        $if ((mat[i].len() != cols) || !_sgoa_list_finite(&mat[i])) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $var: uint64 j <- 0;
+        $while (j < cols) {
+            ss <- ss + mat[i][j] * mat[i][j];
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(_sgoa_sqrt(ss));
+}
+
+$fn: gonum_mat_det_3x3(mat: &$list[$list[float64]]) -> Result[float64, AlgoError] {
+    $if ((mat.len() != 3) || (mat[0].len() != 3) || (mat[1].len() != 3) || (mat[2].len() != 3)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sgoa_list_finite(&mat[0]) || !_sgoa_list_finite(&mat[1]) || !_sgoa_list_finite(&mat[2])) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 d0 <- mat[0][0] * (mat[1][1] * mat[2][2] - mat[1][2] * mat[2][1]);
+    $var: float64 d1 <- mat[0][1] * (mat[1][0] * mat[2][2] - mat[1][2] * mat[2][0]);
+    $var: float64 d2 <- mat[0][2] * (mat[1][0] * mat[2][1] - mat[1][1] * mat[2][0]);
+    $ret Result[float64, AlgoError]::Ok(d0 - d1 + d2);
+}
+
+$fn: gonum_mat_inv_2x2(m: GoMat2x2) -> Result[GoMat2x2, AlgoError] {
+    $var: float64 det <- m.a00 * m.a11 - m.a01 * m.a10;
+    $if (algo_abs_f64(det) <= ALGO_FLOAT_EPS) {
+        $ret Result[GoMat2x2, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: float64 inv_d <- 1.0 / det;
+    $ret Result[GoMat2x2, AlgoError]::Ok(GoMat2x2 {
+        a00: m.a11 * inv_d,
+        a01: -m.a01 * inv_d,
+        a10: -m.a10 * inv_d,
+        a11: m.a00 * inv_d
+    });
+}
+
+$fn: gonum_mat_solve_vec_2x2(m: GoMat2x2, b: GoVec2) -> Result[GoVec2, AlgoError] {
+    $var: float64 det <- m.a00 * m.a11 - m.a01 * m.a10;
+    $if (algo_abs_f64(det) <= ALGO_FLOAT_EPS) {
+        $ret Result[GoVec2, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: float64 x0 <- (b.x0 * m.a11 - m.a01 * b.x1) / det;
+    $var: float64 x1 <- (m.a00 * b.x1 - b.x0 * m.a10) / det;
+    $ret Result[GoVec2, AlgoError]::Ok(GoVec2 { x0: x0, x1: x1 });
+}
+
+$fn: gonum_stat_roc_auc(scores: &$list[float64], labels: &$list[bool]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- scores.len();
+    $if ((n < 2) || (labels.len() != n) || !_sgoa_list_finite(scores)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 pos_cnt <- 0;
+    $var: uint64 neg_cnt <- 0;
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (labels[i]) { pos_cnt <- pos_cnt + 1; } $else { neg_cnt <- neg_cnt + 1; }
+        order.push(i);
+        i <- i + 1;
+    }
+    $if ((pos_cnt == 0) || (neg_cnt == 0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 a <- 1;
+    $while (a < n) {
+        $var: uint64 key <- order[a];
+        $var: uint64 b <- a;
+        $while ((b > 0) && (scores[order[b - 1]] > scores[key])) {
+            order[b] <- order[b - 1];
+            b <- b - 1;
+        }
+        order[b] <- key;
+        a <- a + 1;
+    }
+    $var: float64 rank_sum_pos <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i;
+        $while ((j + 1 < n) && (scores[order[j + 1]] == scores[order[i]])) {
+            j <- j + 1;
+        }
+        $var: float64 avg_rank <- 0.5 * (((i + 1) as float64) + ((j + 1) as float64));
+        $var: uint64 k <- i;
+        $while (k <= j) {
+            $if (labels[order[k]]) {
+                rank_sum_pos <- rank_sum_pos + avg_rank;
+            }
+            k <- k + 1;
+        }
+        i <- j + 1;
+    }
+    $var: float64 pf <- pos_cnt as float64;
+    $var: float64 nf <- neg_cnt as float64;
+    $var: float64 u <- rank_sum_pos - 0.5 * pf * (pf + 1.0);
+    $ret Result[float64, AlgoError]::Ok(u / (pf * nf));
+}
+
+$fn: gonum_stat_bhattacharyya_dist(p: &$list[float64], q: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- p.len();
+    $if ((n == 0) || (q.len() != n)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sgoa_list_finite(p) || !_sgoa_list_finite(q)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 bc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if ((p[i] < 0.0) || (q[i] < 0.0)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        bc <- bc + _sgoa_sqrt(p[i] * q[i]);
+        i <- i + 1;
+    }
+    $if (bc <= 0.0) { $ret Result[float64, AlgoError]::Ok(ALGO_INF_F64); }
+    $ret Result[float64, AlgoError]::Ok(-_sgoa_ln(algo_min_f64(1.0, bc)));
+}
+
+$fn: gonum_stat_hellinger_dist(p: &$list[float64], q: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- p.len();
+    $if ((n == 0) || (q.len() != n)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sgoa_list_finite(p) || !_sgoa_list_finite(q)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if ((p[i] < 0.0) || (q[i] < 0.0)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: float64 d <- _sgoa_sqrt(p[i]) - _sgoa_sqrt(q[i]);
+        acc <- acc + d * d;
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(_sgoa_sqrt(0.5 * acc));
+}
+
+$fn: gonum_stat_wasserstein_1d(u: &$list[float64], v: &$list[float64]) -> Result[float64, AlgoError] {
+    $if ((u.len() == 0) || (v.len() == 0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_sgoa_list_finite(u) || !_sgoa_list_finite(v)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] su <- _sgoa_sort_f64_copy(u);
+    $var: $list[float64] sv <- _sgoa_sort_f64_copy(v);
+    $var: $list[float64] all_pts <- [];
+    $var: uint64 i <- 0;
+    $while (i < su.len()) { all_pts.push(su[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < sv.len()) { all_pts.push(sv[i]); i <- i + 1; }
+    $var: $list[float64] merged <- _sgoa_sort_f64_copy(&all_pts);
+    $var: float64 nu <- su.len() as float64;
+    $var: float64 nv <- sv.len() as float64;
+    $var: uint64 iu <- 0;
+    $var: uint64 iv <- 0;
+    $var: float64 dist <- 0.0;
+    i <- 0;
+    $while (i + 1 < merged.len()) {
+        $var: float64 x_lo <- merged[i];
+        $var: float64 x_hi <- merged[i + 1];
+        $while ((iu < su.len()) && (su[iu] <= x_lo)) { iu <- iu + 1; }
+        $while ((iv < sv.len()) && (sv[iv] <= x_lo)) { iv <- iv + 1; }
+        $if (x_hi > x_lo) {
+            $var: float64 cdf_u <- (iu as float64) / nu;
+            $var: float64 cdf_v <- (iv as float64) / nv;
+            dist <- dist + algo_abs_f64(cdf_u - cdf_v) * (x_hi - x_lo);
+        }
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(dist);
+}
+
+$fn: gonum_stat_mahalanobis_1d(x: float64, sample: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- sample.len();
+    $if ((n < 2) || !_sgoa_is_finite(x) || !_sgoa_list_finite(sample)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) { sum <- sum + sample[i]; i <- i + 1; }
+    $var: float64 mu <- sum / (n as float64);
+    $var: float64 ss <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        $var: float64 d <- sample[i] - mu;
+        ss <- ss + d * d;
+        i <- i + 1;
+    }
+    $var: float64 sd <- _sgoa_sqrt(ss / ((n - 1) as float64));
+    $if (sd <= ALGO_FLOAT_EPS) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $ret Result[float64, AlgoError]::Ok(algo_abs_f64(x - mu) / sd);
+}
+
+# ============================================================================
+# SECTION 6: SMOKE TEST
+# ============================================================================
+
+$fn: ecosystem_go_systems_algo_smoke_test() -> bool {
+    $var: bool ok <- true;
+
+    # Prometheus
+    $var: uint64 xor_same <- prom_xor_float_delta_bits(1.5, 1.5);
+    $var: uint64 xor_diff <- prom_xor_float_delta_bits(1.0, 2.0);
+    ok <- ok && (xor_same == 0) && (xor_diff != 0);
+    ok <- ok && (prom_double_delta_timestamp(1000, 2000, 3000) == 0);
+    $match: prom_rate_extrapolated(&[1000, 2000, 3000], &[10.0, 20.0, 30.0], 0, 4000) {
+        Result[float64, AlgoError]::Ok(rt) => { ok <- ok && (algo_abs_f64(rt - 10.0) < 1.0e-6); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (prom_resets_count(&[1.0, 5.0, 2.0, 4.0]) == 1);
+    $var: $list[PromHistogramBucket] bkts <- [
+        PromHistogramBucket { upper_bound: 1.0, cumulative_count: 5.0 },
+        PromHistogramBucket { upper_bound: 2.0, cumulative_count: 10.0 },
+        PromHistogramBucket { upper_bound: ALGO_INF_F64, cumulative_count: 10.0 }
+    ];
+    $match: prom_histogram_quantile(0.5, &bkts) {
+        Result[float64, AlgoError]::Ok(hq) => { ok <- ok && (algo_abs_f64(hq - 1.0) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    # CockroachDB / Pebble / bbolt
+    $var: $list[CrdbMvccVersion] vers <- [
+        CrdbMvccVersion { timestamp: 10, value: 100, is_tombstone: false },
+        CrdbMvccVersion { timestamp: 20, value: 0, is_tombstone: true }
+    ];
+    $match: crdb_mvcc_resolve_timestamp(&vers, 15) {
+        Option[int64]::Some(v) => { ok <- ok && (v == 100); },
+        Option[int64]::None => { ok <- false; }
+    }
+    $match: crdb_mvcc_resolve_timestamp(&vers, 25) {
+        Option[int64]::Some(_) => { ok <- false; },
+        Option[int64]::None => {}
+    }
+    $var: CrdbHlcTimestamp hlc <- crdb_hlc_advance(
+        CrdbHlcTimestamp { wall_time: 100, logical: 2 },
+        CrdbHlcTimestamp { wall_time: 100, logical: 5 },
+        90
+    );
+    ok <- ok && (hlc.wall_time == 100) && (hlc.logical == 6);
+    ok <- ok && (bbolt_page_branch_search(&[10, 20, 30], 25) == 1);
+
+    # Raft / Distributed / Rate limit
+    ok <- ok && raft_log_match_term(&[1, 1, 2], 3, 2);
+    ok <- ok && (raft_quorum_commit_index(&[2, 3, 3], &[1, 2, 2], 2, 1) == 3);
+    $match: go_jump_consistent_hash(12345, 16) {
+        Result[uint64, AlgoError]::Ok(b) => { ok <- ok && (b < 16); },
+        Result[uint64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: go_token_bucket_allow(GoTokenBucketState { tokens: 1.0, last_ts_ns: 0, allowed: true }, 10.0, 5.0, 1000000000, 3.0) {
+        Result[GoTokenBucketState, AlgoError]::Ok(tb) => { ok <- ok && tb.allowed && (algo_abs_f64(tb.tokens - 2.0) < 1.0e-9); },
+        Result[GoTokenBucketState, AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    # Stdlib & Gonum extensions
+    $var: $list[uint8] uv <- go_uvarint_encode(300);
+    $match: go_uvarint_decode(&uv) {
+        Result[GoUvarintDecodeResult, AlgoError]::Ok(ud) => { ok <- ok && (ud.value == 300) && (ud.bytes_read == 2); },
+        Result[GoUvarintDecodeResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (go_varint_zigzag_decode(go_varint_zigzag_encode(-42)) == -42);
+    ok <- ok && (go_bits_ones_count64(0xF0F0) == 8) && (go_bits_leading_zeros64(1) == 63);
+    $match: go_netip_prefix_contains(0x0A000000, 8, 0x0A010203) {
+        Result[bool, AlgoError]::Ok(c) => { ok <- ok && c; },
+        Result[bool, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: gonum_stat_roc_auc(&[0.9, 0.4, 0.8, 0.1], &[true, false, true, false]) {
+        Result[float64, AlgoError]::Ok(auc) => { ok <- ok && (algo_abs_f64(auc - 1.0) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: gonum_stat_wasserstein_1d(&[0.0, 1.0], &[1.0, 2.0]) {
+        Result[float64, AlgoError]::Ok(wd) => { ok <- ok && (algo_abs_f64(wd - 1.0) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $ret ok;
+}
+
+$export: $all;

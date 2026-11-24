@@ -1,0 +1,2078 @@
+$lang: 6;
+# ============================================================================
+# VETRA PYTHON ECOSYSTEM EXTENDED CONTAINERS (ds/ecosystem/python_ecosystem_ext.vtra)
+# NetworkX, SciPy Sparse & Spatial, Pandas / PyArrow Columnar, Python DS Ecosystem
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS (FILE-PRIVATE)
+# ============================================================================
+
+$fn: _pyext_tolower_byte(b: uint8) -> uint8 {
+    $if (b >= 65 && b <= 90) { $ret b + 32; }
+    $ret b;
+}
+
+$fn: _pyext_tolower_str(s: str) -> str {
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $var: uint8 ch <- _pyext_tolower_byte(s.byte_at(i));
+        out <- out + str::from_byte(ch);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _pyext_clz_u64(x: uint64) -> uint64 {
+    $if (x == 0) { $ret 64; }
+    $var: uint64 n <- 0;
+    $var: uint64 v <- x;
+    $while ((v & 0x8000000000000000) == 0) {
+        n <- n + 1;
+        v <- v << 1;
+    }
+    $ret n;
+}
+
+$fn: _pyext_popcnt_u64(x: uint64) -> uint64 {
+    $var: uint64 v <- x;
+    $var: uint64 c <- 0;
+    $while (v != 0) {
+        v <- v & (v - 1);
+        c <- c + 1;
+    }
+    $ret c;
+}
+
+$fn: _pyext_pow2_neg(r: uint8) -> float64 {
+    $var: float64 out <- 1.0;
+    $var: uint8 i <- 0;
+    $while (i < r) {
+        out <- out * 0.5;
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ============================================================================
+# SECTION 2: NETWORKX GRAPHS (NxGraph, NxDiGraph, NxMultiGraph, NxMultiDiGraph)
+# ============================================================================
+
+$struct: _NxEdge {
+    uint64  u;
+    uint64  v;
+    uint64  key;
+    float64 weight;
+}
+
+$struct: NxGraph {
+    $list[uint64]  nodes;
+    $list[_NxEdge] edges;
+}
+
+$impl: NxGraph {
+    $fn: new() -> NxGraph {
+        $ret NxGraph { nodes: [], edges: [] };
+    }
+
+    $mtd: has_node(u: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i] == u) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: add_node(u: uint64) -> void {
+        $if (!$cslf.has_node(u)) { $cslf.nodes.push(u); }
+    }
+
+    $mtd: add_edge(u: uint64, v: uint64, weight: float64 = 1.0) -> void {
+        $cslf.add_node(u);
+        $cslf.add_node(v);
+        $var: uint64 a <- u;
+        $var: uint64 b <- v;
+        $if (a > b) { a <- v; b <- u; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == a && $cslf.edges[i].v == b) {
+                $cslf.edges[i].weight <- weight;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.edges.push(_NxEdge { u: a, v: b, key: 0, weight: weight });
+    }
+
+    $mtd: has_edge(u: uint64, v: uint64) -> bool {
+        $var: uint64 a <- u;
+        $var: uint64 b <- v;
+        $if (a > b) { a <- v; b <- u; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == a && $cslf.edges[i].v == b) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: remove_edge(u: uint64, v: uint64) -> bool {
+        $var: uint64 a <- u;
+        $var: uint64 b <- v;
+        $if (a > b) { a <- v; b <- u; }
+        $var: $list[_NxEdge] kept <- [];
+        $var: bool found <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == a && $cslf.edges[i].v == b) {
+                found <- true;
+            } $else {
+                kept.push($cslf.edges[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.edges <- kept;
+        $ret found;
+    }
+
+    $mtd: remove_node(u: uint64) -> bool {
+        $var: $list[uint64] nn <- [];
+        $var: bool found <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i] == u) { found <- true; } $else { nn.push($cslf.nodes[i]); }
+            i <- i + 1;
+        }
+        $cslf.nodes <- nn;
+        $var: $list[_NxEdge] ne <- [];
+        i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u != u && $cslf.edges[i].v != u) { ne.push($cslf.edges[i]); }
+            i <- i + 1;
+        }
+        $cslf.edges <- ne;
+        $ret found;
+    }
+
+    $mtd: neighbors(u: uint64) -> $list[uint64] {
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == u) { out.push($cslf.edges[i].v); }
+            $else {
+                $if ($cslf.edges[i].v == u) { out.push($cslf.edges[i].u); }
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: degree(u: uint64) -> uint64 { $ret $cslf.neighbors(u).len(); }
+    $mtd: number_of_nodes() -> uint64 { $ret $cslf.nodes.len(); }
+    $mtd: number_of_edges() -> uint64 { $ret $cslf.edges.len(); }
+
+    $mtd: connected_components_count() -> uint64 {
+        $var: $list[uint64] visited <- [];
+        $var: uint64 comps <- 0;
+        $var: uint64 ni <- 0;
+        $while (ni < $cslf.nodes.len()) {
+            $var: uint64 start <- $cslf.nodes[ni];
+            $var: bool seen <- false;
+            $var: uint64 vi <- 0;
+            $while (vi < visited.len()) {
+                $if (visited[vi] == start) { seen <- true; }
+                vi <- vi + 1;
+            }
+            $if (!seen) {
+                comps <- comps + 1;
+                $var: $list[uint64] q <- [start];
+                visited.push(start);
+                $var: uint64 qi <- 0;
+                $while (qi < q.len()) {
+                    $var: $list[uint64] nbrs <- $cslf.neighbors(q[qi]);
+                    $var: uint64 k <- 0;
+                    $while (k < nbrs.len()) {
+                        $var: uint64 nb <- nbrs[k];
+                        $var: bool nb_seen <- false;
+                        $var: uint64 s2 <- 0;
+                        $while (s2 < visited.len()) {
+                            $if (visited[s2] == nb) { nb_seen <- true; }
+                            s2 <- s2 + 1;
+                        }
+                        $if (!nb_seen) {
+                            visited.push(nb);
+                            q.push(nb);
+                        }
+                        k <- k + 1;
+                    }
+                    qi <- qi + 1;
+                }
+            }
+            ni <- ni + 1;
+        }
+        $ret comps;
+    }
+}
+
+$struct: NxDiGraph {
+    $list[uint64]  nodes;
+    $list[_NxEdge] edges;
+}
+
+$impl: NxDiGraph {
+    $fn: new() -> NxDiGraph { $ret NxDiGraph { nodes: [], edges: [] }; }
+
+    $mtd: has_node(u: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i] == u) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: add_node(u: uint64) -> void {
+        $if (!$cslf.has_node(u)) { $cslf.nodes.push(u); }
+    }
+
+    $mtd: add_edge(u: uint64, v: uint64, weight: float64 = 1.0) -> void {
+        $cslf.add_node(u);
+        $cslf.add_node(v);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == u && $cslf.edges[i].v == v) {
+                $cslf.edges[i].weight <- weight;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.edges.push(_NxEdge { u: u, v: v, key: 0, weight: weight });
+    }
+
+    $mtd: has_edge(u: uint64, v: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == u && $cslf.edges[i].v == v) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: successors(u: uint64) -> $list[uint64] {
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == u) { out.push($cslf.edges[i].v); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: predecessors(v: uint64) -> $list[uint64] {
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].v == v) { out.push($cslf.edges[i].u); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: out_degree(u: uint64) -> uint64 { $ret $cslf.successors(u).len(); }
+    $mtd: in_degree(v: uint64) -> uint64 { $ret $cslf.predecessors(v).len(); }
+    $mtd: number_of_nodes() -> uint64 { $ret $cslf.nodes.len(); }
+    $mtd: number_of_edges() -> uint64 { $ret $cslf.edges.len(); }
+
+    $mtd: topological_sort() -> $list[uint64] {
+        $var: uint64 n <- $cslf.nodes.len();
+        $var: $list[uint64] indeg <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            indeg.push($cslf.in_degree($cslf.nodes[i]));
+            i <- i + 1;
+        }
+        $var: $list[uint64] q <- [];
+        i <- 0;
+        $while (i < n) {
+            $if (indeg[i] == 0) { q.push($cslf.nodes[i]); }
+            i <- i + 1;
+        }
+        $var: $list[uint64] order <- [];
+        $var: uint64 qi <- 0;
+        $while (qi < q.len()) {
+            $var: uint64 cur <- q[qi];
+            order.push(cur);
+            $var: $list[uint64] succs <- $cslf.successors(cur);
+            $var: uint64 s <- 0;
+            $while (s < succs.len()) {
+                $var: uint64 nxt <- succs[s];
+                $var: uint64 j <- 0;
+                $while (j < n) {
+                    $if ($cslf.nodes[j] == nxt && indeg[j] > 0) {
+                        indeg[j] <- indeg[j] - 1;
+                        $if (indeg[j] == 0) { q.push(nxt); }
+                    }
+                    j <- j + 1;
+                }
+                s <- s + 1;
+            }
+            qi <- qi + 1;
+        }
+        $ret order;
+    }
+}
+
+$struct: NxMultiGraph {
+    $list[uint64]  nodes;
+    $list[_NxEdge] edges;
+    uint64         next_key;
+}
+
+$impl: NxMultiGraph {
+    $fn: new() -> NxMultiGraph { $ret NxMultiGraph { nodes: [], edges: [], next_key: 0 }; }
+
+    $mtd: add_node(u: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i] == u) { $ret; }
+            i <- i + 1;
+        }
+        $cslf.nodes.push(u);
+    }
+
+    $mtd: add_edge(u: uint64, v: uint64, weight: float64 = 1.0) -> uint64 {
+        $cslf.add_node(u);
+        $cslf.add_node(v);
+        $var: uint64 a <- u;
+        $var: uint64 b <- v;
+        $if (a > b) { a <- v; b <- u; }
+        $var: uint64 k <- $cslf.next_key;
+        $cslf.next_key <- $cslf.next_key + 1;
+        $cslf.edges.push(_NxEdge { u: a, v: b, key: k, weight: weight });
+        $ret k;
+    }
+
+    $mtd: edge_count_between(u: uint64, v: uint64) -> uint64 {
+        $var: uint64 a <- u;
+        $var: uint64 b <- v;
+        $if (a > b) { a <- v; b <- u; }
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == a && $cslf.edges[i].v == b) { cnt <- cnt + 1; }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+
+    $mtd: remove_edge_key(u: uint64, v: uint64, key: uint64) -> bool {
+        $var: uint64 a <- u;
+        $var: uint64 b <- v;
+        $if (a > b) { a <- v; b <- u; }
+        $var: $list[_NxEdge] kept <- [];
+        $var: bool found <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == a && $cslf.edges[i].v == b && $cslf.edges[i].key == key) {
+                found <- true;
+            } $else {
+                kept.push($cslf.edges[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.edges <- kept;
+        $ret found;
+    }
+
+    $mtd: number_of_nodes() -> uint64 { $ret $cslf.nodes.len(); }
+    $mtd: number_of_edges() -> uint64 { $ret $cslf.edges.len(); }
+}
+
+$struct: NxMultiDiGraph {
+    $list[uint64]  nodes;
+    $list[_NxEdge] edges;
+    uint64         next_key;
+}
+
+$impl: NxMultiDiGraph {
+    $fn: new() -> NxMultiDiGraph { $ret NxMultiDiGraph { nodes: [], edges: [], next_key: 0 }; }
+
+    $mtd: add_node(u: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i] == u) { $ret; }
+            i <- i + 1;
+        }
+        $cslf.nodes.push(u);
+    }
+
+    $mtd: add_edge(u: uint64, v: uint64, weight: float64 = 1.0) -> uint64 {
+        $cslf.add_node(u);
+        $cslf.add_node(v);
+        $var: uint64 k <- $cslf.next_key;
+        $cslf.next_key <- $cslf.next_key + 1;
+        $cslf.edges.push(_NxEdge { u: u, v: v, key: k, weight: weight });
+        $ret k;
+    }
+
+    $mtd: edge_weight_sum(u: uint64, v: uint64) -> float64 {
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == u && $cslf.edges[i].v == v) { acc <- acc + $cslf.edges[i].weight; }
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: out_degree(u: uint64) -> uint64 {
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edges.len()) {
+            $if ($cslf.edges[i].u == u) { cnt <- cnt + 1; }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+
+    $mtd: number_of_nodes() -> uint64 { $ret $cslf.nodes.len(); }
+    $mtd: number_of_edges() -> uint64 { $ret $cslf.edges.len(); }
+}
+
+# ============================================================================
+# SECTION 3: SCIPY SPARSE MATRICES & SPATIAL
+# ============================================================================
+
+$struct: ScipyCsrMatrix {
+    uint64         nrows;
+    uint64         ncols;
+    $list[uint64]  indptr;
+    $list[uint64]  indices;
+    $list[float64] data;
+}
+
+$impl: ScipyCsrMatrix {
+    $fn: from_triplets(nrows: uint64, ncols: uint64, rows: $list[uint64], cols: $list[uint64], vals: $list[float64]) -> ScipyCsrMatrix {
+        $var: $list[uint64] ptr <- [];
+        $var: uint64 r <- 0;
+        $while (r <= nrows) { ptr.push(0); r <- r + 1; }
+        $var: $list[uint64] idx <- [];
+        $var: $list[float64] dat <- [];
+        r <- 0;
+        $while (r < nrows) {
+            ptr[r] <- idx.len();
+            $var: uint64 k <- 0;
+            $while (k < rows.len()) {
+                $if (rows[k] == r && cols[k] < ncols) {
+                    idx.push(cols[k]);
+                    dat.push(vals[k]);
+                }
+                k <- k + 1;
+            }
+            r <- r + 1;
+        }
+        ptr[nrows] <- idx.len();
+        $ret ScipyCsrMatrix { nrows: nrows, ncols: ncols, indptr: ptr, indices: idx, data: dat };
+    }
+
+    $mtd: nnz() -> uint64 { $ret $cslf.data.len(); }
+
+    $mtd: get(r: uint64, c: uint64) -> float64 {
+        $if (r >= $cslf.nrows || c >= $cslf.ncols) { $ret 0.0; }
+        $var: float64 acc <- 0.0;
+        $var: uint64 p <- $cslf.indptr[r];
+        $var: uint64 end <- $cslf.indptr[r + 1];
+        $while (p < end) {
+            $if ($cslf.indices[p] == c) { acc <- acc + $cslf.data[p]; }
+            p <- p + 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: matvec(x: $list[float64]) -> $list[float64] {
+        $var: $list[float64] y <- [];
+        $var: uint64 r <- 0;
+        $while (r < $cslf.nrows) {
+            $var: float64 s <- 0.0;
+            $var: uint64 p <- $cslf.indptr[r];
+            $var: uint64 end <- $cslf.indptr[r + 1];
+            $while (p < end) {
+                s <- s + ($cslf.data[p] * x[$cslf.indices[p]]);
+                p <- p + 1;
+            }
+            y.push(s);
+            r <- r + 1;
+        }
+        $ret y;
+    }
+}
+
+$struct: ScipyCscMatrix {
+    uint64         nrows;
+    uint64         ncols;
+    $list[uint64]  indptr;
+    $list[uint64]  indices;
+    $list[float64] data;
+}
+
+$impl: ScipyCscMatrix {
+    $fn: from_triplets(nrows: uint64, ncols: uint64, rows: $list[uint64], cols: $list[uint64], vals: $list[float64]) -> ScipyCscMatrix {
+        $var: $list[uint64] ptr <- [];
+        $var: uint64 c <- 0;
+        $while (c <= ncols) { ptr.push(0); c <- c + 1; }
+        $var: $list[uint64] idx <- [];
+        $var: $list[float64] dat <- [];
+        c <- 0;
+        $while (c < ncols) {
+            ptr[c] <- idx.len();
+            $var: uint64 k <- 0;
+            $while (k < cols.len()) {
+                $if (cols[k] == c && rows[k] < nrows) {
+                    idx.push(rows[k]);
+                    dat.push(vals[k]);
+                }
+                k <- k + 1;
+            }
+            c <- c + 1;
+        }
+        ptr[ncols] <- idx.len();
+        $ret ScipyCscMatrix { nrows: nrows, ncols: ncols, indptr: ptr, indices: idx, data: dat };
+    }
+
+    $mtd: nnz() -> uint64 { $ret $cslf.data.len(); }
+
+    $mtd: get(r: uint64, c: uint64) -> float64 {
+        $if (r >= $cslf.nrows || c >= $cslf.ncols) { $ret 0.0; }
+        $var: float64 acc <- 0.0;
+        $var: uint64 p <- $cslf.indptr[c];
+        $var: uint64 end <- $cslf.indptr[c + 1];
+        $while (p < end) {
+            $if ($cslf.indices[p] == r) { acc <- acc + $cslf.data[p]; }
+            p <- p + 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: matvec(x: $list[float64]) -> $list[float64] {
+        $var: $list[float64] y <- [];
+        $var: uint64 r <- 0;
+        $while (r < $cslf.nrows) { y.push(0.0); r <- r + 1; }
+        $var: uint64 c <- 0;
+        $while (c < $cslf.ncols) {
+            $var: float64 xc <- x[c];
+            $var: uint64 p <- $cslf.indptr[c];
+            $var: uint64 end <- $cslf.indptr[c + 1];
+            $while (p < end) {
+                $var: uint64 ri <- $cslf.indices[p];
+                y[ri] <- y[ri] + ($cslf.data[p] * xc);
+                p <- p + 1;
+            }
+            c <- c + 1;
+        }
+        $ret y;
+    }
+}
+
+$struct: ScipyCooMatrix {
+    uint64         nrows;
+    uint64         ncols;
+    $list[uint64]  rows;
+    $list[uint64]  cols;
+    $list[float64] data;
+}
+
+$impl: ScipyCooMatrix {
+    $fn: new(nrows: uint64, ncols: uint64) -> ScipyCooMatrix {
+        $ret ScipyCooMatrix { nrows: nrows, ncols: ncols, rows: [], cols: [], data: [] };
+    }
+
+    $mtd: push(r: uint64, c: uint64, v: float64) -> void {
+        $if (r < $cslf.nrows && c < $cslf.ncols) {
+            $cslf.rows.push(r);
+            $cslf.cols.push(c);
+            $cslf.data.push(v);
+        }
+    }
+
+    $mtd: nnz() -> uint64 { $ret $cslf.data.len(); }
+
+    $mtd: sum_duplicates() -> void {
+        $var: $list[uint64] nr <- [];
+        $var: $list[uint64] nc <- [];
+        $var: $list[float64] nd <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.data.len()) {
+            $var: uint64 r <- $cslf.rows[i];
+            $var: uint64 c <- $cslf.cols[i];
+            $var: float64 v <- $cslf.data[i];
+            $var: bool merged <- false;
+            $var: uint64 j <- 0;
+            $while (j < nd.len()) {
+                $if (nr[j] == r && nc[j] == c) {
+                    nd[j] <- nd[j] + v;
+                    merged <- true;
+                }
+                j <- j + 1;
+            }
+            $if (!merged) {
+                nr.push(r);
+                nc.push(c);
+                nd.push(v);
+            }
+            i <- i + 1;
+        }
+        $cslf.rows <- nr;
+        $cslf.cols <- nc;
+        $cslf.data <- nd;
+    }
+
+    $mtd: matvec(x: $list[float64]) -> $list[float64] {
+        $var: $list[float64] y <- [];
+        $var: uint64 r <- 0;
+        $while (r < $cslf.nrows) { y.push(0.0); r <- r + 1; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.data.len()) {
+            y[$cslf.rows[i]] <- y[$cslf.rows[i]] + ($cslf.data[i] * x[$cslf.cols[i]]);
+            i <- i + 1;
+        }
+        $ret y;
+    }
+}
+
+$struct: ScipyLilMatrix {
+    uint64               nrows;
+    uint64               ncols;
+    $list[$list[uint64]] row_cols;
+    $list[$list[float64]] row_vals;
+}
+
+$impl: ScipyLilMatrix {
+    $fn: new(nrows: uint64, ncols: uint64) -> ScipyLilMatrix {
+        $var: $list[$list[uint64]] rc <- [];
+        $var: $list[$list[float64]] rv <- [];
+        $var: uint64 r <- 0;
+        $while (r < nrows) {
+            rc.push([]);
+            rv.push([]);
+            r <- r + 1;
+        }
+        $ret ScipyLilMatrix { nrows: nrows, ncols: ncols, row_cols: rc, row_vals: rv };
+    }
+
+    $mtd: set(r: uint64, c: uint64, v: float64) -> void {
+        $if (r >= $cslf.nrows || c >= $cslf.ncols) { $ret; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.row_cols[r].len()) {
+            $if ($cslf.row_cols[r][i] == c) {
+                $cslf.row_vals[r][i] <- v;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.row_cols[r].push(c);
+        $cslf.row_vals[r].push(v);
+    }
+
+    $mtd: get(r: uint64, c: uint64) -> float64 {
+        $if (r >= $cslf.nrows || c >= $cslf.ncols) { $ret 0.0; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.row_cols[r].len()) {
+            $if ($cslf.row_cols[r][i] == c) { $ret $cslf.row_vals[r][i]; }
+            i <- i + 1;
+        }
+        $ret 0.0;
+    }
+
+    $mtd: nnz() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 r <- 0;
+        $while (r < $cslf.nrows) {
+            total <- total + $cslf.row_cols[r].len();
+            r <- r + 1;
+        }
+        $ret total;
+    }
+}
+
+$struct: ScipyDokMatrix {
+    uint64         nrows;
+    uint64         ncols;
+    $list[uint64]  keys_r;
+    $list[uint64]  keys_c;
+    $list[float64] vals;
+}
+
+$impl: ScipyDokMatrix {
+    $fn: new(nrows: uint64, ncols: uint64) -> ScipyDokMatrix {
+        $ret ScipyDokMatrix { nrows: nrows, ncols: ncols, keys_r: [], keys_c: [], vals: [] };
+    }
+
+    $mtd: set(r: uint64, c: uint64, v: float64) -> void {
+        $if (r >= $cslf.nrows || c >= $cslf.ncols) { $ret; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.vals.len()) {
+            $if ($cslf.keys_r[i] == r && $cslf.keys_c[i] == c) {
+                $cslf.vals[i] <- v;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.keys_r.push(r);
+        $cslf.keys_c.push(c);
+        $cslf.vals.push(v);
+    }
+
+    $mtd: get(r: uint64, c: uint64) -> float64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.vals.len()) {
+            $if ($cslf.keys_r[i] == r && $cslf.keys_c[i] == c) { $ret $cslf.vals[i]; }
+            i <- i + 1;
+        }
+        $ret 0.0;
+    }
+
+    $mtd: nnz() -> uint64 { $ret $cslf.vals.len(); }
+}
+
+$struct: ScipyDiaMatrix {
+    uint64                nrows;
+    uint64                ncols;
+    $list[int64]          offsets;
+    $list[$list[float64]] diags;
+}
+
+$impl: ScipyDiaMatrix {
+    $fn: new(nrows: uint64, ncols: uint64) -> ScipyDiaMatrix {
+        $ret ScipyDiaMatrix { nrows: nrows, ncols: ncols, offsets: [], diags: [] };
+    }
+
+    $mtd: add_diagonal(offset: int64, values: $list[float64]) -> void {
+        $cslf.offsets.push(offset);
+        $cslf.diags.push(values);
+    }
+
+    $mtd: get(r: uint64, c: uint64) -> float64 {
+        $var: int64 want_off <- (c as int64) - (r as int64);
+        $var: uint64 d <- 0;
+        $while (d < $cslf.offsets.len()) {
+            $if ($cslf.offsets[d] == want_off && r < $cslf.diags[d].len()) {
+                $ret $cslf.diags[d][r];
+            }
+            d <- d + 1;
+        }
+        $ret 0.0;
+    }
+
+    $mtd: matvec(x: $list[float64]) -> $list[float64] {
+        $var: $list[float64] y <- [];
+        $var: uint64 r <- 0;
+        $while (r < $cslf.nrows) { y.push(0.0); r <- r + 1; }
+        $var: uint64 d <- 0;
+        $while (d < $cslf.offsets.len()) {
+            $var: int64 off <- $cslf.offsets[d];
+            r <- 0;
+            $while (r < $cslf.nrows && r < $cslf.diags[d].len()) {
+                $var: int64 ci <- (r as int64) + off;
+                $if (ci >= 0 && (ci as uint64) < $cslf.ncols) {
+                    y[r] <- y[r] + ($cslf.diags[d][r] * x[ci as uint64]);
+                }
+                r <- r + 1;
+            }
+            d <- d + 1;
+        }
+        $ret y;
+    }
+}
+
+$struct: ScipyBsrMatrix {
+    uint64                nrows;
+    uint64                ncols;
+    uint64                block_r;
+    uint64                block_c;
+    $list[uint64]         block_rows;
+    $list[uint64]         block_cols;
+    $list[$list[float64]] blocks;
+}
+
+$impl: ScipyBsrMatrix {
+    $fn: new(nrows: uint64, ncols: uint64, block_r: uint64, block_c: uint64) -> ScipyBsrMatrix {
+        $ret ScipyBsrMatrix {
+            nrows: nrows, ncols: ncols, block_r: block_r, block_c: block_c,
+            block_rows: [], block_cols: [], blocks: []
+        };
+    }
+
+    $mtd: push_block(br: uint64, bc: uint64, vals: $list[float64]) -> void {
+        $cslf.block_rows.push(br);
+        $cslf.block_cols.push(bc);
+        $cslf.blocks.push(vals);
+    }
+
+    $mtd: get(r: uint64, c: uint64) -> float64 {
+        $var: uint64 br <- r / $cslf.block_r;
+        $var: uint64 bc <- c / $cslf.block_c;
+        $var: uint64 lr <- r % $cslf.block_r;
+        $var: uint64 lc <- c % $cslf.block_c;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.blocks.len()) {
+            $if ($cslf.block_rows[i] == br && $cslf.block_cols[i] == bc) {
+                $var: uint64 idx <- (lr * $cslf.block_c) + lc;
+                $if (idx < $cslf.blocks[i].len()) { $ret $cslf.blocks[i][idx]; }
+            }
+            i <- i + 1;
+        }
+        $ret 0.0;
+    }
+
+    $mtd: nnz_blocks() -> uint64 { $ret $cslf.blocks.len(); }
+}
+
+$struct: _ScipyKdNode {
+    float64 x;
+    float64 y;
+    uint64  id;
+    uint64  left;
+    uint64  right;
+    uint8   axis;
+}
+
+$struct: ScipyKDTree {
+    $list[_ScipyKdNode] nodes;
+    uint64              root;
+}
+
+$impl: ScipyKDTree {
+    $fn: new() -> ScipyKDTree {
+        $ret ScipyKDTree { nodes: [], root: DSA_NIL_U64 };
+    }
+
+    $mtd: insert(x: float64, y: float64, id: uint64) -> void {
+        $var: uint64 nid <- $cslf.nodes.len();
+        $if ($cslf.root == DSA_NIL_U64) {
+            $cslf.nodes.push(_ScipyKdNode { x: x, y: y, id: id, left: DSA_NIL_U64, right: DSA_NIL_U64, axis: 0 });
+            $cslf.root <- nid;
+            $ret;
+        }
+        $var: uint64 cur <- $cslf.root;
+        $while (true) {
+            $var: uint8 ax <- $cslf.nodes[cur].axis;
+            $var: bool go_left <- (ax == 0 && x < $cslf.nodes[cur].x) || (ax == 1 && y < $cslf.nodes[cur].y);
+            $if (go_left) {
+                $if ($cslf.nodes[cur].left == DSA_NIL_U64) {
+                    $cslf.nodes.push(_ScipyKdNode { x: x, y: y, id: id, left: DSA_NIL_U64, right: DSA_NIL_U64, axis: 1 - ax });
+                    $cslf.nodes[cur].left <- nid;
+                    $ret;
+                }
+                cur <- $cslf.nodes[cur].left;
+            } $else {
+                $if ($cslf.nodes[cur].right == DSA_NIL_U64) {
+                    $cslf.nodes.push(_ScipyKdNode { x: x, y: y, id: id, left: DSA_NIL_U64, right: DSA_NIL_U64, axis: 1 - ax });
+                    $cslf.nodes[cur].right <- nid;
+                    $ret;
+                }
+                cur <- $cslf.nodes[cur].right;
+            }
+        }
+    }
+
+    $mtd: query_nearest(qx: float64, qy: float64) -> Option[uint64] {
+        $if ($cslf.nodes.len() == 0) { $ret Option[uint64]::None; }
+        $var: uint64 best_id <- $cslf.nodes[0].id;
+        $var: float64 dx0 <- $cslf.nodes[0].x - qx;
+        $var: float64 dy0 <- $cslf.nodes[0].y - qy;
+        $var: float64 best_d2 <- (dx0 * dx0) + (dy0 * dy0);
+        $var: uint64 i <- 1;
+        $while (i < $cslf.nodes.len()) {
+            $var: float64 dx <- $cslf.nodes[i].x - qx;
+            $var: float64 dy <- $cslf.nodes[i].y - qy;
+            $var: float64 d2 <- (dx * dx) + (dy * dy);
+            $if (d2 < best_d2) {
+                best_d2 <- d2;
+                best_id <- $cslf.nodes[i].id;
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::Some(best_id);
+    }
+
+    $mtd: query_ball_point(qx: float64, qy: float64, r: float64) -> $list[uint64] {
+        $var: float64 r2 <- r * r;
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $var: float64 dx <- $cslf.nodes[i].x - qx;
+            $var: float64 dy <- $cslf.nodes[i].y - qy;
+            $if (((dx * dx) + (dy * dy)) <= r2) { out.push($cslf.nodes[i].id); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.nodes.len(); }
+}
+
+$struct: ScipyDisjointSet {
+    $list[uint64] parent;
+    $list[uint64] sizes;
+    uint64        num_sets;
+}
+
+$impl: ScipyDisjointSet {
+    $fn: new(n: uint64) -> ScipyDisjointSet {
+        $var: $list[uint64] p <- [];
+        $var: $list[uint64] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            p.push(i);
+            s.push(1);
+            i <- i + 1;
+        }
+        $ret ScipyDisjointSet { parent: p, sizes: s, num_sets: n };
+    }
+
+    $mtd: find(x: uint64) -> uint64 {
+        $var: uint64 cur <- x;
+        $while ($cslf.parent[cur] != cur) {
+            $cslf.parent[cur] <- $cslf.parent[$cslf.parent[cur]];
+            cur <- $cslf.parent[cur];
+        }
+        $ret cur;
+    }
+
+    $mtd: merge(a: uint64, b: uint64) -> bool {
+        $var: uint64 ra <- $cslf.find(a);
+        $var: uint64 rb <- $cslf.find(b);
+        $if (ra == rb) { $ret false; }
+        $if ($cslf.sizes[ra] < $cslf.sizes[rb]) {
+            $var: uint64 tmp <- ra;
+            ra <- rb;
+            rb <- tmp;
+        }
+        $cslf.parent[rb] <- ra;
+        $cslf.sizes[ra] <- $cslf.sizes[ra] + $cslf.sizes[rb];
+        $cslf.num_sets <- $cslf.num_sets - 1;
+        $ret true;
+    }
+
+    $mtd: connected(a: uint64, b: uint64) -> bool { $ret $cslf.find(a) == $cslf.find(b); }
+    $mtd: subset_size(x: uint64) -> uint64 { $ret $cslf.sizes[$cslf.find(x)]; }
+    $mtd: n_subsets() -> uint64 { $ret $cslf.num_sets; }
+}
+
+# ============================================================================
+# SECTION 4: PANDAS & PYARROW COLUMNAR STRUCTURES
+# ============================================================================
+
+$struct: PdIndex {
+    $list[str] labels;
+    str        name;
+}
+
+$impl: PdIndex {
+    $fn: new(name: str, labels: $list[str]) -> PdIndex {
+        $ret PdIndex { labels: labels, name: name };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.labels.len(); }
+
+    $mtd: get_loc(label: str) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.labels.len()) {
+            $if ($cslf.labels[i] == label) { $ret Option[uint64]::Some(i); }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: contains(label: str) -> bool {
+        $match: $cslf.get_loc(label) {
+            Option[uint64]::Some(_) => { $ret true; },
+            Option[uint64]::None    => { $ret false; }
+        }
+    }
+}
+
+$struct: PdRangeIndex {
+    int64 start;
+    int64 stop;
+    int64 step;
+}
+
+$impl: PdRangeIndex {
+    $fn: new(start: int64, stop: int64, step: int64 = 1) -> PdRangeIndex {
+        $var: int64 st <- step;
+        $if (st == 0) { st <- 1; }
+        $ret PdRangeIndex { start: start, stop: stop, step: st };
+    }
+
+    $mtd: len() -> uint64 {
+        $if ($cslf.step > 0 && $cslf.start < $cslf.stop) {
+            $ret ((($cslf.stop - $cslf.start - 1) / $cslf.step) + 1) as uint64;
+        }
+        $if ($cslf.step < 0 && $cslf.start > $cslf.stop) {
+            $var: int64 neg_step <- 0 - $cslf.step;
+            $ret ((($cslf.start - $cslf.stop - 1) / neg_step) + 1) as uint64;
+        }
+        $ret 0;
+    }
+
+    $mtd: get_at(idx: uint64) -> Option[int64] {
+        $if (idx >= $cslf.len()) { $ret Option[int64]::None; }
+        $ret Option[int64]::Some($cslf.start + ((idx as int64) * $cslf.step));
+    }
+
+    $mtd: contains(v: int64) -> bool {
+        $if ($cslf.step > 0) {
+            $if (v < $cslf.start || v >= $cslf.stop) { $ret false; }
+            $ret ((v - $cslf.start) % $cslf.step) == 0;
+        }
+        $if (v > $cslf.start || v <= $cslf.stop) { $ret false; }
+        $ret (($cslf.start - v) % (0 - $cslf.step)) == 0;
+    }
+}
+
+$struct: PdMultiIndex {
+    $list[str] level0;
+    $list[str] level1;
+}
+
+$impl: PdMultiIndex {
+    $fn: new() -> PdMultiIndex { $ret PdMultiIndex { level0: [], level1: [] }; }
+
+    $mtd: push_pair(a: str, b: str) -> void {
+        $cslf.level0.push(a);
+        $cslf.level1.push(b);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.level0.len(); }
+
+    $mtd: get_loc(a: str, b: str) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.level0.len()) {
+            $if ($cslf.level0[i] == a && $cslf.level1[i] == b) { $ret Option[uint64]::Some(i); }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: level0_count(a: str) -> uint64 {
+        $var: uint64 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.level0.len()) {
+            $if ($cslf.level0[i] == a) { c <- c + 1; }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+}
+
+$struct: PdCategorical {
+    $list[str]   categories;
+    $list[int32] codes;
+    bool         ordered;
+}
+
+$impl: PdCategorical {
+    $fn: new(ordered: bool = false) -> PdCategorical {
+        $ret PdCategorical { categories: [], codes: [], ordered: ordered };
+    }
+
+    $mtd: append(val: str) -> int32 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.categories.len()) {
+            $if ($cslf.categories[i] == val) {
+                $var: int32 code <- i as int32;
+                $cslf.codes.push(code);
+                $ret code;
+            }
+            i <- i + 1;
+        }
+        $var: int32 nc <- $cslf.categories.len() as int32;
+        $cslf.categories.push(val);
+        $cslf.codes.push(nc);
+        $ret nc;
+    }
+
+    $mtd: get_at(idx: uint64) -> Option[str] {
+        $if (idx >= $cslf.codes.len()) { $ret Option[str]::None; }
+        $var: int32 c <- $cslf.codes[idx];
+        $if (c < 0) { $ret Option[str]::None; }
+        $ret Option[str]::Some($cslf.categories[c as uint64]);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.codes.len(); }
+    $mtd: n_categories() -> uint64 { $ret $cslf.categories.len(); }
+}
+
+$struct: PdSeriesF64 {
+    $list[str]     labels;
+    $list[float64] values;
+    $list[bool]    valid;
+}
+
+$impl: PdSeriesF64 {
+    $fn: new() -> PdSeriesF64 {
+        $ret PdSeriesF64 { labels: [], values: [], valid: [] };
+    }
+
+    $mtd: push(label: str, val: float64) -> void {
+        $cslf.labels.push(label);
+        $cslf.values.push(val);
+        $cslf.valid.push(true);
+    }
+
+    $mtd: push_null(label: str) -> void {
+        $cslf.labels.push(label);
+        $cslf.values.push(0.0);
+        $cslf.valid.push(false);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.values.len(); }
+
+    $mtd: count_valid() -> uint64 {
+        $var: uint64 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.valid.len()) {
+            $if ($cslf.valid[i]) { c <- c + 1; }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+
+    $mtd: sum() -> float64 {
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.values.len()) {
+            $if ($cslf.valid[i]) { acc <- acc + $cslf.values[i]; }
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: mean() -> Option[float64] {
+        $var: uint64 cnt <- $cslf.count_valid();
+        $if (cnt == 0) { $ret Option[float64]::None; }
+        $ret Option[float64]::Some($cslf.sum() / (cnt as float64));
+    }
+}
+
+$struct: PdDataFrame {
+    $list[str]            col_names;
+    $list[$list[float64]] cols;
+    uint64                row_count;
+}
+
+$impl: PdDataFrame {
+    $fn: new() -> PdDataFrame {
+        $ret PdDataFrame { col_names: [], cols: [], row_count: 0 };
+    }
+
+    $mtd: add_column(name: str, data: $list[float64]) -> void {
+        $cslf.col_names.push(name);
+        $cslf.cols.push(data);
+        $if (data.len() > $cslf.row_count) { $cslf.row_count <- data.len(); }
+    }
+
+    $mtd: col_index(name: str) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.col_names.len()) {
+            $if ($cslf.col_names[i] == name) { $ret Option[uint64]::Some(i); }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: get_cell(col_name: str, row: uint64) -> Option[float64] {
+        $match: $cslf.col_index(col_name) {
+            Option[uint64]::Some(ci) => {
+                $if (row < $cslf.cols[ci].len()) { $ret Option[float64]::Some($cslf.cols[ci][row]); }
+                $ret Option[float64]::None;
+            },
+            Option[uint64]::None => { $ret Option[float64]::None; }
+        }
+    }
+
+    $mtd: col_sum(col_name: str) -> float64 {
+        $match: $cslf.col_index(col_name) {
+            Option[uint64]::Some(ci) => {
+                $var: float64 acc <- 0.0;
+                $var: uint64 i <- 0;
+                $while (i < $cslf.cols[ci].len()) {
+                    acc <- acc + $cslf.cols[ci][i];
+                    i <- i + 1;
+                }
+                $ret acc;
+            },
+            Option[uint64]::None => { $ret 0.0; }
+        }
+    }
+
+    $mtd: nrows() -> uint64 { $ret $cslf.row_count; }
+    $mtd: ncols() -> uint64 { $ret $cslf.col_names.len(); }
+}
+
+$struct: ArrowBitBuffer {
+    $list[uint64] words;
+    uint64        bit_len;
+}
+
+$impl: ArrowBitBuffer {
+    $fn: new(bit_len: uint64) -> ArrowBitBuffer {
+        $var: uint64 nw <- (bit_len + 63) / 64;
+        $var: $list[uint64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < nw) { w.push(0); i <- i + 1; }
+        $ret ArrowBitBuffer { words: w, bit_len: bit_len };
+    }
+
+    $mtd: set_bit(idx: uint64) -> void {
+        $if (idx >= $cslf.bit_len) { $ret; }
+        $var: uint64 wi <- idx / 64;
+        $var: uint64 bi <- idx % 64;
+        $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) << bi);
+    }
+
+    $mtd: clear_bit(idx: uint64) -> void {
+        $if (idx >= $cslf.bit_len) { $ret; }
+        $var: uint64 wi <- idx / 64;
+        $var: uint64 bi <- idx % 64;
+        $cslf.words[wi] <- $cslf.words[wi] & (~((1 as uint64) << bi));
+    }
+
+    $mtd: get_bit(idx: uint64) -> bool {
+        $if (idx >= $cslf.bit_len) { $ret false; }
+        $var: uint64 wi <- idx / 64;
+        $var: uint64 bi <- idx % 64;
+        $ret (($cslf.words[wi] >> bi) & 1) == 1;
+    }
+
+    $mtd: popcount() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            total <- total + _pyext_popcnt_u64($cslf.words[i]);
+            i <- i + 1;
+        }
+        $ret total;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.bit_len; }
+}
+
+$struct: ArrowChunkedArray {
+    $list[$list[int64]] chunks;
+    uint64              total_len;
+}
+
+$impl: ArrowChunkedArray {
+    $fn: new() -> ArrowChunkedArray {
+        $ret ArrowChunkedArray { chunks: [], total_len: 0 };
+    }
+
+    $mtd: append_chunk(chunk: $list[int64]) -> void {
+        $cslf.total_len <- $cslf.total_len + chunk.len();
+        $cslf.chunks.push(chunk);
+    }
+
+    $mtd: get(idx: uint64) -> Option[int64] {
+        $var: uint64 rem <- idx;
+        $var: uint64 ci <- 0;
+        $while (ci < $cslf.chunks.len()) {
+            $if (rem < $cslf.chunks[ci].len()) {
+                $ret Option[int64]::Some($cslf.chunks[ci][rem]);
+            }
+            rem <- rem - $cslf.chunks[ci].len();
+            ci <- ci + 1;
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.total_len; }
+    $mtd: num_chunks() -> uint64 { $ret $cslf.chunks.len(); }
+}
+
+# ============================================================================
+# SECTION 5: PYTHON DS ECOSYSTEM EXTENDED CONTAINERS
+# ============================================================================
+
+$struct: PyHeapDict {
+    $list[uint64] keys;
+    $list[int64]  prios;
+}
+
+$impl: PyHeapDict {
+    $fn: new() -> PyHeapDict { $ret PyHeapDict { keys: [], prios: [] }; }
+
+    $mtd: _swap(i: uint64, j: uint64) -> void {
+        $var: uint64 tk <- $cslf.keys[i];
+        $var: int64 tp <- $cslf.prios[i];
+        $cslf.keys[i] <- $cslf.keys[j];
+        $cslf.prios[i] <- $cslf.prios[j];
+        $cslf.keys[j] <- tk;
+        $cslf.prios[j] <- tp;
+    }
+
+    $mtd: _sift_up(idx: uint64) -> void {
+        $var: uint64 i <- idx;
+        $while (i > 0) {
+            $var: uint64 p <- (i - 1) / 2;
+            $if ($cslf.prios[i] < $cslf.prios[p]) {
+                $cslf._swap(i, p);
+                i <- p;
+            } $else { $ret; }
+        }
+    }
+
+    $mtd: _sift_down(idx: uint64) -> void {
+        $var: uint64 n <- $cslf.keys.len();
+        $var: uint64 i <- idx;
+        $while (true) {
+            $var: uint64 l <- (2 * i) + 1;
+            $var: uint64 r <- l + 1;
+            $var: uint64 sm <- i;
+            $if (l < n && $cslf.prios[l] < $cslf.prios[sm]) { sm <- l; }
+            $if (r < n && $cslf.prios[r] < $cslf.prios[sm]) { sm <- r; }
+            $if (sm == i) { $ret; }
+            $cslf._swap(i, sm);
+            i <- sm;
+        }
+    }
+
+    $mtd: set(key: uint64, prio: int64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == key) {
+                $var: int64 old <- $cslf.prios[i];
+                $cslf.prios[i] <- prio;
+                $if (prio < old) { $cslf._sift_up(i); } $else { $cslf._sift_down(i); }
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.keys.push(key);
+        $cslf.prios.push(prio);
+        $cslf._sift_up($cslf.keys.len() - 1);
+    }
+
+    $mtd: pop_min_key() -> Option[uint64] {
+        $if ($cslf.keys.len() == 0) { $ret Option[uint64]::None; }
+        $var: uint64 out <- $cslf.keys[0];
+        $var: uint64 last <- $cslf.keys.len() - 1;
+        $cslf.keys[0] <- $cslf.keys[last];
+        $cslf.prios[0] <- $cslf.prios[last];
+        $cslf.keys.pop();
+        $cslf.prios.pop();
+        $if ($cslf.keys.len() > 0) { $cslf._sift_down(0); }
+        $ret Option[uint64]::Some(out);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.keys.len(); }
+}
+
+$struct: _PyAvlNode {
+    int64  key;
+    int64  val;
+    uint64 left;
+    uint64 right;
+    int32  height;
+}
+
+$struct: PyFastAvlTree {
+    $list[_PyAvlNode] nodes;
+    uint64            root;
+    uint64            size_len;
+}
+
+$impl: PyFastAvlTree {
+    $fn: new() -> PyFastAvlTree {
+        $ret PyFastAvlTree { nodes: [], root: DSA_NIL_U64, size_len: 0 };
+    }
+
+    $mtd: _h(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[idx].height;
+    }
+
+    $mtd: _update_h(idx: uint64) -> void {
+        $var: int32 hl <- $cslf._h($cslf.nodes[idx].left);
+        $var: int32 hr <- $cslf._h($cslf.nodes[idx].right);
+        $if (hl > hr) { $cslf.nodes[idx].height <- hl + 1; } $else { $cslf.nodes[idx].height <- hr + 1; }
+    }
+
+    $mtd: _rot_right(y: uint64) -> uint64 {
+        $var: uint64 x <- $cslf.nodes[y].left;
+        $var: uint64 t2 <- $cslf.nodes[x].right;
+        $cslf.nodes[x].right <- y;
+        $cslf.nodes[y].left <- t2;
+        $cslf._update_h(y);
+        $cslf._update_h(x);
+        $ret x;
+    }
+
+    $mtd: _rot_left(x: uint64) -> uint64 {
+        $var: uint64 y <- $cslf.nodes[x].right;
+        $var: uint64 t2 <- $cslf.nodes[y].left;
+        $cslf.nodes[y].left <- x;
+        $cslf.nodes[x].right <- t2;
+        $cslf._update_h(x);
+        $cslf._update_h(y);
+        $ret y;
+    }
+
+    $mtd: _insert_rec(node: uint64, key: int64, val: int64) -> uint64 {
+        $if (node == DSA_NIL_U64) {
+            $var: uint64 nid <- $cslf.nodes.len();
+            $cslf.nodes.push(_PyAvlNode { key: key, val: val, left: DSA_NIL_U64, right: DSA_NIL_U64, height: 1 });
+            $cslf.size_len <- $cslf.size_len + 1;
+            $ret nid;
+        }
+        $if (key < $cslf.nodes[node].key) {
+            $cslf.nodes[node].left <- $cslf._insert_rec($cslf.nodes[node].left, key, val);
+        } $else {
+            $if (key > $cslf.nodes[node].key) {
+                $cslf.nodes[node].right <- $cslf._insert_rec($cslf.nodes[node].right, key, val);
+            } $else {
+                $cslf.nodes[node].val <- val;
+                $ret node;
+            }
+        }
+        $cslf._update_h(node);
+        $var: int32 bf <- $cslf._h($cslf.nodes[node].left) - $cslf._h($cslf.nodes[node].right);
+        $if (bf > 1 && key < $cslf.nodes[$cslf.nodes[node].left].key) { $ret $cslf._rot_right(node); }
+        $if (bf < -1 && key > $cslf.nodes[$cslf.nodes[node].right].key) { $ret $cslf._rot_left(node); }
+        $if (bf > 1 && key > $cslf.nodes[$cslf.nodes[node].left].key) {
+            $cslf.nodes[node].left <- $cslf._rot_left($cslf.nodes[node].left);
+            $ret $cslf._rot_right(node);
+        }
+        $if (bf < -1 && key < $cslf.nodes[$cslf.nodes[node].right].key) {
+            $cslf.nodes[node].right <- $cslf._rot_right($cslf.nodes[node].right);
+            $ret $cslf._rot_left(node);
+        }
+        $ret node;
+    }
+
+    $mtd: insert(key: int64, val: int64) -> void {
+        $cslf.root <- $cslf._insert_rec($cslf.root, key, val);
+    }
+
+    $mtd: get(key: int64) -> Option[int64] {
+        $var: uint64 cur <- $cslf.root;
+        $while (cur != DSA_NIL_U64) {
+            $if (key == $cslf.nodes[cur].key) { $ret Option[int64]::Some($cslf.nodes[cur].val); }
+            $if (key < $cslf.nodes[cur].key) { cur <- $cslf.nodes[cur].left; } $else { cur <- $cslf.nodes[cur].right; }
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+}
+
+$struct: _PyRbNode {
+    int64  key;
+    int64  val;
+    uint64 left;
+    uint64 right;
+    bool   is_red;
+}
+
+$struct: PyFastRBTree {
+    $list[_PyRbNode] nodes;
+    uint64           root;
+    uint64           size_len;
+}
+
+$impl: PyFastRBTree {
+    $fn: new() -> PyFastRBTree {
+        $ret PyFastRBTree { nodes: [], root: DSA_NIL_U64, size_len: 0 };
+    }
+
+    $mtd: _is_red(idx: uint64) -> bool {
+        $if (idx == DSA_NIL_U64) { $ret false; }
+        $ret $cslf.nodes[idx].is_red;
+    }
+
+    $mtd: _rot_left(h: uint64) -> uint64 {
+        $var: uint64 x <- $cslf.nodes[h].right;
+        $cslf.nodes[h].right <- $cslf.nodes[x].left;
+        $cslf.nodes[x].left <- h;
+        $cslf.nodes[x].is_red <- $cslf.nodes[h].is_red;
+        $cslf.nodes[h].is_red <- true;
+        $ret x;
+    }
+
+    $mtd: _rot_right(h: uint64) -> uint64 {
+        $var: uint64 x <- $cslf.nodes[h].left;
+        $cslf.nodes[h].left <- $cslf.nodes[x].right;
+        $cslf.nodes[x].right <- h;
+        $cslf.nodes[x].is_red <- $cslf.nodes[h].is_red;
+        $cslf.nodes[h].is_red <- true;
+        $ret x;
+    }
+
+    $mtd: _flip_colors(h: uint64) -> void {
+        $cslf.nodes[h].is_red <- true;
+        $cslf.nodes[$cslf.nodes[h].left].is_red <- false;
+        $cslf.nodes[$cslf.nodes[h].right].is_red <- false;
+    }
+
+    $mtd: _put(h_in: uint64, key: int64, val: int64) -> uint64 {
+        $if (h_in == DSA_NIL_U64) {
+            $var: uint64 nid <- $cslf.nodes.len();
+            $cslf.nodes.push(_PyRbNode { key: key, val: val, left: DSA_NIL_U64, right: DSA_NIL_U64, is_red: true });
+            $cslf.size_len <- $cslf.size_len + 1;
+            $ret nid;
+        }
+        $var: uint64 h <- h_in;
+        $if (key < $cslf.nodes[h].key) {
+            $cslf.nodes[h].left <- $cslf._put($cslf.nodes[h].left, key, val);
+        } $else {
+            $if (key > $cslf.nodes[h].key) {
+                $cslf.nodes[h].right <- $cslf._put($cslf.nodes[h].right, key, val);
+            } $else {
+                $cslf.nodes[h].val <- val;
+            }
+        }
+        $if ($cslf._is_red($cslf.nodes[h].right) && !$cslf._is_red($cslf.nodes[h].left)) { h <- $cslf._rot_left(h); }
+        $if ($cslf._is_red($cslf.nodes[h].left) && $cslf._is_red($cslf.nodes[$cslf.nodes[h].left].left)) { h <- $cslf._rot_right(h); }
+        $if ($cslf._is_red($cslf.nodes[h].left) && $cslf._is_red($cslf.nodes[h].right)) { $cslf._flip_colors(h); }
+        $ret h;
+    }
+
+    $mtd: insert(key: int64, val: int64) -> void {
+        $cslf.root <- $cslf._put($cslf.root, key, val);
+        $cslf.nodes[$cslf.root].is_red <- false;
+    }
+
+    $mtd: get(key: int64) -> Option[int64] {
+        $var: uint64 cur <- $cslf.root;
+        $while (cur != DSA_NIL_U64) {
+            $if (key == $cslf.nodes[cur].key) { $ret Option[int64]::Some($cslf.nodes[cur].val); }
+            $if (key < $cslf.nodes[cur].key) { cur <- $cslf.nodes[cur].left; } $else { cur <- $cslf.nodes[cur].right; }
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+}
+
+$struct: _PyTrieNode {
+    $list[uint8]  edge_ch;
+    $list[uint64] edge_to;
+    int64         term_id;
+}
+
+$struct: PyMarisaTrie {
+    $list[_PyTrieNode] nodes;
+    uint64             key_count;
+}
+
+$impl: PyMarisaTrie {
+    $fn: new() -> PyMarisaTrie {
+        $var: $list[_PyTrieNode] ns <- [_PyTrieNode { edge_ch: [], edge_to: [], term_id: -1 }];
+        $ret PyMarisaTrie { nodes: ns, key_count: 0 };
+    }
+
+    $mtd: insert(word: str) -> uint64 {
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < word.len()) {
+            $var: uint8 ch <- word.byte_at(i);
+            $var: uint64 nxt <- DSA_NIL_U64;
+            $var: uint64 e <- 0;
+            $while (e < $cslf.nodes[cur].edge_ch.len()) {
+                $if ($cslf.nodes[cur].edge_ch[e] == ch) { nxt <- $cslf.nodes[cur].edge_to[e]; }
+                e <- e + 1;
+            }
+            $if (nxt == DSA_NIL_U64) {
+                nxt <- $cslf.nodes.len();
+                $cslf.nodes.push(_PyTrieNode { edge_ch: [], edge_to: [], term_id: -1 });
+                $cslf.nodes[cur].edge_ch.push(ch);
+                $cslf.nodes[cur].edge_to.push(nxt);
+            }
+            cur <- nxt;
+            i <- i + 1;
+        }
+        $if ($cslf.nodes[cur].term_id < 0) {
+            $var: uint64 id <- $cslf.key_count;
+            $cslf.nodes[cur].term_id <- id as int64;
+            $cslf.key_count <- $cslf.key_count + 1;
+            $ret id;
+        }
+        $ret $cslf.nodes[cur].term_id as uint64;
+    }
+
+    $mtd: lookup(word: str) -> Option[uint64] {
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < word.len()) {
+            $var: uint8 ch <- word.byte_at(i);
+            $var: uint64 nxt <- DSA_NIL_U64;
+            $var: uint64 e <- 0;
+            $while (e < $cslf.nodes[cur].edge_ch.len()) {
+                $if ($cslf.nodes[cur].edge_ch[e] == ch) { nxt <- $cslf.nodes[cur].edge_to[e]; }
+                e <- e + 1;
+            }
+            $if (nxt == DSA_NIL_U64) { $ret Option[uint64]::None; }
+            cur <- nxt;
+            i <- i + 1;
+        }
+        $if ($cslf.nodes[cur].term_id < 0) { $ret Option[uint64]::None; }
+        $ret Option[uint64]::Some($cslf.nodes[cur].term_id as uint64);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.key_count; }
+}
+
+$struct: PyDoubleArrayTrie {
+    $list[int64] base;
+    $list[int64] check;
+    $list[bool]  is_term;
+    uint64       key_count;
+}
+
+$impl: PyDoubleArrayTrie {
+    $fn: new(init_cap: uint64 = 512) -> PyDoubleArrayTrie {
+        $var: $list[int64] b <- [];
+        $var: $list[int64] c <- [];
+        $var: $list[bool] t <- [];
+        $var: uint64 i <- 0;
+        $while (i < init_cap) {
+            b.push(0);
+            c.push(-1);
+            t.push(false);
+            i <- i + 1;
+        }
+        b[0] <- 1;
+        c[0] <- 0;
+        $ret PyDoubleArrayTrie { base: b, check: c, is_term: t, key_count: 0 };
+    }
+
+    $mtd: _ensure(idx: uint64) -> void {
+        $while ($cslf.base.len() <= idx) {
+            $cslf.base.push(0);
+            $cslf.check.push(-1);
+            $cslf.is_term.push(false);
+        }
+    }
+
+    $mtd: insert(word: str) -> void {
+        $var: uint64 state <- 0;
+        $var: uint64 i <- 0;
+        $while (i < word.len()) {
+            $var: uint64 code <- (word.byte_at(i) as uint64) + 1;
+            $if ($cslf.base[state] <= 0) { $cslf.base[state] <- (state as int64) + 1; }
+            $var: uint64 nxt <- ($cslf.base[state] as uint64) + code;
+            $cslf._ensure(nxt);
+            $if ($cslf.check[nxt] == -1) {
+                $cslf.check[nxt] <- state as int64;
+                $cslf.base[nxt] <- (nxt as int64) + 1;
+            } $else {
+                $if ($cslf.check[nxt] != (state as int64)) {
+                    $var: uint64 probe <- $cslf.base.len();
+                    $cslf._ensure(probe + code);
+                    $cslf.check[probe + code] <- state as int64;
+                    $cslf.base[probe + code] <- (probe + code) as int64 + 1;
+                    nxt <- probe + code;
+                }
+            }
+            state <- nxt;
+            i <- i + 1;
+        }
+        $if (!$cslf.is_term[state]) {
+            $cslf.is_term[state] <- true;
+            $cslf.key_count <- $cslf.key_count + 1;
+        }
+    }
+
+    $mtd: contains(word: str) -> bool {
+        $var: uint64 state <- 0;
+        $var: uint64 i <- 0;
+        $while (i < word.len()) {
+            $var: uint64 code <- (word.byte_at(i) as uint64) + 1;
+            $if ($cslf.base[state] <= 0) { $ret false; }
+            $var: uint64 nxt <- ($cslf.base[state] as uint64) + code;
+            $if (nxt >= $cslf.check.len() || $cslf.check[nxt] != (state as int64)) { $ret false; }
+            state <- nxt;
+            i <- i + 1;
+        }
+        $ret $cslf.is_term[state];
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.key_count; }
+}
+
+$struct: _PyBloomSlice {
+    $list[uint64] words;
+    uint64        bit_cap;
+    uint64        item_cap;
+    uint64        count;
+    uint64        seed;
+}
+
+$struct: PyScalableBloomFilter {
+    $list[_PyBloomSlice] slices;
+    uint64               total_items;
+}
+
+$impl: PyScalableBloomFilter {
+    $fn: _make_slice(bit_cap: uint64, item_cap: uint64, seed: uint64) -> _PyBloomSlice {
+        $var: uint64 nw <- (bit_cap + 63) / 64;
+        $var: $list[uint64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < nw) { w.push(0); i <- i + 1; }
+        $ret _PyBloomSlice { words: w, bit_cap: nw * 64, item_cap: item_cap, count: 0, seed: seed };
+    }
+
+    $fn: new(init_cap: uint64 = 64) -> PyScalableBloomFilter {
+        $var: _PyBloomSlice s0 <- PyScalableBloomFilter::_make_slice(init_cap * 10, init_cap, 0x9E3779B97F4A7C15);
+        $ret PyScalableBloomFilter { slices: [s0], total_items: 0 };
+    }
+
+    $mtd: add(item: uint64) -> void {
+        $var: uint64 last <- $cslf.slices.len() - 1;
+        $if ($cslf.slices[last].count >= $cslf.slices[last].item_cap) {
+            $var: uint64 ncap <- $cslf.slices[last].item_cap * 2;
+            $var: _PyBloomSlice ns <- PyScalableBloomFilter::_make_slice(ncap * 10, ncap, $cslf.slices[last].seed + 0x517CC1B727220A95);
+            $cslf.slices.push(ns);
+            last <- $cslf.slices.len() - 1;
+        }
+        $var: SplitMix64Hasher h1 <- SplitMix64Hasher::new($cslf.slices[last].seed);
+        $var: uint64 a <- h1.hash_u64(item);
+        $var: uint64 b <- h1.hash_u64(item ^ 0xBF58476D1CE4E5B9);
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $var: uint64 bit <- (a + (k * b)) % $cslf.slices[last].bit_cap;
+            $cslf.slices[last].words[bit / 64] <- $cslf.slices[last].words[bit / 64] | ((1 as uint64) << (bit % 64));
+            k <- k + 1;
+        }
+        $cslf.slices[last].count <- $cslf.slices[last].count + 1;
+        $cslf.total_items <- $cslf.total_items + 1;
+    }
+
+    $mtd: contains(item: uint64) -> bool {
+        $var: uint64 si <- 0;
+        $while (si < $cslf.slices.len()) {
+            $var: SplitMix64Hasher h1 <- SplitMix64Hasher::new($cslf.slices[si].seed);
+            $var: uint64 a <- h1.hash_u64(item);
+            $var: uint64 b <- h1.hash_u64(item ^ 0xBF58476D1CE4E5B9);
+            $var: bool all_set <- true;
+            $var: uint64 k <- 0;
+            $while (k < 4) {
+                $var: uint64 bit <- (a + (k * b)) % $cslf.slices[si].bit_cap;
+                $if ((($cslf.slices[si].words[bit / 64] >> (bit % 64)) & 1) == 0) { all_set <- false; }
+                k <- k + 1;
+            }
+            $if (all_set) { $ret true; }
+            si <- si + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: num_slices() -> uint64 { $ret $cslf.slices.len(); }
+    $mtd: len() -> uint64 { $ret $cslf.total_items; }
+}
+
+$struct: PyMinHash {
+    $list[uint64] sigs;
+    $list[uint64] seeds;
+}
+
+$impl: PyMinHash {
+    $fn: new(num_perm: uint64 = 64) -> PyMinHash {
+        $var: $list[uint64] sg <- [];
+        $var: $list[uint64] sd <- [];
+        $var: SplitMix64Hasher rng <- SplitMix64Hasher::new(0x243F6A8885A308D3);
+        $var: uint64 i <- 0;
+        $while (i < num_perm) {
+            sg.push(DSA_NIL_U64);
+            sd.push(rng.next_u64());
+            i <- i + 1;
+        }
+        $ret PyMinHash { sigs: sg, seeds: sd };
+    }
+
+    $mtd: update(item: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.sigs.len()) {
+            $var: SplitMix64Hasher h <- SplitMix64Hasher::new($cslf.seeds[i]);
+            $var: uint64 hv <- h.hash_u64(item);
+            $if (hv < $cslf.sigs[i]) { $cslf.sigs[i] <- hv; }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: jaccard(other: PyMinHash) -> float64 {
+        $if ($cslf.sigs.len() == 0) { $ret 0.0; }
+        $var: uint64 matches <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.sigs.len() && i < other.sigs.len()) {
+            $if ($cslf.sigs[i] == other.sigs[i]) { matches <- matches + 1; }
+            i <- i + 1;
+        }
+        $ret (matches as float64) / ($cslf.sigs.len() as float64);
+    }
+}
+
+$struct: PyHyperLogLogPlusPlus {
+    $list[uint8]     regs;
+    uint64           p_bits;
+    uint64           m_regs;
+    SplitMix64Hasher hasher;
+}
+
+$impl: PyHyperLogLogPlusPlus {
+    $fn: new(p_bits: uint64 = 8) -> PyHyperLogLogPlusPlus {
+        $var: uint64 p <- p_bits;
+        $if (p < 4) { p <- 4; }
+        $if (p > 14) { p <- 14; }
+        $var: uint64 m <- (1 as uint64) << p;
+        $var: $list[uint8] r <- [];
+        $var: uint64 i <- 0;
+        $while (i < m) { r.push(0); i <- i + 1; }
+        $ret PyHyperLogLogPlusPlus { regs: r, p_bits: p, m_regs: m, hasher: SplitMix64Hasher::new(0x13198A2E03707344) };
+    }
+
+    $mtd: add(item: uint64) -> void {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(item);
+        $var: uint64 idx <- hv >> (64 - $cslf.p_bits);
+        $var: uint64 w <- hv << $cslf.p_bits;
+        $var: uint8 rho <- (_pyext_clz_u64(w) + 1) as uint8;
+        $if (rho > $cslf.regs[idx]) { $cslf.regs[idx] <- rho; }
+    }
+
+    $mtd: count() -> float64 {
+        $var: float64 z <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.m_regs) {
+            z <- z + _pyext_pow2_neg($cslf.regs[i]);
+            i <- i + 1;
+        }
+        $var: float64 m_f <- $cslf.m_regs as float64;
+        $var: float64 alpha <- 0.7213 / (1.0 + (1.079 / m_f));
+        $ret (alpha * m_f * m_f) / z;
+    }
+}
+
+$struct: _PyLruNode {
+    uint64 key;
+    int64  val;
+    uint64 prev;
+    uint64 next;
+    bool   alive;
+}
+
+$struct: PyLruDict {
+    $list[_PyLruNode] nodes;
+    uint64            head;
+    uint64            tail;
+    uint64            capacity;
+    uint64            size_len;
+}
+
+$impl: PyLruDict {
+    $fn: new(capacity: uint64 = 16) -> PyLruDict {
+        $var: uint64 cap <- capacity;
+        $if (cap < 1) { cap <- 1; }
+        $ret PyLruDict { nodes: [], head: DSA_NIL_U64, tail: DSA_NIL_U64, capacity: cap, size_len: 0 };
+    }
+
+    $mtd: _unlink(idx: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[idx].prev;
+        $var: uint64 n <- $cslf.nodes[idx].next;
+        $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.head <- n; }
+        $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.tail <- p; }
+        $cslf.nodes[idx].prev <- DSA_NIL_U64;
+        $cslf.nodes[idx].next <- DSA_NIL_U64;
+    }
+
+    $mtd: _push_front(idx: uint64) -> void {
+        $cslf.nodes[idx].prev <- DSA_NIL_U64;
+        $cslf.nodes[idx].next <- $cslf.head;
+        $if ($cslf.head != DSA_NIL_U64) { $cslf.nodes[$cslf.head].prev <- idx; } $else { $cslf.tail <- idx; }
+        $cslf.head <- idx;
+    }
+
+    $mtd: _find(key: uint64) -> uint64 {
+        $var: uint64 cur <- $cslf.head;
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].alive && $cslf.nodes[cur].key == key) { $ret cur; }
+            cur <- $cslf.nodes[cur].next;
+        }
+        $ret DSA_NIL_U64;
+    }
+
+    $mtd: get(key: uint64) -> Option[int64] {
+        $var: uint64 idx <- $cslf._find(key);
+        $if (idx == DSA_NIL_U64) { $ret Option[int64]::None; }
+        $cslf._unlink(idx);
+        $cslf._push_front(idx);
+        $ret Option[int64]::Some($cslf.nodes[idx].val);
+    }
+
+    $mtd: set(key: uint64, val: int64) -> void {
+        $var: uint64 idx <- $cslf._find(key);
+        $if (idx != DSA_NIL_U64) {
+            $cslf.nodes[idx].val <- val;
+            $cslf._unlink(idx);
+            $cslf._push_front(idx);
+            $ret;
+        }
+        $if ($cslf.size_len >= $cslf.capacity && $cslf.tail != DSA_NIL_U64) {
+            $var: uint64 ev <- $cslf.tail;
+            $cslf._unlink(ev);
+            $cslf.nodes[ev].alive <- false;
+            $cslf.size_len <- $cslf.size_len - 1;
+        }
+        $var: uint64 nid <- $cslf.nodes.len();
+        $cslf.nodes.push(_PyLruNode { key: key, val: val, prev: DSA_NIL_U64, next: DSA_NIL_U64, alive: true });
+        $cslf._push_front(nid);
+        $cslf.size_len <- $cslf.size_len + 1;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+}
+
+$struct: PyCIMultiDict {
+    $list[str] raw_keys;
+    $list[str] lower_keys;
+    $list[str] vals;
+}
+
+$impl: PyCIMultiDict {
+    $fn: new() -> PyCIMultiDict {
+        $ret PyCIMultiDict { raw_keys: [], lower_keys: [], vals: [] };
+    }
+
+    $mtd: add(key: str, val: str) -> void {
+        $cslf.raw_keys.push(key);
+        $cslf.lower_keys.push(_pyext_tolower_str(key));
+        $cslf.vals.push(val);
+    }
+
+    $mtd: get_all(key: str) -> $list[str] {
+        $var: str lk <- _pyext_tolower_str(key);
+        $var: $list[str] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.lower_keys.len()) {
+            $if ($cslf.lower_keys[i] == lk) { out.push($cslf.vals[i]); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: get_first(key: str) -> Option[str] {
+        $var: str lk <- _pyext_tolower_str(key);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.lower_keys.len()) {
+            $if ($cslf.lower_keys[i] == lk) { $ret Option[str]::Some($cslf.vals[i]); }
+            i <- i + 1;
+        }
+        $ret Option[str]::None;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.vals.len(); }
+}
+
+$struct: _PyChainLayer {
+    $list[str]   keys;
+    $list[int64] vals;
+}
+
+$struct: PyExtChainMap {
+    $list[_PyChainLayer] layers;
+}
+
+$impl: PyExtChainMap {
+    $fn: new() -> PyExtChainMap {
+        $ret PyExtChainMap { layers: [_PyChainLayer { keys: [], vals: [] }] };
+    }
+
+    $mtd: new_child() -> void {
+        $var: $list[_PyChainLayer] nl <- [_PyChainLayer { keys: [], vals: [] }];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.layers.len()) {
+            nl.push($cslf.layers[i]);
+            i <- i + 1;
+        }
+        $cslf.layers <- nl;
+    }
+
+    $mtd: set_top(key: str, val: int64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.layers[0].keys.len()) {
+            $if ($cslf.layers[0].keys[i] == key) {
+                $cslf.layers[0].vals[i] <- val;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.layers[0].keys.push(key);
+        $cslf.layers[0].vals.push(val);
+    }
+
+    $mtd: get(key: str) -> Option[int64] {
+        $var: uint64 li <- 0;
+        $while (li < $cslf.layers.len()) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.layers[li].keys.len()) {
+                $if ($cslf.layers[li].keys[i] == key) { $ret Option[int64]::Some($cslf.layers[li].vals[i]); }
+                i <- i + 1;
+            }
+            li <- li + 1;
+        }
+        $ret Option[int64]::None;
+    }
+
+    $mtd: depth() -> uint64 { $ret $cslf.layers.len(); }
+}
+
+# ============================================================================
+# SECTION 6: SMOKE TEST
+# ============================================================================
+
+$fn: ecosystem_python_ecosystem_ext_smoke_test() -> bool {
+    $var: NxGraph g <- NxGraph::new();
+    g.add_edge(1, 2, 1.0);
+    g.add_edge(2, 3, 2.0);
+    g.add_node(4);
+    $var: bool nx_ok <- g.number_of_nodes() == 4 && g.connected_components_count() == 2;
+
+    $var: NxDiGraph dg <- NxDiGraph::new();
+    dg.add_edge(1, 2, 1.0);
+    dg.add_edge(2, 3, 1.0);
+    $var: bool dg_ok <- dg.topological_sort().len() == 3;
+
+    $var: ScipyCsrMatrix csr <- ScipyCsrMatrix::from_triplets(2, 2, [0, 1], [0, 1], [3.0, 4.0]);
+    $var: $list[float64] mv <- csr.matvec([2.0, 5.0]);
+    $var: bool sp_ok <- mv[0] == 6.0 && mv[1] == 20.0;
+
+    $var: ScipyDisjointSet dsu <- ScipyDisjointSet::new(5);
+    dsu.merge(0, 1);
+    dsu.merge(1, 2);
+    $var: bool dsu_ok <- dsu.connected(0, 2) && dsu.n_subsets() == 3;
+
+    $var: PdRangeIndex ri <- PdRangeIndex::new(0, 10, 2);
+    $var: ArrowBitBuffer bb <- ArrowBitBuffer::new(128);
+    bb.set_bit(3);
+    bb.set_bit(65);
+    $var: bool col_ok <- ri.len() == 5 && bb.popcount() == 2;
+
+    $var: PyFastAvlTree avl <- PyFastAvlTree::new();
+    avl.insert(10, 100);
+    avl.insert(5, 50);
+    avl.insert(20, 200);
+    $var: PyLruDict lru <- PyLruDict::new(2);
+    lru.set(1, 10);
+    lru.set(2, 20);
+    lru.set(3, 30);
+    $var: bool ds_ok <- avl.len() == 3 && lru.len() == 2;
+
+    $ret nx_ok && dg_ok && sp_ok && dsu_ok && col_ok && ds_ok;
+}
+
+$export: $all;

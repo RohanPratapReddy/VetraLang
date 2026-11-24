@@ -1,0 +1,502 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT C <stdlib.h> & C++ <ranges>/<algorithm> PARITY
+# (polyglot/c_cpp_algo.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§41, §45.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: CCppDiv32 {
+    int32 quot;
+    int32 rem;
+}
+
+$struct: CCppDiv64 {
+    int64 quot;
+    int64 rem;
+}
+
+$fn: _ccpp_swap_i64(xs: &mut $list[int64], i: uint64, j: uint64) -> void {
+    $if (i != j) {
+        $var: int64 tmp <- xs[i];
+        xs[i] <- xs[j];
+        xs[j] <- tmp;
+    }
+}
+
+$fn: _ccpp_sift_down_cmp(xs: &mut $list[int64], lo: uint64, count: uint64, root_in: uint64, cmp: $fn(int64, int64) -> int8) -> void {
+    $var: uint64 root <- root_in;
+    $var: int64 val <- xs[lo + root];
+    $var: uint64 half <- count >> 1;
+    $while (root < half) {
+        $var: uint64 child <- (root << 1) + 1;
+        $var: uint64 right <- child + 1;
+        $if (right < count && cmp(xs[lo + child], xs[lo + right]) < 0) {
+            child <- right;
+        }
+        $if (cmp(val, xs[lo + child]) < 0) {
+            xs[lo + root] <- xs[lo + child];
+            root <- child;
+        } $else {
+            $break;
+        }
+    }
+    xs[lo + root] <- val;
+}
+
+$fn: _ccpp_heapsort_cmp(xs: &mut $list[int64], lo: uint64, hi: uint64, cmp: $fn(int64, int64) -> int8) -> void {
+    $var: uint64 n <- hi - lo;
+    $if (n <= 1) { $ret; }
+    $var: uint64 i <- n >> 1;
+    $while (i > 0) {
+        i <- i - 1;
+        _ccpp_sift_down_cmp(xs, lo, n, i, cmp);
+    }
+    $var: uint64 end_k <- n;
+    $while (end_k > 1) {
+        end_k <- end_k - 1;
+        _ccpp_swap_i64(xs, lo, lo + end_k);
+        _ccpp_sift_down_cmp(xs, lo, end_k, 0, cmp);
+    }
+}
+
+$fn: _ccpp_qsort_rec(xs: &mut $list[int64], lo: uint64, hi: uint64, depth: uint64, cmp: $fn(int64, int64) -> int8) -> void {
+    $var: uint64 cur_lo <- lo;
+    $var: uint64 cur_hi <- hi;
+    $var: uint64 rem <- depth;
+    $while (cur_hi > cur_lo + 16) {
+        $if (rem == 0) {
+            _ccpp_heapsort_cmp(xs, cur_lo, cur_hi, cmp);
+            $ret;
+        }
+        rem <- rem - 1;
+        $var: uint64 mid <- cur_lo + ((cur_hi - cur_lo) >> 1);
+        $var: uint64 last <- cur_hi - 1;
+        $if (cmp(xs[mid], xs[cur_lo]) < 0) { _ccpp_swap_i64(xs, cur_lo, mid); }
+        $if (cmp(xs[last], xs[cur_lo]) < 0) { _ccpp_swap_i64(xs, cur_lo, last); }
+        $if (cmp(xs[last], xs[mid]) < 0) { _ccpp_swap_i64(xs, mid, last); }
+        $var: int64 pivot <- xs[mid];
+        $var: uint64 i <- cur_lo;
+        $var: uint64 j <- cur_hi - 1;
+        $while (true) {
+            $while (cmp(xs[i], pivot) < 0) { i <- i + 1; }
+            $while (cmp(pivot, xs[j]) < 0) { j <- j - 1; }
+            $if (i >= j) { $break; }
+            _ccpp_swap_i64(xs, i, j);
+            i <- i + 1;
+            j <- j - 1;
+        }
+        $var: uint64 split <- j + 1;
+        $if (split - cur_lo < cur_hi - split) {
+            _ccpp_qsort_rec(xs, cur_lo, split, rem, cmp);
+            cur_lo <- split;
+        } $else {
+            _ccpp_qsort_rec(xs, split, cur_hi, rem, cmp);
+            cur_hi <- split;
+        }
+    }
+    $var: uint64 i2 <- cur_lo + 1;
+    $while (i2 < cur_hi) {
+        $var: int64 key <- xs[i2];
+        $var: uint64 j2 <- i2;
+        $while (j2 > cur_lo && cmp(key, xs[j2 - 1]) < 0) {
+            xs[j2] <- xs[j2 - 1];
+            j2 <- j2 - 1;
+        }
+        xs[j2] <- key;
+        i2 <- i2 + 1;
+    }
+}
+
+$fn: qsort_comparator_i64(xs: &mut $list[int64], cmp: $fn(int64, int64) -> int8) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 lg <- 0;
+    $var: uint64 v <- n;
+    $while (v > 1) { v <- v >> 1; lg <- lg + 1; }
+    _ccpp_qsort_rec(xs, 0, n, lg * 2, cmp);
+}
+
+$fn: bsearch_i64(xs: &$list[int64], key: int64, cmp: $fn(int64, int64) -> int8) -> Option[uint64] {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: int8 ord <- cmp(key, xs[mid]);
+        $if (ord == 0) {
+            $ret Option[uint64]::Some(mid);
+        } $elif (ord < 0) {
+            hi <- mid;
+        } $else {
+            lo <- mid + 1;
+        }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: div_quot_rem(numer: int32, denom: int32) -> Result[CCppDiv32, AlgoError] {
+    $var: int32 min_i32 <- -2147483647 - 1;
+    $if (denom == 0 || (numer == min_i32 && denom == -1)) {
+        $ret Result[CCppDiv32, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $ret Result[CCppDiv32, AlgoError]::Ok(CCppDiv32 { quot: numer / denom, rem: numer % denom });
+}
+
+$fn: ldiv_quot_rem(numer: int64, denom: int64) -> Result[CCppDiv64, AlgoError] {
+    $var: int64 min_i64 <- -9223372036854775807 - 1;
+    $if (denom == 0 || (numer == min_i64 && denom == -1)) {
+        $ret Result[CCppDiv64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $ret Result[CCppDiv64, AlgoError]::Ok(CCppDiv64 { quot: numer / denom, rem: numer % denom });
+}
+
+$fn: abs_safe_i64(x: int64) -> Result[int64, IterError] {
+    $var: int64 min_i64 <- -9223372036854775807 - 1;
+    $if (x == min_i64) {
+        $ret Result[int64, IterError]::Err(IterError::ERR_ITER_NUMERIC_OVERFLOW);
+    }
+    $ret Result[int64, IterError]::Ok(algo_abs_i64(x));
+}
+
+$fn: cpp_clamp_i64(val: int64, lo: int64, hi: int64) -> Result[int64, IterError] {
+    $if (lo > hi) {
+        $ret Result[int64, IterError]::Err(IterError::ERR_ITER_CLAMP_BOUNDS);
+    }
+    $if (val < lo) { $ret Result[int64, IterError]::Ok(lo); }
+    $if (val > hi) { $ret Result[int64, IterError]::Ok(hi); }
+    $ret Result[int64, IterError]::Ok(val);
+}
+
+$fn: cpp_ranges_transform[T, U](xs: &$list[T], f: $fn(T) -> U) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(f(xs[i]));
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: cpp_ranges_filter[T](xs: &$list[T], pred: $fn(T) -> bool) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(xs[i])) { out.push(xs[i]); }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: cpp_ranges_take[T](xs: &$list[T], n: uint64) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 lim <- algo_min_u64(n, xs.len());
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        out.push(xs[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: cpp_ranges_drop[T](xs: &$list[T], n: uint64) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 len <- xs.len();
+    $var: uint64 i <- algo_min_u64(n, len);
+    $while (i < len) {
+        out.push(xs[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: cpp_ranges_chunk[T](xs: &$list[T], chunk_size: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (chunk_size == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] chunks <- [];
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[T] c <- [];
+        $var: uint64 end <- algo_min_u64(i + chunk_size, n);
+        $while (i < end) {
+            c.push(xs[i]);
+            i <- i + 1;
+        }
+        chunks.push(c);
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(chunks);
+}
+
+$fn: cpp_ranges_slide[T](xs: &$list[T], win_size: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (win_size == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] wins <- [];
+    $var: uint64 n <- xs.len();
+    $if (win_size > n) {
+        $ret Result[$list[$list[T]], AlgoError]::Ok(wins);
+    }
+    $var: uint64 limit <- (n - win_size) + 1;
+    $var: uint64 i <- 0;
+    $while (i < limit) {
+        $var: $list[T] w <- [];
+        $var: uint64 j <- 0;
+        $while (j < win_size) {
+            w.push(xs[i + j]);
+            j <- j + 1;
+        }
+        wins.push(w);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(wins);
+}
+
+$fn: cpp_ranges_stride[T](xs: &$list[T], step: uint64) -> Result[$list[T], AlgoError] {
+    $if (step == 0) {
+        $ret Result[$list[T], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[T] out <- [];
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(xs[i]);
+        i <- i + step;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[T], AlgoError]::Ok(out);
+}
+
+$fn: cpp_ranges_join[T](nested: &$list[$list[T]]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < nested.len()) {
+        $var: uint64 j <- 0;
+        $while (j < nested[i].len()) {
+            out.push(nested[i][j]);
+            j <- j + 1;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: cpp_ranges_zip[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
+    $var: $list[$tuple[A, B]] out <- [];
+    $var: uint64 lim <- algo_min_u64(a.len(), b.len());
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        out.push((a[i], b[i]));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: cpp_ranges_adjacent[T](xs: &$list[T]) -> $list[$tuple[T, T]] {
+    $var: $list[$tuple[T, T]] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i + 1 < n) {
+        out.push((xs[i], xs[i + 1]));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: cpp_ranges_cartesian_product[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
+    $var: $list[$tuple[A, B]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: uint64 j <- 0;
+        $while (j < b.len()) {
+            out.push((a[i], b[j]));
+            j <- j + 1;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: cpp_ranges_fold_left[T, U](xs: &$list[T], init: U, op: $fn(U, T) -> U) -> U {
+    $var: U acc <- init;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        acc <- op(acc, xs[i]);
+        i <- i + 1;
+    }
+    $ret acc;
+}
+
+$fn: cpp_ranges_fold_right[T, U](xs: &$list[T], init: U, op: $fn(T, U) -> U) -> U {
+    $var: U acc <- init;
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        acc <- op(xs[i], acc);
+    }
+    $ret acc;
+}
+
+$fn: cpp_ranges_starts_with[T](xs: &$list[T], prefix: &$list[T]) -> bool {
+    $if (prefix.len() > xs.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < prefix.len()) {
+        $if (xs[i] != prefix[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: cpp_ranges_contains[T](xs: &$list[T], val: T) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i] == val) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: cpp_ranges_to_list[T](xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        out.push(xs[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: cpp_sample_range[T](xs: &$list[T], k: uint64, rng: &mut AlgoRng) -> $list[T] {
+    $var: uint64 n <- xs.len();
+    $var: uint64 rem_need <- algo_min_u64(k, n);
+    $var: uint64 rem_avail <- n;
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n && rem_need > 0) {
+        $if (rng.range_u64(rem_avail) < rem_need) {
+            out.push(xs[i]);
+            rem_need <- rem_need - 1;
+        }
+        rem_avail <- rem_avail - 1;
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: cpp_is_permutation[T](a: &$list[T], b: &$list[T]) -> bool {
+    $var: uint64 n <- a.len();
+    $if (n != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: T v <- a[i];
+        $var: uint64 ca <- 0;
+        $var: uint64 cb <- 0;
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $if (a[j] == v) { ca <- ca + 1; }
+            $if (b[j] == v) { cb <- cb + 1; }
+            j <- j + 1;
+        }
+        $if (ca != cb) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: cpp_lexicographical_compare_3way[T](a: &$list[T], b: &$list[T]) -> AlgoOrdering {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: uint64 lim <- algo_min_u64(na, nb);
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $if (a[i] < b[i]) { $ret AlgoOrdering::Less; }
+        $if (b[i] < a[i]) { $ret AlgoOrdering::Greater; }
+        i <- i + 1;
+    }
+    $if (na < nb) { $ret AlgoOrdering::Less; }
+    $if (na > nb) { $ret AlgoOrdering::Greater; }
+    $ret AlgoOrdering::Equal;
+}
+
+$fn: _ccpp_cmp_asc(a: int64, b: int64) -> int8 {
+    $if (a < b) { $ret -1; }
+    $if (a > b) { $ret 1; }
+    $ret 0;
+}
+$fn: _ccpp_mul3(x: int64) -> int64 { $ret x * 3; }
+$fn: _ccpp_is_odd(x: int64) -> bool { $ret (x % 2) != 0; }
+$fn: _ccpp_sub(a: int64, b: int64) -> int64 { $ret a - b; }
+
+$fn: polyglot_c_cpp_algo_smoke_test() -> bool {
+    $var: $list[int64] arr <- [42, 7, 19, 3, 25, 11, 1, 99, 5, 17, 8, 6, 4, 2, 13, 15, 12, 10];
+    qsort_comparator_i64(&mut arr, _ccpp_cmp_asc);
+    $var: bool ok <- (arr[0] == 1) && (arr[17] == 99);
+    $match: bsearch_i64(&arr, 25, _ccpp_cmp_asc) {
+        Option[uint64]::Some(idx) => { ok <- ok && (arr[idx] == 25); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: div_quot_rem(17, 5) {
+        Result[CCppDiv32, AlgoError]::Ok(d) => { ok <- ok && (d.quot == 3) && (d.rem == 2); },
+        Result[CCppDiv32, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: ldiv_quot_rem(-23, 4) {
+        Result[CCppDiv64, AlgoError]::Ok(d2) => { ok <- ok && (d2.quot == -5) && (d2.rem == -3); },
+        Result[CCppDiv64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: abs_safe_i64(-99) {
+        Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 99); },
+        Result[int64, IterError]::Err(_) => { ok <- false; }
+    }
+    $match: cpp_clamp_i64(50, 0, 20) {
+        Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 20); },
+        Result[int64, IterError]::Err(_) => { ok <- false; }
+    }
+
+    $var: $list[int64] base <- [1, 2, 3, 4, 5];
+    $var: $list[int64] tr <- cpp_ranges_transform[int64, int64](&base, _ccpp_mul3);
+    $var: $list[int64] flt <- cpp_ranges_filter[int64](&base, _ccpp_is_odd);
+    $var: $list[int64] tk <- cpp_ranges_take[int64](&base, 2);
+    $var: $list[int64] dr <- cpp_ranges_drop[int64](&base, 3);
+    ok <- ok && (tr[4] == 15) && (flt.len() == 3) && (tk.len() == 2) && (dr[0] == 4);
+
+    $match: cpp_ranges_chunk[int64](&base, 2) {
+        Result[$list[$list[int64]], AlgoError]::Ok(ch) => { ok <- ok && (ch.len() == 3) && (cpp_ranges_join[int64](&ch).len() == 5); },
+        Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: cpp_ranges_slide[int64](&base, 3) {
+        Result[$list[$list[int64]], AlgoError]::Ok(sl) => { ok <- ok && (sl.len() == 3) && (sl[2][2] == 5); },
+        Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: cpp_ranges_stride[int64](&base, 2) {
+        Result[$list[int64], AlgoError]::Ok(st) => { ok <- ok && (st.len() == 3) && (st[1] == 3); },
+        Result[$list[int64], AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $var: $list[$tuple[int64, int64]] zp <- cpp_ranges_zip[int64, int64](&[1, 2], &[10, 20, 30]);
+    $var: $list[$tuple[int64, int64]] adj <- cpp_ranges_adjacent[int64](&[1, 2, 3]);
+    $var: $list[$tuple[int64, int64]] cp <- cpp_ranges_cartesian_product[int64, int64](&[1, 2], &[3, 4]);
+    ok <- ok && (zp.len() == 2) && (zp[1].1 == 20) && (adj.len() == 2) && (cp.len() == 4);
+    ok <- ok && (cpp_ranges_fold_left[int64, int64](&[1, 2, 3], 0, _ccpp_sub) == -6);
+    ok <- ok && (cpp_ranges_fold_right[int64, int64](&[1, 2, 3], 0, _ccpp_sub) == 2);
+    ok <- ok && cpp_ranges_starts_with[int64](&base, &[1, 2]) && cpp_ranges_contains[int64](&base, 4);
+    ok <- ok && (cpp_ranges_to_list[int64](&base).len() == 5);
+
+    $var: AlgoRng rng <- AlgoRng::new(77);
+    ok <- ok && (cpp_sample_range[int64](&base, 2, &mut rng).len() == 2);
+    ok <- ok && cpp_is_permutation[int64](&[1, 2, 3], &[3, 1, 2]);
+    ok <- ok && (cpp_lexicographical_compare_3way[int64](&[1, 2], &[1, 3]) == AlgoOrdering::Less);
+    $ret ok;
+}
+
+$export: $all;

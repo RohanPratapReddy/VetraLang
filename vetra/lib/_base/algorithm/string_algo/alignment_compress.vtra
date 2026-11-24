@@ -1,0 +1,1170 @@
+$lang: 6;
+# ============================================================================
+# VETRA EDIT DISTANCES, ALIGNMENT, DIFF & COMPRESSION (algorithm/string_algo/alignment_compress.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§5, §18)
+# Pure Vetra $lang: 6 | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC ENUMS, STRUCTS & INTERNAL HELPERS
+# ============================================================================
+
+$enum: DiffOpKind : uint8 {
+    Keep   = 0,
+    Insert = 1,
+    Delete = 2
+}
+
+$struct: DiffOp {
+    DiffOpKind kind;
+    uint64     a_index;
+    uint64     b_index;
+}
+
+$struct: GlobalAlignResult {
+    int64 score;
+    str   aligned_a;
+    str   aligned_b;
+}
+
+$struct: LocalAlignResult {
+    int64  score;
+    uint64 a_start;
+    uint64 a_end;
+    uint64 b_start;
+    uint64 b_end;
+    str    aligned_a;
+    str    aligned_b;
+}
+
+$struct: Lz77Token {
+    uint64 offset;
+    uint64 length;
+    uint8  next_byte;
+    bool   has_next;
+}
+
+$struct: Lz78Token {
+    uint64 dict_idx;
+    uint8  next_byte;
+    bool   has_next;
+}
+
+$struct: CanonicalHuffmanResult {
+    $list[uint32] code_lengths;
+    $list[uint8]  packed_bytes;
+    uint64        bit_len;
+    uint64        symbol_count;
+}
+
+$struct: ArithmeticIntervalResult {
+    float64 low;
+    float64 high;
+    float64 width;
+    float64 midpoint;
+}
+
+$struct: _SacHuffNode {
+    uint64 freq;
+    uint32 symbol;
+    uint64 left;
+    uint64 right;
+    bool   is_leaf;
+}
+
+$struct: _SacLz78Edge {
+    uint8  ch;
+    uint64 child;
+}
+
+$struct: _SacLz78Node {
+    $list[_SacLz78Edge] edges;
+}
+
+$fn: _sac_rev_bytes(arr: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- arr.len();
+    $while (i > 0) {
+        i <- i - 1;
+        out.push(arr[i]);
+    }
+    $ret out;
+}
+
+# ============================================================================
+# SECTION 2: EDIT DISTANCES & STRING SIMILARITY
+# ============================================================================
+
+$fn: levenshtein_distance(s1: str, s2: str) -> uint64 {
+    $var: str a <- s1;
+    $var: str b <- s2;
+    $if (a.len() > b.len()) {
+        a <- s2;
+        b <- s1;
+    }
+    $var: uint64 m <- a.len();
+    $var: uint64 n <- b.len();
+    $if (m == 0) { $ret n; }
+
+    # Myers bit-parallel Levenshtein in O(n) for short patterns (m <= 64)
+    $if (m <= 64) {
+        $var: $list[uint64] peq <- [];
+        $var: uint64 c <- 0;
+        $while (c < 256) { peq.push(0); c <- c + 1; }
+        $var: uint64 j <- 0;
+        $while (j < m) {
+            $var: uint64 ch <- a.byte_at(j) as uint64;
+            peq[ch] <- peq[ch] | (1 << j);
+            j <- j + 1;
+        }
+        $var: uint64 pv <- 0xFFFFFFFFFFFFFFFF;
+        $var: uint64 mv <- 0;
+        $var: uint64 score <- m;
+        $var: uint64 hi_bit <- 1 << (m - 1);
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+            $var: uint64 eq <- peq[b.byte_at(i) as uint64];
+            $var: uint64 xv <- eq | mv;
+            $var: uint64 xh <- (((eq & pv) + pv) ^ pv) | eq;
+            $var: uint64 ph <- mv | (~(xh | pv));
+            $var: uint64 mh <- pv & xh;
+            $if ((ph & hi_bit) != 0) {
+                score <- score + 1;
+            } $elif ((mh & hi_bit) != 0) {
+                score <- score - 1;
+            }
+            ph <- (ph << 1) | 1;
+            mh <- mh << 1;
+            pv <- mh | (~(xv | ph));
+            mv <- ph & xv;
+            i <- i + 1;
+        }
+        $ret score;
+    }
+
+    # Two-row DP fallback for m > 64
+    $var: $list[uint64] prev <- [];
+    $var: $list[uint64] curr <- [];
+    $var: uint64 j <- 0;
+    $while (j <= m) { prev.push(j); curr.push(0); j <- j + 1; }
+    $var: uint64 i <- 1;
+    $while (i <= n) {
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        curr[0] <- i;
+        $var: uint8 cb <- b.byte_at(i - 1);
+        j <- 1;
+        $while (j <= m) {
+            $var: uint64 cost <- $if (a.byte_at(j - 1) == cb) { 0 } $else { 1 };
+            $var: uint64 best <- prev[j] + 1;
+            $if (curr[j - 1] + 1 < best) { best <- curr[j - 1] + 1; }
+            $if (prev[j - 1] + cost < best) { best <- prev[j - 1] + cost; }
+            curr[j] <- best;
+            j <- j + 1;
+        }
+        $var: uint64 cp <- 0;
+        $while (cp <= m) { prev[cp] <- curr[cp]; cp <- cp + 1; }
+        i <- i + 1;
+    }
+    $ret prev[m];
+}
+
+$fn: optimal_string_alignment(s1: str, s2: str) -> uint64 {
+    $var: uint64 m <- s1.len();
+    $var: uint64 n <- s2.len();
+    $if (m == 0) { $ret n; }
+    $if (n == 0) { $ret m; }
+    $var: uint64 stride <- n + 1;
+    $var: $list[uint64] dp <- [];
+    $var: uint64 z <- 0;
+    $while (z < (m + 1) * stride) { dp.push(0); z <- z + 1; }
+    $var: uint64 i <- 0;
+    $while (i <= m) { dp[i * stride] <- i; i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j <= n) { dp[j] <- j; j <- j + 1; }
+
+    i <- 1;
+    $while (i <= m) {
+        j <- 1;
+        $while (j <= n) {
+            $var: uint64 cost <- $if (s1.byte_at(i - 1) == s2.byte_at(j - 1)) { 0 } $else { 1 };
+            $var: uint64 best <- dp[(i - 1) * stride + j] + 1;
+            $if (dp[i * stride + j - 1] + 1 < best) { best <- dp[i * stride + j - 1] + 1; }
+            $if (dp[(i - 1) * stride + j - 1] + cost < best) { best <- dp[(i - 1) * stride + j - 1] + cost; }
+            $if (i > 1 && j > 1 && s1.byte_at(i - 1) == s2.byte_at(j - 2) && s1.byte_at(i - 2) == s2.byte_at(j - 1)) {
+                $var: uint64 tr <- dp[(i - 2) * stride + j - 2] + 1;
+                $if (tr < best) { best <- tr; }
+            }
+            dp[i * stride + j] <- best;
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret dp[m * stride + n];
+}
+
+$fn: damerau_levenshtein(s1: str, s2: str) -> uint64 {
+    $var: uint64 m <- s1.len();
+    $var: uint64 n <- s2.len();
+    $if (m == 0) { $ret n; }
+    $if (n == 0) { $ret m; }
+    $var: uint64 max_d <- m + n;
+    $var: uint64 stride <- n + 2;
+    $var: $list[uint64] d <- [];
+    $var: uint64 z <- 0;
+    $while (z < (m + 2) * stride) { d.push(0); z <- z + 1; }
+    d[0] <- max_d;
+
+    $var: uint64 i <- 0;
+    $while (i <= m) {
+        d[(i + 1) * stride] <- max_d;
+        d[(i + 1) * stride + 1] <- i;
+        i <- i + 1;
+    }
+    $var: uint64 j <- 0;
+    $while (j <= n) {
+        d[j + 1] <- max_d;
+        d[stride + j + 1] <- j;
+        j <- j + 1;
+    }
+
+    $var: $list[uint64] da <- [];
+    $var: uint64 c <- 0;
+    $while (c < 256) { da.push(0); c <- c + 1; }
+
+    i <- 1;
+    $while (i <= m) {
+        $var: uint64 db <- 0;
+        $var: uint8 ca <- s1.byte_at(i - 1);
+        j <- 1;
+        $while (j <= n) {
+            $var: uint8 cb <- s2.byte_at(j - 1);
+            $var: uint64 k <- da[cb as uint64];
+            $var: uint64 l <- db;
+            $var: uint64 cost <- 1;
+            $if (ca == cb) {
+                cost <- 0;
+                db <- j;
+            }
+            $var: uint64 best <- d[i * stride + j] + cost;
+            $if (d[(i + 1) * stride + j] + 1 < best) { best <- d[(i + 1) * stride + j] + 1; }
+            $if (d[i * stride + j + 1] + 1 < best) { best <- d[i * stride + j + 1] + 1; }
+            $var: uint64 trans <- d[k * stride + l] + (i - k - 1) + 1 + (j - l - 1);
+            $if (trans < best) { best <- trans; }
+            d[(i + 1) * stride + j + 1] <- best;
+            j <- j + 1;
+        }
+        da[ca as uint64] <- i;
+        i <- i + 1;
+    }
+    $ret d[(m + 1) * stride + n + 1];
+}
+
+$fn: hamming_distance(s1: str, s2: str) -> Result[uint64, AlgoError] {
+    $if (s1.len() != s2.len()) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: uint64 diff <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s1.len()) {
+        $if (s1.byte_at(i) != s2.byte_at(i)) { diff <- diff + 1; }
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(diff);
+}
+
+$fn: jaro_similarity(s1: str, s2: str) -> float64 {
+    $var: uint64 l1 <- s1.len();
+    $var: uint64 l2 <- s2.len();
+    $if (l1 == 0 && l2 == 0) { $ret 1.0; }
+    $if (l1 == 0 || l2 == 0) { $ret 0.0; }
+
+    $var: uint64 max_len <- algo_max_u64(l1, l2);
+    $var: uint64 window <- $if (max_len >= 2) { (max_len / 2) - 1 } $else { 0 };
+
+    $var: $list[bool] m1 <- [];
+    $var: $list[bool] m2 <- [];
+    $var: uint64 i <- 0;
+    $while (i < l1) { m1.push(false); i <- i + 1; }
+    i <- 0;
+    $while (i < l2) { m2.push(false); i <- i + 1; }
+
+    $var: uint64 matches <- 0;
+    i <- 0;
+    $while (i < l1) {
+        $var: uint64 lo <- $if (i > window) { i - window } $else { 0 };
+        $var: uint64 hi <- algo_min_u64(i + window + 1, l2);
+        $var: uint64 j <- lo;
+        $while (j < hi) {
+            $if (!m2[j] && s1.byte_at(i) == s2.byte_at(j)) {
+                m1[i] <- true;
+                m2[j] <- true;
+                matches <- matches + 1;
+                $break;
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    $if (matches == 0) { $ret 0.0; }
+
+    $var: uint64 transpositions <- 0;
+    $var: uint64 k <- 0;
+    i <- 0;
+    $while (i < l1) {
+        $if (m1[i]) {
+            $while (!m2[k]) { k <- k + 1; }
+            $if (s1.byte_at(i) != s2.byte_at(k)) {
+                transpositions <- transpositions + 1;
+            }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+
+    $var: float64 mf <- matches as float64;
+    $var: float64 tf <- (transpositions as float64) / 2.0;
+    $ret ((mf / (l1 as float64)) + (mf / (l2 as float64)) + ((mf - tf) / mf)) / 3.0;
+}
+
+$fn: jaro_winkler(s1: str, s2: str, prefix_scale: float64 = 0.1) -> float64 {
+    $var: float64 jaro <- jaro_similarity(s1, s2);
+    $var: float64 p <- algo_clamp_f64(prefix_scale, 0.0, 0.25);
+    $var: uint64 max_p <- algo_min_u64(4, algo_min_u64(s1.len(), s2.len()));
+    $var: uint64 l <- 0;
+    $while (l < max_p && s1.byte_at(l) == s2.byte_at(l)) {
+        l <- l + 1;
+    }
+    $ret jaro + (l as float64) * p * (1.0 - jaro);
+}
+
+# ============================================================================
+# SECTION 3: LCS, HIRSCHBERG, MYERS DIFF & SEQUENCE ALIGNMENT
+# ============================================================================
+
+$fn: _sac_lcs_row(
+    s1: str,
+    a0: uint64,
+    a1: uint64,
+    s2: str,
+    b0: uint64,
+    b1: uint64,
+    rev: bool
+) -> $list[uint64] {
+    $var: uint64 m <- a1 - a0;
+    $var: uint64 n <- b1 - b0;
+    $var: $list[uint64] prev <- [];
+    $var: $list[uint64] curr <- [];
+    $var: uint64 j <- 0;
+    $while (j <= n) { prev.push(0); curr.push(0); j <- j + 1; }
+
+    $var: uint64 i <- 1;
+    $while (i <= m) {
+        $var: uint8 ca <- $if (rev) { s1.byte_at(a1 - i) } $else { s1.byte_at(a0 + i - 1) };
+        curr[0] <- 0;
+        j <- 1;
+        $while (j <= n) {
+            $var: uint8 cb <- $if (rev) { s2.byte_at(b1 - j) } $else { s2.byte_at(b0 + j - 1) };
+            $if (ca == cb) {
+                curr[j] <- prev[j - 1] + 1;
+            } $else {
+                curr[j] <- algo_max_u64(prev[j], curr[j - 1]);
+            }
+            j <- j + 1;
+        }
+        $var: uint64 c <- 0;
+        $while (c <= n) { prev[c] <- curr[c]; c <- c + 1; }
+        i <- i + 1;
+    }
+    $ret prev;
+}
+
+$fn: _sac_hirschberg_rec(
+    s1: str,
+    a0: uint64,
+    a1: uint64,
+    s2: str,
+    b0: uint64,
+    b1: uint64,
+    out: &mut $list[uint8]
+) -> void {
+    $var: uint64 m <- a1 - a0;
+    $var: uint64 n <- b1 - b0;
+    $if (m == 0 || n == 0) { $ret; }
+    $if (m == 1) {
+        $var: uint8 ch <- s1.byte_at(a0);
+        $var: uint64 j <- b0;
+        $while (j < b1) {
+            $if (s2.byte_at(j) == ch) {
+                out.push(ch);
+                $ret;
+            }
+            j <- j + 1;
+        }
+        $ret;
+    }
+    $if (n == 1) {
+        $var: uint8 ch <- s2.byte_at(b0);
+        $var: uint64 i <- a0;
+        $while (i < a1) {
+            $if (s1.byte_at(i) == ch) {
+                out.push(ch);
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $ret;
+    }
+
+    $var: uint64 mid <- a0 + (m / 2);
+    $var: $list[uint64] l1 <- _sac_lcs_row(s1, a0, mid, s2, b0, b1, false);
+    $var: $list[uint64] l2 <- _sac_lcs_row(s1, mid, a1, s2, b0, b1, true);
+    $var: uint64 best_k <- 0;
+    $var: uint64 best_sum <- 0;
+    $var: uint64 k <- 0;
+    $while (k <= n) {
+        $var: uint64 tot <- l1[k] + l2[n - k];
+        $if (tot > best_sum || k == 0) {
+            best_sum <- tot;
+            best_k <- k;
+        }
+        k <- k + 1;
+    }
+    _sac_hirschberg_rec(s1, a0, mid, s2, b0, b0 + best_k, out);
+    _sac_hirschberg_rec(s1, mid, a1, s2, b0 + best_k, b1, out);
+}
+
+$fn: hirschberg_lcs(s1: str, s2: str) -> str {
+    $var: $list[uint8] out <- [];
+    _sac_hirschberg_rec(s1, 0, s1.len(), s2, 0, s2.len(), &mut out);
+    $ret out as str;
+}
+
+$fn: longest_common_subsequence(s1: str, s2: str) -> str {
+    $ret hirschberg_lcs(s1, s2);
+}
+
+$fn: myers_diff(a: &$list[str], b: &$list[str]) -> $list[DiffOp] {
+    $var: uint64 n <- a.len();
+    $var: uint64 m <- b.len();
+    $var: $list[DiffOp] ops <- [];
+    $if (n == 0 && m == 0) { $ret ops; }
+    $if (n == 0) {
+        $var: uint64 j <- 0;
+        $while (j < m) { ops.push(DiffOp { kind: DiffOpKind::Insert, a_index: 0, b_index: j }); j <- j + 1; }
+        $ret ops;
+    }
+    $if (m == 0) {
+        $var: uint64 i <- 0;
+        $while (i < n) { ops.push(DiffOp { kind: DiffOpKind::Delete, a_index: i, b_index: 0 }); i <- i + 1; }
+        $ret ops;
+    }
+
+    $var: uint64 max_d <- n + m;
+    $var: uint64 v_len <- 2 * max_d + 1;
+    $var: $list[int64] v <- [];
+    $var: uint64 zi <- 0;
+    $while (zi < v_len) { v.push(0); zi <- zi + 1; }
+    $var: $list[$list[int64]] trace <- [];
+
+    $var: uint64 final_d <- max_d;
+    $var: uint64 d <- 0;
+    $while (d <= max_d) {
+        $var: $list[int64] snap <- [];
+        $var: uint64 si <- 0;
+        $while (si < v_len) { snap.push(v[si]); si <- si + 1; }
+        trace.push(snap);
+
+        $var: int64 k <- -(d as int64);
+        $var: bool done <- false;
+        $while (k <= (d as int64)) {
+            $var: uint64 k_off <- ((k + (max_d as int64)) as uint64);
+            $var: int64 x <- 0;
+            $if (k == -(d as int64) || (k != (d as int64) && v[k_off - 1] < v[k_off + 1])) {
+                x <- v[k_off + 1];
+            } $else {
+                x <- v[k_off - 1] + 1;
+            }
+            $var: int64 y <- x - k;
+            $while ((x as uint64) < n && (y as uint64) < m && a[x as uint64] == b[y as uint64]) {
+                x <- x + 1;
+                y <- y + 1;
+            }
+            v[k_off] <- x;
+            $if ((x as uint64) >= n && (y as uint64) >= m) {
+                final_d <- d;
+                done <- true;
+                $break;
+            }
+            k <- k + 2;
+        }
+        $if (done) { $break; }
+        d <- d + 1;
+    }
+
+    # Backtrack shortest edit script
+    $var: $list[DiffOp] rev_ops <- [];
+    $var: int64 cx <- n as int64;
+    $var: int64 cy <- m as int64;
+    $var: uint64 bd <- final_d;
+    $while (bd > 0) {
+        $var: int64 k <- cx - cy;
+        $var: uint64 k_off <- (k + (max_d as int64)) as uint64;
+        $var: int64 prev_k <- k - 1;
+        $if (k == -(bd as int64) || (k != (bd as int64) && trace[bd][k_off - 1] < trace[bd][k_off + 1])) {
+            prev_k <- k + 1;
+        }
+        $var: int64 prev_x <- trace[bd][(prev_k + (max_d as int64)) as uint64];
+        $var: int64 prev_y <- prev_x - prev_k;
+
+        $while (cx > prev_x && cy > prev_y) {
+            cx <- cx - 1;
+            cy <- cy - 1;
+            rev_ops.push(DiffOp { kind: DiffOpKind::Keep, a_index: cx as uint64, b_index: cy as uint64 });
+        }
+        $if (prev_k == k + 1) {
+            cy <- cy - 1;
+            rev_ops.push(DiffOp { kind: DiffOpKind::Insert, a_index: cx as uint64, b_index: cy as uint64 });
+        } $else {
+            cx <- cx - 1;
+            rev_ops.push(DiffOp { kind: DiffOpKind::Delete, a_index: cx as uint64, b_index: cy as uint64 });
+        }
+        bd <- bd - 1;
+    }
+    $while (cx > 0 && cy > 0) {
+        cx <- cx - 1;
+        cy <- cy - 1;
+        rev_ops.push(DiffOp { kind: DiffOpKind::Keep, a_index: cx as uint64, b_index: cy as uint64 });
+    }
+
+    $var: uint64 ri <- rev_ops.len();
+    $while (ri > 0) {
+        ri <- ri - 1;
+        ops.push(rev_ops[ri]);
+    }
+    $ret ops;
+}
+
+$fn: needleman_wunsch_align(
+    s1: str,
+    s2: str,
+    match_score: int64 = 1,
+    mismatch_penalty: int64 = -1,
+    gap_penalty: int64 = -1
+) -> GlobalAlignResult {
+    $var: uint64 m <- s1.len();
+    $var: uint64 n <- s2.len();
+    $var: uint64 stride <- n + 1;
+    $var: $list[int64] dp <- [];
+    $var: uint64 z <- 0;
+    $while (z < (m + 1) * stride) { dp.push(0); z <- z + 1; }
+
+    $var: uint64 i <- 1;
+    $while (i <= m) { dp[i * stride] <- (i as int64) * gap_penalty; i <- i + 1; }
+    $var: uint64 j <- 1;
+    $while (j <= n) { dp[j] <- (j as int64) * gap_penalty; j <- j + 1; }
+
+    i <- 1;
+    $while (i <= m) {
+        j <- 1;
+        $while (j <= n) {
+            $var: int64 sub_w <- $if (s1.byte_at(i - 1) == s2.byte_at(j - 1)) { match_score } $else { mismatch_penalty };
+            $var: int64 diag <- dp[(i - 1) * stride + j - 1] + sub_w;
+            $var: int64 up <- dp[(i - 1) * stride + j] + gap_penalty;
+            $var: int64 left <- dp[i * stride + j - 1] + gap_penalty;
+            dp[i * stride + j] <- algo_max_i64(diag, algo_max_i64(up, left));
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[uint8] al_a <- [];
+    $var: $list[uint8] al_b <- [];
+    $var: uint64 ci <- m;
+    $var: uint64 cj <- n;
+    $while (ci > 0 || cj > 0) {
+        $var: int64 cur <- dp[ci * stride + cj];
+        $if (ci > 0 && cj > 0) {
+            $var: int64 sub_w <- $if (s1.byte_at(ci - 1) == s2.byte_at(cj - 1)) { match_score } $else { mismatch_penalty };
+            $if (cur == dp[(ci - 1) * stride + cj - 1] + sub_w) {
+                al_a.push(s1.byte_at(ci - 1));
+                al_b.push(s2.byte_at(cj - 1));
+                ci <- ci - 1;
+                cj <- cj - 1;
+                $continue;
+            }
+        }
+        $if (ci > 0 && cur == dp[(ci - 1) * stride + cj] + gap_penalty) {
+            al_a.push(s1.byte_at(ci - 1));
+            al_b.push(45); # '-'
+            ci <- ci - 1;
+        } $else {
+            al_a.push(45); # '-'
+            al_b.push(s2.byte_at(cj - 1));
+            cj <- cj - 1;
+        }
+    }
+
+    $ret GlobalAlignResult {
+        score: dp[m * stride + n],
+        aligned_a: _sac_rev_bytes(&al_a) as str,
+        aligned_b: _sac_rev_bytes(&al_b) as str
+    };
+}
+
+$fn: smith_waterman_local_align(
+    s1: str,
+    s2: str,
+    match_score: int64 = 2,
+    mismatch_penalty: int64 = -1,
+    gap_penalty: int64 = -1
+) -> LocalAlignResult {
+    $var: uint64 m <- s1.len();
+    $var: uint64 n <- s2.len();
+    $var: uint64 stride <- n + 1;
+    $var: $list[int64] dp <- [];
+    $var: uint64 z <- 0;
+    $while (z < (m + 1) * stride) { dp.push(0); z <- z + 1; }
+
+    $var: int64 best_score <- 0;
+    $var: uint64 best_i <- 0;
+    $var: uint64 best_j <- 0;
+    $var: uint64 i <- 1;
+    $while (i <= m) {
+        $var: uint64 j <- 1;
+        $while (j <= n) {
+            $var: int64 sub_w <- $if (s1.byte_at(i - 1) == s2.byte_at(j - 1)) { match_score } $else { mismatch_penalty };
+            $var: int64 diag <- dp[(i - 1) * stride + j - 1] + sub_w;
+            $var: int64 up <- dp[(i - 1) * stride + j] + gap_penalty;
+            $var: int64 left <- dp[i * stride + j - 1] + gap_penalty;
+            $var: int64 v <- algo_max_i64(0, algo_max_i64(diag, algo_max_i64(up, left)));
+            dp[i * stride + j] <- v;
+            $if (v > best_score) {
+                best_score <- v;
+                best_i <- i;
+                best_j <- j;
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[uint8] al_a <- [];
+    $var: $list[uint8] al_b <- [];
+    $var: uint64 ci <- best_i;
+    $var: uint64 cj <- best_j;
+    $while (ci > 0 && cj > 0 && dp[ci * stride + cj] > 0) {
+        $var: int64 cur <- dp[ci * stride + cj];
+        $var: int64 sub_w <- $if (s1.byte_at(ci - 1) == s2.byte_at(cj - 1)) { match_score } $else { mismatch_penalty };
+        $if (cur == dp[(ci - 1) * stride + cj - 1] + sub_w) {
+            al_a.push(s1.byte_at(ci - 1));
+            al_b.push(s2.byte_at(cj - 1));
+            ci <- ci - 1;
+            cj <- cj - 1;
+        } $elif (cur == dp[(ci - 1) * stride + cj] + gap_penalty) {
+            al_a.push(s1.byte_at(ci - 1));
+            al_b.push(45);
+            ci <- ci - 1;
+        } $else {
+            al_a.push(45);
+            al_b.push(s2.byte_at(cj - 1));
+            cj <- cj - 1;
+        }
+    }
+
+    $ret LocalAlignResult {
+        score: best_score,
+        a_start: ci,
+        a_end: best_i,
+        b_start: cj,
+        b_end: best_j,
+        aligned_a: _sac_rev_bytes(&al_a) as str,
+        aligned_b: _sac_rev_bytes(&al_b) as str
+    };
+}
+
+# ============================================================================
+# SECTION 4: COMPRESSION & ENTROPY CODING (RLE, LZ77, LZ78, HUFFMAN, ARITHMETIC)
+# ============================================================================
+
+$fn: rle_compress(data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 n <- data.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 ch <- data[i];
+        $var: uint64 run <- 1;
+        $while (i + run < n && data[i + run] == ch && run < 255) {
+            run <- run + 1;
+        }
+        out.push(run as uint8);
+        out.push(ch);
+        i <- i + run;
+    }
+    $ret out;
+}
+
+$fn: rle_decompress(encoded: &$list[uint8]) -> Result[$list[uint8], AlgoError] {
+    $if ((encoded.len() % 2) != 0) {
+        $ret Result[$list[uint8], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < encoded.len()) {
+        $var: uint64 run <- encoded[i] as uint64;
+        $if (run == 0) {
+            $ret Result[$list[uint8], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: uint8 ch <- encoded[i + 1];
+        $var: uint64 k <- 0;
+        $while (k < run) {
+            out.push(ch);
+            k <- k + 1;
+        }
+        i <- i + 2;
+    }
+    $ret Result[$list[uint8], AlgoError]::Ok(out);
+}
+
+$fn: lz77_compress(
+    data: &$list[uint8],
+    window_size: uint64 = 4096,
+    lookahead_size: uint64 = 255
+) -> $list[Lz77Token] {
+    $var: $list[Lz77Token] tokens <- [];
+    $var: uint64 n <- data.len();
+    $var: uint64 w_sz <- $if (window_size == 0) { 1 } $else { window_size };
+    $var: uint64 la_sz <- $if (lookahead_size == 0) { 1 } $else { lookahead_size };
+
+    $var: uint64 pos <- 0;
+    $while (pos < n) {
+        $if ((pos % ALGO_YIELD_QUANTUM) == 0 && pos > 0) { $yield; }
+        $var: uint64 search_start <- $if (pos > w_sz) { pos - w_sz } $else { 0 };
+        $var: uint64 max_l <- algo_min_u64(la_sz, n - pos);
+        $var: uint64 best_len <- 0;
+        $var: uint64 best_off <- 0;
+
+        $var: uint64 cand <- search_start;
+        $while (cand < pos) {
+            $var: uint64 mlen <- 0;
+            $while (mlen < max_l && data[cand + mlen] == data[pos + mlen]) {
+                mlen <- mlen + 1;
+            }
+            $if (mlen > best_len) {
+                best_len <- mlen;
+                best_off <- pos - cand;
+                $if (best_len == max_l) { $break; }
+            }
+            cand <- cand + 1;
+        }
+
+        $if (pos + best_len < n) {
+            tokens.push(Lz77Token {
+                offset: best_off,
+                length: best_len,
+                next_byte: data[pos + best_len],
+                has_next: true
+            });
+            pos <- pos + best_len + 1;
+        } $else {
+            tokens.push(Lz77Token {
+                offset: best_off,
+                length: best_len,
+                next_byte: 0,
+                has_next: false
+            });
+            pos <- n;
+        }
+    }
+    $ret tokens;
+}
+
+$fn: _sac_lz77_decompress(tokens: &$list[Lz77Token]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < tokens.len()) {
+        $var: Lz77Token tok <- tokens[i];
+        $var: uint64 k <- 0;
+        $while (k < tok.length) {
+            $var: uint64 src_idx <- out.len() - tok.offset;
+            out.push(out[src_idx]);
+            k <- k + 1;
+        }
+        $if (tok.has_next) {
+            out.push(tok.next_byte);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: lz78_tokens(data: &$list[uint8]) -> $list[Lz78Token] {
+    $var: $list[Lz78Token] tokens <- [];
+    $var: $list[_SacLz78Node] dict <- [];
+    dict.push(_SacLz78Node { edges: [] });
+
+    $var: uint64 cur <- 0;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        $var: uint8 ch <- data[i];
+        $var: uint64 found <- ALGO_NIL_U64;
+        $var: uint64 ei <- 0;
+        $while (ei < dict[cur].edges.len()) {
+            $if (dict[cur].edges[ei].ch == ch) {
+                found <- dict[cur].edges[ei].child;
+                $break;
+            }
+            ei <- ei + 1;
+        }
+        $if (found != ALGO_NIL_U64) {
+            cur <- found;
+        } $else {
+            $var: uint64 nxt_id <- dict.len();
+            dict.push(_SacLz78Node { edges: [] });
+            dict[cur].edges.push(_SacLz78Edge { ch: ch, child: nxt_id });
+            tokens.push(Lz78Token { dict_idx: cur, next_byte: ch, has_next: true });
+            cur <- 0;
+        }
+        i <- i + 1;
+    }
+    $if (cur != 0) {
+        tokens.push(Lz78Token { dict_idx: cur, next_byte: 0, has_next: false });
+    }
+    $ret tokens;
+}
+
+$fn: _sac_heap_push(heap: &mut $list[uint64], nodes: &$list[_SacHuffNode], nid: uint64) -> void {
+    heap.push(nid);
+    $var: uint64 i <- heap.len() - 1;
+    $while (i > 0) {
+        $var: uint64 p <- (i - 1) >> 1;
+        $if (nodes[heap[i]].freq < nodes[heap[p]].freq) {
+            $var: uint64 tmp <- heap[i];
+            heap[i] <- heap[p];
+            heap[p] <- tmp;
+            i <- p;
+        } $else {
+            $break;
+        }
+    }
+}
+
+$fn: _sac_heap_pop(heap: &mut $list[uint64], nodes: &$list[_SacHuffNode]) -> uint64 {
+    $var: uint64 top <- heap[0];
+    $var: uint64 last <- heap[heap.len() - 1];
+    heap.pop();
+    $if (heap.len() > 0) {
+        heap[0] <- last;
+        $var: uint64 i <- 0;
+        $var: uint64 n <- heap.len();
+        $while (true) {
+            $var: uint64 l <- 2 * i + 1;
+            $var: uint64 r <- l + 1;
+            $var: uint64 best <- i;
+            $if (l < n && nodes[heap[l]].freq < nodes[heap[best]].freq) { best <- l; }
+            $if (r < n && nodes[heap[r]].freq < nodes[heap[best]].freq) { best <- r; }
+            $if (best == i) { $break; }
+            $var: uint64 tmp <- heap[i];
+            heap[i] <- heap[best];
+            heap[best] <- tmp;
+            i <- best;
+        }
+    }
+    $ret top;
+}
+
+$fn: huffman_code_lengths(freqs: &$list[uint64]) -> Result[$list[uint32], AlgoError] {
+    $var: uint64 n <- freqs.len();
+    $if (n == 0) {
+        $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+
+    $var: $list[uint32] lengths <- [];
+    $var: $list[_SacHuffNode] nodes <- [];
+    $var: $list[uint64] heap <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        lengths.push(0);
+        $if (freqs[i] > 0) {
+            $var: uint64 nid <- nodes.len();
+            nodes.push(_SacHuffNode {
+                freq: freqs[i],
+                symbol: i as uint32,
+                left: ALGO_NIL_U64,
+                right: ALGO_NIL_U64,
+                is_leaf: true
+            });
+            _sac_heap_push(&mut heap, &nodes, nid);
+        }
+        i <- i + 1;
+    }
+
+    $if (heap.len() == 0) {
+        $ret Result[$list[uint32], AlgoError]::Ok(lengths);
+    }
+    $if (heap.len() == 1) {
+        lengths[nodes[heap[0]].symbol as uint64] <- 1;
+        $ret Result[$list[uint32], AlgoError]::Ok(lengths);
+    }
+
+    $while (heap.len() > 1) {
+        $var: uint64 a <- _sac_heap_pop(&mut heap, &nodes);
+        $var: uint64 b <- _sac_heap_pop(&mut heap, &nodes);
+        $var: uint64 nid <- nodes.len();
+        nodes.push(_SacHuffNode {
+            freq: nodes[a].freq + nodes[b].freq,
+            symbol: 0,
+            left: a,
+            right: b,
+            is_leaf: false
+        });
+        _sac_heap_push(&mut heap, &nodes, nid);
+    }
+
+    $var: uint64 root <- heap[0];
+    $var: $list[uint64] stk_n <- [root];
+    $var: $list[uint32] stk_d <- [0];
+    $while (stk_n.len() > 0) {
+        $var: uint64 u <- stk_n[stk_n.len() - 1];
+        $var: uint32 d <- stk_d[stk_d.len() - 1];
+        stk_n.pop();
+        stk_d.pop();
+        $if (nodes[u].is_leaf) {
+            lengths[nodes[u].symbol as uint64] <- d;
+        } $else {
+            stk_n.push(nodes[u].left);
+            stk_d.push(d + 1);
+            stk_n.push(nodes[u].right);
+            stk_d.push(d + 1);
+        }
+    }
+    $ret Result[$list[uint32], AlgoError]::Ok(lengths);
+}
+
+$fn: canonical_huffman_encode(data: &$list[uint8]) -> Result[CanonicalHuffmanResult, AlgoError] {
+    $if (data.len() == 0) {
+        $ret Result[CanonicalHuffmanResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: $list[uint64] freqs <- [];
+    $var: uint64 c <- 0;
+    $while (c < 256) { freqs.push(0); c <- c + 1; }
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        freqs[data[i] as uint64] <- freqs[data[i] as uint64] + 1;
+        i <- i + 1;
+    }
+
+    $var: $list[uint32] lens <- [];
+    $match: huffman_code_lengths(&freqs) {
+        Result[$list[uint32], AlgoError]::Err(e) => {
+            $ret Result[CanonicalHuffmanResult, AlgoError]::Err(e);
+        },
+        Result[$list[uint32], AlgoError]::Ok(v) => { lens <- v; }
+    }
+
+    # Build canonical codes sorted by (code_length, symbol)
+    $var: $list[uint64] active <- [];
+    c <- 0;
+    $while (c < 256) {
+        $if (lens[c] > 0) { active.push(c); }
+        c <- c + 1;
+    }
+    $var: uint64 si <- 1;
+    $while (si < active.len()) {
+        $var: uint64 key <- active[si];
+        $var: uint64 sj <- si;
+        $while (sj > 0) {
+            $var: uint64 prev <- active[sj - 1];
+            $if (lens[prev] < lens[key] || (lens[prev] == lens[key] && prev <= key)) {
+                $break;
+            }
+            active[sj] <- prev;
+            sj <- sj - 1;
+        }
+        active[sj] <- key;
+        si <- si + 1;
+    }
+
+    $var: $list[uint64] codes <- [];
+    c <- 0;
+    $while (c < 256) { codes.push(0); c <- c + 1; }
+    $var: uint64 code <- 0;
+    $var: uint32 prev_len <- 0;
+    si <- 0;
+    $while (si < active.len()) {
+        $var: uint64 sym <- active[si];
+        $var: uint32 clen <- lens[sym];
+        $if (si > 0) {
+            code <- code + 1;
+            code <- code << (clen - prev_len);
+        }
+        codes[sym] <- code;
+        prev_len <- clen;
+        si <- si + 1;
+    }
+
+    $var: $list[uint8] packed <- [];
+    $var: uint8 cur_byte <- 0;
+    $var: uint32 cur_bits <- 0;
+    $var: uint64 total_bits <- 0;
+    i <- 0;
+    $while (i < data.len()) {
+        $var: uint64 sym <- data[i] as uint64;
+        $var: uint32 clen <- lens[sym];
+        $var: uint64 cval <- codes[sym];
+        $var: uint32 b <- clen;
+        $while (b > 0) {
+            b <- b - 1;
+            $var: uint8 bit <- ((cval >> b) & 1) as uint8;
+            cur_byte <- (cur_byte << 1) | bit;
+            cur_bits <- cur_bits + 1;
+            total_bits <- total_bits + 1;
+            $if (cur_bits == 8) {
+                packed.push(cur_byte);
+                cur_byte <- 0;
+                cur_bits <- 0;
+            }
+        }
+        i <- i + 1;
+    }
+    $if (cur_bits > 0) {
+        cur_byte <- cur_byte << (8 - cur_bits);
+        packed.push(cur_byte);
+    }
+
+    $ret Result[CanonicalHuffmanResult, AlgoError]::Ok(CanonicalHuffmanResult {
+        code_lengths: lens,
+        packed_bytes: packed,
+        bit_len: total_bits,
+        symbol_count: active.len()
+    });
+}
+
+$fn: arithmetic_code_interval(
+    probs: &$list[float64],
+    symbols: &$list[uint64]
+) -> Result[ArithmeticIntervalResult, AlgoError] {
+    $if (probs.len() == 0) {
+        $ret Result[ArithmeticIntervalResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: float64 total <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < probs.len()) {
+        $var: float64 p <- probs[i];
+        $if (algo_is_nan_f64(p) || p < 0.0) {
+            $ret Result[ArithmeticIntervalResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        total <- total + p;
+        i <- i + 1;
+    }
+    $if (total <= ALGO_FLOAT_EPS) {
+        $ret Result[ArithmeticIntervalResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] cdf <- [0.0];
+    $var: float64 cum <- 0.0;
+    i <- 0;
+    $while (i < probs.len()) {
+        cum <- cum + (probs[i] / total);
+        cdf.push(cum);
+        i <- i + 1;
+    }
+    cdf[probs.len()] <- 1.0;
+
+    $var: float64 lo <- 0.0;
+    $var: float64 hi <- 1.0;
+    $var: uint64 si <- 0;
+    $while (si < symbols.len()) {
+        $var: uint64 sym <- symbols[si];
+        $if (sym >= probs.len()) {
+            $ret Result[ArithmeticIntervalResult, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        $if (probs[sym] <= 0.0) {
+            $ret Result[ArithmeticIntervalResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: float64 width <- hi - lo;
+        $var: float64 new_hi <- lo + width * cdf[sym + 1];
+        $var: float64 new_lo <- lo + width * cdf[sym];
+        lo <- new_lo;
+        hi <- new_hi;
+        si <- si + 1;
+    }
+
+    $ret Result[ArithmeticIntervalResult, AlgoError]::Ok(ArithmeticIntervalResult {
+        low: lo,
+        high: hi,
+        width: hi - lo,
+        midpoint: 0.5 * (lo + hi)
+    });
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: string_algo_alignment_compress_smoke_test() -> bool {
+    # 1. Edit distances & similarities
+    $var: bool dist_ok <- (levenshtein_distance("kitten", "sitting") == 3)
+        && (damerau_levenshtein("ca", "abc") == 2)
+        && (optimal_string_alignment("ca", "abc") == 3)
+        && (optimal_string_alignment("ab", "ba") == 1)
+        && (jaro_winkler("martha", "marhta", 0.1) > 0.96);
+
+    $var: bool ham_ok <- false;
+    $match: hamming_distance("karolin", "kathrin") {
+        Result[uint64, AlgoError]::Ok(d) => { ham_ok <- d == 3; },
+        Result[uint64, AlgoError]::Err(_) => {}
+    }
+    $var: bool ham_err <- false;
+    $match: hamming_distance("ab", "abc") {
+        Result[uint64, AlgoError]::Err(e) => { ham_err <- e == AlgoError::ERR_ALGO_DIMENSION_MISMATCH; },
+        Result[uint64, AlgoError]::Ok(_) => {}
+    }
+
+    # 2. LCS, Hirschberg, Myers diff, NW, SW
+    $var: str lcs <- longest_common_subsequence("AGGTAB", "GXTXAYB");
+    $var: $list[str] a <- ["A", "B", "C"];
+    $var: $list[str] b <- ["A", "D", "C"];
+    $var: $list[DiffOp] diff <- myers_diff(&a, &b);
+    $var: GlobalAlignResult nw <- needleman_wunsch_align("GATTACA", "GCATGCU", 1, -1, -1);
+    $var: LocalAlignResult sw <- smith_waterman_local_align("XXACGTYY", "ZZACGTWW", 2, -1, -1);
+    $var: bool align_ok <- (lcs == "GTAB") && (diff.len() == 4) && (nw.score == 0)
+        && (sw.score == 8) && (sw.aligned_a == "ACGT");
+
+    # 3. Compression & entropy coding
+    $var: $list[uint8] raw <- [65, 65, 65, 65, 66, 66, 66, 67, 67, 68, 65, 65];
+    $var: $list[uint8] rle <- rle_compress(&raw);
+    $var: bool rle_ok <- false;
+    $match: rle_decompress(&rle) {
+        Result[$list[uint8], AlgoError]::Ok(dec) => {
+            rle_ok <- (rle.len() == 10) && (dec.len() == raw.len()) && (dec[0] == 65) && (dec[9] == 68);
+        },
+        Result[$list[uint8], AlgoError]::Err(_) => {}
+    }
+    $var: $list[Lz77Token] lz7 <- lz77_compress(&raw, 64, 16);
+    $var: $list[uint8] lz7_dec <- _sac_lz77_decompress(&lz7);
+    $var: $list[Lz78Token] lz8 <- lz78_tokens(&raw);
+    $var: bool lz_ok <- (lz7_dec.len() == raw.len()) && (lz7_dec[4] == 66) && (lz8.len() >= 4);
+
+    $var: bool huff_ok <- false;
+    $match: canonical_huffman_encode(&raw) {
+        Result[CanonicalHuffmanResult, AlgoError]::Ok(ch) => {
+            huff_ok <- (ch.symbol_count == 4) && (ch.bit_len > 0) && (ch.bit_len <= raw.len() * 8);
+        },
+        Result[CanonicalHuffmanResult, AlgoError]::Err(_) => {}
+    }
+    $var: bool arith_ok <- false;
+    $match: arithmetic_code_interval(&[0.5, 0.3, 0.2], &[0, 1]) {
+        Result[ArithmeticIntervalResult, AlgoError]::Ok(ar) => {
+            arith_ok <- (ar.low >= 0.2499) && (ar.high <= 0.4001) && (ar.width > 0.14);
+        },
+        Result[ArithmeticIntervalResult, AlgoError]::Err(_) => {}
+    }
+
+    $ret dist_ok && ham_ok && ham_err && align_ok && rle_ok && lz_ok && huff_ok && arith_ok;
+}
+
+$export: $all;

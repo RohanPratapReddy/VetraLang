@@ -1,0 +1,331 @@
+$lang: 6;
+# ============================================================================
+# CRYPTOGRAPHY, HASHING & VAULT CORE (vetra/lib/_base/crypto/core.vtra — $std::crypto)
+# Specs: std-hash-library.md, std-crypto-library.md, std-crypto-primitives-library.md
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$const: uint32 CRYPTO_SHA256_DIGEST_BYTES   <- 32;
+$const: uint32 CRYPTO_SHA384_DIGEST_BYTES   <- 48;
+$const: uint32 CRYPTO_SHA512_DIGEST_BYTES   <- 64;
+$const: uint32 CRYPTO_BLAKE3_DIGEST_BYTES   <- 32;
+$const: uint32 CRYPTO_CHACHA_KEY_BYTES      <- 32;
+$const: uint32 CRYPTO_AEAD_TAG_BYTES        <- 16;
+
+# HashError: E14240..E14259 (std-hash-library.md §9.3)
+@error_band("E14240..E14259")
+$enum: HashError : uint16 {
+    ERR_HASH_INVALID_PARAMS             = 14240,
+    ERR_HASH_MERGE_MISMATCH             = 14241,
+    ERR_HASH_CUCKOO_TABLE_FULL          = 14242,
+    ERR_HASH_ALLOCATION_FAILED          = 14243,
+    ERR_HASH_COUNTER_OVERFLOW           = 14244,
+    ERR_HASH_UNSUPPORTED_SEED_LENGTH    = 14245,
+    ERR_HASH_FILTER_CONSTRUCTION_FAILED = 14246,
+    ERR_HASH_INVALID_SERIALIZED         = 14247,
+    ERR_HASH_RING_EMPTY                 = 14248,
+    ERR_HASH_BAD_POLYNOMIAL             = 14249,
+    ERR_HASH_SECRET_TOO_SHORT           = 14250,
+    ERR_HASH_BAD_WIDTH                  = 14251,
+    ERR_HASH_SEED_ZERO                  = 14252
+}
+
+# CryptoError: E7020..E7039 (std-crypto-library.md §4)
+@error_band("E7020..E7039")
+$enum: CryptoError : uint16 {
+    ERR_CRYPTO_UNDERLYING_ERROR    = 7020,
+    ERR_CRYPTO_VERIFICATION_FAILED = 7021,
+    ERR_CRYPTO_INVALID_LENGTH      = 7022,
+    ERR_CRYPTO_MLOCK_FAILED        = 7023,
+    ERR_CRYPTO_TIER_FORBIDDEN      = 7024,
+    ERR_CRYPTO_ENTROPY_FAILURE     = 7025,
+    ERR_CRYPTO_BACKEND_UNAVAILABLE = 7026,
+    ERR_CRYPTO_BAD_STATE           = 7027,
+    ERR_CRYPTO_INVALID_PADDING     = 7028,
+    ERR_CRYPTO_INVALID_ENCODING    = 7029,
+    ERR_CRYPTO_FIPS_KAT_FAILED     = 7030,
+    ERR_CRYPTO_FIPS_NOT_APPROVED   = 7031,
+    ERR_CRYPTO_NONCE_EXHAUSTED     = 7032,
+    ERR_CRYPTO_PROVIDER_NOT_FOUND  = 7033,
+    ERR_CRYPTO_CAPABILITY_DENIED   = 7034,
+    ERR_CRYPTO_CANARY_CORRUPTED    = 7035
+}
+
+# CryptoEnclaveError: E7040..E7069 (std-crypto-library.md §4/§6)
+@error_band("E7040..E7069")
+$enum: CryptoEnclaveError : uint16 {
+    ERR_CRENCL_MODULE_LOAD_FAILED    = 7040,
+    ERR_CRENCL_NO_SLOT               = 7041,
+    ERR_CRENCL_TOKEN_REMOVED         = 7042,
+    ERR_CRENCL_LOGIN_FAILED          = 7043,
+    ERR_CRENCL_KEY_NOT_FOUND         = 7044,
+    ERR_CRENCL_KEY_NOT_USABLE        = 7045,
+    ERR_CRENCL_MECHANISM_UNSUPPORTED = 7046,
+    ERR_CRENCL_SESSION_CLOSED        = 7047,
+    ERR_CRENCL_TPM_RC                = 7048,
+    ERR_CRENCL_TPM_POLICY_FAILED     = 7049,
+    ERR_CRENCL_TPM_LOCKOUT           = 7050,
+    ERR_CRENCL_QUOTE_INVALID         = 7051,
+    ERR_CRENCL_TEE_EVIDENCE_INVALID  = 7052,
+    ERR_CRENCL_KEYSTORE_LOCKED       = 7053,
+    ERR_CRENCL_KEY_NOT_EXTRACTABLE   = 7054,
+    ERR_CRENCL_TIMEOUT               = 7055
+}
+
+# HashKdfError: E7420..E7449 (std-crypto-primitives-library.md §6.1, contract band E7420..E7449)
+@error_band("E7420..E7449")
+$enum: HashKdfError : uint16 {
+    ERR_HKDF_OUTPUT_TOO_LONG        = 7420,
+    ERR_HKDF_OUTPUT_TOO_SHORT       = 7421,
+    ERR_HKDF_INVALID_PARAMS         = 7422,
+    ERR_HKDF_SALT_TOO_SHORT         = 7423,
+    ERR_HKDF_VERIFY_FAILED          = 7424,
+    ERR_HKDF_PHC_PARSE              = 7425,
+    ERR_HKDF_THRESHOLD_INVALID      = 7426,
+    ERR_HKDF_SHARE_INCONSISTENT     = 7427,
+    ERR_HKDF_PROOF_INVALID          = 7428,
+    ERR_HKDF_REUSED_AFTER_FINAL     = 7429,
+    ERR_HKDF_KEY_LENGTH_INVALID     = 7430,
+    ERR_HKDF_DIGEST_SIZE_INVALID    = 7431,
+    ERR_HKDF_DOMAIN_TAG_INVALID     = 7432,
+    ERR_HKDF_CONSISTENCY_INVALID    = 7433,
+    ERR_HKDF_TREE_INDEX_RANGE       = 7434,
+    ERR_HKDF_POLICY_VIOLATION       = 7435
+}
+
+# CipherError: E7450..E7469 (contract band E7450..E7469)
+@error_band("E7450..E7469")
+$enum: CipherError : uint16 {
+    ERR_CIPHER_BAD_KEY_LENGTH       = 7450,
+    ERR_CIPHER_BAD_NONCE_LENGTH     = 7451,
+    ERR_CIPHER_TAG_MISMATCH         = 7452,
+    ERR_CIPHER_NONCE_REUSE          = 7453,
+    ERR_CIPHER_COUNTER_EXHAUSTED    = 7454,
+    ERR_CIPHER_INPUT_TOO_LONG       = 7455,
+    ERR_CIPHER_BAD_PADDING          = 7456,
+    ERR_CIPHER_BLOCK_MISALIGNED     = 7457,
+    ERR_CIPHER_KEY_WRAP_INTEGRITY   = 7458,
+    ERR_CIPHER_TOKEN_EXPIRED        = 7459,
+    ERR_CIPHER_TOKEN_MALFORMED      = 7460,
+    ERR_CIPHER_BAD_TAG_LENGTH       = 7461,
+    ERR_CIPHER_KEY_COMMIT_FAILED    = 7462,
+    ERR_CIPHER_LEGACY_DISABLED      = 7463,
+    ERR_CIPHER_SEGMENT_ORDER        = 7464,
+    ERR_CIPHER_KEY_USAGE_LIMIT      = 7465
+}
+
+# DhEccError: E7470..E7489 (std-crypto-primitives-library.md §39.1)
+@error_band("E7470..E7489")
+$enum: DhEccError : uint16 {
+    ERR_DHECC_INVALID_KEY           = 7470,
+    ERR_DHECC_INVALID_SIGNATURE     = 7471,
+    ERR_DHECC_SMALL_SUBGROUP        = 7472,
+    ERR_DHECC_UNSUPPORTED_CURVE     = 7473,
+    ERR_DHECC_HPKE_SEQ_OVERFLOW     = 7474,
+    ERR_DHECC_FROST_FAULT           = 7475,
+    ERR_DHECC_MUSIG2_NONCE_FAULT    = 7476,
+    ERR_DHECC_POINT_NOT_ON_CURVE    = 7477,
+    ERR_DHECC_LOW_ORDER_POINT       = 7478,
+    ERR_DHECC_INVALID_SCALAR        = 7479,
+    ERR_DHECC_HPKE_OPEN_FAILED      = 7480,
+    ERR_DHECC_HPKE_BAD_SUITE        = 7481,
+    ERR_DHECC_HPKE_DERIVE_FAILED    = 7482,
+    ERR_DHECC_RECOVERY_ID_INVALID   = 7483,
+    ERR_DHECC_HASH_TO_CURVE_FAILED  = 7484,
+    ERR_DHECC_PAIRING_CHECK_FAILED  = 7485
+}
+
+# MathRngError: E7530..E7549 (std-crypto-primitives-library.md §13)
+@error_band("E7530..E7549")
+$enum: MathRngError : uint16 {
+    ERR_MRNG_INVALID_LENGTH         = 7530,
+    ERR_MRNG_NON_CANONICAL          = 7531,
+    ERR_MRNG_NOT_INVERTIBLE         = 7532,
+    ERR_MRNG_EVEN_MODULUS           = 7533,
+    ERR_MRNG_BAD_NTT_PARAMS         = 7534,
+    ERR_MRNG_ENTROPY_UNAVAILABLE    = 7535,
+    ERR_MRNG_HEALTH_TEST_FAILED     = 7536,
+    ERR_MRNG_RESEED_REQUIRED        = 7537,
+    ERR_MRNG_REQUEST_TOO_LARGE      = 7538,
+    ERR_MRNG_BOUND_ZERO             = 7539,
+    ERR_MRNG_DIVIDE_BY_ZERO         = 7540,
+    ERR_MRNG_EMPTY_SEQUENCE         = 7541,
+    ERR_MRNG_SAMPLE_TOO_LARGE       = 7542
+}
+
+$fn: ct_bytes_eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint32 diff <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        diff <- diff | ((a[i] ^ b[i]) as uint32);
+        i <- i + 1;
+    }
+    $ret diff == 0;
+}
+
+$fn: ct_select_u64(mask: uint64, if_one: uint64, if_zero: uint64) -> uint64 {
+    $var: uint64 full_mask <- 0;
+    $if (mask != 0) { full_mask <- 0xFFFFFFFFFFFFFFFF; }
+    $ret (if_one & full_mask) | (if_zero & (full_mask ^ 0xFFFFFFFFFFFFFFFF));
+}
+
+$fn: zeroize_bytes(buf: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < buf.len()) {
+        buf[i] <- 0;
+        i <- i + 1;
+    }
+}
+
+$fn: crypto_rotl32(x: uint32, n: uint32) -> uint32 {
+    $var: uint32 s <- n & 31;
+    $if (s == 0) { $ret x; }
+    $ret (x << s) | (x >> (32 - s));
+}
+
+$fn: crypto_rotr32(x: uint32, n: uint32) -> uint32 {
+    $var: uint32 s <- n & 31;
+    $if (s == 0) { $ret x; }
+    $ret (x >> s) | (x << (32 - s));
+}
+
+$fn: crypto_rotl64(x: uint64, n: uint32) -> uint64 {
+    $var: uint32 s <- n & 63;
+    $if (s == 0) { $ret x; }
+    $ret (x << s) | (x >> (64 - s));
+}
+
+$fn: crypto_rotr64(x: uint64, n: uint32) -> uint64 {
+    $var: uint32 s <- n & 63;
+    $if (s == 0) { $ret x; }
+    $ret (x >> s) | (x << (64 - s));
+}
+
+$fn: crypto_load32_le(b: &$list[uint8], off: uint64) -> uint32 {
+    $ret (b[off] as uint32)
+        | ((b[off + 1] as uint32) << 8)
+        | ((b[off + 2] as uint32) << 16)
+        | ((b[off + 3] as uint32) << 24);
+}
+
+$fn: crypto_load32_be(b: &$list[uint8], off: uint64) -> uint32 {
+    $ret ((b[off] as uint32) << 24)
+        | ((b[off + 1] as uint32) << 16)
+        | ((b[off + 2] as uint32) << 8)
+        | (b[off + 3] as uint32);
+}
+
+$fn: crypto_load64_le(b: &$list[uint8], off: uint64) -> uint64 {
+    $var: uint64 lo <- crypto_load32_le(b, off) as uint64;
+    $var: uint64 hi <- crypto_load32_le(b, off + 4) as uint64;
+    $ret lo | (hi << 32);
+}
+
+$fn: crypto_load64_be(b: &$list[uint8], off: uint64) -> uint64 {
+    $var: uint64 hi <- crypto_load32_be(b, off) as uint64;
+    $var: uint64 lo <- crypto_load32_be(b, off + 4) as uint64;
+    $ret (hi << 32) | lo;
+}
+
+$fn: crypto_push32_le(out: &mut $list[uint8], v: uint32) -> void {
+    out.push((v & 0xFF) as uint8);
+    out.push(((v >> 8) & 0xFF) as uint8);
+    out.push(((v >> 16) & 0xFF) as uint8);
+    out.push(((v >> 24) & 0xFF) as uint8);
+}
+
+$fn: crypto_push32_be(out: &mut $list[uint8], v: uint32) -> void {
+    out.push(((v >> 24) & 0xFF) as uint8);
+    out.push(((v >> 16) & 0xFF) as uint8);
+    out.push(((v >> 8) & 0xFF) as uint8);
+    out.push((v & 0xFF) as uint8);
+}
+
+$fn: crypto_push64_le(out: &mut $list[uint8], v: uint64) -> void {
+    crypto_push32_le(out, (v & 0xFFFFFFFF) as uint32);
+    crypto_push32_le(out, ((v >> 32) & 0xFFFFFFFF) as uint32);
+}
+
+$fn: crypto_push64_be(out: &mut $list[uint8], v: uint64) -> void {
+    crypto_push32_be(out, ((v >> 32) & 0xFFFFFFFF) as uint32);
+    crypto_push32_be(out, (v & 0xFFFFFFFF) as uint32);
+}
+
+$fn: crypto_mul128_pair(a: uint64, b: uint64) -> $list[uint64] {
+    $var: uint64 a_lo <- a & 0xFFFFFFFF;
+    $var: uint64 a_hi <- a >> 32;
+    $var: uint64 b_lo <- b & 0xFFFFFFFF;
+    $var: uint64 b_hi <- b >> 32;
+    $var: uint64 p0 <- a_lo * b_lo;
+    $var: uint64 p1 <- a_lo * b_hi;
+    $var: uint64 p2 <- a_hi * b_lo;
+    $var: uint64 p3 <- a_hi * b_hi;
+    $var: uint64 mid <- (p0 >> 32) + (p1 & 0xFFFFFFFF) + (p2 & 0xFFFFFFFF);
+    $var: uint64 lo <- (p0 & 0xFFFFFFFF) | ((mid & 0xFFFFFFFF) << 32);
+    $var: uint64 hi <- p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32);
+    $ret [lo, hi];
+}
+
+# ============================================================================
+# FORMAL CRYPTOGRAPHIC VAULT LIFECYCLE STATE MACHINE ($stmac — E4001 compliant)
+# ============================================================================
+
+$struct: $state_cry_uninit {
+    uint8 id;
+}
+
+$struct: $state_cry_seeded {
+    uint8  id;
+    uint64 key_epoch;
+}
+
+$struct: $state_cry_locked {
+    uint8  id;
+    uint64 key_epoch;
+    bool   mlock_ok;
+}
+
+$struct: $state_cry_zeroized {
+    uint8 id;
+}
+
+$struct: $state_cry_faulted {
+    uint8  id;
+    uint16 err_code;
+}
+
+$stmac: ($name <- "crypto_vault_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_cry_uninit;
+
+    $transition: ($from <- &$state_cry_uninit, $to <- &$state_cry_seeded, $guard <- (entropy_ready == true)) {
+        $current_state <- &$state_cry_seeded;
+    }
+    $transition: ($from <- &$state_cry_seeded, $to <- &$state_cry_locked, $guard <- (pages_locked == true)) {
+        $current_state <- &$state_cry_locked;
+    }
+    $transition: ($from <- &$state_cry_locked, $to <- &$state_cry_zeroized, $guard <- (wipe_requested == true)) {
+        $current_state <- &$state_cry_zeroized;
+    }
+    $transition: ($from <- &$state_cry_seeded, $to <- &$state_cry_faulted, $guard <- (kat_failed == true)) {
+        $current_state <- &$state_cry_faulted;
+    }
+    $transition: ($from <- &$state_cry_locked, $to <- &$state_cry_faulted, $guard <- (canary_tripped == true)) {
+        $current_state <- &$state_cry_faulted;
+    }
+}
+
+$fn: crypto_core_smoke_test() -> bool {
+    $var: $list[uint8] a <- [1, 2, 3, 4];
+    $var: $list[uint8] b <- [1, 2, 3, 4];
+    $var: $list[uint8] c <- [1, 2, 3, 9];
+    $var: bool eq_ok <- ct_bytes_eq(&a, &b) && !ct_bytes_eq(&a, &c);
+    $var: bool sel_ok <- ct_select_u64(1, 42, 99) == 42 && ct_select_u64(0, 42, 99) == 99;
+    zeroize_bytes(&mut a);
+    $var: bool z_ok <- a[0] == 0 && a[1] == 0 && a[2] == 0 && a[3] == 0;
+    $var: $list[uint64] prod <- crypto_mul128_pair(0xFFFFFFFFFFFFFFFF, 2);
+    $var: bool mul_ok <- prod[0] == 0xFFFFFFFFFFFFFFFE && prod[1] == 1;
+    $ret eq_ok && sel_ok && z_ok && mul_ok && (HashError::ERR_HASH_INVALID_PARAMS as uint16 == 14240);
+}
+
+$export: $all;

@@ -1,0 +1,1229 @@
+$lang: 6;
+# ============================================================================
+# VETRA RANGE & INTERVAL CONTAINERS: SEGMENT TREE (LAZY + BEATS),
+# FENWICK 1D/2D, INTERVAL TREE, RANGE TREE & ORDER STATISTIC TREE
+# Path: vetra/lib/_base/container/ds/tree/range_query.vtra
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS & NODE TYPES
+# ============================================================================
+
+$fn: _rq_scale_t[T](val: T, cnt: uint64) -> T {
+    $var: T cur <- val;
+    $var: uint64 k <- cnt;
+    $var: bool has_acc <- false;
+    $var: T acc <- val;
+    $while (k > 0) {
+        $if ((k & 1) != 0) {
+            $if (!has_acc) {
+                acc <- cur;
+                has_acc <- true;
+            } $else {
+                acc <- acc + cur;
+            }
+        }
+        k <- k >> 1;
+        $if (k > 0) {
+            cur <- cur + cur;
+        }
+    }
+    $ret acc;
+}
+
+$fn: _rq_lowbit(i: uint64) -> uint64 {
+    $ret i & ((~i) + 1);
+}
+
+$struct: _SegNode[T] {
+    T      sum_val;
+    T      max1;
+    T      max2;
+    uint64 max_cnt;
+    bool   has_max2;
+    T      min1;
+    T      min2;
+    uint64 min_cnt;
+    bool   has_min2;
+    T      lazy_add;
+    bool   has_add;
+    bool   active;
+}
+
+$struct: _IvNode[K, V] {
+    K      lo;
+    K      hi;
+    K      max_high;
+    V      val;
+    uint64 left;
+    uint64 right;
+    int32  height;
+}
+
+$struct: _RangeNode[K] {
+    $list[K]        coords;
+    $list[$list[K]] y_sorted;
+    uint64          left;
+    uint64          right;
+}
+
+$struct: _OstNode[K, V] {
+    K      key;
+    V      val;
+    uint64 left;
+    uint64 right;
+    int32  height;
+    uint64 sz;
+    bool   occupied;
+}
+
+$fn: _rq_max_i32(a: int32, b: int32) -> int32 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+# ============================================================================
+# SECTION 2: SegmentTree[T, Monoid] (Lazy Add + Segment Tree Beats chmin/chmax)
+# ============================================================================
+
+$struct: SegmentTree[T, Monoid] {
+    $list[_SegNode[T]] tree;
+    uint64             n;
+}
+
+$impl: SegmentTree[T, Monoid] {
+    $fn: new() -> SegmentTree[T, Monoid] {
+        $ret SegmentTree[T, Monoid] { tree: [], n: 0 };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.n;
+    }
+
+    $mtd: _pull(v: uint64) -> void {
+        $var: uint64 l <- 2 * v;
+        $var: uint64 r <- 2 * v + 1;
+        $cslf.tree[v].sum_val <- $cslf.tree[l].sum_val + $cslf.tree[r].sum_val;
+        $cslf.tree[v].active <- true;
+
+        # Merge max1, max2, max_cnt
+        $if ($cslf.tree[l].max1 == $cslf.tree[r].max1) {
+            $cslf.tree[v].max1 <- $cslf.tree[l].max1;
+            $cslf.tree[v].max_cnt <- $cslf.tree[l].max_cnt + $cslf.tree[r].max_cnt;
+            $if ($cslf.tree[l].has_max2 && $cslf.tree[r].has_max2) {
+                $cslf.tree[v].has_max2 <- true;
+                $if ($cslf.tree[l].max2 > $cslf.tree[r].max2) {
+                    $cslf.tree[v].max2 <- $cslf.tree[l].max2;
+                } $else {
+                    $cslf.tree[v].max2 <- $cslf.tree[r].max2;
+                }
+            } $else {
+                $if ($cslf.tree[l].has_max2) {
+                    $cslf.tree[v].has_max2 <- true;
+                    $cslf.tree[v].max2 <- $cslf.tree[l].max2;
+                } $else {
+                    $if ($cslf.tree[r].has_max2) {
+                        $cslf.tree[v].has_max2 <- true;
+                        $cslf.tree[v].max2 <- $cslf.tree[r].max2;
+                    } $else {
+                        $cslf.tree[v].has_max2 <- false;
+                    }
+                }
+            }
+        } $else {
+            $if ($cslf.tree[l].max1 > $cslf.tree[r].max1) {
+                $cslf.tree[v].max1 <- $cslf.tree[l].max1;
+                $cslf.tree[v].max_cnt <- $cslf.tree[l].max_cnt;
+                $cslf.tree[v].has_max2 <- true;
+                $if ($cslf.tree[l].has_max2 && $cslf.tree[l].max2 > $cslf.tree[r].max1) {
+                    $cslf.tree[v].max2 <- $cslf.tree[l].max2;
+                } $else {
+                    $cslf.tree[v].max2 <- $cslf.tree[r].max1;
+                }
+            } $else {
+                $cslf.tree[v].max1 <- $cslf.tree[r].max1;
+                $cslf.tree[v].max_cnt <- $cslf.tree[r].max_cnt;
+                $cslf.tree[v].has_max2 <- true;
+                $if ($cslf.tree[r].has_max2 && $cslf.tree[r].max2 > $cslf.tree[l].max1) {
+                    $cslf.tree[v].max2 <- $cslf.tree[r].max2;
+                } $else {
+                    $cslf.tree[v].max2 <- $cslf.tree[l].max1;
+                }
+            }
+        }
+
+        # Merge min1, min2, min_cnt
+        $if ($cslf.tree[l].min1 == $cslf.tree[r].min1) {
+            $cslf.tree[v].min1 <- $cslf.tree[l].min1;
+            $cslf.tree[v].min_cnt <- $cslf.tree[l].min_cnt + $cslf.tree[r].min_cnt;
+            $if ($cslf.tree[l].has_min2 && $cslf.tree[r].has_min2) {
+                $cslf.tree[v].has_min2 <- true;
+                $if ($cslf.tree[l].min2 < $cslf.tree[r].min2) {
+                    $cslf.tree[v].min2 <- $cslf.tree[l].min2;
+                } $else {
+                    $cslf.tree[v].min2 <- $cslf.tree[r].min2;
+                }
+            } $else {
+                $if ($cslf.tree[l].has_min2) {
+                    $cslf.tree[v].has_min2 <- true;
+                    $cslf.tree[v].min2 <- $cslf.tree[l].min2;
+                } $else {
+                    $if ($cslf.tree[r].has_min2) {
+                        $cslf.tree[v].has_min2 <- true;
+                        $cslf.tree[v].min2 <- $cslf.tree[r].min2;
+                    } $else {
+                        $cslf.tree[v].has_min2 <- false;
+                    }
+                }
+            }
+        } $else {
+            $if ($cslf.tree[l].min1 < $cslf.tree[r].min1) {
+                $cslf.tree[v].min1 <- $cslf.tree[l].min1;
+                $cslf.tree[v].min_cnt <- $cslf.tree[l].min_cnt;
+                $cslf.tree[v].has_min2 <- true;
+                $if ($cslf.tree[l].has_min2 && $cslf.tree[l].min2 < $cslf.tree[r].min1) {
+                    $cslf.tree[v].min2 <- $cslf.tree[l].min2;
+                } $else {
+                    $cslf.tree[v].min2 <- $cslf.tree[r].min1;
+                }
+            } $else {
+                $cslf.tree[v].min1 <- $cslf.tree[r].min1;
+                $cslf.tree[v].min_cnt <- $cslf.tree[r].min_cnt;
+                $cslf.tree[v].has_min2 <- true;
+                $if ($cslf.tree[r].has_min2 && $cslf.tree[r].min2 < $cslf.tree[l].min1) {
+                    $cslf.tree[v].min2 <- $cslf.tree[r].min2;
+                } $else {
+                    $cslf.tree[v].min2 <- $cslf.tree[l].min1;
+                }
+            }
+        }
+    }
+
+    $mtd: _apply_add(v: uint64, seg_len: uint64, d: T) -> void {
+        $cslf.tree[v].sum_val <- $cslf.tree[v].sum_val + _rq_scale_t[T](d, seg_len);
+        $cslf.tree[v].max1 <- $cslf.tree[v].max1 + d;
+        $if ($cslf.tree[v].has_max2) { $cslf.tree[v].max2 <- $cslf.tree[v].max2 + d; }
+        $cslf.tree[v].min1 <- $cslf.tree[v].min1 + d;
+        $if ($cslf.tree[v].has_min2) { $cslf.tree[v].min2 <- $cslf.tree[v].min2 + d; }
+        $if ($cslf.tree[v].has_add) {
+            $cslf.tree[v].lazy_add <- $cslf.tree[v].lazy_add + d;
+        } $else {
+            $cslf.tree[v].lazy_add <- d;
+            $cslf.tree[v].has_add <- true;
+        }
+    }
+
+    $mtd: _apply_chmin_node(v: uint64, cap_val: T) -> void {
+        $if ($cslf.tree[v].max1 <= cap_val) { $ret; }
+        $var: T diff <- $cslf.tree[v].max1 - cap_val;
+        $cslf.tree[v].sum_val <- $cslf.tree[v].sum_val - _rq_scale_t[T](diff, $cslf.tree[v].max_cnt);
+        $cslf.tree[v].max1 <- cap_val;
+        $if ($cslf.tree[v].min1 > cap_val) {
+            $cslf.tree[v].min1 <- cap_val;
+        }
+        $if ($cslf.tree[v].has_min2 && $cslf.tree[v].min2 > cap_val) {
+            $cslf.tree[v].min2 <- cap_val;
+        }
+    }
+
+    $mtd: _apply_chmax_node(v: uint64, floor_val: T) -> void {
+        $if ($cslf.tree[v].min1 >= floor_val) { $ret; }
+        $var: T diff <- floor_val - $cslf.tree[v].min1;
+        $cslf.tree[v].sum_val <- $cslf.tree[v].sum_val + _rq_scale_t[T](diff, $cslf.tree[v].min_cnt);
+        $cslf.tree[v].min1 <- floor_val;
+        $if ($cslf.tree[v].max1 < floor_val) {
+            $cslf.tree[v].max1 <- floor_val;
+        }
+        $if ($cslf.tree[v].has_max2 && $cslf.tree[v].max2 < floor_val) {
+            $cslf.tree[v].max2 <- floor_val;
+        }
+    }
+
+    $mtd: _push(v: uint64, tl: uint64, tr: uint64) -> void {
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 l <- 2 * v;
+        $var: uint64 r <- 2 * v + 1;
+        $if ($cslf.tree[v].has_add) {
+            $var: T d <- $cslf.tree[v].lazy_add;
+            $cslf._apply_add(l, tm - tl + 1, d);
+            $cslf._apply_add(r, tr - tm, d);
+            $cslf.tree[v].has_add <- false;
+        }
+        $if ($cslf.tree[l].max1 > $cslf.tree[v].max1) {
+            $cslf._apply_chmin_node(l, $cslf.tree[v].max1);
+        }
+        $if ($cslf.tree[r].max1 > $cslf.tree[v].max1) {
+            $cslf._apply_chmin_node(r, $cslf.tree[v].max1);
+        }
+        $if ($cslf.tree[l].min1 < $cslf.tree[v].min1) {
+            $cslf._apply_chmax_node(l, $cslf.tree[v].min1);
+        }
+        $if ($cslf.tree[r].min1 < $cslf.tree[v].min1) {
+            $cslf._apply_chmax_node(r, $cslf.tree[v].min1);
+        }
+    }
+
+    $mtd: _build_rec(v: uint64, tl: uint64, tr: uint64, values: &$list[T]) -> void {
+        $if (tl == tr) {
+            $var: T x <- values[tl];
+            $cslf.tree[v] <- _SegNode[T] {
+                sum_val: x,
+                max1: x, max2: x, max_cnt: 1, has_max2: false,
+                min1: x, min2: x, min_cnt: 1, has_min2: false,
+                lazy_add: x, has_add: false, active: true
+            };
+            $ret;
+        }
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $cslf._build_rec(2 * v, tl, tm, values);
+        $cslf._build_rec(2 * v + 1, tm + 1, tr, values);
+        $cslf._pull(v);
+    }
+
+    $mtd: build(values: &$list[T]) -> void {
+        $cslf.n <- values.len();
+        $cslf.tree <- [];
+        $if ($cslf.n == 0) { $ret; }
+        $var: T sample <- values[0];
+        $var: uint64 cap <- 4 * $cslf.n;
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            $cslf.tree.push(_SegNode[T] {
+                sum_val: sample,
+                max1: sample, max2: sample, max_cnt: 0, has_max2: false,
+                min1: sample, min2: sample, min_cnt: 0, has_min2: false,
+                lazy_add: sample, has_add: false, active: false
+            });
+            i <- i + 1;
+        }
+        $cslf._build_rec(1, 0, $cslf.n - 1, values);
+    }
+
+    $mtd: _update_point_rec(v: uint64, tl: uint64, tr: uint64, idx: uint64, val: T) -> void {
+        $if (tl == tr) {
+            $cslf.tree[v] <- _SegNode[T] {
+                sum_val: val,
+                max1: val, max2: val, max_cnt: 1, has_max2: false,
+                min1: val, min2: val, min_cnt: 1, has_min2: false,
+                lazy_add: val, has_add: false, active: true
+            };
+            $ret;
+        }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $if (idx <= tm) {
+            $cslf._update_point_rec(2 * v, tl, tm, idx, val);
+        } $else {
+            $cslf._update_point_rec(2 * v + 1, tm + 1, tr, idx, val);
+        }
+        $cslf._pull(v);
+    }
+
+    $mtd: update_point(idx: uint64, val: T) -> Result[void, TreeContainerError] {
+        $if (idx >= $cslf.n) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_INDEX_OUT_OF_RANGE);
+        }
+        $cslf._update_point_rec(1, 0, $cslf.n - 1, idx, val);
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: _update_range_rec(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64, delta: T) -> void {
+        $if (l > tr || r < tl) { $ret; }
+        $if (l <= tl && tr <= r) {
+            $cslf._apply_add(v, tr - tl + 1, delta);
+            $ret;
+        }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $cslf._update_range_rec(2 * v, tl, tm, l, r, delta);
+        $cslf._update_range_rec(2 * v + 1, tm + 1, tr, l, r, delta);
+        $cslf._pull(v);
+    }
+
+    $mtd: update_range(l: uint64, r: uint64, delta: T) -> Result[void, TreeContainerError] {
+        $if (l >= r || r > $cslf.n) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_BOUNDS_INVALID);
+        }
+        $cslf._update_range_rec(1, 0, $cslf.n - 1, l, r - 1, delta);
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: _chmin_rec(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64, cap_val: T) -> void {
+        $if (l > tr || r < tl || $cslf.tree[v].max1 <= cap_val) { $ret; }
+        $if (l <= tl && tr <= r && (!$cslf.tree[v].has_max2 || $cslf.tree[v].max2 < cap_val)) {
+            $cslf._apply_chmin_node(v, cap_val);
+            $ret;
+        }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $cslf._chmin_rec(2 * v, tl, tm, l, r, cap_val);
+        $cslf._chmin_rec(2 * v + 1, tm + 1, tr, l, r, cap_val);
+        $cslf._pull(v);
+    }
+
+    $mtd: range_chmin(l: uint64, r: uint64, cap_val: T) -> Result[void, TreeContainerError] {
+        $if (l >= r || r > $cslf.n) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_BOUNDS_INVALID);
+        }
+        $cslf._chmin_rec(1, 0, $cslf.n - 1, l, r - 1, cap_val);
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: _chmax_rec(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64, floor_val: T) -> void {
+        $if (l > tr || r < tl || $cslf.tree[v].min1 >= floor_val) { $ret; }
+        $if (l <= tl && tr <= r && (!$cslf.tree[v].has_min2 || $cslf.tree[v].min2 > floor_val)) {
+            $cslf._apply_chmax_node(v, floor_val);
+            $ret;
+        }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $cslf._chmax_rec(2 * v, tl, tm, l, r, floor_val);
+        $cslf._chmax_rec(2 * v + 1, tm + 1, tr, l, r, floor_val);
+        $cslf._pull(v);
+    }
+
+    $mtd: range_chmax(l: uint64, r: uint64, floor_val: T) -> Result[void, TreeContainerError] {
+        $if (l >= r || r > $cslf.n) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_BOUNDS_INVALID);
+        }
+        $cslf._chmax_rec(1, 0, $cslf.n - 1, l, r - 1, floor_val);
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: _query_rec(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64) -> Option[T] {
+        $if (l > tr || r < tl) { $ret Option[T]::None; }
+        $if (l <= tl && tr <= r) { $ret Option[T]::Some($cslf.tree[v].sum_val); }
+        $cslf._push(v, tl, tr);
+        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: Option[T] lo_res <- $cslf._query_rec(2 * v, tl, tm, l, r);
+        $var: Option[T] hi_res <- $cslf._query_rec(2 * v + 1, tm + 1, tr, l, r);
+        $match: lo_res {
+            Option[T]::None => { $ret hi_res; },
+            Option[T]::Some(a) => {
+                $match: hi_res {
+                    Option[T]::None => { $ret Option[T]::Some(a); },
+                    Option[T]::Some(b) => { $ret Option[T]::Some(a + b); }
+                }
+            }
+        }
+    }
+
+    $mtd: query(l: uint64, r: uint64) -> Option[T] {
+        $if (l >= r || r > $cslf.n) { $ret Option[T]::None; }
+        $ret $cslf._query_rec(1, 0, $cslf.n - 1, l, r - 1);
+    }
+}
+
+# ============================================================================
+# SECTION 3: FenwickTree[T] (1D BIT) & FenwickTree2D[T] (2D BIT)
+# ============================================================================
+
+$struct: FenwickTree[T] {
+    $list[Option[T]] bit;
+    uint64           n;
+}
+
+$impl: FenwickTree[T] {
+    $fn: new(size_n: uint64) -> FenwickTree[T] {
+        $var: $list[Option[T]] b <- [];
+        $var: uint64 i <- 0;
+        $while (i <= size_n) {
+            b.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $ret FenwickTree[T] { bit: b, n: size_n };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.n;
+    }
+
+    $mtd: add(idx: uint64, delta: T) -> Result[void, TreeContainerError] {
+        $if (idx >= $cslf.n) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_INDEX_OUT_OF_RANGE);
+        }
+        $var: uint64 i <- idx + 1;
+        $while (i <= $cslf.n) {
+            $match: $cslf.bit[i] {
+                Option[T]::None => { $cslf.bit[i] <- Option[T]::Some(delta); },
+                Option[T]::Some(cur) => { $cslf.bit[i] <- Option[T]::Some(cur + delta); }
+            }
+            i <- i + _rq_lowbit(i);
+        }
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: prefix_sum(count_k: uint64) -> Option[T] {
+        $var: uint64 i <- count_k;
+        $if (i > $cslf.n) { i <- $cslf.n; }
+        $var: Option[T] acc <- Option[T]::None;
+        $while (i > 0) {
+            $match: $cslf.bit[i] {
+                Option[T]::None => {},
+                Option[T]::Some(v) => {
+                    $match: acc {
+                        Option[T]::None => { acc <- Option[T]::Some(v); },
+                        Option[T]::Some(s) => { acc <- Option[T]::Some(s + v); }
+                    }
+                }
+            }
+            i <- i - _rq_lowbit(i);
+        }
+        $ret acc;
+    }
+
+    $mtd: range_sum(l: uint64, r: uint64) -> Option[T] {
+        $if (l >= r || r > $cslf.n) { $ret Option[T]::None; }
+        $var: Option[T] pr <- $cslf.prefix_sum(r);
+        $if (l == 0) { $ret pr; }
+        $var: Option[T] pl <- $cslf.prefix_sum(l);
+        $match: pr {
+            Option[T]::None => { $ret Option[T]::None; },
+            Option[T]::Some(vr) => {
+                $match: pl {
+                    Option[T]::None => { $ret Option[T]::Some(vr); },
+                    Option[T]::Some(vl) => { $ret Option[T]::Some(vr - vl); }
+                }
+            }
+        }
+    }
+
+    $mtd: lower_bound_prefix(target_sum: T) -> uint64 {
+        $if ($cslf.n == 0) { $ret 0; }
+        $var: uint64 step <- 1;
+        $while ((step << 1) <= $cslf.n) {
+            step <- step << 1;
+        }
+        $var: uint64 pos <- 0;
+        $var: Option[T] acc <- Option[T]::None;
+        $while (step > 0) {
+            $var: uint64 nxt <- pos + step;
+            $if (nxt <= $cslf.n) {
+                $var: Option[T] cand <- acc;
+                $match: $cslf.bit[nxt] {
+                    Option[T]::None => {},
+                    Option[T]::Some(v) => {
+                        $match: cand {
+                            Option[T]::None => { cand <- Option[T]::Some(v); },
+                            Option[T]::Some(s) => { cand <- Option[T]::Some(s + v); }
+                        }
+                    }
+                }
+                $match: cand {
+                    Option[T]::None => {
+                        pos <- nxt;
+                    },
+                    Option[T]::Some(csum) => {
+                        $if (csum < target_sum) {
+                            pos <- nxt;
+                            acc <- Option[T]::Some(csum);
+                        }
+                    }
+                }
+            }
+            step <- step >> 1;
+        }
+        $ret pos;
+    }
+}
+
+$struct: FenwickTree2D[T] {
+    $list[Option[T]] bit;
+    uint64           rows;
+    uint64           cols;
+}
+
+$impl: FenwickTree2D[T] {
+    $fn: new(r_count: uint64, c_count: uint64) -> FenwickTree2D[T] {
+        $var: uint64 total <- (r_count + 1) * (c_count + 1);
+        $var: $list[Option[T]] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < total) {
+            b.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $ret FenwickTree2D[T] { bit: b, rows: r_count, cols: c_count };
+    }
+
+    $mtd: add_2d(r: uint64, c: uint64, delta: T) -> Result[void, TreeContainerError] {
+        $if (r >= $cslf.rows || c >= $cslf.cols) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_INDEX_OUT_OF_RANGE);
+        }
+        $var: uint64 stride <- $cslf.cols + 1;
+        $var: uint64 i <- r + 1;
+        $while (i <= $cslf.rows) {
+            $var: uint64 j <- c + 1;
+            $while (j <= $cslf.cols) {
+                $var: uint64 off <- i * stride + j;
+                $match: $cslf.bit[off] {
+                    Option[T]::None => { $cslf.bit[off] <- Option[T]::Some(delta); },
+                    Option[T]::Some(cur) => { $cslf.bit[off] <- Option[T]::Some(cur + delta); }
+                }
+                j <- j + _rq_lowbit(j);
+            }
+            i <- i + _rq_lowbit(i);
+        }
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: prefix_sum_2d(r_count: uint64, c_count: uint64) -> Option[T] {
+        $var: uint64 rlim <- r_count;
+        $var: uint64 clim <- c_count;
+        $if (rlim > $cslf.rows) { rlim <- $cslf.rows; }
+        $if (clim > $cslf.cols) { clim <- $cslf.cols; }
+        $var: uint64 stride <- $cslf.cols + 1;
+        $var: Option[T] acc <- Option[T]::None;
+        $var: uint64 i <- rlim;
+        $while (i > 0) {
+            $var: uint64 j <- clim;
+            $while (j > 0) {
+                $match: $cslf.bit[i * stride + j] {
+                    Option[T]::None => {},
+                    Option[T]::Some(v) => {
+                        $match: acc {
+                            Option[T]::None => { acc <- Option[T]::Some(v); },
+                            Option[T]::Some(s) => { acc <- Option[T]::Some(s + v); }
+                        }
+                    }
+                }
+                j <- j - _rq_lowbit(j);
+            }
+            i <- i - _rq_lowbit(i);
+        }
+        $ret acc;
+    }
+
+    $mtd: range_sum_2d(r1: uint64, c1: uint64, r2: uint64, c2: uint64) -> Option[T] {
+        $if (r1 >= r2 || c1 >= c2 || r2 > $cslf.rows || c2 > $cslf.cols) {
+            $ret Option[T]::None;
+        }
+        $var: Option[T] p22 <- $cslf.prefix_sum_2d(r2, c2);
+        $var: Option[T] p12 <- $cslf.prefix_sum_2d(r1, c2);
+        $var: Option[T] p21 <- $cslf.prefix_sum_2d(r2, c1);
+        $var: Option[T] p11 <- $cslf.prefix_sum_2d(r1, c1);
+        $match: p22 {
+            Option[T]::None => { $ret Option[T]::None; },
+            Option[T]::Some(total) => {
+                $var: T out <- total;
+                $match: p12 {
+                    Option[T]::Some(v) => { out <- out - v; },
+                    Option[T]::None => {}
+                }
+                $match: p21 {
+                    Option[T]::Some(v) => { out <- out - v; },
+                    Option[T]::None => {}
+                }
+                $match: p11 {
+                    Option[T]::Some(v) => { out <- out + v; },
+                    Option[T]::None => {}
+                }
+                $ret Option[T]::Some(out);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 4: IntervalTree[K, V] (Augmented AVL BST Storing max_high)
+# ============================================================================
+
+$struct: IntervalTree[K, V] {
+    $list[_IvNode[K, V]] nodes;
+    uint64               root;
+    uint64               size_len;
+}
+
+$impl: IntervalTree[K, V] {
+    $fn: new() -> IntervalTree[K, V] {
+        $ret IntervalTree[K, V] { nodes: [], root: DSA_NIL_U64, size_len: 0 };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _h(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[idx].height;
+    }
+
+    $mtd: _update(idx: uint64) -> void {
+        $var: uint64 l <- $cslf.nodes[idx].left;
+        $var: uint64 r <- $cslf.nodes[idx].right;
+        $cslf.nodes[idx].height <- 1 + _rq_max_i32($cslf._h(l), $cslf._h(r));
+        $var: K mh <- $cslf.nodes[idx].hi;
+        $if (l != DSA_NIL_U64 && $cslf.nodes[l].max_high > mh) { mh <- $cslf.nodes[l].max_high; }
+        $if (r != DSA_NIL_U64 && $cslf.nodes[r].max_high > mh) { mh <- $cslf.nodes[r].max_high; }
+        $cslf.nodes[idx].max_high <- mh;
+    }
+
+    $mtd: _bf(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf._h($cslf.nodes[idx].left) - $cslf._h($cslf.nodes[idx].right);
+    }
+
+    $mtd: _rot_right(y: uint64) -> uint64 {
+        $var: uint64 x <- $cslf.nodes[y].left;
+        $var: uint64 t2 <- $cslf.nodes[x].right;
+        $cslf.nodes[x].right <- y;
+        $cslf.nodes[y].left <- t2;
+        $cslf._update(y);
+        $cslf._update(x);
+        $ret x;
+    }
+
+    $mtd: _rot_left(x: uint64) -> uint64 {
+        $var: uint64 y <- $cslf.nodes[x].right;
+        $var: uint64 t2 <- $cslf.nodes[y].left;
+        $cslf.nodes[y].left <- x;
+        $cslf.nodes[x].right <- t2;
+        $cslf._update(x);
+        $cslf._update(y);
+        $ret y;
+    }
+
+    $mtd: _rebalance(idx: uint64) -> uint64 {
+        $cslf._update(idx);
+        $var: int32 b <- $cslf._bf(idx);
+        $if (b > 1) {
+            $if ($cslf._bf($cslf.nodes[idx].left) < 0) {
+                $cslf.nodes[idx].left <- $cslf._rot_left($cslf.nodes[idx].left);
+            }
+            $ret $cslf._rot_right(idx);
+        }
+        $if (b < -1) {
+            $if ($cslf._bf($cslf.nodes[idx].right) > 0) {
+                $cslf.nodes[idx].right <- $cslf._rot_right($cslf.nodes[idx].right);
+            }
+            $ret $cslf._rot_left(idx);
+        }
+        $ret idx;
+    }
+
+    $mtd: _insert_rec(cur: uint64, lo: K, hi: K, val: V) -> uint64 {
+        $if (cur == DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.nodes.len();
+            $cslf.nodes.push(_IvNode[K, V] {
+                lo: lo, hi: hi, max_high: hi, val: val, left: DSA_NIL_U64, right: DSA_NIL_U64, height: 1
+            });
+            $cslf.size_len <- $cslf.size_len + 1;
+            $ret idx;
+        }
+        $if (lo < $cslf.nodes[cur].lo) {
+            $cslf.nodes[cur].left <- $cslf._insert_rec($cslf.nodes[cur].left, lo, hi, val);
+        } $else {
+            $cslf.nodes[cur].right <- $cslf._insert_rec($cslf.nodes[cur].right, lo, hi, val);
+        }
+        $ret $cslf._rebalance(cur);
+    }
+
+    $mtd: insert(lo: K, hi: K, val: V) -> void {
+        $cslf.root <- $cslf._insert_rec($cslf.root, lo, hi, val);
+    }
+
+    $mtd: _overlap_rec(cur: uint64, qlo: K, qhi: K, out: &$list[V]) -> void {
+        $if (cur == DSA_NIL_U64) { $ret; }
+        $var: uint64 l <- $cslf.nodes[cur].left;
+        $if (l != DSA_NIL_U64 && $cslf.nodes[l].max_high >= qlo) {
+            $cslf._overlap_rec(l, qlo, qhi, out);
+        }
+        $if ($cslf.nodes[cur].lo <= qhi && $cslf.nodes[cur].hi >= qlo) {
+            out.push($cslf.nodes[cur].val);
+        }
+        $if ($cslf.nodes[cur].lo <= qhi) {
+            $cslf._overlap_rec($cslf.nodes[cur].right, qlo, qhi, out);
+        }
+    }
+
+    $mtd: find_overlaps(lo: K, hi: K) -> $list[V] {
+        $var: $list[V] out <- [];
+        $cslf._overlap_rec($cslf.root, lo, hi, &out);
+        $ret out;
+    }
+
+    $mtd: stab(point: K) -> $list[V] {
+        $ret $cslf.find_overlaps(point, point);
+    }
+}
+
+# ============================================================================
+# SECTION 5: RangeTree[K, D] (2D/kD Orthogonal Range Query Tree)
+# ============================================================================
+
+$struct: RangeTree[K, D] {
+    $list[$list[K]]     points;
+    $list[_RangeNode[K]] nodes;
+    uint64              root;
+    uint64              dims;
+}
+
+$impl: RangeTree[K, D] {
+    $fn: new(dimensions: uint64 = 2) -> RangeTree[K, D] {
+        $var: uint64 d <- dimensions;
+        $if (d < 1) { d <- 1; }
+        $ret RangeTree[K, D] {
+            points: [],
+            nodes: [],
+            root: DSA_NIL_U64,
+            dims: d
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.points.len();
+    }
+
+    $mtd: insert(coords: $list[K]) -> Result[uint64, TreeContainerError] {
+        $if (coords.len() != $cslf.dims) {
+            $ret Result[uint64, TreeContainerError]::Err(TreeContainerError::ERR_TREE_DIMENSION_MISMATCH);
+        }
+        $var: uint64 id <- $cslf.points.len();
+        $cslf.points.push(coords);
+        $ret Result[uint64, TreeContainerError]::Ok(id);
+    }
+
+    $mtd: _sort_by_coord(pts: &$list[$list[K]], coord: uint64) -> void {
+        $var: uint64 n <- pts.len();
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            $var: $list[K] cur <- pts[i];
+            $var: uint64 j <- i;
+            $while (j > 0 && pts[j - 1][coord] > cur[coord]) {
+                pts[j] <- pts[j - 1];
+                j <- j - 1;
+            }
+            pts[j] <- cur;
+            i <- i + 1;
+        }
+    }
+
+    $mtd: _build_rec(pts_x: &$list[$list[K]], lo: uint64, hi: uint64) -> uint64 {
+        $if (lo >= hi) { $ret DSA_NIL_U64; }
+        $var: uint64 mid <- lo + ((hi - lo) / 2);
+        $var: $list[$list[K]] ys <- [];
+        $var: uint64 i <- lo;
+        $while (i < hi) {
+            ys.push(pts_x[i]);
+            i <- i + 1;
+        }
+        $if ($cslf.dims >= 2) {
+            $cslf._sort_by_coord(&ys, 1);
+        }
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_RangeNode[K] {
+            coords: pts_x[mid],
+            y_sorted: ys,
+            left: DSA_NIL_U64,
+            right: DSA_NIL_U64
+        });
+        $var: uint64 lc <- $cslf._build_rec(pts_x, lo, mid);
+        $var: uint64 rc <- $cslf._build_rec(pts_x, mid + 1, hi);
+        $cslf.nodes[idx].left <- lc;
+        $cslf.nodes[idx].right <- rc;
+        $ret idx;
+    }
+
+    $mtd: build() -> void {
+        $cslf.nodes <- [];
+        $if ($cslf.points.len() == 0) {
+            $cslf.root <- DSA_NIL_U64;
+            $ret;
+        }
+        $var: $list[$list[K]] pts_x <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.points.len()) {
+            pts_x.push($cslf.points[i]);
+            i <- i + 1;
+        }
+        $cslf._sort_by_coord(&pts_x, 0);
+        $cslf.root <- $cslf._build_rec(&pts_x, 0, pts_x.len());
+    }
+
+    $mtd: _in_box(pt: &$list[K], mins: &$list[K], maxs: &$list[K]) -> bool {
+        $var: uint64 d <- 0;
+        $while (d < $cslf.dims) {
+            $if (pt[d] < mins[d] || pt[d] > maxs[d]) { $ret false; }
+            d <- d + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: _query_y_slice(node_idx: uint64, mins: &$list[K], maxs: &$list[K], out: &$list[$list[K]]) -> void {
+        $var: uint64 n <- $cslf.nodes[node_idx].y_sorted.len();
+        $if (n == 0) { $ret; }
+        $if ($cslf.dims < 2) {
+            $var: uint64 i <- 0;
+            $while (i < n) {
+                $var: $list[K] pt <- $cslf.nodes[node_idx].y_sorted[i];
+                $if ($cslf._in_box(&pt, mins, maxs)) { out.push(pt); }
+                i <- i + 1;
+            }
+            $ret;
+        }
+        # Binary search lower_bound on y = coords[1]
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- n;
+        $var: K ymin <- mins[1];
+        $var: K ymax <- maxs[1];
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $if ($cslf.nodes[node_idx].y_sorted[mid][1] < ymin) {
+                lo <- mid + 1;
+            } $else {
+                hi <- mid;
+            }
+        }
+        $var: uint64 i <- lo;
+        $while (i < n && $cslf.nodes[node_idx].y_sorted[i][1] <= ymax) {
+            $var: $list[K] pt <- $cslf.nodes[node_idx].y_sorted[i];
+            $if ($cslf._in_box(&pt, mins, maxs)) {
+                out.push(pt);
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: _query_rec(cur: uint64, mins: &$list[K], maxs: &$list[K], cur_min_x: K, cur_max_x: K, has_min: bool, has_max: bool, out: &$list[$list[K]]) -> void {
+        $if (cur == DSA_NIL_U64) { $ret; }
+        $if (has_min && has_max && cur_min_x >= mins[0] && cur_max_x <= maxs[0]) {
+            $cslf._query_y_slice(cur, mins, maxs, out);
+            $ret;
+        }
+        $var: $list[K] pt <- $cslf.nodes[cur].coords;
+        $if ($cslf._in_box(&pt, mins, maxs)) {
+            out.push(pt);
+        }
+        $var: K xval <- pt[0];
+        $if (mins[0] <= xval) {
+            $cslf._query_rec($cslf.nodes[cur].left, mins, maxs, cur_min_x, xval, has_min, true, out);
+        }
+        $if (maxs[0] >= xval) {
+            $cslf._query_rec($cslf.nodes[cur].right, mins, maxs, xval, cur_max_x, true, has_max, out);
+        }
+    }
+
+    $mtd: query_box(mins: &$list[K], maxs: &$list[K]) -> $list[$list[K]] {
+        $var: $list[$list[K]] out <- [];
+        $if ($cslf.root == DSA_NIL_U64 || mins.len() != $cslf.dims || maxs.len() != $cslf.dims) {
+            $ret out;
+        }
+        $var: K dummy <- mins[0];
+        $cslf._query_rec($cslf.root, mins, maxs, dummy, dummy, false, false, &out);
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 6: OrderStatisticTree[K, V] (AVL Tree Augmented w/ Subtree Size)
+# ============================================================================
+
+$struct: OrderStatisticTree[K, V] {
+    $list[_OstNode[K, V]] nodes;
+    uint64               root;
+    uint64               free_head;
+}
+
+$impl: OrderStatisticTree[K, V] {
+    $fn: new() -> OrderStatisticTree[K, V] {
+        $ret OrderStatisticTree[K, V] { nodes: [], root: DSA_NIL_U64, free_head: DSA_NIL_U64 };
+    }
+
+    $mtd: _sz(idx: uint64) -> uint64 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[idx].sz;
+    }
+
+    $mtd: _h(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[idx].height;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf._sz($cslf.root);
+    }
+
+    $mtd: _update(idx: uint64) -> void {
+        $var: uint64 l <- $cslf.nodes[idx].left;
+        $var: uint64 r <- $cslf.nodes[idx].right;
+        $cslf.nodes[idx].height <- 1 + _rq_max_i32($cslf._h(l), $cslf._h(r));
+        $cslf.nodes[idx].sz <- 1 + $cslf._sz(l) + $cslf._sz(r);
+    }
+
+    $mtd: _bf(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf._h($cslf.nodes[idx].left) - $cslf._h($cslf.nodes[idx].right);
+    }
+
+    $mtd: _rot_right(y: uint64) -> uint64 {
+        $var: uint64 x <- $cslf.nodes[y].left;
+        $var: uint64 t2 <- $cslf.nodes[x].right;
+        $cslf.nodes[x].right <- y;
+        $cslf.nodes[y].left <- t2;
+        $cslf._update(y);
+        $cslf._update(x);
+        $ret x;
+    }
+
+    $mtd: _rot_left(x: uint64) -> uint64 {
+        $var: uint64 y <- $cslf.nodes[x].right;
+        $var: uint64 t2 <- $cslf.nodes[y].left;
+        $cslf.nodes[y].left <- x;
+        $cslf.nodes[x].right <- t2;
+        $cslf._update(x);
+        $cslf._update(y);
+        $ret y;
+    }
+
+    $mtd: _rebalance(idx: uint64) -> uint64 {
+        $cslf._update(idx);
+        $var: int32 b <- $cslf._bf(idx);
+        $if (b > 1) {
+            $if ($cslf._bf($cslf.nodes[idx].left) < 0) {
+                $cslf.nodes[idx].left <- $cslf._rot_left($cslf.nodes[idx].left);
+            }
+            $ret $cslf._rot_right(idx);
+        }
+        $if (b < -1) {
+            $if ($cslf._bf($cslf.nodes[idx].right) > 0) {
+                $cslf.nodes[idx].right <- $cslf._rot_right($cslf.nodes[idx].right);
+            }
+            $ret $cslf._rot_left(idx);
+        }
+        $ret idx;
+    }
+
+    $mtd: _alloc_node(k: K, v: V) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[idx].right;
+            $cslf.nodes[idx] <- _OstNode[K, V] {
+                key: k, val: v, left: DSA_NIL_U64, right: DSA_NIL_U64, height: 1, sz: 1, occupied: true
+            };
+            $ret idx;
+        }
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_OstNode[K, V] {
+            key: k, val: v, left: DSA_NIL_U64, right: DSA_NIL_U64, height: 1, sz: 1, occupied: true
+        });
+        $ret idx;
+    }
+
+    $mtd: _free_node(idx: uint64) -> void {
+        $cslf.nodes[idx].occupied <- false;
+        $cslf.nodes[idx].left <- DSA_NIL_U64;
+        $cslf.nodes[idx].right <- $cslf.free_head;
+        $cslf.free_head <- idx;
+    }
+
+    $mtd: insert(key: K, val: V) -> Option[V] {
+        $var: $list[uint64] path <- [];
+        $var: $list[bool] went_left <- [];
+        $var: uint64 cur <- $cslf.root;
+        $while (cur != DSA_NIL_U64) {
+            path.push(cur);
+            $if (key < $cslf.nodes[cur].key) {
+                went_left.push(true);
+                cur <- $cslf.nodes[cur].left;
+            } $else {
+                $if (key > $cslf.nodes[cur].key) {
+                    went_left.push(false);
+                    cur <- $cslf.nodes[cur].right;
+                } $else {
+                    $var: V old <- $cslf.nodes[cur].val;
+                    $cslf.nodes[cur].val <- val;
+                    $ret Option[V]::Some(old);
+                }
+            }
+        }
+        $var: uint64 sub_root <- $cslf._alloc_node(key, val);
+        $var: uint64 i <- path.len();
+        $while (i > 0) {
+            i <- i - 1;
+            $var: uint64 p <- path[i];
+            $if (went_left[i]) {
+                $cslf.nodes[p].left <- sub_root;
+            } $else {
+                $cslf.nodes[p].right <- sub_root;
+            }
+            sub_root <- $cslf._rebalance(p);
+        }
+        $cslf.root <- sub_root;
+        $ret Option[V]::None;
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $var: $list[uint64] path <- [];
+        $var: $list[bool] went_left <- [];
+        $var: uint64 cur <- $cslf.root;
+        $while (cur != DSA_NIL_U64 && $cslf.nodes[cur].key != key) {
+            path.push(cur);
+            $if (key < $cslf.nodes[cur].key) {
+                went_left.push(true);
+                cur <- $cslf.nodes[cur].left;
+            } $else {
+                went_left.push(false);
+                cur <- $cslf.nodes[cur].right;
+            }
+        }
+        $if (cur == DSA_NIL_U64) { $ret Option[V]::None; }
+        $var: V removed <- $cslf.nodes[cur].val;
+        $var: uint64 sub_root <- DSA_NIL_U64;
+        $if ($cslf.nodes[cur].left == DSA_NIL_U64 || $cslf.nodes[cur].right == DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].left != DSA_NIL_U64) {
+                sub_root <- $cslf.nodes[cur].left;
+            } $else {
+                sub_root <- $cslf.nodes[cur].right;
+            }
+            $cslf._free_node(cur);
+        } $else {
+            $var: uint64 succ <- $cslf.nodes[cur].right;
+            $var: $list[uint64] spath <- [cur];
+            $var: $list[bool] sleft <- [false];
+            $while ($cslf.nodes[succ].left != DSA_NIL_U64) {
+                spath.push(succ);
+                sleft.push(true);
+                succ <- $cslf.nodes[succ].left;
+            }
+            $cslf.nodes[cur].key <- $cslf.nodes[succ].key;
+            $cslf.nodes[cur].val <- $cslf.nodes[succ].val;
+            $var: uint64 rchild <- $cslf.nodes[succ].right;
+            $cslf._free_node(succ);
+            $var: uint64 j <- spath.len();
+            $var: uint64 s_sub <- rchild;
+            $while (j > 0) {
+                j <- j - 1;
+                $var: uint64 sp <- spath[j];
+                $if (sleft[j]) {
+                    $cslf.nodes[sp].left <- s_sub;
+                } $else {
+                    $cslf.nodes[sp].right <- s_sub;
+                }
+                s_sub <- $cslf._rebalance(sp);
+            }
+            sub_root <- s_sub;
+        }
+        $var: uint64 i <- path.len();
+        $while (i > 0) {
+            i <- i - 1;
+            $var: uint64 p <- path[i];
+            $if (went_left[i]) {
+                $cslf.nodes[p].left <- sub_root;
+            } $else {
+                $cslf.nodes[p].right <- sub_root;
+            }
+            sub_root <- $cslf._rebalance(p);
+        }
+        $cslf.root <- sub_root;
+        $ret Option[V]::Some(removed);
+    }
+
+    $mtd: select(k: uint64) -> Option[$tuple[K, V]] {
+        $if (k >= $cslf.len()) { $ret Option[$tuple[K, V]]::None; }
+        $var: uint64 cur <- $cslf.root;
+        $var: uint64 rem <- k;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 lsz <- $cslf._sz($cslf.nodes[cur].left);
+            $if (rem < lsz) {
+                cur <- $cslf.nodes[cur].left;
+            } $else {
+                $if (rem == lsz) {
+                    $ret Option[$tuple[K, V]]::Some(($cslf.nodes[cur].key, $cslf.nodes[cur].val));
+                }
+                rem <- rem - lsz - 1;
+                cur <- $cslf.nodes[cur].right;
+            }
+        }
+        $ret Option[$tuple[K, V]]::None;
+    }
+
+    $mtd: rank(key: K) -> uint64 {
+        $var: uint64 cur <- $cslf.root;
+        $var: uint64 r <- 0;
+        $while (cur != DSA_NIL_U64) {
+            $if (key <= $cslf.nodes[cur].key) {
+                cur <- $cslf.nodes[cur].left;
+            } $else {
+                r <- r + 1 + $cslf._sz($cslf.nodes[cur].left);
+                cur <- $cslf.nodes[cur].right;
+            }
+        }
+        $ret r;
+    }
+}
+
+# ============================================================================
+# SECTION 7: SMOKE TEST
+# ============================================================================
+
+$fn: tree_range_query_smoke_test() -> bool {
+    # 1. SegmentTree w/ Lazy + Beats chmin/chmax
+    $var: SegmentTree[int64, uint8] seg <- SegmentTree[int64, uint8]::new();
+    $var: $list[int64] vals <- [5, 10, 15, 20, 25];
+    seg.build(&vals);
+    seg.range_chmin(1, 4, 12);  # [5, 10, 12, 12, 25]
+    seg.update_range(0, 2, 3);  # [8, 13, 12, 12, 25]
+    seg.update_point(4, 10);    # [8, 13, 12, 12, 10] => sum = 55
+    $var: bool seg_ok <- (seg.len() == 5);
+    $match: seg.query(0, 5) {
+        Option[int64]::Some(s) => { seg_ok <- seg_ok && (s == 55); },
+        Option[int64]::None => { $ret false; }
+    }
+
+    # 2. FenwickTree 1D & 2D
+    $var: FenwickTree[int64] bit <- FenwickTree[int64]::new(6);
+    bit.add(0, 2);
+    bit.add(1, 3);
+    bit.add(2, 5);
+    bit.add(3, 7);
+    $var: bool bit_ok <- (bit.lower_bound_prefix(6) == 2);
+    $match: bit.range_sum(1, 4) {
+        Option[int64]::Some(s) => { bit_ok <- bit_ok && (s == 15); },
+        Option[int64]::None => { $ret false; }
+    }
+    $var: FenwickTree2D[int64] bit2 <- FenwickTree2D[int64]::new(4, 4);
+    bit2.add_2d(1, 1, 5);
+    bit2.add_2d(2, 2, 7);
+    $match: bit2.range_sum_2d(1, 1, 3, 3) {
+        Option[int64]::Some(s) => { bit_ok <- bit_ok && (s == 12); },
+        Option[int64]::None => { $ret false; }
+    }
+
+    # 3. IntervalTree
+    $var: IntervalTree[int64, int64] iv <- IntervalTree[int64, int64]::new();
+    iv.insert(1, 5, 10);
+    iv.insert(4, 9, 20);
+    iv.insert(12, 15, 30);
+    $var: $list[int64] ov <- iv.find_overlaps(3, 6);
+    $var: $list[int64] st <- iv.stab(4);
+    $var: bool iv_ok <- (iv.len() == 3) && (ov.len() == 2) && (st.len() == 2);
+
+    # 4. RangeTree
+    $var: RangeTree[int64, uint8] rt <- RangeTree[int64, uint8]::new(2);
+    rt.insert([1, 2]);
+    rt.insert([3, 4]);
+    rt.insert([5, 6]);
+    rt.insert([2, 8]);
+    rt.build();
+    $var: $list[$list[int64]] hits <- rt.query_box(&[1, 2], &[4, 5]);
+    $var: bool rt_ok <- (rt.len() == 4) && (hits.len() == 2);
+
+    # 5. OrderStatisticTree
+    $var: OrderStatisticTree[int64, int64] ost <- OrderStatisticTree[int64, int64]::new();
+    ost.insert(30, 3);
+    ost.insert(10, 1);
+    ost.insert(20, 2);
+    ost.insert(40, 4);
+    ost.erase(20);
+    $var: bool ost_ok <- (ost.len() == 3) && (ost.rank(30) == 1);
+    $match: ost.select(2) {
+        Option[$tuple[int64, int64]]::Some(p) => { ost_ok <- ost_ok && (p.0 == 40); },
+        Option[$tuple[int64, int64]]::None => { $ret false; }
+    }
+
+    $ret seg_ok && bit_ok && iv_ok && rt_ok && ost_ok;
+}
+
+$export: $all;

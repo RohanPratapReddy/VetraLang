@@ -1,0 +1,213 @@
+$lang: 6;
+# ============================================================================
+# OS SERVICES CORE KERNEL (vetra/lib/_base/os/core.vtra — $std::os)
+# Specs: std-os-services-library.md, std-process-library.md, std-clib-library.md
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$const: uint32 OS_PATH_MAX_BYTES         <- 4096;
+$const: uint32 OS_UNAME_FIELD_MAX        <- 256;
+$const: uint32 OS_DEFAULT_UMASK          <- 0x0012;
+$const: uint64 OS_RLIM_INFINITY          <- 0xFFFFFFFFFFFFFFFF;
+$const: uint32 OS_PIPE_BUF_BYTES         <- 4096;
+$const: uint32 OS_DEFAULT_PATH_LIST_CAP  <- 64;
+
+# ProcessError: E10101..E10130 (std-process-library.md §11.1)
+@error_band("E10101..E10130")
+$enum: ProcessError : uint16 {
+    ERR_PROC_BINARY_NOT_FOUND      = 10101,
+    ERR_PROC_PERMISSION_DENIED     = 10102,
+    ERR_PROC_SPAWN_FAILED          = 10103,
+    ERR_PROC_WAIT_TIMEOUT          = 10104,
+    ERR_PROC_PIPE_BROKEN           = 10105,
+    ERR_PROC_SHM_EXISTS            = 10106,
+    ERR_PROC_SHM_NOT_FOUND         = 10107,
+    ERR_PROC_SHM_FULL              = 10108,
+    ERR_PROC_SOCKET_BIND_FAILED    = 10109,
+    ERR_PROC_INVALID_AFFINITY_MASK = 10110,
+    ERR_PROC_RESOURCE_LIMIT_DENIED = 10111,
+    ERR_PROC_NOT_SUPPORTED         = 10112,
+    ERR_PROC_INVALID_ARGUMENT      = 10113,
+    ERR_PROC_ALREADY_WAITED        = 10114,
+    ERR_PROC_NO_SUCH_PROCESS       = 10115,
+    ERR_PROC_SIGNAL_INVALID        = 10116,
+    ERR_PROC_SHM_SIZE_MISMATCH     = 10117,
+    ERR_PROC_SHM_CLOSED            = 10118,
+    ERR_PROC_SOCKET_CONNECT_REFUSED = 10119,
+    ERR_PROC_SOCKET_PEER_CLOSED    = 10120
+}
+
+# ClibErrorKind: E14420..E14439 (std-clib-library.md §7.2)
+@error_band("E14420..E14439")
+$enum: ClibErrorKind : uint16 {
+    ERR_CLIB_NULL_RETURN               = 14420,
+    ERR_CLIB_EOF_OR_SHORT_COUNT        = 14421,
+    ERR_CLIB_BUFFER_TOO_SMALL          = 14422,
+    ERR_CLIB_FORMAT_ARGUMENT_MISMATCH  = 14423,
+    ERR_CLIB_STRTOX_RANGE              = 14424,
+    ERR_CLIB_STRTOX_NO_DIGITS          = 14425,
+    ERR_CLIB_USE_AFTER_CLOSE           = 14426,
+    ERR_CLIB_UNSAFE_STRING_API_BLOCKED = 14427,
+    ERR_CLIB_ALLOC_FAILED              = 14428,
+    ERR_CLIB_ALLOC_SIZE_OVERFLOW       = 14429,
+    ERR_CLIB_ENVIRONMENT_UNSET         = 14430,
+    ERR_CLIB_SIGNAL_INVALID            = 14431,
+    ERR_CLIB_INVALID_MODE              = 14432,
+    ERR_CLIB_INVALID_BASE              = 14433,
+    ERR_CLIB_ILLEGAL_SEQUENCE          = 14434,
+    ERR_CLIB_FORMAT_FORBIDDEN          = 14435
+}
+
+# Classification enums (exempt from @error_band, registry §8.13)
+$enum: OsSignalNum : uint16 {
+    SIGHUP   = 1,
+    SIGINT   = 2,
+    SIGQUIT  = 3,
+    SIGILL   = 4,
+    SIGTRAP  = 5,
+    SIGABRT  = 6,
+    SIGBUS   = 7,
+    SIGFPE   = 8,
+    SIGKILL  = 9,
+    SIGUSR1  = 10,
+    SIGSEGV  = 11,
+    SIGUSR2  = 12,
+    SIGPIPE  = 13,
+    SIGALRM  = 14,
+    SIGTERM  = 15,
+    SIGCHLD  = 17,
+    SIGCONT  = 18,
+    SIGSTOP  = 19,
+    SIGTSTP  = 20,
+    SIGWINCH = 28
+}
+
+$enum: PosixErrno : int32 {
+    POSIX_OK           = 0,
+    POSIX_EPERM        = 1,
+    POSIX_ENOENT       = 2,
+    POSIX_ESRCH        = 3,
+    POSIX_EINTR        = 4,
+    POSIX_EIO          = 5,
+    POSIX_EBADF        = 9,
+    POSIX_ECHILD       = 10,
+    POSIX_EAGAIN       = 11,
+    POSIX_ENOMEM       = 12,
+    POSIX_EACCES       = 13,
+    POSIX_EBUSY        = 16,
+    POSIX_EEXIST       = 17,
+    POSIX_ENODEV       = 19,
+    POSIX_ENOTDIR      = 20,
+    POSIX_EISDIR       = 21,
+    POSIX_EINVAL       = 22,
+    POSIX_ENOTTY       = 25,
+    POSIX_EPIPE        = 32,
+    POSIX_ERANGE       = 34,
+    POSIX_ENOSYS       = 38,
+    POSIX_ECONNREFUSED = 111,
+    POSIX_ETIMEDOUT    = 110
+}
+
+$fn: os_process_error_is_retryable(err: ProcessError) -> bool {
+    $match: err {
+        ProcessError::ERR_PROC_SHM_FULL               => { $ret true; },
+        ProcessError::ERR_PROC_SOCKET_CONNECT_REFUSED => { $ret true; },
+        ProcessError::ERR_PROC_WAIT_TIMEOUT           => { $ret true; },
+        _                                             => { $ret false; }
+    }
+}
+
+$fn: os_signal_is_catchable(sig: OsSignalNum) -> bool {
+    $if (sig == OsSignalNum::SIGKILL || sig == OsSignalNum::SIGSTOP) {
+        $ret false;
+    }
+    $ret true;
+}
+
+$fn: os_errno_to_proc_error(code: PosixErrno) -> ProcessError {
+    $match: code {
+        PosixErrno::POSIX_ENOENT       => { $ret ProcessError::ERR_PROC_BINARY_NOT_FOUND; },
+        PosixErrno::POSIX_EACCES       => { $ret ProcessError::ERR_PROC_PERMISSION_DENIED; },
+        PosixErrno::POSIX_EPERM        => { $ret ProcessError::ERR_PROC_PERMISSION_DENIED; },
+        PosixErrno::POSIX_ESRCH        => { $ret ProcessError::ERR_PROC_NO_SUCH_PROCESS; },
+        PosixErrno::POSIX_EPIPE        => { $ret ProcessError::ERR_PROC_PIPE_BROKEN; },
+        PosixErrno::POSIX_EEXIST       => { $ret ProcessError::ERR_PROC_SHM_EXISTS; },
+        PosixErrno::POSIX_EAGAIN       => { $ret ProcessError::ERR_PROC_SHM_FULL; },
+        PosixErrno::POSIX_ECONNREFUSED => { $ret ProcessError::ERR_PROC_SOCKET_CONNECT_REFUSED; },
+        PosixErrno::POSIX_ETIMEDOUT    => { $ret ProcessError::ERR_PROC_WAIT_TIMEOUT; },
+        PosixErrno::POSIX_EINVAL       => { $ret ProcessError::ERR_PROC_INVALID_ARGUMENT; },
+        PosixErrno::POSIX_ENOSYS       => { $ret ProcessError::ERR_PROC_NOT_SUPPORTED; },
+        _                              => { $ret ProcessError::ERR_PROC_SPAWN_FAILED; }
+    }
+}
+
+# ============================================================================
+# FORMAL PROCESS LIFECYCLE STATE MACHINE ($stmac — E4001 compliant)
+# ============================================================================
+
+$struct: $state_os_configured {
+    uint8 id;
+    str   binary_path;
+}
+
+$struct: $state_os_spawned {
+    uint8  id;
+    uint32 pid;
+}
+
+$struct: $state_os_running {
+    uint8  id;
+    uint32 pid;
+    uint64 start_ticks;
+}
+
+$struct: $state_os_signaled {
+    uint8  id;
+    uint32 pid;
+    uint16 signo;
+}
+
+$struct: $state_os_exited {
+    uint8 id;
+    int32 exit_code;
+}
+
+$struct: $state_os_reaped {
+    uint8 id;
+    int32 final_status;
+}
+
+$stmac: ($name <- "os_process_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_os_configured;
+
+    $transition: ($from <- &$state_os_configured, $to <- &$state_os_spawned, $guard <- (spawn_dispatched == true)) {
+        $current_state <- &$state_os_spawned;
+    }
+    $transition: ($from <- &$state_os_spawned, $to <- &$state_os_running, $guard <- (exec_committed == true)) {
+        $current_state <- &$state_os_running;
+    }
+    $transition: ($from <- &$state_os_running, $to <- &$state_os_signaled, $guard <- (signal_delivered == true)) {
+        $current_state <- &$state_os_signaled;
+    }
+    $transition: ($from <- &$state_os_running, $to <- &$state_os_exited, $guard <- (process_returned == true)) {
+        $current_state <- &$state_os_exited;
+    }
+    $transition: ($from <- &$state_os_signaled, $to <- &$state_os_exited, $guard <- (signal_terminated == true)) {
+        $current_state <- &$state_os_exited;
+    }
+    $transition: ($from <- &$state_os_exited, $to <- &$state_os_reaped, $guard <- (wait_collected == true)) {
+        $current_state <- &$state_os_reaped;
+    }
+}
+
+$fn: os_core_smoke_test() -> bool {
+    $var: bool retry_ok <- os_process_error_is_retryable(ProcessError::ERR_PROC_SHM_FULL)
+        && !os_process_error_is_retryable(ProcessError::ERR_PROC_BINARY_NOT_FOUND);
+    $var: bool sig_ok <- !os_signal_is_catchable(OsSignalNum::SIGKILL)
+        && os_signal_is_catchable(OsSignalNum::SIGTERM);
+    $var: bool map_ok <- os_errno_to_proc_error(PosixErrno::POSIX_EPIPE) == ProcessError::ERR_PROC_PIPE_BROKEN;
+    $var: uint16 clib_code <- ClibErrorKind::ERR_CLIB_NULL_RETURN as uint16;
+    $ret retry_ok && sig_ok && map_ok && clib_code == 14420;
+}
+
+$export: $all;

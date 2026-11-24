@@ -1,0 +1,278 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA EXPLICIT VECTORIZATION & SIMD INTRINSICS (hw/simd_intrinsics.vtra)
+# Spec: docs/std/systems/std-simd-library.md
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$struct: SimdMask {
+    uint32 bits;
+    uint8  lane_count;
+}
+
+$impl: SimdMask {
+    $fn: from_bits(bits: uint32, lane_count: uint8) -> Result[SimdMask, SimdError] {
+        $if (lane_count == 0 || lane_count > 32) {
+            $ret Result[SimdMask, SimdError]::Err(SimdError::ERR_SIMD_MASK_WIDTH_MISMATCH);
+        }
+        $var: uint32 valid_mask <- 0xFFFFFFFF;
+        $if (lane_count < 32) {
+            valid_mask <- ((1 as uint32) << lane_count) - 1;
+        }
+        $ret Result[SimdMask, SimdError]::Ok(SimdMask { bits: bits & valid_mask, lane_count: lane_count });
+    }
+
+    $mtd: lane_active(idx: uint8) -> bool {
+        $if (idx >= $cslf.lane_count) { $ret false; }
+        $ret (($cslf.bits >> idx) & 1) != 0;
+    }
+
+    $mtd: count_ones() -> uint32 {
+        $var: uint32 v <- $cslf.bits;
+        $var: uint32 c <- 0;
+        $while (v != 0) {
+            v <- v & (v - 1);
+            c <- c + 1;
+        }
+        $ret c;
+    }
+
+    $mtd: all() -> bool {
+        $ret $cslf.count_ones() == ($cslf.lane_count as uint32);
+    }
+
+    $mtd: any() -> bool {
+        $ret $cslf.bits != 0;
+    }
+
+    $mtd: bit_and(other: SimdMask) -> SimdMask {
+        $ret SimdMask { bits: $cslf.bits & other.bits, lane_count: $cslf.lane_count };
+    }
+}
+
+$struct: SimdVecI64x4 {
+    int64 l0;
+    int64 l1;
+    int64 l2;
+    int64 l3;
+}
+
+$impl: SimdVecI64x4 {
+    $fn: splat(v: int64) -> SimdVecI64x4 {
+        $ret SimdVecI64x4 { l0: v, l1: v, l2: v, l3: v };
+    }
+
+    $fn: from_lanes(a: int64, b: int64, c: int64, d: int64) -> SimdVecI64x4 {
+        $ret SimdVecI64x4 { l0: a, l1: b, l2: c, l3: d };
+    }
+
+    $mtd: add(o: SimdVecI64x4) -> SimdVecI64x4 {
+        $ret SimdVecI64x4 { l0: $cslf.l0 + o.l0, l1: $cslf.l1 + o.l1, l2: $cslf.l2 + o.l2, l3: $cslf.l3 + o.l3 };
+    }
+
+    $mtd: sub(o: SimdVecI64x4) -> SimdVecI64x4 {
+        $ret SimdVecI64x4 { l0: $cslf.l0 - o.l0, l1: $cslf.l1 - o.l1, l2: $cslf.l2 - o.l2, l3: $cslf.l3 - o.l3 };
+    }
+
+    $mtd: mul(o: SimdVecI64x4) -> SimdVecI64x4 {
+        $ret SimdVecI64x4 { l0: $cslf.l0 * o.l0, l1: $cslf.l1 * o.l1, l2: $cslf.l2 * o.l2, l3: $cslf.l3 * o.l3 };
+    }
+
+    $mtd: select(mask: SimdMask, fallback: SimdVecI64x4) -> SimdVecI64x4 {
+        $var: int64 r0 <- fallback.l0;
+        $var: int64 r1 <- fallback.l1;
+        $var: int64 r2 <- fallback.l2;
+        $var: int64 r3 <- fallback.l3;
+        $if (mask.lane_active(0)) { r0 <- $cslf.l0; }
+        $if (mask.lane_active(1)) { r1 <- $cslf.l1; }
+        $if (mask.lane_active(2)) { r2 <- $cslf.l2; }
+        $if (mask.lane_active(3)) { r3 <- $cslf.l3; }
+        $ret SimdVecI64x4 { l0: r0, l1: r1, l2: r2, l3: r3 };
+    }
+
+    $mtd: hsum() -> int64 {
+        $ret $cslf.l0 + $cslf.l1 + $cslf.l2 + $cslf.l3;
+    }
+
+    $mtd: try_extract(idx: uint32) -> Result[int64, SimdError] {
+        $if (idx == 0) { $ret Result[int64, SimdError]::Ok($cslf.l0); }
+        $if (idx == 1) { $ret Result[int64, SimdError]::Ok($cslf.l1); }
+        $if (idx == 2) { $ret Result[int64, SimdError]::Ok($cslf.l2); }
+        $if (idx == 3) { $ret Result[int64, SimdError]::Ok($cslf.l3); }
+        $ret Result[int64, SimdError]::Err(SimdError::ERR_SIMD_LANE_INDEX_OUT_OF_RANGE);
+    }
+}
+
+$struct: SimdVecF64x4 {
+    float64 l0;
+    float64 l1;
+    float64 l2;
+    float64 l3;
+}
+
+$impl: SimdVecF64x4 {
+    $fn: splat(v: float64) -> SimdVecF64x4 {
+        $ret SimdVecF64x4 { l0: v, l1: v, l2: v, l3: v };
+    }
+
+    $fn: from_lanes(a: float64, b: float64, c: float64, d: float64) -> SimdVecF64x4 {
+        $ret SimdVecF64x4 { l0: a, l1: b, l2: c, l3: d };
+    }
+
+    $mtd: add(o: SimdVecF64x4) -> SimdVecF64x4 {
+        $ret SimdVecF64x4 { l0: $cslf.l0 + o.l0, l1: $cslf.l1 + o.l1, l2: $cslf.l2 + o.l2, l3: $cslf.l3 + o.l3 };
+    }
+
+    $mtd: mul(o: SimdVecF64x4) -> SimdVecF64x4 {
+        $ret SimdVecF64x4 { l0: $cslf.l0 * o.l0, l1: $cslf.l1 * o.l1, l2: $cslf.l2 * o.l2, l3: $cslf.l3 * o.l3 };
+    }
+
+    $mtd: fma(b: SimdVecF64x4, c: SimdVecF64x4) -> SimdVecF64x4 {
+        $ret SimdVecF64x4 {
+            l0: $cslf.l0 * b.l0 + c.l0,
+            l1: $cslf.l1 * b.l1 + c.l1,
+            l2: $cslf.l2 * b.l2 + c.l2,
+            l3: $cslf.l3 * b.l3 + c.l3
+        };
+    }
+
+    $mtd: cmp_lt_mask(o: SimdVecF64x4) -> SimdMask {
+        $var: uint32 b <- 0;
+        $if ($cslf.l0 < o.l0) { b <- b | 1; }
+        $if ($cslf.l1 < o.l1) { b <- b | 2; }
+        $if ($cslf.l2 < o.l2) { b <- b | 4; }
+        $if ($cslf.l3 < o.l3) { b <- b | 8; }
+        $ret SimdMask { bits: b, lane_count: 4 };
+    }
+
+    $mtd: hsum_ordered() -> float64 {
+        $ret (($cslf.l0 + $cslf.l1) + $cslf.l2) + $cslf.l3;
+    }
+
+    $mtd: dot(o: SimdVecF64x4) -> float64 {
+        $ret $cslf.mul(o).hsum_ordered();
+    }
+}
+
+$struct: SimdVecI32x8 {
+    $list[int32] lanes;
+}
+
+$impl: SimdVecI32x8 {
+    $fn: splat(v: int32) -> SimdVecI32x8 {
+        $ret SimdVecI32x8 { lanes: [v, v, v, v, v, v, v, v] };
+    }
+
+    $fn: from_slice(src: $list[int32]) -> Result[SimdVecI32x8, SimdError] {
+        $if (src.len() != 8) {
+            $ret Result[SimdVecI32x8, SimdError]::Err(SimdError::ERR_SIMD_LENGTH_MISMATCH);
+        }
+        $ret Result[SimdVecI32x8, SimdError]::Ok(SimdVecI32x8 { lanes: src });
+    }
+
+    $mtd: add(o: SimdVecI32x8) -> SimdVecI32x8 {
+        $var: $list[int32] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < 8) {
+            out.push($cslf.lanes[i] + o.lanes[i]);
+            i <- i + 1;
+        }
+        $ret SimdVecI32x8 { lanes: out };
+    }
+
+    $mtd: hsum() -> int64 {
+        $var: int64 acc <- 0;
+        $var: uint64 i <- 0;
+        $while (i < 8) {
+            acc <- acc + ($cslf.lanes[i] as int64);
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: shuffle(indices: $list[uint32]) -> Result[SimdVecI32x8, SimdError] {
+        $if (indices.len() != 8) {
+            $ret Result[SimdVecI32x8, SimdError]::Err(SimdError::ERR_SIMD_LENGTH_MISMATCH);
+        }
+        $var: $list[int32] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < 8) {
+            $var: uint32 idx <- indices[i];
+            $if (idx >= 8) {
+                $ret Result[SimdVecI32x8, SimdError]::Err(SimdError::ERR_SIMD_SHUFFLE_INDEX_INVALID);
+            }
+            out.push($cslf.lanes[idx as uint64]);
+            i <- i + 1;
+        }
+        $ret Result[SimdVecI32x8, SimdError]::Ok(SimdVecI32x8 { lanes: out });
+    }
+}
+
+$struct: SimdVecU8x32 {
+    $list[uint8] bytes;
+}
+
+$impl: SimdVecU8x32 {
+    $fn: splat(b: uint8) -> SimdVecU8x32 {
+        $var: $list[uint8] v <- [];
+        $var: uint32 i <- 0;
+        $while (i < 32) {
+            v.push(b);
+            i <- i + 1;
+        }
+        $ret SimdVecU8x32 { bytes: v };
+    }
+
+    $mtd: cmp_eq_mask(needle: uint8) -> SimdMask {
+        $var: uint32 bits <- 0;
+        $var: uint32 i <- 0;
+        $while (i < 32 && i < ($cslf.bytes.len() as uint32)) {
+            $if ($cslf.bytes[i as uint64] == needle) {
+                bits <- bits | ((1 as uint32) << i);
+            }
+            i <- i + 1;
+        }
+        $ret SimdMask { bits: bits, lane_count: 32 };
+    }
+
+    $mtd: add_sat(o: SimdVecU8x32) -> SimdVecU8x32 {
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < 32 && i < $cslf.bytes.len() && i < o.bytes.len()) {
+            $var: uint16 sum <- ($cslf.bytes[i] as uint16) + (o.bytes[i] as uint16);
+            $if (sum > 255) { sum <- 255; }
+            out.push(sum as uint8);
+            i <- i + 1;
+        }
+        $ret SimdVecU8x32 { bytes: out };
+    }
+}
+
+$fn: hw_simd_intrinsics_smoke_test() -> bool {
+    $var: bool m_ok <- false;
+    $match: SimdMask::from_bits(0b1010, 4) {
+        Result[SimdMask, SimdError]::Ok(m) => {
+            m_ok <- m.count_ones() == 2 && m.lane_active(1) && !m.lane_active(0);
+        },
+        Result[SimdMask, SimdError]::Err(_) => {}
+    }
+
+    $var: SimdVecI64x4 vi <- SimdVecI64x4::from_lanes(1, 2, 3, 4);
+    $var: SimdVecI64x4 vi2 <- vi.add(SimdVecI64x4::splat(10));
+    $var: bool i64_ok <- vi2.hsum() == 50;
+
+    $var: SimdVecF64x4 vf1 <- SimdVecF64x4::from_lanes(1.0, 2.0, 3.0, 4.0);
+    $var: SimdVecF64x4 vf2 <- SimdVecF64x4::splat(2.0);
+    $var: bool f64_ok <- vf1.dot(vf2) == 20.0;
+
+    $var: SimdVecI32x8 v32 <- SimdVecI32x8::splat(3);
+    $var: bool i32_ok <- v32.add(SimdVecI32x8::splat(2)).hsum() == 40;
+
+    $var: SimdVecU8x32 vu8 <- SimdVecU8x32::splat(200);
+    $var: SimdVecU8x32 vsat <- vu8.add_sat(SimdVecU8x32::splat(100));
+    $var: SimdMask eq_m <- vsat.cmp_eq_mask(255);
+    $ret m_ok && i64_ok && f64_ok && i32_ok && eq_m.all();
+}
+
+$export: $all;

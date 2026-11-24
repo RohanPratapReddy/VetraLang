@@ -1,0 +1,727 @@
+$lang: 6;
+# ============================================================================
+# VETRA ALGORITHMS CORE KERNEL (algorithm/core/core.vtra)
+# Specs:
+#   /root/projects/Vetra/docs/std/core/std-algorithms-library.md (§1..§59)
+#   /root/projects/Vetra/docs/conventions/dsa-containers-and-algorithms-conventions.md (§6)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
+# ============================================================================
+
+# ============================================================================
+# SECTION 1: SENTINELS, QUANTUMS & LIMITS
+# ============================================================================
+
+$const: uint64 ALGO_NIL_U64            <- 0xFFFFFFFFFFFFFFFF;
+$const: uint32 ALGO_NIL_U32            <- 0xFFFFFFFF;
+$const: uint64 ALGO_YIELD_QUANTUM      <- 16384;     # 2^14 cooperative $yield interval
+$const: uint64 ALGO_DEFAULT_PAR_GRAIN  <- 2048;      # ParallelPoolRunner default split grain
+$const: uint64 ALGO_STL_PAR_GRAIN      <- 4096;      # STL execution policy default grain
+$const: float64 ALGO_FLOAT_EPS         <- 1.0e-12;
+$const: float64 ALGO_INF_F64           <- 1.0e308;
+$const: uint32 ALGO_EXACT_TSP_MAX_N    <- 24;
+$const: uint32 ALGO_EXACT_CHROMA_MAX_N <- 64;
+$const: uint64 ALGO_OUTPUT_LIMIT_DEFAULT <- 10000000;
+
+# ============================================================================
+# SECTION 2: REGISTERED & MODULE ERROR ENUMS (errors.vrg compliant)
+# ============================================================================
+
+# AlgoError: E13380..E13399 (std-algorithms-library.md §13.4)
+@error_band("E13380..E13399")
+$enum: AlgoError : uint16 {
+    ERR_ALGO_RANGE_OUT_OF_BOUNDS       = 13380,
+    ERR_ALGO_COMPARATOR_INCONSISTENT   = 13381,
+    ERR_ALGO_NEGATIVE_EDGE_WEIGHT      = 13382,
+    ERR_ALGO_PATH_COST_OVERFLOW        = 13383,
+    ERR_ALGO_NEGATIVE_CYCLE            = 13384,
+    ERR_ALGO_GRAPH_HAS_CYCLE           = 13385,
+    ERR_ALGO_CANCELLED                 = 13386,
+    ERR_ALGO_DIMENSION_MISMATCH        = 13387,
+    ERR_ALGO_PATTERN_SET_EMPTY         = 13388,
+    ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED = 13389,
+    ERR_ALGO_EMPTY_INPUT               = 13390,
+    ERR_ALGO_INVALID_ARGUMENT          = 13391,
+    ERR_ALGO_ALLOC_FAILED              = 13392,
+    ERR_ALGO_SINGULAR_GEOMETRY         = 13393,
+    ERR_ALGO_NOT_SORTED                = 13394
+}
+
+# GraphAlgoError: E8130..E8159 (std-algorithms-library.md §25.3)
+@error_band("E8130..E8159")
+$enum: GraphAlgoError : uint16 {
+    ERR_GALGO_INVALID_ARGUMENT         = 8130,
+    ERR_GALGO_NEGATIVE_WEIGHT_EDGE     = 8131,
+    ERR_GALGO_NOT_BIPARTITE            = 8132,
+    ERR_GALGO_NOT_CONNECTED            = 8133,
+    ERR_GALGO_DIRECTEDNESS_MISMATCH    = 8134,
+    ERR_GALGO_NOT_TREE                 = 8135,
+    ERR_GALGO_SELF_LOOP_UNSUPPORTED    = 8136,
+    ERR_GALGO_MULTIEDGE_UNSUPPORTED    = 8137,
+    ERR_GALGO_NOT_METRIC               = 8138,
+    ERR_GALGO_NOT_COMPLETE             = 8139,
+    ERR_GALGO_CAPACITY_INVALID         = 8140,
+    ERR_GALGO_DEMAND_IMBALANCE         = 8141,
+    ERR_GALGO_ITERATION_LIMIT          = 8142,
+    ERR_GALGO_TIMEOUT                  = 8143,
+    ERR_GALGO_SIZE_LIMIT               = 8144,
+    ERR_GALGO_GRAPH_MUTATED            = 8145,
+    ERR_GALGO_LANDMARK_COUNT           = 8146,
+    ERR_GALGO_INDEX_STALE              = 8147,
+    ERR_GALGO_NOT_GRAPHICAL            = 8148,
+    ERR_GALGO_PARAM_RANGE              = 8149,
+    ERR_GALGO_WEIGHT_NAN               = 8150,
+    ERR_GALGO_VERTEX_LIMIT             = 8151,
+    ERR_GALGO_PLANAR_REQUIRED          = 8152,
+    ERR_GALGO_NO_PERFECT_MATCHING      = 8153,
+    ERR_GALGO_LAYOUT_DIVERGED          = 8154,
+    ERR_GALGO_NOT_DAG                  = 8155,
+    ERR_GALGO_UNSUPPORTED_GRAPH_KIND   = 8156
+}
+
+# Module-scoped ordinals (kept without @error_band to avoid band collisions in errors.vrg)
+$enum: IterError : uint16 {
+    ERR_ITER_CATEGORY_UNSUPPORTED = 1,
+    ERR_ITER_UNSORTED_INPUT       = 2,
+    ERR_ITER_NUMERIC_OVERFLOW     = 3,
+    ERR_ITER_CLAMP_BOUNDS         = 4,
+    ERR_ITER_WORKER_FAULT         = 5,
+    ERR_ITER_INVALIDATED          = 6,
+    ERR_ITER_LENGTH_MISMATCH      = 7,
+    ERR_ITER_BAD_COMPARATOR       = 8,
+    ERR_ITER_EMPTY                = 9,
+    ERR_ITER_MULTIPLE             = 10,
+    ERR_ITER_CANCELLED            = 11
+}
+
+$enum: SortedSequenceError : uint16 {
+    ERR_BISECT_OK        = 0,
+    ERR_BISECT_BAD_RANGE = 20
+}
+
+$enum: GraphlibError : uint16 {
+    ERR_TOPOLOGICAL_OK           = 0,
+    ERR_TOPOLOGICAL_FULL         = 31,
+    ERR_TOPOLOGICAL_PREPARED     = 32,
+    ERR_TOPOLOGICAL_NOT_PREPARED = 33,
+    ERR_TOPOLOGICAL_CYCLE        = 34,
+    ERR_TOPOLOGICAL_NOT_READY    = 35,
+    ERR_TOPOLOGICAL_UNKNOWN_NODE = 36
+}
+
+$struct: CycleError {
+    $list[int64] cycle;
+    uint32       code;
+    str          message;
+}
+
+$impl: CycleError {
+    $fn: new(cyc: $list[int64], msg: str) -> CycleError {
+        $ret CycleError { cycle: cyc, code: 34, message: msg };
+    }
+}
+
+$fn: algo_error_code(err: AlgoError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: algo_error_name(err: AlgoError) -> str {
+    $match: err {
+        AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS        => { $ret "ERR_ALGO_RANGE_OUT_OF_BOUNDS"; },
+        AlgoError::ERR_ALGO_COMPARATOR_INCONSISTENT    => { $ret "ERR_ALGO_COMPARATOR_INCONSISTENT"; },
+        AlgoError::ERR_ALGO_NEGATIVE_EDGE_WEIGHT       => { $ret "ERR_ALGO_NEGATIVE_EDGE_WEIGHT"; },
+        AlgoError::ERR_ALGO_PATH_COST_OVERFLOW         => { $ret "ERR_ALGO_PATH_COST_OVERFLOW"; },
+        AlgoError::ERR_ALGO_NEGATIVE_CYCLE             => { $ret "ERR_ALGO_NEGATIVE_CYCLE"; },
+        AlgoError::ERR_ALGO_GRAPH_HAS_CYCLE            => { $ret "ERR_ALGO_GRAPH_HAS_CYCLE"; },
+        AlgoError::ERR_ALGO_CANCELLED                  => { $ret "ERR_ALGO_CANCELLED"; },
+        AlgoError::ERR_ALGO_DIMENSION_MISMATCH         => { $ret "ERR_ALGO_DIMENSION_MISMATCH"; },
+        AlgoError::ERR_ALGO_PATTERN_SET_EMPTY          => { $ret "ERR_ALGO_PATTERN_SET_EMPTY"; },
+        AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED => { $ret "ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED"; },
+        AlgoError::ERR_ALGO_EMPTY_INPUT                => { $ret "ERR_ALGO_EMPTY_INPUT"; },
+        AlgoError::ERR_ALGO_INVALID_ARGUMENT           => { $ret "ERR_ALGO_INVALID_ARGUMENT"; },
+        AlgoError::ERR_ALGO_ALLOC_FAILED               => { $ret "ERR_ALGO_ALLOC_FAILED"; },
+        AlgoError::ERR_ALGO_SINGULAR_GEOMETRY          => { $ret "ERR_ALGO_SINGULAR_GEOMETRY"; },
+        AlgoError::ERR_ALGO_NOT_SORTED                 => { $ret "ERR_ALGO_NOT_SORTED"; }
+    }
+}
+
+$fn: graph_algo_error_code(err: GraphAlgoError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: graph_algo_error_name(err: GraphAlgoError) -> str {
+    $match: err {
+        GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT       => { $ret "ERR_GALGO_INVALID_ARGUMENT"; },
+        GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE   => { $ret "ERR_GALGO_NEGATIVE_WEIGHT_EDGE"; },
+        GraphAlgoError::ERR_GALGO_NOT_BIPARTITE          => { $ret "ERR_GALGO_NOT_BIPARTITE"; },
+        GraphAlgoError::ERR_GALGO_NOT_CONNECTED          => { $ret "ERR_GALGO_NOT_CONNECTED"; },
+        GraphAlgoError::ERR_GALGO_DIRECTEDNESS_MISMATCH  => { $ret "ERR_GALGO_DIRECTEDNESS_MISMATCH"; },
+        GraphAlgoError::ERR_GALGO_NOT_TREE               => { $ret "ERR_GALGO_NOT_TREE"; },
+        GraphAlgoError::ERR_GALGO_SELF_LOOP_UNSUPPORTED  => { $ret "ERR_GALGO_SELF_LOOP_UNSUPPORTED"; },
+        GraphAlgoError::ERR_GALGO_MULTIEDGE_UNSUPPORTED  => { $ret "ERR_GALGO_MULTIEDGE_UNSUPPORTED"; },
+        GraphAlgoError::ERR_GALGO_NOT_METRIC             => { $ret "ERR_GALGO_NOT_METRIC"; },
+        GraphAlgoError::ERR_GALGO_NOT_COMPLETE           => { $ret "ERR_GALGO_NOT_COMPLETE"; },
+        GraphAlgoError::ERR_GALGO_CAPACITY_INVALID       => { $ret "ERR_GALGO_CAPACITY_INVALID"; },
+        GraphAlgoError::ERR_GALGO_DEMAND_IMBALANCE       => { $ret "ERR_GALGO_DEMAND_IMBALANCE"; },
+        GraphAlgoError::ERR_GALGO_ITERATION_LIMIT        => { $ret "ERR_GALGO_ITERATION_LIMIT"; },
+        GraphAlgoError::ERR_GALGO_TIMEOUT                => { $ret "ERR_GALGO_TIMEOUT"; },
+        GraphAlgoError::ERR_GALGO_SIZE_LIMIT             => { $ret "ERR_GALGO_SIZE_LIMIT"; },
+        GraphAlgoError::ERR_GALGO_GRAPH_MUTATED          => { $ret "ERR_GALGO_GRAPH_MUTATED"; },
+        GraphAlgoError::ERR_GALGO_LANDMARK_COUNT         => { $ret "ERR_GALGO_LANDMARK_COUNT"; },
+        GraphAlgoError::ERR_GALGO_INDEX_STALE            => { $ret "ERR_GALGO_INDEX_STALE"; },
+        GraphAlgoError::ERR_GALGO_NOT_GRAPHICAL          => { $ret "ERR_GALGO_NOT_GRAPHICAL"; },
+        GraphAlgoError::ERR_GALGO_PARAM_RANGE            => { $ret "ERR_GALGO_PARAM_RANGE"; },
+        GraphAlgoError::ERR_GALGO_WEIGHT_NAN             => { $ret "ERR_GALGO_WEIGHT_NAN"; },
+        GraphAlgoError::ERR_GALGO_VERTEX_LIMIT           => { $ret "ERR_GALGO_VERTEX_LIMIT"; },
+        GraphAlgoError::ERR_GALGO_PLANAR_REQUIRED        => { $ret "ERR_GALGO_PLANAR_REQUIRED"; },
+        GraphAlgoError::ERR_GALGO_NO_PERFECT_MATCHING    => { $ret "ERR_GALGO_NO_PERFECT_MATCHING"; },
+        GraphAlgoError::ERR_GALGO_LAYOUT_DIVERGED        => { $ret "ERR_GALGO_LAYOUT_DIVERGED"; },
+        GraphAlgoError::ERR_GALGO_NOT_DAG                => { $ret "ERR_GALGO_NOT_DAG"; },
+        GraphAlgoError::ERR_GALGO_UNSUPPORTED_GRAPH_KIND => { $ret "ERR_GALGO_UNSUPPORTED_GRAPH_KIND"; }
+    }
+}
+
+$fn: iter_error_name(err: IterError) -> str {
+    $match: err {
+        IterError::ERR_ITER_CATEGORY_UNSUPPORTED => { $ret "ERR_ITER_CATEGORY_UNSUPPORTED"; },
+        IterError::ERR_ITER_UNSORTED_INPUT       => { $ret "ERR_ITER_UNSORTED_INPUT"; },
+        IterError::ERR_ITER_NUMERIC_OVERFLOW     => { $ret "ERR_ITER_NUMERIC_OVERFLOW"; },
+        IterError::ERR_ITER_CLAMP_BOUNDS         => { $ret "ERR_ITER_CLAMP_BOUNDS"; },
+        IterError::ERR_ITER_WORKER_FAULT         => { $ret "ERR_ITER_WORKER_FAULT"; },
+        IterError::ERR_ITER_INVALIDATED          => { $ret "ERR_ITER_INVALIDATED"; },
+        IterError::ERR_ITER_LENGTH_MISMATCH      => { $ret "ERR_ITER_LENGTH_MISMATCH"; },
+        IterError::ERR_ITER_BAD_COMPARATOR       => { $ret "ERR_ITER_BAD_COMPARATOR"; },
+        IterError::ERR_ITER_EMPTY                => { $ret "ERR_ITER_EMPTY"; },
+        IterError::ERR_ITER_MULTIPLE             => { $ret "ERR_ITER_MULTIPLE"; },
+        IterError::ERR_ITER_CANCELLED            => { $ret "ERR_ITER_CANCELLED"; }
+    }
+}
+
+$fn: graphlib_error_name(err: GraphlibError) -> str {
+    $match: err {
+        GraphlibError::ERR_TOPOLOGICAL_OK           => { $ret "ERR_TOPOLOGICAL_OK"; },
+        GraphlibError::ERR_TOPOLOGICAL_FULL         => { $ret "ERR_TOPOLOGICAL_FULL"; },
+        GraphlibError::ERR_TOPOLOGICAL_PREPARED     => { $ret "ERR_TOPOLOGICAL_PREPARED"; },
+        GraphlibError::ERR_TOPOLOGICAL_NOT_PREPARED => { $ret "ERR_TOPOLOGICAL_NOT_PREPARED"; },
+        GraphlibError::ERR_TOPOLOGICAL_CYCLE        => { $ret "ERR_TOPOLOGICAL_CYCLE"; },
+        GraphlibError::ERR_TOPOLOGICAL_NOT_READY    => { $ret "ERR_TOPOLOGICAL_NOT_READY"; },
+        GraphlibError::ERR_TOPOLOGICAL_UNKNOWN_NODE => { $ret "ERR_TOPOLOGICAL_UNKNOWN_NODE"; }
+    }
+}
+
+# ============================================================================
+# SECTION 3: CORE ENUMS, POLICIES & CONTEXT STRUCTS
+# ============================================================================
+
+$enum: AlgoOrdering : int8 {
+    Less    = -1,
+    Equal   = 0,
+    Greater = 1
+}
+
+$enum: SortOrder : uint8 {
+    Ascending  = 0,
+    Descending = 1
+}
+
+$enum: ExecutionPolicyKind : uint8 {
+    Sequenced           = 0,
+    Unsequenced         = 1,
+    Parallel            = 2,
+    ParallelUnsequenced = 3
+}
+
+$enum: DfsEdgeKind : uint8 {
+    TreeEdge    = 0,
+    BackEdge    = 1,
+    ForwardEdge = 2,
+    CrossEdge   = 3
+}
+
+$enum: ColoringStrategy : uint8 {
+    Dsatur                 = 0,
+    LargestFirst           = 1,
+    SmallestLast           = 2,
+    IndependentSet         = 3,
+    ConnectedSequential    = 4,
+    ConnectedSequentialBfs = 5,
+    ConnectedSequentialDfs = 6,
+    RandomSequential       = 7
+}
+
+$enum: CentralityNorm : uint8 {
+    None       = 0,
+    Standard   = 1,
+    WfImproved = 2
+}
+
+$enum: LayoutKind : uint8 {
+    Circular        = 0,
+    Spring          = 1,
+    KamadaKawai     = 2,
+    ForceAtlas2     = 3,
+    Spectral        = 4,
+    Sugiyama        = 5,
+    ReingoldTilford = 6,
+    TuttePlanar     = 7,
+    Random          = 8,
+    Shell           = 9,
+    Bipartite       = 10
+}
+
+$struct: SortMetrics {
+    uint64 comparisons;
+    uint64 swaps;
+    uint64 runs_detected;
+    uint64 elapsed_ns;
+}
+
+$impl: SortMetrics {
+    $fn: default() -> SortMetrics {
+        $ret SortMetrics {
+            comparisons:   0,
+            swaps:         0,
+            runs_detected: 0,
+            elapsed_ns:    0
+        };
+    }
+
+    $mtd: record_cmp(count: uint64) -> void {
+        $cslf.comparisons <- $cslf.comparisons + count;
+    }
+
+    $mtd: record_swap(count: uint64) -> void {
+        $cslf.swaps <- $cslf.swaps + count;
+    }
+}
+
+$struct: AlgoEdge {
+    uint64  u;
+    uint64  v;
+    float64 weight;
+}
+
+$struct: AlgoCtx {
+    Option[uint64] deadline_ms;
+    Option[uint64] n_jobs;
+    uint64         seed;
+    bool           deterministic;
+    bool           epoch_check;
+    uint64         yield_counter;
+}
+
+$impl: AlgoCtx {
+    $fn: default() -> AlgoCtx {
+        $ret AlgoCtx {
+            deadline_ms:   Option[uint64]::None,
+            n_jobs:        Option[uint64]::None,
+            seed:          1,
+            deterministic: true,
+            epoch_check:   true,
+            yield_counter: 0
+        };
+    }
+
+    $fn: with_seed(seed_val: uint64) -> AlgoCtx {
+        $var: AlgoCtx ctx <- AlgoCtx::default();
+        ctx.seed <- seed_val;
+        $ret ctx;
+    }
+
+    $mtd: tick_yield() -> bool {
+        $cslf.yield_counter <- $cslf.yield_counter + 1;
+        $if (($cslf.yield_counter % ALGO_YIELD_QUANTUM) == 0) {
+            $yield;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+$struct: ExecutionPolicySpec {
+    ExecutionPolicyKind kind;
+    uint64              grain;
+    uint32              max_workers;
+}
+
+$struct: SequencedPolicy {
+    ExecutionPolicyKind kind;
+    uint64              grain;
+    uint32              max_workers;
+}
+
+$struct: UnsequencedPolicy {
+    ExecutionPolicyKind kind;
+    uint64              grain;
+    uint32              max_workers;
+}
+
+$struct: ParallelPolicy {
+    ExecutionPolicyKind kind;
+    uint64              grain;
+    uint32              max_workers;
+}
+
+$struct: ParallelUnsequencedPolicy {
+    ExecutionPolicyKind kind;
+    uint64              grain;
+    uint32              max_workers;
+}
+
+$const: SequencedPolicy           POLICY_SEQ       <- SequencedPolicy           { kind: ExecutionPolicyKind::Sequenced,           grain: 4096, max_workers: 1 };
+$const: UnsequencedPolicy         POLICY_UNSEQ     <- UnsequencedPolicy         { kind: ExecutionPolicyKind::Unsequenced,         grain: 4096, max_workers: 1 };
+$const: ParallelPolicy            POLICY_PAR       <- ParallelPolicy            { kind: ExecutionPolicyKind::Parallel,            grain: 4096, max_workers: 0 };
+$const: ParallelUnsequencedPolicy POLICY_PAR_UNSEQ <- ParallelUnsequencedPolicy { kind: ExecutionPolicyKind::ParallelUnsequenced, grain: 4096, max_workers: 0 };
+
+# ============================================================================
+# SECTION 4: DETERMINISTIC SPLITMIX64 + XORSHIFT PRNG (§25.2 / §7)
+# ============================================================================
+
+$struct: AlgoRng {
+    uint64 state;
+}
+
+$impl: AlgoRng {
+    $fn: new(seed_val: uint64) -> AlgoRng {
+        $var: uint64 s <- seed_val ^ 0x9E3779B97F4A7C15;
+        $if (s == 0) {
+            s <- 0xBF58476D1CE4E5B9;
+        }
+        $ret AlgoRng { state: s };
+    }
+
+    $mtd: next_u64() -> uint64 {
+        $cslf.state <- $cslf.state + 0x9E3779B97F4A7C15;
+        $var: uint64 z <- $cslf.state;
+        z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+        $ret z ^ (z >> 31);
+    }
+
+    $mtd: range_u64(bound: uint64) -> uint64 {
+        $if (bound == 0) { $ret 0; }
+        $var: uint64 r <- $cslf.next_u64();
+        $ret r % bound;
+    }
+
+    $mtd: next_f64() -> float64 {
+        $var: uint64 top53 <- $cslf.next_u64() >> 11;
+        # Multiply by 2^-53 for uniform sample in [0, 1)
+        $ret (top53 as float64) * 1.1102230246251565e-16;
+    }
+}
+
+# ============================================================================
+# SECTION 5: IEEE-754 TOTAL ORDER, SIGN-PRESERVING BITS & BASIC MATH HELPERS
+# ============================================================================
+
+$fn: algo_is_nan_f64(x: float64) -> bool {
+    $ret x != x;
+}
+
+$fn: algo_reject_nan_f64(w: float64) -> Result[float64, AlgoError] {
+    $if (w != w) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $ret Result[float64, AlgoError]::Ok(w);
+}
+
+$fn: algo_total_order_f64(a: float64, b: float64) -> AlgoOrdering {
+    $var: bool na <- a != a;
+    $var: bool nb <- b != b;
+    $if (na && nb) { $ret AlgoOrdering::Equal; }
+    $if (na)       { $ret AlgoOrdering::Greater; }
+    $if (nb)       { $ret AlgoOrdering::Less; }
+    $if (a < b)    { $ret AlgoOrdering::Less; }
+    $if (a > b)    { $ret AlgoOrdering::Greater; }
+    $if (a == 0.0 && b == 0.0) {
+        $var: float64 ia <- 1.0 / a;
+        $var: float64 ib <- 1.0 / b;
+        $if (ia < ib) { $ret AlgoOrdering::Less; }
+        $if (ia > ib) { $ret AlgoOrdering::Greater; }
+    }
+    $ret AlgoOrdering::Equal;
+}
+
+$fn: algo_total_order_f32(a: float32, b: float32) -> AlgoOrdering {
+    $ret algo_total_order_f64(a as float64, b as float64);
+}
+
+$fn: algo_total_order_i64(a: int64, b: int64) -> AlgoOrdering {
+    $if (a < b) { $ret AlgoOrdering::Less; }
+    $if (a > b) { $ret AlgoOrdering::Greater; }
+    $ret AlgoOrdering::Equal;
+}
+
+$fn: algo_total_order_u64(a: uint64, b: uint64) -> AlgoOrdering {
+    $if (a < b) { $ret AlgoOrdering::Less; }
+    $if (a > b) { $ret AlgoOrdering::Greater; }
+    $ret AlgoOrdering::Equal;
+}
+
+$fn: total_order_bits(x: float64) -> uint64 {
+    # Map IEEE-754 float64 to monotonic unsigned key preserving -0.0 < +0.0 and NaN last
+    $if (x != x) {
+        $ret 0xFFFFFFFFFFFFFFFF;
+    }
+    $if (x == 0.0) {
+        $var: float64 inv <- 1.0 / x;
+        $if (inv < 0.0) {
+            $ret 0x7FFFFFFFFFFFFFFF;
+        }
+        $ret 0x8000000000000000;
+    }
+    $var: uint64 bits <- x as uint64;
+    $var: uint64 sign_mask <- (bits >> 63) & 1;
+    $if (sign_mask != 0) {
+        $ret bits ^ 0xFFFFFFFFFFFFFFFF;
+    }
+    $ret bits ^ 0x8000000000000000;
+}
+
+$fn: algo_min_u64(a: uint64, b: uint64) -> uint64 {
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn: algo_max_u64(a: uint64, b: uint64) -> uint64 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$fn: algo_min_i64(a: int64, b: int64) -> int64 {
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn: algo_max_i64(a: int64, b: int64) -> int64 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$fn: algo_min_f64(a: float64, b: float64) -> float64 {
+    $if (algo_total_order_f64(a, b) == AlgoOrdering::Less) { $ret a; }
+    $ret b;
+}
+
+$fn: algo_max_f64(a: float64, b: float64) -> float64 {
+    $if (algo_total_order_f64(a, b) == AlgoOrdering::Greater) { $ret a; }
+    $ret b;
+}
+
+$fn: algo_abs_i64(a: int64) -> int64 {
+    $if (a < 0) { $ret -a; }
+    $ret a;
+}
+
+$fn: algo_abs_f64(a: float64) -> float64 {
+    $if (a < 0.0) { $ret -a; }
+    $ret a;
+}
+
+$fn: algo_clamp_f64(v: float64, lo: float64, hi: float64) -> float64 {
+    $if (v < lo) { $ret lo; }
+    $if (v > hi) { $ret hi; }
+    $ret v;
+}
+
+# ============================================================================
+# SECTION 6: FORMAL STATE MACHINES ($stmac) — §§9, 34, 43
+# Strict invariant: every state defined as an individual $struct
+# ============================================================================
+
+# --- 6.1 Graph Pathfinding Lifecycle FSM (§9) ---
+$struct: $state_path_uninit {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_path_frontier_queued {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_path_relaxing_edges {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_path_goal_reached {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_path_exhausted {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_path_negative_cycle {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$stmac: ($name <- "graph_pathfinding_fsm"; $model <- "graph-algorithms") {
+    $current_state: &$state_path_uninit;
+
+    $transition: ($from <- &$state_path_uninit, $to <- &$state_path_frontier_queued, $guard <- (start_node_valid == true)) {
+        $current_state <- &$state_path_frontier_queued;
+    }
+    $transition: ($from <- &$state_path_frontier_queued, $to <- &$state_path_relaxing_edges, $guard <- (queue_non_empty == true)) {
+        $current_state <- &$state_path_relaxing_edges;
+    }
+    $transition: ($from <- &$state_path_relaxing_edges, $to <- &$state_path_relaxing_edges, $guard <- (has_more_neighbors == true)) {
+        $current_state <- &$state_path_relaxing_edges;
+    }
+    $transition: ($from <- &$state_path_relaxing_edges, $to <- &$state_path_goal_reached, $guard <- (current_node == goal_node)) {
+        $current_state <- &$state_path_goal_reached;
+    }
+    $transition: ($from <- &$state_path_relaxing_edges, $to <- &$state_path_exhausted, $guard <- (queue_empty == true)) {
+        $current_state <- &$state_path_exhausted;
+    }
+    $transition: ($from <- &$state_path_relaxing_edges, $to <- &$state_path_negative_cycle, $guard <- (negative_cycle_hit == true)) {
+        $current_state <- &$state_path_negative_cycle;
+    }
+}
+
+# --- 6.2 Graph Algorithm Execution FSM (§34) ---
+$struct: $state_algo_idle {
+    uint32 id;
+    str    algo_name;
+}
+
+$struct: $state_algo_validating_graph {
+    uint32 id;
+    bool   is_directed;
+    bool   has_negative_weights;
+}
+
+$struct: $state_algo_csr_materializing {
+    uint32 id;
+    uint64 csr_bytes;
+    bool   tier0_frontier_pinned;
+}
+
+$struct: $state_algo_relaxing_flowing {
+    uint32 id;
+    uint64 iterations;
+    uint64 active_frontier_size;
+}
+
+$struct: $state_algo_converged {
+    uint32  id;
+    uint64  elapsed_ns;
+    float64 objective_val;
+}
+
+$struct: $state_algo_unfeasible_abort {
+    uint32 id;
+    str    error_id;
+    str    detail;
+}
+
+$struct: $state_algo_timed_out {
+    uint32  id;
+    uint64  elapsed_ns;
+    float64 best_bound;
+}
+
+$stmac: ($name <- "graph_algorithm_execution_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_algo_idle;
+
+    $transition: ($from <- &$state_algo_idle, $to <- &$state_algo_validating_graph, $guard <- (algo_invoked == true)) {
+        $current_state <- &$state_algo_validating_graph;
+    }
+    $transition: ($from <- &$state_algo_validating_graph, $to <- &$state_algo_csr_materializing, $guard <- (preconditions_ok == true)) {
+        $current_state <- &$state_algo_csr_materializing;
+    }
+    $transition: ($from <- &$state_algo_validating_graph, $to <- &$state_algo_unfeasible_abort, $guard <- (precondition_failed == true)) {
+        $current_state <- &$state_algo_unfeasible_abort;
+    }
+    $transition: ($from <- &$state_algo_csr_materializing, $to <- &$state_algo_relaxing_flowing, $guard <- (csr_ready == true)) {
+        $current_state <- &$state_algo_relaxing_flowing;
+    }
+    $transition: ($from <- &$state_algo_relaxing_flowing, $to <- &$state_algo_converged, $guard <- (convergence_or_sink_done == true)) {
+        $current_state <- &$state_algo_converged;
+    }
+    $transition: ($from <- &$state_algo_relaxing_flowing, $to <- &$state_algo_unfeasible_abort, $guard <- (negative_cycle_or_unfeasible == true)) {
+        $current_state <- &$state_algo_unfeasible_abort;
+    }
+    $transition: ($from <- &$state_algo_relaxing_flowing, $to <- &$state_algo_timed_out, $guard <- (deadline_expired == true)) {
+        $current_state <- &$state_algo_timed_out;
+    }
+}
+
+# --- 6.3 Parallel Execution Policy & Work-Stealing FSM (§43) ---
+$struct: $state_alg_policy_eval {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_alg_sequential {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_alg_simd_chunked {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_alg_worker_forked {
+    uint32 id;
+    str    name;
+    uint32 chunk_count;
+}
+
+$struct: $state_alg_tree_joined {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_alg_work_stolen {
+    uint32 id;
+    str    name;
+}
+
+$stmac: ($name <- "parallel_exec_policy_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_alg_policy_eval;
+
+    $transition: ($from <- &$state_alg_policy_eval, $to <- &$state_alg_sequential, $guard <- (policy == ExecutionPolicyKind::Sequenced)) {
+        $current_state <- &$state_alg_sequential;
+    }
+    $transition: ($from <- &$state_alg_policy_eval, $to <- &$state_alg_simd_chunked, $guard <- (policy == ExecutionPolicyKind::Unsequenced)) {
+        $current_state <- &$state_alg_simd_chunked;
+    }
+    $transition: ($from <- &$state_alg_policy_eval, $to <- &$state_alg_worker_forked, $guard <- (policy == ExecutionPolicyKind::Parallel || policy == ExecutionPolicyKind::ParallelUnsequenced)) {
+        $current_state <- &$state_alg_worker_forked;
+    }
+    $transition: ($from <- &$state_alg_worker_forked, $to <- &$state_alg_work_stolen, $guard <- (idle_worker_stole_chunk == true)) {
+        $current_state <- &$state_alg_work_stolen;
+    }
+    $transition: ($from <- &$state_alg_work_stolen, $to <- &$state_alg_tree_joined, $guard <- (all_chunks_complete == true)) {
+        $current_state <- &$state_alg_tree_joined;
+    }
+    $transition: ($from <- &$state_alg_worker_forked, $to <- &$state_alg_tree_joined, $guard <- (all_chunks_complete == true)) {
+        $current_state <- &$state_alg_tree_joined;
+    }
+}
+
+$fn: core_smoke_test() -> bool {
+    $var: AlgoOrdering neg_zero <- algo_total_order_f64(-0.0, 0.0);
+    $var: uint64 bits_neg <- total_order_bits(-0.0);
+    $var: uint64 bits_pos <- total_order_bits(0.0);
+    $var: AlgoRng rng <- AlgoRng::new(42);
+    $var: uint64 r1 <- rng.next_u64();
+    $var: uint64 r2 <- rng.next_u64();
+    $var: AlgoCtx ctx <- AlgoCtx::default();
+    $var: bool code_ok <- (algo_error_code(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS) == 13380) && (graph_algo_error_code(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT) == 8130);
+    $ret (neg_zero == AlgoOrdering::Less) && (bits_neg < bits_pos) && (r1 != r2) && ctx.deterministic && code_ok;
+}
+
+$export: $all;

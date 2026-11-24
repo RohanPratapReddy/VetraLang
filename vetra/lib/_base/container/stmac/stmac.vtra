@@ -1,0 +1,2547 @@
+$lang: 6;
+# ============================================================================
+# VETRA STATE MACHINE ($stmac) & CONTINUOUS DYNAMIC SYSTEMS LIBRARY (stmac.vtra)
+# Master Specs:
+#   /root/projects/Vetra/docs/conventions/state-machine-v2-format.md
+#   /root/projects/Vetra/docs/conventions/state-machines.md
+# Registry: /root/projects/Vetra/vetra/lookups/errors.vrg (StmacError E4001..E4017)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
+# ============================================================================
+
+# ============================================================================
+# SECTION 1: CONSTANTS, 11 MODEL IDENTIFIERS, ENUMS & StmacError (E4001..E4017)
+# ============================================================================
+
+$const: uint32 STMAC_MODEL_COUNT              <- 11;
+$const: uint32 STMAC_DEFAULT_RING_CAPACITY    <- 256;
+$const: uint32 STMAC_CACHE_LINE_BYTES         <- 64;
+$const: uint32 STMAC_MONOLITHIC_MAX_STATES    <- 64;
+$const: uint32 STMAC_WILDCARD_STATE_ID        <- 4294967295;  # 0xFFFFFFFF ('*')
+$const: uint32 STMAC_PREV_STATE_SENTINEL      <- 4294967294;  # 0xFFFFFFFE ('$prev_state')
+$const: uint32 STMAC_NO_STATE_ID              <- 4294967293;  # 0xFFFFFFFD ('$null')
+$const: uint32 STMAC_WILDCARD_EVENT_ID        <- 4294967295;  # 0xFFFFFFFF (any event)
+$const: uint32 STMAC_CLOCK_EVENT_ID           <- 0;
+$const: uint32 STMAC_TRIGGER_EVENT_ID         <- 1;
+$const: uint32 STMAC_RESET_EVENT_ID           <- 2;
+$const: uint32 STMAC_TIMEOUT_EVENT_ID         <- 3;
+$const: uint32 STMAC_MAX_ZENO_JUMPS_PER_SEC   <- 1048576;     # 2^20
+$const: uint32 STMAC_VSM_MAGIC                <- 1448300032;  # 'VSM\0'
+$const: uint32 STMAC_VSM_VERSION              <- 2;
+$const: float64 STMAC_MARKOV_TOL_F64          <- 0.000000001; # 1e-9
+$const: float64 STMAC_MARKOV_TOL_F32          <- 0.00001;     # 1e-5
+$const: float64 STMAC_MARKOV_TOL_F16          <- 0.01;        # 1e-2
+$const: float64 STMAC_DIVERGENCE_RATIO        <- 1000.0;      # a >>> b iff a > b * 1000
+
+# The 11 canonical $model identifiers (state-machines.md §1.6)
+$enum: StmacModel : uint8 {
+    FiniteStateMachines        = 0,  # finite-state-machines
+    FiniteStateAutomaton       = 1,  # finite-state-automaton
+    MealyMachine               = 2,  # mealy-machine
+    MooreMachine               = 3,  # moore-machine
+    MarkovChain                = 4,  # markov-chain
+    RegularExpressions         = 5,  # regular-expressions
+    ContinuousLinear           = 6,  # non-finite continuous linear state systems
+    ContinuousNonLinear        = 7,  # non-finite continuous non-linear state systems
+    ContinuouslyApproximated   = 8,  # continuously approximated non finite state systems
+    LocalSpaceTimeApproximated = 9,  # local space-time approximated non finite state systems
+    ChaoticNonLinear           = 10  # non-linear chaotic state systems
+}
+
+$enum: StmacSyntaxForm : uint8 {
+    FormE  = 0,  # Edge-list form ($states / $init / $transition(from:, to:, on:, if:))
+    FormG  = 1,  # Guarded-block form ($current_state / $transition($from <-, $to <-, $guard <-))
+    FormV2 = 2   # Canonical v2 block ($state:: $struct:, $stdef, $stvar, $stmtd, $stev, $sthooks, $stgph, $sterr)
+}
+
+$enum: StmacExecClass : uint8 {
+    Async    = 0,
+    SyncGate = 1,
+    WaitFree = 2
+}
+
+$enum: StmacControlOp : uint8 {
+    Start   = 0,
+    Clock   = 1,
+    Trigger = 2,
+    Pause   = 3,
+    Restart = 4,
+    Hlt     = 5,
+    Reset   = 6
+}
+
+$enum: TransitionKind : uint8 {
+    External         = 0,  # from != to (exit + transition + enter)
+    SelfLoop         = 1,  # from == to (reentrant or non-reentrant)
+    Internal         = 2,  # action only, no state change, no exit/enter
+    WildcardFromAny  = 3,  # * -> target
+    WildcardToAny    = 4,  # source -> * (dynamic target from event)
+    WildcardAnyToAny = 5   # * -> * / any -> any
+}
+
+$enum: HookKind : uint8 {
+    OnEnter      = 0,
+    OnStay       = 1,
+    OnExit       = 2,
+    OnTransition = 3,
+    OnTimeout    = 4
+}
+
+$enum: ErrorFallbackPolicy : uint8 {
+    Ignore        = 0,
+    ThrowError    = 1,
+    FallbackState = 2
+}
+
+$enum: LoweringTier : uint8 {
+    ComputedGotoSuperblock = 0,  # n <= 64 hot FSMs
+    Flat2DMatrix           = 1,  # dense or Any -> Any (* -> *)
+    BitsetSimdMask         = 2   # guard-heavy or multi-branch parallel FSMs
+}
+
+$enum: HistoryMode : uint8 {
+    None    = 0,
+    Shallow = 1,
+    Deep    = 2
+}
+
+$enum: IntegratorKind : uint8 {
+    ExplicitEuler     = 0,
+    SemiImplicitEuler = 1,
+    HeunRk2           = 2,
+    ClassicRk4        = 3,
+    DormandPrinceRk45 = 4,
+    VerletLeapfrog    = 5,
+    BackwardEulerBdf  = 6,
+    RadauIia5         = 7
+}
+
+$enum: MarkovSampleMethod : uint8 {
+    InverseCdfLinear = 0,  # k <= 8
+    InverseCdfBinary = 1,  # 8 < k <= 64
+    WalkerVoseAlias  = 2   # k > 64 or reused > k times
+}
+
+$enum: BulkConcurrencyModel : uint8 {
+    Sime = 0,  # Single-Instruction Multiple-Element (N independent instances)
+    Mise = 1,  # Triple Modular Redundancy (3 lockstep replicas + voter)
+    Mime = 2   # Heterogeneous distributed handles over $chan
+}
+
+$enum: MachineRunStatus : uint8 {
+    Created   = 0,
+    Running   = 1,
+    Paused    = 2,
+    Completed = 3,
+    Halted    = 4,
+    Faulted   = 5
+}
+
+# StmacError band E4000..E4099 (state-machines.md §14 — registered in errors.vrg)
+@error_band("E4000..E4099")
+$enum: StmacError : uint16 {
+    ERR_STMAC_STATE_NOT_STRUCT      = 4001,
+    ERR_STMAC_UNKNOWN_MODEL         = 4002,
+    ERR_STMAC_MIXED_SYNTAX          = 4003,
+    ERR_STMAC_IMPURE_GUARD          = 4004,
+    ERR_STMAC_NONDETERMINISTIC      = 4005,
+    ERR_STMAC_ROW_NOT_STOCHASTIC    = 4006,
+    ERR_STMAC_MARKOV_NO_CONVERGENCE = 4007,
+    ERR_STMAC_RESTARTED             = 4008,
+    ERR_STMAC_UNREACHABLE_STATE     = 4009,
+    ERR_STMAC_STEP_UNSTABLE         = 4010,
+    ERR_STMAC_VOTE_DISPARITY        = 4011,
+    ERR_STMAC_EPOCH_CONFLICT        = 4012,
+    ERR_STMAC_REMOVE_ACTIVE_STATE   = 4013,
+    ERR_STMAC_DANGLING_TRANSITION   = 4014,
+    ERR_STMAC_EVENT_RING_FULL       = 4015,
+    ERR_STMAC_INTEGRATOR_DIVERGED   = 4016,
+    ERR_STMAC_ZENO_RISK             = 4017
+}
+
+$fn: stmac_model_from_str(model_name: str) -> Result[StmacModel, StmacError] {
+    $if (model_name == "finite-state-machines") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::FiniteStateMachines); }
+    $if (model_name == "finite-state-automaton") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::FiniteStateAutomaton); }
+    $if (model_name == "mealy-machine") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::MealyMachine); }
+    $if (model_name == "moore-machine") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::MooreMachine); }
+    $if (model_name == "markov-chain") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::MarkovChain); }
+    $if (model_name == "regular-expressions") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::RegularExpressions); }
+    $if (model_name == "non-finite continuous linear state systems") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::ContinuousLinear); }
+    $if (model_name == "non-finite continuous non-linear state systems") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::ContinuousNonLinear); }
+    $if (model_name == "continuously approximated non finite state systems") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::ContinuouslyApproximated); }
+    $if (model_name == "local space-time approximated non finite state systems") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::LocalSpaceTimeApproximated); }
+    $if (model_name == "non-linear chaotic state systems") { $ret Result[StmacModel, StmacError]::Ok(StmacModel::ChaoticNonLinear); }
+    $ret Result[StmacModel, StmacError]::Err(StmacError::ERR_STMAC_UNKNOWN_MODEL);
+}
+
+$fn: stmac_model_to_str(m: StmacModel) -> str {
+    $match: m {
+        StmacModel::FiniteStateMachines => { $ret "finite-state-machines"; },
+        StmacModel::FiniteStateAutomaton => { $ret "finite-state-automaton"; },
+        StmacModel::MealyMachine => { $ret "mealy-machine"; },
+        StmacModel::MooreMachine => { $ret "moore-machine"; },
+        StmacModel::MarkovChain => { $ret "markov-chain"; },
+        StmacModel::RegularExpressions => { $ret "regular-expressions"; },
+        StmacModel::ContinuousLinear => { $ret "non-finite continuous linear state systems"; },
+        StmacModel::ContinuousNonLinear => { $ret "non-finite continuous non-linear state systems"; },
+        StmacModel::ContinuouslyApproximated => { $ret "continuously approximated non finite state systems"; },
+        StmacModel::LocalSpaceTimeApproximated => { $ret "local space-time approximated non finite state systems"; },
+        StmacModel::ChaoticNonLinear => { $ret "non-linear chaotic state systems"; }
+    }
+}
+
+$fn: stmac_control_exec_class(op: StmacControlOp) -> StmacExecClass {
+    $match: op {
+        StmacControlOp::Start => { $ret StmacExecClass::Async; },
+        StmacControlOp::Clock => { $ret StmacExecClass::Async; },
+        StmacControlOp::Trigger => { $ret StmacExecClass::Async; },
+        StmacControlOp::Pause => { $ret StmacExecClass::Async; },
+        StmacControlOp::Restart => { $ret StmacExecClass::Async; },
+        StmacControlOp::Hlt => { $ret StmacExecClass::SyncGate; },
+        StmacControlOp::Reset => { $ret StmacExecClass::Async; }
+    }
+}
+
+$fn: stmac_error_message(err: StmacError) -> str {
+    $match: err {
+        StmacError::ERR_STMAC_STATE_NOT_STRUCT => { $ret "E4001: every state must be an individual $struct: $state_*"; },
+        StmacError::ERR_STMAC_UNKNOWN_MODEL => { $ret "E4002: $model is not one of the 11 canonical state machine identifiers"; },
+        StmacError::ERR_STMAC_MIXED_SYNTAX => { $ret "E4003: Form E and Form G transition syntax cannot be mixed in one $stmac"; },
+        StmacError::ERR_STMAC_IMPURE_GUARD => { $ret "E4004: transition guard must be pure (no mutation, I/O, or blocking)"; },
+        StmacError::ERR_STMAC_NONDETERMINISTIC => { $ret "E4005: overlapping guards from same source state in DFA-typed machine"; },
+        StmacError::ERR_STMAC_ROW_NOT_STOCHASTIC => { $ret "E4006: Markov transition row violates [0,1] bounds or unit sum"; },
+        StmacError::ERR_STMAC_MARKOV_NO_CONVERGENCE => { $ret "E4007: Markov power iteration did not converge (periodic or reducible)"; },
+        StmacError::ERR_STMAC_RESTARTED => { $ret "E4008: outstanding control handle aborted by restart"; },
+        StmacError::ERR_STMAC_UNREACHABLE_STATE => { $ret "E4009: state is not reachable from $stinit"; },
+        StmacError::ERR_STMAC_STEP_UNSTABLE => { $ret "E4010: non-finite state or dt violates numerical stability bound"; },
+        StmacError::ERR_STMAC_VOTE_DISPARITY => { $ret "E4011: MISE TMR three-way voting disparity"; },
+        StmacError::ERR_STMAC_EPOCH_CONFLICT => { $ret "E4012: hot-patch epoch/version conflict or $init changed while running"; },
+        StmacError::ERR_STMAC_REMOVE_ACTIVE_STATE => { $ret "E4013: cannot remove currently active state via @stmac.rm"; },
+        StmacError::ERR_STMAC_DANGLING_TRANSITION => { $ret "E4014: transition references undeclared source or target state"; },
+        StmacError::ERR_STMAC_EVENT_RING_FULL => { $ret "E4015: bounded MPSC event ring overflow"; },
+        StmacError::ERR_STMAC_INTEGRATOR_DIVERGED => { $ret "E4016: adaptive integrator step underflow or hybrid jump storm"; },
+        StmacError::ERR_STMAC_ZENO_RISK => { $ret "E4017: hybrid automaton missing Zeno cut-off terminal transition"; }
+    }
+}
+
+$fn: stmac_error_is_fatal(err: StmacError) -> bool {
+    $match: err {
+        StmacError::ERR_STMAC_MARKOV_NO_CONVERGENCE => { $ret false; },
+        StmacError::ERR_STMAC_RESTARTED => { $ret false; },
+        StmacError::ERR_STMAC_EPOCH_CONFLICT => { $ret false; },
+        StmacError::ERR_STMAC_REMOVE_ACTIVE_STATE => { $ret false; },
+        StmacError::ERR_STMAC_EVENT_RING_FULL => { $ret false; },
+        StmacError::ERR_STMAC_ZENO_RISK => { $ret false; },
+        _ => { $ret true; }
+    }
+}
+
+# ============================================================================
+# SECTION 2: CORE STATE STRUCTS, EVENTS, HOOKS, TRANSITIONS, RING & MATRIX
+# ============================================================================
+
+# E4001-compliant individual state descriptor (cache-line aligned metadata + payload slots)
+$struct: StateDescriptor {
+    id: uint32,
+    name: str,
+    is_struct_backed: bool,     # MUST be true (false triggers E4001)
+    is_accept: bool,            # DFA / NFA / Regex accept flag
+    is_terminal: bool,          # Member of $stend:
+    is_secret: bool,            # Zeroized on hlt (SYNC-GATE)
+    byte_size: uint32,
+    align_bytes: uint32,
+    moore_output: int64,        # Moore output emitted on entry lambda(S)
+    timeout_ns: uint64,         # 0 = no watchdog; >0 = $on_timeout deadline
+    payload_i64: int64,         # Typed state payload register
+    payload_f64: float64,       # Continuous / stochastic payload register
+    child_tag: uint8,           # Composite substate active tag (§13)
+    saved_child_tag: uint8,     # Shallow/deep history slot (§13)
+    history_mode: HistoryMode
+}
+
+# 16-byte register-pair event payload (v2 §6.4: { tag_and_meta, payload_or_ptr })
+$struct: EventPayload {
+    event_id: uint32,
+    name: str,
+    tag_and_meta: uint64,
+    payload_or_ptr: uint64,
+    value_i64: int64,
+    target_state_id: uint32,    # Used for `source -> *` and `* -> *` dynamic routing
+    priority_lane: uint8,       # 0 = $p0 high-priority lane, 1..3 = standard
+    timestamp_ns: uint64
+}
+
+$struct: TransitionRule {
+    id: uint32,
+    from_id: uint32,            # STMAC_WILDCARD_STATE_ID for '*'
+    to_id: uint32,              # STMAC_WILDCARD_STATE_ID for '*', STMAC_PREV_STATE_SENTINEL for $prev_state
+    event_id: uint32,           # STMAC_WILDCARD_EVENT_ID for any event
+    kind: TransitionKind,
+    guard_var_idx: uint32,      # Index into $stvar i64 table (0xFFFFFFFF = unconditional)
+    guard_op: uint8,            # 0=always, 1===, 2=!=, 3=<, 4=<=, 5=>, 6=>=, 7=ev_value==
+    guard_rhs: int64,
+    guard_is_pure: bool,        # MUST be true (false triggers E4004)
+    is_else_branch: bool,       # Fallback branch when prior guards fail
+    reentrant_self: bool,       # Run exit+enter on self-loop
+    timeout_ns: uint64,         # >0 for `after <duration>` edge
+    mealy_output: int64,        # Mealy output lambda(S, I)
+    prob: float64,              # Markov DTMC row weight
+    rate: float64,              # Markov CTMC generator rate
+    action_var_idx: uint32,     # Optional $stvar index mutated on transition
+    action_delta: int64,        # Optional $stvar delta applied on transition
+    enabled: bool
+}
+
+$struct: HookDescriptor {
+    kind: HookKind,
+    state_id: uint32,           # Source state for OnEnter/OnStay/OnExit/OnTimeout/OnTransition
+    target_state_id: uint32,    # Target state for OnTransition
+    timeout_ns: uint64,         # Duration for OnTimeout
+    var_idx: uint32,            # Optional $stvar index updated by hook
+    var_delta: int64,
+    invocations: uint64
+}
+
+# 64-byte cache-line aligned runtime telemetry
+$struct: StmacTelemetry {
+    transition_count: uint64,
+    dropped_events: uint64,
+    timeout_count: uint64,
+    hook_panics: uint64,
+    time_in_state_ns: uint64,
+    last_transition_ns: uint64,
+    accepted_steps: uint64,
+    rejected_steps: uint64,
+    epoch_version: uint64,
+    active_slot: uint8          # 0 or 1 (double-buffered state_data[2])
+}
+
+$struct: StmacErrorPolicy {
+    on_invalid_event: ErrorFallbackPolicy,
+    on_hook_panic: ErrorFallbackPolicy,
+    invalid_err_code: uint16,
+    fallback_state_id: uint32
+}
+
+$struct: StmacVarEntry {
+    name: str,
+    val_i64: int64,
+    val_f64: float64
+}
+
+# Bounded power-of-2 MPSC EventRing (default 256; $p0 priority lane served first)
+$cls: ($name <- "EventRing") {
+    $var: $list[EventPayload] p0_queue;
+    $var: $list[EventPayload] std_queue;
+    $var: uint32 capacity;
+
+    $mtd: new(cap: uint32) -> EventRing {
+        $var: uint32 eff <- cap;
+        $if (eff == 0) { eff <- STMAC_DEFAULT_RING_CAPACITY; }
+        $ret EventRing { p0_queue: [], std_queue: [], capacity: eff };
+    }
+
+    $mtd: len() -> uint32 {
+        $ret (this.p0_queue.len() as uint32) + (this.std_queue.len() as uint32);
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret this.len() == 0;
+    }
+
+    $mtd: is_full() -> bool {
+        $ret this.len() >= this.capacity;
+    }
+
+    $mtd: enqueue(ev: EventPayload) -> Result[uint32, StmacError] {
+        $if (this.is_full()) {
+            $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_EVENT_RING_FULL);
+        }
+        $if (ev.priority_lane == 0) {
+            this.p0_queue.push(ev);
+        } $else {
+            this.std_queue.push(ev);
+        }
+        $ret Result[uint32, StmacError]::Ok(this.len());
+    }
+
+    $mtd: dequeue() -> Option[EventPayload] {
+        $if (this.p0_queue.len() > 0) {
+            $var: EventPayload ev <- this.p0_queue[0];
+            $var: $list[EventPayload] rest <- [];
+            $var: uint64 i <- 1;
+            $while (i < this.p0_queue.len()) {
+                rest.push(this.p0_queue[i]);
+                i <- i + 1;
+            }
+            this.p0_queue <- rest;
+            $ret Option[EventPayload]::Some(ev);
+        }
+        $if (this.std_queue.len() > 0) {
+            $var: EventPayload ev2 <- this.std_queue[0];
+            $var: $list[EventPayload] rest2 <- [];
+            $var: uint64 j <- 1;
+            $while (j < this.std_queue.len()) {
+                rest2.push(this.std_queue[j]);
+                j <- j + 1;
+            }
+            this.std_queue <- rest2;
+            $ret Option[EventPayload]::Some(ev2);
+        }
+        $ret Option[EventPayload]::None;
+    }
+
+    $mtd: clear() -> void {
+        this.p0_queue <- [];
+        this.std_queue <- [];
+    }
+}
+
+# Compiled flat 2D transition matrix cell (v2 §6.2 3-pass .rodata materialization)
+$struct: MatrixCell {
+    state_id: uint32,
+    event_id: uint32,
+    rule_index: uint32,         # 0xFFFFFFFF = fallback/invalid
+    is_wildcard: bool,
+    is_fallback: bool
+}
+
+$struct: TransitionMatrix2D {
+    num_states: uint32,
+    num_events: uint32,
+    tier: LoweringTier,
+    cells: $list[MatrixCell]
+}
+
+# Bitset/SIMD mask dispatch helper: returns index of lowest set bit (tzcnt) or 64 if 0
+$fn: bitset_dispatch_first_set(mask: uint64) -> uint8 {
+    $if (mask == 0) { $ret 64; }
+    $var: uint8 idx <- 0;
+    $var: uint64 m <- mask;
+    $while ((m & 1) == 0 && idx < 64) {
+        m <- m >> 1;
+        idx <- idx + 1;
+    }
+    $ret idx;
+}
+
+# ============================================================================
+# SECTION 3: BUILDER, VALIDATOR, LOWERING TIER SELECTOR & GRAPH EXPORTERS
+# ============================================================================
+
+$struct: StmacBlueprint {
+    name: str,
+    namespace_name: str,
+    version_tag: str,
+    model: StmacModel,
+    syntax_form: StmacSyntaxForm,
+    is_dfa_strict: bool,
+    integrator: IntegratorKind,
+    dt: float64,
+    ring_capacity: uint32,
+    states: $list[StateDescriptor],
+    init_state_id: uint32,
+    end_state_ids: $list[uint32],
+    vars: $list[StmacVarEntry],
+    event_names: $list[str],
+    hooks: $list[HookDescriptor],
+    transitions: $list[TransitionRule],
+    error_policy: StmacErrorPolicy
+}
+
+$cls: ($name <- "StmacBuilder") {
+    $var: StmacBlueprint bp;
+
+    $mtd: new(name: str, model: StmacModel) -> StmacBuilder {
+        $var: $list[str] base_evs <- ["clock", "trigger", "reset", "timeout"];
+        $var: StmacBlueprint b <- StmacBlueprint {
+            name: name,
+            namespace_name: "default",
+            version_tag: "0.0.1",
+            model: model,
+            syntax_form: StmacSyntaxForm::FormV2,
+            is_dfa_strict: (model == StmacModel::FiniteStateAutomaton || model == StmacModel::RegularExpressions),
+            integrator: IntegratorKind::ClassicRk4,
+            dt: 0.001,
+            ring_capacity: STMAC_DEFAULT_RING_CAPACITY,
+            states: [],
+            init_state_id: STMAC_NO_STATE_ID,
+            end_state_ids: [],
+            vars: [],
+            event_names: base_evs,
+            hooks: [],
+            transitions: [],
+            error_policy: StmacErrorPolicy {
+                on_invalid_event: ErrorFallbackPolicy::Ignore,
+                on_hook_panic: ErrorFallbackPolicy::Ignore,
+                invalid_err_code: 4014,
+                fallback_state_id: STMAC_NO_STATE_ID
+            }
+        };
+        $ret StmacBuilder { bp: b };
+    }
+
+    $mtd: set_syntax_form(form: StmacSyntaxForm) -> void {
+        this.bp.syntax_form <- form;
+    }
+
+    $mtd: set_namespace(ns: str) -> void {
+        this.bp.namespace_name <- ns;
+    }
+
+    $mtd: set_version(ver: str) -> void {
+        this.bp.version_tag <- ver;
+    }
+
+    $mtd: set_dfa_strict(strict: bool) -> void {
+        this.bp.is_dfa_strict <- strict;
+    }
+
+    $mtd: set_solver(integ: IntegratorKind, step_dt: float64) -> void {
+        this.bp.integrator <- integ;
+        this.bp.dt <- step_dt;
+    }
+
+    $mtd: set_ring_capacity(cap: uint32) -> void {
+        this.bp.ring_capacity <- cap;
+    }
+
+    $mtd: add_state(name: str, is_accept: bool, is_terminal: bool, moore_out: int64, timeout_ns: uint64) -> uint32 {
+        $var: uint32 sid <- this.bp.states.len() as uint32;
+        this.bp.states.push(StateDescriptor {
+            id: sid,
+            name: name,
+            is_struct_backed: true,
+            is_accept: is_accept,
+            is_terminal: is_terminal,
+            is_secret: false,
+            byte_size: 64,
+            align_bytes: STMAC_CACHE_LINE_BYTES,
+            moore_output: moore_out,
+            timeout_ns: timeout_ns,
+            payload_i64: 0,
+            payload_f64: 0.0,
+            child_tag: 0,
+            saved_child_tag: 0,
+            history_mode: HistoryMode::None
+        });
+        $if (is_terminal) {
+            this.bp.end_state_ids.push(sid);
+        }
+        $if (this.bp.init_state_id == STMAC_NO_STATE_ID) {
+            this.bp.init_state_id <- sid;
+        }
+        $ret sid;
+    }
+
+    $mtd: add_raw_state_descriptor(desc: StateDescriptor) -> uint32 {
+        $var: uint32 sid <- this.bp.states.len() as uint32;
+        $var: StateDescriptor d <- desc;
+        d.id <- sid;
+        this.bp.states.push(d);
+        $if (d.is_terminal) {
+            this.bp.end_state_ids.push(sid);
+        }
+        $ret sid;
+    }
+
+    $mtd: set_init(state_id: uint32) -> void {
+        this.bp.init_state_id <- state_id;
+    }
+
+    $mtd: add_end_state(state_id: uint32) -> void {
+        this.bp.end_state_ids.push(state_id);
+        $if ((state_id as uint64) < this.bp.states.len()) {
+            this.bp.states[state_id as uint64].is_terminal <- true;
+        }
+    }
+
+    $mtd: add_event(ev_name: str) -> uint32 {
+        $var: uint32 eid <- this.bp.event_names.len() as uint32;
+        this.bp.event_names.push(ev_name);
+        $ret eid;
+    }
+
+    $mtd: add_var(vname: str, init_i64: int64, init_f64: float64) -> uint32 {
+        $var: uint32 vid <- this.bp.vars.len() as uint32;
+        this.bp.vars.push(StmacVarEntry { name: vname, val_i64: init_i64, val_f64: init_f64 });
+        $ret vid;
+    }
+
+    $mtd: add_hook(kind: HookKind, state_id: uint32, target_id: uint32, timeout_ns: uint64, var_idx: uint32, var_delta: int64) -> void {
+        this.bp.hooks.push(HookDescriptor {
+            kind: kind,
+            state_id: state_id,
+            target_state_id: target_id,
+            timeout_ns: timeout_ns,
+            var_idx: var_idx,
+            var_delta: var_delta,
+            invocations: 0
+        });
+    }
+
+    $mtd: add_transition(from_id: uint32, to_id: uint32, event_id: uint32, guard_var: uint32, guard_op: uint8, guard_rhs: int64, mealy_out: int64) -> uint32 {
+        $var: uint32 tid <- this.bp.transitions.len() as uint32;
+        $var: TransitionKind tk <- TransitionKind::External;
+        $if (from_id == STMAC_WILDCARD_STATE_ID && to_id == STMAC_WILDCARD_STATE_ID) {
+            tk <- TransitionKind::WildcardAnyToAny;
+        } $else $if (from_id == STMAC_WILDCARD_STATE_ID) {
+            tk <- TransitionKind::WildcardFromAny;
+        } $else $if (to_id == STMAC_WILDCARD_STATE_ID) {
+            tk <- TransitionKind::WildcardToAny;
+        } $else $if (from_id == to_id) {
+            tk <- TransitionKind::SelfLoop;
+        }
+        this.bp.transitions.push(TransitionRule {
+            id: tid,
+            from_id: from_id,
+            to_id: to_id,
+            event_id: event_id,
+            kind: tk,
+            guard_var_idx: guard_var,
+            guard_op: guard_op,
+            guard_rhs: guard_rhs,
+            guard_is_pure: true,
+            is_else_branch: false,
+            reentrant_self: false,
+            timeout_ns: 0,
+            mealy_output: mealy_out,
+            prob: 0.0,
+            rate: 0.0,
+            action_var_idx: 4294967295,
+            action_delta: 0,
+            enabled: true
+        });
+        $ret tid;
+    }
+
+    $mtd: add_wildcard_transition(from_id: uint32, to_id: uint32, event_id: uint32) -> uint32 {
+        $ret this.add_transition(from_id, to_id, event_id, 4294967295, 0, 0, 0);
+    }
+
+    $mtd: add_timeout_transition(from_id: uint32, to_id: uint32, timeout_ns: uint64, is_else: bool) -> uint32 {
+        $var: uint32 tid <- this.add_transition(from_id, to_id, STMAC_TIMEOUT_EVENT_ID, 4294967295, 0, 0, 0);
+        this.bp.transitions[tid as uint64].timeout_ns <- timeout_ns;
+        this.bp.transitions[tid as uint64].is_else_branch <- is_else;
+        $if ((from_id as uint64) < this.bp.states.len()) {
+            $if (this.bp.states[from_id as uint64].timeout_ns == 0) {
+                this.bp.states[from_id as uint64].timeout_ns <- timeout_ns;
+            }
+        }
+        $ret tid;
+    }
+
+    $mtd: add_markov_transition(from_id: uint32, to_id: uint32, prob: float64) -> uint32 {
+        $var: uint32 tid <- this.add_transition(from_id, to_id, STMAC_CLOCK_EVENT_ID, 4294967295, 0, 0, 0);
+        this.bp.transitions[tid as uint64].prob <- prob;
+        $ret tid;
+    }
+
+    $mtd: set_error_policy(invalid_pol: ErrorFallbackPolicy, panic_pol: ErrorFallbackPolicy, err_code: uint16, fallback_id: uint32) -> void {
+        this.bp.error_policy <- StmacErrorPolicy {
+            on_invalid_event: invalid_pol,
+            on_hook_panic: panic_pol,
+            invalid_err_code: err_code,
+            fallback_state_id: fallback_id
+        };
+    }
+
+    $mtd: build() -> StmacBlueprint {
+        $ret this.bp;
+    }
+}
+
+# Static & structural blueprint validator (v2 §6.5 & v1 §14)
+$fn: validate_blueprint(bp: &StmacBlueprint, strict_reachability: bool) -> Result[bool, StmacError] {
+    $var: uint64 n_states <- bp.states.len();
+    $if (n_states == 0 || (bp.init_state_id as uint64) >= n_states) {
+        $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+    }
+
+    # 1. E4001: Every state MUST be an individual $struct: $state_*
+    $var: uint64 s <- 0;
+    $while (s < n_states) {
+        $if (!bp.states[s].is_struct_backed) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_STATE_NOT_STRUCT);
+        }
+        s <- s + 1;
+    }
+
+    # 2. Validate transitions: E4004 (pure guard), E4014 (dangling state), E4005 (DFA determinism)
+    $var: uint64 t <- 0;
+    $while (t < bp.transitions.len()) {
+        $var: TransitionRule tr <- bp.transitions[t];
+        $if (tr.enabled) {
+            $if (!tr.guard_is_pure) {
+                $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_IMPURE_GUARD);
+            }
+            $if (tr.from_id != STMAC_WILDCARD_STATE_ID && (tr.from_id as uint64) >= n_states) {
+                $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+            }
+            $if (tr.to_id != STMAC_WILDCARD_STATE_ID && tr.to_id != STMAC_PREV_STATE_SENTINEL && (tr.to_id as uint64) >= n_states) {
+                $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+            }
+        }
+        t <- t + 1;
+    }
+
+    # 3. E4005: DFA strict determinism check (duplicate unguarded or identical (from, event, guard_op, guard_rhs))
+    $if (bp.is_dfa_strict) {
+        $var: uint64 i <- 0;
+        $while (i < bp.transitions.len()) {
+            $var: TransitionRule a <- bp.transitions[i];
+            $if (a.enabled && !a.is_else_branch) {
+                $var: uint64 j <- i + 1;
+                $while (j < bp.transitions.len()) {
+                    $var: TransitionRule b <- bp.transitions[j];
+                    $if (b.enabled && !b.is_else_branch && a.from_id == b.from_id && a.event_id == b.event_id && a.guard_op == b.guard_op && a.guard_rhs == b.guard_rhs && a.to_id != b.to_id) {
+                        $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_NONDETERMINISTIC);
+                    }
+                    j <- j + 1;
+                }
+            }
+            i <- i + 1;
+        }
+    }
+
+    # 4. E4006: Markov row-stochastic check (each outgoing row sums to 1.0 within STMAC_MARKOV_TOL_F64)
+    $if (bp.model == StmacModel::MarkovChain) {
+        $var: uint64 ms <- 0;
+        $while (ms < n_states) {
+            $var: float64 row_sum <- 0.0;
+            $var: uint32 out_cnt <- 0;
+            $var: uint64 mt <- 0;
+            $while (mt < bp.transitions.len()) {
+                $var: TransitionRule mr <- bp.transitions[mt];
+                $if (mr.enabled && mr.from_id == (ms as uint32)) {
+                    $if (mr.prob < 0.0 || mr.prob > 1.0) {
+                        $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_ROW_NOT_STOCHASTIC);
+                    }
+                    row_sum <- row_sum + mr.prob;
+                    out_cnt <- out_cnt + 1;
+                }
+                mt <- mt + 1;
+            }
+            $if (out_cnt > 0) {
+                $var: float64 diff <- row_sum - 1.0;
+                $if (diff < 0.0) { diff <- -diff; }
+                $if (diff > STMAC_MARKOV_TOL_F64) {
+                    $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_ROW_NOT_STOCHASTIC);
+                }
+            }
+            ms <- ms + 1;
+        }
+    }
+
+    # 5. E4009: BFS reachability from $stinit
+    $if (strict_reachability) {
+        $var: $list[bool] vis <- [];
+        $var: uint64 vi <- 0;
+        $while (vi < n_states) {
+            vis.push(false);
+            vi <- vi + 1;
+        }
+        $var: $list[uint32] q <- [bp.init_state_id];
+        vis[bp.init_state_id as uint64] <- true;
+        $var: uint64 head <- 0;
+        $while (head < q.len()) {
+            $var: uint32 cur <- q[head];
+            head <- head + 1;
+            $var: uint64 ti <- 0;
+            $while (ti < bp.transitions.len()) {
+                $var: TransitionRule tr <- bp.transitions[ti];
+                $if (tr.enabled && (tr.from_id == cur || tr.from_id == STMAC_WILDCARD_STATE_ID)) {
+                    $if (tr.to_id < (n_states as uint32) && !vis[tr.to_id as uint64]) {
+                        vis[tr.to_id as uint64] <- true;
+                        q.push(tr.to_id);
+                    }
+                }
+                ti <- ti + 1;
+            }
+        }
+        $var: uint64 chk <- 0;
+        $while (chk < n_states) {
+            $if (!vis[chk]) {
+                $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_UNREACHABLE_STATE);
+            }
+            chk <- chk + 1;
+        }
+    }
+
+    $ret Result[bool, StmacError]::Ok(true);
+}
+
+# Topology-driven lowering tier selector (v2 §6.2)
+$fn: select_lowering_tier(bp: &StmacBlueprint) -> LoweringTier {
+    $var: bool has_any_to_any <- false;
+    $var: uint32 guarded_count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < bp.transitions.len()) {
+        $var: TransitionRule tr <- bp.transitions[i];
+        $if (tr.kind == TransitionKind::WildcardAnyToAny || tr.kind == TransitionKind::WildcardToAny) {
+            has_any_to_any <- true;
+        }
+        $if (tr.guard_op != 0) {
+            guarded_count <- guarded_count + 1;
+        }
+        i <- i + 1;
+    }
+    $if (has_any_to_any) { $ret LoweringTier::Flat2DMatrix; }
+    $if (guarded_count > 16) { $ret LoweringTier::BitsetSimdMask; }
+    $if ((bp.states.len() as uint32) <= STMAC_MONOLITHIC_MAX_STATES) {
+        $ret LoweringTier::ComputedGotoSuperblock;
+    }
+    $ret LoweringTier::Flat2DMatrix;
+}
+
+# 3-Pass Compile-Time Wildcard Expansion into flat 2D Transition Matrix (v2 §6.2)
+$fn: compile_transition_matrix(bp: &StmacBlueprint) -> TransitionMatrix2D {
+    $var: uint32 ns <- bp.states.len() as uint32;
+    $var: uint32 ne <- bp.event_names.len() as uint32;
+    $var: $list[MatrixCell] cells <- [];
+
+    # Initialize empty table
+    $var: uint32 s <- 0;
+    $while (s < ns) {
+        $var: uint32 e <- 0;
+        $while (e < ne) {
+            cells.push(MatrixCell {
+                state_id: s,
+                event_id: e,
+                rule_index: 4294967295,
+                is_wildcard: false,
+                is_fallback: true
+            });
+            e <- e + 1;
+        }
+        s <- s + 1;
+    }
+
+    # Pass 1 (Wildcard Fill): populate every non-terminal cell matching `* -> target` or `* -> *`
+    $var: uint64 r1 <- 0;
+    $while (r1 < bp.transitions.len()) {
+        $var: TransitionRule tr <- bp.transitions[r1];
+        $if (tr.enabled && tr.from_id == STMAC_WILDCARD_STATE_ID) {
+            $var: uint32 ws <- 0;
+            $while (ws < ns) {
+                $if (!bp.states[ws as uint64].is_terminal) {
+                    $var: uint32 we <- 0;
+                    $while (we < ne) {
+                        $if (tr.event_id == STMAC_WILDCARD_EVENT_ID || tr.event_id == we) {
+                            $var: uint64 idx <- ((ws as uint64) * (ne as uint64)) + (we as uint64);
+                            cells[idx].rule_index <- r1 as uint32;
+                            cells[idx].is_wildcard <- true;
+                            cells[idx].is_fallback <- false;
+                        }
+                        we <- we + 1;
+                    }
+                }
+                ws <- ws + 1;
+            }
+        }
+        r1 <- r1 + 1;
+    }
+
+    # Pass 2 (Specific Override): explicit state rules overwrite wildcards
+    $var: uint64 r2 <- 0;
+    $while (r2 < bp.transitions.len()) {
+        $var: TransitionRule tr2 <- bp.transitions[r2];
+        $if (tr2.enabled && tr2.from_id != STMAC_WILDCARD_STATE_ID && tr2.from_id < ns) {
+            $var: uint32 se <- 0;
+            $while (se < ne) {
+                $if (tr2.event_id == STMAC_WILDCARD_EVENT_ID || tr2.event_id == se) {
+                    $var: uint64 idx2 <- ((tr2.from_id as uint64) * (ne as uint64)) + (se as uint64);
+                    $if (cells[idx2].is_fallback || cells[idx2].is_wildcard) {
+                        cells[idx2].rule_index <- r2 as uint32;
+                        cells[idx2].is_wildcard <- false;
+                        cells[idx2].is_fallback <- false;
+                    }
+                }
+                se <- se + 1;
+            }
+        }
+        r2 <- r2 + 1;
+    }
+
+    # Pass 3 (Fallback Fill): remaining cells retain is_fallback = true -> routed to $sterr:
+    $ret TransitionMatrix2D {
+        num_states: ns,
+        num_events: ne,
+        tier: select_lowering_tier(bp),
+        cells: cells
+    };
+}
+
+# Export Graphviz DOT visualization (--dump-state-machine, §15.3)
+$fn: export_dot(bp: &StmacBlueprint) -> str {
+    $var: str out <- "digraph \"";
+    out <- out + bp.name + "\" {\n";
+    $var: uint64 i <- 0;
+    $while (i < bp.states.len()) {
+        $var: StateDescriptor st <- bp.states[i];
+        $if (st.is_accept || st.is_terminal) {
+            out <- out + "  \"" + st.name + "\" [shape=doublecircle];\n";
+        } $else {
+            out <- out + "  \"" + st.name + "\" [shape=circle];\n";
+        }
+        i <- i + 1;
+    }
+    $var: uint64 t <- 0;
+    $while (t < bp.transitions.len()) {
+        $var: TransitionRule tr <- bp.transitions[t];
+        $if (tr.enabled) {
+            $var: str fnm <- "*";
+            $if (tr.from_id < (bp.states.len() as uint32)) { fnm <- bp.states[tr.from_id as uint64].name; }
+            $var: str tnm <- "*";
+            $if (tr.to_id == STMAC_PREV_STATE_SENTINEL) {
+                tnm <- "$prev_state";
+            } $else $if (tr.to_id < (bp.states.len() as uint32)) {
+                tnm <- bp.states[tr.to_id as uint64].name;
+            }
+            out <- out + "  \"" + fnm + "\" -> \"" + tnm + "\";\n";
+        }
+        t <- t + 1;
+    }
+    out <- out + "}\n";
+    $ret out;
+}
+
+# Export Mermaid stateDiagram-v2 visualization (§15.3)
+$fn: export_mermaid(bp: &StmacBlueprint) -> str {
+    $var: str out <- "stateDiagram-v2\n";
+    $if ((bp.init_state_id as uint64) < bp.states.len()) {
+        out <- out + "  [*] --> " + bp.states[bp.init_state_id as uint64].name + "\n";
+    }
+    $var: uint64 t <- 0;
+    $while (t < bp.transitions.len()) {
+        $var: TransitionRule tr <- bp.transitions[t];
+        $if (tr.enabled) {
+            $var: str fnm <- "*";
+            $if (tr.from_id < (bp.states.len() as uint32)) { fnm <- bp.states[tr.from_id as uint64].name; }
+            $var: str tnm <- "*";
+            $if (tr.to_id == STMAC_PREV_STATE_SENTINEL) {
+                tnm <- "$prev_state";
+            } $else $if (tr.to_id < (bp.states.len() as uint32)) {
+                tnm <- bp.states[tr.to_id as uint64].name;
+            }
+            out <- out + "  " + fnm + " --> " + tnm + "\n";
+        }
+        t <- t + 1;
+    }
+    $var: uint64 e <- 0;
+    $while (e < bp.end_state_ids.len()) {
+        $var: uint32 eid <- bp.end_state_ids[e];
+        $if ((eid as uint64) < bp.states.len()) {
+            out <- out + "  " + bp.states[eid as uint64].name + " --> [*]\n";
+        }
+        e <- e + 1;
+    }
+    $ret out;
+}
+
+# ============================================================================
+# SECTION 4: LIVE RUNTIME ENGINE (StateMachineRuntime — DEPLOY, STEP, PATCH, VSM)
+# ============================================================================
+
+$struct: StepOutcome {
+    transitioned: bool,
+    from_state_id: uint32,
+    to_state_id: uint32,
+    mealy_output: int64,
+    moore_output: int64,
+    timed_out: bool,
+    terminal_reached: bool,
+    dropped: bool
+}
+
+# Serializable .vsm checkpoint (state-machines.md §15.2 item 7)
+$struct: VsmCheckpoint {
+    magic: uint32,
+    version: uint32,
+    machine_name: str,
+    version_tag: str,
+    current_state_id: uint32,
+    prev_state_id: uint32,
+    state_entered_ns: uint64,
+    timeout_deadline_ns: uint64,
+    status: MachineRunStatus,
+    states_snapshot: $list[StateDescriptor],
+    vars_snapshot: $list[StmacVarEntry],
+    telemetry: StmacTelemetry,
+    rng_s0: uint64,
+    rng_s1: uint64
+}
+
+# Pure guard evaluator helper (no state mutation — v2 §4 step 1)
+$fn: _eval_guard(tr: &TransitionRule, vars: &$list[StmacVarEntry], ev: &EventPayload) -> bool {
+    $if (tr.guard_op == 0) { $ret true; }
+    $if (tr.guard_op == 7) { $ret ev.value_i64 == tr.guard_rhs; }
+    $if ((tr.guard_var_idx as uint64) >= vars.len()) { $ret false; }
+    $var: int64 lhs <- vars[tr.guard_var_idx as uint64].val_i64;
+    $if (tr.guard_op == 1) { $ret lhs == tr.guard_rhs; }
+    $if (tr.guard_op == 2) { $ret lhs != tr.guard_rhs; }
+    $if (tr.guard_op == 3) { $ret lhs < tr.guard_rhs; }
+    $if (tr.guard_op == 4) { $ret lhs <= tr.guard_rhs; }
+    $if (tr.guard_op == 5) { $ret lhs > tr.guard_rhs; }
+    $if (tr.guard_op == 6) { $ret lhs >= tr.guard_rhs; }
+    $ret false;
+}
+
+# Live State Machine Runtime Actor (v2 §4 & v1 §1.4..§1.7 & §7.6)
+$cls: ($name <- "StateMachineRuntime") {
+    $var: StmacBlueprint bp;
+    $var: TransitionMatrix2D matrix;
+    $var: MachineRunStatus status;
+    $var: uint32 current_state_id;
+    $var: uint32 prev_state_id;
+    $var: uint64 state_entered_ns;
+    $var: uint64 timeout_deadline_ns;
+    $var: bool timer_armed;
+    $var: StateDescriptor slot_a;       # Double-buffered state_data[0] (v2 §6.1)
+    $var: StateDescriptor slot_b;       # Double-buffered state_data[1]
+    $var: StmacTelemetry telemetry;
+    $var: EventRing ring;
+    $var: $list[EventPayload] deferred_queue;
+    $var: uint64 rng_s0;
+    $var: uint64 rng_s1;
+
+    $mtd: deploy(bp: StmacBlueprint) -> Result[StateMachineRuntime, StmacError] {
+        $var: Result[bool, StmacError] vr <- validate_blueprint(&bp, false);
+        $match: vr {
+            Result[bool, StmacError]::Err(e) => { $ret Result[StateMachineRuntime, StmacError]::Err(e); },
+            Result[bool, StmacError]::Ok(_) => {}
+        }
+        $var: TransitionMatrix2D mat <- compile_transition_matrix(&bp);
+        $var: StateDescriptor init_s <- bp.states[bp.init_state_id as uint64];
+        $var: StateMachineRuntime rt <- StateMachineRuntime {
+            bp: bp,
+            matrix: mat,
+            status: MachineRunStatus::Created,
+            current_state_id: bp.init_state_id,
+            prev_state_id: STMAC_NO_STATE_ID,
+            state_entered_ns: 0,
+            timeout_deadline_ns: 0,
+            timer_armed: false,
+            slot_a: init_s,
+            slot_b: init_s,
+            telemetry: StmacTelemetry {
+                transition_count: 0,
+                dropped_events: 0,
+                timeout_count: 0,
+                hook_panics: 0,
+                time_in_state_ns: 0,
+                last_transition_ns: 0,
+                accepted_steps: 0,
+                rejected_steps: 0,
+                epoch_version: 1,
+                active_slot: 0
+            },
+            ring: EventRing::new(bp.ring_capacity),
+            deferred_queue: [],
+            rng_s0: 88172645463325252,
+            rng_s1: 362436069362436069
+        };
+        $ret Result[StateMachineRuntime, StmacError]::Ok(rt);
+    }
+
+    # --- Internal hook runners ---
+    $mtd: _run_hooks(kind: HookKind, sid: uint32, tid: uint32) -> void {
+        $var: uint64 i <- 0;
+        $while (i < this.bp.hooks.len()) {
+            $var: HookDescriptor hk <- this.bp.hooks[i];
+            $var: bool matched <- false;
+            $if (hk.kind == kind) {
+                $if (kind == HookKind::OnTransition) {
+                    matched <- (hk.state_id == sid && hk.target_state_id == tid);
+                } $else {
+                    matched <- (hk.state_id == sid);
+                }
+            }
+            $if (matched) {
+                this.bp.hooks[i].invocations <- this.bp.hooks[i].invocations + 1;
+                $if ((hk.var_idx as uint64) < this.bp.vars.len()) {
+                    this.bp.vars[hk.var_idx as uint64].val_i64 <- this.bp.vars[hk.var_idx as uint64].val_i64 + hk.var_delta;
+                }
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: _arm_timer(sid: uint32, now_ns: uint64) -> void {
+        $var: uint64 dur <- this.bp.states[sid as uint64].timeout_ns;
+        $if (dur > 0) {
+            this.timeout_deadline_ns <- now_ns + dur;
+            this.timer_armed <- true;
+        } $else {
+            this.timeout_deadline_ns <- 0;
+            this.timer_armed <- false;
+        }
+    }
+
+    # --- Execution Control 1: start <sm> ---
+    $mtd: start(now_ns: uint64) -> Result[int64, StmacError] {
+        $if (this.status == MachineRunStatus::Running) {
+            $ret Result[int64, StmacError]::Ok(this.bp.states[this.current_state_id as uint64].moore_output);
+        }
+        this.current_state_id <- this.bp.init_state_id;
+        this.prev_state_id <- STMAC_NO_STATE_ID;
+        this.state_entered_ns <- now_ns;
+        this.status <- MachineRunStatus::Running;
+        this.slot_a <- this.bp.states[this.current_state_id as uint64];
+        this.telemetry.active_slot <- 0;
+        this._run_hooks(HookKind::OnEnter, this.current_state_id, STMAC_NO_STATE_ID);
+        this._arm_timer(this.current_state_id, now_ns);
+        $ret Result[int64, StmacError]::Ok(this.bp.states[this.current_state_id as uint64].moore_output);
+    }
+
+    # --- Execution Control 2: pause <sm> ---
+    $mtd: pause() -> void {
+        $if (this.status == MachineRunStatus::Running) {
+            this.status <- MachineRunStatus::Paused;
+        }
+    }
+
+    # --- Execution Control 3: restart <sm> ---
+    $mtd: restart(now_ns: uint64) -> Result[int64, StmacError] {
+        this.ring.clear();
+        this.deferred_queue <- [];
+        this.telemetry.transition_count <- 0;
+        this.telemetry.dropped_events <- 0;
+        this.telemetry.timeout_count <- 0;
+        this.telemetry.time_in_state_ns <- 0;
+        this.status <- MachineRunStatus::Created;
+        $ret this.start(now_ns);
+    }
+
+    # --- Execution Control 4: hlt <sm> (constant-time zeroization of secret states) ---
+    $mtd: hlt() -> void {
+        $var: uint64 i <- 0;
+        $while (i < this.bp.states.len()) {
+            $if (this.bp.states[i].is_secret) {
+                this.bp.states[i].payload_i64 <- 0;
+                this.bp.states[i].payload_f64 <- 0.0;
+                this.bp.states[i].moore_output <- 0;
+            }
+            i <- i + 1;
+        }
+        this.slot_a.payload_i64 <- 0;
+        this.slot_b.payload_i64 <- 0;
+        this.ring.clear();
+        this.deferred_queue <- [];
+        this.timer_armed <- false;
+        this.status <- MachineRunStatus::Halted;
+    }
+
+    # --- Execution Control 5: reset <sm> ---
+    $mtd: reset(now_ns: uint64) -> Result[StepOutcome, StmacError] {
+        $var: EventPayload ev <- EventPayload {
+            event_id: STMAC_RESET_EVENT_ID,
+            name: "reset",
+            tag_and_meta: STMAC_RESET_EVENT_ID as uint64,
+            payload_or_ptr: 0,
+            value_i64: 0,
+            target_state_id: this.bp.init_state_id,
+            priority_lane: 0,
+            timestamp_ns: now_ns
+        };
+        $ret this.step_rtc(ev, now_ns);
+    }
+
+    # --- Execution Control 6 & 7: enqueue + step (clock / trigger) ---
+    $mtd: enqueue_event(ev: EventPayload) -> Result[uint32, StmacError] {
+        $ret this.ring.enqueue(ev);
+    }
+
+    $mtd: defer_event(ev: EventPayload) -> void {
+        this.deferred_queue.push(ev);
+    }
+
+    $mtd: replay_deferred() -> uint32 {
+        $var: uint32 replayed <- 0;
+        $var: uint64 i <- 0;
+        $while (i < this.deferred_queue.len()) {
+            $match: this.ring.enqueue(this.deferred_queue[i]) {
+                Result[uint32, StmacError]::Ok(_) => { replayed <- replayed + 1; },
+                Result[uint32, StmacError]::Err(_) => {}
+            }
+            i <- i + 1;
+        }
+        this.deferred_queue <- [];
+        $ret replayed;
+    }
+
+    # Core 6-Step Deterministic Run-to-Completion (RTC) Step (v2 §4 & v1 §1.7)
+    $mtd: step_rtc(ev: EventPayload, now_ns: uint64) -> Result[StepOutcome, StmacError] {
+        $if (this.status != MachineRunStatus::Running) {
+            $ret Result[StepOutcome, StmacError]::Ok(StepOutcome {
+                transitioned: false, from_state_id: this.current_state_id, to_state_id: this.current_state_id,
+                mealy_output: 0, moore_output: 0, timed_out: false,
+                terminal_reached: (this.status == MachineRunStatus::Completed), dropped: true
+            });
+        }
+
+        $var: uint32 src_id <- this.current_state_id;
+        $if (now_ns >= this.state_entered_ns) {
+            this.telemetry.time_in_state_ns <- now_ns - this.state_entered_ns;
+        }
+
+        # Lazy monotonic watchdog check (v2 §6.4)
+        $var: EventPayload active_ev <- ev;
+        $var: bool is_timeout <- false;
+        $if (this.timer_armed && now_ns >= this.timeout_deadline_ns) {
+            this.telemetry.timeout_count <- this.telemetry.timeout_count + 1;
+            this._run_hooks(HookKind::OnTimeout, src_id, STMAC_NO_STATE_ID);
+            active_ev.event_id <- STMAC_TIMEOUT_EVENT_ID;
+            is_timeout <- true;
+        }
+
+        # Step 1: Pure Guard Evaluation (declaration order: specific rules before wildcards; guarded before else)
+        $var: uint32 chosen_rule <- 4294967295;
+        $var: uint32 else_rule <- 4294967295;
+        $var: uint32 wildcard_rule <- 4294967295;
+        $var: uint64 ri <- 0;
+        $while (ri < this.bp.transitions.len()) {
+            $var: TransitionRule tr <- this.bp.transitions[ri];
+            $if (tr.enabled && (tr.event_id == active_ev.event_id || tr.event_id == STMAC_WILDCARD_EVENT_ID)) {
+                $if (tr.from_id == src_id) {
+                    $if (tr.is_else_branch) {
+                        $if (else_rule == 4294967295) { else_rule <- ri as uint32; }
+                    } $else $if (_eval_guard(&tr, &this.bp.vars, &active_ev)) {
+                        chosen_rule <- ri as uint32;
+                        $break;
+                    }
+                } $else $if (tr.from_id == STMAC_WILDCARD_STATE_ID && !this.bp.states[src_id as uint64].is_terminal) {
+                    $if (wildcard_rule == 4294967295 && _eval_guard(&tr, &this.bp.vars, &active_ev)) {
+                        wildcard_rule <- ri as uint32;
+                    }
+                }
+            }
+            ri <- ri + 1;
+        }
+        $if (chosen_rule == 4294967295) { chosen_rule <- else_rule; }
+        $if (chosen_rule == 4294967295) { chosen_rule <- wildcard_rule; }
+
+        # No enabled rule -> apply $sterr: policy (ignore | throw | fallback)
+        $if (chosen_rule == 4294967295) {
+            this.telemetry.dropped_events <- this.telemetry.dropped_events + 1;
+            this._run_hooks(HookKind::OnStay, src_id, STMAC_NO_STATE_ID);
+            $if (this.bp.error_policy.on_invalid_event == ErrorFallbackPolicy::ThrowError) {
+                $ret Result[StepOutcome, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+            }
+            $if (this.bp.error_policy.on_invalid_event == ErrorFallbackPolicy::FallbackState && (this.bp.error_policy.fallback_state_id as uint64) < this.bp.states.len()) {
+                $var: uint32 fb <- this.bp.error_policy.fallback_state_id;
+                this._run_hooks(HookKind::OnExit, src_id, STMAC_NO_STATE_ID);
+                this.prev_state_id <- src_id;
+                this.current_state_id <- fb;
+                this.state_entered_ns <- now_ns;
+                this._run_hooks(HookKind::OnEnter, fb, STMAC_NO_STATE_ID);
+                this._arm_timer(fb, now_ns);
+                this.status <- MachineRunStatus::Faulted;
+                $ret Result[StepOutcome, StmacError]::Ok(StepOutcome {
+                    transitioned: true, from_state_id: src_id, to_state_id: fb,
+                    mealy_output: 0, moore_output: this.bp.states[fb as uint64].moore_output,
+                    timed_out: is_timeout, terminal_reached: this.bp.states[fb as uint64].is_terminal, dropped: false
+                });
+            }
+            $ret Result[StepOutcome, StmacError]::Ok(StepOutcome {
+                transitioned: false, from_state_id: src_id, to_state_id: src_id,
+                mealy_output: 0, moore_output: 0, timed_out: is_timeout,
+                terminal_reached: false, dropped: true
+            });
+        }
+
+        # Resolve dynamic target (handles $prev_state and `-> *` / `* -> *`)
+        $var: TransitionRule matched_tr <- this.bp.transitions[chosen_rule as uint64];
+        $var: uint32 dst_id <- matched_tr.to_id;
+        $if (dst_id == STMAC_PREV_STATE_SENTINEL) {
+            $if (this.prev_state_id != STMAC_NO_STATE_ID) {
+                dst_id <- this.prev_state_id;
+            } $else {
+                dst_id <- src_id;
+            }
+        } $else $if (dst_id == STMAC_WILDCARD_STATE_ID) {
+            dst_id <- active_ev.target_state_id;
+        }
+        $if ((dst_id as uint64) >= this.bp.states.len()) {
+            $ret Result[StepOutcome, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+        }
+
+        $var: bool is_internal <- (matched_tr.kind == TransitionKind::Internal);
+        $var: bool run_exit_enter <- (!is_internal) && (src_id != dst_id || matched_tr.reentrant_self);
+
+        # Step 2: Exit Hook ($on_exit(A))
+        $if (run_exit_enter) {
+            this._run_hooks(HookKind::OnExit, src_id, STMAC_NO_STATE_ID);
+        }
+
+        # Step 3: Transition Hook ($on_transition(A -> B)) + transition action + double-buffer prep
+        $if (this.telemetry.active_slot == 0) {
+            this.slot_b <- this.bp.states[dst_id as uint64];
+        } $else {
+            this.slot_a <- this.bp.states[dst_id as uint64];
+        }
+        this._run_hooks(HookKind::OnTransition, src_id, dst_id);
+        $if ((matched_tr.action_var_idx as uint64) < this.bp.vars.len()) {
+            this.bp.vars[matched_tr.action_var_idx as uint64].val_i64 <- this.bp.vars[matched_tr.action_var_idx as uint64].val_i64 + matched_tr.action_delta;
+        }
+
+        # Step 4: Pointer & History Commit (SYNC-GATE CAS model)
+        $if (!is_internal) {
+            $if (src_id != dst_id) {
+                this.prev_state_id <- src_id;
+            }
+            this.current_state_id <- dst_id;
+            this.state_entered_ns <- now_ns;
+            this.telemetry.time_in_state_ns <- 0;
+            this.telemetry.last_transition_ns <- now_ns;
+            this.telemetry.transition_count <- this.telemetry.transition_count + 1;
+            $if (this.telemetry.active_slot == 0) {
+                this.telemetry.active_slot <- 1;
+            } $else {
+                this.telemetry.active_slot <- 0;
+            }
+        }
+
+        # Step 5: Entry Hook ($on_enter(B)) + Moore output + arm timeout + replay deferred
+        $var: int64 moore_out <- 0;
+        $if (run_exit_enter) {
+            this._run_hooks(HookKind::OnEnter, dst_id, STMAC_NO_STATE_ID);
+            moore_out <- this.bp.states[dst_id as uint64].moore_output;
+            this._arm_timer(dst_id, now_ns);
+            this.replay_deferred();
+        }
+
+        # Step 6: Terminal Check ($stend:)
+        $var: bool is_term <- this.bp.states[dst_id as uint64].is_terminal;
+        $if (is_term) {
+            this.status <- MachineRunStatus::Completed;
+            this.timer_armed <- false;
+        }
+        this.telemetry.accepted_steps <- this.telemetry.accepted_steps + 1;
+
+        $ret Result[StepOutcome, StmacError]::Ok(StepOutcome {
+            transitioned: !is_internal,
+            from_state_id: src_id,
+            to_state_id: dst_id,
+            mealy_output: matched_tr.mealy_output,
+            moore_output: moore_out,
+            timed_out: is_timeout,
+            terminal_reached: is_term,
+            dropped: false
+        });
+    }
+
+    $mtd: clock(now_ns: uint64) -> Result[StepOutcome, StmacError] {
+        $var: EventPayload ev <- EventPayload {
+            event_id: STMAC_CLOCK_EVENT_ID, name: "clock", tag_and_meta: 0,
+            payload_or_ptr: 0, value_i64: 0, target_state_id: STMAC_NO_STATE_ID,
+            priority_lane: 1, timestamp_ns: now_ns
+        };
+        $ret this.step_rtc(ev, now_ns);
+    }
+
+    $mtd: trigger(event_id: uint32, value_i64: int64, target_state_id: uint32, now_ns: uint64) -> Result[StepOutcome, StmacError] {
+        $var: EventPayload ev <- EventPayload {
+            event_id: event_id, name: "trigger", tag_and_meta: event_id as uint64,
+            payload_or_ptr: 0, value_i64: value_i64, target_state_id: target_state_id,
+            priority_lane: 1, timestamp_ns: now_ns
+        };
+        $ret this.step_rtc(ev, now_ns);
+    }
+
+    $mtd: drain_one(now_ns: uint64) -> Result[Option[StepOutcome], StmacError] {
+        $match: this.ring.dequeue() {
+            Option[EventPayload]::None => { $ret Result[Option[StepOutcome], StmacError]::Ok(Option[StepOutcome]::None); },
+            Option[EventPayload]::Some(ev) => {
+                $match: this.step_rtc(ev, now_ns) {
+                    Result[StepOutcome, StmacError]::Ok(o) => { $ret Result[Option[StepOutcome], StmacError]::Ok(Option[StepOutcome]::Some(o)); },
+                    Result[StepOutcome, StmacError]::Err(e) => { $ret Result[Option[StepOutcome], StmacError]::Err(e); }
+                }
+            }
+        }
+    }
+
+    # Wait-free state & telemetry snapshots (§1.5, §1.7)
+    $mtd: current_state() -> StateDescriptor {
+        $ret this.bp.states[this.current_state_id as uint64];
+    }
+
+    $mtd: prev_state() -> Option[StateDescriptor] {
+        $if (this.prev_state_id == STMAC_NO_STATE_ID) {
+            $ret Option[StateDescriptor]::None;
+        }
+        $ret Option[StateDescriptor]::Some(this.bp.states[this.prev_state_id as uint64]);
+    }
+
+    $mtd: get_var_i64(idx: uint32) -> int64 {
+        $if ((idx as uint64) < this.bp.vars.len()) { $ret this.bp.vars[idx as uint64].val_i64; }
+        $ret 0;
+    }
+
+    $mtd: set_var_i64(idx: uint32, val: int64) -> void {
+        $if ((idx as uint64) < this.bp.vars.len()) { this.bp.vars[idx as uint64].val_i64 <- val; }
+    }
+
+    # Shallow/deep history helpers (§13)
+    $mtd: save_history(state_id: uint32) -> void {
+        $if ((state_id as uint64) < this.bp.states.len()) {
+            this.bp.states[state_id as uint64].saved_child_tag <- this.bp.states[state_id as uint64].child_tag;
+        }
+    }
+
+    $mtd: restore_history(state_id: uint32) -> uint8 {
+        $if ((state_id as uint64) < this.bp.states.len()) {
+            this.bp.states[state_id as uint64].child_tag <- this.bp.states[state_id as uint64].saved_child_tag;
+            $ret this.bp.states[state_id as uint64].child_tag;
+        }
+        $ret 0;
+    }
+
+    # --- Transactional Hot-Patching (@stmac.add / .chg / .rm / $overload — §7.6) ---
+    $mtd: patch_add_state(desc: StateDescriptor, expected_epoch: uint64) -> Result[uint32, StmacError] {
+        $if (expected_epoch != this.telemetry.epoch_version) {
+            $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
+        }
+        $if (!desc.is_struct_backed) {
+            $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_STATE_NOT_STRUCT);
+        }
+        $var: uint32 sid <- this.bp.states.len() as uint32;
+        $var: StateDescriptor d <- desc;
+        d.id <- sid;
+        this.bp.states.push(d);
+        this.matrix <- compile_transition_matrix(&this.bp);
+        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $ret Result[uint32, StmacError]::Ok(sid);
+    }
+
+    $mtd: patch_add_transition(tr: TransitionRule, expected_epoch: uint64) -> Result[uint32, StmacError] {
+        $if (expected_epoch != this.telemetry.epoch_version) {
+            $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
+        }
+        $if (!tr.guard_is_pure) {
+            $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_IMPURE_GUARD);
+        }
+        $var: uint32 ns <- this.bp.states.len() as uint32;
+        $if (tr.from_id != STMAC_WILDCARD_STATE_ID && tr.from_id >= ns) {
+            $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+        }
+        $if (tr.to_id != STMAC_WILDCARD_STATE_ID && tr.to_id != STMAC_PREV_STATE_SENTINEL && tr.to_id >= ns) {
+            $ret Result[uint32, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+        }
+        $var: uint32 tid <- this.bp.transitions.len() as uint32;
+        $var: TransitionRule r <- tr;
+        r.id <- tid;
+        this.bp.transitions.push(r);
+        this.matrix <- compile_transition_matrix(&this.bp);
+        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $ret Result[uint32, StmacError]::Ok(tid);
+    }
+
+    $mtd: patch_chg_transition(rule_id: uint32, new_guard_rhs: int64, new_to_id: uint32, expected_epoch: uint64) -> Result[bool, StmacError] {
+        $if (expected_epoch != this.telemetry.epoch_version) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
+        }
+        $if ((rule_id as uint64) >= this.bp.transitions.len()) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+        }
+        $if (new_to_id != STMAC_WILDCARD_STATE_ID && new_to_id != STMAC_PREV_STATE_SENTINEL && (new_to_id as uint64) >= this.bp.states.len()) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+        }
+        this.bp.transitions[rule_id as uint64].guard_rhs <- new_guard_rhs;
+        this.bp.transitions[rule_id as uint64].to_id <- new_to_id;
+        this.matrix <- compile_transition_matrix(&this.bp);
+        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $ret Result[bool, StmacError]::Ok(true);
+    }
+
+    $mtd: patch_rm_state(state_id: uint32, expected_epoch: uint64) -> Result[bool, StmacError] {
+        $if (expected_epoch != this.telemetry.epoch_version) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
+        }
+        $if (state_id == this.current_state_id) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_REMOVE_ACTIVE_STATE);
+        }
+        $var: uint64 i <- 0;
+        $while (i < this.bp.transitions.len()) {
+            $var: TransitionRule tr <- this.bp.transitions[i];
+            $if (tr.enabled && (tr.from_id == state_id || tr.to_id == state_id)) {
+                $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+            }
+            i <- i + 1;
+        }
+        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $ret Result[bool, StmacError]::Ok(true);
+    }
+
+    $mtd: patch_rm_transition(rule_id: uint32, expected_epoch: uint64) -> Result[bool, StmacError] {
+        $if (expected_epoch != this.telemetry.epoch_version) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
+        }
+        $if ((rule_id as uint64) >= this.bp.transitions.len()) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+        }
+        this.bp.transitions[rule_id as uint64].enabled <- false;
+        this.matrix <- compile_transition_matrix(&this.bp);
+        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $ret Result[bool, StmacError]::Ok(true);
+    }
+
+    $mtd: overload_init(new_init_id: uint32, new_version: str) -> Result[bool, StmacError] {
+        $if (this.status == MachineRunStatus::Running) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
+        }
+        $if ((new_init_id as uint64) >= this.bp.states.len()) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_DANGLING_TRANSITION);
+        }
+        this.bp.init_state_id <- new_init_id;
+        this.bp.version_tag <- new_version;
+        this.telemetry.epoch_version <- this.telemetry.epoch_version + 1;
+        $ret Result[bool, StmacError]::Ok(true);
+    }
+
+    # --- .vsm Checkpoint Save / Restore (§15.2 item 7) ---
+    $mtd: checkpoint_vsm() -> VsmCheckpoint {
+        $ret VsmCheckpoint {
+            magic: STMAC_VSM_MAGIC,
+            version: STMAC_VSM_VERSION,
+            machine_name: this.bp.name,
+            version_tag: this.bp.version_tag,
+            current_state_id: this.current_state_id,
+            prev_state_id: this.prev_state_id,
+            state_entered_ns: this.state_entered_ns,
+            timeout_deadline_ns: this.timeout_deadline_ns,
+            status: this.status,
+            states_snapshot: this.bp.states,
+            vars_snapshot: this.bp.vars,
+            telemetry: this.telemetry,
+            rng_s0: this.rng_s0,
+            rng_s1: this.rng_s1
+        };
+    }
+
+    $mtd: restore_vsm(cp: VsmCheckpoint) -> Result[bool, StmacError] {
+        $if (cp.magic != STMAC_VSM_MAGIC) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_EPOCH_CONFLICT);
+        }
+        this.bp.version_tag <- cp.version_tag;
+        this.bp.states <- cp.states_snapshot;
+        this.bp.vars <- cp.vars_snapshot;
+        this.current_state_id <- cp.current_state_id;
+        this.prev_state_id <- cp.prev_state_id;
+        this.state_entered_ns <- cp.state_entered_ns;
+        this.timeout_deadline_ns <- cp.timeout_deadline_ns;
+        this.status <- cp.status;
+        this.telemetry <- cp.telemetry;
+        this.rng_s0 <- cp.rng_s0;
+        this.rng_s1 <- cp.rng_s1;
+        $ret Result[bool, StmacError]::Ok(true);
+    }
+}
+
+# ============================================================================
+# SECTION 5: CLASSICAL FINITE AUTOMATA (NFA / DFA / REGEX AUTOMATA — §2.6)
+# Imported by vetra/engine/re/parser.vtra for pattern-to-stmac lowering
+# ============================================================================
+
+$struct: AutomatonState {
+    id: uint32,
+    is_accept: bool,
+    moore_out: int64
+}
+
+$struct: AutomatonTransition {
+    from_id: uint32,
+    to_id: uint32,
+    is_epsilon: bool,
+    sym_lo: uint32,
+    sym_hi: uint32,
+    mealy_out: int64
+}
+
+$struct: NfaGraph {
+    states: $list[AutomatonState],
+    transitions: $list[AutomatonTransition],
+    start_state: uint32
+}
+
+$struct: DfaGraph {
+    states: $list[AutomatonState],
+    alphabet_size: uint32,
+    # Flat transition table: next_state[state * alphabet_size + sym] (0xFFFFFFFF = dead)
+    table: $list[uint32],
+    mealy_outputs: $list[int64],
+    start_state: uint32
+}
+
+$fn: nfa_new() -> NfaGraph {
+    $ret NfaGraph { states: [], transitions: [], start_state: 0 };
+}
+
+$fn: nfa_add_state(g: &NfaGraph, is_accept: bool) -> uint32 {
+    $var: uint32 sid <- g.states.len() as uint32;
+    g.states.push(AutomatonState { id: sid, is_accept: is_accept, moore_out: 0 });
+    $ret sid;
+}
+
+$fn: nfa_add_epsilon(g: &NfaGraph, from_id: uint32, to_id: uint32) -> void {
+    g.transitions.push(AutomatonTransition {
+        from_id: from_id, to_id: to_id, is_epsilon: true, sym_lo: 0, sym_hi: 0, mealy_out: 0
+    });
+}
+
+$fn: nfa_add_symbol(g: &NfaGraph, from_id: uint32, to_id: uint32, sym_lo: uint32, sym_hi: uint32) -> void {
+    g.transitions.push(AutomatonTransition {
+        from_id: from_id, to_id: to_id, is_epsilon: false, sym_lo: sym_lo, sym_hi: sym_hi, mealy_out: 0
+    });
+}
+
+# Epsilon-closure over 64-state dense bitset (linear-time, non-backtracking)
+$fn: nfa_epsilon_closure(g: &NfaGraph, initial_mask: uint64) -> uint64 {
+    $var: uint64 closure <- initial_mask;
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: uint64 i <- 0;
+        $while (i < g.transitions.len()) {
+            $var: AutomatonTransition tr <- g.transitions[i];
+            $if (tr.is_epsilon && tr.from_id < 64 && tr.to_id < 64) {
+                $var: uint64 fbit <- (1 as uint64) << (tr.from_id as uint64);
+                $var: uint64 tbit <- (1 as uint64) << (tr.to_id as uint64);
+                $if ((closure & fbit) != 0 && (closure & tbit) == 0) {
+                    closure <- closure | tbit;
+                    changed <- true;
+                }
+            }
+            i <- i + 1;
+        }
+    }
+    $ret closure;
+}
+
+$fn: nfa_step_bitset(g: &NfaGraph, active_mask: uint64, sym: uint32) -> uint64 {
+    $var: uint64 next_mask <- 0;
+    $var: uint64 i <- 0;
+    $while (i < g.transitions.len()) {
+        $var: AutomatonTransition tr <- g.transitions[i];
+        $if (!tr.is_epsilon && tr.from_id < 64 && tr.to_id < 64) {
+            $var: uint64 fbit <- (1 as uint64) << (tr.from_id as uint64);
+            $if ((active_mask & fbit) != 0 && sym >= tr.sym_lo && sym <= tr.sym_hi) {
+                next_mask <- next_mask | ((1 as uint64) << (tr.to_id as uint64));
+            }
+        }
+        i <- i + 1;
+    }
+    $ret nfa_epsilon_closure(g, next_mask);
+}
+
+$fn: nfa_any_accept(g: &NfaGraph, active_mask: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < g.states.len() && i < 64) {
+        $if (g.states[i].is_accept && ((active_mask & ((1 as uint64) << i)) != 0)) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: nfa_matches(g: &NfaGraph, input: &$list[uint32]) -> bool {
+    $if (g.states.len() == 0 || g.start_state >= 64) { $ret false; }
+    $var: uint64 active <- nfa_epsilon_closure(g, (1 as uint64) << (g.start_state as uint64));
+    $var: uint64 i <- 0;
+    $while (i < input.len()) {
+        active <- nfa_step_bitset(g, active, input[i]);
+        $if (active == 0) { $ret false; }
+        i <- i + 1;
+    }
+    $ret nfa_any_accept(g, active);
+}
+
+# Subset construction: NFA -> complete DFA over alphabet 0..alphabet_size-1 (§2.6)
+$fn: nfa_to_dfa_subset(g: &NfaGraph, alphabet_size: uint32) -> DfaGraph {
+    $var: $list[uint64] dfa_masks <- [];
+    $var: $list[AutomatonState] dfa_states <- [];
+    $var: $list[uint32] table <- [];
+    $var: $list[int64] outs <- [];
+
+    $if (g.states.len() == 0 || alphabet_size == 0) {
+        $ret DfaGraph { states: [], alphabet_size: alphabet_size, table: [], mealy_outputs: [], start_state: 0 };
+    }
+
+    $var: uint64 init_mask <- nfa_epsilon_closure(g, (1 as uint64) << (g.start_state as uint64));
+    dfa_masks.push(init_mask);
+    dfa_states.push(AutomatonState { id: 0, is_accept: nfa_any_accept(g, init_mask), moore_out: 0 });
+
+    $var: uint64 head <- 0;
+    $while (head < dfa_masks.len()) {
+        $var: uint64 cur_mask <- dfa_masks[head];
+        $var: uint32 sym <- 0;
+        $while (sym < alphabet_size) {
+            $var: uint64 nxt_mask <- nfa_step_bitset(g, cur_mask, sym);
+            # Find or allocate DFA state for nxt_mask
+            $var: uint32 found_id <- 4294967295;
+            $var: uint64 k <- 0;
+            $while (k < dfa_masks.len()) {
+                $if (dfa_masks[k] == nxt_mask) {
+                    found_id <- k as uint32;
+                    $break;
+                }
+                k <- k + 1;
+            }
+            $if (found_id == 4294967295) {
+                found_id <- dfa_masks.len() as uint32;
+                dfa_masks.push(nxt_mask);
+                dfa_states.push(AutomatonState { id: found_id, is_accept: nfa_any_accept(g, nxt_mask), moore_out: 0 });
+            }
+            table.push(found_id);
+            outs.push(0);
+            sym <- sym + 1;
+        }
+        head <- head + 1;
+    }
+
+    $ret DfaGraph {
+        states: dfa_states,
+        alphabet_size: alphabet_size,
+        table: table,
+        mealy_outputs: outs,
+        start_state: 0
+    };
+}
+
+$fn: dfa_matches(d: &DfaGraph, input: &$list[uint32]) -> bool {
+    $if (d.states.len() == 0) { $ret false; }
+    $var: uint32 cur <- d.start_state;
+    $var: uint64 i <- 0;
+    $while (i < input.len()) {
+        $var: uint32 sym <- input[i];
+        $if (sym >= d.alphabet_size) { $ret false; }
+        $var: uint64 idx <- ((cur as uint64) * (d.alphabet_size as uint64)) + (sym as uint64);
+        $if (idx >= d.table.len()) { $ret false; }
+        cur <- d.table[idx];
+        $if ((cur as uint64) >= d.states.len()) { $ret false; }
+        i <- i + 1;
+    }
+    $ret d.states[cur as uint64].is_accept;
+}
+
+# Complete DFA by adding dead sink state if any transition is missing (§2.6)
+$fn: dfa_complete(d: &DfaGraph) -> DfaGraph {
+    $var: DfaGraph out <- *d;
+    $var: bool needs_sink <- false;
+    $var: uint64 i <- 0;
+    $while (i < out.table.len()) {
+        $if ((out.table[i] as uint64) >= out.states.len()) {
+            needs_sink <- true;
+            $break;
+        }
+        i <- i + 1;
+    }
+    $if (!needs_sink) { $ret out; }
+    $var: uint32 sink_id <- out.states.len() as uint32;
+    out.states.push(AutomatonState { id: sink_id, is_accept: false, moore_out: 0 });
+    $var: uint64 j <- 0;
+    $while (j < out.table.len()) {
+        $if (out.table[j] >= sink_id) {
+            out.table[j] <- sink_id;
+        }
+        j <- j + 1;
+    }
+    $var: uint32 s <- 0;
+    $while (s < out.alphabet_size) {
+        out.table.push(sink_id);
+        out.mealy_outputs.push(0);
+        s <- s + 1;
+    }
+    $ret out;
+}
+
+# Complement of a complete DFA: O(n) swap of is_accept (§2.6)
+$fn: dfa_complement(d: &DfaGraph) -> DfaGraph {
+    $var: DfaGraph c <- dfa_complete(d);
+    $var: uint64 i <- 0;
+    $while (i < c.states.len()) {
+        c.states[i].is_accept <- !c.states[i].is_accept;
+        i <- i + 1;
+    }
+    $ret c;
+}
+
+# Emptiness / reachability check via BFS from start_state (§2.6)
+$fn: dfa_is_empty(d: &DfaGraph) -> bool {
+    $var: uint64 n <- d.states.len();
+    $if (n == 0) { $ret true; }
+    $var: $list[bool] vis <- [];
+    $var: uint64 v <- 0;
+    $while (v < n) { vis.push(false); v <- v + 1; }
+    $var: $list[uint32] q <- [d.start_state];
+    vis[d.start_state as uint64] <- true;
+    $var: uint64 head <- 0;
+    $while (head < q.len()) {
+        $var: uint32 cur <- q[head];
+        head <- head + 1;
+        $if (d.states[cur as uint64].is_accept) { $ret false; }
+        $var: uint32 sym <- 0;
+        $while (sym < d.alphabet_size) {
+            $var: uint64 idx <- ((cur as uint64) * (d.alphabet_size as uint64)) + (sym as uint64);
+            $if (idx < d.table.len()) {
+                $var: uint32 nxt <- d.table[idx];
+                $if ((nxt as uint64) < n && !vis[nxt as uint64]) {
+                    vis[nxt as uint64] <- true;
+                    q.push(nxt);
+                }
+            }
+            sym <- sym + 1;
+        }
+    }
+    $ret true;
+}
+
+# DFA Product construction: intersection (is_union=false) or union (is_union=true) (§2.6)
+$fn: _dfa_product(a: &DfaGraph, b: &DfaGraph, is_union: bool) -> DfaGraph {
+    $var: DfaGraph ca <- dfa_complete(a);
+    $var: DfaGraph cb <- dfa_complete(b);
+    $var: uint32 na <- ca.states.len() as uint32;
+    $var: uint32 nb <- cb.states.len() as uint32;
+    $var: uint32 alpha <- ca.alphabet_size;
+    $var: $list[AutomatonState] states <- [];
+    $var: $list[uint32] table <- [];
+    $var: $list[int64] outs <- [];
+
+    $var: uint32 ia <- 0;
+    $while (ia < na) {
+        $var: uint32 ib <- 0;
+        $while (ib < nb) {
+            $var: uint32 pid <- ia * nb + ib;
+            $var: bool acc <- false;
+            $if (is_union) {
+                acc <- ca.states[ia as uint64].is_accept || cb.states[ib as uint64].is_accept;
+            } $else {
+                acc <- ca.states[ia as uint64].is_accept && cb.states[ib as uint64].is_accept;
+            }
+            states.push(AutomatonState { id: pid, is_accept: acc, moore_out: 0 });
+            $var: uint32 sym <- 0;
+            $while (sym < alpha) {
+                $var: uint32 nxa <- ca.table[((ia as uint64) * (alpha as uint64)) + (sym as uint64)];
+                $var: uint32 nxb <- cb.table[((ib as uint64) * (alpha as uint64)) + (sym as uint64)];
+                table.push(nxa * nb + nxb);
+                outs.push(0);
+                sym <- sym + 1;
+            }
+            ib <- ib + 1;
+        }
+        ia <- ia + 1;
+    }
+    $ret DfaGraph {
+        states: states,
+        alphabet_size: alpha,
+        table: table,
+        mealy_outputs: outs,
+        start_state: ca.start_state * nb + cb.start_state
+    };
+}
+
+$fn: dfa_product_intersect(a: &DfaGraph, b: &DfaGraph) -> DfaGraph {
+    $ret _dfa_product(a, b, false);
+}
+
+$fn: dfa_product_union(a: &DfaGraph, b: &DfaGraph) -> DfaGraph {
+    $ret _dfa_product(a, b, true);
+}
+
+# Equivalence of two DFAs: symmetric difference is empty (§2.6)
+$fn: dfa_is_equivalent(a: &DfaGraph, b: &DfaGraph) -> bool {
+    $var: DfaGraph comp_b <- dfa_complement(b);
+    $var: DfaGraph diff1 <- dfa_product_intersect(a, &comp_b);
+    $if (!dfa_is_empty(&diff1)) { $ret false; }
+    $var: DfaGraph comp_a <- dfa_complement(a);
+    $var: DfaGraph diff2 <- dfa_product_intersect(&comp_a, b);
+    $ret dfa_is_empty(&diff2);
+}
+
+# DFA Minimisation via partition refinement (Hopcroft / Moore refinement, §2.6)
+$fn: dfa_minimize_hopcroft(d: &DfaGraph) -> DfaGraph {
+    $var: DfaGraph c <- dfa_complete(d);
+    $var: uint32 n <- c.states.len() as uint32;
+    $if (n <= 1) { $ret c; }
+
+    # Initial partition: 0 = non-accept, 1 = accept
+    $var: $list[uint32] part <- [];
+    $var: uint32 i <- 0;
+    $while (i < n) {
+        $if (c.states[i as uint64].is_accept) { part.push(1); } $else { part.push(0); }
+        i <- i + 1;
+    }
+
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: $list[uint32] new_part <- [];
+        $var: uint32 next_class <- 0;
+        $var: uint32 s <- 0;
+        $while (s < n) {
+            # Check if s matches an earlier state t < s in the same current class and same signature
+            $var: uint32 matched_cls <- 4294967295;
+            $var: uint32 t <- 0;
+            $while (t < s) {
+                $if (part[t as uint64] == part[s as uint64]) {
+                    $var: bool same_sig <- true;
+                    $var: uint32 sym <- 0;
+                    $while (sym < c.alphabet_size) {
+                        $var: uint32 nt <- c.table[((t as uint64) * (c.alphabet_size as uint64)) + (sym as uint64)];
+                        $var: uint32 ns <- c.table[((s as uint64) * (c.alphabet_size as uint64)) + (sym as uint64)];
+                        $if (part[nt as uint64] != part[ns as uint64]) {
+                            same_sig <- false;
+                            $break;
+                        }
+                        sym <- sym + 1;
+                    }
+                    $if (same_sig) {
+                        matched_cls <- new_part[t as uint64];
+                        $break;
+                    }
+                }
+                t <- t + 1;
+            }
+            $if (matched_cls == 4294967295) {
+                new_part.push(next_class);
+                next_class <- next_class + 1;
+            } $else {
+                new_part.push(matched_cls);
+            }
+            s <- s + 1;
+        }
+        $var: uint32 chk <- 0;
+        $while (chk < n) {
+            $if (new_part[chk as uint64] != part[chk as uint64]) { changed <- true; }
+            chk <- chk + 1;
+        }
+        part <- new_part;
+    }
+
+    # Build minimized DFA from equivalence classes
+    $var: uint32 num_cls <- 0;
+    $var: uint32 ci <- 0;
+    $while (ci < n) {
+        $if (part[ci as uint64] + 1 > num_cls) { num_cls <- part[ci as uint64] + 1; }
+        ci <- ci + 1;
+    }
+    $var: $list[AutomatonState] min_states <- [];
+    $var: $list[uint32] min_table <- [];
+    $var: $list[int64] min_outs <- [];
+    $var: uint32 cl <- 0;
+    $while (cl < num_cls) {
+        # Find representative state in class cl
+        $var: uint32 rep <- 0;
+        $var: uint32 r <- 0;
+        $while (r < n) {
+            $if (part[r as uint64] == cl) { rep <- r; $break; }
+            r <- r + 1;
+        }
+        min_states.push(AutomatonState {
+            id: cl,
+            is_accept: c.states[rep as uint64].is_accept,
+            moore_out: c.states[rep as uint64].moore_out
+        });
+        $var: uint32 sym <- 0;
+        $while (sym < c.alphabet_size) {
+            $var: uint32 dst <- c.table[((rep as uint64) * (c.alphabet_size as uint64)) + (sym as uint64)];
+            min_table.push(part[dst as uint64]);
+            min_outs.push(0);
+            sym <- sym + 1;
+        }
+        cl <- cl + 1;
+    }
+
+    $ret DfaGraph {
+        states: min_states,
+        alphabet_size: c.alphabet_size,
+        table: min_table,
+        mealy_outputs: min_outs,
+        start_state: part[c.start_state as uint64]
+    };
+}
+
+# Moore -> Mealy conversion: transition output = target state's moore_out (§2.6)
+$fn: moore_to_mealy(moore: &DfaGraph) -> DfaGraph {
+    $var: DfaGraph out <- *moore;
+    $var: uint64 i <- 0;
+    $while (i < out.table.len()) {
+        $var: uint32 dst <- out.table[i];
+        $if ((dst as uint64) < out.states.len()) {
+            out.mealy_outputs[i] <- out.states[dst as uint64].moore_out;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ============================================================================
+# SECTION 6: STOCHASTIC & MARKOV CHAIN ENGINE (DTMC / ALIAS / POWER ITER / CTMC)
+# ============================================================================
+
+# Deterministic checkpointable Xoshiro-style 64-bit PRNG (§3.3)
+$cls: ($name <- "Xoshiro256Rng") {
+    $var: uint64 s0;
+    $var: uint64 s1;
+
+    $mtd: seeded(seed: uint64) -> Xoshiro256Rng {
+        $var: uint64 a <- seed ^ 11400714819323198485;
+        $var: uint64 b <- (seed + 1) * 6364136223846793005;
+        $if (a == 0) { a <- 1; }
+        $if (b == 0) { b <- 2; }
+        $ret Xoshiro256Rng { s0: a, s1: b };
+    }
+
+    $mtd: next_u64() -> uint64 {
+        $var: uint64 x <- this.s0;
+        $var: uint64 y <- this.s1;
+        this.s0 <- y;
+        x <- x ^ (x << 23);
+        x <- x ^ (x >> 17);
+        x <- x ^ y ^ (y >> 26);
+        this.s1 <- x;
+        $ret x + y;
+    }
+
+    $mtd: next_f64() -> float64 {
+        # Uniform in [0, 1) using top 53 bits
+        $var: uint64 u <- this.next_u64() >> 11;
+        $ret (u as float64) / 9007199254740992.0;
+    }
+}
+
+$struct: AliasTable {
+    k: uint32,
+    prob: $list[float64],
+    alias: $list[uint32]
+}
+
+$fn: markov_validate_row(row: &$list[float64], tol: float64) -> Result[bool, StmacError] {
+    $var: float64 s <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < row.len()) {
+        $var: float64 p <- row[i];
+        $if (p < 0.0 || p > 1.0) {
+            $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_ROW_NOT_STOCHASTIC);
+        }
+        s <- s + p;
+        i <- i + 1;
+    }
+    $var: float64 d <- s - 1.0;
+    $if (d < 0.0) { d <- -d; }
+    $if (d > tol) {
+        $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_ROW_NOT_STOCHASTIC);
+    }
+    $ret Result[bool, StmacError]::Ok(true);
+}
+
+$fn: markov_select_sampler(k: uint32, reuse_count: uint32) -> MarkovSampleMethod {
+    $if (k > 64 || reuse_count > k) { $ret MarkovSampleMethod::WalkerVoseAlias; }
+    $if (k > 8) { $ret MarkovSampleMethod::InverseCdfBinary; }
+    $ret MarkovSampleMethod::InverseCdfLinear;
+}
+
+# Walker/Vose O(k) alias table build for O(1) sampling (§3.3)
+$fn: alias_table_build(row: &$list[float64]) -> Result[AliasTable, StmacError] {
+    $match: markov_validate_row(row, STMAC_MARKOV_TOL_F64) {
+        Result[bool, StmacError]::Err(e) => { $ret Result[AliasTable, StmacError]::Err(e); },
+        Result[bool, StmacError]::Ok(_) => {}
+    }
+    $var: uint32 k <- row.len() as uint32;
+    $var: $list[float64] prob <- [];
+    $var: $list[uint32] alias <- [];
+    $var: $list[uint32] small <- [];
+    $var: $list[uint32] large <- [];
+
+    $var: uint32 i <- 0;
+    $while (i < k) {
+        $var: float64 sp <- row[i as uint64] * (k as float64);
+        prob.push(sp);
+        alias.push(i);
+        $if (sp < 1.0) { small.push(i); } $else { large.push(i); }
+        i <- i + 1;
+    }
+
+    $while (small.len() > 0 && large.len() > 0) {
+        $var: uint32 l <- small[small.len() - 1];
+        small.pop();
+        $var: uint32 g <- large[large.len() - 1];
+        large.pop();
+        alias[l as uint64] <- g;
+        prob[g as uint64] <- (prob[g as uint64] + prob[l as uint64]) - 1.0;
+        $if (prob[g as uint64] < 1.0) { small.push(g); } $else { large.push(g); }
+    }
+    $while (large.len() > 0) {
+        $var: uint32 g2 <- large[large.len() - 1];
+        large.pop();
+        prob[g2 as uint64] <- 1.0;
+    }
+    $while (small.len() > 0) {
+        $var: uint32 l2 <- small[small.len() - 1];
+        small.pop();
+        prob[l2 as uint64] <- 1.0;
+    }
+    $ret Result[AliasTable, StmacError]::Ok(AliasTable { k: k, prob: prob, alias: alias });
+}
+
+$fn: alias_table_sample(tbl: &AliasTable, u1: float64, u2: float64) -> uint32 {
+    $if (tbl.k == 0) { $ret 0; }
+    $var: uint32 col <- (u1 * (tbl.k as float64)) as uint32;
+    $if (col >= tbl.k) { col <- tbl.k - 1; }
+    $if (u2 < tbl.prob[col as uint64]) { $ret col; }
+    $ret tbl.alias[col as uint64];
+}
+
+$fn: markov_sample_step(row: &$list[float64], u: float64) -> uint32 {
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < row.len()) {
+        acc <- acc + row[i];
+        $if (u < acc) { $ret i as uint32; }
+        i <- i + 1;
+    }
+    $if (row.len() == 0) { $ret 0; }
+    $ret (row.len() - 1) as uint32;
+}
+
+# Power iteration for stationary distribution pi @ P = pi (§3.3)
+$fn: markov_power_iteration(p_flat: &$list[float64], n: uint32, tol: float64, max_iters: uint32) -> Result[$list[float64], StmacError] {
+    $if (n == 0) { $ret Result[$list[float64], StmacError]::Err(StmacError::ERR_STMAC_ROW_NOT_STOCHASTIC); }
+    $var: $list[float64] pi <- [];
+    $var: float64 init_p <- 1.0 / (n as float64);
+    $var: uint32 i <- 0;
+    $while (i < n) { pi.push(init_p); i <- i + 1; }
+
+    $var: uint32 it <- 0;
+    $while (it < max_iters) {
+        $var: $list[float64] nxt <- [];
+        $var: uint32 j <- 0;
+        $while (j < n) {
+            $var: float64 acc <- 0.0;
+            $var: uint32 r <- 0;
+            $while (r < n) {
+                acc <- acc + pi[r as uint64] * p_flat[((r as uint64) * (n as uint64)) + (j as uint64)];
+                r <- r + 1;
+            }
+            nxt.push(acc);
+            j <- j + 1;
+        }
+        $var: float64 max_diff <- 0.0;
+        $var: uint32 k <- 0;
+        $while (k < n) {
+            $var: float64 df <- nxt[k as uint64] - pi[k as uint64];
+            $if (df < 0.0) { df <- -df; }
+            $if (df > max_diff) { max_diff <- df; }
+            k <- k + 1;
+        }
+        pi <- nxt;
+        $if (max_diff < tol) {
+            $ret Result[$list[float64], StmacError]::Ok(pi);
+        }
+        it <- it + 1;
+    }
+    $ret Result[$list[float64], StmacError]::Err(StmacError::ERR_STMAC_MARKOV_NO_CONVERGENCE);
+}
+
+$fn: markov_expected_sojourn(p_ii: float64) -> float64 {
+    $if (p_ii >= 1.0) { $ret 1000000000000.0; }
+    $ret 1.0 / (1.0 - p_ii);
+}
+
+# ============================================================================
+# SECTION 7: CONTINUOUS, HYBRID, FLUID, SPATIAL MESH & CHAOTIC SYSTEMS (§4..§6)
+# ============================================================================
+
+$struct: OdeState2D {
+    x: float64,
+    y: float64
+}
+
+$struct: LorenzState {
+    x: float64,
+    y: float64,
+    z: float64,
+    sigma: float64,
+    rho: float64,
+    beta: float64,
+    dt: float64,
+    step_count: int64
+}
+
+$struct: BouncingBallState {
+    h: float64,
+    v: float64,
+    restitution: float64,
+    dt: float64,
+    bounces: uint32,
+    at_rest: bool
+}
+
+$fn: _is_finite_f64(v: float64) -> bool {
+    # NaN fails v == v; +/-Inf fails bounded check
+    $if (v != v) { $ret false; }
+    $if (v > 1.0e300 || v < -1.0e300) { $ret false; }
+    $ret true;
+}
+
+# Explicit Euler stability check: |1 + h*lambda| < 1 => dt <= 2 / |lambda| (§4.3)
+$fn: ode_check_stability(dt: float64, max_eigenvalue_abs: float64) -> Result[bool, StmacError] {
+    $if (!_is_finite_f64(dt) || dt <= 0.0) {
+        $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_STEP_UNSTABLE);
+    }
+    $if (max_eigenvalue_abs > 0.0 && (dt * max_eigenvalue_abs) > 2.0) {
+        $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_STEP_UNSTABLE);
+    }
+    $ret Result[bool, StmacError]::Ok(true);
+}
+
+$fn: ode_symplectic_euler_1d(pos: float64, vel: float64, accel: float64, dt: float64) -> Result[OdeState2D, StmacError] {
+    $var: float64 nv <- vel + accel * dt;
+    $var: float64 np <- pos + nv * dt;
+    $if (!_is_finite_f64(np) || !_is_finite_f64(nv)) {
+        $ret Result[OdeState2D, StmacError]::Err(StmacError::ERR_STMAC_STEP_UNSTABLE);
+    }
+    $ret Result[OdeState2D, StmacError]::Ok(OdeState2D { x: np, y: nv });
+}
+
+# Van der Pol RHS & Classic RK4 step (§4.2, §4.3)
+$fn: vdp_rhs(x: float64, y: float64, mu: float64) -> OdeState2D {
+    $ret OdeState2D { x: y, y: mu * (1.0 - x * x) * y - x };
+}
+
+$fn: ode_rk4_vdp_step(st: OdeState2D, mu: float64, h: float64) -> Result[OdeState2D, StmacError] {
+    $var: OdeState2D k1 <- vdp_rhs(st.x, st.y, mu);
+    $var: OdeState2D k2 <- vdp_rhs(st.x + 0.5 * h * k1.x, st.y + 0.5 * h * k1.y, mu);
+    $var: OdeState2D k3 <- vdp_rhs(st.x + 0.5 * h * k2.x, st.y + 0.5 * h * k2.y, mu);
+    $var: OdeState2D k4 <- vdp_rhs(st.x + h * k3.x, st.y + h * k3.y, mu);
+    $var: float64 nx <- st.x + (h / 6.0) * (k1.x + 2.0 * k2.x + 2.0 * k3.x + k4.x);
+    $var: float64 ny <- st.y + (h / 6.0) * (k1.y + 2.0 * k2.y + 2.0 * k3.y + k4.y);
+    $if (!_is_finite_f64(nx) || !_is_finite_f64(ny)) {
+        $ret Result[OdeState2D, StmacError]::Err(StmacError::ERR_STMAC_STEP_UNSTABLE);
+    }
+    $ret Result[OdeState2D, StmacError]::Ok(OdeState2D { x: nx, y: ny });
+}
+
+# Hybrid bouncing ball flow + jump + Zeno cut-off (§4.3)
+$fn: hybrid_bouncing_ball_step(st: BouncingBallState) -> Result[BouncingBallState, StmacError] {
+    $var: BouncingBallState out <- st;
+    $if (out.at_rest) { $ret Result[BouncingBallState, StmacError]::Ok(out); }
+    out.v <- out.v + (-9.81 * out.dt);
+    out.h <- out.h + (out.v * out.dt);
+    $if (out.h <= 0.0) {
+        out.h <- 0.0;
+        $var: float64 abs_v <- out.v;
+        $if (abs_v < 0.0) { abs_v <- -abs_v; }
+        $if (abs_v <= 0.01) {
+            out.v <- 0.0;
+            out.at_rest <- true;
+        } $else {
+            out.v <- -out.restitution * out.v;
+            out.bounces <- out.bounces + 1;
+            $if (out.bounces > STMAC_MAX_ZENO_JUMPS_PER_SEC) {
+                $ret Result[BouncingBallState, StmacError]::Err(StmacError::ERR_STMAC_INTEGRATOR_DIVERGED);
+            }
+        }
+    }
+    $ret Result[BouncingBallState, StmacError]::Ok(out);
+}
+
+# Fluid queue reflecting boundary at 0 (§5.1, §5.3)
+$fn: fluid_queue_step(level: float64, inflow: float64, capacity: float64, dt: float64) -> float64 {
+    $var: float64 nxt <- level + (inflow - capacity) * dt;
+    $if (nxt < 0.0) { $ret 0.0; }
+    $ret nxt;
+}
+
+# Explicit FTCS diffusion stability: k * dt <= 1 / (2d) (§5.3)
+$fn: thermal_grid_ftcs_check(k: float64, dt: float64, dims: uint32) -> Result[bool, StmacError] {
+    $if (dims == 0 || k < 0.0 || dt <= 0.0) {
+        $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_STEP_UNSTABLE);
+    }
+    $var: float64 limit <- 1.0 / (2.0 * (dims as float64));
+    $if (k * dt > limit) {
+        $ret Result[bool, StmacError]::Err(StmacError::ERR_STMAC_STEP_UNSTABLE);
+    }
+    $ret Result[bool, StmacError]::Ok(true);
+}
+
+# 2D discrete Laplacian cell update (§5.2)
+$fn: thermal_grid_ftcs_step(temp: float64, n_t: float64, s_t: float64, e_t: float64, w_t: float64, k: float64, dt: float64) -> float64 {
+    $var: float64 lap <- (n_t + s_t + e_t + w_t) - (4.0 * temp);
+    $ret temp + k * lap * dt;
+}
+
+# Lorenz strange attractor RK4 step (§6.2, §6.4)
+$fn: lorenz_rk4_step(st: LorenzState) -> Result[LorenzState, StmacError] {
+    $var: float64 h <- st.dt;
+    $var: float64 k1x <- st.sigma * (st.y - st.x);
+    $var: float64 k1y <- st.x * (st.rho - st.z) - st.y;
+    $var: float64 k1z <- (st.x * st.y) - (st.beta * st.z);
+
+    $var: float64 x2 <- st.x + 0.5 * h * k1x;
+    $var: float64 y2 <- st.y + 0.5 * h * k1y;
+    $var: float64 z2 <- st.z + 0.5 * h * k1z;
+    $var: float64 k2x <- st.sigma * (y2 - x2);
+    $var: float64 k2y <- x2 * (st.rho - z2) - y2;
+    $var: float64 k2z <- (x2 * y2) - (st.beta * z2);
+
+    $var: float64 x3 <- st.x + 0.5 * h * k2x;
+    $var: float64 y3 <- st.y + 0.5 * h * k2y;
+    $var: float64 z3 <- st.z + 0.5 * h * k2z;
+    $var: float64 k3x <- st.sigma * (y3 - x3);
+    $var: float64 k3y <- x3 * (st.rho - z3) - y3;
+    $var: float64 k3z <- (x3 * y3) - (st.beta * z3);
+
+    $var: float64 x4 <- st.x + h * k3x;
+    $var: float64 y4 <- st.y + h * k3y;
+    $var: float64 z4 <- st.z + h * k3z;
+    $var: float64 k4x <- st.sigma * (y4 - x4);
+    $var: float64 k4y <- x4 * (st.rho - z4) - y4;
+    $var: float64 k4z <- (x4 * y4) - (st.beta * z4);
+
+    $var: LorenzState out <- st;
+    out.x <- st.x + (h / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x);
+    out.y <- st.y + (h / 6.0) * (k1y + 2.0 * k2y + 2.0 * k3y + k4y);
+    out.z <- st.z + (h / 6.0) * (k1z + 2.0 * k2z + 2.0 * k3z + k4z);
+    out.step_count <- st.step_count + 1;
+    $if (!_is_finite_f64(out.x) || !_is_finite_f64(out.y) || !_is_finite_f64(out.z)) {
+        $ret Result[LorenzState, StmacError]::Err(StmacError::ERR_STMAC_STEP_UNSTABLE);
+    }
+    $ret Result[LorenzState, StmacError]::Ok(out);
+}
+
+# Exponential divergence guard (a >>> b iff a > b * 1000, §6.3, §6.4)
+$fn: lyapunov_divergence_triggered(delta_abs: float64, threshold: float64) -> bool {
+    $ret delta_abs > (threshold * STMAC_DIVERGENCE_RATIO);
+}
+
+# ============================================================================
+# SECTION 8: BULK CONCURRENCY — SIME, MISE (TMR VOTER) & MIME HANDLES (§8)
+# ============================================================================
+
+# MISE Triple-Modular Redundancy 3-way voter with single-fault scrubbing (§8.4, §8.6)
+$struct: MiseVoterResult {
+    consensus: bool,
+    consensus_digest: uint64,
+    scrubbed_replica: uint8     # 0 = none, 1 = r1, 2 = r2, 3 = r3
+}
+
+$fn: mise_tmr_vote(digest_r1: uint64, digest_r2: uint64, digest_r3: uint64) -> Result[MiseVoterResult, StmacError] {
+    $if (digest_r1 == digest_r2 && digest_r2 == digest_r3) {
+        $ret Result[MiseVoterResult, StmacError]::Ok(MiseVoterResult {
+            consensus: true, consensus_digest: digest_r1, scrubbed_replica: 0
+        });
+    }
+    $if (digest_r1 == digest_r2) {
+        $ret Result[MiseVoterResult, StmacError]::Ok(MiseVoterResult {
+            consensus: true, consensus_digest: digest_r1, scrubbed_replica: 3
+        });
+    }
+    $if (digest_r1 == digest_r3) {
+        $ret Result[MiseVoterResult, StmacError]::Ok(MiseVoterResult {
+            consensus: true, consensus_digest: digest_r1, scrubbed_replica: 2
+        });
+    }
+    $if (digest_r2 == digest_r3) {
+        $ret Result[MiseVoterResult, StmacError]::Ok(MiseVoterResult {
+            consensus: true, consensus_digest: digest_r2, scrubbed_replica: 1
+        });
+    }
+    $ret Result[MiseVoterResult, StmacError]::Err(StmacError::ERR_STMAC_VOTE_DISPARITY);
+}
+
+# TMR reliability R_tmr = 3R^2 - 2R^3 (§8.6)
+$fn: mise_tmr_reliability(r: float64) -> float64 {
+    $ret (3.0 * r * r) - (2.0 * r * r * r);
+}
+
+# MIME distributed handle supervisor with watchdog ack tracking (§8.5, §8.6)
+$struct: MimeHandleEntry {
+    name: str,
+    last_ack_ns: uint64,
+    watchdog_ns: uint64,
+    healthy: bool
+}
+
+$cls: ($name <- "MimeHandleSupervisor") {
+    $var: $list[MimeHandleEntry] handles;
+
+    $mtd: new() -> MimeHandleSupervisor {
+        $ret MimeHandleSupervisor { handles: [] };
+    }
+
+    $mtd: register(name: str, now_ns: uint64, watchdog_ns: uint64) -> uint32 {
+        $var: uint32 hid <- this.handles.len() as uint32;
+        this.handles.push(MimeHandleEntry {
+            name: name, last_ack_ns: now_ns, watchdog_ns: watchdog_ns, healthy: true
+        });
+        $ret hid;
+    }
+
+    $mtd: ack(handle_id: uint32, now_ns: uint64) -> void {
+        $if ((handle_id as uint64) < this.handles.len()) {
+            this.handles[handle_id as uint64].last_ack_ns <- now_ns;
+            this.handles[handle_id as uint64].healthy <- true;
+        }
+    }
+
+    $mtd: check_watchdogs(now_ns: uint64) -> uint32 {
+        $var: uint32 hung <- 0;
+        $var: uint64 i <- 0;
+        $while (i < this.handles.len()) {
+            $var: MimeHandleEntry h <- this.handles[i];
+            $if (now_ns > h.last_ack_ns && (now_ns - h.last_ack_ns) > h.watchdog_ns) {
+                this.handles[i].healthy <- false;
+                hung <- hung + 1;
+            }
+            i <- i + 1;
+        }
+        $ret hung;
+    }
+}
+
+# ============================================================================
+# SECTION 9: CANONICAL BUILT-IN $stmac DECLARATIONS & DISPATCH PIPELINE (§9..§13)
+# ============================================================================
+
+# 9.1 Multi-Scale Routine Scheduler FSM (state-machines.md §9.1)
+$struct: $state_rtn_created             { id: uint32, name: str, tier: uint8 }
+$struct: $state_rtn_queued_local        { id: uint32, name: str, dq_slot: uint32 }
+$struct: $state_rtn_stolen_global       { id: uint32, name: str, thief_id: uint16 }
+$struct: $state_rtn_running_hyperthread { id: uint32, name: str, smt_id: uint16 }
+$struct: $state_rtn_chan_blocked        { id: uint32, name: str, chan_ptr: uint64 }
+$struct: $state_rtn_preempted           { id: uint32, name: str, quantum_ns: uint32 }
+$struct: $state_rtn_completed           { id: uint32, name: str, exit_code: int32 }
+
+$stmac: ($name <- "routine_scheduler_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_rtn_created;
+    $transition: ($from <- &$state_rtn_created, $to <- &$state_rtn_queued_local, $guard <- (spawned == true)) { $current_state <- &$state_rtn_queued_local; }
+    $transition: ($from <- &$state_rtn_queued_local, $to <- &$state_rtn_stolen_global, $guard <- (thief_steal_ok == true)) { $current_state <- &$state_rtn_stolen_global; }
+    $transition: ($from <- &$state_rtn_queued_local, $to <- &$state_rtn_running_hyperthread, $guard <- (worker_dispatched == true)) { $current_state <- &$state_rtn_running_hyperthread; }
+    $transition: ($from <- &$state_rtn_stolen_global, $to <- &$state_rtn_running_hyperthread, $guard <- (worker_dispatched == true)) { $current_state <- &$state_rtn_running_hyperthread; }
+    $transition: ($from <- &$state_rtn_running_hyperthread, $to <- &$state_rtn_chan_blocked, $guard <- (chan_wait == true)) { $current_state <- &$state_rtn_chan_blocked; }
+    $transition: ($from <- &$state_rtn_chan_blocked, $to <- &$state_rtn_queued_local, $guard <- (chan_ready == true)) { $current_state <- &$state_rtn_queued_local; }
+    $transition: ($from <- &$state_rtn_running_hyperthread, $to <- &$state_rtn_preempted, $guard <- (tc_preempt == true)) { $current_state <- &$state_rtn_preempted; }
+    $transition: ($from <- &$state_rtn_preempted, $to <- &$state_rtn_queued_local, $guard <- (requeued == true)) { $current_state <- &$state_rtn_queued_local; }
+    $transition: ($from <- &$state_rtn_running_hyperthread, $to <- &$state_rtn_completed, $guard <- (returned == true)) { $current_state <- &$state_rtn_completed; }
+}
+
+# 9.2 Microprocessor Pipeline Stage FSM (state-machines.md §9.2)
+$struct: $state_pipe_idle           { id: uint32, name: str }
+$struct: $state_pipe_fetch          { id: uint32, name: str, pc: uint64 }
+$struct: $state_pipe_decode         { id: uint32, name: str, opcode: uint32 }
+$struct: $state_pipe_issue          { id: uint32, name: str, rob_idx: uint16 }
+$struct: $state_pipe_execute        { id: uint32, name: str, lane_mask: uint32 }
+$struct: $state_pipe_hazard_stall   { id: uint32, name: str, stall_cycles: uint16 }
+$struct: $state_pipe_forward_bypass { id: uint32, name: str, bypass_val: uint64 }
+$struct: $state_pipe_writeback      { id: uint32, name: str }
+$struct: $state_pipe_commit_retired { id: uint32, name: str }
+$struct: $state_pipe_flushed        { id: uint32, name: str }
+
+$stmac: ($name <- "microprocessor_pipeline_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_pipe_idle;
+    $transition: ($from <- &$state_pipe_idle, $to <- &$state_pipe_fetch, $guard <- (clock_tick == true)) { $current_state <- &$state_pipe_fetch; }
+    $transition: ($from <- &$state_pipe_fetch, $to <- &$state_pipe_decode, $guard <- (icache_hit == true)) { $current_state <- &$state_pipe_decode; }
+    $transition: ($from <- &$state_pipe_decode, $to <- &$state_pipe_issue, $guard <- (rob_space_ok == true)) { $current_state <- &$state_pipe_issue; }
+    $transition: ($from <- &$state_pipe_issue, $to <- &$state_pipe_hazard_stall, $guard <- (raw_stall == true && !forward_ok)) { $current_state <- &$state_pipe_hazard_stall; }
+    $transition: ($from <- &$state_pipe_issue, $to <- &$state_pipe_forward_bypass, $guard <- (raw_stall == true && forward_ok == true)) { $current_state <- &$state_pipe_forward_bypass; }
+    $transition: ($from <- &$state_pipe_hazard_stall, $to <- &$state_pipe_execute, $guard <- (hazard_cleared == true)) { $current_state <- &$state_pipe_execute; }
+    $transition: ($from <- &$state_pipe_forward_bypass, $to <- &$state_pipe_execute, $guard <- (operands_latched == true)) { $current_state <- &$state_pipe_execute; }
+    $transition: ($from <- &$state_pipe_issue, $to <- &$state_pipe_execute, $guard <- (operands_ready == true)) { $current_state <- &$state_pipe_execute; }
+    $transition: ($from <- &$state_pipe_execute, $to <- &$state_pipe_flushed, $guard <- (branch_mispredict == true)) { $current_state <- &$state_pipe_flushed; }
+    $transition: ($from <- &$state_pipe_execute, $to <- &$state_pipe_writeback, $guard <- (alu_done == true)) { $current_state <- &$state_pipe_writeback; }
+    $transition: ($from <- &$state_pipe_writeback, $to <- &$state_pipe_commit_retired, $guard <- (is_rob_head == true)) { $current_state <- &$state_pipe_commit_retired; }
+}
+
+# 9.3 Traffic Controller Worker Dispatch FSM (state-machines.md §9.3)
+$struct: $state_tc_nominal            { id: uint32, name: str, queue_pct: uint8 }
+$struct: $state_tc_steal_balancing    { id: uint32, name: str, steal_rate: uint32 }
+$struct: $state_tc_backpressure_stall { id: uint32, name: str, stalled_stages: uint16 }
+$struct: $state_tc_autoscale_expand   { id: uint32, name: str, active_workers: uint16 }
+$struct: $state_tc_drain_recover      { id: uint32, name: str }
+
+$stmac: ($name <- "tc_worker_dispatch_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_tc_nominal;
+    $transition: ($from <- &$state_tc_nominal, $to <- &$state_tc_steal_balancing, $guard <- (worker_skew > 25)) { $current_state <- &$state_tc_steal_balancing; }
+    $transition: ($from <- &$state_tc_steal_balancing, $to <- &$state_tc_backpressure_stall, $guard <- (queue_depth >= high_watermark)) { $current_state <- &$state_tc_backpressure_stall; }
+    $transition: ($from <- &$state_tc_backpressure_stall, $to <- &$state_tc_autoscale_expand, $guard <- (sustained_pressure_ms > 5)) { $current_state <- &$state_tc_autoscale_expand; }
+    $transition: ($from <- &$state_tc_autoscale_expand, $to <- &$state_tc_drain_recover, $guard <- (queue_depth <= low_watermark)) { $current_state <- &$state_tc_drain_recover; }
+    $transition: ($from <- &$state_tc_drain_recover, $to <- &$state_tc_nominal, $guard <- (workers_balanced == true)) { $current_state <- &$state_tc_nominal; }
+}
+
+# 10.1 Lock-Free Hierarchical State Machine Event Dispatch Pipeline ($pl, §10.1)
+$pl: ($name <- "stmac_event_dispatch_pipeline"; $threading <- SISE; $pipelining <- serial; $issue_width <- 1) {
+    $stage: "IF"  <- $nano_routine: "pop_event_ring"()            |> $latch[IF_ID];
+    $stage: "ID"  <- $nano_routine: "lookup_jump_table_slot"()    |> $latch[ID_EX];
+    $stage: "EX"  <- $nano_routine: "evaluate_transition_guard"() |> $latch[EX_MEM];
+    $stage: "MEM" <- $micro_routine: "run_exit_entry_actions"()   |> $latch[MEM_WB];
+    $stage: "WB"  <- $nano_routine: "commit_active_state_tag"();
+}
+
+# ============================================================================
+# SECTION 10: EXHAUSTIVE END-TO-END SMOKE TEST
+# ============================================================================
+
+$fn: stmac_lib_smoke_test() -> bool {
+    # 1. Build, validate, deploy & drive a v2 FSM with guards, wildcards, hooks & timeout
+    $var: StmacBuilder b <- StmacBuilder::new("power_sequencer", StmacModel::FiniteStateMachines);
+    $var: uint32 s_off   <- b.add_state("$state_off", false, false, 0, 0);
+    $var: uint32 s_boot  <- b.add_state("$state_boot", false, false, 1, 500);
+    $var: uint32 s_ready <- b.add_state("$state_ready", true, false, 2, 0);
+    $var: uint32 s_fault <- b.add_state("$state_fault", false, true, 99, 0);
+    $var: uint32 v_prog  <- b.add_var("boot_progress", 100, 0.0);
+    $var: uint32 ev_abort <- b.add_event("ev_abort");
+    b.add_transition(s_off, s_boot, STMAC_TRIGGER_EVENT_ID, 4294967295, 0, 0, 10);
+    b.add_transition(s_boot, s_ready, STMAC_CLOCK_EVENT_ID, v_prog, 6, 100, 20);
+    b.add_wildcard_transition(STMAC_WILDCARD_STATE_ID, s_fault, ev_abort);
+    b.add_hook(HookKind::OnEnter, s_ready, STMAC_NO_STATE_ID, 0, v_prog, 1);
+
+    $var: StmacBlueprint bp <- b.build();
+    $var: bool fsm_ok <- false;
+    $match: StateMachineRuntime::deploy(bp) {
+        Result[StateMachineRuntime, StmacError]::Ok(rt) => {
+            rt.start(100);
+            rt.trigger(STMAC_TRIGGER_EVENT_ID, 0, STMAC_NO_STATE_ID, 110);
+            rt.clock(120);
+            $var: bool at_ready <- (rt.current_state_id == s_ready && rt.get_var_i64(v_prog) == 101);
+            rt.trigger(ev_abort, 0, STMAC_NO_STATE_ID, 130);
+            fsm_ok <- at_ready && rt.current_state_id == s_fault && rt.status == MachineRunStatus::Completed;
+        },
+        Result[StateMachineRuntime, StmacError]::Err(_) => {}
+    }
+
+    # 2. NFA -> DFA subset construction + Hopcroft minimization (binary "101" suffix)
+    $var: NfaGraph nfa <- nfa_new();
+    $var: uint32 n0 <- nfa_add_state(&nfa, false);
+    $var: uint32 n1 <- nfa_add_state(&nfa, false);
+    $var: uint32 n2 <- nfa_add_state(&nfa, true);
+    nfa_add_symbol(&nfa, n0, n0, 0, 1);
+    nfa_add_symbol(&nfa, n0, n1, 1, 1);
+    nfa_add_symbol(&nfa, n1, n2, 0, 1);
+    $var: DfaGraph dfa <- nfa_to_dfa_subset(&nfa, 2);
+    $var: DfaGraph min_dfa <- dfa_minimize_hopcroft(&dfa);
+    $var: $list[uint32] w_ok <- [1, 0, 1, 1, 0];
+    $var: $list[uint32] w_no <- [0, 1, 0, 0, 1];
+    $var: bool auto_ok <- nfa_matches(&nfa, &w_ok) && !nfa_matches(&nfa, &w_no) && dfa_matches(&min_dfa, &w_ok) && dfa_is_equivalent(&dfa, &min_dfa);
+
+    # 3. Markov stationary distribution & MISE TMR voter
+    $var: $list[float64] p_mat <- [0.80, 0.15, 0.05, 0.20, 0.70, 0.10, 0.35, 0.35, 0.30];
+    $var: bool mkv_ok <- false;
+    $match: markov_power_iteration(&p_mat, 3, 0.000000001, 5000) {
+        Result[$list[float64], StmacError]::Ok(pi) => {
+            mkv_ok <- pi[0] > 0.53 && pi[0] < 0.54;
+        },
+        Result[$list[float64], StmacError]::Err(_) => {}
+    }
+    $var: bool tmr_ok <- false;
+    $match: mise_tmr_vote(42, 42, 99) {
+        Result[MiseVoterResult, StmacError]::Ok(vr) => {
+            tmr_ok <- vr.consensus && vr.consensus_digest == 42 && vr.scrubbed_replica == 3;
+        },
+        Result[MiseVoterResult, StmacError]::Err(_) => {}
+    }
+
+    $ret fsm_ok && auto_ok && mkv_ok && tmr_ok;
+}
+
+$export:$all

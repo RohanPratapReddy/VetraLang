@@ -1,0 +1,388 @@
+$lang: 6;
+# ============================================================================
+# VETRA CONCURRENCY EXTENDED CONTAINERS (concurrency/concurrency_ext.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: ActorMailbox {
+    uint64 actor_id;
+    $list[int64] messages;
+    uint64 capacity;
+    uint64 dropped;
+}
+
+$impl: ActorMailbox {
+    $fn: new(actor_id: uint64, capacity: uint64) -> ActorMailbox {
+        $ret ActorMailbox { actor_id: actor_id, messages: [], capacity: capacity, dropped: 0 };
+    }
+
+    $mtd: send(msg: int64) -> bool {
+        $if ($cslf.messages.len() >= $cslf.capacity) {
+            $cslf.dropped <- $cslf.dropped + 1;
+            $ret false;
+        }
+        $cslf.messages.push(msg);
+        $ret true;
+    }
+
+    $mtd: recv() -> int64 {
+        $if ($cslf.messages.len() == 0) { $ret -1; }
+        $var: int64 v <- $cslf.messages[0];
+        $var: $list[int64] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.messages.len()) {
+            rest.push($cslf.messages[i]);
+            i <- i + 1;
+        }
+        $cslf.messages <- rest;
+        $ret v;
+    }
+}
+
+$struct: _ConcExtActorNode {
+    uint64 actor_id;
+    uint64 restarts;
+    bool   alive;
+}
+
+$struct: ActorSupervisorTree {
+    $list[_ConcExtActorNode] children;
+    uint64 max_restarts;
+}
+
+$impl: ActorSupervisorTree {
+    $fn: new(max_restarts: uint64) -> ActorSupervisorTree {
+        $ret ActorSupervisorTree { children: [], max_restarts: max_restarts };
+    }
+
+    $mtd: register_actor(actor_id: uint64) -> uint64 {
+        $cslf.children.push(_ConcExtActorNode { actor_id: actor_id, restarts: 0, alive: true });
+        $ret $cslf.children.len();
+    }
+
+    $mtd: report_crash(actor_id: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.children.len()) {
+            $if ($cslf.children[i].actor_id == actor_id) {
+                $if ($cslf.children[i].restarts < $cslf.max_restarts) {
+                    $cslf.children[i].restarts <- $cslf.children[i].restarts + 1;
+                    $cslf.children[i].alive <- true;
+                    $ret true;
+                }
+                $cslf.children[i].alive <- false;
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: ForkJoinTaskPool {
+    $list[int64] local_deque;
+    uint64 stolen_count;
+    uint64 executed_count;
+}
+
+$impl: ForkJoinTaskPool {
+    $fn: new() -> ForkJoinTaskPool {
+        $ret ForkJoinTaskPool { local_deque: [], stolen_count: 0, executed_count: 0 };
+    }
+
+    $mtd: fork_task(task_val: int64) -> uint64 {
+        $cslf.local_deque.push(task_val);
+        $ret $cslf.local_deque.len();
+    }
+
+    $mtd: join_lifo() -> int64 {
+        $if ($cslf.local_deque.len() == 0) { $ret -1; }
+        $var: int64 v <- $cslf.local_deque[$cslf.local_deque.len() - 1];
+        $cslf.local_deque.pop();
+        $cslf.executed_count <- $cslf.executed_count + 1;
+        $ret v;
+    }
+
+    $mtd: steal_fifo() -> int64 {
+        $if ($cslf.local_deque.len() == 0) { $ret -1; }
+        $var: int64 v <- $cslf.local_deque[0];
+        $var: $list[int64] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.local_deque.len()) {
+            rest.push($cslf.local_deque[i]);
+            i <- i + 1;
+        }
+        $cslf.local_deque <- rest;
+        $cslf.stolen_count <- $cslf.stolen_count + 1;
+        $ret v;
+    }
+}
+
+$struct: ParallelChunkSplitter {
+    uint64 total_len;
+    uint64 min_grain;
+}
+
+$impl: ParallelChunkSplitter {
+    $fn: new(total_len: uint64, min_grain: uint64) -> ParallelChunkSplitter {
+        $var: uint64 g <- min_grain;
+        $if (g == 0) { g <- 1; }
+        $ret ParallelChunkSplitter { total_len: total_len, min_grain: g };
+    }
+
+    $mtd: chunk_count(workers: uint64) -> uint64 {
+        $if ($cslf.total_len == 0 || workers == 0) { $ret 0; }
+        $var: uint64 max_chunks <- ($cslf.total_len + $cslf.min_grain - 1) / $cslf.min_grain;
+        $if (workers < max_chunks) { $ret workers; }
+        $ret max_chunks;
+    }
+}
+
+$struct: BarrierPhaseCoordinator {
+    uint64 parties;
+    uint64 arrived;
+    uint64 phase;
+}
+
+$impl: BarrierPhaseCoordinator {
+    $fn: new(parties: uint64) -> BarrierPhaseCoordinator {
+        $var: uint64 p <- parties;
+        $if (p == 0) { p <- 1; }
+        $ret BarrierPhaseCoordinator { parties: p, arrived: 0, phase: 0 };
+    }
+
+    $mtd: arrive() -> bool {
+        $cslf.arrived <- $cslf.arrived + 1;
+        $if ($cslf.arrived >= $cslf.parties) {
+            $cslf.arrived <- 0;
+            $cslf.phase <- $cslf.phase + 1;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+$struct: ReadCopyUpdateDomain {
+    uint64 global_grace_period;
+    uint64 active_readers;
+    $list[uint64] retired_ptrs;
+    uint64 reclaimed_count;
+}
+
+$impl: ReadCopyUpdateDomain {
+    $fn: new() -> ReadCopyUpdateDomain {
+        $ret ReadCopyUpdateDomain {
+            global_grace_period: 1,
+            active_readers: 0,
+            retired_ptrs: [],
+            reclaimed_count: 0,
+        };
+    }
+
+    $mtd: read_lock() -> uint64 {
+        $cslf.active_readers <- $cslf.active_readers + 1;
+        $ret $cslf.global_grace_period;
+    }
+
+    $mtd: read_unlock() -> bool {
+        $if ($cslf.active_readers == 0) { $ret false; }
+        $cslf.active_readers <- $cslf.active_readers - 1;
+        $ret true;
+    }
+
+    $mtd: call_rcu(ptr: uint64) -> uint64 {
+        $cslf.retired_ptrs.push(ptr);
+        $ret $cslf.retired_ptrs.len();
+    }
+
+    $mtd: synchronize_rcu() -> uint64 {
+        $if ($cslf.active_readers > 0) { $ret 0; }
+        $cslf.global_grace_period <- $cslf.global_grace_period + 1;
+        $var: uint64 n <- $cslf.retired_ptrs.len();
+        $cslf.retired_ptrs <- [];
+        $cslf.reclaimed_count <- $cslf.reclaimed_count + n;
+        $ret n;
+    }
+}
+
+$struct: QuiescentStateReclaimer {
+    uint64 epoch;
+    uint64 registered_threads;
+    uint64 quiescent_reports;
+    uint64 pending_reclaims;
+}
+
+$impl: QuiescentStateReclaimer {
+    $fn: new(threads: uint64) -> QuiescentStateReclaimer {
+        $ret QuiescentStateReclaimer {
+            epoch: 0,
+            registered_threads: threads,
+            quiescent_reports: 0,
+            pending_reclaims: 0,
+        };
+    }
+
+    $mtd: defer_reclaim() -> uint64 {
+        $cslf.pending_reclaims <- $cslf.pending_reclaims + 1;
+        $ret $cslf.pending_reclaims;
+    }
+
+    $mtd: report_quiescent() -> uint64 {
+        $cslf.quiescent_reports <- $cslf.quiescent_reports + 1;
+        $if ($cslf.quiescent_reports >= $cslf.registered_threads) {
+            $cslf.quiescent_reports <- 0;
+            $cslf.epoch <- $cslf.epoch + 1;
+            $var: uint64 freed <- $cslf.pending_reclaims;
+            $cslf.pending_reclaims <- 0;
+            $ret freed;
+        }
+        $ret 0;
+    }
+}
+
+$struct: ScopedThreadGroup {
+    uint64 spawned;
+    uint64 joined;
+    bool   sealed;
+}
+
+$impl: ScopedThreadGroup {
+    $fn: new() -> ScopedThreadGroup {
+        $ret ScopedThreadGroup { spawned: 0, joined: 0, sealed: false };
+    }
+
+    $mtd: spawn_member() -> bool {
+        $if ($cslf.sealed) { $ret false; }
+        $cslf.spawned <- $cslf.spawned + 1;
+        $ret true;
+    }
+
+    $mtd: join_all() -> uint64 {
+        $cslf.sealed <- true;
+        $var: uint64 remaining <- $cslf.spawned - $cslf.joined;
+        $cslf.joined <- $cslf.spawned;
+        $ret remaining;
+    }
+}
+
+$struct: AsyncMutexQueue {
+    bool locked;
+    $list[uint64] waiters;
+}
+
+$impl: AsyncMutexQueue {
+    $fn: new() -> AsyncMutexQueue {
+        $ret AsyncMutexQueue { locked: false, waiters: [] };
+    }
+
+    $mtd: try_lock(task_id: uint64) -> bool {
+        $if (!$cslf.locked) {
+            $cslf.locked <- true;
+            $ret true;
+        }
+        $cslf.waiters.push(task_id);
+        $ret false;
+    }
+
+    $mtd: unlock() -> int64 {
+        $if ($cslf.waiters.len() == 0) {
+            $cslf.locked <- false;
+            $ret 0;
+        }
+        $var: uint64 next_task <- $cslf.waiters[0];
+        $var: $list[uint64] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.waiters.len()) {
+            rest.push($cslf.waiters[i]);
+            i <- i + 1;
+        }
+        $cslf.waiters <- rest;
+        $ret next_task $as int64;
+    }
+}
+
+$struct: AsyncSemaphoreQueue {
+    uint64 permits;
+    $list[uint64] waiters;
+}
+
+$impl: AsyncSemaphoreQueue {
+    $fn: new(permits: uint64) -> AsyncSemaphoreQueue {
+        $ret AsyncSemaphoreQueue { permits: permits, waiters: [] };
+    }
+
+    $mtd: acquire(task_id: uint64) -> bool {
+        $if ($cslf.permits > 0) {
+            $cslf.permits <- $cslf.permits - 1;
+            $ret true;
+        }
+        $cslf.waiters.push(task_id);
+        $ret false;
+    }
+
+    $mtd: release() -> int64 {
+        $if ($cslf.waiters.len() > 0) {
+            $var: uint64 w <- $cslf.waiters[0];
+            $var: $list[uint64] rest <- [];
+            $var: uint64 i <- 1;
+            $while (i < $cslf.waiters.len()) {
+                rest.push($cslf.waiters[i]);
+                i <- i + 1;
+            }
+            $cslf.waiters <- rest;
+            $ret w $as int64;
+        }
+        $cslf.permits <- $cslf.permits + 1;
+        $ret 0;
+    }
+}
+
+$struct: TimeoutRaceCombinator {
+    uint64 deadline_ns;
+    bool   won;
+    int64  winner_id;
+}
+
+$impl: TimeoutRaceCombinator {
+    $fn: new(deadline_ns: uint64) -> TimeoutRaceCombinator {
+        $ret TimeoutRaceCombinator { deadline_ns: deadline_ns, won: false, winner_id: -1 };
+    }
+
+    $mtd: poll_candidate(candidate_id: int64, now_ns: uint64, ready: bool) -> int64 {
+        $if ($cslf.won) { $ret $cslf.winner_id; }
+        $if (now_ns >= $cslf.deadline_ns) {
+            $cslf.won <- true;
+            $cslf.winner_id <- 0;
+            $ret 0;
+        }
+        $if (ready) {
+            $cslf.won <- true;
+            $cslf.winner_id <- candidate_id;
+            $ret candidate_id;
+        }
+        $ret -1;
+    }
+}
+
+$fn: concurrency_concurrency_ext_smoke_test() -> bool {
+    $var: ActorMailbox mb <- ActorMailbox::new(1, 2);
+    $if (!mb.send(11) || !mb.send(22) || mb.send(33) || mb.recv() != 11) { $ret false; }
+
+    $var: ForkJoinTaskPool fj <- ForkJoinTaskPool::new();
+    fj.fork_task(100);
+    fj.fork_task(200);
+    $if (fj.steal_fifo() != 100 || fj.join_lifo() != 200) { $ret false; }
+
+    $var: ReadCopyUpdateDomain rcu <- ReadCopyUpdateDomain::new();
+    rcu.read_lock();
+    rcu.call_rcu(0xABC);
+    $if (rcu.synchronize_rcu() != 0) { $ret false; }
+    rcu.read_unlock();
+    $if (rcu.synchronize_rcu() != 1) { $ret false; }
+
+    $var: AsyncMutexQueue am <- AsyncMutexQueue::new();
+    $if (!am.try_lock(1) || am.try_lock(2) || am.unlock() != 2) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

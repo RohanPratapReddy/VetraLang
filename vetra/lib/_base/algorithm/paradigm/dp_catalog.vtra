@@ -1,0 +1,903 @@
+$lang: 6;
+# ============================================================================
+# VETRA DYNAMIC PROGRAMMING & COMBINATORICS CATALOG
+# Path: algorithm/paradigm/dp_catalog.vtra
+# Spec: docs/std/core/std-algorithms-library.md (§6, §19)
+# Pure Vetra $lang: 6 | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC STRUCTS & INTERNAL HELPERS
+# ============================================================================
+
+$struct: KnapsackResult {
+    uint64        best_value;
+    $list[uint64] chosen_indices;
+}
+
+$struct: MatrixChainResult {
+    uint64        min_cost;
+    $list[uint64] split_table;
+    uint64        n_mats;
+}
+
+$struct: CombTable {
+    $list[$list[uint64]] pascal;
+    uint64               max_n;
+}
+
+$impl: CombTable {
+    $fn: build(max_n: uint64) -> CombTable {
+        $var: $list[$list[uint64]] tbl <- [];
+        $var: uint64 i <- 0;
+        $while (i <= max_n) {
+            $var: $list[uint64] row <- [];
+            $var: uint64 j <- 0;
+            $while (j <= i) {
+                $if (j == 0 || j == i) {
+                    row.push(1);
+                } $else {
+                    $var: uint64 a <- tbl[i - 1][j - 1];
+                    $var: uint64 b <- tbl[i - 1][j];
+                    $if (a > ALGO_NIL_U64 - b) {
+                        row.push(ALGO_NIL_U64);
+                    } $else {
+                        row.push(a + b);
+                    }
+                }
+                j <- j + 1;
+            }
+            tbl.push(row);
+            i <- i + 1;
+        }
+        $ret CombTable { pascal: tbl, max_n: max_n };
+    }
+
+    $mtd: get(n: uint64, k: uint64) -> Result[uint64, AlgoError] {
+        $if (n > $cslf.max_n) {
+            $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        $if (k > n) { $ret Result[uint64, AlgoError]::Ok(0); }
+        $var: uint64 v <- $cslf.pascal[n][k];
+        $if (v == ALGO_NIL_U64) {
+            $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+        }
+        $ret Result[uint64, AlgoError]::Ok(v);
+    }
+}
+
+$fn: _pdp_gcd_u64(a_in: uint64, b_in: uint64) -> uint64 {
+    $var: uint64 a <- a_in;
+    $var: uint64 b <- b_in;
+    $while (b != 0) {
+        $var: uint64 t <- a % b;
+        a <- b;
+        b <- t;
+    }
+    $ret a;
+}
+
+$fn: _pdp_reverse_range[T](arr: &mut $list[T], lo: uint64, hi_in: uint64) -> void {
+    $if (hi_in <= lo) { $ret; }
+    $var: uint64 l <- lo;
+    $var: uint64 r <- hi_in - 1;
+    $while (l < r) {
+        $var: T tmp <- arr[l];
+        arr[l] <- arr[r];
+        arr[r] <- tmp;
+        l <- l + 1;
+        r <- r - 1;
+    }
+}
+
+# ============================================================================
+# SECTION 2: SEQUENCE, KNAPSACK, SUBSET, COIN & INTERVAL DP
+# ============================================================================
+
+$fn: longest_increasing_subsequence(data: &$list[int64]) -> $list[uint64] {
+    $var: uint64 n <- data.len();
+    $if (n == 0) { $ret []; }
+    $var: $list[uint64] tail_idx <- [];
+    $var: $list[uint64] parent <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { parent.push(ALGO_NIL_U64); i <- i + 1; }
+
+    i <- 0;
+    $while (i < n) {
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+        $var: int64 x <- data[i];
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- tail_idx.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (data[tail_idx[mid]] < x) { lo <- mid + 1; }
+            $else                          { hi <- mid; }
+        }
+        $if (lo > 0) { parent[i] <- tail_idx[lo - 1]; }
+        $if (lo == tail_idx.len()) { tail_idx.push(i); }
+        $else                      { tail_idx[lo] <- i; }
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] rev <- [];
+    $var: uint64 cur <- tail_idx[tail_idx.len() - 1];
+    $while (cur != ALGO_NIL_U64) {
+        rev.push(cur);
+        cur <- parent[cur];
+    }
+    $var: $list[uint64] out <- [];
+    $var: uint64 r <- rev.len();
+    $while (r > 0) {
+        r <- r - 1;
+        out.push(rev[r]);
+    }
+    $ret out;
+}
+
+$fn: lis_sequence_reconstruct(data: &$list[int64]) -> $list[int64] {
+    $var: $list[uint64] idxs <- longest_increasing_subsequence(data);
+    $var: $list[int64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < idxs.len()) {
+        out.push(data[idxs[i]]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: knapsack_01(weights: &$list[uint64], values: &$list[uint64], capacity: uint64) -> Result[KnapsackResult, AlgoError] {
+    $if (weights.len() != values.len()) {
+        $ret Result[KnapsackResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: uint64 n <- weights.len();
+    $if (n == 0) {
+        $ret Result[KnapsackResult, AlgoError]::Ok(KnapsackResult { best_value: 0, chosen_indices: [] });
+    }
+
+    $var: uint64 stride <- capacity + 1;
+    $var: $list[uint64] dp <- [];
+    $var: uint64 w <- 0;
+    $while (w < stride) { dp.push(0); w <- w + 1; }
+
+    $var: uint64 total_bits <- n * stride;
+    $var: uint64 nwords <- (total_bits + 63) / 64;
+    $var: $list[uint64] take_bits <- [];
+    $var: uint64 wi <- 0;
+    $while (wi < nwords) { take_bits.push(0); wi <- wi + 1; }
+
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 wt <- weights[i];
+        $var: uint64 val <- values[i];
+        $if (wt <= capacity) {
+            $var: uint64 cap_cur <- capacity;
+            $while (true) {
+                $if ((cap_cur % ALGO_YIELD_QUANTUM) == 0 && cap_cur > 0) { $yield; }
+                $if (cap_cur >= wt) {
+                    $var: uint64 base_val <- dp[cap_cur - wt];
+                    $if (val > ALGO_NIL_U64 - base_val) {
+                        $ret Result[KnapsackResult, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+                    }
+                    $var: uint64 cand <- base_val + val;
+                    $if (cand > dp[cap_cur]) {
+                        dp[cap_cur] <- cand;
+                        $var: uint64 bit_pos <- i * stride + cap_cur;
+                        $var: uint64 wd <- bit_pos >> 6;
+                        take_bits[wd] <- take_bits[wd] | (1 << (bit_pos & 63));
+                    }
+                }
+                $if (cap_cur == wt || cap_cur == 0) { $break; }
+                cap_cur <- cap_cur - 1;
+            }
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] rev_chosen <- [];
+    $var: uint64 cur_c <- capacity;
+    $var: uint64 ri <- n;
+    $while (ri > 0) {
+        ri <- ri - 1;
+        $var: uint64 bit_pos <- ri * stride + cur_c;
+        $if (((take_bits[bit_pos >> 6] >> (bit_pos & 63)) & 1) != 0) {
+            rev_chosen.push(ri);
+            cur_c <- cur_c - weights[ri];
+        }
+    }
+    $var: $list[uint64] chosen <- [];
+    $var: uint64 ci <- rev_chosen.len();
+    $while (ci > 0) {
+        ci <- ci - 1;
+        chosen.push(rev_chosen[ci]);
+    }
+    $ret Result[KnapsackResult, AlgoError]::Ok(KnapsackResult { best_value: dp[capacity], chosen_indices: chosen });
+}
+
+$fn: knapsack_unbounded(weights: &$list[uint64], values: &$list[uint64], capacity: uint64) -> uint64 {
+    $if (weights.len() != values.len() || weights.len() == 0) { $ret 0; }
+    $var: $list[uint64] dp <- [];
+    $var: uint64 c <- 0;
+    $while (c <= capacity) { dp.push(0); c <- c + 1; }
+    $var: uint64 i <- 0;
+    $while (i < weights.len()) {
+        $var: uint64 wt <- weights[i];
+        $var: uint64 val <- values[i];
+        $if (wt > 0 && wt <= capacity) {
+            $var: uint64 cap <- wt;
+            $while (cap <= capacity) {
+                $var: uint64 cand <- dp[cap - wt] + val;
+                $if (cand > dp[cap]) { dp[cap] <- cand; }
+                cap <- cap + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret dp[capacity];
+}
+
+$fn: knapsack_bounded(
+    weights: &$list[uint64],
+    values: &$list[uint64],
+    counts: &$list[uint64],
+    capacity: uint64
+) -> Result[uint64, AlgoError] {
+    $if (weights.len() != values.len() || weights.len() != counts.len()) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: $list[uint64] dp <- [];
+    $var: uint64 c <- 0;
+    $while (c <= capacity) { dp.push(0); c <- c + 1; }
+
+    $var: uint64 i <- 0;
+    $while (i < weights.len()) {
+        $var: uint64 wt <- weights[i];
+        $var: uint64 val <- values[i];
+        $var: uint64 rem <- counts[i];
+        $if (wt > 0 && wt <= capacity && rem > 0) {
+            $var: uint64 k <- 1;
+            $while (rem > 0) {
+                $var: uint64 take <- algo_min_u64(k, rem);
+                $var: uint64 bw <- wt * take;
+                $var: uint64 bv <- val * take;
+                $if (bw <= capacity) {
+                    $var: uint64 cap <- capacity;
+                    $while (cap >= bw) {
+                        $if (dp[cap - bw] + bv > dp[cap]) {
+                            dp[cap] <- dp[cap - bw] + bv;
+                        }
+                        $if (cap == bw) { $break; }
+                        cap <- cap - 1;
+                    }
+                }
+                rem <- rem - take;
+                k <- k * 2;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(dp[capacity]);
+}
+
+$fn: subset_sum(items: &$list[uint64], target: uint64) -> Option[$list[uint64]] {
+    $if (target == 0) { $ret Option[$list[uint64]]::Some([]); }
+    $var: uint64 n <- items.len();
+    $if (n == 0) { $ret Option[$list[uint64]]::None; }
+
+    $var: uint64 nwords <- (target / 64) + 1;
+    $var: $list[uint64] reachable <- [];
+    $var: uint64 w <- 0;
+    $while (w < nwords) { reachable.push(0); w <- w + 1; }
+    reachable[0] <- 1;
+
+    # Store first item index that reached each sum `s` for O(n) reconstruction
+    $var: $list[uint64] reach_item <- [];
+    $var: uint64 s <- 0;
+    $while (s <= target) { reach_item.push(ALGO_NIL_U64); s <- s + 1; }
+
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 v <- items[i];
+        $if (v > 0 && v <= target) {
+            $var: uint64 word_sh <- v >> 6;
+            $var: uint64 bit_sh <- v & 63;
+            $var: $list[uint64] next_r <- [];
+            w <- 0;
+            $while (w < nwords) { next_r.push(reachable[w]); w <- w + 1; }
+
+            w <- word_sh;
+            $while (w < nwords) {
+                $var: uint64 src_w <- w - word_sh;
+                $var: uint64 shifted <- reachable[src_w] << bit_sh;
+                $if (bit_sh > 0 && src_w > 0) {
+                    shifted <- shifted | (reachable[src_w - 1] >> (64 - bit_sh));
+                }
+                $var: uint64 newly <- shifted & (~reachable[w]);
+                next_r[w] <- next_r[w] | shifted;
+                $var: uint64 b <- 0;
+                $while (newly != 0 && b < 64) {
+                    $if ((newly & 1) != 0) {
+                        $var: uint64 sum_val <- (w << 6) + b;
+                        $if (sum_val <= target && reach_item[sum_val] == ALGO_NIL_U64) {
+                            reach_item[sum_val] <- i;
+                        }
+                    }
+                    newly <- newly >> 1;
+                    b <- b + 1;
+                }
+                w <- w + 1;
+            }
+            w <- 0;
+            $while (w < nwords) { reachable[w] <- next_r[w]; w <- w + 1; }
+            $if (((reachable[target >> 6] >> (target & 63)) & 1) != 0) { $break; }
+        }
+        i <- i + 1;
+    }
+
+    $if (((reachable[target >> 6] >> (target & 63)) & 1) == 0) {
+        $ret Option[$list[uint64]]::None;
+    }
+
+    $var: $list[uint64] rev <- [];
+    $var: uint64 cur <- target;
+    $while (cur > 0) {
+        $var: uint64 idx <- reach_item[cur];
+        $if (idx == ALGO_NIL_U64) { $ret Option[$list[uint64]]::None; }
+        rev.push(items[idx]);
+        cur <- cur - items[idx];
+    }
+    $var: $list[uint64] out <- [];
+    $var: uint64 ri <- rev.len();
+    $while (ri > 0) { ri <- ri - 1; out.push(rev[ri]); }
+    $ret Option[$list[uint64]]::Some(out);
+}
+
+$fn: partition_equal_subset(nums: &$list[uint64]) -> bool {
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    $while (i < nums.len()) { total <- total + nums[i]; i <- i + 1; }
+    $if ((total % 2) != 0) { $ret false; }
+    $match: subset_sum(nums, total / 2) {
+        Option[$list[uint64]]::Some(_) => { $ret true; },
+        Option[$list[uint64]]::None => { $ret false; }
+    }
+}
+
+$fn: coin_change_min(coins: &$list[uint64], amount: uint64) -> Option[uint64] {
+    $if (amount == 0) { $ret Option[uint64]::Some(0); }
+    $var: $list[uint64] dp <- [];
+    $var: uint64 a <- 0;
+    $while (a <= amount) { dp.push(ALGO_NIL_U64); a <- a + 1; }
+    dp[0] <- 0;
+
+    $var: uint64 i <- 0;
+    $while (i < coins.len()) {
+        $var: uint64 c <- coins[i];
+        $if (c > 0 && c <= amount) {
+            a <- c;
+            $while (a <= amount) {
+                $if (dp[a - c] != ALGO_NIL_U64 && dp[a - c] + 1 < dp[a]) {
+                    dp[a] <- dp[a - c] + 1;
+                }
+                a <- a + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $if (dp[amount] == ALGO_NIL_U64) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(dp[amount]);
+}
+
+$fn: coin_change_count(coins: &$list[uint64], amount: uint64) -> Result[uint64, AlgoError] {
+    $var: $list[uint64] dp <- [];
+    $var: uint64 a <- 0;
+    $while (a <= amount) { dp.push(0); a <- a + 1; }
+    dp[0] <- 1;
+
+    $var: uint64 i <- 0;
+    $while (i < coins.len()) {
+        $var: uint64 c <- coins[i];
+        $if (c > 0 && c <= amount) {
+            a <- c;
+            $while (a <= amount) {
+                $if (dp[a] > ALGO_NIL_U64 - dp[a - c]) {
+                    $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+                }
+                dp[a] <- dp[a] + dp[a - c];
+                a <- a + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(dp[amount]);
+}
+
+$fn: matrix_chain_order(dims: &$list[uint64]) -> MatrixChainResult {
+    $if (dims.len() < 2) {
+        $ret MatrixChainResult { min_cost: 0, split_table: [], n_mats: 0 };
+    }
+    $var: uint64 n <- dims.len() - 1;
+    $var: $list[uint64] dp <- [];
+    $var: $list[uint64] split <- [];
+    $var: uint64 z <- 0;
+    $while (z < n * n) { dp.push(0); split.push(0); z <- z + 1; }
+
+    $var: uint64 chain_len <- 2;
+    $while (chain_len <= n) {
+        $var: uint64 i <- 0;
+        $while (i + chain_len <= n) {
+            $var: uint64 j <- i + chain_len - 1;
+            $var: uint64 best <- ALGO_NIL_U64;
+            $var: uint64 best_k <- i;
+            $var: uint64 k <- i;
+            $while (k < j) {
+                $var: uint64 q <- dp[i * n + k] + dp[(k + 1) * n + j] + dims[i] * dims[k + 1] * dims[j + 1];
+                $if (q < best) {
+                    best <- q;
+                    best_k <- k;
+                }
+                k <- k + 1;
+            }
+            dp[i * n + j] <- best;
+            split[i * n + j] <- best_k;
+            i <- i + 1;
+        }
+        chain_len <- chain_len + 1;
+    }
+    $ret MatrixChainResult { min_cost: dp[n - 1], split_table: split, n_mats: n };
+}
+
+$fn: max_subarray_sum(data: &$list[int64]) -> Result[$tuple[int64, uint64, uint64], AlgoError] {
+    $if (data.len() == 0) {
+        $ret Result[$tuple[int64, uint64, uint64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: int64 cur_sum <- data[0];
+    $var: int64 best_sum <- data[0];
+    $var: uint64 cur_lo <- 0;
+    $var: uint64 best_lo <- 0;
+    $var: uint64 best_hi <- 1;
+    $var: uint64 i <- 1;
+    $while (i < data.len()) {
+        $if (cur_sum < 0) {
+            cur_sum <- data[i];
+            cur_lo <- i;
+        } $else {
+            cur_sum <- cur_sum + data[i];
+        }
+        $if (cur_sum > best_sum) {
+            best_sum <- cur_sum;
+            best_lo <- cur_lo;
+            best_hi <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[$tuple[int64, uint64, uint64], AlgoError]::Ok((best_sum, best_lo, best_hi));
+}
+
+$fn: rod_cutting_max_profit(prices: &$list[uint64], length: uint64) -> uint64 {
+    $if (length == 0 || prices.len() == 0) { $ret 0; }
+    $var: $list[uint64] dp <- [];
+    $var: uint64 i <- 0;
+    $while (i <= length) { dp.push(0); i <- i + 1; }
+    $var: uint64 l <- 1;
+    $while (l <= length) {
+        $var: uint64 best <- dp[l];
+        $var: uint64 max_cut <- algo_min_u64(l, prices.len());
+        $var: uint64 cut <- 1;
+        $while (cut <= max_cut) {
+            $var: uint64 cand <- prices[cut - 1] + dp[l - cut];
+            $if (cand > best) { best <- cand; }
+            cut <- cut + 1;
+        }
+        dp[l] <- best;
+        l <- l + 1;
+    }
+    $ret dp[length];
+}
+
+$fn: egg_drop_min_trials(eggs: uint64, floors: uint64) -> uint64 {
+    $if (floors == 0 || eggs == 0) { $ret 0; }
+    $if (eggs == 1) { $ret floors; }
+    $var: uint64 e_cap <- algo_min_u64(eggs, floors);
+    $var: $list[uint64] dp <- [];
+    $var: uint64 i <- 0;
+    $while (i <= e_cap) { dp.push(0); i <- i + 1; }
+    $var: uint64 moves <- 0;
+    $while (dp[e_cap] < floors) {
+        moves <- moves + 1;
+        $var: uint64 e <- e_cap;
+        $while (e >= 1) {
+            dp[e] <- dp[e] + dp[e - 1] + 1;
+            e <- e - 1;
+        }
+    }
+    $ret moves;
+}
+
+$fn: burst_balloons_max(nums: &$list[uint64]) -> uint64 {
+    $var: uint64 n <- nums.len();
+    $if (n == 0) { $ret 0; }
+    $var: $list[uint64] arr <- [1];
+    $var: uint64 i <- 0;
+    $while (i < n) { arr.push(nums[i]); i <- i + 1; }
+    arr.push(1);
+    $var: uint64 m <- n + 2;
+
+    $var: $list[uint64] dp <- [];
+    $var: uint64 z <- 0;
+    $while (z < m * m) { dp.push(0); z <- z + 1; }
+
+    $var: uint64 len_span <- 2;
+    $while (len_span < m) {
+        $var: uint64 left <- 0;
+        $while (left + len_span < m) {
+            $var: uint64 right <- left + len_span;
+            $var: uint64 best <- 0;
+            $var: uint64 k <- left + 1;
+            $while (k < right) {
+                $var: uint64 coins <- arr[left] * arr[k] * arr[right] + dp[left * m + k] + dp[k * m + right];
+                $if (coins > best) { best <- coins; }
+                k <- k + 1;
+            }
+            dp[left * m + right] <- best;
+            left <- left + 1;
+        }
+        len_span <- len_span + 1;
+    }
+    $ret dp[m - 1];
+}
+
+$fn: palindrome_partition_min_cuts(s: str) -> uint64 {
+    $var: uint64 n <- s.len();
+    $if (n <= 1) { $ret 0; }
+    $var: $list[bool] is_pal <- [];
+    $var: uint64 z <- 0;
+    $while (z < n * n) { is_pal.push(false); z <- z + 1; }
+    $var: $list[uint64] cuts <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { cuts.push(i); i <- i + 1; }
+
+    $var: uint64 end <- 0;
+    $while (end < n) {
+        $var: uint64 best <- end;
+        $var: uint64 start <- 0;
+        $while (start <= end) {
+            $if (s.byte_at(start) == s.byte_at(end) && (end - start <= 2 || is_pal[(start + 1) * n + (end - 1)])) {
+                is_pal[start * n + end] <- true;
+                $var: uint64 c <- $if (start == 0) { 0 } $else { cuts[start - 1] + 1 };
+                $if (c < best) { best <- c; }
+            }
+            start <- start + 1;
+        }
+        cuts[end] <- best;
+        end <- end + 1;
+    }
+    $ret cuts[n - 1];
+}
+
+$fn: optimal_bst_cost(keys_freq: &$list[uint64]) -> uint64 {
+    $var: uint64 n <- keys_freq.len();
+    $if (n == 0) { $ret 0; }
+    $var: $list[uint64] pref <- [0];
+    $var: uint64 i <- 0;
+    $while (i < n) { pref.push(pref[i] + keys_freq[i]); i <- i + 1; }
+
+    $var: $list[uint64] dp <- [];
+    $var: $list[uint64] opt <- [];
+    $var: uint64 z <- 0;
+    $while (z < n * n) { dp.push(0); opt.push(0); z <- z + 1; }
+    i <- 0;
+    $while (i < n) {
+        dp[i * n + i] <- keys_freq[i];
+        opt[i * n + i] <- i;
+        i <- i + 1;
+    }
+
+    $var: uint64 span <- 2;
+    $while (span <= n) {
+        i <- 0;
+        $while (i + span <= n) {
+            $var: uint64 j <- i + span - 1;
+            $var: uint64 w_sum <- pref[j + 1] - pref[i];
+            $var: uint64 lo_r <- opt[i * n + (j - 1)];
+            $var: uint64 hi_r <- opt[(i + 1) * n + j];
+            $var: uint64 best <- ALGO_NIL_U64;
+            $var: uint64 best_r <- lo_r;
+            $var: uint64 r <- lo_r;
+            $while (r <= hi_r) {
+                $var: uint64 left_c <- $if (r > i) { dp[i * n + (r - 1)] } $else { 0 };
+                $var: uint64 right_c <- $if (r < j) { dp[(r + 1) * n + j] } $else { 0 };
+                $var: uint64 cand <- left_c + right_c + w_sum;
+                $if (cand < best) {
+                    best <- cand;
+                    best_r <- r;
+                }
+                r <- r + 1;
+            }
+            dp[i * n + j] <- best;
+            opt[i * n + j] <- best_r;
+            i <- i + 1;
+        }
+        span <- span + 1;
+    }
+    $ret dp[n - 1];
+}
+
+# ============================================================================
+# SECTION 3: COMBINATORICS & PERMUTATION / COMBINATION GENERATORS
+# ============================================================================
+
+$fn: binomial(n: uint64, k_in: uint64) -> Result[uint64, AlgoError] {
+    $if (k_in > n) { $ret Result[uint64, AlgoError]::Ok(0); }
+    $var: uint64 k <- algo_min_u64(k_in, n - k_in);
+    $if (k == 0) { $ret Result[uint64, AlgoError]::Ok(1); }
+
+    $var: uint64 res <- 1;
+    $var: uint64 i <- 1;
+    $while (i <= k) {
+        $var: uint64 num <- n - k + i;
+        $var: uint64 den <- i;
+        $var: uint64 g1 <- _pdp_gcd_u64(num, den);
+        num <- num / g1;
+        den <- den / g1;
+        $var: uint64 g2 <- _pdp_gcd_u64(res, den);
+        res <- res / g2;
+        den <- den / g2;
+        $if (num > 0 && res > (ALGO_NIL_U64 / num)) {
+            $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+        }
+        res <- res * num;
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(res);
+}
+
+$fn: factorial(n: uint32) -> Result[uint64, AlgoError] {
+    $if (n > 20) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+    }
+    $var: uint64 acc <- 1;
+    $var: uint64 i <- 2;
+    $while (i <= (n as uint64)) {
+        acc <- acc * i;
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(acc);
+}
+
+$fn: permutations_k_u64(n: uint64, k: uint64) -> Result[uint64, AlgoError] {
+    $if (k > n) { $ret Result[uint64, AlgoError]::Ok(0); }
+    $var: uint64 acc <- 1;
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        $var: uint64 factor <- n - i;
+        $if (factor > 0 && acc > (ALGO_NIL_U64 / factor)) {
+            $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+        }
+        acc <- acc * factor;
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(acc);
+}
+
+$fn: combinations_k_u64(n: uint64, k: uint64) -> Result[uint64, AlgoError] {
+    $ret binomial(n, k);
+}
+
+$fn: next_permutation[T](data: &mut $list[T]) -> bool {
+    $var: uint64 n <- data.len();
+    $if (n <= 1) { $ret false; }
+    $var: uint64 i <- n - 1;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (data[i] < data[i + 1]) {
+            $var: uint64 j <- n - 1;
+            $while (!(data[i] < data[j])) {
+                j <- j - 1;
+            }
+            $var: T tmp <- data[i];
+            data[i] <- data[j];
+            data[j] <- tmp;
+            _pdp_reverse_range(data, i + 1, n);
+            $ret true;
+        }
+    }
+    _pdp_reverse_range(data, 0, n);
+    $ret false;
+}
+
+$fn: prev_permutation[T](data: &mut $list[T]) -> bool {
+    $var: uint64 n <- data.len();
+    $if (n <= 1) { $ret false; }
+    $var: uint64 i <- n - 1;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (data[i + 1] < data[i]) {
+            $var: uint64 j <- n - 1;
+            $while (!(data[j] < data[i])) {
+                j <- j - 1;
+            }
+            $var: T tmp <- data[i];
+            data[i] <- data[j];
+            data[j] <- tmp;
+            _pdp_reverse_range(data, i + 1, n);
+            $ret true;
+        }
+    }
+    _pdp_reverse_range(data, 0, n);
+    $ret false;
+}
+
+$fn: permutations[T](data: &$list[T]) -> $list[$list[T]] {
+    $var: uint64 n <- data.len();
+    $var: $list[$list[T]] out <- [];
+    $if (n == 0) {
+        out.push([]);
+        $ret out;
+    }
+    $var: $list[uint64] idx <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { idx.push(i); i <- i + 1; }
+
+    $var: uint64 iter <- 0;
+    $while (true) {
+        iter <- iter + 1;
+        $if ((iter % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        $var: $list[T] perm <- [];
+        i <- 0;
+        $while (i < n) { perm.push(data[idx[i]]); i <- i + 1; }
+        out.push(perm);
+        $if (!next_permutation(&mut idx)) { $break; }
+    }
+    $ret out;
+}
+
+$fn: combinations[T](data: &$list[T], k: uint64) -> $list[$list[T]] {
+    $var: uint64 n <- data.len();
+    $var: $list[$list[T]] out <- [];
+    $if (k > n) { $ret out; }
+    $if (k == 0) {
+        out.push([]);
+        $ret out;
+    }
+    $var: $list[uint64] idx <- [];
+    $var: uint64 i <- 0;
+    $while (i < k) { idx.push(i); i <- i + 1; }
+
+    $var: uint64 iter <- 0;
+    $while (true) {
+        iter <- iter + 1;
+        $if ((iter % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        $var: $list[T] comb <- [];
+        i <- 0;
+        $while (i < k) { comb.push(data[idx[i]]); i <- i + 1; }
+        out.push(comb);
+
+        $var: uint64 pos <- k;
+        $var: bool found <- false;
+        $while (pos > 0) {
+            pos <- pos - 1;
+            $if (idx[pos] < n - k + pos) {
+                idx[pos] <- idx[pos] + 1;
+                $var: uint64 r <- pos + 1;
+                $while (r < k) {
+                    idx[r] <- idx[r - 1] + 1;
+                    r <- r + 1;
+                }
+                found <- true;
+                $break;
+            }
+        }
+        $if (!found) { $break; }
+    }
+    $ret out;
+}
+
+# ============================================================================
+# SECTION 4: SMOKE TEST
+# ============================================================================
+
+$fn: paradigm_dp_catalog_smoke_test() -> bool {
+    # 1. LIS + Knapsack family + Subset Sum + Coins
+    $var: $list[uint64] lis <- longest_increasing_subsequence(&[10, 9, 2, 5, 3, 7, 101, 18]);
+    $var: $list[int64] lis_vals <- lis_sequence_reconstruct(&[10, 9, 2, 5, 3, 7, 101, 18]);
+    $var: bool lis_ok <- (lis.len() == 4) && (lis_vals[0] == 2) && (lis_vals[3] == 18 || lis_vals[3] == 101);
+
+    $var: bool ks_ok <- false;
+    $match: knapsack_01(&[2, 3, 4, 5], &[3, 4, 5, 6], 5) {
+        Result[KnapsackResult, AlgoError]::Ok(kr) => {
+            ks_ok <- (kr.best_value == 7) && (kr.chosen_indices.len() == 2);
+        },
+        Result[KnapsackResult, AlgoError]::Err(_) => {}
+    }
+    $var: uint64 ku <- knapsack_unbounded(&[2, 3, 4], &[3, 4, 5], 5);
+    $var: bool kb_ok <- false;
+    $match: knapsack_bounded(&[2, 3], &[3, 5], &[2, 1], 7) {
+        Result[uint64, AlgoError]::Ok(v) => { kb_ok <- v == 11; },
+        Result[uint64, AlgoError]::Err(_) => {}
+    }
+    $var: bool ss_ok <- false;
+    $match: subset_sum(&[3, 34, 4, 12, 5, 2], 9) {
+        Option[$list[uint64]]::Some(sub) => {
+            $var: uint64 acc <- 0;
+            $var: uint64 si <- 0;
+            $while (si < sub.len()) { acc <- acc + sub[si]; si <- si + 1; }
+            ss_ok <- acc == 9;
+        },
+        Option[$list[uint64]]::None => {}
+    }
+    $var: bool part_ok <- partition_equal_subset(&[1, 5, 11, 5]) && !partition_equal_subset(&[1, 2, 3, 5]);
+    $var: bool coin_ok <- false;
+    $match: coin_change_min(&[1, 2, 5], 11) {
+        Option[uint64]::Some(c) => { coin_ok <- c == 3; },
+        Option[uint64]::None => {}
+    }
+    $var: bool coin_cnt_ok <- false;
+    $match: coin_change_count(&[1, 2, 5], 5) {
+        Result[uint64, AlgoError]::Ok(cnt) => { coin_cnt_ok <- cnt == 4; },
+        Result[uint64, AlgoError]::Err(_) => {}
+    }
+
+    # 2. Matrix chain, Kadane, Rod cutting, Egg drop, Burst balloons, Palindrome cuts, OBST
+    $var: MatrixChainResult mcm <- matrix_chain_order(&[10, 30, 5, 60]);
+    $var: bool kad_ok <- false;
+    $match: max_subarray_sum(&[-2, 1, -3, 4, -1, 2, 1, -5, 4]) {
+        Result[$tuple[int64, uint64, uint64], AlgoError]::Ok(tup) => {
+            kad_ok <- (tup.0 == 6) && (tup.1 == 3) && (tup.2 == 7);
+        },
+        Result[$tuple[int64, uint64, uint64], AlgoError]::Err(_) => {}
+    }
+    $var: bool interval_ok <- (mcm.min_cost == 4500)
+        && (rod_cutting_max_profit(&[1, 5, 8, 9, 10, 17, 17, 20], 8) == 22)
+        && (egg_drop_min_trials(2, 10) == 4)
+        && (burst_balloons_max(&[3, 1, 5, 8]) == 167)
+        && (palindrome_partition_min_cuts("aab") == 1)
+        && (optimal_bst_cost(&[34, 8, 50]) == 142);
+
+    # 3. Combinatorics, CombTable & Permutations
+    $var: CombTable ct <- CombTable::build(10);
+    $var: bool comb_ok <- false;
+    $match: binomial(52, 5) {
+        Result[uint64, AlgoError]::Ok(b52) => {
+            $match: factorial(5) {
+                Result[uint64, AlgoError]::Ok(f5) => {
+                    $match: ct.get(10, 4) {
+                        Result[uint64, AlgoError]::Ok(c10) => {
+                            $match: permutations_k_u64(5, 3) {
+                                Result[uint64, AlgoError]::Ok(p53) => {
+                                    $match: combinations_k_u64(6, 2) {
+                                        Result[uint64, AlgoError]::Ok(c62) => {
+                                            comb_ok <- (b52 == 2598960) && (f5 == 120) && (c10 == 210) && (p53 == 60) && (c62 == 15);
+                                        },
+                                        Result[uint64, AlgoError]::Err(_) => {}
+                                    }
+                                },
+                                Result[uint64, AlgoError]::Err(_) => {}
+                            }
+                        },
+                        Result[uint64, AlgoError]::Err(_) => {}
+                    }
+                },
+                Result[uint64, AlgoError]::Err(_) => {}
+            }
+        },
+        Result[uint64, AlgoError]::Err(_) => {}
+    }
+    $var: bool bin_ovf <- false;
+    $match: binomial(100, 50) {
+        Result[uint64, AlgoError]::Err(e) => { bin_ovf <- e == AlgoError::ERR_ALGO_PATH_COST_OVERFLOW; },
+        Result[uint64, AlgoError]::Ok(_) => {}
+    }
+    $var: $list[int64] perm_v <- [1, 2, 3];
+    $var: bool np_ok <- next_permutation(&mut perm_v) && (perm_v[1] == 3) && (perm_v[2] == 2)
+        && prev_permutation(&mut perm_v) && (perm_v[1] == 2) && (perm_v[2] == 3);
+    $var: $list[$list[int64]] all_p <- permutations(&[1, 2, 3]);
+    $var: $list[$list[int64]] all_c <- combinations(&[1, 2, 3, 4], 2);
+    $var: bool gen_ok <- np_ok && (all_p.len() == 6) && (all_c.len() == 6);
+
+    $ret lis_ok && ks_ok && (ku == 7) && kb_ok && ss_ok && part_ok && coin_ok && coin_cnt_ok
+        && kad_ok && interval_ok && comb_ok && bin_ovf && gen_ok;
+}
+
+$export: $all;

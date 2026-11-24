@@ -1,0 +1,500 @@
+$lang: 6;
+# ============================================================================
+# VETRA MUTEXES, SPINLOCKS, RWLOCK, CONDVAR & RAII LOCK GUARDS
+# (sync/locks_condvar.vtra — $std::sync::lock)
+# Specs: docs/std/core/std-sync-library.md, docs/std/core/std-concurrency-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: Mutex {
+    uint32 state;
+    uint64 owner_id;
+    bool   poisoned;
+}
+
+$impl: Mutex {
+    $fn: new() -> Mutex {
+        $ret Mutex { state: 0, owner_id: 0, poisoned: false };
+    }
+
+    $mtd: try_lock(tid: uint64) -> bool {
+        $if ($cslf.state == 0 && !$cslf.poisoned) {
+            $cslf.state <- 1;
+            $cslf.owner_id <- tid;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: lock(tid: uint64) -> Result[bool, SyncError] {
+        $if ($cslf.poisoned) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_POISONED);
+        }
+        $if ($cslf.state != 0) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_WAIT_TIMEOUT);
+        }
+        $cslf.state <- 1;
+        $cslf.owner_id <- tid;
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+
+    $mtd: unlock(tid: uint64) -> Result[bool, SyncError] {
+        $if ($cslf.state == 0 || $cslf.owner_id != tid) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_LOCK_NOT_OWNED);
+        }
+        $cslf.state <- 0;
+        $cslf.owner_id <- 0;
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+
+    $mtd: is_locked() -> bool {
+        $ret $cslf.state != 0;
+    }
+
+    $mtd: mark_poisoned() -> void {
+        $cslf.poisoned <- true;
+    }
+}
+
+$struct: TimedMutex {
+    uint32 state;
+    uint64 owner_id;
+    uint64 locked_until_ns;
+}
+
+$impl: TimedMutex {
+    $fn: new() -> TimedMutex {
+        $ret TimedMutex { state: 0, owner_id: 0, locked_until_ns: 0 };
+    }
+
+    $mtd: try_lock_for(tid: uint64, now_ns: uint64, timeout_ns: uint64) -> Result[bool, SyncError] {
+        $if ($cslf.state == 0) {
+            $cslf.state <- 1;
+            $cslf.owner_id <- tid;
+            $cslf.locked_until_ns <- now_ns + timeout_ns;
+            $ret Result[bool, SyncError]::Ok(true);
+        }
+        $if (now_ns >= $cslf.locked_until_ns) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_WAIT_TIMEOUT);
+        }
+        $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_WAIT_TIMEOUT);
+    }
+
+    $mtd: unlock(tid: uint64) -> Result[bool, SyncError] {
+        $if ($cslf.state == 0 || $cslf.owner_id != tid) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_LOCK_NOT_OWNED);
+        }
+        $cslf.state <- 0;
+        $cslf.owner_id <- 0;
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+}
+
+$struct: RecursiveMutex {
+    uint64 owner_id;
+    uint32 recursion_depth;
+}
+
+$impl: RecursiveMutex {
+    $fn: new() -> RecursiveMutex {
+        $ret RecursiveMutex { owner_id: 0, recursion_depth: 0 };
+    }
+
+    $mtd: try_lock(tid: uint64) -> bool {
+        $if ($cslf.recursion_depth == 0) {
+            $cslf.owner_id <- tid;
+            $cslf.recursion_depth <- 1;
+            $ret true;
+        }
+        $if ($cslf.owner_id == tid) {
+            $cslf.recursion_depth <- $cslf.recursion_depth + 1;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: unlock(tid: uint64) -> Result[bool, SyncError] {
+        $if ($cslf.recursion_depth == 0 || $cslf.owner_id != tid) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_LOCK_NOT_OWNED);
+        }
+        $cslf.recursion_depth <- $cslf.recursion_depth - 1;
+        $if ($cslf.recursion_depth == 0) {
+            $cslf.owner_id <- 0;
+        }
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+
+    $mtd: depth() -> uint32 {
+        $ret $cslf.recursion_depth;
+    }
+}
+
+$struct: RwLock {
+    int64  rw_state;
+    uint64 writer_id;
+    uint32 waiting_writers;
+}
+
+$impl: RwLock {
+    $fn: new() -> RwLock {
+        $ret RwLock { rw_state: 0, writer_id: 0, waiting_writers: 0 };
+    }
+
+    $mtd: try_read() -> bool {
+        $if ($cslf.rw_state >= 0 && $cslf.waiting_writers == 0) {
+            $cslf.rw_state <- $cslf.rw_state + 1;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: try_write(wid: uint64) -> bool {
+        $if ($cslf.rw_state == 0) {
+            $cslf.rw_state <- -1;
+            $cslf.writer_id <- wid;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: unlock_read() -> Result[bool, SyncError] {
+        $if ($cslf.rw_state <= 0) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_LOCK_NOT_OWNED);
+        }
+        $cslf.rw_state <- $cslf.rw_state - 1;
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+
+    $mtd: unlock_write(wid: uint64) -> Result[bool, SyncError] {
+        $if ($cslf.rw_state != -1 || $cslf.writer_id != wid) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_LOCK_NOT_OWNED);
+        }
+        $cslf.rw_state <- 0;
+        $cslf.writer_id <- 0;
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+
+    $mtd: downgrade(wid: uint64) -> Result[bool, SyncError] {
+        $if ($cslf.rw_state != -1 || $cslf.writer_id != wid) {
+            $ret Result[bool, SyncError]::Err(SyncError::ERR_SYNC_LOCK_NOT_OWNED);
+        }
+        $cslf.rw_state <- 1;
+        $cslf.writer_id <- 0;
+        $ret Result[bool, SyncError]::Ok(true);
+    }
+
+    $mtd: reader_count() -> int64 {
+        $if ($cslf.rw_state < 0) { $ret 0; }
+        $ret $cslf.rw_state;
+    }
+}
+
+$struct: SpinLock {
+    bool   locked;
+    uint32 max_spins;
+    uint32 spin_count;
+}
+
+$impl: SpinLock {
+    $fn: new(max_spins: uint32) -> SpinLock {
+        $var: uint32 ms <- max_spins;
+        $if (ms == 0) { ms <- 1024; }
+        $ret SpinLock { locked: false, max_spins: ms, spin_count: 0 };
+    }
+
+    $mtd: try_lock() -> bool {
+        $if (!$cslf.locked) {
+            $cslf.locked <- true;
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: acquire_bounded() -> Result[uint32, SyncError] {
+        $var: uint32 spins <- 0;
+        $while ($cslf.locked && spins < $cslf.max_spins) {
+            spins <- spins + 1;
+        }
+        $cslf.spin_count <- $cslf.spin_count + spins;
+        $if ($cslf.locked) {
+            $ret Result[uint32, SyncError]::Err(SyncError::ERR_SYNC_WAIT_TIMEOUT);
+        }
+        $cslf.locked <- true;
+        $ret Result[uint32, SyncError]::Ok(spins);
+    }
+
+    $mtd: unlock() -> void {
+        $cslf.locked <- false;
+    }
+}
+
+$struct: TicketSpinLock {
+    uint32 next_ticket;
+    uint32 now_serving;
+}
+
+$impl: TicketSpinLock {
+    $fn: new() -> TicketSpinLock {
+        $ret TicketSpinLock { next_ticket: 0, now_serving: 0 };
+    }
+
+    $mtd: take_ticket() -> uint32 {
+        $var: uint32 t <- $cslf.next_ticket;
+        $cslf.next_ticket <- $cslf.next_ticket + 1;
+        $ret t;
+    }
+
+    $mtd: try_acquire_ticket(ticket: uint32) -> bool {
+        $ret $cslf.now_serving == ticket;
+    }
+
+    $mtd: unlock() -> void {
+        $cslf.now_serving <- $cslf.now_serving + 1;
+    }
+
+    $mtd: waiters_ahead(ticket: uint32) -> uint32 {
+        $if (ticket <= $cslf.now_serving) { $ret 0; }
+        $ret ticket - $cslf.now_serving;
+    }
+}
+
+$struct: McsQueueLock {
+    int64       tail_idx;
+    $list[int64] next_nodes;
+    $list[bool]  locked_flags;
+}
+
+$impl: McsQueueLock {
+    $fn: new() -> McsQueueLock {
+        $ret McsQueueLock {
+            tail_idx: -1,
+            next_nodes: [],
+            locked_flags: []
+        };
+    }
+
+    $mtd: alloc_node() -> uint64 {
+        $var: uint64 idx <- $cslf.next_nodes.len();
+        $cslf.next_nodes.push(-1);
+        $cslf.locked_flags.push(false);
+        $ret idx;
+    }
+
+    $mtd: lock_node(node_idx: uint64) -> bool {
+        $if (node_idx >= $cslf.next_nodes.len()) {
+            $ret false;
+        }
+        $cslf.next_nodes[node_idx] <- -1;
+        $var: int64 prev <- $cslf.tail_idx;
+        $cslf.tail_idx <- node_idx as int64;
+        $if (prev >= 0) {
+            $cslf.locked_flags[node_idx] <- true;
+            $cslf.next_nodes[prev as uint64] <- node_idx as int64;
+            $ret false;
+        }
+        $cslf.locked_flags[node_idx] <- false;
+        $ret true;
+    }
+
+    $mtd: unlock_node(node_idx: uint64) -> bool {
+        $if (node_idx >= $cslf.next_nodes.len()) {
+            $ret false;
+        }
+        $var: int64 nxt <- $cslf.next_nodes[node_idx];
+        $if (nxt < 0) {
+            $if ($cslf.tail_idx == (node_idx as int64)) {
+                $cslf.tail_idx <- -1;
+                $ret true;
+            }
+            $ret false;
+        }
+        $cslf.locked_flags[nxt as uint64] <- false;
+        $ret true;
+    }
+
+    $mtd: is_locked() -> bool {
+        $ret $cslf.tail_idx >= 0;
+    }
+}
+
+$struct: CondVar {
+    uint64 seq;
+    uint32 waiters;
+    uint64 wakeups;
+}
+
+$impl: CondVar {
+    $fn: new() -> CondVar {
+        $ret CondVar { seq: 0, waiters: 0, wakeups: 0 };
+    }
+
+    $mtd: notify_one() -> uint64 {
+        $cslf.seq <- $cslf.seq + 1;
+        $if ($cslf.waiters > 0) {
+            $cslf.waiters <- $cslf.waiters - 1;
+            $cslf.wakeups <- $cslf.wakeups + 1;
+        }
+        $ret $cslf.seq;
+    }
+
+    $mtd: notify_all() -> uint64 {
+        $cslf.seq <- $cslf.seq + 1;
+        $cslf.wakeups <- $cslf.wakeups + ($cslf.waiters as uint64);
+        $cslf.waiters <- 0;
+        $ret $cslf.seq;
+    }
+
+    $mtd: wait_step(mtx: &mut Mutex, tid: uint64, predicate_ready: bool) -> Result[bool, SyncError] {
+        $var: Result[bool, SyncError] rel <- mtx.unlock(tid);
+        $match: rel {
+            Result::Err(e) => { $ret Result[bool, SyncError]::Err(e); },
+            Result::Ok(_) => {}
+        }
+        $if (!predicate_ready) {
+            $cslf.waiters <- $cslf.waiters + 1;
+            $ret mtx.lock(tid);
+        }
+        $ret mtx.lock(tid);
+    }
+}
+
+$struct: UniqueLockGuard {
+    uint64 lock_id;
+    uint64 owner_id;
+    bool   owns;
+}
+
+$impl: UniqueLockGuard {
+    $fn: new(lock_id: uint64, owner_id: uint64, defer_lock: bool) -> UniqueLockGuard {
+        $ret UniqueLockGuard {
+            lock_id: lock_id,
+            owner_id: owner_id,
+            owns: !defer_lock
+        };
+    }
+
+    $mtd: owns_lock() -> bool {
+        $ret $cslf.owns;
+    }
+
+    $mtd: release() -> uint64 {
+        $cslf.owns <- false;
+        $ret $cslf.lock_id;
+    }
+
+    $mtd: unlock_guard() -> void {
+        $cslf.owns <- false;
+    }
+}
+
+$struct: SharedLockGuard {
+    uint64 lock_id;
+    uint64 reader_id;
+    bool   owns;
+}
+
+$impl: SharedLockGuard {
+    $fn: new(lock_id: uint64, reader_id: uint64, defer_lock: bool) -> SharedLockGuard {
+        $ret SharedLockGuard {
+            lock_id: lock_id,
+            reader_id: reader_id,
+            owns: !defer_lock
+        };
+    }
+
+    $mtd: owns_lock() -> bool {
+        $ret $cslf.owns;
+    }
+
+    $mtd: unlock_shared() -> void {
+        $cslf.owns <- false;
+    }
+}
+
+$struct: ScopedLock {
+    $list[uint64] ordered_lock_ids;
+    bool          acquired;
+}
+
+$impl: ScopedLock {
+    $fn: acquire_ordered(lock_ids: $list[uint64]) -> Result[ScopedLock, SyncError] {
+        $var: $list[uint64] sorted <- [];
+        $var: uint64 i <- 0;
+        $while (i < lock_ids.len()) {
+            sorted.push(lock_ids[i]);
+            i <- i + 1;
+        }
+        $var: uint64 a <- 0;
+        $while (a < sorted.len()) {
+            $var: uint64 b <- a + 1;
+            $while (b < sorted.len()) {
+                $if (sorted[b] == sorted[a]) {
+                    $ret Result[ScopedLock, SyncError]::Err(SyncError::ERR_SYNC_INVALID_PARTY_COUNT);
+                }
+                $if (sorted[b] < sorted[a]) {
+                    $var: uint64 tmp <- sorted[a];
+                    sorted[a] <- sorted[b];
+                    sorted[b] <- tmp;
+                }
+                b <- b + 1;
+            }
+            a <- a + 1;
+        }
+        $ret Result[ScopedLock, SyncError]::Ok(ScopedLock {
+            ordered_lock_ids: sorted,
+            acquired: true
+        });
+    }
+
+    $mtd: release_all() -> void {
+        $cslf.acquired <- false;
+    }
+
+    $mtd: lock_count() -> uint64 {
+        $ret $cslf.ordered_lock_ids.len();
+    }
+}
+
+$fn: sync_locks_condvar_smoke_test() -> bool {
+    $var: Mutex m <- Mutex::new();
+    $var: bool m_ok <- m.try_lock(1) && !m.try_lock(2) && m.unlock(2).is_err() && m.unlock(1).is_ok();
+
+    $var: TimedMutex tm <- TimedMutex::new();
+    $var: bool tm_ok <- tm.try_lock_for(1, 100, 50).is_ok() && tm.unlock(1).is_ok();
+
+    $var: RecursiveMutex rm <- RecursiveMutex::new();
+    $var: bool rm_ok <- rm.try_lock(7) && rm.try_lock(7) && rm.depth() == 2 && rm.unlock(7).is_ok() && rm.unlock(7).is_ok();
+
+    $var: RwLock rw <- RwLock::new();
+    $var: bool rw_ok <- rw.try_write(3) && !rw.try_read() && rw.downgrade(3).is_ok() && rw.reader_count() == 1 && rw.unlock_read().is_ok();
+
+    $var: SpinLock sp <- SpinLock::new(16);
+    $var: bool sp_ok <- sp.acquire_bounded().is_ok();
+    sp.unlock();
+
+    $var: TicketSpinLock ts <- TicketSpinLock::new();
+    $var: uint32 t0 <- ts.take_ticket();
+    $var: uint32 t1 <- ts.take_ticket();
+    $var: bool ts_ok <- ts.try_acquire_ticket(t0) && !ts.try_acquire_ticket(t1);
+    ts.unlock();
+    $var: bool ts2_ok <- ts.try_acquire_ticket(t1);
+
+    $var: McsQueueLock mcs <- McsQueueLock::new();
+    $var: uint64 n0 <- mcs.alloc_node();
+    $var: uint64 n1 <- mcs.alloc_node();
+    $var: bool mcs_ok <- mcs.lock_node(n0) && !mcs.lock_node(n1) && mcs.unlock_node(n0) && !mcs.locked_flags[n1];
+
+    $var: CondVar cv <- CondVar::new();
+    m.lock(5);
+    $var: bool cv_ok <- cv.wait_step(&mut m, 5, false).is_ok() && cv.notify_one() == 1;
+
+    $var: UniqueLockGuard ug <- UniqueLockGuard::new(1, 5, false);
+    $var: SharedLockGuard sg <- SharedLockGuard::new(2, 6, false);
+    $var: ScopedLock sl <- ScopedLock::acquire_ordered([30, 10, 20]).unwrap();
+    $var: bool g_ok <- ug.owns_lock() && sg.owns_lock() && (sl.ordered_lock_ids[0] == 10);
+
+    $ret m_ok && tm_ok && rm_ok && rw_ok && sp_ok && ts_ok && ts2_ok && mcs_ok && cv_ok && g_ok;
+}
+
+$export: $all;

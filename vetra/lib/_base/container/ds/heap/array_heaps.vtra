@@ -1,0 +1,1008 @@
+$lang: 6;
+# ============================================================================
+# VETRA ARRAY-BACKED HEAPS: BINARY, INDEXED, D-ARY, MIN-MAX & DEAP
+# Path: vetra/lib/_base/container/ds/heap/array_heaps.vtra
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS
+# ============================================================================
+
+$fn: _ah_floor_log2(x: uint64) -> uint64 {
+    $var: uint64 v <- x;
+    $var: uint64 r <- 0;
+    $while (v > 1) {
+        v <- v >> 1;
+        r <- r + 1;
+    }
+    $ret r;
+}
+
+$fn: _ah_msb_pow2(x: uint64) -> uint64 {
+    $var: uint64 p <- 1;
+    $while ((p << 1) <= x) {
+        p <- p << 1;
+    }
+    $ret p;
+}
+
+# ============================================================================
+# SECTION 2: BinaryHeap[T, Cmp] (Floyd O(n) Build + Sift + Replace)
+# ============================================================================
+
+$struct: BinaryHeap[T, Cmp] {
+    $list[T] data;
+    bool     is_max;
+}
+
+$impl: BinaryHeap[T, Cmp] {
+    $fn: new(max_heap: bool = false) -> BinaryHeap[T, Cmp] {
+        $ret BinaryHeap[T, Cmp] { data: [], is_max: max_heap };
+    }
+
+    $fn: from_vec(items: $list[T], max_heap: bool = false) -> BinaryHeap[T, Cmp] {
+        $var: BinaryHeap[T, Cmp] h <- BinaryHeap[T, Cmp] { data: items, is_max: max_heap };
+        $var: uint64 n <- h.data.len();
+        $if (n > 1) {
+            $var: uint64 i <- n / 2;
+            $while (i > 0) {
+                i <- i - 1;
+                h._sift_down(i);
+            }
+        }
+        $ret h;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.data.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.data.len() == 0;
+    }
+
+    $mtd: _better(a: T, b: T) -> bool {
+        $if ($cslf.is_max) { $ret a > b; }
+        $ret a < b;
+    }
+
+    $mtd: _sift_up(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $var: T item <- $cslf.data[idx];
+        $while (idx > 0) {
+            $var: uint64 parent <- (idx - 1) >> 1;
+            $if ($cslf._better(item, $cslf.data[parent])) {
+                $cslf.data[idx] <- $cslf.data[parent];
+                idx <- parent;
+            } $else {
+                $cslf.data[idx] <- item;
+                $ret;
+            }
+        }
+        $cslf.data[idx] <- item;
+    }
+
+    $mtd: _sift_down(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $var: uint64 n <- $cslf.data.len();
+        $if (n == 0) { $ret; }
+        $var: uint64 half <- n >> 1;
+        $var: T item <- $cslf.data[idx];
+        $while (idx < half) {
+            $var: uint64 child <- (idx << 1) + 1;
+            $var: uint64 right <- child + 1;
+            $if (right < n && $cslf._better($cslf.data[right], $cslf.data[child])) {
+                child <- right;
+            }
+            $if ($cslf._better($cslf.data[child], item)) {
+                $cslf.data[idx] <- $cslf.data[child];
+                idx <- child;
+            } $else {
+                $cslf.data[idx] <- item;
+                $ret;
+            }
+        }
+        $cslf.data[idx] <- item;
+    }
+
+    $mtd: push(item: T) -> void {
+        $cslf.data.push(item);
+        $cslf._sift_up($cslf.data.len() - 1);
+    }
+
+    $mtd: peek() -> Option[T] {
+        $if ($cslf.data.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.data[0]);
+    }
+
+    $mtd: pop() -> Result[T, DataStructureError] {
+        $var: uint64 n <- $cslf.data.len();
+        $if (n == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: T top_val <- $cslf.data[0];
+        $var: T last_val <- $cslf.data[n - 1];
+        $cslf.data.pop();
+        $if (n > 1) {
+            $cslf.data[0] <- last_val;
+            $cslf._sift_down(0);
+        }
+        $ret Result[T, DataStructureError]::Ok(top_val);
+    }
+
+    $mtd: replace(item: T) -> Result[T, DataStructureError] {
+        $if ($cslf.data.len() == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: T top_val <- $cslf.data[0];
+        $cslf.data[0] <- item;
+        $cslf._sift_down(0);
+        $ret Result[T, DataStructureError]::Ok(top_val);
+    }
+}
+
+# ============================================================================
+# SECTION 3: IndexedBinaryHeap[T, Cmp] (Handle-Indexed Priority Queue)
+# ============================================================================
+
+$struct: IndexedBinaryHeap[T, Cmp] {
+    $list[uint64]    heap_ids;
+    $list[uint64]    pos;
+    $list[Option[T]] keys;
+    bool             is_max;
+}
+
+$impl: IndexedBinaryHeap[T, Cmp] {
+    $fn: new(cap_ids: uint64 = 16, max_heap: bool = false) -> IndexedBinaryHeap[T, Cmp] {
+        $var: $list[uint64] p <- [];
+        $var: $list[Option[T]] k <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap_ids) {
+            p.push(DSA_NIL_U64);
+            k.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $ret IndexedBinaryHeap[T, Cmp] { heap_ids: [], pos: p, keys: k, is_max: max_heap };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.heap_ids.len();
+    }
+
+    $mtd: _ensure_id(id: uint64) -> void {
+        $while ($cslf.pos.len() <= id) {
+            $cslf.pos.push(DSA_NIL_U64);
+            $cslf.keys.push(Option[T]::None);
+        }
+    }
+
+    $mtd: contains_id(id: uint64) -> bool {
+        $if (id >= $cslf.pos.len()) { $ret false; }
+        $ret $cslf.pos[id] != DSA_NIL_U64;
+    }
+
+    $mtd: _better_id(id_a: uint64, id_b: uint64) -> bool {
+        $match: $cslf.keys[id_a] {
+            Option[T]::Some(va) => {
+                $match: $cslf.keys[id_b] {
+                    Option[T]::Some(vb) => {
+                        $if ($cslf.is_max) { $ret va > vb; }
+                        $ret va < vb;
+                    },
+                    Option[T]::None => { $ret true; }
+                }
+            },
+            Option[T]::None => { $ret false; }
+        }
+    }
+
+    $mtd: _swap(i: uint64, j: uint64) -> void {
+        $var: uint64 id_i <- $cslf.heap_ids[i];
+        $var: uint64 id_j <- $cslf.heap_ids[j];
+        $cslf.heap_ids[i] <- id_j;
+        $cslf.heap_ids[j] <- id_i;
+        $cslf.pos[id_j] <- i;
+        $cslf.pos[id_i] <- j;
+    }
+
+    $mtd: _sift_up(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $while (idx > 0) {
+            $var: uint64 p <- (idx - 1) >> 1;
+            $if ($cslf._better_id($cslf.heap_ids[idx], $cslf.heap_ids[p])) {
+                $cslf._swap(idx, p);
+                idx <- p;
+            } $else {
+                $ret;
+            }
+        }
+    }
+
+    $mtd: _sift_down(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $var: uint64 n <- $cslf.heap_ids.len();
+        $while (true) {
+            $var: uint64 best <- idx;
+            $var: uint64 l <- (idx << 1) + 1;
+            $var: uint64 r <- l + 1;
+            $if (l < n && $cslf._better_id($cslf.heap_ids[l], $cslf.heap_ids[best])) { best <- l; }
+            $if (r < n && $cslf._better_id($cslf.heap_ids[r], $cslf.heap_ids[best])) { best <- r; }
+            $if (best == idx) { $ret; }
+            $cslf._swap(idx, best);
+            idx <- best;
+        }
+    }
+
+    $mtd: insert_id(id: uint64, key: T) -> Result[void, TreeContainerError] {
+        $cslf._ensure_id(id);
+        $if ($cslf.pos[id] != DSA_NIL_U64) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_INVALID_PARAM);
+        }
+        $var: uint64 slot <- $cslf.heap_ids.len();
+        $cslf.heap_ids.push(id);
+        $cslf.pos[id] <- slot;
+        $cslf.keys[id] <- Option[T]::Some(key);
+        $cslf._sift_up(slot);
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: decrease_key(id: uint64, new_key: T) -> Result[void, TreeContainerError] {
+        $if (!$cslf.contains_id(id)) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_KEY_NOT_FOUND);
+        }
+        $match: $cslf.keys[id] {
+            Option[T]::Some(old_k) => {
+                $if (new_key > old_k) {
+                    $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_KEY_INCREASE);
+                }
+            },
+            Option[T]::None => {}
+        }
+        $cslf.keys[id] <- Option[T]::Some(new_key);
+        $var: uint64 p <- $cslf.pos[id];
+        $cslf._sift_up(p);
+        $cslf._sift_down($cslf.pos[id]);
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: increase_key(id: uint64, new_key: T) -> Result[void, TreeContainerError] {
+        $if (!$cslf.contains_id(id)) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_KEY_NOT_FOUND);
+        }
+        $match: $cslf.keys[id] {
+            Option[T]::Some(old_k) => {
+                $if (new_key < old_k) {
+                    $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_INVALID_PARAM);
+                }
+            },
+            Option[T]::None => {}
+        }
+        $cslf.keys[id] <- Option[T]::Some(new_key);
+        $var: uint64 p <- $cslf.pos[id];
+        $cslf._sift_up(p);
+        $cslf._sift_down($cslf.pos[id]);
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+
+    $mtd: remove_id(id: uint64) -> Result[T, TreeContainerError] {
+        $if (!$cslf.contains_id(id)) {
+            $ret Result[T, TreeContainerError]::Err(TreeContainerError::ERR_TREE_KEY_NOT_FOUND);
+        }
+        $var: uint64 p <- $cslf.pos[id];
+        $var: Option[T] old_opt <- $cslf.keys[id];
+        $var: uint64 last_idx <- $cslf.heap_ids.len() - 1;
+        $if (p != last_idx) {
+            $cslf._swap(p, last_idx);
+        }
+        $cslf.heap_ids.pop();
+        $cslf.pos[id] <- DSA_NIL_U64;
+        $cslf.keys[id] <- Option[T]::None;
+        $if (p < $cslf.heap_ids.len()) {
+            $cslf._sift_up(p);
+            $cslf._sift_down(p);
+        }
+        $match: old_opt {
+            Option[T]::Some(v) => { $ret Result[T, TreeContainerError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, TreeContainerError]::Err(TreeContainerError::ERR_TREE_KEY_NOT_FOUND); }
+        }
+    }
+
+    $mtd: peek_min() -> Option[$tuple[uint64, T]] {
+        $if ($cslf.heap_ids.len() == 0) { $ret Option[$tuple[uint64, T]]::None; }
+        $var: uint64 top_id <- $cslf.heap_ids[0];
+        $match: $cslf.keys[top_id] {
+            Option[T]::Some(v) => { $ret Option[$tuple[uint64, T]]::Some((top_id, v)); },
+            Option[T]::None => { $ret Option[$tuple[uint64, T]]::None; }
+        }
+    }
+
+    $mtd: pop_min() -> Result[$tuple[uint64, T], TreeContainerError] {
+        $if ($cslf.heap_ids.len() == 0) {
+            $ret Result[$tuple[uint64, T], TreeContainerError]::Err(TreeContainerError::ERR_TREE_EMPTY);
+        }
+        $var: uint64 top_id <- $cslf.heap_ids[0];
+        $match: $cslf.remove_id(top_id) {
+            Result[T, TreeContainerError]::Ok(v) => {
+                $ret Result[$tuple[uint64, T], TreeContainerError]::Ok((top_id, v));
+            },
+            Result[T, TreeContainerError]::Err(e) => {
+                $ret Result[$tuple[uint64, T], TreeContainerError]::Err(e);
+            }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 4: DAryHeap[T, D, Cmp] (d-ary Complete Tree w/ Handle Decrease-Key)
+# ============================================================================
+
+$struct: _DArySlot[T] {
+    T      val;
+    uint64 handle_id;
+}
+
+$struct: DAryHeap[T, D, Cmp] {
+    $list[_DArySlot[T]] data;
+    $list[uint64]       handle_pos;
+    uint64              arity;
+    bool                is_max;
+}
+
+$impl: DAryHeap[T, D, Cmp] {
+    $fn: new(d_arity: uint64 = 4, max_heap: bool = false) -> DAryHeap[T, D, Cmp] {
+        $var: uint64 d <- d_arity;
+        $if (d < 2) { d <- 2; }
+        $ret DAryHeap[T, D, Cmp] { data: [], handle_pos: [], arity: d, is_max: max_heap };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.data.len();
+    }
+
+    $mtd: _better(a: T, b: T) -> bool {
+        $if ($cslf.is_max) { $ret a > b; }
+        $ret a < b;
+    }
+
+    $mtd: _swap(i: uint64, j: uint64) -> void {
+        $var: _DArySlot[T] tmp <- $cslf.data[i];
+        $cslf.data[i] <- $cslf.data[j];
+        $cslf.data[j] <- tmp;
+        $cslf.handle_pos[$cslf.data[i].handle_id] <- i;
+        $cslf.handle_pos[$cslf.data[j].handle_id] <- j;
+    }
+
+    $mtd: _sift_up(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $while (idx > 0) {
+            $var: uint64 parent <- (idx - 1) / $cslf.arity;
+            $if ($cslf._better($cslf.data[idx].val, $cslf.data[parent].val)) {
+                $cslf._swap(idx, parent);
+                idx <- parent;
+            } $else {
+                $ret;
+            }
+        }
+    }
+
+    $mtd: _sift_down(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $var: uint64 n <- $cslf.data.len();
+        $while (true) {
+            $var: uint64 first_child <- $cslf.arity * idx + 1;
+            $if (first_child >= n) { $ret; }
+            $var: uint64 best <- first_child;
+            $var: uint64 k <- 1;
+            $while (k < $cslf.arity && (first_child + k) < n) {
+                $var: uint64 c <- first_child + k;
+                $if ($cslf._better($cslf.data[c].val, $cslf.data[best].val)) {
+                    best <- c;
+                }
+                k <- k + 1;
+            }
+            $if ($cslf._better($cslf.data[best].val, $cslf.data[idx].val)) {
+                $cslf._swap(idx, best);
+                idx <- best;
+            } $else {
+                $ret;
+            }
+        }
+    }
+
+    $mtd: push(val: T) -> uint64 {
+        $var: uint64 h <- $cslf.handle_pos.len();
+        $var: uint64 slot <- $cslf.data.len();
+        $cslf.handle_pos.push(slot);
+        $cslf.data.push(_DArySlot[T] { val: val, handle_id: h });
+        $cslf._sift_up(slot);
+        $ret h;
+    }
+
+    $mtd: peek() -> Option[T] {
+        $if ($cslf.data.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.data[0].val);
+    }
+
+    $mtd: pop() -> Result[T, DataStructureError] {
+        $var: uint64 n <- $cslf.data.len();
+        $if (n == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: T top_val <- $cslf.data[0].val;
+        $var: uint64 top_h <- $cslf.data[0].handle_id;
+        $cslf.handle_pos[top_h] <- DSA_NIL_U64;
+        $var: _DArySlot[T] last <- $cslf.data[n - 1];
+        $cslf.data.pop();
+        $if (n > 1) {
+            $cslf.data[0] <- last;
+            $cslf.handle_pos[last.handle_id] <- 0;
+            $cslf._sift_down(0);
+        }
+        $ret Result[T, DataStructureError]::Ok(top_val);
+    }
+
+    $mtd: decrease_key(handle: uint64, new_val: T) -> Result[void, TreeContainerError] {
+        $if (handle >= $cslf.handle_pos.len() || $cslf.handle_pos[handle] == DSA_NIL_U64) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_STALE_HANDLE);
+        }
+        $var: uint64 idx <- $cslf.handle_pos[handle];
+        $if (!$cslf.is_max && new_val > $cslf.data[idx].val) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_KEY_INCREASE);
+        }
+        $cslf.data[idx].val <- new_val;
+        $cslf._sift_up(idx);
+        $cslf._sift_down($cslf.handle_pos[handle]);
+        $ret Result[void, TreeContainerError]::Ok(void);
+    }
+}
+
+# ============================================================================
+# SECTION 5: MinMaxHeap[T, Cmp] (Even-Min / Odd-Max Trickle Heap)
+# ============================================================================
+
+$struct: MinMaxHeap[T, Cmp] {
+    $list[T] data;
+}
+
+$impl: MinMaxHeap[T, Cmp] {
+    $fn: new() -> MinMaxHeap[T, Cmp] {
+        $ret MinMaxHeap[T, Cmp] { data: [] };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.data.len();
+    }
+
+    $mtd: _is_min_level(idx: uint64) -> bool {
+        $ret (_ah_floor_log2(idx + 1) & 1) == 0;
+    }
+
+    $mtd: _swap(i: uint64, j: uint64) -> void {
+        $var: T tmp <- $cslf.data[i];
+        $cslf.data[i] <- $cslf.data[j];
+        $cslf.data[j] <- tmp;
+    }
+
+    $mtd: _bubble_up_min(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $while (idx >= 3) {
+            $var: uint64 gp <- (idx - 3) / 4;
+            $if ($cslf.data[idx] < $cslf.data[gp]) {
+                $cslf._swap(idx, gp);
+                idx <- gp;
+            } $else {
+                $ret;
+            }
+        }
+    }
+
+    $mtd: _bubble_up_max(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $while (idx >= 3) {
+            $var: uint64 gp <- (idx - 3) / 4;
+            $if ($cslf.data[idx] > $cslf.data[gp]) {
+                $cslf._swap(idx, gp);
+                idx <- gp;
+            } $else {
+                $ret;
+            }
+        }
+    }
+
+    $mtd: _bubble_up(idx: uint64) -> void {
+        $if (idx == 0) { $ret; }
+        $var: uint64 p <- (idx - 1) >> 1;
+        $if ($cslf._is_min_level(idx)) {
+            $if ($cslf.data[idx] > $cslf.data[p]) {
+                $cslf._swap(idx, p);
+                $cslf._bubble_up_max(p);
+            } $else {
+                $cslf._bubble_up_min(idx);
+            }
+        } $else {
+            $if ($cslf.data[idx] < $cslf.data[p]) {
+                $cslf._swap(idx, p);
+                $cslf._bubble_up_min(p);
+            } $else {
+                $cslf._bubble_up_max(idx);
+            }
+        }
+    }
+
+    $mtd: _trickle_down_min(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $var: uint64 n <- $cslf.data.len();
+        $while (true) {
+            $var: uint64 l <- 2 * idx + 1;
+            $if (l >= n) { $ret; }
+            $var: uint64 m <- l;
+            $var: bool m_is_gc <- false;
+            $var: uint64 r <- l + 1;
+            $if (r < n && $cslf.data[r] < $cslf.data[m]) { m <- r; }
+            $var: uint64 gc0 <- 4 * idx + 3;
+            $var: uint64 k <- 0;
+            $while (k < 4 && gc0 + k < n) {
+                $var: uint64 g <- gc0 + k;
+                $if ($cslf.data[g] < $cslf.data[m]) {
+                    m <- g;
+                    m_is_gc <- true;
+                }
+                k <- k + 1;
+            }
+            $if (m_is_gc) {
+                $if ($cslf.data[m] < $cslf.data[idx]) {
+                    $cslf._swap(m, idx);
+                    $var: uint64 mp <- (m - 1) >> 1;
+                    $if ($cslf.data[m] > $cslf.data[mp]) {
+                        $cslf._swap(m, mp);
+                    }
+                    idx <- m;
+                } $else {
+                    $ret;
+                }
+            } $else {
+                $if ($cslf.data[m] < $cslf.data[idx]) {
+                    $cslf._swap(m, idx);
+                }
+                $ret;
+            }
+        }
+    }
+
+    $mtd: _trickle_down_max(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $var: uint64 n <- $cslf.data.len();
+        $while (true) {
+            $var: uint64 l <- 2 * idx + 1;
+            $if (l >= n) { $ret; }
+            $var: uint64 m <- l;
+            $var: bool m_is_gc <- false;
+            $var: uint64 r <- l + 1;
+            $if (r < n && $cslf.data[r] > $cslf.data[m]) { m <- r; }
+            $var: uint64 gc0 <- 4 * idx + 3;
+            $var: uint64 k <- 0;
+            $while (k < 4 && gc0 + k < n) {
+                $var: uint64 g <- gc0 + k;
+                $if ($cslf.data[g] > $cslf.data[m]) {
+                    m <- g;
+                    m_is_gc <- true;
+                }
+                k <- k + 1;
+            }
+            $if (m_is_gc) {
+                $if ($cslf.data[m] > $cslf.data[idx]) {
+                    $cslf._swap(m, idx);
+                    $var: uint64 mp <- (m - 1) >> 1;
+                    $if ($cslf.data[m] < $cslf.data[mp]) {
+                        $cslf._swap(m, mp);
+                    }
+                    idx <- m;
+                } $else {
+                    $ret;
+                }
+            } $else {
+                $if ($cslf.data[m] > $cslf.data[idx]) {
+                    $cslf._swap(m, idx);
+                }
+                $ret;
+            }
+        }
+    }
+
+    $mtd: push(val: T) -> void {
+        $cslf.data.push(val);
+        $cslf._bubble_up($cslf.data.len() - 1);
+    }
+
+    $mtd: peek_min() -> Option[T] {
+        $if ($cslf.data.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.data[0]);
+    }
+
+    $mtd: _max_idx() -> uint64 {
+        $var: uint64 n <- $cslf.data.len();
+        $if (n <= 1) { $ret 0; }
+        $if (n == 2) { $ret 1; }
+        $if ($cslf.data[1] >= $cslf.data[2]) { $ret 1; }
+        $ret 2;
+    }
+
+    $mtd: peek_max() -> Option[T] {
+        $if ($cslf.data.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.data[$cslf._max_idx()]);
+    }
+
+    $mtd: pop_min() -> Result[T, DataStructureError] {
+        $var: uint64 n <- $cslf.data.len();
+        $if (n == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: T out <- $cslf.data[0];
+        $var: T last <- $cslf.data[n - 1];
+        $cslf.data.pop();
+        $if (n > 1) {
+            $cslf.data[0] <- last;
+            $cslf._trickle_down_min(0);
+        }
+        $ret Result[T, DataStructureError]::Ok(out);
+    }
+
+    $mtd: pop_max() -> Result[T, DataStructureError] {
+        $var: uint64 n <- $cslf.data.len();
+        $if (n == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 mi <- $cslf._max_idx();
+        $var: T out <- $cslf.data[mi];
+        $var: T last <- $cslf.data[n - 1];
+        $cslf.data.pop();
+        $if (mi < $cslf.data.len()) {
+            $cslf.data[mi] <- last;
+            $cslf._trickle_down_max(mi);
+        }
+        $ret Result[T, DataStructureError]::Ok(out);
+    }
+}
+
+# ============================================================================
+# SECTION 6: Deap[T, Cmp] (Twin Min/Max Correspondence Heap)
+# ============================================================================
+
+$struct: Deap[T, Cmp] {
+    $list[Option[T]] slots;
+    uint64           size_len;
+}
+
+$impl: Deap[T, Cmp] {
+    $fn: new() -> Deap[T, Cmp] {
+        # slots[0] unused, slots[1] is virtual empty deap root, min-heap starts at 2, max-heap at 3
+        $var: $list[Option[T]] s <- [Option[T]::None, Option[T]::None];
+        $ret Deap[T, Cmp] { slots: s, size_len: 0 };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _slot_lt(i: uint64, j: uint64) -> bool {
+        $match: $cslf.slots[i] {
+            Option[T]::Some(a) => {
+                $match: $cslf.slots[j] {
+                    Option[T]::Some(b) => { $ret a < b; },
+                    Option[T]::None => { $ret false; }
+                }
+            },
+            Option[T]::None => { $ret false; }
+        }
+    }
+
+    $mtd: _slot_gt(i: uint64, j: uint64) -> bool {
+        $ret $cslf._slot_lt(j, i);
+    }
+
+    $mtd: _val_lt_slot(val: T, idx: uint64) -> bool {
+        $match: $cslf.slots[idx] {
+            Option[T]::Some(b) => { $ret val < b; },
+            Option[T]::None => { $ret false; }
+        }
+    }
+
+    $mtd: _val_gt_slot(val: T, idx: uint64) -> bool {
+        $match: $cslf.slots[idx] {
+            Option[T]::Some(b) => { $ret val > b; },
+            Option[T]::None => { $ret false; }
+        }
+    }
+
+    $mtd: _in_max_heap(idx: uint64) -> bool {
+        $var: uint64 k <- _ah_msb_pow2(idx);
+        $var: uint64 half <- k >> 1;
+        $ret (idx & half) != 0;
+    }
+
+    $mtd: _max_partner(min_idx: uint64) -> uint64 {
+        $var: uint64 last <- $cslf.size_len + 1;
+        $var: uint64 k <- _ah_msb_pow2(min_idx);
+        $var: uint64 j <- min_idx + (k >> 1);
+        $if (j > last) { j <- j >> 1; }
+        $ret j;
+    }
+
+    $mtd: _min_partner(max_idx: uint64) -> uint64 {
+        $var: uint64 k <- _ah_msb_pow2(max_idx);
+        $ret max_idx - (k >> 1);
+    }
+
+    $mtd: _bubble_min(idx_in: uint64, val: T) -> void {
+        $var: uint64 idx <- idx_in;
+        $while (idx > 2) {
+            $var: uint64 p <- idx >> 1;
+            $if ($cslf._val_lt_slot(val, p)) {
+                $cslf.slots[idx] <- $cslf.slots[p];
+                idx <- p;
+            } $else {
+                $cslf.slots[idx] <- Option[T]::Some(val);
+                $ret;
+            }
+        }
+        $cslf.slots[idx] <- Option[T]::Some(val);
+    }
+
+    $mtd: _bubble_max(idx_in: uint64, val: T) -> void {
+        $var: uint64 idx <- idx_in;
+        $while (idx > 3) {
+            $var: uint64 p <- idx >> 1;
+            $if ($cslf._val_gt_slot(val, p)) {
+                $cslf.slots[idx] <- $cslf.slots[p];
+                idx <- p;
+            } $else {
+                $cslf.slots[idx] <- Option[T]::Some(val);
+                $ret;
+            }
+        }
+        $cslf.slots[idx] <- Option[T]::Some(val);
+    }
+
+    $mtd: _insert_at(pos: uint64, val: T) -> void {
+        $if (pos == 2 && $cslf.size_len == 1) {
+            $cslf.slots[2] <- Option[T]::Some(val);
+            $ret;
+        }
+        $if ($cslf._in_max_heap(pos)) {
+            $var: uint64 i <- $cslf._min_partner(pos);
+            $if ($cslf._val_lt_slot(val, i)) {
+                $cslf.slots[pos] <- $cslf.slots[i];
+                $cslf._bubble_min(i, val);
+            } $else {
+                $cslf._bubble_max(pos, val);
+            }
+        } $else {
+            $var: uint64 j <- $cslf._max_partner(pos);
+            $if (j >= 3 && j <= ($cslf.size_len + 1) && $cslf._val_gt_slot(val, j)) {
+                $cslf.slots[pos] <- $cslf.slots[j];
+                $cslf._bubble_max(j, val);
+            } $else {
+                $cslf._bubble_min(pos, val);
+            }
+        }
+    }
+
+    $mtd: push(val: T) -> void {
+        $cslf.size_len <- $cslf.size_len + 1;
+        $var: uint64 pos <- $cslf.size_len + 1;
+        $cslf.slots.push(Option[T]::Some(val));
+        $cslf._insert_at(pos, val);
+    }
+
+    $mtd: peek_min() -> Option[T] {
+        $if ($cslf.size_len == 0) { $ret Option[T]::None; }
+        $ret $cslf.slots[2];
+    }
+
+    $mtd: peek_max() -> Option[T] {
+        $if ($cslf.size_len == 0) { $ret Option[T]::None; }
+        $if ($cslf.size_len == 1) { $ret $cslf.slots[2]; }
+        $ret $cslf.slots[3];
+    }
+
+    $mtd: pop_min() -> Result[T, DataStructureError] {
+        $if ($cslf.size_len == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: Option[T] out_opt <- $cslf.slots[2];
+        $var: uint64 last_idx <- $cslf.size_len + 1;
+        $var: Option[T] last_opt <- $cslf.slots[last_idx];
+        $cslf.slots.pop();
+        $cslf.size_len <- $cslf.size_len - 1;
+        $match: out_opt {
+            Option[T]::None => {
+                $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+            },
+            Option[T]::Some(out) => {
+                $if ($cslf.size_len == 0) {
+                    $ret Result[T, DataStructureError]::Ok(out);
+                }
+                $match: last_opt {
+                    Option[T]::None => {
+                        $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+                    },
+                    Option[T]::Some(x) => {
+                        $var: uint64 new_last <- $cslf.size_len + 1;
+                        $var: uint64 pos <- 2;
+                        $while ((2 * pos) <= new_last) {
+                            $var: uint64 lc <- 2 * pos;
+                            $var: uint64 rc <- lc + 1;
+                            $var: uint64 sm <- lc;
+                            $if (rc <= new_last && $cslf._slot_lt(rc, lc)) {
+                                sm <- rc;
+                            }
+                            $cslf.slots[pos] <- $cslf.slots[sm];
+                            pos <- sm;
+                        }
+                        # Compare x against max partner
+                        $var: uint64 j <- $cslf._max_partner(pos);
+                        $if (j >= 3 && j <= new_last && $cslf._val_gt_slot(x, j)) {
+                            $cslf.slots[pos] <- $cslf.slots[j];
+                            $cslf._bubble_max(j, x);
+                        } $else {
+                            $cslf._bubble_min(pos, x);
+                        }
+                        $ret Result[T, DataStructureError]::Ok(out);
+                    }
+                }
+            }
+        }
+    }
+
+    $mtd: pop_max() -> Result[T, DataStructureError] {
+        $if ($cslf.size_len == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $if ($cslf.size_len == 1) {
+            $var: Option[T] single_opt <- $cslf.slots[2];
+            $cslf.slots.pop();
+            $cslf.size_len <- 0;
+            $match: single_opt {
+                Option[T]::Some(out) => { $ret Result[T, DataStructureError]::Ok(out); },
+                Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+            }
+        }
+        $var: Option[T] out_opt <- $cslf.slots[3];
+        $var: uint64 last_idx <- $cslf.size_len + 1;
+        $var: Option[T] last_opt <- $cslf.slots[last_idx];
+        $cslf.slots.pop();
+        $cslf.size_len <- $cslf.size_len - 1;
+        $match: out_opt {
+            Option[T]::None => {
+                $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+            },
+            Option[T]::Some(out) => {
+                $match: last_opt {
+                    Option[T]::None => {
+                        $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+                    },
+                    Option[T]::Some(x) => {
+                        $if ($cslf.size_len == 1) {
+                            $cslf.slots[2] <- Option[T]::Some(x);
+                            $ret Result[T, DataStructureError]::Ok(out);
+                        }
+                        $var: uint64 new_last <- $cslf.size_len + 1;
+                        $var: uint64 pos <- 3;
+                        $while ((2 * pos) <= new_last) {
+                            $var: uint64 lc <- 2 * pos;
+                            $var: uint64 rc <- lc + 1;
+                            $var: uint64 lg <- lc;
+                            $if (rc <= new_last && $cslf._slot_gt(rc, lc)) {
+                                lg <- rc;
+                            }
+                            $cslf.slots[pos] <- $cslf.slots[lg];
+                            pos <- lg;
+                        }
+                        # Partner in min-heap (or one of partner's children) may hold a larger value than x
+                        $var: uint64 i <- $cslf._min_partner(pos);
+                        $var: uint64 best_min <- i;
+                        $if ((2 * i) <= new_last && $cslf._slot_gt(2 * i, best_min)) {
+                            best_min <- 2 * i;
+                        }
+                        $if ((2 * i + 1) <= new_last && $cslf._slot_gt(2 * i + 1, best_min)) {
+                            best_min <- 2 * i + 1;
+                        }
+                        $if ($cslf._val_lt_slot(x, best_min)) {
+                            $cslf.slots[pos] <- $cslf.slots[best_min];
+                            $cslf._bubble_min(best_min, x);
+                        } $else {
+                            $cslf._bubble_max(pos, x);
+                        }
+                        $ret Result[T, DataStructureError]::Ok(out);
+                    }
+                }
+            }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 7: SMOKE TEST
+# ============================================================================
+
+$fn: heap_array_smoke_test() -> bool {
+    # 1. BinaryHeap
+    $var: BinaryHeap[int64, uint8] bh <- BinaryHeap[int64, uint8]::from_vec([9, 3, 7, 1, 5], false);
+    bh.push(2);
+    $var: bool bh_ok <- (bh.len() == 6) && (!bh.is_empty());
+    $match: bh.replace(4) {
+        Result[int64, DataStructureError]::Ok(v) => { bh_ok <- bh_ok && (v == 1); },
+        Result[int64, DataStructureError]::Err(_) => { $ret false; }
+    }
+    $match: bh.pop() {
+        Result[int64, DataStructureError]::Ok(v) => { bh_ok <- bh_ok && (v == 2); },
+        Result[int64, DataStructureError]::Err(_) => { $ret false; }
+    }
+
+    # 2. IndexedBinaryHeap
+    $var: IndexedBinaryHeap[int64, uint8] ibh <- IndexedBinaryHeap[int64, uint8]::new(8, false);
+    ibh.insert_id(0, 50);
+    ibh.insert_id(1, 30);
+    ibh.insert_id(2, 40);
+    ibh.decrease_key(0, 10);
+    ibh.increase_key(1, 60);
+    ibh.remove_id(2);
+    $var: bool ibh_ok <- (ibh.len() == 2) && ibh.contains_id(0) && (!ibh.contains_id(2));
+    $match: ibh.pop_min() {
+        Result[$tuple[uint64, int64], TreeContainerError]::Ok(p) => { ibh_ok <- ibh_ok && (p.0 == 0) && (p.1 == 10); },
+        Result[$tuple[uint64, int64], TreeContainerError]::Err(_) => { $ret false; }
+    }
+
+    # 3. DAryHeap
+    $var: DAryHeap[int64, uint8, uint8] dh <- DAryHeap[int64, uint8, uint8]::new(4, false);
+    $var: uint64 dh0 <- dh.push(25);
+    dh.push(15);
+    dh.push(35);
+    dh.decrease_key(dh0, 5);
+    $var: bool dh_ok <- (dh.len() == 3);
+    $match: dh.pop() {
+        Result[int64, DataStructureError]::Ok(v) => { dh_ok <- dh_ok && (v == 5); },
+        Result[int64, DataStructureError]::Err(_) => { $ret false; }
+    }
+
+    # 4. MinMaxHeap
+    $var: MinMaxHeap[int64, uint8] mm <- MinMaxHeap[int64, uint8]::new();
+    mm.push(40);
+    mm.push(10);
+    mm.push(70);
+    mm.push(20);
+    mm.push(90);
+    $var: bool mm_ok <- (mm.len() == 5);
+    $match: mm.pop_min() {
+        Result[int64, DataStructureError]::Ok(v) => { mm_ok <- mm_ok && (v == 10); },
+        Result[int64, DataStructureError]::Err(_) => { $ret false; }
+    }
+    $match: mm.pop_max() {
+        Result[int64, DataStructureError]::Ok(v) => { mm_ok <- mm_ok && (v == 90); },
+        Result[int64, DataStructureError]::Err(_) => { $ret false; }
+    }
+
+    # 5. Deap
+    $var: Deap[int64, uint8] dp <- Deap[int64, uint8]::new();
+    dp.push(30);
+    dp.push(5);
+    dp.push(80);
+    dp.push(15);
+    dp.push(50);
+    $var: bool dp_ok <- (dp.len() == 5);
+    $match: dp.pop_min() {
+        Result[int64, DataStructureError]::Ok(v) => { dp_ok <- dp_ok && (v == 5); },
+        Result[int64, DataStructureError]::Err(_) => { $ret false; }
+    }
+    $match: dp.pop_max() {
+        Result[int64, DataStructureError]::Ok(v) => { dp_ok <- dp_ok && (v == 80); },
+        Result[int64, DataStructureError]::Err(_) => { $ret false; }
+    }
+
+    $ret bh_ok && ibh_ok && dh_ok && mm_ok && dp_ok;
+}
+
+$export: $all;

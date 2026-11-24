@@ -1,0 +1,2074 @@
+$lang: 6;
+# ============================================================================
+# VETRA JAVA EXTENDED ECOSYSTEM CONTAINERS (ds/ecosystem/java_ecosystem_ext.vtra)
+# JDK java.util.concurrent & specialized java.util, Guava Graph/Bloom/Cache,
+# HPPC, LMAX Disruptor, JCTools, RoaringBitmap, PCollections, Vavr, JGraphT,
+# and Eclipse Collections extended parity.
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS & SHARED CORES (_je_ / _Je* PRIVATE)
+# ============================================================================
+
+$fn: _je_min_u64(a: uint64, b: uint64) -> uint64 {
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn: _je_max_u64(a: uint64, b: uint64) -> uint64 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$fn: _je_popcnt_u64(x: uint64) -> uint64 {
+    $var: uint64 v <- x;
+    $var: uint64 c <- 0;
+    $while (v != 0) {
+        v <- v & (v - 1);
+        c <- c + 1;
+    }
+    $ret c;
+}
+
+$fn: _je_lb[K](arr: &$list[K], k: K) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- arr.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (arr[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn: _je_ins_at[T](arr: &$list[T], pos: uint64, val: T) -> void {
+    arr.push(val);
+    $var: uint64 i <- arr.len() - 1;
+    $while (i > pos) {
+        arr[i] <- arr[i - 1];
+        i <- i - 1;
+    }
+    arr[pos] <- val;
+}
+
+$fn: _je_del_at[T](arr: &$list[T], pos: uint64) -> void {
+    $var: uint64 i <- pos;
+    $var: uint64 last <- arr.len() - 1;
+    $while (i < last) {
+        arr[i] <- arr[i + 1];
+        i <- i + 1;
+    }
+    arr.pop();
+}
+
+# --- Shared Internal Arena Chained Hash Core (_JeHashCore) ---
+
+$struct: _JeHashNode[K, V] {
+    K      key;
+    V      val;
+    uint64 hv;
+    uint64 next;
+    bool   active;
+}
+
+$struct: _JeHashCore[K, V] {
+    $list[_JeHashNode[K, V]] nodes;
+    $list[uint64]            buckets;
+    uint64                   free_head;
+    uint64                   count_len;
+    SplitMix64Hasher         hasher;
+}
+
+$impl: _JeHashCore[K, V] {
+    $fn: new(init_bk: uint64 = 16) -> _JeHashCore[K, V] {
+        $var: uint64 cap <- dsa_next_pow2_u64(init_bk);
+        $if (cap < 16) { cap <- 16; }
+        $var: $list[uint64] bk <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { bk.push(DSA_NIL_U64); i <- i + 1; }
+        $ret _JeHashCore[K, V] {
+            nodes: [], buckets: bk, free_head: DSA_NIL_U64, count_len: 0,
+            hasher: SplitMix64Hasher::new(0x94D049BB133111EB)
+        };
+    }
+
+    $mtd: _rehash(new_cap: uint64) -> void {
+        $var: uint64 cap <- dsa_next_pow2_u64(new_cap);
+        $if (cap < 16) { cap <- 16; }
+        $var: $list[uint64] bk <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { bk.push(DSA_NIL_U64); i <- i + 1; }
+        $var: uint64 mask <- cap - 1;
+        i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $if ($cslf.nodes[i].active) {
+                $var: uint64 b <- $cslf.nodes[i].hv & mask;
+                $cslf.nodes[i].next <- bk[b];
+                bk[b] <- i;
+            }
+            i <- i + 1;
+        }
+        $cslf.buckets <- bk;
+    }
+
+    $mtd: _alloc_node(k: K, v: V, hv: uint64, nxt: uint64) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[idx].next;
+            $cslf.nodes[idx] <- _JeHashNode[K, V] { key: k, val: v, hv: hv, next: nxt, active: true };
+            $ret idx;
+        }
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_JeHashNode[K, V] { key: k, val: v, hv: hv, next: nxt, active: true });
+        $ret idx;
+    }
+
+    $mtd: put(k: K, v: V) -> Option[V] {
+        $if (($cslf.count_len + 1) * 4 >= $cslf.buckets.len() * 3) {
+            $cslf._rehash($cslf.buckets.len() * 2);
+        }
+        $var: uint64 hv <- $cslf.hasher.hash_u64(k as uint64);
+        $var: uint64 b <- hv & ($cslf.buckets.len() - 1);
+        $var: uint64 cur <- $cslf.buckets[b];
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].key == k) {
+                $var: V old <- $cslf.nodes[cur].val;
+                $cslf.nodes[cur].val <- v;
+                $ret Option::Some(old);
+            }
+            cur <- $cslf.nodes[cur].next;
+        }
+        $var: uint64 idx <- $cslf._alloc_node(k, v, hv, $cslf.buckets[b]);
+        $cslf.buckets[b] <- idx;
+        $cslf.count_len <- $cslf.count_len + 1;
+        $ret Option::None;
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(k as uint64);
+        $var: uint64 b <- hv & ($cslf.buckets.len() - 1);
+        $var: uint64 cur <- $cslf.buckets[b];
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].key == k) { $ret Option::Some($cslf.nodes[cur].val); }
+            cur <- $cslf.nodes[cur].next;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: contains(k: K) -> bool {
+        $match: $cslf.get(k) {
+            Option::Some(_) => { $ret true; },
+            Option::None => { $ret false; }
+        }
+    }
+
+    $mtd: remove(k: K) -> Option[V] {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(k as uint64);
+        $var: uint64 b <- hv & ($cslf.buckets.len() - 1);
+        $var: uint64 prev <- DSA_NIL_U64;
+        $var: uint64 cur <- $cslf.buckets[b];
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].key == k) {
+                $var: V old <- $cslf.nodes[cur].val;
+                $var: uint64 nxt <- $cslf.nodes[cur].next;
+                $if (prev == DSA_NIL_U64) { $cslf.buckets[b] <- nxt; }
+                $else { $cslf.nodes[prev].next <- nxt; }
+                $cslf.nodes[cur].active <- false;
+                $cslf.nodes[cur].next <- $cslf.free_head;
+                $cslf.free_head <- cur;
+                $cslf.count_len <- $cslf.count_len - 1;
+                $ret Option::Some(old);
+            }
+            prev <- cur;
+            cur <- $cslf.nodes[cur].next;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+}
+
+# ============================================================================
+# SECTION 2: JDK java.util.concurrent & SPECIALIZED java.util
+# ============================================================================
+
+# --- 2.1 JdkConcurrentHashMap (java.util.concurrent.ConcurrentHashMap striped bins) ---
+
+$struct: JdkConcurrentHashMap[K, V] {
+    $list[_JeHashCore[K, V]] stripes;
+    $list[uint64]            stripe_locks;
+    uint64                   stripe_mask;
+    SplitMix64Hasher         hasher;
+}
+
+$impl: JdkConcurrentHashMap[K, V] {
+    $fn: new(concurrency_level: uint64 = 16) -> JdkConcurrentHashMap[K, V] {
+        $var: uint64 n <- dsa_next_pow2_u64(concurrency_level);
+        $if (n < 4) { n <- 4; }
+        $var: $list[_JeHashCore[K, V]] st <- [];
+        $var: $list[uint64] lk <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { st.push(_JeHashCore[K, V]::new(16)); lk.push(0); i <- i + 1; }
+        $ret JdkConcurrentHashMap[K, V] {
+            stripes: st, stripe_locks: lk, stripe_mask: n - 1,
+            hasher: SplitMix64Hasher::new(0xBF58476D1CE4E5B9)
+        };
+    }
+
+    $mtd: _stripe(k: K) -> uint64 {
+        $ret ($cslf.hasher.hash_u64(k as uint64) >> 16) & $cslf.stripe_mask;
+    }
+
+    $mtd: put(k: K, v: V) -> Option[V] {
+        $var: uint64 s <- $cslf._stripe(k);
+        $cslf.stripe_locks[s] <- $cslf.stripe_locks[s] + 1;
+        $ret $cslf.stripes[s].put(k, v);
+    }
+
+    $mtd: put_if_absent(k: K, v: V) -> Option[V] {
+        $var: uint64 s <- $cslf._stripe(k);
+        $match: $cslf.stripes[s].get(k) {
+            Option::Some(existing) => { $ret Option::Some(existing); },
+            Option::None => {
+                $cslf.stripe_locks[s] <- $cslf.stripe_locks[s] + 1;
+                $cslf.stripes[s].put(k, v);
+                $ret Option::None;
+            }
+        }
+    }
+
+    $mtd: get(k: K) -> Option[V] { $ret $cslf.stripes[$cslf._stripe(k)].get(k); }
+
+    $mtd: remove(k: K) -> Option[V] {
+        $var: uint64 s <- $cslf._stripe(k);
+        $cslf.stripe_locks[s] <- $cslf.stripe_locks[s] + 1;
+        $ret $cslf.stripes[s].remove(k);
+    }
+
+    $mtd: size() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.stripes.len()) { total <- total + $cslf.stripes[i].len(); i <- i + 1; }
+        $ret total;
+    }
+}
+
+# --- 2.2 JdkConcurrentSkipListMap (java.util.concurrent.ConcurrentSkipListMap) ---
+
+$struct: _JeSkipNode[K, V] {
+    K             key;
+    V             val;
+    $list[uint64] nexts;
+    bool          deleted;
+}
+
+$struct: JdkConcurrentSkipListMap[K, V] {
+    $list[_JeSkipNode[K, V]] pool;
+    uint64                   head;
+    uint32                   max_lvl;
+    uint32                   cur_lvl;
+    uint64                   count_len;
+    SplitMix64Hasher         rng;
+}
+
+$impl: JdkConcurrentSkipListMap[K, V] {
+    $fn: new(zero_k: K, zero_v: V, max_lvl: uint32 = 16) -> JdkConcurrentSkipListMap[K, V] {
+        $var: $list[uint64] nx <- [];
+        $var: uint32 i <- 0;
+        $while (i < max_lvl) { nx.push(DSA_NIL_U64); i <- i + 1; }
+        $var: $list[_JeSkipNode[K, V]] p <- [_JeSkipNode[K, V] {
+            key: zero_k, val: zero_v, nexts: nx, deleted: false
+        }];
+        $ret JdkConcurrentSkipListMap[K, V] {
+            pool: p, head: 0, max_lvl: max_lvl, cur_lvl: 1, count_len: 0,
+            rng: SplitMix64Hasher::new(0x369DEA0F31A53F85)
+        };
+    }
+
+    $mtd: _rand_level() -> uint32 {
+        $var: uint32 lvl <- 1;
+        $while (lvl < $cslf.max_lvl && ($cslf.rng.next_u64() & 1) == 0) {
+            lvl <- lvl + 1;
+        }
+        $ret lvl;
+    }
+
+    $mtd: put(k: K, v: V) -> Option[V] {
+        $var: $list[uint64] update <- [];
+        $var: uint32 i <- 0;
+        $while (i < $cslf.max_lvl) { update.push($cslf.head); i <- i + 1; }
+        $var: uint64 cur <- $cslf.head;
+        $var: uint32 lvl <- $cslf.cur_lvl;
+        $while (lvl > 0) {
+            lvl <- lvl - 1;
+            $var: uint64 nxt <- $cslf.pool[cur].nexts[lvl as uint64];
+            $while (nxt != DSA_NIL_U64 && $cslf.pool[nxt].key < k) {
+                cur <- nxt;
+                nxt <- $cslf.pool[cur].nexts[lvl as uint64];
+            }
+            update[lvl as uint64] <- cur;
+        }
+        $var: uint64 cand <- $cslf.pool[cur].nexts[0];
+        $if (cand != DSA_NIL_U64 && $cslf.pool[cand].key == k) {
+            $var: V old <- $cslf.pool[cand].val;
+            $cslf.pool[cand].val <- v;
+            $ret Option::Some(old);
+        }
+        $var: uint32 nl <- $cslf._rand_level();
+        $if (nl > $cslf.cur_lvl) { $cslf.cur_lvl <- nl; }
+        $var: $list[uint64] nnx <- [];
+        i <- 0;
+        $while (i < nl) { nnx.push(DSA_NIL_U64); i <- i + 1; }
+        $var: uint64 id <- $cslf.pool.len();
+        $cslf.pool.push(_JeSkipNode[K, V] { key: k, val: v, nexts: nnx, deleted: false });
+        i <- 0;
+        $while (i < nl) {
+            $var: uint64 p <- update[i as uint64];
+            $cslf.pool[id].nexts[i as uint64] <- $cslf.pool[p].nexts[i as uint64];
+            $cslf.pool[p].nexts[i as uint64] <- id;
+            i <- i + 1;
+        }
+        $cslf.count_len <- $cslf.count_len + 1;
+        $ret Option::None;
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $var: uint64 cur <- $cslf.head;
+        $var: uint32 lvl <- $cslf.cur_lvl;
+        $while (lvl > 0) {
+            lvl <- lvl - 1;
+            $var: uint64 nxt <- $cslf.pool[cur].nexts[lvl as uint64];
+            $while (nxt != DSA_NIL_U64 && $cslf.pool[nxt].key < k) {
+                cur <- nxt;
+                nxt <- $cslf.pool[cur].nexts[lvl as uint64];
+            }
+        }
+        $var: uint64 cand <- $cslf.pool[cur].nexts[0];
+        $if (cand != DSA_NIL_U64 && $cslf.pool[cand].key == k) {
+            $ret Option::Some($cslf.pool[cand].val);
+        }
+        $ret Option::None;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.count_len; }
+}
+
+# --- 2.3 JdkConcurrentSkipListSet (java.util.concurrent.ConcurrentSkipListSet) ---
+
+$struct: JdkConcurrentSkipListSet[K] {
+    JdkConcurrentSkipListMap[K, bool] inner;
+}
+
+$impl: JdkConcurrentSkipListSet[K] {
+    $fn: new(zero_k: K) -> JdkConcurrentSkipListSet[K] {
+        $ret JdkConcurrentSkipListSet[K] { inner: JdkConcurrentSkipListMap[K, bool]::new(zero_k, false, 16) };
+    }
+
+    $mtd: add(k: K) -> bool {
+        $match: $cslf.inner.put(k, true) {
+            Option::Some(_) => { $ret false; },
+            Option::None => { $ret true; }
+        }
+    }
+
+    $mtd: contains(k: K) -> bool {
+        $match: $cslf.inner.get(k) {
+            Option::Some(_) => { $ret true; },
+            Option::None => { $ret false; }
+        }
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.inner.size(); }
+}
+
+# --- 2.4 JdkCopyOnWriteArrayList (java.util.concurrent.CopyOnWriteArrayList) ---
+
+$struct: JdkCopyOnWriteArrayList[T] {
+    $list[T] snapshot;
+    uint64   version;
+}
+
+$impl: JdkCopyOnWriteArrayList[T] {
+    $fn: new() -> JdkCopyOnWriteArrayList[T] {
+        $ret JdkCopyOnWriteArrayList[T] { snapshot: [], version: 0 };
+    }
+
+    $mtd: add(val: T) -> bool {
+        $var: $list[T] next_snap <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.snapshot.len()) { next_snap.push($cslf.snapshot[i]); i <- i + 1; }
+        next_snap.push(val);
+        $cslf.snapshot <- next_snap;
+        $cslf.version <- $cslf.version + 1;
+        $ret true;
+    }
+
+    $mtd: get(idx: uint64) -> Option[T] {
+        $if (idx >= $cslf.snapshot.len()) { $ret Option::None; }
+        $ret Option::Some($cslf.snapshot[idx]);
+    }
+
+    $mtd: remove_at(idx: uint64) -> Option[T] {
+        $if (idx >= $cslf.snapshot.len()) { $ret Option::None; }
+        $var: T removed <- $cslf.snapshot[idx];
+        $var: $list[T] next_snap <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.snapshot.len()) {
+            $if (i != idx) { next_snap.push($cslf.snapshot[i]); }
+            i <- i + 1;
+        }
+        $cslf.snapshot <- next_snap;
+        $cslf.version <- $cslf.version + 1;
+        $ret Option::Some(removed);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.snapshot.len(); }
+}
+
+# --- 2.5 JdkCopyOnWriteArraySet (java.util.concurrent.CopyOnWriteArraySet) ---
+
+$struct: JdkCopyOnWriteArraySet[T] {
+    JdkCopyOnWriteArrayList[T] list;
+}
+
+$impl: JdkCopyOnWriteArraySet[T] {
+    $fn: new() -> JdkCopyOnWriteArraySet[T] {
+        $ret JdkCopyOnWriteArraySet[T] { list: JdkCopyOnWriteArrayList[T]::new() };
+    }
+
+    $mtd: contains(val: T) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.list.snapshot.len()) {
+            $if ($cslf.list.snapshot[i] == val) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: add(val: T) -> bool {
+        $if ($cslf.contains(val)) { $ret false; }
+        $ret $cslf.list.add(val);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.list.size(); }
+}
+
+# --- 2.6 JdkConcurrentLinkedQueue (java.util.concurrent.ConcurrentLinkedQueue) ---
+
+$struct: _JeClqNode[T] {
+    T      item;
+    uint64 next;
+}
+
+$struct: JdkConcurrentLinkedQueue[T] {
+    $list[_JeClqNode[T]] pool;
+    uint64               head;
+    uint64               tail;
+    uint64               count_len;
+}
+
+$impl: JdkConcurrentLinkedQueue[T] {
+    $fn: new(sentinel: T) -> JdkConcurrentLinkedQueue[T] {
+        $var: $list[_JeClqNode[T]] p <- [_JeClqNode[T] { item: sentinel, next: DSA_NIL_U64 }];
+        $ret JdkConcurrentLinkedQueue[T] { pool: p, head: 0, tail: 0, count_len: 0 };
+    }
+
+    $mtd: offer(val: T) -> bool {
+        $var: uint64 id <- $cslf.pool.len();
+        $cslf.pool.push(_JeClqNode[T] { item: val, next: DSA_NIL_U64 });
+        $cslf.pool[$cslf.tail].next <- id;
+        $cslf.tail <- id;
+        $cslf.count_len <- $cslf.count_len + 1;
+        $ret true;
+    }
+
+    $mtd: poll() -> Option[T] {
+        $var: uint64 nxt <- $cslf.pool[$cslf.head].next;
+        $if (nxt == DSA_NIL_U64) { $ret Option::None; }
+        $var: T out <- $cslf.pool[nxt].item;
+        $cslf.head <- nxt;
+        $cslf.count_len <- $cslf.count_len - 1;
+        $ret Option::Some(out);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.count_len; }
+}
+
+# --- 2.7 JdkConcurrentLinkedDeque (java.util.concurrent.ConcurrentLinkedDeque) ---
+
+$struct: _JeCldNode[T] {
+    T      item;
+    uint64 prev;
+    uint64 next;
+}
+
+$struct: JdkConcurrentLinkedDeque[T] {
+    $list[_JeCldNode[T]] pool;
+    uint64               head;
+    uint64               tail;
+    uint64               count_len;
+}
+
+$impl: JdkConcurrentLinkedDeque[T] {
+    $fn: new() -> JdkConcurrentLinkedDeque[T] {
+        $ret JdkConcurrentLinkedDeque[T] { pool: [], head: DSA_NIL_U64, tail: DSA_NIL_U64, count_len: 0 };
+    }
+
+    $mtd: offer_first(val: T) -> bool {
+        $var: uint64 id <- $cslf.pool.len();
+        $cslf.pool.push(_JeCldNode[T] { item: val, prev: DSA_NIL_U64, next: $cslf.head });
+        $if ($cslf.head == DSA_NIL_U64) { $cslf.tail <- id; }
+        $else { $cslf.pool[$cslf.head].prev <- id; }
+        $cslf.head <- id;
+        $cslf.count_len <- $cslf.count_len + 1;
+        $ret true;
+    }
+
+    $mtd: offer_last(val: T) -> bool {
+        $var: uint64 id <- $cslf.pool.len();
+        $cslf.pool.push(_JeCldNode[T] { item: val, prev: $cslf.tail, next: DSA_NIL_U64 });
+        $if ($cslf.tail == DSA_NIL_U64) { $cslf.head <- id; }
+        $else { $cslf.pool[$cslf.tail].next <- id; }
+        $cslf.tail <- id;
+        $cslf.count_len <- $cslf.count_len + 1;
+        $ret true;
+    }
+
+    $mtd: poll_first() -> Option[T] {
+        $if ($cslf.head == DSA_NIL_U64) { $ret Option::None; }
+        $var: uint64 id <- $cslf.head;
+        $cslf.head <- $cslf.pool[id].next;
+        $if ($cslf.head == DSA_NIL_U64) { $cslf.tail <- DSA_NIL_U64; }
+        $else { $cslf.pool[$cslf.head].prev <- DSA_NIL_U64; }
+        $cslf.count_len <- $cslf.count_len - 1;
+        $ret Option::Some($cslf.pool[id].item);
+    }
+
+    $mtd: poll_last() -> Option[T] {
+        $if ($cslf.tail == DSA_NIL_U64) { $ret Option::None; }
+        $var: uint64 id <- $cslf.tail;
+        $cslf.tail <- $cslf.pool[id].prev;
+        $if ($cslf.tail == DSA_NIL_U64) { $cslf.head <- DSA_NIL_U64; }
+        $else { $cslf.pool[$cslf.tail].next <- DSA_NIL_U64; }
+        $cslf.count_len <- $cslf.count_len - 1;
+        $ret Option::Some($cslf.pool[id].item);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.count_len; }
+}
+
+# --- 2.8 JdkArrayBlockingQueue (java.util.concurrent.ArrayBlockingQueue) ---
+
+$struct: JdkArrayBlockingQueue[T] {
+    $list[Option[T]] items;
+    uint64           take_idx;
+    uint64           put_idx;
+    uint64           count_len;
+}
+
+$impl: JdkArrayBlockingQueue[T] {
+    $fn: new(capacity: uint64 = 32) -> JdkArrayBlockingQueue[T] {
+        $var: uint64 cap <- _je_max_u64(capacity, 1);
+        $var: $list[Option[T]] it <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { it.push(Option::None); i <- i + 1; }
+        $ret JdkArrayBlockingQueue[T] { items: it, take_idx: 0, put_idx: 0, count_len: 0 };
+    }
+
+    $mtd: offer(val: T) -> bool {
+        $if ($cslf.count_len >= $cslf.items.len()) { $ret false; }
+        $cslf.items[$cslf.put_idx] <- Option::Some(val);
+        $cslf.put_idx <- ($cslf.put_idx + 1) % $cslf.items.len();
+        $cslf.count_len <- $cslf.count_len + 1;
+        $ret true;
+    }
+
+    $mtd: poll() -> Option[T] {
+        $if ($cslf.count_len == 0) { $ret Option::None; }
+        $var: Option[T] out <- $cslf.items[$cslf.take_idx];
+        $cslf.items[$cslf.take_idx] <- Option::None;
+        $cslf.take_idx <- ($cslf.take_idx + 1) % $cslf.items.len();
+        $cslf.count_len <- $cslf.count_len - 1;
+        $ret out;
+    }
+
+    $mtd: remaining_capacity() -> uint64 { $ret $cslf.items.len() - $cslf.count_len; }
+    $mtd: size() -> uint64 { $ret $cslf.count_len; }
+}
+
+# --- 2.9 JdkLinkedBlockingQueue (java.util.concurrent.LinkedBlockingQueue) ---
+
+$struct: JdkLinkedBlockingQueue[T] {
+    JdkConcurrentLinkedQueue[T] inner;
+    uint64                      cap_limit;
+}
+
+$impl: JdkLinkedBlockingQueue[T] {
+    $fn: new(sentinel: T, capacity: uint64 = 0xFFFFFFFF) -> JdkLinkedBlockingQueue[T] {
+        $ret JdkLinkedBlockingQueue[T] {
+            inner: JdkConcurrentLinkedQueue[T]::new(sentinel), cap_limit: _je_max_u64(capacity, 1)
+        };
+    }
+
+    $mtd: offer(val: T) -> bool {
+        $if ($cslf.inner.size() >= $cslf.cap_limit) { $ret false; }
+        $ret $cslf.inner.offer(val);
+    }
+
+    $mtd: poll() -> Option[T] { $ret $cslf.inner.poll(); }
+    $mtd: remaining_capacity() -> uint64 { $ret $cslf.cap_limit - $cslf.inner.size(); }
+    $mtd: size() -> uint64 { $ret $cslf.inner.size(); }
+}
+
+# --- 2.10 JdkPriorityBlockingQueue (java.util.concurrent.PriorityBlockingQueue) ---
+
+$struct: JdkPriorityBlockingQueue[T] {
+    $list[T] heap;
+}
+
+$impl: JdkPriorityBlockingQueue[T] {
+    $fn: new() -> JdkPriorityBlockingQueue[T] {
+        $ret JdkPriorityBlockingQueue[T] { heap: [] };
+    }
+
+    $mtd: offer(val: T) -> bool {
+        $cslf.heap.push(val);
+        $var: uint64 i <- $cslf.heap.len() - 1;
+        $while (i > 0) {
+            $var: uint64 p <- (i - 1) >> 1;
+            $if ($cslf.heap[i] < $cslf.heap[p]) {
+                $var: T tmp <- $cslf.heap[p];
+                $cslf.heap[p] <- $cslf.heap[i];
+                $cslf.heap[i] <- tmp;
+                i <- p;
+            } $else { $break; }
+        }
+        $ret true;
+    }
+
+    $mtd: poll() -> Option[T] {
+        $if ($cslf.heap.len() == 0) { $ret Option::None; }
+        $var: T top <- $cslf.heap[0];
+        $var: uint64 last <- $cslf.heap.len() - 1;
+        $cslf.heap[0] <- $cslf.heap[last];
+        $cslf.heap.pop();
+        $var: uint64 n <- $cslf.heap.len();
+        $var: uint64 i <- 0;
+        $while (true) {
+            $var: uint64 l <- (i << 1) + 1;
+            $var: uint64 r <- l + 1;
+            $var: uint64 best <- i;
+            $if (l < n && $cslf.heap[l] < $cslf.heap[best]) { best <- l; }
+            $if (r < n && $cslf.heap[r] < $cslf.heap[best]) { best <- r; }
+            $if (best == i) { $break; }
+            $var: T tmp <- $cslf.heap[i];
+            $cslf.heap[i] <- $cslf.heap[best];
+            $cslf.heap[best] <- tmp;
+            i <- best;
+        }
+        $ret Option::Some(top);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.heap.len(); }
+}
+
+# --- 2.11 JdkDelayQueue (java.util.concurrent.DelayQueue min-deadline heap) ---
+
+$struct: _JeDelayItem[T] {
+    uint64 deadline_ns;
+    T      payload;
+}
+
+$struct: JdkDelayQueue[T] {
+    $list[_JeDelayItem[T]] heap;
+}
+
+$impl: JdkDelayQueue[T] {
+    $fn: new() -> JdkDelayQueue[T] {
+        $ret JdkDelayQueue[T] { heap: [] };
+    }
+
+    $mtd: offer(payload: T, deadline_ns: uint64) -> bool {
+        $cslf.heap.push(_JeDelayItem[T] { deadline_ns: deadline_ns, payload: payload });
+        $var: uint64 i <- $cslf.heap.len() - 1;
+        $while (i > 0) {
+            $var: uint64 p <- (i - 1) >> 1;
+            $if ($cslf.heap[i].deadline_ns < $cslf.heap[p].deadline_ns) {
+                $var: _JeDelayItem[T] tmp <- $cslf.heap[p];
+                $cslf.heap[p] <- $cslf.heap[i];
+                $cslf.heap[i] <- tmp;
+                i <- p;
+            } $else { $break; }
+        }
+        $ret true;
+    }
+
+    $mtd: poll_at(now_ns: uint64) -> Option[T] {
+        $if ($cslf.heap.len() == 0 || $cslf.heap[0].deadline_ns > now_ns) { $ret Option::None; }
+        $var: T out <- $cslf.heap[0].payload;
+        $var: uint64 last <- $cslf.heap.len() - 1;
+        $cslf.heap[0] <- $cslf.heap[last];
+        $cslf.heap.pop();
+        $var: uint64 n <- $cslf.heap.len();
+        $var: uint64 i <- 0;
+        $while (true) {
+            $var: uint64 l <- (i << 1) + 1;
+            $var: uint64 r <- l + 1;
+            $var: uint64 best <- i;
+            $if (l < n && $cslf.heap[l].deadline_ns < $cslf.heap[best].deadline_ns) { best <- l; }
+            $if (r < n && $cslf.heap[r].deadline_ns < $cslf.heap[best].deadline_ns) { best <- r; }
+            $if (best == i) { $break; }
+            $var: _JeDelayItem[T] tmp <- $cslf.heap[i];
+            $cslf.heap[i] <- $cslf.heap[best];
+            $cslf.heap[best] <- tmp;
+            i <- best;
+        }
+        $ret Option::Some(out);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.heap.len(); }
+}
+
+# --- 2.12 JdkBitSet (java.util.BitSet dynamic 64-bit word vector) ---
+
+$struct: JdkBitSet {
+    $list[uint64] words;
+}
+
+$impl: JdkBitSet {
+    $fn: new(nbits: uint64 = 64) -> JdkBitSet {
+        $var: uint64 nw <- (nbits + 63) >> 6;
+        $var: $list[uint64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < nw) { w.push(0); i <- i + 1; }
+        $ret JdkBitSet { words: w };
+    }
+
+    $mtd: _ensure(word_idx: uint64) -> void {
+        $while ($cslf.words.len() <= word_idx) { $cslf.words.push(0); }
+    }
+
+    $mtd: set(bit_idx: uint64) -> void {
+        $var: uint64 wi <- bit_idx >> 6;
+        $cslf._ensure(wi);
+        $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) << (bit_idx & 63));
+    }
+
+    $mtd: clear_bit(bit_idx: uint64) -> void {
+        $var: uint64 wi <- bit_idx >> 6;
+        $if (wi < $cslf.words.len()) {
+            $cslf.words[wi] <- $cslf.words[wi] & (~((1 as uint64) << (bit_idx & 63)));
+        }
+    }
+
+    $mtd: get(bit_idx: uint64) -> bool {
+        $var: uint64 wi <- bit_idx >> 6;
+        $if (wi >= $cslf.words.len()) { $ret false; }
+        $ret (($cslf.words[wi] >> (bit_idx & 63)) & 1) != 0;
+    }
+
+    $mtd: cardinality() -> uint64 {
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) { total <- total + _je_popcnt_u64($cslf.words[i]); i <- i + 1; }
+        $ret total;
+    }
+}
+
+# --- 2.13 JdkEnumMap (java.util.EnumMap ordinal-indexed dense array) ---
+
+$struct: JdkEnumMap[V] {
+    $list[Option[V]] slots;
+    uint64           count_len;
+}
+
+$impl: JdkEnumMap[V] {
+    $fn: new(num_variants: uint64) -> JdkEnumMap[V] {
+        $var: $list[Option[V]] sl <- [];
+        $var: uint64 i <- 0;
+        $while (i < num_variants) { sl.push(Option::None); i <- i + 1; }
+        $ret JdkEnumMap[V] { slots: sl, count_len: 0 };
+    }
+
+    $mtd: put(ordinal: uint64, val: V) -> Result[Option[V], DataStructureError] {
+        $if (ordinal >= $cslf.slots.len()) {
+            $ret Result::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: Option[V] prev <- $cslf.slots[ordinal];
+        $match: prev {
+            Option::Some(_) => {},
+            Option::None => { $cslf.count_len <- $cslf.count_len + 1; }
+        }
+        $cslf.slots[ordinal] <- Option::Some(val);
+        $ret Result::Ok(prev);
+    }
+
+    $mtd: get(ordinal: uint64) -> Option[V] {
+        $if (ordinal >= $cslf.slots.len()) { $ret Option::None; }
+        $ret $cslf.slots[ordinal];
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.count_len; }
+}
+
+# --- 2.14 JdkEnumSet (java.util.EnumSet RegularEnumSet 64-bit bitmask) ---
+
+$struct: JdkEnumSet {
+    uint64 bits;
+    uint64 universe_sz;
+}
+
+$impl: JdkEnumSet {
+    $fn: none_of(universe_sz: uint64 = 64) -> JdkEnumSet {
+        $ret JdkEnumSet { bits: 0, universe_sz: _je_min_u64(universe_sz, 64) };
+    }
+
+    $mtd: add(ordinal: uint64) -> bool {
+        $if (ordinal >= $cslf.universe_sz) { $ret false; }
+        $var: uint64 m <- (1 as uint64) << ordinal;
+        $var: bool is_new <- ($cslf.bits & m) == 0;
+        $cslf.bits <- $cslf.bits | m;
+        $ret is_new;
+    }
+
+    $mtd: contains(ordinal: uint64) -> bool {
+        $if (ordinal >= $cslf.universe_sz) { $ret false; }
+        $ret (($cslf.bits >> ordinal) & 1) != 0;
+    }
+
+    $mtd: remove(ordinal: uint64) -> bool {
+        $if (ordinal >= $cslf.universe_sz) { $ret false; }
+        $var: uint64 m <- (1 as uint64) << ordinal;
+        $var: bool was <- ($cslf.bits & m) != 0;
+        $cslf.bits <- $cslf.bits & (~m);
+        $ret was;
+    }
+
+    $mtd: size() -> uint64 { $ret _je_popcnt_u64($cslf.bits); }
+}
+
+# --- 2.15 JdkIdentityHashMap (java.util.IdentityHashMap linear-probe identity-id map) ---
+
+$struct: JdkIdentityHashMap[V] {
+    $list[uint64]    id_keys;
+    $list[Option[V]] vals;
+    uint64           count_len;
+}
+
+$impl: JdkIdentityHashMap[V] {
+    $fn: new(init_cap: uint64 = 32) -> JdkIdentityHashMap[V] {
+        $var: uint64 cap <- dsa_next_pow2_u64(init_cap);
+        $if (cap < 16) { cap <- 16; }
+        $var: $list[uint64] ks <- [];
+        $var: $list[Option[V]] vs <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { ks.push(DSA_NIL_U64); vs.push(Option::None); i <- i + 1; }
+        $ret JdkIdentityHashMap[V] { id_keys: ks, vals: vs, count_len: 0 };
+    }
+
+    $mtd: put(obj_id: uint64, val: V) -> Option[V] {
+        $var: uint64 mask <- $cslf.id_keys.len() - 1;
+        $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >> 32) & mask;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.id_keys.len()) {
+            $if ($cslf.id_keys[idx] == DSA_NIL_U64) {
+                $cslf.id_keys[idx] <- obj_id;
+                $cslf.vals[idx] <- Option::Some(val);
+                $cslf.count_len <- $cslf.count_len + 1;
+                $ret Option::None;
+            }
+            $if ($cslf.id_keys[idx] == obj_id) {
+                $var: Option[V] old <- $cslf.vals[idx];
+                $cslf.vals[idx] <- Option::Some(val);
+                $ret old;
+            }
+            idx <- (idx + 1) & mask;
+            step <- step + 1;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: get(obj_id: uint64) -> Option[V] {
+        $var: uint64 mask <- $cslf.id_keys.len() - 1;
+        $var: uint64 idx <- ((obj_id * 0x9E3779B97F4A7C15) >> 32) & mask;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.id_keys.len()) {
+            $if ($cslf.id_keys[idx] == DSA_NIL_U64) { $ret Option::None; }
+            $if ($cslf.id_keys[idx] == obj_id) { $ret $cslf.vals[idx]; }
+            idx <- (idx + 1) & mask;
+            step <- step + 1;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.count_len; }
+}
+
+# --- 2.16 JdkWeakHashMap (java.util.WeakHashMap epoch-expunging weak reference table) ---
+
+$struct: _JeWeakEntry[K, V] {
+    K      key;
+    V      val;
+    uint64 ref_epoch;
+    bool   alive;
+}
+
+$struct: JdkWeakHashMap[K, V] {
+    $list[_JeWeakEntry[K, V]] entries;
+    uint64                    gc_epoch;
+    uint64                    count_len;
+}
+
+$impl: JdkWeakHashMap[K, V] {
+    $fn: new() -> JdkWeakHashMap[K, V] {
+        $ret JdkWeakHashMap[K, V] { entries: [], gc_epoch: 1, count_len: 0 };
+    }
+
+    $mtd: put(k: K, v: V, ttl_epochs: uint64 = 10) -> Option[V] {
+        $var: uint64 exp <- $cslf.gc_epoch + ttl_epochs;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive && $cslf.entries[i].key == k) {
+                $var: V old <- $cslf.entries[i].val;
+                $cslf.entries[i].val <- v;
+                $cslf.entries[i].ref_epoch <- exp;
+                $ret Option::Some(old);
+            }
+            i <- i + 1;
+        }
+        $cslf.entries.push(_JeWeakEntry[K, V] { key: k, val: v, ref_epoch: exp, alive: true });
+        $cslf.count_len <- $cslf.count_len + 1;
+        $ret Option::None;
+    }
+
+    $mtd: expunge_stale(advance: uint64 = 1) -> uint64 {
+        $cslf.gc_epoch <- $cslf.gc_epoch + advance;
+        $var: uint64 swept <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive && $cslf.entries[i].ref_epoch <= $cslf.gc_epoch) {
+                $cslf.entries[i].alive <- false;
+                $cslf.count_len <- $cslf.count_len - 1;
+                swept <- swept + 1;
+            }
+            i <- i + 1;
+        }
+        $ret swept;
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive && $cslf.entries[i].key == k) {
+                $ret Option::Some($cslf.entries[i].val);
+            }
+            i <- i + 1;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.count_len; }
+}
+
+# ============================================================================
+# SECTION 3: GUAVA GRAPH, BLOOM FILTER & LOADING CACHE
+# ============================================================================
+
+# --- 3.1 GuavaMutableGraph (com.google.common.graph.MutableGraph) ---
+
+$struct: GuavaMutableGraph {
+    $list[$list[uint64]] adj;
+    bool                 directed;
+    uint64               edge_count;
+}
+
+$impl: GuavaMutableGraph {
+    $fn: new(directed: bool = true) -> GuavaMutableGraph {
+        $ret GuavaMutableGraph { adj: [], directed: directed, edge_count: 0 };
+    }
+
+    $mtd: add_node() -> uint64 {
+        $var: uint64 id <- $cslf.adj.len();
+        $cslf.adj.push([]);
+        $ret id;
+    }
+
+    $mtd: put_edge(u: uint64, v: uint64) -> bool {
+        $if (u >= $cslf.adj.len() || v >= $cslf.adj.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            $if ($cslf.adj[u][i] == v) { $ret false; }
+            i <- i + 1;
+        }
+        $cslf.adj[u].push(v);
+        $if (!$cslf.directed && u != v) { $cslf.adj[v].push(u); }
+        $cslf.edge_count <- $cslf.edge_count + 1;
+        $ret true;
+    }
+
+    $mtd: has_edge_connecting(u: uint64, v: uint64) -> bool {
+        $if (u >= $cslf.adj.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            $if ($cslf.adj[u][i] == v) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: node_count() -> uint64 { $ret $cslf.adj.len(); }
+    $mtd: edge_count() -> uint64 { $ret $cslf.edge_count; }
+}
+
+# --- 3.2 GuavaMutableValueGraph (com.google.common.graph.MutableValueGraph) ---
+
+$struct: _JeValEdge[E] {
+    uint64 dst;
+    E      val;
+}
+
+$struct: GuavaMutableValueGraph[E] {
+    $list[$list[_JeValEdge[E]]] adj;
+    bool                        directed;
+    uint64                      edge_count;
+}
+
+$impl: GuavaMutableValueGraph[E] {
+    $fn: new(directed: bool = true) -> GuavaMutableValueGraph[E] {
+        $ret GuavaMutableValueGraph[E] { adj: [], directed: directed, edge_count: 0 };
+    }
+
+    $mtd: add_node() -> uint64 {
+        $var: uint64 id <- $cslf.adj.len();
+        $cslf.adj.push([]);
+        $ret id;
+    }
+
+    $mtd: put_edge_value(u: uint64, v: uint64, val: E) -> Option[E] {
+        $if (u >= $cslf.adj.len() || v >= $cslf.adj.len()) { $ret Option::None; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            $if ($cslf.adj[u][i].dst == v) {
+                $var: E old <- $cslf.adj[u][i].val;
+                $cslf.adj[u][i].val <- val;
+                $ret Option::Some(old);
+            }
+            i <- i + 1;
+        }
+        $cslf.adj[u].push(_JeValEdge[E] { dst: v, val: val });
+        $cslf.edge_count <- $cslf.edge_count + 1;
+        $ret Option::None;
+    }
+
+    $mtd: edge_value(u: uint64, v: uint64) -> Option[E] {
+        $if (u >= $cslf.adj.len()) { $ret Option::None; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            $if ($cslf.adj[u][i].dst == v) { $ret Option::Some($cslf.adj[u][i].val); }
+            i <- i + 1;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: edge_count() -> uint64 { $ret $cslf.edge_count; }
+}
+
+# --- 3.3 GuavaMutableNetwork (com.google.common.graph.MutableNetwork parallel edges) ---
+
+$struct: _JeNetEdge {
+    uint64 edge_id;
+    uint64 src;
+    uint64 dst;
+}
+
+$struct: GuavaMutableNetwork {
+    uint64           n_nodes;
+    $list[_JeNetEdge] edges;
+    bool             allow_parallel;
+}
+
+$impl: GuavaMutableNetwork {
+    $fn: new(allow_parallel: bool = true) -> GuavaMutableNetwork {
+        $ret GuavaMutableNetwork { n_nodes: 0, edges: [], allow_parallel: allow_parallel };
+    }
+
+    $mtd: add_node() -> uint64 {
+        $var: uint64 id <- $cslf.n_nodes;
+        $cslf.n_nodes <- $cslf.n_nodes + 1;
+        $ret id;
+    }
+
+    $mtd: add_edge(u: uint64, v: uint64, edge_id: uint64) -> bool {
+        $if (u >= $cslf.n_nodes || v >= $cslf.n_nodes) { $ret false; }
+        $if (!$cslf.allow_parallel) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.edges.len()) {
+                $if ($cslf.edges[i].src == u && $cslf.edges[i].dst == v) { $ret false; }
+                i <- i + 1;
+            }
+        }
+        $cslf.edges.push(_JeNetEdge { edge_id: edge_id, src: u, dst: v });
+        $ret true;
+    }
+
+    $mtd: edge_count() -> uint64 { $ret $cslf.edges.len(); }
+}
+
+# --- 3.4 GuavaBloomFilter (com.google.common.hash.BloomFilter Kirsch-Mitzenmacher) ---
+
+$struct: GuavaBloomFilter {
+    $list[uint64]    bits;
+    uint64           num_bits;
+    uint32           num_hashes;
+    SplitMix64Hasher h1;
+    SplitMix64Hasher h2;
+}
+
+$impl: GuavaBloomFilter {
+    $fn: new(num_bits: uint64 = 1024, num_hashes: uint32 = 5) -> GuavaBloomFilter {
+        $var: uint64 nb <- dsa_next_pow2_u64(num_bits);
+        $if (nb < 64) { nb <- 64; }
+        $var: uint64 nw <- nb >> 6;
+        $var: $list[uint64] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < nw) { b.push(0); i <- i + 1; }
+        $ret GuavaBloomFilter {
+            bits: b, num_bits: nb, num_hashes: num_hashes,
+            h1: SplitMix64Hasher::new(0x123456789ABCDEF0),
+            h2: SplitMix64Hasher::new(0xFEDCBA9876543210)
+        };
+    }
+
+    $mtd: put(key_u64: uint64) -> bool {
+        $var: uint64 a <- $cslf.h1.hash_u64(key_u64);
+        $var: uint64 b <- $cslf.h2.hash_u64(key_u64);
+        $var: uint64 mask <- $cslf.num_bits - 1;
+        $var: bool changed <- false;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.num_hashes) {
+            $var: uint64 bit <- (a + (i as uint64) * b) & mask;
+            $var: uint64 wi <- bit >> 6;
+            $var: uint64 m <- (1 as uint64) << (bit & 63);
+            $if (($cslf.bits[wi] & m) == 0) {
+                $cslf.bits[wi] <- $cslf.bits[wi] | m;
+                changed <- true;
+            }
+            i <- i + 1;
+        }
+        $ret changed;
+    }
+
+    $mtd: might_contain(key_u64: uint64) -> bool {
+        $var: uint64 a <- $cslf.h1.hash_u64(key_u64);
+        $var: uint64 b <- $cslf.h2.hash_u64(key_u64);
+        $var: uint64 mask <- $cslf.num_bits - 1;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.num_hashes) {
+            $var: uint64 bit <- (a + (i as uint64) * b) & mask;
+            $if ((($cslf.bits[bit >> 6] >> (bit & 63)) & 1) == 0) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+}
+
+# --- 3.5 GuavaLoadingCache (com.google.common.cache.LoadingCache LRU + stats) ---
+
+$struct: _JeCacheNode[K, V] {
+    K      key;
+    V      val;
+    uint64 access_tick;
+}
+
+$struct: GuavaLoadingCache[K, V] {
+    $list[_JeCacheNode[K, V]] entries;
+    uint64                    max_size;
+    uint64                    tick;
+    uint64                    hit_count;
+    uint64                    miss_count;
+}
+
+$impl: GuavaLoadingCache[K, V] {
+    $fn: new(max_size: uint64 = 64) -> GuavaLoadingCache[K, V] {
+        $ret GuavaLoadingCache[K, V] {
+            entries: [], max_size: _je_max_u64(max_size, 1), tick: 0, hit_count: 0, miss_count: 0
+        };
+    }
+
+    $mtd: put(k: K, v: V) -> void {
+        $cslf.tick <- $cslf.tick + 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key == k) {
+                $cslf.entries[i].val <- v;
+                $cslf.entries[i].access_tick <- $cslf.tick;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.entries.len() >= $cslf.max_size) {
+            $var: uint64 lru_idx <- 0;
+            i <- 1;
+            $while (i < $cslf.entries.len()) {
+                $if ($cslf.entries[i].access_tick < $cslf.entries[lru_idx].access_tick) { lru_idx <- i; }
+                i <- i + 1;
+            }
+            $cslf.entries[lru_idx] <- _JeCacheNode[K, V] { key: k, val: v, access_tick: $cslf.tick };
+            $ret;
+        }
+        $cslf.entries.push(_JeCacheNode[K, V] { key: k, val: v, access_tick: $cslf.tick });
+    }
+
+    $mtd: get_if_present(k: K) -> Option[V] {
+        $cslf.tick <- $cslf.tick + 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key == k) {
+                $cslf.entries[i].access_tick <- $cslf.tick;
+                $cslf.hit_count <- $cslf.hit_count + 1;
+                $ret Option::Some($cslf.entries[i].val);
+            }
+            i <- i + 1;
+        }
+        $cslf.miss_count <- $cslf.miss_count + 1;
+        $ret Option::None;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.entries.len(); }
+}
+
+# ============================================================================
+# SECTION 4: HPPC / LMAX DISRUPTOR / JCTOOLS / ROARINGBITMAP
+# ============================================================================
+
+# --- 4.1 HppcIntObjectHashMap (com.carrotsearch.hppc.IntObjectHashMap) ---
+
+$struct: HppcIntObjectHashMap[V] {
+    $list[int32]     keys;
+    $list[Option[V]] vals;
+    $list[bool]      used;
+    uint64           count_len;
+    bool             has_zero_key;
+    Option[V]        zero_val;
+}
+
+$impl: HppcIntObjectHashMap[V] {
+    $fn: new(init_cap: uint64 = 16) -> HppcIntObjectHashMap[V] {
+        $var: uint64 cap <- dsa_next_pow2_u64(init_cap);
+        $if (cap < 16) { cap <- 16; }
+        $var: $list[int32] ks <- [];
+        $var: $list[Option[V]] vs <- [];
+        $var: $list[bool] us <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { ks.push(0); vs.push(Option::None); us.push(false); i <- i + 1; }
+        $ret HppcIntObjectHashMap[V] {
+            keys: ks, vals: vs, used: us, count_len: 0, has_zero_key: false, zero_val: Option::None
+        };
+    }
+
+    $mtd: put(k: int32, v: V) -> Option[V] {
+        $if (k == 0) {
+            $var: Option[V] old <- $cslf.zero_val;
+            $if (!$cslf.has_zero_key) { $cslf.count_len <- $cslf.count_len + 1; }
+            $cslf.has_zero_key <- true;
+            $cslf.zero_val <- Option::Some(v);
+            $ret old;
+        }
+        $var: uint64 mask <- $cslf.keys.len() - 1;
+        $var: uint64 slot <- ((k as uint64) * 0x9E3779B9) & mask;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.keys.len()) {
+            $if (!$cslf.used[slot]) {
+                $cslf.keys[slot] <- k;
+                $cslf.vals[slot] <- Option::Some(v);
+                $cslf.used[slot] <- true;
+                $cslf.count_len <- $cslf.count_len + 1;
+                $ret Option::None;
+            }
+            $if ($cslf.keys[slot] == k) {
+                $var: Option[V] old <- $cslf.vals[slot];
+                $cslf.vals[slot] <- Option::Some(v);
+                $ret old;
+            }
+            slot <- (slot + 1) & mask;
+            step <- step + 1;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: get(k: int32) -> Option[V] {
+        $if (k == 0) { $ret $cslf.zero_val; }
+        $var: uint64 mask <- $cslf.keys.len() - 1;
+        $var: uint64 slot <- ((k as uint64) * 0x9E3779B9) & mask;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.keys.len()) {
+            $if (!$cslf.used[slot]) { $ret Option::None; }
+            $if ($cslf.keys[slot] == k) { $ret $cslf.vals[slot]; }
+            slot <- (slot + 1) & mask;
+            step <- step + 1;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.count_len; }
+}
+
+# --- 4.2 HppcIntArrayList (com.carrotsearch.hppc.IntArrayList) ---
+
+$struct: HppcIntArrayList {
+    $list[int32] buffer;
+}
+
+$impl: HppcIntArrayList {
+    $fn: new() -> HppcIntArrayList {
+        $ret HppcIntArrayList { buffer: [] };
+    }
+
+    $mtd: add(val: int32) -> void { $cslf.buffer.push(val); }
+
+    $mtd: get(idx: uint64) -> Option[int32] {
+        $if (idx >= $cslf.buffer.len()) { $ret Option::None; }
+        $ret Option::Some($cslf.buffer[idx]);
+    }
+
+    $mtd: remove_at(idx: uint64) -> Option[int32] {
+        $if (idx >= $cslf.buffer.len()) { $ret Option::None; }
+        $var: int32 out <- $cslf.buffer[idx];
+        _je_del_at(&$cslf.buffer, idx);
+        $ret Option::Some(out);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.buffer.len(); }
+}
+
+# --- 4.3 HppcIntHashSet (com.carrotsearch.hppc.IntHashSet) ---
+
+$struct: HppcIntHashSet {
+    HppcIntObjectHashMap[bool] inner;
+}
+
+$impl: HppcIntHashSet {
+    $fn: new(init_cap: uint64 = 16) -> HppcIntHashSet {
+        $ret HppcIntHashSet { inner: HppcIntObjectHashMap[bool]::new(init_cap) };
+    }
+
+    $mtd: add(k: int32) -> bool {
+        $match: $cslf.inner.put(k, true) {
+            Option::Some(_) => { $ret false; },
+            Option::None => { $ret true; }
+        }
+    }
+
+    $mtd: contains(k: int32) -> bool {
+        $match: $cslf.inner.get(k) {
+            Option::Some(_) => { $ret true; },
+            Option::None => { $ret false; }
+        }
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.inner.size(); }
+}
+
+# --- 4.4 DisruptorRingBuffer (com.lmax.disruptor.RingBuffer sequencer + barrier) ---
+
+$struct: DisruptorRingBuffer[T] {
+    $list[T] slots;
+    uint64   index_mask;
+    uint64   cursor_seq;
+    uint64   gating_seq;
+}
+
+$impl: DisruptorRingBuffer[T] {
+    $fn: new(buffer_size: uint64, proto: T) -> DisruptorRingBuffer[T] {
+        $var: uint64 sz <- dsa_next_pow2_u64(buffer_size);
+        $if (sz < 2) { sz <- 2; }
+        $var: $list[T] sl <- [];
+        $var: uint64 i <- 0;
+        $while (i < sz) { sl.push(proto); i <- i + 1; }
+        $ret DisruptorRingBuffer[T] { slots: sl, index_mask: sz - 1, cursor_seq: 0, gating_seq: 0 };
+    }
+
+    $mtd: try_next() -> Option[uint64] {
+        $if ($cslf.cursor_seq - $cslf.gating_seq >= $cslf.slots.len()) { $ret Option::None; }
+        $var: uint64 seq <- $cslf.cursor_seq;
+        $cslf.cursor_seq <- $cslf.cursor_seq + 1;
+        $ret Option::Some(seq);
+    }
+
+    $mtd: publish(seq: uint64, event: T) -> void {
+        $cslf.slots[seq & $cslf.index_mask] <- event;
+    }
+
+    $mtd: consume_next() -> Option[T] {
+        $if ($cslf.gating_seq >= $cslf.cursor_seq) { $ret Option::None; }
+        $var: T out <- $cslf.slots[$cslf.gating_seq & $cslf.index_mask];
+        $cslf.gating_seq <- $cslf.gating_seq + 1;
+        $ret Option::Some(out);
+    }
+
+    $mtd: remaining_capacity() -> uint64 { $ret $cslf.slots.len() - ($cslf.cursor_seq - $cslf.gating_seq); }
+}
+
+# --- 4.5 JcToolsSpscArrayQueue (org.jctools.queues.SpscArrayQueue) ---
+
+$struct: JcToolsSpscArrayQueue[T] {
+    $list[Option[T]] buf;
+    uint64           mask;
+    uint64           p_index;
+    uint64           c_index;
+}
+
+$impl: JcToolsSpscArrayQueue[T] {
+    $fn: new(capacity: uint64 = 64) -> JcToolsSpscArrayQueue[T] {
+        $var: uint64 cap <- dsa_next_pow2_u64(capacity);
+        $if (cap < 2) { cap <- 2; }
+        $var: $list[Option[T]] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { b.push(Option::None); i <- i + 1; }
+        $ret JcToolsSpscArrayQueue[T] { buf: b, mask: cap - 1, p_index: 0, c_index: 0 };
+    }
+
+    $mtd: offer(val: T) -> bool {
+        $if ($cslf.p_index - $cslf.c_index >= $cslf.buf.len()) { $ret false; }
+        $cslf.buf[$cslf.p_index & $cslf.mask] <- Option::Some(val);
+        $cslf.p_index <- $cslf.p_index + 1;
+        $ret true;
+    }
+
+    $mtd: poll() -> Option[T] {
+        $if ($cslf.c_index >= $cslf.p_index) { $ret Option::None; }
+        $var: uint64 idx <- $cslf.c_index & $cslf.mask;
+        $var: Option[T] out <- $cslf.buf[idx];
+        $cslf.buf[idx] <- Option::None;
+        $cslf.c_index <- $cslf.c_index + 1;
+        $ret out;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.p_index - $cslf.c_index; }
+}
+
+# --- 4.6 JcToolsMpscArrayQueue (org.jctools.queues.MpscArrayQueue cached consumer limit) ---
+
+$struct: JcToolsMpscArrayQueue[T] {
+    $list[Option[T]] buf;
+    uint64           mask;
+    uint64           p_index;
+    uint64           c_index;
+    uint64           p_limit;
+}
+
+$impl: JcToolsMpscArrayQueue[T] {
+    $fn: new(capacity: uint64 = 64) -> JcToolsMpscArrayQueue[T] {
+        $var: uint64 cap <- dsa_next_pow2_u64(capacity);
+        $if (cap < 2) { cap <- 2; }
+        $var: $list[Option[T]] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { b.push(Option::None); i <- i + 1; }
+        $ret JcToolsMpscArrayQueue[T] { buf: b, mask: cap - 1, p_index: 0, c_index: 0, p_limit: cap };
+    }
+
+    $mtd: offer(val: T) -> bool {
+        $if ($cslf.p_index >= $cslf.p_limit) {
+            $cslf.p_limit <- $cslf.c_index + $cslf.buf.len();
+            $if ($cslf.p_index >= $cslf.p_limit) { $ret false; }
+        }
+        $cslf.buf[$cslf.p_index & $cslf.mask] <- Option::Some(val);
+        $cslf.p_index <- $cslf.p_index + 1;
+        $ret true;
+    }
+
+    $mtd: poll() -> Option[T] {
+        $if ($cslf.c_index >= $cslf.p_index) { $ret Option::None; }
+        $var: uint64 idx <- $cslf.c_index & $cslf.mask;
+        $var: Option[T] out <- $cslf.buf[idx];
+        $cslf.buf[idx] <- Option::None;
+        $cslf.c_index <- $cslf.c_index + 1;
+        $ret out;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.p_index - $cslf.c_index; }
+}
+
+# --- 4.7 JcToolsMpmcArrayQueue (org.jctools.queues.MpmcArrayQueue Vyukov sequence slots) ---
+
+$struct: JcToolsMpmcArrayQueue[T] {
+    $list[Option[T]] buf;
+    $list[uint64]    seq;
+    uint64           mask;
+    uint64           p_index;
+    uint64           c_index;
+}
+
+$impl: JcToolsMpmcArrayQueue[T] {
+    $fn: new(capacity: uint64 = 64) -> JcToolsMpmcArrayQueue[T] {
+        $var: uint64 cap <- dsa_next_pow2_u64(capacity);
+        $if (cap < 2) { cap <- 2; }
+        $var: $list[Option[T]] b <- [];
+        $var: $list[uint64] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { b.push(Option::None); s.push(i); i <- i + 1; }
+        $ret JcToolsMpmcArrayQueue[T] { buf: b, seq: s, mask: cap - 1, p_index: 0, c_index: 0 };
+    }
+
+    $mtd: offer(val: T) -> bool {
+        $var: uint64 idx <- $cslf.p_index & $cslf.mask;
+        $if ($cslf.seq[idx] != $cslf.p_index) { $ret false; }
+        $cslf.buf[idx] <- Option::Some(val);
+        $cslf.seq[idx] <- $cslf.p_index + 1;
+        $cslf.p_index <- $cslf.p_index + 1;
+        $ret true;
+    }
+
+    $mtd: poll() -> Option[T] {
+        $var: uint64 idx <- $cslf.c_index & $cslf.mask;
+        $if ($cslf.seq[idx] != $cslf.c_index + 1) { $ret Option::None; }
+        $var: Option[T] out <- $cslf.buf[idx];
+        $cslf.buf[idx] <- Option::None;
+        $cslf.seq[idx] <- $cslf.c_index + $cslf.buf.len();
+        $cslf.c_index <- $cslf.c_index + 1;
+        $ret out;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.p_index - $cslf.c_index; }
+}
+
+# --- 4.8 JavaRoaringBitmap (org.roaringbitmap.RoaringBitmap 16-bit high/low containers) ---
+
+$struct: _JeRoarChunk {
+    uint16        hi16;
+    $list[uint16] arr;
+}
+
+$struct: JavaRoaringBitmap {
+    $list[_JeRoarChunk] chunks;
+    uint64              card;
+}
+
+$impl: JavaRoaringBitmap {
+    $fn: new() -> JavaRoaringBitmap {
+        $ret JavaRoaringBitmap { chunks: [], card: 0 };
+    }
+
+    $mtd: _find_chunk(hi: uint16) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi_i <- $cslf.chunks.len();
+        $while (lo < hi_i) {
+            $var: uint64 mid <- lo + ((hi_i - lo) >> 1);
+            $if ($cslf.chunks[mid].hi16 < hi) { lo <- mid + 1; } $else { hi_i <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: add(x: uint32) -> bool {
+        $var: uint16 hi <- ((x >> 16) & 0xFFFF) as uint16;
+        $var: uint16 lo16 <- (x & 0xFFFF) as uint16;
+        $var: uint64 cpos <- $cslf._find_chunk(hi);
+        $if (cpos == $cslf.chunks.len() || $cslf.chunks[cpos].hi16 != hi) {
+            _je_ins_at(&$cslf.chunks, cpos, _JeRoarChunk { hi16: hi, arr: [lo16] });
+            $cslf.card <- $cslf.card + 1;
+            $ret true;
+        }
+        $var: uint64 p <- _je_lb(&$cslf.chunks[cpos].arr, lo16);
+        $if (p < $cslf.chunks[cpos].arr.len() && $cslf.chunks[cpos].arr[p] == lo16) { $ret false; }
+        _je_ins_at(&$cslf.chunks[cpos].arr, p, lo16);
+        $cslf.card <- $cslf.card + 1;
+        $ret true;
+    }
+
+    $mtd: contains(x: uint32) -> bool {
+        $var: uint16 hi <- ((x >> 16) & 0xFFFF) as uint16;
+        $var: uint16 lo16 <- (x & 0xFFFF) as uint16;
+        $var: uint64 cpos <- $cslf._find_chunk(hi);
+        $if (cpos == $cslf.chunks.len() || $cslf.chunks[cpos].hi16 != hi) { $ret false; }
+        $var: uint64 p <- _je_lb(&$cslf.chunks[cpos].arr, lo16);
+        $ret p < $cslf.chunks[cpos].arr.len() && $cslf.chunks[cpos].arr[p] == lo16;
+    }
+
+    $mtd: get_cardinality() -> uint64 { $ret $cslf.card; }
+}
+
+# ============================================================================
+# SECTION 5: PCOLLECTIONS / VAVR / JGRAPHT / ECLIPSE COLLECTIONS EXTENDED
+# ============================================================================
+
+# --- 5.1 PCollVector (org.pcollections.TreePVector persistent immutable vector) ---
+
+$struct: PCollVector[T] {
+    $list[T] items;
+}
+
+$impl: PCollVector[T] {
+    $fn: empty() -> PCollVector[T] {
+        $ret PCollVector[T] { items: [] };
+    }
+
+    $mtd: plus(val: T) -> PCollVector[T] {
+        $var: $list[T] nxt <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) { nxt.push($cslf.items[i]); i <- i + 1; }
+        nxt.push(val);
+        $ret PCollVector[T] { items: nxt };
+    }
+
+    $mtd: with_at(idx: uint64, val: T) -> PCollVector[T] {
+        $var: $list[T] nxt <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if (i == idx) { nxt.push(val); } $else { nxt.push($cslf.items[i]); }
+            i <- i + 1;
+        }
+        $ret PCollVector[T] { items: nxt };
+    }
+
+    $mtd: get(idx: uint64) -> Option[T] {
+        $if (idx >= $cslf.items.len()) { $ret Option::None; }
+        $ret Option::Some($cslf.items[idx]);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.items.len(); }
+}
+
+# --- 5.2 PCollHashPMap (org.pcollections.HashPMap persistent immutable map) ---
+
+$struct: PCollHashPMap[K, V] {
+    $list[K] keys;
+    $list[V] vals;
+}
+
+$impl: PCollHashPMap[K, V] {
+    $fn: empty() -> PCollHashPMap[K, V] {
+        $ret PCollHashPMap[K, V] { keys: [], vals: [] };
+    }
+
+    $mtd: plus(k: K, v: V) -> PCollHashPMap[K, V] {
+        $var: $list[K] nk <- [];
+        $var: $list[V] nv <- [];
+        $var: bool replaced <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == k) {
+                nk.push(k); nv.push(v); replaced <- true;
+            } $else {
+                nk.push($cslf.keys[i]); nv.push($cslf.vals[i]);
+            }
+            i <- i + 1;
+        }
+        $if (!replaced) { nk.push(k); nv.push(v); }
+        $ret PCollHashPMap[K, V] { keys: nk, vals: nv };
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == k) { $ret Option::Some($cslf.vals[i]); }
+            i <- i + 1;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.keys.len(); }
+}
+
+# --- 5.3 PCollHashPSet (org.pcollections.MapPSet persistent immutable set) ---
+
+$struct: PCollHashPSet[K] {
+    PCollHashPMap[K, bool] inner;
+}
+
+$impl: PCollHashPSet[K] {
+    $fn: empty() -> PCollHashPSet[K] {
+        $ret PCollHashPSet[K] { inner: PCollHashPMap[K, bool]::empty() };
+    }
+
+    $mtd: plus(k: K) -> PCollHashPSet[K] {
+        $ret PCollHashPSet[K] { inner: $cslf.inner.plus(k, true) };
+    }
+
+    $mtd: contains(k: K) -> bool {
+        $match: $cslf.inner.get(k) {
+            Option::Some(_) => { $ret true; },
+            Option::None => { $ret false; }
+        }
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.inner.size(); }
+}
+
+# --- 5.4 VavrHashSet (io.vavr.collection.HashSet persistent HAMT-style set) ---
+
+$struct: VavrHashSet[K] {
+    $list[K] items;
+}
+
+$impl: VavrHashSet[K] {
+    $fn: empty() -> VavrHashSet[K] {
+        $ret VavrHashSet[K] { items: [] };
+    }
+
+    $mtd: contains(k: K) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i] == k) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: add(k: K) -> VavrHashSet[K] {
+        $var: $list[K] nxt <- [];
+        $var: bool found <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i] == k) { found <- true; }
+            nxt.push($cslf.items[i]);
+            i <- i + 1;
+        }
+        $if (!found) { nxt.push(k); }
+        $ret VavrHashSet[K] { items: nxt };
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.items.len(); }
+}
+
+# --- 5.5 VavrTreeSet (io.vavr.collection.TreeSet persistent sorted set) ---
+
+$struct: VavrTreeSet[K] {
+    $list[K] sorted;
+}
+
+$impl: VavrTreeSet[K] {
+    $fn: empty() -> VavrTreeSet[K] {
+        $ret VavrTreeSet[K] { sorted: [] };
+    }
+
+    $mtd: add(k: K) -> VavrTreeSet[K] {
+        $var: $list[K] nxt <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.sorted.len()) { nxt.push($cslf.sorted[i]); i <- i + 1; }
+        $var: uint64 pos <- _je_lb(&nxt, k);
+        $if (pos == nxt.len() || nxt[pos] != k) {
+            _je_ins_at(&nxt, pos, k);
+        }
+        $ret VavrTreeSet[K] { sorted: nxt };
+    }
+
+    $mtd: contains(k: K) -> bool {
+        $var: uint64 pos <- _je_lb(&$cslf.sorted, k);
+        $ret pos < $cslf.sorted.len() && $cslf.sorted[pos] == k;
+    }
+
+    $mtd: head() -> Option[K] {
+        $if ($cslf.sorted.len() == 0) { $ret Option::None; }
+        $ret Option::Some($cslf.sorted[0]);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.sorted.len(); }
+}
+
+# --- 5.6 VavrPriorityQueue (io.vavr.collection.PriorityQueue persistent min-heap) ---
+
+$struct: VavrPriorityQueue[T] {
+    $list[T] heap;
+}
+
+$impl: VavrPriorityQueue[T] {
+    $fn: empty() -> VavrPriorityQueue[T] {
+        $ret VavrPriorityQueue[T] { heap: [] };
+    }
+
+    $mtd: enqueue(val: T) -> VavrPriorityQueue[T] {
+        $var: $list[T] h <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.heap.len()) { h.push($cslf.heap[i]); i <- i + 1; }
+        h.push(val);
+        $var: uint64 idx <- h.len() - 1;
+        $while (idx > 0) {
+            $var: uint64 p <- (idx - 1) >> 1;
+            $if (h[idx] < h[p]) {
+                $var: T tmp <- h[p]; h[p] <- h[idx]; h[idx] <- tmp;
+                idx <- p;
+            } $else { $break; }
+        }
+        $ret VavrPriorityQueue[T] { heap: h };
+    }
+
+    $mtd: head() -> Option[T] {
+        $if ($cslf.heap.len() == 0) { $ret Option::None; }
+        $ret Option::Some($cslf.heap[0]);
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.heap.len(); }
+}
+
+# --- 5.7 VavrArray (io.vavr.collection.Array immutable indexed array) ---
+
+$struct: VavrArray[T] {
+    $list[T] items;
+}
+
+$impl: VavrArray[T] {
+    $fn: empty() -> VavrArray[T] {
+        $ret VavrArray[T] { items: [] };
+    }
+
+    $mtd: append(val: T) -> VavrArray[T] {
+        $var: $list[T] nxt <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) { nxt.push($cslf.items[i]); i <- i + 1; }
+        nxt.push(val);
+        $ret VavrArray[T] { items: nxt };
+    }
+
+    $mtd: get(idx: uint64) -> Option[T] {
+        $if (idx >= $cslf.items.len()) { $ret Option::None; }
+        $ret Option::Some($cslf.items[idx]);
+    }
+
+    $mtd: length() -> uint64 { $ret $cslf.items.len(); }
+}
+
+# --- 5.8 JGraphTDirectedWeightedGraph (org.jgrapht.graph.DefaultDirectedWeightedGraph) ---
+
+$struct: _JeJgtEdge {
+    uint64  dst;
+    float64 weight;
+}
+
+$struct: JGraphTDirectedWeightedGraph {
+    $list[$list[_JeJgtEdge]] adj;
+    uint64                   edge_count;
+}
+
+$impl: JGraphTDirectedWeightedGraph {
+    $fn: new() -> JGraphTDirectedWeightedGraph {
+        $ret JGraphTDirectedWeightedGraph { adj: [], edge_count: 0 };
+    }
+
+    $mtd: add_vertex() -> uint64 {
+        $var: uint64 id <- $cslf.adj.len();
+        $cslf.adj.push([]);
+        $ret id;
+    }
+
+    $mtd: add_edge(u: uint64, v: uint64, weight: float64 = 1.0) -> bool {
+        $if (u >= $cslf.adj.len() || v >= $cslf.adj.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            $if ($cslf.adj[u][i].dst == v) {
+                $cslf.adj[u][i].weight <- weight;
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $cslf.adj[u].push(_JeJgtEdge { dst: v, weight: weight });
+        $cslf.edge_count <- $cslf.edge_count + 1;
+        $ret true;
+    }
+
+    $mtd: get_edge_weight(u: uint64, v: uint64) -> Option[float64] {
+        $if (u >= $cslf.adj.len()) { $ret Option::None; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            $if ($cslf.adj[u][i].dst == v) { $ret Option::Some($cslf.adj[u][i].weight); }
+            i <- i + 1;
+        }
+        $ret Option::None;
+    }
+
+    $mtd: edge_count() -> uint64 { $ret $cslf.edge_count; }
+}
+
+# --- 5.9 JGraphTSimpleGraph (org.jgrapht.graph.SimpleGraph undirected no-self-loop) ---
+
+$struct: JGraphTSimpleGraph {
+    $list[$list[uint64]] adj;
+    uint64               edge_count;
+}
+
+$impl: JGraphTSimpleGraph {
+    $fn: new() -> JGraphTSimpleGraph {
+        $ret JGraphTSimpleGraph { adj: [], edge_count: 0 };
+    }
+
+    $mtd: add_vertex() -> uint64 {
+        $var: uint64 id <- $cslf.adj.len();
+        $cslf.adj.push([]);
+        $ret id;
+    }
+
+    $mtd: add_edge(u: uint64, v: uint64) -> bool {
+        $if (u == v || u >= $cslf.adj.len() || v >= $cslf.adj.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            $if ($cslf.adj[u][i] == v) { $ret false; }
+            i <- i + 1;
+        }
+        $cslf.adj[u].push(v);
+        $cslf.adj[v].push(u);
+        $cslf.edge_count <- $cslf.edge_count + 1;
+        $ret true;
+    }
+
+    $mtd: contains_edge(u: uint64, v: uint64) -> bool {
+        $if (u >= $cslf.adj.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.adj[u].len()) {
+            $if ($cslf.adj[u][i] == v) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: edge_count() -> uint64 { $ret $cslf.edge_count; }
+}
+
+# --- 5.10 EclipseIntIntHashMap (org.eclipse.collections.impl.map.mutable.primitive.IntIntHashMap) ---
+
+$struct: EclipseIntIntHashMap {
+    HppcIntObjectHashMap[int32] inner;
+}
+
+$impl: EclipseIntIntHashMap {
+    $fn: new(init_cap: uint64 = 16) -> EclipseIntIntHashMap {
+        $ret EclipseIntIntHashMap { inner: HppcIntObjectHashMap[int32]::new(init_cap) };
+    }
+
+    $mtd: put(k: int32, v: int32) -> Option[int32] { $ret $cslf.inner.put(k, v); }
+
+    $mtd: get_if_absent(k: int32, fallback: int32) -> int32 {
+        $match: $cslf.inner.get(k) {
+            Option::Some(v) => { $ret v; },
+            Option::None => { $ret fallback; }
+        }
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.inner.size(); }
+}
+
+# --- 5.11 EclipseUnifiedSetExt (org.eclipse.collections.impl.set.mutable.UnifiedSet open-addr) ---
+
+$struct: EclipseUnifiedSetExt[K] {
+    _JeHashCore[K, bool] inner;
+}
+
+$impl: EclipseUnifiedSetExt[K] {
+    $fn: new(init_cap: uint64 = 16) -> EclipseUnifiedSetExt[K] {
+        $ret EclipseUnifiedSetExt[K] { inner: _JeHashCore[K, bool]::new(init_cap) };
+    }
+
+    $mtd: add(k: K) -> bool {
+        $match: $cslf.inner.put(k, true) {
+            Option::Some(_) => { $ret false; },
+            Option::None => { $ret true; }
+        }
+    }
+
+    $mtd: contains(k: K) -> bool { $ret $cslf.inner.contains(k); }
+
+    $mtd: remove(k: K) -> bool {
+        $match: $cslf.inner.remove(k) {
+            Option::Some(_) => { $ret true; },
+            Option::None => { $ret false; }
+        }
+    }
+
+    $mtd: size() -> uint64 { $ret $cslf.inner.len(); }
+}
+
+# --- 5.12 EclipseFastList (org.eclipse.collections.impl.list.mutable.FastList) ---
+
+$struct: EclipseFastList[T] {
+    $list[T] items;
+}
+
+$impl: EclipseFastList[T] {
+    $fn: new() -> EclipseFastList[T] {
+        $ret EclipseFastList[T] { items: [] };
+    }
+
+    $mtd: add(val: T) -> bool { $cslf.items.push(val); $ret true; }
+
+    $mtd: get(idx: uint64) -> Option[T] {
+        $if (idx >= $cslf.items.len()) { $ret Option::None; }
+        $ret Option::Some($cslf.items[idx]);
+    }
+
+    $mtd: trim_to_size() -> uint64 { $ret $cslf.items.len(); }
+    $mtd: size() -> uint64 { $ret $cslf.items.len(); }
+}
+
+# --- 5.13 EclipseHashBag (org.eclipse.collections.impl.bag.mutable.HashBag multiset) ---
+
+$struct: EclipseHashBag[K] {
+    _JeHashCore[K, uint64] counts;
+    uint64                 total_occurrences;
+}
+
+$impl: EclipseHashBag[K] {
+    $fn: new(init_cap: uint64 = 16) -> EclipseHashBag[K] {
+        $ret EclipseHashBag[K] { counts: _JeHashCore[K, uint64]::new(init_cap), total_occurrences: 0 };
+    }
+
+    $mtd: add_occurrences(k: K, n: uint64 = 1) -> uint64 {
+        $if (n == 0) { $ret $cslf.occurrences_of(k); }
+        $var: uint64 cur <- $cslf.occurrences_of(k);
+        $var: uint64 nxt <- cur + n;
+        $cslf.counts.put(k, nxt);
+        $cslf.total_occurrences <- $cslf.total_occurrences + n;
+        $ret nxt;
+    }
+
+    $mtd: occurrences_of(k: K) -> uint64 {
+        $match: $cslf.counts.get(k) {
+            Option::Some(c) => { $ret c; },
+            Option::None => { $ret 0; }
+        }
+    }
+
+    $mtd: size_distinct() -> uint64 { $ret $cslf.counts.len(); }
+    $mtd: size() -> uint64 { $ret $cslf.total_occurrences; }
+}
+
+# ============================================================================
+# SECTION 6: JAVA EXTENDED ECOSYSTEM SMOKE TEST
+# ============================================================================
+
+$fn: ecosystem_java_ecosystem_ext_smoke_test() -> bool {
+    $var: JdkConcurrentHashMap[uint64, uint64] chm <- JdkConcurrentHashMap[uint64, uint64]::new(8);
+    chm.put(1, 100);
+    chm.put_if_absent(1, 200);
+    $if (chm.size() != 1) { $ret false; }
+
+    $var: JdkConcurrentSkipListMap[uint64, uint64] cslm <- JdkConcurrentSkipListMap[uint64, uint64]::new(0, 0, 8);
+    cslm.put(10, 1); cslm.put(5, 2);
+    $if (cslm.size() != 2) { $ret false; }
+
+    $var: JdkBitSet bs <- JdkBitSet::new(128);
+    bs.set(3); bs.set(99);
+    $if (bs.cardinality() != 2 || !bs.get(99)) { $ret false; }
+
+    $var: GuavaBloomFilter bf <- GuavaBloomFilter::new(512, 4);
+    bf.put(12345);
+    $if (!bf.might_contain(12345)) { $ret false; }
+
+    $var: DisruptorRingBuffer[uint64] drb <- DisruptorRingBuffer[uint64]::new(8, 0);
+    $match: drb.try_next() {
+        Option::Some(seq) => { drb.publish(seq, 777); },
+        Option::None => { $ret false; }
+    }
+    $if (drb.remaining_capacity() != 7) { $ret false; }
+
+    $var: JavaRoaringBitmap jrb <- JavaRoaringBitmap::new();
+    jrb.add(70000);
+    $if (!jrb.contains(70000) || jrb.get_cardinality() != 1) { $ret false; }
+
+    $var: EclipseHashBag[uint64] bag <- EclipseHashBag[uint64]::new(16);
+    bag.add_occurrences(42, 3);
+    $if (bag.occurrences_of(42) != 3 || bag.size() != 3) { $ret false; }
+
+    $ret true;
+}
+
+$export: $all;

@@ -1,0 +1,462 @@
+$lang: 6;
+# ============================================================================
+# VETRA SORTED SEQUENCE BISECTION LIBRARY (algorithm/search/bisect.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§46..§52, Python bisect parity)
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL RANGE RESOLUTION & SHIFT HELPERS
+# ============================================================================
+
+$fn: _bs_resolve_range(len: uint64, lo: uint64, hi_opt: Option[uint64]) -> Result[uint64, SortedSequenceError] {
+    $var: uint64 hi <- len;
+    $match: hi_opt {
+        Option[uint64]::Some(v) => { hi <- v; },
+        Option[uint64]::None => {}
+    }
+    $if (hi > len || lo > hi) {
+        $ret Result[uint64, SortedSequenceError]::Err(SortedSequenceError::ERR_BISECT_BAD_RANGE);
+    }
+    $ret Result[uint64, SortedSequenceError]::Ok(hi);
+}
+
+$fn: _bs_insert_at[T](a: &mut $list[T], pos: uint64, x: T) -> void {
+    a.push(x);
+    $var: uint64 i <- a.len() - 1;
+    $var: uint64 steps <- 0;
+    $while (i > pos) {
+        a[i] <- a[i - 1];
+        i <- i - 1;
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    a[pos] <- x;
+}
+
+# ============================================================================
+# SECTION 2: GENERIC sorted_sequence_* (PYTHON bisect PARITY)
+# ============================================================================
+
+$fn: sorted_sequence_left[T](
+    a: &$list[T],
+    x: T,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None,
+    key: Option[$fn(&T) -> T] = Option[$fn(&T) -> T]::None
+) -> Result[uint64, SortedSequenceError] {
+    $var: uint64 hi <- 0;
+    $match: _bs_resolve_range(a.len(), lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(v) => { hi <- v; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[uint64, SortedSequenceError]::Err(e);
+        }
+    }
+    $var: uint64 l <- lo;
+    $var: uint64 r <- hi;
+    $var: uint64 steps <- 0;
+    $match: key {
+        Option[$fn(&T) -> T]::Some(kfn) => {
+            $while (l < r) {
+                $var: uint64 mid <- l + ((r - l) >> 1);
+                $if (kfn(&a[mid]) < x) {
+                    l <- mid + 1;
+                } $else {
+                    r <- mid;
+                }
+                steps <- steps + 1;
+                $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+        },
+        Option[$fn(&T) -> T]::None => {
+            $while (l < r) {
+                $var: uint64 mid <- l + ((r - l) >> 1);
+                $if (a[mid] < x) {
+                    l <- mid + 1;
+                } $else {
+                    r <- mid;
+                }
+                steps <- steps + 1;
+                $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+        }
+    }
+    $ret Result[uint64, SortedSequenceError]::Ok(l);
+}
+
+$fn: sorted_sequence_right[T](
+    a: &$list[T],
+    x: T,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None,
+    key: Option[$fn(&T) -> T] = Option[$fn(&T) -> T]::None
+) -> Result[uint64, SortedSequenceError] {
+    $var: uint64 hi <- 0;
+    $match: _bs_resolve_range(a.len(), lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(v) => { hi <- v; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[uint64, SortedSequenceError]::Err(e);
+        }
+    }
+    $var: uint64 l <- lo;
+    $var: uint64 r <- hi;
+    $var: uint64 steps <- 0;
+    $match: key {
+        Option[$fn(&T) -> T]::Some(kfn) => {
+            $while (l < r) {
+                $var: uint64 mid <- l + ((r - l) >> 1);
+                $if (x < kfn(&a[mid])) {
+                    r <- mid;
+                } $else {
+                    l <- mid + 1;
+                }
+                steps <- steps + 1;
+                $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+        },
+        Option[$fn(&T) -> T]::None => {
+            $while (l < r) {
+                $var: uint64 mid <- l + ((r - l) >> 1);
+                $if (x < a[mid]) {
+                    r <- mid;
+                } $else {
+                    l <- mid + 1;
+                }
+                steps <- steps + 1;
+                $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+        }
+    }
+    $ret Result[uint64, SortedSequenceError]::Ok(l);
+}
+
+$fn: sorted_sequence_point[T](
+    a: &$list[T],
+    x: T,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None,
+    key: Option[$fn(&T) -> T] = Option[$fn(&T) -> T]::None
+) -> Result[uint64, SortedSequenceError] {
+    $ret sorted_sequence_right[T](a, x, lo, hi_opt, key);
+}
+
+$fn: sorted_sequence_insert_left[T](
+    a: &mut $list[T],
+    x: T,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None,
+    key: Option[$fn(&T) -> T] = Option[$fn(&T) -> T]::None
+) -> Result[void, SortedSequenceError] {
+    $var: uint64 pos <- 0;
+    $match: key {
+        Option[$fn(&T) -> T]::Some(kfn) => {
+            $var: T k_val <- kfn(&x);
+            $match: sorted_sequence_left[T](a, k_val, lo, hi_opt, Option[$fn(&T) -> T]::Some(kfn)) {
+                Result[uint64, SortedSequenceError]::Ok(p) => { pos <- p; },
+                Result[uint64, SortedSequenceError]::Err(e) => {
+                    $ret Result[void, SortedSequenceError]::Err(e);
+                }
+            }
+        },
+        Option[$fn(&T) -> T]::None => {
+            $match: sorted_sequence_left[T](a, x, lo, hi_opt, Option[$fn(&T) -> T]::None) {
+                Result[uint64, SortedSequenceError]::Ok(p) => { pos <- p; },
+                Result[uint64, SortedSequenceError]::Err(e) => {
+                    $ret Result[void, SortedSequenceError]::Err(e);
+                }
+            }
+        }
+    }
+    _bs_insert_at[T](a, pos, x);
+    $ret Result[void, SortedSequenceError]::Ok(void);
+}
+
+$fn: sorted_sequence_insert_right[T](
+    a: &mut $list[T],
+    x: T,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None,
+    key: Option[$fn(&T) -> T] = Option[$fn(&T) -> T]::None
+) -> Result[void, SortedSequenceError] {
+    $var: uint64 pos <- 0;
+    $match: key {
+        Option[$fn(&T) -> T]::Some(kfn) => {
+            $var: T k_val <- kfn(&x);
+            $match: sorted_sequence_right[T](a, k_val, lo, hi_opt, Option[$fn(&T) -> T]::Some(kfn)) {
+                Result[uint64, SortedSequenceError]::Ok(p) => { pos <- p; },
+                Result[uint64, SortedSequenceError]::Err(e) => {
+                    $ret Result[void, SortedSequenceError]::Err(e);
+                }
+            }
+        },
+        Option[$fn(&T) -> T]::None => {
+            $match: sorted_sequence_right[T](a, x, lo, hi_opt, Option[$fn(&T) -> T]::None) {
+                Result[uint64, SortedSequenceError]::Ok(p) => { pos <- p; },
+                Result[uint64, SortedSequenceError]::Err(e) => {
+                    $ret Result[void, SortedSequenceError]::Err(e);
+                }
+            }
+        }
+    }
+    _bs_insert_at[T](a, pos, x);
+    $ret Result[void, SortedSequenceError]::Ok(void);
+}
+
+$fn: sorted_sequence_insert[T](
+    a: &mut $list[T],
+    x: T,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None,
+    key: Option[$fn(&T) -> T] = Option[$fn(&T) -> T]::None
+) -> Result[void, SortedSequenceError] {
+    $ret sorted_sequence_insert_right[T](a, x, lo, hi_opt, key);
+}
+
+# ============================================================================
+# SECTION 3: HETEROGENEOUS KEY PROJECTION FORMS [T, K]
+# ============================================================================
+
+$fn: sorted_sequence_left_key[T, K](
+    a: &$list[T],
+    x: K,
+    key: $fn(&T) -> K,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None
+) -> Result[uint64, SortedSequenceError] {
+    $var: uint64 hi <- 0;
+    $match: _bs_resolve_range(a.len(), lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(v) => { hi <- v; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[uint64, SortedSequenceError]::Err(e);
+        }
+    }
+    $var: uint64 l <- lo;
+    $var: uint64 r <- hi;
+    $var: uint64 steps <- 0;
+    $while (l < r) {
+        $var: uint64 mid <- l + ((r - l) >> 1);
+        $if (key(&a[mid]) < x) {
+            l <- mid + 1;
+        } $else {
+            r <- mid;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint64, SortedSequenceError]::Ok(l);
+}
+
+$fn: sorted_sequence_right_key[T, K](
+    a: &$list[T],
+    x: K,
+    key: $fn(&T) -> K,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None
+) -> Result[uint64, SortedSequenceError] {
+    $var: uint64 hi <- 0;
+    $match: _bs_resolve_range(a.len(), lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(v) => { hi <- v; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[uint64, SortedSequenceError]::Err(e);
+        }
+    }
+    $var: uint64 l <- lo;
+    $var: uint64 r <- hi;
+    $var: uint64 steps <- 0;
+    $while (l < r) {
+        $var: uint64 mid <- l + ((r - l) >> 1);
+        $if (x < key(&a[mid])) {
+            r <- mid;
+        } $else {
+            l <- mid + 1;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint64, SortedSequenceError]::Ok(l);
+}
+
+$fn: sorted_sequence_insert_left_key[T, K](
+    a: &mut $list[T],
+    x: T,
+    key: $fn(&T) -> K,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None
+) -> Result[void, SortedSequenceError] {
+    $var: K k_val <- key(&x);
+    $var: uint64 pos <- 0;
+    $match: sorted_sequence_left_key[T, K](a, k_val, key, lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(p) => { pos <- p; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[void, SortedSequenceError]::Err(e);
+        }
+    }
+    _bs_insert_at[T](a, pos, x);
+    $ret Result[void, SortedSequenceError]::Ok(void);
+}
+
+$fn: sorted_sequence_insert_right_key[T, K](
+    a: &mut $list[T],
+    x: T,
+    key: $fn(&T) -> K,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None
+) -> Result[void, SortedSequenceError] {
+    $var: K k_val <- key(&x);
+    $var: uint64 pos <- 0;
+    $match: sorted_sequence_right_key[T, K](a, k_val, key, lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(p) => { pos <- p; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[void, SortedSequenceError]::Err(e);
+        }
+    }
+    _bs_insert_at[T](a, pos, x);
+    $ret Result[void, SortedSequenceError]::Ok(void);
+}
+
+# ============================================================================
+# SECTION 4: IEEE-754 TOTAL ORDER FLOAT BISECT / INSORT (§50)
+# ============================================================================
+
+$fn: bisect_left_f64(
+    a: &$list[float64],
+    x: float64,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None
+) -> Result[uint64, SortedSequenceError] {
+    $var: uint64 hi <- 0;
+    $match: _bs_resolve_range(a.len(), lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(v) => { hi <- v; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[uint64, SortedSequenceError]::Err(e);
+        }
+    }
+    $var: uint64 l <- lo;
+    $var: uint64 r <- hi;
+    $var: uint64 steps <- 0;
+    $while (l < r) {
+        $var: uint64 mid <- l + ((r - l) >> 1);
+        $if (algo_total_order_f64(a[mid], x) == AlgoOrdering::Less) {
+            l <- mid + 1;
+        } $else {
+            r <- mid;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint64, SortedSequenceError]::Ok(l);
+}
+
+$fn: bisect_right_f64(
+    a: &$list[float64],
+    x: float64,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None
+) -> Result[uint64, SortedSequenceError] {
+    $var: uint64 hi <- 0;
+    $match: _bs_resolve_range(a.len(), lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(v) => { hi <- v; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[uint64, SortedSequenceError]::Err(e);
+        }
+    }
+    $var: uint64 l <- lo;
+    $var: uint64 r <- hi;
+    $var: uint64 steps <- 0;
+    $while (l < r) {
+        $var: uint64 mid <- l + ((r - l) >> 1);
+        $if (algo_total_order_f64(x, a[mid]) == AlgoOrdering::Less) {
+            r <- mid;
+        } $else {
+            l <- mid + 1;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint64, SortedSequenceError]::Ok(l);
+}
+
+$fn: insort_left_f64(
+    a: &mut $list[float64],
+    x: float64,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None
+) -> Result[void, SortedSequenceError] {
+    $var: uint64 pos <- 0;
+    $match: bisect_left_f64(a, x, lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(p) => { pos <- p; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[void, SortedSequenceError]::Err(e);
+        }
+    }
+    _bs_insert_at[float64](a, pos, x);
+    $ret Result[void, SortedSequenceError]::Ok(void);
+}
+
+$fn: insort_right_f64(
+    a: &mut $list[float64],
+    x: float64,
+    lo: uint64 = 0,
+    hi_opt: Option[uint64] = Option[uint64]::None
+) -> Result[void, SortedSequenceError] {
+    $var: uint64 pos <- 0;
+    $match: bisect_right_f64(a, x, lo, hi_opt) {
+        Result[uint64, SortedSequenceError]::Ok(p) => { pos <- p; },
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            $ret Result[void, SortedSequenceError]::Err(e);
+        }
+    }
+    _bs_insert_at[float64](a, pos, x);
+    $ret Result[void, SortedSequenceError]::Ok(void);
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: search_bisect_smoke_test() -> bool {
+    $var: $list[int64] a <- [1, 2, 4, 4, 9];
+    $var: bool left_ok <- false;
+    $match: sorted_sequence_left[int64](&a, 4, 0, Option[uint64]::None, Option[$fn(&int64) -> int64]::None) {
+        Result[uint64, SortedSequenceError]::Ok(pos) => { left_ok <- pos == 2; },
+        Result[uint64, SortedSequenceError]::Err(_) => {}
+    }
+    $var: bool right_ok <- false;
+    $match: sorted_sequence_point[int64](&a, 4, 0, Option[uint64]::None, Option[$fn(&int64) -> int64]::None) {
+        Result[uint64, SortedSequenceError]::Ok(pos) => { right_ok <- pos == 4; },
+        Result[uint64, SortedSequenceError]::Err(_) => {}
+    }
+    $var: bool bad_ok <- false;
+    $match: sorted_sequence_left[int64](&a, 4, 4, Option[uint64]::Some(2), Option[$fn(&int64) -> int64]::None) {
+        Result[uint64, SortedSequenceError]::Ok(_) => {},
+        Result[uint64, SortedSequenceError]::Err(e) => {
+            bad_ok <- e == SortedSequenceError::ERR_BISECT_BAD_RANGE;
+        }
+    }
+    $var: bool ins_ok <- false;
+    $match: sorted_sequence_insert[int64](&mut a, 5, 0, Option[uint64]::None, Option[$fn(&int64) -> int64]::None) {
+        Result[void, SortedSequenceError]::Ok(_) => {
+            ins_ok <- (a.len() == 6) && (a[4] == 5) && (a[5] == 9);
+        },
+        Result[void, SortedSequenceError]::Err(_) => {}
+    }
+
+    $var: $list[float64] fs <- [-0.0, 1.0, 2.0];
+    $var: bool f_ok <- false;
+    $match: bisect_right_f64(&fs, -0.0, 0, Option[uint64]::None) {
+        Result[uint64, SortedSequenceError]::Ok(pos) => { f_ok <- pos == 1; },
+        Result[uint64, SortedSequenceError]::Err(_) => {}
+    }
+    $var: bool fins_ok <- false;
+    $match: insort_left_f64(&mut fs, 0.0, 0, Option[uint64]::None) {
+        Result[void, SortedSequenceError]::Ok(_) => {
+            fins_ok <- (fs.len() == 4) && (algo_total_order_f64(fs[0], -0.0) == AlgoOrdering::Equal) && (algo_total_order_f64(fs[1], 0.0) == AlgoOrdering::Equal);
+        },
+        Result[void, SortedSequenceError]::Err(_) => {}
+    }
+
+    $ret left_ok && right_ok && bad_ok && ins_ok && f_ok && fins_ok;
+}
+
+$export: $all;

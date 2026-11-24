@@ -1,0 +1,4216 @@
+$lang: 6;
+# ============================================================================
+# VETRA PYTHON ECOSYSTEM CONTAINERS (ds/ecosystem/python_ecosystem.vtra)
+# sortedcontainers, bidict, cachetools, pyrsistent, immutables, frozendict,
+# boltons, bitarray, intervaltree, pygtrie, blist, prioritydict
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HASHING, BIT & DENSE-COMPACT MAP HELPERS
+# ============================================================================
+
+$struct: _PyEcoMapEntry[K, V] {
+    uint64 hv;
+    K      key;
+    V      val;
+    bool   alive;
+}
+
+$struct: _PyEcoHashMap[K, V] {
+    $list[int64]                 indices;
+    $list[_PyEcoMapEntry[K, V]]  entries;
+    uint64                       active_count;
+    uint64                       used_slots;
+    SplitMix64Hasher             hasher;
+}
+
+$impl: _PyEcoHashMap[K, V] {
+    $fn: new() -> _PyEcoHashMap[K, V] {
+        $var: $list[int64] idx <- [];
+        $var: uint64 i <- 0;
+        $while (i < 8) { idx.push(-1); i <- i + 1; }
+        $ret _PyEcoHashMap[K, V] {
+            indices: idx,
+            entries: [],
+            active_count: 0,
+            used_slots: 0,
+            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.active_count; }
+
+    $mtd: _rebuild(new_cap: uint64) -> void {
+        $var: uint64 cap <- dsa_next_pow2_u64(new_cap);
+        $if (cap < 8) { cap <- 8; }
+        $var: $list[int64] nidx <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { nidx.push(-1); i <- i + 1; }
+        $var: $list[_PyEcoMapEntry[K, V]] nent <- [];
+        $var: uint64 mask <- cap - 1;
+        i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive) {
+                $var: uint64 di <- nent.len();
+                nent.push($cslf.entries[i]);
+                $var: uint64 hv <- $cslf.entries[i].hv;
+                $var: uint64 perturb <- hv;
+                $var: uint64 slot <- hv & mask;
+                $while (nidx[slot] >= 0) {
+                    slot <- ((slot * 5) + 1 + perturb) & mask;
+                    perturb <- perturb >> 5;
+                }
+                nidx[slot] <- di as int64;
+            }
+            i <- i + 1;
+        }
+        $cslf.indices <- nidx;
+        $cslf.entries <- nent;
+        $cslf.used_slots <- nent.len();
+    }
+
+    $mtd: _lookup_slot(key: K, hv: uint64) -> uint64 {
+        $var: uint64 mask <- $cslf.indices.len() - 1;
+        $var: uint64 perturb <- hv;
+        $var: uint64 slot <- hv & mask;
+        $var: int64 first_dummy <- -1;
+        $while (true) {
+            $var: int64 idx_v <- $cslf.indices[slot];
+            $if (idx_v == -1) {
+                $if (first_dummy >= 0) { $ret first_dummy as uint64; }
+                $ret slot;
+            }
+            $if (idx_v == -2) {
+                $if (first_dummy < 0) { first_dummy <- slot as int64; }
+            } $else {
+                $var: uint64 ei <- idx_v as uint64;
+                $if ($cslf.entries[ei].alive && $cslf.entries[ei].hv == hv && $cslf.entries[ei].key == key) {
+                    $ret slot;
+                }
+            }
+            slot <- ((slot * 5) + 1 + perturb) & mask;
+            perturb <- perturb >> 5;
+        }
+    }
+
+    $mtd: set(key: K, val: V) -> Option[V] {
+        $if ((($cslf.used_slots + 1) * 3) >= ($cslf.indices.len() * 2)) {
+            $var: uint64 target <- $cslf.indices.len();
+            $if (($cslf.active_count * 2) >= $cslf.indices.len()) { target <- target * 2; }
+            $cslf._rebuild(target);
+        }
+        $var: uint64 hv <- $cslf.hasher.hash_u64(key.hash() as uint64);
+        $var: uint64 slot <- $cslf._lookup_slot(key, hv);
+        $var: int64 cur <- $cslf.indices[slot];
+        $if (cur >= 0) {
+            $var: V old <- $cslf.entries[cur as uint64].val;
+            $cslf.entries[cur as uint64].val <- val;
+            $ret Option[V]::Some(old);
+        }
+        $var: uint64 ei <- $cslf.entries.len();
+        $cslf.entries.push(_PyEcoMapEntry[K, V] { hv: hv, key: key, val: val, alive: true });
+        $if (cur == -1) { $cslf.used_slots <- $cslf.used_slots + 1; }
+        $cslf.indices[slot] <- ei as int64;
+        $cslf.active_count <- $cslf.active_count + 1;
+        $ret Option[V]::None;
+    }
+
+    $mtd: get(key: K) -> Option[V] {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(key.hash() as uint64);
+        $var: uint64 slot <- $cslf._lookup_slot(key, hv);
+        $var: int64 cur <- $cslf.indices[slot];
+        $if (cur >= 0) { $ret Option[V]::Some($cslf.entries[cur as uint64].val); }
+        $ret Option[V]::None;
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(key.hash() as uint64);
+        $var: uint64 slot <- $cslf._lookup_slot(key, hv);
+        $ret $cslf.indices[slot] >= 0;
+    }
+
+    $mtd: remove(key: K) -> Option[V] {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(key.hash() as uint64);
+        $var: uint64 slot <- $cslf._lookup_slot(key, hv);
+        $var: int64 cur <- $cslf.indices[slot];
+        $if (cur < 0) { $ret Option[V]::None; }
+        $var: uint64 ei <- cur as uint64;
+        $var: V out <- $cslf.entries[ei].val;
+        $cslf.entries[ei].alive <- false;
+        $cslf.indices[slot] <- -2;
+        $cslf.active_count <- $cslf.active_count - 1;
+        $ret Option[V]::Some(out);
+    }
+
+    $mtd: keys() -> $list[K] {
+        $var: $list[K] ks <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive) { ks.push($cslf.entries[i].key); }
+            i <- i + 1;
+        }
+        $ret ks;
+    }
+
+    $mtd: values() -> $list[V] {
+        $var: $list[V] vs <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].alive) { vs.push($cslf.entries[i].val); }
+            i <- i + 1;
+        }
+        $ret vs;
+    }
+
+    $mtd: clear() -> void {
+        $var: $list[int64] idx <- [];
+        $var: uint64 i <- 0;
+        $while (i < 8) { idx.push(-1); i <- i + 1; }
+        $cslf.indices <- idx;
+        $cslf.entries <- [];
+        $cslf.active_count <- 0;
+        $cslf.used_slots <- 0;
+    }
+}
+
+$fn: _py_eco_popcnt_u32(x: uint32) -> uint64 {
+    $var: uint32 v <- x;
+    $var: uint64 c <- 0;
+    $while (v != 0) {
+        v <- v & (v - 1);
+        c <- c + 1;
+    }
+    $ret c;
+}
+
+$fn: _py_eco_popcnt_u64(x: uint64) -> uint64 {
+    $var: uint64 v <- x;
+    $var: uint64 c <- 0;
+    $while (v != 0) {
+        v <- v & (v - 1);
+        c <- c + 1;
+    }
+    $ret c;
+}
+
+$fn: _py_eco_str_eq(a: str, b: str) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (a.byte_at(i) != b.byte_at(i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _py_eco_str_hash(s: str) -> uint64 {
+    $var: SplitMix64Hasher h <- SplitMix64Hasher::new(0x9E3779B97F4A7C15);
+    $ret h.hash_str(s);
+}
+
+# ============================================================================
+# SECTION 2: sortedcontainers (PySortedList, PySortedDict, PySortedSet, PySortedKeyList)
+# ============================================================================
+
+$struct: PySortedList[T] {
+    $list[$list[T]] lists;
+    $list[T]        maxes;
+    uint64          count_len;
+    uint64          load;
+}
+
+$impl: PySortedList[T] {
+    $fn: new(load: uint64 = 64) -> PySortedList[T] {
+        $var: uint64 ld <- load;
+        $if (ld < 4) { ld <- 4; }
+        $ret PySortedList[T] { lists: [], maxes: [], count_len: 0, load: ld };
+    }
+
+    $fn: from_list(items: $list[T], load: uint64 = 64) -> PySortedList[T] {
+        $var: PySortedList[T] sl <- PySortedList[T]::new(load);
+        $var: uint64 i <- 0;
+        $while (i < items.len()) {
+            sl.add(items[i]);
+            i <- i + 1;
+        }
+        $ret sl;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.count_len == 0; }
+    $mtd: clear() -> void { $cslf.lists <- []; $cslf.maxes <- []; $cslf.count_len <- 0; }
+
+    $mtd: _bisect_maxes_left(val: T) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.maxes.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if ($cslf.maxes[mid] < val) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _bisect_maxes_right(val: T) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.maxes.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (val < $cslf.maxes[mid]) { hi <- mid; } $else { lo <- mid + 1; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _bisect_sub_left(pos: uint64, val: T) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.lists[pos].len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if ($cslf.lists[pos][mid] < val) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _bisect_sub_right(pos: uint64, val: T) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.lists[pos].len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (val < $cslf.lists[pos][mid]) { hi <- mid; } $else { lo <- mid + 1; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _insort_sub(pos: uint64, idx: uint64, val: T) -> void {
+        $cslf.lists[pos].push(val);
+        $var: uint64 i <- $cslf.lists[pos].len() - 1;
+        $while (i > idx) {
+            $cslf.lists[pos][i] <- $cslf.lists[pos][i - 1];
+            i <- i - 1;
+        }
+        $cslf.lists[pos][idx] <- val;
+        $cslf.maxes[pos] <- $cslf.lists[pos][$cslf.lists[pos].len() - 1];
+    }
+
+    $mtd: _expand(pos: uint64) -> void {
+        $if ($cslf.lists[pos].len() <= ($cslf.load * 2)) { $ret; }
+        $var: $list[T] left_half <- [];
+        $var: $list[T] right_half <- [];
+        $var: uint64 n <- $cslf.lists[pos].len();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.load) { left_half.push($cslf.lists[pos][i]); i <- i + 1; }
+        $while (i < n) { right_half.push($cslf.lists[pos][i]); i <- i + 1; }
+        $cslf.lists[pos] <- left_half;
+        $cslf.maxes[pos] <- left_half[left_half.len() - 1];
+
+        $cslf.lists.push(right_half);
+        $cslf.maxes.push(right_half[right_half.len() - 1]);
+        $var: uint64 k <- $cslf.lists.len() - 1;
+        $while (k > pos + 1) {
+            $cslf.lists[k] <- $cslf.lists[k - 1];
+            $cslf.maxes[k] <- $cslf.maxes[k - 1];
+            k <- k - 1;
+        }
+        $cslf.lists[pos + 1] <- right_half;
+        $cslf.maxes[pos + 1] <- right_half[right_half.len() - 1];
+    }
+
+    $mtd: _delete_at(pos: uint64, idx: uint64) -> T {
+        $var: T out <- $cslf.lists[pos][idx];
+        $var: uint64 last <- $cslf.lists[pos].len() - 1;
+        $var: uint64 i <- idx;
+        $while (i < last) {
+            $cslf.lists[pos][i] <- $cslf.lists[pos][i + 1];
+            i <- i + 1;
+        }
+        $cslf.lists[pos].pop();
+        $cslf.count_len <- $cslf.count_len - 1;
+
+        $if ($cslf.lists[pos].len() == 0) {
+            $var: uint64 last_l <- $cslf.lists.len() - 1;
+            $var: uint64 j <- pos;
+            $while (j < last_l) {
+                $cslf.lists[j] <- $cslf.lists[j + 1];
+                $cslf.maxes[j] <- $cslf.maxes[j + 1];
+                j <- j + 1;
+            }
+            $cslf.lists.pop();
+            $cslf.maxes.pop();
+        } $else {
+            $cslf.maxes[pos] <- $cslf.lists[pos][$cslf.lists[pos].len() - 1];
+            $if ($cslf.lists.len() > 1 && $cslf.lists[pos].len() < ($cslf.load / 2)) {
+                $var: uint64 merge_pos <- pos;
+                $if (pos > 0) {
+                    merge_pos <- pos - 1;
+                }
+                $var: uint64 next_pos <- merge_pos + 1;
+                $var: uint64 k <- 0;
+                $while (k < $cslf.lists[next_pos].len()) {
+                    $cslf.lists[merge_pos].push($cslf.lists[next_pos][k]);
+                    k <- k + 1;
+                }
+                $cslf.maxes[merge_pos] <- $cslf.lists[merge_pos][$cslf.lists[merge_pos].len() - 1];
+                $var: uint64 last_l <- $cslf.lists.len() - 1;
+                $var: uint64 m <- next_pos;
+                $while (m < last_l) {
+                    $cslf.lists[m] <- $cslf.lists[m + 1];
+                    $cslf.maxes[m] <- $cslf.maxes[m + 1];
+                    m <- m + 1;
+                }
+                $cslf.lists.pop();
+                $cslf.maxes.pop();
+                $cslf._expand(merge_pos);
+            }
+        }
+        $ret out;
+    }
+
+    $mtd: add(val: T) -> void {
+        $if ($cslf.lists.len() == 0) {
+            $cslf.lists.push([val]);
+            $cslf.maxes.push(val);
+            $cslf.count_len <- 1;
+            $ret;
+        }
+        $var: uint64 pos <- $cslf._bisect_maxes_right(val);
+        $if (pos == $cslf.lists.len()) {
+            pos <- pos - 1;
+            $cslf._insort_sub(pos, $cslf.lists[pos].len(), val);
+        } $else {
+            $var: uint64 idx <- $cslf._bisect_sub_right(pos, val);
+            $cslf._insort_sub(pos, idx, val);
+        }
+        $cslf.count_len <- $cslf.count_len + 1;
+        $cslf._expand(pos);
+    }
+
+    $mtd: discard(val: T) -> bool {
+        $if ($cslf.lists.len() == 0) { $ret false; }
+        $var: uint64 pos <- $cslf._bisect_maxes_left(val);
+        $if (pos == $cslf.lists.len()) { $ret false; }
+        $var: uint64 idx <- $cslf._bisect_sub_left(pos, val);
+        $if (idx < $cslf.lists[pos].len() && $cslf.lists[pos][idx] == val) {
+            $cslf._delete_at(pos, idx);
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: remove(val: T) -> Result[void, CollectionError] {
+        $if ($cslf.discard(val)) { $ret Result[void, CollectionError]::Ok(void); }
+        $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING);
+    }
+
+    $mtd: contains(val: T) -> bool {
+        $if ($cslf.lists.len() == 0) { $ret false; }
+        $var: uint64 pos <- $cslf._bisect_maxes_left(val);
+        $if (pos == $cslf.lists.len()) { $ret false; }
+        $var: uint64 idx <- $cslf._bisect_sub_left(pos, val);
+        $ret idx < $cslf.lists[pos].len() && $cslf.lists[pos][idx] == val;
+    }
+
+    $mtd: bisect_left(val: T) -> uint64 {
+        $if ($cslf.lists.len() == 0) { $ret 0; }
+        $var: uint64 pos <- $cslf._bisect_maxes_left(val);
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < pos) { total <- total + $cslf.lists[i].len(); i <- i + 1; }
+        $if (pos == $cslf.lists.len()) { $ret total; }
+        $ret total + $cslf._bisect_sub_left(pos, val);
+    }
+
+    $mtd: bisect_right(val: T) -> uint64 {
+        $if ($cslf.lists.len() == 0) { $ret 0; }
+        $var: uint64 pos <- $cslf._bisect_maxes_right(val);
+        $var: uint64 total <- 0;
+        $var: uint64 i <- 0;
+        $while (i < pos) { total <- total + $cslf.lists[i].len(); i <- i + 1; }
+        $if (pos == $cslf.lists.len()) { $ret total; }
+        $ret total + $cslf._bisect_sub_right(pos, val);
+    }
+
+    $mtd: count(val: T) -> uint64 {
+        $ret $cslf.bisect_right(val) - $cslf.bisect_left(val);
+    }
+
+    $mtd: _locate(idx_in: int64) -> Option[$tuple[uint64, uint64]] {
+        $var: int64 n <- $cslf.count_len as int64;
+        $var: int64 idx <- idx_in;
+        $if (idx < 0) { idx <- idx + n; }
+        $if (idx < 0 || idx >= n) { $ret Option[$tuple[uint64, uint64]]::None; }
+        $var: uint64 rem <- idx as uint64;
+        $var: uint64 p <- 0;
+        $while (p < $cslf.lists.len()) {
+            $var: uint64 slen <- $cslf.lists[p].len();
+            $if (rem < slen) { $ret Option[$tuple[uint64, uint64]]::Some((p, rem)); }
+            rem <- rem - slen;
+            p <- p + 1;
+        }
+        $ret Option[$tuple[uint64, uint64]]::None;
+    }
+
+    $mtd: get(idx: int64) -> Result[T, ContainerUsageError] {
+        $match: $cslf._locate(idx) {
+            Option[$tuple[uint64, uint64]]::Some(loc) => {
+                $ret Result[T, ContainerUsageError]::Ok($cslf.lists[loc.0][loc.1]);
+            },
+            Option[$tuple[uint64, uint64]]::None => {
+                $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+            }
+        }
+    }
+
+    $mtd: pop_at(idx: int64 = -1) -> Result[T, ContainerUsageError] {
+        $match: $cslf._locate(idx) {
+            Option[$tuple[uint64, uint64]]::Some(loc) => {
+                $ret Result[T, ContainerUsageError]::Ok($cslf._delete_at(loc.0, loc.1));
+            },
+            Option[$tuple[uint64, uint64]]::None => {
+                $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+            }
+        }
+    }
+
+    $mtd: irange(min_val: T, max_val: T, inclusive_max: bool = true) -> $list[T] {
+        $var: $list[T] out <- [];
+        $if ($cslf.lists.len() == 0 || min_val > max_val) { $ret out; }
+        $var: uint64 pos <- $cslf._bisect_maxes_left(min_val);
+        $if (pos == $cslf.lists.len()) { $ret out; }
+        $var: uint64 idx <- $cslf._bisect_sub_left(pos, min_val);
+        $while (pos < $cslf.lists.len()) {
+            $var: uint64 sub_len <- $cslf.lists[pos].len();
+            $while (idx < sub_len) {
+                $var: T cur <- $cslf.lists[pos][idx];
+                $if (inclusive_max) {
+                    $if (cur > max_val) { $ret out; }
+                } $else {
+                    $if (!(cur < max_val)) { $ret out; }
+                }
+                out.push(cur);
+                idx <- idx + 1;
+            }
+            pos <- pos + 1;
+            idx <- 0;
+        }
+        $ret out;
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 p <- 0;
+        $while (p < $cslf.lists.len()) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.lists[p].len()) {
+                out.push($cslf.lists[p][i]);
+                i <- i + 1;
+            }
+            p <- p + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: PySortedDict[K, V] {
+    _PyEcoHashMap[K, V] map;
+    PySortedList[K]     sorted_keys;
+}
+
+$impl: PySortedDict[K, V] {
+    $fn: new(load: uint64 = 64) -> PySortedDict[K, V] {
+        $ret PySortedDict[K, V] {
+            map: _PyEcoHashMap[K, V]::new(),
+            sorted_keys: PySortedList[K]::new(load)
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.map.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.map.len() == 0; }
+
+    $mtd: set_item(k: K, v: V) -> void {
+        $match: $cslf.map.set(k, v) {
+            Option[V]::Some(_) => {},
+            Option[V]::None => { $cslf.sorted_keys.add(k); }
+        }
+    }
+
+    $mtd: get_item(k: K) -> Option[V] { $ret $cslf.map.get(k); }
+    $mtd: contains(k: K) -> bool { $ret $cslf.map.contains(k); }
+
+    $mtd: pop(k: K) -> Option[V] {
+        $match: $cslf.map.remove(k) {
+            Option[V]::Some(v) => {
+                $cslf.sorted_keys.discard(k);
+                $ret Option[V]::Some(v);
+            },
+            Option[V]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: peekitem(idx: int64 = -1) -> Result[$tuple[K, V], ContainerUsageError] {
+        $match: $cslf.sorted_keys.get(idx) {
+            Result[K, ContainerUsageError]::Ok(k) => {
+                $match: $cslf.map.get(k) {
+                    Option[V]::Some(v) => { $ret Result[$tuple[K, V], ContainerUsageError]::Ok((k, v)); },
+                    Option[V]::None => { $ret Result[$tuple[K, V], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE); }
+                }
+            },
+            Result[K, ContainerUsageError]::Err(e) => {
+                $ret Result[$tuple[K, V], ContainerUsageError]::Err(e);
+            }
+        }
+    }
+
+    $mtd: popitem(idx: int64 = -1) -> Result[$tuple[K, V], ContainerUsageError] {
+        $match: $cslf.sorted_keys.pop_at(idx) {
+            Result[K, ContainerUsageError]::Ok(k) => {
+                $match: $cslf.map.remove(k) {
+                    Option[V]::Some(v) => { $ret Result[$tuple[K, V], ContainerUsageError]::Ok((k, v)); },
+                    Option[V]::None => { $ret Result[$tuple[K, V], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE); }
+                }
+            },
+            Result[K, ContainerUsageError]::Err(e) => {
+                $ret Result[$tuple[K, V], ContainerUsageError]::Err(e);
+            }
+        }
+    }
+
+    $mtd: bisect_left(k: K) -> uint64 { $ret $cslf.sorted_keys.bisect_left(k); }
+    $mtd: bisect_right(k: K) -> uint64 { $ret $cslf.sorted_keys.bisect_right(k); }
+    $mtd: irange(lo: K, hi: K, inclusive: bool = true) -> $list[K] { $ret $cslf.sorted_keys.irange(lo, hi, inclusive); }
+    $mtd: keys() -> $list[K] { $ret $cslf.sorted_keys.to_list(); }
+    $mtd: clear() -> void { $cslf.map.clear(); $cslf.sorted_keys.clear(); }
+}
+
+$struct: PySortedSet[T] {
+    _PyEcoHashMap[T, uint8] set_map;
+    PySortedList[T]         sorted_items;
+}
+
+$impl: PySortedSet[T] {
+    $fn: new(load: uint64 = 64) -> PySortedSet[T] {
+        $ret PySortedSet[T] {
+            set_map: _PyEcoHashMap[T, uint8]::new(),
+            sorted_items: PySortedList[T]::new(load)
+        };
+    }
+
+    $fn: from_list(items: $list[T], load: uint64 = 64) -> PySortedSet[T] {
+        $var: PySortedSet[T] ss <- PySortedSet[T]::new(load);
+        $var: uint64 i <- 0;
+        $while (i < items.len()) { ss.add(items[i]); i <- i + 1; }
+        $ret ss;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.set_map.len(); }
+    $mtd: contains(v: T) -> bool { $ret $cslf.set_map.contains(v); }
+
+    $mtd: add(v: T) -> void {
+        $if (!$cslf.set_map.contains(v)) {
+            $cslf.set_map.set(v, 1);
+            $cslf.sorted_items.add(v);
+        }
+    }
+
+    $mtd: discard(v: T) -> bool {
+        $match: $cslf.set_map.remove(v) {
+            Option[uint8]::Some(_) => { $cslf.sorted_items.discard(v); $ret true; },
+            Option[uint8]::None => { $ret false; }
+        }
+    }
+
+    $mtd: remove(v: T) -> Result[void, CollectionError] {
+        $if ($cslf.discard(v)) { $ret Result[void, CollectionError]::Ok(void); }
+        $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING);
+    }
+
+    $mtd: get(idx: int64) -> Result[T, ContainerUsageError] { $ret $cslf.sorted_items.get(idx); }
+    $mtd: pop_at(idx: int64 = -1) -> Result[T, ContainerUsageError] {
+        $match: $cslf.sorted_items.pop_at(idx) {
+            Result[T, ContainerUsageError]::Ok(v) => {
+                $cslf.set_map.remove(v);
+                $ret Result[T, ContainerUsageError]::Ok(v);
+            },
+            Result[T, ContainerUsageError]::Err(e) => {
+                $ret Result[T, ContainerUsageError]::Err(e);
+            }
+        }
+    }
+    $mtd: bisect_left(v: T) -> uint64 { $ret $cslf.sorted_items.bisect_left(v); }
+    $mtd: bisect_right(v: T) -> uint64 { $ret $cslf.sorted_items.bisect_right(v); }
+    $mtd: irange(lo: T, hi: T) -> $list[T] { $ret $cslf.sorted_items.irange(lo, hi, true); }
+    $mtd: to_list() -> $list[T] { $ret $cslf.sorted_items.to_list(); }
+
+    $mtd: union_with(other: &PySortedSet[T]) -> PySortedSet[T] {
+        $var: PySortedSet[T] out <- PySortedSet[T]::from_list($cslf.to_list());
+        $var: $list[T] rhs <- other.to_list();
+        $var: uint64 i <- 0;
+        $while (i < rhs.len()) { out.add(rhs[i]); i <- i + 1; }
+        $ret out;
+    }
+
+    $mtd: intersection(other: &PySortedSet[T]) -> PySortedSet[T] {
+        $var: PySortedSet[T] out <- PySortedSet[T]::new();
+        $var: $list[T] lhs <- $cslf.to_list();
+        $var: uint64 i <- 0;
+        $while (i < lhs.len()) {
+            $if (other.contains(lhs[i])) { out.add(lhs[i]); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: difference(other: &PySortedSet[T]) -> PySortedSet[T] {
+        $var: PySortedSet[T] out <- PySortedSet[T]::new();
+        $var: $list[T] lhs <- $cslf.to_list();
+        $var: uint64 i <- 0;
+        $while (i < lhs.len()) {
+            $if (!other.contains(lhs[i])) { out.add(lhs[i]); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: _PyEcoKeyPair[K, V] {
+    K key;
+    V val;
+}
+
+$struct: PySortedKeyList[K, V] {
+    $list[$list[_PyEcoKeyPair[K, V]]] lists;
+    $list[K]                          maxes;
+    uint64                            count_len;
+    uint64                            load;
+    $callable[(V) -> K]               key_fn;
+}
+
+$impl: PySortedKeyList[K, V] {
+    $fn: new(key_fn: $callable[(V) -> K], load: uint64 = 64) -> PySortedKeyList[K, V] {
+        $var: uint64 ld <- load;
+        $if (ld < 4) { ld <- 4; }
+        $ret PySortedKeyList[K, V] {
+            lists: [], maxes: [], count_len: 0, load: ld, key_fn: key_fn
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+
+    $mtd: _bisect_maxes_left(k: K) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.maxes.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if ($cslf.maxes[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _bisect_maxes_right(k: K) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.maxes.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (k < $cslf.maxes[mid]) { hi <- mid; } $else { lo <- mid + 1; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _bisect_sub_left(pos: uint64, k: K) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.lists[pos].len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if ($cslf.lists[pos][mid].key < k) { lo <- mid + 1; } $else { hi <- mid; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _bisect_sub_right(pos: uint64, k: K) -> uint64 {
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.lists[pos].len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (k < $cslf.lists[pos][mid].key) { hi <- mid; } $else { lo <- mid + 1; }
+        }
+        $ret lo;
+    }
+
+    $mtd: _expand(pos: uint64) -> void {
+        $if ($cslf.lists[pos].len() <= ($cslf.load * 2)) { $ret; }
+        $var: $list[_PyEcoKeyPair[K, V]] lh <- [];
+        $var: $list[_PyEcoKeyPair[K, V]] rh <- [];
+        $var: uint64 n <- $cslf.lists[pos].len();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.load) { lh.push($cslf.lists[pos][i]); i <- i + 1; }
+        $while (i < n) { rh.push($cslf.lists[pos][i]); i <- i + 1; }
+        $cslf.lists[pos] <- lh;
+        $cslf.maxes[pos] <- lh[lh.len() - 1].key;
+        $cslf.lists.push(rh);
+        $cslf.maxes.push(rh[rh.len() - 1].key);
+        $var: uint64 k <- $cslf.lists.len() - 1;
+        $while (k > pos + 1) {
+            $cslf.lists[k] <- $cslf.lists[k - 1];
+            $cslf.maxes[k] <- $cslf.maxes[k - 1];
+            k <- k - 1;
+        }
+        $cslf.lists[pos + 1] <- rh;
+        $cslf.maxes[pos + 1] <- rh[rh.len() - 1].key;
+    }
+
+    $mtd: add(val: V) -> void {
+        $var: K key <- $cslf.key_fn(val);
+        $var: _PyEcoKeyPair[K, V] item <- _PyEcoKeyPair[K, V] { key: key, val: val };
+        $if ($cslf.lists.len() == 0) {
+            $cslf.lists.push([item]);
+            $cslf.maxes.push(key);
+            $cslf.count_len <- 1;
+            $ret;
+        }
+        $var: uint64 pos <- $cslf._bisect_maxes_right(key);
+        $var: uint64 idx <- 0;
+        $if (pos == $cslf.lists.len()) {
+            pos <- pos - 1;
+            idx <- $cslf.lists[pos].len();
+        } $else {
+            idx <- $cslf._bisect_sub_right(pos, key);
+        }
+        $cslf.lists[pos].push(item);
+        $var: uint64 i <- $cslf.lists[pos].len() - 1;
+        $while (i > idx) {
+            $cslf.lists[pos][i] <- $cslf.lists[pos][i - 1];
+            i <- i - 1;
+        }
+        $cslf.lists[pos][idx] <- item;
+        $cslf.maxes[pos] <- $cslf.lists[pos][$cslf.lists[pos].len() - 1].key;
+        $cslf.count_len <- $cslf.count_len + 1;
+        $cslf._expand(pos);
+    }
+
+    $mtd: _delete_at(pos: uint64, idx: uint64) -> V {
+        $var: V out <- $cslf.lists[pos][idx].val;
+        $var: uint64 last <- $cslf.lists[pos].len() - 1;
+        $var: uint64 i <- idx;
+        $while (i < last) {
+            $cslf.lists[pos][i] <- $cslf.lists[pos][i + 1];
+            i <- i + 1;
+        }
+        $cslf.lists[pos].pop();
+        $cslf.count_len <- $cslf.count_len - 1;
+        $if ($cslf.lists[pos].len() == 0) {
+            $var: uint64 last_l <- $cslf.lists.len() - 1;
+            $var: uint64 j <- pos;
+            $while (j < last_l) {
+                $cslf.lists[j] <- $cslf.lists[j + 1];
+                $cslf.maxes[j] <- $cslf.maxes[j + 1];
+                j <- j + 1;
+            }
+            $cslf.lists.pop();
+            $cslf.maxes.pop();
+        } $else {
+            $cslf.maxes[pos] <- $cslf.lists[pos][$cslf.lists[pos].len() - 1].key;
+        }
+        $ret out;
+    }
+
+    $mtd: discard(val: V) -> bool {
+        $if ($cslf.lists.len() == 0) { $ret false; }
+        $var: K k <- $cslf.key_fn(val);
+        $var: uint64 pos <- $cslf._bisect_maxes_left(k);
+        $if (pos == $cslf.lists.len()) { $ret false; }
+        $var: uint64 idx <- $cslf._bisect_sub_left(pos, k);
+        $while (pos < $cslf.lists.len()) {
+            $while (idx < $cslf.lists[pos].len()) {
+                $if (!($cslf.lists[pos][idx].key == k)) { $ret false; }
+                $if ($cslf.lists[pos][idx].val == val) {
+                    $cslf._delete_at(pos, idx);
+                    $ret true;
+                }
+                idx <- idx + 1;
+            }
+            pos <- pos + 1;
+            idx <- 0;
+        }
+        $ret false;
+    }
+
+    $mtd: contains(val: V) -> bool {
+        $if ($cslf.lists.len() == 0) { $ret false; }
+        $var: K k <- $cslf.key_fn(val);
+        $var: uint64 pos <- $cslf._bisect_maxes_left(k);
+        $if (pos == $cslf.lists.len()) { $ret false; }
+        $var: uint64 idx <- $cslf._bisect_sub_left(pos, k);
+        $while (pos < $cslf.lists.len()) {
+            $while (idx < $cslf.lists[pos].len()) {
+                $if (!($cslf.lists[pos][idx].key == k)) { $ret false; }
+                $if ($cslf.lists[pos][idx].val == val) { $ret true; }
+                idx <- idx + 1;
+            }
+            pos <- pos + 1;
+            idx <- 0;
+        }
+        $ret false;
+    }
+
+    $mtd: bisect_key_left(k: K) -> uint64 {
+        $if ($cslf.lists.len() == 0) { $ret 0; }
+        $var: uint64 pos <- $cslf._bisect_maxes_left(k);
+        $var: uint64 tot <- 0;
+        $var: uint64 i <- 0;
+        $while (i < pos) { tot <- tot + $cslf.lists[i].len(); i <- i + 1; }
+        $if (pos == $cslf.lists.len()) { $ret tot; }
+        $ret tot + $cslf._bisect_sub_left(pos, k);
+    }
+
+    $mtd: bisect_key_right(k: K) -> uint64 {
+        $if ($cslf.lists.len() == 0) { $ret 0; }
+        $var: uint64 pos <- $cslf._bisect_maxes_right(k);
+        $var: uint64 tot <- 0;
+        $var: uint64 i <- 0;
+        $while (i < pos) { tot <- tot + $cslf.lists[i].len(); i <- i + 1; }
+        $if (pos == $cslf.lists.len()) { $ret tot; }
+        $ret tot + $cslf._bisect_sub_right(pos, k);
+    }
+
+    $mtd: irange_key(lo: K, hi: K) -> $list[V] {
+        $var: $list[V] out <- [];
+        $if ($cslf.lists.len() == 0 || lo > hi) { $ret out; }
+        $var: uint64 pos <- $cslf._bisect_maxes_left(lo);
+        $if (pos == $cslf.lists.len()) { $ret out; }
+        $var: uint64 idx <- $cslf._bisect_sub_left(pos, lo);
+        $while (pos < $cslf.lists.len()) {
+            $while (idx < $cslf.lists[pos].len()) {
+                $if ($cslf.lists[pos][idx].key > hi) { $ret out; }
+                out.push($cslf.lists[pos][idx].val);
+                idx <- idx + 1;
+            }
+            pos <- pos + 1;
+            idx <- 0;
+        }
+        $ret out;
+    }
+
+    $mtd: get(idx_in: int64) -> Result[V, ContainerUsageError] {
+        $var: int64 n <- $cslf.count_len as int64;
+        $var: int64 idx <- idx_in;
+        $if (idx < 0) { idx <- idx + n; }
+        $if (idx < 0 || idx >= n) {
+            $ret Result[V, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 rem <- idx as uint64;
+        $var: uint64 p <- 0;
+        $while (p < $cslf.lists.len()) {
+            $if (rem < $cslf.lists[p].len()) {
+                $ret Result[V, ContainerUsageError]::Ok($cslf.lists[p][rem].val);
+            }
+            rem <- rem - $cslf.lists[p].len();
+            p <- p + 1;
+        }
+        $ret Result[V, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+    }
+}
+
+# ============================================================================
+# SECTION 3: bidict & cachetools (PyBidict, PyOrderedBidict, PyLRUCache,
+#            PyLFUCache, PyTTLCache, PyRRCache, PyFIFOCache)
+# ============================================================================
+
+$struct: PyBidict[K, V] {
+    _PyEcoHashMap[K, V] fwd;
+    _PyEcoHashMap[V, K] inv;
+}
+
+$impl: PyBidict[K, V] {
+    $fn: new() -> PyBidict[K, V] {
+        $ret PyBidict[K, V] { fwd: _PyEcoHashMap[K, V]::new(), inv: _PyEcoHashMap[V, K]::new() };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.fwd.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.fwd.len() == 0; }
+    $mtd: get_fwd(k: K) -> Option[V] { $ret $cslf.fwd.get(k); }
+    $mtd: get_inv(v: V) -> Option[K] { $ret $cslf.inv.get(v); }
+    $mtd: contains_key(k: K) -> bool { $ret $cslf.fwd.contains(k); }
+    $mtd: contains_val(v: V) -> bool { $ret $cslf.inv.contains(v); }
+
+    $mtd: put(k: K, v: V) -> Result[void, DataStructureError] {
+        $match: $cslf.fwd.get(k) {
+            Option[V]::Some(ev) => {
+                $if (!(ev == v)) {
+                    $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+                }
+            },
+            Option[V]::None => {}
+        }
+        $match: $cslf.inv.get(v) {
+            Option[K]::Some(ek) => {
+                $if (!(ek == k)) {
+                    $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+                }
+                $ret Result[void, DataStructureError]::Ok(void);
+            },
+            Option[K]::None => {}
+        }
+        $cslf.fwd.set(k, v);
+        $cslf.inv.set(v, k);
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: forceput(k: K, v: V) -> void {
+        $match: $cslf.fwd.remove(k) {
+            Option[V]::Some(old_v) => { $cslf.inv.remove(old_v); },
+            Option[V]::None => {}
+        }
+        $match: $cslf.inv.remove(v) {
+            Option[K]::Some(old_k) => { $cslf.fwd.remove(old_k); },
+            Option[K]::None => {}
+        }
+        $cslf.fwd.set(k, v);
+        $cslf.inv.set(v, k);
+    }
+
+    $mtd: pop_key(k: K) -> Option[V] {
+        $match: $cslf.fwd.remove(k) {
+            Option[V]::Some(v) => { $cslf.inv.remove(v); $ret Option[V]::Some(v); },
+            Option[V]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: pop_val(v: V) -> Option[K] {
+        $match: $cslf.inv.remove(v) {
+            Option[K]::Some(k) => { $cslf.fwd.remove(k); $ret Option[K]::Some(k); },
+            Option[K]::None => { $ret Option[K]::None; }
+        }
+    }
+
+    $mtd: inverse() -> PyBidict[V, K] {
+        $ret PyBidict[V, K] { fwd: $cslf.inv, inv: $cslf.fwd };
+    }
+
+    $mtd: clear() -> void { $cslf.fwd.clear(); $cslf.inv.clear(); }
+}
+
+$struct: _PyEcoBidiNode[K, V] {
+    K      key;
+    V      val;
+    uint64 prev;
+    uint64 next;
+    bool   active;
+}
+
+$struct: PyOrderedBidict[K, V] {
+    _PyEcoHashMap[K, uint64]      fwd_idx;
+    _PyEcoHashMap[V, uint64]      inv_idx;
+    $list[_PyEcoBidiNode[K, V]]   nodes;
+    uint64                        head;
+    uint64                        tail;
+    uint64                        free_head;
+}
+
+$impl: PyOrderedBidict[K, V] {
+    $fn: new() -> PyOrderedBidict[K, V] {
+        $ret PyOrderedBidict[K, V] {
+            fwd_idx: _PyEcoHashMap[K, uint64]::new(),
+            inv_idx: _PyEcoHashMap[V, uint64]::new(),
+            nodes: [],
+            head: DSA_NIL_U64,
+            tail: DSA_NIL_U64,
+            free_head: DSA_NIL_U64
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.fwd_idx.len(); }
+
+    $mtd: _unlink(ni: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[ni].prev;
+        $var: uint64 n <- $cslf.nodes[ni].next;
+        $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.head <- n; }
+        $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.tail <- p; }
+        $cslf.nodes[ni].prev <- DSA_NIL_U64;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+    }
+
+    $mtd: _link_back(ni: uint64) -> void {
+        $cslf.nodes[ni].prev <- $cslf.tail;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+        $if ($cslf.tail != DSA_NIL_U64) { $cslf.nodes[$cslf.tail].next <- ni; } $else { $cslf.head <- ni; }
+        $cslf.tail <- ni;
+    }
+
+    $mtd: _link_front(ni: uint64) -> void {
+        $cslf.nodes[ni].prev <- DSA_NIL_U64;
+        $cslf.nodes[ni].next <- $cslf.head;
+        $if ($cslf.head != DSA_NIL_U64) { $cslf.nodes[$cslf.head].prev <- ni; } $else { $cslf.tail <- ni; }
+        $cslf.head <- ni;
+    }
+
+    $mtd: _free_node(ni: uint64) -> void {
+        $cslf._unlink(ni);
+        $cslf.nodes[ni].active <- false;
+        $cslf.nodes[ni].next <- $cslf.free_head;
+        $cslf.free_head <- ni;
+    }
+
+    $mtd: _alloc_node(k: K, v: V) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 ni <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[ni].next;
+            $cslf.nodes[ni] <- _PyEcoBidiNode[K, V] {
+                key: k, val: v, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+            };
+            $ret ni;
+        }
+        $var: uint64 ni <- $cslf.nodes.len();
+        $cslf.nodes.push(_PyEcoBidiNode[K, V] {
+            key: k, val: v, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+        });
+        $ret ni;
+    }
+
+    $mtd: put(k: K, v: V) -> Result[void, DataStructureError] {
+        $match: $cslf.fwd_idx.get(k) {
+            Option[uint64]::Some(ni) => {
+                $if (!($cslf.nodes[ni].val == v)) {
+                    $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+                }
+            },
+            Option[uint64]::None => {}
+        }
+        $match: $cslf.inv_idx.get(v) {
+            Option[uint64]::Some(ni2) => {
+                $if (!($cslf.nodes[ni2].key == k)) {
+                    $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+                }
+                $ret Result[void, DataStructureError]::Ok(void);
+            },
+            Option[uint64]::None => {}
+        }
+        $var: uint64 ni <- $cslf._alloc_node(k, v);
+        $cslf._link_back(ni);
+        $cslf.fwd_idx.set(k, ni);
+        $cslf.inv_idx.set(v, ni);
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: forceput(k: K, v: V) -> void {
+        $match: $cslf.fwd_idx.remove(k) {
+            Option[uint64]::Some(old_ni) => {
+                $cslf.inv_idx.remove($cslf.nodes[old_ni].val);
+                $cslf._free_node(old_ni);
+            },
+            Option[uint64]::None => {}
+        }
+        $match: $cslf.inv_idx.remove(v) {
+            Option[uint64]::Some(old_ni2) => {
+                $cslf.fwd_idx.remove($cslf.nodes[old_ni2].key);
+                $cslf._free_node(old_ni2);
+            },
+            Option[uint64]::None => {}
+        }
+        $var: uint64 ni <- $cslf._alloc_node(k, v);
+        $cslf._link_back(ni);
+        $cslf.fwd_idx.set(k, ni);
+        $cslf.inv_idx.set(v, ni);
+    }
+
+    $mtd: get_fwd(k: K) -> Option[V] {
+        $match: $cslf.fwd_idx.get(k) {
+            Option[uint64]::Some(ni) => { $ret Option[V]::Some($cslf.nodes[ni].val); },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: get_inv(v: V) -> Option[K] {
+        $match: $cslf.inv_idx.get(v) {
+            Option[uint64]::Some(ni) => { $ret Option[K]::Some($cslf.nodes[ni].key); },
+            Option[uint64]::None => { $ret Option[K]::None; }
+        }
+    }
+
+    $mtd: move_to_end(k: K, last: bool = true) -> bool {
+        $match: $cslf.fwd_idx.get(k) {
+            Option[uint64]::Some(ni) => {
+                $cslf._unlink(ni);
+                $if (last) { $cslf._link_back(ni); } $else { $cslf._link_front(ni); }
+                $ret true;
+            },
+            Option[uint64]::None => { $ret false; }
+        }
+    }
+
+    $mtd: popitem(last: bool = true) -> Option[$tuple[K, V]] {
+        $var: uint64 ni <- $cslf.head;
+        $if (last) { ni <- $cslf.tail; }
+        $if (ni == DSA_NIL_U64) { $ret Option[$tuple[K, V]]::None; }
+        $var: K k <- $cslf.nodes[ni].key;
+        $var: V v <- $cslf.nodes[ni].val;
+        $cslf.fwd_idx.remove(k);
+        $cslf.inv_idx.remove(v);
+        $cslf._free_node(ni);
+        $ret Option[$tuple[K, V]]::Some((k, v));
+    }
+
+    $mtd: keys() -> $list[K] {
+        $var: $list[K] out <- [];
+        $var: uint64 cur <- $cslf.head;
+        $while (cur != DSA_NIL_U64) { out.push($cslf.nodes[cur].key); cur <- $cslf.nodes[cur].next; }
+        $ret out;
+    }
+}
+
+$struct: _PyEcoLruNode[K, V] {
+    K      key;
+    V      val;
+    uint64 prev;
+    uint64 next;
+    bool   active;
+}
+
+$struct: PyLRUCache[K, V] {
+    _PyEcoHashMap[K, uint64]    index;
+    $list[_PyEcoLruNode[K, V]]  nodes;
+    uint64                      head;
+    uint64                      tail;
+    uint64                      free_head;
+    uint64                      cap_limit;
+}
+
+$impl: PyLRUCache[K, V] {
+    $fn: new(maxsize: uint64) -> PyLRUCache[K, V] {
+        $ret PyLRUCache[K, V] {
+            index: _PyEcoHashMap[K, uint64]::new(),
+            nodes: [],
+            head: DSA_NIL_U64,
+            tail: DSA_NIL_U64,
+            free_head: DSA_NIL_U64,
+            cap_limit: maxsize
+        };
+    }
+
+    $mtd: currsize() -> uint64 { $ret $cslf.index.len(); }
+    $mtd: maxsize() -> uint64 { $ret $cslf.cap_limit; }
+
+    $mtd: _unlink(ni: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[ni].prev;
+        $var: uint64 n <- $cslf.nodes[ni].next;
+        $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.head <- n; }
+        $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.tail <- p; }
+        $cslf.nodes[ni].prev <- DSA_NIL_U64;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+    }
+
+    $mtd: _link_mru(ni: uint64) -> void {
+        $cslf.nodes[ni].prev <- $cslf.tail;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+        $if ($cslf.tail != DSA_NIL_U64) { $cslf.nodes[$cslf.tail].next <- ni; } $else { $cslf.head <- ni; }
+        $cslf.tail <- ni;
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $cslf._unlink(ni);
+                $cslf._link_mru(ni);
+                $ret Option[V]::Some($cslf.nodes[ni].val);
+            },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: peek(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => { $ret Option[V]::Some($cslf.nodes[ni].val); },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
+        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $cslf.nodes[ni].val <- v;
+                $cslf._unlink(ni);
+                $cslf._link_mru(ni);
+                $ret Option[$tuple[K, V]]::None;
+            },
+            Option[uint64]::None => {}
+        }
+        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $if ($cslf.index.len() >= $cslf.cap_limit && $cslf.head != DSA_NIL_U64) {
+            $var: uint64 lru <- $cslf.head;
+            evicted <- Option[$tuple[K, V]]::Some(($cslf.nodes[lru].key, $cslf.nodes[lru].val));
+            $cslf.index.remove($cslf.nodes[lru].key);
+            $cslf._unlink(lru);
+            $cslf.nodes[lru].active <- false;
+            $cslf.nodes[lru].next <- $cslf.free_head;
+            $cslf.free_head <- lru;
+        }
+        $var: uint64 ni <- DSA_NIL_U64;
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            ni <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[ni].next;
+            $cslf.nodes[ni] <- _PyEcoLruNode[K, V] {
+                key: k, val: v, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+            };
+        } $else {
+            ni <- $cslf.nodes.len();
+            $cslf.nodes.push(_PyEcoLruNode[K, V] {
+                key: k, val: v, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+            });
+        }
+        $cslf._link_mru(ni);
+        $cslf.index.set(k, ni);
+        $ret evicted;
+    }
+
+    $mtd: pop(k: K) -> Option[V] {
+        $match: $cslf.index.remove(k) {
+            Option[uint64]::Some(ni) => {
+                $var: V out <- $cslf.nodes[ni].val;
+                $cslf._unlink(ni);
+                $cslf.nodes[ni].active <- false;
+                $cslf.nodes[ni].next <- $cslf.free_head;
+                $cslf.free_head <- ni;
+                $ret Option[V]::Some(out);
+            },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: clear() -> void {
+        $cslf.index.clear();
+        $cslf.nodes <- [];
+        $cslf.head <- DSA_NIL_U64;
+        $cslf.tail <- DSA_NIL_U64;
+        $cslf.free_head <- DSA_NIL_U64;
+    }
+}
+
+$struct: _PyEcoLfuNode[K, V] {
+    K      key;
+    V      val;
+    uint64 freq;
+    uint64 prev;
+    uint64 next;
+    bool   active;
+}
+
+$struct: _PyEcoLfuBucket {
+    uint64 head;
+    uint64 tail;
+    uint64 count;
+}
+
+$struct: PyLFUCache[K, V] {
+    _PyEcoHashMap[K, uint64]             index;
+    _PyEcoHashMap[uint64, _PyEcoLfuBucket] buckets;
+    $list[_PyEcoLfuNode[K, V]]           nodes;
+    uint64                               free_head;
+    uint64                               min_freq;
+    uint64                               cap_limit;
+}
+
+$impl: PyLFUCache[K, V] {
+    $fn: new(maxsize: uint64) -> PyLFUCache[K, V] {
+        $ret PyLFUCache[K, V] {
+            index: _PyEcoHashMap[K, uint64]::new(),
+            buckets: _PyEcoHashMap[uint64, _PyEcoLfuBucket]::new(),
+            nodes: [],
+            free_head: DSA_NIL_U64,
+            min_freq: 0,
+            cap_limit: maxsize
+        };
+    }
+
+    $mtd: currsize() -> uint64 { $ret $cslf.index.len(); }
+    $mtd: maxsize() -> uint64 { $ret $cslf.cap_limit; }
+
+    $mtd: _unlink_from_bucket(ni: uint64, f: uint64) -> void {
+        $var: _PyEcoLfuBucket bk <- _PyEcoLfuBucket { head: DSA_NIL_U64, tail: DSA_NIL_U64, count: 0 };
+        $match: $cslf.buckets.get(f) {
+            Option[_PyEcoLfuBucket]::Some(b) => { bk <- b; },
+            Option[_PyEcoLfuBucket]::None => { $ret; }
+        }
+        $var: uint64 p <- $cslf.nodes[ni].prev;
+        $var: uint64 n <- $cslf.nodes[ni].next;
+        $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { bk.head <- n; }
+        $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { bk.tail <- p; }
+        $cslf.nodes[ni].prev <- DSA_NIL_U64;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+        bk.count <- bk.count - 1;
+        $if (bk.count == 0) {
+            $cslf.buckets.remove(f);
+            $if ($cslf.min_freq == f) { $cslf.min_freq <- f + 1; }
+        } $else {
+            $cslf.buckets.set(f, bk);
+        }
+    }
+
+    $mtd: _append_to_bucket(ni: uint64, f: uint64) -> void {
+        $var: _PyEcoLfuBucket bk <- _PyEcoLfuBucket { head: DSA_NIL_U64, tail: DSA_NIL_U64, count: 0 };
+        $match: $cslf.buckets.get(f) {
+            Option[_PyEcoLfuBucket]::Some(b) => { bk <- b; },
+            Option[_PyEcoLfuBucket]::None => {}
+        }
+        $cslf.nodes[ni].prev <- bk.tail;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+        $if (bk.tail != DSA_NIL_U64) { $cslf.nodes[bk.tail].next <- ni; } $else { bk.head <- ni; }
+        bk.tail <- ni;
+        bk.count <- bk.count + 1;
+        $cslf.buckets.set(f, bk);
+    }
+
+    $mtd: _touch(ni: uint64) -> void {
+        $var: uint64 old_f <- $cslf.nodes[ni].freq;
+        $cslf._unlink_from_bucket(ni, old_f);
+        $var: uint64 new_f <- old_f + 1;
+        $cslf.nodes[ni].freq <- new_f;
+        $cslf._append_to_bucket(ni, new_f);
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $cslf._touch(ni);
+                $ret Option[V]::Some($cslf.nodes[ni].val);
+            },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: peek(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => { $ret Option[V]::Some($cslf.nodes[ni].val); },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: freq_of(k: K) -> Option[uint64] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => { $ret Option[uint64]::Some($cslf.nodes[ni].freq); },
+            Option[uint64]::None => { $ret Option[uint64]::None; }
+        }
+    }
+
+    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
+        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $cslf.nodes[ni].val <- v;
+                $cslf._touch(ni);
+                $ret Option[$tuple[K, V]]::None;
+            },
+            Option[uint64]::None => {}
+        }
+        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $if ($cslf.index.len() >= $cslf.cap_limit) {
+            $match: $cslf.buckets.get($cslf.min_freq) {
+                Option[_PyEcoLfuBucket]::Some(bk) => {
+                    $var: uint64 vic <- bk.head;
+                    evicted <- Option[$tuple[K, V]]::Some(($cslf.nodes[vic].key, $cslf.nodes[vic].val));
+                    $cslf.index.remove($cslf.nodes[vic].key);
+                    $cslf._unlink_from_bucket(vic, $cslf.min_freq);
+                    $cslf.nodes[vic].active <- false;
+                    $cslf.nodes[vic].next <- $cslf.free_head;
+                    $cslf.free_head <- vic;
+                },
+                Option[_PyEcoLfuBucket]::None => {}
+            }
+        }
+        $var: uint64 ni <- DSA_NIL_U64;
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            ni <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[ni].next;
+            $cslf.nodes[ni] <- _PyEcoLfuNode[K, V] {
+                key: k, val: v, freq: 1, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+            };
+        } $else {
+            ni <- $cslf.nodes.len();
+            $cslf.nodes.push(_PyEcoLfuNode[K, V] {
+                key: k, val: v, freq: 1, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+            });
+        }
+        $cslf._append_to_bucket(ni, 1);
+        $cslf.min_freq <- 1;
+        $cslf.index.set(k, ni);
+        $ret evicted;
+    }
+
+    $mtd: pop(k: K) -> Option[V] {
+        $match: $cslf.index.remove(k) {
+            Option[uint64]::Some(ni) => {
+                $var: V out <- $cslf.nodes[ni].val;
+                $var: uint64 f <- $cslf.nodes[ni].freq;
+                $cslf._unlink_from_bucket(ni, f);
+                $cslf.nodes[ni].active <- false;
+                $cslf.nodes[ni].next <- $cslf.free_head;
+                $cslf.free_head <- ni;
+                $ret Option[V]::Some(out);
+            },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+}
+
+$struct: _PyEcoTtlNode[K, V] {
+    K      key;
+    V      val;
+    uint64 expires_at;
+    uint64 prev;
+    uint64 next;
+    bool   active;
+}
+
+$struct: PyTTLCache[K, V] {
+    _PyEcoHashMap[K, uint64]   index;
+    $list[_PyEcoTtlNode[K, V]] nodes;
+    uint64                     head;
+    uint64                     tail;
+    uint64                     free_head;
+    uint64                     cap_limit;
+    uint64                     ttl_ns;
+    uint64                     now_ns;
+}
+
+$impl: PyTTLCache[K, V] {
+    $fn: new(maxsize: uint64, ttl: uint64, init_time: uint64 = 0) -> PyTTLCache[K, V] {
+        $ret PyTTLCache[K, V] {
+            index: _PyEcoHashMap[K, uint64]::new(),
+            nodes: [],
+            head: DSA_NIL_U64,
+            tail: DSA_NIL_U64,
+            free_head: DSA_NIL_U64,
+            cap_limit: maxsize,
+            ttl_ns: ttl,
+            now_ns: init_time
+        };
+    }
+
+    $mtd: advance_time(dt: uint64) -> void { $cslf.now_ns <- $cslf.now_ns + dt; }
+    $mtd: set_time(t: uint64) -> void { $cslf.now_ns <- t; }
+
+    $mtd: _unlink(ni: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[ni].prev;
+        $var: uint64 n <- $cslf.nodes[ni].next;
+        $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.head <- n; }
+        $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.tail <- p; }
+        $cslf.nodes[ni].prev <- DSA_NIL_U64;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+    }
+
+    $mtd: _link_mru(ni: uint64) -> void {
+        $cslf.nodes[ni].prev <- $cslf.tail;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+        $if ($cslf.tail != DSA_NIL_U64) { $cslf.nodes[$cslf.tail].next <- ni; } $else { $cslf.head <- ni; }
+        $cslf.tail <- ni;
+    }
+
+    $mtd: _drop_node(ni: uint64) -> void {
+        $cslf.index.remove($cslf.nodes[ni].key);
+        $cslf._unlink(ni);
+        $cslf.nodes[ni].active <- false;
+        $cslf.nodes[ni].next <- $cslf.free_head;
+        $cslf.free_head <- ni;
+    }
+
+    $mtd: expire() -> uint64 {
+        $var: uint64 purged <- 0;
+        $var: uint64 cur <- $cslf.head;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 nxt <- $cslf.nodes[cur].next;
+            $if ($cslf.now_ns >= $cslf.nodes[cur].expires_at) {
+                $cslf._drop_node(cur);
+                purged <- purged + 1;
+            }
+            cur <- nxt;
+        }
+        $ret purged;
+    }
+
+    $mtd: currsize() -> uint64 { $cslf.expire(); $ret $cslf.index.len(); }
+
+    $mtd: get(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $if ($cslf.now_ns >= $cslf.nodes[ni].expires_at) {
+                    $cslf._drop_node(ni);
+                    $ret Option[V]::None;
+                }
+                $cslf._unlink(ni);
+                $cslf._link_mru(ni);
+                $ret Option[V]::Some($cslf.nodes[ni].val);
+            },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: ttl_remaining(k: K) -> Option[uint64] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $if ($cslf.now_ns >= $cslf.nodes[ni].expires_at) {
+                    $cslf._drop_node(ni);
+                    $ret Option[uint64]::None;
+                }
+                $ret Option[uint64]::Some($cslf.nodes[ni].expires_at - $cslf.now_ns);
+            },
+            Option[uint64]::None => { $ret Option[uint64]::None; }
+        }
+    }
+
+    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
+        $cslf.expire();
+        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+        $var: uint64 exp <- $cslf.now_ns + $cslf.ttl_ns;
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $cslf.nodes[ni].val <- v;
+                $cslf.nodes[ni].expires_at <- exp;
+                $cslf._unlink(ni);
+                $cslf._link_mru(ni);
+                $ret Option[$tuple[K, V]]::None;
+            },
+            Option[uint64]::None => {}
+        }
+        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $if ($cslf.index.len() >= $cslf.cap_limit && $cslf.head != DSA_NIL_U64) {
+            $var: uint64 lru <- $cslf.head;
+            evicted <- Option[$tuple[K, V]]::Some(($cslf.nodes[lru].key, $cslf.nodes[lru].val));
+            $cslf._drop_node(lru);
+        }
+        $var: uint64 ni <- DSA_NIL_U64;
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            ni <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[ni].next;
+            $cslf.nodes[ni] <- _PyEcoTtlNode[K, V] {
+                key: k, val: v, expires_at: exp, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+            };
+        } $else {
+            ni <- $cslf.nodes.len();
+            $cslf.nodes.push(_PyEcoTtlNode[K, V] {
+                key: k, val: v, expires_at: exp, prev: DSA_NIL_U64, next: DSA_NIL_U64, active: true
+            });
+        }
+        $cslf._link_mru(ni);
+        $cslf.index.set(k, ni);
+        $ret evicted;
+    }
+
+    $mtd: pop(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $var: V out <- $cslf.nodes[ni].val;
+                $var: bool expired <- $cslf.now_ns >= $cslf.nodes[ni].expires_at;
+                $cslf._drop_node(ni);
+                $if (expired) { $ret Option[V]::None; }
+                $ret Option[V]::Some(out);
+            },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+}
+
+$struct: _PyEcoRrEntry[K, V] {
+    K key;
+    V val;
+}
+
+$struct: PyRRCache[K, V] {
+    _PyEcoHashMap[K, uint64]   index;
+    $list[_PyEcoRrEntry[K, V]] items;
+    uint64                     cap_limit;
+    SplitMix64Hasher           rng;
+}
+
+$impl: PyRRCache[K, V] {
+    $fn: new(maxsize: uint64, seed: uint64 = 0x9E3779B97F4A7C15) -> PyRRCache[K, V] {
+        $ret PyRRCache[K, V] {
+            index: _PyEcoHashMap[K, uint64]::new(),
+            items: [],
+            cap_limit: maxsize,
+            rng: SplitMix64Hasher::new(seed)
+        };
+    }
+
+    $mtd: currsize() -> uint64 { $ret $cslf.items.len(); }
+    $mtd: maxsize() -> uint64 { $ret $cslf.cap_limit; }
+
+    $mtd: get(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(pos) => { $ret Option[V]::Some($cslf.items[pos].val); },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: _remove_at(pos: uint64) -> _PyEcoRrEntry[K, V] {
+        $var: _PyEcoRrEntry[K, V] out <- $cslf.items[pos];
+        $var: uint64 last <- $cslf.items.len() - 1;
+        $cslf.index.remove(out.key);
+        $if (pos != last) {
+            $var: _PyEcoRrEntry[K, V] moved <- $cslf.items[last];
+            $cslf.items[pos] <- moved;
+            $cslf.index.set(moved.key, pos);
+        }
+        $cslf.items.pop();
+        $ret out;
+    }
+
+    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
+        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(pos) => {
+                $cslf.items[pos].val <- v;
+                $ret Option[$tuple[K, V]]::None;
+            },
+            Option[uint64]::None => {}
+        }
+        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $if ($cslf.items.len() >= $cslf.cap_limit) {
+            $var: uint64 vic_pos <- $cslf.rng.next_u64() % $cslf.items.len();
+            $var: _PyEcoRrEntry[K, V] vic <- $cslf._remove_at(vic_pos);
+            evicted <- Option[$tuple[K, V]]::Some((vic.key, vic.val));
+        }
+        $var: uint64 ni <- $cslf.items.len();
+        $cslf.items.push(_PyEcoRrEntry[K, V] { key: k, val: v });
+        $cslf.index.set(k, ni);
+        $ret evicted;
+    }
+
+    $mtd: pop(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(pos) => {
+                $var: _PyEcoRrEntry[K, V] e <- $cslf._remove_at(pos);
+                $ret Option[V]::Some(e.val);
+            },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+}
+
+$struct: PyFIFOCache[K, V] {
+    _PyEcoHashMap[K, uint64]   index;
+    $list[_PyEcoLruNode[K, V]] nodes;
+    uint64                     head;
+    uint64                     tail;
+    uint64                     free_head;
+    uint64                     cap_limit;
+}
+
+$impl: PyFIFOCache[K, V] {
+    $fn: new(maxsize: uint64) -> PyFIFOCache[K, V] {
+        $ret PyFIFOCache[K, V] {
+            index: _PyEcoHashMap[K, uint64]::new(),
+            nodes: [],
+            head: DSA_NIL_U64,
+            tail: DSA_NIL_U64,
+            free_head: DSA_NIL_U64,
+            cap_limit: maxsize
+        };
+    }
+
+    $mtd: currsize() -> uint64 { $ret $cslf.index.len(); }
+    $mtd: maxsize() -> uint64 { $ret $cslf.cap_limit; }
+
+    $mtd: get(k: K) -> Option[V] {
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => { $ret Option[V]::Some($cslf.nodes[ni].val); },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: _unlink(ni: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[ni].prev;
+        $var: uint64 n <- $cslf.nodes[ni].next;
+        $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.head <- n; }
+        $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.tail <- p; }
+        $cslf.nodes[ni].prev <- DSA_NIL_U64;
+        $cslf.nodes[ni].next <- DSA_NIL_U64;
+    }
+
+    $mtd: put(k: K, v: V) -> Option[$tuple[K, V]] {
+        $if ($cslf.cap_limit == 0) { $ret Option[$tuple[K, V]]::Some((k, v)); }
+        $match: $cslf.index.get(k) {
+            Option[uint64]::Some(ni) => {
+                $cslf.nodes[ni].val <- v;
+                $ret Option[$tuple[K, V]]::None;
+            },
+            Option[uint64]::None => {}
+        }
+        $var: Option[$tuple[K, V]] evicted <- Option[$tuple[K, V]]::None;
+        $if ($cslf.index.len() >= $cslf.cap_limit && $cslf.head != DSA_NIL_U64) {
+            $var: uint64 oldest <- $cslf.head;
+            evicted <- Option[$tuple[K, V]]::Some(($cslf.nodes[oldest].key, $cslf.nodes[oldest].val));
+            $cslf.index.remove($cslf.nodes[oldest].key);
+            $cslf._unlink(oldest);
+            $cslf.nodes[oldest].active <- false;
+            $cslf.nodes[oldest].next <- $cslf.free_head;
+            $cslf.free_head <- oldest;
+        }
+        $var: uint64 ni <- DSA_NIL_U64;
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            ni <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[ni].next;
+            $cslf.nodes[ni] <- _PyEcoLruNode[K, V] {
+                key: k, val: v, prev: $cslf.tail, next: DSA_NIL_U64, active: true
+            };
+        } $else {
+            ni <- $cslf.nodes.len();
+            $cslf.nodes.push(_PyEcoLruNode[K, V] {
+                key: k, val: v, prev: $cslf.tail, next: DSA_NIL_U64, active: true
+            });
+        }
+        $if ($cslf.tail != DSA_NIL_U64) { $cslf.nodes[$cslf.tail].next <- ni; } $else { $cslf.head <- ni; }
+        $cslf.tail <- ni;
+        $cslf.index.set(k, ni);
+        $ret evicted;
+    }
+
+    $mtd: pop(k: K) -> Option[V] {
+        $match: $cslf.index.remove(k) {
+            Option[uint64]::Some(ni) => {
+                $var: V out <- $cslf.nodes[ni].val;
+                $cslf._unlink(ni);
+                $cslf.nodes[ni].active <- false;
+                $cslf.nodes[ni].next <- $cslf.free_head;
+                $cslf.free_head <- ni;
+                $ret Option[V]::Some(out);
+            },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 4: pyrsistent / immutables / frozendict
+#            (PyPVector, PyPMap, PyPSet, PyPDeque, PyImmutablesMap, PyFrozenDict)
+# ============================================================================
+
+$struct: _PyEcoPvNode[T] {
+    $list[uint64] children;
+    $list[T]      items;
+    bool          is_leaf;
+}
+
+$struct: PyPVector[T] {
+    $list[_PyEcoPvNode[T]] nodes;
+    uint64                 root;
+    uint64                 shift;
+    uint64                 count_len;
+}
+
+$impl: PyPVector[T] {
+    $fn: new() -> PyPVector[T] {
+        $ret PyPVector[T] { nodes: [], root: DSA_NIL_U64, shift: 0, count_len: 0 };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.count_len == 0; }
+
+    $mtd: _clone_nodes() -> $list[_PyEcoPvNode[T]] {
+        $var: $list[_PyEcoPvNode[T]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $var: $list[uint64] ch <- [];
+            $var: uint64 j <- 0;
+            $while (j < $cslf.nodes[i].children.len()) { ch.push($cslf.nodes[i].children[j]); j <- j + 1; }
+            $var: $list[T] it <- [];
+            $var: uint64 k <- 0;
+            $while (k < $cslf.nodes[i].items.len()) { it.push($cslf.nodes[i].items[k]); k <- k + 1; }
+            out.push(_PyEcoPvNode[T] { children: ch, items: it, is_leaf: $cslf.nodes[i].is_leaf });
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: get(idx: uint64) -> Result[T, ContainerUsageError] {
+        $if (idx >= $cslf.count_len || $cslf.root == DSA_NIL_U64) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 cur <- $cslf.root;
+        $var: uint64 lvl <- $cslf.shift;
+        $while (lvl > 0) {
+            $var: uint64 slot <- (idx >> lvl) & 3;
+            cur <- $cslf.nodes[cur].children[slot];
+            lvl <- lvl - 2;
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.nodes[cur].items[idx & 3]);
+    }
+
+    $mtd: _set_path(pool: &$list[_PyEcoPvNode[T]], cur: uint64, lvl: uint64, idx: uint64, val: T) -> uint64 {
+        $var: uint64 nid <- pool.len();
+        $if (lvl == 0) {
+            $var: $list[T] ni <- [];
+            $var: uint64 i <- 0;
+            $while (i < pool[cur].items.len()) { ni.push(pool[cur].items[i]); i <- i + 1; }
+            ni[idx & 3] <- val;
+            pool.push(_PyEcoPvNode[T] { children: [], items: ni, is_leaf: true });
+            $ret nid;
+        }
+        $var: $list[uint64] nch <- [];
+        $var: uint64 i <- 0;
+        $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
+        $var: uint64 slot <- (idx >> lvl) & 3;
+        nch[slot] <- $cslf._set_path(pool, nch[slot], lvl - 2, idx, val);
+        pool.push(_PyEcoPvNode[T] { children: nch, items: [], is_leaf: false });
+        $ret nid;
+    }
+
+    $mtd: set(idx: uint64, val: T) -> Result[PyPVector[T], ContainerUsageError] {
+        $if (idx >= $cslf.count_len || $cslf.root == DSA_NIL_U64) {
+            $ret Result[PyPVector[T], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: $list[_PyEcoPvNode[T]] pool <- $cslf._clone_nodes();
+        $var: uint64 new_root <- $cslf._set_path(&pool, $cslf.root, $cslf.shift, idx, val);
+        $ret Result[PyPVector[T], ContainerUsageError]::Ok(PyPVector[T] {
+            nodes: pool, root: new_root, shift: $cslf.shift, count_len: $cslf.count_len
+        });
+    }
+
+    $mtd: _push_path(pool: &$list[_PyEcoPvNode[T]], cur: uint64, lvl: uint64, idx: uint64, val: T) -> uint64 {
+        $if (lvl == 0) {
+            $var: $list[T] ni <- [];
+            $if (cur != DSA_NIL_U64) {
+                $var: uint64 i <- 0;
+                $while (i < pool[cur].items.len()) { ni.push(pool[cur].items[i]); i <- i + 1; }
+            }
+            ni.push(val);
+            $var: uint64 nid <- pool.len();
+            pool.push(_PyEcoPvNode[T] { children: [], items: ni, is_leaf: true });
+            $ret nid;
+        }
+        $var: $list[uint64] nch <- [];
+        $if (cur != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
+        }
+        $var: uint64 slot <- (idx >> lvl) & 3;
+        $var: uint64 sub_cur <- DSA_NIL_U64;
+        $if (slot < nch.len()) { sub_cur <- nch[slot]; }
+        $var: uint64 new_child <- $cslf._push_path(pool, sub_cur, lvl - 2, idx, val);
+        $if (slot < nch.len()) { nch[slot] <- new_child; } $else { nch.push(new_child); }
+        $var: uint64 nid <- pool.len();
+        pool.push(_PyEcoPvNode[T] { children: nch, items: [], is_leaf: false });
+        $ret nid;
+    }
+
+    $mtd: append(val: T) -> PyPVector[T] {
+        $var: $list[_PyEcoPvNode[T]] pool <- $cslf._clone_nodes();
+        $if ($cslf.count_len == 0) {
+            pool.push(_PyEcoPvNode[T] { children: [], items: [val], is_leaf: true });
+            $ret PyPVector[T] { nodes: pool, root: 0, shift: 0, count_len: 1 };
+        }
+        $var: uint64 cap_at_shift <- (1 as uint64) << ($cslf.shift + 2);
+        $var: uint64 cur_root <- $cslf.root;
+        $var: uint64 cur_shift <- $cslf.shift;
+        $if ($cslf.count_len >= cap_at_shift) {
+            $var: uint64 new_up <- pool.len();
+            pool.push(_PyEcoPvNode[T] { children: [cur_root], items: [], is_leaf: false });
+            cur_root <- new_up;
+            cur_shift <- cur_shift + 2;
+        }
+        $var: uint64 new_root <- $cslf._push_path(&pool, cur_root, cur_shift, $cslf.count_len, val);
+        $ret PyPVector[T] {
+            nodes: pool, root: new_root, shift: cur_shift, count_len: $cslf.count_len + 1
+        };
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count_len) {
+            $match: $cslf.get(i) {
+                Result[T, ContainerUsageError]::Ok(v) => { out.push(v); },
+                Result[T, ContainerUsageError]::Err(_) => {}
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: _PyEcoHamtEntry[K, V] {
+    uint64 hv;
+    K      key;
+    V      val;
+}
+
+$struct: _PyEcoHamtNode[K, V] {
+    uint32                          data_map;
+    uint32                          node_map;
+    $list[_PyEcoHamtEntry[K, V]]    entries;
+    $list[uint64]                   children;
+    bool                            is_collision;
+}
+
+$struct: PyPMap[K, V] {
+    $list[_PyEcoHamtNode[K, V]] nodes;
+    uint64                      root;
+    uint64                      count_len;
+    SplitMix64Hasher            hasher;
+}
+
+$impl: PyPMap[K, V] {
+    $fn: new() -> PyPMap[K, V] {
+        $var: _PyEcoHamtNode[K, V] empty <- _PyEcoHamtNode[K, V] {
+            data_map: 0, node_map: 0, entries: [], children: [], is_collision: false
+        };
+        $ret PyPMap[K, V] {
+            nodes: [empty],
+            root: 0,
+            count_len: 0,
+            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.count_len == 0; }
+
+    $mtd: _clone_pool() -> $list[_PyEcoHamtNode[K, V]] {
+        $var: $list[_PyEcoHamtNode[K, V]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes.len()) {
+            $var: $list[_PyEcoHamtEntry[K, V]] es <- [];
+            $var: uint64 j <- 0;
+            $while (j < $cslf.nodes[i].entries.len()) { es.push($cslf.nodes[i].entries[j]); j <- j + 1; }
+            $var: $list[uint64] cs <- [];
+            $var: uint64 k <- 0;
+            $while (k < $cslf.nodes[i].children.len()) { cs.push($cslf.nodes[i].children[k]); k <- k + 1; }
+            out.push(_PyEcoHamtNode[K, V] {
+                data_map: $cslf.nodes[i].data_map,
+                node_map: $cslf.nodes[i].node_map,
+                entries: es,
+                children: cs,
+                is_collision: $cslf.nodes[i].is_collision
+            });
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: _bit_pos(m: uint32, bit: uint32) -> uint64 {
+        $ret _py_eco_popcnt_u32(m & (bit - 1));
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
+        $var: uint64 cur <- $cslf.root;
+        $var: uint64 shift <- 0;
+        $while (true) {
+            $if ($cslf.nodes[cur].is_collision) {
+                $var: uint64 i <- 0;
+                $while (i < $cslf.nodes[cur].entries.len()) {
+                    $if ($cslf.nodes[cur].entries[i].hv == hv && $cslf.nodes[cur].entries[i].key == k) {
+                        $ret Option[V]::Some($cslf.nodes[cur].entries[i].val);
+                    }
+                    i <- i + 1;
+                }
+                $ret Option[V]::None;
+            }
+            $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
+            $var: uint32 bit <- (1 as uint32) << frag;
+            $if (($cslf.nodes[cur].data_map & bit) != 0) {
+                $var: uint64 idx <- $cslf._bit_pos($cslf.nodes[cur].data_map, bit);
+                $if ($cslf.nodes[cur].entries[idx].hv == hv && $cslf.nodes[cur].entries[idx].key == k) {
+                    $ret Option[V]::Some($cslf.nodes[cur].entries[idx].val);
+                }
+                $ret Option[V]::None;
+            }
+            $if (($cslf.nodes[cur].node_map & bit) != 0) {
+                $var: uint64 cidx <- $cslf._bit_pos($cslf.nodes[cur].node_map, bit);
+                cur <- $cslf.nodes[cur].children[cidx];
+                shift <- shift + 4;
+            } $else {
+                $ret Option[V]::None;
+            }
+        }
+    }
+
+    $mtd: contains(k: K) -> bool {
+        $match: $cslf.get(k) { Option[V]::Some(_) => { $ret true; }, Option[V]::None => { $ret false; } }
+    }
+
+    $mtd: _insert_node(
+        pool: &$list[_PyEcoHamtNode[K, V]],
+        cur: uint64,
+        shift: uint64,
+        hv: uint64,
+        k: K,
+        v: V,
+        added: &mut bool
+    ) -> uint64 {
+        $if (pool[cur].is_collision || shift >= 60) {
+            $var: $list[_PyEcoHamtEntry[K, V]] nes <- [];
+            $var: bool found <- false;
+            $var: uint64 i <- 0;
+            $while (i < pool[cur].entries.len()) {
+                $var: _PyEcoHamtEntry[K, V] e <- pool[cur].entries[i];
+                $if (e.hv == hv && e.key == k) {
+                    nes.push(_PyEcoHamtEntry[K, V] { hv: hv, key: k, val: v });
+                    found <- true;
+                } $else {
+                    nes.push(e);
+                }
+                i <- i + 1;
+            }
+            $if (!found) {
+                nes.push(_PyEcoHamtEntry[K, V] { hv: hv, key: k, val: v });
+                added <- true;
+            }
+            $var: uint64 nid <- pool.len();
+            pool.push(_PyEcoHamtNode[K, V] {
+                data_map: 0, node_map: 0, entries: nes, children: [], is_collision: true
+            });
+            $ret nid;
+        }
+        $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
+        $var: uint32 bit <- (1 as uint32) << frag;
+        $var: uint32 dm <- pool[cur].data_map;
+        $var: uint32 nm <- pool[cur].node_map;
+
+        $if ((dm & bit) != 0) {
+            $var: uint64 idx <- _py_eco_popcnt_u32(dm & (bit - 1));
+            $var: _PyEcoHamtEntry[K, V] existing <- pool[cur].entries[idx];
+            $if (existing.hv == hv && existing.key == k) {
+                $var: $list[_PyEcoHamtEntry[K, V]] nes <- [];
+                $var: uint64 i <- 0;
+                $while (i < pool[cur].entries.len()) {
+                    $if (i == idx) { nes.push(_PyEcoHamtEntry[K, V] { hv: hv, key: k, val: v }); }
+                    $else { nes.push(pool[cur].entries[i]); }
+                    i <- i + 1;
+                }
+                $var: $list[uint64] nch <- [];
+                i <- 0;
+                $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
+                $var: uint64 nid <- pool.len();
+                pool.push(_PyEcoHamtNode[K, V] {
+                    data_map: dm, node_map: nm, entries: nes, children: nch, is_collision: false
+                });
+                $ret nid;
+            }
+            # Split data entry into child sub-trie
+            $var: uint64 sub_empty <- pool.len();
+            pool.push(_PyEcoHamtNode[K, V] {
+                data_map: 0, node_map: 0, entries: [], children: [], is_collision: (shift + 4 >= 60)
+            });
+            $var: bool dummy_add <- false;
+            $var: uint64 sub1 <- $cslf._insert_node(pool, sub_empty, shift + 4, existing.hv, existing.key, existing.val, &mut dummy_add);
+            $var: uint64 sub2 <- $cslf._insert_node(pool, sub1, shift + 4, hv, k, v, added);
+            $var: $list[_PyEcoHamtEntry[K, V]] nes2 <- [];
+            $var: uint64 i <- 0;
+            $while (i < pool[cur].entries.len()) {
+                $if (i != idx) { nes2.push(pool[cur].entries[i]); }
+                i <- i + 1;
+            }
+            $var: uint32 new_dm <- dm ^ bit;
+            $var: uint32 new_nm <- nm | bit;
+            $var: uint64 cpos <- _py_eco_popcnt_u32(nm & (bit - 1));
+            $var: $list[uint64] nch2 <- [];
+            i <- 0;
+            $while (i < cpos) { nch2.push(pool[cur].children[i]); i <- i + 1; }
+            nch2.push(sub2);
+            $while (i < pool[cur].children.len()) { nch2.push(pool[cur].children[i]); i <- i + 1; }
+            $var: uint64 nid2 <- pool.len();
+            pool.push(_PyEcoHamtNode[K, V] {
+                data_map: new_dm, node_map: new_nm, entries: nes2, children: nch2, is_collision: false
+            });
+            $ret nid2;
+        }
+        $if ((nm & bit) != 0) {
+            $var: uint64 cpos <- _py_eco_popcnt_u32(nm & (bit - 1));
+            $var: uint64 sub_new <- $cslf._insert_node(pool, pool[cur].children[cpos], shift + 4, hv, k, v, added);
+            $var: $list[_PyEcoHamtEntry[K, V]] nes <- [];
+            $var: uint64 i <- 0;
+            $while (i < pool[cur].entries.len()) { nes.push(pool[cur].entries[i]); i <- i + 1; }
+            $var: $list[uint64] nch <- [];
+            i <- 0;
+            $while (i < pool[cur].children.len()) {
+                $if (i == cpos) { nch.push(sub_new); } $else { nch.push(pool[cur].children[i]); }
+                i <- i + 1;
+            }
+            $var: uint64 nid <- pool.len();
+            pool.push(_PyEcoHamtNode[K, V] {
+                data_map: dm, node_map: nm, entries: nes, children: nch, is_collision: false
+            });
+            $ret nid;
+        }
+        # Fresh data slot
+        $var: uint64 dpos <- _py_eco_popcnt_u32(dm & (bit - 1));
+        $var: $list[_PyEcoHamtEntry[K, V]] nes3 <- [];
+        $var: uint64 i <- 0;
+        $while (i < dpos) { nes3.push(pool[cur].entries[i]); i <- i + 1; }
+        nes3.push(_PyEcoHamtEntry[K, V] { hv: hv, key: k, val: v });
+        $while (i < pool[cur].entries.len()) { nes3.push(pool[cur].entries[i]); i <- i + 1; }
+        $var: $list[uint64] nch3 <- [];
+        i <- 0;
+        $while (i < pool[cur].children.len()) { nch3.push(pool[cur].children[i]); i <- i + 1; }
+        added <- true;
+        $var: uint64 nid3 <- pool.len();
+        pool.push(_PyEcoHamtNode[K, V] {
+            data_map: dm | bit, node_map: nm, entries: nes3, children: nch3, is_collision: false
+        });
+        $ret nid3;
+    }
+
+    $mtd: set(k: K, v: V) -> PyPMap[K, V] {
+        $var: $list[_PyEcoHamtNode[K, V]] pool <- $cslf._clone_pool();
+        $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
+        $var: bool added <- false;
+        $var: uint64 nroot <- $cslf._insert_node(&pool, $cslf.root, 0, hv, k, v, &mut added);
+        $var: uint64 nlen <- $cslf.count_len;
+        $if (added) { nlen <- nlen + 1; }
+        $ret PyPMap[K, V] { nodes: pool, root: nroot, count_len: nlen, hasher: $cslf.hasher };
+    }
+
+    $mtd: _remove_node(
+        pool: &$list[_PyEcoHamtNode[K, V]],
+        cur: uint64,
+        shift: uint64,
+        hv: uint64,
+        k: K,
+        removed: &mut bool
+    ) -> uint64 {
+        $if (pool[cur].is_collision) {
+            $var: $list[_PyEcoHamtEntry[K, V]] nes <- [];
+            $var: uint64 i <- 0;
+            $while (i < pool[cur].entries.len()) {
+                $var: _PyEcoHamtEntry[K, V] e <- pool[cur].entries[i];
+                $if (e.hv == hv && e.key == k) { removed <- true; } $else { nes.push(e); }
+                i <- i + 1;
+            }
+            $var: uint64 nid <- pool.len();
+            pool.push(_PyEcoHamtNode[K, V] {
+                data_map: 0, node_map: 0, entries: nes, children: [], is_collision: true
+            });
+            $ret nid;
+        }
+        $var: uint32 frag <- ((hv >> shift) & 15) as uint32;
+        $var: uint32 bit <- (1 as uint32) << frag;
+        $var: uint32 dm <- pool[cur].data_map;
+        $var: uint32 nm <- pool[cur].node_map;
+        $if ((dm & bit) != 0) {
+            $var: uint64 idx <- _py_eco_popcnt_u32(dm & (bit - 1));
+            $if (pool[cur].entries[idx].hv == hv && pool[cur].entries[idx].key == k) {
+                removed <- true;
+                $var: $list[_PyEcoHamtEntry[K, V]] nes2 <- [];
+                $var: uint64 i <- 0;
+                $while (i < pool[cur].entries.len()) {
+                    $if (i != idx) { nes2.push(pool[cur].entries[i]); }
+                    i <- i + 1;
+                }
+                $var: $list[uint64] nch <- [];
+                i <- 0;
+                $while (i < pool[cur].children.len()) { nch.push(pool[cur].children[i]); i <- i + 1; }
+                $var: uint64 nid2 <- pool.len();
+                pool.push(_PyEcoHamtNode[K, V] {
+                    data_map: dm ^ bit, node_map: nm, entries: nes2, children: nch, is_collision: false
+                });
+                $ret nid2;
+            }
+            $ret cur;
+        }
+        $if ((nm & bit) != 0) {
+            $var: uint64 cpos <- _py_eco_popcnt_u32(nm & (bit - 1));
+            $var: uint64 sub_new <- $cslf._remove_node(pool, pool[cur].children[cpos], shift + 4, hv, k, removed);
+            $if (!removed) { $ret cur; }
+            $var: $list[_PyEcoHamtEntry[K, V]] nes3 <- [];
+            $var: uint64 i <- 0;
+            $while (i < pool[cur].entries.len()) { nes3.push(pool[cur].entries[i]); i <- i + 1; }
+            $var: $list[uint64] nch3 <- [];
+            i <- 0;
+            $while (i < pool[cur].children.len()) {
+                $if (i == cpos) { nch3.push(sub_new); } $else { nch3.push(pool[cur].children[i]); }
+                i <- i + 1;
+            }
+            $var: uint64 nid3 <- pool.len();
+            pool.push(_PyEcoHamtNode[K, V] {
+                data_map: dm, node_map: nm, entries: nes3, children: nch3, is_collision: false
+            });
+            $ret nid3;
+        }
+        $ret cur;
+    }
+
+    $mtd: remove(k: K) -> PyPMap[K, V] {
+        $var: $list[_PyEcoHamtNode[K, V]] pool <- $cslf._clone_pool();
+        $var: uint64 hv <- $cslf.hasher.hash_u64(k.hash() as uint64);
+        $var: bool removed <- false;
+        $var: uint64 nroot <- $cslf._remove_node(&pool, $cslf.root, 0, hv, k, &mut removed);
+        $var: uint64 nlen <- $cslf.count_len;
+        $if (removed) { nlen <- nlen - 1; }
+        $ret PyPMap[K, V] { nodes: pool, root: nroot, count_len: nlen, hasher: $cslf.hasher };
+    }
+
+    $mtd: _collect_keys(cur: uint64, out: &$list[K]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[cur].entries.len()) {
+            out.push($cslf.nodes[cur].entries[i].key);
+            i <- i + 1;
+        }
+        $var: uint64 j <- 0;
+        $while (j < $cslf.nodes[cur].children.len()) {
+            $cslf._collect_keys($cslf.nodes[cur].children[j], out);
+            j <- j + 1;
+        }
+    }
+
+    $mtd: keys() -> $list[K] {
+        $var: $list[K] out <- [];
+        $cslf._collect_keys($cslf.root, &out);
+        $ret out;
+    }
+}
+
+$struct: PyPSet[T] {
+    PyPMap[T, uint8] core;
+}
+
+$impl: PyPSet[T] {
+    $fn: new() -> PyPSet[T] { $ret PyPSet[T] { core: PyPMap[T, uint8]::new() }; }
+    $fn: from_list(xs: $list[T]) -> PyPSet[T] {
+        $var: PyPSet[T] ps <- PyPSet[T]::new();
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) { ps <- ps.add(xs[i]); i <- i + 1; }
+        $ret ps;
+    }
+    $mtd: len() -> uint64 { $ret $cslf.core.len(); }
+    $mtd: contains(v: T) -> bool { $ret $cslf.core.contains(v); }
+    $mtd: add(v: T) -> PyPSet[T] { $ret PyPSet[T] { core: $cslf.core.set(v, 1) }; }
+    $mtd: remove(v: T) -> PyPSet[T] { $ret PyPSet[T] { core: $cslf.core.remove(v) }; }
+    $mtd: to_list() -> $list[T] { $ret $cslf.core.keys(); }
+
+    $mtd: union_with(o: &PyPSet[T]) -> PyPSet[T] {
+        $var: PyPSet[T] res <- PyPSet[T] { core: $cslf.core };
+        $var: $list[T] ks <- o.to_list();
+        $var: uint64 i <- 0;
+        $while (i < ks.len()) { res <- res.add(ks[i]); i <- i + 1; }
+        $ret res;
+    }
+
+    $mtd: intersection(o: &PyPSet[T]) -> PyPSet[T] {
+        $var: PyPSet[T] res <- PyPSet[T]::new();
+        $var: $list[T] ks <- $cslf.to_list();
+        $var: uint64 i <- 0;
+        $while (i < ks.len()) {
+            $if (o.contains(ks[i])) { res <- res.add(ks[i]); }
+            i <- i + 1;
+        }
+        $ret res;
+    }
+}
+
+$struct: _PyEcoConsNode[T] {
+    T      val;
+    uint64 next;
+    uint64 len;
+}
+
+$struct: PyPDeque[T] {
+    $list[_PyEcoConsNode[T]] pool;
+    uint64                   front_head;
+    uint64                   rear_head;
+}
+
+$impl: PyPDeque[T] {
+    $fn: new() -> PyPDeque[T] {
+        $ret PyPDeque[T] { pool: [], front_head: DSA_NIL_U64, rear_head: DSA_NIL_U64 };
+    }
+
+    $mtd: _head_len(h: uint64) -> uint64 {
+        $if (h == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.pool[h].len;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf._head_len($cslf.front_head) + $cslf._head_len($cslf.rear_head);
+    }
+
+    $mtd: is_empty() -> bool { $ret $cslf.len() == 0; }
+
+    $mtd: _clone_pool() -> $list[_PyEcoConsNode[T]] {
+        $var: $list[_PyEcoConsNode[T]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pool.len()) { out.push($cslf.pool[i]); i <- i + 1; }
+        $ret out;
+    }
+
+    $mtd: _cons(p: &$list[_PyEcoConsNode[T]], v: T, tail: uint64) -> uint64 {
+        $var: uint64 ln <- 1;
+        $if (tail != DSA_NIL_U64) { ln <- p[tail].len + 1; }
+        $var: uint64 idx <- p.len();
+        p.push(_PyEcoConsNode[T] { val: v, next: tail, len: ln });
+        $ret idx;
+    }
+
+    $mtd: _reverse_list(p: &$list[_PyEcoConsNode[T]], head: uint64) -> uint64 {
+        $var: uint64 res <- DSA_NIL_U64;
+        $var: uint64 cur <- head;
+        $while (cur != DSA_NIL_U64) {
+            res <- $cslf._cons(p, p[cur].val, res);
+            cur <- p[cur].next;
+        }
+        $ret res;
+    }
+
+    $mtd: append(v: T) -> PyPDeque[T] {
+        $var: $list[_PyEcoConsNode[T]] np <- $cslf._clone_pool();
+        $var: uint64 nr <- $cslf._cons(&np, v, $cslf.rear_head);
+        $ret PyPDeque[T] { pool: np, front_head: $cslf.front_head, rear_head: nr };
+    }
+
+    $mtd: appendleft(v: T) -> PyPDeque[T] {
+        $var: $list[_PyEcoConsNode[T]] np <- $cslf._clone_pool();
+        $var: uint64 nf <- $cslf._cons(&np, v, $cslf.front_head);
+        $ret PyPDeque[T] { pool: np, front_head: nf, rear_head: $cslf.rear_head };
+    }
+
+    $mtd: popleft() -> Result[$tuple[T, PyPDeque[T]], ContainerUsageError] {
+        $if ($cslf.is_empty()) {
+            $ret Result[$tuple[T, PyPDeque[T]], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: $list[_PyEcoConsNode[T]] np <- $cslf._clone_pool();
+        $var: uint64 fh <- $cslf.front_head;
+        $var: uint64 rh <- $cslf.rear_head;
+        $if (fh == DSA_NIL_U64) {
+            fh <- $cslf._reverse_list(&np, rh);
+            rh <- DSA_NIL_U64;
+        }
+        $var: T out <- np[fh].val;
+        $var: uint64 nfh <- np[fh].next;
+        $ret Result[$tuple[T, PyPDeque[T]], ContainerUsageError]::Ok(
+            (out, PyPDeque[T] { pool: np, front_head: nfh, rear_head: rh })
+        );
+    }
+
+    $mtd: pop() -> Result[$tuple[T, PyPDeque[T]], ContainerUsageError] {
+        $if ($cslf.is_empty()) {
+            $ret Result[$tuple[T, PyPDeque[T]], ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: $list[_PyEcoConsNode[T]] np <- $cslf._clone_pool();
+        $var: uint64 fh <- $cslf.front_head;
+        $var: uint64 rh <- $cslf.rear_head;
+        $if (rh == DSA_NIL_U64) {
+            rh <- $cslf._reverse_list(&np, fh);
+            fh <- DSA_NIL_U64;
+        }
+        $var: T out <- np[rh].val;
+        $var: uint64 nrh <- np[rh].next;
+        $ret Result[$tuple[T, PyPDeque[T]], ContainerUsageError]::Ok(
+            (out, PyPDeque[T] { pool: np, front_head: fh, rear_head: nrh })
+        );
+    }
+
+    $mtd: left() -> Option[T] {
+        $if ($cslf.is_empty()) { $ret Option[T]::None; }
+        $if ($cslf.front_head != DSA_NIL_U64) { $ret Option[T]::Some($cslf.pool[$cslf.front_head].val); }
+        $var: uint64 cur <- $cslf.rear_head;
+        $while ($cslf.pool[cur].next != DSA_NIL_U64) { cur <- $cslf.pool[cur].next; }
+        $ret Option[T]::Some($cslf.pool[cur].val);
+    }
+
+    $mtd: right() -> Option[T] {
+        $if ($cslf.is_empty()) { $ret Option[T]::None; }
+        $if ($cslf.rear_head != DSA_NIL_U64) { $ret Option[T]::Some($cslf.pool[$cslf.rear_head].val); }
+        $var: uint64 cur <- $cslf.front_head;
+        $while ($cslf.pool[cur].next != DSA_NIL_U64) { cur <- $cslf.pool[cur].next; }
+        $ret Option[T]::Some($cslf.pool[cur].val);
+    }
+}
+
+$struct: PyImmutablesMap[K, V] {
+    PyPMap[K, V] hamt;
+    uint64       mutation_epoch;
+}
+
+$impl: PyImmutablesMap[K, V] {
+    $fn: new() -> PyImmutablesMap[K, V] {
+        $ret PyImmutablesMap[K, V] { hamt: PyPMap[K, V]::new(), mutation_epoch: 0 };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.hamt.len(); }
+    $mtd: get(k: K) -> Option[V] { $ret $cslf.hamt.get(k); }
+    $mtd: contains(k: K) -> bool { $ret $cslf.hamt.contains(k); }
+    $mtd: keys() -> $list[K] { $ret $cslf.hamt.keys(); }
+
+    $mtd: set(k: K, v: V) -> PyImmutablesMap[K, V] {
+        $ret PyImmutablesMap[K, V] {
+            hamt: $cslf.hamt.set(k, v),
+            mutation_epoch: $cslf.mutation_epoch + 1
+        };
+    }
+
+    $mtd: delete(k: K) -> Result[PyImmutablesMap[K, V], CollectionError] {
+        $if (!$cslf.hamt.contains(k)) {
+            $ret Result[PyImmutablesMap[K, V], CollectionError]::Err(CollectionError::ERR_COLL_KEY_MISSING);
+        }
+        $ret Result[PyImmutablesMap[K, V], CollectionError]::Ok(PyImmutablesMap[K, V] {
+            hamt: $cslf.hamt.remove(k),
+            mutation_epoch: $cslf.mutation_epoch + 1
+        });
+    }
+
+    $mtd: batch_update(ks: &$list[K], vs: &$list[V]) -> PyImmutablesMap[K, V] {
+        $var: PyPMap[K, V] cur <- $cslf.hamt;
+        $var: uint64 n <- ks.len();
+        $if (vs.len() < n) { n <- vs.len(); }
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            cur <- cur.set(ks[i], vs[i]);
+            i <- i + 1;
+        }
+        $ret PyImmutablesMap[K, V] { hamt: cur, mutation_epoch: $cslf.mutation_epoch + 1 };
+    }
+}
+
+$struct: PyFrozenDict[K, V] {
+    _PyEcoHashMap[K, V] sealed_map;
+    $list[K]            ordered_keys;
+    uint64              cached_hash;
+}
+
+$impl: PyFrozenDict[K, V] {
+    $fn: from_pairs(ks: $list[K], vs: $list[V]) -> PyFrozenDict[K, V] {
+        $var: _PyEcoHashMap[K, V] mp <- _PyEcoHashMap[K, V]::new();
+        $var: $list[K] ok <- [];
+        $var: uint64 n <- ks.len();
+        $if (vs.len() < n) { n <- vs.len(); }
+        $var: SplitMix64Hasher h <- SplitMix64Hasher::new(0x517CC1B727220A95);
+        $var: uint64 acc <- 0;
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $match: mp.set(ks[i], vs[i]) {
+                Option[V]::Some(_) => {},
+                Option[V]::None => { ok.push(ks[i]); }
+            }
+            $var: uint64 kh <- h.hash_u64(ks[i].hash() as uint64);
+            $var: uint64 vh <- h.hash_u64(vs[i].hash() as uint64);
+            acc <- acc ^ (kh * 0x9E3779B97F4A7C15 + vh);
+            i <- i + 1;
+        }
+        $ret PyFrozenDict[K, V] { sealed_map: mp, ordered_keys: ok, cached_hash: acc };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.ordered_keys.len(); }
+    $mtd: get(k: K) -> Option[V] { $ret $cslf.sealed_map.get(k); }
+    $mtd: contains(k: K) -> bool { $ret $cslf.sealed_map.contains(k); }
+    $mtd: keys() -> $list[K] { $ret $cslf.ordered_keys; }
+    $mtd: hash_code() -> uint64 { $ret $cslf.cached_hash; }
+
+    $mtd: values() -> $list[V] {
+        $var: $list[V] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ordered_keys.len()) {
+            $match: $cslf.sealed_map.get($cslf.ordered_keys[i]) {
+                Option[V]::Some(v) => { out.push(v); },
+                Option[V]::None => {}
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: set_copy(k: K, v: V) -> PyFrozenDict[K, V] {
+        $var: $list[K] nks <- [];
+        $var: $list[V] nvs <- [];
+        $var: uint64 i <- 0;
+        $var: bool seen <- false;
+        $while (i < $cslf.ordered_keys.len()) {
+            $var: K ck <- $cslf.ordered_keys[i];
+            nks.push(ck);
+            $if (ck == k) {
+                nvs.push(v);
+                seen <- true;
+            } $else {
+                $match: $cslf.sealed_map.get(ck) {
+                    Option[V]::Some(cv) => { nvs.push(cv); },
+                    Option[V]::None => {}
+                }
+            }
+            i <- i + 1;
+        }
+        $if (!seen) { nks.push(k); nvs.push(v); }
+        $ret PyFrozenDict[K, V]::from_pairs(nks, nvs);
+    }
+
+    $mtd: delete_copy(k: K) -> PyFrozenDict[K, V] {
+        $var: $list[K] nks <- [];
+        $var: $list[V] nvs <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.ordered_keys.len()) {
+            $var: K ck <- $cslf.ordered_keys[i];
+            $if (!(ck == k)) {
+                nks.push(ck);
+                $match: $cslf.sealed_map.get(ck) {
+                    Option[V]::Some(cv) => { nvs.push(cv); },
+                    Option[V]::None => {}
+                }
+            }
+            i <- i + 1;
+        }
+        $ret PyFrozenDict[K, V]::from_pairs(nks, nvs);
+    }
+}
+
+# ============================================================================
+# SECTION 5: boltons, bitarray, intervaltree, pygtrie, blist, prioritydict
+# ============================================================================
+
+$struct: _PyEcoOmdNode[K, V] {
+    K      key;
+    V      val;
+    uint64 prev;
+    uint64 next;
+    bool   active;
+}
+
+$struct: PyOrderedMultiDict[K, V] {
+    _PyEcoHashMap[K, $list[uint64]] buckets;
+    $list[_PyEcoOmdNode[K, V]]      nodes;
+    uint64                          head;
+    uint64                          tail;
+    uint64                          free_head;
+    uint64                          total_items;
+}
+
+$impl: PyOrderedMultiDict[K, V] {
+    $fn: new() -> PyOrderedMultiDict[K, V] {
+        $ret PyOrderedMultiDict[K, V] {
+            buckets: _PyEcoHashMap[K, $list[uint64]]::new(),
+            nodes: [],
+            head: DSA_NIL_U64,
+            tail: DSA_NIL_U64,
+            free_head: DSA_NIL_U64,
+            total_items: 0
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.buckets.len(); }
+    $mtd: total_len() -> uint64 { $ret $cslf.total_items; }
+
+    $mtd: _alloc_and_append(k: K, v: V) -> uint64 {
+        $var: uint64 ni <- DSA_NIL_U64;
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            ni <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[ni].next;
+            $cslf.nodes[ni] <- _PyEcoOmdNode[K, V] {
+                key: k, val: v, prev: $cslf.tail, next: DSA_NIL_U64, active: true
+            };
+        } $else {
+            ni <- $cslf.nodes.len();
+            $cslf.nodes.push(_PyEcoOmdNode[K, V] {
+                key: k, val: v, prev: $cslf.tail, next: DSA_NIL_U64, active: true
+            });
+        }
+        $if ($cslf.tail != DSA_NIL_U64) { $cslf.nodes[$cslf.tail].next <- ni; } $else { $cslf.head <- ni; }
+        $cslf.tail <- ni;
+        $cslf.total_items <- $cslf.total_items + 1;
+        $ret ni;
+    }
+
+    $mtd: _unlink_free(ni: uint64) -> void {
+        $var: uint64 p <- $cslf.nodes[ni].prev;
+        $var: uint64 n <- $cslf.nodes[ni].next;
+        $if (p != DSA_NIL_U64) { $cslf.nodes[p].next <- n; } $else { $cslf.head <- n; }
+        $if (n != DSA_NIL_U64) { $cslf.nodes[n].prev <- p; } $else { $cslf.tail <- p; }
+        $cslf.nodes[ni].active <- false;
+        $cslf.nodes[ni].next <- $cslf.free_head;
+        $cslf.free_head <- ni;
+        $cslf.total_items <- $cslf.total_items - 1;
+    }
+
+    $mtd: add(k: K, v: V) -> void {
+        $var: uint64 ni <- $cslf._alloc_and_append(k, v);
+        $var: $list[uint64] ids <- [];
+        $match: $cslf.buckets.get(k) {
+            Option[$list[uint64]]::Some(cur) => { ids <- cur; },
+            Option[$list[uint64]]::None => {}
+        }
+        ids.push(ni);
+        $cslf.buckets.set(k, ids);
+    }
+
+    $mtd: set(k: K, v: V) -> void {
+        $match: $cslf.buckets.get(k) {
+            Option[$list[uint64]]::Some(ids) => {
+                $var: uint64 i <- 0;
+                $while (i < ids.len()) { $cslf._unlink_free(ids[i]); i <- i + 1; }
+            },
+            Option[$list[uint64]]::None => {}
+        }
+        $var: uint64 ni <- $cslf._alloc_and_append(k, v);
+        $cslf.buckets.set(k, [ni]);
+    }
+
+    $mtd: get(k: K) -> Option[V] {
+        $match: $cslf.buckets.get(k) {
+            Option[$list[uint64]]::Some(ids) => {
+                $if (ids.len() == 0) { $ret Option[V]::None; }
+                $ret Option[V]::Some($cslf.nodes[ids[ids.len() - 1]].val);
+            },
+            Option[$list[uint64]]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: getlist(k: K) -> $list[V] {
+        $var: $list[V] out <- [];
+        $match: $cslf.buckets.get(k) {
+            Option[$list[uint64]]::Some(ids) => {
+                $var: uint64 i <- 0;
+                $while (i < ids.len()) { out.push($cslf.nodes[ids[i]].val); i <- i + 1; }
+            },
+            Option[$list[uint64]]::None => {}
+        }
+        $ret out;
+    }
+
+    $mtd: poplast(k: K) -> Option[V] {
+        $match: $cslf.buckets.get(k) {
+            Option[$list[uint64]]::Some(ids_in) => {
+                $var: $list[uint64] ids <- ids_in;
+                $if (ids.len() == 0) { $ret Option[V]::None; }
+                $var: uint64 ni <- ids[ids.len() - 1];
+                $var: V out <- $cslf.nodes[ni].val;
+                ids.pop();
+                $cslf._unlink_free(ni);
+                $if (ids.len() == 0) { $cslf.buckets.remove(k); }
+                $else { $cslf.buckets.set(k, ids); }
+                $ret Option[V]::Some(out);
+            },
+            Option[$list[uint64]]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: popall(k: K) -> $list[V] {
+        $var: $list[V] out <- [];
+        $match: $cslf.buckets.remove(k) {
+            Option[$list[uint64]]::Some(ids) => {
+                $var: uint64 i <- 0;
+                $while (i < ids.len()) {
+                    out.push($cslf.nodes[ids[i]].val);
+                    $cslf._unlink_free(ids[i]);
+                    i <- i + 1;
+                }
+            },
+            Option[$list[uint64]]::None => {}
+        }
+        $ret out;
+    }
+
+    $mtd: allitems() -> $list[$tuple[K, V]] {
+        $var: $list[$tuple[K, V]] out <- [];
+        $var: uint64 cur <- $cslf.head;
+        $while (cur != DSA_NIL_U64) {
+            out.push(($cslf.nodes[cur].key, $cslf.nodes[cur].val));
+            cur <- $cslf.nodes[cur].next;
+        }
+        $ret out;
+    }
+}
+
+$struct: _PyEcoIdxItem[T] {
+    T    val;
+    bool alive;
+}
+
+$struct: PyIndexedSet[T] {
+    $list[_PyEcoIdxItem[T]] items;
+    _PyEcoHashMap[T, uint64] pos_map;
+    uint64                   active_count;
+}
+
+$impl: PyIndexedSet[T] {
+    $fn: new() -> PyIndexedSet[T] {
+        $ret PyIndexedSet[T] { items: [], pos_map: _PyEcoHashMap[T, uint64]::new(), active_count: 0 };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.active_count; }
+    $mtd: contains(v: T) -> bool { $ret $cslf.pos_map.contains(v); }
+
+    $mtd: _compact() -> void {
+        $var: $list[_PyEcoIdxItem[T]] ni <- [];
+        $var: _PyEcoHashMap[T, uint64] np <- _PyEcoHashMap[T, uint64]::new();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i].alive) {
+                $var: uint64 idx <- ni.len();
+                ni.push($cslf.items[i]);
+                np.set($cslf.items[i].val, idx);
+            }
+            i <- i + 1;
+        }
+        $cslf.items <- ni;
+        $cslf.pos_map <- np;
+    }
+
+    $mtd: add(v: T) -> bool {
+        $if ($cslf.pos_map.contains(v)) { $ret false; }
+        $var: uint64 idx <- $cslf.items.len();
+        $cslf.items.push(_PyEcoIdxItem[T] { val: v, alive: true });
+        $cslf.pos_map.set(v, idx);
+        $cslf.active_count <- $cslf.active_count + 1;
+        $ret true;
+    }
+
+    $mtd: discard(v: T) -> bool {
+        $match: $cslf.pos_map.remove(v) {
+            Option[uint64]::Some(slot) => {
+                $cslf.items[slot].alive <- false;
+                $cslf.active_count <- $cslf.active_count - 1;
+                $if ($cslf.items.len() > 8 && ($cslf.active_count * 2) <= $cslf.items.len()) {
+                    $cslf._compact();
+                }
+                $ret true;
+            },
+            Option[uint64]::None => { $ret false; }
+        }
+    }
+
+    $mtd: index(v: T) -> Option[uint64] {
+        $if (!$cslf.pos_map.contains(v)) { $ret Option[uint64]::None; }
+        $cslf._compact();
+        $ret $cslf.pos_map.get(v);
+    }
+
+    $mtd: get(idx_in: int64) -> Result[T, ContainerUsageError] {
+        $cslf._compact();
+        $var: int64 n <- $cslf.items.len() as int64;
+        $var: int64 idx <- idx_in;
+        $if (idx < 0) { idx <- idx + n; }
+        $if (idx < 0 || idx >= n) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.items[idx as uint64].val);
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i].alive) { out.push($cslf.items[i].val); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: PyRemapTable[K, V] {
+    _PyEcoHashMap[K, V] map;
+}
+
+$impl: PyRemapTable[K, V] {
+    $fn: new() -> PyRemapTable[K, V] {
+        $ret PyRemapTable[K, V] { map: _PyEcoHashMap[K, V]::new() };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.map.len(); }
+    $mtd: add_mapping(src: K, dst: V) -> void { $cslf.map.set(src, dst); }
+    $mtd: contains(src: K) -> bool { $ret $cslf.map.contains(src); }
+    $mtd: remove(src: K) -> Option[V] { $ret $cslf.map.remove(src); }
+    $mtd: clear() -> void { $cslf.map.clear(); }
+
+    $mtd: apply_opt(src: K) -> Option[V] { $ret $cslf.map.get(src); }
+
+    $mtd: apply(src: K, fallback: V) -> V {
+        $match: $cslf.map.get(src) {
+            Option[V]::Some(v) => { $ret v; },
+            Option[V]::None => { $ret fallback; }
+        }
+    }
+
+    $mtd: apply_list(xs: &$list[K], fallback: V) -> $list[V] {
+        $var: $list[V] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < xs.len()) {
+            out.push($cslf.apply(xs[i], fallback));
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: PyRingBuffer[T] {
+    $list[Option[T]] buf;
+    uint64           head;
+    uint64           tail;
+    uint64           count_len;
+    uint64           cap_limit;
+    bool             overwrite;
+}
+
+$impl: PyRingBuffer[T] {
+    $fn: new(capacity: uint64, overwrite: bool = true) -> PyRingBuffer[T] {
+        $var: uint64 cap <- capacity;
+        $if (cap < 1) { cap <- 1; }
+        $var: $list[Option[T]] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) { b.push(Option[T]::None); i <- i + 1; }
+        $ret PyRingBuffer[T] {
+            buf: b, head: 0, tail: 0, count_len: 0, cap_limit: cap, overwrite: overwrite
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+    $mtd: capacity() -> uint64 { $ret $cslf.cap_limit; }
+    $mtd: is_full() -> bool { $ret $cslf.count_len == $cslf.cap_limit; }
+
+    $mtd: write(v: T) -> Result[Option[T], CollectionError] {
+        $if ($cslf.count_len == $cslf.cap_limit) {
+            $if (!$cslf.overwrite) {
+                $ret Result[Option[T], CollectionError]::Err(CollectionError::ERR_COLL_FULL);
+            }
+            $var: Option[T] evicted <- $cslf.buf[$cslf.head];
+            $cslf.buf[$cslf.tail] <- Option[T]::Some(v);
+            $cslf.head <- ($cslf.head + 1) % $cslf.cap_limit;
+            $cslf.tail <- ($cslf.tail + 1) % $cslf.cap_limit;
+            $ret Result[Option[T], CollectionError]::Ok(evicted);
+        }
+        $cslf.buf[$cslf.tail] <- Option[T]::Some(v);
+        $cslf.tail <- ($cslf.tail + 1) % $cslf.cap_limit;
+        $cslf.count_len <- $cslf.count_len + 1;
+        $ret Result[Option[T], CollectionError]::Ok(Option[T]::None);
+    }
+
+    $mtd: read() -> Option[T] {
+        $if ($cslf.count_len == 0) { $ret Option[T]::None; }
+        $var: Option[T] out <- $cslf.buf[$cslf.head];
+        $cslf.buf[$cslf.head] <- Option[T]::None;
+        $cslf.head <- ($cslf.head + 1) % $cslf.cap_limit;
+        $cslf.count_len <- $cslf.count_len - 1;
+        $ret out;
+    }
+
+    $mtd: peek() -> Option[T] {
+        $if ($cslf.count_len == 0) { $ret Option[T]::None; }
+        $ret $cslf.buf[$cslf.head];
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count_len) {
+            $var: uint64 pos <- ($cslf.head + i) % $cslf.cap_limit;
+            $match: $cslf.buf[pos] {
+                Option[T]::Some(v) => { out.push(v); },
+                Option[T]::None => {}
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: PyBitArray {
+    $list[uint64] words;
+    uint64        bit_len;
+    bool          endian_big;
+}
+
+$impl: PyBitArray {
+    $fn: new(nbits: uint64 = 0, endian_big: bool = true) -> PyBitArray {
+        $var: uint64 nw <- (nbits + 63) / 64;
+        $var: $list[uint64] ws <- [];
+        $var: uint64 i <- 0;
+        $while (i < nw) { ws.push(0); i <- i + 1; }
+        $ret PyBitArray { words: ws, bit_len: nbits, endian_big: endian_big };
+    }
+
+    $fn: from_bits(bits: &$list[uint8], endian_big: bool = true) -> PyBitArray {
+        $var: PyBitArray ba <- PyBitArray::new(bits.len(), endian_big);
+        $var: uint64 i <- 0;
+        $while (i < bits.len()) {
+            $if (bits[i] != 0) { ba.set(i, true); }
+            i <- i + 1;
+        }
+        $ret ba;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.bit_len; }
+
+    $mtd: append(bit: bool) -> void {
+        $var: uint64 idx <- $cslf.bit_len;
+        $var: uint64 w <- idx >> 6;
+        $while ($cslf.words.len() <= w) { $cslf.words.push(0); }
+        $cslf.bit_len <- $cslf.bit_len + 1;
+        $if (bit) {
+            $cslf.words[w] <- $cslf.words[w] | ((1 as uint64) << (idx & 63));
+        }
+    }
+
+    $mtd: get(idx: uint64) -> Result[bool, ContainerUsageError] {
+        $if (idx >= $cslf.bit_len) {
+            $ret Result[bool, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 w <- idx >> 6;
+        $var: uint64 b <- idx & 63;
+        $ret Result[bool, ContainerUsageError]::Ok((($cslf.words[w] >> b) & 1) != 0);
+    }
+
+    $mtd: set(idx: uint64, bit: bool) -> Result[void, ContainerUsageError] {
+        $if (idx >= $cslf.bit_len) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 w <- idx >> 6;
+        $var: uint64 mask <- (1 as uint64) << (idx & 63);
+        $if (bit) { $cslf.words[w] <- $cslf.words[w] | mask; }
+        $else { $cslf.words[w] <- $cslf.words[w] & (~mask); }
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+
+    $mtd: invert_all() -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            $cslf.words[i] <- ~$cslf.words[i];
+            i <- i + 1;
+        }
+        $var: uint64 rem <- $cslf.bit_len & 63;
+        $if (rem > 0 && $cslf.words.len() > 0) {
+            $var: uint64 mask <- ((1 as uint64) << rem) - 1;
+            $var: uint64 last <- $cslf.words.len() - 1;
+            $cslf.words[last] <- $cslf.words[last] & mask;
+        }
+    }
+
+    $mtd: count(val: bool = true) -> uint64 {
+        $var: uint64 ones <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            ones <- ones + _py_eco_popcnt_u64($cslf.words[i]);
+            i <- i + 1;
+        }
+        $if (val) { $ret ones; }
+        $ret $cslf.bit_len - ones;
+    }
+
+    $mtd: find_first(val: bool, start: uint64 = 0) -> Option[uint64] {
+        $var: uint64 i <- start;
+        $while (i < $cslf.bit_len) {
+            $var: bool b <- (($cslf.words[i >> 6] >> (i & 63)) & 1) != 0;
+            $if (b == val) { $ret Option[uint64]::Some(i); }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: bit_and(other: &PyBitArray) -> PyBitArray {
+        $var: uint64 n <- $cslf.bit_len;
+        $if (other.bit_len < n) { n <- other.bit_len; }
+        $var: PyBitArray out <- PyBitArray::new(n, $cslf.endian_big);
+        $var: uint64 i <- 0;
+        $while (i < out.words.len()) {
+            out.words[i] <- $cslf.words[i] & other.words[i];
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: bit_or(other: &PyBitArray) -> PyBitArray {
+        $var: uint64 n <- $cslf.bit_len;
+        $if (other.bit_len > n) { n <- other.bit_len; }
+        $var: PyBitArray out <- PyBitArray::new(n, $cslf.endian_big);
+        $var: uint64 i <- 0;
+        $while (i < out.words.len()) {
+            $var: uint64 a <- 0;
+            $var: uint64 b <- 0;
+            $if (i < $cslf.words.len()) { a <- $cslf.words[i]; }
+            $if (i < other.words.len()) { b <- other.words[i]; }
+            out.words[i] <- a | b;
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: bit_xor(other: &PyBitArray) -> PyBitArray {
+        $var: uint64 n <- $cslf.bit_len;
+        $if (other.bit_len > n) { n <- other.bit_len; }
+        $var: PyBitArray out <- PyBitArray::new(n, $cslf.endian_big);
+        $var: uint64 i <- 0;
+        $while (i < out.words.len()) {
+            $var: uint64 a <- 0;
+            $var: uint64 b <- 0;
+            $if (i < $cslf.words.len()) { a <- $cslf.words[i]; }
+            $if (i < other.words.len()) { b <- other.words[i]; }
+            out.words[i] <- a ^ b;
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: PyFrozenBitArray {
+    PyBitArray inner;
+    uint64     cached_hash;
+}
+
+$impl: PyFrozenBitArray {
+    $fn: from_bitarray(ba: &PyBitArray) -> PyFrozenBitArray {
+        $var: PyBitArray copy <- PyBitArray::new(ba.bit_len, ba.endian_big);
+        $var: SplitMix64Hasher h <- SplitMix64Hasher::new(0x9E3779B97F4A7C15);
+        $var: uint64 acc <- h.hash_u64(ba.bit_len);
+        $var: uint64 i <- 0;
+        $while (i < ba.words.len()) {
+            copy.words[i] <- ba.words[i];
+            acc <- acc ^ h.hash_u64(ba.words[i] + i);
+            i <- i + 1;
+        }
+        $ret PyFrozenBitArray { inner: copy, cached_hash: acc };
+    }
+
+    $fn: from_bits(bits: &$list[uint8]) -> PyFrozenBitArray {
+        $var: PyBitArray ba <- PyBitArray::from_bits(bits, true);
+        $ret PyFrozenBitArray::from_bitarray(&ba);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.inner.len(); }
+    $mtd: get(idx: uint64) -> Result[bool, ContainerUsageError] { $ret $cslf.inner.get(idx); }
+    $mtd: count(val: bool = true) -> uint64 { $ret $cslf.inner.count(val); }
+    $mtd: find_first(val: bool, start: uint64 = 0) -> Option[uint64] { $ret $cslf.inner.find_first(val, start); }
+    $mtd: hash_code() -> uint64 { $ret $cslf.cached_hash; }
+    $mtd: to_bitarray() -> PyBitArray { $ret $cslf.inner; }
+}
+
+$struct: PyEcoInterval[K, V] {
+    K begin;
+    K end;
+    V data;
+}
+
+$struct: _PyEcoIvNode[K, V] {
+    K      begin;
+    K      end;
+    K      max_end;
+    V      data;
+    uint64 left;
+    uint64 right;
+    int32  height;
+    bool   alive;
+}
+
+$struct: PyIntervalTree[K, V] {
+    $list[_PyEcoIvNode[K, V]] nodes;
+    uint64                    root;
+    uint64                    count_len;
+}
+
+$fn: _py_eco_max_i32(a: int32, b: int32) -> int32 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$impl: PyIntervalTree[K, V] {
+    $fn: new() -> PyIntervalTree[K, V] {
+        $ret PyIntervalTree[K, V] { nodes: [], root: DSA_NIL_U64, count_len: 0 };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.count_len; }
+
+    $mtd: _h(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[idx].height;
+    }
+
+    $mtd: _pull(idx: uint64) -> void {
+        $var: uint64 l <- $cslf.nodes[idx].left;
+        $var: uint64 r <- $cslf.nodes[idx].right;
+        $cslf.nodes[idx].height <- 1 + _py_eco_max_i32($cslf._h(l), $cslf._h(r));
+        $var: K me <- $cslf.nodes[idx].end;
+        $if (l != DSA_NIL_U64 && $cslf.nodes[l].max_end > me) { me <- $cslf.nodes[l].max_end; }
+        $if (r != DSA_NIL_U64 && $cslf.nodes[r].max_end > me) { me <- $cslf.nodes[r].max_end; }
+        $cslf.nodes[idx].max_end <- me;
+    }
+
+    $mtd: _bf(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf._h($cslf.nodes[idx].left) - $cslf._h($cslf.nodes[idx].right);
+    }
+
+    $mtd: _rot_r(y: uint64) -> uint64 {
+        $var: uint64 x <- $cslf.nodes[y].left;
+        $var: uint64 t2 <- $cslf.nodes[x].right;
+        $cslf.nodes[x].right <- y;
+        $cslf.nodes[y].left <- t2;
+        $cslf._pull(y);
+        $cslf._pull(x);
+        $ret x;
+    }
+
+    $mtd: _rot_l(x: uint64) -> uint64 {
+        $var: uint64 y <- $cslf.nodes[x].right;
+        $var: uint64 t2 <- $cslf.nodes[y].left;
+        $cslf.nodes[y].left <- x;
+        $cslf.nodes[x].right <- t2;
+        $cslf._pull(x);
+        $cslf._pull(y);
+        $ret y;
+    }
+
+    $mtd: _rebal(idx: uint64) -> uint64 {
+        $cslf._pull(idx);
+        $var: int32 b <- $cslf._bf(idx);
+        $if (b > 1) {
+            $if ($cslf._bf($cslf.nodes[idx].left) < 0) {
+                $cslf.nodes[idx].left <- $cslf._rot_l($cslf.nodes[idx].left);
+            }
+            $ret $cslf._rot_r(idx);
+        }
+        $if (b < -1) {
+            $if ($cslf._bf($cslf.nodes[idx].right) > 0) {
+                $cslf.nodes[idx].right <- $cslf._rot_r($cslf.nodes[idx].right);
+            }
+            $ret $cslf._rot_l(idx);
+        }
+        $ret idx;
+    }
+
+    $mtd: _ins_rec(cur: uint64, b: K, e: K, d: V) -> uint64 {
+        $if (cur == DSA_NIL_U64) {
+            $var: uint64 nid <- $cslf.nodes.len();
+            $cslf.nodes.push(_PyEcoIvNode[K, V] {
+                begin: b, end: e, max_end: e, data: d, left: DSA_NIL_U64, right: DSA_NIL_U64, height: 1, alive: true
+            });
+            $cslf.count_len <- $cslf.count_len + 1;
+            $ret nid;
+        }
+        $if (b < $cslf.nodes[cur].begin) {
+            $cslf.nodes[cur].left <- $cslf._ins_rec($cslf.nodes[cur].left, b, e, d);
+        } $else {
+            $cslf.nodes[cur].right <- $cslf._ins_rec($cslf.nodes[cur].right, b, e, d);
+        }
+        $ret $cslf._rebal(cur);
+    }
+
+    $mtd: addi(begin: K, end: K, data: V) -> Result[void, DataStructureError] {
+        $if (!(begin < end)) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $cslf.root <- $cslf._ins_rec($cslf.root, begin, end, data);
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: _overlap_rec(cur: uint64, qb: K, qe: K, out: &$list[PyEcoInterval[K, V]]) -> void {
+        $if (cur == DSA_NIL_U64) { $ret; }
+        $var: uint64 l <- $cslf.nodes[cur].left;
+        $if (l != DSA_NIL_U64 && $cslf.nodes[l].max_end > qb) {
+            $cslf._overlap_rec(l, qb, qe, out);
+        }
+        $if ($cslf.nodes[cur].alive && $cslf.nodes[cur].begin < qe && qb < $cslf.nodes[cur].end) {
+            out.push(PyEcoInterval[K, V] {
+                begin: $cslf.nodes[cur].begin, end: $cslf.nodes[cur].end, data: $cslf.nodes[cur].data
+            });
+        }
+        $if ($cslf.nodes[cur].begin < qe) {
+            $cslf._overlap_rec($cslf.nodes[cur].right, qb, qe, out);
+        }
+    }
+
+    $mtd: overlap(begin: K, end: K) -> $list[PyEcoInterval[K, V]] {
+        $var: $list[PyEcoInterval[K, V]] out <- [];
+        $if (!(begin < end)) { $ret out; }
+        $cslf._overlap_rec($cslf.root, begin, end, &out);
+        $ret out;
+    }
+
+    $mtd: at(point: K) -> $list[PyEcoInterval[K, V]] {
+        $var: $list[PyEcoInterval[K, V]] out <- [];
+        $cslf._at_rec($cslf.root, point, &out);
+        $ret out;
+    }
+
+    $mtd: _at_rec(cur: uint64, pt: K, out: &$list[PyEcoInterval[K, V]]) -> void {
+        $if (cur == DSA_NIL_U64) { $ret; }
+        $var: uint64 l <- $cslf.nodes[cur].left;
+        $if (l != DSA_NIL_U64 && $cslf.nodes[l].max_end > pt) {
+            $cslf._at_rec(l, pt, out);
+        }
+        $if ($cslf.nodes[cur].alive && $cslf.nodes[cur].begin <= pt && pt < $cslf.nodes[cur].end) {
+            out.push(PyEcoInterval[K, V] {
+                begin: $cslf.nodes[cur].begin, end: $cslf.nodes[cur].end, data: $cslf.nodes[cur].data
+            });
+        }
+        $if ($cslf.nodes[cur].begin <= pt) {
+            $cslf._at_rec($cslf.nodes[cur].right, pt, out);
+        }
+    }
+
+    $mtd: envelop(begin: K, end: K) -> $list[PyEcoInterval[K, V]] {
+        $var: $list[PyEcoInterval[K, V]] cand <- $cslf.overlap(begin, end);
+        $var: $list[PyEcoInterval[K, V]] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < cand.len()) {
+            $if (begin <= cand[i].begin && cand[i].end <= end) { out.push(cand[i]); }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: _inorder_collect(cur: uint64, out: &$list[PyEcoInterval[K, V]]) -> void {
+        $if (cur == DSA_NIL_U64) { $ret; }
+        $cslf._inorder_collect($cslf.nodes[cur].left, out);
+        $if ($cslf.nodes[cur].alive) {
+            out.push(PyEcoInterval[K, V] {
+                begin: $cslf.nodes[cur].begin, end: $cslf.nodes[cur].end, data: $cslf.nodes[cur].data
+            });
+        }
+        $cslf._inorder_collect($cslf.nodes[cur].right, out);
+    }
+
+    $mtd: remove_interval(begin: K, end: K, data: V) -> bool {
+        $var: $list[PyEcoInterval[K, V]] all <- [];
+        $cslf._inorder_collect($cslf.root, &all);
+        $var: bool found <- false;
+        $var: $list[PyEcoInterval[K, V]] kept <- [];
+        $var: uint64 i <- 0;
+        $while (i < all.len()) {
+            $if (!found && all[i].begin == begin && all[i].end == end && all[i].data == data) {
+                found <- true;
+            } $else {
+                kept.push(all[i]);
+            }
+            i <- i + 1;
+        }
+        $if (!found) { $ret false; }
+        $cslf.nodes <- [];
+        $cslf.root <- DSA_NIL_U64;
+        $cslf.count_len <- 0;
+        i <- 0;
+        $while (i < kept.len()) {
+            $cslf.root <- $cslf._ins_rec($cslf.root, kept[i].begin, kept[i].end, kept[i].data);
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: merge_overlaps(strict: bool = true) -> void {
+        $var: $list[PyEcoInterval[K, V]] all <- [];
+        $cslf._inorder_collect($cslf.root, &all);
+        $if (all.len() <= 1) { $ret; }
+        $var: $list[PyEcoInterval[K, V]] merged <- [all[0]];
+        $var: uint64 i <- 1;
+        $while (i < all.len()) {
+            $var: uint64 top_i <- merged.len() - 1;
+            $var: bool touches <- false;
+            $if (strict) { touches <- all[i].begin < merged[top_i].end; }
+            $else { touches <- all[i].begin <= merged[top_i].end; }
+            $if (touches) {
+                $if (all[i].end > merged[top_i].end) {
+                    merged[top_i].end <- all[i].end;
+                }
+            } $else {
+                merged.push(all[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.nodes <- [];
+        $cslf.root <- DSA_NIL_U64;
+        $cslf.count_len <- 0;
+        i <- 0;
+        $while (i < merged.len()) {
+            $cslf.root <- $cslf._ins_rec($cslf.root, merged[i].begin, merged[i].end, merged[i].data);
+            i <- i + 1;
+        }
+    }
+}
+
+$struct: _PyEcoCharEdge {
+    uint8  ch;
+    uint64 child;
+}
+
+$struct: _PyEcoCharNode[V] {
+    $list[_PyEcoCharEdge] edges;
+    Option[V]             val;
+    bool                  terminal;
+    str                   full_key;
+    uint64                sub_count;
+}
+
+$struct: PyCharTrie[V] {
+    $list[_PyEcoCharNode[V]] nodes;
+    uint64                   size_len;
+}
+
+$impl: PyCharTrie[V] {
+    $fn: new() -> PyCharTrie[V] {
+        $var: _PyEcoCharNode[V] r <- _PyEcoCharNode[V] {
+            edges: [], val: Option[V]::None, terminal: false, full_key: "", sub_count: 0
+        };
+        $ret PyCharTrie[V] { nodes: [r], size_len: 0 };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+
+    $mtd: _find_child(ni: uint64, ch: uint8) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[ni].edges.len()) {
+            $if ($cslf.nodes[ni].edges[i].ch == ch) { $ret $cslf.nodes[ni].edges[i].child; }
+            i <- i + 1;
+        }
+        $ret DSA_NIL_U64;
+    }
+
+    $mtd: set_key(key: str, val: V) -> Option[V] {
+        $var: $list[uint64] path <- [0];
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < key.len()) {
+            $var: uint8 c <- key.byte_at(i);
+            $var: uint64 nxt <- $cslf._find_child(cur, c);
+            $if (nxt == DSA_NIL_U64) {
+                nxt <- $cslf.nodes.len();
+                $cslf.nodes.push(_PyEcoCharNode[V] {
+                    edges: [], val: Option[V]::None, terminal: false, full_key: "", sub_count: 0
+                });
+                $cslf.nodes[cur].edges.push(_PyEcoCharEdge { ch: c, child: nxt });
+            }
+            cur <- nxt;
+            path.push(cur);
+            i <- i + 1;
+        }
+        $if ($cslf.nodes[cur].terminal) {
+            $var: Option[V] old <- $cslf.nodes[cur].val;
+            $cslf.nodes[cur].val <- Option[V]::Some(val);
+            $ret old;
+        }
+        $cslf.nodes[cur].terminal <- true;
+        $cslf.nodes[cur].val <- Option[V]::Some(val);
+        $cslf.nodes[cur].full_key <- key;
+        $var: uint64 p <- 0;
+        $while (p < path.len()) {
+            $cslf.nodes[path[p]].sub_count <- $cslf.nodes[path[p]].sub_count + 1;
+            p <- p + 1;
+        }
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Option[V]::None;
+    }
+
+    $mtd: _walk(s: str) -> uint64 {
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < s.len()) {
+            cur <- $cslf._find_child(cur, s.byte_at(i));
+            $if (cur == DSA_NIL_U64) { $ret DSA_NIL_U64; }
+            i <- i + 1;
+        }
+        $ret cur;
+    }
+
+    $mtd: get_key(key: str) -> Option[V] {
+        $var: uint64 n <- $cslf._walk(key);
+        $if (n == DSA_NIL_U64 || !$cslf.nodes[n].terminal) { $ret Option[V]::None; }
+        $ret $cslf.nodes[n].val;
+    }
+
+    $mtd: has_key(key: str) -> bool {
+        $var: uint64 n <- $cslf._walk(key);
+        $ret n != DSA_NIL_U64 && $cslf.nodes[n].terminal;
+    }
+
+    $mtd: has_subtrie(prefix: str) -> bool {
+        $var: uint64 n <- $cslf._walk(prefix);
+        $ret n != DSA_NIL_U64 && $cslf.nodes[n].sub_count > 0;
+    }
+
+    $mtd: longest_prefix(key: str) -> Option[$tuple[str, V]] {
+        $var: uint64 cur <- 0;
+        $var: Option[$tuple[str, V]] best <- Option[$tuple[str, V]]::None;
+        $if ($cslf.nodes[0].terminal) {
+            $match: $cslf.nodes[0].val {
+                Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(($cslf.nodes[0].full_key, v)); },
+                Option[V]::None => {}
+            }
+        }
+        $var: uint64 i <- 0;
+        $while (i < key.len()) {
+            cur <- $cslf._find_child(cur, key.byte_at(i));
+            $if (cur == DSA_NIL_U64) { $break; }
+            $if ($cslf.nodes[cur].terminal) {
+                $match: $cslf.nodes[cur].val {
+                    Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(($cslf.nodes[cur].full_key, v)); },
+                    Option[V]::None => {}
+                }
+            }
+            i <- i + 1;
+        }
+        $ret best;
+    }
+
+    $mtd: keys_with_prefix(prefix: str) -> $list[str] {
+        $var: $list[str] out <- [];
+        $var: uint64 start <- $cslf._walk(prefix);
+        $if (start == DSA_NIL_U64 || $cslf.nodes[start].sub_count == 0) { $ret out; }
+        $var: $list[uint64] stack <- [start];
+        $while (stack.len() > 0) {
+            $var: uint64 u <- stack[stack.len() - 1];
+            stack.pop();
+            $if ($cslf.nodes[u].terminal) { out.push($cslf.nodes[u].full_key); }
+            $var: uint64 ei <- $cslf.nodes[u].edges.len();
+            $while (ei > 0) {
+                ei <- ei - 1;
+                $var: uint64 c <- $cslf.nodes[u].edges[ei].child;
+                $if ($cslf.nodes[c].sub_count > 0) { stack.push(c); }
+            }
+        }
+        $ret out;
+    }
+
+    $mtd: pop_key(key: str) -> Option[V] {
+        $var: $list[uint64] path <- [0];
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < key.len()) {
+            cur <- $cslf._find_child(cur, key.byte_at(i));
+            $if (cur == DSA_NIL_U64) { $ret Option[V]::None; }
+            path.push(cur);
+            i <- i + 1;
+        }
+        $if (!$cslf.nodes[cur].terminal) { $ret Option[V]::None; }
+        $var: Option[V] old <- $cslf.nodes[cur].val;
+        $cslf.nodes[cur].terminal <- false;
+        $cslf.nodes[cur].val <- Option[V]::None;
+        $var: uint64 p <- 0;
+        $while (p < path.len()) {
+            $if ($cslf.nodes[path[p]].sub_count > 0) {
+                $cslf.nodes[path[p]].sub_count <- $cslf.nodes[path[p]].sub_count - 1;
+            }
+            p <- p + 1;
+        }
+        $cslf.size_len <- $cslf.size_len - 1;
+        $ret old;
+    }
+}
+
+$struct: _PyEcoStrEdge {
+    str    seg;
+    uint64 child;
+}
+
+$struct: _PyEcoStrNode[V] {
+    $list[_PyEcoStrEdge] edges;
+    Option[V]            val;
+    bool                 terminal;
+    str                  full_key;
+    uint64               sub_count;
+}
+
+$struct: PyStringTrie[V] {
+    $list[_PyEcoStrNode[V]] nodes;
+    uint64                  size_len;
+    uint8                   sep_byte;
+}
+
+$fn: _py_eco_split_sep(s: str, sep: uint8) -> $list[str] {
+    $var: $list[str] out <- [];
+    $if (s.len() == 0) { $ret out; }
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= s.len()) {
+        $if (i == s.len() || s.byte_at(i) == sep) {
+            $if (i > start) { out.push(s.slice(start, i)); }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$impl: PyStringTrie[V] {
+    $fn: new(sep: uint8 = 47) -> PyStringTrie[V] {
+        $var: _PyEcoStrNode[V] r <- _PyEcoStrNode[V] {
+            edges: [], val: Option[V]::None, terminal: false, full_key: "", sub_count: 0
+        };
+        $ret PyStringTrie[V] { nodes: [r], size_len: 0, sep_byte: sep };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+
+    $mtd: _find_child(ni: uint64, seg: str) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[ni].edges.len()) {
+            $if (_py_eco_str_eq($cslf.nodes[ni].edges[i].seg, seg)) {
+                $ret $cslf.nodes[ni].edges[i].child;
+            }
+            i <- i + 1;
+        }
+        $ret DSA_NIL_U64;
+    }
+
+    $mtd: set_key(key: str, val: V) -> Option[V] {
+        $var: $list[str] segs <- _py_eco_split_sep(key, $cslf.sep_byte);
+        $var: $list[uint64] path <- [0];
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < segs.len()) {
+            $var: uint64 nxt <- $cslf._find_child(cur, segs[i]);
+            $if (nxt == DSA_NIL_U64) {
+                nxt <- $cslf.nodes.len();
+                $cslf.nodes.push(_PyEcoStrNode[V] {
+                    edges: [], val: Option[V]::None, terminal: false, full_key: "", sub_count: 0
+                });
+                $cslf.nodes[cur].edges.push(_PyEcoStrEdge { seg: segs[i], child: nxt });
+            }
+            cur <- nxt;
+            path.push(cur);
+            i <- i + 1;
+        }
+        $if ($cslf.nodes[cur].terminal) {
+            $var: Option[V] old <- $cslf.nodes[cur].val;
+            $cslf.nodes[cur].val <- Option[V]::Some(val);
+            $ret old;
+        }
+        $cslf.nodes[cur].terminal <- true;
+        $cslf.nodes[cur].val <- Option[V]::Some(val);
+        $cslf.nodes[cur].full_key <- key;
+        $var: uint64 p <- 0;
+        $while (p < path.len()) {
+            $cslf.nodes[path[p]].sub_count <- $cslf.nodes[path[p]].sub_count + 1;
+            p <- p + 1;
+        }
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Option[V]::None;
+    }
+
+    $mtd: _walk(s: str) -> uint64 {
+        $var: $list[str] segs <- _py_eco_split_sep(s, $cslf.sep_byte);
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < segs.len()) {
+            cur <- $cslf._find_child(cur, segs[i]);
+            $if (cur == DSA_NIL_U64) { $ret DSA_NIL_U64; }
+            i <- i + 1;
+        }
+        $ret cur;
+    }
+
+    $mtd: get_key(key: str) -> Option[V] {
+        $var: uint64 n <- $cslf._walk(key);
+        $if (n == DSA_NIL_U64 || !$cslf.nodes[n].terminal) { $ret Option[V]::None; }
+        $ret $cslf.nodes[n].val;
+    }
+
+    $mtd: has_key(key: str) -> bool {
+        $var: uint64 n <- $cslf._walk(key);
+        $ret n != DSA_NIL_U64 && $cslf.nodes[n].terminal;
+    }
+
+    $mtd: has_subtrie(prefix: str) -> bool {
+        $var: uint64 n <- $cslf._walk(prefix);
+        $ret n != DSA_NIL_U64 && $cslf.nodes[n].sub_count > 0;
+    }
+
+    $mtd: longest_prefix(key: str) -> Option[$tuple[str, V]] {
+        $var: $list[str] segs <- _py_eco_split_sep(key, $cslf.sep_byte);
+        $var: uint64 cur <- 0;
+        $var: Option[$tuple[str, V]] best <- Option[$tuple[str, V]]::None;
+        $if ($cslf.nodes[0].terminal) {
+            $match: $cslf.nodes[0].val {
+                Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(($cslf.nodes[0].full_key, v)); },
+                Option[V]::None => {}
+            }
+        }
+        $var: uint64 i <- 0;
+        $while (i < segs.len()) {
+            cur <- $cslf._find_child(cur, segs[i]);
+            $if (cur == DSA_NIL_U64) { $break; }
+            $if ($cslf.nodes[cur].terminal) {
+                $match: $cslf.nodes[cur].val {
+                    Option[V]::Some(v) => { best <- Option[$tuple[str, V]]::Some(($cslf.nodes[cur].full_key, v)); },
+                    Option[V]::None => {}
+                }
+            }
+            i <- i + 1;
+        }
+        $ret best;
+    }
+
+    $mtd: keys_with_prefix(prefix: str) -> $list[str] {
+        $var: $list[str] out <- [];
+        $var: uint64 start <- $cslf._walk(prefix);
+        $if (start == DSA_NIL_U64 || $cslf.nodes[start].sub_count == 0) { $ret out; }
+        $var: $list[uint64] stack <- [start];
+        $while (stack.len() > 0) {
+            $var: uint64 u <- stack[stack.len() - 1];
+            stack.pop();
+            $if ($cslf.nodes[u].terminal) { out.push($cslf.nodes[u].full_key); }
+            $var: uint64 ei <- $cslf.nodes[u].edges.len();
+            $while (ei > 0) {
+                ei <- ei - 1;
+                $var: uint64 c <- $cslf.nodes[u].edges[ei].child;
+                $if ($cslf.nodes[c].sub_count > 0) { stack.push(c); }
+            }
+        }
+        $ret out;
+    }
+
+    $mtd: pop_key(key: str) -> Option[V] {
+        $var: $list[str] segs <- _py_eco_split_sep(key, $cslf.sep_byte);
+        $var: $list[uint64] path <- [0];
+        $var: uint64 cur <- 0;
+        $var: uint64 i <- 0;
+        $while (i < segs.len()) {
+            cur <- $cslf._find_child(cur, segs[i]);
+            $if (cur == DSA_NIL_U64) { $ret Option[V]::None; }
+            path.push(cur);
+            i <- i + 1;
+        }
+        $if (!$cslf.nodes[cur].terminal) { $ret Option[V]::None; }
+        $var: Option[V] old <- $cslf.nodes[cur].val;
+        $cslf.nodes[cur].terminal <- false;
+        $cslf.nodes[cur].val <- Option[V]::None;
+        $var: uint64 p <- 0;
+        $while (p < path.len()) {
+            $if ($cslf.nodes[path[p]].sub_count > 0) {
+                $cslf.nodes[path[p]].sub_count <- $cslf.nodes[path[p]].sub_count - 1;
+            }
+            p <- p + 1;
+        }
+        $cslf.size_len <- $cslf.size_len - 1;
+        $ret old;
+    }
+}
+
+$struct: _PyEcoBListNode[T] {
+    bool          is_leaf;
+    $list[T]      elems;
+    $list[uint64] children;
+    $list[uint64] child_sizes;
+    uint64        total_size;
+}
+
+$struct: PyBList[T] {
+    $list[_PyEcoBListNode[T]] nodes;
+    uint64                    root;
+    uint64                    order;
+}
+
+$impl: PyBList[T] {
+    $fn: new(order: uint64 = 4) -> PyBList[T] {
+        $var: uint64 ord <- order;
+        $if (ord < 2) { ord <- 2; }
+        $var: _PyEcoBListNode[T] r <- _PyEcoBListNode[T] {
+            is_leaf: true, elems: [], children: [], child_sizes: [], total_size: 0
+        };
+        $ret PyBList[T] { nodes: [r], root: 0, order: ord };
+    }
+
+    $fn: from_list(items: $list[T], order: uint64 = 4) -> PyBList[T] {
+        $var: PyBList[T] bl <- PyBList[T]::new(order);
+        $var: uint64 i <- 0;
+        $while (i < items.len()) { bl.append(items[i]); i <- i + 1; }
+        $ret bl;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.nodes[$cslf.root].total_size; }
+
+    $mtd: get(idx: uint64) -> Result[T, ContainerUsageError] {
+        $if (idx >= $cslf.len()) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 cur <- $cslf.root;
+        $var: uint64 rem <- idx;
+        $while (!$cslf.nodes[cur].is_leaf) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[cur].children.len()) {
+                $var: uint64 sz <- $cslf.nodes[cur].child_sizes[i];
+                $if (rem < sz) {
+                    cur <- $cslf.nodes[cur].children[i];
+                    $break;
+                }
+                rem <- rem - sz;
+                i <- i + 1;
+            }
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf.nodes[cur].elems[rem]);
+    }
+
+    $mtd: set(idx: uint64, val: T) -> Result[void, ContainerUsageError] {
+        $if (idx >= $cslf.len()) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $var: uint64 cur <- $cslf.root;
+        $var: uint64 rem <- idx;
+        $while (!$cslf.nodes[cur].is_leaf) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[cur].children.len()) {
+                $var: uint64 sz <- $cslf.nodes[cur].child_sizes[i];
+                $if (rem < sz) { cur <- $cslf.nodes[cur].children[i]; $break; }
+                rem <- rem - sz;
+                i <- i + 1;
+            }
+        }
+        $cslf.nodes[cur].elems[rem] <- val;
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+
+    $mtd: _split_child(parent: uint64, cpos: uint64) -> void {
+        $var: uint64 child <- $cslf.nodes[parent].children[cpos];
+        $var: uint64 max_half <- $cslf.order;
+        $var: uint64 right_idx <- $cslf.nodes.len();
+        $if ($cslf.nodes[child].is_leaf) {
+            $var: $list[T] l_el <- [];
+            $var: $list[T] r_el <- [];
+            $var: uint64 i <- 0;
+            $while (i < max_half) { l_el.push($cslf.nodes[child].elems[i]); i <- i + 1; }
+            $while (i < $cslf.nodes[child].elems.len()) { r_el.push($cslf.nodes[child].elems[i]); i <- i + 1; }
+            $cslf.nodes[child].elems <- l_el;
+            $cslf.nodes[child].total_size <- l_el.len();
+            $cslf.nodes.push(_PyEcoBListNode[T] {
+                is_leaf: true, elems: r_el, children: [], child_sizes: [], total_size: r_el.len()
+            });
+        } $else {
+            $var: $list[uint64] lc <- [];
+            $var: $list[uint64] ls <- [];
+            $var: $list[uint64] rc <- [];
+            $var: $list[uint64] rs <- [];
+            $var: uint64 ltot <- 0;
+            $var: uint64 rtot <- 0;
+            $var: uint64 i <- 0;
+            $while (i < max_half) {
+                lc.push($cslf.nodes[child].children[i]);
+                ls.push($cslf.nodes[child].child_sizes[i]);
+                ltot <- ltot + $cslf.nodes[child].child_sizes[i];
+                i <- i + 1;
+            }
+            $while (i < $cslf.nodes[child].children.len()) {
+                rc.push($cslf.nodes[child].children[i]);
+                rs.push($cslf.nodes[child].child_sizes[i]);
+                rtot <- rtot + $cslf.nodes[child].child_sizes[i];
+                i <- i + 1;
+            }
+            $cslf.nodes[child].children <- lc;
+            $cslf.nodes[child].child_sizes <- ls;
+            $cslf.nodes[child].total_size <- ltot;
+            $cslf.nodes.push(_PyEcoBListNode[T] {
+                is_leaf: false, elems: [], children: rc, child_sizes: rs, total_size: rtot
+            });
+        }
+        $cslf.nodes[parent].child_sizes[cpos] <- $cslf.nodes[child].total_size;
+        $var: $list[uint64] nc <- [];
+        $var: $list[uint64] ns <- [];
+        $var: uint64 j <- 0;
+        $while (j <= cpos) {
+            nc.push($cslf.nodes[parent].children[j]);
+            ns.push($cslf.nodes[parent].child_sizes[j]);
+            j <- j + 1;
+        }
+        nc.push(right_idx);
+        ns.push($cslf.nodes[right_idx].total_size);
+        $while (j < $cslf.nodes[parent].children.len()) {
+            nc.push($cslf.nodes[parent].children[j]);
+            ns.push($cslf.nodes[parent].child_sizes[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[parent].children <- nc;
+        $cslf.nodes[parent].child_sizes <- ns;
+    }
+
+    $mtd: _is_full(nid: uint64) -> bool {
+        $if ($cslf.nodes[nid].is_leaf) { $ret $cslf.nodes[nid].elems.len() >= (2 * $cslf.order); }
+        $ret $cslf.nodes[nid].children.len() >= (2 * $cslf.order);
+    }
+
+    $mtd: _insert_nonfull(nid: uint64, idx: uint64, val: T) -> void {
+        $if ($cslf.nodes[nid].is_leaf) {
+            $cslf.nodes[nid].elems.push(val);
+            $var: uint64 i <- $cslf.nodes[nid].elems.len() - 1;
+            $while (i > idx) {
+                $cslf.nodes[nid].elems[i] <- $cslf.nodes[nid].elems[i - 1];
+                i <- i - 1;
+            }
+            $cslf.nodes[nid].elems[idx] <- val;
+            $cslf.nodes[nid].total_size <- $cslf.nodes[nid].total_size + 1;
+            $ret;
+        }
+        $var: uint64 rem <- idx;
+        $var: uint64 cpos <- 0;
+        $var: uint64 nch <- $cslf.nodes[nid].children.len();
+        $while (cpos + 1 < nch && rem >= $cslf.nodes[nid].child_sizes[cpos]) {
+            rem <- rem - $cslf.nodes[nid].child_sizes[cpos];
+            cpos <- cpos + 1;
+        }
+        $if ($cslf._is_full($cslf.nodes[nid].children[cpos])) {
+            $cslf._split_child(nid, cpos);
+            $if (rem >= $cslf.nodes[nid].child_sizes[cpos]) {
+                rem <- rem - $cslf.nodes[nid].child_sizes[cpos];
+                cpos <- cpos + 1;
+            }
+        }
+        $cslf._insert_nonfull($cslf.nodes[nid].children[cpos], rem, val);
+        $cslf.nodes[nid].child_sizes[cpos] <- $cslf.nodes[$cslf.nodes[nid].children[cpos]].total_size;
+        $cslf.nodes[nid].total_size <- $cslf.nodes[nid].total_size + 1;
+    }
+
+    $mtd: insert(idx: uint64, val: T) -> Result[void, ContainerUsageError] {
+        $if (idx > $cslf.len()) {
+            $ret Result[void, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $if ($cslf._is_full($cslf.root)) {
+            $var: uint64 old_r <- $cslf.root;
+            $var: uint64 new_r <- $cslf.nodes.len();
+            $var: uint64 old_sz <- $cslf.nodes[old_r].total_size;
+            $cslf.nodes.push(_PyEcoBListNode[T] {
+                is_leaf: false, elems: [], children: [old_r], child_sizes: [old_sz], total_size: old_sz
+            });
+            $cslf.root <- new_r;
+            $cslf._split_child(new_r, 0);
+        }
+        $cslf._insert_nonfull($cslf.root, idx, val);
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+
+    $mtd: append(val: T) -> void {
+        $cslf.insert($cslf.len(), val);
+    }
+
+    $mtd: _pop_rec(nid: uint64, idx: uint64) -> T {
+        $if ($cslf.nodes[nid].is_leaf) {
+            $var: T out <- $cslf.nodes[nid].elems[idx];
+            $var: uint64 last <- $cslf.nodes[nid].elems.len() - 1;
+            $var: uint64 i <- idx;
+            $while (i < last) {
+                $cslf.nodes[nid].elems[i] <- $cslf.nodes[nid].elems[i + 1];
+                i <- i + 1;
+            }
+            $cslf.nodes[nid].elems.pop();
+            $cslf.nodes[nid].total_size <- $cslf.nodes[nid].total_size - 1;
+            $ret out;
+        }
+        $var: uint64 rem <- idx;
+        $var: uint64 cpos <- 0;
+        $while (cpos < $cslf.nodes[nid].children.len()) {
+            $var: uint64 sz <- $cslf.nodes[nid].child_sizes[cpos];
+            $if (rem < sz) { $break; }
+            rem <- rem - sz;
+            cpos <- cpos + 1;
+        }
+        $var: T out <- $cslf._pop_rec($cslf.nodes[nid].children[cpos], rem);
+        $var: uint64 child <- $cslf.nodes[nid].children[cpos];
+        $cslf.nodes[nid].child_sizes[cpos] <- $cslf.nodes[child].total_size;
+        $cslf.nodes[nid].total_size <- $cslf.nodes[nid].total_size - 1;
+        $if ($cslf.nodes[child].total_size == 0 && $cslf.nodes[nid].children.len() > 1) {
+            $var: uint64 last_c <- $cslf.nodes[nid].children.len() - 1;
+            $var: uint64 j <- cpos;
+            $while (j < last_c) {
+                $cslf.nodes[nid].children[j] <- $cslf.nodes[nid].children[j + 1];
+                $cslf.nodes[nid].child_sizes[j] <- $cslf.nodes[nid].child_sizes[j + 1];
+                j <- j + 1;
+            }
+            $cslf.nodes[nid].children.pop();
+            $cslf.nodes[nid].child_sizes.pop();
+        }
+        $ret out;
+    }
+
+    $mtd: pop_at(idx: uint64) -> Result[T, ContainerUsageError] {
+        $if (idx >= $cslf.len()) {
+            $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_OUT_OF_RANGE);
+        }
+        $ret Result[T, ContainerUsageError]::Ok($cslf._pop_rec($cslf.root, idx));
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 n <- $cslf.len();
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $match: $cslf.get(i) {
+                Result[T, ContainerUsageError]::Ok(v) => { out.push(v); },
+                Result[T, ContainerUsageError]::Err(_) => {}
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: slice(lo: uint64, hi: uint64) -> PyBList[T] {
+        $var: PyBList[T] out <- PyBList[T]::new($cslf.order);
+        $var: uint64 e <- hi;
+        $if (e > $cslf.len()) { e <- $cslf.len(); }
+        $var: uint64 i <- lo;
+        $while (i < e) {
+            $match: $cslf.get(i) {
+                Result[T, ContainerUsageError]::Ok(v) => { out.append(v); },
+                Result[T, ContainerUsageError]::Err(_) => {}
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: _PyEcoPrioSlot[K, P] {
+    K key;
+    P prio;
+}
+
+$struct: PyPriorityDict[K, P] {
+    $list[_PyEcoPrioSlot[K, P]] heap;
+    _PyEcoHashMap[K, uint64]     pos_map;
+}
+
+$impl: PyPriorityDict[K, P] {
+    $fn: new() -> PyPriorityDict[K, P] {
+        $ret PyPriorityDict[K, P] { heap: [], pos_map: _PyEcoHashMap[K, uint64]::new() };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.heap.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.heap.len() == 0; }
+    $mtd: contains(k: K) -> bool { $ret $cslf.pos_map.contains(k); }
+
+    $mtd: _swap(i: uint64, j: uint64) -> void {
+        $var: _PyEcoPrioSlot[K, P] tmp <- $cslf.heap[i];
+        $cslf.heap[i] <- $cslf.heap[j];
+        $cslf.heap[j] <- tmp;
+        $cslf.pos_map.set($cslf.heap[i].key, i);
+        $cslf.pos_map.set($cslf.heap[j].key, j);
+    }
+
+    $mtd: _sift_up(idx_in: uint64) -> void {
+        $var: uint64 idx <- idx_in;
+        $while (idx > 0) {
+            $var: uint64 p <- (idx - 1) >> 1;
+            $if ($cslf.heap[idx].prio < $cslf.heap[p].prio) {
+                $cslf._swap(idx, p);
+                idx <- p;
+            } $else { $break; }
+        }
+    }
+
+    $mtd: _sift_down(idx_in: uint64) -> void {
+        $var: uint64 n <- $cslf.heap.len();
+        $var: uint64 idx <- idx_in;
+        $while (true) {
+            $var: uint64 best <- idx;
+            $var: uint64 l <- (idx << 1) + 1;
+            $var: uint64 r <- l + 1;
+            $if (l < n && $cslf.heap[l].prio < $cslf.heap[best].prio) { best <- l; }
+            $if (r < n && $cslf.heap[r].prio < $cslf.heap[best].prio) { best <- r; }
+            $if (best == idx) { $break; }
+            $cslf._swap(idx, best);
+            idx <- best;
+        }
+    }
+
+    $mtd: set_item(k: K, prio: P) -> void {
+        $match: $cslf.pos_map.get(k) {
+            Option[uint64]::Some(pos) => {
+                $var: P old_p <- $cslf.heap[pos].prio;
+                $cslf.heap[pos].prio <- prio;
+                $if (prio < old_p) { $cslf._sift_up(pos); }
+                $else { $cslf._sift_down(pos); }
+                $ret;
+            },
+            Option[uint64]::None => {}
+        }
+        $var: uint64 ni <- $cslf.heap.len();
+        $cslf.heap.push(_PyEcoPrioSlot[K, P] { key: k, prio: prio });
+        $cslf.pos_map.set(k, ni);
+        $cslf._sift_up(ni);
+    }
+
+    $mtd: get_priority(k: K) -> Option[P] {
+        $match: $cslf.pos_map.get(k) {
+            Option[uint64]::Some(pos) => { $ret Option[P]::Some($cslf.heap[pos].prio); },
+            Option[uint64]::None => { $ret Option[P]::None; }
+        }
+    }
+
+    $mtd: smallest() -> Option[$tuple[K, P]] {
+        $if ($cslf.heap.len() == 0) { $ret Option[$tuple[K, P]]::None; }
+        $ret Option[$tuple[K, P]]::Some(($cslf.heap[0].key, $cslf.heap[0].prio));
+    }
+
+    $mtd: _remove_pos(pos: uint64) -> _PyEcoPrioSlot[K, P] {
+        $var: _PyEcoPrioSlot[K, P] out <- $cslf.heap[pos];
+        $var: uint64 last <- $cslf.heap.len() - 1;
+        $cslf.pos_map.remove(out.key);
+        $if (pos != last) {
+            $cslf.heap[pos] <- $cslf.heap[last];
+            $cslf.pos_map.set($cslf.heap[pos].key, pos);
+            $cslf.heap.pop();
+            $if ($cslf.heap[pos].prio < out.prio) { $cslf._sift_up(pos); }
+            $else { $cslf._sift_down(pos); }
+        } $else {
+            $cslf.heap.pop();
+        }
+        $ret out;
+    }
+
+    $mtd: pop_smallest() -> Option[$tuple[K, P]] {
+        $if ($cslf.heap.len() == 0) { $ret Option[$tuple[K, P]]::None; }
+        $var: _PyEcoPrioSlot[K, P] out <- $cslf._remove_pos(0);
+        $ret Option[$tuple[K, P]]::Some((out.key, out.prio));
+    }
+
+    $mtd: remove(k: K) -> Option[P] {
+        $match: $cslf.pos_map.get(k) {
+            Option[uint64]::Some(pos) => {
+                $var: _PyEcoPrioSlot[K, P] out <- $cslf._remove_pos(pos);
+                $ret Option[P]::Some(out.prio);
+            },
+            Option[uint64]::None => { $ret Option[P]::None; }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 6: SMOKE TEST
+# ============================================================================
+
+$fn: _py_eco_mod10(v: int64) -> int64 { $ret v % 10; }
+
+$fn: _py_eco_opt_eq_i64(opt: Option[int64], want: int64) -> bool {
+    $match: opt { Option[int64]::Some(v) => { $ret v == want; }, Option[int64]::None => { $ret false; } }
+}
+
+$fn: _py_eco_opt_none_i64(opt: Option[int64]) -> bool {
+    $match: opt { Option[int64]::Some(_) => { $ret false; }, Option[int64]::None => { $ret true; } }
+}
+
+$fn: _py_eco_opt_eq_u64(opt: Option[uint64], want: uint64) -> bool {
+    $match: opt { Option[uint64]::Some(v) => { $ret v == want; }, Option[uint64]::None => { $ret false; } }
+}
+
+$fn: ecosystem_python_smoke_test() -> bool {
+    # 1. sortedcontainers
+    $var: PySortedList[int64] sl <- PySortedList[int64]::new(4);
+    $var: int64 x <- 15;
+    $while (x > 0) { sl.add(x); x <- x - 1; }
+    sl.discard(8);
+    $var: $list[int64] rng <- sl.irange(4, 7, true);
+    $var: bool sl_ok <- sl.len() == 14 && !sl.contains(8) && rng.len() == 4;
+
+    $var: PySortedDict[int64, int64] sd <- PySortedDict[int64, int64]::new(4);
+    sd.set_item(30, 300); sd.set_item(10, 100); sd.set_item(20, 200);
+    $var: bool sd_ok <- sd.bisect_left(20) == 1 && sd.len() == 3;
+
+    $var: PySortedSet[int64] ss <- PySortedSet[int64]::from_list([5, 1, 5, 3]);
+    $var: bool ss_ok <- ss.len() == 3 && ss.contains(3);
+
+    $var: PySortedKeyList[int64, int64] skl <- PySortedKeyList[int64, int64]::new(_py_eco_mod10, 4);
+    skl.add(25); skl.add(11); skl.add(32);
+    $var: $list[int64] skl_r <- skl.irange_key(1, 2);
+    $var: bool skl_ok <- skl.len() == 3 && skl_r.len() == 2 && skl_r[0] == 11;
+
+    # 2. bidict & cachetools
+    $var: PyBidict[int64, int64] bd <- PyBidict[int64, int64]::new();
+    bd.put(1, 100);
+    $var: bool bd_err <- false;
+    $match: bd.put(2, 100) {
+        Result[void, DataStructureError]::Err(_) => { bd_err <- true; },
+        Result[void, DataStructureError]::Ok(_) => {}
+    }
+    bd.forceput(2, 100);
+    $var: bool bd_ok <- bd_err && !bd.contains_key(1) && bd.contains_key(2);
+
+    $var: PyOrderedBidict[int64, int64] obd <- PyOrderedBidict[int64, int64]::new();
+    obd.put(1, 10); obd.put(2, 20); obd.move_to_end(1, true);
+    $var: $list[int64] obk <- obd.keys();
+    $var: bool obd_ok <- obk.len() == 2 && obk[0] == 2 && obk[1] == 1;
+
+    $var: PyLRUCache[int64, int64] lru <- PyLRUCache[int64, int64]::new(2);
+    lru.put(1, 10); lru.put(2, 20); lru.get(1); lru.put(3, 30);
+    $var: bool lru_ok <- _py_eco_opt_none_i64(lru.peek(2)) && _py_eco_opt_eq_i64(lru.peek(1), 10);
+
+    $var: PyLFUCache[int64, int64] lfu <- PyLFUCache[int64, int64]::new(2);
+    lfu.put(1, 10); lfu.put(2, 20); lfu.get(1); lfu.put(3, 30);
+    $var: bool lfu_ok <- _py_eco_opt_none_i64(lfu.peek(2)) && _py_eco_opt_eq_i64(lfu.peek(1), 10);
+
+    $var: PyTTLCache[int64, int64] ttl <- PyTTLCache[int64, int64]::new(4, 100, 0);
+    ttl.put(7, 77); ttl.advance_time(120);
+    $var: bool ttl_ok <- _py_eco_opt_none_i64(ttl.get(7));
+
+    $var: PyRRCache[int64, int64] rr <- PyRRCache[int64, int64]::new(2, 42);
+    rr.put(1, 10); rr.put(2, 20); rr.put(3, 30);
+    $var: bool rr_ok <- rr.currsize() == 2;
+
+    $var: PyFIFOCache[int64, int64] fifo <- PyFIFOCache[int64, int64]::new(2);
+    fifo.put(1, 10); fifo.put(2, 20); fifo.get(1); fifo.put(3, 30);
+    $var: bool fifo_ok <- _py_eco_opt_none_i64(fifo.get(1)) && _py_eco_opt_eq_i64(fifo.get(2), 20);
+
+    # 3. pyrsistent / immutables / frozendict
+    $var: PyPVector[int64] pv0 <- PyPVector[int64]::new();
+    $var: PyPVector[int64] pv1 <- pv0.append(10).append(20).append(30).append(40).append(50);
+    $var: bool pv_ok <- pv0.len() == 0 && pv1.len() == 5;
+    $match: pv1.set(2, 99) {
+        Result[PyPVector[int64], ContainerUsageError]::Ok(pv2) => {
+            $match: pv1.get(2) {
+                Result[int64, ContainerUsageError]::Ok(v1) => {
+                    $match: pv2.get(2) {
+                        Result[int64, ContainerUsageError]::Ok(v2) => { pv_ok <- pv_ok && v1 == 30 && v2 == 99; },
+                        Result[int64, ContainerUsageError]::Err(_) => { pv_ok <- false; }
+                    }
+                },
+                Result[int64, ContainerUsageError]::Err(_) => { pv_ok <- false; }
+            }
+        },
+        Result[PyPVector[int64], ContainerUsageError]::Err(_) => { pv_ok <- false; }
+    }
+
+    $var: PyPMap[int64, int64] pm0 <- PyPMap[int64, int64]::new();
+    $var: PyPMap[int64, int64] pm1 <- pm0.set(1, 10).set(2, 20);
+    $var: PyPMap[int64, int64] pm2 <- pm1.remove(1);
+    $var: bool pm_ok <- pm0.len() == 0 && pm1.len() == 2 && pm2.len() == 1 && pm1.contains(1) && !pm2.contains(1);
+
+    $var: PyPSet[int64] ps1 <- PyPSet[int64]::from_list([1, 2, 3]);
+    $var: PyPSet[int64] ps2 <- ps1.add(4);
+    $var: bool ps_ok <- ps1.len() == 3 && ps2.len() == 4;
+
+    $var: PyPDeque[int64] pd0 <- PyPDeque[int64]::new().append(1).append(2).appendleft(0);
+    $var: bool pd_ok <- pd0.len() == 3;
+
+    $var: PyImmutablesMap[int64, int64] im0 <- PyImmutablesMap[int64, int64]::new().set(5, 50);
+    $var: bool im_ok <- im0.len() == 1 && _py_eco_opt_eq_i64(im0.get(5), 50);
+
+    $var: PyFrozenDict[int64, int64] fd0 <- PyFrozenDict[int64, int64]::from_pairs([1, 2], [10, 20]);
+    $var: PyFrozenDict[int64, int64] fd1 <- fd0.set_copy(3, 30);
+    $var: bool fd_ok <- fd0.len() == 2 && fd1.len() == 3;
+
+    # 4. boltons / bitarray / intervaltree / pygtrie / blist / prioritydict
+    $var: PyOrderedMultiDict[int64, int64] omd <- PyOrderedMultiDict[int64, int64]::new();
+    omd.add(1, 10); omd.add(1, 20); omd.add(2, 30);
+    $var: bool omd_ok <- _py_eco_opt_eq_i64(omd.get(1), 20) && omd.getlist(1).len() == 2;
+
+    $var: PyIndexedSet[int64] iset <- PyIndexedSet[int64]::new();
+    iset.add(10); iset.add(20); iset.add(30); iset.discard(20);
+    $var: bool iset_ok <- iset.len() == 2 && _py_eco_opt_eq_u64(iset.index(30), 1);
+
+    $var: PyRemapTable[int64, int64] rmt <- PyRemapTable[int64, int64]::new();
+    rmt.add_mapping(1, 100);
+    $var: bool rmt_ok <- rmt.apply(1, -1) == 100 && rmt.apply(9, -1) == -1;
+
+    $var: PyRingBuffer[int64] prb <- PyRingBuffer[int64]::new(3, true);
+    prb.write(1); prb.write(2); prb.write(3); prb.write(4);
+    $var: bool prb_ok <- prb.len() == 3 && _py_eco_opt_eq_i64(prb.peek(), 2);
+
+    $var: PyBitArray ba <- PyBitArray::from_bits(&[1, 0, 1, 1], true);
+    $var: PyFrozenBitArray fba <- PyFrozenBitArray::from_bitarray(&ba);
+    $var: bool ba_ok <- ba.count(true) == 3 && fba.count(true) == 3;
+
+    $var: PyIntervalTree[int64, int64] ivt <- PyIntervalTree[int64, int64]::new();
+    ivt.addi(1, 5, 100); ivt.addi(4, 10, 200);
+    $var: bool ivt_ok <- ivt.at(4).len() == 2 && ivt.at(5).len() == 1;
+
+    $var: PyCharTrie[int64] ct <- PyCharTrie[int64]::new();
+    ct.set_key("app", 1); ct.set_key("apple", 2);
+    $var: bool ct_ok <- ct.has_subtrie("ap") && ct.keys_with_prefix("app").len() == 2;
+
+    $var: PyStringTrie[int64] st <- PyStringTrie[int64]::new(47);
+    st.set_key("a/b", 10); st.set_key("a/b/c", 20);
+    $var: bool st_ok <- st.has_subtrie("a") && _py_eco_opt_eq_i64(st.get_key("a/b/c"), 20);
+
+    $var: PyBList[int64] bl <- PyBList[int64]::from_list([10, 20, 30, 40, 50], 2);
+    bl.insert(2, 25);
+    $var: bool bl_ok <- bl.len() == 6;
+
+    $var: PyPriorityDict[int64, int64] pdict <- PyPriorityDict[int64, int64]::new();
+    pdict.set_item(1, 50); pdict.set_item(2, 20); pdict.set_item(1, 5);
+    $var: bool pdict_ok <- false;
+    $match: pdict.pop_smallest() {
+        Option[$tuple[int64, int64]]::Some(pair) => { pdict_ok <- pair.0 == 1 && pair.1 == 5; },
+        Option[$tuple[int64, int64]]::None => {}
+    }
+
+    $ret sl_ok && sd_ok && ss_ok && skl_ok && bd_ok && obd_ok && lru_ok && lfu_ok
+      && ttl_ok && rr_ok && fifo_ok && pv_ok && pm_ok && ps_ok && pd_ok && im_ok
+      && fd_ok && omd_ok && iset_ok && rmt_ok && prb_ok && ba_ok && ivt_ok
+      && ct_ok && st_ok && bl_ok && pdict_ok;
+}
+
+$export: $all;

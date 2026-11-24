@@ -1,0 +1,2526 @@
+$lang: 6;
+# ============================================================================
+# VETRA JAVA SYSTEMS ALGORITHMS (ecosystem/java_systems_algo.vtra)
+# Apache Lucene IR & Compression | Apache DataSketches | EJML & CERN Colt | Calcite / Cassandra / Netty
+# Pure Vetra $lang: 6 | Imports: ../core | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC RESULT STRUCTS & INTERNAL MATH / BIT HELPERS
+# ============================================================================
+
+$struct: LuceneScoredDoc {
+    uint64  doc_id;
+    float64 score;
+}
+
+$struct: LuceneNgramPair {
+    str    token;
+    uint64 hash;
+}
+
+$struct: LuceneDecodeResult {
+    uint64 value;
+    uint64 bytes_read;
+}
+
+$struct: DataSketchesFreqItem {
+    int64  item;
+    uint64 estimate;
+}
+
+$struct: DataSketchesTupleEntry {
+    uint64  key_hash;
+    float64 summary;
+}
+
+$struct: EjmlPinv2x2Result {
+    float64 m00;
+    float64 m01;
+    float64 m10;
+    float64 m11;
+    uint8   rank;
+}
+
+$struct: CalciteJoinOrderResult {
+    $list[uint64] order;
+    float64       total_cost;
+}
+
+$struct: CassandraMerkleRange {
+    uint64 start_idx;
+    uint64 end_idx;
+}
+
+$struct: _SjaKllItem {
+    float64 val;
+    uint64  weight;
+}
+
+$struct: _SjaMerkleSeg {
+    uint64 lo;
+    uint64 hi;
+}
+
+$const: float64 _SJA_PI       <- 3.14159265358979323846;
+$const: float64 _SJA_LN2      <- 0.69314718055994530942;
+$const: float64 _SJA_SQRT2    <- 1.41421356237309504880;
+$const: float64 _SJA_LN_2PI   <- 1.83787706640934548356;
+
+$fn: _sja_is_finite(x: float64) -> bool {
+    $ret (x == x) && ((x - x) == 0.0);
+}
+
+$fn: _sja_list_finite(xs: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!_sja_is_finite(xs[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _sja_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 60) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (algo_abs_f64(nxt - g) <= 1.0e-15 * nxt) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: _sja_exp(x_in: float64) -> float64 {
+    $var: float64 x <- algo_clamp_f64(x_in, -700.0, 700.0);
+    $var: int64 k <- (x / _SJA_LN2) as int64;
+    $var: float64 r <- x - (k as float64) * _SJA_LN2;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint32 i <- 1;
+    $while (i <= 28) {
+        term <- term * r / (i as float64);
+        sum <- sum + term;
+        $if (algo_abs_f64(term) <= 1.0e-16 * algo_abs_f64(sum)) { $break; }
+        i <- i + 1;
+    }
+    $while (k > 0) { sum <- sum * 2.0; k <- k - 1; }
+    $while (k < 0) { sum <- sum * 0.5; k <- k + 1; }
+    $ret sum;
+}
+
+$fn: _sja_ln(x_in: float64) -> float64 {
+    $if (x_in <= 0.0) { $ret -ALGO_INF_F64; }
+    $var: float64 x <- x_in;
+    $var: int64 k <- 0;
+    $while (x >= 2.0) { x <- x * 0.5; k <- k + 1; }
+    $while (x < 1.0) { x <- x * 2.0; k <- k - 1; }
+    $var: float64 y <- (x - 1.0) / (x + 1.0);
+    $var: float64 y2 <- y * y;
+    $var: float64 term <- y;
+    $var: float64 sum <- 0.0;
+    $var: uint32 n <- 1;
+    $while (n <= 45) {
+        sum <- sum + term / (n as float64);
+        term <- term * y2;
+        $if (algo_abs_f64(term) <= 1.0e-16) { $break; }
+        n <- n + 2;
+    }
+    $ret 2.0 * sum + (k as float64) * _SJA_LN2;
+}
+
+$fn: _sja_ln_gamma(z: float64) -> float64 {
+    # Lanczos approximation (g = 7, 9 terms) for z > 0
+    $var: $list[float64] p <- [
+        0.99999999999980993,
+        676.5203681218851,
+        -1259.1392167224028,
+        771.32342877765313,
+        -176.61502916214059,
+        12.507343278686905,
+        -0.13857109526572012,
+        9.9843695780195716e-6,
+        1.5056327351493116e-7
+    ];
+    $var: float64 zm <- z - 1.0;
+    $var: float64 acc <- p[0];
+    $var: uint64 i <- 1;
+    $while (i < p.len()) {
+        acc <- acc + p[i] / (zm + (i as float64));
+        i <- i + 1;
+    }
+    $var: float64 t <- zm + 7.5;
+    $ret 0.5 * _SJA_LN_2PI + (zm + 0.5) * _sja_ln(t) - t + _sja_ln(acc);
+}
+
+$fn: _sja_fill_u64(n: uint64, val: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _sja_fill_f64(n: uint64, val: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _sja_sort_f64(xs: &mut $list[float64]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        $var: float64 k <- xs[i];
+        $var: uint64 j <- i;
+        $while ((j > 0) && (xs[j - 1] > k)) { xs[j] <- xs[j - 1]; j <- j - 1; }
+        xs[j] <- k;
+        i <- i + 1;
+    }
+}
+
+$fn: _sja_sort_u64(xs: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        $var: uint64 k <- xs[i];
+        $var: uint64 j <- i;
+        $while ((j > 0) && (xs[j - 1] > k)) { xs[j] <- xs[j - 1]; j <- j - 1; }
+        xs[j] <- k;
+        i <- i + 1;
+    }
+}
+
+$fn: _sja_mix64(x_in: uint64) -> uint64 {
+    $var: uint64 z <- x_in + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >> 31);
+}
+
+$fn: _sja_clz64(x_in: uint64) -> uint32 {
+    $if (x_in == 0) { $ret 64; }
+    $var: uint64 x <- x_in;
+    $var: uint32 n <- 0;
+    $if ((x & 0xFFFFFFFF00000000) == 0) { n <- n + 32; x <- x << 32; }
+    $if ((x & 0xFFFF000000000000) == 0) { n <- n + 16; x <- x << 16; }
+    $if ((x & 0xFF00000000000000) == 0) { n <- n + 8; x <- x << 8; }
+    $if ((x & 0xF000000000000000) == 0) { n <- n + 4; x <- x << 4; }
+    $if ((x & 0xC000000000000000) == 0) { n <- n + 2; x <- x << 2; }
+    $if ((x & 0x8000000000000000) == 0) { n <- n + 1; }
+    $ret n;
+}
+
+$fn: _sja_sort_scored_docs(docs: &mut $list[LuceneScoredDoc]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < docs.len()) {
+        $var: LuceneScoredDoc key <- docs[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: LuceneScoredDoc prev <- docs[j - 1];
+            $var: bool move <- (prev.score < key.score) || ((prev.score == key.score) && (prev.doc_id > key.doc_id));
+            $if (!move) { $break; }
+            docs[j] <- prev;
+            j <- j - 1;
+        }
+        docs[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _sja_lower_bound_posting(posting: &$list[LuceneScoredDoc], start: uint64, target: uint64) -> uint64 {
+    $var: uint64 lo <- start;
+    $var: uint64 hi <- posting.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (posting[mid].doc_id < target) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: _sja_gallop_u64(arr: &$list[uint64], start: uint64, target: uint64) -> uint64 {
+    $var: uint64 n <- arr.len();
+    $if ((start >= n) || (arr[start] >= target)) { $ret start; }
+    $var: uint64 step <- 1;
+    $var: uint64 prev <- start;
+    $var: uint64 cur <- start + 1;
+    $while ((cur < n) && (arr[cur] < target)) {
+        prev <- cur;
+        step <- step << 1;
+        cur <- start + step;
+    }
+    $var: uint64 lo <- prev + 1;
+    $var: uint64 hi <- algo_min_u64(cur + 1, n);
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (arr[mid] < target) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: _sja_porter_is_cons(b: &$list[uint8], idx: uint64) -> bool {
+    $var: uint8 ch <- b[idx];
+    # a=97, e=101, i=105, o=111, u=117, y=121
+    $if ((ch == 97) || (ch == 101) || (ch == 105) || (ch == 111) || (ch == 117)) { $ret false; }
+    $if (ch == 121) {
+        $if (idx == 0) { $ret true; }
+        $ret !_sja_porter_is_cons(b, idx - 1);
+    }
+    $ret true;
+}
+
+$fn: _sja_porter_measure(b: &$list[uint8], stem_len: uint64) -> uint64 {
+    $var: uint64 m <- 0;
+    $var: uint64 i <- 0;
+    $while (true) {
+        $if (i >= stem_len) { $ret m; }
+        $if (!_sja_porter_is_cons(b, i)) { $break; }
+        i <- i + 1;
+    }
+    i <- i + 1;
+    $while (i < stem_len) {
+        $while (i < stem_len && !_sja_porter_is_cons(b, i)) { i <- i + 1; }
+        $if (i >= stem_len) { $ret m; }
+        m <- m + 1;
+        i <- i + 1;
+        $while (i < stem_len && _sja_porter_is_cons(b, i)) { i <- i + 1; }
+    }
+    $ret m;
+}
+
+$fn: _sja_porter_has_vowel(b: &$list[uint8], stem_len: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < stem_len) {
+        $if (!_sja_porter_is_cons(b, i)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: _sja_porter_double_cons(b: &$list[uint8], end_idx: uint64) -> bool {
+    $if (end_idx < 1) { $ret false; }
+    $if (b[end_idx] != b[end_idx - 1]) { $ret false; }
+    $ret _sja_porter_is_cons(b, end_idx);
+}
+
+$fn: _sja_porter_cvc(b: &$list[uint8], len: uint64) -> bool {
+    $if (len < 3) { $ret false; }
+    $var: uint64 i <- len - 1;
+    $if (!_sja_porter_is_cons(b, i) || _sja_porter_is_cons(b, i - 1) || !_sja_porter_is_cons(b, i - 2)) {
+        $ret false;
+    }
+    $var: uint8 ch <- b[i];
+    # Exclude w(119), x(120), y(121)
+    $ret (ch != 119) && (ch != 120) && (ch != 121);
+}
+
+$fn: _sja_bytes_ends_with(b: &$list[uint8], len: uint64, suf: str) -> bool {
+    $var: uint64 sl <- suf.len();
+    $if (len < sl) { $ret false; }
+    $var: uint64 off <- len - sl;
+    $var: uint64 i <- 0;
+    $while (i < sl) {
+        $if (b[off + i] != suf.byte_at(i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _sja_bytes_replace_suf(b: &mut $list[uint8], len_in: uint64, old_len: uint64, rep: str) -> uint64 {
+    $var: uint64 base <- len_in - old_len;
+    $var: uint64 i <- 0;
+    $while (i < rep.len()) {
+        $var: uint8 ch <- rep.byte_at(i);
+        $if (base + i < b.len()) {
+            b[base + i] <- ch;
+        } $else {
+            b.push(ch);
+        }
+        i <- i + 1;
+    }
+    $ret base + rep.len();
+}
+
+# ============================================================================
+# SECTION 2: APACHE LUCENE IR & COMPRESSION
+# ============================================================================
+
+$fn: lucene_bm25_score(
+    tf: float64,
+    doc_len: float64,
+    avg_dl: float64,
+    doc_freq: uint64,
+    num_docs: uint64,
+    k1: float64 = 1.2,
+    b: float64 = 0.75
+) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(tf) || !_sja_is_finite(doc_len) || !_sja_is_finite(avg_dl) || !_sja_is_finite(k1) || !_sja_is_finite(b)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((tf < 0.0) || (doc_len < 0.0) || (avg_dl <= 0.0) || (num_docs == 0) || (doc_freq > num_docs) || (k1 < 0.0) || (b < 0.0) || (b > 1.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (tf == 0.0) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $var: float64 nf <- num_docs as float64;
+    $var: float64 dff <- doc_freq as float64;
+    $var: float64 idf <- _sja_ln(1.0 + (nf - dff + 0.5) / (dff + 0.5));
+    $var: float64 norm <- 1.0 - b + b * (doc_len / avg_dl);
+    $var: float64 tf_part <- (tf * (k1 + 1.0)) / (tf + k1 * norm);
+    $ret Result[float64, AlgoError]::Ok(idf * tf_part);
+}
+
+$fn: lucene_tf_idf_score(
+    tf: float64,
+    doc_len: float64,
+    doc_freq: uint64,
+    num_docs: uint64
+) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(tf) || !_sja_is_finite(doc_len)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((tf < 0.0) || (doc_len <= 0.0) || (num_docs == 0) || (doc_freq > num_docs)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (tf == 0.0) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $var: float64 tf_w <- _sja_sqrt(tf);
+    $var: float64 idf <- 1.0 + _sja_ln(((num_docs as float64) + 1.0) / ((doc_freq as float64) + 1.0));
+    $var: float64 len_norm <- 1.0 / _sja_sqrt(doc_len);
+    $ret Result[float64, AlgoError]::Ok(tf_w * idf * len_norm);
+}
+
+$fn: lucene_wand_max_score_prune(
+    term_upper_bounds: &$list[float64],
+    postings: &$list[$list[LuceneScoredDoc]],
+    threshold: float64
+) -> Result[$list[LuceneScoredDoc], AlgoError] {
+    $var: uint64 m <- postings.len();
+    $if ((m == 0) || (term_upper_bounds.len() != m)) {
+        $ret Result[$list[LuceneScoredDoc], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sja_list_finite(term_upper_bounds) || !_sja_is_finite(threshold)) {
+        $ret Result[$list[LuceneScoredDoc], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[uint64] cursors <- _sja_fill_u64(m, 0);
+    $var: $list[LuceneScoredDoc] hits <- [];
+    $var: uint64 steps <- 0;
+
+    $while (true) {
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+
+        # Gather active term indices and sort by current doc_id ascending
+        $var: $list[uint64] active <- [];
+        $var: uint64 t <- 0;
+        $while (t < m) {
+            $if (cursors[t] < postings[t].len()) {
+                active.push(t);
+            }
+            t <- t + 1;
+        }
+        $if (active.len() == 0) { $break; }
+
+        $var: uint64 i <- 1;
+        $while (i < active.len()) {
+            $var: uint64 kt <- active[i];
+            $var: uint64 kd <- postings[kt][cursors[kt]].doc_id;
+            $var: uint64 j <- i;
+            $while (j > 0) {
+                $var: uint64 pt <- active[j - 1];
+                $var: uint64 pd <- postings[pt][cursors[pt]].doc_id;
+                $if (pd <= kd) { $break; }
+                active[j] <- pt;
+                j <- j - 1;
+            }
+            active[j] <- kt;
+            i <- i + 1;
+        }
+
+        # Find WAND pivot term where prefix upper-bound sum exceeds threshold
+        $var: float64 ub_sum <- 0.0;
+        $var: uint64 pivot_pos <- ALGO_NIL_U64;
+        $var: uint64 ai <- 0;
+        $while (ai < active.len()) {
+            ub_sum <- ub_sum + term_upper_bounds[active[ai]];
+            $if (ub_sum > threshold) {
+                pivot_pos <- ai;
+                $break;
+            }
+            ai <- ai + 1;
+        }
+        $if (pivot_pos == ALGO_NIL_U64) { $break; }
+
+        $var: uint64 pivot_term <- active[pivot_pos];
+        $var: uint64 pivot_doc <- postings[pivot_term][cursors[pivot_term]].doc_id;
+        $var: uint64 first_term <- active[0];
+        $var: uint64 first_doc <- postings[first_term][cursors[first_term]].doc_id;
+
+        $if (first_doc == pivot_doc) {
+            # Evaluate document exactly across all terms aligned on pivot_doc
+            $var: float64 total_score <- 0.0;
+            ai <- 0;
+            $while (ai < active.len()) {
+                $var: uint64 tm <- active[ai];
+                $var: LuceneScoredDoc entry <- postings[tm][cursors[tm]];
+                $if (entry.doc_id == pivot_doc) {
+                    total_score <- total_score + entry.score;
+                    cursors[tm] <- cursors[tm] + 1;
+                } $else {
+                    $break;
+                }
+                ai <- ai + 1;
+            }
+            $if (total_score > threshold) {
+                hits.push(LuceneScoredDoc { doc_id: pivot_doc, score: total_score });
+            }
+        } $else {
+            # Advance lead term(s) preceding pivot_doc via binary advance
+            ai <- 0;
+            $while (ai < pivot_pos) {
+                $var: uint64 tm <- active[ai];
+                $if (postings[tm][cursors[tm]].doc_id < pivot_doc) {
+                    cursors[tm] <- _sja_lower_bound_posting(&postings[tm], cursors[tm], pivot_doc);
+                }
+                ai <- ai + 1;
+            }
+        }
+    }
+    _sja_sort_scored_docs(&mut hits);
+    $ret Result[$list[LuceneScoredDoc], AlgoError]::Ok(hits);
+}
+
+$fn: lucene_block_max_wand_threshold(
+    block_max_scores: &$list[float64],
+    doc_scores: &$list[float64],
+    block_size: uint64,
+    top_k: uint64
+) -> Result[$list[LuceneScoredDoc], AlgoError] {
+    $var: uint64 n <- doc_scores.len();
+    $if ((n == 0) || (block_size == 0) || (top_k == 0)) {
+        $ret Result[$list[LuceneScoredDoc], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 expected_blocks <- (n + block_size - 1) / block_size;
+    $if (block_max_scores.len() != expected_blocks) {
+        $ret Result[$list[LuceneScoredDoc], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sja_list_finite(block_max_scores) || !_sja_list_finite(doc_scores)) {
+        $ret Result[$list[LuceneScoredDoc], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    # Maintain dynamic min-heap of top_k results raising threshold dynamically
+    $var: $list[LuceneScoredDoc] heap <- [];
+    $var: float64 theta <- -ALGO_INF_F64;
+
+    $var: uint64 b <- 0;
+    $while (b < expected_blocks) {
+        $if ((heap.len() == top_k) && (block_max_scores[b] <= theta)) {
+            b <- b + 1;
+            $continue;
+        }
+        $var: uint64 start <- b * block_size;
+        $var: uint64 end <- algo_min_u64(start + block_size, n);
+        $var: uint64 d <- start;
+        $while (d < end) {
+            $var: float64 sc <- doc_scores[d];
+            $if (heap.len() < top_k) {
+                heap.push(LuceneScoredDoc { doc_id: d, score: sc });
+                # Sift up min-heap by score
+                $var: uint64 idx <- heap.len() - 1;
+                $while (idx > 0) {
+                    $var: uint64 p <- (idx - 1) >> 1;
+                    $if (heap[p].score <= heap[idx].score) { $break; }
+                    $var: LuceneScoredDoc tmp <- heap[p];
+                    heap[p] <- heap[idx];
+                    heap[idx] <- tmp;
+                    idx <- p;
+                }
+                $if (heap.len() == top_k) { theta <- heap[0].score; }
+            } $elif (sc > theta) {
+                heap[0] <- LuceneScoredDoc { doc_id: d, score: sc };
+                $var: uint64 idx <- 0;
+                $while (true) {
+                    $var: uint64 l <- 2 * idx + 1;
+                    $var: uint64 r <- 2 * idx + 2;
+                    $var: uint64 sm <- idx;
+                    $if ((l < top_k) && (heap[l].score < heap[sm].score)) { sm <- l; }
+                    $if ((r < top_k) && (heap[r].score < heap[sm].score)) { sm <- r; }
+                    $if (sm == idx) { $break; }
+                    $var: LuceneScoredDoc tmp <- heap[idx];
+                    heap[idx] <- heap[sm];
+                    heap[sm] <- tmp;
+                    idx <- sm;
+                }
+                theta <- heap[0].score;
+            }
+            d <- d + 1;
+        }
+        b <- b + 1;
+    }
+    _sja_sort_scored_docs(&mut heap);
+    $ret Result[$list[LuceneScoredDoc], AlgoError]::Ok(heap);
+}
+
+$fn: lucene_boolean_conjunction_intersect(lists: &$list[$list[uint64]]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 m <- lists.len();
+    $if (m == 0) { $ret out; }
+    $var: uint64 lead <- 0;
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        $if (lists[i].len() == 0) { $ret out; }
+        $if (lists[i].len() < lists[lead].len()) { lead <- i; }
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] cursors <- _sja_fill_u64(m, 0);
+    $var: uint64 li <- 0;
+    $while (li < lists[lead].len()) {
+        $var: uint64 cand <- lists[lead][li];
+        $var: bool all_match <- true;
+        $var: uint64 max_seen <- cand;
+        i <- 0;
+        $while (i < m) {
+            $if (i != lead) {
+                $var: uint64 pos <- _sja_gallop_u64(&lists[i], cursors[i], cand);
+                cursors[i] <- pos;
+                $if (pos >= lists[i].len()) { $ret out; }
+                $if (lists[i][pos] != cand) {
+                    all_match <- false;
+                    $if (lists[i][pos] > max_seen) { max_seen <- lists[i][pos]; }
+                }
+            }
+            i <- i + 1;
+        }
+        $if (all_match) {
+            $if ((out.len() == 0) || (out[out.len() - 1] != cand)) {
+                out.push(cand);
+            }
+            li <- li + 1;
+        } $else {
+            li <- _sja_gallop_u64(&lists[lead], li + 1, max_seen);
+        }
+    }
+    $ret out;
+}
+
+$fn: lucene_galloping_intersect(a: &$list[uint64], b: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $if ((a.len() == 0) || (b.len() == 0)) { $ret out; }
+    $if (a.len() <= b.len()) {
+        $var: uint64 bi <- 0;
+        $var: uint64 ai <- 0;
+        $while ((ai < a.len()) && (bi < b.len())) {
+            $var: uint64 target <- a[ai];
+            bi <- _sja_gallop_u64(b, bi, target);
+            $if (bi >= b.len()) { $break; }
+            $if (b[bi] == target) {
+                $if ((out.len() == 0) || (out[out.len() - 1] != target)) { out.push(target); }
+                bi <- bi + 1;
+            }
+            ai <- ai + 1;
+        }
+    } $else {
+        $var: uint64 ai <- 0;
+        $var: uint64 bi <- 0;
+        $while ((bi < b.len()) && (ai < a.len())) {
+            $var: uint64 target <- b[bi];
+            ai <- _sja_gallop_u64(a, ai, target);
+            $if (ai >= a.len()) { $break; }
+            $if (a[ai] == target) {
+                $if ((out.len() == 0) || (out[out.len() - 1] != target)) { out.push(target); }
+                ai <- ai + 1;
+            }
+            bi <- bi + 1;
+        }
+    }
+    $ret out;
+}
+
+$fn: lucene_levenshtein_dfa_distance(a: str, b: str, max_edits: uint64) -> Option[uint64] {
+    $var: uint64 m <- a.len();
+    $var: uint64 n <- b.len();
+    $var: uint64 diff_len <- 0;
+    $if (m >= n) { diff_len <- m - n; } $else { diff_len <- n - m; }
+    $if (diff_len > max_edits) {
+        $ret Option[uint64]::None;
+    }
+
+    $var: uint64 inf <- max_edits + 1;
+    $var: $list[uint64] prev <- [];
+    $var: $list[uint64] cur <- [];
+    $var: uint64 j <- 0;
+    $while (j <= n) {
+        $if (j <= max_edits) { prev.push(j); } $else { prev.push(inf); }
+        cur.push(inf);
+        j <- j + 1;
+    }
+
+    $var: uint64 i <- 1;
+    $while (i <= m) {
+        $var: uint64 lo <- 1;
+        $if (i > max_edits) { lo <- i - max_edits; }
+        $var: uint64 hi <- algo_min_u64(n, i + max_edits);
+        $if (lo > 1) { cur[lo - 1] <- inf; }
+        $if (i <= max_edits) { cur[0] <- i; } $else { cur[0] <- inf; }
+
+        $var: uint64 row_min <- cur[0];
+        $var: uint8 ca <- a.byte_at(i - 1);
+        j <- lo;
+        $while (j <= hi) {
+            $var: uint64 cost <- 1;
+            $if (ca == b.byte_at(j - 1)) { cost <- 0; }
+            $var: uint64 del <- prev[j] + 1;
+            $var: uint64 ins <- cur[j - 1] + 1;
+            $var: uint64 sub <- prev[j - 1] + cost;
+            $var: uint64 val <- algo_min_u64(del, algo_min_u64(ins, sub));
+            cur[j] <- val;
+            $if (val < row_min) { row_min <- val; }
+            j <- j + 1;
+        }
+        $if (hi + 1 <= n) { cur[hi + 1] <- inf; }
+        $if (row_min > max_edits) {
+            $ret Option[uint64]::None;
+        }
+        j <- 0;
+        $while (j <= n) { prev[j] <- cur[j]; cur[j] <- inf; j <- j + 1; }
+        i <- i + 1;
+    }
+    $if (prev[n] <= max_edits) {
+        $ret Option[uint64]::Some(prev[n]);
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: lucene_porter_stem_len(word: str) -> uint64 {
+    $var: uint64 n <- word.len();
+    $if (n <= 2) { $ret n; }
+    $var: $list[uint8] b <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 ch <- word.byte_at(i);
+        $if ((ch >= 65) && (ch <= 90)) { ch <- ch + 32; }
+        b.push(ch);
+        i <- i + 1;
+    }
+    $var: uint64 len <- n;
+
+    # Step 1a
+    $if (_sja_bytes_ends_with(&b, len, "sses")) {
+        len <- len - 2;
+    } $elif (_sja_bytes_ends_with(&b, len, "ies")) {
+        len <- len - 2;
+    } $elif (!_sja_bytes_ends_with(&b, len, "ss") && _sja_bytes_ends_with(&b, len, "s")) {
+        len <- len - 1;
+    }
+
+    # Step 1b
+    $var: bool step1b_extra <- false;
+    $if (_sja_bytes_ends_with(&b, len, "eed")) {
+        $if (_sja_porter_measure(&b, len - 3) > 0) { len <- len - 1; }
+    } $elif (_sja_bytes_ends_with(&b, len, "ed")) {
+        $if (_sja_porter_has_vowel(&b, len - 2)) {
+            len <- len - 2;
+            step1b_extra <- true;
+        }
+    } $elif (_sja_bytes_ends_with(&b, len, "ing")) {
+        $if (_sja_porter_has_vowel(&b, len - 3)) {
+            len <- len - 3;
+            step1b_extra <- true;
+        }
+    }
+
+    $if (step1b_extra && (len >= 2)) {
+        $if (_sja_bytes_ends_with(&b, len, "at") || _sja_bytes_ends_with(&b, len, "bl") || _sja_bytes_ends_with(&b, len, "iz")) {
+            len <- _sja_bytes_replace_suf(&mut b, len, 0, "e");
+        } $elif (_sja_porter_double_cons(&b, len - 1)) {
+            $var: uint8 last <- b[len - 1];
+            # Not l(108), s(115), z(122)
+            $if ((last != 108) && (last != 115) && (last != 122)) {
+                len <- len - 1;
+            }
+        } $elif ((_sja_porter_measure(&b, len) == 1) && _sja_porter_cvc(&b, len)) {
+            len <- _sja_bytes_replace_suf(&mut b, len, 0, "e");
+        }
+    }
+
+    # Step 1c: y -> i when stem has vowel
+    $if ((len > 1) && (b[len - 1] == 121) && _sja_porter_has_vowel(&b, len - 1)) {
+        b[len - 1] <- 105;
+    }
+
+    # Step 2 (core canonical mappings)
+    $if (_sja_bytes_ends_with(&b, len, "ational") && (_sja_porter_measure(&b, len - 7) > 0)) {
+        len <- _sja_bytes_replace_suf(&mut b, len, 7, "ate");
+    } $elif (_sja_bytes_ends_with(&b, len, "tional") && (_sja_porter_measure(&b, len - 6) > 0)) {
+        len <- _sja_bytes_replace_suf(&mut b, len, 6, "tion");
+    } $elif (_sja_bytes_ends_with(&b, len, "ization") && (_sja_porter_measure(&b, len - 7) > 0)) {
+        len <- _sja_bytes_replace_suf(&mut b, len, 7, "ize");
+    } $elif (_sja_bytes_ends_with(&b, len, "fulness") && (_sja_porter_measure(&b, len - 7) > 0)) {
+        len <- len - 4;
+    } $elif (_sja_bytes_ends_with(&b, len, "iveness") && (_sja_porter_measure(&b, len - 7) > 0)) {
+        len <- len - 4;
+    } $elif (_sja_bytes_ends_with(&b, len, "ousness") && (_sja_porter_measure(&b, len - 7) > 0)) {
+        len <- len - 4;
+    } $elif (_sja_bytes_ends_with(&b, len, "ation") && (_sja_porter_measure(&b, len - 5) > 0)) {
+        len <- _sja_bytes_replace_suf(&mut b, len, 5, "ate");
+    } $elif (_sja_bytes_ends_with(&b, len, "ness") && (_sja_porter_measure(&b, len - 4) > 0)) {
+        len <- len - 4;
+    }
+
+    # Step 3
+    $if (_sja_bytes_ends_with(&b, len, "icate") && (_sja_porter_measure(&b, len - 5) > 0)) {
+        len <- len - 3;
+    } $elif (_sja_bytes_ends_with(&b, len, "ative") && (_sja_porter_measure(&b, len - 5) > 0)) {
+        len <- len - 5;
+    } $elif (_sja_bytes_ends_with(&b, len, "alize") && (_sja_porter_measure(&b, len - 5) > 0)) {
+        len <- len - 3;
+    } $elif (_sja_bytes_ends_with(&b, len, "ful") && (_sja_porter_measure(&b, len - 3) > 0)) {
+        len <- len - 3;
+    }
+
+    # Step 4
+    $if (_sja_bytes_ends_with(&b, len, "ement") && (_sja_porter_measure(&b, len - 5) > 1)) {
+        len <- len - 5;
+    } $elif (_sja_bytes_ends_with(&b, len, "ment") && (_sja_porter_measure(&b, len - 4) > 1)) {
+        len <- len - 4;
+    } $elif (_sja_bytes_ends_with(&b, len, "able") && (_sja_porter_measure(&b, len - 4) > 1)) {
+        len <- len - 4;
+    } $elif (_sja_bytes_ends_with(&b, len, "ible") && (_sja_porter_measure(&b, len - 4) > 1)) {
+        len <- len - 4;
+    } $elif (_sja_bytes_ends_with(&b, len, "ence") && (_sja_porter_measure(&b, len - 4) > 1)) {
+        len <- len - 4;
+    } $elif (_sja_bytes_ends_with(&b, len, "ance") && (_sja_porter_measure(&b, len - 4) > 1)) {
+        len <- len - 4;
+    } $elif (_sja_bytes_ends_with(&b, len, "ion") && (len >= 4) && ((b[len - 4] == 115) || (b[len - 4] == 116)) && (_sja_porter_measure(&b, len - 3) > 1)) {
+        len <- len - 3;
+    } $elif (_sja_bytes_ends_with(&b, len, "ize") && (_sja_porter_measure(&b, len - 3) > 1)) {
+        len <- len - 3;
+    }
+
+    # Step 5a & 5b
+    $if ((len > 1) && (b[len - 1] == 101)) {
+        $var: uint64 m <- _sja_porter_measure(&b, len - 1);
+        $if ((m > 1) || ((m == 1) && !_sja_porter_cvc(&b, len - 1))) {
+            len <- len - 1;
+        }
+    }
+    $if ((len > 1) && (b[len - 1] == 108) && _sja_porter_double_cons(&b, len - 1) && (_sja_porter_measure(&b, len) > 1)) {
+        len <- len - 1;
+    }
+    $ret len;
+}
+
+$fn: lucene_ngram_hash_tokens(
+    text: str,
+    min_gram: uint64,
+    max_gram: uint64
+) -> Result[$list[LuceneNgramPair], AlgoError] {
+    $if ((min_gram == 0) || (min_gram > max_gram)) {
+        $ret Result[$list[LuceneNgramPair], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- text.len();
+    $var: $list[LuceneNgramPair] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 g <- min_gram;
+        $while ((g <= max_gram) && (i + g <= n)) {
+            $var: str sub <- text.slice(i, i + g);
+            $var: uint64 h <- 14695981039346656037; # FNV-1a 64-bit offset basis
+            $var: uint64 k <- 0;
+            $while (k < g) {
+                h <- (h ^ (sub.byte_at(k) as uint64)) * 1099511628211;
+                k <- k + 1;
+            }
+            out.push(LuceneNgramPair { token: sub, hash: h });
+            g <- g + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[LuceneNgramPair], AlgoError]::Ok(out);
+}
+
+$fn: lucene_vbyte_encode(val: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 v <- val;
+    $while (v >= 128) {
+        out.push(((v & 0x7F) | 0x80) as uint8);
+        v <- v >> 7;
+    }
+    out.push((v & 0x7F) as uint8);
+    $ret out;
+}
+
+$fn: lucene_vbyte_decode(bytes: &$list[uint8], offset: uint64) -> Result[LuceneDecodeResult, AlgoError] {
+    $if (offset >= bytes.len()) {
+        $ret Result[LuceneDecodeResult, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 val <- 0;
+    $var: uint32 shift <- 0;
+    $var: uint64 pos <- offset;
+    $var: uint64 count <- 0;
+    $while (pos < bytes.len()) {
+        $var: uint8 b <- bytes[pos];
+        pos <- pos + 1;
+        count <- count + 1;
+        $if ((count == 10) && ((b & 0x7F) > 1)) {
+            $ret Result[LuceneDecodeResult, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+        }
+        val <- val | (((b & 0x7F) as uint64) << (shift as uint64));
+        $if ((b & 0x80) == 0) {
+            $ret Result[LuceneDecodeResult, AlgoError]::Ok(LuceneDecodeResult {
+                value:      val,
+                bytes_read: count
+            });
+        }
+        shift <- shift + 7;
+        $if (shift >= 64) {
+            $ret Result[LuceneDecodeResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+    }
+    $ret Result[LuceneDecodeResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+}
+
+$fn: lucene_zigzag_encode(v: int64) -> uint64 {
+    $if (v >= 0) {
+        $ret (v as uint64) << 1;
+    }
+    $var: uint64 mag <- (0 as uint64) - (v as uint64);
+    $ret (mag << 1) - 1;
+}
+
+$fn: lucene_zigzag_decode(v: uint64) -> int64 {
+    $var: uint64 half <- v >> 1;
+    $if ((v & 1) == 0) {
+        $ret half as int64;
+    }
+    $ret (half ^ 0xFFFFFFFFFFFFFFFF) as int64;
+}
+
+$fn: lucene_for_delta_encode(sorted_docs: &$list[uint64]) -> Result[$list[uint64], AlgoError] {
+    $var: uint64 n <- sorted_docs.len();
+    $if (n == 0) {
+        $ret Result[$list[uint64], AlgoError]::Ok([]);
+    }
+    $var: $list[uint64] deltas <- [];
+    $var: uint64 min_d <- 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 max_d <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (sorted_docs[i] < sorted_docs[i - 1]) {
+            $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        $var: uint64 d <- sorted_docs[i] - sorted_docs[i - 1];
+        deltas.push(d);
+        $if (d < min_d) { min_d <- d; }
+        $if (d > max_d) { max_d <- d; }
+        i <- i + 1;
+    }
+
+    $if (n == 1) {
+        $ret Result[$list[uint64], AlgoError]::Ok([1, sorted_docs[0], 0, 0]);
+    }
+    $var: uint64 span <- max_d - min_d;
+    $var: uint64 bw <- 0;
+    $var: uint64 tmp <- span;
+    $while (tmp > 0) { bw <- bw + 1; tmp <- tmp >> 1; }
+
+    $var: $list[uint64] out <- [n, sorted_docs[0], min_d, bw];
+    $if (bw == 0) {
+        $ret Result[$list[uint64], AlgoError]::Ok(out);
+    }
+
+    # Bit-pack shifted deltas (d - min_d) using bw bits per delta
+    $var: uint64 cur_word <- 0;
+    $var: uint64 cur_bit <- 0;
+    i <- 0;
+    $while (i < deltas.len()) {
+        $var: uint64 v <- deltas[i] - min_d;
+        $var: uint64 rem_in_word <- 64 - cur_bit;
+        cur_word <- cur_word | (v << cur_bit);
+        $if (bw <= rem_in_word) {
+            cur_bit <- cur_bit + bw;
+            $if (cur_bit == 64) {
+                out.push(cur_word);
+                cur_word <- 0;
+                cur_bit <- 0;
+            }
+        } $else {
+            out.push(cur_word);
+            cur_word <- v >> rem_in_word;
+            cur_bit <- bw - rem_in_word;
+        }
+        i <- i + 1;
+    }
+    $if (cur_bit > 0) {
+        out.push(cur_word);
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(out);
+}
+
+$fn: lucene_for_delta_decode(encoded: &$list[uint64]) -> Result[$list[uint64], AlgoError] {
+    $if (encoded.len() == 0) {
+        $ret Result[$list[uint64], AlgoError]::Ok([]);
+    }
+    $if (encoded.len() < 4) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- encoded[0];
+    $if (n == 0) {
+        $ret Result[$list[uint64], AlgoError]::Ok([]);
+    }
+    $var: uint64 first_doc <- encoded[1];
+    $var: uint64 min_d <- encoded[2];
+    $var: uint64 bw <- encoded[3];
+    $if (bw > 64) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[uint64] docs <- [first_doc];
+    $if (n == 1) {
+        $ret Result[$list[uint64], AlgoError]::Ok(docs);
+    }
+    $var: uint64 cur_doc <- first_doc;
+    $if (bw == 0) {
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            cur_doc <- cur_doc + min_d;
+            docs.push(cur_doc);
+            i <- i + 1;
+        }
+        $ret Result[$list[uint64], AlgoError]::Ok(docs);
+    }
+
+    $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
+    $if (bw < 64) { mask <- (1 << bw) - 1; }
+
+    $var: uint64 word_idx <- 4;
+    $var: uint64 bit_off <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (word_idx >= encoded.len()) {
+            $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: uint64 val <- encoded[word_idx] >> bit_off;
+        $var: uint64 rem_in_word <- 64 - bit_off;
+        $if (bw > rem_in_word) {
+            word_idx <- word_idx + 1;
+            $if (word_idx >= encoded.len()) {
+                $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            val <- val | (encoded[word_idx] << rem_in_word);
+            bit_off <- bw - rem_in_word;
+        } $else {
+            bit_off <- bit_off + bw;
+            $if (bit_off == 64) {
+                bit_off <- 0;
+                word_idx <- word_idx + 1;
+            }
+        }
+        cur_doc <- cur_doc + min_d + (val & mask);
+        docs.push(cur_doc);
+        i <- i + 1;
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(docs);
+}
+
+$fn: lucene_pfor_exception_count(deltas: &$list[uint64], bit_width: uint32) -> Result[uint64, AlgoError] {
+    $if (bit_width > 64) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (bit_width == 64) {
+        $ret Result[uint64, AlgoError]::Ok(0);
+    }
+    $var: uint64 max_fit <- 0;
+    $if (bit_width > 0) { max_fit <- (1 << (bit_width as uint64)) - 1; }
+    $var: uint64 exc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < deltas.len()) {
+        $if (deltas[i] > max_fit) { exc <- exc + 1; }
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(exc);
+}
+
+# ============================================================================
+# SECTION 3: APACHE DATASKETCHES
+# ============================================================================
+
+$fn: _sja_theta_bottom_k(hashes: &$list[uint64], k: uint64) -> ($list[uint64], uint64, bool) {
+    $var: $list[uint64] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < hashes.len()) { sorted.push(hashes[i]); i <- i + 1; }
+    _sja_sort_u64(&mut sorted);
+    $var: $list[uint64] uniq <- [];
+    $var: uint64 theta <- 0xFFFFFFFFFFFFFFFF;
+    $var: bool capped <- false;
+    i <- 0;
+    $while (i < sorted.len()) {
+        $if ((uniq.len() == 0) || (uniq[uniq.len() - 1] != sorted[i])) {
+            $if (uniq.len() == k) {
+                theta <- sorted[i];
+                capped <- true;
+                $break;
+            }
+            uniq.push(sorted[i]);
+        }
+        i <- i + 1;
+    }
+    $ret (uniq, theta, capped);
+}
+
+$fn: datasketches_theta_jaccard(
+    hashes_a: &$list[uint64],
+    hashes_b: &$list[uint64],
+    k: uint64
+) -> Result[float64, AlgoError] {
+    $if (k == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: ($list[uint64], uint64, bool) sa <- _sja_theta_bottom_k(hashes_a, k);
+    $var: ($list[uint64], uint64, bool) sb <- _sja_theta_bottom_k(hashes_b, k);
+    $var: $list[uint64] ka <- sa.0;
+    $var: $list[uint64] kb <- sb.0;
+    $var: bool any_cap <- sa.2 || sb.2;
+    $var: uint64 theta <- algo_min_u64(sa.1, sb.1);
+
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $var: uint64 inter <- 0;
+    $var: uint64 uni <- 0;
+    $while ((ia < ka.len()) && (!any_cap || (ka[ia] < theta)) && (ib < kb.len()) && (!any_cap || (kb[ib] < theta))) {
+        $if (ka[ia] == kb[ib]) {
+            inter <- inter + 1;
+            uni <- uni + 1;
+            ia <- ia + 1;
+            ib <- ib + 1;
+        } $elif (ka[ia] < kb[ib]) {
+            uni <- uni + 1;
+            ia <- ia + 1;
+        } $else {
+            uni <- uni + 1;
+            ib <- ib + 1;
+        }
+    }
+    $while ((ia < ka.len()) && (!any_cap || (ka[ia] < theta))) { uni <- uni + 1; ia <- ia + 1; }
+    $while ((ib < kb.len()) && (!any_cap || (kb[ib] < theta))) { uni <- uni + 1; ib <- ib + 1; }
+    $if (uni == 0) {
+        $ret Result[float64, AlgoError]::Ok(1.0);
+    }
+    $ret Result[float64, AlgoError]::Ok((inter as float64) / (uni as float64));
+}
+
+$fn: datasketches_kll_quantile(
+    vals: &$list[float64],
+    k: uint32,
+    q: float64
+) -> Result[float64, AlgoError] {
+    $var: uint64 n <- vals.len();
+    $if (n == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((k < 8) || !_sja_list_finite(vals) || !_sja_is_finite(q) || (q < 0.0) || (q > 1.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    # KLL compactor hierarchy: levels[h] holds sorted/unsorted samples of weight 2^h
+    $var: $list[$list[float64]] levels <- [[]];
+    $var: uint64 i <- 0;
+    $var: uint64 parity_seed <- 0;
+    $while (i < n) {
+        levels[0].push(vals[i]);
+        $var: uint64 h <- 0;
+        $while (h < levels.len()) {
+            $var: uint64 num_h <- levels.len();
+            # KLL capacity at level h decays by (2/3)^(num_h - 1 - h), floored at 2
+            $var: float64 cap_f <- k as float64;
+            $var: uint64 steps <- num_h - 1 - h;
+            $var: uint64 s <- 0;
+            $while (s < steps) { cap_f <- cap_f * 0.6666666666666666; s <- s + 1; }
+            $var: uint64 cap_h <- cap_f as uint64;
+            $if (cap_h < 2) { cap_h <- 2; }
+
+            $if (levels[h].len() > cap_h) {
+                _sja_sort_f64(&mut levels[h]);
+                $if (h + 1 == levels.len()) { levels.push([]); }
+                $var: uint64 offset <- parity_seed & 1;
+                parity_seed <- parity_seed + 1;
+                $var: uint64 idx <- offset;
+                $while (idx < levels[h].len()) {
+                    levels[h + 1].push(levels[h][idx]);
+                    idx <- idx + 2;
+                }
+                levels[h] <- [];
+            }
+            h <- h + 1;
+        }
+        i <- i + 1;
+    }
+
+    # Flatten weighted items and sort by value
+    $var: $list[_SjaKllItem] items <- [];
+    $var: uint64 total_w <- 0;
+    $var: uint64 h <- 0;
+    $while (h < levels.len()) {
+        $var: uint64 w <- 1 << h;
+        $var: uint64 j <- 0;
+        $while (j < levels[h].len()) {
+            items.push(_SjaKllItem { val: levels[h][j], weight: w });
+            total_w <- total_w + w;
+            j <- j + 1;
+        }
+        h <- h + 1;
+    }
+
+    i <- 1;
+    $while (i < items.len()) {
+        $var: _SjaKllItem key <- items[i];
+        $var: uint64 j <- i;
+        $while ((j > 0) && (items[j - 1].val > key.val)) {
+            items[j] <- items[j - 1];
+            j <- j - 1;
+        }
+        items[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: float64 target_rank <- q * (total_w as float64);
+    $var: uint64 cum <- 0;
+    i <- 0;
+    $while (i < items.len()) {
+        cum <- cum + items[i].weight;
+        $if ((cum as float64) >= target_rank) {
+            $ret Result[float64, AlgoError]::Ok(items[i].val);
+        }
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(items[items.len() - 1].val);
+}
+
+$fn: datasketches_frequent_items_misra_gries(
+    stream: &$list[int64],
+    k: uint64
+) -> Result[$list[DataSketchesFreqItem], AlgoError] {
+    $if (k < 2) {
+        $ret Result[$list[DataSketchesFreqItem], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 max_slots <- k - 1;
+    $var: $list[int64] keys <- [];
+    $var: $list[uint64] cnts <- [];
+
+    $var: uint64 i <- 0;
+    $while (i < stream.len()) {
+        $var: int64 x <- stream[i];
+        $var: uint64 pos <- ALGO_NIL_U64;
+        $var: uint64 s <- 0;
+        $while (s < keys.len()) {
+            $if (keys[s] == x) { pos <- s; $break; }
+            s <- s + 1;
+        }
+        $if (pos != ALGO_NIL_U64) {
+            cnts[pos] <- cnts[pos] + 1;
+        } $elif (keys.len() < max_slots) {
+            keys.push(x);
+            cnts.push(1);
+        } $else {
+            $var: $list[int64] nk <- [];
+            $var: $list[uint64] nc <- [];
+            s <- 0;
+            $while (s < keys.len()) {
+                $if (cnts[s] > 1) {
+                    nk.push(keys[s]);
+                    nc.push(cnts[s] - 1);
+                }
+                s <- s + 1;
+            }
+            keys <- nk;
+            cnts <- nc;
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[DataSketchesFreqItem] out <- [];
+    $var: uint64 s <- 0;
+    $while (s < keys.len()) {
+        out.push(DataSketchesFreqItem { item: keys[s], estimate: cnts[s] });
+        s <- s + 1;
+    }
+    i <- 1;
+    $while (i < out.len()) {
+        $var: DataSketchesFreqItem key <- out[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: DataSketchesFreqItem prev <- out[j - 1];
+            $var: bool move <- (prev.estimate < key.estimate) || ((prev.estimate == key.estimate) && (prev.item > key.item));
+            $if (!move) { $break; }
+            out[j] <- prev;
+            j <- j - 1;
+        }
+        out[j] <- key;
+        i <- i + 1;
+    }
+    $ret Result[$list[DataSketchesFreqItem], AlgoError]::Ok(out);
+}
+
+$fn: datasketches_space_saving_topk(
+    stream: &$list[int64],
+    capacity: uint64,
+    top_k: uint64
+) -> Result[$list[DataSketchesFreqItem], AlgoError] {
+    $if ((capacity == 0) || (top_k == 0)) {
+        $ret Result[$list[DataSketchesFreqItem], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[DataSketchesFreqItem] slots <- [];
+    $var: uint64 i <- 0;
+    $while (i < stream.len()) {
+        $var: int64 x <- stream[i];
+        $var: uint64 pos <- ALGO_NIL_U64;
+        $var: uint64 min_pos <- 0;
+        $var: uint64 s <- 0;
+        $while (s < slots.len()) {
+            $if (slots[s].item == x) { pos <- s; $break; }
+            $if (slots[s].estimate < slots[min_pos].estimate) { min_pos <- s; }
+            s <- s + 1;
+        }
+        $if (pos != ALGO_NIL_U64) {
+            slots[pos].estimate <- slots[pos].estimate + 1;
+        } $elif (slots.len() < capacity) {
+            slots.push(DataSketchesFreqItem { item: x, estimate: 1 });
+        } $else {
+            slots[min_pos] <- DataSketchesFreqItem {
+                item:     x,
+                estimate: slots[min_pos].estimate + 1
+            };
+        }
+        i <- i + 1;
+    }
+
+    i <- 1;
+    $while (i < slots.len()) {
+        $var: DataSketchesFreqItem key <- slots[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: DataSketchesFreqItem prev <- slots[j - 1];
+            $var: bool move <- (prev.estimate < key.estimate) || ((prev.estimate == key.estimate) && (prev.item > key.item));
+            $if (!move) { $break; }
+            slots[j] <- prev;
+            j <- j - 1;
+        }
+        slots[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: uint64 keep <- algo_min_u64(top_k, slots.len());
+    $var: $list[DataSketchesFreqItem] out <- [];
+    i <- 0;
+    $while (i < keep) { out.push(slots[i]); i <- i + 1; }
+    $ret Result[$list[DataSketchesFreqItem], AlgoError]::Ok(out);
+}
+
+$fn: datasketches_reservoir_varopt(
+    items: &$list[int64],
+    weights: &$list[float64],
+    k: uint64,
+    seed: uint64
+) -> Result[$list[int64], AlgoError] {
+    $var: uint64 n <- items.len();
+    $if ((n == 0) || (k == 0)) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (weights.len() != n) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!_sja_is_finite(weights[i]) || (weights[i] <= 0.0)) {
+            $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+
+    $if (n <= k) {
+        $var: $list[int64] all <- [];
+        i <- 0;
+        $while (i < n) { all.push(items[i]); i <- i + 1; }
+        $ret Result[$list[int64], AlgoError]::Ok(all);
+    }
+
+    # Weighted reservoir A-Res (priority u^(1/w), equivalently smallest -ln(u)/w) with deterministic AlgoRng
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    $var: $list[int64] res_items <- [];
+    $var: $list[float64] res_keys <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: float64 u <- rng.next_f64();
+        $if (u <= 1.0e-15) { u <- 1.0e-15; }
+        $var: float64 key <- (-_sja_ln(u)) / weights[i];
+        $if (res_items.len() < k) {
+            res_items.push(items[i]);
+            res_keys.push(key);
+        } $else {
+            $var: uint64 max_idx <- 0;
+            $var: uint64 j <- 1;
+            $while (j < k) {
+                $if (res_keys[j] > res_keys[max_idx]) { max_idx <- j; }
+                j <- j + 1;
+            }
+            $if (key < res_keys[max_idx]) {
+                res_items[max_idx] <- items[i];
+                res_keys[max_idx] <- key;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[int64], AlgoError]::Ok(res_items);
+}
+
+$fn: datasketches_tuple_sketch_merge(
+    a: &$list[DataSketchesTupleEntry],
+    b: &$list[DataSketchesTupleEntry],
+    k: uint64
+) -> Result[$list[DataSketchesTupleEntry], AlgoError] {
+    $if (k == 0) {
+        $ret Result[$list[DataSketchesTupleEntry], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[DataSketchesTupleEntry] all <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $if (!_sja_is_finite(a[i].summary)) {
+            $ret Result[$list[DataSketchesTupleEntry], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        all.push(a[i]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < b.len()) {
+        $if (!_sja_is_finite(b[i].summary)) {
+            $ret Result[$list[DataSketchesTupleEntry], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        all.push(b[i]);
+        i <- i + 1;
+    }
+
+    # Sort ascending by key_hash
+    i <- 1;
+    $while (i < all.len()) {
+        $var: DataSketchesTupleEntry key <- all[i];
+        $var: uint64 j <- i;
+        $while ((j > 0) && (all[j - 1].key_hash > key.key_hash)) {
+            all[j] <- all[j - 1];
+            j <- j - 1;
+        }
+        all[j] <- key;
+        i <- i + 1;
+    }
+
+    # Coalesce duplicate key_hash summaries and retain bottom-k entries
+    $var: $list[DataSketchesTupleEntry] merged <- [];
+    i <- 0;
+    $while (i < all.len()) {
+        $if ((merged.len() > 0) && (merged[merged.len() - 1].key_hash == all[i].key_hash)) {
+            $var: uint64 tail <- merged.len() - 1;
+            merged[tail].summary <- merged[tail].summary + all[i].summary;
+        } $else {
+            $if (merged.len() >= k) { $break; }
+            merged.push(all[i]);
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[DataSketchesTupleEntry], AlgoError]::Ok(merged);
+}
+
+# ============================================================================
+# SECTION 4: EJML & CERN COLT NUMERICAL / STATISTICAL KERNELS
+# ============================================================================
+
+$fn: ejml_lu_determinant(a: &$list[float64], n: uint64) -> Result[float64, AlgoError] {
+    $if (n == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != n * n) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sja_list_finite(a)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] mat <- [];
+    $var: uint64 i <- 0;
+    $while (i < n * n) { mat.push(a[i]); i <- i + 1; }
+
+    $var: float64 det <- 1.0;
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint64 piv <- k;
+        $var: float64 max_abs <- algo_abs_f64(mat[k * n + k]);
+        $var: uint64 r <- k + 1;
+        $while (r < n) {
+            $var: float64 v <- algo_abs_f64(mat[r * n + k]);
+            $if (v > max_abs) { max_abs <- v; piv <- r; }
+            r <- r + 1;
+        }
+        $if (max_abs <= ALGO_FLOAT_EPS) {
+            $ret Result[float64, AlgoError]::Ok(0.0);
+        }
+        $if (piv != k) {
+            $var: uint64 c <- k;
+            $while (c < n) {
+                $var: float64 tmp <- mat[k * n + c];
+                mat[k * n + c] <- mat[piv * n + c];
+                mat[piv * n + c] <- tmp;
+                c <- c + 1;
+            }
+            det <- -det;
+        }
+        $var: float64 diag <- mat[k * n + k];
+        det <- det * diag;
+        r <- k + 1;
+        $while (r < n) {
+            $var: float64 fac <- mat[r * n + k] / diag;
+            $var: uint64 c <- k + 1;
+            $while (c < n) {
+                mat[r * n + c] <- mat[r * n + c] - fac * mat[k * n + c];
+                c <- c + 1;
+            }
+            r <- r + 1;
+        }
+        k <- k + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(det);
+}
+
+$fn: ejml_cholesky_spd_check(a: &$list[float64], n: uint64) -> Result[bool, AlgoError] {
+    $if (n == 0) {
+        $ret Result[bool, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != n * n) {
+        $ret Result[bool, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sja_list_finite(a)) {
+        $ret Result[bool, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] l <- _sja_fill_f64(n * n, 0.0);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j <= i) {
+            $if (algo_abs_f64(a[i * n + j] - a[j * n + i]) > 1.0e-8) {
+                $ret Result[bool, AlgoError]::Ok(false);
+            }
+            $var: float64 sum <- a[i * n + j];
+            $var: uint64 k <- 0;
+            $while (k < j) {
+                sum <- sum - l[i * n + k] * l[j * n + k];
+                k <- k + 1;
+            }
+            $if (i == j) {
+                $if (sum <= ALGO_FLOAT_EPS) {
+                    $ret Result[bool, AlgoError]::Ok(false);
+                }
+                l[i * n + j] <- _sja_sqrt(sum);
+            } $else {
+                l[i * n + j] <- sum / l[j * n + j];
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[bool, AlgoError]::Ok(true);
+}
+
+$fn: ejml_qr_least_squares(
+    a: &$list[float64],
+    b: &$list[float64],
+    m: uint64,
+    n: uint64
+) -> Result[$list[float64], AlgoError] {
+    $if ((m == 0) || (n == 0)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((m < n) || (a.len() != m * n) || (b.len() != m)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sja_list_finite(a) || !_sja_list_finite(b)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] r <- [];
+    $var: $list[float64] qty <- [];
+    $var: uint64 i <- 0;
+    $while (i < m * n) { r.push(a[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < m) { qty.push(b[i]); i <- i + 1; }
+
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 norm2 <- 0.0;
+        $var: uint64 row <- k;
+        $while (row < m) {
+            $var: float64 val <- r[row * n + k];
+            norm2 <- norm2 + val * val;
+            row <- row + 1;
+        }
+        $var: float64 sigma <- _sja_sqrt(norm2);
+        $if (sigma <= ALGO_FLOAT_EPS) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $var: float64 x0 <- r[k * n + k];
+        $var: float64 ss <- sigma;
+        $if (x0 < 0.0) { ss <- -sigma; }
+        $var: float64 v0 <- x0 + ss;
+        $var: $list[float64] v <- [1.0];
+        $var: float64 vn2 <- 1.0;
+        row <- k + 1;
+        $while (row < m) {
+            $var: float64 vi <- r[row * n + k] / v0;
+            v.push(vi);
+            vn2 <- vn2 + vi * vi;
+            row <- row + 1;
+        }
+        $var: float64 beta <- 2.0 / vn2;
+
+        $var: uint64 col <- k;
+        $while (col < n) {
+            $var: float64 dot <- 0.0;
+            $var: uint64 t <- 0;
+            $while (k + t < m) { dot <- dot + v[t] * r[(k + t) * n + col]; t <- t + 1; }
+            $var: float64 sc <- beta * dot;
+            t <- 0;
+            $while (k + t < m) { r[(k + t) * n + col] <- r[(k + t) * n + col] - sc * v[t]; t <- t + 1; }
+            col <- col + 1;
+        }
+        $var: float64 db <- 0.0;
+        $var: uint64 tb <- 0;
+        $while (k + tb < m) { db <- db + v[tb] * qty[k + tb]; tb <- tb + 1; }
+        $var: float64 sb <- beta * db;
+        tb <- 0;
+        $while (k + tb < m) { qty[k + tb] <- qty[k + tb] - sb * v[tb]; tb <- tb + 1; }
+        k <- k + 1;
+    }
+
+    $var: $list[float64] x <- _sja_fill_f64(n, 0.0);
+    $var: uint64 idx <- n;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $if (algo_abs_f64(r[idx * n + idx]) <= ALGO_FLOAT_EPS) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $var: float64 s <- qty[idx];
+        $var: uint64 c <- idx + 1;
+        $while (c < n) { s <- s - r[idx * n + c] * x[c]; c <- c + 1; }
+        x[idx] <- s / r[idx * n + idx];
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: ejml_pinv_2x2(
+    a00: float64,
+    a01: float64,
+    a10: float64,
+    a11: float64,
+    tol: float64 = 1.0e-12
+) -> Result[EjmlPinv2x2Result, AlgoError] {
+    $if (!_sja_is_finite(a00) || !_sja_is_finite(a01) || !_sja_is_finite(a10) || !_sja_is_finite(a11) || !_sja_is_finite(tol) || (tol <= 0.0)) {
+        $ret Result[EjmlPinv2x2Result, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    # One-sided Jacobi SVD of 2x2 matrix A = U S V^T -> A^+ = V S^+ U^T
+    $var: float64 g00 <- a00 * a00 + a10 * a10;
+    $var: float64 g11 <- a01 * a01 + a11 * a11;
+    $var: float64 g01 <- a00 * a01 + a10 * a11;
+    $var: float64 c <- 1.0;
+    $var: float64 s <- 0.0;
+    $if (algo_abs_f64(g01) > 1.0e-15) {
+        $var: float64 tau <- (g11 - g00) / (2.0 * g01);
+        $var: float64 t <- 0.0;
+        $if (tau >= 0.0) { t <- 1.0 / (tau + _sja_sqrt(1.0 + tau * tau)); }
+        $else { t <- -1.0 / (-tau + _sja_sqrt(1.0 + tau * tau)); }
+        c <- 1.0 / _sja_sqrt(1.0 + t * t);
+        s <- t * c;
+    }
+    $var: float64 b00 <- a00 * c - a01 * s;
+    $var: float64 b01 <- a00 * s + a01 * c;
+    $var: float64 b10 <- a10 * c - a11 * s;
+    $var: float64 b11 <- a10 * s + a11 * c;
+    $var: float64 s0 <- _sja_sqrt(b00 * b00 + b10 * b10);
+    $var: float64 s1 <- _sja_sqrt(b01 * b01 + b11 * b11);
+
+    $var: float64 u00 <- 1.0;
+    $var: float64 u10 <- 0.0;
+    $if (s0 > 1.0e-15) { u00 <- b00 / s0; u10 <- b10 / s0; }
+    $var: float64 u01 <- -u10;
+    $var: float64 u11 <- u00;
+    $if (s1 > 1.0e-15) { u01 <- b01 / s1; u11 <- b11 / s1; }
+
+    $var: float64 v00 <- c;
+    $var: float64 v01 <- s;
+    $var: float64 v10 <- -s;
+    $var: float64 v11 <- c;
+
+    $var: float64 s_max <- algo_max_f64(s0, s1);
+    $var: float64 cutoff <- tol * algo_max_f64(1.0, s_max);
+    $var: float64 inv0 <- 0.0;
+    $var: float64 inv1 <- 0.0;
+    $var: uint8 rank <- 0;
+    $if (s0 > cutoff) { inv0 <- 1.0 / s0; rank <- rank + 1; }
+    $if (s1 > cutoff) { inv1 <- 1.0 / s1; rank <- rank + 1; }
+
+    # A^+ = V * diag(inv0, inv1) * U^T
+    $ret Result[EjmlPinv2x2Result, AlgoError]::Ok(EjmlPinv2x2Result {
+        m00: v00 * inv0 * u00 + v01 * inv1 * u01,
+        m01: v00 * inv0 * u10 + v01 * inv1 * u11,
+        m10: v10 * inv0 * u00 + v11 * inv1 * u01,
+        m11: v10 * inv0 * u10 + v11 * inv1 * u11,
+        rank: rank
+    });
+}
+
+$fn: ejml_mahalanobis_distance(
+    x: &$list[float64],
+    mu: &$list[float64],
+    cov: &$list[float64]
+) -> Result[float64, AlgoError] {
+    $var: uint64 d <- x.len();
+    $if (d == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((mu.len() != d) || (cov.len() != d * d)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sja_list_finite(x) || !_sja_list_finite(mu) || !_sja_list_finite(cov)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    # Cholesky cov = L L^T, solve L y = (x - mu), return ||y||_2
+    $var: $list[float64] l <- _sja_fill_f64(d * d, 0.0);
+    $var: uint64 i <- 0;
+    $while (i < d) {
+        $var: uint64 j <- 0;
+        $while (j <= i) {
+            $if (algo_abs_f64(cov[i * d + j] - cov[j * d + i]) > 1.0e-8) {
+                $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            $var: float64 sum <- cov[i * d + j];
+            $var: uint64 k <- 0;
+            $while (k < j) { sum <- sum - l[i * d + k] * l[j * d + k]; k <- k + 1; }
+            $if (i == j) {
+                $if (sum <= ALGO_FLOAT_EPS) {
+                    $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+                }
+                l[i * d + j] <- _sja_sqrt(sum);
+            } $else {
+                l[i * d + j] <- sum / l[j * d + j];
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[float64] y <- _sja_fill_f64(d, 0.0);
+    $var: float64 n2 <- 0.0;
+    i <- 0;
+    $while (i < d) {
+        $var: float64 s <- x[i] - mu[i];
+        $var: uint64 k <- 0;
+        $while (k < i) { s <- s - l[i * d + k] * y[k]; k <- k + 1; }
+        y[i] <- s / l[i * d + i];
+        n2 <- n2 + y[i] * y[i];
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(_sja_sqrt(n2));
+}
+
+$fn: colt_incomplete_gamma_lower(a: float64, x: float64) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(a) || !_sja_is_finite(x) || (a <= 0.0) || (x < 0.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (x == 0.0) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $var: float64 gln <- _sja_ln_gamma(a);
+    $if (x < a + 1.0) {
+        # Power series for regularized lower incomplete gamma P(a, x)
+        $var: float64 ap <- a;
+        $var: float64 sum <- 1.0 / a;
+        $var: float64 del <- sum;
+        $var: uint32 n <- 1;
+        $while (n <= 300) {
+            ap <- ap + 1.0;
+            del <- del * x / ap;
+            sum <- sum + del;
+            $if (algo_abs_f64(del) <= algo_abs_f64(sum) * 1.0e-14) { $break; }
+            n <- n + 1;
+        }
+        $var: float64 res <- sum * _sja_exp(-x + a * _sja_ln(x) - gln);
+        $ret Result[float64, AlgoError]::Ok(algo_clamp_f64(res, 0.0, 1.0));
+    }
+    # Modified Lentz continued fraction for upper regularized Q(a, x); P = 1 - Q
+    $var: float64 tiny <- 1.0e-30;
+    $var: float64 b <- x + 1.0 - a;
+    $var: float64 c <- 1.0 / tiny;
+    $var: float64 d <- 1.0 / b;
+    $if (algo_abs_f64(b) < tiny) { d <- 1.0 / tiny; }
+    $var: float64 h <- d;
+    $var: uint32 i <- 1;
+    $while (i <= 300) {
+        $var: float64 fi <- i as float64;
+        $var: float64 an <- -fi * (fi - a);
+        b <- b + 2.0;
+        d <- an * d + b;
+        $if (algo_abs_f64(d) < tiny) { d <- tiny; }
+        c <- b + an / c;
+        $if (algo_abs_f64(c) < tiny) { c <- tiny; }
+        d <- 1.0 / d;
+        $var: float64 del <- d * c;
+        h <- h * del;
+        $if (algo_abs_f64(del - 1.0) <= 1.0e-14) { $break; }
+        i <- i + 1;
+    }
+    $var: float64 q_val <- _sja_exp(-x + a * _sja_ln(x) - gln) * h;
+    $ret Result[float64, AlgoError]::Ok(algo_clamp_f64(1.0 - q_val, 0.0, 1.0));
+}
+
+$fn: _sja_betacf(a: float64, b: float64, x: float64) -> float64 {
+    $var: float64 tiny <- 1.0e-30;
+    $var: float64 qab <- a + b;
+    $var: float64 qap <- a + 1.0;
+    $var: float64 qam <- a - 1.0;
+    $var: float64 c <- 1.0;
+    $var: float64 d <- 1.0 - qab * x / qap;
+    $if (algo_abs_f64(d) < tiny) { d <- tiny; }
+    d <- 1.0 / d;
+    $var: float64 h <- d;
+    $var: uint32 m <- 1;
+    $while (m <= 300) {
+        $var: float64 fm <- m as float64;
+        $var: float64 m2 <- 2.0 * fm;
+        $var: float64 aa <- fm * (b - fm) * x / ((qam + m2) * (a + m2));
+        d <- 1.0 + aa * d;
+        $if (algo_abs_f64(d) < tiny) { d <- tiny; }
+        c <- 1.0 + aa / c;
+        $if (algo_abs_f64(c) < tiny) { c <- tiny; }
+        d <- 1.0 / d;
+        h <- h * d * c;
+
+        aa <- -(a + fm) * (qab + fm) * x / ((a + m2) * (qap + m2));
+        d <- 1.0 + aa * d;
+        $if (algo_abs_f64(d) < tiny) { d <- tiny; }
+        c <- 1.0 + aa / c;
+        $if (algo_abs_f64(c) < tiny) { c <- tiny; }
+        d <- 1.0 / d;
+        $var: float64 del <- d * c;
+        h <- h * del;
+        $if (algo_abs_f64(del - 1.0) <= 1.0e-14) { $break; }
+        m <- m + 1;
+    }
+    $ret h;
+}
+
+$fn: colt_beta_cf(a: float64, b: float64, x: float64) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(a) || !_sja_is_finite(b) || !_sja_is_finite(x) || (a <= 0.0) || (b <= 0.0) || (x < 0.0) || (x > 1.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (x == 0.0) { $ret Result[float64, AlgoError]::Ok(0.0); }
+    $if (x == 1.0) { $ret Result[float64, AlgoError]::Ok(1.0); }
+
+    $var: float64 bt <- _sja_exp(_sja_ln_gamma(a + b) - _sja_ln_gamma(a) - _sja_ln_gamma(b) + a * _sja_ln(x) + b * _sja_ln(1.0 - x));
+    $if (x < (a + 1.0) / (a + b + 2.0)) {
+        $ret Result[float64, AlgoError]::Ok(algo_clamp_f64(bt * _sja_betacf(a, b, x) / a, 0.0, 1.0));
+    }
+    $ret Result[float64, AlgoError]::Ok(algo_clamp_f64(1.0 - bt * _sja_betacf(b, a, 1.0 - x) / b, 0.0, 1.0));
+}
+
+$fn: colt_binomial_cdf(k: uint64, n: uint64, p: float64) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(p) || (p < 0.0) || (p > 1.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (k >= n) { $ret Result[float64, AlgoError]::Ok(1.0); }
+    $if (p == 0.0) { $ret Result[float64, AlgoError]::Ok(1.0); }
+    $if (p == 1.0) { $ret Result[float64, AlgoError]::Ok(0.0); }
+    $ret colt_beta_cf((n - k) as float64, (k + 1) as float64, 1.0 - p);
+}
+
+$fn: colt_poisson_pmf(k: uint64, lambda: float64) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(lambda) || (lambda < 0.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (lambda == 0.0) {
+        $if (k == 0) { $ret Result[float64, AlgoError]::Ok(1.0); }
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $if (k == 0) {
+        $ret Result[float64, AlgoError]::Ok(_sja_exp(-lambda));
+    }
+    $var: float64 log_pmf <- (k as float64) * _sja_ln(lambda) - lambda - _sja_ln_gamma((k + 1) as float64);
+    $ret Result[float64, AlgoError]::Ok(_sja_exp(log_pmf));
+}
+
+$fn: colt_normal_inv_cdf(p: float64) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(p) || (p <= 0.0) || (p >= 1.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (p == 0.5) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+
+    # Acklam rational approximation followed by Newton-Raphson polish
+    $var: $list[float64] a <- [
+        -3.969683028665376e1, 2.209460984245205e2, -2.759285104469687e2,
+         1.383577518672690e2, -3.066479806614716e1,  2.506628277459239e0
+    ];
+    $var: $list[float64] b <- [
+        -5.447609879822406e1, 1.615858368580409e2, -1.556989798598866e2,
+         6.680131188771972e1, -1.328068155288572e1
+    ];
+    $var: $list[float64] c <- [
+        -7.784894002430293e-3, -3.223964580411365e-1, -2.400758277161838e0,
+        -2.549732539343734e0,   4.374664141464968e0,   2.938163982698783e0
+    ];
+    $var: $list[float64] d <- [
+         7.784695709041462e-3,  3.224671290700398e-1,  2.445134137142996e0,
+         3.754408661907416e0
+    ];
+
+    $var: float64 plow <- 0.02425;
+    $var: float64 phigh <- 1.0 - plow;
+    $var: float64 x <- 0.0;
+    $if (p < plow) {
+        $var: float64 q <- _sja_sqrt(-2.0 * _sja_ln(p));
+        $var: float64 num <- (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]);
+        $var: float64 den <- ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
+        x <- num / den;
+    } $elif (p > phigh) {
+        $var: float64 q <- _sja_sqrt(-2.0 * _sja_ln(1.0 - p));
+        $var: float64 num <- (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]);
+        $var: float64 den <- ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0);
+        x <- -(num / den);
+    } $else {
+        $var: float64 q <- p - 0.5;
+        $var: float64 r <- q * q;
+        $var: float64 num <- (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q;
+        $var: float64 den <- (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0);
+        x <- num / den;
+    }
+
+    # Two Newton-Raphson refinement steps using exact Phi(x) = 0.5 * (1 + sign(x) * P(0.5, x^2 / 2))
+    $var: uint32 step <- 0;
+    $while (step < 2) {
+        $var: float64 gamma_p <- 0.0;
+        $match: colt_incomplete_gamma_lower(0.5, 0.5 * x * x) {
+            Result[float64, AlgoError]::Ok(v) => { gamma_p <- v; },
+            Result[float64, AlgoError]::Err(_) => { $break; }
+        }
+        $var: float64 erf_v <- gamma_p;
+        $if (x < 0.0) { erf_v <- -gamma_p; }
+        $var: float64 cdf_v <- 0.5 * (1.0 + erf_v);
+        $var: float64 pdf_v <- _sja_exp(-0.5 * x * x) / _sja_sqrt(2.0 * _SJA_PI);
+        $if (pdf_v > 1.0e-300) {
+            x <- x - (cdf_v - p) / pdf_v;
+        }
+        step <- step + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(x);
+}
+
+$fn: colt_student_t_pdf(x: float64, df: float64) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(x) || !_sja_is_finite(df) || (df <= 0.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 log_c <- _sja_ln_gamma(0.5 * (df + 1.0)) - _sja_ln_gamma(0.5 * df) - 0.5 * _sja_ln(df * _SJA_PI);
+    $var: float64 log_p <- log_c - 0.5 * (df + 1.0) * _sja_ln(1.0 + (x * x) / df);
+    $ret Result[float64, AlgoError]::Ok(_sja_exp(log_p));
+}
+
+$fn: colt_chi_square_p_value(chi2: float64, df: float64) -> Result[float64, AlgoError] {
+    $if (!_sja_is_finite(chi2) || !_sja_is_finite(df) || (df <= 0.0) || (chi2 < 0.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $match: colt_incomplete_gamma_lower(0.5 * df, 0.5 * chi2) {
+        Result[float64, AlgoError]::Err(e) => {
+            $ret Result[float64, AlgoError]::Err(e);
+        },
+        Result[float64, AlgoError]::Ok(p_lower) => {
+            $ret Result[float64, AlgoError]::Ok(algo_clamp_f64(1.0 - p_lower, 0.0, 1.0));
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 5: APACHE CALCITE / CASSANDRA / NETTY ALGORITHMS
+# ============================================================================
+
+$fn: calcite_selinger_join_order_cost(
+    rel_cardinalities: &$list[float64],
+    selectivity_matrix: &$list[float64],
+    n: uint64
+) -> Result[CalciteJoinOrderResult, AlgoError] {
+    $if ((n == 0) || (n > 16)) {
+        $ret Result[CalciteJoinOrderResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((rel_cardinalities.len() != n) || (selectivity_matrix.len() != n * n)) {
+        $ret Result[CalciteJoinOrderResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sja_list_finite(rel_cardinalities) || !_sja_list_finite(selectivity_matrix)) {
+        $ret Result[CalciteJoinOrderResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (rel_cardinalities[i] <= 0.0) {
+            $ret Result[CalciteJoinOrderResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $var: float64 sel <- selectivity_matrix[i * n + j];
+            $if ((sel <= 0.0) || (sel > 1.0)) {
+                $ret Result[CalciteJoinOrderResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    $var: uint64 total_masks <- 1 << n;
+    $var: $list[float64] card <- _sja_fill_f64(total_masks, 1.0);
+    $var: $list[float64] dp_cost <- _sja_fill_f64(total_masks, ALGO_INF_F64);
+    $var: $list[uint64] best_left <- _sja_fill_u64(total_masks, 0);
+
+    # Precompute estimated output cardinality for every non-empty subset
+    $var: uint64 mask <- 1;
+    $while (mask < total_masks) {
+        $var: float64 c <- 1.0;
+        i <- 0;
+        $while (i < n) {
+            $if (((mask >> i) & 1) != 0) {
+                c <- c * rel_cardinalities[i];
+                $var: uint64 j <- i + 1;
+                $while (j < n) {
+                    $if (((mask >> j) & 1) != 0) {
+                        c <- c * selectivity_matrix[i * n + j];
+                    }
+                    j <- j + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $if (c < 1.0) { c <- 1.0; }
+        card[mask] <- c;
+        mask <- mask + 1;
+    }
+
+    i <- 0;
+    $while (i < n) {
+        dp_cost[1 << i] <- 0.0;
+        i <- i + 1;
+    }
+
+    # Selinger bottom-up bushy subset DP
+    mask <- 1;
+    $while (mask < total_masks) {
+        $if ((mask & (mask - 1)) != 0) {
+            $var: uint64 sub <- (mask - 1) & mask;
+            $while (sub > 0) {
+                $var: uint64 other <- mask ^ sub;
+                $if (sub < other) {
+                    $var: float64 cand_cost <- dp_cost[sub] + dp_cost[other] + card[sub] + card[other] + card[mask];
+                    $if (cand_cost < dp_cost[mask]) {
+                        dp_cost[mask] <- cand_cost;
+                        best_left[mask] <- sub;
+                    }
+                }
+                sub <- (sub - 1) & mask;
+            }
+        }
+        mask <- mask + 1;
+        $if ((mask % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    # Reconstruct post-order / left-to-right join leaf sequence via explicit stack
+    $var: $list[uint64] order <- [];
+    $var: $list[uint64] st <- [total_masks - 1];
+    $while (st.len() > 0) {
+        $var: uint64 m <- st[st.len() - 1];
+        st.pop();
+        $if ((m & (m - 1)) == 0) {
+            $var: uint64 bit <- 0;
+            $while (((m >> bit) & 1) == 0) { bit <- bit + 1; }
+            order.push(bit);
+        } $else {
+            $var: uint64 left <- best_left[m];
+            $var: uint64 right <- m ^ left;
+            st.push(right);
+            st.push(left);
+        }
+    }
+
+    $ret Result[CalciteJoinOrderResult, AlgoError]::Ok(CalciteJoinOrderResult {
+        order:      order,
+        total_cost: dp_cost[total_masks - 1]
+    });
+}
+
+$fn: calcite_histogram_equi_depth(
+    sorted_vals: &$list[float64],
+    num_buckets: uint64
+) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- sorted_vals.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((num_buckets == 0) || !_sja_list_finite(sorted_vals)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (sorted_vals[i] < sorted_vals[i - 1]) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[float64] bounds <- [];
+    $var: uint64 b <- 0;
+    $while (b <= num_buckets) {
+        $var: uint64 idx <- (b * (n - 1)) / num_buckets;
+        bounds.push(sorted_vals[idx]);
+        b <- b + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(bounds);
+}
+
+$fn: calcite_distinct_count_ll(hashes: &$list[uint64], p_bits: uint32 = 10) -> Result[float64, AlgoError] {
+    $if ((p_bits < 4) || (p_bits > 16)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 m <- 1 << (p_bits as uint64);
+    $var: $list[uint32] regs <- [];
+    $var: uint64 i <- 0;
+    $while (i < m) { regs.push(0); i <- i + 1; }
+
+    $var: uint64 idx_shift <- (64 - p_bits) as uint64;
+    $var: uint32 max_rho <- (64 - p_bits + 1);
+    i <- 0;
+    $while (i < hashes.len()) {
+        $var: uint64 h <- hashes[i];
+        $var: uint64 bucket <- h >> idx_shift;
+        $var: uint64 w <- (h << (p_bits as uint64)) | (1 << ((p_bits - 1) as uint64));
+        $var: uint32 rho <- _sja_clz64(w) + 1;
+        $if (rho > max_rho) { rho <- max_rho; }
+        $if (rho > regs[bucket]) { regs[bucket] <- rho; }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    $var: float64 mf <- m as float64;
+    $var: float64 alpha <- 0.7213 / (1.0 + 1.079 / mf);
+    $if (m == 16) { alpha <- 0.673; }
+    $elif (m == 32) { alpha <- 0.697; }
+    $elif (m == 64) { alpha <- 0.709; }
+
+    $var: float64 inv_sum <- 0.0;
+    $var: uint64 zeros <- 0;
+    i <- 0;
+    $while (i < m) {
+        $var: uint32 r <- regs[i];
+        $if (r == 0) { zeros <- zeros + 1; }
+        $var: float64 pow2 <- 1.0;
+        $var: uint32 k <- 0;
+        $while (k < r) { pow2 <- pow2 * 0.5; k <- k + 1; }
+        inv_sum <- inv_sum + pow2;
+        i <- i + 1;
+    }
+
+    $var: float64 est <- alpha * mf * mf / inv_sum;
+    $if ((est <= 2.5 * mf) && (zeros > 0)) {
+        est <- mf * _sja_ln(mf / (zeros as float64));
+    }
+    $ret Result[float64, AlgoError]::Ok(est);
+}
+
+$fn: cassandra_consistent_hash_token(
+    ring_tokens: &$list[uint64],
+    key_hash: uint64
+) -> Result[uint64, AlgoError] {
+    $var: uint64 n <- ring_tokens.len();
+    $if (n == 0) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (ring_tokens[i] < ring_tokens[i - 1]) {
+            $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        i <- i + 1;
+    }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (ring_tokens[mid] < key_hash) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $if (lo >= n) {
+        $ret Result[uint64, AlgoError]::Ok(0);
+    }
+    $ret Result[uint64, AlgoError]::Ok(lo);
+}
+
+$fn: cassandra_rendezvous_hash_winner(
+    node_ids: &$list[uint64],
+    key_hash: uint64
+) -> Result[uint64, AlgoError] {
+    $if (node_ids.len() == 0) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: uint64 best_node <- node_ids[0];
+    $var: uint64 best_score <- _sja_mix64(node_ids[0] ^ _sja_mix64(key_hash));
+    $var: uint64 i <- 1;
+    $while (i < node_ids.len()) {
+        $var: uint64 nid <- node_ids[i];
+        $var: uint64 sc <- _sja_mix64(nid ^ _sja_mix64(key_hash));
+        $if ((sc > best_score) || ((sc == best_score) && (nid < best_node))) {
+            best_score <- sc;
+            best_node <- nid;
+        }
+        i <- i + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(best_node);
+}
+
+$fn: cassandra_jump_consistent_hash(key: uint64, num_buckets: uint64) -> Result[uint64, AlgoError] {
+    $if (num_buckets == 0) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 k <- key;
+    $var: int64 b <- -1;
+    $var: int64 j <- 0;
+    $var: int64 nb <- num_buckets as int64;
+    $while (j < nb) {
+        b <- j;
+        k <- k * 2862933555777941757 + 1;
+        $var: float64 denom <- ((k >> 33) + 1) as float64;
+        $var: float64 num <- ((b + 1) as float64) * 2147483648.0;
+        j <- (num / denom) as int64;
+    }
+    $ret Result[uint64, AlgoError]::Ok(b as uint64);
+}
+
+$fn: _sja_merkle_hash_range(hashes: &$list[uint64], lo: uint64, hi: uint64) -> uint64 {
+    $if (lo + 1 >= hi) { $ret hashes[lo]; }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 hl <- _sja_merkle_hash_range(hashes, lo, mid);
+    $var: uint64 hr <- _sja_merkle_hash_range(hashes, mid, hi);
+    $var: uint64 rot_r <- (hr << 17) | (hr >> 47);
+    $ret _sja_mix64(hl ^ rot_r);
+}
+
+$fn: cassandra_merkle_range_diff(
+    hashes_a: &$list[uint64],
+    hashes_b: &$list[uint64]
+) -> Result[$list[CassandraMerkleRange], AlgoError] {
+    $var: uint64 n <- hashes_a.len();
+    $if (n == 0) {
+        $ret Result[$list[CassandraMerkleRange], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (hashes_b.len() != n) {
+        $ret Result[$list[CassandraMerkleRange], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+
+    $var: $list[_SjaMerkleSeg] stack <- [_SjaMerkleSeg { lo: 0, hi: n }];
+    $var: $list[uint64] diff_leaves <- [];
+    $while (stack.len() > 0) {
+        $var: _SjaMerkleSeg seg <- stack[stack.len() - 1];
+        stack.pop();
+        $var: uint64 ha <- _sja_merkle_hash_range(hashes_a, seg.lo, seg.hi);
+        $var: uint64 hb <- _sja_merkle_hash_range(hashes_b, seg.lo, seg.hi);
+        $if (ha == hb) { $continue; }
+        $if (seg.lo + 1 >= seg.hi) {
+            diff_leaves.push(seg.lo);
+        } $else {
+            $var: uint64 mid <- seg.lo + ((seg.hi - seg.lo) >> 1);
+            stack.push(_SjaMerkleSeg { lo: mid, hi: seg.hi });
+            stack.push(_SjaMerkleSeg { lo: seg.lo, hi: mid });
+        }
+    }
+
+    $var: $list[CassandraMerkleRange] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < diff_leaves.len()) {
+        $var: uint64 idx <- diff_leaves[i];
+        $if ((out.len() > 0) && (out[out.len() - 1].end_idx == idx)) {
+            $var: uint64 last <- out.len() - 1;
+            out[last].end_idx <- idx + 1;
+        } $else {
+            out.push(CassandraMerkleRange { start_idx: idx, end_idx: idx + 1 });
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[CassandraMerkleRange], AlgoError]::Ok(out);
+}
+
+$fn: netty_crc16_ccitt(bytes: &$list[uint8]) -> uint16 {
+    $var: uint16 crc <- 0xFFFF;
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        crc <- crc ^ ((bytes[i] as uint16) << 8);
+        $var: uint32 b <- 0;
+        $while (b < 8) {
+            $if ((crc & 0x8000) != 0) {
+                crc <- ((crc << 1) ^ 0x1021) & 0xFFFF;
+            } $else {
+                crc <- (crc << 1) & 0xFFFF;
+            }
+            b <- b + 1;
+        }
+        i <- i + 1;
+    }
+    $ret crc;
+}
+
+$fn: netty_hpack_huffman_len(bytes: &$list[uint8]) -> uint64 {
+    # RFC 7541 Appendix B exact HPACK Huffman bit-lengths (256 byte entries)
+    $var: $list[uint8] bits_tbl <- [
+        13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28,
+        28, 28, 28, 28, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+         6, 10, 10, 12, 13,  6,  8, 11, 10, 10,  8, 11,  8,  6,  6,  6,
+         5,  5,  5,  6,  6,  6,  6,  6,  6,  6,  7,  8, 15,  6, 12, 10,
+        13,  6,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,  7,
+         7,  7,  7,  7,  7,  7,  7,  7,  8,  7,  8, 13, 19, 13, 14,  6,
+        15,  5,  6,  5,  6,  5,  6,  6,  6,  5,  7,  7,  6,  6,  6,  5,
+         6,  7,  6,  5,  5,  6,  7,  7,  7,  7,  7, 15, 11, 14, 13, 28,
+        20, 22, 20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23,
+        24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24,
+        22, 21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23,
+        21, 21, 22, 21, 23, 22, 23, 23, 20, 22, 22, 22, 23, 22, 22, 23,
+        26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25,
+        19, 21, 26, 27, 27, 26, 27, 24, 21, 21, 26, 26, 28, 27, 27, 27,
+        20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23,
+        26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26
+    ];
+    $var: uint64 total_bits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < bytes.len()) {
+        total_bits <- total_bits + (bits_tbl[bytes[i] as uint64] as uint64);
+        i <- i + 1;
+    }
+    $ret (total_bits + 7) / 8;
+}
+
+# ============================================================================
+# SECTION 6: SMOKE TEST
+# ============================================================================
+
+$fn: ecosystem_java_systems_algo_smoke_test() -> bool {
+    # 1. Apache Lucene IR & Compression
+    $match: lucene_bm25_score(2.0, 100.0, 100.0, 10, 1000, 1.2, 0.75) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(bm) => { $if (bm <= 0.0) { $ret false; } }
+    }
+    $match: lucene_tf_idf_score(4.0, 100.0, 10, 1000) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(ti) => { $if (ti <= 0.0) { $ret false; } }
+    }
+    $var: $list[$list[LuceneScoredDoc]] posts <- [
+        [LuceneScoredDoc { doc_id: 1, score: 1.5 }, LuceneScoredDoc { doc_id: 5, score: 3.0 }],
+        [LuceneScoredDoc { doc_id: 2, score: 2.0 }, LuceneScoredDoc { doc_id: 5, score: 2.5 }]
+    ];
+    $match: lucene_wand_max_score_prune(&[3.5, 3.0], &posts, 4.0) {
+        Result[$list[LuceneScoredDoc], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[LuceneScoredDoc], AlgoError]::Ok(wh) => {
+            $if ((wh.len() != 1) || (wh[0].doc_id != 5) || algo_abs_f64(wh[0].score - 5.5) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: lucene_block_max_wand_threshold(&[2.0, 9.0], &[1.0, 2.0, 9.0, 4.0], 2, 1) {
+        Result[$list[LuceneScoredDoc], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[LuceneScoredDoc], AlgoError]::Ok(bmw) => {
+            $if ((bmw.len() != 1) || (bmw[0].doc_id != 2)) { $ret false; }
+        }
+    }
+    $var: $list[uint64] conj <- lucene_boolean_conjunction_intersect(&[[1, 3, 5, 7], [2, 3, 5, 8], [3, 5, 9]]);
+    $if ((conj.len() != 2) || (conj[0] != 3) || (conj[1] != 5)) { $ret false; }
+    $var: $list[uint64] gal <- lucene_galloping_intersect(&[1, 4, 9], &[0, 4, 7, 9, 12]);
+    $if ((gal.len() != 2) || (gal[0] != 4) || (gal[1] != 9)) { $ret false; }
+    $match: lucene_levenshtein_dfa_distance("kitten", "sitting", 3) {
+        Option[uint64]::Some(ed) => { $if (ed != 3) { $ret false; } },
+        Option[uint64]::None => { $ret false; }
+    }
+    $if (lucene_porter_stem_len("caresses") != 6) { $ret false; }
+    $match: lucene_ngram_hash_tokens("abc", 2, 2) {
+        Result[$list[LuceneNgramPair], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[LuceneNgramPair], AlgoError]::Ok(ng) => { $if (ng.len() != 2) { $ret false; } }
+    }
+    $var: $list[uint8] vb <- lucene_vbyte_encode(300);
+    $match: lucene_vbyte_decode(&vb, 0) {
+        Result[LuceneDecodeResult, AlgoError]::Err(_) => { $ret false; },
+        Result[LuceneDecodeResult, AlgoError]::Ok(dr) => { $if ((dr.value != 300) || (dr.bytes_read != 2)) { $ret false; } }
+    }
+    $if ((lucene_zigzag_encode(-2) != 3) || (lucene_zigzag_decode(3) != -2)) { $ret false; }
+    $var: $list[uint64] docs_in <- [10, 15, 22, 30, 41];
+    $match: lucene_for_delta_encode(&docs_in) {
+        Result[$list[uint64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[uint64], AlgoError]::Ok(enc) => {
+            $match: lucene_for_delta_decode(&enc) {
+                Result[$list[uint64], AlgoError]::Err(_) => { $ret false; },
+                Result[$list[uint64], AlgoError]::Ok(dec) => {
+                    $if ((dec.len() != 5) || (dec[0] != 10) || (dec[4] != 41)) { $ret false; }
+                }
+            }
+        }
+    }
+    $match: lucene_pfor_exception_count(&[1, 3, 7, 15, 20], 3) {
+        Result[uint64, AlgoError]::Err(_) => { $ret false; },
+        Result[uint64, AlgoError]::Ok(exc) => { $if (exc != 2) { $ret false; } }
+    }
+
+    # 2. Apache DataSketches
+    $match: datasketches_theta_jaccard(&[10, 20, 30], &[20, 30, 40], 16) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(jac) => { $if (algo_abs_f64(jac - 0.5) > 1.0e-9) { $ret false; } }
+    }
+    $match: datasketches_kll_quantile(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0], 16, 0.5) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(med) => { $if ((med < 4.0) || (med > 7.0)) { $ret false; } }
+    }
+    $match: datasketches_frequent_items_misra_gries(&[1, 1, 1, 2, 3, 1, 4], 3) {
+        Result[$list[DataSketchesFreqItem], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[DataSketchesFreqItem], AlgoError]::Ok(mg) => { $if ((mg.len() == 0) || (mg[0].item != 1)) { $ret false; } }
+    }
+    $match: datasketches_space_saving_topk(&[7, 7, 8, 7, 9], 2, 1) {
+        Result[$list[DataSketchesFreqItem], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[DataSketchesFreqItem], AlgoError]::Ok(ss) => { $if ((ss.len() != 1) || (ss[0].item != 7)) { $ret false; } }
+    }
+    $match: datasketches_reservoir_varopt(&[10, 20, 30, 40], &[1.0, 5.0, 2.0, 10.0], 2, 42) {
+        Result[$list[int64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[int64], AlgoError]::Ok(vo) => { $if (vo.len() != 2) { $ret false; } }
+    }
+    $match: datasketches_tuple_sketch_merge(
+        &[DataSketchesTupleEntry { key_hash: 5, summary: 2.0 }],
+        &[DataSketchesTupleEntry { key_hash: 5, summary: 3.0 }, DataSketchesTupleEntry { key_hash: 9, summary: 1.0 }],
+        4
+    ) {
+        Result[$list[DataSketchesTupleEntry], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[DataSketchesTupleEntry], AlgoError]::Ok(tm) => {
+            $if ((tm.len() != 2) || algo_abs_f64(tm[0].summary - 5.0) > 1.0e-9) { $ret false; }
+        }
+    }
+
+    # 3. EJML & CERN Colt
+    $match: ejml_lu_determinant(&[2.0, 1.0, 1.0, 3.0], 2) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(det) => { $if (algo_abs_f64(det - 5.0) > 1.0e-9) { $ret false; } }
+    }
+    $match: ejml_cholesky_spd_check(&[4.0, 1.0, 1.0, 3.0], 2) {
+        Result[bool, AlgoError]::Err(_) => { $ret false; },
+        Result[bool, AlgoError]::Ok(spd) => { $if (!spd) { $ret false; } }
+    }
+    $match: ejml_qr_least_squares(&[1.0, 1.0, 1.0, 2.0, 1.0, 3.0], &[3.0, 5.0, 7.0], 3, 2) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(ls) => {
+            $if (algo_abs_f64(ls[0] - 1.0) > 1.0e-9 || algo_abs_f64(ls[1] - 2.0) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: ejml_pinv_2x2(2.0, 0.0, 0.0, 0.0, 1.0e-12) {
+        Result[EjmlPinv2x2Result, AlgoError]::Err(_) => { $ret false; },
+        Result[EjmlPinv2x2Result, AlgoError]::Ok(pv) => {
+            $if ((pv.rank != 1) || algo_abs_f64(pv.m00 - 0.5) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: ejml_mahalanobis_distance(&[3.0, 4.0], &[0.0, 0.0], &[1.0, 0.0, 0.0, 1.0]) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(md) => { $if (algo_abs_f64(md - 5.0) > 1.0e-9) { $ret false; } }
+    }
+    $match: colt_incomplete_gamma_lower(1.0, 1.0) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(ig) => {
+            $if (algo_abs_f64(ig - (1.0 - _sja_exp(-1.0))) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: colt_beta_cf(1.0, 1.0, 0.35) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(bc) => { $if (algo_abs_f64(bc - 0.35) > 1.0e-9) { $ret false; } }
+    }
+    $match: colt_binomial_cdf(1, 2, 0.5) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(bn) => { $if (algo_abs_f64(bn - 0.75) > 1.0e-9) { $ret false; } }
+    }
+    $match: colt_poisson_pmf(0, 1.0) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(pm) => { $if (algo_abs_f64(pm - _sja_exp(-1.0)) > 1.0e-9) { $ret false; } }
+    }
+    $match: colt_normal_inv_cdf(0.5) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(ni) => { $if (algo_abs_f64(ni) > 1.0e-9) { $ret false; } }
+    }
+    $match: colt_student_t_pdf(0.0, 1.0) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(tp) => {
+            $if (algo_abs_f64(tp - (1.0 / _SJA_PI)) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: colt_chi_square_p_value(0.0, 2.0) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(cp) => { $if (algo_abs_f64(cp - 1.0) > 1.0e-9) { $ret false; } }
+    }
+
+    # 4. Apache Calcite / Cassandra / Netty
+    $var: $list[float64] sel <- [
+        1.0, 0.1, 1.0,
+        0.1, 1.0, 0.5,
+        1.0, 0.5, 1.0
+    ];
+    $match: calcite_selinger_join_order_cost(&[100.0, 100.0, 10000.0], &sel, 3) {
+        Result[CalciteJoinOrderResult, AlgoError]::Err(_) => { $ret false; },
+        Result[CalciteJoinOrderResult, AlgoError]::Ok(jo) => {
+            $if ((jo.order.len() != 3) || (jo.total_cost <= 0.0)) { $ret false; }
+        }
+    }
+    $match: calcite_histogram_equi_depth(&[1.0, 2.0, 3.0, 4.0, 5.0], 2) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(hb) => {
+            $if ((hb.len() != 3) || algo_abs_f64(hb[1] - 3.0) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: calcite_distinct_count_ll(&[11, 22, 33, 44, 11], 6) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(dc) => { $if (dc <= 0.0) { $ret false; } }
+    }
+    $match: cassandra_consistent_hash_token(&[10, 50, 100], 60) {
+        Result[uint64, AlgoError]::Err(_) => { $ret false; },
+        Result[uint64, AlgoError]::Ok(tk) => { $if (tk != 2) { $ret false; } }
+    }
+    $match: cassandra_rendezvous_hash_winner(&[1, 2, 3, 4], 999) {
+        Result[uint64, AlgoError]::Err(_) => { $ret false; },
+        Result[uint64, AlgoError]::Ok(rw) => { $if ((rw < 1) || (rw > 4)) { $ret false; } }
+    }
+    $match: cassandra_jump_consistent_hash(1234567, 10) {
+        Result[uint64, AlgoError]::Err(_) => { $ret false; },
+        Result[uint64, AlgoError]::Ok(jb) => { $if (jb >= 10) { $ret false; } }
+    }
+    $match: cassandra_merkle_range_diff(&[1, 2, 3, 4], &[1, 9, 3, 4]) {
+        Result[$list[CassandraMerkleRange], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[CassandraMerkleRange], AlgoError]::Ok(mr) => {
+            $if ((mr.len() != 1) || (mr[0].start_idx != 1) || (mr[0].end_idx != 2)) { $ret false; }
+        }
+    }
+    $if (netty_crc16_ccitt(&[49, 50, 51, 52, 53, 54, 55, 56, 57]) != 0x29B1) { $ret false; }
+    $if (netty_hpack_huffman_len(&[119, 119, 119]) != 3) { $ret false; }
+
+    $ret true;
+}
+
+$export: $all;

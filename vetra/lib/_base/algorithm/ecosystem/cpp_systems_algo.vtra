@@ -1,0 +1,3640 @@
+$lang: 6;
+# ============================================================================
+# VETRA C++ SYSTEMS ALGORITHMS (ecosystem/cpp_systems_algo.vtra)
+# LLVM Compiler Passes & RegAlloc | Eigen / LAPACK | FAISS | OpenCV | Zstd / LZ4 | Highway | DuckDB
+# Pure Vetra $lang: 6 | Imports: ../core | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC RESULT STRUCTS, ENUMS & INTERNAL HELPERS
+# ============================================================================
+
+$struct: LlvmLiveInterval {
+    uint64 vreg;
+    uint64 start;
+    uint64 end;
+}
+
+$struct: LlvmRegAllocResult {
+    $list[Option[uint32]] assigned_reg;
+    $list[uint64]         spilled_vregs;
+    uint32                num_regs_used;
+}
+
+$enum: LlvmAliasModRefKind : uint8 {
+    NoAlias      = 0,
+    MayAlias     = 1,
+    PartialAlias = 2,
+    MustAlias    = 3
+}
+
+$struct: LlvmKnownBitsPair {
+    uint64 zero;
+    uint64 one;
+}
+
+$struct: LlvmConstRange {
+    int64 lo;
+    int64 hi;
+    bool  is_empty;
+}
+
+$struct: LlvmLoopNestNode {
+    uint64         header;
+    Option[uint64] parent_header;
+    uint32         depth;
+    $list[uint64]  members;
+}
+
+$struct: EigenLdltResult {
+    $list[float64] l;
+    $list[float64] d;
+    $list[float64] x;
+}
+
+$struct: EigenCgResult {
+    $list[float64] x;
+    float64        residual_norm;
+    uint32         iterations;
+    bool           converged;
+}
+
+$struct: EigenRayleighResult {
+    float64        eigenvalue;
+    $list[float64] eigenvector;
+    uint32         iterations;
+    bool           converged;
+}
+
+$struct: EigenLanczosResult {
+    $list[float64] alpha;
+    $list[float64] beta;
+    $list[float64] q_basis;
+}
+
+$struct: FaissTopKHit {
+    uint64  id;
+    float64 score;
+}
+
+$struct: FaissKMeans1DResult {
+    $list[float64] centroids;
+    $list[uint64]  assignments;
+    float64        inertia;
+    uint32         iterations;
+}
+
+$struct: OpenCvBBox {
+    float64 x1;
+    float64 y1;
+    float64 x2;
+    float64 y2;
+    float64 score;
+}
+
+$struct: OpenCvPoint2I {
+    int64 x;
+    int64 y;
+}
+
+$struct: HwyMinMaxI64 {
+    int64 min_val;
+    int64 max_val;
+}
+
+$struct: DuckDbJoinPair {
+    uint64 build_idx;
+    uint64 probe_idx;
+}
+
+$struct: _ScaDfsFrame {
+    uint64 node;
+    uint64 edge_idx;
+}
+
+$struct: _ScaIvEntry {
+    uint64 orig_idx;
+    uint64 vreg;
+    uint64 start;
+    uint64 end;
+    uint32 phys_reg;
+}
+
+$struct: _ScaJoinBucket {
+    uint64 head;
+    bool   occupied;
+    int64  key;
+}
+
+$const: float64 _SCA_LN2 <- 0.69314718055994530942;
+
+$fn: _sca_is_finite(x: float64) -> bool {
+    $ret (x == x) && ((x - x) == 0.0);
+}
+
+$fn: _sca_list_finite(xs: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!_sca_is_finite(xs[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _sca_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 60) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (algo_abs_f64(nxt - g) <= 1.0e-15 * nxt) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: _sca_exp(x_in: float64) -> float64 {
+    $var: float64 x <- algo_clamp_f64(x_in, -700.0, 700.0);
+    $var: int64 k <- (x / _SCA_LN2) as int64;
+    $var: float64 r <- x - (k as float64) * _SCA_LN2;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint32 i <- 1;
+    $while (i <= 28) {
+        term <- term * r / (i as float64);
+        sum <- sum + term;
+        $if (algo_abs_f64(term) <= 1.0e-16 * algo_abs_f64(sum)) { $break; }
+        i <- i + 1;
+    }
+    $while (k > 0) { sum <- sum * 2.0; k <- k - 1; }
+    $while (k < 0) { sum <- sum * 0.5; k <- k + 1; }
+    $ret sum;
+}
+
+$fn: _sca_fill_u64(n: uint64, val: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _sca_fill_f64(n: uint64, val: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _sca_fill_bool(n: uint64, val: bool) -> $list[bool] {
+    $var: $list[bool] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _sca_sort_u64(xs: &mut $list[uint64]) -> void {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: uint64 key <- xs[i];
+        $var: uint64 j <- i;
+        $while ((j > 0) && (xs[j - 1] > key)) {
+            xs[j] <- xs[j - 1];
+            j <- j - 1;
+        }
+        xs[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _sca_build_cfg(
+    n: uint64,
+    edges: &$list[AlgoEdge],
+    fwd: &mut $list[$list[uint64]],
+    rev: &mut $list[$list[uint64]]
+) -> Result[void, GraphAlgoError] {
+    $if (n == 0) {
+        $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        fwd.push([]);
+        rev.push([]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if ((e.u >= n) || (e.v >= n)) {
+            $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        fwd[e.u].push(e.v);
+        rev[e.v].push(e.u);
+        i <- i + 1;
+    }
+    $ret Result[void, GraphAlgoError]::Ok(void);
+}
+
+$fn: _sca_lt_compress(
+    v: uint64,
+    ancestor: &mut $list[uint64],
+    label: &mut $list[uint64],
+    semi: &$list[uint64]
+) -> void {
+    $var: $list[uint64] chain <- [];
+    $var: uint64 cur <- v;
+    $while (ancestor[cur] != ALGO_NIL_U64 && ancestor[ancestor[cur]] != ALGO_NIL_U64) {
+        chain.push(cur);
+        cur <- ancestor[cur];
+    }
+    $while (chain.len() > 0) {
+        $var: uint64 x <- chain[chain.len() - 1];
+        chain.pop();
+        $var: uint64 anc <- ancestor[x];
+        $if (semi[label[anc]] < semi[label[x]]) {
+            label[x] <- label[anc];
+        }
+        ancestor[x] <- ancestor[anc];
+    }
+}
+
+$fn: _sca_lt_eval(
+    v: uint64,
+    ancestor: &mut $list[uint64],
+    label: &mut $list[uint64],
+    semi: &$list[uint64]
+) -> uint64 {
+    $if (ancestor[v] == ALGO_NIL_U64) {
+        $ret v;
+    }
+    _sca_lt_compress(v, ancestor, label, semi);
+    $ret label[v];
+}
+
+$fn: _sca_dominates(idom: &$list[Option[uint64]], entry: uint64, a: uint64, b: uint64) -> bool {
+    $if (a == b) { $ret true; }
+    $var: uint64 cur <- b;
+    $var: uint64 steps <- 0;
+    $var: uint64 limit <- idom.len() + 1;
+    $while (cur != entry && steps < limit) {
+        $match: idom[cur] {
+            Option[uint64]::None => { $ret false; },
+            Option[uint64]::Some(p) => {
+                $if (p == a) { $ret true; }
+                $if (p == cur) { $ret false; }
+                cur <- p;
+            }
+        }
+        steps <- steps + 1;
+    }
+    $ret cur == a;
+}
+
+$fn: _sca_matvec(a: &$list[float64], x: &$list[float64], m: uint64, n: uint64) -> $list[float64] {
+    $var: $list[float64] y <- [];
+    $var: uint64 r <- 0;
+    $while (r < m) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            acc <- acc + a[r * n + c] * x[c];
+            c <- c + 1;
+        }
+        y.push(acc);
+        r <- r + 1;
+    }
+    $ret y;
+}
+
+$fn: _sca_dot(a: &$list[float64], b: &$list[float64]) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        s <- s + a[i] * b[i];
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+$fn: _sca_lu_solve(a_in: &$list[float64], b_in: &$list[float64], n: uint64) -> Result[$list[float64], AlgoError] {
+    $var: $list[float64] lu <- [];
+    $var: $list[float64] rhs <- [];
+    $var: uint64 i <- 0;
+    $while (i < n * n) { lu.push(a_in[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < n) { rhs.push(b_in[i]); i <- i + 1; }
+
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint64 piv <- k;
+        $var: float64 best <- algo_abs_f64(lu[k * n + k]);
+        $var: uint64 r <- k + 1;
+        $while (r < n) {
+            $var: float64 v <- algo_abs_f64(lu[r * n + k]);
+            $if (v > best) {
+                best <- v;
+                piv <- r;
+            }
+            r <- r + 1;
+        }
+        $if (best <= ALGO_FLOAT_EPS) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $if (piv != k) {
+            $var: uint64 c <- k;
+            $while (c < n) {
+                $var: float64 tmp <- lu[k * n + c];
+                lu[k * n + c] <- lu[piv * n + c];
+                lu[piv * n + c] <- tmp;
+                c <- c + 1;
+            }
+            $var: float64 tr <- rhs[k];
+            rhs[k] <- rhs[piv];
+            rhs[piv] <- tr;
+        }
+        $var: float64 diag <- lu[k * n + k];
+        r <- k + 1;
+        $while (r < n) {
+            $var: float64 fac <- lu[r * n + k] / diag;
+            lu[r * n + k] <- 0.0;
+            $var: uint64 c <- k + 1;
+            $while (c < n) {
+                lu[r * n + c] <- lu[r * n + c] - fac * lu[k * n + c];
+                c <- c + 1;
+            }
+            rhs[r] <- rhs[r] - fac * rhs[k];
+            r <- r + 1;
+        }
+        k <- k + 1;
+    }
+
+    $var: $list[float64] x <- _sca_fill_f64(n, 0.0);
+    $var: uint64 row <- n;
+    $while (row > 0) {
+        row <- row - 1;
+        $var: float64 s <- rhs[row];
+        $var: uint64 col <- row + 1;
+        $while (col < n) {
+            s <- s - lu[row * n + col] * x[col];
+            col <- col + 1;
+        }
+        x[row] <- s / lu[row * n + row];
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: _sca_reflect_101(idx: int64, n: uint64) -> uint64 {
+    $if (n <= 1) { $ret 0; }
+    $var: int64 len <- n as int64;
+    $var: int64 p <- idx;
+    $while ((p < 0) || (p >= len)) {
+        $if (p < 0) {
+            p <- -p;
+        }
+        $if (p >= len) {
+            p <- 2 * (len - 1) - p;
+        }
+    }
+    $ret p as uint64;
+}
+
+$fn: _sca_hash_i64(key: int64) -> uint64 {
+    $var: uint64 z <- (key as uint64) + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >> 31);
+}
+
+# ============================================================================
+# SECTION 2: LLVM COMPILER PASSES & SSA / REGISTER ALLOCATION ALGORITHMS
+# ============================================================================
+
+$fn: llvm_lengauer_tarjan_idom(
+    n: uint64,
+    edges: &$list[AlgoEdge],
+    entry: uint64
+) -> Result[$list[Option[uint64]], GraphAlgoError] {
+    $if ((n == 0) || (entry >= n)) {
+        $ret Result[$list[Option[uint64]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[uint64]] fwd <- [];
+    $var: $list[$list[uint64]] rev <- [];
+    $match: _sca_build_cfg(n, edges, &mut fwd, &mut rev) {
+        Result[void, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[Option[uint64]], GraphAlgoError]::Err(e);
+        },
+        Result[void, GraphAlgoError]::Ok(_) => {}
+    }
+
+    $var: $list[Option[uint64]] idom_out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { idom_out.push(Option[uint64]::None); i <- i + 1; }
+
+    $var: $list[uint64] dfnum <- _sca_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] parent <- _sca_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] vertex <- [];
+    $var: $list[_ScaDfsFrame] stack <- [_ScaDfsFrame { node: entry, edge_idx: 0 }];
+    dfnum[entry] <- 0;
+    vertex.push(entry);
+
+    $var: uint64 steps <- 0;
+    $while (stack.len() > 0) {
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        $var: uint64 top_i <- stack.len() - 1;
+        $var: uint64 u <- stack[top_i].node;
+        $var: uint64 ei <- stack[top_i].edge_idx;
+        $if (ei < fwd[u].len()) {
+            stack[top_i].edge_idx <- ei + 1;
+            $var: uint64 v <- fwd[u][ei];
+            $if (dfnum[v] == ALGO_NIL_U64) {
+                dfnum[v] <- vertex.len();
+                vertex.push(v);
+                parent[v] <- u;
+                stack.push(_ScaDfsFrame { node: v, edge_idx: 0 });
+            }
+        } $else {
+            stack.pop();
+        }
+    }
+
+    $var: uint64 k <- vertex.len();
+    $if (k <= 1) {
+        $ret Result[$list[Option[uint64]], GraphAlgoError]::Ok(idom_out);
+    }
+
+    $var: $list[uint64] semi <- _sca_fill_u64(n, 0);
+    $var: $list[uint64] ancestor <- _sca_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] label <- _sca_fill_u64(n, 0);
+    $var: $list[uint64] idom <- _sca_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[$list[uint64]] bucket <- [];
+    i <- 0;
+    $while (i < n) {
+        semi[i] <- dfnum[i];
+        label[i] <- i;
+        bucket.push([]);
+        i <- i + 1;
+    }
+
+    $var: uint64 idx <- k;
+    $while (idx > 1) {
+        idx <- idx - 1;
+        $var: uint64 w <- vertex[idx];
+        $var: uint64 pi <- 0;
+        $while (pi < rev[w].len()) {
+            $var: uint64 v <- rev[w][pi];
+            $if (dfnum[v] != ALGO_NIL_U64) {
+                $var: uint64 u <- _sca_lt_eval(v, &mut ancestor, &mut label, &semi);
+                $if (semi[u] < semi[w]) {
+                    semi[w] <- semi[u];
+                }
+            }
+            pi <- pi + 1;
+        }
+        $var: uint64 sw <- vertex[semi[w]];
+        bucket[sw].push(w);
+        $var: uint64 pw <- parent[w];
+        ancestor[w] <- pw;
+        $var: uint64 bi <- 0;
+        $while (bi < bucket[pw].len()) {
+            $var: uint64 v <- bucket[pw][bi];
+            $var: uint64 u <- _sca_lt_eval(v, &mut ancestor, &mut label, &semi);
+            $if (semi[u] < semi[v]) {
+                idom[v] <- u;
+            } $else {
+                idom[v] <- pw;
+            }
+            bi <- bi + 1;
+        }
+        bucket[pw] <- [];
+    }
+
+    $var: uint64 j <- 1;
+    $while (j < k) {
+        $var: uint64 w <- vertex[j];
+        $if (idom[w] != vertex[semi[w]]) {
+            idom[w] <- idom[idom[w]];
+        }
+        idom_out[w] <- Option[uint64]::Some(idom[w]);
+        j <- j + 1;
+    }
+    $ret Result[$list[Option[uint64]], GraphAlgoError]::Ok(idom_out);
+}
+
+$fn: llvm_iterated_dominance_frontier(
+    n: uint64,
+    edges: &$list[AlgoEdge],
+    entry: uint64,
+    defs: &$list[uint64]
+) -> Result[$list[uint64], GraphAlgoError] {
+    $var: $list[Option[uint64]] idoms <- [];
+    $match: llvm_lengauer_tarjan_idom(n, edges, entry) {
+        Result[$list[Option[uint64]], GraphAlgoError]::Err(e) => {
+            $ret Result[$list[uint64], GraphAlgoError]::Err(e);
+        },
+        Result[$list[Option[uint64]], GraphAlgoError]::Ok(r) => { idoms <- r; }
+    }
+
+    $var: $list[$list[uint64]] fwd <- [];
+    $var: $list[$list[uint64]] rev <- [];
+    $match: _sca_build_cfg(n, edges, &mut fwd, &mut rev) {
+        Result[void, GraphAlgoError]::Err(e2) => {
+            $ret Result[$list[uint64], GraphAlgoError]::Err(e2);
+        },
+        Result[void, GraphAlgoError]::Ok(_) => {}
+    }
+
+    $var: $list[$list[uint64]] df <- [];
+    $var: uint64 b <- 0;
+    $while (b < n) { df.push([]); b <- b + 1; }
+
+    # Cooper-Harvey-Kennedy direct dominance frontier pass
+    b <- 0;
+    $while (b < n) {
+        $match: idoms[b] {
+            Option[uint64]::None => {},
+            Option[uint64]::Some(b_idom) => {
+                $if (rev[b].len() >= 2) {
+                    $var: uint64 pi <- 0;
+                    $while (pi < rev[b].len()) {
+                        $var: uint64 p <- rev[b][pi];
+                        $var: bool p_reach <- (p == entry);
+                        $if (!p_reach) {
+                            $match: idoms[p] {
+                                Option[uint64]::Some(_) => { p_reach <- true; },
+                                Option[uint64]::None => {}
+                            }
+                        }
+                        $if (p_reach) {
+                            $var: uint64 runner <- p;
+                            $while (runner != b_idom) {
+                                df[runner].push(b);
+                                $match: idoms[runner] {
+                                    Option[uint64]::Some(next_r) => { runner <- next_r; },
+                                    Option[uint64]::None => { $break; }
+                                }
+                            }
+                        }
+                        pi <- pi + 1;
+                    }
+                }
+            }
+        }
+        b <- b + 1;
+    }
+
+    # Iterated dominance frontier worklist
+    $var: $list[bool] in_idf <- _sca_fill_bool(n, false);
+    $var: $list[bool] in_work <- _sca_fill_bool(n, false);
+    $var: $list[uint64] worklist <- [];
+    $var: uint64 di <- 0;
+    $while (di < defs.len()) {
+        $var: uint64 d <- defs[di];
+        $if (d >= n) {
+            $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (!in_work[d]) {
+            in_work[d] <- true;
+            worklist.push(d);
+        }
+        di <- di + 1;
+    }
+
+    $var: $list[uint64] idf <- [];
+    $var: uint64 wi <- 0;
+    $while (wi < worklist.len()) {
+        $var: uint64 x <- worklist[wi];
+        wi <- wi + 1;
+        $var: uint64 fi <- 0;
+        $while (fi < df[x].len()) {
+            $var: uint64 y <- df[x][fi];
+            $if (!in_idf[y]) {
+                in_idf[y] <- true;
+                idf.push(y);
+                $if (!in_work[y]) {
+                    in_work[y] <- true;
+                    worklist.push(y);
+                }
+            }
+            fi <- fi + 1;
+        }
+        $if ((wi % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    _sca_sort_u64(&mut idf);
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(idf);
+}
+
+$fn: llvm_sethi_ullman_register_need(
+    left_child: &$list[Option[uint64]],
+    right_child: &$list[Option[uint64]],
+    root: uint64
+) -> Result[$list[uint32], AlgoError] {
+    $var: uint64 n <- left_child.len();
+    $if (n == 0) {
+        $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (right_child.len() != n) {
+        $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (root >= n) {
+        $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $match: left_child[i] {
+            Option[uint64]::Some(lc) => {
+                $if (lc >= n) { $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+            },
+            Option[uint64]::None => {}
+        }
+        $match: right_child[i] {
+            Option[uint64]::Some(rc) => {
+                $if (rc >= n) { $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS); }
+            },
+            Option[uint64]::None => {}
+        }
+        i <- i + 1;
+    }
+
+    # Iterative post-order traversal with 3-color cycle detection (0=unseen, 1=visiting, 2=done)
+    $var: $list[uint8] color <- [];
+    $var: $list[uint32] need <- [];
+    i <- 0;
+    $while (i < n) { color.push(0); need.push(0); i <- i + 1; }
+
+    $var: $list[uint64] stack_node <- [root];
+    $var: $list[uint8] stack_phase <- [0];
+    $while (stack_node.len() > 0) {
+        $var: uint64 top <- stack_node.len() - 1;
+        $var: uint64 u <- stack_node[top];
+        $var: uint8 ph <- stack_phase[top];
+        $if (ph == 0) {
+            $if (color[u] == 2) {
+                stack_node.pop();
+                stack_phase.pop();
+                $continue;
+            }
+            color[u] <- 1;
+            stack_phase[top] <- 1;
+            $match: right_child[u] {
+                Option[uint64]::Some(rc) => {
+                    $if (color[rc] == 1) {
+                        $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_GRAPH_HAS_CYCLE);
+                    }
+                    $if (color[rc] == 0) {
+                        stack_node.push(rc);
+                        stack_phase.push(0);
+                    }
+                },
+                Option[uint64]::None => {}
+            }
+            $match: left_child[u] {
+                Option[uint64]::Some(lc) => {
+                    $if (color[lc] == 1) {
+                        $ret Result[$list[uint32], AlgoError]::Err(AlgoError::ERR_ALGO_GRAPH_HAS_CYCLE);
+                    }
+                    $if (color[lc] == 0) {
+                        stack_node.push(lc);
+                        stack_phase.push(0);
+                    }
+                },
+                Option[uint64]::None => {}
+            }
+        } $else {
+            stack_node.pop();
+            stack_phase.pop();
+            $var: bool has_l <- false;
+            $var: uint32 nl <- 0;
+            $var: bool has_r <- false;
+            $var: uint32 nr <- 0;
+            $match: left_child[u] {
+                Option[uint64]::Some(lc) => { has_l <- true; nl <- need[lc]; },
+                Option[uint64]::None => {}
+            }
+            $match: right_child[u] {
+                Option[uint64]::Some(rc) => { has_r <- true; nr <- need[rc]; },
+                Option[uint64]::None => {}
+            }
+            $if (!has_l && !has_r) {
+                need[u] <- 1;
+            } $elif (has_l && !has_r) {
+                need[u] <- nl;
+            } $elif (!has_l && has_r) {
+                need[u] <- nr;
+            } $else {
+                $if (nl == nr) {
+                    need[u] <- nl + 1;
+                } $elif (nl > nr) {
+                    need[u] <- nl;
+                } $else {
+                    need[u] <- nr;
+                }
+            }
+            color[u] <- 2;
+        }
+    }
+    $ret Result[$list[uint32], AlgoError]::Ok(need);
+}
+
+$fn: llvm_linear_scan_regalloc(
+    intervals: &$list[LlvmLiveInterval],
+    num_phys_regs: uint32
+) -> Result[LlvmRegAllocResult, AlgoError] {
+    $if (num_phys_regs == 0) {
+        $ret Result[LlvmRegAllocResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- intervals.len();
+    $var: $list[Option[uint32]] assigned <- [];
+    $var: $list[_ScaIvEntry] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: LlvmLiveInterval iv <- intervals[i];
+        $if (iv.start > iv.end) {
+            $ret Result[LlvmRegAllocResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        assigned.push(Option[uint32]::None);
+        sorted.push(_ScaIvEntry {
+            orig_idx: i,
+            vreg:     iv.vreg,
+            start:    iv.start,
+            end:      iv.end,
+            phys_reg: 0
+        });
+        i <- i + 1;
+    }
+
+    # Sort intervals by (start ascending, end ascending, vreg ascending)
+    i <- 1;
+    $while (i < n) {
+        $var: _ScaIvEntry key <- sorted[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: _ScaIvEntry prev <- sorted[j - 1];
+            $var: bool swap_needed <- (prev.start > key.start)
+                || ((prev.start == key.start) && (prev.end > key.end))
+                || ((prev.start == key.start) && (prev.end == key.end) && (prev.vreg > key.vreg));
+            $if (!swap_needed) { $break; }
+            sorted[j] <- prev;
+            j <- j - 1;
+        }
+        sorted[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: $list[bool] reg_in_use <- [];
+    $var: uint32 r <- 0;
+    $while (r < num_phys_regs) { reg_in_use.push(false); r <- r + 1; }
+
+    $var: $list[_ScaIvEntry] active <- [];
+    $var: $list[uint64] spilled <- [];
+    $var: uint32 max_reg_plus1 <- 0;
+
+    i <- 0;
+    $while (i < n) {
+        $var: _ScaIvEntry cur <- sorted[i];
+        # Expire old intervals with active.end <= cur.start
+        $var: $list[_ScaIvEntry] kept <- [];
+        $var: uint64 ai <- 0;
+        $while (ai < active.len()) {
+            $if (active[ai].end <= cur.start) {
+                reg_in_use[active[ai].phys_reg as uint64] <- false;
+            } $else {
+                kept.push(active[ai]);
+            }
+            ai <- ai + 1;
+        }
+        active <- kept;
+
+        # Find lowest free physical register
+        $var: bool found_reg <- false;
+        $var: uint32 free_reg <- 0;
+        r <- 0;
+        $while (r < num_phys_regs) {
+            $if (!reg_in_use[r as uint64]) {
+                free_reg <- r;
+                found_reg <- true;
+                $break;
+            }
+            r <- r + 1;
+        }
+
+        $if (found_reg) {
+            reg_in_use[free_reg as uint64] <- true;
+            cur.phys_reg <- free_reg;
+            assigned[cur.orig_idx] <- Option[uint32]::Some(free_reg);
+            $if (free_reg + 1 > max_reg_plus1) { max_reg_plus1 <- free_reg + 1; }
+            active.push(cur);
+        } $else {
+            # Spill the active interval with largest end if it ends after cur
+            $var: uint64 max_idx <- 0;
+            $var: uint64 k <- 1;
+            $while (k < active.len()) {
+                $if (active[k].end > active[max_idx].end) {
+                    max_idx <- k;
+                }
+                k <- k + 1;
+            }
+            $if (active.len() > 0 && active[max_idx].end > cur.end) {
+                $var: _ScaIvEntry victim <- active[max_idx];
+                assigned[victim.orig_idx] <- Option[uint32]::None;
+                spilled.push(victim.vreg);
+                cur.phys_reg <- victim.phys_reg;
+                assigned[cur.orig_idx] <- Option[uint32]::Some(cur.phys_reg);
+                active[max_idx] <- cur;
+            } $else {
+                spilled.push(cur.vreg);
+            }
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    $ret Result[LlvmRegAllocResult, AlgoError]::Ok(LlvmRegAllocResult {
+        assigned_reg:  assigned,
+        spilled_vregs: spilled,
+        num_regs_used: max_reg_plus1
+    });
+}
+
+$fn: llvm_chaitin_briggs_color(
+    n: uint64,
+    edges: &$list[AlgoEdge],
+    k_colors: uint32
+) -> Result[LlvmRegAllocResult, AlgoError] {
+    $if ((n == 0) || (k_colors == 0)) {
+        $ret Result[LlvmRegAllocResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[uint64]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if ((e.u >= n) || (e.v >= n)) {
+            $ret Result[LlvmRegAllocResult, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        $if (e.u != e.v) {
+            # Deduplicate interference edges
+            $var: bool dup <- false;
+            $var: uint64 j <- 0;
+            $while (j < adj[e.u].len()) {
+                $if (adj[e.u][j] == e.v) { dup <- true; $break; }
+                j <- j + 1;
+            }
+            $if (!dup) {
+                adj[e.u].push(e.v);
+                adj[e.v].push(e.u);
+            }
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[bool] removed <- _sca_fill_bool(n, false);
+    $var: $list[uint64] deg <- [];
+    i <- 0;
+    $while (i < n) { deg.push(adj[i].len()); i <- i + 1; }
+
+    # Simplify + optimistic Briggs potential-spill stack
+    $var: $list[uint64] select_stack <- [];
+    $var: uint64 remaining <- n;
+    $while (remaining > 0) {
+        $var: uint64 pick <- ALGO_NIL_U64;
+        i <- 0;
+        $while (i < n) {
+            $if (!removed[i] && ((deg[i] as uint32) < k_colors)) {
+                pick <- i;
+                $break;
+            }
+            i <- i + 1;
+        }
+        $if (pick == ALGO_NIL_U64) {
+            # Pick highest-degree node as potential spill candidate
+            $var: uint64 best_deg <- 0;
+            i <- 0;
+            $while (i < n) {
+                $if (!removed[i] && ((pick == ALGO_NIL_U64) || (deg[i] > best_deg))) {
+                    pick <- i;
+                    best_deg <- deg[i];
+                }
+                i <- i + 1;
+            }
+        }
+        removed[pick] <- true;
+        select_stack.push(pick);
+        remaining <- remaining - 1;
+        $var: uint64 ni <- 0;
+        $while (ni < adj[pick].len()) {
+            $var: uint64 nb <- adj[pick][ni];
+            $if (!removed[nb] && deg[nb] > 0) {
+                deg[nb] <- deg[nb] - 1;
+            }
+            ni <- ni + 1;
+        }
+    }
+
+    # Select phase
+    $var: $list[Option[uint32]] assigned <- [];
+    i <- 0;
+    $while (i < n) { assigned.push(Option[uint32]::None); i <- i + 1; }
+    $var: $list[uint64] spilled <- [];
+    $var: uint32 max_reg_plus1 <- 0;
+
+    $while (select_stack.len() > 0) {
+        $var: uint64 u <- select_stack[select_stack.len() - 1];
+        select_stack.pop();
+        $var: $list[bool] used <- _sca_fill_bool(k_colors as uint64, false);
+        $var: uint64 ni <- 0;
+        $while (ni < adj[u].len()) {
+            $var: uint64 nb <- adj[u][ni];
+            $match: assigned[nb] {
+                Option[uint32]::Some(c) => { used[c as uint64] <- true; },
+                Option[uint32]::None => {}
+            }
+            ni <- ni + 1;
+        }
+        $var: bool colored <- false;
+        $var: uint32 c <- 0;
+        $while (c < k_colors) {
+            $if (!used[c as uint64]) {
+                assigned[u] <- Option[uint32]::Some(c);
+                $if (c + 1 > max_reg_plus1) { max_reg_plus1 <- c + 1; }
+                colored <- true;
+                $break;
+            }
+            c <- c + 1;
+        }
+        $if (!colored) {
+            spilled.push(u);
+        }
+    }
+    _sca_sort_u64(&mut spilled);
+    $ret Result[LlvmRegAllocResult, AlgoError]::Ok(LlvmRegAllocResult {
+        assigned_reg:  assigned,
+        spilled_vregs: spilled,
+        num_regs_used: max_reg_plus1
+    });
+}
+
+$fn: llvm_scc_po_traversal(
+    n: uint64,
+    edges: &$list[AlgoEdge]
+) -> Result[$list[$list[uint64]], GraphAlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[uint64]] fwd <- [];
+    $var: $list[$list[uint64]] rev <- [];
+    $match: _sca_build_cfg(n, edges, &mut fwd, &mut rev) {
+        Result[void, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(e);
+        },
+        Result[void, GraphAlgoError]::Ok(_) => {}
+    }
+
+    # Iterative Tarjan SCC emitting SCCs in reverse topological (post-order) sequence
+    $var: $list[uint64] index <- _sca_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] low <- _sca_fill_u64(n, 0);
+    $var: $list[bool] on_stack <- _sca_fill_bool(n, false);
+    $var: $list[uint64] tarjan_st <- [];
+    $var: $list[_ScaDfsFrame] dfs_st <- [];
+    $var: $list[$list[uint64]] sccs <- [];
+    $var: uint64 next_idx <- 0;
+
+    $var: uint64 start <- 0;
+    $while (start < n) {
+        $if (index[start] == ALGO_NIL_U64) {
+            index[start] <- next_idx;
+            low[start] <- next_idx;
+            next_idx <- next_idx + 1;
+            tarjan_st.push(start);
+            on_stack[start] <- true;
+            dfs_st.push(_ScaDfsFrame { node: start, edge_idx: 0 });
+
+            $while (dfs_st.len() > 0) {
+                $var: uint64 top_i <- dfs_st.len() - 1;
+                $var: uint64 u <- dfs_st[top_i].node;
+                $var: uint64 ei <- dfs_st[top_i].edge_idx;
+                $if (ei < fwd[u].len()) {
+                    dfs_st[top_i].edge_idx <- ei + 1;
+                    $var: uint64 v <- fwd[u][ei];
+                    $if (index[v] == ALGO_NIL_U64) {
+                        index[v] <- next_idx;
+                        low[v] <- next_idx;
+                        next_idx <- next_idx + 1;
+                        tarjan_st.push(v);
+                        on_stack[v] <- true;
+                        dfs_st.push(_ScaDfsFrame { node: v, edge_idx: 0 });
+                    } $elif (on_stack[v]) {
+                        $if (index[v] < low[u]) { low[u] <- index[v]; }
+                    }
+                } $else {
+                    dfs_st.pop();
+                    $if (dfs_st.len() > 0) {
+                        $var: uint64 p <- dfs_st[dfs_st.len() - 1].node;
+                        $if (low[u] < low[p]) { low[p] <- low[u]; }
+                    }
+                    $if (low[u] == index[u]) {
+                        $var: $list[uint64] comp <- [];
+                        $while (true) {
+                            $var: uint64 w <- tarjan_st[tarjan_st.len() - 1];
+                            tarjan_st.pop();
+                            on_stack[w] <- false;
+                            comp.push(w);
+                            $if (w == u) { $break; }
+                        }
+                        _sca_sort_u64(&mut comp);
+                        sccs.push(comp);
+                    }
+                }
+            }
+        }
+        start <- start + 1;
+    }
+    $ret Result[$list[$list[uint64]], GraphAlgoError]::Ok(sccs);
+}
+
+$fn: llvm_loop_nesting_forest(
+    n: uint64,
+    edges: &$list[AlgoEdge],
+    entry: uint64
+) -> Result[$list[LlvmLoopNestNode], GraphAlgoError] {
+    $var: $list[Option[uint64]] idoms <- [];
+    $match: llvm_lengauer_tarjan_idom(n, edges, entry) {
+        Result[$list[Option[uint64]], GraphAlgoError]::Err(e) => {
+            $ret Result[$list[LlvmLoopNestNode], GraphAlgoError]::Err(e);
+        },
+        Result[$list[Option[uint64]], GraphAlgoError]::Ok(r) => { idoms <- r; }
+    }
+
+    $var: $list[$list[uint64]] fwd <- [];
+    $var: $list[$list[uint64]] rev <- [];
+    $match: _sca_build_cfg(n, edges, &mut fwd, &mut rev) {
+        Result[void, GraphAlgoError]::Err(e2) => {
+            $ret Result[$list[LlvmLoopNestNode], GraphAlgoError]::Err(e2);
+        },
+        Result[void, GraphAlgoError]::Ok(_) => {}
+    }
+
+    # Collect backedge sources grouped by dominating header
+    $var: $list[$list[uint64]] latches <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { latches.push([]); i <- i + 1; }
+
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: uint64 u <- edges[i].u;
+        $var: uint64 h <- edges[i].v;
+        $var: bool u_reach <- (u == entry);
+        $if (!u_reach) {
+            $match: idoms[u] {
+                Option[uint64]::Some(_) => { u_reach <- true; },
+                Option[uint64]::None => {}
+            }
+        }
+        $if (u_reach && _sca_dominates(&idoms, entry, h, u)) {
+            latches[h].push(u);
+        }
+        i <- i + 1;
+    }
+
+    # Build natural loop members for each header with at least one backedge
+    $var: $list[uint64] headers <- [];
+    $var: $list[$list[uint64]] bodies <- [];
+    $var: uint64 h <- 0;
+    $while (h < n) {
+        $if (latches[h].len() > 0) {
+            $var: $list[bool] in_loop <- _sca_fill_bool(n, false);
+            in_loop[h] <- true;
+            $var: $list[uint64] body <- [h];
+            $var: $list[uint64] work <- [];
+            $var: uint64 li <- 0;
+            $while (li < latches[h].len()) {
+                $var: uint64 u <- latches[h][li];
+                $if (!in_loop[u]) {
+                    in_loop[u] <- true;
+                    body.push(u);
+                    work.push(u);
+                }
+                li <- li + 1;
+            }
+            $var: uint64 wi <- 0;
+            $while (wi < work.len()) {
+                $var: uint64 cur <- work[wi];
+                wi <- wi + 1;
+                $var: uint64 pi <- 0;
+                $while (pi < rev[cur].len()) {
+                    $var: uint64 p <- rev[cur][pi];
+                    $if (!in_loop[p]) {
+                        in_loop[p] <- true;
+                        body.push(p);
+                        work.push(p);
+                    }
+                    pi <- pi + 1;
+                }
+            }
+            _sca_sort_u64(&mut body);
+            headers.push(h);
+            bodies.push(body);
+        }
+        h <- h + 1;
+    }
+
+    # Construct nesting forest: parent of loop a is smallest strictly containing loop b
+    $var: uint64 num_loops <- headers.len();
+    $var: $list[Option[uint64]] parent_idx <- [];
+    $var: uint64 a <- 0;
+    $while (a < num_loops) {
+        $var: Option[uint64] best_p <- Option[uint64]::None;
+        $var: uint64 best_sz <- ALGO_NIL_U64;
+        $var: uint64 ha <- headers[a];
+        $var: uint64 b <- 0;
+        $while (b < num_loops) {
+            $if (a != b && bodies[b].len() >= bodies[a].len()) {
+                # Check if ha is in bodies[b]
+                $var: bool contains_ha <- false;
+                $var: uint64 mi <- 0;
+                $while (mi < bodies[b].len()) {
+                    $if (bodies[b][mi] == ha) { contains_ha <- true; $break; }
+                    mi <- mi + 1;
+                }
+                $if (contains_ha && (bodies[b].len() < best_sz)) {
+                    best_sz <- bodies[b].len();
+                    best_p <- Option[uint64]::Some(b);
+                }
+            }
+            b <- b + 1;
+        }
+        parent_idx.push(best_p);
+        a <- a + 1;
+    }
+
+    $var: $list[LlvmLoopNestNode] out <- [];
+    a <- 0;
+    $while (a < num_loops) {
+        $var: uint32 depth <- 1;
+        $var: Option[uint64] cur_p <- parent_idx[a];
+        $var: Option[uint64] par_hdr <- Option[uint64]::None;
+        $match: cur_p {
+            Option[uint64]::Some(pi) => { par_hdr <- Option[uint64]::Some(headers[pi]); },
+            Option[uint64]::None => {}
+        }
+        $var: uint64 guard <- 0;
+        $while (guard < num_loops) {
+            $match: cur_p {
+                Option[uint64]::None => { $break; },
+                Option[uint64]::Some(pi) => {
+                    depth <- depth + 1;
+                    cur_p <- parent_idx[pi];
+                }
+            }
+            guard <- guard + 1;
+        }
+        out.push(LlvmLoopNestNode {
+            header:        headers[a],
+            parent_header: par_hdr,
+            depth:         depth,
+            members:       bodies[a]
+        });
+        a <- a + 1;
+    }
+    $ret Result[$list[LlvmLoopNestNode], GraphAlgoError]::Ok(out);
+}
+
+$fn: llvm_alias_must_modref(
+    base1: int64,
+    off1: int64,
+    size1: uint64,
+    base2: int64,
+    off2: int64,
+    size2: uint64
+) -> LlvmAliasModRefKind {
+    $if ((size1 == 0) || (size2 == 0)) {
+        $ret LlvmAliasModRefKind::NoAlias;
+    }
+    $if ((base1 >= 0) && (base2 >= 0) && (base1 != base2)) {
+        $ret LlvmAliasModRefKind::NoAlias;
+    }
+    $if (base1 == base2) {
+        $var: int128 s1 <- off1 as int128;
+        $var: int128 e1 <- s1 + (size1 as int128);
+        $var: int128 s2 <- off2 as int128;
+        $var: int128 e2 <- s2 + (size2 as int128);
+        $if ((e1 <= s2) || (e2 <= s1)) {
+            $ret LlvmAliasModRefKind::NoAlias;
+        }
+        $if ((off1 == off2) && (size1 == size2)) {
+            $ret LlvmAliasModRefKind::MustAlias;
+        }
+        $ret LlvmAliasModRefKind::PartialAlias;
+    }
+    $ret LlvmAliasModRefKind::MayAlias;
+}
+
+$fn: llvm_known_bits_add(
+    lhs: LlvmKnownBitsPair,
+    rhs: LlvmKnownBitsPair,
+    nsw: bool = false,
+    nuw: bool = false
+) -> LlvmKnownBitsPair {
+    # Sanitize any contradictory masks
+    $var: uint64 lz <- lhs.zero & (~(lhs.zero & lhs.one));
+    $var: uint64 lo <- lhs.one & (~(lhs.zero & lhs.one));
+    $var: uint64 rz <- rhs.zero & (~(rhs.zero & rhs.one));
+    $var: uint64 ro <- rhs.one & (~(rhs.zero & rhs.one));
+
+    $var: uint64 a_min <- lo;
+    $var: uint64 a_max <- ~lz;
+    $var: uint64 b_min <- ro;
+    $var: uint64 b_max <- ~rz;
+
+    $var: uint64 sum_min <- a_min + b_min;
+    $var: uint64 sum_max <- a_max + b_max;
+
+    # Exact bit-parallel carry bounds (carry[i] = sum[i] ^ a[i] ^ b[i])
+    $var: uint64 carry_min <- sum_min ^ a_min ^ b_min;
+    $var: uint64 carry_max <- sum_max ^ a_max ^ b_max;
+
+    $var: uint64 known_carry <- carry_min | (~carry_max);
+    $var: uint64 known_both <- (lz | lo) & (rz | ro) & known_carry;
+
+    $var: uint64 out_one <- sum_min & known_both;
+    $var: uint64 out_zero <- (~sum_min) & known_both;
+
+    $var: uint64 sign_bit <- 9223372036854775808; # 1 << 63
+    $if (nuw) {
+        out_one <- out_one | ((lo | ro) & sign_bit);
+    }
+    $if (nsw) {
+        $if (((lz & sign_bit) != 0) && ((rz & sign_bit) != 0)) {
+            out_zero <- out_zero | sign_bit;
+        }
+        $if (((lo & sign_bit) != 0) && ((ro & sign_bit) != 0)) {
+            out_one <- out_one | sign_bit;
+        }
+    }
+    $var: uint64 conflict <- out_zero & out_one;
+    $ret LlvmKnownBitsPair {
+        zero: out_zero & (~conflict),
+        one:  out_one & (~conflict)
+    };
+}
+
+$fn: llvm_constant_range_intersect(a: LlvmConstRange, b: LlvmConstRange) -> LlvmConstRange {
+    $if (a.is_empty || b.is_empty || (a.lo > a.hi) || (b.lo > b.hi)) {
+        $ret LlvmConstRange { lo: 0, hi: -1, is_empty: true };
+    }
+    $var: int64 lo <- algo_max_i64(a.lo, b.lo);
+    $var: int64 hi <- algo_min_i64(a.hi, b.hi);
+    $if (lo > hi) {
+        $ret LlvmConstRange { lo: 0, hi: -1, is_empty: true };
+    }
+    $ret LlvmConstRange { lo: lo, hi: hi, is_empty: false };
+}
+
+$fn: llvm_dag_topological_schedule(
+    n: uint64,
+    deps: &$list[AlgoEdge],
+    latencies: &$list[uint64]
+) -> Result[$list[uint64], GraphAlgoError] {
+    $if ((n == 0) || (latencies.len() != n)) {
+        $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[uint64]] fwd <- [];
+    $var: $list[$list[uint64]] rev <- [];
+    $match: _sca_build_cfg(n, deps, &mut fwd, &mut rev) {
+        Result[void, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[uint64], GraphAlgoError]::Err(e);
+        },
+        Result[void, GraphAlgoError]::Ok(_) => {}
+    }
+
+    # Kahn topological pass to validate DAG and compute critical-path heights
+    $var: $list[uint64] indeg <- [];
+    $var: $list[uint64] q <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 d <- rev[i].len();
+        indeg.push(d);
+        $if (d == 0) { q.push(i); }
+        i <- i + 1;
+    }
+    $var: $list[uint64] topo <- [];
+    $var: uint64 qi <- 0;
+    $while (qi < q.len()) {
+        $var: uint64 u <- q[qi];
+        qi <- qi + 1;
+        topo.push(u);
+        $var: uint64 ei <- 0;
+        $while (ei < fwd[u].len()) {
+            $var: uint64 v <- fwd[u][ei];
+            indeg[v] <- indeg[v] - 1;
+            $if (indeg[v] == 0) { q.push(v); }
+            ei <- ei + 1;
+        }
+    }
+    $if (topo.len() != n) {
+        $ret Result[$list[uint64], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_DAG);
+    }
+
+    # Bottom-up critical-path latency height from sinks
+    $var: $list[uint64] height <- _sca_fill_u64(n, 0);
+    $var: uint64 ti <- n;
+    $while (ti > 0) {
+        ti <- ti - 1;
+        $var: uint64 u <- topo[ti];
+        $var: uint64 max_succ <- 0;
+        $var: uint64 ei <- 0;
+        $while (ei < fwd[u].len()) {
+            $var: uint64 v <- fwd[u][ei];
+            $if (height[v] > max_succ) { max_succ <- height[v]; }
+            ei <- ei + 1;
+        }
+        height[u] <- latencies[u] + max_succ;
+    }
+
+    # Priority list scheduling: pick ready node with highest critical-path height (tie: smaller id)
+    $var: $list[uint64] rem_in <- [];
+    $var: $list[uint64] ready <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 d <- rev[i].len();
+        rem_in.push(d);
+        $if (d == 0) { ready.push(i); }
+        i <- i + 1;
+    }
+    $var: $list[uint64] sched <- [];
+    $while (ready.len() > 0) {
+        $var: uint64 best_pos <- 0;
+        $var: uint64 rj <- 1;
+        $while (rj < ready.len()) {
+            $var: uint64 ca <- ready[rj];
+            $var: uint64 cb <- ready[best_pos];
+            $if ((height[ca] > height[cb]) || ((height[ca] == height[cb]) && (ca < cb))) {
+                best_pos <- rj;
+            }
+            rj <- rj + 1;
+        }
+        $var: uint64 u <- ready[best_pos];
+        $var: uint64 last <- ready.len() - 1;
+        ready[best_pos] <- ready[last];
+        ready.pop();
+        sched.push(u);
+
+        $var: uint64 ei <- 0;
+        $while (ei < fwd[u].len()) {
+            $var: uint64 v <- fwd[u][ei];
+            rem_in[v] <- rem_in[v] - 1;
+            $if (rem_in[v] == 0) { ready.push(v); }
+            ei <- ei + 1;
+        }
+    }
+    $ret Result[$list[uint64], GraphAlgoError]::Ok(sched);
+}
+
+# ============================================================================
+# SECTION 3: EIGEN / LAPACK NUMERICAL KERNELS
+# ============================================================================
+
+$fn: eigen_householder_qr_solve(
+    a: &$list[float64],
+    b: &$list[float64],
+    m: uint64,
+    n: uint64
+) -> Result[$list[float64], AlgoError] {
+    $if ((m == 0) || (n == 0)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((m < n) || (a.len() != m * n) || (b.len() != m)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || !_sca_list_finite(b)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] r <- [];
+    $var: $list[float64] qty <- [];
+    $var: uint64 i <- 0;
+    $while (i < m * n) { r.push(a[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < m) { qty.push(b[i]); i <- i + 1; }
+
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: float64 norm2 <- 0.0;
+        $var: uint64 row <- k;
+        $while (row < m) {
+            $var: float64 val <- r[row * n + k];
+            norm2 <- norm2 + val * val;
+            row <- row + 1;
+        }
+        $var: float64 sigma <- _sca_sqrt(norm2);
+        $if (sigma <= ALGO_FLOAT_EPS) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $var: float64 x0 <- r[k * n + k];
+        $var: float64 signed_sigma <- sigma;
+        $if (x0 < 0.0) { signed_sigma <- -sigma; }
+        $var: float64 v0 <- x0 + signed_sigma;
+
+        $var: $list[float64] v <- [1.0];
+        $var: float64 v_norm2 <- 1.0;
+        row <- k + 1;
+        $while (row < m) {
+            $var: float64 vi <- r[row * n + k] / v0;
+            v.push(vi);
+            v_norm2 <- v_norm2 + vi * vi;
+            row <- row + 1;
+        }
+        $var: float64 beta <- 2.0 / v_norm2;
+
+        # Apply H_k = I - beta v v^T to remaining columns k..n-1
+        $var: uint64 col <- k;
+        $while (col < n) {
+            $var: float64 dot <- 0.0;
+            $var: uint64 t <- 0;
+            $while (k + t < m) {
+                dot <- dot + v[t] * r[(k + t) * n + col];
+                t <- t + 1;
+            }
+            $var: float64 scale <- beta * dot;
+            t <- 0;
+            $while (k + t < m) {
+                r[(k + t) * n + col] <- r[(k + t) * n + col] - scale * v[t];
+                t <- t + 1;
+            }
+            col <- col + 1;
+        }
+        # Apply H_k to rhs qty[k..m-1]
+        $var: float64 dot_b <- 0.0;
+        $var: uint64 tb <- 0;
+        $while (k + tb < m) {
+            dot_b <- dot_b + v[tb] * qty[k + tb];
+            tb <- tb + 1;
+        }
+        $var: float64 scale_b <- beta * dot_b;
+        tb <- 0;
+        $while (k + tb < m) {
+            qty[k + tb] <- qty[k + tb] - scale_b * v[tb];
+            tb <- tb + 1;
+        }
+        k <- k + 1;
+    }
+
+    $var: $list[float64] x <- _sca_fill_f64(n, 0.0);
+    $var: uint64 idx <- n;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $if (algo_abs_f64(r[idx * n + idx]) <= ALGO_FLOAT_EPS) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $var: float64 s <- qty[idx];
+        $var: uint64 c <- idx + 1;
+        $while (c < n) {
+            s <- s - r[idx * n + c] * x[c];
+            c <- c + 1;
+        }
+        x[idx] <- s / r[idx * n + idx];
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: eigen_ldlt_solve(a: &$list[float64], b: &$list[float64], n: uint64) -> Result[EigenLdltResult, AlgoError] {
+    $if (n == 0) {
+        $ret Result[EigenLdltResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((a.len() != n * n) || (b.len() != n)) {
+        $ret Result[EigenLdltResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || !_sca_list_finite(b)) {
+        $ret Result[EigenLdltResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] lmat <- _sca_fill_f64(n * n, 0.0);
+    $var: $list[float64] dvec <- _sca_fill_f64(n, 0.0);
+    $var: uint64 j <- 0;
+    $while (j < n) {
+        $var: float64 d_sum <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < j) {
+            $if (algo_abs_f64(a[j * n + k] - a[k * n + j]) > 1.0e-8) {
+                $ret Result[EigenLdltResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            $var: float64 ljk <- lmat[j * n + k];
+            d_sum <- d_sum + ljk * ljk * dvec[k];
+            k <- k + 1;
+        }
+        $var: float64 dj <- a[j * n + j] - d_sum;
+        $if (algo_abs_f64(dj) <= ALGO_FLOAT_EPS) {
+            $ret Result[EigenLdltResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        dvec[j] <- dj;
+        lmat[j * n + j] <- 1.0;
+
+        $var: uint64 i <- j + 1;
+        $while (i < n) {
+            $if (algo_abs_f64(a[i * n + j] - a[j * n + i]) > 1.0e-8) {
+                $ret Result[EigenLdltResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            $var: float64 sum <- 0.0;
+            k <- 0;
+            $while (k < j) {
+                sum <- sum + lmat[i * n + k] * lmat[j * n + k] * dvec[k];
+                k <- k + 1;
+            }
+            lmat[i * n + j] <- (a[i * n + j] - sum) / dj;
+            i <- i + 1;
+        }
+        j <- j + 1;
+    }
+
+    # Forward solve L y = b
+    $var: $list[float64] y <- _sca_fill_f64(n, 0.0);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 s <- b[i];
+        $var: uint64 k <- 0;
+        $while (k < i) {
+            s <- s - lmat[i * n + k] * y[k];
+            k <- k + 1;
+        }
+        y[i] <- s;
+        i <- i + 1;
+    }
+
+    # Backward solve L^T x = D^-1 y
+    $var: $list[float64] x <- _sca_fill_f64(n, 0.0);
+    $var: uint64 idx <- n;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        $var: float64 s <- y[idx] / dvec[idx];
+        $var: uint64 k <- idx + 1;
+        $while (k < n) {
+            s <- s - lmat[k * n + idx] * x[k];
+            k <- k + 1;
+        }
+        x[idx] <- s;
+    }
+
+    $ret Result[EigenLdltResult, AlgoError]::Ok(EigenLdltResult {
+        l: lmat,
+        d: dvec,
+        x: x
+    });
+}
+
+$fn: eigen_tridiagonal_thomas_solve(
+    sub: &$list[float64],
+    diag: &$list[float64],
+    sup: &$list[float64],
+    rhs: &$list[float64]
+) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- diag.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((rhs.len() != n) || (sub.len() != n - 1) || (sup.len() != n - 1)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(sub) || !_sca_list_finite(diag) || !_sca_list_finite(sup) || !_sca_list_finite(rhs)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (algo_abs_f64(diag[0]) <= ALGO_FLOAT_EPS) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $if (n == 1) {
+        $ret Result[$list[float64], AlgoError]::Ok([rhs[0] / diag[0]]);
+    }
+
+    $var: $list[float64] c_prime <- _sca_fill_f64(n - 1, 0.0);
+    $var: $list[float64] d_prime <- _sca_fill_f64(n, 0.0);
+    c_prime[0] <- sup[0] / diag[0];
+    d_prime[0] <- rhs[0] / diag[0];
+
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: float64 denom <- diag[i] - sub[i - 1] * c_prime[i - 1];
+        $if (algo_abs_f64(denom) <= ALGO_FLOAT_EPS) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $if (i < n - 1) {
+            c_prime[i] <- sup[i] / denom;
+        }
+        d_prime[i] <- (rhs[i] - sub[i - 1] * d_prime[i - 1]) / denom;
+        i <- i + 1;
+    }
+
+    $var: $list[float64] x <- _sca_fill_f64(n, 0.0);
+    x[n - 1] <- d_prime[n - 1];
+    $var: uint64 idx <- n - 1;
+    $while (idx > 0) {
+        idx <- idx - 1;
+        x[idx] <- d_prime[idx] - c_prime[idx] * x[idx + 1];
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(x);
+}
+
+$fn: eigen_conjugate_gradient(
+    a: &$list[float64],
+    b: &$list[float64],
+    n: uint64,
+    tol: float64 = 1.0e-10,
+    max_iter: uint32 = 1000
+) -> Result[EigenCgResult, AlgoError] {
+    $if (n == 0) {
+        $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((a.len() != n * n) || (b.len() != n)) {
+        $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || !_sca_list_finite(b) || !_sca_is_finite(tol) || (tol <= 0.0) || (max_iter == 0)) {
+        $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $while (j < n) {
+            $if (algo_abs_f64(a[i * n + j] - a[j * n + i]) > 1.0e-8) {
+                $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[float64] x <- _sca_fill_f64(n, 0.0);
+    $var: $list[float64] r <- [];
+    $var: $list[float64] p <- [];
+    i <- 0;
+    $while (i < n) { r.push(b[i]); p.push(b[i]); i <- i + 1; }
+    $var: float64 rsold <- _sca_dot(&r, &r);
+    $var: float64 norm_r <- _sca_sqrt(rsold);
+    $if (norm_r <= tol) {
+        $ret Result[EigenCgResult, AlgoError]::Ok(EigenCgResult {
+            x:             x,
+            residual_norm: norm_r,
+            iterations:    0,
+            converged:     true
+        });
+    }
+
+    $var: uint32 it <- 0;
+    $while (it < max_iter) {
+        it <- it + 1;
+        $var: $list[float64] ap <- _sca_matvec(a, &p, n, n);
+        $var: float64 pap <- _sca_dot(&p, &ap);
+        $if (pap <= 1.0e-30) {
+            $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $var: float64 alpha <- rsold / pap;
+        i <- 0;
+        $while (i < n) {
+            x[i] <- x[i] + alpha * p[i];
+            r[i] <- r[i] - alpha * ap[i];
+            i <- i + 1;
+        }
+        $var: float64 rsnew <- _sca_dot(&r, &r);
+        norm_r <- _sca_sqrt(rsnew);
+        $if (norm_r <= tol) {
+            $ret Result[EigenCgResult, AlgoError]::Ok(EigenCgResult {
+                x:             x,
+                residual_norm: norm_r,
+                iterations:    it,
+                converged:     true
+            });
+        }
+        $var: float64 beta <- rsnew / rsold;
+        i <- 0;
+        $while (i < n) {
+            p[i] <- r[i] + beta * p[i];
+            i <- i + 1;
+        }
+        rsold <- rsnew;
+        $if (((it as uint64) % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[EigenCgResult, AlgoError]::Ok(EigenCgResult {
+        x:             x,
+        residual_norm: norm_r,
+        iterations:    max_iter,
+        converged:     false
+    });
+}
+
+$fn: eigen_bicgstab_solve(
+    a: &$list[float64],
+    b: &$list[float64],
+    n: uint64,
+    tol: float64 = 1.0e-10,
+    max_iter: uint32 = 1000
+) -> Result[EigenCgResult, AlgoError] {
+    $if (n == 0) {
+        $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((a.len() != n * n) || (b.len() != n)) {
+        $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || !_sca_list_finite(b) || !_sca_is_finite(tol) || (tol <= 0.0) || (max_iter == 0)) {
+        $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] x <- _sca_fill_f64(n, 0.0);
+    $var: $list[float64] r <- [];
+    $var: $list[float64] r_hat <- [];
+    $var: $list[float64] v <- _sca_fill_f64(n, 0.0);
+    $var: $list[float64] p <- _sca_fill_f64(n, 0.0);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        r.push(b[i]);
+        r_hat.push(b[i]);
+        i <- i + 1;
+    }
+
+    $var: float64 r_norm <- _sca_sqrt(_sca_dot(&r, &r));
+    $if (r_norm <= tol) {
+        $ret Result[EigenCgResult, AlgoError]::Ok(EigenCgResult {
+            x: x, residual_norm: r_norm, iterations: 0, converged: true
+        });
+    }
+
+    $var: float64 rho <- 1.0;
+    $var: float64 alpha <- 1.0;
+    $var: float64 omega <- 1.0;
+    $var: uint32 it <- 0;
+    $while (it < max_iter) {
+        it <- it + 1;
+        $var: float64 rho_new <- _sca_dot(&r_hat, &r);
+        $if (algo_abs_f64(rho_new) <= 1.0e-30) {
+            $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        $var: float64 beta <- (rho_new / rho) * (alpha / omega);
+        i <- 0;
+        $while (i < n) {
+            p[i] <- r[i] + beta * (p[i] - omega * v[i]);
+            i <- i + 1;
+        }
+        v <- _sca_matvec(a, &p, n, n);
+        $var: float64 r_hat_v <- _sca_dot(&r_hat, &v);
+        $if (algo_abs_f64(r_hat_v) <= 1.0e-30) {
+            $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        alpha <- rho_new / r_hat_v;
+        $var: $list[float64] s <- _sca_fill_f64(n, 0.0);
+        i <- 0;
+        $while (i < n) {
+            s[i] <- r[i] - alpha * v[i];
+            i <- i + 1;
+        }
+        $var: float64 s_norm <- _sca_sqrt(_sca_dot(&s, &s));
+        $if (s_norm <= tol) {
+            i <- 0;
+            $while (i < n) { x[i] <- x[i] + alpha * p[i]; i <- i + 1; }
+            $ret Result[EigenCgResult, AlgoError]::Ok(EigenCgResult {
+                x: x, residual_norm: s_norm, iterations: it, converged: true
+            });
+        }
+        $var: $list[float64] t <- _sca_matvec(a, &s, n, n);
+        $var: float64 tt <- _sca_dot(&t, &t);
+        $if (tt <= 1.0e-30) {
+            $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        omega <- _sca_dot(&t, &s) / tt;
+        i <- 0;
+        $while (i < n) {
+            x[i] <- x[i] + alpha * p[i] + omega * s[i];
+            r[i] <- s[i] - omega * t[i];
+            i <- i + 1;
+        }
+        r_norm <- _sca_sqrt(_sca_dot(&r, &r));
+        $if (r_norm <= tol) {
+            $ret Result[EigenCgResult, AlgoError]::Ok(EigenCgResult {
+                x: x, residual_norm: r_norm, iterations: it, converged: true
+            });
+        }
+        $if (algo_abs_f64(omega) <= 1.0e-30) {
+            $ret Result[EigenCgResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        rho <- rho_new;
+        $if (((it as uint64) % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[EigenCgResult, AlgoError]::Ok(EigenCgResult {
+        x: x, residual_norm: r_norm, iterations: max_iter, converged: false
+    });
+}
+
+$fn: eigen_jacobi_svd_singular_values(
+    a: &$list[float64],
+    m: uint64,
+    n: uint64,
+    max_sweeps: uint32 = 64
+) -> Result[$list[float64], AlgoError] {
+    $if ((m == 0) || (n == 0)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != m * n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || (max_sweeps == 0)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    # Ensure rows >= cols by transposing if m < n
+    $var: uint64 rows <- m;
+    $var: uint64 cols <- n;
+    $var: bool transposed <- false;
+    $if (m < n) {
+        rows <- n;
+        cols <- m;
+        transposed <- true;
+    }
+
+    $var: $list[float64] mat <- [];
+    $var: uint64 r <- 0;
+    $while (r < rows) {
+        $var: uint64 c <- 0;
+        $while (c < cols) {
+            $if (transposed) {
+                mat.push(a[c * n + r]);
+            } $else {
+                mat.push(a[r * n + c]);
+            }
+            c <- c + 1;
+        }
+        r <- r + 1;
+    }
+
+    # One-sided Jacobi sweeps orthogonalizing columns of mat (rows x cols)
+    $var: uint32 sweep <- 0;
+    $while (sweep < max_sweeps) {
+        $var: bool rotated <- false;
+        $var: uint64 p <- 0;
+        $while (p + 1 < cols) {
+            $var: uint64 q <- p + 1;
+            $while (q < cols) {
+                $var: float64 app <- 0.0;
+                $var: float64 aqq <- 0.0;
+                $var: float64 apq <- 0.0;
+                r <- 0;
+                $while (r < rows) {
+                    $var: float64 vp <- mat[r * cols + p];
+                    $var: float64 vq <- mat[r * cols + q];
+                    app <- app + vp * vp;
+                    aqq <- aqq + vq * vq;
+                    apq <- apq + vp * vq;
+                    r <- r + 1;
+                }
+                $var: float64 thresh <- 1.0e-14 * _sca_sqrt(app * aqq);
+                $if (algo_abs_f64(apq) > thresh) {
+                    rotated <- true;
+                    $var: float64 tau <- (aqq - app) / (2.0 * apq);
+                    $var: float64 t <- 0.0;
+                    $if (tau >= 0.0) {
+                        t <- 1.0 / (tau + _sca_sqrt(1.0 + tau * tau));
+                    } $else {
+                        t <- -1.0 / (-tau + _sca_sqrt(1.0 + tau * tau));
+                    }
+                    $var: float64 c <- 1.0 / _sca_sqrt(1.0 + t * t);
+                    $var: float64 s <- t * c;
+                    r <- 0;
+                    $while (r < rows) {
+                        $var: float64 vp <- mat[r * cols + p];
+                        $var: float64 vq <- mat[r * cols + q];
+                        mat[r * cols + p] <- c * vp - s * vq;
+                        mat[r * cols + q] <- s * vp + c * vq;
+                        r <- r + 1;
+                    }
+                }
+                q <- q + 1;
+            }
+            p <- p + 1;
+        }
+        $if (!rotated) { $break; }
+        sweep <- sweep + 1;
+        $if (((sweep as uint64) % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    $var: $list[float64] sv <- [];
+    $var: uint64 c <- 0;
+    $while (c < cols) {
+        $var: float64 n2 <- 0.0;
+        r <- 0;
+        $while (r < rows) {
+            $var: float64 val <- mat[r * cols + c];
+            n2 <- n2 + val * val;
+            r <- r + 1;
+        }
+        sv.push(_sca_sqrt(n2));
+        c <- c + 1;
+    }
+
+    # Sort singular values descending
+    $var: uint64 i <- 1;
+    $while (i < sv.len()) {
+        $var: float64 key <- sv[i];
+        $var: uint64 j <- i;
+        $while ((j > 0) && (sv[j - 1] < key)) {
+            sv[j] <- sv[j - 1];
+            j <- j - 1;
+        }
+        sv[j] <- key;
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(sv);
+}
+
+$fn: eigen_inverse_power_iteration(
+    a: &$list[float64],
+    n: uint64,
+    shift: float64,
+    tol: float64 = 1.0e-10,
+    max_iter: uint32 = 200
+) -> Result[EigenRayleighResult, AlgoError] {
+    $if (n == 0) {
+        $ret Result[EigenRayleighResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != n * n) {
+        $ret Result[EigenRayleighResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || !_sca_is_finite(shift) || !_sca_is_finite(tol) || (tol <= 0.0) || (max_iter == 0)) {
+        $ret Result[EigenRayleighResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[float64] shifted <- [];
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            $var: float64 v <- a[r * n + c];
+            $if (r == c) { v <- v - shift; }
+            shifted.push(v);
+            c <- c + 1;
+        }
+        r <- r + 1;
+    }
+
+    # Normalized initial vector
+    $var: $list[float64] vec <- [];
+    $var: float64 init_n2 <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 val <- 1.0 + 0.1 * (i as float64);
+        vec.push(val);
+        init_n2 <- init_n2 + val * val;
+        i <- i + 1;
+    }
+    $var: float64 inv_init <- 1.0 / _sca_sqrt(init_n2);
+    i <- 0;
+    $while (i < n) { vec[i] <- vec[i] * inv_init; i <- i + 1; }
+
+    $var: float64 lambda <- shift;
+    $var: uint32 it <- 0;
+    $while (it < max_iter) {
+        it <- it + 1;
+        $var: $list[float64] w <- [];
+        $match: _sca_lu_solve(&shifted, &vec, n) {
+            Result[$list[float64], AlgoError]::Err(e) => {
+                $ret Result[EigenRayleighResult, AlgoError]::Err(e);
+            },
+            Result[$list[float64], AlgoError]::Ok(sol) => { w <- sol; }
+        }
+        $var: float64 w_norm <- _sca_sqrt(_sca_dot(&w, &w));
+        $if (w_norm <= ALGO_FLOAT_EPS) {
+            $ret Result[EigenRayleighResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        i <- 0;
+        $while (i < n) { vec[i] <- w[i] / w_norm; i <- i + 1; }
+
+        $var: $list[float64] av <- _sca_matvec(a, &vec, n, n);
+        lambda <- _sca_dot(&vec, &av);
+        $var: float64 res2 <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 diff <- av[i] - lambda * vec[i];
+            res2 <- res2 + diff * diff;
+            i <- i + 1;
+        }
+        $if (_sca_sqrt(res2) <= tol) {
+            $ret Result[EigenRayleighResult, AlgoError]::Ok(EigenRayleighResult {
+                eigenvalue:  lambda,
+                eigenvector: vec,
+                iterations:  it,
+                converged:   true
+            });
+        }
+    }
+    $ret Result[EigenRayleighResult, AlgoError]::Ok(EigenRayleighResult {
+        eigenvalue:  lambda,
+        eigenvector: vec,
+        iterations:  max_iter,
+        converged:   false
+    });
+}
+
+$fn: eigen_rayleigh_quotient_iter(
+    a: &$list[float64],
+    v0: &$list[float64],
+    n: uint64,
+    tol: float64 = 1.0e-11,
+    max_iter: uint32 = 50
+) -> Result[EigenRayleighResult, AlgoError] {
+    $if (n == 0) {
+        $ret Result[EigenRayleighResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((a.len() != n * n) || (v0.len() != n)) {
+        $ret Result[EigenRayleighResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || !_sca_list_finite(v0) || !_sca_is_finite(tol) || (tol <= 0.0) || (max_iter == 0)) {
+        $ret Result[EigenRayleighResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 n0 <- _sca_sqrt(_sca_dot(v0, v0));
+    $if (n0 <= ALGO_FLOAT_EPS) {
+        $ret Result[EigenRayleighResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] v <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { v.push(v0[i] / n0); i <- i + 1; }
+
+    $var: $list[float64] av <- _sca_matvec(a, &v, n, n);
+    $var: float64 mu <- _sca_dot(&v, &av);
+    $var: uint32 it <- 0;
+    $while (it < max_iter) {
+        $var: float64 res2 <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 diff <- av[i] - mu * v[i];
+            res2 <- res2 + diff * diff;
+            i <- i + 1;
+        }
+        $if (_sca_sqrt(res2) <= tol) {
+            $ret Result[EigenRayleighResult, AlgoError]::Ok(EigenRayleighResult {
+                eigenvalue:  mu,
+                eigenvector: v,
+                iterations:  it,
+                converged:   true
+            });
+        }
+        it <- it + 1;
+        $var: $list[float64] shifted <- [];
+        $var: uint64 r <- 0;
+        $while (r < n) {
+            $var: uint64 c <- 0;
+            $while (c < n) {
+                $var: float64 val <- a[r * n + c];
+                $if (r == c) { val <- val - mu; }
+                shifted.push(val);
+                c <- c + 1;
+            }
+            r <- r + 1;
+        }
+        $var: $list[float64] w <- [];
+        $match: _sca_lu_solve(&shifted, &v, n) {
+            Result[$list[float64], AlgoError]::Err(_) => {
+                # Exact eigenvalue reached within machine tolerance
+                $ret Result[EigenRayleighResult, AlgoError]::Ok(EigenRayleighResult {
+                    eigenvalue:  mu,
+                    eigenvector: v,
+                    iterations:  it,
+                    converged:   true
+                });
+            },
+            Result[$list[float64], AlgoError]::Ok(sol) => { w <- sol; }
+        }
+        $var: float64 wn <- _sca_sqrt(_sca_dot(&w, &w));
+        $if (wn <= ALGO_FLOAT_EPS) { $break; }
+        i <- 0;
+        $while (i < n) { v[i] <- w[i] / wn; i <- i + 1; }
+        av <- _sca_matvec(a, &v, n, n);
+        mu <- _sca_dot(&v, &av);
+    }
+    $ret Result[EigenRayleighResult, AlgoError]::Ok(EigenRayleighResult {
+        eigenvalue:  mu,
+        eigenvector: v,
+        iterations:  max_iter,
+        converged:   false
+    });
+}
+
+$fn: eigen_lanczos_tridiag(
+    a: &$list[float64],
+    v0: &$list[float64],
+    n: uint64,
+    steps: uint32
+) -> Result[EigenLanczosResult, AlgoError] {
+    $if ((n == 0) || (steps == 0)) {
+        $ret Result[EigenLanczosResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((a.len() != n * n) || (v0.len() != n)) {
+        $ret Result[EigenLanczosResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || !_sca_list_finite(v0)) {
+        $ret Result[EigenLanczosResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 n0 <- _sca_sqrt(_sca_dot(v0, v0));
+    $if (n0 <= ALGO_FLOAT_EPS) {
+        $ret Result[EigenLanczosResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: uint64 m_steps <- algo_min_u64(n, steps as uint64);
+    $var: $list[float64] alpha <- [];
+    $var: $list[float64] beta <- [];
+    $var: $list[float64] q_basis <- [];
+
+    $var: uint64 i <- 0;
+    $while (i < n) { q_basis.push(v0[i] / n0); i <- i + 1; }
+
+    $var: uint64 j <- 0;
+    $while (j < m_steps) {
+        $var: $list[float64] qj <- [];
+        i <- 0;
+        $while (i < n) { qj.push(q_basis[j * n + i]); i <- i + 1; }
+
+        $var: $list[float64] w <- _sca_matvec(a, &qj, n, n);
+        $var: float64 aj <- _sca_dot(&qj, &w);
+        alpha.push(aj);
+
+        $if (j + 1 >= m_steps) { $break; }
+
+        # Full reorthogonalization (modified Gram-Schmidt) for numerical stability
+        $var: uint64 p <- 0;
+        $while (p <= j) {
+            $var: float64 dot_p <- 0.0;
+            i <- 0;
+            $while (i < n) { dot_p <- dot_p + w[i] * q_basis[p * n + i]; i <- i + 1; }
+            i <- 0;
+            $while (i < n) { w[i] <- w[i] - dot_p * q_basis[p * n + i]; i <- i + 1; }
+            p <- p + 1;
+        }
+        $var: float64 bj <- _sca_sqrt(_sca_dot(&w, &w));
+        $if (bj <= 1.0e-13) { $break; }
+        beta.push(bj);
+        i <- 0;
+        $while (i < n) { q_basis.push(w[i] / bj); i <- i + 1; }
+        j <- j + 1;
+    }
+
+    $ret Result[EigenLanczosResult, AlgoError]::Ok(EigenLanczosResult {
+        alpha:   alpha,
+        beta:    beta,
+        q_basis: q_basis
+    });
+}
+
+$fn: eigen_gram_matrix(a: &$list[float64], m: uint64, n: uint64) -> Result[$list[float64], AlgoError] {
+    $if ((m == 0) || (n == 0)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (a.len() != m * n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] g <- _sca_fill_f64(n * n, 0.0);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i;
+        $while (j < n) {
+            $var: float64 sum <- 0.0;
+            $var: uint64 r <- 0;
+            $while (r < m) {
+                sum <- sum + a[r * n + i] * a[r * n + j];
+                r <- r + 1;
+            }
+            g[i * n + j] <- sum;
+            g[j * n + i] <- sum;
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(g);
+}
+
+$fn: eigen_frobenius_norm(a: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- a.len();
+    $if (n == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_sca_list_finite(a)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    # Scaled sum of squares to prevent overflow/underflow
+    $var: float64 max_abs <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 av <- algo_abs_f64(a[i]);
+        $if (av > max_abs) { max_abs <- av; }
+        i <- i + 1;
+    }
+    $if (max_abs == 0.0) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $var: float64 ssq <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        $var: float64 r <- a[i] / max_abs;
+        ssq <- ssq + r * r;
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(max_abs * _sca_sqrt(ssq));
+}
+
+$fn: eigen_condition_number_2x2(
+    a00: float64,
+    a01: float64,
+    a10: float64,
+    a11: float64
+) -> Result[float64, AlgoError] {
+    $if (!_sca_is_finite(a00) || !_sca_is_finite(a01) || !_sca_is_finite(a10) || !_sca_is_finite(a11)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 g00 <- a00 * a00 + a10 * a10;
+    $var: float64 g11 <- a01 * a01 + a11 * a11;
+    $var: float64 g01 <- a00 * a01 + a10 * a11;
+    $var: float64 trace <- g00 + g11;
+    $var: float64 diff <- g00 - g11;
+    $var: float64 disc <- _sca_sqrt(diff * diff + 4.0 * g01 * g01);
+    $var: float64 lam_max <- 0.5 * (trace + disc);
+    $var: float64 lam_min <- 0.5 * (trace - disc);
+    $if ((lam_min <= 1.0e-30) || (lam_max <= 0.0)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: float64 s_max <- _sca_sqrt(lam_max);
+    $var: float64 s_min <- _sca_sqrt(lam_min);
+    $if (s_min <= 1.0e-15 * s_max) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $ret Result[float64, AlgoError]::Ok(s_max / s_min);
+}
+
+# ============================================================================
+# SECTION 4: FAISS VECTOR SEARCH & QUANTIZATION
+# ============================================================================
+
+$fn: faiss_l2_sqr_batch(
+    query: &$list[float64],
+    db: &$list[float64],
+    n_db: uint64,
+    dim: uint64
+) -> Result[$list[float64], AlgoError] {
+    $if (dim == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((query.len() != dim) || (db.len() != n_db * dim)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(query) || !_sca_list_finite(db)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] dists <- [];
+    $var: uint64 i <- 0;
+    $while (i < n_db) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 base <- i * dim;
+        $var: uint64 d <- 0;
+        $while (d < dim) {
+            $var: float64 diff <- query[d] - db[base + d];
+            acc <- acc + diff * diff;
+            d <- d + 1;
+        }
+        dists.push(acc);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(dists);
+}
+
+$fn: faiss_inner_product_batch(
+    query: &$list[float64],
+    db: &$list[float64],
+    n_db: uint64,
+    dim: uint64
+) -> Result[$list[float64], AlgoError] {
+    $if (dim == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((query.len() != dim) || (db.len() != n_db * dim)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(query) || !_sca_list_finite(db)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] dots <- [];
+    $var: uint64 i <- 0;
+    $while (i < n_db) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 base <- i * dim;
+        $var: uint64 d <- 0;
+        $while (d < dim) {
+            acc <- acc + query[d] * db[base + d];
+            d <- d + 1;
+        }
+        dots.push(acc);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(dots);
+}
+
+$fn: faiss_cosine_topk(
+    query: &$list[float64],
+    db: &$list[float64],
+    n_db: uint64,
+    dim: uint64,
+    k: uint64
+) -> Result[$list[FaissTopKHit], AlgoError] {
+    $if ((dim == 0) || (n_db == 0) || (k == 0)) {
+        $ret Result[$list[FaissTopKHit], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((query.len() != dim) || (db.len() != n_db * dim)) {
+        $ret Result[$list[FaissTopKHit], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(query) || !_sca_list_finite(db)) {
+        $ret Result[$list[FaissTopKHit], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 q_norm <- _sca_sqrt(_sca_dot(query, query));
+    $var: $list[FaissTopKHit] hits <- [];
+    $var: uint64 i <- 0;
+    $while (i < n_db) {
+        $var: float64 dot <- 0.0;
+        $var: float64 x2 <- 0.0;
+        $var: uint64 base <- i * dim;
+        $var: uint64 d <- 0;
+        $while (d < dim) {
+            $var: float64 xv <- db[base + d];
+            dot <- dot + query[d] * xv;
+            x2 <- x2 + xv * xv;
+            d <- d + 1;
+        }
+        $var: float64 denom <- q_norm * _sca_sqrt(x2);
+        $var: float64 sim <- 0.0;
+        $if (denom > 1.0e-15) { sim <- algo_clamp_f64(dot / denom, -1.0, 1.0); }
+        hits.push(FaissTopKHit { id: i, score: sim });
+        i <- i + 1;
+    }
+
+    # Sort descending by score (ties broken by smaller id)
+    i <- 1;
+    $while (i < hits.len()) {
+        $var: FaissTopKHit key <- hits[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: FaissTopKHit prev <- hits[j - 1];
+            $var: bool move <- (prev.score < key.score) || ((prev.score == key.score) && (prev.id > key.id));
+            $if (!move) { $break; }
+            hits[j] <- prev;
+            j <- j - 1;
+        }
+        hits[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: uint64 out_k <- algo_min_u64(k, hits.len());
+    $var: $list[FaissTopKHit] top <- [];
+    i <- 0;
+    $while (i < out_k) { top.push(hits[i]); i <- i + 1; }
+    $ret Result[$list[FaissTopKHit], AlgoError]::Ok(top);
+}
+
+$fn: faiss_kmeans_lloyd_1d(
+    vals: &$list[float64],
+    k: uint64,
+    max_iter: uint32 = 50
+) -> Result[FaissKMeans1DResult, AlgoError] {
+    $var: uint64 n <- vals.len();
+    $if (n == 0) {
+        $ret Result[FaissKMeans1DResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if ((k == 0) || (k > n) || (max_iter == 0) || !_sca_list_finite(vals)) {
+        $ret Result[FaissKMeans1DResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    # Quantile initialization from sorted values
+    $var: $list[float64] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { sorted.push(vals[i]); i <- i + 1; }
+    i <- 1;
+    $while (i < n) {
+        $var: float64 kv <- sorted[i];
+        $var: uint64 j <- i;
+        $while ((j > 0) && (sorted[j - 1] > kv)) { sorted[j] <- sorted[j - 1]; j <- j - 1; }
+        sorted[j] <- kv;
+        i <- i + 1;
+    }
+
+    $var: $list[float64] centroids <- [];
+    $var: uint64 c <- 0;
+    $while (c < k) {
+        $var: uint64 idx <- ((2 * c + 1) * n) / (2 * k);
+        $if (idx >= n) { idx <- n - 1; }
+        centroids.push(sorted[idx]);
+        c <- c + 1;
+    }
+
+    $var: $list[uint64] assign <- _sca_fill_u64(n, 0);
+    $var: float64 inertia <- 0.0;
+    $var: uint32 it <- 0;
+    $while (it < max_iter) {
+        it <- it + 1;
+        $var: bool changed <- false;
+        inertia <- 0.0;
+        $var: $list[float64] sums <- _sca_fill_f64(k, 0.0);
+        $var: $list[uint64] counts <- _sca_fill_u64(k, 0);
+
+        i <- 0;
+        $while (i < n) {
+            $var: float64 x <- vals[i];
+            $var: uint64 best_c <- 0;
+            $var: float64 best_d2 <- (x - centroids[0]) * (x - centroids[0]);
+            c <- 1;
+            $while (c < k) {
+                $var: float64 d2 <- (x - centroids[c]) * (x - centroids[c]);
+                $if (d2 < best_d2) {
+                    best_d2 <- d2;
+                    best_c <- c;
+                }
+                c <- c + 1;
+            }
+            $if (assign[i] != best_c) { changed <- true; }
+            assign[i] <- best_c;
+            inertia <- inertia + best_d2;
+            sums[best_c] <- sums[best_c] + x;
+            counts[best_c] <- counts[best_c] + 1;
+            i <- i + 1;
+        }
+
+        c <- 0;
+        $while (c < k) {
+            $if (counts[c] > 0) {
+                centroids[c] <- sums[c] / (counts[c] as float64);
+            } $else {
+                # Split farthest point into empty cluster
+                $var: uint64 far_i <- 0;
+                $var: float64 far_d2 <- -1.0;
+                i <- 0;
+                $while (i < n) {
+                    $var: float64 dc <- vals[i] - centroids[assign[i]];
+                    $var: float64 d2 <- dc * dc;
+                    $if (d2 > far_d2) { far_d2 <- d2; far_i <- i; }
+                    i <- i + 1;
+                }
+                centroids[c] <- vals[far_i];
+            }
+            c <- c + 1;
+        }
+        $if (!changed) { $break; }
+    }
+
+    $ret Result[FaissKMeans1DResult, AlgoError]::Ok(FaissKMeans1DResult {
+        centroids:   centroids,
+        assignments: assign,
+        inertia:     inertia,
+        iterations:  it
+    });
+}
+
+$fn: faiss_scalar_quantizer_encode_u8(
+    vals: &$list[float64],
+    vmin: float64,
+    vmax: float64
+) -> Result[$list[uint8], AlgoError] {
+    $if (vals.len() == 0) {
+        $ret Result[$list[uint8], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_sca_list_finite(vals) || !_sca_is_finite(vmin) || !_sca_is_finite(vmax) || (vmax <= vmin)) {
+        $ret Result[$list[uint8], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 inv_span <- 255.0 / (vmax - vmin);
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < vals.len()) {
+        $var: float64 clamped <- algo_clamp_f64(vals[i], vmin, vmax);
+        $var: float64 scaled <- (clamped - vmin) * inv_span + 0.5;
+        $var: int64 q <- scaled as int64;
+        $if (q < 0) { q <- 0; }
+        $if (q > 255) { q <- 255; }
+        out.push(q as uint8);
+        i <- i + 1;
+    }
+    $ret Result[$list[uint8], AlgoError]::Ok(out);
+}
+
+$fn: faiss_scalar_quantizer_decode_u8(
+    codes: &$list[uint8],
+    vmin: float64,
+    vmax: float64
+) -> Result[$list[float64], AlgoError] {
+    $if (codes.len() == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_sca_is_finite(vmin) || !_sca_is_finite(vmax) || (vmax <= vmin)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 step <- (vmax - vmin) / 255.0;
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < codes.len()) {
+        out.push(vmin + (codes[i] as float64) * step);
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: faiss_pq_codebook_assign(
+    vecs: &$list[float64],
+    n_vecs: uint64,
+    dim: uint64,
+    codebooks: &$list[float64],
+    m_sub: uint64,
+    k_sub: uint64
+) -> Result[$list[uint64], AlgoError] {
+    $if ((n_vecs == 0) || (dim == 0) || (m_sub == 0) || (k_sub == 0) || ((dim % m_sub) != 0)) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 sub_dim <- dim / m_sub;
+    $if ((vecs.len() != n_vecs * dim) || (codebooks.len() != m_sub * k_sub * sub_dim)) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(vecs) || !_sca_list_finite(codebooks)) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[uint64] codes <- [];
+    $var: uint64 vi <- 0;
+    $while (vi < n_vecs) {
+        $var: uint64 mi <- 0;
+        $while (mi < m_sub) {
+            $var: uint64 v_off <- vi * dim + mi * sub_dim;
+            $var: uint64 cb_off <- mi * k_sub * sub_dim;
+            $var: uint64 best_c <- 0;
+            $var: float64 best_d2 <- ALGO_INF_F64;
+            $var: uint64 ci <- 0;
+            $while (ci < k_sub) {
+                $var: uint64 c_off <- cb_off + ci * sub_dim;
+                $var: float64 d2 <- 0.0;
+                $var: uint64 d <- 0;
+                $while (d < sub_dim) {
+                    $var: float64 diff <- vecs[v_off + d] - codebooks[c_off + d];
+                    d2 <- d2 + diff * diff;
+                    d <- d + 1;
+                }
+                $if (d2 < best_d2) {
+                    best_d2 <- d2;
+                    best_c <- ci;
+                }
+                ci <- ci + 1;
+            }
+            codes.push(best_c);
+            mi <- mi + 1;
+        }
+        vi <- vi + 1;
+        $if ((vi % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(codes);
+}
+
+$fn: faiss_ivf_inverted_scan(
+    query: &$list[float64],
+    centroids: &$list[float64],
+    n_lists: uint64,
+    dim: uint64,
+    list_ids: &$list[$list[uint64]],
+    db: &$list[float64],
+    n_db: uint64,
+    nprobe: uint64,
+    top_k: uint64
+) -> Result[$list[FaissTopKHit], AlgoError] {
+    $if ((dim == 0) || (n_lists == 0) || (nprobe == 0) || (top_k == 0)) {
+        $ret Result[$list[FaissTopKHit], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((query.len() != dim) || (centroids.len() != n_lists * dim) || (list_ids.len() != n_lists) || (db.len() != n_db * dim)) {
+        $ret Result[$list[FaissTopKHit], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(query) || !_sca_list_finite(centroids) || !_sca_list_finite(db)) {
+        $ret Result[$list[FaissTopKHit], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    # Coarse quantization: rank inverted lists by distance from query to centroid
+    $var: $list[FaissTopKHit] coarse <- [];
+    $var: uint64 li <- 0;
+    $while (li < n_lists) {
+        $var: float64 d2 <- 0.0;
+        $var: uint64 base <- li * dim;
+        $var: uint64 d <- 0;
+        $while (d < dim) {
+            $var: float64 diff <- query[d] - centroids[base + d];
+            d2 <- d2 + diff * diff;
+            d <- d + 1;
+        }
+        coarse.push(FaissTopKHit { id: li, score: d2 });
+        li <- li + 1;
+    }
+    $var: uint64 i <- 1;
+    $while (i < coarse.len()) {
+        $var: FaissTopKHit key <- coarse[i];
+        $var: uint64 j <- i;
+        $while ((j > 0) && (coarse[j - 1].score > key.score)) {
+            coarse[j] <- coarse[j - 1];
+            j <- j - 1;
+        }
+        coarse[j] <- key;
+        i <- i + 1;
+    }
+
+    # Fine scan across nearest min(nprobe, n_lists) inverted lists
+    $var: uint64 probes <- algo_min_u64(nprobe, n_lists);
+    $var: $list[FaissTopKHit] cands <- [];
+    $var: uint64 pi <- 0;
+    $while (pi < probes) {
+        $var: uint64 lid <- coarse[pi].id;
+        $var: uint64 idx <- 0;
+        $while (idx < list_ids[lid].len()) {
+            $var: uint64 doc <- list_ids[lid][idx];
+            $if (doc >= n_db) {
+                $ret Result[$list[FaissTopKHit], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            $var: float64 d2 <- 0.0;
+            $var: uint64 base <- doc * dim;
+            $var: uint64 d <- 0;
+            $while (d < dim) {
+                $var: float64 diff <- query[d] - db[base + d];
+                d2 <- d2 + diff * diff;
+                d <- d + 1;
+            }
+            cands.push(FaissTopKHit { id: doc, score: d2 });
+            idx <- idx + 1;
+        }
+        pi <- pi + 1;
+    }
+
+    i <- 1;
+    $while (i < cands.len()) {
+        $var: FaissTopKHit key <- cands[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: FaissTopKHit prev <- cands[j - 1];
+            $var: bool move <- (prev.score > key.score) || ((prev.score == key.score) && (prev.id > key.id));
+            $if (!move) { $break; }
+            cands[j] <- prev;
+            j <- j - 1;
+        }
+        cands[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: uint64 keep <- algo_min_u64(top_k, cands.len());
+    $var: $list[FaissTopKHit] out <- [];
+    i <- 0;
+    $while (i < keep) { out.push(cands[i]); i <- i + 1; }
+    $ret Result[$list[FaissTopKHit], AlgoError]::Ok(out);
+}
+
+$fn: faiss_hnsw_greedy_hop(
+    query: &$list[float64],
+    db: &$list[float64],
+    n_db: uint64,
+    dim: uint64,
+    adj: &$list[$list[uint64]],
+    entry: uint64
+) -> Result[FaissTopKHit, AlgoError] {
+    $if ((n_db == 0) || (dim == 0) || (entry >= n_db)) {
+        $ret Result[FaissTopKHit, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((query.len() != dim) || (db.len() != n_db * dim) || (adj.len() != n_db)) {
+        $ret Result[FaissTopKHit, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(query) || !_sca_list_finite(db)) {
+        $ret Result[FaissTopKHit, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: uint64 cur <- entry;
+    $var: float64 cur_d2 <- 0.0;
+    $var: uint64 d <- 0;
+    $while (d < dim) {
+        $var: float64 diff <- query[d] - db[cur * dim + d];
+        cur_d2 <- cur_d2 + diff * diff;
+        d <- d + 1;
+    }
+
+    $var: uint64 steps <- 0;
+    $while (steps < n_db) {
+        steps <- steps + 1;
+        $var: uint64 best_nb <- cur;
+        $var: float64 best_d2 <- cur_d2;
+        $var: uint64 ni <- 0;
+        $while (ni < adj[cur].len()) {
+            $var: uint64 nb <- adj[cur][ni];
+            $if (nb >= n_db) {
+                $ret Result[FaissTopKHit, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            $var: float64 d2 <- 0.0;
+            d <- 0;
+            $while (d < dim) {
+                $var: float64 diff <- query[d] - db[nb * dim + d];
+                d2 <- d2 + diff * diff;
+                d <- d + 1;
+            }
+            $if (d2 < best_d2) {
+                best_d2 <- d2;
+                best_nb <- nb;
+            }
+            ni <- ni + 1;
+        }
+        $if (best_nb == cur) { $break; }
+        cur <- best_nb;
+        cur_d2 <- best_d2;
+    }
+    $ret Result[FaissTopKHit, AlgoError]::Ok(FaissTopKHit { id: cur, score: cur_d2 });
+}
+
+# ============================================================================
+# SECTION 5: OPENCV / ZSTD / LZ4 / HIGHWAY SIMD / DUCKDB EXECUTION
+# ============================================================================
+
+$fn: opencv_sobel_1d_horizontal(row: &$list[float64]) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- row.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_sca_list_finite(row)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 l <- _sca_reflect_101((i as int64) - 1, n);
+        $var: uint64 r <- _sca_reflect_101((i as int64) + 1, n);
+        out.push(row[r] - row[l]);
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: opencv_gaussian_blur_1d(
+    signal: &$list[float64],
+    sigma: float64,
+    radius: uint64
+) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- signal.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_sca_list_finite(signal) || !_sca_is_finite(sigma) || (sigma <= 0.0)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] kernel <- [];
+    $var: float64 inv_2s2 <- 1.0 / (2.0 * sigma * sigma);
+    $var: float64 k_sum <- 0.0;
+    $var: int64 r_i <- radius as int64;
+    $var: int64 k <- -r_i;
+    $while (k <= r_i) {
+        $var: float64 kf <- k as float64;
+        $var: float64 w <- _sca_exp(-(kf * kf) * inv_2s2);
+        kernel.push(w);
+        k_sum <- k_sum + w;
+        k <- k + 1;
+    }
+    $var: uint64 ki <- 0;
+    $while (ki < kernel.len()) { kernel[ki] <- kernel[ki] / k_sum; ki <- ki + 1; }
+
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 acc <- 0.0;
+        k <- -r_i;
+        ki <- 0;
+        $while (k <= r_i) {
+            $var: uint64 pos <- _sca_reflect_101((i as int64) + k, n);
+            acc <- acc + kernel[ki] * signal[pos];
+            k <- k + 1;
+            ki <- ki + 1;
+        }
+        out.push(acc);
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: opencv_otsu_threshold_hist(hist: &$list[uint64]) -> Result[uint64, AlgoError] {
+    $var: uint64 n <- hist.len();
+    $if (n < 2) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 total <- 0.0;
+    $var: float64 sum_all <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 cnt <- hist[i] as float64;
+        total <- total + cnt;
+        sum_all <- sum_all + (i as float64) * cnt;
+        i <- i + 1;
+    }
+    $if (total <= 0.0) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+
+    $var: float64 sum_bg <- 0.0;
+    $var: float64 w_bg <- 0.0;
+    $var: float64 best_var <- -1.0;
+    $var: uint64 best_t <- 0;
+
+    $var: uint64 t <- 0;
+    $while (t + 1 < n) {
+        $var: float64 h_t <- hist[t] as float64;
+        w_bg <- w_bg + h_t;
+        sum_bg <- sum_bg + (t as float64) * h_t;
+        $var: float64 w_fg <- total - w_bg;
+        $if ((w_bg > 0.0) && (w_fg > 0.0)) {
+            $var: float64 m_bg <- sum_bg / w_bg;
+            $var: float64 m_fg <- (sum_all - sum_bg) / w_fg;
+            $var: float64 diff <- m_bg - m_fg;
+            $var: float64 between_var <- w_bg * w_fg * diff * diff;
+            $if (between_var > best_var) {
+                best_var <- between_var;
+                best_t <- t;
+            }
+        }
+        t <- t + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(best_t);
+}
+
+$fn: opencv_connected_components_1d(mask: &$list[uint8]) -> $list[uint32] {
+    $var: $list[uint32] labels <- [];
+    $var: uint32 cur_label <- 0;
+    $var: bool in_run <- false;
+    $var: uint64 i <- 0;
+    $while (i < mask.len()) {
+        $if (mask[i] != 0) {
+            $if (!in_run) {
+                cur_label <- cur_label + 1;
+                in_run <- true;
+            }
+            labels.push(cur_label);
+        } $else {
+            in_run <- false;
+            labels.push(0);
+        }
+        i <- i + 1;
+    }
+    $ret labels;
+}
+
+$fn: opencv_integral_image_1d(vals: &$list[float64]) -> Result[$list[float64], AlgoError] {
+    $if (!_sca_list_finite(vals)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] out <- [0.0];
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < vals.len()) {
+        acc <- acc + vals[i];
+        out.push(acc);
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: opencv_iou_bbox(a: OpenCvBBox, b: OpenCvBBox) -> float64 {
+    $if ((a.x2 <= a.x1) || (a.y2 <= a.y1) || (b.x2 <= b.x1) || (b.y2 <= b.y1)) {
+        $ret 0.0;
+    }
+    $var: float64 ix1 <- algo_max_f64(a.x1, b.x1);
+    $var: float64 iy1 <- algo_max_f64(a.y1, b.y1);
+    $var: float64 ix2 <- algo_min_f64(a.x2, b.x2);
+    $var: float64 iy2 <- algo_min_f64(a.y2, b.y2);
+    $var: float64 iw <- algo_max_f64(0.0, ix2 - ix1);
+    $var: float64 ih <- algo_max_f64(0.0, iy2 - iy1);
+    $var: float64 inter <- iw * ih;
+    $if (inter <= 0.0) { $ret 0.0; }
+    $var: float64 area_a <- (a.x2 - a.x1) * (a.y2 - a.y1);
+    $var: float64 area_b <- (b.x2 - b.x1) * (b.y2 - b.y1);
+    $var: float64 uni <- area_a + area_b - inter;
+    $if (uni <= 0.0) { $ret 0.0; }
+    $ret inter / uni;
+}
+
+$fn: opencv_non_max_suppression_boxes(
+    boxes: &$list[OpenCvBBox],
+    iou_threshold: float64
+) -> Result[$list[uint64], AlgoError] {
+    $if (!_sca_is_finite(iou_threshold) || (iou_threshold < 0.0) || (iou_threshold > 1.0)) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- boxes.len();
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: OpenCvBBox bx <- boxes[i];
+        $if (!_sca_is_finite(bx.x1) || !_sca_is_finite(bx.y1) || !_sca_is_finite(bx.x2) || !_sca_is_finite(bx.y2) || !_sca_is_finite(bx.score)) {
+            $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        order.push(i);
+        i <- i + 1;
+    }
+
+    # Sort indices descending by box score (tie: smaller original index)
+    i <- 1;
+    $while (i < n) {
+        $var: uint64 key <- order[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: uint64 prev <- order[j - 1];
+            $var: bool move <- (boxes[prev].score < boxes[key].score)
+                || ((boxes[prev].score == boxes[key].score) && (prev > key));
+            $if (!move) { $break; }
+            order[j] <- prev;
+            j <- j - 1;
+        }
+        order[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: $list[bool] suppressed <- _sca_fill_bool(n, false);
+    $var: $list[uint64] keep <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 idx <- order[i];
+        $if (!suppressed[idx]) {
+            keep.push(idx);
+            $var: uint64 j <- i + 1;
+            $while (j < n) {
+                $var: uint64 cand <- order[j];
+                $if (!suppressed[cand]) {
+                    $if (opencv_iou_bbox(boxes[idx], boxes[cand]) > iou_threshold) {
+                        suppressed[cand] <- true;
+                    }
+                }
+                j <- j + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(keep);
+}
+
+$fn: opencv_bresenham_line_points(
+    x0: int64,
+    y0: int64,
+    x1: int64,
+    y1: int64
+) -> $list[OpenCvPoint2I] {
+    $var: $list[OpenCvPoint2I] pts <- [];
+    $var: int64 dx <- algo_abs_i64(x1 - x0);
+    $var: int64 dy <- -algo_abs_i64(y1 - y0);
+    $var: int64 sx <- -1;
+    $if (x0 < x1) { sx <- 1; }
+    $var: int64 sy <- -1;
+    $if (y0 < y1) { sy <- 1; }
+    $var: int64 err <- dx + dy;
+    $var: int64 cx <- x0;
+    $var: int64 cy <- y0;
+    $var: uint64 steps <- 0;
+    $while (true) {
+        pts.push(OpenCvPoint2I { x: cx, y: cy });
+        $if ((cx == x1) && (cy == y1)) { $break; }
+        $var: int64 e2 <- 2 * err;
+        $if (e2 >= dy) {
+            err <- err + dy;
+            cx <- cx + sx;
+        }
+        $if (e2 <= dx) {
+            err <- err + dx;
+            cy <- cy + sy;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret pts;
+}
+
+$fn: opencv_bilateral_filter_1d(
+    signal: &$list[float64],
+    radius: uint64,
+    sigma_space: float64,
+    sigma_color: float64
+) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- signal.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_sca_list_finite(signal) || !_sca_is_finite(sigma_space) || !_sca_is_finite(sigma_color) || (sigma_space <= 0.0) || (sigma_color <= 0.0)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 inv_sp <- 1.0 / (2.0 * sigma_space * sigma_space);
+    $var: float64 inv_cl <- 1.0 / (2.0 * sigma_color * sigma_color);
+    $var: int64 r_i <- radius as int64;
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 center <- signal[i];
+        $var: float64 w_sum <- 0.0;
+        $var: float64 val_sum <- 0.0;
+        $var: int64 k <- -r_i;
+        $while (k <= r_i) {
+            $var: uint64 pos <- _sca_reflect_101((i as int64) + k, n);
+            $var: float64 nb <- signal[pos];
+            $var: float64 dc <- nb - center;
+            $var: float64 kf <- k as float64;
+            $var: float64 w <- _sca_exp(-(kf * kf) * inv_sp - (dc * dc) * inv_cl);
+            w_sum <- w_sum + w;
+            val_sum <- val_sum + w * nb;
+            k <- k + 1;
+        }
+        out.push(val_sum / w_sum);
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: zstd_fse_norm_counts(
+    freqs: &$list[uint64],
+    table_log: uint32
+) -> Result[$list[int64], AlgoError] {
+    $var: uint64 m <- freqs.len();
+    $if ((m < 2) || (table_log < 5) || (table_log > 12)) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 table_size <- 1 << (table_log as uint64);
+    $var: uint64 total <- 0;
+    $var: uint64 non_zero <- 0;
+    $var: uint64 max_s <- 0;
+    $var: uint64 s <- 0;
+    $while (s < m) {
+        total <- total + freqs[s];
+        $if (freqs[s] > 0) {
+            non_zero <- non_zero + 1;
+            $if (freqs[s] > freqs[max_s]) { max_s <- s; }
+        }
+        s <- s + 1;
+    }
+    $if ((total == 0) || (non_zero > table_size)) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[int64] norm <- [];
+    s <- 0;
+    $while (s < m) { norm.push(0); s <- s + 1; }
+
+    $if (non_zero == 1) {
+        norm[max_s] <- table_size as int64;
+        $ret Result[$list[int64], AlgoError]::Ok(norm);
+    }
+
+    # Assign Zstd -1 ("less than 1") to rare non-zero symbols scaling strictly below 1 slot
+    $var: uint64 still_to_dist <- table_size;
+    $var: uint64 rem_total <- total;
+    s <- 0;
+    $while (s < m) {
+        $if (freqs[s] > 0) {
+            $if (freqs[s] * table_size < total) {
+                norm[s] <- -1;
+                still_to_dist <- still_to_dist - 1;
+                rem_total <- rem_total - freqs[s];
+            }
+        }
+        s <- s + 1;
+    }
+
+    # Scale remaining symbols proportionally and reconcile rounding residual
+    $var: uint64 assigned_slots <- 0;
+    s <- 0;
+    $while (s < m) {
+        $if ((freqs[s] > 0) && (norm[s] == 0)) {
+            $var: uint64 p <- (freqs[s] * still_to_dist) / rem_total;
+            $if (p == 0) { p <- 1; }
+            norm[s] <- p as int64;
+            assigned_slots <- assigned_slots + p;
+        }
+        s <- s + 1;
+    }
+
+    $if (assigned_slots < still_to_dist) {
+        norm[max_s] <- norm[max_s] + ((still_to_dist - assigned_slots) as int64);
+    } $elif (assigned_slots > still_to_dist) {
+        $var: uint64 excess <- assigned_slots - still_to_dist;
+        $while (excess > 0) {
+            $var: uint64 best_s <- max_s;
+            s <- 0;
+            $while (s < m) {
+                $if (norm[s] > norm[best_s]) { best_s <- s; }
+                s <- s + 1;
+            }
+            $if (norm[best_s] <= 1) { $break; }
+            norm[best_s] <- norm[best_s] - 1;
+            excess <- excess - 1;
+        }
+    }
+    $ret Result[$list[int64], AlgoError]::Ok(norm);
+}
+
+$fn: lz4_hash_sequence(val_u32: uint32, hash_log: uint32 = 12) -> uint32 {
+    $if (hash_log == 0) { $ret 0; }
+    $var: uint64 prod <- (val_u32 as uint64) * 2654435761;
+    $var: uint32 masked <- (prod & 0xFFFFFFFF) as uint32;
+    $if (hash_log >= 32) { $ret masked; }
+    $var: uint32 shift <- 32 - hash_log;
+    $var: uint32 mask <- (1 << hash_log) - 1;
+    $ret (masked >> shift) & mask;
+}
+
+$fn: hwy_simd_dot_f64(a: &$list[float64], b: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- a.len();
+    $if (b.len() != n) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_sca_list_finite(a) || !_sca_list_finite(b)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    # 4-lane unrolled SIMD-style accumulation + horizontal reduction
+    $var: float64 acc0 <- 0.0;
+    $var: float64 acc1 <- 0.0;
+    $var: float64 acc2 <- 0.0;
+    $var: float64 acc3 <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i + 4 <= n) {
+        acc0 <- acc0 + a[i] * b[i];
+        acc1 <- acc1 + a[i + 1] * b[i + 1];
+        acc2 <- acc2 + a[i + 2] * b[i + 2];
+        acc3 <- acc3 + a[i + 3] * b[i + 3];
+        i <- i + 4;
+    }
+    $var: float64 tail <- 0.0;
+    $while (i < n) {
+        tail <- tail + a[i] * b[i];
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok((acc0 + acc2) + (acc1 + acc3) + tail);
+}
+
+$fn: hwy_simd_prefix_sum_i64(xs: &$list[int64]) -> $list[int64] {
+    $var: uint64 n <- xs.len();
+    $var: $list[int64] out <- [];
+    $var: int64 carry <- 0;
+    $var: uint64 i <- 0;
+    $while (i + 4 <= n) {
+        # 4-lane intra-vector inclusive scan + lane carry broadcast
+        $var: int64 s0 <- xs[i];
+        $var: int64 s1 <- s0 + xs[i + 1];
+        $var: int64 s2 <- s1 + xs[i + 2];
+        $var: int64 s3 <- s2 + xs[i + 3];
+        out.push(carry + s0);
+        out.push(carry + s1);
+        out.push(carry + s2);
+        out.push(carry + s3);
+        carry <- carry + s3;
+        i <- i + 4;
+    }
+    $while (i < n) {
+        carry <- carry + xs[i];
+        out.push(carry);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: hwy_simd_min_max_i64(xs: &$list[int64]) -> Result[HwyMinMaxI64, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) {
+        $ret Result[HwyMinMaxI64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: int64 min0 <- xs[0];
+    $var: int64 min1 <- xs[0];
+    $var: int64 min2 <- xs[0];
+    $var: int64 min3 <- xs[0];
+    $var: int64 max0 <- xs[0];
+    $var: int64 max1 <- xs[0];
+    $var: int64 max2 <- xs[0];
+    $var: int64 max3 <- xs[0];
+    $var: uint64 i <- 0;
+    $while (i + 4 <= n) {
+        min0 <- algo_min_i64(min0, xs[i]);
+        min1 <- algo_min_i64(min1, xs[i + 1]);
+        min2 <- algo_min_i64(min2, xs[i + 2]);
+        min3 <- algo_min_i64(min3, xs[i + 3]);
+        max0 <- algo_max_i64(max0, xs[i]);
+        max1 <- algo_max_i64(max1, xs[i + 1]);
+        max2 <- algo_max_i64(max2, xs[i + 2]);
+        max3 <- algo_max_i64(max3, xs[i + 3]);
+        i <- i + 4;
+    }
+    $var: int64 vmin <- algo_min_i64(algo_min_i64(min0, min1), algo_min_i64(min2, min3));
+    $var: int64 vmax <- algo_max_i64(algo_max_i64(max0, max1), algo_max_i64(max2, max3));
+    $while (i < n) {
+        vmin <- algo_min_i64(vmin, xs[i]);
+        vmax <- algo_max_i64(vmax, xs[i]);
+        i <- i + 1;
+    }
+    $ret Result[HwyMinMaxI64, AlgoError]::Ok(HwyMinMaxI64 {
+        min_val: vmin,
+        max_val: vmax
+    });
+}
+
+$fn: duckdb_radix_partition_counts(
+    keys: &$list[uint64],
+    radix_bits: uint32
+) -> Result[$list[uint64], AlgoError] {
+    $if ((radix_bits == 0) || (radix_bits > 16)) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 num_parts <- 1 << (radix_bits as uint64);
+    $var: uint64 shift <- (64 - radix_bits) as uint64;
+    $var: uint64 mask <- num_parts - 1;
+    $var: $list[uint64] counts <- _sca_fill_u64(num_parts, 0);
+    $var: uint64 i <- 0;
+    $while (i < keys.len()) {
+        $var: uint64 part <- (keys[i] >> shift) & mask;
+        counts[part] <- counts[part] + 1;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(counts);
+}
+
+$fn: duckdb_hash_join_build_probe(
+    build_keys: &$list[int64],
+    probe_keys: &$list[int64]
+) -> $list[DuckDbJoinPair] {
+    $var: $list[DuckDbJoinPair] out <- [];
+    $var: uint64 nb <- build_keys.len();
+    $if ((nb == 0) || (probe_keys.len() == 0)) { $ret out; }
+
+    $var: uint64 cap <- 8;
+    $while (cap < nb * 2) { cap <- cap << 1; }
+    $var: uint64 mask <- cap - 1;
+
+    $var: $list[_ScaJoinBucket] table <- [];
+    $var: uint64 i <- 0;
+    $while (i < cap) {
+        table.push(_ScaJoinBucket { head: ALGO_NIL_U64, occupied: false, key: 0 });
+        i <- i + 1;
+    }
+    $var: $list[uint64] next_row <- _sca_fill_u64(nb, ALGO_NIL_U64);
+
+    # Build phase: open-addressed directory of distinct keys + intrusive row chain
+    i <- 0;
+    $while (i < nb) {
+        $var: int64 k <- build_keys[i];
+        $var: uint64 slot <- _sca_hash_i64(k) & mask;
+        $while (table[slot].occupied && (table[slot].key != k)) {
+            slot <- (slot + 1) & mask;
+        }
+        $if (!table[slot].occupied) {
+            table[slot] <- _ScaJoinBucket { head: i, occupied: true, key: k };
+        } $else {
+            next_row[i] <- table[slot].head;
+            table[slot].head <- i;
+        }
+        i <- i + 1;
+    }
+
+    # Probe phase
+    $var: uint64 p <- 0;
+    $while (p < probe_keys.len()) {
+        $var: int64 pk <- probe_keys[p];
+        $var: uint64 slot <- _sca_hash_i64(pk) & mask;
+        $while (table[slot].occupied) {
+            $if (table[slot].key == pk) {
+                $var: $list[uint64] matches <- [];
+                $var: uint64 cur <- table[slot].head;
+                $while (cur != ALGO_NIL_U64) {
+                    matches.push(cur);
+                    cur <- next_row[cur];
+                }
+                _sca_sort_u64(&mut matches);
+                $var: uint64 mi <- 0;
+                $while (mi < matches.len()) {
+                    out.push(DuckDbJoinPair { build_idx: matches[mi], probe_idx: p });
+                    mi <- mi + 1;
+                }
+                $break;
+            }
+            slot <- (slot + 1) & mask;
+        }
+        p <- p + 1;
+        $if ((p % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: duckdb_window_running_avg(
+    vals: &$list[float64],
+    window_size: uint64
+) -> Result[$list[float64], AlgoError] {
+    $if (window_size == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (!_sca_list_finite(vals)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] out <- [];
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < vals.len()) {
+        sum <- sum + vals[i];
+        $var: uint64 count <- i + 1;
+        $if (i >= window_size) {
+            sum <- sum - vals[i - window_size];
+            count <- window_size;
+        }
+        out.push(sum / (count as float64));
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+# ============================================================================
+# SECTION 6: SMOKE TEST
+# ============================================================================
+
+$fn: ecosystem_cpp_systems_algo_smoke_test() -> bool {
+    # 1. LLVM CFG dominance, IDF, Sethi-Ullman, RegAlloc, SCC, Loops, Alias, KnownBits, ConstRange, DAG Sched
+    $var: $list[AlgoEdge] cfg <- [
+        AlgoEdge { u: 0, v: 1, weight: 1.0 },
+        AlgoEdge { u: 0, v: 2, weight: 1.0 },
+        AlgoEdge { u: 1, v: 3, weight: 1.0 },
+        AlgoEdge { u: 2, v: 3, weight: 1.0 },
+        AlgoEdge { u: 3, v: 1, weight: 1.0 }
+    ];
+    $var: $list[Option[uint64]] idoms <- [];
+    $match: llvm_lengauer_tarjan_idom(4, &cfg, 0) {
+        Result[$list[Option[uint64]], GraphAlgoError]::Err(_) => { $ret false; },
+        Result[$list[Option[uint64]], GraphAlgoError]::Ok(r) => { idoms <- r; }
+    }
+    $match: idoms[3] {
+        Option[uint64]::Some(d) => { $if (d != 0) { $ret false; } },
+        Option[uint64]::None => { $ret false; }
+    }
+    $match: llvm_iterated_dominance_frontier(4, &cfg, 0, &[1]) {
+        Result[$list[uint64], GraphAlgoError]::Err(_) => { $ret false; },
+        Result[$list[uint64], GraphAlgoError]::Ok(idf) => {
+            $if ((idf.len() != 2) || (idf[0] != 1) || (idf[1] != 3)) { $ret false; }
+        }
+    }
+    $var: $list[Option[uint64]] lc <- [Option[uint64]::Some(1), Option[uint64]::None, Option[uint64]::None];
+    $var: $list[Option[uint64]] rc <- [Option[uint64]::Some(2), Option[uint64]::None, Option[uint64]::None];
+    $match: llvm_sethi_ullman_register_need(&lc, &rc, 0) {
+        Result[$list[uint32], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[uint32], AlgoError]::Ok(su) => { $if (su[0] != 2) { $ret false; } }
+    }
+    $var: $list[LlvmLiveInterval] ivs <- [
+        LlvmLiveInterval { vreg: 0, start: 0, end: 5 },
+        LlvmLiveInterval { vreg: 1, start: 2, end: 7 },
+        LlvmLiveInterval { vreg: 2, start: 5, end: 9 }
+    ];
+    $match: llvm_linear_scan_regalloc(&ivs, 2) {
+        Result[LlvmRegAllocResult, AlgoError]::Err(_) => { $ret false; },
+        Result[LlvmRegAllocResult, AlgoError]::Ok(ra) => {
+            $if (ra.spilled_vregs.len() != 0 || ra.num_regs_used != 2) { $ret false; }
+        }
+    }
+    $var: $list[AlgoEdge] tri <- [
+        AlgoEdge { u: 0, v: 1, weight: 1.0 },
+        AlgoEdge { u: 1, v: 2, weight: 1.0 },
+        AlgoEdge { u: 0, v: 2, weight: 1.0 }
+    ];
+    $match: llvm_chaitin_briggs_color(3, &tri, 2) {
+        Result[LlvmRegAllocResult, AlgoError]::Err(_) => { $ret false; },
+        Result[LlvmRegAllocResult, AlgoError]::Ok(cb) => {
+            $if (cb.spilled_vregs.len() != 1) { $ret false; }
+        }
+    }
+    $match: llvm_scc_po_traversal(4, &cfg) {
+        Result[$list[$list[uint64]], GraphAlgoError]::Err(_) => { $ret false; },
+        Result[$list[$list[uint64]], GraphAlgoError]::Ok(sccs) => {
+            $if (sccs.len() != 2) { $ret false; }
+        }
+    }
+    $var: $list[AlgoEdge] loop_cfg <- [
+        AlgoEdge { u: 0, v: 1, weight: 1.0 },
+        AlgoEdge { u: 1, v: 2, weight: 1.0 },
+        AlgoEdge { u: 2, v: 1, weight: 1.0 }
+    ];
+    $match: llvm_loop_nesting_forest(3, &loop_cfg, 0) {
+        Result[$list[LlvmLoopNestNode], GraphAlgoError]::Err(_) => { $ret false; },
+        Result[$list[LlvmLoopNestNode], GraphAlgoError]::Ok(ln) => {
+            $if ((ln.len() != 1) || (ln[0].header != 1) || (ln[0].members.len() != 2)) { $ret false; }
+        }
+    }
+    $if (llvm_alias_must_modref(1, 0, 4, 1, 0, 4) != LlvmAliasModRefKind::MustAlias) { $ret false; }
+    $if (llvm_alias_must_modref(1, 0, 4, 2, 0, 4) != LlvmAliasModRefKind::NoAlias) { $ret false; }
+    $var: LlvmKnownBitsPair kb <- llvm_known_bits_add(
+        LlvmKnownBitsPair { zero: 1, one: 0 },
+        LlvmKnownBitsPair { zero: 0, one: 1 },
+        false,
+        false
+    );
+    $if ((kb.one & 1) != 1) { $ret false; }
+    $var: LlvmConstRange cr <- llvm_constant_range_intersect(
+        LlvmConstRange { lo: 1, hi: 10, is_empty: false },
+        LlvmConstRange { lo: 5, hi: 20, is_empty: false }
+    );
+    $if (cr.is_empty || (cr.lo != 5) || (cr.hi != 10)) { $ret false; }
+    $match: llvm_dag_topological_schedule(3, &[AlgoEdge { u: 0, v: 2, weight: 1.0 }, AlgoEdge { u: 1, v: 2, weight: 1.0 }], &[1, 3, 1]) {
+        Result[$list[uint64], GraphAlgoError]::Err(_) => { $ret false; },
+        Result[$list[uint64], GraphAlgoError]::Ok(sch) => {
+            $if ((sch.len() != 3) || (sch[0] != 1) || (sch[2] != 2)) { $ret false; }
+        }
+    }
+
+    # 2. Eigen / LAPACK kernels
+    $var: $list[float64] mat2 <- [4.0, 1.0, 1.0, 3.0];
+    $var: $list[float64] rhs2 <- [1.0, 2.0];
+    $match: eigen_householder_qr_solve(&mat2, &rhs2, 2, 2) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(x) => {
+            $if (algo_abs_f64(x[0] - (1.0 / 11.0)) > 1.0e-9 || algo_abs_f64(x[1] - (7.0 / 11.0)) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: eigen_ldlt_solve(&mat2, &rhs2, 2) {
+        Result[EigenLdltResult, AlgoError]::Err(_) => { $ret false; },
+        Result[EigenLdltResult, AlgoError]::Ok(ld) => {
+            $if (algo_abs_f64(ld.x[0] - (1.0 / 11.0)) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: eigen_tridiagonal_thomas_solve(&[1.0], &[4.0, 3.0], &[1.0], &[1.0, 2.0]) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(tx) => {
+            $if (algo_abs_f64(tx[0] - (1.0 / 11.0)) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: eigen_conjugate_gradient(&mat2, &rhs2, 2, 1.0e-11, 50) {
+        Result[EigenCgResult, AlgoError]::Err(_) => { $ret false; },
+        Result[EigenCgResult, AlgoError]::Ok(cg) => {
+            $if (!cg.converged || algo_abs_f64(cg.x[0] - (1.0 / 11.0)) > 1.0e-8) { $ret false; }
+        }
+    }
+    $match: eigen_bicgstab_solve(&[2.0, 1.0, 0.0, 3.0], &[4.0, 6.0], 2, 1.0e-11, 50) {
+        Result[EigenCgResult, AlgoError]::Err(_) => { $ret false; },
+        Result[EigenCgResult, AlgoError]::Ok(bc) => {
+            $if (!bc.converged || algo_abs_f64(bc.x[0] - 1.0) > 1.0e-8 || algo_abs_f64(bc.x[1] - 2.0) > 1.0e-8) { $ret false; }
+        }
+    }
+    $match: eigen_jacobi_svd_singular_values(&[3.0, 0.0, 0.0, 2.0], 2, 2, 32) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(sv) => {
+            $if (algo_abs_f64(sv[0] - 3.0) > 1.0e-9 || algo_abs_f64(sv[1] - 2.0) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: eigen_inverse_power_iteration(&[5.0, 0.0, 0.0, 2.0], 2, 1.9, 1.0e-10, 50) {
+        Result[EigenRayleighResult, AlgoError]::Err(_) => { $ret false; },
+        Result[EigenRayleighResult, AlgoError]::Ok(ip) => {
+            $if (!ip.converged || algo_abs_f64(ip.eigenvalue - 2.0) > 1.0e-7) { $ret false; }
+        }
+    }
+    $match: eigen_rayleigh_quotient_iter(&[5.0, 0.0, 0.0, 2.0], &[0.9, 0.2], 2, 1.0e-10, 20) {
+        Result[EigenRayleighResult, AlgoError]::Err(_) => { $ret false; },
+        Result[EigenRayleighResult, AlgoError]::Ok(rq) => {
+            $if (!rq.converged || algo_abs_f64(rq.eigenvalue - 5.0) > 1.0e-7) { $ret false; }
+        }
+    }
+    $match: eigen_lanczos_tridiag(&mat2, &[1.0, 0.0], 2, 2) {
+        Result[EigenLanczosResult, AlgoError]::Err(_) => { $ret false; },
+        Result[EigenLanczosResult, AlgoError]::Ok(lz) => {
+            $if ((lz.alpha.len() != 2) || algo_abs_f64(lz.alpha[0] - 4.0) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: eigen_gram_matrix(&[1.0, 2.0, 3.0, 4.0], 2, 2) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(gr) => {
+            $if (algo_abs_f64(gr[0] - 10.0) > 1.0e-9 || algo_abs_f64(gr[3] - 20.0) > 1.0e-9) { $ret false; }
+        }
+    }
+    $match: eigen_frobenius_norm(&[3.0, 4.0]) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(fnorm) => { $if (algo_abs_f64(fnorm - 5.0) > 1.0e-9) { $ret false; } }
+    }
+    $match: eigen_condition_number_2x2(4.0, 0.0, 0.0, 2.0) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(cn) => { $if (algo_abs_f64(cn - 2.0) > 1.0e-9) { $ret false; } }
+    }
+
+    # 3. FAISS Vector Search & Quantization
+    $var: $list[float64] db <- [0.0, 0.0, 1.0, 0.0, 3.0, 4.0];
+    $match: faiss_l2_sqr_batch(&[0.0, 0.0], &db, 3, 2) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(l2) => { $if (algo_abs_f64(l2[2] - 25.0) > 1.0e-9) { $ret false; } }
+    }
+    $match: faiss_inner_product_batch(&[2.0, 1.0], &db, 3, 2) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(ipb) => { $if (algo_abs_f64(ipb[2] - 10.0) > 1.0e-9) { $ret false; } }
+    }
+    $match: faiss_cosine_topk(&[1.0, 0.0], &db, 3, 2, 2) {
+        Result[$list[FaissTopKHit], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[FaissTopKHit], AlgoError]::Ok(top) => {
+            $if ((top.len() != 2) || (top[0].id != 1)) { $ret false; }
+        }
+    }
+    $match: faiss_kmeans_lloyd_1d(&[1.0, 1.5, 2.0, 10.0, 10.5, 11.0], 2, 20) {
+        Result[FaissKMeans1DResult, AlgoError]::Err(_) => { $ret false; },
+        Result[FaissKMeans1DResult, AlgoError]::Ok(km) => { $if (km.inertia > 2.0) { $ret false; } }
+    }
+    $match: faiss_scalar_quantizer_encode_u8(&[0.0, 5.0, 10.0], 0.0, 10.0) {
+        Result[$list[uint8], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[uint8], AlgoError]::Ok(sq) => {
+            $if ((sq[0] != 0) || (sq[2] != 255)) { $ret false; }
+            $match: faiss_scalar_quantizer_decode_u8(&sq, 0.0, 10.0) {
+                Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+                Result[$list[float64], AlgoError]::Ok(dq) => {
+                    $if (algo_abs_f64(dq[1] - 5.0) > 0.05) { $ret false; }
+                }
+            }
+        }
+    }
+    $match: faiss_pq_codebook_assign(&[0.1, 9.9], 1, 2, &[0.0, 10.0, 0.0, 10.0], 2, 2) {
+        Result[$list[uint64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[uint64], AlgoError]::Ok(pqc) => {
+            $if ((pqc.len() != 2) || (pqc[0] != 0) || (pqc[1] != 1)) { $ret false; }
+        }
+    }
+    $match: faiss_ivf_inverted_scan(&[0.9, 0.0], &[0.0, 0.0, 3.0, 4.0], 2, 2, &[[0, 1], [2]], &db, 3, 1, 1) {
+        Result[$list[FaissTopKHit], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[FaissTopKHit], AlgoError]::Ok(ivf) => {
+            $if ((ivf.len() != 1) || (ivf[0].id != 1)) { $ret false; }
+        }
+    }
+    $match: faiss_hnsw_greedy_hop(&[3.1, 4.0], &db, 3, 2, &[[1], [0, 2], [1]], 0) {
+        Result[FaissTopKHit, AlgoError]::Err(_) => { $ret false; },
+        Result[FaissTopKHit, AlgoError]::Ok(hn) => { $if (hn.id != 2) { $ret false; } }
+    }
+
+    # 4. OpenCV / Zstd / LZ4 / Highway SIMD / DuckDB
+    $match: opencv_sobel_1d_horizontal(&[10.0, 20.0, 40.0]) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(sb) => { $if (algo_abs_f64(sb[1] - 30.0) > 1.0e-9) { $ret false; } }
+    }
+    $match: opencv_gaussian_blur_1d(&[0.0, 0.0, 10.0, 0.0, 0.0], 1.0, 1) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(gb) => { $if (gb[2] <= gb[1]) { $ret false; } }
+    }
+    $match: opencv_otsu_threshold_hist(&[0, 50, 0, 0, 50, 0]) {
+        Result[uint64, AlgoError]::Err(_) => { $ret false; },
+        Result[uint64, AlgoError]::Ok(ot) => { $if ((ot < 1) || (ot > 3)) { $ret false; } }
+    }
+    $var: $list[uint32] cc <- opencv_connected_components_1d(&[0, 1, 1, 0, 1]);
+    $if ((cc[0] != 0) || (cc[1] != 1) || (cc[2] != 1) || (cc[4] != 2)) { $ret false; }
+    $match: opencv_integral_image_1d(&[1.0, 2.0, 3.0]) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(ii) => { $if ((ii.len() != 4) || algo_abs_f64(ii[3] - 6.0) > 1.0e-9) { $ret false; } }
+    }
+    $var: $list[OpenCvBBox] boxes <- [
+        OpenCvBBox { x1: 0.0, y1: 0.0, x2: 10.0, y2: 10.0, score: 0.9 },
+        OpenCvBBox { x1: 1.0, y1: 1.0, x2: 10.0, y2: 10.0, score: 0.7 },
+        OpenCvBBox { x1: 20.0, y1: 20.0, x2: 30.0, y2: 30.0, score: 0.8 }
+    ];
+    $match: opencv_non_max_suppression_boxes(&boxes, 0.5) {
+        Result[$list[uint64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[uint64], AlgoError]::Ok(keep) => {
+            $if ((keep.len() != 2) || (keep[0] != 0) || (keep[1] != 2)) { $ret false; }
+        }
+    }
+    $var: $list[OpenCvPoint2I] line <- opencv_bresenham_line_points(0, 0, 3, 2);
+    $if ((line.len() != 4) || (line[3].x != 3) || (line[3].y != 2)) { $ret false; }
+    $match: opencv_bilateral_filter_1d(&[1.0, 1.0, 100.0, 100.0], 1, 1.0, 1.0) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(bf) => {
+            $if ((bf[1] > 2.0) || (bf[2] < 99.0)) { $ret false; }
+        }
+    }
+    $match: zstd_fse_norm_counts(&[1, 50, 49], 5) {
+        Result[$list[int64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[int64], AlgoError]::Ok(nc) => {
+            $var: int64 sum_slots <- 0;
+            $var: uint64 si <- 0;
+            $while (si < nc.len()) {
+                $if (nc[si] == -1) { sum_slots <- sum_slots + 1; } $else { sum_slots <- sum_slots + nc[si]; }
+                si <- si + 1;
+            }
+            $if ((nc[0] != -1) || (sum_slots != 32)) { $ret false; }
+        }
+    }
+    $if (lz4_hash_sequence(0x12345678, 12) >= 4096) { $ret false; }
+    $match: hwy_simd_dot_f64(&[1.0, 2.0, 3.0, 4.0, 5.0], &[2.0, 2.0, 2.0, 2.0, 2.0]) {
+        Result[float64, AlgoError]::Err(_) => { $ret false; },
+        Result[float64, AlgoError]::Ok(hd) => { $if (algo_abs_f64(hd - 30.0) > 1.0e-9) { $ret false; } }
+    }
+    $var: $list[int64] ps <- hwy_simd_prefix_sum_i64(&[1, 2, 3, 4, 5]);
+    $if ((ps.len() != 5) || (ps[4] != 15)) { $ret false; }
+    $match: hwy_simd_min_max_i64(&[7, -3, 12, 0, 5]) {
+        Result[HwyMinMaxI64, AlgoError]::Err(_) => { $ret false; },
+        Result[HwyMinMaxI64, AlgoError]::Ok(mm) => { $if ((mm.min_val != -3) || (mm.max_val != 12)) { $ret false; } }
+    }
+    $match: duckdb_radix_partition_counts(&[0, 1, 1 << 63, (1 << 63) + 7], 1) {
+        Result[$list[uint64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[uint64], AlgoError]::Ok(rp) => { $if ((rp.len() != 2) || (rp[0] != 2) || (rp[1] != 2)) { $ret false; } }
+    }
+    $var: $list[DuckDbJoinPair] jp <- duckdb_hash_join_build_probe(&[10, 20, 10], &[30, 10]);
+    $if ((jp.len() != 2) || (jp[0].build_idx != 0) || (jp[1].build_idx != 2)) { $ret false; }
+    $match: duckdb_window_running_avg(&[2.0, 4.0, 6.0, 8.0], 2) {
+        Result[$list[float64], AlgoError]::Err(_) => { $ret false; },
+        Result[$list[float64], AlgoError]::Ok(wa) => {
+            $if (algo_abs_f64(wa[0] - 2.0) > 1.0e-9 || algo_abs_f64(wa[3] - 7.0) > 1.0e-9) { $ret false; }
+        }
+    }
+
+    $ret true;
+}
+
+$export: $all;

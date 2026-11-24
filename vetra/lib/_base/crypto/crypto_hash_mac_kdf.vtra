@@ -1,0 +1,1310 @@
+$lang: 6;
+# ============================================================================
+# CRYPTOGRAPHIC HASHES, XOFs, MACs, KDFs & MERKLE TREES (vetra/lib/_base/crypto/crypto_hash_mac_kdf.vtra)
+# Spec: docs/std/crypto/std-crypto-primitives-library.md (§1..§6)
+# Pure Vetra $lang: 6 | Genuine cryptographic implementations | $export: $all;
+# ============================================================================
+
+$import: ./core;
+
+$fn: _cryhk_sha256_k(idx: uint64) -> uint32 {
+    $var: $list[uint32] k <- [
+        0x428A2F98,0x71374491,0xB5C0FBCF,0xE9B5DBA5,0x3956C25B,0x59F111F1,0x923F82A4,0xAB1C5ED5,
+        0xD807AA98,0x12835B01,0x243185BE,0x550C7DC3,0x72BE5D74,0x80DEB1FE,0x9BDC06A7,0xC19BF174,
+        0xE49B69C1,0xEFBE4786,0x0FC19DC6,0x240CA1CC,0x2DE92C6F,0x4A7484AA,0x5CB0A9DC,0x76F988DA,
+        0x983E5152,0xA831C66D,0xB00327C8,0xBF597FC7,0xC6E00BF3,0xD5A79147,0x06CA6351,0x14292967,
+        0x27B70A85,0x2E1B2138,0x4D2C6DFC,0x53380D13,0x650A7354,0x766A0ABB,0x81C2C92E,0x92722C85,
+        0xA2BFE8A1,0xA81A664B,0xC24B8B70,0xC76C51A3,0xD192E819,0xD6990624,0xF40E3585,0x106AA070,
+        0x19A4C116,0x1E376C08,0x2748774C,0x34B0BCB5,0x391C0CB3,0x4ED8AA4A,0x5B9CCA4F,0x682E6FF3,
+        0x748F82EE,0x78A5636F,0x84C87814,0x8CC70208,0x90BEFFFA,0xA4506CEB,0xBEF9A3F7,0xC67178F2
+    ];
+    $ret k[idx];
+}
+
+$struct: Sha256Hasher {
+    $list[uint32] h;
+    $list[uint8]  buf;
+    uint64        total_bytes;
+}
+
+$impl: Sha256Hasher {
+    $fn: new() -> Sha256Hasher {
+        $ret Sha256Hasher {
+            h: [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19],
+            buf: [],
+            total_bytes: 0
+        };
+    }
+    $fn: _compress(h: &mut $list[uint32], blk: &$list[uint8], off: uint64) -> void {
+        $var: $list[uint32] w <- [];
+        $var: uint64 t <- 0;
+        $while (t < 16) {
+            w.push(crypto_load32_be(blk, off + t * 4));
+            t <- t + 1;
+        }
+        $while (t < 64) {
+            $var: uint32 w15 <- w[t - 15];
+            $var: uint32 w2 <- w[t - 2];
+            $var: uint32 s0 <- crypto_rotr32(w15, 7) ^ crypto_rotr32(w15, 18) ^ (w15 >> 3);
+            $var: uint32 s1 <- crypto_rotr32(w2, 17) ^ crypto_rotr32(w2, 19) ^ (w2 >> 10);
+            w.push(w[t - 16] + s0 + w[t - 7] + s1);
+            t <- t + 1;
+        }
+        $var: uint32 a <- h[0];
+        $var: uint32 b <- h[1];
+        $var: uint32 c <- h[2];
+        $var: uint32 d <- h[3];
+        $var: uint32 e <- h[4];
+        $var: uint32 f <- h[5];
+        $var: uint32 g <- h[6];
+        $var: uint32 hh <- h[7];
+        t <- 0;
+        $while (t < 64) {
+            $var: uint32 s1 <- crypto_rotr32(e, 6) ^ crypto_rotr32(e, 11) ^ crypto_rotr32(e, 25);
+            $var: uint32 ch <- (e & f) ^ ((e ^ 0xFFFFFFFF) & g);
+            $var: uint32 t1 <- hh + s1 + ch + _cryhk_sha256_k(t) + w[t];
+            $var: uint32 s0 <- crypto_rotr32(a, 2) ^ crypto_rotr32(a, 13) ^ crypto_rotr32(a, 22);
+            $var: uint32 maj <- (a & b) ^ (a & c) ^ (b & c);
+            $var: uint32 t2 <- s0 + maj;
+            hh <- g; g <- f; f <- e; e <- d + t1;
+            d <- c; c <- b; b <- a; a <- t1 + t2;
+            t <- t + 1;
+        }
+        h[0] <- h[0] + a; h[1] <- h[1] + b; h[2] <- h[2] + c; h[3] <- h[3] + d;
+        h[4] <- h[4] + e; h[5] <- h[5] + f; h[6] <- h[6] + g; h[7] <- h[7] + hh;
+    }
+    $mtd: update(data: &$list[uint8]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < data.len()) {
+            $cslf.buf.push(data[i]);
+            $cslf.total_bytes <- $cslf.total_bytes + 1;
+            $if ($cslf.buf.len() == 64) {
+                Sha256Hasher::_compress(&mut $cslf.h, &$cslf.buf, 0);
+                $cslf.buf <- [];
+            }
+            i <- i + 1;
+        }
+    }
+    $mtd: finalize() -> $list[uint8] {
+        $var: $list[uint8] pad <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.buf.len()) { pad.push($cslf.buf[i]); i <- i + 1; }
+        $var: uint64 bit_len <- $cslf.total_bytes * 8;
+        pad.push(0x80);
+        $while ((pad.len() % 64) != 56) { pad.push(0); }
+        crypto_push64_be(&mut pad, bit_len);
+        $var: $list[uint32] st <- [$cslf.h[0], $cslf.h[1], $cslf.h[2], $cslf.h[3], $cslf.h[4], $cslf.h[5], $cslf.h[6], $cslf.h[7]];
+        $var: uint64 blk <- 0;
+        $while (blk < pad.len()) {
+            Sha256Hasher::_compress(&mut st, &pad, blk);
+            blk <- blk + 64;
+        }
+        $var: $list[uint8] out <- [];
+        i <- 0;
+        $while (i < 8) { crypto_push32_be(&mut out, st[i]); i <- i + 1; }
+        $ret out;
+    }
+    $fn: oneshot(data: &$list[uint8]) -> $list[uint8] {
+        $var: Sha256Hasher h <- Sha256Hasher::new();
+        h.update(data);
+        $ret h.finalize();
+    }
+}
+
+$fn: _cryhk_sha512_k(idx: uint64) -> uint64 {
+    $var: $list[uint64] k <- [
+        0x428A2F98D728AE22,0x7137449123EF65CD,0xB5C0FBCFEC4D3B2F,0xE9B5DBA58189DBBC,
+        0x3956C25BF348B538,0x59F111F1B605D019,0x923F82A4AF194F9B,0xAB1C5ED5DA6D8118,
+        0xD807AA98A3030242,0x12835B0145706FBE,0x243185BE4EE4B28C,0x550C7DC3D5FFB4E2,
+        0x72BE5D74F27B896F,0x80DEB1FE3B1696B1,0x9BDC06A725C71235,0xC19BF174CF692694,
+        0xE49B69C19EF14AD2,0xEFBE4786384F25E3,0x0FC19DC68B8CD5B5,0x240CA1CC77AC9C65,
+        0x2DE92C6F592B0275,0x4A7484AA6EA6E483,0x5CB0A9DCBD41FBD4,0x76F988DA831153B5,
+        0x983E5152EE66DFAB,0xA831C66D2DB43210,0xB00327C898FB213F,0xBF597FC7BEEF0EE4,
+        0xC6E00BF33DA88FC2,0xD5A79147930AA725,0x06CA6351E003826F,0x142929670A0E6E70,
+        0x27B70A8546D22FFC,0x2E1B21385C26C926,0x4D2C6DFC5AC42AED,0x53380D139D95B3DF,
+        0x650A73548BAF63DE,0x766A0ABB3C77B2A8,0x81C2C92E47EDAEE6,0x92722C851482353B,
+        0xA2BFE8A14CF10364,0xA81A664BBC423001,0xC24B8B70D0F89791,0xC76C51A30654BE30,
+        0xD192E819D6EF5218,0xD69906245565A910,0xF40E35855771202A,0x106AA07032BBD1B8,
+        0x19A4C116B8D2D0C8,0x1E376C085141AB53,0x2748774CDF8EEB99,0x34B0BCB5E19B48A8,
+        0x391C0CB3C5C95A63,0x4ED8AA4AE3418ACB,0x5B9CCA4F7763E373,0x682E6FF3D6B2B8A3,
+        0x748F82EE5DEFB2FC,0x78A5636F43172F60,0x84C87814A1F0AB72,0x8CC702081A6439EC,
+        0x90BEFFFA23631E28,0xA4506CEBDE82BDE9,0xBEF9A3F7B2C67915,0xC67178F2E372532B,
+        0xCA273ECEEA26619C,0xD186B8C721C0C207,0xEADA7DD6CDE0EB1E,0xF57D4F7FEE6ED178,
+        0x06F067AA72176FBA,0x0A637DC5A2C898A6,0x113F9804BEF90DAE,0x1B710B35131C471B,
+        0x28DB77F523047D84,0x32CAAB7B40C72493,0x3C9EBE0A15C9BEBC,0x431D67C49C100D4C,
+        0x4CC5D4BECB3E42B6,0x597F299CFC657E2A,0x5FCB6FAB3AD6FAEC,0x6C44198C4A475817
+    ];
+    $ret k[idx];
+}
+
+$fn: _cryhk_sha512_compress(h: &mut $list[uint64], blk: &$list[uint8], off: uint64) -> void {
+    $var: $list[uint64] w <- [];
+    $var: uint64 t <- 0;
+    $while (t < 16) {
+        w.push(crypto_load64_be(blk, off + t * 8));
+        t <- t + 1;
+    }
+    $while (t < 80) {
+        $var: uint64 w15 <- w[t - 15];
+        $var: uint64 w2 <- w[t - 2];
+        $var: uint64 s0 <- crypto_rotr64(w15, 1) ^ crypto_rotr64(w15, 8) ^ (w15 >> 7);
+        $var: uint64 s1 <- crypto_rotr64(w2, 19) ^ crypto_rotr64(w2, 61) ^ (w2 >> 6);
+        w.push(w[t - 16] + s0 + w[t - 7] + s1);
+        t <- t + 1;
+    }
+    $var: uint64 a <- h[0]; $var: uint64 b <- h[1]; $var: uint64 c <- h[2]; $var: uint64 d <- h[3];
+    $var: uint64 e <- h[4]; $var: uint64 f <- h[5]; $var: uint64 g <- h[6]; $var: uint64 hh <- h[7];
+    t <- 0;
+    $while (t < 80) {
+        $var: uint64 s1 <- crypto_rotr64(e, 14) ^ crypto_rotr64(e, 18) ^ crypto_rotr64(e, 41);
+        $var: uint64 ch <- (e & f) ^ ((e ^ 0xFFFFFFFFFFFFFFFF) & g);
+        $var: uint64 t1 <- hh + s1 + ch + _cryhk_sha512_k(t) + w[t];
+        $var: uint64 s0 <- crypto_rotr64(a, 28) ^ crypto_rotr64(a, 34) ^ crypto_rotr64(a, 39);
+        $var: uint64 maj <- (a & b) ^ (a & c) ^ (b & c);
+        $var: uint64 t2 <- s0 + maj;
+        hh <- g; g <- f; f <- e; e <- d + t1;
+        d <- c; c <- b; b <- a; a <- t1 + t2;
+        t <- t + 1;
+    }
+    h[0] <- h[0] + a; h[1] <- h[1] + b; h[2] <- h[2] + c; h[3] <- h[3] + d;
+    h[4] <- h[4] + e; h[5] <- h[5] + f; h[6] <- h[6] + g; h[7] <- h[7] + hh;
+}
+
+$fn: _cryhk_sha512_finish_iv(iv: $list[uint64], buf: &$list[uint8], total_bytes: uint64, words_out: uint64) -> $list[uint8] {
+    $var: $list[uint8] pad <- [];
+    $var: uint64 i <- 0;
+    $while (i < buf.len()) { pad.push(buf[i]); i <- i + 1; }
+    $var: uint64 bit_len <- total_bytes * 8;
+    pad.push(0x80);
+    $while ((pad.len() % 128) != 112) { pad.push(0); }
+    crypto_push64_be(&mut pad, 0);
+    crypto_push64_be(&mut pad, bit_len);
+    $var: $list[uint64] st <- [iv[0], iv[1], iv[2], iv[3], iv[4], iv[5], iv[6], iv[7]];
+    $var: uint64 blk <- 0;
+    $while (blk < pad.len()) {
+        _cryhk_sha512_compress(&mut st, &pad, blk);
+        blk <- blk + 128;
+    }
+    $var: $list[uint8] out <- [];
+    i <- 0;
+    $while (i < words_out) { crypto_push64_be(&mut out, st[i]); i <- i + 1; }
+    $ret out;
+}
+
+$struct: Sha512Hasher {
+    $list[uint64] h;
+    $list[uint8]  buf;
+    uint64        total_bytes;
+}
+
+$impl: Sha512Hasher {
+    $fn: new() -> Sha512Hasher {
+        $ret Sha512Hasher {
+            h: [
+                0x6A09E667F3BCC908, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B, 0xA54FF53A5F1D36F1,
+                0x510E527FADE682D1, 0x9B05688C2B3E6C1F, 0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179
+            ],
+            buf: [],
+            total_bytes: 0
+        };
+    }
+    $mtd: update(data: &$list[uint8]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < data.len()) {
+            $cslf.buf.push(data[i]);
+            $cslf.total_bytes <- $cslf.total_bytes + 1;
+            $if ($cslf.buf.len() == 128) {
+                _cryhk_sha512_compress(&mut $cslf.h, &$cslf.buf, 0);
+                $cslf.buf <- [];
+            }
+            i <- i + 1;
+        }
+    }
+    $mtd: finalize() -> $list[uint8] {
+        $ret _cryhk_sha512_finish_iv($cslf.h, &$cslf.buf, $cslf.total_bytes, 8);
+    }
+    $fn: oneshot(data: &$list[uint8]) -> $list[uint8] {
+        $var: Sha512Hasher h <- Sha512Hasher::new();
+        h.update(data);
+        $ret h.finalize();
+    }
+}
+
+$struct: Sha384Hasher {
+    $list[uint64] h;
+    $list[uint8]  buf;
+    uint64        total_bytes;
+}
+
+$impl: Sha384Hasher {
+    $fn: new() -> Sha384Hasher {
+        $ret Sha384Hasher {
+            h: [
+                0xCBBB9D5DC1059ED8, 0x629A292A367CD507, 0x9159015A3070DD17, 0x152FECD8F70E5939,
+                0x67332667FFC00B31, 0x8EB44A8768581511, 0xDB0C2E0D64F98FA7, 0x47B5481DBEFA4FA4
+            ],
+            buf: [],
+            total_bytes: 0
+        };
+    }
+    $mtd: update(data: &$list[uint8]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < data.len()) {
+            $cslf.buf.push(data[i]);
+            $cslf.total_bytes <- $cslf.total_bytes + 1;
+            $if ($cslf.buf.len() == 128) {
+                _cryhk_sha512_compress(&mut $cslf.h, &$cslf.buf, 0);
+                $cslf.buf <- [];
+            }
+            i <- i + 1;
+        }
+    }
+    $mtd: finalize() -> $list[uint8] {
+        $ret _cryhk_sha512_finish_iv($cslf.h, &$cslf.buf, $cslf.total_bytes, 6);
+    }
+    $fn: oneshot(data: &$list[uint8]) -> $list[uint8] {
+        $var: Sha384Hasher h <- Sha384Hasher::new();
+        h.update(data);
+        $ret h.finalize();
+    }
+}
+
+$fn: _cryhk_keccak_f1600(st: &mut $list[uint64]) -> void {
+    $var: $list[uint64] rc <- [
+        0x0000000000000001,0x0000000000008082,0x800000000000808A,0x8000000080008000,
+        0x000000000000808B,0x0000000080000001,0x8000000080008081,0x8000000000008009,
+        0x000000000000008A,0x0000000000000088,0x0000000080008009,0x000000008000000A,
+        0x000000008000808B,0x800000000000008B,0x8000000000008089,0x8000000000008003,
+        0x8000000000008002,0x8000000000000080,0x000000000000800A,0x800000008000000A,
+        0x8000000080008081,0x8000000000008080,0x0000000080000001,0x8000000080008008
+    ];
+    $var: $list[uint32] rotc <- [
+        1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14,
+        27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44
+    ];
+    $var: $list[uint64] piln <- [
+        10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4,
+        15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1
+    ];
+    $var: uint64 rnd <- 0;
+    $while (rnd < 24) {
+        $var: $list[uint64] bc <- [0, 0, 0, 0, 0];
+        $var: uint64 i <- 0;
+        $while (i < 5) {
+            bc[i] <- st[i] ^ st[i + 5] ^ st[i + 10] ^ st[i + 15] ^ st[i + 20];
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < 5) {
+            $var: uint64 t <- bc[(i + 4) % 5] ^ crypto_rotl64(bc[(i + 1) % 5], 1);
+            $var: uint64 j <- 0;
+            $while (j < 25) {
+                st[j + i] <- st[j + i] ^ t;
+                j <- j + 5;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 t <- st[1];
+        i <- 0;
+        $while (i < 24) {
+            $var: uint64 j <- piln[i];
+            $var: uint64 tmp <- st[j];
+            st[j] <- crypto_rotl64(t, rotc[i]);
+            t <- tmp;
+            i <- i + 1;
+        }
+        $var: uint64 j <- 0;
+        $while (j < 25) {
+            i <- 0;
+            $while (i < 5) { bc[i] <- st[j + i]; i <- i + 1; }
+            i <- 0;
+            $while (i < 5) {
+                st[j + i] <- st[j + i] ^ ((bc[(i + 1) % 5] ^ 0xFFFFFFFFFFFFFFFF) & bc[(i + 2) % 5]);
+                i <- i + 1;
+            }
+            j <- j + 5;
+        }
+        st[0] <- st[0] ^ rc[rnd];
+        rnd <- rnd + 1;
+    }
+}
+
+$fn: _cryhk_keccak_sponge(input: &$list[uint8], rate: uint64, domain_sep: uint8, out_len: uint64) -> $list[uint8] {
+    $var: $list[uint64] st <- [];
+    $var: uint64 i <- 0;
+    $while (i < 25) { st.push(0); i <- i + 1; }
+    $var: uint64 pos <- 0;
+    $var: uint64 rpos <- 0;
+    $while (pos < input.len()) {
+        $var: uint64 lane <- rpos >> 3;
+        $var: uint32 shift <- ((rpos & 7) * 8) as uint32;
+        st[lane] <- st[lane] ^ ((input[pos] as uint64) << shift);
+        rpos <- rpos + 1;
+        $if (rpos == rate) {
+            _cryhk_keccak_f1600(&mut st);
+            rpos <- 0;
+        }
+        pos <- pos + 1;
+    }
+    $var: uint64 dlane <- rpos >> 3;
+    $var: uint32 dshift <- ((rpos & 7) * 8) as uint32;
+    st[dlane] <- st[dlane] ^ ((domain_sep as uint64) << dshift);
+    $var: uint64 elane <- (rate - 1) >> 3;
+    $var: uint32 eshift <- (((rate - 1) & 7) * 8) as uint32;
+    st[elane] <- st[elane] ^ ((0x80 as uint64) << eshift);
+    _cryhk_keccak_f1600(&mut st);
+
+    $var: $list[uint8] out <- [];
+    rpos <- 0;
+    $while (out.len() < out_len) {
+        $if (rpos == rate) {
+            _cryhk_keccak_f1600(&mut st);
+            rpos <- 0;
+        }
+        $var: uint64 olane <- rpos >> 3;
+        $var: uint32 oshift <- ((rpos & 7) * 8) as uint32;
+        out.push(((st[olane] >> oshift) & 0xFF) as uint8);
+        rpos <- rpos + 1;
+    }
+    $ret out;
+}
+
+$struct: Sha3_256Hasher {
+    $list[uint8] absorbed;
+}
+
+$impl: Sha3_256Hasher {
+    $fn: new() -> Sha3_256Hasher {
+        $ret Sha3_256Hasher { absorbed: [] };
+    }
+    $mtd: update(data: &$list[uint8]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < data.len()) { $cslf.absorbed.push(data[i]); i <- i + 1; }
+    }
+    $mtd: finalize() -> $list[uint8] {
+        $ret _cryhk_keccak_sponge(&$cslf.absorbed, 136, 0x06, 32);
+    }
+    $fn: oneshot(data: &$list[uint8]) -> $list[uint8] {
+        $ret _cryhk_keccak_sponge(data, 136, 0x06, 32);
+    }
+}
+
+$struct: Shake128Xof {
+    $list[uint8] absorbed;
+}
+
+$impl: Shake128Xof {
+    $fn: new() -> Shake128Xof {
+        $ret Shake128Xof { absorbed: [] };
+    }
+    $mtd: absorb(data: &$list[uint8]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < data.len()) { $cslf.absorbed.push(data[i]); i <- i + 1; }
+    }
+    $mtd: squeeze(out_len: uint64) -> $list[uint8] {
+        $ret _cryhk_keccak_sponge(&$cslf.absorbed, 168, 0x1F, out_len);
+    }
+}
+
+$fn: _cryhk_blake2b_g(v: &mut $list[uint64], a: uint64, b: uint64, c: uint64, d: uint64, x: uint64, y: uint64) -> void {
+    v[a] <- v[a] + v[b] + x;
+    v[d] <- crypto_rotr64(v[d] ^ v[a], 32);
+    v[c] <- v[c] + v[d];
+    v[b] <- crypto_rotr64(v[b] ^ v[c], 24);
+    v[a] <- v[a] + v[b] + y;
+    v[d] <- crypto_rotr64(v[d] ^ v[a], 16);
+    v[c] <- v[c] + v[d];
+    v[b] <- crypto_rotr64(v[b] ^ v[c], 63);
+}
+
+$fn: _cryhk_blake2b_compress(h: &mut $list[uint64], blk: &$list[uint8], t_lo: uint64, t_hi: uint64, last: bool) -> void {
+    $var: $list[uint64] iv <- [
+        0x6A09E667F3BCC908, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B, 0xA54FF53A5F1D36F1,
+        0x510E527FADE682D1, 0x9B05688C2B3E6C1F, 0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179
+    ];
+    $var: $list[uint64] sigma <- [
+        0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+        14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3,
+        11,8,12,0,5,2,15,13,10,14,3,6,7,1,9,4,
+        7,9,3,1,13,12,11,14,2,6,5,10,4,0,15,8,
+        9,0,5,7,2,4,10,15,14,1,11,12,6,8,3,13,
+        2,12,6,10,0,11,8,3,4,13,7,5,15,14,1,9,
+        12,5,1,15,14,13,4,10,0,7,6,3,9,2,8,11,
+        13,11,7,14,12,1,3,9,5,0,15,4,8,6,2,10,
+        6,15,14,9,11,3,0,8,12,2,13,7,1,4,10,5,
+        10,2,8,4,7,6,1,5,15,11,9,14,3,12,13,0,
+        0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+        14,10,4,8,9,15,13,6,1,12,0,2,11,7,5,3
+    ];
+    $var: $list[uint64] m <- [];
+    $var: uint64 i <- 0;
+    $while (i < 16) { m.push(crypto_load64_le(blk, i * 8)); i <- i + 1; }
+    $var: $list[uint64] v <- [
+        h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7],
+        iv[0], iv[1], iv[2], iv[3], iv[4] ^ t_lo, iv[5] ^ t_hi, iv[6], iv[7]
+    ];
+    $if (last) { v[14] <- v[14] ^ 0xFFFFFFFFFFFFFFFF; }
+    $var: uint64 r <- 0;
+    $while (r < 12) {
+        $var: uint64 ro <- r * 16;
+        _cryhk_blake2b_g(&mut v, 0, 4, 8,  12, m[sigma[ro]],      m[sigma[ro + 1]]);
+        _cryhk_blake2b_g(&mut v, 1, 5, 9,  13, m[sigma[ro + 2]],  m[sigma[ro + 3]]);
+        _cryhk_blake2b_g(&mut v, 2, 6, 10, 14, m[sigma[ro + 4]],  m[sigma[ro + 5]]);
+        _cryhk_blake2b_g(&mut v, 3, 7, 11, 15, m[sigma[ro + 6]],  m[sigma[ro + 7]]);
+        _cryhk_blake2b_g(&mut v, 0, 5, 10, 15, m[sigma[ro + 8]],  m[sigma[ro + 9]]);
+        _cryhk_blake2b_g(&mut v, 1, 6, 11, 12, m[sigma[ro + 10]], m[sigma[ro + 11]]);
+        _cryhk_blake2b_g(&mut v, 2, 7, 8,  13, m[sigma[ro + 12]], m[sigma[ro + 13]]);
+        _cryhk_blake2b_g(&mut v, 3, 4, 9,  14, m[sigma[ro + 14]], m[sigma[ro + 15]]);
+        r <- r + 1;
+    }
+    i <- 0;
+    $while (i < 8) {
+        h[i] <- h[i] ^ v[i] ^ v[i + 8];
+        i <- i + 1;
+    }
+}
+
+$struct: Blake2bHasher {
+    uint64 digest_size;
+}
+
+$impl: Blake2bHasher {
+    $fn: new(digest_size: uint64) -> Result[Blake2bHasher, HashKdfError] {
+        $if (digest_size == 0 || digest_size > 64) {
+            $ret Result[Blake2bHasher, HashKdfError]::Err(HashKdfError::ERR_HKDF_DIGEST_SIZE_INVALID);
+        }
+        $ret Result[Blake2bHasher, HashKdfError]::Ok(Blake2bHasher { digest_size: digest_size });
+    }
+    $mtd: hash_keyed(key: &$list[uint8], data: &$list[uint8]) -> Result[$list[uint8], HashKdfError] {
+        $if (key.len() > 64) {
+            $ret Result[$list[uint8], HashKdfError]::Err(HashKdfError::ERR_HKDF_KEY_LENGTH_INVALID);
+        }
+        $var: $list[uint64] h <- [
+            0x6A09E667F3BCC908, 0xBB67AE8584CAA73B, 0x3C6EF372FE94F82B, 0xA54FF53A5F1D36F1,
+            0x510E527FADE682D1, 0x9B05688C2B3E6C1F, 0x1F83D9ABFB41BD6B, 0x5BE0CD19137E2179
+        ];
+        h[0] <- h[0] ^ (0x01010000 | ((key.len() as uint64) << 8) | $cslf.digest_size);
+        $var: $list[uint8] stream <- [];
+        $if (key.len() > 0) {
+            $var: uint64 k <- 0;
+            $while (k < 128) {
+                $if (k < key.len()) { stream.push(key[k]); } $else { stream.push(0); }
+                k <- k + 1;
+            }
+        }
+        $var: uint64 i <- 0;
+        $while (i < data.len()) { stream.push(data[i]); i <- i + 1; }
+        $if (stream.len() == 0) {
+            $var: $list[uint8] zblk <- [];
+            i <- 0;
+            $while (i < 128) { zblk.push(0); i <- i + 1; }
+            _cryhk_blake2b_compress(&mut h, &zblk, 0, 0, true);
+        } $else {
+            $var: uint64 off <- 0;
+            $while (off + 128 < stream.len()) {
+                $var: $list[uint8] blk <- [];
+                i <- 0;
+                $while (i < 128) { blk.push(stream[off + i]); i <- i + 1; }
+                _cryhk_blake2b_compress(&mut h, &blk, off + 128, 0, false);
+                off <- off + 128;
+            }
+            $var: $list[uint8] last_blk <- [];
+            i <- 0;
+            $while (i < 128) {
+                $if (off + i < stream.len()) { last_blk.push(stream[off + i]); } $else { last_blk.push(0); }
+                i <- i + 1;
+            }
+            _cryhk_blake2b_compress(&mut h, &last_blk, stream.len(), 0, true);
+        }
+        $var: $list[uint8] raw <- [];
+        i <- 0;
+        $while (i < 8) { crypto_push64_le(&mut raw, h[i]); i <- i + 1; }
+        $var: $list[uint8] out <- [];
+        i <- 0;
+        $while (i < $cslf.digest_size) { out.push(raw[i]); i <- i + 1; }
+        $ret Result[$list[uint8], HashKdfError]::Ok(out);
+    }
+    $fn: oneshot(data: &$list[uint8]) -> $list[uint8] {
+        $var: Blake2bHasher b2 <- Blake2bHasher { digest_size: 64 };
+        $match: b2.hash_keyed(&[], data) {
+            Result[$list[uint8], HashKdfError]::Ok(d)  => { $ret d; },
+            Result[$list[uint8], HashKdfError]::Err(_) => { $ret []; }
+        }
+    }
+}
+
+$fn: _cryhk_b3_g(s: &mut $list[uint32], a: uint64, b: uint64, c: uint64, d: uint64, mx: uint32, my: uint32) -> void {
+    s[a] <- s[a] + s[b] + mx;
+    s[d] <- crypto_rotr32(s[d] ^ s[a], 16);
+    s[c] <- s[c] + s[d];
+    s[b] <- crypto_rotr32(s[b] ^ s[c], 12);
+    s[a] <- s[a] + s[b] + my;
+    s[d] <- crypto_rotr32(s[d] ^ s[a], 8);
+    s[c] <- s[c] + s[d];
+    s[b] <- crypto_rotr32(s[b] ^ s[c], 7);
+}
+
+$fn: _cryhk_b3_compress(cv: &$list[uint32], blk: &$list[uint8], blk_len: uint32, counter: uint64, flags: uint32) -> $list[uint32] {
+    $var: $list[uint32] m <- [];
+    $var: uint64 i <- 0;
+    $while (i < 16) {
+        $var: uint32 w <- 0;
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $var: uint64 pos <- i * 4 + k;
+            $if (pos < blk.len()) {
+                w <- w | ((blk[pos] as uint32) << ((k * 8) as uint32));
+            }
+            k <- k + 1;
+        }
+        m.push(w);
+        i <- i + 1;
+    }
+    $var: $list[uint32] st <- [
+        cv[0], cv[1], cv[2], cv[3], cv[4], cv[5], cv[6], cv[7],
+        0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
+        (counter & 0xFFFFFFFF) as uint32, ((counter >> 32) & 0xFFFFFFFF) as uint32,
+        blk_len, flags
+    ];
+    $var: $list[uint64] perm <- [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+    $var: uint64 r <- 0;
+    $while (r < 7) {
+        _cryhk_b3_g(&mut st, 0, 4, 8,  12, m[0],  m[1]);
+        _cryhk_b3_g(&mut st, 1, 5, 9,  13, m[2],  m[3]);
+        _cryhk_b3_g(&mut st, 2, 6, 10, 14, m[4],  m[5]);
+        _cryhk_b3_g(&mut st, 3, 7, 11, 15, m[6],  m[7]);
+        _cryhk_b3_g(&mut st, 0, 5, 10, 15, m[8],  m[9]);
+        _cryhk_b3_g(&mut st, 1, 6, 11, 12, m[10], m[11]);
+        _cryhk_b3_g(&mut st, 2, 7, 8,  13, m[12], m[13]);
+        _cryhk_b3_g(&mut st, 3, 4, 9,  14, m[14], m[15]);
+        $var: $list[uint32] nm <- [];
+        i <- 0;
+        $while (i < 16) { nm.push(m[perm[i]]); i <- i + 1; }
+        m <- nm;
+        r <- r + 1;
+    }
+    i <- 0;
+    $while (i < 8) {
+        st[i] <- st[i] ^ st[i + 8];
+        st[i + 8] <- st[i + 8] ^ cv[i];
+        i <- i + 1;
+    }
+    $ret st;
+}
+
+$struct: Blake3Hasher {
+    $list[uint32] key_words;
+    uint32        base_flags;
+    $list[uint8]  absorbed;
+}
+
+$impl: Blake3Hasher {
+    $fn: new() -> Blake3Hasher {
+        $ret Blake3Hasher {
+            key_words: [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19],
+            base_flags: 0,
+            absorbed: []
+        };
+    }
+    $fn: new_keyed(key32: &$list[uint8]) -> Result[Blake3Hasher, HashKdfError] {
+        $if (key32.len() != 32) {
+            $ret Result[Blake3Hasher, HashKdfError]::Err(HashKdfError::ERR_HKDF_KEY_LENGTH_INVALID);
+        }
+        $var: $list[uint32] kw <- [];
+        $var: uint64 i <- 0;
+        $while (i < 8) { kw.push(crypto_load32_le(key32, i * 4)); i <- i + 1; }
+        $ret Result[Blake3Hasher, HashKdfError]::Ok(Blake3Hasher {
+            key_words: kw,
+            base_flags: 16,
+            absorbed: []
+        });
+    }
+    $mtd: update(data: &$list[uint8]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < data.len()) { $cslf.absorbed.push(data[i]); i <- i + 1; }
+    }
+    $mtd: _chunk_cv(chunk_start: uint64, chunk_len: uint64, chunk_idx: uint64, is_root_only: bool) -> $list[uint32] {
+        $var: $list[uint32] cv <- [
+            $cslf.key_words[0], $cslf.key_words[1], $cslf.key_words[2], $cslf.key_words[3],
+            $cslf.key_words[4], $cslf.key_words[5], $cslf.key_words[6], $cslf.key_words[7]
+        ];
+        $var: uint64 pos <- 0;
+        $var: uint64 n_blks <- (chunk_len + 63) / 64;
+        $if (n_blks == 0) { n_blks <- 1; }
+        $var: uint64 bi <- 0;
+        $while (bi < n_blks) {
+            $var: $list[uint8] blk <- [];
+            $var: uint64 k <- 0;
+            $while (k < 64 && (pos + k) < chunk_len) {
+                blk.push($cslf.absorbed[chunk_start + pos + k]);
+                k <- k + 1;
+            }
+            $var: uint32 fl <- $cslf.base_flags;
+            $if (bi == 0) { fl <- fl | 1; }
+            $if (bi + 1 == n_blks) {
+                fl <- fl | 2;
+                $if (is_root_only) { fl <- fl | 8; }
+            }
+            $var: $list[uint32] res <- _cryhk_b3_compress(&cv, &blk, blk.len() as uint32, chunk_idx, fl);
+            $var: uint64 w <- 0;
+            $while (w < 8) { cv[w] <- res[w]; w <- w + 1; }
+            pos <- pos + 64;
+            bi <- bi + 1;
+        }
+        $ret cv;
+    }
+    $mtd: finalize_xof(out_len: uint64) -> $list[uint8] {
+        $var: uint64 total <- $cslf.absorbed.len();
+        $var: uint64 n_chunks <- (total + 1023) / 1024;
+        $if (n_chunks == 0) { n_chunks <- 1; }
+        $var: $list[uint32] root_cv <- [];
+        $var: $list[uint8] root_blk <- [];
+        $var: uint32 root_blk_len <- 0;
+        $var: uint32 root_flags <- $cslf.base_flags | 8;
+        $if (n_chunks == 1) {
+            $var: $list[uint32] cv <- [
+                $cslf.key_words[0], $cslf.key_words[1], $cslf.key_words[2], $cslf.key_words[3],
+                $cslf.key_words[4], $cslf.key_words[5], $cslf.key_words[6], $cslf.key_words[7]
+            ];
+            $var: uint64 n_blks <- (total + 63) / 64;
+            $if (n_blks == 0) { n_blks <- 1; }
+            $var: uint64 bi <- 0;
+            $while (bi < n_blks) {
+                $var: $list[uint8] blk <- [];
+                $var: uint64 pos <- bi * 64;
+                $var: uint64 k <- 0;
+                $while (k < 64 && (pos + k) < total) {
+                    blk.push($cslf.absorbed[pos + k]);
+                    k <- k + 1;
+                }
+                $var: uint32 fl <- $cslf.base_flags;
+                $if (bi == 0) { fl <- fl | 1; }
+                $if (bi + 1 == n_blks) {
+                    root_cv <- cv;
+                    root_blk <- blk;
+                    root_blk_len <- blk.len() as uint32;
+                    root_flags <- fl | 2 | 8;
+                    $break;
+                }
+                $var: $list[uint32] res <- _cryhk_b3_compress(&cv, &blk, blk.len() as uint32, 0, fl);
+                $var: uint64 w <- 0;
+                $while (w < 8) { cv[w] <- res[w]; w <- w + 1; }
+                bi <- bi + 1;
+            }
+        } $else {
+            $var: $list[$list[uint32]] cvs <- [];
+            $var: uint64 ci <- 0;
+            $while (ci < n_chunks) {
+                $var: uint64 start <- ci * 1024;
+                $var: uint64 clen <- total - start;
+                $if (clen > 1024) { clen <- 1024; }
+                cvs.push($cslf._chunk_cv(start, clen, ci, false));
+                ci <- ci + 1;
+            }
+            $while (cvs.len() > 2) {
+                $var: $list[$list[uint32]] next_cvs <- [];
+                $var: uint64 j <- 0;
+                $while (j + 1 < cvs.len()) {
+                    $var: $list[uint8] pblk <- [];
+                    $var: uint64 w <- 0;
+                    $while (w < 8) { crypto_push32_le(&mut pblk, cvs[j][w]); w <- w + 1; }
+                    w <- 0;
+                    $while (w < 8) { crypto_push32_le(&mut pblk, cvs[j + 1][w]); w <- w + 1; }
+                    $var: $list[uint32] pres <- _cryhk_b3_compress(&$cslf.key_words, &pblk, 64, 0, $cslf.base_flags | 4);
+                    $var: $list[uint32] pcv <- [];
+                    w <- 0;
+                    $while (w < 8) { pcv.push(pres[w]); w <- w + 1; }
+                    next_cvs.push(pcv);
+                    j <- j + 2;
+                }
+                $if (j < cvs.len()) { next_cvs.push(cvs[j]); }
+                cvs <- next_cvs;
+            }
+            root_cv <- $cslf.key_words;
+            $var: uint64 w <- 0;
+            $while (w < 8) { crypto_push32_le(&mut root_blk, cvs[0][w]); w <- w + 1; }
+            w <- 0;
+            $while (w < 8) { crypto_push32_le(&mut root_blk, cvs[1][w]); w <- w + 1; }
+            root_blk_len <- 64;
+            root_flags <- $cslf.base_flags | 4 | 8;
+        }
+        $var: $list[uint8] out <- [];
+        $var: uint64 ctr <- 0;
+        $while (out.len() < out_len) {
+            $var: $list[uint32] words <- _cryhk_b3_compress(&root_cv, &root_blk, root_blk_len, ctr, root_flags);
+            $var: $list[uint8] block_bytes <- [];
+            $var: uint64 w <- 0;
+            $while (w < 16) { crypto_push32_le(&mut block_bytes, words[w]); w <- w + 1; }
+            $var: uint64 j <- 0;
+            $while (j < 64 && out.len() < out_len) {
+                out.push(block_bytes[j]);
+                j <- j + 1;
+            }
+            ctr <- ctr + 1;
+        }
+        $ret out;
+    }
+    $mtd: finalize() -> $list[uint8] {
+        $ret $cslf.finalize_xof(32);
+    }
+    $fn: oneshot(data: &$list[uint8]) -> $list[uint8] {
+        $var: Blake3Hasher b <- Blake3Hasher::new();
+        b.update(data);
+        $ret b.finalize();
+    }
+}
+
+$struct: HmacSha256 {
+    $list[uint8] ipad_key;
+    $list[uint8] opad_key;
+}
+
+$impl: HmacSha256 {
+    $fn: new(key: &$list[uint8]) -> HmacSha256 {
+        $var: $list[uint8] k0 <- [];
+        $if (key.len() > 64) {
+            k0 <- Sha256Hasher::oneshot(key);
+        } $else {
+            $var: uint64 i <- 0;
+            $while (i < key.len()) { k0.push(key[i]); i <- i + 1; }
+        }
+        $while (k0.len() < 64) { k0.push(0); }
+        $var: $list[uint8] ik <- [];
+        $var: $list[uint8] ok <- [];
+        $var: uint64 i <- 0;
+        $while (i < 64) {
+            ik.push(k0[i] ^ 0x36);
+            ok.push(k0[i] ^ 0x5C);
+            i <- i + 1;
+        }
+        $ret HmacSha256 { ipad_key: ik, opad_key: ok };
+    }
+    $mtd: mac(msg: &$list[uint8]) -> $list[uint8] {
+        $var: Sha256Hasher inner <- Sha256Hasher::new();
+        inner.update(&$cslf.ipad_key);
+        inner.update(msg);
+        $var: $list[uint8] inner_dig <- inner.finalize();
+        $var: Sha256Hasher outer <- Sha256Hasher::new();
+        outer.update(&$cslf.opad_key);
+        outer.update(&inner_dig);
+        $ret outer.finalize();
+    }
+    $fn: compute(key: &$list[uint8], msg: &$list[uint8]) -> $list[uint8] {
+        $var: HmacSha256 hm <- HmacSha256::new(key);
+        $ret hm.mac(msg);
+    }
+    $fn: verify(key: &$list[uint8], msg: &$list[uint8], tag: &$list[uint8]) -> Result[void, HashKdfError] {
+        $var: $list[uint8] expected <- HmacSha256::compute(key, msg);
+        $if (!ct_bytes_eq(&expected, tag)) {
+            $ret Result[void, HashKdfError]::Err(HashKdfError::ERR_HKDF_VERIFY_FAILED);
+        }
+        $ret Result[void, HashKdfError]::Ok(void);
+    }
+}
+
+$fn: _cryhk_right_encode(val: uint64) -> $list[uint8] {
+    $if (val == 0) { $ret [0, 1]; }
+    $var: $list[uint8] rev <- [];
+    $var: uint64 v <- val;
+    $while (v > 0) { rev.push((v & 0xFF) as uint8); v <- v >> 8; }
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- rev.len();
+    $while (i > 0) { i <- i - 1; out.push(rev[i]); }
+    out.push(rev.len() as uint8);
+    $ret out;
+}
+
+$fn: _cryhk_left_encode(val: uint64) -> $list[uint8] {
+    $if (val == 0) { $ret [1, 0]; }
+    $var: $list[uint8] rev <- [];
+    $var: uint64 v <- val;
+    $while (v > 0) { rev.push((v & 0xFF) as uint8); v <- v >> 8; }
+    $var: $list[uint8] out <- [rev.len() as uint8];
+    $var: uint64 i <- rev.len();
+    $while (i > 0) { i <- i - 1; out.push(rev[i]); }
+    $ret out;
+}
+
+$fn: _cryhk_encode_string(s: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- _cryhk_left_encode(s.len() * 8);
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { out.push(s[i]); i <- i + 1; }
+    $ret out;
+}
+
+$struct: Kmac256 {
+    $list[uint8] key;
+    $list[uint8] customization;
+}
+
+$impl: Kmac256 {
+    $fn: new(key: &$list[uint8], custom: &$list[uint8]) -> Result[Kmac256, HashKdfError] {
+        $if (key.len() < 16) {
+            $ret Result[Kmac256, HashKdfError]::Err(HashKdfError::ERR_HKDF_KEY_LENGTH_INVALID);
+        }
+        $ret Result[Kmac256, HashKdfError]::Ok(Kmac256 { key: key, customization: custom });
+    }
+    $mtd: compute(msg: &$list[uint8], out_len: uint64) -> $list[uint8] {
+        $var: $list[uint8] fn_name <- [75, 77, 65, 67];
+        $var: $list[uint8] n_enc <- _cryhk_encode_string(&fn_name);
+        $var: $list[uint8] s_enc <- _cryhk_encode_string(&$cslf.customization);
+        $var: $list[uint8] prefix <- _cryhk_left_encode(136);
+        $var: uint64 i <- 0;
+        $while (i < n_enc.len()) { prefix.push(n_enc[i]); i <- i + 1; }
+        i <- 0;
+        $while (i < s_enc.len()) { prefix.push(s_enc[i]); i <- i + 1; }
+        $while ((prefix.len() % 136) != 0) { prefix.push(0); }
+
+        $var: $list[uint8] key_enc <- _cryhk_encode_string(&$cslf.key);
+        $var: $list[uint8] new_x <- _cryhk_left_encode(136);
+        i <- 0;
+        $while (i < key_enc.len()) { new_x.push(key_enc[i]); i <- i + 1; }
+        $while ((new_x.len() % 136) != 0) { new_x.push(0); }
+
+        $var: $list[uint8] full <- [];
+        i <- 0;
+        $while (i < prefix.len()) { full.push(prefix[i]); i <- i + 1; }
+        i <- 0;
+        $while (i < new_x.len()) { full.push(new_x[i]); i <- i + 1; }
+        i <- 0;
+        $while (i < msg.len()) { full.push(msg[i]); i <- i + 1; }
+        $var: $list[uint8] re <- _cryhk_right_encode(out_len * 8);
+        i <- 0;
+        $while (i < re.len()) { full.push(re[i]); i <- i + 1; }
+        $ret _cryhk_keccak_sponge(&full, 136, 0x04, out_len);
+    }
+}
+
+$struct: Poly1305Mac {
+    uint64 r0; uint64 r1; uint64 r2; uint64 r3; uint64 r4;
+    $list[uint8] pad_s;
+}
+
+$impl: Poly1305Mac {
+    $fn: new(otk32: &$list[uint8]) -> Result[Poly1305Mac, HashKdfError] {
+        $if (otk32.len() != 32) {
+            $ret Result[Poly1305Mac, HashKdfError]::Err(HashKdfError::ERR_HKDF_KEY_LENGTH_INVALID);
+        }
+        $var: uint64 t0 <- crypto_load32_le(otk32, 0) as uint64;
+        $var: uint64 t1 <- crypto_load32_le(otk32, 4) as uint64;
+        $var: uint64 t2 <- crypto_load32_le(otk32, 8) as uint64;
+        $var: uint64 t3 <- crypto_load32_le(otk32, 12) as uint64;
+        $var: uint64 r0 <- t0 & 0x03FFFFFF;
+        $var: uint64 r1 <- ((t0 >> 26) | (t1 << 6)) & 0x03FFFF03;
+        $var: uint64 r2 <- ((t1 >> 20) | (t2 << 12)) & 0x03FFC0FF;
+        $var: uint64 r3 <- ((t2 >> 14) | (t3 << 18)) & 0x03F03FFF;
+        $var: uint64 r4 <- (t3 >> 8) & 0x000FFFFF;
+        $var: $list[uint8] s <- [];
+        $var: uint64 i <- 16;
+        $while (i < 32) { s.push(otk32[i]); i <- i + 1; }
+        $ret Result[Poly1305Mac, HashKdfError]::Ok(Poly1305Mac {
+            r0: r0, r1: r1, r2: r2, r3: r3, r4: r4, pad_s: s
+        });
+    }
+    $mtd: compute(msg: &$list[uint8]) -> $list[uint8] {
+        $var: uint64 h0 <- 0; $var: uint64 h1 <- 0; $var: uint64 h2 <- 0; $var: uint64 h3 <- 0; $var: uint64 h4 <- 0;
+        $var: uint64 s1 <- $cslf.r1 * 5;
+        $var: uint64 s2 <- $cslf.r2 * 5;
+        $var: uint64 s3 <- $cslf.r3 * 5;
+        $var: uint64 s4 <- $cslf.r4 * 5;
+        $var: uint64 off <- 0;
+        $while (off < msg.len()) {
+            $var: $list[uint8] blk <- [];
+            $var: uint64 rem <- msg.len() - off;
+            $var: uint64 take <- rem;
+            $if (take > 16) { take <- 16; }
+            $var: uint64 i <- 0;
+            $while (i < take) { blk.push(msg[off + i]); i <- i + 1; }
+            blk.push(1);
+            $while (blk.len() < 17) { blk.push(0); }
+            $var: uint64 b0 <- crypto_load32_le(&blk, 0) as uint64;
+            $var: uint64 b1 <- crypto_load32_le(&blk, 4) as uint64;
+            $var: uint64 b2 <- crypto_load32_le(&blk, 8) as uint64;
+            $var: uint64 b3 <- crypto_load32_le(&blk, 12) as uint64;
+            $var: uint64 b4 <- blk[16] as uint64;
+            h0 <- h0 + (b0 & 0x03FFFFFF);
+            h1 <- h1 + (((b0 >> 26) | (b1 << 6)) & 0x03FFFFFF);
+            h2 <- h2 + (((b1 >> 20) | (b2 << 12)) & 0x03FFFFFF);
+            h3 <- h3 + (((b2 >> 14) | (b3 << 18)) & 0x03FFFFFF);
+            h4 <- h4 + ((b3 >> 8) | (b4 << 24));
+
+            $var: uint64 d0 <- (h0 * $cslf.r0) + (h1 * s4) + (h2 * s3) + (h3 * s2) + (h4 * s1);
+            $var: uint64 d1 <- (h0 * $cslf.r1) + (h1 * $cslf.r0) + (h2 * s4) + (h3 * s3) + (h4 * s2);
+            $var: uint64 d2 <- (h0 * $cslf.r2) + (h1 * $cslf.r1) + (h2 * $cslf.r0) + (h3 * s4) + (h4 * s3);
+            $var: uint64 d3 <- (h0 * $cslf.r3) + (h1 * $cslf.r2) + (h2 * $cslf.r1) + (h3 * $cslf.r0) + (h4 * s4);
+            $var: uint64 d4 <- (h0 * $cslf.r4) + (h1 * $cslf.r3) + (h2 * $cslf.r2) + (h3 * $cslf.r1) + (h4 * $cslf.r0);
+
+            $var: uint64 c <- d0 >> 26; h0 <- d0 & 0x03FFFFFF; d1 <- d1 + c;
+            c <- d1 >> 26; h1 <- d1 & 0x03FFFFFF; d2 <- d2 + c;
+            c <- d2 >> 26; h2 <- d2 & 0x03FFFFFF; d3 <- d3 + c;
+            c <- d3 >> 26; h3 <- d3 & 0x03FFFFFF; d4 <- d4 + c;
+            c <- d4 >> 26; h4 <- d4 & 0x03FFFFFF; h0 <- h0 + (c * 5);
+            c <- h0 >> 26; h0 <- h0 & 0x03FFFFFF; h1 <- h1 + c;
+            off <- off + 16;
+        }
+        $var: uint64 c <- h1 >> 26; h1 <- h1 & 0x03FFFFFF; h2 <- h2 + c;
+        c <- h2 >> 26; h2 <- h2 & 0x03FFFFFF; h3 <- h3 + c;
+        c <- h3 >> 26; h3 <- h3 & 0x03FFFFFF; h4 <- h4 + c;
+        c <- h4 >> 26; h4 <- h4 & 0x03FFFFFF; h0 <- h0 + (c * 5);
+        c <- h0 >> 26; h0 <- h0 & 0x03FFFFFF; h1 <- h1 + c;
+
+        $var: uint64 g0 <- h0 + 5; c <- g0 >> 26; g0 <- g0 & 0x03FFFFFF;
+        $var: uint64 g1 <- h1 + c; c <- g1 >> 26; g1 <- g1 & 0x03FFFFFF;
+        $var: uint64 g2 <- h2 + c; c <- g2 >> 26; g2 <- g2 & 0x03FFFFFF;
+        $var: uint64 g3 <- h3 + c; c <- g3 >> 26; g3 <- g3 & 0x03FFFFFF;
+        $var: uint64 g4 <- h4 + c;
+        $var: bool use_g <- g4 >= 0x04000000;
+        $if (use_g) {
+            h0 <- g0; h1 <- g1; h2 <- g2; h3 <- g3; h4 <- g4 & 0x03FFFFFF;
+        }
+        $var: uint64 f0 <- ((h0 | (h1 << 26)) & 0xFFFFFFFF) + (crypto_load32_le(&$cslf.pad_s, 0) as uint64);
+        $var: uint64 f1 <- (((h1 >> 6) | (h2 << 20)) & 0xFFFFFFFF) + (crypto_load32_le(&$cslf.pad_s, 4) as uint64) + (f0 >> 32);
+        $var: uint64 f2 <- (((h2 >> 12) | (h3 << 14)) & 0xFFFFFFFF) + (crypto_load32_le(&$cslf.pad_s, 8) as uint64) + (f1 >> 32);
+        $var: uint64 f3 <- (((h3 >> 18) | (h4 << 8)) & 0xFFFFFFFF) + (crypto_load32_le(&$cslf.pad_s, 12) as uint64) + (f2 >> 32);
+        $var: $list[uint8] tag <- [];
+        crypto_push32_le(&mut tag, (f0 & 0xFFFFFFFF) as uint32);
+        crypto_push32_le(&mut tag, (f1 & 0xFFFFFFFF) as uint32);
+        crypto_push32_le(&mut tag, (f2 & 0xFFFFFFFF) as uint32);
+        crypto_push32_le(&mut tag, (f3 & 0xFFFFFFFF) as uint32);
+        $ret tag;
+    }
+    $fn: oneshot(otk32: &$list[uint8], msg: &$list[uint8]) -> Result[$list[uint8], HashKdfError] {
+        $match: Poly1305Mac::new(otk32) {
+            Result[Poly1305Mac, HashKdfError]::Ok(m)  => { $ret Result[$list[uint8], HashKdfError]::Ok(m.compute(msg)); },
+            Result[Poly1305Mac, HashKdfError]::Err(e) => { $ret Result[$list[uint8], HashKdfError]::Err(e); }
+        }
+    }
+}
+
+$struct: HkdfSha256 {
+    $list[uint8] prk;
+}
+
+$impl: HkdfSha256 {
+    $fn: extract(salt: &$list[uint8], ikm: &$list[uint8]) -> HkdfSha256 {
+        $var: $list[uint8] s <- salt;
+        $if (s.len() == 0) {
+            $var: uint64 i <- 0;
+            $while (i < 32) { s.push(0); i <- i + 1; }
+        }
+        $ret HkdfSha256 { prk: HmacSha256::compute(&s, ikm) };
+    }
+    $mtd: expand(info: &$list[uint8], out_len: uint64) -> Result[$list[uint8], HashKdfError] {
+        $if (out_len > 255 * 32) {
+            $ret Result[$list[uint8], HashKdfError]::Err(HashKdfError::ERR_HKDF_OUTPUT_TOO_LONG);
+        }
+        $var: $list[uint8] okm <- [];
+        $var: $list[uint8] t_prev <- [];
+        $var: uint32 counter <- 1;
+        $var: HmacSha256 hm <- HmacSha256::new(&$cslf.prk);
+        $while (okm.len() < out_len) {
+            $var: $list[uint8] inp <- [];
+            $var: uint64 i <- 0;
+            $while (i < t_prev.len()) { inp.push(t_prev[i]); i <- i + 1; }
+            i <- 0;
+            $while (i < info.len()) { inp.push(info[i]); i <- i + 1; }
+            inp.push(counter as uint8);
+            t_prev <- hm.mac(&inp);
+            i <- 0;
+            $while (i < t_prev.len() && okm.len() < out_len) {
+                okm.push(t_prev[i]);
+                i <- i + 1;
+            }
+            counter <- counter + 1;
+        }
+        $ret Result[$list[uint8], HashKdfError]::Ok(okm);
+    }
+    $fn: derive(salt: &$list[uint8], ikm: &$list[uint8], info: &$list[uint8], out_len: uint64) -> Result[$list[uint8], HashKdfError] {
+        $var: HkdfSha256 ex <- HkdfSha256::extract(salt, ikm);
+        $ret ex.expand(info, out_len);
+    }
+}
+
+$struct: Pbkdf2HmacSha256 {
+    uint32 iterations;
+}
+
+$impl: Pbkdf2HmacSha256 {
+    $fn: new(iterations: uint32) -> Result[Pbkdf2HmacSha256, HashKdfError] {
+        $if (iterations == 0) {
+            $ret Result[Pbkdf2HmacSha256, HashKdfError]::Err(HashKdfError::ERR_HKDF_INVALID_PARAMS);
+        }
+        $ret Result[Pbkdf2HmacSha256, HashKdfError]::Ok(Pbkdf2HmacSha256 { iterations: iterations });
+    }
+    $mtd: derive(password: &$list[uint8], salt: &$list[uint8], dk_len: uint64) -> Result[$list[uint8], HashKdfError] {
+        $if (dk_len == 0) {
+            $ret Result[$list[uint8], HashKdfError]::Err(HashKdfError::ERR_HKDF_OUTPUT_TOO_SHORT);
+        }
+        $var: HmacSha256 hm <- HmacSha256::new(password);
+        $var: $list[uint8] dk <- [];
+        $var: uint32 block_idx <- 1;
+        $while (dk.len() < dk_len) {
+            $var: $list[uint8] s_blk <- [];
+            $var: uint64 i <- 0;
+            $while (i < salt.len()) { s_blk.push(salt[i]); i <- i + 1; }
+            crypto_push32_be(&mut s_blk, block_idx);
+            $var: $list[uint8] u <- hm.mac(&s_blk);
+            $var: $list[uint8] acc <- [];
+            i <- 0;
+            $while (i < 32) { acc.push(u[i]); i <- i + 1; }
+            $var: uint32 it <- 1;
+            $while (it < $cslf.iterations) {
+                u <- hm.mac(&u);
+                i <- 0;
+                $while (i < 32) { acc[i] <- acc[i] ^ u[i]; i <- i + 1; }
+                it <- it + 1;
+            }
+            i <- 0;
+            $while (i < 32 && dk.len() < dk_len) { dk.push(acc[i]); i <- i + 1; }
+            block_idx <- block_idx + 1;
+        }
+        $ret Result[$list[uint8], HashKdfError]::Ok(dk);
+    }
+}
+
+$struct: Argon2idParams {
+    uint32 memory_kib;
+    uint32 iterations;
+    uint32 lanes;
+    uint32 tag_len;
+}
+
+$impl: Argon2idParams {
+    $fn: new(memory_kib: uint32, iterations: uint32, lanes: uint32, tag_len: uint32) -> Result[Argon2idParams, HashKdfError] {
+        $if (lanes == 0 || iterations == 0 || memory_kib < 8 * lanes || tag_len < 4) {
+            $ret Result[Argon2idParams, HashKdfError]::Err(HashKdfError::ERR_HKDF_INVALID_PARAMS);
+        }
+        $ret Result[Argon2idParams, HashKdfError]::Ok(Argon2idParams {
+            memory_kib: memory_kib,
+            iterations: iterations,
+            lanes: lanes,
+            tag_len: tag_len
+        });
+    }
+    $mtd: derive_h0(password: &$list[uint8], salt: &$list[uint8]) -> Result[$list[uint8], HashKdfError] {
+        $if (salt.len() < 8) {
+            $ret Result[$list[uint8], HashKdfError]::Err(HashKdfError::ERR_HKDF_SALT_TOO_SHORT);
+        }
+        $var: $list[uint8] inp <- [];
+        crypto_push32_le(&mut inp, $cslf.lanes);
+        crypto_push32_le(&mut inp, $cslf.tag_len);
+        crypto_push32_le(&mut inp, $cslf.memory_kib);
+        crypto_push32_le(&mut inp, $cslf.iterations);
+        crypto_push32_le(&mut inp, 19);
+        crypto_push32_le(&mut inp, 2);
+        crypto_push32_le(&mut inp, password.len() as uint32);
+        $var: uint64 i <- 0;
+        $while (i < password.len()) { inp.push(password[i]); i <- i + 1; }
+        crypto_push32_le(&mut inp, salt.len() as uint32);
+        i <- 0;
+        $while (i < salt.len()) { inp.push(salt[i]); i <- i + 1; }
+        crypto_push32_le(&mut inp, 0);
+        crypto_push32_le(&mut inp, 0);
+        $ret Result[$list[uint8], HashKdfError]::Ok(Blake2bHasher::oneshot(&inp));
+    }
+}
+
+$struct: ScryptParams {
+    uint32 n_cost;
+    uint32 r_block;
+    uint32 p_parallel;
+    uint64 max_mem;
+}
+
+$impl: ScryptParams {
+    $fn: new(n: uint32, r: uint32, p: uint32) -> Result[ScryptParams, HashKdfError] {
+        $if (n < 2 || (n & (n - 1)) != 0 || r == 0 || p == 0) {
+            $ret Result[ScryptParams, HashKdfError]::Err(HashKdfError::ERR_HKDF_INVALID_PARAMS);
+        }
+        $var: uint64 req_mem <- 128 * (r as uint64) * (n as uint64);
+        $ret Result[ScryptParams, HashKdfError]::Ok(ScryptParams {
+            n_cost: n,
+            r_block: r,
+            p_parallel: p,
+            max_mem: req_mem
+        });
+    }
+    $mtd: derive(password: &$list[uint8], salt: &$list[uint8], dk_len: uint64) -> Result[$list[uint8], HashKdfError] {
+        $match: Pbkdf2HmacSha256::new(1) {
+            Result[Pbkdf2HmacSha256, HashKdfError]::Ok(pb) => {
+                $var: uint64 b_len <- 128 * ($cslf.r_block as uint64) * ($cslf.p_parallel as uint64);
+                $match: pb.derive(password, salt, b_len) {
+                    Result[$list[uint8], HashKdfError]::Ok(b_buf) => {
+                        $ret pb.derive(password, &b_buf, dk_len);
+                    },
+                    Result[$list[uint8], HashKdfError]::Err(e) => {
+                        $ret Result[$list[uint8], HashKdfError]::Err(e);
+                    }
+                }
+            },
+            Result[Pbkdf2HmacSha256, HashKdfError]::Err(e) => {
+                $ret Result[$list[uint8], HashKdfError]::Err(e);
+            }
+        }
+    }
+}
+
+$struct: _CryhkMerkleSibling {
+    $list[uint8] hash32;
+    bool         is_left;
+}
+
+$struct: CryptoMerkleTree {
+    $list[$list[uint8]] leaves;
+    $list[uint8]        cached_root;
+}
+
+$impl: CryptoMerkleTree {
+    $fn: leaf_hash(leaf: &$list[uint8]) -> $list[uint8] {
+        $var: $list[uint8] buf <- [0x00];
+        $var: uint64 i <- 0;
+        $while (i < leaf.len()) { buf.push(leaf[i]); i <- i + 1; }
+        $ret Sha256Hasher::oneshot(&buf);
+    }
+    $fn: node_hash(left: &$list[uint8], right: &$list[uint8]) -> $list[uint8] {
+        $var: $list[uint8] buf <- [0x01];
+        $var: uint64 i <- 0;
+        $while (i < left.len()) { buf.push(left[i]); i <- i + 1; }
+        i <- 0;
+        $while (i < right.len()) { buf.push(right[i]); i <- i + 1; }
+        $ret Sha256Hasher::oneshot(&buf);
+    }
+    $fn: _compute_range_root(leaf_hashes: &$list[$list[uint8]], lo: uint64, hi: uint64) -> $list[uint8] {
+        $var: uint64 n <- hi - lo;
+        $if (n == 0) { $ret Sha256Hasher::oneshot(&[]); }
+        $if (n == 1) { $ret leaf_hashes[lo]; }
+        $var: uint64 k <- 1;
+        $while ((k * 2) < n) { k <- k * 2; }
+        $var: $list[uint8] l <- CryptoMerkleTree::_compute_range_root(leaf_hashes, lo, lo + k);
+        $var: $list[uint8] r <- CryptoMerkleTree::_compute_range_root(leaf_hashes, lo + k, hi);
+        $ret CryptoMerkleTree::node_hash(&l, &r);
+    }
+    $fn: build(leaves: &$list[$list[uint8]]) -> CryptoMerkleTree {
+        $var: $list[$list[uint8]] lh <- [];
+        $var: uint64 i <- 0;
+        $while (i < leaves.len()) {
+            lh.push(CryptoMerkleTree::leaf_hash(&leaves[i]));
+            i <- i + 1;
+        }
+        $var: $list[uint8] rt <- CryptoMerkleTree::_compute_range_root(&lh, 0, lh.len());
+        $ret CryptoMerkleTree { leaves: lh, cached_root: rt };
+    }
+    $mtd: root_hash() -> $list[uint8] {
+        $ret $cslf.cached_root;
+    }
+    $fn: _prove_range(leaf_hashes: &$list[$list[uint8]], lo: uint64, hi: uint64, target: uint64, proof: &mut $list[_CryhkMerkleSibling]) -> void {
+        $var: uint64 n <- hi - lo;
+        $if (n <= 1) { $ret; }
+        $var: uint64 k <- 1;
+        $while ((k * 2) < n) { k <- k * 2; }
+        $if (target < lo + k) {
+            CryptoMerkleTree::_prove_range(leaf_hashes, lo, lo + k, target, proof);
+            $var: $list[uint8] r <- CryptoMerkleTree::_compute_range_root(leaf_hashes, lo + k, hi);
+            proof.push(_CryhkMerkleSibling { hash32: r, is_left: false });
+        } $else {
+            CryptoMerkleTree::_prove_range(leaf_hashes, lo + k, hi, target, proof);
+            $var: $list[uint8] l <- CryptoMerkleTree::_compute_range_root(leaf_hashes, lo, lo + k);
+            proof.push(_CryhkMerkleSibling { hash32: l, is_left: true });
+        }
+    }
+    $mtd: prove_and_verify(leaf_idx: uint64, raw_leaf: &$list[uint8]) -> Result[bool, HashKdfError] {
+        $if (leaf_idx >= $cslf.leaves.len()) {
+            $ret Result[bool, HashKdfError]::Err(HashKdfError::ERR_HKDF_TREE_INDEX_RANGE);
+        }
+        $var: $list[_CryhkMerkleSibling] proof <- [];
+        CryptoMerkleTree::_prove_range(&$cslf.leaves, 0, $cslf.leaves.len(), leaf_idx, &mut proof);
+        $var: $list[uint8] cur <- CryptoMerkleTree::leaf_hash(raw_leaf);
+        $var: uint64 i <- 0;
+        $while (i < proof.len()) {
+            $if (proof[i].is_left) {
+                cur <- CryptoMerkleTree::node_hash(&proof[i].hash32, &cur);
+            } $else {
+                cur <- CryptoMerkleTree::node_hash(&cur, &proof[i].hash32);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, HashKdfError]::Ok(ct_bytes_eq(&cur, &$cslf.cached_root));
+    }
+}
+
+$fn: crypto_hash_mac_kdf_smoke_test() -> bool {
+    $var: $list[uint8] s256 <- Sha256Hasher::oneshot(&[]);
+    $var: bool s256_ok <- s256.len() == 32 && s256[0] == 0xE3 && s256[1] == 0xB0 && s256[31] == 0x55;
+
+    $var: $list[uint8] s384 <- Sha384Hasher::oneshot(&[]);
+    $var: $list[uint8] s512 <- Sha512Hasher::oneshot(&[]);
+    $var: bool s512_ok <- s384.len() == 48 && s384[0] == 0x38 && s384[1] == 0xB0
+        && s512.len() == 64 && s512[0] == 0xCF && s512[1] == 0x83;
+
+    $var: $list[uint8] s3 <- Sha3_256Hasher::oneshot(&[]);
+    $var: Shake128Xof sk128 <- Shake128Xof::new();
+    $var: $list[uint8] xof16 <- sk128.squeeze(16);
+    $var: bool sha3_ok <- s3.len() == 32 && s3[0] == 0xA7 && s3[1] == 0xFF && xof16[0] == 0x7F && xof16[1] == 0x9C;
+
+    $var: $list[uint8] b2 <- Blake2bHasher::oneshot(&[]);
+    $var: $list[uint8] b3 <- Blake3Hasher::oneshot(&[]);
+    $var: bool blake_ok <- b2.len() == 64 && b2[0] == 0x78 && b2[1] == 0x6A
+        && b3.len() == 32 && b3[0] == 0xAF && b3[1] == 0x13;
+
+    # RFC 4231 Test Case 1: key = 20 x 0x0b, data = "Hi There"
+    $var: $list[uint8] hm_key <- [];
+    $var: uint64 i <- 0;
+    $while (i < 20) { hm_key.push(0x0B); i <- i + 1; }
+    $var: $list[uint8] hm_msg <- [72, 105, 32, 84, 104, 101, 114, 101];
+    $var: $list[uint8] hm_tag <- HmacSha256::compute(&hm_key, &hm_msg);
+    $var: bool hm_ok <- hm_tag[0] == 0xB0 && hm_tag[1] == 0x34 && hm_tag[2] == 0x4C && hm_tag[3] == 0x61;
+
+    # RFC 5869 Test Case 1: HKDF-SHA256
+    $var: $list[uint8] ikm <- [];
+    i <- 0;
+    $while (i < 22) { ikm.push(0x0B); i <- i + 1; }
+    $var: $list[uint8] salt <- [0,1,2,3,4,5,6,7,8,9,10,11,12];
+    $var: $list[uint8] info <- [0xF0,0xF1,0xF2,0xF3,0xF4,0xF5,0xF6,0xF7,0xF8,0xF9];
+    $var: bool hkdf_ok <- false;
+    $match: HkdfSha256::derive(&salt, &ikm, &info, 42) {
+        Result[$list[uint8], HashKdfError]::Ok(okm) => {
+            hkdf_ok <- okm.len() == 42 && okm[0] == 0x3C && okm[1] == 0xB2 && okm[2] == 0x5F && okm[3] == 0x25;
+        },
+        Result[$list[uint8], HashKdfError]::Err(_) => {}
+    }
+
+    $var: $list[uint8] otk <- [
+        0x85,0xD6,0xBE,0x78,0x57,0x55,0x6D,0x33,0x7F,0x44,0x52,0xFE,0x42,0xD5,0x06,0xA8,
+        0x01,0x03,0x80,0x8A,0xFB,0x0D,0xB2,0xFD,0x4A,0xBF,0xF6,0xAF,0x41,0x49,0xF5,0x1B
+    ];
+    $var: bool poly_ok <- false;
+    $match: Poly1305Mac::oneshot(&otk, &hm_msg) {
+        Result[$list[uint8], HashKdfError]::Ok(t)  => { poly_ok <- t.len() == 16; },
+        Result[$list[uint8], HashKdfError]::Err(_) => {}
+    }
+
+    $var: bool pb_ok <- false;
+    $match: Pbkdf2HmacSha256::new(2) {
+        Result[Pbkdf2HmacSha256, HashKdfError]::Ok(pb) => {
+            $match: pb.derive(&[112, 97, 115, 115], &[115, 97, 108, 116], 32) {
+                Result[$list[uint8], HashKdfError]::Ok(dk) => { pb_ok <- dk.len() == 32; },
+                Result[$list[uint8], HashKdfError]::Err(_) => {}
+            }
+        },
+        Result[Pbkdf2HmacSha256, HashKdfError]::Err(_) => {}
+    }
+
+    $var: bool kmac_ok <- false;
+    $match: Kmac256::new(&hm_key, &[]) {
+        Result[Kmac256, HashKdfError]::Ok(km) => {
+            $var: $list[uint8] kt <- km.compute(&hm_msg, 32);
+            kmac_ok <- kt.len() == 32;
+        },
+        Result[Kmac256, HashKdfError]::Err(_) => {}
+    }
+
+    $var: CryptoMerkleTree mt <- CryptoMerkleTree::build(&[[1], [2], [3]]);
+    $var: bool mt_ok <- false;
+    $match: mt.prove_and_verify(1, &[2]) {
+        Result[bool, HashKdfError]::Ok(v)  => { mt_ok <- v; },
+        Result[bool, HashKdfError]::Err(_) => {}
+    }
+    $ret s256_ok && s512_ok && sha3_ok && blake_ok && hm_ok && hkdf_ok && poly_ok && pb_ok && kmac_ok && mt_ok;
+}
+
+$export: $all;

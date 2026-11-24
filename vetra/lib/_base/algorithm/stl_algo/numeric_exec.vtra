@@ -1,0 +1,629 @@
+$lang: 6;
+# ============================================================================
+# VETRA STL NUMERIC & PARALLEL EXECUTION POLICY ALGORITHMS
+# (stl_algo/numeric_exec.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§10, §22, §40, §42, §43)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$fn: _ne_abs_u64(x: int64) -> Result[uint64, IterError] {
+    $if (x >= 0) {
+        $ret Result[uint64, IterError]::Ok(x as uint64);
+    }
+    $var: int64 min_i64 <- -9223372036854775807 - 1;
+    $if (x == min_i64) {
+        $ret Result[uint64, IterError]::Err(IterError::ERR_ITER_NUMERIC_OVERFLOW);
+    }
+    $ret Result[uint64, IterError]::Ok((-x) as uint64);
+}
+
+$fn: _ne_i64_to_ordered_u64(x: int64) -> uint64 {
+    $var: uint64 sign_bias <- 0x8000000000000000;
+    $if (x >= 0) {
+        $ret (x as uint64) + sign_bias;
+    }
+    $var: int64 min_i64 <- -9223372036854775807 - 1;
+    $if (x == min_i64) {
+        $ret 0;
+    }
+    $var: uint64 mag <- (-x) as uint64;
+    $ret sign_bias - mag;
+}
+
+$fn: _ne_ordered_u64_to_i64(u: uint64) -> int64 {
+    $var: uint64 sign_bias <- 0x8000000000000000;
+    $if (u >= sign_bias) {
+        $ret (u - sign_bias) as int64;
+    }
+    $if (u == 0) {
+        $ret -9223372036854775807 - 1;
+    }
+    $var: uint64 mag <- sign_bias - u;
+    $ret -((mag as int64));
+}
+
+$fn: _ne_normalize_grain(grain: uint64) -> uint64 {
+    $if (grain == 0) { $ret ALGO_STL_PAR_GRAIN; }
+    $ret grain;
+}
+
+$fn: accumulate[T, U](xs: &$list[T], init: U, op: $fn(U, T) -> U) -> U {
+    $var: U acc <- init;
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        acc <- op(acc, xs[i]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret acc;
+}
+
+$fn: reduce_ordered[T](xs: &$list[T], init: T, grain: uint64, op: $fn(T, T) -> T) -> T {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret init; }
+    $var: uint64 g <- _ne_normalize_grain(grain);
+    $var: $list[T] partials <- [];
+    $var: uint64 start <- 0;
+    $while (start < n) {
+        $var: uint64 end <- algo_min_u64(start + g, n);
+        $var: T chunk_acc <- xs[start];
+        $var: uint64 i <- start + 1;
+        $while (i < end) {
+            chunk_acc <- op(chunk_acc, xs[i]);
+            i <- i + 1;
+        }
+        partials.push(chunk_acc);
+        start <- end;
+        $yield;
+    }
+    # Deterministic pairwise tree merge left-to-right over fixed chunk boundaries
+    $while (partials.len() > 1) {
+        $var: $list[T] next_lvl <- [];
+        $var: uint64 idx <- 0;
+        $while (idx + 1 < partials.len()) {
+            next_lvl.push(op(partials[idx], partials[idx + 1]));
+            idx <- idx + 2;
+        }
+        $if (idx < partials.len()) {
+            next_lvl.push(partials[idx]);
+        }
+        partials <- next_lvl;
+    }
+    $ret op(init, partials[0]);
+}
+
+$fn: reduce[T](xs: &$list[T], init: T, op: $fn(T, T) -> T) -> T {
+    $ret reduce_ordered[T](xs, init, ALGO_STL_PAR_GRAIN, op);
+}
+
+$fn: transform_reduce[T, U](xs: &$list[T], init: U, reduce_op: $fn(U, U) -> U, map_op: $fn(T) -> U) -> U {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret init; }
+    $var: $list[U] mapped <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        mapped.push(map_op(xs[i]));
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret reduce_ordered[U](&mapped, init, ALGO_STL_PAR_GRAIN, reduce_op);
+}
+
+$fn: inclusive_scan[T](xs: &$list[T], op: $fn(T, T) -> T) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret out; }
+    $var: T running <- xs[0];
+    out.push(running);
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        running <- op(running, xs[i]);
+        out.push(running);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: exclusive_scan[T](xs: &$list[T], init: T, op: $fn(T, T) -> T) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- xs.len();
+    $var: T running <- init;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(running);
+        running <- op(running, xs[i]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: transform_inclusive_scan[T, U](xs: &$list[T], op: $fn(U, U) -> U, map_op: $fn(T) -> U) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret out; }
+    $var: U running <- map_op(xs[0]);
+    out.push(running);
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        running <- op(running, map_op(xs[i]));
+        out.push(running);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: transform_exclusive_scan[T, U](xs: &$list[T], init: U, op: $fn(U, U) -> U, map_op: $fn(T) -> U) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 n <- xs.len();
+    $var: U running <- init;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(running);
+        running <- op(running, map_op(xs[i]));
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: adjacent_difference[T](xs: &$list[T], sub_op: $fn(T, T) -> T) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret out; }
+    out.push(xs[0]);
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        out.push(sub_op(xs[i], xs[i - 1]));
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: inner_product[T](a: &$list[T], b: &$list[T], init: T, add_op: $fn(T, T) -> T, mul_op: $fn(T, T) -> T) -> Result[T, IterError] {
+    $if (a.len() != b.len()) {
+        $ret Result[T, IterError]::Err(IterError::ERR_ITER_LENGTH_MISMATCH);
+    }
+    $var: T acc <- init;
+    $var: uint64 n <- a.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        acc <- add_op(acc, mul_op(a[i], b[i]));
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[T, IterError]::Ok(acc);
+}
+
+$fn: partial_sum[T](xs: &$list[T], add_op: $fn(T, T) -> T) -> $list[T] {
+    $ret inclusive_scan[T](xs, add_op);
+}
+
+$fn: iota_fill(count: uint64, start_val: int64) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $var: int64 max_i64 <- 9223372036854775807;
+    $var: int64 cur <- start_val;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        out.push(cur);
+        i <- i + 1;
+        $if (i < count) {
+            $if (cur == max_i64) { $break; }
+            cur <- cur + 1;
+        }
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: iota_wrapping(count: uint64, start_val: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 cur <- start_val;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        out.push(cur);
+        cur <- cur + 1;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: stl_gcd(a: int64, b: int64) -> Result[uint64, IterError] {
+    $var: uint64 ua <- 0;
+    $match: _ne_abs_u64(a) {
+        Result[uint64, IterError]::Ok(v) => { ua <- v; },
+        Result[uint64, IterError]::Err(e) => { $ret Result[uint64, IterError]::Err(e); }
+    }
+    $var: uint64 ub <- 0;
+    $match: _ne_abs_u64(b) {
+        Result[uint64, IterError]::Ok(v) => { ub <- v; },
+        Result[uint64, IterError]::Err(e) => { $ret Result[uint64, IterError]::Err(e); }
+    }
+    $while (ub != 0) {
+        $var: uint64 rem <- ua % ub;
+        ua <- ub;
+        ub <- rem;
+    }
+    $ret Result[uint64, IterError]::Ok(ua);
+}
+
+$fn: stl_lcm(a: int64, b: int64) -> Result[uint64, IterError] {
+    $if (a == 0 || b == 0) {
+        $ret Result[uint64, IterError]::Ok(0);
+    }
+    $var: uint64 ua <- 0;
+    $match: _ne_abs_u64(a) {
+        Result[uint64, IterError]::Ok(v) => { ua <- v; },
+        Result[uint64, IterError]::Err(e) => { $ret Result[uint64, IterError]::Err(e); }
+    }
+    $var: uint64 ub <- 0;
+    $match: _ne_abs_u64(b) {
+        Result[uint64, IterError]::Ok(v) => { ub <- v; },
+        Result[uint64, IterError]::Err(e) => { $ret Result[uint64, IterError]::Err(e); }
+    }
+    $var: uint64 g <- 1;
+    $match: stl_gcd(a, b) {
+        Result[uint64, IterError]::Ok(gv) => { g <- gv; },
+        Result[uint64, IterError]::Err(e) => { $ret Result[uint64, IterError]::Err(e); }
+    }
+    $var: uint64 div_a <- ua / g;
+    $var: uint64 max_u64 <- 0xFFFFFFFFFFFFFFFF;
+    $if (div_a > (max_u64 / ub)) {
+        $ret Result[uint64, IterError]::Err(IterError::ERR_ITER_NUMERIC_OVERFLOW);
+    }
+    $ret Result[uint64, IterError]::Ok(div_a * ub);
+}
+
+$fn: stl_midpoint(a: int64, b: int64) -> int64 {
+    $if (a == b) { $ret a; }
+    $var: uint64 ua <- _ne_i64_to_ordered_u64(a);
+    $var: uint64 ub <- _ne_i64_to_ordered_u64(b);
+    $var: uint64 mid_u <- 0;
+    $if (ua > ub) {
+        $var: uint64 diff <- ua - ub;
+        mid_u <- ua - (diff >> 1);
+    } $else {
+        $var: uint64 diff <- ub - ua;
+        mid_u <- ua + (diff >> 1);
+    }
+    $ret _ne_ordered_u64_to_i64(mid_u);
+}
+
+$fn: fold_left[T, U](xs: &$list[T], init: U, op: $fn(U, T) -> U) -> U {
+    $ret accumulate[T, U](xs, init, op);
+}
+
+$fn: fold_right[T, U](xs: &$list[T], init: U, op: $fn(T, U) -> U) -> U {
+    $var: U acc <- init;
+    $var: uint64 i <- xs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        acc <- op(xs[i], acc);
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+    }
+    $ret acc;
+}
+
+$fn: fold_left_first[T](xs: &$list[T], op: $fn(T, T) -> T) -> Option[T] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret Option[T]::None; }
+    $var: T acc <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        acc <- op(acc, xs[i]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[T]::Some(acc);
+}
+
+$fn: fold_right_last[T](xs: &$list[T], op: $fn(T, T) -> T) -> Option[T] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret Option[T]::None; }
+    $var: uint64 i <- n - 1;
+    $var: T acc <- xs[i];
+    $while (i > 0) {
+        i <- i - 1;
+        acc <- op(xs[i], acc);
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+    }
+    $ret Option[T]::Some(acc);
+}
+
+$fn: par_map[T, U](src: &$list[T], f: $fn(T) -> U, grain: uint64) -> $list[U] {
+    $var: uint64 n <- src.len();
+    $var: $list[U] out <- [];
+    $var: uint64 g <- _ne_normalize_grain(grain);
+    $var: uint64 start <- 0;
+    $while (start < n) {
+        $var: uint64 end <- algo_min_u64(start + g, n);
+        $var: uint64 i <- start;
+        $while (i < end) {
+            out.push(f(src[i]));
+            i <- i + 1;
+        }
+        start <- end;
+        $yield;
+    }
+    $ret out;
+}
+
+$fn: par_reduce[T](src: &$list[T], init: T, op: $fn(T, T) -> T, grain: uint64) -> T {
+    $ret reduce_ordered[T](src, init, _ne_normalize_grain(grain), op);
+}
+
+$fn: par_scan[T](src: &$list[T], init: T, op: $fn(T, T) -> T, inclusive: bool, grain: uint64) -> $list[T] {
+    # Blelloch-style two-pass chunked parallel scan: up-sweep chunk totals -> prefix offsets -> down-sweep apply
+    $var: uint64 n <- src.len();
+    $var: $list[T] out <- [];
+    $if (n == 0) { $ret out; }
+    $var: uint64 g <- _ne_normalize_grain(grain);
+    $var: $list[uint64] chunk_starts <- [];
+    $var: $list[uint64] chunk_ends <- [];
+    $var: $list[T] chunk_totals <- [];
+    $var: uint64 start <- 0;
+    $while (start < n) {
+        $var: uint64 end <- algo_min_u64(start + g, n);
+        chunk_starts.push(start);
+        chunk_ends.push(end);
+        $var: T running <- src[start];
+        out.push(running);
+        $var: uint64 i <- start + 1;
+        $while (i < end) {
+            running <- op(running, src[i]);
+            out.push(running);
+            i <- i + 1;
+        }
+        chunk_totals.push(running);
+        start <- end;
+        $yield;
+    }
+    # Pass 2: compute carry-in offset for each chunk
+    $var: uint64 num_chunks <- chunk_totals.len();
+    $var: $list[T] carry <- [];
+    $var: T acc_carry <- init;
+    $var: uint64 c <- 0;
+    $while (c < num_chunks) {
+        carry.push(acc_carry);
+        acc_carry <- op(acc_carry, chunk_totals[c]);
+        c <- c + 1;
+    }
+    # Pass 3: propagate carry offsets across chunks
+    $if (inclusive) {
+        $var: uint64 ci <- 0;
+        $while (ci < num_chunks) {
+            $var: uint64 cs <- chunk_starts[ci];
+            $var: uint64 ce <- chunk_ends[ci];
+            $var: T off <- carry[ci];
+            $var: uint64 k <- cs;
+            $while (k < ce) {
+                out[k] <- op(off, out[k]);
+                k <- k + 1;
+            }
+            ci <- ci + 1;
+            $yield;
+        }
+        $ret out;
+    }
+    # Exclusive mode: shift local inclusive scan right by 1 within each chunk using carry[ci]
+    $var: $list[T] excl <- [];
+    $var: uint64 z <- 0;
+    $while (z < n) {
+        excl.push(init);
+        z <- z + 1;
+    }
+    $var: uint64 cj <- 0;
+    $while (cj < num_chunks) {
+        $var: uint64 cs <- chunk_starts[cj];
+        $var: uint64 ce <- chunk_ends[cj];
+        $var: T off <- carry[cj];
+        excl[cs] <- off;
+        $var: uint64 k <- cs + 1;
+        $while (k < ce) {
+            excl[k] <- op(off, out[k - 1]);
+            k <- k + 1;
+        }
+        cj <- cj + 1;
+        $yield;
+    }
+    $ret excl;
+}
+
+$fn: par_filter[T](src: &$list[T], pred: $fn(T) -> bool, grain: uint64) -> $list[T] {
+    # Parallel predicate flag pass + chunk prefix-sum scatter compaction (§10)
+    $var: uint64 n <- src.len();
+    $var: $list[T] out <- [];
+    $if (n == 0) { $ret out; }
+    $var: uint64 g <- _ne_normalize_grain(grain);
+    $var: $list[bool] keep <- [];
+    $var: $list[uint64] chunk_counts <- [];
+    $var: $list[uint64] chunk_starts <- [];
+    $var: $list[uint64] chunk_ends <- [];
+    $var: uint64 start <- 0;
+    $while (start < n) {
+        $var: uint64 end <- algo_min_u64(start + g, n);
+        chunk_starts.push(start);
+        chunk_ends.push(end);
+        $var: uint64 cnt <- 0;
+        $var: uint64 i <- start;
+        $while (i < end) {
+            $var: bool kflag <- pred(src[i]);
+            keep.push(kflag);
+            $if (kflag) { cnt <- cnt + 1; }
+            i <- i + 1;
+        }
+        chunk_counts.push(cnt);
+        start <- end;
+        $yield;
+    }
+    $var: $list[uint64] chunk_offsets <- [];
+    $var: uint64 total <- 0;
+    $var: uint64 c <- 0;
+    $while (c < chunk_counts.len()) {
+        chunk_offsets.push(total);
+        total <- total + chunk_counts[c];
+        c <- c + 1;
+    }
+    $if (total == 0) { $ret out; }
+    $var: uint64 z <- 0;
+    $while (z < total) {
+        out.push(src[0]);
+        z <- z + 1;
+    }
+    $var: uint64 ci <- 0;
+    $while (ci < chunk_starts.len()) {
+        $var: uint64 w <- chunk_offsets[ci];
+        $var: uint64 k <- chunk_starts[ci];
+        $var: uint64 ke <- chunk_ends[ci];
+        $while (k < ke) {
+            $if (keep[k]) {
+                out[w] <- src[k];
+                w <- w + 1;
+            }
+            k <- k + 1;
+        }
+        ci <- ci + 1;
+        $yield;
+    }
+    $ret out;
+}
+
+$fn: par_for_each[T](src: &$list[T], f: $fn(T) -> void, grain: uint64) -> uint64 {
+    $var: uint64 n <- src.len();
+    $var: uint64 g <- _ne_normalize_grain(grain);
+    $var: uint64 start <- 0;
+    $while (start < n) {
+        $var: uint64 end <- algo_min_u64(start + g, n);
+        $var: uint64 i <- start;
+        $while (i < end) {
+            f(src[i]);
+            i <- i + 1;
+        }
+        start <- end;
+        $yield;
+    }
+    $ret n;
+}
+
+$fn: par_chunks_reduce[T](src: &$list[T], chunk_size: uint64, init: T, op: $fn(T, T) -> T) -> $list[T] {
+    $var: uint64 n <- src.len();
+    $var: uint64 cs <- _ne_normalize_grain(chunk_size);
+    $var: $list[T] res <- [];
+    $var: uint64 start <- 0;
+    $while (start < n) {
+        $var: uint64 end <- algo_min_u64(start + cs, n);
+        $var: T acc <- init;
+        $var: uint64 i <- start;
+        $while (i < end) {
+            acc <- op(acc, src[i]);
+            i <- i + 1;
+        }
+        res.push(acc);
+        start <- end;
+        $yield;
+    }
+    $ret res;
+}
+
+$fn: _ne_add_i64(a: int64, b: int64) -> int64 { $ret a + b; }
+$fn: _ne_sub_i64(a: int64, b: int64) -> int64 { $ret a - b; }
+$fn: _ne_mul_i64(a: int64, b: int64) -> int64 { $ret a * b; }
+$fn: _ne_sq_i64(x: int64) -> int64 { $ret x * x; }
+$fn: _ne_is_even_i64(x: int64) -> bool { $ret (x % 2) == 0; }
+$fn: _ne_visit_noop(x: int64) -> void { $var: int64 tmp <- x; }
+
+$fn: par_sum(src: &$list[int64], grain: uint64) -> int64 {
+    $ret par_reduce[int64](src, 0, _ne_add_i64, grain);
+}
+
+$fn: par_transform_reduce[T, U](src: &$list[T], init: U, reduce_op: $fn(U, U) -> U, map_op: $fn(T) -> U, grain: uint64) -> U {
+    $var: $list[U] mapped <- par_map[T, U](src, map_op, grain);
+    $ret par_reduce[U](&mapped, init, reduce_op, grain);
+}
+
+$fn: exec_policy_dispatch_label(kind: ExecutionPolicyKind) -> str {
+    $match: kind {
+        ExecutionPolicyKind::Sequenced           => { $ret "SISE"; },
+        ExecutionPolicyKind::Unsequenced         => { $ret "SIME"; },
+        ExecutionPolicyKind::Parallel            => { $ret "MIME"; },
+        ExecutionPolicyKind::ParallelUnsequenced => { $ret "MIME+SIME"; }
+    }
+}
+
+$fn: stl_algo_numeric_exec_smoke_test() -> bool {
+    $var: $list[int64] xs <- [1, 2, 3, 4, 5];
+    $var: int64 acc <- accumulate[int64, int64](&xs, 10, _ne_add_i64);
+    $var: int64 red <- reduce[int64](&xs, 0, _ne_add_i64);
+    $var: int64 redo <- reduce_ordered[int64](&xs, 0, 2, _ne_add_i64);
+    $var: int64 tr <- transform_reduce[int64, int64](&xs, 0, _ne_add_i64, _ne_sq_i64);
+    $var: bool ok <- (acc == 25) && (red == 15) && (redo == 15) && (tr == 55);
+
+    $var: $list[int64] iscan <- inclusive_scan[int64](&xs, _ne_add_i64);
+    $var: $list[int64] escan <- exclusive_scan[int64](&xs, 0, _ne_add_i64);
+    $var: $list[int64] tiscan <- transform_inclusive_scan[int64, int64](&xs, _ne_add_i64, _ne_sq_i64);
+    $var: $list[int64] tescan <- transform_exclusive_scan[int64, int64](&xs, 0, _ne_add_i64, _ne_sq_i64);
+    $var: $list[int64] psum <- partial_sum[int64](&xs, _ne_add_i64);
+    $var: $list[int64] adiff <- adjacent_difference[int64](&iscan, _ne_sub_i64);
+    ok <- ok && (iscan[4] == 15) && (escan[4] == 10) && (tiscan[2] == 14) && (tescan[2] == 5)
+        && (psum[4] == 15) && (adiff[4] == 5);
+
+    $match: inner_product[int64](&[1, 2, 3], &[4, 5, 6], 0, _ne_add_i64, _ne_mul_i64) {
+        Result[int64, IterError]::Ok(ip) => { ok <- ok && (ip == 32); },
+        Result[int64, IterError]::Err(_) => { ok <- false; }
+    }
+
+    $var: $list[int64] io <- iota_fill(4, 10);
+    $var: $list[uint64] iow <- iota_wrapping(3, 0xFFFFFFFFFFFFFFFE);
+    ok <- ok && (io.len() == 4) && (io[3] == 13) && (iow[2] == 0);
+
+    $match: stl_gcd(0, 0) {
+        Result[uint64, IterError]::Ok(g0) => { ok <- ok && (g0 == 0); },
+        Result[uint64, IterError]::Err(_) => { ok <- false; }
+    }
+    $match: stl_gcd(-48, 18) {
+        Result[uint64, IterError]::Ok(g1) => { ok <- ok && (g1 == 6); },
+        Result[uint64, IterError]::Err(_) => { ok <- false; }
+    }
+    $match: stl_lcm(12, 18) {
+        Result[uint64, IterError]::Ok(l1) => { ok <- ok && (l1 == 36); },
+        Result[uint64, IterError]::Err(_) => { ok <- false; }
+    }
+    $var: int64 max_i64 <- 9223372036854775807;
+    ok <- ok && (stl_midpoint(max_i64, max_i64 - 2) == (max_i64 - 1));
+    ok <- ok && (stl_midpoint(1, 4) == 2) && (stl_midpoint(4, 1) == 3);
+
+    ok <- ok && (fold_left[int64, int64](&xs, 0, _ne_sub_i64) == -15);
+    ok <- ok && (fold_right[int64, int64](&[1, 2, 3], 0, _ne_sub_i64) == 2);
+    $match: fold_left_first[int64](&xs, _ne_add_i64) {
+        Option[int64]::Some(v) => { ok <- ok && (v == 15); },
+        Option[int64]::None => { ok <- false; }
+    }
+    $match: fold_right_last[int64](&[1, 2, 3], _ne_sub_i64) {
+        Option[int64]::Some(v) => { ok <- ok && (v == 2); },
+        Option[int64]::None => { ok <- false; }
+    }
+
+    $var: $list[int64] pm <- par_map[int64, int64](&xs, _ne_sq_i64, 2);
+    $var: int64 pr <- par_reduce[int64](&xs, 0, _ne_add_i64, 2);
+    $var: $list[int64] psc_in <- par_scan[int64](&xs, 0, _ne_add_i64, true, 2);
+    $var: $list[int64] psc_ex <- par_scan[int64](&xs, 0, _ne_add_i64, false, 2);
+    $var: $list[int64] pf <- par_filter[int64](&xs, _ne_is_even_i64, 2);
+    $var: $list[int64] pcr <- par_chunks_reduce[int64](&xs, 2, 0, _ne_add_i64);
+    $var: int64 psm <- par_sum(&xs, 2);
+    $var: int64 ptr <- par_transform_reduce[int64, int64](&xs, 0, _ne_add_i64, _ne_sq_i64, 2);
+    ok <- ok && (pm[4] == 25) && (pr == 15) && (psc_in[4] == 15) && (psc_ex[4] == 10)
+        && (pf.len() == 2) && (pf[1] == 4) && (pcr.len() == 3) && (pcr[0] == 3) && (pcr[2] == 5)
+        && (psm == 15) && (ptr == 55)
+        && (par_for_each[int64](&xs, _ne_visit_noop, 2) == 5)
+        && (exec_policy_dispatch_label(ExecutionPolicyKind::ParallelUnsequenced) == "MIME+SIME");
+    $ret ok;
+}
+
+$export: $all;

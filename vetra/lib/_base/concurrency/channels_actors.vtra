@@ -1,0 +1,351 @@
+$lang: 6;
+# ============================================================================
+# VETRA CHANNELS & SELECT MULTIPLEXER
+# (concurrency/channels_actors.vtra — $std::concurrency::channel)
+# Specs: docs/std/core/std-concurrency-library.md, docs/std/core/std-sync-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: BoundedMpmcChannel {
+    uint64       capacity;
+    $list[int64] ring;
+    uint64       head;
+    uint64       tail;
+    uint64       count;
+    bool         closed;
+    uint64       sent_total;
+    uint64       recv_total;
+}
+
+$impl: BoundedMpmcChannel {
+    $fn: new(capacity: uint64) -> Result[BoundedMpmcChannel, ConcError] {
+        $if (capacity == 0) {
+            $ret Result[BoundedMpmcChannel, ConcError]::Err(ConcError::ERR_CONC_INVALID_ARGUMENT);
+        }
+        $var: $list[int64] r <- [];
+        $var: uint64 i <- 0;
+        $while (i < capacity) {
+            r.push(0);
+            i <- i + 1;
+        }
+        $ret Result[BoundedMpmcChannel, ConcError]::Ok(BoundedMpmcChannel {
+            capacity: capacity,
+            ring: r,
+            head: 0,
+            tail: 0,
+            count: 0,
+            closed: false,
+            sent_total: 0,
+            recv_total: 0
+        });
+    }
+
+    $mtd: try_send(val: int64) -> Result[bool, ConcError] {
+        $if ($cslf.closed) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_CANCELLED);
+        }
+        $if ($cslf.count >= $cslf.capacity) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_OPERATION_TIMED_OUT);
+        }
+        $cslf.ring[$cslf.tail] <- val;
+        $cslf.tail <- ($cslf.tail + 1) % $cslf.capacity;
+        $cslf.count <- $cslf.count + 1;
+        $cslf.sent_total <- $cslf.sent_total + 1;
+        $ret Result[bool, ConcError]::Ok(true);
+    }
+
+    $mtd: try_recv() -> Result[int64, ConcError] {
+        $if ($cslf.count == 0) {
+            $if ($cslf.closed) {
+                $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_CANCELLED);
+            }
+            $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_OPERATION_TIMED_OUT);
+        }
+        $var: int64 val <- $cslf.ring[$cslf.head];
+        $cslf.head <- ($cslf.head + 1) % $cslf.capacity;
+        $cslf.count <- $cslf.count - 1;
+        $cslf.recv_total <- $cslf.recv_total + 1;
+        $ret Result[int64, ConcError]::Ok(val);
+    }
+
+    $mtd: close() -> void {
+        $cslf.closed <- true;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.count;
+    }
+}
+
+$struct: UnboundedMpscChannel {
+    $list[int64] queue;
+    uint64       head;
+    bool         closed;
+    uint64       sent_total;
+}
+
+$impl: UnboundedMpscChannel {
+    $fn: new() -> UnboundedMpscChannel {
+        $ret UnboundedMpscChannel {
+            queue: [],
+            head: 0,
+            closed: false,
+            sent_total: 0
+        };
+    }
+
+    $mtd: send(val: int64) -> Result[bool, ConcError] {
+        $if ($cslf.closed) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_CANCELLED);
+        }
+        $cslf.queue.push(val);
+        $cslf.sent_total <- $cslf.sent_total + 1;
+        $ret Result[bool, ConcError]::Ok(true);
+    }
+
+    $mtd: try_recv() -> Result[int64, ConcError] {
+        $if ($cslf.head >= $cslf.queue.len()) {
+            $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_OPERATION_TIMED_OUT);
+        }
+        $var: int64 val <- $cslf.queue[$cslf.head];
+        $cslf.head <- $cslf.head + 1;
+        $ret Result[int64, ConcError]::Ok(val);
+    }
+
+    $mtd: close() -> void {
+        $cslf.closed <- true;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.queue.len() - $cslf.head;
+    }
+}
+
+$struct: OneshotChannel {
+    bool  has_value;
+    bool  consumed;
+    bool  closed;
+    int64 value;
+}
+
+$impl: OneshotChannel {
+    $fn: new() -> OneshotChannel {
+        $ret OneshotChannel {
+            has_value: false,
+            consumed: false,
+            closed: false,
+            value: 0
+        };
+    }
+
+    $mtd: send(val: int64) -> Result[bool, ConcError] {
+        $if ($cslf.closed || $cslf.has_value) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_PROMISE_ALREADY_SATISFIED);
+        }
+        $cslf.has_value <- true;
+        $cslf.value <- val;
+        $ret Result[bool, ConcError]::Ok(true);
+    }
+
+    $mtd: try_recv() -> Result[int64, ConcError] {
+        $if ($cslf.consumed) {
+            $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_NO_STATE);
+        }
+        $if (!$cslf.has_value) {
+            $if ($cslf.closed) {
+                $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_BROKEN_PROMISE);
+            }
+            $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_OPERATION_TIMED_OUT);
+        }
+        $cslf.consumed <- true;
+        $ret Result[int64, ConcError]::Ok($cslf.value);
+    }
+
+    $mtd: close_sender() -> void {
+        $cslf.closed <- true;
+    }
+}
+
+$struct: BroadcastChannel {
+    uint64        capacity;
+    $list[int64]  buffer;
+    uint64        write_seq;
+    $list[uint64] reader_seqs;
+    bool          closed;
+}
+
+$impl: BroadcastChannel {
+    $fn: new(capacity: uint64) -> Result[BroadcastChannel, ConcError] {
+        $if (capacity == 0) {
+            $ret Result[BroadcastChannel, ConcError]::Err(ConcError::ERR_CONC_INVALID_ARGUMENT);
+        }
+        $var: $list[int64] buf <- [];
+        $var: uint64 i <- 0;
+        $while (i < capacity) {
+            buf.push(0);
+            i <- i + 1;
+        }
+        $ret Result[BroadcastChannel, ConcError]::Ok(BroadcastChannel {
+            capacity: capacity,
+            buffer: buf,
+            write_seq: 0,
+            reader_seqs: [],
+            closed: false
+        });
+    }
+
+    $mtd: subscribe() -> uint64 {
+        $var: uint64 sub_id <- $cslf.reader_seqs.len();
+        $cslf.reader_seqs.push($cslf.write_seq);
+        $ret sub_id;
+    }
+
+    $mtd: send(val: int64) -> Result[uint64, ConcError] {
+        $if ($cslf.closed) {
+            $ret Result[uint64, ConcError]::Err(ConcError::ERR_CONC_CANCELLED);
+        }
+        $var: uint64 slot <- $cslf.write_seq % $cslf.capacity;
+        $cslf.buffer[slot] <- val;
+        $cslf.write_seq <- $cslf.write_seq + 1;
+        $ret Result[uint64, ConcError]::Ok($cslf.reader_seqs.len());
+    }
+
+    $mtd: recv_for(sub_id: uint64) -> Result[int64, ConcError] {
+        $if (sub_id >= $cslf.reader_seqs.len()) {
+            $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_INVALID_ARGUMENT);
+        }
+        $var: uint64 rseq <- $cslf.reader_seqs[sub_id];
+        $if (rseq >= $cslf.write_seq) {
+            $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_OPERATION_TIMED_OUT);
+        }
+        $if (($cslf.write_seq - rseq) > $cslf.capacity) {
+            $cslf.reader_seqs[sub_id] <- $cslf.write_seq - $cslf.capacity;
+            $ret Result[int64, ConcError]::Err(ConcError::ERR_CONC_INVALID_ARGUMENT);
+        }
+        $var: uint64 slot <- rseq % $cslf.capacity;
+        $cslf.reader_seqs[sub_id] <- rseq + 1;
+        $ret Result[int64, ConcError]::Ok($cslf.buffer[slot]);
+    }
+
+    $mtd: close() -> void {
+        $cslf.closed <- true;
+    }
+}
+
+$struct: WatchChannel {
+    uint64 version_num;
+    int64  latest;
+    bool   closed;
+}
+
+$impl: WatchChannel {
+    $fn: new(initial: int64) -> WatchChannel {
+        $ret WatchChannel {
+            version_num: 1,
+            latest: initial,
+            closed: false
+        };
+    }
+
+    $mtd: send_replace(val: int64) -> uint64 {
+        $cslf.latest <- val;
+        $cslf.version_num <- $cslf.version_num + 1;
+        $ret $cslf.version_num;
+    }
+
+    $mtd: borrow_latest() -> int64 {
+        $ret $cslf.latest;
+    }
+
+    $mtd: has_changed(seen_version: uint64) -> bool {
+        $ret $cslf.version_num != seen_version;
+    }
+
+    $mtd: close() -> void {
+        $cslf.closed <- true;
+    }
+}
+
+$struct: SelectMultiplexer {
+    $list[uint64] arm_ids;
+    $list[bool]   arm_ready;
+    uint64        rng_state;
+}
+
+$impl: SelectMultiplexer {
+    $fn: new(seed: uint64) -> SelectMultiplexer {
+        $var: uint64 s <- seed ^ 0x9E3779B97F4A7C15;
+        $if (s == 0) { s <- 1; }
+        $ret SelectMultiplexer {
+            arm_ids: [],
+            arm_ready: [],
+            rng_state: s
+        };
+    }
+
+    $mtd: add_arm(arm_id: uint64, ready: bool) -> uint64 {
+        $cslf.arm_ids.push(arm_id);
+        $cslf.arm_ready.push(ready);
+        $ret $cslf.arm_ids.len() - 1;
+    }
+
+    $mtd: poll_ready() -> Option[uint64] {
+        $var: $list[uint64] ready_list <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.arm_ids.len()) {
+            $if ($cslf.arm_ready[i]) {
+                ready_list.push($cslf.arm_ids[i]);
+            }
+            i <- i + 1;
+        }
+        $if (ready_list.len() == 0) {
+            $ret Option[uint64]::None;
+        }
+        $cslf.rng_state <- $cslf.rng_state + 0x9E3779B97F4A7C15;
+        $var: uint64 z <- $cslf.rng_state;
+        z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z <- z ^ (z >> 31);
+        $var: uint64 pick <- z % ready_list.len();
+        $ret Option[uint64]::Some(ready_list[pick]);
+    }
+
+    $mtd: clear() -> void {
+        $while ($cslf.arm_ids.len() > 0) {
+            $cslf.arm_ids.pop();
+            $cslf.arm_ready.pop();
+        }
+    }
+}
+
+$fn: concurrency_channels_actors_smoke_test() -> bool {
+    $var: BoundedMpmcChannel mpmc <- BoundedMpmcChannel::new(2).unwrap();
+    $var: bool b1 <- mpmc.try_send(10).is_ok() && mpmc.try_send(20).is_ok() && mpmc.try_send(30).is_err();
+    $var: bool b2 <- mpmc.try_recv().unwrap() == 10 && mpmc.try_recv().unwrap() == 20;
+
+    $var: UnboundedMpscChannel mpsc <- UnboundedMpscChannel::new();
+    mpsc.send(7);
+    $var: bool u_ok <- mpsc.try_recv().unwrap() == 7;
+
+    $var: OneshotChannel one <- OneshotChannel::new();
+    $var: bool o_ok <- one.send(99).is_ok() && one.try_recv().unwrap() == 99 && one.try_recv().is_err();
+
+    $var: BroadcastChannel bc <- BroadcastChannel::new(4).unwrap();
+    $var: uint64 sub1 <- bc.subscribe();
+    $var: uint64 sub2 <- bc.subscribe();
+    bc.send(333);
+    $var: bool bc_ok <- bc.recv_for(sub1).unwrap() == 333 && bc.recv_for(sub2).unwrap() == 333;
+
+    $var: WatchChannel wc <- WatchChannel::new(1);
+    $var: uint64 v2 <- wc.send_replace(2);
+    $var: bool wc_ok <- wc.has_changed(1) && !wc.has_changed(v2) && wc.borrow_latest() == 2;
+
+    $var: SelectMultiplexer sel <- SelectMultiplexer::new(42);
+    sel.add_arm(1, false);
+    sel.add_arm(2, true);
+    $var: bool sel_ok <- sel.poll_ready().unwrap() == 2;
+
+    $ret b1 && b2 && u_ok && o_ok && bc_ok && wc_ok && sel_ok;
+}
+
+$export: $all;

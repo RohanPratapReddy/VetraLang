@@ -1,0 +1,332 @@
+$lang: 6;
+# ============================================================================
+# VETRA PROBABILISTIC SKIP LIST (ds/linear/skip_list.vtra)
+# Spec: docs/std/core/std-data-structures-library.md (§8, SplitMix64 tower)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: _SkipNode[K, V] {
+    Option[K]     key;
+    Option[V]     value;
+    uint64        level;
+    $list[uint64] forward;
+    bool          alive;
+    uint64        next_free;
+}
+
+$struct: SkipList[K, V, MAX_LVL] {
+    $list[_SkipNode[K, V]] nodes;
+    uint64                 cur_level;
+    uint64                 max_level;
+    uint64                 free_head;
+    uint64                 size_len;
+    SplitMix64Hasher       rng;
+}
+
+$impl: SkipList[K, V, MAX_LVL] {
+    $fn: new(seed: uint64 = 0x9E3779B97F4A7C15) -> SkipList[K, V, MAX_LVL] {
+        $var: uint64 max_l <- MAX_LVL;
+        $if (max_l < 1) {
+            max_l <- 1;
+        } $elif (max_l > (DSA_MAX_SKIP_LEVEL as uint64)) {
+            max_l <- DSA_MAX_SKIP_LEVEL as uint64;
+        }
+        $var: $list[uint64] head_fwd <- [];
+        $var: uint64 i <- 0;
+        $while (i < max_l) {
+            head_fwd.push(DSA_NIL_U64);
+            i <- i + 1;
+        }
+        $var: $list[_SkipNode[K, V]] pool <- [];
+        pool.push(_SkipNode[K, V] {
+            key: Option[K]::None,
+            value: Option[V]::None,
+            level: max_l,
+            forward: head_fwd,
+            alive: true,
+            next_free: DSA_NIL_U64
+        });
+        $ret SkipList[K, V, MAX_LVL] {
+            nodes: pool,
+            cur_level: 1,
+            max_level: max_l,
+            free_head: DSA_NIL_U64,
+            size_len: 0,
+            rng: SplitMix64Hasher::new(seed)
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.size_len == 0;
+    }
+
+    $mtd: _roll_level() -> uint64 {
+        $var: uint64 lvl <- 1;
+        $var: uint64 bits <- $cslf.rng.next_u64();
+        $while (lvl < $cslf.max_level && (bits & 1) == 1) {
+            lvl <- lvl + 1;
+            bits <- bits >> 1;
+        }
+        $ret lvl;
+    }
+
+    $mtd: _alloc_node(k: K, v: V, lvl: uint64) -> uint64 {
+        $var: $list[uint64] fwd <- [];
+        $var: uint64 i <- 0;
+        $while (i < lvl) {
+            fwd.push(DSA_NIL_U64);
+            i <- i + 1;
+        }
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[idx].next_free;
+            $cslf.nodes[idx] <- _SkipNode[K, V] {
+                key: Option[K]::Some(k),
+                value: Option[V]::Some(v),
+                level: lvl,
+                forward: fwd,
+                alive: true,
+                next_free: DSA_NIL_U64
+            };
+            $ret idx;
+        }
+        $var: uint64 new_idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_SkipNode[K, V] {
+            key: Option[K]::Some(k),
+            value: Option[V]::Some(v),
+            level: lvl,
+            forward: fwd,
+            alive: true,
+            next_free: DSA_NIL_U64
+        });
+        $ret new_idx;
+    }
+
+    $mtd: _free_node(idx: uint64) -> void {
+        $cslf.nodes[idx] <- _SkipNode[K, V] {
+            key: Option[K]::None,
+            value: Option[V]::None,
+            level: 0,
+            forward: [],
+            alive: false,
+            next_free: $cslf.free_head
+        };
+        $cslf.free_head <- idx;
+    }
+
+    $mtd: _key_lt(node_idx: uint64, target: K) -> bool {
+        $match: $cslf.nodes[node_idx].key {
+            Option[K]::Some(nk) => { $ret nk < target; },
+            Option[K]::None => { $ret false; }
+        }
+    }
+
+    $mtd: _key_eq(node_idx: uint64, target: K) -> bool {
+        $match: $cslf.nodes[node_idx].key {
+            Option[K]::Some(nk) => { $ret nk == target; },
+            Option[K]::None => { $ret false; }
+        }
+    }
+
+    $mtd: _seek_pred(key: K) -> uint64 {
+        $var: uint64 curr <- 0;
+        $var: uint64 lvl <- $cslf.cur_level;
+        $while (lvl > 0) {
+            $var: uint64 i <- lvl - 1;
+            $while ($cslf.nodes[curr].forward[i] != DSA_NIL_U64) {
+                $var: uint64 nxt <- $cslf.nodes[curr].forward[i];
+                $if ($cslf._key_lt(nxt, key)) {
+                    curr <- nxt;
+                } $else {
+                    $break;
+                }
+            }
+            lvl <- lvl - 1;
+        }
+        $ret curr;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 pred <- $cslf._seek_pred(key);
+        $var: uint64 cand <- $cslf.nodes[pred].forward[0];
+        $if (cand != DSA_NIL_U64 && $cslf._key_eq(cand, key)) {
+            $ret $cslf.nodes[cand].value;
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf.find(key) {
+            Option[V]::Some(_) => { $ret true; },
+            Option[V]::None => { $ret false; }
+        }
+    }
+
+    $mtd: insert(key: K, value: V) -> Option[V] {
+        $var: $list[uint64] update <- [];
+        $var: uint64 ui <- 0;
+        $while (ui < $cslf.max_level) {
+            update.push(0);
+            ui <- ui + 1;
+        }
+        $var: uint64 curr <- 0;
+        $var: uint64 lvl <- $cslf.cur_level;
+        $while (lvl > 0) {
+            $var: uint64 i <- lvl - 1;
+            $while ($cslf.nodes[curr].forward[i] != DSA_NIL_U64) {
+                $var: uint64 nxt <- $cslf.nodes[curr].forward[i];
+                $if ($cslf._key_lt(nxt, key)) {
+                    curr <- nxt;
+                } $else {
+                    $break;
+                }
+            }
+            update[i] <- curr;
+            lvl <- lvl - 1;
+        }
+        $var: uint64 cand <- $cslf.nodes[curr].forward[0];
+        $if (cand != DSA_NIL_U64 && $cslf._key_eq(cand, key)) {
+            $var: Option[V] prev_val <- $cslf.nodes[cand].value;
+            $cslf.nodes[cand].value <- Option[V]::Some(value);
+            $ret prev_val;
+        }
+        $var: uint64 new_lvl <- $cslf._roll_level();
+        $if (new_lvl > $cslf.cur_level) {
+            $var: uint64 j <- $cslf.cur_level;
+            $while (j < new_lvl) {
+                update[j] <- 0;
+                j <- j + 1;
+            }
+            $cslf.cur_level <- new_lvl;
+        }
+        $var: uint64 new_idx <- $cslf._alloc_node(key, value, new_lvl);
+        $var: uint64 k <- 0;
+        $while (k < new_lvl) {
+            $var: uint64 pred_node <- update[k];
+            $cslf.nodes[new_idx].forward[k] <- $cslf.nodes[pred_node].forward[k];
+            $cslf.nodes[pred_node].forward[k] <- new_idx;
+            k <- k + 1;
+        }
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Option[V]::None;
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $var: $list[uint64] update <- [];
+        $var: uint64 ui <- 0;
+        $while (ui < $cslf.max_level) {
+            update.push(0);
+            ui <- ui + 1;
+        }
+        $var: uint64 curr <- 0;
+        $var: uint64 lvl <- $cslf.cur_level;
+        $while (lvl > 0) {
+            $var: uint64 i <- lvl - 1;
+            $while ($cslf.nodes[curr].forward[i] != DSA_NIL_U64) {
+                $var: uint64 nxt <- $cslf.nodes[curr].forward[i];
+                $if ($cslf._key_lt(nxt, key)) {
+                    curr <- nxt;
+                } $else {
+                    $break;
+                }
+            }
+            update[i] <- curr;
+            lvl <- lvl - 1;
+        }
+        $var: uint64 target <- $cslf.nodes[curr].forward[0];
+        $if (target == DSA_NIL_U64 || !$cslf._key_eq(target, key)) {
+            $ret Option[V]::None;
+        }
+        $var: uint64 k <- 0;
+        $while (k < $cslf.cur_level) {
+            $var: uint64 pred_node <- update[k];
+            $if ($cslf.nodes[pred_node].forward[k] != target) {
+                $break;
+            }
+            $cslf.nodes[pred_node].forward[k] <- $cslf.nodes[target].forward[k];
+            k <- k + 1;
+        }
+        $var: Option[V] removed_val <- $cslf.nodes[target].value;
+        $cslf._free_node(target);
+        $while ($cslf.cur_level > 1 && $cslf.nodes[0].forward[$cslf.cur_level - 1] == DSA_NIL_U64) {
+            $cslf.cur_level <- $cslf.cur_level - 1;
+        }
+        $cslf.size_len <- $cslf.size_len - 1;
+        $ret removed_val;
+    }
+
+    $mtd: lower_bound(key: K) -> Option[(K, V)] {
+        $var: uint64 pred <- $cslf._seek_pred(key);
+        $var: uint64 cand <- $cslf.nodes[pred].forward[0];
+        $if (cand == DSA_NIL_U64) {
+            $ret Option[(K, V)]::None;
+        }
+        $match: $cslf.nodes[cand].key {
+            Option[K]::Some(ck) => {
+                $match: $cslf.nodes[cand].value {
+                    Option[V]::Some(cv) => { $ret Option[(K, V)]::Some((ck, cv)); },
+                    Option[V]::None => { $ret Option[(K, V)]::None; }
+                }
+            },
+            Option[K]::None => { $ret Option[(K, V)]::None; }
+        }
+    }
+
+    $mtd: range_scan(lo: K, hi: K) -> $list[(K, V)] {
+        $var: $list[(K, V)] out <- [];
+        $if (lo > hi) { $ret out; }
+        $var: uint64 pred <- $cslf._seek_pred(lo);
+        $var: uint64 curr <- $cslf.nodes[pred].forward[0];
+        $while (curr != DSA_NIL_U64) {
+            $match: $cslf.nodes[curr].key {
+                Option[K]::Some(ck) => {
+                    $if (ck > hi) { $break; }
+                    $match: $cslf.nodes[curr].value {
+                        Option[V]::Some(cv) => { out.push((ck, cv)); },
+                        Option[V]::None => {}
+                    }
+                },
+                Option[K]::None => { $break; }
+            }
+            curr <- $cslf.nodes[curr].forward[0];
+        }
+        $ret out;
+    }
+}
+
+$fn: linear_skip_list_smoke_test() -> bool {
+    $var: SkipList[int64, int64, 16] sl <- SkipList[int64, int64, 16]::new(1337);
+    $var: int64 i <- 20;
+    $while (i >= 1) {
+        sl.insert(i * 10, i * 100);
+        i <- i - 1;
+    }
+    sl.insert(50, 9999);
+
+    $var: bool find_ok <- false;
+    $match: sl.find(50) {
+        Option[int64]::Some(v) => { find_ok <- (v == 9999); },
+        Option[int64]::None => {}
+    }
+    $var: bool lb_ok <- false;
+    $match: sl.lower_bound(55) {
+        Option[(int64, int64)]::Some(kv) => { lb_ok <- (kv.0 == 60) && (kv.1 == 600); },
+        Option[(int64, int64)]::None => {}
+    }
+    $var: $list[(int64, int64)] rng <- sl.range_scan(30, 60);
+    $var: bool rng_ok <- (rng.len() == 4) && (rng[0].0 == 30) && (rng[2].1 == 9999) && (rng[3].0 == 60);
+    $var: bool erase_ok <- false;
+    $match: sl.erase(50) {
+        Option[int64]::Some(v) => { erase_ok <- (v == 9999) && !sl.contains(50) && (sl.len() == 19); },
+        Option[int64]::None => {}
+    }
+    $ret find_ok && lb_ok && rng_ok && erase_ok && !sl.is_empty();
+}
+
+$export: $all;

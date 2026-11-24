@@ -1,0 +1,409 @@
+$lang: 6;
+# ============================================================================
+# VETRA ENCODING, COMPRESSION, SERIALIZATION, FORMAT & CACHE CORE (encoding/core.vtra)
+# Specs:
+#   docs/std/core/std-encoding-library.md
+#   docs/std/core/std-compress-library.md
+#   docs/std/core/std-serialization-and-marshal-library.md
+#   docs/std/core/std-strings-and-format-library.md
+#   docs/std/cache/std-cache-library.md
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# 1. SHARED PROTOCOL CONSTANTS & WIRE SENTINELS
+# ----------------------------------------------------------------------------
+
+$const: uint32 ENC_MAX_DEPTH_DEFAULT     <- 1024;
+$const: uint32 ENC_VARINT_MAX_BYTES      <- 10;
+$const: uint64 ENC_DEFAULT_MAX_BYTES     <- 1073741824;
+$const: uint16 SER_FORMAT_VERSION_V1     <- 0x0100;
+$const: str    SER_MAGIC_VOBJ            <- "VTRA_OBJ";
+$const: str    SER_MAGIC_VMAR            <- "VTRA_MAR";
+$const: str    SER_MAGIC_VZBUF           <- "VTRA_ZBF";
+$const: uint64 STRFMT_NPOS               <- 0xFFFFFFFFFFFFFFFF;
+$const: uint32 LOCALE_MO_LE_MAGIC        <- 0x950412DE;
+$const: uint32 LOCALE_MO_BE_MAGIC        <- 0xDE120495;
+$const: uint64 CACHE_DEFAULT_DISK_LIMIT  <- 1073741824;
+
+# ----------------------------------------------------------------------------
+# 2. REGISTERED ERROR BANDS (encoding/core.vtra exclusive)
+# ----------------------------------------------------------------------------
+
+# band E14000..E14019
+@error_band("E14000..E14019")
+$enum: EncodingErrorKind : uint16 {
+    ERR_ENC_JSON_SYNTAX_ERROR                 <- 14000,
+    ERR_ENC_JSON_INVALID_ESCAPE_OR_SURROGATE  <- 14001,
+    ERR_ENC_JSON_DEPTH_EXCEEDED               <- 14002,
+    ERR_ENC_INVALID_UTF8_SEQUENCE             <- 14003,
+    ERR_ENC_VARINT_OVERFLOW_OR_TRUNCATED      <- 14004,
+    ERR_ENC_INVALID_BASE_N                    <- 14005,
+    ERR_ENC_TYPE_MISMATCH                     <- 14006,
+    ERR_ENC_UNKNOWN_CHARSET                   <- 14007,
+    ERR_ENC_INCOMPLETE_MULTIBYTE_EOF          <- 14008,
+    ERR_ENC_OUTPUT_BUFFER_TOO_SMALL           <- 14009,
+    ERR_ENC_PROTO_WIRE_ERROR                  <- 14010,
+    ERR_ENC_UNREPRESENTABLE_CHAR              <- 14011,
+    ERR_ENC_NUMBER_OUT_OF_RANGE               <- 14012,
+    ERR_ENC_LIMIT_EXCEEDED                    <- 14013,
+    ERR_ENC_HTML_ENTITY_UNKNOWN               <- 14014,
+    ERR_ENC_PUNYCODE_OVERFLOW                 <- 14015
+}
+
+# band E8380..E8399
+@error_band("E8380..E8399")
+$enum: CompressError : uint16 {
+    ERR_COMP_INVALID_LEVEL_OR_WBITS           <- 8380,
+    ERR_COMP_DST_BUFFER_TOO_SMALL             <- 8381,
+    ERR_COMP_CORRUPT_HEADER_OR_MAGIC          <- 8382,
+    ERR_COMP_CHECKSUM_MISMATCH                <- 8383,
+    ERR_COMP_TRUNCATED_STREAM                 <- 8384,
+    ERR_COMP_DICTIONARY_MISMATCH              <- 8385,
+    ERR_COMP_STREAM_ALREADY_FINISHED          <- 8386,
+    ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED     <- 8387,
+    ERR_COMP_ARCHIVE_PATH_TRAVERSAL           <- 8388,
+    ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD       <- 8389,
+    ERR_COMP_BLOCK_SIZE_INVALID               <- 8390,
+    ERR_COMP_FRAME_CONTENT_SIZE_MISMATCH      <- 8391,
+    ERR_COMP_FILTER_CHAIN_INVALID             <- 8392,
+    ERR_COMP_MEMLIMIT_EXCEEDED                <- 8393,
+    ERR_COMP_WINDOW_LOG_OUT_OF_RANGE          <- 8394,
+    ERR_COMP_INVALID_FLUSH_MODE               <- 8395
+}
+
+# band E8820..E8859
+@error_band("E8820..E8859")
+$enum: SerializeErrorKind : uint16 {
+    ERR_SER_BAD_MAGIC_OR_VERSION              <- 8820,
+    ERR_SER_INTEGRITY_FAILURE                 <- 8821,
+    ERR_SER_UNSUPPORTED_FLAGS                 <- 8822,
+    ERR_SER_MISALIGNED_PAYLOAD                <- 8823,
+    ERR_SER_DECOMPRESSION_FAILED              <- 8824,
+    ERR_SER_AEAD_TAG_MISMATCH                 <- 8825,
+    ERR_SER_TYPE_NOT_ALLOWLISTED              <- 8826,
+    ERR_SER_UNKNOWN_TYPE_ID                   <- 8827,
+    ERR_SER_CYCLE_FORBIDDEN                   <- 8828,
+    ERR_SER_BAD_OBJECT_REFERENCE              <- 8829,
+    ERR_SER_DEPTH_EXCEEDED                    <- 8830,
+    ERR_SER_LIMIT_EXCEEDED                    <- 8831,
+    ERR_SER_SCHEMA_MISMATCH                   <- 8832,
+    ERR_SER_MALFORMED_VALUE                   <- 8833,
+    ERR_SER_BYTECODE_VERIFICATION_FAILED      <- 8834,
+    ERR_SER_RELPTR_OUT_OF_BOUNDS              <- 8835
+}
+
+# band E13320..E13349
+@error_band("E13320..E13349")
+$enum: StrError : uint16 {
+    ERR_STRFMT_INDEX_OUT_OF_BOUNDS            <- 13320,
+    ERR_STRFMT_BUFFER_TOO_SMALL               <- 13321,
+    ERR_STRFMT_INVALID_BASE                   <- 13322,
+    ERR_STRFMT_PARSE_OVERFLOW_OR_SYNTAX       <- 13323,
+    ERR_STRFMT_INVALID_UTF8_BOUNDARY          <- 13324,
+    ERR_STRFMT_FORMAT_SPEC_INVALID            <- 13325,
+    ERR_STRFMT_ALLOCATION_FAILED              <- 13326,
+    ERR_STRFMT_INVALID_UTF8                   <- 13327,
+    ERR_STRFMT_NUL_IN_CSTRING                 <- 13328,
+    ERR_STRFMT_FORMAT_ARG_COUNT_MISMATCH      <- 13329,
+    ERR_STRFMT_FORMAT_ARG_TYPE_MISMATCH       <- 13330,
+    ERR_STRFMT_SCAN_MATCH_FAILURE             <- 13331,
+    ERR_STRFMT_UNKNOWN_LOCALE                 <- 13332,
+    ERR_STRFMT_BAD_CATALOG                    <- 13333,
+    ERR_STRFMT_BAD_PLURAL_EXPR                <- 13334,
+    ERR_STRFMT_PRETTY_BAD_BOUNDS              <- 13335
+}
+
+# band E14680..E14699
+@error_band("E14680..E14699")
+$enum: CacheError : uint16 {
+    ERR_CACHE_MISS                            <- 14680,
+    ERR_CACHE_UNHASHABLE_KEY                  <- 14681,
+    ERR_CACHE_MISS_NETWORK_DISABLED           <- 14682,
+    ERR_CACHE_EMPTY_POPITEM                   <- 14683,
+    ERR_CACHE_STATIC_CAPACITY_EXCEEDED        <- 14684,
+    ERR_CACHE_BPE_BOUNDARY_MERGE              <- 14685,
+    ERR_CACHE_ROPE_SLICE_CORRUPTION           <- 14686,
+    ERR_CACHE_CONCURRENT_MUTATION             <- 14687,
+    ERR_CACHE_BACKEND_TIMEOUT                 <- 14688,
+    ERR_CACHE_SERIALIZATION_FAILED            <- 14689,
+    ERR_CACHE_DISK_INTEGRITY                  <- 14690,
+    ERR_CACHE_QUANT_UNSUPPORTED               <- 14691,
+    ERR_CACHE_PAGE_ALLOC_EXHAUSTED            <- 14692
+}
+
+# ----------------------------------------------------------------------------
+# 3. CLASSIFICATION ENUMS, DIAGNOSTIC STRUCTS & CHECKSUM PRIMITIVES
+# ----------------------------------------------------------------------------
+
+$enum: CodecErrorPolicy : uint8 {
+    Strict            <- 0,
+    Ignore            <- 1,
+    Replace           <- 2,
+    BackslashReplace  <- 3,
+    SurrogateEscape   <- 4,
+    XmlCharRefReplace <- 5,
+    NameReplace       <- 6,
+    SurrogatePass     <- 7
+}
+
+$struct: EncodingErrorDetail {
+    EncodingErrorKind kind;
+    uint32            code;
+    uint64            byte_offset;
+    uint32            line;
+    uint32            column;
+    str               message;
+}
+
+$impl: EncodingErrorDetail {
+    $fn: make(kind: EncodingErrorKind, offset: uint64, line: uint32, col: uint32, msg: str) -> EncodingErrorDetail {
+        $ret EncodingErrorDetail {
+            kind: kind,
+            code: kind as uint32,
+            byte_offset: offset,
+            line: line,
+            column: col,
+            message: msg
+        };
+    }
+
+    $mtd: format_summary() -> str {
+        $ret "E" + ($cslf.code as str) + " at offset " + ($cslf.byte_offset as str) + ": " + $cslf.message;
+    }
+}
+
+$struct: VetraSerializeHeader {
+    uint64 magic_tag;
+    uint16 format_ver;
+    uint16 flags;
+    uint32 header_crc32c;
+    uint64 metadata_offset;
+    uint64 metadata_len;
+    uint64 payload_offset;
+    uint64 payload_len;
+}
+
+$impl: VetraSerializeHeader {
+    $fn: new(magic_tag: uint64, flags: uint16, meta_len: uint64, payload_len: uint64) -> VetraSerializeHeader {
+        $var: uint64 meta_off <- 64;
+        $var: uint64 raw_pay <- meta_off + meta_len;
+        $var: uint64 pay_off <- ((raw_pay + 4095) / 4096) * 4096;
+        $var: uint32 chk <- ((magic_tag as uint32) ^ ((format_ver_u32(SER_FORMAT_VERSION_V1) << 16) | (flags as uint32)) ^ (meta_len as uint32) ^ (payload_len as uint32));
+        $ret VetraSerializeHeader {
+            magic_tag: magic_tag,
+            format_ver: SER_FORMAT_VERSION_V1,
+            flags: flags,
+            header_crc32c: chk,
+            metadata_offset: meta_off,
+            metadata_len: meta_len,
+            payload_offset: pay_off,
+            payload_len: payload_len
+        };
+    }
+
+    $mtd: is_page_aligned() -> bool {
+        $ret ($cslf.payload_offset % 4096) == 0 && $cslf.metadata_offset >= 64;
+    }
+
+    $mtd: verify_crc() -> bool {
+        $var: uint32 expect <- ((($cslf.magic_tag as uint32) ^ (((($cslf.format_ver as uint32) << 16) | ($cslf.flags as uint32)))) ^ ($cslf.metadata_len as uint32) ^ ($cslf.payload_len as uint32));
+        $ret expect == $cslf.header_crc32c;
+    }
+}
+
+$fn: format_ver_u32(v: uint16) -> uint32 {
+    $ret v as uint32;
+}
+
+$fn: encoding_error_name(err: EncodingErrorKind) -> str {
+    $match: err {
+        EncodingErrorKind::ERR_ENC_JSON_SYNTAX_ERROR                => { $ret "ERR_ENC_JSON_SYNTAX_ERROR"; },
+        EncodingErrorKind::ERR_ENC_JSON_INVALID_ESCAPE_OR_SURROGATE => { $ret "ERR_ENC_JSON_INVALID_ESCAPE_OR_SURROGATE"; },
+        EncodingErrorKind::ERR_ENC_JSON_DEPTH_EXCEEDED              => { $ret "ERR_ENC_JSON_DEPTH_EXCEEDED"; },
+        EncodingErrorKind::ERR_ENC_INVALID_UTF8_SEQUENCE            => { $ret "ERR_ENC_INVALID_UTF8_SEQUENCE"; },
+        EncodingErrorKind::ERR_ENC_VARINT_OVERFLOW_OR_TRUNCATED     => { $ret "ERR_ENC_VARINT_OVERFLOW_OR_TRUNCATED"; },
+        EncodingErrorKind::ERR_ENC_INVALID_BASE_N                   => { $ret "ERR_ENC_INVALID_BASE_N"; },
+        EncodingErrorKind::ERR_ENC_TYPE_MISMATCH                    => { $ret "ERR_ENC_TYPE_MISMATCH"; },
+        EncodingErrorKind::ERR_ENC_UNKNOWN_CHARSET                  => { $ret "ERR_ENC_UNKNOWN_CHARSET"; },
+        EncodingErrorKind::ERR_ENC_INCOMPLETE_MULTIBYTE_EOF         => { $ret "ERR_ENC_INCOMPLETE_MULTIBYTE_EOF"; },
+        EncodingErrorKind::ERR_ENC_OUTPUT_BUFFER_TOO_SMALL          => { $ret "ERR_ENC_OUTPUT_BUFFER_TOO_SMALL"; },
+        EncodingErrorKind::ERR_ENC_PROTO_WIRE_ERROR                 => { $ret "ERR_ENC_PROTO_WIRE_ERROR"; },
+        EncodingErrorKind::ERR_ENC_UNREPRESENTABLE_CHAR             => { $ret "ERR_ENC_UNREPRESENTABLE_CHAR"; },
+        EncodingErrorKind::ERR_ENC_NUMBER_OUT_OF_RANGE              => { $ret "ERR_ENC_NUMBER_OUT_OF_RANGE"; },
+        EncodingErrorKind::ERR_ENC_LIMIT_EXCEEDED                   => { $ret "ERR_ENC_LIMIT_EXCEEDED"; },
+        EncodingErrorKind::ERR_ENC_HTML_ENTITY_UNKNOWN              => { $ret "ERR_ENC_HTML_ENTITY_UNKNOWN"; },
+        EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW                => { $ret "ERR_ENC_PUNYCODE_OVERFLOW"; }
+    }
+}
+
+$fn: compress_error_name(err: CompressError) -> str {
+    $match: err {
+        CompressError::ERR_COMP_INVALID_LEVEL_OR_WBITS      => { $ret "ERR_COMP_INVALID_LEVEL_OR_WBITS"; },
+        CompressError::ERR_COMP_DST_BUFFER_TOO_SMALL        => { $ret "ERR_COMP_DST_BUFFER_TOO_SMALL"; },
+        CompressError::ERR_COMP_CORRUPT_HEADER_OR_MAGIC     => { $ret "ERR_COMP_CORRUPT_HEADER_OR_MAGIC"; },
+        CompressError::ERR_COMP_CHECKSUM_MISMATCH           => { $ret "ERR_COMP_CHECKSUM_MISMATCH"; },
+        CompressError::ERR_COMP_TRUNCATED_STREAM            => { $ret "ERR_COMP_TRUNCATED_STREAM"; },
+        CompressError::ERR_COMP_DICTIONARY_MISMATCH         => { $ret "ERR_COMP_DICTIONARY_MISMATCH"; },
+        CompressError::ERR_COMP_STREAM_ALREADY_FINISHED     => { $ret "ERR_COMP_STREAM_ALREADY_FINISHED"; },
+        CompressError::ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED => { $ret "ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED"; },
+        CompressError::ERR_COMP_ARCHIVE_PATH_TRAVERSAL      => { $ret "ERR_COMP_ARCHIVE_PATH_TRAVERSAL"; },
+        CompressError::ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD  => { $ret "ERR_COMP_UNSUPPORTED_ARCHIVE_METHOD"; },
+        CompressError::ERR_COMP_BLOCK_SIZE_INVALID          => { $ret "ERR_COMP_BLOCK_SIZE_INVALID"; },
+        CompressError::ERR_COMP_FRAME_CONTENT_SIZE_MISMATCH => { $ret "ERR_COMP_FRAME_CONTENT_SIZE_MISMATCH"; },
+        CompressError::ERR_COMP_FILTER_CHAIN_INVALID        => { $ret "ERR_COMP_FILTER_CHAIN_INVALID"; },
+        CompressError::ERR_COMP_MEMLIMIT_EXCEEDED           => { $ret "ERR_COMP_MEMLIMIT_EXCEEDED"; },
+        CompressError::ERR_COMP_WINDOW_LOG_OUT_OF_RANGE     => { $ret "ERR_COMP_WINDOW_LOG_OUT_OF_RANGE"; },
+        CompressError::ERR_COMP_INVALID_FLUSH_MODE          => { $ret "ERR_COMP_INVALID_FLUSH_MODE"; }
+    }
+}
+
+$fn: serialize_error_name(err: SerializeErrorKind) -> str {
+    $match: err {
+        SerializeErrorKind::ERR_SER_BAD_MAGIC_OR_VERSION         => { $ret "ERR_SER_BAD_MAGIC_OR_VERSION"; },
+        SerializeErrorKind::ERR_SER_INTEGRITY_FAILURE            => { $ret "ERR_SER_INTEGRITY_FAILURE"; },
+        SerializeErrorKind::ERR_SER_UNSUPPORTED_FLAGS            => { $ret "ERR_SER_UNSUPPORTED_FLAGS"; },
+        SerializeErrorKind::ERR_SER_MISALIGNED_PAYLOAD           => { $ret "ERR_SER_MISALIGNED_PAYLOAD"; },
+        SerializeErrorKind::ERR_SER_DECOMPRESSION_FAILED         => { $ret "ERR_SER_DECOMPRESSION_FAILED"; },
+        SerializeErrorKind::ERR_SER_AEAD_TAG_MISMATCH            => { $ret "ERR_SER_AEAD_TAG_MISMATCH"; },
+        SerializeErrorKind::ERR_SER_TYPE_NOT_ALLOWLISTED         => { $ret "ERR_SER_TYPE_NOT_ALLOWLISTED"; },
+        SerializeErrorKind::ERR_SER_UNKNOWN_TYPE_ID              => { $ret "ERR_SER_UNKNOWN_TYPE_ID"; },
+        SerializeErrorKind::ERR_SER_CYCLE_FORBIDDEN              => { $ret "ERR_SER_CYCLE_FORBIDDEN"; },
+        SerializeErrorKind::ERR_SER_BAD_OBJECT_REFERENCE         => { $ret "ERR_SER_BAD_OBJECT_REFERENCE"; },
+        SerializeErrorKind::ERR_SER_DEPTH_EXCEEDED               => { $ret "ERR_SER_DEPTH_EXCEEDED"; },
+        SerializeErrorKind::ERR_SER_LIMIT_EXCEEDED               => { $ret "ERR_SER_LIMIT_EXCEEDED"; },
+        SerializeErrorKind::ERR_SER_SCHEMA_MISMATCH              => { $ret "ERR_SER_SCHEMA_MISMATCH"; },
+        SerializeErrorKind::ERR_SER_MALFORMED_VALUE              => { $ret "ERR_SER_MALFORMED_VALUE"; },
+        SerializeErrorKind::ERR_SER_BYTECODE_VERIFICATION_FAILED => { $ret "ERR_SER_BYTECODE_VERIFICATION_FAILED"; },
+        SerializeErrorKind::ERR_SER_RELPTR_OUT_OF_BOUNDS         => { $ret "ERR_SER_RELPTR_OUT_OF_BOUNDS"; }
+    }
+}
+
+$fn: str_error_name(err: StrError) -> str {
+    $match: err {
+        StrError::ERR_STRFMT_INDEX_OUT_OF_BOUNDS       => { $ret "ERR_STRFMT_INDEX_OUT_OF_BOUNDS"; },
+        StrError::ERR_STRFMT_BUFFER_TOO_SMALL          => { $ret "ERR_STRFMT_BUFFER_TOO_SMALL"; },
+        StrError::ERR_STRFMT_INVALID_BASE              => { $ret "ERR_STRFMT_INVALID_BASE"; },
+        StrError::ERR_STRFMT_PARSE_OVERFLOW_OR_SYNTAX  => { $ret "ERR_STRFMT_PARSE_OVERFLOW_OR_SYNTAX"; },
+        StrError::ERR_STRFMT_INVALID_UTF8_BOUNDARY     => { $ret "ERR_STRFMT_INVALID_UTF8_BOUNDARY"; },
+        StrError::ERR_STRFMT_FORMAT_SPEC_INVALID       => { $ret "ERR_STRFMT_FORMAT_SPEC_INVALID"; },
+        StrError::ERR_STRFMT_ALLOCATION_FAILED         => { $ret "ERR_STRFMT_ALLOCATION_FAILED"; },
+        StrError::ERR_STRFMT_INVALID_UTF8              => { $ret "ERR_STRFMT_INVALID_UTF8"; },
+        StrError::ERR_STRFMT_NUL_IN_CSTRING            => { $ret "ERR_STRFMT_NUL_IN_CSTRING"; },
+        StrError::ERR_STRFMT_FORMAT_ARG_COUNT_MISMATCH => { $ret "ERR_STRFMT_FORMAT_ARG_COUNT_MISMATCH"; },
+        StrError::ERR_STRFMT_FORMAT_ARG_TYPE_MISMATCH  => { $ret "ERR_STRFMT_FORMAT_ARG_TYPE_MISMATCH"; },
+        StrError::ERR_STRFMT_SCAN_MATCH_FAILURE        => { $ret "ERR_STRFMT_SCAN_MATCH_FAILURE"; },
+        StrError::ERR_STRFMT_UNKNOWN_LOCALE            => { $ret "ERR_STRFMT_UNKNOWN_LOCALE"; },
+        StrError::ERR_STRFMT_BAD_CATALOG               => { $ret "ERR_STRFMT_BAD_CATALOG"; },
+        StrError::ERR_STRFMT_BAD_PLURAL_EXPR           => { $ret "ERR_STRFMT_BAD_PLURAL_EXPR"; },
+        StrError::ERR_STRFMT_PRETTY_BAD_BOUNDS         => { $ret "ERR_STRFMT_PRETTY_BAD_BOUNDS"; }
+    }
+}
+
+$fn: cache_error_name(err: CacheError) -> str {
+    $match: err {
+        CacheError::ERR_CACHE_MISS                     => { $ret "ERR_CACHE_MISS"; },
+        CacheError::ERR_CACHE_UNHASHABLE_KEY           => { $ret "ERR_CACHE_UNHASHABLE_KEY"; },
+        CacheError::ERR_CACHE_MISS_NETWORK_DISABLED    => { $ret "ERR_CACHE_MISS_NETWORK_DISABLED"; },
+        CacheError::ERR_CACHE_EMPTY_POPITEM            => { $ret "ERR_CACHE_EMPTY_POPITEM"; },
+        CacheError::ERR_CACHE_STATIC_CAPACITY_EXCEEDED => { $ret "ERR_CACHE_STATIC_CAPACITY_EXCEEDED"; },
+        CacheError::ERR_CACHE_BPE_BOUNDARY_MERGE       => { $ret "ERR_CACHE_BPE_BOUNDARY_MERGE"; },
+        CacheError::ERR_CACHE_ROPE_SLICE_CORRUPTION    => { $ret "ERR_CACHE_ROPE_SLICE_CORRUPTION"; },
+        CacheError::ERR_CACHE_CONCURRENT_MUTATION      => { $ret "ERR_CACHE_CONCURRENT_MUTATION"; },
+        CacheError::ERR_CACHE_BACKEND_TIMEOUT          => { $ret "ERR_CACHE_BACKEND_TIMEOUT"; },
+        CacheError::ERR_CACHE_SERIALIZATION_FAILED     => { $ret "ERR_CACHE_SERIALIZATION_FAILED"; },
+        CacheError::ERR_CACHE_DISK_INTEGRITY           => { $ret "ERR_CACHE_DISK_INTEGRITY"; },
+        CacheError::ERR_CACHE_QUANT_UNSUPPORTED        => { $ret "ERR_CACHE_QUANT_UNSUPPORTED"; },
+        CacheError::ERR_CACHE_PAGE_ALLOC_EXHAUSTED     => { $ret "ERR_CACHE_PAGE_ALLOC_EXHAUSTED"; }
+    }
+}
+
+$fn: enc_crc32_ieee(data: $list[uint8], init: uint32) -> uint32 {
+    $var: uint32 crc <- init ^ 0xFFFFFFFF;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        crc <- crc ^ (data[i] as uint32);
+        $var: uint32 b <- 0;
+        $while (b < 8) {
+            $if ((crc & 1) != 0) {
+                crc <- (crc >> 1) ^ 0xEDB88320;
+            } $else {
+                crc <- crc >> 1;
+            }
+            b <- b + 1;
+        }
+        i <- i + 1;
+    }
+    $ret crc ^ 0xFFFFFFFF;
+}
+
+$fn: enc_adler32(data: $list[uint8], init: uint32) -> uint32 {
+    $var: uint32 s1 <- init & 0xFFFF;
+    $var: uint32 s2 <- (init >> 16) & 0xFFFF;
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        s1 <- (s1 + (data[i] as uint32)) % 65521;
+        s2 <- (s2 + s1) % 65521;
+        i <- i + 1;
+    }
+    $ret (s2 << 16) | s1;
+}
+
+# ----------------------------------------------------------------------------
+# 4. FORMAL STATE MACHINE: ENCODING CODEC & STREAM LIFECYCLE ($stmac)
+# ----------------------------------------------------------------------------
+
+$struct: $state_enc_uninit        { uint8 id; str label; }
+$struct: $state_enc_header_parsed { uint8 id; str label; uint16 format_ver; }
+$struct: $state_enc_streaming     { uint8 id; str label; uint64 bytes_processed; }
+$struct: $state_enc_flushing      { uint8 id; str label; uint32 pending_bits; }
+$struct: $state_enc_sealed        { uint8 id; str label; uint32 final_checksum; }
+$struct: $state_enc_faulted       { uint8 id; str label; uint16 err_code; }
+
+$stmac: ($name <- "encoding_codec_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_enc_uninit;
+
+    $transition: ($from <- &$state_enc_uninit, $to <- &$state_enc_header_parsed, $guard <- (header_valid == true)) {
+        $current_state <- &$state_enc_header_parsed;
+    }
+    $transition: ($from <- &$state_enc_uninit, $to <- &$state_enc_faulted, $guard <- (header_valid == false)) {
+        $current_state <- &$state_enc_faulted;
+    }
+    $transition: ($from <- &$state_enc_header_parsed, $to <- &$state_enc_streaming, $guard <- (stream_ready == true)) {
+        $current_state <- &$state_enc_streaming;
+    }
+    $transition: ($from <- &$state_enc_streaming, $to <- &$state_enc_flushing, $guard <- (eof_reached == true)) {
+        $current_state <- &$state_enc_flushing;
+    }
+    $transition: ($from <- &$state_enc_streaming, $to <- &$state_enc_faulted, $guard <- (decode_error == true)) {
+        $current_state <- &$state_enc_faulted;
+    }
+    $transition: ($from <- &$state_enc_flushing, $to <- &$state_enc_sealed, $guard <- (checksum_ok == true)) {
+        $current_state <- &$state_enc_sealed;
+    }
+    $transition: ($from <- &$state_enc_flushing, $to <- &$state_enc_faulted, $guard <- (checksum_ok == false)) {
+        $current_state <- &$state_enc_faulted;
+    }
+}
+
+$fn: encoding_core_smoke_test() -> bool {
+    $var: EncodingErrorDetail det <- EncodingErrorDetail::make(
+        EncodingErrorKind::ERR_ENC_INVALID_BASE_N, 12, 1, 13, "bad base64 char"
+    );
+    $var: VetraSerializeHeader hdr <- VetraSerializeHeader::new(0x565452415F4F424A, 2, 128, 4096);
+    $var: $list[uint8] sample <- [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39];
+    $var: uint32 crc <- enc_crc32_ieee(sample, 0);
+    $var: uint32 adl <- enc_adler32(sample, 1);
+    $ret det.code == 14005
+        && hdr.is_page_aligned()
+        && hdr.verify_crc()
+        && crc == 0xCBF43926
+        && adl == 0x091E01DE
+        && encoding_error_name(EncodingErrorKind::ERR_ENC_LIMIT_EXCEEDED) == "ERR_ENC_LIMIT_EXCEEDED"
+        && compress_error_name(CompressError::ERR_COMP_CHECKSUM_MISMATCH) == "ERR_COMP_CHECKSUM_MISMATCH"
+        && serialize_error_name(SerializeErrorKind::ERR_SER_RELPTR_OUT_OF_BOUNDS) == "ERR_SER_RELPTR_OUT_OF_BOUNDS"
+        && str_error_name(StrError::ERR_STRFMT_INVALID_BASE) == "ERR_STRFMT_INVALID_BASE"
+        && cache_error_name(CacheError::ERR_CACHE_MISS) == "ERR_CACHE_MISS";
+}
+
+$export: $all;

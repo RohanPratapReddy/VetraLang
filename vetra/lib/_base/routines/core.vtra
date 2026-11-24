@@ -1,0 +1,190 @@
+$lang: 6;
+# ============================================================================
+# VETRA MULTI-SCALE ROUTINES CORE (routines/core.vtra — $std::routines::core)
+# Specs:
+#   docs/std/core/std-routines-library.md
+#   docs/std/core/std-sched-library.md
+#   docs/std/core/std-contextvars-library.md
+# ============================================================================
+
+$const: uint64 RTN_DEFAULT_STACK_BYTES    <- 4096;
+$const: uint64 RTN_MICRO_FRAME_MAX_BYTES  <- 256;
+$const: uint32 RTN_NANO_GPR_SLOTS         <- 8;
+$const: uint32 RTN_PREEMPT_QUANTUM_US     <- 250;
+$const: uint64 RTN_ROB_MAX_ENTRIES        <- 128;
+
+@error_band("E13980..E13999")
+$enum: RoutinesError : uint16 {
+    ERR_RTN_NON_SEND_CAPTURE          = 13980,
+    ERR_RTN_CHANNEL_CLOSED_SEND       = 13981,
+    ERR_RTN_CHANNEL_CLOSED_EMPTY      = 13982,
+    ERR_RTN_PICO_ALLOC_FORBIDDEN      = 13983,
+    ERR_RTN_WATERMARK_INVERTED        = 13984,
+    ERR_RTN_ROB_SPECULATION_SQUASHED  = 13985,
+    ERR_RTN_CANCELLED                 = 13986,
+    ERR_RTN_JOIN_PANICKED              = 13987,
+    ERR_RTN_TIMEOUT                   = 13988,
+    ERR_RTN_CHANNEL_FULL              = 13989,
+    ERR_RTN_CHANNEL_EMPTY             = 13990,
+    ERR_RTN_POOL_NOT_FOUND            = 13991,
+    ERR_RTN_ATTACH_CONTRACT_VIOLATION = 13992,
+    ERR_RTN_STACK_OVERFLOW            = 13993,
+    ERR_RTN_WAITGROUP_UNDERFLOW       = 13994,
+    ERR_RTN_FRAME_TOO_LARGE           = 13995
+}
+
+$enum: RoutineScale : uint8 {
+    Hyperthread     = 0,
+    OsThread        = 1,
+    LanguageRoutine = 2,
+    MicroRoutine    = 3,
+    NanoRoutine     = 4,
+    PicoWarpRoutine = 5
+}
+
+$enum: RoutineExecMode : uint8 {
+    Sise = 0,
+    Sime = 1,
+    Mise = 2,
+    Mime = 3
+}
+
+$enum: RoutinePriority : uint8 {
+    P0CriticalNano   = 0,
+    P1NetpollerMicro = 1,
+    P2BulkRoutine    = 2
+}
+
+$enum: WorkStealingMode : uint8 {
+    SmtSiblingFirst = 0,
+    L3SocketFirst   = 1,
+    GlobalOverflow  = 2,
+    NumaAware       = 3
+}
+
+$enum: RtnHazardKind : uint8 {
+    NoHazard      = 0,
+    Raw           = 1,
+    War           = 2,
+    Waw           = 3,
+    Structural    = 4,
+    ControlBranch = 5
+}
+
+$enum: RtnBackpressureAction : uint8 {
+    InjectStall      = 0,
+    ForwardBypass    = 1,
+    FlushSpeculative = 2,
+    AutoscaleWorkers = 3,
+    ShedIngress      = 4
+}
+
+$fn: rtn_error_code(err: RoutinesError) -> uint16 {
+    $ret err as uint16;
+}
+
+$fn: rtn_scale_default_stack(scale: RoutineScale) -> uint64 {
+    $match: scale {
+        RoutineScale::Hyperthread     => { $ret 2097152; },
+        RoutineScale::OsThread        => { $ret 2097152; },
+        RoutineScale::LanguageRoutine => { $ret 4096; },
+        RoutineScale::MicroRoutine    => { $ret 256; },
+        RoutineScale::NanoRoutine     => { $ret 64; },
+        RoutineScale::PicoWarpRoutine => { $ret 0; }
+    }
+}
+
+# ============================================================================
+# ROUTINE EXECUTION STATE MACHINE ($stmac) — unique $state_rtn_exec_* structs
+# ============================================================================
+
+$struct: $state_rtn_exec_created {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_rtn_exec_queued_local {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_rtn_exec_stolen_global {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_rtn_exec_running_smt {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_rtn_exec_chan_blocked {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_rtn_exec_preempted {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_rtn_exec_completed {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$struct: $state_rtn_exec_cancelled {
+    uint32 id;
+    str    name;
+    str    desc;
+}
+
+$stmac: ($name <- "routines_execution_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_rtn_exec_created;
+
+    $transition: ($from <- &$state_rtn_exec_created, $to <- &$state_rtn_exec_queued_local, $guard <- (enqueued_to_deque == true)) {
+        $current_state <- &$state_rtn_exec_queued_local;
+    }
+    $transition: ($from <- &$state_rtn_exec_queued_local, $to <- &$state_rtn_exec_stolen_global, $guard <- (stolen_by_thief == true)) {
+        $current_state <- &$state_rtn_exec_stolen_global;
+    }
+    $transition: ($from <- &$state_rtn_exec_queued_local, $to <- &$state_rtn_exec_running_smt, $guard <- (dispatched_on_worker == true)) {
+        $current_state <- &$state_rtn_exec_running_smt;
+    }
+    $transition: ($from <- &$state_rtn_exec_stolen_global, $to <- &$state_rtn_exec_running_smt, $guard <- (dispatched_on_worker == true)) {
+        $current_state <- &$state_rtn_exec_running_smt;
+    }
+    $transition: ($from <- &$state_rtn_exec_running_smt, $to <- &$state_rtn_exec_chan_blocked, $guard <- (parked_on_channel == true)) {
+        $current_state <- &$state_rtn_exec_chan_blocked;
+    }
+    $transition: ($from <- &$state_rtn_exec_chan_blocked, $to <- &$state_rtn_exec_queued_local, $guard <- (wake_signaled == true)) {
+        $current_state <- &$state_rtn_exec_queued_local;
+    }
+    $transition: ($from <- &$state_rtn_exec_running_smt, $to <- &$state_rtn_exec_preempted, $guard <- (quantum_elapsed == true)) {
+        $current_state <- &$state_rtn_exec_preempted;
+    }
+    $transition: ($from <- &$state_rtn_exec_preempted, $to <- &$state_rtn_exec_queued_local, $guard <- (rescheduled == true)) {
+        $current_state <- &$state_rtn_exec_queued_local;
+    }
+    $transition: ($from <- &$state_rtn_exec_running_smt, $to <- &$state_rtn_exec_completed, $guard <- (returned_ok == true)) {
+        $current_state <- &$state_rtn_exec_completed;
+    }
+    $transition: ($from <- &$state_rtn_exec_chan_blocked, $to <- &$state_rtn_exec_cancelled, $guard <- (stop_token_fired == true)) {
+        $current_state <- &$state_rtn_exec_cancelled;
+    }
+}
+
+$fn: routines_core_smoke_test() -> bool {
+    $var: bool c_ok <- rtn_error_code(RoutinesError::ERR_RTN_WATERMARK_INVERTED) == 13984;
+    $var: bool s_ok <- rtn_scale_default_stack(RoutineScale::LanguageRoutine) == 4096 && rtn_scale_default_stack(RoutineScale::PicoWarpRoutine) == 0;
+    $ret c_ok && s_ok;
+}
+
+$export: $all;

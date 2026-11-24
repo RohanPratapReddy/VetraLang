@@ -1,0 +1,857 @@
+$lang: 6;
+# ============================================================================
+# VETRA SEARCH ALGORITHMS (algorithm/search/search.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§2.2, §13.2, §15.1)
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL SEARCH HELPERS
+# ============================================================================
+
+$fn: _srch_isqrt_u64(n: uint64) -> uint64 {
+    $if (n < 2) { $ret n; }
+    $var: uint64 x <- n;
+    $var: uint64 y <- (x + 1) >> 1;
+    $while (y < x) {
+        x <- y;
+        y <- (x + (n / x)) >> 1;
+    }
+    $ret x;
+}
+
+$fn: _srch_lower_bound_i64_range(s: &$list[int64], target: int64, lo_in: uint64, hi_in: uint64, comps: &mut uint64) -> uint64 {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $var: uint64 steps <- 0;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        comps <- comps + 1;
+        $if (s[mid] < target) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret lo;
+}
+
+$fn: _srch_upper_bound_i64_range(s: &$list[int64], target: int64, lo_in: uint64, hi_in: uint64, comps: &mut uint64) -> uint64 {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $var: uint64 steps <- 0;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        comps <- comps + 1;
+        $if (s[mid] <= target) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret lo;
+}
+
+$fn: _srch_binary_search_i64_range(s: &$list[int64], target: int64, lo_in: uint64, hi_in: uint64, comps: &mut uint64) -> Result[uint64, uint64] {
+    $var: uint64 pos <- _srch_lower_bound_i64_range(s, target, lo_in, hi_in, &mut comps);
+    $if (pos < hi_in) {
+        comps <- comps + 1;
+        $if (s[pos] == target) {
+            $ret Result[uint64, uint64]::Ok(pos);
+        }
+    }
+    $ret Result[uint64, uint64]::Err(pos);
+}
+
+# ============================================================================
+# SECTION 2: RESULT & CATALOG STRUCTS
+# ============================================================================
+
+$struct: SearchMatch {
+    bool   found;
+    uint64 index;
+    uint64 lower;
+    uint64 upper;
+    uint64 probes;
+}
+
+$impl: SearchMatch {
+    $fn: new(found_flag: bool, idx: uint64, lo: uint64, hi: uint64, probe_cnt: uint64) -> SearchMatch {
+        $ret SearchMatch {
+            found:  found_flag,
+            index:  idx,
+            lower:  lo,
+            upper:  hi,
+            probes: probe_cnt
+        };
+    }
+
+    $fn: hit(idx: uint64, lo: uint64, hi: uint64, probe_cnt: uint64) -> SearchMatch {
+        $ret SearchMatch {
+            found:  true,
+            index:  idx,
+            lower:  lo,
+            upper:  hi,
+            probes: probe_cnt
+        };
+    }
+
+    $fn: miss(insertion_pt: uint64, probe_cnt: uint64) -> SearchMatch {
+        $ret SearchMatch {
+            found:  false,
+            index:  insertion_pt,
+            lower:  insertion_pt,
+            upper:  insertion_pt,
+            probes: probe_cnt
+        };
+    }
+
+    $mtd: range_len() -> uint64 {
+        $if ($cslf.upper <= $cslf.lower) { $ret 0; }
+        $ret $cslf.upper - $cslf.lower;
+    }
+}
+
+$struct: _FcEntry {
+    int64  val;
+    uint64 orig_idx;
+    uint64 next_idx;
+}
+
+$struct: FractionalCascadingCatalog {
+    $list[$list[_FcEntry]] levels;
+    $list[uint64]          orig_lens;
+}
+
+$impl: FractionalCascadingCatalog {
+    $fn: build(lists: &$list[$list[int64]]) -> Result[FractionalCascadingCatalog, AlgoError] {
+        $var: uint64 k <- lists.len();
+        $var: $list[uint64] lens <- [];
+        $var: uint64 i <- 0;
+        $while (i < k) {
+            $var: uint64 j <- 1;
+            $while (j < lists[i].len()) {
+                $if (lists[i][j - 1] > lists[i][j]) {
+                    $ret Result[FractionalCascadingCatalog, AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+                }
+                j <- j + 1;
+            }
+            lens.push(lists[i].len());
+            i <- i + 1;
+        }
+        $if (k == 0) {
+            $ret Result[FractionalCascadingCatalog, AlgoError]::Ok(
+                FractionalCascadingCatalog { levels: [], orig_lens: [] }
+            );
+        }
+
+        $var: $list[$list[_FcEntry]] lvls <- [];
+        i <- 0;
+        $while (i < k) {
+            lvls.push([]);
+            i <- i + 1;
+        }
+
+        # Bottom level M[k-1] mirrors L[k-1]
+        $var: uint64 last <- k - 1;
+        $var: uint64 p <- 0;
+        $while (p < lists[last].len()) {
+            lvls[last].push(_FcEntry {
+                val:      lists[last][p],
+                orig_idx: p,
+                next_idx: 0
+            });
+            p <- p + 1;
+        }
+
+        # Cascade half of M[i+1] upward into M[i]
+        $var: uint64 lvl <- last;
+        $while (lvl > 0) {
+            lvl <- lvl - 1;
+            $var: uint64 n_cur <- lists[lvl].len();
+            $var: uint64 n_nxt <- lvls[lvl + 1].len();
+            $var: uint64 ci <- 0;
+            $var: uint64 ni <- 0;
+            $var: uint64 orig_pos <- 0;
+            $var: uint64 bridge_pos <- 0;
+            $var: uint64 steps <- 0;
+
+            $while (ci < n_cur || ni < n_nxt) {
+                $var: bool take_cur <- false;
+                $if (ci < n_cur && ni < n_nxt) {
+                    $if (lists[lvl][ci] <= lvls[lvl + 1][ni].val) {
+                        take_cur <- true;
+                    }
+                } $elif (ci < n_cur) {
+                    take_cur <- true;
+                }
+
+                $var: int64 chosen_val <- 0;
+                $if (take_cur) {
+                    chosen_val <- lists[lvl][ci];
+                    ci <- ci + 1;
+                } $else {
+                    chosen_val <- lvls[lvl + 1][ni].val;
+                    ni <- ni + 2;
+                }
+
+                $while (orig_pos < n_cur && lists[lvl][orig_pos] < chosen_val) {
+                    orig_pos <- orig_pos + 1;
+                }
+                $while (bridge_pos < n_nxt && lvls[lvl + 1][bridge_pos].val < chosen_val) {
+                    bridge_pos <- bridge_pos + 1;
+                }
+
+                lvls[lvl].push(_FcEntry {
+                    val:      chosen_val,
+                    orig_idx: orig_pos,
+                    next_idx: bridge_pos
+                });
+
+                steps <- steps + 1;
+                $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+        }
+
+        $ret Result[FractionalCascadingCatalog, AlgoError]::Ok(
+            FractionalCascadingCatalog { levels: lvls, orig_lens: lens }
+        );
+    }
+
+    $mtd: catalog_count() -> uint64 {
+        $ret $cslf.orig_lens.len();
+    }
+}
+
+# ============================================================================
+# SECTION 3: STATEFUL Searcher ENGINE
+# ============================================================================
+
+$struct: Searcher {
+    uint64 queries_executed;
+    uint64 comparisons;
+    uint64 last_probes;
+}
+
+$impl: Searcher {
+    $fn: new() -> Searcher {
+        $ret Searcher { queries_executed: 0, comparisons: 0, last_probes: 0 };
+    }
+
+    $mtd: reset_metrics() -> void {
+        $cslf.queries_executed <- 0;
+        $cslf.comparisons <- 0;
+        $cslf.last_probes <- 0;
+    }
+
+    $mtd: lower_bound(data: &$list[int64], key: int64) -> uint64 {
+        $var: uint64 cmps <- 0;
+        $var: uint64 pos <- _srch_lower_bound_i64_range(data, key, 0, data.len(), &mut cmps);
+        $cslf.queries_executed <- $cslf.queries_executed + 1;
+        $cslf.comparisons <- $cslf.comparisons + cmps;
+        $cslf.last_probes <- cmps;
+        $ret pos;
+    }
+
+    $mtd: upper_bound(data: &$list[int64], key: int64) -> uint64 {
+        $var: uint64 cmps <- 0;
+        $var: uint64 pos <- _srch_upper_bound_i64_range(data, key, 0, data.len(), &mut cmps);
+        $cslf.queries_executed <- $cslf.queries_executed + 1;
+        $cslf.comparisons <- $cslf.comparisons + cmps;
+        $cslf.last_probes <- cmps;
+        $ret pos;
+    }
+
+    $mtd: binary_search(data: &$list[int64], key: int64) -> Result[uint64, uint64] {
+        $var: uint64 cmps <- 0;
+        $var: Result[uint64, uint64] res <- _srch_binary_search_i64_range(data, key, 0, data.len(), &mut cmps);
+        $cslf.queries_executed <- $cslf.queries_executed + 1;
+        $cslf.comparisons <- $cslf.comparisons + cmps;
+        $cslf.last_probes <- cmps;
+        $ret res;
+    }
+
+    $mtd: equal_range(data: &$list[int64], key: int64) -> (uint64, uint64) {
+        $var: uint64 cmps <- 0;
+        $var: uint64 lo <- _srch_lower_bound_i64_range(data, key, 0, data.len(), &mut cmps);
+        $var: uint64 hi <- _srch_upper_bound_i64_range(data, key, lo, data.len(), &mut cmps);
+        $cslf.queries_executed <- $cslf.queries_executed + 1;
+        $cslf.comparisons <- $cslf.comparisons + cmps;
+        $cslf.last_probes <- cmps;
+        $ret (lo, hi);
+    }
+
+    $mtd: exponential_search(data: &$list[int64], key: int64) -> Result[uint64, uint64] {
+        $cslf.queries_executed <- $cslf.queries_executed + 1;
+        $var: uint64 n <- data.len();
+        $if (n == 0) {
+            $cslf.last_probes <- 0;
+            $ret Result[uint64, uint64]::Err(0);
+        }
+        $var: uint64 cmps <- 1;
+        $if (data[0] == key) {
+            $cslf.comparisons <- $cslf.comparisons + 1;
+            $cslf.last_probes <- 1;
+            $ret Result[uint64, uint64]::Ok(0);
+        }
+        $if (data[0] > key) {
+            $cslf.comparisons <- $cslf.comparisons + 2;
+            $cslf.last_probes <- 2;
+            $ret Result[uint64, uint64]::Err(0);
+        }
+        $var: uint64 bound <- 1;
+        $while (bound < n && data[bound] < key) {
+            cmps <- cmps + 1;
+            bound <- bound << 1;
+        }
+        $var: uint64 lo <- bound >> 1;
+        $var: uint64 hi <- bound + 1;
+        $if (hi > n) { hi <- n; }
+        $var: Result[uint64, uint64] res <- _srch_binary_search_i64_range(data, key, lo, hi, &mut cmps);
+        $cslf.comparisons <- $cslf.comparisons + cmps;
+        $cslf.last_probes <- cmps;
+        $ret res;
+    }
+
+    $mtd: interpolation_search(data: &$list[int64], key: int64) -> Result[uint64, uint64] {
+        $cslf.queries_executed <- $cslf.queries_executed + 1;
+        $var: Result[uint64, uint64] res <- interpolation_search_i64(data, key);
+        $var: uint64 n <- data.len();
+        $var: uint64 est <- 1;
+        $if (n > 1) {
+            $var: uint64 v <- n;
+            $while (v > 1) {
+                v <- v >> 1;
+                est <- est + 1;
+            }
+        }
+        $cslf.comparisons <- $cslf.comparisons + est;
+        $cslf.last_probes <- est;
+        $ret res;
+    }
+
+    $mtd: ternary_search(lo: float64, hi: float64, f: $fn(float64) -> float64, find_max: bool = true) -> Result[float64, AlgoError] {
+        $cslf.queries_executed <- $cslf.queries_executed + 1;
+        $cslf.comparisons <- $cslf.comparisons + 96;
+        $cslf.last_probes <- 96;
+        $ret ternary_search_unimodal(lo, hi, f, find_max, 96);
+    }
+
+    $mtd: jump_search(data: &$list[int64], key: int64) -> Result[uint64, uint64] {
+        $cslf.queries_executed <- $cslf.queries_executed + 1;
+        $var: uint64 n <- data.len();
+        $if (n == 0) {
+            $cslf.last_probes <- 0;
+            $ret Result[uint64, uint64]::Err(0);
+        }
+        $var: uint64 step <- _srch_isqrt_u64(n);
+        $if (step == 0) { step <- 1; }
+        $var: uint64 prev <- 0;
+        $var: uint64 curr <- step;
+        $var: uint64 cmps <- 0;
+        $while (prev < n) {
+            $var: uint64 check <- curr;
+            $if (check >= n) { check <- n - 1; }
+            cmps <- cmps + 1;
+            $if (data[check] >= key) { $break; }
+            prev <- curr;
+            curr <- curr + step;
+        }
+        $var: uint64 limit <- curr + 1;
+        $if (limit > n) { limit <- n; }
+        $var: uint64 i <- prev;
+        $while (i < limit) {
+            cmps <- cmps + 1;
+            $if (data[i] == key) {
+                $cslf.comparisons <- $cslf.comparisons + cmps;
+                $cslf.last_probes <- cmps;
+                $ret Result[uint64, uint64]::Ok(i);
+            }
+            $if (data[i] > key) {
+                $cslf.comparisons <- $cslf.comparisons + cmps;
+                $cslf.last_probes <- cmps;
+                $ret Result[uint64, uint64]::Err(i);
+            }
+            i <- i + 1;
+        }
+        $cslf.comparisons <- $cslf.comparisons + cmps;
+        $cslf.last_probes <- cmps;
+        $ret Result[uint64, uint64]::Err(limit);
+    }
+}
+
+# ============================================================================
+# SECTION 4: TOP-LEVEL SEARCH ALGORITHMS (§15.1 & §2.2)
+# ============================================================================
+
+$fn: linear_search_i64(s: &$list[int64], target: int64) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- s.len();
+    $while (i < n) {
+        $if (s[i] == target) { $ret Option[uint64]::Some(i); }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: linear_search_f64(s: &$list[float64], target: float64) -> Option[uint64] {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- s.len();
+    $while (i < n) {
+        $if (algo_total_order_f64(s[i], target) == AlgoOrdering::Equal) {
+            $ret Option[uint64]::Some(i);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: sentinel_linear_search_i64(s: &mut $list[int64], target: int64) -> Option[uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Option[uint64]::None; }
+    $var: uint64 last_idx <- n - 1;
+    $var: int64 last_val <- s[last_idx];
+    s[last_idx] <- target;
+    $var: uint64 i <- 0;
+    $while (s[i] != target) {
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    s[last_idx] <- last_val;
+    $if (i < last_idx || last_val == target) {
+        $ret Option[uint64]::Some(i);
+    }
+    $ret Option[uint64]::None;
+}
+
+$fn: lower_bound_i64(s: &$list[int64], target: int64) -> uint64 {
+    $var: uint64 cmps <- 0;
+    $ret _srch_lower_bound_i64_range(s, target, 0, s.len(), &mut cmps);
+}
+
+$fn: lower_bound_f64(s: &$list[float64], target: float64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- s.len();
+    $var: uint64 steps <- 0;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (algo_total_order_f64(s[mid], target) == AlgoOrdering::Less) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret lo;
+}
+
+$fn: upper_bound_i64(s: &$list[int64], target: int64) -> uint64 {
+    $var: uint64 cmps <- 0;
+    $ret _srch_upper_bound_i64_range(s, target, 0, s.len(), &mut cmps);
+}
+
+$fn: upper_bound_f64(s: &$list[float64], target: float64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- s.len();
+    $var: uint64 steps <- 0;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: AlgoOrdering ord <- algo_total_order_f64(s[mid], target);
+        $if (ord == AlgoOrdering::Less || ord == AlgoOrdering::Equal) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret lo;
+}
+
+$fn: binary_search_i64(s: &$list[int64], target: int64) -> Result[uint64, uint64] {
+    $var: uint64 cmps <- 0;
+    $ret _srch_binary_search_i64_range(s, target, 0, s.len(), &mut cmps);
+}
+
+$fn: binary_search_f64(s: &$list[float64], target: float64) -> Result[uint64, uint64] {
+    $var: uint64 pos <- lower_bound_f64(s, target);
+    $if (pos < s.len() && algo_total_order_f64(s[pos], target) == AlgoOrdering::Equal) {
+        $ret Result[uint64, uint64]::Ok(pos);
+    }
+    $ret Result[uint64, uint64]::Err(pos);
+}
+
+$fn: equal_range_i64(s: &$list[int64], target: int64) -> (uint64, uint64) {
+    $var: uint64 cmps <- 0;
+    $var: uint64 lo <- _srch_lower_bound_i64_range(s, target, 0, s.len(), &mut cmps);
+    $var: uint64 hi <- _srch_upper_bound_i64_range(s, target, lo, s.len(), &mut cmps);
+    $ret (lo, hi);
+}
+
+$fn: meta_binary_search_i64(s: &$list[int64], target: int64) -> Result[uint64, uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Result[uint64, uint64]::Err(0); }
+    $var: uint64 lg <- 1;
+    $while ((1 << lg) <= n) {
+        lg <- lg + 1;
+    }
+    $var: uint64 pos <- 0;
+    $var: uint64 bit <- lg;
+    $while (bit > 0) {
+        bit <- bit - 1;
+        $if (pos < n && s[pos] == target) {
+            $ret Result[uint64, uint64]::Ok(pos);
+        }
+        $var: uint64 step <- 1 << bit;
+        $var: uint64 new_pos <- pos | step;
+        $if (new_pos < n && s[new_pos] <= target) {
+            pos <- new_pos;
+        }
+    }
+    $if (s[pos] == target) {
+        $ret Result[uint64, uint64]::Ok(pos);
+    }
+    $if (s[pos] < target) {
+        $ret Result[uint64, uint64]::Err(pos + 1);
+    }
+    $ret Result[uint64, uint64]::Err(pos);
+}
+
+$fn: ternary_search_unimodal(lo_in: float64, hi_in: float64, f: $fn(float64) -> float64, find_max: bool = true, max_iters: uint64 = 96) -> Result[float64, AlgoError] {
+    $if (algo_is_nan_f64(lo_in) || algo_is_nan_f64(hi_in)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (lo_in > hi_in) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: float64 lo <- lo_in;
+    $var: float64 hi <- hi_in;
+    $var: uint64 iter <- 0;
+    $while (iter < max_iters && (hi - lo) > ALGO_FLOAT_EPS) {
+        $var: float64 third <- (hi - lo) / 3.0;
+        $var: float64 m1 <- lo + third;
+        $var: float64 m2 <- hi - third;
+        $var: float64 v1 <- f(m1);
+        $var: float64 v2 <- f(m2);
+        $if (algo_is_nan_f64(v1) || algo_is_nan_f64(v2)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (find_max) {
+            $if (v1 < v2) { lo <- m1; } $else { hi <- m2; }
+        } $else {
+            $if (v1 > v2) { lo <- m1; } $else { hi <- m2; }
+        }
+        iter <- iter + 1;
+        $if ((iter % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[float64, AlgoError]::Ok(0.5 * (lo + hi));
+}
+
+$fn: ternary_search_discrete(s: &$list[int64], find_max: bool = true) -> Option[uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Option[uint64]::None; }
+    $if (n == 1) { $ret Option[uint64]::Some(0); }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n - 1;
+    $var: uint64 steps <- 0;
+    $while ((hi - lo) >= 3) {
+        $var: uint64 third <- (hi - lo) / 3;
+        $var: uint64 m1 <- lo + third;
+        $var: uint64 m2 <- hi - third;
+        $if (find_max) {
+            $if (s[m1] < s[m2]) { lo <- m1 + 1; } $else { hi <- m2 - 1; }
+        } $else {
+            $if (s[m1] > s[m2]) { lo <- m1 + 1; } $else { hi <- m2 - 1; }
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: uint64 best <- lo;
+    $var: uint64 i <- lo + 1;
+    $while (i <= hi) {
+        $if (find_max) {
+            $if (s[i] > s[best]) { best <- i; }
+        } $else {
+            $if (s[i] < s[best]) { best <- i; }
+        }
+        i <- i + 1;
+    }
+    $ret Option[uint64]::Some(best);
+}
+
+$fn: exponential_search_i64(s: &$list[int64], target: int64) -> Result[uint64, uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Result[uint64, uint64]::Err(0); }
+    $if (s[0] == target) { $ret Result[uint64, uint64]::Ok(0); }
+    $if (s[0] > target) { $ret Result[uint64, uint64]::Err(0); }
+    $var: uint64 bound <- 1;
+    $while (bound < n && s[bound] < target) {
+        bound <- bound << 1;
+    }
+    $var: uint64 lo <- bound >> 1;
+    $var: uint64 hi <- bound + 1;
+    $if (hi > n) { hi <- n; }
+    $var: uint64 cmps <- 0;
+    $ret _srch_binary_search_i64_range(s, target, lo, hi, &mut cmps);
+}
+
+$fn: interpolation_search_i64(s: &$list[int64], target: int64) -> Result[uint64, uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Result[uint64, uint64]::Err(0); }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n - 1;
+    $var: uint64 stalled <- 0;
+    $var: uint64 steps <- 0;
+
+    $while (lo <= hi && target >= s[lo] && target <= s[hi]) {
+        $if (s[lo] == s[hi]) {
+            $if (s[lo] == target) { $ret Result[uint64, uint64]::Ok(lo); }
+            $if (target < s[lo]) { $ret Result[uint64, uint64]::Err(lo); }
+            $ret Result[uint64, uint64]::Err(hi + 1);
+        }
+
+        $var: uint64 prev_span <- hi - lo;
+        $var: uint64 pos <- lo;
+        $if (stalled >= 2) {
+            # Guaranteed O(log n) worst-case fallback after two non-halving probes
+            pos <- lo + (prev_span >> 1);
+            stalled <- 0;
+        } $else {
+            $var: float64 num <- (target - s[lo]) as float64;
+            $var: float64 den <- (s[hi] - s[lo]) as float64;
+            $var: float64 ratio <- num / den;
+            $if (ratio < 0.0) { ratio <- 0.0; }
+            $if (ratio > 1.0) { ratio <- 1.0; }
+            $var: uint64 offset <- (ratio * (prev_span as float64)) as uint64;
+            $if (offset > prev_span) { offset <- prev_span; }
+            pos <- lo + offset;
+        }
+
+        $if (s[pos] == target) {
+            $ret Result[uint64, uint64]::Ok(pos);
+        }
+        $if (s[pos] < target) {
+            lo <- pos + 1;
+        } $else {
+            $if (pos == 0) { $ret Result[uint64, uint64]::Err(0); }
+            hi <- pos - 1;
+        }
+
+        $if (lo > hi) { $break; }
+        $var: uint64 new_span <- hi - lo;
+        $if (new_span * 2 > prev_span) {
+            stalled <- stalled + 1;
+        } $else {
+            stalled <- 0;
+        }
+
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    $if (lo <= hi && target > s[hi]) {
+        $ret Result[uint64, uint64]::Err(hi + 1);
+    }
+    $ret Result[uint64, uint64]::Err(lo);
+}
+
+$fn: fibonacci_search_i64(s: &$list[int64], target: int64) -> Result[uint64, uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Result[uint64, uint64]::Err(0); }
+
+    $var: uint64 fib_m2 <- 0;
+    $var: uint64 fib_m1 <- 1;
+    $var: uint64 fib_m <- 1;
+    $while (fib_m < n) {
+        fib_m2 <- fib_m1;
+        fib_m1 <- fib_m;
+        fib_m <- fib_m1 + fib_m2;
+    }
+
+    $var: int64 offset <- -1;
+    $var: uint64 steps <- 0;
+    $while (fib_m > 1) {
+        $var: int64 cand <- offset + (fib_m2 as int64);
+        $var: uint64 i <- 0;
+        $if (cand >= 0) {
+            i <- cand as uint64;
+            $if (i >= n) { i <- n - 1; }
+        }
+        $if (s[i] < target) {
+            fib_m <- fib_m1;
+            fib_m1 <- fib_m2;
+            fib_m2 <- fib_m - fib_m1;
+            offset <- i as int64;
+        } $elif (s[i] > target) {
+            fib_m <- fib_m2;
+            fib_m1 <- fib_m1 - fib_m2;
+            fib_m2 <- fib_m - fib_m1;
+        } $else {
+            $ret Result[uint64, uint64]::Ok(i);
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    $var: uint64 tail <- (offset + 1) as uint64;
+    $if (fib_m1 == 1 && tail < n && s[tail] == target) {
+        $ret Result[uint64, uint64]::Ok(tail);
+    }
+    $while (tail < n && s[tail] < target) {
+        tail <- tail + 1;
+    }
+    $ret Result[uint64, uint64]::Err(tail);
+}
+
+$fn: jump_search_i64(s: &$list[int64], target: int64) -> Result[uint64, uint64] {
+    $var: uint64 n <- s.len();
+    $if (n == 0) { $ret Result[uint64, uint64]::Err(0); }
+    $var: uint64 step <- _srch_isqrt_u64(n);
+    $if (step == 0) { step <- 1; }
+    $var: uint64 prev <- 0;
+    $var: uint64 curr <- step;
+    $var: uint64 steps <- 0;
+    $while (prev < n) {
+        $var: uint64 check <- curr;
+        $if (check >= n) { check <- n - 1; }
+        $if (s[check] >= target) { $break; }
+        prev <- curr;
+        curr <- curr + step;
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: uint64 limit <- curr + 1;
+    $if (limit > n) { limit <- n; }
+    $var: uint64 i <- prev;
+    $while (i < limit) {
+        $if (s[i] == target) { $ret Result[uint64, uint64]::Ok(i); }
+        $if (s[i] > target) { $ret Result[uint64, uint64]::Err(i); }
+        i <- i + 1;
+    }
+    $ret Result[uint64, uint64]::Err(limit);
+}
+
+$fn: fractional_cascading_query(catalog: &FractionalCascadingCatalog, target: int64) -> $list[uint64] {
+    $var: uint64 k <- catalog.levels.len();
+    $var: $list[uint64] out <- [];
+    $if (k == 0) { $ret out; }
+
+    # Single O(log N) binary search on top augmented catalog M[0]
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- catalog.levels[0].len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (catalog.levels[0][mid].val < target) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+
+    $var: uint64 pos <- lo;
+    $var: uint64 lvl <- 0;
+    $while (lvl < k) {
+        $var: uint64 m_len <- catalog.levels[lvl].len();
+        $if (pos < m_len) {
+            out.push(catalog.levels[lvl][pos].orig_idx);
+            $if (lvl + 1 < k) {
+                $var: uint64 nxt <- catalog.levels[lvl][pos].next_idx;
+                $while (nxt > 0 && catalog.levels[lvl + 1][nxt - 1].val >= target) {
+                    nxt <- nxt - 1;
+                }
+                pos <- nxt;
+            }
+        } $else {
+            out.push(catalog.orig_lens[lvl]);
+            $if (lvl + 1 < k) {
+                $var: uint64 nxt <- catalog.levels[lvl + 1].len();
+                $while (nxt > 0 && catalog.levels[lvl + 1][nxt - 1].val >= target) {
+                    nxt <- nxt - 1;
+                }
+                pos <- nxt;
+            }
+        }
+        lvl <- lvl + 1;
+    }
+    $ret out;
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: _srch_quad_neg(x: float64) -> float64 {
+    $var: float64 d <- x - 3.25;
+    $ret -(d * d) + 10.0;
+}
+
+$fn: search_search_smoke_test() -> bool {
+    $var: $list[int64] arr <- [2, 4, 4, 4, 9, 15, 22, 31];
+    $var: bool b_ok <- false;
+    $match: binary_search_i64(&arr, 15) {
+        Result[uint64, uint64]::Ok(idx) => { b_ok <- idx == 5; },
+        Result[uint64, uint64]::Err(_) => {}
+    }
+    $var: bool miss_ok <- false;
+    $match: binary_search_i64(&arr, 10) {
+        Result[uint64, uint64]::Ok(_) => {},
+        Result[uint64, uint64]::Err(ins) => { miss_ok <- ins == 5; }
+    }
+    $var: (uint64, uint64) eqr <- equal_range_i64(&arr, 4);
+    $var: bool eq_ok <- (eqr.0 == 1) && (eqr.1 == 4);
+
+    $var: bool exp_ok <- false;
+    $match: exponential_search_i64(&arr, 22) {
+        Result[uint64, uint64]::Ok(idx) => { exp_ok <- idx == 6; },
+        Result[uint64, uint64]::Err(_) => {}
+    }
+    $var: bool interp_ok <- false;
+    $match: interpolation_search_i64(&arr, 9) {
+        Result[uint64, uint64]::Ok(idx) => { interp_ok <- idx == 4; },
+        Result[uint64, uint64]::Err(_) => {}
+    }
+    $var: bool fib_ok <- false;
+    $match: fibonacci_search_i64(&arr, 31) {
+        Result[uint64, uint64]::Ok(idx) => { fib_ok <- idx == 7; },
+        Result[uint64, uint64]::Err(_) => {}
+    }
+    $var: bool jmp_ok <- false;
+    $match: jump_search_i64(&arr, 2) {
+        Result[uint64, uint64]::Ok(idx) => { jmp_ok <- idx == 0; },
+        Result[uint64, uint64]::Err(_) => {}
+    }
+
+    $var: $list[float64] flts <- [-0.0, 0.0, 1.5, 2.5];
+    $var: bool f_ok <- lower_bound_f64(&flts, 0.0) == 1 && upper_bound_f64(&flts, -0.0) == 1;
+
+    $var: bool ter_ok <- false;
+    $match: ternary_search_unimodal(0.0, 10.0, _srch_quad_neg, true, 96) {
+        Result[float64, AlgoError]::Ok(peak) => { ter_ok <- algo_abs_f64(peak - 3.25) < 1.0e-6; },
+        Result[float64, AlgoError]::Err(_) => {}
+    }
+
+    $var: $list[$list[int64]] cat_lists <- [[1, 5, 9], [2, 6, 8], [3, 5, 10]];
+    $var: bool fc_ok <- false;
+    $match: FractionalCascadingCatalog::build(&cat_lists) {
+        Result[FractionalCascadingCatalog, AlgoError]::Ok(cat) => {
+            $var: $list[uint64] res <- fractional_cascading_query(&cat, 5);
+            fc_ok <- (res.len() == 3) && (res[0] == 1) && (res[1] == 1) && (res[2] == 1);
+        },
+        Result[FractionalCascadingCatalog, AlgoError]::Err(_) => {}
+    }
+
+    $var: Searcher srch <- Searcher::new();
+    $var: bool mtd_ok <- srch.lower_bound(&arr, 4) == 1 && srch.queries_executed == 1;
+    srch.reset_metrics();
+    $ret b_ok && miss_ok && eq_ok && exp_ok && interp_ok && fib_ok && jmp_ok && f_ok && ter_ok && fc_ok && mtd_ok && srch.queries_executed == 0;
+}
+
+$export: $all;

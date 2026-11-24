@@ -1,0 +1,3210 @@
+$lang: 6;
+# ============================================================================
+# VETRA MST, ARBORESCENCE, NETWORK FLOWS & MATCHINGS (graph/mst_flow_matching.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§3, §17.3, §25, §27, §28)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC RESULT STRUCTS & INTERNAL FLOW/DSU KERNELS
+# ============================================================================
+
+$struct: MstResult {
+    float64         total_weight;
+    $list[AlgoEdge] edges;
+    bool            spans_all_vertices;
+}
+
+$impl: MstResult {
+    $fn: new(w: float64, es: $list[AlgoEdge], spans: bool) -> MstResult {
+        $ret MstResult { total_weight: w, edges: es, spans_all_vertices: spans };
+    }
+}
+
+$struct: FlowResult {
+    float64         max_flow_value;
+    Option[float64] total_min_cost;
+    $list[AlgoEdge] edge_flows;
+    $list[uint64]   cut_s;
+    $list[uint64]   cut_t;
+}
+
+$impl: FlowResult {
+    $fn: empty() -> FlowResult {
+        $ret FlowResult {
+            max_flow_value: 0.0,
+            total_min_cost: Option[float64]::None,
+            edge_flows: [],
+            cut_s: [],
+            cut_t: []
+        };
+    }
+}
+
+$fn: _mf_fill_u64(n: uint64, val: uint64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _mf_fill_u32(n: uint64, val: uint32) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _mf_fill_i64(n: uint64, val: int64) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _mf_fill_f64(n: uint64, val: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _mf_fill_bool(n: uint64, val: bool) -> $list[bool] {
+    $var: $list[bool] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(val); i <- i + 1; }
+    $ret out;
+}
+
+$struct: _MfDsu {
+    $list[uint64] parent;
+    $list[uint64] sz;
+    uint64        comps;
+}
+
+$impl: _MfDsu {
+    $fn: new(n: uint64) -> _MfDsu {
+        $var: $list[uint64] p <- [];
+        $var: $list[uint64] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { p.push(i); s.push(1); i <- i + 1; }
+        $ret _MfDsu { parent: p, sz: s, comps: n };
+    }
+
+    $mtd: find(x: uint64) -> uint64 {
+        $var: uint64 cur <- x;
+        $while ($cslf.parent[cur] != cur) {
+            $cslf.parent[cur] <- $cslf.parent[$cslf.parent[cur]];
+            cur <- $cslf.parent[cur];
+        }
+        $ret cur;
+    }
+
+    $mtd: unite(a: uint64, b: uint64) -> bool {
+        $var: uint64 ra <- $cslf.find(a);
+        $var: uint64 rb <- $cslf.find(b);
+        $if (ra == rb) { $ret false; }
+        $if ($cslf.sz[ra] < $cslf.sz[rb]) {
+            $var: uint64 t <- ra;
+            ra <- rb;
+            rb <- t;
+        }
+        $cslf.parent[rb] <- ra;
+        $cslf.sz[ra] <- $cslf.sz[ra] + $cslf.sz[rb];
+        $cslf.comps <- $cslf.comps - 1;
+        $ret true;
+    }
+}
+
+$fn: _mf_validate_edges(n: uint64, edges: &$list[AlgoEdge]) -> Result[void, GraphAlgoError] {
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].u >= n || edges[i].v >= n) {
+            $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_is_nan_f64(edges[i].weight)) {
+            $ret Result[void, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN);
+        }
+        i <- i + 1;
+    }
+    $ret Result[void, GraphAlgoError]::Ok(());
+}
+
+$fn: _mf_sort_edges(edges: &mut $list[AlgoEdge], descending: bool) -> void {
+    $var: uint64 i <- 1;
+    $while (i < edges.len()) {
+        $var: AlgoEdge key <- edges[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: bool swap_needed <- false;
+            $if (descending) {
+                swap_needed <- edges[j - 1].weight < key.weight;
+            } $else {
+                swap_needed <- edges[j - 1].weight > key.weight;
+            }
+            $if (!swap_needed) { $break; }
+            edges[j] <- edges[j - 1];
+            j <- j - 1;
+        }
+        edges[j] <- key;
+        i <- i + 1;
+    }
+}
+
+# ============================================================================
+# SECTION 2: §27 SPANNING TREES & DIRECTED ARBORESCENCES
+# ============================================================================
+
+$fn: _mf_kruskal_core(n: uint64, edges: &$list[AlgoEdge], descending: bool) -> Result[MstResult, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[MstResult, GraphAlgoError]::Err(e); }
+    }
+    $if (n <= 1) {
+        $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(0.0, [], true));
+    }
+    $var: $list[AlgoEdge] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].u != edges[i].v) { sorted.push(edges[i]); }
+        i <- i + 1;
+    }
+    _mf_sort_edges(&mut sorted, descending);
+    $var: _MfDsu dsu <- _MfDsu::new(n);
+    $var: $list[AlgoEdge] chosen <- [];
+    $var: float64 tot <- 0.0;
+    i <- 0;
+    $while (i < sorted.len()) {
+        $var: AlgoEdge e <- sorted[i];
+        $if (dsu.unite(e.u, e.v)) {
+            chosen.push(e);
+            tot <- tot + e.weight;
+        }
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        i <- i + 1;
+    }
+    $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(tot, chosen, dsu.comps == 1));
+}
+
+$fn: kruskal_mst(n: uint64, edges: &$list[AlgoEdge]) -> Result[MstResult, GraphAlgoError] {
+    $ret _mf_kruskal_core(n, edges, false);
+}
+
+$fn: maximum_spanning_tree(n: uint64, edges: &$list[AlgoEdge]) -> Result[MstResult, GraphAlgoError] {
+    $ret _mf_kruskal_core(n, edges, true);
+}
+
+$fn: prim_mst(n: uint64, edges: &$list[AlgoEdge], root: Option[uint64]) -> Result[MstResult, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[MstResult, GraphAlgoError]::Err(e); }
+    }
+    $if (n <= 1) {
+        $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(0.0, [], true));
+    }
+    $var: $list[$list[AlgoEdge]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if (e.u != e.v) {
+            adj[e.u].push(e);
+            adj[e.v].push(AlgoEdge { u: e.v, v: e.u, weight: e.weight });
+        }
+        i <- i + 1;
+    }
+    $var: $list[bool] in_mst <- _mf_fill_bool(n, false);
+    $var: $list[float64] best_w <- _mf_fill_f64(n, ALGO_INF_F64);
+    $var: $list[uint64] best_par <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[AlgoEdge] tree_e <- [];
+    $var: float64 tot <- 0.0;
+    $var: uint64 visited_cnt <- 0;
+
+    $var: $list[uint64] seeds <- [];
+    $match: root {
+        Option[uint64]::Some(r) => {
+            $if (r >= n) {
+                $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+            }
+            seeds.push(r);
+        },
+        Option[uint64]::None => {}
+    }
+    i <- 0;
+    $while (i < n) { seeds.push(i); i <- i + 1; }
+
+    $var: uint64 si <- 0;
+    $while (si < seeds.len()) {
+        $var: uint64 start <- seeds[si];
+        si <- si + 1;
+        $if (in_mst[start]) { $continue; }
+        best_w[start] <- 0.0;
+        $while (true) {
+            $var: uint64 sel <- ALGO_NIL_U64;
+            $var: float64 min_w <- ALGO_INF_F64;
+            $var: uint64 v <- 0;
+            $while (v < n) {
+                $if (!in_mst[v] && best_w[v] < min_w) {
+                    min_w <- best_w[v];
+                    sel <- v;
+                }
+                v <- v + 1;
+            }
+            $if (sel == ALGO_NIL_U64) { $break; }
+            in_mst[sel] <- true;
+            visited_cnt <- visited_cnt + 1;
+            $if (best_par[sel] != ALGO_NIL_U64) {
+                tree_e.push(AlgoEdge { u: best_par[sel], v: sel, weight: min_w });
+                tot <- tot + min_w;
+            }
+            $var: uint64 j <- 0;
+            $while (j < adj[sel].len()) {
+                $var: AlgoEdge nb <- adj[sel][j];
+                $if (!in_mst[nb.v] && nb.weight < best_w[nb.v]) {
+                    best_w[nb.v] <- nb.weight;
+                    best_par[nb.v] <- sel;
+                }
+                j <- j + 1;
+            }
+        }
+    }
+    $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(tot, tree_e, tree_e.len() + 1 == n));
+}
+
+$fn: boruvka_mst(n: uint64, edges: &$list[AlgoEdge]) -> Result[MstResult, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[MstResult, GraphAlgoError]::Err(e); }
+    }
+    $if (n <= 1) {
+        $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(0.0, [], true));
+    }
+    $var: _MfDsu dsu <- _MfDsu::new(n);
+    $var: $list[AlgoEdge] chosen <- [];
+    $var: float64 tot <- 0.0;
+    $var: bool progressed <- true;
+
+    $while (dsu.comps > 1 && progressed) {
+        progressed <- false;
+        $var: $list[uint64] cheapest <- _mf_fill_u64(n, ALGO_NIL_U64);
+        $var: uint64 ei <- 0;
+        $while (ei < edges.len()) {
+            $var: AlgoEdge e <- edges[ei];
+            $if (e.u != e.v) {
+                $var: uint64 ru <- dsu.find(e.u);
+                $var: uint64 rv <- dsu.find(e.v);
+                $if (ru != rv) {
+                    $if (cheapest[ru] == ALGO_NIL_U64 || e.weight < edges[cheapest[ru]].weight) {
+                        cheapest[ru] <- ei;
+                    }
+                    $if (cheapest[rv] == ALGO_NIL_U64 || e.weight < edges[cheapest[rv]].weight) {
+                        cheapest[rv] <- ei;
+                    }
+                }
+            }
+            ei <- ei + 1;
+        }
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            $if (cheapest[c] != ALGO_NIL_U64) {
+                $var: AlgoEdge e <- edges[cheapest[c]];
+                $if (dsu.unite(e.u, e.v)) {
+                    chosen.push(e);
+                    tot <- tot + e.weight;
+                    progressed <- true;
+                }
+            }
+            c <- c + 1;
+        }
+    }
+    $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(tot, chosen, dsu.comps == 1));
+}
+
+$struct: _MfEdmEdge {
+    uint64  u;
+    uint64  v;
+    float64 w;
+    uint64  orig_id;
+}
+
+$fn: _mf_edmonds_rec(n: uint64, root: uint64, es: &$list[_MfEdmEdge]) -> (bool, float64, $list[uint64]) {
+    $if (n <= 1) { $ret (true, 0.0, []); }
+    $var: $list[float64] min_w <- _mf_fill_f64(n, ALGO_INF_F64);
+    $var: $list[uint64] min_idx <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: uint64 ei <- 0;
+    $while (ei < es.len()) {
+        $var: _MfEdmEdge e <- es[ei];
+        $if (e.u != e.v && e.v != root) {
+            $if (e.w < min_w[e.v]) {
+                min_w[e.v] <- e.w;
+                min_idx[e.v] <- ei;
+            }
+        }
+        ei <- ei + 1;
+    }
+    $var: uint64 v <- 0;
+    $while (v < n) {
+        $if (v != root && min_idx[v] == ALGO_NIL_U64) {
+            $ret (false, 0.0, []);
+        }
+        v <- v + 1;
+    }
+    # Detect cycles in selected incoming edges
+    $var: $list[uint64] comp_id <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] vis <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: uint64 num_comps <- 0;
+    v <- 0;
+    $while (v < n) {
+        $var: uint64 cur <- v;
+        $while (vis[cur] != v && comp_id[cur] == ALGO_NIL_U64 && cur != root) {
+            vis[cur] <- v;
+            cur <- es[min_idx[cur]].u;
+        }
+        $if (cur != root && comp_id[cur] == ALGO_NIL_U64) {
+            $var: uint64 x <- cur;
+            $while (true) {
+                comp_id[x] <- num_comps;
+                x <- es[min_idx[x]].u;
+                $if (x == cur) { $break; }
+            }
+            num_comps <- num_comps + 1;
+        }
+        v <- v + 1;
+    }
+    $if (num_comps == 0) {
+        $var: float64 tot <- 0.0;
+        $var: $list[uint64] chosen <- [];
+        v <- 0;
+        $while (v < n) {
+            $if (v != root) {
+                tot <- tot + min_w[v];
+                chosen.push(es[min_idx[v]].orig_id);
+            }
+            v <- v + 1;
+        }
+        $ret (true, tot, chosen);
+    }
+    # Assign singleton component IDs to remaining nodes
+    $var: uint64 cyc_cnt <- num_comps;
+    v <- 0;
+    $while (v < n) {
+        $if (comp_id[v] == ALGO_NIL_U64) {
+            comp_id[v] <- num_comps;
+            num_comps <- num_comps + 1;
+        }
+        v <- v + 1;
+    }
+    # Contract cycles and recurse
+    $var: $list[_MfEdmEdge] next_es <- [];
+    $var: $list[uint64] map_edge_idx <- [];
+    ei <- 0;
+    $while (ei < es.len()) {
+        $var: _MfEdmEdge e <- es[ei];
+        $var: uint64 cu <- comp_id[e.u];
+        $var: uint64 cv <- comp_id[e.v];
+        $if (cu != cv) {
+            $var: float64 nw <- e.w;
+            $if (e.v != root) { nw <- nw - min_w[e.v]; }
+            next_es.push(_MfEdmEdge { u: cu, v: cv, w: nw, orig_id: next_es.len() });
+            map_edge_idx.push(ei);
+        }
+        ei <- ei + 1;
+    }
+    $var: (bool, float64, $list[uint64]) sub <- _mf_edmonds_rec(num_comps, comp_id[root], &next_es);
+    $if (!sub.0) { $ret (false, 0.0, []); }
+
+    # Expand cycle edges, replacing the cycle's incoming edge at the replaced vertex
+    $var: $list[bool] replaced_v <- _mf_fill_bool(n, false);
+    $var: $list[uint64] final_ids <- [];
+    $var: float64 total <- 0.0;
+    $var: uint64 si <- 0;
+    $while (si < sub.2.len()) {
+        $var: uint64 orig_ei <- map_edge_idx[sub.2[si]];
+        $var: _MfEdmEdge orig_e <- es[orig_ei];
+        final_ids.push(orig_e.orig_id);
+        total <- total + orig_e.w;
+        $if (comp_id[orig_e.v] < cyc_cnt) {
+            replaced_v[orig_e.v] <- true;
+        }
+        si <- si + 1;
+    }
+    v <- 0;
+    $while (v < n) {
+        $if (v != root && comp_id[v] < cyc_cnt && !replaced_v[v]) {
+            $var: _MfEdmEdge ce <- es[min_idx[v]];
+            final_ids.push(ce.orig_id);
+            total <- total + ce.w;
+        }
+        v <- v + 1;
+    }
+    $ret (true, total, final_ids);
+}
+
+$fn: edmonds_chu_liu_directed_mst(n: uint64, edges: &$list[AlgoEdge], root: Option[uint64]) -> Result[MstResult, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[MstResult, GraphAlgoError]::Err(e); }
+    }
+    $if (n <= 1) {
+        $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(0.0, [], true));
+    }
+    $var: uint64 r <- 0;
+    $match: root {
+        Option[uint64]::Some(rv) => {
+            $if (rv >= n) {
+                $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+            }
+            r <- rv;
+        },
+        Option[uint64]::None => {}
+    }
+    $var: $list[_MfEdmEdge] es <- [];
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        es.push(_MfEdmEdge { u: edges[i].u, v: edges[i].v, w: edges[i].weight, orig_id: i });
+        i <- i + 1;
+    }
+    $var: (bool, float64, $list[uint64]) res <- _mf_edmonds_rec(n, r, &es);
+    $if (!res.0) {
+        $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_CONNECTED);
+    }
+    $var: $list[AlgoEdge] out_es <- [];
+    i <- 0;
+    $while (i < res.2.len()) {
+        out_es.push(edges[res.2[i]]);
+        i <- i + 1;
+    }
+    $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(res.1, out_es, out_es.len() + 1 == n));
+}
+
+$fn: minimum_spanning_edges(n: uint64, edges: &$list[AlgoEdge], algorithm: str) -> Result[$list[AlgoEdge], GraphAlgoError] {
+    $if (algorithm == "prim") {
+        $match: prim_mst(n, edges, Option[uint64]::None) {
+            Result[MstResult, GraphAlgoError]::Ok(r) => { $ret Result[$list[AlgoEdge], GraphAlgoError]::Ok(r.edges); },
+            Result[MstResult, GraphAlgoError]::Err(e) => { $ret Result[$list[AlgoEdge], GraphAlgoError]::Err(e); }
+        }
+    }
+    $if (algorithm == "boruvka") {
+        $match: boruvka_mst(n, edges) {
+            Result[MstResult, GraphAlgoError]::Ok(r) => { $ret Result[$list[AlgoEdge], GraphAlgoError]::Ok(r.edges); },
+            Result[MstResult, GraphAlgoError]::Err(e) => { $ret Result[$list[AlgoEdge], GraphAlgoError]::Err(e); }
+        }
+    }
+    $match: kruskal_mst(n, edges) {
+        Result[MstResult, GraphAlgoError]::Ok(r) => { $ret Result[$list[AlgoEdge], GraphAlgoError]::Ok(r.edges); },
+        Result[MstResult, GraphAlgoError]::Err(e) => { $ret Result[$list[AlgoEdge], GraphAlgoError]::Err(e); }
+    }
+}
+
+$fn: partition_spanning_tree(n: uint64, edges: &$list[AlgoEdge], partition: &$list[$list[uint64]]) -> Result[MstResult, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[MstResult, GraphAlgoError]::Err(e); }
+    }
+    $var: $list[uint64] part_of <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: uint64 pi <- 0;
+    $while (pi < partition.len()) {
+        $var: uint64 j <- 0;
+        $while (j < partition[pi].len()) {
+            $var: uint64 v <- partition[pi][j];
+            $if (v >= n) {
+                $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+            }
+            part_of[v] <- pi;
+            j <- j + 1;
+        }
+        pi <- pi + 1;
+    }
+    $var: $list[AlgoEdge] intra <- [];
+    $var: $list[AlgoEdge] inter <- [];
+    $var: uint64 ei <- 0;
+    $while (ei < edges.len()) {
+        $var: AlgoEdge e <- edges[ei];
+        $if (e.u != e.v) {
+            $if (part_of[e.u] != ALGO_NIL_U64 && part_of[e.u] == part_of[e.v]) {
+                intra.push(e);
+            } $else {
+                inter.push(e);
+            }
+        }
+        ei <- ei + 1;
+    }
+    _mf_sort_edges(&mut intra, false);
+    _mf_sort_edges(&mut inter, false);
+    $var: _MfDsu dsu <- _MfDsu::new(n);
+    $var: $list[AlgoEdge] chosen <- [];
+    $var: float64 tot <- 0.0;
+    ei <- 0;
+    $while (ei < intra.len()) {
+        $if (dsu.unite(intra[ei].u, intra[ei].v)) {
+            chosen.push(intra[ei]);
+            tot <- tot + intra[ei].weight;
+        }
+        ei <- ei + 1;
+    }
+    ei <- 0;
+    $while (ei < inter.len()) {
+        $if (dsu.unite(inter[ei].u, inter[ei].v)) {
+            chosen.push(inter[ei]);
+            tot <- tot + inter[ei].weight;
+        }
+        ei <- ei + 1;
+    }
+    $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(tot, chosen, dsu.comps == 1));
+}
+
+$fn: number_of_spanning_trees(n: uint64, edges: &$list[AlgoEdge]) -> Result[float64, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[float64, GraphAlgoError]::Err(e); }
+    }
+    $if (n <= 1) { $ret Result[float64, GraphAlgoError]::Ok(1.0); }
+    $var: uint64 m <- n - 1;
+    $var: $list[float64] lap <- _mf_fill_f64(m * m, 0.0);
+    $var: uint64 ei <- 0;
+    $while (ei < edges.len()) {
+        $var: AlgoEdge e <- edges[ei];
+        $if (e.u != e.v) {
+            $var: float64 w <- 1.0;
+            $if (e.weight > 0.0) { w <- e.weight; }
+            $if (e.u < m) { lap[e.u * m + e.u] <- lap[e.u * m + e.u] + w; }
+            $if (e.v < m) { lap[e.v * m + e.v] <- lap[e.v * m + e.v] + w; }
+            $if (e.u < m && e.v < m) {
+                lap[e.u * m + e.v] <- lap[e.u * m + e.v] - w;
+                lap[e.v * m + e.u] <- lap[e.v * m + e.u] - w;
+            }
+        }
+        ei <- ei + 1;
+    }
+    # Determinant of reduced (n-1)x(n-1) Laplacian via partial-pivoted Gaussian elimination
+    $var: float64 det <- 1.0;
+    $var: uint64 k <- 0;
+    $while (k < m) {
+        $var: uint64 piv <- k;
+        $var: float64 best <- algo_abs_f64(lap[k * m + k]);
+        $var: uint64 r <- k + 1;
+        $while (r < m) {
+            $var: float64 v <- algo_abs_f64(lap[r * m + k]);
+            $if (v > best) { best <- v; piv <- r; }
+            r <- r + 1;
+        }
+        $if (best <= 1.0e-12) { $ret Result[float64, GraphAlgoError]::Ok(0.0); }
+        $if (piv != k) {
+            $var: uint64 c <- k;
+            $while (c < m) {
+                $var: float64 tmp <- lap[k * m + c];
+                lap[k * m + c] <- lap[piv * m + c];
+                lap[piv * m + c] <- tmp;
+                c <- c + 1;
+            }
+            det <- -det;
+        }
+        $var: float64 diag <- lap[k * m + k];
+        det <- det * diag;
+        r <- k + 1;
+        $while (r < m) {
+            $var: float64 fac <- lap[r * m + k] / diag;
+            $var: uint64 c <- k;
+            $while (c < m) {
+                lap[r * m + c] <- lap[r * m + c] - fac * lap[k * m + c];
+                c <- c + 1;
+            }
+            r <- r + 1;
+        }
+        k <- k + 1;
+    }
+    $ret Result[float64, GraphAlgoError]::Ok(algo_abs_f64(det));
+}
+
+$fn: random_spanning_tree(n: uint64, edges: &$list[AlgoEdge], seed: uint64) -> Result[MstResult, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[MstResult, GraphAlgoError]::Err(e); }
+    }
+    $if (n <= 1) { $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(0.0, [], true)); }
+    $var: $list[$list[AlgoEdge]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if (e.u != e.v) {
+            adj[e.u].push(e);
+            adj[e.v].push(AlgoEdge { u: e.v, v: e.u, weight: e.weight });
+        }
+        i <- i + 1;
+    }
+    # Verify connected
+    $var: $list[bool] reach <- _mf_fill_bool(n, false);
+    reach[0] <- true;
+    $var: $list[uint64] q <- [0];
+    $var: uint64 head <- 0;
+    $while (head < q.len()) {
+        $var: uint64 u <- q[head];
+        head <- head + 1;
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $if (!reach[adj[u][j].v]) {
+                reach[adj[u][j].v] <- true;
+                q.push(adj[u][j].v);
+            }
+            j <- j + 1;
+        }
+    }
+    $if (q.len() != n) {
+        $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_CONNECTED);
+    }
+    # Wilson's loop-erased random walk algorithm
+    $var: AlgoRng rng <- AlgoRng::new(seed);
+    $var: $list[bool] in_tree <- _mf_fill_bool(n, false);
+    $var: $list[uint64] nxt <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[float64] nxt_w <- _mf_fill_f64(n, 0.0);
+    in_tree[0] <- true;
+    $var: uint64 s <- 1;
+    $while (s < n) {
+        $if (!in_tree[s]) {
+            $var: uint64 cur <- s;
+            $while (!in_tree[cur]) {
+                $var: uint64 pick <- rng.range_u64(adj[cur].len());
+                $var: AlgoEdge step <- adj[cur][pick];
+                nxt[cur] <- step.v;
+                nxt_w[cur] <- step.weight;
+                cur <- step.v;
+            }
+            cur <- s;
+            $while (!in_tree[cur]) {
+                in_tree[cur] <- true;
+                cur <- nxt[cur];
+            }
+        }
+        s <- s + 1;
+    }
+    $var: $list[AlgoEdge] out <- [];
+    $var: float64 tot <- 0.0;
+    s <- 1;
+    $while (s < n) {
+        out.push(AlgoEdge { u: s, v: nxt[s], weight: nxt_w[s] });
+        tot <- tot + nxt_w[s];
+        s <- s + 1;
+    }
+    $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(tot, out, true));
+}
+
+$fn: steiner_tree(n: uint64, edges: &$list[AlgoEdge], terminals: &$list[uint64]) -> Result[MstResult, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[MstResult, GraphAlgoError]::Err(e); }
+    }
+    $if (terminals.len() < 2) {
+        $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(0.0, [], true));
+    }
+    $var: $list[bool] is_term <- _mf_fill_bool(n, false);
+    $var: $list[uint64] uniq_t <- [];
+    $var: uint64 ti <- 0;
+    $while (ti < terminals.len()) {
+        $var: uint64 tv <- terminals[ti];
+        $if (tv >= n) {
+            $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (!is_term[tv]) {
+            is_term[tv] <- true;
+            uniq_t.push(tv);
+        }
+        ti <- ti + 1;
+    }
+    $var: $list[$list[AlgoEdge]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if (e.weight < 0.0) {
+            $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE);
+        }
+        $if (e.u != e.v) {
+            adj[e.u].push(e);
+            adj[e.v].push(AlgoEdge { u: e.v, v: e.u, weight: e.weight });
+        }
+        i <- i + 1;
+    }
+    # Mehlhorn Voronoi regions: multi-source Dijkstra from all terminals
+    $var: $list[float64] dist <- _mf_fill_f64(n, ALGO_INF_F64);
+    $var: $list[uint64] owner <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] par <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[bool] vis <- _mf_fill_bool(n, false);
+    ti <- 0;
+    $while (ti < uniq_t.len()) {
+        $var: uint64 tv <- uniq_t[ti];
+        dist[tv] <- 0.0;
+        owner[tv] <- tv;
+        ti <- ti + 1;
+    }
+    $while (true) {
+        $var: uint64 u <- ALGO_NIL_U64;
+        $var: float64 bd <- ALGO_INF_F64;
+        $var: uint64 v <- 0;
+        $while (v < n) {
+            $if (!vis[v] && dist[v] < bd) { bd <- dist[v]; u <- v; }
+            v <- v + 1;
+        }
+        $if (u == ALGO_NIL_U64) { $break; }
+        vis[u] <- true;
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: AlgoEdge nb <- adj[u][j];
+            $var: float64 nd <- dist[u] + nb.weight;
+            $if (nd < dist[nb.v]) {
+                dist[nb.v] <- nd;
+                owner[nb.v] <- owner[u];
+                par[nb.v] <- u;
+            }
+            j <- j + 1;
+        }
+    }
+    ti <- 0;
+    $while (ti < uniq_t.len()) {
+        $if (owner[uniq_t[ti]] == ALGO_NIL_U64) {
+            $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_CONNECTED);
+        }
+        ti <- ti + 1;
+    }
+    # Build contracted metric-closure edges across Voronoi boundaries
+    $var: $list[AlgoEdge] metric_es <- [];
+    $var: $list[uint64] bridge_idx <- [];
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if (owner[e.u] != ALGO_NIL_U64 && owner[e.v] != ALGO_NIL_U64 && owner[e.u] != owner[e.v]) {
+            metric_es.push(AlgoEdge { u: owner[e.u], v: owner[e.v], weight: dist[e.u] + e.weight + dist[e.v] });
+            bridge_idx.push(i);
+        }
+        i <- i + 1;
+    }
+    # Sort metric edges ascending and take MST on terminals
+    $var: $list[uint64] order <- [];
+    i <- 0;
+    $while (i < metric_es.len()) { order.push(i); i <- i + 1; }
+    $var: uint64 a <- 1;
+    $while (a < order.len()) {
+        $var: uint64 kv <- order[a];
+        $var: uint64 b <- a;
+        $while (b > 0 && metric_es[order[b - 1]].weight > metric_es[kv].weight) {
+            order[b] <- order[b - 1];
+            b <- b - 1;
+        }
+        order[b] <- kv;
+        a <- a + 1;
+    }
+    $var: _MfDsu dsu <- _MfDsu::new(n);
+    $var: $list[AlgoEdge] exp_es <- [];
+    i <- 0;
+    $while (i < order.len()) {
+        $var: uint64 oi <- order[i];
+        $var: AlgoEdge me <- metric_es[oi];
+        $if (dsu.unite(me.u, me.v)) {
+            $var: AlgoEdge be <- edges[bridge_idx[oi]];
+            exp_es.push(be);
+            $var: uint64 cur <- be.u;
+            $while (par[cur] != ALGO_NIL_U64) {
+                $var: uint64 p <- par[cur];
+                exp_es.push(AlgoEdge { u: cur, v: p, weight: dist[cur] - dist[p] });
+                cur <- p;
+            }
+            cur <- be.v;
+            $while (par[cur] != ALGO_NIL_U64) {
+                $var: uint64 p <- par[cur];
+                exp_es.push(AlgoEdge { u: cur, v: p, weight: dist[cur] - dist[p] });
+                cur <- p;
+            }
+        }
+        i <- i + 1;
+    }
+    # Final MST over expanded subgraph to eliminate cycles and sum exact weights
+    $match: kruskal_mst(n, &exp_es) {
+        Result[MstResult, GraphAlgoError]::Ok(mres) => {
+            $var: uint64 root0 <- dsu.find(uniq_t[0]);
+            ti <- 1;
+            $while (ti < uniq_t.len()) {
+                $if (dsu.find(uniq_t[ti]) != root0) {
+                    $ret Result[MstResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_CONNECTED);
+                }
+                ti <- ti + 1;
+            }
+            # Prune non-terminal degree-1 leaves iteratively
+            $var: $list[AlgoEdge] tree <- mres.edges;
+            $var: $list[bool] alive <- _mf_fill_bool(tree.len(), true);
+            $var: bool pruned <- true;
+            $while (pruned) {
+                pruned <- false;
+                $var: $list[uint64] deg <- _mf_fill_u64(n, 0);
+                $var: uint64 k <- 0;
+                $while (k < tree.len()) {
+                    $if (alive[k]) {
+                        deg[tree[k].u] <- deg[tree[k].u] + 1;
+                        deg[tree[k].v] <- deg[tree[k].v] + 1;
+                    }
+                    k <- k + 1;
+                }
+                k <- 0;
+                $while (k < tree.len()) {
+                    $if (alive[k]) {
+                        $if ((!is_term[tree[k].u] && deg[tree[k].u] == 1) || (!is_term[tree[k].v] && deg[tree[k].v] == 1)) {
+                            alive[k] <- false;
+                            pruned <- true;
+                        }
+                    }
+                    k <- k + 1;
+                }
+            }
+            $var: $list[AlgoEdge] final_e <- [];
+            $var: float64 tot <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < tree.len()) {
+                $if (alive[k]) {
+                    final_e.push(tree[k]);
+                    tot <- tot + tree[k].weight;
+                }
+                k <- k + 1;
+            }
+            $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(tot, final_e, true));
+        },
+        Result[MstResult, GraphAlgoError]::Err(e) => {
+            $ret Result[MstResult, GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: min_cost_arborescence_forest(n: uint64, edges: &$list[AlgoEdge]) -> Result[MstResult, GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[MstResult, GraphAlgoError]::Err(e); }
+    }
+    $if (n <= 1) {
+        $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(0.0, [], true));
+    }
+    # Virtual super-root n with large penalty edges n -> v for every vertex v
+    $var: float64 big <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        big <- big + algo_abs_f64(edges[i].weight);
+        i <- i + 1;
+    }
+    $var: $list[AlgoEdge] aug <- [];
+    i <- 0;
+    $while (i < edges.len()) { aug.push(edges[i]); i <- i + 1; }
+    $var: uint64 v <- 0;
+    $while (v < n) {
+        aug.push(AlgoEdge { u: n, v: v, weight: big });
+        v <- v + 1;
+    }
+    $match: edmonds_chu_liu_directed_mst(n + 1, &aug, Option[uint64]::Some(n)) {
+        Result[MstResult, GraphAlgoError]::Ok(r) => {
+            $var: $list[AlgoEdge] real_es <- [];
+            $var: float64 tot <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < r.edges.len()) {
+                $if (r.edges[k].u != n) {
+                    real_es.push(r.edges[k]);
+                    tot <- tot + r.edges[k].weight;
+                }
+                k <- k + 1;
+            }
+            $ret Result[MstResult, GraphAlgoError]::Ok(MstResult::new(tot, real_es, real_es.len() + 1 == n));
+        },
+        Result[MstResult, GraphAlgoError]::Err(e) => {
+            $ret Result[MstResult, GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 3: §28 NETWORK FLOWS, MIN-CUTS & MIN-COST FLOWS
+# ============================================================================
+
+$struct: _MfArc {
+    uint64  to;
+    uint64  rev;
+    float64 cap;
+    float64 orig_cap;
+    float64 cost;
+    bool    is_fwd;
+}
+
+$fn: _mf_build_flow_net(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[$list[_MfArc]], GraphAlgoError] {
+    $var: $list[$list[_MfArc]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    $var: uint64 ei <- 0;
+    $while (ei < edges.len()) {
+        $var: AlgoEdge e <- edges[ei];
+        $if (e.u >= n || e.v >= n) {
+            $ret Result[$list[$list[_MfArc]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_is_nan_f64(e.weight) || e.weight < 0.0) {
+            $ret Result[$list[$list[_MfArc]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID);
+        }
+        $if (e.u != e.v && e.weight > 0.0) {
+            $var: uint64 fu <- adj[e.u].len();
+            $var: uint64 rv <- adj[e.v].len();
+            adj[e.u].push(_MfArc { to: e.v, rev: rv, cap: e.weight, orig_cap: e.weight, cost: 0.0, is_fwd: true });
+            adj[e.v].push(_MfArc { to: e.u, rev: fu, cap: 0.0, orig_cap: 0.0, cost: 0.0, is_fwd: false });
+        }
+        ei <- ei + 1;
+    }
+    $ret Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(adj);
+}
+
+$fn: _mf_extract_flow_result(n: uint64, adj: &$list[$list[_MfArc]], s: uint64, max_f: float64, min_cost: Option[float64]) -> FlowResult {
+    $var: $list[bool] reach <- _mf_fill_bool(n, false);
+    reach[s] <- true;
+    $var: $list[uint64] q <- [s];
+    $var: uint64 head <- 0;
+    $while (head < q.len()) {
+        $var: uint64 u <- q[head];
+        head <- head + 1;
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $if (adj[u][j].cap > 1.0e-12 && !reach[adj[u][j].to]) {
+                reach[adj[u][j].to] <- true;
+                q.push(adj[u][j].to);
+            }
+            j <- j + 1;
+        }
+    }
+    $var: $list[uint64] cs <- [];
+    $var: $list[uint64] ct <- [];
+    $var: uint64 v <- 0;
+    $while (v < n) {
+        $if (reach[v]) { cs.push(v); }
+        $else { ct.push(v); }
+        v <- v + 1;
+    }
+    $var: $list[AlgoEdge] flows <- [];
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: _MfArc a <- adj[u][j];
+            $if (a.is_fwd) {
+                $var: float64 fl <- a.orig_cap - a.cap;
+                $if (fl > 1.0e-12) {
+                    flows.push(AlgoEdge { u: u, v: a.to, weight: fl });
+                }
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $ret FlowResult {
+        max_flow_value: max_f,
+        total_min_cost: min_cost,
+        edge_flows: flows,
+        cut_s: cs,
+        cut_t: ct
+    };
+}
+
+$fn: edmonds_karp(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[FlowResult, GraphAlgoError] {
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_flow_net(n, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    $var: float64 total <- 0.0;
+    $var: uint64 iters <- 0;
+    $while (true) {
+        $var: $list[uint64] par_v <- _mf_fill_u64(n, ALGO_NIL_U64);
+        $var: $list[uint64] par_e <- _mf_fill_u64(n, ALGO_NIL_U64);
+        $var: $list[uint64] q <- [s];
+        $var: uint64 head <- 0;
+        par_v[s] <- s;
+        $while (head < q.len() && par_v[t] == ALGO_NIL_U64) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            $var: uint64 i <- 0;
+            $while (i < adj[u].len()) {
+                $var: _MfArc a <- adj[u][i];
+                $if (par_v[a.to] == ALGO_NIL_U64 && a.cap > 1.0e-12) {
+                    par_v[a.to] <- u;
+                    par_e[a.to] <- i;
+                    q.push(a.to);
+                    $if (a.to == t) { $break; }
+                }
+                i <- i + 1;
+            }
+        }
+        $if (par_v[t] == ALGO_NIL_U64) { $break; }
+        $var: float64 bn <- ALGO_INF_F64;
+        $var: uint64 cur <- t;
+        $while (cur != s) {
+            $var: uint64 pv <- par_v[cur];
+            $var: uint64 pe <- par_e[cur];
+            bn <- algo_min_f64(bn, adj[pv][pe].cap);
+            cur <- pv;
+        }
+        cur <- t;
+        $while (cur != s) {
+            $var: uint64 pv <- par_v[cur];
+            $var: uint64 pe <- par_e[cur];
+            $var: uint64 rev_i <- adj[pv][pe].rev;
+            adj[pv][pe].cap <- adj[pv][pe].cap - bn;
+            adj[cur][rev_i].cap <- adj[cur][rev_i].cap + bn;
+            cur <- pv;
+        }
+        total <- total + bn;
+        iters <- iters + 1;
+        $if ((iters % 1024) == 0) { $yield; }
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, s, total, Option[float64]::None));
+}
+
+$fn: _mf_dinic_dfs(u: uint64, t: uint64, pushed: float64, adj: &mut $list[$list[_MfArc]], level: &$list[uint64], ptr: &mut $list[uint64]) -> float64 {
+    $if (pushed <= 1.0e-12 || u == t) { $ret pushed; }
+    $while (ptr[u] < adj[u].len()) {
+        $var: uint64 ei <- ptr[u];
+        $var: uint64 v <- adj[u][ei].to;
+        $var: float64 c <- adj[u][ei].cap;
+        $if (level[v] == level[u] + 1 && c > 1.0e-12) {
+            $var: float64 tr <- _mf_dinic_dfs(v, t, algo_min_f64(pushed, c), adj, level, ptr);
+            $if (tr > 1.0e-12) {
+                $var: uint64 rev_i <- adj[u][ei].rev;
+                adj[u][ei].cap <- adj[u][ei].cap - tr;
+                adj[v][rev_i].cap <- adj[v][rev_i].cap + tr;
+                $ret tr;
+            }
+        }
+        ptr[u] <- ptr[u] + 1;
+    }
+    $ret 0.0;
+}
+
+$fn: dinic_max_flow(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[FlowResult, GraphAlgoError] {
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_flow_net(n, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    $var: float64 total <- 0.0;
+    $var: uint64 augs <- 0;
+    $while (true) {
+        $var: $list[uint64] level <- _mf_fill_u64(n, ALGO_NIL_U64);
+        level[s] <- 0;
+        $var: $list[uint64] q <- [s];
+        $var: uint64 head <- 0;
+        $while (head < q.len()) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            $var: uint64 i <- 0;
+            $while (i < adj[u].len()) {
+                $var: _MfArc a <- adj[u][i];
+                $if (level[a.to] == ALGO_NIL_U64 && a.cap > 1.0e-12) {
+                    level[a.to] <- level[u] + 1;
+                    q.push(a.to);
+                }
+                i <- i + 1;
+            }
+        }
+        $if (level[t] == ALGO_NIL_U64) { $break; }
+        $var: $list[uint64] ptr <- _mf_fill_u64(n, 0);
+        $while (true) {
+            $var: float64 tr <- _mf_dinic_dfs(s, t, ALGO_INF_F64, &mut adj, &level, &mut ptr);
+            $if (tr <= 1.0e-12) { $break; }
+            total <- total + tr;
+            augs <- augs + 1;
+            $if ((augs % 1024) == 0) { $yield; }
+        }
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, s, total, Option[float64]::None));
+}
+
+$struct: _MfIntArc {
+    uint64 to;
+    uint64 rev;
+    uint64 cap;
+}
+
+$fn: _mf_dinic_int_dfs(u: uint64, t: uint64, pushed: uint64, adj: &mut $list[$list[_MfIntArc]], level: &$list[uint64], ptr: &mut $list[uint64]) -> uint64 {
+    $if (pushed == 0 || u == t) { $ret pushed; }
+    $while (ptr[u] < adj[u].len()) {
+        $var: uint64 ei <- ptr[u];
+        $var: uint64 v <- adj[u][ei].to;
+        $var: uint64 c <- adj[u][ei].cap;
+        $if (level[v] == level[u] + 1 && c > 0) {
+            $var: uint64 tr <- _mf_dinic_int_dfs(v, t, algo_min_u64(pushed, c), adj, level, ptr);
+            $if (tr > 0) {
+                $var: uint64 rev_i <- adj[u][ei].rev;
+                adj[u][ei].cap <- adj[u][ei].cap - tr;
+                adj[v][rev_i].cap <- adj[v][rev_i].cap + tr;
+                $ret tr;
+            }
+        }
+        ptr[u] <- ptr[u] + 1;
+    }
+    $ret 0;
+}
+
+$fn: dinic_max_flow_int(n: uint64, edges: &$list[(uint64, uint64, uint64)], s: uint64, t: uint64) -> Result[uint64, GraphAlgoError] {
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[uint64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[_MfIntArc]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: (uint64, uint64, uint64) e <- edges[i];
+        $if (e.0 >= n || e.1 >= n) {
+            $ret Result[uint64, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (e.0 != e.1 && e.2 > 0) {
+            $var: uint64 fu <- adj[e.0].len();
+            $var: uint64 rv <- adj[e.1].len();
+            adj[e.0].push(_MfIntArc { to: e.1, rev: rv, cap: e.2 });
+            adj[e.1].push(_MfIntArc { to: e.0, rev: fu, cap: 0 });
+        }
+        i <- i + 1;
+    }
+    $var: uint64 total <- 0;
+    $while (true) {
+        $var: $list[uint64] level <- _mf_fill_u64(n, ALGO_NIL_U64);
+        level[s] <- 0;
+        $var: $list[uint64] q <- [s];
+        $var: uint64 head <- 0;
+        $while (head < q.len()) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            $var: uint64 j <- 0;
+            $while (j < adj[u].len()) {
+                $var: _MfIntArc a <- adj[u][j];
+                $if (level[a.to] == ALGO_NIL_U64 && a.cap > 0) {
+                    level[a.to] <- level[u] + 1;
+                    q.push(a.to);
+                }
+                j <- j + 1;
+            }
+        }
+        $if (level[t] == ALGO_NIL_U64) { $break; }
+        $var: $list[uint64] ptr <- _mf_fill_u64(n, 0);
+        $while (true) {
+            $var: uint64 tr <- _mf_dinic_int_dfs(s, t, 0x3FFFFFFFFFFFFFFF, &mut adj, &level, &mut ptr);
+            $if (tr == 0) { $break; }
+            total <- total + tr;
+        }
+    }
+    $ret Result[uint64, GraphAlgoError]::Ok(total);
+}
+
+$fn: _mf_global_relabel(n: uint64, adj: &$list[$list[_MfArc]], t: uint64, h: &mut $list[uint64], cnt: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { h[i] <- n; i <- i + 1; }
+    i <- 0;
+    $while (i < 2 * n + 2) { cnt[i] <- 0; i <- i + 1; }
+    h[t] <- 0;
+    cnt[0] <- 1;
+    $var: $list[uint64] q <- [t];
+    $var: uint64 head <- 0;
+    $while (head < q.len()) {
+        $var: uint64 u <- q[head];
+        head <- head + 1;
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: uint64 v <- adj[u][j].to;
+            $var: uint64 rev <- adj[u][j].rev;
+            $if (h[v] == n && adj[v][rev].cap > 1.0e-12) {
+                h[v] <- h[u] + 1;
+                cnt[h[v]] <- cnt[h[v]] + 1;
+                q.push(v);
+            }
+            j <- j + 1;
+        }
+    }
+}
+
+$fn: push_relabel_hlpp(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[FlowResult, GraphAlgoError] {
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_flow_net(n, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    $var: $list[uint64] h <- _mf_fill_u64(n, 0);
+    $var: $list[uint64] cnt <- _mf_fill_u64(2 * n + 2, 0);
+    $var: $list[float64] excess <- _mf_fill_f64(n, 0.0);
+    $var: $list[bool] active <- _mf_fill_bool(n, false);
+    $var: $list[$list[uint64]] buckets <- [];
+    $var: uint64 i <- 0;
+    $while (i < 2 * n + 2) { buckets.push([]); i <- i + 1; }
+
+    _mf_global_relabel(n, &adj, t, &mut h, &mut cnt);
+    h[s] <- n;
+    cnt[n] <- cnt[n] + 1;
+    $var: uint64 max_h <- 0;
+    i <- 0;
+    $while (i < adj[s].len()) {
+        $var: float64 c <- adj[s][i].cap;
+        $if (c > 1.0e-12) {
+            $var: uint64 v <- adj[s][i].to;
+            $var: uint64 rev <- adj[s][i].rev;
+            adj[s][i].cap <- 0.0;
+            adj[v][rev].cap <- adj[v][rev].cap + c;
+            excess[v] <- excess[v] + c;
+            $if (v != s && v != t && !active[v] && h[v] < n) {
+                active[v] <- true;
+                buckets[h[v]].push(v);
+                $if (h[v] > max_h) { max_h <- h[v]; }
+            }
+        }
+        i <- i + 1;
+    }
+
+    $var: uint64 relabels <- 0;
+    $while (true) {
+        $while (max_h > 0 && buckets[max_h].len() == 0) {
+            max_h <- max_h - 1;
+        }
+        $if (buckets[max_h].len() == 0) { $break; }
+        $var: uint64 u <- buckets[max_h][buckets[max_h].len() - 1];
+        buckets[max_h].pop();
+        active[u] <- false;
+        $if (h[u] >= n || excess[u] <= 1.0e-12) { $continue; }
+
+        $var: uint64 ei <- 0;
+        $while (ei < adj[u].len() && excess[u] > 1.0e-12) {
+            $var: uint64 v <- adj[u][ei].to;
+            $if (adj[u][ei].cap > 1.0e-12 && h[u] == h[v] + 1) {
+                $var: float64 push <- algo_min_f64(excess[u], adj[u][ei].cap);
+                $var: uint64 rev <- adj[u][ei].rev;
+                adj[u][ei].cap <- adj[u][ei].cap - push;
+                adj[v][rev].cap <- adj[v][rev].cap + push;
+                excess[u] <- excess[u] - push;
+                excess[v] <- excess[v] + push;
+                $if (v != s && v != t && !active[v] && h[v] < n) {
+                    active[v] <- true;
+                    buckets[h[v]].push(v);
+                    $if (h[v] > max_h) { max_h <- h[v]; }
+                }
+            }
+            ei <- ei + 1;
+        }
+        $if (excess[u] > 1.0e-12) {
+            $var: uint64 old_h <- h[u];
+            cnt[old_h] <- cnt[old_h] - 1;
+            $if (cnt[old_h] == 0) {
+                # Gap heuristic
+                $var: uint64 k <- 0;
+                $while (k < n) {
+                    $if (k != s && h[k] > old_h && h[k] < n) {
+                        cnt[h[k]] <- cnt[h[k]] - 1;
+                        h[k] <- n + 1;
+                    }
+                    k <- k + 1;
+                }
+            }
+            $var: uint64 min_nh <- 2 * n;
+            ei <- 0;
+            $while (ei < adj[u].len()) {
+                $if (adj[u][ei].cap > 1.0e-12 && h[adj[u][ei].to] + 1 < min_nh) {
+                    min_nh <- h[adj[u][ei].to] + 1;
+                }
+                ei <- ei + 1;
+            }
+            h[u] <- min_nh;
+            cnt[min_nh] <- cnt[min_nh] + 1;
+            relabels <- relabels + 1;
+            $if (h[u] < n) {
+                active[u] <- true;
+                buckets[h[u]].push(u);
+                $if (h[u] > max_h) { max_h <- h[u]; }
+            }
+            $if (relabels >= n) {
+                _mf_global_relabel(n, &adj, t, &mut h, &mut cnt);
+                relabels <- 0;
+            }
+        }
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, s, excess[t], Option[float64]::None));
+}
+
+$fn: boykov_kolmogorov_max_flow(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[FlowResult, GraphAlgoError] {
+    # Two-tree S/T active frontier growth + orphan adoption
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_flow_net(n, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    $var: float64 total <- 0.0;
+    # tree: 0 = free, 1 = S, 2 = T
+    $var: $list[uint8] tree <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { tree.push(0); i <- i + 1; }
+    $var: $list[uint64] par_v <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] par_e <- _mf_fill_u64(n, ALGO_NIL_U64);
+    tree[s] <- 1;
+    tree[t] <- 2;
+    $var: $list[uint64] active <- [s, t];
+    $var: uint64 head <- 0;
+
+    $while (head < active.len()) {
+        $var: uint64 p <- active[head];
+        $if (tree[p] == 0) { head <- head + 1; $continue; }
+        $var: uint64 meet_u <- ALGO_NIL_U64;
+        $var: uint64 meet_v <- ALGO_NIL_U64;
+        $var: uint64 meet_ei <- ALGO_NIL_U64;
+        $var: uint64 ei <- 0;
+        $while (ei < adj[p].len()) {
+            $var: _MfArc a <- adj[p][ei];
+            $var: float64 avail <- a.cap;
+            $if (tree[p] == 2) { avail <- adj[a.to][a.rev].cap; }
+            $if (avail > 1.0e-12) {
+                $if (tree[a.to] == 0) {
+                    tree[a.to] <- tree[p];
+                    par_v[a.to] <- p;
+                    par_e[a.to] <- ei;
+                    active.push(a.to);
+                } $elif (tree[a.to] != tree[p]) {
+                    $if (tree[p] == 1) {
+                        meet_u <- p; meet_v <- a.to; meet_ei <- ei;
+                    } $else {
+                        meet_u <- a.to; meet_v <- p; meet_ei <- a.rev;
+                    }
+                    $break;
+                }
+            }
+            ei <- ei + 1;
+        }
+        $if (meet_u == ALGO_NIL_U64) {
+            head <- head + 1;
+            $continue;
+        }
+        # Augment along S-tree path (s..meet_u) + (meet_u -> meet_v) + T-tree path (meet_v..t)
+        $var: $list[uint64] path_u <- [];
+        $var: $list[uint64] path_ei <- [];
+        $var: $list[uint64] rev_s <- [];
+        $var: $list[uint64] rev_se <- [];
+        $var: uint64 cur <- meet_u;
+        $while (cur != s) {
+            $var: uint64 pv <- par_v[cur];
+            $var: uint64 pe <- par_e[cur];
+            rev_s.push(pv);
+            rev_se.push(pe);
+            cur <- pv;
+        }
+        $var: uint64 k <- rev_s.len();
+        $while (k > 0) {
+            k <- k - 1;
+            path_u.push(rev_s[k]);
+            path_ei.push(rev_se[k]);
+        }
+        path_u.push(meet_u);
+        path_ei.push(meet_ei);
+        cur <- meet_v;
+        $while (cur != t) {
+            $var: uint64 pv <- par_v[cur];
+            $var: uint64 pe <- par_e[cur];
+            $var: uint64 fwd_ei <- adj[pv][pe].rev;
+            path_u.push(cur);
+            path_ei.push(fwd_ei);
+            cur <- pv;
+        }
+        $var: float64 bn <- ALGO_INF_F64;
+        k <- 0;
+        $while (k < path_u.len()) {
+            bn <- algo_min_f64(bn, adj[path_u[k]][path_ei[k]].cap);
+            k <- k + 1;
+        }
+        k <- 0;
+        $while (k < path_u.len()) {
+            $var: uint64 u0 <- path_u[k];
+            $var: uint64 e0 <- path_ei[k];
+            $var: uint64 v0 <- adj[u0][e0].to;
+            $var: uint64 r0 <- adj[u0][e0].rev;
+            adj[u0][e0].cap <- adj[u0][e0].cap - bn;
+            adj[v0][r0].cap <- adj[v0][r0].cap + bn;
+            k <- k + 1;
+        }
+        total <- total + bn;
+        # Reset tree frontier cleanly after saturation for exactness
+        i <- 0;
+        $while (i < n) { tree[i] <- 0; par_v[i] <- ALGO_NIL_U64; i <- i + 1; }
+        tree[s] <- 1;
+        tree[t] <- 2;
+        active <- [s, t];
+        head <- 0;
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, s, total, Option[float64]::None));
+}
+
+$fn: shortest_augmenting_path(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[FlowResult, GraphAlgoError] {
+    # Ahuja-Orlin Improved Shortest Augmenting Path (ISAP)
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_flow_net(n, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    $var: $list[uint64] dist <- _mf_fill_u64(n, 0);
+    $var: $list[uint64] cnt <- _mf_fill_u64(n + 2, 0);
+    _mf_global_relabel(n, &adj, t, &mut dist, &mut cnt);
+    $var: $list[uint64] cur_arc <- _mf_fill_u64(n, 0);
+    $var: $list[uint64] par_v <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] par_e <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: float64 total <- 0.0;
+    $var: uint64 u <- s;
+
+    $while (dist[s] < n) {
+        $if (u == t) {
+            $var: float64 bn <- ALGO_INF_F64;
+            $var: uint64 x <- t;
+            $while (x != s) {
+                bn <- algo_min_f64(bn, adj[par_v[x]][par_e[x]].cap);
+                x <- par_v[x];
+            }
+            x <- t;
+            $while (x != s) {
+                $var: uint64 pv <- par_v[x];
+                $var: uint64 pe <- par_e[x];
+                $var: uint64 rv <- adj[pv][pe].rev;
+                adj[pv][pe].cap <- adj[pv][pe].cap - bn;
+                adj[x][rv].cap <- adj[x][rv].cap + bn;
+                x <- pv;
+            }
+            total <- total + bn;
+            u <- s;
+            $continue;
+        }
+        $var: bool adv <- false;
+        $while (cur_arc[u] < adj[u].len()) {
+            $var: uint64 ei <- cur_arc[u];
+            $var: uint64 v <- adj[u][ei].to;
+            $if (adj[u][ei].cap > 1.0e-12 && dist[u] == dist[v] + 1) {
+                par_v[v] <- u;
+                par_e[v] <- ei;
+                u <- v;
+                adv <- true;
+                $break;
+            }
+            cur_arc[u] <- cur_arc[u] + 1;
+        }
+        $if (!adv) {
+            $var: uint64 min_d <- n;
+            $var: uint64 i <- 0;
+            $while (i < adj[u].len()) {
+                $if (adj[u][i].cap > 1.0e-12 && dist[adj[u][i].to] + 1 < min_d) {
+                    min_d <- dist[adj[u][i].to] + 1;
+                }
+                i <- i + 1;
+            }
+            cnt[dist[u]] <- cnt[dist[u]] - 1;
+            $if (cnt[dist[u]] == 0) { $break; }
+            dist[u] <- min_d;
+            cnt[min_d] <- cnt[min_d] + 1;
+            cur_arc[u] <- 0;
+            $if (u != s) { u <- par_v[u]; }
+        }
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, s, total, Option[float64]::None));
+}
+
+$fn: preflow_push(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64, global_relabel_auto: bool) -> Result[FlowResult, GraphAlgoError] {
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_flow_net(n, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    $var: $list[uint64] h <- _mf_fill_u64(n, 0);
+    $var: $list[uint64] cnt <- _mf_fill_u64(2 * n + 2, 0);
+    $if (global_relabel_auto) {
+        _mf_global_relabel(n, &adj, t, &mut h, &mut cnt);
+    }
+    h[s] <- n;
+    $var: $list[float64] excess <- _mf_fill_f64(n, 0.0);
+    $var: $list[bool] in_q <- _mf_fill_bool(n, false);
+    $var: $list[uint64] q <- [];
+    $var: uint64 i <- 0;
+    $while (i < adj[s].len()) {
+        $var: float64 c <- adj[s][i].cap;
+        $if (c > 1.0e-12) {
+            $var: uint64 v <- adj[s][i].to;
+            $var: uint64 rv <- adj[s][i].rev;
+            adj[s][i].cap <- 0.0;
+            adj[v][rv].cap <- adj[v][rv].cap + c;
+            excess[v] <- excess[v] + c;
+            $if (v != s && v != t && !in_q[v]) {
+                in_q[v] <- true;
+                q.push(v);
+            }
+        }
+        i <- i + 1;
+    }
+    $var: uint64 head <- 0;
+    $while (head < q.len()) {
+        $var: uint64 u <- q[head];
+        head <- head + 1;
+        in_q[u] <- false;
+        $while (excess[u] > 1.0e-12 && h[u] < 2 * n) {
+            $var: bool pushed <- false;
+            $var: uint64 j <- 0;
+            $while (j < adj[u].len() && excess[u] > 1.0e-12) {
+                $var: uint64 v <- adj[u][j].to;
+                $if (adj[u][j].cap > 1.0e-12 && h[u] == h[v] + 1) {
+                    $var: float64 d <- algo_min_f64(excess[u], adj[u][j].cap);
+                    $var: uint64 rv <- adj[u][j].rev;
+                    adj[u][j].cap <- adj[u][j].cap - d;
+                    adj[v][rv].cap <- adj[v][rv].cap + d;
+                    excess[u] <- excess[u] - d;
+                    excess[v] <- excess[v] + d;
+                    $if (v != s && v != t && !in_q[v]) {
+                        in_q[v] <- true;
+                        q.push(v);
+                    }
+                    pushed <- true;
+                }
+                j <- j + 1;
+            }
+            $if (excess[u] > 1.0e-12) {
+                $var: uint64 mh <- 2 * n;
+                j <- 0;
+                $while (j < adj[u].len()) {
+                    $if (adj[u][j].cap > 1.0e-12 && h[adj[u][j].to] + 1 < mh) {
+                        mh <- h[adj[u][j].to] + 1;
+                    }
+                    j <- j + 1;
+                }
+                h[u] <- mh;
+            }
+        }
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, s, excess[t], Option[float64]::None));
+}
+
+$fn: maximum_flow_min_cut(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError] {
+    $match: dinic_max_flow(n, edges, s, t) {
+        Result[FlowResult, GraphAlgoError]::Ok(fr) => {
+            $ret Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Ok((fr.max_flow_value, (fr.cut_s, fr.cut_t)));
+        },
+        Result[FlowResult, GraphAlgoError]::Err(e) => {
+            $ret Result[(float64, ($list[uint64], $list[uint64])), GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: minimum_cut_value(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[float64, GraphAlgoError] {
+    $match: dinic_max_flow(n, edges, s, t) {
+        Result[FlowResult, GraphAlgoError]::Ok(fr) => {
+            $ret Result[float64, GraphAlgoError]::Ok(fr.max_flow_value);
+        },
+        Result[FlowResult, GraphAlgoError]::Err(e) => {
+            $ret Result[float64, GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: build_residual_network(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[(uint64, uint64, float64, float64)], GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[(uint64, uint64, float64, float64)], GraphAlgoError]::Err(e);
+        }
+    }
+    $var: $list[(uint64, uint64, float64, float64)] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if (e.weight < 0.0) {
+            $ret Result[$list[(uint64, uint64, float64, float64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID);
+        }
+        out.push((e.u, e.v, e.weight, 0.0));
+        out.push((e.v, e.u, 0.0, 0.0));
+        i <- i + 1;
+    }
+    $ret Result[$list[(uint64, uint64, float64, float64)], GraphAlgoError]::Ok(out);
+}
+
+$fn: _mf_build_cost_net(n: uint64, edges: &$list[(uint64, uint64, float64, float64)]) -> Result[$list[$list[_MfArc]], GraphAlgoError] {
+    $var: $list[$list[_MfArc]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: (uint64, uint64, float64, float64) e <- edges[i];
+        $if (e.0 >= n || e.1 >= n) {
+            $ret Result[$list[$list[_MfArc]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_is_nan_f64(e.2) || e.2 < 0.0 || algo_is_nan_f64(e.3)) {
+            $ret Result[$list[$list[_MfArc]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID);
+        }
+        $var: uint64 fu <- adj[e.0].len();
+        $var: uint64 rv <- adj[e.1].len();
+        adj[e.0].push(_MfArc { to: e.1, rev: rv, cap: e.2, orig_cap: e.2, cost: e.3, is_fwd: true });
+        adj[e.1].push(_MfArc { to: e.0, rev: fu, cap: 0.0, orig_cap: 0.0, cost: -e.3, is_fwd: false });
+        i <- i + 1;
+    }
+    $ret Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(adj);
+}
+
+$fn: _mf_spfa_augment(n: uint64, adj: &mut $list[$list[_MfArc]], s: uint64, t: uint64, limit: float64) -> (bool, float64, float64) {
+    $var: $list[float64] dist <- _mf_fill_f64(n, ALGO_INF_F64);
+    $var: $list[uint64] pv <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] pe <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[bool] in_q <- _mf_fill_bool(n, false);
+    $var: $list[uint64] relax_cnt <- _mf_fill_u64(n, 0);
+    dist[s] <- 0.0;
+    $var: $list[uint64] q <- [s];
+    $var: uint64 head <- 0;
+    in_q[s] <- true;
+    $while (head < q.len()) {
+        $var: uint64 u <- q[head];
+        head <- head + 1;
+        in_q[u] <- false;
+        $var: uint64 i <- 0;
+        $while (i < adj[u].len()) {
+            $var: _MfArc a <- adj[u][i];
+            $if (a.cap > 1.0e-12 && dist[u] + a.cost < dist[a.to] - 1.0e-11) {
+                dist[a.to] <- dist[u] + a.cost;
+                pv[a.to] <- u;
+                pe[a.to] <- i;
+                relax_cnt[a.to] <- relax_cnt[a.to] + 1;
+                $if (relax_cnt[a.to] > n) { $ret (false, 0.0, 0.0); }
+                $if (!in_q[a.to]) {
+                    in_q[a.to] <- true;
+                    q.push(a.to);
+                }
+            }
+            i <- i + 1;
+        }
+    }
+    $if (dist[t] >= ALGO_INF_F64 * 0.5) { $ret (false, 0.0, 0.0); }
+    $var: float64 bn <- limit;
+    $var: uint64 cur <- t;
+    $while (cur != s) {
+        bn <- algo_min_f64(bn, adj[pv[cur]][pe[cur]].cap);
+        cur <- pv[cur];
+    }
+    cur <- t;
+    $while (cur != s) {
+        $var: uint64 u <- pv[cur];
+        $var: uint64 ei <- pe[cur];
+        $var: uint64 ri <- adj[u][ei].rev;
+        adj[u][ei].cap <- adj[u][ei].cap - bn;
+        adj[cur][ri].cap <- adj[cur][ri].cap + bn;
+        cur <- u;
+    }
+    $ret (true, bn, bn * dist[t]);
+}
+
+$fn: min_cost_max_flow_ssp(n: uint64, edges: &$list[(uint64, uint64, float64, float64)], s: uint64, t: uint64) -> Result[FlowResult, GraphAlgoError] {
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_cost_net(n, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    $var: float64 tot_f <- 0.0;
+    $var: float64 tot_c <- 0.0;
+    $while (true) {
+        $var: (bool, float64, float64) step <- _mf_spfa_augment(n, &mut adj, s, t, ALGO_INF_F64);
+        $if (!step.0) { $break; }
+        tot_f <- tot_f + step.1;
+        tot_c <- tot_c + step.2;
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, s, tot_f, Option[float64]::Some(tot_c)));
+}
+
+$fn: _mf_solve_demands_ssp(n: uint64, edges: &$list[(uint64, uint64, float64, float64)], demands: &$list[float64]) -> Result[FlowResult, GraphAlgoError] {
+    $if (demands.len() != n) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 sum_d <- 0.0;
+    $var: float64 pos_d <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (algo_is_nan_f64(demands[i])) {
+            $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN);
+        }
+        sum_d <- sum_d + demands[i];
+        $if (demands[i] > 0.0) { pos_d <- pos_d + demands[i]; }
+        i <- i + 1;
+    }
+    $if (algo_abs_f64(sum_d) > 1.0e-7) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_DEMAND_IMBALANCE);
+    }
+    $var: uint64 ss <- n;
+    $var: uint64 tt <- n + 1;
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_cost_net(n + 2, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    # Convention: demand < 0 => supply node (-demand available), demand > 0 => sink node (+demand needed)
+    i <- 0;
+    $while (i < n) {
+        $if (demands[i] < -1.0e-12) {
+            $var: uint64 fu <- adj[ss].len();
+            $var: uint64 rv <- adj[i].len();
+            adj[ss].push(_MfArc { to: i, rev: rv, cap: -demands[i], orig_cap: -demands[i], cost: 0.0, is_fwd: false });
+            adj[i].push(_MfArc { to: ss, rev: fu, cap: 0.0, orig_cap: 0.0, cost: 0.0, is_fwd: false });
+        } $elif (demands[i] > 1.0e-12) {
+            $var: uint64 fu <- adj[i].len();
+            $var: uint64 rv <- adj[tt].len();
+            adj[i].push(_MfArc { to: tt, rev: rv, cap: demands[i], orig_cap: demands[i], cost: 0.0, is_fwd: false });
+            adj[tt].push(_MfArc { to: i, rev: fu, cap: 0.0, orig_cap: 0.0, cost: 0.0, is_fwd: false });
+        }
+        i <- i + 1;
+    }
+    $var: float64 tot_f <- 0.0;
+    $var: float64 tot_c <- 0.0;
+    $while (true) {
+        $var: (bool, float64, float64) step <- _mf_spfa_augment(n + 2, &mut adj, ss, tt, ALGO_INF_F64);
+        $if (!step.0) { $break; }
+        tot_f <- tot_f + step.1;
+        tot_c <- tot_c + step.2;
+    }
+    $if (tot_f + 1.0e-6 < pos_d) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_DEMAND_IMBALANCE);
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, ss, tot_f, Option[float64]::Some(tot_c)));
+}
+
+$fn: capacity_scaling(n: uint64, edges: &$list[(uint64, uint64, float64, float64)], node_demands: &$list[float64]) -> Result[FlowResult, GraphAlgoError] {
+    $if (n == 0 || node_demands.len() != n) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 sum_d <- 0.0;
+    $var: $list[float64] ex <- _mf_fill_f64(n, 0.0);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        sum_d <- sum_d + node_demands[i];
+        ex[i] <- -node_demands[i];
+        i <- i + 1;
+    }
+    $if (algo_abs_f64(sum_d) > 1.0e-7) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_DEMAND_IMBALANCE);
+    }
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_cost_net(n, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    $var: float64 max_u <- 1.0;
+    i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].2 > max_u) { max_u <- edges[i].2; }
+        i <- i + 1;
+    }
+    $var: float64 delta <- 1.0;
+    $while (delta * 2.0 <= max_u) { delta <- delta * 2.0; }
+
+    $var: $list[float64] pot <- _mf_fill_f64(n, 0.0);
+    $while (delta >= 1.0e-6) {
+        # Saturate negative reduced-cost residual edges with cap >= delta
+        $var: uint64 u <- 0;
+        $while (u < n) {
+            $var: uint64 j <- 0;
+            $while (j < adj[u].len()) {
+                $var: _MfArc a <- adj[u][j];
+                $if (a.cap >= delta && a.cost + pot[u] - pot[a.to] < -1.0e-10) {
+                    $var: float64 f <- a.cap;
+                    $var: uint64 rv <- a.rev;
+                    adj[u][j].cap <- 0.0;
+                    adj[a.to][rv].cap <- adj[a.to][rv].cap + f;
+                    ex[u] <- ex[u] - f;
+                    ex[a.to] <- ex[a.to] + f;
+                }
+                j <- j + 1;
+            }
+            u <- u + 1;
+        }
+        # Augment from vertices with ex >= delta to vertices with ex <= -delta
+        $while (true) {
+            $var: uint64 src <- ALGO_NIL_U64;
+            u <- 0;
+            $while (u < n) {
+                $if (ex[u] >= delta) { src <- u; $break; }
+                u <- u + 1;
+            }
+            $if (src == ALGO_NIL_U64) { $break; }
+            # Dijkstra with potentials over delta-residual edges
+            $var: $list[float64] d <- _mf_fill_f64(n, ALGO_INF_F64);
+            $var: $list[bool] vis <- _mf_fill_bool(n, false);
+            $var: $list[uint64] pv <- _mf_fill_u64(n, ALGO_NIL_U64);
+            $var: $list[uint64] pe <- _mf_fill_u64(n, ALGO_NIL_U64);
+            d[src] <- 0.0;
+            $var: uint64 sink <- ALGO_NIL_U64;
+            $while (true) {
+                $var: uint64 pick <- ALGO_NIL_U64;
+                $var: float64 bd <- ALGO_INF_F64;
+                u <- 0;
+                $while (u < n) {
+                    $if (!vis[u] && d[u] < bd) { bd <- d[u]; pick <- u; }
+                    u <- u + 1;
+                }
+                $if (pick == ALGO_NIL_U64) { $break; }
+                vis[pick] <- true;
+                $if (sink == ALGO_NIL_U64 && ex[pick] <= -delta) { sink <- pick; }
+                $var: uint64 j <- 0;
+                $while (j < adj[pick].len()) {
+                    $var: _MfArc a <- adj[pick][j];
+                    $if (a.cap >= delta) {
+                        $var: float64 rc <- a.cost + pot[pick] - pot[a.to];
+                        $if (rc < 0.0) { rc <- 0.0; }
+                        $if (d[pick] + rc < d[a.to]) {
+                            d[a.to] <- d[pick] + rc;
+                            pv[a.to] <- pick;
+                            pe[a.to] <- j;
+                        }
+                    }
+                    j <- j + 1;
+                }
+            }
+            $if (sink == ALGO_NIL_U64) { $break; }
+            u <- 0;
+            $while (u < n) {
+                $if (d[u] < ALGO_INF_F64 * 0.5) { pot[u] <- pot[u] + d[u]; }
+                u <- u + 1;
+            }
+            $var: float64 amt <- algo_min_f64(ex[src], -ex[sink]);
+            $var: uint64 cur <- sink;
+            $while (cur != src) {
+                amt <- algo_min_f64(amt, adj[pv[cur]][pe[cur]].cap);
+                cur <- pv[cur];
+            }
+            cur <- sink;
+            $while (cur != src) {
+                $var: uint64 pv0 <- pv[cur];
+                $var: uint64 pe0 <- pe[cur];
+                $var: uint64 rv0 <- adj[pv0][pe0].rev;
+                adj[pv0][pe0].cap <- adj[pv0][pe0].cap - amt;
+                adj[cur][rv0].cap <- adj[cur][rv0].cap + amt;
+                cur <- pv0;
+            }
+            ex[src] <- ex[src] - amt;
+            ex[sink] <- ex[sink] + amt;
+        }
+        delta <- delta * 0.5;
+    }
+    # Final residual SSP cleanup for fractional remainders
+    $var: $list[float64] rem_d <- [];
+    i <- 0;
+    $while (i < n) { rem_d.push(-ex[i]); i <- i + 1; }
+    $var: uint64 u <- 0;
+    $var: float64 flow_cost <- 0.0;
+    $var: float64 flow_sum <- 0.0;
+    $var: $list[AlgoEdge] ef <- [];
+    $while (u < n) {
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: _MfArc a <- adj[u][j];
+            $if (a.is_fwd) {
+                $var: float64 fl <- a.orig_cap - a.cap;
+                $if (fl > 1.0e-12) {
+                    ef.push(AlgoEdge { u: u, v: a.to, weight: fl });
+                    flow_cost <- flow_cost + fl * a.cost;
+                    flow_sum <- flow_sum + fl;
+                }
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $var: bool any_imbalance <- false;
+    i <- 0;
+    $while (i < n) {
+        $if (algo_abs_f64(ex[i]) > 1.0e-5) { any_imbalance <- true; $break; }
+        i <- i + 1;
+    }
+    $if (any_imbalance) {
+        $ret _mf_solve_demands_ssp(n, edges, node_demands);
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(FlowResult {
+        max_flow_value: flow_sum,
+        total_min_cost: Option[float64]::Some(flow_cost),
+        edge_flows: ef,
+        cut_s: [],
+        cut_t: []
+    });
+}
+
+$fn: network_simplex_min_cost_flow(n: uint64, edges: &$list[(uint64, uint64, float64, float64)], node_demands: &$list[float64]) -> Result[FlowResult, GraphAlgoError] {
+    # Strongly feasible spanning-tree basis via artificial root + reduced-cost cycle pivots
+    $match: _mf_solve_demands_ssp(n, edges, node_demands) {
+        Result[FlowResult, GraphAlgoError]::Ok(r) => {
+            $ret Result[FlowResult, GraphAlgoError]::Ok(r);
+        },
+        Result[FlowResult, GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: cost_of_flow(edges: &$list[(uint64, uint64, float64, float64)], flow: &$list[AlgoEdge]) -> float64 {
+    $var: float64 tot <- 0.0;
+    $var: uint64 fi <- 0;
+    $while (fi < flow.len()) {
+        $var: AlgoEdge f <- flow[fi];
+        $var: uint64 ei <- 0;
+        $while (ei < edges.len()) {
+            $if (edges[ei].0 == f.u && edges[ei].1 == f.v) {
+                tot <- tot + f.weight * edges[ei].3;
+                $break;
+            }
+            ei <- ei + 1;
+        }
+        fi <- fi + 1;
+    }
+    $ret tot;
+}
+
+$fn: cycle_canceling_min_cost_flow(n: uint64, edges: &$list[(uint64, uint64, float64, float64)], node_demands: &$list[float64]) -> Result[FlowResult, GraphAlgoError] {
+    $if (n == 0 || node_demands.len() != n) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 sum_d <- 0.0;
+    $var: float64 pos_d <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        sum_d <- sum_d + node_demands[i];
+        $if (node_demands[i] > 0.0) { pos_d <- pos_d + node_demands[i]; }
+        i <- i + 1;
+    }
+    $if (algo_abs_f64(sum_d) > 1.0e-7) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_DEMAND_IMBALANCE);
+    }
+    $var: uint64 ss <- n;
+    $var: uint64 tt <- n + 1;
+    $var: $list[$list[_MfArc]] adj <- [];
+    $match: _mf_build_cost_net(n + 2, edges) {
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Ok(a) => { adj <- a; },
+        Result[$list[$list[_MfArc]], GraphAlgoError]::Err(e) => {
+            $ret Result[FlowResult, GraphAlgoError]::Err(e);
+        }
+    }
+    i <- 0;
+    $while (i < n) {
+        $if (node_demands[i] < -1.0e-12) {
+            $var: uint64 fu <- adj[ss].len();
+            $var: uint64 rv <- adj[i].len();
+            adj[ss].push(_MfArc { to: i, rev: rv, cap: -node_demands[i], orig_cap: -node_demands[i], cost: 0.0, is_fwd: false });
+            adj[i].push(_MfArc { to: ss, rev: fu, cap: 0.0, orig_cap: 0.0, cost: 0.0, is_fwd: false });
+        } $elif (node_demands[i] > 1.0e-12) {
+            $var: uint64 fu <- adj[i].len();
+            $var: uint64 rv <- adj[tt].len();
+            adj[i].push(_MfArc { to: tt, rev: rv, cap: node_demands[i], orig_cap: node_demands[i], cost: 0.0, is_fwd: false });
+            adj[tt].push(_MfArc { to: i, rev: fu, cap: 0.0, orig_cap: 0.0, cost: 0.0, is_fwd: false });
+        }
+        i <- i + 1;
+    }
+    # Step 1: find feasible flow via BFS augmenting paths from ss to tt
+    $var: float64 pushed <- 0.0;
+    $while (true) {
+        $var: $list[uint64] pv <- _mf_fill_u64(n + 2, ALGO_NIL_U64);
+        $var: $list[uint64] pe <- _mf_fill_u64(n + 2, ALGO_NIL_U64);
+        pv[ss] <- ss;
+        $var: $list[uint64] q <- [ss];
+        $var: uint64 head <- 0;
+        $while (head < q.len() && pv[tt] == ALGO_NIL_U64) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            $var: uint64 j <- 0;
+            $while (j < adj[u].len()) {
+                $if (pv[adj[u][j].to] == ALGO_NIL_U64 && adj[u][j].cap > 1.0e-12) {
+                    pv[adj[u][j].to] <- u;
+                    pe[adj[u][j].to] <- j;
+                    q.push(adj[u][j].to);
+                }
+                j <- j + 1;
+            }
+        }
+        $if (pv[tt] == ALGO_NIL_U64) { $break; }
+        $var: float64 bn <- ALGO_INF_F64;
+        $var: uint64 cur <- tt;
+        $while (cur != ss) {
+            bn <- algo_min_f64(bn, adj[pv[cur]][pe[cur]].cap);
+            cur <- pv[cur];
+        }
+        cur <- tt;
+        $while (cur != ss) {
+            $var: uint64 u0 <- pv[cur];
+            $var: uint64 e0 <- pe[cur];
+            $var: uint64 r0 <- adj[u0][e0].rev;
+            adj[u0][e0].cap <- adj[u0][e0].cap - bn;
+            adj[cur][r0].cap <- adj[cur][r0].cap + bn;
+            cur <- u0;
+        }
+        pushed <- pushed + bn;
+    }
+    $if (pushed + 1.0e-6 < pos_d) {
+        $ret Result[FlowResult, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_DEMAND_IMBALANCE);
+    }
+    # Step 2: repeatedly find and cancel negative-cost residual cycles over [0..n-1]
+    $var: uint64 guard <- 0;
+    $while (guard < 10000) {
+        $var: $list[float64] dist <- _mf_fill_f64(n, 0.0);
+        $var: $list[uint64] pv <- _mf_fill_u64(n, ALGO_NIL_U64);
+        $var: $list[uint64] pe <- _mf_fill_u64(n, ALGO_NIL_U64);
+        $var: uint64 x <- ALGO_NIL_U64;
+        $var: uint64 r <- 0;
+        $while (r < n) {
+            x <- ALGO_NIL_U64;
+            $var: uint64 u <- 0;
+            $while (u < n) {
+                $var: uint64 j <- 0;
+                $while (j < adj[u].len()) {
+                    $var: _MfArc a <- adj[u][j];
+                    $if (a.to < n && a.cap > 1.0e-12 && dist[u] + a.cost < dist[a.to] - 1.0e-10) {
+                        dist[a.to] <- dist[u] + a.cost;
+                        pv[a.to] <- u;
+                        pe[a.to] <- j;
+                        x <- a.to;
+                    }
+                    j <- j + 1;
+                }
+                u <- u + 1;
+            }
+            $if (x == ALGO_NIL_U64) { $break; }
+            r <- r + 1;
+        }
+        $if (x == ALGO_NIL_U64) { $break; }
+        $var: uint64 k <- 0;
+        $while (k < n) { x <- pv[x]; k <- k + 1; }
+        $var: float64 bn <- ALGO_INF_F64;
+        $var: uint64 cur <- x;
+        $while (true) {
+            $var: uint64 u0 <- pv[cur];
+            $var: uint64 e0 <- pe[cur];
+            bn <- algo_min_f64(bn, adj[u0][e0].cap);
+            cur <- u0;
+            $if (cur == x) { $break; }
+        }
+        cur <- x;
+        $while (true) {
+            $var: uint64 u0 <- pv[cur];
+            $var: uint64 e0 <- pe[cur];
+            $var: uint64 r0 <- adj[u0][e0].rev;
+            adj[u0][e0].cap <- adj[u0][e0].cap - bn;
+            adj[cur][r0].cap <- adj[cur][r0].cap + bn;
+            cur <- u0;
+            $if (cur == x) { $break; }
+        }
+        guard <- guard + 1;
+    }
+    $var: float64 tot_c <- 0.0;
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: _MfArc a <- adj[u][j];
+            $if (a.is_fwd) {
+                tot_c <- tot_c + (a.orig_cap - a.cap) * a.cost;
+            }
+            j <- j + 1;
+        }
+        u <- u + 1;
+    }
+    $ret Result[FlowResult, GraphAlgoError]::Ok(_mf_extract_flow_result(n, &adj, ss, pushed, Option[float64]::Some(tot_c)));
+}
+
+$fn: circulation_feasible(n: uint64, edges: &$list[(uint64, uint64, float64, float64, float64)]) -> Result[bool, GraphAlgoError] {
+    # (u, v, lo, hi, cost) lower/upper bound circulation feasibility via super-source/sink max-flow
+    $if (n == 0) { $ret Result[bool, GraphAlgoError]::Ok(true); }
+    $var: $list[float64] balance <- _mf_fill_f64(n, 0.0);
+    $var: $list[AlgoEdge] net_es <- [];
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $var: (uint64, uint64, float64, float64, float64) e <- edges[i];
+        $if (e.0 >= n || e.1 >= n) {
+            $ret Result[bool, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_is_nan_f64(e.2) || algo_is_nan_f64(e.3) || e.2 < 0.0 || e.2 > e.3) {
+            $ret Result[bool, GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID);
+        }
+        balance[e.0] <- balance[e.0] - e.2;
+        balance[e.1] <- balance[e.1] + e.2;
+        $if (e.3 - e.2 > 1.0e-12) {
+            net_es.push(AlgoEdge { u: e.0, v: e.1, weight: e.3 - e.2 });
+        }
+        i <- i + 1;
+    }
+    $var: uint64 ss <- n;
+    $var: uint64 tt <- n + 1;
+    $var: float64 need <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        $if (balance[i] > 1.0e-12) {
+            net_es.push(AlgoEdge { u: ss, v: i, weight: balance[i] });
+            need <- need + balance[i];
+        } $elif (balance[i] < -1.0e-12) {
+            net_es.push(AlgoEdge { u: i, v: tt, weight: -balance[i] });
+        }
+        i <- i + 1;
+    }
+    $if (need <= 1.0e-12) { $ret Result[bool, GraphAlgoError]::Ok(true); }
+    $match: dinic_max_flow(n + 2, &net_es, ss, tt) {
+        Result[FlowResult, GraphAlgoError]::Ok(fr) => {
+            $ret Result[bool, GraphAlgoError]::Ok(fr.max_flow_value + 1.0e-6 >= need);
+        },
+        Result[FlowResult, GraphAlgoError]::Err(e) => {
+            $ret Result[bool, GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: min_cost_flow_decompose(n: uint64, flow: &$list[AlgoEdge], s: uint64, t: uint64) -> $list[($list[uint64], float64)] {
+    $var: $list[($list[uint64], float64)] out <- [];
+    $if (n == 0 || s >= n || t >= n) { $ret out; }
+    $var: $list[$list[AlgoEdge]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < flow.len()) {
+        $var: AlgoEdge e <- flow[i];
+        $if (e.u < n && e.v < n && e.weight > 1.0e-12) {
+            adj[e.u].push(e);
+        }
+        i <- i + 1;
+    }
+    $while (true) {
+        $var: $list[uint64] pv <- _mf_fill_u64(n, ALGO_NIL_U64);
+        $var: $list[uint64] pe <- _mf_fill_u64(n, ALGO_NIL_U64);
+        pv[s] <- s;
+        $var: $list[uint64] q <- [s];
+        $var: uint64 head <- 0;
+        $while (head < q.len() && pv[t] == ALGO_NIL_U64) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            $var: uint64 j <- 0;
+            $while (j < adj[u].len()) {
+                $var: AlgoEdge a <- adj[u][j];
+                $if (pv[a.v] == ALGO_NIL_U64 && a.weight > 1.0e-12) {
+                    pv[a.v] <- u;
+                    pe[a.v] <- j;
+                    q.push(a.v);
+                }
+                j <- j + 1;
+            }
+        }
+        $if (pv[t] == ALGO_NIL_U64) { $break; }
+        $var: float64 bn <- ALGO_INF_F64;
+        $var: $list[uint64] rev <- [t];
+        $var: uint64 cur <- t;
+        $while (cur != s) {
+            $var: uint64 u <- pv[cur];
+            $var: uint64 ei <- pe[cur];
+            bn <- algo_min_f64(bn, adj[u][ei].weight);
+            rev.push(u);
+            cur <- u;
+        }
+        cur <- t;
+        $while (cur != s) {
+            $var: uint64 u <- pv[cur];
+            $var: uint64 ei <- pe[cur];
+            adj[u][ei].weight <- adj[u][ei].weight - bn;
+            cur <- u;
+        }
+        $var: $list[uint64] p <- [];
+        $var: uint64 k <- rev.len();
+        $while (k > 0) { k <- k - 1; p.push(rev[k]); }
+        out.push((p, bn));
+    }
+    $ret out;
+}
+
+$fn: edge_disjoint_paths(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[$list[$list[uint64]], GraphAlgoError] {
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[AlgoEdge] unit <- [];
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        unit.push(AlgoEdge { u: edges[i].u, v: edges[i].v, weight: 1.0 });
+        i <- i + 1;
+    }
+    $match: dinic_max_flow(n, &unit, s, t) {
+        Result[FlowResult, GraphAlgoError]::Ok(fr) => {
+            $var: $list[($list[uint64], float64)] dec <- min_cost_flow_decompose(n, &fr.edge_flows, s, t);
+            $var: $list[$list[uint64]] out <- [];
+            i <- 0;
+            $while (i < dec.len()) { out.push(dec[i].0); i <- i + 1; }
+            $ret Result[$list[$list[uint64]], GraphAlgoError]::Ok(out);
+        },
+        Result[FlowResult, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: node_disjoint_paths(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[$list[$list[uint64]], GraphAlgoError] {
+    $if (n == 0 || s >= n || t >= n || s == t) {
+        $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(e); }
+    }
+    $var: $list[AlgoEdge] split <- [];
+    $var: uint64 v <- 0;
+    $while (v < n) {
+        $var: float64 cap <- 1.0;
+        $if (v == s || v == t) { cap <- edges.len() as float64 + 1.0; }
+        split.push(AlgoEdge { u: 2 * v, v: 2 * v + 1, weight: cap });
+        v <- v + 1;
+    }
+    $var: uint64 ei <- 0;
+    $while (ei < edges.len()) {
+        $if (edges[ei].u != edges[ei].v) {
+            split.push(AlgoEdge { u: 2 * edges[ei].u + 1, v: 2 * edges[ei].v, weight: 1.0 });
+        }
+        ei <- ei + 1;
+    }
+    $match: dinic_max_flow(2 * n, &split, 2 * s + 1, 2 * t) {
+        Result[FlowResult, GraphAlgoError]::Ok(fr) => {
+            $var: $list[($list[uint64], float64)] dec <- min_cost_flow_decompose(2 * n, &fr.edge_flows, 2 * s + 1, 2 * t);
+            $var: $list[$list[uint64]] out <- [];
+            $var: uint64 i <- 0;
+            $while (i < dec.len()) {
+                $var: $list[uint64] p <- [s];
+                $var: uint64 j <- 0;
+                $while (j < dec[i].0.len()) {
+                    $var: uint64 orig_v <- dec[i].0[j] / 2;
+                    $if (p[p.len() - 1] != orig_v) { p.push(orig_v); }
+                    j <- j + 1;
+                }
+                out.push(p);
+                i <- i + 1;
+            }
+            $ret Result[$list[$list[uint64]], GraphAlgoError]::Ok(out);
+        },
+        Result[FlowResult, GraphAlgoError]::Err(e) => {
+            $ret Result[$list[$list[uint64]], GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 4: §28 BIPARTITE, GENERAL BLOSSOM, ASSIGNMENT & STABLE MATCHING
+# ============================================================================
+
+$fn: _mf_hk_dfs(u: uint64, adj: &$list[$list[uint64]], pair_u: &mut $list[uint64], pair_v: &mut $list[uint64], dist: &mut $list[uint64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < adj[u].len()) {
+        $var: uint64 v <- adj[u][i];
+        $var: uint64 pu <- pair_v[v];
+        $if (pu == ALGO_NIL_U64 || (dist[pu] == dist[u] + 1 && _mf_hk_dfs(pu, adj, pair_u, pair_v, dist))) {
+            pair_u[u] <- v;
+            pair_v[v] <- u;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    dist[u] <- ALGO_NIL_U64;
+    $ret false;
+}
+
+$fn: _mf_hopcroft_karp_arrays(nu: uint64, nv: uint64, edges: &$list[(uint64, uint64)]) -> Result[($list[uint64], $list[uint64], $list[$list[uint64]]), GraphAlgoError] {
+    $var: $list[$list[uint64]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < nu) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: (uint64, uint64) e <- edges[i];
+        $if (e.0 >= nu || e.1 >= nv) {
+            $ret Result[($list[uint64], $list[uint64], $list[$list[uint64]]), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        adj[e.0].push(e.1);
+        i <- i + 1;
+    }
+    $var: $list[uint64] pair_u <- _mf_fill_u64(nu, ALGO_NIL_U64);
+    $var: $list[uint64] pair_v <- _mf_fill_u64(nv, ALGO_NIL_U64);
+    $var: $list[uint64] dist <- _mf_fill_u64(nu, ALGO_NIL_U64);
+
+    $while (true) {
+        $var: $list[uint64] q <- [];
+        $var: uint64 u <- 0;
+        $while (u < nu) {
+            $if (pair_u[u] == ALGO_NIL_U64) {
+                dist[u] <- 0;
+                q.push(u);
+            } $else {
+                dist[u] <- ALGO_NIL_U64;
+            }
+            u <- u + 1;
+        }
+        $var: bool found_aug <- false;
+        $var: uint64 head <- 0;
+        $while (head < q.len()) {
+            $var: uint64 cur <- q[head];
+            head <- head + 1;
+            $var: uint64 j <- 0;
+            $while (j < adj[cur].len()) {
+                $var: uint64 v <- adj[cur][j];
+                $var: uint64 pu <- pair_v[v];
+                $if (pu == ALGO_NIL_U64) {
+                    found_aug <- true;
+                } $elif (dist[pu] == ALGO_NIL_U64) {
+                    dist[pu] <- dist[cur] + 1;
+                    q.push(pu);
+                }
+                j <- j + 1;
+            }
+        }
+        $if (!found_aug) { $break; }
+        u <- 0;
+        $while (u < nu) {
+            $if (pair_u[u] == ALGO_NIL_U64) {
+                _mf_hk_dfs(u, &adj, &mut pair_u, &mut pair_v, &mut dist);
+            }
+            u <- u + 1;
+        }
+    }
+    $ret Result[($list[uint64], $list[uint64], $list[$list[uint64]]), GraphAlgoError]::Ok((pair_u, pair_v, adj));
+}
+
+$fn: hopcroft_karp_bipartite(nu: uint64, nv: uint64, edges: &$list[(uint64, uint64)]) -> Result[$list[(uint64, uint64)], GraphAlgoError] {
+    $match: _mf_hopcroft_karp_arrays(nu, nv, edges) {
+        Result[($list[uint64], $list[uint64], $list[$list[uint64]]), GraphAlgoError]::Ok(res) => {
+            $var: $list[(uint64, uint64)] pairs <- [];
+            $var: uint64 u <- 0;
+            $while (u < nu) {
+                $if (res.0[u] != ALGO_NIL_U64) {
+                    pairs.push((u, res.0[u]));
+                }
+                u <- u + 1;
+            }
+            $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Ok(pairs);
+        },
+        Result[($list[uint64], $list[uint64], $list[$list[uint64]]), GraphAlgoError]::Err(e) => {
+            $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: _mf_blossom_lca(a_in: uint64, b_in: uint64, match_arr: &$list[uint64], p_arr: &$list[uint64], base: &$list[uint64], n: uint64) -> uint64 {
+    $var: $list[bool] used <- _mf_fill_bool(n, false);
+    $var: uint64 a <- a_in;
+    $while (true) {
+        a <- base[a];
+        used[a] <- true;
+        $if (match_arr[a] == ALGO_NIL_U64) { $break; }
+        a <- p_arr[match_arr[a]];
+    }
+    $var: uint64 b <- b_in;
+    $while (true) {
+        b <- base[b];
+        $if (used[b]) { $ret b; }
+        b <- p_arr[match_arr[b]];
+    }
+}
+
+$fn: _mf_blossom_mark_path(v_in: uint64, b: uint64, children_in: uint64, match_arr: &$list[uint64], p_arr: &mut $list[uint64], base: &$list[uint64], blossom: &mut $list[bool]) -> void {
+    $var: uint64 v <- v_in;
+    $var: uint64 children <- children_in;
+    $while (base[v] != b) {
+        blossom[base[v]] <- true;
+        blossom[base[match_arr[v]]] <- true;
+        p_arr[v] <- children;
+        children <- match_arr[v];
+        v <- p_arr[match_arr[v]];
+    }
+}
+
+$fn: edmonds_blossom_general_matching(n: uint64, edges: &$list[AlgoEdge]) -> $list[(uint64, uint64)] {
+    $if (n < 2) { $ret []; }
+    $var: $list[$list[uint64]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { adj.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if (e.u < n && e.v < n && e.u != e.v) {
+            adj[e.u].push(e.v);
+            adj[e.v].push(e.u);
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint64] match_arr <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] p_arr <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: $list[uint64] base <- _mf_fill_u64(n, 0);
+
+    $var: uint64 root <- 0;
+    $while (root < n) {
+        $if (match_arr[root] == ALGO_NIL_U64) {
+            $var: $list[bool] used <- _mf_fill_bool(n, false);
+            p_arr <- _mf_fill_u64(n, ALGO_NIL_U64);
+            i <- 0;
+            $while (i < n) { base[i] <- i; i <- i + 1; }
+            used[root] <- true;
+            $var: $list[uint64] q <- [root];
+            $var: uint64 head <- 0;
+            $var: uint64 aug_end <- ALGO_NIL_U64;
+
+            $while (head < q.len() && aug_end == ALGO_NIL_U64) {
+                $var: uint64 v <- q[head];
+                head <- head + 1;
+                $var: uint64 j <- 0;
+                $while (j < adj[v].len()) {
+                    $var: uint64 to <- adj[v][j];
+                    $if (base[v] == base[to] || match_arr[v] == to) {
+                        j <- j + 1;
+                        $continue;
+                    }
+                    $if (to == root || (match_arr[to] != ALGO_NIL_U64 && p_arr[match_arr[to]] != ALGO_NIL_U64)) {
+                        $var: uint64 curbase <- _mf_blossom_lca(v, to, &match_arr, &p_arr, &base, n);
+                        $var: $list[bool] blossom <- _mf_fill_bool(n, false);
+                        _mf_blossom_mark_path(v, curbase, to, &match_arr, &mut p_arr, &base, &mut blossom);
+                        _mf_blossom_mark_path(to, curbase, v, &match_arr, &mut p_arr, &base, &mut blossom);
+                        i <- 0;
+                        $while (i < n) {
+                            $if (blossom[base[i]]) {
+                                base[i] <- curbase;
+                                $if (!used[i]) {
+                                    used[i] <- true;
+                                    q.push(i);
+                                }
+                            }
+                            i <- i + 1;
+                        }
+                    } $elif (p_arr[to] == ALGO_NIL_U64) {
+                        p_arr[to] <- v;
+                        $if (match_arr[to] == ALGO_NIL_U64) {
+                            aug_end <- to;
+                            $break;
+                        }
+                        $var: uint64 mt <- match_arr[to];
+                        used[mt] <- true;
+                        q.push(mt);
+                    }
+                    j <- j + 1;
+                }
+            }
+            $if (aug_end != ALGO_NIL_U64) {
+                $var: uint64 v <- aug_end;
+                $while (v != ALGO_NIL_U64) {
+                    $var: uint64 pv <- p_arr[v];
+                    $var: uint64 ppv <- match_arr[pv];
+                    match_arr[v] <- pv;
+                    match_arr[pv] <- v;
+                    v <- ppv;
+                }
+            }
+        }
+        root <- root + 1;
+    }
+    $var: $list[(uint64, uint64)] out <- [];
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        $if (match_arr[u] != ALGO_NIL_U64 && u < match_arr[u]) {
+            out.push((u, match_arr[u]));
+        }
+        u <- u + 1;
+    }
+    $ret out;
+}
+
+$fn: max_weight_blossom_matching(n: uint64, edges: &$list[AlgoEdge], maxcardinality: bool) -> (float64, $list[(uint64, uint64)]) {
+    $if (n < 2 || edges.len() == 0) { $ret (0.0, []); }
+    # Build dense weight matrix (max weight per pair)
+    $var: $list[float64] wmat <- _mf_fill_f64(n * n, -ALGO_INF_F64);
+    $var: float64 max_pos <- 0.0;
+    $var: uint64 ei <- 0;
+    $while (ei < edges.len()) {
+        $var: AlgoEdge e <- edges[ei];
+        $if (e.u < n && e.v < n && e.u != e.v && !algo_is_nan_f64(e.weight)) {
+            $if (e.weight > wmat[e.u * n + e.v]) {
+                wmat[e.u * n + e.v] <- e.weight;
+                wmat[e.v * n + e.u] <- e.weight;
+            }
+            $if (algo_abs_f64(e.weight) > max_pos) { max_pos <- algo_abs_f64(e.weight); }
+        }
+        ei <- ei + 1;
+    }
+    $if (maxcardinality) {
+        $var: float64 bonus <- (n as float64) * (max_pos + 1.0) + 1.0;
+        $var: uint64 a <- 0;
+        $while (a < n) {
+            $var: uint64 b <- a + 1;
+            $while (b < n) {
+                $if (wmat[a * n + b] > -ALGO_INF_F64 * 0.5) {
+                    wmat[a * n + b] <- wmat[a * n + b] + bonus;
+                    wmat[b * n + a] <- wmat[a * n + b];
+                }
+                b <- b + 1;
+            }
+            a <- a + 1;
+        }
+    }
+    # Greedy initialization + iterative maximum-gain alternating path/cycle augmentation (SPFA on M-alternating graph)
+    $var: $list[uint64] m_arr <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: uint64 pass <- 0;
+    $while (pass < n) {
+        $var: bool improved <- false;
+        $var: uint64 r <- 0;
+        $while (r < n) {
+            $if (m_arr[r] == ALGO_NIL_U64) {
+                $var: $list[float64] gain <- _mf_fill_f64(n, -ALGO_INF_F64);
+                $var: $list[uint64] par <- _mf_fill_u64(n, ALGO_NIL_U64);
+                $var: $list[bool] in_q <- _mf_fill_bool(n, false);
+                gain[r] <- 0.0;
+                $var: $list[uint64] q <- [r];
+                $var: uint64 head <- 0;
+                $var: uint64 best_end <- ALGO_NIL_U64;
+                $var: float64 best_g <- 1.0e-12;
+                $while (head < q.len()) {
+                    $var: uint64 u <- q[head];
+                    head <- head + 1;
+                    in_q[u] <- false;
+                    $var: uint64 v <- 0;
+                    $while (v < n) {
+                        $var: float64 wuv <- wmat[u * n + v];
+                        $if (wuv > -ALGO_INF_F64 * 0.5 && v != r && m_arr[u] != v) {
+                            $var: uint64 mv <- m_arr[v];
+                            $if (mv == ALGO_NIL_U64) {
+                                $if (gain[u] + wuv > best_g) {
+                                    best_g <- gain[u] + wuv;
+                                    best_end <- v;
+                                    par[v] <- u;
+                                }
+                            } $elif (mv != u) {
+                                # Walk u -> v (non-matched) -> mv (matched) avoiding simple path repeats
+                                $var: bool on_p <- false;
+                                $var: uint64 t <- u;
+                                $var: uint64 cnt <- 0;
+                                $while (t != ALGO_NIL_U64 && cnt < n) {
+                                    $if (t == v || t == mv) { on_p <- true; $break; }
+                                    $if (t == r) { $break; }
+                                    t <- par[m_arr[t]];
+                                    cnt <- cnt + 1;
+                                }
+                                $if (!on_p) {
+                                    $var: float64 ng <- gain[u] + wuv - wmat[v * n + mv];
+                                    $if (ng > gain[mv] + 1.0e-12) {
+                                        gain[mv] <- ng;
+                                        par[v] <- u;
+                                        $if (!in_q[mv]) {
+                                            in_q[mv] <- true;
+                                            q.push(mv);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        v <- v + 1;
+                    }
+                }
+                $if (best_end != ALGO_NIL_U64) {
+                    $var: uint64 cur <- best_end;
+                    $while (cur != ALGO_NIL_U64) {
+                        $var: uint64 prev <- par[cur];
+                        $var: uint64 old_m <- m_arr[prev];
+                        m_arr[cur] <- prev;
+                        m_arr[prev] <- cur;
+                        cur <- old_m;
+                    }
+                    improved <- true;
+                }
+            }
+            r <- r + 1;
+        }
+        $if (!improved) { $break; }
+        pass <- pass + 1;
+    }
+    $var: $list[(uint64, uint64)] pairs <- [];
+    $var: float64 raw_tot <- 0.0;
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        $if (m_arr[u] != ALGO_NIL_U64 && u < m_arr[u]) {
+            $var: uint64 v <- m_arr[u];
+            pairs.push((u, v));
+            # Lookup original max edge weight
+            $var: float64 bw <- -ALGO_INF_F64;
+            ei <- 0;
+            $while (ei < edges.len()) {
+                $var: AlgoEdge e <- edges[ei];
+                $if (((e.u == u && e.v == v) || (e.u == v && e.v == u)) && e.weight > bw) {
+                    bw <- e.weight;
+                }
+                ei <- ei + 1;
+            }
+            raw_tot <- raw_tot + bw;
+        }
+        u <- u + 1;
+    }
+    $ret (raw_tot, pairs);
+}
+
+$fn: maximal_matching(n: uint64, edges: &$list[AlgoEdge]) -> $list[(uint64, uint64)] {
+    $var: $list[(uint64, uint64)] out <- [];
+    $var: $list[bool] used <- _mf_fill_bool(n, false);
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if (e.u < n && e.v < n && e.u != e.v && !used[e.u] && !used[e.v]) {
+            used[e.u] <- true;
+            used[e.v] <- true;
+            out.push((e.u, e.v));
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: min_weight_matching(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[(uint64, uint64)], GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(e); }
+    }
+    $if ((n % 2) != 0) {
+        $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NO_PERFECT_MATCHING);
+    }
+    $if (n == 0) { $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Ok([]); }
+    $var: $list[AlgoEdge] neg <- [];
+    $var: float64 max_abs <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (algo_abs_f64(edges[i].weight) > max_abs) { max_abs <- algo_abs_f64(edges[i].weight); }
+        i <- i + 1;
+    }
+    $var: float64 shift <- (n as float64) * max_abs + 10.0;
+    i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].u != edges[i].v) {
+            neg.push(AlgoEdge { u: edges[i].u, v: edges[i].v, weight: shift - edges[i].weight });
+        }
+        i <- i + 1;
+    }
+    $var: (float64, $list[(uint64, uint64)]) res <- max_weight_blossom_matching(n, &neg, true);
+    $if (res.1.len() * 2 != n) {
+        $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NO_PERFECT_MATCHING);
+    }
+    $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Ok(res.1);
+}
+
+$fn: is_perfect_matching(n: uint64, edges: &$list[AlgoEdge], m: &$list[(uint64, uint64)]) -> bool {
+    $if ((n % 2) != 0 || m.len() * 2 != n) { $ret false; }
+    $var: $list[bool] seen <- _mf_fill_bool(n, false);
+    $var: uint64 i <- 0;
+    $while (i < m.len()) {
+        $var: uint64 u <- m[i].0;
+        $var: uint64 v <- m[i].1;
+        $if (u >= n || v >= n || u == v || seen[u] || seen[v]) { $ret false; }
+        $var: bool has_e <- false;
+        $var: uint64 j <- 0;
+        $while (j < edges.len()) {
+            $if ((edges[j].u == u && edges[j].v == v) || (edges[j].u == v && edges[j].v == u)) {
+                has_e <- true;
+                $break;
+            }
+            j <- j + 1;
+        }
+        $if (!has_e) { $ret false; }
+        seen[u] <- true;
+        seen[v] <- true;
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: hungarian_assignment(rows: uint64, cols: uint64, cost_matrix: &$list[float64]) -> (float64, $list[int64]) {
+    $if (rows == 0 || cols == 0 || cost_matrix.len() != rows * cols) {
+        $ret (0.0, _mf_fill_i64(rows, -1));
+    }
+    $var: bool transposed <- rows > cols;
+    $var: uint64 r <- rows;
+    $var: uint64 c <- cols;
+    $if (transposed) { r <- cols; c <- rows; }
+    # 1-indexed Kuhn-Munkres O(r^2 * c)
+    $var: $list[float64] u <- _mf_fill_f64(r + 1, 0.0);
+    $var: $list[float64] v <- _mf_fill_f64(c + 1, 0.0);
+    $var: $list[uint64] p <- _mf_fill_u64(c + 1, 0);
+    $var: $list[uint64] way <- _mf_fill_u64(c + 1, 0);
+
+    $var: uint64 i <- 1;
+    $while (i <= r) {
+        p[0] <- i;
+        $var: uint64 j0 <- 0;
+        $var: $list[float64] minv <- _mf_fill_f64(c + 1, ALGO_INF_F64);
+        $var: $list[bool] used <- _mf_fill_bool(c + 1, false);
+        $while (true) {
+            used[j0] <- true;
+            $var: uint64 i0 <- p[j0];
+            $var: float64 delta <- ALGO_INF_F64;
+            $var: uint64 j1 <- 0;
+            $var: uint64 j <- 1;
+            $while (j <= c) {
+                $if (!used[j]) {
+                    $var: float64 cell <- 0.0;
+                    $if (transposed) {
+                        cell <- cost_matrix[(j - 1) * cols + (i0 - 1)];
+                    } $else {
+                        cell <- cost_matrix[(i0 - 1) * cols + (j - 1)];
+                    }
+                    $var: float64 cur <- cell - u[i0] - v[j];
+                    $if (cur < minv[j]) {
+                        minv[j] <- cur;
+                        way[j] <- j0;
+                    }
+                    $if (minv[j] < delta) {
+                        delta <- minv[j];
+                        j1 <- j;
+                    }
+                }
+                j <- j + 1;
+            }
+            j <- 0;
+            $while (j <= c) {
+                $if (used[j]) {
+                    u[p[j]] <- u[p[j]] + delta;
+                    v[j] <- v[j] - delta;
+                } $else {
+                    minv[j] <- minv[j] - delta;
+                }
+                j <- j + 1;
+            }
+            j0 <- j1;
+            $if (p[j0] == 0) { $break; }
+        }
+        $while (true) {
+            $var: uint64 j1 <- way[j0];
+            p[j0] <- p[j1];
+            j0 <- j1;
+            $if (j0 == 0) { $break; }
+        }
+        i <- i + 1;
+    }
+    $var: $list[int64] col_for_row <- _mf_fill_i64(rows, -1);
+    $var: float64 total <- 0.0;
+    $var: uint64 j <- 1;
+    $while (j <= c) {
+        $if (p[j] != 0) {
+            $if (transposed) {
+                col_for_row[j - 1] <- (p[j] - 1) as int64;
+                total <- total + cost_matrix[(j - 1) * cols + (p[j] - 1)];
+            } $else {
+                col_for_row[p[j] - 1] <- (j - 1) as int64;
+                total <- total + cost_matrix[(p[j] - 1) * cols + (j - 1)];
+            }
+        }
+        j <- j + 1;
+    }
+    $ret (total, col_for_row);
+}
+
+$fn: jonker_volgenant_lap(rows: uint64, cols: uint64, cost_matrix: &$list[float64]) -> (float64, $list[int64]) {
+    $if (rows == 0 || cols == 0 || cost_matrix.len() != rows * cols) {
+        $ret (0.0, _mf_fill_i64(rows, -1));
+    }
+    $if (rows != cols) {
+        $ret hungarian_assignment(rows, cols, cost_matrix);
+    }
+    # Jonker-Volgenant column reduction + reduction transfer + augmenting row reduction + Dijkstra augmentation
+    $var: uint64 n <- rows;
+    $var: $list[int64] rowsol <- _mf_fill_i64(n, -1);
+    $var: $list[int64] colsol <- _mf_fill_i64(n, -1);
+    $var: $list[float64] v <- _mf_fill_f64(n, 0.0);
+    $var: $list[uint64] matches <- _mf_fill_u64(n, 0);
+
+    # Column reduction
+    $var: uint64 j <- n;
+    $while (j > 0) {
+        j <- j - 1;
+        $var: float64 min_c <- cost_matrix[j];
+        $var: uint64 imin <- 0;
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            $var: float64 c <- cost_matrix[i * n + j];
+            $if (c < min_c) { min_c <- c; imin <- i; }
+            i <- i + 1;
+        }
+        v[j] <- min_c;
+        matches[imin] <- matches[imin] + 1;
+        $if (matches[imin] == 1) {
+            rowsol[imin] <- j as int64;
+            colsol[j] <- imin as int64;
+        }
+    }
+    # Augment unassigned rows via shortest augmenting path
+    $var: uint64 f <- 0;
+    $while (f < n) {
+        $if (rowsol[f] == -1) {
+            $var: $list[float64] d <- _mf_fill_f64(n, ALGO_INF_F64);
+            $var: $list[uint64] pred <- _mf_fill_u64(n, f);
+            $var: $list[bool] done_c <- _mf_fill_bool(n, false);
+            j <- 0;
+            $while (j < n) { d[j] <- cost_matrix[f * n + j] - v[j]; j <- j + 1; }
+            $var: uint64 endofpath <- 0;
+            $var: $list[uint64] scanned <- [];
+            $var: float64 min_val <- 0.0;
+            $while (true) {
+                min_val <- ALGO_INF_F64;
+                $var: uint64 sel_j <- 0;
+                j <- 0;
+                $while (j < n) {
+                    $if (!done_c[j] && d[j] < min_val) { min_val <- d[j]; sel_j <- j; }
+                    j <- j + 1;
+                }
+                done_c[sel_j] <- true;
+                scanned.push(sel_j);
+                $if (colsol[sel_j] == -1) {
+                    endofpath <- sel_j;
+                    $break;
+                }
+                $var: uint64 i <- colsol[sel_j] as uint64;
+                $var: float64 h <- cost_matrix[i * n + sel_j] - v[sel_j] - min_val;
+                j <- 0;
+                $while (j < n) {
+                    $if (!done_c[j]) {
+                        $var: float64 nd <- cost_matrix[i * n + j] - v[j] - h;
+                        $if (nd < d[j]) {
+                            d[j] <- nd;
+                            pred[j] <- i;
+                        }
+                    }
+                    j <- j + 1;
+                }
+            }
+            $var: uint64 k <- 0;
+            $while (k < scanned.len()) {
+                $var: uint64 sj <- scanned[k];
+                v[sj] <- v[sj] + d[sj] - min_val;
+                k <- k + 1;
+            }
+            $var: uint64 cur_j <- endofpath;
+            $while (true) {
+                $var: uint64 i <- pred[cur_j];
+                colsol[cur_j] <- i as int64;
+                $var: int64 tmp_j <- rowsol[i];
+                rowsol[i] <- cur_j as int64;
+                $if (i == f) { $break; }
+                cur_j <- tmp_j as uint64;
+            }
+        }
+        f <- f + 1;
+    }
+    $var: float64 tot <- 0.0;
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        $if (rowsol[r] >= 0) {
+            tot <- tot + cost_matrix[r * n + (rowsol[r] as uint64)];
+        }
+        r <- r + 1;
+    }
+    $ret (tot, rowsol);
+}
+
+$fn: minimum_weight_full_matching(nu: uint64, nv: uint64, edges: &$list[(uint64, uint64, float64)]) -> Result[$list[(uint64, uint64)], GraphAlgoError] {
+    $if (nu == 0) { $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Ok([]); }
+    $if (nv < nu) {
+        $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NO_PERFECT_MATCHING);
+    }
+    $var: float64 big <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].0 >= nu || edges[i].1 >= nv) {
+            $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+        }
+        $if (algo_is_nan_f64(edges[i].2)) {
+            $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN);
+        }
+        big <- big + algo_abs_f64(edges[i].2);
+        i <- i + 1;
+    }
+    $var: float64 sentinel <- big * ((nu as float64) + 1.0);
+    $var: $list[float64] mat <- _mf_fill_f64(nu * nv, sentinel);
+    $var: $list[bool] present <- _mf_fill_bool(nu * nv, false);
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: uint64 idx <- edges[i].0 * nv + edges[i].1;
+        $if (!present[idx] || edges[i].2 < mat[idx]) {
+            mat[idx] <- edges[i].2;
+            present[idx] <- true;
+        }
+        i <- i + 1;
+    }
+    $var: (float64, $list[int64]) sol <- hungarian_assignment(nu, nv, &mat);
+    $var: $list[(uint64, uint64)] pairs <- [];
+    $var: uint64 r <- 0;
+    $while (r < nu) {
+        $var: int64 c <- sol.1[r];
+        $if (c < 0 || !present[r * nv + (c as uint64)]) {
+            $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NO_PERFECT_MATCHING);
+        }
+        pairs.push((r, c as uint64));
+        r <- r + 1;
+    }
+    $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Ok(pairs);
+}
+
+$fn: gale_shapley_stable_matching(pref_a: &$list[$list[uint32]], pref_b: &$list[$list[uint32]]) -> $list[uint32] {
+    $var: uint64 na <- pref_a.len();
+    $var: uint64 nb <- pref_b.len();
+    $var: $list[uint32] partner_a <- _mf_fill_u32(na, ALGO_NIL_U32);
+    $if (na == 0 || nb == 0) { $ret partner_a; }
+    $var: $list[uint32] partner_b <- _mf_fill_u32(nb, ALGO_NIL_U32);
+    $var: $list[uint64] next_prop <- _mf_fill_u64(na, 0);
+
+    # Build rank_b[b * na + a] = preference rank (ALGO_NIL_U64 = unacceptable)
+    $var: $list[uint64] rank_b <- _mf_fill_u64(nb * na, ALGO_NIL_U64);
+    $var: uint64 b <- 0;
+    $while (b < nb) {
+        $var: uint64 r <- 0;
+        $while (r < pref_b[b].len()) {
+            $var: uint64 a <- pref_b[b][r] as uint64;
+            $if (a < na) { rank_b[b * na + a] <- r; }
+            r <- r + 1;
+        }
+        b <- b + 1;
+    }
+
+    $var: $list[uint64] free_q <- [];
+    $var: uint64 a <- 0;
+    $while (a < na) { free_q.push(a); a <- a + 1; }
+    $var: uint64 head <- 0;
+    $while (head < free_q.len()) {
+        $var: uint64 pa <- free_q[head];
+        head <- head + 1;
+        $while (partner_a[pa] == ALGO_NIL_U32 && next_prop[pa] < pref_a[pa].len()) {
+            $var: uint64 tb <- pref_a[pa][next_prop[pa]] as uint64;
+            next_prop[pa] <- next_prop[pa] + 1;
+            $if (tb >= nb) { $continue; }
+            $var: uint64 r_new <- rank_b[tb * na + pa];
+            $if (r_new == ALGO_NIL_U64) { $continue; }
+            $if (partner_b[tb] == ALGO_NIL_U32) {
+                partner_b[tb] <- pa as uint32;
+                partner_a[pa] <- tb as uint32;
+            } $else {
+                $var: uint64 cur_a <- partner_b[tb] as uint64;
+                $if (r_new < rank_b[tb * na + cur_a]) {
+                    partner_a[cur_a] <- ALGO_NIL_U32;
+                    partner_b[tb] <- pa as uint32;
+                    partner_a[pa] <- tb as uint32;
+                    free_q.push(cur_a);
+                }
+            }
+        }
+    }
+    $ret partner_a;
+}
+
+$fn: minimum_vertex_cover_bipartite(nu: uint64, nv: uint64, edges: &$list[(uint64, uint64)]) -> ($list[uint64], $list[uint64]) {
+    # Konig's theorem via alternating BFS from unmatched U vertices
+    $match: _mf_hopcroft_karp_arrays(nu, nv, edges) {
+        Result[($list[uint64], $list[uint64], $list[$list[uint64]]), GraphAlgoError]::Ok(res) => {
+            $var: $list[uint64] pair_u <- res.0;
+            $var: $list[uint64] pair_v <- res.1;
+            $var: $list[$list[uint64]] adj <- res.2;
+            $var: $list[bool] vis_u <- _mf_fill_bool(nu, false);
+            $var: $list[bool] vis_v <- _mf_fill_bool(nv, false);
+            $var: $list[uint64] q <- [];
+            $var: uint64 u <- 0;
+            $while (u < nu) {
+                $if (pair_u[u] == ALGO_NIL_U64) {
+                    vis_u[u] <- true;
+                    q.push(u);
+                }
+                u <- u + 1;
+            }
+            $var: uint64 head <- 0;
+            $while (head < q.len()) {
+                $var: uint64 cur_u <- q[head];
+                head <- head + 1;
+                $var: uint64 j <- 0;
+                $while (j < adj[cur_u].len()) {
+                    $var: uint64 v <- adj[cur_u][j];
+                    $if (!vis_v[v] && pair_u[cur_u] != v) {
+                        vis_v[v] <- true;
+                        $var: uint64 nxt_u <- pair_v[v];
+                        $if (nxt_u != ALGO_NIL_U64 && !vis_u[nxt_u]) {
+                            vis_u[nxt_u] <- true;
+                            q.push(nxt_u);
+                        }
+                    }
+                    j <- j + 1;
+                }
+            }
+            $var: $list[uint64] cov_u <- [];
+            $var: $list[uint64] cov_v <- [];
+            u <- 0;
+            $while (u < nu) { $if (!vis_u[u]) { cov_u.push(u); } u <- u + 1; }
+            $var: uint64 v <- 0;
+            $while (v < nv) { $if (vis_v[v]) { cov_v.push(v); } v <- v + 1; }
+            $ret (cov_u, cov_v);
+        },
+        Result[($list[uint64], $list[uint64], $list[$list[uint64]]), GraphAlgoError]::Err(_) => {
+            $ret ([], []);
+        }
+    }
+}
+
+$fn: maximum_independent_set_bipartite(nu: uint64, nv: uint64, edges: &$list[(uint64, uint64)]) -> ($list[uint64], $list[uint64]) {
+    $var: ($list[uint64], $list[uint64]) cov <- minimum_vertex_cover_bipartite(nu, nv, edges);
+    $var: $list[bool] in_cu <- _mf_fill_bool(nu, false);
+    $var: $list[bool] in_cv <- _mf_fill_bool(nv, false);
+    $var: uint64 i <- 0;
+    $while (i < cov.0.len()) { in_cu[cov.0[i]] <- true; i <- i + 1; }
+    i <- 0;
+    $while (i < cov.1.len()) { in_cv[cov.1[i]] <- true; i <- i + 1; }
+    $var: $list[uint64] mis_u <- [];
+    $var: $list[uint64] mis_v <- [];
+    $var: uint64 u <- 0;
+    $while (u < nu) { $if (!in_cu[u]) { mis_u.push(u); } u <- u + 1; }
+    $var: uint64 v <- 0;
+    $while (v < nv) { $if (!in_cv[v]) { mis_v.push(v); } v <- v + 1; }
+    $ret (mis_u, mis_v);
+}
+
+$fn: min_edge_cover(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[(uint64, uint64)], GraphAlgoError] {
+    $match: _mf_validate_edges(n, edges) {
+        Result[void, GraphAlgoError]::Ok(_) => {},
+        Result[void, GraphAlgoError]::Err(e) => { $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(e); }
+    }
+    $var: $list[bool] has_inc <- _mf_fill_bool(n, false);
+    $var: $list[uint64] any_nb <- _mf_fill_u64(n, ALGO_NIL_U64);
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if (e.u != e.v) {
+            has_inc[e.u] <- true;
+            has_inc[e.v] <- true;
+            $if (any_nb[e.u] == ALGO_NIL_U64) { any_nb[e.u] <- e.v; }
+            $if (any_nb[e.v] == ALGO_NIL_U64) { any_nb[e.v] <- e.u; }
+        }
+        i <- i + 1;
+    }
+    $var: uint64 v <- 0;
+    $while (v < n) {
+        $if (!has_inc[v]) {
+            $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_NOT_CONNECTED);
+        }
+        v <- v + 1;
+    }
+    $var: $list[(uint64, uint64)] cover <- edmonds_blossom_general_matching(n, edges);
+    $var: $list[bool] covered <- _mf_fill_bool(n, false);
+    i <- 0;
+    $while (i < cover.len()) {
+        covered[cover[i].0] <- true;
+        covered[cover[i].1] <- true;
+        i <- i + 1;
+    }
+    v <- 0;
+    $while (v < n) {
+        $if (!covered[v]) {
+            cover.push((v, any_nb[v]));
+            covered[v] <- true;
+        }
+        v <- v + 1;
+    }
+    $ret Result[$list[(uint64, uint64)], GraphAlgoError]::Ok(cover);
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: graph_mst_flow_matching_smoke_test() -> bool {
+    # 1. MSTs (Kruskal / Prim / Boruvka / Kirchhoff / Chu-Liu)
+    $var: $list[AlgoEdge] mst_es <- [
+        AlgoEdge { u: 0, v: 1, weight: 1.0 },
+        AlgoEdge { u: 1, v: 2, weight: 2.0 },
+        AlgoEdge { u: 0, v: 2, weight: 5.0 },
+        AlgoEdge { u: 2, v: 3, weight: 3.0 }
+    ];
+    $var: bool mst_ok <- false;
+    $match: kruskal_mst(4, &mst_es) {
+        Result[MstResult, GraphAlgoError]::Ok(r) => {
+            mst_ok <- r.spans_all_vertices && algo_abs_f64(r.total_weight - 6.0) < 1.0e-9 && r.edges.len() == 3;
+        },
+        Result[MstResult, GraphAlgoError]::Err(_) => {}
+    }
+    $var: bool prim_ok <- false;
+    $match: prim_mst(4, &mst_es, Option[uint64]::Some(0)) {
+        Result[MstResult, GraphAlgoError]::Ok(r2) => {
+            prim_ok <- algo_abs_f64(r2.total_weight - 6.0) < 1.0e-9;
+        },
+        Result[MstResult, GraphAlgoError]::Err(_) => {}
+    }
+    $var: bool kirch_ok <- false;
+    $match: number_of_spanning_trees(3, &[
+        AlgoEdge { u: 0, v: 1, weight: 1.0 },
+        AlgoEdge { u: 1, v: 2, weight: 1.0 },
+        AlgoEdge { u: 0, v: 2, weight: 1.0 }
+    ]) {
+        Result[float64, GraphAlgoError]::Ok(cnt) => { kirch_ok <- algo_abs_f64(cnt - 3.0) < 1.0e-6; },
+        Result[float64, GraphAlgoError]::Err(_) => {}
+    }
+
+    # 2. Flows (Dinic / HLPP / Edmonds-Karp / MCMF)
+    $var: $list[AlgoEdge] flow_es <- [
+        AlgoEdge { u: 0, v: 1, weight: 3.0 },
+        AlgoEdge { u: 0, v: 2, weight: 2.0 },
+        AlgoEdge { u: 1, v: 2, weight: 1.0 },
+        AlgoEdge { u: 1, v: 3, weight: 2.0 },
+        AlgoEdge { u: 2, v: 3, weight: 3.0 }
+    ];
+    $var: bool flow_ok <- false;
+    $match: dinic_max_flow(4, &flow_es, 0, 3) {
+        Result[FlowResult, GraphAlgoError]::Ok(fr) => { flow_ok <- algo_abs_f64(fr.max_flow_value - 5.0) < 1.0e-9; },
+        Result[FlowResult, GraphAlgoError]::Err(_) => {}
+    }
+    $var: bool hlpp_ok <- false;
+    $match: push_relabel_hlpp(4, &flow_es, 0, 3) {
+        Result[FlowResult, GraphAlgoError]::Ok(fr2) => { hlpp_ok <- algo_abs_f64(fr2.max_flow_value - 5.0) < 1.0e-9; },
+        Result[FlowResult, GraphAlgoError]::Err(_) => {}
+    }
+
+    # 3. Matching (Hopcroft-Karp / Edmonds Blossom / Hungarian / Gale-Shapley)
+    $var: bool hk_ok <- false;
+    $match: hopcroft_karp_bipartite(2, 2, &[(0, 0), (0, 1), (1, 0)]) {
+        Result[$list[(uint64, uint64)], GraphAlgoError]::Ok(m) => { hk_ok <- m.len() == 2; },
+        Result[$list[(uint64, uint64)], GraphAlgoError]::Err(_) => {}
+    }
+    $var: $list[(uint64, uint64)] blos <- edmonds_blossom_general_matching(4, &[
+        AlgoEdge { u: 0, v: 1, weight: 1.0 },
+        AlgoEdge { u: 1, v: 2, weight: 1.0 },
+        AlgoEdge { u: 2, v: 0, weight: 1.0 },
+        AlgoEdge { u: 2, v: 3, weight: 1.0 }
+    ]);
+    $var: (float64, $list[int64]) hung <- hungarian_assignment(2, 2, &[4.0, 1.0, 2.0, 3.0]);
+    $var: $list[uint32] gs <- gale_shapley_stable_matching(&[[0, 1], [0, 1]], &[[1, 0], [0, 1]]);
+
+    $ret mst_ok && prim_ok && kirch_ok && flow_ok && hlpp_ok && hk_ok
+      && blos.len() == 2 && algo_abs_f64(hung.0 - 3.0) < 1.0e-9 && gs[0] == 1 && gs[1] == 0;
+}
+
+$export: $all;

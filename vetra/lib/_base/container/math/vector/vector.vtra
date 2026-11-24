@@ -1,0 +1,496 @@
+$lang: 6;
+# ============================================================================
+# VETRA ALGEBRAIC VECTOR CONTAINER ($vec) LIBRARY (vector.vtra)
+# Master Spec: /root/projects/Vetra/docs/conventions/containers-vector,matrix,tensor-and-polynomials.md
+# Registry   : vetra/lookups/errors.vrg (E9101..E9109 legacy + E9110..E9121 ContainerAlgebraError)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
+# ============================================================================
+
+# ============================================================================
+# SECTION 1: SHARED DIAGNOSTICS & ERROR HANDLING (E9101..E9121, §8)
+# ============================================================================
+
+$const: uint32 VEC_CACHE_LINE_BYTES      <- 64;
+$const: uint64 VEC_ASYNC_DISPATCH_THRESH <- 4096;
+$const: float64 VEC_EPS_F64              <- 0.0000000000000002220446049250313;
+
+# Reserved legacy set E9101..E9109 (struct-style, codes kept verbatim)
+$struct: LinAlgCoreCode {
+    code: uint32,
+    error_id: str,
+    symbol: str
+}
+
+$const: uint32 ERR_VEC_DIM_MISMATCH              <- 9101;
+$const: uint32 ERR_MAT_NON_CONFORMABLE           <- 9102;
+$const: uint32 ERR_MAT_NON_SQUARE                <- 9103;
+$const: uint32 ERR_MAT_SINGULAR                  <- 9104;
+$const: uint32 ERR_MAT_NON_POSITIVE_DEFINITE     <- 9105;
+$const: uint32 ERR_TENSOR_RANK_MISMATCH          <- 9106;
+$const: uint32 ERR_TENSOR_BROADCAST_INCOMPATIBLE <- 9107;
+$const: uint32 ERR_POLY_ZERO_DIVISOR             <- 9108;
+$const: uint32 ERR_CROSS_PROD_INVALID_DIM        <- 9109;
+
+# New symbolic members: enum slot E9110..E9199 (registered in errors.vrg)
+@error_band("E9110..E9199")
+$enum: ContainerAlgebraError : uint16 {
+    ERR_VEC_ZERO_NORM                = 9110,
+    ERR_MAT_ILL_CONDITIONED          = 9111,
+    ERR_MAT_NOT_CONVERGED            = 9112,
+    ERR_TENSOR_VIEW_OUT_OF_BOUNDS    = 9113,
+    ERR_TENSOR_RESHAPE_SIZE_MISMATCH = 9114,
+    ERR_TENSOR_AXIS_OUT_OF_RANGE     = 9115,
+    ERR_TENSOR_DTYPE_UNSUPPORTED     = 9116,
+    ERR_POLY_DEGREE_OVERFLOW         = 9117,
+    ERR_POLY_ROOTS_NOT_CONVERGED     = 9118,
+    ERR_MAT_NOT_SYMMETRIC            = 9119,
+    ERR_ARG_OUT_OF_DOMAIN            = 9120,
+    ERR_MAT_RANK_DEFICIENT           = 9121
+}
+
+# Umbrella error of every fallible operation across $vec, $mat, $tensor, $poly
+$struct: AlgebraFailure {
+    is_core: bool,
+    code: uint32,
+    symbol: str,
+    detail: str
+}
+
+$fn: algebra_err_core(code: uint32, sym: str, detail: str) -> AlgebraFailure {
+    $ret AlgebraFailure { is_core: true, code: code, symbol: sym, detail: detail };
+}
+
+$fn: algebra_err_ext(err: ContainerAlgebraError, detail: str) -> AlgebraFailure {
+    $var: uint32 c <- err as uint32;
+    $ret AlgebraFailure { is_core: false, code: c, symbol: "ContainerAlgebraError", detail: detail };
+}
+
+# ============================================================================
+# SECTION 2: DETERMINISTIC NUMERIC HELPERS (PAIRWISE TREE, KAHAN, SQRT)
+# ============================================================================
+
+$fn: _vec_abs(x: float64) -> float64 {
+    $if (x < 0.0) { $ret -x; }
+    $ret x;
+}
+
+$fn: _vec_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 48) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (_vec_abs(nxt - g) <= 1.0e-15 * nxt) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+# Fixed pairwise tree reduction for bit-identical determinism (§2.3)
+$fn: _pairwise_sum(xs: &$list[float64], lo: uint64, hi: uint64) -> float64 {
+    $var: uint64 n <- hi - lo;
+    $if (n == 0) { $ret 0.0; }
+    $if (n == 1) { $ret xs[lo]; }
+    $if (n <= 8) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- lo;
+        $while (i < hi) { acc <- acc + xs[i]; i <- i + 1; }
+        $ret acc;
+    }
+    $var: uint64 mid <- lo + (n / 2);
+    $ret _pairwise_sum(xs, lo, mid) + _pairwise_sum(xs, mid, hi);
+}
+
+# ============================================================================
+# SECTION 3: ALGEBRAIC VECTOR CONTAINER ($cls: VecF64)
+# ============================================================================
+
+$cls: ($name <- "VecF64") {
+    $var: $list[float64] data;
+
+    # --- Factories (§2.1, §2.3) ---
+    $mtd: from_list(xs: $list[float64]) -> VecF64 {
+        $ret VecF64 { data: xs };
+    }
+
+    $mtd: full(n: uint64, val: float64) -> VecF64 {
+        $var: $list[float64] d <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { d.push(val); i <- i + 1; }
+        $ret VecF64 { data: d };
+    }
+
+    $mtd: zeros(n: uint64) -> VecF64 { $ret VecF64::full(n, 0.0); }
+    $mtd: ones(n: uint64) -> VecF64  { $ret VecF64::full(n, 1.0); }
+
+    $mtd: unit_basis(n: uint64, k: uint64) -> Result[VecF64, AlgebraFailure] {
+        $if (k >= n) {
+            $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "unit_basis index out of range"));
+        }
+        $var: VecF64 v <- VecF64::zeros(n);
+        v.data[k] <- 1.0;
+        $ret Result[VecF64, AlgebraFailure]::Ok(v);
+    }
+
+    $mtd: linspace(a: float64, b: float64, n: uint64) -> VecF64 {
+        $var: $list[float64] d <- [];
+        $if (n == 0) { $ret VecF64 { data: d }; }
+        $if (n == 1) { d.push(a); $ret VecF64 { data: d }; }
+        $var: float64 step <- (b - a) / ((n - 1) as float64);
+        $var: uint64 i <- 0;
+        $while (i + 1 < n) {
+            d.push(a + (i as float64) * step);
+            i <- i + 1;
+        }
+        d.push(b);
+        $ret VecF64 { data: d };
+    }
+
+    $mtd: range(a: float64, b: float64, step: float64) -> Result[VecF64, AlgebraFailure] {
+        $if (step == 0.0) {
+            $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_ARG_OUT_OF_DOMAIN, "range step cannot be 0"));
+        }
+        $var: $list[float64] d <- [];
+        $var: float64 cur <- a;
+        $if (step > 0.0) {
+            $while (cur < b) { d.push(cur); cur <- cur + step; }
+        } $else {
+            $while (cur > b) { d.push(cur); cur <- cur + step; }
+        }
+        $ret Result[VecF64, AlgebraFailure]::Ok(VecF64 { data: d });
+    }
+
+    $mtd: len() -> uint64 { $ret this.data.len(); }
+    $mtd: is_empty() -> bool { $ret this.data.len() == 0; }
+    $mtd: get(i: uint64) -> float64 { $ret this.data[i]; }
+    $mtd: set(i: uint64, val: float64) -> void { this.data[i] <- val; }
+    $mtd: push(val: float64) -> void { this.data.push(val); }
+
+    $mtd: clone() -> VecF64 {
+        $var: $list[float64] c <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { c.push(this.data[i]); i <- i + 1; }
+        $ret VecF64 { data: c };
+    }
+
+    # --- Algebraic Operations (§2.2) ---
+    $mtd: add(other: &VecF64) -> Result[VecF64, AlgebraFailure] {
+        $if (this.data.len() != other.data.len()) {
+            $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "vector lengths differ in add"));
+        }
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { out.push(this.data[i] + other.data[i]); i <- i + 1; }
+        $ret Result[VecF64, AlgebraFailure]::Ok(VecF64 { data: out });
+    }
+
+    $mtd: sub(other: &VecF64) -> Result[VecF64, AlgebraFailure] {
+        $if (this.data.len() != other.data.len()) {
+            $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "vector lengths differ in sub"));
+        }
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { out.push(this.data[i] - other.data[i]); i <- i + 1; }
+        $ret Result[VecF64, AlgebraFailure]::Ok(VecF64 { data: out });
+    }
+
+    $mtd: scale(alpha: float64) -> VecF64 {
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { out.push(this.data[i] * alpha); i <- i + 1; }
+        $ret VecF64 { data: out };
+    }
+
+    $mtd: neg() -> VecF64 { $ret this.scale(-1.0); }
+
+    # BLAS ?axpy in-place: this += alpha * x
+    $mtd: axpy(alpha: float64, x: &VecF64) -> Result[bool, AlgebraFailure] {
+        $if (this.data.len() != x.data.len()) {
+            $ret Result[bool, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "axpy length mismatch"));
+        }
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) {
+            this.data[i] <- this.data[i] + alpha * x.data[i];
+            i <- i + 1;
+        }
+        $ret Result[bool, AlgebraFailure]::Ok(true);
+    }
+
+    # Elementwise Hadamard product (@* / $elemul)
+    $mtd: hadamard(other: &VecF64) -> Result[VecF64, AlgebraFailure] {
+        $if (this.data.len() != other.data.len()) {
+            $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "hadamard length mismatch"));
+        }
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { out.push(this.data[i] * other.data[i]); i <- i + 1; }
+        $ret Result[VecF64, AlgebraFailure]::Ok(VecF64 { data: out });
+    }
+
+    # Inner / Dot product (*@ / $dotprod) with deterministic pairwise tree
+    $mtd: dot(other: &VecF64) -> Result[float64, AlgebraFailure] {
+        $if (this.data.len() != other.data.len()) {
+            $ret Result[float64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "dot length mismatch"));
+        }
+        $var: $list[float64] prods <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { prods.push(this.data[i] * other.data[i]); i <- i + 1; }
+        $ret Result[float64, AlgebraFailure]::Ok(_pairwise_sum(&prods, 0, prods.len()));
+    }
+
+    # Cross product (%* / $cross) strictly for R^3 and R^7 (E9109 otherwise)
+    $mtd: cross(other: &VecF64) -> Result[VecF64, AlgebraFailure] {
+        $var: uint64 n <- this.data.len();
+        $if (n != other.data.len()) {
+            $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_core(ERR_VEC_DIM_MISMATCH, "ERR_VEC_DIM_MISMATCH", "cross length mismatch"));
+        }
+        $if (n == 3) {
+            $var: float64 u0 <- this.data[0]; $var: float64 u1 <- this.data[1]; $var: float64 u2 <- this.data[2];
+            $var: float64 v0 <- other.data[0]; $var: float64 v1 <- other.data[1]; $var: float64 v2 <- other.data[2];
+            $ret Result[VecF64, AlgebraFailure]::Ok(VecF64 {
+                data: [u1 * v2 - u2 * v1, u2 * v0 - u0 * v2, u0 * v1 - u1 * v0]
+            });
+        }
+        $if (n == 7) {
+            $var: $list[float64] u <- this.data;
+            $var: $list[float64] v <- other.data;
+            $ret Result[VecF64, AlgebraFailure]::Ok(VecF64 {
+                data: [
+                    u[1] * v[3] - u[3] * v[1] + u[2] * v[6] - u[6] * v[2] + u[4] * v[5] - u[5] * v[4],
+                    u[2] * v[4] - u[4] * v[2] + u[3] * v[0] - u[0] * v[3] + u[5] * v[6] - u[6] * v[5],
+                    u[3] * v[5] - u[5] * v[3] + u[4] * v[1] - u[1] * v[4] + u[6] * v[0] - u[0] * v[6],
+                    u[4] * v[6] - u[6] * v[4] + u[5] * v[2] - u[2] * v[5] + u[0] * v[1] - u[1] * v[0],
+                    u[5] * v[0] - u[0] * v[5] + u[6] * v[3] - u[3] * v[6] + u[1] * v[2] - u[2] * v[1],
+                    u[6] * v[1] - u[1] * v[6] + u[0] * v[4] - u[4] * v[0] + u[2] * v[3] - u[3] * v[2],
+                    u[0] * v[2] - u[2] * v[0] + u[1] * v[5] - u[5] * v[1] + u[3] * v[4] - u[4] * v[3]
+                ]
+            });
+        }
+        $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_core(ERR_CROSS_PROD_INVALID_DIM, "ERR_CROSS_PROD_INVALID_DIM", "cross product defined only for R^3 and R^7"));
+    }
+
+    # --- Norms, Normalization & Geometric Projections (§2.2.6, §2.3) ---
+    $mtd: norm_l1() -> float64 {
+        $var: $list[float64] abs_v <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { abs_v.push(_vec_abs(this.data[i])); i <- i + 1; }
+        $ret _pairwise_sum(&abs_v, 0, abs_v.len());
+    }
+
+    $mtd: norm_inf() -> float64 {
+        $var: float64 m <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) {
+            $var: float64 a <- _vec_abs(this.data[i]);
+            $if (a > m) { m <- a; }
+            i <- i + 1;
+        }
+        $ret m;
+    }
+
+    # Overflow-safe scaled Euclidean L2 norm (§2.3)
+    $mtd: norm() -> float64 {
+        $var: float64 scale <- this.norm_inf();
+        $if (scale == 0.0) { $ret 0.0; }
+        $var: $list[float64] sq <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) {
+            $var: float64 r <- this.data[i] / scale;
+            sq.push(r * r);
+            i <- i + 1;
+        }
+        $ret scale * _vec_sqrt(_pairwise_sum(&sq, 0, sq.len()));
+    }
+
+    $mtd: normalized() -> Result[VecF64, AlgebraFailure] {
+        $var: float64 n <- this.norm();
+        $if (n == 0.0) {
+            $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_VEC_ZERO_NORM, "cannot normalize zero vector"));
+        }
+        $ret Result[VecF64, AlgebraFailure]::Ok(this.scale(1.0 / n));
+    }
+
+    $mtd: project_onto(v: &VecF64) -> Result[VecF64, AlgebraFailure] {
+        $match: v.dot(v) {
+            Result[float64, AlgebraFailure]::Err(e) => { $ret Result[VecF64, AlgebraFailure]::Err(e); },
+            Result[float64, AlgebraFailure]::Ok(vv) => {
+                $if (vv == 0.0) {
+                    $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_VEC_ZERO_NORM, "project_onto zero vector"));
+                }
+                $match: this.dot(v) {
+                    Result[float64, AlgebraFailure]::Err(e2) => { $ret Result[VecF64, AlgebraFailure]::Err(e2); },
+                    Result[float64, AlgebraFailure]::Ok(uv) => {
+                        $ret Result[VecF64, AlgebraFailure]::Ok(v.scale(uv / vv));
+                    }
+                }
+            }
+        }
+    }
+
+    $mtd: reject_from(v: &VecF64) -> Result[VecF64, AlgebraFailure] {
+        $match: this.project_onto(v) {
+            Result[VecF64, AlgebraFailure]::Err(e) => { $ret Result[VecF64, AlgebraFailure]::Err(e); },
+            Result[VecF64, AlgebraFailure]::Ok(p) => { $ret this.sub(&p); }
+        }
+    }
+
+    $mtd: dist(other: &VecF64) -> Result[float64, AlgebraFailure] {
+        $match: this.sub(other) {
+            Result[VecF64, AlgebraFailure]::Err(e) => { $ret Result[float64, AlgebraFailure]::Err(e); },
+            Result[VecF64, AlgebraFailure]::Ok(d) => { $ret Result[float64, AlgebraFailure]::Ok(d.norm()); }
+        }
+    }
+
+    # --- Reductions, Kahan Sum, Clamping & Lerp (§2.3) ---
+    $mtd: sum() -> float64 { $ret _pairwise_sum(&this.data, 0, this.data.len()); }
+
+    $mtd: sum_kahan() -> float64 {
+        $var: float64 sum <- 0.0;
+        $var: float64 comp <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) {
+            $var: float64 y <- this.data[i] - comp;
+            $var: float64 t <- sum + y;
+            comp <- (t - sum) - y;
+            sum <- t;
+            i <- i + 1;
+        }
+        $ret sum;
+    }
+
+    $mtd: prod() -> float64 {
+        $var: float64 p <- 1.0;
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { p <- p * this.data[i]; i <- i + 1; }
+        $ret p;
+    }
+
+    $mtd: mean() -> float64 {
+        $if (this.data.len() == 0) { $ret 0.0; }
+        $ret this.sum() / (this.data.len() as float64);
+    }
+
+    $mtd: clamp(lo: float64, hi: float64) -> Result[VecF64, AlgebraFailure] {
+        $if (lo > hi) {
+            $ret Result[VecF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_ARG_OUT_OF_DOMAIN, "clamp lo > hi"));
+        }
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) {
+            $var: float64 v <- this.data[i];
+            $if (v < lo) { v <- lo; }
+            $if (v > hi) { v <- hi; }
+            out.push(v);
+            i <- i + 1;
+        }
+        $ret Result[VecF64, AlgebraFailure]::Ok(VecF64 { data: out });
+    }
+
+    # --- Cumulative Scans (+++ / ---) & Shift / Roll (<<&s / >>&s / <<&r / >>&r) (§2.2.7) ---
+    $mtd: cumsum() -> VecF64 {
+        $var: $list[float64] out <- [];
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < this.data.len()) { acc <- acc + this.data[i]; out.push(acc); i <- i + 1; }
+        $ret VecF64 { data: out };
+    }
+
+    $mtd: cumdiff() -> VecF64 {
+        $var: $list[float64] out <- [];
+        $if (this.data.len() == 0) { $ret VecF64 { data: out }; }
+        $var: float64 acc <- this.data[0];
+        out.push(acc);
+        $var: uint64 i <- 1;
+        $while (i < this.data.len()) { acc <- acc - this.data[i]; out.push(acc); i <- i + 1; }
+        $ret VecF64 { data: out };
+    }
+
+    $mtd: shift_left(k: uint64) -> VecF64 {
+        $var: uint64 n <- this.data.len();
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (i + k < n) { out.push(this.data[i + k]); } $else { out.push(0.0); }
+            i <- i + 1;
+        }
+        $ret VecF64 { data: out };
+    }
+
+    $mtd: shift_right(k: uint64) -> VecF64 {
+        $var: uint64 n <- this.data.len();
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (i >= k) { out.push(this.data[i - k]); } $else { out.push(0.0); }
+            i <- i + 1;
+        }
+        $ret VecF64 { data: out };
+    }
+
+    $mtd: roll_left(k: uint64) -> VecF64 {
+        $var: uint64 n <- this.data.len();
+        $if (n == 0) { $ret VecF64 { data: [] }; }
+        $var: uint64 rk <- k % n;
+        $var: $list[float64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { out.push(this.data[(i + rk) % n]); i <- i + 1; }
+        $ret VecF64 { data: out };
+    }
+
+    $mtd: roll_right(k: uint64) -> VecF64 {
+        $var: uint64 n <- this.data.len();
+        $if (n == 0) { $ret VecF64 { data: [] }; }
+        $var: uint64 rk <- k % n;
+        $ret this.roll_left((n - rk) % n);
+    }
+}
+
+# Modified Gram-Schmidt orthonormalization (§2.3 worked example)
+$fn: mgs_orthonormalize(basis: &$list[VecF64]) -> Result[$list[VecF64], AlgebraFailure] {
+    $var: $list[VecF64] q <- [];
+    $var: uint64 bi <- 0;
+    $while (bi < basis.len()) {
+        $var: VecF64 w <- basis[bi].clone();
+        $var: float64 b_norm <- basis[bi].norm();
+        $var: uint64 qi <- 0;
+        $while (qi < q.len()) {
+            $match: q[qi].dot(&w) {
+                Result[float64, AlgebraFailure]::Err(e) => { $ret Result[$list[VecF64], AlgebraFailure]::Err(e); },
+                Result[float64, AlgebraFailure]::Ok(proj_c) => {
+                    w.axpy(-proj_c, &q[qi]);
+                }
+            }
+            qi <- qi + 1;
+        }
+        $var: float64 wn <- w.norm();
+        $if (wn < 1.0e-12 * b_norm) {
+            $ret Result[$list[VecF64], AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_MAT_RANK_DEFICIENT, "linearly dependent basis vector"));
+        }
+        q.push(w.scale(1.0 / wn));
+        bi <- bi + 1;
+    }
+    $ret Result[$list[VecF64], AlgebraFailure]::Ok(q);
+}
+
+$fn: vector_lib_smoke_test() -> bool {
+    $var: VecF64 u <- VecF64::from_list([1.0, 2.0, 3.0]);
+    $var: VecF64 v <- VecF64::from_list([4.0, 5.0, 6.0]);
+    $var: bool dot_ok <- false;
+    $match: u.dot(&v) {
+        Result[float64, AlgebraFailure]::Ok(d) => { dot_ok <- _vec_abs(d - 32.0) < 1.0e-12; },
+        Result[float64, AlgebraFailure]::Err(_) => {}
+    }
+    $var: bool cross_ok <- false;
+    $match: u.cross(&v) {
+        Result[VecF64, AlgebraFailure]::Ok(c) => {
+            cross_ok <- _vec_abs(c.get(0) + 3.0) < 1.0e-12 && _vec_abs(c.get(1) - 6.0) < 1.0e-12 && _vec_abs(c.get(2) + 3.0) < 1.0e-12;
+        },
+        Result[VecF64, AlgebraFailure]::Err(_) => {}
+    }
+    $var: VecF64 cs <- VecF64::from_list([1.0, 2.0, 3.0, 4.0, 5.0]).cumsum();
+    $ret dot_ok && cross_ok && _vec_abs(cs.get(4) - 15.0) < 1.0e-12;
+}
+
+$export:$all

@@ -1,0 +1,1968 @@
+$lang: 6;
+# ============================================================================
+# VETRA HASH TABLE CONTAINERS (ds/hash/hash_tables.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-data-structures-library.md (§4.3, §12.1)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: CONSTANTS, PROBE POLICY ENUM & HASH MIXING KERNELS
+# ============================================================================
+
+$const: uint64 _HT_DEFAULT_CAP     <- 16;
+$const: uint64 _HT_CUCKOO_MAX_KICK <- 64;
+$const: uint64 _HT_CUCKOO_STASH    <- 4;
+$const: uint64 _HT_HOP_W           <- 64;
+$const: uint64 _HT_SWISS_GROUP_SZ  <- 16;
+$const: uint8  _HT_SWISS_EMPTY     <- 0x80;
+$const: uint8  _HT_SWISS_DELETED   <- 0xFE;
+$const: uint8  _HT_OA_EMPTY        <- 0;
+$const: uint8  _HT_OA_OCCUPIED     <- 1;
+$const: uint8  _HT_OA_TOMBSTONE    <- 2;
+
+$enum: ProbePolicy : uint8 {
+    Linear     = 0,
+    Quadratic  = 1,
+    DoubleHash = 2
+}
+
+$fn: _ht_mix64(x: uint64, seed: uint64) -> uint64 {
+    $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >> 31);
+}
+
+$fn: _ht_normalize_pow2(cap: uint64, min_cap: uint64) -> uint64 {
+    $var: uint64 c <- cap;
+    $if (c < min_cap) { c <- min_cap; }
+    $ret dsa_next_pow2_u64(c);
+}
+
+$fn: _ht_h2_tag(h: uint64) -> uint8 {
+    $ret ((h >> 57) & 0x7F) as uint8;
+}
+
+$fn: _ht_ctz_u64(x: uint64) -> uint64 {
+    $if (x == 0) { $ret 64; }
+    $var: uint64 v <- x;
+    $var: uint64 c <- 0;
+    $while ((v & 1) == 0) {
+        c <- c + 1;
+        v <- v >> 1;
+    }
+    $ret c;
+}
+
+$fn: _ht_smoke_hash_u64(k: uint64) -> uint64 {
+    $ret _ht_mix64(k, 0x243F6A8885A308D3);
+}
+
+$fn: _ht_smoke_hash2_u64(k: uint64) -> uint64 {
+    $ret _ht_mix64(k ^ 0x13198A2E03707344, 0xA4093822299F31D0);
+}
+
+# ============================================================================
+# SECTION 2: SeparateChainingHashTable[K, V, H] (SLOT/PTR STABLE REHASH)
+# ============================================================================
+
+$struct: _ScNode[K, V] {
+    uint64 raw_hash;
+    K      key;
+    V      value;
+    uint64 next_idx;
+    bool   occupied;
+}
+
+$struct: SeparateChainingHashTable[K, V, H] {
+    $list[uint64]            buckets;
+    $list[_ScNode[K, V]]     nodes;
+    uint64                   free_head;
+    uint64                   size_len;
+    uint64                   seed;
+    float64                  max_load;
+    H                        hasher;
+    $callable[(K) -> uint64] key_hash;
+}
+
+$impl: SeparateChainingHashTable[K, V, H] {
+    $fn: with_capacity(
+        cap: uint64,
+        hasher: H,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> SeparateChainingHashTable[K, V, H] {
+        $var: uint64 bcap <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
+        $var: $list[uint64] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < bcap) {
+            b.push(DSA_NIL_U64);
+            i <- i + 1;
+        }
+        $ret SeparateChainingHashTable[K, V, H] {
+            buckets: b,
+            nodes: [],
+            free_head: DSA_NIL_U64,
+            size_len: 0,
+            seed: seed,
+            max_load: 1.0,
+            hasher: hasher,
+            key_hash: key_hash
+        };
+    }
+
+    $fn: new(
+        hasher: H,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> SeparateChainingHashTable[K, V, H] {
+        $ret SeparateChainingHashTable[K, V, H]::with_capacity(_HT_DEFAULT_CAP, hasher, key_hash, seed);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.size_len == 0; }
+    $mtd: bucket_count() -> uint64 { $ret $cslf.buckets.len(); }
+
+    $mtd: load_factor() -> float64 {
+        $var: uint64 b <- $cslf.buckets.len();
+        $if (b == 0) { $ret 0.0; }
+        $ret ($cslf.size_len as float64) / (b as float64);
+    }
+
+    $mtd: _alloc_node(raw_hash: uint64, key: K, value: V, next_idx: uint64) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[idx].next_idx;
+            $cslf.nodes[idx] <- _ScNode[K, V] {
+                raw_hash: raw_hash,
+                key: key,
+                value: value,
+                next_idx: next_idx,
+                occupied: true
+            };
+            $ret idx;
+        }
+        $var: uint64 new_idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_ScNode[K, V] {
+            raw_hash: raw_hash,
+            key: key,
+            value: value,
+            next_idx: next_idx,
+            occupied: true
+        });
+        $ret new_idx;
+    }
+
+    $mtd: _free_node(idx: uint64) -> void {
+        $cslf.nodes[idx].occupied <- false;
+        $cslf.nodes[idx].next_idx <- $cslf.free_head;
+        $cslf.free_head <- idx;
+    }
+
+    $mtd: rehash(new_cap: uint64) -> Result[void, DataStructureError] {
+        $var: uint64 nc <- _ht_normalize_pow2(new_cap, _HT_DEFAULT_CAP);
+        $var: uint64 mask <- nc - 1;
+        $var: $list[uint64] nb <- [];
+        $var: uint64 i <- 0;
+        $while (i < nc) {
+            nb.push(DSA_NIL_U64);
+            i <- i + 1;
+        }
+        # Relink nodes in place without moving node indices -> pointer/slot stability
+        $var: uint64 ni <- 0;
+        $while (ni < $cslf.nodes.len()) {
+            $if ($cslf.nodes[ni].occupied) {
+                $var: uint64 h <- _ht_mix64($cslf.nodes[ni].raw_hash, $cslf.seed);
+                $var: uint64 b <- h & mask;
+                $cslf.nodes[ni].next_idx <- nb[b];
+                nb[b] <- ni;
+            }
+            ni <- ni + 1;
+        }
+        $cslf.buckets <- nb;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: insert(key: K, value: V) -> Result[Option[V], DataStructureError] {
+        $var: uint64 raw <- $cslf.key_hash(key);
+        $var: uint64 bcount <- $cslf.buckets.len();
+        $var: uint64 h <- _ht_mix64(raw, $cslf.seed);
+        $var: uint64 b <- h & (bcount - 1);
+        $var: uint64 cur <- $cslf.buckets[b];
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].occupied && $cslf.nodes[cur].raw_hash == raw && $cslf.nodes[cur].key == key) {
+                $var: V old <- $cslf.nodes[cur].value;
+                $cslf.nodes[cur].value <- value;
+                $ret Result[Option[V], DataStructureError]::Ok(Option[V]::Some(old));
+            }
+            cur <- $cslf.nodes[cur].next_idx;
+        }
+        $if ((($cslf.size_len + 1) as float64) > ((bcount as float64) * $cslf.max_load)) {
+            $match: $cslf.rehash(bcount * 2) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[Option[V], DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+            bcount <- $cslf.buckets.len();
+            b <- h & (bcount - 1);
+        }
+        $var: uint64 head <- $cslf.buckets[b];
+        $var: uint64 ni <- $cslf._alloc_node(raw, key, value, head);
+        $cslf.buckets[b] <- ni;
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Result[Option[V], DataStructureError]::Ok(Option[V]::None);
+    }
+
+    $mtd: find_slot(key: K) -> Option[uint64] {
+        $var: uint64 raw <- $cslf.key_hash(key);
+        $var: uint64 h <- _ht_mix64(raw, $cslf.seed);
+        $var: uint64 b <- h & ($cslf.buckets.len() - 1);
+        $var: uint64 cur <- $cslf.buckets[b];
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].occupied && $cslf.nodes[cur].raw_hash == raw && $cslf.nodes[cur].key == key) {
+                $ret Option[uint64]::Some(cur);
+            }
+            cur <- $cslf.nodes[cur].next_idx;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $match: $cslf.find_slot(key) {
+            Option[uint64]::Some(idx) => { $ret Option[V]::Some($cslf.nodes[idx].value); },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf.find_slot(key) {
+            Option[uint64]::Some(_) => { $ret true; },
+            Option[uint64]::None => { $ret false; }
+        }
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $var: uint64 raw <- $cslf.key_hash(key);
+        $var: uint64 h <- _ht_mix64(raw, $cslf.seed);
+        $var: uint64 b <- h & ($cslf.buckets.len() - 1);
+        $var: uint64 prev <- DSA_NIL_U64;
+        $var: uint64 cur <- $cslf.buckets[b];
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].occupied && $cslf.nodes[cur].raw_hash == raw && $cslf.nodes[cur].key == key) {
+                $var: V old <- $cslf.nodes[cur].value;
+                $var: uint64 nxt <- $cslf.nodes[cur].next_idx;
+                $if (prev == DSA_NIL_U64) {
+                    $cslf.buckets[b] <- nxt;
+                } $else {
+                    $cslf.nodes[prev].next_idx <- nxt;
+                }
+                $cslf._free_node(cur);
+                $cslf.size_len <- $cslf.size_len - 1;
+                $ret Option[V]::Some(old);
+            }
+            prev <- cur;
+            cur <- $cslf.nodes[cur].next_idx;
+        }
+        $ret Option[V]::None;
+    }
+}
+
+# ============================================================================
+# SECTION 3: OpenAddressingHashTable[K, V, Probe]
+# ============================================================================
+
+$struct: _OaSlot[K, V] {
+    uint8     state;
+    uint64    hash_val;
+    Option[K] key;
+    Option[V] value;
+}
+
+$struct: OpenAddressingHashTable[K, V, Probe] {
+    $list[_OaSlot[K, V]]     slots;
+    uint64                   cap_pow2;
+    uint64                   size_len;
+    uint64                   tombstones;
+    uint64                   seed;
+    float64                  max_load;
+    ProbePolicy              policy;
+    Probe                    probe_cfg;
+    $callable[(K) -> uint64] key_hash;
+}
+
+$fn: _oa_step_index(h0: uint64, h2: uint64, step: uint64, mask: uint64, policy: ProbePolicy) -> uint64 {
+    $match: policy {
+        ProbePolicy::Linear => { $ret (h0 + step) & mask; },
+        ProbePolicy::Quadratic => { $ret (h0 + ((step * (step + 1)) >> 1)) & mask; },
+        ProbePolicy::DoubleHash => {
+            $var: uint64 delta <- h2 | 1;
+            $ret (h0 + step * delta) & mask;
+        }
+    }
+}
+
+$impl: OpenAddressingHashTable[K, V, Probe] {
+    $fn: with_policy(
+        cap: uint64,
+        policy: ProbePolicy,
+        probe_cfg: Probe,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> OpenAddressingHashTable[K, V, Probe] {
+        $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
+        $var: $list[_OaSlot[K, V]] arr <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            arr.push(_OaSlot[K, V] {
+                state: _HT_OA_EMPTY,
+                hash_val: 0,
+                key: Option[K]::None,
+                value: Option[V]::None
+            });
+            i <- i + 1;
+        }
+        $ret OpenAddressingHashTable[K, V, Probe] {
+            slots: arr,
+            cap_pow2: cp,
+            size_len: 0,
+            tombstones: 0,
+            seed: seed,
+            max_load: 0.70,
+            policy: policy,
+            probe_cfg: probe_cfg,
+            key_hash: key_hash
+        };
+    }
+
+    $fn: new(
+        policy: ProbePolicy,
+        probe_cfg: Probe,
+        key_hash: $callable[(K) -> uint64]
+    ) -> OpenAddressingHashTable[K, V, Probe] {
+        $ret OpenAddressingHashTable[K, V, Probe]::with_policy(_HT_DEFAULT_CAP, policy, probe_cfg, key_hash, 0x9E3779B97F4A7C15);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.size_len == 0; }
+    $mtd: capacity() -> uint64 { $ret $cslf.cap_pow2; }
+
+    $mtd: rehash(new_cap: uint64) -> Result[void, DataStructureError] {
+        $var: uint64 cp <- _ht_normalize_pow2(new_cap, _HT_DEFAULT_CAP);
+        $var: uint64 mask <- cp - 1;
+        $var: $list[_OaSlot[K, V]] old_slots <- $cslf.slots;
+        $var: $list[_OaSlot[K, V]] fresh <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            fresh.push(_OaSlot[K, V] {
+                state: _HT_OA_EMPTY,
+                hash_val: 0,
+                key: Option[K]::None,
+                value: Option[V]::None
+            });
+            i <- i + 1;
+        }
+        $var: uint64 oi <- 0;
+        $while (oi < old_slots.len()) {
+            $if (old_slots[oi].state == _HT_OA_OCCUPIED) {
+                $var: uint64 h0 <- old_slots[oi].hash_val;
+                $var: uint64 h2 <- _ht_mix64(h0, 0xA0761D6478BD642F);
+                $var: uint64 step <- 0;
+                $while (step < cp) {
+                    $var: uint64 idx <- _oa_step_index(h0, h2, step, mask, $cslf.policy);
+                    $if (fresh[idx].state == _HT_OA_EMPTY) {
+                        fresh[idx] <- old_slots[oi];
+                        $break;
+                    }
+                    step <- step + 1;
+                }
+            }
+            oi <- oi + 1;
+        }
+        $cslf.slots <- fresh;
+        $cslf.cap_pow2 <- cp;
+        $cslf.tombstones <- 0;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: insert(key: K, value: V) -> Result[Option[V], DataStructureError] {
+        $if ((($cslf.size_len + $cslf.tombstones + 1) as float64) > (($cslf.cap_pow2 as float64) * $cslf.max_load)) {
+            $var: uint64 target_cap <- $cslf.cap_pow2;
+            $if ($cslf.size_len * 2 >= $cslf.cap_pow2) {
+                target_cap <- $cslf.cap_pow2 * 2;
+            }
+            $match: $cslf.rehash(target_cap) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[Option[V], DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+        }
+        $var: uint64 h0 <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 h2 <- _ht_mix64(h0, 0xA0761D6478BD642F);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 first_tomb <- DSA_NIL_U64;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.cap_pow2) {
+            $var: uint64 idx <- _oa_step_index(h0, h2, step, mask, $cslf.policy);
+            $var: uint8 st <- $cslf.slots[idx].state;
+            $if (st == _HT_OA_EMPTY) {
+                $var: uint64 dst <- idx;
+                $if (first_tomb != DSA_NIL_U64) {
+                    dst <- first_tomb;
+                    $cslf.tombstones <- $cslf.tombstones - 1;
+                }
+                $cslf.slots[dst] <- _OaSlot[K, V] {
+                    state: _HT_OA_OCCUPIED,
+                    hash_val: h0,
+                    key: Option[K]::Some(key),
+                    value: Option[V]::Some(value)
+                };
+                $cslf.size_len <- $cslf.size_len + 1;
+                $ret Result[Option[V], DataStructureError]::Ok(Option[V]::None);
+            }
+            $if (st == _HT_OA_TOMBSTONE) {
+                $if (first_tomb == DSA_NIL_U64) { first_tomb <- idx; }
+            } $elif ($cslf.slots[idx].hash_val == h0) {
+                $var: bool eq_k <- false;
+                $match: $cslf.slots[idx].key {
+                    Option[K]::Some(sk) => { eq_k <- sk == key; },
+                    Option[K]::None => {}
+                }
+                $if (eq_k) {
+                    $var: Option[V] old <- $cslf.slots[idx].value;
+                    $cslf.slots[idx].value <- Option[V]::Some(value);
+                    $ret Result[Option[V], DataStructureError]::Ok(old);
+                }
+            }
+            step <- step + 1;
+        }
+        $ret Result[Option[V], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
+    }
+
+    $mtd: _locate(key: K) -> Option[uint64] {
+        $var: uint64 h0 <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 h2 <- _ht_mix64(h0, 0xA0761D6478BD642F);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 step <- 0;
+        $while (step < $cslf.cap_pow2) {
+            $var: uint64 idx <- _oa_step_index(h0, h2, step, mask, $cslf.policy);
+            $var: uint8 st <- $cslf.slots[idx].state;
+            $if (st == _HT_OA_EMPTY) {
+                $ret Option[uint64]::None;
+            }
+            $if (st == _HT_OA_OCCUPIED && $cslf.slots[idx].hash_val == h0) {
+                $var: bool eq_k <- false;
+                $match: $cslf.slots[idx].key {
+                    Option[K]::Some(sk) => { eq_k <- sk == key; },
+                    Option[K]::None => {}
+                }
+                $if (eq_k) { $ret Option[uint64]::Some(idx); }
+            }
+            step <- step + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $match: $cslf._locate(key) {
+            Option[uint64]::Some(idx) => { $ret $cslf.slots[idx].value; },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf._locate(key) {
+            Option[uint64]::Some(_) => { $ret true; },
+            Option[uint64]::None => { $ret false; }
+        }
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $match: $cslf._locate(key) {
+            Option[uint64]::None => { $ret Option[V]::None; },
+            Option[uint64]::Some(idx) => {
+                $var: Option[V] old <- $cslf.slots[idx].value;
+                $cslf.slots[idx].state <- _HT_OA_TOMBSTONE;
+                $cslf.slots[idx].key <- Option[K]::None;
+                $cslf.slots[idx].value <- Option[V]::None;
+                $cslf.size_len <- $cslf.size_len - 1;
+                $cslf.tombstones <- $cslf.tombstones + 1;
+                $ret old;
+            }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 4: RobinHoodHashMap[K, V, H] (TOMBSTONE-FREE BACKWARD-SHIFT DELETE)
+# ============================================================================
+
+$struct: _RhSlot[K, V] {
+    int64     dist;
+    uint64    hash_val;
+    Option[K] key;
+    Option[V] value;
+}
+
+$struct: RobinHoodHashMap[K, V, H] {
+    $list[_RhSlot[K, V]]     table;
+    uint64                   cap_pow2;
+    uint64                   size_len;
+    uint64                   seed;
+    float64                  max_load_factor;
+    H                        hasher;
+    $callable[(K) -> uint64] key_hash;
+}
+
+$impl: RobinHoodHashMap[K, V, H] {
+    $fn: with_capacity(
+        cap: uint64,
+        hasher: H,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> RobinHoodHashMap[K, V, H] {
+        $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
+        $var: $list[_RhSlot[K, V]] tbl <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            tbl.push(_RhSlot[K, V] { dist: -1, hash_val: 0, key: Option[K]::None, value: Option[V]::None });
+            i <- i + 1;
+        }
+        $ret RobinHoodHashMap[K, V, H] {
+            table: tbl,
+            cap_pow2: cp,
+            size_len: 0,
+            seed: seed,
+            max_load_factor: 0.75,
+            hasher: hasher,
+            key_hash: key_hash
+        };
+    }
+
+    $fn: new(
+        hasher: H,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> RobinHoodHashMap[K, V, H] {
+        $ret RobinHoodHashMap[K, V, H]::with_capacity(_HT_DEFAULT_CAP, hasher, key_hash, seed);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.size_len == 0; }
+    $mtd: capacity() -> uint64 { $ret $cslf.cap_pow2; }
+
+    $mtd: _insert_prehashed(h: uint64, key: K, value: V) -> Option[V] {
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 idx <- h & mask;
+        $var: uint64 cur_h <- h;
+        $var: Option[K] cur_k <- Option[K]::Some(key);
+        $var: Option[V] cur_v <- Option[V]::Some(value);
+        $var: int64 cur_dist <- 0;
+        $while (true) {
+            $var: int64 sdist <- $cslf.table[idx].dist;
+            $if (sdist == -1) {
+                $cslf.table[idx] <- _RhSlot[K, V] {
+                    dist: cur_dist,
+                    hash_val: cur_h,
+                    key: cur_k,
+                    value: cur_v
+                };
+                $cslf.size_len <- $cslf.size_len + 1;
+                $ret Option[V]::None;
+            }
+            $if ($cslf.table[idx].hash_val == cur_h) {
+                $var: bool eq_k <- false;
+                $match: $cslf.table[idx].key {
+                    Option[K]::Some(sk) => {
+                        $match: cur_k {
+                            Option[K]::Some(ck) => { eq_k <- sk == ck; },
+                            Option[K]::None => {}
+                        }
+                    },
+                    Option[K]::None => {}
+                }
+                $if (eq_k) {
+                    $var: Option[V] old <- $cslf.table[idx].value;
+                    $cslf.table[idx].value <- cur_v;
+                    $ret old;
+                }
+            }
+            $if (cur_dist > sdist) {
+                $var: _RhSlot[K, V] displaced <- $cslf.table[idx];
+                $cslf.table[idx] <- _RhSlot[K, V] {
+                    dist: cur_dist,
+                    hash_val: cur_h,
+                    key: cur_k,
+                    value: cur_v
+                };
+                cur_h <- displaced.hash_val;
+                cur_k <- displaced.key;
+                cur_v <- displaced.value;
+                cur_dist <- displaced.dist;
+            }
+            idx <- (idx + 1) & mask;
+            cur_dist <- cur_dist + 1;
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: rehash(new_cap: uint64) -> Result[void, DataStructureError] {
+        $var: uint64 cp <- _ht_normalize_pow2(new_cap, _HT_DEFAULT_CAP);
+        $var: $list[_RhSlot[K, V]] old_tbl <- $cslf.table;
+        $var: $list[_RhSlot[K, V]] fresh <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            fresh.push(_RhSlot[K, V] { dist: -1, hash_val: 0, key: Option[K]::None, value: Option[V]::None });
+            i <- i + 1;
+        }
+        $cslf.table <- fresh;
+        $cslf.cap_pow2 <- cp;
+        $cslf.size_len <- 0;
+        $var: uint64 oi <- 0;
+        $while (oi < old_tbl.len()) {
+            $if (old_tbl[oi].dist >= 0) {
+                $match: old_tbl[oi].key {
+                    Option[K]::Some(ok) => {
+                        $match: old_tbl[oi].value {
+                            Option[V]::Some(ov) => {
+                                $cslf._insert_prehashed(old_tbl[oi].hash_val, ok, ov);
+                            },
+                            Option[V]::None => {}
+                        }
+                    },
+                    Option[K]::None => {}
+                }
+            }
+            oi <- oi + 1;
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: insert_or_assign(key: K, value: V) -> Result[Option[V], DataStructureError] {
+        $if ((($cslf.size_len + 1) as float64) > (($cslf.cap_pow2 as float64) * $cslf.max_load_factor)) {
+            $match: $cslf.rehash($cslf.cap_pow2 * 2) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[Option[V], DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+        }
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $ret Result[Option[V], DataStructureError]::Ok($cslf._insert_prehashed(h, key, value));
+    }
+
+    $mtd: _find_slot(key: K) -> Option[uint64] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 idx <- h & mask;
+        $var: int64 curr_dist <- 0;
+        $while (true) {
+            $var: int64 sdist <- $cslf.table[idx].dist;
+            $if (sdist == -1 || curr_dist > sdist) {
+                $ret Option[uint64]::None;
+            }
+            $if ($cslf.table[idx].hash_val == h) {
+                $var: bool eq_k <- false;
+                $match: $cslf.table[idx].key {
+                    Option[K]::Some(sk) => { eq_k <- sk == key; },
+                    Option[K]::None => {}
+                }
+                $if (eq_k) { $ret Option[uint64]::Some(idx); }
+            }
+            idx <- (idx + 1) & mask;
+            curr_dist <- curr_dist + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $match: $cslf._find_slot(key) {
+            Option[uint64]::Some(idx) => { $ret $cslf.table[idx].value; },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf._find_slot(key) {
+            Option[uint64]::Some(_) => { $ret true; },
+            Option[uint64]::None => { $ret false; }
+        }
+    }
+
+    # Tombstone-free backward-shift deletion
+    $mtd: erase(key: K) -> Option[V] {
+        $match: $cslf._find_slot(key) {
+            Option[uint64]::None => { $ret Option[V]::None; },
+            Option[uint64]::Some(found_idx) => {
+                $var: Option[V] old <- $cslf.table[found_idx].value;
+                $var: uint64 slot <- found_idx;
+                $var: uint64 mask <- $cslf.cap_pow2 - 1;
+                $var: uint64 nxt <- (slot + 1) & mask;
+                $while ($cslf.table[nxt].dist > 0) {
+                    $cslf.table[slot] <- $cslf.table[nxt];
+                    $cslf.table[slot].dist <- $cslf.table[slot].dist - 1;
+                    slot <- nxt;
+                    nxt <- (slot + 1) & mask;
+                }
+                $cslf.table[slot].dist <- -1;
+                $cslf.table[slot].key <- Option[K]::None;
+                $cslf.table[slot].value <- Option[V]::None;
+                $cslf.size_len <- $cslf.size_len - 1;
+                $ret old;
+            }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 5: CuckooHashTable[K, V, H1, H2] (2-TABLE KICK + STASH + REHASH)
+# ============================================================================
+
+$struct: _CuckooEntry[K, V] {
+    bool      occupied;
+    uint64    h1;
+    uint64    h2;
+    Option[K] key;
+    Option[V] value;
+}
+
+$struct: CuckooHashTable[K, V, H1, H2] {
+    $list[_CuckooEntry[K, V]] t1;
+    $list[_CuckooEntry[K, V]] t2;
+    $list[_CuckooEntry[K, V]] stash;
+    uint64                    cap_pow2;
+    uint64                    size_len;
+    uint64                    seed1;
+    uint64                    seed2;
+    H1                        hasher1;
+    H2                        hasher2;
+    $callable[(K) -> uint64]  hash_fn1;
+    $callable[(K) -> uint64]  hash_fn2;
+}
+
+$impl: CuckooHashTable[K, V, H1, H2] {
+    $fn: with_capacity(
+        cap: uint64,
+        hasher1: H1,
+        hasher2: H2,
+        hash_fn1: $callable[(K) -> uint64],
+        hash_fn2: $callable[(K) -> uint64],
+        seed1: uint64 = 0x9E3779B97F4A7C15,
+        seed2: uint64 = 0xBF58476D1CE4E5B9
+    ) -> CuckooHashTable[K, V, H1, H2] {
+        $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_DEFAULT_CAP);
+        $var: $list[_CuckooEntry[K, V]] a1 <- [];
+        $var: $list[_CuckooEntry[K, V]] a2 <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            a1.push(_CuckooEntry[K, V] { occupied: false, h1: 0, h2: 0, key: Option[K]::None, value: Option[V]::None });
+            a2.push(_CuckooEntry[K, V] { occupied: false, h1: 0, h2: 0, key: Option[K]::None, value: Option[V]::None });
+            i <- i + 1;
+        }
+        $ret CuckooHashTable[K, V, H1, H2] {
+            t1: a1,
+            t2: a2,
+            stash: [],
+            cap_pow2: cp,
+            size_len: 0,
+            seed1: seed1,
+            seed2: seed2,
+            hasher1: hasher1,
+            hasher2: hasher2,
+            hash_fn1: hash_fn1,
+            hash_fn2: hash_fn2
+        };
+    }
+
+    $fn: new(
+        hasher1: H1,
+        hasher2: H2,
+        hash_fn1: $callable[(K) -> uint64],
+        hash_fn2: $callable[(K) -> uint64]
+    ) -> CuckooHashTable[K, V, H1, H2] {
+        $ret CuckooHashTable[K, V, H1, H2]::with_capacity(_HT_DEFAULT_CAP, hasher1, hasher2, hash_fn1, hash_fn2);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.size_len == 0; }
+    $mtd: stash_len() -> uint64 { $ret $cslf.stash.len(); }
+    $mtd: capacity() -> uint64 { $ret $cslf.cap_pow2 * 2; }
+
+    $mtd: _insert_entry_only(entry: _CuckooEntry[K, V]) -> bool {
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: _CuckooEntry[K, V] cur <- entry;
+        $var: bool in_t1 <- true;
+        $var: uint64 kick <- 0;
+        $while (kick < _HT_CUCKOO_MAX_KICK) {
+            $if (in_t1) {
+                $var: uint64 idx1 <- _ht_mix64(cur.h1, $cslf.seed1) & mask;
+                $if (!$cslf.t1[idx1].occupied) {
+                    $cslf.t1[idx1] <- cur;
+                    $ret true;
+                }
+                $var: _CuckooEntry[K, V] evicted <- $cslf.t1[idx1];
+                $cslf.t1[idx1] <- cur;
+                cur <- evicted;
+                in_t1 <- false;
+            } $else {
+                $var: uint64 idx2 <- _ht_mix64(cur.h2, $cslf.seed2) & mask;
+                $if (!$cslf.t2[idx2].occupied) {
+                    $cslf.t2[idx2] <- cur;
+                    $ret true;
+                }
+                $var: _CuckooEntry[K, V] evicted2 <- $cslf.t2[idx2];
+                $cslf.t2[idx2] <- cur;
+                cur <- evicted2;
+                in_t1 <- true;
+            }
+            kick <- kick + 1;
+        }
+        $if ($cslf.stash.len() < _HT_CUCKOO_STASH) {
+            $cslf.stash.push(cur);
+            $ret true;
+        }
+        $ret false;
+    }
+
+    $mtd: rehash(new_per_table_cap: uint64) -> Result[void, DataStructureError] {
+        $var: uint64 cp <- _ht_normalize_pow2(new_per_table_cap, _HT_DEFAULT_CAP);
+        $var: $list[_CuckooEntry[K, V]] all_items <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.t1.len()) {
+            $if ($cslf.t1[i].occupied) { all_items.push($cslf.t1[i]); }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < $cslf.t2.len()) {
+            $if ($cslf.t2[i].occupied) { all_items.push($cslf.t2[i]); }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < $cslf.stash.len()) {
+            all_items.push($cslf.stash[i]);
+            i <- i + 1;
+        }
+
+        $var: uint64 attempt <- 0;
+        $var: uint64 cur_cp <- cp;
+        $while (attempt < 8) {
+            $var: $list[_CuckooEntry[K, V]] a1 <- [];
+            $var: $list[_CuckooEntry[K, V]] a2 <- [];
+            $var: uint64 j <- 0;
+            $while (j < cur_cp) {
+                a1.push(_CuckooEntry[K, V] { occupied: false, h1: 0, h2: 0, key: Option[K]::None, value: Option[V]::None });
+                a2.push(_CuckooEntry[K, V] { occupied: false, h1: 0, h2: 0, key: Option[K]::None, value: Option[V]::None });
+                j <- j + 1;
+            }
+            $cslf.t1 <- a1;
+            $cslf.t2 <- a2;
+            $cslf.stash <- [];
+            $cslf.cap_pow2 <- cur_cp;
+            $cslf.seed1 <- _ht_mix64($cslf.seed1, 0x9E3779B97F4A7C15 + attempt);
+            $cslf.seed2 <- _ht_mix64($cslf.seed2, 0x94D049BB133111EB + attempt);
+
+            $var: bool ok <- true;
+            $var: uint64 k <- 0;
+            $while (k < all_items.len()) {
+                $if (!$cslf._insert_entry_only(all_items[k])) {
+                    ok <- false;
+                    $break;
+                }
+                k <- k + 1;
+            }
+            $if (ok) {
+                $ret Result[void, DataStructureError]::Ok(void);
+            }
+            cur_cp <- cur_cp * 2;
+            attempt <- attempt + 1;
+        }
+        $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
+    }
+
+    $fn: _cuckoo_key_eq(opt_k: Option[K], key: K) -> bool {
+        $match: opt_k {
+            Option[K]::Some(sk) => { $ret sk == key; },
+            Option[K]::None => { $ret false; }
+        }
+    }
+
+    $mtd: insert(key: K, value: V) -> Result[Option[V], DataStructureError] {
+        $var: uint64 raw1 <- $cslf.hash_fn1(key);
+        $var: uint64 raw2 <- $cslf.hash_fn2(key);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 idx1 <- _ht_mix64(raw1, $cslf.seed1) & mask;
+        $if ($cslf.t1[idx1].occupied && $cslf.t1[idx1].h1 == raw1 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.t1[idx1].key, key)) {
+            $var: Option[V] old1 <- $cslf.t1[idx1].value;
+            $cslf.t1[idx1].value <- Option[V]::Some(value);
+            $ret Result[Option[V], DataStructureError]::Ok(old1);
+        }
+        $var: uint64 idx2 <- _ht_mix64(raw2, $cslf.seed2) & mask;
+        $if ($cslf.t2[idx2].occupied && $cslf.t2[idx2].h2 == raw2 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.t2[idx2].key, key)) {
+            $var: Option[V] old2 <- $cslf.t2[idx2].value;
+            $cslf.t2[idx2].value <- Option[V]::Some(value);
+            $ret Result[Option[V], DataStructureError]::Ok(old2);
+        }
+        $var: uint64 si <- 0;
+        $while (si < $cslf.stash.len()) {
+            $if ($cslf.stash[si].h1 == raw1 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.stash[si].key, key)) {
+                $var: Option[V] olds <- $cslf.stash[si].value;
+                $cslf.stash[si].value <- Option[V]::Some(value);
+                $ret Result[Option[V], DataStructureError]::Ok(olds);
+            }
+            si <- si + 1;
+        }
+        $var: _CuckooEntry[K, V] entry <- _CuckooEntry[K, V] {
+            occupied: true,
+            h1: raw1,
+            h2: raw2,
+            key: Option[K]::Some(key),
+            value: Option[V]::Some(value)
+        };
+        $if (!$cslf._insert_entry_only(entry)) {
+            $match: $cslf.rehash($cslf.cap_pow2 * 2) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[Option[V], DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+            $if (!$cslf._insert_entry_only(entry)) {
+                $ret Result[Option[V], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
+            }
+        }
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Result[Option[V], DataStructureError]::Ok(Option[V]::None);
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 raw1 <- $cslf.hash_fn1(key);
+        $var: uint64 raw2 <- $cslf.hash_fn2(key);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 idx1 <- _ht_mix64(raw1, $cslf.seed1) & mask;
+        $if ($cslf.t1[idx1].occupied && $cslf.t1[idx1].h1 == raw1 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.t1[idx1].key, key)) {
+            $ret $cslf.t1[idx1].value;
+        }
+        $var: uint64 idx2 <- _ht_mix64(raw2, $cslf.seed2) & mask;
+        $if ($cslf.t2[idx2].occupied && $cslf.t2[idx2].h2 == raw2 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.t2[idx2].key, key)) {
+            $ret $cslf.t2[idx2].value;
+        }
+        $var: uint64 si <- 0;
+        $while (si < $cslf.stash.len()) {
+            $if ($cslf.stash[si].h1 == raw1 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.stash[si].key, key)) {
+                $ret $cslf.stash[si].value;
+            }
+            si <- si + 1;
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf.find(key) {
+            Option[V]::Some(_) => { $ret true; },
+            Option[V]::None => { $ret false; }
+        }
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $var: uint64 raw1 <- $cslf.hash_fn1(key);
+        $var: uint64 raw2 <- $cslf.hash_fn2(key);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 idx1 <- _ht_mix64(raw1, $cslf.seed1) & mask;
+        $if ($cslf.t1[idx1].occupied && $cslf.t1[idx1].h1 == raw1 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.t1[idx1].key, key)) {
+            $var: Option[V] old1 <- $cslf.t1[idx1].value;
+            $cslf.t1[idx1].occupied <- false;
+            $cslf.t1[idx1].key <- Option[K]::None;
+            $cslf.t1[idx1].value <- Option[V]::None;
+            $cslf.size_len <- $cslf.size_len - 1;
+            $ret old1;
+        }
+        $var: uint64 idx2 <- _ht_mix64(raw2, $cslf.seed2) & mask;
+        $if ($cslf.t2[idx2].occupied && $cslf.t2[idx2].h2 == raw2 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.t2[idx2].key, key)) {
+            $var: Option[V] old2 <- $cslf.t2[idx2].value;
+            $cslf.t2[idx2].occupied <- false;
+            $cslf.t2[idx2].key <- Option[K]::None;
+            $cslf.t2[idx2].value <- Option[V]::None;
+            $cslf.size_len <- $cslf.size_len - 1;
+            $ret old2;
+        }
+        $var: uint64 si <- 0;
+        $while (si < $cslf.stash.len()) {
+            $if ($cslf.stash[si].h1 == raw1 && CuckooHashTable[K, V, H1, H2]::_cuckoo_key_eq($cslf.stash[si].key, key)) {
+                $var: Option[V] olds <- $cslf.stash[si].value;
+                $var: uint64 last_idx <- $cslf.stash.len() - 1;
+                $cslf.stash[si] <- $cslf.stash[last_idx];
+                $cslf.stash.pop();
+                $cslf.size_len <- $cslf.size_len - 1;
+                $ret olds;
+            }
+            si <- si + 1;
+        }
+        $ret Option[V]::None;
+    }
+}
+
+# ============================================================================
+# SECTION 6: HopscotchHashTable[K, V, H, W] (W = 64 BITMAP NEIGHBORHOOD)
+# ============================================================================
+
+$struct: _HopSlot[K, V] {
+    uint64    hop_bitmap;
+    bool      occupied;
+    uint64    home_bucket;
+    uint64    hash_val;
+    Option[K] key;
+    Option[V] value;
+}
+
+$struct: HopscotchHashTable[K, V, H, W] {
+    $list[_HopSlot[K, V]]    slots;
+    uint64                   cap_pow2;
+    uint64                   size_len;
+    uint64                   seed;
+    W                        width_tag;
+    H                        hasher;
+    $callable[(K) -> uint64] key_hash;
+}
+
+$impl: HopscotchHashTable[K, V, H, W] {
+    $fn: with_capacity(
+        cap: uint64,
+        hasher: H,
+        width_tag: W,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> HopscotchHashTable[K, V, H, W] {
+        $var: uint64 cp <- _ht_normalize_pow2(cap, 64);
+        $var: $list[_HopSlot[K, V]] arr <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            arr.push(_HopSlot[K, V] {
+                hop_bitmap: 0,
+                occupied: false,
+                home_bucket: 0,
+                hash_val: 0,
+                key: Option[K]::None,
+                value: Option[V]::None
+            });
+            i <- i + 1;
+        }
+        $ret HopscotchHashTable[K, V, H, W] {
+            slots: arr,
+            cap_pow2: cp,
+            size_len: 0,
+            seed: seed,
+            width_tag: width_tag,
+            hasher: hasher,
+            key_hash: key_hash
+        };
+    }
+
+    $fn: new(
+        hasher: H,
+        width_tag: W,
+        key_hash: $callable[(K) -> uint64]
+    ) -> HopscotchHashTable[K, V, H, W] {
+        $ret HopscotchHashTable[K, V, H, W]::with_capacity(64, hasher, width_tag, key_hash);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.size_len == 0; }
+    $mtd: neighborhood_width() -> uint64 { $ret _HT_HOP_W; }
+
+    $mtd: _find_pos_in_hop(home: uint64, h: uint64, key: K) -> Option[uint64] {
+        $var: uint64 bm <- $cslf.slots[home].hop_bitmap;
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $while (bm != 0) {
+            $var: uint64 bit <- _ht_ctz_u64(bm);
+            $var: uint64 pos <- (home + bit) & mask;
+            $if ($cslf.slots[pos].occupied && $cslf.slots[pos].hash_val == h) {
+                $var: bool eq_k <- false;
+                $match: $cslf.slots[pos].key {
+                    Option[K]::Some(sk) => { eq_k <- sk == key; },
+                    Option[K]::None => {}
+                }
+                $if (eq_k) { $ret Option[uint64]::Some(pos); }
+            }
+            bm <- bm & (bm - 1);
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: rehash(new_cap: uint64) -> Result[void, DataStructureError] {
+        $var: uint64 cp <- _ht_normalize_pow2(new_cap, 64);
+        $var: $list[_HopSlot[K, V]] old <- $cslf.slots;
+        $var: $list[_HopSlot[K, V]] fresh <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            fresh.push(_HopSlot[K, V] {
+                hop_bitmap: 0,
+                occupied: false,
+                home_bucket: 0,
+                hash_val: 0,
+                key: Option[K]::None,
+                value: Option[V]::None
+            });
+            i <- i + 1;
+        }
+        $cslf.slots <- fresh;
+        $cslf.cap_pow2 <- cp;
+        $cslf.size_len <- 0;
+        $var: uint64 oi <- 0;
+        $while (oi < old.len()) {
+            $if (old[oi].occupied) {
+                $match: old[oi].key {
+                    Option[K]::Some(ok) => {
+                        $match: old[oi].value {
+                            Option[V]::Some(ov) => {
+                                $match: $cslf.insert(ok, ov) {
+                                    Result[Option[V], DataStructureError]::Err(e) => { $ret Result[void, DataStructureError]::Err(e); },
+                                    Result[Option[V], DataStructureError]::Ok(_) => {}
+                                }
+                            },
+                            Option[V]::None => {}
+                        }
+                    },
+                    Option[K]::None => {}
+                }
+            }
+            oi <- oi + 1;
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: insert(key: K, value: V) -> Result[Option[V], DataStructureError] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 home <- h & mask;
+        $match: $cslf._find_pos_in_hop(home, h, key) {
+            Option[uint64]::Some(existing_pos) => {
+                $var: Option[V] old <- $cslf.slots[existing_pos].value;
+                $cslf.slots[existing_pos].value <- Option[V]::Some(value);
+                $ret Result[Option[V], DataStructureError]::Ok(old);
+            },
+            Option[uint64]::None => {}
+        }
+
+        $if ((($cslf.size_len + 1) * 10) > ($cslf.cap_pow2 * 9)) {
+            $match: $cslf.rehash($cslf.cap_pow2 * 2) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[Option[V], DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+            mask <- $cslf.cap_pow2 - 1;
+            home <- h & mask;
+        }
+
+        # Linearly find nearest free slot
+        $var: uint64 dist <- 0;
+        $var: uint64 free_pos <- home;
+        $var: bool found_free <- false;
+        $while (dist < $cslf.cap_pow2) {
+            $var: uint64 cand <- (home + dist) & mask;
+            $if (!$cslf.slots[cand].occupied) {
+                free_pos <- cand;
+                found_free <- true;
+                $break;
+            }
+            dist <- dist + 1;
+        }
+        $if (!found_free) {
+            $match: $cslf.rehash($cslf.cap_pow2 * 2) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[Option[V], DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+            $ret $cslf.insert(key, value);
+        }
+
+        # Displace closer empty slot back into W=64 neighborhood of `home`
+        $while (dist >= _HT_HOP_W) {
+            $var: bool swapped <- false;
+            $var: uint64 off <- _HT_HOP_W - 1;
+            $while (off >= 1) {
+                $var: uint64 cand_home <- (free_pos + $cslf.cap_pow2 - off) & mask;
+                $var: uint64 bm <- $cslf.slots[cand_home].hop_bitmap;
+                $if (bm != 0) {
+                    $var: uint64 lowest_bit <- _ht_ctz_u64(bm);
+                    $if (lowest_bit < off) {
+                        $var: uint64 move_pos <- (cand_home + lowest_bit) & mask;
+                        $cslf.slots[free_pos].occupied <- true;
+                        $cslf.slots[free_pos].home_bucket <- $cslf.slots[move_pos].home_bucket;
+                        $cslf.slots[free_pos].hash_val <- $cslf.slots[move_pos].hash_val;
+                        $cslf.slots[free_pos].key <- $cslf.slots[move_pos].key;
+                        $cslf.slots[free_pos].value <- $cslf.slots[move_pos].value;
+                        $cslf.slots[move_pos].occupied <- false;
+                        $cslf.slots[move_pos].key <- Option[K]::None;
+                        $cslf.slots[move_pos].value <- Option[V]::None;
+
+                        $cslf.slots[cand_home].hop_bitmap <- ($cslf.slots[cand_home].hop_bitmap & (~((1 as uint64) << lowest_bit))) | ((1 as uint64) << off);
+                        free_pos <- move_pos;
+                        dist <- (free_pos + $cslf.cap_pow2 - home) & mask;
+                        swapped <- true;
+                        $break;
+                    }
+                }
+                off <- off - 1;
+            }
+            $if (!swapped) {
+                $match: $cslf.rehash($cslf.cap_pow2 * 2) {
+                    Result[void, DataStructureError]::Err(e) => { $ret Result[Option[V], DataStructureError]::Err(e); },
+                    Result[void, DataStructureError]::Ok(_) => {}
+                }
+                $ret $cslf.insert(key, value);
+            }
+        }
+
+        $cslf.slots[free_pos].occupied <- true;
+        $cslf.slots[free_pos].home_bucket <- home;
+        $cslf.slots[free_pos].hash_val <- h;
+        $cslf.slots[free_pos].key <- Option[K]::Some(key);
+        $cslf.slots[free_pos].value <- Option[V]::Some(value);
+        $cslf.slots[home].hop_bitmap <- $cslf.slots[home].hop_bitmap | ((1 as uint64) << dist);
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Result[Option[V], DataStructureError]::Ok(Option[V]::None);
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 home <- h & ($cslf.cap_pow2 - 1);
+        $match: $cslf._find_pos_in_hop(home, h, key) {
+            Option[uint64]::Some(pos) => { $ret $cslf.slots[pos].value; },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf.find(key) {
+            Option[V]::Some(_) => { $ret true; },
+            Option[V]::None => { $ret false; }
+        }
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 home <- h & mask;
+        $match: $cslf._find_pos_in_hop(home, h, key) {
+            Option[uint64]::None => { $ret Option[V]::None; },
+            Option[uint64]::Some(pos) => {
+                $var: Option[V] old <- $cslf.slots[pos].value;
+                $var: uint64 bit <- (pos + $cslf.cap_pow2 - home) & mask;
+                $cslf.slots[home].hop_bitmap <- $cslf.slots[home].hop_bitmap & (~((1 as uint64) << bit));
+                $cslf.slots[pos].occupied <- false;
+                $cslf.slots[pos].key <- Option[K]::None;
+                $cslf.slots[pos].value <- Option[V]::None;
+                $cslf.size_len <- $cslf.size_len - 1;
+                $ret old;
+            }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 7: SwissTable[K, V, H] (16-SLOT CONTROL BYTES + H2 TAG + QUAD PROBE)
+# ============================================================================
+
+$struct: _SwissSlot[K, V] {
+    uint64    hash_val;
+    Option[K] key;
+    Option[V] value;
+}
+
+$struct: SwissTable[K, V, H] {
+    $list[uint8]             ctrl;
+    $list[_SwissSlot[K, V]]  slots;
+    uint64                   cap_pow2;
+    uint64                   num_groups;
+    uint64                   size_len;
+    uint64                   deleted_count;
+    uint64                   seed;
+    H                        hasher;
+    $callable[(K) -> uint64] key_hash;
+}
+
+$impl: SwissTable[K, V, H] {
+    $fn: with_capacity(
+        cap: uint64,
+        hasher: H,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> SwissTable[K, V, H] {
+        $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_SWISS_GROUP_SZ);
+        $var: uint64 ng <- cp / _HT_SWISS_GROUP_SZ;
+        $var: $list[uint8] c <- [];
+        $var: $list[_SwissSlot[K, V]] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            c.push(_HT_SWISS_EMPTY);
+            s.push(_SwissSlot[K, V] { hash_val: 0, key: Option[K]::None, value: Option[V]::None });
+            i <- i + 1;
+        }
+        $ret SwissTable[K, V, H] {
+            ctrl: c,
+            slots: s,
+            cap_pow2: cp,
+            num_groups: ng,
+            size_len: 0,
+            deleted_count: 0,
+            seed: seed,
+            hasher: hasher,
+            key_hash: key_hash
+        };
+    }
+
+    $fn: new(
+        hasher: H,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> SwissTable[K, V, H] {
+        $ret SwissTable[K, V, H]::with_capacity(_HT_SWISS_GROUP_SZ, hasher, key_hash, seed);
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+    $mtd: is_empty() -> bool { $ret $cslf.size_len == 0; }
+    $mtd: capacity() -> uint64 { $ret $cslf.cap_pow2; }
+
+    $mtd: rehash(new_cap: uint64) -> Result[void, DataStructureError] {
+        $var: uint64 cp <- _ht_normalize_pow2(new_cap, _HT_SWISS_GROUP_SZ);
+        $var: uint64 ng <- cp / _HT_SWISS_GROUP_SZ;
+        $var: uint64 gmask <- ng - 1;
+        $var: $list[uint8] old_ctrl <- $cslf.ctrl;
+        $var: $list[_SwissSlot[K, V]] old_slots <- $cslf.slots;
+
+        $var: $list[uint8] nc <- [];
+        $var: $list[_SwissSlot[K, V]] ns <- [];
+        $var: uint64 i <- 0;
+        $while (i < cp) {
+            nc.push(_HT_SWISS_EMPTY);
+            ns.push(_SwissSlot[K, V] { hash_val: 0, key: Option[K]::None, value: Option[V]::None });
+            i <- i + 1;
+        }
+        $cslf.ctrl <- nc;
+        $cslf.slots <- ns;
+        $cslf.cap_pow2 <- cp;
+        $cslf.num_groups <- ng;
+        $cslf.size_len <- 0;
+        $cslf.deleted_count <- 0;
+
+        $var: uint64 oi <- 0;
+        $while (oi < old_ctrl.len()) {
+            $if (old_ctrl[oi] < _HT_SWISS_EMPTY) {
+                $var: uint64 h <- old_slots[oi].hash_val;
+                $var: uint8 h2 <- _ht_h2_tag(h);
+                $var: uint64 g <- h & gmask;
+                $var: uint64 step <- 1;
+                $var: bool placed <- false;
+                $while (!placed) {
+                    $var: uint64 base <- g * _HT_SWISS_GROUP_SZ;
+                    $var: uint64 k <- 0;
+                    $while (k < _HT_SWISS_GROUP_SZ) {
+                        $if ($cslf.ctrl[base + k] == _HT_SWISS_EMPTY) {
+                            $cslf.ctrl[base + k] <- h2;
+                            $cslf.slots[base + k] <- old_slots[oi];
+                            $cslf.size_len <- $cslf.size_len + 1;
+                            placed <- true;
+                            $break;
+                        }
+                        k <- k + 1;
+                    }
+                    g <- (g + step) & gmask;
+                    step <- step + 1;
+                }
+            }
+            oi <- oi + 1;
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $fn: _swiss_key_eq(opt_k: Option[K], key: K) -> bool {
+        $match: opt_k {
+            Option[K]::Some(sk) => { $ret sk == key; },
+            Option[K]::None => { $ret false; }
+        }
+    }
+
+    $mtd: insert(key: K, value: V) -> Result[Option[V], DataStructureError] {
+        # Abseil ~87.5% (7/8) max load factor
+        $if ((($cslf.size_len + $cslf.deleted_count + 1) * 8) > ($cslf.cap_pow2 * 7)) {
+            $var: uint64 next_cap <- $cslf.cap_pow2;
+            $if (($cslf.size_len * 8) >= ($cslf.cap_pow2 * 5)) {
+                next_cap <- $cslf.cap_pow2 * 2;
+            }
+            $match: $cslf.rehash(next_cap) {
+                Result[void, DataStructureError]::Err(e) => { $ret Result[Option[V], DataStructureError]::Err(e); },
+                Result[void, DataStructureError]::Ok(_) => {}
+            }
+        }
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint8 h2 <- _ht_h2_tag(h);
+        $var: uint64 gmask <- $cslf.num_groups - 1;
+        $var: uint64 g <- h & gmask;
+        $var: uint64 step <- 1;
+        $var: uint64 first_avail <- DSA_NIL_U64;
+        $var: uint64 probes <- 0;
+
+        $while (probes < $cslf.num_groups) {
+            $var: uint64 base <- g * _HT_SWISS_GROUP_SZ;
+            $var: uint64 has_empty <- 0;
+            $var: uint64 k <- 0;
+            $while (k < _HT_SWISS_GROUP_SZ) {
+                $var: uint8 tag <- $cslf.ctrl[base + k];
+                $if (tag == h2) {
+                    $if ($cslf.slots[base + k].hash_val == h && SwissTable[K, V, H]::_swiss_key_eq($cslf.slots[base + k].key, key)) {
+                        $var: Option[V] old <- $cslf.slots[base + k].value;
+                        $cslf.slots[base + k].value <- Option[V]::Some(value);
+                        $ret Result[Option[V], DataStructureError]::Ok(old);
+                    }
+                } $elif (tag == _HT_SWISS_EMPTY) {
+                    has_empty <- 1;
+                    $if (first_avail == DSA_NIL_U64) { first_avail <- base + k; }
+                } $elif (tag == _HT_SWISS_DELETED) {
+                    $if (first_avail == DSA_NIL_U64) { first_avail <- base + k; }
+                }
+                k <- k + 1;
+            }
+            $if (has_empty == 1 && first_avail != DSA_NIL_U64) {
+                $if ($cslf.ctrl[first_avail] == _HT_SWISS_DELETED) {
+                    $cslf.deleted_count <- $cslf.deleted_count - 1;
+                }
+                $cslf.ctrl[first_avail] <- h2;
+                $cslf.slots[first_avail] <- _SwissSlot[K, V] {
+                    hash_val: h,
+                    key: Option[K]::Some(key),
+                    value: Option[V]::Some(value)
+                };
+                $cslf.size_len <- $cslf.size_len + 1;
+                $ret Result[Option[V], DataStructureError]::Ok(Option[V]::None);
+            }
+            g <- (g + step) & gmask;
+            step <- step + 1;
+            probes <- probes + 1;
+        }
+
+        $if (first_avail != DSA_NIL_U64) {
+            $if ($cslf.ctrl[first_avail] == _HT_SWISS_DELETED) {
+                $cslf.deleted_count <- $cslf.deleted_count - 1;
+            }
+            $cslf.ctrl[first_avail] <- h2;
+            $cslf.slots[first_avail] <- _SwissSlot[K, V] {
+                hash_val: h,
+                key: Option[K]::Some(key),
+                value: Option[V]::Some(value)
+            };
+            $cslf.size_len <- $cslf.size_len + 1;
+            $ret Result[Option[V], DataStructureError]::Ok(Option[V]::None);
+        }
+        $ret Result[Option[V], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
+    }
+
+    $mtd: _find_slot(key: K) -> Option[uint64] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint8 h2 <- _ht_h2_tag(h);
+        $var: uint64 gmask <- $cslf.num_groups - 1;
+        $var: uint64 g <- h & gmask;
+        $var: uint64 step <- 1;
+        $var: uint64 probes <- 0;
+        $while (probes < $cslf.num_groups) {
+            $var: uint64 base <- g * _HT_SWISS_GROUP_SZ;
+            $var: bool saw_empty <- false;
+            $var: uint64 k <- 0;
+            $while (k < _HT_SWISS_GROUP_SZ) {
+                $var: uint8 tag <- $cslf.ctrl[base + k];
+                $if (tag == h2 && $cslf.slots[base + k].hash_val == h && SwissTable[K, V, H]::_swiss_key_eq($cslf.slots[base + k].key, key)) {
+                    $ret Option[uint64]::Some(base + k);
+                }
+                $if (tag == _HT_SWISS_EMPTY) {
+                    saw_empty <- true;
+                }
+                k <- k + 1;
+            }
+            $if (saw_empty) {
+                $ret Option[uint64]::None;
+            }
+            g <- (g + step) & gmask;
+            step <- step + 1;
+            probes <- probes + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $match: $cslf._find_slot(key) {
+            Option[uint64]::Some(pos) => { $ret $cslf.slots[pos].value; },
+            Option[uint64]::None => { $ret Option[V]::None; }
+        }
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf._find_slot(key) {
+            Option[uint64]::Some(_) => { $ret true; },
+            Option[uint64]::None => { $ret false; }
+        }
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $match: $cslf._find_slot(key) {
+            Option[uint64]::None => { $ret Option[V]::None; },
+            Option[uint64]::Some(pos) => {
+                $var: Option[V] old <- $cslf.slots[pos].value;
+                $var: uint64 base <- (pos / _HT_SWISS_GROUP_SZ) * _HT_SWISS_GROUP_SZ;
+                $var: bool group_has_empty <- false;
+                $var: uint64 k <- 0;
+                $while (k < _HT_SWISS_GROUP_SZ) {
+                    $if ($cslf.ctrl[base + k] == _HT_SWISS_EMPTY) {
+                        group_has_empty <- true;
+                        $break;
+                    }
+                    k <- k + 1;
+                }
+                $if (group_has_empty) {
+                    $cslf.ctrl[pos] <- _HT_SWISS_EMPTY;
+                } $else {
+                    $cslf.ctrl[pos] <- _HT_SWISS_DELETED;
+                    $cslf.deleted_count <- $cslf.deleted_count + 1;
+                }
+                $cslf.slots[pos].key <- Option[K]::None;
+                $cslf.slots[pos].value <- Option[V]::None;
+                $cslf.size_len <- $cslf.size_len - 1;
+                $ret old;
+            }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 8: ExtendibleHashTable[K, V] (DIRECTORY + LOCAL BUCKET SPLITS)
+# ============================================================================
+
+$struct: _ExtEntry[K, V] {
+    uint64 hash_val;
+    K      key;
+    V      value;
+}
+
+$struct: _ExtBucket[K, V] {
+    uint32                    local_depth;
+    $list[_ExtEntry[K, V]]    entries;
+}
+
+$struct: ExtendibleHashTable[K, V] {
+    uint32                    global_depth;
+    uint64                    bucket_cap;
+    uint64                    size_len;
+    uint64                    seed;
+    $list[uint64]             dir;
+    $list[_ExtBucket[K, V]]   buckets;
+    $callable[(K) -> uint64]  key_hash;
+}
+
+$impl: ExtendibleHashTable[K, V] {
+    $fn: new(
+        bucket_cap: uint64,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> ExtendibleHashTable[K, V] {
+        $var: uint64 bc <- bucket_cap;
+        $if (bc < 2) { bc <- 2; }
+        $var: $list[_ExtBucket[K, V]] b <- [];
+        b.push(_ExtBucket[K, V] { local_depth: 1, entries: [] });
+        b.push(_ExtBucket[K, V] { local_depth: 1, entries: [] });
+        $var: $list[uint64] d <- [0, 1];
+        $ret ExtendibleHashTable[K, V] {
+            global_depth: 1,
+            bucket_cap: bc,
+            size_len: 0,
+            seed: seed,
+            dir: d,
+            buckets: b,
+            key_hash: key_hash
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+    $mtd: global_depth_val() -> uint32 { $ret $cslf.global_depth; }
+    $mtd: bucket_count() -> uint64 { $ret $cslf.buckets.len(); }
+
+    $mtd: _dir_index(h: uint64) -> uint64 {
+        $var: uint64 mask <- ((1 as uint64) << ($cslf.global_depth as uint64)) - 1;
+        $ret h & mask;
+    }
+
+    $mtd: _split_bucket(b_idx: uint64) -> void {
+        $var: uint32 ld <- $cslf.buckets[b_idx].local_depth;
+        $if (ld == $cslf.global_depth) {
+            $var: uint64 old_len <- $cslf.dir.len();
+            $var: uint64 i <- 0;
+            $while (i < old_len) {
+                $cslf.dir.push($cslf.dir[i]);
+                i <- i + 1;
+            }
+            $cslf.global_depth <- $cslf.global_depth + 1;
+        }
+        $var: uint64 split_bit <- (1 as uint64) << (ld as uint64);
+        $var: uint32 new_ld <- ld + 1;
+        $var: uint64 new_b_idx <- $cslf.buckets.len();
+        $cslf.buckets.push(_ExtBucket[K, V] { local_depth: new_ld, entries: [] });
+        $cslf.buckets[b_idx].local_depth <- new_ld;
+
+        $var: $list[_ExtEntry[K, V]] old_entries <- $cslf.buckets[b_idx].entries;
+        $cslf.buckets[b_idx].entries <- [];
+        $var: uint64 ei <- 0;
+        $while (ei < old_entries.len()) {
+            $var: _ExtEntry[K, V] ent <- old_entries[ei];
+            $if ((ent.hash_val & split_bit) != 0) {
+                $cslf.buckets[new_b_idx].entries.push(ent);
+            } $else {
+                $cslf.buckets[b_idx].entries.push(ent);
+            }
+            ei <- ei + 1;
+        }
+
+        $var: uint64 di <- 0;
+        $while (di < $cslf.dir.len()) {
+            $if ($cslf.dir[di] == b_idx && (di & split_bit) != 0) {
+                $cslf.dir[di] <- new_b_idx;
+            }
+            di <- di + 1;
+        }
+    }
+
+    $mtd: insert(key: K, value: V) -> Option[V] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 b_idx <- $cslf.dir[$cslf._dir_index(h)];
+        $var: uint64 ei <- 0;
+        $while (ei < $cslf.buckets[b_idx].entries.len()) {
+            $if ($cslf.buckets[b_idx].entries[ei].hash_val == h && $cslf.buckets[b_idx].entries[ei].key == key) {
+                $var: V old <- $cslf.buckets[b_idx].entries[ei].value;
+                $cslf.buckets[b_idx].entries[ei].value <- value;
+                $ret Option[V]::Some(old);
+            }
+            ei <- ei + 1;
+        }
+        $while ($cslf.buckets[b_idx].entries.len() >= $cslf.bucket_cap && $cslf.buckets[b_idx].local_depth < 24) {
+            $cslf._split_bucket(b_idx);
+            b_idx <- $cslf.dir[$cslf._dir_index(h)];
+        }
+        $cslf.buckets[b_idx].entries.push(_ExtEntry[K, V] { hash_val: h, key: key, value: value });
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Option[V]::None;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 b_idx <- $cslf.dir[$cslf._dir_index(h)];
+        $var: uint64 ei <- 0;
+        $while (ei < $cslf.buckets[b_idx].entries.len()) {
+            $if ($cslf.buckets[b_idx].entries[ei].hash_val == h && $cslf.buckets[b_idx].entries[ei].key == key) {
+                $ret Option[V]::Some($cslf.buckets[b_idx].entries[ei].value);
+            }
+            ei <- ei + 1;
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf.find(key) {
+            Option[V]::Some(_) => { $ret true; },
+            Option[V]::None => { $ret false; }
+        }
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 b_idx <- $cslf.dir[$cslf._dir_index(h)];
+        $var: uint64 ei <- 0;
+        $while (ei < $cslf.buckets[b_idx].entries.len()) {
+            $if ($cslf.buckets[b_idx].entries[ei].hash_val == h && $cslf.buckets[b_idx].entries[ei].key == key) {
+                $var: V old <- $cslf.buckets[b_idx].entries[ei].value;
+                $var: uint64 last <- $cslf.buckets[b_idx].entries.len() - 1;
+                $cslf.buckets[b_idx].entries[ei] <- $cslf.buckets[b_idx].entries[last];
+                $cslf.buckets[b_idx].entries.pop();
+                $cslf.size_len <- $cslf.size_len - 1;
+                $ret Option[V]::Some(old);
+            }
+            ei <- ei + 1;
+        }
+        $ret Option[V]::None;
+    }
+}
+
+# ============================================================================
+# SECTION 9: LinearHashTable[K, V] (ROUND-ROBIN split_ptr INCREMENTAL SPLITS)
+# ============================================================================
+
+$struct: _LinEntry[K, V] {
+    uint64 hash_val;
+    K      key;
+    V      value;
+}
+
+$struct: LinearHashTable[K, V] {
+    uint32                         level;
+    uint64                         base_cap;
+    uint64                         split_ptr;
+    uint64                         bucket_target;
+    uint64                         size_len;
+    uint64                         seed;
+    $list[$list[_LinEntry[K, V]]]  buckets;
+    $callable[(K) -> uint64]       key_hash;
+}
+
+$impl: LinearHashTable[K, V] {
+    $fn: new(
+        base_cap: uint64,
+        bucket_target: uint64,
+        key_hash: $callable[(K) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> LinearHashTable[K, V] {
+        $var: uint64 bc <- _ht_normalize_pow2(base_cap, 4);
+        $var: uint64 bt <- bucket_target;
+        $if (bt < 1) { bt <- 2; }
+        $var: $list[$list[_LinEntry[K, V]]] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < bc) {
+            b.push([]);
+            i <- i + 1;
+        }
+        $ret LinearHashTable[K, V] {
+            level: 0,
+            base_cap: bc,
+            split_ptr: 0,
+            bucket_target: bt,
+            size_len: 0,
+            seed: seed,
+            buckets: b,
+            key_hash: key_hash
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.size_len; }
+    $mtd: bucket_count() -> uint64 { $ret $cslf.buckets.len(); }
+    $mtd: current_level() -> uint32 { $ret $cslf.level; }
+    $mtd: current_split_ptr() -> uint64 { $ret $cslf.split_ptr; }
+
+    $mtd: _bucket_index(h: uint64) -> uint64 {
+        $var: uint64 n_lvl <- $cslf.base_cap << ($cslf.level as uint64);
+        $var: uint64 idx <- h & (n_lvl - 1);
+        $if (idx < $cslf.split_ptr) {
+            idx <- h & ((n_lvl * 2) - 1);
+        }
+        $ret idx;
+    }
+
+    $mtd: _split_next_bucket() -> void {
+        $var: uint64 n_lvl <- $cslf.base_cap << ($cslf.level as uint64);
+        $var: uint64 mask_next <- (n_lvl * 2) - 1;
+        $var: uint64 s <- $cslf.split_ptr;
+        $var: uint64 new_b <- $cslf.buckets.len();
+        $cslf.buckets.push([]);
+
+        $var: $list[_LinEntry[K, V]] old_list <- $cslf.buckets[s];
+        $cslf.buckets[s] <- [];
+        $var: uint64 i <- 0;
+        $while (i < old_list.len()) {
+            $var: _LinEntry[K, V] ent <- old_list[i];
+            $var: uint64 target <- ent.hash_val & mask_next;
+            $if (target == new_b) {
+                $cslf.buckets[new_b].push(ent);
+            } $else {
+                $cslf.buckets[s].push(ent);
+            }
+            i <- i + 1;
+        }
+        $cslf.split_ptr <- $cslf.split_ptr + 1;
+        $if ($cslf.split_ptr >= n_lvl) {
+            $cslf.split_ptr <- 0;
+            $cslf.level <- $cslf.level + 1;
+        }
+    }
+
+    $mtd: insert(key: K, value: V) -> Option[V] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 b <- $cslf._bucket_index(h);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.buckets[b].len()) {
+            $if ($cslf.buckets[b][i].hash_val == h && $cslf.buckets[b][i].key == key) {
+                $var: V old <- $cslf.buckets[b][i].value;
+                $cslf.buckets[b][i].value <- value;
+                $ret Option[V]::Some(old);
+            }
+            i <- i + 1;
+        }
+        $cslf.buckets[b].push(_LinEntry[K, V] { hash_val: h, key: key, value: value });
+        $cslf.size_len <- $cslf.size_len + 1;
+        $if ($cslf.size_len > $cslf.buckets.len() * $cslf.bucket_target) {
+            $cslf._split_next_bucket();
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 b <- $cslf._bucket_index(h);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.buckets[b].len()) {
+            $if ($cslf.buckets[b][i].hash_val == h && $cslf.buckets[b][i].key == key) {
+                $ret Option[V]::Some($cslf.buckets[b][i].value);
+            }
+            i <- i + 1;
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $match: $cslf.find(key) {
+            Option[V]::Some(_) => { $ret true; },
+            Option[V]::None => { $ret false; }
+        }
+    }
+
+    $mtd: erase(key: K) -> Option[V] {
+        $var: uint64 h <- _ht_mix64($cslf.key_hash(key), $cslf.seed);
+        $var: uint64 b <- $cslf._bucket_index(h);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.buckets[b].len()) {
+            $if ($cslf.buckets[b][i].hash_val == h && $cslf.buckets[b][i].key == key) {
+                $var: V old <- $cslf.buckets[b][i].value;
+                $var: uint64 last <- $cslf.buckets[b].len() - 1;
+                $cslf.buckets[b][i] <- $cslf.buckets[b][last];
+                $cslf.buckets[b].pop();
+                $cslf.size_len <- $cslf.size_len - 1;
+                $ret Option[V]::Some(old);
+            }
+            i <- i + 1;
+        }
+        $ret Option[V]::None;
+    }
+}
+
+# ============================================================================
+# SECTION 10: HASH RESIZE MIGRATION STATE MACHINE ($stmac)
+# ============================================================================
+
+$struct: $state_hash_ready {
+    uint32 id;
+    uint64 bucket_capacity;
+    uint64 active_entries;
+}
+
+$struct: $state_hash_resizing {
+    uint32 id;
+    uint64 old_capacity;
+    uint64 new_capacity;
+    uint64 migrated_slots;
+}
+
+$struct: $state_hash_migrated {
+    uint32 id;
+    uint64 final_capacity;
+    uint64 epoch;
+}
+
+$stmac: ($name <- "hash_resize_migration_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_hash_ready;
+
+    $transition: ($from <- &$state_hash_ready, $to <- &$state_hash_resizing, $guard <- (load_exceeded == true)) {
+        $current_state <- &$state_hash_resizing;
+    }
+    $transition: ($from <- &$state_hash_resizing, $to <- &$state_hash_migrated, $guard <- (all_buckets_moved == true)) {
+        $current_state <- &$state_hash_migrated;
+    }
+    $transition: ($from <- &$state_hash_migrated, $to <- &$state_hash_ready, $guard <- (epoch_committed == true)) {
+        $current_state <- &$state_hash_ready;
+    }
+}
+
+# ============================================================================
+# SECTION 11: SMOKE TEST
+# ============================================================================
+
+$fn: hash_tables_smoke_test() -> bool {
+    $var: SplitMix64Hasher h <- SplitMix64Hasher::new(17);
+
+    # 1. SeparateChainingHashTable + slot stability across rehash
+    $var: SeparateChainingHashTable[uint64, uint64, SplitMix64Hasher] sc <- SeparateChainingHashTable[uint64, uint64, SplitMix64Hasher]::new(h, _ht_smoke_hash_u64);
+    sc.insert(10, 100);
+    sc.insert(20, 200);
+    $var: uint64 slot_before <- 999999;
+    $match: sc.find_slot(10) {
+        Option[uint64]::Some(s) => { slot_before <- s; },
+        Option[uint64]::None => {}
+    }
+    $var: uint64 k <- 30;
+    $while (k < 60) {
+        sc.insert(k, k * 10);
+        k <- k + 1;
+    }
+    $var: uint64 slot_after <- 888888;
+    $match: sc.find_slot(10) {
+        Option[uint64]::Some(s2) => { slot_after <- s2; },
+        Option[uint64]::None => {}
+    }
+    sc.erase(20);
+    $var: bool sc_ok <- (slot_before == slot_after) && sc.contains(10) && !sc.contains(20) && (sc.len() == 31);
+
+    # 2. OpenAddressingHashTable (Linear / Quadratic / DoubleHash)
+    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_lin <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::Linear, ProbePolicy::Linear, _ht_smoke_hash_u64);
+    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_qd <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::Quadratic, ProbePolicy::Quadratic, _ht_smoke_hash_u64);
+    $var: OpenAddressingHashTable[uint64, uint64, ProbePolicy] oa_dh <- OpenAddressingHashTable[uint64, uint64, ProbePolicy]::new(ProbePolicy::DoubleHash, ProbePolicy::DoubleHash, _ht_smoke_hash_u64);
+    $var: uint64 oi <- 0;
+    $while (oi < 24) {
+        oa_lin.insert(oi, oi + 1);
+        oa_qd.insert(oi, oi + 2);
+        oa_dh.insert(oi, oi + 3);
+        oi <- oi + 1;
+    }
+    oa_dh.erase(5);
+    $var: bool oa_ok <- oa_lin.contains(12) && oa_qd.contains(19) && !oa_dh.contains(5) && (oa_dh.len() == 23);
+
+    # 3. RobinHoodHashMap + backward-shift deletion
+    $var: RobinHoodHashMap[uint64, uint64, SplitMix64Hasher] rh <- RobinHoodHashMap[uint64, uint64, SplitMix64Hasher]::new(h, _ht_smoke_hash_u64);
+    $var: uint64 ri <- 0;
+    $while (ri < 40) {
+        rh.insert_or_assign(ri, ri * 5);
+        ri <- ri + 1;
+    }
+    rh.erase(7);
+    rh.erase(18);
+    $var: bool rh_ok <- !rh.contains(7) && !rh.contains(18) && rh.contains(39) && (rh.len() == 38);
+
+    # 4. CuckooHashTable
+    $var: CuckooHashTable[uint64, uint64, SplitMix64Hasher, SplitMix64Hasher] ck <- CuckooHashTable[uint64, uint64, SplitMix64Hasher, SplitMix64Hasher]::new(h, h, _ht_smoke_hash_u64, _ht_smoke_hash2_u64);
+    $var: uint64 ci <- 0;
+    $while (ci < 30) {
+        ck.insert(ci, ci * 7);
+        ci <- ci + 1;
+    }
+    ck.erase(11);
+    $var: bool ck_ok <- ck.contains(25) && !ck.contains(11) && (ck.len() == 29);
+
+    # 5. HopscotchHashTable
+    $var: HopscotchHashTable[uint64, uint64, SplitMix64Hasher, uint64] hp <- HopscotchHashTable[uint64, uint64, SplitMix64Hasher, uint64]::new(h, 64, _ht_smoke_hash_u64);
+    $var: uint64 hi <- 0;
+    $while (hi < 48) {
+        hp.insert(hi, hi * 3);
+        hi <- hi + 1;
+    }
+    hp.erase(15);
+    $var: bool hp_ok <- hp.contains(40) && !hp.contains(15) && (hp.len() == 47);
+
+    # 6. SwissTable
+    $var: SwissTable[uint64, uint64, SplitMix64Hasher] sw <- SwissTable[uint64, uint64, SplitMix64Hasher]::new(h, _ht_smoke_hash_u64);
+    $var: uint64 si <- 0;
+    $while (si < 45) {
+        sw.insert(si, si + 100);
+        si <- si + 1;
+    }
+    sw.erase(9);
+    $var: bool sw_ok <- sw.contains(44) && !sw.contains(9) && (sw.len() == 44);
+
+    # 7. ExtendibleHashTable & LinearHashTable
+    $var: ExtendibleHashTable[uint64, uint64] eh <- ExtendibleHashTable[uint64, uint64]::new(4, _ht_smoke_hash_u64);
+    $var: LinearHashTable[uint64, uint64] lh <- LinearHashTable[uint64, uint64]::new(4, 2, _ht_smoke_hash_u64);
+    $var: uint64 di <- 0;
+    $while (di < 36) {
+        eh.insert(di, di * 2);
+        lh.insert(di, di * 4);
+        di <- di + 1;
+    }
+    eh.erase(4);
+    lh.erase(6);
+    $var: bool dyn_ok <- eh.contains(35) && !eh.contains(4) && (eh.global_depth_val() > 1) && lh.contains(35) && !lh.contains(6) && (lh.bucket_count() > 4);
+
+    $ret sc_ok && oa_ok && rh_ok && ck_ok && hp_ok && sw_ok && dyn_ok;
+}
+
+$export: $all;

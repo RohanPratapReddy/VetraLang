@@ -1,0 +1,813 @@
+$lang: 6;
+# ============================================================================
+# VETRA CUSTOM ALLOCATORS (mem/allocators.vtra — $std::mem::alloc)
+# Spec: docs/std/core/std-mem-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: _MemAllocMarker {
+    uint64 offset;
+    uint64 generation;
+}
+
+$struct: _MemTlsfBlock {
+    uint64 offset;
+    uint64 size;
+    bool   in_use;
+}
+
+$struct: _MemLeakEntry {
+    uint64 addr;
+    uint64 size;
+    uint64 align;
+    str    site;
+}
+
+$struct: ArenaAllocator {
+    uint64      base_addr;
+    uint64      total_capacity;
+    uint64      current_offset;
+    uint64      generation;
+    MemVmemTier tier;
+    MemStats    stats_rec;
+}
+
+$impl: ArenaAllocator {
+    $fn: new(capacity_bytes: uint64) -> Result[ArenaAllocator, MemError] {
+        $ret ArenaAllocator::with_tier(capacity_bytes, MemVmemTier::Tier2Dram);
+    }
+
+    $fn: with_tier(capacity_bytes: uint64, tier: MemVmemTier) -> Result[ArenaAllocator, MemError] {
+        $if (capacity_bytes == 0) {
+            $ret Result[ArenaAllocator, MemError]::Err(MemError::ERR_MEM_ZERO_SIZE_FORBIDDEN);
+        }
+        $ret Result[ArenaAllocator, MemError]::Ok(ArenaAllocator {
+            base_addr: 65536,
+            total_capacity: capacity_bytes,
+            current_offset: 0,
+            generation: 1,
+            tier: tier,
+            stats_rec: MemStats::zero(capacity_bytes)
+        });
+    }
+
+    $mtd: alloc(size: uint64, align: uint64) -> Result[MemAllocResult, MemError] {
+        $if (!mem_is_power_of_two(align)) {
+            $cslf.stats_rec.record_fail();
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_INVALID_ALIGNMENT);
+        }
+        $if (size == 0) {
+            $var: uint64 z_addr <- mem_align_up($cslf.base_addr + $cslf.current_offset, align);
+            $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+                addr: z_addr,
+                size: 0,
+                align: align,
+                tier: $cslf.tier
+            });
+        }
+        $if (size > $cslf.total_capacity) {
+            $cslf.stats_rec.record_fail();
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+        }
+        $var: uint64 real_addr <- $cslf.base_addr + $cslf.current_offset;
+        $var: uint64 aligned_addr <- mem_align_up(real_addr, align);
+        $var: uint64 padding <- aligned_addr - real_addr;
+        $var: uint64 new_off <- $cslf.current_offset + padding + size;
+        $if (new_off > $cslf.total_capacity || new_off < $cslf.current_offset) {
+            $cslf.stats_rec.record_fail();
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+        }
+        $cslf.current_offset <- new_off;
+        $cslf.stats_rec.record_alloc(size);
+        $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+            addr: aligned_addr,
+            size: size,
+            align: align,
+            tier: $cslf.tier
+        });
+    }
+
+    $mtd: marker() -> uint64 {
+        $ret $cslf.current_offset;
+    }
+
+    $mtd: generation_id() -> uint64 {
+        $ret $cslf.generation;
+    }
+
+    $mtd: rewind(saved_offset: uint64, saved_gen: uint64) -> Result[bool, MemError] {
+        $if (saved_gen != $cslf.generation || saved_offset > $cslf.current_offset) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_INVALID_STACK_MARKER);
+        }
+        $var: uint64 reclaimed <- $cslf.current_offset - saved_offset;
+        $cslf.current_offset <- saved_offset;
+        $if ($cslf.stats_rec.bytes_in_use >= reclaimed) {
+            $cslf.stats_rec.bytes_in_use <- $cslf.stats_rec.bytes_in_use - reclaimed;
+        }
+        $ret Result[bool, MemError]::Ok(true);
+    }
+
+    $mtd: reset() -> void {
+        $cslf.current_offset <- 0;
+        $cslf.generation <- $cslf.generation + 1;
+        $cslf.stats_rec.bytes_in_use <- 0;
+        $cslf.stats_rec.live_objects <- 0;
+    }
+
+    $mtd: bytes_allocated() -> uint64 {
+        $ret $cslf.current_offset;
+    }
+
+    $mtd: bytes_remaining() -> uint64 {
+        $ret $cslf.total_capacity - $cslf.current_offset;
+    }
+
+    $mtd: stats() -> MemStats {
+        $ret $cslf.stats_rec;
+    }
+}
+
+$struct: SlabAllocator {
+    uint64       object_size;
+    uint64       stride;
+    uint64       capacity_per_slab;
+    uint64       slab_count_val;
+    uint64       base_addr;
+    uint64       next_fresh_slot;
+    $list[uint64] free_slots;
+    $list[bool]   slot_live;
+    MemVmemTier  tier;
+    MemStats     stats_rec;
+}
+
+$impl: SlabAllocator {
+    $fn: new(obj_size: uint64, objs_per_slab: uint64, initial_slabs: uint64) -> Result[SlabAllocator, MemError] {
+        $if (obj_size == 0 || objs_per_slab == 0 || initial_slabs == 0) {
+            $ret Result[SlabAllocator, MemError]::Err(MemError::ERR_MEM_ZERO_SIZE_FORBIDDEN);
+        }
+        $var: uint64 stride <- mem_align_up(obj_size, 8);
+        $var: uint64 total_cap <- objs_per_slab * initial_slabs;
+        $var: $list[bool] live_arr <- [];
+        $var: uint64 i <- 0;
+        $while (i < total_cap) {
+            live_arr.push(false);
+            i <- i + 1;
+        }
+        $ret Result[SlabAllocator, MemError]::Ok(SlabAllocator {
+            object_size: obj_size,
+            stride: stride,
+            capacity_per_slab: objs_per_slab,
+            slab_count_val: initial_slabs,
+            base_addr: 131072,
+            next_fresh_slot: 0,
+            free_slots: [],
+            slot_live: live_arr,
+            tier: MemVmemTier::Tier2Dram,
+            stats_rec: MemStats::zero(total_cap * stride)
+        });
+    }
+
+    $mtd: allocate() -> Result[MemAllocResult, MemError] {
+        $var: uint64 slot <- 0;
+        $if ($cslf.free_slots.len() > 0) {
+            $var: uint64 top_idx <- $cslf.free_slots.len() - 1;
+            slot <- $cslf.free_slots[top_idx];
+            $cslf.free_slots.pop();
+        } $else {
+            $if ($cslf.next_fresh_slot >= $cslf.slot_live.len()) {
+                $cslf.stats_rec.record_fail();
+                $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_SLAB_EXHAUSTED);
+            }
+            slot <- $cslf.next_fresh_slot;
+            $cslf.next_fresh_slot <- $cslf.next_fresh_slot + 1;
+        }
+        $cslf.slot_live[slot] <- true;
+        $cslf.stats_rec.record_alloc($cslf.stride);
+        $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+            addr: $cslf.base_addr + (slot * $cslf.stride),
+            size: $cslf.object_size,
+            align: 8,
+            tier: $cslf.tier
+        });
+    }
+
+    $mtd: deallocate(addr: uint64) -> Result[bool, MemError] {
+        $if (addr < $cslf.base_addr) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+        }
+        $var: uint64 rel <- addr - $cslf.base_addr;
+        $if ((rel % $cslf.stride) != 0) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+        }
+        $var: uint64 slot <- rel / $cslf.stride;
+        $if (slot >= $cslf.slot_live.len() || !$cslf.slot_live[slot]) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+        }
+        $cslf.slot_live[slot] <- false;
+        $cslf.free_slots.push(slot);
+        $cslf.stats_rec.record_free($cslf.stride);
+        $ret Result[bool, MemError]::Ok(true);
+    }
+
+    $mtd: slab_count() -> uint64 {
+        $ret $cslf.slab_count_val;
+    }
+
+    $mtd: live_objects() -> uint64 {
+        $ret $cslf.stats_rec.live_objects;
+    }
+}
+
+$struct: PoolAllocator {
+    uint64        chunk_size;
+    uint64        total_chunks;
+    uint64        base_addr;
+    $list[uint64] free_stack;
+    $list[bool]   allocated_flags;
+    MemStats      stats_rec;
+}
+
+$impl: PoolAllocator {
+    $fn: new(chunk_bytes: uint64, chunk_count: uint64) -> Result[PoolAllocator, MemError] {
+        $if (chunk_bytes == 0 || chunk_count == 0) {
+            $ret Result[PoolAllocator, MemError]::Err(MemError::ERR_MEM_ZERO_SIZE_FORBIDDEN);
+        }
+        $var: $list[uint64] stack <- [];
+        $var: $list[bool] flags <- [];
+        $var: uint64 i <- 0;
+        $while (i < chunk_count) {
+            stack.push((chunk_count - 1) - i);
+            flags.push(false);
+            i <- i + 1;
+        }
+        $ret Result[PoolAllocator, MemError]::Ok(PoolAllocator {
+            chunk_size: chunk_bytes,
+            total_chunks: chunk_count,
+            base_addr: 262144,
+            free_stack: stack,
+            allocated_flags: flags,
+            stats_rec: MemStats::zero(chunk_bytes * chunk_count)
+        });
+    }
+
+    $mtd: alloc_chunk() -> Result[MemAllocResult, MemError] {
+        $if ($cslf.free_stack.len() == 0) {
+            $cslf.stats_rec.record_fail();
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+        }
+        $var: uint64 top_idx <- $cslf.free_stack.len() - 1;
+        $var: uint64 idx <- $cslf.free_stack[top_idx];
+        $cslf.free_stack.pop();
+        $cslf.allocated_flags[idx] <- true;
+        $cslf.stats_rec.record_alloc($cslf.chunk_size);
+        $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+            addr: $cslf.base_addr + (idx * $cslf.chunk_size),
+            size: $cslf.chunk_size,
+            align: 8,
+            tier: MemVmemTier::Tier2Dram
+        });
+    }
+
+    $mtd: index_of(addr: uint64) -> Option[uint64] {
+        $if (addr < $cslf.base_addr) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 rel <- addr - $cslf.base_addr;
+        $if ((rel % $cslf.chunk_size) != 0) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 idx <- rel / $cslf.chunk_size;
+        $if (idx >= $cslf.total_chunks) {
+            $ret Option[uint64]::None;
+        }
+        $ret Option[uint64]::Some(idx);
+    }
+
+    $mtd: free_chunk(addr: uint64) -> Result[bool, MemError] {
+        $var: Option[uint64] maybe_idx <- $cslf.index_of(addr);
+        $match: maybe_idx {
+            Option::Some(idx) => {
+                $if (!$cslf.allocated_flags[idx]) {
+                    $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+                }
+                $cslf.allocated_flags[idx] <- false;
+                $cslf.free_stack.push(idx);
+                $cslf.stats_rec.record_free($cslf.chunk_size);
+                $ret Result[bool, MemError]::Ok(true);
+            },
+            Option::None => {
+                $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+            }
+        }
+    }
+
+    $mtd: free_chunks() -> uint64 {
+        $ret $cslf.free_stack.len();
+    }
+}
+
+$struct: BuddyAllocator {
+    uint64        min_block_size;
+    uint64        max_block_size;
+    uint64        base_addr;
+    $list[uint64] free_offsets;
+    $list[uint64] free_sizes;
+    $list[uint64] alloc_offsets;
+    $list[uint64] alloc_sizes;
+    MemStats      stats_rec;
+}
+
+$fn: _mem_alloc_remove_u64_pair(offs: &mut $list[uint64], sizes: &mut $list[uint64], idx: uint64) -> void {
+    $var: uint64 last <- offs.len() - 1;
+    $if (idx != last) {
+        offs[idx] <- offs[last];
+        sizes[idx] <- sizes[last];
+    }
+    offs.pop();
+    sizes.pop();
+}
+
+$impl: BuddyAllocator {
+    $fn: new(min_size: uint64, max_size: uint64) -> Result[BuddyAllocator, MemError] {
+        $if (min_size < MEM_MIN_BUDDY_SIZE || !mem_is_power_of_two(min_size) || !mem_is_power_of_two(max_size) || min_size > max_size) {
+            $ret Result[BuddyAllocator, MemError]::Err(MemError::ERR_MEM_INVALID_BUDDY_BOUNDS);
+        }
+        $ret Result[BuddyAllocator, MemError]::Ok(BuddyAllocator {
+            min_block_size: min_size,
+            max_block_size: max_size,
+            base_addr: max_size,
+            free_offsets: [0],
+            free_sizes: [max_size],
+            alloc_offsets: [],
+            alloc_sizes: [],
+            stats_rec: MemStats::zero(max_size)
+        });
+    }
+
+    $mtd: allocate(req_size: uint64) -> Result[MemAllocResult, MemError] {
+        $var: uint64 needed <- mem_next_pow2(req_size);
+        $if (needed < $cslf.min_block_size) {
+            needed <- $cslf.min_block_size;
+        }
+        $if (needed > $cslf.max_block_size) {
+            $cslf.stats_rec.record_fail();
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+        }
+        $var: uint64 best_idx <- 18446744073709551615;
+        $var: uint64 best_sz <- 18446744073709551615;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.free_sizes.len()) {
+            $var: uint64 bsz <- $cslf.free_sizes[i];
+            $if (bsz >= needed && bsz < best_sz) {
+                best_sz <- bsz;
+                best_idx <- i;
+            }
+            i <- i + 1;
+        }
+        $if (best_idx == 18446744073709551615) {
+            $cslf.stats_rec.record_fail();
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+        }
+        $var: uint64 cur_off <- $cslf.free_offsets[best_idx];
+        $var: uint64 cur_sz <- $cslf.free_sizes[best_idx];
+        _mem_alloc_remove_u64_pair(&mut $cslf.free_offsets, &mut $cslf.free_sizes, best_idx);
+        $while (cur_sz > needed) {
+            $var: uint64 half <- cur_sz / 2;
+            $cslf.free_offsets.push(cur_off + half);
+            $cslf.free_sizes.push(half);
+            cur_sz <- half;
+        }
+        $cslf.alloc_offsets.push(cur_off);
+        $cslf.alloc_sizes.push(needed);
+        $cslf.stats_rec.record_alloc(needed);
+        $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+            addr: $cslf.base_addr + cur_off,
+            size: needed,
+            align: needed,
+            tier: MemVmemTier::Tier2Dram
+        });
+    }
+
+    $mtd: deallocate(addr: uint64) -> Result[bool, MemError] {
+        $if (addr < $cslf.base_addr) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+        }
+        $var: uint64 rel <- addr - $cslf.base_addr;
+        $var: uint64 found <- 18446744073709551615;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.alloc_offsets.len()) {
+            $if ($cslf.alloc_offsets[i] == rel) {
+                found <- i;
+                $break;
+            }
+            i <- i + 1;
+        }
+        $if (found == 18446744073709551615) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+        }
+        $var: uint64 blk_sz <- $cslf.alloc_sizes[found];
+        _mem_alloc_remove_u64_pair(&mut $cslf.alloc_offsets, &mut $cslf.alloc_sizes, found);
+        $cslf.stats_rec.record_free(blk_sz);
+
+        $while (blk_sz < $cslf.max_block_size) {
+            $var: uint64 buddy_off <- rel ^ blk_sz;
+            $var: uint64 b_idx <- 18446744073709551615;
+            $var: uint64 j <- 0;
+            $while (j < $cslf.free_offsets.len()) {
+                $if ($cslf.free_offsets[j] == buddy_off && $cslf.free_sizes[j] == blk_sz) {
+                    b_idx <- j;
+                    $break;
+                }
+                j <- j + 1;
+            }
+            $if (b_idx == 18446744073709551615) {
+                $break;
+            }
+            _mem_alloc_remove_u64_pair(&mut $cslf.free_offsets, &mut $cslf.free_sizes, b_idx);
+            $if (buddy_off < rel) {
+                rel <- buddy_off;
+            }
+            blk_sz <- blk_sz * 2;
+        }
+        $cslf.free_offsets.push(rel);
+        $cslf.free_sizes.push(blk_sz);
+        $ret Result[bool, MemError]::Ok(true);
+    }
+
+    $mtd: largest_free_block() -> uint64 {
+        $var: uint64 best <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.free_sizes.len()) {
+            $if ($cslf.free_sizes[i] > best) {
+                best <- $cslf.free_sizes[i];
+            }
+            i <- i + 1;
+        }
+        $ret best;
+    }
+
+    $mtd: free_bytes() -> uint64 {
+        $var: uint64 sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.free_sizes.len()) {
+            sum <- sum + $cslf.free_sizes[i];
+            i <- i + 1;
+        }
+        $ret sum;
+    }
+
+    $mtd: fragmentation_index() -> float64 {
+        $ret $cslf.stats_rec.update_fragmentation($cslf.largest_free_block(), $cslf.free_bytes());
+    }
+}
+
+$struct: BumpAllocator {
+    uint64 base_addr;
+    uint64 capacity;
+    uint64 offset;
+    bool   grow_downward;
+    uint64 alloc_count;
+}
+
+$impl: BumpAllocator {
+    $fn: new(capacity_bytes: uint64, downward: bool) -> Result[BumpAllocator, MemError] {
+        $if (capacity_bytes == 0) {
+            $ret Result[BumpAllocator, MemError]::Err(MemError::ERR_MEM_ZERO_SIZE_FORBIDDEN);
+        }
+        $var: uint64 init_off <- 0;
+        $if (downward) {
+            init_off <- capacity_bytes;
+        }
+        $ret Result[BumpAllocator, MemError]::Ok(BumpAllocator {
+            base_addr: 524288,
+            capacity: capacity_bytes,
+            offset: init_off,
+            grow_downward: downward,
+            alloc_count: 0
+        });
+    }
+
+    $mtd: alloc(size: uint64, align: uint64) -> Result[MemAllocResult, MemError] {
+        $if (!mem_is_power_of_two(align)) {
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_INVALID_ALIGNMENT);
+        }
+        $if ($cslf.grow_downward) {
+            $if (size > $cslf.offset) {
+                $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+            }
+            $var: uint64 raw_next <- $cslf.base_addr + ($cslf.offset - size);
+            $var: uint64 aligned <- mem_align_down(raw_next, align);
+            $if (aligned < $cslf.base_addr) {
+                $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+            }
+            $cslf.offset <- aligned - $cslf.base_addr;
+            $cslf.alloc_count <- $cslf.alloc_count + 1;
+            $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+                addr: aligned,
+                size: size,
+                align: align,
+                tier: MemVmemTier::Tier0Cache
+            });
+        }
+        $var: uint64 cur_addr <- $cslf.base_addr + $cslf.offset;
+        $var: uint64 aligned_up <- mem_align_up(cur_addr, align);
+        $var: uint64 end_off <- (aligned_up - $cslf.base_addr) + size;
+        $if (end_off > $cslf.capacity) {
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+        }
+        $cslf.offset <- end_off;
+        $cslf.alloc_count <- $cslf.alloc_count + 1;
+        $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+            addr: aligned_up,
+            size: size,
+            align: align,
+            tier: MemVmemTier::Tier0Cache
+        });
+    }
+
+    $mtd: reset() -> void {
+        $if ($cslf.grow_downward) {
+            $cslf.offset <- $cslf.capacity;
+        } $else {
+            $cslf.offset <- 0;
+        }
+    }
+
+    $mtd: remaining_bytes() -> uint64 {
+        $if ($cslf.grow_downward) {
+            $ret $cslf.offset;
+        }
+        $ret $cslf.capacity - $cslf.offset;
+    }
+}
+
+$struct: TlsfAllocator {
+    uint64              pool_bytes;
+    uint64              base_addr;
+    uint32              sli_bits;
+    uint64              fl_bitmap;
+    $list[_MemTlsfBlock] blocks;
+    MemStats            stats_rec;
+}
+
+$fn: _mem_alloc_fl_index(sz: uint64) -> uint32 {
+    $var: uint32 fl <- 0;
+    $var: uint64 v <- sz;
+    $while (v > 1) {
+        v <- v >> 1;
+        fl <- fl + 1;
+    }
+    $ret fl;
+}
+
+$impl: TlsfAllocator {
+    $fn: new(pool_bytes: uint64) -> Result[TlsfAllocator, MemError] {
+        $if (pool_bytes < 64) {
+            $ret Result[TlsfAllocator, MemError]::Err(MemError::ERR_MEM_REGION_TOO_SMALL);
+        }
+        $var: _MemTlsfBlock init_blk <- _MemTlsfBlock {
+            offset: 0,
+            size: pool_bytes,
+            in_use: false
+        };
+        $var: uint32 fl <- _mem_alloc_fl_index(pool_bytes);
+        $var: uint64 mask <- 1;
+        mask <- mask << fl;
+        $ret Result[TlsfAllocator, MemError]::Ok(TlsfAllocator {
+            pool_bytes: pool_bytes,
+            base_addr: 1048576,
+            sli_bits: 5,
+            fl_bitmap: mask,
+            blocks: [init_blk],
+            stats_rec: MemStats::zero(pool_bytes)
+        });
+    }
+
+    $mtd: allocate(size: uint64, align: uint64) -> Result[MemAllocResult, MemError] {
+        $if (!mem_is_power_of_two(align)) {
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_INVALID_ALIGNMENT);
+        }
+        $if (size == 0) {
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ZERO_SIZE_FORBIDDEN);
+        }
+        $var: uint64 need <- mem_align_up(size, 16);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.blocks.len()) {
+            $var: _MemTlsfBlock blk <- $cslf.blocks[i];
+            $if (!blk.in_use) {
+                $var: uint64 raw_addr <- $cslf.base_addr + blk.offset;
+                $var: uint64 aligned <- mem_align_up(raw_addr, align);
+                $var: uint64 pad <- aligned - raw_addr;
+                $if (blk.size >= pad + need) {
+                    $var: uint64 leftover <- blk.size - (pad + need);
+                    $cslf.blocks[i].size <- pad + need;
+                    $cslf.blocks[i].in_use <- true;
+                    $if (leftover >= 16) {
+                        $var: _MemTlsfBlock tail_blk <- _MemTlsfBlock {
+                            offset: blk.offset + pad + need,
+                            size: leftover,
+                            in_use: false
+                        };
+                        $cslf.blocks.push(tail_blk);
+                    }
+                    $cslf.stats_rec.record_alloc(pad + need);
+                    $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+                        addr: aligned,
+                        size: need,
+                        align: align,
+                        tier: MemVmemTier::Tier2Dram
+                    });
+                }
+            }
+            i <- i + 1;
+        }
+        $cslf.stats_rec.record_fail();
+        $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_ALLOCATOR_OUT_OF_MEMORY);
+    }
+
+    $mtd: deallocate(addr: uint64) -> Result[bool, MemError] {
+        $if (addr < $cslf.base_addr) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+        }
+        $var: uint64 rel <- addr - $cslf.base_addr;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.blocks.len()) {
+            $var: _MemTlsfBlock blk <- $cslf.blocks[i];
+            $if (blk.in_use && rel >= blk.offset && rel < blk.offset + blk.size) {
+                $cslf.blocks[i].in_use <- false;
+                $cslf.stats_rec.record_free(blk.size);
+                $ret Result[bool, MemError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
+    }
+
+    $mtd: check_integrity() -> Result[bool, MemError] {
+        $var: uint64 sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.blocks.len()) {
+            sum <- sum + $cslf.blocks[i].size;
+            i <- i + 1;
+        }
+        $if (sum != $cslf.pool_bytes) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_HEAP_CORRUPTION);
+        }
+        $ret Result[bool, MemError]::Ok(true);
+    }
+}
+
+$struct: TieredVmemAllocator {
+    $list[uint64] tier_caps;
+    $list[uint64] tier_used;
+    uint8         high_watermark_pct;
+    uint64        spill_events;
+}
+
+$impl: TieredVmemAllocator {
+    $fn: new(cache_cap: uint64, dram_cap: uint64, zram_cap: uint64, storage_cap: uint64) -> TieredVmemAllocator {
+        $ret TieredVmemAllocator {
+            tier_caps: [cache_cap, 0, dram_cap, 0, zram_cap, storage_cap],
+            tier_used: [0, 0, 0, 0, 0, 0],
+            high_watermark_pct: 85,
+            spill_events: 0
+        };
+    }
+
+    $mtd: allocate_in_tier(preferred: MemVmemTier, size: uint64, align: uint64) -> Result[MemAllocResult, MemError] {
+        $if (!mem_is_power_of_two(align)) {
+            $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_INVALID_ALIGNMENT);
+        }
+        $var: uint64 idx <- (preferred as uint8) as uint64;
+        $if (idx < $cslf.tier_caps.len() && $cslf.tier_used[idx] + size <= $cslf.tier_caps[idx]) {
+            $var: uint64 addr <- mem_align_up(4096 + (idx * 16777216) + $cslf.tier_used[idx], align);
+            $cslf.tier_used[idx] <- $cslf.tier_used[idx] + size;
+            $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+                addr: addr,
+                size: size,
+                align: align,
+                tier: preferred
+            });
+        }
+        $var: uint64 fallback <- idx + 1;
+        $while (fallback < $cslf.tier_caps.len()) {
+            $if ($cslf.tier_used[fallback] + size <= $cslf.tier_caps[fallback]) {
+                $var: uint64 faddr <- mem_align_up(4096 + (fallback * 16777216) + $cslf.tier_used[fallback], align);
+                $cslf.tier_used[fallback] <- $cslf.tier_used[fallback] + size;
+                $cslf.spill_events <- $cslf.spill_events + 1;
+                $var: MemVmemTier ftier <- MemVmemTier::Tier2Dram;
+                $if (fallback == 4) { ftier <- MemVmemTier::Tier4Zram; }
+                $if (fallback == 5) { ftier <- MemVmemTier::Tier5Storage; }
+                $ret Result[MemAllocResult, MemError]::Ok(MemAllocResult {
+                    addr: faddr,
+                    size: size,
+                    align: align,
+                    tier: ftier
+                });
+            }
+            fallback <- fallback + 1;
+        }
+        $ret Result[MemAllocResult, MemError]::Err(MemError::ERR_MEM_TIER_UNAVAILABLE);
+    }
+
+    $mtd: tier_usage(tier: MemVmemTier) -> uint64 {
+        $var: uint64 idx <- (tier as uint8) as uint64;
+        $if (idx >= $cslf.tier_used.len()) {
+            $ret 0;
+        }
+        $ret $cslf.tier_used[idx];
+    }
+}
+
+$struct: MemLeakTracker {
+    $list[_MemLeakEntry] live_entries;
+    uint64               total_tracked;
+}
+
+$impl: MemLeakTracker {
+    $fn: new() -> MemLeakTracker {
+        $ret MemLeakTracker {
+            live_entries: [],
+            total_tracked: 0
+        };
+    }
+
+    $mtd: record_alloc(addr: uint64, size: uint64, align: uint64, site: str) -> void {
+        $cslf.live_entries.push(_MemLeakEntry {
+            addr: addr,
+            size: size,
+            align: align,
+            site: site
+        });
+        $cslf.total_tracked <- $cslf.total_tracked + 1;
+    }
+
+    $mtd: record_free(addr: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.live_entries.len()) {
+            $if ($cslf.live_entries[i].addr == addr) {
+                $var: uint64 last <- $cslf.live_entries.len() - 1;
+                $if (i != last) {
+                    $cslf.live_entries[i] <- $cslf.live_entries[last];
+                }
+                $cslf.live_entries.pop();
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: live_count() -> uint64 {
+        $ret $cslf.live_entries.len();
+    }
+
+    $mtd: assert_no_leaks() -> Result[bool, MemError] {
+        $if ($cslf.live_entries.len() > 0) {
+            $ret Result[bool, MemError]::Err(MemError::ERR_MEM_LEAK_DETECTED);
+        }
+        $ret Result[bool, MemError]::Ok(true);
+    }
+}
+
+$fn: mem_allocators_smoke_test() -> bool {
+    $var: ArenaAllocator arena <- ArenaAllocator::new(1024).unwrap();
+    $var: MemAllocResult a1 <- arena.alloc(64, 16).unwrap();
+    $var: uint64 mk <- arena.marker();
+    $var: MemAllocResult a2 <- arena.alloc(128, 32).unwrap();
+    $var: bool rew_ok <- arena.rewind(mk, arena.generation_id()).is_ok();
+
+    $var: SlabAllocator slab <- SlabAllocator::new(32, 8, 1).unwrap();
+    $var: MemAllocResult s1 <- slab.allocate().unwrap();
+    $var: bool slab_free_ok <- slab.deallocate(s1.addr).is_ok();
+
+    $var: PoolAllocator pool <- PoolAllocator::new(64, 4).unwrap();
+    $var: MemAllocResult p1 <- pool.alloc_chunk().unwrap();
+    $var: bool pool_ok <- pool.free_chunk(p1.addr).is_ok() && (pool.free_chunks() == 4);
+
+    $var: BuddyAllocator buddy <- BuddyAllocator::new(64, 4096).unwrap();
+    $var: MemAllocResult b1 <- buddy.allocate(64).unwrap();
+    $var: MemAllocResult b2 <- buddy.allocate(64).unwrap();
+    $var: bool buddy_dealloc <- buddy.deallocate(b1.addr).is_ok() && buddy.deallocate(b2.addr).is_ok();
+    $var: bool buddy_coalesced <- buddy.largest_free_block() == 4096;
+
+    $var: BumpAllocator bump <- BumpAllocator::new(512, true).unwrap();
+    $var: bool bump_ok <- bump.alloc(64, 16).is_ok();
+
+    $var: TlsfAllocator tlsf <- TlsfAllocator::new(2048).unwrap();
+    $var: MemAllocResult t1 <- tlsf.allocate(100, 16).unwrap();
+    $var: bool tlsf_ok <- tlsf.deallocate(t1.addr).is_ok() && tlsf.check_integrity().is_ok();
+
+    $var: TieredVmemAllocator tiered <- TieredVmemAllocator::new(256, 512, 1024, 4096);
+    $var: bool spill_ok <- tiered.allocate_in_tier(MemVmemTier::Tier0Cache, 300, 16).is_ok();
+
+    $var: MemLeakTracker lt <- MemLeakTracker::new();
+    lt.record_alloc(a1.addr, 64, 16, "smoke");
+    $var: bool leak_caught <- lt.assert_no_leaks().is_err();
+    $var: bool leak_cleared <- lt.record_free(a1.addr) && lt.assert_no_leaks().is_ok();
+
+    $ret rew_ok && (a2.size == 128) && slab_free_ok && pool_ok && buddy_dealloc && buddy_coalesced && bump_ok && tlsf_ok && spill_ok && leak_caught && leak_cleared;
+}
+
+$export: $all;

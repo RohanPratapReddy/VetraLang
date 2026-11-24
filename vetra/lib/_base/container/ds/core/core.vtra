@@ -1,0 +1,610 @@
+$lang: 6;
+# ============================================================================
+# VETRA DATA STRUCTURES CORE KERNEL (ds/core/core.vtra)
+# Specs:
+#   /root/projects/Vetra/docs/conventions/dsa-containers-and-algorithms-conventions.md
+#   /root/projects/Vetra/docs/std/core/std-data-structures-library.md (§1..§6, §26, §42, §56, §82)
+#   /root/projects/Vetra/docs/conventions/stack-container-and-operations.md (§6.3)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export:$all
+# ============================================================================
+
+# ============================================================================
+# SECTION 1: CONSTANTS & SENTINELS
+# ============================================================================
+
+$const: uint64 DSA_NIL_U64                  <- 0xFFFFFFFFFFFFFFFF;
+$const: uint32 DSA_NIL_U32                  <- 0xFFFFFFFF;
+$const: uint64 DSA_DEFAULT_ARRAY_CAP        <- 8;
+$const: float64 DSA_DEFAULT_LOAD_FACTOR     <- 0.75;
+$const: uint64 DSA_YIELD_QUANTUM            <- 16384;     # 2^14 cooperative $yield interval
+$const: uint8  DSA_DCVBF_STACK_TAG          <- 0x46;      # stack-container-and-operations.md §1.3
+$const: uint32 DSA_MAX_SKIP_LEVEL           <- 32;
+$const: uint64 DSA_CACHE_LINE_BYTES         <- 64;
+
+# ============================================================================
+# SECTION 2: REGISTERED ERROR BANDS (errors.vrg compliant)
+# ============================================================================
+
+# DataStructureError: E14500..E14599 (std-data-structures-library.md §2.2)
+@error_band("E14500..E14529")
+$enum: DataStructureError : uint32 {
+    ERR_DATA_STRUCTURE_OUT_OF_RANGE           = 14500,
+    ERR_DATA_STRUCTURE_KEY_NOT_FOUND          = 14501,
+    ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW      = 14502,
+    ERR_DATA_STRUCTURE_VMEM_ALLOC             = 14503,
+    ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE   = 14504,
+    ERR_DATA_STRUCTURE_NEGATIVE_CYCLE         = 14505,
+    ERR_DATA_STRUCTURE_CYCLE_DETECTED         = 14506,
+    ERR_DATA_STRUCTURE_NAN_WEIGHT             = 14507,
+    ERR_DATA_STRUCTURE_INVALID_ARGUMENT       = 14508,
+    ERR_DATA_STRUCTURE_ASYNC_TIMEOUT          = 14509,
+    ERR_DATA_STRUCTURE_DISCONNECTED_OR_NOFLOW = 14510,
+    ERR_DATA_STRUCTURE_SINGULAR_MATRIX        = 14511
+}
+
+$const: DataStructureError ERR_DSA_NAN_WEIGHT <- DataStructureError::ERR_DATA_STRUCTURE_NAN_WEIGHT;
+
+# CollectionError: E13260..E13279 (stack-container-and-operations.md §6.3)
+@error_band("E13260..E13279")
+$enum: CollectionError : uint16 {
+    ERR_COLL_CAPACITY_OVERFLOW = 13260,
+    ERR_COLL_ALLOC             = 13261,
+    ERR_COLL_FULL              = 13262,
+    ERR_COLL_EMPTY             = 13263,
+    ERR_COLL_CLOSED            = 13264,
+    ERR_COLL_TIER_PIN          = 13265,
+    ERR_COLL_INVALID_MARK      = 13266,
+    ERR_COLL_KEY_MISSING       = 13267
+}
+
+# StdCollectionError: E13280..E13299 (std-data-structures-library.md §56.3)
+@error_band("E13280..E13299")
+$enum: StdCollectionError : uint16 {
+    ERR_STDCOL_INDEX_OUT_OF_BOUNDS     = 13280,
+    ERR_STDCOL_CAPACITY_NOT_POW2       = 13281,
+    ERR_STDCOL_HASH_SEED               = 13282,
+    ERR_STDCOL_INVALID_RANGE           = 13283,
+    ERR_STDCOL_CONCURRENT_MODIFICATION = 13284,
+    ERR_STDCOL_STALE_KEY               = 13285,
+    ERR_STDCOL_BAD_SHARD_COUNT         = 13286,
+    ERR_STDCOL_ORDER_VIOLATION         = 13287
+}
+
+# ContainerUsageError: E14080..E14099 (std-data-structures-library.md §82.3)
+@error_band("E14080..E14099")
+$enum: ContainerUsageError : uint16 {
+    ERR_CONTAINER_USAGE_OUT_OF_RANGE           = 14080,
+    ERR_CONTAINER_USAGE_LENGTH_ERROR           = 14081,
+    ERR_CONTAINER_USAGE_BITSET_OVERFLOW        = 14082,
+    ERR_CONTAINER_USAGE_INVALID_ITERATOR_RANGE = 14083,
+    ERR_CONTAINER_USAGE_ALLOCATOR_MISMATCH     = 14084,
+    ERR_CONTAINER_USAGE_EMPTY_ADAPTOR_POP      = 14085,
+    ERR_CONTAINER_USAGE_INVALID_ARGUMENT       = 14086
+}
+
+# TreeContainerError: E8180..E8199 (std-data-structures-library.md §42.1)
+@error_band("E8180..E8199")
+$enum: TreeContainerError : uint16 {
+    ERR_TREE_INDEX_OUT_OF_RANGE     = 8180,
+    ERR_TREE_INVALID_PARAM          = 8181,
+    ERR_TREE_EMPTY                  = 8182,
+    ERR_TREE_NOT_MONOTONE           = 8183,
+    ERR_TREE_STALE_HANDLE           = 8184,
+    ERR_TREE_KEY_INCREASE           = 8185,
+    ERR_TREE_KEY_NOT_ORDERED        = 8186,
+    ERR_TREE_KEY_NOT_FOUND          = 8187,
+    ERR_TREE_NOT_SORTED             = 8188,
+    ERR_TREE_VERSION_NOT_FOUND      = 8189,
+    ERR_TREE_UNIVERSE_OVERFLOW      = 8190,
+    ERR_TREE_SYMBOL_OUT_OF_ALPHABET = 8191,
+    ERR_TREE_PATTERN_INVALID        = 8192,
+    ERR_TREE_METRIC_VIOLATION       = 8193,
+    ERR_TREE_DIMENSION_MISMATCH     = 8194,
+    ERR_TREE_BOUNDS_INVALID         = 8195,
+    ERR_TREE_NOT_A_TREE             = 8196,
+    ERR_TREE_SNAPSHOT_CORRUPT       = 8197,
+    ERR_TREE_CAPACITY_EXCEEDED      = 8198,
+    ERR_TREE_CANCELLED              = 8199
+}
+
+# GraphStoreError: E8160..E8179 (std-data-structures-library.md §26.2)
+@error_band("E8160..E8179")
+$enum: GraphStoreError : uint16 {
+    ERR_GRAPH_STORE_FROZEN_MUTATION        = 8160,
+    ERR_GRAPH_STORE_NODE_ABSENT_IN_BUNCH   = 8161,
+    ERR_GRAPH_STORE_KEY_TYPE_MISMATCH      = 8162,
+    ERR_GRAPH_STORE_ATTR_TYPE_MISMATCH     = 8163,
+    ERR_GRAPH_STORE_RELABEL_COLLISION      = 8164,
+    ERR_GRAPH_STORE_NODE_SETS_NOT_DISJOINT = 8165,
+    ERR_GRAPH_STORE_NODE_SETS_DIFFER       = 8166,
+    ERR_GRAPH_STORE_ROOT_NOT_FOUND         = 8167,
+    ERR_GRAPH_STORE_EMPTY_ARGUMENT         = 8168,
+    ERR_GRAPH_STORE_MATRIX_NOT_SQUARE      = 8169,
+    ERR_GRAPH_STORE_SLOT_FREE              = 8170,
+    ERR_GRAPH_STORE_INDEX_WIDTH_OVERFLOW   = 8171,
+    ERR_GRAPH_STORE_UNSORTED_INPUT         = 8172,
+    ERR_GRAPH_STORE_FORMAT_VERSION         = 8173,
+    ERR_GRAPH_STORE_TIER_UNAVAILABLE       = 8174,
+    ERR_GRAPH_STORE_PMA_DENSITY            = 8175,
+    ERR_GRAPH_STORE_VERTEX_ABSENT          = 8176,
+    ERR_GRAPH_STORE_OBSERVER_PANIC         = 8177
+}
+
+# ============================================================================
+# SECTION 3: CORE ENUMS (ORDERING, VMEM TIERS, EXECUTION CLASS, WORKLOAD HINTS)
+# ============================================================================
+
+$enum: Ordering : int8 {
+    Less    = -1,
+    Equal   = 0,
+    Greater = 1
+}
+
+$enum: VmemTier : uint8 {
+    Tier0Cache   = 0,
+    Tier1Vram    = 1,
+    Tier2Dram    = 2,
+    Tier3Cxl     = 3,
+    Tier4Zram    = 4,
+    Tier5Storage = 5
+}
+
+$enum: ExecClass : uint8 {
+    Compute  = 0,
+    Async    = 1,
+    SyncGate = 2
+}
+
+$enum: WorkloadPattern : uint8 {
+    DefaultSequence      = 0,
+    SlidingWindowOrBfs   = 1,
+    LruOrIntrusiveSplice = 2,
+    FastHashPointLookup  = 3,
+    PredecessorIntervals = 4,
+    TopKOrStreamingMed   = 5,
+    PrefixSumPointUpdate = 6,
+    DynamicConnectivity  = 7,
+    ReadHeavyOrderedMap  = 8,
+    FixedCompileTimeBuf  = 9
+}
+
+$enum: ContainerFamily : uint8 {
+    StaticArrayFam       = 0,
+    DynamicArrayFam      = 1,
+    ChunkedDequeFam      = 2,
+    DoublyLinkedListFam  = 3,
+    SwissOrRobinHoodFam  = 4,
+    ChainedUnorderedFam  = 5,
+    RedBlackOrderedFam   = 6,
+    FlatOrderedFam       = 7,
+    BinaryOrDAryHeapFam  = 8,
+    FenwickOrSegTreeFam  = 9,
+    DisjointSetUnionFam  = 10
+}
+
+$fn: dsa_error_code(err: DataStructureError) -> uint32 {
+    $ret err as uint32;
+}
+
+$fn: dsa_error_name(err: DataStructureError) -> str {
+    $match: err {
+        DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE           => { $ret "ERR_DATA_STRUCTURE_OUT_OF_RANGE"; },
+        DataStructureError::ERR_DATA_STRUCTURE_KEY_NOT_FOUND          => { $ret "ERR_DATA_STRUCTURE_KEY_NOT_FOUND"; },
+        DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW      => { $ret "ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW"; },
+        DataStructureError::ERR_DATA_STRUCTURE_VMEM_ALLOC             => { $ret "ERR_DATA_STRUCTURE_VMEM_ALLOC"; },
+        DataStructureError::ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE   => { $ret "ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE"; },
+        DataStructureError::ERR_DATA_STRUCTURE_NEGATIVE_CYCLE         => { $ret "ERR_DATA_STRUCTURE_NEGATIVE_CYCLE"; },
+        DataStructureError::ERR_DATA_STRUCTURE_CYCLE_DETECTED         => { $ret "ERR_DATA_STRUCTURE_CYCLE_DETECTED"; },
+        DataStructureError::ERR_DATA_STRUCTURE_NAN_WEIGHT             => { $ret "ERR_DATA_STRUCTURE_NAN_WEIGHT"; },
+        DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT       => { $ret "ERR_DATA_STRUCTURE_INVALID_ARGUMENT"; },
+        DataStructureError::ERR_DATA_STRUCTURE_ASYNC_TIMEOUT          => { $ret "ERR_DATA_STRUCTURE_ASYNC_TIMEOUT"; },
+        DataStructureError::ERR_DATA_STRUCTURE_DISCONNECTED_OR_NOFLOW => { $ret "ERR_DATA_STRUCTURE_DISCONNECTED_OR_NOFLOW"; },
+        DataStructureError::ERR_DATA_STRUCTURE_SINGULAR_MATRIX        => { $ret "ERR_DATA_STRUCTURE_SINGULAR_MATRIX"; }
+    }
+}
+
+# ============================================================================
+# SECTION 4: IEEE-754 TOTAL ORDER & WEIGHT GUARDS (§6.1)
+# ============================================================================
+
+$fn: dsa_is_nan_f64(x: float64) -> bool {
+    $ret x != x;
+}
+
+$fn: dsa_is_nan_f32(x: float32) -> bool {
+    $ret x != x;
+}
+
+$fn: dsa_reject_nan_f64(w: float64) -> Result[float64, DataStructureError] {
+    $if (w != w) {
+        $ret Result[float64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_NAN_WEIGHT);
+    }
+    $ret Result[float64, DataStructureError]::Ok(w);
+}
+
+$fn: dsa_total_order_f64(a: float64, b: float64) -> Ordering {
+    $var: bool na <- a != a;
+    $var: bool nb <- b != b;
+    $if (na && nb) { $ret Ordering::Equal; }
+    $if (na)       { $ret Ordering::Greater; }
+    $if (nb)       { $ret Ordering::Less; }
+    $if (a < b)    { $ret Ordering::Less; }
+    $if (a > b)    { $ret Ordering::Greater; }
+    # Distinguish -0.0 vs +0.0 without raw bitcast: 1.0 / -0.0 == -inf < 1.0 / +0.0 == +inf
+    $if (a == 0.0 && b == 0.0) {
+        $var: float64 ia <- 1.0 / a;
+        $var: float64 ib <- 1.0 / b;
+        $if (ia < ib) { $ret Ordering::Less; }
+        $if (ia > ib) { $ret Ordering::Greater; }
+    }
+    $ret Ordering::Equal;
+}
+
+$fn: dsa_total_order_f32(a: float32, b: float32) -> Ordering {
+    $ret dsa_total_order_f64(a as float64, b as float64);
+}
+
+$fn: dsa_total_order_i64(a: int64, b: int64) -> Ordering {
+    $if (a < b) { $ret Ordering::Less; }
+    $if (a > b) { $ret Ordering::Greater; }
+    $ret Ordering::Equal;
+}
+
+$fn: dsa_total_order_u64(a: uint64, b: uint64) -> Ordering {
+    $if (a < b) { $ret Ordering::Less; }
+    $if (a > b) { $ret Ordering::Greater; }
+    $ret Ordering::Equal;
+}
+
+$fn: dsa_next_pow2_u64(n: uint64) -> uint64 {
+    $if (n <= 1) { $ret 1; }
+    $var: uint64 v <- n - 1;
+    v <- v | (v >> 1);
+    v <- v | (v >> 2);
+    v <- v | (v >> 4);
+    v <- v | (v >> 8);
+    v <- v | (v >> 16);
+    v <- v | (v >> 32);
+    $ret v + 1;
+}
+
+# ============================================================================
+# SECTION 5: ANTI-DOS SPLITMIX64 HASHER & HASH MIXERS (§4.2, §5.3)
+# ============================================================================
+
+$struct: DsaConfig {
+    uint64   hash_seed;
+    uint64   default_capacity;
+    float64  max_load_factor;
+    VmemTier default_tier;
+    bool     track_invalidation_epochs;
+}
+
+$impl: DsaConfig {
+    $fn: default_config() -> DsaConfig {
+        $ret DsaConfig {
+            hash_seed: 0x9E3779B97F4A7C15,
+            default_capacity: DSA_DEFAULT_ARRAY_CAP,
+            max_load_factor: DSA_DEFAULT_LOAD_FACTOR,
+            default_tier: VmemTier::Tier2Dram,
+            track_invalidation_epochs: true
+        };
+    }
+}
+
+$struct: SplitMix64Hasher {
+    uint64 state;
+}
+
+$impl: SplitMix64Hasher {
+    $fn: new(seed: uint64 = 0x9E3779B97F4A7C15) -> SplitMix64Hasher {
+        $ret SplitMix64Hasher { state: seed };
+    }
+
+    $mtd: next_u64() -> uint64 {
+        $cslf.state <- $cslf.state + 0x9E3779B97F4A7C15;
+        $var: uint64 z <- $cslf.state;
+        z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+        $ret z ^ (z >> 31);
+    }
+
+    $mtd: hash_u64(x: uint64) -> uint64 {
+        $var: uint64 z <- x + $cslf.state + 0x9E3779B97F4A7C15;
+        z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+        $ret z ^ (z >> 31);
+    }
+
+    $mtd: hash_i64(x: int64) -> uint64 {
+        $ret $cslf.hash_u64(x as uint64);
+    }
+
+    $mtd: hash_str(s: str) -> uint64 {
+        # FNV-1a seeded + SplitMix64 finalizer
+        $var: uint64 h <- 0xCBF29CE484222325 ^ $cslf.state;
+        $var: uint64 i <- 0;
+        $while (i < s.len()) {
+            h <- h ^ (s.byte_at(i) as uint64);
+            h <- h * 0x100000001B3;
+            i <- i + 1;
+        }
+        $ret $cslf.hash_u64(h);
+    }
+}
+
+# ============================================================================
+# SECTION 6: GENERATIONAL SLAB POOL (DsaSlabPool) & HARDWARE SELECTOR (§3, §4)
+# ============================================================================
+
+$struct: SlabHandle {
+    uint32 index;
+    uint32 generation;
+}
+
+$struct: DsaSlabSlot {
+    int64  payload;
+    uint32 generation;
+    bool   occupied;
+    uint32 next_free;
+}
+
+$struct: DsaSlabPool {
+    $list[DsaSlabSlot] slots;
+    uint32 free_head;
+    uint64 active_count;
+}
+
+$impl: DsaSlabPool {
+    $fn: new() -> DsaSlabPool {
+        $ret DsaSlabPool {
+            slots: [],
+            free_head: DSA_NIL_U32,
+            active_count: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.active_count;
+    }
+
+    $mtd: alloc(val: int64) -> SlabHandle {
+        $if ($cslf.free_head != DSA_NIL_U32) {
+            $var: uint32 idx <- $cslf.free_head;
+            $var: uint32 nxt <- $cslf.slots[idx].next_free;
+            $var: uint32 gen <- $cslf.slots[idx].generation + 1;
+            $cslf.free_head <- nxt;
+            $cslf.slots[idx] <- DsaSlabSlot {
+                payload: val,
+                generation: gen,
+                occupied: true,
+                next_free: DSA_NIL_U32
+            };
+            $cslf.active_count <- $cslf.active_count + 1;
+            $ret SlabHandle { index: idx, generation: gen };
+        }
+        $var: uint32 new_idx <- $cslf.slots.len() as uint32;
+        $cslf.slots.push(DsaSlabSlot {
+            payload: val,
+            generation: 1,
+            occupied: true,
+            next_free: DSA_NIL_U32
+        });
+        $cslf.active_count <- $cslf.active_count + 1;
+        $ret SlabHandle { index: new_idx, generation: 1 };
+    }
+
+    $mtd: get(h: SlabHandle) -> Result[int64, StdCollectionError] {
+        $if ((h.index as uint64) >= $cslf.slots.len()) {
+            $ret Result[int64, StdCollectionError]::Err(StdCollectionError::ERR_STDCOL_INDEX_OUT_OF_BOUNDS);
+        }
+        $var: DsaSlabSlot sl <- $cslf.slots[h.index];
+        $if (!sl.occupied || sl.generation != h.generation) {
+            $ret Result[int64, StdCollectionError]::Err(StdCollectionError::ERR_STDCOL_STALE_KEY);
+        }
+        $ret Result[int64, StdCollectionError]::Ok(sl.payload);
+    }
+
+    $mtd: free(h: SlabHandle) -> Result[int64, StdCollectionError] {
+        $if ((h.index as uint64) >= $cslf.slots.len()) {
+            $ret Result[int64, StdCollectionError]::Err(StdCollectionError::ERR_STDCOL_INDEX_OUT_OF_BOUNDS);
+        }
+        $var: DsaSlabSlot sl <- $cslf.slots[h.index];
+        $if (!sl.occupied || sl.generation != h.generation) {
+            $ret Result[int64, StdCollectionError]::Err(StdCollectionError::ERR_STDCOL_STALE_KEY);
+        }
+        $var: int64 old <- sl.payload;
+        $cslf.slots[h.index] <- DsaSlabSlot {
+            payload: 0,
+            generation: sl.generation,
+            occupied: false,
+            next_free: $cslf.free_head
+        };
+        $cslf.free_head <- h.index;
+        $cslf.active_count <- $cslf.active_count - 1;
+        $ret Result[int64, StdCollectionError]::Ok(old);
+    }
+}
+
+$struct: DsaHardwareSelector {
+    uint64 l1_cache_line_bytes;
+    uint64 small_n_contig_threshold;
+}
+
+$impl: DsaHardwareSelector {
+    $fn: default_selector() -> DsaHardwareSelector {
+        $ret DsaHardwareSelector {
+            l1_cache_line_bytes: DSA_CACHE_LINE_BYTES,
+            small_n_contig_threshold: 4096
+        };
+    }
+
+    $mtd: recommend(workload: WorkloadPattern, expected_n: uint64, read_mostly: bool, need_ptr_stability: bool) -> ContainerFamily {
+        $match: workload {
+            WorkloadPattern::FixedCompileTimeBuf  => { $ret ContainerFamily::StaticArrayFam; },
+            WorkloadPattern::SlidingWindowOrBfs   => { $ret ContainerFamily::ChunkedDequeFam; },
+            WorkloadPattern::LruOrIntrusiveSplice => { $ret ContainerFamily::DoublyLinkedListFam; },
+            WorkloadPattern::FastHashPointLookup  => {
+                $if (need_ptr_stability) { $ret ContainerFamily::ChainedUnorderedFam; }
+                $ret ContainerFamily::SwissOrRobinHoodFam;
+            },
+            WorkloadPattern::PredecessorIntervals => {
+                $if (read_mostly && expected_n <= $cslf.small_n_contig_threshold) {
+                    $ret ContainerFamily::FlatOrderedFam;
+                }
+                $ret ContainerFamily::RedBlackOrderedFam;
+            },
+            WorkloadPattern::TopKOrStreamingMed   => { $ret ContainerFamily::BinaryOrDAryHeapFam; },
+            WorkloadPattern::PrefixSumPointUpdate => { $ret ContainerFamily::FenwickOrSegTreeFam; },
+            WorkloadPattern::DynamicConnectivity  => { $ret ContainerFamily::DisjointSetUnionFam; },
+            WorkloadPattern::ReadHeavyOrderedMap  => {
+                $if (read_mostly) { $ret ContainerFamily::FlatOrderedFam; }
+                $ret ContainerFamily::RedBlackOrderedFam;
+            },
+            WorkloadPattern::DefaultSequence      => { $ret ContainerFamily::DynamicArrayFam; }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 7: FORMAL ITERATOR & REFERENCE STABILITY STATE MACHINES ($stmac)
+# Each state strictly defined as an individual $struct (E4001 compliance)
+# ============================================================================
+
+$struct: $state_iter_uninit {
+    uint32 id;
+    uint64 container_id;
+}
+
+$struct: $state_iter_valid {
+    uint32 id;
+    uint64 active_iterators;
+    uint64 container_epoch;
+}
+
+$struct: $state_iter_end {
+    uint32 id;
+    uint64 final_epoch;
+}
+
+$struct: $state_iter_invalidated {
+    uint32 id;
+    uint32 err_code;
+}
+
+$struct: $state_iter_mutated_safe {
+    uint32 id;
+    uint64 container_epoch;
+    bool   pointers_preserved;
+}
+
+$stmac: ($name <- "dsa_iterator_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_iter_uninit;
+
+    $transition: ($from <- &$state_iter_uninit, $to <- &$state_iter_valid, $guard <- (begin_called == true)) {
+        $current_state <- &$state_iter_valid;
+    }
+    $transition: ($from <- &$state_iter_valid, $to <- &$state_iter_end, $guard <- (cursor_at_end == true)) {
+        $current_state <- &$state_iter_end;
+    }
+    $transition: ($from <- &$state_iter_valid, $to <- &$state_iter_mutated_safe, $guard <- (stable_splice_or_insert == true)) {
+        $current_state <- &$state_iter_mutated_safe;
+    }
+    $transition: ($from <- &$state_iter_mutated_safe, $to <- &$state_iter_valid, $guard <- (resume_ok == true)) {
+        $current_state <- &$state_iter_valid;
+    }
+    $transition: ($from <- &$state_iter_valid, $to <- &$state_iter_invalidated, $guard <- (epoch_mismatch == true)) {
+        $current_state <- &$state_iter_invalidated;
+    }
+    $transition: ($from <- &$state_iter_end, $to <- &$state_iter_invalidated, $guard <- (epoch_mismatch == true)) {
+        $current_state <- &$state_iter_invalidated;
+    }
+    $transition: ($from <- &$state_iter_invalidated, $to <- &$state_iter_valid, $guard <- (reborrow_epoch == true)) {
+        $current_state <- &$state_iter_valid;
+    }
+}
+
+# §80 STL Iterator Invalidation & Reallocation States + FSM
+$struct: $state_container_empty {
+    uint32 id;
+    uint64 iter_epoch;
+}
+
+$struct: $state_container_populated {
+    uint32 id;
+    uint64 iter_epoch;
+}
+
+$struct: $state_container_reallocating {
+    uint32 id;
+    uint64 new_capacity;
+}
+
+$struct: $state_container_it_invalidated {
+    uint32 id;
+    uint32 err_code;
+}
+
+$struct: $state_container_moved_from {
+    uint32 id;
+}
+
+$struct: $state_container_span_borrowed {
+    uint32 id;
+    uint64 borrow_count;
+}
+
+$stmac: ($name <- "container_iterator_invalidation_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_container_empty;
+
+    $transition: ($from <- &$state_container_empty, $to <- &$state_container_populated, $guard <- (elem_inserted == true)) {
+        $current_state <- &$state_container_populated;
+    }
+    $transition: ($from <- &$state_container_populated, $to <- &$state_container_reallocating, $guard <- (size_eq_capacity == true)) {
+        $current_state <- &$state_container_reallocating;
+    }
+    $transition: ($from <- &$state_container_reallocating, $to <- &$state_container_it_invalidated, $guard <- (contig_ptr_changed == true)) {
+        $current_state <- &$state_container_it_invalidated;
+    }
+    $transition: ($from <- &$state_container_it_invalidated, $to <- &$state_container_populated, $guard <- (epoch_bumped == true)) {
+        $current_state <- &$state_container_populated;
+    }
+    $transition: ($from <- &$state_container_populated, $to <- &$state_container_moved_from, $guard <- (ownership_moved == true)) {
+        $current_state <- &$state_container_moved_from;
+    }
+    $transition: ($from <- &$state_container_populated, $to <- &$state_container_span_borrowed, $guard <- (as_span_borrowed == true)) {
+        $current_state <- &$state_container_span_borrowed;
+    }
+}
+
+$fn: core_smoke_test() -> bool {
+    $var: SplitMix64Hasher h <- SplitMix64Hasher::new(42);
+    $var: uint64 a <- h.hash_u64(100);
+    $var: uint64 b <- h.hash_u64(101);
+    $var: bool hash_ok <- a != b && a != 0;
+
+    $var: DsaSlabPool pool <- DsaSlabPool::new();
+    $var: SlabHandle sh1 <- pool.alloc(777);
+    $var: SlabHandle sh2 <- pool.alloc(888);
+    $var: int64 freed <- 0;
+    $match: pool.free(sh1) {
+        Result[int64, StdCollectionError]::Ok(v) => { freed <- v; },
+        Result[int64, StdCollectionError]::Err(_) => {}
+    }
+    $var: bool stale_rejected <- false;
+    $match: pool.get(sh1) {
+        Result[int64, StdCollectionError]::Ok(_) => {},
+        Result[int64, StdCollectionError]::Err(e) => {
+            stale_rejected <- e == StdCollectionError::ERR_STDCOL_STALE_KEY;
+        }
+    }
+    $var: SlabHandle sh3 <- pool.alloc(999);
+    $var: bool reuse_ok <- sh3.index == sh1.index && sh3.generation > sh1.generation && freed == 777;
+
+    $var: Ordering ord_neg <- dsa_total_order_f64(-0.0, 0.0);
+    $var: DsaHardwareSelector sel <- DsaHardwareSelector::default_selector();
+    $var: ContainerFamily fam <- sel.recommend(WorkloadPattern::FastHashPointLookup, 1000, false, false);
+    $ret hash_ok && stale_rejected && reuse_ok && (ord_neg == Ordering::Less) && (fam == ContainerFamily::SwissOrRobinHoodFam) && (pool.len() == 2);
+}
+
+$export: $all;

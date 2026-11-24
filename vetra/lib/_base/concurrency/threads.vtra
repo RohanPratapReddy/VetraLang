@@ -1,0 +1,317 @@
+$lang: 6;
+# ============================================================================
+# VETRA OS THREADS, JTHREAD, TLS & NUMA AFFINITY
+# (concurrency/threads.vtra — $std::concurrency::thread)
+# Spec: docs/std/core/std-concurrency-library.md
+# ============================================================================
+
+$import: ./core;
+
+$fn: conc_hardware_concurrency() -> uint32 {
+    $ret 8;
+}
+
+$struct: ThreadBuilder {
+    str             name;
+    uint64          stack_size;
+    ThreadPriority  priority;
+    CpuAffinityMask affinity;
+    bool            detached;
+}
+
+$impl: ThreadBuilder {
+    $fn: new() -> ThreadBuilder {
+        $ret ThreadBuilder {
+            name: "",
+            stack_size: CONC_DEFAULT_STACK_BYTES,
+            priority: ThreadPriority::Normal,
+            affinity: CpuAffinityMask::empty(),
+            detached: false
+        };
+    }
+
+    $mtd: with_name(name: str) -> ThreadBuilder {
+        $cslf.name <- name;
+        $ret $cslf;
+    }
+
+    $mtd: with_stack_size(bytes: uint64) -> ThreadBuilder {
+        $cslf.stack_size <- bytes;
+        $ret $cslf;
+    }
+
+    $mtd: with_priority(prio: ThreadPriority) -> ThreadBuilder {
+        $cslf.priority <- prio;
+        $ret $cslf;
+    }
+
+    $mtd: with_affinity(mask: CpuAffinityMask) -> ThreadBuilder {
+        $cslf.affinity <- mask;
+        $ret $cslf;
+    }
+
+    $mtd: validate() -> Result[bool, ConcError] {
+        $if ($cslf.stack_size < CONC_MIN_STACK_BYTES) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_INVALID_ARGUMENT);
+        }
+        $ret Result[bool, ConcError]::Ok(true);
+    }
+}
+
+$struct: Thread {
+    uint64          id;
+    str             name;
+    uint64          stack_size;
+    ThreadPriority  priority;
+    CpuAffinityMask affinity;
+    bool            joinable_flag;
+    bool            detached_flag;
+    bool            finished_flag;
+    bool            panicked_flag;
+}
+
+$impl: Thread {
+    $fn: spawn(thread_id: uint64, name: str) -> Result[Thread, ConcError] {
+        $var: ThreadBuilder b <- ThreadBuilder::new().with_name(name);
+        $ret Thread::spawn_with(thread_id, b);
+    }
+
+    $fn: spawn_with(thread_id: uint64, builder: ThreadBuilder) -> Result[Thread, ConcError] {
+        $if (thread_id == 0) {
+            $ret Result[Thread, ConcError]::Err(ConcError::ERR_CONC_THREAD_SPAWN_FAILED);
+        }
+        $var: Result[bool, ConcError] v <- builder.validate();
+        $match: v {
+            Result::Err(e) => { $ret Result[Thread, ConcError]::Err(e); },
+            Result::Ok(_) => {}
+        }
+        $ret Result[Thread, ConcError]::Ok(Thread {
+            id: thread_id,
+            name: builder.name,
+            stack_size: builder.stack_size,
+            priority: builder.priority,
+            affinity: builder.affinity,
+            joinable_flag: !builder.detached,
+            detached_flag: builder.detached,
+            finished_flag: false,
+            panicked_flag: false
+        });
+    }
+
+    $mtd: get_id() -> uint64 {
+        $ret $cslf.id;
+    }
+
+    $mtd: joinable() -> bool {
+        $ret $cslf.joinable_flag && !$cslf.detached_flag;
+    }
+
+    $mtd: is_finished() -> bool {
+        $ret $cslf.finished_flag;
+    }
+
+    $mtd: mark_finished(panicked: bool) -> void {
+        $cslf.finished_flag <- true;
+        $cslf.panicked_flag <- panicked;
+    }
+
+    $mtd: detach() -> Result[bool, ConcError] {
+        $if (!$cslf.joinable_flag || $cslf.detached_flag) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_NOT_JOINABLE);
+        }
+        $cslf.joinable_flag <- false;
+        $cslf.detached_flag <- true;
+        $ret Result[bool, ConcError]::Ok(true);
+    }
+
+    $mtd: join(caller_tid: uint64) -> Result[bool, ConcError] {
+        $if (caller_tid == $cslf.id) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_DEADLOCK_WOULD_OCCUR);
+        }
+        $if (!$cslf.joinable_flag || $cslf.detached_flag) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_NOT_JOINABLE);
+        }
+        $cslf.joinable_flag <- false;
+        $cslf.finished_flag <- true;
+        $if ($cslf.panicked_flag) {
+            $ret Result[bool, ConcError]::Err(ConcError::ERR_CONC_TASK_PANICKED);
+        }
+        $ret Result[bool, ConcError]::Ok(true);
+    }
+
+    $mtd: set_priority(prio: ThreadPriority) -> void {
+        $cslf.priority <- prio;
+    }
+
+    $mtd: set_affinity(mask: CpuAffinityMask) -> void {
+        $cslf.affinity <- mask;
+    }
+}
+
+$struct: JThread {
+    Thread inner_thread;
+    bool   stop_requested_flag;
+}
+
+$impl: JThread {
+    $fn: spawn(thread_id: uint64, name: str) -> Result[JThread, ConcError] {
+        $var: Result[Thread, ConcError] res <- Thread::spawn(thread_id, name);
+        $match: res {
+            Result::Ok(t) => {
+                $ret Result[JThread, ConcError]::Ok(JThread {
+                    inner_thread: t,
+                    stop_requested_flag: false
+                });
+            },
+            Result::Err(e) => {
+                $ret Result[JThread, ConcError]::Err(e);
+            }
+        }
+    }
+
+    $mtd: request_stop() -> bool {
+        $if ($cslf.stop_requested_flag) {
+            $ret false;
+        }
+        $cslf.stop_requested_flag <- true;
+        $ret true;
+    }
+
+    $mtd: stop_requested() -> bool {
+        $ret $cslf.stop_requested_flag;
+    }
+
+    $mtd: join(caller_tid: uint64) -> Result[bool, ConcError] {
+        $ret $cslf.inner_thread.join(caller_tid);
+    }
+
+    $mtd: get_id() -> uint64 {
+        $ret $cslf.inner_thread.get_id();
+    }
+}
+
+$struct: ThreadLocalStorage {
+    $list[uint64] thread_ids;
+    $list[int64]  values;
+    int64         initial_val;
+}
+
+$impl: ThreadLocalStorage {
+    $fn: new(initial_val: int64) -> ThreadLocalStorage {
+        $ret ThreadLocalStorage {
+            thread_ids: [],
+            values: [],
+            initial_val: initial_val
+        };
+    }
+
+    $mtd: get(tid: uint64) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.thread_ids.len()) {
+            $if ($cslf.thread_ids[i] == tid) {
+                $ret $cslf.values[i];
+            }
+            i <- i + 1;
+        }
+        $ret $cslf.initial_val;
+    }
+
+    $mtd: set(tid: uint64, val: int64) -> Option[int64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.thread_ids.len()) {
+            $if ($cslf.thread_ids[i] == tid) {
+                $var: int64 prev <- $cslf.values[i];
+                $cslf.values[i] <- val;
+                $ret Option[int64]::Some(prev);
+            }
+            i <- i + 1;
+        }
+        $cslf.thread_ids.push(tid);
+        $cslf.values.push(val);
+        $ret Option[int64]::None;
+    }
+
+    $mtd: remove(tid: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.thread_ids.len()) {
+            $if ($cslf.thread_ids[i] == tid) {
+                $var: uint64 last <- $cslf.thread_ids.len() - 1;
+                $if (i != last) {
+                    $cslf.thread_ids[i] <- $cslf.thread_ids[last];
+                    $cslf.values[i] <- $cslf.values[last];
+                }
+                $cslf.thread_ids.pop();
+                $cslf.values.pop();
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: NumaAffinityPolicy {
+    uint32          preferred_node;
+    uint32          node_count;
+    uint32          cpus_per_node;
+    bool            strict_bind;
+    CpuAffinityMask allowed_mask;
+}
+
+$impl: NumaAffinityPolicy {
+    $fn: local_node(node: uint32, node_count: uint32, cpus_per_node: uint32, strict: bool) -> Result[NumaAffinityPolicy, ConcError] {
+        $if (node_count == 0 || cpus_per_node == 0 || node >= node_count) {
+            $ret Result[NumaAffinityPolicy, ConcError]::Err(ConcError::ERR_CONC_INVALID_ARGUMENT);
+        }
+        $var: CpuAffinityMask mask <- CpuAffinityMask::empty();
+        $var: uint32 start_cpu <- node * cpus_per_node;
+        $var: uint32 i <- 0;
+        $while (i < cpus_per_node) {
+            mask.set(start_cpu + i);
+            i <- i + 1;
+        }
+        $ret Result[NumaAffinityPolicy, ConcError]::Ok(NumaAffinityPolicy {
+            preferred_node: node,
+            node_count: node_count,
+            cpus_per_node: cpus_per_node,
+            strict_bind: strict,
+            allowed_mask: mask
+        });
+    }
+
+    $mtd: select_cpu(worker_idx: uint32) -> uint32 {
+        $var: uint32 start_cpu <- $cslf.preferred_node * $cslf.cpus_per_node;
+        $ret start_cpu + (worker_idx % $cslf.cpus_per_node);
+    }
+
+    $mtd: allows_cpu(cpu: uint32) -> bool {
+        $if (!$cslf.strict_bind) {
+            $ret true;
+        }
+        $ret $cslf.allowed_mask.contains(cpu);
+    }
+}
+
+$fn: concurrency_threads_smoke_test() -> bool {
+    $var: uint32 hw <- conc_hardware_concurrency();
+    $var: ThreadBuilder tb <- ThreadBuilder::new().with_name("worker0").with_stack_size(65536);
+    $var: Thread t1 <- Thread::spawn_with(10, tb).unwrap();
+    $var: bool self_join_err <- t1.join(10).is_err();
+    $var: bool join_ok <- t1.join(1).is_ok() && !t1.joinable();
+
+    $var: JThread jt <- JThread::spawn(20, "jt").unwrap();
+    $var: bool stop1 <- jt.request_stop();
+    $var: bool stop2 <- !jt.request_stop();
+    $var: bool jt_join <- jt.join(1).is_ok();
+
+    $var: ThreadLocalStorage tls <- ThreadLocalStorage::new(99);
+    tls.set(10, 500);
+    $var: bool tls_ok <- (tls.get(10) == 500) && (tls.get(20) == 99);
+
+    $var: NumaAffinityPolicy numa <- NumaAffinityPolicy::local_node(1, 2, 4, true).unwrap();
+    $var: bool numa_ok <- (numa.select_cpu(2) == 6) && numa.allows_cpu(5) && !numa.allows_cpu(1);
+
+    $ret (hw >= 1) && self_join_err && join_ok && stop1 && stop2 && jt_join && tls_ok && numa_ok;
+}
+
+$export: $all;

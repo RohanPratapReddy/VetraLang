@@ -1,0 +1,790 @@
+$lang: 6;
+# ============================================================================
+# VETRA STACK & QUEUE ADAPTORS (ds/adaptor/stack_queue.vtra)
+# Specs:
+#   docs/conventions/stack-container-and-operations.md
+#   docs/std/core/std-data-structures-library.md (§9, §77)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: STACK MODES & FULL STACK[T, Mode] CONTAINER
+# ============================================================================
+
+$enum: StackMode : uint8 {
+    Local     = 0,
+    Fixed     = 1,
+    Mpmc      = 2,
+    ArenaMark = 3
+}
+
+$struct: Stack[T, Mode] {
+    $list[Option[T]] buf;
+    uint64           top_idx;
+    uint64           cap_len;
+    uint64           aba_epoch;
+    StackMode        mode;
+    VmemTier         tier;
+    bool             closed;
+}
+
+$impl: Stack[T, Mode] {
+    $fn: new() -> Stack[T, Mode] {
+        $ret Stack[T, Mode] {
+            buf: [],
+            top_idx: 0,
+            cap_len: 0,
+            aba_epoch: 0,
+            mode: Mode,
+            tier: VmemTier::Tier2Dram,
+            closed: false
+        };
+    }
+
+    $fn: with_capacity(cap: uint64) -> Result[Stack[T, Mode], CollectionError] {
+        $if (cap > 0x3FFFFFFFFFFFFFFF) {
+            $ret Result[Stack[T, Mode], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
+        }
+        $var: $list[Option[T]] slab <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            slab.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $ret Result[Stack[T, Mode], CollectionError]::Ok(Stack[T, Mode] {
+            buf: slab,
+            top_idx: 0,
+            cap_len: cap,
+            aba_epoch: 0,
+            mode: Mode,
+            tier: VmemTier::Tier2Dram,
+            closed: false
+        });
+    }
+
+    $fn: with_tier(cap: uint64, tier: VmemTier) -> Result[Stack[T, Mode], CollectionError] {
+        $if (Mode == StackMode::Mpmc && (tier == VmemTier::Tier4Zram || tier == VmemTier::Tier5Storage)) {
+            $ret Result[Stack[T, Mode], CollectionError]::Err(CollectionError::ERR_COLL_TIER_PIN);
+        }
+        $if (cap > 0x3FFFFFFFFFFFFFFF) {
+            $ret Result[Stack[T, Mode], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
+        }
+        $var: $list[Option[T]] slab <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            slab.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $ret Result[Stack[T, Mode], CollectionError]::Ok(Stack[T, Mode] {
+            buf: slab,
+            top_idx: 0,
+            cap_len: cap,
+            aba_epoch: 0,
+            mode: Mode,
+            tier: tier,
+            closed: false
+        });
+    }
+
+    $fn: from_list(xs: $list[T]) -> Result[Stack[T, Mode], CollectionError] {
+        $var: uint64 n <- xs.len();
+        $if (n > 0x3FFFFFFFFFFFFFFF) {
+            $ret Result[Stack[T, Mode], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
+        }
+        $var: $list[Option[T]] slab <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            slab.push(Option[T]::Some(xs[i]));
+            i <- i + 1;
+        }
+        $ret Result[Stack[T, Mode], CollectionError]::Ok(Stack[T, Mode] {
+            buf: slab,
+            top_idx: n,
+            cap_len: n,
+            aba_epoch: 0,
+            mode: Mode,
+            tier: VmemTier::Tier2Dram,
+            closed: false
+        });
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.top_idx;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.top_idx == 0;
+    }
+
+    $mtd: is_full() -> bool {
+        $ret $cslf.top_idx == $cslf.cap_len;
+    }
+
+    $mtd: capacity() -> uint64 {
+        $ret $cslf.cap_len;
+    }
+
+    $mtd: _grow_for(needed: uint64) -> Result[void, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $if (needed <= $cslf.cap_len) {
+            $ret Result[void, CollectionError]::Ok(void);
+        }
+        $if ($cslf.mode == StackMode::Fixed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_FULL);
+        }
+        $if ($cslf.tier == VmemTier::Tier1Vram) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_TIER_PIN);
+        }
+        $if (needed > 0x3FFFFFFFFFFFFFFF) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
+        }
+        $var: uint64 new_cap <- $cslf.cap_len;
+        $if (new_cap == 0) {
+            new_cap <- DSA_DEFAULT_ARRAY_CAP;
+        }
+        $while (new_cap < needed) {
+            $if (new_cap > 0x1FFFFFFFFFFFFFFF) {
+                new_cap <- needed;
+                $break;
+            }
+            new_cap <- new_cap * 2;
+        }
+        $var: uint64 i <- $cslf.buf.len();
+        $while (i < new_cap) {
+            $cslf.buf.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $cslf.cap_len <- new_cap;
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+
+    $mtd: push(val: T) -> Result[void, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $if ($cslf.top_idx == $cslf.cap_len) {
+            $match: $cslf._grow_for($cslf.top_idx + 1) {
+                Result[void, CollectionError]::Err(e) => { $ret Result[void, CollectionError]::Err(e); },
+                Result[void, CollectionError]::Ok(_) => {}
+            }
+        }
+        $cslf.buf[$cslf.top_idx] <- Option[T]::Some(val);
+        $cslf.top_idx <- $cslf.top_idx + 1;
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+
+    $mtd: try_push(val: T) -> Result[void, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $if ($cslf.top_idx >= $cslf.cap_len) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_FULL);
+        }
+        $cslf.buf[$cslf.top_idx] <- Option[T]::Some(val);
+        $cslf.top_idx <- $cslf.top_idx + 1;
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+
+    $mtd: pop() -> Option[T] {
+        $if ($cslf.closed || $cslf.top_idx == 0) {
+            $ret Option[T]::None;
+        }
+        $cslf.top_idx <- $cslf.top_idx - 1;
+        $var: Option[T] val <- $cslf.buf[$cslf.top_idx];
+        $cslf.buf[$cslf.top_idx] <- Option[T]::None;
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+        $ret val;
+    }
+
+    $mtd: try_pop() -> Result[T, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $if ($cslf.top_idx == 0) {
+            $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY);
+        }
+        $match: $cslf.pop() {
+            Option[T]::Some(v) => { $ret Result[T, CollectionError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        }
+    }
+
+    $mtd: pop_if(pred: $fn(T) -> bool) -> Option[T] {
+        $match: $cslf.peek() {
+            Option[T]::Some(v) => {
+                $if (pred(v)) {
+                    $ret $cslf.pop();
+                }
+                $ret Option[T]::None;
+            },
+            Option[T]::None => { $ret Option[T]::None; }
+        }
+    }
+
+    $mtd: peek() -> Option[T] {
+        $if ($cslf.closed || $cslf.top_idx == 0) {
+            $ret Option[T]::None;
+        }
+        $ret $cslf.buf[$cslf.top_idx - 1];
+    }
+
+    $mtd: top() -> Option[T] {
+        $ret $cslf.peek();
+    }
+
+    $mtd: peek_nth(depth: uint64) -> Option[T] {
+        $if ($cslf.closed || depth >= $cslf.top_idx) {
+            $ret Option[T]::None;
+        }
+        $ret $cslf.buf[$cslf.top_idx - 1 - depth];
+    }
+
+    $mtd: swap_top() -> Result[void, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $if ($cslf.top_idx < 2) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY);
+        }
+        $var: uint64 hi <- $cslf.top_idx - 1;
+        $var: uint64 lo <- $cslf.top_idx - 2;
+        $var: Option[T] tmp <- $cslf.buf[hi];
+        $cslf.buf[hi] <- $cslf.buf[lo];
+        $cslf.buf[lo] <- tmp;
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+
+    $mtd: dup_top() -> Result[void, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $match: $cslf.peek() {
+            Option[T]::Some(v) => { $ret $cslf.push(v); },
+            Option[T]::None => { $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        }
+    }
+
+    $mtd: rot_top() -> Result[void, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $if ($cslf.top_idx < 3) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY);
+        }
+        # Rotate top three (a, b, c) -> (b, c, a)
+        $var: uint64 i_c <- $cslf.top_idx - 1;
+        $var: uint64 i_b <- $cslf.top_idx - 2;
+        $var: uint64 i_a <- $cslf.top_idx - 3;
+        $var: Option[T] a <- $cslf.buf[i_a];
+        $cslf.buf[i_a] <- $cslf.buf[i_b];
+        $cslf.buf[i_b] <- $cslf.buf[i_c];
+        $cslf.buf[i_c] <- a;
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+
+    $mtd: over_top() -> Result[void, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $match: $cslf.peek_nth(1) {
+            Option[T]::Some(v) => { $ret $cslf.push(v); },
+            Option[T]::None => { $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_EMPTY); }
+        }
+    }
+
+    $mtd: mark() -> uint64 {
+        $ret $cslf.top_idx;
+    }
+
+    $mtd: rollback_to(saved_mark: uint64) -> Result[void, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $if (saved_mark > $cslf.top_idx) {
+            $ret Result[void, CollectionError]::Err(CollectionError::ERR_COLL_INVALID_MARK);
+        }
+        $while ($cslf.top_idx > saved_mark) {
+            $cslf.top_idx <- $cslf.top_idx - 1;
+            $cslf.buf[$cslf.top_idx] <- Option[T]::None;
+        }
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+        $ret Result[void, CollectionError]::Ok(void);
+    }
+
+    $mtd: push_frame() -> uint64 {
+        $ret $cslf.mark();
+    }
+
+    $mtd: pop_frame(frame_mark: uint64) -> Result[uint64, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[uint64, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $if (frame_mark > $cslf.top_idx) {
+            $ret Result[uint64, CollectionError]::Err(CollectionError::ERR_COLL_INVALID_MARK);
+        }
+        $var: uint64 unwound <- $cslf.top_idx - frame_mark;
+        $match: $cslf.rollback_to(frame_mark) {
+            Result[void, CollectionError]::Err(e) => { $ret Result[uint64, CollectionError]::Err(e); },
+            Result[void, CollectionError]::Ok(_) => { $ret Result[uint64, CollectionError]::Ok(unwound); }
+        }
+    }
+
+    $mtd: push_monotonic_inc(val: T) -> Result[$list[T], CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[$list[T], CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $var: $list[T] popped <- [];
+        $while ($cslf.top_idx > 0) {
+            $match: $cslf.peek() {
+                Option[T]::Some(t_val) => {
+                    $if (t_val > val) {
+                        $cslf.pop();
+                        popped.push(t_val);
+                    } $else {
+                        $break;
+                    }
+                },
+                Option[T]::None => { $break; }
+            }
+        }
+        $match: $cslf.push(val) {
+            Result[void, CollectionError]::Err(e) => { $ret Result[$list[T], CollectionError]::Err(e); },
+            Result[void, CollectionError]::Ok(_) => { $ret Result[$list[T], CollectionError]::Ok(popped); }
+        }
+    }
+
+    $mtd: push_monotonic_dec(val: T) -> Result[$list[T], CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[$list[T], CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $var: $list[T] popped <- [];
+        $while ($cslf.top_idx > 0) {
+            $match: $cslf.peek() {
+                Option[T]::Some(t_val) => {
+                    $if (t_val < val) {
+                        $cslf.pop();
+                        popped.push(t_val);
+                    } $else {
+                        $break;
+                    }
+                },
+                Option[T]::None => { $break; }
+            }
+        }
+        $match: $cslf.push(val) {
+            Result[void, CollectionError]::Err(e) => { $ret Result[$list[T], CollectionError]::Err(e); },
+            Result[void, CollectionError]::Ok(_) => { $ret Result[$list[T], CollectionError]::Ok(popped); }
+        }
+    }
+
+    $mtd: push_batch(items: $list[T]) -> Result[uint64, CollectionError] {
+        $if ($cslf.closed) {
+            $ret Result[uint64, CollectionError]::Err(CollectionError::ERR_COLL_CLOSED);
+        }
+        $var: uint64 k <- items.len();
+        $match: $cslf._grow_for($cslf.top_idx + k) {
+            Result[void, CollectionError]::Err(e) => { $ret Result[uint64, CollectionError]::Err(e); },
+            Result[void, CollectionError]::Ok(_) => {}
+        }
+        $var: uint64 i <- 0;
+        $while (i < k) {
+            $cslf.buf[$cslf.top_idx] <- Option[T]::Some(items[i]);
+            $cslf.top_idx <- $cslf.top_idx + 1;
+            i <- i + 1;
+        }
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+        $ret Result[uint64, CollectionError]::Ok(k);
+    }
+
+    $mtd: pop_batch(max_k: uint64) -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 n <- max_k;
+        $if (n > $cslf.top_idx) {
+            n <- $cslf.top_idx;
+        }
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $match: $cslf.pop() {
+                Option[T]::Some(v) => { out.push(v); },
+                Option[T]::None => { $break; }
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: clear() -> void {
+        $while ($cslf.top_idx > 0) {
+            $cslf.top_idx <- $cslf.top_idx - 1;
+            $cslf.buf[$cslf.top_idx] <- Option[T]::None;
+        }
+    }
+
+    $mtd: reset() -> void {
+        $cslf.clear();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.cap_len) {
+            $cslf.buf[i] <- Option[T]::None;
+            i <- i + 1;
+        }
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+    }
+
+    $mtd: close() -> void {
+        $cslf.clear();
+        $cslf.buf <- [];
+        $cslf.cap_len <- 0;
+        $cslf.closed <- true;
+        $cslf.aba_epoch <- $cslf.aba_epoch + 1;
+    }
+}
+
+# ============================================================================
+# SECTION 2: FIFO QUEUE (Queue[T]) - Growable Power-of-2 Ring Buffer
+# ============================================================================
+
+$struct: Queue[T] {
+    $list[Option[T]] buf;
+    uint64           head_idx;
+    uint64           tail_idx;
+    uint64           size_len;
+    uint64           cap_len;
+}
+
+$impl: Queue[T] {
+    $fn: new() -> Queue[T] {
+        $var: uint64 cap <- DSA_DEFAULT_ARRAY_CAP;
+        $var: $list[Option[T]] slab <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            slab.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $ret Queue[T] {
+            buf: slab,
+            head_idx: 0,
+            tail_idx: 0,
+            size_len: 0,
+            cap_len: cap
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.size_len == 0;
+    }
+
+    $mtd: _grow() -> void {
+        $var: uint64 new_cap <- $cslf.cap_len * 2;
+        $if (new_cap == 0) { new_cap <- DSA_DEFAULT_ARRAY_CAP; }
+        $var: $list[Option[T]] next_buf <- [];
+        $var: uint64 mask <- $cslf.cap_len - 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.size_len) {
+            next_buf.push($cslf.buf[($cslf.head_idx + i) & mask]);
+            i <- i + 1;
+        }
+        $while (i < new_cap) {
+            next_buf.push(Option[T]::None);
+            i <- i + 1;
+        }
+        $cslf.buf <- next_buf;
+        $cslf.head_idx <- 0;
+        $cslf.tail_idx <- $cslf.size_len;
+        $cslf.cap_len <- new_cap;
+    }
+
+    $mtd: enqueue(val: T) -> void {
+        $if ($cslf.size_len == $cslf.cap_len) {
+            $cslf._grow();
+        }
+        $var: uint64 mask <- $cslf.cap_len - 1;
+        $cslf.buf[$cslf.tail_idx] <- Option[T]::Some(val);
+        $cslf.tail_idx <- ($cslf.tail_idx + 1) & mask;
+        $cslf.size_len <- $cslf.size_len + 1;
+    }
+
+    $mtd: dequeue() -> Option[T] {
+        $if ($cslf.size_len == 0) {
+            $ret Option[T]::None;
+        }
+        $var: uint64 mask <- $cslf.cap_len - 1;
+        $var: Option[T] val <- $cslf.buf[$cslf.head_idx];
+        $cslf.buf[$cslf.head_idx] <- Option[T]::None;
+        $cslf.head_idx <- ($cslf.head_idx + 1) & mask;
+        $cslf.size_len <- $cslf.size_len - 1;
+        $ret val;
+    }
+
+    $mtd: front() -> Option[T] {
+        $if ($cslf.size_len == 0) {
+            $ret Option[T]::None;
+        }
+        $ret $cslf.buf[$cslf.head_idx];
+    }
+
+    $mtd: back() -> Option[T] {
+        $if ($cslf.size_len == 0) {
+            $ret Option[T]::None;
+        }
+        $var: uint64 mask <- $cslf.cap_len - 1;
+        $ret $cslf.buf[($cslf.tail_idx + $cslf.cap_len - 1) & mask];
+    }
+
+    $mtd: clear() -> void {
+        $var: uint64 mask <- $cslf.cap_len - 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.size_len) {
+            $cslf.buf[($cslf.head_idx + i) & mask] <- Option[T]::None;
+            i <- i + 1;
+        }
+        $cslf.head_idx <- 0;
+        $cslf.tail_idx <- 0;
+        $cslf.size_len <- 0;
+    }
+}
+
+# ============================================================================
+# SECTION 3: STL-PARITY ADAPTORS (StackAdaptor[T, Ctr] & QueueAdaptor[T, Ctr])
+# ============================================================================
+
+$struct: StackAdaptor[T, Ctr] {
+    Ctr c;
+}
+
+$impl: StackAdaptor[T, Ctr] {
+    $fn: new() -> StackAdaptor[T, Ctr] {
+        $ret StackAdaptor[T, Ctr] { c: Ctr::new() };
+    }
+
+    $fn: from_container(c: Ctr) -> StackAdaptor[T, Ctr] {
+        $ret StackAdaptor[T, Ctr] { c: c };
+    }
+
+    $mtd: push(val: T) -> void {
+        $cslf.c.push_back(val);
+    }
+
+    $mtd: pop() -> Option[T] {
+        $ret $cslf.c.pop_back();
+    }
+
+    $mtd: try_pop() -> Result[T, ContainerUsageError] {
+        $match: $cslf.c.pop_back() {
+            Option[T]::Some(v) => { $ret Result[T, ContainerUsageError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_EMPTY_ADAPTOR_POP); }
+        }
+    }
+
+    $mtd: top() -> Option[T] {
+        $ret $cslf.c.back();
+    }
+
+    $mtd: size() -> uint64 {
+        $ret $cslf.c.len();
+    }
+
+    $mtd: empty() -> bool {
+        $ret $cslf.c.is_empty();
+    }
+}
+
+$struct: QueueAdaptor[T, Ctr] {
+    Ctr c;
+}
+
+$impl: QueueAdaptor[T, Ctr] {
+    $fn: new() -> QueueAdaptor[T, Ctr] {
+        $ret QueueAdaptor[T, Ctr] { c: Ctr::new() };
+    }
+
+    $fn: from_container(c: Ctr) -> QueueAdaptor[T, Ctr] {
+        $ret QueueAdaptor[T, Ctr] { c: c };
+    }
+
+    $mtd: push(val: T) -> void {
+        $cslf.c.push_back(val);
+    }
+
+    $mtd: pop() -> Option[T] {
+        $ret $cslf.c.pop_front();
+    }
+
+    $mtd: try_pop() -> Result[T, ContainerUsageError] {
+        $match: $cslf.c.pop_front() {
+            Option[T]::Some(v) => { $ret Result[T, ContainerUsageError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, ContainerUsageError]::Err(ContainerUsageError::ERR_CONTAINER_USAGE_EMPTY_ADAPTOR_POP); }
+        }
+    }
+
+    $mtd: front() -> Option[T] {
+        $ret $cslf.c.front();
+    }
+
+    $mtd: back() -> Option[T] {
+        $ret $cslf.c.back();
+    }
+
+    $mtd: size() -> uint64 {
+        $ret $cslf.c.len();
+    }
+
+    $mtd: empty() -> bool {
+        $ret $cslf.c.is_empty();
+    }
+}
+
+# Private sequence backing for adaptor smoke test
+$struct: _AdaptorSeq[T] {
+    $list[T] items;
+}
+
+$impl: _AdaptorSeq[T] {
+    $fn: new() -> _AdaptorSeq[T] {
+        $ret _AdaptorSeq[T] { items: [] };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.items.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.items.len() == 0;
+    }
+
+    $mtd: push_back(val: T) -> void {
+        $cslf.items.push(val);
+    }
+
+    $mtd: pop_back() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $var: T val <- $cslf.items[$cslf.items.len() - 1];
+        $cslf.items.pop();
+        $ret Option[T]::Some(val);
+    }
+
+    $mtd: pop_front() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $var: T val <- $cslf.items[0];
+        $var: $list[T] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.items.len()) {
+            rest.push($cslf.items[i]);
+            i <- i + 1;
+        }
+        $cslf.items <- rest;
+        $ret Option[T]::Some(val);
+    }
+
+    $mtd: front() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[0]);
+    }
+
+    $mtd: back() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[$cslf.items.len() - 1]);
+    }
+}
+
+$fn: _sq_is_even_i64(x: int64) -> bool {
+    $ret (x % 2) == 0;
+}
+
+$fn: adaptor_stack_queue_smoke_test() -> bool {
+    # 1. Stack Local + register ops + mark/rollback + monotonic + batch
+    $var: Stack[int64, StackMode::Local] st <- Stack[int64, StackMode::Local]::new();
+    st.push(1);
+    st.push(2);
+    st.push(3);
+    st.rot_top();
+    st.swap_top();
+    st.dup_top();
+    st.over_top();
+    $var: uint64 mk <- st.push_frame();
+    st.push_batch([10, 20, 30]);
+    $var: $list[int64] pb <- st.pop_batch(2);
+    $var: bool frame_ok <- (pb.len() == 2) && (pb[0] == 30);
+    $match: st.pop_frame(mk) {
+        Result[uint64, CollectionError]::Ok(u) => { frame_ok <- frame_ok && (u == 1); },
+        Result[uint64, CollectionError]::Err(_) => { frame_ok <- false; }
+    }
+    st.clear();
+    st.push(5);
+    st.push(10);
+    st.push_monotonic_inc(4);
+    $var: bool mono_ok <- (st.len() == 1);
+    st.pop_if(_sq_is_even_i64);
+    mono_ok <- mono_ok && st.is_empty();
+
+    # 2. Fixed mode full check & close
+    $var: bool fixed_ok <- false;
+    $match: Stack[int64, StackMode::Fixed]::with_capacity(2) {
+        Result[Stack[int64, StackMode::Fixed], CollectionError]::Ok(fs) => {
+            fs.try_push(7);
+            fs.try_push(8);
+            $match: fs.push(9) {
+                Result[void, CollectionError]::Err(e) => {
+                    fixed_ok <- (e == CollectionError::ERR_COLL_FULL) && fs.is_full();
+                },
+                Result[void, CollectionError]::Ok(_) => {}
+            }
+            fs.close();
+            $match: fs.try_pop() {
+                Result[int64, CollectionError]::Err(e2) => {
+                    fixed_ok <- fixed_ok && (e2 == CollectionError::ERR_COLL_CLOSED);
+                },
+                Result[int64, CollectionError]::Ok(_) => { fixed_ok <- false; }
+            }
+        },
+        Result[Stack[int64, StackMode::Fixed], CollectionError]::Err(_) => {}
+    }
+
+    # 3. Queue grow + wraparound
+    $var: Queue[int64] q <- Queue[int64]::new();
+    $var: int64 qi <- 0;
+    $while (qi < 14) {
+        q.enqueue(qi);
+        qi <- qi + 1;
+    }
+    $var: bool q_ok <- (q.len() == 14);
+    $match: q.dequeue() {
+        Option[int64]::Some(v) => { q_ok <- q_ok && (v == 0); },
+        Option[int64]::None => { q_ok <- false; }
+    }
+    q.enqueue(99);
+    q_ok <- q_ok && (q.len() == 14);
+
+    # 4. StackAdaptor & QueueAdaptor
+    $var: StackAdaptor[int64, _AdaptorSeq[int64]] sa <- StackAdaptor[int64, _AdaptorSeq[int64]]::new();
+    sa.push(11);
+    sa.push(22);
+    $var: bool sa_ok <- (sa.size() == 2);
+    $match: sa.try_pop() {
+        Result[int64, ContainerUsageError]::Ok(v) => { sa_ok <- sa_ok && (v == 22); },
+        Result[int64, ContainerUsageError]::Err(_) => { sa_ok <- false; }
+    }
+    $var: QueueAdaptor[int64, _AdaptorSeq[int64]] qa <- QueueAdaptor[int64, _AdaptorSeq[int64]]::new();
+    qa.push(11);
+    qa.push(22);
+    $var: bool qa_ok <- false;
+    $match: qa.try_pop() {
+        Result[int64, ContainerUsageError]::Ok(v) => { qa_ok <- (v == 11) && (qa.size() == 1); },
+        Result[int64, ContainerUsageError]::Err(_) => {}
+    }
+
+    $ret frame_ok && mono_ok && fixed_ok && q_ok && sa_ok && qa_ok;
+}
+
+$export: $all;

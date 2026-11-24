@@ -1,0 +1,2139 @@
+$lang: 6;
+# ============================================================================
+# VETRA C++ ECOSYSTEM EXTENDED ALGORITHMS (ecosystem/cpp_algo_ecosystem_ext.vtra)
+# Boost.Graph (BGL) | Boost.Math & GSL Extended | Boost.Sort / pdqsort / ska_sort
+# Abseil | Folly F14 | SIMD UTF-8 | xxHash3
+# Pure Vetra $lang: 6 | Imports: ../core | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC RESULT STRUCTS & INTERNAL HELPERS
+# ============================================================================
+
+$struct: BglShortestPathResult {
+    $list[float64] dist;
+    $list[uint64]  parent;
+}
+
+$struct: BglMstResult {
+    $list[AlgoEdge] edges;
+    float64         total_weight;
+    uint64          components;
+}
+
+$struct: BglFlowResult {
+    float64 max_flow;
+    uint64  augmentations;
+}
+
+$struct: BglMinCutResult {
+    float64       cut_weight;
+    $list[uint64] partition_a;
+}
+
+$struct: BglMatchingResult {
+    $list[uint64] mate;
+    uint64        cardinality;
+}
+
+$struct: GslComplex {
+    float64 re;
+    float64 im;
+}
+
+$struct: GslSvd2x2Result {
+    float64 u00;
+    float64 u01;
+    float64 u10;
+    float64 u11;
+    float64 s0;
+    float64 s1;
+    float64 v00;
+    float64 v01;
+    float64 v10;
+    float64 v11;
+}
+
+$const: float64 _CEXT_PI     <- 3.14159265358979323846;
+$const: float64 _CEXT_TAU    <- 6.28318530717958647692;
+$const: float64 _CEXT_LN2    <- 0.69314718055994530942;
+$const: float64 _CEXT_SQRTPI <- 1.77245385090551602730;
+
+$fn: _cext_is_finite(x: float64) -> bool {
+    $ret (x == x) && ((x - x) == 0.0);
+}
+
+$fn: _cext_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 60) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (algo_abs_f64(nxt - g) <= 1.0e-15 * nxt) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: _cext_exp(x_in: float64) -> float64 {
+    $var: float64 x <- algo_clamp_f64(x_in, -700.0, 700.0);
+    $var: int64 k <- (x / _CEXT_LN2) as int64;
+    $var: float64 r <- x - (k as float64) * _CEXT_LN2;
+    $var: float64 term <- 1.0;
+    $var: float64 sum <- 1.0;
+    $var: uint32 i <- 1;
+    $while (i <= 28) {
+        term <- term * r / (i as float64);
+        sum <- sum + term;
+        $if (algo_abs_f64(term) <= 1.0e-16 * algo_abs_f64(sum)) { $break; }
+        i <- i + 1;
+    }
+    $while (k > 0) { sum <- sum * 2.0; k <- k - 1; }
+    $while (k < 0) { sum <- sum * 0.5; k <- k + 1; }
+    $ret sum;
+}
+
+$fn: _cext_ln(x_in: float64) -> float64 {
+    $if (x_in <= 0.0) { $ret -ALGO_INF_F64; }
+    $var: float64 x <- x_in;
+    $var: int64 k <- 0;
+    $while (x >= 2.0) { x <- x * 0.5; k <- k + 1; }
+    $while (x < 1.0) { x <- x * 2.0; k <- k - 1; }
+    $var: float64 y <- (x - 1.0) / (x + 1.0);
+    $var: float64 y2 <- y * y;
+    $var: float64 term <- y;
+    $var: float64 sum <- 0.0;
+    $var: uint32 n <- 1;
+    $while (n <= 45) {
+        sum <- sum + term / (n as float64);
+        term <- term * y2;
+        $if (algo_abs_f64(term) <= 1.0e-16) { $break; }
+        n <- n + 2;
+    }
+    $ret 2.0 * sum + (k as float64) * _CEXT_LN2;
+}
+
+$fn: _cext_sin(x: float64) -> float64 {
+    $var: float64 r <- x;
+    $var: int64 q <- (r / _CEXT_TAU) as int64;
+    r <- r - (q as float64) * _CEXT_TAU;
+    $if (r > _CEXT_PI) { r <- r - _CEXT_TAU; }
+    $if (r < -_CEXT_PI) { r <- r + _CEXT_TAU; }
+    $var: float64 r2 <- r * r;
+    $var: float64 term <- r;
+    $var: float64 sum <- r;
+    $var: uint32 k <- 1;
+    $while (k <= 18) {
+        term <- -term * r2 / (((2 * k) * (2 * k + 1)) as float64);
+        sum <- sum + term;
+        $if (algo_abs_f64(term) <= 1.0e-16 * algo_abs_f64(sum)) { $break; }
+        k <- k + 1;
+    }
+    $ret sum;
+}
+
+$fn: _cext_cos(x: float64) -> float64 {
+    $ret _cext_sin(x + 0.5 * _CEXT_PI);
+}
+
+$fn: _cext_dsu_find(parent: &mut $list[uint64], x_in: uint64) -> uint64 {
+    $var: uint64 r <- x_in;
+    $while (parent[r] != r) { r <- parent[r]; }
+    $var: uint64 cur <- x_in;
+    $while (parent[cur] != r) {
+        $var: uint64 nxt <- parent[cur];
+        parent[cur] <- r;
+        cur <- nxt;
+    }
+    $ret r;
+}
+
+$fn: _cext_build_adj(n: uint64, edges: &$list[AlgoEdge], directed: bool) -> Result[$list[$list[AlgoEdge]], GraphAlgoError] {
+    $var: $list[$list[AlgoEdge]] adj <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        adj.push([]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if ((e.u >= n) || (e.v >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+        $if (!_cext_is_finite(e.weight)) { $ret Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
+        adj[e.u].push(e);
+        $if (!directed && (e.u != e.v)) {
+            adj[e.v].push(AlgoEdge { u: e.v, v: e.u, weight: e.weight });
+        }
+        i <- i + 1;
+    }
+    $ret Ok(adj);
+}
+
+$struct: _CextHeapNode {
+    float64 key;
+    uint64  val;
+}
+
+$fn: _cext_heap_push(h: &mut $list[_CextHeapNode], node: _CextHeapNode) -> void {
+    h.push(node);
+    $var: uint64 idx <- h.len() - 1;
+    $while (idx > 0) {
+        $var: uint64 p <- (idx - 1) / 2;
+        $if (h[p].key <= h[idx].key) { $break; }
+        $var: _CextHeapNode tmp <- h[p];
+        h[p] <- h[idx];
+        h[idx] <- tmp;
+        idx <- p;
+    }
+}
+
+$fn: _cext_heap_pop(h: &mut $list[_CextHeapNode]) -> _CextHeapNode {
+    $var: _CextHeapNode top <- h[0];
+    $var: uint64 last <- h.len() - 1;
+    h[0] <- h[last];
+    h.pop();
+    $var: uint64 n <- h.len();
+    $var: uint64 idx <- 0;
+    $while (true) {
+        $var: uint64 l <- 2 * idx + 1;
+        $var: uint64 r <- 2 * idx + 2;
+        $var: uint64 sm <- idx;
+        $if ((l < n) && (h[l].key < h[sm].key)) { sm <- l; }
+        $if ((r < n) && (h[r].key < h[sm].key)) { sm <- r; }
+        $if (sm == idx) { $break; }
+        $var: _CextHeapNode tmp <- h[idx];
+        h[idx] <- h[sm];
+        h[sm] <- tmp;
+        idx <- sm;
+    }
+    $ret top;
+}
+
+# ============================================================================
+# SECTION 2: BOOST.GRAPH (BGL) ALGORITHMS
+# ============================================================================
+
+$fn: bgl_dijkstra(n: uint64, edges: &$list[AlgoEdge], src: uint64) -> Result[BglShortestPathResult, GraphAlgoError] {
+    $if ((n == 0) || (src >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, true)?;
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $if (edges[i].weight < 0.0) { $ret Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
+        i <- i + 1;
+    }
+    $var: $list[float64] dist <- [];
+    $var: $list[uint64] parent <- [];
+    i <- 0;
+    $while (i < n) {
+        dist.push(ALGO_INF_F64);
+        parent.push(ALGO_NIL_U64);
+        i <- i + 1;
+    }
+    dist[src] <- 0.0;
+    $var: $list[_CextHeapNode] pq <- [];
+    _cext_heap_push(&mut pq, _CextHeapNode { key: 0.0, val: src });
+    $var: uint64 iters <- 0;
+    $while (pq.len() > 0) {
+        iters <- iters + 1;
+        $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        $var: _CextHeapNode cur <- _cext_heap_pop(&mut pq);
+        $if (cur.key > dist[cur.val]) { $continue; }
+        $var: uint64 j <- 0;
+        $while (j < adj[cur.val].len()) {
+            $var: AlgoEdge e <- adj[cur.val][j];
+            $var: float64 nd <- cur.key + e.weight;
+            $if (nd < dist[e.v]) {
+                dist[e.v] <- nd;
+                parent[e.v] <- cur.val;
+                _cext_heap_push(&mut pq, _CextHeapNode { key: nd, val: e.v });
+            }
+            j <- j + 1;
+        }
+    }
+    $ret Ok(BglShortestPathResult { dist: dist, parent: parent });
+}
+
+$fn: bgl_bellman_ford(n: uint64, edges: &$list[AlgoEdge], src: uint64) -> Result[BglShortestPathResult, GraphAlgoError] {
+    $if ((n == 0) || (src >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $var: $list[float64] dist <- [];
+    $var: $list[uint64] parent <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        dist.push(ALGO_INF_F64);
+        parent.push(ALGO_NIL_U64);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < edges.len()) {
+        $if ((edges[i].u >= n) || (edges[i].v >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+        $if (!_cext_is_finite(edges[i].weight)) { $ret Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
+        i <- i + 1;
+    }
+    dist[src] <- 0.0;
+    $var: uint64 pass <- 0;
+    $while (pass + 1 < n) {
+        $var: bool updated <- false;
+        $var: uint64 j <- 0;
+        $while (j < edges.len()) {
+            $var: AlgoEdge e <- edges[j];
+            $if ((dist[e.u] < ALGO_INF_F64) && (dist[e.u] + e.weight < dist[e.v])) {
+                dist[e.v] <- dist[e.u] + e.weight;
+                parent[e.v] <- e.u;
+                updated <- true;
+            }
+            j <- j + 1;
+        }
+        $if (!updated) { $break; }
+        pass <- pass + 1;
+        $if ((pass % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: uint64 k <- 0;
+    $while (k < edges.len()) {
+        $var: AlgoEdge e <- edges[k];
+        $if ((dist[e.u] < ALGO_INF_F64) && (dist[e.u] + e.weight < dist[e.v] - ALGO_FLOAT_EPS)) {
+            $ret Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE);
+        }
+        k <- k + 1;
+    }
+    $ret Ok(BglShortestPathResult { dist: dist, parent: parent });
+}
+
+$fn: bgl_topological_sort(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[uint64], GraphAlgoError] {
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, true)?;
+    $var: $list[uint64] indeg <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { indeg.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < edges.len()) {
+        indeg[edges[i].v] <- indeg[edges[i].v] + 1;
+        i <- i + 1;
+    }
+    $var: $list[uint64] q <- [];
+    i <- 0;
+    $while (i < n) {
+        $if (indeg[i] == 0) { q.push(i); }
+        i <- i + 1;
+    }
+    $var: $list[uint64] order <- [];
+    $var: uint64 head <- 0;
+    $while (head < q.len()) {
+        $var: uint64 u <- q[head];
+        head <- head + 1;
+        order.push(u);
+        $var: uint64 j <- 0;
+        $while (j < adj[u].len()) {
+            $var: uint64 v <- adj[u][j].v;
+            indeg[v] <- indeg[v] - 1;
+            $if (indeg[v] == 0) { q.push(v); }
+            j <- j + 1;
+        }
+    }
+    $if (order.len() != n) { $ret Err(GraphAlgoError::ERR_GALGO_NOT_DAG); }
+    $ret Ok(order);
+}
+
+$fn: bgl_dag_shortest_paths(n: uint64, edges: &$list[AlgoEdge], src: uint64) -> Result[BglShortestPathResult, GraphAlgoError] {
+    $if ((n == 0) || (src >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $var: $list[uint64] topo <- bgl_topological_sort(n, edges)?;
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, true)?;
+    $var: $list[float64] dist <- [];
+    $var: $list[uint64] parent <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        dist.push(ALGO_INF_F64);
+        parent.push(ALGO_NIL_U64);
+        i <- i + 1;
+    }
+    dist[src] <- 0.0;
+    i <- 0;
+    $while (i < topo.len()) {
+        $var: uint64 u <- topo[i];
+        $if (dist[u] < ALGO_INF_F64) {
+            $var: uint64 j <- 0;
+            $while (j < adj[u].len()) {
+                $var: AlgoEdge e <- adj[u][j];
+                $if (dist[u] + e.weight < dist[e.v]) {
+                    dist[e.v] <- dist[u] + e.weight;
+                    parent[e.v] <- u;
+                }
+                j <- j + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Ok(BglShortestPathResult { dist: dist, parent: parent });
+}
+
+$fn: bgl_floyd_warshall(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[$list[float64]], GraphAlgoError] {
+    $if (n == 0) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $var: $list[$list[float64]] d <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[float64] row <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $if (i == j) { row.push(0.0); } $else { row.push(ALGO_INF_F64); }
+            j <- j + 1;
+        }
+        d.push(row);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if ((e.u >= n) || (e.v >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+        $if (!_cext_is_finite(e.weight)) { $ret Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
+        $if (e.weight < d[e.u][e.v]) { d[e.u][e.v] <- e.weight; }
+        i <- i + 1;
+    }
+    $var: uint64 k <- 0;
+    $var: uint64 steps <- 0;
+    $while (k < n) {
+        i <- 0;
+        $while (i < n) {
+            $if (d[i][k] < ALGO_INF_F64) {
+                $var: uint64 j <- 0;
+                $while (j < n) {
+                    steps <- steps + 1;
+                    $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+                    $if ((d[k][j] < ALGO_INF_F64) && (d[i][k] + d[k][j] < d[i][j])) {
+                        d[i][j] <- d[i][k] + d[k][j];
+                    }
+                    j <- j + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $if (d[i][i] < -ALGO_FLOAT_EPS) { $ret Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
+        i <- i + 1;
+    }
+    $ret Ok(d);
+}
+
+$fn: bgl_johnson_all_pairs(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[$list[float64]], GraphAlgoError] {
+    $if (n == 0) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $var: $list[AlgoEdge] aug <- [];
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) { aug.push(edges[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < n) {
+        aug.push(AlgoEdge { u: n, v: i, weight: 0.0 });
+        i <- i + 1;
+    }
+    $var: BglShortestPathResult bf <- bgl_bellman_ford(n + 1, &aug, n)?;
+    $var: $list[AlgoEdge] reweighted <- [];
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $var: float64 w <- e.weight + bf.dist[e.u] - bf.dist[e.v];
+        $if (w < 0.0) { w <- 0.0; }
+        reweighted.push(AlgoEdge { u: e.u, v: e.v, weight: w });
+        i <- i + 1;
+    }
+    $var: $list[$list[float64]] out <- [];
+    $var: uint64 s <- 0;
+    $while (s < n) {
+        $var: BglShortestPathResult dj <- bgl_dijkstra(n, &reweighted, s)?;
+        $var: $list[float64] row <- [];
+        $var: uint64 t <- 0;
+        $while (t < n) {
+            $if (dj.dist[t] >= ALGO_INF_F64) {
+                row.push(ALGO_INF_F64);
+            } $else {
+                row.push(dj.dist[t] - bf.dist[s] + bf.dist[t]);
+            }
+            t <- t + 1;
+        }
+        out.push(row);
+        s <- s + 1;
+    }
+    $ret Ok(out);
+}
+
+$fn: bgl_kruskal_mst(n: uint64, edges: &$list[AlgoEdge]) -> Result[BglMstResult, GraphAlgoError] {
+    $var: $list[AlgoEdge] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if ((e.u >= n) || (e.v >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+        $if (!_cext_is_finite(e.weight)) { $ret Err(GraphAlgoError::ERR_GALGO_WEIGHT_NAN); }
+        sorted.push(e);
+        i <- i + 1;
+    }
+    # Insertion/shell sort by weight
+    $var: uint64 gap <- sorted.len() / 2;
+    $while (gap > 0) {
+        i <- gap;
+        $while (i < sorted.len()) {
+            $var: AlgoEdge tmp <- sorted[i];
+            $var: uint64 j <- i;
+            $while ((j >= gap) && (sorted[j - gap].weight > tmp.weight)) {
+                sorted[j] <- sorted[j - gap];
+                j <- j - gap;
+            }
+            sorted[j] <- tmp;
+            i <- i + 1;
+        }
+        gap <- gap / 2;
+    }
+    $var: $list[uint64] parent <- [];
+    $var: $list[uint64] rank <- [];
+    i <- 0;
+    $while (i < n) { parent.push(i); rank.push(0); i <- i + 1; }
+    $var: $list[AlgoEdge] mst <- [];
+    $var: float64 total <- 0.0;
+    $var: uint64 comps <- n;
+    i <- 0;
+    $while (i < sorted.len()) {
+        $var: AlgoEdge e <- sorted[i];
+        $var: uint64 ru <- _cext_dsu_find(&mut parent, e.u);
+        $var: uint64 rv <- _cext_dsu_find(&mut parent, e.v);
+        $if (ru != rv) {
+            $if (rank[ru] < rank[rv]) {
+                parent[ru] <- rv;
+            } $else {
+                parent[rv] <- ru;
+                $if (rank[ru] == rank[rv]) { rank[ru] <- rank[ru] + 1; }
+            }
+            mst.push(e);
+            total <- total + e.weight;
+            comps <- comps - 1;
+        }
+        i <- i + 1;
+    }
+    $ret Ok(BglMstResult { edges: mst, total_weight: total, components: comps });
+}
+
+$fn: bgl_prim_mst(n: uint64, edges: &$list[AlgoEdge]) -> Result[BglMstResult, GraphAlgoError] {
+    $if (n == 0) { $ret Ok(BglMstResult { edges: [], total_weight: 0.0, components: 0 }); }
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, false)?;
+    $var: $list[bool] in_tree <- [];
+    $var: $list[float64] key <- [];
+    $var: $list[uint64] parent <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        in_tree.push(false);
+        key.push(ALGO_INF_F64);
+        parent.push(ALGO_NIL_U64);
+        i <- i + 1;
+    }
+    $var: $list[AlgoEdge] mst <- [];
+    $var: float64 total <- 0.0;
+    $var: uint64 comps <- 0;
+    $var: uint64 start <- 0;
+    $while (start < n) {
+        $if (in_tree[start]) { start <- start + 1; $continue; }
+        comps <- comps + 1;
+        key[start] <- 0.0;
+        $var: $list[_CextHeapNode] pq <- [];
+        _cext_heap_push(&mut pq, _CextHeapNode { key: 0.0, val: start });
+        $while (pq.len() > 0) {
+            $var: _CextHeapNode cur <- _cext_heap_pop(&mut pq);
+            $var: uint64 u <- cur.val;
+            $if (in_tree[u]) { $continue; }
+            in_tree[u] <- true;
+            $if (parent[u] != ALGO_NIL_U64) {
+                mst.push(AlgoEdge { u: parent[u], v: u, weight: key[u] });
+                total <- total + key[u];
+            }
+            $var: uint64 j <- 0;
+            $while (j < adj[u].len()) {
+                $var: AlgoEdge e <- adj[u][j];
+                $if (!in_tree[e.v] && (e.weight < key[e.v])) {
+                    key[e.v] <- e.weight;
+                    parent[e.v] <- u;
+                    _cext_heap_push(&mut pq, _CextHeapNode { key: e.weight, val: e.v });
+                }
+                j <- j + 1;
+            }
+        }
+        start <- start + 1;
+    }
+    $ret Ok(BglMstResult { edges: mst, total_weight: total, components: comps });
+}
+
+$fn: bgl_edmonds_karp_max_flow(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[BglFlowResult, GraphAlgoError] {
+    $if ((n == 0) || (s >= n) || (t >= n) || (s == t)) {
+        $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[float64]] cap <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[float64] row <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) { row.push(0.0); j <- j + 1; }
+        cap.push(row);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if ((e.u >= n) || (e.v >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+        $if (!_cext_is_finite(e.weight) || (e.weight < 0.0)) { $ret Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
+        cap[e.u][e.v] <- cap[e.u][e.v] + e.weight;
+        i <- i + 1;
+    }
+    $var: float64 flow <- 0.0;
+    $var: uint64 augs <- 0;
+    $while (true) {
+        $var: $list[uint64] parent <- [];
+        i <- 0;
+        $while (i < n) { parent.push(ALGO_NIL_U64); i <- i + 1; }
+        $var: $list[uint64] q <- [s];
+        parent[s] <- s;
+        $var: uint64 head <- 0;
+        $while ((head < q.len()) && (parent[t] == ALGO_NIL_U64)) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            $var: uint64 v <- 0;
+            $while (v < n) {
+                $if ((parent[v] == ALGO_NIL_U64) && (cap[u][v] > ALGO_FLOAT_EPS)) {
+                    parent[v] <- u;
+                    q.push(v);
+                }
+                v <- v + 1;
+            }
+        }
+        $if (parent[t] == ALGO_NIL_U64) { $break; }
+        $var: float64 push <- ALGO_INF_F64;
+        $var: uint64 cur <- t;
+        $while (cur != s) {
+            $var: uint64 p <- parent[cur];
+            $if (cap[p][cur] < push) { push <- cap[p][cur]; }
+            cur <- p;
+        }
+        cur <- t;
+        $while (cur != s) {
+            $var: uint64 p <- parent[cur];
+            cap[p][cur] <- cap[p][cur] - push;
+            cap[cur][p] <- cap[cur][p] + push;
+            cur <- p;
+        }
+        flow <- flow + push;
+        augs <- augs + 1;
+        $if ((augs % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Ok(BglFlowResult { max_flow: flow, augmentations: augs });
+}
+
+$fn: bgl_push_relabel_max_flow(n: uint64, edges: &$list[AlgoEdge], s: uint64, t: uint64) -> Result[BglFlowResult, GraphAlgoError] {
+    $if ((n == 0) || (s >= n) || (t >= n) || (s == t)) {
+        $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[float64]] cap <- [];
+    $var: $list[float64] excess <- [];
+    $var: $list[uint64] height <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[float64] row <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) { row.push(0.0); j <- j + 1; }
+        cap.push(row);
+        excess.push(0.0);
+        height.push(0);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if ((e.u >= n) || (e.v >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+        $if (!_cext_is_finite(e.weight) || (e.weight < 0.0)) { $ret Err(GraphAlgoError::ERR_GALGO_CAPACITY_INVALID); }
+        cap[e.u][e.v] <- cap[e.u][e.v] + e.weight;
+        i <- i + 1;
+    }
+    height[s] <- n;
+    $var: uint64 v <- 0;
+    $while (v < n) {
+        $if (cap[s][v] > 0.0) {
+            $var: float64 f <- cap[s][v];
+            cap[s][v] <- 0.0;
+            cap[v][s] <- cap[v][s] + f;
+            excess[v] <- excess[v] + f;
+        }
+        v <- v + 1;
+    }
+    $var: uint64 ops <- 0;
+    $var: bool active <- true;
+    $while (active) {
+        active <- false;
+        $var: uint64 u <- 0;
+        $while (u < n) {
+            $if ((u != s) && (u != t) && (excess[u] > ALGO_FLOAT_EPS)) {
+                active <- true;
+                $var: bool pushed <- false;
+                v <- 0;
+                $while ((v < n) && (excess[u] > ALGO_FLOAT_EPS)) {
+                    $if ((cap[u][v] > ALGO_FLOAT_EPS) && (height[u] == height[v] + 1)) {
+                        $var: float64 d <- algo_min_f64(excess[u], cap[u][v]);
+                        cap[u][v] <- cap[u][v] - d;
+                        cap[v][u] <- cap[v][u] + d;
+                        excess[u] <- excess[u] - d;
+                        excess[v] <- excess[v] + d;
+                        pushed <- true;
+                        ops <- ops + 1;
+                    }
+                    v <- v + 1;
+                }
+                $if (!pushed) {
+                    $var: uint64 min_h <- 4 * n + 1;
+                    v <- 0;
+                    $while (v < n) {
+                        $if ((cap[u][v] > ALGO_FLOAT_EPS) && (height[v] < min_h)) {
+                            min_h <- height[v];
+                        }
+                        v <- v + 1;
+                    }
+                    height[u] <- min_h + 1;
+                    ops <- ops + 1;
+                }
+                $if ((ops % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+            u <- u + 1;
+        }
+    }
+    $ret Ok(BglFlowResult { max_flow: excess[t], augmentations: ops });
+}
+
+$fn: _cext_tarjan_dfs(
+    u: uint64,
+    adj: &$list[$list[AlgoEdge]],
+    timer: &mut uint64,
+    disc: &mut $list[uint64],
+    low: &mut $list[uint64],
+    on_stk: &mut $list[bool],
+    stk: &mut $list[uint64],
+    comp_id: &mut $list[uint64],
+    num_comps: &mut uint64
+) -> void {
+    timer <- timer + 1;
+    disc[u] <- timer;
+    low[u] <- timer;
+    stk.push(u);
+    on_stk[u] <- true;
+    $var: uint64 j <- 0;
+    $while (j < adj[u].len()) {
+        $var: uint64 v <- adj[u][j].v;
+        $if (disc[v] == 0) {
+            _cext_tarjan_dfs(v, adj, timer, disc, low, on_stk, stk, comp_id, num_comps);
+            $if (low[v] < low[u]) { low[u] <- low[v]; }
+        } $else {
+            $if (on_stk[v] && (disc[v] < low[u])) { low[u] <- disc[v]; }
+        }
+        j <- j + 1;
+    }
+    $if (low[u] == disc[u]) {
+        $var: uint64 cid <- num_comps;
+        num_comps <- num_comps + 1;
+        $while (stk.len() > 0) {
+            $var: uint64 w <- stk[stk.len() - 1];
+            stk.pop();
+            on_stk[w] <- false;
+            comp_id[w] <- cid;
+            $if (w == u) { $break; }
+        }
+    }
+}
+
+$fn: bgl_tarjan_scc(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[uint64], GraphAlgoError] {
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, true)?;
+    $var: $list[uint64] disc <- [];
+    $var: $list[uint64] low <- [];
+    $var: $list[bool] on_stk <- [];
+    $var: $list[uint64] comp_id <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        disc.push(0);
+        low.push(0);
+        on_stk.push(false);
+        comp_id.push(0);
+        i <- i + 1;
+    }
+    $var: uint64 timer <- 0;
+    $var: uint64 num_comps <- 0;
+    $var: $list[uint64] stk <- [];
+    i <- 0;
+    $while (i < n) {
+        $if (disc[i] == 0) {
+            _cext_tarjan_dfs(i, &adj, &mut timer, &mut disc, &mut low, &mut on_stk, &mut stk, &mut comp_id, &mut num_comps);
+        }
+        i <- i + 1;
+    }
+    $ret Ok(comp_id);
+}
+
+$fn: _cext_bcc_dfs(
+    u: uint64,
+    parent: uint64,
+    adj: &$list[$list[AlgoEdge]],
+    timer: &mut uint64,
+    disc: &mut $list[uint64],
+    low: &mut $list[uint64],
+    edge_stk: &mut $list[AlgoEdge],
+    bccs: &mut $list[$list[AlgoEdge]]
+) -> void {
+    timer <- timer + 1;
+    disc[u] <- timer;
+    low[u] <- timer;
+    $var: uint64 j <- 0;
+    $while (j < adj[u].len()) {
+        $var: AlgoEdge e <- adj[u][j];
+        $var: uint64 v <- e.v;
+        $if (disc[v] == 0) {
+            edge_stk.push(e);
+            _cext_bcc_dfs(v, u, adj, timer, disc, low, edge_stk, bccs);
+            $if (low[v] < low[u]) { low[u] <- low[v]; }
+            $if (low[v] >= disc[u]) {
+                $var: $list[AlgoEdge] comp <- [];
+                $while (edge_stk.len() > 0) {
+                    $var: AlgoEdge top <- edge_stk[edge_stk.len() - 1];
+                    edge_stk.pop();
+                    comp.push(top);
+                    $if ((top.u == u) && (top.v == v)) { $break; }
+                }
+                bccs.push(comp);
+            }
+        } $else {
+            $if ((v != parent) && (disc[v] < disc[u])) {
+                edge_stk.push(e);
+                $if (disc[v] < low[u]) { low[u] <- disc[v]; }
+            }
+        }
+        j <- j + 1;
+    }
+}
+
+$fn: bgl_biconnected_components(n: uint64, edges: &$list[AlgoEdge]) -> Result[$list[$list[AlgoEdge]], GraphAlgoError] {
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, false)?;
+    $var: $list[uint64] disc <- [];
+    $var: $list[uint64] low <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { disc.push(0); low.push(0); i <- i + 1; }
+    $var: uint64 timer <- 0;
+    $var: $list[AlgoEdge] edge_stk <- [];
+    $var: $list[$list[AlgoEdge]] bccs <- [];
+    i <- 0;
+    $while (i < n) {
+        $if (disc[i] == 0) {
+            _cext_bcc_dfs(i, ALGO_NIL_U64, &adj, &mut timer, &mut disc, &mut low, &mut edge_stk, &mut bccs);
+        }
+        i <- i + 1;
+    }
+    $ret Ok(bccs);
+}
+
+$fn: bgl_cuthill_mckee_ordering(n: uint64, edges: &$list[AlgoEdge], reverse_rcm: bool = true) -> Result[$list[uint64], GraphAlgoError] {
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, false)?;
+    $var: $list[bool] vis <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { vis.push(false); i <- i + 1; }
+    $var: $list[uint64] order <- [];
+    $while (order.len() < n) {
+        # Pick unvisited vertex of minimum degree
+        $var: uint64 best <- ALGO_NIL_U64;
+        $var: uint64 best_deg <- n + 1;
+        i <- 0;
+        $while (i < n) {
+            $if (!vis[i] && (adj[i].len() < best_deg)) {
+                best_deg <- adj[i].len();
+                best <- i;
+            }
+            i <- i + 1;
+        }
+        $if (best == ALGO_NIL_U64) { $break; }
+        $var: $list[uint64] q <- [best];
+        vis[best] <- true;
+        $var: uint64 head <- 0;
+        $while (head < q.len()) {
+            $var: uint64 u <- q[head];
+            head <- head + 1;
+            order.push(u);
+            $var: $list[uint64] nbrs <- [];
+            $var: uint64 j <- 0;
+            $while (j < adj[u].len()) {
+                $var: uint64 v <- adj[u][j].v;
+                $if (!vis[v]) {
+                    vis[v] <- true;
+                    nbrs.push(v);
+                }
+                j <- j + 1;
+            }
+            # Sort neighbors by increasing degree
+            j <- 1;
+            $while (j < nbrs.len()) {
+                $var: uint64 kv <- nbrs[j];
+                $var: uint64 k <- j;
+                $while ((k > 0) && (adj[nbrs[k - 1]].len() > adj[kv].len())) {
+                    nbrs[k] <- nbrs[k - 1];
+                    k <- k - 1;
+                }
+                nbrs[k] <- kv;
+                j <- j + 1;
+            }
+            j <- 0;
+            $while (j < nbrs.len()) { q.push(nbrs[j]); j <- j + 1; }
+        }
+    }
+    $if (reverse_rcm && (order.len() > 1)) {
+        $var: uint64 l <- 0;
+        $var: uint64 r <- order.len() - 1;
+        $while (l < r) {
+            $var: uint64 tmp <- order[l];
+            order[l] <- order[r];
+            order[r] <- tmp;
+            l <- l + 1;
+            r <- r - 1;
+        }
+    }
+    $ret Ok(order);
+}
+
+$fn: bgl_brandes_betweenness(n: uint64, edges: &$list[AlgoEdge], directed: bool = false) -> Result[$list[float64], GraphAlgoError] {
+    $if (n == 0) { $ret Ok([]); }
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, directed)?;
+    $var: $list[float64] cb <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { cb.push(0.0); i <- i + 1; }
+    $var: uint64 s <- 0;
+    $while (s < n) {
+        $var: $list[uint64] stk <- [];
+        $var: $list[$list[uint64]] pred <- [];
+        $var: $list[float64] sigma <- [];
+        $var: $list[int64] dist <- [];
+        i <- 0;
+        $while (i < n) {
+            pred.push([]);
+            sigma.push(0.0);
+            dist.push(-1);
+            i <- i + 1;
+        }
+        sigma[s] <- 1.0;
+        dist[s] <- 0;
+        $var: $list[uint64] q <- [s];
+        $var: uint64 head <- 0;
+        $while (head < q.len()) {
+            $var: uint64 v <- q[head];
+            head <- head + 1;
+            stk.push(v);
+            $var: uint64 j <- 0;
+            $while (j < adj[v].len()) {
+                $var: uint64 w <- adj[v][j].v;
+                $if (dist[w] < 0) {
+                    q.push(w);
+                    dist[w] <- dist[v] + 1;
+                }
+                $if (dist[w] == dist[v] + 1) {
+                    sigma[w] <- sigma[w] + sigma[v];
+                    pred[w].push(v);
+                }
+                j <- j + 1;
+            }
+        }
+        $var: $list[float64] delta <- [];
+        i <- 0;
+        $while (i < n) { delta.push(0.0); i <- i + 1; }
+        $while (stk.len() > 0) {
+            $var: uint64 w <- stk[stk.len() - 1];
+            stk.pop();
+            $var: uint64 j <- 0;
+            $while (j < pred[w].len()) {
+                $var: uint64 v <- pred[w][j];
+                $if (sigma[w] > 0.0) {
+                    delta[v] <- delta[v] + (sigma[v] / sigma[w]) * (1.0 + delta[w]);
+                }
+                j <- j + 1;
+            }
+            $if (w != s) { cb[w] <- cb[w] + delta[w]; }
+        }
+        s <- s + 1;
+        $if ((s % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $if (!directed) {
+        i <- 0;
+        $while (i < n) { cb[i] <- cb[i] * 0.5; i <- i + 1; }
+    }
+    $ret Ok(cb);
+}
+
+$fn: bgl_stoer_wagner_min_cut(n: uint64, edges: &$list[AlgoEdge]) -> Result[BglMinCutResult, GraphAlgoError] {
+    $if (n < 2) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+    $var: $list[$list[float64]] w <- [];
+    $var: $list[$list[uint64]] groups <- [];
+    $var: $list[bool] alive <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[float64] row <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) { row.push(0.0); j <- j + 1; }
+        w.push(row);
+        groups.push([i]);
+        alive.push(true);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < edges.len()) {
+        $var: AlgoEdge e <- edges[i];
+        $if ((e.u >= n) || (e.v >= n)) { $ret Err(GraphAlgoError::ERR_GALGO_INVALID_ARGUMENT); }
+        $if (!_cext_is_finite(e.weight) || (e.weight < 0.0)) { $ret Err(GraphAlgoError::ERR_GALGO_NEGATIVE_WEIGHT_EDGE); }
+        $if (e.u != e.v) {
+            w[e.u][e.v] <- w[e.u][e.v] + e.weight;
+            w[e.v][e.u] <- w[e.v][e.u] + e.weight;
+        }
+        i <- i + 1;
+    }
+    $var: float64 best_cut <- ALGO_INF_F64;
+    $var: $list[uint64] best_part <- [];
+    $var: uint64 remaining <- n;
+    $while (remaining > 1) {
+        $var: $list[bool] in_a <- [];
+        $var: $list[float64] conn <- [];
+        i <- 0;
+        $while (i < n) { in_a.push(false); conn.push(0.0); i <- i + 1; }
+        $var: uint64 prev <- ALGO_NIL_U64;
+        $var: uint64 last <- ALGO_NIL_U64;
+        $var: uint64 step <- 0;
+        $while (step < remaining) {
+            $var: uint64 sel <- ALGO_NIL_U64;
+            $var: float64 best_w <- -1.0;
+            i <- 0;
+            $while (i < n) {
+                $if (alive[i] && !in_a[i] && (conn[i] > best_w)) {
+                    best_w <- conn[i];
+                    sel <- i;
+                }
+                i <- i + 1;
+            }
+            in_a[sel] <- true;
+            prev <- last;
+            last <- sel;
+            i <- 0;
+            $while (i < n) {
+                $if (alive[i] && !in_a[i]) { conn[i] <- conn[i] + w[sel][i]; }
+                i <- i + 1;
+            }
+            step <- step + 1;
+        }
+        $if (conn[last] < best_cut) {
+            best_cut <- conn[last];
+            best_part <- [];
+            i <- 0;
+            $while (i < groups[last].len()) { best_part.push(groups[last][i]); i <- i + 1; }
+        }
+        # Contract last into prev
+        i <- 0;
+        $while (i < groups[last].len()) { groups[prev].push(groups[last][i]); i <- i + 1; }
+        i <- 0;
+        $while (i < n) {
+            $if (alive[i] && (i != prev) && (i != last)) {
+                w[prev][i] <- w[prev][i] + w[last][i];
+                w[i][prev] <- w[prev][i];
+            }
+            i <- i + 1;
+        }
+        alive[last] <- false;
+        remaining <- remaining - 1;
+    }
+    $ret Ok(BglMinCutResult { cut_weight: best_cut, partition_a: best_part });
+}
+
+$fn: _cext_blossom_lca(
+    a_in: uint64,
+    b_in: uint64,
+    base: &$list[uint64],
+    mate: &$list[uint64],
+    parent: &$list[uint64],
+    n: uint64
+) -> uint64 {
+    $var: $list[bool] used <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { used.push(false); i <- i + 1; }
+    $var: uint64 a <- a_in;
+    $while (true) {
+        a <- base[a];
+        used[a] <- true;
+        $if (mate[a] == ALGO_NIL_U64) { $break; }
+        a <- parent[mate[a]];
+    }
+    $var: uint64 b <- b_in;
+    $while (true) {
+        b <- base[b];
+        $if (used[b]) { $ret b; }
+        b <- parent[mate[b]];
+    }
+    $ret 0;
+}
+
+$fn: _cext_mark_path(
+    v_in: uint64,
+    b: uint64,
+    child_in: uint64,
+    base: &$list[uint64],
+    mate: &$list[uint64],
+    parent: &mut $list[uint64],
+    blossom: &mut $list[bool]
+) -> void {
+    $var: uint64 v <- v_in;
+    $var: uint64 child <- child_in;
+    $while (base[v] != b) {
+        blossom[base[v]] <- true;
+        blossom[base[mate[v]]] <- true;
+        parent[v] <- child;
+        child <- mate[v];
+        v <- parent[mate[v]];
+    }
+}
+
+$fn: bgl_edmonds_matching(n: uint64, edges: &$list[AlgoEdge]) -> Result[BglMatchingResult, GraphAlgoError] {
+    $var: $list[$list[AlgoEdge]] adj <- _cext_build_adj(n, edges, false)?;
+    $var: $list[uint64] mate <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { mate.push(ALGO_NIL_U64); i <- i + 1; }
+    $var: uint64 root <- 0;
+    $while (root < n) {
+        $if (mate[root] != ALGO_NIL_U64) { root <- root + 1; $continue; }
+        $var: $list[uint64] parent <- [];
+        $var: $list[uint64] base <- [];
+        $var: $list[bool] used <- [];
+        i <- 0;
+        $while (i < n) {
+            parent.push(ALGO_NIL_U64);
+            base.push(i);
+            used.push(false);
+            i <- i + 1;
+        }
+        $var: $list[uint64] q <- [root];
+        used[root] <- true;
+        $var: uint64 head <- 0;
+        $var: uint64 aug_target <- ALGO_NIL_U64;
+        $while ((head < q.len()) && (aug_target == ALGO_NIL_U64)) {
+            $var: uint64 v <- q[head];
+            head <- head + 1;
+            $var: uint64 j <- 0;
+            $while (j < adj[v].len()) {
+                $var: uint64 to <- adj[v][j].v;
+                $if ((base[v] == base[to]) || (mate[v] == to)) { j <- j + 1; $continue; }
+                $if ((to == root) || ((mate[to] != ALGO_NIL_U64) && (parent[mate[to]] != ALGO_NIL_U64))) {
+                    $var: uint64 curbase <- _cext_blossom_lca(v, to, &base, &mate, &parent, n);
+                    $var: $list[bool] blossom <- [];
+                    i <- 0;
+                    $while (i < n) { blossom.push(false); i <- i + 1; }
+                    _cext_mark_path(v, curbase, to, &base, &mate, &mut parent, &mut blossom);
+                    _cext_mark_path(to, curbase, v, &base, &mate, &mut parent, &mut blossom);
+                    i <- 0;
+                    $while (i < n) {
+                        $if (blossom[base[i]]) {
+                            base[i] <- curbase;
+                            $if (!used[i]) {
+                                used[i] <- true;
+                                q.push(i);
+                            }
+                        }
+                        i <- i + 1;
+                    }
+                } $else {
+                    $if (parent[to] == ALGO_NIL_U64) {
+                        parent[to] <- v;
+                        $if (mate[to] == ALGO_NIL_U64) {
+                            aug_target <- to;
+                            $break;
+                        }
+                        $var: uint64 mt <- mate[to];
+                        used[mt] <- true;
+                        q.push(mt);
+                    }
+                }
+                j <- j + 1;
+            }
+        }
+        $if (aug_target != ALGO_NIL_U64) {
+            $var: uint64 cur <- aug_target;
+            $while (cur != ALGO_NIL_U64) {
+                $var: uint64 pv <- parent[cur];
+                $var: uint64 ppv <- mate[pv];
+                mate[cur] <- pv;
+                mate[pv] <- cur;
+                cur <- ppv;
+            }
+        }
+        root <- root + 1;
+    }
+    $var: uint64 card <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if ((mate[i] != ALGO_NIL_U64) && (i < mate[i])) { card <- card + 1; }
+        i <- i + 1;
+    }
+    $ret Ok(BglMatchingResult { mate: mate, cardinality: card });
+}
+
+# ============================================================================
+# SECTION 3: BOOST.MATH & GSL EXTENDED NUMERICAL ALGORITHMS
+# ============================================================================
+
+$fn: boost_math_erf(x_in: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(x_in)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 sign <- 1.0;
+    $var: float64 x <- x_in;
+    $if (x < 0.0) { sign <- -1.0; x <- -x; }
+    # Abramowitz & Stegun 7.1.26 (max error 1.5e-7)
+    $var: float64 t <- 1.0 / (1.0 + 0.3275911 * x);
+    $var: float64 poly <- (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t;
+    $var: float64 y <- 1.0 - poly * _cext_exp(-x * x);
+    $ret Ok(sign * y);
+}
+
+$fn: boost_math_erfc(x: float64) -> Result[float64, AlgoError] {
+    $var: float64 e <- boost_math_erf(x)?;
+    $ret Ok(1.0 - e);
+}
+
+$fn: boost_math_lgamma(z_in: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(z_in) || (z_in <= 0.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    # Lanczos approximation g = 7, n = 9
+    $var: $list[float64] p <- [
+        0.99999999999980993,
+        676.5203681218851,
+        -1259.1392167224028,
+        771.32342877765313,
+        -176.61502916214059,
+        12.507343278686905,
+        -0.13857109526572012,
+        9.9843695780195716e-6,
+        1.5056327351493116e-7
+    ];
+    $var: float64 z <- z_in - 1.0;
+    $var: float64 acc <- p[0];
+    $var: uint64 i <- 1;
+    $while (i < p.len()) {
+        acc <- acc + p[i] / (z + (i as float64));
+        i <- i + 1;
+    }
+    $var: float64 t <- z + 7.5;
+    $var: float64 res <- 0.5 * _cext_ln(_CEXT_TAU) + (z + 0.5) * _cext_ln(t) - t + _cext_ln(acc);
+    $ret Ok(res);
+}
+
+$fn: boost_math_beta(a: float64, b: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(a) || !_cext_is_finite(b) || (a <= 0.0) || (b <= 0.0)) {
+        $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 la <- boost_math_lgamma(a)?;
+    $var: float64 lb <- boost_math_lgamma(b)?;
+    $var: float64 lab <- boost_math_lgamma(a + b)?;
+    $ret Ok(_cext_exp(la + lb - lab));
+}
+
+$fn: boost_math_cyl_bessel_j0(x_in: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(x_in)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 x <- algo_abs_f64(x_in);
+    $if (x < 8.0) {
+        $var: float64 x2 <- 0.25 * x * x;
+        $var: float64 term <- 1.0;
+        $var: float64 sum <- 1.0;
+        $var: uint32 k <- 1;
+        $while (k <= 32) {
+            term <- -term * x2 / ((k * k) as float64);
+            sum <- sum + term;
+            $if (algo_abs_f64(term) <= 1.0e-15 * algo_abs_f64(sum)) { $break; }
+            k <- k + 1;
+        }
+        $ret Ok(sum);
+    }
+    # Large-argument Hankel asymptotic expansion
+    $var: float64 z <- 8.0 / x;
+    $var: float64 z2 <- z * z;
+    $var: float64 p0 <- 1.0 - 0.001098628627 * z2 + 0.00002734510407 * z2 * z2;
+    $var: float64 q0 <- -0.01562499995 * z + 0.0001430488765 * z * z2;
+    $var: float64 theta <- x - 0.25 * _CEXT_PI;
+    $ret Ok(_cext_sqrt(2.0 / (_CEXT_PI * x)) * (p0 * _cext_cos(theta) - q0 * _cext_sin(theta)));
+}
+
+$fn: boost_math_bessel_j1(x_in: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(x_in)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: float64 sign <- 1.0;
+    $var: float64 x <- x_in;
+    $if (x < 0.0) { sign <- -1.0; x <- -x; }
+    $if (x < 8.0) {
+        $var: float64 x2 <- 0.25 * x * x;
+        $var: float64 term <- 0.5 * x;
+        $var: float64 sum <- term;
+        $var: uint32 k <- 1;
+        $while (k <= 32) {
+            term <- -term * x2 / ((k * (k + 1)) as float64);
+            sum <- sum + term;
+            $if (algo_abs_f64(term) <= 1.0e-15 * algo_abs_f64(sum)) { $break; }
+            k <- k + 1;
+        }
+        $ret Ok(sign * sum);
+    }
+    $var: float64 z <- 8.0 / x;
+    $var: float64 z2 <- z * z;
+    $var: float64 p1 <- 1.0 + 0.00183105 * z2 - 0.00003516396496 * z2 * z2;
+    $var: float64 q1 <- 0.04687499995 * z - 0.0002002690873 * z * z2;
+    $var: float64 theta <- x - 0.75 * _CEXT_PI;
+    $ret Ok(sign * _cext_sqrt(2.0 / (_CEXT_PI * x)) * (p1 * _cext_cos(theta) - q1 * _cext_sin(theta)));
+}
+
+$fn: boost_math_legendre_p(n: uint32, x: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(x) || (x < -1.0) || (x > 1.0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $if (n == 0) { $ret Ok(1.0); }
+    $if (n == 1) { $ret Ok(x); }
+    $var: float64 p0 <- 1.0;
+    $var: float64 p1 <- x;
+    $var: uint32 k <- 2;
+    $while (k <= n) {
+        $var: float64 kf <- k as float64;
+        $var: float64 p2 <- ((2.0 * kf - 1.0) * x * p1 - (kf - 1.0) * p0) / kf;
+        p0 <- p1;
+        p1 <- p2;
+        k <- k + 1;
+    }
+    $ret Ok(p1);
+}
+
+$fn: boost_math_chebyshev_t(n: uint32, x: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(x)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $if (n == 0) { $ret Ok(1.0); }
+    $if (n == 1) { $ret Ok(x); }
+    $var: float64 t0 <- 1.0;
+    $var: float64 t1 <- x;
+    $var: uint32 k <- 2;
+    $while (k <= n) {
+        $var: float64 t2 <- 2.0 * x * t1 - t0;
+        t0 <- t1;
+        t1 <- t2;
+        k <- k + 1;
+    }
+    $ret Ok(t1);
+}
+
+$fn: boost_math_hermite_h(n: uint32, x: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(x)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $if (n == 0) { $ret Ok(1.0); }
+    $if (n == 1) { $ret Ok(2.0 * x); }
+    $var: float64 h0 <- 1.0;
+    $var: float64 h1 <- 2.0 * x;
+    $var: uint32 k <- 2;
+    $while (k <= n) {
+        $var: float64 h2 <- 2.0 * x * h1 - 2.0 * ((k - 1) as float64) * h0;
+        h0 <- h1;
+        h1 <- h2;
+        k <- k + 1;
+    }
+    $ret Ok(h1);
+}
+
+$fn: boost_math_laguerre_l(n: uint32, x: float64) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(x)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $if (n == 0) { $ret Ok(1.0); }
+    $if (n == 1) { $ret Ok(1.0 - x); }
+    $var: float64 l0 <- 1.0;
+    $var: float64 l1 <- 1.0 - x;
+    $var: uint32 k <- 2;
+    $while (k <= n) {
+        $var: float64 kf <- k as float64;
+        $var: float64 l2 <- ((2.0 * kf - 1.0 - x) * l1 - (kf - 1.0) * l0) / kf;
+        l0 <- l1;
+        l1 <- l2;
+        k <- k + 1;
+    }
+    $ret Ok(l1);
+}
+
+$fn: _cext_fft_core(data: &$list[GslComplex], inverse: bool) -> Result[$list[GslComplex], AlgoError] {
+    $var: uint64 n <- data.len();
+    $if ((n == 0) || ((n & (n - 1)) != 0)) { $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT); }
+    $var: $list[GslComplex] a <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { a.push(data[i]); i <- i + 1; }
+    # Bit-reversal permutation
+    $var: uint64 j <- 0;
+    i <- 1;
+    $while (i < n) {
+        $var: uint64 bit <- n >> 1;
+        $while ((j & bit) != 0) {
+            j <- j ^ bit;
+            bit <- bit >> 1;
+        }
+        j <- j ^ bit;
+        $if (i < j) {
+            $var: GslComplex tmp <- a[i];
+            a[i] <- a[j];
+            a[j] <- tmp;
+        }
+        i <- i + 1;
+    }
+    $var: float64 dir <- -1.0;
+    $if (inverse) { dir <- 1.0; }
+    $var: uint64 len <- 2;
+    $while (len <= n) {
+        $var: float64 ang <- dir * _CEXT_TAU / (len as float64);
+        $var: float64 wlen_re <- _cext_cos(ang);
+        $var: float64 wlen_im <- _cext_sin(ang);
+        $var: uint64 half <- len / 2;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 w_re <- 1.0;
+            $var: float64 w_im <- 0.0;
+            j <- 0;
+            $while (j < half) {
+                $var: GslComplex u <- a[i + j];
+                $var: GslComplex v_raw <- a[i + j + half];
+                $var: float64 v_re <- v_raw.re * w_re - v_raw.im * w_im;
+                $var: float64 v_im <- v_raw.re * w_im + v_raw.im * w_re;
+                a[i + j] <- GslComplex { re: u.re + v_re, im: u.im + v_im };
+                a[i + j + half] <- GslComplex { re: u.re - v_re, im: u.im - v_im };
+                $var: float64 nw_re <- w_re * wlen_re - w_im * wlen_im;
+                $var: float64 nw_im <- w_re * wlen_im + w_im * wlen_re;
+                w_re <- nw_re;
+                w_im <- nw_im;
+                j <- j + 1;
+            }
+            i <- i + len;
+        }
+        len <- len * 2;
+    }
+    $if (inverse) {
+        $var: float64 inv_n <- 1.0 / (n as float64);
+        i <- 0;
+        $while (i < n) {
+            a[i] <- GslComplex { re: a[i].re * inv_n, im: a[i].im * inv_n };
+            i <- i + 1;
+        }
+    }
+    $ret Ok(a);
+}
+
+$fn: gsl_fft_radix2_forward(data: &$list[GslComplex]) -> Result[$list[GslComplex], AlgoError] {
+    $ret _cext_fft_core(data, false);
+}
+
+$fn: gsl_fft_radix2_inverse(data: &$list[GslComplex]) -> Result[$list[GslComplex], AlgoError] {
+    $ret _cext_fft_core(data, true);
+}
+
+$fn: gsl_rk4_step(
+    f: fn(float64, float64) -> float64,
+    t: float64,
+    y: float64,
+    h: float64
+) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(t) || !_cext_is_finite(y) || !_cext_is_finite(h)) {
+        $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 k1 <- f(t, y);
+    $var: float64 k2 <- f(t + 0.5 * h, y + 0.5 * h * k1);
+    $var: float64 k3 <- f(t + 0.5 * h, y + 0.5 * h * k2);
+    $var: float64 k4 <- f(t + h, y + h * k3);
+    $ret Ok(y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4));
+}
+
+$fn: gsl_simpson_integrate(
+    f: fn(float64) -> float64,
+    a: float64,
+    b: float64,
+    n_in: uint64 = 64
+) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(a) || !_cext_is_finite(b) || (n_in < 2)) {
+        $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- n_in;
+    $if ((n % 2) != 0) { n <- n + 1; }
+    $var: float64 h <- (b - a) / (n as float64);
+    $var: float64 sum <- f(a) + f(b);
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: float64 x <- a + (i as float64) * h;
+        $if ((i % 2) == 1) {
+            sum <- sum + 4.0 * f(x);
+        } $else {
+            sum <- sum + 2.0 * f(x);
+        }
+        i <- i + 1;
+    }
+    $ret Ok(sum * h / 3.0);
+}
+
+$fn: gsl_gauss_legendre_integrate(
+    f: fn(float64) -> float64,
+    a: float64,
+    b: float64
+) -> Result[float64, AlgoError] {
+    $if (!_cext_is_finite(a) || !_cext_is_finite(b)) {
+        $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    # 5-point Gauss-Legendre quadrature nodes and weights on [-1, 1]
+    $var: $list[float64] nodes <- [
+        -0.9061798459386640,
+        -0.5384693101056831,
+        0.0,
+        0.5384693101056831,
+        0.9061798459386640
+    ];
+    $var: $list[float64] weights <- [
+        0.2369268850561891,
+        0.4786286704993665,
+        0.5688888888888889,
+        0.4786286704993665,
+        0.2369268850561891
+    ];
+    $var: float64 mid <- 0.5 * (a + b);
+    $var: float64 half <- 0.5 * (b - a);
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < 5) {
+        acc <- acc + weights[i] * f(mid + half * nodes[i]);
+        i <- i + 1;
+    }
+    $ret Ok(half * acc);
+}
+
+$fn: gsl_spline_cubic_eval(xs: &$list[float64], ys: &$list[float64], x: float64) -> Result[float64, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if ((n < 2) || (ys.len() != n) || !_cext_is_finite(x)) {
+        $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 0;
+    $while (i + 1 < n) {
+        $if (xs[i + 1] <= xs[i]) { $ret Err(AlgoError::ERR_ALGO_NOT_SORTED); }
+        i <- i + 1;
+    }
+    $if (n == 2) {
+        $var: float64 t <- (x - xs[0]) / (xs[1] - xs[0]);
+        $ret Ok(ys[0] + t * (ys[1] - ys[0]));
+    }
+    # Natural cubic spline tridiagonal solve (Thomas algorithm)
+    $var: $list[float64] h <- [];
+    $var: $list[float64] alpha <- [];
+    i <- 0;
+    $while (i + 1 < n) { h.push(xs[i + 1] - xs[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < n) { alpha.push(0.0); i <- i + 1; }
+    i <- 1;
+    $while (i + 1 < n) {
+        alpha[i] <- (3.0 / h[i]) * (ys[i + 1] - ys[i]) - (3.0 / h[i - 1]) * (ys[i] - ys[i - 1]);
+        i <- i + 1;
+    }
+    $var: $list[float64] l <- [1.0];
+    $var: $list[float64] mu <- [0.0];
+    $var: $list[float64] z <- [0.0];
+    i <- 1;
+    $while (i + 1 < n) {
+        $var: float64 li <- 2.0 * (xs[i + 1] - xs[i - 1]) - h[i - 1] * mu[i - 1];
+        l.push(li);
+        mu.push(h[i] / li);
+        z.push((alpha[i] - h[i - 1] * z[i - 1]) / li);
+        i <- i + 1;
+    }
+    l.push(1.0);
+    mu.push(0.0);
+    z.push(0.0);
+    $var: $list[float64] c <- [];
+    i <- 0;
+    $while (i < n) { c.push(0.0); i <- i + 1; }
+    $var: uint64 j <- n - 2;
+    $while (true) {
+        c[j] <- z[j] - mu[j] * c[j + 1];
+        $if (j == 0) { $break; }
+        j <- j - 1;
+    }
+    # Locate interval
+    $var: uint64 seg <- 0;
+    $if (x >= xs[n - 1]) {
+        seg <- n - 2;
+    } $else {
+        $var: uint64 k <- 0;
+        $while (k + 1 < n) {
+            $if ((x >= xs[k]) && (x <= xs[k + 1])) { seg <- k; $break; }
+            k <- k + 1;
+        }
+    }
+    $var: float64 b_seg <- (ys[seg + 1] - ys[seg]) / h[seg] - h[seg] * (c[seg + 1] + 2.0 * c[seg]) / 3.0;
+    $var: float64 d_seg <- (c[seg + 1] - c[seg]) / (3.0 * h[seg]);
+    $var: float64 dx <- x - xs[seg];
+    $ret Ok(ys[seg] + dx * (b_seg + dx * (c[seg] + dx * d_seg)));
+}
+
+$fn: gsl_cholesky_decomp(a: &$list[$list[float64]]) -> Result[$list[$list[float64]], AlgoError] {
+    $var: uint64 n <- a.len();
+    $if (n == 0) { $ret Err(AlgoError::ERR_ALGO_EMPTY_INPUT); }
+    $var: $list[$list[float64]] l <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (a[i].len() != n) { $ret Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH); }
+        $var: $list[float64] row <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) { row.push(0.0); j <- j + 1; }
+        l.push(row);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j <= i) {
+            $var: float64 sum <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < j) {
+                sum <- sum + l[i][k] * l[j][k];
+                k <- k + 1;
+            }
+            $if (i == j) {
+                $var: float64 diag <- a[i][i] - sum;
+                $if (diag <= 0.0) { $ret Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY); }
+                l[i][j] <- _cext_sqrt(diag);
+            } $else {
+                l[i][j] <- (a[i][j] - sum) / l[j][j];
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Ok(l);
+}
+
+$fn: gsl_svd_jacobi_2x2(a00: float64, a01: float64, a10: float64, a11: float64) -> Result[GslSvd2x2Result, AlgoError] {
+    $if (!_cext_is_finite(a00) || !_cext_is_finite(a01) || !_cext_is_finite(a10) || !_cext_is_finite(a11)) {
+        $ret Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    # Compute one-sided Jacobi rotation on A^T A to find V, then U = A V S^{-1}
+    $var: float64 g00 <- a00 * a00 + a10 * a10;
+    $var: float64 g11 <- a01 * a01 + a11 * a11;
+    $var: float64 g01 <- a00 * a01 + a10 * a11;
+    $var: float64 c <- 1.0;
+    $var: float64 s <- 0.0;
+    $if (algo_abs_f64(g01) > 1.0e-15) {
+        $var: float64 tau <- (g11 - g00) / (2.0 * g01);
+        $var: float64 t <- 0.0;
+        $if (tau >= 0.0) {
+            t <- 1.0 / (tau + _cext_sqrt(1.0 + tau * tau));
+        } $else {
+            t <- -1.0 / (-tau + _cext_sqrt(1.0 + tau * tau));
+        }
+        c <- 1.0 / _cext_sqrt(1.0 + t * t);
+        s <- t * c;
+    }
+    $var: float64 b00 <- a00 * c - a01 * s;
+    $var: float64 b01 <- a00 * s + a01 * c;
+    $var: float64 b10 <- a10 * c - a11 * s;
+    $var: float64 b11 <- a10 * s + a11 * c;
+    $var: float64 s0 <- _cext_sqrt(b00 * b00 + b10 * b10);
+    $var: float64 s1 <- _cext_sqrt(b01 * b01 + b11 * b11);
+    $var: float64 u00 <- 1.0;
+    $var: float64 u10 <- 0.0;
+    $if (s0 > 1.0e-15) { u00 <- b00 / s0; u10 <- b10 / s0; }
+    $var: float64 u01 <- -u10;
+    $var: float64 u11 <- u00;
+    $if (s1 > 1.0e-15) { u01 <- b01 / s1; u11 <- b11 / s1; }
+    $var: float64 v00 <- c;
+    $var: float64 v01 <- s;
+    $var: float64 v10 <- -s;
+    $var: float64 v11 <- c;
+    $if (s0 < s1) {
+        $var: float64 ts <- s0; s0 <- s1; s1 <- ts;
+        $var: float64 tu0 <- u00; u00 <- u01; u01 <- tu0;
+        $var: float64 tu1 <- u10; u10 <- u11; u11 <- tu1;
+        $var: float64 tv0 <- v00; v00 <- v01; v01 <- tv0;
+        $var: float64 tv1 <- v10; v10 <- v11; v11 <- tv1;
+    }
+    $ret Ok(GslSvd2x2Result {
+        u00: u00, u01: u01, u10: u10, u11: u11,
+        s0: s0, s1: s1,
+        v00: v00, v01: v01, v10: v10, v11: v11
+    });
+}
+
+# ============================================================================
+# SECTION 4: BOOST.SORT, PDQSORT, SKA_SORT, ABSEIL, FOLLY, SIMD UTF-8, XXHASH3
+# ============================================================================
+
+$fn: _cext_ins_sort_i64(xs: &mut $list[int64], lo: uint64, hi: uint64) -> void {
+    $var: uint64 i <- lo + 1;
+    $while (i < hi) {
+        $var: int64 key <- xs[i];
+        $var: uint64 j <- i;
+        $while ((j > lo) && (xs[j - 1] > key)) {
+            xs[j] <- xs[j - 1];
+            j <- j - 1;
+        }
+        xs[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: boost_spreadsort_i64(xs: &mut $list[int64]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret; }
+    $if (n <= 32) {
+        _cext_ins_sort_i64(xs, 0, n);
+        $ret;
+    }
+    # Hybrid radix-bucket spreadsort over 8-bit passes on order-preserving u64 keys
+    $var: $list[uint64] keys <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 sign_bit <- 9223372036854775808; # 1 << 63
+    $while (i < n) {
+        keys.push(((xs[i]) as uint64) ^ sign_bit);
+        i <- i + 1;
+    }
+    $var: $list[uint64] buf <- [];
+    i <- 0;
+    $while (i < n) { buf.push(0); i <- i + 1; }
+    $var: uint32 shift <- 0;
+    $while (shift < 64) {
+        $var: $list[uint64] cnt <- [];
+        $var: uint64 b <- 0;
+        $while (b < 256) { cnt.push(0); b <- b + 1; }
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 bucket <- (keys[i] >> shift) & 255;
+            cnt[bucket] <- cnt[bucket] + 1;
+            i <- i + 1;
+        }
+        $var: uint64 total <- 0;
+        b <- 0;
+        $while (b < 256) {
+            $var: uint64 c <- cnt[b];
+            cnt[b] <- total;
+            total <- total + c;
+            b <- b + 1;
+        }
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 bucket <- (keys[i] >> shift) & 255;
+            buf[cnt[bucket]] <- keys[i];
+            cnt[bucket] <- cnt[bucket] + 1;
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < n) { keys[i] <- buf[i]; i <- i + 1; }
+        shift <- shift + 8;
+    }
+    i <- 0;
+    $while (i < n) {
+        xs[i] <- (keys[i] ^ sign_bit) as int64;
+        i <- i + 1;
+    }
+}
+
+$fn: boost_flat_stable_sort(xs: &mut $list[int64]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret; }
+    # Bottom-up natural-run stable merge sort (flat buffer)
+    $var: uint64 run <- 16;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 end <- algo_min_u64(i + run, n);
+        _cext_ins_sort_i64(xs, i, end);
+        i <- i + run;
+    }
+    $var: $list[int64] aux <- [];
+    i <- 0;
+    $while (i < n) { aux.push(xs[i]); i <- i + 1; }
+    $var: uint64 width <- run;
+    $while (width < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- algo_min_u64(lo + width, n);
+            $var: uint64 hi <- algo_min_u64(lo + 2 * width, n);
+            $var: uint64 l <- lo;
+            $var: uint64 r <- mid;
+            $var: uint64 k <- lo;
+            $while ((l < mid) && (r < hi)) {
+                $if (xs[l] <= xs[r]) {
+                    aux[k] <- xs[l]; l <- l + 1;
+                } $else {
+                    aux[k] <- xs[r]; r <- r + 1;
+                }
+                k <- k + 1;
+            }
+            $while (l < mid) { aux[k] <- xs[l]; l <- l + 1; k <- k + 1; }
+            $while (r < hi) { aux[k] <- xs[r]; r <- r + 1; k <- k + 1; }
+            lo <- lo + 2 * width;
+        }
+        i <- 0;
+        $while (i < n) { xs[i] <- aux[i]; i <- i + 1; }
+        width <- width * 2;
+    }
+}
+
+$fn: boost_block_indirect_sort(xs: &mut $list[int64], block_size: uint64 = 64) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 bs <- block_size;
+    $if (bs < 8) { bs <- 8; }
+    # Sort fixed-size blocks and k-way merge via min-heap
+    $var: uint64 num_blocks <- (n + bs - 1) / bs;
+    $var: $list[uint64] starts <- [];
+    $var: $list[uint64] ends <- [];
+    $var: uint64 b <- 0;
+    $while (b < num_blocks) {
+        $var: uint64 lo <- b * bs;
+        $var: uint64 hi <- algo_min_u64(lo + bs, n);
+        _cext_ins_sort_i64(xs, lo, hi);
+        starts.push(lo);
+        ends.push(hi);
+        b <- b + 1;
+    }
+    $var: $list[int64] out <- [];
+    $var: uint64 remaining <- n;
+    $while (remaining > 0) {
+        $var: uint64 best_b <- ALGO_NIL_U64;
+        $var: int64 best_v <- 0;
+        b <- 0;
+        $while (b < num_blocks) {
+            $if (starts[b] < ends[b]) {
+                $var: int64 v <- xs[starts[b]];
+                $if ((best_b == ALGO_NIL_U64) || (v < best_v)) {
+                    best_b <- b;
+                    best_v <- v;
+                }
+            }
+            b <- b + 1;
+        }
+        out.push(best_v);
+        starts[best_b] <- starts[best_b] + 1;
+        remaining <- remaining - 1;
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) { xs[i] <- out[i]; i <- i + 1; }
+}
+
+$fn: _cext_pdq_sift_down(xs: &mut $list[int64], base: uint64, len: uint64, root_in: uint64) -> void {
+    $var: uint64 root <- root_in;
+    $while (2 * root + 1 < len) {
+        $var: uint64 child <- 2 * root + 1;
+        $if ((child + 1 < len) && (xs[base + child] < xs[base + child + 1])) {
+            child <- child + 1;
+        }
+        $if (xs[base + root] < xs[base + child]) {
+            $var: int64 tmp <- xs[base + root];
+            xs[base + root] <- xs[base + child];
+            xs[base + child] <- tmp;
+            root <- child;
+        } $else {
+            $break;
+        }
+    }
+}
+
+$fn: _cext_pdq_heapsort(xs: &mut $list[int64], lo: uint64, hi: uint64) -> void {
+    $var: uint64 len <- hi - lo;
+    $if (len < 2) { $ret; }
+    $var: uint64 start <- len / 2;
+    $while (start > 0) {
+        start <- start - 1;
+        _cext_pdq_sift_down(xs, lo, len, start);
+    }
+    $var: uint64 end <- len;
+    $while (end > 1) {
+        end <- end - 1;
+        $var: int64 tmp <- xs[lo];
+        xs[lo] <- xs[lo + end];
+        xs[lo + end] <- tmp;
+        _cext_pdq_sift_down(xs, lo, end, 0);
+    }
+}
+
+$fn: _cext_pdq_loop(xs: &mut $list[int64], lo_in: uint64, hi_in: uint64, bad_allowed_in: uint32) -> void {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $var: uint32 bad_allowed <- bad_allowed_in;
+    $while (hi - lo > 24) {
+        $if (bad_allowed == 0) {
+            _cext_pdq_heapsort(xs, lo, hi);
+            $ret;
+        }
+        $var: uint64 mid <- lo + (hi - lo) / 2;
+        $var: uint64 last <- hi - 1;
+        # Median-of-three pivot selection
+        $if (xs[mid] < xs[lo]) { $var: int64 t <- xs[lo]; xs[lo] <- xs[mid]; xs[mid] <- t; }
+        $if (xs[last] < xs[lo]) { $var: int64 t <- xs[lo]; xs[lo] <- xs[last]; xs[last] <- t; }
+        $if (xs[last] < xs[mid]) { $var: int64 t <- xs[mid]; xs[mid] <- xs[last]; xs[last] <- t; }
+        $var: int64 pivot <- xs[mid];
+        $var: uint64 i <- lo;
+        $var: uint64 j <- last;
+        $while (i <= j) {
+            $while (xs[i] < pivot) { i <- i + 1; }
+            $while (xs[j] > pivot) {
+                $if (j == 0) { $break; }
+                j <- j - 1;
+            }
+            $if (i <= j) {
+                $var: int64 t <- xs[i]; xs[i] <- xs[j]; xs[j] <- t;
+                i <- i + 1;
+                $if (j == 0) { $break; }
+                j <- j - 1;
+            }
+        }
+        $var: uint64 left_sz <- i - lo;
+        $var: uint64 right_sz <- hi - i;
+        $var: uint64 thresh <- (hi - lo) / 8;
+        $if ((left_sz < thresh) || (right_sz < thresh)) {
+            bad_allowed <- bad_allowed - 1;
+        }
+        $if (left_sz < right_sz) {
+            _cext_pdq_loop(xs, lo, i, bad_allowed);
+            lo <- i;
+        } $else {
+            _cext_pdq_loop(xs, i, hi, bad_allowed);
+            hi <- i;
+        }
+    }
+    _cext_ins_sort_i64(xs, lo, hi);
+}
+
+$fn: cpp_pdqsort_i64(xs: &mut $list[int64]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) { $ret; }
+    $var: uint32 log2_n <- 1;
+    $var: uint64 tmp <- n;
+    $while (tmp > 1) { tmp <- tmp >> 1; log2_n <- log2_n + 1; }
+    _cext_pdq_loop(xs, 0, n, log2_n);
+}
+
+$fn: _cext_ska_msd(xs: &mut $list[uint64], lo: uint64, hi: uint64, shift: int32) -> void {
+    $if ((hi - lo <= 16) || (shift < 0)) {
+        $var: uint64 i <- lo + 1;
+        $while (i < hi) {
+            $var: uint64 key <- xs[i];
+            $var: uint64 j <- i;
+            $while ((j > lo) && (xs[j - 1] > key)) {
+                xs[j] <- xs[j - 1];
+                j <- j - 1;
+            }
+            xs[j] <- key;
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $var: $list[uint64] cnt <- [];
+    $var: uint64 b <- 0;
+    $while (b < 256) { cnt.push(0); b <- b + 1; }
+    $var: uint64 i <- lo;
+    $while (i < hi) {
+        $var: uint64 bucket <- (xs[i] >> (shift as uint32)) & 255;
+        cnt[bucket] <- cnt[bucket] + 1;
+        i <- i + 1;
+    }
+    $var: $list[uint64] starts <- [];
+    $var: $list[uint64] ends <- [];
+    $var: uint64 pos <- lo;
+    b <- 0;
+    $while (b < 256) {
+        starts.push(pos);
+        pos <- pos + cnt[b];
+        ends.push(pos);
+        b <- b + 1;
+    }
+    $var: $list[uint64] write_idx <- [];
+    b <- 0;
+    $while (b < 256) { write_idx.push(starts[b]); b <- b + 1; }
+    # In-place American flag / Ska permutation cycle
+    b <- 0;
+    $while (b < 256) {
+        $while (write_idx[b] < ends[b]) {
+            $var: uint64 cur <- write_idx[b];
+            $var: uint64 target <- (xs[cur] >> (shift as uint32)) & 255;
+            $if (target == b) {
+                write_idx[b] <- write_idx[b] + 1;
+            } $else {
+                $var: uint64 dst <- write_idx[target];
+                $var: uint64 tmp <- xs[cur];
+                xs[cur] <- xs[dst];
+                xs[dst] <- tmp;
+                write_idx[target] <- dst + 1;
+            }
+        }
+        b <- b + 1;
+    }
+    b <- 0;
+    $while (b < 256) {
+        $if (ends[b] - starts[b] > 1) {
+            _cext_ska_msd(xs, starts[b], ends[b], shift - 8);
+        }
+        b <- b + 1;
+    }
+}
+
+$fn: ska_radix_sort_u64(xs: &mut $list[uint64]) -> void {
+    $if (xs.len() < 2) { $ret; }
+    _cext_ska_msd(xs, 0, xs.len(), 56);
+}
+
+$fn: absl_str_split(text: str, delim: uint8, skip_empty: bool = false) -> $list[str] {
+    $var: $list[str] out <- [];
+    $var: uint64 n <- text.len();
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        $var: bool at_delim <- (i == n);
+        $if (!at_delim && (text.byte_at(i) == delim)) { at_delim <- true; }
+        $if (at_delim) {
+            $if (!skip_empty || (i > start)) {
+                out.push(text.slice(start, i));
+            }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: absl_str_join(parts: &$list[str], sep: str) -> str {
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (i > 0) { out <- out + sep; }
+        out <- out + parts[i];
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: absl_c_binary_search(xs: &$list[int64], target: int64) -> bool {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + (hi - lo) / 2;
+        $if (xs[mid] == target) { $ret true; }
+        $if (xs[mid] < target) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret false;
+}
+
+$fn: folly_f14_hash_mix(h_in: uint64) -> uint64 {
+    # Folly F14 avalanching 64-bit mixer (twang / murmur-derived finalizer)
+    $var: uint64 h <- h_in;
+    h <- h ^ (h >> 33);
+    h <- h * 18397679294719823053; # 0xff51afd7ed558ccd
+    h <- h ^ (h >> 33);
+    h <- h * 14181476777654086739; # 0xc4ceb9fe1a85ec53
+    h <- h ^ (h >> 33);
+    $ret h;
+}
+
+$fn: simd_utf8_validate(bytes: &$list[uint8]) -> bool {
+    $var: uint64 n <- bytes.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 b0 <- bytes[i];
+        $if (b0 < 128) {
+            i <- i + 1;
+        } $else {
+            $if ((b0 >= 194) && (b0 <= 223)) {
+                $if (i + 1 >= n) { $ret false; }
+                $if ((bytes[i + 1] & 192) != 128) { $ret false; }
+                i <- i + 2;
+            } $else {
+                $if ((b0 >= 224) && (b0 <= 239)) {
+                    $if (i + 2 >= n) { $ret false; }
+                    $var: uint8 b1 <- bytes[i + 1];
+                    $var: uint8 b2 <- bytes[i + 2];
+                    $if (((b1 & 192) != 128) || ((b2 & 192) != 128)) { $ret false; }
+                    $if ((b0 == 224) && (b1 < 160)) { $ret false; } # Overlong
+                    $if ((b0 == 237) && (b1 >= 160)) { $ret false; } # UTF-16 surrogate
+                    i <- i + 3;
+                } $else {
+                    $if ((b0 >= 240) && (b0 <= 244)) {
+                        $if (i + 3 >= n) { $ret false; }
+                        $var: uint8 b1 <- bytes[i + 1];
+                        $var: uint8 b2 <- bytes[i + 2];
+                        $var: uint8 b3 <- bytes[i + 3];
+                        $if (((b1 & 192) != 128) || ((b2 & 192) != 128) || ((b3 & 192) != 128)) {
+                            $ret false;
+                        }
+                        $if ((b0 == 240) && (b1 < 144)) { $ret false; }
+                        $if ((b0 == 244) && (b1 > 143)) { $ret false; }
+                        i <- i + 4;
+                    } $else {
+                        $ret false;
+                    }
+                }
+            }
+        }
+    }
+    $ret true;
+}
+
+$fn: xxh3_64bits(data: &$list[uint8], seed: uint64 = 0) -> uint64 {
+    $const: uint64 P1 <- 11400714785074694791; # 0x9E3779B185EBCA87
+    $const: uint64 P2 <- 14029467366897019727; # 0xC2B2AE3D27D4EB4F
+    $const: uint64 P3 <- 1609587929392839161;  # 0x165667B19E3779F9
+    $const: uint64 P4 <- 9650029242287828579;  # 0x85EBCA77C2B2AE63
+    $const: uint64 P5 <- 2870177450012600261;  # 0x27D4EB2F165667C5
+    $var: uint64 n <- data.len();
+    $var: uint64 acc <- seed ^ P5 ^ (n * P1);
+    $var: uint64 i <- 0;
+    $while (i + 8 <= n) {
+        $var: uint64 lane <- (data[i] as uint64)
+            | ((data[i + 1] as uint64) << 8)
+            | ((data[i + 2] as uint64) << 16)
+            | ((data[i + 3] as uint64) << 24)
+            | ((data[i + 4] as uint64) << 32)
+            | ((data[i + 5] as uint64) << 40)
+            | ((data[i + 6] as uint64) << 48)
+            | ((data[i + 7] as uint64) << 56);
+        $var: uint64 mixed <- (lane ^ P3) * P2;
+        acc <- acc ^ mixed;
+        acc <- ((acc << 27) | (acc >> 37)) * P1 + P4;
+        i <- i + 8;
+    }
+    $while (i < n) {
+        acc <- acc ^ ((data[i] as uint64) * P5);
+        acc <- ((acc << 11) | (acc >> 53)) * P1;
+        i <- i + 1;
+    }
+    # XXH3 avalanche
+    acc <- acc ^ (acc >> 37);
+    acc <- acc * P3;
+    acc <- acc ^ (acc >> 32);
+    $ret acc;
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: ecosystem_cpp_algo_ecosystem_ext_smoke_test() -> bool {
+    # 1. BGL Dijkstra & MST
+    $var: $list[AlgoEdge] g <- [
+        AlgoEdge { u: 0, v: 1, weight: 1.0 },
+        AlgoEdge { u: 1, v: 2, weight: 2.0 },
+        AlgoEdge { u: 0, v: 2, weight: 5.0 }
+    ];
+    $var: BglShortestPathResult dj <- bgl_dijkstra(3, &g, 0)?;
+    $if (algo_abs_f64(dj.dist[2] - 3.0) > 1.0e-9) { $ret false; }
+    $var: BglMstResult mst <- bgl_kruskal_mst(3, &g)?;
+    $if (algo_abs_f64(mst.total_weight - 3.0) > 1.0e-9) { $ret false; }
+    # 2. Boost.Math & GSL
+    $var: float64 e0 <- boost_math_erf(0.0)?;
+    $if (algo_abs_f64(e0) > 1.0e-6) { $ret false; }
+    $var: float64 j0 <- boost_math_cyl_bessel_j0(0.0)?;
+    $if (algo_abs_f64(j0 - 1.0) > 1.0e-9) { $ret false; }
+    $var: float64 t3 <- boost_math_chebyshev_t(3, 0.5)?;
+    $if (algo_abs_f64(t3 + 1.0) > 1.0e-9) { $ret false; }
+    # 3. Sorting, Abseil, Folly, UTF-8, xxHash3
+    $var: $list[int64] arr <- [9, -3, 4, 1, -7, 0];
+    cpp_pdqsort_i64(&mut arr);
+    $if ((arr[0] != -7) || (arr[5] != 9)) { $ret false; }
+    $if (!absl_c_binary_search(&arr, 4)) { $ret false; }
+    $var: $list[uint8] utf8_ok <- [72, 105, 195, 169];
+    $if (!simd_utf8_validate(&utf8_ok)) { $ret false; }
+    $var: uint64 h1 <- xxh3_64bits(&utf8_ok, 42);
+    $var: uint64 h2 <- xxh3_64bits(&utf8_ok, 42);
+    $if ((h1 != h2) || (folly_f14_hash_mix(1) == folly_f14_hash_mix(2))) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

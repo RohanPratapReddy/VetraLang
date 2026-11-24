@@ -1,0 +1,351 @@
+$lang: 6;
+# ============================================================================
+# SYS RUNTIME, BUILTINS & IMPORT SYSTEM (vetra/lib/_base/sys/sys_runtime_builtins.vtra)
+# Specs: std-sys-runtime-library.md, std-builtins-ref-library.md, std-import-system-library.md
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ./core;
+
+$struct: SysRuntimeConfig {
+    uint16     major;
+    uint16     minor;
+    uint16     micro;
+    str        platform_name;
+    str        byte_order_name;
+    uint32     recursion_limit;
+    int64      int_max_str_digits;
+    $list[str] search_paths;
+    bool       dont_write_artifacts;
+}
+
+$impl: SysRuntimeConfig {
+    $fn: default_config() -> SysRuntimeConfig {
+        $ret SysRuntimeConfig {
+            major: 1,
+            minor: 0,
+            micro: 0,
+            platform_name: "linux",
+            byte_order_name: "little",
+            recursion_limit: SYS_DEFAULT_RECURSION_LIMIT,
+            int_max_str_digits: SYS_DEFAULT_INT_MAX_STR_DIGITS as int64,
+            search_paths: [".", "vetra/lib/_base"],
+            dont_write_artifacts: false
+        };
+    }
+    $mtd: hex_version() -> uint64 {
+        $ret (($cslf.major as uint64) << 24) | (($cslf.minor as uint64) << 16) | (($cslf.micro as uint64) << 8) | 0xF0;
+    }
+    $mtd: set_recursion_limit(limit: uint32) -> Result[void, UtilError] {
+        $if (limit < 1) {
+            $ret Result[void, UtilError]::Err(UtilError::ERR_UTIL_CLAMP_BOUNDS);
+        }
+        $cslf.recursion_limit <- limit;
+        $ret Result[void, UtilError]::Ok(void);
+    }
+    $mtd: set_int_max_str_digits(digits: int64) -> Result[void, UtilError] {
+        $if (digits < 0 || (digits > 0 && digits < 640)) {
+            $ret Result[void, UtilError]::Err(UtilError::ERR_UTIL_CLAMP_BOUNDS);
+        }
+        $cslf.int_max_str_digits <- digits;
+        $ret Result[void, UtilError]::Ok(void);
+    }
+    $mtd: add_search_path(path: str) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.search_paths.len()) {
+            $if ($cslf.search_paths[i] == path) { $ret; }
+            i <- i + 1;
+        }
+        $cslf.search_paths.push(path);
+    }
+    $mtd: has_search_path(path: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.search_paths.len()) {
+            $if ($cslf.search_paths[i] == path) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+}
+
+$struct: _SysBuiltinItem {
+    str name;
+    str kind;
+}
+
+$struct: BuiltinsCatalog {
+    $list[_SysBuiltinItem] items;
+}
+
+$impl: BuiltinsCatalog {
+    $fn: default_catalog() -> BuiltinsCatalog {
+        $var: $list[_SysBuiltinItem] entries <- [
+            _SysBuiltinItem { name: "abs", kind: "function" },
+            _SysBuiltinItem { name: "all", kind: "function" },
+            _SysBuiltinItem { name: "any", kind: "function" },
+            _SysBuiltinItem { name: "bin", kind: "function" },
+            _SysBuiltinItem { name: "chr", kind: "function" },
+            _SysBuiltinItem { name: "divmod", kind: "function" },
+            _SysBuiltinItem { name: "enumerate", kind: "type" },
+            _SysBuiltinItem { name: "filter", kind: "type" },
+            _SysBuiltinItem { name: "hex", kind: "function" },
+            _SysBuiltinItem { name: "len", kind: "function" },
+            _SysBuiltinItem { name: "map", kind: "type" },
+            _SysBuiltinItem { name: "max", kind: "function" },
+            _SysBuiltinItem { name: "min", kind: "function" },
+            _SysBuiltinItem { name: "oct", kind: "function" },
+            _SysBuiltinItem { name: "ord", kind: "function" },
+            _SysBuiltinItem { name: "pow", kind: "function" },
+            _SysBuiltinItem { name: "print", kind: "function" },
+            _SysBuiltinItem { name: "range", kind: "type" },
+            _SysBuiltinItem { name: "reversed", kind: "type" },
+            _SysBuiltinItem { name: "sorted", kind: "function" },
+            _SysBuiltinItem { name: "sum", kind: "function" },
+            _SysBuiltinItem { name: "zip", kind: "type" }
+        ];
+        $ret BuiltinsCatalog { items: entries };
+    }
+    $mtd: count() -> uint64 {
+        $ret $cslf.items.len();
+    }
+    $mtd: has_builtin(name: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i].name == name) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+    $mtd: builtin_kind(name: str) -> Option[str] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.items.len()) {
+            $if ($cslf.items[i].name == name) {
+                $ret Option[str]::Some($cslf.items[i].kind);
+            }
+            i <- i + 1;
+        }
+        $ret Option[str]::None;
+    }
+    $mtd: divmod_i64(a: int64, b: int64) -> Result[$list[int64], UtilError] {
+        $if (b == 0) {
+            $ret Result[$list[int64], UtilError]::Err(UtilError::ERR_UTIL_CLAMP_BOUNDS);
+        }
+        $var: int64 q <- a / b;
+        $var: int64 r <- a % b;
+        $if (r != 0 && ((r < 0) != (b < 0))) {
+            q <- q - 1;
+            r <- r + b;
+        }
+        $ret Result[$list[int64], UtilError]::Ok([q, r]);
+    }
+    $mtd: format_radix_u64(val: uint64, base: uint64, prefix: str) -> str {
+        $if (val == 0) { $ret prefix + "0"; }
+        $var: $list[str] digits <- ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"];
+        $var: $list[str] rev <- [];
+        $var: uint64 v <- val;
+        $while (v > 0) {
+            $var: uint64 d <- v % base;
+            rev.push(digits[d]);
+            v <- v / base;
+        }
+        $var: str out <- prefix;
+        $var: uint64 i <- rev.len();
+        $while (i > 0) {
+            i <- i - 1;
+            out <- out + rev[i];
+        }
+        $ret out;
+    }
+}
+
+$struct: ModuleSpec {
+    str         name;
+    str         loader_name;
+    Option[str] origin;
+    $list[str]  submodule_search_locations;
+    bool        is_pkg;
+    Option[str] cached_vbc;
+}
+
+$impl: ModuleSpec {
+    $fn: new(name: str, loader: str, origin: Option[str], is_pkg: bool) -> ModuleSpec {
+        $var: $list[str] locs <- [];
+        $if (is_pkg) {
+            $match: origin {
+                Option[str]::Some(o) => { locs.push(o); },
+                Option[str]::None    => {}
+            }
+        }
+        $ret ModuleSpec {
+            name: name,
+            loader_name: loader,
+            origin: origin,
+            submodule_search_locations: locs,
+            is_pkg: is_pkg,
+            cached_vbc: Option[str]::None
+        };
+    }
+    $mtd: has_location() -> bool {
+        $match: $cslf.origin {
+            Option[str]::Some(_) => { $ret true; },
+            Option[str]::None    => { $ret false; }
+        }
+    }
+    $mtd: is_package() -> bool {
+        $ret $cslf.is_pkg;
+    }
+    $mtd: with_cache_path(vbc_path: str) -> ModuleSpec {
+        $ret ModuleSpec {
+            name: $cslf.name,
+            loader_name: $cslf.loader_name,
+            origin: $cslf.origin,
+            submodule_search_locations: $cslf.submodule_search_locations,
+            is_pkg: $cslf.is_pkg,
+            cached_vbc: Option[str]::Some(vbc_path)
+        };
+    }
+}
+
+$struct: ImportFinder {
+    $list[ModuleSpec] specs;
+    uint64            cache_epoch;
+}
+
+$impl: ImportFinder {
+    $fn: new() -> ImportFinder {
+        $ret ImportFinder { specs: [], cache_epoch: 1 };
+    }
+    $mtd: register_spec(spec: ModuleSpec) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.specs.len()) {
+            $if ($cslf.specs[i].name == spec.name) {
+                $cslf.specs[i] <- spec;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.specs.push(spec);
+    }
+    $mtd: find_spec(name: str) -> Option[ModuleSpec] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.specs.len()) {
+            $if ($cslf.specs[i].name == name) {
+                $ret Option[ModuleSpec]::Some($cslf.specs[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Option[ModuleSpec]::None;
+    }
+    $mtd: invalidate_caches() -> void {
+        $cslf.cache_epoch <- $cslf.cache_epoch + 1;
+    }
+    $mtd: resolve_name(name: str, package_name: str) -> Result[str, UtilError] {
+        $if (name == "") {
+            $ret Result[str, UtilError]::Err(UtilError::ERR_UTIL_BAD_OPTIONAL_ACCESS);
+        }
+        $if (package_name == "") { $ret Result[str, UtilError]::Ok(name); }
+        $ret Result[str, UtilError]::Ok(package_name + "." + name);
+    }
+}
+
+$struct: _SysLoadedMod {
+    ModuleSpec spec;
+    uint64     load_gen;
+    bool       executed;
+}
+
+$struct: ImportLoader {
+    $list[_SysLoadedMod] loaded;
+    uint64               next_gen;
+}
+
+$impl: ImportLoader {
+    $fn: new() -> ImportLoader {
+        $ret ImportLoader { loaded: [], next_gen: 1 };
+    }
+    $mtd: load_module(finder: &ImportFinder, name: str) -> Result[ModuleSpec, UtilError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.loaded.len()) {
+            $if ($cslf.loaded[i].spec.name == name) {
+                $ret Result[ModuleSpec, UtilError]::Ok($cslf.loaded[i].spec);
+            }
+            i <- i + 1;
+        }
+        $match: finder.find_spec(name) {
+            Option[ModuleSpec]::Some(sp) => {
+                $cslf.loaded.push(_SysLoadedMod {
+                    spec: sp,
+                    load_gen: $cslf.next_gen,
+                    executed: true
+                });
+                $cslf.next_gen <- $cslf.next_gen + 1;
+                $ret Result[ModuleSpec, UtilError]::Ok(sp);
+            },
+            Option[ModuleSpec]::None => {
+                $ret Result[ModuleSpec, UtilError]::Err(UtilError::ERR_UTIL_BAD_OPTIONAL_ACCESS);
+            }
+        }
+    }
+    $mtd: reload_module(finder: &ImportFinder, name: str) -> Result[uint64, UtilError] {
+        $match: finder.find_spec(name) {
+            Option[ModuleSpec]::Some(sp) => {
+                $var: uint64 i <- 0;
+                $while (i < $cslf.loaded.len()) {
+                    $if ($cslf.loaded[i].spec.name == name) {
+                        $cslf.loaded[i].spec <- sp;
+                        $cslf.loaded[i].load_gen <- $cslf.next_gen;
+                        $cslf.next_gen <- $cslf.next_gen + 1;
+                        $ret Result[uint64, UtilError]::Ok($cslf.loaded[i].load_gen);
+                    }
+                    i <- i + 1;
+                }
+                $ret Result[uint64, UtilError]::Err(UtilError::ERR_UTIL_BAD_OPTIONAL_ACCESS);
+            },
+            Option[ModuleSpec]::None => {
+                $ret Result[uint64, UtilError]::Err(UtilError::ERR_UTIL_BAD_OPTIONAL_ACCESS);
+            }
+        }
+    }
+    $mtd: is_loaded(name: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.loaded.len()) {
+            $if ($cslf.loaded[i].spec.name == name && $cslf.loaded[i].executed) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+    $mtd: loaded_count() -> uint64 {
+        $ret $cslf.loaded.len();
+    }
+}
+
+$fn: sys_runtime_builtins_smoke_test() -> bool {
+    $var: SysRuntimeConfig cfg <- SysRuntimeConfig::default_config();
+    cfg.add_search_path("/opt/vetra");
+    $var: bool cfg_ok <- cfg.has_search_path("/opt/vetra") && cfg.hex_version() == 0x010000F0;
+
+    $var: BuiltinsCatalog cat <- BuiltinsCatalog::default_catalog();
+    $var: bool cat_ok <- cat.has_builtin("divmod")
+        && (cat.format_radix_u64(255, 16, "0x") == "0xff")
+        && (cat.format_radix_u64(10, 2, "0b") == "0b1010");
+    $match: cat.divmod_i64(-7, 3) {
+        Result[$list[int64], UtilError]::Ok(pair) => {
+            cat_ok <- cat_ok && pair[0] == -3 && pair[1] == 2;
+        },
+        Result[$list[int64], UtilError]::Err(_) => { cat_ok <- false; }
+    }
+
+    $var: ImportFinder finder <- ImportFinder::new();
+    finder.register_spec(ModuleSpec::new("std.crypto", "BuiltinImporter", Option[str]::Some("crypto/vpi.vtra"), true));
+    $var: ImportLoader loader <- ImportLoader::new();
+    $var: bool imp_ok <- false;
+    $match: loader.load_module(&finder, "std.crypto") {
+        Result[ModuleSpec, UtilError]::Ok(sp) => {
+            imp_ok <- sp.is_package() && sp.has_location() && loader.is_loaded("std.crypto");
+        },
+        Result[ModuleSpec, UtilError]::Err(_) => {}
+    }
+    $ret cfg_ok && cat_ok && imp_ok;
+}
+
+$export: $all;

@@ -1,0 +1,442 @@
+$lang: 6;
+# ============================================================================
+# PROLEPTIC GREGORIAN CALENDAR, ISO 8601 & DATETIME (time/chrono_calendar.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-time-library.md (§5)
+# ============================================================================
+
+$import: ./core;
+
+$enum: Weekday : uint8 {
+    Monday    <- 1,
+    Tuesday   <- 2,
+    Wednesday <- 3,
+    Thursday  <- 4,
+    Friday    <- 5,
+    Saturday  <- 6,
+    Sunday    <- 7
+}
+
+$fn: _tim_cal_weekday_from_u8(w: uint8) -> Weekday {
+    $match: w {
+        1 => { $ret Weekday::Monday; },
+        2 => { $ret Weekday::Tuesday; },
+        3 => { $ret Weekday::Wednesday; },
+        4 => { $ret Weekday::Thursday; },
+        5 => { $ret Weekday::Friday; },
+        6 => { $ret Weekday::Saturday; },
+        _ => { $ret Weekday::Sunday; }
+    }
+}
+
+$impl: Weekday {
+    $mtd: to_u8() -> uint8 { $ret $cslf as uint8; }
+
+    $mtd: succ() -> Weekday {
+        $var: uint8 v <- $cslf as uint8;
+        $if (v >= 7) { $ret Weekday::Monday; }
+        $ret _tim_cal_weekday_from_u8(v + 1);
+    }
+
+    $mtd: pred() -> Weekday {
+        $var: uint8 v <- $cslf as uint8;
+        $if (v <= 1) { $ret Weekday::Sunday; }
+        $ret _tim_cal_weekday_from_u8(v - 1);
+    }
+
+    $mtd: num_days_from_monday() -> uint8 {
+        $ret ($cslf as uint8) - 1;
+    }
+
+    $mtd: num_days_from_sunday() -> uint8 {
+        $ret ($cslf as uint8) % 7;
+    }
+}
+
+$fn: time_is_leap_year(year: int32) -> bool {
+    $ret (year % 4 == 0) && ((year % 100 != 0) || (year % 400 == 0));
+}
+
+$fn: _tim_cal_days_in_month(year: int32, month: uint8) -> uint8 {
+    $match: month {
+        1  => { $ret 31; },
+        2  => { $if (time_is_leap_year(year)) { $ret 29; } $ret 28; },
+        3  => { $ret 31; },
+        4  => { $ret 30; },
+        5  => { $ret 31; },
+        6  => { $ret 30; },
+        7  => { $ret 31; },
+        8  => { $ret 31; },
+        9  => { $ret 30; },
+        10 => { $ret 31; },
+        11 => { $ret 30; },
+        12 => { $ret 31; },
+        _  => { $ret 0; }
+    }
+}
+
+$fn: _tim_cal_floor_div(a: int64, b: int64) -> int64 {
+    $var: int64 q <- a / b;
+    $var: int64 r <- a % b;
+    $if (r != 0 && ((r < 0) != (b < 0))) {
+        q <- q - 1;
+    }
+    $ret q;
+}
+
+$fn: time_days_from_civil(year: int32, month: uint8, day: uint8) -> int64 {
+    $var: int64 y <- year as int64;
+    $var: int64 m <- month as int64;
+    $var: int64 d <- day as int64;
+    $if (m <= 2) { y <- y - 1; }
+    $var: int64 era <- _tim_cal_floor_div(y, 400);
+    $var: int64 yoe <- y - era * 400;
+    $var: int64 mp <- m + 9;
+    $if (m > 2) { mp <- m - 3; }
+    $var: int64 doy <- (153 * mp + 2) / 5 + d - 1;
+    $var: int64 doe <- yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    $ret era * TIME_DAYS_PER_400Y + doe - 719468;
+}
+
+$struct: CivilDate {
+    int32 year;
+    uint8 month;
+    uint8 day;
+}
+
+$fn: time_civil_from_days(days: int64) -> CivilDate {
+    $var: int64 z <- days + 719468;
+    $var: int64 era <- _tim_cal_floor_div(z, TIME_DAYS_PER_400Y);
+    $var: int64 doe <- z - era * TIME_DAYS_PER_400Y;
+    $var: int64 yoe <- (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    $var: int64 y <- yoe + era * 400;
+    $var: int64 doy <- doe - (365 * yoe + yoe / 4 - yoe / 100);
+    $var: int64 mp <- (5 * doy + 2) / 153;
+    $var: int64 d <- doy - (153 * mp + 2) / 5 + 1;
+    $var: int64 m <- mp + 3;
+    $if (mp >= 10) { m <- mp - 9; }
+    $if (m <= 2) { y <- y + 1; }
+    $ret CivilDate { year: y as int32, month: m as uint8, day: d as uint8 };
+}
+
+$impl: CivilDate {
+    $fn: from_ymd(year: int32, month: uint8, day: uint8) -> Result[CivilDate, TimeError] {
+        $if (year < TIME_MIN_YEAR || year > TIME_MAX_YEAR || month < 1 || month > 12) {
+            $ret Result[CivilDate, TimeError]::Err(TimeError::ERR_TIME_DATETIME_OUT_OF_RANGE);
+        }
+        $var: uint8 dim <- _tim_cal_days_in_month(year, month);
+        $if (day < 1 || day > dim) {
+            $ret Result[CivilDate, TimeError]::Err(TimeError::ERR_TIME_DATETIME_OUT_OF_RANGE);
+        }
+        $ret Result[CivilDate, TimeError]::Ok(CivilDate { year: year, month: month, day: day });
+    }
+
+    $fn: from_unix_days(days: int64) -> CivilDate {
+        $ret time_civil_from_days(days);
+    }
+
+    $mtd: to_unix_days() -> int64 {
+        $ret time_days_from_civil($cslf.year, $cslf.month, $cslf.day);
+    }
+
+    $mtd: is_leap_year() -> bool {
+        $ret time_is_leap_year($cslf.year);
+    }
+
+    $mtd: days_in_month() -> uint8 {
+        $ret _tim_cal_days_in_month($cslf.year, $cslf.month);
+    }
+
+    $mtd: weekday() -> Weekday {
+        $var: int64 d <- $cslf.to_unix_days();
+        # 1970-01-01 was Thursday (4)
+        $var: int64 wd <- ((d + 3) % 7 + 7) % 7 + 1;
+        $ret _tim_cal_weekday_from_u8(wd as uint8);
+    }
+
+    $mtd: add_days(n: int64) -> CivilDate {
+        $ret time_civil_from_days($cslf.to_unix_days() + n);
+    }
+
+    $mtd: add_months(n: int32) -> CivilDate {
+        $var: int64 total_m <- (($cslf.year as int64) * 12) + (($cslf.month as int64) - 1) + (n as int64);
+        $var: int64 ny <- _tim_cal_floor_div(total_m, 12);
+        $var: int64 nm <- (total_m - ny * 12) + 1;
+        $var: uint8 max_d <- _tim_cal_days_in_month(ny as int32, nm as uint8);
+        $var: uint8 nd <- $cslf.day;
+        $if (nd > max_d) { nd <- max_d; }
+        $ret CivilDate { year: ny as int32, month: nm as uint8, day: nd };
+    }
+}
+
+$struct: CivilTime {
+    uint8  hour;
+    uint8  minute;
+    uint8  second;
+    uint32 nanosecond;
+}
+
+$impl: CivilTime {
+    $fn: from_hms_nano(h: uint8, m: uint8, s: uint8, nano: uint32) -> Result[CivilTime, TimeError] {
+        $if (h > 23 || m > 59 || s > 59 || nano >= 1000000000) {
+            $ret Result[CivilTime, TimeError]::Err(TimeError::ERR_TIME_DATETIME_OUT_OF_RANGE);
+        }
+        $ret Result[CivilTime, TimeError]::Ok(CivilTime {
+            hour: h, minute: m, second: s, nanosecond: nano
+        });
+    }
+
+    $fn: midnight() -> CivilTime {
+        $ret CivilTime { hour: 0, minute: 0, second: 0, nanosecond: 0 };
+    }
+
+    $mtd: nanos_of_day() -> uint64 {
+        $var: uint64 secs <- (($cslf.hour as uint64) * 3600)
+            + (($cslf.minute as uint64) * 60)
+            + ($cslf.second as uint64);
+        $ret secs * TIME_NS_PER_SEC + ($cslf.nanosecond as uint64);
+    }
+}
+
+$struct: DateTime {
+    CivilDate date;
+    CivilTime time;
+    int16     offset_minutes;
+}
+
+$impl: DateTime {
+    $fn: new(d: CivilDate, t: CivilTime, offset_mins: int16) -> Result[DateTime, TimeError] {
+        $if (offset_mins < -1439 || offset_mins > 1439) {
+            $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_TZ_OFFSET_INVALID);
+        }
+        $ret Result[DateTime, TimeError]::Ok(DateTime {
+            date: d, time: t, offset_minutes: offset_mins
+        });
+    }
+
+    $fn: from_unix_secs(secs: int64, nano: uint32) -> Result[DateTime, TimeError] {
+        $if (nano >= 1000000000) {
+            $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_DATETIME_OUT_OF_RANGE);
+        }
+        $var: int64 days <- _tim_cal_floor_div(secs, TIME_SECS_PER_DAY);
+        $var: int64 sod <- secs - days * TIME_SECS_PER_DAY;
+        $var: uint8 h <- (sod / 3600) as uint8;
+        $var: uint8 m <- ((sod % 3600) / 60) as uint8;
+        $var: uint8 s <- (sod % 60) as uint8;
+        $ret Result[DateTime, TimeError]::Ok(DateTime {
+            date: time_civil_from_days(days),
+            time: CivilTime { hour: h, minute: m, second: s, nanosecond: nano },
+            offset_minutes: 0
+        });
+    }
+
+    $mtd: to_unix_secs() -> int64 {
+        $var: int64 days <- $cslf.date.to_unix_days();
+        $var: int64 sod <- (($cslf.time.hour as int64) * 3600)
+            + (($cslf.time.minute as int64) * 60)
+            + ($cslf.time.second as int64);
+        $var: int64 off <- ($cslf.offset_minutes as int64) * 60;
+        $ret days * TIME_SECS_PER_DAY + sod - off;
+    }
+}
+
+$struct: IsoWeek {
+    int32   iso_year;
+    uint8   week;
+    Weekday weekday;
+}
+
+$impl: IsoWeek {
+    $fn: from_date(d: CivilDate) -> IsoWeek {
+        $var: Weekday wd <- d.weekday();
+        $var: int64 jan1 <- time_days_from_civil(d.year, 1, 1);
+        $var: int64 doy <- d.to_unix_days() - jan1 + 1;
+        $var: int64 wnum <- (doy - (wd.to_u8() as int64) + 10) / 7;
+        $var: int32 iy <- d.year;
+        $if (wnum < 1) {
+            iy <- d.year - 1;
+            wnum <- 52;
+            $if (time_is_leap_year(iy)) { wnum <- 53; }
+        } $elif (wnum == 53) {
+            $var: int64 dec31 <- time_days_from_civil(d.year, 12, 31);
+            $var: CivilDate dec31_d <- time_civil_from_days(dec31);
+            $if (dec31_d.weekday().to_u8() < 4) {
+                iy <- d.year + 1;
+                wnum <- 1;
+            }
+        }
+        $ret IsoWeek { iso_year: iy, week: wnum as uint8, weekday: wd };
+    }
+}
+
+$struct: MonthCalendar {
+    int32   year;
+    uint8   month;
+    uint8   days_count;
+    Weekday first_weekday;
+}
+
+$impl: MonthCalendar {
+    $fn: for_month(year: int32, month: uint8) -> Result[MonthCalendar, TimeError] {
+        $match: CivilDate::from_ymd(year, month, 1) {
+            Result[CivilDate, TimeError]::Ok(first) => {
+                $ret Result[MonthCalendar, TimeError]::Ok(MonthCalendar {
+                    year: year,
+                    month: month,
+                    days_count: _tim_cal_days_in_month(year, month),
+                    first_weekday: first.weekday()
+                });
+            },
+            Result[CivilDate, TimeError]::Err(e) => {
+                $ret Result[MonthCalendar, TimeError]::Err(e);
+            }
+        }
+    }
+
+    $mtd: week_rows() -> uint8 {
+        $var: uint8 lead <- $cslf.first_weekday.num_days_from_monday();
+        $var: uint8 total <- lead + $cslf.days_count;
+        $ret (total + 6) / 7;
+    }
+}
+
+$fn: _tim_cal_pad2(v: uint8) -> str {
+    $if (v < 10) { $ret "0" + (v as str); }
+    $ret v as str;
+}
+
+$fn: _tim_cal_pad4(v: int32) -> str {
+    $var: int32 av <- v;
+    $var: str pfx <- "";
+    $if (av < 0) {
+        av <- -av;
+        pfx <- "-";
+    }
+    $if (av < 10) { $ret pfx + "000" + (av as str); }
+    $if (av < 100) { $ret pfx + "00" + (av as str); }
+    $if (av < 1000) { $ret pfx + "0" + (av as str); }
+    $ret pfx + (av as str);
+}
+
+$fn: time_format_iso8601(dt: DateTime) -> str {
+    $var: str base <- _tim_cal_pad4(dt.date.year) + "-"
+        + _tim_cal_pad2(dt.date.month) + "-"
+        + _tim_cal_pad2(dt.date.day) + "T"
+        + _tim_cal_pad2(dt.time.hour) + ":"
+        + _tim_cal_pad2(dt.time.minute) + ":"
+        + _tim_cal_pad2(dt.time.second);
+    $if (dt.offset_minutes == 0) {
+        $ret base + "Z";
+    }
+    $var: int16 off <- dt.offset_minutes;
+    $var: str sign <- "+";
+    $if (off < 0) {
+        sign <- "-";
+        off <- -off;
+    }
+    $var: uint8 oh <- (off / 60) as uint8;
+    $var: uint8 om <- (off % 60) as uint8;
+    $ret base + sign + _tim_cal_pad2(oh) + ":" + _tim_cal_pad2(om);
+}
+
+$fn: _tim_cal_parse_digits(bytes: $list[uint8], start: uint64, count: uint64) -> Option[int32] {
+    $if (start + count > bytes.len()) { $ret Option[int32]::None; }
+    $var: int32 acc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint8 b <- bytes[start + i];
+        $if (b < 48 || b > 57) { $ret Option[int32]::None; }
+        acc <- acc * 10 + ((b - 48) as int32);
+        i <- i + 1;
+    }
+    $ret Option[int32]::Some(acc);
+}
+
+$fn: time_parse_iso8601(bytes: $list[uint8]) -> Result[DateTime, TimeError] {
+    $if (bytes.len() < 20) {
+        $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_PARSE_MISMATCH);
+    }
+    $if (bytes[4] != 45 || bytes[7] != 45 || (bytes[10] != 84 && bytes[10] != 116)
+        || bytes[13] != 58 || bytes[16] != 58) {
+        $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_PARSE_MISMATCH);
+    }
+    $var: int32 yr <- 0;
+    $var: int32 mo <- 0;
+    $var: int32 dy <- 0;
+    $var: int32 hr <- 0;
+    $var: int32 mn <- 0;
+    $var: int32 sc <- 0;
+    $match: _tim_cal_parse_digits(bytes, 0, 4) {
+        Option[int32]::Some(v) => { yr <- v; },
+        Option[int32]::None => { $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_PARSE_MISMATCH); }
+    }
+    $match: _tim_cal_parse_digits(bytes, 5, 2) {
+        Option[int32]::Some(v) => { mo <- v; },
+        Option[int32]::None => { $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_PARSE_MISMATCH); }
+    }
+    $match: _tim_cal_parse_digits(bytes, 8, 2) {
+        Option[int32]::Some(v) => { dy <- v; },
+        Option[int32]::None => { $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_PARSE_MISMATCH); }
+    }
+    $match: _tim_cal_parse_digits(bytes, 11, 2) {
+        Option[int32]::Some(v) => { hr <- v; },
+        Option[int32]::None => { $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_PARSE_MISMATCH); }
+    }
+    $match: _tim_cal_parse_digits(bytes, 14, 2) {
+        Option[int32]::Some(v) => { mn <- v; },
+        Option[int32]::None => { $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_PARSE_MISMATCH); }
+    }
+    $match: _tim_cal_parse_digits(bytes, 17, 2) {
+        Option[int32]::Some(v) => { sc <- v; },
+        Option[int32]::None => { $ret Result[DateTime, TimeError]::Err(TimeError::ERR_TIME_PARSE_MISMATCH); }
+    }
+    $match: CivilDate::from_ymd(yr, mo as uint8, dy as uint8) {
+        Result[CivilDate, TimeError]::Ok(cd) => {
+            $match: CivilTime::from_hms_nano(hr as uint8, mn as uint8, sc as uint8, 0) {
+                Result[CivilTime, TimeError]::Ok(ct) => {
+                    $ret DateTime::new(cd, ct, 0);
+                },
+                Result[CivilTime, TimeError]::Err(e) => { $ret Result[DateTime, TimeError]::Err(e); }
+            }
+        },
+        Result[CivilDate, TimeError]::Err(e) => { $ret Result[DateTime, TimeError]::Err(e); }
+    }
+}
+
+$fn: time_chrono_calendar_smoke_test() -> bool {
+    $var: bool leap_ok <- time_is_leap_year(2024) && !time_is_leap_year(1900) && time_is_leap_year(2000);
+    $var: int64 epoch_d <- time_days_from_civil(1970, 1, 1);
+    $var: CivilDate rt <- time_civil_from_days(19700);
+    $var: int64 rt_d <- time_days_from_civil(rt.year, rt.month, rt.day);
+
+    $var: bool cal_ok <- false;
+    $match: CivilDate::from_ymd(2024, 2, 29) {
+        Result[CivilDate, TimeError]::Ok(d) => {
+            $var: CivilDate next_y <- d.add_months(12);
+            $var: IsoWeek iw <- IsoWeek::from_date(d);
+            cal_ok <- d.weekday() == Weekday::Thursday && next_y.day == 28 && iw.week == 9;
+        },
+        Result[CivilDate, TimeError]::Err(_) => { cal_ok <- false; }
+    }
+
+    # "2026-11-24T02:30:00Z" in ASCII bytes
+    $var: $list[uint8] iso <- [50,48,50,54,45,49,49,45,50,52,84,48,50,58,51,48,58,48,48,90];
+    $var: bool parse_ok <- false;
+    $match: time_parse_iso8601(iso) {
+        Result[DateTime, TimeError]::Ok(dt) => {
+            $var: str formatted <- time_format_iso8601(dt);
+            parse_ok <- dt.date.year == 2026 && dt.date.month == 11 && dt.date.day == 24
+                && formatted == "2026-11-24T02:30:00Z";
+        },
+        Result[DateTime, TimeError]::Err(_) => { parse_ok <- false; }
+    }
+
+    $var: bool mc_ok <- false;
+    $match: MonthCalendar::for_month(2026, 2) {
+        Result[MonthCalendar, TimeError]::Ok(mc) => { mc_ok <- mc.days_count == 28 && mc.week_rows() >= 4; },
+        Result[MonthCalendar, TimeError]::Err(_) => { mc_ok <- false; }
+    }
+
+    $ret leap_ok && epoch_d == 0 && rt_d == 19700 && cal_ok && parse_ok && mc_ok;
+}
+
+$export: $all;

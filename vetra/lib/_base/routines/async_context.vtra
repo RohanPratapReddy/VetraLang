@@ -1,0 +1,444 @@
+$lang: 6;
+# ============================================================================
+# VETRA STRUCTURED CONCURRENCY, STOP TOKENS & CONTEXTVARS
+# (routines/async_context.vtra — $std::routines::scope, $std::contextvars)
+# Specs: docs/std/core/std-routines-library.md, docs/std/core/std-contextvars-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: StopToken {
+    uint64 source_id;
+    bool   stopped;
+    bool   possible;
+}
+
+$impl: StopToken {
+    $fn: none() -> StopToken {
+        $ret StopToken {
+            source_id: 0,
+            stopped: false,
+            possible: false
+        };
+    }
+
+    $mtd: stop_requested() -> bool {
+        $ret $cslf.stopped;
+    }
+
+    $mtd: stop_possible() -> bool {
+        $ret $cslf.possible;
+    }
+
+    $mtd: check() -> Result[bool, RoutinesError] {
+        $if ($cslf.stopped) {
+            $ret Result[bool, RoutinesError]::Err(RoutinesError::ERR_RTN_CANCELLED);
+        }
+        $ret Result[bool, RoutinesError]::Ok(true);
+    }
+}
+
+$struct: StopSource {
+    uint64 source_id;
+    bool   requested;
+    uint64 callback_count;
+}
+
+$impl: StopSource {
+    $fn: new(source_id: uint64) -> StopSource {
+        $ret StopSource {
+            source_id: source_id,
+            requested: false,
+            callback_count: 0
+        };
+    }
+
+    $mtd: get_token() -> StopToken {
+        $ret StopToken {
+            source_id: $cslf.source_id,
+            stopped: $cslf.requested,
+            possible: true
+        };
+    }
+
+    $mtd: request_stop() -> bool {
+        $if ($cslf.requested) {
+            $ret false;
+        }
+        $cslf.requested <- true;
+        $ret true;
+    }
+
+    $mtd: stop_requested() -> bool {
+        $ret $cslf.requested;
+    }
+}
+
+$struct: RoutineHandle {
+    uint64          id;
+    RoutineScale    scale;
+    RoutinePriority priority;
+    bool            finished;
+    bool            cancelled;
+    bool            panicked;
+    int64           result_val;
+}
+
+$impl: RoutineHandle {
+    $fn: new(id: uint64, scale: RoutineScale, prio: RoutinePriority) -> RoutineHandle {
+        $ret RoutineHandle {
+            id: id,
+            scale: scale,
+            priority: prio,
+            finished: false,
+            cancelled: false,
+            panicked: false,
+            result_val: 0
+        };
+    }
+
+    $mtd: complete(val: int64) -> void {
+        $cslf.finished <- true;
+        $cslf.result_val <- val;
+    }
+
+    $mtd: mark_panicked() -> void {
+        $cslf.finished <- true;
+        $cslf.panicked <- true;
+    }
+
+    $mtd: cancel() -> void {
+        $cslf.cancelled <- true;
+        $cslf.finished <- true;
+    }
+
+    $mtd: is_finished() -> bool {
+        $ret $cslf.finished;
+    }
+
+    $mtd: join_result() -> Result[int64, RoutinesError] {
+        $if ($cslf.panicked) {
+            $ret Result[int64, RoutinesError]::Err(RoutinesError::ERR_RTN_JOIN_PANICKED);
+        }
+        $if ($cslf.cancelled) {
+            $ret Result[int64, RoutinesError]::Err(RoutinesError::ERR_RTN_CANCELLED);
+        }
+        $ret Result[int64, RoutinesError]::Ok($cslf.result_val);
+    }
+}
+
+$struct: TaskGroup {
+    bool                 fail_fast;
+    StopSource           stop_src;
+    $list[RoutineHandle] children;
+    bool                 joined;
+}
+
+$impl: TaskGroup {
+    $fn: new(group_id: uint64, fail_fast: bool) -> TaskGroup {
+        $ret TaskGroup {
+            fail_fast: fail_fast,
+            stop_src: StopSource::new(group_id),
+            children: [],
+            joined: false
+        };
+    }
+
+    $mtd: spawn(task_id: uint64, scale: RoutineScale) -> RoutineHandle {
+        $var: RoutineHandle h <- RoutineHandle::new(task_id, scale, RoutinePriority::P2BulkRoutine);
+        $cslf.children.push(h);
+        $ret h;
+    }
+
+    $mtd: complete_child(task_id: uint64, val: int64, panicked: bool) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.children.len()) {
+            $if ($cslf.children[i].id == task_id) {
+                $if (panicked) {
+                    $cslf.children[i].mark_panicked();
+                    $if ($cslf.fail_fast) {
+                        $cslf.stop_src.request_stop();
+                    }
+                } $else {
+                    $cslf.children[i].complete(val);
+                }
+                $break;
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: cancel_all() -> void {
+        $cslf.stop_src.request_stop();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.children.len()) {
+            $if (!$cslf.children[i].is_finished()) {
+                $cslf.children[i].cancel();
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: join_all() -> Result[uint64, RoutinesError] {
+        $cslf.joined <- true;
+        $var: uint64 ok_count <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.children.len()) {
+            $if ($cslf.children[i].panicked) {
+                $ret Result[uint64, RoutinesError]::Err(RoutinesError::ERR_RTN_JOIN_PANICKED);
+            }
+            $if ($cslf.children[i].cancelled) {
+                $ret Result[uint64, RoutinesError]::Err(RoutinesError::ERR_RTN_CANCELLED);
+            }
+            ok_count <- ok_count + 1;
+            i <- i + 1;
+        }
+        $ret Result[uint64, RoutinesError]::Ok(ok_count);
+    }
+
+    $mtd: child_count() -> uint64 {
+        $ret $cslf.children.len();
+    }
+}
+
+$struct: AsyncScope {
+    uint64     scope_id;
+    uint64     active_tasks;
+    bool       cancelled;
+    uint64     deadline_ns;
+    StopSource stop_src;
+}
+
+$impl: AsyncScope {
+    $fn: new(scope_id: uint64, deadline_ns: uint64) -> AsyncScope {
+        $ret AsyncScope {
+            scope_id: scope_id,
+            active_tasks: 0,
+            cancelled: false,
+            deadline_ns: deadline_ns,
+            stop_src: StopSource::new(scope_id)
+        };
+    }
+
+    $mtd: enter_task() -> Result[uint64, RoutinesError] {
+        $if ($cslf.cancelled) {
+            $ret Result[uint64, RoutinesError]::Err(RoutinesError::ERR_RTN_CANCELLED);
+        }
+        $cslf.active_tasks <- $cslf.active_tasks + 1;
+        $ret Result[uint64, RoutinesError]::Ok($cslf.active_tasks);
+    }
+
+    $mtd: exit_task() -> uint64 {
+        $if ($cslf.active_tasks > 0) {
+            $cslf.active_tasks <- $cslf.active_tasks - 1;
+        }
+        $ret $cslf.active_tasks;
+    }
+
+    $mtd: cancel() -> void {
+        $cslf.cancelled <- true;
+        $cslf.stop_src.request_stop();
+    }
+
+    $mtd: is_drained() -> bool {
+        $ret $cslf.active_tasks == 0;
+    }
+}
+
+$struct: ContextToken {
+    uint64 context_id;
+    uint64 var_id;
+    bool   was_missing_flag;
+    int64  old_value;
+    bool   used;
+}
+
+$impl: ContextToken {
+    $mtd: was_missing() -> bool {
+        $ret $cslf.was_missing_flag;
+    }
+}
+
+$struct: ExecutionContext {
+    uint64        context_id;
+    $list[uint64] var_ids;
+    $list[int64]  values;
+    bool          entered;
+}
+
+$impl: ExecutionContext {
+    $fn: new(context_id: uint64) -> ExecutionContext {
+        $ret ExecutionContext {
+            context_id: context_id,
+            var_ids: [],
+            values: [],
+            entered: false
+        };
+    }
+
+    $mtd: copy(new_id: uint64) -> ExecutionContext {
+        $var: $list[uint64] ids_copy <- [];
+        $var: $list[int64] vals_copy <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.var_ids.len()) {
+            ids_copy.push($cslf.var_ids[i]);
+            vals_copy.push($cslf.values[i]);
+            i <- i + 1;
+        }
+        $ret ExecutionContext {
+            context_id: new_id,
+            var_ids: ids_copy,
+            values: vals_copy,
+            entered: false
+        };
+    }
+
+    $mtd: contains(var_id: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.var_ids.len()) {
+            $if ($cslf.var_ids[i] == var_id) {
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.var_ids.len();
+    }
+
+    $mtd: enter() -> Result[bool, RoutinesError] {
+        $if ($cslf.entered) {
+            $ret Result[bool, RoutinesError]::Err(RoutinesError::ERR_RTN_ATTACH_CONTRACT_VIOLATION);
+        }
+        $cslf.entered <- true;
+        $ret Result[bool, RoutinesError]::Ok(true);
+    }
+
+    $mtd: exit() -> void {
+        $cslf.entered <- false;
+    }
+
+    $mtd: set_raw(var_id: uint64, val: int64) -> ContextToken {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.var_ids.len()) {
+            $if ($cslf.var_ids[i] == var_id) {
+                $var: int64 prev <- $cslf.values[i];
+                $cslf.values[i] <- val;
+                $ret ContextToken {
+                    context_id: $cslf.context_id,
+                    var_id: var_id,
+                    was_missing_flag: false,
+                    old_value: prev,
+                    used: false
+                };
+            }
+            i <- i + 1;
+        }
+        $cslf.var_ids.push(var_id);
+        $cslf.values.push(val);
+        $ret ContextToken {
+            context_id: $cslf.context_id,
+            var_id: var_id,
+            was_missing_flag: true,
+            old_value: 0,
+            used: false
+        };
+    }
+
+    $mtd: reset_raw(tok: &mut ContextToken) -> Result[bool, RoutinesError] {
+        $if (tok.used || tok.context_id != $cslf.context_id) {
+            $ret Result[bool, RoutinesError]::Err(RoutinesError::ERR_RTN_ATTACH_CONTRACT_VIOLATION);
+        }
+        tok.used <- true;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.var_ids.len()) {
+            $if ($cslf.var_ids[i] == tok.var_id) {
+                $if (tok.was_missing_flag) {
+                    $var: uint64 last <- $cslf.var_ids.len() - 1;
+                    $if (i != last) {
+                        $cslf.var_ids[i] <- $cslf.var_ids[last];
+                        $cslf.values[i] <- $cslf.values[last];
+                    }
+                    $cslf.var_ids.pop();
+                    $cslf.values.pop();
+                } $else {
+                    $cslf.values[i] <- tok.old_value;
+                }
+                $ret Result[bool, RoutinesError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, RoutinesError]::Err(RoutinesError::ERR_RTN_POOL_NOT_FOUND);
+    }
+}
+
+$struct: ContextVar {
+    uint64 var_id;
+    str    name;
+    bool   has_default;
+    int64  default_val;
+}
+
+$impl: ContextVar {
+    $fn: new(var_id: uint64, name: str, has_default: bool, default_val: int64) -> ContextVar {
+        $ret ContextVar {
+            var_id: var_id,
+            name: name,
+            has_default: has_default,
+            default_val: default_val
+        };
+    }
+
+    $mtd: get(ctx: ExecutionContext) -> Result[int64, RoutinesError] {
+        $var: uint64 i <- 0;
+        $while (i < ctx.var_ids.len()) {
+            $if (ctx.var_ids[i] == $cslf.var_id) {
+                $ret Result[int64, RoutinesError]::Ok(ctx.values[i]);
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.has_default) {
+            $ret Result[int64, RoutinesError]::Ok($cslf.default_val);
+        }
+        $ret Result[int64, RoutinesError]::Err(RoutinesError::ERR_RTN_POOL_NOT_FOUND);
+    }
+
+    $mtd: set(ctx: &mut ExecutionContext, value: int64) -> ContextToken {
+        $ret ctx.set_raw($cslf.var_id, value);
+    }
+
+    $mtd: reset(ctx: &mut ExecutionContext, tok: &mut ContextToken) -> Result[bool, RoutinesError] {
+        $if (tok.var_id != $cslf.var_id) {
+            $ret Result[bool, RoutinesError]::Err(RoutinesError::ERR_RTN_ATTACH_CONTRACT_VIOLATION);
+        }
+        $ret ctx.reset_raw(tok);
+    }
+}
+
+$fn: routines_async_context_smoke_test() -> bool {
+    $var: TaskGroup tg <- TaskGroup::new(1, true);
+    $var: RoutineHandle h1 <- tg.spawn(10, RoutineScale::LanguageRoutine);
+    $var: RoutineHandle h2 <- tg.spawn(11, RoutineScale::MicroRoutine);
+    tg.complete_child(10, 42, false);
+    tg.complete_child(11, 84, false);
+    $var: bool tg_ok <- tg.join_all().unwrap() == 2 && h1.id == 10 && h2.id == 11;
+
+    $var: AsyncScope sc <- AsyncScope::new(5, 1000000);
+    $var: bool sc_enter <- sc.enter_task().is_ok() && !sc.is_drained();
+    sc.exit_task();
+    $var: bool sc_done <- sc.is_drained();
+
+    $var: ExecutionContext ctx <- ExecutionContext::new(1);
+    $var: ContextVar cv <- ContextVar::new(100, "req_id", true, -1);
+    $var: bool def_ok <- cv.get(ctx).unwrap() == -1;
+    $var: ContextToken tok <- cv.set(&mut ctx, 777);
+    $var: bool set_ok <- cv.get(ctx).unwrap() == 777 && tok.was_missing();
+    $var: bool rst_ok <- cv.reset(&mut ctx, &mut tok).is_ok() && cv.get(ctx).unwrap() == -1;
+    $var: bool dbl_rst_err <- cv.reset(&mut ctx, &mut tok).is_err();
+
+    $ret tg_ok && sc_enter && sc_done && def_ok && set_ok && rst_ok && dbl_rst_err;
+}
+
+$export: $all;

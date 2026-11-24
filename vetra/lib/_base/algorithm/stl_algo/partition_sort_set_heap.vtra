@@ -1,0 +1,832 @@
+$lang: 6;
+# ============================================================================
+# VETRA STL PARTITION, SORT, BINARY SEARCH, SET & HEAP ALGORITHMS
+# (stl_algo/partition_sort_set_heap.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§22, §41.3, §41.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: StlPartitionPair[T] {
+    $list[T] truthy;
+    $list[T] falsy;
+}
+
+$struct: StlIndexRange {
+    uint64 lo;
+    uint64 hi;
+}
+
+$struct: StlMinMaxIdx {
+    uint64 min_idx;
+    uint64 max_idx;
+}
+
+$fn: _pssh_swap[T](xs: &mut $list[T], i: uint64, j: uint64) -> void {
+    $if (i != j) {
+        $var: T tmp <- xs[i];
+        xs[i] <- xs[j];
+        xs[j] <- tmp;
+    }
+}
+
+$fn: _pssh_insertion_sort_range[T](xs: &mut $list[T], lo: uint64, hi: uint64) -> void {
+    $if (hi <= lo + 1) { $ret; }
+    $var: uint64 i <- lo + 1;
+    $while (i < hi) {
+        $var: T key <- xs[i];
+        $var: uint64 j <- i;
+        $while (j > lo && key < xs[j - 1]) {
+            xs[j] <- xs[j - 1];
+            j <- j - 1;
+        }
+        xs[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _pssh_sift_down_range[T](xs: &mut $list[T], base: uint64, count: uint64, root_in: uint64) -> void {
+    $var: uint64 root <- root_in;
+    $var: T val <- xs[base + root];
+    $var: uint64 half <- count >> 1;
+    $while (root < half) {
+        $var: uint64 child <- (root << 1) + 1;
+        $var: uint64 right <- child + 1;
+        $if (right < count && xs[base + child] < xs[base + right]) {
+            child <- right;
+        }
+        $if (val < xs[base + child]) {
+            xs[base + root] <- xs[base + child];
+            root <- child;
+        } $else {
+            $break;
+        }
+    }
+    xs[base + root] <- val;
+}
+
+$fn: _pssh_heapsort_range[T](xs: &mut $list[T], lo: uint64, hi: uint64) -> void {
+    $if (hi <= lo + 1) { $ret; }
+    $var: uint64 n <- hi - lo;
+    $var: uint64 i <- n >> 1;
+    $while (i > 0) {
+        i <- i - 1;
+        _pssh_sift_down_range[T](xs, lo, n, i);
+    }
+    $var: uint64 end_k <- n;
+    $while (end_k > 1) {
+        end_k <- end_k - 1;
+        _pssh_swap[T](xs, lo, lo + end_k);
+        _pssh_sift_down_range[T](xs, lo, end_k, 0);
+        $if ((end_k % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: _pssh_median3_pivot[T](xs: &mut $list[T], lo: uint64, hi: uint64) -> T {
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 last <- hi - 1;
+    $if (xs[mid] < xs[lo]) { _pssh_swap[T](xs, lo, mid); }
+    $if (xs[last] < xs[lo]) { _pssh_swap[T](xs, lo, last); }
+    $if (xs[last] < xs[mid]) { _pssh_swap[T](xs, mid, last); }
+    $ret xs[mid];
+}
+
+$fn: _pssh_introsort_rec[T](xs: &mut $list[T], lo: uint64, hi: uint64, depth_lim: uint64) -> void {
+    $var: uint64 cur_lo <- lo;
+    $var: uint64 cur_hi <- hi;
+    $var: uint64 rem_depth <- depth_lim;
+    $while (cur_hi > cur_lo + 16) {
+        $if (rem_depth == 0) {
+            _pssh_heapsort_range[T](xs, cur_lo, cur_hi);
+            $ret;
+        }
+        rem_depth <- rem_depth - 1;
+        $var: T pivot <- _pssh_median3_pivot[T](xs, cur_lo, cur_hi);
+        $var: uint64 i <- cur_lo;
+        $var: uint64 j <- cur_hi - 1;
+        $while (true) {
+            $while (xs[i] < pivot) { i <- i + 1; }
+            $while (pivot < xs[j]) { j <- j - 1; }
+            $if (i >= j) { $break; }
+            _pssh_swap[T](xs, i, j);
+            i <- i + 1;
+            j <- j - 1;
+        }
+        $var: uint64 split <- j + 1;
+        $if (split - cur_lo < cur_hi - split) {
+            _pssh_introsort_rec[T](xs, cur_lo, split, rem_depth);
+            cur_lo <- split;
+        } $else {
+            _pssh_introsort_rec[T](xs, split, cur_hi, rem_depth);
+            cur_hi <- split;
+        }
+        $if ((rem_depth % 8) == 0) { $yield; }
+    }
+    _pssh_insertion_sort_range[T](xs, cur_lo, cur_hi);
+}
+
+$fn: _pssh_merge_buf[T](xs: &mut $list[T], buf: &mut $list[T], lo: uint64, mid: uint64, hi: uint64) -> void {
+    $var: uint64 i <- lo;
+    $var: uint64 j <- mid;
+    $var: uint64 k <- lo;
+    $while (i < mid && j < hi) {
+        $if (xs[j] < xs[i]) {
+            buf[k] <- xs[j];
+            j <- j + 1;
+        } $else {
+            buf[k] <- xs[i];
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    $while (i < mid) {
+        buf[k] <- xs[i];
+        i <- i + 1;
+        k <- k + 1;
+    }
+    $while (j < hi) {
+        buf[k] <- xs[j];
+        j <- j + 1;
+        k <- k + 1;
+    }
+    $var: uint64 c <- lo;
+    $while (c < hi) {
+        xs[c] <- buf[c];
+        c <- c + 1;
+    }
+}
+
+$fn: _pssh_floor_log2(n: uint64) -> uint64 {
+    $var: uint64 lg <- 0;
+    $var: uint64 v <- n;
+    $while (v > 1) {
+        v <- v >> 1;
+        lg <- lg + 1;
+    }
+    $ret lg;
+}
+
+$fn: is_partitioned[T](xs: &$list[T], pred: $fn(T) -> bool) -> bool {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n && pred(xs[i])) {
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $while (i < n) {
+        $if (pred(xs[i])) {
+            $ret false;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret true;
+}
+
+$fn: stl_partition[T](xs: &mut $list[T], pred: $fn(T) -> bool) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 w <- 0;
+    $while (w < n && pred(xs[w])) {
+        w <- w + 1;
+    }
+    $if (w == n) { $ret n; }
+    $var: uint64 r <- w + 1;
+    $while (r < n) {
+        $if (pred(xs[r])) {
+            _pssh_swap[T](xs, w, r);
+            w <- w + 1;
+        }
+        r <- r + 1;
+        $if ((r % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret w;
+}
+
+$fn: stable_partition[T](xs: &mut $list[T], pred: $fn(T) -> bool) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: $list[T] truthy <- [];
+    $var: $list[T] falsy <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(xs[i])) {
+            truthy.push(xs[i]);
+        } $else {
+            falsy.push(xs[i]);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: uint64 part_idx <- truthy.len();
+    $var: uint64 j <- 0;
+    $while (j < part_idx) {
+        xs[j] <- truthy[j];
+        j <- j + 1;
+    }
+    $var: uint64 k <- 0;
+    $while (k < falsy.len()) {
+        xs[part_idx + k] <- falsy[k];
+        k <- k + 1;
+    }
+    $ret part_idx;
+}
+
+$fn: partition_copy[T](src: &$list[T], pred: $fn(T) -> bool) -> StlPartitionPair[T] {
+    $var: $list[T] t_out <- [];
+    $var: $list[T] f_out <- [];
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(src[i])) {
+            t_out.push(src[i]);
+        } $else {
+            f_out.push(src[i]);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret StlPartitionPair[T] { truthy: t_out, falsy: f_out };
+}
+
+$fn: partition_point[T](xs: &$list[T], pred: $fn(T) -> bool) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (pred(xs[mid])) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: stl_sort[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 depth <- 2 * _pssh_floor_log2(n);
+    _pssh_introsort_rec[T](xs, 0, n, depth);
+}
+
+$fn: stl_stable_sort[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $if (n <= 16) {
+        _pssh_insertion_sort_range[T](xs, 0, n);
+        $ret;
+    }
+    $var: $list[T] buf <- [];
+    $var: uint64 z <- 0;
+    $while (z < n) {
+        buf.push(xs[z]);
+        z <- z + 1;
+    }
+    $var: uint64 run_sz <- 16;
+    $var: uint64 pos <- 0;
+    $while (pos < n) {
+        $var: uint64 end_p <- algo_min_u64(pos + run_sz, n);
+        _pssh_insertion_sort_range[T](xs, pos, end_p);
+        pos <- end_p;
+    }
+    $var: uint64 width <- run_sz;
+    $while (width < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- algo_min_u64(lo + width, n);
+            $var: uint64 hi <- algo_min_u64(lo + (width << 1), n);
+            $if (mid < hi && xs[mid] < xs[mid - 1]) {
+                _pssh_merge_buf[T](xs, &mut buf, lo, mid, hi);
+            }
+            lo <- lo + (width << 1);
+        }
+        width <- width << 1;
+        $yield;
+    }
+}
+
+$fn: partial_sort[T](xs: &mut $list[T], k: uint64) -> void {
+    $var: uint64 n <- xs.len();
+    $var: uint64 lim <- algo_min_u64(k, n);
+    $if (lim == 0) { $ret; }
+    # Build binary max-heap over [0..lim)
+    $var: uint64 i <- lim >> 1;
+    $while (i > 0) {
+        i <- i - 1;
+        _pssh_sift_down_range[T](xs, 0, lim, i);
+    }
+    # Stream remaining [lim..n), replacing max when smaller item arrives
+    $var: uint64 r <- lim;
+    $while (r < n) {
+        $if (xs[r] < xs[0]) {
+            _pssh_swap[T](xs, 0, r);
+            _pssh_sift_down_range[T](xs, 0, lim, 0);
+        }
+        r <- r + 1;
+        $if ((r % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    # Sort the smallest k elements via heap pop
+    $var: uint64 end_k <- lim;
+    $while (end_k > 1) {
+        end_k <- end_k - 1;
+        _pssh_swap[T](xs, 0, end_k);
+        _pssh_sift_down_range[T](xs, 0, end_k, 0);
+    }
+}
+
+$fn: partial_sort_copy[T](src: &$list[T], k: uint64) -> $list[T] {
+    $var: uint64 n <- src.len();
+    $var: uint64 lim <- algo_min_u64(k, n);
+    $var: $list[T] out <- [];
+    $if (lim == 0) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        out.push(src[i]);
+        i <- i + 1;
+    }
+    $var: uint64 h <- lim >> 1;
+    $while (h > 0) {
+        h <- h - 1;
+        _pssh_sift_down_range[T](&mut out, 0, lim, h);
+    }
+    $var: uint64 r <- lim;
+    $while (r < n) {
+        $if (src[r] < out[0]) {
+            out[0] <- src[r];
+            _pssh_sift_down_range[T](&mut out, 0, lim, 0);
+        }
+        r <- r + 1;
+        $if ((r % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: uint64 end_k <- lim;
+    $while (end_k > 1) {
+        end_k <- end_k - 1;
+        _pssh_swap[T](&mut out, 0, end_k);
+        _pssh_sift_down_range[T](&mut out, 0, end_k, 0);
+    }
+    $ret out;
+}
+
+$fn: nth_element[T](xs: &mut $list[T], nth: uint64) -> Result[void, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (nth >= n) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $var: uint64 depth <- 2 * _pssh_floor_log2(n) + 2;
+    $while (hi > lo + 16) {
+        $if (depth == 0) {
+            _pssh_heapsort_range[T](xs, lo, hi);
+            $ret Result[void, AlgoError]::Ok(void);
+        }
+        depth <- depth - 1;
+        $var: T pivot <- _pssh_median3_pivot[T](xs, lo, hi);
+        $var: uint64 i <- lo;
+        $var: uint64 j <- hi - 1;
+        $while (true) {
+            $while (xs[i] < pivot) { i <- i + 1; }
+            $while (pivot < xs[j]) { j <- j - 1; }
+            $if (i >= j) { $break; }
+            _pssh_swap[T](xs, i, j);
+            i <- i + 1;
+            j <- j - 1;
+        }
+        $var: uint64 split <- j + 1;
+        $if (nth < split) {
+            hi <- split;
+        } $else {
+            lo <- split;
+        }
+    }
+    _pssh_insertion_sort_range[T](xs, lo, hi);
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: is_sorted_until[T](xs: &$list[T]) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret n; }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (xs[i] < xs[i - 1]) {
+            $ret i;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret n;
+}
+
+$fn: stl_is_sorted[T](xs: &$list[T]) -> bool {
+    $ret is_sorted_until[T](xs) == xs.len();
+}
+
+$fn: stl_lower_bound[T](xs: &$list[T], val: T) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (xs[mid] < val) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: stl_upper_bound[T](xs: &$list[T], val: T) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (!(val < xs[mid])) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: stl_equal_range[T](xs: &$list[T], val: T) -> StlIndexRange {
+    $var: uint64 lo <- stl_lower_bound[T](xs, val);
+    $var: uint64 hi <- stl_upper_bound[T](xs, val);
+    $ret StlIndexRange { lo: lo, hi: hi };
+}
+
+$fn: stl_binary_search[T](xs: &$list[T], val: T) -> bool {
+    $var: uint64 idx <- stl_lower_bound[T](xs, val);
+    $ret idx < xs.len() && !(val < xs[idx]);
+}
+
+$fn: stl_merge[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: $list[T] out <- [];
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $var: uint64 iters <- 0;
+    $while (ia < na && ib < nb) {
+        $if (b[ib] < a[ia]) {
+            out.push(b[ib]);
+            ib <- ib + 1;
+        } $else {
+            out.push(a[ia]);
+            ia <- ia + 1;
+        }
+        iters <- iters + 1;
+        $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $while (ia < na) { out.push(a[ia]); ia <- ia + 1; }
+    $while (ib < nb) { out.push(b[ib]); ib <- ib + 1; }
+    $ret out;
+}
+
+$fn: inplace_merge[T](xs: &mut $list[T], mid: uint64) -> Result[void, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (mid > n) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $if (mid == 0 || mid == n || !(xs[mid] < xs[mid - 1])) {
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+    $var: $list[T] buf <- [];
+    $var: uint64 z <- 0;
+    $while (z < n) {
+        buf.push(xs[z]);
+        z <- z + 1;
+    }
+    _pssh_merge_buf[T](xs, &mut buf, 0, mid, n);
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: includes[T](superset: &$list[T], subset: &$list[T]) -> bool {
+    $var: uint64 na <- superset.len();
+    $var: uint64 nb <- subset.len();
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $while (ib < nb) {
+        $if (ia == na || subset[ib] < superset[ia]) {
+            $ret false;
+        }
+        $if (!(superset[ia] < subset[ib])) {
+            ib <- ib + 1;
+        }
+        ia <- ia + 1;
+        $if ((ia % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret true;
+}
+
+$fn: set_union[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: $list[T] out <- [];
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $while (ia < na && ib < nb) {
+        $if (a[ia] < b[ib]) {
+            out.push(a[ia]);
+            ia <- ia + 1;
+        } $elif (b[ib] < a[ia]) {
+            out.push(b[ib]);
+            ib <- ib + 1;
+        } $else {
+            out.push(a[ia]);
+            ia <- ia + 1;
+            ib <- ib + 1;
+        }
+    }
+    $while (ia < na) { out.push(a[ia]); ia <- ia + 1; }
+    $while (ib < nb) { out.push(b[ib]); ib <- ib + 1; }
+    $ret out;
+}
+
+$fn: set_intersection[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: $list[T] out <- [];
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $while (ia < na && ib < nb) {
+        $if (a[ia] < b[ib]) {
+            ia <- ia + 1;
+        } $elif (b[ib] < a[ia]) {
+            ib <- ib + 1;
+        } $else {
+            out.push(a[ia]);
+            ia <- ia + 1;
+            ib <- ib + 1;
+        }
+    }
+    $ret out;
+}
+
+$fn: set_difference[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: $list[T] out <- [];
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $while (ia < na) {
+        $if (ib == nb) {
+            out.push(a[ia]);
+            ia <- ia + 1;
+        } $elif (a[ia] < b[ib]) {
+            out.push(a[ia]);
+            ia <- ia + 1;
+        } $elif (b[ib] < a[ia]) {
+            ib <- ib + 1;
+        } $else {
+            ia <- ia + 1;
+            ib <- ib + 1;
+        }
+    }
+    $ret out;
+}
+
+$fn: set_symmetric_difference[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: $list[T] out <- [];
+    $var: uint64 ia <- 0;
+    $var: uint64 ib <- 0;
+    $while (ia < na && ib < nb) {
+        $if (a[ia] < b[ib]) {
+            out.push(a[ia]);
+            ia <- ia + 1;
+        } $elif (b[ib] < a[ia]) {
+            out.push(b[ib]);
+            ib <- ib + 1;
+        } $else {
+            ia <- ia + 1;
+            ib <- ib + 1;
+        }
+    }
+    $while (ia < na) { out.push(a[ia]); ia <- ia + 1; }
+    $while (ib < nb) { out.push(b[ib]); ib <- ib + 1; }
+    $ret out;
+}
+
+$fn: make_heap[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 i <- n >> 1;
+    $while (i > 0) {
+        i <- i - 1;
+        _pssh_sift_down_range[T](xs, 0, n, i);
+    }
+}
+
+$fn: push_heap[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 idx <- n - 1;
+    $var: T item <- xs[idx];
+    $while (idx > 0) {
+        $var: uint64 parent <- (idx - 1) >> 1;
+        $if (xs[parent] < item) {
+            xs[idx] <- xs[parent];
+            idx <- parent;
+        } $else {
+            $break;
+        }
+    }
+    xs[idx] <- item;
+}
+
+$fn: pop_heap[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    _pssh_swap[T](xs, 0, n - 1);
+    _pssh_sift_down_range[T](xs, 0, n - 1, 0);
+}
+
+$fn: sort_heap[T](xs: &mut $list[T]) -> void {
+    $var: uint64 end_k <- xs.len();
+    $while (end_k > 1) {
+        end_k <- end_k - 1;
+        _pssh_swap[T](xs, 0, end_k);
+        _pssh_sift_down_range[T](xs, 0, end_k, 0);
+        $if ((end_k % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: is_heap_until[T](xs: &$list[T]) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 child <- 1;
+    $while (child < n) {
+        $var: uint64 parent <- (child - 1) >> 1;
+        $if (xs[parent] < xs[child]) {
+            $ret child;
+        }
+        child <- child + 1;
+        $if ((child % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret n;
+}
+
+$fn: is_heap[T](xs: &$list[T]) -> bool {
+    $ret is_heap_until[T](xs) == xs.len();
+}
+
+$fn: min_element[T](xs: &$list[T]) -> Option[uint64] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret Option[uint64]::None; }
+    $var: uint64 best <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (xs[i] < xs[best]) {
+            best <- i;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::Some(best);
+}
+
+$fn: max_element[T](xs: &$list[T]) -> Option[uint64] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret Option[uint64]::None; }
+    $var: uint64 best <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (xs[best] < xs[i]) {
+            best <- i;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[uint64]::Some(best);
+}
+
+$fn: minmax_element[T](xs: &$list[T]) -> Option[StlMinMaxIdx] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret Option[StlMinMaxIdx]::None; }
+    $var: uint64 mn <- 0;
+    $var: uint64 mx <- 0;
+    $var: uint64 i <- 1;
+    $if ((n & 1) == 0) {
+        $if (xs[1] < xs[0]) {
+            mn <- 1;
+        } $else {
+            mx <- 1;
+        }
+        i <- 2;
+    }
+    # Pairwise 3 comparisons per 2 elements; keeps FIRST min and LAST max per C++ STL
+    $while (i + 1 < n) {
+        $var: uint64 a <- i;
+        $var: uint64 b <- i + 1;
+        $if (xs[b] < xs[a]) {
+            $if (xs[b] < xs[mn]) { mn <- b; }
+            $if (!(xs[a] < xs[mx])) { mx <- a; }
+        } $else {
+            $if (xs[a] < xs[mn]) { mn <- a; }
+            $if (!(xs[b] < xs[mx])) { mx <- b; }
+        }
+        i <- i + 2;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Option[StlMinMaxIdx]::Some(StlMinMaxIdx { min_idx: mn, max_idx: mx });
+}
+
+$fn: try_clamp[T](val: T, lo: T, hi: T) -> Result[T, IterError] {
+    $if (hi < lo) {
+        $ret Result[T, IterError]::Err(IterError::ERR_ITER_CLAMP_BOUNDS);
+    }
+    $if (val < lo) { $ret Result[T, IterError]::Ok(lo); }
+    $if (hi < val) { $ret Result[T, IterError]::Ok(hi); }
+    $ret Result[T, IterError]::Ok(val);
+}
+
+$fn: _pssh_is_even(x: int64) -> bool { $ret (x % 2) == 0; }
+
+$fn: stl_algo_partition_sort_set_heap_smoke_test() -> bool {
+    $var: $list[int64] pv <- [1, 2, 3, 4, 5, 6];
+    $var: uint64 sp <- stable_partition[int64](&mut pv, _pssh_is_even);
+    $var: bool ok <- (sp == 3) && is_partitioned[int64](&pv, _pssh_is_even)
+        && (pv[0] == 2) && (pv[1] == 4) && (pv[2] == 6) && (pv[3] == 1)
+        && (partition_point[int64](&pv, _pssh_is_even) == 3);
+
+    $var: $list[int64] up <- [7, 2, 9, 4, 1];
+    $var: uint64 lp <- stl_partition[int64](&mut up, _pssh_is_even);
+    $var: StlPartitionPair[int64] pcp <- partition_copy[int64](&[1, 2, 3, 4], _pssh_is_even);
+    ok <- ok && (lp == 2) && is_partitioned[int64](&up, _pssh_is_even) && (pcp.truthy.len() == 2);
+
+    $var: $list[int64] s1 <- [9, 3, 7, 1, 5, 8, 2, 6, 4, 0, 12, 11, 10, 15, 13, 14, 17, 16];
+    ok <- ok && !stl_is_sorted[int64](&s1) && (is_sorted_until[int64](&s1) == 1);
+    stl_sort[int64](&mut s1);
+    ok <- ok && stl_is_sorted[int64](&s1) && (s1[0] == 0) && (s1[17] == 17);
+
+    $var: $list[int64] s2 <- [5, 2, 8, 2, 1, 9, 3];
+    stl_stable_sort[int64](&mut s2);
+    ok <- ok && stl_is_sorted[int64](&s2) && stl_binary_search[int64](&s2, 2);
+    $var: StlIndexRange eqr <- stl_equal_range[int64](&s2, 2);
+    ok <- ok && (eqr.lo == 1) && (eqr.hi == 3) && (stl_lower_bound[int64](&s2, 4) == 4) && (stl_upper_bound[int64](&s2, 2) == 3);
+
+    $var: $list[int64] ps <- [9, 1, 8, 2, 7, 3];
+    $var: $list[int64] psc <- partial_sort_copy[int64](&ps, 3);
+    partial_sort[int64](&mut ps, 3);
+    ok <- ok && (ps[0] == 1) && (ps[1] == 2) && (ps[2] == 3) && (psc[2] == 3);
+
+    $var: $list[int64] ne <- [9, 4, 1, 7, 3, 8, 2];
+    $match: nth_element[int64](&mut ne, 3) {
+        Result[void, AlgoError]::Ok(_) => { ok <- ok && (ne[3] == 4); },
+        Result[void, AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $var: $list[int64] a <- [1, 2, 2, 4, 5];
+    $var: $list[int64] b <- [2, 3, 4, 6];
+    $var: $list[int64] mg <- stl_merge[int64](&a, &b);
+    $var: $list[int64] ipm <- [1, 4, 7, 2, 5, 8];
+    $match: inplace_merge[int64](&mut ipm, 3) {
+        Result[void, AlgoError]::Ok(_) => { ok <- ok && stl_is_sorted[int64](&ipm); },
+        Result[void, AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (mg.len() == 9) && includes[int64](&mg, &[2, 4, 6]);
+    $var: $list[int64] su <- set_union[int64](&a, &b);
+    $var: $list[int64] si <- set_intersection[int64](&a, &b);
+    $var: $list[int64] sd <- set_difference[int64](&a, &b);
+    $var: $list[int64] ssym <- set_symmetric_difference[int64](&a, &b);
+    ok <- ok && (su.len() == 7) && (si.len() == 2) && (sd.len() == 3) && (ssym.len() == 5);
+
+    $var: $list[int64] hp <- [3, 1, 6, 5, 2, 4];
+    make_heap[int64](&mut hp);
+    ok <- ok && is_heap[int64](&hp) && (hp[0] == 6);
+    hp.push(9);
+    push_heap[int64](&mut hp);
+    ok <- ok && (hp[0] == 9);
+    pop_heap[int64](&mut hp);
+    ok <- ok && (hp[hp.len() - 1] == 9);
+    hp.pop();
+    sort_heap[int64](&mut hp);
+    ok <- ok && stl_is_sorted[int64](&hp) && (is_heap_until[int64](&[10, 5, 8, 2, 99]) == 4);
+
+    $var: $list[int64] mm_arr <- [5, 1, 9, 1, 9, 3];
+    $match: min_element[int64](&mm_arr) {
+        Option[uint64]::Some(i) => { ok <- ok && (i == 1); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: max_element[int64](&mm_arr) {
+        Option[uint64]::Some(i) => { ok <- ok && (i == 2); },
+        Option[uint64]::None => { ok <- false; }
+    }
+    $match: minmax_element[int64](&mm_arr) {
+        Option[StlMinMaxIdx]::Some(mm) => { ok <- ok && (mm.min_idx == 1) && (mm.max_idx == 4); },
+        Option[StlMinMaxIdx]::None => { ok <- false; }
+    }
+
+    $match: try_clamp[int64](15, 0, 10) {
+        Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 10); },
+        Result[int64, IterError]::Err(_) => { ok <- false; }
+    }
+    $match: try_clamp[int64](5, 10, 0) {
+        Result[int64, IterError]::Ok(_) => { ok <- false; },
+        Result[int64, IterError]::Err(e) => { ok <- ok && (e == IterError::ERR_ITER_CLAMP_BOUNDS); }
+    }
+    $ret ok;
+}
+
+$export: $all;

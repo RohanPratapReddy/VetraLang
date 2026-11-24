@@ -1,0 +1,927 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYGLOT RUST slice, Iterator & itertools PARITY
+# (polyglot/rust_iter_slice.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§39.4, §39.5, §45.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$struct: RustChunksExact[T] {
+    $list[$list[T]] chunks;
+    $list[T]        remainder;
+}
+
+$struct: RustSplitPair[T] {
+    $list[T] left;
+    $list[T] right;
+}
+
+$struct: RustScanStep[St, B] {
+    St        next_state;
+    Option[B] emitted;
+}
+
+$struct: RustUnzipPair[A, B] {
+    $list[A] first;
+    $list[B] second;
+}
+
+$struct: RustCountRun[T] {
+    uint64 count;
+    T      val;
+}
+
+$enum: RustMinMaxKind : uint8 {
+    NoElements = 0,
+    OneElement = 1,
+    MinMax     = 2
+}
+
+$struct: RustMinMaxResult[T] {
+    RustMinMaxKind kind;
+    Option[T]      min_val;
+    Option[T]      max_val;
+}
+
+$enum: RustPositionKind : uint8 {
+    First  = 0,
+    Middle = 1,
+    Last   = 2,
+    Only   = 3
+}
+
+$struct: RustPositionItem[T] {
+    RustPositionKind pos;
+    T                val;
+}
+
+$struct: RustPeekable[T] {
+    $list[T] items;
+    uint64   cursor;
+}
+
+$impl: RustPeekable[T] {
+    $fn: new(items: $list[T]) -> RustPeekable[T] {
+        $ret RustPeekable[T] { items: items, cursor: 0 };
+    }
+
+    $mtd: has_next() -> bool {
+        $ret $cslf.cursor < $cslf.items.len();
+    }
+
+    $mtd: peek() -> Option[T] {
+        $if ($cslf.cursor >= $cslf.items.len()) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[$cslf.cursor]);
+    }
+
+    $mtd: next() -> Option[T] {
+        $if ($cslf.cursor >= $cslf.items.len()) { $ret Option[T]::None; }
+        $var: T out <- $cslf.items[$cslf.cursor];
+        $cslf.cursor <- $cslf.cursor + 1;
+        $ret Option[T]::Some(out);
+    }
+
+    $mtd: next_if_eq(expected: T) -> Option[T] {
+        $if ($cslf.cursor < $cslf.items.len() && $cslf.items[$cslf.cursor] == expected) {
+            $var: T out <- $cslf.items[$cslf.cursor];
+            $cslf.cursor <- $cslf.cursor + 1;
+            $ret Option[T]::Some(out);
+        }
+        $ret Option[T]::None;
+    }
+}
+
+$struct: _RustKMergeCursor {
+    uint64 list_idx;
+    uint64 elem_idx;
+}
+
+$fn: _rust_swap[T](xs: &mut $list[T], i: uint64, j: uint64) -> void {
+    $if (i != j) {
+        $var: T tmp <- xs[i];
+        xs[i] <- xs[j];
+        xs[j] <- tmp;
+    }
+}
+
+$fn: _rust_reverse_range[T](xs: &mut $list[T], lo: uint64, hi: uint64) -> void {
+    $if (hi <= lo + 1) { $ret; }
+    $var: uint64 l <- lo;
+    $var: uint64 r <- hi - 1;
+    $while (l < r) {
+        _rust_swap[T](xs, l, r);
+        l <- l + 1;
+        r <- r - 1;
+    }
+}
+
+$fn: rust_slice_binary_search_by[T](xs: &$list[T], cmp_target: $fn(T) -> AlgoOrdering) -> Result[uint64, uint64] {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $match: cmp_target(xs[mid]) {
+            AlgoOrdering::Less    => { lo <- mid + 1; },
+            AlgoOrdering::Greater => { hi <- mid; },
+            AlgoOrdering::Equal   => { $ret Result[uint64, uint64]::Ok(mid); }
+        }
+    }
+    $ret Result[uint64, uint64]::Err(lo);
+}
+
+$fn: rust_slice_sort_unstable[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: T key <- xs[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && key < xs[j - 1]) {
+            xs[j] <- xs[j - 1];
+            j <- j - 1;
+        }
+        xs[j] <- key;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: rust_slice_sort_by[T](xs: &mut $list[T], cmp: $fn(T, T) -> AlgoOrdering) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: T key <- xs[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && cmp(key, xs[j - 1]) == AlgoOrdering::Less) {
+            xs[j] <- xs[j - 1];
+            j <- j - 1;
+        }
+        xs[j] <- key;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: rust_slice_select_nth_unstable[T](xs: &mut $list[T], index: uint64) -> Result[T, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (index >= n) {
+        $ret Result[T, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo + 1 < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        _rust_swap[T](xs, mid, hi - 1);
+        $var: T pivot <- xs[hi - 1];
+        $var: uint64 store <- lo;
+        $var: uint64 k <- lo;
+        $while (k + 1 < hi) {
+            $if (xs[k] < pivot) {
+                _rust_swap[T](xs, store, k);
+                store <- store + 1;
+            }
+            k <- k + 1;
+        }
+        _rust_swap[T](xs, store, hi - 1);
+        $if (index == store) {
+            $ret Result[T, AlgoError]::Ok(xs[index]);
+        } $elif (index < store) {
+            hi <- store;
+        } $else {
+            lo <- store + 1;
+        }
+    }
+    $ret Result[T, AlgoError]::Ok(xs[index]);
+}
+
+$fn: rust_slice_partition_point[T](xs: &$list[T], pred: $fn(T) -> bool) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (pred(xs[mid])) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: rust_slice_chunks[T](xs: &$list[T], chunk_size: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (chunk_size == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[T] c <- [];
+        $var: uint64 end <- algo_min_u64(i + chunk_size, n);
+        $while (i < end) { c.push(xs[i]); i <- i + 1; }
+        out.push(c);
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: rust_slice_chunks_exact[T](xs: &$list[T], chunk_size: uint64) -> Result[RustChunksExact[T], AlgoError] {
+    $if (chunk_size == 0) {
+        $ret Result[RustChunksExact[T], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] chunks <- [];
+    $var: $list[T] rem <- [];
+    $var: uint64 n <- xs.len();
+    $var: uint64 full_end <- (n / chunk_size) * chunk_size;
+    $var: uint64 i <- 0;
+    $while (i < full_end) {
+        $var: $list[T] c <- [];
+        $var: uint64 j <- 0;
+        $while (j < chunk_size) { c.push(xs[i + j]); j <- j + 1; }
+        chunks.push(c);
+        i <- i + chunk_size;
+    }
+    $while (i < n) {
+        rem.push(xs[i]);
+        i <- i + 1;
+    }
+    $ret Result[RustChunksExact[T], AlgoError]::Ok(RustChunksExact[T] { chunks: chunks, remainder: rem });
+}
+
+$fn: rust_slice_rchunks[T](xs: &$list[T], chunk_size: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (chunk_size == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 end <- xs.len();
+    $while (end > 0) {
+        $var: uint64 start <- 0;
+        $if (end > chunk_size) { start <- end - chunk_size; }
+        $var: $list[T] c <- [];
+        $var: uint64 k <- start;
+        $while (k < end) { c.push(xs[k]); k <- k + 1; }
+        out.push(c);
+        end <- start;
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: rust_slice_windows[T](xs: &$list[T], win_size: uint64) -> Result[$list[$list[T]], AlgoError] {
+    $if (win_size == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (win_size > n) {
+        $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+    }
+    $var: uint64 lim <- (n - win_size) + 1;
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $var: $list[T] w <- [];
+        $var: uint64 j <- 0;
+        $while (j < win_size) { w.push(xs[i + j]); j <- j + 1; }
+        out.push(w);
+        i <- i + 1;
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: rust_slice_split_at[T](xs: &$list[T], mid: uint64) -> Result[RustSplitPair[T], AlgoError] {
+    $if (mid > xs.len()) {
+        $ret Result[RustSplitPair[T], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: $list[T] l <- [];
+    $var: $list[T] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < mid) { l.push(xs[i]); i <- i + 1; }
+    $while (i < xs.len()) { r.push(xs[i]); i <- i + 1; }
+    $ret Result[RustSplitPair[T], AlgoError]::Ok(RustSplitPair[T] { left: l, right: r });
+}
+
+$fn: rust_slice_dedup[T](xs: &mut $list[T]) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 w <- 1;
+    $var: uint64 r <- 1;
+    $while (r < n) {
+        $if (xs[r] != xs[w - 1]) {
+            xs[w] <- xs[r];
+            w <- w + 1;
+        }
+        r <- r + 1;
+    }
+    $while (xs.len() > w) { xs.pop(); }
+}
+
+$fn: rust_slice_rotate_left[T](xs: &mut $list[T], mid: uint64) -> Result[void, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (mid > n) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $if (mid == 0 || mid == n) { $ret Result[void, AlgoError]::Ok(void); }
+    _rust_reverse_range[T](xs, 0, mid);
+    _rust_reverse_range[T](xs, mid, n);
+    _rust_reverse_range[T](xs, 0, n);
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: rust_slice_rotate_right[T](xs: &mut $list[T], k: uint64) -> Result[void, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (k > n) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $ret rust_slice_rotate_left[T](xs, n - k);
+}
+
+$fn: rust_slice_fill[T](xs: &mut $list[T], val: T) -> void {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { xs[i] <- val; i <- i + 1; }
+}
+
+$fn: rust_slice_swap_with_slice[T](a: &mut $list[T], b: &mut $list[T]) -> Result[void, AlgoError] {
+    $if (a.len() != b.len()) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: T tmp <- a[i];
+        a[i] <- b[i];
+        b[i] <- tmp;
+        i <- i + 1;
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: rust_iter_map[T, U](xs: &$list[T], f: $fn(T) -> U) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push(f(xs[i])); i <- i + 1; }
+    $ret out;
+}
+
+$fn: rust_iter_filter[T](xs: &$list[T], pred: $fn(T) -> bool) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (pred(xs[i])) { out.push(xs[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: rust_iter_filter_map[T, U](xs: &$list[T], f: $fn(T) -> Option[U]) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $match: f(xs[i]) {
+            Option[U]::Some(u) => { out.push(u); },
+            Option[U]::None => {}
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: rust_iter_flat_map[T, U](xs: &$list[T], f: $fn(T) -> $list[U]) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: $list[U] sub <- f(xs[i]);
+        $var: uint64 j <- 0;
+        $while (j < sub.len()) { out.push(sub[j]); j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: rust_iter_fold[T, B](xs: &$list[T], init: B, f: $fn(B, T) -> B) -> B {
+    $var: B acc <- init;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { acc <- f(acc, xs[i]); i <- i + 1; }
+    $ret acc;
+}
+
+$fn: rust_iter_try_fold[T, B, E](xs: &$list[T], init: B, f: $fn(B, T) -> Result[B, E]) -> Result[B, E] {
+    $var: B acc <- init;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $match: f(acc, xs[i]) {
+            Result[B, E]::Ok(nxt) => { acc <- nxt; },
+            Result[B, E]::Err(e) => { $ret Result[B, E]::Err(e); }
+        }
+        i <- i + 1;
+    }
+    $ret Result[B, E]::Ok(acc);
+}
+
+$fn: rust_iter_scan[T, St, B](xs: &$list[T], init_state: St, f: $fn(St, T) -> RustScanStep[St, B]) -> $list[B] {
+    $var: $list[B] out <- [];
+    $var: St state <- init_state;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: RustScanStep[St, B] step <- f(state, xs[i]);
+        state <- step.next_state;
+        $match: step.emitted {
+            Option[B]::Some(v) => { out.push(v); },
+            Option[B]::None => { $break; }
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: rust_iter_zip[A, B](a: &$list[A], b: &$list[B]) -> $list[$tuple[A, B]] {
+    $var: $list[$tuple[A, B]] out <- [];
+    $var: uint64 lim <- algo_min_u64(a.len(), b.len());
+    $var: uint64 i <- 0;
+    $while (i < lim) { out.push((a[i], b[i])); i <- i + 1; }
+    $ret out;
+}
+
+$fn: rust_iter_chain[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { out.push(a[i]); i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j < b.len()) { out.push(b[j]); j <- j + 1; }
+    $ret out;
+}
+
+$fn: rust_iter_enumerate[T](xs: &$list[T]) -> $list[$tuple[uint64, T]] {
+    $var: $list[$tuple[uint64, T]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push((i, xs[i])); i <- i + 1; }
+    $ret out;
+}
+
+$fn: rust_iter_skip_while[T](xs: &$list[T], pred: $fn(T) -> bool) -> $list[T] {
+    $var: uint64 i <- 0;
+    $while (i < xs.len() && pred(xs[i])) { i <- i + 1; }
+    $var: $list[T] out <- [];
+    $while (i < xs.len()) { out.push(xs[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: rust_iter_take_while[T](xs: &$list[T], pred: $fn(T) -> bool) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len() && pred(xs[i])) { out.push(xs[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: rust_iter_step_by[T](xs: &$list[T], step: uint64) -> Result[$list[T], AlgoError] {
+    $if (step == 0) {
+        $ret Result[$list[T], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { out.push(xs[i]); i <- i + step; }
+    $ret Result[$list[T], AlgoError]::Ok(out);
+}
+
+$fn: rust_iter_peekable[T](xs: &$list[T]) -> RustPeekable[T] {
+    $var: $list[T] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { buf.push(xs[i]); i <- i + 1; }
+    $ret RustPeekable[T]::new(buf);
+}
+
+$fn: rust_iter_partition[T](xs: &$list[T], pred: $fn(T) -> bool) -> RustSplitPair[T] {
+    $var: $list[T] tr <- [];
+    $var: $list[T] fl <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (pred(xs[i])) { tr.push(xs[i]); } $else { fl.push(xs[i]); }
+        i <- i + 1;
+    }
+    $ret RustSplitPair[T] { left: tr, right: fl };
+}
+
+$fn: rust_iter_unzip[A, B](pairs: &$list[$tuple[A, B]]) -> RustUnzipPair[A, B] {
+    $var: $list[A] fa <- [];
+    $var: $list[B] sb <- [];
+    $var: uint64 i <- 0;
+    $while (i < pairs.len()) {
+        fa.push(pairs[i].0);
+        sb.push(pairs[i].1);
+        i <- i + 1;
+    }
+    $ret RustUnzipPair[A, B] { first: fa, second: sb };
+}
+
+$fn: rust_itertools_interleave[T](a: &$list[T], b: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $var: uint64 lim <- algo_min_u64(na, nb);
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        out.push(a[i]);
+        out.push(b[i]);
+        i <- i + 1;
+    }
+    $while (i < na) { out.push(a[i]); i <- i + 1; }
+    $while (i < nb) { out.push(b[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: rust_itertools_intersperse[T](xs: &$list[T], sep: T) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (i > 0) { out.push(sep); }
+        out.push(xs[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _rust_kmerge_sift_down[T](heap: &mut $list[_RustKMergeCursor], lists: &$list[$list[T]], root_in: uint64) -> void {
+    $var: uint64 n <- heap.len();
+    $var: uint64 root <- root_in;
+    $var: _RustKMergeCursor item <- heap[root];
+    $var: T item_val <- lists[item.list_idx][item.elem_idx];
+    $var: uint64 half <- n >> 1;
+    $while (root < half) {
+        $var: uint64 child <- (root << 1) + 1;
+        $var: uint64 right <- child + 1;
+        $if (right < n) {
+            $var: _RustKMergeCursor rc <- heap[right];
+            $var: _RustKMergeCursor cc <- heap[child];
+            $if (lists[rc.list_idx][rc.elem_idx] < lists[cc.list_idx][cc.elem_idx]) {
+                child <- right;
+            }
+        }
+        $var: _RustKMergeCursor best <- heap[child];
+        $if (lists[best.list_idx][best.elem_idx] < item_val) {
+            heap[root] <- best;
+            root <- child;
+        } $else {
+            $break;
+        }
+    }
+    heap[root] <- item;
+}
+
+$fn: rust_itertools_kmerge[T](lists: &$list[$list[T]]) -> $list[T] {
+    # Binary min-heap k-way merge in O(N log k)
+    $var: $list[_RustKMergeCursor] heap <- [];
+    $var: uint64 k <- 0;
+    $while (k < lists.len()) {
+        $if (lists[k].len() > 0) {
+            heap.push(_RustKMergeCursor { list_idx: k, elem_idx: 0 });
+        }
+        k <- k + 1;
+    }
+    $var: uint64 hlen <- heap.len();
+    $if (hlen > 1) {
+        $var: uint64 h <- hlen >> 1;
+        $while (h > 0) {
+            h <- h - 1;
+            _rust_kmerge_sift_down[T](&mut heap, lists, h);
+        }
+    }
+    $var: $list[T] out <- [];
+    $while (heap.len() > 0) {
+        $var: _RustKMergeCursor top <- heap[0];
+        out.push(lists[top.list_idx][top.elem_idx]);
+        $var: uint64 next_elem <- top.elem_idx + 1;
+        $if (next_elem < lists[top.list_idx].len()) {
+            heap[0] <- _RustKMergeCursor { list_idx: top.list_idx, elem_idx: next_elem };
+            _rust_kmerge_sift_down[T](&mut heap, lists, 0);
+        } $else {
+            $var: uint64 last <- heap.len() - 1;
+            $if (last > 0) {
+                heap[0] <- heap[last];
+                heap.pop();
+                _rust_kmerge_sift_down[T](&mut heap, lists, 0);
+            } $else {
+                heap.pop();
+            }
+        }
+        $if ((out.len() % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: rust_itertools_dedup_with_count[T](xs: &$list[T]) -> $list[RustCountRun[T]] {
+    $var: $list[RustCountRun[T]] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret out; }
+    $var: T cur <- xs[0];
+    $var: uint64 cnt <- 1;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (xs[i] == cur) {
+            cnt <- cnt + 1;
+        } $else {
+            out.push(RustCountRun[T] { count: cnt, val: cur });
+            cur <- xs[i];
+            cnt <- 1;
+        }
+        i <- i + 1;
+    }
+    out.push(RustCountRun[T] { count: cnt, val: cur });
+    $ret out;
+}
+
+$fn: rust_itertools_unique_counts[T](xs: &$list[T]) -> $list[RustCountRun[T]] {
+    $var: $list[RustCountRun[T]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < out.len()) {
+            $if (out[j].val == xs[i]) {
+                out[j].count <- out[j].count + 1;
+                found <- true;
+                $break;
+            }
+            j <- j + 1;
+        }
+        $if (!found) {
+            out.push(RustCountRun[T] { count: 1, val: xs[i] });
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: rust_itertools_minmax[T](xs: &$list[T]) -> RustMinMaxResult[T] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) {
+        $ret RustMinMaxResult[T] { kind: RustMinMaxKind::NoElements, min_val: Option[T]::None, max_val: Option[T]::None };
+    }
+    $if (n == 1) {
+        $ret RustMinMaxResult[T] { kind: RustMinMaxKind::OneElement, min_val: Option[T]::Some(xs[0]), max_val: Option[T]::Some(xs[0]) };
+    }
+    $var: T mn <- xs[0];
+    $var: T mx <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (xs[i] < mn) { mn <- xs[i]; }
+        $if (!(xs[i] < mx)) { mx <- xs[i]; }
+        i <- i + 1;
+    }
+    $ret RustMinMaxResult[T] { kind: RustMinMaxKind::MinMax, min_val: Option[T]::Some(mn), max_val: Option[T]::Some(mx) };
+}
+
+$fn: rust_itertools_exactly_one[T](xs: &$list[T]) -> Result[T, IterError] {
+    $if (xs.len() == 0) {
+        $ret Result[T, IterError]::Err(IterError::ERR_ITER_EMPTY);
+    }
+    $if (xs.len() > 1) {
+        $ret Result[T, IterError]::Err(IterError::ERR_ITER_MULTIPLE);
+    }
+    $ret Result[T, IterError]::Ok(xs[0]);
+}
+
+$fn: _rust_sift_down_extremum[T](heap: &mut $list[T], count: uint64, root_in: uint64, is_max_heap: bool) -> void {
+    $var: uint64 root <- root_in;
+    $var: T val <- heap[root];
+    $var: uint64 half <- count >> 1;
+    $while (root < half) {
+        $var: uint64 child <- (root << 1) + 1;
+        $var: uint64 right <- child + 1;
+        $if (right < count) {
+            $var: bool pick_right <- false;
+            $if (is_max_heap) {
+                pick_right <- heap[child] < heap[right];
+            } $else {
+                pick_right <- heap[right] < heap[child];
+            }
+            $if (pick_right) { child <- right; }
+        }
+        $var: bool swap_child <- false;
+        $if (is_max_heap) {
+            swap_child <- val < heap[child];
+        } $else {
+            swap_child <- heap[child] < val;
+        }
+        $if (swap_child) {
+            heap[root] <- heap[child];
+            root <- child;
+        } $else {
+            $break;
+        }
+    }
+    heap[root] <- val;
+}
+
+$fn: rust_itertools_k_smallest[T](xs: &$list[T], k: uint64) -> $list[T] {
+    $var: $list[T] heap <- [];
+    $var: uint64 n <- xs.len();
+    $if (k == 0 || n == 0) { $ret heap; }
+    $var: uint64 lim <- algo_min_u64(k, n);
+    $var: uint64 i <- 0;
+    $while (i < lim) { heap.push(xs[i]); i <- i + 1; }
+    $var: uint64 h <- lim >> 1;
+    $while (h > 0) {
+        h <- h - 1;
+        _rust_sift_down_extremum[T](&mut heap, lim, h, true);
+    }
+    $while (i < n) {
+        $if (xs[i] < heap[0]) {
+            heap[0] <- xs[i];
+            _rust_sift_down_extremum[T](&mut heap, lim, 0, true);
+        }
+        i <- i + 1;
+    }
+    $var: uint64 end_k <- lim;
+    $while (end_k > 1) {
+        end_k <- end_k - 1;
+        _rust_swap[T](&mut heap, 0, end_k);
+        _rust_sift_down_extremum[T](&mut heap, end_k, 0, true);
+    }
+    $ret heap;
+}
+
+$fn: rust_itertools_k_largest[T](xs: &$list[T], k: uint64) -> $list[T] {
+    $var: $list[T] heap <- [];
+    $var: uint64 n <- xs.len();
+    $if (k == 0 || n == 0) { $ret heap; }
+    $var: uint64 lim <- algo_min_u64(k, n);
+    $var: uint64 i <- 0;
+    $while (i < lim) { heap.push(xs[i]); i <- i + 1; }
+    $var: uint64 h <- lim >> 1;
+    $while (h > 0) {
+        h <- h - 1;
+        _rust_sift_down_extremum[T](&mut heap, lim, h, false);
+    }
+    $while (i < n) {
+        $if (heap[0] < xs[i]) {
+            heap[0] <- xs[i];
+            _rust_sift_down_extremum[T](&mut heap, lim, 0, false);
+        }
+        i <- i + 1;
+    }
+    $var: uint64 end_k <- lim;
+    $while (end_k > 1) {
+        end_k <- end_k - 1;
+        _rust_swap[T](&mut heap, 0, end_k);
+        _rust_sift_down_extremum[T](&mut heap, end_k, 0, false);
+    }
+    $ret heap;
+}
+
+$fn: rust_itertools_tuple_windows2[T](xs: &$list[T]) -> $list[$tuple[T, T]] {
+    $var: $list[$tuple[T, T]] out <- [];
+    $if (xs.len() < 2) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i + 1 < xs.len()) {
+        out.push((xs[i], xs[i + 1]));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: rust_itertools_coalesce[T](xs: &$list[T], merge_fn: $fn(T, T) -> Option[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret out; }
+    $var: T cur <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $match: merge_fn(cur, xs[i]) {
+            Option[T]::Some(m) => { cur <- m; },
+            Option[T]::None => {
+                out.push(cur);
+                cur <- xs[i];
+            }
+        }
+        i <- i + 1;
+    }
+    out.push(cur);
+    $ret out;
+}
+
+$fn: rust_itertools_with_position[T](xs: &$list[T]) -> $list[RustPositionItem[T]] {
+    $var: $list[RustPositionItem[T]] out <- [];
+    $var: uint64 n <- xs.len();
+    $if (n == 0) { $ret out; }
+    $if (n == 1) {
+        out.push(RustPositionItem[T] { pos: RustPositionKind::Only, val: xs[0] });
+        $ret out;
+    }
+    out.push(RustPositionItem[T] { pos: RustPositionKind::First, val: xs[0] });
+    $var: uint64 i <- 1;
+    $while (i + 1 < n) {
+        out.push(RustPositionItem[T] { pos: RustPositionKind::Middle, val: xs[i] });
+        i <- i + 1;
+    }
+    out.push(RustPositionItem[T] { pos: RustPositionKind::Last, val: xs[n - 1] });
+    $ret out;
+}
+
+$fn: _rust_cmp_target_30(x: int64) -> AlgoOrdering { $ret algo_total_order_i64(x, 30); }
+$fn: _rust_cmp_rev(a: int64, b: int64) -> AlgoOrdering { $ret algo_total_order_i64(b, a); }
+$fn: _rust_lt25(x: int64) -> bool { $ret x < 25; }
+$fn: _rust_is_even(x: int64) -> bool { $ret (x % 2) == 0; }
+$fn: _rust_add2(x: int64) -> int64 { $ret x + 2; }
+$fn: _rust_opt_pos(x: int64) -> Option[int64] {
+    $if (x > 0) { $ret Option[int64]::Some(x * 10); }
+    $ret Option[int64]::None;
+}
+$fn: _rust_dup_vec(x: int64) -> $list[int64] { $ret [x, x + 1]; }
+$fn: _rust_fold_add(acc: int64, x: int64) -> int64 { $ret acc + x; }
+$fn: _rust_try_div_step(acc: int64, x: int64) -> Result[int64, IterError] {
+    $if (x == 0) { $ret Result[int64, IterError]::Err(IterError::ERR_ITER_NUMERIC_OVERFLOW); }
+    $ret Result[int64, IterError]::Ok(acc + x);
+}
+$fn: _rust_scan_sum(st: int64, x: int64) -> RustScanStep[int64, int64] {
+    $var: int64 nxt <- st + x;
+    $ret RustScanStep[int64, int64] { next_state: nxt, emitted: Option[int64]::Some(nxt) };
+}
+$fn: _rust_merge_eq(a: int64, b: int64) -> Option[int64] {
+    $if (a == b) { $ret Option[int64]::Some(a + b); }
+    $ret Option[int64]::None;
+}
+
+$fn: polyglot_rust_iter_slice_smoke_test() -> bool {
+    $var: $list[int64] sorted <- [10, 20, 30, 40, 50];
+    $var: bool ok <- false;
+    $match: rust_slice_binary_search_by[int64](&sorted, _rust_cmp_target_30) {
+        Result[uint64, uint64]::Ok(idx) => { ok <- (idx == 2); },
+        Result[uint64, uint64]::Err(_) => {}
+    }
+    ok <- ok && (rust_slice_partition_point[int64](&sorted, _rust_lt25) == 2);
+
+    $var: $list[int64] s <- [4, 1, 5, 2, 3];
+    rust_slice_sort_unstable[int64](&mut s);
+    ok <- ok && (s[0] == 1) && (s[4] == 5);
+    rust_slice_sort_by[int64](&mut s, _rust_cmp_rev);
+    ok <- ok && (s[0] == 5) && (s[4] == 1);
+
+    $var: $list[int64] nth <- [9, 3, 7, 1, 5];
+    $match: rust_slice_select_nth_unstable[int64](&mut nth, 2) {
+        Result[int64, AlgoError]::Ok(v) => { ok <- ok && (v == 5); },
+        Result[int64, AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $match: rust_slice_chunks[int64](&sorted, 2) { Result[$list[$list[int64]], AlgoError]::Ok(c) => { ok <- ok && (c.len() == 3); }, Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; } }
+    $match: rust_slice_chunks_exact[int64](&sorted, 2) { Result[RustChunksExact[int64], AlgoError]::Ok(ce) => { ok <- ok && (ce.chunks.len() == 2) && (ce.remainder.len() == 1); }, Result[RustChunksExact[int64], AlgoError]::Err(_) => { ok <- false; } }
+    $match: rust_slice_rchunks[int64](&sorted, 2) { Result[$list[$list[int64]], AlgoError]::Ok(rc) => { ok <- ok && (rc[0][0] == 40) && (rc[2][0] == 10); }, Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; } }
+    $match: rust_slice_windows[int64](&sorted, 3) { Result[$list[$list[int64]], AlgoError]::Ok(w) => { ok <- ok && (w.len() == 3) && (w[1][0] == 20); }, Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; } }
+    $match: rust_slice_split_at[int64](&sorted, 2) { Result[RustSplitPair[int64], AlgoError]::Ok(sp) => { ok <- ok && (sp.left.len() == 2) && (sp.right.len() == 3); }, Result[RustSplitPair[int64], AlgoError]::Err(_) => { ok <- false; } }
+
+    $var: $list[int64] dd <- [1, 1, 2, 2, 3, 1, 1];
+    rust_slice_dedup[int64](&mut dd);
+    ok <- ok && (dd.len() == 4);
+    rust_slice_rotate_left[int64](&mut dd, 1);
+    rust_slice_rotate_right[int64](&mut dd, 1);
+    ok <- ok && (dd[0] == 1);
+
+    $var: $list[int64] sa <- [1, 2];
+    $var: $list[int64] sb <- [8, 9];
+    rust_slice_swap_with_slice[int64](&mut sa, &mut sb);
+    rust_slice_fill[int64](&mut sb, 0);
+    ok <- ok && (sa[0] == 8) && (sb[1] == 0);
+
+    ok <- ok && (rust_iter_map[int64, int64](&[1, 2], _rust_add2)[1] == 4);
+    ok <- ok && (rust_iter_filter[int64](&[1, 2, 3, 4], _rust_is_even).len() == 2);
+    ok <- ok && (rust_iter_filter_map[int64, int64](&[-1, 2, -3, 4], _rust_opt_pos)[1] == 40);
+    ok <- ok && (rust_iter_flat_map[int64, int64](&[1, 5], _rust_dup_vec).len() == 4);
+    ok <- ok && (rust_iter_fold[int64, int64](&[1, 2, 3], 0, _rust_fold_add) == 6);
+    $match: rust_iter_try_fold[int64, int64, IterError](&[1, 2, 3], 0, _rust_try_div_step) {
+        Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 6); },
+        Result[int64, IterError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (rust_iter_scan[int64, int64, int64](&[1, 2, 3], 0, _rust_scan_sum)[2] == 6);
+    $var: $list[$tuple[int64, int64]] zp <- rust_iter_zip[int64, int64](&[1, 2], &[3, 4]);
+    $var: RustUnzipPair[int64, int64] uz <- rust_iter_unzip[int64, int64](&zp);
+    ok <- ok && (uz.first.len() == 2) && (uz.second[1] == 4);
+    ok <- ok && (rust_iter_chain[int64](&[1], &[2, 3]).len() == 3)
+        && (rust_iter_enumerate[int64](&[7, 8])[1].0 == 1)
+        && (rust_iter_skip_while[int64](&[2, 4, 5, 6], _rust_is_even).len() == 2)
+        && (rust_iter_take_while[int64](&[2, 4, 5, 6], _rust_is_even).len() == 2);
+    $match: rust_iter_step_by[int64](&sorted, 2) { Result[$list[int64], AlgoError]::Ok(st) => { ok <- ok && (st.len() == 3); }, Result[$list[int64], AlgoError]::Err(_) => { ok <- false; } }
+    $var: RustPeekable[int64] pk <- rust_iter_peekable[int64](&[10, 20]);
+    ok <- ok && pk.has_next();
+    $match: pk.next_if_eq(10) { Option[int64]::Some(v) => { ok <- ok && (v == 10); }, Option[int64]::None => { ok <- false; } }
+    $match: pk.peek() { Option[int64]::Some(v) => { ok <- ok && (v == 20); }, Option[int64]::None => { ok <- false; } }
+    $var: RustSplitPair[int64] part <- rust_iter_partition[int64](&[1, 2, 3, 4], _rust_is_even);
+    ok <- ok && (part.left.len() == 2) && (part.right.len() == 2);
+
+    ok <- ok && (rust_itertools_interleave[int64](&[1, 3], &[2, 4, 6]).len() == 5);
+    ok <- ok && (rust_itertools_intersperse[int64](&[1, 2, 3], 0).len() == 5);
+    $var: $list[int64] km <- rust_itertools_kmerge[int64](&[[1, 4, 9], [2, 5], [0, 3, 8]]);
+    ok <- ok && (km.len() == 8) && (km[0] == 0) && (km[7] == 9);
+    ok <- ok && (rust_itertools_dedup_with_count[int64](&[1, 1, 2, 1])[0].count == 2);
+    ok <- ok && (rust_itertools_unique_counts[int64](&[1, 2, 1, 2, 1])[0].count == 3);
+    $var: RustMinMaxResult[int64] mm <- rust_itertools_minmax[int64](&[4, 1, 9, 2]);
+    ok <- ok && (mm.kind == RustMinMaxKind::MinMax);
+    $match: rust_itertools_exactly_one[int64](&[42]) { Result[int64, IterError]::Ok(v) => { ok <- ok && (v == 42); }, Result[int64, IterError]::Err(_) => { ok <- false; } }
+    $var: $list[int64] ks <- rust_itertools_k_smallest[int64](&[9, 1, 7, 2, 5], 3);
+    $var: $list[int64] kl <- rust_itertools_k_largest[int64](&[9, 1, 7, 2, 5], 2);
+    ok <- ok && (ks[0] == 1) && (ks[2] == 5) && (kl[0] == 9) && (kl[1] == 7);
+    ok <- ok && (rust_itertools_tuple_windows2[int64](&[1, 2, 3]).len() == 2);
+    ok <- ok && (rust_itertools_coalesce[int64](&[2, 2, 3, 4, 4], _rust_merge_eq)[0] == 4);
+    $var: $list[RustPositionItem[int64]] wp <- rust_itertools_with_position[int64](&[10, 20, 30]);
+    ok <- ok && (wp[0].pos == RustPositionKind::First) && (wp[1].pos == RustPositionKind::Middle) && (wp[2].pos == RustPositionKind::Last);
+    $ret ok;
+}
+
+$export: $all;

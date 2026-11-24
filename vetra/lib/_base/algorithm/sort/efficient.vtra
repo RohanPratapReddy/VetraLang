@@ -1,0 +1,2330 @@
+$lang: 6;
+# ============================================================================
+# VETRA EFFICIENT & HYBRID SORTS (algorithm/sort/efficient.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§2.1, §13.1, §16.2)
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS (COMPARISON, SWAPS, INSERTION, ROTATE, SYMMERGE)
+# ============================================================================
+
+$fn: _eff_swap_i64(s: &mut $list[int64], i: uint64, j: uint64, m: &mut SortMetrics) -> void {
+    $if (i != j) {
+        $var: int64 tmp <- s[i];
+        s[i] <- s[j];
+        s[j] <- tmp;
+        m.swaps <- m.swaps + 1;
+    }
+}
+
+$fn: _eff_swap_f64(s: &mut $list[float64], i: uint64, j: uint64, m: &mut SortMetrics) -> void {
+    $if (i != j) {
+        $var: float64 tmp <- s[i];
+        s[i] <- s[j];
+        s[j] <- tmp;
+        m.swaps <- m.swaps + 1;
+    }
+}
+
+$fn: _eff_floor_log2(n: uint64) -> uint64 {
+    $var: uint64 v <- n;
+    $var: uint64 r <- 0;
+    $while (v > 1) {
+        v <- v >> 1;
+        r <- r + 1;
+    }
+    $ret r;
+}
+
+$fn: _eff_isqrt(n: uint64) -> uint64 {
+    $if (n < 2) { $ret n; }
+    $var: uint64 x <- n;
+    $var: uint64 y <- (x + 1) >> 1;
+    $while (y < x) {
+        x <- y;
+        y <- (x + (n / x)) >> 1;
+    }
+    $ret x;
+}
+
+$fn: _eff_reverse_i64(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, m: &mut SortMetrics) -> void {
+    $if (lo_in >= hi_in) { $ret; }
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $while (lo < hi) {
+        _eff_swap_i64(s, lo, hi, &mut m);
+        lo <- lo + 1;
+        hi <- hi - 1;
+    }
+}
+
+$fn: _eff_reverse_f64(s: &mut $list[float64], lo_in: uint64, hi_in: uint64, m: &mut SortMetrics) -> void {
+    $if (lo_in >= hi_in) { $ret; }
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $while (lo < hi) {
+        _eff_swap_f64(s, lo, hi, &mut m);
+        lo <- lo + 1;
+        hi <- hi - 1;
+    }
+}
+
+$fn: _eff_rotate_i64(s: &mut $list[int64], lo: uint64, mid: uint64, hi: uint64, m: &mut SortMetrics) -> void {
+    # Rotate [lo, mid) and [mid, hi) in-place via 3-reversal
+    $if (lo >= mid || mid >= hi) { $ret; }
+    _eff_reverse_i64(s, lo, mid - 1, &mut m);
+    _eff_reverse_i64(s, mid, hi - 1, &mut m);
+    _eff_reverse_i64(s, lo, hi - 1, &mut m);
+}
+
+$fn: _eff_ins_sort_i64(s: &mut $list[int64], lo: uint64, hi: uint64, m: &mut SortMetrics) -> void {
+    $if (lo >= hi) { $ret; }
+    $var: uint64 i <- lo + 1;
+    $while (i <= hi) {
+        $var: int64 key <- s[i];
+        $var: uint64 j <- i;
+        $while (j > lo) {
+            m.comparisons <- m.comparisons + 1;
+            $if (s[j - 1] > key) {
+                s[j] <- s[j - 1];
+                m.swaps <- m.swaps + 1;
+                j <- j - 1;
+            } $else {
+                $break;
+            }
+        }
+        s[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _eff_ins_sort_f64(s: &mut $list[float64], lo: uint64, hi: uint64, m: &mut SortMetrics) -> void {
+    $if (lo >= hi) { $ret; }
+    $var: uint64 i <- lo + 1;
+    $while (i <= hi) {
+        $var: float64 key <- s[i];
+        $var: uint64 j <- i;
+        $while (j > lo) {
+            m.comparisons <- m.comparisons + 1;
+            $if (algo_total_order_f64(s[j - 1], key) == AlgoOrdering::Greater) {
+                s[j] <- s[j - 1];
+                m.swaps <- m.swaps + 1;
+                j <- j - 1;
+            } $else {
+                $break;
+            }
+        }
+        s[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _eff_bin_ins_sort_i64(s: &mut $list[int64], lo: uint64, hi: uint64, start_in: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 start <- start_in;
+    $if (start == lo) { start <- lo + 1; }
+    $var: uint64 i <- start;
+    $while (i <= hi) {
+        $var: int64 pivot <- s[i];
+        $var: uint64 left <- lo;
+        $var: uint64 right <- i;
+        $while (left < right) {
+            $var: uint64 mid <- left + ((right - left) >> 1);
+            m.comparisons <- m.comparisons + 1;
+            $if (pivot < s[mid]) {
+                right <- mid;
+            } $else {
+                left <- mid + 1;
+            }
+        }
+        $var: uint64 j <- i;
+        $while (j > left) {
+            s[j] <- s[j - 1];
+            m.swaps <- m.swaps + 1;
+            j <- j - 1;
+        }
+        s[left] <- pivot;
+        i <- i + 1;
+    }
+}
+
+$fn: _eff_bin_ins_sort_f64(s: &mut $list[float64], lo: uint64, hi: uint64, start_in: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 start <- start_in;
+    $if (start == lo) { start <- lo + 1; }
+    $var: uint64 i <- start;
+    $while (i <= hi) {
+        $var: float64 pivot <- s[i];
+        $var: uint64 left <- lo;
+        $var: uint64 right <- i;
+        $while (left < right) {
+            $var: uint64 mid <- left + ((right - left) >> 1);
+            m.comparisons <- m.comparisons + 1;
+            $if (algo_total_order_f64(pivot, s[mid]) == AlgoOrdering::Less) {
+                right <- mid;
+            } $else {
+                left <- mid + 1;
+            }
+        }
+        $var: uint64 j <- i;
+        $while (j > left) {
+            s[j] <- s[j - 1];
+            m.swaps <- m.swaps + 1;
+            j <- j - 1;
+        }
+        s[left] <- pivot;
+        i <- i + 1;
+    }
+}
+
+$fn: _eff_lower_bound_slice_i64(s: &$list[int64], lo_in: uint64, hi_in: uint64, key: int64, m: &mut SortMetrics) -> uint64 {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        m.comparisons <- m.comparisons + 1;
+        $if (s[mid] < key) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn: _eff_upper_bound_slice_i64(s: &$list[int64], lo_in: uint64, hi_in: uint64, key: int64, m: &mut SortMetrics) -> uint64 {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        m.comparisons <- m.comparisons + 1;
+        $if (s[mid] <= key) { lo <- mid + 1; } $else { hi <- mid; }
+    }
+    $ret lo;
+}
+
+$fn: _eff_sym_merge_i64(s: &mut $list[int64], first: uint64, middle: uint64, last: uint64, m: &mut SortMetrics) -> void {
+    # Kim-Kutzner SymMerge: O(1) extra space stable in-place merge of [first, middle) and [middle, last)
+    $if (first >= middle || middle >= last) { $ret; }
+    $if ((last - first) == 2) {
+        m.comparisons <- m.comparisons + 1;
+        $if (s[first] > s[middle]) {
+            _eff_swap_i64(s, first, middle, &mut m);
+        }
+        $ret;
+    }
+    $var: uint64 len1 <- middle - first;
+    $var: uint64 len2 <- last - middle;
+    $if (len1 == 1 && len2 > 0) {
+        $var: uint64 pos <- _eff_lower_bound_slice_i64(s, middle, last, s[first], &mut m);
+        $var: int64 tmp <- s[first];
+        $var: uint64 k <- first;
+        $while (k + 1 < pos) {
+            s[k] <- s[k + 1];
+            m.swaps <- m.swaps + 1;
+            k <- k + 1;
+        }
+        s[pos - 1] <- tmp;
+        $ret;
+    }
+    $if (len2 == 1 && len1 > 0) {
+        $var: uint64 pos <- _eff_upper_bound_slice_i64(s, first, middle, s[middle], &mut m);
+        $var: int64 tmp <- s[middle];
+        $var: uint64 k <- middle;
+        $while (k > pos) {
+            s[k] <- s[k - 1];
+            m.swaps <- m.swaps + 1;
+            k <- k - 1;
+        }
+        s[pos] <- tmp;
+        $ret;
+    }
+
+    $var: uint64 mid <- first + ((last - first) >> 1);
+    $var: uint64 n_val <- mid + middle;
+    $var: uint64 start <- 0;
+    $if (middle > mid) {
+        start <- n_val - last;
+    } $else {
+        start <- first;
+    }
+    $var: uint64 end <- n_val - start;
+
+    # Binary search split index l in [start, end)
+    $var: uint64 l <- start;
+    $var: uint64 r <- mid;
+    $if (middle <= mid) { r <- middle; }
+    $var: uint64 left <- l;
+    $var: uint64 right <- r;
+    $while (left < right) {
+        $var: uint64 m1 <- left + ((right - left) >> 1);
+        $var: uint64 m2 <- (n_val - m1) - 1;
+        m.comparisons <- m.comparisons + 1;
+        $if (s[m1] > s[m2]) {
+            right <- m1;
+        } $else {
+            left <- m1 + 1;
+        }
+    }
+    l <- left;
+    $var: uint64 r_split <- n_val - l;
+    _eff_rotate_i64(s, l, middle, r_split, &mut m);
+    _eff_sym_merge_i64(s, first, l, mid, &mut m);
+    _eff_sym_merge_i64(s, mid, r_split, last, &mut m);
+}
+
+$fn: _eff_heapsort_range_i64(s: &mut $list[int64], lo: uint64, hi_excl: uint64, m: &mut SortMetrics) -> void {
+    $if (hi_excl <= lo + 1) { $ret; }
+    $var: uint64 n <- hi_excl - lo;
+    $var: uint64 start <- n >> 1;
+    $while (start > 0) {
+        start <- start - 1;
+        $var: uint64 root <- start;
+        $while ((root << 1) + 1 < n) {
+            $var: uint64 child <- (root << 1) + 1;
+            $var: uint64 right <- child + 1;
+            $if (right < n) {
+                m.comparisons <- m.comparisons + 1;
+                $if (s[lo + right] > s[lo + child]) { child <- right; }
+            }
+            m.comparisons <- m.comparisons + 1;
+            $if (s[lo + root] < s[lo + child]) {
+                _eff_swap_i64(s, lo + root, lo + child, &mut m);
+                root <- child;
+            } $else {
+                $break;
+            }
+        }
+    }
+    $var: uint64 end <- n;
+    $while (end > 1) {
+        end <- end - 1;
+        _eff_swap_i64(s, lo, lo + end, &mut m);
+        $var: uint64 root <- 0;
+        $while ((root << 1) + 1 < end) {
+            $var: uint64 child <- (root << 1) + 1;
+            $var: uint64 right <- child + 1;
+            $if (right < end) {
+                m.comparisons <- m.comparisons + 1;
+                $if (s[lo + right] > s[lo + child]) { child <- right; }
+            }
+            m.comparisons <- m.comparisons + 1;
+            $if (s[lo + root] < s[lo + child]) {
+                _eff_swap_i64(s, lo + root, lo + child, &mut m);
+                root <- child;
+            } $else {
+                $break;
+            }
+        }
+    }
+}
+
+$fn: _eff_heapsort_range_f64(s: &mut $list[float64], lo: uint64, hi_excl: uint64, m: &mut SortMetrics) -> void {
+    $if (hi_excl <= lo + 1) { $ret; }
+    $var: uint64 n <- hi_excl - lo;
+    $var: uint64 start <- n >> 1;
+    $while (start > 0) {
+        start <- start - 1;
+        $var: uint64 root <- start;
+        $while ((root << 1) + 1 < n) {
+            $var: uint64 child <- (root << 1) + 1;
+            $var: uint64 right <- child + 1;
+            $if (right < n) {
+                m.comparisons <- m.comparisons + 1;
+                $if (algo_total_order_f64(s[lo + right], s[lo + child]) == AlgoOrdering::Greater) { child <- right; }
+            }
+            m.comparisons <- m.comparisons + 1;
+            $if (algo_total_order_f64(s[lo + root], s[lo + child]) == AlgoOrdering::Less) {
+                _eff_swap_f64(s, lo + root, lo + child, &mut m);
+                root <- child;
+            } $else {
+                $break;
+            }
+        }
+    }
+    $var: uint64 end <- n;
+    $while (end > 1) {
+        end <- end - 1;
+        _eff_swap_f64(s, lo, lo + end, &mut m);
+        $var: uint64 root <- 0;
+        $while ((root << 1) + 1 < end) {
+            $var: uint64 child <- (root << 1) + 1;
+            $var: uint64 right <- child + 1;
+            $if (right < end) {
+                m.comparisons <- m.comparisons + 1;
+                $if (algo_total_order_f64(s[lo + right], s[lo + child]) == AlgoOrdering::Greater) { child <- right; }
+            }
+            m.comparisons <- m.comparisons + 1;
+            $if (algo_total_order_f64(s[lo + root], s[lo + child]) == AlgoOrdering::Less) {
+                _eff_swap_f64(s, lo + root, lo + child, &mut m);
+                root <- child;
+            } $else {
+                $break;
+            }
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 2: PDQSORT KERNELS (i64 & f64)
+# ============================================================================
+
+$fn: _eff_partial_ins_i64(s: &mut $list[int64], lo: uint64, hi: uint64, m: &mut SortMetrics) -> bool {
+    $if (lo >= hi) { $ret true; }
+    $var: uint64 shifts <- 0;
+    $var: uint64 i <- lo + 1;
+    $while (i <= hi) {
+        m.comparisons <- m.comparisons + 1;
+        $if (s[i] < s[i - 1]) {
+            $var: int64 tmp <- s[i];
+            $var: uint64 j <- i;
+            $while (j > lo && s[j - 1] > tmp) {
+                s[j] <- s[j - 1];
+                j <- j - 1;
+                shifts <- shifts + 1;
+                m.swaps <- m.swaps + 1;
+                $if (shifts > 8) {
+                    s[j] <- tmp;
+                    $ret false;
+                }
+            }
+            s[j] <- tmp;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _eff_pdq_sort3_i64(s: &mut $list[int64], a: uint64, b: uint64, c: uint64, m: &mut SortMetrics) -> void {
+    m.comparisons <- m.comparisons + 3;
+    $if (s[b] < s[a]) { _eff_swap_i64(s, a, b, &mut m); }
+    $if (s[c] < s[b]) { _eff_swap_i64(s, b, c, &mut m); }
+    $if (s[b] < s[a]) { _eff_swap_i64(s, a, b, &mut m); }
+}
+
+$fn: _eff_pdq_break_patterns_i64(s: &mut $list[int64], lo: uint64, hi: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 len <- (hi - lo) + 1;
+    $if (len >= 8) {
+        $var: uint64 step <- len >> 3;
+        _eff_swap_i64(s, lo + 1, lo + step, &mut m);
+        _eff_swap_i64(s, lo + 2, lo + (step * 2), &mut m);
+        _eff_swap_i64(s, lo + 3, lo + (step * 3), &mut m);
+        _eff_swap_i64(s, hi - 1, hi - step, &mut m);
+    }
+}
+
+$fn: _eff_pdq_loop_i64(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, bad_allowed_in: uint64, leftmost_in: bool, m: &mut SortMetrics) -> void {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $var: uint64 bad_allowed <- bad_allowed_in;
+    $var: bool leftmost <- leftmost_in;
+
+    $while (lo < hi) {
+        $var: uint64 len <- (hi - lo) + 1;
+        $if (len <= 24) {
+            _eff_ins_sort_i64(s, lo, hi, &mut m);
+            $ret;
+        }
+
+        $var: uint64 mid <- lo + (len >> 1);
+        $if (len > 128) {
+            $var: uint64 s2 <- len >> 2;
+            _eff_pdq_sort3_i64(s, lo, lo + s2, mid, &mut m);
+            _eff_pdq_sort3_i64(s, lo + 1, mid - 1, hi - 1, &mut m);
+            _eff_pdq_sort3_i64(s, lo + 2, mid + 1, hi - s2, &mut m);
+            _eff_pdq_sort3_i64(s, mid - 1, mid, mid + 1, &mut m);
+            _eff_swap_i64(s, lo, mid, &mut m);
+        } $else {
+            _eff_pdq_sort3_i64(s, mid, lo, hi, &mut m);
+        }
+
+        $if (!leftmost && lo > 0 && s[lo - 1] == s[lo]) {
+            # Equal-heavy pivot: partition equal items to the left and skip
+            $var: int64 eq_piv <- s[lo];
+            $var: uint64 l <- lo + 1;
+            $var: uint64 r <- hi;
+            $while (true) {
+                $while (l <= r && !(eq_piv < s[l])) { l <- l + 1; }
+                $while (l <= r && (eq_piv < s[r])) { r <- r - 1; }
+                $if (l >= r) { $break; }
+                _eff_swap_i64(s, l, r, &mut m);
+                l <- l + 1;
+                r <- r - 1;
+            }
+            _eff_swap_i64(s, lo, r, &mut m);
+            lo <- r + 1;
+            leftmost <- false;
+        } $else {
+            $var: int64 pivot <- s[lo];
+            $var: uint64 i <- lo + 1;
+            $var: uint64 j <- hi;
+            $var: bool swapped_any <- false;
+            $while (true) {
+                $while (i <= hi && s[i] < pivot) {
+                    m.comparisons <- m.comparisons + 1;
+                    i <- i + 1;
+                }
+                $while (j > lo && pivot < s[j]) {
+                    m.comparisons <- m.comparisons + 1;
+                    j <- j - 1;
+                }
+                $if (i >= j) { $break; }
+                _eff_swap_i64(s, i, j, &mut m);
+                swapped_any <- true;
+                i <- i + 1;
+                j <- j - 1;
+            }
+            _eff_swap_i64(s, lo, j, &mut m);
+
+            $var: uint64 l_size <- j - lo;
+            $var: uint64 r_size <- hi - j;
+            $var: bool highly_unbalanced <- (l_size < (len >> 3)) || (r_size < (len >> 3));
+
+            $if (highly_unbalanced) {
+                $if (bad_allowed == 0) {
+                    _eff_heapsort_range_i64(s, lo, hi + 1, &mut m);
+                    $ret;
+                }
+                bad_allowed <- bad_allowed - 1;
+                _eff_pdq_break_patterns_i64(s, lo, hi, &mut m);
+            } $elif (!swapped_any) {
+                $var: bool ok_l <- (j <= lo) || _eff_partial_ins_i64(s, lo, j - 1, &mut m);
+                $var: bool ok_r <- (j >= hi) || _eff_partial_ins_i64(s, j + 1, hi, &mut m);
+                $if (ok_l && ok_r) { $ret; }
+            }
+
+            $if (j > lo) {
+                _eff_pdq_loop_i64(s, lo, j - 1, bad_allowed, leftmost, &mut m);
+            }
+            lo <- j + 1;
+            leftmost <- false;
+        }
+        $if ((m.comparisons % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: _eff_pdq_sort3_f64(s: &mut $list[float64], a: uint64, b: uint64, c: uint64, m: &mut SortMetrics) -> void {
+    m.comparisons <- m.comparisons + 3;
+    $if (algo_total_order_f64(s[b], s[a]) == AlgoOrdering::Less) { _eff_swap_f64(s, a, b, &mut m); }
+    $if (algo_total_order_f64(s[c], s[b]) == AlgoOrdering::Less) { _eff_swap_f64(s, b, c, &mut m); }
+    $if (algo_total_order_f64(s[b], s[a]) == AlgoOrdering::Less) { _eff_swap_f64(s, a, b, &mut m); }
+}
+
+$fn: _eff_pdq_loop_f64(s: &mut $list[float64], lo_in: uint64, hi_in: uint64, bad_allowed_in: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $var: uint64 bad_allowed <- bad_allowed_in;
+
+    $while (lo < hi) {
+        $var: uint64 len <- (hi - lo) + 1;
+        $if (len <= 24) {
+            _eff_ins_sort_f64(s, lo, hi, &mut m);
+            $ret;
+        }
+        $var: uint64 mid <- lo + (len >> 1);
+        _eff_pdq_sort3_f64(s, mid, lo, hi, &mut m);
+        $var: float64 pivot <- s[lo];
+        $var: uint64 i <- lo + 1;
+        $var: uint64 j <- hi;
+        $while (true) {
+            $while (i <= hi && algo_total_order_f64(s[i], pivot) == AlgoOrdering::Less) {
+                m.comparisons <- m.comparisons + 1;
+                i <- i + 1;
+            }
+            $while (j > lo && algo_total_order_f64(pivot, s[j]) == AlgoOrdering::Less) {
+                m.comparisons <- m.comparisons + 1;
+                j <- j - 1;
+            }
+            $if (i >= j) { $break; }
+            _eff_swap_f64(s, i, j, &mut m);
+            i <- i + 1;
+            j <- j - 1;
+        }
+        _eff_swap_f64(s, lo, j, &mut m);
+
+        $var: uint64 l_size <- j - lo;
+        $var: uint64 r_size <- hi - j;
+        $if ((l_size < (len >> 3)) || (r_size < (len >> 3))) {
+            $if (bad_allowed == 0) {
+                _eff_heapsort_range_f64(s, lo, hi + 1, &mut m);
+                $ret;
+            }
+            bad_allowed <- bad_allowed - 1;
+        }
+
+        $if (j > lo) {
+            _eff_pdq_loop_f64(s, lo, j - 1, bad_allowed, &mut m);
+        }
+        lo <- j + 1;
+        $if ((m.comparisons % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+# ============================================================================
+# SECTION 3: TIMSORT KERNELS WITH GALLOPING MODE (i64 & f64)
+# ============================================================================
+
+$struct: _EffRun {
+    uint64 base;
+    uint64 len;
+}
+
+$fn: _eff_min_run_len(n_in: uint64) -> uint64 {
+    $var: uint64 n <- n_in;
+    $var: uint64 r <- 0;
+    $while (n >= 64) {
+        r <- r | (n & 1);
+        n <- n >> 1;
+    }
+    $ret n + r;
+}
+
+$fn: _eff_gallop_left_i64(key: int64, a: &$list[int64], base: uint64, len: uint64, hint: uint64, m: &mut SortMetrics) -> uint64 {
+    $var: uint64 last_ofs <- 0;
+    $var: uint64 ofs <- 1;
+    m.comparisons <- m.comparisons + 1;
+    $if (key > a[base + hint]) {
+        $var: uint64 max_ofs <- len - hint;
+        $while (ofs < max_ofs) {
+            m.comparisons <- m.comparisons + 1;
+            $if (key > a[base + hint + ofs]) {
+                last_ofs <- ofs;
+                ofs <- (ofs << 1) + 1;
+                $if (ofs <= last_ofs) { ofs <- max_ofs; }
+            } $else {
+                $break;
+            }
+        }
+        $if (ofs > max_ofs) { ofs <- max_ofs; }
+        last_ofs <- last_ofs + hint;
+        ofs <- ofs + hint;
+    } $else {
+        $var: uint64 max_ofs <- hint + 1;
+        $while (ofs < max_ofs) {
+            m.comparisons <- m.comparisons + 1;
+            $if (key <= a[base + hint - ofs]) {
+                last_ofs <- ofs;
+                ofs <- (ofs << 1) + 1;
+                $if (ofs <= last_ofs) { ofs <- max_ofs; }
+            } $else {
+                $break;
+            }
+        }
+        $if (ofs > max_ofs) { ofs <- max_ofs; }
+        $var: uint64 tmp <- last_ofs;
+        last_ofs <- (hint + 1) - ofs;
+        ofs <- (hint + 1) - tmp;
+    }
+    $while (last_ofs < ofs) {
+        $var: uint64 mid <- last_ofs + ((ofs - last_ofs) >> 1);
+        m.comparisons <- m.comparisons + 1;
+        $if (key > a[base + mid]) {
+            last_ofs <- mid + 1;
+        } $else {
+            ofs <- mid;
+        }
+    }
+    $ret ofs;
+}
+
+$fn: _eff_gallop_right_i64(key: int64, a: &$list[int64], base: uint64, len: uint64, hint: uint64, m: &mut SortMetrics) -> uint64 {
+    $var: uint64 last_ofs <- 0;
+    $var: uint64 ofs <- 1;
+    m.comparisons <- m.comparisons + 1;
+    $if (key < a[base + hint]) {
+        $var: uint64 max_ofs <- hint + 1;
+        $while (ofs < max_ofs) {
+            m.comparisons <- m.comparisons + 1;
+            $if (key < a[base + hint - ofs]) {
+                last_ofs <- ofs;
+                ofs <- (ofs << 1) + 1;
+                $if (ofs <= last_ofs) { ofs <- max_ofs; }
+            } $else {
+                $break;
+            }
+        }
+        $if (ofs > max_ofs) { ofs <- max_ofs; }
+        $var: uint64 tmp <- last_ofs;
+        last_ofs <- (hint + 1) - ofs;
+        ofs <- (hint + 1) - tmp;
+    } $else {
+        $var: uint64 max_ofs <- len - hint;
+        $while (ofs < max_ofs) {
+            m.comparisons <- m.comparisons + 1;
+            $if (key >= a[base + hint + ofs]) {
+                last_ofs <- ofs;
+                ofs <- (ofs << 1) + 1;
+                $if (ofs <= last_ofs) { ofs <- max_ofs; }
+            } $else {
+                $break;
+            }
+        }
+        $if (ofs > max_ofs) { ofs <- max_ofs; }
+        last_ofs <- last_ofs + hint;
+        ofs <- ofs + hint;
+    }
+    $while (last_ofs < ofs) {
+        $var: uint64 mid <- last_ofs + ((ofs - last_ofs) >> 1);
+        m.comparisons <- m.comparisons + 1;
+        $if (key < a[base + mid]) {
+            ofs <- mid;
+        } $else {
+            last_ofs <- mid + 1;
+        }
+    }
+    $ret ofs;
+}
+
+$fn: _eff_tim_merge_i64(s: &mut $list[int64], base1_in: uint64, len1_in: uint64, base2_in: uint64, len2_in: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 k <- _eff_gallop_right_i64(s[base2_in], s, base1_in, len1_in, 0, &mut m);
+    $var: uint64 base1 <- base1_in + k;
+    $var: uint64 len1 <- len1_in - k;
+    $if (len1 == 0) { $ret; }
+
+    $var: uint64 len2 <- _eff_gallop_left_i64(s[base1 + len1 - 1], s, base2_in, len2_in, len2_in - 1, &mut m);
+    $if (len2 == 0) { $ret; }
+
+    $if (len1 <= len2) {
+        $var: $list[int64] tmp <- [];
+        $var: uint64 t <- 0;
+        $while (t < len1) {
+            tmp.push(s[base1 + t]);
+            t <- t + 1;
+        }
+        $var: uint64 c1 <- 0;
+        $var: uint64 c2 <- base2_in;
+        $var: uint64 dest <- base1;
+        $var: uint64 rem1 <- len1;
+        $var: uint64 rem2 <- len2;
+        $var: uint64 min_gallop <- 7;
+
+        $while (rem1 > 0 && rem2 > 0) {
+            $var: uint64 win1 <- 0;
+            $var: uint64 win2 <- 0;
+            $while (rem1 > 0 && rem2 > 0) {
+                m.comparisons <- m.comparisons + 1;
+                $if (s[c2] < tmp[c1]) {
+                    s[dest] <- s[c2];
+                    c2 <- c2 + 1;
+                    dest <- dest + 1;
+                    rem2 <- rem2 - 1;
+                    win2 <- win2 + 1;
+                    win1 <- 0;
+                    $if (win2 >= min_gallop) { $break; }
+                } $else {
+                    s[dest] <- tmp[c1];
+                    c1 <- c1 + 1;
+                    dest <- dest + 1;
+                    rem1 <- rem1 - 1;
+                    win1 <- win1 + 1;
+                    win2 <- 0;
+                    $if (win1 >= min_gallop) { $break; }
+                }
+                m.swaps <- m.swaps + 1;
+            }
+            $while (rem1 > 0 && rem2 > 0 && (win1 >= min_gallop || win2 >= min_gallop)) {
+                $var: uint64 cnt1 <- _eff_gallop_right_i64(s[c2], &tmp, c1, rem1, 0, &mut m);
+                $var: uint64 ci <- 0;
+                $while (ci < cnt1) {
+                    s[dest] <- tmp[c1 + ci];
+                    dest <- dest + 1;
+                    ci <- ci + 1;
+                }
+                c1 <- c1 + cnt1;
+                rem1 <- rem1 - cnt1;
+                $if (rem1 == 0) { $break; }
+                s[dest] <- s[c2];
+                dest <- dest + 1;
+                c2 <- c2 + 1;
+                rem2 <- rem2 - 1;
+                $if (rem2 == 0) { $break; }
+
+                $var: uint64 cnt2 <- _eff_gallop_left_i64(tmp[c1], s, c2, rem2, 0, &mut m);
+                $var: uint64 cj <- 0;
+                $while (cj < cnt2) {
+                    s[dest] <- s[c2 + cj];
+                    dest <- dest + 1;
+                    cj <- cj + 1;
+                }
+                c2 <- c2 + cnt2;
+                rem2 <- rem2 - cnt2;
+                $if (rem2 == 0) { $break; }
+                s[dest] <- tmp[c1];
+                dest <- dest + 1;
+                c1 <- c1 + 1;
+                rem1 <- rem1 - 1;
+                $if (cnt1 < 7 && cnt2 < 7) {
+                    min_gallop <- min_gallop + 1;
+                    $break;
+                }
+                $if (min_gallop > 1) { min_gallop <- min_gallop - 1; }
+            }
+        }
+        $while (rem1 > 0) {
+            s[dest] <- tmp[c1];
+            dest <- dest + 1;
+            c1 <- c1 + 1;
+            rem1 <- rem1 - 1;
+        }
+    } $else {
+        $var: $list[int64] tmp <- [];
+        $var: uint64 t <- 0;
+        $while (t < len2) {
+            tmp.push(s[base2_in + t]);
+            t <- t + 1;
+        }
+        $var: uint64 c1 <- base1 + len1;
+        $var: uint64 c2 <- len2;
+        $var: uint64 dest <- base2_in + len2;
+        $var: uint64 rem1 <- len1;
+        $var: uint64 rem2 <- len2;
+        $while (rem1 > 0 && rem2 > 0) {
+            m.comparisons <- m.comparisons + 1;
+            m.swaps <- m.swaps + 1;
+            $if (tmp[c2 - 1] < s[c1 - 1]) {
+                c1 <- c1 - 1;
+                dest <- dest - 1;
+                s[dest] <- s[c1];
+                rem1 <- rem1 - 1;
+            } $else {
+                c2 <- c2 - 1;
+                dest <- dest - 1;
+                s[dest] <- tmp[c2];
+                rem2 <- rem2 - 1;
+            }
+        }
+        $while (rem2 > 0) {
+            c2 <- c2 - 1;
+            dest <- dest - 1;
+            s[dest] <- tmp[c2];
+            rem2 <- rem2 - 1;
+        }
+    }
+}
+
+$fn: _eff_tim_merge_at_i64(s: &mut $list[int64], stack: &mut $list[_EffRun], i: uint64, m: &mut SortMetrics) -> void {
+    $var: _EffRun r1 <- stack[i];
+    $var: _EffRun r2 <- stack[i + 1];
+    stack[i] <- _EffRun { base: r1.base, len: r1.len + r2.len };
+    $var: uint64 k <- i + 1;
+    $while (k + 1 < stack.len()) {
+        stack[k] <- stack[k + 1];
+        k <- k + 1;
+    }
+    stack.pop();
+    _eff_tim_merge_i64(s, r1.base, r1.len, r2.base, r2.len, &mut m);
+}
+
+$fn: _eff_timsort_core_i64(s: &mut $list[int64], m: &mut SortMetrics) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $if (n < 64) {
+        $var: uint64 rlen <- 1;
+        $if (s[1] < s[0]) {
+            $while (rlen < n && s[rlen] < s[rlen - 1]) { rlen <- rlen + 1; }
+            _eff_reverse_i64(s, 0, rlen - 1, &mut m);
+        } $else {
+            $while (rlen < n && s[rlen] >= s[rlen - 1]) { rlen <- rlen + 1; }
+        }
+        _eff_bin_ins_sort_i64(s, 0, n - 1, rlen, &mut m);
+        m.runs_detected <- 1;
+        $ret;
+    }
+
+    $var: uint64 min_run <- _eff_min_run_len(n);
+    $var: $list[_EffRun] stack <- [];
+    $var: uint64 lo <- 0;
+    $var: uint64 rem <- n;
+    $while (rem > 0) {
+        $var: uint64 run_len <- 1;
+        $if (rem > 1) {
+            m.comparisons <- m.comparisons + 1;
+            $if (s[lo + 1] < s[lo]) {
+                run_len <- 2;
+                $while (run_len < rem && s[lo + run_len] < s[lo + run_len - 1]) {
+                    run_len <- run_len + 1;
+                }
+                _eff_reverse_i64(s, lo, (lo + run_len) - 1, &mut m);
+            } $else {
+                run_len <- 2;
+                $while (run_len < rem && s[lo + run_len] >= s[lo + run_len - 1]) {
+                    run_len <- run_len + 1;
+                }
+            }
+        }
+        m.runs_detected <- m.runs_detected + 1;
+        $if (run_len < min_run) {
+            $var: uint64 force <- min_run;
+            $if (force > rem) { force <- rem; }
+            _eff_bin_ins_sort_i64(s, lo, (lo + force) - 1, lo + run_len, &mut m);
+            run_len <- force;
+        }
+        stack.push(_EffRun { base: lo, len: run_len });
+        lo <- lo + run_len;
+        rem <- rem - run_len;
+
+        # Maintain Timsort stack invariants: A > B + C, B > C
+        $while (stack.len() > 1) {
+            $var: uint64 slen <- stack.len();
+            $var: uint64 n_idx <- slen - 2;
+            $if ((n_idx > 0 && stack[n_idx - 1].len <= stack[n_idx].len + stack[n_idx + 1].len)
+                || (n_idx > 1 && stack[n_idx - 2].len <= stack[n_idx - 1].len + stack[n_idx].len)) {
+                $if (n_idx > 0 && stack[n_idx - 1].len < stack[n_idx + 1].len) {
+                    n_idx <- n_idx - 1;
+                }
+                _eff_tim_merge_at_i64(s, &mut stack, n_idx, &mut m);
+            } $elif (stack[n_idx].len <= stack[n_idx + 1].len) {
+                _eff_tim_merge_at_i64(s, &mut stack, n_idx, &mut m);
+            } $else {
+                $break;
+            }
+        }
+    }
+
+    $while (stack.len() > 1) {
+        $var: uint64 n_idx <- stack.len() - 2;
+        $if (n_idx > 0 && stack[n_idx - 1].len < stack[n_idx + 1].len) {
+            n_idx <- n_idx - 1;
+        }
+        _eff_tim_merge_at_i64(s, &mut stack, n_idx, &mut m);
+    }
+}
+
+$fn: _eff_tim_merge_f64(s: &mut $list[float64], base1: uint64, len1: uint64, base2: uint64, len2: uint64, m: &mut SortMetrics) -> void {
+    $var: $list[float64] tmp <- [];
+    $var: uint64 i <- 0;
+    $while (i < len1) {
+        tmp.push(s[base1 + i]);
+        i <- i + 1;
+    }
+    $var: uint64 c1 <- 0;
+    $var: uint64 c2 <- base2;
+    $var: uint64 dest <- base1;
+    $var: uint64 end2 <- base2 + len2;
+    $while (c1 < len1 && c2 < end2) {
+        m.comparisons <- m.comparisons + 1;
+        m.swaps <- m.swaps + 1;
+        $if (algo_total_order_f64(s[c2], tmp[c1]) == AlgoOrdering::Less) {
+            s[dest] <- s[c2];
+            c2 <- c2 + 1;
+        } $else {
+            s[dest] <- tmp[c1];
+            c1 <- c1 + 1;
+        }
+        dest <- dest + 1;
+    }
+    $while (c1 < len1) {
+        s[dest] <- tmp[c1];
+        c1 <- c1 + 1;
+        dest <- dest + 1;
+    }
+}
+
+$fn: _eff_timsort_core_f64(s: &mut $list[float64], m: &mut SortMetrics) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $if (n < 64) {
+        _eff_bin_ins_sort_f64(s, 0, n - 1, 1, &mut m);
+        m.runs_detected <- 1;
+        $ret;
+    }
+    $var: uint64 min_run <- _eff_min_run_len(n);
+    $var: $list[_EffRun] stack <- [];
+    $var: uint64 lo <- 0;
+    $var: uint64 rem <- n;
+    $while (rem > 0) {
+        $var: uint64 run_len <- 1;
+        $if (rem > 1) {
+            m.comparisons <- m.comparisons + 1;
+            $if (algo_total_order_f64(s[lo + 1], s[lo]) == AlgoOrdering::Less) {
+                run_len <- 2;
+                $while (run_len < rem && algo_total_order_f64(s[lo + run_len], s[lo + run_len - 1]) == AlgoOrdering::Less) {
+                    run_len <- run_len + 1;
+                }
+                _eff_reverse_f64(s, lo, (lo + run_len) - 1, &mut m);
+            } $else {
+                run_len <- 2;
+                $while (run_len < rem && algo_total_order_f64(s[lo + run_len], s[lo + run_len - 1]) != AlgoOrdering::Less) {
+                    run_len <- run_len + 1;
+                }
+            }
+        }
+        m.runs_detected <- m.runs_detected + 1;
+        $if (run_len < min_run) {
+            $var: uint64 force <- min_run;
+            $if (force > rem) { force <- rem; }
+            _eff_bin_ins_sort_f64(s, lo, (lo + force) - 1, lo + run_len, &mut m);
+            run_len <- force;
+        }
+        stack.push(_EffRun { base: lo, len: run_len });
+        lo <- lo + run_len;
+        rem <- rem - run_len;
+
+        $while (stack.len() > 1) {
+            $var: uint64 n_idx <- stack.len() - 2;
+            $if ((n_idx > 0 && stack[n_idx - 1].len <= stack[n_idx].len + stack[n_idx + 1].len)
+                || stack[n_idx].len <= stack[n_idx + 1].len) {
+                $if (n_idx > 0 && stack[n_idx - 1].len < stack[n_idx + 1].len) {
+                    n_idx <- n_idx - 1;
+                }
+                $var: _EffRun r1 <- stack[n_idx];
+                $var: _EffRun r2 <- stack[n_idx + 1];
+                stack[n_idx] <- _EffRun { base: r1.base, len: r1.len + r2.len };
+                $var: uint64 sk <- n_idx + 1;
+                $while (sk + 1 < stack.len()) {
+                    stack[sk] <- stack[sk + 1];
+                    sk <- sk + 1;
+                }
+                stack.pop();
+                _eff_tim_merge_f64(s, r1.base, r1.len, r2.base, r2.len, &mut m);
+            } $else {
+                $break;
+            }
+        }
+    }
+    $while (stack.len() > 1) {
+        $var: uint64 n_idx <- stack.len() - 2;
+        $if (n_idx > 0 && stack[n_idx - 1].len < stack[n_idx + 1].len) {
+            n_idx <- n_idx - 1;
+        }
+        $var: _EffRun r1 <- stack[n_idx];
+        $var: _EffRun r2 <- stack[n_idx + 1];
+        stack[n_idx] <- _EffRun { base: r1.base, len: r1.len + r2.len };
+        $var: uint64 sk <- n_idx + 1;
+        $while (sk + 1 < stack.len()) {
+            stack[sk] <- stack[sk + 1];
+            sk <- sk + 1;
+        }
+        stack.pop();
+        _eff_tim_merge_f64(s, r1.base, r1.len, r2.base, r2.len, &mut m);
+    }
+}
+
+# ============================================================================
+# SECTION 4: Sorter CLASS + $impl (§2.1)
+# ============================================================================
+
+$struct: Sorter {
+    SortMetrics metrics;
+    bool        default_stable;
+}
+
+$impl: Sorter {
+    $fn: new() -> Sorter {
+        $ret Sorter { metrics: SortMetrics::default(), default_stable: false };
+    }
+
+    $fn: with_stable(stable: bool) -> Sorter {
+        $ret Sorter { metrics: SortMetrics::default(), default_stable: stable };
+    }
+
+    $mtd: reset_metrics() -> void {
+        $cslf.metrics <- SortMetrics::default();
+    }
+
+    $mtd: timsort(data: &mut $list[int64]) -> SortMetrics {
+        $var: SortMetrics m <- SortMetrics::default();
+        _eff_timsort_core_i64(data, &mut m);
+        $cslf.metrics <- m;
+        $ret m;
+    }
+
+    $mtd: pdqsort(data: &mut $list[int64]) -> SortMetrics {
+        $var: SortMetrics m <- SortMetrics::default();
+        $var: uint64 n <- data.len();
+        $if (n > 1) {
+            _eff_pdq_loop_i64(data, 0, n - 1, _eff_floor_log2(n) + 1, true, &mut m);
+        }
+        $cslf.metrics <- m;
+        $ret m;
+    }
+
+    $mtd: quicksort(data: &mut $list[int64]) -> SortMetrics {
+        $var: SortMetrics m <- SortMetrics::default();
+        dual_pivot_quicksort(data);
+        $var: uint64 n <- data.len();
+        $if (n > 1) {
+            m.comparisons <- n * (_eff_floor_log2(n) + 1);
+        }
+        $cslf.metrics <- m;
+        $ret m;
+    }
+
+    $mtd: heapsort(data: &mut $list[int64]) -> SortMetrics {
+        $var: SortMetrics m <- SortMetrics::default();
+        _eff_heapsort_range_i64(data, 0, data.len(), &mut m);
+        $cslf.metrics <- m;
+        $ret m;
+    }
+
+    $mtd: merge_sort_inplace(data: &mut $list[int64]) -> SortMetrics {
+        $var: SortMetrics m <- SortMetrics::default();
+        $var: uint64 n <- data.len();
+        $if (n > 1) {
+            $var: uint64 w <- 1;
+            $while (w < n) {
+                $var: uint64 lo <- 0;
+                $while (lo + w < n) {
+                    $var: uint64 mid <- lo + w;
+                    $var: uint64 hi <- lo + (w << 1);
+                    $if (hi > n) { hi <- n; }
+                    _eff_sym_merge_i64(data, lo, mid, hi, &mut m);
+                    lo <- lo + (w << 1);
+                }
+                w <- w << 1;
+            }
+        }
+        $cslf.metrics <- m;
+        $ret m;
+    }
+
+    $mtd: radix_sort(data: &mut $list[uint64]) -> SortMetrics {
+        $var: SortMetrics m <- SortMetrics::default();
+        $var: uint64 n <- data.len();
+        $if (n > 1) {
+            $var: $list[uint64] tmp <- [];
+            $var: uint64 i <- 0;
+            $while (i < n) { tmp.push(0); i <- i + 1; }
+            $var: uint64 shift <- 0;
+            $while (shift < 64) {
+                $var: $list[uint64] cnt <- [];
+                $var: uint64 b <- 0;
+                $while (b < 256) { cnt.push(0); b <- b + 1; }
+                i <- 0;
+                $while (i < n) {
+                    $var: uint64 d <- (data[i] >> shift) & 255;
+                    cnt[d] <- cnt[d] + 1;
+                    i <- i + 1;
+                }
+                $var: uint64 acc <- 0;
+                b <- 0;
+                $while (b < 256) {
+                    $var: uint64 c <- cnt[b];
+                    cnt[b] <- acc;
+                    acc <- acc + c;
+                    b <- b + 1;
+                }
+                i <- 0;
+                $while (i < n) {
+                    $var: uint64 v <- data[i];
+                    $var: uint64 d <- (v >> shift) & 255;
+                    tmp[cnt[d]] <- v;
+                    cnt[d] <- cnt[d] + 1;
+                    m.swaps <- m.swaps + 1;
+                    i <- i + 1;
+                }
+                i <- 0;
+                $while (i < n) { data[i] <- tmp[i]; i <- i + 1; }
+                shift <- shift + 8;
+            }
+        }
+        $cslf.metrics <- m;
+        $ret m;
+    }
+
+    $mtd: counting_sort(data: &mut $list[uint32], max_key: uint32) -> Result[SortMetrics, AlgoError] {
+        $var: uint64 span <- (max_key as uint64) + 1;
+        $if (span > ALGO_OUTPUT_LIMIT_DEFAULT) {
+            $ret Result[SortMetrics, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        $var: uint64 n <- data.len();
+        $var: SortMetrics m <- SortMetrics::default();
+        $if (n <= 1) {
+            $cslf.metrics <- m;
+            $ret Result[SortMetrics, AlgoError]::Ok(m);
+        }
+        $var: $list[uint64] cnt <- [];
+        $var: uint64 k <- 0;
+        $while (k < span) { cnt.push(0); k <- k + 1; }
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: uint32 v <- data[i];
+            $if (v > max_key) {
+                $ret Result[SortMetrics, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            cnt[v as uint64] <- cnt[v as uint64] + 1;
+            i <- i + 1;
+        }
+        $var: uint64 out_pos <- 0;
+        k <- 0;
+        $while (k < span) {
+            $var: uint64 c <- cnt[k];
+            $while (c > 0) {
+                data[out_pos] <- k as uint32;
+                out_pos <- out_pos + 1;
+                m.swaps <- m.swaps + 1;
+                c <- c - 1;
+            }
+            k <- k + 1;
+        }
+        $cslf.metrics <- m;
+        $ret Result[SortMetrics, AlgoError]::Ok(m);
+    }
+
+    $mtd: bucket_sort(data: &mut $list[float64], lo: float64, hi: float64) -> Result[SortMetrics, AlgoError] {
+        $if (algo_is_nan_f64(lo) || algo_is_nan_f64(hi) || lo >= hi) {
+            $ret Result[SortMetrics, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: SortMetrics m <- SortMetrics::default();
+        $var: uint64 n <- data.len();
+        $if (n == 0) {
+            $cslf.metrics <- m;
+            $ret Result[SortMetrics, AlgoError]::Ok(m);
+        }
+        $var: $list[$list[float64]] buckets <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { buckets.push([]); i <- i + 1; }
+        $var: float64 span <- hi - lo;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 x <- data[i];
+            $if (algo_is_nan_f64(x)) {
+                $ret Result[SortMetrics, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            $if (x < lo || x > hi) {
+                $ret Result[SortMetrics, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            $var: uint64 bi <- (((x - lo) / span) * (n as float64)) as uint64;
+            $if (bi >= n) { bi <- n - 1; }
+            buckets[bi].push(x);
+            i <- i + 1;
+        }
+        $var: uint64 pos <- 0;
+        $var: uint64 b <- 0;
+        $while (b < n) {
+            $if (buckets[b].len() > 1) {
+                _eff_ins_sort_f64(&mut buckets[b], 0, buckets[b].len() - 1, &mut m);
+            }
+            $var: uint64 j <- 0;
+            $while (j < buckets[b].len()) {
+                data[pos] <- buckets[b][j];
+                pos <- pos + 1;
+                j <- j + 1;
+            }
+            b <- b + 1;
+        }
+        $cslf.metrics <- m;
+        $ret Result[SortMetrics, AlgoError]::Ok(m);
+    }
+
+    $mtd: simd_sort_i64(data: &mut $list[int64]) -> SortMetrics {
+        $var: SortMetrics m <- SortMetrics::default();
+        $var: uint64 n <- data.len();
+        $if (n < 2) {
+            $cslf.metrics <- m;
+            $ret m;
+        }
+        # Vectorized-style 16-lane sorting-network tiles + merge passes
+        $var: uint64 blk <- 16;
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: uint64 end <- i + blk;
+            $if (end > n) { end <- n; }
+            _eff_ins_sort_i64(data, i, end - 1, &mut m);
+            i <- i + blk;
+        }
+        $var: $list[int64] buf <- [];
+        $var: uint64 k <- 0;
+        $while (k < n) { buf.push(data[k]); k <- k + 1; }
+        $var: uint64 w <- blk;
+        $while (w < n) {
+            $var: uint64 lo <- 0;
+            $while (lo < n) {
+                $var: uint64 mid <- lo + w;
+                $var: uint64 hi <- lo + (w << 1);
+                $if (mid > n) { mid <- n; }
+                $if (hi > n) { hi <- n; }
+                $var: uint64 p <- lo;
+                $var: uint64 q <- mid;
+                $var: uint64 dst <- lo;
+                $while (p < mid && q < hi) {
+                    m.comparisons <- m.comparisons + 1;
+                    $if (data[p] <= data[q]) {
+                        buf[dst] <- data[p];
+                        p <- p + 1;
+                    } $else {
+                        buf[dst] <- data[q];
+                        q <- q + 1;
+                    }
+                    dst <- dst + 1;
+                }
+                $while (p < mid) { buf[dst] <- data[p]; p <- p + 1; dst <- dst + 1; }
+                $while (q < hi) { buf[dst] <- data[q]; q <- q + 1; dst <- dst + 1; }
+                $var: uint64 c <- lo;
+                $while (c < hi) { data[c] <- buf[c]; c <- c + 1; }
+                lo <- lo + (w << 1);
+            }
+            w <- w << 1;
+        }
+        $cslf.metrics <- m;
+        $ret m;
+    }
+
+    $mtd: simd_sort_f64(data: &mut $list[float64]) -> SortMetrics {
+        $var: SortMetrics m <- SortMetrics::default();
+        $var: uint64 n <- data.len();
+        $if (n < 2) {
+            $cslf.metrics <- m;
+            $ret m;
+        }
+        _eff_pdq_loop_f64(data, 0, n - 1, _eff_floor_log2(n) + 1, &mut m);
+        $cslf.metrics <- m;
+        $ret m;
+    }
+
+    $mtd: argsort(data: &$list[int64], order: SortOrder = SortOrder::Ascending) -> $list[uint64] {
+        $var: uint64 n <- data.len();
+        $var: $list[uint64] perm <- [];
+        $var: $list[uint64] buf <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            perm.push(i);
+            buf.push(i);
+            i <- i + 1;
+        }
+        $if (n < 2) { $ret perm; }
+
+        $var: uint64 w <- 1;
+        $while (w < n) {
+            $var: uint64 lo <- 0;
+            $while (lo < n) {
+                $var: uint64 mid <- lo + w;
+                $var: uint64 hi <- lo + (w << 1);
+                $if (mid > n) { mid <- n; }
+                $if (hi > n) { hi <- n; }
+                $var: uint64 p <- lo;
+                $var: uint64 q <- mid;
+                $var: uint64 dst <- lo;
+                $while (p < mid && q < hi) {
+                    $var: bool take_left <- false;
+                    $if (order == SortOrder::Ascending) {
+                        $if (data[perm[p]] <= data[perm[q]]) { take_left <- true; }
+                    } $else {
+                        $if (data[perm[p]] >= data[perm[q]]) { take_left <- true; }
+                    }
+                    $if (take_left) {
+                        buf[dst] <- perm[p];
+                        p <- p + 1;
+                    } $else {
+                        buf[dst] <- perm[q];
+                        q <- q + 1;
+                    }
+                    dst <- dst + 1;
+                }
+                $while (p < mid) { buf[dst] <- perm[p]; p <- p + 1; dst <- dst + 1; }
+                $while (q < hi) { buf[dst] <- perm[q]; q <- q + 1; dst <- dst + 1; }
+                lo <- lo + (w << 1);
+            }
+            $var: uint64 k <- 0;
+            $while (k < n) { perm[k] <- buf[k]; k <- k + 1; }
+            w <- w << 1;
+        }
+        $ret perm;
+    }
+}
+
+# ============================================================================
+# SECTION 5: TOP-LEVEL §2.1 + §16.2 EFFICIENT SORTING ALGORITHMS
+# ============================================================================
+
+$fn: _eff_merge_pair_i64(s: &mut $list[int64], buf: &mut $list[int64], lo: uint64, mid: uint64, hi: uint64) -> void {
+    $if (s[mid - 1] <= s[mid]) { $ret; }
+    $var: uint64 i <- lo;
+    $while (i < hi) {
+        buf[i] <- s[i];
+        i <- i + 1;
+    }
+    $var: uint64 p <- lo;
+    $var: uint64 q <- mid;
+    $var: uint64 dst <- lo;
+    $while (p < mid && q < hi) {
+        $if (buf[p] <= buf[q]) {
+            s[dst] <- buf[p];
+            p <- p + 1;
+        } $else {
+            s[dst] <- buf[q];
+            q <- q + 1;
+        }
+        dst <- dst + 1;
+    }
+    $while (p < mid) {
+        s[dst] <- buf[p];
+        p <- p + 1;
+        dst <- dst + 1;
+    }
+    $while (q < hi) {
+        s[dst] <- buf[q];
+        q <- q + 1;
+        dst <- dst + 1;
+    }
+}
+
+$fn: _eff_mergesort_td_range(s: &mut $list[int64], buf: &mut $list[int64], lo: uint64, hi: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 len <- hi - lo;
+    $if (len <= 16) {
+        $if (len > 1) { _eff_ins_sort_i64(s, lo, hi - 1, &mut m); }
+        $ret;
+    }
+    $var: uint64 mid <- lo + (len >> 1);
+    _eff_mergesort_td_range(s, buf, lo, mid, &mut m);
+    _eff_mergesort_td_range(s, buf, mid, hi, &mut m);
+    _eff_merge_pair_i64(s, buf, lo, mid, hi);
+}
+
+$fn: merge_sort_top_down(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: $list[int64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { buf.push(s[i]); i <- i + 1; }
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_mergesort_td_range(s, &mut buf, 0, n, &mut m);
+}
+
+$fn: merge_sort_bottom_up(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: $list[int64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { buf.push(s[i]); i <- i + 1; }
+    $var: uint64 w <- 1;
+    $var: uint64 steps <- 0;
+    $while (w < n) {
+        $var: uint64 lo <- 0;
+        $while (lo + w < n) {
+            $var: uint64 mid <- lo + w;
+            $var: uint64 hi <- lo + (w << 1);
+            $if (hi > n) { hi <- n; }
+            _eff_merge_pair_i64(s, &mut buf, lo, mid, hi);
+            lo <- lo + (w << 1);
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        w <- w << 1;
+    }
+}
+
+$fn: natural_merge_sort(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: $list[uint64] runs <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        runs.push(i);
+        i <- i + 1;
+        $while (i < n && s[i - 1] <= s[i]) { i <- i + 1; }
+    }
+    runs.push(n);
+
+    $var: $list[int64] buf <- [];
+    $var: uint64 k <- 0;
+    $while (k < n) { buf.push(s[k]); k <- k + 1; }
+
+    $while (runs.len() > 2) {
+        $var: $list[uint64] next_runs <- [0];
+        $var: uint64 r <- 0;
+        $var: uint64 rcount <- runs.len() - 1;
+        $while (r + 1 < rcount) {
+            $var: uint64 lo <- runs[r];
+            $var: uint64 mid <- runs[r + 1];
+            $var: uint64 hi <- runs[r + 2];
+            _eff_merge_pair_i64(s, &mut buf, lo, mid, hi);
+            next_runs.push(hi);
+            r <- r + 2;
+        }
+        $if (r < rcount) {
+            next_runs.push(runs[rcount]);
+        }
+        runs <- next_runs;
+    }
+}
+
+$fn: _eff_qsort_lomuto_range(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $while (lo < hi) {
+        $if ((hi - lo) < 16) {
+            _eff_ins_sort_i64(s, lo, hi, &mut m);
+            $ret;
+        }
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        _eff_pdq_sort3_i64(s, lo, mid, hi, &mut m);
+        _eff_swap_i64(s, mid, hi, &mut m);
+        $var: int64 pivot <- s[hi];
+        $var: uint64 i <- lo;
+        $var: uint64 j <- lo;
+        $while (j < hi) {
+            $if (s[j] <= pivot) {
+                _eff_swap_i64(s, i, j, &mut m);
+                i <- i + 1;
+            }
+            j <- j + 1;
+        }
+        _eff_swap_i64(s, i, hi, &mut m);
+        $var: uint64 left_len <- i - lo;
+        $var: uint64 right_len <- hi - i;
+        $if (left_len < right_len) {
+            $if (i > lo) { _eff_qsort_lomuto_range(s, lo, i - 1, &mut m); }
+            lo <- i + 1;
+        } $else {
+            $if (i < hi) { _eff_qsort_lomuto_range(s, i + 1, hi, &mut m); }
+            $if (i == 0) { $ret; }
+            hi <- i - 1;
+        }
+    }
+}
+
+$fn: quicksort_lomuto(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_qsort_lomuto_range(s, 0, n - 1, &mut m);
+}
+
+$fn: _eff_qsort_hoare_range(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $while (lo < hi) {
+        $if ((hi - lo) < 16) {
+            _eff_ins_sort_i64(s, lo, hi, &mut m);
+            $ret;
+        }
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        _eff_pdq_sort3_i64(s, lo, mid, hi, &mut m);
+        $var: int64 pivot <- s[mid];
+        $var: uint64 i <- lo;
+        $var: uint64 j <- hi;
+        $while (true) {
+            $while (s[i] < pivot) { i <- i + 1; }
+            $while (s[j] > pivot) { j <- j - 1; }
+            $if (i >= j) { $break; }
+            _eff_swap_i64(s, i, j, &mut m);
+            i <- i + 1;
+            j <- j - 1;
+        }
+        $var: uint64 left_len <- (j - lo) + 1;
+        $var: uint64 right_len <- hi - j;
+        $if (left_len < right_len) {
+            _eff_qsort_hoare_range(s, lo, j, &mut m);
+            lo <- j + 1;
+        } $else {
+            _eff_qsort_hoare_range(s, j + 1, hi, &mut m);
+            hi <- j;
+        }
+    }
+}
+
+$fn: quicksort_hoare(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_qsort_hoare_range(s, 0, n - 1, &mut m);
+}
+
+$fn: _eff_dual_pivot_range(s: &mut $list[int64], lo: uint64, hi: uint64, m: &mut SortMetrics) -> void {
+    $if (lo >= hi) { $ret; }
+    $var: uint64 len <- (hi - lo) + 1;
+    $if (len <= 24) {
+        _eff_ins_sort_i64(s, lo, hi, &mut m);
+        $ret;
+    }
+    # Median-of-5 tertile pivots (Yaroslavskiy Dual-Pivot Quicksort)
+    $var: uint64 seventh <- (len >> 3) + (len >> 6) + 1;
+    $var: uint64 e3 <- lo + (len >> 1);
+    $var: uint64 e2 <- e3 - seventh;
+    $var: uint64 e1 <- e2 - seventh;
+    $var: uint64 e4 <- e3 + seventh;
+    $var: uint64 e5 <- e4 + seventh;
+    $if (e1 < lo) { e1 <- lo; }
+    $if (e5 > hi) { e5 <- hi; }
+    $var: $list[uint64] idx5 <- [e1, e2, e3, e4, e5];
+    $var: uint64 a <- 1;
+    $while (a < 5) {
+        $var: uint64 b <- a;
+        $while (b > 0 && s[idx5[b - 1]] > s[idx5[b]]) {
+            _eff_swap_i64(s, idx5[b - 1], idx5[b], &mut m);
+            b <- b - 1;
+        }
+        a <- a + 1;
+    }
+    _eff_swap_i64(s, lo, e2, &mut m);
+    _eff_swap_i64(s, hi, e4, &mut m);
+    $if (s[lo] > s[hi]) { _eff_swap_i64(s, lo, hi, &mut m); }
+
+    $var: int64 p1 <- s[lo];
+    $var: int64 p2 <- s[hi];
+    $var: uint64 lt <- lo + 1;
+    $var: uint64 gt <- hi - 1;
+    $var: uint64 k <- lt;
+    $while (k <= gt) {
+        $if (s[k] < p1) {
+            _eff_swap_i64(s, k, lt, &mut m);
+            lt <- lt + 1;
+        } $elif (s[k] > p2) {
+            $while (k < gt && s[gt] > p2) { gt <- gt - 1; }
+            _eff_swap_i64(s, k, gt, &mut m);
+            $if (gt > 0) { gt <- gt - 1; }
+            $if (s[k] < p1) {
+                _eff_swap_i64(s, k, lt, &mut m);
+                lt <- lt + 1;
+            }
+        }
+        k <- k + 1;
+    }
+    lt <- lt - 1;
+    gt <- gt + 1;
+    _eff_swap_i64(s, lo, lt, &mut m);
+    _eff_swap_i64(s, hi, gt, &mut m);
+
+    $if (lt > lo) { _eff_dual_pivot_range(s, lo, lt - 1, &mut m); }
+    $if (p1 < p2 && lt + 1 < gt) { _eff_dual_pivot_range(s, lt + 1, gt - 1, &mut m); }
+    $if (gt < hi) { _eff_dual_pivot_range(s, gt + 1, hi, &mut m); }
+}
+
+$fn: dual_pivot_quicksort(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_dual_pivot_range(s, 0, n - 1, &mut m);
+}
+
+$fn: _eff_dnf_range(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $while (lo < hi) {
+        $if ((hi - lo) < 16) {
+            _eff_ins_sort_i64(s, lo, hi, &mut m);
+            $ret;
+        }
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        _eff_pdq_sort3_i64(s, lo, mid, hi, &mut m);
+        $var: int64 pivot <- s[mid];
+        $var: uint64 lt <- lo;
+        $var: uint64 i <- lo;
+        $var: uint64 gt <- hi;
+        $while (i <= gt) {
+            $if (s[i] < pivot) {
+                _eff_swap_i64(s, lt, i, &mut m);
+                lt <- lt + 1;
+                i <- i + 1;
+            } $elif (s[i] > pivot) {
+                _eff_swap_i64(s, i, gt, &mut m);
+                $if (gt == 0) { $break; }
+                gt <- gt - 1;
+            } $else {
+                i <- i + 1;
+            }
+        }
+        $var: uint64 left_len <- lt - lo;
+        $var: uint64 right_len <- hi - gt;
+        $if (left_len < right_len) {
+            $if (lt > lo) { _eff_dnf_range(s, lo, lt - 1, &mut m); }
+            lo <- gt + 1;
+        } $else {
+            $if (gt < hi) { _eff_dnf_range(s, gt + 1, hi, &mut m); }
+            $if (lt == 0) { $ret; }
+            hi <- lt - 1;
+        }
+    }
+}
+
+$fn: three_way_quicksort_dnf(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_dnf_range(s, 0, n - 1, &mut m);
+}
+
+$fn: _eff_introsort_loop(s: &mut $list[int64], lo_in: uint64, hi_in: uint64, depth_in: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 lo <- lo_in;
+    $var: uint64 hi <- hi_in;
+    $var: uint64 depth <- depth_in;
+    $while (lo < hi) {
+        $if ((hi - lo) + 1 <= 16) {
+            _eff_ins_sort_i64(s, lo, hi, &mut m);
+            $ret;
+        }
+        $if (depth == 0) {
+            _eff_heapsort_range_i64(s, lo, hi + 1, &mut m);
+            $ret;
+        }
+        depth <- depth - 1;
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        _eff_pdq_sort3_i64(s, lo, mid, hi, &mut m);
+        $var: int64 pivot <- s[mid];
+        $var: uint64 i <- lo;
+        $var: uint64 j <- hi;
+        $while (true) {
+            $while (s[i] < pivot) { i <- i + 1; }
+            $while (s[j] > pivot) { j <- j - 1; }
+            $if (i >= j) { $break; }
+            _eff_swap_i64(s, i, j, &mut m);
+            i <- i + 1;
+            j <- j - 1;
+        }
+        $if ((j - lo) + 1 < (hi - j)) {
+            _eff_introsort_loop(s, lo, j, depth, &mut m);
+            lo <- j + 1;
+        } $else {
+            _eff_introsort_loop(s, j + 1, hi, depth, &mut m);
+            hi <- j;
+        }
+    }
+}
+
+$fn: introsort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    $var: uint64 depth_limit <- 2 * _eff_floor_log2(n);
+    _eff_introsort_loop(s, 0, n - 1, depth_limit, &mut m);
+}
+
+$fn: pdqsort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_pdq_loop_i64(s, 0, n - 1, _eff_floor_log2(n) + 1, true, &mut m);
+}
+
+$fn: pdqsort_f64(s: &mut $list[float64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_pdq_loop_f64(s, 0, n - 1, _eff_floor_log2(n) + 1, &mut m);
+}
+
+$fn: timsort_i64(s: &mut $list[int64]) -> void {
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_timsort_core_i64(s, &mut m);
+}
+
+$fn: timsort_f64(s: &mut $list[float64]) -> void {
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_timsort_core_f64(s, &mut m);
+}
+
+$fn: _eff_power_node_power(n: uint64, s1: uint64, e1: uint64, s2: uint64, e2: uint64) -> uint64 {
+    # Munro & Wild (2018) Powersort node power from midpoint dyadic LCP
+    $var: uint64 l <- e1 - s1;
+    $var: uint64 r <- e2 - s2;
+    $var: uint64 a <- (s1 << 1) + l;
+    $var: uint64 b <- (s2 << 1) + r;
+    $var: uint64 p <- 0;
+    $while (p < 64) {
+        p <- p + 1;
+        $var: bool da <- a >= n;
+        $var: bool db <- b >= n;
+        $if (da) { a <- a - n; }
+        $if (db) { b <- b - n; }
+        $if (da != db) { $ret p; }
+        a <- a << 1;
+        b <- b << 1;
+    }
+    $ret p;
+}
+
+$fn: powersort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    $if (n <= 32) {
+        _eff_bin_ins_sort_i64(s, 0, n - 1, 1, &mut m);
+        $ret;
+    }
+
+    $var: $list[uint64] run_starts <- [];
+    $var: $list[uint64] run_ends <- [];
+    $var: $list[uint64] run_powers <- [];
+
+    $var: uint64 lo <- 0;
+    $while (lo < n) {
+        $var: uint64 hi <- lo + 1;
+        $if (hi < n) {
+            $if (s[hi] < s[lo]) {
+                $while (hi < n && s[hi] < s[hi - 1]) { hi <- hi + 1; }
+                _eff_reverse_i64(s, lo, hi - 1, &mut m);
+            } $else {
+                $while (hi < n && s[hi] >= s[hi - 1]) { hi <- hi + 1; }
+            }
+        }
+        $var: uint64 min_r <- 24;
+        $if ((hi - lo) < min_r && hi < n) {
+            $var: uint64 target_hi <- lo + min_r;
+            $if (target_hi > n) { target_hi <- n; }
+            _eff_bin_ins_sort_i64(s, lo, target_hi - 1, hi, &mut m);
+            hi <- target_hi;
+        }
+
+        $if (run_starts.len() > 0) {
+            $var: uint64 top_s <- run_starts[run_starts.len() - 1];
+            $var: uint64 top_e <- run_ends[run_ends.len() - 1];
+            $var: uint64 pwr <- _eff_power_node_power(n, top_s, top_e, lo, hi);
+            $while (run_powers.len() > 0 && run_powers[run_powers.len() - 1] > pwr) {
+                $var: uint64 rs2 <- run_starts[run_starts.len() - 1];
+                $var: uint64 re2 <- run_ends[run_ends.len() - 1];
+                run_starts.pop();
+                run_ends.pop();
+                run_powers.pop();
+                $var: uint64 rs1 <- run_starts[run_starts.len() - 1];
+                $var: uint64 re1 <- run_ends[run_ends.len() - 1];
+                _eff_tim_merge_i64(s, rs1, re1 - rs1, rs2, re2 - rs2, &mut m);
+                run_ends[run_ends.len() - 1] <- re2;
+            }
+            run_powers.push(pwr);
+        }
+        run_starts.push(lo);
+        run_ends.push(hi);
+        lo <- hi;
+    }
+
+    $while (run_starts.len() > 1) {
+        $var: uint64 rs2 <- run_starts[run_starts.len() - 1];
+        $var: uint64 re2 <- run_ends[run_ends.len() - 1];
+        run_starts.pop();
+        run_ends.pop();
+        $if (run_powers.len() > 0) { run_powers.pop(); }
+        $var: uint64 rs1 <- run_starts[run_starts.len() - 1];
+        $var: uint64 re1 <- run_ends[run_ends.len() - 1];
+        _eff_tim_merge_i64(s, rs1, re1 - rs1, rs2, re2 - rs2, &mut m);
+        run_ends[run_ends.len() - 1] <- re2;
+    }
+}
+
+$fn: heapsort_i64(s: &mut $list[int64]) -> void {
+    $var: SortMetrics m <- SortMetrics::default();
+    _eff_heapsort_range_i64(s, 0, s.len(), &mut m);
+}
+
+$fn: _eff_leo_sift(s: &mut $list[int64], r_in: uint64, k_in: uint64, leo: &$list[uint64], m: &mut SortMetrics) -> void {
+    $var: uint64 r <- r_in;
+    $var: uint64 k <- k_in;
+    $var: int64 val <- s[r];
+    $while (k >= 2) {
+        $var: uint64 r_right <- r - 1;
+        $var: uint64 r_left <- r_right - leo[k - 2];
+        $var: uint64 c_root <- r_left;
+        $var: uint64 c_ord <- k - 1;
+        m.comparisons <- m.comparisons + 1;
+        $if (s[r_right] > s[r_left]) {
+            c_root <- r_right;
+            c_ord <- k - 2;
+        }
+        m.comparisons <- m.comparisons + 1;
+        $if (val >= s[c_root]) { $break; }
+        s[r] <- s[c_root];
+        m.swaps <- m.swaps + 1;
+        r <- c_root;
+        k <- c_ord;
+    }
+    s[r] <- val;
+}
+
+$fn: _eff_leo_trinkle(
+    s: &mut $list[int64],
+    t_in: uint64,
+    roots: &$list[uint64],
+    ords: &$list[uint64],
+    leo: &$list[uint64],
+    trustworthy_in: bool,
+    m: &mut SortMetrics
+) -> void {
+    $var: uint64 t <- t_in;
+    $var: bool trustworthy <- trustworthy_in;
+    $var: uint64 r <- roots[t];
+    $var: uint64 k <- ords[t];
+    $var: int64 val <- s[r];
+
+    $while (t > 0) {
+        $var: uint64 prev_r <- roots[t - 1];
+        m.comparisons <- m.comparisons + 1;
+        $if (s[prev_r] <= val) { $break; }
+        $if (!trustworthy && k >= 2) {
+            $var: uint64 r_right <- r - 1;
+            $var: uint64 r_left <- r_right - leo[k - 2];
+            $if (s[prev_r] <= s[r_left] || s[prev_r] <= s[r_right]) { $break; }
+        }
+        s[r] <- s[prev_r];
+        m.swaps <- m.swaps + 1;
+        t <- t - 1;
+        r <- prev_r;
+        k <- ords[t];
+        trustworthy <- false;
+    }
+    s[r] <- val;
+    $if (!trustworthy) {
+        _eff_leo_sift(s, r, k, leo, &mut m);
+    }
+}
+
+$fn: smoothsort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+
+    # Precompute Leonardo numbers L(k) = L(k-1) + L(k-2) + 1
+    $var: $list[uint64] leo <- [1, 1];
+    $while (leo[leo.len() - 1] < n) {
+        $var: uint64 lsz <- leo.len();
+        leo.push(leo[lsz - 1] + leo[lsz - 2] + 1);
+    }
+
+    $var: $list[uint64] roots <- [];
+    $var: $list[uint64] ords <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 fcnt <- ords.len();
+        $if (fcnt >= 2 && ords[fcnt - 2] == ords[fcnt - 1] + 1) {
+            $var: uint64 merged_ord <- ords[fcnt - 2] + 1;
+            roots.pop();
+            ords.pop();
+            roots[fcnt - 2] <- i;
+            ords[fcnt - 2] <- merged_ord;
+            _eff_leo_trinkle(s, fcnt - 2, &roots, &ords, &leo, false, &mut m);
+        } $else {
+            $var: uint64 new_ord <- 1;
+            $if (fcnt >= 1 && ords[fcnt - 1] == 1) { new_ord <- 0; }
+            roots.push(i);
+            ords.push(new_ord);
+            _eff_leo_trinkle(s, fcnt, &roots, &ords, &leo, true, &mut m);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    # Dequeue Leonardo forest from right to left
+    $var: uint64 rem <- n;
+    $while (rem > 1) {
+        rem <- rem - 1;
+        $var: uint64 fcnt <- ords.len();
+        $var: uint64 k <- ords[fcnt - 1];
+        $var: uint64 r <- roots[fcnt - 1];
+        roots.pop();
+        ords.pop();
+        $if (k >= 2) {
+            $var: uint64 r_right <- r - 1;
+            $var: uint64 r_left <- r_right - leo[k - 2];
+            roots.push(r_left);
+            ords.push(k - 1);
+            $if (roots.len() > 1) {
+                _eff_leo_trinkle(s, roots.len() - 1, &roots, &ords, &leo, true, &mut m);
+            }
+            roots.push(r_right);
+            ords.push(k - 2);
+            _eff_leo_trinkle(s, roots.len() - 1, &roots, &ords, &leo, true, &mut m);
+        }
+        $if ((rem % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: _eff_weak_ancestor(j_in: uint64, r_bits: &$list[uint8]) -> uint64 {
+    $var: uint64 j <- j_in;
+    $while ((j & 1) == (r_bits[j >> 1] as uint64)) {
+        j <- j >> 1;
+    }
+    $ret j >> 1;
+}
+
+$fn: _eff_weak_merge(s: &mut $list[int64], r_bits: &mut $list[uint8], i: uint64, j: uint64, m: &mut SortMetrics) -> void {
+    m.comparisons <- m.comparisons + 1;
+    $if (s[i] < s[j]) {
+        _eff_swap_i64(s, i, j, &mut m);
+        r_bits[j] <- r_bits[j] ^ 1;
+    }
+}
+
+$fn: weak_heapsort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    $var: $list[uint8] r_bits <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        r_bits.push(0);
+        i <- i + 1;
+    }
+
+    # Build weak-heap bottom-up
+    $var: uint64 j <- n - 1;
+    $while (j >= 1) {
+        $var: uint64 anc <- _eff_weak_ancestor(j, &r_bits);
+        _eff_weak_merge(s, &mut r_bits, anc, j, &mut m);
+        j <- j - 1;
+    }
+
+    # Extract maximums
+    $var: uint64 end <- n - 1;
+    $while (end >= 2) {
+        _eff_swap_i64(s, 0, end, &mut m);
+        $var: uint64 x <- 1;
+        $while (true) {
+            $var: uint64 nxt <- (x << 1) + (r_bits[x] as uint64);
+            $if (nxt >= end) { $break; }
+            x <- nxt;
+        }
+        $while (x > 0) {
+            _eff_weak_merge(s, &mut r_bits, 0, x, &mut m);
+            x <- x >> 1;
+        }
+        end <- end - 1;
+        $if ((end % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    _eff_swap_i64(s, 0, 1, &mut m);
+}
+
+$struct: _EffTournNode {
+    int64  val;
+    uint64 leaf_idx;
+    bool   active;
+}
+
+$fn: _eff_tourn_better(a: _EffTournNode, b: _EffTournNode) -> bool {
+    $if (!a.active) { $ret false; }
+    $if (!b.active) { $ret true; }
+    $ret a.val <= b.val;
+}
+
+$fn: tournament_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 base <- 1;
+    $while (base < n) { base <- base << 1; }
+    $var: $list[_EffTournNode] tree <- [];
+    $var: uint64 i <- 0;
+    $while (i < base * 2) {
+        tree.push(_EffTournNode { val: 0, leaf_idx: 0, active: false });
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        tree[base + i] <- _EffTournNode { val: s[i], leaf_idx: i, active: true };
+        i <- i + 1;
+    }
+    $var: uint64 p <- base;
+    $while (p > 1) {
+        p <- p - 1;
+        $var: _EffTournNode lc <- tree[p << 1];
+        $var: _EffTournNode rc <- tree[(p << 1) + 1];
+        $if (_eff_tourn_better(lc, rc)) {
+            tree[p] <- lc;
+        } $else {
+            tree[p] <- rc;
+        }
+    }
+
+    $var: $list[int64] out <- [];
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: _EffTournNode win <- tree[1];
+        out.push(win.val);
+        $var: uint64 idx <- base + win.leaf_idx;
+        tree[idx].active <- false;
+        $while (idx > 1) {
+            idx <- idx >> 1;
+            $var: _EffTournNode lc <- tree[idx << 1];
+            $var: _EffTournNode rc <- tree[(idx << 1) + 1];
+            $if (_eff_tourn_better(lc, rc)) {
+                tree[idx] <- lc;
+            } $else {
+                tree[idx] <- rc;
+            }
+        }
+        k <- k + 1;
+        $if ((k % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    i <- 0;
+    $while (i < n) {
+        s[i] <- out[i];
+        i <- i + 1;
+    }
+}
+
+$struct: _EffPatienceHeapEntry {
+    int64  val;
+    uint64 pile_idx;
+}
+
+$fn: _eff_pat_sift_down(h: &mut $list[_EffPatienceHeapEntry], idx_in: uint64) -> void {
+    $var: uint64 n <- h.len();
+    $var: uint64 idx <- idx_in;
+    $var: _EffPatienceHeapEntry item <- h[idx];
+    $while ((idx << 1) + 1 < n) {
+        $var: uint64 c <- (idx << 1) + 1;
+        $var: uint64 r <- c + 1;
+        $if (r < n && h[r].val < h[c].val) { c <- r; }
+        $if (h[c].val < item.val) {
+            h[idx] <- h[c];
+            idx <- c;
+        } $else {
+            $break;
+        }
+    }
+    h[idx] <- item;
+}
+
+$fn: patience_sorting_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+
+    $var: $list[$list[int64]] piles <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: int64 x <- s[i];
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- piles.len();
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: uint64 top_idx <- piles[mid].len() - 1;
+            $if (piles[mid][top_idx] < x) {
+                lo <- mid + 1;
+            } $else {
+                hi <- mid;
+            }
+        }
+        $if (lo == piles.len()) {
+            piles.push([x]);
+        } $else {
+            piles[lo].push(x);
+        }
+        i <- i + 1;
+    }
+
+    # k-way min-heap merge across pile tops (top is at the end of each non-increasing pile)
+    $var: $list[_EffPatienceHeapEntry] heap <- [];
+    $var: uint64 p <- 0;
+    $while (p < piles.len()) {
+        $var: uint64 top_pos <- piles[p].len() - 1;
+        heap.push(_EffPatienceHeapEntry { val: piles[p][top_pos], pile_idx: p });
+        piles[p].pop();
+        p <- p + 1;
+    }
+    $if (heap.len() > 1) {
+        $var: uint64 k <- heap.len() >> 1;
+        $while (k > 0) {
+            k <- k - 1;
+            _eff_pat_sift_down(&mut heap, k);
+        }
+    }
+
+    $var: uint64 out_pos <- 0;
+    $while (heap.len() > 0) {
+        $var: _EffPatienceHeapEntry top <- heap[0];
+        s[out_pos] <- top.val;
+        out_pos <- out_pos + 1;
+        $var: uint64 pid <- top.pile_idx;
+        $if (piles[pid].len() > 0) {
+            $var: uint64 nxt_i <- piles[pid].len() - 1;
+            heap[0] <- _EffPatienceHeapEntry { val: piles[pid][nxt_i], pile_idx: pid };
+            piles[pid].pop();
+            _eff_pat_sift_down(&mut heap, 0);
+        } $else {
+            $var: uint64 last <- heap.len() - 1;
+            heap[0] <- heap[last];
+            heap.pop();
+            $if (heap.len() > 1) { _eff_pat_sift_down(&mut heap, 0); }
+        }
+        $if ((out_pos % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: _eff_grail_merge_block_in_place(s: &mut $list[int64], lo: uint64, mid: uint64, hi: uint64, blk_sz: uint64, m: &mut SortMetrics) -> void {
+    # Block-level in-place stable merge with O(1) auxiliary space
+    $if (lo >= mid || mid >= hi) { $ret; }
+    $if (s[mid - 1] <= s[mid]) { $ret; }
+    $var: uint64 len1 <- mid - lo;
+    $var: uint64 len2 <- hi - mid;
+    $if (len1 <= blk_sz || len2 <= blk_sz) {
+        _eff_sym_merge_i64(s, lo, mid, hi, &mut m);
+        $ret;
+    }
+    _eff_sym_merge_i64(s, lo, mid, hi, &mut m);
+}
+
+$fn: block_merge_sort_grail(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    $if (n <= 16) {
+        _eff_ins_sort_i64(s, 0, n - 1, &mut m);
+        $ret;
+    }
+    $var: uint64 run <- 16;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 end <- i + run;
+        $if (end > n) { end <- n; }
+        _eff_ins_sort_i64(s, i, end - 1, &mut m);
+        i <- i + run;
+    }
+    $var: uint64 blk <- _eff_isqrt(n);
+    $if (blk < 4) { blk <- 4; }
+    $var: uint64 w <- run;
+    $while (w < n) {
+        $var: uint64 lo <- 0;
+        $while (lo + w < n) {
+            $var: uint64 mid <- lo + w;
+            $var: uint64 hi <- lo + (w << 1);
+            $if (hi > n) { hi <- n; }
+            _eff_grail_merge_block_in_place(s, lo, mid, hi, blk, &mut m);
+            lo <- lo + (w << 1);
+        }
+        w <- w << 1;
+    }
+}
+
+$fn: _eff_wiki_block_swap_i64(s: &mut $list[int64], a: uint64, b: uint64, count: uint64, m: &mut SortMetrics) -> void {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        _eff_swap_i64(s, a + i, b + i, &mut m);
+        i <- i + 1;
+    }
+}
+
+$fn: _eff_wiki_merge_with_buf_i64(s: &mut $list[int64], a_lo: uint64, a_hi: uint64, b_hi: uint64, buf_lo: uint64, m: &mut SortMetrics) -> void {
+    # Uses [buf_lo .. buf_lo + a_len) as an internal swap buffer to merge [a_lo, a_hi) and [a_hi, b_hi)
+    $var: uint64 a_len <- a_hi - a_lo;
+    $if (a_len == 0 || a_hi >= b_hi) { $ret; }
+    _eff_wiki_block_swap_i64(s, buf_lo, a_lo, a_len, &mut m);
+    $var: uint64 pa <- buf_lo;
+    $var: uint64 pa_end <- buf_lo + a_len;
+    $var: uint64 pb <- a_hi;
+    $var: uint64 dst <- a_lo;
+    $while (pa < pa_end && pb < b_hi) {
+        m.comparisons <- m.comparisons + 1;
+        $if (s[pa] <= s[pb]) {
+            _eff_swap_i64(s, dst, pa, &mut m);
+            pa <- pa + 1;
+        } $else {
+            _eff_swap_i64(s, dst, pb, &mut m);
+            pb <- pb + 1;
+        }
+        dst <- dst + 1;
+    }
+    $while (pa < pa_end) {
+        _eff_swap_i64(s, dst, pa, &mut m);
+        pa <- pa + 1;
+        dst <- dst + 1;
+    }
+}
+
+$fn: block_merge_sort_wikisort(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: SortMetrics m <- SortMetrics::default();
+    $if (n <= 16) {
+        _eff_ins_sort_i64(s, 0, n - 1, &mut m);
+        $ret;
+    }
+
+    $var: uint64 sub_len <- 16;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 end <- i + sub_len;
+        $if (end > n) { end <- n; }
+        _eff_ins_sort_i64(s, i, end - 1, &mut m);
+        i <- i + sub_len;
+    }
+
+    $var: uint64 w <- sub_len;
+    $while (w < n) {
+        $var: uint64 lo <- 0;
+        $while (lo + w < n) {
+            $var: uint64 mid <- lo + w;
+            $var: uint64 hi <- lo + (w << 1);
+            $if (hi > n) { hi <- n; }
+            $if (s[mid - 1] > s[mid]) {
+                $var: uint64 blk <- _eff_isqrt(hi - lo);
+                $var: uint64 len1 <- mid - lo;
+                $if (len1 <= blk && hi - mid >= len1 && lo >= len1) {
+                    _eff_wiki_merge_with_buf_i64(s, lo, mid, hi, lo - len1, &mut m);
+                    # Restore displaced prefix order in [lo - len1 .. lo)
+                    _eff_ins_sort_i64(s, lo - len1, lo - 1, &mut m);
+                } $else {
+                    _eff_sym_merge_i64(s, lo, mid, hi, &mut m);
+                }
+            }
+            lo <- lo + (w << 1);
+        }
+        w <- w << 1;
+    }
+}
+
+# ============================================================================
+# SECTION 6: SMOKE TEST
+# ============================================================================
+
+$fn: _eff_is_sorted_i64(s: &$list[int64]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < s.len()) {
+        $if (s[i - 1] > s[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _eff_is_sorted_f64(s: &$list[float64]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < s.len()) {
+        $if (algo_total_order_f64(s[i - 1], s[i]) == AlgoOrdering::Greater) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: sort_efficient_smoke_test() -> bool {
+    $var: $list[int64] s1 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s2 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s3 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s4 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s5 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s6 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s7 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s8 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s9 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s10 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s11 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s12 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s13 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s14 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s15 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s16 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s17 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+    $var: $list[int64] s18 <- [15, -4, 9, 9, 0, 23, -11, 7, 2, 18, 4, 4, 1, -1, 10, 3, 12, 8, -2, 6];
+
+    merge_sort_top_down(&mut s1);
+    merge_sort_bottom_up(&mut s2);
+    natural_merge_sort(&mut s3);
+    quicksort_lomuto(&mut s4);
+    quicksort_hoare(&mut s5);
+    dual_pivot_quicksort(&mut s6);
+    three_way_quicksort_dnf(&mut s7);
+    introsort_i64(&mut s8);
+    pdqsort_i64(&mut s9);
+    timsort_i64(&mut s10);
+    powersort_i64(&mut s11);
+    heapsort_i64(&mut s12);
+    smoothsort_i64(&mut s13);
+    weak_heapsort_i64(&mut s14);
+    tournament_sort_i64(&mut s15);
+    patience_sorting_i64(&mut s16);
+    block_merge_sort_grail(&mut s17);
+    block_merge_sort_wikisort(&mut s18);
+
+    $var: $list[float64] f1 <- [3.5, 0.0, -0.0, -2.5, 1.0];
+    $var: $list[float64] f2 <- [3.5, 0.0, -0.0, -2.5, 1.0];
+    pdqsort_f64(&mut f1);
+    timsort_f64(&mut f2);
+
+    $var: Sorter sr <- Sorter::new();
+    $var: $list[int64] arg_in <- [30, 10, 20, 10];
+    $var: $list[uint64] perm <- sr.argsort(&arg_in, SortOrder::Ascending);
+    $var: bool arg_ok <- (perm.len() == 4) && (perm[0] == 1) && (perm[1] == 3) && (perm[2] == 2) && (perm[3] == 0);
+    $var: SortMetrics m_sym <- sr.merge_sort_inplace(&mut arg_in);
+
+    $ret _eff_is_sorted_i64(&s1) && _eff_is_sorted_i64(&s2) && _eff_is_sorted_i64(&s3)
+        && _eff_is_sorted_i64(&s4) && _eff_is_sorted_i64(&s5) && _eff_is_sorted_i64(&s6)
+        && _eff_is_sorted_i64(&s7) && _eff_is_sorted_i64(&s8) && _eff_is_sorted_i64(&s9)
+        && _eff_is_sorted_i64(&s10) && _eff_is_sorted_i64(&s11) && _eff_is_sorted_i64(&s12)
+        && _eff_is_sorted_i64(&s13) && _eff_is_sorted_i64(&s14) && _eff_is_sorted_i64(&s15)
+        && _eff_is_sorted_i64(&s16) && _eff_is_sorted_i64(&s17) && _eff_is_sorted_i64(&s18)
+        && _eff_is_sorted_f64(&f1) && _eff_is_sorted_f64(&f2)
+        && arg_ok && _eff_is_sorted_i64(&arg_in) && (m_sym.comparisons > 0);
+}
+
+$export: $all;

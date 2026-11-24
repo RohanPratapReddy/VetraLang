@@ -1,0 +1,199 @@
+$lang: 6;
+# ============================================================================
+# SYS RUNTIME, HOOKS, CLI & UTIL CORE (vetra/lib/_base/sys/core.vtra — $std::sys)
+# Specs: std-sys-runtime-library.md, std-hooks-library.md, std-cli-args-library.md,
+#        std-utilities-library.md
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$const: uint32 SYS_DEFAULT_RECURSION_LIMIT   <- 1000;
+$const: uint32 SYS_MAX_HOOK_REENTRANCY       <- 16;
+$const: uint32 SYS_DEFAULT_INT_MAX_STR_DIGITS <- 4300;
+$const: uint32 SYS_MAX_CONFIG_INTERP_DEPTH   <- 10;
+
+# HooksError: E14460..E14479 (std-hooks-library.md §8.2)
+@error_band("E14460..E14479")
+$enum: HooksError : uint16 {
+    ERR_HOOKS_REGISTRATION_FAILED     = 14460,
+    ERR_HOOKS_SIGNATURE_MISMATCH      = 14461,
+    ERR_HOOKS_CYCLE_DETECTED          = 14462,
+    ERR_HOOKS_DETACHED_HANDLE         = 14463,
+    ERR_HOOKS_MUTATION_FORBIDDEN      = 14464,
+    ERR_HOOKS_DNI_UNSAFE              = 14465,
+    ERR_HOOKS_SHADOW_RING_FULL        = 14466,
+    ERR_HOOKS_SAVED_TENSORS_UNBALANCED = 14467,
+    ERR_HOOKS_MODE_NOT_ALLOWED        = 14468,
+    ERR_HOOKS_AUDIT_DENIED            = 14469,
+    ERR_HOOKS_REGISTRY_SEALED         = 14470,
+    ERR_HOOKS_CALLBACK_PANICKED       = 14471,
+    ERR_HOOKS_SAVED_TENSORS_DISABLED  = 14472,
+    ERR_HOOKS_POINT_UNAVAILABLE       = 14473,
+    ERR_HOOKS_FAULT_QUARANTINED       = 14474,
+    ERR_HOOKS_PATCH_FAILED            = 14475
+}
+
+# CliArgsError: E14630..E14659 (std-cli-args-library.md §7)
+@error_band("E14630..E14659")
+$enum: CliArgsError : uint16 {
+    ERR_CLI_PARSE               = 14630,
+    ERR_CLI_UNRECOGNIZED        = 14631,
+    ERR_CLI_REQUIRED_MISSING    = 14632,
+    ERR_CLI_INVALID_VALUE       = 14633,
+    ERR_CLI_INVALID_CHOICE      = 14634,
+    ERR_CLI_EXPECTED_ARGUMENT   = 14635,
+    ERR_CLI_AMBIGUOUS_OPTION    = 14636,
+    ERR_CLI_CONFLICT            = 14637,
+    ERR_CLI_BAD_NARGS           = 14638,
+    ERR_CLI_BAD_DEST            = 14639,
+    ERR_CLI_EXCLUSIVE_CONFLICT  = 14640,
+    ERR_CLI_UNKNOWN_SUBCOMMAND  = 14641,
+    ERR_CLI_BAD_ACTION          = 14642,
+    ERR_CLI_BAD_FORMAT          = 14643,
+    ERR_CLI_CONFIG_SYNTAX       = 14644,
+    ERR_CLI_GETOPT              = 14645
+}
+
+# UtilError: E14100..E14119 (std-utilities-library.md §8.2)
+@error_band("E14100..E14119")
+$enum: UtilError : uint16 {
+    ERR_UTIL_BAD_OPTIONAL_ACCESS = 14100,
+    ERR_UTIL_BAD_VARIANT_ACCESS  = 14101,
+    ERR_UTIL_BAD_ANY_CAST        = 14102,
+    ERR_UTIL_BAD_EXPECTED_ACCESS = 14103,
+    ERR_UTIL_BAD_FUNCTION_CALL   = 14104,
+    ERR_UTIL_VALUELESS_VARIANT   = 14105,
+    ERR_UTIL_BAD_BIND_ARITY      = 14106,
+    ERR_UTIL_EITHER_SIDE         = 14107,
+    ERR_UTIL_NULL_TYPEINFO       = 14108,
+    ERR_UTIL_CLAMP_BOUNDS        = 14109,
+    ERR_UTIL_BAD_UUID_HEX        = 14110,
+    ERR_UTIL_BAD_ULID_CHAR       = 14111,
+    ERR_UTIL_SCHEMA_VIOLATION    = 14112
+}
+
+$enum: HookPhase : uint8 {
+    PreCall        = 0,
+    AroundCall     = 1,
+    PostCall       = 2,
+    OnError        = 3,
+    OnExit         = 4,
+    OnAudit        = 5,
+    PreTransition  = 6,
+    PostTransition = 7
+}
+
+$enum: HookErrorPolicy : uint8 {
+    PropagateFirst = 0,
+    IsolateAndLog  = 1,
+    Quarantine     = 2
+}
+
+$struct: SysSourceLocation {
+    str    file_path;
+    uint32 line_no;
+    uint32 col_no;
+    str    fn_name;
+}
+
+$impl: SysSourceLocation {
+    $fn: new(file: str, line: uint32, col: uint32, fn_name: str) -> SysSourceLocation {
+        $ret SysSourceLocation { file_path: file, line_no: line, col_no: col, fn_name: fn_name };
+    }
+    $mtd: line() -> uint32 {
+        $ret $cslf.line_no;
+    }
+    $mtd: column() -> uint32 {
+        $ret $cslf.col_no;
+    }
+    $mtd: format_site() -> str {
+        $ret $cslf.file_path + ":" + ($cslf.line_no as str) + ":" + ($cslf.col_no as str) + " in " + $cslf.fn_name;
+    }
+}
+
+$fn: sys_hook_phase_is_mutating_allowed(phase: HookPhase) -> bool {
+    $match: phase {
+        HookPhase::PreCall    => { $ret true; },
+        HookPhase::AroundCall => { $ret true; },
+        HookPhase::PostCall   => { $ret true; },
+        _                     => { $ret false; }
+    }
+}
+
+# ============================================================================
+# FORMAL HOOK DISPATCH LIFECYCLE STATE MACHINE ($stmac — E4001 compliant)
+# ============================================================================
+
+$struct: $state_sys_registered {
+    uint8  id;
+    uint64 hook_id;
+}
+
+$struct: $state_sys_armed {
+    uint8  id;
+    uint64 hook_id;
+    uint32 priority;
+}
+
+$struct: $state_sys_executing {
+    uint8  id;
+    uint32 depth;
+}
+
+$struct: $state_sys_suspended {
+    uint8  id;
+    uint64 hook_id;
+}
+
+$struct: $state_sys_faulted {
+    uint8  id;
+    uint32 consecutive_faults;
+}
+
+$struct: $state_sys_detached {
+    uint8 id;
+}
+
+$stmac: ($name <- "sys_hooks_dispatch_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_sys_registered;
+
+    $transition: ($from <- &$state_sys_registered, $to <- &$state_sys_armed, $guard <- (probe_patched == true)) {
+        $current_state <- &$state_sys_armed;
+    }
+    $transition: ($from <- &$state_sys_armed, $to <- &$state_sys_executing, $guard <- (probe_hit == true && depth_ok == true)) {
+        $current_state <- &$state_sys_executing;
+    }
+    $transition: ($from <- &$state_sys_executing, $to <- &$state_sys_armed, $guard <- (callback_ok == true)) {
+        $current_state <- &$state_sys_armed;
+    }
+    $transition: ($from <- &$state_sys_executing, $to <- &$state_sys_faulted, $guard <- (callback_faulted == true)) {
+        $current_state <- &$state_sys_faulted;
+    }
+    $transition: ($from <- &$state_sys_faulted, $to <- &$state_sys_suspended, $guard <- (faults_exceeded == true)) {
+        $current_state <- &$state_sys_suspended;
+    }
+    $transition: ($from <- &$state_sys_armed, $to <- &$state_sys_suspended, $guard <- (suspend_called == true)) {
+        $current_state <- &$state_sys_suspended;
+    }
+    $transition: ($from <- &$state_sys_suspended, $to <- &$state_sys_armed, $guard <- (resume_called == true)) {
+        $current_state <- &$state_sys_armed;
+    }
+    $transition: ($from <- &$state_sys_armed, $to <- &$state_sys_detached, $guard <- (remove_called == true)) {
+        $current_state <- &$state_sys_detached;
+    }
+    $transition: ($from <- &$state_sys_suspended, $to <- &$state_sys_detached, $guard <- (remove_called == true)) {
+        $current_state <- &$state_sys_detached;
+    }
+}
+
+$fn: sys_core_smoke_test() -> bool {
+    $var: SysSourceLocation loc <- SysSourceLocation::new("main.vtra", 42, 9, "boot");
+    $var: bool loc_ok <- loc.line() == 42 && loc.column() == 9;
+    $var: bool phase_ok <- sys_hook_phase_is_mutating_allowed(HookPhase::PreCall)
+        && !sys_hook_phase_is_mutating_allowed(HookPhase::OnAudit);
+    $var: uint16 hcode <- HooksError::ERR_HOOKS_REGISTRATION_FAILED as uint16;
+    $var: uint16 ccode <- CliArgsError::ERR_CLI_PARSE as uint16;
+    $var: uint16 ucode <- UtilError::ERR_UTIL_BAD_OPTIONAL_ACCESS as uint16;
+    $ret loc_ok && phase_ok && hcode == 14460 && ccode == 14630 && ucode == 14100;
+}
+
+$export: $all;

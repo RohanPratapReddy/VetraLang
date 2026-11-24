@@ -1,0 +1,501 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA TESTING, PROPERTY GENERATION, MOCKS, MUTATION & LINT (diag/testing_lint.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$enum: DiagTestOutcome : uint8 {
+    Passed  <- 0,
+    Failed  <- 1,
+    Skipped <- 2,
+    XFail   <- 3,
+    Errored <- 4
+}
+
+$enum: DiagFixtureScope : uint8 {
+    FnScope      <- 0,
+    ModuleScope  <- 1,
+    SessionScope <- 2
+}
+
+$enum: DiagLintLevel : uint8 {
+    Allow  <- 0,
+    Warn   <- 1,
+    Deny   <- 2,
+    Forbid <- 3
+}
+
+$enum: DiagMutantState : uint8 {
+    Killed     <- 0,
+    Survived   <- 1,
+    Timeout    <- 2,
+    NotCovered <- 3
+}
+
+$struct: TestRunner {
+    uint64             seed;
+    bool               fail_fast;
+    $list[str]         case_names;
+    $list[DiagTestOutcome] outcomes;
+    uint32             passed;
+    uint32             failed;
+    uint32             skipped;
+}
+
+$impl: TestRunner {
+    $fn: new(seed: uint64, fail_fast: bool) -> TestRunner {
+        $ret TestRunner {
+            seed: seed,
+            fail_fast: fail_fast,
+            case_names: [],
+            outcomes: [],
+            passed: 0,
+            failed: 0,
+            skipped: 0
+        };
+    }
+
+    $mtd: record(name: str, outcome: DiagTestOutcome) -> void {
+        $cslf.case_names.push(name);
+        $cslf.outcomes.push(outcome);
+        $match: outcome {
+            DiagTestOutcome::Passed  => { $cslf.passed <- $cslf.passed + 1; },
+            DiagTestOutcome::Skipped => { $cslf.skipped <- $cslf.skipped + 1; },
+            DiagTestOutcome::XFail   => { $cslf.passed <- $cslf.passed + 1; },
+            _ => { $cslf.failed <- $cslf.failed + 1; }
+        }
+    }
+
+    $mtd: all_green() -> Result[bool, TestingLibError] {
+        $if ($cslf.case_names.len() == 0) {
+            $ret Result[bool, TestingLibError]::Err(TestingLibError::ERR_TESTLIB_CASES_EMPTY);
+        }
+        $ret Result[bool, TestingLibError]::Ok($cslf.failed == 0);
+    }
+
+    $mtd: total_cases() -> uint64 {
+        $ret $cslf.case_names.len();
+    }
+}
+
+$struct: TestFixture {
+    str              name;
+    DiagFixtureScope scope;
+    $list[str]       active_stack;
+    bool             is_setup;
+}
+
+$impl: TestFixture {
+    $fn: new(name: str, scope: DiagFixtureScope) -> TestFixture {
+        $ret TestFixture { name: name, scope: scope, active_stack: [], is_setup: false };
+    }
+
+    $mtd: setup_with_dep(dep_name: str, dep_scope: DiagFixtureScope) -> Result[void, TestingLibError] {
+        $if (($cslf.scope as uint8) > (dep_scope as uint8)) {
+            $ret Result[void, TestingLibError]::Err(TestingLibError::ERR_TESTLIB_FIXTURE_SCOPE_VIOL);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.active_stack.len()) {
+            $if ($cslf.active_stack[i] == dep_name) {
+                $ret Result[void, TestingLibError]::Err(TestingLibError::ERR_TESTLIB_FIXTURE_CYCLE);
+            }
+            i <- i + 1;
+        }
+        $cslf.active_stack.push(dep_name);
+        $cslf.is_setup <- true;
+        $ret Result[void, TestingLibError]::Ok(void);
+    }
+
+    $mtd: teardown() -> void {
+        $cslf.active_stack <- [];
+        $cslf.is_setup <- false;
+    }
+}
+
+$struct: PropertyTestGenerator {
+    uint64 rng_state;
+    uint32 generated;
+    uint32 rejected;
+}
+
+$impl: PropertyTestGenerator {
+    $fn: new(seed: uint64) -> PropertyTestGenerator {
+        $var: uint64 s <- seed;
+        $if (s == 0) { s <- 0x9E3779B97F4A7C15; }
+        $ret PropertyTestGenerator { rng_state: s, generated: 0, rejected: 0 };
+    }
+
+    $mtd: next_u64() -> uint64 {
+        $cslf.rng_state <- $cslf.rng_state + 0x9E3779B97F4A7C15;
+        $var: uint64 z <- $cslf.rng_state;
+        z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+        z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+        $cslf.generated <- $cslf.generated + 1;
+        $ret z ^ (z >> 31);
+    }
+
+    $mtd: gen_range_i64(lo: int64, hi: int64) -> int64 {
+        $if (hi <= lo) { $ret lo; }
+        $var: uint64 span <- (hi - lo + 1) as uint64;
+        $ret lo + (($cslf.next_u64() % span) as int64);
+    }
+
+    $mtd: assume_pred(cond: bool) -> Result[void, TestingLibError] {
+        $if (!cond) {
+            $cslf.rejected <- $cslf.rejected + 1;
+            $if ($cslf.rejected > 100 && $cslf.rejected > $cslf.generated * 4) {
+                $ret Result[void, TestingLibError]::Err(TestingLibError::ERR_TESTLIB_PROP_HEALTH_CHECK);
+            }
+        }
+        $ret Result[void, TestingLibError]::Ok(void);
+    }
+}
+
+$struct: ShrinkCursor {
+    int64  current;
+    int64  target;
+    uint32 steps;
+    bool   exhausted;
+}
+
+$impl: ShrinkCursor {
+    $fn: new(failing_val: int64, target_val: int64) -> ShrinkCursor {
+        $ret ShrinkCursor {
+            current: failing_val,
+            target: target_val,
+            steps: 0,
+            exhausted: failing_val == target_val
+        };
+    }
+
+    $mtd: next_candidate() -> Option[int64] {
+        $if ($cslf.exhausted || $cslf.current == $cslf.target) {
+            $cslf.exhausted <- true;
+            $ret Option[int64]::None;
+        }
+        $var: int64 diff <- $cslf.current - $cslf.target;
+        $var: int64 step <- diff / 2;
+        $if (step == 0) {
+            $if (diff > 0) { step <- 1; } $else { step <- -1; }
+        }
+        $cslf.steps <- $cslf.steps + 1;
+        $ret Option[int64]::Some($cslf.current - step);
+    }
+
+    $mtd: accept_smaller(candidate: int64) -> void {
+        $cslf.current <- candidate;
+        $if ($cslf.current == $cslf.target) {
+            $cslf.exhausted <- true;
+        }
+    }
+}
+
+$struct: MockSpy {
+    str          fn_name;
+    $list[int64] recorded_arg0;
+    bool         sealed;
+}
+
+$impl: MockSpy {
+    $fn: new(fn_name: str) -> MockSpy {
+        $ret MockSpy { fn_name: fn_name, recorded_arg0: [], sealed: false };
+    }
+
+    $mtd: record_call(arg0: int64) -> Result[void, TestingLibError] {
+        $if ($cslf.sealed) {
+            $ret Result[void, TestingLibError]::Err(TestingLibError::ERR_TESTLIB_MOCK_SEALED);
+        }
+        $cslf.recorded_arg0.push(arg0);
+        $ret Result[void, TestingLibError]::Ok(void);
+    }
+
+    $mtd: seal() -> void {
+        $cslf.sealed <- true;
+    }
+
+    $mtd: call_count() -> uint64 {
+        $ret $cslf.recorded_arg0.len();
+    }
+}
+
+$struct: SnapshotStore {
+    $list[str] keys;
+    $list[str] payloads;
+    bool       update_mode;
+}
+
+$impl: SnapshotStore {
+    $fn: new(update_mode: bool) -> SnapshotStore {
+        $ret SnapshotStore { keys: [], payloads: [], update_mode: update_mode };
+    }
+
+    $mtd: put_golden(key: str, val: str) -> void {
+        $cslf.keys.push(key);
+        $cslf.payloads.push(val);
+    }
+
+    $mtd: verify(key: str, actual: str) -> Result[bool, TestingLibError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == key) {
+                $if ($cslf.payloads[i] == actual) {
+                    $ret Result[bool, TestingLibError]::Ok(true);
+                }
+                $if ($cslf.update_mode) {
+                    $cslf.payloads[i] <- actual;
+                    $ret Result[bool, TestingLibError]::Ok(true);
+                }
+                $ret Result[bool, TestingLibError]::Err(TestingLibError::ERR_TESTLIB_SNAPSHOT_MISMATCH);
+            }
+            i <- i + 1;
+        }
+        $cslf.put_golden(key, actual);
+        $ret Result[bool, TestingLibError]::Ok(true);
+    }
+}
+
+$struct: MutationTester {
+    uint32 killed;
+    uint32 survived;
+    uint32 timeout;
+    uint32 not_covered;
+}
+
+$impl: MutationTester {
+    $fn: new() -> MutationTester {
+        $ret MutationTester { killed: 0, survived: 0, timeout: 0, not_covered: 0 };
+    }
+
+    $mtd: record_mutant(st: DiagMutantState) -> void {
+        $match: st {
+            DiagMutantState::Killed     => { $cslf.killed <- $cslf.killed + 1; },
+            DiagMutantState::Survived   => { $cslf.survived <- $cslf.survived + 1; },
+            DiagMutantState::Timeout    => { $cslf.timeout <- $cslf.timeout + 1; },
+            DiagMutantState::NotCovered => { $cslf.not_covered <- $cslf.not_covered + 1; }
+        }
+    }
+
+    $mtd: score_pct() -> float64 {
+        $var: uint32 denom <- $cslf.killed + $cslf.survived + $cslf.timeout;
+        $if (denom == 0) { $ret 100.0; }
+        $ret ((($cslf.killed + $cslf.timeout) as float64) * 100.0) / (denom as float64);
+    }
+}
+
+$struct: AstLintRule {
+    str           rule_id;
+    DiagLintLevel level;
+    uint32        max_line_len;
+    uint32        findings;
+}
+
+$impl: AstLintRule {
+    $fn: new(rule_id: str, level: DiagLintLevel, max_line_len: uint32) -> AstLintRule {
+        $ret AstLintRule {
+            rule_id: rule_id,
+            level: level,
+            max_line_len: max_line_len,
+            findings: 0
+        };
+    }
+
+    $mtd: override_level(next_level: DiagLintLevel) -> Result[void, LintError] {
+        $if ($cslf.level == DiagLintLevel::Forbid && next_level != DiagLintLevel::Forbid) {
+            $ret Result[void, LintError]::Err(LintError::ERR_LINT_FORBID_OVERRIDE);
+        }
+        $cslf.level <- next_level;
+        $ret Result[void, LintError]::Ok(void);
+    }
+
+    $mtd: check_line(line: str) -> bool {
+        $if (line.len() > ($cslf.max_line_len as uint64) && $cslf.level != DiagLintLevel::Allow) {
+            $cslf.findings <- $cslf.findings + 1;
+            $ret false;
+        }
+        $ret true;
+    }
+}
+
+$struct: DeadCodeAnalyzer {
+    $list[uint32] sym_ids;
+    $list[bool]   is_root;
+    $list[bool]   reachable;
+    $list[uint32] edge_src;
+    $list[uint32] edge_dst;
+}
+
+$impl: DeadCodeAnalyzer {
+    $fn: new() -> DeadCodeAnalyzer {
+        $ret DeadCodeAnalyzer { sym_ids: [], is_root: [], reachable: [], edge_src: [], edge_dst: [] };
+    }
+
+    $mtd: add_symbol(id: uint32, root: bool) -> void {
+        $cslf.sym_ids.push(id);
+        $cslf.is_root.push(root);
+        $cslf.reachable.push(root);
+    }
+
+    $mtd: add_call_edge(src: uint32, dst: uint32) -> void {
+        $cslf.edge_src.push(src);
+        $cslf.edge_dst.push(dst);
+    }
+
+    $mtd: _idx_of(id: uint32) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.sym_ids.len()) {
+            $if ($cslf.sym_ids[i] == id) { $ret i as int64; }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $mtd: dead_symbol_count() -> uint32 {
+        $var: bool changed <- true;
+        $while (changed) {
+            changed <- false;
+            $var: uint64 e <- 0;
+            $while (e < $cslf.edge_src.len()) {
+                $var: int64 si <- $cslf._idx_of($cslf.edge_src[e]);
+                $var: int64 di <- $cslf._idx_of($cslf.edge_dst[e]);
+                $if (si >= 0 && di >= 0 && $cslf.reachable[si as uint64] && !$cslf.reachable[di as uint64]) {
+                    $cslf.reachable[di as uint64] <- true;
+                    changed <- true;
+                }
+                e <- e + 1;
+            }
+        }
+        $var: uint32 dead <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.reachable.len()) {
+            $if (!$cslf.reachable[i]) { dead <- dead + 1; }
+            i <- i + 1;
+        }
+        $ret dead;
+    }
+}
+
+$struct: ImportCycleAuditor {
+    uint32        node_count;
+    $list[uint32] edge_u;
+    $list[uint32] edge_v;
+}
+
+$impl: ImportCycleAuditor {
+    $fn: new(node_count: uint32) -> ImportCycleAuditor {
+        $ret ImportCycleAuditor { node_count: node_count, edge_u: [], edge_v: [] };
+    }
+
+    $mtd: add_import(from_mod: uint32, to_mod: uint32) -> void {
+        $cslf.edge_u.push(from_mod);
+        $cslf.edge_v.push(to_mod);
+    }
+
+    $mtd: _dfs(u: uint32, colors: $list[uint8]) -> bool {
+        colors[u as uint64] <- 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.edge_u.len()) {
+            $if ($cslf.edge_u[i] == u) {
+                $var: uint32 v <- $cslf.edge_v[i];
+                $if ((v as uint64) < colors.len()) {
+                    $if (colors[v as uint64] == 1) { $ret true; }
+                    $if (colors[v as uint64] == 0 && $cslf._dfs(v, colors)) { $ret true; }
+                }
+            }
+            i <- i + 1;
+        }
+        colors[u as uint64] <- 2;
+        $ret false;
+    }
+
+    $mtd: verify_acyclic() -> Result[bool, LintError] {
+        $var: $list[uint8] colors <- [];
+        $var: uint32 i <- 0;
+        $while (i < $cslf.node_count) {
+            colors.push(0);
+            i <- i + 1;
+        }
+        $var: uint32 n <- 0;
+        $while (n < $cslf.node_count) {
+            $if (colors[n as uint64] == 0 && $cslf._dfs(n, colors)) {
+                $ret Result[bool, LintError]::Err(LintError::ERR_LINT_IMPORT_CYCLE_DETECTED);
+            }
+            n <- n + 1;
+        }
+        $ret Result[bool, LintError]::Ok(true);
+    }
+}
+
+$fn: diag_testing_lint_smoke_test() -> bool {
+    $var: TestRunner tr <- TestRunner::new(42, true);
+    tr.record("t_add", DiagTestOutcome::Passed);
+    tr.record("t_skip", DiagTestOutcome::Skipped);
+    $var: bool tr_ok <- false;
+    $match: tr.all_green() {
+        Result[bool, TestingLibError]::Ok(g) => { tr_ok <- g && tr.total_cases() == 2; },
+        Result[bool, TestingLibError]::Err(_) => {}
+    }
+
+    $var: TestFixture fx <- TestFixture::new("db_fx", DiagFixtureScope::SessionScope);
+    $var: bool fx_ok <- false;
+    $match: fx.setup_with_dep("fn_fx", DiagFixtureScope::FnScope) {
+        Result[void, TestingLibError]::Ok(_) => {},
+        Result[void, TestingLibError]::Err(e) => { fx_ok <- e == TestingLibError::ERR_TESTLIB_FIXTURE_SCOPE_VIOL; }
+    }
+
+    $var: PropertyTestGenerator ptg <- PropertyTestGenerator::new(7);
+    $var: int64 rval <- ptg.gen_range_i64(10, 20);
+    $var: ShrinkCursor sc <- ShrinkCursor::new(16, 0);
+    $var: bool shrink_ok <- false;
+    $match: sc.next_candidate() {
+        Option[int64]::Some(c) => { sc.accept_smaller(c); shrink_ok <- c == 8 && sc.steps == 1; },
+        Option[int64]::None => {}
+    }
+
+    $var: MockSpy spy <- MockSpy::new("send");
+    $var: bool spy_ok <- false;
+    $match: spy.record_call(99) {
+        Result[void, TestingLibError]::Ok(_) => {
+            spy.seal();
+            spy_ok <- spy.call_count() == 1;
+        },
+        Result[void, TestingLibError]::Err(_) => {}
+    }
+
+    $var: SnapshotStore ss <- SnapshotStore::new(false);
+    ss.put_golden("k1", "v1");
+    $var: bool snap_ok <- false;
+    $match: ss.verify("k1", "v1") {
+        Result[bool, TestingLibError]::Ok(v) => { snap_ok <- v; },
+        Result[bool, TestingLibError]::Err(_) => {}
+    }
+
+    $var: MutationTester mt <- MutationTester::new();
+    mt.record_mutant(DiagMutantState::Killed);
+    mt.record_mutant(DiagMutantState::Killed);
+    mt.record_mutant(DiagMutantState::Survived);
+
+    $var: AstLintRule lr <- AstLintRule::new("FLOW001", DiagLintLevel::Forbid, 8);
+    $var: bool lint_ok <- !lr.check_line("exceeds_eight") && lr.findings == 1;
+
+    $var: DeadCodeAnalyzer dca <- DeadCodeAnalyzer::new();
+    dca.add_symbol(1, true);
+    dca.add_symbol(2, false);
+    dca.add_symbol(3, false);
+    dca.add_call_edge(1, 2);
+    $var: bool dead_ok <- dca.dead_symbol_count() == 1;
+
+    $var: ImportCycleAuditor ica <- ImportCycleAuditor::new(3);
+    ica.add_import(0, 1);
+    ica.add_import(1, 2);
+    ica.add_import(2, 0);
+    $var: bool cyc_ok <- false;
+    $match: ica.verify_acyclic() {
+        Result[bool, LintError]::Ok(_) => {},
+        Result[bool, LintError]::Err(e) => { cyc_ok <- e == LintError::ERR_LINT_IMPORT_CYCLE_DETECTED; }
+    }
+
+    $ret tr_ok && fx_ok && (rval >= 10 && rval <= 20) && shrink_ok && spy_ok && snap_ok && mt.killed == 2 && lint_ok && dead_ok && cyc_ok;
+}
+
+$export: $all;

@@ -1,0 +1,497 @@
+$lang: 6;
+# ============================================================================
+# VETRA IN-PLACE & FLAT ORDERED CONTAINERS (ds/assoc_flat/inplace_flat.vtra)
+# C++23 std::flat_* & C++26 std::inplace_vector parity
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: InplaceVector[T, N] (Fixed-Capacity Inline Vector)
+# ============================================================================
+
+$struct: InplaceVector[T, N] {
+    $list[T] items;
+    uint64   cap_limit;
+}
+
+$impl: InplaceVector[T, N] {
+    $fn: new() -> InplaceVector[T, N] {
+        $ret InplaceVector[T, N] {
+            items: [],
+            cap_limit: N
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.items.len();
+    }
+
+    $mtd: capacity() -> uint64 {
+        $ret $cslf.cap_limit;
+    }
+
+    $mtd: is_full() -> bool {
+        $ret $cslf.items.len() >= $cslf.cap_limit;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.items.len() == 0;
+    }
+
+    $mtd: clear() -> void {
+        $cslf.items <- [];
+    }
+
+    $mtd: try_push_back(val: T) -> Result[void, DataStructureError] {
+        $if ($cslf.items.len() >= $cslf.cap_limit) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
+        }
+        $cslf.items.push(val);
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: unchecked_push_back(val: T) -> void {
+        $if ($cslf.items.len() < $cslf.cap_limit) {
+            $cslf.items.push(val);
+        }
+    }
+
+    $mtd: pop_back() -> Option[T] {
+        $if ($cslf.items.len() == 0) {
+            $ret Option[T]::None;
+        }
+        $var: T last <- $cslf.items[$cslf.items.len() - 1];
+        $cslf.items.pop();
+        $ret Option[T]::Some(last);
+    }
+
+    $mtd: at(idx: uint64) -> Result[T, DataStructureError] {
+        $if (idx >= $cslf.items.len()) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $ret Result[T, DataStructureError]::Ok($cslf.items[idx]);
+    }
+
+    $mtd: set(idx: uint64, val: T) -> Result[void, DataStructureError] {
+        $if (idx >= $cslf.items.len()) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $cslf.items[idx] <- val;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: front() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[0]);
+    }
+
+    $mtd: back() -> Option[T] {
+        $if ($cslf.items.len() == 0) { $ret Option[T]::None; }
+        $ret Option[T]::Some($cslf.items[$cslf.items.len() - 1]);
+    }
+}
+
+# ============================================================================
+# SECTION 2: INTERNAL BINARY SEARCH & SHIFT HELPERS
+# ============================================================================
+
+$fn: _flat_lower_bound[K](arr: &$list[K], key: K) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- arr.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (arr[mid] < key) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: _flat_upper_bound[K](arr: &$list[K], key: K) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- arr.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (!(key < arr[mid])) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: _flat_insert_at[T](arr: &$list[T], pos: uint64, val: T) -> void {
+    arr.push(val);
+    $var: uint64 i <- arr.len() - 1;
+    $while (i > pos) {
+        arr[i] <- arr[i - 1];
+        i <- i - 1;
+    }
+    arr[pos] <- val;
+}
+
+$fn: _flat_erase_at[T](arr: &$list[T], pos: uint64) -> void {
+    $var: uint64 i <- pos;
+    $var: uint64 last <- arr.len() - 1;
+    $while (i < last) {
+        arr[i] <- arr[i + 1];
+        i <- i + 1;
+    }
+    arr.pop();
+}
+
+$fn: _flat_is_sorted_unique[K](arr: &$list[K]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < arr.len()) {
+        $if (!(arr[i - 1] < arr[i])) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ============================================================================
+# SECTION 3: FlatOrderedSet[K] & FlatOrderedMultiSet[K]
+# ============================================================================
+
+$struct: FlatOrderedSet[K] {
+    $list[K] items;
+}
+
+$impl: FlatOrderedSet[K] {
+    $fn: new() -> FlatOrderedSet[K] {
+        $ret FlatOrderedSet[K] { items: [] };
+    }
+
+    $fn: from_sorted_unique(items: $list[K]) -> Result[FlatOrderedSet[K], ContainerUsageError] {
+        $if (!_flat_is_sorted_unique(&items)) {
+            $ret Result[FlatOrderedSet[K], ContainerUsageError]::Err(
+                ContainerUsageError::ERR_CONTAINER_USAGE_INVALID_ARGUMENT
+            );
+        }
+        $ret Result[FlatOrderedSet[K], ContainerUsageError]::Ok(FlatOrderedSet[K] { items: items });
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.items.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.items.len() == 0;
+    }
+
+    $mtd: lower_bound(key: K) -> uint64 {
+        $ret _flat_lower_bound(&$cslf.items, key);
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $var: uint64 pos <- $cslf.lower_bound(key);
+        $ret pos < $cslf.items.len() && $cslf.items[pos] == key;
+    }
+
+    $mtd: insert(key: K) -> bool {
+        $var: uint64 pos <- $cslf.lower_bound(key);
+        $if (pos < $cslf.items.len() && $cslf.items[pos] == key) {
+            $ret false;
+        }
+        _flat_insert_at(&$cslf.items, pos, key);
+        $ret true;
+    }
+
+    $mtd: erase(key: K) -> bool {
+        $var: uint64 pos <- $cslf.lower_bound(key);
+        $if (pos >= $cslf.items.len() || !($cslf.items[pos] == key)) {
+            $ret false;
+        }
+        _flat_erase_at(&$cslf.items, pos);
+        $ret true;
+    }
+
+    $mtd: at(idx: uint64) -> Option[K] {
+        $if (idx >= $cslf.items.len()) { $ret Option[K]::None; }
+        $ret Option[K]::Some($cslf.items[idx]);
+    }
+
+    $mtd: clear() -> void {
+        $cslf.items <- [];
+    }
+}
+
+$struct: FlatRangeBounds {
+    uint64 lo;
+    uint64 hi;
+}
+
+$struct: FlatOrderedMultiSet[K] {
+    $list[K] items;
+}
+
+$impl: FlatOrderedMultiSet[K] {
+    $fn: new() -> FlatOrderedMultiSet[K] {
+        $ret FlatOrderedMultiSet[K] { items: [] };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.items.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.items.len() == 0;
+    }
+
+    $mtd: equal_range_bounds(key: K) -> FlatRangeBounds {
+        $ret FlatRangeBounds {
+            lo: _flat_lower_bound(&$cslf.items, key),
+            hi: _flat_upper_bound(&$cslf.items, key)
+        };
+    }
+
+    $mtd: insert(key: K) -> uint64 {
+        $var: uint64 pos <- _flat_upper_bound(&$cslf.items, key);
+        _flat_insert_at(&$cslf.items, pos, key);
+        $ret pos;
+    }
+
+    $mtd: count(key: K) -> uint64 {
+        $var: FlatRangeBounds b <- $cslf.equal_range_bounds(key);
+        $ret b.hi - b.lo;
+    }
+
+    $mtd: erase_one(key: K) -> bool {
+        $var: uint64 pos <- _flat_lower_bound(&$cslf.items, key);
+        $if (pos >= $cslf.items.len() || !($cslf.items[pos] == key)) {
+            $ret false;
+        }
+        _flat_erase_at(&$cslf.items, pos);
+        $ret true;
+    }
+}
+
+# ============================================================================
+# SECTION 4: FlatOrderedMap[K, V] & FlatOrderedMultiMap[K, V]
+# ============================================================================
+
+$struct: FlatExtractedMap[K, V] {
+    $list[K] keys;
+    $list[V] values;
+}
+
+$struct: FlatOrderedMap[K, V] {
+    $list[K] keys;
+    $list[V] values;
+}
+
+$impl: FlatOrderedMap[K, V] {
+    $fn: new() -> FlatOrderedMap[K, V] {
+        $ret FlatOrderedMap[K, V] { keys: [], values: [] };
+    }
+
+    $fn: from_sorted_unique(keys: $list[K], values: $list[V]) -> Result[FlatOrderedMap[K, V], ContainerUsageError] {
+        $if (keys.len() != values.len() || !_flat_is_sorted_unique(&keys)) {
+            $ret Result[FlatOrderedMap[K, V], ContainerUsageError]::Err(
+                ContainerUsageError::ERR_CONTAINER_USAGE_INVALID_ARGUMENT
+            );
+        }
+        $ret Result[FlatOrderedMap[K, V], ContainerUsageError]::Ok(
+            FlatOrderedMap[K, V] { keys: keys, values: values }
+        );
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.keys.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.keys.len() == 0;
+    }
+
+    $mtd: lower_bound(key: K) -> uint64 {
+        $ret _flat_lower_bound(&$cslf.keys, key);
+    }
+
+    $mtd: insert(key: K, val: V) -> bool {
+        $var: uint64 pos <- $cslf.lower_bound(key);
+        $if (pos < $cslf.keys.len() && $cslf.keys[pos] == key) {
+            $ret false;
+        }
+        _flat_insert_at(&$cslf.keys, pos, key);
+        _flat_insert_at(&$cslf.values, pos, val);
+        $ret true;
+    }
+
+    $mtd: insert_or_assign(key: K, val: V) -> bool {
+        $var: uint64 pos <- $cslf.lower_bound(key);
+        $if (pos < $cslf.keys.len() && $cslf.keys[pos] == key) {
+            $cslf.values[pos] <- val;
+            $ret false;
+        }
+        _flat_insert_at(&$cslf.keys, pos, key);
+        _flat_insert_at(&$cslf.values, pos, val);
+        $ret true;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 pos <- $cslf.lower_bound(key);
+        $if (pos < $cslf.keys.len() && $cslf.keys[pos] == key) {
+            $ret Option[V]::Some($cslf.values[pos]);
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: contains(key: K) -> bool {
+        $var: uint64 pos <- $cslf.lower_bound(key);
+        $ret pos < $cslf.keys.len() && $cslf.keys[pos] == key;
+    }
+
+    $mtd: erase(key: K) -> bool {
+        $var: uint64 pos <- $cslf.lower_bound(key);
+        $if (pos >= $cslf.keys.len() || !($cslf.keys[pos] == key)) {
+            $ret false;
+        }
+        _flat_erase_at(&$cslf.keys, pos);
+        _flat_erase_at(&$cslf.values, pos);
+        $ret true;
+    }
+
+    $mtd: extract() -> FlatExtractedMap[K, V] {
+        $var: $list[K] ks <- $cslf.keys;
+        $var: $list[V] vs <- $cslf.values;
+        $cslf.keys <- [];
+        $cslf.values <- [];
+        $ret FlatExtractedMap[K, V] { keys: ks, values: vs };
+    }
+
+    $mtd: replace(keys: $list[K], values: $list[V]) -> Result[void, ContainerUsageError] {
+        $if (keys.len() != values.len() || !_flat_is_sorted_unique(&keys)) {
+            $ret Result[void, ContainerUsageError]::Err(
+                ContainerUsageError::ERR_CONTAINER_USAGE_INVALID_ARGUMENT
+            );
+        }
+        $cslf.keys <- keys;
+        $cslf.values <- values;
+        $ret Result[void, ContainerUsageError]::Ok(void);
+    }
+
+    $mtd: clear() -> void {
+        $cslf.keys <- [];
+        $cslf.values <- [];
+    }
+}
+
+$struct: FlatOrderedMultiMap[K, V] {
+    $list[K] keys;
+    $list[V] values;
+}
+
+$impl: FlatOrderedMultiMap[K, V] {
+    $fn: new() -> FlatOrderedMultiMap[K, V] {
+        $ret FlatOrderedMultiMap[K, V] { keys: [], values: [] };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.keys.len();
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.keys.len() == 0;
+    }
+
+    $mtd: insert(key: K, val: V) -> uint64 {
+        $var: uint64 pos <- _flat_upper_bound(&$cslf.keys, key);
+        _flat_insert_at(&$cslf.keys, pos, key);
+        _flat_insert_at(&$cslf.values, pos, val);
+        $ret pos;
+    }
+
+    $mtd: count(key: K) -> uint64 {
+        $var: uint64 lo <- _flat_lower_bound(&$cslf.keys, key);
+        $var: uint64 hi <- _flat_upper_bound(&$cslf.keys, key);
+        $ret hi - lo;
+    }
+
+    $mtd: find_first(key: K) -> Option[V] {
+        $var: uint64 pos <- _flat_lower_bound(&$cslf.keys, key);
+        $if (pos < $cslf.keys.len() && $cslf.keys[pos] == key) {
+            $ret Option[V]::Some($cslf.values[pos]);
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: erase_all(key: K) -> uint64 {
+        $var: uint64 lo <- _flat_lower_bound(&$cslf.keys, key);
+        $var: uint64 hi <- _flat_upper_bound(&$cslf.keys, key);
+        $var: uint64 removed <- hi - lo;
+        $if (removed == 0) { $ret 0; }
+        $var: uint64 n <- $cslf.keys.len();
+        $var: uint64 dst <- lo;
+        $var: uint64 src <- hi;
+        $while (src < n) {
+            $cslf.keys[dst] <- $cslf.keys[src];
+            $cslf.values[dst] <- $cslf.values[src];
+            dst <- dst + 1;
+            src <- src + 1;
+        }
+        $var: uint64 k <- 0;
+        $while (k < removed) {
+            $cslf.keys.pop();
+            $cslf.values.pop();
+            k <- k + 1;
+        }
+        $ret removed;
+    }
+}
+
+# ============================================================================
+# SECTION 5: SMOKE TEST
+# ============================================================================
+
+$fn: assoc_inplace_flat_smoke_test() -> bool {
+    $var: InplaceVector[int64, 3] iv <- InplaceVector[int64, 3]::new();
+    $var: bool p1 <- true;
+    $match: iv.try_push_back(10) { Result[void, DataStructureError]::Ok(_) => {}, Result[void, DataStructureError]::Err(_) => { p1 <- false; } }
+    iv.unchecked_push_back(20);
+    iv.unchecked_push_back(30);
+    $var: bool full_ok <- iv.is_full() && iv.len() == 3 && iv.capacity() == 3;
+    $var: bool over_ok <- false;
+    $match: iv.try_push_back(40) {
+        Result[void, DataStructureError]::Ok(_) => {},
+        Result[void, DataStructureError]::Err(e) => { over_ok <- e == DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW; }
+    }
+
+    $var: FlatOrderedSet[int64] fs <- FlatOrderedSet[int64]::new();
+    fs.insert(30);
+    fs.insert(10);
+    fs.insert(20);
+    $var: bool dup_ins <- fs.insert(20);
+    $var: bool fs_ok <- fs.len() == 3 && !dup_ins && fs.contains(20) && fs.erase(20) && !fs.contains(20);
+
+    $var: FlatOrderedMultiSet[int64] fms <- FlatOrderedMultiSet[int64]::new();
+    fms.insert(5);
+    fms.insert(5);
+    fms.insert(2);
+    $var: bool fms_ok <- fms.count(5) == 2 && fms.erase_one(5) && fms.count(5) == 1;
+
+    $var: FlatOrderedMap[int64, int64] fm <- FlatOrderedMap[int64, int64]::new();
+    fm.insert(2, 200);
+    fm.insert(1, 100);
+    fm.insert(3, 300);
+    $var: bool fm_find <- false;
+    $match: fm.find(2) { Option[int64]::Some(v) => { fm_find <- v == 200; }, Option[int64]::None => {} }
+    $var: FlatExtractedMap[int64, int64] ex <- fm.extract();
+    $var: bool ex_ok <- ex.keys.len() == 3 && fm.len() == 0;
+
+    $var: FlatOrderedMultiMap[int64, int64] fmm <- FlatOrderedMultiMap[int64, int64]::new();
+    fmm.insert(7, 71);
+    fmm.insert(7, 72);
+    fmm.insert(9, 91);
+    $var: bool fmm_ok <- fmm.count(7) == 2 && fmm.erase_all(7) == 2 && fmm.len() == 1;
+
+    $ret p1 && full_ok && over_ok && fs_ok && fms_ok && fm_find && ex_ok && fmm_ok;
+}
+
+$export: $all;

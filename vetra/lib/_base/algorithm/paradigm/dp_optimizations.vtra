@@ -1,0 +1,915 @@
+$lang: 6;
+# ============================================================================
+# VETRA ADVANCED DP OPTIMIZATIONS (CHT, LI CHAO, D&C DP, KNUTH, ALIENS, SOS, BITMASK, DIGIT, SLOPE)
+# Path: algorithm/paradigm/dp_optimizations.vtra
+# Spec: docs/std/core/std-algorithms-library.md (§19)
+# Pure Vetra $lang: 6 | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: ConvexHullTrick, LiChaoTree & DivideConquerDpSolver
+# ============================================================================
+
+$struct: _PdoChtLine {
+    float64 m;
+    float64 b;
+}
+
+$struct: ConvexHullTrick {
+    $list[_PdoChtLine] lines;
+    bool               min_hull;
+    uint64             cursor;
+}
+
+$fn: _pdo_cht_bad(l1: &_PdoChtLine, l2: &_PdoChtLine, l3: &_PdoChtLine, min_hull: bool) -> bool {
+    $if (min_hull) {
+        # Slopes strictly decreasing: m1 > m2 > m3; l2 redundant iff x13 <= x12
+        $ret (l3.b - l1.b) * (l1.m - l2.m) <= (l2.b - l1.b) * (l1.m - l3.m);
+    }
+    # Slopes strictly increasing: m1 < m2 < m3; l2 redundant iff x13 <= x12
+    $ret (l1.b - l3.b) * (l2.m - l1.m) <= (l1.b - l2.b) * (l3.m - l1.m);
+}
+
+$impl: ConvexHullTrick {
+    $fn: new(min_hull: bool = true) -> ConvexHullTrick {
+        $ret ConvexHullTrick { lines: [], min_hull: min_hull, cursor: 0 };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.lines.len(); }
+    $mtd: is_empty() -> bool { $ret $cslf.lines.len() == 0; }
+    $mtd: clear() -> void { $cslf.lines <- []; $cslf.cursor <- 0; }
+
+    $mtd: add_line(m: float64, b: float64) -> Result[void, AlgoError] {
+        $if (algo_is_nan_f64(m) || algo_is_nan_f64(b)) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: _PdoChtLine nl <- _PdoChtLine { m: m, b: b };
+        $var: uint64 n <- $cslf.lines.len();
+        $if (n > 0) {
+            $var: _PdoChtLine last <- $cslf.lines[n - 1];
+            $if (algo_abs_f64(last.m - m) <= ALGO_FLOAT_EPS) {
+                $if (($cslf.min_hull && b < last.b) || (!$cslf.min_hull && b > last.b)) {
+                    $cslf.lines[n - 1] <- nl;
+                    $if ($cslf.lines.len() >= 3) {
+                        $while ($cslf.lines.len() >= 3) {
+                            $var: uint64 k <- $cslf.lines.len();
+                            $if (_pdo_cht_bad(&$cslf.lines[k - 3], &$cslf.lines[k - 2], &$cslf.lines[k - 1], $cslf.min_hull)) {
+                                $var: _PdoChtLine keep <- $cslf.lines[k - 1];
+                                $cslf.lines.pop();
+                                $cslf.lines.pop();
+                                $cslf.lines.push(keep);
+                            } $else {
+                                $break;
+                            }
+                        }
+                    }
+                }
+                $ret Result[void, AlgoError]::Ok(void);
+            }
+        }
+
+        # Check monotonic slope direction; if out-of-order, re-sort and rebuild hull
+        $var: bool monotone <- true;
+        $if (n > 0) {
+            $if ($cslf.min_hull && m > $cslf.lines[n - 1].m) { monotone <- false; }
+            $if (!$cslf.min_hull && m < $cslf.lines[n - 1].m) { monotone <- false; }
+        }
+        $if (monotone) {
+            $while ($cslf.lines.len() >= 2) {
+                $var: uint64 k <- $cslf.lines.len();
+                $if (_pdo_cht_bad(&$cslf.lines[k - 2], &$cslf.lines[k - 1], &nl, $cslf.min_hull)) {
+                    $cslf.lines.pop();
+                } $else {
+                    $break;
+                }
+            }
+            $cslf.lines.push(nl);
+            $if ($cslf.cursor >= $cslf.lines.len()) { $cslf.cursor <- $cslf.lines.len() - 1; }
+            $ret Result[void, AlgoError]::Ok(void);
+        }
+
+        # General out-of-order insertion fallback
+        $var: $list[_PdoChtLine] all <- $cslf.lines;
+        all.push(nl);
+        $var: uint64 i <- 1;
+        $while (i < all.len()) {
+            $var: _PdoChtLine key <- all[i];
+            $var: uint64 j <- i;
+            $while (j > 0) {
+                $var: _PdoChtLine prev <- all[j - 1];
+                $var: bool swap_it <- $if ($cslf.min_hull) { prev.m < key.m } $else { prev.m > key.m };
+                $if (!swap_it) { $break; }
+                all[j] <- prev;
+                j <- j - 1;
+            }
+            all[j] <- key;
+            i <- i + 1;
+        }
+        $cslf.lines <- [];
+        $cslf.cursor <- 0;
+        i <- 0;
+        $while (i < all.len()) {
+            $cslf.add_line(all[i].m, all[i].b);
+            i <- i + 1;
+        }
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $mtd: query(x: float64) -> Result[float64, AlgoError] {
+        $if ($cslf.lines.len() == 0) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+        }
+        $if (algo_is_nan_f64(x)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- $cslf.lines.len() - 1;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $var: float64 v1 <- $cslf.lines[mid].m * x + $cslf.lines[mid].b;
+            $var: float64 v2 <- $cslf.lines[mid + 1].m * x + $cslf.lines[mid + 1].b;
+            $var: bool move_right <- $if ($cslf.min_hull) { v2 <= v1 } $else { v2 >= v1 };
+            $if (move_right) { lo <- mid + 1; }
+            $else             { hi <- mid; }
+        }
+        $ret Result[float64, AlgoError]::Ok($cslf.lines[lo].m * x + $cslf.lines[lo].b);
+    }
+
+    $mtd: query_monotonic(x: float64) -> Result[float64, AlgoError] {
+        $if ($cslf.lines.len() == 0) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+        }
+        $if (algo_is_nan_f64(x)) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $while ($cslf.cursor + 1 < $cslf.lines.len()) {
+            $var: float64 v1 <- $cslf.lines[$cslf.cursor].m * x + $cslf.lines[$cslf.cursor].b;
+            $var: float64 v2 <- $cslf.lines[$cslf.cursor + 1].m * x + $cslf.lines[$cslf.cursor + 1].b;
+            $var: bool adv <- $if ($cslf.min_hull) { v2 <= v1 } $else { v2 >= v1 };
+            $if (!adv) { $break; }
+            $cslf.cursor <- $cslf.cursor + 1;
+        }
+        $ret Result[float64, AlgoError]::Ok($cslf.lines[$cslf.cursor].m * x + $cslf.lines[$cslf.cursor].b);
+    }
+}
+
+$struct: _PdoLcNode {
+    float64 m;
+    float64 b;
+    bool    has_line;
+    uint64  left;
+    uint64  right;
+}
+
+$struct: LiChaoTree {
+    $list[_PdoLcNode] nodes;
+    int64             x_lo;
+    int64             x_hi;
+    bool              min_mode;
+}
+
+$fn: _pdo_lc_mid(lo: int64, hi: int64) -> int64 {
+    $var: uint64 dist <- (hi as uint64) - (lo as uint64);
+    $ret ((lo as uint64) + (dist >> 1)) as int64;
+}
+
+$impl: LiChaoTree {
+    $fn: new(x_lo: int64, x_hi: int64, min_mode: bool = true) -> Result[LiChaoTree, AlgoError] {
+        $if (x_lo > x_hi) {
+            $ret Result[LiChaoTree, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: $list[_PdoLcNode] ns <- [];
+        ns.push(_PdoLcNode { m: 0.0, b: 0.0, has_line: false, left: ALGO_NIL_U64, right: ALGO_NIL_U64 });
+        $ret Result[LiChaoTree, AlgoError]::Ok(LiChaoTree {
+            nodes: ns,
+            x_lo: x_lo,
+            x_hi: x_hi,
+            min_mode: min_mode
+        });
+    }
+
+    $mtd: _better(a: float64, b: float64) -> bool {
+        $if ($cslf.min_mode) { $ret a < b; }
+        $ret a > b;
+    }
+
+    $mtd: _insert_node(node_idx: uint64, lo: int64, hi: int64, m_in: float64, b_in: float64) -> void {
+        $var: uint64 cur <- node_idx;
+        $var: int64 l <- lo;
+        $var: int64 r <- hi;
+        $var: float64 m <- m_in;
+        $var: float64 b <- b_in;
+        $while (true) {
+            $if (!$cslf.nodes[cur].has_line) {
+                $cslf.nodes[cur].m <- m;
+                $cslf.nodes[cur].b <- b;
+                $cslf.nodes[cur].has_line <- true;
+                $ret;
+            }
+            $var: int64 mid <- _pdo_lc_mid(l, r);
+            $var: float64 xm <- mid as float64;
+            $var: float64 xl <- l as float64;
+            $var: float64 cur_mid <- $cslf.nodes[cur].m * xm + $cslf.nodes[cur].b;
+            $var: float64 new_mid <- m * xm + b;
+            $if ($cslf._better(new_mid, cur_mid)) {
+                $var: float64 tmp_m <- $cslf.nodes[cur].m;
+                $var: float64 tmp_b <- $cslf.nodes[cur].b;
+                $cslf.nodes[cur].m <- m;
+                $cslf.nodes[cur].b <- b;
+                m <- tmp_m;
+                b <- tmp_b;
+            }
+            $if (l == r) { $ret; }
+            $var: float64 cur_lo <- $cslf.nodes[cur].m * xl + $cslf.nodes[cur].b;
+            $var: float64 new_lo <- m * xl + b;
+            $if ($cslf._better(new_lo, cur_lo)) {
+                $if ($cslf.nodes[cur].left == ALGO_NIL_U64) {
+                    $var: uint64 lid <- $cslf.nodes.len();
+                    $cslf.nodes.push(_PdoLcNode { m: m, b: b, has_line: true, left: ALGO_NIL_U64, right: ALGO_NIL_U64 });
+                    $cslf.nodes[cur].left <- lid;
+                    $ret;
+                }
+                cur <- $cslf.nodes[cur].left;
+                r <- mid;
+            } $else {
+                $if ($cslf.nodes[cur].right == ALGO_NIL_U64) {
+                    $var: uint64 rid <- $cslf.nodes.len();
+                    $cslf.nodes.push(_PdoLcNode { m: m, b: b, has_line: true, left: ALGO_NIL_U64, right: ALGO_NIL_U64 });
+                    $cslf.nodes[cur].right <- rid;
+                    $ret;
+                }
+                cur <- $cslf.nodes[cur].right;
+                l <- mid + 1;
+            }
+        }
+    }
+
+    $mtd: _insert_seg_rec(node_idx: uint64, lo: int64, hi: int64, ql: int64, qr: int64, m: float64, b: float64) -> void {
+        $if (ql > hi || qr < lo) { $ret; }
+        $if (ql <= lo && hi <= qr) {
+            $cslf._insert_node(node_idx, lo, hi, m, b);
+            $ret;
+        }
+        $var: int64 mid <- _pdo_lc_mid(lo, hi);
+        $if (ql <= mid) {
+            $if ($cslf.nodes[node_idx].left == ALGO_NIL_U64) {
+                $var: uint64 lid <- $cslf.nodes.len();
+                $cslf.nodes.push(_PdoLcNode { m: 0.0, b: 0.0, has_line: false, left: ALGO_NIL_U64, right: ALGO_NIL_U64 });
+                $cslf.nodes[node_idx].left <- lid;
+            }
+            $cslf._insert_seg_rec($cslf.nodes[node_idx].left, lo, mid, ql, qr, m, b);
+        }
+        $if (qr > mid) {
+            $if ($cslf.nodes[node_idx].right == ALGO_NIL_U64) {
+                $var: uint64 rid <- $cslf.nodes.len();
+                $cslf.nodes.push(_PdoLcNode { m: 0.0, b: 0.0, has_line: false, left: ALGO_NIL_U64, right: ALGO_NIL_U64 });
+                $cslf.nodes[node_idx].right <- rid;
+            }
+            $cslf._insert_seg_rec($cslf.nodes[node_idx].right, mid + 1, hi, ql, qr, m, b);
+        }
+    }
+
+    $mtd: add_line(m: float64, b: float64) -> Result[void, AlgoError] {
+        $if (algo_is_nan_f64(m) || algo_is_nan_f64(b)) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $cslf._insert_node(0, $cslf.x_lo, $cslf.x_hi, m, b);
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $mtd: add_segment(m: float64, b: float64, seg_lo: int64, seg_hi: int64) -> Result[void, AlgoError] {
+        $if (algo_is_nan_f64(m) || algo_is_nan_f64(b) || seg_lo > seg_hi) {
+            $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (seg_hi < $cslf.x_lo || seg_lo > $cslf.x_hi) {
+            $ret Result[void, AlgoError]::Ok(void);
+        }
+        $var: int64 ql <- algo_max_i64(seg_lo, $cslf.x_lo);
+        $var: int64 qr <- algo_min_i64(seg_hi, $cslf.x_hi);
+        $cslf._insert_seg_rec(0, $cslf.x_lo, $cslf.x_hi, ql, qr, m, b);
+        $ret Result[void, AlgoError]::Ok(void);
+    }
+
+    $mtd: query(x: int64) -> Result[float64, AlgoError] {
+        $if (x < $cslf.x_lo || x > $cslf.x_hi) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+        }
+        $var: float64 xf <- x as float64;
+        $var: bool has_any <- false;
+        $var: float64 best <- 0.0;
+        $var: uint64 cur <- 0;
+        $var: int64 l <- $cslf.x_lo;
+        $var: int64 r <- $cslf.x_hi;
+        $while (cur != ALGO_NIL_U64) {
+            $if ($cslf.nodes[cur].has_line) {
+                $var: float64 val <- $cslf.nodes[cur].m * xf + $cslf.nodes[cur].b;
+                $if (!has_any || $cslf._better(val, best)) {
+                    best <- val;
+                    has_any <- true;
+                }
+            }
+            $if (l == r) { $break; }
+            $var: int64 mid <- _pdo_lc_mid(l, r);
+            $if (x <= mid) {
+                cur <- $cslf.nodes[cur].left;
+                r <- mid;
+            } $else {
+                cur <- $cslf.nodes[cur].right;
+                l <- mid + 1;
+            }
+        }
+        $if (!has_any) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+        }
+        $ret Result[float64, AlgoError]::Ok(best);
+    }
+}
+
+$struct: _PdoDcFrame {
+    uint64 l;
+    uint64 r;
+    uint64 opt_l;
+    uint64 opt_r;
+}
+
+$struct: DivideConquerDpSolver {
+    uint64        layers;
+    uint64        n;
+    $list[int64]  dp_curr;
+    $list[uint64] opt_split;
+}
+
+$impl: DivideConquerDpSolver {
+    $fn: solve(
+        n: uint64,
+        k_layers: uint64,
+        cost_fn: $callable[(uint64, uint64) -> int64]
+    ) -> Result[DivideConquerDpSolver, AlgoError] {
+        $if (n == 0 || k_layers == 0 || k_layers > n) {
+            $ret Result[DivideConquerDpSolver, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: int64 inf <- 4000000000000000000;
+        $var: $list[int64] dp_prev <- [];
+        $var: $list[int64] dp_curr <- [];
+        $var: $list[uint64] opt_sp <- [];
+        $var: uint64 i <- 0;
+        $while (i <= n) {
+            dp_prev.push(inf);
+            dp_curr.push(inf);
+            opt_sp.push(0);
+            i <- i + 1;
+        }
+        dp_prev[0] <- 0;
+
+        $var: uint64 layer <- 1;
+        $while (layer <= k_layers) {
+            $var: uint64 z <- 0;
+            $while (z <= n) { dp_curr[z] <- inf; z <- z + 1; }
+            $var: $list[_PdoDcFrame] stack <- [_PdoDcFrame { l: 1, r: n, opt_l: 0, opt_r: n - 1 }];
+            $var: uint64 iters <- 0;
+            $while (stack.len() > 0) {
+                iters <- iters + 1;
+                $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+                $var: _PdoDcFrame fr <- stack[stack.len() - 1];
+                stack.pop();
+                $if (fr.l > fr.r) { $continue; }
+                $var: uint64 mid <- fr.l + ((fr.r - fr.l) >> 1);
+                $var: uint64 hi_p <- algo_min_u64(fr.opt_r, mid - 1);
+                $var: int64 best_val <- inf;
+                $var: uint64 best_p <- fr.opt_l;
+                $var: uint64 p <- fr.opt_l;
+                $while (p <= hi_p) {
+                    $if (dp_prev[p] < inf) {
+                        $var: int64 cand <- dp_prev[p] + cost_fn(p, mid);
+                        $if (cand < best_val) {
+                            best_val <- cand;
+                            best_p <- p;
+                        }
+                    }
+                    p <- p + 1;
+                }
+                dp_curr[mid] <- best_val;
+                opt_sp[mid] <- best_p;
+                $if (mid + 1 <= fr.r) {
+                    stack.push(_PdoDcFrame { l: mid + 1, r: fr.r, opt_l: best_p, opt_r: fr.opt_r });
+                }
+                $if (fr.l < mid) {
+                    stack.push(_PdoDcFrame { l: fr.l, r: mid - 1, opt_l: fr.opt_l, opt_r: best_p });
+                }
+            }
+            $var: uint64 cp <- 0;
+            $while (cp <= n) { dp_prev[cp] <- dp_curr[cp]; cp <- cp + 1; }
+            layer <- layer + 1;
+        }
+        $ret Result[DivideConquerDpSolver, AlgoError]::Ok(DivideConquerDpSolver {
+            layers: k_layers,
+            n: n,
+            dp_curr: dp_curr,
+            opt_split: opt_sp
+        });
+    }
+
+    $mtd: min_cost() -> int64 { $ret $cslf.dp_curr[$cslf.n]; }
+    $mtd: layer_dp() -> $list[int64] { $ret $cslf.dp_curr; }
+}
+
+# ============================================================================
+# SECTION 2: KNUTH-YAO, MONOTONE QUEUE, ALIENS/WQS, SOS, BITMASK, DIGIT, SLOPE TRICK
+# ============================================================================
+
+$fn: knuth_yao_optimal_dp(cost_flat: &$list[int64], n: uint64) -> Result[$tuple[int64, $list[uint64]], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$tuple[int64, $list[uint64]], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (cost_flat.len() != n * n) {
+        $ret Result[$tuple[int64, $list[uint64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: int64 inf <- 4000000000000000000;
+    $var: $list[int64] dp <- [];
+    $var: $list[uint64] opt <- [];
+    $var: uint64 z <- 0;
+    $while (z < n * n) { dp.push(0); opt.push(0); z <- z + 1; }
+
+    $var: uint64 i <- 0;
+    $while (i < n) { opt[i * n + i] <- i; i <- i + 1; }
+
+    $var: uint64 span <- 2;
+    $while (span <= n) {
+        i <- 0;
+        $while (i + span <= n) {
+            $var: uint64 j <- i + span - 1;
+            $var: uint64 lo_k <- opt[i * n + (j - 1)];
+            $var: uint64 hi_k <- opt[(i + 1) * n + j];
+            $if (hi_k >= j) { hi_k <- j - 1; }
+            $var: int64 best <- inf;
+            $var: uint64 best_k <- lo_k;
+            $var: uint64 k <- lo_k;
+            $while (k <= hi_k) {
+                $var: int64 cand <- dp[i * n + k] + dp[(k + 1) * n + j] + cost_flat[i * n + j];
+                $if (cand < best) {
+                    best <- cand;
+                    best_k <- k;
+                }
+                k <- k + 1;
+            }
+            dp[i * n + j] <- best;
+            opt[i * n + j] <- best_k;
+            i <- i + 1;
+        }
+        span <- span + 1;
+    }
+    $ret Result[$tuple[int64, $list[uint64]], AlgoError]::Ok((dp[n - 1], opt));
+}
+
+$fn: monotone_queue_dp_bounded(
+    dp_prev: &$list[int64],
+    item_weight: uint64,
+    item_value: int64,
+    max_count: uint64
+) -> Result[$list[int64], AlgoError] {
+    $if (dp_prev.len() == 0 || item_weight == 0) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- dp_prev.len();
+    $var: $list[int64] dp_next <- [];
+    $var: uint64 z <- 0;
+    $while (z < n) { dp_next.push(dp_prev[z]); z <- z + 1; }
+    $if (max_count == 0 || item_weight >= n) {
+        $ret Result[$list[int64], AlgoError]::Ok(dp_next);
+    }
+
+    $var: int64 neg_inf_lim <- -1000000000000000000;
+    $var: uint64 rem <- 0;
+    $while (rem < item_weight) {
+        $var: $list[uint64] dq_idx <- [];
+        $var: $list[int64] dq_val <- [];
+        $var: uint64 head <- 0;
+        $var: uint64 t <- 0;
+        $while (rem + t * item_weight < n) {
+            $var: uint64 pos <- rem + t * item_weight;
+            $while (head < dq_idx.len() && (t - dq_idx[head]) > max_count) {
+                head <- head + 1;
+            }
+            $var: int64 base_v <- dp_prev[pos];
+            $if (base_v > neg_inf_lim) {
+                $var: int64 adj <- base_v - (t as int64) * item_value;
+                $while (dq_val.len() > head && dq_val[dq_val.len() - 1] <= adj) {
+                    dq_val.pop();
+                    dq_idx.pop();
+                }
+                dq_idx.push(t);
+                dq_val.push(adj);
+            }
+            $if (head < dq_val.len()) {
+                $var: int64 best <- dq_val[head] + (t as int64) * item_value;
+                $if (best > dp_next[pos]) { dp_next[pos] <- best; }
+            }
+            t <- t + 1;
+        }
+        rem <- rem + 1;
+    }
+    $ret Result[$list[int64], AlgoError]::Ok(dp_next);
+}
+
+$fn: _pdo_aliens_eval(arr: &$list[int64], lam: int64) -> $tuple[int64, uint64] {
+    $var: int64 neg_inf <- -4000000000000000000;
+    $var: int64 not_val <- 0;
+    $var: uint64 not_cnt <- 0;
+    $var: int64 in_val <- neg_inf;
+    $var: uint64 in_cnt <- 0;
+
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        $var: int64 x <- arr[i];
+        $var: int64 cand_start_v <- not_val + x - lam;
+        $var: uint64 cand_start_c <- not_cnt + 1;
+        $var: int64 next_in_v <- cand_start_v;
+        $var: uint64 next_in_c <- cand_start_c;
+        $if (in_val > neg_inf) {
+            $var: int64 ext_v <- in_val + x;
+            $if (ext_v > next_in_v || (ext_v == next_in_v && in_cnt > next_in_c)) {
+                next_in_v <- ext_v;
+                next_in_c <- in_cnt;
+            }
+        }
+        $var: int64 next_not_v <- not_val;
+        $var: uint64 next_not_c <- not_cnt;
+        $if (next_in_v > next_not_v || (next_in_v == next_not_v && next_in_c > next_not_c)) {
+            next_not_v <- next_in_v;
+            next_not_c <- next_in_c;
+        }
+        not_val <- next_not_v;
+        not_cnt <- next_not_c;
+        in_val <- next_in_v;
+        in_cnt <- next_in_c;
+        i <- i + 1;
+    }
+    $ret (not_val, not_cnt);
+}
+
+$fn: aliens_wqs_binary_search_dp(arr: &$list[int64], k: uint64) -> Result[int64, AlgoError] {
+    $if (k == 0) { $ret Result[int64, AlgoError]::Ok(0); }
+    $if (k > arr.len()) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 abs_sum <- 1;
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) { abs_sum <- abs_sum + algo_abs_i64(arr[i]); i <- i + 1; }
+
+    $var: int64 lo <- -abs_sum;
+    $var: int64 hi <- abs_sum;
+    $var: int64 best_lam <- lo;
+    $var: int64 best_pen <- 0;
+
+    $while (lo <= hi) {
+        $var: int64 mid <- lo + ((hi - lo) / 2);
+        $var: $tuple[int64, uint64] res <- _pdo_aliens_eval(arr, mid);
+        $if (res.1 >= k) {
+            best_lam <- mid;
+            best_pen <- res.0;
+            lo <- mid + 1;
+        } $else {
+            hi <- mid - 1;
+        }
+    }
+    $ret Result[int64, AlgoError]::Ok(best_pen + best_lam * (k as int64));
+}
+
+$fn: _pdo_log2_pow2(n: uint64) -> Option[uint64] {
+    $if (n == 0 || (n & (n - 1)) != 0) { $ret Option[uint64]::None; }
+    $var: uint64 b <- 0;
+    $var: uint64 v <- n;
+    $while (v > 1) { v <- v >> 1; b <- b + 1; }
+    $ret Option[uint64]::Some(b);
+}
+
+$fn: sos_dp_subset_sums(arr: &$list[int64]) -> Result[$list[int64], AlgoError] {
+    $var: uint64 bits <- 0;
+    $match: _pdo_log2_pow2(arr.len()) {
+        Option[uint64]::None => {
+            $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        },
+        Option[uint64]::Some(b) => { bits <- b; }
+    }
+    $var: $list[int64] f <- [];
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) { f.push(arr[i]); i <- i + 1; }
+
+    $var: uint64 n <- arr.len();
+    $var: uint64 bit <- 0;
+    $while (bit < bits) {
+        $var: uint64 step_mask <- 1 << bit;
+        $var: uint64 mask <- 0;
+        $while (mask < n) {
+            $if ((mask & step_mask) != 0) {
+                f[mask] <- f[mask] + f[mask ^ step_mask];
+            }
+            mask <- mask + 1;
+        }
+        bit <- bit + 1;
+    }
+    $ret Result[$list[int64], AlgoError]::Ok(f);
+}
+
+$fn: sos_dp_superset_sums(arr: &$list[int64]) -> Result[$list[int64], AlgoError] {
+    $var: uint64 bits <- 0;
+    $match: _pdo_log2_pow2(arr.len()) {
+        Option[uint64]::None => {
+            $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        },
+        Option[uint64]::Some(b) => { bits <- b; }
+    }
+    $var: $list[int64] f <- [];
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) { f.push(arr[i]); i <- i + 1; }
+
+    $var: uint64 n <- arr.len();
+    $var: uint64 bit <- 0;
+    $while (bit < bits) {
+        $var: uint64 step_mask <- 1 << bit;
+        $var: uint64 mask <- 0;
+        $while (mask < n) {
+            $if ((mask & step_mask) == 0) {
+                f[mask] <- f[mask] + f[mask | step_mask];
+            }
+            mask <- mask + 1;
+        }
+        bit <- bit + 1;
+    }
+    $ret Result[$list[int64], AlgoError]::Ok(f);
+}
+
+$fn: _pdo_popcnt64(x_in: uint64) -> uint64 {
+    $var: uint64 x <- x_in;
+    $var: uint64 c <- 0;
+    $while (x != 0) { x <- x & (x - 1); c <- c + 1; }
+    $ret c;
+}
+
+$fn: bitmask_dp_assignment(cost_flat: &$list[int64], n: uint64) -> Result[int64, AlgoError] {
+    $if (cost_flat.len() != n * n) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (n > 20) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (n == 0) { $ret Result[int64, AlgoError]::Ok(0); }
+
+    $var: uint64 states <- 1 << n;
+    $var: int64 inf <- 4000000000000000000;
+    $var: $list[int64] dp <- [];
+    $var: uint64 m <- 0;
+    $while (m < states) { dp.push(inf); m <- m + 1; }
+    dp[0] <- 0;
+
+    $var: uint64 mask <- 0;
+    $while (mask < states - 1) {
+        $if ((mask % ALGO_YIELD_QUANTUM) == 0 && mask > 0) { $yield; }
+        $var: int64 cur <- dp[mask];
+        $if (cur < inf) {
+            $var: uint64 worker <- _pdo_popcnt64(mask);
+            $var: uint64 task <- 0;
+            $while (task < n) {
+                $var: uint64 bit <- 1 << task;
+                $if ((mask & bit) == 0) {
+                    $var: uint64 nxt <- mask | bit;
+                    $var: int64 cand <- cur + cost_flat[worker * n + task];
+                    $if (cand < dp[nxt]) { dp[nxt] <- cand; }
+                }
+                task <- task + 1;
+            }
+        }
+        mask <- mask + 1;
+    }
+    $ret Result[int64, AlgoError]::Ok(dp[states - 1]);
+}
+
+$fn: digit_dp_count_below(upper_bound: uint64, target_digit_sum: uint64) -> uint64 {
+    $if (target_digit_sum > 180) { $ret 0; }
+    $var: $list[uint64] rev_digits <- [];
+    $var: uint64 v <- upper_bound;
+    $if (v == 0) {
+        rev_digits.push(0);
+    } $else {
+        $while (v > 0) {
+            rev_digits.push(v % 10);
+            v <- v / 10;
+        }
+    }
+    $var: $list[uint64] digits <- [];
+    $var: uint64 ri <- rev_digits.len();
+    $while (ri > 0) {
+        ri <- ri - 1;
+        digits.push(rev_digits[ri]);
+    }
+
+    $var: uint64 s_cap <- target_digit_sum + 1;
+    $var: $list[uint64] dp_tight <- [];
+    $var: $list[uint64] dp_loose <- [];
+    $var: uint64 z <- 0;
+    $while (z < s_cap) { dp_tight.push(0); dp_loose.push(0); z <- z + 1; }
+    dp_tight[0] <- 1;
+
+    $var: uint64 pos <- 0;
+    $while (pos < digits.len()) {
+        $var: $list[uint64] nxt_tight <- [];
+        $var: $list[uint64] nxt_loose <- [];
+        z <- 0;
+        $while (z < s_cap) { nxt_tight.push(0); nxt_loose.push(0); z <- z + 1; }
+        $var: uint64 lim <- digits[pos];
+
+        $var: uint64 sum_cur <- 0;
+        $while (sum_cur <= target_digit_sum) {
+            $var: uint64 w_loose <- dp_loose[sum_cur];
+            $if (w_loose > 0) {
+                $var: uint64 d <- 0;
+                $while (d <= 9 && sum_cur + d <= target_digit_sum) {
+                    nxt_loose[sum_cur + d] <- nxt_loose[sum_cur + d] + w_loose;
+                    d <- d + 1;
+                }
+            }
+            $var: uint64 w_tight <- dp_tight[sum_cur];
+            $if (w_tight > 0) {
+                $var: uint64 d <- 0;
+                $while (d <= lim && sum_cur + d <= target_digit_sum) {
+                    $if (d == lim) {
+                        nxt_tight[sum_cur + d] <- nxt_tight[sum_cur + d] + w_tight;
+                    } $else {
+                        nxt_loose[sum_cur + d] <- nxt_loose[sum_cur + d] + w_tight;
+                    }
+                    d <- d + 1;
+                }
+            }
+            sum_cur <- sum_cur + 1;
+        }
+        dp_tight <- nxt_tight;
+        dp_loose <- nxt_loose;
+        pos <- pos + 1;
+    }
+    $ret dp_tight[target_digit_sum] + dp_loose[target_digit_sum];
+}
+
+$fn: _pdo_maxheap_push(heap: &mut $list[int64], val: int64) -> void {
+    heap.push(val);
+    $var: uint64 i <- heap.len() - 1;
+    $while (i > 0) {
+        $var: uint64 p <- (i - 1) >> 1;
+        $if (heap[i] > heap[p]) {
+            $var: int64 tmp <- heap[i];
+            heap[i] <- heap[p];
+            heap[p] <- tmp;
+            i <- p;
+        } $else {
+            $break;
+        }
+    }
+}
+
+$fn: _pdo_maxheap_pop(heap: &mut $list[int64]) -> int64 {
+    $var: int64 top <- heap[0];
+    $var: int64 last <- heap[heap.len() - 1];
+    heap.pop();
+    $if (heap.len() > 0) {
+        heap[0] <- last;
+        $var: uint64 i <- 0;
+        $var: uint64 n <- heap.len();
+        $while (true) {
+            $var: uint64 l <- 2 * i + 1;
+            $var: uint64 r <- l + 1;
+            $var: uint64 best <- i;
+            $if (l < n && heap[l] > heap[best]) { best <- l; }
+            $if (r < n && heap[r] > heap[best]) { best <- r; }
+            $if (best == i) { $break; }
+            $var: int64 tmp <- heap[i];
+            heap[i] <- heap[best];
+            heap[best] <- tmp;
+            i <- best;
+        }
+    }
+    $ret top;
+}
+
+$fn: slope_trick_min_ops(arr: &$list[int64]) -> int64 {
+    $var: $list[int64] max_heap <- [];
+    $var: int64 ans <- 0;
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        $var: int64 x <- arr[i];
+        _pdo_maxheap_push(&mut max_heap, x);
+        $if (max_heap[0] > x) {
+            ans <- ans + (max_heap[0] - x);
+            _pdo_maxheap_pop(&mut max_heap);
+            _pdo_maxheap_push(&mut max_heap, x);
+        }
+        i <- i + 1;
+    }
+    $ret ans;
+}
+
+# ============================================================================
+# SECTION 3: SMOKE TEST
+# ============================================================================
+
+$fn: _pdo_smoke_cost(p: uint64, j: uint64) -> int64 {
+    # Squared sum cost of segment [p..j) over [1, 2, 3, 4]
+    $var: $list[int64] pref <- [0, 1, 3, 6, 10];
+    $var: int64 s <- pref[j] - pref[p];
+    $ret s * s;
+}
+
+$fn: paradigm_dp_optimizations_smoke_test() -> bool {
+    # 1. ConvexHullTrick
+    $var: ConvexHullTrick cht <- ConvexHullTrick::new(true);
+    cht.add_line(5.0, 10.0);
+    cht.add_line(2.0, 15.0);
+    cht.add_line(0.5, 25.0);
+    $var: bool cht_ok <- false;
+    $match: cht.query(10.0) {
+        Result[float64, AlgoError]::Ok(v) => {
+            cht_ok <- algo_abs_f64(v - 30.0) < 1.0e-9;
+        },
+        Result[float64, AlgoError]::Err(_) => {}
+    }
+
+    # 2. LiChaoTree (lines + segment)
+    $var: bool lc_ok <- false;
+    $match: LiChaoTree::new(-100, 100, true) {
+        Result[LiChaoTree, AlgoError]::Err(_) => {},
+        Result[LiChaoTree, AlgoError]::Ok(lc) => {
+            lc.add_line(2.0, 10.0);
+            lc.add_line(-1.0, 25.0);
+            lc.add_segment(0.0, 5.0, 2, 4);
+            $match: lc.query(3) {
+                Result[float64, AlgoError]::Ok(q1) => {
+                    $match: lc.query(10) {
+                        Result[float64, AlgoError]::Ok(q2) => {
+                            lc_ok <- (algo_abs_f64(q1 - 5.0) < 1.0e-9) && (algo_abs_f64(q2 - 15.0) < 1.0e-9);
+                        },
+                        Result[float64, AlgoError]::Err(_) => {}
+                    }
+                },
+                Result[float64, AlgoError]::Err(_) => {}
+            }
+        }
+    }
+
+    # 3. DivideConquerDpSolver (partition [1,2,3,4] into 2 segments minimizing sum^2 = 52)
+    $var: bool dc_dp_ok <- false;
+    $match: DivideConquerDpSolver::solve(4, 2, _pdo_smoke_cost) {
+        Result[DivideConquerDpSolver, AlgoError]::Ok(sol) => { dc_dp_ok <- sol.min_cost() == 52; },
+        Result[DivideConquerDpSolver, AlgoError]::Err(_) => {}
+    }
+
+    # 4. Knuth-Yao optimal merge of [4, 3, 2, 6] => 29
+    $var: $list[int64] ky_cost <- [
+        0, 7, 9, 15,
+        0, 0, 5, 11,
+        0, 0, 0, 8,
+        0, 0, 0, 0
+    ];
+    $var: bool ky_ok <- false;
+    $match: knuth_yao_optimal_dp(&ky_cost, 4) {
+        Result[$tuple[int64, $list[uint64]], AlgoError]::Ok(kr) => { ky_ok <- kr.0 == 29; },
+        Result[$tuple[int64, $list[uint64]], AlgoError]::Err(_) => {}
+    }
+
+    # 5. Monotone queue bounded DP & Aliens/WQS trick
+    $var: bool mq_ok <- false;
+    $match: monotone_queue_dp_bounded(&[0, 0, 0, 0, 0, 0], 2, 5, 2) {
+        Result[$list[int64], AlgoError]::Ok(dpn) => { mq_ok <- (dpn[4] == 10) && (dpn[5] == 10); },
+        Result[$list[int64], AlgoError]::Err(_) => {}
+    }
+    $var: bool aliens_ok <- false;
+    $match: aliens_wqs_binary_search_dp(&[3, -2, 4, -5, 6], 2) {
+        Result[int64, AlgoError]::Ok(best) => { aliens_ok <- best == 11; },
+        Result[int64, AlgoError]::Err(_) => {}
+    }
+
+    # 6. SOS DP (subset & superset), Bitmask assignment, Digit DP, Slope Trick
+    $var: bool sos_ok <- false;
+    $match: sos_dp_subset_sums(&[1, 2, 3, 4]) {
+        Result[$list[int64], AlgoError]::Ok(sub) => {
+            $match: sos_dp_superset_sums(&[1, 2, 3, 4]) {
+                Result[$list[int64], AlgoError]::Ok(sup) => {
+                    sos_ok <- (sub[3] == 10) && (sub[2] == 4) && (sup[0] == 10) && (sup[1] == 6);
+                },
+                Result[$list[int64], AlgoError]::Err(_) => {}
+            }
+        },
+        Result[$list[int64], AlgoError]::Err(_) => {}
+    }
+    $var: bool bm_ok <- false;
+    $match: bitmask_dp_assignment(&[9, 2, 7, 6, 4, 3, 5, 8, 1], 3) {
+        Result[int64, AlgoError]::Ok(cost) => { bm_ok <- cost == 7; },
+        Result[int64, AlgoError]::Err(_) => {}
+    }
+    # Numbers in [0..25] with digit sum 5: 5, 14, 23 => 3
+    $var: bool dig_ok <- digit_dp_count_below(25, 5) == 3;
+    $var: bool slope_ok <- (slope_trick_min_ops(&[3, 2, 1]) == 2) && (slope_trick_min_ops(&[1, 5, 2, 6]) == 3);
+
+    $ret cht_ok && lc_ok && dc_dp_ok && ky_ok && mq_ok && aliens_ok && sos_ok && bm_ok && dig_ok && slope_ok;
+}
+
+$export: $all;

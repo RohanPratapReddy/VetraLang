@@ -1,0 +1,428 @@
+$lang: 6;
+# ============================================================================
+# VETRA TRAFFIC CONTROLLER, WORK-STEALING & EVENT SCHEDULER
+# (routines/scheduler_tc.vtra — $std::routines::tc, $std::sched)
+# Specs: docs/std/core/std-routines-library.md, docs/std/core/std-sched-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: ChaseLevTaskDeque {
+    $list[uint64] tasks;
+    uint64        capacity;
+    uint64        steal_count;
+}
+
+$impl: ChaseLevTaskDeque {
+    $fn: new(initial_cap: uint64) -> ChaseLevTaskDeque {
+        $var: uint64 cap <- initial_cap;
+        $if (cap < 8) { cap <- 8; }
+        $ret ChaseLevTaskDeque {
+            tasks: [],
+            capacity: cap,
+            steal_count: 0
+        };
+    }
+
+    $mtd: push_bottom(task_id: uint64) -> void {
+        $if ($cslf.tasks.len() >= $cslf.capacity) {
+            $cslf.capacity <- $cslf.capacity * 2;
+        }
+        $cslf.tasks.push(task_id);
+    }
+
+    $mtd: pop_bottom() -> Option[uint64] {
+        $if ($cslf.tasks.len() == 0) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 top_idx <- $cslf.tasks.len() - 1;
+        $var: uint64 val <- $cslf.tasks[top_idx];
+        $cslf.tasks.pop();
+        $ret Option[uint64]::Some(val);
+    }
+
+    $mtd: steal_top() -> Option[uint64] {
+        $if ($cslf.tasks.len() == 0) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 head <- $cslf.tasks[0];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.tasks.len()) {
+            $cslf.tasks[i - 1] <- $cslf.tasks[i];
+            i <- i + 1;
+        }
+        $cslf.tasks.pop();
+        $cslf.steal_count <- $cslf.steal_count + 1;
+        $ret Option[uint64]::Some(head);
+    }
+
+    $mtd: steal_half(dst: &mut ChaseLevTaskDeque) -> uint64 {
+        $var: uint64 n <- $cslf.tasks.len();
+        $if (n <= 1) {
+            $ret 0;
+        }
+        $var: uint64 take <- n / 2;
+        $var: uint64 moved <- 0;
+        $while (moved < take) {
+            $var: Option[uint64] item <- $cslf.steal_top();
+            $match: item {
+                Option::Some(tid) => {
+                    dst.push_bottom(tid);
+                    moved <- moved + 1;
+                },
+                Option::None => { $break; }
+            }
+        }
+        $ret moved;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.tasks.len();
+    }
+}
+
+$struct: WorkStealingScheduler {
+    $list[ChaseLevTaskDeque] worker_deques;
+    $list[uint64]            global_queue;
+    WorkStealingMode         steal_mode;
+    uint64                   tick_counter;
+    uint64                   steals_succeeded;
+}
+
+$impl: WorkStealingScheduler {
+    $fn: new(num_workers: uint32, mode: WorkStealingMode) -> WorkStealingScheduler {
+        $var: uint32 n <- num_workers;
+        $if (n == 0) { n <- 1; }
+        $var: $list[ChaseLevTaskDeque] dqs <- [];
+        $var: uint32 i <- 0;
+        $while (i < n) {
+            dqs.push(ChaseLevTaskDeque::new(64));
+            i <- i + 1;
+        }
+        $ret WorkStealingScheduler {
+            worker_deques: dqs,
+            global_queue: [],
+            steal_mode: mode,
+            tick_counter: 0,
+            steals_succeeded: 0
+        };
+    }
+
+    $mtd: spawn_on(worker_idx: uint32, task_id: uint64) -> void {
+        $var: uint64 idx <- (worker_idx as uint64) % $cslf.worker_deques.len();
+        $cslf.worker_deques[idx].push_bottom(task_id);
+    }
+
+    $mtd: push_global(task_id: uint64) -> void {
+        $cslf.global_queue.push(task_id);
+    }
+
+    $mtd: poll_next(worker_idx: uint32) -> Option[uint64] {
+        $cslf.tick_counter <- $cslf.tick_counter + 1;
+        $var: uint64 nw <- $cslf.worker_deques.len();
+        $var: uint64 me <- (worker_idx as uint64) % nw;
+
+        $if (($cslf.tick_counter % 61) == 0 && $cslf.global_queue.len() > 0) {
+            $var: uint64 g_item <- $cslf.global_queue[0];
+            $var: uint64 gi <- 1;
+            $while (gi < $cslf.global_queue.len()) {
+                $cslf.global_queue[gi - 1] <- $cslf.global_queue[gi];
+                gi <- gi + 1;
+            }
+            $cslf.global_queue.pop();
+            $ret Option[uint64]::Some(g_item);
+        }
+
+        $var: Option[uint64] local_item <- $cslf.worker_deques[me].pop_bottom();
+        $if (local_item.is_some()) {
+            $ret local_item;
+        }
+
+        $if ($cslf.global_queue.len() > 0) {
+            $var: uint64 g2 <- $cslf.global_queue[0];
+            $var: uint64 gj <- 1;
+            $while (gj < $cslf.global_queue.len()) {
+                $cslf.global_queue[gj - 1] <- $cslf.global_queue[gj];
+                gj <- gj + 1;
+            }
+            $cslf.global_queue.pop();
+            $ret Option[uint64]::Some(g2);
+        }
+
+        $var: uint64 offset <- 1;
+        $while (offset < nw) {
+            $var: uint64 victim <- (me + offset) % nw;
+            $var: Option[uint64] stolen <- $cslf.worker_deques[victim].steal_top();
+            $if (stolen.is_some()) {
+                $cslf.steals_succeeded <- $cslf.steals_succeeded + 1;
+                $ret stolen;
+            }
+            offset <- offset + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+}
+
+$struct: BackpressureController {
+    uint8  low_watermark_pct;
+    uint8  high_watermark_pct;
+    bool   stalled;
+    uint64 shed_count;
+    uint64 stall_cycles;
+}
+
+$impl: BackpressureController {
+    $fn: new(low_wm: uint8, high_wm: uint8) -> Result[BackpressureController, RoutinesError] {
+        $if (low_wm >= high_wm || high_wm > 100) {
+            $ret Result[BackpressureController, RoutinesError]::Err(RoutinesError::ERR_RTN_WATERMARK_INVERTED);
+        }
+        $ret Result[BackpressureController, RoutinesError]::Ok(BackpressureController {
+            low_watermark_pct: low_wm,
+            high_watermark_pct: high_wm,
+            stalled: false,
+            shed_count: 0,
+            stall_cycles: 0
+        });
+    }
+
+    $mtd: observe_depth_pct(depth_pct: uint8) -> RtnBackpressureAction {
+        $if (depth_pct >= 98) {
+            $cslf.stalled <- true;
+            $cslf.shed_count <- $cslf.shed_count + 1;
+            $ret RtnBackpressureAction::ShedIngress;
+        }
+        $if (depth_pct >= $cslf.high_watermark_pct) {
+            $cslf.stalled <- true;
+            $cslf.stall_cycles <- $cslf.stall_cycles + 1;
+            $ret RtnBackpressureAction::InjectStall;
+        }
+        $if ($cslf.stalled && depth_pct <= $cslf.low_watermark_pct) {
+            $cslf.stalled <- false;
+        }
+        $if ($cslf.stalled) {
+            $ret RtnBackpressureAction::AutoscaleWorkers;
+        }
+        $ret RtnBackpressureAction::ForwardBypass;
+    }
+
+    $mtd: is_throttled() -> bool {
+        $ret $cslf.stalled;
+    }
+}
+
+$struct: TrafficControllerGovernor {
+    uint8            high_watermark_pct;
+    uint8            low_watermark_pct;
+    WorkStealingMode steal_topology;
+    uint32           p0_depth;
+    uint32           p1_depth;
+    uint32           p2_depth;
+    uint32           queue_capacity;
+    uint64           admitted_total;
+    uint64           shed_total;
+}
+
+$impl: TrafficControllerGovernor {
+    $fn: new(low_wm: uint8, high_wm: uint8, topology: WorkStealingMode, cap: uint32) -> Result[TrafficControllerGovernor, RoutinesError] {
+        $if (low_wm >= high_wm || high_wm > 100 || cap == 0) {
+            $ret Result[TrafficControllerGovernor, RoutinesError]::Err(RoutinesError::ERR_RTN_WATERMARK_INVERTED);
+        }
+        $ret Result[TrafficControllerGovernor, RoutinesError]::Ok(TrafficControllerGovernor {
+            high_watermark_pct: high_wm,
+            low_watermark_pct: low_wm,
+            steal_topology: topology,
+            p0_depth: 0,
+            p1_depth: 0,
+            p2_depth: 0,
+            queue_capacity: cap,
+            admitted_total: 0,
+            shed_total: 0
+        });
+    }
+
+    $mtd: set_watermarks(low_wm: uint8, high_wm: uint8) -> Result[bool, RoutinesError] {
+        $if (low_wm >= high_wm || high_wm > 100) {
+            $ret Result[bool, RoutinesError]::Err(RoutinesError::ERR_RTN_WATERMARK_INVERTED);
+        }
+        $cslf.low_watermark_pct <- low_wm;
+        $cslf.high_watermark_pct <- high_wm;
+        $ret Result[bool, RoutinesError]::Ok(true);
+    }
+
+    $mtd: admit_task(prio: RoutinePriority) -> bool {
+        $if (prio == RoutinePriority::P0CriticalNano) {
+            $cslf.p0_depth <- $cslf.p0_depth + 1;
+            $cslf.admitted_total <- $cslf.admitted_total + 1;
+            $ret true;
+        }
+        $var: uint32 total <- $cslf.p0_depth + $cslf.p1_depth + $cslf.p2_depth;
+        $var: uint32 pct <- (total * 100) / $cslf.queue_capacity;
+        $if (pct >= ($cslf.high_watermark_pct as uint32)) {
+            $cslf.shed_total <- $cslf.shed_total + 1;
+            $ret false;
+        }
+        $if (prio == RoutinePriority::P1NetpollerMicro) {
+            $cslf.p1_depth <- $cslf.p1_depth + 1;
+        } $else {
+            $cslf.p2_depth <- $cslf.p2_depth + 1;
+        }
+        $cslf.admitted_total <- $cslf.admitted_total + 1;
+        $ret true;
+    }
+
+    $mtd: check_watermarks() -> RtnBackpressureAction {
+        $var: uint32 total <- $cslf.p0_depth + $cslf.p1_depth + $cslf.p2_depth;
+        $var: uint32 pct <- (total * 100) / $cslf.queue_capacity;
+        $if (pct >= ($cslf.high_watermark_pct as uint32)) {
+            $ret RtnBackpressureAction::InjectStall;
+        }
+        $ret RtnBackpressureAction::ForwardBypass;
+    }
+}
+
+$struct: SchedEvent {
+    int64  time;
+    int64  priority;
+    uint64 sequence;
+    uint64 action_id;
+    int64  arg;
+}
+
+$impl: SchedEvent {
+    $fn: new(time: int64, priority: int64, sequence: uint64, action_id: uint64, arg: int64) -> SchedEvent {
+        $ret SchedEvent {
+            time: time,
+            priority: priority,
+            sequence: sequence,
+            action_id: action_id,
+            arg: arg
+        };
+    }
+
+    $mtd: comes_before(other: SchedEvent) -> bool {
+        $if ($cslf.time != other.time) {
+            $ret $cslf.time < other.time;
+        }
+        $if ($cslf.priority != other.priority) {
+            $ret $cslf.priority < other.priority;
+        }
+        $ret $cslf.sequence < other.sequence;
+    }
+}
+
+$struct: EventScheduler {
+    $list[SchedEvent] events;
+    int64             current_tick;
+    uint64            next_seq;
+    uint64            max_capacity;
+    uint64            executed_count;
+}
+
+$impl: EventScheduler {
+    $fn: new(max_capacity: uint64, start_tick: int64) -> EventScheduler {
+        $ret EventScheduler {
+            events: [],
+            current_tick: start_tick,
+            next_seq: 1,
+            max_capacity: max_capacity,
+            executed_count: 0
+        };
+    }
+
+    $mtd: enterabs(time: int64, priority: int64, action_id: uint64, arg: int64) -> Result[uint64, RoutinesError] {
+        $if ($cslf.events.len() >= $cslf.max_capacity) {
+            $ret Result[uint64, RoutinesError]::Err(RoutinesError::ERR_RTN_CHANNEL_FULL);
+        }
+        $var: uint64 seq <- $cslf.next_seq;
+        $cslf.next_seq <- $cslf.next_seq + 1;
+        $cslf.events.push(SchedEvent::new(time, priority, seq, action_id, arg));
+        $ret Result[uint64, RoutinesError]::Ok(seq);
+    }
+
+    $mtd: enter(delay: int64, priority: int64, action_id: uint64, arg: int64) -> Result[uint64, RoutinesError] {
+        $ret $cslf.enterabs($cslf.current_tick + delay, priority, action_id, arg);
+    }
+
+    $mtd: cancel(seq: uint64) -> Result[bool, RoutinesError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.events.len()) {
+            $if ($cslf.events[i].sequence == seq) {
+                $var: uint64 last <- $cslf.events.len() - 1;
+                $if (i != last) {
+                    $cslf.events[i] <- $cslf.events[last];
+                }
+                $cslf.events.pop();
+                $ret Result[bool, RoutinesError]::Ok(true);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, RoutinesError]::Err(RoutinesError::ERR_RTN_POOL_NOT_FOUND);
+    }
+
+    $mtd: empty() -> bool {
+        $ret $cslf.events.len() == 0;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.events.len();
+    }
+
+    $mtd: advance_tick(delta: int64) -> void {
+        $cslf.current_tick <- $cslf.current_tick + delta;
+    }
+
+    $mtd: run_next_due() -> Option[SchedEvent] {
+        $if ($cslf.events.len() == 0) {
+            $ret Option[SchedEvent]::None;
+        }
+        $var: uint64 best_idx <- 0;
+        $var: uint64 i <- 1;
+        $while (i < $cslf.events.len()) {
+            $if ($cslf.events[i].comes_before($cslf.events[best_idx])) {
+                best_idx <- i;
+            }
+            i <- i + 1;
+        }
+        $var: SchedEvent top <- $cslf.events[best_idx];
+        $if (top.time > $cslf.current_tick) {
+            $ret Option[SchedEvent]::None;
+        }
+        $var: uint64 last <- $cslf.events.len() - 1;
+        $if (best_idx != last) {
+            $cslf.events[best_idx] <- $cslf.events[last];
+        }
+        $cslf.events.pop();
+        $cslf.executed_count <- $cslf.executed_count + 1;
+        $ret Option[SchedEvent]::Some(top);
+    }
+}
+
+$fn: routines_scheduler_tc_smoke_test() -> bool {
+    $var: TrafficControllerGovernor tc <- TrafficControllerGovernor::new(30, 85, WorkStealingMode::SmtSiblingFirst, 10).unwrap();
+    $var: bool inv_ok <- tc.set_watermarks(90, 80).is_err();
+    $var: bool admit_ok <- tc.admit_task(RoutinePriority::P0CriticalNano);
+
+    $var: WorkStealingScheduler ws <- WorkStealingScheduler::new(2, WorkStealingMode::SmtSiblingFirst);
+    ws.spawn_on(0, 101);
+    ws.spawn_on(0, 102);
+    $var: Option[uint64] stolen <- ws.poll_next(1);
+
+    $var: BackpressureController bp <- BackpressureController::new(25, 80).unwrap();
+    $var: RtnBackpressureAction act <- bp.observe_depth_pct(85);
+
+    $var: EventScheduler evs <- EventScheduler::new(16, 100);
+    $var: uint64 h1 <- evs.enter(10, 2, 1, 11).unwrap();
+    $var: uint64 h2 <- evs.enter(5, 1, 2, 22).unwrap();
+    evs.advance_tick(6);
+    $var: Option[SchedEvent] due <- evs.run_next_due();
+    $var: bool due_ok <- false;
+    $match: due {
+        Option::Some(ev) => { due_ok <- ev.sequence == h2; },
+        Option::None => { due_ok <- false; }
+    }
+    $var: bool cancel_ok <- evs.cancel(h1).is_ok() && evs.empty();
+
+    $ret inv_ok && admit_ok && stolen.is_some() && (act == RtnBackpressureAction::InjectStall) && due_ok && cancel_ok;
+}
+
+$export: $all;

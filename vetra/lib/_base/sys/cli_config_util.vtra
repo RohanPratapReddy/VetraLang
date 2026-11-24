@@ -1,0 +1,1031 @@
+$lang: 6;
+# ============================================================================
+# SYS CLI PARSING, CONFIG READERS & UTILITIES (vetra/lib/_base/sys/cli_config_util.vtra)
+# Specs: std-cli-args-library.md, std-config-readers-library.md,
+#        std-schema-rules-library.md, std-identifiers-library.md, std-utilities-library.md
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ./core;
+
+$fn: _syscli_hex_val(ch: uint8) -> Option[uint8] {
+    $if (ch >= 48 && ch <= 57) { $ret Option[uint8]::Some(ch - 48); }
+    $if (ch >= 97 && ch <= 102) { $ret Option[uint8]::Some((ch - 97) + 10); }
+    $if (ch >= 65 && ch <= 70) { $ret Option[uint8]::Some((ch - 65) + 10); }
+    $ret Option[uint8]::None;
+}
+
+$fn: _syscli_str_bytes(s: str) -> $list[uint8] {
+    $ret s.to_bytes();
+}
+
+$fn: _syscli_bytes_to_str(bs: &$list[uint8]) -> str {
+    $var: $list[str] ascii <- [
+        "", "", "", "", "", "", "", "", "", "\t", "\n", "", "", "", "", "",
+        "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+        " ", "!", "\"", "#", "$", "%", "&", "'", "(", ")", "*", "+", ",", "-", ".", "/",
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ":", ";", "<", "=", ">", "?",
+        "@", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O",
+        "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z", "[", "\\", "]", "^", "_",
+        "`", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o",
+        "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "{", "|", "}", "~", ""
+    ];
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < bs.len()) {
+        $var: uint64 code <- bs[i] as uint64;
+        $if (code < 128) { out <- out + ascii[code]; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _syscli_parse_i64_str(s: str) -> Option[int64] {
+    $var: $list[uint8] bs <- _syscli_str_bytes(s);
+    $if (bs.len() == 0) { $ret Option[int64]::None; }
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (bs[0] == 45) { neg <- true; i <- 1; }
+    $elif (bs[0] == 43) { i <- 1; }
+    $if (i >= bs.len()) { $ret Option[int64]::None; }
+    $var: int64 acc <- 0;
+    $while (i < bs.len()) {
+        $var: uint8 ch <- bs[i];
+        $if (ch == 95) { i <- i + 1; }
+        $else {
+            $if (ch < 48 || ch > 57) { $ret Option[int64]::None; }
+            acc <- (acc * 10) + ((ch - 48) as int64);
+            i <- i + 1;
+        }
+    }
+    $if (neg) { $ret Option[int64]::Some(0 - acc); }
+    $ret Option[int64]::Some(acc);
+}
+
+$struct: CliOptionSpec {
+    str         long_flag;
+    str         short_flag;
+    str         dest;
+    bool        takes_value;
+    bool        required;
+    Option[str] default_val;
+    str         help_text;
+}
+
+$impl: CliOptionSpec {
+    $fn: flag(long_flag: str, short_flag: str, dest: str, help_text: str) -> CliOptionSpec {
+        $ret CliOptionSpec {
+            long_flag: long_flag,
+            short_flag: short_flag,
+            dest: dest,
+            takes_value: false,
+            required: false,
+            default_val: Option[str]::Some("false"),
+            help_text: help_text
+        };
+    }
+    $fn: value_opt(long_flag: str, short_flag: str, dest: str, req: bool, def_val: Option[str], help_text: str) -> CliOptionSpec {
+        $ret CliOptionSpec {
+            long_flag: long_flag,
+            short_flag: short_flag,
+            dest: dest,
+            takes_value: true,
+            required: req,
+            default_val: def_val,
+            help_text: help_text
+        };
+    }
+}
+
+$struct: CliSubcommand {
+    str                  name;
+    str                  description;
+    $list[CliOptionSpec] options;
+}
+
+$impl: CliSubcommand {
+    $fn: new(name: str, desc: str) -> CliSubcommand {
+        $ret CliSubcommand { name: name, description: desc, options: [] };
+    }
+    $mtd: add_option(opt: CliOptionSpec) -> void {
+        $cslf.options.push(opt);
+    }
+}
+
+$struct: _SysCliKv {
+    str key;
+    str val;
+}
+
+$struct: CliArgParser {
+    str                  prog;
+    str                  description;
+    $list[CliOptionSpec] options;
+    $list[CliSubcommand] subcommands;
+    $list[_SysCliKv]     parsed_values;
+    $list[str]           positionals;
+    Option[str]          active_subcmd;
+}
+
+$impl: CliArgParser {
+    $fn: new(prog: str, desc: str) -> CliArgParser {
+        $ret CliArgParser {
+            prog: prog,
+            description: desc,
+            options: [],
+            subcommands: [],
+            parsed_values: [],
+            positionals: [],
+            active_subcmd: Option[str]::None
+        };
+    }
+    $mtd: add_option(opt: CliOptionSpec) -> Result[void, CliArgsError] {
+        $if (opt.dest == "") {
+            $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_BAD_DEST);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.options.len()) {
+            $if (opt.long_flag != "" && $cslf.options[i].long_flag == opt.long_flag) {
+                $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_CONFLICT);
+            }
+            $if (opt.short_flag != "" && $cslf.options[i].short_flag == opt.short_flag) {
+                $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_CONFLICT);
+            }
+            i <- i + 1;
+        }
+        $cslf.options.push(opt);
+        $ret Result[void, CliArgsError]::Ok(void);
+    }
+    $mtd: add_subcommand(sub: CliSubcommand) -> void {
+        $cslf.subcommands.push(sub);
+    }
+    $mtd: _find_opt_idx(token: str) -> Option[uint64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.options.len()) {
+            $if (($cslf.options[i].long_flag != "" && $cslf.options[i].long_flag == token)
+                 || ($cslf.options[i].short_flag != "" && $cslf.options[i].short_flag == token)) {
+                $ret Option[uint64]::Some(i);
+            }
+            i <- i + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+    $mtd: _set_kv(k: str, v: str) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.parsed_values.len()) {
+            $if ($cslf.parsed_values[i].key == k) {
+                $cslf.parsed_values[i].val <- v;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.parsed_values.push(_SysCliKv { key: k, val: v });
+    }
+    $mtd: parse(args: &$list[str]) -> Result[void, CliArgsError] {
+        $cslf.parsed_values <- [];
+        $cslf.positionals <- [];
+        $cslf.active_subcmd <- Option[str]::None;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.options.len()) {
+            $match: $cslf.options[i].default_val {
+                Option[str]::Some(dv) => { $cslf._set_kv($cslf.options[i].dest, dv); },
+                Option[str]::None     => {}
+            }
+            i <- i + 1;
+        }
+        $var: bool stop_opts <- false;
+        i <- 0;
+        $while (i < args.len()) {
+            $var: str tok <- args[i];
+            $if (!stop_opts && tok == "--") {
+                stop_opts <- true;
+                i <- i + 1;
+            } $else {
+                $var: $list[uint8] tbs <- _syscli_str_bytes(tok);
+                $if (!stop_opts && tbs.len() > 1 && tbs[0] == 45) {
+                    $match: $cslf._find_opt_idx(tok) {
+                        Option[uint64]::Some(idx) => {
+                            $var: CliOptionSpec spec <- $cslf.options[idx];
+                            $if (spec.takes_value) {
+                                $if (i + 1 >= args.len()) {
+                                    $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_EXPECTED_ARGUMENT);
+                                }
+                                $cslf._set_kv(spec.dest, args[i + 1]);
+                                i <- i + 2;
+                            } $else {
+                                $cslf._set_kv(spec.dest, "true");
+                                i <- i + 1;
+                            }
+                        },
+                        Option[uint64]::None => {
+                            $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_UNRECOGNIZED);
+                        }
+                    }
+                } $else {
+                    $var: bool matched_sub <- false;
+                    $if ($cslf.positionals.len() == 0 && $cslf.subcommands.len() > 0) {
+                        $var: uint64 s <- 0;
+                        $while (s < $cslf.subcommands.len()) {
+                            $if ($cslf.subcommands[s].name == tok) {
+                                $cslf.active_subcmd <- Option[str]::Some(tok);
+                                matched_sub <- true;
+                                $break;
+                            }
+                            s <- s + 1;
+                        }
+                    }
+                    $if (!matched_sub) {
+                        $cslf.positionals.push(tok);
+                    }
+                    i <- i + 1;
+                }
+            }
+        }
+        i <- 0;
+        $while (i < $cslf.options.len()) {
+            $if ($cslf.options[i].required) {
+                $match: $cslf.get_str($cslf.options[i].dest) {
+                    Option[str]::Some(_) => {},
+                    Option[str]::None    => {
+                        $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_REQUIRED_MISSING);
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        $ret Result[void, CliArgsError]::Ok(void);
+    }
+    $mtd: get_str(dest: str) -> Option[str] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.parsed_values.len()) {
+            $if ($cslf.parsed_values[i].key == dest) {
+                $ret Option[str]::Some($cslf.parsed_values[i].val);
+            }
+            i <- i + 1;
+        }
+        $ret Option[str]::None;
+    }
+    $mtd: has_flag(dest: str) -> bool {
+        $match: $cslf.get_str(dest) {
+            Option[str]::Some(v) => { $ret v == "true"; },
+            Option[str]::None    => { $ret false; }
+        }
+    }
+    $mtd: format_usage() -> str {
+        $var: str out <- "usage: " + $cslf.prog;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.options.len()) {
+            $if ($cslf.options[i].long_flag != "") {
+                out <- out + " [" + $cslf.options[i].long_flag + "]";
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: GetoptState {
+    $list[_SysCliKv] options;
+    $list[str]       remaining;
+}
+
+$impl: GetoptState {
+    $fn: parse_short_long(args: &$list[str], shortopts: str, longopts: &$list[str]) -> Result[GetoptState, CliArgsError] {
+        $var: $list[uint8] sbs <- _syscli_str_bytes(shortopts);
+        $var: $list[_SysCliKv] opts <- [];
+        $var: $list[str] rem <- [];
+        $var: uint64 i <- 0;
+        $while (i < args.len()) {
+            $var: str a <- args[i];
+            $if (a == "--") {
+                i <- i + 1;
+                $while (i < args.len()) {
+                    rem.push(args[i]);
+                    i <- i + 1;
+                }
+                $break;
+            }
+            $var: $list[uint8] abs <- _syscli_str_bytes(a);
+            $if (abs.len() >= 2 && abs[0] == 45 && abs[1] == 45) {
+                $var: str lname <- _syscli_bytes_to_str(&_syscli_slice_u8(&abs, 2, abs.len()));
+                $var: bool found <- false;
+                $var: bool needs_arg <- false;
+                $var: uint64 j <- 0;
+                $while (j < longopts.len()) {
+                    $var: $list[uint8] lobs <- _syscli_str_bytes(longopts[j]);
+                    $var: bool has_eq <- lobs.len() > 0 && lobs[lobs.len() - 1] == 61;
+                    $var: str base_lo <- longopts[j];
+                    $if (has_eq) {
+                        base_lo <- _syscli_bytes_to_str(&_syscli_slice_u8(&lobs, 0, lobs.len() - 1));
+                    }
+                    $if (base_lo == lname) {
+                        found <- true;
+                        needs_arg <- has_eq;
+                        $break;
+                    }
+                    j <- j + 1;
+                }
+                $if (!found) {
+                    $ret Result[GetoptState, CliArgsError]::Err(CliArgsError::ERR_CLI_GETOPT);
+                }
+                $if (needs_arg) {
+                    $if (i + 1 >= args.len()) {
+                        $ret Result[GetoptState, CliArgsError]::Err(CliArgsError::ERR_CLI_GETOPT);
+                    }
+                    opts.push(_SysCliKv { key: a, val: args[i + 1] });
+                    i <- i + 2;
+                } $else {
+                    opts.push(_SysCliKv { key: a, val: "" });
+                    i <- i + 1;
+                }
+            } $elif (abs.len() == 2 && abs[0] == 45) {
+                $var: uint8 ch <- abs[1];
+                $var: bool matched <- false;
+                $var: bool takes_v <- false;
+                $var: uint64 k <- 0;
+                $while (k < sbs.len()) {
+                    $if (sbs[k] == ch) {
+                        matched <- true;
+                        $if (k + 1 < sbs.len() && sbs[k + 1] == 58) { takes_v <- true; }
+                        $break;
+                    }
+                    k <- k + 1;
+                }
+                $if (!matched) {
+                    $ret Result[GetoptState, CliArgsError]::Err(CliArgsError::ERR_CLI_GETOPT);
+                }
+                $if (takes_v) {
+                    $if (i + 1 >= args.len()) {
+                        $ret Result[GetoptState, CliArgsError]::Err(CliArgsError::ERR_CLI_GETOPT);
+                    }
+                    opts.push(_SysCliKv { key: a, val: args[i + 1] });
+                    i <- i + 2;
+                } $else {
+                    opts.push(_SysCliKv { key: a, val: "" });
+                    i <- i + 1;
+                }
+            } $else {
+                $while (i < args.len()) {
+                    rem.push(args[i]);
+                    i <- i + 1;
+                }
+                $break;
+            }
+        }
+        $ret Result[GetoptState, CliArgsError]::Ok(GetoptState { options: opts, remaining: rem });
+    }
+    $mtd: option_count() -> uint64 { $ret $cslf.options.len(); }
+    $mtd: remaining_count() -> uint64 { $ret $cslf.remaining.len(); }
+}
+
+$fn: _syscli_slice_u8(src: &$list[uint8], start: uint64, end_excl: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- start;
+    $while (i < end_excl && i < src.len()) {
+        out.push(src[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _syscli_trim_u8(src: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 lo <- 0;
+    $while (lo < src.len() && (src[lo] == 32 || src[lo] == 9 || src[lo] == 13)) { lo <- lo + 1; }
+    $var: uint64 hi <- src.len();
+    $while (hi > lo && (src[hi - 1] == 32 || src[hi - 1] == 9 || src[hi - 1] == 13)) { hi <- hi - 1; }
+    $ret _syscli_slice_u8(src, lo, hi);
+}
+
+$fn: _syscli_ascii_lower_u8(src: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < src.len()) {
+        $var: uint8 b <- src[i];
+        $if (b >= 65 && b <= 90) { out.push(b + 32); } $else { out.push(b); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$struct: _SysIniEntry {
+    str section;
+    str key;
+    str val;
+}
+
+$struct: IniConfigReader {
+    $list[str]           sections;
+    $list[_SysIniEntry]  entries;
+}
+
+$impl: IniConfigReader {
+    $fn: new() -> IniConfigReader {
+        $ret IniConfigReader { sections: ["DEFAULT"], entries: [] };
+    }
+    $mtd: parse(text: str) -> Result[void, CliArgsError] {
+        $var: $list[uint8] bs <- _syscli_str_bytes(text);
+        $var: str cur_sec <- "";
+        $var: uint64 pos <- 0;
+        $while (pos <= bs.len()) {
+            $var: uint64 eol <- pos;
+            $while (eol < bs.len() && bs[eol] != 10) { eol <- eol + 1; }
+            $var: $list[uint8] line <- _syscli_trim_u8(&_syscli_slice_u8(&bs, pos, eol));
+            pos <- eol + 1;
+            $if (line.len() > 0 && line[0] != 35 && line[0] != 59) {
+                $if (line[0] == 91 && line[line.len() - 1] == 93) {
+                    cur_sec <- _syscli_bytes_to_str(&_syscli_slice_u8(&line, 1, line.len() - 1));
+                    $if (!$cslf.has_section(cur_sec)) { $cslf.sections.push(cur_sec); }
+                } $else {
+                    $if (cur_sec == "") {
+                        $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_CONFIG_SYNTAX);
+                    }
+                    $var: Option[uint64] sep_pos <- Option[uint64]::None;
+                    $var: uint64 k <- 0;
+                    $while (k < line.len()) {
+                        $if (line[k] == 61 || line[k] == 58) {
+                            sep_pos <- Option[uint64]::Some(k);
+                            $break;
+                        }
+                        k <- k + 1;
+                    }
+                    $match: sep_pos {
+                        Option[uint64]::Some(sp) => {
+                            $var: str key_s <- _syscli_bytes_to_str(&_syscli_ascii_lower_u8(&_syscli_trim_u8(&_syscli_slice_u8(&line, 0, sp))));
+                            $var: str val_s <- _syscli_bytes_to_str(&_syscli_trim_u8(&_syscli_slice_u8(&line, sp + 1, line.len())));
+                            $cslf.set(cur_sec, key_s, val_s);
+                        },
+                        Option[uint64]::None => {
+                            $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_CONFIG_SYNTAX);
+                        }
+                    }
+                }
+            }
+        }
+        $ret Result[void, CliArgsError]::Ok(void);
+    }
+    $mtd: has_section(section: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.sections.len()) {
+            $if ($cslf.sections[i] == section) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+    $mtd: set(section: str, key: str, val: str) -> void {
+        $if (!$cslf.has_section(section)) { $cslf.sections.push(section); }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].section == section && $cslf.entries[i].key == key) {
+                $cslf.entries[i].val <- val;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.entries.push(_SysIniEntry { section: section, key: key, val: val });
+    }
+    $mtd: get(section: str, key: str) -> Option[str] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].section == section && $cslf.entries[i].key == key) {
+                $ret Option[str]::Some($cslf.entries[i].val);
+            }
+            i <- i + 1;
+        }
+        $if (section != "DEFAULT") {
+            $var: uint64 j <- 0;
+            $while (j < $cslf.entries.len()) {
+                $if ($cslf.entries[j].section == "DEFAULT" && $cslf.entries[j].key == key) {
+                    $ret Option[str]::Some($cslf.entries[j].val);
+                }
+                j <- j + 1;
+            }
+        }
+        $ret Option[str]::None;
+    }
+    $mtd: get_int(section: str, key: str) -> Result[int64, CliArgsError] {
+        $match: $cslf.get(section, key) {
+            Option[str]::Some(v) => {
+                $match: _syscli_parse_i64_str(v) {
+                    Option[int64]::Some(n) => { $ret Result[int64, CliArgsError]::Ok(n); },
+                    Option[int64]::None    => { $ret Result[int64, CliArgsError]::Err(CliArgsError::ERR_CLI_INVALID_VALUE); }
+                }
+            },
+            Option[str]::None => { $ret Result[int64, CliArgsError]::Err(CliArgsError::ERR_CLI_REQUIRED_MISSING); }
+        }
+    }
+    $mtd: get_bool(section: str, key: str) -> Result[bool, CliArgsError] {
+        $match: $cslf.get(section, key) {
+            Option[str]::Some(v) => {
+                $if (v == "true" || v == "1" || v == "yes" || v == "on") { $ret Result[bool, CliArgsError]::Ok(true); }
+                $if (v == "false" || v == "0" || v == "no" || v == "off") { $ret Result[bool, CliArgsError]::Ok(false); }
+                $ret Result[bool, CliArgsError]::Err(CliArgsError::ERR_CLI_INVALID_VALUE);
+            },
+            Option[str]::None => { $ret Result[bool, CliArgsError]::Err(CliArgsError::ERR_CLI_REQUIRED_MISSING); }
+        }
+    }
+}
+
+$struct: TomlConfigReader {
+    $list[_SysCliKv] entries;
+}
+
+$impl: TomlConfigReader {
+    $fn: new() -> TomlConfigReader {
+        $ret TomlConfigReader { entries: [] };
+    }
+    $mtd: has_key(full_key: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key == full_key) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+    $mtd: parse(text: str) -> Result[void, CliArgsError] {
+        $cslf.entries <- [];
+        $var: $list[uint8] bs <- _syscli_str_bytes(text);
+        $var: str table_prefix <- "";
+        $var: uint64 pos <- 0;
+        $while (pos <= bs.len()) {
+            $var: uint64 eol <- pos;
+            $while (eol < bs.len() && bs[eol] != 10) { eol <- eol + 1; }
+            $var: $list[uint8] line <- _syscli_trim_u8(&_syscli_slice_u8(&bs, pos, eol));
+            pos <- eol + 1;
+            $if (line.len() > 0 && line[0] != 35) {
+                $if (line[0] == 91 && line[line.len() - 1] == 93) {
+                    table_prefix <- _syscli_bytes_to_str(&_syscli_trim_u8(&_syscli_slice_u8(&line, 1, line.len() - 1))) + ".";
+                } $else {
+                    $var: Option[uint64] eq_pos <- Option[uint64]::None;
+                    $var: uint64 k <- 0;
+                    $while (k < line.len()) {
+                        $if (line[k] == 61) { eq_pos <- Option[uint64]::Some(k); $break; }
+                        k <- k + 1;
+                    }
+                    $match: eq_pos {
+                        Option[uint64]::Some(ep) => {
+                            $var: str raw_k <- _syscli_bytes_to_str(&_syscli_trim_u8(&_syscli_slice_u8(&line, 0, ep)));
+                            $var: $list[uint8] raw_vb <- _syscli_trim_u8(&_syscli_slice_u8(&line, ep + 1, line.len()));
+                            $var: str val_s <- _syscli_bytes_to_str(&raw_vb);
+                            $if (raw_vb.len() >= 2 && raw_vb[0] == 34 && raw_vb[raw_vb.len() - 1] == 34) {
+                                val_s <- _syscli_bytes_to_str(&_syscli_slice_u8(&raw_vb, 1, raw_vb.len() - 1));
+                            }
+                            $var: str fk <- table_prefix + raw_k;
+                            $if ($cslf.has_key(fk)) {
+                                $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_CONFIG_SYNTAX);
+                            }
+                            $cslf.entries.push(_SysCliKv { key: fk, val: val_s });
+                        },
+                        Option[uint64]::None => {
+                            $ret Result[void, CliArgsError]::Err(CliArgsError::ERR_CLI_CONFIG_SYNTAX);
+                        }
+                    }
+                }
+            }
+        }
+        $ret Result[void, CliArgsError]::Ok(void);
+    }
+    $mtd: get_str(full_key: str) -> Option[str] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key == full_key) { $ret Option[str]::Some($cslf.entries[i].val); }
+            i <- i + 1;
+        }
+        $ret Option[str]::None;
+    }
+    $mtd: get_int(full_key: str) -> Option[int64] {
+        $match: $cslf.get_str(full_key) {
+            Option[str]::Some(s) => { $ret _syscli_parse_i64_str(s); },
+            Option[str]::None    => { $ret Option[int64]::None; }
+        }
+    }
+    $mtd: key_count() -> uint64 { $ret $cslf.entries.len(); }
+}
+
+$struct: _SysSchemaRule {
+    str    field_name;
+    uint32 rule_kind;
+    int64  bound_a;
+    int64  bound_b;
+}
+
+$struct: SchemaValidator {
+    $list[_SysSchemaRule] rules;
+    $list[str]            violations;
+}
+
+$impl: SchemaValidator {
+    $fn: new() -> SchemaValidator {
+        $ret SchemaValidator { rules: [], violations: [] };
+    }
+    $mtd: add_required(field: str) -> void {
+        $cslf.rules.push(_SysSchemaRule { field_name: field, rule_kind: 1, bound_a: 0, bound_b: 0 });
+    }
+    $mtd: add_len_bounds(field: str, min_len: int64, max_len: int64) -> void {
+        $cslf.rules.push(_SysSchemaRule { field_name: field, rule_kind: 2, bound_a: min_len, bound_b: max_len });
+    }
+    $mtd: add_int_range(field: str, min_val: int64, max_val: int64) -> void {
+        $cslf.rules.push(_SysSchemaRule { field_name: field, rule_kind: 3, bound_a: min_val, bound_b: max_val });
+    }
+    $mtd: validate_str(field: str, present: bool, value: str) -> bool {
+        $var: bool ok <- true;
+        $var: uint64 slen <- _syscli_str_bytes(value).len();
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rules.len()) {
+            $if ($cslf.rules[i].field_name == field) {
+                $if ($cslf.rules[i].rule_kind == 1 && (!present || slen == 0)) {
+                    $cslf.violations.push(field + ":required");
+                    ok <- false;
+                }
+                $if ($cslf.rules[i].rule_kind == 2 && present) {
+                    $var: int64 l64 <- slen as int64;
+                    $if (l64 < $cslf.rules[i].bound_a || l64 > $cslf.rules[i].bound_b) {
+                        $cslf.violations.push(field + ":length");
+                        ok <- false;
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        $ret ok;
+    }
+    $mtd: validate_int(field: str, value: int64) -> bool {
+        $var: bool ok <- true;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.rules.len()) {
+            $if ($cslf.rules[i].field_name == field && $cslf.rules[i].rule_kind == 3) {
+                $if (value < $cslf.rules[i].bound_a || value > $cslf.rules[i].bound_b) {
+                    $cslf.violations.push(field + ":range");
+                    ok <- false;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret ok;
+    }
+    $mtd: violation_count() -> uint64 { $ret $cslf.violations.len(); }
+}
+
+$struct: Uuid128 {
+    $list[uint8] bytes;
+}
+
+$impl: Uuid128 {
+    $fn: nil() -> Uuid128 {
+        $var: $list[uint8] z <- [];
+        $var: uint64 i <- 0;
+        $while (i < 16) { z.push(0); i <- i + 1; }
+        $ret Uuid128 { bytes: z };
+    }
+    $fn: from_bytes(bs: $list[uint8]) -> Result[Uuid128, UtilError] {
+        $if (bs.len() != 16) {
+            $ret Result[Uuid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_UUID_HEX);
+        }
+        $ret Result[Uuid128, UtilError]::Ok(Uuid128 { bytes: bs });
+    }
+    $fn: from_hex(hex_str: str) -> Result[Uuid128, UtilError] {
+        $var: $list[uint8] raw <- _syscli_str_bytes(hex_str);
+        $var: $list[uint8] nibs <- [];
+        $var: uint64 i <- 0;
+        $while (i < raw.len()) {
+            $var: uint8 c <- raw[i];
+            $if (c != 45 && c != 123 && c != 125) {
+                $match: _syscli_hex_val(c) {
+                    Option[uint8]::Some(v) => { nibs.push(v); },
+                    Option[uint8]::None    => { $ret Result[Uuid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_UUID_HEX); }
+                }
+            }
+            i <- i + 1;
+        }
+        $if (nibs.len() != 32) {
+            $ret Result[Uuid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_UUID_HEX);
+        }
+        $var: $list[uint8] out <- [];
+        i <- 0;
+        $while (i < 16) {
+            out.push((nibs[i * 2] << 4) | nibs[(i * 2) + 1]);
+            i <- i + 1;
+        }
+        $ret Result[Uuid128, UtilError]::Ok(Uuid128 { bytes: out });
+    }
+    $fn: v4_from_entropy(entropy16: &$list[uint8]) -> Result[Uuid128, UtilError] {
+        $if (entropy16.len() < 16) {
+            $ret Result[Uuid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_UUID_HEX);
+        }
+        $var: $list[uint8] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < 16) { out.push(entropy16[i]); i <- i + 1; }
+        out[6] <- (out[6] & 0x0F) | 0x40;
+        out[8] <- (out[8] & 0x3F) | 0x80;
+        $ret Result[Uuid128, UtilError]::Ok(Uuid128 { bytes: out });
+    }
+    $fn: v7_from_ms_rand(unix_ms: uint64, rand_bytes10: &$list[uint8]) -> Result[Uuid128, UtilError] {
+        $if (rand_bytes10.len() < 10) {
+            $ret Result[Uuid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_UUID_HEX);
+        }
+        $var: $list[uint8] out <- [
+            ((unix_ms >> 40) & 0xFF) as uint8,
+            ((unix_ms >> 32) & 0xFF) as uint8,
+            ((unix_ms >> 24) & 0xFF) as uint8,
+            ((unix_ms >> 16) & 0xFF) as uint8,
+            ((unix_ms >> 8) & 0xFF) as uint8,
+            (unix_ms & 0xFF) as uint8,
+            (rand_bytes10[0] & 0x0F) | 0x70,
+            rand_bytes10[1],
+            (rand_bytes10[2] & 0x3F) | 0x80,
+            rand_bytes10[3], rand_bytes10[4], rand_bytes10[5],
+            rand_bytes10[6], rand_bytes10[7], rand_bytes10[8], rand_bytes10[9]
+        ];
+        $ret Result[Uuid128, UtilError]::Ok(Uuid128 { bytes: out });
+    }
+    $mtd: version() -> uint8 {
+        $ret ($cslf.bytes[6] >> 4) & 0x0F;
+    }
+    $mtd: is_rfc4122() -> bool {
+        $ret ($cslf.bytes[8] & 0xC0) == 0x80;
+    }
+    $mtd: to_canonical() -> str {
+        $var: $list[str] hx <- ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"];
+        $var: str out <- "";
+        $var: uint64 i <- 0;
+        $while (i < 16) {
+            $if (i == 4 || i == 6 || i == 8 || i == 10) { out <- out + "-"; }
+            $var: uint64 b <- $cslf.bytes[i] as uint64;
+            out <- out + hx[b >> 4] + hx[b & 0x0F];
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: Ulid128 {
+    uint64 ms;
+    uint64 rand_hi16;
+    uint64 rand_lo64;
+}
+
+$impl: Ulid128 {
+    $fn: from_parts(ms: uint64, rand_hi16: uint64, rand_lo64: uint64) -> Ulid128 {
+        $ret Ulid128 { ms: ms & 0x0000FFFFFFFFFFFF, rand_hi16: rand_hi16 & 0xFFFF, rand_lo64: rand_lo64 };
+    }
+    $mtd: encode() -> str {
+        $var: $list[str] alpha <- [
+            "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+            "A", "B", "C", "D", "E", "F", "G", "H", "J", "K",
+            "M", "N", "P", "Q", "R", "S", "T", "V", "W", "X", "Y", "Z"
+        ];
+        $var: uint64 hi <- ($cslf.ms << 16) | ($cslf.rand_hi16 & 0xFFFF);
+        $var: uint64 lo <- $cslf.rand_lo64;
+        $var: $list[uint64] idx <- [];
+        $var: uint64 k <- 0;
+        $while (k < 26) { idx.push(0); k <- k + 1; }
+        # Encode 128-bit (hi, lo) from LSB to MSB in 5-bit chunks
+        $var: uint64 pos <- 26;
+        $while (pos > 0) {
+            pos <- pos - 1;
+            idx[pos] <- lo & 31;
+            lo <- (lo >> 5) | ((hi & 31) << 59);
+            hi <- hi >> 5;
+        }
+        $var: str out <- "";
+        k <- 0;
+        $while (k < 26) {
+            out <- out + alpha[idx[k]];
+            k <- k + 1;
+        }
+        $ret out;
+    }
+    $fn: _crockford_val(ch: uint8) -> Option[uint64] {
+        $var: uint8 c <- ch;
+        $if (c >= 97 && c <= 122) { c <- c - 32; }
+        $if (c == 79) { c <- 48; }
+        $if (c == 73 || c == 76) { c <- 49; }
+        $if (c >= 48 && c <= 57) { $ret Option[uint64]::Some((c - 48) as uint64); }
+        $if (c >= 65 && c <= 72) { $ret Option[uint64]::Some(((c - 65) + 10) as uint64); }
+        $if (c == 74 || c == 75) { $ret Option[uint64]::Some(((c - 74) + 18) as uint64); }
+        $if (c == 77 || c == 78) { $ret Option[uint64]::Some(((c - 77) + 20) as uint64); }
+        $if (c >= 80 && c <= 84) { $ret Option[uint64]::Some(((c - 80) + 22) as uint64); }
+        $if (c >= 86 && c <= 90) { $ret Option[uint64]::Some(((c - 86) + 27) as uint64); }
+        $ret Option[uint64]::None;
+    }
+    $fn: decode(text: str) -> Result[Ulid128, UtilError] {
+        $var: $list[uint8] bs <- _syscli_str_bytes(text);
+        $if (bs.len() != 26) {
+            $ret Result[Ulid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_ULID_CHAR);
+        }
+        $var: uint64 hi <- 0;
+        $var: uint64 lo <- 0;
+        $var: uint64 i <- 0;
+        $while (i < 26) {
+            $match: Ulid128::_crockford_val(bs[i]) {
+                Option[uint64]::Some(v) => {
+                    $if (i == 0 && v > 7) {
+                        $ret Result[Ulid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_ULID_CHAR);
+                    }
+                    hi <- (hi << 5) | (lo >> 59);
+                    lo <- (lo << 5) | v;
+                },
+                Option[uint64]::None => {
+                    $ret Result[Ulid128, UtilError]::Err(UtilError::ERR_UTIL_BAD_ULID_CHAR);
+                }
+            }
+            i <- i + 1;
+        }
+        $ret Result[Ulid128, UtilError]::Ok(Ulid128 {
+            ms: hi >> 16,
+            rand_hi16: hi & 0xFFFF,
+            rand_lo64: lo
+        });
+    }
+    $mtd: timestamp_ms() -> uint64 {
+        $ret $cslf.ms;
+    }
+}
+
+$struct: CompactIdEncoder {
+    uint32 base_radix;
+}
+
+$impl: CompactIdEncoder {
+    $fn: base62() -> CompactIdEncoder {
+        $ret CompactIdEncoder { base_radix: 62 };
+    }
+    $fn: base58() -> CompactIdEncoder {
+        $ret CompactIdEncoder { base_radix: 58 };
+    }
+    $mtd: encode_u64(val: uint64) -> str {
+        $var: $list[str] b62 <- [
+            "0","1","2","3","4","5","6","7","8","9",
+            "A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z",
+            "a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v","w","x","y","z"
+        ];
+        $var: $list[str] b58 <- [
+            "1","2","3","4","5","6","7","8","9",
+            "A","B","C","D","E","F","G","H","J","K","L","M","N","P","Q","R","S","T","U","V","W","X","Y","Z",
+            "a","b","c","d","e","f","g","h","i","j","k","m","n","o","p","q","r","s","t","u","v","w","x","y","z"
+        ];
+        $var: uint64 base <- $cslf.base_radix as uint64;
+        $if (val == 0) {
+            $if (base == 58) { $ret "1"; }
+            $ret "0";
+        }
+        $var: $list[uint64] rev <- [];
+        $var: uint64 v <- val;
+        $while (v > 0) {
+            rev.push(v % base);
+            v <- v / base;
+        }
+        $var: str out <- "";
+        $var: uint64 i <- rev.len();
+        $while (i > 0) {
+            i <- i - 1;
+            $if (base == 58) { out <- out + b58[rev[i]]; }
+            $else { out <- out + b62[rev[i]]; }
+        }
+        $ret out;
+    }
+    $fn: nanoid_from_pool(pool: &$list[uint8], size: uint64) -> str {
+        $var: $list[str] chars <- [
+            "A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P",
+            "Q","R","S","T","U","V","W","X","Y","Z","a","b","c","d","e","f",
+            "g","h","i","j","k","l","m","n","o","p","q","r","s","t","u","v",
+            "w","x","y","z","0","1","2","3","4","5","6","7","8","9","_","-"
+        ];
+        $var: str out <- "";
+        $var: uint64 i <- 0;
+        $while (i < size && i < pool.len()) {
+            $var: uint64 idx <- (pool[i] & 63) as uint64;
+            out <- out + chars[idx];
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+$struct: ExpectedValue {
+    bool      has_val;
+    int64     val;
+    UtilError err_val;
+}
+
+$impl: ExpectedValue {
+    $fn: ok_i64(v: int64) -> ExpectedValue {
+        $ret ExpectedValue { has_val: true, val: v, err_val: UtilError::ERR_UTIL_BAD_EXPECTED_ACCESS };
+    }
+    $fn: err(e: UtilError) -> ExpectedValue {
+        $ret ExpectedValue { has_val: false, val: 0, err_val: e };
+    }
+    $mtd: has_value() -> bool { $ret $cslf.has_val; }
+    $mtd: value() -> Result[int64, UtilError] {
+        $if ($cslf.has_val) { $ret Result[int64, UtilError]::Ok($cslf.val); }
+        $ret Result[int64, UtilError]::Err($cslf.err_val);
+    }
+    $mtd: value_or(fallback: int64) -> int64 {
+        $if ($cslf.has_val) { $ret $cslf.val; }
+        $ret fallback;
+    }
+}
+
+$struct: SysScopeGuard {
+    str    label;
+    bool   active;
+    uint64 ran_count;
+}
+
+$impl: SysScopeGuard {
+    $fn: new(label: str) -> SysScopeGuard {
+        $ret SysScopeGuard { label: label, active: true, ran_count: 0 };
+    }
+    $mtd: dismiss() -> void {
+        $cslf.active <- false;
+    }
+    $mtd: trigger() -> bool {
+        $if (!$cslf.active) { $ret false; }
+        $cslf.active <- false;
+        $cslf.ran_count <- $cslf.ran_count + 1;
+        $ret true;
+    }
+    $mtd: is_active() -> bool {
+        $ret $cslf.active;
+    }
+}
+
+$fn: sys_cli_config_util_smoke_test() -> bool {
+    $var: CliArgParser parser <- CliArgParser::new("vtool", "Vetra CLI");
+    $var: Result[void, CliArgsError] o1 <- parser.add_option(CliOptionSpec::flag("--verbose", "-v", "verbose", "verbose"));
+    $var: Result[void, CliArgsError] o2 <- parser.add_option(CliOptionSpec::value_opt("--out", "-o", "out", true, Option[str]::None, "output"));
+    parser.add_subcommand(CliSubcommand::new("build", "compile"));
+    $var: bool cli_ok <- false;
+    $match: parser.parse(&["build", "--verbose", "-o", "a.bin", "src.vtra"]) {
+        Result[void, CliArgsError]::Ok(_) => {
+            cli_ok <- parser.has_flag("verbose") && parser.positionals.len() == 1;
+        },
+        Result[void, CliArgsError]::Err(_) => {}
+    }
+    $match: o1 { Result[void, CliArgsError]::Ok(_) => {}, Result[void, CliArgsError]::Err(_) => { cli_ok <- false; } }
+    $match: o2 { Result[void, CliArgsError]::Ok(_) => {}, Result[void, CliArgsError]::Err(_) => { cli_ok <- false; } }
+
+    $var: bool getopt_ok <- false;
+    $match: GetoptState::parse_short_long(&["-a", "-b", "42", "tail"], "ab:", &[]) {
+        Result[GetoptState, CliArgsError]::Ok(gs) => {
+            getopt_ok <- gs.option_count() == 2 && gs.remaining_count() == 1;
+        },
+        Result[GetoptState, CliArgsError]::Err(_) => {}
+    }
+
+    $var: IniConfigReader ini <- IniConfigReader::new();
+    $var: bool ini_ok <- false;
+    $match: ini.parse("[server]\nport = 8080\ntls = true\n") {
+        Result[void, CliArgsError]::Ok(_) => {
+            $match: ini.get_int("server", "port") {
+                Result[int64, CliArgsError]::Ok(p) => { ini_ok <- p == 8080; },
+                Result[int64, CliArgsError]::Err(_) => {}
+            }
+            $match: ini.get_bool("server", "tls") {
+                Result[bool, CliArgsError]::Ok(b) => { ini_ok <- ini_ok && b; },
+                Result[bool, CliArgsError]::Err(_) => { ini_ok <- false; }
+            }
+        },
+        Result[void, CliArgsError]::Err(_) => {}
+    }
+
+    $var: TomlConfigReader toml <- TomlConfigReader::new();
+    $var: bool toml_ok <- false;
+    $match: toml.parse("[pkg]\nname = \"vetra\"\nedition = 2026\n") {
+        Result[void, CliArgsError]::Ok(_) => {
+            $match: toml.get_int("pkg.edition") {
+                Option[int64]::Some(ed) => { toml_ok <- ed == 2026; },
+                Option[int64]::None    => {}
+            }
+        },
+        Result[void, CliArgsError]::Err(_) => {}
+    }
+
+    $var: SchemaValidator sv <- SchemaValidator::new();
+    sv.add_required("name");
+    sv.add_int_range("port", 1, 65535);
+    $var: bool sch_ok <- sv.validate_str("name", true, "ok") && !sv.validate_int("port", 70000) && sv.violation_count() == 1;
+
+    $var: bool id_ok <- false;
+    $match: Uuid128::from_hex("6ba7b810-9dad-11d1-80b4-00c04fd430c8") {
+        Result[Uuid128, UtilError]::Ok(u) => {
+            id_ok <- u.to_canonical() == "6ba7b810-9dad-11d1-80b4-00c04fd430c8" && u.version() == 1 && u.is_rfc4122();
+        },
+        Result[Uuid128, UtilError]::Err(_) => {}
+    }
+    $var: Ulid128 ul <- Ulid128::from_parts(1700000000000, 0x1234, 0x56789ABCDEF01234);
+    $var: str uenc <- ul.encode();
+    $match: Ulid128::decode(uenc) {
+        Result[Ulid128, UtilError]::Ok(u2) => {
+            id_ok <- id_ok && u2.timestamp_ms() == 1700000000000 && u2.rand_hi16 == 0x1234 && u2.rand_lo64 == 0x56789ABCDEF01234;
+        },
+        Result[Ulid128, UtilError]::Err(_) => { id_ok <- false; }
+    }
+
+    $var: CompactIdEncoder enc <- CompactIdEncoder::base62();
+    $var: ExpectedValue exp <- ExpectedValue::ok_i64(77);
+    $var: SysScopeGuard sg <- SysScopeGuard::new("cleanup");
+    $var: bool util_ok <- enc.encode_u64(62) == "10" && exp.value_or(0) == 77 && sg.trigger() && !sg.is_active();
+    $ret cli_ok && getopt_ok && ini_ok && toml_ok && sch_ok && id_ok && util_ok;
+}
+
+$export: $all;

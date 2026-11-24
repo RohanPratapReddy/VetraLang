@@ -1,0 +1,361 @@
+$lang: 6;
+# ============================================================================
+# VETRA PIPELINES, LATCHES, HAZARD UNIT & REORDER BUFFER
+# (routines/pipelines_rob.vtra — $std::routines::pipeline)
+# Spec: docs/std/core/std-routines-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: ReorderBuffer {
+    uint64        max_entries;
+    uint8         commit_width;
+    uint32        head_seq;
+    uint32        tail_seq;
+    $list[uint32] slot_epochs;
+    $list[bool]   slot_allocated;
+    $list[bool]   slot_completed;
+    $list[bool]   slot_exception;
+    $list[uint64] slot_values;
+    uint64        retired_total;
+    uint64        squashed_total;
+}
+
+$impl: ReorderBuffer {
+    $fn: new(cap: uint64, commit_w: uint8) -> ReorderBuffer {
+        $var: uint64 c <- cap;
+        $if (c == 0) { c <- 16; }
+        $var: $list[uint32] eps <- [];
+        $var: $list[bool] allocs <- [];
+        $var: $list[bool] comps <- [];
+        $var: $list[bool] excs <- [];
+        $var: $list[uint64] vals <- [];
+        $var: uint64 i <- 0;
+        $while (i < c) {
+            eps.push(0);
+            allocs.push(false);
+            comps.push(false);
+            excs.push(false);
+            vals.push(0);
+            i <- i + 1;
+        }
+        $ret ReorderBuffer {
+            max_entries: c,
+            commit_width: commit_w,
+            head_seq: 0,
+            tail_seq: 0,
+            slot_epochs: eps,
+            slot_allocated: allocs,
+            slot_completed: comps,
+            slot_exception: excs,
+            slot_values: vals,
+            retired_total: 0,
+            squashed_total: 0
+        };
+    }
+
+    $mtd: in_flight() -> uint64 {
+        $ret ($cslf.tail_seq - $cslf.head_seq) as uint64;
+    }
+
+    $mtd: allocate_slot(epoch: uint32) -> Option[uint64] {
+        $if ($cslf.in_flight() >= $cslf.max_entries) {
+            $ret Option[uint64]::None;
+        }
+        $var: uint64 idx <- ($cslf.tail_seq as uint64) % $cslf.max_entries;
+        $cslf.slot_epochs[idx] <- epoch;
+        $cslf.slot_allocated[idx] <- true;
+        $cslf.slot_completed[idx] <- false;
+        $cslf.slot_exception[idx] <- false;
+        $cslf.slot_values[idx] <- 0;
+        $cslf.tail_seq <- $cslf.tail_seq + 1;
+        $ret Option[uint64]::Some(idx);
+    }
+
+    $mtd: mark_completed(slot_idx: uint64, value: uint64) -> bool {
+        $if (slot_idx >= $cslf.max_entries || !$cslf.slot_allocated[slot_idx]) {
+            $ret false;
+        }
+        $cslf.slot_completed[slot_idx] <- true;
+        $cslf.slot_values[slot_idx] <- value;
+        $ret true;
+    }
+
+    $mtd: mark_exception(slot_idx: uint64) -> bool {
+        $if (slot_idx >= $cslf.max_entries || !$cslf.slot_allocated[slot_idx]) {
+            $ret false;
+        }
+        $cslf.slot_completed[slot_idx] <- true;
+        $cslf.slot_exception[slot_idx] <- true;
+        $ret true;
+    }
+
+    $mtd: flush_after(epoch: uint32) -> uint64 {
+        $var: uint64 squashed <- 0;
+        $var: uint32 seq <- $cslf.head_seq;
+        $var: uint32 new_tail <- $cslf.head_seq;
+        $while (seq < $cslf.tail_seq) {
+            $var: uint64 idx <- (seq as uint64) % $cslf.max_entries;
+            $if ($cslf.slot_epochs[idx] > epoch) {
+                $cslf.slot_allocated[idx] <- false;
+                $cslf.slot_completed[idx] <- false;
+                $cslf.slot_exception[idx] <- false;
+                squashed <- squashed + 1;
+            } $else {
+                new_tail <- seq + 1;
+            }
+            seq <- seq + 1;
+        }
+        $cslf.tail_seq <- new_tail;
+        $cslf.squashed_total <- $cslf.squashed_total + squashed;
+        $ret squashed;
+    }
+
+    $mtd: retire_in_order() -> uint64 {
+        $var: uint64 retired <- 0;
+        $var: uint64 limit <- $cslf.commit_width as uint64;
+        $while (retired < limit && $cslf.head_seq < $cslf.tail_seq) {
+            $var: uint64 idx <- ($cslf.head_seq as uint64) % $cslf.max_entries;
+            $if (!$cslf.slot_completed[idx]) {
+                $break;
+            }
+            $if ($cslf.slot_exception[idx]) {
+                $var: uint32 bad_ep <- $cslf.slot_epochs[idx];
+                $cslf.slot_allocated[idx] <- false;
+                $cslf.head_seq <- $cslf.head_seq + 1;
+                $cslf.flush_after(bad_ep);
+                $break;
+            }
+            $cslf.slot_allocated[idx] <- false;
+            $cslf.head_seq <- $cslf.head_seq + 1;
+            $cslf.retired_total <- $cslf.retired_total + 1;
+            retired <- retired + 1;
+        }
+        $ret retired;
+    }
+}
+
+$struct: PipelineLatch {
+    uint32 epoch;
+    uint64 pc;
+    uint16 rs1_tag;
+    uint16 rs2_tag;
+    uint16 rd_tag;
+    uint64 value;
+    bool   valid;
+    bool   bubble_nop;
+}
+
+$impl: PipelineLatch {
+    $fn: empty() -> PipelineLatch {
+        $ret PipelineLatch {
+            epoch: 0,
+            pc: 0,
+            rs1_tag: 0,
+            rs2_tag: 0,
+            rd_tag: 0,
+            value: 0,
+            valid: false,
+            bubble_nop: false
+        };
+    }
+
+    $mtd: latch_instr(epoch: uint32, pc: uint64, rs1: uint16, rs2: uint16, rd: uint16, val: uint64) -> void {
+        $cslf.epoch <- epoch;
+        $cslf.pc <- pc;
+        $cslf.rs1_tag <- rs1;
+        $cslf.rs2_tag <- rs2;
+        $cslf.rd_tag <- rd;
+        $cslf.value <- val;
+        $cslf.valid <- true;
+        $cslf.bubble_nop <- false;
+    }
+
+    $mtd: insert_bubble() -> void {
+        $cslf.valid <- false;
+        $cslf.bubble_nop <- true;
+    }
+
+    $mtd: squash_if_younger(epoch: uint32) -> bool {
+        $if ($cslf.valid && $cslf.epoch > epoch) {
+            $cslf.valid <- false;
+            $cslf.bubble_nop <- true;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+$struct: PipelineHazardUnit {
+    bool   forwarding_enabled;
+    uint64 forwards_resolved;
+    uint64 stalls_injected;
+    uint64 flushes_triggered;
+}
+
+$impl: PipelineHazardUnit {
+    $fn: new(forwarding: bool) -> PipelineHazardUnit {
+        $ret PipelineHazardUnit {
+            forwarding_enabled: forwarding,
+            forwards_resolved: 0,
+            stalls_injected: 0,
+            flushes_triggered: 0
+        };
+    }
+
+    $mtd: detect(ex_latch: PipelineLatch, id_latch: PipelineLatch, rob_full: bool, mispredict: bool) -> RtnHazardKind {
+        $if (mispredict) {
+            $cslf.flushes_triggered <- $cslf.flushes_triggered + 1;
+            $ret RtnHazardKind::ControlBranch;
+        }
+        $if (rob_full) {
+            $cslf.stalls_injected <- $cslf.stalls_injected + 1;
+            $ret RtnHazardKind::Structural;
+        }
+        $if (ex_latch.valid && id_latch.valid && ex_latch.rd_tag != 0) {
+            $if (ex_latch.rd_tag == id_latch.rs1_tag || ex_latch.rd_tag == id_latch.rs2_tag) {
+                $if ($cslf.forwarding_enabled) {
+                    $cslf.forwards_resolved <- $cslf.forwards_resolved + 1;
+                } $else {
+                    $cslf.stalls_injected <- $cslf.stalls_injected + 1;
+                }
+                $ret RtnHazardKind::Raw;
+            }
+        }
+        $ret RtnHazardKind::NoHazard;
+    }
+
+    $mtd: recommend_action(hazard: RtnHazardKind) -> RtnBackpressureAction {
+        $match: hazard {
+            RtnHazardKind::ControlBranch => { $ret RtnBackpressureAction::FlushSpeculative; },
+            RtnHazardKind::Structural    => { $ret RtnBackpressureAction::InjectStall; },
+            RtnHazardKind::Raw           => {
+                $if ($cslf.forwarding_enabled) {
+                    $ret RtnBackpressureAction::ForwardBypass;
+                }
+                $ret RtnBackpressureAction::InjectStall;
+            },
+            _ => { $ret RtnBackpressureAction::ForwardBypass; }
+        }
+    }
+}
+
+$struct: SerialPipeline {
+    PipelineLatch      if_id;
+    PipelineLatch      id_ex;
+    PipelineLatch      ex_mem;
+    PipelineLatch      mem_wb;
+    PipelineHazardUnit hazard_unit;
+    uint32             epoch;
+    uint64             cycles;
+    uint64             retired_count;
+}
+
+$impl: SerialPipeline {
+    $fn: new(forwarding: bool) -> SerialPipeline {
+        $ret SerialPipeline {
+            if_id: PipelineLatch::empty(),
+            id_ex: PipelineLatch::empty(),
+            ex_mem: PipelineLatch::empty(),
+            mem_wb: PipelineLatch::empty(),
+            hazard_unit: PipelineHazardUnit::new(forwarding),
+            epoch: 1,
+            cycles: 0,
+            retired_count: 0
+        };
+    }
+
+    $mtd: step_cycle(next_pc: uint64, rs1: uint16, rd: uint16, mispredict: bool) -> RtnHazardKind {
+        $cslf.cycles <- $cslf.cycles + 1;
+        $if ($cslf.mem_wb.valid) {
+            $cslf.retired_count <- $cslf.retired_count + 1;
+        }
+        $var: RtnHazardKind hz <- $cslf.hazard_unit.detect($cslf.id_ex, $cslf.if_id, false, mispredict);
+        $if (hz == RtnHazardKind::ControlBranch) {
+            $cslf.epoch <- $cslf.epoch + 1;
+            $cslf.if_id.insert_bubble();
+            $cslf.id_ex.insert_bubble();
+            $cslf.ex_mem.insert_bubble();
+            $cslf.mem_wb.insert_bubble();
+            $ret hz;
+        }
+        $cslf.mem_wb <- $cslf.ex_mem;
+        $cslf.ex_mem <- $cslf.id_ex;
+        $if (hz == RtnHazardKind::Raw && !$cslf.hazard_unit.forwarding_enabled) {
+            $cslf.id_ex.insert_bubble();
+            $ret hz;
+        }
+        $cslf.id_ex <- $cslf.if_id;
+        $cslf.if_id.latch_instr($cslf.epoch, next_pc, rs1, 0, rd, next_pc);
+        $ret hz;
+    }
+}
+
+$struct: ParallelSuperscalarPipeline {
+    uint8           issue_width;
+    RoutineExecMode exec_mode;
+    ReorderBuffer   rob;
+    uint64          dispatched_total;
+}
+
+$impl: ParallelSuperscalarPipeline {
+    $fn: new(width: uint8, mode: RoutineExecMode, rob_cap: uint64) -> ParallelSuperscalarPipeline {
+        $var: uint8 w <- width;
+        $if (w == 0) { w <- 1; }
+        $ret ParallelSuperscalarPipeline {
+            issue_width: w,
+            exec_mode: mode,
+            rob: ReorderBuffer::new(rob_cap, w),
+            dispatched_total: 0
+        };
+    }
+
+    $mtd: dispatch_wide(count: uint64, epoch: uint32) -> $list[uint64] {
+        $var: $list[uint64] slots <- [];
+        $var: uint64 limit <- count;
+        $if (limit > ($cslf.issue_width as uint64)) {
+            limit <- $cslf.issue_width as uint64;
+        }
+        $var: uint64 i <- 0;
+        $while (i < limit) {
+            $var: Option[uint64] slot <- $cslf.rob.allocate_slot(epoch);
+            $match: slot {
+                Option::Some(idx) => {
+                    slots.push(idx);
+                    $cslf.dispatched_total <- $cslf.dispatched_total + 1;
+                },
+                Option::None => { $break; }
+            }
+            i <- i + 1;
+        }
+        $ret slots;
+    }
+
+    $mtd: complete_slot(slot_idx: uint64, val: uint64) -> bool {
+        $ret $cslf.rob.mark_completed(slot_idx, val);
+    }
+
+    $mtd: retire_cycle() -> uint64 {
+        $ret $cslf.rob.retire_in_order();
+    }
+}
+
+$fn: routines_pipelines_rob_smoke_test() -> bool {
+    $var: SerialPipeline sp <- SerialPipeline::new(true);
+    sp.step_cycle(0x1000, 0, 1, false);
+    sp.step_cycle(0x1004, 1, 2, false);
+    $var: RtnHazardKind h_raw <- sp.step_cycle(0x1008, 2, 3, false);
+    sp.step_cycle(0x100C, 0, 4, false);
+    sp.step_cycle(0x1010, 0, 5, false);
+
+    $var: ParallelSuperscalarPipeline sup <- ParallelSuperscalarPipeline::new(4, RoutineExecMode::Mime, 16);
+    $var: $list[uint64] slots <- sup.dispatch_wide(3, 1);
+    $var: bool c_ok <- sup.complete_slot(slots[0], 11) && sup.complete_slot(slots[2], 33);
+    $var: uint64 r1 <- sup.retire_cycle();
+    $var: bool c2 <- sup.complete_slot(slots[1], 22);
+    $var: uint64 r2 <- sup.retire_cycle();
+
+    $ret (h_raw == RtnHazardKind::Raw) && (sp.retired_count >= 1) && c_ok && (r1 == 1) && c2 && (r2 == 2);
+}
+
+$export: $all;

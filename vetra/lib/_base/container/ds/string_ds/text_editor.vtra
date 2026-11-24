@@ -1,0 +1,694 @@
+$lang: 6;
+# ============================================================================
+# VETRA TEXT-EDITOR CONTAINERS (ds/string_ds/text_editor.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-data-structures-library.md (§13)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: Rope (BALANCED BINARY TREE OF IMMUTABLE LEAF CHUNKS)
+# ============================================================================
+
+$const: uint64 _ROPE_LEAF_CHUNK <- 16;
+
+$struct: _RopeNode {
+    bool   is_leaf;
+    str    chunk;
+    uint64 left;
+    uint64 right;
+    uint64 weight;
+    uint64 total_len;
+    int32  height;
+}
+
+$struct: Rope {
+    $list[_RopeNode] nodes;
+    uint64           root;
+}
+
+$fn: _rope_max_i32(a: int32, b: int32) -> int32 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$impl: Rope {
+    $fn: empty() -> Rope {
+        $ret Rope { nodes: [], root: DSA_NIL_U64 };
+    }
+
+    $mtd: _node_len(idx: uint64) -> uint64 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[idx].total_len;
+    }
+
+    $mtd: _node_height(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64) { $ret 0; }
+        $ret $cslf.nodes[idx].height;
+    }
+
+    $mtd: _make_leaf(s: str) -> uint64 {
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_RopeNode {
+            is_leaf: true,
+            chunk: s,
+            left: DSA_NIL_U64,
+            right: DSA_NIL_U64,
+            weight: s.len(),
+            total_len: s.len(),
+            height: 1
+        });
+        $ret idx;
+    }
+
+    $mtd: _make_branch(left_idx: uint64, right_idx: uint64) -> uint64 {
+        $if (left_idx == DSA_NIL_U64) { $ret right_idx; }
+        $if (right_idx == DSA_NIL_U64) { $ret left_idx; }
+        $var: uint64 lw <- $cslf._node_len(left_idx);
+        $var: uint64 rw <- $cslf._node_len(right_idx);
+        $var: int32 h <- 1 + _rope_max_i32($cslf._node_height(left_idx), $cslf._node_height(right_idx));
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_RopeNode {
+            is_leaf: false,
+            chunk: "",
+            left: left_idx,
+            right: right_idx,
+            weight: lw,
+            total_len: lw + rw,
+            height: h
+        });
+        $ret idx;
+    }
+
+    $mtd: _balance_factor(idx: uint64) -> int32 {
+        $if (idx == DSA_NIL_U64 || $cslf.nodes[idx].is_leaf) { $ret 0; }
+        $ret $cslf._node_height($cslf.nodes[idx].left) - $cslf._node_height($cslf.nodes[idx].right);
+    }
+
+    $mtd: _rotate_right(y: uint64) -> uint64 {
+        $var: uint64 x <- $cslf.nodes[y].left;
+        $var: uint64 t2 <- $cslf.nodes[x].right;
+        $var: uint64 new_y <- $cslf._make_branch(t2, $cslf.nodes[y].right);
+        $ret $cslf._make_branch($cslf.nodes[x].left, new_y);
+    }
+
+    $mtd: _rotate_left(x: uint64) -> uint64 {
+        $var: uint64 y <- $cslf.nodes[x].right;
+        $var: uint64 t2 <- $cslf.nodes[y].left;
+        $var: uint64 new_x <- $cslf._make_branch($cslf.nodes[x].left, t2);
+        $ret $cslf._make_branch(new_x, $cslf.nodes[y].right);
+    }
+
+    $mtd: _rebalance(idx: uint64) -> uint64 {
+        $if (idx == DSA_NIL_U64 || $cslf.nodes[idx].is_leaf) { $ret idx; }
+        $var: int32 bf <- $cslf._balance_factor(idx);
+        $if (bf > 1) {
+            $var: uint64 l <- $cslf.nodes[idx].left;
+            $if ($cslf._balance_factor(l) < 0) {
+                $var: uint64 rot_l <- $cslf._rotate_left(l);
+                $var: uint64 rebuilt <- $cslf._make_branch(rot_l, $cslf.nodes[idx].right);
+                $ret $cslf._rotate_right(rebuilt);
+            }
+            $ret $cslf._rotate_right(idx);
+        }
+        $if (bf < -1) {
+            $var: uint64 r <- $cslf.nodes[idx].right;
+            $if ($cslf._balance_factor(r) > 0) {
+                $var: uint64 rot_r <- $cslf._rotate_right(r);
+                $var: uint64 rebuilt <- $cslf._make_branch($cslf.nodes[idx].left, rot_r);
+                $ret $cslf._rotate_left(rebuilt);
+            }
+            $ret $cslf._rotate_left(idx);
+        }
+        $ret idx;
+    }
+
+    $mtd: _join_nodes(l: uint64, r: uint64) -> uint64 {
+        $if (l == DSA_NIL_U64) { $ret r; }
+        $if (r == DSA_NIL_U64) { $ret l; }
+        $var: int32 hl <- $cslf._node_height(l);
+        $var: int32 hr <- $cslf._node_height(r);
+        $if (hl > hr + 1 && !$cslf.nodes[l].is_leaf) {
+            $var: uint64 merged_r <- $cslf._join_nodes($cslf.nodes[l].right, r);
+            $ret $cslf._rebalance($cslf._make_branch($cslf.nodes[l].left, merged_r));
+        }
+        $if (hr > hl + 1 && !$cslf.nodes[r].is_leaf) {
+            $var: uint64 merged_l <- $cslf._join_nodes(l, $cslf.nodes[r].left);
+            $ret $cslf._rebalance($cslf._make_branch(merged_l, $cslf.nodes[r].right));
+        }
+        $ret $cslf._rebalance($cslf._make_branch(l, r));
+    }
+
+    $mtd: _build_chunks(chunks: &$list[str], lo: uint64, hi: uint64) -> uint64 {
+        $if (lo >= hi) { $ret DSA_NIL_U64; }
+        $if (lo + 1 == hi) {
+            $ret $cslf._make_leaf(chunks[lo]);
+        }
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 l <- $cslf._build_chunks(chunks, lo, mid);
+        $var: uint64 r <- $cslf._build_chunks(chunks, mid, hi);
+        $ret $cslf._make_branch(l, r);
+    }
+
+    $fn: from_str(s: str) -> Rope {
+        $if (s.len() == 0) { $ret Rope::empty(); }
+        $var: $list[str] chunks <- [];
+        $var: uint64 pos <- 0;
+        $while (pos < s.len()) {
+            $var: uint64 end_pos <- pos + _ROPE_LEAF_CHUNK;
+            $if (end_pos > s.len()) { end_pos <- s.len(); }
+            chunks.push(s.slice(pos, end_pos));
+            pos <- end_pos;
+        }
+        $var: Rope r <- Rope::empty();
+        r.root <- r._build_chunks(&chunks, 0, chunks.len());
+        $ret r;
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf._node_len($cslf.root); }
+
+    $mtd: _clone_subtree_into(src_idx: uint64, dst: &mut Rope) -> uint64 {
+        $if (src_idx == DSA_NIL_U64) { $ret DSA_NIL_U64; }
+        $if ($cslf.nodes[src_idx].is_leaf) {
+            $ret dst._make_leaf($cslf.nodes[src_idx].chunk);
+        }
+        $var: uint64 l <- $cslf._clone_subtree_into($cslf.nodes[src_idx].left, dst);
+        $var: uint64 r <- $cslf._clone_subtree_into($cslf.nodes[src_idx].right, dst);
+        $ret dst._make_branch(l, r);
+    }
+
+    $mtd: concat(other: Rope) -> Rope {
+        $var: Rope out <- Rope::empty();
+        $if ($cslf.root == DSA_NIL_U64 && other.root == DSA_NIL_U64) { $ret out; }
+        $if ($cslf.root == DSA_NIL_U64) {
+            out.root <- other._clone_subtree_into(other.root, &mut out);
+            $ret out;
+        }
+        $if (other.root == DSA_NIL_U64) {
+            out.root <- $cslf._clone_subtree_into($cslf.root, &mut out);
+            $ret out;
+        }
+        $var: uint64 lr <- $cslf._clone_subtree_into($cslf.root, &mut out);
+        $var: uint64 rr <- other._clone_subtree_into(other.root, &mut out);
+        out.root <- out._join_nodes(lr, rr);
+        $ret out;
+    }
+
+    $mtd: _split_node(node_idx: uint64, idx: uint64, out_l: &mut Rope, out_r: &mut Rope) -> (uint64, uint64) {
+        $if (node_idx == DSA_NIL_U64) {
+            $ret (DSA_NIL_U64, DSA_NIL_U64);
+        }
+        $if (idx == 0) {
+            $ret (DSA_NIL_U64, $cslf._clone_subtree_into(node_idx, out_r));
+        }
+        $if (idx >= $cslf.nodes[node_idx].total_len) {
+            $ret ($cslf._clone_subtree_into(node_idx, out_l), DSA_NIL_U64);
+        }
+        $if ($cslf.nodes[node_idx].is_leaf) {
+            $var: str ch <- $cslf.nodes[node_idx].chunk;
+            $var: uint64 ln <- out_l._make_leaf(ch.slice(0, idx));
+            $var: uint64 rn <- out_r._make_leaf(ch.slice(idx, ch.len()));
+            $ret (ln, rn);
+        }
+        $var: uint64 w <- $cslf.nodes[node_idx].weight;
+        $if (idx < w) {
+            $var: (uint64, uint64) sp <- $cslf._split_node($cslf.nodes[node_idx].left, idx, out_l, out_r);
+            $var: uint64 r_right <- $cslf._clone_subtree_into($cslf.nodes[node_idx].right, out_r);
+            $ret (sp.0, out_r._join_nodes(sp.1, r_right));
+        }
+        $if (idx == w) {
+            $var: uint64 ln2 <- $cslf._clone_subtree_into($cslf.nodes[node_idx].left, out_l);
+            $var: uint64 rn2 <- $cslf._clone_subtree_into($cslf.nodes[node_idx].right, out_r);
+            $ret (ln2, rn2);
+        }
+        $var: (uint64, uint64) sp2 <- $cslf._split_node($cslf.nodes[node_idx].right, idx - w, out_l, out_r);
+        $var: uint64 l_left <- $cslf._clone_subtree_into($cslf.nodes[node_idx].left, out_l);
+        $ret (out_l._join_nodes(l_left, sp2.0), sp2.1);
+    }
+
+    $mtd: split(idx: uint64) -> (Rope, Rope) {
+        $var: Rope left_r <- Rope::empty();
+        $var: Rope right_r <- Rope::empty();
+        $if ($cslf.root != DSA_NIL_U64) {
+            $var: (uint64, uint64) roots <- $cslf._split_node($cslf.root, idx, &mut left_r, &mut right_r);
+            left_r.root <- roots.0;
+            right_r.root <- roots.1;
+        }
+        $ret (left_r, right_r);
+    }
+
+    $mtd: insert(idx: uint64, s: str) -> Result[Rope, DataStructureError] {
+        $if (idx > $cslf.len()) {
+            $ret Result[Rope, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: (Rope, Rope) parts <- $cslf.split(idx);
+        $var: Rope mid <- Rope::from_str(s);
+        $ret Result[Rope, DataStructureError]::Ok(parts.0.concat(mid).concat(parts.1));
+    }
+
+    $mtd: delete(lo: uint64, hi: uint64) -> Result[Rope, DataStructureError] {
+        $if (lo > hi || hi > $cslf.len()) {
+            $ret Result[Rope, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: (Rope, Rope) p1 <- $cslf.split(lo);
+        $var: (Rope, Rope) p2 <- p1.1.split(hi - lo);
+        $ret Result[Rope, DataStructureError]::Ok(p1.0.concat(p2.1));
+    }
+
+    $mtd: char_at(idx: uint64) -> Option[uint8] {
+        $if (idx >= $cslf.len()) { $ret Option[uint8]::None; }
+        $var: uint64 cur <- $cslf.root;
+        $var: uint64 pos <- idx;
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].is_leaf) {
+                $ret Option[uint8]::Some($cslf.nodes[cur].chunk.byte_at(pos));
+            }
+            $var: uint64 w <- $cslf.nodes[cur].weight;
+            $if (pos < w) {
+                cur <- $cslf.nodes[cur].left;
+            } $else {
+                pos <- pos - w;
+                cur <- $cslf.nodes[cur].right;
+            }
+        }
+        $ret Option[uint8]::None;
+    }
+
+    $mtd: _collect_range(node_idx: uint64, lo: uint64, hi: uint64, out: &mut str) -> void {
+        $if (node_idx == DSA_NIL_U64 || lo >= hi) { $ret; }
+        $var: uint64 nlen <- $cslf.nodes[node_idx].total_len;
+        $if (lo >= nlen || hi == 0) { $ret; }
+        $var: uint64 c_lo <- lo;
+        $var: uint64 c_hi <- hi;
+        $if (c_hi > nlen) { c_hi <- nlen; }
+        $if ($cslf.nodes[node_idx].is_leaf) {
+            out <- out + $cslf.nodes[node_idx].chunk.slice(c_lo, c_hi);
+            $ret;
+        }
+        $var: uint64 w <- $cslf.nodes[node_idx].weight;
+        $if (c_lo < w) {
+            $var: uint64 l_hi <- c_hi;
+            $if (l_hi > w) { l_hi <- w; }
+            $cslf._collect_range($cslf.nodes[node_idx].left, c_lo, l_hi, out);
+        }
+        $if (c_hi > w) {
+            $var: uint64 r_lo <- 0;
+            $if (c_lo > w) { r_lo <- c_lo - w; }
+            $cslf._collect_range($cslf.nodes[node_idx].right, r_lo, c_hi - w, out);
+        }
+    }
+
+    $mtd: substr(lo: uint64, hi: uint64) -> Result[str, DataStructureError] {
+        $if (lo > hi || hi > $cslf.len()) {
+            $ret Result[str, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: str out <- "";
+        $cslf._collect_range($cslf.root, lo, hi, &mut out);
+        $ret Result[str, DataStructureError]::Ok(out);
+    }
+
+    $mtd: to_str() -> str {
+        $var: str out <- "";
+        $if ($cslf.root != DSA_NIL_U64) {
+            $cslf._collect_range($cslf.root, 0, $cslf.len(), &mut out);
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 2: GapBuffer ([prefix | GAP | suffix])
+# ============================================================================
+
+$const: uint64 _GAP_DEFAULT_RESERVE <- 16;
+
+$struct: GapBuffer {
+    $list[uint8] buf;
+    uint64       gap_start;
+    uint64       gap_end;
+}
+
+$impl: GapBuffer {
+    $fn: new() -> GapBuffer {
+        $var: $list[uint8] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < _GAP_DEFAULT_RESERVE) {
+            b.push(0);
+            i <- i + 1;
+        }
+        $ret GapBuffer {
+            buf: b,
+            gap_start: 0,
+            gap_end: _GAP_DEFAULT_RESERVE
+        };
+    }
+
+    $fn: from_str(s: str) -> GapBuffer {
+        $var: $list[uint8] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < s.len()) {
+            b.push(s.byte_at(i));
+            i <- i + 1;
+        }
+        $var: uint64 gs <- b.len();
+        $var: uint64 gi <- 0;
+        $while (gi < _GAP_DEFAULT_RESERVE) {
+            b.push(0);
+            gi <- gi + 1;
+        }
+        $ret GapBuffer {
+            buf: b,
+            gap_start: gs,
+            gap_end: b.len()
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.buf.len() - ($cslf.gap_end - $cslf.gap_start);
+    }
+
+    $mtd: cursor() -> uint64 { $ret $cslf.gap_start; }
+
+    $mtd: _ensure_gap(needed: uint64) -> void {
+        $var: uint64 cur_gap <- $cslf.gap_end - $cslf.gap_start;
+        $if (cur_gap >= needed) { $ret; }
+        $var: uint64 logical <- $cslf.len();
+        $var: uint64 new_cap <- dsa_next_pow2_u64(logical + needed + _GAP_DEFAULT_RESERVE);
+        $var: $list[uint8] nb <- [];
+        $var: uint64 i <- 0;
+        $while (i < new_cap) {
+            nb.push(0);
+            i <- i + 1;
+        }
+        $var: uint64 pi <- 0;
+        $while (pi < $cslf.gap_start) {
+            nb[pi] <- $cslf.buf[pi];
+            pi <- pi + 1;
+        }
+        $var: uint64 suffix_len <- $cslf.buf.len() - $cslf.gap_end;
+        $var: uint64 new_gap_end <- new_cap - suffix_len;
+        $var: uint64 si <- 0;
+        $while (si < suffix_len) {
+            nb[new_gap_end + si] <- $cslf.buf[$cslf.gap_end + si];
+            si <- si + 1;
+        }
+        $cslf.buf <- nb;
+        $cslf.gap_end <- new_gap_end;
+    }
+
+    $mtd: move_cursor(pos: uint64) -> Result[void, DataStructureError] {
+        $if (pos > $cslf.len()) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $while ($cslf.gap_start > pos) {
+            $cslf.gap_start <- $cslf.gap_start - 1;
+            $cslf.gap_end <- $cslf.gap_end - 1;
+            $cslf.buf[$cslf.gap_end] <- $cslf.buf[$cslf.gap_start];
+        }
+        $while ($cslf.gap_start < pos) {
+            $cslf.buf[$cslf.gap_start] <- $cslf.buf[$cslf.gap_end];
+            $cslf.gap_start <- $cslf.gap_start + 1;
+            $cslf.gap_end <- $cslf.gap_end + 1;
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: insert_byte(b: uint8) -> void {
+        $cslf._ensure_gap(1);
+        $cslf.buf[$cslf.gap_start] <- b;
+        $cslf.gap_start <- $cslf.gap_start + 1;
+    }
+
+    $mtd: insert_str(s: str) -> void {
+        $if (s.len() == 0) { $ret; }
+        $cslf._ensure_gap(s.len());
+        $var: uint64 i <- 0;
+        $while (i < s.len()) {
+            $cslf.buf[$cslf.gap_start] <- s.byte_at(i);
+            $cslf.gap_start <- $cslf.gap_start + 1;
+            i <- i + 1;
+        }
+    }
+
+    $mtd: delete_backward(k: uint64) -> uint64 {
+        $var: uint64 d <- k;
+        $if (d > $cslf.gap_start) { d <- $cslf.gap_start; }
+        $cslf.gap_start <- $cslf.gap_start - d;
+        $ret d;
+    }
+
+    $mtd: delete_forward(k: uint64) -> uint64 {
+        $var: uint64 avail <- $cslf.buf.len() - $cslf.gap_end;
+        $var: uint64 d <- k;
+        $if (d > avail) { d <- avail; }
+        $cslf.gap_end <- $cslf.gap_end + d;
+        $ret d;
+    }
+
+    $mtd: to_str() -> str {
+        $var: $list[uint8] raw <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.gap_start) {
+            raw.push($cslf.buf[i]);
+            i <- i + 1;
+        }
+        $var: uint64 j <- $cslf.gap_end;
+        $while (j < $cslf.buf.len()) {
+            raw.push($cslf.buf[j]);
+            j <- j + 1;
+        }
+        $ret raw as str;
+    }
+}
+
+# ============================================================================
+# SECTION 3: PieceTable (ORIGINAL + APPEND-ONLY ADD + UNDO / REDO SNAPSHOTS)
+# ============================================================================
+
+$struct: _PtPiece {
+    bool   is_add;
+    uint64 start;
+    uint64 length;
+}
+
+$struct: PieceTable {
+    str                      original;
+    str                      add;
+    $list[_PtPiece]          pieces;
+    $list[$list[_PtPiece]]   undo_stack;
+    $list[$list[_PtPiece]]   redo_stack;
+    uint64                   total_len;
+}
+
+$fn: _pt_clone_pieces(src: &$list[_PtPiece]) -> $list[_PtPiece] {
+    $var: $list[_PtPiece] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < src.len()) {
+        out.push(src[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _pt_sum_pieces(ps: &$list[_PtPiece]) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i < ps.len()) {
+        s <- s + ps[i].length;
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+$impl: PieceTable {
+    $fn: new(initial: str) -> PieceTable {
+        $var: $list[_PtPiece] ps <- [];
+        $if (initial.len() > 0) {
+            ps.push(_PtPiece { is_add: false, start: 0, length: initial.len() });
+        }
+        $ret PieceTable {
+            original: initial,
+            add: "",
+            pieces: ps,
+            undo_stack: [],
+            redo_stack: [],
+            total_len: initial.len()
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.total_len; }
+
+    $mtd: insert(pos: uint64, text: str) -> Result[void, DataStructureError] {
+        $if (pos > $cslf.total_len) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $if (text.len() == 0) {
+            $ret Result[void, DataStructureError]::Ok(void);
+        }
+        $cslf.undo_stack.push(_pt_clone_pieces(&$cslf.pieces));
+        $cslf.redo_stack <- [];
+
+        $var: uint64 add_off <- $cslf.add.len();
+        $cslf.add <- $cslf.add + text;
+        $var: _PtPiece new_piece <- _PtPiece { is_add: true, start: add_off, length: text.len() };
+
+        $var: $list[_PtPiece] next_ps <- [];
+        $var: uint64 cur_off <- 0;
+        $var: bool inserted <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pieces.len()) {
+            $var: _PtPiece p <- $cslf.pieces[i];
+            $var: uint64 p_end <- cur_off + p.length;
+            $if (!inserted && pos == cur_off) {
+                next_ps.push(new_piece);
+                next_ps.push(p);
+                inserted <- true;
+            } $elif (!inserted && pos > cur_off && pos < p_end) {
+                $var: uint64 split_l <- pos - cur_off;
+                $var: uint64 split_r <- p.length - split_l;
+                next_ps.push(_PtPiece { is_add: p.is_add, start: p.start, length: split_l });
+                next_ps.push(new_piece);
+                next_ps.push(_PtPiece { is_add: p.is_add, start: p.start + split_l, length: split_r });
+                inserted <- true;
+            } $else {
+                next_ps.push(p);
+            }
+            cur_off <- p_end;
+            i <- i + 1;
+        }
+        $if (!inserted) {
+            next_ps.push(new_piece);
+        }
+        $cslf.pieces <- next_ps;
+        $cslf.total_len <- $cslf.total_len + text.len();
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: delete(pos: uint64, del_len: uint64) -> Result[void, DataStructureError] {
+        $if (pos + del_len > $cslf.total_len) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $if (del_len == 0) {
+            $ret Result[void, DataStructureError]::Ok(void);
+        }
+        $cslf.undo_stack.push(_pt_clone_pieces(&$cslf.pieces));
+        $cslf.redo_stack <- [];
+
+        $var: uint64 del_end <- pos + del_len;
+        $var: $list[_PtPiece] next_ps <- [];
+        $var: uint64 cur_off <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pieces.len()) {
+            $var: _PtPiece p <- $cslf.pieces[i];
+            $var: uint64 p_end <- cur_off + p.length;
+            $if (p_end <= pos || cur_off >= del_end) {
+                next_ps.push(p);
+            } $else {
+                $if (cur_off < pos) {
+                    next_ps.push(_PtPiece { is_add: p.is_add, start: p.start, length: pos - cur_off });
+                }
+                $if (p_end > del_end) {
+                    $var: uint64 skip <- del_end - cur_off;
+                    next_ps.push(_PtPiece { is_add: p.is_add, start: p.start + skip, length: p_end - del_end });
+                }
+            }
+            cur_off <- p_end;
+            i <- i + 1;
+        }
+        $cslf.pieces <- next_ps;
+        $cslf.total_len <- $cslf.total_len - del_len;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: undo() -> bool {
+        $if ($cslf.undo_stack.len() == 0) { $ret false; }
+        $cslf.redo_stack.push(_pt_clone_pieces(&$cslf.pieces));
+        $var: uint64 last <- $cslf.undo_stack.len() - 1;
+        $cslf.pieces <- $cslf.undo_stack[last];
+        $cslf.undo_stack.pop();
+        $cslf.total_len <- _pt_sum_pieces(&$cslf.pieces);
+        $ret true;
+    }
+
+    $mtd: redo() -> bool {
+        $if ($cslf.redo_stack.len() == 0) { $ret false; }
+        $cslf.undo_stack.push(_pt_clone_pieces(&$cslf.pieces));
+        $var: uint64 last <- $cslf.redo_stack.len() - 1;
+        $cslf.pieces <- $cslf.redo_stack[last];
+        $cslf.redo_stack.pop();
+        $cslf.total_len <- _pt_sum_pieces(&$cslf.pieces);
+        $ret true;
+    }
+
+    $mtd: materialize() -> str {
+        $var: str out <- "";
+        $var: uint64 i <- 0;
+        $while (i < $cslf.pieces.len()) {
+            $var: _PtPiece p <- $cslf.pieces[i];
+            $if (p.is_add) {
+                out <- out + $cslf.add.slice(p.start, p.start + p.length);
+            } $else {
+                out <- out + $cslf.original.slice(p.start, p.start + p.length);
+            }
+            i <- i + 1;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 4: SMOKE TEST
+# ============================================================================
+
+$fn: string_text_editor_smoke_test() -> bool {
+    # 1. Rope
+    $var: Rope r0 <- Rope::from_str("hello world from vetra");
+    $var: bool rope_ok <- false;
+    $match: r0.insert(6, "fast ") {
+        Result[Rope, DataStructureError]::Err(_) => {},
+        Result[Rope, DataStructureError]::Ok(r1) => {
+            $match: r1.delete(0, 6) {
+                Result[Rope, DataStructureError]::Err(_) => {},
+                Result[Rope, DataStructureError]::Ok(r2) => {
+                    $var: str sub <- "";
+                    $match: r2.substr(0, 10) {
+                        Result[str, DataStructureError]::Err(_) => {},
+                        Result[str, DataStructureError]::Ok(sv) => { sub <- sv; }
+                    }
+                    $var: bool ch_ok <- false;
+                    $match: r2.char_at(0) {
+                        Option[uint8]::Some(c) => { ch_ok <- c == 102; },
+                        Option[uint8]::None => {}
+                    }
+                    rope_ok <- (r2.to_str() == "fast world from vetra") && (sub == "fast world") && ch_ok && (r2.len() == 21);
+                }
+            }
+        }
+    }
+
+    # 2. GapBuffer
+    $var: GapBuffer gb <- GapBuffer::from_str("hello vetra");
+    gb.move_cursor(6);
+    gb.insert_str("pure ");
+    gb.insert_byte(33);
+    gb.delete_backward(1);
+    gb.move_cursor(0);
+    gb.delete_forward(6);
+    $var: bool gb_ok <- (gb.to_str() == "pure vetra") && (gb.len() == 10);
+
+    # 3. PieceTable + undo / redo
+    $var: PieceTable pt <- PieceTable::new("hello world");
+    pt.insert(5, " brave");
+    pt.delete(0, 6);
+    $var: str s_edited <- pt.materialize();
+    $var: bool u1 <- pt.undo();
+    $var: str s_after_undo <- pt.materialize();
+    $var: bool r1_ok <- pt.redo();
+    $var: str s_after_redo <- pt.materialize();
+    $var: bool pt_ok <- (s_edited == "brave world") && u1 && (s_after_undo == "hello brave world") && r1_ok && (s_after_redo == "brave world") && (pt.len() == 11);
+
+    $ret rope_ok && gb_ok && pt_ok;
+}
+
+$export: $all;

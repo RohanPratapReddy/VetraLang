@@ -1,0 +1,1099 @@
+$lang: 6;
+# ============================================================================
+# VETRA GREEDY SCHEDULING, BACKTRACKING, CSP, IDA*, ALPHA-BETA & DLX
+# Path: algorithm/paradigm/greedy_backtrack.vtra
+# Spec: docs/std/core/std-algorithms-library.md (§19)
+# Pure Vetra $lang: 6 | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC STRUCTS & INTERNAL HELPERS
+# ============================================================================
+
+$struct: ActivityInterval {
+    uint64 id;
+    int64  start;
+    int64  end;
+    int64  weight;
+}
+
+$impl: ActivityInterval {
+    $fn: new(id: uint64, start: int64, end: int64, weight: int64 = 1) -> ActivityInterval {
+        $ret ActivityInterval { id: id, start: start, end: end, weight: weight };
+    }
+    $mtd: duration() -> int64 {
+        $if ($cslf.end > $cslf.start) { $ret $cslf.end - $cslf.start; }
+        $ret 0;
+    }
+}
+
+$struct: HuffmanFreqItem {
+    uint32 symbol;
+    uint64 freq;
+}
+
+$impl: HuffmanFreqItem {
+    $fn: new(symbol: uint32, freq: uint64) -> HuffmanFreqItem {
+        $ret HuffmanFreqItem { symbol: symbol, freq: freq };
+    }
+}
+
+$struct: CspVarDomain {
+    uint64       var_id;
+    $list[int64] domain;
+}
+
+$impl: CspVarDomain {
+    $fn: new(var_id: uint64, domain: $list[int64]) -> CspVarDomain {
+        $ret CspVarDomain { var_id: var_id, domain: domain };
+    }
+    $mtd: domain_size() -> uint64 { $ret $cslf.domain.len(); }
+}
+
+$fn: _pgb_sort_intervals_by_end(arr: &mut $list[ActivityInterval]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < arr.len()) {
+        $var: ActivityInterval key <- arr[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: ActivityInterval p <- arr[j - 1];
+            $if (p.end < key.end || (p.end == key.end && p.start <= key.start)) { $break; }
+            arr[j] <- p;
+            j <- j - 1;
+        }
+        arr[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _pgb_sort_i64(arr: &mut $list[int64]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < arr.len()) {
+        $var: int64 key <- arr[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && arr[j - 1] > key) {
+            arr[j] <- arr[j - 1];
+            j <- j - 1;
+        }
+        arr[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _pgb_dsu_find(parent: &mut $list[uint64], x_in: uint64) -> uint64 {
+    $var: uint64 x <- x_in;
+    $while (parent[x] != x) {
+        parent[x] <- parent[parent[x]];
+        x <- parent[x];
+    }
+    $ret x;
+}
+
+# ============================================================================
+# SECTION 2: GREEDY SCHEDULING & KNAPSACK ALGORITHMS
+# ============================================================================
+
+$fn: activity_selection_max(intervals: &$list[ActivityInterval]) -> $list[uint64] {
+    $var: $list[uint64] selected <- [];
+    $if (intervals.len() == 0) { $ret selected; }
+
+    $var: $list[ActivityInterval] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < intervals.len()) { sorted.push(intervals[i]); i <- i + 1; }
+    _pgb_sort_intervals_by_end(&mut sorted);
+
+    selected.push(sorted[0].id);
+    $var: int64 last_end <- sorted[0].end;
+    i <- 1;
+    $while (i < sorted.len()) {
+        $if (sorted[i].start >= last_end) {
+            selected.push(sorted[i].id);
+            last_end <- sorted[i].end;
+        }
+        i <- i + 1;
+    }
+    $ret selected;
+}
+
+$fn: interval_scheduling_weighted(intervals: &$list[ActivityInterval]) -> int64 {
+    $var: uint64 n <- intervals.len();
+    $if (n == 0) { $ret 0; }
+
+    $var: $list[ActivityInterval] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { sorted.push(intervals[i]); i <- i + 1; }
+    _pgb_sort_intervals_by_end(&mut sorted);
+
+    $var: $list[int64] dp <- [];
+    i <- 0;
+    $while (i < n) { dp.push(0); i <- i + 1; }
+    dp[0] <- algo_max_i64(0, sorted[0].weight);
+
+    i <- 1;
+    $while (i < n) {
+        $var: int64 take <- sorted[i].weight;
+        $var: int64 s_i <- sorted[i].start;
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- i;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (sorted[mid].end <= s_i) { lo <- mid + 1; }
+            $else                         { hi <- mid; }
+        }
+        $if (lo > 0) { take <- take + dp[lo - 1]; }
+        dp[i] <- algo_max_i64(dp[i - 1], take);
+        i <- i + 1;
+    }
+    $ret dp[n - 1];
+}
+
+$fn: interval_partitioning_min_rooms(intervals: &$list[ActivityInterval]) -> uint64 {
+    $var: uint64 n <- intervals.len();
+    $if (n == 0) { $ret 0; }
+    $var: $list[int64] starts <- [];
+    $var: $list[int64] ends <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        starts.push(intervals[i].start);
+        ends.push(intervals[i].end);
+        i <- i + 1;
+    }
+    _pgb_sort_i64(&mut starts);
+    _pgb_sort_i64(&mut ends);
+
+    $var: uint64 rooms <- 0;
+    $var: uint64 max_rooms <- 0;
+    $var: uint64 si <- 0;
+    $var: uint64 ei <- 0;
+    $while (si < n) {
+        $if (starts[si] < ends[ei]) {
+            rooms <- rooms + 1;
+            $if (rooms > max_rooms) { max_rooms <- rooms; }
+            si <- si + 1;
+        } $else {
+            rooms <- rooms - 1;
+            ei <- ei + 1;
+        }
+    }
+    $ret max_rooms;
+}
+
+$fn: fractional_knapsack_f64(
+    weights: &$list[float64],
+    values: &$list[float64],
+    capacity: float64
+) -> Result[float64, AlgoError] {
+    $if (weights.len() != values.len()) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (algo_is_nan_f64(capacity) || capacity < 0.0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 n <- weights.len();
+    $var: $list[uint64] order <- [];
+    $var: float64 total_val <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (algo_is_nan_f64(weights[i]) || algo_is_nan_f64(values[i]) || weights[i] < 0.0 || values[i] < 0.0) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (weights[i] == 0.0) {
+            total_val <- total_val + values[i];
+        } $else {
+            order.push(i);
+        }
+        i <- i + 1;
+    }
+
+    i <- 1;
+    $while (i < order.len()) {
+        $var: uint64 key <- order[i];
+        $var: float64 kr <- values[key] / weights[key];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: uint64 prev <- order[j - 1];
+            $if ((values[prev] / weights[prev]) >= kr) { $break; }
+            order[j] <- prev;
+            j <- j - 1;
+        }
+        order[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: float64 rem <- capacity;
+    i <- 0;
+    $while (i < order.len() && rem > ALGO_FLOAT_EPS) {
+        $var: uint64 idx <- order[i];
+        $if (weights[idx] <= rem) {
+            total_val <- total_val + values[idx];
+            rem <- rem - weights[idx];
+        } $else {
+            total_val <- total_val + values[idx] * (rem / weights[idx]);
+            rem <- 0.0;
+        }
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(total_val);
+}
+
+$fn: job_sequencing_deadlines(
+    profits: &$list[uint64],
+    deadlines: &$list[uint64]
+) -> Result[$tuple[uint64, $list[uint64]], AlgoError] {
+    $if (profits.len() != deadlines.len()) {
+        $ret Result[$tuple[uint64, $list[uint64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: uint64 n <- profits.len();
+    $if (n == 0) {
+        $ret Result[$tuple[uint64, $list[uint64]], AlgoError]::Ok((0, []));
+    }
+
+    $var: $list[uint64] order <- [];
+    $var: uint64 max_d <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        order.push(i);
+        $if (deadlines[i] > max_d) { max_d <- deadlines[i]; }
+        i <- i + 1;
+    }
+    $var: uint64 cap_d <- algo_min_u64(max_d, n);
+    $var: $list[uint64] parent <- [];
+    i <- 0;
+    $while (i <= cap_d) { parent.push(i); i <- i + 1; }
+
+    i <- 1;
+    $while (i < n) {
+        $var: uint64 key <- order[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && profits[order[j - 1]] < profits[key]) {
+            order[j] <- order[j - 1];
+            j <- j - 1;
+        }
+        order[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: uint64 total_profit <- 0;
+    $var: $list[uint64] chosen <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 jid <- order[i];
+        $var: uint64 d <- algo_min_u64(deadlines[jid], cap_d);
+        $if (d > 0) {
+            $var: uint64 slot <- _pgb_dsu_find(&mut parent, d);
+            $if (slot > 0) {
+                parent[slot] <- _pgb_dsu_find(&mut parent, slot - 1);
+                total_profit <- total_profit + profits[jid];
+                chosen.push(jid);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[$tuple[uint64, $list[uint64]], AlgoError]::Ok((total_profit, chosen));
+}
+
+$fn: greedy_coin_change_canonical(coins_desc: &$list[uint64], amount: uint64) -> Option[$list[uint64]] {
+    $if (amount == 0) { $ret Option[$list[uint64]]::Some([]); }
+    $var: $list[uint64] coins <- [];
+    $var: uint64 i <- 0;
+    $while (i < coins_desc.len()) {
+        $if (coins_desc[i] > 0) { coins.push(coins_desc[i]); }
+        i <- i + 1;
+    }
+    i <- 1;
+    $while (i < coins.len()) {
+        $var: uint64 key <- coins[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && coins[j - 1] < key) {
+            coins[j] <- coins[j - 1];
+            j <- j - 1;
+        }
+        coins[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] chosen <- [];
+    $var: uint64 rem <- amount;
+    i <- 0;
+    $while (i < coins.len() && rem > 0) {
+        $while (rem >= coins[i]) {
+            chosen.push(coins[i]);
+            rem <- rem - coins[i];
+        }
+        i <- i + 1;
+    }
+    $if (rem != 0) { $ret Option[$list[uint64]]::None; }
+    $ret Option[$list[uint64]]::Some(chosen);
+}
+
+# ============================================================================
+# SECTION 3: BACKTRACKING, SUDOKU, IDA*, ALPHA-BETA & DANCING LINKS (DLX)
+# ============================================================================
+
+$fn: _pgb_nqueens_dfs(
+    row: uint64,
+    n: uint64,
+    cols: &mut $list[bool],
+    d1: &mut $list[bool],
+    d2: &mut $list[bool],
+    board: &mut $list[uint64]
+) -> bool {
+    $if (row == n) { $ret true; }
+    $var: uint64 c <- 0;
+    $while (c < n) {
+        $var: uint64 diag1 <- row + c;
+        $var: uint64 diag2 <- row + (n - 1) - c;
+        $if (!cols[c] && !d1[diag1] && !d2[diag2]) {
+            cols[c] <- true;
+            d1[diag1] <- true;
+            d2[diag2] <- true;
+            board[row] <- c;
+            $if (_pgb_nqueens_dfs(row + 1, n, cols, d1, d2, board)) { $ret true; }
+            cols[c] <- false;
+            d1[diag1] <- false;
+            d2[diag2] <- false;
+        }
+        c <- c + 1;
+    }
+    $ret false;
+}
+
+$fn: n_queens_solve(n: uint64) -> Option[$list[uint64]] {
+    $if (n == 0) { $ret Option[$list[uint64]]::Some([]); }
+    $if (n == 2 || n == 3) { $ret Option[$list[uint64]]::None; }
+    $var: $list[bool] cols <- [];
+    $var: $list[bool] d1 <- [];
+    $var: $list[bool] d2 <- [];
+    $var: $list[uint64] board <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { cols.push(false); board.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < 2 * n) { d1.push(false); d2.push(false); i <- i + 1; }
+    $if (_pgb_nqueens_dfs(0, n, &mut cols, &mut d1, &mut d2, &mut board)) {
+        $ret Option[$list[uint64]]::Some(board);
+    }
+    $ret Option[$list[uint64]]::None;
+}
+
+$fn: _pgb_nqueens_count_bit(cols: uint64, d1: uint64, d2: uint64, all_mask: uint64) -> uint64 {
+    $if (cols == all_mask) { $ret 1; }
+    $var: uint64 avail <- all_mask & (~(cols | d1 | d2));
+    $var: uint64 total <- 0;
+    $while (avail != 0) {
+        $var: uint64 bit <- avail & ((~avail) + 1);
+        avail <- avail ^ bit;
+        total <- total + _pgb_nqueens_count_bit(cols | bit, (d1 | bit) << 1, (d2 | bit) >> 1, all_mask);
+    }
+    $ret total;
+}
+
+$fn: n_queens_count(n: uint64) -> uint64 {
+    $if (n == 0 || n == 1) { $ret 1; }
+    $if (n == 2 || n == 3 || n > 63) { $ret 0; }
+    $var: uint64 all_mask <- (1 << n) - 1;
+    $ret _pgb_nqueens_count_bit(0, 0, 0, all_mask);
+}
+
+$fn: _pgb_popcnt16(x_in: uint16) -> uint64 {
+    $var: uint16 x <- x_in;
+    $var: uint64 c <- 0;
+    $while (x != 0) { x <- x & (x - 1); c <- c + 1; }
+    $ret c;
+}
+
+$fn: _pgb_sudoku_dfs(
+    board: &mut $list[uint8],
+    row_m: &mut $list[uint16],
+    col_m: &mut $list[uint16],
+    box_m: &mut $list[uint16]
+) -> bool {
+    $var: uint64 best_idx <- ALGO_NIL_U64;
+    $var: uint64 best_cnt <- 10;
+    $var: uint16 best_cands <- 0;
+
+    $var: uint64 idx <- 0;
+    $while (idx < 81) {
+        $if (board[idx] == 0) {
+            $var: uint64 r <- idx / 9;
+            $var: uint64 c <- idx % 9;
+            $var: uint64 b <- (r / 3) * 3 + (c / 3);
+            $var: uint16 used <- row_m[r] | col_m[c] | box_m[b];
+            $var: uint16 cands <- 0x1FF & (~used);
+            $var: uint64 cnt <- _pgb_popcnt16(cands);
+            $if (cnt == 0) { $ret false; }
+            $if (cnt < best_cnt) {
+                best_cnt <- cnt;
+                best_idx <- idx;
+                best_cands <- cands;
+                $if (cnt == 1) { $break; }
+            }
+        }
+        idx <- idx + 1;
+    }
+
+    $if (best_idx == ALGO_NIL_U64) { $ret true; }
+
+    $var: uint64 r <- best_idx / 9;
+    $var: uint64 c <- best_idx % 9;
+    $var: uint64 b <- (r / 3) * 3 + (c / 3);
+    $var: uint64 d <- 0;
+    $while (d < 9) {
+        $var: uint16 bit <- (1 << d) as uint16;
+        $if ((best_cands & bit) != 0) {
+            board[best_idx] <- (d + 1) as uint8;
+            row_m[r] <- row_m[r] | bit;
+            col_m[c] <- col_m[c] | bit;
+            box_m[b] <- box_m[b] | bit;
+            $if (_pgb_sudoku_dfs(board, row_m, col_m, box_m)) { $ret true; }
+            row_m[r] <- row_m[r] & (~bit);
+            col_m[c] <- col_m[c] & (~bit);
+            box_m[b] <- box_m[b] & (~bit);
+            board[best_idx] <- 0;
+        }
+        d <- d + 1;
+    }
+    $ret false;
+}
+
+$fn: sudoku_solve_9x9(board: &mut $list[uint8]) -> Result[bool, AlgoError] {
+    $if (board.len() != 81) {
+        $ret Result[bool, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: $list[uint16] row_m <- [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    $var: $list[uint16] col_m <- [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    $var: $list[uint16] box_m <- [0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    $var: uint64 idx <- 0;
+    $while (idx < 81) {
+        $var: uint8 v <- board[idx];
+        $if (v > 9) {
+            $ret Result[bool, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (v > 0) {
+            $var: uint64 r <- idx / 9;
+            $var: uint64 c <- idx % 9;
+            $var: uint64 b <- (r / 3) * 3 + (c / 3);
+            $var: uint16 bit <- (1 << ((v - 1) as uint64)) as uint16;
+            $if (((row_m[r] | col_m[c] | box_m[b]) & bit) != 0) {
+                $ret Result[bool, AlgoError]::Ok(false);
+            }
+            row_m[r] <- row_m[r] | bit;
+            col_m[c] <- col_m[c] | bit;
+            box_m[b] <- box_m[b] | bit;
+        }
+        idx <- idx + 1;
+    }
+    $ret Result[bool, AlgoError]::Ok(_pgb_sudoku_dfs(board, &mut row_m, &mut col_m, &mut box_m));
+}
+
+$fn: _pgb_mcolor_dfs(
+    adj: &$list[$list[uint64]],
+    u: uint64,
+    m_colors: uint64,
+    colors: &mut $list[uint64]
+) -> bool {
+    $if (u == adj.len()) { $ret true; }
+    $var: uint64 c <- 0;
+    $while (c < m_colors) {
+        $var: bool ok <- true;
+        $var: uint64 ei <- 0;
+        $while (ei < adj[u].len()) {
+            $var: uint64 nb <- adj[u][ei];
+            $if (nb == u || (nb < u && colors[nb] == c)) {
+                ok <- false;
+                $break;
+            }
+            ei <- ei + 1;
+        }
+        $if (ok) {
+            colors[u] <- c;
+            $if (_pgb_mcolor_dfs(adj, u + 1, m_colors, colors)) { $ret true; }
+            colors[u] <- ALGO_NIL_U64;
+        }
+        c <- c + 1;
+    }
+    $ret false;
+}
+
+$fn: graph_m_coloring_backtrack(adj: &$list[$list[uint64]], m_colors: uint64) -> Result[Option[$list[uint64]], AlgoError] {
+    $var: uint64 n <- adj.len();
+    $if (n == 0) { $ret Result[Option[$list[uint64]], AlgoError]::Ok(Option[$list[uint64]]::Some([])); }
+    $if (m_colors == 0) { $ret Result[Option[$list[uint64]], AlgoError]::Ok(Option[$list[uint64]]::None); }
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        $var: uint64 ei <- 0;
+        $while (ei < adj[u].len()) {
+            $if (adj[u][ei] >= n) {
+                $ret Result[Option[$list[uint64]], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            ei <- ei + 1;
+        }
+        u <- u + 1;
+    }
+    $var: $list[uint64] colors <- [];
+    u <- 0;
+    $while (u < n) { colors.push(ALGO_NIL_U64); u <- u + 1; }
+    $if (_pgb_mcolor_dfs(adj, 0, m_colors, &mut colors)) {
+        $ret Result[Option[$list[uint64]], AlgoError]::Ok(Option[$list[uint64]]::Some(colors));
+    }
+    $ret Result[Option[$list[uint64]], AlgoError]::Ok(Option[$list[uint64]]::None);
+}
+
+$fn: _pgb_has_edge(adj: &$list[$list[uint64]], u: uint64, v: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < adj[u].len()) {
+        $if (adj[u][i] == v) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: _pgb_ham_dfs(
+    adj: &$list[$list[uint64]],
+    pos: uint64,
+    used: &mut $list[bool],
+    path: &mut $list[uint64]
+) -> bool {
+    $var: uint64 n <- adj.len();
+    $var: uint64 cur <- path[pos - 1];
+    $if (pos == n) {
+        $ret _pgb_has_edge(adj, cur, 0);
+    }
+    $var: uint64 ei <- 0;
+    $while (ei < adj[cur].len()) {
+        $var: uint64 nxt <- adj[cur][ei];
+        $if (nxt < n && !used[nxt]) {
+            used[nxt] <- true;
+            path[pos] <- nxt;
+            $if (_pgb_ham_dfs(adj, pos + 1, used, path)) { $ret true; }
+            used[nxt] <- false;
+        }
+        ei <- ei + 1;
+    }
+    $ret false;
+}
+
+$fn: hamiltonian_cycle_backtrack(adj: &$list[$list[uint64]]) -> Option[$list[uint64]] {
+    $var: uint64 n <- adj.len();
+    $if (n == 0) { $ret Option[$list[uint64]]::None; }
+    $if (n == 1) {
+        $if (_pgb_has_edge(adj, 0, 0)) { $ret Option[$list[uint64]]::Some([0, 0]); }
+        $ret Option[$list[uint64]]::None;
+    }
+    $var: $list[bool] used <- [];
+    $var: $list[uint64] path <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { used.push(false); path.push(0); i <- i + 1; }
+    used[0] <- true;
+    $if (_pgb_ham_dfs(adj, 1, &mut used, &mut path)) {
+        path.push(0);
+        $ret Option[$list[uint64]]::Some(path);
+    }
+    $ret Option[$list[uint64]]::None;
+}
+
+$fn: _pgb_manhattan(board: &$list[uint8], n_side: uint64) -> uint64 {
+    $var: uint64 h <- 0;
+    $var: uint64 idx <- 0;
+    $while (idx < board.len()) {
+        $var: uint64 v <- board[idx] as uint64;
+        $if (v != 0) {
+            $var: uint64 goal <- v - 1;
+            $var: uint64 r1 <- idx / n_side;
+            $var: uint64 c1 <- idx % n_side;
+            $var: uint64 r2 <- goal / n_side;
+            $var: uint64 c2 <- goal % n_side;
+            $var: uint64 dr <- $if (r1 >= r2) { r1 - r2 } $else { r2 - r1 };
+            $var: uint64 dc <- $if (c1 >= c2) { c1 - c2 } $else { c2 - c1 };
+            h <- h + dr + dc;
+        }
+        idx <- idx + 1;
+    }
+    $ret h;
+}
+
+$fn: _pgb_ida_dfs(
+    board: &mut $list[uint8],
+    n_side: uint64,
+    zero_pos: uint64,
+    g: uint64,
+    h: uint64,
+    bound: uint64,
+    prev_dir: uint8,
+    moves: &mut $list[uint8],
+    next_bound: &mut $list[uint64]
+) -> bool {
+    $var: uint64 f <- g + h;
+    $if (f > bound) {
+        $if (f < next_bound[0]) { next_bound[0] <- f; }
+        $ret false;
+    }
+    $if (h == 0) { $ret true; }
+
+    $var: uint64 zr <- zero_pos / n_side;
+    $var: uint64 zc <- zero_pos % n_side;
+    # Directions: 0=Up, 1=Down, 2=Left, 3=Right
+    $var: uint8 dir <- 0;
+    $while (dir < 4) {
+        $if (prev_dir < 4 && (dir ^ 1) == prev_dir) {
+            dir <- dir + 1;
+            $continue;
+        }
+        $var: bool can_move <- false;
+        $var: uint64 nr <- zr;
+        $var: uint64 nc <- zc;
+        $if (dir == 0 && zr > 0) { nr <- zr - 1; can_move <- true; }
+        $elif (dir == 1 && zr + 1 < n_side) { nr <- zr + 1; can_move <- true; }
+        $elif (dir == 2 && zc > 0) { nc <- zc - 1; can_move <- true; }
+        $elif (dir == 3 && zc + 1 < n_side) { nc <- zc + 1; can_move <- true; }
+
+        $if (can_move) {
+            $var: uint64 nxt_pos <- nr * n_side + nc;
+            $var: uint8 tile <- board[nxt_pos];
+            $var: uint64 goal <- (tile as uint64) - 1;
+            $var: uint64 gr <- goal / n_side;
+            $var: uint64 gc <- goal % n_side;
+            $var: uint64 old_d <- ($if (nr >= gr) { nr - gr } $else { gr - nr }) + ($if (nc >= gc) { nc - gc } $else { gc - nc });
+            $var: uint64 new_d <- ($if (zr >= gr) { zr - gr } $else { gr - zr }) + ($if (zc >= gc) { zc - gc } $else { gc - zc });
+            $var: uint64 nh <- h + new_d - old_d;
+
+            board[zero_pos] <- tile;
+            board[nxt_pos] <- 0;
+            moves.push(dir);
+            $if (_pgb_ida_dfs(board, n_side, nxt_pos, g + 1, nh, bound, dir, moves, next_bound)) {
+                $ret true;
+            }
+            moves.pop();
+            board[nxt_pos] <- tile;
+            board[zero_pos] <- 0;
+        }
+        dir <- dir + 1;
+    }
+    $ret false;
+}
+
+$fn: ida_star_sliding_grid(start_flat: &$list[uint8], n_side: uint64) -> Result[Option[$list[uint8]], AlgoError] {
+    $var: uint64 total <- n_side * n_side;
+    $if (n_side < 2 || n_side > 8 || start_flat.len() != total) {
+        $ret Result[Option[$list[uint8]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+
+    $var: $list[bool] seen <- [];
+    $var: uint64 i <- 0;
+    $while (i < total) { seen.push(false); i <- i + 1; }
+    $var: $list[uint8] board <- [];
+    $var: uint64 zero_pos <- 0;
+    i <- 0;
+    $while (i < total) {
+        $var: uint8 v <- start_flat[i];
+        $if ((v as uint64) >= total || seen[v as uint64]) {
+            $ret Result[Option[$list[uint8]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        seen[v as uint64] <- true;
+        $if (v == 0) { zero_pos <- i; }
+        board.push(v);
+        i <- i + 1;
+    }
+
+    # Verify inversion parity solvability
+    $var: uint64 inv <- 0;
+    i <- 0;
+    $while (i < total) {
+        $if (board[i] != 0) {
+            $var: uint64 j <- i + 1;
+            $while (j < total) {
+                $if (board[j] != 0 && board[i] > board[j]) { inv <- inv + 1; }
+                j <- j + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $var: uint64 zero_row_from_bottom <- n_side - (zero_pos / n_side);
+    $if ((n_side % 2) == 1) {
+        $if ((inv % 2) != 0) {
+            $ret Result[Option[$list[uint8]], AlgoError]::Ok(Option[$list[uint8]]::None);
+        }
+    } $else {
+        $if (((inv + zero_row_from_bottom) % 2) != 1) {
+            $ret Result[Option[$list[uint8]], AlgoError]::Ok(Option[$list[uint8]]::None);
+        }
+    }
+
+    $var: uint64 h0 <- _pgb_manhattan(&board, n_side);
+    $var: uint64 bound <- h0;
+    $var: $list[uint8] moves <- [];
+    $var: $list[uint64] nxt_bound <- [ALGO_NIL_U64];
+    $while (true) {
+        $yield;
+        nxt_bound[0] <- ALGO_NIL_U64;
+        $if (_pgb_ida_dfs(&mut board, n_side, zero_pos, 0, h0, bound, 255, &mut moves, &mut nxt_bound)) {
+            $ret Result[Option[$list[uint8]], AlgoError]::Ok(Option[$list[uint8]]::Some(moves));
+        }
+        $if (nxt_bound[0] == ALGO_NIL_U64) {
+            $ret Result[Option[$list[uint8]], AlgoError]::Ok(Option[$list[uint8]]::None);
+        }
+        bound <- nxt_bound[0];
+    }
+    $ret Result[Option[$list[uint8]], AlgoError]::Ok(Option[$list[uint8]]::None);
+}
+
+$fn: _pgb_ab_rec(
+    children_flat: &$list[$list[uint64]],
+    leaf_values: &$list[int64],
+    is_leaf: &$list[bool],
+    u: uint64,
+    depth: uint64,
+    alpha_in: int64,
+    beta_in: int64,
+    maximizing: bool
+) -> int64 {
+    $if (depth == 0 || is_leaf[u] || children_flat[u].len() == 0) {
+        $ret leaf_values[u];
+    }
+    $var: int64 alpha <- alpha_in;
+    $var: int64 beta <- beta_in;
+    $if (maximizing) {
+        $var: int64 best <- -4000000000000000000;
+        $var: uint64 i <- 0;
+        $while (i < children_flat[u].len()) {
+            $var: int64 val <- _pgb_ab_rec(children_flat, leaf_values, is_leaf, children_flat[u][i], depth - 1, alpha, beta, false);
+            $if (val > best) { best <- val; }
+            $if (best > alpha) { alpha <- best; }
+            $if (alpha >= beta) { $break; }
+            i <- i + 1;
+        }
+        $ret best;
+    }
+    $var: int64 best <- 4000000000000000000;
+    $var: uint64 i <- 0;
+    $while (i < children_flat[u].len()) {
+        $var: int64 val <- _pgb_ab_rec(children_flat, leaf_values, is_leaf, children_flat[u][i], depth - 1, alpha, beta, true);
+        $if (val < best) { best <- val; }
+        $if (best < beta) { beta <- best; }
+        $if (alpha >= beta) { $break; }
+        i <- i + 1;
+    }
+    $ret best;
+}
+
+$fn: alpha_beta_search_node(
+    children_flat: &$list[$list[uint64]],
+    leaf_values: &$list[int64],
+    is_leaf: &$list[bool],
+    root: uint64,
+    depth: uint64,
+    maximizing: bool
+) -> Result[int64, AlgoError] {
+    $var: uint64 n <- children_flat.len();
+    $if (n == 0) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (leaf_values.len() != n || is_leaf.len() != n) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (root >= n) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        $var: uint64 i <- 0;
+        $while (i < children_flat[u].len()) {
+            $if (children_flat[u][i] >= n) {
+                $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            i <- i + 1;
+        }
+        u <- u + 1;
+    }
+    $ret Result[int64, AlgoError]::Ok(_pgb_ab_rec(
+        children_flat, leaf_values, is_leaf, root, depth,
+        -4000000000000000000, 4000000000000000000, maximizing
+    ));
+}
+
+$struct: _PgbDlxArena {
+    $list[uint64] left;
+    $list[uint64] right;
+    $list[uint64] up;
+    $list[uint64] down;
+    $list[uint64] col;
+    $list[uint64] row_id;
+    $list[uint64] col_size;
+}
+
+$impl: _PgbDlxArena {
+    $fn: new(num_cols: uint64) -> _PgbDlxArena {
+        $var: $list[uint64] l <- [];
+        $var: $list[uint64] r <- [];
+        $var: $list[uint64] u <- [];
+        $var: $list[uint64] d <- [];
+        $var: $list[uint64] c <- [];
+        $var: $list[uint64] rid <- [];
+        $var: $list[uint64] csz <- [];
+
+        $var: uint64 i <- 0;
+        $while (i <= num_cols) {
+            l.push($if (i == 0) { num_cols } $else { i - 1 });
+            r.push($if (i == num_cols) { 0 } $else { i + 1 });
+            u.push(i);
+            d.push(i);
+            c.push(i);
+            rid.push(ALGO_NIL_U64);
+            csz.push(0);
+            i <- i + 1;
+        }
+        $ret _PgbDlxArena { left: l, right: r, up: u, down: d, col: c, row_id: rid, col_size: csz };
+    }
+
+    $mtd: cover(c_idx: uint64) -> void {
+        $cslf.right[$cslf.left[c_idx]] <- $cslf.right[c_idx];
+        $cslf.left[$cslf.right[c_idx]] <- $cslf.left[c_idx];
+        $var: uint64 i <- $cslf.down[c_idx];
+        $while (i != c_idx) {
+            $var: uint64 j <- $cslf.right[i];
+            $while (j != i) {
+                $cslf.up[$cslf.down[j]] <- $cslf.up[j];
+                $cslf.down[$cslf.up[j]] <- $cslf.down[j];
+                $cslf.col_size[$cslf.col[j]] <- $cslf.col_size[$cslf.col[j]] - 1;
+                j <- $cslf.right[j];
+            }
+            i <- $cslf.down[i];
+        }
+    }
+
+    $mtd: uncover(c_idx: uint64) -> void {
+        $var: uint64 i <- $cslf.up[c_idx];
+        $while (i != c_idx) {
+            $var: uint64 j <- $cslf.left[i];
+            $while (j != i) {
+                $cslf.col_size[$cslf.col[j]] <- $cslf.col_size[$cslf.col[j]] + 1;
+                $cslf.down[$cslf.up[j]] <- j;
+                $cslf.up[$cslf.down[j]] <- j;
+                j <- $cslf.left[j];
+            }
+            i <- $cslf.up[i];
+        }
+        $cslf.left[$cslf.right[c_idx]] <- c_idx;
+        $cslf.right[$cslf.left[c_idx]] <- c_idx;
+    }
+
+    $mtd: search(sol: &mut $list[uint64]) -> bool {
+        $if ($cslf.right[0] == 0) { $ret true; }
+        $var: uint64 best_c <- $cslf.right[0];
+        $var: uint64 cur <- $cslf.right[best_c];
+        $while (cur != 0) {
+            $if ($cslf.col_size[cur] < $cslf.col_size[best_c]) {
+                best_c <- cur;
+            }
+            cur <- $cslf.right[cur];
+        }
+        $if ($cslf.col_size[best_c] == 0) { $ret false; }
+
+        $cslf.cover(best_c);
+        $var: uint64 r <- $cslf.down[best_c];
+        $while (r != best_c) {
+            sol.push($cslf.row_id[r]);
+            $var: uint64 j <- $cslf.right[r];
+            $while (j != r) {
+                $cslf.cover($cslf.col[j]);
+                j <- $cslf.right[j];
+            }
+            $if ($cslf.search(sol)) { $ret true; }
+            j <- $cslf.left[r];
+            $while (j != r) {
+                $cslf.uncover($cslf.col[j]);
+                j <- $cslf.left[j];
+            }
+            sol.pop();
+            r <- $cslf.down[r];
+        }
+        $cslf.uncover(best_c);
+        $ret false;
+    }
+}
+
+$fn: dancing_links_exact_cover(
+    num_cols: uint64,
+    rows: &$list[$list[uint64]]
+) -> Result[Option[$list[uint64]], AlgoError] {
+    $if (num_cols == 0) {
+        $ret Result[Option[$list[uint64]], AlgoError]::Ok(Option[$list[uint64]]::Some([]));
+    }
+    $var: _PgbDlxArena dlx <- _PgbDlxArena::new(num_cols);
+
+    $var: uint64 ri <- 0;
+    $while (ri < rows.len()) {
+        $var: $list[uint64] cols <- [];
+        $var: uint64 ci <- 0;
+        $while (ci < rows[ri].len()) {
+            $var: uint64 c <- rows[ri][ci];
+            $if (c >= num_cols) {
+                $ret Result[Option[$list[uint64]], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            $var: bool dup <- false;
+            $var: uint64 di <- 0;
+            $while (di < cols.len()) {
+                $if (cols[di] == c) { dup <- true; $break; }
+                di <- di + 1;
+            }
+            $if (!dup) { cols.push(c); }
+            ci <- ci + 1;
+        }
+        $if (cols.len() > 0) {
+            $var: uint64 first_node <- dlx.left.len();
+            ci <- 0;
+            $while (ci < cols.len()) {
+                $var: uint64 col_hdr <- cols[ci] + 1;
+                $var: uint64 nid <- dlx.left.len();
+                $var: uint64 prev_row_n <- $if (ci == 0) { nid } $else { nid - 1 };
+                $var: uint64 next_row_n <- $if (ci + 1 == cols.len()) { first_node } $else { nid + 1 };
+                $var: uint64 up_n <- dlx.up[col_hdr];
+
+                dlx.left.push(prev_row_n);
+                dlx.right.push(next_row_n);
+                dlx.up.push(up_n);
+                dlx.down.push(col_hdr);
+                dlx.col.push(col_hdr);
+                dlx.row_id.push(ri);
+
+                dlx.down[up_n] <- nid;
+                dlx.up[col_hdr] <- nid;
+                dlx.col_size[col_hdr] <- dlx.col_size[col_hdr] + 1;
+                ci <- ci + 1;
+            }
+            dlx.left[first_node] <- dlx.left.len() - 1;
+        }
+        ri <- ri + 1;
+    }
+
+    $var: $list[uint64] sol <- [];
+    $if (dlx.search(&mut sol)) {
+        $ret Result[Option[$list[uint64]], AlgoError]::Ok(Option[$list[uint64]]::Some(sol));
+    }
+    $ret Result[Option[$list[uint64]], AlgoError]::Ok(Option[$list[uint64]]::None);
+}
+
+# ============================================================================
+# SECTION 4: SMOKE TEST
+# ============================================================================
+
+$fn: paradigm_greedy_backtrack_smoke_test() -> bool {
+    # 1. Greedy interval & scheduling algorithms
+    $var: $list[ActivityInterval] ivs <- [
+        ActivityInterval::new(10, 1, 4, 5),
+        ActivityInterval::new(11, 3, 5, 6),
+        ActivityInterval::new(12, 0, 6, 5),
+        ActivityInterval::new(13, 5, 7, 4),
+        ActivityInterval::new(14, 5, 9, 11)
+    ];
+    $var: $list[uint64] act <- activity_selection_max(&ivs);
+    $var: int64 w_sched <- interval_scheduling_weighted(&ivs);
+    $var: uint64 rooms <- interval_partitioning_min_rooms(&ivs);
+    $var: HuffmanFreqItem hfi <- HuffmanFreqItem::new(65, 10);
+    $var: CspVarDomain csp <- CspVarDomain::new(0, [1, 2, 3]);
+    $var: bool greedy_ok <- (act.len() == 2) && (w_sched == 16) && (rooms == 3)
+        && (ivs[0].duration() == 3) && (hfi.freq == 10) && (csp.domain_size() == 3);
+
+    $var: bool fk_ok <- false;
+    $match: fractional_knapsack_f64(&[10.0, 20.0, 30.0], &[60.0, 100.0, 120.0], 50.0) {
+        Result[float64, AlgoError]::Ok(v) => { fk_ok <- algo_abs_f64(v - 240.0) < 1.0e-9; },
+        Result[float64, AlgoError]::Err(_) => {}
+    }
+    $var: bool job_ok <- false;
+    $match: job_sequencing_deadlines(&[20, 15, 10, 5, 1], &[2, 2, 1, 3, 3]) {
+        Result[$tuple[uint64, $list[uint64]], AlgoError]::Ok(jr) => {
+            job_ok <- (jr.0 == 40) && (jr.1.len() == 3);
+        },
+        Result[$tuple[uint64, $list[uint64]], AlgoError]::Err(_) => {}
+    }
+    $var: bool gc_ok <- false;
+    $match: greedy_coin_change_canonical(&[25, 10, 5, 1], 41) {
+        Option[$list[uint64]]::Some(cs) => { gc_ok <- cs.len() == 4; },
+        Option[$list[uint64]]::None => {}
+    }
+
+    # 2. N-Queens, Sudoku, M-Coloring, Hamiltonian cycle
+    $var: bool nq_ok <- (n_queens_count(4) == 2) && (n_queens_count(8) == 92);
+    $match: n_queens_solve(4) {
+        Option[$list[uint64]]::Some(b) => { nq_ok <- nq_ok && (b.len() == 4); },
+        Option[$list[uint64]]::None => { nq_ok <- false; }
+    }
+
+    $var: $list[uint8] sud <- [
+        5,3,0, 0,7,0, 0,0,0,
+        6,0,0, 1,9,5, 0,0,0,
+        0,9,8, 0,0,0, 0,6,0,
+        8,0,0, 0,6,0, 0,0,3,
+        4,0,0, 8,0,3, 0,0,1,
+        7,0,0, 0,2,0, 0,0,6,
+        0,6,0, 0,0,0, 2,8,0,
+        0,0,0, 4,1,9, 0,0,5,
+        0,0,0, 0,8,0, 0,7,9
+    ];
+    $var: bool sud_ok <- false;
+    $match: sudoku_solve_9x9(&mut sud) {
+        Result[bool, AlgoError]::Ok(solved) => { sud_ok <- solved && (sud[2] == 4) && (sud[80] == 9); },
+        Result[bool, AlgoError]::Err(_) => {}
+    }
+
+    $var: $list[$list[uint64]] c4 <- [[1, 3], [0, 2], [1, 3], [2, 0]];
+    $var: bool mc_ok <- false;
+    $match: graph_m_coloring_backtrack(&c4, 2) {
+        Result[Option[$list[uint64]], AlgoError]::Ok(opt) => {
+            $match: opt {
+                Option[$list[uint64]]::Some(cols) => { mc_ok <- (cols[0] != cols[1]) && (cols[1] != cols[2]); },
+                Option[$list[uint64]]::None => {}
+            }
+        },
+        Result[Option[$list[uint64]], AlgoError]::Err(_) => {}
+    }
+    $var: bool ham_ok <- false;
+    $match: hamiltonian_cycle_backtrack(&c4) {
+        Option[$list[uint64]]::Some(cyc) => { ham_ok <- (cyc.len() == 5) && (cyc[0] == 0) && (cyc[4] == 0); },
+        Option[$list[uint64]]::None => {}
+    }
+
+    # 3. IDA*, Alpha-Beta, Knuth Dancing Links (Algorithm X)
+    $var: bool ida_ok <- false;
+    $match: ida_star_sliding_grid(&[1, 2, 3, 4, 5, 6, 0, 7, 8], 3) {
+        Result[Option[$list[uint8]], AlgoError]::Ok(opt) => {
+            $match: opt {
+                Option[$list[uint8]]::Some(mv) => { ida_ok <- (mv.len() == 2) && (mv[0] == 3) && (mv[1] == 3); },
+                Option[$list[uint8]]::None => {}
+            }
+        },
+        Result[Option[$list[uint8]], AlgoError]::Err(_) => {}
+    }
+    $var: $list[$list[uint64]] ab_ch <- [[1, 2], [3, 4], [5, 6], [], [], [], []];
+    $var: $list[int64] ab_vals <- [0, 0, 0, 3, 5, 2, 9];
+    $var: $list[bool] ab_leaf <- [false, false, false, true, true, true, true];
+    $var: bool ab_ok <- false;
+    $match: alpha_beta_search_node(&ab_ch, &ab_vals, &ab_leaf, 0, 4, true) {
+        Result[int64, AlgoError]::Ok(val) => { ab_ok <- val == 3; },
+        Result[int64, AlgoError]::Err(_) => {}
+    }
+    $var: $list[$list[uint64]] dlx_rows <- [
+        [0, 3, 6],
+        [0, 3],
+        [3, 4, 6],
+        [2, 4, 5],
+        [1, 2, 5, 6],
+        [1, 6]
+    ];
+    $var: bool dlx_ok <- false;
+    $match: dancing_links_exact_cover(7, &dlx_rows) {
+        Result[Option[$list[uint64]], AlgoError]::Ok(opt) => {
+            $match: opt {
+                Option[$list[uint64]]::Some(sol) => { dlx_ok <- sol.len() == 3; },
+                Option[$list[uint64]]::None => {}
+            }
+        },
+        Result[Option[$list[uint64]], AlgoError]::Err(_) => {}
+    }
+
+    $ret greedy_ok && fk_ok && job_ok && gc_ok && nq_ok && sud_ok && mc_ok && ham_ok && ida_ok && ab_ok && dlx_ok;
+}
+
+$export: $all;

@@ -1,0 +1,642 @@
+$lang: 6;
+# ============================================================================
+# VETRA STL MODIFYING, COPY, MOVE, FILL & PERMUTATION ALGORITHMS
+# (stl_algo/modifying.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§22, §41.2, §41.4)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+$fn: _mod_reverse_slice[T](xs: &mut $list[T], lo_in: uint64, hi_in: uint64) -> void {
+    $if (hi_in <= lo_in + 1) { $ret; }
+    $var: uint64 l <- lo_in;
+    $var: uint64 r <- hi_in - 1;
+    $var: uint64 iters <- 0;
+    $while (l < r) {
+        $var: T tmp <- xs[l];
+        xs[l] <- xs[r];
+        xs[r] <- tmp;
+        l <- l + 1;
+        r <- r - 1;
+        iters <- iters + 1;
+        $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: stl_copy[T](src: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(src[i]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: copy_if[T](src: &$list[T], pred: $fn(T) -> bool) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(src[i])) {
+            out.push(src[i]);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: copy_n[T](src: &$list[T], n: uint64) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 lim <- algo_min_u64(n, src.len());
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        out.push(src[i]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: copy_backward[T](buf: &mut $list[T], first: uint64, last: uint64, dst_end: uint64) -> Result[uint64, AlgoError] {
+    $var: uint64 n <- buf.len();
+    $if (first > last || last > n || dst_end > n) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 count <- last - first;
+    $if (dst_end < count) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 r <- last;
+    $var: uint64 w <- dst_end;
+    $var: uint64 iters <- 0;
+    $while (r > first) {
+        r <- r - 1;
+        w <- w - 1;
+        buf[w] <- buf[r];
+        iters <- iters + 1;
+        $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint64, AlgoError]::Ok(w);
+}
+
+$fn: move_range[T](src: &$list[T], first: uint64, last: uint64, dst: &mut $list[T], dst_first: uint64) -> Result[uint64, AlgoError] {
+    $if (first > last || last > src.len() || dst_first > dst.len()) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 count <- last - first;
+    $var: uint64 needed <- dst_first + count;
+    $while (dst.len() < needed) {
+        dst.push(src[first]);
+    }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        dst[dst_first + i] <- src[first + i];
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint64, AlgoError]::Ok(dst_first + count);
+}
+
+$fn: move_backward[T](buf: &mut $list[T], first: uint64, last: uint64, dst_end: uint64) -> Result[uint64, AlgoError] {
+    $ret copy_backward[T](buf, first, last, dst_end);
+}
+
+$fn: stl_fill[T](xs: &mut $list[T], val: T) -> void {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        xs[i] <- val;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: fill_n[T](xs: &mut $list[T], count: uint64, val: T) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (i < xs.len()) {
+            xs[i] <- val;
+        } $else {
+            xs.push(val);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret i;
+}
+
+$fn: generate[T](xs: &mut $list[T], gen: $fn() -> T) -> void {
+    $var: uint64 n <- xs.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        xs[i] <- gen();
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: generate_n[T](xs: &mut $list[T], count: uint64, gen: $fn() -> T) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: T val <- gen();
+        $if (i < xs.len()) {
+            xs[i] <- val;
+        } $else {
+            xs.push(val);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret i;
+}
+
+$fn: stl_transform[T, U](src: &$list[T], op: $fn(T) -> U) -> $list[U] {
+    $var: $list[U] out <- [];
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(op(src[i]));
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: transform[T, U](src: &$list[T], op: $fn(T) -> U) -> $list[U] {
+    $ret stl_transform[T, U](src, op);
+}
+
+$fn: replace_val[T](xs: &mut $list[T], old_val: T, new_val: T) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 hits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (xs[i] == old_val) {
+            xs[i] <- new_val;
+            hits <- hits + 1;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret hits;
+}
+
+$fn: replace_if[T](xs: &mut $list[T], pred: $fn(T) -> bool, new_val: T) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 hits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pred(xs[i])) {
+            xs[i] <- new_val;
+            hits <- hits + 1;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret hits;
+}
+
+$fn: replace_copy[T](src: &$list[T], old_val: T, new_val: T) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (src[i] == old_val) {
+            out.push(new_val);
+        } $else {
+            out.push(src[i]);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: swap_ranges[T](a: &mut $list[T], b: &mut $list[T], count: uint64) -> Result[uint64, AlgoError] {
+    $if (count > a.len() || count > b.len()) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: T tmp <- a[i];
+        a[i] <- b[i];
+        b[i] <- tmp;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint64, AlgoError]::Ok(count);
+}
+
+$fn: iter_swap[T](xs: &mut $list[T], i: uint64, j: uint64) -> Result[void, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (i >= n || j >= n) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $if (i != j) {
+        $var: T tmp <- xs[i];
+        xs[i] <- xs[j];
+        xs[j] <- tmp;
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+$fn: stl_reverse[T](xs: &mut $list[T]) -> void {
+    _mod_reverse_slice[T](xs, 0, xs.len());
+}
+
+$fn: reverse_copy[T](src: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- src.len();
+    $var: uint64 iters <- 0;
+    $while (i > 0) {
+        i <- i - 1;
+        out.push(src[i]);
+        iters <- iters + 1;
+        $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: remove_val[T](xs: &mut $list[T], val: T) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 w <- 0;
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        $if (xs[r] != val) {
+            $if (w != r) {
+                xs[w] <- xs[r];
+            }
+            w <- w + 1;
+        }
+        r <- r + 1;
+        $if ((r % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret w;
+}
+
+$fn: remove_if[T](xs: &mut $list[T], pred: $fn(T) -> bool) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $var: uint64 w <- 0;
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        $if (!pred(xs[r])) {
+            $if (w != r) {
+                xs[w] <- xs[r];
+            }
+            w <- w + 1;
+        }
+        r <- r + 1;
+        $if ((r % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret w;
+}
+
+$fn: remove_copy[T](src: &$list[T], val: T) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (src[i] != val) {
+            out.push(src[i]);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: stl_unique[T](xs: &mut $list[T]) -> uint64 {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) {
+        $ret n;
+    }
+    $var: uint64 w <- 1;
+    $var: uint64 r <- 1;
+    $while (r < n) {
+        $if (xs[r] != xs[w - 1]) {
+            $if (w != r) {
+                xs[w] <- xs[r];
+            }
+            w <- w + 1;
+        }
+        r <- r + 1;
+        $if ((r % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret w;
+}
+
+$fn: unique_copy[T](src: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 n <- src.len();
+    $if (n == 0) { $ret out; }
+    out.push(src[0]);
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (src[i] != src[i - 1]) {
+            out.push(src[i]);
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: rotate[T](xs: &mut $list[T], middle: uint64) -> Result[uint64, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (middle > n) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $if (middle == 0 || middle == n) {
+        $ret Result[uint64, AlgoError]::Ok(0);
+    }
+    # Three-reversal rotation: [0..middle) [middle..n) -> [middle..n) [0..middle)
+    _mod_reverse_slice[T](xs, 0, middle);
+    _mod_reverse_slice[T](xs, middle, n);
+    _mod_reverse_slice[T](xs, 0, n);
+    $ret Result[uint64, AlgoError]::Ok(n - middle);
+}
+
+$fn: rotate_copy[T](src: &$list[T], middle: uint64) -> Result[$list[T], AlgoError] {
+    $var: uint64 n <- src.len();
+    $if (middle > n) {
+        $ret Result[$list[T], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: $list[T] out <- [];
+    $var: uint64 i <- middle;
+    $while (i < n) {
+        out.push(src[i]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: uint64 j <- 0;
+    $while (j < middle) {
+        out.push(src[j]);
+        j <- j + 1;
+        $if ((j % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[T], AlgoError]::Ok(out);
+}
+
+$fn: shift_left[T](xs: &mut $list[T], n: uint64) -> uint64 {
+    $var: uint64 len <- xs.len();
+    $if (n == 0) { $ret len; }
+    $if (n >= len) { $ret 0; }
+    $var: uint64 new_len <- len - n;
+    $var: uint64 i <- 0;
+    $while (i < new_len) {
+        xs[i] <- xs[i + n];
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret new_len;
+}
+
+$fn: shift_right[T](xs: &mut $list[T], n: uint64) -> uint64 {
+    $var: uint64 len <- xs.len();
+    $if (n == 0) { $ret 0; }
+    $if (n >= len) { $ret len; }
+    $var: uint64 i <- len;
+    $var: uint64 iters <- 0;
+    $while (i > n) {
+        i <- i - 1;
+        xs[i] <- xs[i - n];
+        iters <- iters + 1;
+        $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret n;
+}
+
+$fn: stl_shuffle[T](xs: &mut $list[T], rng: &mut AlgoRng) -> void {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret; }
+    $var: uint64 i <- n - 1;
+    $while (i > 0) {
+        $var: uint64 j <- rng.range_u64(i + 1);
+        $if (i != j) {
+            $var: T tmp <- xs[i];
+            xs[i] <- xs[j];
+            xs[j] <- tmp;
+        }
+        i <- i - 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+    }
+}
+
+$fn: stl_sample[T](src: &$list[T], k: uint64, rng: &mut AlgoRng) -> $list[T] {
+    # Selection sampling preserving relative order in O(n)
+    $var: uint64 n <- src.len();
+    $var: uint64 target <- algo_min_u64(k, n);
+    $var: $list[T] out <- [];
+    $if (target == 0) { $ret out; }
+    $var: uint64 rem_need <- target;
+    $var: uint64 rem_avail <- n;
+    $var: uint64 i <- 0;
+    $while (i < n && rem_need > 0) {
+        $var: uint64 pick <- rng.range_u64(rem_avail);
+        $if (pick < rem_need) {
+            out.push(src[i]);
+            rem_need <- rem_need - 1;
+        }
+        rem_avail <- rem_avail - 1;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: stl_next_permutation[T](xs: &mut $list[T]) -> bool {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret false; }
+    $var: uint64 i <- n - 1;
+    $while (i > 0 && !(xs[i - 1] < xs[i])) {
+        i <- i - 1;
+    }
+    $if (i == 0) {
+        _mod_reverse_slice[T](xs, 0, n);
+        $ret false;
+    }
+    $var: uint64 pivot <- i - 1;
+    $var: uint64 j <- n - 1;
+    $while (!(xs[pivot] < xs[j])) {
+        j <- j - 1;
+    }
+    $var: T tmp <- xs[pivot];
+    xs[pivot] <- xs[j];
+    xs[j] <- tmp;
+    _mod_reverse_slice[T](xs, i, n);
+    $ret true;
+}
+
+$fn: stl_prev_permutation[T](xs: &mut $list[T]) -> bool {
+    $var: uint64 n <- xs.len();
+    $if (n <= 1) { $ret false; }
+    $var: uint64 i <- n - 1;
+    $while (i > 0 && !(xs[i] < xs[i - 1])) {
+        i <- i - 1;
+    }
+    $if (i == 0) {
+        _mod_reverse_slice[T](xs, 0, n);
+        $ret false;
+    }
+    $var: uint64 pivot <- i - 1;
+    $var: uint64 j <- n - 1;
+    $while (!(xs[j] < xs[pivot])) {
+        j <- j - 1;
+    }
+    $var: T tmp <- xs[pivot];
+    xs[pivot] <- xs[j];
+    xs[j] <- tmp;
+    _mod_reverse_slice[T](xs, i, n);
+    $ret true;
+}
+
+$fn: is_permutation[T](a: &$list[T], b: &$list[T]) -> bool {
+    $var: uint64 n <- a.len();
+    $if (n != b.len()) { $ret false; }
+    $var: uint64 prefix <- 0;
+    $while (prefix < n && a[prefix] == b[prefix]) {
+        prefix <- prefix + 1;
+    }
+    $if (prefix == n) { $ret true; }
+    $var: uint64 i <- prefix;
+    $while (i < n) {
+        $var: T elem <- a[i];
+        $var: bool seen <- false;
+        $var: uint64 p <- prefix;
+        $while (p < i) {
+            $if (a[p] == elem) {
+                seen <- true;
+                $break;
+            }
+            p <- p + 1;
+        }
+        $if (!seen) {
+            $var: uint64 cnt_a <- 1;
+            $var: uint64 k <- i + 1;
+            $while (k < n) {
+                $if (a[k] == elem) { cnt_a <- cnt_a + 1; }
+                k <- k + 1;
+            }
+            $var: uint64 cnt_b <- 0;
+            $var: uint64 m <- prefix;
+            $while (m < n) {
+                $if (b[m] == elem) { cnt_b <- cnt_b + 1; }
+                m <- m + 1;
+            }
+            $if (cnt_a != cnt_b) {
+                $ret false;
+            }
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret true;
+}
+
+$fn: _mod_is_gt3(x: int64) -> bool { $ret x > 3; }
+$fn: _mod_double_i64(x: int64) -> int64 { $ret x * 2; }
+$fn: _mod_gen_const7() -> int64 { $ret 7; }
+
+$fn: stl_algo_modifying_smoke_test() -> bool {
+    $var: $list[int64] src <- [1, 2, 3, 4, 5];
+    $var: $list[int64] c1 <- stl_copy[int64](&src);
+    $var: $list[int64] c2 <- copy_if[int64](&src, _mod_is_gt3);
+    $var: $list[int64] c3 <- copy_n[int64](&src, 3);
+    $var: $list[int64] tr1 <- stl_transform[int64, int64](&src, _mod_double_i64);
+    $var: $list[int64] tr2 <- transform[int64, int64](&src, _mod_double_i64);
+
+    $var: bool ok <- (c1.len() == 5) && (c2.len() == 2) && (c2[0] == 4) && (c3.len() == 3)
+        && (tr1[4] == 10) && (tr2[2] == 6);
+
+    $var: $list[int64] rot <- [10, 20, 30, 40, 50];
+    $match: rotate[int64](&mut rot, 2) {
+        Result[uint64, AlgoError]::Ok(idx0) => { ok <- ok && (idx0 == 3) && (rot[0] == 30) && (rot[4] == 20); },
+        Result[uint64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: rotate_copy[int64](&src, 2) {
+        Result[$list[int64], AlgoError]::Ok(rc) => { ok <- ok && (rc[0] == 3) && (rc[4] == 2); },
+        Result[$list[int64], AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $var: $list[int64] rev <- reverse_copy[int64](&src);
+    ok <- ok && (rev[0] == 5) && (rev[4] == 1);
+    stl_reverse[int64](&mut rev);
+    ok <- ok && (rev[0] == 1) && (rev[4] == 5);
+
+    $var: $list[int64] bw <- [1, 2, 3, 0, 0];
+    $match: copy_backward[int64](&mut bw, 0, 3, 5) {
+        Result[uint64, AlgoError]::Ok(st) => { ok <- ok && (st == 2) && (bw[2] == 1) && (bw[4] == 3); },
+        Result[uint64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: move_backward[int64](&mut bw, 2, 4, 5) {
+        Result[uint64, AlgoError]::Ok(st2) => { ok <- ok && (st2 == 3) && (bw[4] == 2); },
+        Result[uint64, AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $var: $list[int64] dst_mv <- [];
+    $match: move_range[int64](&src, 1, 4, &mut dst_mv, 0) {
+        Result[uint64, AlgoError]::Ok(end_p) => { ok <- ok && (end_p == 3) && (dst_mv[0] == 2) && (dst_mv[2] == 4); },
+        Result[uint64, AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $var: $list[int64] dups <- [1, 1, 2, 2, 2, 3, 1];
+    $var: uint64 ulen <- stl_unique[int64](&mut dups);
+    $var: $list[int64] uc <- unique_copy[int64](&src);
+    $var: uint64 rlen <- remove_val[int64](&mut dups, 2);
+    ok <- ok && (ulen == 4) && (uc.len() == 5) && (rlen == 6);
+
+    $var: $list[int64] rm_src <- [1, 2, 2, 3];
+    $var: $list[int64] rmc <- remove_copy[int64](&rm_src, 2);
+    $var: $list[int64] rpc <- replace_copy[int64](&rm_src, 2, 9);
+    ok <- ok && (rmc.len() == 2) && (rpc[1] == 9);
+    ok <- ok && (replace_val[int64](&mut rm_src, 2, 8) == 2);
+    ok <- ok && (replace_if[int64](&mut rm_src, _mod_is_gt3, 5) == 2);
+
+    $var: $list[int64] gen_buf <- [0, 0, 0];
+    generate[int64](&mut gen_buf, _mod_gen_const7);
+    ok <- ok && (gen_buf[2] == 7);
+    ok <- ok && (generate_n[int64](&mut gen_buf, 4, _mod_gen_const7) == 4) && (gen_buf.len() == 4);
+    stl_fill[int64](&mut gen_buf, 3);
+    ok <- ok && (fill_n[int64](&mut gen_buf, 2, 9) == 2) && (gen_buf[0] == 9) && (gen_buf[2] == 3);
+
+    $var: $list[int64] sa <- [1, 2, 3];
+    $var: $list[int64] sb <- [4, 5, 6];
+    $match: swap_ranges[int64](&mut sa, &mut sb, 2) {
+        Result[uint64, AlgoError]::Ok(cnt) => { ok <- ok && (cnt == 2) && (sa[0] == 4) && (sb[1] == 2); },
+        Result[uint64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: iter_swap[int64](&mut sa, 0, 2) {
+        Result[void, AlgoError]::Ok(_) => { ok <- ok && (sa[0] == 3) && (sa[2] == 4); },
+        Result[void, AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $var: $list[int64] shl <- [10, 20, 30, 40];
+    $var: uint64 sl_end <- shift_left[int64](&mut shl, 2);
+    ok <- ok && (sl_end == 2) && (shl[0] == 30) && (shl[1] == 40);
+    $var: $list[int64] shr <- [10, 20, 30, 40];
+    $var: uint64 sr_start <- shift_right[int64](&mut shr, 2);
+    ok <- ok && (sr_start == 2) && (shr[2] == 10) && (shr[3] == 20);
+
+    $var: $list[int64] perm <- [1, 2, 3];
+    $var: $list[int64] perm_b <- [3, 1, 2];
+    ok <- ok && is_permutation[int64](&perm, &perm_b);
+    ok <- ok && stl_next_permutation[int64](&mut perm) && (perm[1] == 3) && (perm[2] == 2);
+    ok <- ok && stl_prev_permutation[int64](&mut perm) && (perm[1] == 2) && (perm[2] == 3);
+
+    $var: AlgoRng rng <- AlgoRng::new(12345);
+    $var: $list[int64] shuf <- [1, 2, 3, 4, 5, 6];
+    stl_shuffle[int64](&mut shuf, &mut rng);
+    $var: $list[int64] samp <- stl_sample[int64](&src, 3, &mut rng);
+    ok <- ok && is_permutation[int64](&shuf, &[1, 2, 3, 4, 5, 6]) && (samp.len() == 3);
+
+    $var: $list[int64] rmf <- [1, 2, 5, 6];
+    ok <- ok && (remove_if[int64](&mut rmf, _mod_is_gt3) == 2);
+    $ret ok;
+}
+
+$export: $all;

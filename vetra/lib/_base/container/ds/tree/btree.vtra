@@ -1,0 +1,1464 @@
+$lang: 6;
+# ============================================================================
+# VETRA MULTI-WAY TREES: B-TREE, B+ TREE, B* TREE, 2-3 TREE & 2-3-4 TREE
+# Path: vetra/lib/_base/container/ds/tree/btree.vtra
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL MULTI-WAY NODE STRUCTS
+# ============================================================================
+
+$struct: _BtPageNode[K, V] {
+    $list[K]      keys;
+    $list[V]      vals;
+    $list[uint64] children;
+    bool          is_leaf;
+}
+
+$struct: _BpNode[K, V] {
+    $list[K]      keys;
+    $list[V]      vals;
+    $list[uint64] children;
+    bool          is_leaf;
+    uint64        next_leaf;
+    uint64        prev_leaf;
+}
+
+$struct: _BsNode[K, V] {
+    $list[K]      keys;
+    $list[V]      vals;
+    $list[uint64] children;
+    bool          is_leaf;
+}
+
+$struct: _T23Node[K, V] {
+    $list[K]      keys;
+    $list[V]      vals;
+    $list[uint64] children;
+    bool          is_leaf;
+}
+
+$struct: _T234Node[K, V] {
+    $list[K]      keys;
+    $list[V]      vals;
+    $list[uint64] children;
+    bool          is_leaf;
+}
+
+# ============================================================================
+# SECTION 2: BTree[K, V, B] (CLRS Split/Merge Delete + Range Query)
+# ============================================================================
+
+$struct: BTree[K, V, B] {
+    $list[_BtPageNode[K, V]] nodes;
+    uint64                   root;
+    uint64                   min_deg;
+    uint64                   size_len;
+}
+
+$impl: BTree[K, V, B] {
+    $fn: new(min_degree: uint64 = 3) -> BTree[K, V, B] {
+        $var: uint64 t <- min_degree;
+        $if (t < 2) { t <- 2; }
+        $var: BTree[K, V, B] bt <- BTree[K, V, B] {
+            nodes: [],
+            root: 0,
+            min_deg: t,
+            size_len: 0
+        };
+        bt.nodes.push(_BtPageNode[K, V] {
+            keys: [], vals: [], children: [], is_leaf: true
+        });
+        $ret bt;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _alloc_page(leaf: bool) -> uint64 {
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_BtPageNode[K, V] {
+            keys: [], vals: [], children: [], is_leaf: leaf
+        });
+        $ret idx;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 cur <- $cslf.root;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $while (i < n && key > $cslf.nodes[cur].keys[i]) {
+                i <- i + 1;
+            }
+            $if (i < n && key == $cslf.nodes[cur].keys[i]) {
+                $ret Option[V]::Some($cslf.nodes[cur].vals[i]);
+            }
+            $if ($cslf.nodes[cur].is_leaf) {
+                $ret Option[V]::None;
+            }
+            cur <- $cslf.nodes[cur].children[i];
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: _split_child(parent_idx: uint64, child_pos: uint64) -> void {
+        $var: uint64 t <- $cslf.min_deg;
+        $var: uint64 y <- $cslf.nodes[parent_idx].children[child_pos];
+        $var: uint64 z <- $cslf._alloc_page($cslf.nodes[y].is_leaf);
+
+        $var: K mid_k <- $cslf.nodes[y].keys[t - 1];
+        $var: V mid_v <- $cslf.nodes[y].vals[t - 1];
+
+        # Copy upper t - 1 keys/vals from y to z
+        $var: uint64 j <- 0;
+        $while (j < t - 1) {
+            $cslf.nodes[z].keys.push($cslf.nodes[y].keys[t + j]);
+            $cslf.nodes[z].vals.push($cslf.nodes[y].vals[t + j]);
+            j <- j + 1;
+        }
+        $if (!$cslf.nodes[y].is_leaf) {
+            j <- 0;
+            $while (j < t) {
+                $cslf.nodes[z].children.push($cslf.nodes[y].children[t + j]);
+                j <- j + 1;
+            }
+        }
+        # Shrink y down to t - 1 keys
+        $var: $list[K] new_yk <- [];
+        $var: $list[V] new_yv <- [];
+        j <- 0;
+        $while (j < t - 1) {
+            new_yk.push($cslf.nodes[y].keys[j]);
+            new_yv.push($cslf.nodes[y].vals[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[y].keys <- new_yk;
+        $cslf.nodes[y].vals <- new_yv;
+        $if (!$cslf.nodes[y].is_leaf) {
+            $var: $list[uint64] new_yc <- [];
+            j <- 0;
+            $while (j < t) {
+                new_yc.push($cslf.nodes[y].children[j]);
+                j <- j + 1;
+            }
+            $cslf.nodes[y].children <- new_yc;
+        }
+
+        # Insert z into parent_idx.children at child_pos + 1 and mid into keys/vals at child_pos
+        $var: $list[K] pk <- [];
+        $var: $list[V] pv <- [];
+        $var: $list[uint64] pc <- [];
+        $var: uint64 pn <- $cslf.nodes[parent_idx].keys.len();
+        j <- 0;
+        $while (j < child_pos) {
+            pk.push($cslf.nodes[parent_idx].keys[j]);
+            pv.push($cslf.nodes[parent_idx].vals[j]);
+            j <- j + 1;
+        }
+        pk.push(mid_k);
+        pv.push(mid_v);
+        $while (j < pn) {
+            pk.push($cslf.nodes[parent_idx].keys[j]);
+            pv.push($cslf.nodes[parent_idx].vals[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[parent_idx].keys <- pk;
+        $cslf.nodes[parent_idx].vals <- pv;
+
+        j <- 0;
+        $while (j <= child_pos) {
+            pc.push($cslf.nodes[parent_idx].children[j]);
+            j <- j + 1;
+        }
+        pc.push(z);
+        $while (j < $cslf.nodes[parent_idx].children.len()) {
+            pc.push($cslf.nodes[parent_idx].children[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[parent_idx].children <- pc;
+    }
+
+    $mtd: _try_update(idx: uint64, key: K, val: V) -> Option[V] {
+        $var: uint64 cur <- idx;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $while (i < n && key > $cslf.nodes[cur].keys[i]) {
+                i <- i + 1;
+            }
+            $if (i < n && key == $cslf.nodes[cur].keys[i]) {
+                $var: V old <- $cslf.nodes[cur].vals[i];
+                $cslf.nodes[cur].vals[i] <- val;
+                $ret Option[V]::Some(old);
+            }
+            $if ($cslf.nodes[cur].is_leaf) { $ret Option[V]::None; }
+            cur <- $cslf.nodes[cur].children[i];
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: _insert_nonfull(idx: uint64, key: K, val: V) -> void {
+        $var: uint64 cur <- idx;
+        $while (true) {
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $if ($cslf.nodes[cur].is_leaf) {
+                $var: $list[K] nk <- [];
+                $var: $list[V] nv <- [];
+                $var: uint64 i <- 0;
+                $var: bool placed <- false;
+                $while (i < n) {
+                    $if (!placed && key < $cslf.nodes[cur].keys[i]) {
+                        nk.push(key);
+                        nv.push(val);
+                        placed <- true;
+                    }
+                    nk.push($cslf.nodes[cur].keys[i]);
+                    nv.push($cslf.nodes[cur].vals[i]);
+                    i <- i + 1;
+                }
+                $if (!placed) {
+                    nk.push(key);
+                    nv.push(val);
+                }
+                $cslf.nodes[cur].keys <- nk;
+                $cslf.nodes[cur].vals <- nv;
+                $cslf.size_len <- $cslf.size_len + 1;
+                $ret;
+            }
+            $var: uint64 pos <- n;
+            $while (pos > 0 && key < $cslf.nodes[cur].keys[pos - 1]) {
+                pos <- pos - 1;
+            }
+            $var: uint64 child <- $cslf.nodes[cur].children[pos];
+            $if ($cslf.nodes[child].keys.len() == (2 * $cslf.min_deg - 1)) {
+                $cslf._split_child(cur, pos);
+                $if (key > $cslf.nodes[cur].keys[pos]) {
+                    pos <- pos + 1;
+                }
+            }
+            cur <- $cslf.nodes[cur].children[pos];
+        }
+    }
+
+    $mtd: insert(key: K, val: V) -> Option[V] {
+        $var: Option[V] prev <- $cslf._try_update($cslf.root, key, val);
+        $match: prev {
+            Option[V]::Some(v) => { $ret Option[V]::Some(v); },
+            Option[V]::None => {}
+        }
+        $var: uint64 r <- $cslf.root;
+        $if ($cslf.nodes[r].keys.len() == (2 * $cslf.min_deg - 1)) {
+            $var: uint64 s <- $cslf._alloc_page(false);
+            $cslf.root <- s;
+            $cslf.nodes[s].children.push(r);
+            $cslf._split_child(s, 0);
+            $cslf._insert_nonfull(s, key, val);
+        } $else {
+            $cslf._insert_nonfull(r, key, val);
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: _merge_children(idx: uint64, pos: uint64) -> void {
+        $var: uint64 left_c <- $cslf.nodes[idx].children[pos];
+        $var: uint64 right_c <- $cslf.nodes[idx].children[pos + 1];
+        $cslf.nodes[left_c].keys.push($cslf.nodes[idx].keys[pos]);
+        $cslf.nodes[left_c].vals.push($cslf.nodes[idx].vals[pos]);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[right_c].keys.len()) {
+            $cslf.nodes[left_c].keys.push($cslf.nodes[right_c].keys[i]);
+            $cslf.nodes[left_c].vals.push($cslf.nodes[right_c].vals[i]);
+            i <- i + 1;
+        }
+        $if (!$cslf.nodes[left_c].is_leaf) {
+            i <- 0;
+            $while (i < $cslf.nodes[right_c].children.len()) {
+                $cslf.nodes[left_c].children.push($cslf.nodes[right_c].children[i]);
+                i <- i + 1;
+            }
+        }
+        # Remove key[pos] and child[pos + 1] from idx
+        $var: $list[K] nk <- [];
+        $var: $list[V] nv <- [];
+        $var: $list[uint64] nc <- [];
+        i <- 0;
+        $while (i < $cslf.nodes[idx].keys.len()) {
+            $if (i != pos) {
+                nk.push($cslf.nodes[idx].keys[i]);
+                nv.push($cslf.nodes[idx].vals[i]);
+            }
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < $cslf.nodes[idx].children.len()) {
+            $if (i != pos + 1) {
+                nc.push($cslf.nodes[idx].children[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.nodes[idx].keys <- nk;
+        $cslf.nodes[idx].vals <- nv;
+        $cslf.nodes[idx].children <- nc;
+    }
+
+    $mtd: _borrow_from_prev(idx: uint64, pos: uint64) -> void {
+        $var: uint64 child <- $cslf.nodes[idx].children[pos];
+        $var: uint64 sib <- $cslf.nodes[idx].children[pos - 1];
+        $var: $list[K] nk <- [$cslf.nodes[idx].keys[pos - 1]];
+        $var: $list[V] nv <- [$cslf.nodes[idx].vals[pos - 1]];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[child].keys.len()) {
+            nk.push($cslf.nodes[child].keys[i]);
+            nv.push($cslf.nodes[child].vals[i]);
+            i <- i + 1;
+        }
+        $cslf.nodes[child].keys <- nk;
+        $cslf.nodes[child].vals <- nv;
+
+        $var: uint64 slast <- $cslf.nodes[sib].keys.len() - 1;
+        $cslf.nodes[idx].keys[pos - 1] <- $cslf.nodes[sib].keys[slast];
+        $cslf.nodes[idx].vals[pos - 1] <- $cslf.nodes[sib].vals[slast];
+        $cslf.nodes[sib].keys.pop();
+        $cslf.nodes[sib].vals.pop();
+
+        $if (!$cslf.nodes[child].is_leaf) {
+            $var: uint64 moved_c <- $cslf.nodes[sib].children[$cslf.nodes[sib].children.len() - 1];
+            $cslf.nodes[sib].children.pop();
+            $var: $list[uint64] nc <- [moved_c];
+            i <- 0;
+            $while (i < $cslf.nodes[child].children.len()) {
+                nc.push($cslf.nodes[child].children[i]);
+                i <- i + 1;
+            }
+            $cslf.nodes[child].children <- nc;
+        }
+    }
+
+    $mtd: _borrow_from_next(idx: uint64, pos: uint64) -> void {
+        $var: uint64 child <- $cslf.nodes[idx].children[pos];
+        $var: uint64 sib <- $cslf.nodes[idx].children[pos + 1];
+        $cslf.nodes[child].keys.push($cslf.nodes[idx].keys[pos]);
+        $cslf.nodes[child].vals.push($cslf.nodes[idx].vals[pos]);
+        $cslf.nodes[idx].keys[pos] <- $cslf.nodes[sib].keys[0];
+        $cslf.nodes[idx].vals[pos] <- $cslf.nodes[sib].vals[0];
+
+        $var: $list[K] sk <- [];
+        $var: $list[V] sv <- [];
+        $var: uint64 i <- 1;
+        $while (i < $cslf.nodes[sib].keys.len()) {
+            sk.push($cslf.nodes[sib].keys[i]);
+            sv.push($cslf.nodes[sib].vals[i]);
+            i <- i + 1;
+        }
+        $cslf.nodes[sib].keys <- sk;
+        $cslf.nodes[sib].vals <- sv;
+
+        $if (!$cslf.nodes[child].is_leaf) {
+            $cslf.nodes[child].children.push($cslf.nodes[sib].children[0]);
+            $var: $list[uint64] sc <- [];
+            i <- 1;
+            $while (i < $cslf.nodes[sib].children.len()) {
+                sc.push($cslf.nodes[sib].children[i]);
+                i <- i + 1;
+            }
+            $cslf.nodes[sib].children <- sc;
+        }
+    }
+
+    $mtd: _fill_child(idx: uint64, pos: uint64) -> void {
+        $var: uint64 t <- $cslf.min_deg;
+        $if (pos > 0 && $cslf.nodes[$cslf.nodes[idx].children[pos - 1]].keys.len() >= t) {
+            $cslf._borrow_from_prev(idx, pos);
+            $ret;
+        }
+        $if (pos < $cslf.nodes[idx].keys.len() && $cslf.nodes[$cslf.nodes[idx].children[pos + 1]].keys.len() >= t) {
+            $cslf._borrow_from_next(idx, pos);
+            $ret;
+        }
+        $if (pos < $cslf.nodes[idx].keys.len()) {
+            $cslf._merge_children(idx, pos);
+        } $else {
+            $cslf._merge_children(idx, pos - 1);
+        }
+    }
+
+    $mtd: _remove_at(idx: uint64, key: K) -> Option[V] {
+        $var: uint64 t <- $cslf.min_deg;
+        $var: uint64 pos <- 0;
+        $var: uint64 n <- $cslf.nodes[idx].keys.len();
+        $while (pos < n && $cslf.nodes[idx].keys[pos] < key) {
+            pos <- pos + 1;
+        }
+        $if (pos < n && $cslf.nodes[idx].keys[pos] == key) {
+            $var: V out_val <- $cslf.nodes[idx].vals[pos];
+            $if ($cslf.nodes[idx].is_leaf) {
+                $var: $list[K] nk <- [];
+                $var: $list[V] nv <- [];
+                $var: uint64 i <- 0;
+                $while (i < n) {
+                    $if (i != pos) {
+                        nk.push($cslf.nodes[idx].keys[i]);
+                        nv.push($cslf.nodes[idx].vals[i]);
+                    }
+                    i <- i + 1;
+                }
+                $cslf.nodes[idx].keys <- nk;
+                $cslf.nodes[idx].vals <- nv;
+                $ret Option[V]::Some(out_val);
+            }
+            $var: uint64 lc <- $cslf.nodes[idx].children[pos];
+            $var: uint64 rc <- $cslf.nodes[idx].children[pos + 1];
+            $if ($cslf.nodes[lc].keys.len() >= t) {
+                $var: uint64 cur <- lc;
+                $while (!$cslf.nodes[cur].is_leaf) {
+                    cur <- $cslf.nodes[cur].children[$cslf.nodes[cur].children.len() - 1];
+                }
+                $var: K pk <- $cslf.nodes[cur].keys[$cslf.nodes[cur].keys.len() - 1];
+                $var: V pv <- $cslf.nodes[cur].vals[$cslf.nodes[cur].vals.len() - 1];
+                $cslf.nodes[idx].keys[pos] <- pk;
+                $cslf.nodes[idx].vals[pos] <- pv;
+                $cslf._remove_at(lc, pk);
+                $ret Option[V]::Some(out_val);
+            }
+            $if ($cslf.nodes[rc].keys.len() >= t) {
+                $var: uint64 cur <- rc;
+                $while (!$cslf.nodes[cur].is_leaf) {
+                    cur <- $cslf.nodes[cur].children[0];
+                }
+                $var: K sk <- $cslf.nodes[cur].keys[0];
+                $var: V sv <- $cslf.nodes[cur].vals[0];
+                $cslf.nodes[idx].keys[pos] <- sk;
+                $cslf.nodes[idx].vals[pos] <- sv;
+                $cslf._remove_at(rc, sk);
+                $ret Option[V]::Some(out_val);
+            }
+            $cslf._merge_children(idx, pos);
+            $ret $cslf._remove_at(lc, key);
+        }
+        $if ($cslf.nodes[idx].is_leaf) {
+            $ret Option[V]::None;
+        }
+        $var: bool is_last <- pos == n;
+        $if ($cslf.nodes[$cslf.nodes[idx].children[pos]].keys.len() < t) {
+            $cslf._fill_child(idx, pos);
+        }
+        $if (is_last && pos > $cslf.nodes[idx].keys.len()) {
+            $ret $cslf._remove_at($cslf.nodes[idx].children[pos - 1], key);
+        }
+        $ret $cslf._remove_at($cslf.nodes[idx].children[pos], key);
+    }
+
+    $mtd: remove(key: K) -> Option[V] {
+        $var: Option[V] res <- $cslf._remove_at($cslf.root, key);
+        $match: res {
+            Option[V]::Some(_) => {
+                $cslf.size_len <- $cslf.size_len - 1;
+                $if ($cslf.nodes[$cslf.root].keys.len() == 0 && !$cslf.nodes[$cslf.root].is_leaf) {
+                    $cslf.root <- $cslf.nodes[$cslf.root].children[0];
+                }
+            },
+            Option[V]::None => {}
+        }
+        $ret res;
+    }
+
+    $mtd: _range_walk(idx: uint64, lo: K, hi: K, out: &$list[V]) -> void {
+        $var: uint64 n <- $cslf.nodes[idx].keys.len();
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (!$cslf.nodes[idx].is_leaf && $cslf.nodes[idx].keys[i] >= lo) {
+                $cslf._range_walk($cslf.nodes[idx].children[i], lo, hi, out);
+            }
+            $if ($cslf.nodes[idx].keys[i] >= lo && $cslf.nodes[idx].keys[i] <= hi) {
+                out.push($cslf.nodes[idx].vals[i]);
+            }
+            $if ($cslf.nodes[idx].keys[i] > hi) { $ret; }
+            i <- i + 1;
+        }
+        $if (!$cslf.nodes[idx].is_leaf) {
+            $cslf._range_walk($cslf.nodes[idx].children[n], lo, hi, out);
+        }
+    }
+
+    $mtd: range_query(lo: K, hi: K) -> $list[V] {
+        $var: $list[V] out <- [];
+        $if ($cslf.size_len == 0 || lo > hi) { $ret out; }
+        $cslf._range_walk($cslf.root, lo, hi, &out);
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 3: BPlusTree[K, V, B] (Routing Keys + Linked Leaf Chain Scan)
+# ============================================================================
+
+$struct: _BpSplitRes[K] {
+    bool   did_split;
+    K      sep_key;
+    uint64 right_idx;
+}
+
+$struct: BPlusTree[K, V, B] {
+    $list[_BpNode[K, V]] nodes;
+    uint64               root;
+    uint64               first_leaf;
+    uint64               order;
+    uint64               size_len;
+}
+
+$impl: BPlusTree[K, V, B] {
+    $fn: new(order_m: uint64 = 4) -> BPlusTree[K, V, B] {
+        $var: uint64 m <- order_m;
+        $if (m < 3) { m <- 3; }
+        $var: BPlusTree[K, V, B] bp <- BPlusTree[K, V, B] {
+            nodes: [],
+            root: 0,
+            first_leaf: 0,
+            order: m,
+            size_len: 0
+        };
+        bp.nodes.push(_BpNode[K, V] {
+            keys: [], vals: [], children: [], is_leaf: true, next_leaf: DSA_NIL_U64, prev_leaf: DSA_NIL_U64
+        });
+        $ret bp;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _alloc_node(leaf: bool) -> uint64 {
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_BpNode[K, V] {
+            keys: [], vals: [], children: [], is_leaf: leaf, next_leaf: DSA_NIL_U64, prev_leaf: DSA_NIL_U64
+        });
+        $ret idx;
+    }
+
+    $mtd: _find_leaf(key: K) -> uint64 {
+        $var: uint64 cur <- $cslf.root;
+        $while (!$cslf.nodes[cur].is_leaf) {
+            $var: uint64 i <- 0;
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $while (i < n && key >= $cslf.nodes[cur].keys[i]) {
+                i <- i + 1;
+            }
+            cur <- $cslf.nodes[cur].children[i];
+        }
+        $ret cur;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 leaf <- $cslf._find_leaf(key);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[leaf].keys.len()) {
+            $if ($cslf.nodes[leaf].keys[i] == key) {
+                $ret Option[V]::Some($cslf.nodes[leaf].vals[i]);
+            }
+            i <- i + 1;
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: _insert_rec(cur: uint64, key: K, val: V, out_prev: &Option[V]) -> _BpSplitRes[K] {
+        $if ($cslf.nodes[cur].is_leaf) {
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $var: uint64 i <- 0;
+            $while (i < n && $cslf.nodes[cur].keys[i] < key) {
+                i <- i + 1;
+            }
+            $if (i < n && $cslf.nodes[cur].keys[i] == key) {
+                out_prev <- Option[V]::Some($cslf.nodes[cur].vals[i]);
+                $cslf.nodes[cur].vals[i] <- val;
+                $ret _BpSplitRes[K] { did_split: false, sep_key: key, right_idx: DSA_NIL_U64 };
+            }
+            $var: $list[K] nk <- [];
+            $var: $list[V] nv <- [];
+            $var: uint64 j <- 0;
+            $while (j < i) {
+                nk.push($cslf.nodes[cur].keys[j]);
+                nv.push($cslf.nodes[cur].vals[j]);
+                j <- j + 1;
+            }
+            nk.push(key);
+            nv.push(val);
+            $while (j < n) {
+                nk.push($cslf.nodes[cur].keys[j]);
+                nv.push($cslf.nodes[cur].vals[j]);
+                j <- j + 1;
+            }
+            $cslf.nodes[cur].keys <- nk;
+            $cslf.nodes[cur].vals <- nv;
+            $cslf.size_len <- $cslf.size_len + 1;
+
+            $if ($cslf.nodes[cur].keys.len() < $cslf.order) {
+                $ret _BpSplitRes[K] { did_split: false, sep_key: key, right_idx: DSA_NIL_U64 };
+            }
+
+            # Split leaf and maintain doubly-linked leaf chain
+            $var: uint64 mid <- $cslf.nodes[cur].keys.len() / 2;
+            $var: uint64 rleaf <- $cslf._alloc_node(true);
+            $var: $list[K] lk <- [];
+            $var: $list[V] lv <- [];
+            j <- 0;
+            $while (j < mid) {
+                lk.push($cslf.nodes[cur].keys[j]);
+                lv.push($cslf.nodes[cur].vals[j]);
+                j <- j + 1;
+            }
+            $while (j < $cslf.nodes[cur].keys.len()) {
+                $cslf.nodes[rleaf].keys.push($cslf.nodes[cur].keys[j]);
+                $cslf.nodes[rleaf].vals.push($cslf.nodes[cur].vals[j]);
+                j <- j + 1;
+            }
+            $cslf.nodes[cur].keys <- lk;
+            $cslf.nodes[cur].vals <- lv;
+            $var: uint64 old_next <- $cslf.nodes[cur].next_leaf;
+            $cslf.nodes[rleaf].next_leaf <- old_next;
+            $cslf.nodes[rleaf].prev_leaf <- cur;
+            $cslf.nodes[cur].next_leaf <- rleaf;
+            $if (old_next != DSA_NIL_U64) {
+                $cslf.nodes[old_next].prev_leaf <- rleaf;
+            }
+            $ret _BpSplitRes[K] {
+                did_split: true,
+                sep_key: $cslf.nodes[rleaf].keys[0],
+                right_idx: rleaf
+            };
+        }
+
+        $var: uint64 pos <- 0;
+        $var: uint64 n <- $cslf.nodes[cur].keys.len();
+        $while (pos < n && key >= $cslf.nodes[cur].keys[pos]) {
+            pos <- pos + 1;
+        }
+        $var: _BpSplitRes[K] sub <- $cslf._insert_rec($cslf.nodes[cur].children[pos], key, val, out_prev);
+        $if (!sub.did_split) {
+            $ret sub;
+        }
+        # Insert sep_key at pos and right_idx at pos + 1
+        $var: $list[K] nk <- [];
+        $var: $list[uint64] nc <- [];
+        $var: uint64 j <- 0;
+        $while (j < pos) {
+            nk.push($cslf.nodes[cur].keys[j]);
+            j <- j + 1;
+        }
+        nk.push(sub.sep_key);
+        $while (j < $cslf.nodes[cur].keys.len()) {
+            nk.push($cslf.nodes[cur].keys[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[cur].keys <- nk;
+
+        j <- 0;
+        $while (j <= pos) {
+            nc.push($cslf.nodes[cur].children[j]);
+            j <- j + 1;
+        }
+        nc.push(sub.right_idx);
+        $while (j < $cslf.nodes[cur].children.len()) {
+            nc.push($cslf.nodes[cur].children[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[cur].children <- nc;
+
+        $if ($cslf.nodes[cur].keys.len() < $cslf.order) {
+            $ret _BpSplitRes[K] { did_split: false, sep_key: key, right_idx: DSA_NIL_U64 };
+        }
+        # Split internal node pushing middle key up
+        $var: uint64 mid <- $cslf.nodes[cur].keys.len() / 2;
+        $var: K up_key <- $cslf.nodes[cur].keys[mid];
+        $var: uint64 rint <- $cslf._alloc_node(false);
+        $var: $list[K] lk <- [];
+        $var: $list[uint64] lc <- [];
+        j <- 0;
+        $while (j < mid) {
+            lk.push($cslf.nodes[cur].keys[j]);
+            lc.push($cslf.nodes[cur].children[j]);
+            j <- j + 1;
+        }
+        lc.push($cslf.nodes[cur].children[mid]);
+        j <- mid + 1;
+        $while (j < $cslf.nodes[cur].keys.len()) {
+            $cslf.nodes[rint].keys.push($cslf.nodes[cur].keys[j]);
+            $cslf.nodes[rint].children.push($cslf.nodes[cur].children[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[rint].children.push($cslf.nodes[cur].children[$cslf.nodes[cur].children.len() - 1]);
+        $cslf.nodes[cur].keys <- lk;
+        $cslf.nodes[cur].children <- lc;
+        $ret _BpSplitRes[K] { did_split: true, sep_key: up_key, right_idx: rint };
+    }
+
+    $mtd: insert(key: K, val: V) -> Option[V] {
+        $var: Option[V] prev <- Option[V]::None;
+        $var: _BpSplitRes[K] res <- $cslf._insert_rec($cslf.root, key, val, &prev);
+        $if (res.did_split) {
+            $var: uint64 nr <- $cslf._alloc_node(false);
+            $cslf.nodes[nr].keys.push(res.sep_key);
+            $cslf.nodes[nr].children.push($cslf.root);
+            $cslf.nodes[nr].children.push(res.right_idx);
+            $cslf.root <- nr;
+        }
+        $ret prev;
+    }
+
+    $mtd: range_scan(lo: K, hi: K) -> $list[V] {
+        $var: $list[V] out <- [];
+        $if ($cslf.size_len == 0 || lo > hi) { $ret out; }
+        $var: uint64 leaf <- $cslf._find_leaf(lo);
+        $while (leaf != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[leaf].keys.len()) {
+                $var: K k <- $cslf.nodes[leaf].keys[i];
+                $if (k > hi) { $ret out; }
+                $if (k >= lo) {
+                    out.push($cslf.nodes[leaf].vals[i]);
+                }
+                i <- i + 1;
+            }
+            leaf <- $cslf.nodes[leaf].next_leaf;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 4: BStarTree[K, V, B] (2/3-Full Sibling Redistribution + 2-to-3 Split)
+# ============================================================================
+
+$struct: BStarTree[K, V, B] {
+    $list[_BsNode[K, V]] nodes;
+    uint64               root;
+    uint64               max_keys;
+    uint64               size_len;
+}
+
+$impl: BStarTree[K, V, B] {
+    $fn: new(order_b: uint64 = 6) -> BStarTree[K, V, B] {
+        $var: uint64 mk <- order_b;
+        $if (mk < 6) { mk <- 6; }
+        $var: BStarTree[K, V, B] bs <- BStarTree[K, V, B] {
+            nodes: [],
+            root: 0,
+            max_keys: mk,
+            size_len: 0
+        };
+        bs.nodes.push(_BsNode[K, V] { keys: [], vals: [], children: [], is_leaf: true });
+        $ret bs;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _alloc_node(leaf: bool) -> uint64 {
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_BsNode[K, V] { keys: [], vals: [], children: [], is_leaf: leaf });
+        $ret idx;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 cur <- $cslf.root;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $while (i < n && key > $cslf.nodes[cur].keys[i]) {
+                i <- i + 1;
+            }
+            $if (i < n && key == $cslf.nodes[cur].keys[i]) {
+                $ret Option[V]::Some($cslf.nodes[cur].vals[i]);
+            }
+            $if ($cslf.nodes[cur].is_leaf) { $ret Option[V]::None; }
+            cur <- $cslf.nodes[cur].children[i];
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: _redistribute_right(parent_idx: uint64, pos: uint64) -> void {
+        $var: uint64 left_c <- $cslf.nodes[parent_idx].children[pos];
+        $var: uint64 right_c <- $cslf.nodes[parent_idx].children[pos + 1];
+        $var: K sep_k <- $cslf.nodes[parent_idx].keys[pos];
+        $var: V sep_v <- $cslf.nodes[parent_idx].vals[pos];
+
+        $var: $list[K] ak <- [];
+        $var: $list[V] av <- [];
+        $var: $list[uint64] ac <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[left_c].keys.len()) {
+            ak.push($cslf.nodes[left_c].keys[i]);
+            av.push($cslf.nodes[left_c].vals[i]);
+            i <- i + 1;
+        }
+        ak.push(sep_k);
+        av.push(sep_v);
+        i <- 0;
+        $while (i < $cslf.nodes[right_c].keys.len()) {
+            ak.push($cslf.nodes[right_c].keys[i]);
+            av.push($cslf.nodes[right_c].vals[i]);
+            i <- i + 1;
+        }
+        $if (!$cslf.nodes[left_c].is_leaf) {
+            i <- 0;
+            $while (i < $cslf.nodes[left_c].children.len()) {
+                ac.push($cslf.nodes[left_c].children[i]);
+                i <- i + 1;
+            }
+            i <- 0;
+            $while (i < $cslf.nodes[right_c].children.len()) {
+                ac.push($cslf.nodes[right_c].children[i]);
+                i <- i + 1;
+            }
+        }
+
+        $var: uint64 mid <- ak.len() / 2;
+        $cslf.nodes[parent_idx].keys[pos] <- ak[mid];
+        $cslf.nodes[parent_idx].vals[pos] <- av[mid];
+
+        $var: $list[K] lk <- [];
+        $var: $list[V] lv <- [];
+        $var: $list[K] rk <- [];
+        $var: $list[V] rv <- [];
+        i <- 0;
+        $while (i < mid) {
+            lk.push(ak[i]);
+            lv.push(av[i]);
+            i <- i + 1;
+        }
+        i <- mid + 1;
+        $while (i < ak.len()) {
+            rk.push(ak[i]);
+            rv.push(av[i]);
+            i <- i + 1;
+        }
+        $cslf.nodes[left_c].keys <- lk;
+        $cslf.nodes[left_c].vals <- lv;
+        $cslf.nodes[right_c].keys <- rk;
+        $cslf.nodes[right_c].vals <- rv;
+
+        $if (!$cslf.nodes[left_c].is_leaf) {
+            $var: $list[uint64] lc <- [];
+            $var: $list[uint64] rc <- [];
+            i <- 0;
+            $while (i <= mid) {
+                lc.push(ac[i]);
+                i <- i + 1;
+            }
+            $while (i < ac.len()) {
+                rc.push(ac[i]);
+                i <- i + 1;
+            }
+            $cslf.nodes[left_c].children <- lc;
+            $cslf.nodes[right_c].children <- rc;
+        }
+    }
+
+    $mtd: _split_two_to_three(parent_idx: uint64, left_pos: uint64) -> void {
+        $var: uint64 left_c <- $cslf.nodes[parent_idx].children[left_pos];
+        $var: uint64 right_c <- $cslf.nodes[parent_idx].children[left_pos + 1];
+        $var: uint64 third_c <- $cslf._alloc_node($cslf.nodes[left_c].is_leaf);
+
+        $var: $list[K] ak <- [];
+        $var: $list[V] av <- [];
+        $var: $list[uint64] ac <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.nodes[left_c].keys.len()) {
+            ak.push($cslf.nodes[left_c].keys[i]);
+            av.push($cslf.nodes[left_c].vals[i]);
+            i <- i + 1;
+        }
+        ak.push($cslf.nodes[parent_idx].keys[left_pos]);
+        av.push($cslf.nodes[parent_idx].vals[left_pos]);
+        i <- 0;
+        $while (i < $cslf.nodes[right_c].keys.len()) {
+            ak.push($cslf.nodes[right_c].keys[i]);
+            av.push($cslf.nodes[right_c].vals[i]);
+            i <- i + 1;
+        }
+        $if (!$cslf.nodes[left_c].is_leaf) {
+            i <- 0;
+            $while (i < $cslf.nodes[left_c].children.len()) {
+                ac.push($cslf.nodes[left_c].children[i]);
+                i <- i + 1;
+            }
+            i <- 0;
+            $while (i < $cslf.nodes[right_c].children.len()) {
+                ac.push($cslf.nodes[right_c].children[i]);
+                i <- i + 1;
+            }
+        }
+
+        $var: uint64 total <- ak.len();
+        $var: uint64 cut1 <- total / 3;
+        $var: uint64 cut2 <- (2 * total) / 3;
+
+        $var: $list[K] k1 <- [];
+        $var: $list[V] v1 <- [];
+        $var: $list[K] k2 <- [];
+        $var: $list[V] v2 <- [];
+        $var: $list[K] k3 <- [];
+        $var: $list[V] v3 <- [];
+        i <- 0;
+        $while (i < cut1) { k1.push(ak[i]); v1.push(av[i]); i <- i + 1; }
+        $var: K sep1_k <- ak[cut1];
+        $var: V sep1_v <- av[cut1];
+        i <- cut1 + 1;
+        $while (i < cut2) { k2.push(ak[i]); v2.push(av[i]); i <- i + 1; }
+        $var: K sep2_k <- ak[cut2];
+        $var: V sep2_v <- av[cut2];
+        i <- cut2 + 1;
+        $while (i < total) { k3.push(ak[i]); v3.push(av[i]); i <- i + 1; }
+
+        $cslf.nodes[left_c].keys <- k1;
+        $cslf.nodes[left_c].vals <- v1;
+        $cslf.nodes[right_c].keys <- k2;
+        $cslf.nodes[right_c].vals <- v2;
+        $cslf.nodes[third_c].keys <- k3;
+        $cslf.nodes[third_c].vals <- v3;
+
+        $if (!$cslf.nodes[left_c].is_leaf) {
+            $var: $list[uint64] c1 <- [];
+            $var: $list[uint64] c2 <- [];
+            $var: $list[uint64] c3 <- [];
+            i <- 0;
+            $while (i <= cut1) { c1.push(ac[i]); i <- i + 1; }
+            $while (i <= cut2) { c2.push(ac[i]); i <- i + 1; }
+            $while (i < ac.len()) { c3.push(ac[i]); i <- i + 1; }
+            $cslf.nodes[left_c].children <- c1;
+            $cslf.nodes[right_c].children <- c2;
+            $cslf.nodes[third_c].children <- c3;
+        }
+
+        # Replace parent key[left_pos] with sep1 and insert sep2 + third_c
+        $var: $list[K] pk <- [];
+        $var: $list[V] pv <- [];
+        $var: $list[uint64] pc <- [];
+        i <- 0;
+        $while (i < left_pos) {
+            pk.push($cslf.nodes[parent_idx].keys[i]);
+            pv.push($cslf.nodes[parent_idx].vals[i]);
+            i <- i + 1;
+        }
+        pk.push(sep1_k);
+        pv.push(sep1_v);
+        pk.push(sep2_k);
+        pv.push(sep2_v);
+        i <- left_pos + 1;
+        $while (i < $cslf.nodes[parent_idx].keys.len()) {
+            pk.push($cslf.nodes[parent_idx].keys[i]);
+            pv.push($cslf.nodes[parent_idx].vals[i]);
+            i <- i + 1;
+        }
+        $cslf.nodes[parent_idx].keys <- pk;
+        $cslf.nodes[parent_idx].vals <- pv;
+
+        i <- 0;
+        $while (i <= left_pos + 1) {
+            pc.push($cslf.nodes[parent_idx].children[i]);
+            i <- i + 1;
+        }
+        pc.push(third_c);
+        $while (i < $cslf.nodes[parent_idx].children.len()) {
+            pc.push($cslf.nodes[parent_idx].children[i]);
+            i <- i + 1;
+        }
+        $cslf.nodes[parent_idx].children <- pc;
+    }
+
+    $mtd: _split_root() -> void {
+        $var: uint64 old_r <- $cslf.root;
+        $var: uint64 nr <- $cslf._alloc_node(false);
+        $var: uint64 rc <- $cslf._alloc_node($cslf.nodes[old_r].is_leaf);
+        $var: uint64 mid <- $cslf.nodes[old_r].keys.len() / 2;
+        $var: K mk <- $cslf.nodes[old_r].keys[mid];
+        $var: V mv <- $cslf.nodes[old_r].vals[mid];
+
+        $var: $list[K] lk <- [];
+        $var: $list[V] lv <- [];
+        $var: uint64 i <- 0;
+        $while (i < mid) {
+            lk.push($cslf.nodes[old_r].keys[i]);
+            lv.push($cslf.nodes[old_r].vals[i]);
+            i <- i + 1;
+        }
+        i <- mid + 1;
+        $while (i < $cslf.nodes[old_r].keys.len()) {
+            $cslf.nodes[rc].keys.push($cslf.nodes[old_r].keys[i]);
+            $cslf.nodes[rc].vals.push($cslf.nodes[old_r].vals[i]);
+            i <- i + 1;
+        }
+        $if (!$cslf.nodes[old_r].is_leaf) {
+            $var: $list[uint64] lc <- [];
+            i <- 0;
+            $while (i <= mid) {
+                lc.push($cslf.nodes[old_r].children[i]);
+                i <- i + 1;
+            }
+            $while (i < $cslf.nodes[old_r].children.len()) {
+                $cslf.nodes[rc].children.push($cslf.nodes[old_r].children[i]);
+                i <- i + 1;
+            }
+            $cslf.nodes[old_r].children <- lc;
+        }
+        $cslf.nodes[old_r].keys <- lk;
+        $cslf.nodes[old_r].vals <- lv;
+        $cslf.nodes[nr].keys.push(mk);
+        $cslf.nodes[nr].vals.push(mv);
+        $cslf.nodes[nr].children.push(old_r);
+        $cslf.nodes[nr].children.push(rc);
+        $cslf.root <- nr;
+    }
+
+    $mtd: _insert_rec(cur: uint64, parent_idx: uint64, pos_in_parent: uint64, key: K, val: V, out_prev: &Option[V]) -> void {
+        $var: uint64 n <- $cslf.nodes[cur].keys.len();
+        $var: uint64 i <- 0;
+        $while (i < n && key > $cslf.nodes[cur].keys[i]) {
+            i <- i + 1;
+        }
+        $if (i < n && key == $cslf.nodes[cur].keys[i]) {
+            out_prev <- Option[V]::Some($cslf.nodes[cur].vals[i]);
+            $cslf.nodes[cur].vals[i] <- val;
+            $ret;
+        }
+        $if ($cslf.nodes[cur].is_leaf) {
+            $var: $list[K] nk <- [];
+            $var: $list[V] nv <- [];
+            $var: uint64 j <- 0;
+            $while (j < i) {
+                nk.push($cslf.nodes[cur].keys[j]);
+                nv.push($cslf.nodes[cur].vals[j]);
+                j <- j + 1;
+            }
+            nk.push(key);
+            nv.push(val);
+            $while (j < n) {
+                nk.push($cslf.nodes[cur].keys[j]);
+                nv.push($cslf.nodes[cur].vals[j]);
+                j <- j + 1;
+            }
+            $cslf.nodes[cur].keys <- nk;
+            $cslf.nodes[cur].vals <- nv;
+            $cslf.size_len <- $cslf.size_len + 1;
+        } $else {
+            $cslf._insert_rec($cslf.nodes[cur].children[i], cur, i, key, val, out_prev);
+        }
+
+        # Check overflow of cur (B* redistribution first, then 2-to-3 split)
+        $if ($cslf.nodes[cur].keys.len() > $cslf.max_keys && parent_idx != DSA_NIL_U64) {
+            $var: uint64 p_children <- $cslf.nodes[parent_idx].children.len();
+            $if (pos_in_parent + 1 < p_children) {
+                $var: uint64 rs <- $cslf.nodes[parent_idx].children[pos_in_parent + 1];
+                $if ($cslf.nodes[rs].keys.len() < $cslf.max_keys) {
+                    $cslf._redistribute_right(parent_idx, pos_in_parent);
+                    $ret;
+                }
+            }
+            $if (pos_in_parent > 0) {
+                $var: uint64 ls <- $cslf.nodes[parent_idx].children[pos_in_parent - 1];
+                $if ($cslf.nodes[ls].keys.len() < $cslf.max_keys) {
+                    $cslf._redistribute_right(parent_idx, pos_in_parent - 1);
+                    $ret;
+                }
+            }
+            $if (pos_in_parent + 1 < p_children) {
+                $cslf._split_two_to_three(parent_idx, pos_in_parent);
+            } $else {
+                $cslf._split_two_to_three(parent_idx, pos_in_parent - 1);
+            }
+        }
+    }
+
+    $mtd: insert(key: K, val: V) -> Option[V] {
+        $var: Option[V] prev <- Option[V]::None;
+        $cslf._insert_rec($cslf.root, DSA_NIL_U64, 0, key, val, &prev);
+        $if ($cslf.nodes[$cslf.root].keys.len() > $cslf.max_keys) {
+            $cslf._split_root();
+        }
+        $ret prev;
+    }
+}
+
+# ============================================================================
+# SECTION 5: TwoThreeTree[K, V] (Balanced 2-Node / 3-Node Search Tree)
+# ============================================================================
+
+$struct: _T23Split[K, V] {
+    bool   did_split;
+    K      mid_k;
+    V      mid_v;
+    uint64 right_idx;
+}
+
+$struct: TwoThreeTree[K, V] {
+    $list[_T23Node[K, V]] nodes;
+    uint64                root;
+    uint64                size_len;
+}
+
+$impl: TwoThreeTree[K, V] {
+    $fn: new() -> TwoThreeTree[K, V] {
+        $var: TwoThreeTree[K, V] t <- TwoThreeTree[K, V] {
+            nodes: [],
+            root: 0,
+            size_len: 0
+        };
+        t.nodes.push(_T23Node[K, V] { keys: [], vals: [], children: [], is_leaf: true });
+        $ret t;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _alloc_node(leaf: bool) -> uint64 {
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_T23Node[K, V] { keys: [], vals: [], children: [], is_leaf: leaf });
+        $ret idx;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 cur <- $cslf.root;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $while (i < n && key > $cslf.nodes[cur].keys[i]) {
+                i <- i + 1;
+            }
+            $if (i < n && key == $cslf.nodes[cur].keys[i]) {
+                $ret Option[V]::Some($cslf.nodes[cur].vals[i]);
+            }
+            $if ($cslf.nodes[cur].is_leaf) { $ret Option[V]::None; }
+            cur <- $cslf.nodes[cur].children[i];
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: _insert_rec(cur: uint64, key: K, val: V, out_prev: &Option[V]) -> _T23Split[K, V] {
+        $var: uint64 n <- $cslf.nodes[cur].keys.len();
+        $var: uint64 pos <- 0;
+        $while (pos < n && key > $cslf.nodes[cur].keys[pos]) {
+            pos <- pos + 1;
+        }
+        $if (pos < n && key == $cslf.nodes[cur].keys[pos]) {
+            out_prev <- Option[V]::Some($cslf.nodes[cur].vals[pos]);
+            $cslf.nodes[cur].vals[pos] <- val;
+            $ret _T23Split[K, V] { did_split: false, mid_k: key, mid_v: val, right_idx: DSA_NIL_U64 };
+        }
+
+        $var: K ins_k <- key;
+        $var: V ins_v <- val;
+        $var: uint64 ins_r <- DSA_NIL_U64;
+        $if (!$cslf.nodes[cur].is_leaf) {
+            $var: _T23Split[K, V] sub <- $cslf._insert_rec($cslf.nodes[cur].children[pos], key, val, out_prev);
+            $if (!sub.did_split) {
+                $ret sub;
+            }
+            ins_k <- sub.mid_k;
+            ins_v <- sub.mid_v;
+            ins_r <- sub.right_idx;
+        } $else {
+            $cslf.size_len <- $cslf.size_len + 1;
+        }
+
+        # Insert (ins_k, ins_v) at pos
+        $var: $list[K] nk <- [];
+        $var: $list[V] nv <- [];
+        $var: uint64 j <- 0;
+        $while (j < pos) {
+            nk.push($cslf.nodes[cur].keys[j]);
+            nv.push($cslf.nodes[cur].vals[j]);
+            j <- j + 1;
+        }
+        nk.push(ins_k);
+        nv.push(ins_v);
+        $while (j < $cslf.nodes[cur].keys.len()) {
+            nk.push($cslf.nodes[cur].keys[j]);
+            nv.push($cslf.nodes[cur].vals[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[cur].keys <- nk;
+        $cslf.nodes[cur].vals <- nv;
+
+        $if (!$cslf.nodes[cur].is_leaf) {
+            $var: $list[uint64] nc <- [];
+            j <- 0;
+            $while (j <= pos) {
+                nc.push($cslf.nodes[cur].children[j]);
+                j <- j + 1;
+            }
+            nc.push(ins_r);
+            $while (j < $cslf.nodes[cur].children.len()) {
+                nc.push($cslf.nodes[cur].children[j]);
+                j <- j + 1;
+            }
+            $cslf.nodes[cur].children <- nc;
+        }
+
+        $if ($cslf.nodes[cur].keys.len() < 3) {
+            $ret _T23Split[K, V] { did_split: false, mid_k: key, mid_v: val, right_idx: DSA_NIL_U64 };
+        }
+
+        # Split temporary 4-node into two 2-nodes + promoted middle key
+        $var: uint64 rnode <- $cslf._alloc_node($cslf.nodes[cur].is_leaf);
+        $var: K mk <- $cslf.nodes[cur].keys[1];
+        $var: V mv <- $cslf.nodes[cur].vals[1];
+        $cslf.nodes[rnode].keys.push($cslf.nodes[cur].keys[2]);
+        $cslf.nodes[rnode].vals.push($cslf.nodes[cur].vals[2]);
+        $cslf.nodes[cur].keys <- [$cslf.nodes[cur].keys[0]];
+        $cslf.nodes[cur].vals <- [$cslf.nodes[cur].vals[0]];
+        $if (!$cslf.nodes[cur].is_leaf) {
+            $cslf.nodes[rnode].children.push($cslf.nodes[cur].children[2]);
+            $cslf.nodes[rnode].children.push($cslf.nodes[cur].children[3]);
+            $cslf.nodes[cur].children <- [$cslf.nodes[cur].children[0], $cslf.nodes[cur].children[1]];
+        }
+        $ret _T23Split[K, V] { did_split: true, mid_k: mk, mid_v: mv, right_idx: rnode };
+    }
+
+    $mtd: insert(key: K, val: V) -> Option[V] {
+        $var: Option[V] prev <- Option[V]::None;
+        $var: _T23Split[K, V] sp <- $cslf._insert_rec($cslf.root, key, val, &prev);
+        $if (sp.did_split) {
+            $var: uint64 nr <- $cslf._alloc_node(false);
+            $cslf.nodes[nr].keys.push(sp.mid_k);
+            $cslf.nodes[nr].vals.push(sp.mid_v);
+            $cslf.nodes[nr].children.push($cslf.root);
+            $cslf.nodes[nr].children.push(sp.right_idx);
+            $cslf.root <- nr;
+        }
+        $ret prev;
+    }
+}
+
+# ============================================================================
+# SECTION 6: TwoThreeFourTree[K, V] (Preemptive 4-Node Split on Insertion Path)
+# ============================================================================
+
+$struct: TwoThreeFourTree[K, V] {
+    $list[_T234Node[K, V]] nodes;
+    uint64                 root;
+    uint64                 size_len;
+}
+
+$impl: TwoThreeFourTree[K, V] {
+    $fn: new() -> TwoThreeFourTree[K, V] {
+        $var: TwoThreeFourTree[K, V] t <- TwoThreeFourTree[K, V] {
+            nodes: [],
+            root: 0,
+            size_len: 0
+        };
+        t.nodes.push(_T234Node[K, V] { keys: [], vals: [], children: [], is_leaf: true });
+        $ret t;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _alloc_node(leaf: bool) -> uint64 {
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_T234Node[K, V] { keys: [], vals: [], children: [], is_leaf: leaf });
+        $ret idx;
+    }
+
+    $mtd: find(key: K) -> Option[V] {
+        $var: uint64 cur <- $cslf.root;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $while (i < n && key > $cslf.nodes[cur].keys[i]) {
+                i <- i + 1;
+            }
+            $if (i < n && key == $cslf.nodes[cur].keys[i]) {
+                $ret Option[V]::Some($cslf.nodes[cur].vals[i]);
+            }
+            $if ($cslf.nodes[cur].is_leaf) { $ret Option[V]::None; }
+            cur <- $cslf.nodes[cur].children[i];
+        }
+        $ret Option[V]::None;
+    }
+
+    $mtd: _split_4node(parent_idx: uint64, child_pos: uint64) -> void {
+        $var: uint64 y <- $cslf.nodes[parent_idx].children[child_pos];
+        $var: uint64 z <- $cslf._alloc_node($cslf.nodes[y].is_leaf);
+        $var: K mk <- $cslf.nodes[y].keys[1];
+        $var: V mv <- $cslf.nodes[y].vals[1];
+
+        $cslf.nodes[z].keys.push($cslf.nodes[y].keys[2]);
+        $cslf.nodes[z].vals.push($cslf.nodes[y].vals[2]);
+        $cslf.nodes[y].keys <- [$cslf.nodes[y].keys[0]];
+        $cslf.nodes[y].vals <- [$cslf.nodes[y].vals[0]];
+        $if (!$cslf.nodes[y].is_leaf) {
+            $cslf.nodes[z].children.push($cslf.nodes[y].children[2]);
+            $cslf.nodes[z].children.push($cslf.nodes[y].children[3]);
+            $cslf.nodes[y].children <- [$cslf.nodes[y].children[0], $cslf.nodes[y].children[1]];
+        }
+
+        $var: $list[K] pk <- [];
+        $var: $list[V] pv <- [];
+        $var: $list[uint64] pc <- [];
+        $var: uint64 j <- 0;
+        $while (j < child_pos) {
+            pk.push($cslf.nodes[parent_idx].keys[j]);
+            pv.push($cslf.nodes[parent_idx].vals[j]);
+            j <- j + 1;
+        }
+        pk.push(mk);
+        pv.push(mv);
+        $while (j < $cslf.nodes[parent_idx].keys.len()) {
+            pk.push($cslf.nodes[parent_idx].keys[j]);
+            pv.push($cslf.nodes[parent_idx].vals[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[parent_idx].keys <- pk;
+        $cslf.nodes[parent_idx].vals <- pv;
+
+        j <- 0;
+        $while (j <= child_pos) {
+            pc.push($cslf.nodes[parent_idx].children[j]);
+            j <- j + 1;
+        }
+        pc.push(z);
+        $while (j < $cslf.nodes[parent_idx].children.len()) {
+            pc.push($cslf.nodes[parent_idx].children[j]);
+            j <- j + 1;
+        }
+        $cslf.nodes[parent_idx].children <- pc;
+    }
+
+    $mtd: insert(key: K, val: V) -> Option[V] {
+        # First check update of existing key
+        $var: uint64 probe <- $cslf.root;
+        $while (probe != DSA_NIL_U64) {
+            $var: uint64 pi <- 0;
+            $var: uint64 pn <- $cslf.nodes[probe].keys.len();
+            $while (pi < pn && key > $cslf.nodes[probe].keys[pi]) { pi <- pi + 1; }
+            $if (pi < pn && key == $cslf.nodes[probe].keys[pi]) {
+                $var: V old <- $cslf.nodes[probe].vals[pi];
+                $cslf.nodes[probe].vals[pi] <- val;
+                $ret Option[V]::Some(old);
+            }
+            $if ($cslf.nodes[probe].is_leaf) {
+                probe <- DSA_NIL_U64;
+            } $else {
+                probe <- $cslf.nodes[probe].children[pi];
+            }
+        }
+
+        # Preemptive root 4-node split
+        $if ($cslf.nodes[$cslf.root].keys.len() == 3) {
+            $var: uint64 old_r <- $cslf.root;
+            $var: uint64 nr <- $cslf._alloc_node(false);
+            $cslf.nodes[nr].children.push(old_r);
+            $cslf._split_4node(nr, 0);
+            $cslf.root <- nr;
+        }
+
+        $var: uint64 cur <- $cslf.root;
+        $while (true) {
+            $var: uint64 n <- $cslf.nodes[cur].keys.len();
+            $if ($cslf.nodes[cur].is_leaf) {
+                $var: $list[K] nk <- [];
+                $var: $list[V] nv <- [];
+                $var: uint64 i <- 0;
+                $var: bool placed <- false;
+                $while (i < n) {
+                    $if (!placed && key < $cslf.nodes[cur].keys[i]) {
+                        nk.push(key);
+                        nv.push(val);
+                        placed <- true;
+                    }
+                    nk.push($cslf.nodes[cur].keys[i]);
+                    nv.push($cslf.nodes[cur].vals[i]);
+                    i <- i + 1;
+                }
+                $if (!placed) { nk.push(key); nv.push(val); }
+                $cslf.nodes[cur].keys <- nk;
+                $cslf.nodes[cur].vals <- nv;
+                $cslf.size_len <- $cslf.size_len + 1;
+                $ret Option[V]::None;
+            }
+            $var: uint64 pos <- 0;
+            $while (pos < n && key > $cslf.nodes[cur].keys[pos]) {
+                pos <- pos + 1;
+            }
+            $var: uint64 child <- $cslf.nodes[cur].children[pos];
+            $if ($cslf.nodes[child].keys.len() == 3) {
+                $cslf._split_4node(cur, pos);
+                $if (key > $cslf.nodes[cur].keys[pos]) {
+                    pos <- pos + 1;
+                }
+            }
+            cur <- $cslf.nodes[cur].children[pos];
+        }
+    }
+}
+
+# ============================================================================
+# SECTION 7: SMOKE TEST
+# ============================================================================
+
+$fn: tree_btree_smoke_test() -> bool {
+    # 1. BTree
+    $var: BTree[int64, int64, uint8] bt <- BTree[int64, int64, uint8]::new(3);
+    $var: int64 i <- 1;
+    $while (i <= 25) {
+        bt.insert(i * 2, i * 20);
+        i <- i + 1;
+    }
+    bt.remove(14);
+    bt.remove(2);
+    $var: $list[int64] rq <- bt.range_query(10, 20);
+    $var: bool bt_ok <- (bt.len() == 23) && (rq.len() == 5);
+    $match: bt.find(30) {
+        Option[int64]::Some(v) => { bt_ok <- bt_ok && (v == 300); },
+        Option[int64]::None => { $ret false; }
+    }
+
+    # 2. BPlusTree
+    $var: BPlusTree[int64, int64, uint8] bp <- BPlusTree[int64, int64, uint8]::new(4);
+    i <- 1;
+    $while (i <= 20) {
+        bp.insert(i, i * 100);
+        i <- i + 1;
+    }
+    $var: $list[int64] scan <- bp.range_scan(5, 9);
+    $var: bool bp_ok <- (bp.len() == 20) && (scan.len() == 5) && (scan[0] == 500) && (scan[4] == 900);
+
+    # 3. BStarTree
+    $var: BStarTree[int64, int64, uint8] bs <- BStarTree[int64, int64, uint8]::new(6);
+    i <- 1;
+    $while (i <= 30) {
+        bs.insert(i, i + 1000);
+        i <- i + 1;
+    }
+    $var: bool bs_ok <- (bs.len() == 30);
+    $match: bs.find(27) {
+        Option[int64]::Some(v) => { bs_ok <- bs_ok && (v == 1027); },
+        Option[int64]::None => { $ret false; }
+    }
+
+    # 4. TwoThreeTree & TwoThreeFourTree
+    $var: TwoThreeTree[int64, int64] t23 <- TwoThreeTree[int64, int64]::new();
+    $var: TwoThreeFourTree[int64, int64] t234 <- TwoThreeFourTree[int64, int64]::new();
+    i <- 1;
+    $while (i <= 18) {
+        t23.insert(i, i * 5);
+        t234.insert(19 - i, (19 - i) * 5);
+        i <- i + 1;
+    }
+    $var: bool t23_ok <- (t23.len() == 18) && (t234.len() == 18);
+    $match: t234.find(11) {
+        Option[int64]::Some(v) => { t23_ok <- t23_ok && (v == 55); },
+        Option[int64]::None => { $ret false; }
+    }
+
+    $ret bt_ok && bp_ok && bs_ok && t23_ok;
+}
+
+$export: $all;

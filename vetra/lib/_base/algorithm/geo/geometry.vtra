@@ -1,0 +1,1936 @@
+$lang: 6;
+# ============================================================================
+# VETRA COMPUTATIONAL GEOMETRY ALGORITHMS (geo/geometry.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§4, §8.1, §21)
+# Pure Vetra $lang: 6 | Imports: ../core | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL NUMERIC & ROBUST EXPANSION HELPERS
+# ============================================================================
+
+$const: float64 _GEO_PI       <- 3.14159265358979323846;
+$const: float64 _GEO_SPLIT    <- 134217729.0; # 2^27 + 1 (Dekker Veltkamp split)
+$const: float64 _GEO_ERRBOUND <- 3.3306690738754716e-16;
+
+$fn: _geo_is_finite(x: float64) -> bool {
+    $ret (x == x) && ((x - x) == 0.0);
+}
+
+$fn: _geo_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 52) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (algo_abs_f64(nxt - g) <= 1.0e-15 * nxt) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: _geo_atan2(y: float64, x: float64) -> float64 {
+    $if (x == 0.0 && y == 0.0) { $ret 0.0; }
+    $var: float64 ax <- algo_abs_f64(x);
+    $var: float64 ay <- algo_abs_f64(y);
+    $var: float64 mn <- ax;
+    $var: float64 mx <- ay;
+    $if (ay < ax) { mn <- ay; mx <- ax; }
+    $var: float64 a <- mn / mx;
+    $var: float64 s <- a * a;
+    $var: float64 r <- ((-0.0464964749 * s + 0.15931422) * s - 0.327622764) * s * a + a;
+    $if (ay > ax) { r <- 1.5707963267948966 - r; }
+    $if (x < 0.0) { r <- _GEO_PI - r; }
+    $if (y < 0.0) { r <- -r; }
+    $ret r;
+}
+
+# Dekker error-free Two-Product: returns (hi, lo) such that a * b == hi + lo exactly
+$fn: _geo_two_prod(a: float64, b: float64) -> (float64, float64) {
+    $var: float64 p <- a * b;
+    $var: float64 ca <- _GEO_SPLIT * a;
+    $var: float64 a_hi <- ca - (ca - a);
+    $var: float64 a_lo <- a - a_hi;
+    $var: float64 cb <- _GEO_SPLIT * b;
+    $var: float64 b_hi <- cb - (cb - b);
+    $var: float64 b_lo <- b - b_hi;
+    $var: float64 err <- ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo;
+    $ret (p, err);
+}
+
+# Knuth error-free Two-Sum: returns (s, err) such that a + b == s + err exactly
+$fn: _geo_two_sum(a: float64, b: float64) -> (float64, float64) {
+    $var: float64 s <- a + b;
+    $var: float64 bv <- s - a;
+    $var: float64 err <- (a - (s - bv)) + (b - bv);
+    $ret (s, err);
+}
+
+$fn: _geo_orient2d_exact_det(ax: float64, ay: float64, bx: float64, by: float64, cx: float64, cy: float64) -> float64 {
+    $var: (float64, float64) acx <- _geo_two_sum(ax, -cx);
+    $var: (float64, float64) bcy <- _geo_two_sum(by, -cy);
+    $var: (float64, float64) acy <- _geo_two_sum(ay, -cy);
+    $var: (float64, float64) bcx <- _geo_two_sum(bx, -cx);
+
+    $var: (float64, float64) p1 <- _geo_two_prod(acx.0, bcy.0);
+    $var: (float64, float64) p2 <- _geo_two_prod(acy.0, bcx.0);
+
+    # Combine 4-term difference (p1.0 + p1.1) - (p2.0 + p2.1) plus first-order cross errors
+    $var: (float64, float64) d0 <- _geo_two_sum(p1.0, -p2.0);
+    $var: (float64, float64) d1 <- _geo_two_sum(p1.1, -p2.1);
+    $var: (float64, float64) s_main <- _geo_two_sum(d0.0, d1.0);
+    $var: float64 corr <- d0.1 + d1.1 + s_main.1
+      + (acx.0 * bcy.1 + acx.1 * bcy.0)
+      - (acy.0 * bcx.1 + acy.1 * bcx.0);
+    $ret s_main.0 + corr;
+}
+
+$fn: _geo_pt_eq(a: Point2D, b: Point2D) -> bool {
+    $ret a.x == b.x && a.y == b.y;
+}
+
+$fn: _geo_validate_points(points: &$list[Point2D]) -> Result[$list[Point2D], AlgoError] {
+    $if (points.len() == 0) {
+        $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: $list[Point2D] uniq <- [];
+    $var: uint64 i <- 0;
+    $while (i < points.len()) {
+        $var: Point2D p <- points[i];
+        $if (!_geo_is_finite(p.x) || !_geo_is_finite(p.y)) {
+            $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: bool dup <- false;
+        $var: uint64 j <- 0;
+        $while (j < uniq.len()) {
+            $if (_geo_pt_eq(uniq[j], p)) {
+                dup <- true;
+                $break;
+            }
+            j <- j + 1;
+        }
+        $if (!dup) { uniq.push(p); }
+        i <- i + 1;
+    }
+    $ret Result[$list[Point2D], AlgoError]::Ok(uniq);
+}
+
+$fn: _geo_finalize_hull(verts: $list[Point2D]) -> ConvexHullResult {
+    $var: float64 perim <- polygon_perimeter(&verts);
+    $var: float64 area <- algo_abs_f64(polygon_area(&verts));
+    $ret ConvexHullResult { hull_vertices: verts, perimeter: perim, area: area };
+}
+
+$fn: _geo_on_segment(a: Point2D, b: Point2D, p: Point2D) -> bool {
+    $if (orient2d(a, b, p) != Orientation::Collinear) { $ret false; }
+    $var: float64 minx <- algo_min_f64(a.x, b.x);
+    $var: float64 maxx <- algo_max_f64(a.x, b.x);
+    $var: float64 miny <- algo_min_f64(a.y, b.y);
+    $var: float64 maxy <- algo_max_f64(a.y, b.y);
+    $ret p.x >= minx && p.x <= maxx && p.y >= miny && p.y <= maxy;
+}
+
+$fn: _geo_circumcenter(a: Point2D, b: Point2D, c: Point2D) -> Option[Point2D] {
+    $var: float64 d <- 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    $if (algo_abs_f64(d) <= 1.0e-14) { $ret Option[Point2D]::None; }
+    $var: float64 a2 <- a.x * a.x + a.y * a.y;
+    $var: float64 b2 <- b.x * b.x + b.y * b.y;
+    $var: float64 c2 <- c.x * c.x + c.y * c.y;
+    $var: float64 ux <- (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
+    $var: float64 uy <- (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+    $ret Option[Point2D]::Some(Point2D { x: ux, y: uy });
+}
+
+$fn: _geo_circle_from_2(a: Point2D, b: Point2D) -> Circle2D {
+    $var: Point2D c <- Point2D { x: 0.5 * (a.x + b.x), y: 0.5 * (a.y + b.y) };
+    $ret Circle2D { center: c, radius: 0.5 * distance_2d(a, b) };
+}
+
+$fn: _geo_circle_from_3(a: Point2D, b: Point2D, c: Point2D) -> Circle2D {
+    $match: _geo_circumcenter(a, b, c) {
+        Option[Point2D]::Some(cc) => {
+            $ret Circle2D { center: cc, radius: distance_2d(cc, a) };
+        },
+        Option[Point2D]::None => {
+            $var: Circle2D c1 <- _geo_circle_from_2(a, b);
+            $var: Circle2D c2 <- _geo_circle_from_2(a, c);
+            $var: Circle2D c3 <- _geo_circle_from_2(b, c);
+            $var: Circle2D best <- c1;
+            $if (c2.radius > best.radius) { best <- c2; }
+            $if (c3.radius > best.radius) { best <- c3; }
+            $ret best;
+        }
+    }
+}
+
+$fn: _geo_circle_contains(c: &Circle2D, p: Point2D) -> bool {
+    $ret distance_2d(c.center, p) <= (c.radius + 1.0e-11);
+}
+
+$fn: _geo_quickhull_side(pts: &$list[Point2D], a: Point2D, b: Point2D, out: &mut $list[Point2D]) -> void {
+    $var: uint64 best_i <- ALGO_NIL_U64;
+    $var: float64 best_area <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < pts.len()) {
+        $var: float64 area <- cross_product_2d(a, b, pts[i]);
+        $if (area > 0.0 && area > best_area) {
+            best_area <- area;
+            best_i <- i;
+        }
+        i <- i + 1;
+    }
+    $if (best_i == ALGO_NIL_U64) { $ret; }
+    $var: Point2D apex <- pts[best_i];
+    _geo_quickhull_side(pts, a, apex, out);
+    out.push(apex);
+    _geo_quickhull_side(pts, apex, b, out);
+}
+
+$fn: _geo_sort_by_x_idx(pts: &$list[Point2D], order: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < order.len()) {
+        $var: uint64 key <- order[i];
+        $var: Point2D pk <- pts[key];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: Point2D pj <- pts[order[j - 1]];
+            $if (pj.x < pk.x || (pj.x == pk.x && pj.y <= pk.y)) { $break; }
+            order[j] <- order[j - 1];
+            j <- j - 1;
+        }
+        order[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _geo_closest_pair_rec(pts: &$list[Point2D], px: &$list[uint64], lo: uint64, hi: uint64) -> (uint64, uint64, float64) {
+    $var: uint64 count <- hi - lo;
+    $if (count <= 3) {
+        $var: uint64 ba <- px[lo];
+        $var: uint64 bb <- px[lo + 1];
+        $var: float64 best_d2 <- distance_sq_2d(pts[ba], pts[bb]);
+        $var: uint64 i <- lo;
+        $while (i < hi) {
+            $var: uint64 j <- i + 1;
+            $while (j < hi) {
+                $var: float64 d2 <- distance_sq_2d(pts[px[i]], pts[px[j]]);
+                $if (d2 < best_d2) {
+                    best_d2 <- d2;
+                    ba <- px[i];
+                    bb <- px[j];
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret (ba, bb, _geo_sqrt(best_d2));
+    }
+    $var: uint64 mid <- lo + (count >> 1);
+    $var: float64 mid_x <- pts[px[mid]].x;
+    $var: (uint64, uint64, float64) left_res <- _geo_closest_pair_rec(pts, px, lo, mid);
+    $var: (uint64, uint64, float64) right_res <- _geo_closest_pair_rec(pts, px, mid, hi);
+    $var: (uint64, uint64, float64) best <- left_res;
+    $if (right_res.2 < best.2) { best <- right_res; }
+    $var: float64 d <- best.2;
+
+    $var: $list[uint64] strip <- [];
+    $var: uint64 i2 <- lo;
+    $while (i2 < hi) {
+        $if (algo_abs_f64(pts[px[i2]].x - mid_x) < d) { strip.push(px[i2]); }
+        i2 <- i2 + 1;
+    }
+    # Sort strip by y ascending
+    i2 <- 1;
+    $while (i2 < strip.len()) {
+        $var: uint64 key <- strip[i2];
+        $var: float64 ky <- pts[key].y;
+        $var: uint64 j2 <- i2;
+        $while (j2 > 0 && pts[strip[j2 - 1]].y > ky) {
+            strip[j2] <- strip[j2 - 1];
+            j2 <- j2 - 1;
+        }
+        strip[j2] <- key;
+        i2 <- i2 + 1;
+    }
+    i2 <- 0;
+    $while (i2 < strip.len()) {
+        $var: uint64 j3 <- i2 + 1;
+        $while (j3 < strip.len() && (pts[strip[j3]].y - pts[strip[i2]].y) < d) {
+            $var: float64 cand <- distance_2d(pts[strip[i2]], pts[strip[j3]]);
+            $if (cand < best.2) {
+                best <- (strip[i2], strip[j3], cand);
+                d <- cand;
+            }
+            j3 <- j3 + 1;
+        }
+        i2 <- i2 + 1;
+    }
+    $ret best;
+}
+
+# ============================================================================
+# SECTION 2: GEOMETRY ENUMS & STRUCTS (§4, §8.1)
+# ============================================================================
+
+$enum: SplitRule : uint8 {
+    Cycle     = 0,
+    MaxSpread = 1
+}
+
+$enum: GeoMetric : uint8 {
+    Euclidean = 0,
+    Manhattan = 1,
+    Chebyshev = 2
+}
+
+$enum: RTreeSplit : uint8 {
+    Quadratic = 0,
+    RStar     = 1,
+    Linear    = 2
+}
+
+$enum: Orientation : int8 {
+    Clockwise        = -1,
+    Collinear        = 0,
+    CounterClockwise = 1
+}
+
+$enum: PolygonLocation : uint8 {
+    Outside  = 0,
+    Boundary = 1,
+    Inside   = 2
+}
+
+$struct: Point2D {
+    float64 x;
+    float64 y;
+}
+
+$impl: Point2D {
+    $fn: new(x_val: float64, y_val: float64) -> Point2D {
+        $ret Point2D { x: x_val, y: y_val };
+    }
+
+    $mtd: dist_sq(other: &Point2D) -> float64 {
+        $var: float64 dx <- $cslf.x - other.x;
+        $var: float64 dy <- $cslf.y - other.y;
+        $ret dx * dx + dy * dy;
+    }
+
+    $mtd: dist(other: &Point2D) -> float64 {
+        $ret _geo_sqrt($cslf.dist_sq(other));
+    }
+
+    $mtd: sub(other: &Point2D) -> Point2D {
+        $ret Point2D { x: $cslf.x - other.x, y: $cslf.y - other.y };
+    }
+
+    $mtd: add(other: &Point2D) -> Point2D {
+        $ret Point2D { x: $cslf.x + other.x, y: $cslf.y + other.y };
+    }
+
+    $mtd: equals(other: &Point2D) -> bool {
+        $ret $cslf.x == other.x && $cslf.y == other.y;
+    }
+}
+
+$struct: SpatialPoint {
+    $list[float64] coordinates;
+}
+
+$impl: SpatialPoint {
+    $fn: new(coords: $list[float64]) -> SpatialPoint {
+        $ret SpatialPoint { coordinates: coords };
+    }
+
+    $mtd: dim() -> uint64 { $ret $cslf.coordinates.len(); }
+
+    $mtd: get(axis: uint64) -> float64 {
+        $if (axis >= $cslf.coordinates.len()) { $ret 0.0; }
+        $ret $cslf.coordinates[axis];
+    }
+
+    $mtd: dist_sq(other: &SpatialPoint) -> float64 {
+        $var: uint64 d <- algo_min_u64($cslf.coordinates.len(), other.coordinates.len());
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < d) {
+            $var: float64 df <- $cslf.coordinates[i] - other.coordinates[i];
+            acc <- acc + df * df;
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+
+    $mtd: dist(other: &SpatialPoint) -> float64 {
+        $ret _geo_sqrt($cslf.dist_sq(other));
+    }
+}
+
+$struct: BoundingBox2D {
+    float64 min_x;
+    float64 min_y;
+    float64 max_x;
+    float64 max_y;
+}
+
+$impl: BoundingBox2D {
+    $fn: new(x0: float64, y0: float64, x1: float64, y1: float64) -> BoundingBox2D {
+        $ret BoundingBox2D {
+            min_x: algo_min_f64(x0, x1),
+            min_y: algo_min_f64(y0, y1),
+            max_x: algo_max_f64(x0, x1),
+            max_y: algo_max_f64(y0, y1)
+        };
+    }
+
+    $mtd: area() -> float64 {
+        $ret ($cslf.max_x - $cslf.min_x) * ($cslf.max_y - $cslf.min_y);
+    }
+
+    $mtd: margin() -> float64 {
+        $ret 2.0 * (($cslf.max_x - $cslf.min_x) + ($cslf.max_y - $cslf.min_y));
+    }
+
+    $mtd: contains(pt: &Point2D) -> bool {
+        $ret pt.x >= $cslf.min_x && pt.x <= $cslf.max_x && pt.y >= $cslf.min_y && pt.y <= $cslf.max_y;
+    }
+
+    $mtd: intersects(other: &BoundingBox2D) -> bool {
+        $ret !($cslf.max_x < other.min_x || $cslf.min_x > other.max_x || $cslf.max_y < other.min_y || $cslf.min_y > other.max_y);
+    }
+
+    $mtd: union_with(other: &BoundingBox2D) -> BoundingBox2D {
+        $ret BoundingBox2D {
+            min_x: algo_min_f64($cslf.min_x, other.min_x),
+            min_y: algo_min_f64($cslf.min_y, other.min_y),
+            max_x: algo_max_f64($cslf.max_x, other.max_x),
+            max_y: algo_max_f64($cslf.max_y, other.max_y)
+        };
+    }
+
+    $mtd: min_dist_sq(pt: &Point2D) -> float64 {
+        $var: float64 dx <- 0.0;
+        $if (pt.x < $cslf.min_x) { dx <- $cslf.min_x - pt.x; }
+        $else { $if (pt.x > $cslf.max_x) { dx <- pt.x - $cslf.max_x; } }
+        $var: float64 dy <- 0.0;
+        $if (pt.y < $cslf.min_y) { dy <- $cslf.min_y - pt.y; }
+        $else { $if (pt.y > $cslf.max_y) { dy <- pt.y - $cslf.max_y; } }
+        $ret dx * dx + dy * dy;
+    }
+}
+
+$struct: Circle2D {
+    Point2D center;
+    float64 radius;
+}
+
+$impl: Circle2D {
+    $fn: new(center_pt: Point2D, r: float64) -> Circle2D {
+        $ret Circle2D { center: center_pt, radius: r };
+    }
+
+    $mtd: contains(pt: &Point2D) -> bool {
+        $ret $cslf.center.dist(pt) <= ($cslf.radius + 1.0e-11);
+    }
+
+    $mtd: area() -> float64 {
+        $ret _GEO_PI * $cslf.radius * $cslf.radius;
+    }
+}
+
+$struct: Triangle {
+    uint64 a;
+    uint64 b;
+    uint64 c;
+}
+
+$impl: Triangle {
+    $fn: new(a_idx: uint64, b_idx: uint64, c_idx: uint64) -> Triangle {
+        $ret Triangle { a: a_idx, b: b_idx, c: c_idx };
+    }
+}
+
+$struct: ConvexHullResult {
+    $list[Point2D] hull_vertices;
+    float64        perimeter;
+    float64        area;
+}
+
+$impl: ConvexHullResult {
+    $fn: new(verts: $list[Point2D], perim: float64, ar: float64) -> ConvexHullResult {
+        $ret ConvexHullResult { hull_vertices: verts, perimeter: perim, area: ar };
+    }
+}
+
+# ============================================================================
+# SECTION 3: ROBUST PREDICATES & BASIC METRICS (§8.1, §21)
+# ============================================================================
+
+$fn: cross_product_2d(o: Point2D, a: Point2D, b: Point2D) -> float64 {
+    $ret (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+$fn: dot_product_2d(o: Point2D, a: Point2D, b: Point2D) -> float64 {
+    $ret (a.x - o.x) * (b.x - o.x) + (a.y - o.y) * (b.y - o.y);
+}
+
+$fn: distance_sq_2d(a: Point2D, b: Point2D) -> float64 {
+    $var: float64 dx <- a.x - b.x;
+    $var: float64 dy <- a.y - b.y;
+    $ret dx * dx + dy * dy;
+}
+
+$fn: distance_2d(a: Point2D, b: Point2D) -> float64 {
+    $ret _geo_sqrt(distance_sq_2d(a, b));
+}
+
+$fn: orient2d(a: Point2D, b: Point2D, c: Point2D) -> Orientation {
+    $var: float64 det_l <- (a.x - c.x) * (b.y - c.y);
+    $var: float64 det_r <- (a.y - c.y) * (b.x - c.x);
+    $var: float64 det <- det_l - det_r;
+    $var: float64 detsum <- algo_abs_f64(det_l) + algo_abs_f64(det_r);
+    $var: float64 errbound <- _GEO_ERRBOUND * detsum;
+    $if (algo_abs_f64(det) >= errbound && detsum > 0.0) {
+        $if (det > 0.0) { $ret Orientation::CounterClockwise; }
+        $ret Orientation::Clockwise;
+    }
+    $var: float64 exact <- _geo_orient2d_exact_det(a.x, a.y, b.x, b.y, c.x, c.y);
+    $if (exact > 0.0) { $ret Orientation::CounterClockwise; }
+    $if (exact < 0.0) { $ret Orientation::Clockwise; }
+    $ret Orientation::Collinear;
+}
+
+$fn: in_circle(a: Point2D, b: Point2D, c: Point2D, d: Point2D) -> int8 {
+    $var: Orientation ori <- orient2d(a, b, c);
+    $if (ori == Orientation::Collinear) { $ret 0; }
+
+    $var: float64 adx <- a.x - d.x;
+    $var: float64 ady <- a.y - d.y;
+    $var: float64 bdx <- b.x - d.x;
+    $var: float64 bdy <- b.y - d.y;
+    $var: float64 cdx <- c.x - d.x;
+    $var: float64 cdy <- c.y - d.y;
+
+    $var: float64 ab <- adx * bdy - bdx * ady;
+    $var: float64 bc <- bdx * cdy - cdx * bdy;
+    $var: float64 ca <- cdx * ady - adx * cdy;
+
+    $var: float64 alift <- adx * adx + ady * ady;
+    $var: float64 blift <- bdx * bdx + bdy * bdy;
+    $var: float64 clift <- cdx * cdx + cdy * cdy;
+
+    $var: float64 det <- alift * bc + blift * ca + clift * ab;
+    $if (ori == Orientation::Clockwise) { det <- -det; }
+
+    $var: float64 scale <- algo_abs_f64(alift * bc) + algo_abs_f64(blift * ca) + algo_abs_f64(clift * ab);
+    $var: float64 eps <- 1.0e-13 * scale;
+    $if (det > eps) { $ret 1; }
+    $if (det < -eps) { $ret -1; }
+    $ret 0;
+}
+
+# ============================================================================
+# SECTION 4: CONVEX HULL ALGORITHMS (§8.1, §21)
+# ============================================================================
+
+$fn: monotone_chain(points: &$list[Point2D]) -> Result[ConvexHullResult, AlgoError] {
+    $var: $list[Point2D] pts <- [];
+    $match: _geo_validate_points(points) {
+        Result[$list[Point2D], AlgoError]::Err(e) => { $ret Result[ConvexHullResult, AlgoError]::Err(e); },
+        Result[$list[Point2D], AlgoError]::Ok(u) => { pts <- u; }
+    }
+    $var: uint64 n <- pts.len();
+    $if (n <= 2) {
+        $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(pts));
+    }
+
+    # Sort lexicographically by (x, y)
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: Point2D key <- pts[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: Point2D pj <- pts[j - 1];
+            $if (pj.x < key.x || (pj.x == key.x && pj.y <= key.y)) { $break; }
+            pts[j] <- pj;
+            j <- j - 1;
+        }
+        pts[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: $list[Point2D] lower <- [];
+    i <- 0;
+    $while (i < n) {
+        $while (lower.len() >= 2 && orient2d(lower[lower.len() - 2], lower[lower.len() - 1], pts[i]) != Orientation::CounterClockwise) {
+            lower.pop();
+        }
+        lower.push(pts[i]);
+        i <- i + 1;
+    }
+
+    $var: $list[Point2D] upper <- [];
+    $var: uint64 k <- n;
+    $while (k > 0) {
+        k <- k - 1;
+        $while (upper.len() >= 2 && orient2d(upper[upper.len() - 2], upper[upper.len() - 1], pts[k]) != Orientation::CounterClockwise) {
+            upper.pop();
+        }
+        upper.push(pts[k]);
+    }
+
+    lower.pop();
+    upper.pop();
+    $var: uint64 ui <- 0;
+    $while (ui < upper.len()) {
+        lower.push(upper[ui]);
+        ui <- ui + 1;
+    }
+    $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(lower));
+}
+
+$fn: graham_scan(points: &$list[Point2D]) -> Result[ConvexHullResult, AlgoError] {
+    $var: $list[Point2D] pts <- [];
+    $match: _geo_validate_points(points) {
+        Result[$list[Point2D], AlgoError]::Err(e) => { $ret Result[ConvexHullResult, AlgoError]::Err(e); },
+        Result[$list[Point2D], AlgoError]::Ok(u) => { pts <- u; }
+    }
+    $var: uint64 n <- pts.len();
+    $if (n <= 2) {
+        $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(pts));
+    }
+
+    # Find lowest y, then leftmost x anchor
+    $var: uint64 piv <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (pts[i].y < pts[piv].y || (pts[i].y == pts[piv].y && pts[i].x < pts[piv].x)) {
+            piv <- i;
+        }
+        i <- i + 1;
+    }
+    $var: Point2D anchor <- pts[piv];
+    pts[piv] <- pts[0];
+    pts[0] <- anchor;
+
+    # Sort pts[1..n) by polar angle around anchor (ties by distance ascending)
+    i <- 2;
+    $while (i < n) {
+        $var: Point2D key <- pts[i];
+        $var: float64 dk <- distance_sq_2d(anchor, key);
+        $var: uint64 j <- i;
+        $while (j > 1) {
+            $var: Orientation ori <- orient2d(anchor, pts[j - 1], key);
+            $var: bool swap_needed <- false;
+            $if (ori == Orientation::Clockwise) { swap_needed <- true; }
+            $else {
+                $if (ori == Orientation::Collinear && distance_sq_2d(anchor, pts[j - 1]) > dk) {
+                    swap_needed <- true;
+                }
+            }
+            $if (!swap_needed) { $break; }
+            pts[j] <- pts[j - 1];
+            j <- j - 1;
+        }
+        pts[j] <- key;
+        i <- i + 1;
+    }
+
+    # Keep only farthest point among collinear rays from anchor
+    $var: $list[Point2D] filtered <- [anchor];
+    i <- 1;
+    $while (i < n) {
+        $while ((i + 1) < n && orient2d(anchor, pts[i], pts[i + 1]) == Orientation::Collinear) {
+            i <- i + 1;
+        }
+        filtered.push(pts[i]);
+        i <- i + 1;
+    }
+    $if (filtered.len() <= 2) {
+        $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(filtered));
+    }
+
+    $var: $list[Point2D] hull <- [filtered[0], filtered[1]];
+    i <- 2;
+    $while (i < filtered.len()) {
+        $while (hull.len() >= 2 && orient2d(hull[hull.len() - 2], hull[hull.len() - 1], filtered[i]) != Orientation::CounterClockwise) {
+            hull.pop();
+        }
+        hull.push(filtered[i]);
+        i <- i + 1;
+    }
+    $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(hull));
+}
+
+$fn: jarvis_march(points: &$list[Point2D]) -> Result[ConvexHullResult, AlgoError] {
+    $var: $list[Point2D] pts <- [];
+    $match: _geo_validate_points(points) {
+        Result[$list[Point2D], AlgoError]::Err(e) => { $ret Result[ConvexHullResult, AlgoError]::Err(e); },
+        Result[$list[Point2D], AlgoError]::Ok(u) => { pts <- u; }
+    }
+    $var: uint64 n <- pts.len();
+    $if (n <= 2) {
+        $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(pts));
+    }
+
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (pts[i].x < pts[start].x || (pts[i].x == pts[start].x && pts[i].y < pts[start].y)) {
+            start <- i;
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[Point2D] hull <- [];
+    $var: uint64 cur <- start;
+    $var: uint64 guard <- 0;
+    $while (guard <= n) {
+        hull.push(pts[cur]);
+        $var: uint64 nxt <- (cur + 1) % n;
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            $if (c != cur) {
+                $var: Orientation ori <- orient2d(pts[cur], pts[nxt], pts[c]);
+                $if (ori == Orientation::Clockwise || (ori == Orientation::Collinear && distance_sq_2d(pts[cur], pts[c]) > distance_sq_2d(pts[cur], pts[nxt]))) {
+                    nxt <- c;
+                }
+            }
+            c <- c + 1;
+        }
+        cur <- nxt;
+        guard <- guard + 1;
+        $if (cur == start) { $break; }
+    }
+    $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(hull));
+}
+
+$fn: quickhull_2d(points: &$list[Point2D]) -> Result[ConvexHullResult, AlgoError] {
+    $var: $list[Point2D] pts <- [];
+    $match: _geo_validate_points(points) {
+        Result[$list[Point2D], AlgoError]::Err(e) => { $ret Result[ConvexHullResult, AlgoError]::Err(e); },
+        Result[$list[Point2D], AlgoError]::Ok(u) => { pts <- u; }
+    }
+    $var: uint64 n <- pts.len();
+    $if (n <= 2) {
+        $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(pts));
+    }
+
+    $var: uint64 min_i <- 0;
+    $var: uint64 max_i <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (pts[i].x < pts[min_i].x || (pts[i].x == pts[min_i].x && pts[i].y < pts[min_i].y)) { min_i <- i; }
+        $if (pts[i].x > pts[max_i].x || (pts[i].x == pts[max_i].x && pts[i].y > pts[max_i].y)) { max_i <- i; }
+        i <- i + 1;
+    }
+
+    $var: Point2D a <- pts[min_i];
+    $var: Point2D b <- pts[max_i];
+    $var: $list[Point2D] lower <- [];
+    $var: $list[Point2D] upper <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: Orientation o <- orient2d(a, b, pts[i]);
+        $if (o == Orientation::Clockwise) { lower.push(pts[i]); }
+        $else { $if (o == Orientation::CounterClockwise) { upper.push(pts[i]); } }
+        i <- i + 1;
+    }
+
+    $if (lower.len() == 0 && upper.len() == 0) {
+        $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull([a, b]));
+    }
+
+    $var: $list[Point2D] hull <- [a];
+    # Points strictly right of a->b are strictly left of b->a
+    $var: $list[Point2D] right_pts <- [];
+    _geo_quickhull_side(&lower, b, a, &mut right_pts);
+    $var: uint64 ri <- right_pts.len();
+    $while (ri > 0) {
+        ri <- ri - 1;
+        hull.push(right_pts[ri]);
+    }
+    hull.push(b);
+    $var: $list[Point2D] left_pts <- [];
+    _geo_quickhull_side(&upper, a, b, &mut left_pts);
+    $var: uint64 li <- left_pts.len();
+    $while (li > 0) {
+        li <- li - 1;
+        hull.push(left_pts[li]);
+    }
+
+    # Filter out any interior collinear points on boundary edges
+    $ret monotone_chain(&hull);
+}
+
+$fn: chan_convex_hull_2d(points: &$list[Point2D]) -> Result[ConvexHullResult, AlgoError] {
+    $var: $list[Point2D] pts <- [];
+    $match: _geo_validate_points(points) {
+        Result[$list[Point2D], AlgoError]::Err(e) => { $ret Result[ConvexHullResult, AlgoError]::Err(e); },
+        Result[$list[Point2D], AlgoError]::Ok(u) => { pts <- u; }
+    }
+    $var: uint64 n <- pts.len();
+    $if (n <= 2) {
+        $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(pts));
+    }
+
+    $var: uint64 p0_idx <- 0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $if (pts[i].y < pts[p0_idx].y || (pts[i].y == pts[p0_idx].y && pts[i].x < pts[p0_idx].x)) {
+            p0_idx <- i;
+        }
+        i <- i + 1;
+    }
+    $var: Point2D p_start <- pts[p0_idx];
+
+    $var: uint32 t <- 1;
+    $while (t <= 6) {
+        $var: uint64 m <- 4;
+        $var: uint32 s <- 1;
+        $while (s < t && m < n) {
+            m <- m * m;
+            s <- s + 1;
+        }
+        $if (m > n) { m <- n; }
+
+        # Partition into ceil(n / m) mini-hulls
+        $var: $list[$list[Point2D]] sub_hulls <- [];
+        $var: uint64 offset <- 0;
+        $while (offset < n) {
+            $var: uint64 end <- offset + m;
+            $if (end > n) { end <- n; }
+            $var: $list[Point2D] chunk <- [];
+            $var: uint64 ci <- offset;
+            $while (ci < end) { chunk.push(pts[ci]); ci <- ci + 1; }
+            $match: monotone_chain(&chunk) {
+                Result[ConvexHullResult, AlgoError]::Ok(hr) => { sub_hulls.push(hr.hull_vertices); },
+                Result[ConvexHullResult, AlgoError]::Err(_) => {}
+            }
+            offset <- end;
+        }
+
+        $var: $list[Point2D] hull <- [p_start];
+        $var: uint64 step <- 0;
+        $var: bool closed <- false;
+        $while (step < m) {
+            $var: Point2D cur <- hull[hull.len() - 1];
+            $var: bool has_cand <- false;
+            $var: Point2D best <- cur;
+            $var: uint64 hi <- 0;
+            $while (hi < sub_hulls.len()) {
+                $var: $list[Point2D] sh <- sub_hulls[hi];
+                # Scan sub-hull tangent (binary/linear walk over sub-hull of size <= m)
+                $var: uint64 vi <- 0;
+                $while (vi < sh.len()) {
+                    $var: Point2D cand <- sh[vi];
+                    $if (!_geo_pt_eq(cand, cur)) {
+                        $if (!has_cand) {
+                            best <- cand;
+                            has_cand <- true;
+                        } $else {
+                            $var: Orientation ori <- orient2d(cur, best, cand);
+                            $if (ori == Orientation::Clockwise || (ori == Orientation::Collinear && distance_sq_2d(cur, cand) > distance_sq_2d(cur, best))) {
+                                best <- cand;
+                            }
+                        }
+                    }
+                    vi <- vi + 1;
+                }
+                hi <- hi + 1;
+            }
+            $if (!has_cand || _geo_pt_eq(best, p_start)) {
+                closed <- true;
+                $break;
+            }
+            hull.push(best);
+            step <- step + 1;
+        }
+        $if (closed) {
+            $ret Result[ConvexHullResult, AlgoError]::Ok(_geo_finalize_hull(hull));
+        }
+        t <- t + 1;
+    }
+    $ret monotone_chain(&pts);
+}
+
+# ============================================================================
+# SECTION 5: SEGMENT INTERSECTIONS & BENTLEY-OTTMANN SWEEP (§8.1, §21)
+# ============================================================================
+
+$fn: segments_intersect(a1: Point2D, a2: Point2D, b1: Point2D, b2: Point2D) -> bool {
+    $var: Orientation o1 <- orient2d(a1, a2, b1);
+    $var: Orientation o2 <- orient2d(a1, a2, b2);
+    $var: Orientation o3 <- orient2d(b1, b2, a1);
+    $var: Orientation o4 <- orient2d(b1, b2, a2);
+
+    $if (o1 != o2 && o3 != o4) { $ret true; }
+    $if (o1 == Orientation::Collinear && _geo_on_segment(a1, a2, b1)) { $ret true; }
+    $if (o2 == Orientation::Collinear && _geo_on_segment(a1, a2, b2)) { $ret true; }
+    $if (o3 == Orientation::Collinear && _geo_on_segment(b1, b2, a1)) { $ret true; }
+    $if (o4 == Orientation::Collinear && _geo_on_segment(b1, b2, a2)) { $ret true; }
+    $ret false;
+}
+
+$fn: segment_intersection(a1: Point2D, a2: Point2D, b1: Point2D, b2: Point2D) -> Option[Point2D] {
+    $if (!segments_intersect(a1, a2, b1, b2)) {
+        $ret Option[Point2D]::None;
+    }
+    $var: float64 dax <- a2.x - a1.x;
+    $var: float64 day <- a2.y - a1.y;
+    $var: float64 dbx <- b2.x - b1.x;
+    $var: float64 dby <- b2.y - b1.y;
+    $var: float64 denom <- dax * dby - day * dbx;
+    $if (algo_abs_f64(denom) <= 1.0e-15) {
+        # Collinear overlap or degenerate segment: return deterministic shared endpoint
+        $if (_geo_on_segment(a1, a2, b1)) { $ret Option[Point2D]::Some(b1); }
+        $if (_geo_on_segment(a1, a2, b2)) { $ret Option[Point2D]::Some(b2); }
+        $if (_geo_on_segment(b1, b2, a1)) { $ret Option[Point2D]::Some(a1); }
+        $ret Option[Point2D]::Some(a2);
+    }
+    $var: float64 t <- ((b1.x - a1.x) * dby - (b1.y - a1.y) * dbx) / denom;
+    $if (t < 0.0) { t <- 0.0; }
+    $if (t > 1.0) { t <- 1.0; }
+    $ret Option[Point2D]::Some(Point2D { x: a1.x + t * dax, y: a1.y + t * day });
+}
+
+$struct: _SweepEvent {
+    float64 x;
+    float64 y;
+    uint8   kind; # 0=left, 1=intersection, 2=right
+    uint64  s1;
+    uint64  s2;
+}
+
+$fn: _geo_seg_y_at(p: Point2D, q: Point2D, sweep_x: float64) -> float64 {
+    $var: float64 dx <- q.x - p.x;
+    $if (algo_abs_f64(dx) <= 1.0e-14) { $ret p.y; }
+    $var: float64 t <- (sweep_x - p.x) / dx;
+    $ret p.y + t * (q.y - p.y);
+}
+
+$fn: bentley_ottmann_intersections(seg_a: &$list[Point2D], seg_b: &$list[Point2D]) -> Result[$list[Point2D], AlgoError] {
+    $var: uint64 n <- seg_a.len();
+    $if (n != seg_b.len()) {
+        $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: $list[Point2D] out <- [];
+    $if (n == 0) {
+        $ret Result[$list[Point2D], AlgoError]::Ok(out);
+    }
+
+    $var: $list[Point2D] lefts <- [];
+    $var: $list[Point2D] rights <- [];
+    $var: $list[_SweepEvent] events <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: Point2D p <- seg_a[i];
+        $var: Point2D q <- seg_b[i];
+        $if (!_geo_is_finite(p.x) || !_geo_is_finite(p.y) || !_geo_is_finite(q.x) || !_geo_is_finite(q.y)) {
+            $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (q.x < p.x || (q.x == p.x && q.y < p.y)) {
+            $var: Point2D tmp <- p; p <- q; q <- tmp;
+        }
+        lefts.push(p);
+        rights.push(q);
+        events.push(_SweepEvent { x: p.x, y: p.y, kind: 0, s1: i, s2: i });
+        events.push(_SweepEvent { x: q.x, y: q.y, kind: 2, s1: i, s2: i });
+        i <- i + 1;
+    }
+
+    # Sort events by (x, kind, y)
+    i <- 1;
+    $while (i < events.len()) {
+        $var: _SweepEvent key <- events[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: _SweepEvent pj <- events[j - 1];
+            $var: bool gt <- pj.x > key.x || (pj.x == key.x && (pj.kind > key.kind || (pj.kind == key.kind && pj.y > key.y)));
+            $if (!gt) { $break; }
+            events[j] <- pj;
+            j <- j - 1;
+        }
+        events[j] <- key;
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] active <- [];
+    $var: uint64 ei <- 0;
+    $while (ei < events.len()) {
+        $var: _SweepEvent ev <- events[ei];
+        $if (ev.kind == 0) {
+            # Insert ev.s1 into active ordered by y(ev.x)
+            $var: float64 y_new <- _geo_seg_y_at(lefts[ev.s1], rights[ev.s1], ev.x);
+            $var: uint64 pos <- 0;
+            $while (pos < active.len() && _geo_seg_y_at(lefts[active[pos]], rights[active[pos]], ev.x) < y_new) {
+                pos <- pos + 1;
+            }
+            active.push(ev.s1);
+            $var: uint64 sh <- active.len() - 1;
+            $while (sh > pos) {
+                active[sh] <- active[sh - 1];
+                sh <- sh - 1;
+            }
+            active[pos] <- ev.s1;
+
+            # Check all active neighbors around insertion (and close vertical/crossing pairs)
+            $var: uint64 ai <- 0;
+            $while (ai < active.len()) {
+                $if (ai != pos) {
+                    $var: uint64 o_seg <- active[ai];
+                    $match: segment_intersection(lefts[ev.s1], rights[ev.s1], lefts[o_seg], rights[o_seg]) {
+                        Option[Point2D]::None => {},
+                        Option[Point2D]::Some(ip) => {
+                            $var: bool seen <- false;
+                            $var: uint64 oi <- 0;
+                            $while (oi < out.len()) {
+                                $if (distance_2d(out[oi], ip) <= 1.0e-11) {
+                                    seen <- true;
+                                    $break;
+                                }
+                                oi <- oi + 1;
+                            }
+                            $if (!seen) { out.push(ip); }
+                        }
+                    }
+                }
+                ai <- ai + 1;
+            }
+        } $else {
+            $if (ev.kind == 2) {
+                $var: uint64 rpos <- 0;
+                $while (rpos < active.len() && active[rpos] != ev.s1) { rpos <- rpos + 1; }
+                $if (rpos < active.len()) {
+                    $var: uint64 k <- rpos;
+                    $while ((k + 1) < active.len()) {
+                        active[k] <- active[k + 1];
+                        k <- k + 1;
+                    }
+                    active.pop();
+                }
+            }
+        }
+        ei <- ei + 1;
+        $if ((ei % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[Point2D], AlgoError]::Ok(out);
+}
+
+# ============================================================================
+# SECTION 6: POLYGON PREDICATES, TRIANGULATION & CLIPPING (§8.1, §21)
+# ============================================================================
+
+$fn: polygon_area(polygon: &$list[Point2D]) -> float64 {
+    $var: uint64 n <- polygon.len();
+    $if (n < 3) { $ret 0.0; }
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- (i + 1) % n;
+        sum <- sum + (polygon[i].x * polygon[j].y - polygon[j].x * polygon[i].y);
+        i <- i + 1;
+    }
+    $ret 0.5 * sum;
+}
+
+$fn: polygon_perimeter(polygon: &$list[Point2D]) -> float64 {
+    $var: uint64 n <- polygon.len();
+    $if (n <= 1) { $ret 0.0; }
+    $var: float64 perim <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- (i + 1) % n;
+        perim <- perim + distance_2d(polygon[i], polygon[j]);
+        i <- i + 1;
+    }
+    $ret perim;
+}
+
+$fn: polygon_centroid(polygon: &$list[Point2D]) -> Result[Point2D, AlgoError] {
+    $var: uint64 n <- polygon.len();
+    $if (n == 0) {
+        $ret Result[Point2D, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!_geo_is_finite(polygon[i].x) || !_geo_is_finite(polygon[i].y)) {
+            $ret Result[Point2D, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $var: float64 a <- polygon_area(polygon);
+    $if (algo_abs_f64(a) <= ALGO_FLOAT_EPS) {
+        $ret Result[Point2D, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: float64 cx <- 0.0;
+    $var: float64 cy <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- (i + 1) % n;
+        $var: float64 cross <- polygon[i].x * polygon[j].y - polygon[j].x * polygon[i].y;
+        cx <- cx + (polygon[i].x + polygon[j].x) * cross;
+        cy <- cy + (polygon[i].y + polygon[j].y) * cross;
+        i <- i + 1;
+    }
+    $var: float64 factor <- 1.0 / (6.0 * a);
+    $ret Result[Point2D, AlgoError]::Ok(Point2D { x: cx * factor, y: cy * factor });
+}
+
+$fn: polygon_winding_number(p: Point2D, polygon: &$list[Point2D]) -> int64 {
+    $var: uint64 n <- polygon.len();
+    $if (n < 3) { $ret 0; }
+    $var: int64 wn <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: Point2D a <- polygon[i];
+        $var: Point2D b <- polygon[(i + 1) % n];
+        $if (a.y <= p.y) {
+            $if (b.y > p.y && orient2d(a, b, p) == Orientation::CounterClockwise) {
+                wn <- wn + 1;
+            }
+        } $else {
+            $if (b.y <= p.y && orient2d(a, b, p) == Orientation::Clockwise) {
+                wn <- wn - 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret wn;
+}
+
+$fn: point_in_polygon(p: Point2D, polygon: &$list[Point2D]) -> PolygonLocation {
+    $var: uint64 n <- polygon.len();
+    $if (n == 0) { $ret PolygonLocation::Outside; }
+    $if (n == 1) {
+        $if (_geo_pt_eq(p, polygon[0])) { $ret PolygonLocation::Boundary; }
+        $ret PolygonLocation::Outside;
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: Point2D a <- polygon[i];
+        $var: Point2D b <- polygon[(i + 1) % n];
+        $if (_geo_on_segment(a, b, p)) {
+            $ret PolygonLocation::Boundary;
+        }
+        i <- i + 1;
+    }
+    $if (n < 3) { $ret PolygonLocation::Outside; }
+    $if (polygon_winding_number(p, polygon) != 0) {
+        $ret PolygonLocation::Inside;
+    }
+    $ret PolygonLocation::Outside;
+}
+
+$fn: is_convex_polygon(polygon: &$list[Point2D]) -> bool {
+    $var: uint64 n <- polygon.len();
+    $if (n < 3) { $ret false; }
+    $var: int8 sign <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: Orientation ori <- orient2d(polygon[i], polygon[(i + 1) % n], polygon[(i + 2) % n]);
+        $var: int8 o <- ori as int8;
+        $if (o != 0) {
+            $if (sign == 0) { sign <- o; }
+            $else { $if (sign != o) { $ret false; } }
+        }
+        i <- i + 1;
+    }
+    $ret sign != 0;
+}
+
+$fn: ear_clipping_triangulate(polygon: &$list[Point2D]) -> Result[$list[Triangle], AlgoError] {
+    $var: uint64 n <- polygon.len();
+    $if (n < 3) {
+        $ret Result[$list[Triangle], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!_geo_is_finite(polygon[i].x) || !_geo_is_finite(polygon[i].y)) {
+            $ret Result[$list[Triangle], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $var: float64 signed_area <- polygon_area(polygon);
+    $if (algo_abs_f64(signed_area) <= ALGO_FLOAT_EPS) {
+        $ret Result[$list[Triangle], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+
+    $var: $list[uint64] verts <- [];
+    $if (signed_area > 0.0) {
+        i <- 0;
+        $while (i < n) { verts.push(i); i <- i + 1; }
+    } $else {
+        i <- n;
+        $while (i > 0) { i <- i - 1; verts.push(i); }
+    }
+
+    $var: $list[Triangle] tris <- [];
+    $var: uint64 guard <- n * n;
+    $while (verts.len() > 3 && guard > 0) {
+        $var: uint64 m <- verts.len();
+        $var: bool clipped <- false;
+        $var: uint64 idx <- 0;
+        $while (idx < m) {
+            $var: uint64 ip <- (idx + m - 1) % m;
+            $var: uint64 inxt <- (idx + 1) % m;
+            $var: uint64 ia <- verts[ip];
+            $var: uint64 ib <- verts[idx];
+            $var: uint64 ic <- verts[inxt];
+            $var: Point2D a <- polygon[ia];
+            $var: Point2D b <- polygon[ib];
+            $var: Point2D c <- polygon[ic];
+            $if (orient2d(a, b, c) == Orientation::CounterClockwise) {
+                $var: bool contains_other <- false;
+                $var: uint64 k <- 0;
+                $while (k < m) {
+                    $if (k != ip && k != idx && k != inxt) {
+                        $var: Point2D p <- polygon[verts[k]];
+                        $var: Orientation o1 <- orient2d(a, b, p);
+                        $var: Orientation o2 <- orient2d(b, c, p);
+                        $var: Orientation o3 <- orient2d(c, a, p);
+                        $if (o1 != Orientation::Clockwise && o2 != Orientation::Clockwise && o3 != Orientation::Clockwise) {
+                            contains_other <- true;
+                            $break;
+                        }
+                    }
+                    k <- k + 1;
+                }
+                $if (!contains_other) {
+                    tris.push(Triangle { a: ia, b: ib, c: ic });
+                    $var: uint64 sh <- idx;
+                    $while ((sh + 1) < m) {
+                        verts[sh] <- verts[sh + 1];
+                        sh <- sh + 1;
+                    }
+                    verts.pop();
+                    clipped <- true;
+                    $break;
+                }
+            }
+            idx <- idx + 1;
+        }
+        $if (!clipped) {
+            $ret Result[$list[Triangle], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+        }
+        guard <- guard - 1;
+    }
+    $if (verts.len() == 3) {
+        tris.push(Triangle { a: verts[0], b: verts[1], c: verts[2] });
+    }
+    $ret Result[$list[Triangle], AlgoError]::Ok(tris);
+}
+
+$fn: sutherland_hodgman_clip(subject: &$list[Point2D], clip_convex: &$list[Point2D]) -> Result[$list[Point2D], AlgoError] {
+    $if (subject.len() == 0 || clip_convex.len() == 0) {
+        $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (clip_convex.len() < 3 || algo_abs_f64(polygon_area(clip_convex)) <= ALGO_FLOAT_EPS) {
+        $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: bool ccw <- polygon_area(clip_convex) > 0.0;
+    $var: $list[Point2D] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < subject.len()) { out.push(subject[i]); i <- i + 1; }
+
+    $var: uint64 cn <- clip_convex.len();
+    $var: uint64 e <- 0;
+    $while (e < cn && out.len() > 0) {
+        $var: Point2D ca <- clip_convex[e];
+        $var: Point2D cb <- clip_convex[(e + 1) % cn];
+        $if (!ccw) {
+            $var: Point2D tmp <- ca; ca <- cb; cb <- tmp;
+        }
+        $var: $list[Point2D] next_poly <- [];
+        $var: uint64 on <- out.len();
+        $var: Point2D prev <- out[on - 1];
+        $var: bool prev_in <- orient2d(ca, cb, prev) != Orientation::Clockwise;
+        $var: uint64 vi <- 0;
+        $while (vi < on) {
+            $var: Point2D cur <- out[vi];
+            $var: bool cur_in <- orient2d(ca, cb, cur) != Orientation::Clockwise;
+            $var: float64 denom <- (prev.x - cur.x) * (ca.y - cb.y) - (prev.y - cur.y) * (ca.x - cb.x);
+            $if (cur_in) {
+                $if (!prev_in && algo_abs_f64(denom) > 1.0e-15) {
+                    $var: float64 t <- ((prev.x - ca.x) * (ca.y - cb.y) - (prev.y - ca.y) * (ca.x - cb.x)) / denom;
+                    next_poly.push(Point2D { x: prev.x + t * (cur.x - prev.x), y: prev.y + t * (cur.y - prev.y) });
+                }
+                next_poly.push(cur);
+            } $else {
+                $if (prev_in && algo_abs_f64(denom) > 1.0e-15) {
+                    $var: float64 t2 <- ((prev.x - ca.x) * (ca.y - cb.y) - (prev.y - ca.y) * (ca.x - cb.x)) / denom;
+                    next_poly.push(Point2D { x: prev.x + t2 * (cur.x - prev.x), y: prev.y + t2 * (cur.y - prev.y) });
+                }
+            }
+            prev <- cur;
+            prev_in <- cur_in;
+            vi <- vi + 1;
+        }
+        out <- next_poly;
+        e <- e + 1;
+    }
+    $ret Result[$list[Point2D], AlgoError]::Ok(out);
+}
+
+# ============================================================================
+# SECTION 7: CLOSEST PAIR, CALIPERS, WELZL MEC, HALF-PLANES, DELAUNAY & VORONOI
+# ============================================================================
+
+$fn: closest_pair(points: &$list[Point2D]) -> Result[(uint64, uint64, float64), AlgoError] {
+    $var: uint64 n <- points.len();
+    $if (n < 2) {
+        $ret Result[(uint64, uint64, float64), AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!_geo_is_finite(points[i].x) || !_geo_is_finite(points[i].y)) {
+            $ret Result[(uint64, uint64, float64), AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        order.push(i);
+        i <- i + 1;
+    }
+    _geo_sort_by_x_idx(points, &mut order);
+    $var: (uint64, uint64, float64) res <- _geo_closest_pair_rec(points, &order, 0, n);
+    $ret Result[(uint64, uint64, float64), AlgoError]::Ok(res);
+}
+
+$fn: convex_diameter(hull: &ConvexHullResult) -> (uint64, uint64, float64) {
+    $var: uint64 h <- hull.hull_vertices.len();
+    $if (h == 0) { $ret (0, 0, 0.0); }
+    $if (h == 1) { $ret (0, 0, 0.0); }
+    $if (h == 2) {
+        $ret (0, 1, distance_2d(hull.hull_vertices[0], hull.hull_vertices[1]));
+    }
+    $var: uint64 bi <- 0;
+    $var: uint64 bj <- 1;
+    $var: float64 best_d2 <- distance_sq_2d(hull.hull_vertices[0], hull.hull_vertices[1]);
+    $var: uint64 j <- 1;
+    $var: uint64 i <- 0;
+    $while (i < h) {
+        $var: uint64 ni <- (i + 1) % h;
+        $while (true) {
+            $var: uint64 nj <- (j + 1) % h;
+            $var: float64 cur_a <- algo_abs_f64(cross_product_2d(hull.hull_vertices[i], hull.hull_vertices[ni], hull.hull_vertices[j]));
+            $var: float64 nxt_a <- algo_abs_f64(cross_product_2d(hull.hull_vertices[i], hull.hull_vertices[ni], hull.hull_vertices[nj]));
+            $if (nxt_a > cur_a) { j <- nj; } $else { $break; }
+        }
+        $var: float64 d1 <- distance_sq_2d(hull.hull_vertices[i], hull.hull_vertices[j]);
+        $if (d1 > best_d2) { best_d2 <- d1; bi <- i; bj <- j; }
+        $var: float64 d2 <- distance_sq_2d(hull.hull_vertices[ni], hull.hull_vertices[j]);
+        $if (d2 > best_d2) { best_d2 <- d2; bi <- ni; bj <- j; }
+        i <- i + 1;
+    }
+    $ret (bi, bj, _geo_sqrt(best_d2));
+}
+
+$fn: rotating_calipers_width(hull: &ConvexHullResult) -> float64 {
+    $var: uint64 h <- hull.hull_vertices.len();
+    $if (h <= 2) { $ret 0.0; }
+    $var: float64 min_w <- ALGO_INF_F64;
+    $var: uint64 j <- 1;
+    $var: uint64 i <- 0;
+    $while (i < h) {
+        $var: uint64 ni <- (i + 1) % h;
+        $while (true) {
+            $var: uint64 nj <- (j + 1) % h;
+            $var: float64 cur_a <- algo_abs_f64(cross_product_2d(hull.hull_vertices[i], hull.hull_vertices[ni], hull.hull_vertices[j]));
+            $var: float64 nxt_a <- algo_abs_f64(cross_product_2d(hull.hull_vertices[i], hull.hull_vertices[ni], hull.hull_vertices[nj]));
+            $if (nxt_a > cur_a) { j <- nj; } $else { $break; }
+        }
+        $var: float64 edge_len <- distance_2d(hull.hull_vertices[i], hull.hull_vertices[ni]);
+        $if (edge_len > ALGO_FLOAT_EPS) {
+            $var: float64 height <- algo_abs_f64(cross_product_2d(hull.hull_vertices[i], hull.hull_vertices[ni], hull.hull_vertices[j])) / edge_len;
+            $if (height < min_w) { min_w <- height; }
+        }
+        i <- i + 1;
+    }
+    $ret min_w;
+}
+
+$fn: min_enclosing_circle(points: &$list[Point2D]) -> Result[Circle2D, AlgoError] {
+    $var: $list[Point2D] pts <- [];
+    $match: _geo_validate_points(points) {
+        Result[$list[Point2D], AlgoError]::Err(e) => { $ret Result[Circle2D, AlgoError]::Err(e); },
+        Result[$list[Point2D], AlgoError]::Ok(u) => { pts <- u; }
+    }
+    $var: uint64 n <- pts.len();
+    $var: AlgoRng rng <- AlgoRng::new(0x5EED123498765432);
+    $var: uint64 i <- n;
+    $while (i > 1) {
+        i <- i - 1;
+        $var: uint64 j <- rng.range_u64(i + 1);
+        $var: Point2D tmp <- pts[i];
+        pts[i] <- pts[j];
+        pts[j] <- tmp;
+    }
+
+    $var: Circle2D c <- Circle2D { center: pts[0], radius: 0.0 };
+    i <- 1;
+    $while (i < n) {
+        $if (!_geo_circle_contains(&c, pts[i])) {
+            c <- Circle2D { center: pts[i], radius: 0.0 };
+            $var: uint64 j <- 0;
+            $while (j < i) {
+                $if (!_geo_circle_contains(&c, pts[j])) {
+                    c <- _geo_circle_from_2(pts[i], pts[j]);
+                    $var: uint64 k <- 0;
+                    $while (k < j) {
+                        $if (!_geo_circle_contains(&c, pts[k])) {
+                            c <- _geo_circle_from_3(pts[i], pts[j], pts[k]);
+                        }
+                        k <- k + 1;
+                    }
+                }
+                j <- j + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[Circle2D, AlgoError]::Ok(c);
+}
+
+$struct: _HalfPlane {
+    Point2D p;
+    Point2D v;
+    float64 angle;
+}
+
+$fn: _geo_hp_outside(hp: &_HalfPlane, pt: Point2D) -> bool {
+    $ret ((hp.v.x * (pt.y - hp.p.y)) - (hp.v.y * (pt.x - hp.p.x))) < -1.0e-10;
+}
+
+$fn: _geo_hp_intersect(h1: &_HalfPlane, h2: &_HalfPlane) -> Option[Point2D] {
+    $var: float64 det <- h1.v.x * h2.v.y - h1.v.y * h2.v.x;
+    $if (algo_abs_f64(det) <= 1.0e-14) { $ret Option[Point2D]::None; }
+    $var: float64 dx <- h2.p.x - h1.p.x;
+    $var: float64 dy <- h2.p.y - h1.p.y;
+    $var: float64 t <- (dx * h2.v.y - dy * h2.v.x) / det;
+    $ret Option[Point2D]::Some(Point2D { x: h1.p.x + t * h1.v.x, y: h1.p.y + t * h1.v.y });
+}
+
+$fn: half_plane_intersection(a: &$list[float64], b: &$list[float64], c: &$list[float64]) -> Result[$list[Point2D], AlgoError] {
+    # Intersects half-planes a[i] * x + b[i] * y + c[i] >= 0 bounded within [-1e6, 1e6]^2
+    $var: uint64 n <- a.len();
+    $if (b.len() != n || c.len() != n) {
+        $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (n == 0) {
+        $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: $list[_HalfPlane] hps <- [];
+    $var: float64 bound <- 1.0e6;
+    hps.push(_HalfPlane { p: Point2D { x: -bound, y: -bound }, v: Point2D { x: 1.0, y: 0.0 }, angle: _geo_atan2(0.0, 1.0) });
+    hps.push(_HalfPlane { p: Point2D { x:  bound, y: -bound }, v: Point2D { x: 0.0, y: 1.0 }, angle: _geo_atan2(1.0, 0.0) });
+    hps.push(_HalfPlane { p: Point2D { x:  bound, y:  bound }, v: Point2D { x: -1.0, y: 0.0 }, angle: _geo_atan2(0.0, -1.0) });
+    hps.push(_HalfPlane { p: Point2D { x: -bound, y:  bound }, v: Point2D { x: 0.0, y: -1.0 }, angle: _geo_atan2(-1.0, 0.0) });
+
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 ai <- a[i];
+        $var: float64 bi <- b[i];
+        $var: float64 ci <- c[i];
+        $if (!_geo_is_finite(ai) || !_geo_is_finite(bi) || !_geo_is_finite(ci)) {
+            $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: float64 norm2 <- ai * ai + bi * bi;
+        $if (norm2 <= 1.0e-18) {
+            $if (ci < -1.0e-12) {
+                $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+            }
+        } $else {
+            # Point on line a x + b y + c = 0: (-a*c/norm2, -b*c/norm2); left-of direction v = (b, -a)
+            $var: Point2D p0 <- Point2D { x: -ai * ci / norm2, y: -bi * ci / norm2 };
+            $var: Point2D dir <- Point2D { x: bi, y: -ai };
+            hps.push(_HalfPlane { p: p0, v: dir, angle: _geo_atan2(dir.y, dir.x) });
+        }
+        i <- i + 1;
+    }
+
+    # Sort half-planes by polar angle ascending; for equal angles keep tightest (innermost) first
+    i <- 1;
+    $while (i < hps.len()) {
+        $var: _HalfPlane key <- hps[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: _HalfPlane pj <- hps[j - 1];
+            $var: bool gt <- false;
+            $if (algo_abs_f64(pj.angle - key.angle) > 1.0e-12) {
+                gt <- pj.angle > key.angle;
+            } $else {
+                gt <- ((pj.v.x * (key.p.y - pj.p.y)) - (pj.v.y * (key.p.x - pj.p.x))) > 1.0e-12;
+            }
+            $if (!gt) { $break; }
+            hps[j] <- pj;
+            j <- j - 1;
+        }
+        hps[j] <- key;
+        i <- i + 1;
+    }
+
+    # Deduplicate parallel half-planes keeping tightest
+    $var: $list[_HalfPlane] clean <- [];
+    i <- 0;
+    $while (i < hps.len()) {
+        $if (clean.len() == 0 || algo_abs_f64(hps[i].angle - clean[clean.len() - 1].angle) > 1.0e-12) {
+            clean.push(hps[i]);
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[_HalfPlane] dq_h <- [];
+    $var: $list[Point2D] dq_p <- [];
+    $var: uint64 head <- 0;
+    i <- 0;
+    $while (i < clean.len()) {
+        $var: _HalfPlane cur <- clean[i];
+        $while ((dq_p.len() - head) > 0 && _geo_hp_outside(&cur, dq_p[dq_p.len() - 1])) {
+            dq_p.pop();
+            dq_h.pop();
+        }
+        $while ((dq_p.len() - head) > 0 && _geo_hp_outside(&cur, dq_p[head])) {
+            head <- head + 1;
+        }
+        $if (dq_h.len() > head) {
+            $match: _geo_hp_intersect(&dq_h[dq_h.len() - 1], &cur) {
+                Option[Point2D]::None => {
+                    # Parallel opposite half-planes
+                    $if (_geo_hp_outside(&cur, dq_h[dq_h.len() - 1].p)) {
+                        $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+                    }
+                },
+                Option[Point2D]::Some(ip) => {
+                    dq_p.push(ip);
+                }
+            }
+        }
+        dq_h.push(cur);
+        i <- i + 1;
+    }
+
+    $while ((dq_p.len() - head) > 0 && _geo_hp_outside(&dq_h[head], dq_p[dq_p.len() - 1])) {
+        dq_p.pop();
+        dq_h.pop();
+    }
+    $if ((dq_h.len() - head) < 3) {
+        $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+    }
+    $match: _geo_hp_intersect(&dq_h[dq_h.len() - 1], &dq_h[head]) {
+        Option[Point2D]::None => {
+            $ret Result[$list[Point2D], AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+        },
+        Option[Point2D]::Some(wrap_pt) => {
+            dq_p.push(wrap_pt);
+        }
+    }
+    $var: $list[Point2D] poly <- [];
+    $var: uint64 k <- head;
+    $while (k < dq_p.len()) { poly.push(dq_p[k]); k <- k + 1; }
+    $ret Result[$list[Point2D], AlgoError]::Ok(poly);
+}
+
+$struct: _DelTri {
+    uint64 a;
+    uint64 b;
+    uint64 c;
+}
+
+$struct: _DelEdge {
+    uint64 u;
+    uint64 v;
+}
+
+$fn: delaunay_triangulation(points: &$list[Point2D]) -> Result[$list[Triangle], AlgoError] {
+    $if (points.len() == 0) {
+        $ret Result[$list[Triangle], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: $list[Point2D] pts <- [];
+    $var: $list[uint64] orig_idx <- [];
+    $var: uint64 i <- 0;
+    $while (i < points.len()) {
+        $var: Point2D p <- points[i];
+        $if (!_geo_is_finite(p.x) || !_geo_is_finite(p.y)) {
+            $ret Result[$list[Triangle], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: bool dup <- false;
+        $var: uint64 j <- 0;
+        $while (j < pts.len()) {
+            $if (_geo_pt_eq(pts[j], p)) { dup <- true; $break; }
+            j <- j + 1;
+        }
+        $if (!dup) {
+            pts.push(p);
+            orig_idx.push(i);
+        }
+        i <- i + 1;
+    }
+
+    $var: uint64 n <- pts.len();
+    $if (n < 3) {
+        $ret Result[$list[Triangle], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: bool all_collinear <- true;
+    i <- 2;
+    $while (i < n) {
+        $if (orient2d(pts[0], pts[1], pts[i]) != Orientation::Collinear) {
+            all_collinear <- false;
+            $break;
+        }
+        i <- i + 1;
+    }
+    $if (all_collinear) {
+        $ret Result[$list[Triangle], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+
+    # Bounding super-triangle
+    $var: float64 min_x <- pts[0].x;
+    $var: float64 max_x <- min_x;
+    $var: float64 min_y <- pts[0].y;
+    $var: float64 max_y <- min_y;
+    i <- 1;
+    $while (i < n) {
+        $if (pts[i].x < min_x) { min_x <- pts[i].x; }
+        $if (pts[i].x > max_x) { max_x <- pts[i].x; }
+        $if (pts[i].y < min_y) { min_y <- pts[i].y; }
+        $if (pts[i].y > max_y) { max_y <- pts[i].y; }
+        i <- i + 1;
+    }
+    $var: float64 span <- algo_max_f64(max_x - min_x, max_y - min_y);
+    $if (span < 1.0) { span <- 1.0; }
+    $var: float64 midx <- 0.5 * (min_x + max_x);
+    $var: float64 midy <- 0.5 * (min_y + max_y);
+    $var: float64 big <- span * 50.0 + 100.0;
+
+    $var: $list[Point2D] all_pts <- [];
+    i <- 0;
+    $while (i < n) { all_pts.push(pts[i]); i <- i + 1; }
+    all_pts.push(Point2D { x: midx - 2.0 * big, y: midy - big });
+    all_pts.push(Point2D { x: midx + 2.0 * big, y: midy - big });
+    all_pts.push(Point2D { x: midx, y: midy + 2.0 * big });
+
+    $var: $list[_DelTri] mesh <- [_DelTri { a: n, b: n + 1, c: n + 2 }];
+
+    $var: uint64 pi <- 0;
+    $while (pi < n) {
+        $var: Point2D p <- all_pts[pi];
+        $var: $list[_DelTri] kept <- [];
+        $var: $list[_DelEdge] poly_edges <- [];
+        $var: uint64 ti <- 0;
+        $while (ti < mesh.len()) {
+            $var: _DelTri tri <- mesh[ti];
+            $if (in_circle(all_pts[tri.a], all_pts[tri.b], all_pts[tri.c], p) > 0) {
+                poly_edges.push(_DelEdge { u: tri.a, v: tri.b });
+                poly_edges.push(_DelEdge { u: tri.b, v: tri.c });
+                poly_edges.push(_DelEdge { u: tri.c, v: tri.a });
+            } $else {
+                kept.push(tri);
+            }
+            ti <- ti + 1;
+        }
+
+        # Keep boundary edges appearing exactly once (ignoring orientation)
+        $var: uint64 ei <- 0;
+        $while (ei < poly_edges.len()) {
+            $var: _DelEdge e <- poly_edges[ei];
+            $var: uint64 dup_cnt <- 0;
+            $var: uint64 ej <- 0;
+            $while (ej < poly_edges.len()) {
+                $var: _DelEdge e2 <- poly_edges[ej];
+                $if ((e.u == e2.u && e.v == e2.v) || (e.u == e2.v && e.v == e2.u)) {
+                    dup_cnt <- dup_cnt + 1;
+                }
+                ej <- ej + 1;
+            }
+            $if (dup_cnt == 1) {
+                $var: uint64 ta <- e.u;
+                $var: uint64 tb <- e.v;
+                $var: uint64 tc <- pi;
+                $if (orient2d(all_pts[ta], all_pts[tb], all_pts[tc]) == Orientation::Clockwise) {
+                    $var: uint64 tmp <- ta; ta <- tb; tb <- tmp;
+                }
+                kept.push(_DelTri { a: ta, b: tb, c: tc });
+            }
+            ei <- ei + 1;
+        }
+        mesh <- kept;
+        pi <- pi + 1;
+        $if ((pi % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    $var: $list[Triangle] out <- [];
+    $var: uint64 mi <- 0;
+    $while (mi < mesh.len()) {
+        $var: _DelTri tr <- mesh[mi];
+        $if (tr.a < n && tr.b < n && tr.c < n) {
+            out.push(Triangle { a: orig_idx[tr.a], b: orig_idx[tr.b], c: orig_idx[tr.c] });
+        }
+        mi <- mi + 1;
+    }
+    $ret Result[$list[Triangle], AlgoError]::Ok(out);
+}
+
+$fn: fortune_voronoi_sites(points: &$list[Point2D]) -> Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError] {
+    $if (points.len() == 0) {
+        $ret Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < points.len()) {
+        $if (!_geo_is_finite(points[i].x) || !_geo_is_finite(points[i].y)) {
+            $ret Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $var: $list[(uint64, uint64, Point2D, Point2D)] ridges <- [];
+    $if (points.len() == 1) {
+        $ret Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError]::Ok(ridges);
+    }
+
+    $var: float64 min_x <- points[0].x;
+    $var: float64 max_x <- min_x;
+    $var: float64 min_y <- points[0].y;
+    $var: float64 max_y <- min_y;
+    i <- 1;
+    $while (i < points.len()) {
+        $if (points[i].x < min_x) { min_x <- points[i].x; }
+        $if (points[i].x > max_x) { max_x <- points[i].x; }
+        $if (points[i].y < min_y) { min_y <- points[i].y; }
+        $if (points[i].y > max_y) { max_y <- points[i].y; }
+        i <- i + 1;
+    }
+    $var: float64 span <- algo_max_f64(max_x - min_x, max_y - min_y);
+    $if (span < 1.0) { span <- 1.0; }
+    $var: float64 ray_len <- span * 4.0 + 10.0;
+
+    $if (points.len() == 2) {
+        $var: Point2D m <- Point2D { x: 0.5 * (points[0].x + points[1].x), y: 0.5 * (points[0].y + points[1].y) };
+        $var: float64 dx <- points[1].x - points[0].x;
+        $var: float64 dy <- points[1].y - points[0].y;
+        $var: float64 norm <- _geo_sqrt(dx * dx + dy * dy);
+        $if (norm > ALGO_FLOAT_EPS) {
+            $var: float64 nx <- -dy / norm * ray_len;
+            $var: float64 ny <- dx / norm * ray_len;
+            ridges.push((0, 1, Point2D { x: m.x - nx, y: m.y - ny }, Point2D { x: m.x + nx, y: m.y + ny }));
+        }
+        $ret Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError]::Ok(ridges);
+    }
+
+    # Build dual Voronoi ridges from Delaunay triangulation circumcenters
+    $var: $list[Triangle] tris <- [];
+    $match: delaunay_triangulation(points) {
+        Result[$list[Triangle], AlgoError]::Err(e) => {
+            $ret Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError]::Err(e);
+        },
+        Result[$list[Triangle], AlgoError]::Ok(dt) => { tris <- dt; }
+    }
+
+    $var: $list[Point2D] centers <- [];
+    i <- 0;
+    $while (i < tris.len()) {
+        $var: Triangle tr <- tris[i];
+        $match: _geo_circumcenter(points[tr.a], points[tr.b], points[tr.c]) {
+            Option[Point2D]::Some(cc) => { centers.push(cc); },
+            Option[Point2D]::None => {
+                centers.push(Point2D {
+                    x: (points[tr.a].x + points[tr.b].x + points[tr.c].x) / 3.0,
+                    y: (points[tr.a].y + points[tr.b].y + points[tr.c].y) / 3.0
+                });
+            }
+        }
+        i <- i + 1;
+    }
+
+    # Emit finite Voronoi edges between adjacent Delaunay triangles and clipped rays for hull edges
+    i <- 0;
+    $while (i < tris.len()) {
+        $var: Triangle t1 <- tris[i];
+        $var: $list[uint64] eu <- [t1.a, t1.b, t1.c];
+        $var: $list[uint64] ev <- [t1.b, t1.c, t1.a];
+        $var: uint64 ei <- 0;
+        $while (ei < 3) {
+            $var: uint64 u <- eu[ei];
+            $var: uint64 v <- ev[ei];
+            $var: uint64 opp <- eu[(ei + 2) % 3];
+            $var: uint64 twin <- ALGO_NIL_U64;
+            $var: uint64 j <- 0;
+            $while (j < tris.len()) {
+                $if (j != i) {
+                    $var: Triangle t2 <- tris[j];
+                    $var: bool has_u <- t2.a == u || t2.b == u || t2.c == u;
+                    $var: bool has_v <- t2.a == v || t2.b == v || t2.c == v;
+                    $if (has_u && has_v) { twin <- j; $break; }
+                }
+                j <- j + 1;
+            }
+            $if (twin != ALGO_NIL_U64) {
+                $if (i < twin) {
+                    $var: uint64 s_lo <- u;
+                    $var: uint64 s_hi <- v;
+                    $if (s_lo > s_hi) { s_lo <- v; s_hi <- u; }
+                    ridges.push((s_lo, s_hi, centers[i], centers[twin]));
+                }
+            } $else {
+                # Boundary Voronoi ray perpendicular to edge (u, v), pointing away from opposite vertex opp
+                $var: float64 dx <- points[v].x - points[u].x;
+                $var: float64 dy <- points[v].y - points[u].y;
+                $var: float64 elen <- _geo_sqrt(dx * dx + dy * dy);
+                $if (elen > ALGO_FLOAT_EPS) {
+                    $var: float64 nx <- dy / elen;
+                    $var: float64 ny <- -dx / elen;
+                    $var: float64 mx <- 0.5 * (points[u].x + points[v].x);
+                    $var: float64 my <- 0.5 * (points[u].y + points[v].y);
+                    $if ((nx * (points[opp].x - mx) + ny * (points[opp].y - my)) > 0.0) {
+                        nx <- -nx;
+                        ny <- -ny;
+                    }
+                    $var: uint64 s_lo2 <- u;
+                    $var: uint64 s_hi2 <- v;
+                    $if (s_lo2 > s_hi2) { s_lo2 <- v; s_hi2 <- u; }
+                    ridges.push((
+                        s_lo2, s_hi2,
+                        centers[i],
+                        Point2D { x: centers[i].x + nx * ray_len, y: centers[i].y + ny * ray_len }
+                    ));
+                }
+            }
+            ei <- ei + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError]::Ok(ridges);
+}
+
+# ============================================================================
+# SECTION 8: SMOKE TEST
+# ============================================================================
+
+$fn: geo_geometry_smoke_test() -> bool {
+    $var: Point2D p0 <- Point2D::new(0.0, 0.0);
+    $var: Point2D p1 <- Point2D::new(4.0, 0.0);
+    $var: Point2D p2 <- Point2D::new(4.0, 3.0);
+    $var: Point2D p3 <- Point2D::new(0.0, 3.0);
+    $var: Point2D p_in <- Point2D::new(2.0, 1.5);
+    $var: Point2D p_mid <- Point2D::new(2.0, 0.0);
+
+    $var: bool pred_ok <- orient2d(p0, p1, p2) == Orientation::CounterClockwise
+      && orient2d(p0, p_mid, p1) == Orientation::Collinear
+      && in_circle(p0, p1, p2, p_in) == 1
+      && algo_abs_f64(distance_2d(p0, p2) - 5.0) < 1.0e-9;
+
+    # Convex hulls on unit square + interior point (collinear boundary dropped)
+    $var: $list[Point2D] cloud <- [p0, p1, p2, p3, p_in, p_mid];
+    $var: bool hull_ok <- false;
+    $match: graham_scan(&cloud) {
+        Result[ConvexHullResult, AlgoError]::Err(_) => {},
+        Result[ConvexHullResult, AlgoError]::Ok(hg) => {
+            $match: monotone_chain(&cloud) {
+                Result[ConvexHullResult, AlgoError]::Err(_) => {},
+                Result[ConvexHullResult, AlgoError]::Ok(hm) => {
+                    $match: jarvis_march(&cloud) {
+                        Result[ConvexHullResult, AlgoError]::Err(_) => {},
+                        Result[ConvexHullResult, AlgoError]::Ok(hj) => {
+                            $match: quickhull_2d(&cloud) {
+                                Result[ConvexHullResult, AlgoError]::Err(_) => {},
+                                Result[ConvexHullResult, AlgoError]::Ok(hq) => {
+                                    $match: chan_convex_hull_2d(&cloud) {
+                                        Result[ConvexHullResult, AlgoError]::Err(_) => {},
+                                        Result[ConvexHullResult, AlgoError]::Ok(hc) => {
+                                            $var: (uint64, uint64, float64) diam <- convex_diameter(&hm);
+                                            $var: float64 width <- rotating_calipers_width(&hm);
+                                            hull_ok <- hg.hull_vertices.len() == 4
+                                              && hm.hull_vertices.len() == 4
+                                              && hj.hull_vertices.len() == 4
+                                              && hq.hull_vertices.len() == 4
+                                              && hc.hull_vertices.len() == 4
+                                              && algo_abs_f64(hm.area - 12.0) < 1.0e-9
+                                              && algo_abs_f64(hm.perimeter - 14.0) < 1.0e-9
+                                              && algo_abs_f64(diam.2 - 5.0) < 1.0e-9
+                                              && algo_abs_f64(width - 3.0) < 1.0e-9;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    # Segment intersection & Bentley-Ottmann
+    $var: bool seg_ok <- segments_intersect(p0, p2, p1, p3);
+    $match: segment_intersection(p0, p2, p1, p3) {
+        Option[Point2D]::None => { seg_ok <- false; },
+        Option[Point2D]::Some(ip) => {
+            seg_ok <- seg_ok && algo_abs_f64(ip.x - 2.0) < 1.0e-9 && algo_abs_f64(ip.y - 1.5) < 1.0e-9;
+        }
+    }
+    $match: bentley_ottmann_intersections(&[p0, p1], &[p2, p3]) {
+        Result[$list[Point2D], AlgoError]::Err(_) => { seg_ok <- false; },
+        Result[$list[Point2D], AlgoError]::Ok(bo) => { seg_ok <- seg_ok && bo.len() == 1; }
+    }
+
+    # Polygon containment, centroid, triangulation, clipping
+    $var: $list[Point2D] rect <- [p0, p1, p2, p3];
+    $var: bool poly_ok <- point_in_polygon(p_in, &rect) == PolygonLocation::Inside
+      && point_in_polygon(p_mid, &rect) == PolygonLocation::Boundary
+      && point_in_polygon(Point2D::new(-1.0, -1.0), &rect) == PolygonLocation::Outside
+      && is_convex_polygon(&rect);
+    $match: polygon_centroid(&rect) {
+        Result[Point2D, AlgoError]::Err(_) => { poly_ok <- false; },
+        Result[Point2D, AlgoError]::Ok(cen) => {
+            poly_ok <- poly_ok && algo_abs_f64(cen.x - 2.0) < 1.0e-9 && algo_abs_f64(cen.y - 1.5) < 1.0e-9;
+        }
+    }
+    $match: ear_clipping_triangulate(&rect) {
+        Result[$list[Triangle], AlgoError]::Err(_) => { poly_ok <- false; },
+        Result[$list[Triangle], AlgoError]::Ok(tris) => { poly_ok <- poly_ok && tris.len() == 2; }
+    }
+    $match: sutherland_hodgman_clip(&rect, &[Point2D::new(1.0, 1.0), Point2D::new(5.0, 1.0), Point2D::new(5.0, 5.0), Point2D::new(1.0, 5.0)]) {
+        Result[$list[Point2D], AlgoError]::Err(_) => { poly_ok <- false; },
+        Result[$list[Point2D], AlgoError]::Ok(clipped) => {
+            poly_ok <- poly_ok && algo_abs_f64(polygon_area(&clipped) - 6.0) < 1.0e-9;
+        }
+    }
+
+    # Closest pair, Welzl MEC, Half-plane intersection, Delaunay & Voronoi
+    $var: bool adv_ok <- false;
+    $match: closest_pair(&[p0, p1, p2, Point2D::new(0.1, 0.0)]) {
+        Result[(uint64, uint64, float64), AlgoError]::Err(_) => {},
+        Result[(uint64, uint64, float64), AlgoError]::Ok(cp) => {
+            $match: min_enclosing_circle(&[p0, p1, p2, p3]) {
+                Result[Circle2D, AlgoError]::Err(_) => {},
+                Result[Circle2D, AlgoError]::Ok(mec) => {
+                    # Half-plane box x >= 0, y >= 0, -x + 2 >= 0, -y + 3 >= 0 -> [0,2] x [0,3], area = 6
+                    $match: half_plane_intersection(&[1.0, 0.0, -1.0, 0.0], &[0.0, 1.0, 0.0, -1.0], &[0.0, 0.0, 2.0, 3.0]) {
+                        Result[$list[Point2D], AlgoError]::Err(_) => {},
+                        Result[$list[Point2D], AlgoError]::Ok(hpoly) => {
+                            $match: delaunay_triangulation(&[p0, p1, p2, p3, p_in]) {
+                                Result[$list[Triangle], AlgoError]::Err(_) => {},
+                                Result[$list[Triangle], AlgoError]::Ok(dt) => {
+                                    $match: fortune_voronoi_sites(&[p0, p1, p2, p3, p_in]) {
+                                        Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError]::Err(_) => {},
+                                        Result[$list[(uint64, uint64, Point2D, Point2D)], AlgoError]::Ok(vor) => {
+                                            adv_ok <- algo_abs_f64(cp.2 - 0.1) < 1.0e-9
+                                              && algo_abs_f64(mec.radius - 2.5) < 1.0e-8
+                                              && algo_abs_f64(polygon_area(&hpoly) - 6.0) < 1.0e-7
+                                              && dt.len() == 4 && vor.len() >= 4;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    $ret pred_ok && hull_ok && seg_ok && poly_ok && adv_ok;
+}
+
+$export: $all;

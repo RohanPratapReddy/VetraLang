@@ -1,0 +1,387 @@
+$lang: 6;
+# ============================================================================
+# CONCEPTS, TRAITS & COMPILE-TIME PREDICATES (generics/concepts_traits.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-generic-programming-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: _GenConceptEntry {
+    str         concept_name;
+    $list[str]  required_atoms;
+}
+
+$struct: _GenImplRecord {
+    uint64 type_hash;
+    str    trait_name;
+}
+
+$struct: ConceptRegistry {
+    $list[_GenConceptEntry] concepts;
+    $list[_GenImplRecord]   impls;
+}
+
+$impl: ConceptRegistry {
+    $fn: new() -> ConceptRegistry {
+        $ret ConceptRegistry { concepts: [], impls: [] };
+    }
+
+    $mtd: register_concept(name: str, atoms: $list[str]) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.concepts.len()) {
+            $if ($cslf.concepts[i].concept_name == name) {
+                $cslf.concepts[i].required_atoms <- atoms;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.concepts.push(_GenConceptEntry { concept_name: name, required_atoms: atoms });
+    }
+
+    $mtd: register_impl(type_h: uint64, trait_name: str) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.impls.len()) {
+            $if ($cslf.impls[i].type_hash == type_h && $cslf.impls[i].trait_name == trait_name) {
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $cslf.impls.push(_GenImplRecord { type_hash: type_h, trait_name: trait_name });
+    }
+
+    $mtd: has_impl(type_h: uint64, trait_name: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.impls.len()) {
+            $if ($cslf.impls[i].type_hash == type_h && $cslf.impls[i].trait_name == trait_name) {
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: satisfies(type_h: uint64, concept_name: str) -> Result[bool, GenericsError] {
+        $var: uint64 ci <- 0;
+        $while (ci < $cslf.concepts.len()) {
+            $if ($cslf.concepts[ci].concept_name == concept_name) {
+                $var: $list[str] atoms <- $cslf.concepts[ci].required_atoms;
+                $var: uint64 ai <- 0;
+                $while (ai < atoms.len()) {
+                    $if (!$cslf.has_impl(type_h, atoms[ai])) {
+                        $ret Result[bool, GenericsError]::Err(GenericsError::ERR_GEN_CONSTRAINT_UNSATISFIED);
+                    }
+                    ai <- ai + 1;
+                }
+                $ret Result[bool, GenericsError]::Ok(true);
+            }
+            ci <- ci + 1;
+        }
+        $ret Result[bool, GenericsError]::Err(GenericsError::ERR_GEN_CONSTRAINT_UNSATISFIED);
+    }
+
+    $mtd: subsumes(stronger: str, weaker: str) -> bool {
+        $var: $list[str] s_atoms <- [];
+        $var: $list[str] w_atoms <- [];
+        $var: bool found_s <- false;
+        $var: bool found_w <- false;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.concepts.len()) {
+            $if ($cslf.concepts[i].concept_name == stronger) {
+                s_atoms <- $cslf.concepts[i].required_atoms;
+                found_s <- true;
+            }
+            $if ($cslf.concepts[i].concept_name == weaker) {
+                w_atoms <- $cslf.concepts[i].required_atoms;
+                found_w <- true;
+            }
+            i <- i + 1;
+        }
+        $if (!found_s || !found_w || s_atoms.len() < w_atoms.len()) {
+            $ret false;
+        }
+        $var: uint64 wi <- 0;
+        $while (wi < w_atoms.len()) {
+            $var: bool hit <- false;
+            $var: uint64 si <- 0;
+            $while (si < s_atoms.len()) {
+                $if (s_atoms[si] == w_atoms[wi]) { hit <- true; $break; }
+                si <- si + 1;
+            }
+            $if (!hit) { $ret false; }
+            wi <- wi + 1;
+        }
+        $ret s_atoms.len() > w_atoms.len();
+    }
+
+    $mtd: count() -> uint64 {
+        $ret $cslf.concepts.len();
+    }
+}
+
+$struct: IntegralConcept {
+    bool allow_bool;
+}
+
+$impl: IntegralConcept {
+    $fn: new(allow_bool: bool) -> IntegralConcept {
+        $ret IntegralConcept { allow_bool: allow_bool };
+    }
+
+    $mtd: matches_kind(k: TypeKindTag) -> bool {
+        $if (k == TypeKindTag::SignedInt || k == TypeKindTag::UnsignedInt) { $ret true; }
+        $if ($cslf.allow_bool && k == TypeKindTag::Bool) { $ret true; }
+        $ret false;
+    }
+
+    $mtd: check_type(ti: TypeInfo) -> bool {
+        $ret $cslf.matches_kind(ti.kind());
+    }
+}
+
+$struct: FloatingPointConcept {
+    bool require_ieee754;
+}
+
+$impl: FloatingPointConcept {
+    $fn: new() -> FloatingPointConcept {
+        $ret FloatingPointConcept { require_ieee754: true };
+    }
+
+    $mtd: matches_kind(k: TypeKindTag) -> bool {
+        $ret k == TypeKindTag::Float;
+    }
+
+    $mtd: check_type(ti: TypeInfo) -> bool {
+        $ret ti.kind() == TypeKindTag::Float && (ti.size_bytes == 4 || ti.size_bytes == 8 || !$cslf.require_ieee754);
+    }
+}
+
+$struct: SignedIntConcept {
+    uint32 min_bits;
+}
+
+$impl: SignedIntConcept {
+    $fn: new(min_bits: uint32) -> SignedIntConcept {
+        $ret SignedIntConcept { min_bits: min_bits };
+    }
+
+    $mtd: check_type(ti: TypeInfo) -> bool {
+        $ret ti.kind() == TypeKindTag::SignedInt && (ti.size_bytes * 8) >= $cslf.min_bits;
+    }
+
+    $mtd: abs_i64(v: int64) -> int64 {
+        $if (v < 0) { $ret -v; }
+        $ret v;
+    }
+}
+
+$struct: UnsignedIntConcept {
+    uint32 min_bits;
+}
+
+$impl: UnsignedIntConcept {
+    $fn: new(min_bits: uint32) -> UnsignedIntConcept {
+        $ret UnsignedIntConcept { min_bits: min_bits };
+    }
+
+    $mtd: check_type(ti: TypeInfo) -> bool {
+        $ret ti.kind() == TypeKindTag::UnsignedInt && (ti.size_bytes * 8) >= $cslf.min_bits;
+    }
+
+    $mtd: is_pow2(v: uint64) -> bool {
+        $ret v > 0 && (v & (v - 1)) == 0;
+    }
+}
+
+$struct: ArithmeticConcept {
+    bool allow_float;
+}
+
+$impl: ArithmeticConcept {
+    $fn: new(allow_float: bool) -> ArithmeticConcept {
+        $ret ArithmeticConcept { allow_float: allow_float };
+    }
+
+    $mtd: check_type(ti: TypeInfo) -> bool {
+        $var: TypeKindTag k <- ti.kind();
+        $if (k == TypeKindTag::SignedInt || k == TypeKindTag::UnsignedInt) { $ret true; }
+        $if ($cslf.allow_float && k == TypeKindTag::Float) { $ret true; }
+        $ret false;
+    }
+}
+
+$struct: TotallyOrderedConcept {
+    bool strict_weak_required;
+}
+
+$impl: TotallyOrderedConcept {
+    $fn: new() -> TotallyOrderedConcept {
+        $ret TotallyOrderedConcept { strict_weak_required: true };
+    }
+
+    $mtd: check_type(ti: TypeInfo) -> bool {
+        $var: TypeKindTag k <- ti.kind();
+        $ret k == TypeKindTag::SignedInt || k == TypeKindTag::UnsignedInt
+            || k == TypeKindTag::Float || k == TypeKindTag::Char || k == TypeKindTag::Str;
+    }
+
+    $mtd: cmp_i64(a: int64, b: int64) -> int8 {
+        $if (a < b) { $ret -1; }
+        $if (a > b) { $ret 1; }
+        $ret 0;
+    }
+}
+
+$struct: EqualityComparableConcept {
+    bool reflexive;
+}
+
+$impl: EqualityComparableConcept {
+    $fn: new() -> EqualityComparableConcept {
+        $ret EqualityComparableConcept { reflexive: true };
+    }
+
+    $mtd: check_type(ti: TypeInfo) -> bool {
+        $ret ti.kind() != TypeKindTag::Void && ti.kind() != TypeKindTag::Function;
+    }
+
+    $mtd: eq_u64(a: uint64, b: uint64) -> bool {
+        $ret a == b;
+    }
+}
+
+$struct: HashableConcept {
+    uint64 seed;
+}
+
+$impl: HashableConcept {
+    $fn: new(seed: uint64) -> HashableConcept {
+        $ret HashableConcept { seed: seed };
+    }
+
+    $mtd: check_type(ti: TypeInfo) -> bool {
+        $var: TypeKindTag k <- ti.kind();
+        $ret k == TypeKindTag::Bool || k == TypeKindTag::SignedInt || k == TypeKindTag::UnsignedInt
+            || k == TypeKindTag::Char || k == TypeKindTag::Str || k == TypeKindTag::Enum;
+    }
+
+    $mtd: hash_u64(v: uint64) -> uint64 {
+        $var: uint64 x <- v ^ $cslf.seed;
+        x <- (x ^ (x >> 30)) * 13787848793156543929;
+        x <- (x ^ (x >> 27)) * 10723151780598845931;
+        $ret x ^ (x >> 31);
+    }
+}
+
+$struct: InvocableConcept {
+    uint32 expected_arity;
+}
+
+$impl: InvocableConcept {
+    $fn: new(arity: uint32) -> InvocableConcept {
+        $ret InvocableConcept { expected_arity: arity };
+    }
+
+    $mtd: check_callable(k: TypeKindTag, actual_arity: uint32) -> bool {
+        $ret k == TypeKindTag::Function && actual_arity == $cslf.expected_arity;
+    }
+}
+
+$struct: MonoidConcept {
+    int64 identity_i64;
+    bool  associative;
+}
+
+$impl: MonoidConcept {
+    $fn: additive_i64() -> MonoidConcept {
+        $ret MonoidConcept { identity_i64: 0, associative: true };
+    }
+
+    $fn: multiplicative_i64() -> MonoidConcept {
+        $ret MonoidConcept { identity_i64: 1, associative: true };
+    }
+
+    $mtd: identity() -> int64 {
+        $ret $cslf.identity_i64;
+    }
+
+    $mtd: fold_sum(vals: $list[int64]) -> int64 {
+        $var: int64 acc <- $cslf.identity_i64;
+        $var: uint64 i <- 0;
+        $while (i < vals.len()) {
+            acc <- acc + vals[i];
+            i <- i + 1;
+        }
+        $ret acc;
+    }
+}
+
+$fn: concept_is_same(a: TypeInfo, b: TypeInfo) -> bool {
+    $ret a.equals(b) && a.name() == b.name();
+}
+
+$fn: concept_is_pod(ti: TypeInfo) -> bool {
+    $ret ti.is_trivially_copyable() && !ti.needs_drop();
+}
+
+$fn: trait_size_of(ti: TypeInfo) -> uint32 {
+    $ret ti.size_bytes;
+}
+
+$fn: trait_align_of(ti: TypeInfo) -> uint32 {
+    $ret ti.align_bytes;
+}
+
+$fn: _gen_ct_rtti_checked_cast(derived: TypeInfo, target: TypeInfo) -> Result[TypeInfo, RttiError] {
+    $if (!derived.is_polymorphic() || !target.is_polymorphic()) {
+        $ret Result[TypeInfo, RttiError]::Err(RttiError::ERR_RTTI_BAD_TYPEID);
+    }
+    $if (!derived.is_derived_from(target)) {
+        $ret Result[TypeInfo, RttiError]::Err(RttiError::ERR_RTTI_BAD_CAST);
+    }
+    $ret Result[TypeInfo, RttiError]::Ok(derived);
+}
+
+$fn: generics_concepts_traits_smoke_test() -> bool {
+    $var: TypeId i64_id <- TypeId::from_hash(1001, TypeKindTag::SignedInt, "int64");
+    $var: TypeInfo i64_ti <- TypeInfo::new(i64_id, 8, 8, 1, 1, GEN_FLAG_TRIVIAL_COPY, 0);
+    $var: TypeId f64_id <- TypeId::from_hash(1002, TypeKindTag::Float, "float64");
+    $var: TypeInfo f64_ti <- TypeInfo::new(f64_id, 8, 8, 2, 1, GEN_FLAG_TRIVIAL_COPY, 0);
+
+    $var: IntegralConcept ic <- IntegralConcept::new(false);
+    $var: FloatingPointConcept fc <- FloatingPointConcept::new();
+    $var: SignedIntConcept sc <- SignedIntConcept::new(32);
+    $var: UnsignedIntConcept uc <- UnsignedIntConcept::new(8);
+    $var: ArithmeticConcept ac <- ArithmeticConcept::new(true);
+    $var: TotallyOrderedConcept toc <- TotallyOrderedConcept::new();
+    $var: EqualityComparableConcept eqc <- EqualityComparableConcept::new();
+    $var: HashableConcept hc <- HashableConcept::new(42);
+    $var: InvocableConcept inv <- InvocableConcept::new(2);
+    $var: MonoidConcept mc <- MonoidConcept::additive_i64();
+
+    $var: ConceptRegistry reg <- ConceptRegistry::new();
+    reg.register_concept("Ordered", ["Eq", "Ord"]);
+    reg.register_concept("Regular", ["Eq", "Ord", "Copy"]);
+    reg.register_impl(1001, "Eq");
+    reg.register_impl(1001, "Ord");
+    reg.register_impl(1001, "Copy");
+
+    $var: bool sat_ok <- false;
+    $match: reg.satisfies(1001, "Regular") {
+        Result[bool, GenericsError]::Ok(v) => { sat_ok <- v; },
+        Result[bool, GenericsError]::Err(_) => { sat_ok <- false; }
+    }
+
+    $var: bool checks <- ic.check_type(i64_ti) && !ic.check_type(f64_ti)
+        && fc.check_type(f64_ti) && sc.check_type(i64_ti)
+        && uc.is_pow2(64) && ac.check_type(f64_ti)
+        && toc.cmp_i64(3, 7) == -1 && eqc.eq_u64(5, 5)
+        && hc.check_type(i64_ti) && inv.check_callable(TypeKindTag::Function, 2)
+        && mc.fold_sum([1, 2, 3, 4]) == 10
+        && reg.subsumes("Regular", "Ordered") && sat_ok
+        && concept_is_same(i64_ti, i64_ti) && concept_is_pod(i64_ti)
+        && trait_size_of(i64_ti) == 8 && trait_align_of(i64_ti) == 8;
+    $ret checks;
+}
+
+$export: $all;

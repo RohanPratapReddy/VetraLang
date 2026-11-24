@@ -1,0 +1,2936 @@
+$lang: 6;
+# ============================================================================
+# VETRA PYTHON DATA & SCIENTIFIC ECOSYSTEM ALGORITHMS
+# (ecosystem/python_algo_ecosystem.vtra)
+# Parity: NumPy, SciPy, toolz, difflib, rapidfuzz, statistics, scikit-learn
+# Pure Vetra $lang: 6 | Imports: ../core | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC RESULT STRUCTS & INTERNAL HELPERS
+# ============================================================================
+
+$struct: NpUniqueCountsResult {
+    $list[int64]  values;
+    $list[uint64] counts;
+}
+
+$struct: NpHistResult {
+    $list[uint64]  counts;
+    $list[float64] bin_edges;
+}
+
+$struct: NpPolyfitLinearResult {
+    float64 slope;
+    float64 intercept;
+}
+
+$struct: ScipyOptResult {
+    float64 x;
+    float64 fun;
+    uint32  nfev;
+    bool    success;
+}
+
+$struct: ScipyLinprogResult {
+    float64 x0;
+    float64 x1;
+    float64 fun;
+    bool    success;
+}
+
+$struct: ScipyLinearSumResult {
+    $list[uint64] row_ind;
+    $list[uint64] col_ind;
+    float64       total_cost;
+}
+
+$struct: ScipyConnectedComponentsResult {
+    uint64       n_components;
+    $list[int64] labels;
+}
+
+$struct: ToolzModBucket {
+    int64        key;
+    $list[int64] items;
+}
+
+$struct: PyStatsRegressionResult {
+    float64 slope;
+    float64 intercept;
+}
+
+$struct: SklearnKMeansResult {
+    $list[uint64]         labels;
+    $list[$list[float64]] centroids;
+    float64               inertia;
+}
+
+$struct: SklearnPcaResult {
+    $list[float64] component;
+    float64        explained_variance;
+}
+
+$struct: _PyeKMergeCur {
+    uint64 list_idx;
+    uint64 elem_idx;
+    int64  val;
+}
+
+$struct: _PyeDijkNode {
+    uint64  v;
+    float64 dist;
+}
+
+$struct: _PyeMatchBlock {
+    uint64 a_start;
+    uint64 b_start;
+    uint64 size;
+}
+
+$struct: _PyeMatchWindow {
+    uint64 a0;
+    uint64 a1;
+    uint64 b0;
+    uint64 b1;
+}
+
+$fn: _pye_is_finite(x: float64) -> bool {
+    $ret (x == x) && ((x - x) == 0.0);
+}
+
+$fn: _pye_list_finite(xs: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (!_pye_is_finite(xs[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _pye_mat_finite(mat: &$list[$list[float64]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < mat.len()) {
+        $if (!_pye_list_finite(&mat[i])) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _pye_sqrt(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 56) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (algo_abs_f64(nxt - g) <= 1.0e-15 * nxt) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: _pye_floor_f64(x: float64) -> int64 {
+    $var: int64 i <- x as int64;
+    $if ((i as float64) > x) { $ret i - 1; }
+    $ret i;
+}
+
+$fn: _pye_sum_f64(xs: &$list[float64]) -> float64 {
+    $var: float64 s <- 0.0;
+    $var: float64 c <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: float64 x <- xs[i];
+        $var: float64 t <- s + x;
+        $if (algo_abs_f64(s) >= algo_abs_f64(x)) {
+            c <- c + ((s - t) + x);
+        } $else {
+            c <- c + ((x - t) + s);
+        }
+        s <- t;
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret s + c;
+}
+
+$fn: _pye_merge_sort_f64(xs: &mut $list[float64], buf: &mut $list[float64], lo: uint64, hi: uint64) -> void {
+    $if (hi <= lo + 1) { $ret; }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    _pye_merge_sort_f64(xs, buf, lo, mid);
+    _pye_merge_sort_f64(xs, buf, mid, hi);
+    $var: uint64 i <- lo;
+    $var: uint64 j <- mid;
+    $var: uint64 k <- lo;
+    $while (i < mid && j < hi) {
+        $if (algo_total_order_f64(xs[i], xs[j]) != AlgoOrdering::Greater) {
+            buf[k] <- xs[i];
+            i <- i + 1;
+        } $else {
+            buf[k] <- xs[j];
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $while (i < mid) { buf[k] <- xs[i]; i <- i + 1; k <- k + 1; }
+    $while (j < hi) { buf[k] <- xs[j]; j <- j + 1; k <- k + 1; }
+    $var: uint64 c <- lo;
+    $while (c < hi) { xs[c] <- buf[c]; c <- c + 1; }
+}
+
+$fn: _pye_sort_f64_copy(xs: &$list[float64]) -> $list[float64] {
+    $var: uint64 n <- xs.len();
+    $var: $list[float64] out <- [];
+    $var: $list[float64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(xs[i]);
+        buf.push(xs[i]);
+        i <- i + 1;
+    }
+    $if (n > 1) {
+        _pye_merge_sort_f64(&mut out, &mut buf, 0, n);
+    }
+    $ret out;
+}
+
+$fn: _pye_merge_sort_i64(xs: &mut $list[int64], buf: &mut $list[int64], lo: uint64, hi: uint64) -> void {
+    $if (hi <= lo + 1) { $ret; }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    _pye_merge_sort_i64(xs, buf, lo, mid);
+    _pye_merge_sort_i64(xs, buf, mid, hi);
+    $var: uint64 i <- lo;
+    $var: uint64 j <- mid;
+    $var: uint64 k <- lo;
+    $while (i < mid && j < hi) {
+        $if (xs[i] <= xs[j]) {
+            buf[k] <- xs[i];
+            i <- i + 1;
+        } $else {
+            buf[k] <- xs[j];
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $while (i < mid) { buf[k] <- xs[i]; i <- i + 1; k <- k + 1; }
+    $while (j < hi) { buf[k] <- xs[j]; j <- j + 1; k <- k + 1; }
+    $var: uint64 c <- lo;
+    $while (c < hi) { xs[c] <- buf[c]; c <- c + 1; }
+}
+
+$fn: _pye_sort_i64_copy(xs: &$list[int64]) -> $list[int64] {
+    $var: uint64 n <- xs.len();
+    $var: $list[int64] out <- [];
+    $var: $list[int64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        out.push(xs[i]);
+        buf.push(xs[i]);
+        i <- i + 1;
+    }
+    $if (n > 1) {
+        _pye_merge_sort_i64(&mut out, &mut buf, 0, n);
+    }
+    $ret out;
+}
+
+$fn: _pye_argsort_merge(xs: &$list[float64], idx: &mut $list[uint64], buf: &mut $list[uint64], lo: uint64, hi: uint64) -> void {
+    $if (hi <= lo + 1) { $ret; }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    _pye_argsort_merge(xs, idx, buf, lo, mid);
+    _pye_argsort_merge(xs, idx, buf, mid, hi);
+    $var: uint64 i <- lo;
+    $var: uint64 j <- mid;
+    $var: uint64 k <- lo;
+    $while (i < mid && j < hi) {
+        $var: AlgoOrdering ord <- algo_total_order_f64(xs[idx[i]], xs[idx[j]]);
+        $if (ord != AlgoOrdering::Greater) {
+            buf[k] <- idx[i];
+            i <- i + 1;
+        } $else {
+            buf[k] <- idx[j];
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $while (i < mid) { buf[k] <- idx[i]; i <- i + 1; k <- k + 1; }
+    $while (j < hi) { buf[k] <- idx[j]; j <- j + 1; k <- k + 1; }
+    $var: uint64 c <- lo;
+    $while (c < hi) { idx[c] <- buf[c]; c <- c + 1; }
+}
+
+$fn: _pye_idx_less(xs: &$list[float64], ia: uint64, ib: uint64) -> bool {
+    $var: AlgoOrdering ord <- algo_total_order_f64(xs[ia], xs[ib]);
+    $if (ord == AlgoOrdering::Less) { $ret true; }
+    $if (ord == AlgoOrdering::Greater) { $ret false; }
+    $ret ia < ib;
+}
+
+$fn: _pye_swap_u64(arr: &mut $list[uint64], i: uint64, j: uint64) -> void {
+    $if (i != j) {
+        $var: uint64 t <- arr[i];
+        arr[i] <- arr[j];
+        arr[j] <- t;
+    }
+}
+
+$fn: _pye_cross2(ox: float64, oy: float64, ax: float64, ay: float64, bx: float64, by: float64) -> float64 {
+    $ret (ax - ox) * (by - oy) - (ay - oy) * (bx - ox);
+}
+
+$fn: _pye_pt2_less(ax: float64, ay: float64, bx: float64, by: float64) -> bool {
+    $if (ax < bx) { $ret true; }
+    $if (ax > bx) { $ret false; }
+    $ret ay < by;
+}
+
+$fn: _pye_dijk_push(heap: &mut $list[_PyeDijkNode], node: _PyeDijkNode) -> void {
+    heap.push(node);
+    $var: uint64 cur <- heap.len() - 1;
+    $while (cur > 0) {
+        $var: uint64 par <- (cur - 1) >> 1;
+        $if (heap[par].dist <= heap[cur].dist) { $break; }
+        $var: _PyeDijkNode tmp <- heap[par];
+        heap[par] <- heap[cur];
+        heap[cur] <- tmp;
+        cur <- par;
+    }
+}
+
+$fn: _pye_dijk_pop(heap: &mut $list[_PyeDijkNode]) -> _PyeDijkNode {
+    $var: _PyeDijkNode top <- heap[0];
+    $var: uint64 last <- heap.len() - 1;
+    heap[0] <- heap[last];
+    heap.pop();
+    $var: uint64 n <- heap.len();
+    $var: uint64 i <- 0;
+    $while (true) {
+        $var: uint64 l <- (i << 1) + 1;
+        $var: uint64 r <- l + 1;
+        $var: uint64 best <- i;
+        $if (l < n && heap[l].dist < heap[best].dist) { best <- l; }
+        $if (r < n && heap[r].dist < heap[best].dist) { best <- r; }
+        $if (best == i) { $break; }
+        $var: _PyeDijkNode tmp <- heap[i];
+        heap[i] <- heap[best];
+        heap[best] <- tmp;
+        i <- best;
+    }
+    $ret top;
+}
+
+# ============================================================================
+# SECTION 2: NUMPY PARITY ALGORITHMS
+# ============================================================================
+
+$fn: np_argsort_f64(xs: &$list[float64]) -> $list[uint64] {
+    $var: uint64 n <- xs.len();
+    $var: $list[uint64] idx <- [];
+    $var: $list[uint64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        idx.push(i);
+        buf.push(i);
+        i <- i + 1;
+    }
+    $if (n > 1) {
+        _pye_argsort_merge(xs, &mut idx, &mut buf, 0, n);
+    }
+    $ret idx;
+}
+
+$fn: np_argpartition_f64(xs: &$list[float64], kth: uint64) -> Result[$list[uint64], AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (kth >= n) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: $list[uint64] idx <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { idx.push(i); i <- i + 1; }
+
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n;
+    $while (lo + 1 < hi) {
+        $if (hi - lo <= 16) {
+            $var: uint64 a <- lo + 1;
+            $while (a < hi) {
+                $var: uint64 key <- idx[a];
+                $var: uint64 b <- a;
+                $while (b > lo && _pye_idx_less(xs, key, idx[b - 1])) {
+                    idx[b] <- idx[b - 1];
+                    b <- b - 1;
+                }
+                idx[b] <- key;
+                a <- a + 1;
+            }
+            $break;
+        }
+        # Median-of-three pivot selection
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $var: uint64 last <- hi - 1;
+        $if (_pye_idx_less(xs, idx[mid], idx[lo])) { _pye_swap_u64(&mut idx, mid, lo); }
+        $if (_pye_idx_less(xs, idx[last], idx[lo])) { _pye_swap_u64(&mut idx, last, lo); }
+        $if (_pye_idx_less(xs, idx[last], idx[mid])) { _pye_swap_u64(&mut idx, last, mid); }
+        _pye_swap_u64(&mut idx, mid, last);
+
+        $var: uint64 piv <- idx[last];
+        $var: uint64 store <- lo;
+        $var: uint64 scan <- lo;
+        $while (scan < last) {
+            $if (_pye_idx_less(xs, idx[scan], piv)) {
+                _pye_swap_u64(&mut idx, store, scan);
+                store <- store + 1;
+            }
+            scan <- scan + 1;
+        }
+        _pye_swap_u64(&mut idx, store, last);
+        $if (kth == store) {
+            $break;
+        } $elif (kth < store) {
+            hi <- store;
+        } $else {
+            lo <- store + 1;
+        }
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(idx);
+}
+
+$fn: np_searchsorted_left(sorted_xs: &$list[float64], v: float64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- sorted_xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (algo_total_order_f64(sorted_xs[mid], v) == AlgoOrdering::Less) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: np_searchsorted_right(sorted_xs: &$list[float64], v: float64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- sorted_xs.len();
+    $while (lo < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (algo_total_order_f64(sorted_xs[mid], v) != AlgoOrdering::Greater) {
+            lo <- mid + 1;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $ret lo;
+}
+
+$fn: np_unique_counts(xs: &$list[int64]) -> NpUniqueCountsResult {
+    $var: $list[int64] s <- _pye_sort_i64_copy(xs);
+    $var: $list[int64] vals <- [];
+    $var: $list[uint64] cnts <- [];
+    $var: uint64 n <- s.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: int64 cur <- s[i];
+        $var: uint64 c <- 1;
+        $var: uint64 j <- i + 1;
+        $while (j < n && s[j] == cur) {
+            c <- c + 1;
+            j <- j + 1;
+        }
+        vals.push(cur);
+        cnts.push(c);
+        i <- j;
+    }
+    $ret NpUniqueCountsResult { values: vals, counts: cnts };
+}
+
+$fn: np_cumsum_f64(xs: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: float64 s <- 0.0;
+    $var: float64 c <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: float64 x <- xs[i];
+        $var: float64 t <- s + x;
+        $if (algo_abs_f64(s) >= algo_abs_f64(x)) {
+            c <- c + ((s - t) + x);
+        } $else {
+            c <- c + ((x - t) + s);
+        }
+        s <- t;
+        out.push(s + c);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: np_cumprod_f64(xs: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: float64 prod <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        prod <- prod * xs[i];
+        out.push(prod);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: np_diff_f64(xs: &$list[float64], n_order: uint64) -> $list[float64] {
+    $var: $list[float64] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) { cur.push(xs[i]); i <- i + 1; }
+    $var: uint64 step <- 0;
+    $while (step < n_order) {
+        $if (cur.len() < 2) {
+            $ret [];
+        }
+        $var: $list[float64] nxt <- [];
+        $var: uint64 j <- 0;
+        $while (j + 1 < cur.len()) {
+            nxt.push(cur[j + 1] - cur[j]);
+            j <- j + 1;
+        }
+        cur <- nxt;
+        step <- step + 1;
+    }
+    $ret cur;
+}
+
+$fn: np_gradient_1d(ys: &$list[float64], dx: float64) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- ys.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (n < 2 || !_pye_is_finite(dx) || dx <= 0.0 || !_pye_list_finite(ys)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] out <- [];
+    out.push((ys[1] - ys[0]) / dx);
+    $var: float64 inv_2dx <- 1.0 / (2.0 * dx);
+    $var: uint64 i <- 1;
+    $while (i + 1 < n) {
+        out.push((ys[i + 1] - ys[i - 1]) * inv_2dx);
+        i <- i + 1;
+    }
+    out.push((ys[n - 1] - ys[n - 2]) / dx);
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: np_convolve_1d(a: &$list[float64], v: &$list[float64]) -> $list[float64] {
+    $var: uint64 na <- a.len();
+    $var: uint64 nv <- v.len();
+    $var: $list[float64] out <- [];
+    $if (na == 0 || nv == 0) { $ret out; }
+    $var: uint64 out_len <- na + nv - 1;
+    $var: uint64 k <- 0;
+    $while (k < out_len) {
+        $var: uint64 i_min <- 0;
+        $if (k >= nv) { i_min <- k - nv + 1; }
+        $var: uint64 i_max <- algo_min_u64(k, na - 1);
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- i_min;
+        $while (i <= i_max) {
+            acc <- acc + a[i] * v[k - i];
+            i <- i + 1;
+        }
+        out.push(acc);
+        k <- k + 1;
+        $if ((k % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: np_correlate_1d(a: &$list[float64], v: &$list[float64]) -> $list[float64] {
+    # Full cross-correlation c[k] = sum_i a[i] * v[i - (k - (nv - 1))] of length na + nv - 1
+    $var: uint64 na <- a.len();
+    $var: uint64 nv <- v.len();
+    $var: $list[float64] out <- [];
+    $if (na == 0 || nv == 0) { $ret out; }
+    $var: uint64 out_len <- na + nv - 1;
+    $var: uint64 k <- 0;
+    $while (k < out_len) {
+        $var: int64 shift <- (k as int64) - ((nv - 1) as int64);
+        $var: uint64 i_min <- 0;
+        $if (shift > 0) { i_min <- shift as uint64; }
+        $var: uint64 i_max <- algo_min_u64(na, ((shift + (nv as int64)) as uint64));
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- i_min;
+        $while (i < i_max) {
+            $var: uint64 j <- ((i as int64) - shift) as uint64;
+            acc <- acc + a[i] * v[j];
+            i <- i + 1;
+        }
+        out.push(acc);
+        k <- k + 1;
+        $if ((k % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret out;
+}
+
+$fn: np_histogram_1d(xs: &$list[float64], bins: uint64) -> Result[NpHistResult, AlgoError] {
+    $if (xs.len() == 0) {
+        $ret Result[NpHistResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (bins == 0 || !_pye_list_finite(xs)) {
+        $ret Result[NpHistResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 mn <- xs[0];
+    $var: float64 mx <- xs[0];
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        $if (xs[i] < mn) { mn <- xs[i]; }
+        $if (xs[i] > mx) { mx <- xs[i]; }
+        i <- i + 1;
+    }
+    $if (mn == mx) {
+        mn <- mn - 0.5;
+        mx <- mx + 0.5;
+    }
+    $var: float64 width <- (mx - mn) / (bins as float64);
+    $var: $list[float64] edges <- [];
+    $var: $list[uint64] counts <- [];
+    $var: uint64 b <- 0;
+    $while (b <= bins) {
+        $if (b == bins) {
+            edges.push(mx);
+        } $else {
+            edges.push(mn + (b as float64) * width);
+        }
+        $if (b < bins) { counts.push(0); }
+        b <- b + 1;
+    }
+
+    i <- 0;
+    $while (i < xs.len()) {
+        $var: float64 v <- xs[i];
+        $var: uint64 bi <- 0;
+        $if (v >= mx) {
+            bi <- bins - 1;
+        } $elif (v > mn) {
+            $var: uint64 lo <- 0;
+            $var: uint64 hi <- bins;
+            $while (lo + 1 < hi) {
+                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $if (v < edges[mid]) {
+                    hi <- mid;
+                } $else {
+                    lo <- mid;
+                }
+            }
+            bi <- lo;
+        }
+        counts[bi] <- counts[bi] + 1;
+        i <- i + 1;
+    }
+    $ret Result[NpHistResult, AlgoError]::Ok(NpHistResult { counts: counts, bin_edges: edges });
+}
+
+$fn: np_digitize_f64(xs: &$list[float64], bins: &$list[float64], right: bool) -> Result[$list[uint64], AlgoError] {
+    $var: uint64 m <- bins.len();
+    $if (m == 0) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_pye_list_finite(xs) || !_pye_list_finite(bins)) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: bool inc <- true;
+    $if (m >= 2 && bins[1] < bins[0]) { inc <- false; }
+    $var: uint64 k <- 1;
+    $while (k < m) {
+        $if (inc && bins[k] < bins[k - 1]) {
+            $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        $if (!inc && bins[k] > bins[k - 1]) {
+            $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        k <- k + 1;
+    }
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: float64 v <- xs[i];
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- m;
+        $if (inc) {
+            $while (lo < hi) {
+                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $if (right) {
+                    $if (bins[mid] < v) { lo <- mid + 1; } $else { hi <- mid; }
+                } $else {
+                    $if (bins[mid] <= v) { lo <- mid + 1; } $else { hi <- mid; }
+                }
+            }
+        } $else {
+            $while (lo < hi) {
+                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $if (right) {
+                    $if (bins[mid] > v) { lo <- mid + 1; } $else { hi <- mid; }
+                } $else {
+                    $if (bins[mid] >= v) { lo <- mid + 1; } $else { hi <- mid; }
+                }
+            }
+        }
+        out.push(lo);
+        i <- i + 1;
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(out);
+}
+
+$fn: np_interp_1d(x: &$list[float64], xp: &$list[float64], fp: &$list[float64]) -> Result[$list[float64], AlgoError] {
+    $var: uint64 np <- xp.len();
+    $if (np == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (fp.len() != np) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_pye_list_finite(x) || !_pye_list_finite(xp) || !_pye_list_finite(fp)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 k <- 1;
+    $while (k < np) {
+        $if (xp[k] < xp[k - 1]) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        k <- k + 1;
+    }
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        $var: float64 xi <- x[i];
+        $if (xi <= xp[0]) {
+            out.push(fp[0]);
+        } $elif (xi >= xp[np - 1]) {
+            out.push(fp[np - 1]);
+        } $else {
+            $var: uint64 lo <- 0;
+            $var: uint64 hi <- np - 1;
+            $while (lo + 1 < hi) {
+                $var: uint64 mid <- lo + ((hi - lo) >> 1);
+                $if (xp[mid] <= xi) { lo <- mid; } $else { hi <- mid; }
+            }
+            $var: float64 dx <- xp[lo + 1] - xp[lo];
+            $if (dx <= 0.0) {
+                out.push(fp[lo]);
+            } $else {
+                $var: float64 t <- (xi - xp[lo]) / dx;
+                out.push(fp[lo] + t * (fp[lo + 1] - fp[lo]));
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: np_polyfit_linear(xs: &$list[float64], ys: &$list[float64]) -> Result[NpPolyfitLinearResult, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n != ys.len()) {
+        $ret Result[NpPolyfitLinearResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (n < 2) {
+        $ret Result[NpPolyfitLinearResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (!_pye_list_finite(xs) || !_pye_list_finite(ys)) {
+        $ret Result[NpPolyfitLinearResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 mx <- _pye_sum_f64(xs) / (n as float64);
+    $var: float64 my <- _pye_sum_f64(ys) / (n as float64);
+    $var: float64 sxx <- 0.0;
+    $var: float64 sxy <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 dx <- xs[i] - mx;
+        sxx <- sxx + dx * dx;
+        sxy <- sxy + dx * (ys[i] - my);
+        i <- i + 1;
+    }
+    $if (sxx <= ALGO_FLOAT_EPS) {
+        $ret Result[NpPolyfitLinearResult, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: float64 slope <- sxy / sxx;
+    $var: float64 intercept <- my - slope * mx;
+    $ret Result[NpPolyfitLinearResult, AlgoError]::Ok(NpPolyfitLinearResult { slope: slope, intercept: intercept });
+}
+
+$fn: np_trapz_f64(ys: &$list[float64], xs: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- ys.len();
+    $if (n != xs.len()) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_pye_list_finite(ys) || !_pye_list_finite(xs)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (n < 2) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $var: float64 s <- 0.0;
+    $var: float64 c <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i + 1 < n) {
+        $var: float64 term <- 0.5 * (ys[i] + ys[i + 1]) * (xs[i + 1] - xs[i]);
+        $var: float64 t <- s + term;
+        $if (algo_abs_f64(s) >= algo_abs_f64(term)) {
+            c <- c + ((s - t) + term);
+        } $else {
+            c <- c + ((term - t) + s);
+        }
+        s <- t;
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(s + c);
+}
+
+$fn: np_quantile_f64(xs: &$list[float64], q: float64) -> Result[float64, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_pye_is_finite(q) || q < 0.0 || q > 1.0 || !_pye_list_finite(xs)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] s <- _pye_sort_f64_copy(xs);
+    $if (n == 1) {
+        $ret Result[float64, AlgoError]::Ok(s[0]);
+    }
+    $var: float64 pos <- q * ((n - 1) as float64);
+    $var: uint64 lo <- pos as uint64;
+    $var: uint64 hi <- lo + 1;
+    $if (hi >= n) {
+        $ret Result[float64, AlgoError]::Ok(s[n - 1]);
+    }
+    $var: float64 frac <- pos - (lo as float64);
+    $ret Result[float64, AlgoError]::Ok(s[lo] + frac * (s[hi] - s[lo]));
+}
+
+$fn: np_percentile_f64(xs: &$list[float64], q_pct: float64) -> Result[float64, AlgoError] {
+    $if (!_pye_is_finite(q_pct) || q_pct < 0.0 || q_pct > 100.0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $ret np_quantile_f64(xs, q_pct * 0.01);
+}
+
+$fn: np_clip_f64(xs: &$list[float64], lo: float64, hi: float64) -> Result[$list[float64], AlgoError] {
+    $if (!_pye_is_finite(lo) || !_pye_is_finite(hi) || lo > hi || !_pye_list_finite(xs)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        out.push(algo_clamp_f64(xs[i], lo, hi));
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: np_nonzero_indices(xs: &$list[int64]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i] != 0) { out.push(i); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: np_where_select(cond: &$list[bool], x: &$list[float64], y: &$list[float64]) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- cond.len();
+    $if (x.len() != n || y.len() != n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (cond[i]) { out.push(x[i]); } $else { out.push(y[i]); }
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: _pye_lexsort_merge(p: &$list[int64], s: &$list[int64], idx: &mut $list[uint64], buf: &mut $list[uint64], lo: uint64, hi: uint64) -> void {
+    $if (hi <= lo + 1) { $ret; }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    _pye_lexsort_merge(p, s, idx, buf, lo, mid);
+    _pye_lexsort_merge(p, s, idx, buf, mid, hi);
+    $var: uint64 i <- lo;
+    $var: uint64 j <- mid;
+    $var: uint64 k <- lo;
+    $while (i < mid && j < hi) {
+        $var: uint64 ia <- idx[i];
+        $var: uint64 ib <- idx[j];
+        $var: bool take_left <- false;
+        $if (p[ia] < p[ib]) {
+            take_left <- true;
+        } $elif (p[ia] == p[ib] && s[ia] <= s[ib]) {
+            take_left <- true;
+        }
+        $if (take_left) {
+            buf[k] <- ia;
+            i <- i + 1;
+        } $else {
+            buf[k] <- ib;
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $while (i < mid) { buf[k] <- idx[i]; i <- i + 1; k <- k + 1; }
+    $while (j < hi) { buf[k] <- idx[j]; j <- j + 1; k <- k + 1; }
+    $var: uint64 c <- lo;
+    $while (c < hi) { idx[c] <- buf[c]; c <- c + 1; }
+}
+
+$fn: np_lexsort_2keys(primary_key: &$list[int64], secondary_key: &$list[int64]) -> Result[$list[uint64], AlgoError] {
+    $var: uint64 n <- primary_key.len();
+    $if (secondary_key.len() != n) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: $list[uint64] idx <- [];
+    $var: $list[uint64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { idx.push(i); buf.push(i); i <- i + 1; }
+    $if (n > 1) {
+        _pye_lexsort_merge(primary_key, secondary_key, &mut idx, &mut buf, 0, n);
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(idx);
+}
+
+$fn: np_bincount_u64(xs: &$list[uint64], minlength: uint64) -> $list[uint64] {
+    $var: uint64 req_len <- minlength;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (xs[i] + 1 > req_len) { req_len <- xs[i] + 1; }
+        i <- i + 1;
+    }
+    $var: $list[uint64] counts <- [];
+    $var: uint64 z <- 0;
+    $while (z < req_len) { counts.push(0); z <- z + 1; }
+    i <- 0;
+    $while (i < xs.len()) {
+        counts[xs[i]] <- counts[xs[i]] + 1;
+        i <- i + 1;
+    }
+    $ret counts;
+}
+
+# ============================================================================
+# SECTION 3: SCIPY PARITY ALGORITHMS
+# ============================================================================
+
+$fn: scipy_cdist_euclidean(xa: &$list[$list[float64]], xb: &$list[$list[float64]]) -> Result[$list[$list[float64]], AlgoError] {
+    $var: uint64 na <- xa.len();
+    $var: uint64 nb <- xb.len();
+    $if (na == 0 || nb == 0) {
+        $ret Result[$list[$list[float64]], AlgoError]::Ok([]);
+    }
+    $var: uint64 d <- xa[0].len();
+    $if (d == 0) {
+        $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: uint64 i <- 0;
+    $while (i < na) {
+        $if (xa[i].len() != d) {
+            $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $if (!_pye_list_finite(&xa[i])) {
+            $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $var: uint64 j <- 0;
+    $while (j < nb) {
+        $if (xb[j].len() != d) {
+            $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $if (!_pye_list_finite(&xb[j])) {
+            $ret Result[$list[$list[float64]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        j <- j + 1;
+    }
+    $var: $list[$list[float64]] out <- [];
+    i <- 0;
+    $while (i < na) {
+        $var: $list[float64] row <- [];
+        j <- 0;
+        $while (j < nb) {
+            $var: float64 sq <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < d) {
+                $var: float64 diff <- xa[i][k] - xb[j][k];
+                sq <- sq + diff * diff;
+                k <- k + 1;
+            }
+            row.push(_pye_sqrt(sq));
+            j <- j + 1;
+        }
+        out.push(row);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[$list[float64]], AlgoError]::Ok(out);
+}
+
+$fn: scipy_pdist_euclidean(x: &$list[$list[float64]]) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- x.len();
+    $if (n <= 1) {
+        $ret Result[$list[float64], AlgoError]::Ok([]);
+    }
+    $var: uint64 d <- x[0].len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (x[i].len() != d) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $if (!_pye_list_finite(&x[i])) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $var: $list[float64] out <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $while (j < n) {
+            $var: float64 sq <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < d) {
+                $var: float64 diff <- x[i][k] - x[j][k];
+                sq <- sq + diff * diff;
+                k <- k + 1;
+            }
+            out.push(_pye_sqrt(sq));
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: scipy_convex_hull_area(pts: &$list[$list[float64]]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- pts.len();
+    $if (n == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pts[i].len() != 2) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $if (!_pye_is_finite(pts[i][0]) || !_pye_is_finite(pts[i][1])) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $if (n < 3) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    # Sort indices lexicographically by (x, y)
+    $var: $list[uint64] order <- [];
+    i <- 0;
+    $while (i < n) { order.push(i); i <- i + 1; }
+    i <- 1;
+    $while (i < n) {
+        $var: uint64 key <- order[i];
+        $var: float64 kx <- pts[key][0];
+        $var: float64 ky <- pts[key][1];
+        $var: uint64 j <- i;
+        $while (j > 0 && _pye_pt2_less(kx, ky, pts[order[j - 1]][0], pts[order[j - 1]][1])) {
+            order[j] <- order[j - 1];
+            j <- j - 1;
+        }
+        order[j] <- key;
+        i <- i + 1;
+    }
+    # Deduplicate sorted points
+    $var: $list[uint64] uniq <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 oi <- order[i];
+        $if (uniq.len() == 0) {
+            uniq.push(oi);
+        } $else {
+            $var: uint64 prev <- uniq[uniq.len() - 1];
+            $if (pts[prev][0] != pts[oi][0] || pts[prev][1] != pts[oi][1]) {
+                uniq.push(oi);
+            }
+        }
+        i <- i + 1;
+    }
+    $var: uint64 m <- uniq.len();
+    $if (m < 3) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $var: $list[uint64] lower <- [];
+    i <- 0;
+    $while (i < m) {
+        $var: uint64 pi <- uniq[i];
+        $while (lower.len() >= 2) {
+            $var: uint64 a <- lower[lower.len() - 2];
+            $var: uint64 b <- lower[lower.len() - 1];
+            $if (_pye_cross2(pts[a][0], pts[a][1], pts[b][0], pts[b][1], pts[pi][0], pts[pi][1]) <= 0.0) {
+                lower.pop();
+            } $else {
+                $break;
+            }
+        }
+        lower.push(pi);
+        i <- i + 1;
+    }
+    $var: $list[uint64] upper <- [];
+    $var: uint64 u <- m;
+    $while (u > 0) {
+        u <- u - 1;
+        $var: uint64 pi <- uniq[u];
+        $while (upper.len() >= 2) {
+            $var: uint64 a <- upper[upper.len() - 2];
+            $var: uint64 b <- upper[upper.len() - 1];
+            $if (_pye_cross2(pts[a][0], pts[a][1], pts[b][0], pts[b][1], pts[pi][0], pts[pi][1]) <= 0.0) {
+                upper.pop();
+            } $else {
+                $break;
+            }
+        }
+        upper.push(pi);
+    }
+    $var: $list[uint64] hull <- [];
+    i <- 0;
+    $while (i + 1 < lower.len()) { hull.push(lower[i]); i <- i + 1; }
+    i <- 0;
+    $while (i + 1 < upper.len()) { hull.push(upper[i]); i <- i + 1; }
+    $var: uint64 hlen <- hull.len();
+    $if (hlen < 3) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $var: float64 area2 <- 0.0;
+    i <- 0;
+    $while (i < hlen) {
+        $var: uint64 nxt <- (i + 1) % hlen;
+        $var: uint64 a <- hull[i];
+        $var: uint64 b <- hull[nxt];
+        area2 <- area2 + (pts[a][0] * pts[b][1] - pts[b][0] * pts[a][1]);
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(0.5 * algo_abs_f64(area2));
+}
+
+$fn: scipy_savgol_smooth_5pt(xs: &$list[float64]) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n < 5 || !_pye_list_finite(xs)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] out <- [];
+    $var: float64 inv35 <- 1.0 / 35.0;
+    out.push((31.0 * xs[0] + 9.0 * xs[1] - 3.0 * xs[2] - 5.0 * xs[3] + 3.0 * xs[4]) * inv35);
+    out.push((9.0 * xs[0] + 13.0 * xs[1] + 12.0 * xs[2] + 6.0 * xs[3] - 5.0 * xs[4]) * inv35);
+    $var: uint64 i <- 2;
+    $while (i + 2 < n) {
+        $var: float64 val <- (-3.0 * xs[i - 2] + 12.0 * xs[i - 1] + 17.0 * xs[i] + 12.0 * xs[i + 1] - 3.0 * xs[i + 2]) * inv35;
+        out.push(val);
+        i <- i + 1;
+    }
+    out.push((-5.0 * xs[n - 5] + 6.0 * xs[n - 4] + 12.0 * xs[n - 3] + 13.0 * xs[n - 2] + 9.0 * xs[n - 1]) * inv35);
+    out.push((3.0 * xs[n - 5] - 5.0 * xs[n - 4] - 3.0 * xs[n - 3] + 9.0 * xs[n - 2] + 31.0 * xs[n - 1]) * inv35);
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: scipy_medfilt_1d(xs: &$list[float64], kernel_size: uint64) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (kernel_size == 0 || (kernel_size % 2) == 0 || !_pye_list_finite(xs)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 half <- kernel_size >> 1;
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[float64] win <- [];
+        $var: uint64 j <- 0;
+        $while (j < kernel_size) {
+            $var: int64 src_i <- (i as int64) + (j as int64) - (half as int64);
+            $if (src_i >= 0 && (src_i as uint64) < n) {
+                win.push(xs[src_i as uint64]);
+            } $else {
+                win.push(0.0);
+            }
+            j <- j + 1;
+        }
+        $var: $list[float64] sorted_win <- _pye_sort_f64_copy(&win);
+        out.push(sorted_win[half]);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: scipy_find_peaks_1d(xs: &$list[float64], min_height: float64, min_distance: uint64) -> $list[uint64] {
+    $var: uint64 n <- xs.len();
+    $if (n < 3) { $ret []; }
+    $var: $list[uint64] cand <- [];
+    $var: uint64 i <- 1;
+    $while (i + 1 < n) {
+        $if (xs[i - 1] < xs[i]) {
+            $var: uint64 ia <- i;
+            $while (ia + 1 < n && xs[ia + 1] == xs[i]) {
+                ia <- ia + 1;
+            }
+            $if (ia + 1 < n && xs[ia + 1] < xs[i]) {
+                $var: uint64 mid <- i + ((ia - i) >> 1);
+                $if (xs[mid] >= min_height) {
+                    cand.push(mid);
+                }
+                i <- ia + 1;
+                $continue;
+            }
+        }
+        i <- i + 1;
+    }
+    $if (cand.len() <= 1 || min_distance <= 1) {
+        $ret cand;
+    }
+    # Sort candidate peak indices by height descending (tie-break smaller index)
+    $var: $list[uint64] prio <- [];
+    $var: uint64 k <- 0;
+    $while (k < cand.len()) { prio.push(cand[k]); k <- k + 1; }
+    k <- 1;
+    $while (k < prio.len()) {
+        $var: uint64 pk <- prio[k];
+        $var: uint64 j <- k;
+        $while (j > 0 && (xs[prio[j - 1]] < xs[pk] || (xs[prio[j - 1]] == xs[pk] && prio[j - 1] > pk))) {
+            prio[j] <- prio[j - 1];
+            j <- j - 1;
+        }
+        prio[j] <- pk;
+        k <- k + 1;
+    }
+    $var: $list[bool] keep <- [];
+    k <- 0;
+    $while (k < n) { keep.push(false); k <- k + 1; }
+    $var: $list[bool] suppressed <- [];
+    k <- 0;
+    $while (k < n) { suppressed.push(false); k <- k + 1; }
+
+    k <- 0;
+    $while (k < prio.len()) {
+        $var: uint64 p <- prio[k];
+        $if (!suppressed[p]) {
+            keep[p] <- true;
+            $var: uint64 lo <- 0;
+            $if (p + 1 > min_distance) { lo <- p + 1 - min_distance; }
+            $var: uint64 hi <- algo_min_u64(n, p + min_distance);
+            $var: uint64 s <- lo;
+            $while (s < hi) {
+                suppressed[s] <- true;
+                s <- s + 1;
+            }
+        }
+        k <- k + 1;
+    }
+    $var: $list[uint64] out <- [];
+    k <- 0;
+    $while (k < cand.len()) {
+        $if (keep[cand[k]]) { out.push(cand[k]); }
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+$fn: scipy_minimize_scalar_brent(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, max_iter: uint32) -> Result[ScipyOptResult, AlgoError] {
+    $if (!_pye_is_finite(a) || !_pye_is_finite(b) || !_pye_is_finite(tol) || a >= b || tol <= 0.0 || max_iter == 0) {
+        $ret Result[ScipyOptResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 cg <- 0.38196601125010515;
+    $var: float64 xa <- a;
+    $var: float64 xb <- b;
+    $var: float64 x <- xa + cg * (xb - xa);
+    $var: float64 w <- x;
+    $var: float64 v <- x;
+    $var: float64 fx <- f(x);
+    $var: float64 fw <- fx;
+    $var: float64 fv <- fx;
+    $var: uint32 nfev <- 1;
+    $var: float64 d <- 0.0;
+    $var: float64 e <- 0.0;
+    $var: uint32 it <- 0;
+    $var: bool converged <- false;
+
+    $while (it < max_iter) {
+        $var: float64 xm <- 0.5 * (xa + xb);
+        $var: float64 tol1 <- tol * algo_abs_f64(x) + 1.0e-11;
+        $var: float64 tol2 <- 2.0 * tol1;
+        $if (algo_abs_f64(x - xm) <= (tol2 - 0.5 * (xb - xa))) {
+            converged <- true;
+            $break;
+        }
+        $var: bool use_golden <- true;
+        $if (algo_abs_f64(e) > tol1) {
+            $var: float64 r <- (x - w) * (fx - fv);
+            $var: float64 q <- (x - v) * (fx - fw);
+            $var: float64 p <- (x - v) * q - (x - w) * r;
+            q <- 2.0 * (q - r);
+            $if (q > 0.0) { p <- -p; }
+            q <- algo_abs_f64(q);
+            $var: float64 etemp <- e;
+            e <- d;
+            $if (algo_abs_f64(p) < algo_abs_f64(0.5 * q * etemp) && p > q * (xa - x) && p < q * (xb - x)) {
+                d <- p / q;
+                $var: float64 u_cand <- x + d;
+                $if ((u_cand - xa) < tol2 || (xb - u_cand) < tol2) {
+                    $if (x < xm) { d <- tol1; } $else { d <- -tol1; }
+                }
+                use_golden <- false;
+            }
+        }
+        $if (use_golden) {
+            $if (x >= xm) { e <- xa - x; } $else { e <- xb - x; }
+            d <- cg * e;
+        }
+        $var: float64 u <- x + d;
+        $if (algo_abs_f64(d) < tol1) {
+            $if (d >= 0.0) { u <- x + tol1; } $else { u <- x - tol1; }
+        }
+        $var: float64 fu <- f(u);
+        nfev <- nfev + 1;
+        $if (fu <= fx) {
+            $if (u >= x) { xa <- x; } $else { xb <- x; }
+            v <- w; fv <- fw;
+            w <- x; fw <- fx;
+            x <- u; fx <- fu;
+        } $else {
+            $if (u < x) { xa <- u; } $else { xb <- u; }
+            $if (fu <= fw || w == x) {
+                v <- w; fv <- fw;
+                w <- u; fw <- fu;
+            } $elif (fu <= fv || v == x || v == w) {
+                v <- u; fv <- fu;
+            }
+        }
+        it <- it + 1;
+    }
+    $ret Result[ScipyOptResult, AlgoError]::Ok(ScipyOptResult { x: x, fun: fx, nfev: nfev, success: converged });
+}
+
+$fn: _pye_lp2_feasible(x0: float64, x1: float64, a_ub: &$list[float64], b_ub: &$list[float64]) -> bool {
+    $if (x0 < -1.0e-10 || x1 < -1.0e-10) { $ret false; }
+    $var: uint64 m <- b_ub.len();
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        $var: float64 lhs <- a_ub[2 * i] * x0 + a_ub[2 * i + 1] * x1;
+        $if (lhs > b_ub[i] + 1.0e-9) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _pye_lp2_recession_dir(dx: float64, dy: float64, a_ub: &$list[float64], m: uint64) -> bool {
+    $if (dx < -1.0e-11 || dy < -1.0e-11) { $ret false; }
+    $if (dx * dx + dy * dy <= 1.0e-22) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        $if (a_ub[2 * i] * dx + a_ub[2 * i + 1] * dy > 1.0e-10) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: scipy_linprog_2var(c: &$list[float64], a_ub: &$list[float64], b_ub: &$list[float64]) -> Result[ScipyLinprogResult, AlgoError] {
+    $if (c.len() != 2 || a_ub.len() != 2 * b_ub.len()) {
+        $ret Result[ScipyLinprogResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_pye_list_finite(c) || !_pye_list_finite(a_ub) || !_pye_list_finite(b_ub)) {
+        $ret Result[ScipyLinprogResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 m <- b_ub.len();
+    # Build boundary lines: (a0, a1, b) for x0=0, x1=0, and all inequality constraints
+    $var: $list[float64] la <- [1.0, 0.0];
+    $var: $list[float64] lb <- [0.0, 1.0];
+    $var: $list[float64] lc <- [0.0, 0.0];
+    $var: uint64 i <- 0;
+    $while (i < m) {
+        la.push(a_ub[2 * i]);
+        lb.push(a_ub[2 * i + 1]);
+        lc.push(b_ub[i]);
+        i <- i + 1;
+    }
+    $var: uint64 total_lines <- m + 2;
+    $var: bool found_feas <- false;
+    $var: float64 best_x0 <- 0.0;
+    $var: float64 best_x1 <- 0.0;
+    $var: float64 best_fun <- ALGO_INF_F64;
+
+    i <- 0;
+    $while (i < total_lines) {
+        $var: uint64 j <- i + 1;
+        $while (j < total_lines) {
+            $var: float64 det <- la[i] * lb[j] - la[j] * lb[i];
+            $if (algo_abs_f64(det) > 1.0e-12) {
+                $var: float64 px <- (lc[i] * lb[j] - lc[j] * lb[i]) / det;
+                $var: float64 py <- (la[i] * lc[j] - la[j] * lc[i]) / det;
+                $if (px < 0.0 && px >= -1.0e-10) { px <- 0.0; }
+                $if (py < 0.0 && py >= -1.0e-10) { py <- 0.0; }
+                $if (_pye_lp2_feasible(px, py, a_ub, b_ub)) {
+                    $var: float64 val <- c[0] * px + c[1] * py;
+                    $if (!found_feas || val < best_fun) {
+                        found_feas <- true;
+                        best_x0 <- px;
+                        best_x1 <- py;
+                        best_fun <- val;
+                    }
+                }
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $if (!found_feas) {
+        $ret Result[ScipyLinprogResult, AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+    }
+    # Check extreme rays of recession cone {d >= 0 : A d <= 0} for unbounded objective improvement
+    $var: $list[float64] rdx <- [1.0, 0.0];
+    $var: $list[float64] rdy <- [0.0, 1.0];
+    i <- 0;
+    $while (i < m) {
+        rdx.push(-a_ub[2 * i + 1]);
+        rdy.push(a_ub[2 * i]);
+        rdx.push(a_ub[2 * i + 1]);
+        rdy.push(-a_ub[2 * i]);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < rdx.len()) {
+        $if (_pye_lp2_recession_dir(rdx[i], rdy[i], a_ub, m)) {
+            $if (c[0] * rdx[i] + c[1] * rdy[i] < -1.0e-10) {
+                $ret Result[ScipyLinprogResult, AlgoError]::Err(AlgoError::ERR_ALGO_LP_INFEASIBLE_OR_UNBOUNDED);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[ScipyLinprogResult, AlgoError]::Ok(ScipyLinprogResult {
+        x0: best_x0,
+        x1: best_x1,
+        fun: best_fun,
+        success: true
+    });
+}
+
+$fn: scipy_linear_sum_assignment(cost: &$list[float64], rows: uint64, cols: uint64) -> Result[ScipyLinearSumResult, AlgoError] {
+    $if (rows == 0 || cols == 0) {
+        $ret Result[ScipyLinearSumResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (cost.len() != rows * cols) {
+        $ret Result[ScipyLinearSumResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_pye_list_finite(cost)) {
+        $ret Result[ScipyLinearSumResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: bool transposed <- rows > cols;
+    $var: uint64 nr <- $if (transposed) { cols } $else { rows };
+    $var: uint64 nc <- $if (transposed) { rows } $else { cols };
+
+    $var: $list[float64] u <- [];
+    $var: $list[float64] v <- [];
+    $var: $list[uint64] p <- [];
+    $var: $list[uint64] way <- [];
+    $var: uint64 i <- 0;
+    $while (i <= nr) { u.push(0.0); i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j <= nc) { v.push(0.0); p.push(0); way.push(0); j <- j + 1; }
+
+    i <- 1;
+    $while (i <= nr) {
+        p[0] <- i;
+        $var: uint64 j0 <- 0;
+        $var: $list[float64] minv <- [];
+        $var: $list[bool] used <- [];
+        j <- 0;
+        $while (j <= nc) { minv.push(ALGO_INF_F64); used.push(false); j <- j + 1; }
+        $while (true) {
+            used[j0] <- true;
+            $var: uint64 i0 <- p[j0];
+            $var: float64 delta <- ALGO_INF_F64;
+            $var: uint64 j1 <- 0;
+            j <- 1;
+            $while (j <= nc) {
+                $if (!used[j]) {
+                    $var: uint64 rr <- i0 - 1;
+                    $var: uint64 cc <- j - 1;
+                    $var: float64 cij <- $if (transposed) { cost[cc * cols + rr] } $else { cost[rr * cols + cc] };
+                    $var: float64 cur <- cij - u[i0] - v[j];
+                    $if (cur < minv[j]) {
+                        minv[j] <- cur;
+                        way[j] <- j0;
+                    }
+                    $if (minv[j] < delta) {
+                        delta <- minv[j];
+                        j1 <- j;
+                    }
+                }
+                j <- j + 1;
+            }
+            j <- 0;
+            $while (j <= nc) {
+                $if (used[j]) {
+                    u[p[j]] <- u[p[j]] + delta;
+                    v[j] <- v[j] - delta;
+                } $else {
+                    minv[j] <- minv[j] - delta;
+                }
+                j <- j + 1;
+            }
+            j0 <- j1;
+            $if (p[j0] == 0) { $break; }
+        }
+        $while (true) {
+            $var: uint64 j1 <- way[j0];
+            p[j0] <- p[j1];
+            j0 <- j1;
+            $if (j0 == 0) { $break; }
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[uint64] ans <- [];
+    i <- 0;
+    $while (i < nr) { ans.push(0); i <- i + 1; }
+    j <- 1;
+    $while (j <= nc) {
+        $if (p[j] > 0) { ans[p[j] - 1] <- j - 1; }
+        j <- j + 1;
+    }
+    $var: $list[uint64] r_ind <- [];
+    $var: $list[uint64] c_ind <- [];
+    $var: float64 tot <- 0.0;
+    $if (!transposed) {
+        i <- 0;
+        $while (i < nr) {
+            r_ind.push(i);
+            c_ind.push(ans[i]);
+            tot <- tot + cost[i * cols + ans[i]];
+            i <- i + 1;
+        }
+    } $else {
+        # Sort by original row index (ans[j]) ascending
+        $var: $list[uint64] pairs_r <- [];
+        $var: $list[uint64] pairs_c <- [];
+        j <- 0;
+        $while (j < nr) {
+            pairs_r.push(ans[j]);
+            pairs_c.push(j);
+            j <- j + 1;
+        }
+        j <- 1;
+        $while (j < nr) {
+            $var: uint64 kr <- pairs_r[j];
+            $var: uint64 kc <- pairs_c[j];
+            $var: uint64 k <- j;
+            $while (k > 0 && pairs_r[k - 1] > kr) {
+                pairs_r[k] <- pairs_r[k - 1];
+                pairs_c[k] <- pairs_c[k - 1];
+                k <- k - 1;
+            }
+            pairs_r[k] <- kr;
+            pairs_c[k] <- kc;
+            j <- j + 1;
+        }
+        j <- 0;
+        $while (j < nr) {
+            r_ind.push(pairs_r[j]);
+            c_ind.push(pairs_c[j]);
+            tot <- tot + cost[pairs_r[j] * cols + pairs_c[j]];
+            j <- j + 1;
+        }
+    }
+    $ret Result[ScipyLinearSumResult, AlgoError]::Ok(ScipyLinearSumResult {
+        row_ind: r_ind,
+        col_ind: c_ind,
+        total_cost: tot
+    });
+}
+
+$fn: scipy_zscore_f64(xs: &$list[float64]) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_pye_list_finite(xs)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 mean <- _pye_sum_f64(xs) / (n as float64);
+    $var: float64 ss <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 d <- xs[i] - mean;
+        ss <- ss + d * d;
+        i <- i + 1;
+    }
+    $var: float64 sd <- _pye_sqrt(ss / (n as float64));
+    $if (sd <= ALGO_FLOAT_EPS) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $var: $list[float64] out <- [];
+    i <- 0;
+    $while (i < n) {
+        out.push((xs[i] - mean) / sd);
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: scipy_rankdata_average(xs: &$list[float64]) -> $list[float64] {
+    $var: uint64 n <- xs.len();
+    $var: $list[float64] ranks <- [];
+    $if (n == 0) { $ret ranks; }
+    $var: uint64 i <- 0;
+    $while (i < n) { ranks.push(0.0); i <- i + 1; }
+    $var: $list[uint64] order <- np_argsort_f64(xs);
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $while (j < n && algo_total_order_f64(xs[order[j]], xs[order[i]]) == AlgoOrdering::Equal) {
+            j <- j + 1;
+        }
+        $var: float64 avg_rank <- ((i + 1) as float64 + (j as float64)) * 0.5;
+        $var: uint64 k <- i;
+        $while (k < j) {
+            ranks[order[k]] <- avg_rank;
+            k <- k + 1;
+        }
+        i <- j;
+    }
+    $ret ranks;
+}
+
+$fn: scipy_kendalltau_f64(x: &$list[float64], y: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- x.len();
+    $if (y.len() != n) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (n < 2) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (!_pye_list_finite(x) || !_pye_list_finite(y)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 concordant <- 0;
+    $var: int64 discordant <- 0;
+    $var: uint64 tie_x <- 0;
+    $var: uint64 tie_y <- 0;
+    $var: uint64 tie_xy <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $while (j < n) {
+            $var: float64 dx <- x[j] - x[i];
+            $var: float64 dy <- y[j] - y[i];
+            $if (dx == 0.0 && dy == 0.0) {
+                tie_xy <- tie_xy + 1;
+                tie_x <- tie_x + 1;
+                tie_y <- tie_y + 1;
+            } $elif (dx == 0.0) {
+                tie_x <- tie_x + 1;
+            } $elif (dy == 0.0) {
+                tie_y <- tie_y + 1;
+            } $elif ((dx > 0.0 && dy > 0.0) || (dx < 0.0 && dy < 0.0)) {
+                concordant <- concordant + 1;
+            } $else {
+                discordant <- discordant + 1;
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: uint64 n0 <- (n * (n - 1)) >> 1;
+    $var: float64 denom <- _pye_sqrt(((n0 - tie_x) as float64) * ((n0 - tie_y) as float64));
+    $if (denom <= ALGO_FLOAT_EPS) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_SINGULAR_GEOMETRY);
+    }
+    $ret Result[float64, AlgoError]::Ok(((concordant - discordant) as float64) / denom);
+}
+
+$fn: scipy_csgraph_connected_components(n: uint64, adj: &$list[$list[uint64]]) -> Result[ScipyConnectedComponentsResult, AlgoError] {
+    $if (adj.len() != n) {
+        $ret Result[ScipyConnectedComponentsResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: $list[$list[uint64]] sym <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { sym.push([]); i <- i + 1; }
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 k <- 0;
+        $while (k < adj[i].len()) {
+            $var: uint64 v <- adj[i][k];
+            $if (v >= n) {
+                $ret Result[ScipyConnectedComponentsResult, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            sym[i].push(v);
+            sym[v].push(i);
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[int64] labels <- [];
+    i <- 0;
+    $while (i < n) { labels.push(-1); i <- i + 1; }
+    $var: uint64 comp <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if (labels[i] < 0) {
+            $var: $list[uint64] q <- [i];
+            labels[i] <- comp as int64;
+            $var: uint64 head <- 0;
+            $while (head < q.len()) {
+                $var: uint64 u <- q[head];
+                head <- head + 1;
+                $var: uint64 k <- 0;
+                $while (k < sym[u].len()) {
+                    $var: uint64 v <- sym[u][k];
+                    $if (labels[v] < 0) {
+                        labels[v] <- comp as int64;
+                        q.push(v);
+                    }
+                    k <- k + 1;
+                }
+            }
+            comp <- comp + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[ScipyConnectedComponentsResult, AlgoError]::Ok(ScipyConnectedComponentsResult {
+        n_components: comp,
+        labels: labels
+    });
+}
+
+$fn: scipy_csgraph_shortest_path_dijkstra(n: uint64, adj: &$list[$list[$tuple[uint64, float64]]], src: uint64) -> Result[$list[float64], AlgoError] {
+    $if (adj.len() != n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (src >= n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 u <- 0;
+    $while (u < n) {
+        $var: uint64 k <- 0;
+        $while (k < adj[u].len()) {
+            $var: uint64 v <- adj[u][k].0;
+            $var: float64 w <- adj[u][k].1;
+            $if (v >= n) {
+                $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+            }
+            $if (!_pye_is_finite(w)) {
+                $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+            }
+            $if (w < 0.0) {
+                $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_NEGATIVE_EDGE_WEIGHT);
+            }
+            k <- k + 1;
+        }
+        u <- u + 1;
+    }
+    $var: $list[float64] dist <- [];
+    u <- 0;
+    $while (u < n) { dist.push(ALGO_INF_F64); u <- u + 1; }
+    dist[src] <- 0.0;
+    $var: $list[_PyeDijkNode] pq <- [];
+    _pye_dijk_push(&mut pq, _PyeDijkNode { v: src, dist: 0.0 });
+    $while (pq.len() > 0) {
+        $var: _PyeDijkNode cur <- _pye_dijk_pop(&mut pq);
+        $if (cur.dist > dist[cur.v]) { $continue; }
+        $var: uint64 k <- 0;
+        $while (k < adj[cur.v].len()) {
+            $var: uint64 nxt <- adj[cur.v][k].0;
+            $var: float64 nd <- cur.dist + adj[cur.v][k].1;
+            $if (nd < dist[nxt]) {
+                dist[nxt] <- nd;
+                _pye_dijk_push(&mut pq, _PyeDijkNode { v: nxt, dist: nd });
+            }
+            k <- k + 1;
+        }
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(dist);
+}
+
+# ============================================================================
+# SECTION 4: TOOLZ, DIFFLIB, RAPIDFUZZ, STATISTICS & SCIKIT-LEARN PARITY
+# ============================================================================
+
+$fn: toolz_partition_all[T](n: uint64, xs: &$list[T]) -> Result[$list[$list[T]], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: $list[T] chunk <- [];
+        $var: uint64 end <- algo_min_u64(i + n, xs.len());
+        $while (i < end) { chunk.push(xs[i]); i <- i + 1; }
+        out.push(chunk);
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: toolz_sliding_window[T](n: uint64, xs: &$list[T]) -> Result[$list[$list[T]], AlgoError] {
+    $if (n == 0) {
+        $ret Result[$list[$list[T]], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[$list[T]] out <- [];
+    $if (n > xs.len()) {
+        $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+    }
+    $var: uint64 lim <- (xs.len() - n) + 1;
+    $var: uint64 i <- 0;
+    $while (i < lim) {
+        $var: $list[T] win <- [];
+        $var: uint64 j <- 0;
+        $while (j < n) { win.push(xs[i + j]); j <- j + 1; }
+        out.push(win);
+        i <- i + 1;
+    }
+    $ret Result[$list[$list[T]], AlgoError]::Ok(out);
+}
+
+$fn: toolz_frequencies(xs: &$list[int64]) -> $list[$tuple[int64, uint64]] {
+    $var: $list[$tuple[int64, uint64]] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: int64 val <- xs[i];
+        $var: bool found <- false;
+        $var: uint64 j <- 0;
+        $while (j < out.len()) {
+            $if (out[j].0 == val) {
+                out[j] <- (val, out[j].1 + 1);
+                found <- true;
+                $break;
+            }
+            j <- j + 1;
+        }
+        $if (!found) { out.push((val, 1)); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: toolz_groupby_mod(xs: &$list[int64], modulus: int64) -> Result[$list[ToolzModBucket], AlgoError] {
+    $if (modulus <= 0) {
+        $ret Result[$list[ToolzModBucket], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[ToolzModBucket] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $var: int64 rem <- xs[i] % modulus;
+        $if (rem < 0) { rem <- rem + modulus; }
+        $var: bool found <- false;
+        $var: uint64 b <- 0;
+        $while (b < out.len()) {
+            $if (out[b].key == rem) {
+                out[b].items.push(xs[i]);
+                found <- true;
+                $break;
+            }
+            b <- b + 1;
+        }
+        $if (!found) {
+            out.push(ToolzModBucket { key: rem, items: [xs[i]] });
+        }
+        i <- i + 1;
+    }
+    $ret Result[$list[ToolzModBucket], AlgoError]::Ok(out);
+}
+
+$fn: _pye_kmerge_sift_down(heap: &mut $list[_PyeKMergeCur], i_start: uint64) -> void {
+    $var: uint64 n <- heap.len();
+    $var: uint64 i <- i_start;
+    $while (true) {
+        $var: uint64 l <- (i << 1) + 1;
+        $var: uint64 r <- l + 1;
+        $var: uint64 best <- i;
+        $if (l < n && heap[l].val < heap[best].val) { best <- l; }
+        $if (r < n && heap[r].val < heap[best].val) { best <- r; }
+        $if (best == i) { $break; }
+        $var: _PyeKMergeCur tmp <- heap[i];
+        heap[i] <- heap[best];
+        heap[best] <- tmp;
+        i <- best;
+    }
+}
+
+$fn: toolz_merge_sorted(lists: &$list[$list[int64]]) -> $list[int64] {
+    $var: $list[_PyeKMergeCur] heap <- [];
+    $var: uint64 li <- 0;
+    $while (li < lists.len()) {
+        $if (lists[li].len() > 0) {
+            heap.push(_PyeKMergeCur { list_idx: li, elem_idx: 0, val: lists[li][0] });
+        }
+        li <- li + 1;
+    }
+    $if (heap.len() > 1) {
+        $var: uint64 p <- heap.len() >> 1;
+        $while (p > 0) {
+            p <- p - 1;
+            _pye_kmerge_sift_down(&mut heap, p);
+        }
+    }
+    $var: $list[int64] out <- [];
+    $while (heap.len() > 0) {
+        $var: _PyeKMergeCur top <- heap[0];
+        out.push(top.val);
+        $var: uint64 nxt <- top.elem_idx + 1;
+        $if (nxt < lists[top.list_idx].len()) {
+            heap[0] <- _PyeKMergeCur { list_idx: top.list_idx, elem_idx: nxt, val: lists[top.list_idx][nxt] };
+            _pye_kmerge_sift_down(&mut heap, 0);
+        } $else {
+            $var: uint64 last <- heap.len() - 1;
+            heap[0] <- heap[last];
+            heap.pop();
+            $if (heap.len() > 1) { _pye_kmerge_sift_down(&mut heap, 0); }
+        }
+    }
+    $ret out;
+}
+
+$fn: _pye_minheap_sift_down(heap: &mut $list[int64], i_start: uint64) -> void {
+    $var: uint64 n <- heap.len();
+    $var: uint64 i <- i_start;
+    $while (true) {
+        $var: uint64 l <- (i << 1) + 1;
+        $var: uint64 r <- l + 1;
+        $var: uint64 best <- i;
+        $if (l < n && heap[l] < heap[best]) { best <- l; }
+        $if (r < n && heap[r] < heap[best]) { best <- r; }
+        $if (best == i) { $break; }
+        $var: int64 tmp <- heap[i];
+        heap[i] <- heap[best];
+        heap[best] <- tmp;
+        i <- best;
+    }
+}
+
+$fn: toolz_topk(k: uint64, xs: &$list[int64]) -> $list[int64] {
+    $if (k == 0 || xs.len() == 0) { $ret []; }
+    $var: uint64 lim <- algo_min_u64(k, xs.len());
+    $var: $list[int64] heap <- [];
+    $var: uint64 i <- 0;
+    $while (i < lim) { heap.push(xs[i]); i <- i + 1; }
+    $var: uint64 p <- heap.len() >> 1;
+    $while (p > 0) {
+        p <- p - 1;
+        _pye_minheap_sift_down(&mut heap, p);
+    }
+    $while (i < xs.len()) {
+        $if (xs[i] > heap[0]) {
+            heap[0] <- xs[i];
+            _pye_minheap_sift_down(&mut heap, 0);
+        }
+        i <- i + 1;
+    }
+    $var: $list[int64] desc <- [];
+    $while (heap.len() > 0) {
+        desc.push(heap[0]);
+        $var: uint64 last <- heap.len() - 1;
+        heap[0] <- heap[last];
+        heap.pop();
+        $if (heap.len() > 1) { _pye_minheap_sift_down(&mut heap, 0); }
+    }
+    $var: $list[int64] out <- [];
+    $var: uint64 idx <- desc.len();
+    $while (idx > 0) {
+        idx <- idx - 1;
+        out.push(desc[idx]);
+    }
+    $ret out;
+}
+
+$fn: toolz_pluck_first[A, B](pairs: &$list[$tuple[A, B]]) -> $list[A] {
+    $var: $list[A] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < pairs.len()) {
+        out.push(pairs[i].0);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: toolz_interpose[T](el: T, xs: &$list[T]) -> $list[T] {
+    $var: $list[T] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        $if (i > 0) { out.push(el); }
+        out.push(xs[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: toolz_accumulate_mul(xs: &$list[int64]) -> $list[int64] {
+    $var: $list[int64] out <- [];
+    $if (xs.len() == 0) { $ret out; }
+    $var: int64 acc <- xs[0];
+    out.push(acc);
+    $var: uint64 i <- 1;
+    $while (i < xs.len()) {
+        acc <- acc * xs[i];
+        out.push(acc);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _pye_find_longest_match(a: str, b: str, alo: uint64, ahi: uint64, blo: uint64, bhi: uint64) -> _PyeMatchBlock {
+    $var: uint64 best_i <- alo;
+    $var: uint64 best_j <- blo;
+    $var: uint64 best_size <- 0;
+    $var: uint64 b_len <- bhi - blo;
+    $var: $list[uint64] prev <- [];
+    $var: $list[uint64] curr <- [];
+    $var: uint64 z <- 0;
+    $while (z <= b_len) { prev.push(0); curr.push(0); z <- z + 1; }
+    $var: uint64 i <- alo;
+    $while (i < ahi) {
+        $var: uint8 ca <- a.byte_at(i);
+        $var: uint64 bj <- 0;
+        $while (bj < b_len) {
+            $if (ca == b.byte_at(blo + bj)) {
+                $var: uint64 k <- prev[bj] + 1;
+                curr[bj + 1] <- k;
+                $if (k > best_size) {
+                    best_size <- k;
+                    best_i <- i + 1 - k;
+                    best_j <- blo + bj + 1 - k;
+                }
+            } $else {
+                curr[bj + 1] <- 0;
+            }
+            bj <- bj + 1;
+        }
+        $var: uint64 c <- 0;
+        $while (c <= b_len) { prev[c] <- curr[c]; curr[c] <- 0; c <- c + 1; }
+        i <- i + 1;
+    }
+    $ret _PyeMatchBlock { a_start: best_i, b_start: best_j, size: best_size };
+}
+
+$fn: difflib_sequence_ratio(a: str, b: str) -> float64 {
+    $var: uint64 la <- a.len();
+    $var: uint64 lb <- b.len();
+    $if (la == 0 && lb == 0) { $ret 1.0; }
+    $if (la == 0 || lb == 0) { $ret 0.0; }
+    $var: $list[_PyeMatchWindow] queue <- [_PyeMatchWindow { a0: 0, a1: la, b0: 0, b1: lb }];
+    $var: uint64 matched <- 0;
+    $var: uint64 q_idx <- 0;
+    $while (q_idx < queue.len()) {
+        $var: _PyeMatchWindow w <- queue[q_idx];
+        q_idx <- q_idx + 1;
+        $var: _PyeMatchBlock mb <- _pye_find_longest_match(a, b, w.a0, w.a1, w.b0, w.b1);
+        $if (mb.size > 0) {
+            matched <- matched + mb.size;
+            $if (w.a0 < mb.a_start && w.b0 < mb.b_start) {
+                queue.push(_PyeMatchWindow { a0: w.a0, a1: mb.a_start, b0: w.b0, b1: mb.b_start });
+            }
+            $if (mb.a_start + mb.size < w.a1 && mb.b_start + mb.size < w.b1) {
+                queue.push(_PyeMatchWindow {
+                    a0: mb.a_start + mb.size,
+                    a1: w.a1,
+                    b0: mb.b_start + mb.size,
+                    b1: w.b1
+                });
+            }
+        }
+    }
+    $ret (2.0 * (matched as float64)) / ((la + lb) as float64);
+}
+
+$fn: difflib_get_close_matches_len(word: str, candidates: &$list[str], n_max: uint64, cutoff: float64) -> uint64 {
+    $if (n_max == 0 || candidates.len() == 0) { $ret 0; }
+    $var: $list[float64] scores <- [];
+    $var: uint64 i <- 0;
+    $while (i < candidates.len()) {
+        $var: float64 r <- difflib_sequence_ratio(word, candidates[i]);
+        $if (r >= cutoff) {
+            scores.push(r);
+        }
+        i <- i + 1;
+    }
+    # Sort descending by score to select top n_max matches
+    $var: uint64 m <- scores.len();
+    $var: uint64 a <- 1;
+    $while (a < m) {
+        $var: float64 key <- scores[a];
+        $var: uint64 j <- a;
+        $while (j > 0 && scores[j - 1] < key) {
+            scores[j] <- scores[j - 1];
+            j <- j - 1;
+        }
+        scores[j] <- key;
+        a <- a + 1;
+    }
+    $ret algo_min_u64(n_max, m);
+}
+
+$fn: _pye_lcs_bytes_len(a: &$list[uint8], b: &$list[uint8]) -> uint64 {
+    $var: uint64 m <- a.len();
+    $var: uint64 n <- b.len();
+    $if (m == 0 || n == 0) { $ret 0; }
+    $var: $list[uint64] prev <- [];
+    $var: $list[uint64] curr <- [];
+    $var: uint64 z <- 0;
+    $while (z <= n) { prev.push(0); curr.push(0); z <- z + 1; }
+    $var: uint64 i <- 1;
+    $while (i <= m) {
+        $var: uint8 ca <- a[i - 1];
+        $var: uint64 j <- 1;
+        $while (j <= n) {
+            $if (ca == b[j - 1]) {
+                curr[j] <- prev[j - 1] + 1;
+            } $else {
+                curr[j] <- algo_max_u64(prev[j], curr[j - 1]);
+            }
+            j <- j + 1;
+        }
+        $var: uint64 c <- 0;
+        $while (c <= n) { prev[c] <- curr[c]; curr[c] <- 0; c <- c + 1; }
+        i <- i + 1;
+    }
+    $ret prev[n];
+}
+
+$fn: _pye_str_to_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { out.push(s.byte_at(i)); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _pye_indel_ratio_bytes(a: &$list[uint8], b: &$list[uint8]) -> float64 {
+    $var: uint64 la <- a.len();
+    $var: uint64 lb <- b.len();
+    $if (la == 0 && lb == 0) { $ret 100.0; }
+    $if (la == 0 || lb == 0) { $ret 0.0; }
+    $var: uint64 lcs <- _pye_lcs_bytes_len(a, b);
+    $ret (200.0 * (lcs as float64)) / ((la + lb) as float64);
+}
+
+$fn: rapidfuzz_ratio(a: str, b: str) -> float64 {
+    $var: $list[uint8] ba <- _pye_str_to_bytes(a);
+    $var: $list[uint8] bb <- _pye_str_to_bytes(b);
+    $ret _pye_indel_ratio_bytes(&ba, &bb);
+}
+
+$fn: rapidfuzz_partial_ratio(a: str, b: str) -> float64 {
+    $var: $list[uint8] ba <- _pye_str_to_bytes(a);
+    $var: $list[uint8] bb <- _pye_str_to_bytes(b);
+    $if (ba.len() == 0 && bb.len() == 0) { $ret 100.0; }
+    $if (ba.len() == 0 || bb.len() == 0) { $ret 0.0; }
+    $var: $list[uint8] short_b <- ba;
+    $var: $list[uint8] long_b <- bb;
+    $if (ba.len() > bb.len()) {
+        short_b <- bb;
+        long_b <- ba;
+    }
+    $var: uint64 m <- short_b.len();
+    $var: uint64 n <- long_b.len();
+    $var: float64 best <- 0.0;
+    $var: uint64 start <- 0;
+    $while (start + m <= n) {
+        $var: $list[uint8] sub <- [];
+        $var: uint64 j <- 0;
+        $while (j < m) { sub.push(long_b[start + j]); j <- j + 1; }
+        $var: float64 r <- _pye_indel_ratio_bytes(&short_b, &sub);
+        $if (r > best) { best <- r; }
+        start <- start + 1;
+    }
+    $ret best;
+}
+
+$fn: _pye_norm_tokens_joined(s: str) -> $list[uint8] {
+    $var: $list[$list[uint8]] toks <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len()) {
+        $var: uint8 ch <- s.byte_at(i);
+        $var: bool is_alnum <- (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122);
+        $if (is_alnum) {
+            $if (ch >= 65 && ch <= 90) { ch <- ch + 32; }
+            cur.push(ch);
+        } $else {
+            $if (cur.len() > 0) {
+                toks.push(cur);
+                cur <- [];
+            }
+        }
+        i <- i + 1;
+    }
+    $if (cur.len() > 0) { toks.push(cur); }
+    # Lexicographical insertion sort of tokens
+    $var: uint64 t <- 1;
+    $while (t < toks.len()) {
+        $var: $list[uint8] key <- toks[t];
+        $var: uint64 j <- t;
+        $while (j > 0) {
+            $var: $list[uint8] prev <- toks[j - 1];
+            $var: uint64 lim <- algo_min_u64(prev.len(), key.len());
+            $var: int8 cmp <- 0;
+            $var: uint64 c <- 0;
+            $while (c < lim) {
+                $if (prev[c] < key[c]) { cmp <- -1; $break; }
+                $if (prev[c] > key[c]) { cmp <- 1; $break; }
+                c <- c + 1;
+            }
+            $if (cmp == 0) {
+                $if (prev.len() < key.len()) { cmp <- -1; }
+                $elif (prev.len() > key.len()) { cmp <- 1; }
+            }
+            $if (cmp <= 0) { $break; }
+            toks[j] <- toks[j - 1];
+            j <- j - 1;
+        }
+        toks[j] <- key;
+        t <- t + 1;
+    }
+    $var: $list[uint8] joined <- [];
+    t <- 0;
+    $while (t < toks.len()) {
+        $if (t > 0) { joined.push(32); }
+        $var: uint64 k <- 0;
+        $while (k < toks[t].len()) { joined.push(toks[t][k]); k <- k + 1; }
+        t <- t + 1;
+    }
+    $ret joined;
+}
+
+$fn: rapidfuzz_token_sort_ratio(a: str, b: str) -> float64 {
+    $var: $list[uint8] ta <- _pye_norm_tokens_joined(a);
+    $var: $list[uint8] tb <- _pye_norm_tokens_joined(b);
+    $ret _pye_indel_ratio_bytes(&ta, &tb);
+}
+
+$fn: py_statistics_mean(xs: &$list[float64]) -> Result[float64, AlgoError] {
+    $if (xs.len() == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_pye_list_finite(xs)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $ret Result[float64, AlgoError]::Ok(_pye_sum_f64(xs) / (xs.len() as float64));
+}
+
+$fn: py_statistics_median(xs: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_pye_list_finite(xs)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] s <- _pye_sort_f64_copy(xs);
+    $var: uint64 mid <- n >> 1;
+    $if ((n % 2) == 1) {
+        $ret Result[float64, AlgoError]::Ok(s[mid]);
+    }
+    $ret Result[float64, AlgoError]::Ok(0.5 * (s[mid - 1] + s[mid]));
+}
+
+$fn: py_statistics_variance(xs: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n < 2) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (!_pye_list_finite(xs)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    # Welford online variance with Bessel correction (ddof = 1)
+    $var: float64 mean <- 0.0;
+    $var: float64 m2 <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 delta <- xs[i] - mean;
+        mean <- mean + delta / ((i + 1) as float64);
+        $var: float64 delta2 <- xs[i] - mean;
+        m2 <- m2 + delta * delta2;
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(m2 / ((n - 1) as float64));
+}
+
+$fn: py_statistics_stdev(xs: &$list[float64]) -> Result[float64, AlgoError] {
+    $match: py_statistics_variance(xs) {
+        Result[float64, AlgoError]::Ok(v) => { $ret Result[float64, AlgoError]::Ok(_pye_sqrt(v)); },
+        Result[float64, AlgoError]::Err(e) => { $ret Result[float64, AlgoError]::Err(e); }
+    }
+}
+
+$fn: py_statistics_quantiles(xs: &$list[float64], n_cuts: uint64) -> Result[$list[float64], AlgoError] {
+    $var: uint64 n <- xs.len();
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (n < 2 || n_cuts < 1 || !_pye_list_finite(xs)) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] s <- _pye_sort_f64_copy(xs);
+    $var: uint64 m <- n + 1;
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 1;
+    $while (i < n_cuts) {
+        $var: uint64 num <- i * m;
+        $var: uint64 j <- num / n_cuts;
+        $var: uint64 delta <- num - j * n_cuts;
+        $if (j < 1) {
+            j <- 1;
+            delta <- 0;
+        }
+        $if (j > n - 1) {
+            j <- n - 1;
+            delta <- n_cuts;
+        }
+        $var: float64 frac <- (delta as float64) / (n_cuts as float64);
+        out.push(s[j - 1] + frac * (s[j] - s[j - 1]));
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: py_statistics_linear_regression(xs: &$list[float64], ys: &$list[float64]) -> Result[PyStatsRegressionResult, AlgoError] {
+    $match: np_polyfit_linear(xs, ys) {
+        Result[NpPolyfitLinearResult, AlgoError]::Ok(r) => {
+            $ret Result[PyStatsRegressionResult, AlgoError]::Ok(PyStatsRegressionResult {
+                slope: r.slope,
+                intercept: r.intercept
+            });
+        },
+        Result[NpPolyfitLinearResult, AlgoError]::Err(e) => {
+            $ret Result[PyStatsRegressionResult, AlgoError]::Err(e);
+        }
+    }
+}
+
+$fn: sklearn_kmeans_2d(pts: &$list[$list[float64]], k: uint64, max_iter: uint32) -> Result[SklearnKMeansResult, AlgoError] {
+    $var: uint64 n <- pts.len();
+    $if (n == 0) {
+        $ret Result[SklearnKMeansResult, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (k == 0 || k > n || max_iter == 0) {
+        $ret Result[SklearnKMeansResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pts[i].len() != 2) {
+            $ret Result[SklearnKMeansResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $if (!_pye_is_finite(pts[i][0]) || !_pye_is_finite(pts[i][1])) {
+            $ret Result[SklearnKMeansResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    # Deterministic k-means++ initialization (farthest-first D^2 weighted deterministic draw)
+    $var: $list[$list[float64]] centroids <- [[pts[0][0], pts[0][1]]];
+    $var: $list[float64] min_d2 <- [];
+    i <- 0;
+    $while (i < n) {
+        $var: float64 dx <- pts[i][0] - centroids[0][0];
+        $var: float64 dy <- pts[i][1] - centroids[0][1];
+        min_d2.push(dx * dx + dy * dy);
+        i <- i + 1;
+    }
+    $var: AlgoRng rng <- AlgoRng::new(0x5A17C123);
+    $var: uint64 c <- 1;
+    $while (c < k) {
+        $var: float64 total_d2 <- _pye_sum_f64(&min_d2);
+        $var: uint64 picked <- c % n;
+        $if (total_d2 > ALGO_FLOAT_EPS) {
+            $var: float64 target <- rng.next_f64() * total_d2;
+            $var: float64 acc <- 0.0;
+            i <- 0;
+            $while (i < n) {
+                acc <- acc + min_d2[i];
+                $if (acc >= target) { picked <- i; $break; }
+                i <- i + 1;
+            }
+        }
+        centroids.push([pts[picked][0], pts[picked][1]]);
+        i <- 0;
+        $while (i < n) {
+            $var: float64 dx <- pts[i][0] - centroids[c][0];
+            $var: float64 dy <- pts[i][1] - centroids[c][1];
+            $var: float64 d2 <- dx * dx + dy * dy;
+            $if (d2 < min_d2[i]) { min_d2[i] <- d2; }
+            i <- i + 1;
+        }
+        c <- c + 1;
+    }
+
+    $var: $list[uint64] labels <- [];
+    i <- 0;
+    $while (i < n) { labels.push(0); i <- i + 1; }
+    $var: float64 inertia <- 0.0;
+    $var: uint32 it <- 0;
+    $while (it < max_iter) {
+        inertia <- 0.0;
+        $var: $list[float64] sx <- [];
+        $var: $list[float64] sy <- [];
+        $var: $list[uint64] cnt <- [];
+        c <- 0;
+        $while (c < k) { sx.push(0.0); sy.push(0.0); cnt.push(0); c <- c + 1; }
+        $var: uint64 far_idx <- 0;
+        $var: float64 far_d2 <- -1.0;
+
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 best_c <- 0;
+            $var: float64 best_d2 <- ALGO_INF_F64;
+            c <- 0;
+            $while (c < k) {
+                $var: float64 dx <- pts[i][0] - centroids[c][0];
+                $var: float64 dy <- pts[i][1] - centroids[c][1];
+                $var: float64 d2 <- dx * dx + dy * dy;
+                $if (d2 < best_d2) { best_d2 <- d2; best_c <- c; }
+                c <- c + 1;
+            }
+            labels[i] <- best_c;
+            inertia <- inertia + best_d2;
+            $if (best_d2 > far_d2) { far_d2 <- best_d2; far_idx <- i; }
+            sx[best_c] <- sx[best_c] + pts[i][0];
+            sy[best_c] <- sy[best_c] + pts[i][1];
+            cnt[best_c] <- cnt[best_c] + 1;
+            i <- i + 1;
+        }
+
+        $var: float64 max_shift <- 0.0;
+        c <- 0;
+        $while (c < k) {
+            $var: float64 nx <- pts[far_idx][0];
+            $var: float64 ny <- pts[far_idx][1];
+            $if (cnt[c] > 0) {
+                nx <- sx[c] / (cnt[c] as float64);
+                ny <- sy[c] / (cnt[c] as float64);
+            }
+            $var: float64 dx <- nx - centroids[c][0];
+            $var: float64 dy <- ny - centroids[c][1];
+            $var: float64 sh <- dx * dx + dy * dy;
+            $if (sh > max_shift) { max_shift <- sh; }
+            centroids[c][0] <- nx;
+            centroids[c][1] <- ny;
+            c <- c + 1;
+        }
+        $if (max_shift <= 1.0e-18) { $break; }
+        it <- it + 1;
+        $if ((it % 64) == 0) { $yield; }
+    }
+    $ret Result[SklearnKMeansResult, AlgoError]::Ok(SklearnKMeansResult {
+        labels: labels,
+        centroids: centroids,
+        inertia: inertia
+    });
+}
+
+$fn: _pye_dbscan_region(pts: &$list[$list[float64]], idx: uint64, eps2: float64) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: float64 px <- pts[idx][0];
+    $var: float64 py <- pts[idx][1];
+    $var: uint64 j <- 0;
+    $while (j < pts.len()) {
+        $var: float64 dx <- pts[j][0] - px;
+        $var: float64 dy <- pts[j][1] - py;
+        $if (dx * dx + dy * dy <= eps2) { out.push(j); }
+        j <- j + 1;
+    }
+    $ret out;
+}
+
+$fn: sklearn_dbscan_2d(pts: &$list[$list[float64]], eps: float64, min_samples: uint64) -> Result[$list[int64], AlgoError] {
+    $var: uint64 n <- pts.len();
+    $if (n == 0) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (!_pye_is_finite(eps) || eps <= 0.0 || min_samples == 0) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (pts[i].len() != 2) {
+            $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $if (!_pye_is_finite(pts[i][0]) || !_pye_is_finite(pts[i][1])) {
+            $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $var: float64 eps2 <- eps * eps;
+    # -2 = unvisited, -1 = noise, >= 0 = cluster id
+    $var: $list[int64] labels <- [];
+    i <- 0;
+    $while (i < n) { labels.push(-2); i <- i + 1; }
+    $var: int64 cid <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if (labels[i] != -2) { i <- i + 1; $continue; }
+        $var: $list[uint64] neigh <- _pye_dbscan_region(pts, i, eps2);
+        $if (neigh.len() < min_samples) {
+            labels[i] <- -1;
+            i <- i + 1;
+            $continue;
+        }
+        labels[i] <- cid;
+        $var: $list[bool] in_q <- [];
+        $var: uint64 z <- 0;
+        $while (z < n) { in_q.push(false); z <- z + 1; }
+        in_q[i] <- true;
+        $var: $list[uint64] queue <- [];
+        z <- 0;
+        $while (z < neigh.len()) {
+            $if (!in_q[neigh[z]]) {
+                queue.push(neigh[z]);
+                in_q[neigh[z]] <- true;
+            }
+            z <- z + 1;
+        }
+        $var: uint64 qh <- 0;
+        $while (qh < queue.len()) {
+            $var: uint64 p <- queue[qh];
+            qh <- qh + 1;
+            $if (labels[p] == -1) { labels[p] <- cid; }
+            $if (labels[p] != -2) { $continue; }
+            labels[p] <- cid;
+            $var: $list[uint64] n2 <- _pye_dbscan_region(pts, p, eps2);
+            $if (n2.len() >= min_samples) {
+                $var: uint64 k <- 0;
+                $while (k < n2.len()) {
+                    $if (!in_q[n2[k]]) {
+                        queue.push(n2[k]);
+                        in_q[n2[k]] <- true;
+                    }
+                    k <- k + 1;
+                }
+            }
+        }
+        cid <- cid + 1;
+        i <- i + 1;
+    }
+    $ret Result[$list[int64], AlgoError]::Ok(labels);
+}
+
+$fn: sklearn_knn_classify_2d(train_pts: &$list[$list[float64]], train_labels: &$list[int64], query: &$list[float64], k: uint64) -> Result[int64, AlgoError] {
+    $var: uint64 n <- train_pts.len();
+    $if (n == 0) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (train_labels.len() != n || query.len() != 2) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (k == 0 || k > n || !_pye_list_finite(query)) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: $list[float64] dist2 <- [];
+    $var: $list[uint64] idx <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (train_pts[i].len() != 2) {
+            $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $if (!_pye_is_finite(train_pts[i][0]) || !_pye_is_finite(train_pts[i][1])) {
+            $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $var: float64 dx <- train_pts[i][0] - query[0];
+        $var: float64 dy <- train_pts[i][1] - query[1];
+        dist2.push(dx * dx + dy * dy);
+        idx.push(i);
+        i <- i + 1;
+    }
+    # Partial selection of k nearest neighbors
+    $var: uint64 step <- 0;
+    $while (step < k) {
+        $var: uint64 best <- step;
+        $var: uint64 j <- step + 1;
+        $while (j < n) {
+            $if (dist2[idx[j]] < dist2[idx[best]]) { best <- j; }
+            j <- j + 1;
+        }
+        _pye_swap_u64(&mut idx, step, best);
+        step <- step + 1;
+    }
+    # Majority vote over k nearest neighbors
+    $var: $list[int64] u_lbls <- [];
+    $var: $list[uint64] u_cnts <- [];
+    step <- 0;
+    $while (step < k) {
+        $var: int64 lbl <- train_labels[idx[step]];
+        $var: bool found <- false;
+        $var: uint64 c <- 0;
+        $while (c < u_lbls.len()) {
+            $if (u_lbls[c] == lbl) {
+                u_cnts[c] <- u_cnts[c] + 1;
+                found <- true;
+                $break;
+            }
+            c <- c + 1;
+        }
+        $if (!found) {
+            u_lbls.push(lbl);
+            u_cnts.push(1);
+        }
+        step <- step + 1;
+    }
+    $var: int64 win_lbl <- u_lbls[0];
+    $var: uint64 win_cnt <- u_cnts[0];
+    $var: uint64 c <- 1;
+    $while (c < u_lbls.len()) {
+        $if (u_cnts[c] > win_cnt || (u_cnts[c] == win_cnt && u_lbls[c] < win_lbl)) {
+            win_cnt <- u_cnts[c];
+            win_lbl <- u_lbls[c];
+        }
+        c <- c + 1;
+    }
+    $ret Result[int64, AlgoError]::Ok(win_lbl);
+}
+
+$fn: sklearn_cosine_similarity_vec(a: &$list[float64], b: &$list[float64]) -> Result[float64, AlgoError] {
+    $var: uint64 n <- a.len();
+    $if (n == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (b.len() != n) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (!_pye_list_finite(a) || !_pye_list_finite(b)) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: float64 dot <- 0.0;
+    $var: float64 na2 <- 0.0;
+    $var: float64 nb2 <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        dot <- dot + a[i] * b[i];
+        na2 <- na2 + a[i] * a[i];
+        nb2 <- nb2 + b[i] * b[i];
+        i <- i + 1;
+    }
+    $var: float64 denom <- _pye_sqrt(na2) * _pye_sqrt(nb2);
+    $if (denom <= ALGO_FLOAT_EPS) {
+        $ret Result[float64, AlgoError]::Ok(0.0);
+    }
+    $ret Result[float64, AlgoError]::Ok(algo_clamp_f64(dot / denom, -1.0, 1.0));
+}
+
+$fn: sklearn_pca_1st_component(data: &$list[$list[float64]], max_iter: uint32) -> Result[SklearnPcaResult, AlgoError] {
+    $var: uint64 n <- data.len();
+    $if (n < 2) {
+        $ret Result[SklearnPcaResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 d <- data[0].len();
+    $if (d == 0) {
+        $ret Result[SklearnPcaResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (data[i].len() != d) {
+            $ret Result[SklearnPcaResult, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+        }
+        $if (!_pye_list_finite(&data[i])) {
+            $ret Result[SklearnPcaResult, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    # Center columns
+    $var: $list[float64] means <- [];
+    $var: uint64 j <- 0;
+    $while (j < d) { means.push(0.0); j <- j + 1; }
+    i <- 0;
+    $while (i < n) {
+        j <- 0;
+        $while (j < d) { means[j] <- means[j] + data[i][j]; j <- j + 1; }
+        i <- i + 1;
+    }
+    j <- 0;
+    $while (j < d) { means[j] <- means[j] / (n as float64); j <- j + 1; }
+
+    # Build d x d sample covariance matrix
+    $var: $list[float64] cov <- [];
+    $var: uint64 z <- 0;
+    $while (z < d * d) { cov.push(0.0); z <- z + 1; }
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 a <- 0;
+        $while (a < d) {
+            $var: float64 da <- data[i][a] - means[a];
+            $var: uint64 b <- a;
+            $while (b < d) {
+                cov[a * d + b] <- cov[a * d + b] + da * (data[i][b] - means[b]);
+                b <- b + 1;
+            }
+            a <- a + 1;
+        }
+        i <- i + 1;
+    }
+    $var: float64 inv_nm1 <- 1.0 / ((n - 1) as float64);
+    $var: uint64 a <- 0;
+    $while (a < d) {
+        $var: uint64 b <- a;
+        $while (b < d) {
+            $var: float64 val <- cov[a * d + b] * inv_nm1;
+            cov[a * d + b] <- val;
+            cov[b * d + a] <- val;
+            b <- b + 1;
+        }
+        a <- a + 1;
+    }
+    # Choose initial vector from coordinate with maximum diagonal variance
+    $var: uint64 best_col <- 0;
+    $var: float64 best_diag <- cov[0];
+    j <- 1;
+    $while (j < d) {
+        $if (cov[j * d + j] > best_diag) {
+            best_diag <- cov[j * d + j];
+            best_col <- j;
+        }
+        j <- j + 1;
+    }
+    $var: $list[float64] v <- [];
+    j <- 0;
+    $while (j < d) {
+        $if (j == best_col) { v.push(1.0); } $else { v.push(0.0); }
+        j <- j + 1;
+    }
+    $var: float64 ev <- 0.0;
+    $if (best_diag > ALGO_FLOAT_EPS) {
+        $var: uint32 it <- 0;
+        $while (it < max_iter) {
+            $var: $list[float64] w <- [];
+            a <- 0;
+            $while (a < d) {
+                $var: float64 acc <- 0.0;
+                $var: uint64 b <- 0;
+                $while (b < d) { acc <- acc + cov[a * d + b] * v[b]; b <- b + 1; }
+                w.push(acc);
+                a <- a + 1;
+            }
+            $var: float64 n2 <- 0.0;
+            j <- 0;
+            $while (j < d) { n2 <- n2 + w[j] * w[j]; j <- j + 1; }
+            $var: float64 nrm <- _pye_sqrt(n2);
+            $if (nrm <= ALGO_FLOAT_EPS) { $break; }
+            $var: float64 diff2 <- 0.0;
+            j <- 0;
+            $while (j < d) {
+                $var: float64 nj <- w[j] / nrm;
+                $var: float64 dv <- nj - v[j];
+                diff2 <- diff2 + dv * dv;
+                v[j] <- nj;
+                j <- j + 1;
+            }
+            $if (diff2 <= 1.0e-22) { $break; }
+            it <- it + 1;
+        }
+        # Canonical sign: largest magnitude entry positive
+        $var: uint64 max_idx <- 0;
+        $var: float64 max_abs <- algo_abs_f64(v[0]);
+        j <- 1;
+        $while (j < d) {
+            $if (algo_abs_f64(v[j]) > max_abs) {
+                max_abs <- algo_abs_f64(v[j]);
+                max_idx <- j;
+            }
+            j <- j + 1;
+        }
+        $if (v[max_idx] < 0.0) {
+            j <- 0;
+            $while (j < d) { v[j] <- -v[j]; j <- j + 1; }
+        }
+        a <- 0;
+        $while (a < d) {
+            $var: float64 row_dot <- 0.0;
+            $var: uint64 b <- 0;
+            $while (b < d) { row_dot <- row_dot + cov[a * d + b] * v[b]; b <- b + 1; }
+            ev <- ev + v[a] * row_dot;
+            a <- a + 1;
+        }
+    }
+    $ret Result[SklearnPcaResult, AlgoError]::Ok(SklearnPcaResult {
+        component: v,
+        explained_variance: ev
+    });
+}
+
+$fn: _pye_quad_obj(x: float64) -> float64 {
+    $ret (x - 3.0) * (x - 3.0) + 2.0;
+}
+
+$fn: ecosystem_python_algo_smoke_test() -> bool {
+    $var: $list[float64] arr <- [30.0, 10.0, 20.0, 10.0];
+    $var: $list[uint64] asort <- np_argsort_f64(&arr);
+    $var: bool ok <- (asort.len() == 4) && (asort[0] == 1) && (asort[1] == 3) && (asort[2] == 2) && (asort[3] == 0);
+    $match: np_argpartition_f64(&arr, 2) {
+        Result[$list[uint64], AlgoError]::Ok(ap) => { ok <- ok && (arr[ap[2]] == 20.0); },
+        Result[$list[uint64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $var: $list[float64] sxs <- [1.0, 2.0, 2.0, 5.0];
+    ok <- ok && (np_searchsorted_left(&sxs, 2.0) == 1) && (np_searchsorted_right(&sxs, 2.0) == 3);
+    $var: NpUniqueCountsResult uc <- np_unique_counts(&[3, 1, 2, 1, 3, 3]);
+    ok <- ok && (uc.values.len() == 3) && (uc.values[2] == 3) && (uc.counts[2] == 3);
+    ok <- ok && (algo_abs_f64(np_cumsum_f64(&[1.0, 2.0, 3.0])[2] - 6.0) < 1.0e-12);
+    ok <- ok && (algo_abs_f64(np_cumprod_f64(&[2.0, 3.0, 4.0])[2] - 24.0) < 1.0e-12);
+    ok <- ok && (np_diff_f64(&[1.0, 4.0, 9.0, 16.0], 2)[1] == 2.0);
+    $match: np_gradient_1d(&[0.0, 1.0, 4.0, 9.0], 1.0) {
+        Result[$list[float64], AlgoError]::Ok(gr) => { ok <- ok && (algo_abs_f64(gr[1] - 2.0) < 1.0e-12); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (np_convolve_1d(&[1.0, 2.0], &[3.0, 4.0])[1] == 10.0);
+    ok <- ok && (np_correlate_1d(&[1.0, 2.0, 3.0], &[1.0, 2.0])[2] == 8.0);
+    $match: np_histogram_1d(&[0.1, 0.2, 0.8, 1.0], 2) {
+        Result[NpHistResult, AlgoError]::Ok(hr) => { ok <- ok && (hr.counts[0] == 2) && (hr.counts[1] == 2); },
+        Result[NpHistResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: np_digitize_f64(&[0.5, 1.5, 2.5], &[1.0, 2.0], false) {
+        Result[$list[uint64], AlgoError]::Ok(dg) => { ok <- ok && (dg[0] == 0) && (dg[1] == 1) && (dg[2] == 2); },
+        Result[$list[uint64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: np_interp_1d(&[0.5, 1.5], &[0.0, 1.0, 2.0], &[0.0, 10.0, 20.0]) {
+        Result[$list[float64], AlgoError]::Ok(ip) => { ok <- ok && (algo_abs_f64(ip[1] - 15.0) < 1.0e-12); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: np_polyfit_linear(&[1.0, 2.0, 3.0], &[3.0, 5.0, 7.0]) {
+        Result[NpPolyfitLinearResult, AlgoError]::Ok(pf) => {
+            ok <- ok && (algo_abs_f64(pf.slope - 2.0) < 1.0e-12) && (algo_abs_f64(pf.intercept - 1.0) < 1.0e-12);
+        },
+        Result[NpPolyfitLinearResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: np_trapz_f64(&[0.0, 1.0, 4.0], &[0.0, 1.0, 2.0]) {
+        Result[float64, AlgoError]::Ok(tr) => { ok <- ok && (algo_abs_f64(tr - 3.0) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: np_percentile_f64(&[10.0, 20.0, 30.0, 40.0], 50.0) {
+        Result[float64, AlgoError]::Ok(pt) => { ok <- ok && (algo_abs_f64(pt - 25.0) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: np_quantile_f64(&[10.0, 20.0, 30.0, 40.0], 0.25) {
+        Result[float64, AlgoError]::Ok(qt) => { ok <- ok && (algo_abs_f64(qt - 17.5) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: np_clip_f64(&[-2.0, 0.5, 5.0], 0.0, 1.0) {
+        Result[$list[float64], AlgoError]::Ok(cl) => { ok <- ok && (cl[0] == 0.0) && (cl[2] == 1.0); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (np_nonzero_indices(&[0, 5, 0, -2]).len() == 2);
+    $match: np_where_select(&[true, false], &[1.0, 2.0], &[9.0, 8.0]) {
+        Result[$list[float64], AlgoError]::Ok(wh) => { ok <- ok && (wh[0] == 1.0) && (wh[1] == 8.0); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: np_lexsort_2keys(&[2, 1, 2], &[5, 9, 1]) {
+        Result[$list[uint64], AlgoError]::Ok(lx) => { ok <- ok && (lx[0] == 1) && (lx[1] == 2) && (lx[2] == 0); },
+        Result[$list[uint64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (np_bincount_u64(&[1, 1, 3], 5)[1] == 2) && (np_bincount_u64(&[1, 1, 3], 5).len() == 5);
+
+    $match: scipy_cdist_euclidean(&[[0.0, 0.0]], &[[3.0, 4.0]]) {
+        Result[$list[$list[float64]], AlgoError]::Ok(cd) => { ok <- ok && (algo_abs_f64(cd[0][0] - 5.0) < 1.0e-12); },
+        Result[$list[$list[float64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_pdist_euclidean(&[[0.0, 0.0], [3.0, 4.0]]) {
+        Result[$list[float64], AlgoError]::Ok(pd) => { ok <- ok && (algo_abs_f64(pd[0] - 5.0) < 1.0e-12); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_convex_hull_area(&[[0.0, 0.0], [2.0, 0.0], [2.0, 3.0], [0.0, 3.0], [1.0, 1.0]]) {
+        Result[float64, AlgoError]::Ok(ar) => { ok <- ok && (algo_abs_f64(ar - 6.0) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_savgol_smooth_5pt(&[1.0, 4.0, 9.0, 16.0, 25.0, 36.0]) {
+        Result[$list[float64], AlgoError]::Ok(sg) => { ok <- ok && (algo_abs_f64(sg[2] - 9.0) < 1.0e-11); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_medfilt_1d(&[1.0, 99.0, 2.0, 3.0], 3) {
+        Result[$list[float64], AlgoError]::Ok(mf) => { ok <- ok && (mf[1] == 2.0); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $var: $list[uint64] pks <- scipy_find_peaks_1d(&[0.0, 5.0, 1.0, 4.0, 2.0, 8.0, 0.0], 2.0, 3);
+    ok <- ok && (pks.len() == 2) && (pks[0] == 1) && (pks[1] == 5);
+    $match: scipy_minimize_scalar_brent(_pye_quad_obj, -2.0, 10.0, 1.0e-9, 100) {
+        Result[ScipyOptResult, AlgoError]::Ok(opt) => { ok <- ok && opt.success && (algo_abs_f64(opt.x - 3.0) < 1.0e-7); },
+        Result[ScipyOptResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_linprog_2var(&[-3.0, -2.0], &[1.0, 1.0, 2.0, 1.0], &[4.0, 5.0]) {
+        Result[ScipyLinprogResult, AlgoError]::Ok(lp) => { ok <- ok && (algo_abs_f64(lp.fun - (-9.0)) < 1.0e-9); },
+        Result[ScipyLinprogResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_linear_sum_assignment(&[4.0, 1.0, 3.0, 2.0, 0.0, 5.0, 3.0, 2.0, 2.0], 3, 3) {
+        Result[ScipyLinearSumResult, AlgoError]::Ok(lsa) => { ok <- ok && (algo_abs_f64(lsa.total_cost - 5.0) < 1.0e-12); },
+        Result[ScipyLinearSumResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_zscore_f64(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]) {
+        Result[$list[float64], AlgoError]::Ok(zs) => { ok <- ok && (algo_abs_f64(zs[0] - (-1.5)) < 1.0e-12); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $var: $list[float64] rk <- scipy_rankdata_average(&[10.0, 30.0, 20.0, 20.0]);
+    ok <- ok && (algo_abs_f64(rk[0] - 1.0) < 1.0e-12) && (algo_abs_f64(rk[2] - 2.5) < 1.0e-12);
+    $match: scipy_kendalltau_f64(&[1.0, 2.0, 3.0, 4.0], &[1.0, 3.0, 2.0, 4.0]) {
+        Result[float64, AlgoError]::Ok(kt) => { ok <- ok && (algo_abs_f64(kt - (4.0 / 6.0)) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_csgraph_connected_components(4, &[[1], [0], [3], [2]]) {
+        Result[ScipyConnectedComponentsResult, AlgoError]::Ok(cc) => { ok <- ok && (cc.n_components == 2); },
+        Result[ScipyConnectedComponentsResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: scipy_csgraph_shortest_path_dijkstra(3, &[[(1, 2.0), (2, 10.0)], [(2, 3.0)], []], 0) {
+        Result[$list[float64], AlgoError]::Ok(dj) => { ok <- ok && (algo_abs_f64(dj[2] - 5.0) < 1.0e-12); },
+        Result[$list[float64], AlgoError]::Err(_) => { ok <- false; }
+    }
+
+    $match: toolz_partition_all[int64](2, &[1, 2, 3, 4, 5]) {
+        Result[$list[$list[int64]], AlgoError]::Ok(pa) => { ok <- ok && (pa.len() == 3); },
+        Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: toolz_sliding_window[int64](3, &[1, 2, 3, 4]) {
+        Result[$list[$list[int64]], AlgoError]::Ok(sw) => { ok <- ok && (sw.len() == 2); },
+        Result[$list[$list[int64]], AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (toolz_frequencies(&[7, 8, 7]).len() == 2);
+    $match: toolz_groupby_mod(&[1, 2, 3, 4], 2) {
+        Result[$list[ToolzModBucket], AlgoError]::Ok(gb) => { ok <- ok && (gb.len() == 2); },
+        Result[$list[ToolzModBucket], AlgoError]::Err(_) => { ok <- false; }
+    }
+    ok <- ok && (toolz_merge_sorted(&[[1, 5], [2, 3]])[2] == 3);
+    ok <- ok && (toolz_topk(2, &[5, 1, 9, 3])[0] == 9);
+    ok <- ok && (toolz_pluck_first[int64, int64](&[(10, 1), (20, 2)])[1] == 20);
+    ok <- ok && (toolz_interpose[int64](0, &[1, 2, 3]).len() == 5);
+    ok <- ok && (toolz_accumulate_mul(&[2, 3, 4])[2] == 24);
+    ok <- ok && (difflib_sequence_ratio("abcd", "abxd") == 0.75);
+    ok <- ok && (difflib_get_close_matches_len("appel", &["ape", "apple", "peach", "puppy"], 3, 0.6) == 2);
+    ok <- ok && (rapidfuzz_ratio("abc", "abc") == 100.0);
+    ok <- ok && (rapidfuzz_partial_ratio("abc", "zzabczz") == 100.0);
+    ok <- ok && (rapidfuzz_token_sort_ratio("fuzzy wuzzy was a bear", "wuzzy fuzzy was a bear") == 100.0);
+    $match: py_statistics_mean(&[1.0, 2.0, 3.0, 4.0]) { Result[float64, AlgoError]::Ok(m) => { ok <- ok && (algo_abs_f64(m - 2.5) < 1.0e-12); }, Result[float64, AlgoError]::Err(_) => { ok <- false; } }
+    $match: py_statistics_median(&[1.0, 3.0, 5.0, 7.0]) { Result[float64, AlgoError]::Ok(m) => { ok <- ok && (algo_abs_f64(m - 4.0) < 1.0e-12); }, Result[float64, AlgoError]::Err(_) => { ok <- false; } }
+    $match: py_statistics_stdev(&[2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]) { Result[float64, AlgoError]::Ok(sd) => { ok <- ok && (sd > 2.0) && (sd < 2.2); }, Result[float64, AlgoError]::Err(_) => { ok <- false; } }
+    $match: py_statistics_variance(&[1.0, 2.0, 3.0]) { Result[float64, AlgoError]::Ok(vr) => { ok <- ok && (algo_abs_f64(vr - 1.0) < 1.0e-12); }, Result[float64, AlgoError]::Err(_) => { ok <- false; } }
+    $match: py_statistics_quantiles(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], 4) { Result[$list[float64], AlgoError]::Ok(qs) => { ok <- ok && (qs.len() == 3) && (algo_abs_f64(qs[1] - 4.0) < 1.0e-12); }, Result[$list[float64], AlgoError]::Err(_) => { ok <- false; } }
+    $match: py_statistics_linear_regression(&[1.0, 2.0], &[2.0, 4.0]) { Result[PyStatsRegressionResult, AlgoError]::Ok(lr) => { ok <- ok && (algo_abs_f64(lr.slope - 2.0) < 1.0e-12); }, Result[PyStatsRegressionResult, AlgoError]::Err(_) => { ok <- false; } }
+    $match: sklearn_kmeans_2d(&[[0.0, 0.0], [0.2, 0.1], [10.0, 10.0], [10.1, 10.2]], 2, 50) {
+        Result[SklearnKMeansResult, AlgoError]::Ok(km) => { ok <- ok && (km.labels[0] == km.labels[1]) && (km.labels[2] == km.labels[3]) && (km.labels[0] != km.labels[2]); },
+        Result[SklearnKMeansResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: sklearn_dbscan_2d(&[[0.0, 0.0], [0.1, 0.0], [0.0, 0.1], [9.0, 9.0]], 0.5, 2) {
+        Result[$list[int64], AlgoError]::Ok(db) => { ok <- ok && (db[0] == 0) && (db[1] == 0) && (db[3] == -1); },
+        Result[$list[int64], AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: sklearn_knn_classify_2d(&[[0.0, 0.0], [0.1, 0.1], [5.0, 5.0]], &[1, 1, 2], &[0.05, 0.05], 2) {
+        Result[int64, AlgoError]::Ok(lbl) => { ok <- ok && (lbl == 1); },
+        Result[int64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: sklearn_cosine_similarity_vec(&[1.0, 0.0], &[1.0, 1.0]) {
+        Result[float64, AlgoError]::Ok(cs) => { ok <- ok && (algo_abs_f64(cs - 0.7071067811865475) < 1.0e-12); },
+        Result[float64, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $match: sklearn_pca_1st_component(&[[1.0, 2.0], [2.0, 4.0], [3.0, 6.0]], 50) {
+        Result[SklearnPcaResult, AlgoError]::Ok(pc) => { ok <- ok && (pc.explained_variance > 4.9); },
+        Result[SklearnPcaResult, AlgoError]::Err(_) => { ok <- false; }
+    }
+    $ret ok;
+}
+
+$export: $all;

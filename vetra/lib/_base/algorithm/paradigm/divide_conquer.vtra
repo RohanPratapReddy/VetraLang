@@ -1,0 +1,681 @@
+$lang: 6;
+# ============================================================================
+# VETRA DIVIDE & CONQUER, KARATSUBA, STRASSEN & TWO-POINTERS
+# Path: algorithm/paradigm/divide_conquer.vtra
+# Spec: docs/std/core/std-algorithms-library.md (§6, §19)
+# Pure Vetra $lang: 6 | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PUBLIC STRUCTS & INTERNAL HELPERS
+# ============================================================================
+
+$struct: InversionCountResult {
+    uint64       inversions;
+    $list[int64] sorted;
+}
+
+$struct: NearestPairIdx {
+    uint64  left_idx;
+    uint64  right_idx;
+    float64 distance;
+}
+
+$fn: _pdc_merge_inv_rec(arr: &mut $list[int64], buf: &mut $list[int64], lo: uint64, hi: uint64) -> uint64 {
+    $if (hi - lo <= 1) { $ret 0; }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: uint64 inv <- _pdc_merge_inv_rec(arr, buf, lo, mid) + _pdc_merge_inv_rec(arr, buf, mid, hi);
+    $var: uint64 i <- lo;
+    $var: uint64 j <- mid;
+    $var: uint64 k <- lo;
+    $while (i < mid && j < hi) {
+        $if (arr[i] <= arr[j]) {
+            buf[k] <- arr[i];
+            i <- i + 1;
+        } $else {
+            buf[k] <- arr[j];
+            inv <- inv + (mid - i);
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $while (i < mid) { buf[k] <- arr[i]; i <- i + 1; k <- k + 1; }
+    $while (j < hi)  { buf[k] <- arr[j]; j <- j + 1; k <- k + 1; }
+    $var: uint64 c <- lo;
+    $while (c < hi) { arr[c] <- buf[c]; c <- c + 1; }
+    $ret inv;
+}
+
+$fn: _pdc_add_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $var: uint64 aa <- a % m;
+    $var: uint64 bb <- b % m;
+    $var: uint64 rem <- m - aa;
+    $if (bb >= rem) { $ret bb - rem; }
+    $ret aa + bb;
+}
+
+$fn: _pdc_mul_mod(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $var: uint64 x <- a % m;
+    $var: uint64 y <- b % m;
+    $var: uint64 res <- 0;
+    $while (y > 0) {
+        $if ((y & 1) != 0) { res <- _pdc_add_mod(res, x, m); }
+        x <- _pdc_add_mod(x, x, m);
+        y <- y >> 1;
+    }
+    $ret res;
+}
+
+$fn: _pdc_karatsuba_rec(a: &$list[int64], b: &$list[int64]) -> $list[int64] {
+    $var: uint64 na <- a.len();
+    $var: uint64 nb <- b.len();
+    $if (na == 0 || nb == 0) { $ret []; }
+    $var: uint64 out_len <- na + nb - 1;
+    $if (na <= 16 || nb <= 16) {
+        $var: $list[int64] res <- [];
+        $var: uint64 z <- 0;
+        $while (z < out_len) { res.push(0); z <- z + 1; }
+        $var: uint64 i <- 0;
+        $while (i < na) {
+            $var: uint64 j <- 0;
+            $while (j < nb) {
+                res[i + j] <- res[i + j] + a[i] * b[j];
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret res;
+    }
+
+    $var: uint64 n <- algo_max_u64(na, nb);
+    $var: uint64 half <- n / 2;
+    $var: $list[int64] a0 <- [];
+    $var: $list[int64] a1 <- [];
+    $var: $list[int64] b0 <- [];
+    $var: $list[int64] b1 <- [];
+    $var: uint64 i <- 0;
+    $while (i < half) {
+        a0.push($if (i < na) { a[i] } $else { 0 });
+        b0.push($if (i < nb) { b[i] } $else { 0 });
+        i <- i + 1;
+    }
+    $while (i < n) {
+        a1.push($if (i < na) { a[i] } $else { 0 });
+        b1.push($if (i < nb) { b[i] } $else { 0 });
+        i <- i + 1;
+    }
+
+    $var: $list[int64] z0 <- _pdc_karatsuba_rec(&a0, &b0);
+    $var: $list[int64] z2 <- _pdc_karatsuba_rec(&a1, &b1);
+
+    $var: uint64 sum_len <- algo_max_u64(a0.len(), a1.len());
+    $var: $list[int64] sa <- [];
+    $var: $list[int64] sb <- [];
+    i <- 0;
+    $while (i < sum_len) {
+        $var: int64 va <- ($if (i < a0.len()) { a0[i] } $else { 0 }) + ($if (i < a1.len()) { a1[i] } $else { 0 });
+        $var: int64 vb <- ($if (i < b0.len()) { b0[i] } $else { 0 }) + ($if (i < b1.len()) { b1[i] } $else { 0 });
+        sa.push(va);
+        sb.push(vb);
+        i <- i + 1;
+    }
+    $var: $list[int64] z1 <- _pdc_karatsuba_rec(&sa, &sb);
+
+    $var: $list[int64] full <- [];
+    i <- 0;
+    $while (i < out_len) { full.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < z0.len() && i < out_len) {
+        full[i] <- full[i] + z0[i];
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < z1.len()) {
+        $var: int64 v <- z1[i];
+        $if (i < z0.len()) { v <- v - z0[i]; }
+        $if (i < z2.len()) { v <- v - z2[i]; }
+        $if (i + half < out_len) {
+            full[i + half] <- full[i + half] + v;
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < z2.len()) {
+        $if (i + 2 * half < out_len) {
+            full[i + 2 * half] <- full[i + 2 * half] + z2[i];
+        }
+        i <- i + 1;
+    }
+    $ret full;
+}
+
+$fn: _pdc_mat_add(a: &$list[float64], b: &$list[float64], sign: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        out.push(a[i] + sign * b[i]);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _pdc_strassen_rec(a: &$list[float64], b: &$list[float64], n: uint64) -> $list[float64] {
+    $if (n <= 8) {
+        $var: $list[float64] c <- [];
+        $var: uint64 z <- 0;
+        $while (z < n * n) { c.push(0.0); z <- z + 1; }
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: uint64 k <- 0;
+            $while (k < n) {
+                $var: float64 aik <- a[i * n + k];
+                $var: uint64 j <- 0;
+                $while (j < n) {
+                    c[i * n + j] <- c[i * n + j] + aik * b[k * n + j];
+                    j <- j + 1;
+                }
+                k <- k + 1;
+            }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+
+    $var: uint64 m <- n >> 1;
+    $var: uint64 qsz <- m * m;
+    $var: $list[float64] a11 <- [];
+    $var: $list[float64] a12 <- [];
+    $var: $list[float64] a21 <- [];
+    $var: $list[float64] a22 <- [];
+    $var: $list[float64] b11 <- [];
+    $var: $list[float64] b12 <- [];
+    $var: $list[float64] b21 <- [];
+    $var: $list[float64] b22 <- [];
+    $var: uint64 z <- 0;
+    $while (z < qsz) {
+        a11.push(0.0); a12.push(0.0); a21.push(0.0); a22.push(0.0);
+        b11.push(0.0); b12.push(0.0); b21.push(0.0); b22.push(0.0);
+        z <- z + 1;
+    }
+    $var: uint64 r <- 0;
+    $while (r < m) {
+        $var: uint64 c <- 0;
+        $while (c < m) {
+            $var: uint64 qi <- r * m + c;
+            a11[qi] <- a[r * n + c];
+            a12[qi] <- a[r * n + (c + m)];
+            a21[qi] <- a[(r + m) * n + c];
+            a22[qi] <- a[(r + m) * n + (c + m)];
+            b11[qi] <- b[r * n + c];
+            b12[qi] <- b[r * n + (c + m)];
+            b21[qi] <- b[(r + m) * n + c];
+            b22[qi] <- b[(r + m) * n + (c + m)];
+            c <- c + 1;
+        }
+        r <- r + 1;
+    }
+
+    $var: $list[float64] m1 <- _pdc_strassen_rec(&_pdc_mat_add(&a11, &a22, 1.0), &_pdc_mat_add(&b11, &b22, 1.0), m);
+    $var: $list[float64] m2 <- _pdc_strassen_rec(&_pdc_mat_add(&a21, &a22, 1.0), &b11, m);
+    $var: $list[float64] m3 <- _pdc_strassen_rec(&a11, &_pdc_mat_add(&b12, &b22, -1.0), m);
+    $var: $list[float64] m4 <- _pdc_strassen_rec(&a22, &_pdc_mat_add(&b21, &b11, -1.0), m);
+    $var: $list[float64] m5 <- _pdc_strassen_rec(&_pdc_mat_add(&a11, &a12, 1.0), &b22, m);
+    $var: $list[float64] m6 <- _pdc_strassen_rec(&_pdc_mat_add(&a21, &a11, -1.0), &_pdc_mat_add(&b11, &b12, 1.0), m);
+    $var: $list[float64] m7 <- _pdc_strassen_rec(&_pdc_mat_add(&a12, &a22, -1.0), &_pdc_mat_add(&b21, &b22, 1.0), m);
+
+    $var: $list[float64] out <- [];
+    z <- 0;
+    $while (z < n * n) { out.push(0.0); z <- z + 1; }
+    r <- 0;
+    $while (r < m) {
+        $var: uint64 c <- 0;
+        $while (c < m) {
+            $var: uint64 qi <- r * m + c;
+            out[r * n + c]             <- m1[qi] + m4[qi] - m5[qi] + m7[qi];
+            out[r * n + (c + m)]       <- m3[qi] + m5[qi];
+            out[(r + m) * n + c]       <- m2[qi] + m4[qi];
+            out[(r + m) * n + (c + m)] <- m1[qi] - m2[qi] + m3[qi] + m6[qi];
+            c <- c + 1;
+        }
+        r <- r + 1;
+    }
+    $ret out;
+}
+
+$fn: _pdc_closest_1d_rec(xs: &$list[float64], lo: uint64, hi: uint64) -> NearestPairIdx {
+    $if (hi - lo == 2) {
+        $ret NearestPairIdx { left_idx: lo, right_idx: lo + 1, distance: algo_abs_f64(xs[lo + 1] - xs[lo]) };
+    }
+    $if (hi - lo == 3) {
+        $var: float64 d01 <- algo_abs_f64(xs[lo + 1] - xs[lo]);
+        $var: float64 d12 <- algo_abs_f64(xs[lo + 2] - xs[lo + 1]);
+        $if (d01 <= d12) {
+            $ret NearestPairIdx { left_idx: lo, right_idx: lo + 1, distance: d01 };
+        }
+        $ret NearestPairIdx { left_idx: lo + 1, right_idx: lo + 2, distance: d12 };
+    }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: NearestPairIdx best_l <- _pdc_closest_1d_rec(xs, lo, mid);
+    $var: NearestPairIdx best_r <- _pdc_closest_1d_rec(xs, mid, hi);
+    $var: NearestPairIdx best <- $if (best_l.distance <= best_r.distance) { best_l } $else { best_r };
+    $var: float64 cross <- algo_abs_f64(xs[mid] - xs[mid - 1]);
+    $if (cross < best.distance) {
+        best <- NearestPairIdx { left_idx: mid - 1, right_idx: mid, distance: cross };
+    }
+    $ret best;
+}
+
+$fn: _pdc_max_sub_rec(arr: &$list[float64], lo: uint64, hi: uint64) -> float64 {
+    $if (hi - lo == 1) { $ret arr[lo]; }
+    $var: uint64 mid <- lo + ((hi - lo) >> 1);
+    $var: float64 left_best <- _pdc_max_sub_rec(arr, lo, mid);
+    $var: float64 right_best <- _pdc_max_sub_rec(arr, mid, hi);
+
+    $var: float64 sum_l <- 0.0;
+    $var: float64 best_l <- -ALGO_INF_F64;
+    $var: uint64 i <- mid;
+    $while (i > lo) {
+        i <- i - 1;
+        sum_l <- sum_l + arr[i];
+        $if (sum_l > best_l) { best_l <- sum_l; }
+    }
+
+    $var: float64 sum_r <- 0.0;
+    $var: float64 best_r <- -ALGO_INF_F64;
+    $var: uint64 j <- mid;
+    $while (j < hi) {
+        sum_r <- sum_r + arr[j];
+        $if (sum_r > best_r) { best_r <- sum_r; }
+        j <- j + 1;
+    }
+
+    $ret algo_max_f64(left_best, algo_max_f64(right_best, best_l + best_r));
+}
+
+$fn: _pdc_sort_i64(arr: &mut $list[int64]) -> void {
+    $var: uint64 n <- arr.len();
+    $if (n <= 1) { $ret; }
+    $var: $list[int64] buf <- [];
+    $var: uint64 z <- 0;
+    $while (z < n) { buf.push(0); z <- z + 1; }
+    $var: uint64 w <- 1;
+    $while (w < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- algo_min_u64(lo + w, n);
+            $var: uint64 hi <- algo_min_u64(lo + 2 * w, n);
+            $var: uint64 p1 <- lo;
+            $var: uint64 p2 <- mid;
+            $var: uint64 dst <- lo;
+            $while (p1 < mid && p2 < hi) {
+                $if (arr[p1] <= arr[p2]) { buf[dst] <- arr[p1]; p1 <- p1 + 1; }
+                $else                     { buf[dst] <- arr[p2]; p2 <- p2 + 1; }
+                dst <- dst + 1;
+            }
+            $while (p1 < mid) { buf[dst] <- arr[p1]; p1 <- p1 + 1; dst <- dst + 1; }
+            $while (p2 < hi)  { buf[dst] <- arr[p2]; p2 <- p2 + 1; dst <- dst + 1; }
+            lo <- hi;
+        }
+        $var: uint64 c <- 0;
+        $while (c < n) { arr[c] <- buf[c]; c <- c + 1; }
+        w <- w * 2;
+    }
+}
+
+# ============================================================================
+# SECTION 2: EXPORTED DIVIDE & CONQUER, KARATSUBA, STRASSEN & TWO-POINTERS
+# ============================================================================
+
+$fn: divide_conquer_merge_inversions(arr: &$list[int64]) -> InversionCountResult {
+    $var: $list[int64] copy <- [];
+    $var: $list[int64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        copy.push(arr[i]);
+        buf.push(0);
+        i <- i + 1;
+    }
+    $var: uint64 inv <- _pdc_merge_inv_rec(&mut copy, &mut buf, 0, copy.len());
+    $ret InversionCountResult { inversions: inv, sorted: copy };
+}
+
+$fn: karatsuba_poly_mul(a: &$list[int64], b: &$list[int64]) -> $list[int64] {
+    $ret _pdc_karatsuba_rec(a, b);
+}
+
+$fn: karatsuba_u64_pair(a: uint64, b: uint64) -> $tuple[uint64, uint64] {
+    $var: uint64 a0 <- a & 0xFFFFFFFF;
+    $var: uint64 a1 <- a >> 32;
+    $var: uint64 b0 <- b & 0xFFFFFFFF;
+    $var: uint64 b1 <- b >> 32;
+
+    $var: uint64 z0 <- a0 * b0;
+    $var: uint64 z2 <- a1 * b1;
+
+    $var: uint64 da <- $if (a1 >= a0) { a1 - a0 } $else { a0 - a1 };
+    $var: uint64 db <- $if (b1 >= b0) { b1 - b0 } $else { b0 - b1 };
+    $var: bool same_sign <- (a1 >= a0) == (b1 >= b0);
+    $var: uint64 cross <- da * db;
+
+    # Compute mid = z2 + z0 - (a1-a0)*(b1-b0) = a1*b0 + a0*b1 as exact (mid_hi, mid_lo)
+    $var: uint64 mid_lo <- z2 + z0;
+    $var: uint64 mid_hi <- $if (mid_lo < z2) { 1 } $else { 0 };
+    $if (same_sign) {
+        $if (mid_lo < cross) { mid_hi <- mid_hi - 1; }
+        mid_lo <- mid_lo - cross;
+    } $else {
+        $var: uint64 prev <- mid_lo;
+        mid_lo <- mid_lo + cross;
+        $if (mid_lo < prev) { mid_hi <- mid_hi + 1; }
+    }
+
+    $var: uint64 mid_shifted_lo <- mid_lo << 32;
+    $var: uint64 lo <- z0 + mid_shifted_lo;
+    $var: uint64 carry <- $if (lo < z0) { 1 } $else { 0 };
+    $var: uint64 hi <- z2 + (mid_lo >> 32) + (mid_hi << 32) + carry;
+    $ret (hi, lo);
+}
+
+$fn: strassen_mat_mul_f64(a: &$list[float64], b: &$list[float64], n: uint64) -> Result[$list[float64], AlgoError] {
+    $if (a.len() != n * n || b.len() != n * n) {
+        $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (n == 0) {
+        $ret Result[$list[float64], AlgoError]::Ok([]);
+    }
+    $var: uint64 i <- 0;
+    $while (i < n * n) {
+        $if (algo_is_nan_f64(a[i]) || algo_is_nan_f64(b[i])) {
+            $ret Result[$list[float64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+
+    $var: uint64 p <- 1;
+    $while (p < n) { p <- p * 2; }
+    $if (p == n) {
+        $ret Result[$list[float64], AlgoError]::Ok(_pdc_strassen_rec(a, b, n));
+    }
+
+    $var: $list[float64] pa <- [];
+    $var: $list[float64] pb <- [];
+    $var: uint64 z <- 0;
+    $while (z < p * p) { pa.push(0.0); pb.push(0.0); z <- z + 1; }
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            pa[r * p + c] <- a[r * n + c];
+            pb[r * p + c] <- b[r * n + c];
+            c <- c + 1;
+        }
+        r <- r + 1;
+    }
+    $var: $list[float64] pc <- _pdc_strassen_rec(&pa, &pb, p);
+    $var: $list[float64] out <- [];
+    r <- 0;
+    $while (r < n) {
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            out.push(pc[r * p + c]);
+            c <- c + 1;
+        }
+        r <- r + 1;
+    }
+    $ret Result[$list[float64], AlgoError]::Ok(out);
+}
+
+$fn: closest_pair_1d_sorted(sorted: &$list[float64]) -> Result[NearestPairIdx, AlgoError] {
+    $if (sorted.len() < 2) {
+        $ret Result[NearestPairIdx, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < sorted.len()) {
+        $if (algo_is_nan_f64(sorted[i])) {
+            $ret Result[NearestPairIdx, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        $if (i > 0 && sorted[i] < sorted[i - 1]) {
+            $ret Result[NearestPairIdx, AlgoError]::Err(AlgoError::ERR_ALGO_NOT_SORTED);
+        }
+        i <- i + 1;
+    }
+    $ret Result[NearestPairIdx, AlgoError]::Ok(_pdc_closest_1d_rec(sorted, 0, sorted.len()));
+}
+
+$fn: max_subarray_dc_f64(arr: &$list[float64]) -> Result[float64, AlgoError] {
+    $if (arr.len() == 0) {
+        $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $var: uint64 i <- 0;
+    $while (i < arr.len()) {
+        $if (algo_is_nan_f64(arr[i])) {
+            $ret Result[float64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+        }
+        i <- i + 1;
+    }
+    $ret Result[float64, AlgoError]::Ok(_pdc_max_sub_rec(arr, 0, arr.len()));
+}
+
+$fn: fast_exponentiation_u64(base: uint64, exp: uint64, modulus: uint64) -> Result[uint64, AlgoError] {
+    $if (modulus == 0) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (modulus == 1) {
+        $ret Result[uint64, AlgoError]::Ok(0);
+    }
+    $var: uint64 res <- 1 % modulus;
+    $var: uint64 b <- base % modulus;
+    $var: uint64 e <- exp;
+    $while (e > 0) {
+        $if ((e & 1) != 0) {
+            res <- _pdc_mul_mod(res, b, modulus);
+        }
+        b <- _pdc_mul_mod(b, b, modulus);
+        e <- e >> 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(res);
+}
+
+$fn: binary_lifting_step(
+    up_flat: &$list[uint64],
+    n: uint64,
+    max_log: uint64,
+    node: uint64,
+    k: uint64
+) -> Result[uint64, AlgoError] {
+    $if (n == 0 || max_log == 0 || up_flat.len() != n * max_log) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (node >= n) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $var: uint64 cur <- node;
+    $var: uint64 bit <- 0;
+    $var: uint64 rem <- k;
+    $while (rem > 0 && cur != ALGO_NIL_U64) {
+        $if ((rem & 1) != 0) {
+            $if (bit >= max_log) {
+                cur <- ALGO_NIL_U64;
+                $break;
+            }
+            cur <- up_flat[bit * n + cur];
+        }
+        rem <- rem >> 1;
+        bit <- bit + 1;
+    }
+    $ret Result[uint64, AlgoError]::Ok(cur);
+}
+
+$fn: mitm_subset_sums(arr: &$list[int64], target: int64) -> bool {
+    $var: uint64 n <- arr.len();
+    $var: uint64 left_n <- n / 2;
+    $var: uint64 right_n <- n - left_n;
+
+    $var: $list[int64] left_sums <- [0];
+    $var: uint64 i <- 0;
+    $while (i < left_n) {
+        $var: uint64 cur_sz <- left_sums.len();
+        $var: uint64 j <- 0;
+        $while (j < cur_sz) {
+            left_sums.push(left_sums[j] + arr[i]);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    $var: $list[int64] right_sums <- [0];
+    i <- 0;
+    $while (i < right_n) {
+        $var: uint64 cur_sz <- right_sums.len();
+        $var: uint64 j <- 0;
+        $while (j < cur_sz) {
+            right_sums.push(right_sums[j] + arr[left_n + i]);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+
+    _pdc_sort_i64(&mut right_sums);
+    $var: uint64 rlen <- right_sums.len();
+    i <- 0;
+    $while (i < left_sums.len()) {
+        $if ((i % ALGO_YIELD_QUANTUM) == 0 && i > 0) { $yield; }
+        $var: int64 need <- target - left_sums[i];
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- rlen;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (right_sums[mid] < need) { lo <- mid + 1; }
+            $else                         { hi <- mid; }
+        }
+        $if (lo < rlen && right_sums[lo] == need) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: two_pointers_pair_sum(sorted: &$list[int64], target: int64) -> Option[$tuple[uint64, uint64]] {
+    $if (sorted.len() < 2) { $ret Option[$tuple[uint64, uint64]]::None; }
+    $var: uint64 l <- 0;
+    $var: uint64 r <- sorted.len() - 1;
+    $while (l < r) {
+        $var: int64 s <- sorted[l] + sorted[r];
+        $if (s == target) {
+            $ret Option[$tuple[uint64, uint64]]::Some((l, r));
+        }
+        $if (s < target) { l <- l + 1; }
+        $else             { r <- r - 1; }
+    }
+    $ret Option[$tuple[uint64, uint64]]::None;
+}
+
+$fn: sliding_window_max_sum(arr: &$list[int64], k: uint64) -> Result[int64, AlgoError] {
+    $if (k == 0 || k > arr.len()) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 win <- 0;
+    $var: uint64 i <- 0;
+    $while (i < k) { win <- win + arr[i]; i <- i + 1; }
+    $var: int64 best <- win;
+    $while (i < arr.len()) {
+        win <- win + arr[i] - arr[i - k];
+        $if (win > best) { best <- win; }
+        i <- i + 1;
+    }
+    $ret Result[int64, AlgoError]::Ok(best);
+}
+
+$fn: sliding_window_min_subarray_len(arr: &$list[uint64], target: uint64) -> uint64 {
+    $var: uint64 n <- arr.len();
+    $if (n == 0) { $ret 0; }
+    $var: uint64 best <- ALGO_NIL_U64;
+    $var: uint64 sum <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        sum <- sum + arr[r];
+        $while (sum >= target && l <= r) {
+            $var: uint64 cur_len <- r - l + 1;
+            $if (cur_len < best) { best <- cur_len; }
+            sum <- sum - arr[l];
+            l <- l + 1;
+        }
+        r <- r + 1;
+    }
+    $if (best == ALGO_NIL_U64) { $ret 0; }
+    $ret best;
+}
+
+# ============================================================================
+# SECTION 3: SMOKE TEST
+# ============================================================================
+
+$fn: paradigm_divide_conquer_smoke_test() -> bool {
+    # 1. Inversions + Karatsuba polynomial & 128-bit u64 pair
+    $var: InversionCountResult inv <- divide_conquer_merge_inversions(&[2, 4, 1, 3, 5]);
+    $var: $list[int64] pm <- karatsuba_poly_mul(&[1, 2, 3], &[4, 5, 6]);
+    $var: $tuple[uint64, uint64] km <- karatsuba_u64_pair(4294967296, 4294967296);
+    $var: bool dc1_ok <- (inv.inversions == 3) && (inv.sorted[0] == 1) && (inv.sorted[4] == 5)
+        && (pm.len() == 5) && (pm[0] == 4) && (pm[2] == 28) && (pm[4] == 18)
+        && (km.0 == 1) && (km.1 == 0);
+
+    # 2. Strassen 3x3 padded + 1D closest pair + Max subarray D&C + Fast pow + Binary lifting
+    $var: bool strassen_ok <- false;
+    $match: strassen_mat_mul_f64(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0], &[9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0], 3) {
+        Result[$list[float64], AlgoError]::Ok(c) => {
+            strassen_ok <- (algo_abs_f64(c[0] - 30.0) < 1.0e-9) && (algo_abs_f64(c[4] - 69.0) < 1.0e-9) && (algo_abs_f64(c[8] - 90.0) < 1.0e-9);
+        },
+        Result[$list[float64], AlgoError]::Err(_) => {}
+    }
+    $var: bool cp_ok <- false;
+    $match: closest_pair_1d_sorted(&[-5.0, 1.0, 1.5, 9.0]) {
+        Result[NearestPairIdx, AlgoError]::Ok(np) => {
+            cp_ok <- (np.left_idx == 1) && (np.right_idx == 2) && (algo_abs_f64(np.distance - 0.5) < 1.0e-9);
+        },
+        Result[NearestPairIdx, AlgoError]::Err(_) => {}
+    }
+    $var: bool ms_ok <- false;
+    $match: max_subarray_dc_f64(&[-2.0, 1.0, -3.0, 4.0, -1.0, 2.0, 1.0, -5.0, 4.0]) {
+        Result[float64, AlgoError]::Ok(s) => { ms_ok <- algo_abs_f64(s - 6.0) < 1.0e-9; },
+        Result[float64, AlgoError]::Err(_) => {}
+    }
+    $var: bool pow_ok <- false;
+    $match: fast_exponentiation_u64(2, 10, 1000) {
+        Result[uint64, AlgoError]::Ok(v) => { pow_ok <- v == 24; },
+        Result[uint64, AlgoError]::Err(_) => {}
+    }
+    # Tree: 0 <- 1 <- 2 <- 3 <- 4; n=5, max_log=3
+    $var: $list[uint64] up <- [
+        ALGO_NIL_U64, 0, 1, 2, 3,
+        ALGO_NIL_U64, ALGO_NIL_U64, 0, 1, 2,
+        ALGO_NIL_U64, ALGO_NIL_U64, ALGO_NIL_U64, ALGO_NIL_U64, 0
+    ];
+    $var: bool bl_ok <- false;
+    $match: binary_lifting_step(&up, 5, 3, 4, 3) {
+        Result[uint64, AlgoError]::Ok(anc) => { bl_ok <- anc == 1; },
+        Result[uint64, AlgoError]::Err(_) => {}
+    }
+
+    # 3. MITM, two-pointers, sliding window
+    $var: bool mitm_ok <- mitm_subset_sums(&[3, 34, 4, 12, 5, 2], 9) && !mitm_subset_sums(&[3, 34, 4, 12], 100);
+    $var: bool tp_ok <- false;
+    $match: two_pointers_pair_sum(&[1, 3, 4, 7, 11], 11) {
+        Option[$tuple[uint64, uint64]]::Some(pr) => { tp_ok <- (pr.0 == 2) && (pr.1 == 3); },
+        Option[$tuple[uint64, uint64]]::None => {}
+    }
+    $var: bool sw_ok <- false;
+    $match: sliding_window_max_sum(&[2, 1, 5, 1, 3, 2], 3) {
+        Result[int64, AlgoError]::Ok(mx) => {
+            sw_ok <- (mx == 9) && (sliding_window_min_subarray_len(&[2, 3, 1, 2, 4, 3], 7) == 2);
+        },
+        Result[int64, AlgoError]::Err(_) => {}
+    }
+
+    $ret dc1_ok && strassen_ok && cp_ok && ms_ok && pow_ok && bl_ok && mitm_ok && tp_ok && sw_ok;
+}
+
+$export: $all;

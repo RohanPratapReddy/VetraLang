@@ -1,0 +1,480 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA BUS, FIRMWARE, DAEMON, VPU ENGINE & OCI IMAGES (hw/bus_firmware_daemon_engine.vtra)
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$enum: HwI2cSpeed : uint8 {
+    Standard100k <- 0,
+    Fast400k     <- 1,
+    FastPlus1M   <- 2,
+    HighSpeed3M4 <- 3
+}
+
+$enum: HwSpiMode : uint8 {
+    Mode0 <- 0,
+    Mode1 <- 1,
+    Mode2 <- 2,
+    Mode3 <- 3
+}
+
+$enum: HwPowerState : uint8 {
+    S0Working   <- 0,
+    S3Suspend   <- 3,
+    S4Hibernate <- 4,
+    S5SoftOff   <- 5
+}
+
+$enum: HwRestartStrategy : uint8 {
+    OneForOne  <- 0,
+    OneForAll  <- 1,
+    RestForOne <- 2
+}
+
+$struct: I2cController {
+    uint8       bus_id;
+    HwI2cSpeed  speed;
+    bool        busy;
+    uint64      tx_count;
+}
+
+$impl: I2cController {
+    $fn: new(bus_id: uint8, speed: HwI2cSpeed) -> I2cController {
+        $ret I2cController { bus_id: bus_id, speed: speed, busy: false, tx_count: 0 };
+    }
+
+    $mtd: validate_addr_7bit(addr: uint16) -> Result[uint16, BusError] {
+        $if (addr < 0x08 || addr > 0x77) {
+            $ret Result[uint16, BusError]::Err(BusError::ERR_BUS_INVALID_ADDRESS);
+        }
+        $ret Result[uint16, BusError]::Ok(addr);
+    }
+
+    $mtd: smbus_pec_crc8(bytes: $list[uint8]) -> uint8 {
+        $var: uint8 crc <- 0;
+        $var: uint64 i <- 0;
+        $while (i < bytes.len()) {
+            crc <- crc ^ bytes[i];
+            $var: uint8 b <- 0;
+            $while (b < 8) {
+                $if ((crc & 0x80) != 0) {
+                    crc <- ((crc << 1) ^ 0x07) & 0xFF;
+                } $else {
+                    crc <- (crc << 1) & 0xFF;
+                }
+                b <- b + 1;
+            }
+            i <- i + 1;
+        }
+        $ret crc;
+    }
+
+    $mtd: transfer(addr: uint16, payload_len: uint64) -> Result[uint64, BusError] {
+        $if ($cslf.busy) {
+            $ret Result[uint64, BusError]::Err(BusError::ERR_BUS_BUS_BUSY);
+        }
+        $match: $cslf.validate_addr_7bit(addr) {
+            Result[uint16, BusError]::Ok(_) => {
+                $cslf.tx_count <- $cslf.tx_count + payload_len;
+                $ret Result[uint64, BusError]::Ok(payload_len);
+            },
+            Result[uint16, BusError]::Err(e) => { $ret Result[uint64, BusError]::Err(e); }
+        }
+    }
+}
+
+$struct: SpiBus {
+    uint8     bus_id;
+    HwSpiMode mode;
+    uint32    clock_hz;
+    int32     active_cs;
+}
+
+$impl: SpiBus {
+    $fn: new(bus_id: uint8, mode: HwSpiMode, clock_hz: uint32) -> SpiBus {
+        $ret SpiBus { bus_id: bus_id, mode: mode, clock_hz: clock_hz, active_cs: -1 };
+    }
+
+    $mtd: select_cs(cs: uint8) -> Result[void, BusError] {
+        $if ($cslf.active_cs >= 0 && $cslf.active_cs != (cs as int32)) {
+            $ret Result[void, BusError]::Err(BusError::ERR_BUS_CS_CONFLICT);
+        }
+        $cslf.active_cs <- cs as int32;
+        $ret Result[void, BusError]::Ok(void);
+    }
+
+    $mtd: release_cs() -> void {
+        $cslf.active_cs <- -1;
+    }
+}
+
+$struct: CanFrame {
+    uint32        can_id;
+    bool          is_extended;
+    bool          is_fd;
+    $list[uint8]  data;
+}
+
+$impl: CanFrame {
+    $fn: new(can_id: uint32, is_extended: bool, is_fd: bool, data: $list[uint8]) -> Result[CanFrame, BusError] {
+        $if (!is_extended && can_id > 0x7FF) {
+            $ret Result[CanFrame, BusError]::Err(BusError::ERR_BUS_INVALID_ADDRESS);
+        }
+        $if (is_extended && can_id > 0x1FFFFFFF) {
+            $ret Result[CanFrame, BusError]::Err(BusError::ERR_BUS_INVALID_ADDRESS);
+        }
+        $var: uint64 max_len <- 8;
+        $if (is_fd) { max_len <- 64; }
+        $if (data.len() > max_len) {
+            $ret Result[CanFrame, BusError]::Err(BusError::ERR_BUS_BUFFER_TOO_LARGE);
+        }
+        $ret Result[CanFrame, BusError]::Ok(CanFrame {
+            can_id: can_id,
+            is_extended: is_extended,
+            is_fd: is_fd,
+            data: data
+        });
+    }
+
+    $mtd: matches_filter(mask: uint32, filter_id: uint32) -> bool {
+        $ret ($cslf.can_id & mask) == (filter_id & mask);
+    }
+}
+
+$struct: PcieConfigSpace {
+    uint16 segment;
+    uint8  bus;
+    uint8  device;
+    uint8  function;
+    uint16 vendor_id;
+    uint16 device_id;
+}
+
+$impl: PcieConfigSpace {
+    $fn: from_bdf(seg: uint16, bus: uint8, dev: uint8, func: uint8, vid: uint16, did: uint16) -> Result[PcieConfigSpace, DriverError] {
+        $if (dev >= 32 || func >= 8) {
+            $ret Result[PcieConfigSpace, DriverError]::Err(DriverError::ERR_DRV_PCI_BDF_INVALID);
+        }
+        $ret Result[PcieConfigSpace, DriverError]::Ok(PcieConfigSpace {
+            segment: seg,
+            bus: bus,
+            device: dev,
+            function: func,
+            vendor_id: vid,
+            device_id: did
+        });
+    }
+
+    $mtd: ecam_offset(reg_offset: uint32) -> Result[uint64, DriverError] {
+        $if (reg_offset >= 4096 || (reg_offset % 4) != 0) {
+            $ret Result[uint64, DriverError]::Err(DriverError::ERR_DRV_INVALID_OFFSET);
+        }
+        $var: uint64 bdf_off <- ((($cslf.bus as uint64) << 20) | (($cslf.device as uint64) << 15) | (($cslf.function as uint64) << 12));
+        $ret Result[uint64, DriverError]::Ok(bdf_off + (reg_offset as uint64));
+    }
+}
+
+$struct: AcpiTableHeader {
+    str          signature;
+    uint32       length;
+    uint8        revision;
+    uint8        checksum;
+    $list[uint8] raw_bytes;
+}
+
+$impl: AcpiTableHeader {
+    $fn: from_bytes(sig: str, rev: uint8, raw: $list[uint8]) -> Result[AcpiTableHeader, FirmwareError] {
+        $if (raw.len() < 36) {
+            $ret Result[AcpiTableHeader, FirmwareError]::Err(FirmwareError::ERR_FW_ACPI_TABLE_MISSING);
+        }
+        $var: uint32 sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < raw.len()) {
+            sum <- (sum + (raw[i] as uint32)) & 0xFF;
+            i <- i + 1;
+        }
+        $if (sum != 0) {
+            $ret Result[AcpiTableHeader, FirmwareError]::Err(FirmwareError::ERR_FW_ACPI_CHECKSUM_INVALID);
+        }
+        $ret Result[AcpiTableHeader, FirmwareError]::Ok(AcpiTableHeader {
+            signature: sig,
+            length: raw.len() as uint32,
+            revision: rev,
+            checksum: raw[9],
+            raw_bytes: raw
+        });
+    }
+}
+
+$struct: PowerStateGovernor {
+    HwPowerState current_state;
+    bool         s3_supported;
+    bool         s4_supported;
+    uint32       min_freq_mhz;
+    uint32       max_freq_mhz;
+    uint32       target_freq_mhz;
+}
+
+$impl: PowerStateGovernor {
+    $fn: new(s3_ok: bool, s4_ok: bool, min_mhz: uint32, max_mhz: uint32) -> PowerStateGovernor {
+        $ret PowerStateGovernor {
+            current_state: HwPowerState::S0Working,
+            s3_supported: s3_ok,
+            s4_supported: s4_ok,
+            min_freq_mhz: min_mhz,
+            max_freq_mhz: max_mhz,
+            target_freq_mhz: max_mhz
+        };
+    }
+
+    $mtd: request_sleep(target: HwPowerState) -> Result[HwPowerState, FirmwareError] {
+        $if (target == HwPowerState::S3Suspend && !$cslf.s3_supported) {
+            $ret Result[HwPowerState, FirmwareError]::Err(FirmwareError::ERR_FW_SLEEP_STATE_UNSUPPORTED);
+        }
+        $if (target == HwPowerState::S4Hibernate && !$cslf.s4_supported) {
+            $ret Result[HwPowerState, FirmwareError]::Err(FirmwareError::ERR_FW_SLEEP_STATE_UNSUPPORTED);
+        }
+        $cslf.current_state <- target;
+        $ret Result[HwPowerState, FirmwareError]::Ok($cslf.current_state);
+    }
+
+    $mtd: set_target_freq(mhz: uint32) -> uint32 {
+        $var: uint32 f <- mhz;
+        $if (f < $cslf.min_freq_mhz) { f <- $cslf.min_freq_mhz; }
+        $if (f > $cslf.max_freq_mhz) { f <- $cslf.max_freq_mhz; }
+        $cslf.target_freq_mhz <- f;
+        $ret f;
+    }
+}
+
+$struct: DaemonSupervisor {
+    HwRestartStrategy strategy;
+    uint32            max_restarts;
+    uint32            restart_count;
+    bool              ready_notified;
+    uint32            owner_pid;
+}
+
+$impl: DaemonSupervisor {
+    $fn: new(strategy: HwRestartStrategy, max_restarts: uint32, owner_pid: uint32) -> DaemonSupervisor {
+        $ret DaemonSupervisor {
+            strategy: strategy,
+            max_restarts: max_restarts,
+            restart_count: 0,
+            ready_notified: false,
+            owner_pid: owner_pid
+        };
+    }
+
+    $mtd: notify_ready() -> void {
+        $cslf.ready_notified <- true;
+    }
+
+    $mtd: record_child_exit(exit_code: int32) -> Result[uint32, DaemonError] {
+        $if (exit_code == 0) {
+            $ret Result[uint32, DaemonError]::Ok($cslf.restart_count);
+        }
+        $if ($cslf.restart_count >= $cslf.max_restarts) {
+            $ret Result[uint32, DaemonError]::Err(DaemonError::ERR_DAEMON_RESTART_BUDGET_EXCEEDED);
+        }
+        $cslf.restart_count <- $cslf.restart_count + 1;
+        $ret Result[uint32, DaemonError]::Ok($cslf.restart_count);
+    }
+}
+
+$struct: ServiceWatchdog {
+    uint64 timeout_ms;
+    uint64 last_pet_ms;
+    bool   locked;
+    uint64 kicks;
+}
+
+$impl: ServiceWatchdog {
+    $fn: new(timeout_ms: uint64, now_ms: uint64) -> ServiceWatchdog {
+        $ret ServiceWatchdog { timeout_ms: timeout_ms, last_pet_ms: now_ms, locked: false, kicks: 0 };
+    }
+
+    $mtd: kick(now_ms: uint64) -> Result[void, DaemonError] {
+        $if (now_ms > $cslf.last_pet_ms + $cslf.timeout_ms) {
+            $ret Result[void, DaemonError]::Err(DaemonError::ERR_DAEMON_WATCHDOG_EXPIRED);
+        }
+        $cslf.last_pet_ms <- now_ms;
+        $cslf.kicks <- $cslf.kicks + 1;
+        $ret Result[void, DaemonError]::Ok(void);
+    }
+}
+
+$struct: VpuExecutionEngine {
+    $list[uint64] regs;
+    uint64        pc;
+    uint64        cycles_executed;
+    uint64        max_cycles;
+    bool          halted;
+}
+
+$impl: VpuExecutionEngine {
+    $fn: new(max_cycles: uint64) -> VpuExecutionEngine {
+        $var: $list[uint64] r <- [];
+        $var: uint32 i <- 0;
+        $while (i < HW_VPU_REG_COUNT) {
+            r.push(0);
+            i <- i + 1;
+        }
+        $ret VpuExecutionEngine { regs: r, pc: 0, cycles_executed: 0, max_cycles: max_cycles, halted: false };
+    }
+
+    $mtd: set_reg(idx: uint8, val: uint64) -> Result[void, EngineError] {
+        $if ((idx as uint32) >= HW_VPU_REG_COUNT) {
+            $ret Result[void, EngineError]::Err(EngineError::ERR_ENG_REGISTER_OUT_OF_RANGE);
+        }
+        $cslf.regs[idx as uint64] <- val;
+        $ret Result[void, EngineError]::Ok(void);
+    }
+
+    $mtd: check_wx_perm(writable: bool, executable: bool) -> Result[bool, EngineError] {
+        $if (writable && executable) {
+            $ret Result[bool, EngineError]::Err(EngineError::ERR_ENG_WX_VIOLATION);
+        }
+        $ret Result[bool, EngineError]::Ok(true);
+    }
+
+    $mtd: exec_alu_add(dst: uint8, src1: uint8, src2: uint8) -> Result[uint64, EngineError] {
+        $if ($cslf.cycles_executed >= $cslf.max_cycles) {
+            $ret Result[uint64, EngineError]::Err(EngineError::ERR_ENG_CYCLE_LIMIT_EXCEEDED);
+        }
+        $if ((dst as uint32) >= HW_VPU_REG_COUNT || (src1 as uint32) >= HW_VPU_REG_COUNT || (src2 as uint32) >= HW_VPU_REG_COUNT) {
+            $ret Result[uint64, EngineError]::Err(EngineError::ERR_ENG_REGISTER_OUT_OF_RANGE);
+        }
+        $var: uint64 res <- $cslf.regs[src1 as uint64] + $cslf.regs[src2 as uint64];
+        $cslf.regs[dst as uint64] <- res;
+        $cslf.pc <- $cslf.pc + 4;
+        $cslf.cycles_executed <- $cslf.cycles_executed + 1;
+        $ret Result[uint64, EngineError]::Ok(res);
+    }
+}
+
+$struct: OciImageManifest {
+    str    registry;
+    str    repository;
+    str    tag;
+    str    digest_sha256;
+    uint64 cpu_milli;
+    uint64 memory_bytes;
+}
+
+$impl: OciImageManifest {
+    $fn: new(registry: str, repo: str, tag: str, digest_hex64: str) -> Result[OciImageManifest, FirmwareError] {
+        $if (repo == "" || tag == "") {
+            $ret Result[OciImageManifest, FirmwareError]::Err(FirmwareError::ERR_FW_INVALID_BOOT_MAGIC);
+        }
+        $if (digest_hex64 != "" && digest_hex64.len() != 64) {
+            $ret Result[OciImageManifest, FirmwareError]::Err(FirmwareError::ERR_FW_SMBIOS_INVALID);
+        }
+        $var: str reg <- registry;
+        $if (reg == "") { reg <- "docker.io"; }
+        $ret Result[OciImageManifest, FirmwareError]::Ok(OciImageManifest {
+            registry: reg,
+            repository: repo,
+            tag: tag,
+            digest_sha256: digest_hex64,
+            cpu_milli: 1000,
+            memory_bytes: 536870912
+        });
+    }
+
+    $mtd: full_ref() -> str {
+        $var: str base <- $cslf.registry + "/" + $cslf.repository + ":" + $cslf.tag;
+        $if ($cslf.digest_sha256 != "") {
+            $ret base + "@sha256:" + $cslf.digest_sha256;
+        }
+        $ret base;
+    }
+}
+
+$fn: hw_bus_firmware_daemon_engine_smoke_test() -> bool {
+    $var: I2cController i2c <- I2cController::new(0, HwI2cSpeed::Fast400k);
+    $var: bool i2c_ok <- false;
+    $match: i2c.transfer(0x48, 4) {
+        Result[uint64, BusError]::Ok(n) => { i2c_ok <- n == 4 && i2c.smbus_pec_crc8([0x90, 0x00]) != 0; },
+        Result[uint64, BusError]::Err(_) => {}
+    }
+
+    $var: SpiBus spi <- SpiBus::new(0, HwSpiMode::Mode0, 10000000);
+    $var: bool spi_ok <- false;
+    $match: spi.select_cs(0) {
+        Result[void, BusError]::Ok(_) => { spi.release_cs(); spi_ok <- spi.active_cs == -1; },
+        Result[void, BusError]::Err(_) => {}
+    }
+
+    $var: bool can_ok <- false;
+    $match: CanFrame::new(0x123, false, false, [1, 2, 3]) {
+        Result[CanFrame, BusError]::Ok(cf) => { can_ok <- cf.matches_filter(0x7FF, 0x123); },
+        Result[CanFrame, BusError]::Err(_) => {}
+    }
+
+    $var: bool pcie_ok <- false;
+    $match: PcieConfigSpace::from_bdf(0, 1, 2, 0, 0x8086, 0x15F3) {
+        Result[PcieConfigSpace, DriverError]::Ok(pcie) => {
+            $match: pcie.ecam_offset(0x10) {
+                Result[uint64, DriverError]::Ok(off) => { pcie_ok <- off > 0; },
+                Result[uint64, DriverError]::Err(_) => {}
+            }
+        },
+        Result[PcieConfigSpace, DriverError]::Err(_) => {}
+    }
+
+    $var: $list[uint8] acpi_raw <- [];
+    $var: uint32 ai <- 0;
+    $while (ai < 36) {
+        acpi_raw.push(0);
+        ai <- ai + 1;
+    }
+    $var: bool fw_ok <- false;
+    $match: AcpiTableHeader::from_bytes("APIC", 3, acpi_raw) {
+        Result[AcpiTableHeader, FirmwareError]::Ok(ah) => { fw_ok <- ah.length == 36; },
+        Result[AcpiTableHeader, FirmwareError]::Err(_) => {}
+    }
+
+    $var: PowerStateGovernor pwr <- PowerStateGovernor::new(true, false, 800, 3600);
+    $var: DaemonSupervisor sup <- DaemonSupervisor::new(HwRestartStrategy::OneForOne, 3, 1234);
+    sup.notify_ready();
+    $var: ServiceWatchdog wdt <- ServiceWatchdog::new(5000, 100);
+    $var: bool sup_ok <- false;
+    $match: wdt.kick(1000) {
+        Result[void, DaemonError]::Ok(_) => {
+            $match: sup.record_child_exit(1) {
+                Result[uint32, DaemonError]::Ok(rc) => { sup_ok <- rc == 1 && sup.ready_notified; },
+                Result[uint32, DaemonError]::Err(_) => {}
+            }
+        },
+        Result[void, DaemonError]::Err(_) => {}
+    }
+
+    $var: VpuExecutionEngine vpu <- VpuExecutionEngine::new(1000);
+    $var: bool vpu_ok <- false;
+    $match: vpu.set_reg(1, 15) {
+        Result[void, EngineError]::Ok(_) => {
+            $match: vpu.set_reg(2, 27) {
+                Result[void, EngineError]::Ok(_) => {
+                    $match: vpu.exec_alu_add(3, 1, 2) {
+                        Result[uint64, EngineError]::Ok(sum) => { vpu_ok <- sum == 42; },
+                        Result[uint64, EngineError]::Err(_) => {}
+                    }
+                },
+                Result[void, EngineError]::Err(_) => {}
+            }
+        },
+        Result[void, EngineError]::Err(_) => {}
+    }
+
+    $var: bool oci_ok <- false;
+    $match: OciImageManifest::new("ghcr.io", "vetra/runtime", "v1", "") {
+        Result[OciImageManifest, FirmwareError]::Ok(img) => { oci_ok <- img.full_ref() == "ghcr.io/vetra/runtime:v1"; },
+        Result[OciImageManifest, FirmwareError]::Err(_) => {}
+    }
+
+    $ret i2c_ok && spi_ok && can_ok && pcie_ok && fw_ok && pwr.set_target_freq(5000) == 3600 && sup_ok && vpu_ok && oci_ok;
+}
+
+$export: $all;

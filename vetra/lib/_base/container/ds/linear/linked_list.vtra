@@ -1,0 +1,1115 @@
+$lang: 6;
+# ============================================================================
+# VETRA LINKED LIST CONTAINERS (ds/linear/linked_list.vtra)
+# Spec: docs/std/core/std-data-structures-library.md (§4.2, §5.2, §8, §73.3)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: PRIVATE ARENA NODE STRUCTS
+# ============================================================================
+
+$struct: _SllNode[T] {
+    Option[T] value;
+    uint64    next;
+    bool      alive;
+    uint64    next_free;
+}
+
+$struct: _DllNodeBase {
+    uint64 prev;
+    uint64 next;
+}
+
+$struct: _DllNode[T] {
+    _DllNodeBase link;
+    Option[T]    value;
+    bool         alive;
+    uint64       next_free;
+}
+
+$struct: _CllNode[T] {
+    Option[T] value;
+    uint64    next;
+    bool      alive;
+    uint64    next_free;
+}
+
+$struct: _UnrolledBlock[T] {
+    $list[T] items;
+    uint64   next;
+    uint64   prev;
+    bool     alive;
+    uint64   next_free;
+}
+
+$struct: _XorNode {
+    uint64 link;
+    uint64 payload_idx;
+    bool   alive;
+    uint64 next_free;
+}
+
+# ============================================================================
+# SECTION 2: FORWARD LIST (Singly Linked List: ForwardList[T])
+# ============================================================================
+
+$struct: ForwardList[T] {
+    $list[_SllNode[T]] nodes;
+    uint64             head;
+    uint64             free_head;
+    uint64             size_len;
+}
+
+$impl: ForwardList[T] {
+    $fn: new() -> ForwardList[T] {
+        $ret ForwardList[T] {
+            nodes: [],
+            head: DSA_NIL_U64,
+            free_head: DSA_NIL_U64,
+            size_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.size_len == 0;
+    }
+
+    $mtd: _alloc_node(val: T, nxt: uint64) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[idx].next_free;
+            $cslf.nodes[idx] <- _SllNode[T] {
+                value: Option[T]::Some(val),
+                next: nxt,
+                alive: true,
+                next_free: DSA_NIL_U64
+            };
+            $ret idx;
+        }
+        $var: uint64 new_idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_SllNode[T] {
+            value: Option[T]::Some(val),
+            next: nxt,
+            alive: true,
+            next_free: DSA_NIL_U64
+        });
+        $ret new_idx;
+    }
+
+    $mtd: _free_node(idx: uint64) -> void {
+        $cslf.nodes[idx] <- _SllNode[T] {
+            value: Option[T]::None,
+            next: DSA_NIL_U64,
+            alive: false,
+            next_free: $cslf.free_head
+        };
+        $cslf.free_head <- idx;
+    }
+
+    $mtd: push_front(val: T) -> uint64 {
+        $var: uint64 idx <- $cslf._alloc_node(val, $cslf.head);
+        $cslf.head <- idx;
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret idx;
+    }
+
+    $mtd: pop_front() -> Result[T, DataStructureError] {
+        $if ($cslf.head == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 old <- $cslf.head;
+        $var: Option[T] slot <- $cslf.nodes[old].value;
+        $cslf.head <- $cslf.nodes[old].next;
+        $cslf._free_node(old);
+        $cslf.size_len <- $cslf.size_len - 1;
+        $match: slot {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: front() -> Result[T, DataStructureError] {
+        $if ($cslf.head == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $match: $cslf.nodes[$cslf.head].value {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: insert_after(pos: uint64, val: T) -> Result[uint64, DataStructureError] {
+        $if (pos >= $cslf.nodes.len() || !$cslf.nodes[pos].alive) {
+            $ret Result[uint64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE);
+        }
+        $var: uint64 old_next <- $cslf.nodes[pos].next;
+        $var: uint64 idx <- $cslf._alloc_node(val, old_next);
+        $cslf.nodes[pos].next <- idx;
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Result[uint64, DataStructureError]::Ok(idx);
+    }
+
+    $mtd: erase_after(pos: uint64) -> Result[T, DataStructureError] {
+        $if (pos >= $cslf.nodes.len() || !$cslf.nodes[pos].alive) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE);
+        }
+        $var: uint64 target <- $cslf.nodes[pos].next;
+        $if (target == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: Option[T] slot <- $cslf.nodes[target].value;
+        $cslf.nodes[pos].next <- $cslf.nodes[target].next;
+        $cslf._free_node(target);
+        $cslf.size_len <- $cslf.size_len - 1;
+        $match: slot {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: splice_after(pos: uint64, other: &mut ForwardList[T]) -> Result[void, DataStructureError] {
+        $if (pos >= $cslf.nodes.len() || !$cslf.nodes[pos].alive) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE);
+        }
+        $var: uint64 cursor <- pos;
+        $while (!other.is_empty()) {
+            $match: other.pop_front() {
+                Result[T, DataStructureError]::Ok(v) => {
+                    $var: uint64 tail_nxt <- $cslf.nodes[cursor].next;
+                    $var: uint64 inserted <- $cslf._alloc_node(v, tail_nxt);
+                    $cslf.nodes[cursor].next <- inserted;
+                    $cslf.size_len <- $cslf.size_len + 1;
+                    cursor <- inserted;
+                },
+                Result[T, DataStructureError]::Err(_) => { $break; }
+            }
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: reverse() -> void {
+        $var: uint64 prev <- DSA_NIL_U64;
+        $var: uint64 curr <- $cslf.head;
+        $while (curr != DSA_NIL_U64) {
+            $var: uint64 nxt <- $cslf.nodes[curr].next;
+            $cslf.nodes[curr].next <- prev;
+            prev <- curr;
+            curr <- nxt;
+        }
+        $cslf.head <- prev;
+    }
+
+    $mtd: clear() -> void {
+        $var: uint64 curr <- $cslf.head;
+        $while (curr != DSA_NIL_U64) {
+            $var: uint64 nxt <- $cslf.nodes[curr].next;
+            $cslf._free_node(curr);
+            curr <- nxt;
+        }
+        $cslf.head <- DSA_NIL_U64;
+        $cslf.size_len <- 0;
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 curr <- $cslf.head;
+        $while (curr != DSA_NIL_U64) {
+            $match: $cslf.nodes[curr].value {
+                Option[T]::Some(v) => { out.push(v); },
+                Option[T]::None => {}
+            }
+            curr <- $cslf.nodes[curr].next;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 3: DOUBLY LINKED LIST (Circular Sentinel _DllNodeBase, Zero Dummy T)
+# ============================================================================
+
+$struct: DoublyLinkedList[T] {
+    _DllNodeBase       sentinel;
+    $list[_DllNode[T]] nodes;
+    uint64             free_head;
+    uint64             size_len;
+}
+
+$impl: DoublyLinkedList[T] {
+    $fn: new() -> DoublyLinkedList[T] {
+        $ret DoublyLinkedList[T] {
+            sentinel: _DllNodeBase { prev: DSA_NIL_U64, next: DSA_NIL_U64 },
+            nodes: [],
+            free_head: DSA_NIL_U64,
+            size_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.size_len == 0;
+    }
+
+    $mtd: _set_next(idx: uint64, target: uint64) -> void {
+        $if (idx == DSA_NIL_U64) {
+            $cslf.sentinel.next <- target;
+        } $else {
+            $cslf.nodes[idx].link.next <- target;
+        }
+    }
+
+    $mtd: _set_prev(idx: uint64, target: uint64) -> void {
+        $if (idx == DSA_NIL_U64) {
+            $cslf.sentinel.prev <- target;
+        } $else {
+            $cslf.nodes[idx].link.prev <- target;
+        }
+    }
+
+    $mtd: _alloc_node(val: T, prev_idx: uint64, next_idx: uint64) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[idx].next_free;
+            $cslf.nodes[idx] <- _DllNode[T] {
+                link: _DllNodeBase { prev: prev_idx, next: next_idx },
+                value: Option[T]::Some(val),
+                alive: true,
+                next_free: DSA_NIL_U64
+            };
+            $ret idx;
+        }
+        $var: uint64 new_idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_DllNode[T] {
+            link: _DllNodeBase { prev: prev_idx, next: next_idx },
+            value: Option[T]::Some(val),
+            alive: true,
+            next_free: DSA_NIL_U64
+        });
+        $ret new_idx;
+    }
+
+    $mtd: _free_node(idx: uint64) -> void {
+        $cslf.nodes[idx] <- _DllNode[T] {
+            link: _DllNodeBase { prev: DSA_NIL_U64, next: DSA_NIL_U64 },
+            value: Option[T]::None,
+            alive: false,
+            next_free: $cslf.free_head
+        };
+        $cslf.free_head <- idx;
+    }
+
+    $mtd: insert_between(val: T, prev_idx: uint64, next_idx: uint64) -> Result[uint64, DataStructureError] {
+        $if (prev_idx != DSA_NIL_U64 && (prev_idx >= $cslf.nodes.len() || !$cslf.nodes[prev_idx].alive)) {
+            $ret Result[uint64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE);
+        }
+        $if (next_idx != DSA_NIL_U64 && (next_idx >= $cslf.nodes.len() || !$cslf.nodes[next_idx].alive)) {
+            $ret Result[uint64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE);
+        }
+        $var: uint64 idx <- $cslf._alloc_node(val, prev_idx, next_idx);
+        $cslf._set_next(prev_idx, idx);
+        $cslf._set_prev(next_idx, idx);
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret Result[uint64, DataStructureError]::Ok(idx);
+    }
+
+    $mtd: push_front(val: T) -> Result[uint64, DataStructureError] {
+        $ret $cslf.insert_between(val, DSA_NIL_U64, $cslf.sentinel.next);
+    }
+
+    $mtd: push_back(val: T) -> Result[uint64, DataStructureError] {
+        $ret $cslf.insert_between(val, $cslf.sentinel.prev, DSA_NIL_U64);
+    }
+
+    $mtd: remove_node(node_idx: uint64) -> Result[T, DataStructureError] {
+        $if (node_idx == DSA_NIL_U64 || node_idx >= $cslf.nodes.len() || !$cslf.nodes[node_idx].alive) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 p <- $cslf.nodes[node_idx].link.prev;
+        $var: uint64 n <- $cslf.nodes[node_idx].link.next;
+        $var: Option[T] slot <- $cslf.nodes[node_idx].value;
+        $cslf._set_next(p, n);
+        $cslf._set_prev(n, p);
+        $cslf._free_node(node_idx);
+        $cslf.size_len <- $cslf.size_len - 1;
+        $match: slot {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: pop_front() -> Result[T, DataStructureError] {
+        $ret $cslf.remove_node($cslf.sentinel.next);
+    }
+
+    $mtd: pop_back() -> Result[T, DataStructureError] {
+        $ret $cslf.remove_node($cslf.sentinel.prev);
+    }
+
+    $mtd: move_to_front(node_idx: uint64) -> Result[void, DataStructureError] {
+        $if (node_idx == DSA_NIL_U64 || node_idx >= $cslf.nodes.len() || !$cslf.nodes[node_idx].alive) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE);
+        }
+        $if ($cslf.sentinel.next == node_idx) {
+            $ret Result[void, DataStructureError]::Ok(void);
+        }
+        $var: uint64 p <- $cslf.nodes[node_idx].link.prev;
+        $var: uint64 n <- $cslf.nodes[node_idx].link.next;
+        $cslf._set_next(p, n);
+        $cslf._set_prev(n, p);
+
+        $var: uint64 first <- $cslf.sentinel.next;
+        $cslf.nodes[node_idx].link.prev <- DSA_NIL_U64;
+        $cslf.nodes[node_idx].link.next <- first;
+        $cslf.sentinel.next <- node_idx;
+        $cslf._set_prev(first, node_idx);
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: splice(pos_idx: uint64, other: &mut DoublyLinkedList[T]) -> Result[void, DataStructureError] {
+        $if (pos_idx != DSA_NIL_U64 && (pos_idx >= $cslf.nodes.len() || !$cslf.nodes[pos_idx].alive)) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_STALE_ITER_OR_HANDLE);
+        }
+        $while (!other.is_empty()) {
+            $match: other.pop_front() {
+                Result[T, DataStructureError]::Ok(v) => {
+                    $var: uint64 before_idx <- $cslf.sentinel.prev;
+                    $if (pos_idx != DSA_NIL_U64) {
+                        before_idx <- $cslf.nodes[pos_idx].link.prev;
+                    }
+                    $cslf.insert_between(v, before_idx, pos_idx);
+                },
+                Result[T, DataStructureError]::Err(_) => { $break; }
+            }
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: front() -> Result[T, DataStructureError] {
+        $if ($cslf.sentinel.next == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $match: $cslf.nodes[$cslf.sentinel.next].value {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: back() -> Result[T, DataStructureError] {
+        $if ($cslf.sentinel.prev == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $match: $cslf.nodes[$cslf.sentinel.prev].value {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: clear() -> void {
+        $var: uint64 curr <- $cslf.sentinel.next;
+        $while (curr != DSA_NIL_U64) {
+            $var: uint64 nxt <- $cslf.nodes[curr].link.next;
+            $cslf._free_node(curr);
+            curr <- nxt;
+        }
+        $cslf.sentinel <- _DllNodeBase { prev: DSA_NIL_U64, next: DSA_NIL_U64 };
+        $cslf.size_len <- 0;
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 curr <- $cslf.sentinel.next;
+        $while (curr != DSA_NIL_U64) {
+            $match: $cslf.nodes[curr].value {
+                Option[T]::Some(v) => { out.push(v); },
+                Option[T]::None => {}
+            }
+            curr <- $cslf.nodes[curr].link.next;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 4: CIRCULAR LINKED LIST (CircularLinkedList[T])
+# ============================================================================
+
+$struct: CircularLinkedList[T] {
+    $list[_CllNode[T]] nodes;
+    uint64             tail_idx;
+    uint64             free_head;
+    uint64             size_len;
+}
+
+$impl: CircularLinkedList[T] {
+    $fn: new() -> CircularLinkedList[T] {
+        $ret CircularLinkedList[T] {
+            nodes: [],
+            tail_idx: DSA_NIL_U64,
+            free_head: DSA_NIL_U64,
+            size_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.size_len == 0;
+    }
+
+    $mtd: _alloc_node(val: T, nxt: uint64) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $cslf.free_head <- $cslf.nodes[idx].next_free;
+            $cslf.nodes[idx] <- _CllNode[T] {
+                value: Option[T]::Some(val),
+                next: nxt,
+                alive: true,
+                next_free: DSA_NIL_U64
+            };
+            $ret idx;
+        }
+        $var: uint64 new_idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_CllNode[T] {
+            value: Option[T]::Some(val),
+            next: nxt,
+            alive: true,
+            next_free: DSA_NIL_U64
+        });
+        $ret new_idx;
+    }
+
+    $mtd: _free_node(idx: uint64) -> void {
+        $cslf.nodes[idx] <- _CllNode[T] {
+            value: Option[T]::None,
+            next: DSA_NIL_U64,
+            alive: false,
+            next_free: $cslf.free_head
+        };
+        $cslf.free_head <- idx;
+    }
+
+    $mtd: push_front(val: T) -> uint64 {
+        $if ($cslf.tail_idx == DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf._alloc_node(val, 0);
+            $cslf.nodes[idx].next <- idx;
+            $cslf.tail_idx <- idx;
+            $cslf.size_len <- 1;
+            $ret idx;
+        }
+        $var: uint64 hd <- $cslf.nodes[$cslf.tail_idx].next;
+        $var: uint64 idx <- $cslf._alloc_node(val, hd);
+        $cslf.nodes[$cslf.tail_idx].next <- idx;
+        $cslf.size_len <- $cslf.size_len + 1;
+        $ret idx;
+    }
+
+    $mtd: push_back(val: T) -> uint64 {
+        $var: uint64 idx <- $cslf.push_front(val);
+        $cslf.tail_idx <- idx;
+        $ret idx;
+    }
+
+    $mtd: pop_front() -> Result[T, DataStructureError] {
+        $if ($cslf.tail_idx == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 hd <- $cslf.nodes[$cslf.tail_idx].next;
+        $var: Option[T] slot <- $cslf.nodes[hd].value;
+        $if (hd == $cslf.tail_idx) {
+            $cslf.tail_idx <- DSA_NIL_U64;
+        } $else {
+            $cslf.nodes[$cslf.tail_idx].next <- $cslf.nodes[hd].next;
+        }
+        $cslf._free_node(hd);
+        $cslf.size_len <- $cslf.size_len - 1;
+        $match: slot {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: rotate_cw(k: uint64) -> void {
+        $if ($cslf.size_len <= 1) { $ret; }
+        $var: uint64 steps <- k % $cslf.size_len;
+        $var: uint64 i <- 0;
+        $while (i < steps) {
+            $cslf.tail_idx <- $cslf.nodes[$cslf.tail_idx].next;
+            i <- i + 1;
+        }
+    }
+
+    $mtd: rotate_ccw(k: uint64) -> void {
+        $if ($cslf.size_len <= 1) { $ret; }
+        $var: uint64 rem <- k % $cslf.size_len;
+        $if (rem == 0) { $ret; }
+        $cslf.rotate_cw($cslf.size_len - rem);
+    }
+
+    $mtd: head() -> Result[T, DataStructureError] {
+        $if ($cslf.tail_idx == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 hd <- $cslf.nodes[$cslf.tail_idx].next;
+        $match: $cslf.nodes[hd].value {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: tail() -> Result[T, DataStructureError] {
+        $if ($cslf.tail_idx == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $match: $cslf.nodes[$cslf.tail_idx].value {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: josephus_step(k: uint64) -> Result[T, DataStructureError] {
+        $if ($cslf.tail_idx == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $if (k == 0) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: uint64 steps <- (k - 1) % $cslf.size_len;
+        $cslf.rotate_cw(steps);
+        $ret $cslf.pop_front();
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $if ($cslf.tail_idx == DSA_NIL_U64) { $ret out; }
+        $var: uint64 curr <- $cslf.nodes[$cslf.tail_idx].next;
+        $var: uint64 cnt <- 0;
+        $while (cnt < $cslf.size_len) {
+            $match: $cslf.nodes[curr].value {
+                Option[T]::Some(v) => { out.push(v); },
+                Option[T]::None => {}
+            }
+            curr <- $cslf.nodes[curr].next;
+            cnt <- cnt + 1;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 5: UNROLLED LINKED LIST (UnrolledLinkedList[T, B])
+# ============================================================================
+
+$struct: UnrolledLinkedList[T, B] {
+    $list[_UnrolledBlock[T]] blocks;
+    uint64                    head;
+    uint64                    tail;
+    uint64                    free_head;
+    uint64                    total_len;
+    uint64                    block_cap;
+}
+
+$impl: UnrolledLinkedList[T, B] {
+    $fn: new() -> UnrolledLinkedList[T, B] {
+        $var: uint64 eff_b <- B;
+        $if (eff_b < 2) {
+            eff_b <- 2;
+        }
+        $ret UnrolledLinkedList[T, B] {
+            blocks: [],
+            head: DSA_NIL_U64,
+            tail: DSA_NIL_U64,
+            free_head: DSA_NIL_U64,
+            total_len: 0,
+            block_cap: eff_b
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.total_len;
+    }
+
+    $mtd: _alloc_block(prev_b: uint64, next_b: uint64) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $cslf.free_head <- $cslf.blocks[idx].next_free;
+            $cslf.blocks[idx] <- _UnrolledBlock[T] {
+                items: [],
+                next: next_b,
+                prev: prev_b,
+                alive: true,
+                next_free: DSA_NIL_U64
+            };
+            $ret idx;
+        }
+        $var: uint64 new_idx <- $cslf.blocks.len();
+        $cslf.blocks.push(_UnrolledBlock[T] {
+            items: [],
+            next: next_b,
+            prev: prev_b,
+            alive: true,
+            next_free: DSA_NIL_U64
+        });
+        $ret new_idx;
+    }
+
+    $mtd: _free_block(idx: uint64) -> void {
+        $cslf.blocks[idx] <- _UnrolledBlock[T] {
+            items: [],
+            next: DSA_NIL_U64,
+            prev: DSA_NIL_U64,
+            alive: false,
+            next_free: $cslf.free_head
+        };
+        $cslf.free_head <- idx;
+    }
+
+    $mtd: _split_block(blk: uint64) -> void {
+        $var: uint64 n <- $cslf.blocks[blk].items.len();
+        $var: uint64 mid <- n / 2;
+        $var: uint64 old_next <- $cslf.blocks[blk].next;
+        $var: uint64 nb <- $cslf._alloc_block(blk, old_next);
+        $var: $list[T] left_items <- [];
+        $var: $list[T] right_items <- [];
+        $var: uint64 i <- 0;
+        $while (i < mid) {
+            left_items.push($cslf.blocks[blk].items[i]);
+            i <- i + 1;
+        }
+        $while (i < n) {
+            right_items.push($cslf.blocks[blk].items[i]);
+            i <- i + 1;
+        }
+        $cslf.blocks[blk].items <- left_items;
+        $cslf.blocks[nb].items <- right_items;
+        $cslf.blocks[blk].next <- nb;
+        $if (old_next != DSA_NIL_U64) {
+            $cslf.blocks[old_next].prev <- nb;
+        } $else {
+            $cslf.tail <- nb;
+        }
+    }
+
+    $mtd: push_back(val: T) -> void {
+        $if ($cslf.tail == DSA_NIL_U64) {
+            $var: uint64 b <- $cslf._alloc_block(DSA_NIL_U64, DSA_NIL_U64);
+            $cslf.blocks[b].items.push(val);
+            $cslf.head <- b;
+            $cslf.tail <- b;
+            $cslf.total_len <- 1;
+            $ret;
+        }
+        $if ($cslf.blocks[$cslf.tail].items.len() >= $cslf.block_cap) {
+            $var: uint64 old_tail <- $cslf.tail;
+            $var: uint64 nb <- $cslf._alloc_block(old_tail, DSA_NIL_U64);
+            $cslf.blocks[old_tail].next <- nb;
+            $cslf.tail <- nb;
+        }
+        $cslf.blocks[$cslf.tail].items.push(val);
+        $cslf.total_len <- $cslf.total_len + 1;
+    }
+
+    $mtd: insert_at(idx: uint64, val: T) -> Result[void, DataStructureError] {
+        $if (idx > $cslf.total_len) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $if (idx == $cslf.total_len) {
+            $cslf.push_back(val);
+            $ret Result[void, DataStructureError]::Ok(void);
+        }
+        $var: uint64 cur <- $cslf.head;
+        $var: uint64 rem <- idx;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 b_len <- $cslf.blocks[cur].items.len();
+            $if (rem <= b_len) {
+                $var: $list[T] updated <- [];
+                $var: uint64 i <- 0;
+                $while (i < rem) {
+                    updated.push($cslf.blocks[cur].items[i]);
+                    i <- i + 1;
+                }
+                updated.push(val);
+                $while (i < b_len) {
+                    updated.push($cslf.blocks[cur].items[i]);
+                    i <- i + 1;
+                }
+                $cslf.blocks[cur].items <- updated;
+                $cslf.total_len <- $cslf.total_len + 1;
+                $if ($cslf.blocks[cur].items.len() > $cslf.block_cap) {
+                    $cslf._split_block(cur);
+                }
+                $ret Result[void, DataStructureError]::Ok(void);
+            }
+            rem <- rem - b_len;
+            cur <- $cslf.blocks[cur].next;
+        }
+        $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+    }
+
+    $mtd: remove_at(idx: uint64) -> Result[T, DataStructureError] {
+        $if (idx >= $cslf.total_len) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 cur <- $cslf.head;
+        $var: uint64 rem <- idx;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 b_len <- $cslf.blocks[cur].items.len();
+            $if (rem < b_len) {
+                $var: T removed <- $cslf.blocks[cur].items[rem];
+                $var: $list[T] updated <- [];
+                $var: uint64 i <- 0;
+                $while (i < b_len) {
+                    $if (i != rem) {
+                        updated.push($cslf.blocks[cur].items[i]);
+                    }
+                    i <- i + 1;
+                }
+                $cslf.blocks[cur].items <- updated;
+                $cslf.total_len <- $cslf.total_len - 1;
+
+                $var: uint64 new_len <- updated.len();
+                $if (new_len == 0) {
+                    $var: uint64 p <- $cslf.blocks[cur].prev;
+                    $var: uint64 n <- $cslf.blocks[cur].next;
+                    $if (p != DSA_NIL_U64) {
+                        $cslf.blocks[p].next <- n;
+                    } $else {
+                        $cslf.head <- n;
+                    }
+                    $if (n != DSA_NIL_U64) {
+                        $cslf.blocks[n].prev <- p;
+                    } $else {
+                        $cslf.tail <- p;
+                    }
+                    $cslf._free_block(cur);
+                } $elif (new_len < ($cslf.block_cap / 2) && $cslf.blocks[cur].next != DSA_NIL_U64) {
+                    $var: uint64 nb <- $cslf.blocks[cur].next;
+                    $if (new_len + $cslf.blocks[nb].items.len() <= $cslf.block_cap) {
+                        $var: uint64 j <- 0;
+                        $while (j < $cslf.blocks[nb].items.len()) {
+                            $cslf.blocks[cur].items.push($cslf.blocks[nb].items[j]);
+                            j <- j + 1;
+                        }
+                        $var: uint64 nn <- $cslf.blocks[nb].next;
+                        $cslf.blocks[cur].next <- nn;
+                        $if (nn != DSA_NIL_U64) {
+                            $cslf.blocks[nn].prev <- cur;
+                        } $else {
+                            $cslf.tail <- cur;
+                        }
+                        $cslf._free_block(nb);
+                    }
+                }
+                $ret Result[T, DataStructureError]::Ok(removed);
+            }
+            rem <- rem - b_len;
+            cur <- $cslf.blocks[cur].next;
+        }
+        $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+    }
+
+    $mtd: at(idx: uint64) -> Result[T, DataStructureError] {
+        $if (idx >= $cslf.total_len) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 cur <- $cslf.head;
+        $var: uint64 rem <- idx;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 b_len <- $cslf.blocks[cur].items.len();
+            $if (rem < b_len) {
+                $ret Result[T, DataStructureError]::Ok($cslf.blocks[cur].items[rem]);
+            }
+            rem <- rem - b_len;
+            cur <- $cslf.blocks[cur].next;
+        }
+        $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+    }
+
+    $mtd: to_list() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 cur <- $cslf.head;
+        $while (cur != DSA_NIL_U64) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.blocks[cur].items.len()) {
+                out.push($cslf.blocks[cur].items[i]);
+                i <- i + 1;
+            }
+            cur <- $cslf.blocks[cur].next;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 6: XOR LINKED LIST (XorLinkedList[T]) - Single Link prev ^ next
+# ============================================================================
+
+$struct: XorLinkedList[T] {
+    $list[_XorNode]  nodes;
+    $list[Option[T]] payloads;
+    uint64           head_idx;
+    uint64           tail_idx;
+    uint64           free_head;
+    uint64           size_len;
+}
+
+$impl: XorLinkedList[T] {
+    $fn: new() -> XorLinkedList[T] {
+        $ret XorLinkedList[T] {
+            nodes: [],
+            payloads: [],
+            head_idx: DSA_NIL_U64,
+            tail_idx: DSA_NIL_U64,
+            free_head: DSA_NIL_U64,
+            size_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: is_empty() -> bool {
+        $ret $cslf.size_len == 0;
+    }
+
+    $mtd: _alloc_node(val: T, xor_link: uint64) -> uint64 {
+        $if ($cslf.free_head != DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf.free_head;
+            $var: uint64 nxt_f <- $cslf.nodes[idx].next_free;
+            $var: uint64 pid <- $cslf.nodes[idx].payload_idx;
+            $cslf.free_head <- nxt_f;
+            $cslf.payloads[pid] <- Option[T]::Some(val);
+            $cslf.nodes[idx] <- _XorNode {
+                link: xor_link,
+                payload_idx: pid,
+                alive: true,
+                next_free: DSA_NIL_U64
+            };
+            $ret idx;
+        }
+        $var: uint64 pid <- $cslf.payloads.len();
+        $cslf.payloads.push(Option[T]::Some(val));
+        $var: uint64 idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_XorNode {
+            link: xor_link,
+            payload_idx: pid,
+            alive: true,
+            next_free: DSA_NIL_U64
+        });
+        $ret idx;
+    }
+
+    $mtd: _free_node(idx: uint64) -> Option[T] {
+        $var: uint64 pid <- $cslf.nodes[idx].payload_idx;
+        $var: Option[T] val <- $cslf.payloads[pid];
+        $cslf.payloads[pid] <- Option[T]::None;
+        $cslf.nodes[idx] <- _XorNode {
+            link: 0,
+            payload_idx: pid,
+            alive: false,
+            next_free: $cslf.free_head
+        };
+        $cslf.free_head <- idx;
+        $ret val;
+    }
+
+    $mtd: push_front(val: T) -> void {
+        $if ($cslf.head_idx == DSA_NIL_U64) {
+            # Single isolated node: prev=NIL, next=NIL => NIL ^ NIL = 0
+            $var: uint64 idx <- $cslf._alloc_node(val, 0);
+            $cslf.head_idx <- idx;
+            $cslf.tail_idx <- idx;
+            $cslf.size_len <- 1;
+            $ret;
+        }
+        $var: uint64 old_head <- $cslf.head_idx;
+        $var: uint64 idx <- $cslf._alloc_node(val, DSA_NIL_U64 ^ old_head);
+        $cslf.nodes[old_head].link <- ($cslf.nodes[old_head].link ^ DSA_NIL_U64) ^ idx;
+        $cslf.head_idx <- idx;
+        $cslf.size_len <- $cslf.size_len + 1;
+    }
+
+    $mtd: push_back(val: T) -> void {
+        $if ($cslf.tail_idx == DSA_NIL_U64) {
+            $var: uint64 idx <- $cslf._alloc_node(val, 0);
+            $cslf.head_idx <- idx;
+            $cslf.tail_idx <- idx;
+            $cslf.size_len <- 1;
+            $ret;
+        }
+        $var: uint64 old_tail <- $cslf.tail_idx;
+        $var: uint64 idx <- $cslf._alloc_node(val, old_tail ^ DSA_NIL_U64);
+        $cslf.nodes[old_tail].link <- ($cslf.nodes[old_tail].link ^ DSA_NIL_U64) ^ idx;
+        $cslf.tail_idx <- idx;
+        $cslf.size_len <- $cslf.size_len + 1;
+    }
+
+    $mtd: pop_front() -> Result[T, DataStructureError] {
+        $if ($cslf.head_idx == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 old_head <- $cslf.head_idx;
+        $var: uint64 nxt <- DSA_NIL_U64 ^ $cslf.nodes[old_head].link;
+        $var: Option[T] slot <- $cslf._free_node(old_head);
+        $if (nxt == DSA_NIL_U64) {
+            $cslf.head_idx <- DSA_NIL_U64;
+            $cslf.tail_idx <- DSA_NIL_U64;
+        } $else {
+            $cslf.nodes[nxt].link <- ($cslf.nodes[nxt].link ^ old_head) ^ DSA_NIL_U64;
+            $cslf.head_idx <- nxt;
+        }
+        $cslf.size_len <- $cslf.size_len - 1;
+        $match: slot {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: pop_back() -> Result[T, DataStructureError] {
+        $if ($cslf.tail_idx == DSA_NIL_U64) {
+            $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 old_tail <- $cslf.tail_idx;
+        $var: uint64 prv <- $cslf.nodes[old_tail].link ^ DSA_NIL_U64;
+        $var: Option[T] slot <- $cslf._free_node(old_tail);
+        $if (prv == DSA_NIL_U64) {
+            $cslf.head_idx <- DSA_NIL_U64;
+            $cslf.tail_idx <- DSA_NIL_U64;
+        } $else {
+            $cslf.nodes[prv].link <- ($cslf.nodes[prv].link ^ old_tail) ^ DSA_NIL_U64;
+            $cslf.tail_idx <- prv;
+        }
+        $cslf.size_len <- $cslf.size_len - 1;
+        $match: slot {
+            Option[T]::Some(v) => { $ret Result[T, DataStructureError]::Ok(v); },
+            Option[T]::None => { $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE); }
+        }
+    }
+
+    $mtd: iter_forward() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 prev <- DSA_NIL_U64;
+        $var: uint64 curr <- $cslf.head_idx;
+        $while (curr != DSA_NIL_U64) {
+            $var: uint64 pid <- $cslf.nodes[curr].payload_idx;
+            $match: $cslf.payloads[pid] {
+                Option[T]::Some(v) => { out.push(v); },
+                Option[T]::None => {}
+            }
+            $var: uint64 nxt <- prev ^ $cslf.nodes[curr].link;
+            prev <- curr;
+            curr <- nxt;
+        }
+        $ret out;
+    }
+
+    $mtd: iter_reverse() -> $list[T] {
+        $var: $list[T] out <- [];
+        $var: uint64 nxt <- DSA_NIL_U64;
+        $var: uint64 curr <- $cslf.tail_idx;
+        $while (curr != DSA_NIL_U64) {
+            $var: uint64 pid <- $cslf.nodes[curr].payload_idx;
+            $match: $cslf.payloads[pid] {
+                Option[T]::Some(v) => { out.push(v); },
+                Option[T]::None => {}
+            }
+            $var: uint64 prv <- nxt ^ $cslf.nodes[curr].link;
+            nxt <- curr;
+            curr <- prv;
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 7: SMOKE TEST
+# ============================================================================
+
+$fn: linear_linked_list_smoke_test() -> bool {
+    # 1. ForwardList
+    $var: ForwardList[int64] sll <- ForwardList[int64]::new();
+    $var: uint64 h1 <- sll.push_front(30);
+    sll.push_front(10);
+    sll.insert_after(h1, 40);
+    sll.reverse();
+    $var: $list[int64] sll_rev <- sll.to_list();
+    $var: bool sll_ok <- (sll_rev.len() == 3) && (sll_rev[0] == 40) && (sll_rev[1] == 30) && (sll_rev[2] == 10);
+
+    # 2. DoublyLinkedList (LRU move_to_front + splice)
+    $var: DoublyLinkedList[int64] dll <- DoublyLinkedList[int64]::new();
+    $var: uint64 d1 <- 0;
+    $var: uint64 d2 <- 0;
+    $match: dll.push_back(100) {
+        Result[uint64, DataStructureError]::Ok(i) => { d1 <- i; },
+        Result[uint64, DataStructureError]::Err(_) => {}
+    }
+    $match: dll.push_back(200) {
+        Result[uint64, DataStructureError]::Ok(i) => { d2 <- i; },
+        Result[uint64, DataStructureError]::Err(_) => {}
+    }
+    dll.push_back(300);
+    dll.move_to_front(d2);
+    $var: $list[int64] dll_items <- dll.to_list();
+    $var: bool dll_ok <- (dll.len() == 3) && (dll_items[0] == 200) && (dll_items[1] == 100) && (dll_items[2] == 300);
+    dll.remove_node(d1);
+    dll_ok <- dll_ok && (dll.len() == 2);
+
+    # 3. CircularLinkedList (Josephus k=2 on 1..5 -> survivor 3)
+    $var: CircularLinkedList[int64] cll <- CircularLinkedList[int64]::new();
+    $var: int64 j <- 1;
+    $while (j <= 5) {
+        cll.push_back(j);
+        j <- j + 1;
+    }
+    $while (cll.len() > 1) {
+        cll.josephus_step(2);
+    }
+    $var: bool cll_ok <- false;
+    $match: cll.head() {
+        Result[int64, DataStructureError]::Ok(surv) => { cll_ok <- (surv == 3); },
+        Result[int64, DataStructureError]::Err(_) => {}
+    }
+
+    # 4. UnrolledLinkedList
+    $var: UnrolledLinkedList[int64, 4] ull <- UnrolledLinkedList[int64, 4]::new();
+    $var: int64 u <- 0;
+    $while (u < 10) {
+        ull.push_back(u * 10);
+        u <- u + 1;
+    }
+    ull.insert_at(5, 999);
+    ull.remove_at(0);
+    $var: bool ull_ok <- (ull.len() == 10);
+    $match: ull.at(4) {
+        Result[int64, DataStructureError]::Ok(v) => { ull_ok <- ull_ok && (v == 999); },
+        Result[int64, DataStructureError]::Err(_) => { ull_ok <- false; }
+    }
+
+    # 5. XorLinkedList
+    $var: XorLinkedList[int64] xll <- XorLinkedList[int64]::new();
+    xll.push_back(2);
+    xll.push_back(3);
+    xll.push_front(1);
+    $var: $list[int64] fwd <- xll.iter_forward();
+    $var: $list[int64] rev <- xll.iter_reverse();
+    $var: bool xll_ok <- (fwd.len() == 3) && (fwd[0] == 1) && (fwd[2] == 3) && (rev[0] == 3) && (rev[2] == 1);
+    xll.pop_front();
+    xll.pop_back();
+    xll_ok <- xll_ok && (xll.len() == 1);
+
+    $ret sll_ok && dll_ok && cll_ok && ull_ok && xll_ok;
+}
+
+$export: $all;

@@ -1,0 +1,466 @@
+$lang: 6;
+# ============================================================================
+# VETRA POLYMORPHIC MEMORY RESOURCES (mem/pmr_resources.vtra — $std::memory::pmr)
+# Spec: docs/std/core/std-memory-resources-library.md
+# ============================================================================
+
+$import: ./core;
+
+$enum: _MemPmrKind : uint8 {
+    DefaultNewDelete = 0,
+    NullResource     = 1,
+    Monotonic        = 2,
+    UnsyncPool       = 3,
+    SyncPool         = 4
+}
+
+$struct: MemoryResource {
+    uint64      resource_id;
+    _MemPmrKind kind;
+    MemVmemTier tier;
+    uint64      capacity_limit;
+    uint64      bytes_allocated;
+    uint64      alloc_calls;
+    uint64      base_addr;
+}
+
+$impl: MemoryResource {
+    $fn: new_delete_resource() -> MemoryResource {
+        $ret MemoryResource {
+            resource_id: 1,
+            kind: _MemPmrKind::DefaultNewDelete,
+            tier: MemVmemTier::Tier2Dram,
+            capacity_limit: 1073741824,
+            bytes_allocated: 0,
+            alloc_calls: 0,
+            base_addr: 2097152
+        };
+    }
+
+    $fn: null_memory_resource() -> MemoryResource {
+        $ret MemoryResource {
+            resource_id: 2,
+            kind: _MemPmrKind::NullResource,
+            tier: MemVmemTier::Tier2Dram,
+            capacity_limit: 0,
+            bytes_allocated: 0,
+            alloc_calls: 0,
+            base_addr: 0
+        };
+    }
+
+    $mtd: allocate(bytes: uint64, alignment: uint64) -> Result[MemAllocResult, MemResError] {
+        $if (!mem_is_power_of_two(alignment)) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_ALIGNMENT_NOT_POW2);
+        }
+        $if (bytes > MEM_MAX_ISIZE) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_SIZE_OVERFLOW);
+        }
+        $if ($cslf.kind == _MemPmrKind::NullResource) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_BAD_ALLOC);
+        }
+        $var: uint64 aligned_sz <- mem_align_up(bytes, alignment);
+        $if ($cslf.bytes_allocated + aligned_sz > $cslf.capacity_limit) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_BAD_ALLOC);
+        }
+        $var: uint64 out_addr <- mem_align_up($cslf.base_addr + $cslf.bytes_allocated, alignment);
+        $cslf.bytes_allocated <- $cslf.bytes_allocated + aligned_sz;
+        $cslf.alloc_calls <- $cslf.alloc_calls + 1;
+        $ret Result[MemAllocResult, MemResError]::Ok(MemAllocResult {
+            addr: out_addr,
+            size: bytes,
+            align: alignment,
+            tier: $cslf.tier
+        });
+    }
+
+    $mtd: deallocate(addr: uint64, bytes: uint64, alignment: uint64) -> void {
+        $if (addr >= $cslf.base_addr && $cslf.bytes_allocated >= bytes) {
+            $cslf.bytes_allocated <- $cslf.bytes_allocated - bytes;
+        }
+    }
+
+    $mtd: is_equal(other: MemoryResource) -> bool {
+        $ret $cslf.resource_id == other.resource_id && $cslf.tier == other.tier;
+    }
+
+    $mtd: tier() -> MemVmemTier {
+        $ret $cslf.tier;
+    }
+}
+
+$struct: MonotonicBufferResource {
+    uint64 base_addr;
+    uint64 initial_buf_size;
+    uint64 remaining_bytes;
+    uint64 next_chunk_bytes;
+    uint64 chunk_count_val;
+    uint64 total_used;
+    bool   allow_upstream_spill;
+}
+
+$impl: MonotonicBufferResource {
+    $fn: new(buf_size: uint64, allow_upstream: bool) -> MonotonicBufferResource {
+        $var: uint64 next_chunk <- buf_size * 2;
+        $if (next_chunk < 1024) {
+            next_chunk <- 1024;
+        }
+        $ret MonotonicBufferResource {
+            base_addr: 4194304,
+            initial_buf_size: buf_size,
+            remaining_bytes: buf_size,
+            next_chunk_bytes: next_chunk,
+            chunk_count_val: 1,
+            total_used: 0,
+            allow_upstream_spill: allow_upstream
+        };
+    }
+
+    $mtd: allocate(bytes: uint64, alignment: uint64) -> Result[MemAllocResult, MemResError] {
+        $if (!mem_is_power_of_two(alignment)) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_ALIGNMENT_NOT_POW2);
+        }
+        $if (bytes > MEM_MAX_ISIZE) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_SIZE_OVERFLOW);
+        }
+        $var: uint64 cur_addr <- $cslf.base_addr + $cslf.total_used;
+        $var: uint64 aligned_addr <- mem_align_up(cur_addr, alignment);
+        $var: uint64 need <- (aligned_addr - cur_addr) + bytes;
+        $if (need > $cslf.remaining_bytes) {
+            $if (!$cslf.allow_upstream_spill) {
+                $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_BAD_ALLOC);
+            }
+            $var: uint64 new_chunk <- $cslf.next_chunk_bytes;
+            $if (need > new_chunk) {
+                new_chunk <- need;
+            }
+            $cslf.remaining_bytes <- new_chunk;
+            $cslf.next_chunk_bytes <- new_chunk * 2;
+            $cslf.chunk_count_val <- $cslf.chunk_count_val + 1;
+        }
+        $cslf.remaining_bytes <- $cslf.remaining_bytes - need;
+        $cslf.total_used <- $cslf.total_used + need;
+        $ret Result[MemAllocResult, MemResError]::Ok(MemAllocResult {
+            addr: aligned_addr,
+            size: bytes,
+            align: alignment,
+            tier: MemVmemTier::Tier2Dram
+        });
+    }
+
+    $mtd: deallocate(addr: uint64, bytes: uint64) -> void {
+        $var: uint64 noop_seen <- addr + bytes;
+        $if (noop_seen == 0) {
+            $cslf.total_used <- $cslf.total_used;
+        }
+    }
+
+    $mtd: release() -> void {
+        $cslf.remaining_bytes <- $cslf.initial_buf_size;
+        $cslf.chunk_count_val <- 1;
+        $cslf.total_used <- 0;
+    }
+
+    $mtd: bytes_used() -> uint64 {
+        $ret $cslf.total_used;
+    }
+
+    $mtd: chunk_count() -> uint64 {
+        $ret $cslf.chunk_count_val;
+    }
+}
+
+$struct: UnsynchronizedPoolResource {
+    uint64        owner_worker_id;
+    uint64        max_blocks_per_chunk;
+    uint64        largest_pool_block;
+    $list[uint64] class_free_counts;
+    $list[uint64] class_sizes;
+    uint64        active_allocs;
+    uint64        next_addr;
+}
+
+$impl: UnsynchronizedPoolResource {
+    $fn: new(worker_id: uint64, max_blocks: uint64, largest_block: uint64) -> UnsynchronizedPoolResource {
+        $var: uint64 eff_max <- max_blocks;
+        $if (eff_max == 0) { eff_max <- 1024; }
+        $var: uint64 eff_largest <- mem_next_pow2(largest_block);
+        $if (eff_largest < 64) { eff_largest <- 1048576; }
+        $var: $list[uint64] sizes <- [];
+        $var: $list[uint64] frees <- [];
+        $var: uint64 sz <- 8;
+        $while (sz <= eff_largest) {
+            sizes.push(sz);
+            frees.push(8);
+            sz <- sz * 2;
+        }
+        $ret UnsynchronizedPoolResource {
+            owner_worker_id: worker_id,
+            max_blocks_per_chunk: eff_max,
+            largest_pool_block: eff_largest,
+            class_free_counts: frees,
+            class_sizes: sizes,
+            active_allocs: 0,
+            next_addr: 8388608
+        };
+    }
+
+    $mtd: allocate(caller_worker: uint64, bytes: uint64, alignment: uint64) -> Result[MemAllocResult, MemResError] {
+        $if (caller_worker != $cslf.owner_worker_id) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_THREAD_CONFINED);
+        }
+        $if (!mem_is_power_of_two(alignment)) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_ALIGNMENT_NOT_POW2);
+        }
+        $var: uint64 eff <- bytes;
+        $if (alignment > eff) { eff <- alignment; }
+        $var: uint64 cls_sz <- mem_next_pow2(eff);
+        $if (cls_sz < 8) { cls_sz <- 8; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.class_sizes.len()) {
+            $if ($cslf.class_sizes[i] == cls_sz) {
+                $if ($cslf.class_free_counts[i] == 0) {
+                    $cslf.class_free_counts[i] <- $cslf.max_blocks_per_chunk;
+                }
+                $cslf.class_free_counts[i] <- $cslf.class_free_counts[i] - 1;
+                $break;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 out <- mem_align_up($cslf.next_addr, alignment);
+        $cslf.next_addr <- out + cls_sz;
+        $cslf.active_allocs <- $cslf.active_allocs + 1;
+        $ret Result[MemAllocResult, MemResError]::Ok(MemAllocResult {
+            addr: out,
+            size: cls_sz,
+            align: alignment,
+            tier: MemVmemTier::Tier2Dram
+        });
+    }
+
+    $mtd: deallocate(caller_worker: uint64, bytes: uint64, alignment: uint64) -> Result[bool, MemResError] {
+        $if (caller_worker != $cslf.owner_worker_id) {
+            $ret Result[bool, MemResError]::Err(MemResError::ERR_MEMRES_THREAD_CONFINED);
+        }
+        $var: uint64 cls_sz <- mem_next_pow2(bytes);
+        $if (alignment > cls_sz) { cls_sz <- mem_next_pow2(alignment); }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.class_sizes.len()) {
+            $if ($cslf.class_sizes[i] == cls_sz) {
+                $cslf.class_free_counts[i] <- $cslf.class_free_counts[i] + 1;
+                $break;
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.active_allocs > 0) {
+            $cslf.active_allocs <- $cslf.active_allocs - 1;
+        }
+        $ret Result[bool, MemResError]::Ok(true);
+    }
+
+    $mtd: release() -> void {
+        $cslf.active_allocs <- 0;
+    }
+
+    $mtd: pool_count() -> uint64 {
+        $ret $cslf.class_sizes.len();
+    }
+}
+
+$struct: SynchronizedPoolResource {
+    uint64        max_blocks_per_chunk;
+    uint64        largest_pool_block;
+    uint64        epoch;
+    $list[uint64] class_free_counts;
+    $list[uint64] class_sizes;
+    uint64        active_allocs;
+    uint64        next_addr;
+}
+
+$impl: SynchronizedPoolResource {
+    $fn: new(max_blocks: uint64, largest_block: uint64) -> SynchronizedPoolResource {
+        $var: uint64 eff_max <- max_blocks;
+        $if (eff_max == 0) { eff_max <- 1024; }
+        $var: uint64 eff_largest <- mem_next_pow2(largest_block);
+        $if (eff_largest < 64) { eff_largest <- 1048576; }
+        $var: $list[uint64] sizes <- [];
+        $var: $list[uint64] frees <- [];
+        $var: uint64 sz <- 8;
+        $while (sz <= eff_largest) {
+            sizes.push(sz);
+            frees.push(16);
+            sz <- sz * 2;
+        }
+        $ret SynchronizedPoolResource {
+            max_blocks_per_chunk: eff_max,
+            largest_pool_block: eff_largest,
+            epoch: 1,
+            class_free_counts: frees,
+            class_sizes: sizes,
+            active_allocs: 0,
+            next_addr: 16777216
+        };
+    }
+
+    $mtd: allocate(bytes: uint64, alignment: uint64) -> Result[MemAllocResult, MemResError] {
+        $if (!mem_is_power_of_two(alignment)) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_ALIGNMENT_NOT_POW2);
+        }
+        $if (bytes > MEM_MAX_ISIZE) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_SIZE_OVERFLOW);
+        }
+        $var: uint64 cls_sz <- mem_next_pow2(bytes);
+        $if (alignment > cls_sz) { cls_sz <- mem_next_pow2(alignment); }
+        $if (cls_sz < 8) { cls_sz <- 8; }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.class_sizes.len()) {
+            $if ($cslf.class_sizes[i] == cls_sz) {
+                $if ($cslf.class_free_counts[i] == 0) {
+                    $cslf.class_free_counts[i] <- $cslf.max_blocks_per_chunk;
+                }
+                $cslf.class_free_counts[i] <- $cslf.class_free_counts[i] - 1;
+                $break;
+            }
+            i <- i + 1;
+        }
+        $var: uint64 out <- mem_align_up($cslf.next_addr, alignment);
+        $cslf.next_addr <- out + cls_sz;
+        $cslf.active_allocs <- $cslf.active_allocs + 1;
+        $cslf.epoch <- $cslf.epoch + 1;
+        $ret Result[MemAllocResult, MemResError]::Ok(MemAllocResult {
+            addr: out,
+            size: cls_sz,
+            align: alignment,
+            tier: MemVmemTier::Tier2Dram
+        });
+    }
+
+    $mtd: deallocate(bytes: uint64, alignment: uint64) -> void {
+        $var: uint64 cls_sz <- mem_next_pow2(bytes);
+        $if (alignment > cls_sz) { cls_sz <- mem_next_pow2(alignment); }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.class_sizes.len()) {
+            $if ($cslf.class_sizes[i] == cls_sz) {
+                $cslf.class_free_counts[i] <- $cslf.class_free_counts[i] + 1;
+                $break;
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.active_allocs > 0) {
+            $cslf.active_allocs <- $cslf.active_allocs - 1;
+        }
+        $cslf.epoch <- $cslf.epoch + 1;
+    }
+
+    $mtd: release() -> void {
+        $cslf.active_allocs <- 0;
+        $cslf.epoch <- $cslf.epoch + 1;
+    }
+
+    $mtd: pool_count() -> uint64 {
+        $ret $cslf.class_sizes.len();
+    }
+}
+
+$struct: PolymorphicAllocator {
+    MemoryResource resource_ref;
+    uint64         elem_size;
+    uint64         elem_align;
+}
+
+$impl: PolymorphicAllocator {
+    $fn: new(res: MemoryResource, elem_size: uint64, elem_align: uint64) -> PolymorphicAllocator {
+        $ret PolymorphicAllocator {
+            resource_ref: res,
+            elem_size: elem_size,
+            elem_align: elem_align
+        };
+    }
+
+    $fn: with_default(elem_size: uint64, elem_align: uint64) -> PolymorphicAllocator {
+        $ret PolymorphicAllocator {
+            resource_ref: MemoryResource::new_delete_resource(),
+            elem_size: elem_size,
+            elem_align: elem_align
+        };
+    }
+
+    $mtd: allocate(count: uint64) -> Result[MemAllocResult, MemResError] {
+        $if (count > 0 && $cslf.elem_size > (MEM_MAX_ISIZE / count)) {
+            $ret Result[MemAllocResult, MemResError]::Err(MemResError::ERR_MEMRES_BAD_ARRAY_NEW_LENGTH);
+        }
+        $ret $cslf.resource_ref.allocate(count * $cslf.elem_size, $cslf.elem_align);
+    }
+
+    $mtd: deallocate(addr: uint64, count: uint64) -> void {
+        $cslf.resource_ref.deallocate(addr, count * $cslf.elem_size, $cslf.elem_align);
+    }
+
+    $mtd: allocate_bytes(nbytes: uint64, align: uint64) -> Result[MemAllocResult, MemResError] {
+        $ret $cslf.resource_ref.allocate(nbytes, align);
+    }
+
+    $mtd: select_on_container_copy_construction() -> PolymorphicAllocator {
+        $ret PolymorphicAllocator::with_default($cslf.elem_size, $cslf.elem_align);
+    }
+}
+
+$struct: ScopedAllocatorAdaptor {
+    PolymorphicAllocator outer;
+    PolymorphicAllocator inner;
+    uint32               nesting_depth;
+}
+
+$impl: ScopedAllocatorAdaptor {
+    $fn: new(outer_alloc: PolymorphicAllocator, inner_alloc: PolymorphicAllocator, depth: uint32) -> ScopedAllocatorAdaptor {
+        $ret ScopedAllocatorAdaptor {
+            outer: outer_alloc,
+            inner: inner_alloc,
+            nesting_depth: depth
+        };
+    }
+
+    $mtd: allocate(count: uint64) -> Result[MemAllocResult, MemResError] {
+        $ret $cslf.outer.allocate(count);
+    }
+
+    $mtd: deallocate(addr: uint64, count: uint64) -> void {
+        $cslf.outer.deallocate(addr, count);
+    }
+
+    $mtd: inner_allocator() -> PolymorphicAllocator {
+        $ret $cslf.inner;
+    }
+
+    $mtd: outer_allocator() -> PolymorphicAllocator {
+        $ret $cslf.outer;
+    }
+}
+
+$fn: mem_pmr_resources_smoke_test() -> bool {
+    $var: MemoryResource null_res <- MemoryResource::null_memory_resource();
+    $var: bool null_fails <- null_res.allocate(64, 8).is_err();
+
+    $var: MonotonicBufferResource mono <- MonotonicBufferResource::new(256, false);
+    $var: bool m1 <- mono.allocate(128, 8).is_ok();
+    $var: bool m2 <- mono.allocate(128, 8).is_ok();
+    $var: bool m3 <- mono.allocate(16, 8).is_err();
+    mono.release();
+    $var: bool m4 <- mono.allocate(256, 8).is_ok();
+
+    $var: UnsynchronizedPoolResource upool <- UnsynchronizedPoolResource::new(1, 32, 4096);
+    $var: bool u_ok <- upool.allocate(1, 64, 8).is_ok();
+    $var: bool u_confined <- upool.allocate(2, 64, 8).is_err();
+
+    $var: SynchronizedPoolResource spool <- SynchronizedPoolResource::new(64, 4096);
+    $var: MemAllocResult s_res <- spool.allocate(120, 16).unwrap();
+    spool.deallocate(120, 16);
+
+    $var: PolymorphicAllocator pa <- PolymorphicAllocator::with_default(8, 8);
+    $var: ScopedAllocatorAdaptor scoped <- ScopedAllocatorAdaptor::new(pa, pa, 2);
+    $var: bool sc_ok <- scoped.allocate(4).is_ok() && (s_res.size >= 120);
+
+    $ret null_fails && m1 && m2 && m3 && m4 && u_ok && u_confined && sc_ok;
+}
+
+$export: $all;

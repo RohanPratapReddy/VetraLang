@@ -1,0 +1,497 @@
+$lang: 6;
+# ============================================================================
+# VETRA DISJOINT-SET UNION & ROLLBACK DSU (graph_sparse/dsu.vtra)
+# Spec: docs/conventions/dsa-containers-and-algorithms-conventions.md (§1.8)
+#       docs/std/core/std-data-structures-library.md (§39)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: DisjointSetUnion (Flat Parent + Size/Rank + Path Halving)
+# ============================================================================
+
+$struct: DisjointSetUnion {
+    $list[uint64] parent;
+    $list[uint64] rank_or_size;
+    uint64        components;
+    uint64        elem_count;
+}
+
+$impl: DisjointSetUnion {
+    $fn: new(n: uint64) -> DisjointSetUnion {
+        $var: $list[uint64] p <- [];
+        $var: $list[uint64] sz <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            p.push(i);
+            sz.push(1);
+            i <- i + 1;
+        }
+        $ret DisjointSetUnion {
+            parent: p,
+            rank_or_size: sz,
+            components: n,
+            elem_count: n
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.elem_count;
+    }
+
+    $mtd: component_count() -> uint64 {
+        $ret $cslf.components;
+    }
+
+    $mtd: add_elem() -> uint64 {
+        $var: uint64 idx <- $cslf.elem_count;
+        $cslf.parent.push(idx);
+        $cslf.rank_or_size.push(1);
+        $cslf.elem_count <- $cslf.elem_count + 1;
+        $cslf.components <- $cslf.components + 1;
+        $ret idx;
+    }
+
+    $mtd: find(x: uint64) -> Result[uint64, DataStructureError] {
+        $if (x >= $cslf.elem_count) {
+            $ret Result[uint64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 cur <- x;
+        # Path halving: point every other node along the path to its grandparent
+        $while ($cslf.parent[cur] != cur) {
+            $var: uint64 p <- $cslf.parent[cur];
+            $cslf.parent[cur] <- $cslf.parent[p];
+            cur <- $cslf.parent[cur];
+        }
+        $ret Result[uint64, DataStructureError]::Ok(cur);
+    }
+
+    $mtd: union_sets(a: uint64, b: uint64) -> Result[bool, DataStructureError] {
+        $if (a >= $cslf.elem_count || b >= $cslf.elem_count) {
+            $ret Result[bool, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 ra <- a;
+        $while ($cslf.parent[ra] != ra) {
+            $var: uint64 pa <- $cslf.parent[ra];
+            $cslf.parent[ra] <- $cslf.parent[pa];
+            ra <- $cslf.parent[ra];
+        }
+        $var: uint64 rb <- b;
+        $while ($cslf.parent[rb] != rb) {
+            $var: uint64 pb <- $cslf.parent[rb];
+            $cslf.parent[rb] <- $cslf.parent[pb];
+            rb <- $cslf.parent[rb];
+        }
+        $if (ra == rb) {
+            $ret Result[bool, DataStructureError]::Ok(false);
+        }
+        $if ($cslf.rank_or_size[ra] < $cslf.rank_or_size[rb]) {
+            $var: uint64 tmp <- ra;
+            ra <- rb;
+            rb <- tmp;
+        }
+        $cslf.parent[rb] <- ra;
+        $cslf.rank_or_size[ra] <- $cslf.rank_or_size[ra] + $cslf.rank_or_size[rb];
+        $cslf.components <- $cslf.components - 1;
+        $ret Result[bool, DataStructureError]::Ok(true);
+    }
+
+    $mtd: connected(a: uint64, b: uint64) -> Result[bool, DataStructureError] {
+        $var: uint64 ra <- 0;
+        $match: $cslf.find(a) {
+            Result[uint64, DataStructureError]::Ok(r1) => { ra <- r1; },
+            Result[uint64, DataStructureError]::Err(e) => { $ret Result[bool, DataStructureError]::Err(e); }
+        }
+        $var: uint64 rb <- 0;
+        $match: $cslf.find(b) {
+            Result[uint64, DataStructureError]::Ok(r2) => { rb <- r2; },
+            Result[uint64, DataStructureError]::Err(e2) => { $ret Result[bool, DataStructureError]::Err(e2); }
+        }
+        $ret Result[bool, DataStructureError]::Ok(ra == rb);
+    }
+
+    $mtd: component_size(x: uint64) -> Result[uint64, DataStructureError] {
+        $match: $cslf.find(x) {
+            Result[uint64, DataStructureError]::Ok(r) => {
+                $ret Result[uint64, DataStructureError]::Ok($cslf.rank_or_size[r]);
+            },
+            Result[uint64, DataStructureError]::Err(e) => {
+                $ret Result[uint64, DataStructureError]::Err(e);
+            }
+        }
+    }
+
+    $mtd: reset() -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.elem_count) {
+            $cslf.parent[i] <- i;
+            $cslf.rank_or_size[i] <- 1;
+            i <- i + 1;
+        }
+        $cslf.components <- $cslf.elem_count;
+    }
+}
+
+# ============================================================================
+# SECTION 2: RollbackDsu (Time-Travel Union-by-Size Undo Stack)
+# ============================================================================
+
+$struct: _DsuUndoEntry {
+    uint64 child;
+    uint64 old_parent;
+    uint64 root;
+    uint64 old_size;
+}
+
+$struct: RollbackDsu {
+    $list[uint64]        parent;
+    $list[uint64]        sizes;
+    $list[_DsuUndoEntry] history;
+    uint64               components;
+    uint64               elem_count;
+}
+
+$impl: RollbackDsu {
+    $fn: new(n: uint64) -> RollbackDsu {
+        $var: $list[uint64] p <- [];
+        $var: $list[uint64] s <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            p.push(i);
+            s.push(1);
+            i <- i + 1;
+        }
+        $ret RollbackDsu {
+            parent: p,
+            sizes: s,
+            history: [],
+            components: n,
+            elem_count: n
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.elem_count;
+    }
+
+    $mtd: component_count() -> uint64 {
+        $ret $cslf.components;
+    }
+
+    $mtd: _find_nocompress(x: uint64) -> uint64 {
+        $var: uint64 cur <- x;
+        $while ($cslf.parent[cur] != cur) {
+            cur <- $cslf.parent[cur];
+        }
+        $ret cur;
+    }
+
+    $mtd: find(x: uint64) -> Result[uint64, DataStructureError] {
+        $if (x >= $cslf.elem_count) {
+            $ret Result[uint64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $ret Result[uint64, DataStructureError]::Ok($cslf._find_nocompress(x));
+    }
+
+    $mtd: union_recorded(a: uint64, b: uint64) -> Result[bool, DataStructureError] {
+        $if (a >= $cslf.elem_count || b >= $cslf.elem_count) {
+            $ret Result[bool, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $var: uint64 ra <- $cslf._find_nocompress(a);
+        $var: uint64 rb <- $cslf._find_nocompress(b);
+        $if (ra == rb) {
+            $ret Result[bool, DataStructureError]::Ok(false);
+        }
+        $if ($cslf.sizes[ra] < $cslf.sizes[rb]) {
+            $var: uint64 tmp <- ra;
+            ra <- rb;
+            rb <- tmp;
+        }
+        $cslf.history.push(_DsuUndoEntry {
+            child: rb,
+            old_parent: $cslf.parent[rb],
+            root: ra,
+            old_size: $cslf.sizes[ra]
+        });
+        $cslf.parent[rb] <- ra;
+        $cslf.sizes[ra] <- $cslf.sizes[ra] + $cslf.sizes[rb];
+        $cslf.components <- $cslf.components - 1;
+        $ret Result[bool, DataStructureError]::Ok(true);
+    }
+
+    $mtd: snapshot() -> uint64 {
+        $ret $cslf.history.len();
+    }
+
+    $mtd: rollback(snap_id: uint64) -> Result[void, DataStructureError] {
+        $if (snap_id > $cslf.history.len()) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $while ($cslf.history.len() > snap_id) {
+            $var: _DsuUndoEntry top <- $cslf.history[$cslf.history.len() - 1];
+            $cslf.history.pop();
+            $cslf.parent[top.child] <- top.old_parent;
+            $cslf.sizes[top.root] <- top.old_size;
+            $cslf.components <- $cslf.components + 1;
+        }
+        $ret Result[void, DataStructureError]::Ok(());
+    }
+
+    $mtd: connected(a: uint64, b: uint64) -> Result[bool, DataStructureError] {
+        $if (a >= $cslf.elem_count || b >= $cslf.elem_count) {
+            $ret Result[bool, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $ret Result[bool, DataStructureError]::Ok($cslf._find_nocompress(a) == $cslf._find_nocompress(b));
+    }
+
+    $mtd: component_size(x: uint64) -> Result[uint64, DataStructureError] {
+        $if (x >= $cslf.elem_count) {
+            $ret Result[uint64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
+        }
+        $ret Result[uint64, DataStructureError]::Ok($cslf.sizes[$cslf._find_nocompress(x)]);
+    }
+}
+
+# ============================================================================
+# SECTION 3: DisjointSetForest (Keyed Dynamic Forest Wrapper over DSU)
+# ============================================================================
+
+$struct: _DsuKeySlot {
+    str    key;
+    uint64 elem_id;
+    bool   occupied;
+}
+
+$struct: DisjointSetForest {
+    DisjointSetUnion   dsu;
+    $list[str]         id_to_key;
+    $list[_DsuKeySlot] key_table;
+    uint64             cap_pow2;
+    SplitMix64Hasher   hasher;
+}
+
+$impl: DisjointSetForest {
+    $fn: with_size(n: uint64) -> DisjointSetForest {
+        $var: uint64 cap <- 16;
+        $while (cap < n * 2) { cap <- cap * 2; }
+        $var: $list[_DsuKeySlot] tbl <- [];
+        $var: uint64 i <- 0;
+        $while (i < cap) {
+            tbl.push(_DsuKeySlot { key: "", elem_id: DSA_NIL_U64, occupied: false });
+            i <- i + 1;
+        }
+        $var: $list[str] keys <- [];
+        $var: uint64 k <- 0;
+        $while (k < n) { keys.push(""); k <- k + 1; }
+        $ret DisjointSetForest {
+            dsu: DisjointSetUnion::new(n),
+            id_to_key: keys,
+            key_table: tbl,
+            cap_pow2: cap,
+            hasher: SplitMix64Hasher::new(0x9E3779B97F4A7C15)
+        };
+    }
+
+    $fn: new() -> DisjointSetForest {
+        $ret DisjointSetForest::with_size(0);
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.dsu.len();
+    }
+
+    $mtd: num_components() -> uint64 {
+        $ret $cslf.dsu.component_count();
+    }
+
+    $mtd: component_count() -> uint64 {
+        $ret $cslf.dsu.component_count();
+    }
+
+    $mtd: make_set() -> uint64 {
+        $var: uint64 idx <- $cslf.dsu.add_elem();
+        $cslf.id_to_key.push("");
+        $ret idx;
+    }
+
+    $mtd: find(x: uint64) -> Result[uint64, DataStructureError] {
+        $ret $cslf.dsu.find(x);
+    }
+
+    $mtd: union_sets(a: uint64, b: uint64) -> Result[bool, DataStructureError] {
+        $ret $cslf.dsu.union_sets(a, b);
+    }
+
+    $mtd: same_set(a: uint64, b: uint64) -> Result[bool, DataStructureError] {
+        $ret $cslf.dsu.connected(a, b);
+    }
+
+    $mtd: connected(a: uint64, b: uint64) -> Result[bool, DataStructureError] {
+        $ret $cslf.dsu.connected(a, b);
+    }
+
+    $mtd: component_size(x: uint64) -> Result[uint64, DataStructureError] {
+        $ret $cslf.dsu.component_size(x);
+    }
+
+    $mtd: _rehash_keys(new_cap: uint64) -> void {
+        $var: $list[_DsuKeySlot] nxt <- [];
+        $var: uint64 i <- 0;
+        $while (i < new_cap) {
+            nxt.push(_DsuKeySlot { key: "", elem_id: DSA_NIL_U64, occupied: false });
+            i <- i + 1;
+        }
+        $var: uint64 mask <- new_cap - 1;
+        $var: uint64 s <- 0;
+        $while (s < $cslf.key_table.len()) {
+            $var: _DsuKeySlot sl <- $cslf.key_table[s];
+            $if (sl.occupied) {
+                $var: uint64 pos <- $cslf.hasher.hash_str(sl.key) & mask;
+                $while (nxt[pos].occupied) {
+                    pos <- (pos + 1) & mask;
+                }
+                nxt[pos] <- sl;
+            }
+            s <- s + 1;
+        }
+        $cslf.key_table <- nxt;
+        $cslf.cap_pow2 <- new_cap;
+    }
+
+    $mtd: _lookup_key(key: str) -> Option[uint64] {
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 pos <- $cslf.hasher.hash_str(key) & mask;
+        $var: uint64 steps <- 0;
+        $while (steps < $cslf.cap_pow2) {
+            $var: _DsuKeySlot sl <- $cslf.key_table[pos];
+            $if (!sl.occupied) { $ret Option[uint64]::None; }
+            $if (sl.key == key) { $ret Option[uint64]::Some(sl.elem_id); }
+            pos <- (pos + 1) & mask;
+            steps <- steps + 1;
+        }
+        $ret Option[uint64]::None;
+    }
+
+    $mtd: insert_key(key: str) -> uint64 {
+        $match: $cslf._lookup_key(key) {
+            Option[uint64]::Some(existing) => { $ret existing; },
+            Option[uint64]::None => {}
+        }
+        $if (($cslf.dsu.len() + 1) * 4 >= $cslf.cap_pow2 * 3) {
+            $cslf._rehash_keys($cslf.cap_pow2 * 2);
+        }
+        $var: uint64 eid <- $cslf.dsu.add_elem();
+        $cslf.id_to_key.push(key);
+        $var: uint64 mask <- $cslf.cap_pow2 - 1;
+        $var: uint64 pos <- $cslf.hasher.hash_str(key) & mask;
+        $while ($cslf.key_table[pos].occupied) {
+            pos <- (pos + 1) & mask;
+        }
+        $cslf.key_table[pos] <- _DsuKeySlot { key: key, elem_id: eid, occupied: true };
+        $ret eid;
+    }
+
+    $mtd: find_key(key: str) -> Result[uint64, DataStructureError] {
+        $match: $cslf._lookup_key(key) {
+            Option[uint64]::Some(eid) => { $ret $cslf.dsu.find(eid); },
+            Option[uint64]::None => {
+                $ret Result[uint64, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_KEY_NOT_FOUND);
+            }
+        }
+    }
+
+    $mtd: union_keys(a: str, b: str) -> Result[bool, DataStructureError] {
+        $var: uint64 ida <- $cslf.insert_key(a);
+        $var: uint64 idb <- $cslf.insert_key(b);
+        $ret $cslf.dsu.union_sets(ida, idb);
+    }
+
+    $mtd: connected_keys(a: str, b: str) -> Result[bool, DataStructureError] {
+        $var: uint64 ida <- 0;
+        $match: $cslf._lookup_key(a) {
+            Option[uint64]::Some(i1) => { ida <- i1; },
+            Option[uint64]::None => {
+                $ret Result[bool, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_KEY_NOT_FOUND);
+            }
+        }
+        $var: uint64 idb <- 0;
+        $match: $cslf._lookup_key(b) {
+            Option[uint64]::Some(i2) => { idb <- i2; },
+            Option[uint64]::None => {
+                $ret Result[bool, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_KEY_NOT_FOUND);
+            }
+        }
+        $ret $cslf.dsu.connected(ida, idb);
+    }
+
+    $mtd: reset() -> void {
+        $cslf.dsu.reset();
+    }
+}
+
+# ============================================================================
+# SECTION 4: SMOKE TEST
+# ============================================================================
+
+$fn: graph_dsu_smoke_test() -> bool {
+    # 1. DisjointSetUnion
+    $var: DisjointSetUnion dsu <- DisjointSetUnion::new(5);
+    dsu.union_sets(0, 1);
+    dsu.union_sets(1, 2);
+    dsu.union_sets(3, 4);
+    $var: bool c02 <- false;
+    $match: dsu.connected(0, 2) {
+        Result[bool, DataStructureError]::Ok(v) => { c02 <- v; },
+        Result[bool, DataStructureError]::Err(_) => {}
+    }
+    $var: bool c03 <- true;
+    $match: dsu.connected(0, 3) {
+        Result[bool, DataStructureError]::Ok(v2) => { c03 <- v2; },
+        Result[bool, DataStructureError]::Err(_) => {}
+    }
+    $var: uint64 sz0 <- 0;
+    $match: dsu.component_size(2) {
+        Result[uint64, DataStructureError]::Ok(s) => { sz0 <- s; },
+        Result[uint64, DataStructureError]::Err(_) => {}
+    }
+    $var: uint64 cnt_before <- dsu.component_count();
+    dsu.reset();
+    $var: bool dsu_ok <- c02 && !c03 && sz0 == 3 && cnt_before == 2 && dsu.component_count() == 5;
+
+    # 2. RollbackDsu
+    $var: RollbackDsu rdsu <- RollbackDsu::new(4);
+    rdsu.union_recorded(0, 1);
+    $var: uint64 snap <- rdsu.snapshot();
+    rdsu.union_recorded(1, 2);
+    rdsu.union_recorded(2, 3);
+    $var: uint64 merged_cnt <- rdsu.component_count();
+    rdsu.rollback(snap);
+    $var: bool c_after <- true;
+    $match: rdsu.connected(0, 2) {
+        Result[bool, DataStructureError]::Ok(v3) => { c_after <- v3; },
+        Result[bool, DataStructureError]::Err(_) => {}
+    }
+    $var: bool rb_ok <- merged_cnt == 1 && rdsu.component_count() == 3 && !c_after;
+
+    # 3. DisjointSetForest
+    $var: DisjointSetForest forest <- DisjointSetForest::new();
+    forest.union_keys("alpha", "beta");
+    forest.union_keys("gamma", "delta");
+    $var: bool fk1 <- false;
+    $match: forest.connected_keys("alpha", "beta") {
+        Result[bool, DataStructureError]::Ok(v4) => { fk1 <- v4; },
+        Result[bool, DataStructureError]::Err(_) => {}
+    }
+    $var: bool fk2 <- true;
+    $match: forest.connected_keys("alpha", "gamma") {
+        Result[bool, DataStructureError]::Ok(v5) => { fk2 <- v5; },
+        Result[bool, DataStructureError]::Err(_) => {}
+    }
+    $var: bool forest_ok <- fk1 && !fk2 && forest.num_components() == 2 && forest.len() == 4;
+
+    $ret dsu_ok && rb_ok && forest_ok;
+}
+
+$export: $all;

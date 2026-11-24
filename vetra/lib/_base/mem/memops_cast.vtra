@@ -1,0 +1,229 @@
+$lang: 6;
+# ============================================================================
+# VETRA BULK MEMORY OPS & SAFETY CASTS (mem/memops_cast.vtra — $std::memops)
+# Spec: docs/std/core/std-memory-ops-and-casting-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: MemFrozenView {
+    uint64 addr;
+    uint64 byte_len;
+    bool   read_only;
+}
+
+$struct: PodLayoutGuard {
+    uint64 size;
+    uint64 align;
+    bool   has_padding;
+    bool   has_bool_or_ref;
+    bool   proven_pod;
+}
+
+$impl: PodLayoutGuard {
+    $fn: new(size: uint64, align: uint64, has_padding: bool, has_bool_or_ref: bool) -> PodLayoutGuard {
+        $var: bool ok <- mem_is_power_of_two(align) && !has_padding && !has_bool_or_ref;
+        $ret PodLayoutGuard {
+            size: size,
+            align: align,
+            has_padding: has_padding,
+            has_bool_or_ref: has_bool_or_ref,
+            proven_pod: ok
+        };
+    }
+
+    $mtd: verify_pod() -> Result[bool, CastErrorKind] {
+        $if (!mem_is_power_of_two($cslf.align)) {
+            $ret Result[bool, CastErrorKind]::Err(CastErrorKind::ERR_CAST_ALIGNMENT_MISMATCH);
+        }
+        $if ($cslf.has_padding || $cslf.has_bool_or_ref) {
+            $ret Result[bool, CastErrorKind]::Err(CastErrorKind::ERR_CAST_CAPABILITY_DENIED);
+        }
+        $ret Result[bool, CastErrorKind]::Ok(true);
+    }
+
+    $mtd: bytes_required(count: uint64) -> Result[uint64, CastErrorKind] {
+        $if (count > 0 && $cslf.size > (MEM_MAX_ISIZE / count)) {
+            $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_OVERFLOW);
+        }
+        $ret Result[uint64, CastErrorKind]::Ok($cslf.size * count);
+    }
+}
+
+$fn: mem_copy(dst: &mut $list[uint8], src: $list[uint8], byte_len: uint64) -> Result[uint64, MemOpErrorKind] {
+    $if (byte_len > dst.len() || byte_len > src.len()) {
+        $ret Result[uint64, MemOpErrorKind]::Err(MemOpErrorKind::ERR_MEMOP_OUT_OF_RANGE);
+    }
+    $var: uint64 i <- 0;
+    $while (i < byte_len) {
+        dst[i] <- src[i];
+        i <- i + 1;
+    }
+    $ret Result[uint64, MemOpErrorKind]::Ok(byte_len);
+}
+
+$fn: mem_move(buf: &mut $list[uint8], src_off: uint64, dst_off: uint64, byte_len: uint64) -> Result[uint64, MemOpErrorKind] {
+    $if (src_off + byte_len > buf.len() || dst_off + byte_len > buf.len()) {
+        $ret Result[uint64, MemOpErrorKind]::Err(MemOpErrorKind::ERR_MEMOP_OUT_OF_RANGE);
+    }
+    $if (byte_len == 0 || src_off == dst_off) {
+        $ret Result[uint64, MemOpErrorKind]::Ok(byte_len);
+    }
+    $if (dst_off < src_off) {
+        $var: uint64 i <- 0;
+        $while (i < byte_len) {
+            buf[dst_off + i] <- buf[src_off + i];
+            i <- i + 1;
+        }
+    } $else {
+        $var: uint64 i <- byte_len;
+        $while (i > 0) {
+            i <- i - 1;
+            buf[dst_off + i] <- buf[src_off + i];
+        }
+    }
+    $ret Result[uint64, MemOpErrorKind]::Ok(byte_len);
+}
+
+$fn: mem_fill(dst: &mut $list[uint8], byte_val: uint8, byte_len: uint64) -> Result[uint64, MemOpErrorKind] {
+    $if (byte_len > dst.len()) {
+        $ret Result[uint64, MemOpErrorKind]::Err(MemOpErrorKind::ERR_MEMOP_OUT_OF_RANGE);
+    }
+    $var: uint64 i <- 0;
+    $while (i < byte_len) {
+        dst[i] <- byte_val;
+        i <- i + 1;
+    }
+    $ret Result[uint64, MemOpErrorKind]::Ok(byte_len);
+}
+
+$fn: mem_zero_secure(secret_buf: &mut $list[uint8]) -> uint64 {
+    $var: uint64 n <- secret_buf.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        secret_buf[i] <- 0;
+        i <- i + 1;
+    }
+    $var: uint64 verified <- 0;
+    $var: uint64 j <- 0;
+    $while (j < n) {
+        $if (secret_buf[j] == 0) {
+            verified <- verified + 1;
+        }
+        j <- j + 1;
+    }
+    $ret verified;
+}
+
+$fn: mem_cmp(lhs: $list[uint8], rhs: $list[uint8]) -> int32 {
+    $var: uint64 n <- lhs.len();
+    $if (rhs.len() < n) {
+        n <- rhs.len();
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (lhs[i] < rhs[i]) {
+            $ret -1;
+        }
+        $if (lhs[i] > rhs[i]) {
+            $ret 1;
+        }
+        i <- i + 1;
+    }
+    $if (lhs.len() < rhs.len()) { $ret -1; }
+    $if (lhs.len() > rhs.len()) { $ret 1; }
+    $ret 0;
+}
+
+$fn: bit_cast(raw_bits: uint64, src_bit_width: uint8, dst_bit_width: uint8) -> Result[uint64, CastErrorKind] {
+    $if (src_bit_width != dst_bit_width || src_bit_width == 0 || src_bit_width > 64) {
+        $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_SIZE_NOT_DIVISIBLE);
+    }
+    $if (dst_bit_width == 64) {
+        $ret Result[uint64, CastErrorKind]::Ok(raw_bits);
+    }
+    $var: uint64 mask <- (1 << (dst_bit_width as uint64)) - 1;
+    $ret Result[uint64, CastErrorKind]::Ok(raw_bits & mask);
+}
+
+$fn: ptr_cast(raw_addr: uint64, alloc_bytes: uint64, dst_size: uint64, dst_align: uint64) -> Result[uint64, CastErrorKind] {
+    $if (raw_addr == 0) {
+        $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_PROVENANCE_INVALID);
+    }
+    $if (!mem_is_power_of_two(dst_align) || (raw_addr % dst_align) != 0) {
+        $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_ALIGNMENT_MISMATCH);
+    }
+    $if (dst_size > alloc_bytes) {
+        $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_OVERFLOW);
+    }
+    $ret Result[uint64, CastErrorKind]::Ok(raw_addr);
+}
+
+$fn: checked_narrow_cast(val: int64, min_dst: int64, max_dst: int64) -> Result[int64, CastErrorKind] {
+    $if (val < 0 && min_dst >= 0) {
+        $ret Result[int64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_SIGN_LOSS);
+    }
+    $if (val < min_dst) {
+        $ret Result[int64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_UNDERFLOW);
+    }
+    $if (val > max_dst) {
+        $ret Result[int64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_OVERFLOW);
+    }
+    $ret Result[int64, CastErrorKind]::Ok(val);
+}
+
+$fn: saturating_cast(val: int64, min_dst: int64, max_dst: int64) -> int64 {
+    $if (val < min_dst) { $ret min_dst; }
+    $if (val > max_dst) { $ret max_dst; }
+    $ret val;
+}
+
+$fn: cast_slice(byte_len: uint64, base_addr: uint64, elem_size: uint64, elem_align: uint64) -> Result[uint64, CastErrorKind] {
+    $if (!mem_is_power_of_two(elem_align) || (base_addr % elem_align) != 0) {
+        $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_ALIGNMENT_MISMATCH);
+    }
+    $if (elem_size == 0 || (byte_len % elem_size) != 0) {
+        $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_SIZE_NOT_DIVISIBLE);
+    }
+    $ret Result[uint64, CastErrorKind]::Ok(byte_len / elem_size);
+}
+
+$fn: dyn_cast(runtime_type_id: uint64, target_type_id: uint64, base_tag: uint64) -> Result[uint64, MemOpErrorKind] {
+    $if (runtime_type_id == 0 || target_type_id == 0) {
+        $ret Result[uint64, MemOpErrorKind]::Err(MemOpErrorKind::ERR_MEMOP_INVALID_ARGUMENT);
+    }
+    $if (runtime_type_id != target_type_id && base_tag != target_type_id) {
+        $ret Result[uint64, MemOpErrorKind]::Err(MemOpErrorKind::ERR_MEMOP_BAD_CAST);
+    }
+    $ret Result[uint64, MemOpErrorKind]::Ok(target_type_id);
+}
+
+$fn: freeze_mut(addr: uint64, byte_len: uint64) -> MemFrozenView {
+    $ret MemFrozenView {
+        addr: addr,
+        byte_len: byte_len,
+        read_only: true
+    };
+}
+
+$fn: mem_memops_cast_smoke_test() -> bool {
+    $var: $list[uint8] dst <- [0, 0, 0, 0];
+    $var: $list[uint8] src <- [10, 20, 30, 40];
+    $var: bool cp_ok <- mem_copy(&mut dst, src, 4).is_ok() && (mem_cmp(dst, src) == 0);
+    $var: bool mv_ok <- mem_move(&mut dst, 0, 1, 3).is_ok() && (dst[1] == 10) && (dst[3] == 30);
+    $var: bool fl_ok <- mem_fill(&mut dst, 7, 4).is_ok() && (dst[2] == 7);
+    $var: uint64 wiped <- mem_zero_secure(&mut dst);
+
+    $var: bool bc_ok <- bit_cast(0x3F800000, 32, 32).unwrap() == 0x3F800000;
+    $var: bool pc_ok <- ptr_cast(4096, 64, 16, 16).is_ok() && ptr_cast(4097, 64, 16, 16).is_err();
+    $var: bool nc_ok <- checked_narrow_cast(127, -128, 127).is_ok() && checked_narrow_cast(-1, 0, 255).is_err();
+    $var: bool sc_ok <- saturating_cast(500, 0, 255) == 255;
+    $var: bool cs_ok <- cast_slice(16, 64, 4, 4).unwrap() == 4;
+    $var: bool dc_ok <- dyn_cast(42, 42, 7).is_ok() && dyn_cast(42, 99, 7).is_err();
+    $var: MemFrozenView fv <- freeze_mut(4096, 64);
+    $var: PodLayoutGuard pod <- PodLayoutGuard::new(8, 4, false, false);
+
+    $ret cp_ok && mv_ok && fl_ok && (wiped == 4) && bc_ok && pc_ok && nc_ok && sc_ok && cs_ok && dc_ok && fv.read_only && pod.verify_pod().is_ok();
+}
+
+$export: $all;

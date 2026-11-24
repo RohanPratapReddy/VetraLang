@@ -1,0 +1,595 @@
+$lang: 6;
+# ============================================================================
+# HIGHER-ORDER FUNCTIONS, DECORATORS, OPERATORS & BIT FIELDS
+# (generics/higher_order_decorators.vtra)
+# Specs:
+#   /root/projects/Vetra/docs/std/core/std-higher-order-functions-library.md
+#   /root/projects/Vetra/docs/std/core/std-operator-funcs-library.md
+#   /root/projects/Vetra/docs/std/core/std-bit-fields-library.md
+# ============================================================================
+
+$import: ./core;
+
+$struct: DecoratorSpec {
+    str        dec_name;
+    $list[str] allowed_targets;
+    bool       pipeline_ordered;
+    bool       preserve_meta;
+    bool       zero_cost;
+}
+
+$impl: DecoratorSpec {
+    $fn: new(name: str, targets: $list[str]) -> DecoratorSpec {
+        $ret DecoratorSpec {
+            dec_name: name,
+            allowed_targets: targets,
+            pipeline_ordered: false,
+            preserve_meta: true,
+            zero_cost: true
+        };
+    }
+
+    $mtd: supports_scope(scope: str) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.allowed_targets.len()) {
+            $if ($cslf.allowed_targets[i] == "Any" || $cslf.allowed_targets[i] == scope) {
+                $ret true;
+            }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: name() -> str {
+        $ret $cslf.dec_name;
+    }
+}
+
+$fn: dec_from_fn(name: str, has_before: bool, has_after: bool, has_around: bool, has_on_error: bool) -> Result[DecoratorSpec, DecoratorError] {
+    $if (name == "" || (!has_before && !has_after && !has_around && !has_on_error)) {
+        $ret Result[DecoratorSpec, DecoratorError]::Err(DecoratorError::ERR_DEC_BUILD_FAILED);
+    }
+    $ret Result[DecoratorSpec, DecoratorError]::Ok(
+        DecoratorSpec::new(name, ["Function", "Routine", "UsageBlock"])
+    );
+}
+
+$fn: dec_from_struct(struct_name: str, align_bytes: uint16) -> Result[DecoratorSpec, DecoratorError] {
+    $if (struct_name == "" || align_bytes == 0 || (align_bytes & (align_bytes - 1)) != 0) {
+        $ret Result[DecoratorSpec, DecoratorError]::Err(DecoratorError::ERR_DEC_INVALID_PARAM);
+    }
+    $ret Result[DecoratorSpec, DecoratorError]::Ok(
+        DecoratorSpec::new(struct_name + "_Mixin", ["Struct", "Class"])
+    );
+}
+
+$fn: dec_from_stmac(stmac_name: str, enforce_guards: bool) -> Result[DecoratorSpec, DecoratorError] {
+    $if (stmac_name == "" || !enforce_guards) {
+        $ret Result[DecoratorSpec, DecoratorError]::Err(DecoratorError::ERR_DEC_STMAC_INVALID);
+    }
+    $ret Result[DecoratorSpec, DecoratorError]::Ok(
+        DecoratorSpec::new(stmac_name + "_Supervisor", ["StateMachine", "Class"])
+    );
+}
+
+$fn: dec_from_pipeline(pipeline_name: str, target_stage: str) -> Result[DecoratorSpec, DecoratorError] {
+    $if (pipeline_name == "" || target_stage == "") {
+        $ret Result[DecoratorSpec, DecoratorError]::Err(DecoratorError::ERR_DEC_BUILD_FAILED);
+    }
+    $ret Result[DecoratorSpec, DecoratorError]::Ok(
+        DecoratorSpec::new(pipeline_name + "_" + target_stage, ["Pipeline", "Function", "UsageBlock"])
+    );
+}
+
+$fn: dec_compose(first: DecoratorSpec, second: DecoratorSpec) -> Result[$list[DecoratorSpec], DecoratorError] {
+    $var: bool common <- false;
+    $var: uint64 i <- 0;
+    $while (i < first.allowed_targets.len()) {
+        $if (second.supports_scope(first.allowed_targets[i])) {
+            common <- true;
+            $break;
+        }
+        i <- i + 1;
+    }
+    $if (!common) {
+        $ret Result[$list[DecoratorSpec], DecoratorError]::Err(DecoratorError::ERR_DEC_TARGET_MISMATCH);
+    }
+    $ret Result[$list[DecoratorSpec], DecoratorError]::Ok([first, second]);
+}
+
+$struct: RetryDecorator {
+    uint32 max_tries;
+    uint64 base_backoff_ms;
+    uint64 max_backoff_ms;
+}
+
+$impl: RetryDecorator {
+    $fn: new(max_tries: uint32, base_backoff_ms: uint64, max_backoff_ms: uint64) -> Result[RetryDecorator, DecoratorError] {
+        $if (max_tries == 0) {
+            $ret Result[RetryDecorator, DecoratorError]::Err(DecoratorError::ERR_DEC_INVALID_PARAM);
+        }
+        $ret Result[RetryDecorator, DecoratorError]::Ok(RetryDecorator {
+            max_tries: max_tries,
+            base_backoff_ms: base_backoff_ms,
+            max_backoff_ms: max_backoff_ms
+        });
+    }
+
+    $mtd: delay_for_attempt(attempt: uint32) -> uint64 {
+        $var: uint32 shift <- attempt;
+        $if (shift > 20) { shift <- 20; }
+        $var: uint64 d <- $cslf.base_backoff_ms << shift;
+        $if (d > $cslf.max_backoff_ms) { $ret $cslf.max_backoff_ms; }
+        $ret d;
+    }
+
+    $mtd: can_retry(attempt: uint32) -> bool {
+        $ret attempt < $cslf.max_tries;
+    }
+}
+
+$struct: TimedDecorator {
+    str    unit_name;
+    uint64 started_ns;
+    uint64 last_elapsed_ns;
+    uint64 total_calls;
+}
+
+$impl: TimedDecorator {
+    $fn: new(unit_name: str) -> TimedDecorator {
+        $ret TimedDecorator { unit_name: unit_name, started_ns: 0, last_elapsed_ns: 0, total_calls: 0 };
+    }
+
+    $mtd: start(now_ns: uint64) -> void {
+        $cslf.started_ns <- now_ns;
+    }
+
+    $mtd: stop(now_ns: uint64) -> uint64 {
+        $if (now_ns >= $cslf.started_ns) {
+            $cslf.last_elapsed_ns <- now_ns - $cslf.started_ns;
+        } $else {
+            $cslf.last_elapsed_ns <- 0;
+        }
+        $cslf.total_calls <- $cslf.total_calls + 1;
+        $ret $cslf.last_elapsed_ns;
+    }
+}
+
+$struct: _GenLruEntry {
+    uint64 key_hash;
+    int64  value;
+    uint64 last_used_seq;
+}
+
+$struct: MemoizeLru {
+    uint64               max_entries;
+    bool                 typed;
+    $list[_GenLruEntry]  entries;
+    uint64               hits;
+    uint64               misses;
+    uint64               seq_clock;
+}
+
+$impl: MemoizeLru {
+    $fn: new(max_entries: uint64, typed: bool) -> MemoizeLru {
+        $var: uint64 cap <- max_entries;
+        $if (cap == 0) { cap <- GEN_DEFAULT_LRU_CAP; }
+        $ret MemoizeLru {
+            max_entries: cap,
+            typed: typed,
+            entries: [],
+            hits: 0,
+            misses: 0,
+            seq_clock: 0
+        };
+    }
+
+    $mtd: lookup(key_hash: uint64) -> Option[int64] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key_hash == key_hash) {
+                $cslf.hits <- $cslf.hits + 1;
+                $cslf.seq_clock <- $cslf.seq_clock + 1;
+                $cslf.entries[i].last_used_seq <- $cslf.seq_clock;
+                $ret Option[int64]::Some($cslf.entries[i].value);
+            }
+            i <- i + 1;
+        }
+        $cslf.misses <- $cslf.misses + 1;
+        $ret Option[int64]::None;
+    }
+
+    $mtd: insert(key_hash: uint64, val: int64) -> void {
+        $cslf.seq_clock <- $cslf.seq_clock + 1;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].key_hash == key_hash) {
+                $cslf.entries[i].value <- val;
+                $cslf.entries[i].last_used_seq <- $cslf.seq_clock;
+                $ret;
+            }
+            i <- i + 1;
+        }
+        $if ($cslf.entries.len() >= $cslf.max_entries) {
+            $var: uint64 lru_idx <- 0;
+            $var: uint64 j <- 1;
+            $while (j < $cslf.entries.len()) {
+                $if ($cslf.entries[j].last_used_seq < $cslf.entries[lru_idx].last_used_seq) {
+                    lru_idx <- j;
+                }
+                j <- j + 1;
+            }
+            $cslf.entries[lru_idx] <- _GenLruEntry {
+                key_hash: key_hash,
+                value: val,
+                last_used_seq: $cslf.seq_clock
+            };
+            $ret;
+        }
+        $cslf.entries.push(_GenLruEntry {
+            key_hash: key_hash,
+            value: val,
+            last_used_seq: $cslf.seq_clock
+        });
+    }
+
+    $mtd: currsize() -> uint64 { $ret $cslf.entries.len(); }
+    $mtd: clear() -> void { $cslf.entries <- []; $cslf.hits <- 0; $cslf.misses <- 0; }
+}
+
+$struct: RateLimitDecorator {
+    uint32 ops_per_sec;
+    uint32 burst;
+    uint64 tokens;
+    uint64 last_refill_ns;
+}
+
+$impl: RateLimitDecorator {
+    $fn: new(ops_per_sec: uint32, burst: uint32) -> Result[RateLimitDecorator, DecoratorError] {
+        $if (ops_per_sec == 0 || burst == 0) {
+            $ret Result[RateLimitDecorator, DecoratorError]::Err(DecoratorError::ERR_DEC_INVALID_PARAM);
+        }
+        $ret Result[RateLimitDecorator, DecoratorError]::Ok(RateLimitDecorator {
+            ops_per_sec: ops_per_sec,
+            burst: burst,
+            tokens: burst as uint64,
+            last_refill_ns: 0
+        });
+    }
+
+    $mtd: try_acquire(now_ns: uint64) -> Result[bool, DecoratorError] {
+        $if (now_ns > $cslf.last_refill_ns && $cslf.last_refill_ns > 0) {
+            $var: uint64 elapsed_ns <- now_ns - $cslf.last_refill_ns;
+            $var: uint64 added <- (elapsed_ns * ($cslf.ops_per_sec as uint64)) / 1000000000;
+            $if (added > 0) {
+                $cslf.tokens <- $cslf.tokens + added;
+                $if ($cslf.tokens > ($cslf.burst as uint64)) {
+                    $cslf.tokens <- $cslf.burst as uint64;
+                }
+                $cslf.last_refill_ns <- now_ns;
+            }
+        } $elif ($cslf.last_refill_ns == 0) {
+            $cslf.last_refill_ns <- now_ns;
+        }
+        $if ($cslf.tokens == 0) {
+            $ret Result[bool, DecoratorError]::Err(DecoratorError::ERR_DEC_RATE_LIMITED);
+        }
+        $cslf.tokens <- $cslf.tokens - 1;
+        $ret Result[bool, DecoratorError]::Ok(true);
+    }
+}
+
+$struct: AuditTransitions {
+    str        stmac_name;
+    $list[str] transition_log;
+}
+
+$impl: AuditTransitions {
+    $fn: new(stmac_name: str) -> AuditTransitions {
+        $ret AuditTransitions { stmac_name: stmac_name, transition_log: [] };
+    }
+
+    $mtd: record(from_state: str, to_state: str) -> void {
+        $cslf.transition_log.push(from_state + " -> " + to_state);
+    }
+
+    $mtd: count() -> uint64 {
+        $ret $cslf.transition_log.len();
+    }
+}
+
+$fn: partial_apply(fn_name: str, bound_args: $list[str], call_args: $list[str]) -> Result[$list[str], FunctoolsError] {
+    $if (fn_name == "") {
+        $ret Result[$list[str], FunctoolsError]::Err(FunctoolsError::ERR_FUNC_BIND_FAILED);
+    }
+    $var: $list[str] merged <- [];
+    $var: uint64 ci <- 0;
+    $var: uint64 bi <- 0;
+    $while (bi < bound_args.len()) {
+        $if (bound_args[bi] == "_") {
+            $if (ci >= call_args.len()) {
+                $ret Result[$list[str], FunctoolsError]::Err(FunctoolsError::ERR_FUNC_BIND_FAILED);
+            }
+            merged.push(call_args[ci]);
+            ci <- ci + 1;
+        } $else {
+            merged.push(bound_args[bi]);
+        }
+        bi <- bi + 1;
+    }
+    $while (ci < call_args.len()) {
+        merged.push(call_args[ci]);
+        ci <- ci + 1;
+    }
+    $ret Result[$list[str], FunctoolsError]::Ok(merged);
+}
+
+$struct: _GenDispatchEntry {
+    uint64 type_hash;
+    str    handler_name;
+}
+
+$struct: SingleDispatchRegistry {
+    str                      fn_name;
+    str                      default_handler;
+    $list[_GenDispatchEntry] routes;
+}
+
+$impl: SingleDispatchRegistry {
+    $mtd: register(type_hash: uint64, handler: str) -> Result[void, FunctoolsError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.routes.len()) {
+            $if ($cslf.routes[i].type_hash == type_hash) {
+                $ret Result[void, FunctoolsError]::Err(FunctoolsError::ERR_FUNC_ENUM_CONSTRAINT);
+            }
+            i <- i + 1;
+        }
+        $cslf.routes.push(_GenDispatchEntry { type_hash: type_hash, handler_name: handler });
+        $ret Result[void, FunctoolsError]::Ok(void);
+    }
+
+    $mtd: dispatch(type_hash: uint64) -> str {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.routes.len()) {
+            $if ($cslf.routes[i].type_hash == type_hash) {
+                $ret $cslf.routes[i].handler_name;
+            }
+            i <- i + 1;
+        }
+        $ret $cslf.default_handler;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.routes.len();
+    }
+}
+
+$fn: singledispatch_registry(fn_name: str, default_handler: str) -> SingleDispatchRegistry {
+    $ret SingleDispatchRegistry {
+        fn_name: fn_name,
+        default_handler: default_handler,
+        routes: []
+    };
+}
+
+$struct: ExitStack {
+    $list[str] callbacks;
+    bool       closed;
+}
+
+$impl: ExitStack {
+    $fn: new() -> ExitStack {
+        $ret ExitStack { callbacks: [], closed: false };
+    }
+
+    $mtd: push_callback(cb_name: str) -> void {
+        $cslf.callbacks.push(cb_name);
+    }
+
+    $mtd: pop_all() -> $list[str] {
+        $var: $list[str] out <- [];
+        $var: uint64 i <- $cslf.callbacks.len();
+        $while (i > 0) {
+            i <- i - 1;
+            out.push($cslf.callbacks[i]);
+        }
+        $cslf.callbacks <- [];
+        $cslf.closed <- true;
+        $ret out;
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.callbacks.len();
+    }
+}
+
+$struct: WeakRefSlot {
+    uint64 target_id;
+    uint32 strong_refs;
+    bool   weakrefable;
+}
+
+$impl: WeakRefSlot {
+    $fn: new(target_id: uint64, strong_refs: uint32, weakrefable: bool) -> Result[WeakRefSlot, FunctoolsError] {
+        $if (!weakrefable) {
+            $ret Result[WeakRefSlot, FunctoolsError]::Err(FunctoolsError::ERR_FUNC_NOT_WEAKREFABLE);
+        }
+        $ret Result[WeakRefSlot, FunctoolsError]::Ok(WeakRefSlot {
+            target_id: target_id,
+            strong_refs: strong_refs,
+            weakrefable: true
+        });
+    }
+
+    $mtd: is_alive() -> bool {
+        $ret $cslf.strong_refs > 0;
+    }
+
+    $mtd: release_strong() -> void {
+        $if ($cslf.strong_refs > 0) {
+            $cslf.strong_refs <- $cslf.strong_refs - 1;
+        }
+    }
+
+    $mtd: upgrade() -> Result[uint64, FunctoolsError] {
+        $if ($cslf.strong_refs == 0) {
+            $ret Result[uint64, FunctoolsError]::Err(FunctoolsError::ERR_FUNC_DEAD_WEAKREF);
+        }
+        $ret Result[uint64, FunctoolsError]::Ok($cslf.target_id);
+    }
+}
+
+$struct: OperatorTable {
+    $list[str] op_names;
+}
+
+$impl: OperatorTable {
+    $fn: default_table() -> OperatorTable {
+        $ret OperatorTable {
+            op_names: ["op_add", "op_sub", "op_mul", "op_floordiv", "op_mod", "op_lt", "op_eq"]
+        };
+    }
+
+    $mtd: add_i64(a: int64, b: int64) -> int64 { $ret a + b; }
+    $mtd: sub_i64(a: int64, b: int64) -> int64 { $ret a - b; }
+    $mtd: mul_i64(a: int64, b: int64) -> int64 { $ret a * b; }
+    $mtd: lt_i64(a: int64, b: int64) -> bool { $ret a < b; }
+    $mtd: eq_i64(a: int64, b: int64) -> bool { $ret a == b; }
+    $mtd: op_count() -> uint64 { $ret $cslf.op_names.len(); }
+}
+
+$struct: BitFieldSpec {
+    uint8 bit_width;
+}
+
+$impl: BitFieldSpec {
+    $fn: new(width: uint8) -> BitFieldSpec {
+        $var: uint8 w <- width;
+        $if (w == 0 || w > 64) { w <- 64; }
+        $ret BitFieldSpec { bit_width: w };
+    }
+
+    $mtd: btest(val: uint64, pos: uint8) -> bool {
+        $if (pos >= $cslf.bit_width) { $ret false; }
+        $ret ((val >> (pos as uint64)) & 1) == 1;
+    }
+
+    $mtd: ibset(val: uint64, pos: uint8) -> uint64 {
+        $if (pos >= $cslf.bit_width) { $ret val; }
+        $ret val | (1 << (pos as uint64));
+    }
+
+    $mtd: ibclr(val: uint64, pos: uint8) -> uint64 {
+        $if (pos >= $cslf.bit_width) { $ret val; }
+        $ret val & ((1 << (pos as uint64)) ^ 18446744073709551615);
+    }
+
+    $mtd: ibits(val: uint64, pos: uint8, length: uint8) -> uint64 {
+        $if (length == 0 || pos >= $cslf.bit_width) { $ret 0; }
+        $var: uint64 mask <- 18446744073709551615;
+        $if (length < 64) {
+            mask <- (1 << (length as uint64)) - 1;
+        }
+        $ret (val >> (pos as uint64)) & mask;
+    }
+
+    $mtd: popcnt(val: uint64) -> uint32 {
+        $var: uint64 x <- val;
+        $var: uint32 c <- 0;
+        $while (x != 0) {
+            x <- x & (x - 1);
+            c <- c + 1;
+        }
+        $ret c;
+    }
+}
+
+$fn: generics_higher_order_decorators_smoke_test() -> bool {
+    $var: bool dec_ok <- false;
+    $match: dec_from_fn("Timed", true, true, false, false) {
+        Result[DecoratorSpec, DecoratorError]::Ok(d1) => {
+            $match: dec_from_pipeline("Ingest", "EX") {
+                Result[DecoratorSpec, DecoratorError]::Ok(d2) => {
+                    $match: dec_compose(d1, d2) {
+                        Result[$list[DecoratorSpec], DecoratorError]::Ok(chain) => {
+                            dec_ok <- chain.len() == 2;
+                        },
+                        Result[$list[DecoratorSpec], DecoratorError]::Err(_) => { dec_ok <- false; }
+                    }
+                },
+                Result[DecoratorSpec, DecoratorError]::Err(_) => { dec_ok <- false; }
+            }
+        },
+        Result[DecoratorSpec, DecoratorError]::Err(_) => { dec_ok <- false; }
+    }
+
+    $var: bool retry_ok <- false;
+    $match: RetryDecorator::new(3, 10, 100) {
+        Result[RetryDecorator, DecoratorError]::Ok(rp) => {
+            retry_ok <- rp.can_retry(2) && rp.delay_for_attempt(2) == 40;
+        },
+        Result[RetryDecorator, DecoratorError]::Err(_) => { retry_ok <- false; }
+    }
+
+    $var: TimedDecorator td <- TimedDecorator::new("ns");
+    td.start(100);
+    $var: uint64 elapsed <- td.stop(250);
+
+    $var: MemoizeLru lru <- MemoizeLru::new(2, false);
+    lru.insert(11, 100);
+    lru.insert(22, 200);
+    $var: bool lru_ok <- false;
+    $match: lru.lookup(11) {
+        Option[int64]::Some(v) => { lru_ok <- (v == 100); },
+        Option[int64]::None => { lru_ok <- false; }
+    }
+
+    $var: bool rl_ok <- false;
+    $match: RateLimitDecorator::new(1000, 1) {
+        Result[RateLimitDecorator, DecoratorError]::Ok(rl) => {
+            $match: rl.try_acquire(1000) {
+                Result[bool, DecoratorError]::Ok(ok1) => { rl_ok <- ok1; },
+                Result[bool, DecoratorError]::Err(_) => { rl_ok <- false; }
+            }
+        },
+        Result[RateLimitDecorator, DecoratorError]::Err(_) => { rl_ok <- false; }
+    }
+
+    $var: AuditTransitions aud <- AuditTransitions::new("test_fsm");
+    aud.record("IDLE", "ACTIVE");
+
+    $var: bool part_ok <- false;
+    $match: partial_apply("f", ["a", "_", "c"], ["b"]) {
+        Result[$list[str], FunctoolsError]::Ok(args) => {
+            part_ok <- args.len() == 3 && args[1] == "b";
+        },
+        Result[$list[str], FunctoolsError]::Err(_) => { part_ok <- false; }
+    }
+
+    $var: SingleDispatchRegistry sd <- singledispatch_registry("show", "show_any");
+    $var: Result[void, FunctoolsError] _r <- sd.register(42, "show_i64");
+    $var: ExitStack es <- ExitStack::new();
+    es.push_callback("first");
+    es.push_callback("second");
+    $var: $list[str] unwound <- es.pop_all();
+
+    $var: bool wr_ok <- false;
+    $match: WeakRefSlot::new(9, 1, true) {
+        Result[WeakRefSlot, FunctoolsError]::Ok(w) => {
+            wr_ok <- w.is_alive();
+        },
+        Result[WeakRefSlot, FunctoolsError]::Err(_) => { wr_ok <- false; }
+    }
+
+    $var: OperatorTable ops <- OperatorTable::default_table();
+    $var: BitFieldSpec bf <- BitFieldSpec::new(64);
+    $var: uint64 bits <- bf.ibset(0, 3);
+    bits <- bf.ibset(bits, 4);
+
+    $ret dec_ok && retry_ok && elapsed == 150 && lru_ok && rl_ok
+        && aud.count() == 1 && part_ok && sd.dispatch(42) == "show_i64"
+        && unwound.len() == 2 && unwound[0] == "second" && wr_ok
+        && ops.add_i64(3, 4) == 7 && bf.popcnt(bits) == 2 && bf.ibits(bits, 3, 2) == 3;
+}
+
+$export: $all;

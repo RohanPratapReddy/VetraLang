@@ -1,0 +1,538 @@
+$lang: 6;
+# ============================================================================
+# VETRA ELEMENTARY COMPARISON SORTS (algorithm/sort/elementary.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§16.1)
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS & GAP SCHEDULES
+# ============================================================================
+
+$enum: ShellGapKind : uint8 {
+    Shell     = 0,
+    Hibbard   = 1,
+    Knuth     = 2,
+    Sedgewick = 3,
+    Ciura     = 4,
+    Tokuda    = 5
+}
+
+$fn: _el_swap_i64(s: &mut $list[int64], i: uint64, j: uint64) -> void {
+    $if (i != j) {
+        $var: int64 tmp <- s[i];
+        s[i] <- s[j];
+        s[j] <- tmp;
+    }
+}
+
+$fn: _el_flip(s: &mut $list[int64], k: uint64) -> void {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- k;
+    $var: uint64 steps <- 0;
+    $while (lo < hi) {
+        _el_swap_i64(s, lo, hi);
+        lo <- lo + 1;
+        hi <- hi - 1;
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: _el_stooge_range(s: &mut $list[int64], lo: uint64, hi: uint64, steps: &mut uint64) -> void {
+    $if (lo >= hi) { $ret; }
+    $if (s[lo] > s[hi]) {
+        _el_swap_i64(s, lo, hi);
+    }
+    steps <- steps + 1;
+    $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    $var: uint64 span <- (hi - lo) + 1;
+    $if (span > 2) {
+        $var: uint64 t <- span / 3;
+        _el_stooge_range(s, lo, hi - t, &mut steps);
+        _el_stooge_range(s, lo + t, hi, &mut steps);
+        _el_stooge_range(s, lo, hi - t, &mut steps);
+    }
+}
+
+$fn: _el_gap_insertion(s: &mut $list[int64], gap: uint64, steps: &mut uint64) -> void {
+    $var: uint64 n <- s.len();
+    $var: uint64 i <- gap;
+    $while (i < n) {
+        $var: int64 tmp <- s[i];
+        $var: uint64 j <- i;
+        $while (j >= gap && s[j - gap] > tmp) {
+            s[j] <- s[j - gap];
+            j <- j - gap;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        s[j] <- tmp;
+        i <- i + 1;
+    }
+}
+
+# ============================================================================
+# SECTION 2: §16.1 ELEMENTARY SORTING ALGORITHMS
+# ============================================================================
+
+$fn: bubble_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 bound <- n;
+    $var: uint64 steps <- 0;
+    $while (bound > 1) {
+        $var: uint64 last_swap <- 0;
+        $var: uint64 i <- 1;
+        $while (i < bound) {
+            $if (s[i - 1] > s[i]) {
+                _el_swap_i64(s, i - 1, i);
+                last_swap <- i;
+            }
+            i <- i + 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        bound <- last_swap;
+    }
+}
+
+$fn: cocktail_shaker_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n - 1;
+    $var: uint64 steps <- 0;
+    $while (lo < hi) {
+        $var: uint64 new_hi <- lo;
+        $var: uint64 i <- lo;
+        $while (i < hi) {
+            $if (s[i] > s[i + 1]) {
+                _el_swap_i64(s, i, i + 1);
+                new_hi <- i;
+            }
+            i <- i + 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        hi <- new_hi;
+        $if (lo >= hi) { $break; }
+
+        $var: uint64 new_lo <- hi;
+        $var: uint64 j <- hi;
+        $while (j > lo) {
+            $if (s[j - 1] > s[j]) {
+                _el_swap_i64(s, j - 1, j);
+                new_lo <- j;
+            }
+            j <- j - 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        lo <- new_lo;
+    }
+}
+
+$fn: comb_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 gap <- n;
+    $var: bool swapped <- true;
+    $var: uint64 steps <- 0;
+    $while (gap > 1 || swapped) {
+        gap <- (gap * 10) / 13;
+        $if (gap < 1) { gap <- 1; }
+        $if (gap == 9 || gap == 10) { gap <- 11; }
+        swapped <- false;
+        $var: uint64 i <- 0;
+        $while (i + gap < n) {
+            $if (s[i] > s[i + gap]) {
+                _el_swap_i64(s, i, i + gap);
+                swapped <- true;
+            }
+            i <- i + 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+    }
+}
+
+$fn: insertion_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 i <- 1;
+    $var: uint64 steps <- 0;
+    $while (i < n) {
+        $var: int64 key <- s[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && s[j - 1] > key) {
+            s[j] <- s[j - 1];
+            j <- j - 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        s[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: binary_insertion_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 i <- 1;
+    $var: uint64 steps <- 0;
+    $while (i < n) {
+        $var: int64 key <- s[i];
+        $var: uint64 lo <- 0;
+        $var: uint64 hi <- i;
+        $while (lo < hi) {
+            $var: uint64 mid <- lo + ((hi - lo) >> 1);
+            $if (s[mid] <= key) {
+                lo <- mid + 1;
+            } $else {
+                hi <- mid;
+            }
+        }
+        $var: uint64 j <- i;
+        $while (j > lo) {
+            s[j] <- s[j - 1];
+            j <- j - 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        s[lo] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: selection_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 i <- 0;
+    $var: uint64 steps <- 0;
+    $while (i + 1 < n) {
+        $var: uint64 min_idx <- i;
+        $var: uint64 j <- i + 1;
+        $while (j < n) {
+            $if (s[j] < s[min_idx]) { min_idx <- j; }
+            j <- j + 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        _el_swap_i64(s, i, min_idx);
+        i <- i + 1;
+    }
+}
+
+$fn: double_selection_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- n - 1;
+    $var: uint64 steps <- 0;
+    $while (lo < hi) {
+        $var: uint64 min_idx <- lo;
+        $var: uint64 max_idx <- lo;
+        $var: uint64 i <- lo + 1;
+        $while (i <= hi) {
+            $if (s[i] < s[min_idx]) { min_idx <- i; }
+            $if (s[i] > s[max_idx]) { max_idx <- i; }
+            i <- i + 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        _el_swap_i64(s, lo, min_idx);
+        $if (max_idx == lo) { max_idx <- min_idx; }
+        _el_swap_i64(s, hi, max_idx);
+        lo <- lo + 1;
+        hi <- hi - 1;
+    }
+}
+
+$fn: gnome_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 pos <- 0;
+    $var: uint64 steps <- 0;
+    $while (pos < n) {
+        $if (pos == 0 || s[pos] >= s[pos - 1]) {
+            pos <- pos + 1;
+        } $else {
+            _el_swap_i64(s, pos, pos - 1);
+            pos <- pos - 1;
+        }
+        steps <- steps + 1;
+        $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+}
+
+$fn: odd_even_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: bool sorted <- false;
+    $var: uint64 steps <- 0;
+    $while (!sorted) {
+        sorted <- true;
+        $var: uint64 i <- 1;
+        $while (i + 1 < n) {
+            $if (s[i] > s[i + 1]) {
+                _el_swap_i64(s, i, i + 1);
+                sorted <- false;
+            }
+            i <- i + 2;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        $var: uint64 j <- 0;
+        $while (j + 1 < n) {
+            $if (s[j] > s[j + 1]) {
+                _el_swap_i64(s, j, j + 1);
+                sorted <- false;
+            }
+            j <- j + 2;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+    }
+}
+
+$fn: stooge_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 steps <- 0;
+    _el_stooge_range(s, 0, n - 1, &mut steps);
+}
+
+$fn: cycle_sort_writes_i64(s: &mut $list[int64]) -> uint64 {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret 0; }
+    $var: uint64 writes <- 0;
+    $var: uint64 steps <- 0;
+    $var: uint64 cs <- 0;
+    $while (cs + 1 < n) {
+        $var: int64 item <- s[cs];
+        $var: uint64 pos <- cs;
+        $var: uint64 i <- cs + 1;
+        $while (i < n) {
+            $if (s[i] < item) { pos <- pos + 1; }
+            i <- i + 1;
+            steps <- steps + 1;
+            $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        $if (pos != cs) {
+            $while (item == s[pos]) {
+                pos <- pos + 1;
+            }
+            $var: int64 tmp1 <- s[pos];
+            s[pos] <- item;
+            item <- tmp1;
+            writes <- writes + 1;
+
+            $while (pos != cs) {
+                pos <- cs;
+                $var: uint64 j <- cs + 1;
+                $while (j < n) {
+                    $if (s[j] < item) { pos <- pos + 1; }
+                    j <- j + 1;
+                    steps <- steps + 1;
+                    $if ((steps % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+                }
+                $while (item == s[pos]) {
+                    pos <- pos + 1;
+                }
+                $if (item != s[pos]) {
+                    $var: int64 tmp2 <- s[pos];
+                    s[pos] <- item;
+                    item <- tmp2;
+                    writes <- writes + 1;
+                }
+            }
+        }
+        cs <- cs + 1;
+    }
+    $ret writes;
+}
+
+$fn: cycle_sort_i64(s: &mut $list[int64]) -> void {
+    cycle_sort_writes_i64(s);
+}
+
+$fn: pancake_sort_i64(s: &mut $list[int64]) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: uint64 curr_size <- n;
+    $while (curr_size > 1) {
+        $var: uint64 mi <- 0;
+        $var: uint64 i <- 1;
+        $while (i < curr_size) {
+            $if (s[i] > s[mi]) { mi <- i; }
+            i <- i + 1;
+        }
+        $if (mi != curr_size - 1) {
+            $if (mi > 0) {
+                _el_flip(s, mi);
+            }
+            _el_flip(s, curr_size - 1);
+        }
+        curr_size <- curr_size - 1;
+    }
+}
+
+$fn: shell_sort_with_schedule_i64(s: &mut $list[int64], kind: ShellGapKind) -> void {
+    $var: uint64 n <- s.len();
+    $if (n < 2) { $ret; }
+    $var: $list[uint64] gaps <- [];
+    $match: kind {
+        ShellGapKind::Shell => {
+            $var: uint64 g <- n >> 1;
+            $while (g >= 1) {
+                gaps.push(g);
+                g <- g >> 1;
+            }
+        },
+        ShellGapKind::Hibbard => {
+            $var: $list[uint64] asc_h <- [];
+            $var: uint64 g <- 1;
+            $while (g < n) {
+                asc_h.push(g);
+                g <- (g << 1) + 1;
+            }
+            $var: uint64 idx <- asc_h.len();
+            $while (idx > 0) {
+                idx <- idx - 1;
+                gaps.push(asc_h[idx]);
+            }
+        },
+        ShellGapKind::Knuth => {
+            $var: $list[uint64] asc_k <- [];
+            $var: uint64 g <- 1;
+            $while (g < n) {
+                asc_k.push(g);
+                g <- (g * 3) + 1;
+            }
+            $var: uint64 idx <- asc_k.len();
+            $while (idx > 0) {
+                idx <- idx - 1;
+                gaps.push(asc_k[idx]);
+            }
+        },
+        ShellGapKind::Sedgewick => {
+            $var: $list[uint64] asc_s <- [1];
+            $var: uint64 k <- 1;
+            $while (true) {
+                $var: uint64 p4 <- 1 << (2 * k);
+                $var: uint64 p2 <- 1 << (k - 1);
+                $var: uint64 g <- p4 + (3 * p2) + 1;
+                $if (g >= n) { $break; }
+                asc_s.push(g);
+                k <- k + 1;
+            }
+            $var: uint64 idx <- asc_s.len();
+            $while (idx > 0) {
+                idx <- idx - 1;
+                gaps.push(asc_s[idx]);
+            }
+        },
+        ShellGapKind::Tokuda => {
+            $var: $list[uint64] asc_t <- [];
+            $var: uint64 num <- 1;
+            $var: uint64 k <- 1;
+            $while (num < n) {
+                asc_t.push(num);
+                num <- ((num * 9) + 4) / 4;
+                $if (num <= asc_t[k - 1]) { num <- asc_t[k - 1] + 1; }
+                k <- k + 1;
+            }
+            $var: uint64 idx <- asc_t.len();
+            $while (idx > 0) {
+                idx <- idx - 1;
+                gaps.push(asc_t[idx]);
+            }
+        },
+        ShellGapKind::Ciura => {
+            $var: $list[uint64] base <- [1, 4, 10, 23, 57, 132, 301, 701, 1750];
+            $var: $list[uint64] asc_c <- [];
+            $var: uint64 i <- 0;
+            $while (i < base.len() && base[i] < n) {
+                asc_c.push(base[i]);
+                i <- i + 1;
+            }
+            $var: uint64 ext <- 1750;
+            $while (true) {
+                ext <- (ext * 9) / 4;
+                $if (ext >= n) { $break; }
+                asc_c.push(ext);
+            }
+            $var: uint64 idx <- asc_c.len();
+            $while (idx > 0) {
+                idx <- idx - 1;
+                gaps.push(asc_c[idx]);
+            }
+        }
+    }
+
+    $var: uint64 steps <- 0;
+    $var: uint64 gi <- 0;
+    $while (gi < gaps.len()) {
+        _el_gap_insertion(s, gaps[gi], &mut steps);
+        gi <- gi + 1;
+    }
+}
+
+$fn: shellsort_i64(s: &mut $list[int64]) -> void {
+    shell_sort_with_schedule_i64(s, ShellGapKind::Ciura);
+}
+
+# ============================================================================
+# SECTION 3: SMOKE TEST
+# ============================================================================
+
+$fn: _el_is_sorted(s: &$list[int64]) -> bool {
+    $var: uint64 i <- 1;
+    $while (i < s.len()) {
+        $if (s[i - 1] > s[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: sort_elementary_smoke_test() -> bool {
+    $var: $list[int64] base <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a1 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a2 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a3 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a4 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a5 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a6 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a7 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a8 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a9 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a10 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a11 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a12 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+    $var: $list[int64] a13 <- [9, -3, 4, 4, 0, 12, 1, -8, 5, 2];
+
+    bubble_sort_i64(&mut a1);
+    cocktail_shaker_sort_i64(&mut a2);
+    comb_sort_i64(&mut a3);
+    insertion_sort_i64(&mut a4);
+    binary_insertion_sort_i64(&mut a5);
+    selection_sort_i64(&mut a6);
+    double_selection_sort_i64(&mut a7);
+    gnome_sort_i64(&mut a8);
+    odd_even_sort_i64(&mut a9);
+    stooge_sort_i64(&mut a10);
+    cycle_sort_i64(&mut a11);
+    pancake_sort_i64(&mut a12);
+    shellsort_i64(&mut a13);
+
+    $ret (base.len() == 10)
+        && _el_is_sorted(&a1) && _el_is_sorted(&a2) && _el_is_sorted(&a3)
+        && _el_is_sorted(&a4) && _el_is_sorted(&a5) && _el_is_sorted(&a6)
+        && _el_is_sorted(&a7) && _el_is_sorted(&a8) && _el_is_sorted(&a9)
+        && _el_is_sorted(&a10) && _el_is_sorted(&a11) && _el_is_sorted(&a12)
+        && _el_is_sorted(&a13);
+}
+
+$export: $all;

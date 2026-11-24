@@ -1,0 +1,1127 @@
+$lang: 6;
+# ============================================================================
+# VETRA NUMBER THEORY & MODULAR ALGORITHMS (math_nt/number_theory.vtra)
+# Spec: docs/std/core/std-algorithms-library.md (§20, §42)
+# Pure Vetra $lang: 6 | Imports: ../core | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL HELPERS
+# ============================================================================
+
+$fn: _nt_abs_i64_to_u64(x: int64) -> uint64 {
+    $if (x < 0) {
+        $ret (0 as uint64) - (x as uint64);
+    }
+    $ret x as uint64;
+}
+
+$fn: _nt_isqrt_u64(n: uint64) -> uint64 {
+    $if (n <= 1) { $ret n; }
+    $var: uint64 x <- n;
+    $var: uint64 y <- (x + (n / x)) >> 1;
+    $while (y < x) {
+        x <- y;
+        y <- (x + (n / x)) >> 1;
+    }
+    $ret x;
+}
+
+$fn: _nt_norm_mod_i64(a: int64, m: int64) -> int64 {
+    $var: int64 r <- a % m;
+    $if (r < 0) { r <- r + m; }
+    $ret r;
+}
+
+$fn: _nt_sort_u64(arr: &mut $list[uint64]) -> void {
+    $var: uint64 n <- arr.len();
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: uint64 key <- arr[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && arr[j - 1] > key) {
+            arr[j] <- arr[j - 1];
+            j <- j - 1;
+        }
+        arr[j] <- key;
+        i <- i + 1;
+    }
+}
+
+$fn: _nt_mul_mod_i64(a: int64, b: int64, m: int64) -> int64 {
+    $var: uint64 ua <- _nt_norm_mod_i64(a, m) as uint64;
+    $var: uint64 ub <- _nt_norm_mod_i64(b, m) as uint64;
+    $var: uint64 um <- m as uint64;
+    $ret mod_mul_u128_safe(ua, ub, um) as int64;
+}
+
+$struct: _BsgsSlot {
+    uint64 key;
+    uint64 val;
+    bool   occupied;
+}
+
+$fn: _nt_hash_u64(x: uint64) -> uint64 {
+    $var: uint64 z <- x + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >> 31);
+}
+
+$fn: _nt_rho_split(n: uint64, seed: uint64) -> uint64 {
+    $if ((n & 1) == 0) { $ret 2; }
+    $var: uint64 c <- (seed % (n - 1)) + 1;
+    $var: uint64 y <- (seed % (n - 1)) + 1;
+    $var: uint64 m <- 128;
+    $var: uint64 g <- 1;
+    $var: uint64 r <- 1;
+    $var: uint64 q <- 1;
+    $var: uint64 x <- y;
+    $var: uint64 ys <- y;
+    $var: uint64 iters <- 0;
+
+    $while (g == 1) {
+        x <- y;
+        $var: uint64 i <- 0;
+        $while (i < r) {
+            y <- (mod_mul_u128_safe(y, y, n) + c) % n;
+            i <- i + 1;
+        }
+        $var: uint64 k <- 0;
+        $while (k < r && g == 1) {
+            ys <- y;
+            $var: uint64 lim <- r - k;
+            $if (m < lim) { lim <- m; }
+            $var: uint64 j <- 0;
+            $while (j < lim) {
+                y <- (mod_mul_u128_safe(y, y, n) + c) % n;
+                $var: uint64 diff <- 0;
+                $if (x >= y) { diff <- x - y; } $else { diff <- y - x; }
+                q <- mod_mul_u128_safe(q, diff, n);
+                j <- j + 1;
+                iters <- iters + 1;
+                $if ((iters % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+            g <- nt_gcd_u64(q, n);
+            k <- k + m;
+        }
+        r <- r << 1;
+        $if (r > 0x10000000) { $break; }
+    }
+
+    $if (g == n) {
+        $while (true) {
+            ys <- (mod_mul_u128_safe(ys, ys, n) + c) % n;
+            $var: uint64 diff2 <- 0;
+            $if (x >= ys) { diff2 <- x - ys; } $else { diff2 <- ys - x; }
+            g <- nt_gcd_u64(diff2, n);
+            $if (g > 1) { $break; }
+        }
+    }
+    $ret g;
+}
+
+# ============================================================================
+# SECTION 2: RESULT & SIEVE TYPES
+# ============================================================================
+
+$struct: ExtendedGcdResult {
+    int64 gcd;
+    int64 x;
+    int64 y;
+}
+
+$impl: ExtendedGcdResult {
+    $fn: new(g: int64, x_val: int64, y_val: int64) -> ExtendedGcdResult {
+        $ret ExtendedGcdResult { gcd: g, x: x_val, y: y_val };
+    }
+
+    $mtd: verify(a: int64, b: int64) -> bool {
+        $ret (a * $cslf.x + b * $cslf.y) == $cslf.gcd;
+    }
+}
+
+$struct: PrimeSieve {
+    uint64        limit;
+    $list[bool]   is_prime_flags;
+    $list[uint64] primes;
+    $list[uint64] spf;
+}
+
+$impl: PrimeSieve {
+    $fn: new(limit_val: uint64) -> PrimeSieve {
+        $var: $list[bool] flags <- [];
+        $var: $list[uint64] spf_arr <- [];
+        $var: $list[uint64] pr <- [];
+        $var: uint64 i <- 0;
+        $while (i <= limit_val) {
+            flags.push(i >= 2);
+            spf_arr.push(0);
+            i <- i + 1;
+            $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+        }
+        $if (limit_val >= 2) {
+            $var: uint64 n <- 2;
+            $while (n <= limit_val) {
+                $if (spf_arr[n] == 0) {
+                    spf_arr[n] <- n;
+                    pr.push(n);
+                }
+                $var: uint64 idx <- 0;
+                $while (idx < pr.len()) {
+                    $var: uint64 p <- pr[idx];
+                    $if (p > spf_arr[n] || n > (limit_val / p)) { $break; }
+                    $var: uint64 comp <- n * p;
+                    spf_arr[comp] <- p;
+                    flags[comp] <- false;
+                    idx <- idx + 1;
+                }
+                n <- n + 1;
+                $if ((n % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+        }
+        $ret PrimeSieve {
+            limit: limit_val,
+            is_prime_flags: flags,
+            primes: pr,
+            spf: spf_arr
+        };
+    }
+
+    $mtd: limit_val() -> uint64 {
+        $ret $cslf.limit;
+    }
+
+    $mtd: is_prime(n: uint64) -> bool {
+        $if (n <= $cslf.limit) {
+            $ret $cslf.is_prime_flags[n];
+        }
+        $ret miller_rabin_is_prime(n);
+    }
+
+    $mtd: count_primes() -> uint64 {
+        $ret $cslf.primes.len();
+    }
+
+    $mtd: get_primes() -> $list[uint64] {
+        $var: $list[uint64] out <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.primes.len()) {
+            out.push($cslf.primes[i]);
+            i <- i + 1;
+        }
+        $ret out;
+    }
+
+    $mtd: nth_prime(idx: uint64) -> Option[uint64] {
+        $if (idx >= $cslf.primes.len()) {
+            $ret Option[uint64]::None;
+        }
+        $ret Option[uint64]::Some($cslf.primes[idx]);
+    }
+
+    $mtd: factorize(n: uint64) -> $list[uint64] {
+        $if (n <= 1) { $ret []; }
+        $if (n <= $cslf.limit) {
+            $var: $list[uint64] facs <- [];
+            $var: uint64 rem <- n;
+            $while (rem > 1) {
+                $var: uint64 p <- $cslf.spf[rem];
+                $if (p == 0) { p <- rem; }
+                facs.push(p);
+                rem <- rem / p;
+            }
+            $ret facs;
+        }
+        $ret pollard_rho_factor(n);
+    }
+}
+
+# ============================================================================
+# SECTION 3: GCD, LCM, MIDPOINT & EXTENDED EUCLIDEAN ALGORITHMS
+# ============================================================================
+
+$fn: nt_gcd_u64(a: uint64, b: uint64) -> uint64 {
+    $if (a == 0) { $ret b; }
+    $if (b == 0) { $ret a; }
+    $var: uint64 ua <- a;
+    $var: uint64 ub <- b;
+    $var: uint32 shift <- 0;
+    $while (((ua | ub) & 1) == 0) {
+        ua <- ua >> 1;
+        ub <- ub >> 1;
+        shift <- shift + 1;
+    }
+    $while ((ua & 1) == 0) {
+        ua <- ua >> 1;
+    }
+    $while (ub != 0) {
+        $while ((ub & 1) == 0) {
+            ub <- ub >> 1;
+        }
+        $if (ua > ub) {
+            $var: uint64 tmp <- ua;
+            ua <- ub;
+            ub <- tmp;
+        }
+        ub <- ub - ua;
+    }
+    $ret ua << shift;
+}
+
+$fn: nt_lcm_u64(a: uint64, b: uint64) -> uint64 {
+    $if (a == 0 || b == 0) { $ret 0; }
+    $var: uint64 g <- nt_gcd_u64(a, b);
+    $ret (a / g) * b;
+}
+
+$fn: nt_gcd_i64(a: int64, b: int64) -> int64 {
+    $var: uint64 g <- nt_gcd_u64(_nt_abs_i64_to_u64(a), _nt_abs_i64_to_u64(b));
+    $ret g as int64;
+}
+
+$fn: nt_lcm_i64(a: int64, b: int64) -> int64 {
+    $if (a == 0 || b == 0) { $ret 0; }
+    $var: uint64 ua <- _nt_abs_i64_to_u64(a);
+    $var: uint64 ub <- _nt_abs_i64_to_u64(b);
+    $var: uint64 g <- nt_gcd_u64(ua, ub);
+    $ret ((ua / g) * ub) as int64;
+}
+
+$fn: checked_lcm_u64(a: uint64, b: uint64) -> Result[uint64, AlgoError] {
+    $if (a == 0 || b == 0) {
+        $ret Result[uint64, AlgoError]::Ok(0);
+    }
+    $var: uint64 g <- nt_gcd_u64(a, b);
+    $var: uint64 reduced <- a / g;
+    $if (reduced > (0xFFFFFFFFFFFFFFFF / b)) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+    }
+    $ret Result[uint64, AlgoError]::Ok(reduced * b);
+}
+
+$fn: midpoint_i64(a: int64, b: int64) -> int64 {
+    $var: uint64 ua <- a as uint64;
+    $var: uint64 ub <- b as uint64;
+    $if (a > b) {
+        $var: uint64 diff <- ua - ub;
+        $ret (ua - (diff >> 1)) as int64;
+    }
+    $var: uint64 diff2 <- ub - ua;
+    $ret (ua + (diff2 >> 1)) as int64;
+}
+
+$fn: midpoint_u64(a: uint64, b: uint64) -> uint64 {
+    $if (a > b) {
+        $ret a - ((a - b) >> 1);
+    }
+    $ret a + ((b - a) >> 1);
+}
+
+$fn: midpoint_f64(a: float64, b: float64) -> float64 {
+    $if (a != a || b != b) { $ret a + b; }
+    $if (a == b) { $ret a; }
+    $var: float64 aa <- algo_abs_f64(a);
+    $var: float64 ab <- algo_abs_f64(b);
+    $if (aa <= 1.0e300 && ab <= 1.0e300) {
+        $ret 0.5 * (a + b);
+    }
+    $ret 0.5 * a + 0.5 * b;
+}
+
+$fn: extended_gcd_i64(a: int64, b: int64) -> ExtendedGcdResult {
+    $var: int64 old_r <- a;
+    $var: int64 r <- b;
+    $var: int64 old_s <- 1;
+    $var: int64 s <- 0;
+    $var: int64 old_t <- 0;
+    $var: int64 t <- 1;
+    $while (r != 0) {
+        $var: int64 q <- old_r / r;
+        $var: int64 next_r <- old_r - q * r;
+        old_r <- r;
+        r <- next_r;
+        $var: int64 next_s <- old_s - q * s;
+        old_s <- s;
+        s <- next_s;
+        $var: int64 next_t <- old_t - q * t;
+        old_t <- t;
+        t <- next_t;
+    }
+    $if (old_r < 0) {
+        old_r <- -old_r;
+        old_s <- -old_s;
+        old_t <- -old_t;
+    }
+    $ret ExtendedGcdResult { gcd: old_r, x: old_s, y: old_t };
+}
+
+$fn: mod_inverse_i64(a: int64, m: int64) -> Result[int64, AlgoError] {
+    $if (m <= 0) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (m == 1) {
+        $ret Result[int64, AlgoError]::Ok(0);
+    }
+    $var: ExtendedGcdResult eg <- extended_gcd_i64(_nt_norm_mod_i64(a, m), m);
+    $if (eg.gcd != 1) {
+        $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $ret Result[int64, AlgoError]::Ok(_nt_norm_mod_i64(eg.x, m));
+}
+
+$fn: crt_solve_pair(r1: int64, m1: int64, r2: int64, m2: int64) -> Result[(int64, int64), AlgoError] {
+    $if (m1 <= 0 || m2 <= 0) {
+        $ret Result[(int64, int64), AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 a1 <- _nt_norm_mod_i64(r1, m1);
+    $var: int64 a2 <- _nt_norm_mod_i64(r2, m2);
+    $var: ExtendedGcdResult eg <- extended_gcd_i64(m1, m2);
+    $var: int64 g <- eg.gcd;
+    $var: int64 diff <- a2 - a1;
+    $if ((diff % g) != 0) {
+        $ret Result[(int64, int64), AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 m1_g <- m1 / g;
+    $var: int64 m2_g <- m2 / g;
+    $var: uint64 um1_g <- m1_g as uint64;
+    $var: uint64 um2 <- m2 as uint64;
+    $if (um1_g > (0x7FFFFFFFFFFFFFFF / um2)) {
+        $ret Result[(int64, int64), AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
+    }
+    $var: int64 lcm_m <- (um1_g * um2) as int64;
+    $var: int64 step <- _nt_mul_mod_i64(diff / g, eg.x, m2_g);
+    $var: int64 offset <- _nt_mul_mod_i64(step, m1, lcm_m);
+    $var: int64 x <- (((a1 as uint128) + (offset as uint128)) % (lcm_m as uint128)) as int64;
+    $ret Result[(int64, int64), AlgoError]::Ok((x, lcm_m));
+}
+
+$fn: crt_solve_system(rems: &$list[int64], mods: &$list[int64]) -> Result[(int64, int64), AlgoError] {
+    $if (rems.len() != mods.len()) {
+        $ret Result[(int64, int64), AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+    $if (rems.len() == 0) {
+        $ret Result[(int64, int64), AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (mods[0] <= 0) {
+        $ret Result[(int64, int64), AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: int64 cur_r <- _nt_norm_mod_i64(rems[0], mods[0]);
+    $var: int64 cur_m <- mods[0];
+    $var: uint64 i <- 1;
+    $while (i < rems.len()) {
+        $match: crt_solve_pair(cur_r, cur_m, rems[i], mods[i]) {
+            Result[(int64, int64), AlgoError]::Err(e) => {
+                $ret Result[(int64, int64), AlgoError]::Err(e);
+            },
+            Result[(int64, int64), AlgoError]::Ok(sol) => {
+                cur_r <- sol.0;
+                cur_m <- sol.1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret Result[(int64, int64), AlgoError]::Ok((cur_r, cur_m));
+}
+
+# ============================================================================
+# SECTION 4: MODULAR ARITHMETIC, SIEVES, PRIMALITY & FACTORIZATION
+# ============================================================================
+
+$fn: mod_mul_u128_safe(a: uint64, b: uint64, m: uint64) -> uint64 {
+    $if (m == 0) { $ret 0; }
+    $var: uint128 prod <- (a as uint128) * (b as uint128);
+    $var: uint128 rem <- prod % (m as uint128);
+    $ret rem as uint64;
+}
+
+$fn: mod_pow_u64(base: uint64, exp: uint64, mod_val: uint64) -> uint64 {
+    $if (mod_val == 0 || mod_val == 1) { $ret 0; }
+    $var: uint64 res <- 1;
+    $var: uint64 b <- base % mod_val;
+    $var: uint64 e <- exp;
+    $while (e > 0) {
+        $if ((e & 1) != 0) {
+            res <- mod_mul_u128_safe(res, b, mod_val);
+        }
+        b <- mod_mul_u128_safe(b, b, mod_val);
+        e <- e >> 1;
+    }
+    $ret res;
+}
+
+$fn: sieve_eratosthenes(limit: uint64) -> $list[uint64] {
+    $if (limit < 2) { $ret []; }
+    $var: $list[bool] composite <- [];
+    $var: uint64 i <- 0;
+    $while (i <= limit) {
+        composite.push(i < 2);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: uint64 root <- _nt_isqrt_u64(limit);
+    $var: uint64 p <- 2;
+    $while (p <= root) {
+        $if (!composite[p]) {
+            $var: uint64 m <- p * p;
+            $while (m <= limit) {
+                composite[m] <- true;
+                m <- m + p;
+                $if ((m % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+            }
+        }
+        p <- p + 1;
+    }
+    $var: $list[uint64] primes <- [];
+    $var: uint64 k <- 2;
+    $while (k <= limit) {
+        $if (!composite[k]) {
+            primes.push(k);
+        }
+        k <- k + 1;
+    }
+    $ret primes;
+}
+
+$fn: segmented_sieve(lo: uint64, hi: uint64) -> Result[$list[uint64], AlgoError] {
+    $if (lo > hi) {
+        $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
+    }
+    $if (hi < 2) {
+        $ret Result[$list[uint64], AlgoError]::Ok([]);
+    }
+    $var: uint64 start <- lo;
+    $if (start < 2) { start <- 2; }
+    $var: uint64 root <- _nt_isqrt_u64(hi);
+    $var: $list[uint64] base_primes <- sieve_eratosthenes(root);
+    $var: $list[uint64] out <- [];
+    $var: uint64 seg_size <- 32768;
+    $var: uint64 low <- start;
+
+    $while (low <= hi) {
+        $var: uint64 high <- low + seg_size - 1;
+        $if (high > hi || high < low) { high <- hi; }
+        $var: uint64 span <- (high - low) + 1;
+        $var: $list[bool] mark <- [];
+        $var: uint64 z <- 0;
+        $while (z < span) {
+            mark.push(true);
+            z <- z + 1;
+        }
+        $var: uint64 pi <- 0;
+        $while (pi < base_primes.len()) {
+            $var: uint64 p <- base_primes[pi];
+            $var: uint64 first <- ((low + p - 1) / p) * p;
+            $if (first < p * p) { first <- p * p; }
+            $var: uint64 m <- first;
+            $while (m <= high) {
+                mark[m - low] <- false;
+                $if ((high - m) < p) { $break; }
+                m <- m + p;
+            }
+            pi <- pi + 1;
+        }
+        $var: uint64 idx <- 0;
+        $while (idx < span) {
+            $if (mark[idx]) {
+                out.push(low + idx);
+            }
+            idx <- idx + 1;
+        }
+        $if (high == hi) { $break; }
+        low <- high + 1;
+        $yield;
+    }
+    $ret Result[$list[uint64], AlgoError]::Ok(out);
+}
+
+$fn: linear_euler_sieve(limit: uint64) -> $list[uint64] {
+    $if (limit < 2) { $ret []; }
+    $var: $list[uint64] spf <- [];
+    $var: uint64 i <- 0;
+    $while (i <= limit) {
+        spf.push(0);
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $var: $list[uint64] primes <- [];
+    $var: uint64 n <- 2;
+    $while (n <= limit) {
+        $if (spf[n] == 0) {
+            spf[n] <- n;
+            primes.push(n);
+        }
+        $var: uint64 j <- 0;
+        $while (j < primes.len()) {
+            $var: uint64 p <- primes[j];
+            $if (p > spf[n] || n > (limit / p)) { $break; }
+            spf[n * p] <- p;
+            j <- j + 1;
+        }
+        n <- n + 1;
+        $if ((n % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret primes;
+}
+
+$fn: miller_rabin_is_prime(n: uint64) -> bool {
+    $if (n < 2) { $ret false; }
+    $var: $list[uint64] small_p <- [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    $var: uint64 si <- 0;
+    $while (si < small_p.len()) {
+        $var: uint64 p <- small_p[si];
+        $if (n == p) { $ret true; }
+        $if ((n % p) == 0) { $ret false; }
+        si <- si + 1;
+    }
+    $if (n < 41 * 41) { $ret true; }
+
+    $var: uint64 d <- n - 1;
+    $var: uint32 s <- 0;
+    $while ((d & 1) == 0) {
+        d <- d >> 1;
+        s <- s + 1;
+    }
+    # Deterministic Sinclair 2011 7-witness base set valid for all uint64
+    $var: $list[uint64] witnesses <- [2, 325, 9375, 28178, 450775, 9780504, 1795265022];
+    $var: uint64 wi <- 0;
+    $while (wi < witnesses.len()) {
+        $var: uint64 a <- witnesses[wi] % n;
+        $if (a != 0) {
+            $var: uint64 x <- mod_pow_u64(a, d, n);
+            $if (x != 1 && x != (n - 1)) {
+                $var: bool passed <- false;
+                $var: uint32 r <- 1;
+                $while (r < s) {
+                    x <- mod_mul_u128_safe(x, x, n);
+                    $if (x == (n - 1)) {
+                        passed <- true;
+                        $break;
+                    }
+                    r <- r + 1;
+                }
+                $if (!passed) { $ret false; }
+            }
+        }
+        wi <- wi + 1;
+    }
+    $ret true;
+}
+
+$fn: pollard_rho_factor(n: uint64) -> $list[uint64] {
+    $if (n <= 1) { $ret []; }
+    $var: $list[uint64] factors <- [];
+    $var: uint64 rem <- n;
+    $while ((rem & 1) == 0) {
+        factors.push(2);
+        rem <- rem >> 1;
+    }
+    $var: $list[uint64] small_p <- [3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37];
+    $var: uint64 si <- 0;
+    $while (si < small_p.len()) {
+        $var: uint64 p <- small_p[si];
+        $while ((rem % p) == 0) {
+            factors.push(p);
+            rem <- rem / p;
+        }
+        si <- si + 1;
+    }
+    $if (rem == 1) {
+        _nt_sort_u64(&mut factors);
+        $ret factors;
+    }
+
+    $var: $list[uint64] stack <- [rem];
+    $var: uint64 seed <- 1;
+    $while (stack.len() > 0) {
+        $var: uint64 cur <- stack[stack.len() - 1];
+        stack.pop();
+        $if (cur <= 1) { $continue; }
+        $if (miller_rabin_is_prime(cur)) {
+            factors.push(cur);
+            $continue;
+        }
+        $var: uint64 d <- cur;
+        $while (d == cur || d == 1) {
+            d <- _nt_rho_split(cur, seed);
+            seed <- seed + 1;
+        }
+        stack.push(d);
+        stack.push(cur / d);
+    }
+    _nt_sort_u64(&mut factors);
+    $ret factors;
+}
+
+$fn: euler_totient_phi(n: uint64) -> uint64 {
+    $if (n == 0) { $ret 0; }
+    $if (n == 1) { $ret 1; }
+    $var: $list[uint64] facs <- pollard_rho_factor(n);
+    $var: uint64 res <- n;
+    $var: uint64 prev <- 0;
+    $var: uint64 i <- 0;
+    $while (i < facs.len()) {
+        $var: uint64 p <- facs[i];
+        $if (p != prev) {
+            res <- (res / p) * (p - 1);
+            prev <- p;
+        }
+        i <- i + 1;
+    }
+    $ret res;
+}
+
+$fn: mobius_mu(n: uint64) -> int64 {
+    $if (n == 0) { $ret 0; }
+    $if (n == 1) { $ret 1; }
+    $var: $list[uint64] facs <- pollard_rho_factor(n);
+    $var: uint64 i <- 1;
+    $while (i < facs.len()) {
+        $if (facs[i] == facs[i - 1]) {
+            $ret 0;
+        }
+        i <- i + 1;
+    }
+    $if ((facs.len() % 2) == 0) { $ret 1; }
+    $ret -1;
+}
+
+# ============================================================================
+# SECTION 5: DISCRETE LOG, PRIMITIVE ROOT, MOD SQRT, MATRIX POW & NTT
+# ============================================================================
+
+$fn: discrete_log_bsgs(a: uint64, b: uint64, m: uint64) -> Result[Option[uint64], AlgoError] {
+    $if (m == 0) {
+        $ret Result[Option[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (m == 1) {
+        $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(0));
+    }
+    $var: uint64 base <- a % m;
+    $var: uint64 target <- b % m;
+    $if (target == 1) {
+        $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(0));
+    }
+
+    # Extended BSGS peeling gcd(base, mod_cur) until coprime
+    $var: uint64 mod_cur <- m;
+    $var: uint64 mult <- 1;
+    $var: uint64 add <- 0;
+    $var: uint64 g <- nt_gcd_u64(base, mod_cur);
+    $while (g > 1) {
+        $if (target == mult) {
+            $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(add));
+        }
+        $if ((target % g) != 0) {
+            $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::None);
+        }
+        target <- target / g;
+        mod_cur <- mod_cur / g;
+        add <- add + 1;
+        mult <- mod_mul_u128_safe(mult, base / g, mod_cur);
+        g <- nt_gcd_u64(base, mod_cur);
+    }
+    $if (target == mult) {
+        $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(add));
+    }
+
+    $var: uint64 step_n <- _nt_isqrt_u64(mod_cur) + 1;
+    $var: uint64 cap <- 16;
+    $while (cap < (step_n * 2)) {
+        cap <- cap << 1;
+    }
+    $var: uint64 mask <- cap - 1;
+    $var: $list[_BsgsSlot] table <- [];
+    $var: uint64 ti <- 0;
+    $while (ti < cap) {
+        table.push(_BsgsSlot { key: 0, val: 0, occupied: false });
+        ti <- ti + 1;
+        $if ((ti % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+
+    # Baby steps: store target * base^j (mod mod_cur) -> largest j
+    $var: uint64 cur_baby <- target;
+    $var: uint64 j <- 0;
+    $while (j <= step_n) {
+        $var: uint64 pos <- _nt_hash_u64(cur_baby) & mask;
+        $while (table[pos].occupied && table[pos].key != cur_baby) {
+            pos <- (pos + 1) & mask;
+        }
+        table[pos] <- _BsgsSlot { key: cur_baby, val: j, occupied: true };
+        cur_baby <- mod_mul_u128_safe(cur_baby, base, mod_cur);
+        j <- j + 1;
+    }
+
+    # Giant steps: mult * base^(i * step_n)
+    $var: uint64 an <- mod_pow_u64(base, step_n, mod_cur);
+    $var: uint64 cur_giant <- mult;
+    $var: uint64 i <- 1;
+    $while (i <= step_n + 1) {
+        cur_giant <- mod_mul_u128_safe(cur_giant, an, mod_cur);
+        $var: uint64 pos <- _nt_hash_u64(cur_giant) & mask;
+        $while (table[pos].occupied) {
+            $if (table[pos].key == cur_giant) {
+                $var: uint64 candidate <- i * step_n - table[pos].val + add;
+                $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(candidate));
+            }
+            pos <- (pos + 1) & mask;
+        }
+        i <- i + 1;
+        $if ((i % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::None);
+}
+
+$fn: primitive_root_mod_p(p: uint64) -> Result[uint64, AlgoError] {
+    $if (p < 2 || !miller_rabin_is_prime(p)) {
+        $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (p == 2) {
+        $ret Result[uint64, AlgoError]::Ok(1);
+    }
+    $var: uint64 phi <- p - 1;
+    $var: $list[uint64] facs <- pollard_rho_factor(phi);
+    $var: $list[uint64] uniq_primes <- [];
+    $var: uint64 fi <- 0;
+    $while (fi < facs.len()) {
+        $if (uniq_primes.len() == 0 || uniq_primes[uniq_primes.len() - 1] != facs[fi]) {
+            uniq_primes.push(facs[fi]);
+        }
+        fi <- fi + 1;
+    }
+    $var: uint64 res <- 2;
+    $while (res < p) {
+        $var: bool ok <- true;
+        $var: uint64 ui <- 0;
+        $while (ui < uniq_primes.len()) {
+            $if (mod_pow_u64(res, phi / uniq_primes[ui], p) == 1) {
+                ok <- false;
+                $break;
+            }
+            ui <- ui + 1;
+        }
+        $if (ok) {
+            $ret Result[uint64, AlgoError]::Ok(res);
+        }
+        res <- res + 1;
+        $if ((res % ALGO_YIELD_QUANTUM) == 0) { $yield; }
+    }
+    $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+}
+
+$fn: tonelli_shanks_sqrt_mod(n: uint64, p: uint64) -> Result[Option[uint64], AlgoError] {
+    $if (p < 2 || !miller_rabin_is_prime(p)) {
+        $ret Result[Option[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $var: uint64 a <- n % p;
+    $if (p == 2) {
+        $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(a));
+    }
+    $if (a == 0) {
+        $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(0));
+    }
+    $if (mod_pow_u64(a, (p - 1) >> 1, p) != 1) {
+        $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::None);
+    }
+    $if ((p & 3) == 3) {
+        $var: uint64 r3 <- mod_pow_u64(a, (p + 1) >> 2, p);
+        $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(r3));
+    }
+
+    $var: uint64 q <- p - 1;
+    $var: uint32 s <- 0;
+    $while ((q & 1) == 0) {
+        q <- q >> 1;
+        s <- s + 1;
+    }
+    $var: uint64 z <- 2;
+    $while (mod_pow_u64(z, (p - 1) >> 1, p) != (p - 1)) {
+        z <- z + 1;
+    }
+    $var: uint32 m <- s;
+    $var: uint64 c <- mod_pow_u64(z, q, p);
+    $var: uint64 t <- mod_pow_u64(a, q, p);
+    $var: uint64 r <- mod_pow_u64(a, (q + 1) >> 1, p);
+
+    $while (t != 1) {
+        $var: uint32 i <- 0;
+        $var: uint64 tt <- t;
+        $while (tt != 1 && i < m) {
+            tt <- mod_mul_u128_safe(tt, tt, p);
+            i <- i + 1;
+        }
+        $if (i == m) {
+            $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::None);
+        }
+        $var: uint64 b <- c;
+        $var: uint32 step <- m - i - 1;
+        $while (step > 0) {
+            b <- mod_mul_u128_safe(b, b, p);
+            step <- step - 1;
+        }
+        m <- i;
+        c <- mod_mul_u128_safe(b, b, p);
+        t <- mod_mul_u128_safe(t, c, p);
+        r <- mod_mul_u128_safe(r, b, p);
+    }
+    $ret Result[Option[uint64], AlgoError]::Ok(Option[uint64]::Some(r));
+}
+
+$fn: matrix_pow_mod(mat: &$list[int64], n: uint64, exp: uint64, mod_val: int64) -> Result[$list[int64], AlgoError] {
+    $if (mod_val <= 0) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if (n == 0) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (mat.len() != (n * n)) {
+        $ret Result[$list[int64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+
+    $var: $list[int64] res <- [];
+    $var: $list[int64] base <- [];
+    $var: uint64 r <- 0;
+    $while (r < n) {
+        $var: uint64 c <- 0;
+        $while (c < n) {
+            $if (r == c) { res.push(1 % mod_val); } $else { res.push(0); }
+            base.push(_nt_norm_mod_i64(mat[r * n + c], mod_val));
+            c <- c + 1;
+        }
+        r <- r + 1;
+    }
+
+    $var: uint64 e <- exp;
+    $while (e > 0) {
+        $if ((e & 1) != 0) {
+            $var: $list[int64] prod <- [];
+            $var: uint64 i <- 0;
+            $while (i < n * n) { prod.push(0); i <- i + 1; }
+            $var: uint64 rr <- 0;
+            $while (rr < n) {
+                $var: uint64 kk <- 0;
+                $while (kk < n) {
+                    $var: int64 a_rk <- res[rr * n + kk];
+                    $if (a_rk != 0) {
+                        $var: uint64 cc <- 0;
+                        $while (cc < n) {
+                            $var: int64 add <- _nt_mul_mod_i64(a_rk, base[kk * n + cc], mod_val);
+                            prod[rr * n + cc] <- (((prod[rr * n + cc] as uint128) + (add as uint128)) % (mod_val as uint128)) as int64;
+                            cc <- cc + 1;
+                        }
+                    }
+                    kk <- kk + 1;
+                }
+                rr <- rr + 1;
+            }
+            res <- prod;
+        }
+        e <- e >> 1;
+        $if (e > 0) {
+            $var: $list[int64] sq <- [];
+            $var: uint64 z <- 0;
+            $while (z < n * n) { sq.push(0); z <- z + 1; }
+            $var: uint64 rr2 <- 0;
+            $while (rr2 < n) {
+                $var: uint64 kk2 <- 0;
+                $while (kk2 < n) {
+                    $var: int64 b_rk <- base[rr2 * n + kk2];
+                    $if (b_rk != 0) {
+                        $var: uint64 cc2 <- 0;
+                        $while (cc2 < n) {
+                            $var: int64 add2 <- _nt_mul_mod_i64(b_rk, base[kk2 * n + cc2], mod_val);
+                            sq[rr2 * n + cc2] <- (((sq[rr2 * n + cc2] as uint128) + (add2 as uint128)) % (mod_val as uint128)) as int64;
+                            cc2 <- cc2 + 1;
+                        }
+                    }
+                    kk2 <- kk2 + 1;
+                }
+                rr2 <- rr2 + 1;
+            }
+            base <- sq;
+        }
+        $yield;
+    }
+    $ret Result[$list[int64], AlgoError]::Ok(res);
+}
+
+$fn: ntt_transform_i64(a: &mut $list[int64], invert: bool, mod_val: int64, prim_root: int64) -> Result[void, AlgoError] {
+    $var: uint64 n <- a.len();
+    $if (n == 0) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_EMPTY_INPUT);
+    }
+    $if (mod_val <= 2 || prim_root <= 0) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
+    }
+    $if ((n & (n - 1)) != 0 || (((mod_val - 1) as uint64) % n) != 0) {
+        $ret Result[void, AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
+    }
+
+    $var: uint64 k_norm <- 0;
+    $while (k_norm < n) {
+        a[k_norm] <- _nt_norm_mod_i64(a[k_norm], mod_val);
+        k_norm <- k_norm + 1;
+    }
+
+    $var: uint64 i <- 1;
+    $var: uint64 j <- 0;
+    $while (i < n) {
+        $var: uint64 bit <- n >> 1;
+        $while ((j & bit) != 0) {
+            j <- j ^ bit;
+            bit <- bit >> 1;
+        }
+        j <- j ^ bit;
+        $if (i < j) {
+            $var: int64 tmp <- a[i];
+            a[i] <- a[j];
+            a[j] <- tmp;
+        }
+        i <- i + 1;
+    }
+
+    $var: int64 inv_root <- 0;
+    $if (invert) {
+        $match: mod_inverse_i64(prim_root, mod_val) {
+            Result[int64, AlgoError]::Err(e) => { $ret Result[void, AlgoError]::Err(e); },
+            Result[int64, AlgoError]::Ok(ir) => { inv_root <- ir; }
+        }
+    }
+
+    $var: uint64 len <- 2;
+    $while (len <= n) {
+        $var: uint64 root_base <- prim_root as uint64;
+        $if (invert) { root_base <- inv_root as uint64; }
+        $var: int64 wlen <- mod_pow_u64(root_base, ((mod_val - 1) as uint64) / len, mod_val as uint64) as int64;
+        $var: uint64 half <- len >> 1;
+        $var: uint64 idx <- 0;
+        $while (idx < n) {
+            $var: int64 w <- 1;
+            $var: uint64 off <- 0;
+            $while (off < half) {
+                $var: int64 u <- a[idx + off];
+                $var: int64 v <- _nt_mul_mod_i64(a[idx + off + half], w, mod_val);
+                $var: int64 s_uv <- u + v;
+                $if (s_uv >= mod_val) { s_uv <- s_uv - mod_val; }
+                $var: int64 d_uv <- u - v;
+                $if (d_uv < 0) { d_uv <- d_uv + mod_val; }
+                a[idx + off] <- s_uv;
+                a[idx + off + half] <- d_uv;
+                w <- _nt_mul_mod_i64(w, wlen, mod_val);
+                off <- off + 1;
+            }
+            idx <- idx + len;
+        }
+        len <- len << 1;
+    }
+
+    $if (invert) {
+        $var: int64 inv_n <- 0;
+        $match: mod_inverse_i64(n as int64, mod_val) {
+            Result[int64, AlgoError]::Err(e2) => { $ret Result[void, AlgoError]::Err(e2); },
+            Result[int64, AlgoError]::Ok(iv) => { inv_n <- iv; }
+        }
+        $var: uint64 m <- 0;
+        $while (m < n) {
+            a[m] <- _nt_mul_mod_i64(a[m], inv_n, mod_val);
+            m <- m + 1;
+        }
+    }
+    $ret Result[void, AlgoError]::Ok(void);
+}
+
+# ============================================================================
+# SECTION 6: SMOKE TEST
+# ============================================================================
+
+$fn: math_nt_number_theory_smoke_test() -> bool {
+    $var: bool gcd_ok <- nt_gcd_u64(48, 18) == 6 && nt_lcm_u64(12, 18) == 36
+      && nt_gcd_i64(-24, 18) == 6 && nt_lcm_i64(-4, 6) == 12
+      && midpoint_i64(0x7FFFFFFFFFFFFFF0, 0x7FFFFFFFFFFFFFFE) == 0x7FFFFFFFFFFFFFF7
+      && midpoint_u64(10, 20) == 15 && algo_abs_f64(midpoint_f64(1.0, 3.0) - 2.0) < 1.0e-12;
+
+    $var: bool chk_lcm_ok <- false;
+    $match: checked_lcm_u64(0xFFFFFFFFFFFFFFF0, 3) {
+        Result[uint64, AlgoError]::Err(e) => { chk_lcm_ok <- e == AlgoError::ERR_ALGO_PATH_COST_OVERFLOW; },
+        Result[uint64, AlgoError]::Ok(_) => {}
+    }
+
+    $var: ExtendedGcdResult eg <- extended_gcd_i64(240, 46);
+    $var: bool eg_ok <- eg.gcd == 2 && eg.verify(240, 46);
+    $match: mod_inverse_i64(3, 11) {
+        Result[int64, AlgoError]::Err(_) => { eg_ok <- false; },
+        Result[int64, AlgoError]::Ok(inv) => { eg_ok <- eg_ok && ((3 * inv) % 11) == 1; }
+    }
+    $match: primitive_root_mod_p(11) {
+        Result[uint64, AlgoError]::Err(_) => { eg_ok <- false; },
+        Result[uint64, AlgoError]::Ok(pr) => { eg_ok <- eg_ok && pr == 2; }
+    }
+
+    $var: bool crt_ok <- false;
+    $match: crt_solve_system(&[2, 3, 2], &[3, 5, 7]) {
+        Result[(int64, int64), AlgoError]::Ok(s) => { crt_ok <- s.0 == 23 && s.1 == 105; },
+        Result[(int64, int64), AlgoError]::Err(_) => {}
+    }
+
+    $var: PrimeSieve sieve <- PrimeSieve::new(100);
+    $var: $list[uint64] era <- sieve_eratosthenes(30);
+    $var: $list[uint64] lin <- linear_euler_sieve(30);
+    $var: bool sieve_ok <- sieve.count_primes() == 25 && sieve.is_prime(97)
+      && !sieve.is_prime(91) && era.len() == 10 && lin.len() == 10;
+
+    $var: bool prime_ok <- miller_rabin_is_prime(1000000007) && !miller_rabin_is_prime(1000000009);
+    $var: $list[uint64] facs <- pollard_rho_factor(360);
+    $var: bool rho_ok <- facs.len() == 6 && facs[0] == 2 && facs[5] == 5
+      && euler_totient_phi(36) == 12 && mobius_mu(30) == -1 && mobius_mu(12) == 0;
+
+    $var: bool bsgs_ok <- false;
+    $match: discrete_log_bsgs(2, 22, 29) {
+        Result[Option[uint64], AlgoError]::Ok(opt_k) => {
+            $match: opt_k {
+                Option[uint64]::Some(k) => { bsgs_ok <- mod_pow_u64(2, k, 29) == 22; },
+                Option[uint64]::None => {}
+            }
+        },
+        Result[Option[uint64], AlgoError]::Err(_) => {}
+    }
+
+    $var: bool sqrt_ok <- false;
+    $match: tonelli_shanks_sqrt_mod(10, 13) {
+        Result[Option[uint64], AlgoError]::Ok(opt_r) => {
+            $match: opt_r {
+                Option[uint64]::Some(r) => { sqrt_ok <- ((r * r) % 13) == 10; },
+                Option[uint64]::None => {}
+            }
+        },
+        Result[Option[uint64], AlgoError]::Err(_) => {}
+    }
+
+    # Fibonacci via matrix_pow_mod: F(10) = 55
+    $var: bool mat_ok <- false;
+    $match: matrix_pow_mod(&[1, 1, 1, 0], 2, 10, 1000000007) {
+        Result[$list[int64], AlgoError]::Ok(mp) => { mat_ok <- mp[1] == 55; },
+        Result[$list[int64], AlgoError]::Err(_) => {}
+    }
+
+    # NTT round-trip mod 998244353
+    $var: $list[int64] poly <- [1, 2, 3, 4];
+    $var: bool ntt_ok <- false;
+    $match: ntt_transform_i64(&mut poly, false, 998244353, 3) {
+        Result[void, AlgoError]::Err(_) => {},
+        Result[void, AlgoError]::Ok(_) => {
+            $match: ntt_transform_i64(&mut poly, true, 998244353, 3) {
+                Result[void, AlgoError]::Err(_) => {},
+                Result[void, AlgoError]::Ok(_) => {
+                    ntt_ok <- poly[0] == 1 && poly[1] == 2 && poly[2] == 3 && poly[3] == 4;
+                }
+            }
+        }
+    }
+
+    $ret gcd_ok && chk_lcm_ok && eg_ok && crt_ok && sieve_ok && prime_ok
+      && rho_ok && bsgs_ok && sqrt_ok && mat_ok && ntt_ok;
+}
+
+$export: $all;

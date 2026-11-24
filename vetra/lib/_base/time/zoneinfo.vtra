@@ -1,0 +1,192 @@
+$lang: 6;
+# ============================================================================
+# IANA ZONEINFO & TZIF TRANSITION LOOKUP (time/zoneinfo.vtra)
+# Specs:
+#   /root/projects/Vetra/docs/std/core/std-zoneinfo-library.md
+#   /root/projects/Vetra/docs/std/core/std-time-library.md (§5.4)
+# ============================================================================
+
+$import: ./core;
+
+$struct: TzOffsetRule {
+    int32 std_offset_secs;
+    int32 dst_offset_secs;
+    str   abbrev;
+    bool  is_dst;
+}
+
+$impl: TzOffsetRule {
+    $fn: new(std_secs: int32, dst_secs: int32, abbrev: str, is_dst: bool) -> Result[TzOffsetRule, TimeError] {
+        $var: int32 total_mins <- (std_secs + dst_secs) / 60;
+        $if (total_mins < -1439 || total_mins > 1439) {
+            $ret Result[TzOffsetRule, TimeError]::Err(TimeError::ERR_TIME_TZ_OFFSET_INVALID);
+        }
+        $ret Result[TzOffsetRule, TimeError]::Ok(TzOffsetRule {
+            std_offset_secs: std_secs,
+            dst_offset_secs: dst_secs,
+            abbrev: abbrev,
+            is_dst: is_dst
+        });
+    }
+
+    $mtd: total_offset_secs() -> int32 {
+        $ret $cslf.std_offset_secs + $cslf.dst_offset_secs;
+    }
+
+    $mtd: total_offset_minutes() -> int16 {
+        $ret (($cslf.std_offset_secs + $cslf.dst_offset_secs) / 60) as int16;
+    }
+}
+
+$struct: TzTransition {
+    int64  at_unix_secs;
+    uint32 rule_index;
+}
+
+$impl: TzTransition {
+    $fn: new(at_secs: int64, rule_index: uint32) -> TzTransition {
+        $ret TzTransition { at_unix_secs: at_secs, rule_index: rule_index };
+    }
+}
+
+$struct: ZoneInfo {
+    str                 zone_key;
+    $list[TzTransition] transitions;
+    $list[TzOffsetRule] rules;
+}
+
+$impl: ZoneInfo {
+    $fn: utc() -> ZoneInfo {
+        $ret ZoneInfo {
+            zone_key: "UTC",
+            transitions: [],
+            rules: [TzOffsetRule { std_offset_secs: 0, dst_offset_secs: 0, abbrev: "UTC", is_dst: false }]
+        };
+    }
+
+    $fn: fixed(key: str, offset_secs: int32, abbrev: str) -> Result[ZoneInfo, TimeError] {
+        $match: TzOffsetRule::new(offset_secs, 0, abbrev, false) {
+            Result[TzOffsetRule, TimeError]::Ok(rule) => {
+                $ret Result[ZoneInfo, TimeError]::Ok(ZoneInfo {
+                    zone_key: key,
+                    transitions: [],
+                    rules: [rule]
+                });
+            },
+            Result[TzOffsetRule, TimeError]::Err(e) => {
+                $ret Result[ZoneInfo, TimeError]::Err(e);
+            }
+        }
+    }
+
+    $fn: validate_key_bytes(key_bytes: $list[uint8]) -> Result[bool, TimeError] {
+        $if (key_bytes.len() == 0 || key_bytes[0] == 47) {
+            $ret Result[bool, TimeError]::Err(TimeError::ERR_TIME_TZ_UNKNOWN);
+        }
+        $var: uint64 i <- 0;
+        $while (i + 1 < key_bytes.len()) {
+            $if (key_bytes[i] == 46 && key_bytes[i + 1] == 46) {
+                $ret Result[bool, TimeError]::Err(TimeError::ERR_TIME_TZ_UNKNOWN);
+            }
+            i <- i + 1;
+        }
+        $ret Result[bool, TimeError]::Ok(true);
+    }
+
+    $mtd: add_transition(at_secs: int64, rule_idx: uint32) -> Result[void, TimeError] {
+        $if ((rule_idx as uint64) >= $cslf.rules.len()) {
+            $ret Result[void, TimeError]::Err(TimeError::ERR_TIME_TZ_DATA_CORRUPT);
+        }
+        $if ($cslf.transitions.len() > 0) {
+            $var: int64 prev <- $cslf.transitions[$cslf.transitions.len() - 1].at_unix_secs;
+            $if (at_secs <= prev) {
+                $ret Result[void, TimeError]::Err(TimeError::ERR_TIME_TZ_DATA_CORRUPT);
+            }
+        }
+        $cslf.transitions.push(TzTransition::new(at_secs, rule_idx));
+        $ret Result[void, TimeError]::Ok(void);
+    }
+
+    $mtd: name() -> str {
+        $ret $cslf.zone_key;
+    }
+}
+
+$fn: tz_lookup_offset(zi: ZoneInfo, utc_secs: int64) -> Result[TzOffsetRule, TimeError] {
+    $if (zi.rules.len() == 0) {
+        $ret Result[TzOffsetRule, TimeError]::Err(TimeError::ERR_TIME_TZ_DATA_CORRUPT);
+    }
+    $if (zi.transitions.len() == 0 || utc_secs < zi.transitions[0].at_unix_secs) {
+        $ret Result[TzOffsetRule, TimeError]::Ok(zi.rules[0]);
+    }
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- zi.transitions.len();
+    $while (lo + 1 < hi) {
+        $var: uint64 mid <- lo + ((hi - lo) >> 1);
+        $if (zi.transitions[mid].at_unix_secs <= utc_secs) {
+            lo <- mid;
+        } $else {
+            hi <- mid;
+        }
+    }
+    $var: uint32 ridx <- zi.transitions[lo].rule_index;
+    $if ((ridx as uint64) >= zi.rules.len()) {
+        $ret Result[TzOffsetRule, TimeError]::Err(TimeError::ERR_TIME_TZ_DATA_CORRUPT);
+    }
+    $ret Result[TzOffsetRule, TimeError]::Ok(zi.rules[ridx as uint64]);
+}
+
+$fn: tz_available_zones() -> $list[str] {
+    $ret [
+        "UTC", "America/New_York", "America/Chicago", "America/Los_Angeles",
+        "Europe/London", "Europe/Berlin", "Asia/Tokyo", "Asia/Singapore"
+    ];
+}
+
+$fn: time_zoneinfo_smoke_test() -> bool {
+    $var: ZoneInfo utc_zi <- ZoneInfo::utc();
+    $var: bool utc_ok <- false;
+    $match: tz_lookup_offset(utc_zi, 1700000000) {
+        Result[TzOffsetRule, TimeError]::Ok(r) => {
+            utc_ok <- r.total_offset_secs() == 0 && r.abbrev == "UTC" && !r.is_dst;
+        },
+        Result[TzOffsetRule, TimeError]::Err(_) => { utc_ok <- false; }
+    }
+
+    $var: bool dst_ok <- false;
+    $match: TzOffsetRule::new(3600, 0, "CET", false) {
+        Result[TzOffsetRule, TimeError]::Ok(cet) => {
+            $match: TzOffsetRule::new(3600, 3600, "CEST", true) {
+                Result[TzOffsetRule, TimeError]::Ok(cest) => {
+                    $var: ZoneInfo berlin <- ZoneInfo {
+                        zone_key: "Europe/Berlin",
+                        transitions: [],
+                        rules: [cet, cest]
+                    };
+                    $var: Result[void, TimeError] _a1 <- berlin.add_transition(1774746000, 1);
+                    $var: Result[void, TimeError] _a2 <- berlin.add_transition(1792890000, 0);
+                    $match: tz_lookup_offset(berlin, 1780000000) {
+                        Result[TzOffsetRule, TimeError]::Ok(r) => {
+                            dst_ok <- r.is_dst && r.total_offset_minutes() == 120 && r.abbrev == "CEST";
+                        },
+                        Result[TzOffsetRule, TimeError]::Err(_) => { dst_ok <- false; }
+                    }
+                },
+                Result[TzOffsetRule, TimeError]::Err(_) => { dst_ok <- false; }
+            }
+        },
+        Result[TzOffsetRule, TimeError]::Err(_) => { dst_ok <- false; }
+    }
+
+    $var: bool trav_rejected <- false;
+    # "../etc/passwd"
+    $match: ZoneInfo::validate_key_bytes([46, 46, 47, 101, 116, 99]) {
+        Result[bool, TimeError]::Ok(_) => { trav_rejected <- false; },
+        Result[bool, TimeError]::Err(e) => { trav_rejected <- (e == TimeError::ERR_TIME_TZ_UNKNOWN); }
+    }
+
+    $var: $list[str] zones <- tz_available_zones();
+    $ret utc_ok && dst_ok && trav_rejected && zones.len() >= 6;
+}
+
+$export: $all;

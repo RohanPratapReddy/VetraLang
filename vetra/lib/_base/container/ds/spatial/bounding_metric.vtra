@@ -1,0 +1,2447 @@
+$lang: 6;
+# ============================================================================
+# VETRA SPATIAL BOUNDING & METRIC TREES (spatial/bounding_metric.vtra)
+# Spec: docs/conventions/dsa-containers-and-algorithms-conventions.md (§1.7)
+#       docs/std/core/std-data-structures-library.md (§38)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all;
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL NUMERIC & METRIC HELPERS
+# ============================================================================
+
+$const: uint64 _BVH_SAH_BINS <- 12;
+$const: float64 _BM_BIG_F64  <- 1.0e300;
+$const: float64 _BM_EPS_F64  <- 1.0e-12;
+
+$fn: _bm_abs_f64(x: float64) -> float64 {
+    $if (x < 0.0) { $ret -x; }
+    $ret x;
+}
+
+$fn: _bm_min_f64(a: float64, b: float64) -> float64 {
+    $if (a < b) { $ret a; }
+    $ret b;
+}
+
+$fn: _bm_max_f64(a: float64, b: float64) -> float64 {
+    $if (a > b) { $ret a; }
+    $ret b;
+}
+
+$fn: _bm_sqrt_f64(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret 0.0; }
+    $var: float64 g <- x;
+    $if (g < 1.0) { g <- 1.0; }
+    $var: uint32 i <- 0;
+    $while (i < 48) {
+        $var: float64 nxt <- 0.5 * (g + x / g);
+        $if (_bm_abs_f64(nxt - g) <= 1.0e-15 * nxt) { $ret nxt; }
+        g <- nxt;
+        i <- i + 1;
+    }
+    $ret g;
+}
+
+$fn: _bm_l2_dist(a: &$list[float64], b: &$list[float64]) -> float64 {
+    $var: uint64 d <- a.len();
+    $if (b.len() < d) { d <- b.len(); }
+    $var: float64 acc <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < d) {
+        $var: float64 diff <- a[i] - b[i];
+        acc <- acc + diff * diff;
+        i <- i + 1;
+    }
+    $ret _bm_sqrt_f64(acc);
+}
+
+$fn: _bm_levenshtein(a: str, b: str) -> uint64 {
+    $var: uint64 m <- a.len();
+    $var: uint64 n <- b.len();
+    $if (m == 0) { $ret n; }
+    $if (n == 0) { $ret m; }
+    $var: $list[uint64] prev <- [];
+    $var: $list[uint64] curr <- [];
+    $var: uint64 j <- 0;
+    $while (j <= n) {
+        prev.push(j);
+        curr.push(0);
+        j <- j + 1;
+    }
+    $var: uint64 i <- 1;
+    $while (i <= m) {
+        curr[0] <- i;
+        $var: uint8 ca <- a.byte_at(i - 1);
+        $var: uint64 k <- 1;
+        $while (k <= n) {
+            $var: uint64 cost <- 1;
+            $if (ca == b.byte_at(k - 1)) { cost <- 0; }
+            $var: uint64 del <- prev[k] + 1;
+            $var: uint64 ins <- curr[k - 1] + 1;
+            $var: uint64 sub <- prev[k - 1] + cost;
+            $var: uint64 best <- del;
+            $if (ins < best) { best <- ins; }
+            $if (sub < best) { best <- sub; }
+            curr[k] <- best;
+            k <- k + 1;
+        }
+        $var: uint64 c <- 0;
+        $while (c <= n) {
+            prev[c] <- curr[c];
+            c <- c + 1;
+        }
+        i <- i + 1;
+    }
+    $ret prev[n];
+}
+
+# ============================================================================
+# SECTION 2: BOUNDING VOLUMES, RAYS & MATCH STRUCTS
+# ============================================================================
+
+$struct: Mbr2D {
+    float64 min_x;
+    float64 min_y;
+    float64 max_x;
+    float64 max_y;
+}
+
+$impl: Mbr2D {
+    $fn: new(min_x: float64, min_y: float64, max_x: float64, max_y: float64) -> Mbr2D {
+        $ret Mbr2D {
+            min_x: _bm_min_f64(min_x, max_x),
+            min_y: _bm_min_f64(min_y, max_y),
+            max_x: _bm_max_f64(min_x, max_x),
+            max_y: _bm_max_f64(min_y, max_y)
+        };
+    }
+
+    $mtd: area() -> float64 {
+        $ret ($cslf.max_x - $cslf.min_x) * ($cslf.max_y - $cslf.min_y);
+    }
+
+    $mtd: margin() -> float64 {
+        $ret 2.0 * (($cslf.max_x - $cslf.min_x) + ($cslf.max_y - $cslf.min_y));
+    }
+
+    $mtd: intersects(other: &Mbr2D) -> bool {
+        $if ($cslf.max_x < other.min_x || $cslf.min_x > other.max_x) { $ret false; }
+        $if ($cslf.max_y < other.min_y || $cslf.min_y > other.max_y) { $ret false; }
+        $ret true;
+    }
+
+    $mtd: equals(other: &Mbr2D) -> bool {
+        $ret _bm_abs_f64($cslf.min_x - other.min_x) <= _BM_EPS_F64
+          && _bm_abs_f64($cslf.min_y - other.min_y) <= _BM_EPS_F64
+          && _bm_abs_f64($cslf.max_x - other.max_x) <= _BM_EPS_F64
+          && _bm_abs_f64($cslf.max_y - other.max_y) <= _BM_EPS_F64;
+    }
+
+    $mtd: union_with(other: &Mbr2D) -> Mbr2D {
+        $ret Mbr2D {
+            min_x: _bm_min_f64($cslf.min_x, other.min_x),
+            min_y: _bm_min_f64($cslf.min_y, other.min_y),
+            max_x: _bm_max_f64($cslf.max_x, other.max_x),
+            max_y: _bm_max_f64($cslf.max_y, other.max_y)
+        };
+    }
+
+    $mtd: enlargement(other: &Mbr2D) -> float64 {
+        $var: Mbr2D u <- $cslf.union_with(other);
+        $ret u.area() - $cslf.area();
+    }
+
+    $mtd: overlap_area(other: &Mbr2D) -> float64 {
+        $var: float64 ox <- _bm_min_f64($cslf.max_x, other.max_x) - _bm_max_f64($cslf.min_x, other.min_x);
+        $var: float64 oy <- _bm_min_f64($cslf.max_y, other.max_y) - _bm_max_f64($cslf.min_y, other.min_y);
+        $if (ox <= 0.0 || oy <= 0.0) { $ret 0.0; }
+        $ret ox * oy;
+    }
+
+    $mtd: min_dist_sq(qx: float64, qy: float64) -> float64 {
+        $var: float64 dx <- 0.0;
+        $if (qx < $cslf.min_x) { dx <- $cslf.min_x - qx; }
+        $else { $if (qx > $cslf.max_x) { dx <- qx - $cslf.max_x; } }
+        $var: float64 dy <- 0.0;
+        $if (qy < $cslf.min_y) { dy <- $cslf.min_y - qy; }
+        $else { $if (qy > $cslf.max_y) { dy <- qy - $cslf.max_y; } }
+        $ret dx * dx + dy * dy;
+    }
+
+    $mtd: center_dist_sq(other: &Mbr2D) -> float64 {
+        $var: float64 cx0 <- 0.5 * ($cslf.min_x + $cslf.max_x);
+        $var: float64 cy0 <- 0.5 * ($cslf.min_y + $cslf.max_y);
+        $var: float64 cx1 <- 0.5 * (other.min_x + other.max_x);
+        $var: float64 cy1 <- 0.5 * (other.min_y + other.max_y);
+        $var: float64 dx <- cx0 - cx1;
+        $var: float64 dy <- cy0 - cy1;
+        $ret dx * dx + dy * dy;
+    }
+}
+
+$struct: Ray3D {
+    float64 ox;
+    float64 oy;
+    float64 oz;
+    float64 dx;
+    float64 dy;
+    float64 dz;
+}
+
+$impl: Ray3D {
+    $fn: new(ox: float64, oy: float64, oz: float64, dx: float64, dy: float64, dz: float64) -> Ray3D {
+        $ret Ray3D { ox: ox, oy: oy, oz: oz, dx: dx, dy: dy, dz: dz };
+    }
+}
+
+$struct: AabbHit {
+    bool    hit;
+    uint64  item_idx;
+    float64 t_hit;
+}
+
+$struct: Aabb3D {
+    float64 min_x;
+    float64 min_y;
+    float64 min_z;
+    float64 max_x;
+    float64 max_y;
+    float64 max_z;
+}
+
+$impl: Aabb3D {
+    $fn: new(min_x: float64, min_y: float64, min_z: float64, max_x: float64, max_y: float64, max_z: float64) -> Aabb3D {
+        $ret Aabb3D {
+            min_x: _bm_min_f64(min_x, max_x),
+            min_y: _bm_min_f64(min_y, max_y),
+            min_z: _bm_min_f64(min_z, max_z),
+            max_x: _bm_max_f64(min_x, max_x),
+            max_y: _bm_max_f64(min_y, max_y),
+            max_z: _bm_max_f64(min_z, max_z)
+        };
+    }
+
+    $fn: empty_inverted() -> Aabb3D {
+        $ret Aabb3D {
+            min_x: _BM_BIG_F64,
+            min_y: _BM_BIG_F64,
+            min_z: _BM_BIG_F64,
+            max_x: -_BM_BIG_F64,
+            max_y: -_BM_BIG_F64,
+            max_z: -_BM_BIG_F64
+        };
+    }
+
+    $mtd: union_with(other: &Aabb3D) -> Aabb3D {
+        $ret Aabb3D {
+            min_x: _bm_min_f64($cslf.min_x, other.min_x),
+            min_y: _bm_min_f64($cslf.min_y, other.min_y),
+            min_z: _bm_min_f64($cslf.min_z, other.min_z),
+            max_x: _bm_max_f64($cslf.max_x, other.max_x),
+            max_y: _bm_max_f64($cslf.max_y, other.max_y),
+            max_z: _bm_max_f64($cslf.max_z, other.max_z)
+        };
+    }
+
+    $mtd: surface_area() -> float64 {
+        $var: float64 dx <- $cslf.max_x - $cslf.min_x;
+        $var: float64 dy <- $cslf.max_y - $cslf.min_y;
+        $var: float64 dz <- $cslf.max_z - $cslf.min_z;
+        $if (dx < 0.0 || dy < 0.0 || dz < 0.0) { $ret 0.0; }
+        $ret 2.0 * (dx * dy + dy * dz + dz * dx);
+    }
+
+    $mtd: centroid_axis(axis: uint64) -> float64 {
+        $if (axis == 0) { $ret 0.5 * ($cslf.min_x + $cslf.max_x); }
+        $if (axis == 1) { $ret 0.5 * ($cslf.min_y + $cslf.max_y); }
+        $ret 0.5 * ($cslf.min_z + $cslf.max_z);
+    }
+
+    $mtd: ray_intersect_t(ray: &Ray3D, t_limit: float64) -> float64 {
+        $var: float64 t_min <- 0.0;
+        $var: float64 t_max <- t_limit;
+        $var: $list[float64] o <- [ray.ox, ray.oy, ray.oz];
+        $var: $list[float64] d <- [ray.dx, ray.dy, ray.dz];
+        $var: $list[float64] b0 <- [$cslf.min_x, $cslf.min_y, $cslf.min_z];
+        $var: $list[float64] b1 <- [$cslf.max_x, $cslf.max_y, $cslf.max_z];
+        $var: uint64 ax <- 0;
+        $while (ax < 3) {
+            $var: float64 dir <- d[ax];
+            $if (_bm_abs_f64(dir) < 1.0e-15) {
+                $if (o[ax] < b0[ax] || o[ax] > b1[ax]) { $ret -1.0; }
+            } $else {
+                $var: float64 inv <- 1.0 / dir;
+                $var: float64 t0 <- (b0[ax] - o[ax]) * inv;
+                $var: float64 t1 <- (b1[ax] - o[ax]) * inv;
+                $if (t0 > t1) {
+                    $var: float64 tmp <- t0;
+                    t0 <- t1;
+                    t1 <- tmp;
+                }
+                $if (t0 > t_min) { t_min <- t0; }
+                $if (t1 < t_max) { t_max <- t1; }
+                $if (t_max < t_min) { $ret -1.0; }
+            }
+            ax <- ax + 1;
+        }
+        $ret t_min;
+    }
+}
+
+$struct: RTreeMatch[T] {
+    Mbr2D   mbr;
+    T       value;
+    float64 dist_sq;
+}
+
+$struct: MetricMatch[T] {
+    uint64  index;
+    T       value;
+    float64 dist;
+}
+
+$struct: BkMatch[T] {
+    str    key;
+    T      value;
+    uint64 dist;
+}
+
+$struct: _BmLeafHit {
+    bool   found;
+    uint64 leaf;
+    uint64 pos;
+}
+
+$struct: _BmNnState {
+    bool    has_best;
+    uint64  best_idx;
+    float64 best_dist;
+}
+
+# ============================================================================
+# SECTION 3: RTree[T] (Guttman Quadratic Split Hierarchy)
+# ============================================================================
+
+$struct: _RTreeNode[T] {
+    bool          is_leaf;
+    Mbr2D         mbr;
+    $list[Mbr2D]  child_mbrs;
+    $list[uint64] child_ids;
+    $list[T]      values;
+    uint64        parent;
+    bool          active;
+}
+
+$struct: RTree[T] {
+    $list[_RTreeNode[T]] nodes;
+    uint64               root_idx;
+    uint64               max_entries;
+    uint64               min_entries;
+    uint64               size_len;
+}
+
+$impl: RTree[T] {
+    $fn: new(max_entries: uint64) -> RTree[T] {
+        $var: uint64 m_max <- max_entries;
+        $if (m_max < 4) { m_max <- 4; }
+        $var: uint64 m_min <- m_max / 2;
+        $if (m_min < 2) { m_min <- 2; }
+        $var: $list[_RTreeNode[T]] ns <- [];
+        ns.push(_RTreeNode[T] {
+            is_leaf: true,
+            mbr: Mbr2D::new(0.0, 0.0, 0.0, 0.0),
+            child_mbrs: [],
+            child_ids: [],
+            values: [],
+            parent: DSA_NIL_U64,
+            active: true
+        });
+        $ret RTree[T] {
+            nodes: ns,
+            root_idx: 0,
+            max_entries: m_max,
+            min_entries: m_min,
+            size_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _recompute_mbr(node_idx: uint64) -> Mbr2D {
+        $var: uint64 cnt <- $cslf.nodes[node_idx].child_mbrs.len();
+        $if (cnt == 0) {
+            $ret Mbr2D::new(0.0, 0.0, 0.0, 0.0);
+        }
+        $var: Mbr2D u <- $cslf.nodes[node_idx].child_mbrs[0];
+        $var: uint64 i <- 1;
+        $while (i < cnt) {
+            u <- u.union_with(&$cslf.nodes[node_idx].child_mbrs[i]);
+            i <- i + 1;
+        }
+        $cslf.nodes[node_idx].mbr <- u;
+        $ret u;
+    }
+
+    $mtd: _choose_leaf(mbr: &Mbr2D) -> uint64 {
+        $var: uint64 cur <- $cslf.root_idx;
+        $while (!$cslf.nodes[cur].is_leaf) {
+            $var: uint64 best_i <- 0;
+            $var: float64 best_enl <- _BM_BIG_F64;
+            $var: float64 best_area <- _BM_BIG_F64;
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[cur].child_mbrs.len()) {
+                $var: Mbr2D cm <- $cslf.nodes[cur].child_mbrs[i];
+                $var: float64 enl <- cm.enlargement(mbr);
+                $var: float64 ar <- cm.area();
+                $if (enl < best_enl || (enl == best_enl && ar < best_area)) {
+                    best_enl <- enl;
+                    best_area <- ar;
+                    best_i <- i;
+                }
+                i <- i + 1;
+            }
+            cur <- $cslf.nodes[cur].child_ids[best_i];
+        }
+        $ret cur;
+    }
+
+    $mtd: _quadratic_split(node_idx: uint64) -> uint64 {
+        $var: bool leaf <- $cslf.nodes[node_idx].is_leaf;
+        $var: uint64 n <- $cslf.nodes[node_idx].child_mbrs.len();
+        $var: $list[Mbr2D] mbrs <- $cslf.nodes[node_idx].child_mbrs;
+        $var: $list[uint64] cids <- $cslf.nodes[node_idx].child_ids;
+        $var: $list[T] vals <- $cslf.nodes[node_idx].values;
+
+        # PickSeeds: maximize waste = area(union(i, j)) - area(i) - area(j)
+        $var: uint64 seed_a <- 0;
+        $var: uint64 seed_b <- 1;
+        $var: float64 max_waste <- -_BM_BIG_F64;
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $var: uint64 j <- i + 1;
+            $while (j < n) {
+                $var: Mbr2D u <- mbrs[i].union_with(&mbrs[j]);
+                $var: float64 waste <- u.area() - mbrs[i].area() - mbrs[j].area();
+                $if (waste > max_waste) {
+                    max_waste <- waste;
+                    seed_a <- i;
+                    seed_b <- j;
+                }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+
+        $var: $list[bool] assigned <- [];
+        $var: uint64 k <- 0;
+        $while (k < n) { assigned.push(false); k <- k + 1; }
+        assigned[seed_a] <- true;
+        assigned[seed_b] <- true;
+
+        $var: $list[Mbr2D] mbrs_a <- [mbrs[seed_a]];
+        $var: $list[Mbr2D] mbrs_b <- [mbrs[seed_b]];
+        $var: $list[uint64] cids_a <- [];
+        $var: $list[uint64] cids_b <- [];
+        $var: $list[T] vals_a <- [];
+        $var: $list[T] vals_b <- [];
+        $if (leaf) {
+            vals_a.push(vals[seed_a]);
+            vals_b.push(vals[seed_b]);
+        } $else {
+            cids_a.push(cids[seed_a]);
+            cids_b.push(cids[seed_b]);
+        }
+        $var: Mbr2D box_a <- mbrs[seed_a];
+        $var: Mbr2D box_b <- mbrs[seed_b];
+        $var: uint64 rem <- n - 2;
+
+        $while (rem > 0) {
+            $if (mbrs_a.len() + rem == $cslf.min_entries) {
+                $var: uint64 p <- 0;
+                $while (p < n) {
+                    $if (!assigned[p]) {
+                        assigned[p] <- true;
+                        mbrs_a.push(mbrs[p]);
+                        $if (leaf) { vals_a.push(vals[p]); } $else { cids_a.push(cids[p]); }
+                        box_a <- box_a.union_with(&mbrs[p]);
+                        rem <- rem - 1;
+                    }
+                    p <- p + 1;
+                }
+                $ret $cslf._finish_split(node_idx, leaf, mbrs_a, cids_a, vals_a, box_a, mbrs_b, cids_b, vals_b, box_b);
+            }
+            $if (mbrs_b.len() + rem == $cslf.min_entries) {
+                $var: uint64 q <- 0;
+                $while (q < n) {
+                    $if (!assigned[q]) {
+                        assigned[q] <- true;
+                        mbrs_b.push(mbrs[q]);
+                        $if (leaf) { vals_b.push(vals[q]); } $else { cids_b.push(cids[q]); }
+                        box_b <- box_b.union_with(&mbrs[q]);
+                        rem <- rem - 1;
+                    }
+                    q <- q + 1;
+                }
+                $ret $cslf._finish_split(node_idx, leaf, mbrs_a, cids_a, vals_a, box_a, mbrs_b, cids_b, vals_b, box_b);
+            }
+
+            # PickNext: maximum |enlargement(A, e) - enlargement(B, e)|
+            $var: uint64 pick <- 0;
+            $var: float64 max_diff <- -1.0;
+            $var: float64 pick_ea <- 0.0;
+            $var: float64 pick_eb <- 0.0;
+            $var: uint64 r <- 0;
+            $while (r < n) {
+                $if (!assigned[r]) {
+                    $var: float64 ea <- box_a.enlargement(&mbrs[r]);
+                    $var: float64 eb <- box_b.enlargement(&mbrs[r]);
+                    $var: float64 df <- _bm_abs_f64(ea - eb);
+                    $if (df > max_diff) {
+                        max_diff <- df;
+                        pick <- r;
+                        pick_ea <- ea;
+                        pick_eb <- eb;
+                    }
+                }
+                r <- r + 1;
+            }
+            assigned[pick] <- true;
+            $var: bool go_a <- pick_ea < pick_eb;
+            $if (pick_ea == pick_eb) {
+                $if (box_a.area() < box_b.area()) { go_a <- true; }
+                $else { $if (box_a.area() == box_b.area() && mbrs_a.len() <= mbrs_b.len()) { go_a <- true; } }
+            }
+            $if (go_a) {
+                mbrs_a.push(mbrs[pick]);
+                $if (leaf) { vals_a.push(vals[pick]); } $else { cids_a.push(cids[pick]); }
+                box_a <- box_a.union_with(&mbrs[pick]);
+            } $else {
+                mbrs_b.push(mbrs[pick]);
+                $if (leaf) { vals_b.push(vals[pick]); } $else { cids_b.push(cids[pick]); }
+                box_b <- box_b.union_with(&mbrs[pick]);
+            }
+            rem <- rem - 1;
+        }
+        $ret $cslf._finish_split(node_idx, leaf, mbrs_a, cids_a, vals_a, box_a, mbrs_b, cids_b, vals_b, box_b);
+    }
+
+    $mtd: _finish_split(
+        node_idx: uint64,
+        leaf: bool,
+        mbrs_a: $list[Mbr2D],
+        cids_a: $list[uint64],
+        vals_a: $list[T],
+        box_a: Mbr2D,
+        mbrs_b: $list[Mbr2D],
+        cids_b: $list[uint64],
+        vals_b: $list[T],
+        box_b: Mbr2D
+    ) -> uint64 {
+        $cslf.nodes[node_idx].child_mbrs <- mbrs_a;
+        $cslf.nodes[node_idx].child_ids <- cids_a;
+        $cslf.nodes[node_idx].values <- vals_a;
+        $cslf.nodes[node_idx].mbr <- box_a;
+
+        $var: uint64 split_idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_RTreeNode[T] {
+            is_leaf: leaf,
+            mbr: box_b,
+            child_mbrs: mbrs_b,
+            child_ids: cids_b,
+            values: vals_b,
+            parent: $cslf.nodes[node_idx].parent,
+            active: true
+        });
+        $if (!leaf) {
+            $var: uint64 i <- 0;
+            $while (i < cids_b.len()) {
+                $cslf.nodes[cids_b[i]].parent <- split_idx;
+                i <- i + 1;
+            }
+        }
+        $ret split_idx;
+    }
+
+    $mtd: _adjust_tree_up(node_idx: uint64, split_opt: uint64) -> void {
+        $var: uint64 cur <- node_idx;
+        $var: uint64 sp <- split_opt;
+        $while (cur != $cslf.root_idx) {
+            $var: uint64 par <- $cslf.nodes[cur].parent;
+            $var: uint64 pos <- 0;
+            $while (pos < $cslf.nodes[par].child_ids.len() && $cslf.nodes[par].child_ids[pos] != cur) {
+                pos <- pos + 1;
+            }
+            $if (pos < $cslf.nodes[par].child_mbrs.len()) {
+                $cslf.nodes[par].child_mbrs[pos] <- $cslf.nodes[cur].mbr;
+            }
+            $if (sp != DSA_NIL_U64) {
+                $cslf.nodes[par].child_mbrs.push($cslf.nodes[sp].mbr);
+                $cslf.nodes[par].child_ids.push(sp);
+                $cslf.nodes[sp].parent <- par;
+            }
+            $cslf._recompute_mbr(par);
+            $if ($cslf.nodes[par].child_mbrs.len() > $cslf.max_entries) {
+                sp <- $cslf._quadratic_split(par);
+            } $else {
+                sp <- DSA_NIL_U64;
+            }
+            cur <- par;
+        }
+        $if (sp != DSA_NIL_U64) {
+            $var: uint64 new_root <- $cslf.nodes.len();
+            $var: Mbr2D rb <- $cslf.nodes[cur].mbr.union_with(&$cslf.nodes[sp].mbr);
+            $cslf.nodes.push(_RTreeNode[T] {
+                is_leaf: false,
+                mbr: rb,
+                child_mbrs: [$cslf.nodes[cur].mbr, $cslf.nodes[sp].mbr],
+                child_ids: [cur, sp],
+                values: [],
+                parent: DSA_NIL_U64,
+                active: true
+            });
+            $cslf.nodes[cur].parent <- new_root;
+            $cslf.nodes[sp].parent <- new_root;
+            $cslf.root_idx <- new_root;
+        }
+    }
+
+    $mtd: insert(mbr: Mbr2D, val: T) -> void {
+        $var: uint64 leaf <- $cslf._choose_leaf(&mbr);
+        $cslf.nodes[leaf].child_mbrs.push(mbr);
+        $cslf.nodes[leaf].values.push(val);
+        $cslf._recompute_mbr(leaf);
+        $cslf.size_len <- $cslf.size_len + 1;
+        $var: uint64 sp <- DSA_NIL_U64;
+        $if ($cslf.nodes[leaf].child_mbrs.len() > $cslf.max_entries) {
+            sp <- $cslf._quadratic_split(leaf);
+        }
+        $cslf._adjust_tree_up(leaf, sp);
+    }
+
+    $mtd: _find_leaf_entry(node_idx: uint64, target: &Mbr2D, hit: &_BmLeafHit) -> bool {
+        $if (!$cslf.nodes[node_idx].mbr.intersects(target)) { $ret false; }
+        $if ($cslf.nodes[node_idx].is_leaf) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[node_idx].child_mbrs.len()) {
+                $if ($cslf.nodes[node_idx].child_mbrs[i].equals(target)) {
+                    hit.found <- true;
+                    hit.leaf <- node_idx;
+                    hit.pos <- i;
+                    $ret true;
+                }
+                i <- i + 1;
+            }
+            $ret false;
+        }
+        $var: uint64 c <- 0;
+        $while (c < $cslf.nodes[node_idx].child_ids.len()) {
+            $if ($cslf.nodes[node_idx].child_mbrs[c].intersects(target)) {
+                $if ($cslf._find_leaf_entry($cslf.nodes[node_idx].child_ids[c], target, hit)) {
+                    $ret true;
+                }
+            }
+            c <- c + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: _collect_leaf_entries(node_idx: uint64, out_mbrs: &$list[Mbr2D], out_vals: &$list[T]) -> void {
+        $if ($cslf.nodes[node_idx].is_leaf) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[node_idx].child_mbrs.len()) {
+                out_mbrs.push($cslf.nodes[node_idx].child_mbrs[i]);
+                out_vals.push($cslf.nodes[node_idx].values[i]);
+                i <- i + 1;
+            }
+            $cslf.nodes[node_idx].active <- false;
+            $ret;
+        }
+        $var: uint64 c <- 0;
+        $while (c < $cslf.nodes[node_idx].child_ids.len()) {
+            $cslf._collect_leaf_entries($cslf.nodes[node_idx].child_ids[c], out_mbrs, out_vals);
+            c <- c + 1;
+        }
+        $cslf.nodes[node_idx].active <- false;
+    }
+
+    $mtd: remove(mbr: &Mbr2D) -> Option[T] {
+        $if ($cslf.size_len == 0) { $ret Option[T]::None; }
+        $var: _BmLeafHit hit <- _BmLeafHit { found: false, leaf: 0, pos: 0 };
+        $if (!$cslf._find_leaf_entry($cslf.root_idx, mbr, &hit)) { $ret Option[T]::None; }
+        $var: uint64 leaf <- hit.leaf;
+        $var: uint64 pos <- hit.pos;
+
+        $var: T removed_val <- $cslf.nodes[leaf].values[pos];
+        $var: uint64 last <- $cslf.nodes[leaf].child_mbrs.len() - 1;
+        $if (pos != last) {
+            $cslf.nodes[leaf].child_mbrs[pos] <- $cslf.nodes[leaf].child_mbrs[last];
+            $cslf.nodes[leaf].values[pos] <- $cslf.nodes[leaf].values[last];
+        }
+        $cslf.nodes[leaf].child_mbrs.pop();
+        $cslf.nodes[leaf].values.pop();
+        $cslf.size_len <- $cslf.size_len - 1;
+
+        # Condense tree: detach underfull nodes and reinsert orphaned leaves
+        $var: $list[Mbr2D] re_mbrs <- [];
+        $var: $list[T] re_vals <- [];
+        $var: uint64 cur <- leaf;
+        $while (cur != $cslf.root_idx) {
+            $var: uint64 par <- $cslf.nodes[cur].parent;
+            $var: uint64 p_pos <- 0;
+            $while (p_pos < $cslf.nodes[par].child_ids.len() && $cslf.nodes[par].child_ids[p_pos] != cur) {
+                p_pos <- p_pos + 1;
+            }
+            $if ($cslf.nodes[cur].child_mbrs.len() < $cslf.min_entries) {
+                $var: uint64 p_last <- $cslf.nodes[par].child_ids.len() - 1;
+                $if (p_pos != p_last) {
+                    $cslf.nodes[par].child_ids[p_pos] <- $cslf.nodes[par].child_ids[p_last];
+                    $cslf.nodes[par].child_mbrs[p_pos] <- $cslf.nodes[par].child_mbrs[p_last];
+                }
+                $cslf.nodes[par].child_ids.pop();
+                $cslf.nodes[par].child_mbrs.pop();
+                $cslf._collect_leaf_entries(cur, &re_mbrs, &re_vals);
+            } $else {
+                $cslf._recompute_mbr(cur);
+                $if (p_pos < $cslf.nodes[par].child_mbrs.len()) {
+                    $cslf.nodes[par].child_mbrs[p_pos] <- $cslf.nodes[cur].mbr;
+                }
+            }
+            cur <- par;
+        }
+        $cslf._recompute_mbr($cslf.root_idx);
+        $while (!$cslf.nodes[$cslf.root_idx].is_leaf && $cslf.nodes[$cslf.root_idx].child_ids.len() == 1) {
+            $var: uint64 only <- $cslf.nodes[$cslf.root_idx].child_ids[0];
+            $cslf.nodes[$cslf.root_idx].active <- false;
+            $cslf.nodes[only].parent <- DSA_NIL_U64;
+            $cslf.root_idx <- only;
+        }
+        $if (!$cslf.nodes[$cslf.root_idx].is_leaf && $cslf.nodes[$cslf.root_idx].child_ids.len() == 0) {
+            $cslf.nodes[$cslf.root_idx].is_leaf <- true;
+            $cslf.nodes[$cslf.root_idx].mbr <- Mbr2D::new(0.0, 0.0, 0.0, 0.0);
+        }
+        $var: uint64 r <- 0;
+        $while (r < re_mbrs.len()) {
+            $cslf.size_len <- $cslf.size_len - 1;
+            $cslf.insert(re_mbrs[r], re_vals[r]);
+            r <- r + 1;
+        }
+        $ret Option[T]::Some(removed_val);
+    }
+
+    $mtd: _intersects_rec(node_idx: uint64, region: &Mbr2D, out: &$list[RTreeMatch[T]]) -> void {
+        $if ($cslf.size_len == 0 || !$cslf.nodes[node_idx].mbr.intersects(region)) { $ret; }
+        $if ($cslf.nodes[node_idx].is_leaf) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[node_idx].child_mbrs.len()) {
+                $var: Mbr2D cm <- $cslf.nodes[node_idx].child_mbrs[i];
+                $if (cm.intersects(region)) {
+                    out.push(RTreeMatch[T] { mbr: cm, value: $cslf.nodes[node_idx].values[i], dist_sq: 0.0 });
+                }
+                i <- i + 1;
+            }
+            $ret;
+        }
+        $var: uint64 c <- 0;
+        $while (c < $cslf.nodes[node_idx].child_ids.len()) {
+            $if ($cslf.nodes[node_idx].child_mbrs[c].intersects(region)) {
+                $cslf._intersects_rec($cslf.nodes[node_idx].child_ids[c], region, out);
+            }
+            c <- c + 1;
+        }
+    }
+
+    $mtd: intersects(region: &Mbr2D) -> $list[RTreeMatch[T]] {
+        $var: $list[RTreeMatch[T]] out <- [];
+        $cslf._intersects_rec($cslf.root_idx, region, &out);
+        $ret out;
+    }
+
+    $mtd: knn(qx: float64, qy: float64, k: uint64) -> $list[RTreeMatch[T]] {
+        $var: $list[RTreeMatch[T]] out <- [];
+        $if ($cslf.size_len == 0 || k == 0) { $ret out; }
+        # Best-first node queue + sorted result list
+        $var: $list[uint64] q_nodes <- [$cslf.root_idx];
+        $var: $list[float64] q_dists <- [$cslf.nodes[$cslf.root_idx].mbr.min_dist_sq(qx, qy)];
+
+        $while (q_nodes.len() > 0) {
+            $var: uint64 best_p <- 0;
+            $var: float64 best_d <- q_dists[0];
+            $var: uint64 s <- 1;
+            $while (s < q_dists.len()) {
+                $if (q_dists[s] < best_d) {
+                    best_d <- q_dists[s];
+                    best_p <- s;
+                }
+                s <- s + 1;
+            }
+            $var: uint64 cur <- q_nodes[best_p];
+            $var: uint64 last <- q_nodes.len() - 1;
+            q_nodes[best_p] <- q_nodes[last];
+            q_dists[best_p] <- q_dists[last];
+            q_nodes.pop();
+            q_dists.pop();
+
+            $if (out.len() == k && best_d >= out[out.len() - 1].dist_sq) {
+                $ret out;
+            }
+
+            $if ($cslf.nodes[cur].is_leaf) {
+                $var: uint64 i <- 0;
+                $while (i < $cslf.nodes[cur].child_mbrs.len()) {
+                    $var: Mbr2D cm <- $cslf.nodes[cur].child_mbrs[i];
+                    $var: float64 d2 <- cm.min_dist_sq(qx, qy);
+                    $var: RTreeMatch[T] cand <- RTreeMatch[T] {
+                        mbr: cm,
+                        value: $cslf.nodes[cur].values[i],
+                        dist_sq: d2
+                    };
+                    $if (out.len() < k) {
+                        out.push(cand);
+                        $var: uint64 pos <- out.len() - 1;
+                        $while (pos > 0 && out[pos].dist_sq < out[pos - 1].dist_sq) {
+                            $var: RTreeMatch[T] tmp <- out[pos - 1];
+                            out[pos - 1] <- out[pos];
+                            out[pos] <- tmp;
+                            pos <- pos - 1;
+                        }
+                    } $else {
+                        $if (d2 < out[out.len() - 1].dist_sq) {
+                            out[out.len() - 1] <- cand;
+                            $var: uint64 pos2 <- out.len() - 1;
+                            $while (pos2 > 0 && out[pos2].dist_sq < out[pos2 - 1].dist_sq) {
+                                $var: RTreeMatch[T] tmp2 <- out[pos2 - 1];
+                                out[pos2 - 1] <- out[pos2];
+                                out[pos2] <- tmp2;
+                                pos2 <- pos2 - 1;
+                            }
+                        }
+                    }
+                    i <- i + 1;
+                }
+            } $else {
+                $var: uint64 c <- 0;
+                $while (c < $cslf.nodes[cur].child_ids.len()) {
+                    $var: float64 cd <- $cslf.nodes[cur].child_mbrs[c].min_dist_sq(qx, qy);
+                    $if (out.len() < k || cd < out[out.len() - 1].dist_sq) {
+                        q_nodes.push($cslf.nodes[cur].child_ids[c]);
+                        q_dists.push(cd);
+                    }
+                    c <- c + 1;
+                }
+            }
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 4: RStarTree[T] (Overlap-Minimizing Split + Forced Reinsertion)
+# ============================================================================
+
+$struct: _RStarNode[T] {
+    bool          is_leaf;
+    Mbr2D         mbr;
+    $list[Mbr2D]  child_mbrs;
+    $list[uint64] child_ids;
+    $list[T]      values;
+    uint64        parent;
+}
+
+$struct: RStarTree[T] {
+    $list[_RStarNode[T]] nodes;
+    uint64               root_idx;
+    uint64               max_entries;
+    uint64               min_entries;
+    uint64               size_len;
+}
+
+$impl: RStarTree[T] {
+    $fn: new(max_entries: uint64) -> RStarTree[T] {
+        $var: uint64 m_max <- max_entries;
+        $if (m_max < 4) { m_max <- 4; }
+        $var: uint64 m_min <- (m_max * 40) / 100;
+        $if (m_min < 2) { m_min <- 2; }
+        $var: $list[_RStarNode[T]] ns <- [];
+        ns.push(_RStarNode[T] {
+            is_leaf: true,
+            mbr: Mbr2D::new(0.0, 0.0, 0.0, 0.0),
+            child_mbrs: [],
+            child_ids: [],
+            values: [],
+            parent: DSA_NIL_U64
+        });
+        $ret RStarTree[T] {
+            nodes: ns,
+            root_idx: 0,
+            max_entries: m_max,
+            min_entries: m_min,
+            size_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: _recompute_mbr(node_idx: uint64) -> Mbr2D {
+        $var: uint64 cnt <- $cslf.nodes[node_idx].child_mbrs.len();
+        $if (cnt == 0) {
+            $ret Mbr2D::new(0.0, 0.0, 0.0, 0.0);
+        }
+        $var: Mbr2D u <- $cslf.nodes[node_idx].child_mbrs[0];
+        $var: uint64 i <- 1;
+        $while (i < cnt) {
+            u <- u.union_with(&$cslf.nodes[node_idx].child_mbrs[i]);
+            i <- i + 1;
+        }
+        $cslf.nodes[node_idx].mbr <- u;
+        $ret u;
+    }
+
+    $mtd: _tree_height() -> uint64 {
+        $var: uint64 cur <- $cslf.root_idx;
+        $var: uint64 h <- 0;
+        $while (!$cslf.nodes[cur].is_leaf && $cslf.nodes[cur].child_ids.len() > 0) {
+            cur <- $cslf.nodes[cur].child_ids[0];
+            h <- h + 1;
+        }
+        $ret h;
+    }
+
+    $mtd: _choose_subtree(mbr: &Mbr2D, target_height: uint64) -> uint64 {
+        $var: uint64 cur <- $cslf.root_idx;
+        $var: uint64 h <- $cslf._tree_height();
+        $while (!$cslf.nodes[cur].is_leaf && h > target_height) {
+            $var: uint64 first_ch <- $cslf.nodes[cur].child_ids[0];
+            $var: bool ch_are_leaves <- $cslf.nodes[first_ch].is_leaf;
+            $var: uint64 best_i <- 0;
+            $if (ch_are_leaves) {
+                # Beckmann et al.: minimize overlap enlargement
+                $var: float64 best_ov_enl <- _BM_BIG_F64;
+                $var: float64 best_area_enl <- _BM_BIG_F64;
+                $var: float64 best_area <- _BM_BIG_F64;
+                $var: uint64 n_ch <- $cslf.nodes[cur].child_mbrs.len();
+                $var: uint64 i <- 0;
+                $while (i < n_ch) {
+                    $var: Mbr2D ci <- $cslf.nodes[cur].child_mbrs[i];
+                    $var: Mbr2D ci_new <- ci.union_with(mbr);
+                    $var: float64 ov_old <- 0.0;
+                    $var: float64 ov_new <- 0.0;
+                    $var: uint64 j <- 0;
+                    $while (j < n_ch) {
+                        $if (j != i) {
+                            $var: Mbr2D cj <- $cslf.nodes[cur].child_mbrs[j];
+                            ov_old <- ov_old + ci.overlap_area(&cj);
+                            ov_new <- ov_new + ci_new.overlap_area(&cj);
+                        }
+                        j <- j + 1;
+                    }
+                    $var: float64 ov_enl <- ov_new - ov_old;
+                    $var: float64 a_enl <- ci_new.area() - ci.area();
+                    $var: float64 ar <- ci.area();
+                    $if (ov_enl < best_ov_enl
+                      || (ov_enl == best_ov_enl && a_enl < best_area_enl)
+                      || (ov_enl == best_ov_enl && a_enl == best_area_enl && ar < best_area)) {
+                        best_ov_enl <- ov_enl;
+                        best_area_enl <- a_enl;
+                        best_area <- ar;
+                        best_i <- i;
+                    }
+                    i <- i + 1;
+                }
+            } $else {
+                $var: float64 best_a_enl <- _BM_BIG_F64;
+                $var: float64 best_ar <- _BM_BIG_F64;
+                $var: uint64 i2 <- 0;
+                $while (i2 < $cslf.nodes[cur].child_mbrs.len()) {
+                    $var: Mbr2D c2 <- $cslf.nodes[cur].child_mbrs[i2];
+                    $var: float64 enl2 <- c2.enlargement(mbr);
+                    $var: float64 ar2 <- c2.area();
+                    $if (enl2 < best_a_enl || (enl2 == best_a_enl && ar2 < best_ar)) {
+                        best_a_enl <- enl2;
+                        best_ar <- ar2;
+                        best_i <- i2;
+                    }
+                    i2 <- i2 + 1;
+                }
+            }
+            cur <- $cslf.nodes[cur].child_ids[best_i];
+            h <- h - 1;
+        }
+        $ret cur;
+    }
+
+    $mtd: _sort_perm(perm: &$list[uint64], mbrs: &$list[Mbr2D], axis: uint64, by_max: bool) -> void {
+        $var: uint64 n <- perm.len();
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            $var: uint64 key <- perm[i];
+            $var: float64 kv <- $cslf._coord_key(&mbrs[key], axis, by_max);
+            $var: uint64 j <- i;
+            $var: bool cont <- true;
+            $while (j > 0 && cont) {
+                $var: float64 pv <- $cslf._coord_key(&mbrs[perm[j - 1]], axis, by_max);
+                $var: bool swap <- pv > kv;
+                $if (pv == kv) {
+                    $var: float64 kv2 <- $cslf._coord_key(&mbrs[key], axis, !by_max);
+                    $var: float64 pv2 <- $cslf._coord_key(&mbrs[perm[j - 1]], axis, !by_max);
+                    swap <- pv2 > kv2;
+                }
+                $if (!swap) {
+                    cont <- false;
+                } $else {
+                    perm[j] <- perm[j - 1];
+                    perm[j - 1] <- key;
+                    j <- j - 1;
+                }
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: _coord_key(m: &Mbr2D, axis: uint64, by_max: bool) -> float64 {
+        $if (axis == 0) {
+            $if (by_max) { $ret m.max_x; }
+            $ret m.min_x;
+        }
+        $if (by_max) { $ret m.max_y; }
+        $ret m.min_y;
+    }
+
+    $mtd: _union_perm(mbrs: &$list[Mbr2D], perm: &$list[uint64], lo: uint64, hi: uint64) -> Mbr2D {
+        $var: Mbr2D u <- mbrs[perm[lo]];
+        $var: uint64 i <- lo + 1;
+        $while (i < hi) {
+            u <- u.union_with(&mbrs[perm[i]]);
+            i <- i + 1;
+        }
+        $ret u;
+    }
+
+    $mtd: _rstar_split(node_idx: uint64) -> uint64 {
+        $var: bool leaf <- $cslf.nodes[node_idx].is_leaf;
+        $var: $list[Mbr2D] mbrs <- $cslf.nodes[node_idx].child_mbrs;
+        $var: $list[uint64] cids <- $cslf.nodes[node_idx].child_ids;
+        $var: $list[T] vals <- $cslf.nodes[node_idx].values;
+        $var: uint64 n <- mbrs.len();
+        $var: uint64 m <- $cslf.min_entries;
+        $if (m >= n) { m <- n / 2; }
+
+        # ChooseSplitAxis: minimum margin sum across X vs Y
+        $var: uint64 best_axis <- 0;
+        $var: float64 best_margin_sum <- _BM_BIG_F64;
+        $var: uint64 ax <- 0;
+        $while (ax < 2) {
+            $var: float64 margin_sum <- 0.0;
+            $var: uint64 mode <- 0;
+            $while (mode < 2) {
+                $var: $list[uint64] p <- [];
+                $var: uint64 idx <- 0;
+                $while (idx < n) { p.push(idx); idx <- idx + 1; }
+                $cslf._sort_perm(&p, &mbrs, ax, mode == 1);
+                $var: uint64 k <- m;
+                $while (k <= n - m) {
+                    $var: Mbr2D b1 <- $cslf._union_perm(&mbrs, &p, 0, k);
+                    $var: Mbr2D b2 <- $cslf._union_perm(&mbrs, &p, k, n);
+                    margin_sum <- margin_sum + b1.margin() + b2.margin();
+                    k <- k + 1;
+                }
+                mode <- mode + 1;
+            }
+            $if (margin_sum < best_margin_sum) {
+                best_margin_sum <- margin_sum;
+                best_axis <- ax;
+            }
+            ax <- ax + 1;
+        }
+
+        # ChooseSplitIndex: minimum overlap (tie-break minimum area)
+        $var: $list[uint64] best_perm <- [];
+        $var: uint64 best_k <- m;
+        $var: float64 best_ov <- _BM_BIG_F64;
+        $var: float64 best_area <- _BM_BIG_F64;
+        $var: uint64 mode2 <- 0;
+        $while (mode2 < 2) {
+            $var: $list[uint64] p2 <- [];
+            $var: uint64 idx2 <- 0;
+            $while (idx2 < n) { p2.push(idx2); idx2 <- idx2 + 1; }
+            $cslf._sort_perm(&p2, &mbrs, best_axis, mode2 == 1);
+            $var: uint64 k2 <- m;
+            $while (k2 <= n - m) {
+                $var: Mbr2D g1 <- $cslf._union_perm(&mbrs, &p2, 0, k2);
+                $var: Mbr2D g2 <- $cslf._union_perm(&mbrs, &p2, k2, n);
+                $var: float64 ov <- g1.overlap_area(&g2);
+                $var: float64 ar <- g1.area() + g2.area();
+                $if (ov < best_ov || (ov == best_ov && ar < best_area)) {
+                    best_ov <- ov;
+                    best_area <- ar;
+                    best_k <- k2;
+                    best_perm <- p2;
+                }
+                k2 <- k2 + 1;
+            }
+            mode2 <- mode2 + 1;
+        }
+
+        $var: $list[Mbr2D] mbrs_a <- [];
+        $var: $list[uint64] cids_a <- [];
+        $var: $list[T] vals_a <- [];
+        $var: $list[Mbr2D] mbrs_b <- [];
+        $var: $list[uint64] cids_b <- [];
+        $var: $list[T] vals_b <- [];
+
+        $var: uint64 i <- 0;
+        $while (i < best_k) {
+            $var: uint64 pi <- best_perm[i];
+            mbrs_a.push(mbrs[pi]);
+            $if (leaf) { vals_a.push(vals[pi]); } $else { cids_a.push(cids[pi]); }
+            i <- i + 1;
+        }
+        $while (i < n) {
+            $var: uint64 pj <- best_perm[i];
+            mbrs_b.push(mbrs[pj]);
+            $if (leaf) { vals_b.push(vals[pj]); } $else { cids_b.push(cids[pj]); }
+            i <- i + 1;
+        }
+
+        $cslf.nodes[node_idx].child_mbrs <- mbrs_a;
+        $cslf.nodes[node_idx].child_ids <- cids_a;
+        $cslf.nodes[node_idx].values <- vals_a;
+        $cslf._recompute_mbr(node_idx);
+
+        $var: uint64 split_idx <- $cslf.nodes.len();
+        $cslf.nodes.push(_RStarNode[T] {
+            is_leaf: leaf,
+            mbr: Mbr2D::new(0.0, 0.0, 0.0, 0.0),
+            child_mbrs: mbrs_b,
+            child_ids: cids_b,
+            values: vals_b,
+            parent: $cslf.nodes[node_idx].parent
+        });
+        $cslf._recompute_mbr(split_idx);
+        $if (!leaf) {
+            $var: uint64 j <- 0;
+            $while (j < cids_b.len()) {
+                $cslf.nodes[cids_b[j]].parent <- split_idx;
+                j <- j + 1;
+            }
+        }
+        $ret split_idx;
+    }
+
+    $mtd: _insert_internal(mbr: Mbr2D, val: T, child_id: uint64, is_leaf_entry: bool, target_height: uint64, reinsert_flags: &$list[bool]) -> void {
+        $var: uint64 cur <- $cslf._choose_subtree(&mbr, target_height);
+        $var: uint64 h_cur <- target_height;
+        $cslf.nodes[cur].child_mbrs.push(mbr);
+        $if (is_leaf_entry) {
+            $cslf.nodes[cur].values.push(val);
+        } $else {
+            $cslf.nodes[cur].child_ids.push(child_id);
+            $cslf.nodes[child_id].parent <- cur;
+        }
+        $cslf._recompute_mbr(cur);
+
+        $var: uint64 sp <- DSA_NIL_U64;
+        $while (cur != DSA_NIL_U64) {
+            $if ($cslf.nodes[cur].child_mbrs.len() > $cslf.max_entries) {
+                $while (reinsert_flags.len() <= h_cur) { reinsert_flags.push(false); }
+                $if (cur != $cslf.root_idx && !reinsert_flags[h_cur]) {
+                    reinsert_flags[h_cur] <- true;
+                    # Forced Reinsertion: remove farthest p = 30% entries from node center
+                    $var: Mbr2D box <- $cslf._recompute_mbr(cur);
+                    $var: uint64 n <- $cslf.nodes[cur].child_mbrs.len();
+                    $var: $list[uint64] ord <- [];
+                    $var: $list[float64] dists <- [];
+                    $var: uint64 i <- 0;
+                    $while (i < n) {
+                        ord.push(i);
+                        dists.push($cslf.nodes[cur].child_mbrs[i].center_dist_sq(&box));
+                        i <- i + 1;
+                    }
+                    # Sort ord descending by distance to center
+                    $var: uint64 a <- 0;
+                    $while (a < n) {
+                        $var: uint64 b <- a + 1;
+                        $while (b < n) {
+                            $if (dists[ord[b]] > dists[ord[a]]) {
+                                $var: uint64 tmp <- ord[a]; ord[a] <- ord[b]; ord[b] <- tmp;
+                            }
+                            b <- b + 1;
+                        }
+                        a <- a + 1;
+                    }
+                    $var: uint64 p_cnt <- (n * 30) / 100;
+                    $if (p_cnt == 0) { p_cnt <- 1; }
+                    $var: $list[bool] drop_mask <- [];
+                    $var: uint64 dm <- 0;
+                    $while (dm < n) { drop_mask.push(false); dm <- dm + 1; }
+                    $var: $list[Mbr2D] re_m <- [];
+                    $var: $list[T] re_v <- [];
+                    $var: $list[uint64] re_c <- [];
+                    $var: bool cur_leaf <- $cslf.nodes[cur].is_leaf;
+                    $var: uint64 r <- 0;
+                    $while (r < p_cnt) {
+                        $var: uint64 idx_r <- ord[r];
+                        drop_mask[idx_r] <- true;
+                        re_m.push($cslf.nodes[cur].child_mbrs[idx_r]);
+                        $if (cur_leaf) { re_v.push($cslf.nodes[cur].values[idx_r]); }
+                        $else { re_c.push($cslf.nodes[cur].child_ids[idx_r]); }
+                        r <- r + 1;
+                    }
+                    $var: $list[Mbr2D] kept_m <- [];
+                    $var: $list[T] kept_v <- [];
+                    $var: $list[uint64] kept_c <- [];
+                    $var: uint64 k <- 0;
+                    $while (k < n) {
+                        $if (!drop_mask[k]) {
+                            kept_m.push($cslf.nodes[cur].child_mbrs[k]);
+                            $if (cur_leaf) { kept_v.push($cslf.nodes[cur].values[k]); }
+                            $else { kept_c.push($cslf.nodes[cur].child_ids[k]); }
+                        }
+                        k <- k + 1;
+                    }
+                    $cslf.nodes[cur].child_mbrs <- kept_m;
+                    $cslf.nodes[cur].values <- kept_v;
+                    $cslf.nodes[cur].child_ids <- kept_c;
+                    $cslf._recompute_mbr(cur);
+                    # Propagate tightened MBR up before reinserting
+                    $var: uint64 up <- cur;
+                    $while ($cslf.nodes[up].parent != DSA_NIL_U64) {
+                        $var: uint64 p_up <- $cslf.nodes[up].parent;
+                        $var: uint64 pos_u <- 0;
+                        $while (pos_u < $cslf.nodes[p_up].child_ids.len() && $cslf.nodes[p_up].child_ids[pos_u] != up) {
+                            pos_u <- pos_u + 1;
+                        }
+                        $if (pos_u < $cslf.nodes[p_up].child_mbrs.len()) {
+                            $cslf.nodes[p_up].child_mbrs[pos_u] <- $cslf.nodes[up].mbr;
+                        }
+                        $cslf._recompute_mbr(p_up);
+                        up <- p_up;
+                    }
+                    # Reinsert in reverse (closest first) at same tree height
+                    $var: uint64 ri <- re_m.len();
+                    $while (ri > 0) {
+                        ri <- ri - 1;
+                        $var: uint64 cid_r <- 0;
+                        $var: T val_r <- val;
+                        $if (cur_leaf) { val_r <- re_v[ri]; }
+                        $else { cid_r <- re_c[ri]; }
+                        $cslf._insert_internal(re_m[ri], val_r, cid_r, cur_leaf, h_cur, reinsert_flags);
+                    }
+                    $ret;
+                }
+                sp <- $cslf._rstar_split(cur);
+            } $else {
+                sp <- DSA_NIL_U64;
+            }
+
+            $var: uint64 par <- $cslf.nodes[cur].parent;
+            $if (par == DSA_NIL_U64) {
+                $if (sp != DSA_NIL_U64) {
+                    $var: uint64 nr <- $cslf.nodes.len();
+                    $var: Mbr2D rm <- $cslf.nodes[cur].mbr.union_with(&$cslf.nodes[sp].mbr);
+                    $cslf.nodes.push(_RStarNode[T] {
+                        is_leaf: false,
+                        mbr: rm,
+                        child_mbrs: [$cslf.nodes[cur].mbr, $cslf.nodes[sp].mbr],
+                        child_ids: [cur, sp],
+                        values: [],
+                        parent: DSA_NIL_U64
+                    });
+                    $cslf.nodes[cur].parent <- nr;
+                    $cslf.nodes[sp].parent <- nr;
+                    $cslf.root_idx <- nr;
+                }
+                $ret;
+            }
+            $var: uint64 pos <- 0;
+            $while (pos < $cslf.nodes[par].child_ids.len() && $cslf.nodes[par].child_ids[pos] != cur) {
+                pos <- pos + 1;
+            }
+            $if (pos < $cslf.nodes[par].child_mbrs.len()) {
+                $cslf.nodes[par].child_mbrs[pos] <- $cslf.nodes[cur].mbr;
+            }
+            $if (sp != DSA_NIL_U64) {
+                $cslf.nodes[par].child_mbrs.push($cslf.nodes[sp].mbr);
+                $cslf.nodes[par].child_ids.push(sp);
+                $cslf.nodes[sp].parent <- par;
+            }
+            $cslf._recompute_mbr(par);
+            cur <- par;
+            h_cur <- h_cur + 1;
+        }
+    }
+
+    $mtd: insert(mbr: Mbr2D, val: T) -> void {
+        $var: $list[bool] flags <- [];
+        $cslf.size_len <- $cslf.size_len + 1;
+        $cslf._insert_internal(mbr, val, 0, true, 0, &flags);
+    }
+
+    $mtd: _find_leaf_entry(node_idx: uint64, target: &Mbr2D, hit: &_BmLeafHit) -> bool {
+        $if (!$cslf.nodes[node_idx].mbr.intersects(target)) { $ret false; }
+        $if ($cslf.nodes[node_idx].is_leaf) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[node_idx].child_mbrs.len()) {
+                $if ($cslf.nodes[node_idx].child_mbrs[i].equals(target)) {
+                    hit.found <- true;
+                    hit.leaf <- node_idx;
+                    hit.pos <- i;
+                    $ret true;
+                }
+                i <- i + 1;
+            }
+            $ret false;
+        }
+        $var: uint64 c <- 0;
+        $while (c < $cslf.nodes[node_idx].child_ids.len()) {
+            $if ($cslf.nodes[node_idx].child_mbrs[c].intersects(target)) {
+                $if ($cslf._find_leaf_entry($cslf.nodes[node_idx].child_ids[c], target, hit)) {
+                    $ret true;
+                }
+            }
+            c <- c + 1;
+        }
+        $ret false;
+    }
+
+    $mtd: _collect_leaf_entries(node_idx: uint64, out_mbrs: &$list[Mbr2D], out_vals: &$list[T]) -> void {
+        $if ($cslf.nodes[node_idx].is_leaf) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[node_idx].child_mbrs.len()) {
+                out_mbrs.push($cslf.nodes[node_idx].child_mbrs[i]);
+                out_vals.push($cslf.nodes[node_idx].values[i]);
+                i <- i + 1;
+            }
+            $ret;
+        }
+        $var: uint64 c <- 0;
+        $while (c < $cslf.nodes[node_idx].child_ids.len()) {
+            $cslf._collect_leaf_entries($cslf.nodes[node_idx].child_ids[c], out_mbrs, out_vals);
+            c <- c + 1;
+        }
+    }
+
+    $mtd: remove(mbr: &Mbr2D) -> Option[T] {
+        $if ($cslf.size_len == 0) { $ret Option[T]::None; }
+        $var: _BmLeafHit hit <- _BmLeafHit { found: false, leaf: 0, pos: 0 };
+        $if (!$cslf._find_leaf_entry($cslf.root_idx, mbr, &hit)) {
+            $ret Option[T]::None;
+        }
+        $var: uint64 leaf <- hit.leaf;
+        $var: uint64 pos <- hit.pos;
+        $var: T removed <- $cslf.nodes[leaf].values[pos];
+        $var: uint64 last <- $cslf.nodes[leaf].child_mbrs.len() - 1;
+        $if (pos != last) {
+            $cslf.nodes[leaf].child_mbrs[pos] <- $cslf.nodes[leaf].child_mbrs[last];
+            $cslf.nodes[leaf].values[pos] <- $cslf.nodes[leaf].values[last];
+        }
+        $cslf.nodes[leaf].child_mbrs.pop();
+        $cslf.nodes[leaf].values.pop();
+        $cslf.size_len <- $cslf.size_len - 1;
+
+        $var: $list[Mbr2D] re_m <- [];
+        $var: $list[T] re_v <- [];
+        $var: uint64 cur <- leaf;
+        $while (cur != $cslf.root_idx) {
+            $var: uint64 par <- $cslf.nodes[cur].parent;
+            $var: uint64 p_pos <- 0;
+            $while (p_pos < $cslf.nodes[par].child_ids.len() && $cslf.nodes[par].child_ids[p_pos] != cur) {
+                p_pos <- p_pos + 1;
+            }
+            $if ($cslf.nodes[cur].child_mbrs.len() < $cslf.min_entries) {
+                $var: uint64 p_last <- $cslf.nodes[par].child_ids.len() - 1;
+                $if (p_pos != p_last) {
+                    $cslf.nodes[par].child_ids[p_pos] <- $cslf.nodes[par].child_ids[p_last];
+                    $cslf.nodes[par].child_mbrs[p_pos] <- $cslf.nodes[par].child_mbrs[p_last];
+                }
+                $cslf.nodes[par].child_ids.pop();
+                $cslf.nodes[par].child_mbrs.pop();
+                $cslf._collect_leaf_entries(cur, &re_m, &re_v);
+            } $else {
+                $cslf._recompute_mbr(cur);
+                $if (p_pos < $cslf.nodes[par].child_mbrs.len()) {
+                    $cslf.nodes[par].child_mbrs[p_pos] <- $cslf.nodes[cur].mbr;
+                }
+            }
+            cur <- par;
+        }
+        $cslf._recompute_mbr($cslf.root_idx);
+        $while (!$cslf.nodes[$cslf.root_idx].is_leaf && $cslf.nodes[$cslf.root_idx].child_ids.len() == 1) {
+            $var: uint64 only <- $cslf.nodes[$cslf.root_idx].child_ids[0];
+            $cslf.nodes[only].parent <- DSA_NIL_U64;
+            $cslf.root_idx <- only;
+        }
+        $if (!$cslf.nodes[$cslf.root_idx].is_leaf && $cslf.nodes[$cslf.root_idx].child_ids.len() == 0) {
+            $cslf.nodes[$cslf.root_idx].is_leaf <- true;
+            $cslf.nodes[$cslf.root_idx].mbr <- Mbr2D::new(0.0, 0.0, 0.0, 0.0);
+        }
+        $var: uint64 r <- 0;
+        $while (r < re_m.len()) {
+            $cslf.size_len <- $cslf.size_len - 1;
+            $cslf.insert(re_m[r], re_v[r]);
+            r <- r + 1;
+        }
+        $ret Option[T]::Some(removed);
+    }
+
+    $mtd: _intersects_rec(node_idx: uint64, region: &Mbr2D, out: &$list[RTreeMatch[T]]) -> void {
+        $if ($cslf.size_len == 0 || !$cslf.nodes[node_idx].mbr.intersects(region)) { $ret; }
+        $if ($cslf.nodes[node_idx].is_leaf) {
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[node_idx].child_mbrs.len()) {
+                $var: Mbr2D cm <- $cslf.nodes[node_idx].child_mbrs[i];
+                $if (cm.intersects(region)) {
+                    out.push(RTreeMatch[T] { mbr: cm, value: $cslf.nodes[node_idx].values[i], dist_sq: 0.0 });
+                }
+                i <- i + 1;
+            }
+            $ret;
+        }
+        $var: uint64 c <- 0;
+        $while (c < $cslf.nodes[node_idx].child_ids.len()) {
+            $if ($cslf.nodes[node_idx].child_mbrs[c].intersects(region)) {
+                $cslf._intersects_rec($cslf.nodes[node_idx].child_ids[c], region, out);
+            }
+            c <- c + 1;
+        }
+    }
+
+    $mtd: intersects(region: &Mbr2D) -> $list[RTreeMatch[T]] {
+        $var: $list[RTreeMatch[T]] out <- [];
+        $cslf._intersects_rec($cslf.root_idx, region, &out);
+        $ret out;
+    }
+
+    $mtd: knn(qx: float64, qy: float64, k: uint64) -> $list[RTreeMatch[T]] {
+        $var: $list[RTreeMatch[T]] out <- [];
+        $if ($cslf.size_len == 0 || k == 0) { $ret out; }
+        $var: $list[uint64] q_nodes <- [$cslf.root_idx];
+        $var: $list[float64] q_dists <- [$cslf.nodes[$cslf.root_idx].mbr.min_dist_sq(qx, qy)];
+        $while (q_nodes.len() > 0) {
+            $var: uint64 best_p <- 0;
+            $var: float64 best_d <- q_dists[0];
+            $var: uint64 s <- 1;
+            $while (s < q_dists.len()) {
+                $if (q_dists[s] < best_d) { best_d <- q_dists[s]; best_p <- s; }
+                s <- s + 1;
+            }
+            $var: uint64 cur <- q_nodes[best_p];
+            $var: uint64 last <- q_nodes.len() - 1;
+            q_nodes[best_p] <- q_nodes[last];
+            q_dists[best_p] <- q_dists[last];
+            q_nodes.pop();
+            q_dists.pop();
+            $if (out.len() == k && best_d >= out[out.len() - 1].dist_sq) { $ret out; }
+            $if ($cslf.nodes[cur].is_leaf) {
+                $var: uint64 i <- 0;
+                $while (i < $cslf.nodes[cur].child_mbrs.len()) {
+                    $var: Mbr2D cm <- $cslf.nodes[cur].child_mbrs[i];
+                    $var: float64 d2 <- cm.min_dist_sq(qx, qy);
+                    $var: RTreeMatch[T] cand <- RTreeMatch[T] {
+                        mbr: cm,
+                        value: $cslf.nodes[cur].values[i],
+                        dist_sq: d2
+                    };
+                    $var: bool inserted <- false;
+                    $if (out.len() < k) {
+                        out.push(cand);
+                        inserted <- true;
+                    } $else {
+                        $if (d2 < out[out.len() - 1].dist_sq) {
+                            out[out.len() - 1] <- cand;
+                            inserted <- true;
+                        }
+                    }
+                    $if (inserted) {
+                        $var: uint64 pos <- out.len();
+                        $while (pos > 1 && out[pos - 1].dist_sq < out[pos - 2].dist_sq) {
+                            $var: RTreeMatch[T] tmp <- out[pos - 2];
+                            out[pos - 2] <- out[pos - 1];
+                            out[pos - 1] <- tmp;
+                            pos <- pos - 1;
+                        }
+                    }
+                    i <- i + 1;
+                }
+            } $else {
+                $var: uint64 c <- 0;
+                $while (c < $cslf.nodes[cur].child_ids.len()) {
+                    $var: float64 cd <- $cslf.nodes[cur].child_mbrs[c].min_dist_sq(qx, qy);
+                    $if (out.len() < k || cd < out[out.len() - 1].dist_sq) {
+                        q_nodes.push($cslf.nodes[cur].child_ids[c]);
+                        q_dists.push(cd);
+                    }
+                    c <- c + 1;
+                }
+            }
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 5: BallTree[T] (Bounding Hyperspheres + Triangle Inequality Pruning)
+# ============================================================================
+
+$struct: _BallNode {
+    $list[float64] center;
+    float64        radius;
+    uint64         left;
+    uint64         right;
+    uint64         start;
+    uint64         end;
+}
+
+$struct: BallTree[T] {
+    $list[$list[float64]] points;
+    $list[T]              values;
+    $list[uint64]         perm;
+    $list[_BallNode]      nodes;
+    uint64                root_idx;
+    uint64                dims;
+    uint64                leaf_size;
+}
+
+$impl: BallTree[T] {
+    $mtd: len() -> uint64 {
+        $ret $cslf.points.len();
+    }
+
+    $mtd: _build_ball(lo: uint64, hi: uint64) -> uint64 {
+        $var: uint64 count <- hi - lo;
+        $var: $list[float64] ctr <- [];
+        $var: uint64 d <- 0;
+        $while (d < $cslf.dims) { ctr.push(0.0); d <- d + 1; }
+
+        $var: uint64 i <- lo;
+        $while (i < hi) {
+            $var: uint64 pid <- $cslf.perm[i];
+            $var: uint64 ax <- 0;
+            $while (ax < $cslf.dims) {
+                ctr[ax] <- ctr[ax] + $cslf.points[pid][ax];
+                ax <- ax + 1;
+            }
+            i <- i + 1;
+        }
+        $var: float64 inv_c <- 1.0 / (count as float64);
+        $var: uint64 ax2 <- 0;
+        $while (ax2 < $cslf.dims) {
+            ctr[ax2] <- ctr[ax2] * inv_c;
+            ax2 <- ax2 + 1;
+        }
+
+        $var: float64 rad <- 0.0;
+        $var: uint64 far_a <- lo;
+        $var: uint64 j <- lo;
+        $while (j < hi) {
+            $var: float64 dist_c <- _bm_l2_dist(&ctr, &$cslf.points[$cslf.perm[j]]);
+            $if (dist_c > rad) {
+                rad <- dist_c;
+                far_a <- j;
+            }
+            j <- j + 1;
+        }
+
+        $if (count <= $cslf.leaf_size) {
+            $var: uint64 lid <- $cslf.nodes.len();
+            $cslf.nodes.push(_BallNode {
+                center: ctr,
+                radius: rad,
+                left: DSA_NIL_U64,
+                right: DSA_NIL_U64,
+                start: lo,
+                end: hi
+            });
+            $ret lid;
+        }
+
+        # Omohundro 2-farthest pivot split
+        $var: uint64 pivot_a <- $cslf.perm[far_a];
+        $var: uint64 far_b <- lo;
+        $var: float64 max_ab <- -1.0;
+        $var: uint64 k <- lo;
+        $while (k < hi) {
+            $var: float64 dab <- _bm_l2_dist(&$cslf.points[pivot_a], &$cslf.points[$cslf.perm[k]]);
+            $if (dab > max_ab) {
+                max_ab <- dab;
+                far_b <- k;
+            }
+            k <- k + 1;
+        }
+        $var: uint64 pivot_b <- $cslf.perm[far_b];
+        $if (max_ab <= _BM_EPS_F64) {
+            $var: uint64 lid2 <- $cslf.nodes.len();
+            $cslf.nodes.push(_BallNode {
+                center: ctr,
+                radius: rad,
+                left: DSA_NIL_U64,
+                right: DSA_NIL_U64,
+                start: lo,
+                end: hi
+            });
+            $ret lid2;
+        }
+
+        # Partition perm[lo..hi) into closer-to-pivot_a vs closer-to-pivot_b
+        $var: uint64 mid <- lo;
+        $var: uint64 cur <- lo;
+        $while (cur < hi) {
+            $var: uint64 pid_c <- $cslf.perm[cur];
+            $var: float64 da <- _bm_l2_dist(&$cslf.points[pid_c], &$cslf.points[pivot_a]);
+            $var: float64 db <- _bm_l2_dist(&$cslf.points[pid_c], &$cslf.points[pivot_b]);
+            $if (da <= db) {
+                $var: uint64 tmp <- $cslf.perm[mid];
+                $cslf.perm[mid] <- $cslf.perm[cur];
+                $cslf.perm[cur] <- tmp;
+                mid <- mid + 1;
+            }
+            cur <- cur + 1;
+        }
+        $if (mid == lo || mid == hi) {
+            mid <- lo + (count / 2);
+        }
+
+        $var: uint64 nid <- $cslf.nodes.len();
+        $cslf.nodes.push(_BallNode {
+            center: ctr,
+            radius: rad,
+            left: DSA_NIL_U64,
+            right: DSA_NIL_U64,
+            start: lo,
+            end: hi
+        });
+        $var: uint64 l_id <- $cslf._build_ball(lo, mid);
+        $var: uint64 r_id <- $cslf._build_ball(mid, hi);
+        $cslf.nodes[nid].left <- l_id;
+        $cslf.nodes[nid].right <- r_id;
+        $ret nid;
+    }
+
+    $fn: build(points: $list[$list[float64]], values: $list[T], leaf_size: uint64) -> Result[BallTree[T], TreeContainerError] {
+        $if (points.len() != values.len()) {
+            $ret Result[BallTree[T], TreeContainerError]::Err(TreeContainerError::ERR_TREE_INVALID_PARAM);
+        }
+        $var: uint64 lsz <- leaf_size;
+        $if (lsz == 0) { lsz <- 4; }
+        $if (points.len() == 0) {
+            $ret Result[BallTree[T], TreeContainerError]::Ok(BallTree[T] {
+                points: [],
+                values: [],
+                perm: [],
+                nodes: [],
+                root_idx: DSA_NIL_U64,
+                dims: 0,
+                leaf_size: lsz
+            });
+        }
+        $var: uint64 d <- points[0].len();
+        $if (d == 0) {
+            $ret Result[BallTree[T], TreeContainerError]::Err(TreeContainerError::ERR_TREE_DIMENSION_MISMATCH);
+        }
+        $var: $list[uint64] perm <- [];
+        $var: uint64 i <- 0;
+        $while (i < points.len()) {
+            $if (points[i].len() != d) {
+                $ret Result[BallTree[T], TreeContainerError]::Err(TreeContainerError::ERR_TREE_DIMENSION_MISMATCH);
+            }
+            perm.push(i);
+            i <- i + 1;
+        }
+        $var: BallTree[T] bt <- BallTree[T] {
+            points: points,
+            values: values,
+            perm: perm,
+            nodes: [],
+            root_idx: DSA_NIL_U64,
+            dims: d,
+            leaf_size: lsz
+        };
+        bt.root_idx <- bt._build_ball(0, bt.perm.len());
+        $ret Result[BallTree[T], TreeContainerError]::Ok(bt);
+    }
+
+    $mtd: _nn_rec(node_idx: uint64, query: &$list[float64], st: &_BmNnState) -> void {
+        $if (node_idx == DSA_NIL_U64) { $ret; }
+        $var: float64 d_ctr <- _bm_l2_dist(query, &$cslf.nodes[node_idx].center);
+        $var: float64 lb <- d_ctr - $cslf.nodes[node_idx].radius;
+        $if (lb < 0.0) { lb <- 0.0; }
+        $if (st.has_best && lb >= st.best_dist) { $ret; }
+
+        $if ($cslf.nodes[node_idx].left == DSA_NIL_U64 && $cslf.nodes[node_idx].right == DSA_NIL_U64) {
+            $var: uint64 i <- $cslf.nodes[node_idx].start;
+            $while (i < $cslf.nodes[node_idx].end) {
+                $var: uint64 pid <- $cslf.perm[i];
+                $var: float64 d <- _bm_l2_dist(query, &$cslf.points[pid]);
+                $if (!st.has_best || d < st.best_dist) {
+                    st.has_best <- true;
+                    st.best_idx <- pid;
+                    st.best_dist <- d;
+                }
+                i <- i + 1;
+            }
+            $ret;
+        }
+
+        $var: uint64 l_id <- $cslf.nodes[node_idx].left;
+        $var: uint64 r_id <- $cslf.nodes[node_idx].right;
+        $var: float64 dl <- _bm_l2_dist(query, &$cslf.nodes[l_id].center) - $cslf.nodes[l_id].radius;
+        $var: float64 dr <- _bm_l2_dist(query, &$cslf.nodes[r_id].center) - $cslf.nodes[r_id].radius;
+        $if (dl <= dr) {
+            $cslf._nn_rec(l_id, query, st);
+            $cslf._nn_rec(r_id, query, st);
+        } $else {
+            $cslf._nn_rec(r_id, query, st);
+            $cslf._nn_rec(l_id, query, st);
+        }
+    }
+
+    $mtd: nearest(query: &$list[float64]) -> Option[MetricMatch[T]] {
+        $if ($cslf.root_idx == DSA_NIL_U64 || query.len() != $cslf.dims) {
+            $ret Option[MetricMatch[T]]::None;
+        }
+        $var: _BmNnState st <- _BmNnState { has_best: false, best_idx: 0, best_dist: _BM_BIG_F64 };
+        $cslf._nn_rec($cslf.root_idx, query, &st);
+        $if (!st.has_best) { $ret Option[MetricMatch[T]]::None; }
+        $ret Option[MetricMatch[T]]::Some(MetricMatch[T] {
+            index: st.best_idx,
+            value: $cslf.values[st.best_idx],
+            dist: st.best_dist
+        });
+    }
+
+    $mtd: _radius_rec(node_idx: uint64, query: &$list[float64], r: float64, out: &$list[MetricMatch[T]]) -> void {
+        $if (node_idx == DSA_NIL_U64) { $ret; }
+        $var: float64 d_ctr <- _bm_l2_dist(query, &$cslf.nodes[node_idx].center);
+        $var: float64 rad <- $cslf.nodes[node_idx].radius;
+        # Triangle inequality exclusion
+        $if (d_ctr - rad > r) { $ret; }
+        # Triangle inequality full containment
+        $if (d_ctr + rad <= r) {
+            $var: uint64 i_all <- $cslf.nodes[node_idx].start;
+            $while (i_all < $cslf.nodes[node_idx].end) {
+                $var: uint64 pid_a <- $cslf.perm[i_all];
+                out.push(MetricMatch[T] {
+                    index: pid_a,
+                    value: $cslf.values[pid_a],
+                    dist: _bm_l2_dist(query, &$cslf.points[pid_a])
+                });
+                i_all <- i_all + 1;
+            }
+            $ret;
+        }
+        $if ($cslf.nodes[node_idx].left == DSA_NIL_U64 && $cslf.nodes[node_idx].right == DSA_NIL_U64) {
+            $var: uint64 i <- $cslf.nodes[node_idx].start;
+            $while (i < $cslf.nodes[node_idx].end) {
+                $var: uint64 pid <- $cslf.perm[i];
+                $var: float64 d <- _bm_l2_dist(query, &$cslf.points[pid]);
+                $if (d <= r) {
+                    out.push(MetricMatch[T] { index: pid, value: $cslf.values[pid], dist: d });
+                }
+                i <- i + 1;
+            }
+            $ret;
+        }
+        $cslf._radius_rec($cslf.nodes[node_idx].left, query, r, out);
+        $cslf._radius_rec($cslf.nodes[node_idx].right, query, r, out);
+    }
+
+    $mtd: within_radius(query: &$list[float64], radius: float64) -> $list[MetricMatch[T]] {
+        $var: $list[MetricMatch[T]] out <- [];
+        $if ($cslf.root_idx == DSA_NIL_U64 || radius < 0.0 || query.len() != $cslf.dims) {
+            $ret out;
+        }
+        $cslf._radius_rec($cslf.root_idx, query, radius, &out);
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 6: VpTree[T] (Vantage-Point Metric Tree with Median Radius mu)
+# ============================================================================
+
+$struct: _VpNode {
+    uint64  item_idx;
+    float64 mu;
+    uint64  left;
+    uint64  right;
+}
+
+$struct: VpTree[T] {
+    $list[$list[float64]] points;
+    $list[T]              values;
+    $list[uint64]         perm;
+    $list[_VpNode]        nodes;
+    uint64                root_idx;
+    uint64                dims;
+}
+
+$impl: VpTree[T] {
+    $mtd: len() -> uint64 {
+        $ret $cslf.points.len();
+    }
+
+    $mtd: _build_vp(lo: uint64, hi: uint64) -> uint64 {
+        $if (lo >= hi) { $ret DSA_NIL_U64; }
+        $var: uint64 vp_pid <- $cslf.perm[lo];
+        $var: uint64 nid <- $cslf.nodes.len();
+        $cslf.nodes.push(_VpNode {
+            item_idx: vp_pid,
+            mu: 0.0,
+            left: DSA_NIL_U64,
+            right: DSA_NIL_U64
+        });
+        $if (lo + 1 == hi) { $ret nid; }
+
+        $var: uint64 rem_lo <- lo + 1;
+        $var: uint64 count <- hi - rem_lo;
+        $var: $list[float64] dists <- [];
+        $var: uint64 i <- rem_lo;
+        $while (i < hi) {
+            dists.push(_bm_l2_dist(&$cslf.points[vp_pid], &$cslf.points[$cslf.perm[i]]));
+            i <- i + 1;
+        }
+        # Sort perm[rem_lo..hi) and dists ascending
+        $var: uint64 a <- 1;
+        $while (a < count) {
+            $var: float64 kd <- dists[a];
+            $var: uint64 kp <- $cslf.perm[rem_lo + a];
+            $var: uint64 b <- a;
+            $while (b > 0 && dists[b - 1] > kd) {
+                dists[b] <- dists[b - 1];
+                $cslf.perm[rem_lo + b] <- $cslf.perm[rem_lo + b - 1];
+                b <- b - 1;
+            }
+            dists[b] <- kd;
+            $cslf.perm[rem_lo + b] <- kp;
+            a <- a + 1;
+        }
+
+        $var: uint64 mid_off <- count / 2;
+        $var: float64 mu <- dists[mid_off];
+        $cslf.nodes[nid].mu <- mu;
+        $var: uint64 mid <- rem_lo + mid_off;
+        $var: uint64 l_id <- $cslf._build_vp(rem_lo, mid);
+        $var: uint64 r_id <- $cslf._build_vp(mid, hi);
+        $cslf.nodes[nid].left <- l_id;
+        $cslf.nodes[nid].right <- r_id;
+        $ret nid;
+    }
+
+    $fn: build(points: $list[$list[float64]], values: $list[T]) -> Result[VpTree[T], TreeContainerError] {
+        $if (points.len() != values.len()) {
+            $ret Result[VpTree[T], TreeContainerError]::Err(TreeContainerError::ERR_TREE_INVALID_PARAM);
+        }
+        $if (points.len() == 0) {
+            $ret Result[VpTree[T], TreeContainerError]::Ok(VpTree[T] {
+                points: [],
+                values: [],
+                perm: [],
+                nodes: [],
+                root_idx: DSA_NIL_U64,
+                dims: 0
+            });
+        }
+        $var: uint64 d <- points[0].len();
+        $var: $list[uint64] perm <- [];
+        $var: uint64 i <- 0;
+        $while (i < points.len()) {
+            $if (points[i].len() != d || d == 0) {
+                $ret Result[VpTree[T], TreeContainerError]::Err(TreeContainerError::ERR_TREE_DIMENSION_MISMATCH);
+            }
+            perm.push(i);
+            i <- i + 1;
+        }
+        $var: VpTree[T] vp <- VpTree[T] {
+            points: points,
+            values: values,
+            perm: perm,
+            nodes: [],
+            root_idx: DSA_NIL_U64,
+            dims: d
+        };
+        vp.root_idx <- vp._build_vp(0, vp.perm.len());
+        $ret Result[VpTree[T], TreeContainerError]::Ok(vp);
+    }
+
+    $mtd: _nn_rec(node_idx: uint64, query: &$list[float64], st: &_BmNnState) -> void {
+        $if (node_idx == DSA_NIL_U64) { $ret; }
+        $var: _VpNode nd <- $cslf.nodes[node_idx];
+        $var: float64 d <- _bm_l2_dist(query, &$cslf.points[nd.item_idx]);
+        $if (!st.has_best || d < st.best_dist) {
+            st.has_best <- true;
+            st.best_idx <- nd.item_idx;
+            st.best_dist <- d;
+        }
+        $if (nd.left == DSA_NIL_U64 && nd.right == DSA_NIL_U64) { $ret; }
+
+        $if (d < nd.mu) {
+            $cslf._nn_rec(nd.left, query, st);
+            $if (d + st.best_dist >= nd.mu) {
+                $cslf._nn_rec(nd.right, query, st);
+            }
+        } $else {
+            $cslf._nn_rec(nd.right, query, st);
+            $if (d - st.best_dist <= nd.mu) {
+                $cslf._nn_rec(nd.left, query, st);
+            }
+        }
+    }
+
+    $mtd: nearest(query: &$list[float64]) -> Option[MetricMatch[T]] {
+        $if ($cslf.root_idx == DSA_NIL_U64 || query.len() != $cslf.dims) {
+            $ret Option[MetricMatch[T]]::None;
+        }
+        $var: _BmNnState st <- _BmNnState { has_best: false, best_idx: 0, best_dist: _BM_BIG_F64 };
+        $cslf._nn_rec($cslf.root_idx, query, &st);
+        $if (!st.has_best) { $ret Option[MetricMatch[T]]::None; }
+        $ret Option[MetricMatch[T]]::Some(MetricMatch[T] {
+            index: st.best_idx,
+            value: $cslf.values[st.best_idx],
+            dist: st.best_dist
+        });
+    }
+
+    $mtd: _within_rec(node_idx: uint64, query: &$list[float64], tau: float64, out: &$list[MetricMatch[T]]) -> void {
+        $if (node_idx == DSA_NIL_U64) { $ret; }
+        $var: _VpNode nd <- $cslf.nodes[node_idx];
+        $var: float64 d <- _bm_l2_dist(query, &$cslf.points[nd.item_idx]);
+        $if (d <= tau) {
+            out.push(MetricMatch[T] { index: nd.item_idx, value: $cslf.values[nd.item_idx], dist: d });
+        }
+        $if (nd.left == DSA_NIL_U64 && nd.right == DSA_NIL_U64) { $ret; }
+        $if (d - tau <= nd.mu) {
+            $cslf._within_rec(nd.left, query, tau, out);
+        }
+        $if (d + tau >= nd.mu) {
+            $cslf._within_rec(nd.right, query, tau, out);
+        }
+    }
+
+    $mtd: within_distance(query: &$list[float64], max_dist: float64) -> $list[MetricMatch[T]] {
+        $var: $list[MetricMatch[T]] out <- [];
+        $if ($cslf.root_idx == DSA_NIL_U64 || max_dist < 0.0 || query.len() != $cslf.dims) {
+            $ret out;
+        }
+        $cslf._within_rec($cslf.root_idx, query, max_dist, &out);
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 7: BkTree[T] (Discrete Levenshtein Edit Distance Metric Tree)
+# ============================================================================
+
+$struct: _BkChild {
+    uint64 dist;
+    uint64 child_idx;
+}
+
+$struct: _BkNode[T] {
+    str             key;
+    T               value;
+    $list[_BkChild] children;
+}
+
+$struct: BkTree[T] {
+    $list[_BkNode[T]] nodes;
+    uint64            root_idx;
+    uint64            size_len;
+}
+
+$impl: BkTree[T] {
+    $fn: new() -> BkTree[T] {
+        $ret BkTree[T] {
+            nodes: [],
+            root_idx: DSA_NIL_U64,
+            size_len: 0
+        };
+    }
+
+    $mtd: len() -> uint64 {
+        $ret $cslf.size_len;
+    }
+
+    $mtd: insert(key: str, val: T) -> bool {
+        $if ($cslf.root_idx == DSA_NIL_U64) {
+            $cslf.root_idx <- $cslf.nodes.len();
+            $cslf.nodes.push(_BkNode[T] { key: key, value: val, children: [] });
+            $cslf.size_len <- 1;
+            $ret true;
+        }
+        $var: uint64 cur <- $cslf.root_idx;
+        $while (true) {
+            $var: uint64 d <- _bm_levenshtein(key, $cslf.nodes[cur].key);
+            $if (d == 0) {
+                $cslf.nodes[cur].value <- val;
+                $ret false;
+            }
+            $var: uint64 found_child <- DSA_NIL_U64;
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[cur].children.len()) {
+                $if ($cslf.nodes[cur].children[i].dist == d) {
+                    found_child <- $cslf.nodes[cur].children[i].child_idx;
+                    i <- $cslf.nodes[cur].children.len();
+                } $else {
+                    i <- i + 1;
+                }
+            }
+            $if (found_child == DSA_NIL_U64) {
+                $var: uint64 nid <- $cslf.nodes.len();
+                $cslf.nodes.push(_BkNode[T] { key: key, value: val, children: [] });
+                $cslf.nodes[cur].children.push(_BkChild { dist: d, child_idx: nid });
+                $cslf.size_len <- $cslf.size_len + 1;
+                $ret true;
+            }
+            cur <- found_child;
+        }
+        $ret false;
+    }
+
+    $mtd: search_within_dist(query: str, max_dist: uint64) -> $list[BkMatch[T]] {
+        $var: $list[BkMatch[T]] out <- [];
+        $if ($cslf.root_idx == DSA_NIL_U64) { $ret out; }
+        $var: $list[uint64] stack <- [$cslf.root_idx];
+        $while (stack.len() > 0) {
+            $var: uint64 cur <- stack[stack.len() - 1];
+            stack.pop();
+            $var: uint64 d <- _bm_levenshtein(query, $cslf.nodes[cur].key);
+            $if (d <= max_dist) {
+                out.push(BkMatch[T] {
+                    key: $cslf.nodes[cur].key,
+                    value: $cslf.nodes[cur].value,
+                    dist: d
+                });
+            }
+            $var: uint64 lo <- 0;
+            $if (d > max_dist) { lo <- d - max_dist; }
+            $var: uint64 hi <- d + max_dist;
+            $var: uint64 i <- 0;
+            $while (i < $cslf.nodes[cur].children.len()) {
+                $var: _BkChild ch <- $cslf.nodes[cur].children[i];
+                $if (ch.dist >= lo && ch.dist <= hi) {
+                    stack.push(ch.child_idx);
+                }
+                i <- i + 1;
+            }
+        }
+        $ret out;
+    }
+}
+
+# ============================================================================
+# SECTION 8: BvhTree[T] (Surface Area Heuristic Binning + Ray Tracing + Refit)
+# ============================================================================
+
+$struct: _BvhNode {
+    Aabb3D bounds;
+    uint64 left;
+    uint64 right;
+    uint64 first_prim;
+    uint64 prim_count;
+}
+
+$struct: BvhTree[T] {
+    $list[Aabb3D]   prim_boxes;
+    $list[T]        prim_values;
+    $list[uint64]   prim_indices;
+    $list[_BvhNode] nodes;
+    uint64          root_idx;
+}
+
+$impl: BvhTree[T] {
+    $mtd: len() -> uint64 {
+        $ret $cslf.prim_boxes.len();
+    }
+
+    $mtd: _build_sah_rec(start: uint64, end: uint64) -> uint64 {
+        $var: uint64 count <- end - start;
+        $var: Aabb3D node_box <- $cslf.prim_boxes[$cslf.prim_indices[start]];
+        $var: uint64 i <- start + 1;
+        $while (i < end) {
+            node_box <- node_box.union_with(&$cslf.prim_boxes[$cslf.prim_indices[i]]);
+            i <- i + 1;
+        }
+
+        $var: uint64 nid <- $cslf.nodes.len();
+        $cslf.nodes.push(_BvhNode {
+            bounds: node_box,
+            left: DSA_NIL_U64,
+            right: DSA_NIL_U64,
+            first_prim: start,
+            prim_count: count
+        });
+
+        $if (count <= 2) { $ret nid; }
+
+        $var: float64 parent_area <- node_box.surface_area();
+        $var: uint64 best_axis <- 0;
+        $var: uint64 best_bin <- 0;
+        $var: float64 best_cost <- count as float64;
+        $var: float64 best_cmin <- 0.0;
+        $var: float64 best_scale <- 0.0;
+        $var: bool found_split <- false;
+
+        $var: uint64 ax <- 0;
+        $while (ax < 3) {
+            $var: float64 c0 <- $cslf.prim_boxes[$cslf.prim_indices[start]].centroid_axis(ax);
+            $var: float64 cmin <- c0;
+            $var: float64 cmax <- c0;
+            $var: uint64 p <- start + 1;
+            $while (p < end) {
+                $var: float64 cv <- $cslf.prim_boxes[$cslf.prim_indices[p]].centroid_axis(ax);
+                $if (cv < cmin) { cmin <- cv; }
+                $if (cv > cmax) { cmax <- cv; }
+                p <- p + 1;
+            }
+
+            $if (cmax - cmin > _BM_EPS_F64) {
+                $var: $list[Aabb3D] bin_boxes <- [];
+                $var: $list[uint64] bin_counts <- [];
+                $var: uint64 b <- 0;
+                $while (b < _BVH_SAH_BINS) {
+                    bin_boxes.push(Aabb3D::empty_inverted());
+                    bin_counts.push(0);
+                    b <- b + 1;
+                }
+
+                $var: float64 scale <- (_BVH_SAH_BINS as float64) / (cmax - cmin);
+                $var: uint64 q <- start;
+                $while (q < end) {
+                    $var: uint64 pid <- $cslf.prim_indices[q];
+                    $var: float64 cv2 <- $cslf.prim_boxes[pid].centroid_axis(ax);
+                    $var: uint64 b_idx <- ((cv2 - cmin) * scale) as uint64;
+                    $if (b_idx >= _BVH_SAH_BINS) { b_idx <- _BVH_SAH_BINS - 1; }
+                    bin_counts[b_idx] <- bin_counts[b_idx] + 1;
+                    bin_boxes[b_idx] <- bin_boxes[b_idx].union_with(&$cslf.prim_boxes[pid]);
+                    q <- q + 1;
+                }
+
+                # Prefix and suffix surface-area scans across _BVH_SAH_BINS - 1 split planes
+                $var: $list[float64] left_areas <- [];
+                $var: $list[uint64] left_cnts <- [];
+                $var: Aabb3D l_box <- Aabb3D::empty_inverted();
+                $var: uint64 l_cnt <- 0;
+                $var: uint64 s <- 0;
+                $while (s + 1 < _BVH_SAH_BINS) {
+                    $if (bin_counts[s] > 0) {
+                        l_box <- l_box.union_with(&bin_boxes[s]);
+                    }
+                    l_cnt <- l_cnt + bin_counts[s];
+                    left_areas.push(l_box.surface_area());
+                    left_cnts.push(l_cnt);
+                    s <- s + 1;
+                }
+
+                $var: Aabb3D r_box <- Aabb3D::empty_inverted();
+                $var: uint64 r_cnt <- 0;
+                $var: uint64 sr <- _BVH_SAH_BINS - 1;
+                $while (sr > 0) {
+                    $if (bin_counts[sr] > 0) {
+                        r_box <- r_box.union_with(&bin_boxes[sr]);
+                    }
+                    r_cnt <- r_cnt + bin_counts[sr];
+                    $var: uint64 sp_idx <- sr - 1;
+                    $if (left_cnts[sp_idx] > 0 && r_cnt > 0 && parent_area > _BM_EPS_F64) {
+                        $var: float64 r_area <- r_box.surface_area();
+                        $var: float64 sah <- 0.5 + (
+                            (left_areas[sp_idx] * (left_cnts[sp_idx] as float64))
+                            + (r_area * (r_cnt as float64))
+                        ) / parent_area;
+                        $if (sah < best_cost) {
+                            best_cost <- sah;
+                            best_axis <- ax;
+                            best_bin <- sp_idx;
+                            best_cmin <- cmin;
+                            best_scale <- scale;
+                            found_split <- true;
+                        }
+                    }
+                    sr <- sr - 1;
+                }
+            }
+            ax <- ax + 1;
+        }
+
+        $var: uint64 mid <- start + (count / 2);
+        $if (found_split) {
+            # In-place partition around best_bin on best_axis
+            $var: uint64 wr <- start;
+            $var: uint64 rd <- start;
+            $while (rd < end) {
+                $var: uint64 pid2 <- $cslf.prim_indices[rd];
+                $var: float64 cv3 <- $cslf.prim_boxes[pid2].centroid_axis(best_axis);
+                $var: uint64 bi <- ((cv3 - best_cmin) * best_scale) as uint64;
+                $if (bi >= _BVH_SAH_BINS) { bi <- _BVH_SAH_BINS - 1; }
+                $if (bi <= best_bin) {
+                    $var: uint64 tmp <- $cslf.prim_indices[wr];
+                    $cslf.prim_indices[wr] <- pid2;
+                    $cslf.prim_indices[rd] <- tmp;
+                    wr <- wr + 1;
+                }
+                rd <- rd + 1;
+            }
+            $if (wr > start && wr < end) {
+                mid <- wr;
+            }
+        } $else {
+            $if (count <= 4) { $ret nid; }
+        }
+
+        $cslf.nodes[nid].prim_count <- 0;
+        $var: uint64 l_ch <- $cslf._build_sah_rec(start, mid);
+        $var: uint64 r_ch <- $cslf._build_sah_rec(mid, end);
+        $cslf.nodes[nid].left <- l_ch;
+        $cslf.nodes[nid].right <- r_ch;
+        $ret nid;
+    }
+
+    $fn: build_sah(boxes: $list[Aabb3D], values: $list[T]) -> Result[BvhTree[T], TreeContainerError] {
+        $if (boxes.len() != values.len()) {
+            $ret Result[BvhTree[T], TreeContainerError]::Err(TreeContainerError::ERR_TREE_INVALID_PARAM);
+        }
+        $var: $list[uint64] indices <- [];
+        $var: uint64 i <- 0;
+        $while (i < boxes.len()) {
+            indices.push(i);
+            i <- i + 1;
+        }
+        $var: BvhTree[T] bvh <- BvhTree[T] {
+            prim_boxes: boxes,
+            prim_values: values,
+            prim_indices: indices,
+            nodes: [],
+            root_idx: DSA_NIL_U64
+        };
+        $if (boxes.len() > 0) {
+            bvh.root_idx <- bvh._build_sah_rec(0, boxes.len());
+        }
+        $ret Result[BvhTree[T], TreeContainerError]::Ok(bvh);
+    }
+
+    $mtd: ray_cast(ray: &Ray3D, max_t: float64) -> AabbHit {
+        $var: AabbHit best <- AabbHit { hit: false, item_idx: DSA_NIL_U64, t_hit: max_t };
+        $if ($cslf.root_idx == DSA_NIL_U64 || max_t < 0.0) { $ret best; }
+
+        $var: $list[uint64] stack <- [$cslf.root_idx];
+        $while (stack.len() > 0) {
+            $var: uint64 cur <- stack[stack.len() - 1];
+            stack.pop();
+            $var: _BvhNode nd <- $cslf.nodes[cur];
+            $var: float64 box_t <- nd.bounds.ray_intersect_t(ray, best.t_hit);
+            $if (box_t >= 0.0 && box_t <= best.t_hit) {
+                $if (nd.prim_count > 0) {
+                    $var: uint64 i <- 0;
+                    $while (i < nd.prim_count) {
+                        $var: uint64 pid <- $cslf.prim_indices[nd.first_prim + i];
+                        $var: float64 pt <- $cslf.prim_boxes[pid].ray_intersect_t(ray, best.t_hit);
+                        $if (pt >= 0.0 && pt <= best.t_hit) {
+                            best.hit <- true;
+                            best.item_idx <- pid;
+                            best.t_hit <- pt;
+                        }
+                        i <- i + 1;
+                    }
+                } $else {
+                    $var: float64 tl <- $cslf.nodes[nd.left].bounds.ray_intersect_t(ray, best.t_hit);
+                    $var: float64 tr <- $cslf.nodes[nd.right].bounds.ray_intersect_t(ray, best.t_hit);
+                    $if (tl >= 0.0 && tr >= 0.0) {
+                        $if (tl < tr) {
+                            stack.push(nd.right);
+                            stack.push(nd.left);
+                        } $else {
+                            stack.push(nd.left);
+                            stack.push(nd.right);
+                        }
+                    } $else {
+                        $if (tl >= 0.0) { stack.push(nd.left); }
+                        $if (tr >= 0.0) { stack.push(nd.right); }
+                    }
+                }
+            }
+        }
+        $ret best;
+    }
+
+    $mtd: any_hit(ray: &Ray3D, max_t: float64) -> bool {
+        $if ($cslf.root_idx == DSA_NIL_U64 || max_t < 0.0) { $ret false; }
+        $var: $list[uint64] stack <- [$cslf.root_idx];
+        $while (stack.len() > 0) {
+            $var: uint64 cur <- stack[stack.len() - 1];
+            stack.pop();
+            $var: _BvhNode nd <- $cslf.nodes[cur];
+            $var: float64 bt <- nd.bounds.ray_intersect_t(ray, max_t);
+            $if (bt >= 0.0 && bt <= max_t) {
+                $if (nd.prim_count > 0) {
+                    $var: uint64 i <- 0;
+                    $while (i < nd.prim_count) {
+                        $var: uint64 pid <- $cslf.prim_indices[nd.first_prim + i];
+                        $var: float64 pt <- $cslf.prim_boxes[pid].ray_intersect_t(ray, max_t);
+                        $if (pt >= 0.0 && pt <= max_t) { $ret true; }
+                        i <- i + 1;
+                    }
+                } $else {
+                    stack.push(nd.right);
+                    stack.push(nd.left);
+                }
+            }
+        }
+        $ret false;
+    }
+
+    $mtd: _refit_rec(node_idx: uint64) -> Aabb3D {
+        $var: _BvhNode nd <- $cslf.nodes[node_idx];
+        $if (nd.prim_count > 0) {
+            $var: Aabb3D u <- $cslf.prim_boxes[$cslf.prim_indices[nd.first_prim]];
+            $var: uint64 i <- 1;
+            $while (i < nd.prim_count) {
+                u <- u.union_with(&$cslf.prim_boxes[$cslf.prim_indices[nd.first_prim + i]]);
+                i <- i + 1;
+            }
+            $cslf.nodes[node_idx].bounds <- u;
+            $ret u;
+        }
+        $var: Aabb3D lb <- $cslf._refit_rec(nd.left);
+        $var: Aabb3D rb <- $cslf._refit_rec(nd.right);
+        $var: Aabb3D merged <- lb.union_with(&rb);
+        $cslf.nodes[node_idx].bounds <- merged;
+        $ret merged;
+    }
+
+    $mtd: refit(new_boxes: $list[Aabb3D]) -> Result[void, TreeContainerError] {
+        $if (new_boxes.len() != $cslf.prim_boxes.len()) {
+            $ret Result[void, TreeContainerError]::Err(TreeContainerError::ERR_TREE_INVALID_PARAM);
+        }
+        $cslf.prim_boxes <- new_boxes;
+        $if ($cslf.root_idx != DSA_NIL_U64) {
+            $cslf._refit_rec($cslf.root_idx);
+        }
+        $ret Result[void, TreeContainerError]::Ok(());
+    }
+}
+
+# ============================================================================
+# SECTION 9: SMOKE TEST
+# ============================================================================
+
+$fn: spatial_bounding_metric_smoke_test() -> bool {
+    # 1. RTree[uint64]
+    $var: RTree[uint64] rt <- RTree[uint64]::new(4);
+    $var: uint64 ri <- 0;
+    $while (ri < 10) {
+        $var: float64 fx <- (ri * 2) as float64;
+        rt.insert(Mbr2D::new(fx, fx, fx + 1.5, fx + 1.5), ri + 1);
+        ri <- ri + 1;
+    }
+    $var: $list[RTreeMatch[uint64]] rt_hits <- rt.intersects(&Mbr2D::new(0.0, 0.0, 4.0, 4.0));
+    $var: $list[RTreeMatch[uint64]] rt_knn <- rt.knn(0.5, 0.5, 2);
+    $var: bool rt_rm <- false;
+    $match: rt.remove(&Mbr2D::new(0.0, 0.0, 1.5, 1.5)) {
+        Option[uint64]::Some(v) => { rt_rm <- v == 1; },
+        Option[uint64]::None => {}
+    }
+    $var: bool rt_ok <- rt.len() == 9 && rt_hits.len() == 3 && rt_knn.len() == 2 && rt_rm;
+
+    # 2. RStarTree[uint64] (triggers forced reinsertion + overlap-minimizing split)
+    $var: RStarTree[uint64] rst <- RStarTree[uint64]::new(4);
+    $var: uint64 rsi <- 0;
+    $while (rsi < 12) {
+        $var: float64 rx <- (rsi * 3) as float64;
+        rst.insert(Mbr2D::new(rx, 0.0, rx + 2.0, 2.0), rsi + 100);
+        rsi <- rsi + 1;
+    }
+    $var: $list[RTreeMatch[uint64]] rst_hits <- rst.intersects(&Mbr2D::new(2.5, 0.5, 6.5, 1.5));
+    $var: $list[RTreeMatch[uint64]] rst_knn <- rst.knn(3.5, 1.0, 2);
+    $var: bool rst_rm <- false;
+    $match: rst.remove(&Mbr2D::new(3.0, 0.0, 5.0, 2.0)) {
+        Option[uint64]::Some(v2) => { rst_rm <- v2 == 101; },
+        Option[uint64]::None => {}
+    }
+    $var: bool rst_ok <- rst.len() == 11 && rst_hits.len() == 2 && rst_knn.len() == 2 && rst_rm;
+
+    # 3. BallTree[uint64] & VpTree[uint64]
+    $var: $list[$list[float64]] mpts <- [
+        [0.0, 0.0],
+        [5.0, 5.0],
+        [10.0, 10.0],
+        [1.0, 0.5],
+        [9.5, 9.0]
+    ];
+    $var: $list[uint64] mvals <- [10, 20, 30, 40, 50];
+    $var: bool ball_ok <- false;
+    $match: BallTree[uint64]::build(mpts, mvals, 2) {
+        Result[BallTree[uint64], TreeContainerError]::Ok(bt) => {
+            $var: $list[float64] bq <- [0.9, 0.4];
+            $var: bool bnn <- false;
+            $match: bt.nearest(&bq) {
+                Option[MetricMatch[uint64]]::Some(bm) => { bnn <- bm.value == 40; },
+                Option[MetricMatch[uint64]]::None => {}
+            }
+            $var: $list[MetricMatch[uint64]] brad <- bt.within_radius(&bq, 1.2);
+            ball_ok <- bnn && brad.len() == 2 && bt.len() == 5;
+        },
+        Result[BallTree[uint64], TreeContainerError]::Err(_) => {}
+    }
+
+    $var: bool vp_ok <- false;
+    $match: VpTree[uint64]::build(mpts, mvals) {
+        Result[VpTree[uint64], TreeContainerError]::Ok(vp) => {
+            $var: $list[float64] vq <- [9.6, 9.2];
+            $var: bool vnn <- false;
+            $match: vp.nearest(&vq) {
+                Option[MetricMatch[uint64]]::Some(vm) => { vnn <- vm.value == 50; },
+                Option[MetricMatch[uint64]]::None => {}
+            }
+            $var: $list[MetricMatch[uint64]] vrad <- vp.within_distance(&vq, 1.5);
+            vp_ok <- vnn && vrad.len() == 2 && vp.len() == 5;
+        },
+        Result[VpTree[uint64], TreeContainerError]::Err(_) => {}
+    }
+
+    # 4. BkTree[uint64]
+    $var: BkTree[uint64] bk <- BkTree[uint64]::new();
+    bk.insert("book", 1);
+    bk.insert("books", 2);
+    bk.insert("cake", 3);
+    bk.insert("boo", 4);
+    bk.insert("cook", 5);
+    $var: $list[BkMatch[uint64]] bk_res <- bk.search_within_dist("boon", 1);
+    $var: bool bk_ok <- bk.len() == 5 && bk_res.len() == 2;
+
+    # 5. BvhTree[uint64]
+    $var: $list[Aabb3D] boxes <- [
+        Aabb3D::new(0.0, 0.0, 2.0, 2.0, 2.0, 4.0),
+        Aabb3D::new(0.0, 0.0, 8.0, 2.0, 2.0, 10.0),
+        Aabb3D::new(10.0, 10.0, 2.0, 12.0, 12.0, 4.0),
+        Aabb3D::new(-5.0, -5.0, 3.0, -3.0, -3.0, 5.0)
+    ];
+    $var: $list[uint64] bvals <- [0, 1, 2, 3];
+    $var: bool bvh_ok <- false;
+    $match: BvhTree[uint64]::build_sah(boxes, bvals) {
+        Result[BvhTree[uint64], TreeContainerError]::Ok(bvh) => {
+            $var: Ray3D ray <- Ray3D::new(1.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+            $var: AabbHit hit1 <- bvh.ray_cast(&ray, 100.0);
+            $var: bool any1 <- bvh.any_hit(&ray, 100.0);
+            # Refit box 0 away from the ray so box 1 becomes the closest hit
+            $var: $list[Aabb3D] boxes2 <- [
+                Aabb3D::new(50.0, 50.0, 2.0, 52.0, 52.0, 4.0),
+                Aabb3D::new(0.0, 0.0, 8.0, 2.0, 2.0, 10.0),
+                Aabb3D::new(10.0, 10.0, 2.0, 12.0, 12.0, 4.0),
+                Aabb3D::new(-5.0, -5.0, 3.0, -3.0, -3.0, 5.0)
+            ];
+            bvh.refit(boxes2);
+            $var: AabbHit hit2 <- bvh.ray_cast(&ray, 100.0);
+            bvh_ok <- hit1.hit && hit1.item_idx == 0 && any1 && hit2.hit && hit2.item_idx == 1 && bvh.len() == 4;
+        },
+        Result[BvhTree[uint64], TreeContainerError]::Err(_) => {}
+    }
+
+    $ret rt_ok && rst_ok && ball_ok && vp_ok && bk_ok && bvh_ok;
+}
+
+$export: $all;

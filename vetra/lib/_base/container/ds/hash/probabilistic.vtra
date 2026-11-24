@@ -1,0 +1,727 @@
+$lang: 6;
+# ============================================================================
+# VETRA PROBABILISTIC MEMBERSHIP & SKETCH CONTAINERS (ds/hash/probabilistic.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-data-structures-library.md (§12.2)
+# Pure Vetra $lang: 6 | 0 compiler-hostile idioms | $export: $all
+# ============================================================================
+
+$import: ../core;
+
+# ============================================================================
+# SECTION 1: INTERNAL MATH, BIT-OPS & HASH MIXING HELPERS
+# ============================================================================
+
+$const: float64 _PROB_LN2      <- 0.69314718055994530942;
+$const: float64 _PROB_E        <- 2.71828182845904523536;
+$const: uint32  _PROB_CF_SLOTS <- 4;
+$const: uint32  _PROB_CF_KICKS <- 500;
+
+$fn: _prob_mix64(x: uint64, seed: uint64) -> uint64 {
+    $var: uint64 z <- x + seed + 0x9E3779B97F4A7C15;
+    z <- (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    $ret z ^ (z >> 31);
+}
+
+$fn: _prob_ln(x: float64) -> float64 {
+    $if (x <= 0.0) { $ret -1.0e300; }
+    $var: int64 k <- 0;
+    $var: float64 m <- x;
+    $while (m >= 2.0) { m <- m * 0.5; k <- k + 1; }
+    $while (m < 0.5)  { m <- m * 2.0; k <- k - 1; }
+    $var: float64 t <- (m - 1.0) / (m + 1.0);
+    $var: float64 t2 <- t * t;
+    $var: float64 term <- t;
+    $var: float64 sum <- 0.0;
+    $var: uint32 n <- 1;
+    $while (n <= 31) {
+        sum <- sum + term / (n as float64);
+        term <- term * t2;
+        n <- n + 2;
+    }
+    $ret 2.0 * sum + (k as float64) * _PROB_LN2;
+}
+
+$fn: _prob_pow_f64_u32(base: float64, exp: uint32) -> float64 {
+    $var: float64 res <- 1.0;
+    $var: float64 b <- base;
+    $var: uint32 e <- exp;
+    $while (e > 0) {
+        $if ((e & 1) != 0) { res <- res * b; }
+        b <- b * b;
+        e <- e >> 1;
+    }
+    $ret res;
+}
+
+$fn: _prob_ceil_u64(x: float64) -> uint64 {
+    $if (x <= 0.0) { $ret 0; }
+    $var: uint64 i <- x as uint64;
+    $if ((i as float64) < x) { $ret i + 1; }
+    $ret i;
+}
+
+$fn: _prob_popcnt_u64(x: uint64) -> uint64 {
+    $var: uint64 v <- x;
+    $var: uint64 c <- 0;
+    $while (v != 0) {
+        v <- v & (v - 1);
+        c <- c + 1;
+    }
+    $ret c;
+}
+
+$fn: _prob_clz_u64(x: uint64) -> uint32 {
+    $if (x == 0) { $ret 64; }
+    $var: uint32 c <- 0;
+    $var: uint64 mask <- 0x8000000000000000;
+    $while ((x & mask) == 0) {
+        c <- c + 1;
+        mask <- mask >> 1;
+    }
+    $ret c;
+}
+
+$fn: _prob_smoke_hash_u64(x: uint64) -> uint64 {
+    $ret _prob_mix64(x, 0x243F6A8885A308D3);
+}
+
+# ============================================================================
+# SECTION 2: BloomFilter[T] (DOUBLE-HASHED BITSET + FPR ESTIMATOR + UNION)
+# ============================================================================
+
+$struct: BloomFilter[T] {
+    $list[uint64]            words;
+    uint64                   m_bits;
+    uint32                   k_hashes;
+    uint64                   inserted_count;
+    uint64                   seed;
+    $callable[(T) -> uint64] hash_fn;
+}
+
+$impl: BloomFilter[T] {
+    $fn: with_fpr(
+        n_est: uint64,
+        fpr: float64,
+        hash_fn: $callable[(T) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> Result[BloomFilter[T], DataStructureError] {
+        $if (n_est == 0 || fpr <= 0.0 || fpr >= 1.0 || fpr != fpr) {
+            $ret Result[BloomFilter[T], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: float64 m_f <- (0.0 - (n_est as float64) * _prob_ln(fpr)) / (_PROB_LN2 * _PROB_LN2);
+        $var: uint64 m <- _prob_ceil_u64(m_f);
+        $if (m < 64) { m <- 64; }
+        $var: float64 k_f <- ((m as float64) / (n_est as float64)) * _PROB_LN2;
+        $var: uint32 k <- (k_f + 0.5) as uint32;
+        $if (k < 1) { k <- 1; }
+        $if (k > 32) { k <- 32; }
+        $var: uint64 num_words <- (m + 63) / 64;
+        $var: $list[uint64] w <- [];
+        $var: uint64 i <- 0;
+        $while (i < num_words) {
+            w.push(0);
+            i <- i + 1;
+        }
+        $ret Result[BloomFilter[T], DataStructureError]::Ok(BloomFilter[T] {
+            words: w,
+            m_bits: m,
+            k_hashes: k,
+            inserted_count: 0,
+            seed: seed,
+            hash_fn: hash_fn
+        });
+    }
+
+    $mtd: bit_len() -> uint64 { $ret $cslf.m_bits; }
+    $mtd: hash_count() -> uint32 { $ret $cslf.k_hashes; }
+
+    $mtd: insert(item: T) -> void {
+        $var: uint64 raw <- $cslf.hash_fn(item);
+        $var: uint64 h1 <- _prob_mix64(raw, $cslf.seed);
+        $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.k_hashes) {
+            $var: uint64 bit_pos <- (h1 + (i as uint64) * h2) % $cslf.m_bits;
+            $var: uint64 w_idx <- bit_pos >> 6;
+            $var: uint64 b_off <- bit_pos & 63;
+            $cslf.words[w_idx] <- $cslf.words[w_idx] | ((1 as uint64) << b_off);
+            i <- i + 1;
+        }
+        $cslf.inserted_count <- $cslf.inserted_count + 1;
+    }
+
+    $mtd: might_contain(item: T) -> bool {
+        $var: uint64 raw <- $cslf.hash_fn(item);
+        $var: uint64 h1 <- _prob_mix64(raw, $cslf.seed);
+        $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.k_hashes) {
+            $var: uint64 bit_pos <- (h1 + (i as uint64) * h2) % $cslf.m_bits;
+            $var: uint64 w_idx <- bit_pos >> 6;
+            $var: uint64 b_off <- bit_pos & 63;
+            $if (($cslf.words[w_idx] & ((1 as uint64) << b_off)) == 0) {
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: union_with(other: &BloomFilter[T]) -> Result[void, DataStructureError] {
+        $if ($cslf.m_bits != other.m_bits || $cslf.k_hashes != other.k_hashes || $cslf.words.len() != other.words.len()) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            $cslf.words[i] <- $cslf.words[i] | other.words[i];
+            i <- i + 1;
+        }
+        $cslf.inserted_count <- $cslf.inserted_count + other.inserted_count;
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+
+    $mtd: estimated_fpr() -> float64 {
+        $var: uint64 set_bits <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.words.len()) {
+            set_bits <- set_bits + _prob_popcnt_u64($cslf.words[i]);
+            i <- i + 1;
+        }
+        $var: float64 fill_ratio <- (set_bits as float64) / ($cslf.m_bits as float64);
+        $ret _prob_pow_f64_u32(fill_ratio, $cslf.k_hashes);
+    }
+}
+
+# ============================================================================
+# SECTION 3: CountingBloomFilter[T] (4-BIT NIBBLE COUNTERS + DELETION)
+# ============================================================================
+
+$struct: CountingBloomFilter[T] {
+    $list[uint8]             counters;
+    uint64                   m_buckets;
+    uint32                   k_hashes;
+    uint64                   seed;
+    $callable[(T) -> uint64] hash_fn;
+}
+
+$impl: CountingBloomFilter[T] {
+    $fn: with_fpr(
+        n_est: uint64,
+        fpr: float64,
+        hash_fn: $callable[(T) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> Result[CountingBloomFilter[T], DataStructureError] {
+        $if (n_est == 0 || fpr <= 0.0 || fpr >= 1.0 || fpr != fpr) {
+            $ret Result[CountingBloomFilter[T], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: float64 m_f <- (0.0 - (n_est as float64) * _prob_ln(fpr)) / (_PROB_LN2 * _PROB_LN2);
+        $var: uint64 m <- _prob_ceil_u64(m_f);
+        $if (m < 64) { m <- 64; }
+        $var: uint32 k <- ((((m as float64) / (n_est as float64)) * _PROB_LN2) + 0.5) as uint32;
+        $if (k < 1) { k <- 1; }
+        $if (k > 32) { k <- 32; }
+        $var: uint64 nbytes <- (m + 1) / 2;
+        $var: $list[uint8] c <- [];
+        $var: uint64 i <- 0;
+        $while (i < nbytes) {
+            c.push(0);
+            i <- i + 1;
+        }
+        $ret Result[CountingBloomFilter[T], DataStructureError]::Ok(CountingBloomFilter[T] {
+            counters: c,
+            m_buckets: m,
+            k_hashes: k,
+            seed: seed,
+            hash_fn: hash_fn
+        });
+    }
+
+    $mtd: _get_nib(idx: uint64) -> uint8 {
+        $var: uint8 b <- $cslf.counters[idx >> 1];
+        $if ((idx & 1) == 0) {
+            $ret b & 0x0F;
+        }
+        $ret (b >> 4) & 0x0F;
+    }
+
+    $mtd: _set_nib(idx: uint64, val: uint8) -> void {
+        $var: uint64 byte_i <- idx >> 1;
+        $var: uint8 b <- $cslf.counters[byte_i];
+        $var: uint8 v <- val & 0x0F;
+        $if ((idx & 1) == 0) {
+            $cslf.counters[byte_i] <- (b & 0xF0) | v;
+        } $else {
+            $cslf.counters[byte_i] <- (b & 0x0F) | (v << 4);
+        }
+    }
+
+    $mtd: insert(item: T) -> void {
+        $var: uint64 raw <- $cslf.hash_fn(item);
+        $var: uint64 h1 <- _prob_mix64(raw, $cslf.seed);
+        $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.k_hashes) {
+            $var: uint64 pos <- (h1 + (i as uint64) * h2) % $cslf.m_buckets;
+            $var: uint8 cur <- $cslf._get_nib(pos);
+            $if (cur < 15) {
+                $cslf._set_nib(pos, cur + 1);
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: might_contain(item: T) -> bool {
+        $var: uint64 raw <- $cslf.hash_fn(item);
+        $var: uint64 h1 <- _prob_mix64(raw, $cslf.seed);
+        $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.k_hashes) {
+            $var: uint64 pos <- (h1 + (i as uint64) * h2) % $cslf.m_buckets;
+            $if ($cslf._get_nib(pos) == 0) {
+                $ret false;
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+
+    $mtd: remove(item: T) -> bool {
+        $if (!$cslf.might_contain(item)) {
+            $ret false;
+        }
+        $var: uint64 raw <- $cslf.hash_fn(item);
+        $var: uint64 h1 <- _prob_mix64(raw, $cslf.seed);
+        $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
+        $var: uint32 i <- 0;
+        $while (i < $cslf.k_hashes) {
+            $var: uint64 pos <- (h1 + (i as uint64) * h2) % $cslf.m_buckets;
+            $var: uint8 cur <- $cslf._get_nib(pos);
+            $if (cur > 0 && cur < 15) {
+                $cslf._set_nib(pos, cur - 1);
+            }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+}
+
+# ============================================================================
+# SECTION 4: CuckooFilter[T] (4-SLOT 16-BIT FINGERPRINT BUCKETS + i1 ^ hash(fp))
+# ============================================================================
+
+$struct: _CfBucket {
+    uint16 s0;
+    uint16 s1;
+    uint16 s2;
+    uint16 s3;
+}
+
+$struct: CuckooFilter[T] {
+    $list[_CfBucket]         buckets;
+    uint64                   num_buckets;
+    uint64                   item_count;
+    uint64                   seed;
+    uint64                   rng_state;
+    $callable[(T) -> uint64] hash_fn;
+}
+
+$fn: _cf_fp_from_hash(h: uint64) -> uint16 {
+    $var: uint16 fp <- ((h >> 48) & 0xFFFF) as uint16;
+    $if (fp == 0) { $ret 1; }
+    $ret fp;
+}
+
+$fn: _cf_fp_hash(fp: uint16) -> uint64 {
+    $ret _prob_mix64(fp as uint64, 0x517CC1B727220A95);
+}
+
+$impl: CuckooFilter[T] {
+    $fn: new(
+        capacity: uint64,
+        hash_fn: $callable[(T) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> CuckooFilter[T] {
+        $var: uint64 needed_buckets <- (capacity + 3) / 4;
+        $if (needed_buckets < 16) { needed_buckets <- 16; }
+        $var: uint64 nb <- dsa_next_pow2_u64(needed_buckets);
+        $var: $list[_CfBucket] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < nb) {
+            b.push(_CfBucket { s0: 0, s1: 0, s2: 0, s3: 0 });
+            i <- i + 1;
+        }
+        $ret CuckooFilter[T] {
+            buckets: b,
+            num_buckets: nb,
+            item_count: 0,
+            seed: seed,
+            rng_state: seed ^ 0xA0761D6478BD642F,
+            hash_fn: hash_fn
+        };
+    }
+
+    $mtd: len() -> uint64 { $ret $cslf.item_count; }
+
+    $mtd: _bucket_insert(b_idx: uint64, fp: uint16) -> bool {
+        $if ($cslf.buckets[b_idx].s0 == 0) { $cslf.buckets[b_idx].s0 <- fp; $ret true; }
+        $if ($cslf.buckets[b_idx].s1 == 0) { $cslf.buckets[b_idx].s1 <- fp; $ret true; }
+        $if ($cslf.buckets[b_idx].s2 == 0) { $cslf.buckets[b_idx].s2 <- fp; $ret true; }
+        $if ($cslf.buckets[b_idx].s3 == 0) { $cslf.buckets[b_idx].s3 <- fp; $ret true; }
+        $ret false;
+    }
+
+    $mtd: _bucket_contains(b_idx: uint64, fp: uint16) -> bool {
+        $var: _CfBucket b <- $cslf.buckets[b_idx];
+        $ret b.s0 == fp || b.s1 == fp || b.s2 == fp || b.s3 == fp;
+    }
+
+    $mtd: _bucket_remove(b_idx: uint64, fp: uint16) -> bool {
+        $if ($cslf.buckets[b_idx].s0 == fp) { $cslf.buckets[b_idx].s0 <- 0; $ret true; }
+        $if ($cslf.buckets[b_idx].s1 == fp) { $cslf.buckets[b_idx].s1 <- 0; $ret true; }
+        $if ($cslf.buckets[b_idx].s2 == fp) { $cslf.buckets[b_idx].s2 <- 0; $ret true; }
+        $if ($cslf.buckets[b_idx].s3 == fp) { $cslf.buckets[b_idx].s3 <- 0; $ret true; }
+        $ret false;
+    }
+
+    $mtd: insert(item: T) -> Result[void, DataStructureError] {
+        $var: uint64 h <- _prob_mix64($cslf.hash_fn(item), $cslf.seed);
+        $var: uint16 fp <- _cf_fp_from_hash(h);
+        $var: uint64 mask <- $cslf.num_buckets - 1;
+        $var: uint64 i1 <- h & mask;
+        $var: uint64 i2 <- i1 ^ (_cf_fp_hash(fp) & mask);
+
+        $if ($cslf._bucket_insert(i1, fp) || $cslf._bucket_insert(i2, fp)) {
+            $cslf.item_count <- $cslf.item_count + 1;
+            $ret Result[void, DataStructureError]::Ok(void);
+        }
+
+        $var: uint64 cur_b <- i1;
+        $var: uint16 cur_fp <- fp;
+        $var: uint32 kick <- 0;
+        $while (kick < _PROB_CF_KICKS) {
+            $cslf.rng_state <- _prob_mix64($cslf.rng_state, kick as uint64);
+            $var: uint64 slot <- $cslf.rng_state & 3;
+            $var: uint16 evicted <- 0;
+            $if (slot == 0) {
+                evicted <- $cslf.buckets[cur_b].s0;
+                $cslf.buckets[cur_b].s0 <- cur_fp;
+            } $elif (slot == 1) {
+                evicted <- $cslf.buckets[cur_b].s1;
+                $cslf.buckets[cur_b].s1 <- cur_fp;
+            } $elif (slot == 2) {
+                evicted <- $cslf.buckets[cur_b].s2;
+                $cslf.buckets[cur_b].s2 <- cur_fp;
+            } $else {
+                evicted <- $cslf.buckets[cur_b].s3;
+                $cslf.buckets[cur_b].s3 <- cur_fp;
+            }
+            cur_fp <- evicted;
+            cur_b <- cur_b ^ (_cf_fp_hash(cur_fp) & mask);
+            $if ($cslf._bucket_insert(cur_b, cur_fp)) {
+                $cslf.item_count <- $cslf.item_count + 1;
+                $ret Result[void, DataStructureError]::Ok(void);
+            }
+            kick <- kick + 1;
+        }
+        $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_CAPACITY_OVERFLOW);
+    }
+
+    $mtd: might_contain(item: T) -> bool {
+        $var: uint64 h <- _prob_mix64($cslf.hash_fn(item), $cslf.seed);
+        $var: uint16 fp <- _cf_fp_from_hash(h);
+        $var: uint64 mask <- $cslf.num_buckets - 1;
+        $var: uint64 i1 <- h & mask;
+        $var: uint64 i2 <- i1 ^ (_cf_fp_hash(fp) & mask);
+        $ret $cslf._bucket_contains(i1, fp) || $cslf._bucket_contains(i2, fp);
+    }
+
+    $mtd: remove(item: T) -> bool {
+        $var: uint64 h <- _prob_mix64($cslf.hash_fn(item), $cslf.seed);
+        $var: uint16 fp <- _cf_fp_from_hash(h);
+        $var: uint64 mask <- $cslf.num_buckets - 1;
+        $var: uint64 i1 <- h & mask;
+        $var: uint64 i2 <- i1 ^ (_cf_fp_hash(fp) & mask);
+        $if ($cslf._bucket_remove(i1, fp) || $cslf._bucket_remove(i2, fp)) {
+            $cslf.item_count <- $cslf.item_count - 1;
+            $ret true;
+        }
+        $ret false;
+    }
+}
+
+# ============================================================================
+# SECTION 5: CountMinSketch[T] (d x w FREQUENCY MATRIX + MERGE)
+# ============================================================================
+
+$struct: CountMinSketch[T] {
+    uint64                   depth_d;
+    uint64                   width_w;
+    $list[uint64]            table;
+    $list[uint64]            row_seeds;
+    $callable[(T) -> uint64] hash_fn;
+}
+
+$impl: CountMinSketch[T] {
+    $fn: with_error(
+        eps: float64,
+        delta: float64,
+        hash_fn: $callable[(T) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> Result[CountMinSketch[T], DataStructureError] {
+        $if (eps <= 0.0 || eps != eps || delta <= 0.0 || delta >= 1.0 || delta != delta) {
+            $ret Result[CountMinSketch[T], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: uint64 w <- _prob_ceil_u64(_PROB_E / eps);
+        $if (w < 8) { w <- 8; }
+        $var: uint64 d <- _prob_ceil_u64(_prob_ln(1.0 / delta));
+        $if (d < 1) { d <- 1; }
+        $var: $list[uint64] tbl <- [];
+        $var: uint64 total <- d * w;
+        $var: uint64 i <- 0;
+        $while (i < total) {
+            tbl.push(0);
+            i <- i + 1;
+        }
+        $var: $list[uint64] seeds <- [];
+        $var: SplitMix64Hasher rng <- SplitMix64Hasher::new(seed);
+        $var: uint64 r <- 0;
+        $while (r < d) {
+            seeds.push(rng.next_u64());
+            r <- r + 1;
+        }
+        $ret Result[CountMinSketch[T], DataStructureError]::Ok(CountMinSketch[T] {
+            depth_d: d,
+            width_w: w,
+            table: tbl,
+            row_seeds: seeds,
+            hash_fn: hash_fn
+        });
+    }
+
+    $mtd: add(item: T, delta_cnt: uint64 = 1) -> void {
+        $var: uint64 raw <- $cslf.hash_fn(item);
+        $var: uint64 r <- 0;
+        $while (r < $cslf.depth_d) {
+            $var: uint64 col <- _prob_mix64(raw, $cslf.row_seeds[r]) % $cslf.width_w;
+            $var: uint64 idx <- r * $cslf.width_w + col;
+            $cslf.table[idx] <- $cslf.table[idx] + delta_cnt;
+            r <- r + 1;
+        }
+    }
+
+    $mtd: estimate(item: T) -> uint64 {
+        $var: uint64 raw <- $cslf.hash_fn(item);
+        $var: uint64 best <- 0xFFFFFFFFFFFFFFFF;
+        $var: uint64 r <- 0;
+        $while (r < $cslf.depth_d) {
+            $var: uint64 col <- _prob_mix64(raw, $cslf.row_seeds[r]) % $cslf.width_w;
+            $var: uint64 val <- $cslf.table[r * $cslf.width_w + col];
+            $if (val < best) { best <- val; }
+            r <- r + 1;
+        }
+        $ret best;
+    }
+
+    $mtd: merge(other: &CountMinSketch[T]) -> Result[void, DataStructureError] {
+        $if ($cslf.depth_d != other.depth_d || $cslf.width_w != other.width_w) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.table.len()) {
+            $cslf.table[i] <- $cslf.table[i] + other.table[i];
+            i <- i + 1;
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+}
+
+# ============================================================================
+# SECTION 6: HyperLogLog[T] (b IN [4..18], HARMONIC MEAN + LINEAR COUNTING)
+# ============================================================================
+
+$struct: HyperLogLog[T] {
+    uint32                   b_exp;
+    uint64                   m_regs;
+    $list[uint8]             registers;
+    uint64                   seed;
+    $callable[(T) -> uint64] hash_fn;
+}
+
+$impl: HyperLogLog[T] {
+    $fn: new(
+        b: uint32,
+        hash_fn: $callable[(T) -> uint64],
+        seed: uint64 = 0x9E3779B97F4A7C15
+    ) -> Result[HyperLogLog[T], DataStructureError] {
+        $if (b < 4 || b > 18) {
+            $ret Result[HyperLogLog[T], DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: uint64 m <- (1 as uint64) << (b as uint64);
+        $var: $list[uint8] regs <- [];
+        $var: uint64 i <- 0;
+        $while (i < m) {
+            regs.push(0);
+            i <- i + 1;
+        }
+        $ret Result[HyperLogLog[T], DataStructureError]::Ok(HyperLogLog[T] {
+            b_exp: b,
+            m_regs: m,
+            registers: regs,
+            seed: seed,
+            hash_fn: hash_fn
+        });
+    }
+
+    $mtd: add(item: T) -> void {
+        $var: uint64 h <- _prob_mix64($cslf.hash_fn(item), $cslf.seed);
+        $var: uint64 shift <- 64 - ($cslf.b_exp as uint64);
+        $var: uint64 reg_idx <- h >> shift;
+        $var: uint64 rem <- h << ($cslf.b_exp as uint64);
+        $var: uint32 lz <- _prob_clz_u64(rem);
+        $var: uint32 max_lz <- 64 - $cslf.b_exp;
+        $if (lz > max_lz) { lz <- max_lz; }
+        $var: uint8 rho <- (lz + 1) as uint8;
+        $if (rho > $cslf.registers[reg_idx]) {
+            $cslf.registers[reg_idx] <- rho;
+        }
+    }
+
+    $mtd: cardinality() -> uint64 {
+        $var: float64 m_f <- $cslf.m_regs as float64;
+        $var: float64 alpha <- 0.7213 / (1.0 + 1.079 / m_f);
+        $if ($cslf.m_regs == 16) { alpha <- 0.673; }
+        $elif ($cslf.m_regs == 32) { alpha <- 0.697; }
+        $elif ($cslf.m_regs == 64) { alpha <- 0.709; }
+
+        $var: float64 inv_sum <- 0.0;
+        $var: uint64 zeros <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.m_regs) {
+            $var: uint8 r <- $cslf.registers[i];
+            $if (r == 0) { zeros <- zeros + 1; }
+            # 2^(-r) computed exactly as 1.0 / (1 << r) for r <= 63
+            $var: float64 p2 <- ((1 as uint64) << (r as uint64)) as float64;
+            inv_sum <- inv_sum + (1.0 / p2);
+            i <- i + 1;
+        }
+        $var: float64 raw_est <- alpha * m_f * m_f / inv_sum;
+        $if (raw_est <= 2.5 * m_f && zeros > 0) {
+            raw_est <- m_f * _prob_ln(m_f / (zeros as float64));
+        }
+        $ret (raw_est + 0.5) as uint64;
+    }
+
+    $mtd: merge(other: &HyperLogLog[T]) -> Result[void, DataStructureError] {
+        $if ($cslf.b_exp != other.b_exp || $cslf.m_regs != other.m_regs) {
+            $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_INVALID_ARGUMENT);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.m_regs) {
+            $if (other.registers[i] > $cslf.registers[i]) {
+                $cslf.registers[i] <- other.registers[i];
+            }
+            i <- i + 1;
+        }
+        $ret Result[void, DataStructureError]::Ok(void);
+    }
+}
+
+# ============================================================================
+# SECTION 7: SMOKE TEST
+# ============================================================================
+
+$fn: hash_probabilistic_smoke_test() -> bool {
+    # 1. BloomFilter
+    $var: bool bf_ok <- false;
+    $match: BloomFilter[uint64]::with_fpr(128, 0.01, _prob_smoke_hash_u64) {
+        Result[BloomFilter[uint64], DataStructureError]::Err(_) => {},
+        Result[BloomFilter[uint64], DataStructureError]::Ok(bf1_in) => {
+            $var: BloomFilter[uint64] bf1 <- bf1_in;
+            bf1.insert(101);
+            bf1.insert(202);
+            $match: BloomFilter[uint64]::with_fpr(128, 0.01, _prob_smoke_hash_u64) {
+                Result[BloomFilter[uint64], DataStructureError]::Err(_) => {},
+                Result[BloomFilter[uint64], DataStructureError]::Ok(bf2_in) => {
+                    $var: BloomFilter[uint64] bf2 <- bf2_in;
+                    bf2.insert(303);
+                    bf1.union_with(&bf2);
+                    bf_ok <- bf1.might_contain(101) && bf1.might_contain(303) && (bf1.bit_len() >= 64) && (bf1.estimated_fpr() < 0.25);
+                }
+            }
+        }
+    }
+
+    # 2. CountingBloomFilter
+    $var: bool cbf_ok <- false;
+    $match: CountingBloomFilter[uint64]::with_fpr(128, 0.01, _prob_smoke_hash_u64) {
+        Result[CountingBloomFilter[uint64], DataStructureError]::Err(_) => {},
+        Result[CountingBloomFilter[uint64], DataStructureError]::Ok(cbf_in) => {
+            $var: CountingBloomFilter[uint64] cbf <- cbf_in;
+            cbf.insert(11);
+            cbf.insert(22);
+            $var: bool has_11 <- cbf.might_contain(11);
+            $var: bool rem_ok <- cbf.remove(11);
+            cbf_ok <- has_11 && rem_ok && !cbf.might_contain(11) && cbf.might_contain(22);
+        }
+    }
+
+    # 3. CuckooFilter
+    $var: CuckooFilter[uint64] cf <- CuckooFilter[uint64]::new(128, _prob_smoke_hash_u64);
+    cf.insert(50);
+    cf.insert(60);
+    $var: bool cf_has <- cf.might_contain(50);
+    $var: bool cf_rem <- cf.remove(50);
+    $var: bool cf_ok <- cf_has && cf_rem && !cf.might_contain(50) && cf.might_contain(60) && (cf.len() == 1);
+
+    # 4. CountMinSketch
+    $var: bool cms_ok <- false;
+    $match: CountMinSketch[uint64]::with_error(0.01, 0.01, _prob_smoke_hash_u64) {
+        Result[CountMinSketch[uint64], DataStructureError]::Err(_) => {},
+        Result[CountMinSketch[uint64], DataStructureError]::Ok(cms1_in) => {
+            $var: CountMinSketch[uint64] cms1 <- cms1_in;
+            cms1.add(7, 5);
+            $match: CountMinSketch[uint64]::with_error(0.01, 0.01, _prob_smoke_hash_u64) {
+                Result[CountMinSketch[uint64], DataStructureError]::Err(_) => {},
+                Result[CountMinSketch[uint64], DataStructureError]::Ok(cms2_in) => {
+                    $var: CountMinSketch[uint64] cms2 <- cms2_in;
+                    cms2.add(7, 3);
+                    cms1.merge(&cms2);
+                    cms_ok <- cms1.estimate(7) >= 8;
+                }
+            }
+        }
+    }
+
+    # 5. HyperLogLog
+    $var: bool hll_ok <- false;
+    $match: HyperLogLog[uint64]::new(10, _prob_smoke_hash_u64) {
+        Result[HyperLogLog[uint64], DataStructureError]::Err(_) => {},
+        Result[HyperLogLog[uint64], DataStructureError]::Ok(h1_in) => {
+            $var: HyperLogLog[uint64] h1 <- h1_in;
+            $var: uint64 i <- 0;
+            $while (i < 150) {
+                h1.add(i);
+                i <- i + 1;
+            }
+            $match: HyperLogLog[uint64]::new(10, _prob_smoke_hash_u64) {
+                Result[HyperLogLog[uint64], DataStructureError]::Err(_) => {},
+                Result[HyperLogLog[uint64], DataStructureError]::Ok(h2_in) => {
+                    $var: HyperLogLog[uint64] h2 <- h2_in;
+                    $var: uint64 j <- 150;
+                    $while (j < 250) {
+                        h2.add(j);
+                        j <- j + 1;
+                    }
+                    h1.merge(&h2);
+                    $var: uint64 est <- h1.cardinality();
+                    hll_ok <- (est >= 180) && (est <= 320);
+                }
+            }
+        }
+    }
+
+    $ret bf_ok && cbf_ok && cf_ok && cms_ok && hll_ok;
+}
+
+$export: $all;

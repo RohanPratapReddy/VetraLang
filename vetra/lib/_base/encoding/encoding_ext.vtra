@@ -1,0 +1,363 @@
+$lang: 6;
+# ============================================================================
+# VETRA ENCODING & CACHE EXTENDED CONTAINERS (encoding/encoding_ext.vtra)
+# ============================================================================
+
+$import: ./core;
+
+$struct: JsonTokenizer {
+    $list[uint8] src;
+    uint64 pos;
+    uint64 tokens_emitted;
+}
+
+$impl: JsonTokenizer {
+    $fn: new(src: $list[uint8]) -> JsonTokenizer {
+        $ret JsonTokenizer { src: src, pos: 0, tokens_emitted: 0 };
+    }
+
+    $mtd: next_token_kind() -> int32 {
+        $while ($cslf.pos < $cslf.src.len()) {
+            $var: uint8 c <- $cslf.src[$cslf.pos];
+            $cslf.pos <- $cslf.pos + 1;
+            $if (c == 32 || c == 9 || c == 10 || c == 13) {
+                # skip whitespace
+            } $else {
+                $cslf.tokens_emitted <- $cslf.tokens_emitted + 1;
+                $if (c == 123) { $ret 1; }
+                $if (c == 125) { $ret 2; }
+                $if (c == 91)  { $ret 3; }
+                $if (c == 93)  { $ret 4; }
+                $if (c == 34)  { $ret 5; }
+                $ret 6;
+            }
+        }
+        $ret 0;
+    }
+}
+
+$struct: JsonValueNode {
+    uint32 kind;
+    int64  int_val;
+    str    str_val;
+}
+
+$impl: JsonValueNode {
+    $fn: from_int(v: int64) -> JsonValueNode {
+        $ret JsonValueNode { kind: 1, int_val: v, str_val: "" };
+    }
+
+    $fn: from_str(s: str) -> JsonValueNode {
+        $ret JsonValueNode { kind: 2, int_val: 0, str_val: s };
+    }
+}
+
+$struct: CsvStreamParser {
+    uint8  delimiter;
+    uint64 rows_parsed;
+}
+
+$impl: CsvStreamParser {
+    $fn: new(delim: uint8) -> CsvStreamParser {
+        $ret CsvStreamParser { delimiter: delim, rows_parsed: 0 };
+    }
+
+    $mtd: count_fields(line: $list[uint8]) -> uint64 {
+        $if (line.len() == 0) { $ret 0; }
+        $cslf.rows_parsed <- $cslf.rows_parsed + 1;
+        $var: uint64 fields <- 1;
+        $var: uint64 i <- 0;
+        $while (i < line.len()) {
+            $if (line[i] == $cslf.delimiter) { fields <- fields + 1; }
+            i <- i + 1;
+        }
+        $ret fields;
+    }
+}
+
+$struct: _EncExtTomlEntry {
+    str section;
+    str key;
+    str val;
+}
+
+$struct: TomlKeyValueTable {
+    $list[_EncExtTomlEntry] entries;
+}
+
+$impl: TomlKeyValueTable {
+    $fn: new() -> TomlKeyValueTable {
+        $ret TomlKeyValueTable { entries: [] };
+    }
+
+    $mtd: set(section: str, key: str, val: str) -> uint64 {
+        $cslf.entries.push(_EncExtTomlEntry { section: section, key: key, val: val });
+        $ret $cslf.entries.len();
+    }
+
+    $mtd: count_in_section(section: str) -> uint64 {
+        $var: uint64 c <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.entries.len()) {
+            $if ($cslf.entries[i].section == section) { c <- c + 1; }
+            i <- i + 1;
+        }
+        $ret c;
+    }
+}
+
+$struct: ProtobufWireCodec {
+    $list[uint8] buf;
+}
+
+$impl: ProtobufWireCodec {
+    $fn: new() -> ProtobufWireCodec {
+        $ret ProtobufWireCodec { buf: [] };
+    }
+
+    $mtd: encode_varint(v: uint64) -> uint64 {
+        $var: uint64 x <- v;
+        $var: uint64 written <- 0;
+        $while (x >= 0x80) {
+            $cslf.buf.push(((x & 0x7F) | 0x80) $as uint8);
+            x <- x >> 7;
+            written <- written + 1;
+        }
+        $cslf.buf.push((x & 0x7F) $as uint8);
+        $ret written + 1;
+    }
+
+    $fn: zigzag_encode(v: int64) -> uint64 {
+        $ret ((v << 1) ^ (v >> 63)) $as uint64;
+    }
+}
+
+$struct: HuffmanCodeTable {
+    $list[uint32] code_bits;
+    $list[uint8]  code_lens;
+}
+
+$impl: HuffmanCodeTable {
+    $fn: new() -> HuffmanCodeTable {
+        $ret HuffmanCodeTable { code_bits: [], code_lens: [] };
+    }
+
+    $mtd: add_symbol(bits: uint32, bit_len: uint8) -> uint64 {
+        $cslf.code_bits.push(bits);
+        $cslf.code_lens.push(bit_len);
+        $ret $cslf.code_bits.len();
+    }
+
+    $mtd: total_bits() -> uint64 {
+        $var: uint64 s <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.code_lens.len()) {
+            s <- s + ($cslf.code_lens[i] $as uint64);
+            i <- i + 1;
+        }
+        $ret s;
+    }
+}
+
+$struct: Lz77SlidingWindow {
+    $list[uint8] window;
+    uint64 max_window;
+}
+
+$impl: Lz77SlidingWindow {
+    $fn: new(max_win: uint64) -> Lz77SlidingWindow {
+        $ret Lz77SlidingWindow { window: [], max_window: max_win };
+    }
+
+    $mtd: push_byte(b: uint8) -> uint64 {
+        $cslf.window.push(b);
+        $ret $cslf.window.len();
+    }
+
+    $mtd: find_last_byte(target: uint8) -> int64 {
+        $var: int64 i <- ($cslf.window.len() $as int64) - 1;
+        $while (i >= 0) {
+            $if ($cslf.window[i $as uint64] == target) {
+                $ret ($cslf.window.len() $as int64) - i;
+            }
+            i <- i - 1;
+        }
+        $ret -1;
+    }
+}
+
+$struct: RansEntropyCoder {
+    uint64 state;
+    uint32 scale_bits;
+}
+
+$impl: RansEntropyCoder {
+    $fn: new(scale_bits: uint32) -> RansEntropyCoder {
+        $ret RansEntropyCoder { state: 1 << 23, scale_bits: scale_bits };
+    }
+
+    $mtd: encode_step(cum_freq: uint64, freq: uint64) -> uint64 {
+        $if (freq == 0) { $ret $cslf.state; }
+        $var: uint64 scale <- 1 << ($cslf.scale_bits $as uint64);
+        $cslf.state <- (($cslf.state / freq) * scale) + ($cslf.state % freq) + cum_freq;
+        $ret $cslf.state;
+    }
+}
+
+$struct: S3FifoCache {
+    $list[uint64] small_q;
+    $list[uint64] main_q;
+    uint64 small_cap;
+    uint64 main_cap;
+    uint64 hits;
+}
+
+$impl: S3FifoCache {
+    $fn: new(small_cap: uint64, main_cap: uint64) -> S3FifoCache {
+        $ret S3FifoCache { small_q: [], main_q: [], small_cap: small_cap, main_cap: main_cap, hits: 0 };
+    }
+
+    $mtd: access(key: uint64) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.main_q.len()) {
+            $if ($cslf.main_q[i] == key) { $cslf.hits <- $cslf.hits + 1; $ret true; }
+            i <- i + 1;
+        }
+        $var: uint64 j <- 0;
+        $while (j < $cslf.small_q.len()) {
+            $if ($cslf.small_q[j] == key) {
+                $cslf.hits <- $cslf.hits + 1;
+                $if ($cslf.main_q.len() < $cslf.main_cap) { $cslf.main_q.push(key); }
+                $ret true;
+            }
+            j <- j + 1;
+        }
+        $if ($cslf.small_q.len() >= $cslf.small_cap && $cslf.small_cap > 0) {
+            $cslf.small_q[0] <- key;
+        } $else {
+            $cslf.small_q.push(key);
+        }
+        $ret false;
+    }
+}
+
+$struct: WTinyLfuCache {
+    $list[uint64] sketch;
+    $list[uint64] entries;
+    uint64 capacity;
+}
+
+$impl: WTinyLfuCache {
+    $fn: new(cap: uint64) -> WTinyLfuCache {
+        $ret WTinyLfuCache { sketch: [0, 0, 0, 0, 0, 0, 0, 0], entries: [], capacity: cap };
+    }
+
+    $mtd: record_and_admit(key: uint64) -> bool {
+        $var: uint64 slot <- key % 8;
+        $cslf.sketch[slot] <- $cslf.sketch[slot] + 1;
+        $if ($cslf.entries.len() < $cslf.capacity) {
+            $cslf.entries.push(key);
+            $ret true;
+        }
+        $ret $cslf.sketch[slot] > 1;
+    }
+}
+
+$struct: ArcAdaptiveCache {
+    $list[uint64] t1;
+    $list[uint64] t2;
+    uint64 p_target;
+    uint64 capacity;
+}
+
+$impl: ArcAdaptiveCache {
+    $fn: new(cap: uint64) -> ArcAdaptiveCache {
+        $ret ArcAdaptiveCache { t1: [], t2: [], p_target: cap / 2, capacity: cap };
+    }
+
+    $mtd: put_key(key: uint64) -> uint64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.t1.len()) {
+            $if ($cslf.t1[i] == key) {
+                $cslf.t2.push(key);
+                $ret 2;
+            }
+            i <- i + 1;
+        }
+        $cslf.t1.push(key);
+        $ret 1;
+    }
+}
+
+$struct: ClockProCache {
+    $list[uint64] keys;
+    $list[bool]   ref_bits;
+    uint64 hand;
+}
+
+$impl: ClockProCache {
+    $fn: new() -> ClockProCache {
+        $ret ClockProCache { keys: [], ref_bits: [], hand: 0 };
+    }
+
+    $mtd: insert(key: uint64) -> uint64 {
+        $cslf.keys.push(key);
+        $cslf.ref_bits.push(true);
+        $ret $cslf.keys.len();
+    }
+
+    $mtd: evict_victim() -> int64 {
+        $if ($cslf.keys.len() == 0) { $ret -1; }
+        $var: uint64 steps <- 0;
+        $while (steps <= $cslf.keys.len() * 2) {
+            $var: uint64 idx <- $cslf.hand % $cslf.keys.len();
+            $cslf.hand <- ($cslf.hand + 1) % $cslf.keys.len();
+            $if (!$cslf.ref_bits[idx]) {
+                $ret $cslf.keys[idx] $as int64;
+            }
+            $cslf.ref_bits[idx] <- false;
+            steps <- steps + 1;
+        }
+        $ret $cslf.keys[0] $as int64;
+    }
+}
+
+$struct: BloomFilterCacheGuard {
+    uint64 bits;
+}
+
+$impl: BloomFilterCacheGuard {
+    $fn: new() -> BloomFilterCacheGuard { $ret BloomFilterCacheGuard { bits: 0 }; }
+
+    $mtd: add(key: uint64) -> uint64 {
+        $var: uint64 b1 <- key % 64;
+        $var: uint64 b2 <- ((key * 31) + 17) % 64;
+        $cslf.bits <- $cslf.bits | (1 << b1) | (1 << b2);
+        $ret $cslf.bits;
+    }
+
+    $mtd: may_contain(key: uint64) -> bool {
+        $var: uint64 b1 <- key % 64;
+        $var: uint64 b2 <- ((key * 31) + 17) % 64;
+        $ret (($cslf.bits >> b1) & 1) != 0 && (($cslf.bits >> b2) & 1) != 0;
+    }
+}
+
+$fn: encoding_encoding_ext_smoke_test() -> bool {
+    $var: JsonTokenizer jt <- JsonTokenizer::new([123, 125]);
+    $if (jt.next_token_kind() != 1 || jt.next_token_kind() != 2) { $ret false; }
+
+    $var: ProtobufWireCodec pb <- ProtobufWireCodec::new();
+    $if (pb.encode_varint(300) != 2 || ProtobufWireCodec::zigzag_encode(-1) != 1) { $ret false; }
+
+    $var: S3FifoCache s3 <- S3FifoCache::new(4, 4);
+    s3.access(10);
+    $if (!s3.access(10) || s3.hits != 1) { $ret false; }
+
+    $var: BloomFilterCacheGuard bf <- BloomFilterCacheGuard::new();
+    bf.add(77);
+    $if (!bf.may_contain(77)) { $ret false; }
+    $ret true;
+}
+
+$export: $all;

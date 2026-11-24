@@ -1,0 +1,359 @@
+$lang: 6;
+# ============================================================================
+# HIGH-RESOLUTION TIMING CORE (time/core.vtra)
+# Spec: /root/projects/Vetra/docs/std/core/std-time-library.md
+# ============================================================================
+
+$const: uint64 TIME_NS_PER_US            <- 1000;
+$const: uint64 TIME_NS_PER_MS            <- 1000000;
+$const: uint64 TIME_NS_PER_SEC           <- 1000000000;
+$const: int64  TIME_SECS_PER_MIN         <- 60;
+$const: int64  TIME_SECS_PER_HOUR        <- 3600;
+$const: int64  TIME_SECS_PER_DAY         <- 86400;
+$const: int64  TIME_DAYS_PER_400Y        <- 146097;
+$const: int32  TIME_MIN_YEAR             <- -262143;
+$const: int32  TIME_MAX_YEAR             <- 262142;
+$const: uint32 TIME_DEFAULT_WHEEL_LEVELS <- 6;
+
+# ============================================================================
+# SECTION 1: REGISTERED @error_band ENUM (time/core.vtra ONLY)
+# ============================================================================
+
+@error_band("E13920..E13939")
+$enum: TimeError : uint16 {
+    ERR_TIME_TSC_NOT_INVARIANT        = 13920,
+    ERR_TIME_CLOCK_UNAVAILABLE        = 13921,
+    ERR_TIME_DURATION_INVALID_FLOAT   = 13922,
+    ERR_TIME_DURATION_ARITH_OVERFLOW  = 13923,
+    ERR_TIME_FORMAT_UNKNOWN_SPECIFIER = 13924,
+    ERR_TIME_PARSE_MISMATCH           = 13925,
+    ERR_TIME_DATETIME_OUT_OF_RANGE    = 13926,
+    ERR_TIME_TZ_OFFSET_INVALID        = 13927,
+    ERR_TIME_TZ_UNKNOWN               = 13928,
+    ERR_TIME_TZ_DATA_CORRUPT          = 13929,
+    ERR_TIME_LOCAL_NONEXISTENT        = 13930,
+    ERR_TIME_LOCAL_AMBIGUOUS          = 13931,
+    ERR_TIME_CLOCK_WENT_BACKWARDS     = 13932,
+    ERR_TIME_TIMED_OUT                = 13933,
+    ERR_TIME_CANCELLED                = 13934,
+    ERR_TIME_PERMISSION_DENIED        = 13935
+}
+
+$fn: time_error_code(err: TimeError) -> uint16 {
+    $ret err as uint16;
+}
+
+# ============================================================================
+# SECTION 2: CORE CLOCK, DURATION, INSTANT, SYSTEM TIME & TSC CALIBRATION
+# ============================================================================
+
+$enum: ClockKind : uint8 {
+    Steady       <- 0,
+    System       <- 1,
+    HighRes      <- 2,
+    MonotonicRaw <- 3,
+    Boot         <- 4,
+    ProcessCpu   <- 5,
+    ThreadCpu    <- 6,
+    Tai          <- 7,
+    Gps          <- 8,
+    Utc          <- 9,
+    Mock         <- 10
+}
+
+$struct: TimeDuration {
+    uint64 secs;
+    uint32 nanos;
+}
+
+$impl: TimeDuration {
+    $fn: zero() -> TimeDuration {
+        $ret TimeDuration { secs: 0, nanos: 0 };
+    }
+
+    $fn: from_nanos(ns: uint64) -> TimeDuration {
+        $ret TimeDuration {
+            secs: ns / TIME_NS_PER_SEC,
+            nanos: (ns % TIME_NS_PER_SEC) as uint32
+        };
+    }
+
+    $fn: from_micros(us: uint64) -> TimeDuration {
+        $ret TimeDuration {
+            secs: us / 1000000,
+            nanos: ((us % 1000000) * 1000) as uint32
+        };
+    }
+
+    $fn: from_millis(ms: uint64) -> TimeDuration {
+        $ret TimeDuration {
+            secs: ms / 1000,
+            nanos: ((ms % 1000) * 1000000) as uint32
+        };
+    }
+
+    $fn: from_secs(s: uint64) -> TimeDuration {
+        $ret TimeDuration { secs: s, nanos: 0 };
+    }
+
+    $mtd: as_secs() -> uint64 { $ret $cslf.secs; }
+    $mtd: subsec_nanos() -> uint32 { $ret $cslf.nanos; }
+
+    $mtd: as_nanos() -> uint64 {
+        $ret $cslf.secs * TIME_NS_PER_SEC + ($cslf.nanos as uint64);
+    }
+
+    $mtd: as_millis() -> uint64 {
+        $ret $cslf.secs * 1000 + (($cslf.nanos as uint64) / TIME_NS_PER_MS);
+    }
+
+    $mtd: checked_add(rhs: TimeDuration) -> Option[TimeDuration] {
+        $var: uint64 total_ns <- ($cslf.nanos as uint64) + (rhs.nanos as uint64);
+        $var: uint64 carry <- total_ns / TIME_NS_PER_SEC;
+        $var: uint32 rem_ns <- (total_ns % TIME_NS_PER_SEC) as uint32;
+        $var: uint64 max_u64 <- 18446744073709551615;
+        $if ($cslf.secs > max_u64 - rhs.secs - carry) {
+            $ret Option[TimeDuration]::None;
+        }
+        $ret Option[TimeDuration]::Some(TimeDuration {
+            secs: $cslf.secs + rhs.secs + carry,
+            nanos: rem_ns
+        });
+    }
+
+    $mtd: checked_sub(rhs: TimeDuration) -> Option[TimeDuration] {
+        $if ($cslf.secs < rhs.secs || ($cslf.secs == rhs.secs && $cslf.nanos < rhs.nanos)) {
+            $ret Option[TimeDuration]::None;
+        }
+        $var: uint64 s <- $cslf.secs - rhs.secs;
+        $var: uint32 n <- 0;
+        $if ($cslf.nanos >= rhs.nanos) {
+            n <- $cslf.nanos - rhs.nanos;
+        } $else {
+            s <- s - 1;
+            n <- ((TIME_NS_PER_SEC as uint32) + $cslf.nanos) - rhs.nanos;
+        }
+        $ret Option[TimeDuration]::Some(TimeDuration { secs: s, nanos: n });
+    }
+}
+
+$struct: TimeInstant {
+    uint64    raw_nanos;
+    ClockKind clock;
+}
+
+$impl: TimeInstant {
+    $fn: from_raw_nanos(ns: uint64) -> TimeInstant {
+        $ret TimeInstant { raw_nanos: ns, clock: ClockKind::Steady };
+    }
+
+    $mtd: nanos() -> uint64 {
+        $ret $cslf.raw_nanos;
+    }
+
+    $mtd: checked_add(d: TimeDuration) -> Option[TimeInstant] {
+        $var: uint64 dns <- d.as_nanos();
+        $var: uint64 max_u64 <- 18446744073709551615;
+        $if ($cslf.raw_nanos > max_u64 - dns) {
+            $ret Option[TimeInstant]::None;
+        }
+        $ret Option[TimeInstant]::Some(TimeInstant {
+            raw_nanos: $cslf.raw_nanos + dns,
+            clock: $cslf.clock
+        });
+    }
+
+    $mtd: duration_since(earlier: TimeInstant) -> TimeDuration {
+        $if ($cslf.raw_nanos <= earlier.raw_nanos) {
+            $ret TimeDuration::zero();
+        }
+        $ret TimeDuration::from_nanos($cslf.raw_nanos - earlier.raw_nanos);
+    }
+}
+
+$struct: SystemTime {
+    int64  unix_secs;
+    uint32 nanos;
+}
+
+$impl: SystemTime {
+    $fn: unix_epoch() -> SystemTime {
+        $ret SystemTime { unix_secs: 0, nanos: 0 };
+    }
+
+    $fn: from_unix_secs(secs: int64, nanos: uint32) -> Result[SystemTime, TimeError] {
+        $if (nanos >= 1000000000) {
+            $ret Result[SystemTime, TimeError]::Err(TimeError::ERR_TIME_DATETIME_OUT_OF_RANGE);
+        }
+        $ret Result[SystemTime, TimeError]::Ok(SystemTime { unix_secs: secs, nanos: nanos });
+    }
+
+    $mtd: duration_since(earlier: SystemTime) -> Result[TimeDuration, TimeError] {
+        $if ($cslf.unix_secs < earlier.unix_secs || ($cslf.unix_secs == earlier.unix_secs && $cslf.nanos < earlier.nanos)) {
+            $ret Result[TimeDuration, TimeError]::Err(TimeError::ERR_TIME_CLOCK_WENT_BACKWARDS);
+        }
+        $var: uint64 sec_diff <- ($cslf.unix_secs - earlier.unix_secs) as uint64;
+        $var: uint32 n <- 0;
+        $if ($cslf.nanos >= earlier.nanos) {
+            n <- $cslf.nanos - earlier.nanos;
+        } $else {
+            sec_diff <- sec_diff - 1;
+            n <- ((TIME_NS_PER_SEC as uint32) + $cslf.nanos) - earlier.nanos;
+        }
+        $ret Result[TimeDuration, TimeError]::Ok(TimeDuration { secs: sec_diff, nanos: n });
+    }
+
+    $mtd: to_unix_secs() -> int64 {
+        $ret $cslf.unix_secs;
+    }
+}
+
+$struct: TscCalibration {
+    uint64 tsc0;
+    uint64 ns0;
+    uint32 mult;
+    uint32 shift;
+    bool   invariant;
+    float64 freq_ghz;
+}
+
+$impl: TscCalibration {
+    $fn: from_frequency_hz(tsc_hz: float64, tsc0: uint64, ns0: uint64, invariant: bool) -> Result[TscCalibration, TimeError] {
+        $if (!invariant) {
+            $ret Result[TscCalibration, TimeError]::Err(TimeError::ERR_TIME_TSC_NOT_INVARIANT);
+        }
+        $if (tsc_hz <= 0.0) {
+            $ret Result[TscCalibration, TimeError]::Err(TimeError::ERR_TIME_DURATION_INVALID_FLOAT);
+        }
+        $var: uint32 shift <- 24;
+        $var: float64 scale <- 16777216.0;
+        $var: float64 mult_f <- (1000000000.0 * scale) / tsc_hz;
+        $var: uint32 mult <- (mult_f + 0.5) as uint32;
+        $ret Result[TscCalibration, TimeError]::Ok(TscCalibration {
+            tsc0: tsc0,
+            ns0: ns0,
+            mult: mult,
+            shift: shift,
+            invariant: true,
+            freq_ghz: tsc_hz / 1000000000.0
+        });
+    }
+
+    $mtd: tsc_to_nanos(tsc: uint64) -> uint64 {
+        $if (tsc <= $cslf.tsc0) { $ret $cslf.ns0; }
+        $var: uint64 delta <- tsc - $cslf.tsc0;
+        $ret $cslf.ns0 + ((delta * ($cslf.mult as uint64)) >> ($cslf.shift as uint64));
+    }
+
+    $mtd: is_invariant() -> bool {
+        $ret $cslf.invariant;
+    }
+}
+
+# ============================================================================
+# SECTION 3: FORMAL STATE MACHINE ($stmac — $state_time_*)
+# ============================================================================
+
+$struct: $state_time_created {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_time_calibrated {
+    uint32  id;
+    str     name;
+    float64 freq_ghz;
+}
+
+$struct: $state_time_armed {
+    uint32 id;
+    str    name;
+    uint64 deadline_ns;
+}
+
+$struct: $state_time_running {
+    uint32 id;
+    str    name;
+    uint64 current_tick_ns;
+}
+
+$struct: $state_time_cascading {
+    uint32 id;
+    str    name;
+    uint32 wheel_level;
+}
+
+$struct: $state_time_expired {
+    uint32 id;
+    str    name;
+    uint64 task_token;
+}
+
+$struct: $state_time_cancelled {
+    uint32 id;
+    str    name;
+}
+
+$struct: $state_time_disciplined {
+    uint32 id;
+    str    name;
+    int64  offset_ppb;
+}
+
+$stmac: ($name <- "time_wheel_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_time_created;
+
+    $transition: ($from <- &$state_time_created, $to <- &$state_time_calibrated, $guard <- (tsc_invariant == true)) {
+        $current_state <- &$state_time_calibrated;
+    }
+    $transition: ($from <- &$state_time_calibrated, $to <- &$state_time_armed, $guard <- (timer_scheduled == true)) {
+        $current_state <- &$state_time_armed;
+    }
+    $transition: ($from <- &$state_time_armed, $to <- &$state_time_running, $guard <- (tick_loop_started == true)) {
+        $current_state <- &$state_time_running;
+    }
+    $transition: ($from <- &$state_time_running, $to <- &$state_time_cascading, $guard <- (slot_wrapped == true)) {
+        $current_state <- &$state_time_cascading;
+    }
+    $transition: ($from <- &$state_time_cascading, $to <- &$state_time_running, $guard <- (cascade_done == true)) {
+        $current_state <- &$state_time_running;
+    }
+    $transition: ($from <- &$state_time_running, $to <- &$state_time_expired, $guard <- (now_ns >= deadline_ns)) {
+        $current_state <- &$state_time_expired;
+    }
+    $transition: ($from <- &$state_time_running, $to <- &$state_time_cancelled, $guard <- (cancel_requested == true)) {
+        $current_state <- &$state_time_cancelled;
+    }
+    $transition: ($from <- &$state_time_calibrated, $to <- &$state_time_disciplined, $guard <- (ptp_locked == true)) {
+        $current_state <- &$state_time_disciplined;
+    }
+}
+
+$fn: time_core_smoke_test() -> bool {
+    $var: TimeDuration d1 <- TimeDuration::from_millis(1500);
+    $var: TimeDuration d2 <- TimeDuration::from_secs(2);
+    $var: bool dur_ok <- d1.as_secs() == 1 && d1.subsec_nanos() == 500000000
+        && d1.as_nanos() == 1500000000;
+    $var: bool sub_none <- false;
+    $match: d1.checked_sub(d2) {
+        Option[TimeDuration]::Some(_) => { sub_none <- false; },
+        Option[TimeDuration]::None => { sub_none <- true; }
+    }
+    $var: TimeInstant t0 <- TimeInstant::from_raw_nanos(1000000);
+    $var: TimeInstant t1 <- TimeInstant::from_raw_nanos(2500000);
+    $var: TimeDuration diff <- t1.duration_since(t0);
+
+    $var: bool tsc_ok <- false;
+    $match: TscCalibration::from_frequency_hz(2000000000.0, 1000, 500, true) {
+        Result[TscCalibration, TimeError]::Ok(cal) => {
+            $var: uint64 ns <- cal.tsc_to_nanos(3000);
+            tsc_ok <- cal.is_invariant() && ns >= 1495 && ns <= 1505;
+        },
+        Result[TscCalibration, TimeError]::Err(_) => { tsc_ok <- false; }
+    }
+
+    $ret dur_ok && sub_none && diff.as_micros() == 1500 && tsc_ok
+        && time_error_code(TimeError::ERR_TIME_TIMED_OUT) == 13933;
+}
+
+$export: $all;

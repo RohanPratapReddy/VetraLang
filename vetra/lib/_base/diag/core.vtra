@@ -1,0 +1,330 @@
+$lang: 6;
+# ============================================================================
+# VETRA DIAGNOSTICS, DEBUG, PROFILER, TESTING, LINT & REPL CORE (diag/core.vtra)
+# Specs:
+#   docs/std/core/std-debug-library.md
+#   docs/std/core/std-profiler-library.md
+#   docs/std/core/std-profiling-and-inspection-library.md
+#   docs/std/core/std-testing-library.md
+#   docs/std/core/std-lint-and-analysis-library.md
+#   docs/std/core/std-logging-lib-library.md
+#   docs/std/core/std-syntax-highlighting-library.md
+#   docs/std/core/std-lang-services-library.md
+#   docs/std/core/std-interactive-shell-library.md
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+# ----------------------------------------------------------------------------
+# 1. SHARED DIAGNOSTIC CONSTANTS
+# ----------------------------------------------------------------------------
+
+$const: uint32 DIAG_LOG_LEVEL_NOTSET   <- 0;
+$const: uint32 DIAG_LOG_LEVEL_DEBUG    <- 10;
+$const: uint32 DIAG_LOG_LEVEL_INFO     <- 20;
+$const: uint32 DIAG_LOG_LEVEL_WARNING  <- 30;
+$const: uint32 DIAG_LOG_LEVEL_ERROR    <- 40;
+$const: uint32 DIAG_LOG_LEVEL_CRITICAL <- 50;
+$const: uint32 DIAG_DEFAULT_LINE_WIDTH <- 100;
+$const: str    DIAG_REPL_PS1           <- ">>> ";
+$const: str    DIAG_REPL_PS2           <- "... ";
+
+# ----------------------------------------------------------------------------
+# 2. REGISTERED ERROR BANDS (diag/core.vtra exclusive)
+# ----------------------------------------------------------------------------
+
+# band E3800..E3819
+@error_band("E3800..E3819")
+$enum: LintError : uint16 {
+    ERR_LINT_CONFIG_INVALID            <- 3800,
+    ERR_LINT_UNKNOWN_RULE              <- 3801,
+    ERR_LINT_FORBID_OVERRIDE           <- 3802,
+    ERR_LINT_QUERY_INVALID             <- 3803,
+    ERR_LINT_FIX_CONFLICT              <- 3804,
+    ERR_LINT_FIX_BREAKS_PARSE          <- 3805,
+    ERR_LINT_FIX_NOT_CONVERGED         <- 3806,
+    ERR_LINT_BASELINE_INVALID          <- 3807,
+    ERR_LINT_CONTRACT_INVALID          <- 3808,
+    ERR_LINT_PROJECT_INCOMPLETE        <- 3809,
+    ERR_LINT_FORMAT_PARSE_FAILED       <- 3810,
+    ERR_LINT_FORMAT_NOT_IDEMPOTENT     <- 3811,
+    ERR_LINT_IMPORT_CYCLE_DETECTED     <- 3812,
+    ERR_LINT_DEAD_CODE_THRESHOLD       <- 3813,
+    ERR_LINT_POSITION_OUT_OF_RANGE     <- 3814,
+    ERR_LINT_RULE_PANICKED             <- 3815
+}
+
+# band E14530..E14549
+@error_band("E14530..E14549")
+$enum: ProfilerError : uint16 {
+    ERR_PROF_PMU_PERMISSION_DENIED     <- 14530,
+    ERR_PROF_SESSION_ALREADY_ACTIVE    <- 14531,
+    ERR_PROF_INSUFFICIENT_SAMPLES      <- 14532,
+    ERR_PROF_LEAK_ASSERTION_FAILED     <- 14533,
+    ERR_PROF_TRACE_EXPORT_FAILED       <- 14534,
+    ERR_PROF_GPU_CUPTI_UNAVAILABLE     <- 14535,
+    ERR_PROF_ATTACH_DENIED             <- 14536,
+    ERR_PROF_ATTACH_NO_RUNTIME         <- 14537,
+    ERR_PROF_LINE_INFO_MISSING         <- 14538,
+    ERR_PROF_FORMAT_INVALID            <- 14539,
+    ERR_PROF_SNAPSHOT_MISMATCH         <- 14540,
+    ERR_PROF_BUDGET_EXCEEDED           <- 14541,
+    ERR_PROF_CLOCK_UNSTABLE            <- 14542,
+    ERR_PROF_LIVE_SINK_CLOSED          <- 14543,
+    ERR_PROF_TRACKING_OFF              <- 14544,
+    ERR_PROF_NATIVE_INTERPOSE_FAILED   <- 14545
+}
+
+# band E14550..E14569
+@error_band("E14550..E14569")
+$enum: TestingLibError : uint16 {
+    ERR_TESTLIB_FIXTURE_CYCLE          <- 14550,
+    ERR_TESTLIB_FIXTURE_SCOPE_VIOL     <- 14551,
+    ERR_TESTLIB_FIXTURE_SETUP_FAILED   <- 14552,
+    ERR_TESTLIB_FIXTURE_TEARDOWN_FAIL  <- 14553,
+    ERR_TESTLIB_CASES_EMPTY            <- 14554,
+    ERR_TESTLIB_TAG_UNDECLARED         <- 14555,
+    ERR_TESTLIB_SELECT_SYNTAX          <- 14556,
+    ERR_TESTLIB_PROP_HEALTH_CHECK      <- 14557,
+    ERR_TESTLIB_PROP_DB_CORRUPT        <- 14558,
+    ERR_TESTLIB_MOCK_SEALED            <- 14559,
+    ERR_TESTLIB_MOCK_UNSAFE_ATTR       <- 14560,
+    ERR_TESTLIB_SEAM_UNDECLARED        <- 14561,
+    ERR_TESTLIB_MUTATION_BASELINE_RED  <- 14562,
+    ERR_TESTLIB_COVERAGE_MISMATCH      <- 14563,
+    ERR_TESTLIB_SNAPSHOT_MISMATCH      <- 14564,
+    ERR_TESTLIB_DOCTEST_FAILURE        <- 14565
+}
+
+# band E14570..E14589
+@error_band("E14570..E14589")
+$enum: DebugLibError : uint16 {
+    ERR_DBGLIB_SOURCE_UNAVAILABLE      <- 14570,
+    ERR_DBGLIB_TRACE_FILTER_SYNTAX     <- 14571,
+    ERR_DBGLIB_TRACE_ALREADY_ACTIVE    <- 14572,
+    ERR_DBGLIB_TRACE_SINK_FAILED       <- 14573,
+    ERR_DBGLIB_TRACE_OVERFLOW          <- 14574,
+    ERR_DBGLIB_AGENT_AUTH_REQUIRED     <- 14575,
+    ERR_DBGLIB_AGENT_BIND_DENIED       <- 14576,
+    ERR_DBGLIB_AGENT_NOT_ENABLED       <- 14577,
+    ERR_DBGLIB_AGENT_WAIT_TIMEOUT      <- 14578,
+    ERR_DBGLIB_POSTMORTEM_REENTRANT    <- 14579,
+    ERR_DBGLIB_REDACTION_LEAK_BLOCKED  <- 14580,
+    ERR_DBGLIB_REDACTION_RULE_INVALID  <- 14581,
+    ERR_DBGLIB_REPLAY_LOG_MISSING      <- 14582,
+    ERR_DBGLIB_BAD_BREAKPOINT_NUM      <- 14583,
+    ERR_DBGLIB_BAD_LINE                <- 14584,
+    ERR_DBGLIB_NO_SUCH_FILE            <- 14585
+}
+
+# band E14590..E14609
+@error_band("E14590..E14609")
+$enum: LoggingError : uint16 {
+    ERR_LOG_UNKNOWN_LEVEL              <- 14590,
+    ERR_LOG_BAD_LEVEL                  <- 14591,
+    ERR_LOG_BAD_FORMAT                 <- 14592,
+    ERR_LOG_BAD_LOGGER_CLASS           <- 14593,
+    ERR_LOG_BASIC_CONFIG_CONFLICT      <- 14594,
+    ERR_LOG_EXTRA_KEY_CLASH            <- 14595,
+    ERR_LOG_CONFIG_BAD_VERSION         <- 14596,
+    ERR_LOG_CONFIG_BAD_VALUE           <- 14597,
+    ERR_LOG_CONFIG_PARSE               <- 14598,
+    ERR_LOG_BAD_WHEN                   <- 14599,
+    ERR_LOG_ROTATE_FAILED              <- 14600,
+    ERR_LOG_HANDLER_CLOSED             <- 14601,
+    ERR_LOG_QUEUE_FULL                 <- 14602,
+    ERR_LOG_LISTENER_STATE             <- 14603,
+    ERR_LOG_PLATFORM_UNSUPPORTED       <- 14604,
+    ERR_LOG_TRANSPORT                  <- 14605
+}
+
+# band E14660..E14679
+@error_band("E14660..E14679")
+$enum: ReplError : uint16 {
+    ERR_REPL_EOF                       <- 14660,
+    ERR_REPL_SYNTAX                    <- 14661,
+    ERR_REPL_INCOMPLETE                <- 14662,
+    ERR_REPL_NO_EVALUATOR              <- 14663,
+    ERR_REPL_BAD_INDEX                 <- 14664,
+    ERR_REPL_BAD_BINDING               <- 14665,
+    ERR_REPL_HISTORY_IO                <- 14666,
+    ERR_REPL_NO_TTY                    <- 14667,
+    ERR_REPL_UNKNOWN_COMMAND           <- 14668,
+    ERR_REPL_INTERRUPTED               <- 14669,
+    ERR_REPL_BAD_OPCODE                <- 14670,
+    ERR_REPL_INDENT_AMBIGUOUS          <- 14671,
+    ERR_REPL_THEME_CONTRAST            <- 14672
+}
+
+# ----------------------------------------------------------------------------
+# 3. ERROR HELPERS & DIAGNOSTIC SESSION STATE MACHINE ($stmac)
+# ----------------------------------------------------------------------------
+
+$fn: lint_error_name(err: LintError) -> str {
+    $match: err {
+        LintError::ERR_LINT_CONFIG_INVALID        => { $ret "ERR_LINT_CONFIG_INVALID"; },
+        LintError::ERR_LINT_UNKNOWN_RULE          => { $ret "ERR_LINT_UNKNOWN_RULE"; },
+        LintError::ERR_LINT_FORBID_OVERRIDE       => { $ret "ERR_LINT_FORBID_OVERRIDE"; },
+        LintError::ERR_LINT_QUERY_INVALID         => { $ret "ERR_LINT_QUERY_INVALID"; },
+        LintError::ERR_LINT_FIX_CONFLICT          => { $ret "ERR_LINT_FIX_CONFLICT"; },
+        LintError::ERR_LINT_FIX_BREAKS_PARSE      => { $ret "ERR_LINT_FIX_BREAKS_PARSE"; },
+        LintError::ERR_LINT_FIX_NOT_CONVERGED     => { $ret "ERR_LINT_FIX_NOT_CONVERGED"; },
+        LintError::ERR_LINT_BASELINE_INVALID      => { $ret "ERR_LINT_BASELINE_INVALID"; },
+        LintError::ERR_LINT_CONTRACT_INVALID      => { $ret "ERR_LINT_CONTRACT_INVALID"; },
+        LintError::ERR_LINT_PROJECT_INCOMPLETE    => { $ret "ERR_LINT_PROJECT_INCOMPLETE"; },
+        LintError::ERR_LINT_FORMAT_PARSE_FAILED   => { $ret "ERR_LINT_FORMAT_PARSE_FAILED"; },
+        LintError::ERR_LINT_FORMAT_NOT_IDEMPOTENT => { $ret "ERR_LINT_FORMAT_NOT_IDEMPOTENT"; },
+        LintError::ERR_LINT_IMPORT_CYCLE_DETECTED => { $ret "ERR_LINT_IMPORT_CYCLE_DETECTED"; },
+        LintError::ERR_LINT_DEAD_CODE_THRESHOLD   => { $ret "ERR_LINT_DEAD_CODE_THRESHOLD"; },
+        LintError::ERR_LINT_POSITION_OUT_OF_RANGE => { $ret "ERR_LINT_POSITION_OUT_OF_RANGE"; },
+        LintError::ERR_LINT_RULE_PANICKED         => { $ret "ERR_LINT_RULE_PANICKED"; }
+    }
+}
+
+$fn: profiler_error_name(err: ProfilerError) -> str {
+    $match: err {
+        ProfilerError::ERR_PROF_PMU_PERMISSION_DENIED   => { $ret "ERR_PROF_PMU_PERMISSION_DENIED"; },
+        ProfilerError::ERR_PROF_SESSION_ALREADY_ACTIVE  => { $ret "ERR_PROF_SESSION_ALREADY_ACTIVE"; },
+        ProfilerError::ERR_PROF_INSUFFICIENT_SAMPLES    => { $ret "ERR_PROF_INSUFFICIENT_SAMPLES"; },
+        ProfilerError::ERR_PROF_LEAK_ASSERTION_FAILED   => { $ret "ERR_PROF_LEAK_ASSERTION_FAILED"; },
+        ProfilerError::ERR_PROF_TRACE_EXPORT_FAILED     => { $ret "ERR_PROF_TRACE_EXPORT_FAILED"; },
+        ProfilerError::ERR_PROF_GPU_CUPTI_UNAVAILABLE   => { $ret "ERR_PROF_GPU_CUPTI_UNAVAILABLE"; },
+        ProfilerError::ERR_PROF_ATTACH_DENIED           => { $ret "ERR_PROF_ATTACH_DENIED"; },
+        ProfilerError::ERR_PROF_ATTACH_NO_RUNTIME       => { $ret "ERR_PROF_ATTACH_NO_RUNTIME"; },
+        ProfilerError::ERR_PROF_LINE_INFO_MISSING       => { $ret "ERR_PROF_LINE_INFO_MISSING"; },
+        ProfilerError::ERR_PROF_FORMAT_INVALID          => { $ret "ERR_PROF_FORMAT_INVALID"; },
+        ProfilerError::ERR_PROF_SNAPSHOT_MISMATCH       => { $ret "ERR_PROF_SNAPSHOT_MISMATCH"; },
+        ProfilerError::ERR_PROF_BUDGET_EXCEEDED         => { $ret "ERR_PROF_BUDGET_EXCEEDED"; },
+        ProfilerError::ERR_PROF_CLOCK_UNSTABLE          => { $ret "ERR_PROF_CLOCK_UNSTABLE"; },
+        ProfilerError::ERR_PROF_LIVE_SINK_CLOSED        => { $ret "ERR_PROF_LIVE_SINK_CLOSED"; },
+        ProfilerError::ERR_PROF_TRACKING_OFF            => { $ret "ERR_PROF_TRACKING_OFF"; },
+        ProfilerError::ERR_PROF_NATIVE_INTERPOSE_FAILED => { $ret "ERR_PROF_NATIVE_INTERPOSE_FAILED"; }
+    }
+}
+
+$fn: testing_lib_error_name(err: TestingLibError) -> str {
+    $match: err {
+        TestingLibError::ERR_TESTLIB_FIXTURE_CYCLE         => { $ret "ERR_TESTLIB_FIXTURE_CYCLE"; },
+        TestingLibError::ERR_TESTLIB_FIXTURE_SCOPE_VIOL    => { $ret "ERR_TESTLIB_FIXTURE_SCOPE_VIOL"; },
+        TestingLibError::ERR_TESTLIB_FIXTURE_SETUP_FAILED  => { $ret "ERR_TESTLIB_FIXTURE_SETUP_FAILED"; },
+        TestingLibError::ERR_TESTLIB_FIXTURE_TEARDOWN_FAIL => { $ret "ERR_TESTLIB_FIXTURE_TEARDOWN_FAIL"; },
+        TestingLibError::ERR_TESTLIB_CASES_EMPTY           => { $ret "ERR_TESTLIB_CASES_EMPTY"; },
+        TestingLibError::ERR_TESTLIB_TAG_UNDECLARED        => { $ret "ERR_TESTLIB_TAG_UNDECLARED"; },
+        TestingLibError::ERR_TESTLIB_SELECT_SYNTAX         => { $ret "ERR_TESTLIB_SELECT_SYNTAX"; },
+        TestingLibError::ERR_TESTLIB_PROP_HEALTH_CHECK     => { $ret "ERR_TESTLIB_PROP_HEALTH_CHECK"; },
+        TestingLibError::ERR_TESTLIB_PROP_DB_CORRUPT       => { $ret "ERR_TESTLIB_PROP_DB_CORRUPT"; },
+        TestingLibError::ERR_TESTLIB_MOCK_SEALED           => { $ret "ERR_TESTLIB_MOCK_SEALED"; },
+        TestingLibError::ERR_TESTLIB_MOCK_UNSAFE_ATTR      => { $ret "ERR_TESTLIB_MOCK_UNSAFE_ATTR"; },
+        TestingLibError::ERR_TESTLIB_SEAM_UNDECLARED       => { $ret "ERR_TESTLIB_SEAM_UNDECLARED"; },
+        TestingLibError::ERR_TESTLIB_MUTATION_BASELINE_RED => { $ret "ERR_TESTLIB_MUTATION_BASELINE_RED"; },
+        TestingLibError::ERR_TESTLIB_COVERAGE_MISMATCH     => { $ret "ERR_TESTLIB_COVERAGE_MISMATCH"; },
+        TestingLibError::ERR_TESTLIB_SNAPSHOT_MISMATCH     => { $ret "ERR_TESTLIB_SNAPSHOT_MISMATCH"; },
+        TestingLibError::ERR_TESTLIB_DOCTEST_FAILURE       => { $ret "ERR_TESTLIB_DOCTEST_FAILURE"; }
+    }
+}
+
+$fn: debug_lib_error_name(err: DebugLibError) -> str {
+    $match: err {
+        DebugLibError::ERR_DBGLIB_SOURCE_UNAVAILABLE     => { $ret "ERR_DBGLIB_SOURCE_UNAVAILABLE"; },
+        DebugLibError::ERR_DBGLIB_TRACE_FILTER_SYNTAX    => { $ret "ERR_DBGLIB_TRACE_FILTER_SYNTAX"; },
+        DebugLibError::ERR_DBGLIB_TRACE_ALREADY_ACTIVE   => { $ret "ERR_DBGLIB_TRACE_ALREADY_ACTIVE"; },
+        DebugLibError::ERR_DBGLIB_TRACE_SINK_FAILED      => { $ret "ERR_DBGLIB_TRACE_SINK_FAILED"; },
+        DebugLibError::ERR_DBGLIB_TRACE_OVERFLOW         => { $ret "ERR_DBGLIB_TRACE_OVERFLOW"; },
+        DebugLibError::ERR_DBGLIB_AGENT_AUTH_REQUIRED    => { $ret "ERR_DBGLIB_AGENT_AUTH_REQUIRED"; },
+        DebugLibError::ERR_DBGLIB_AGENT_BIND_DENIED      => { $ret "ERR_DBGLIB_AGENT_BIND_DENIED"; },
+        DebugLibError::ERR_DBGLIB_AGENT_NOT_ENABLED      => { $ret "ERR_DBGLIB_AGENT_NOT_ENABLED"; },
+        DebugLibError::ERR_DBGLIB_AGENT_WAIT_TIMEOUT     => { $ret "ERR_DBGLIB_AGENT_WAIT_TIMEOUT"; },
+        DebugLibError::ERR_DBGLIB_POSTMORTEM_REENTRANT   => { $ret "ERR_DBGLIB_POSTMORTEM_REENTRANT"; },
+        DebugLibError::ERR_DBGLIB_REDACTION_LEAK_BLOCKED => { $ret "ERR_DBGLIB_REDACTION_LEAK_BLOCKED"; },
+        DebugLibError::ERR_DBGLIB_REDACTION_RULE_INVALID => { $ret "ERR_DBGLIB_REDACTION_RULE_INVALID"; },
+        DebugLibError::ERR_DBGLIB_REPLAY_LOG_MISSING     => { $ret "ERR_DBGLIB_REPLAY_LOG_MISSING"; },
+        DebugLibError::ERR_DBGLIB_BAD_BREAKPOINT_NUM     => { $ret "ERR_DBGLIB_BAD_BREAKPOINT_NUM"; },
+        DebugLibError::ERR_DBGLIB_BAD_LINE               => { $ret "ERR_DBGLIB_BAD_LINE"; },
+        DebugLibError::ERR_DBGLIB_NO_SUCH_FILE           => { $ret "ERR_DBGLIB_NO_SUCH_FILE"; }
+    }
+}
+
+$fn: logging_error_name(err: LoggingError) -> str {
+    $match: err {
+        LoggingError::ERR_LOG_UNKNOWN_LEVEL        => { $ret "ERR_LOG_UNKNOWN_LEVEL"; },
+        LoggingError::ERR_LOG_BAD_LEVEL            => { $ret "ERR_LOG_BAD_LEVEL"; },
+        LoggingError::ERR_LOG_BAD_FORMAT           => { $ret "ERR_LOG_BAD_FORMAT"; },
+        LoggingError::ERR_LOG_BAD_LOGGER_CLASS     => { $ret "ERR_LOG_BAD_LOGGER_CLASS"; },
+        LoggingError::ERR_LOG_BASIC_CONFIG_CONFLICT => { $ret "ERR_LOG_BASIC_CONFIG_CONFLICT"; },
+        LoggingError::ERR_LOG_EXTRA_KEY_CLASH      => { $ret "ERR_LOG_EXTRA_KEY_CLASH"; },
+        LoggingError::ERR_LOG_CONFIG_BAD_VERSION   => { $ret "ERR_LOG_CONFIG_BAD_VERSION"; },
+        LoggingError::ERR_LOG_CONFIG_BAD_VALUE     => { $ret "ERR_LOG_CONFIG_BAD_VALUE"; },
+        LoggingError::ERR_LOG_CONFIG_PARSE         => { $ret "ERR_LOG_CONFIG_PARSE"; },
+        LoggingError::ERR_LOG_BAD_WHEN             => { $ret "ERR_LOG_BAD_WHEN"; },
+        LoggingError::ERR_LOG_ROTATE_FAILED        => { $ret "ERR_LOG_ROTATE_FAILED"; },
+        LoggingError::ERR_LOG_HANDLER_CLOSED       => { $ret "ERR_LOG_HANDLER_CLOSED"; },
+        LoggingError::ERR_LOG_QUEUE_FULL           => { $ret "ERR_LOG_QUEUE_FULL"; },
+        LoggingError::ERR_LOG_LISTENER_STATE       => { $ret "ERR_LOG_LISTENER_STATE"; },
+        LoggingError::ERR_LOG_PLATFORM_UNSUPPORTED => { $ret "ERR_LOG_PLATFORM_UNSUPPORTED"; },
+        LoggingError::ERR_LOG_TRANSPORT            => { $ret "ERR_LOG_TRANSPORT"; }
+    }
+}
+
+$fn: repl_error_name(err: ReplError) -> str {
+    $match: err {
+        ReplError::ERR_REPL_EOF              => { $ret "ERR_REPL_EOF"; },
+        ReplError::ERR_REPL_SYNTAX           => { $ret "ERR_REPL_SYNTAX"; },
+        ReplError::ERR_REPL_INCOMPLETE       => { $ret "ERR_REPL_INCOMPLETE"; },
+        ReplError::ERR_REPL_NO_EVALUATOR     => { $ret "ERR_REPL_NO_EVALUATOR"; },
+        ReplError::ERR_REPL_BAD_INDEX        => { $ret "ERR_REPL_BAD_INDEX"; },
+        ReplError::ERR_REPL_BAD_BINDING      => { $ret "ERR_REPL_BAD_BINDING"; },
+        ReplError::ERR_REPL_HISTORY_IO       => { $ret "ERR_REPL_HISTORY_IO"; },
+        ReplError::ERR_REPL_NO_TTY           => { $ret "ERR_REPL_NO_TTY"; },
+        ReplError::ERR_REPL_UNKNOWN_COMMAND  => { $ret "ERR_REPL_UNKNOWN_COMMAND"; },
+        ReplError::ERR_REPL_INTERRUPTED      => { $ret "ERR_REPL_INTERRUPTED"; },
+        ReplError::ERR_REPL_BAD_OPCODE       => { $ret "ERR_REPL_BAD_OPCODE"; },
+        ReplError::ERR_REPL_INDENT_AMBIGUOUS => { $ret "ERR_REPL_INDENT_AMBIGUOUS"; },
+        ReplError::ERR_REPL_THEME_CONTRAST   => { $ret "ERR_REPL_THEME_CONTRAST"; }
+    }
+}
+
+$struct: $state_dia_idle     { uint8 id; str label; }
+$struct: $state_dia_armed    { uint8 id; str label; uint32 probes_installed; }
+$struct: $state_dia_sampling { uint8 id; str label; uint64 events_captured; }
+$struct: $state_dia_paused   { uint8 id; str label; uint64 pause_epoch; }
+$struct: $state_dia_flushing { uint8 id; str label; uint64 bytes_pending; }
+$struct: $state_dia_closed   { uint8 id; str label; bool report_ready; }
+$struct: $state_dia_faulted  { uint8 id; str label; uint16 err_code; }
+
+$stmac: ($name <- "diag_session_lifecycle_fsm"; $model <- "finite-state-machines") {
+    $current_state: &$state_dia_idle;
+
+    $transition: ($from <- &$state_dia_idle, $to <- &$state_dia_armed, $guard <- (probes_ready == true)) {
+        $current_state <- &$state_dia_armed;
+    }
+    $transition: ($from <- &$state_dia_armed, $to <- &$state_dia_sampling, $guard <- (session_started == true)) {
+        $current_state <- &$state_dia_sampling;
+    }
+    $transition: ($from <- &$state_dia_sampling, $to <- &$state_dia_paused, $guard <- (breakpoint_hit == true)) {
+        $current_state <- &$state_dia_paused;
+    }
+    $transition: ($from <- &$state_dia_paused, $to <- &$state_dia_sampling, $guard <- (resume_cmd == true)) {
+        $current_state <- &$state_dia_sampling;
+    }
+    $transition: ($from <- &$state_dia_sampling, $to <- &$state_dia_flushing, $guard <- (stop_requested == true)) {
+        $current_state <- &$state_dia_flushing;
+    }
+    $transition: ($from <- &$state_dia_sampling, $to <- &$state_dia_faulted, $guard <- (sink_error == true)) {
+        $current_state <- &$state_dia_faulted;
+    }
+    $transition: ($from <- &$state_dia_flushing, $to <- &$state_dia_closed, $guard <- (flush_complete == true)) {
+        $current_state <- &$state_dia_closed;
+    }
+}
+
+$fn: diag_core_smoke_test() -> bool {
+    $ret lint_error_name(LintError::ERR_LINT_IMPORT_CYCLE_DETECTED) == "ERR_LINT_IMPORT_CYCLE_DETECTED"
+        && profiler_error_name(ProfilerError::ERR_PROF_BUDGET_EXCEEDED) == "ERR_PROF_BUDGET_EXCEEDED"
+        && testing_lib_error_name(TestingLibError::ERR_TESTLIB_FIXTURE_CYCLE) == "ERR_TESTLIB_FIXTURE_CYCLE"
+        && debug_lib_error_name(DebugLibError::ERR_DBGLIB_REDACTION_LEAK_BLOCKED) == "ERR_DBGLIB_REDACTION_LEAK_BLOCKED"
+        && logging_error_name(LoggingError::ERR_LOG_HANDLER_CLOSED) == "ERR_LOG_HANDLER_CLOSED"
+        && repl_error_name(ReplError::ERR_REPL_THEME_CONTRAST) == "ERR_REPL_THEME_CONTRAST"
+        && (LintError::ERR_LINT_CONFIG_INVALID as uint16) == 3800
+        && (ReplError::ERR_REPL_THEME_CONTRAST as uint16) == 14672;
+}
+
+$export: $all;

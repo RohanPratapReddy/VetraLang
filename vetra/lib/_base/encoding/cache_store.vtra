@@ -1,0 +1,454 @@
+$lang: 6;
+$import: ./core;
+# ============================================================================
+# VETRA TIERED CACHES & AI MODEL-STATE CACHE STORE (encoding/cache_store.vtra)
+# Spec: docs/std/cache/std-cache-library.md
+# Pure Vetra $lang: 6 | $export: $all;
+# ============================================================================
+
+$enum: CacheEvictionKind : uint8 {
+    Lru    <- 0,
+    Lfu    <- 1,
+    Ttl    <- 2,
+    Fifo   <- 3,
+    Random <- 4
+}
+
+$enum: KvSlotUpdateRule : uint8 {
+    ConcatAxis             <- 0,
+    RingOverwrite          <- 1,
+    InPlaceStateTransition <- 2,
+    DeltaRuleUpdate        <- 3,
+    LowRankLatentCompress  <- 4,
+    WriteOnceStatic        <- 5
+}
+
+$enum: KvPosEncodingKind : uint8 {
+    RoPE          <- 0,
+    ALiBi         <- 1,
+    Absolute      <- 2,
+    NoneRecurrent <- 3
+}
+
+$struct: CacheStatsSnapshot {
+    uint64 hits;
+    uint64 misses;
+    uint64 maxsize;
+    uint64 currsize;
+    uint64 evictions;
+}
+
+$impl: CacheStatsSnapshot {
+    $mtd: hit_rate() -> float64 {
+        $var: uint64 tot <- $cslf.hits + $cslf.misses;
+        $if (tot == 0) { $ret 0.0; }
+        $ret ($cslf.hits as float64) / (tot as float64);
+    }
+}
+
+$struct: TieredCache {
+    CacheEvictionKind policy;
+    uint64            maxsize;
+    uint64            ttl_ns;
+    $list[uint64]     keys;
+    $list[int64]      vals;
+    $list[uint64]     expires_ns;
+    $list[uint64]     last_used_epoch;
+    uint64            epoch;
+    uint64            hits;
+    uint64            misses;
+    uint64            evictions;
+}
+
+$impl: TieredCache {
+    $fn: new(policy: CacheEvictionKind, maxsize: uint64, ttl_ns: uint64) -> TieredCache {
+        $ret TieredCache {
+            policy: policy,
+            maxsize: maxsize,
+            ttl_ns: ttl_ns,
+            keys: [],
+            vals: [],
+            expires_ns: [],
+            last_used_epoch: [],
+            epoch: 0,
+            hits: 0,
+            misses: 0,
+            evictions: 0
+        };
+    }
+
+    $mtd: _find_idx(key: uint64) -> int64 {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if ($cslf.keys[i] == key) { $ret i as int64; }
+            i <- i + 1;
+        }
+        $ret -1;
+    }
+
+    $mtd: _remove_at(idx: uint64) -> void {
+        $var: $list[uint64] nk <- [];
+        $var: $list[int64] nv <- [];
+        $var: $list[uint64] ne <- [];
+        $var: $list[uint64] nl <- [];
+        $var: uint64 i <- 0;
+        $while (i < $cslf.keys.len()) {
+            $if (i != idx) {
+                nk.push($cslf.keys[i]);
+                nv.push($cslf.vals[i]);
+                ne.push($cslf.expires_ns[i]);
+                nl.push($cslf.last_used_epoch[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.keys <- nk;
+        $cslf.vals <- nv;
+        $cslf.expires_ns <- ne;
+        $cslf.last_used_epoch <- nl;
+    }
+
+    $mtd: _evict_one() -> bool {
+        $if ($cslf.keys.len() == 0) { $ret false; }
+        $var: uint64 victim <- 0;
+        $if ($cslf.policy == CacheEvictionKind::Lru) {
+            $var: uint64 best <- $cslf.last_used_epoch[0];
+            $var: uint64 i <- 1;
+            $while (i < $cslf.keys.len()) {
+                $if ($cslf.last_used_epoch[i] < best) {
+                    best <- $cslf.last_used_epoch[i];
+                    victim <- i;
+                }
+                i <- i + 1;
+            }
+        }
+        $cslf._remove_at(victim);
+        $cslf.evictions <- $cslf.evictions + 1;
+        $ret true;
+    }
+
+    $mtd: put(key: uint64, val: int64, now_ns: uint64) -> void {
+        $cslf.epoch <- $cslf.epoch + 1;
+        $var: uint64 exp <- 0;
+        $if ($cslf.ttl_ns > 0) { exp <- now_ns + $cslf.ttl_ns; }
+        $var: int64 idx <- $cslf._find_idx(key);
+        $if (idx >= 0) {
+            $var: uint64 ui <- idx as uint64;
+            $cslf.vals[ui] <- val;
+            $cslf.expires_ns[ui] <- exp;
+            $cslf.last_used_epoch[ui] <- $cslf.epoch;
+            $ret;
+        }
+        $if ($cslf.maxsize > 0 && $cslf.keys.len() >= $cslf.maxsize) {
+            $var: bool _ev <- $cslf._evict_one();
+        }
+        $if ($cslf.maxsize > 0) {
+            $cslf.keys.push(key);
+            $cslf.vals.push(val);
+            $cslf.expires_ns.push(exp);
+            $cslf.last_used_epoch.push($cslf.epoch);
+        }
+    }
+
+    $mtd: get(key: uint64, now_ns: uint64) -> Result[int64, CacheError] {
+        $var: int64 idx <- $cslf._find_idx(key);
+        $if (idx < 0) {
+            $cslf.misses <- $cslf.misses + 1;
+            $ret Result[int64, CacheError]::Err(CacheError::ERR_CACHE_MISS);
+        }
+        $var: uint64 ui <- idx as uint64;
+        $if ($cslf.expires_ns[ui] > 0 && now_ns >= $cslf.expires_ns[ui]) {
+            $cslf._remove_at(ui);
+            $cslf.misses <- $cslf.misses + 1;
+            $ret Result[int64, CacheError]::Err(CacheError::ERR_CACHE_MISS);
+        }
+        $cslf.epoch <- $cslf.epoch + 1;
+        $cslf.last_used_epoch[ui] <- $cslf.epoch;
+        $cslf.hits <- $cslf.hits + 1;
+        $ret Result[int64, CacheError]::Ok($cslf.vals[ui]);
+    }
+
+    $mtd: popitem() -> Result[(uint64, int64), CacheError] {
+        $if ($cslf.keys.len() == 0) {
+            $ret Result[(uint64, int64), CacheError]::Err(CacheError::ERR_CACHE_EMPTY_POPITEM);
+        }
+        $var: uint64 k <- $cslf.keys[0];
+        $var: int64 v <- $cslf.vals[0];
+        $cslf._remove_at(0);
+        $ret Result[(uint64, int64), CacheError]::Ok((k, v));
+    }
+
+    $mtd: stats() -> CacheStatsSnapshot {
+        $ret CacheStatsSnapshot {
+            hits: $cslf.hits,
+            misses: $cslf.misses,
+            maxsize: $cslf.maxsize,
+            currsize: $cslf.keys.len(),
+            evictions: $cslf.evictions
+        };
+    }
+}
+
+$struct: KvModelStateCache {
+    str               arch_name;
+    uint32            num_layers;
+    KvSlotUpdateRule  update_rule;
+    KvPosEncodingKind pos_encoding;
+    uint64            max_seq_cap;
+    $list[uint64]     layer_seq_lens;
+    bool              write_locked;
+}
+
+$impl: KvModelStateCache {
+    $fn: new(arch_name: str, num_layers: uint32, rule: KvSlotUpdateRule, pos: KvPosEncodingKind, max_cap: uint64) -> KvModelStateCache {
+        $var: $list[uint64] lens <- [];
+        $var: uint32 i <- 0;
+        $while (i < num_layers) {
+            lens.push(0);
+            i <- i + 1;
+        }
+        $ret KvModelStateCache {
+            arch_name: arch_name,
+            num_layers: num_layers,
+            update_rule: rule,
+            pos_encoding: pos,
+            max_seq_cap: max_cap,
+            layer_seq_lens: lens,
+            write_locked: false
+        };
+    }
+
+    $mtd: update_layer(layer_idx: uint32, delta_tokens: uint64) -> Result[uint64, CacheError] {
+        $if ($cslf.write_locked) {
+            $ret Result[uint64, CacheError]::Err(CacheError::ERR_CACHE_CONCURRENT_MUTATION);
+        }
+        $cslf.write_locked <- true;
+        $var: uint64 idx <- layer_idx as uint64;
+        $if (idx >= $cslf.layer_seq_lens.len()) {
+            $cslf.write_locked <- false;
+            $ret Result[uint64, CacheError]::Err(CacheError::ERR_CACHE_STATIC_CAPACITY_EXCEEDED);
+        }
+        $var: uint64 next_len <- $cslf.layer_seq_lens[idx] + delta_tokens;
+        $if ($cslf.max_seq_cap > 0 && next_len > $cslf.max_seq_cap) {
+            $if ($cslf.update_rule == KvSlotUpdateRule::RingOverwrite) {
+                next_len <- $cslf.max_seq_cap;
+            } $else {
+                $cslf.write_locked <- false;
+                $ret Result[uint64, CacheError]::Err(CacheError::ERR_CACHE_STATIC_CAPACITY_EXCEEDED);
+            }
+        }
+        $cslf.layer_seq_lens[idx] <- next_len;
+        $cslf.write_locked <- false;
+        $ret Result[uint64, CacheError]::Ok(next_len);
+    }
+
+    $mtd: crop(new_len: uint64, is_middle_slice: bool) -> Result[void, CacheError] {
+        $if (is_middle_slice && $cslf.pos_encoding == KvPosEncodingKind::RoPE) {
+            $ret Result[void, CacheError]::Err(CacheError::ERR_CACHE_ROPE_SLICE_CORRUPTION);
+        }
+        $var: uint64 i <- 0;
+        $while (i < $cslf.layer_seq_lens.len()) {
+            $if ($cslf.layer_seq_lens[i] > new_len) {
+                $cslf.layer_seq_lens[i] <- new_len;
+            }
+            i <- i + 1;
+        }
+        $ret Result[void, CacheError]::Ok(void);
+    }
+
+    $mtd: check_bpe_delimiter(ends_with_delim: bool) -> Result[bool, CacheError] {
+        $if (!ends_with_delim) {
+            $ret Result[bool, CacheError]::Err(CacheError::ERR_CACHE_BPE_BOUNDARY_MERGE);
+        }
+        $ret Result[bool, CacheError]::Ok(true);
+    }
+
+    $mtd: get_seq_length(layer_idx: uint32) -> uint64 {
+        $if ((layer_idx as uint64) >= $cslf.layer_seq_lens.len()) { $ret 0; }
+        $ret $cslf.layer_seq_lens[layer_idx as uint64];
+    }
+}
+
+$struct: PagedKvBlockTable {
+    uint32        block_size_tokens;
+    uint32        total_blocks;
+    $list[uint32] refcounts;
+}
+
+$impl: PagedKvBlockTable {
+    $fn: new(total_blocks: uint32, block_size_tokens: uint32) -> PagedKvBlockTable {
+        $var: $list[uint32] rc <- [];
+        $var: uint32 i <- 0;
+        $while (i < total_blocks) {
+            rc.push(0);
+            i <- i + 1;
+        }
+        $ret PagedKvBlockTable {
+            block_size_tokens: block_size_tokens,
+            total_blocks: total_blocks,
+            refcounts: rc
+        };
+    }
+
+    $mtd: alloc_block() -> Result[uint32, CacheError] {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.refcounts.len()) {
+            $if ($cslf.refcounts[i] == 0) {
+                $cslf.refcounts[i] <- 1;
+                $ret Result[uint32, CacheError]::Ok(i as uint32);
+            }
+            i <- i + 1;
+        }
+        $ret Result[uint32, CacheError]::Err(CacheError::ERR_CACHE_PAGE_ALLOC_EXHAUSTED);
+    }
+
+    $mtd: fork_cow(block_id: uint32) -> Result[uint32, CacheError] {
+        $var: uint64 idx <- block_id as uint64;
+        $if (idx >= $cslf.refcounts.len() || $cslf.refcounts[idx] == 0) {
+            $ret Result[uint32, CacheError]::Err(CacheError::ERR_CACHE_MISS);
+        }
+        $cslf.refcounts[idx] <- $cslf.refcounts[idx] + 1;
+        $ret Result[uint32, CacheError]::Ok($cslf.refcounts[idx]);
+    }
+
+    $mtd: free_block(block_id: uint32) -> void {
+        $var: uint64 idx <- block_id as uint64;
+        $if (idx < $cslf.refcounts.len() && $cslf.refcounts[idx] > 0) {
+            $cslf.refcounts[idx] <- $cslf.refcounts[idx] - 1;
+        }
+    }
+
+    $mtd: free_count() -> uint32 {
+        $var: uint32 cnt <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.refcounts.len()) {
+            $if ($cslf.refcounts[i] == 0) { cnt <- cnt + 1; }
+            i <- i + 1;
+        }
+        $ret cnt;
+    }
+}
+
+$struct: PrefixRadixKvCache {
+    $list[uint64] prefix_hashes;
+    $list[uint32] prefix_lens;
+    $list[uint32] pin_counts;
+    $list[uint32] block_ids;
+}
+
+$impl: PrefixRadixKvCache {
+    $fn: new() -> PrefixRadixKvCache {
+        $ret PrefixRadixKvCache { prefix_hashes: [], prefix_lens: [], pin_counts: [], block_ids: [] };
+    }
+
+    $mtd: insert_prefix(hash_val: uint64, tok_len: uint32, block_id: uint32) -> void {
+        $cslf.prefix_hashes.push(hash_val);
+        $cslf.prefix_lens.push(tok_len);
+        $cslf.pin_counts.push(1);
+        $cslf.block_ids.push(block_id);
+    }
+
+    $mtd: longest_match_block(hash_val: uint64) -> Option[uint32] {
+        $var: uint32 best_len <- 0;
+        $var: Option[uint32] best_blk <- Option[uint32]::None;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.prefix_hashes.len()) {
+            $if ($cslf.prefix_hashes[i] == hash_val && $cslf.prefix_lens[i] >= best_len) {
+                best_len <- $cslf.prefix_lens[i];
+                best_blk <- Option[uint32]::Some($cslf.block_ids[i]);
+            }
+            i <- i + 1;
+        }
+        $ret best_blk;
+    }
+
+    $mtd: unpin(hash_val: uint64) -> void {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.prefix_hashes.len()) {
+            $if ($cslf.prefix_hashes[i] == hash_val && $cslf.pin_counts[i] > 0) {
+                $cslf.pin_counts[i] <- $cslf.pin_counts[i] - 1;
+            }
+            i <- i + 1;
+        }
+    }
+
+    $mtd: evict_unpinned() -> uint32 {
+        $var: $list[uint64] nh <- [];
+        $var: $list[uint32] nl <- [];
+        $var: $list[uint32] np <- [];
+        $var: $list[uint32] nb <- [];
+        $var: uint32 evicted <- 0;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.prefix_hashes.len()) {
+            $if ($cslf.pin_counts[i] == 0) {
+                evicted <- evicted + 1;
+            } $else {
+                nh.push($cslf.prefix_hashes[i]);
+                nl.push($cslf.prefix_lens[i]);
+                np.push($cslf.pin_counts[i]);
+                nb.push($cslf.block_ids[i]);
+            }
+            i <- i + 1;
+        }
+        $cslf.prefix_hashes <- nh;
+        $cslf.prefix_lens <- nl;
+        $cslf.pin_counts <- np;
+        $cslf.block_ids <- nb;
+        $ret evicted;
+    }
+}
+
+$fn: encoding_cache_store_smoke_test() -> bool {
+    $var: TieredCache tc <- TieredCache::new(CacheEvictionKind::Lru, 2, 1000);
+    tc.put(10, 100, 10);
+    tc.put(20, 200, 20);
+    $var: bool hit_ok <- false;
+    $match: tc.get(10, 30) {
+        Result[int64, CacheError]::Ok(v) => { hit_ok <- v == 100; },
+        Result[int64, CacheError]::Err(_) => {}
+    }
+    tc.put(30, 300, 40);
+    $var: bool evict_ok <- false;
+    $match: tc.get(20, 50) {
+        Result[int64, CacheError]::Ok(_) => {},
+        Result[int64, CacheError]::Err(e) => { evict_ok <- e == CacheError::ERR_CACHE_MISS; }
+    }
+
+    $var: KvModelStateCache kv <- KvModelStateCache::new(
+        "DeepSeek-MLA", 4, KvSlotUpdateRule::LowRankLatentCompress, KvPosEncodingKind::RoPE, 8192
+    );
+    $var: bool kv_ok <- false;
+    $match: kv.update_layer(0, 64) {
+        Result[uint64, CacheError]::Ok(n) => {
+            $match: kv.crop(16, true) {
+                Result[void, CacheError]::Ok(_) => {},
+                Result[void, CacheError]::Err(e) => {
+                    kv_ok <- n == 64 && e == CacheError::ERR_CACHE_ROPE_SLICE_CORRUPTION;
+                }
+            }
+        },
+        Result[uint64, CacheError]::Err(_) => {}
+    }
+
+    $var: PagedKvBlockTable pt <- PagedKvBlockTable::new(4, 16);
+    $var: bool pt_ok <- false;
+    $match: pt.alloc_block() {
+        Result[uint32, CacheError]::Ok(bid) => {
+            $match: pt.fork_cow(bid) {
+                Result[uint32, CacheError]::Ok(rc) => {
+                    pt.free_block(bid);
+                    pt_ok <- rc == 2 && pt.free_count() == 3;
+                },
+                Result[uint32, CacheError]::Err(_) => {}
+            }
+        },
+        Result[uint32, CacheError]::Err(_) => {}
+    }
+
+    $var: PrefixRadixKvCache rx <- PrefixRadixKvCache::new();
+    rx.insert_prefix(0xABCDEF, 128, 0);
+    rx.unpin(0xABCDEF);
+    $var: uint32 ev_cnt <- rx.evict_unpinned();
+    $ret hit_ok && evict_ok && kv_ok && pt_ok && ev_cnt == 1;
+}
+
+$export: $all;
